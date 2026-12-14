@@ -13853,11 +13853,21 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
             const ar = dvui.currentWindow().arena();
             const m = &doc.state.model;
             var names: std.ArrayList([]const u8) = .empty;
+            var ids: std.ArrayList(layout.model.ObjectId) = .empty;
             names.append(ar, "the tile") catch return;
-            for (m.sheets.items) |sh| names.append(ar, std.fmt.allocPrint(ar, "sheet {s} by number", .{sh.name}) catch sh.name) catch return;
+            ids.append(ar, .none) catch return;
+            for (m.sheets.items) |sh| {
+                names.append(ar, std.fmt.allocPrint(ar, "sheet {s} by number", .{sh.name}) catch sh.name) catch return;
+                ids.append(ar, sh.id) catch return;
+            }
+            // The project's workbooks' sheets (sheets live in projects).
+            for (m.workbooks) |w| for (w.model.sheets.items) |sh| {
+                names.append(ar, std.fmt.allocPrint(ar, "sheet {s} in {s} by number", .{ sh.name, w.name }) catch sh.name) catch return;
+                ids.append(ar, layout.model.workbookSheetId(w.number, sh.id)) catch return;
+            };
             var choice: usize = 0;
-            if (tt.sequence) |sc| if (m.sheetIndex(sc.sheet)) |si| {
-                choice = si + 1;
+            if (tt.sequence) |sc| for (ids.items, 0..) |x, xi| {
+                if (x == sc.sheet and x != .none) choice = xi;
             };
             const was = choice;
             {
@@ -13866,7 +13876,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
                 propName("Text from");
                 if (tdropdown(@src(), names.items, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = n + 11 })) if (choice != was) {
                     next.sequence = if (choice == 0) null else .{
-                        .sheet = m.sheets.items[choice - 1].id,
+                        .sheet = ids.items[choice],
                         .row = if (tt.sequence) |sc| sc.row else 1,
                         .col = if (tt.sequence) |sc| sc.col else 1,
                         .advance = if (tt.sequence) |sc| sc.advance else .down,

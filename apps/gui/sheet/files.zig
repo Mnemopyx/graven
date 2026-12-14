@@ -40,7 +40,7 @@ fn lendWorkbooks(h: *std.hash.Wyhash) void {
             if (j == doc.cur_part) continue;
             const m = &op.parked.state.model;
             if (!m.workbook) continue;
-            workbook_list.append(doc.state.gpa, .{ .model = m, .number = numberOf(app.partStem(j) orelse "") }) catch return;
+            workbook_list.append(doc.state.gpa, .{ .model = m, .number = numberOf(app.partStem(j) orelse ""), .name = app.partStem(j) orelse "" }) catch return;
         }
         // Read first, all of them, then taken: reading one may move the
         // others read before (`linkedFileModel`'s list grows).
@@ -53,7 +53,7 @@ fn lendWorkbooks(h: *std.hash.Wyhash) void {
             if (open) continue;
             const path = std.fs.path.join(dvui.currentWindow().arena(), &.{ dir, pt.file }) catch continue;
             const m = app.linkedFileModel(path) orelse continue;
-            if (pass == 1) workbook_list.append(doc.state.gpa, .{ .model = m, .number = pt.number }) catch return;
+            if (pass == 1) workbook_list.append(doc.state.gpa, .{ .model = m, .number = pt.number, .name = stem }) catch return;
         };
     }
     for (workbook_list.items) |w| {

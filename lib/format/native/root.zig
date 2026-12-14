@@ -1078,4 +1078,5 @@ test "the saved model's format matches schema.txt (zig build schema writes it ag
 
 test {
     _ = file;
+    _ = archive;
 }

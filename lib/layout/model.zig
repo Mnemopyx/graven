@@ -843,7 +843,24 @@ pub const LinkedSheet = sheet_model_.LinkedSheet;
 pub const Workbook = struct {
     model: *const Model,
     number: u32,
+    /// Its file's stem, to show.
+    name: []const u8 = "",
 };
+
+/// The ID in a part of sheet `local` of the project's workbook numbered
+/// `number` (its project part number): bit 30 set (a part's own IDs never
+/// reach it; a linked row's have bit 31), the number in bits 20 to 29,
+/// the sheet's own ID in the low 20. Any link a part holds to a sheet by
+/// ID (a slot's text by number, a parameter's cell) may name a
+/// workbook's sheet so, and is saved like any other (sheets live in
+/// projects, Mnemopyx 2026-12-13).
+pub fn workbookSheetId(number: u32, local: ObjectId) ObjectId {
+    return @fromBackingInt(0x4000_0000 | ((number & 0x3ff) << 20) | (@backingInt(local) & 0xf_ffff));
+}
+
+/// A workbook's sheet named from a part: its workbook, its ID and place
+/// there.
+pub const LentSheet = struct { model: *const Model, id: ObjectId, index: usize, book: []const u8 };
 pub const linkedRowId = sheet_model_.linkedRowId;
 pub const isLinkedId = sheet_model_.isLinkedId;
 pub const CellLink = sheet_model_.CellLink;
@@ -7290,6 +7307,8 @@ pub const Model = struct {
         if (m.tileIndex(tile_id) == null) return error.NoSuchTile;
         const tt = m.tileTrackOf(tile_id, track) orelse return error.NoSuchTrack;
         if (m.sequenceCellOf(tile_id, track)) |c| {
+            // A workbook's cell is edited in the workbook.
+            if (m.lentSheet(c.sheet) != null) return error.Sealed;
             return m.applySheetBlock(c.sheet, &.{.{ .cell = .{ .row = c.row, .col = c.col, .text = try m.a().dupe(u8, text) } }});
         }
         if (m.sheetCellOf(tile_id, tt.name)) |c| {
@@ -7534,6 +7553,20 @@ pub const Model = struct {
     pub fn sheetIndex(m: *const Model, id: ObjectId) ?usize {
         if (id == .none) return null;
         for (m.sheets.items, 0..) |sh, i| if (sh.id == id) return i;
+        return null;
+    }
+
+    /// The workbook sheet `id` names (`workbookSheetId`), while the
+    /// project's workbooks are lent (`workbooks`).
+    pub fn lentSheet(m: *const Model, id: ObjectId) ?LentSheet {
+        const b = @backingInt(id);
+        if (b & 0xc000_0000 != 0x4000_0000) return null;
+        const number = (b >> 20) & 0x3ff;
+        for (m.workbooks) |w| if (w.number == number) {
+            const local: ObjectId = @fromBackingInt(b & 0xf_ffff);
+            const i = w.model.sheetIndex(local) orelse return null;
+            return .{ .model = w.model, .id = local, .index = i, .book = w.name };
+        };
         return null;
     }
 
@@ -8160,7 +8193,7 @@ pub const Model = struct {
         try m.syncGridFills();
         try m.syncPrototypeSketches();
         try m.syncArticles();
-        if (m.sheets.items.len == 0) return;
+        if (m.sheets.items.len == 0) return m.syncSequenceSlots();
         const al = m.arena.child_allocator;
         var near: std.ArrayList(TileId) = .empty;
         defer near.deinit(al);
@@ -8302,7 +8335,7 @@ pub const Model = struct {
     pub fn sequenceCellOf(m: *const Model, t: TileId, track: ObjectId) ?struct { sheet: ObjectId, row: u32, col: u32 } {
         const tt = m.tileTrackOf(t, track) orelse return null;
         const sc = tt.sequence orelse return null;
-        if (m.sheetIndex(sc.sheet) == null) return null;
+        if (m.sheetIndex(sc.sheet) == null and m.lentSheet(sc.sheet) == null) return null;
         const seq = m.tileSequence(t) orelse return null;
         const c = sc.cellFor(seq.n);
         return .{ .sheet = sc.sheet, .row = c.row, .col = c.col };
@@ -8334,9 +8367,13 @@ pub const Model = struct {
             const back_tracks: []const TileTrack = if (m.backOf(t)) |bp| bp.tracks else &.{};
             for ([_][]const TileTrack{ m.prototypeOf(t).tracks, back_tracks }) |list| for (list) |tt| {
                 const sc = tt.sequence orelse continue;
-                const si = m.sheetIndex(sc.sheet) orelse continue;
                 const c = sc.cellFor(x.n);
-                const text = try m.sheetCellShown(al, si, c.row, c.col);
+                const text = if (m.sheetIndex(sc.sheet)) |si|
+                    try m.sheetCellShown(al, si, c.row, c.col)
+                else if (m.lentSheet(sc.sheet)) |ls|
+                    try ls.model.sheetCellShown(al, ls.index, c.row, c.col)
+                else
+                    continue;
                 defer al.free(text);
                 const now = try m.tileTrackText(al, t, tt.id);
                 defer al.free(now);
@@ -9559,6 +9596,11 @@ pub const Model = struct {
     /// The value link `l`'s cell holds now, base units; null when its
     /// sheet, row or column is gone or the cell is not a value.
     pub fn paramLinkValue(m: *const Model, l: ParamLink) ?f64 {
+        if (m.lentSheet(l.sheet)) |ls| {
+            var o = l;
+            o.sheet = ls.id;
+            return ls.model.paramLinkValue(o);
+        }
         const r = m.sheetRowNamed(l.sheet, l.row) orelse return null;
         const c = m.sheetColumnNamed(l.sheet, l.column) orelse return null;
         return m.sheetValue(l.sheet, r, c);
@@ -17347,4 +17389,48 @@ test "a part's cell formulas read a workbook's cells: Dims.B2" {
     m.workbooks = &books;
     try m.syncSheets();
     try std.testing.expectEqual(@as(?f64, 90), m.sheetValue(id, 0, 0));
+}
+
+test "a slot reads its cell by number from a workbook's sheet" {
+    var wb: Model = .init(std.testing.allocator);
+    defer wb.deinit();
+    wb.workbook = true;
+    const ws = try wb.addWorksheet("Labels", 3, 4);
+    try wb.applySheetBlock(ws, &.{
+        .{ .cell = .{ .row = 1, .col = 1, .text = "one" } },
+        .{ .cell = .{ .row = 2, .col = 1, .text = "=2*21" } },
+    });
+    try wb.syncSheets();
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const books = [_]Workbook{.{ .model = &wb, .number = 3, .name = "book-1" }};
+    m.workbooks = &books;
+    const lent = workbookSheetId(3, ws);
+    try std.testing.expectEqual(ws, m.lentSheet(lent).?.id);
+    try std.testing.expect(m.lentSheet(workbookSheetId(4, ws)) == null);
+    const plate = try m.addPanel("Plate", 60, 30);
+    const p = try m.addPrototype(.{ .name = "cap", .tracks = &.{
+        .{ .name = "down", .sequence = .{ .sheet = lent, .row = 1, .col = 1 } },
+    } });
+    const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 10 }, .{ .cols = 1, .rows = 2, .pitch_x = 12, .pitch_y = 12 });
+    const st = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Caps", .prototype = p, .w = 8, .h = 8 });
+    const a = try m.addInstance(.{ .panel = plate }, g, st, 0, 0);
+    const b = try m.addInstance(.{ .panel = plate }, g, st, 0, 1);
+    // The part has no sheets of its own.
+    try std.testing.expectEqual(@as(usize, 0), m.sheets.items.len);
+    try m.syncSheets();
+    inline for (.{ .{ a, "one" }, .{ b, "42" } }) |want| {
+        const d = try slotText(&m, want[0], "down");
+        defer std.testing.allocator.free(d);
+        try std.testing.expectEqualStrings(want[1], d);
+    }
+    // Typed on the tile: refused here; the workbook's cell is edited there.
+    try std.testing.expectError(error.Sealed, m.setTileTrackText(a, m.tileTrackNamed(a, "down").?, "ONE"));
+    try wb.applySheetBlock(ws, &.{.{ .cell = .{ .row = 1, .col = 1, .text = "uno" } }});
+    try wb.syncSheets();
+    try m.syncSheets();
+    const d = try slotText(&m, a, "down");
+    defer std.testing.allocator.free(d);
+    try std.testing.expectEqualStrings("uno", d);
 }
