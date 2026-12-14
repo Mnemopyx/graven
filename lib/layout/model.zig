@@ -3346,6 +3346,9 @@ fn dim(al: Allocator, sk: *sketch_.Sketch, kind: @FieldType(sketch_.Constraint, 
     if (expr.len > 0) try sk.setExpr(al, id, expr);
 }
 
+/// Set while sheets are synced again after growing for a spill (once).
+var spill_growing = false;
+
 pub const Model = struct {
     /// Owns every string and list in the model.
     arena: std.heap.ArenaAllocator,
@@ -9993,6 +9996,15 @@ pub const Model = struct {
             m.workbooks_hash = lent_hash;
         }
         try m.sheet_calc.?.sync(m.sheets.items, m.a());
+        // Arrays spilling past a sheet's grid: grown for them, and
+        // synced again (once: the calc made again for the new shape).
+        if (m.sheet_calc.?.grow.items.len > 0 and !spill_growing) {
+            for (m.sheet_calc.?.grow.items) |pl| try m.sheets.items[pl.s].growTo(m.a(), pl.r, pl.c);
+            m.sheet_calc.?.grow.clearRetainingCapacity();
+            spill_growing = true;
+            defer spill_growing = false;
+            return m.syncSheetCalc();
+        }
         const al = m.arena.child_allocator;
         const formulas = try al.alloc(*sheet_model_.Cell, m.bindings.items.len);
         defer al.free(formulas);

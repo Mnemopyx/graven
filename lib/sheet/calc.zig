@@ -116,6 +116,9 @@ pub const Calc = struct {
     /// Formulas (`cells` index) whose array found a cell in its way
     /// (`#SPILL!`).
     blocked: std.AutoHashMapUnmanaged(u32, void) = .empty,
+    /// Far corners of spills past their sheet's grid, for the document to
+    /// grow it (`reach`) and sync again.
+    grow: std.ArrayList(Place) = .empty,
 
     pub const Bound = struct {
         /// The text last taken (by identity, as for a cell).
@@ -285,6 +288,7 @@ pub const Calc = struct {
         while (round < 4) : (round += 1) {
             var vals: std.AutoHashMapUnmanaged(Place, live.Value) = .empty;
             c.blocked.clearRetainingCapacity();
+            c.grow.clearRetainingCapacity();
             for (c.cells.items, 0..) |cell, i| {
                 const q = cell.param orelse continue;
                 const sp = c.p.spillOf(c.b.paramOf(q)) orelse continue;
@@ -294,8 +298,11 @@ pub const Calc = struct {
                 for (0..sp.rows) |r| for (0..sp.cols) |cc| {
                     if (r == 0 and cc == 0) continue;
                     const pl: Place = .{ .s = a.s, .r = @intCast(a.r + r), .c = @intCast(a.c + cc) };
-                    // Past the grid: not shown (the grid does not grow for it yet).
-                    if (pl.r >= sh.gridRows() or pl.c >= sh.gridCols()) continue;
+                    // Past the grid: grown for it (`grow`), then shown.
+                    if (pl.r >= sh.gridRows() or pl.c >= sh.gridCols()) {
+                        try c.grow.append(c.a, pl);
+                        continue;
+                    }
                     if (std.mem.trim(u8, cellText(m, pl), " ").len > 0 or vals.contains(pl)) ok = false;
                 };
                 if (!ok) {
