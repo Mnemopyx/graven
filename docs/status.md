@@ -56,7 +56,7 @@ v1 (`lib/engine`) was deleted on 2026-11-16 (step 5 of the route onto v2); glyph
 ### Documents and undo
 
 - The native `.graven` format: a checkpoint codec plus an operation log. Undo history is kept in the file, so undo works after reopening.
-- Autosave, crash recovery, and protection when another session has written the file.
+- Crash recovery by a recovery log in the work folder (built 2026-12-14, below); still to come: the staged save (ZIP archive, written locally, then transferred and checked against the destination's hash), and protection when another session has written the file.
 - History limits, plus the `graven dump` and `graven compact` commands.
 
 ### GUI editor (`apps/gui`, about 12,000 lines)
@@ -1678,3 +1678,5 @@ Tiles are numbered from 1 by their place (`Model.tileSequence`), derived from po
 A prototype track may take its text from a sheet by that number (`TileTrack.sequence`, `SequenceCell`): the sheet, tile 1's cell (A1-style address) and whether the next tile's cell is below or to the right. Tile n reads the cell n − 1 on from it (a formula's result; past the sheet: empty), written by `syncSequenceSlots` at the end of `syncSheets`; build and legend sheets leave such tracks alone. Typing into such a slot writes its cell. Properties: Track › Text from, Cell for tile 1, Next tile's cell. Sample `GRAVEN_SAMPLE=sequence` (`GRAVEN_SEQUENCE_PROTOTYPE=1` chooses the prototype).
 
 The keyboard examples use it (2026-12-12): File › Import sheet (CSV) with no sheet or keys chosen makes a worksheet; the PC keyboard's key tracks read `keyboardLegends` from B2 to E2 down, the HP-15C's `hp15cLegends` (a row per grid point). Exports byte-identical to before. The HP-15C's keys and its sheet's rows are named K1 to K40 by grid point number, as the keyboard's are by key number (the owner, 2026-12-12; were R1C1 to R4C10).
+
+**Recovery log, manual save** (Mnemopyx, 2026-12-13/14; blueprint, Saving): the file is written only by Save. `apps/gui/recovery_log.zig` writes the actions since the file was opened into the work folder (`lib/platform` `workFolder`, this run's `Instance` folder) on a background thread, every 2 s by default (Settings › Saving › Recovery log, `files.recovery_seconds`, local; Never turns it off). A log holds the file's path, the SHA-256 of the file as opened and the unsaved segments; it is written to `.writing`, synced, then renamed. On start, logs left by runs that ended without closing are moved to `<work>/recovered/`; opening that file offers them only if its hash still matches (otherwise the log goes to `<work>/set-aside/` and the user is told); an untitled part's log is written out as a `.gnf` in `recovered/`. Don't save and a clean close delete the log. The old autosave into the document is gone. Checked under Xvfb: edit, `kill -9`, reopen, changes offered and kept, file untouched.
