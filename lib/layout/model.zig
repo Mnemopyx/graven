@@ -9319,6 +9319,87 @@ pub const Model = struct {
         return null;
     }
 
+    // Sheets out of parts (Mnemopyx, 2026-12-13: sheets live in
+    // projects; one move, after bindings) --------------------------------
+
+    /// Whether sheet `sh` leaves the part for its project's workbook: any
+    /// but a built-in's copy and a colour catalogue the part's colours
+    /// are linked to (those stay with what reads them, for now).
+    pub fn movableSheet(m: *const Model, sh: *const LegendSheet) bool {
+        if (sh.builtin.len > 0) return false;
+        for (m.colours.items) |c| if (c.sheet == sh.id) return false;
+        return true;
+    }
+
+    /// Whether the part has sheets to move out (`movableSheet`).
+    pub fn hasSheetsToMove(m: *const Model) bool {
+        if (m.workbook) return false;
+        for (m.sheets.items) |*sh| if (m.movableSheet(sh)) return true;
+        return false;
+    }
+
+    /// The part's sheets made ready to leave it: legend sheets' and text
+    /// sheets' links made bindings, build sheets made the part's
+    /// generators (their sheets plain), every link the part keeps to a
+    /// sheet then by ID (rewritten by `sheetsMoved`).
+    pub fn sheetsReadyToMove(m: *Model) Error!void {
+        var k: usize = 0;
+        while (k < m.sheets.items.len) : (k += 1) {
+            const sh = &m.sheets.items[k];
+            if (!m.movableSheet(sh)) continue;
+            const id = sh.id;
+            if (sh.texts) {
+                _ = try m.textsToBindings(id);
+            } else if (sh.build) |b| {
+                try m.generators.append(m.a(), .{ .id = m.newId(), .sheet = id, .build = b });
+                m.sheets.items[k].build = null;
+                m.sheets.items[k].data = true;
+            } else if (!sh.data) {
+                _ = try m.legendToBindings(id);
+            }
+        }
+        m.revision += 1;
+        try m.syncSheets();
+    }
+
+    /// The part's movable sheets are now workbook `number`'s, by the same
+    /// IDs there: every link to one names it as `workbookSheetId`, the
+    /// bindings are read again from their text (sheet names, which the
+    /// workbook keeps), and the sheets leave the part. Returns how many.
+    pub fn sheetsMoved(m: *Model, number: u32) Error!usize {
+        const al = m.arena.child_allocator;
+        var moved: std.AutoHashMapUnmanaged(ObjectId, ObjectId) = .empty;
+        defer moved.deinit(al);
+        for (m.sheets.items) |*sh| if (m.movableSheet(sh)) try moved.put(al, sh.id, workbookSheetId(number, sh.id));
+        if (moved.count() == 0) return 0;
+        const S = struct {
+            fn re(map: *const std.AutoHashMapUnmanaged(ObjectId, ObjectId), id: *ObjectId) void {
+                if (map.get(id.*)) |w| id.* = w;
+            }
+        };
+        for (m.generators.items) |*g| S.re(&moved, &g.sheet);
+        for (m.tiles.items) |*t| if (t.made) |*tm| S.re(&moved, &tm.sheet);
+        for (m.prototypes.items) |*p| for (@constCast(p.tracks)) |*tt| if (tt.sequence) |*sq| S.re(&moved, &sq.sheet);
+        for (m.sketches.items) |*it| for (it.dials.items) |*d| S.re(&moved, &d.sheet);
+        for (m.param_links.items) |*l| S.re(&moved, &l.sheet);
+        for (0..m.parentCount()) |pk| for (m.tablesIn(m.parentAt(pk))) |*t| S.re(&moved, &t.source.sheet);
+        // Bindings named the part's own sheets: read again by name.
+        for (m.bindings.items) |*b| {
+            b.formula = .{ .text = b.formula.text };
+            b.applied = null;
+        }
+        var k: usize = 0;
+        while (k < m.sheets.items.len) {
+            if (moved.contains(m.sheets.items[k].id)) {
+                _ = m.sheets.orderedRemove(k);
+            } else k += 1;
+        }
+        m.sheet_calc = null;
+        m.revision += 1;
+        try m.syncSheets();
+        return moved.count();
+    }
+
     /// Every legend sheet's links made bindings (`legendToBindings`): an
     /// older file's, on opening. Whether there were any.
     pub fn convertLegendSheets(m: *Model) Error!bool {

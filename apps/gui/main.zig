@@ -1051,6 +1051,47 @@ fn pathInside(dir: []const u8, path: []const u8) bool {
 /// project file as `<stem>.gnf` (`stem` or its name), what it used
 /// brought in with it, and listed in the project file; from then on it is
 /// autosaved. A part already in the folder is only listed.
+/// The current part's sheets moved out of it (Mnemopyx, 2026-12-13:
+/// sheets live in projects; one move, after bindings): written as a
+/// workbook of the project beside it (`<part>-sheets.gnf`), the part then
+/// reading them there (legend and text sheets as bindings, build sheets as
+/// the part's generators, every other link by the workbook's sheet IDs).
+/// The part is left with changes to save. Nothing happens to a part with
+/// no sheets, a workbook, or outside a project.
+pub fn moveSheetsOut() void {
+    if (!project_open or builtin.is_test) return;
+    const dir = project_dir orelse return;
+    if (doc.cur_part >= doc.open_parts.items.len or doc.hist.read_only) return;
+    const m = &doc.state.model;
+    if (!m.hasSheetsToMove()) return;
+    const a = dvui.currentWindow().arena();
+    var kb: [64]u8 = undefined;
+    const stem = graven_project.keyFrom(&kb, partStem(doc.cur_part) orelse "part");
+    const base = std.fmt.allocPrint(a, "{s}-sheets", .{stem}) catch return;
+    const target = freePartName(a, dir, base) orelse return;
+    const bytes = (layout.native.move.sheetsToWorkbook(doc.state.gpa, m, base) catch {
+        tell("Its sheets could not be moved to the project. ");
+        return;
+    }) orelse return;
+    defer doc.state.gpa.free(bytes);
+    if (!writeWhole(target, bytes)) {
+        tell("Its sheets could not be written to the project. ");
+        return;
+    }
+    const rel = projectRelative(a, target);
+    const k = project.addPart(rel) catch return;
+    project.parts.items[k].kind = .workbook;
+    const number = project.parts.items[k].number;
+    _ = writeProjectFile();
+    // The workbook lent first, so the part's expressions find its sheets.
+    sheet_view.files.syncLinkedSheets();
+    const n = m.sheetsMoved(number) catch 0;
+    doc.hist.reset(m) catch {};
+    doc.hist.saved_lost = true;
+    var nb: [160]u8 = undefined;
+    tell(std.fmt.bufPrint(&nb, "Moved {d} sheet{s} to the project's workbook {s}: save this part to keep it so. ", .{ n, if (n == 1) "" else "s", std.fs.path.basename(target) }) catch "Its sheets moved to a workbook of the project. ");
+}
+
 pub fn keepPartInProject(stem_hint: ?[]const u8) void {
     const dir = project_dir orelse return;
     if (doc.cur_part >= doc.open_parts.items.len) return;
@@ -5052,6 +5093,7 @@ fn install(opened: *history.Opened, path: []const u8) void {
     doc.logged = null;
     canvas_images.loadLinkedImages(path);
     if (doc.hist.read_only) noteReadOnly(doc.state.file_name);
+    moveSheetsOut();
     dvui.refresh(null, @src(), null);
 }
 

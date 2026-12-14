@@ -41,6 +41,7 @@ pub const info: core.FormatInfo = .{
 
 pub const file = @import("file.zig");
 pub const archive = @import("archive.zig");
+pub const move = @import("move.zig");
 
 const std = @import("std");
 const model = @import("graven_layout").model;
@@ -1082,4 +1083,5 @@ test "the saved model's format matches schema.txt (zig build schema writes it ag
 test {
     _ = file;
     _ = archive;
+    _ = move;
 }
