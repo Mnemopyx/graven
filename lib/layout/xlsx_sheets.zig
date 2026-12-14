@@ -110,6 +110,8 @@ pub fn read(a: Allocator, m: *const Model, bytes: []const u8) xlsx.ReadError!Imp
     }
     out.names = book.names.len;
     try keepNames(a, &book, grids);
+    // The theme, with the first sheet (a workbook's: written once).
+    if (book.theme.len > 0 and grids.len > 0) grids[0].facets = try std.mem.concat(a, FacetNode, &.{ grids[0].facets, &.{.{ .name = "xlsx.theme", .attrs = try a.dupe(node_.Attr, &.{.{ .name = "data", .value = .{ .text = book.theme } }}) }} });
     out.grids = grids;
     return out;
 }
@@ -259,6 +261,7 @@ fn keptOut(a: Allocator, sh: *const model.LegendSheet, si: usize, files: []const
         const j = node_.end(nodes, i);
         defer i = j;
         if (nodes[i].depth != 0 or !std.mem.startsWith(u8, nodes[i].name, "xlsx.")) continue;
+        if (std.mem.eql(u8, nodes[i].name, "xlsx.theme")) continue;
         if (std.mem.eql(u8, nodes[i].name, "xlsx.definedName")) {
             try nameOut(a, sh, nodes[i], si, files, names);
             continue;
@@ -894,7 +897,11 @@ pub fn write(a: Allocator, m: *const Model) Allocator.Error!Written {
     // Kept elements and names, after the names formulas made claimed
     // theirs.
     for (m.sheets.items, sheets, 0..) |*sh, *out, si| out.kept = try keptOut(a, sh, si, names, &namer.names);
-    return .{ .bytes = try xlsx.write(a, .{ .sheets = sheets, .styles = styles.items, .names = namer.names.items }), .sheets = sheets.len, .values_only = values_only, .names = namer.names.items.len };
+    var theme: []const u8 = "";
+    for (m.sheets.items) |*sh| for (sh.facets.items) |f| if (f.depth == 0 and std.mem.eql(u8, f.name, "xlsx.theme")) if (f.get("data")) |d| if (d == .text and theme.len == 0) {
+        theme = d.text;
+    };
+    return .{ .bytes = try xlsx.write(a, .{ .sheets = sheets, .styles = styles.items, .names = namer.names.items, .theme = theme }), .sheets = sheets.len, .values_only = values_only, .names = namer.names.items.len };
 }
 
 /// Grid cell `r`, `c`'s style as Excel's.

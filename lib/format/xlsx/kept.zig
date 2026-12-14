@@ -11,12 +11,13 @@
 //! names a relationship: a hyperlink's `r:id` becomes `target` (its
 //! address); a `tablePart` holds its table part's `table` element as its
 //! child; the sheet's comments part becomes a `comments` node (written
-//! back as the part, its drawing and a `legacyDrawing`). The caller turns
+//! back as the part, its drawing and a `legacyDrawing`); a drawing (its
+//! charts and images) passes through unread, as blobs. The caller turns
 //! the cell references in `sqref` and `ref` into what it keeps cells by.
 //!
 //! Left out: elements and attributes under another namespace's prefix
 //! (`x14:`, `xr:uid`: their declarations are not kept), `extLst`,
-//! drawings (charts and images: a later stage), printer settings.
+//! printer settings.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -44,7 +45,7 @@ pub const order = [_][]const u8{
     "sheetCalcPr",   "sheetProtection", "protectedRanges", "scenarios",     "autoFilter",  "sortState",
     "dataConsolidate", "customSheetViews", "mergeCells", "phoneticPr", "conditionalFormatting", "dataValidations",
     "hyperlinks",    "printOptions",    "pageMargins",     "pageSetup",     "headerFooter", "rowBreaks",
-    "colBreaks",     "customProperties", "cellWatches",    "ignoredErrors", "smartTags",   "legacyDrawing",
+    "colBreaks",     "customProperties", "cellWatches",    "ignoredErrors", "smartTags",   "drawing", "legacyDrawing",
     "tableParts",
 };
 
@@ -54,7 +55,11 @@ pub fn rank(name: []const u8) ?usize {
     return null;
 }
 
-pub const merge_rank = 7;
+pub const merge_rank = 8;
+
+comptime {
+    std.debug.assert(std.mem.eql(u8, order[merge_rank], "mergeCells"));
+}
 
 /// A sheet part's relationships: id → (target path in the zip, type's
 /// last word, external).
@@ -82,9 +87,12 @@ fn relOf(rels: []const Rel, id: []const u8) ?Rel {
     return null;
 }
 
-/// The attributes in `attrs`, decoded; prefixed ones (`xr:uid`) left
-/// out, a relationship (`r:id`) given to `rid`.
-fn attrList(a: Allocator, attrs: []const u8, rid: *?[]const u8) Allocator.Error![]const Attr {
+/// The attributes in `attrs`, decoded. Outside a whole part, prefixed
+/// ones (`xr:uid`) are left out (their declarations are not kept); in
+/// one (`whole`), all are kept, namespace declarations too. A
+/// relationship (`r:id`, `r:embed`) goes to `rid`, its attribute's name
+/// to `rid_name`.
+fn attrList(a: Allocator, attrs: []const u8, rid: *?[]const u8, rid_name: *[]const u8, whole: bool) Allocator.Error![]const Attr {
     var out: std.ArrayList(Attr) = .empty;
     var i: usize = 0;
     while (i < attrs.len) {
@@ -100,31 +108,46 @@ fn attrList(a: Allocator, attrs: []const u8, rid: *?[]const u8) Allocator.Error!
         const v1 = std.mem.indexOfScalarPos(u8, attrs, v0, q) orelse break;
         i = v1 + 1;
         if (n.len == 0) continue;
-        if (std.mem.indexOfScalar(u8, n, ':')) |c| if (!std.mem.startsWith(u8, n, "xml:")) {
-            if (std.mem.eql(u8, n[c + 1 ..], "id") and !std.mem.startsWith(u8, n, "xmlns")) rid.* = attrs[v0..v1];
-            continue;
+        if (std.mem.indexOfScalar(u8, n, ':')) |c| if (!std.mem.startsWith(u8, n, "xml:") and !std.mem.startsWith(u8, n, "xmlns")) {
+            const l = n[c + 1 ..];
+            if (std.mem.eql(u8, l, "id") or std.mem.eql(u8, l, "embed") or std.mem.eql(u8, l, "link")) {
+                rid.* = attrs[v0..v1];
+                rid_name.* = n;
+                continue;
+            }
+            if (!whole) continue;
         };
-        if (std.mem.eql(u8, n, "xmlns")) continue;
+        if (!whole and std.mem.startsWith(u8, n, "xmlns")) continue;
         try out.append(a, .{ .name = n, .value = try xml.decode(a, attrs[v0..v1]) });
     }
     return out.items;
 }
 
 /// The element just started (`st`) and everything in it, onto `out` at
-/// `depth`; prefixed elements and `extLst` skipped. `rels` the part's
-/// relationships, `part` reads another part of the file.
-fn element(a: Allocator, r: *xml.Reader, st: anytype, depth: u16, out: *std.ArrayList(Node), rels: []const Rel, ctx: anytype) Allocator.Error!void {
+/// `depth`. Outside a whole part (`whole`), prefixed elements and
+/// `extLst` are skipped. `rels` the part's relationships; `ctx.part`
+/// reads another part, `ctx.rels` its relationships, `ctx.dxfs` the
+/// differential styles.
+///
+/// What a relationship points at is folded in as a `part` child, its
+/// first: attributes `rel` (the attribute that named it, `r:id`), `kind`
+/// (the relationship's type), `name` (the part's path); a table's root
+/// element as its child, anything else (drawings, charts, images) as
+/// `blob` children passed through unread. A hyperlink's address is its
+/// `target`.
+fn element(a: Allocator, r: *xml.Reader, st: anytype, depth: u16, out: *std.ArrayList(Node), rels: []const Rel, ctx: anytype, whole: bool) Allocator.Error!void {
     const name = st.name;
-    if (std.mem.indexOfScalar(u8, name, ':') != null or std.mem.eql(u8, name, "extLst")) {
+    if (!whole and (std.mem.indexOfScalar(u8, name, ':') != null or std.mem.eql(u8, name, "extLst"))) {
         if (!st.empty) r.skipElement();
         return;
     }
     var rid: ?[]const u8 = null;
-    var attrs = try attrList(a, st.attrs, &rid);
+    var rid_name: []const u8 = "r:id";
+    var attrs = try attrList(a, st.attrs, &rid, &rid_name, whole);
     // A differential style (a conditional format's) folded in as a
     // `dxf` child, its first, in place of its index into the styles'.
     var dxf: ?[]const Node = null;
-    for (attrs, 0..) |x, k| if (std.mem.eql(u8, x.name, "dxfId")) {
+    if (!whole) for (attrs, 0..) |x, k| if (std.mem.eql(u8, x.name, "dxfId")) {
         const i = std.fmt.parseInt(usize, x.value, 10) catch break;
         if (i >= ctx.dxfs.len) break;
         dxf = ctx.dxfs[i];
@@ -141,34 +164,83 @@ fn element(a: Allocator, r: *xml.Reader, st: anytype, depth: u16, out: *std.Arra
         y.depth += depth + 1;
         try out.append(a, y);
     };
-    // What a relationship points at, folded in.
     if (rid) |id| if (relOf(rels, id)) |rel| {
-        if (std.mem.eql(u8, name, "hyperlink") and rel.external) {
+        if (rel.external) {
             var more: std.ArrayList(Attr) = .empty;
             try more.appendSlice(a, attrs);
             try more.append(a, .{ .name = "target", .value = rel.target });
-            attrs = more.items;
-            out.items[at].attrs = attrs;
-        } else if (std.mem.eql(u8, name, "tablePart") and !rel.external) {
-            if (try ctx.part(rel.target)) |data| try root(a, data, depth + 1, out, &.{}, ctx);
+            out.items[at].attrs = more.items;
+        } else if (std.mem.eql(u8, rel.kind, "table")) {
+            // A table: Graven reads it (a sheet feature), as nodes.
+            const data = (try ctx.part(rel.target)) orelse return;
+            try out.append(a, .{ .depth = depth + 1, .name = "part", .attrs = try a.dupe(Attr, &.{
+                .{ .name = "rel", .value = rid_name },
+                .{ .name = "kind", .value = rel.kind },
+                .{ .name = "name", .value = rel.target },
+            }) });
+            try root(a, data, depth + 2, out, try ctx.relsOf(rel.target), ctx, true);
+        } else {
+            // Anything else (a drawing: its charts, images): not read
+            // (Mnemopyx, 2026-12-14: "We don't want to get into
+            // interpreting charts and images yet"), passed through as
+            // blobs, the part and every file it reaches, by name.
+            try out.append(a, .{ .depth = depth + 1, .name = "part", .attrs = try a.dupe(Attr, &.{
+                .{ .name = "rel", .value = rid_name },
+                .{ .name = "kind", .value = rel.kind },
+                .{ .name = "name", .value = rel.target },
+            }) });
+            try blobs(a, rel.target, depth + 2, out, ctx);
         }
     };
     if (st.empty) return;
     var text: std.ArrayList(u8) = .empty;
     while (r.next()) |t| switch (t) {
-        .start => |s| try element(a, r, s, depth + 1, out, rels, ctx),
+        .start => |s| try element(a, r, s, depth + 1, out, rels, ctx, whole),
         .end => break,
         .text => |tx| try text.appendSlice(a, try xml.decode(a, tx)),
     };
     if (std.mem.trim(u8, text.items, " \t\r\n").len > 0 or (out.items.len == at + 1 and text.items.len > 0)) out.items[at].text = text.items;
 }
 
-/// Part `data`'s root element (a table, the comments) onto `out`.
-fn root(a: Allocator, data: []const u8, depth: u16, out: *std.ArrayList(Node), rels: []const Rel, ctx: anytype) Allocator.Error!void {
+/// Part `first` and every part its relationships reach (and their
+/// relationship files) as `blob` nodes: `name` its path, `type` its
+/// content type, `data` its bytes.
+fn blobs(a: Allocator, first: []const u8, depth: u16, out: *std.ArrayList(Node), ctx: anytype) Allocator.Error!void {
+    var todo: std.ArrayList([]const u8) = .empty;
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    try todo.append(a, first);
+    while (todo.pop()) |name| {
+        if (seen.contains(name)) continue;
+        try seen.put(a, name, {});
+        const data = (try ctx.part(name)) orelse continue;
+        try out.append(a, .{ .depth = depth, .name = "blob", .attrs = try a.dupe(Attr, &.{
+            .{ .name = "name", .value = name },
+            .{ .name = "type", .value = ctx.contentType(name) },
+            .{ .name = "data", .value = data },
+        }) });
+        const d = if (std.mem.lastIndexOfScalar(u8, name, '/')) |sl| name[0 .. sl + 1] else "";
+        const rp = try std.fmt.allocPrint(a, "{s}_rels/{s}.rels", .{ d, name[d.len..] });
+        if (seen.contains(rp)) continue;
+        if (try ctx.part(rp)) |rd| {
+            try seen.put(a, rp, {});
+            try out.append(a, .{ .depth = depth, .name = "blob", .attrs = try a.dupe(Attr, &.{
+                .{ .name = "name", .value = rp },
+                .{ .name = "type", .value = "" },
+                .{ .name = "data", .value = rd },
+            }) });
+            for (try ctx.relsOf(name)) |x| if (!x.external) try todo.append(a, x.target);
+        }
+    }
+}
+
+/// Part `data`'s root element onto `out` (`whole`: every name and
+/// attribute as written, prefixes and declarations too).
+fn root(a: Allocator, data: []const u8, depth: u16, out: *std.ArrayList(Node), rels: []const Rel, ctx: anytype, whole: bool) Allocator.Error!void {
     var r: xml.Reader = .init(data);
     while (r.next()) |t| switch (t) {
         .start => |st| {
-            try element(a, &r, .{ .name = xml.local(st.name), .attrs = st.attrs, .empty = st.empty }, depth, out, rels, ctx);
+            if (std.mem.startsWith(u8, st.name, "?") or std.mem.startsWith(u8, st.name, "!")) continue;
+            try element(a, &r, .{ .name = if (whole) st.name else xml.local(st.name), .attrs = st.attrs, .empty = st.empty }, depth, out, rels, ctx, whole);
             return;
         },
         else => {},
@@ -186,6 +258,12 @@ pub fn dxfs(a: Allocator, styles: []const u8) Allocator.Error![]const []const No
         pub fn part(_: @This(), _: []const u8) Allocator.Error!?[]const u8 {
             return null;
         }
+        pub fn relsOf(_: @This(), _: []const u8) Allocator.Error![]const Rel {
+            return &.{};
+        }
+        pub fn contentType(_: @This(), _: []const u8) []const u8 {
+            return "";
+        }
     };
     while (r.next()) |t| switch (t) {
         .start => |st| {
@@ -194,7 +272,7 @@ pub fn dxfs(a: Allocator, styles: []const u8) Allocator.Error![]const []const No
                 inside = !st.empty;
             } else if (inside and std.mem.eql(u8, n, "dxf")) {
                 var one: std.ArrayList(Node) = .empty;
-                try element(a, &r, .{ .name = n, .attrs = st.attrs, .empty = st.empty }, 0, &one, &.{}, None{});
+                try element(a, &r, .{ .name = n, .attrs = st.attrs, .empty = st.empty }, 0, &one, &.{}, None{}, false);
                 try out.append(a, one.items);
             } else if (inside and !st.empty) r.skipElement();
         },
@@ -216,7 +294,7 @@ pub fn read(a: Allocator, data: []const u8, rels: []const Rel, ctx: anytype) All
             if (depth == 1 and std.mem.indexOfScalar(u8, st.name, ':') == null and rank(n) != null and
                 !std.mem.eql(u8, n, "mergeCells") and !std.mem.eql(u8, n, "legacyDrawing"))
             {
-                try element(a, &r, .{ .name = n, .attrs = st.attrs, .empty = st.empty }, 0, &out, rels, ctx);
+                try element(a, &r, .{ .name = n, .attrs = st.attrs, .empty = st.empty }, 0, &out, rels, ctx, false);
                 continue;
             }
             if (!st.empty) depth += 1;
@@ -225,7 +303,7 @@ pub fn read(a: Allocator, data: []const u8, rels: []const Rel, ctx: anytype) All
         .text => {},
     };
     for (rels) |rel| if (std.mem.eql(u8, rel.kind, "comments") and !rel.external) {
-        if (try ctx.part(rel.target)) |c| try root(a, c, 0, &out, &.{}, ctx);
+        if (try ctx.part(rel.target)) |c| try root(a, c, 0, &out, &.{}, ctx, false);
     };
     return out.items;
 }
@@ -243,12 +321,12 @@ pub fn write(a: Allocator, out: *std.ArrayList(u8), nodes: []const Node, root_ns
         try out.print(a, "<{s}", .{n.name});
         if (root_ns and i == 0) try out.appendSlice(a, " xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"");
         for (n.attrs) |at| {
-            if (std.mem.eql(u8, n.name, "hyperlink") and std.mem.eql(u8, at.name, "target")) continue;
+            if (std.mem.eql(u8, at.name, "target") and (std.mem.eql(u8, n.name, "hyperlink") or std.mem.indexOfScalar(u8, n.name, ':') != null)) continue;
             try out.print(a, " {s}=\"", .{at.name});
             try xml.escape(a, out, at.value);
             try out.append(a, '"');
         }
-        if (try rid.of(i)) |id| try out.print(a, " r:id=\"{s}\"", .{id});
+        if (try rid.of(i)) |x| try out.appendSlice(a, x);
         const has_children = i + 1 < nodes.len and nodes[i + 1].depth > n.depth;
         if (!has_children and n.text.len == 0) {
             try out.appendSlice(a, "/>");

@@ -91,6 +91,9 @@ pub const Book = struct {
     names: []const DefinedName = &.{},
     /// The cells' styles, by `Cell.style`; empty: every cell default.
     styles: []const Style = &.{},
+    /// The theme part as read (its colours already in the styles; kept
+    /// for what else uses them: charts' series, shapes), written back.
+    theme: []const u8 = "",
     /// What was read but could not be kept: array formulas (values kept),
     /// sheets that are not worksheets (charts, macros), skipped.
     array_formulas: usize = 0,
@@ -133,8 +136,10 @@ pub fn read(a: Allocator, bytes: []const u8) ReadError!Book {
     var sheets: std.ArrayList(Sheet) = .empty;
     var book: Book = .{ .sheets = &.{} };
     var dxfs: []const []const kept.Node = &.{};
+    const types = try part(a, bytes, "[Content_Types].xml") orelse "";
     if (styles_path) |sp| if (try part(a, bytes, sp)) |sx| {
-        const theme = styles.themeColours(if (theme_path) |tp| (try part(a, bytes, tp)) orelse "" else "");
+        book.theme = if (theme_path) |tp| (try part(a, bytes, tp)) orelse "" else "";
+        const theme = styles.themeColours(book.theme);
         book.styles = try styles.read(a, sx, &theme);
         dxfs = try kept.dxfs(a, sx);
     };
@@ -175,6 +180,30 @@ pub fn read(a: Allocator, bytes: []const u8) ReadError!Book {
                     a: Allocator,
                     bytes: []const u8,
                     dxfs: []const []const kept.Node,
+                    types: []const u8,
+                    pub fn contentType(c: @This(), entry: []const u8) []const u8 {
+                        var r2: xml.Reader = .init(c.types);
+                        const ext = if (std.mem.lastIndexOfScalar(u8, entry, '.')) |dt| entry[dt + 1 ..] else "";
+                        var by_ext: []const u8 = "";
+                        while (r2.next()) |t2| switch (t2) {
+                            .start => |s2| {
+                                const ty = xml.attr(s2.attrs, "ContentType") orelse continue;
+                                if (xml.attr(s2.attrs, "PartName")) |pn| {
+                                    if (std.ascii.eqlIgnoreCase(std.mem.trimStart(u8, pn, "/"), entry)) return ty;
+                                } else if (xml.attr(s2.attrs, "Extension")) |e| {
+                                    if (std.ascii.eqlIgnoreCase(e, ext)) by_ext = ty;
+                                }
+                            },
+                            else => {},
+                        };
+                        return by_ext;
+                    }
+                    pub fn relsOf(c: @This(), entry: []const u8) Allocator.Error![]const kept.Rel {
+                        const d = if (std.mem.lastIndexOfScalar(u8, entry, '/')) |sl| entry[0 .. sl + 1] else "";
+                        const p = try std.fmt.allocPrint(c.a, "{s}_rels/{s}.rels", .{ d, entry[d.len..] });
+                        const rd = (try c.part(p)) orelse return &.{};
+                        return kept.readRels(c.a, rd, d, resolve);
+                    }
                     pub fn part(c: @This(), entry: []const u8) Allocator.Error!?[]const u8 {
                         return root_part(c.a, c.bytes, entry) catch |e| switch (e) {
                             error.OutOfMemory => error.OutOfMemory,
@@ -182,7 +211,7 @@ pub fn read(a: Allocator, bytes: []const u8) ReadError!Book {
                         };
                     }
                 };
-                sh.kept = try kept.read(a, data, srels, Parts{ .a = a, .bytes = bytes, .dxfs = dxfs });
+                sh.kept = try kept.read(a, data, srels, Parts{ .a = a, .bytes = bytes, .dxfs = dxfs, .types = types });
             }
             try sheets.append(a, sh);
         },
@@ -496,11 +525,12 @@ fn sheetCells(a: Allocator, data: []const u8, strings: []const []const u8, array
 }
 
 const KeptCounts = struct {
-    tables: usize = 0,
     comments: usize = 0,
     /// Differential styles folded into kept elements, as written: their
     /// order the `dxfId`s given.
     dxfs: std.ArrayList([]const u8) = .empty,
+    /// Parts made so far, by folder and name (`xl/charts/chart`).
+    made: std.StringHashMapUnmanaged(usize) = .empty,
 };
 
 const Group = struct { from: usize, to: usize, rank: usize };
@@ -522,15 +552,24 @@ fn keptGroups(a: Allocator, nodes: []const kept.Node) Allocator.Error![]const Gr
     return out.items;
 }
 
+/// Where kept parts go and how they are counted.
+const KeptOut = struct {
+    ka: Allocator,
+    a: Allocator,
+    files: *std.ArrayList(zip.File),
+    ct: *std.ArrayList(u8),
+    counts: *KeptCounts,
+};
+
+const rel_ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+
 /// One kept element (`nodes`, its subtree) into worksheet `sx`, the
-/// parts it points to made (`files`, `ct`) and its relationships added
-/// to `srels`. `ka` an arena alive until the zip is made; `a` what `sx`
-/// and `files` are kept in.
-fn keptGroup(ka: Allocator, sx: *std.ArrayList(u8), a: Allocator, nodes: []const kept.Node, srels: *std.ArrayList(u8), files: *std.ArrayList(zip.File), ct: *std.ArrayList(u8), counts: *KeptCounts) Allocator.Error!void {
-    const rel_ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+/// parts it points to made and its relationships added to `srels`.
+fn keptGroup(o: KeptOut, sx: *std.ArrayList(u8), nodes: []const kept.Node, srels: *std.ArrayList(u8)) Allocator.Error!void {
+    const ka = o.ka;
     if (std.mem.eql(u8, nodes[0].name, "comments")) {
-        counts.comments += 1;
-        const n = counts.comments;
+        o.counts.comments += 1;
+        const n = o.counts.comments;
         var body: std.ArrayList(u8) = .empty;
         try body.appendSlice(ka, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n");
         try kept.write(ka, &body, nodes, true, NoRids{});
@@ -538,70 +577,71 @@ fn keptGroup(ka: Allocator, sx: *std.ArrayList(u8), a: Allocator, nodes: []const
         for (nodes) |c| if (std.mem.eql(u8, c.name, "comment")) if (c.get("ref")) |r| if (formula.parseRef(r)) |p| try refs.append(ka, .{ p.row, p.col });
         var vml: std.ArrayList(u8) = .empty;
         try kept.commentsVml(ka, &vml, refs.items);
-        try files.append(a, .{ .name = try std.fmt.allocPrint(ka, "xl/comments{d}.xml", .{n}), .data = body.items });
-        try files.append(a, .{ .name = try std.fmt.allocPrint(ka, "xl/drawings/vmlDrawing{d}.vml", .{n}), .data = vml.items });
-        try ct.print(a, "<Override PartName=\"/xl/comments{d}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml\"/>", .{n});
+        try o.files.append(o.a, .{ .name = try std.fmt.allocPrint(ka, "xl/comments{d}.xml", .{n}), .data = body.items });
+        try o.files.append(o.a, .{ .name = try std.fmt.allocPrint(ka, "xl/drawings/vmlDrawing{d}.vml", .{n}), .data = vml.items });
+        try o.ct.print(o.a, "<Override PartName=\"/xl/comments{d}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml\"/>", .{n});
         const rc = srelNext(srels);
         try srels.print(ka, "<Relationship Id=\"rIdk{d}\" Type=\"{s}/comments\" Target=\"../comments{d}.xml\"/>", .{ rc, rel_ns, n });
         const rv = srelNext(srels);
         try srels.print(ka, "<Relationship Id=\"rIdk{d}\" Type=\"{s}/vmlDrawing\" Target=\"../drawings/vmlDrawing{d}.vml\"/>", .{ rv, rel_ns, n });
-        try sx.print(a, "<legacyDrawing r:id=\"rIdk{d}\"/>", .{rv});
+        try sx.print(o.a, "<legacyDrawing r:id=\"rIdk{d}\"/>", .{rv});
         return;
     }
-    // Hyperlinks' addresses and table parts as relationships; a table
-    // part's table its own part.
+    try sx.appendSlice(o.a, try keptXml(o, nodes, false, srels));
+}
+
+/// Nodes `nodes` as XML, every part folded into them (`part` nodes)
+/// made again as a file of its own, its relationship added to `rels`
+/// (the part being written's) and named on the element it hangs from;
+/// a hyperlink's `target` a relationship too; a `dxf` back into the
+/// styles part, its index the element's `dxfId`.
+fn keptXml(o: KeptOut, nodes: []const kept.Node, root_ns: bool, rels: *std.ArrayList(u8)) Allocator.Error![]const u8 {
+    const ka = o.ka;
     var emit: std.ArrayList(kept.Node) = .empty;
     var rids: std.ArrayList(?[]const u8) = .empty;
     var i: usize = 0;
     while (i < nodes.len) {
         const nd = nodes[i];
-        var rid: ?[]const u8 = null;
         var next = i + 1;
-        if (std.mem.eql(u8, nd.name, "hyperlink")) {
-            if (nd.get("target")) |t| {
-                const r = srelNext(srels);
-                try srels.print(ka, "<Relationship Id=\"rIdk{d}\" Type=\"{s}/hyperlink\" Target=\"", .{ r, rel_ns });
-                try xml.escape(ka, srels, t);
-                try srels.appendSlice(ka, "\" TargetMode=\"External\"/>");
-                rid = try std.fmt.allocPrint(ka, "rIdk{d}", .{r});
-            }
-        } else if (std.mem.eql(u8, nd.name, "dxf") and emit.items.len > 0) {
-            // Back into the styles part; its parent given its index.
+        if (std.mem.eql(u8, nd.name, "dxf") and emit.items.len > 0) {
             next = kept.end(nodes, i);
             var body: std.ArrayList(u8) = .empty;
             try kept.write(ka, &body, nodes[i..next], false, NoRids{});
-            const k = for (counts.dxfs.items, 0..) |d, x| {
+            const k = for (o.counts.dxfs.items, 0..) |d, x| {
                 if (std.mem.eql(u8, d, body.items)) break x;
             } else blk: {
-                try counts.dxfs.append(ka, body.items);
-                break :blk counts.dxfs.items.len - 1;
+                try o.counts.dxfs.append(ka, body.items);
+                break :blk o.counts.dxfs.items.len - 1;
             };
-            var p = emit.items.len;
-            while (p > 0) {
-                p -= 1;
-                if (emit.items[p].depth + 1 == nd.depth) break;
-            }
+            const p = parentOf(emit.items, nd.depth);
             const more = try ka.alloc(kept.Attr, emit.items[p].attrs.len + 1);
             @memcpy(more[0..emit.items[p].attrs.len], emit.items[p].attrs);
             more[more.len - 1] = .{ .name = "dxfId", .value = try std.fmt.allocPrint(ka, "{d}", .{k}) };
             emit.items[p].attrs = more;
             i = next;
             continue;
-        } else if (std.mem.eql(u8, nd.name, "tablePart")) {
-            next = kept.end(nodes, i);
-            if (next > i + 1) {
-                counts.tables += 1;
-                const n = counts.tables;
-                var body: std.ArrayList(u8) = .empty;
-                try body.appendSlice(ka, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n");
-                try kept.write(ka, &body, nodes[i + 1 .. next], true, NoRids{});
-                try files.append(a, .{ .name = try std.fmt.allocPrint(ka, "xl/tables/table{d}.xml", .{n}), .data = body.items });
-                try ct.print(a, "<Override PartName=\"/xl/tables/table{d}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml\"/>", .{n});
-                const r = srelNext(srels);
-                try srels.print(ka, "<Relationship Id=\"rIdk{d}\" Type=\"{s}/table\" Target=\"../tables/table{d}.xml\"/>", .{ r, rel_ns, n });
-                rid = try std.fmt.allocPrint(ka, "rIdk{d}", .{r});
-            }
         }
+        if (std.mem.eql(u8, nd.name, "part") and emit.items.len > 0) {
+            next = kept.end(nodes, i);
+            if (try keptPart(o, nodes[i..next])) |target| {
+                const r = srelNext(rels);
+                try rels.print(ka, "<Relationship Id=\"rIdk{d}\" Type=\"{s}/{s}\" Target=\"", .{ r, rel_ns, nd.get("kind") orelse "" });
+                try xml.escape(ka, rels, target);
+                try rels.appendSlice(ka, "\"/>");
+                rids.items[parentOf(emit.items, nd.depth)] = try std.fmt.allocPrint(ka, " {s}=\"rIdk{d}\"", .{ nd.get("rel") orelse "r:id", r });
+            }
+            i = next;
+            continue;
+        }
+        var rid: ?[]const u8 = null;
+        if (nd.get("target")) |t| if (std.mem.eql(u8, nd.name, "hyperlink") or std.mem.indexOfScalar(u8, nd.name, ':') != null) {
+            const r = srelNext(rels);
+            const kind = if (std.mem.eql(u8, nd.name, "hyperlink")) "hyperlink" else "image";
+            try rels.print(ka, "<Relationship Id=\"rIdk{d}\" Type=\"{s}/{s}\" Target=\"", .{ r, rel_ns, kind });
+            try xml.escape(ka, rels, t);
+            try rels.appendSlice(ka, "\" TargetMode=\"External\"/>");
+            rid = try std.fmt.allocPrint(ka, " r:id=\"rIdk{d}\"", .{r});
+        };
         try emit.append(ka, nd);
         try rids.append(ka, rid);
         i = next;
@@ -613,8 +653,74 @@ fn keptGroup(ka: Allocator, sx: *std.ArrayList(u8), a: Allocator, nodes: []const
         }
     };
     var body: std.ArrayList(u8) = .empty;
-    try kept.write(ka, &body, emit.items, false, Rids{ .list = rids.items });
-    try sx.appendSlice(a, body.items);
+    try kept.write(ka, &body, emit.items, root_ns, Rids{ .list = rids.items });
+    return body.items;
+}
+
+/// The last of `emit` one level above `depth`.
+fn parentOf(emit: []const kept.Node, depth: u16) usize {
+    var p = emit.len;
+    while (p > 0) {
+        p -= 1;
+        if (emit[p].depth + 1 == depth) return p;
+    }
+    return emit.len - 1;
+}
+
+/// A folded part (`nodes[0]` its `part` node) made again: blobs
+/// (a drawing, its charts and images) as they came, under their names; a
+/// table named afresh in its folder (`xl/tables/table3.xml`), its
+/// content type declared, its own relationships beside it. The target its
+/// relationship gives, or null.
+fn keptPart(o: KeptOut, nodes: []const kept.Node) Allocator.Error!?[]const u8 {
+    const ka = o.ka;
+    const was = nodes[0].get("name") orelse return null;
+    // Passed through: every blob under its own name, once.
+    if (nodes.len > 1 and std.mem.eql(u8, nodes[1].name, "blob")) {
+        for (nodes[1..]) |b| {
+            if (!std.mem.eql(u8, b.name, "blob")) continue;
+            const bn = b.get("name") orelse continue;
+            if (o.counts.made.contains(bn)) continue;
+            try o.counts.made.put(ka, bn, 0);
+            try o.files.append(o.a, .{ .name = bn, .data = b.get("data") orelse "" });
+            const ty = b.get("type") orelse "";
+            if (ty.len > 0) try o.ct.print(o.a, "<Override PartName=\"/{s}\" ContentType=\"{s}\"/>", .{ bn, ty });
+        }
+        const under = if (std.mem.startsWith(u8, was, "xl/")) was[3..] else was;
+        return try std.fmt.allocPrint(ka, "../{s}", .{under});
+    }
+    const slash = std.mem.lastIndexOfScalar(u8, was, '/') orelse return null;
+    const dir = was[0 .. slash + 1];
+    const file = was[slash + 1 ..];
+    const dot = std.mem.lastIndexOfScalar(u8, file, '.') orelse file.len;
+    const stem = std.mem.trimEnd(u8, file[0..dot], "0123456789");
+    const ext = file[dot..];
+    const key = try std.fmt.allocPrint(ka, "{s}{s}", .{ dir, stem });
+    const gop = try o.counts.made.getOrPut(ka, key);
+    if (!gop.found_existing) gop.value_ptr.* = 0;
+    gop.value_ptr.* += 1;
+    const name = try std.fmt.allocPrint(ka, "{s}{d}{s}", .{ key, gop.value_ptr.*, ext });
+    {
+        if (nodes.len < 2) return null;
+        var prels: std.ArrayList(u8) = .empty;
+        var body: std.ArrayList(u8) = .empty;
+        try body.appendSlice(ka, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n");
+        // The part's root has its own declarations (read whole); one
+        // read without them (a table) gets the main namespace.
+        const ns = nodes[1].get("xmlns") == null and std.mem.indexOfScalar(u8, nodes[1].name, ':') == null;
+        try body.appendSlice(ka, try keptXml(o, nodes[1..], ns, &prels));
+        try o.files.append(o.a, .{ .name = name, .data = body.items });
+        const kind = nodes[0].get("kind") orelse "";
+        const ctype = if (std.mem.eql(u8, kind, "table")) "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml" else if (std.mem.eql(u8, kind, "drawing")) "application/vnd.openxmlformats-officedocument.drawing+xml" else if (std.mem.eql(u8, kind, "chart")) "application/vnd.openxmlformats-officedocument.drawingml.chart+xml" else "application/xml";
+        try o.ct.print(o.a, "<Override PartName=\"/{s}\" ContentType=\"{s}\"/>", .{ name, ctype });
+        if (prels.items.len > 0) try o.files.append(o.a, .{
+            .name = try std.fmt.allocPrint(ka, "{s}_rels/{s}{d}{s}.rels", .{ dir, stem, gop.value_ptr.*, ext }),
+            .data = try std.fmt.allocPrint(ka, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">{s}</Relationships>", .{prels.items}),
+        });
+    }
+    // From a part one folder below `xl/`, as every part here is.
+    const under = if (std.mem.startsWith(u8, name, "xl/")) name[3..] else name;
+    return try std.fmt.allocPrint(ka, "../{s}", .{under});
 }
 
 const NoRids = struct {
@@ -655,6 +761,7 @@ pub fn write(a: Allocator, book: Book) Allocator.Error![]u8 {
         \\<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         \\<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>
     );
+    const kout: KeptOut = .{ .ka = ka, .a = a, .files = &files, .ct = &ct, .counts = &counts };
     var wbx: std.ArrayList(u8) = .empty;
     try wbx.appendSlice(a,
         \\<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -789,7 +896,7 @@ pub fn write(a: Allocator, book: Book) Allocator.Error![]u8 {
         try sx.appendSlice(a, "</sheetData>");
         var srels: std.ArrayList(u8) = .empty;
         const groups = try keptGroups(ka, sh.kept);
-        for (groups) |g| if (g.rank < kept.merge_rank) try keptGroup(ka, &sx, a, sh.kept[g.from..g.to], &srels, &files, &ct, &counts);
+        for (groups) |g| if (g.rank < kept.merge_rank) try keptGroup(kout, &sx, sh.kept[g.from..g.to], &srels);
         if (sh.merges.len > 0) {
             try sx.print(a, "<mergeCells count=\"{d}\">", .{sh.merges.len});
             for (sh.merges) |g| {
@@ -801,7 +908,7 @@ pub fn write(a: Allocator, book: Book) Allocator.Error![]u8 {
             }
             try sx.appendSlice(a, "</mergeCells>");
         }
-        for (groups) |g| if (g.rank > kept.merge_rank) try keptGroup(ka, &sx, a, sh.kept[g.from..g.to], &srels, &files, &ct, &counts);
+        for (groups) |g| if (g.rank > kept.merge_rank) try keptGroup(kout, &sx, sh.kept[g.from..g.to], &srels);
         if (srels.items.len > 0) try files.append(a, .{
             .name = try std.fmt.allocPrint(ka, "xl/worksheets/_rels/sheet{d}.xml.rels", .{k + 1}),
             .data = try std.fmt.allocPrint(ka, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">{s}</Relationships>", .{srels.items}),
@@ -811,6 +918,7 @@ pub fn write(a: Allocator, book: Book) Allocator.Error![]u8 {
         sheet_names[k] = try std.fmt.allocPrint(a, "xl/worksheets/sheet{d}.xml", .{k + 1});
         made += 1;
     }
+    if (book.theme.len > 0) try ct.appendSlice(a, "<Override PartName=\"/xl/theme/theme1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.theme+xml\"/>");
     if (counts.comments > 0) try ct.appendSlice(a, "<Default Extension=\"vml\" ContentType=\"application/vnd.openxmlformats-officedocument.vmlDrawing\"/>");
     try ct.appendSlice(a, "</Types>");
     try wbx.appendSlice(a, "</sheets>");
@@ -835,7 +943,12 @@ pub fn write(a: Allocator, book: Book) Allocator.Error![]u8 {
     }
     try wbx.appendSlice(a, "<calcPr calcId=\"191029\" fullCalcOnLoad=\"1\"/></workbook>");
     const n = book.sheets.len;
-    try rels.print(a, "<Relationship Id=\"rId{d}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/><Relationship Id=\"rId{d}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings\" Target=\"sharedStrings.xml\"/></Relationships>", .{ n + 1, n + 2 });
+    try rels.print(a, "<Relationship Id=\"rId{d}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/><Relationship Id=\"rId{d}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings\" Target=\"sharedStrings.xml\"/>", .{ n + 1, n + 2 });
+    if (book.theme.len > 0) {
+        try rels.print(a, "<Relationship Id=\"rId{d}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme\" Target=\"theme/theme1.xml\"/>", .{n + 3});
+        try files.append(a, .{ .name = "xl/theme/theme1.xml", .data = book.theme });
+    }
+    try rels.appendSlice(a, "</Relationships>");
     var sst: std.ArrayList(u8) = .empty;
     try sst.print(a,
         \\<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
