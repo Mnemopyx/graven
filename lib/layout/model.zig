@@ -3630,7 +3630,7 @@ pub const Model = struct {
     /// columns from the names on), its top-left corner at `origin`,
     /// `width` wide, rules in pen `pen` (none: no rules).
     pub fn addCanvasTable(m: *Model, parent: Parent, name: []const u8, origin: geom.Point, width: f64, sheet: ObjectId, style: StyleId, pen: ObjectId) Error!ObjectId {
-        if (m.sheetIndex(sheet) == null) return error.NoSuchObject;
+        if (m.sheetToRead(sheet) == null) return error.NoSuchObject;
         if (!(width > 0)) return error.BadSize;
         const id = m.newId();
         try m.tableList(parent).append(m.a(), .{
@@ -7556,6 +7556,14 @@ pub const Model = struct {
         return null;
     }
 
+    /// Sheet `id`: this part's own, or a workbook's it names
+    /// (`workbookSheetId`), read only.
+    pub fn sheetToRead(m: *const Model, id: ObjectId) ?*const LegendSheet {
+        if (m.sheetIndex(id)) |i| return &m.sheets.items[i];
+        const ls = m.lentSheet(id) orelse return null;
+        return &ls.model.sheets.items[ls.index];
+    }
+
     /// The workbook sheet `id` names (`workbookSheetId`), while the
     /// project's workbooks are lent (`workbooks`).
     pub fn lentSheet(m: *const Model, id: ObjectId) ?LentSheet {
@@ -7871,9 +7879,7 @@ pub const Model = struct {
         if (sketch_.composite.macroGeometry(&item.sketch, object) == null) return error.NoSuchItem;
         var column: []const u8 = "";
         if (sheet != .none) {
-            const sh = for (m.sheets.items) |*x| {
-                if (x.id == sheet) break x;
-            } else return error.NoSuchItem;
+            const sh = m.sheetToRead(sheet) orelse return error.NoSuchItem;
             if (col >= sh.columnCount()) return error.NoSuchItem;
             column = try m.a().dupe(u8, sh.title(col));
         }
@@ -7983,9 +7989,11 @@ pub const Model = struct {
         }
         for (uses.items) |u| {
             for (m.sketches.items[u.item].dials.items) |d| {
-                const sh = for (m.sheets.items) |*x| {
+                // A workbook's sheet is read only from here.
+                const own: ?*LegendSheet = for (m.sheets.items) |*x| {
                     if (x.id == d.sheet) break x;
-                } else continue;
+                } else null;
+                const sh: *const LegendSheet = if (own) |o| o else m.sheetToRead(d.sheet) orelse continue;
                 // Its column found again by name should it have moved.
                 var col = d.col;
                 if (col >= sh.columnCount() or !LegendSheet.titleIs(sh.title(col), d.column)) {
@@ -8029,8 +8037,8 @@ pub const Model = struct {
                     const f = &m.flows.items[fi];
                     const now = try itemsText(al, f.items.items);
                     defer al.free(now);
-                    if (r.sheet_copy) |last| if (!std.mem.eql(u8, now, last)) {
-                        try sh.setDataCell(m.a(), k, col, try m.a().dupe(u8, now));
+                    if (own) |o| if (r.sheet_copy) |last| if (!std.mem.eql(u8, now, last)) {
+                        try o.setDataCell(m.a(), k, col, try m.a().dupe(u8, now));
                     };
                     const text = sh.dataCell(k, col);
                     if (!std.mem.eql(u8, now, text)) {
@@ -9360,7 +9368,7 @@ pub const Model = struct {
 
     /// The row of sheet `id` named `name`, or null.
     pub fn sheetRowNamed(m: *const Model, id: ObjectId, name: []const u8) ?usize {
-        const sh = m.sheets.items[m.sheetIndex(id) orelse return null];
+        const sh = m.sheetToRead(id) orelse return null;
         for (0..sh.dataRows().len) |i| if (std.mem.eql(u8, sh.key(i), name)) return i;
         return null;
     }
@@ -9368,7 +9376,7 @@ pub const Model = struct {
     /// The column of sheet `id` named `name` (from 0, after the name
     /// column), or null.
     pub fn sheetColumnNamed(m: *const Model, id: ObjectId, name: []const u8) ?usize {
-        const sh = m.sheets.items[m.sheetIndex(id) orelse return null];
+        const sh = m.sheetToRead(id) orelse return null;
         for (0..sh.columnCount()) |i| if (LegendSheet.titleIs(sh.title(i), name)) return i;
         return null;
     }
@@ -9378,6 +9386,7 @@ pub const Model = struct {
     /// it is); null for an empty cell, a markup column, or a cell that is
     /// not a measurement.
     pub fn sheetValue(m: *const Model, id: ObjectId, row: usize, col: usize) ?f64 {
+        if (m.lentSheet(id)) |ls| return ls.model.sheetValue(ls.id, row, col);
         const sh = &m.sheets.items[m.sheetIndex(id) orelse return null];
         if (row >= sh.dataRows().len) return null;
         if (sh.covered(row + 1, col + 1)) return null;
@@ -17433,4 +17442,25 @@ test "a slot reads its cell by number from a workbook's sheet" {
     const d = try slotText(&m, a, "down");
     defer std.testing.allocator.free(d);
     try std.testing.expectEqualStrings("uno", d);
+}
+
+test "a canvas table and a parameter link read a workbook's sheet" {
+    var wb: Model = .init(std.testing.allocator);
+    defer wb.deinit();
+    wb.workbook = true;
+    const dims = try wb.addSheetCsv("Dims", "Name,Width [mm]\nPlate,40\n", "");
+    try wb.syncSheets();
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const books = [_]Workbook{.{ .model = &wb, .number = 2 }};
+    m.workbooks = &books;
+    const lent = workbookSheetId(2, dims);
+    try std.testing.expect(m.sheetToRead(lent) != null);
+    try std.testing.expectEqual(@as(?usize, 0), m.sheetRowNamed(lent, "Plate"));
+    try std.testing.expectEqual(@as(?usize, 0), m.sheetColumnNamed(lent, "Width"));
+    const l: ParamLink = .{ .sketch = .none, .object = 0, .param = 0, .sheet = lent, .row = "Plate", .column = "Width" };
+    try std.testing.expectApproxEqAbs(40, m.paramLinkValue(l).?, 1e-9);
+    const pi = try m.addPanel("Plate", 60, 30);
+    _ = try m.addCanvasTable(.{ .panel = pi }, "T", .{ .x = 0, .y = 0 }, 40, lent, .none, .none);
 }

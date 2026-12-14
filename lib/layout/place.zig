@@ -505,8 +505,7 @@ fn gridRules(a: Allocator, m: *const Model, t: model.TileTable, g: TableGrid, ou
 /// A canvas table's cells: their content from its sheet range (a header
 /// of the columns' names first, if it has one).
 fn canvasTableCells(a: Allocator, m: *const Model, t: model.CanvasTable) Allocator.Error!struct { cells: []const GridCell, cols: usize, rows: usize } {
-    const si = m.sheetIndex(t.source.sheet) orelse return .{ .cells = &.{}, .cols = 0, .rows = 0 };
-    const sh = &m.sheets.items[si];
+    const sh = m.sheetToRead(t.source.sheet) orelse return .{ .cells = &.{}, .cols = 0, .rows = 0 };
     const sp = t.span(sh);
     const head: usize = @intFromBool(t.source.header);
     var cells: std.ArrayList(GridCell) = .empty;

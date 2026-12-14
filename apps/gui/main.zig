@@ -14294,6 +14294,12 @@ fn plinkSheets(ar: std.mem.Allocator, names: *std.ArrayList([]const u8), ids: *s
         ids.append(ar, sh.id) catch return;
         builtins.append(ar, "") catch return;
     };
+    // The project's workbooks' sheets (sheets live in projects).
+    for (m.workbooks) |w| for (w.model.sheets.items) |sh| {
+        names.append(ar, std.fmt.allocPrint(ar, "{s} (in {s})", .{ sh.name, w.name }) catch return) catch return;
+        ids.append(ar, layout.model.workbookSheetId(w.number, sh.id)) catch return;
+        builtins.append(ar, "") catch return;
+    };
     for (layout.datasheets.builtins) |b| {
         if (b.colours) continue;
         const there = for (m.sheets.items) |sh| {
@@ -14317,7 +14323,7 @@ fn paramLinks(it: sketch_session.SkPlace, obj: skl.GroupId, g: *const skl.group.
     for (g.params.items, 0..) |p, k| {
         const li = m.paramLinkIndex(it.item.id, obj, p.id) orelse continue;
         const l = m.param_links.items[li];
-        const sheet_name = if (m.sheetIndex(l.sheet)) |si| m.sheets.items[si].name else "(sheet removed)";
+        const sheet_name = if (m.sheetToRead(l.sheet)) |sh| sh.name else "(sheet removed)";
         const how: []const u8 = switch (m.paramLinkState(l)) {
             .holds => "",
             .differs => " \u{2022} differs: moved since",
@@ -14364,8 +14370,7 @@ fn paramLinks(it: sketch_session.SkPlace, obj: skl.GroupId, g: *const skl.group.
         }
     }
     const sheet = sids.items[plink.sheet];
-    const si = m.sheetIndex(sheet) orelse return;
-    const sh = m.sheets.items[si];
+    const sh = m.sheetToRead(sheet) orelse return;
     if (sh.dataRows().len == 0) return;
     var rnames: std.ArrayList([]const u8) = .empty;
     for (0..sh.dataRows().len) |r| rnames.append(ar, sh.key(r)) catch return;
@@ -14681,25 +14686,36 @@ fn dialProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
     const index = if (doc.sketch_edit) |r| r.sketch else return;
     const d = doc.state.model.dialOf(index, obj);
     var names: std.ArrayList([]const u8) = .empty;
-    var which: std.ArrayList([2]usize) = .empty;
+    const Which = struct { sheet: layout.model.ObjectId, col: usize };
+    var which: std.ArrayList(Which) = .empty;
     names.append(ar, "None") catch return;
-    which.append(ar, .{ 0, 0 }) catch return;
+    which.append(ar, .{ .sheet = .none, .col = 0 }) catch return;
     var cur: usize = 0;
-    for (doc.state.model.sheets.items, 0..) |sh, si| for (0..sh.columnCount()) |ci| { const col = sh.titleCell(ci);
-        const label = std.fmt.allocPrint(ar, "{s}: {s}", .{ sh.name, col.text }) catch continue;
-        if (d) |x| if (x.sheet == sh.id and x.col == ci) {
+    // This part's sheets, then the project's workbooks' (read only).
+    const Src = struct { sheets: []const layout.model.LegendSheet, book: []const u8, number: u32 };
+    var srcs: std.ArrayList(Src) = .empty;
+    srcs.append(ar, .{ .sheets = doc.state.model.sheets.items, .book = "", .number = 0 }) catch return;
+    for (doc.state.model.workbooks) |w| srcs.append(ar, .{ .sheets = w.model.sheets.items, .book = w.name, .number = w.number }) catch return;
+    for (srcs.items) |src| for (src.sheets) |sh| for (0..sh.columnCount()) |ci| {
+        const col = sh.titleCell(ci);
+        const id = if (src.number == 0) sh.id else layout.model.workbookSheetId(src.number, sh.id);
+        const label = (if (src.number == 0)
+            std.fmt.allocPrint(ar, "{s}: {s}", .{ sh.name, col.text })
+        else
+            std.fmt.allocPrint(ar, "{s}: {s} (in {s})", .{ sh.name, col.text, src.book })) catch continue;
+        if (d) |x| if (x.sheet == id and x.col == ci) {
             cur = names.items.len;
         };
         names.append(ar, label) catch continue;
-        which.append(ar, .{ si, ci }) catch continue;
+        which.append(ar, .{ .sheet = id, .col = ci }) catch continue;
     };
     next_element = "object.labels-from";
     if (choiceRow(comptime elements.get("object.labels-from").label, names.items, cur, 9744)) |k| {
         const key = mergeKey(.{ "dial labels", index, obj, k });
         const style = if (d) |x| x.style else labelStyleIn(key) catch return;
         const pitch = if (d) |x| x.pitch else canvas_arrays.styleLinePitch(style) orelse canvas_arrays.styleLinePitch(null) orelse 4;
-        const sheet: layout.model.ObjectId = if (k == 0) .none else doc.state.model.sheets.items[which.items[k][0]].id;
-        _ = actM(key, .setDialLabels, .{ index, obj, sheet, which.items[k][1], style, pitch, if (d) |x| x.length else 3 * pitch }) catch {
+        const sheet = which.items[k].sheet;
+        _ = actM(key, .setDialLabels, .{ index, obj, sheet, which.items[k].col, style, pitch, if (d) |x| x.length else 3 * pitch }) catch {
             tell("The dial's labels could not be set. ");
         };
     }
