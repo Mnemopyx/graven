@@ -12,6 +12,8 @@ const core = @import("graven_core");
 const zip = @import("graven_format_zip");
 pub const xml = @import("xml.zig");
 pub const formula = @import("formula.zig");
+pub const styles = @import("styles.zig");
+pub const Style = styles.Style;
 const Allocator = std.mem.Allocator;
 
 pub const info: core.FormatInfo = .{
@@ -40,17 +42,35 @@ pub const Cell = struct {
     value: Value = .empty,
     /// The file's dialect, without `=`; empty when it holds none.
     formula: []const u8 = "",
+    /// Its index in `Book.styles` (0: the default).
+    style: u32 = 0,
 };
+
+/// A column's width or a row's height, in points.
+pub const Size = struct { index: u32, points: f32 };
+
+/// Cells shown as one, from the top-left cell (0-based), its text the
+/// block's.
+pub const Merge = struct { row: u32, col: u32, rows: u32, cols: u32 };
 
 pub const Sheet = struct {
     name: []const u8,
     hidden: bool = false,
     /// In reading order (row by row).
     cells: []const Cell = &.{},
+    merges: []const Merge = &.{},
+    /// Columns' widths and rows' heights set (not the default).
+    widths: []const Size = &.{},
+    heights: []const Size = &.{},
+    /// The first cell that scrolls, rows above and columns left of it
+    /// frozen.
+    freeze: ?struct { row: u32, col: u32 } = null,
 };
 
 pub const Book = struct {
     sheets: []const Sheet,
+    /// The cells' styles, by `Cell.style`; empty: every cell default.
+    styles: []const Style = &.{},
     /// What was read but could not be kept: array formulas (values kept),
     /// sheets that are not worksheets (charts, macros), skipped.
     array_formulas: usize = 0,
@@ -71,6 +91,8 @@ pub fn read(a: Allocator, bytes: []const u8) ReadError!Book {
     // Relationships: id → target, and the shared strings part.
     var targets: std.StringHashMapUnmanaged([]const u8) = .empty;
     var sst_path: ?[]const u8 = null;
+    var styles_path: ?[]const u8 = null;
+    var theme_path: ?[]const u8 = null;
     {
         var r: xml.Reader = .init(rels);
         while (r.next()) |t| switch (t) {
@@ -81,6 +103,8 @@ pub fn read(a: Allocator, bytes: []const u8) ReadError!Book {
                 try targets.put(a, id, full);
                 const ty = xml.attr(st.attrs, "Type") orelse "";
                 if (std.mem.endsWith(u8, ty, "/sharedStrings")) sst_path = full;
+                if (std.mem.endsWith(u8, ty, "/styles")) styles_path = full;
+                if (std.mem.endsWith(u8, ty, "/theme")) theme_path = full;
             },
             else => {},
         };
@@ -88,6 +112,10 @@ pub fn read(a: Allocator, bytes: []const u8) ReadError!Book {
     const strings: []const []const u8 = if (sst_path) |p| (if (try part(a, bytes, p)) |sst| try sharedStrings(a, sst) else &.{}) else &.{};
     var sheets: std.ArrayList(Sheet) = .empty;
     var book: Book = .{ .sheets = &.{} };
+    if (styles_path) |sp| if (try part(a, bytes, sp)) |sx| {
+        const theme = styles.themeColours(if (theme_path) |tp| (try part(a, bytes, tp)) orelse "" else "");
+        book.styles = try styles.read(a, sx, &theme);
+    };
     var r: xml.Reader = .init(wb);
     while (r.next()) |t| switch (t) {
         .start => |st| if (std.mem.eql(u8, xml.local(st.name), "sheet")) {
@@ -101,7 +129,9 @@ pub fn read(a: Allocator, bytes: []const u8) ReadError!Book {
                 continue;
             }
             const cells = try sheetCells(a, data, strings, &book.array_formulas);
-            try sheets.append(a, .{ .name = name, .hidden = !std.mem.eql(u8, state, "visible"), .cells = cells });
+            var sh: Sheet = .{ .name = name, .hidden = !std.mem.eql(u8, state, "visible"), .cells = cells, .merges = try sheetMerges(a, data) };
+            try sheetLayout(a, data, &sh);
+            try sheets.append(a, sh);
         },
         else => {},
     };
@@ -206,6 +236,67 @@ fn itemText(a: Allocator, r: *xml.Reader, end: []const u8) Allocator.Error![]con
     return out.items;
 }
 
+/// The `<mergeCell ref="A1:B2">`s of a worksheet.
+fn sheetMerges(a: Allocator, data: []const u8) Allocator.Error![]const Merge {
+    var list: std.ArrayList(Merge) = .empty;
+    var r: xml.Reader = .init(data);
+    while (r.next()) |t| switch (t) {
+        .start => |st| if (std.mem.eql(u8, xml.local(st.name), "mergeCell")) {
+            const ref = xml.attr(st.attrs, "ref") orelse continue;
+            const colon = std.mem.indexOfScalar(u8, ref, ':') orelse continue;
+            const p = formula.parseRef(ref[0..colon]) orelse continue;
+            const q = formula.parseRef(ref[colon + 1 ..]) orelse continue;
+            const r0 = @min(p.row, q.row);
+            const c0 = @min(p.col, q.col);
+            try list.append(a, .{ .row = r0, .col = c0, .rows = @max(p.row, q.row) - r0 + 1, .cols = @max(p.col, q.col) - c0 + 1 });
+        },
+        else => {},
+    };
+    return list.items;
+}
+
+/// Excel's column width unit (the width of a digit in the default font,
+/// 7 px at 96 dpi, padding included) in points.
+const points_per_char: f32 = 7 * 0.75;
+
+/// Widths, heights and frozen panes of a worksheet.
+fn sheetLayout(a: Allocator, data: []const u8, sh: *Sheet) Allocator.Error!void {
+    var widths: std.ArrayList(Size) = .empty;
+    var heights: std.ArrayList(Size) = .empty;
+    var r: xml.Reader = .init(data);
+    var next_row: u32 = 0;
+    while (r.next()) |t| switch (t) {
+        .start => |st| {
+            const n = xml.local(st.name);
+            if (std.mem.eql(u8, n, "col")) {
+                const w = std.fmt.parseFloat(f32, xml.attr(st.attrs, "width") orelse continue) catch continue;
+                const lo = std.fmt.parseInt(u32, xml.attr(st.attrs, "min") orelse continue, 10) catch continue;
+                const hi = std.fmt.parseInt(u32, xml.attr(st.attrs, "max") orelse continue, 10) catch continue;
+                // A range to the sheet's end (Calc writes 1025:16384) is the
+                // default for columns past the cells: left out.
+                if (lo == 0 or hi < lo or hi - lo > 1000) continue;
+                for (lo..hi + 1) |c| try widths.append(a, .{ .index = @intCast(c - 1), .points = w * points_per_char });
+            } else if (std.mem.eql(u8, n, "row")) {
+                const row = if (xml.attr(st.attrs, "r")) |v| (std.fmt.parseInt(u32, v, 10) catch next_row + 1) - 1 else next_row;
+                next_row = row + 1;
+                const custom = xml.attr(st.attrs, "customHeight") orelse "0";
+                if (!(std.mem.eql(u8, custom, "1") or std.mem.eql(u8, custom, "true"))) continue;
+                const h = std.fmt.parseFloat(f32, xml.attr(st.attrs, "ht") orelse continue) catch continue;
+                try heights.append(a, .{ .index = row, .points = h });
+            } else if (std.mem.eql(u8, n, "pane")) {
+                const state = xml.attr(st.attrs, "state") orelse "split";
+                if (!std.mem.startsWith(u8, state, "frozen")) continue;
+                const xs = std.fmt.parseFloat(f64, xml.attr(st.attrs, "xSplit") orelse "0") catch 0;
+                const ys = std.fmt.parseFloat(f64, xml.attr(st.attrs, "ySplit") orelse "0") catch 0;
+                if (xs > 0 or ys > 0) sh.freeze = .{ .row = @intFromFloat(ys), .col = @intFromFloat(xs) };
+            }
+        },
+        else => {},
+    };
+    sh.widths = widths.items;
+    sh.heights = heights.items;
+}
+
 const Master = struct { row: u32, col: u32, f: []const u8 };
 
 fn sheetCells(a: Allocator, data: []const u8, strings: []const []const u8, arrays: *usize) Allocator.Error![]const Cell {
@@ -224,13 +315,17 @@ fn sheetCells(a: Allocator, data: []const u8, strings: []const []const u8, array
                 next_col = 0;
             } else if (std.mem.eql(u8, n, "c")) {
                 var c: Cell = .{ .row = row, .col = next_col };
+                c.style = std.fmt.parseInt(u32, xml.attr(st.attrs, "s") orelse "0", 10) catch 0;
                 if (xml.attr(st.attrs, "r")) |ref| if (formula.parseRef(ref)) |p| {
                     c.row = p.row;
                     c.col = p.col;
                 };
                 next_col = c.col + 1;
                 const ty = xml.attr(st.attrs, "t") orelse "n";
-                if (st.empty) continue;
+                if (st.empty) {
+                    if (c.style != 0) try cells.append(a, c);
+                    continue;
+                }
                 var v_text: ?[]const u8 = null;
                 var f_text: ?[]const u8 = null;
                 var f_attrs: []const u8 = "";
@@ -289,7 +384,7 @@ fn sheetCells(a: Allocator, data: []const u8, strings: []const []const u8, array
                 else if (std.mem.eql(u8, ty, "e"))
                     (if (v_text) |x| Value{ .err = x } else .empty)
                 else if (v_text) |x| (if (std.fmt.parseFloat(f64, std.mem.trim(u8, x, " ")) catch null) |num| Value{ .number = num } else Value{ .text = x }) else .empty;
-                if (c.value == .empty and c.formula.len == 0) continue;
+                if (c.value == .empty and c.formula.len == 0 and c.style == 0) continue;
                 try cells.append(a, c);
             }
         },
@@ -348,8 +443,29 @@ pub fn write(a: Allocator, book: Book) Allocator.Error![]u8 {
         errdefer sx.deinit(a);
         try sx.appendSlice(a,
             \\<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-            \\<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+            \\<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
         );
+        if (sh.freeze) |fz| if (fz.row > 0 or fz.col > 0) {
+            try sx.appendSlice(a, "<sheetViews><sheetView workbookViewId=\"0\"><pane");
+            if (fz.col > 0) try sx.print(a, " xSplit=\"{d}\"", .{fz.col});
+            if (fz.row > 0) try sx.print(a, " ySplit=\"{d}\"", .{fz.row});
+            try sx.appendSlice(a, " topLeftCell=\"");
+            try formula.printRef(a, &sx, .{ .row = fz.row, .col = fz.col });
+            try sx.print(a, "\" activePane=\"{s}\" state=\"frozen\"/></sheetView></sheetViews>", .{if (fz.row > 0 and fz.col > 0) "bottomRight" else if (fz.row > 0) "bottomLeft" else "topRight"});
+        };
+        if (sh.widths.len > 0) {
+            try sx.appendSlice(a, "<cols>");
+            const ws = try a.dupe(Size, sh.widths);
+            defer a.free(ws);
+            std.mem.sort(Size, ws, {}, struct {
+                fn lt(_: void, x: Size, y: Size) bool {
+                    return x.index < y.index;
+                }
+            }.lt);
+            for (ws) |w| try sx.print(a, "<col min=\"{d}\" max=\"{d}\" width=\"{d:.4}\" customWidth=\"1\"/>", .{ w.index + 1, w.index + 1, w.points / points_per_char });
+            try sx.appendSlice(a, "</cols>");
+        }
+        try sx.appendSlice(a, "<sheetData>");
         // Cells sorted by row, then column, as the format requires.
         const sorted = try a.dupe(Cell, sh.cells);
         defer a.free(sorted);
@@ -359,16 +475,30 @@ pub fn write(a: Allocator, book: Book) Allocator.Error![]u8 {
             }
         }.lt);
         var open_row: ?u32 = null;
+        // Rows whose height is set, each opened even with no cells.
+        const hs = try a.dupe(Size, sh.heights);
+        defer a.free(hs);
+        std.mem.sort(Size, hs, {}, struct {
+            fn lt(_: void, x: Size, y: Size) bool {
+                return x.index < y.index;
+            }
+        }.lt);
+        var hi: usize = 0;
         for (sorted) |c| {
-            if (c.value == .empty and c.formula.len == 0) continue;
+            if (c.value == .empty and c.formula.len == 0 and c.style == 0) continue;
             if (open_row != c.row) {
                 if (open_row != null) try sx.appendSlice(a, "</row>");
-                try sx.print(a, "<row r=\"{d}\">", .{c.row + 1});
+                while (hi < hs.len and hs[hi].index < c.row) : (hi += 1) try sx.print(a, "<row r=\"{d}\" ht=\"{d}\" customHeight=\"1\"/>", .{ hs[hi].index + 1, hs[hi].points });
+                if (hi < hs.len and hs[hi].index == c.row) {
+                    try sx.print(a, "<row r=\"{d}\" ht=\"{d}\" customHeight=\"1\">", .{ c.row + 1, hs[hi].points });
+                    hi += 1;
+                } else try sx.print(a, "<row r=\"{d}\">", .{c.row + 1});
                 open_row = c.row;
             }
             try sx.appendSlice(a, "<c r=\"");
             try formula.printRef(a, &sx, .{ .row = c.row, .col = c.col });
             try sx.append(a, '"');
+            if (c.style != 0) try sx.print(a, " s=\"{d}\"", .{c.style});
             switch (c.value) {
                 .text => try sx.appendSlice(a, if (c.formula.len > 0) " t=\"str\"" else " t=\"s\""),
                 .boolean => try sx.appendSlice(a, " t=\"b\""),
@@ -406,7 +536,20 @@ pub fn write(a: Allocator, book: Book) Allocator.Error![]u8 {
             try sx.appendSlice(a, "</c>");
         }
         if (open_row != null) try sx.appendSlice(a, "</row>");
-        try sx.appendSlice(a, "</sheetData></worksheet>");
+        while (hi < hs.len) : (hi += 1) try sx.print(a, "<row r=\"{d}\" ht=\"{d}\" customHeight=\"1\"/>", .{ hs[hi].index + 1, hs[hi].points });
+        try sx.appendSlice(a, "</sheetData>");
+        if (sh.merges.len > 0) {
+            try sx.print(a, "<mergeCells count=\"{d}\">", .{sh.merges.len});
+            for (sh.merges) |g| {
+                try sx.appendSlice(a, "<mergeCell ref=\"");
+                try formula.printRef(a, &sx, .{ .row = g.row, .col = g.col });
+                try sx.append(a, ':');
+                try formula.printRef(a, &sx, .{ .row = g.row + g.rows - 1, .col = g.col + g.cols - 1 });
+                try sx.appendSlice(a, "\"/>");
+            }
+            try sx.appendSlice(a, "</mergeCells>");
+        }
+        try sx.appendSlice(a, "</worksheet>");
         sheet_data[k] = try sx.toOwnedSlice(a);
         sheet_names[k] = try std.fmt.allocPrint(a, "xl/worksheets/sheet{d}.xml", .{k + 1});
         made += 1;
@@ -431,15 +574,13 @@ pub fn write(a: Allocator, book: Book) Allocator.Error![]u8 {
         \\<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         \\<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>
     ;
-    const styles =
-        \\<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-        \\<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>
-    ;
+    const styles_xml = try styles.write(a, if (book.styles.len > 0) book.styles else &.{.{}});
+    defer a.free(styles_xml);
     try files.append(a, .{ .name = "[Content_Types].xml", .data = ct.items });
     try files.append(a, .{ .name = "_rels/.rels", .data = root_rels });
     try files.append(a, .{ .name = "xl/workbook.xml", .data = wbx.items });
     try files.append(a, .{ .name = "xl/_rels/workbook.xml.rels", .data = rels.items });
-    try files.append(a, .{ .name = "xl/styles.xml", .data = styles });
+    try files.append(a, .{ .name = "xl/styles.xml", .data = styles_xml });
     try files.append(a, .{ .name = "xl/sharedStrings.xml", .data = sst.items });
     for (sheet_data[0..made], sheet_names[0..made]) |d, nm| try files.append(a, .{ .name = nm, .data = d });
     const out = try zip.write(a, files.items);
@@ -464,7 +605,7 @@ test "xlsx: written and read back" {
         .{ .row = 4, .col = 1, .value = .{ .err = "#DIV/0!" }, .formula = "1/0" },
         .{ .row = 5, .col = 2, .value = .{ .text = "x" }, .formula = "Other!A1&\"\"" },
     };
-    const bytes = try write(std.testing.allocator, .{ .sheets = &.{ .{ .name = "Data", .cells = &cells }, .{ .name = "Other", .hidden = true, .cells = &.{.{ .row = 0, .col = 0, .value = .{ .text = "x" } }} } } });
+    const bytes = try write(std.testing.allocator, .{ .sheets = &.{ .{ .name = "Data", .cells = &cells, .merges = &.{.{ .row = 6, .col = 0, .rows = 2, .cols = 3 }}, .widths = &.{.{ .index = 1, .points = 84 }}, .heights = &.{ .{ .index = 2, .points = 30 }, .{ .index = 9, .points = 20 } }, .freeze = .{ .row = 1, .col = 1 } }, .{ .name = "Other", .hidden = true, .cells = &.{.{ .row = 0, .col = 0, .value = .{ .text = "x" } }} } } });
     defer std.testing.allocator.free(bytes);
     const back = try read(a, bytes);
     try std.testing.expectEqual(@as(usize, 2), back.sheets.len);
@@ -480,6 +621,11 @@ test "xlsx: written and read back" {
     }
     try std.testing.expectEqualStrings("Pitch <mm> & co", got[1].value.text);
     try std.testing.expectEqual(@as(f64, 1.5), got[4].value.number);
+    try std.testing.expectEqual(Merge{ .row = 6, .col = 0, .rows = 2, .cols = 3 }, back.sheets[0].merges[0]);
+    try std.testing.expectApproxEqAbs(@as(f32, 84), back.sheets[0].widths[0].points, 0.01);
+    try std.testing.expectEqual(@as(usize, 2), back.sheets[0].heights.len);
+    try std.testing.expectEqual(@as(u32, 9), back.sheets[0].heights[1].index);
+    try std.testing.expectEqual(@as(u32, 1), back.sheets[0].freeze.?.col);
 }
 
 test "xlsx: shared formulas given out to their cells" {
@@ -503,4 +649,5 @@ test "xlsx: shared formulas given out to their cells" {
 test {
     _ = xml;
     _ = formula;
+    _ = styles;
 }

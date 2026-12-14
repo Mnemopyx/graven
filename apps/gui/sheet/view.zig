@@ -341,9 +341,13 @@ const Geo = struct {
             }
             for (p.target.row..p.target.row + p.target.rows) |r| {
                 const h = @round((sh.style.height(r) orelse continue) * px_per_pt);
-                for (list.items) |*t| if (t.row == r) {
-                    t.h = h;
-                    break;
+                // (A for's else, not the if's: the row added when no entry
+                // has it.)
+                for (list.items) |*t| {
+                    if (t.row == r) {
+                        t.h = h;
+                        break;
+                    }
                 } else list.append(a, .{ .row = r, .h = h }) catch {};
             }
         }

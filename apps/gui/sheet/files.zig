@@ -492,7 +492,7 @@ pub fn importXlsx(path: []const u8) void {
     const in = layout.xlsx_sheets.read(aa, &doc.state.model, bytes) catch return;
     var first: ?layout.model.ObjectId = null;
     for (in.grids) |g| {
-        const id = app.act(.addWorksheetGrid, .{ g.name, g.cols, g.texts }) catch continue;
+        const id = app.act(.addWorksheetGrid, .{ g.name, g.cols, g.texts, g.merges, g.props }) catch continue;
         if (first == null) first = id;
     }
     if (new_book) {

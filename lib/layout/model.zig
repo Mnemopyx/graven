@@ -9615,8 +9615,9 @@ pub const Model = struct {
     /// A worksheet named `name` (made unique: "Data 2") holding `texts`,
     /// `cols` to a row, row by row from A1, each kept as given (a
     /// formula's text starts with `=`): a sheet read from another
-    /// program's file (.xlsx). Every column general. Returns its ID.
-    pub fn addWorksheetGrid(m: *Model, name: []const u8, cols: usize, texts: []const []const u8) Error!ObjectId {
+    /// program's file (.xlsx), `merges` its merged blocks, `style` its
+    /// style's properties. Every column general. Returns its ID.
+    pub fn addWorksheetGrid(m: *Model, name: []const u8, cols: usize, texts: []const []const u8, merges: []const CellMerge, style: []const sheet_style.Prop) Error!ObjectId {
         if (cols == 0) return error.BadValue;
         const rows = (texts.len + cols - 1) / cols;
         const base = if (std.mem.trim(u8, name, " ").len > 0) std.mem.trim(u8, name, " ") else "Sheet";
@@ -9632,6 +9633,16 @@ pub const Model = struct {
         sh.formats.items[0] = .{ .kind = .general };
         for (0..@max(rows, 2) - 1) |_| try sh.appendRow(m.a(), .{}, &.{});
         for (texts, 0..) |t, i| if (t.len > 0) try sh.setGridCell(m.a(), i / cols, i % cols, try m.a().dupe(u8, t));
+        // Merged blocks (their covered cells hold nothing, as Excel keeps
+        // them), each within the grid and apart from the others.
+        for (merges) |g| {
+            if (g.rows * g.cols < 2 or g.row + g.rows > @max(rows, 2) or g.col + g.cols > @max(cols, 2)) continue;
+            for (sh.merges.items) |o| {
+                if (o.meets(g)) break;
+            } else try sh.merges.append(m.a(), g);
+        }
+        // Its style, each property as given (unknown keys kept).
+        for (style) |p| try sh.style.props.append(m.a(), .{ .target = p.target, .key = try m.a().dupe(u8, p.key), .value = try m.a().dupe(u8, p.value) });
         try m.sheets.append(m.a(), sh);
         m.revision += 1;
         try m.syncSheets();

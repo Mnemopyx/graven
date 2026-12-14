@@ -7,13 +7,24 @@
 const std = @import("std");
 const xlsx = @import("graven_format_xlsx");
 const model = @import("model.zig");
-const calc = @import("graven_sheet").calc;
+const sheet_ = @import("graven_sheet");
+const calc = sheet_.calc;
+const Prop = sheet_.style.Prop;
+const Target = sheet_.style.Target;
 const Allocator = std.mem.Allocator;
 const Model = model.Model;
 
 /// A worksheet to make: its name (one formulas can say), width and cells
 /// row by row from A1.
-pub const Grid = struct { name: []const u8, cols: usize, texts: []const []const u8 };
+pub const Grid = struct {
+    name: []const u8,
+    cols: usize,
+    texts: []const []const u8,
+    merges: []const model.CellMerge = &.{},
+    /// Its style: fills, ink, weight, alignment, number formats, widths,
+    /// heights, frozen panes (`style.zig`'s keys).
+    props: []const Prop = &.{},
+};
 
 pub const Imported = struct {
     grids: []const Grid,
@@ -50,6 +61,12 @@ pub fn read(a: Allocator, m: *const Model, bytes: []const u8) xlsx.ReadError!Imp
             rows = @max(rows, c.row + 1);
             cols = @max(cols, c.col + 1);
         }
+        const merges = try a.alloc(model.CellMerge, sh.merges.len);
+        for (sh.merges, merges) |mx, *mg| {
+            rows = @max(rows, mx.row + mx.rows);
+            cols = @max(cols, mx.col + mx.cols);
+            mg.* = .{ .row = mx.row, .col = mx.col, .rows = mx.rows, .cols = mx.cols };
+        }
         const texts = try a.alloc([]const u8, rows * cols);
         @memset(texts, "");
         for (sh.cells) |c| texts[c.row * cols + c.col] = if (c.formula.len > 0)
@@ -62,10 +79,128 @@ pub fn read(a: Allocator, m: *const Model, bytes: []const u8) xlsx.ReadError!Imp
             // Text that would read as a formula or a number kept as text.
             .text => |t| if (t.len > 0 and (t[0] == '=' or isNumber(t))) try std.fmt.allocPrint(a, "'{s}", .{t}) else t,
         };
-        g.* = .{ .name = nm.graven, .cols = cols, .texts = texts };
+        g.* = .{ .name = nm.graven, .cols = cols, .texts = texts, .merges = merges, .props = try propsOf(a, book.styles, sh) };
     }
     out.grids = grids;
     return out;
+}
+
+/// A worksheet's style as Graven's properties: each cell's style a run of
+/// cells along its row sharing it, then widths, heights and the freeze.
+fn propsOf(a: Allocator, styles: []const xlsx.Style, sh: xlsx.Sheet) Allocator.Error![]const Prop {
+    var props: std.ArrayList(Prop) = .empty;
+    const cells = try a.dupe(xlsx.Cell, sh.cells);
+    std.mem.sort(xlsx.Cell, cells, {}, struct {
+        fn lt(_: void, x: xlsx.Cell, y: xlsx.Cell) bool {
+            return if (x.row != y.row) x.row < y.row else x.col < y.col;
+        }
+    }.lt);
+    var i: usize = 0;
+    while (i < cells.len) {
+        const c = cells[i];
+        var j = i + 1;
+        while (j < cells.len and cells[j].row == c.row and cells[j].col == cells[j - 1].col + 1 and cells[j].style == c.style) j += 1;
+        if (c.style != 0 and c.style < styles.len) {
+            const t: Target = .{ .row = c.row, .col = c.col, .rows = 1, .cols = @intCast(j - i) };
+            try styleProps(a, &props, t, styles[c.style]);
+        }
+        i = j;
+    }
+    for (sh.widths) |w| try props.append(a, .{ .target = .{ .col = w.index, .cols = 1 }, .key = "width", .value = try std.fmt.allocPrint(a, "{d}", .{@round(w.points * 100) / 100}) });
+    for (sh.heights) |h| try props.append(a, .{ .target = .{ .row = h.index, .rows = 1 }, .key = "height", .value = try std.fmt.allocPrint(a, "{d}", .{@round(h.points * 100) / 100}) });
+    if (sh.freeze) |fz| try props.append(a, .{ .target = .cell(fz.row, fz.col), .key = "freeze", .value = "yes" });
+    return props.items;
+}
+
+fn styleProps(a: Allocator, props: *std.ArrayList(Prop), t: Target, st: xlsx.Style) Allocator.Error!void {
+    if (st.fill) |c| try props.append(a, .{ .target = t, .key = "fill", .value = try std.fmt.allocPrint(a, "#{x:0>6}", .{c}) });
+    if (st.ink) |c| if (c != 0) try props.append(a, .{ .target = t, .key = "ink", .value = try std.fmt.allocPrint(a, "#{x:0>6}", .{c}) });
+    if (st.bold) try props.append(a, .{ .target = t, .key = "weight", .value = "bold" });
+    if (st.alignment != .general) try props.append(a, .{ .target = t, .key = "align", .value = switch (st.alignment) {
+        .left => "left",
+        .centre => "centre",
+        .right => "right",
+        .general => unreachable,
+    } });
+    if (formatOf(st.format)) |f| {
+        if (f.format != .general) try props.append(a, .{ .target = t, .key = "format", .value = @tagName(f.format) });
+        if (f.decimals) |d| try props.append(a, .{ .target = t, .key = "decimals", .value = try std.fmt.allocPrint(a, "{d}", .{d}) });
+    }
+}
+
+const NumberFormat = struct { format: sheet_.style.Format, decimals: ?u8 = null };
+
+/// Excel number format `code` as Graven's: a date or time, a percentage,
+/// a currency, a number with so many decimals; null for General and text.
+pub fn formatOf(code: []const u8) ?NumberFormat {
+    if (std.ascii.eqlIgnoreCase(code, "General") or std.mem.eql(u8, code, "@")) return null;
+    // The positive section, quoted text and [..] parts set aside.
+    var sec = code;
+    if (std.mem.indexOfScalar(u8, sec, ';')) |k| sec = sec[0..k];
+    var kept: [128]u8 = undefined;
+    var n: usize = 0;
+    var currency = false;
+    var i: usize = 0;
+    while (i < sec.len) : (i += 1) {
+        const c = sec[i];
+        if (c == '"') {
+            const e = std.mem.indexOfScalarPos(u8, sec, i + 1, '"') orelse sec.len;
+            if (std.mem.indexOfAny(u8, sec[i + 1 .. e], "$€£¥") != null) currency = true;
+            i = e;
+        } else if (c == '[') {
+            const e = std.mem.indexOfScalarPos(u8, sec, i + 1, ']') orelse sec.len;
+            if (i + 1 < sec.len and sec[i + 1] == '$') currency = true;
+            i = e;
+        } else if (c == '\\' or c == '_' or c == '*') {
+            // An escaped character is shown as it is: `\$` a currency's.
+            if (c == '\\' and i + 1 < sec.len and sec[i + 1] == '$') currency = true;
+            i += 1;
+        } else if (n < kept.len) {
+            kept[n] = c;
+            n += 1;
+        }
+    }
+    const p = kept[0..n];
+    if (std.mem.indexOfAny(u8, p, "$") != null or std.mem.indexOf(u8, p, "€") != null or std.mem.indexOf(u8, p, "£") != null) currency = true;
+    var date = false;
+    for (p) |c| switch (std.ascii.toLower(c)) {
+        'y', 'd', 'h', 's' => date = true,
+        'm' => if (std.mem.indexOfAny(u8, p, "0#") == null) {
+            date = true;
+        },
+        'e' => {},
+        else => {},
+    };
+    if (date and std.mem.indexOfAny(u8, p, "0#?") == null) return .{ .format = .date };
+    const decimals: u8 = if (std.mem.indexOfScalar(u8, p, '.')) |dot| blk: {
+        var d: u8 = 0;
+        for (p[dot + 1 ..]) |c| {
+            if (c == '0' or c == '#' or c == '?') d += 1 else break;
+        }
+        break :blk d;
+    } else 0;
+    if (std.mem.indexOfScalar(u8, p, '%') != null) return .{ .format = .percent, .decimals = decimals };
+    if (currency) return .{ .format = .currency, .decimals = decimals };
+    if (std.mem.indexOfAny(u8, p, "0#") != null) return .{ .format = .number, .decimals = decimals };
+    return null;
+}
+
+/// Graven's number format as Excel's code.
+pub fn codeOf(a: Allocator, f: ?sheet_.style.Format, decimals: ?u8) Allocator.Error![]const u8 {
+    const fmt = f orelse (if (decimals != null) sheet_.style.Format.number else return "General");
+    const d: u8 = decimals orelse switch (fmt) {
+        .number, .currency => 2,
+        else => 0,
+    };
+    var tail: [16]u8 = undefined;
+    const zeros = if (d == 0) "" else std.fmt.bufPrint(&tail, ".{s}", .{"000000000000"[0..@min(d, 12)]}) catch "";
+    return switch (fmt) {
+        .general => "General",
+        .number => try std.fmt.allocPrint(a, "#,##0{s}", .{zeros}),
+        .currency => try std.fmt.allocPrint(a, "\"$\"#,##0{s}", .{zeros}),
+        .percent => try std.fmt.allocPrint(a, "0{s}%", .{zeros}),
+        .date => "yyyy\\-mm\\-dd",
+    };
 }
 
 fn isNumber(t: []const u8) bool {
@@ -94,12 +229,24 @@ pub fn write(a: Allocator, m: *const Model) Allocator.Error!Written {
     for (m.sheets.items, names) |sh, *n| n.* = sh.name;
     const sheets = try a.alloc(xlsx.Sheet, m.sheets.items.len);
     var values_only: usize = 0;
+    var styles: std.ArrayList(xlsx.Style) = .empty;
+    try styles.append(a, .{});
     for (m.sheets.items, sheets, 0..) |*sh, *out, si| {
         var cells: std.ArrayList(xlsx.Cell) = .empty;
         for (0..sh.gridRows()) |r| for (0..sh.gridCols()) |c| {
             const t = sh.gridCell(r, c);
-            if (std.mem.trim(u8, t, " ").len == 0) continue;
-            var cell: xlsx.Cell = .{ .row = @intCast(r), .col = @intCast(c) };
+            const st = try cellStyle(a, sh, r, c);
+            const sx: u32 = if (st.eql(.{})) 0 else for (styles.items, 0..) |o, k| {
+                if (o.eql(st)) break @intCast(k);
+            } else blk: {
+                try styles.append(a, st);
+                break :blk @intCast(styles.items.len - 1);
+            };
+            var cell: xlsx.Cell = .{ .row = @intCast(r), .col = @intCast(c), .style = sx };
+            if (std.mem.trim(u8, t, " ").len == 0) {
+                if (sx != 0) try cells.append(a, cell);
+                continue;
+            }
             if (sh.valueCell(r, c) and calc.isFormula(t)) {
                 if (try xlsx.formula.fromGraven(a, t, names)) |f| cell.formula = f else values_only += 1;
                 var buf: [256]u8 = undefined;
@@ -116,16 +263,46 @@ pub fn write(a: Allocator, m: *const Model) Allocator.Error!Written {
             } else cell.value = plain(t);
             try cells.append(a, cell);
         };
-        out.* = .{ .name = sh.name, .cells = cells.items };
+        const merges = try a.alloc(xlsx.Merge, sh.merges.items.len);
+        for (sh.merges.items, merges) |g, *mg| mg.* = .{ .row = g.row, .col = g.col, .rows = g.rows, .cols = g.cols };
+        var widths: std.ArrayList(xlsx.Size) = .empty;
+        for (0..sh.gridCols()) |c| if (sh.style.width(c)) |w| try widths.append(a, .{ .index = @intCast(c), .points = w });
+        var heights: std.ArrayList(xlsx.Size) = .empty;
+        for (0..sh.gridRows()) |r| if (sh.style.height(r)) |h| try heights.append(a, .{ .index = @intCast(r), .points = h });
+        out.* = .{ .name = sh.name, .cells = cells.items, .merges = merges, .widths = widths.items, .heights = heights.items };
+        if (sh.style.freeze()) |fz| out.freeze = .{ .row = @intCast(fz[0]), .col = @intCast(fz[1]) };
     }
-    return .{ .bytes = try xlsx.write(a, .{ .sheets = sheets }), .sheets = sheets.len, .values_only = values_only };
+    return .{ .bytes = try xlsx.write(a, .{ .sheets = sheets, .styles = styles.items }), .sheets = sheets.len, .values_only = values_only };
 }
 
-/// A cell's text as a value: a number, TRUE/FALSE, or text (a leading `'`
+/// Grid cell `r`, `c`'s style as Excel's.
+fn cellStyle(a: Allocator, sh: *const model.LegendSheet, r: usize, c: usize) Allocator.Error!xlsx.Style {
+    const s = &sh.style;
+    var st: xlsx.Style = .{};
+    if (s.colour(r, c, "fill")) |v| st.fill = rgb(v);
+    if (s.colour(r, c, "ink")) |v| st.ink = rgb(v);
+    st.bold = s.bold(r, c);
+    if (s.alignment(r, c)) |al| st.alignment = switch (al) {
+        .left => .left,
+        .centre => .centre,
+        .right => .right,
+    };
+    st.format = try codeOf(a, s.format(r, c), s.decimals(r, c));
+    return st;
+}
+
+fn rgb(v: @import("graven_colour").Value) u24 {
+    const c = v.toSrgb();
+    return @as(u24, c.r) << 16 | @as(u24, c.g) << 8 | c.b;
+}
+
+/// A cell's text as a value: a number (typed as a spreadsheet reads it:
+/// `12%`, `$1,234.5`, `2026-12-12`), TRUE/FALSE, or text (a leading `'`
 /// dropped, as a spreadsheet keeps text that would read as a number).
 fn plain(t: []const u8) xlsx.Value {
     const s = std.mem.trim(u8, t, " ");
     if (s.len > 0 and s[0] == '\'') return .{ .text = s[1..] };
+    if (sheet_.numfmt.recognise(s)) |v| return .{ .number = v.value };
     if (std.fmt.parseFloat(f64, s)) |x| {
         if (std.math.isFinite(x)) return .{ .number = x };
     } else |_| {}
@@ -140,8 +317,14 @@ test "xlsx sheets: a worksheet out to a file and back in" {
     const a = arena.allocator();
     var m = Model.init(std.testing.allocator);
     defer m.deinit();
-    _ = try m.addWorksheetGrid("Costs", 3, &.{ "Item", "Each", "Total", "Bolt", "0.25", "=B2*4", "Nut", "0.1", "=SUM(C2,B3)" });
-    _ = try m.addWorksheetGrid("Sum up", 1, &.{"=Costs.C3*2"});
+    _ = try m.addWorksheetGrid("Costs", 3, &.{ "Item", "Each", "Total", "Bolt", "0.25", "=B2*4", "Nut", "0.1", "=SUM(C2,B3)", "Note", "", "" }, &.{.{ .row = 3, .col = 0, .cols = 3 }}, &.{
+        .{ .target = .{ .row = 0, .rows = 1 }, .key = "weight", .value = "bold" },
+        .{ .target = .{ .row = 0, .rows = 1, .col = 0, .cols = 3 }, .key = "fill", .value = "#ffff00" },
+        .{ .target = .{ .col = 1, .cols = 1, .row = 1, .rows = 2 }, .key = "format", .value = "currency" },
+        .{ .target = .{ .col = 2, .cols = 1 }, .key = "width", .value = "90" },
+        .{ .target = .cell(1, 1), .key = "freeze", .value = "yes" },
+    });
+    _ = try m.addWorksheetGrid("Sum up", 1, &.{"=Costs.C3*2"}, &.{}, &.{});
     const w = try write(a, &m);
     try std.testing.expectEqual(@as(usize, 0), w.values_only);
     const book = try xlsx.read(a, w.bytes);
@@ -149,6 +332,7 @@ test "xlsx sheets: a worksheet out to a file and back in" {
     try std.testing.expectEqual(@as(f64, 1), book.sheets[0].cells[5].value.number);
     try std.testing.expectApproxEqAbs(@as(f64, 1.1), book.sheets[0].cells[8].value.number, 1e-12);
     try std.testing.expectEqualStrings("Costs!C3*2", book.sheets[1].cells[0].formula);
+    try std.testing.expectEqual(xlsx.Merge{ .row = 3, .col = 0, .rows = 1, .cols = 3 }, book.sheets[0].merges[0]);
 
     var m2 = Model.init(std.testing.allocator);
     defer m2.deinit();
@@ -156,7 +340,34 @@ test "xlsx sheets: a worksheet out to a file and back in" {
     try std.testing.expectEqual(@as(usize, 2), in.grids.len);
     try std.testing.expectEqualStrings("Sum_up", in.grids[1].name);
     try std.testing.expectEqualStrings("=B2*4", in.grids[0].texts[5]);
-    for (in.grids) |g| _ = try m2.addWorksheetGrid(g.name, g.cols, g.texts);
+    for (in.grids) |g| _ = try m2.addWorksheetGrid(g.name, g.cols, g.texts, g.merges, g.props);
+    try std.testing.expectEqual(@as(usize, 1), m2.sheets.items[0].merges.items.len);
+    const st = &m2.sheets.items[0].style;
+    try std.testing.expect(st.bold(0, 2));
+    try std.testing.expect(!st.bold(1, 2));
+    try std.testing.expectEqual(sheet_.style.Format.currency, st.format(2, 1).?);
+    try std.testing.expectEqual(@as(?f32, 90), st.width(2));
+    try std.testing.expectEqual(@as(usize, 1), st.freeze().?[0]);
+    try std.testing.expectEqual(@as(u24, 0xffff00), rgb(st.colour(0, 1, "fill").?));
+    try std.testing.expect(st.colour(0, 3, "fill") == null);
     var buf: [64]u8 = undefined;
     try std.testing.expectEqualStrings("2.2", m2.sheetFormulaShown(1, 0, 0, &buf) orelse "?");
+}
+
+test "xlsx number formats to Graven's and back" {
+    const F = sheet_.style.Format;
+    try std.testing.expectEqual(NumberFormat{ .format = F.number, .decimals = 2 }, formatOf("#,##0.00").?);
+    try std.testing.expectEqual(NumberFormat{ .format = F.percent, .decimals = 1 }, formatOf("0.0%").?);
+    try std.testing.expectEqual(NumberFormat{ .format = F.currency, .decimals = 2 }, formatOf("[$$-409]#,##0.00;[RED]-[$$-409]#,##0.00").?);
+    try std.testing.expectEqual(NumberFormat{ .format = F.currency, .decimals = 0 }, formatOf("\"$\"#,##0").?);
+    try std.testing.expectEqual(NumberFormat{ .format = F.currency, .decimals = 2 }, formatOf("\\$#,##0.00").?);
+    try std.testing.expectEqual(F.date, formatOf("m/d/yyyy").?.format);
+    try std.testing.expectEqual(F.date, formatOf("yyyy\\-mm\\-dd").?.format);
+    try std.testing.expect(formatOf("General") == null);
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    for ([_]F{ .number, .currency, .percent, .date }) |f| for ([_]?u8{ null, 0, 3 }) |d| {
+        const back = formatOf(try codeOf(arena.allocator(), f, d)).?;
+        try std.testing.expectEqual(f, back.format);
+    };
 }
