@@ -74,6 +74,10 @@ const Parked = struct {
     file_path: @TypeOf(file_path),
     fonts_from: @TypeOf(fonts_from),
     autosave_paused: @TypeOf(autosave_paused),
+    log_base: @TypeOf(log_base),
+    log_fresh: @TypeOf(log_fresh),
+    logged: @TypeOf(logged),
+    log_name: @TypeOf(log_name),
     resolved: @TypeOf(resolved),
     resolved_rev: @TypeOf(resolved_rev),
     resolved_gen: @TypeOf(resolved_gen),
@@ -345,6 +349,19 @@ pub var file_path: ?[]u8 = null;
 
 /// Set when a write was refused or put off; cleared by the next save.
 pub var autosave_paused = false;
+
+/// The recovery log (`recovery_log.zig`): the SHA-256 of the part's file
+/// as last opened or saved, which its log is recorded against.
+pub var log_base: ?[32]u8 = null;
+/// The history no longer matches the file's bytes (its unsaved steps
+/// were recovered): the log holds the whole file.
+pub var log_fresh = false;
+/// The history as the log last had it.
+pub var logged: ?LogState = null;
+/// An untitled part's log's name.
+pub var log_name: ?[8]u8 = null;
+
+pub const LogState = struct { len: usize, last: u32, redo: usize };
 
 pub var hist: history.History = undefined;
 

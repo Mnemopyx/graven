@@ -6,6 +6,7 @@ const canvas_theme = @import("../canvas/theme.zig");
 const browser_pane = @import("../browser_pane.zig");
 const layout = @import("graven_layout");
 const controls = @import("controls.zig");
+const recovery_log = @import("../recovery_log.zig");
 const canvas_navigate = @import("../canvas/navigate.zig");
 
 pub fn general() void {
@@ -24,24 +25,25 @@ pub fn general() void {
     controls.note("Where a new project's folder is made (files.projects_folder in the shared settings).", 5);
     controls.heading("Saving", 6);
     {
-        const steps = [_]u32{ 0, 1, 2, 5, 10, 15, 30 };
-        const names = [_][]const u8{ "Never", "Every minute", "Every 2 minutes", "Every 5 minutes", "Every 10 minutes", "Every 15 minutes", "Every 30 minutes" };
+        const steps = [_]u32{ 2, 10, 30, 60, 300, 0 };
+        const names = [_][]const u8{ "Every 2 seconds", "Every 10 seconds", "Every 30 seconds", "Every minute", "Every 5 minutes", "Never" };
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 7, .margin = .{ .y = 3 } });
         defer row.deinit();
-        controls.rowName("Autosave");
-        var k: usize = 2;
-        for (steps, 0..) |m, j| if (m == app.autosave_minutes) {
+        controls.rowName("Recovery log");
+        var k: usize = 0;
+        for (steps, 0..) |m, j| if (m == recovery_log.every_seconds) {
             k = j;
         };
         if (app.tdropdown(@src(), &names, .{ .choice = &k }, .{}, .{ .min_size_content = .{ .w = 220 } })) {
-            app.autosave_minutes = steps[k];
+            recovery_log.every_seconds = steps[k];
             if (app.prefs_store) |*ps| {
-                ps.put("files.autosave_minutes", .{ .integer = steps[k] }, .shared);
+                ps.put("files.recovery_seconds", .{ .integer = steps[k] }, .local);
                 if (ps.save(dvui.io)) |msg| app.tell(msg);
             }
         }
     }
-    controls.note("Autosave writes the document itself; Graven keeps no hidden recovery files.", 8);
+    controls.note("A file changes only when you save it. Until then, what you have done is kept in the recovery log in the work folder, on this computer: if Graven ends without saving, your changes are offered back when you open the file again.", 8);
+    if (recovery_log.trouble) |t| controls.note(t, 21);
     controls.heading("This computer", 9);
     @import("work_folder.zig").rows(10);
     controls.note("Saves are put together here before they are written where you save them, and the recovery log is kept here. It must be on this computer's own disk, not in memory or across a network, with room for your largest file. This computer's setting only (files.work_folder in its local settings).", 20);

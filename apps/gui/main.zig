@@ -88,6 +88,7 @@ const ribbon_pane = @import("ribbon_pane.zig");
 const title_bar = @import("title_bar.zig");
 const doc = @import("doc.zig");
 const settings_work_folder = @import("settings/work_folder.zig");
+const recovery_log = @import("recovery_log.zig");
 const canvas_dims = @import("canvas/dims.zig");
 const canvas_grids = @import("canvas/grids.zig");
 const canvas_pointer = @import("canvas/pointer.zig");
@@ -2549,7 +2550,7 @@ fn startChoices() void {
     const ar = dvui.currentWindow().arena();
     const projects_at = projectsFolderShown(ar);
     const sub = std.fmt.allocPrint(ar, "{s} {s}", .{ i18n.text("In"), projects_at }) catch "";
-    const tip = std.fmt.allocPrint(ar, "{s} {s}. {s}", .{ i18n.text("A new project: a folder of its own in"), projects_at, i18n.text("A part in it with a canvas in millimeters (I: in inches), autosaved from the start. The folder for new projects is files.projects_folder in the settings.") }) catch "";
+    const tip = std.fmt.allocPrint(ar, "{s} {s}. {s}", .{ i18n.text("A new project: a folder of its own in"), projects_at, i18n.text("A part in it with a canvas in millimeters (I: in inches); until you save it, changes are kept in the recovery log. The folder for new projects is files.projects_folder in the settings.") }) catch "";
     if (startRow(.file_plus, "New project", sub, "M", 1, false, tip)) newProjectWork(.mm);
     if (startRow(.folder_open, "Open…", "A project; a part opens into a project", "O", 3, false, "A project (its folder or its graven-project.toml), or a part: a part is brought into a project, made for it or chosen")) proceed(.open);
     // What is left of the pane: the recent files, then the examples, each
@@ -4019,7 +4020,7 @@ fn frame() !dvui.App.Result {
     defer root.deinit();
     // Undo and redo take their keys before any widget does.
     historyKeys(root.data());
-    autosaveTick(root.data().id);
+    recovery_log.tick(root.data().id);
     // The fonts window, a window of its own, while open.
     fontwin.window(fontHost(), doc.state.gpa);
     // The Browser inspects (a developer tool) only in developer mode.
@@ -4037,7 +4038,10 @@ fn frame() !dvui.App.Result {
         logStatus();
         savePrefsIfChanged();
         updateWindowTitle();
-        if (quit_now) return .close;
+        if (quit_now) {
+            recovery_log.finish();
+            return .close;
+        }
         return .ok;
     }
 
@@ -4087,7 +4091,10 @@ fn frame() !dvui.App.Result {
     if (!canvas_prompt and !doc.state.model.isEmptyPart()) ribbon_pane.ribbonDrops();
     savePrefsIfChanged();
     updateWindowTitle();
-    if (quit_now) return .close;
+    if (quit_now) {
+        recovery_log.finish();
+        return .close;
+    }
     // Ghosts answer the pointer on their tabs when hot edges are on;
     // auto-hide panes always. Then the slides, and the hot corners.
     // The Browser held in while no view is open (derived: once a tab opens
@@ -4271,9 +4278,10 @@ fn saveAsName() []const u8 {
 //
 // A save appends a segment to the document's file when the file is as this
 // run left it, and otherwise writes the whole file beside it and renames
-// it over it. Every few minutes (`files.autosave_minutes` in the config, 0
-// for never) the steps since the last write are appended as unsaved work,
-// which a later run can recover if this one ends without saving. Before
+// it over it. Nothing is written to it until a save (Mnemopyx,
+// 2026-12-13): what was done since is kept in the recovery log
+// (`recovery_log.zig`), which a later run offers back if this one ends
+// without saving. Before
 // every write the file is read again: if another run (or anything else)
 // has written to it, nothing is written and the user decides.
 
@@ -4286,6 +4294,11 @@ fn initWriter() void {
     dvui.io.random(&random);
     const device = platform.hostName(&device_buf);
     this_run = .{ .id = history.writerId(random), .device = device, .tool = history.tool_version };
+}
+
+/// This run as a writer (`recovery_log`).
+pub fn thisRun() history.Writer {
+    return this_run;
 }
 
 pub fn nowSeconds() i64 {
@@ -4301,7 +4314,6 @@ pub fn stamp(buf: []u8, seconds: i64, sep: u8) []const u8 {
     return std.fmt.bufPrint(buf, "{d}-{d:0>2}-{d:0>2} {d:0>2}{c}{d:0>2}", .{ yd.year, md.month.numeric(), md.day_index + 1, ds.getHoursIntoDay(), sep, ds.getMinutesIntoHour() }) catch "";
 }
 
-pub var autosave_minutes: u32 = 2;
 /// Another run has written to the file: the write of this kind waits for
 /// the user's choice.
 pub var contention: ?history.WriteKind = null;
@@ -4419,6 +4431,12 @@ fn writeTo(path: []const u8, kind: history.WriteKind, fresh_asked: bool) bool {
         return false;
     }
     history.wrote(&doc.hist, &w);
+    // What the recovery log is recorded against from now on; a save
+    // leaves nothing for it to keep.
+    recovery_log.noteBase(path);
+    doc.log_fresh = false;
+    doc.logged = null;
+    if (kind == .save) recovery_log.dropCurrent();
     if (kind == .save) {
         setFilePath(path);
         doc.autosave_paused = false;
@@ -4430,27 +4448,6 @@ fn writeTo(path: []const u8, kind: history.WriteKind, fresh_asked: bool) bool {
         proceed(p);
     };
     return true;
-}
-
-/// Every `autosave_minutes`, the steps since the last write go to the
-/// file as unsaved work.
-fn autosaveTick(id: dvui.Id) void {
-    if (autosave_minutes == 0) return;
-    if (dvui.timerDone(id)) autosave();
-    if (dvui.timerDoneOrNone(id)) dvui.timer(id, @intCast(@as(u64, autosave_minutes) * 60 * std.time.us_per_s));
-}
-
-fn autosave() void {
-    const path = doc.file_path orelse return;
-    // A read-only file is never autosaved: changes stay in memory until
-    // it is saved under another name.
-    if (doc.hist.read_only) return;
-    if (doc.autosave_paused or canvas_prompt or contention != null or recovery != null) return;
-    if (!history.changedSinceWrite(&doc.hist)) return;
-    if (writeTo(path, .autosave, false)) {
-        var tb: [32]u8 = undefined;
-        tell(std.fmt.bufPrint(&status_buf, "Autosaved at {s} UTC (unsaved until you save). ", .{stamp(&tb, nowSeconds(), ':')[11..]}) catch "Autosaved. ");
-    }
 }
 
 pub var status_buf: [256]u8 = undefined;
@@ -4863,7 +4860,11 @@ fn openDocument(path: []const u8) void {
         return;
     };
     defer doc.state.gpa.free(bytes);
-    var opened = history.openFile(doc.state.gpa, bytes) catch |err| {
+    // Changes a run that ended without saving left for this file, offered
+    // back if it is the very file they were recorded against.
+    const with_log = recovery_log.recover(doc.state.gpa, path, bytes);
+    defer if (with_log) |b| doc.state.gpa.free(b);
+    var opened = history.openFile(doc.state.gpa, with_log orelse bytes) catch |err| {
         doc.state.status = switch (err) {
             error.BadFile, error.NoModel => "That is not a Graven document. ",
             error.TooNew => "That document is from a newer Graven. ",
@@ -5055,6 +5056,9 @@ fn install(opened: *history.Opened, path: []const u8) void {
     loadViews(opened.views);
     setFilePath(path);
     doc.autosave_paused = false;
+    recovery_log.noteBase(path);
+    doc.log_fresh = false;
+    doc.logged = null;
     canvas_images.loadLinkedImages(path);
     if (doc.hist.read_only) noteReadOnly(doc.state.file_name);
     dvui.refresh(null, @src(), null);
@@ -5090,7 +5094,7 @@ fn readOnlyPrompt() void {
     else
         dvui.label(@src(), "{s} and {d} more are read-only", .{ read_only_name, read_only_notice - 1 }, .{ .font = dvui.Font.theme(.heading) });
     dvui.labelNoFmt(@src(), "You can change it here, but nothing is written to its file:", .{}, .{ .margin = .{ .y = 6 } });
-    dvui.labelNoFmt(@src(), "autosave is off until you save it under another name.", .{}, .{});
+    dvui.labelNoFmt(@src(), "save it under another name to keep your changes.", .{}, .{});
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .{ .y = 10 } });
     defer row.deinit();
     keyButton(@src(), "save-as", 0, .{});
@@ -5149,7 +5153,12 @@ fn recoveryPrompt() void {
 /// run, so no file mixes two runs' unsaved work.
 fn finishRecovery(rec: anytype, kind: history.WriteKind) void {
     install(&rec.opened, rec.path);
-    _ = writeTo(rec.path, kind, true);
+    if (recovery_log.offered != null) {
+        // From the recovery log: the file is not written (it is saved
+        // only when the user saves); kept changes stay in the log, whole.
+        recovery_log.answered();
+        doc.log_fresh = kind != .save;
+    } else _ = writeTo(rec.path, kind, true);
     doc.state.gpa.free(rec.path);
     recovery = null;
 }
@@ -5981,8 +5990,8 @@ fn loadPrefs() void {
         projects_folder_pref = doc.state.gpa.dupe(u8, v.string) catch null;
     };
     if (ps.get("files.work_folder")) |v| if (v == .string) settings_work_folder.load(v.string);
-    if (ps.get("files.autosave_minutes")) |v| if (v == .integer) {
-        autosave_minutes = @intCast(std.math.clamp(v.integer, 0, 30));
+    if (ps.get("files.recovery_seconds")) |v| if (v == .integer) {
+        recovery_log.every_seconds = @intCast(std.math.clamp(v.integer, 0, 600));
     };
     if (ps.get("canvas.units")) |v| if (v == .string) if (std.meta.stringToEnum(layout.model.Units, v.string)) |u| {
         last_units = u;
@@ -11901,6 +11910,7 @@ const handlers_shell = [_]ButtonHandler{
             const p = leave_prompt orelse return;
             leave_prompt = null;
             discardAutosaved();
+            recovery_log.dropCurrent();
             proceed(p);
         }
     }.f),

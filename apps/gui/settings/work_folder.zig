@@ -86,8 +86,10 @@ pub fn show() void {
         const url = std.fmt.bufPrintSentinel(&b, "file://{s}", .{folder}, 0) catch return;
         if (dvui.backend.c.SDL_OpenURL(url.ptr)) return;
     }
-    var b: [std.fs.max_path_bytes + 64]u8 = undefined;
-    app.tell(std.fmt.bufPrint(&b, "The work folder is {s}. ", .{folder}) catch "The work folder could not be shown. ");
+    const S = struct {
+        var b: [std.fs.max_path_bytes + 64]u8 = undefined;
+    };
+    app.tell(std.fmt.bufPrint(&S.b, "The work folder is {s}. ", .{folder}) catch "The work folder could not be shown. ");
 }
 
 /// The field last typed in.

@@ -571,7 +571,7 @@ pub const all = [_]Element{
     .{ .id = "settings.section", .kind = .button, .label = "Section", .tip = "A section of the settings" },
     .{ .id = "settings.units-for-new-parts", .kind = .choice, .label = "Units for new parts" },
     .{ .id = "settings.projects-folder", .kind = .value, .label = "Projects folder" },
-    .{ .id = "settings.autosave", .kind = .choice, .label = "Autosave" },
+    .{ .id = "settings.recovery-log", .kind = .choice, .label = "Recovery log", .tip = "How often what you have done since saving is written to the recovery log, on this computer" },
     .{ .id = "settings.work-folder", .kind = .field, .label = "Work folder", .tip = "Where saves are staged and the recovery log kept: this computer's own disk" },
     .{ .id = "settings.show-work-folder", .kind = .button, .label = "Show the folder", .tip = "Open the work folder in the file manager" },
     .{ .id = "settings.check-work-folder", .kind = .button, .label = "Check again", .tip = "Check the work folder again: writable, local, not in memory, with room" },

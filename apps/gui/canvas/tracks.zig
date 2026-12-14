@@ -594,8 +594,11 @@ fn eachBoundary(k: anytype) void {
                 rings.appendSlice(a, one.rings) catch {};
             }
             var bd: Boundary = if (rings.items.len > 0) .{ .rings = rings.items } else Boundary.box(a, b) catch continue;
+            // Laid out before an edit removed it (the placement is a frame
+            // behind): nothing to consider.
+            if (pa.index >= doc.state.model.panels.items[ai].art.items.len) continue;
             // A figure's with a wrap: its border.
-            if (pa.index < doc.state.model.panels.items[ai].art.items.len) {
+            {
                 const ma = doc.state.model.panels.items[ai].art.items[pa.index];
                 if (ma.figure != .none and ma.border.fractions() != null) {
                     if (ma.borderOutline(a)) |ol| {
