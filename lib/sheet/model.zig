@@ -105,6 +105,12 @@ pub const LegendSheet = struct {
     /// its own so it can shrink as Excel's do when rows or columns at its
     /// ends are removed.
     kept_ranges: std.ArrayList(KeptRange) = .empty,
+    /// Structured facets (`core.facet.node`): what a file it came from
+    /// holds that Graven does not yet handle (an .xlsx sheet's
+    /// conditional formats, validations, links, comments …), kept for
+    /// export (Mnemopyx, 2026-12-14). Cells they name are held by row and
+    /// column IDs, kept in step with every row and column edit.
+    facets: std.ArrayList(FacetNode) = .empty,
     /// Bumped by every move of content (`moveCells`): the cells' places
     /// changed with no row or column added or removed. Never saved.
     moves: u32 = 0,
@@ -183,6 +189,86 @@ pub const LegendSheet = struct {
                 if (to != .none) end[i] = to;
             }
         }
+    }
+
+    /// `shrinkRanges` for the areas facets name: an end on the row or
+    /// column at `at`, being removed, moved to the next one inside; an
+    /// area of that row or column alone keeps naming it (gone: whoever
+    /// reads the facet leaves it out, an element of no cells too). Nodes
+    /// changed are copied (an edit's inverse holds the old ones).
+    fn shrinkFacets(sh: *LegendSheet, al: Allocator, ax: Axis, at: usize) Allocator.Error!void {
+        const t = sh.trackAt(ax, at);
+        if (t == .none) return;
+        const before = if (at > 0) sh.trackAt(ax, at - 1) else .none;
+        const after = sh.trackAt(ax, at + 1);
+        const i: usize = @intFromEnum(ax);
+        for (sh.facets.items) |*n| {
+            const touched = for (n.attrs) |at_| {
+                if (at_.value == .area and (at_.value.area.a[i] == t or at_.value.area.b[i] == t)) break true;
+            } else false;
+            if (!touched) continue;
+            var attrs: std.ArrayList(core.facet.node.Attr) = .empty;
+            for (n.attrs) |at_| {
+                if (at_.value != .area) {
+                    try attrs.append(al, at_);
+                    continue;
+                }
+                var ar = at_.value.area;
+                const ra = sh.rankOf(ax, ar.a[i]);
+                const rb = sh.rankOf(ax, ar.b[i]);
+                // Of that row or column alone: left naming it, gone with it
+                // (as a formula's `#REF!`).
+                if (ra != null and rb != null and ra.? != rb.?) {
+                    for ([_]*[2]Id{ &ar.a, &ar.b }, [_]usize{ ra.?, rb.? }, [_]usize{ rb.?, ra.? }) |e, mine, other| {
+                        if (e[i] != t) continue;
+                        const to = if (mine < other) after else before;
+                        if (to != .none) e[i] = to;
+                    }
+                }
+                try attrs.append(al, .{ .name = at_.name, .value = .{ .area = ar } });
+            }
+            n.attrs = attrs.items;
+        }
+    }
+
+    /// Cells by position as cells by row and column IDs (`Area`); null
+    /// if an end lies past the table (kept by position then).
+    pub fn areaOf(sh: *const LegendSheet, p: core.facet.node.Place) ?core.facet.node.Area {
+        var ar: core.facet.node.Area = .{};
+        const ends = [2][2]u32{ .{ p.row, p.rows }, .{ p.col, p.cols } };
+        for (ends, 0..) |e, i| {
+            if (e[1] == 0) {
+                if (e[0] != 0) return null;
+                continue;
+            }
+            const ax: Axis = @enumFromInt(i);
+            ar.a[i] = sh.trackAt(ax, e[0]);
+            ar.b[i] = sh.trackAt(ax, e[0] + e[1] - 1);
+            if (ar.a[i] == .none or ar.b[i] == .none) return null;
+        }
+        return ar;
+    }
+
+    /// Area `ar` by position now; null once a row or column it names is
+    /// gone.
+    pub fn placeOf(sh: *const LegendSheet, ar: core.facet.node.Area) ?core.facet.node.Place {
+        var p: core.facet.node.Place = .{};
+        for (0..2) |i| {
+            if (ar.a[i] == .none) continue;
+            const ax: Axis = @enumFromInt(i);
+            const x = sh.rankOf(ax, ar.a[i]) orelse return null;
+            const y = sh.rankOf(ax, ar.b[i]) orelse return null;
+            const lo = @min(x, y);
+            const n: u32 = @intCast(@max(x, y) - lo + 1);
+            if (i == 0) {
+                p.row = @intCast(lo);
+                p.rows = n;
+            } else {
+                p.col = @intCast(lo);
+                p.cols = n;
+            }
+        }
+        return p;
     }
 
     /// The block from grid `row`, `col`, `rows` by `cols` moved so its
@@ -496,6 +582,7 @@ pub const LegendSheet = struct {
     pub fn removeColumn(sh: *LegendSheet, al: Allocator, col: usize) Allocator.Error!void {
         try sh.ensureTracks(al);
         sh.shrinkRanges(.cols, col + 1);
+        try sh.shrinkFacets(al, .cols, col + 1);
         try sh.removeTrack(al, .cols, col + 1);
         if (col + 1 < sh.width) sh.width -= 1;
         if (col + 1 < sh.formats.items.len) _ = sh.formats.orderedRemove(col + 1);
@@ -531,6 +618,7 @@ pub const LegendSheet = struct {
     pub fn removeRow(sh: *LegendSheet, al: Allocator, row: usize) Allocator.Error!void {
         try sh.ensureTracks(al);
         sh.shrinkRanges(.rows, row + 1);
+        try sh.shrinkFacets(al, .rows, row + 1);
         try sh.removeTrack(al, .rows, row + 1);
         _ = sh.grid.orderedRemove(row + 1);
         try sh.shiftAll(al, false, row + 1, -1);
@@ -586,6 +674,7 @@ pub const LegendSheet = struct {
             .merges = try al.dupe(CellMerge, sh.merges.items),
             .style = try al.dupe(@import("style.zig").Prop, sh.style.props.items),
             .kept_ranges = try al.dupe(KeptRange, sh.kept_ranges.items),
+            .facets = try al.dupe(FacetNode, sh.facets.items),
             .cells = try sh.cells.toFile(al),
             .width = sh.width,
         };
@@ -603,6 +692,8 @@ pub const LegendSheet = struct {
         try sh.style.props.appendSlice(al, x.style);
         sh.kept_ranges = .empty;
         try sh.kept_ranges.appendSlice(al, x.kept_ranges);
+        sh.facets = .empty;
+        try sh.facets.appendSlice(al, x.facets);
         sh.cells = Cells.fromFile(x.cells, al) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             else => unreachable,
@@ -958,6 +1049,8 @@ pub const RefTarget = struct {
     }
 };
 
+pub const FacetNode = core.facet.Node;
+
 /// A range formulas name, kept by its ID (`LegendSheet.kept_ranges`):
 /// two corner cells (row ID, column ID), or for whole rows the two rows
 /// (`a[0]`, `b[0]`), for whole columns the two columns (`a[1]`, `b[1]`).
@@ -1027,6 +1120,7 @@ pub const Snapshot = struct {
     merges: []const CellMerge = &.{},
     style: []const @import("style.zig").Prop = &.{},
     kept_ranges: []const KeptRange = &.{},
+    facets: []const FacetNode = &.{},
     cells: CellsFile = .{},
     width: u32 = 0,
 };

@@ -441,7 +441,9 @@ pub fn read(a: Allocator, styles: []const u8, theme: *const [12]u24) Allocator.E
 
 /// `xl/styles.xml` holding `styles` (index 0 should be the default), in
 /// `a`.
-pub fn write(a: Allocator, styles: []const Style) Allocator.Error![]u8 {
+/// `dxfs`: differential styles (conditional formats'), each a `<dxf>`
+/// element as written.
+pub fn write(a: Allocator, styles: []const Style, dxfs: []const []const u8) Allocator.Error![]u8 {
     var out: std.ArrayList(u8) = .empty;
     try out.appendSlice(a,
         \\<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -610,7 +612,13 @@ pub fn write(a: Allocator, styles: []const Style) Allocator.Error![]u8 {
         if (unlocked or hidden) try out.print(a, "<protection locked=\"{s}\" hidden=\"{s}\"/>", .{ if (unlocked) "0" else "1", if (hidden) "1" else "0" });
         try out.appendSlice(a, "</xf>");
     }
-    try out.appendSlice(a, "</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>");
+    try out.appendSlice(a, "</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>");
+    if (dxfs.len > 0) {
+        try out.print(a, "<dxfs count=\"{d}\">", .{dxfs.len});
+        for (dxfs) |d| try out.appendSlice(a, d);
+        try out.appendSlice(a, "</dxfs>");
+    }
+    try out.appendSlice(a, "</styleSheet>");
     return out.toOwnedSlice(a);
 }
 
@@ -629,7 +637,7 @@ test "xlsx styles: written and read back; theme tints" {
         .{ .kept = &.{ .{ .key = "font.italic", .value = "yes" }, .{ .key = "font.name", .value = "Arial" }, .{ .key = "font.size", .value = "14" }, .{ .key = "fill.pattern", .value = "lightUp" }, .{ .key = "fill.colour", .value = "#0070C0" }, .{ .key = "align.vertical", .value = "top" }, .{ .key = "align.wrap", .value = "yes" }, .{ .key = "protection.locked", .value = "no" } } },
         .{ .border = .{ .left = .thin }, .kept = &.{ .{ .key = "border.left-colour", .value = "#FF0000" }, .{ .key = "border.diagonal", .value = "thin" }, .{ .key = "border.diagonal-dir", .value = "down" } } },
     };
-    const x = try write(a, &want);
+    const x = try write(a, &want, &.{});
     const theme = themeColours("");
     const got = try read(a, x, &theme);
     try std.testing.expectEqual(want.len, got.len);

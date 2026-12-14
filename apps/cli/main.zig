@@ -751,7 +751,7 @@ fn importXlsx(init: std.process.Init, in_path: []const u8, out_path: []const u8)
         std.debug.print("{s}: not read ({s})\n", .{ in_path, @errorName(err) });
         std.process.exit(1);
     };
-    for (in.grids) |g| _ = try m.addWorksheetGrid(g.name, g.cols, g.texts, g.merges, g.props);
+    for (in.grids) |g| _ = try m.addWorksheetGrid(g.name, g.cols, g.texts, g.merges, g.props, g.facets);
     const out = try layout.native.archive.write(gpa, &m, .{ .title = std.fs.path.stem(in_path) }, "");
     defer gpa.free(out);
     try cwd.writeFile(io, .{ .sub_path = out_path, .data = out });

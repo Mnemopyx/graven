@@ -9635,7 +9635,7 @@ pub const Model = struct {
         try m.syncSheets();
     }
 
-    pub fn addWorksheetGrid(m: *Model, name: []const u8, cols: usize, texts: []const []const u8, merges: []const CellMerge, style: []const sheet_style.Prop) Error!ObjectId {
+    pub fn addWorksheetGrid(m: *Model, name: []const u8, cols: usize, texts: []const []const u8, merges: []const CellMerge, style: []const sheet_style.Prop, facets: []const sheet_model_.FacetNode) Error!ObjectId {
         if (cols == 0) return error.BadValue;
         const rows = (texts.len + cols - 1) / cols;
         const base = if (std.mem.trim(u8, name, " ").len > 0) std.mem.trim(u8, name, " ") else "Sheet";
@@ -9661,6 +9661,18 @@ pub const Model = struct {
         }
         // Its style, each property as given (unknown keys kept).
         for (style) |p| try sh.style.props.append(m.a(), .{ .target = p.target, .key = try m.a().dupe(u8, p.key), .value = try m.a().dupe(u8, p.value) });
+        // Its structured facets, cells by position now held by row and
+        // column IDs (past the grid: by position still).
+        try sh.ensureTracks(m.a());
+        for (facets) |f| {
+            const attrs = try m.a().alloc(@import("graven_core").facet.node.Attr, f.attrs.len);
+            for (f.attrs, attrs) |x, *y| y.* = .{ .name = try m.a().dupe(u8, x.name), .value = switch (x.value) {
+                .text => |t| .{ .text = try m.a().dupe(u8, t) },
+                .place => |pl| if (sh.areaOf(pl)) |ar| .{ .area = ar } else x.value,
+                else => x.value,
+            } };
+            try sh.facets.append(m.a(), .{ .depth = f.depth, .name = try m.a().dupe(u8, f.name), .attrs = attrs, .text = try m.a().dupe(u8, f.text) });
+        }
         try m.sheets.append(m.a(), sh);
         m.revision += 1;
         try m.syncSheets();

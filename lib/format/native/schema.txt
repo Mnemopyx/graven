@@ -1664,6 +1664,7 @@ model.LegendSheet struct
   col_ids: []id u128 (read only: old_col_ids)
   tail_ids: []id u128 (read only: old_tail_ids)
   kept_ranges: []model.KeptRange
+  facets: []facet.node.Node
 
 model.SheetRow struct
   id: id u32
@@ -1751,6 +1752,33 @@ model.KeptRange struct
     | cells
     | rows
     | cols
+  a: [2]id u128
+  b: [2]id u128
+
+facet.node.Node struct
+  depth: u16
+  name: bytes
+  attrs: []facet.node.Attr
+  text: bytes
+
+facet.node.Attr struct
+  name: bytes
+  value: facet.node.Value
+
+facet.node.Value union
+  | text: bytes
+  | number: f64
+  | flag: bool
+  | place: facet.node.Place
+  | area: facet.node.Area
+
+facet.node.Place struct
+  row: u32
+  col: u32
+  rows: u32
+  cols: u32
+
+facet.node.Area struct
   a: [2]id u128
   b: [2]id u128
 

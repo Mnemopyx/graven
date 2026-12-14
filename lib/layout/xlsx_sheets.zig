@@ -24,7 +24,14 @@ pub const Grid = struct {
     /// Its style: fills, ink, weight, alignment, number formats, widths,
     /// heights, frozen panes (`style.zig`'s keys).
     props: []const Prop = &.{},
+    /// What the file holds that Graven does not handle, as structured
+    /// facets (`core.facet.node`; cells by position until the sheet's
+    /// rows and columns have IDs).
+    facets: []const FacetNode = &.{},
 };
+
+const FacetNode = sheet_.model.FacetNode;
+const node_ = @import("graven_core").facet.node;
 
 pub const Imported = struct {
     grids: []const Grid,
@@ -88,7 +95,7 @@ pub fn read(a: Allocator, m: *const Model, bytes: []const u8) xlsx.ReadError!Imp
             // Text that would read as a formula or a number kept as text.
             .text => |t| if (t.len > 0 and (t[0] == '=' or isNumber(t))) try std.fmt.allocPrint(a, "'{s}", .{t}) else t,
         };
-        g.* = .{ .name = nm.graven, .cols = cols, .texts = texts, .merges = merges, .props = try propsOf(a, book.styles, sh) };
+        g.* = .{ .name = nm.graven, .cols = cols, .texts = texts, .merges = merges, .props = try propsOf(a, book.styles, sh), .facets = try facetsOf(a, sh.kept) };
     }
     // Formulas, the file's defined names read: a named row meeting a
     // named column as `Sheet.Row.Column`, other names as what they stand
@@ -102,8 +109,234 @@ pub fn read(a: Allocator, m: *const Model, bytes: []const u8) xlsx.ReadError!Imp
         };
     }
     out.names = book.names.len;
+    try keepNames(a, &book, grids);
     out.grids = grids;
     return out;
+}
+
+/// A worksheet's kept elements as facet nodes (`xlsx.` before each
+/// top-level name): `sqref` and `ref` as places, one attribute each.
+fn facetsOf(a: Allocator, nodes: []const xlsx.kept.Node) Allocator.Error![]const FacetNode {
+    const out = try a.alloc(FacetNode, nodes.len);
+    for (nodes, out) |n, *f| {
+        var attrs: std.ArrayList(node_.Attr) = .empty;
+        for (n.attrs) |at| {
+            if (std.mem.eql(u8, at.name, "sqref") or std.mem.eql(u8, at.name, "ref")) {
+                var it = std.mem.tokenizeScalar(u8, at.value, ' ');
+                var all = true;
+                var places: std.ArrayList(node_.Attr) = .empty;
+                while (it.next()) |tok| {
+                    const p = placeOfText(tok) orelse {
+                        all = false;
+                        break;
+                    };
+                    try places.append(a, .{ .name = at.name, .value = .{ .place = p } });
+                }
+                if (all and places.items.len > 0) {
+                    try attrs.appendSlice(a, places.items);
+                    continue;
+                }
+            }
+            try attrs.append(a, .{ .name = at.name, .value = .{ .text = at.value } });
+        }
+        f.* = .{ .depth = n.depth, .name = if (n.depth == 0) try std.fmt.allocPrint(a, "xlsx.{s}", .{n.name}) else n.name, .attrs = attrs.items, .text = n.text };
+    }
+    return out;
+}
+
+/// `A1`, `B2:C9`, `$A$1:$C$4`, whole columns `A:C`, whole rows `2:5`.
+fn placeOfText(t: []const u8) ?node_.Place {
+    const c = std.mem.indexOfScalar(u8, t, ':');
+    const x = if (c) |k| t[0..k] else t;
+    const y = if (c) |k| t[k + 1 ..] else t;
+    if (xlsx.formula.parseRef(x)) |p| {
+        const q = xlsx.formula.parseRef(y) orelse return null;
+        return .{ .row = @min(p.row, q.row), .col = @min(p.col, q.col), .rows = @max(p.row, q.row) - @min(p.row, q.row) + 1, .cols = @max(p.col, q.col) - @min(p.col, q.col) + 1 };
+    }
+    if (c == null) return null;
+    if (colOf(x)) |p| {
+        const q = colOf(y) orelse return null;
+        return .{ .col = @min(p, q), .cols = @max(p, q) - @min(p, q) + 1 };
+    }
+    const p = rowOf(x) orelse return null;
+    const q = rowOf(y) orelse return null;
+    return .{ .row = @min(p, q), .rows = @max(p, q) - @min(p, q) + 1 };
+}
+
+fn colOf(t: []const u8) ?u32 {
+    const s = std.mem.trimStart(u8, t, "$");
+    if (s.len == 0 or s.len > 3) return null;
+    var n: u32 = 0;
+    for (s) |ch| {
+        if (!std.ascii.isAlphabetic(ch)) return null;
+        n = n * 26 + (std.ascii.toUpper(ch) - 'A' + 1);
+    }
+    return n - 1;
+}
+
+fn rowOf(t: []const u8) ?u32 {
+    const n = std.fmt.parseInt(u32, std.mem.trimStart(u8, t, "$"), 10) catch return null;
+    return if (n == 0) null else n - 1;
+}
+
+/// Place `p` as the file writes it (`$` before each part when `abs`).
+fn placeText(a: Allocator, out: *std.ArrayList(u8), p: node_.Place, abs: bool) Allocator.Error!void {
+    const d: []const u8 = if (abs) "$" else "";
+    if (p.rows == 0 and p.cols == 0) return;
+    if (p.rows == 0) {
+        var l: std.ArrayList(u8) = .empty;
+        try xlsx.formula.printRef(a, &l, .{ .row = 0, .col = p.col });
+        const c0 = std.mem.trimEnd(u8, l.items, "0123456789");
+        l = .empty;
+        try xlsx.formula.printRef(a, &l, .{ .row = 0, .col = p.col + p.cols - 1 });
+        return out.print(a, "{s}{s}:{s}{s}", .{ d, c0, d, std.mem.trimEnd(u8, l.items, "0123456789") });
+    }
+    if (p.cols == 0) return out.print(a, "{s}{d}:{s}{d}", .{ d, p.row + 1, d, p.row + p.rows });
+    try xlsx.formula.printRef(a, out, .{ .row = p.row, .col = p.col, .abs_row = abs, .abs_col = abs });
+    if (p.rows == 1 and p.cols == 1) return;
+    try out.append(a, ':');
+    try xlsx.formula.printRef(a, out, .{ .row = p.row + p.rows - 1, .col = p.col + p.cols - 1, .abs_row = abs, .abs_col = abs });
+}
+
+/// The file's defined names, every one, as `xlsx.definedName` facets:
+/// on the sheet their cells are on (`ref`, one per area), else on the
+/// sheet they are local to (or the first) with their `formula`. Export
+/// writes them back unless a name it makes itself is the same.
+fn keepNames(a: Allocator, book: *const xlsx.Book, grids: []Grid) Allocator.Error!void {
+    if (grids.len == 0) return;
+    const extra = try a.alloc(std.ArrayList(FacetNode), grids.len);
+    for (extra) |*e| e.* = .empty;
+    for (book.names) |dn| {
+        var attrs: std.ArrayList(node_.Attr) = .empty;
+        try attrs.append(a, .{ .name = "name", .value = .{ .text = dn.name } });
+        if (dn.sheet != null) try attrs.append(a, .{ .name = "local", .value = .{ .flag = true } });
+        if (dn.hidden) try attrs.append(a, .{ .name = "hidden", .value = .{ .flag = true } });
+        const local: usize = if (dn.sheet) |ls| sheetIndex(book, ls) orelse 0 else 0;
+        var on: ?usize = null;
+        var refs: std.ArrayList(node_.Attr) = .empty;
+        var it = std.mem.splitScalar(u8, dn.text, ',');
+        const ok = while (it.next()) |piece| {
+            const t = std.mem.trim(u8, piece, " ");
+            const bang = std.mem.lastIndexOfScalar(u8, t, '!') orelse break false;
+            var sn = t[0..bang];
+            if (sn.len >= 2 and sn[0] == '\'' and sn[sn.len - 1] == '\'') sn = try std.mem.replaceOwned(u8, a, sn[1 .. sn.len - 1], "''", "'");
+            const k = sheetIndex(book, sn) orelse break false;
+            if (on != null and on.? != k) break false;
+            on = k;
+            const p = placeOfText(t[bang + 1 ..]) orelse break false;
+            try refs.append(a, .{ .name = "ref", .value = .{ .place = p } });
+        } else refs.items.len > 0;
+        if (ok) try attrs.appendSlice(a, refs.items) else try attrs.append(a, .{ .name = "formula", .value = .{ .text = dn.text } });
+        const at = if (ok) on.? else local;
+        if (ok and dn.sheet != null and on.? != local) {
+            // Local to another sheet than its cells': kept as written.
+            attrs.items.len -= refs.items.len;
+            try attrs.append(a, .{ .name = "formula", .value = .{ .text = dn.text } });
+            try extra[local].append(a, .{ .name = "xlsx.definedName", .attrs = attrs.items });
+            continue;
+        }
+        try extra[at].append(a, .{ .name = "xlsx.definedName", .attrs = attrs.items });
+    }
+    for (grids, extra) |*g, e| if (e.items.len > 0) {
+        g.facets = try std.mem.concat(a, FacetNode, &.{ g.facets, e.items });
+    };
+}
+
+fn sheetIndex(book: *const xlsx.Book, name: []const u8) ?usize {
+    for (book.sheets, 0..) |sh, k| if (std.mem.eql(u8, sh.name, name)) return k;
+    return null;
+}
+
+/// Sheet `sh`'s facets kept from a file, as the file's elements (cells
+/// where they are now; an element whose cells are all gone left out),
+/// and its defined names onto `names` (`files`: the sheets' names in the
+/// file, `si` its index).
+fn keptOut(a: Allocator, sh: *const model.LegendSheet, si: usize, files: []const xlsx.formula.SheetName, names: *std.ArrayList(xlsx.DefinedName)) Allocator.Error![]const xlsx.kept.Node {
+    var out: std.ArrayList(xlsx.kept.Node) = .empty;
+    const nodes = sh.facets.items;
+    var i: usize = 0;
+    while (i < nodes.len) {
+        const j = node_.end(nodes, i);
+        defer i = j;
+        if (nodes[i].depth != 0 or !std.mem.startsWith(u8, nodes[i].name, "xlsx.")) continue;
+        if (std.mem.eql(u8, nodes[i].name, "xlsx.definedName")) {
+            try nameOut(a, sh, nodes[i], si, files, names);
+            continue;
+        }
+        const from = out.items.len;
+        const keep = for (nodes[i..j]) |n| {
+            var attrs: std.ArrayList(xlsx.kept.Attr) = .empty;
+            var k: usize = 0;
+            var had_cells = false;
+            while (k < n.attrs.len) : (k += 1) {
+                const at = n.attrs[k];
+                switch (at.value) {
+                    .area, .place => {
+                        had_cells = true;
+                        // Every cells attribute of this name joined by spaces.
+                        var done = false;
+                        for (n.attrs[0..k]) |o| if (std.mem.eql(u8, o.name, at.name) and (o.value == .area or o.value == .place)) {
+                            done = true;
+                        };
+                        if (done) continue;
+                        var text: std.ArrayList(u8) = .empty;
+                        for (n.attrs[k..]) |o| if (std.mem.eql(u8, o.name, at.name)) {
+                            const p = switch (o.value) {
+                                .area => |ar| sh.placeOf(ar) orelse continue,
+                                .place => |pl| pl,
+                                else => continue,
+                            };
+                            if (text.items.len > 0) try text.append(a, ' ');
+                            try placeText(a, &text, p, false);
+                        };
+                        if (text.items.len > 0) try attrs.append(a, .{ .name = at.name, .value = text.items });
+                    },
+                    .text => |t| try attrs.append(a, .{ .name = at.name, .value = t }),
+                    .number => |x| try attrs.append(a, .{ .name = at.name, .value = try std.fmt.allocPrint(a, "{d}", .{x}) }),
+                    .flag => |b| try attrs.append(a, .{ .name = at.name, .value = if (b) "1" else "0" }),
+                }
+            }
+            const lost = had_cells and for (attrs.items) |x| {
+                if (std.mem.eql(u8, x.name, "sqref") or std.mem.eql(u8, x.name, "ref")) break false;
+            } else true;
+            // Its cells all gone: the element goes (the whole one if it
+            // is the top).
+            if (lost and n.depth == 0) break false;
+            if (lost) continue;
+            try out.append(a, .{ .depth = n.depth, .name = if (n.depth == 0) n.name["xlsx.".len..] else n.name, .attrs = attrs.items, .text = n.text });
+        } else true;
+        if (!keep) out.items.len = from;
+    }
+    return out.items;
+}
+
+fn nameOut(a: Allocator, sh: *const model.LegendSheet, n: FacetNode, si: usize, files: []const xlsx.formula.SheetName, names: *std.ArrayList(xlsx.DefinedName)) Allocator.Error!void {
+    const nm = (n.get("name") orelse return).text;
+    for (names.items) |d| if (std.ascii.eqlIgnoreCase(d.name, nm)) return;
+    var dn: xlsx.DefinedName = .{ .name = nm, .text = "" };
+    if (n.get("local")) |l| if (l.flag) {
+        dn.sheet = files[si].file;
+    };
+    if (n.get("hidden")) |h| dn.hidden = h.flag;
+    if (n.get("formula")) |f| {
+        dn.text = f.text;
+    } else {
+        var text: std.ArrayList(u8) = .empty;
+        for (n.attrs) |at| if (std.mem.eql(u8, at.name, "ref")) {
+            const p = switch (at.value) {
+                .area => |ar| sh.placeOf(ar) orelse continue,
+                .place => |pl| pl,
+                else => continue,
+            };
+            if (text.items.len > 0) try text.append(a, ',');
+            try xlsx.formula.sheetName(a, &text, files[si].file);
+            try text.append(a, '!');
+            try placeText(a, &text, p, true);
+        };
+        if (text.items.len == 0) return;
+        dn.text = text.items;
+    }
+    try names.append(a, dn);
 }
 
 /// A file's defined names as Graven's formulas name what they stand for.
@@ -658,6 +891,9 @@ pub fn write(a: Allocator, m: *const Model) Allocator.Error!Written {
         out.hidden_rows = hidden_rows.items;
         out.hidden_cols = hidden_cols.items;
     }
+    // Kept elements and names, after the names formulas made claimed
+    // theirs.
+    for (m.sheets.items, sheets, 0..) |*sh, *out, si| out.kept = try keptOut(a, sh, si, names, &namer.names);
     return .{ .bytes = try xlsx.write(a, .{ .sheets = sheets, .styles = styles.items, .names = namer.names.items }), .sheets = sheets.len, .values_only = values_only, .names = namer.names.items.len };
 }
 
@@ -727,8 +963,8 @@ test "xlsx sheets: a worksheet out to a file and back in" {
         .{ .target = .{ .col = 1, .cols = 1, .row = 1, .rows = 2 }, .key = "format", .value = "currency" },
         .{ .target = .{ .col = 2, .cols = 1 }, .key = "width", .value = "90" },
         .{ .target = .cell(1, 1), .key = "freeze", .value = "yes" },
-    });
-    _ = try m.addWorksheetGrid("Sum up", 1, &.{"=Costs.C3*2"}, &.{}, &.{});
+    }, &.{});
+    _ = try m.addWorksheetGrid("Sum up", 1, &.{"=Costs.C3*2"}, &.{}, &.{}, &.{});
     const w = try write(a, &m);
     try std.testing.expectEqual(@as(usize, 0), w.values_only);
     const book = try xlsx.read(a, w.bytes);
@@ -744,7 +980,7 @@ test "xlsx sheets: a worksheet out to a file and back in" {
     try std.testing.expectEqual(@as(usize, 2), in.grids.len);
     try std.testing.expectEqualStrings("Sum_up", in.grids[1].name);
     try std.testing.expectEqualStrings("=B2*4", in.grids[0].texts[5]);
-    for (in.grids) |g| _ = try m2.addWorksheetGrid(g.name, g.cols, g.texts, g.merges, g.props);
+    for (in.grids) |g| _ = try m2.addWorksheetGrid(g.name, g.cols, g.texts, g.merges, g.props, g.facets);
     try std.testing.expectEqual(@as(usize, 1), m2.sheets.items[0].merges.items.len);
     const st = &m2.sheets.items[0].style;
     try std.testing.expect(st.bold(0, 2));
@@ -831,8 +1067,8 @@ test "xlsx sheets: cells named by row and column go as defined names and come ba
     const a = arena.allocator();
     var m = Model.init(std.testing.allocator);
     defer m.deinit();
-    _ = try m.addWorksheetGrid("Mine", 3, &.{ "Size", "Pitch (mm)", "Clearance close", "M3", "0.5", "3.2", "M4", "0.7", "=M4.Pitch*2+Mine.M3.Clearance_close" }, &.{}, &.{});
-    _ = try m.addWorksheetGrid("Use", 1, &.{"=Mine.M4.Pitch+1"}, &.{}, &.{});
+    _ = try m.addWorksheetGrid("Mine", 3, &.{ "Size", "Pitch (mm)", "Clearance close", "M3", "0.5", "3.2", "M4", "0.7", "=M4.Pitch*2+Mine.M3.Clearance_close" }, &.{}, &.{}, &.{});
+    _ = try m.addWorksheetGrid("Use", 1, &.{"=Mine.M4.Pitch+1"}, &.{}, &.{}, &.{});
     const w = try write(a, &m);
     try std.testing.expectEqual(@as(usize, 0), w.values_only);
     const book = try xlsx.read(a, w.bytes);
@@ -859,7 +1095,7 @@ test "xlsx sheets: outlines out as cells' borders and back as lines" {
         .{ .target = .{ .row = 0, .rows = 1, .col = 0, .cols = 2 }, .key = "outline.h", .value = "thin" },
         .{ .target = .{ .row = 2, .rows = 1, .col = 0, .cols = 2 }, .key = "outline.h", .value = "double" },
         .{ .target = .{ .col = 1, .cols = 1, .row = 0, .rows = 2 }, .key = "outline.v", .value = "dashed" },
-    });
+    }, &.{});
     const w = try write(a, &m);
     const book = try xlsx.read(a, w.bytes);
     const cell_b2 = book.sheets[0].cells[3];
@@ -868,11 +1104,49 @@ test "xlsx sheets: outlines out as cells' borders and back as lines" {
     var m2 = Model.init(std.testing.allocator);
     defer m2.deinit();
     const in = try read(a, &m2, w.bytes);
-    for (in.grids) |g| _ = try m2.addWorksheetGrid(g.name, g.cols, g.texts, g.merges, g.props);
+    for (in.grids) |g| _ = try m2.addWorksheetGrid(g.name, g.cols, g.texts, g.merges, g.props, g.facets);
     const st = &m2.sheets.items[0].style;
     try std.testing.expectEqual(sheet_.style.Line.thin, st.outline(true, 0, 1));
     try std.testing.expectEqual(sheet_.style.Line.double, st.outline(true, 2, 0));
     try std.testing.expectEqual(sheet_.style.Line.none, st.outline(true, 1, 0));
     try std.testing.expectEqual(sheet_.style.Line.dashed, st.outline(false, 1, 1));
     try std.testing.expectEqual(sheet_.style.Line.none, st.outline(false, 2, 1));
+}
+
+test "xlsx sheets: kept elements follow rows inserted and removed" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cells = [_]xlsx.Cell{
+        .{ .row = 0, .col = 0, .value = .{ .text = "Size" } },
+        .{ .row = 1, .col = 1, .value = .{ .number = 1 } },
+        .{ .row = 2, .col = 1, .value = .{ .number = 7 } },
+        .{ .row = 3, .col = 1, .value = .{ .number = 9 } },
+    };
+    const bytes = try xlsx.write(a, .{ .sheets = &.{.{ .name = "Data", .cells = &cells, .kept = &.{
+        .{ .name = "conditionalFormatting", .attrs = &.{.{ .name = "sqref", .value = "B2:B4 A1" }} },
+        .{ .depth = 1, .name = "cfRule", .attrs = &.{ .{ .name = "type", .value = "cellIs" }, .{ .name = "priority", .value = "1" }, .{ .name = "operator", .value = "greaterThan" } } },
+        .{ .depth = 2, .name = "formula", .text = "5" },
+        .{ .name = "hyperlinks" },
+        .{ .depth = 1, .name = "hyperlink", .attrs = &.{ .{ .name = "ref", .value = "B3" }, .{ .name = "target", .value = "https://example.com/" } } },
+    } }} });
+    var m = Model.init(std.testing.allocator);
+    defer m.deinit();
+    const in = try read(a, &m, bytes);
+    for (in.grids) |g| _ = try m.addWorksheetGrid(g.name, g.cols, g.texts, g.merges, g.props, g.facets);
+    const sh = &m.sheets.items[0];
+    try sh.insertRow(a, 0, .{}, &.{}); // above B2
+    try sh.removeRow(a, 3); // grid row 5, B4 before: the range's last
+    const w = try write(a, &m);
+    const back = try xlsx.read(a, w.bytes);
+    const k = back.sheets[0].kept;
+    try std.testing.expectEqualStrings("B3:B4 A1", k[0].get("sqref").?);
+    try std.testing.expectEqualStrings("5", k[2].text);
+    try std.testing.expectEqualStrings("B4", k[4].get("ref").?);
+    try std.testing.expectEqualStrings("https://example.com/", k[4].get("target").?);
+    // Its row gone, the link goes with it.
+    try sh.removeRow(a, 2);
+    const w2 = try write(a, &m);
+    const back2 = try xlsx.read(a, w2.bytes);
+    try std.testing.expectEqual(@as(usize, 4), back2.sheets[0].kept.len);
 }
