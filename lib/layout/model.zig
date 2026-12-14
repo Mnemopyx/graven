@@ -8216,6 +8216,19 @@ pub const Model = struct {
         const sh = try m.sheetById(id);
         if (!sh.texts or col >= sh.columnCount()) return error.NoSuchItem;
         sh.shown = col;
+        // Its holders bound to its cells (`textsToBindings`): to the
+        // column now shown.
+        for (m.bindings.items, 0..) |*b, k| {
+            if (b.target != .track) continue;
+            const bc = m.boundCell(k) orelse continue;
+            if (bc.sheet != id or bc.row == 0) continue;
+            const ri = bc.row - 1;
+            if (ri >= sh.dataRows().len) continue;
+            const want = textShownCol(sh, ri);
+            if (bc.col == want) continue;
+            b.formula = .{ .text = try m.cellFormula(sh.name, bc.row, want) };
+            b.applied = null;
+        }
         m.revision += 1;
         try m.syncSheets();
     }
@@ -9120,9 +9133,6 @@ pub const Model = struct {
         }
         var near: std.ArrayList(TileId) = .empty;
         defer near.deinit(al);
-        var name: std.ArrayList(u8) = .empty;
-        defer name.deinit(al);
-        for (m.sheets.items[si].name) |c| try name.append(al, if (std.ascii.isAlphanumeric(c) or c == '_') c else '_');
         var made: usize = 0;
         const rows = m.sheets.items[si].dataRows().len;
         for (0..rows) |ri| {
@@ -9137,10 +9147,8 @@ pub const Model = struct {
                     const track = m.tileTrackNamed(t, title) orelse continue;
                     const target: BindTarget = .{ .tile_slot = .{ .tile = t, .track = track } };
                     if (m.bindingOf(target) != null) continue;
-                    var text: std.ArrayList(u8) = .empty;
-                    try text.print(m.a(), "={s}.", .{name.items});
-                    try @import("graven_core").address.a1.printCell(.{ @intCast(ri + 1), @intCast(ci + 1) }, false, false, &text, m.a());
-                    try m.bindings.append(m.a(), .{ .id = m.newId(), .target = target, .formula = .{ .text = text.items } });
+                    const text = try m.cellFormula(sh.name, ri + 1, ci + 1);
+                    try m.bindings.append(m.a(), .{ .id = m.newId(), .target = target, .formula = .{ .text = text } });
                     made += 1;
                 }
             }
@@ -9152,6 +9160,62 @@ pub const Model = struct {
         m.revision += 1;
         try m.syncSheets();
         return made;
+    }
+
+    /// `=Sheet.C4`: a formula naming sheet `sheet`'s grid cell `row`,
+    /// `col` (A1 = 0, 0), the sheet's name as a name part (`_` for what
+    /// a name cannot hold). In the model's arena.
+    fn cellFormula(m: *Model, sheet: []const u8, row: usize, col: usize) Allocator.Error![]const u8 {
+        var text: std.ArrayList(u8) = .empty;
+        try text.append(m.a(), '=');
+        for (sheet) |c| try text.append(m.a(), if (std.ascii.isAlphanumeric(c) or c == '_') c else '_');
+        try text.append(m.a(), '.');
+        try @import("graven_core").address.a1.printCell(.{ @intCast(row), @intCast(col) }, false, false, &text, m.a());
+        return text.items;
+    }
+
+    /// The grid column a text sheet's row `ri` shows: its shown column's
+    /// cell, or the default's where that is empty.
+    fn textShownCol(sh: *const LegendSheet, ri: usize) usize {
+        const col = @min(sh.shown, sh.columnCount() -| 1);
+        return 1 + (if (sh.dataCell(ri, col).len == 0) 0 else col);
+    }
+
+    /// Text sheet `id` made bindings: each row's holder (a track, or a
+    /// caption's base, whose uses follow it) holds `=Texts.C4`, its row's
+    /// cell in the column shown (the default's where that is empty); the
+    /// rows then link to nothing. Choosing another column
+    /// (`setSheetShown`) binds them again. Returns how many it made.
+    pub fn textsToBindings(m: *Model, id: ObjectId) Error!usize {
+        const si = m.sheetIndex(id) orelse return error.NoSuchObject;
+        if (!m.sheets.items[si].texts) return 0;
+        var made: usize = 0;
+        const rows = m.sheets.items[si].dataRows().len;
+        for (0..rows) |ri| {
+            const sh = &m.sheets.items[si];
+            const link = sh.dataRows()[ri].target;
+            if (link == .none or m.linkedName(link) == null) continue;
+            const found = m.textHolder(link) orelse continue;
+            const target: BindTarget = .{ .track = found };
+            if (m.bindingOf(target) != null) continue;
+            const text = try m.cellFormula(sh.name, ri + 1, textShownCol(sh, ri));
+            try m.bindings.append(m.a(), .{ .id = m.newId(), .target = target, .formula = .{ .text = text } });
+            made += 1;
+        }
+        for (m.sheets.items[si].grid.items) |*r| r.target = .none;
+        m.revision += 1;
+        try m.syncSheets();
+        return made;
+    }
+
+    /// The track a text sheet's row linked to `link` writes: that track,
+    /// or the base of the caption `link` (not one of its copies).
+    fn textHolder(m: *Model, link: ObjectId) ?ObjectId {
+        for (0..m.parentCount()) |k| for (m.regionsIn(m.parentAt(k))) |*r| {
+            if (r.dial != .none) continue;
+            if (r.id == link or (r.caption == link and !m.isCaptionCopy(r))) return r.id;
+        };
+        return null;
     }
 
     /// Every legend sheet's links made bindings (`legendToBindings`): an
@@ -9847,10 +9911,23 @@ pub const Model = struct {
                         const f = &m.flows.items[fi];
                         const now = try itemsText(al, f.items.items);
                         defer al.free(now);
+                        // Typed in the track since it was written: into
+                        // the one cell its expression names, if it is the
+                        // document's own (a workbook's is edited there).
+                        if (r.sheet_copy) |last| if (!std.mem.eql(u8, now, last)) {
+                            if (m.boundCell(k + dropped)) |bc| if (m.sheetIndex(bc.sheet)) |si| {
+                                try m.sheets.items[si].setGridCell(m.a(), bc.row, bc.col, try m.a().dupe(u8, now));
+                                r.sheet_copy = try m.a().dupe(u8, now);
+                                m.revision += 1;
+                                k += 1;
+                                continue;
+                            };
+                        };
                         if (!std.mem.eql(u8, now, text)) {
                             try m.setItemsText(&f.items, if (r.style) |st| st else f.style, text);
                             m.revision += 1;
                         }
+                        if (r.sheet_copy == null or !std.mem.eql(u8, r.sheet_copy.?, text)) r.sheet_copy = try m.a().dupe(u8, text);
                     };
                 },
                 .tile_slot => |ts| {
@@ -16831,6 +16908,47 @@ test "a text sheet: a caption's text by its name, default and a language, edited
     try m.syncSheets();
     try std.testing.expectEqualStrings("Le Volume", m.sheets.items[m.sheetIndex(id).?].dataCell(0, 2));
     try std.testing.expectEqualStrings("Volume", m.sheets.items[m.sheetIndex(id).?].dataCell(0, 0));
+}
+
+test "a text sheet made bindings: the column shown binds, typing edits its cell" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const si = try m.addSketchSpace("Dial");
+    const home = m.homeOf(m.sketches.items[si].id).?;
+    const g = try m.editSketch(si, .{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 10 } });
+    const style = try m.addStyle("Label", .{ .cap_height = 3 });
+    const view = m.spaces.items[home].sketch_views.items[0].id;
+    const cap = try m.addCaption(view, .{ .curve = g }, style, 4, 30);
+    _ = try m.insertText(cap.parent, cap.region, .{ .index = 0 }, "Volume", style);
+    const p = try m.insertSketchPanel(0, si, .{ .x = 50, .y = 50 });
+    const id = try m.makeTextSheet("Texts", &.{ "de", "fr" });
+    try m.setSheetCell(id, 0, 2, "Lautstärke");
+    try std.testing.expectEqual(@as(usize, 1), try m.textsToBindings(id));
+    try std.testing.expectEqualStrings("=Texts.B2", m.bindings.items[0].formula.text);
+    const al = std.testing.allocator;
+    try m.setSheetShown(id, 1);
+    try std.testing.expectEqualStrings("=Texts.C2", m.bindings.items[0].formula.text);
+    const de = try Model.itemsText(al, m.trackFlow(cap.parent, cap.region).?.items.items);
+    defer al.free(de);
+    try std.testing.expectEqualStrings("Lautstärke", de);
+    var k: usize = 0;
+    for (m.panels.items[p].regions.items, 0..) |r, ri| {
+        if (r.caption != .none) k = ri;
+    }
+    const copy_text = try Model.itemsText(al, m.trackFlow(.{ .panel = p }, k).?.items.items);
+    defer al.free(copy_text);
+    try std.testing.expectEqualStrings("Lautstärke", copy_text);
+    // French empty: the default's cell.
+    try m.setSheetShown(id, 2);
+    try std.testing.expectEqualStrings("=Texts.B2", m.bindings.items[0].formula.text);
+    // Typed in the caption: into the cell bound.
+    _ = try m.insertText(cap.parent, cap.region, .{ .index = 0 }, "Le ", style);
+    try m.syncSheets();
+    try std.testing.expectEqualStrings("Le Volume", m.sheets.items[m.sheetIndex(id).?].dataCell(0, 0));
+    const now = try Model.itemsText(al, m.trackFlow(cap.parent, cap.region).?.items.items);
+    defer al.free(now);
+    try std.testing.expectEqualStrings("Le Volume", now);
 }
 
 test "a sheet's rows are linked by ID: renamed on the object or in the sheet, both follow" {
