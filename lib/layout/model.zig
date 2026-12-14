@@ -9104,6 +9104,70 @@ pub const Model = struct {
         return id;
     }
 
+    /// Legend sheet `id` made a plain sheet whose cells keys' slots are
+    /// bound to (the FreeCAD way, Mnemopyx 2026-12-13): each row's key,
+    /// and the tiles beside it, hold `=Sheet.C4` on each slot a column
+    /// names (a binding per tile, `BindTarget.tile_slot`), so the cell
+    /// still drives the slot and typing on the slot edits the cell. The
+    /// sheet then drives nothing itself (`data`, no scope, rows linked to
+    /// nothing). Returns how many bindings it made.
+    pub fn legendToBindings(m: *Model, id: ObjectId) Error!usize {
+        const si = m.sheetIndex(id) orelse return error.NoSuchObject;
+        const al = m.arena.child_allocator;
+        {
+            const sh = &m.sheets.items[si];
+            if (sh.texts or sh.data or sh.build != null or sh.builtin.len > 0) return 0;
+        }
+        var near: std.ArrayList(TileId) = .empty;
+        defer near.deinit(al);
+        var name: std.ArrayList(u8) = .empty;
+        defer name.deinit(al);
+        for (m.sheets.items[si].name) |c| try name.append(al, if (std.ascii.isAlphanumeric(c) or c == '_') c else '_');
+        var made: usize = 0;
+        const rows = m.sheets.items[si].dataRows().len;
+        for (0..rows) |ri| {
+            const sh = &m.sheets.items[si];
+            const key = sh.dataRows()[ri].target;
+            if (m.tileIndex(key) == null or m.tileConst(key).removed) continue;
+            near.clearRetainingCapacity();
+            try m.companions(al, key, &near);
+            for (0..sh.columnCount()) |ci| {
+                const title = sh.titleCell(ci).text;
+                for (near.items) |t| {
+                    const track = m.tileTrackNamed(t, title) orelse continue;
+                    const target: BindTarget = .{ .tile_slot = .{ .tile = t, .track = track } };
+                    if (m.bindingOf(target) != null) continue;
+                    var text: std.ArrayList(u8) = .empty;
+                    try text.print(m.a(), "={s}.", .{name.items});
+                    try @import("graven_core").address.a1.printCell(.{ @intCast(ri + 1), @intCast(ci + 1) }, false, false, &text, m.a());
+                    try m.bindings.append(m.a(), .{ .id = m.newId(), .target = target, .formula = .{ .text = text.items } });
+                    made += 1;
+                }
+            }
+        }
+        const sh = &m.sheets.items[si];
+        sh.data = true;
+        sh.scope = .none;
+        for (sh.grid.items) |*r| r.target = .none;
+        m.revision += 1;
+        try m.syncSheets();
+        return made;
+    }
+
+    /// Every legend sheet's links made bindings (`legendToBindings`): an
+    /// older file's, on opening. Whether there were any.
+    pub fn convertLegendSheets(m: *Model) Error!bool {
+        var any = false;
+        var k: usize = 0;
+        while (k < m.sheets.items.len) : (k += 1) {
+            const sh = m.sheets.items[k];
+            if (sh.texts or sh.data or sh.build != null or sh.builtin.len > 0) continue;
+            _ = try m.legendToBindings(sh.id);
+            any = true;
+        }
+        return any;
+    }
+
     /// Sets the cell of sheet `id` at row `row`, column `col`: column 0
     /// is the row's name (renaming what it is linked to too), the
     /// others the columns' slots, which follow.
@@ -16224,6 +16288,36 @@ test "a sheet made from a keypad holds what its keys and the legends beside them
     try std.testing.expectEqualStrings("COS", sh.dataCell(1, 0));
     try std.testing.expectEqualStrings("ACOS", sh.dataCell(1, 2));
     try std.testing.expectEqualStrings("", sh.dataCell(0, 2));
+}
+
+test "a legend sheet made bindings: its cells still drive the keys, typing edits them" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    const fx = try SheetFixture.make(&m);
+    const id = try m.makeSheet("Legends", fx.keys_grid);
+    // top and g on each key; f on the gold legend beside COS (and none
+    // beside SIN).
+    try std.testing.expectEqual(@as(usize, 5), try m.legendToBindings(id));
+    const si = m.sheetIndex(id).?;
+    try std.testing.expect(m.sheets.items[si].data);
+    try std.testing.expectEqualStrings("=Legends.D3", m.bindings.items[m.bindingOf(.{ .tile_slot = .{ .tile = fx.gold, .track = m.tileTrackNamed(fx.gold, "f").? } }).?].formula.text);
+    const t0 = try slotText(&m, fx.gold, "f");
+    defer std.testing.allocator.free(t0);
+    try std.testing.expectEqualStrings("ACOS", t0);
+    try m.applySheetBlock(id, &.{.{ .cell = .{ .row = 2, .col = 1, .text = "cos" } }});
+    const t1 = try slotText(&m, fx.b, "top");
+    defer std.testing.allocator.free(t1);
+    try std.testing.expectEqualStrings("cos", t1);
+    try m.setTileTrackText(fx.a, m.tileTrackNamed(fx.a, "g").?, "ASIN");
+    try std.testing.expectEqualStrings("ASIN", m.sheets.items[si].gridCell(1, 2));
+    // A row inserted above: the bindings follow their cells.
+    try m.applySheetBlock(id, &.{.{ .insert_row = .{ .at = 0, .name = "X" } }});
+    const t2 = try slotText(&m, fx.a, "g");
+    defer std.testing.allocator.free(t2);
+    try std.testing.expectEqualStrings("ASIN", t2);
+    try std.testing.expectEqualStrings("=Legends.C3", m.bindings.items[m.bindingOf(.{ .tile_slot = .{ .tile = fx.a, .track = m.tileTrackNamed(fx.a, "g").? } }).?].formula.text);
+    // Nothing left to convert.
+    try std.testing.expect(!try m.convertLegendSheets());
 }
 
 test "the sheet drives the slots: a cell sets them, an edit on the key sets the cell" {

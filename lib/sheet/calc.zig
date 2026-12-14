@@ -102,6 +102,10 @@ pub const Calc = struct {
     /// last given to `bind`.
     bound: std.ArrayList(Bound) = .empty,
     bound_made: u32 = 0,
+    /// Cells formulas name that are not the calc's own (a markup
+    /// column's: a legend's text): their text as last given to the
+    /// program, by reference, given again when it changes (`sync`).
+    watched: std.AutoHashMapUnmanaged(live.Ref, ?[]const u8) = .empty,
     /// Which calc this is, among every one made in this run: a view
     /// tells one made again from the last by it.
     serial: u64 = 0,
@@ -233,6 +237,7 @@ pub const Calc = struct {
         }
         if (parsed) try c.books.keep(m, al);
         c.p.lower(&c.b) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+        try c.giveWatched(m);
         for (changed.items) |i| {
             const cell = c.cells.items[i];
             if (cell.param != null) continue;
@@ -312,7 +317,27 @@ pub const Calc = struct {
             try oom(prm.unassign());
             return parsed;
         };
+        if (sc) |x| for (x.targets) |tg| if (tg.kind == .cell) {
+            const r = try c.books.handleOf(tg);
+            const pl = c.books.placeOf(r) orelse continue;
+            if (c.at.get(pl) == null) _ = try c.watched.getOrPutValue(c.a, r, null);
+        };
         return parsed;
+    }
+
+    /// The watched cells (`watched`) whose text changed given to the
+    /// program again.
+    fn giveWatched(c: *Calc, m: []model.LegendSheet) Allocator.Error!void {
+        var it = c.watched.iterator();
+        while (it.next()) |w| {
+            const pl = c.books.placeOf(w.key_ptr.*) orelse continue;
+            if (pl.s >= m.len) continue;
+            const t = cellText(m, pl);
+            if (w.value_ptr.*) |old| if (old.ptr == t.ptr and old.len == t.len) continue;
+            w.value_ptr.* = t;
+            const v = book.valueOf(&m[pl.s], pl.r, pl.c, t);
+            c.p.setRef(&c.b, w.key_ptr.*, v) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+        }
     }
 
     /// Takes formulas outside the sheets (`formulas`, a document's
