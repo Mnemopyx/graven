@@ -3010,7 +3010,8 @@ pub fn linkedFileModel(path: []const u8) ?*const layout.Model {
         if (lf.mtime == mt) return &lf.opened.model;
         const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, doc.state.gpa, .limited(1 << 30)) catch return &lf.opened.model;
         defer doc.state.gpa.free(bytes);
-        const fresh = layout.history.openFile(doc.state.gpa, bytes) catch return &lf.opened.model;
+        var fresh = layout.history.openFile(doc.state.gpa, bytes) catch return &lf.opened.model;
+        fresh.model.syncSheets() catch {};
         lf.opened.model.deinit();
         lf.opened.history.deinit();
         lf.opened = fresh;
@@ -3019,7 +3020,9 @@ pub fn linkedFileModel(path: []const u8) ?*const layout.Model {
     };
     const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, doc.state.gpa, .limited(1 << 30)) catch return null;
     defer doc.state.gpa.free(bytes);
-    const opened = layout.history.openFile(doc.state.gpa, bytes) catch return null;
+    var opened = layout.history.openFile(doc.state.gpa, bytes) catch return null;
+    // Its formulas' results, for what reads its cells.
+    opened.model.syncSheets() catch {};
     const p = doc.state.gpa.dupe(u8, path) catch return null;
     linked_files.append(doc.state.gpa, .{ .path = p, .mtime = mt, .opened = opened }) catch return null;
     return &linked_files.items[linked_files.items.len - 1].opened.model;

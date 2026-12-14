@@ -23,6 +23,40 @@ fn lendSheets(stem: []const u8, m: *const layout.Model, h: *std.hash.Wyhash) voi
     }
 }
 
+/// The project's workbooks, open or not, whose cells this part's
+/// parameters and expressions may name (`Model.workbooks`).
+var workbook_list: std.ArrayList(*const layout.Model) = .empty;
+
+fn lendWorkbooks(h: *std.hash.Wyhash) void {
+    workbook_list.clearRetainingCapacity();
+    if (app.project_open) {
+        for (doc.open_parts.items, 0..) |op, j| {
+            if (j == doc.cur_part) continue;
+            const m = &op.parked.state.model;
+            if (!m.workbook) continue;
+            workbook_list.append(doc.state.gpa, m) catch return;
+        }
+        // Read first, all of them, then taken: reading one may move the
+        // others read before (`linkedFileModel`'s list grows).
+        if (app.project_dir) |dir| for (0..2) |pass| for (app.project.parts.items) |pt| {
+            if (pt.kind != .workbook) continue;
+            const stem = std.fs.path.stem(pt.file);
+            const open = for (doc.open_parts.items, 0..) |_, j| {
+                if (app.partStem(j)) |s2| if (std.mem.eql(u8, s2, stem)) break true;
+            } else false;
+            if (open) continue;
+            const path = std.fs.path.join(dvui.currentWindow().arena(), &.{ dir, pt.file }) catch continue;
+            const m = app.linkedFileModel(path) orelse continue;
+            if (pass == 1) workbook_list.append(doc.state.gpa, m) catch return;
+        };
+    }
+    for (workbook_list.items) |m| {
+        std.hash.autoHash(h, @intFromPtr(m));
+        std.hash.autoHash(h, m.revision);
+    }
+    doc.state.model.workbooks = workbook_list.items;
+}
+
 pub fn syncLinkedSheets() void {
     app.linked_list.clearRetainingCapacity();
     var h: std.hash.Wyhash = .init(0x11d);
@@ -47,6 +81,7 @@ pub fn syncLinkedSheets() void {
         };
     }
     doc.state.model.linked = app.linked_list.items;
+    lendWorkbooks(&h);
     const got = h.final();
     // A change here, or in what is lent: references linked again (a cell
     // typed while the other part was not lent yet links once it is).

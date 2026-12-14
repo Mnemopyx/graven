@@ -3277,6 +3277,11 @@ pub const Model = struct {
     /// Build sheets lent by the project's other parts (`LinkedSheet`):
     /// not part of the document, set by the app.
     linked: []const LinkedSheet = &.{},
+    /// The project's workbooks (other documents holding sheets alone),
+    /// whose cells this document's parameters and expressions may name
+    /// (`Sheet.Row.Column`; Mnemopyx, 2026-12-13: sheets live in projects):
+    /// not part of the document, set by the app.
+    workbooks: []const *const Model = &.{},
     /// What `linked` held when its references were last linked (a hash the
     /// app keeps): not part of the document.
     linked_hash: u64 = 0,
@@ -9378,8 +9383,22 @@ pub const Model = struct {
 
     /// The value of the cell dotted name `name` names, in base units.
     pub fn cellValueNamed(m: *const Model, name: []const u8) ?f64 {
-        const c = m.cellNamed(name) orelse return null;
-        return m.sheetValue(c.sheet, c.row, c.col);
+        if (m.cellNamed(name)) |c| return m.sheetValue(c.sheet, c.row, c.col);
+        // Not one of its own: a cell of one of the project's workbooks.
+        for (m.workbooks) |wb| {
+            if (wb == m) continue;
+            const c = wb.cellNamed(name) orelse continue;
+            return wb.sheetValue(c.sheet, c.row, c.col);
+        }
+        return null;
+    }
+
+    /// Whether dotted name `name` names a cell of this document's sheets
+    /// or of the project's workbooks.
+    pub fn namesCell(m: *const Model, name: []const u8) bool {
+        if (m.cellNamed(name) != null) return true;
+        for (m.workbooks) |wb| if (wb != m and wb.cellNamed(name) != null) return true;
+        return false;
     }
 
     /// Sheet cells as values outside an expression table
@@ -9400,7 +9419,7 @@ pub const Model = struct {
 
         fn find(ctx: ?*const anyopaque, name: []const u8) ?u32 {
             const c: *CellOutside = @ptrCast(@alignCast(@constCast(ctx.?)));
-            _ = c.m.cellNamed(name) orelse return null;
+            if (!c.m.namesCell(name)) return null;
             for (c.names.items, 0..) |n, i| if (std.mem.eql(u8, n, name)) return @intCast(i);
             c.names.append(c.a, name) catch return null;
             return @intCast(c.names.items.len - 1);
@@ -17245,4 +17264,18 @@ test "a sheet from CSV: titles, units as formats, names, its source; editable" {
     try std.testing.expect(!sh.readOnly());
     try m.setSheetCell(id, 0, 1, "3.1");
     try std.testing.expect(m.cellNamed("Screws.M3.Diameter") != null);
+}
+
+test "a part's expressions read the cells of the project's workbooks by name" {
+    var wb: Model = .init(std.testing.allocator);
+    defer wb.deinit();
+    wb.workbook = true;
+    _ = try wb.addSheetCsv("Dims", "Name,Width [mm]\nPlate,40\n", "");
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    try std.testing.expect(m.cellValueNamed("Dims.Plate.Width") == null);
+    const books = [_]*const Model{&wb};
+    m.workbooks = &books;
+    try std.testing.expect(m.namesCell("Dims.Plate.Width"));
+    try std.testing.expectApproxEqAbs(40, m.cellValueNamed("Dims.Plate.Width").?, 1e-9);
 }
