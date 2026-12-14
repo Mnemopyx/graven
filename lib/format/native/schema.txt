@@ -30,6 +30,7 @@ model.Model struct
   sheets: []model.LegendSheet
   param_links: []model.ParamLink
   bindings: []model.Binding
+  generators: []model.Generator
   processes: []model.Process
   materials: []manufacture.DocMaterial
   plans: []manufacture.Plan
@@ -1783,6 +1784,11 @@ model.BindTarget union
   | tile_slot: struct
     tile: id u32
     track: id u32
+
+model.Generator struct
+  id: id u32
+  sheet: id u32
+  build: model.SheetBuild
 
 model.Process struct
   id: id u32
