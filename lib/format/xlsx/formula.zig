@@ -272,9 +272,9 @@ pub fn toGravenNamed(a: Allocator, f: []const u8, names: []const SheetName, defi
 
 /// Graven formula `text` as an .xlsx file holds it (no `=`, `Sheet!A1`,
 /// newer functions prefixed), `sheets` the names a `Name.A1` may start
-/// with. Null when it names what Excel cannot (a row or column by name:
+/// with (`graven`) and the file's names for them (`file`). Null when it names what Excel cannot (a row or column by name:
 /// `M3.Pitch`): the file then holds its value alone.
-pub fn fromGraven(a: Allocator, text: []const u8, sheets: []const []const u8) Allocator.Error!?[]u8 {
+pub fn fromGraven(a: Allocator, text: []const u8, sheets: []const SheetName) Allocator.Error!?[]u8 {
     return fromGravenNamed(a, text, sheets, null);
 }
 
@@ -287,7 +287,7 @@ pub const Named = struct {
 };
 
 /// `fromGraven`, cells named by row and column written through `named`.
-pub fn fromGravenNamed(a: Allocator, text: []const u8, sheets: []const []const u8, named: ?Named) Allocator.Error!?[]u8 {
+pub fn fromGravenNamed(a: Allocator, text: []const u8, sheets: []const SheetName, named: ?Named) Allocator.Error!?[]u8 {
     var f = std.mem.trim(u8, text, " ");
     if (f.len > 0 and f[0] == '=') f = std.mem.trim(u8, f[1..], " ");
     var out: std.ArrayList(u8) = .empty;
@@ -309,10 +309,10 @@ pub fn fromGravenNamed(a: Allocator, text: []const u8, sheets: []const []const u
                     // `Sheet.B3`: another sheet's cell.
                     const d = std.mem.lastIndexOfScalar(u8, w, '.').?;
                     const head = w[0..d];
-                    const is_sheet = for (sheets) |s| {
-                        if (std.mem.eql(u8, s, head)) break true;
-                    } else false;
-                    if (!is_sheet or parseRef(w[d + 1 ..]) == null) {
+                    const file: ?[]const u8 = for (sheets) |s| {
+                        if (std.mem.eql(u8, s.graven, head)) break s.file;
+                    } else null;
+                    if (file == null or parseRef(w[d + 1 ..]) == null) {
                         const g = if (named) |nm| try nm.f(nm.ctx, w) else null;
                         if (g) |gt| {
                             try out.appendSlice(a, gt);
@@ -321,7 +321,7 @@ pub fn fromGravenNamed(a: Allocator, text: []const u8, sheets: []const []const u
                         out.deinit(a);
                         return null;
                     }
-                    try sheetName(a, &out, head);
+                    try sheetName(a, &out, file.?);
                     try out.append(a, '!');
                     try out.appendSlice(a, w[d + 1 ..]);
                 } else try out.appendSlice(a, w);
@@ -360,10 +360,10 @@ test "xlsx formulas: shifted, to Graven and back" {
     const g = try toGraven(a, "_xlfn.XLOOKUP(A1,'My sheet'!A1:A9,Data!B1:B9)+IF(#N/A,1,2)", &names);
     defer a.free(g);
     try std.testing.expectEqualStrings("=XLOOKUP(A1,My_sheet.A1:A9,Data.B1:B9)+IF(#N/A,1,2)", g);
-    const back = (try fromGraven(a, "= XLOOKUP(A1, Data.A1:A9, B1:B9) * 1.5", &.{"Data"})).?;
+    const back = (try fromGraven(a, "= XLOOKUP(A1, Data.A1:A9, My_sheet.B1:B9) * 1.5", &.{ .{ .file = "Data", .graven = "Data" }, names[0] })).?;
     defer a.free(back);
-    try std.testing.expectEqualStrings("_xlfn.XLOOKUP(A1, Data!A1:A9, B1:B9) * 1.5", back);
-    try std.testing.expect(try fromGraven(a, "=Mine.M3.Pitch * 2", &.{"Mine"}) == null);
+    try std.testing.expectEqualStrings("_xlfn.XLOOKUP(A1, Data!A1:A9, 'My sheet'!B1:B9) * 1.5", back);
+    try std.testing.expect(try fromGraven(a, "=Mine.M3.Pitch * 2", &.{.{ .file = "Mine", .graven = "Mine" }}) == null);
     var q: std.ArrayList(u8) = .empty;
     defer q.deinit(a);
     try sheetName(a, &q, "AB1");

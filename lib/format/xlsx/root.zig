@@ -65,6 +65,14 @@ pub const Sheet = struct {
     /// The first cell that scrolls, rows above and columns left of it
     /// frozen.
     freeze: ?struct { row: u32, col: u32 } = null,
+    /// Read and written for Graven's sheets to keep (Mnemopyx,
+    /// 2026-12-14): its state as the file writes it (`hidden`,
+    /// `veryHidden`; empty: by `hidden`), its tab's colour (`FF0070C0`),
+    /// the rows and columns hidden.
+    state: []const u8 = "",
+    tab: ?[]const u8 = null,
+    hidden_rows: []const u32 = &.{},
+    hidden_cols: []const u32 = &.{},
 };
 
 /// A workbook's defined name: `text` what it stands for as the file
@@ -152,7 +160,7 @@ pub fn read(a: Allocator, bytes: []const u8) ReadError!Book {
                 continue;
             }
             const cells = try sheetCells(a, data, strings, &book.array_formulas);
-            var sh: Sheet = .{ .name = name, .hidden = !std.mem.eql(u8, state, "visible"), .cells = cells, .merges = try sheetMerges(a, data) };
+            var sh: Sheet = .{ .name = name, .hidden = !std.mem.eql(u8, state, "visible"), .state = if (std.mem.eql(u8, state, "visible")) "" else state, .cells = cells, .merges = try sheetMerges(a, data) };
             try sheetLayout(a, data, &sh);
             try sheets.append(a, sh);
         },
@@ -292,22 +300,28 @@ const points_per_char: f32 = 7 * 0.75;
 fn sheetLayout(a: Allocator, data: []const u8, sh: *Sheet) Allocator.Error!void {
     var widths: std.ArrayList(Size) = .empty;
     var heights: std.ArrayList(Size) = .empty;
+    var hidden_rows: std.ArrayList(u32) = .empty;
+    var hidden_cols: std.ArrayList(u32) = .empty;
     var r: xml.Reader = .init(data);
     var next_row: u32 = 0;
     while (r.next()) |t| switch (t) {
         .start => |st| {
             const n = xml.local(st.name);
             if (std.mem.eql(u8, n, "col")) {
-                const w = std.fmt.parseFloat(f32, xml.attr(st.attrs, "width") orelse continue) catch continue;
                 const lo = std.fmt.parseInt(u32, xml.attr(st.attrs, "min") orelse continue, 10) catch continue;
                 const hi = std.fmt.parseInt(u32, xml.attr(st.attrs, "max") orelse continue, 10) catch continue;
                 // A range to the sheet's end (Calc writes 1025:16384) is the
                 // default for columns past the cells: left out.
                 if (lo == 0 or hi < lo or hi - lo > 1000) continue;
+                if (isTrue(xml.attr(st.attrs, "hidden"))) for (lo..hi + 1) |c| try hidden_cols.append(a, @intCast(c - 1));
+                const w = std.fmt.parseFloat(f32, xml.attr(st.attrs, "width") orelse continue) catch continue;
                 for (lo..hi + 1) |c| try widths.append(a, .{ .index = @intCast(c - 1), .points = w * points_per_char });
+            } else if (std.mem.eql(u8, n, "tabColor")) {
+                if (xml.attr(st.attrs, "rgb")) |v| sh.tab = try a.dupe(u8, v);
             } else if (std.mem.eql(u8, n, "row")) {
                 const row = if (xml.attr(st.attrs, "r")) |v| (std.fmt.parseInt(u32, v, 10) catch next_row + 1) - 1 else next_row;
                 next_row = row + 1;
+                if (isTrue(xml.attr(st.attrs, "hidden"))) try hidden_rows.append(a, row);
                 const custom = xml.attr(st.attrs, "customHeight") orelse "0";
                 if (!(std.mem.eql(u8, custom, "1") or std.mem.eql(u8, custom, "true"))) continue;
                 const h = std.fmt.parseFloat(f32, xml.attr(st.attrs, "ht") orelse continue) catch continue;
@@ -324,6 +338,41 @@ fn sheetLayout(a: Allocator, data: []const u8, sh: *Sheet) Allocator.Error!void 
     };
     sh.widths = widths.items;
     sh.heights = heights.items;
+    sh.hidden_rows = hidden_rows.items;
+    sh.hidden_cols = hidden_cols.items;
+}
+
+fn isTrue(v: ?[]const u8) bool {
+    const s = v orelse return false;
+    return std.mem.eql(u8, s, "1") or std.mem.eql(u8, s, "true");
+}
+
+/// A row's or column's attributes as written: its size, if set, and
+/// whether it is hidden; sorted by index.
+const Line = struct { index: u32, size: ?f32 = null, hidden: bool = false };
+
+fn lines(a: Allocator, sizes: []const Size, hidden: []const u32) Allocator.Error![]Line {
+    var out: std.ArrayList(Line) = .empty;
+    for (sizes) |z| try out.append(a, .{ .index = z.index, .size = z.points });
+    for (hidden) |h| {
+        const found = for (out.items) |*l| {
+            if (l.index == h) break l;
+        } else null;
+        if (found) |l| l.hidden = true else try out.append(a, .{ .index = h, .hidden = true });
+    }
+    std.mem.sort(Line, out.items, {}, struct {
+        fn lt(_: void, x: Line, y: Line) bool {
+            return x.index < y.index;
+        }
+    }.lt);
+    return out.toOwnedSlice(a);
+}
+
+fn rowOpen(a: Allocator, sx: *std.ArrayList(u8), l: Line, empty: bool) Allocator.Error!void {
+    try sx.print(a, "<row r=\"{d}\"", .{l.index + 1});
+    if (l.size) |h| try sx.print(a, " ht=\"{d}\" customHeight=\"1\"", .{h});
+    if (l.hidden) try sx.appendSlice(a, " hidden=\"1\"");
+    try sx.appendSlice(a, if (empty) "/>" else ">");
 }
 
 const Master = struct { row: u32, col: u32, f: []const u8 };
@@ -466,7 +515,14 @@ pub fn write(a: Allocator, book: Book) Allocator.Error![]u8 {
         try ct.print(a, "<Override PartName=\"/xl/worksheets/sheet{d}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>", .{k + 1});
         try wbx.appendSlice(a, "<sheet name=\"");
         try xml.escape(a, &wbx, sh.name);
-        try wbx.print(a, "\" sheetId=\"{d}\"{s} r:id=\"rId{d}\"/>", .{ k + 1, if (sh.hidden) " state=\"hidden\"" else "", k + 1 });
+        try wbx.print(a, "\" sheetId=\"{d}\"{s} r:id=\"rId{d}\"/>", .{ k + 1, if (sh.state.len > 0) "" else if (sh.hidden) " state=\"hidden\"" else "", k + 1 });
+        if (sh.state.len > 0) {
+            // Put back before the `r:id` written above.
+            const at = std.mem.lastIndexOf(u8, wbx.items, " r:id=").?;
+            const st_attr = try std.fmt.allocPrint(a, " state=\"{s}\"", .{sh.state});
+            defer a.free(st_attr);
+            try wbx.insertSlice(a, at, st_attr);
+        }
         try rels.print(a, "<Relationship Id=\"rId{d}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet{d}.xml\"/>", .{ k + 1, k + 1 });
         var sx: std.ArrayList(u8) = .empty;
         errdefer sx.deinit(a);
@@ -474,6 +530,11 @@ pub fn write(a: Allocator, book: Book) Allocator.Error![]u8 {
             \\<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
             \\<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
         );
+        if (sh.tab) |tc| {
+            try sx.appendSlice(a, "<sheetPr><tabColor rgb=\"");
+            try xml.escape(a, &sx, tc);
+            try sx.appendSlice(a, "\"/></sheetPr>");
+        }
         if (sh.freeze) |fz| if (fz.row > 0 or fz.col > 0) {
             try sx.appendSlice(a, "<sheetViews><sheetView workbookViewId=\"0\"><pane");
             if (fz.col > 0) try sx.print(a, " xSplit=\"{d}\"", .{fz.col});
@@ -482,16 +543,16 @@ pub fn write(a: Allocator, book: Book) Allocator.Error![]u8 {
             try formula.printRef(a, &sx, .{ .row = fz.row, .col = fz.col });
             try sx.print(a, "\" activePane=\"{s}\" state=\"frozen\"/></sheetView></sheetViews>", .{if (fz.row > 0 and fz.col > 0) "bottomRight" else if (fz.row > 0) "bottomLeft" else "topRight"});
         };
-        if (sh.widths.len > 0) {
+        const cl = try lines(a, sh.widths, sh.hidden_cols);
+        defer a.free(cl);
+        if (cl.len > 0) {
             try sx.appendSlice(a, "<cols>");
-            const ws = try a.dupe(Size, sh.widths);
-            defer a.free(ws);
-            std.mem.sort(Size, ws, {}, struct {
-                fn lt(_: void, x: Size, y: Size) bool {
-                    return x.index < y.index;
-                }
-            }.lt);
-            for (ws) |w| try sx.print(a, "<col min=\"{d}\" max=\"{d}\" width=\"{d:.4}\" customWidth=\"1\"/>", .{ w.index + 1, w.index + 1, w.points / points_per_char });
+            for (cl) |l| {
+                try sx.print(a, "<col min=\"{d}\" max=\"{d}\"", .{ l.index + 1, l.index + 1 });
+                if (l.size) |w| try sx.print(a, " width=\"{d:.4}\" customWidth=\"1\"", .{w / points_per_char});
+                if (l.hidden) try sx.appendSlice(a, " hidden=\"1\"");
+                try sx.appendSlice(a, "/>");
+            }
             try sx.appendSlice(a, "</cols>");
         }
         try sx.appendSlice(a, "<sheetData>");
@@ -504,24 +565,20 @@ pub fn write(a: Allocator, book: Book) Allocator.Error![]u8 {
             }
         }.lt);
         var open_row: ?u32 = null;
-        // Rows whose height is set, each opened even with no cells.
-        const hs = try a.dupe(Size, sh.heights);
+        // Rows whose height is set or that are hidden, each opened even
+        // with no cells.
+        const hs = try lines(a, sh.heights, sh.hidden_rows);
         defer a.free(hs);
-        std.mem.sort(Size, hs, {}, struct {
-            fn lt(_: void, x: Size, y: Size) bool {
-                return x.index < y.index;
-            }
-        }.lt);
         var hi: usize = 0;
         for (sorted) |c| {
             if (c.value == .empty and c.formula.len == 0 and c.style == 0) continue;
             if (open_row != c.row) {
                 if (open_row != null) try sx.appendSlice(a, "</row>");
-                while (hi < hs.len and hs[hi].index < c.row) : (hi += 1) try sx.print(a, "<row r=\"{d}\" ht=\"{d}\" customHeight=\"1\"/>", .{ hs[hi].index + 1, hs[hi].points });
+                while (hi < hs.len and hs[hi].index < c.row) : (hi += 1) try rowOpen(a, &sx, hs[hi], true);
                 if (hi < hs.len and hs[hi].index == c.row) {
-                    try sx.print(a, "<row r=\"{d}\" ht=\"{d}\" customHeight=\"1\">", .{ c.row + 1, hs[hi].points });
+                    try rowOpen(a, &sx, hs[hi], false);
                     hi += 1;
-                } else try sx.print(a, "<row r=\"{d}\">", .{c.row + 1});
+                } else try rowOpen(a, &sx, .{ .index = c.row }, false);
                 open_row = c.row;
             }
             try sx.appendSlice(a, "<c r=\"");
@@ -565,7 +622,7 @@ pub fn write(a: Allocator, book: Book) Allocator.Error![]u8 {
             try sx.appendSlice(a, "</c>");
         }
         if (open_row != null) try sx.appendSlice(a, "</row>");
-        while (hi < hs.len) : (hi += 1) try sx.print(a, "<row r=\"{d}\" ht=\"{d}\" customHeight=\"1\"/>", .{ hs[hi].index + 1, hs[hi].points });
+        while (hi < hs.len) : (hi += 1) try rowOpen(a, &sx, hs[hi], true);
         try sx.appendSlice(a, "</sheetData>");
         if (sh.merges.len > 0) {
             try sx.print(a, "<mergeCells count=\"{d}\">", .{sh.merges.len});

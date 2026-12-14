@@ -38,6 +38,15 @@ pub const Imported = struct {
     names: usize = 0,
 };
 
+/// Sheet name `name` as an identifier a formula can name it by
+/// ("Price list" → Price_list).
+fn identifier(a: Allocator, name: []const u8) Allocator.Error![]const u8 {
+    var w: std.ArrayList(u8) = .empty;
+    for (name) |c| try w.append(a, if (std.ascii.isAlphanumeric(c) or c == '_' or c >= 0x80) c else '_');
+    if (w.items.len == 0 or std.ascii.isDigit(w.items[0])) try w.insert(a, 0, 'S');
+    return w.items;
+}
+
 /// The worksheets in .xlsx `bytes`, their names made unique against
 /// `m`'s sheets; everything in `a` (an arena).
 pub fn read(a: Allocator, m: *const Model, bytes: []const u8) xlsx.ReadError!Imported {
@@ -45,12 +54,10 @@ pub fn read(a: Allocator, m: *const Model, bytes: []const u8) xlsx.ReadError!Imp
     var out: Imported = .{ .grids = &.{}, .array_formulas = book.array_formulas, .other_sheets = book.other_sheets };
     const names = try a.alloc(xlsx.formula.SheetName, book.sheets.len);
     for (book.sheets, names, 0..) |sh, *nm, k| {
-        var w: std.ArrayList(u8) = .empty;
-        for (sh.name) |c| try w.append(a, if (std.ascii.isAlphanumeric(c) or c == '_' or c >= 0x80) c else '_');
-        if (w.items.len == 0 or std.ascii.isDigit(w.items[0])) try w.insert(a, 0, 'S');
-        var name = w.items;
+        const base = try identifier(a, sh.name);
+        var name = base;
         var n: usize = 2;
-        while (taken(m, names[0..k], name)) : (n += 1) name = try std.fmt.allocPrint(a, "{s}_{d}", .{ w.items, n });
+        while (taken(m, names[0..k], name)) : (n += 1) name = try std.fmt.allocPrint(a, "{s}_{d}", .{ base, n });
         if (!std.mem.eql(u8, name, sh.name)) out.renamed += 1;
         if (sh.hidden) out.hidden += 1;
         nm.* = .{ .file = sh.name, .graven = name };
@@ -235,6 +242,7 @@ fn propsOf(a: Allocator, styles: []const xlsx.Style, sh: xlsx.Sheet) Allocator.E
                 continue;
             }
             try formatProps(a, &props, .{ .col = @intCast(col), .cols = 1 }, formatOf(f.*.?).?);
+            try keepCode(a, &props, .{ .col = @intCast(col), .cols = 1 }, f.*.?);
         }
     }
     const Fold = struct {
@@ -260,6 +268,14 @@ fn propsOf(a: Allocator, styles: []const xlsx.Style, sh: xlsx.Sheet) Allocator.E
     for (sh.widths) |w| try props.append(a, .{ .target = .{ .col = w.index, .cols = 1 }, .key = "width", .value = try std.fmt.allocPrint(a, "{d}", .{@round(w.points * 100) / 100}) });
     for (sh.heights) |h| try props.append(a, .{ .target = .{ .row = h.index, .rows = 1 }, .key = "height", .value = try std.fmt.allocPrint(a, "{d}", .{@round(h.points * 100) / 100}) });
     if (sh.freeze) |fz| try props.append(a, .{ .target = .cell(fz.row, fz.col), .key = "freeze", .value = "yes" });
+    // What Graven's sheets do not show, kept for export (Mnemopyx,
+    // 2026-12-14): the name it came in with, its state, its tab's colour,
+    // rows and columns hidden.
+    if (!std.mem.eql(u8, try identifier(a, sh.name), sh.name)) try props.append(a, .{ .target = .sheet, .key = "xlsx.sheet-name", .value = sh.name });
+    if (sh.state.len > 0) try props.append(a, .{ .target = .sheet, .key = "xlsx.state", .value = sh.state });
+    if (sh.tab) |tc| try props.append(a, .{ .target = .sheet, .key = "xlsx.tab", .value = tc });
+    for (sh.hidden_rows) |r| try props.append(a, .{ .target = .{ .row = r, .rows = 1 }, .key = "xlsx.hidden-row", .value = "yes" });
+    for (sh.hidden_cols) |c| try props.append(a, .{ .target = .{ .col = c, .cols = 1 }, .key = "xlsx.hidden-column", .value = "yes" });
     return props.items;
 }
 
@@ -280,6 +296,20 @@ fn styleProps(a: Allocator, props: *std.ArrayList(Prop), t: Target, st: xlsx.Sty
         .general => unreachable,
     } });
     if (formatOf(st.format)) |r| try formatProps(a, props, t, r);
+    try keepCode(a, props, t, st.format);
+    // What Graven does not show, kept as `xlsx.<key>` (Mnemopyx,
+    // 2026-12-14: import then export gives back what came in).
+    for (st.kept) |k| try props.append(a, .{ .target = t, .key = try std.fmt.allocPrint(a, "xlsx.{s}", .{k.key}), .value = k.value });
+}
+
+/// Number format `code` kept as `xlsx.numfmt` on `t` when Graven's own
+/// would not write it back the same (`0.0%` vs `0.0 %`, or a format
+/// Graven does not read: shown as General); export puts it back while
+/// the cell's format is still what it was read as.
+fn keepCode(a: Allocator, props: *std.ArrayList(Prop), t: Target, code: []const u8) Allocator.Error!void {
+    if (std.ascii.eqlIgnoreCase(code, "General")) return;
+    if (std.mem.eql(u8, try codeOf(a, formatOf(code) orelse .{}), code)) return;
+    try props.append(a, .{ .target = t, .key = "xlsx.numfmt", .value = code });
 }
 
 /// Format `r` as style properties on `t`: `format`, and each setting
@@ -462,6 +492,8 @@ const Namer = struct {
     /// The sheet whose formula is being written.
     si: usize = 0,
     names: std.ArrayList(xlsx.DefinedName) = .empty,
+    /// Each sheet's name in the file.
+    files: []const xlsx.formula.SheetName = &.{},
 
     fn name(ctx: *anyopaque, word: []const u8) Allocator.Error!?[]const u8 {
         const n: *Namer = @ptrCast(@alignCast(ctx));
@@ -498,7 +530,7 @@ const Namer = struct {
         const row_name = try std.fmt.allocPrint(a, "{s}_{s}", .{ sh.name, rp });
         const col_name = try std.fmt.allocPrint(a, "{s}_{s}", .{ sh.name, cp });
         var area: std.ArrayList(u8) = .empty;
-        try xlsx.formula.sheetName(a, &area, sh.name);
+        try xlsx.formula.sheetName(a, &area, n.files[si].file);
         try area.append(a, '!');
         const prefix = area.items.len;
         // The row: column B to the sheet's last; the column: row 2 down.
@@ -562,13 +594,20 @@ pub const Written = struct {
 /// `m`'s sheets (all of them, in order; built-in copies too) as an .xlsx
 /// file, in `a` (an arena).
 pub fn write(a: Allocator, m: *const Model) Allocator.Error!Written {
-    const names = try a.alloc([]const u8, m.sheets.items.len);
-    for (m.sheets.items, names) |sh, *n| n.* = sh.name;
+    // Each sheet under the name it came in with (`xlsx.sheet-name`), if
+    // Graven's is still that made an identifier.
+    const names = try a.alloc(xlsx.formula.SheetName, m.sheets.items.len);
+    for (m.sheets.items, names) |*sh, *n| {
+        n.* = .{ .file = sh.name, .graven = sh.name };
+        if (sh.style.get(0, 0, "xlsx.sheet-name")) |was| if (std.mem.eql(u8, try identifier(a, was), sh.name)) {
+            n.file = was;
+        };
+    }
     const sheets = try a.alloc(xlsx.Sheet, m.sheets.items.len);
     var values_only: usize = 0;
     var styles: std.ArrayList(xlsx.Style) = .empty;
     try styles.append(a, .{});
-    var namer: Namer = .{ .a = a, .m = m };
+    var namer: Namer = .{ .a = a, .m = m, .files = names };
     for (m.sheets.items, sheets, 0..) |*sh, *out, si| {
         var cells: std.ArrayList(xlsx.Cell) = .empty;
         for (0..sh.gridRows()) |r| for (0..sh.gridCols()) |c| {
@@ -608,8 +647,16 @@ pub fn write(a: Allocator, m: *const Model) Allocator.Error!Written {
         for (0..sh.gridCols()) |c| if (sh.style.width(c)) |w| try widths.append(a, .{ .index = @intCast(c), .points = w });
         var heights: std.ArrayList(xlsx.Size) = .empty;
         for (0..sh.gridRows()) |r| if (sh.style.height(r)) |h| try heights.append(a, .{ .index = @intCast(r), .points = h });
-        out.* = .{ .name = sh.name, .cells = cells.items, .merges = merges, .widths = widths.items, .heights = heights.items };
+        out.* = .{ .name = names[si].file, .cells = cells.items, .merges = merges, .widths = widths.items, .heights = heights.items };
         if (sh.style.freeze()) |fz| out.freeze = .{ .row = @intCast(fz[0]), .col = @intCast(fz[1]) };
+        out.state = sh.style.get(0, 0, "xlsx.state") orelse "";
+        out.tab = sh.style.get(0, 0, "xlsx.tab");
+        var hidden_rows: std.ArrayList(u32) = .empty;
+        for (0..sh.gridRows()) |r| if (sh.style.get(r, 0, "xlsx.hidden-row") != null) try hidden_rows.append(a, @intCast(r));
+        var hidden_cols: std.ArrayList(u32) = .empty;
+        for (0..sh.gridCols()) |c| if (sh.style.get(0, c, "xlsx.hidden-column") != null) try hidden_cols.append(a, @intCast(c));
+        out.hidden_rows = hidden_rows.items;
+        out.hidden_cols = hidden_cols.items;
     }
     return .{ .bytes = try xlsx.write(a, .{ .sheets = sheets, .styles = styles.items, .names = namer.names.items }), .sheets = sheets.len, .values_only = values_only, .names = namer.names.items.len };
 }
@@ -627,6 +674,9 @@ fn cellStyle(a: Allocator, sh: *const model.LegendSheet, r: usize, c: usize) All
         .right => .right,
     };
     st.format = try codeOf(a, s.resolved(r, c));
+    if (s.get(r, c, "xlsx.numfmt")) |code| if (std.mem.eql(u8, try codeOf(a, formatOf(code) orelse .{}), st.format)) {
+        st.format = code;
+    };
     // Its four sides from the lines between cells (each line both
     // neighbours' side, as Excel writes them).
     if (s.hasOutlines()) st.border = .{
@@ -635,6 +685,9 @@ fn cellStyle(a: Allocator, sh: *const model.LegendSheet, r: usize, c: usize) All
         .left = lineOut(s.outline(false, c, r)),
         .right = lineOut(s.outline(false, c + 1, r)),
     };
+    var kept: std.ArrayList(xlsx.styles.Kept) = .empty;
+    inline for (xlsx.styles.kept_keys) |key| if (s.get(r, c, "xlsx." ++ key)) |v| try kept.append(a, .{ .key = key, .value = v });
+    st.kept = kept.items;
     return st;
 }
 
