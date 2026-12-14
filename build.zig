@@ -186,6 +186,7 @@ pub fn build(b: *std.Build) void {
         .stl = b.addModule("graven_format_stl", .{ .root_source_file = b.path("lib/format/stl/root.zig"), .target = target, .optimize = optimize }),
         .threemf = b.addModule("graven_format_threemf", .{ .root_source_file = b.path("lib/format/threemf/root.zig"), .target = target, .optimize = optimize }),
         .gerber = b.addModule("graven_format_gerber", .{ .root_source_file = b.path("lib/format/gerber/root.zig"), .target = target, .optimize = optimize }),
+        .xlsx = b.addModule("graven_format_xlsx", .{ .root_source_file = b.path("lib/format/xlsx/root.zig"), .target = target, .optimize = optimize }),
         .native = b.addModule("graven_format_native", .{ .root_source_file = b.path("lib/format/native/root.zig"), .target = target, .optimize = optimize }),
         .@"export" = b.addModule("graven_format_export", .{ .root_source_file = b.path("lib/format/export/root.zig"), .target = target, .optimize = optimize }),
         // A container, not a format of its own (only std).
@@ -195,6 +196,7 @@ pub fn build(b: *std.Build) void {
         .{ "csv", format_mods.csv },         .{ "rtf", format_mods.rtf },         .{ "toml", format_mods.toml },
         .{ "svg", format_mods.svg },         .{ "stl", format_mods.stl },         .{ "threemf", format_mods.threemf },
         .{ "gerber", format_mods.gerber },   .{ "native", format_mods.native },   .{ "export", format_mods.@"export" },
+        .{ "xlsx", format_mods.xlsx },
     };
     for (format_list) |f| {
         const mod = f[1];
@@ -210,6 +212,7 @@ pub fn build(b: *std.Build) void {
     format_mods.native.addImport("graven_sheet", sheet);
     format_mods.native.addImport("graven_format_zip", format_mods.zip);
     format_mods.native.addImport("graven_format_toml", format_mods.toml);
+    format_mods.xlsx.addImport("graven_format_zip", format_mods.zip);
     richtext.addImport("graven_format_rtf", format_mods.rtf);
     sheet.addImport("graven_format_csv", format_mods.csv);
     layout.addImport("graven_format_svg", format_mods.svg);
@@ -217,6 +220,7 @@ pub fn build(b: *std.Build) void {
     layout.addImport("graven_format_threemf", format_mods.threemf);
     layout.addImport("graven_format_gerber", format_mods.gerber);
     layout.addImport("graven_format_native", format_mods.native);
+    layout.addImport("graven_format_xlsx", format_mods.xlsx);
     const format = b.addModule("graven_format", .{
         .root_source_file = b.path("lib/format/root.zig"),
         .target = target,
@@ -475,7 +479,7 @@ pub fn build(b: *std.Build) void {
     const test_filter = b.option([]const u8, "test-filter", "Run only the library tests whose names contain this");
     const filters: []const []const u8 = if (test_filter) |f| b.dupeStrings(&.{f}) else &.{};
     // (zparades' own tests are in its repository.)
-    for ([_]*std.Build.Module{ geom, font, core, colour, sheet, format, format_mods.csv, format_mods.rtf, format_mods.toml, format_mods.svg, format_mods.stl, format_mods.threemf, format_mods.gerber, format_mods.native, format_mods.zip, layout, config, project, fontsearch, richtext, fonts_local, fonts_folders, glyphic, platform }) |mod| {
+    for ([_]*std.Build.Module{ geom, font, core, colour, sheet, format, format_mods.csv, format_mods.rtf, format_mods.toml, format_mods.svg, format_mods.stl, format_mods.threemf, format_mods.gerber, format_mods.native, format_mods.zip, format_mods.xlsx, layout, config, project, fontsearch, richtext, fonts_local, fonts_folders, glyphic, platform }) |mod| {
         test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = mod })).step);
     }
     // The GUI's window-free logic (hot edges' timing).

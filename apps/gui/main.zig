@@ -4037,6 +4037,9 @@ fn frame() !dvui.App.Result {
             if (canvas_prompt) createCanvas(.mm);
             figure_props.importFigure(path);
         }
+        // GRAVEN_IMPORT_SHEET=file.xlsx (or .csv): that file imported as
+        // File › Import sheet does.
+        if (platform.env("GRAVEN_IMPORT_SHEET")) |path| sheet_view.importSheet(path);
         // GRAVEN_IMAGE=file.png: that image placed as a reference image,
         // made the context.
         if (platform.env("GRAVEN_IMAGE")) |path| {
@@ -5369,14 +5372,14 @@ fn systemFileChoice(a: std.mem.Allocator, kind: FilePromptKind) ?[:0]const u8 {
         .add_link => null,
         .open => dvui.dialogNativeFileOpen(a, .{ .title = "Open a part or a project", .filters = &.{ "*" ++ doc_ext, graven_project.file_name }, .filter_description = "Graven parts and projects" }) catch null,
         .import_text => dvui.dialogNativeFileOpen(a, .{ .title = "Import text", .filters = &.{ "*.rtf", "*.txt" }, .filter_description = "RTF or plain text" }) catch null,
-        .import_sheet => dvui.dialogNativeFileOpen(a, .{ .title = "Import a legend sheet", .filters = &.{"*.csv"}, .filter_description = "CSV files" }) catch null,
+        .import_sheet => dvui.dialogNativeFileOpen(a, .{ .title = "Import a sheet", .filters = &.{ "*.csv", "*.xlsx" }, .filter_description = "CSV tables or Excel workbooks" }) catch null,
         .import_colours => dvui.dialogNativeFileOpen(a, .{ .title = i18n.text("Import colors"), .filters = &.{ "*.ase", "*.gpl", "*.csv", "*.txt" }, .filter_description = "Palettes (Adobe swatch exchange, GIMP, CSV)" }) catch null,
         .import_figure => dvui.dialogNativeFileOpen(a, .{ .title = "Import a figure", .filters = &.{"*.svg"}, .filter_description = "SVG drawings" }) catch null,
         .replace_figure => dvui.dialogNativeFileOpen(a, .{ .title = "Replace the figure's drawing", .filters = &.{"*.svg"}, .filter_description = "SVG drawings" }) catch null,
         .open_profile => dvui.dialogNativeFileOpen(a, .{ .title = i18n.text("The screen's color profile"), .filters = &.{ "*.icc", "*.icm" }, .filter_description = "ICC profiles" }) catch null,
         .save_as => dvui.dialogNativeFileSave(a, .{ .title = "Save the document as", .path = saveAsName(), .filters = &.{"*" ++ doc_ext}, .filter_description = "Graven documents" }) catch null,
         .export_part => dvui.dialogNativeFileSave(a, .{ .title = "Export the part, self-contained", .path = selfContainedName(), .filters = &.{"*" ++ doc_ext}, .filter_description = "Graven parts" }) catch null,
-        .export_sheet => dvui.dialogNativeFileSave(a, .{ .title = "Export the legend sheet", .path = sheet_view.sheetExportName(), .filters = &.{"*.csv"}, .filter_description = "CSV files" }) catch null,
+        .export_sheet => dvui.dialogNativeFileSave(a, .{ .title = "Export the sheet", .path = sheet_view.sheetExportName(), .filters = &.{ "*.csv", "*.xlsx" }, .filter_description = "CSV (this sheet) or Excel workbook (every sheet)" }) catch null,
         .export_3mf => dvui.dialogNativeFileSave(a, .{ .title = "Export the panel as 3MF", .path = threeMfName(), .filters = &.{"*.3mf"}, .filter_description = "3MF files" }) catch null,
         .export_mesh => dvui.dialogNativeFileSave(a, .{ .title = "Export the 3D view as glTF or OBJ", .path = meshExportName(), .filters = &.{ "*.glb", "*.gltf", "*.obj" }, .filter_description = "glTF (.glb, .gltf) or OBJ" }) catch null,
         .export_drawing => dvui.dialogNativeFileSave(a, .{ .title = i18n.text("Export the drawing as SVG (centerlines)"), .path = drawingSvgName(), .filters = &.{"*.svg"}, .filter_description = "SVG drawings" }) catch null,
@@ -5488,7 +5491,7 @@ fn filePrompt(kind: FilePromptKind) void {
         .import_figure => "Import a figure from an SVG file",
         .replace_figure => "Replace the figure's drawing from an SVG file",
         .open_profile => i18n.text("The screen's color profile (an ICC file)"),
-        .export_sheet => "Export the legend sheet as CSV",
+        .export_sheet => "Export the sheet as CSV, or every sheet as Excel (.xlsx)",
         .export_3mf => "Export the panel as 3MF (its fabrication layers)",
         .export_mesh => "Export the 3D view as glTF (.glb, .gltf) or OBJ, in its colors",
         .export_drawing => i18n.text("Export the drawing as SVG (centerlines)"),

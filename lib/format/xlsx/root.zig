@@ -1,0 +1,506 @@
+//! Excel workbooks (.xlsx, Office Open XML SpreadsheetML), their cells
+//! only: values, formulas, sheet names and order (Mnemopyx, 2026-12-12:
+//! "No formatting specific stuff yet"). Read into and written from a
+//! plain `Book`; Graven's sheets are made from it elsewhere
+//! (`apps/gui/sheet/files.zig`). Formulas stay in the file's dialect here
+//! (`formula.zig` turns them into Graven's). Shared formulas are expanded
+//! cell by cell; array formulas keep their values. Styles are not read, so
+//! a date is the serial number Excel keeps (blueprint, xlsx plan Q1).
+
+const std = @import("std");
+const core = @import("graven_core");
+const zip = @import("graven_format_zip");
+pub const xml = @import("xml.zig");
+pub const formula = @import("formula.zig");
+const Allocator = std.mem.Allocator;
+
+pub const info: core.FormatInfo = .{
+    .id = "xlsx",
+    .name = "Excel workbook",
+    .description = "Office Open XML workbooks (Excel, LibreOffice, Numbers): sheets, their values and formulas, read into and written from Graven's sheets.",
+    .extensions = &.{".xlsx"},
+    .media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    .reads = true,
+    .writes = true,
+};
+
+pub const Value = union(enum) {
+    empty,
+    number: f64,
+    text: []const u8,
+    boolean: bool,
+    /// An error's label (`#DIV/0!`).
+    err: []const u8,
+};
+
+pub const Cell = struct {
+    /// 0-based (A1 = 0, 0).
+    row: u32,
+    col: u32,
+    value: Value = .empty,
+    /// The file's dialect, without `=`; empty when it holds none.
+    formula: []const u8 = "",
+};
+
+pub const Sheet = struct {
+    name: []const u8,
+    hidden: bool = false,
+    /// In reading order (row by row).
+    cells: []const Cell = &.{},
+};
+
+pub const Book = struct {
+    sheets: []const Sheet,
+    /// What was read but could not be kept: array formulas (values kept),
+    /// sheets that are not worksheets (charts, macros), skipped.
+    array_formulas: usize = 0,
+    other_sheets: usize = 0,
+};
+
+pub const ReadError = error{ OutOfMemory, NotXlsx, Corrupt, Unsupported };
+
+/// The workbook in `bytes`, everything in `a` (an arena: nothing is freed
+/// piecemeal).
+pub fn read(a: Allocator, bytes: []const u8) ReadError!Book {
+    if (!zip.isZip(bytes)) return error.NotXlsx;
+    const wb_path = officeDocument(a, bytes) catch |e| return e;
+    const wb = try part(a, bytes, wb_path) orelse return error.NotXlsx;
+    const base = if (std.mem.lastIndexOfScalar(u8, wb_path, '/')) |s| wb_path[0 .. s + 1] else "";
+    const rels_path = try std.fmt.allocPrint(a, "{s}_rels/{s}.rels", .{ base, wb_path[base.len..] });
+    const rels = try part(a, bytes, rels_path) orelse "";
+    // Relationships: id → target, and the shared strings part.
+    var targets: std.StringHashMapUnmanaged([]const u8) = .empty;
+    var sst_path: ?[]const u8 = null;
+    {
+        var r: xml.Reader = .init(rels);
+        while (r.next()) |t| switch (t) {
+            .start => |st| if (std.mem.eql(u8, xml.local(st.name), "Relationship")) {
+                const id = xml.attr(st.attrs, "Id") orelse continue;
+                const tgt = try xml.decode(a, xml.attr(st.attrs, "Target") orelse continue);
+                const full = try resolve(a, base, tgt);
+                try targets.put(a, id, full);
+                const ty = xml.attr(st.attrs, "Type") orelse "";
+                if (std.mem.endsWith(u8, ty, "/sharedStrings")) sst_path = full;
+            },
+            else => {},
+        };
+    }
+    const strings: []const []const u8 = if (sst_path) |p| (if (try part(a, bytes, p)) |sst| try sharedStrings(a, sst) else &.{}) else &.{};
+    var sheets: std.ArrayList(Sheet) = .empty;
+    var book: Book = .{ .sheets = &.{} };
+    var r: xml.Reader = .init(wb);
+    while (r.next()) |t| switch (t) {
+        .start => |st| if (std.mem.eql(u8, xml.local(st.name), "sheet")) {
+            const name = try xml.decode(a, xml.attr(st.attrs, "name") orelse continue);
+            const rid = relId(st.attrs) orelse continue;
+            const path = targets.get(rid) orelse continue;
+            const state = xml.attr(st.attrs, "state") orelse "visible";
+            const data = try part(a, bytes, path) orelse continue;
+            if (std.mem.indexOf(u8, data, "<worksheet") == null and std.mem.indexOf(u8, data, ":worksheet") == null) {
+                book.other_sheets += 1;
+                continue;
+            }
+            const cells = try sheetCells(a, data, strings, &book.array_formulas);
+            try sheets.append(a, .{ .name = name, .hidden = !std.mem.eql(u8, state, "visible"), .cells = cells });
+        },
+        else => {},
+    };
+    book.sheets = sheets.items;
+    return book;
+}
+
+fn relId(attrs: []const u8) ?[]const u8 {
+    // `r:id`, whatever the prefix is called.
+    var i: usize = 0;
+    while (std.mem.indexOfPos(u8, attrs, i, ":id=")) |at| {
+        var s = at;
+        while (s > 0 and attrs[s - 1] != ' ' and attrs[s - 1] != '\t' and attrs[s - 1] != '\n' and attrs[s - 1] != '\r') s -= 1;
+        if (xml.attr(attrs, attrs[s .. at + 3])) |v| return v;
+        i = at + 1;
+    }
+    return null;
+}
+
+fn officeDocument(a: Allocator, bytes: []const u8) ReadError![]const u8 {
+    const rels = try part(a, bytes, "_rels/.rels") orelse return "xl/workbook.xml";
+    var r: xml.Reader = .init(rels);
+    while (r.next()) |t| switch (t) {
+        .start => |st| if (std.mem.eql(u8, xml.local(st.name), "Relationship")) {
+            const ty = xml.attr(st.attrs, "Type") orelse continue;
+            if (!std.mem.endsWith(u8, ty, "/officeDocument")) continue;
+            const tgt = try xml.decode(a, xml.attr(st.attrs, "Target") orelse continue);
+            return resolve(a, "", tgt);
+        },
+        else => {},
+    };
+    return "xl/workbook.xml";
+}
+
+/// Target `t` of a relationship in folder `base` as a path in the zip.
+fn resolve(a: Allocator, base: []const u8, t: []const u8) Allocator.Error![]const u8 {
+    if (t.len > 0 and t[0] == '/') return t[1..];
+    var parts: std.ArrayList([]const u8) = .empty;
+    var it = std.mem.splitScalar(u8, base, '/');
+    while (it.next()) |p| if (p.len > 0) try parts.append(a, p);
+    var jt = std.mem.splitScalar(u8, t, '/');
+    while (jt.next()) |p| {
+        if (p.len == 0 or std.mem.eql(u8, p, ".")) continue;
+        if (std.mem.eql(u8, p, "..")) {
+            _ = parts.pop();
+        } else try parts.append(a, p);
+    }
+    return std.mem.join(a, "/", parts.items);
+}
+
+/// Zip entry `name`'s contents (names compared ignoring case, as Office
+/// does), or null.
+fn part(a: Allocator, bytes: []const u8, name: []const u8) ReadError!?[]const u8 {
+    var it = zip.Entries.init(bytes) orelse return error.Corrupt;
+    while (it.next()) |e| if (std.ascii.eqlIgnoreCase(e.name, name)) {
+        return zip.read(a, e) catch |err| switch (err) {
+            error.OutOfMemory => error.OutOfMemory,
+            error.Unsupported => error.Unsupported,
+            error.Corrupt => error.Corrupt,
+        };
+    };
+    return null;
+}
+
+/// The text of every `<si>` (rich text runs joined; phonetic runs left
+/// out).
+fn sharedStrings(a: Allocator, sst: []const u8) Allocator.Error![]const []const u8 {
+    var list: std.ArrayList([]const u8) = .empty;
+    var r: xml.Reader = .init(sst);
+    while (r.next()) |t| switch (t) {
+        .start => |st| if (std.mem.eql(u8, xml.local(st.name), "si")) {
+            if (st.empty) {
+                try list.append(a, "");
+                continue;
+            }
+            try list.append(a, try itemText(a, &r, "si"));
+        },
+        else => {},
+    };
+    return list.items;
+}
+
+/// The text of the `<t>`s inside the element `end` opened, up to its end
+/// (skipping `<rPh>` phonetic runs).
+fn itemText(a: Allocator, r: *xml.Reader, end: []const u8) Allocator.Error![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var in_t = false;
+    while (r.next()) |t| switch (t) {
+        .start => |st| {
+            const n = xml.local(st.name);
+            if (std.mem.eql(u8, n, "rPh")) {
+                if (!st.empty) r.skipElement();
+            } else if (std.mem.eql(u8, n, "t") and !st.empty) in_t = true;
+        },
+        .end => |e| {
+            const n = xml.local(e);
+            if (std.mem.eql(u8, n, "t")) in_t = false;
+            if (std.mem.eql(u8, n, end)) break;
+        },
+        .text => |x| if (in_t) try out.appendSlice(a, try xml.decode(a, x)),
+    };
+    return out.items;
+}
+
+const Master = struct { row: u32, col: u32, f: []const u8 };
+
+fn sheetCells(a: Allocator, data: []const u8, strings: []const []const u8, arrays: *usize) Allocator.Error![]const Cell {
+    var cells: std.ArrayList(Cell) = .empty;
+    var masters: std.AutoHashMapUnmanaged(u32, Master) = .empty;
+    var r: xml.Reader = .init(data);
+    var row: u32 = 0;
+    var next_row: u32 = 0;
+    var next_col: u32 = 0;
+    while (r.next()) |t| switch (t) {
+        .start => |st| {
+            const n = xml.local(st.name);
+            if (std.mem.eql(u8, n, "row")) {
+                row = if (xml.attr(st.attrs, "r")) |v| (std.fmt.parseInt(u32, v, 10) catch next_row + 1) - 1 else next_row;
+                next_row = row + 1;
+                next_col = 0;
+            } else if (std.mem.eql(u8, n, "c")) {
+                var c: Cell = .{ .row = row, .col = next_col };
+                if (xml.attr(st.attrs, "r")) |ref| if (formula.parseRef(ref)) |p| {
+                    c.row = p.row;
+                    c.col = p.col;
+                };
+                next_col = c.col + 1;
+                const ty = xml.attr(st.attrs, "t") orelse "n";
+                if (st.empty) continue;
+                var v_text: ?[]const u8 = null;
+                var f_text: ?[]const u8 = null;
+                var f_attrs: []const u8 = "";
+                var inline_text: ?[]const u8 = null;
+                var cur: enum { none, v, f } = .none;
+                while (r.next()) |u| switch (u) {
+                    .start => |s2| {
+                        const n2 = xml.local(s2.name);
+                        if (std.mem.eql(u8, n2, "v")) {
+                            cur = .v;
+                            if (s2.empty) v_text = "";
+                        } else if (std.mem.eql(u8, n2, "f")) {
+                            cur = .f;
+                            f_attrs = s2.attrs;
+                            if (s2.empty) f_text = "";
+                        } else if (std.mem.eql(u8, n2, "is")) {
+                            if (!s2.empty) inline_text = try itemText(a, &r, "is");
+                        } else if (!s2.empty) r.skipElement();
+                    },
+                    .text => |x| switch (cur) {
+                        .v => v_text = try xml.decode(a, x),
+                        .f => f_text = try xml.decode(a, x),
+                        .none => {},
+                    },
+                    .end => |e| {
+                        const n2 = xml.local(e);
+                        if (std.mem.eql(u8, n2, "c")) break;
+                        cur = .none;
+                    },
+                };
+                // A formula: shared ones given out from their first cell.
+                if (f_text) |ftx| {
+                    const fty = xml.attr(f_attrs, "t") orelse "normal";
+                    if (std.mem.eql(u8, fty, "shared")) {
+                        const si = std.fmt.parseInt(u32, xml.attr(f_attrs, "si") orelse "", 10) catch null;
+                        if (ftx.len > 0) {
+                            c.formula = ftx;
+                            if (si) |k| try masters.put(a, k, .{ .row = c.row, .col = c.col, .f = ftx });
+                        } else if (si) |k| if (masters.get(k)) |m|
+                            {
+                                c.formula = try formula.shift(a, m.f, @as(i64, c.row) - m.row, @as(i64, c.col) - m.col);
+                            };
+                    } else if (std.mem.eql(u8, fty, "array") or std.mem.eql(u8, fty, "dataTable")) {
+                        arrays.* += 1;
+                    } else c.formula = ftx;
+                }
+                const vt = v_text orelse "";
+                c.value = if (std.mem.eql(u8, ty, "s"))
+                    (if (std.fmt.parseInt(usize, vt, 10) catch null) |k| (if (k < strings.len) Value{ .text = strings[k] } else .empty) else .empty)
+                else if (std.mem.eql(u8, ty, "inlineStr"))
+                    (if (inline_text) |x| Value{ .text = x } else .empty)
+                else if (std.mem.eql(u8, ty, "str") or std.mem.eql(u8, ty, "d"))
+                    (if (v_text) |x| Value{ .text = x } else .empty)
+                else if (std.mem.eql(u8, ty, "b"))
+                    (if (v_text) |x| Value{ .boolean = std.mem.eql(u8, x, "1") } else .empty)
+                else if (std.mem.eql(u8, ty, "e"))
+                    (if (v_text) |x| Value{ .err = x } else .empty)
+                else if (v_text) |x| (if (std.fmt.parseFloat(f64, std.mem.trim(u8, x, " ")) catch null) |num| Value{ .number = num } else Value{ .text = x }) else .empty;
+                if (c.value == .empty and c.formula.len == 0) continue;
+                try cells.append(a, c);
+            }
+        },
+        else => {},
+    };
+    return cells.items;
+}
+
+/// `book` as an .xlsx file, in `a`. Values are written as they are, each
+/// formula with its value cached beside it (a reader that does not
+/// calculate shows that) and the workbook marked to calculate when opened.
+pub fn write(a: Allocator, book: Book) Allocator.Error![]u8 {
+    var files: std.ArrayList(zip.File) = .empty;
+    defer files.deinit(a);
+    var strings: std.ArrayList([]const u8) = .empty;
+    defer strings.deinit(a);
+    var index: std.StringHashMapUnmanaged(u32) = .empty;
+    defer index.deinit(a);
+    var owned: std.ArrayList([]u8) = .empty;
+    defer {
+        for (owned.items) |o| a.free(o);
+        owned.deinit(a);
+    }
+
+    var ct: std.ArrayList(u8) = .empty;
+    try ct.appendSlice(a,
+        \\<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        \\<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>
+    );
+    var wbx: std.ArrayList(u8) = .empty;
+    try wbx.appendSlice(a,
+        \\<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        \\<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>
+    );
+    var rels: std.ArrayList(u8) = .empty;
+    try rels.appendSlice(a,
+        \\<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        \\<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+    );
+    const sheet_data = try a.alloc([]u8, book.sheets.len);
+    defer a.free(sheet_data);
+    const sheet_names = try a.alloc([]u8, book.sheets.len);
+    defer a.free(sheet_names);
+    var made: usize = 0;
+    defer for (sheet_data[0..made], sheet_names[0..made]) |d, n| {
+        a.free(d);
+        a.free(n);
+    };
+    for (book.sheets, 0..) |sh, k| {
+        try ct.print(a, "<Override PartName=\"/xl/worksheets/sheet{d}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>", .{k + 1});
+        try wbx.appendSlice(a, "<sheet name=\"");
+        try xml.escape(a, &wbx, sh.name);
+        try wbx.print(a, "\" sheetId=\"{d}\"{s} r:id=\"rId{d}\"/>", .{ k + 1, if (sh.hidden) " state=\"hidden\"" else "", k + 1 });
+        try rels.print(a, "<Relationship Id=\"rId{d}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet{d}.xml\"/>", .{ k + 1, k + 1 });
+        var sx: std.ArrayList(u8) = .empty;
+        errdefer sx.deinit(a);
+        try sx.appendSlice(a,
+            \\<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            \\<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+        );
+        // Cells sorted by row, then column, as the format requires.
+        const sorted = try a.dupe(Cell, sh.cells);
+        defer a.free(sorted);
+        std.mem.sort(Cell, sorted, {}, struct {
+            fn lt(_: void, x: Cell, y: Cell) bool {
+                return if (x.row != y.row) x.row < y.row else x.col < y.col;
+            }
+        }.lt);
+        var open_row: ?u32 = null;
+        for (sorted) |c| {
+            if (c.value == .empty and c.formula.len == 0) continue;
+            if (open_row != c.row) {
+                if (open_row != null) try sx.appendSlice(a, "</row>");
+                try sx.print(a, "<row r=\"{d}\">", .{c.row + 1});
+                open_row = c.row;
+            }
+            try sx.appendSlice(a, "<c r=\"");
+            try formula.printRef(a, &sx, .{ .row = c.row, .col = c.col });
+            try sx.append(a, '"');
+            switch (c.value) {
+                .text => try sx.appendSlice(a, if (c.formula.len > 0) " t=\"str\"" else " t=\"s\""),
+                .boolean => try sx.appendSlice(a, " t=\"b\""),
+                .err => try sx.appendSlice(a, " t=\"e\""),
+                else => {},
+            }
+            try sx.append(a, '>');
+            if (c.formula.len > 0) {
+                try sx.appendSlice(a, "<f>");
+                try xml.escape(a, &sx, c.formula);
+                try sx.appendSlice(a, "</f>");
+            }
+            switch (c.value) {
+                .empty => {},
+                .number => |x| try sx.print(a, "<v>{d}</v>", .{x}),
+                .boolean => |b| try sx.appendSlice(a, if (b) "<v>1</v>" else "<v>0</v>"),
+                .err => |e| {
+                    try sx.appendSlice(a, "<v>");
+                    try xml.escape(a, &sx, e);
+                    try sx.appendSlice(a, "</v>");
+                },
+                .text => |s| if (c.formula.len > 0) {
+                    try sx.appendSlice(a, "<v>");
+                    try xml.escape(a, &sx, s);
+                    try sx.appendSlice(a, "</v>");
+                } else {
+                    const gop = try index.getOrPut(a, s);
+                    if (!gop.found_existing) {
+                        gop.value_ptr.* = @intCast(strings.items.len);
+                        try strings.append(a, s);
+                    }
+                    try sx.print(a, "<v>{d}</v>", .{gop.value_ptr.*});
+                },
+            }
+            try sx.appendSlice(a, "</c>");
+        }
+        if (open_row != null) try sx.appendSlice(a, "</row>");
+        try sx.appendSlice(a, "</sheetData></worksheet>");
+        sheet_data[k] = try sx.toOwnedSlice(a);
+        sheet_names[k] = try std.fmt.allocPrint(a, "xl/worksheets/sheet{d}.xml", .{k + 1});
+        made += 1;
+    }
+    try ct.appendSlice(a, "</Types>");
+    try wbx.appendSlice(a, "</sheets><calcPr calcId=\"191029\" fullCalcOnLoad=\"1\"/></workbook>");
+    const n = book.sheets.len;
+    try rels.print(a, "<Relationship Id=\"rId{d}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/><Relationship Id=\"rId{d}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings\" Target=\"sharedStrings.xml\"/></Relationships>", .{ n + 1, n + 2 });
+    var sst: std.ArrayList(u8) = .empty;
+    try sst.print(a,
+        \\<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        \\<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="{d}" uniqueCount="{d}">
+    , .{ strings.items.len, strings.items.len });
+    for (strings.items) |s| {
+        const keep = s.len > 0 and (s[0] == ' ' or s[s.len - 1] == ' ' or std.mem.indexOfScalar(u8, s, '\n') != null);
+        try sst.appendSlice(a, if (keep) "<si><t xml:space=\"preserve\">" else "<si><t>");
+        try xml.escape(a, &sst, s);
+        try sst.appendSlice(a, "</t></si>");
+    }
+    try sst.appendSlice(a, "</sst>");
+    const root_rels =
+        \\<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        \\<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>
+    ;
+    const styles =
+        \\<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        \\<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>
+    ;
+    try files.append(a, .{ .name = "[Content_Types].xml", .data = ct.items });
+    try files.append(a, .{ .name = "_rels/.rels", .data = root_rels });
+    try files.append(a, .{ .name = "xl/workbook.xml", .data = wbx.items });
+    try files.append(a, .{ .name = "xl/_rels/workbook.xml.rels", .data = rels.items });
+    try files.append(a, .{ .name = "xl/styles.xml", .data = styles });
+    try files.append(a, .{ .name = "xl/sharedStrings.xml", .data = sst.items });
+    for (sheet_data[0..made], sheet_names[0..made]) |d, nm| try files.append(a, .{ .name = nm, .data = d });
+    const out = try zip.write(a, files.items);
+    ct.deinit(a);
+    wbx.deinit(a);
+    rels.deinit(a);
+    sst.deinit(a);
+    return out;
+}
+
+test "xlsx: written and read back" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cells = [_]Cell{
+        .{ .row = 0, .col = 0, .value = .{ .text = "Size" } },
+        .{ .row = 0, .col = 1, .value = .{ .text = "Pitch <mm> & co" } },
+        .{ .row = 1, .col = 0, .value = .{ .text = "M3" } },
+        .{ .row = 1, .col = 1, .value = .{ .number = 0.5 } },
+        .{ .row = 2, .col = 1, .value = .{ .number = 1.5 }, .formula = "B2*3" },
+        .{ .row = 3, .col = 1, .value = .{ .boolean = true }, .formula = "B3>1" },
+        .{ .row = 4, .col = 1, .value = .{ .err = "#DIV/0!" }, .formula = "1/0" },
+        .{ .row = 5, .col = 2, .value = .{ .text = "x" }, .formula = "Other!A1&\"\"" },
+    };
+    const bytes = try write(std.testing.allocator, .{ .sheets = &.{ .{ .name = "Data", .cells = &cells }, .{ .name = "Other", .hidden = true, .cells = &.{.{ .row = 0, .col = 0, .value = .{ .text = "x" } }} } } });
+    defer std.testing.allocator.free(bytes);
+    const back = try read(a, bytes);
+    try std.testing.expectEqual(@as(usize, 2), back.sheets.len);
+    try std.testing.expectEqualStrings("Data", back.sheets[0].name);
+    try std.testing.expect(back.sheets[1].hidden);
+    const got = back.sheets[0].cells;
+    try std.testing.expectEqual(cells.len, got.len);
+    for (cells, got) |want, c| {
+        try std.testing.expectEqual(want.row, c.row);
+        try std.testing.expectEqual(want.col, c.col);
+        try std.testing.expectEqualStrings(want.formula, c.formula);
+        try std.testing.expectEqual(std.meta.activeTag(want.value), std.meta.activeTag(c.value));
+    }
+    try std.testing.expectEqualStrings("Pitch <mm> & co", got[1].value.text);
+    try std.testing.expectEqual(@as(f64, 1.5), got[4].value.number);
+}
+
+test "xlsx: shared formulas given out to their cells" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const sheet =
+        \\<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+        \\<row r="1"><c r="A1"><v>1</v></c><c r="B1"><f t="shared" ref="B1:B3" si="0">A1*2</f><v>2</v></c></row>
+        \\<row r="2"><c r="B2"><f t="shared" si="0"/><v>4</v></c></row>
+        \\<row r="3"><c r="B3" t="inlineStr"><is><r><t>ri</t></r><r><t>ch</t></r></is></c></row>
+        \\</sheetData></worksheet>
+    ;
+    var arrays: usize = 0;
+    const cells = try sheetCells(a, sheet, &.{}, &arrays);
+    try std.testing.expectEqual(@as(usize, 4), cells.len);
+    try std.testing.expectEqualStrings("A2*2", cells[2].formula);
+    try std.testing.expectEqualStrings("rich", cells[3].value.text);
+}
+
+test {
+    _ = xml;
+    _ = formula;
+}

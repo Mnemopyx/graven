@@ -139,8 +139,10 @@ pub fn sheetExportName() []const u8 {
         std.fmt.bufPrint(&sheet_export_name, "{s}.csv", .{name})) catch "legends.csv";
 }
 
-/// Writes the sheet to export as CSV at `path`.
+/// Writes the sheet to export as CSV at `path`; to an .xlsx path, every
+/// sheet of the part or workbook (`exportXlsx`).
 pub fn exportSheet(path: []const u8) void {
+    if (std.ascii.endsWithIgnoreCase(path, ".xlsx")) return exportXlsx(path);
     const id = sheetToExport() orelse return;
     var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     defer arena.deinit();
@@ -176,7 +178,7 @@ pub fn sheetImportTarget() ?layout.import.SheetTarget {
 var sheet_import_title: [160]u8 = undefined;
 
 pub fn sheetImportTitle() []const u8 {
-    const t = sheetImportTarget() orelse return "Import a table (CSV) as a new worksheet";
+    const t = sheetImportTarget() orelse return "Import a table (CSV) or an Excel workbook (.xlsx) as new sheets";
     return switch (t) {
         .into => |id| std.fmt.bufPrint(&sheet_import_title, "Import a table (CSV) into {s}", .{doc.state.model.sheets.items[doc.state.model.sheetIndex(id).?].name}) catch "Import a table into the sheet",
         .new => "Import a table (CSV) as a new legend sheet",
@@ -187,6 +189,7 @@ pub fn sheetImportTitle() []const u8 {
 /// legend sheet (see `sheetImportTarget`), recording where it came from,
 /// as one undoable step; a new sheet opens beside the canvas.
 pub fn importSheet(path: []const u8) void {
+    if (std.ascii.endsWithIgnoreCase(path, ".xlsx")) return importXlsx(path);
     const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, doc.state.gpa, .limited(16 << 20)) catch {
         app.tell("That file could not be read. ");
         return;
@@ -289,7 +292,12 @@ fn addSheet() void {
     doc.state.context = .{ .sheet = id };
     // The cursor starts in A1 (the owner, 2026-12-11).
     doc.sheet_sel = .{ .sheet = id, .row = 0, .col = 0 };
-    // A part with nothing else in it: the sheet is its first viewport.
+    showSheet(id);
+}
+
+/// Sheet `id` shown: beside the canvas, or, in a part with nothing else
+/// in it, as its first viewport (its empty Start view closed).
+fn showSheet(id: layout.model.ObjectId) void {
     if (doc.state.model.canvasIndex() == null) {
         const leaf = app.vl.leafOf(app.vl.active) orelse return;
         const nv = app.openInWindow(leaf, .{ .kind = .sheet, .target = @backingInt(id) }, 0, false) orelse return;
@@ -448,4 +456,82 @@ pub fn startBuildSheet(proto: layout.model.PrototypeId, rows: usize) ?layout.mod
     doc.state.context = .{ .sheet = id };
     app.openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
     return id;
+}
+
+/// An Excel workbook's sheets (.xlsx: cells, values and formulas; no
+/// styling yet, Mnemopyx 2026-12-14) as a new workbook in the project,
+/// named after the file, its first sheet open (sheets live in projects:
+/// Mnemopyx, 2026-12-13). In a workbook already, or with no project,
+/// added to the part shown. One undoable step a sheet.
+pub fn importXlsx(path: []const u8) void {
+    const gpa = doc.state.gpa;
+    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, gpa, .limited(256 << 20)) catch {
+        app.tell("That file could not be read. ");
+        return;
+    };
+    defer gpa.free(bytes);
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const aa = arena.allocator();
+    // Checked before a workbook is made for it.
+    _ = layout.xlsx_sheets.read(aa, &doc.state.model, bytes) catch |e| {
+        app.tell(switch (e) {
+            error.NotXlsx => "That is not an Excel workbook (.xlsx). ",
+            error.Unsupported => "That workbook is packed in a way Graven cannot read. ",
+            else => "That workbook could not be read: it is damaged. ",
+        });
+        return;
+    };
+    const new_book = !doc.state.model.workbook and app.project_dir != null and !@import("builtin").is_test;
+    if (new_book) {
+        app.newPart(.mm);
+        doc.state.model.workbook = true;
+        app.namePartAs("Book");
+        doc.hist.reset(&doc.state.model) catch {};
+    }
+    const in = layout.xlsx_sheets.read(aa, &doc.state.model, bytes) catch return;
+    var first: ?layout.model.ObjectId = null;
+    for (in.grids) |g| {
+        const id = app.act(.addWorksheetGrid, .{ g.name, g.cols, g.texts }) catch continue;
+        if (first == null) first = id;
+    }
+    if (new_book) {
+        doc.hist.reset(&doc.state.model) catch {};
+        app.keepPartInProject(std.fs.path.stem(path));
+    }
+    const id = first orelse {
+        app.tell("That workbook has no worksheets. ");
+        return;
+    };
+    doc.state.context = .{ .sheet = id };
+    doc.sheet_sel = .{ .sheet = id, .row = 0, .col = 0 };
+    showSheet(id);
+    var notes: std.ArrayList(u8) = .empty;
+    notes.print(aa, "Imported {d} sheet{s}{s}. ", .{ in.grids.len, if (in.grids.len == 1) "" else "s", if (new_book) " as a new workbook" else "" }) catch {};
+    if (in.renamed > 0) notes.print(aa, "{d} renamed so formulas can name them. ", .{in.renamed}) catch {};
+    if (in.hidden > 0) notes.print(aa, "{d} hidden there, shown here. ", .{in.hidden}) catch {};
+    if (in.array_formulas > 0) notes.print(aa, "{d} array formula{s} kept as values. ", .{ in.array_formulas, if (in.array_formulas == 1) "" else "s" }) catch {};
+    if (in.other_sheets > 0) notes.print(aa, "{d} chart or macro sheet{s} left out. ", .{ in.other_sheets, if (in.other_sheets == 1) "" else "s" }) catch {};
+    app.tell(std.fmt.bufPrint(&app.import_status_buf, "{s}", .{notes.items}) catch "Imported. ");
+}
+
+/// Every sheet of the part or workbook shown written to `path` as an
+/// Excel workbook (.xlsx): values, formulas in Excel's words, each
+/// formula's value kept beside it; no styling yet.
+pub fn exportXlsx(path: []const u8) void {
+    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
+    defer arena.deinit();
+    if (doc.state.model.sheets.items.len == 0) {
+        app.tell("There are no sheets here to export. ");
+        return;
+    }
+    const w = layout.xlsx_sheets.write(arena.allocator(), &doc.state.model) catch {
+        app.tell("The sheets could not be written out. ");
+        return;
+    };
+    std.Io.Dir.cwd().writeFile(dvui.io, .{ .sub_path = path, .data = w.bytes }) catch {
+        app.tell("That file could not be written. ");
+        return;
+    };
+    app.tell(std.fmt.bufPrint(&app.import_status_buf, "Exported {d} sheet{s} to {s}.{s} ", .{ w.sheets, if (w.sheets == 1) "" else "s", std.fs.path.basename(path), if (w.values_only > 0) " Formulas naming rows or columns by name went as their values." else "" }) catch "Exported. ");
 }

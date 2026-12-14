@@ -19,9 +19,10 @@ pub const svg = @import("graven_format_svg");
 pub const stl = @import("graven_format_stl");
 pub const threemf = @import("graven_format_threemf");
 pub const gerber = @import("graven_format_gerber");
+pub const xlsx = @import("graven_format_xlsx");
 
 /// Every format, Graven's own first.
-pub const all = [_]Info{ native.info, @"export".info, svg.info, threemf.info, stl.info, gerber.info, csv.info, rtf.info, toml.info };
+pub const all = [_]Info{ native.info, @"export".info, svg.info, threemf.info, stl.info, gerber.info, xlsx.info, csv.info, rtf.info, toml.info };
 
 /// The format named `id`, or null.
 pub fn byId(id: []const u8) ?Info {

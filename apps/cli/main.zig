@@ -39,7 +39,7 @@ const usage =
     \\       graven v2 <text font> <math font> <out.svg> [italic font]
     \\         Engine v2: sets the Leibniz series (built as objects) on three grounds: one
     \\         long row in display style, narrow rows it must break across, and a dial.
-    \\       graven export [--font <file>] [--panel <name>] [--parts colours|bands] [--bed bottom|top] <document> <out.svg|out.3mf>
+    \\       graven export [--font <file>] [--panel <name>] [--parts colours|bands] [--bed bottom|top] <document> <out.svg|out.3mf|out.xlsx>
     \\         Writes a document's panels (or the one named) as SVG, or as 3MF from their
     \\         fabrication layers; with several panels, each to <out>-<panel name>.<ext>.
     \\         Fonts are found as the GUI finds them: a fonts folder beside the document,
@@ -1081,6 +1081,17 @@ fn exportDocument(init: std.process.Init, doc_path: []const u8, out_path: []cons
     const arena = arena_state.allocator();
     const ext = std.fs.path.extension(out_path);
     const as_3mf = std.ascii.eqlIgnoreCase(ext, ".3mf");
+    if (std.ascii.eqlIgnoreCase(ext, ".xlsx")) {
+        // Its sheets as an Excel workbook.
+        var d = try openPart(init, doc_path);
+        defer gpa.free(d.bytes);
+        defer d.opened.model.deinit();
+        defer d.opened.history.deinit();
+        const w = try layout.xlsx_sheets.write(arena, &d.opened.model);
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = out_path, .data = w.bytes });
+        std.debug.print("{s}: {d} sheet(s){s}\n", .{ out_path, w.sheets, if (w.values_only > 0) ", some formulas as values only" else "" });
+        return;
+    }
     if (opts.plan == null and !opts.check and !as_3mf and !std.ascii.eqlIgnoreCase(ext, ".svg")) {
         std.debug.print("{s}: the output must end in .svg or .3mf\n", .{out_path});
         std.process.exit(2);

@@ -9612,6 +9612,32 @@ pub const Model = struct {
         return sh.id;
     }
 
+    /// A worksheet named `name` (made unique: "Data 2") holding `texts`,
+    /// `cols` to a row, row by row from A1, each kept as given (a
+    /// formula's text starts with `=`): a sheet read from another
+    /// program's file (.xlsx). Every column general. Returns its ID.
+    pub fn addWorksheetGrid(m: *Model, name: []const u8, cols: usize, texts: []const []const u8) Error!ObjectId {
+        if (cols == 0) return error.BadValue;
+        const rows = (texts.len + cols - 1) / cols;
+        const base = if (std.mem.trim(u8, name, " ").len > 0) std.mem.trim(u8, name, " ") else "Sheet";
+        var unique = try m.a().dupe(u8, base);
+        var k: usize = 2;
+        while (for (m.sheets.items) |o| {
+            if (std.mem.eql(u8, o.name, unique)) break true;
+        } else false) : (k += 1) unique = try std.fmt.allocPrint(m.a(), "{s} {d}", .{ base, k });
+        var sh: LegendSheet = .{ .id = m.newId(), .name = unique, .scope = .none, .data = true };
+        for (0..@max(cols, 2) - 1) |_| try sh.addColumn(m.a(), "", .{ .kind = .general });
+        try sh.ensureTitles(m.a());
+        try sh.setGridCell(m.a(), 0, 0, "");
+        sh.formats.items[0] = .{ .kind = .general };
+        for (0..@max(rows, 2) - 1) |_| try sh.appendRow(m.a(), .{}, &.{});
+        for (texts, 0..) |t, i| if (t.len > 0) try sh.setGridCell(m.a(), i / cols, i % cols, try m.a().dupe(u8, t));
+        try m.sheets.append(m.a(), sh);
+        m.revision += 1;
+        try m.syncSheets();
+        return sh.id;
+    }
+
     /// Sheet `sh`'s grid from table `t`: A1 its name column's header,
     /// row 1 its columns' titles (a length's or an angle's with its unit,
     /// "Diameter (mm)"), each column's format its measure.

@@ -36,6 +36,7 @@ pub const history = @import("history.zig");
 pub const extapi = @import("extapi.zig");
 pub const fonts = @import("fonts.zig");
 pub const import = @import("import.zig");
+pub const xlsx_sheets = @import("xlsx_sheets.zig");
 pub const datasheets = @import("graven_sheet").builtins;
 pub const colour = @import("graven_colour");
 pub const palette = @import("palette.zig");
