@@ -206,7 +206,7 @@ pub fn selText(sh: *const layout.model.LegendSheet) []const u8 {
     if (f != .percent and f != .date) return t;
     const x = std.fmt.parseFloat(f64, std.mem.trim(u8, t, " ")) catch return t;
     const buf = dvui.currentWindow().arena().alloc(u8, 64) catch return t;
-    if (f == .date) return layout.sheet.numfmt.show(buf, x, f, null);
+    if (f == .date) return layout.sheet.numfmt.show(buf, x, sh.style.resolved(r, c));
     return std.fmt.bufPrint(buf, "{d}%", .{@round(x * 100 * 1e10) / 1e10}) catch t;
 }
 

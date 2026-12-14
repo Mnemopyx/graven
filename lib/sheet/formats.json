@@ -1,0 +1,75 @@
+{
+  "operations": [
+    {
+      "name": "general",
+      "title": "General",
+      "description": "Numbers as they are, text as typed.",
+      "inputSchema": { "type": "object", "properties": {} }
+    },
+    {
+      "name": "number",
+      "title": "Number",
+      "description": "A number with a fixed count of decimals: 1,234.50.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "decimals": { "type": "integer", "title": "Decimals", "description": "Figures after the point", "minimum": 0, "maximum": 12, "default": 2 },
+          "thousands": { "type": "boolean", "title": "Thousands separator", "description": "Group thousands: 1,234 rather than 1234", "default": true },
+          "negatives": { "type": "string", "title": "Negatives", "description": "How a value below zero shows", "enum": ["-1", "(1)"], "default": "-1" }
+        }
+      }
+    },
+    {
+      "name": "currency",
+      "title": "Currency",
+      "description": "An amount of money: $1,234.50.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": { "type": "string", "title": "Symbol", "description": "The currency's sign, before the amount", "enum": ["$", "€", "£", "¥", "none"], "default": "$" },
+          "decimals": { "type": "integer", "title": "Decimals", "description": "Figures after the point", "minimum": 0, "maximum": 12, "default": 2 },
+          "negatives": { "type": "string", "title": "Negatives", "description": "How a value below zero shows", "enum": ["-1", "(1)"], "default": "-1" }
+        }
+      }
+    },
+    {
+      "name": "percent",
+      "title": "Percent",
+      "description": "A fraction as a percentage: 0.125 shows 12.5%.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "decimals": { "type": "integer", "title": "Decimals", "description": "Figures after the point", "minimum": 0, "maximum": 12, "default": 0 }
+        }
+      }
+    },
+    {
+      "name": "scientific",
+      "title": "Scientific",
+      "description": "A number as a mantissa and a power of ten: 1.23E+04.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "decimals": { "type": "integer", "title": "Decimals", "description": "Figures after the point", "minimum": 0, "maximum": 12, "default": 2 }
+        }
+      }
+    },
+    {
+      "name": "date",
+      "title": "Date",
+      "description": "A day count from 1899-12-30 (Excel's and Calc's serial) as a date.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pattern": { "type": "string", "title": "Pattern", "description": "How the date is written", "enum": ["yyyy-mm-dd", "m/d/yyyy", "d/m/yyyy", "d mmm yyyy"], "default": "yyyy-mm-dd" }
+        }
+      }
+    },
+    {
+      "name": "text",
+      "title": "Text",
+      "description": "Shown exactly as typed, numbers too.",
+      "inputSchema": { "type": "object", "properties": {} }
+    }
+  ]
+}

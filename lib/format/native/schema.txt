@@ -4,6 +4,7 @@ model.Model struct
   sheet: model.Sheet
   has_sheet: bool
   workbook: bool
+  workbook_style: style.Style
   units: model.Units
   next_id: u32
   spaces: []model.Space
@@ -73,6 +74,20 @@ model.RulerOrigin enum
   | top_left
   | bottom_right
   | top_right
+
+style.Style struct
+  props: []style.Prop
+
+style.Prop struct
+  target: style.Target
+  key: bytes
+  value: bytes
+
+style.Target struct
+  row: u32
+  col: u32
+  rows: u32
+  cols: u32
 
 model.Space struct
   id: id u32
@@ -1714,20 +1729,6 @@ model.SheetBuild struct
   quantity: bytes
 
 model.CellMerge struct
-  row: u32
-  col: u32
-  rows: u32
-  cols: u32
-
-style.Style struct
-  props: []style.Prop
-
-style.Prop struct
-  target: style.Target
-  key: bytes
-  value: bytes
-
-style.Target struct
   row: u32
   col: u32
   rows: u32

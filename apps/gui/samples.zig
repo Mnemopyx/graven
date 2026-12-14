@@ -727,7 +727,8 @@ pub fn loadBuilderSample() void {
     // not read, kept.
     if (m.sheetColumnNamed(mine, "Tap drill")) |c| {
         sb.setStyle(.{ .col = @intCast(c + 1), .cols = 1 }, "fill", "lightyellow") catch {};
-        sb.setStyle(.{ .col = @intCast(c + 1), .cols = 1 }, "decimals", "2") catch {};
+        sb.setStyle(.{ .col = @intCast(c + 1), .cols = 1 }, "format", "number") catch {};
+        sb.setStyle(.{ .col = @intCast(c + 1), .cols = 1 }, "format.thousands", "no") catch {};
     }
     if (m.sheetRowNamed(mine, "M5")) |r| sb.setStyle(.{ .row = @intCast(r + 1), .rows = 1 }, "ink", "firebrick") catch {};
     sb.setStyle(.sheet, "x-sample.note", "kept, not read") catch {};

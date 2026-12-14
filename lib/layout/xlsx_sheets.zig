@@ -122,38 +122,57 @@ fn styleProps(a: Allocator, props: *std.ArrayList(Prop), t: Target, st: xlsx.Sty
         .right => "right",
         .general => unreachable,
     } });
-    if (formatOf(st.format)) |f| {
-        if (f.format != .general) try props.append(a, .{ .target = t, .key = "format", .value = @tagName(f.format) });
-        if (f.decimals) |d| try props.append(a, .{ .target = t, .key = "decimals", .value = try std.fmt.allocPrint(a, "{d}", .{d}) });
+    if (formatOf(st.format)) |r| try formatProps(a, props, t, r);
+}
+
+/// Format `r` as style properties on `t`: `format`, and each setting
+/// that is not its declaration's default (`format.<setting>`).
+fn formatProps(a: Allocator, props: *std.ArrayList(Prop), t: Target, r: formats.Resolved) Allocator.Error!void {
+    if (r.format == .general) return;
+    try props.append(a, .{ .target = t, .key = "format", .value = @tagName(r.format) });
+    for (formats.def(r.format).settings) |set| {
+        var b: [16]u8 = undefined;
+        const v = formats.settingText(r, set.key, &b);
+        if (std.mem.eql(u8, v, set.default)) continue;
+        try props.append(a, .{ .target = t, .key = try std.fmt.allocPrint(a, "format.{s}", .{set.key}), .value = try a.dupe(u8, v) });
     }
 }
 
-const NumberFormat = struct { format: sheet_.style.Format, decimals: ?u8 = null };
+const formats = sheet_.formats;
 
-/// Excel number format `code` as Graven's: a date or time, a percentage,
-/// a currency, a number with so many decimals; null for General and text.
-pub fn formatOf(code: []const u8) ?NumberFormat {
-    if (std.ascii.eqlIgnoreCase(code, "General") or std.mem.eql(u8, code, "@")) return null;
+/// Excel number format `code` as Graven's, every setting read from it: a
+/// date (its pattern), a percentage, a currency (its sign), scientific, a
+/// number (decimals, thousands, negatives in parentheses), text (`@`);
+/// null for General.
+pub fn formatOf(code: []const u8) ?formats.Resolved {
+    if (std.ascii.eqlIgnoreCase(code, "General")) return null;
+    if (std.mem.eql(u8, code, "@")) return .{ .format = .text };
     // The positive section, quoted text and [..] parts set aside.
     var sec = code;
-    if (std.mem.indexOfScalar(u8, sec, ';')) |k| sec = sec[0..k];
+    var rest: []const u8 = "";
+    if (std.mem.indexOfScalar(u8, sec, ';')) |k| {
+        rest = sec[k + 1 ..];
+        sec = sec[0..k];
+    }
     var kept: [128]u8 = undefined;
     var n: usize = 0;
-    var currency = false;
+    var symbol: ?[]const u8 = null;
     var i: usize = 0;
     while (i < sec.len) : (i += 1) {
         const c = sec[i];
         if (c == '"') {
             const e = std.mem.indexOfScalarPos(u8, sec, i + 1, '"') orelse sec.len;
-            if (std.mem.indexOfAny(u8, sec[i + 1 .. e], "$€£¥") != null) currency = true;
+            if (symbolIn(sec[i + 1 .. e])) |sy| symbol = sy;
             i = e;
         } else if (c == '[') {
             const e = std.mem.indexOfScalarPos(u8, sec, i + 1, ']') orelse sec.len;
-            if (i + 1 < sec.len and sec[i + 1] == '$') currency = true;
+            if (i + 1 < sec.len and sec[i + 1] == '$') symbol = symbolIn(sec[i + 2 .. e]) orelse "$";
             i = e;
         } else if (c == '\\' or c == '_' or c == '*') {
             // An escaped character is shown as it is: `\$` a currency's.
-            if (c == '\\' and i + 1 < sec.len and sec[i + 1] == '$') currency = true;
+            if (c == '\\' and i + 1 < sec.len) if (symbolIn(sec[i + 1 ..])) |sy| {
+                if (std.mem.startsWith(u8, sec[i + 1 ..], sy)) symbol = sy;
+            };
             i += 1;
         } else if (n < kept.len) {
             kept[n] = c;
@@ -161,45 +180,88 @@ pub fn formatOf(code: []const u8) ?NumberFormat {
         }
     }
     const p = kept[0..n];
-    if (std.mem.indexOfAny(u8, p, "$") != null or std.mem.indexOf(u8, p, "€") != null or std.mem.indexOf(u8, p, "£") != null) currency = true;
+    if (symbolIn(p)) |sy| symbol = sy;
     var date = false;
     for (p) |c| switch (std.ascii.toLower(c)) {
         'y', 'd', 'h', 's' => date = true,
         'm' => if (std.mem.indexOfAny(u8, p, "0#") == null) {
             date = true;
         },
-        'e' => {},
         else => {},
     };
-    if (date and std.mem.indexOfAny(u8, p, "0#?") == null) return .{ .format = .date };
+    if (date and std.mem.indexOfAny(u8, p, "0#?") == null) {
+        var r: formats.Resolved = .{ .format = .date };
+        if (hasIgnoreCase(p, "mmm")) {
+            r.pattern = .long;
+        } else if (std.mem.indexOfScalar(u8, p, '/') != null) {
+            const dpos = std.mem.indexOfAny(u8, p, "dD") orelse 0;
+            const mpos = std.mem.indexOfAny(u8, p, "mM") orelse 0;
+            r.pattern = if (dpos < mpos) .eu else .us;
+        }
+        return r;
+    }
     const decimals: u8 = if (std.mem.indexOfScalar(u8, p, '.')) |dot| blk: {
         var d: u8 = 0;
         for (p[dot + 1 ..]) |c| {
             if (c == '0' or c == '#' or c == '?') d += 1 else break;
         }
-        break :blk d;
+        break :blk @min(d, 12);
     } else 0;
-    if (std.mem.indexOfScalar(u8, p, '%') != null) return .{ .format = .percent, .decimals = decimals };
-    if (currency) return .{ .format = .currency, .decimals = decimals };
-    if (std.mem.indexOfAny(u8, p, "0#") != null) return .{ .format = .number, .decimals = decimals };
+    var r: formats.Resolved = .{ .decimals = decimals };
+    r.thousands = std.mem.indexOfScalar(u8, p, ',') != null;
+    if (std.mem.indexOfScalar(u8, rest, '(') != null) r.negatives = .parentheses;
+    if (hasIgnoreCase(p, "E+") or hasIgnoreCase(p, "E-")) {
+        r.format = .scientific;
+    } else if (std.mem.indexOfScalar(u8, p, '%') != null) {
+        r.format = .percent;
+    } else if (symbol) |sy| {
+        r.format = .currency;
+        r.symbol = sy;
+    } else if (std.mem.indexOfAny(u8, p, "0#") != null) {
+        r.format = .number;
+    } else return null;
+    return r;
+}
+
+fn hasIgnoreCase(t: []const u8, needle: []const u8) bool {
+    var i: usize = 0;
+    while (i + needle.len <= t.len) : (i += 1) if (std.ascii.eqlIgnoreCase(t[i .. i + needle.len], needle)) return true;
+    return false;
+}
+
+fn symbolIn(t: []const u8) ?[]const u8 {
+    for ([_][]const u8{ "$", "€", "£", "¥" }) |sy| if (std.mem.indexOf(u8, t, sy) != null) return sy;
     return null;
 }
 
 /// Graven's number format as Excel's code.
-pub fn codeOf(a: Allocator, f: ?sheet_.style.Format, decimals: ?u8) Allocator.Error![]const u8 {
-    const fmt = f orelse (if (decimals != null) sheet_.style.Format.number else return "General");
-    const d: u8 = decimals orelse switch (fmt) {
-        .number, .currency => 2,
-        else => 0,
-    };
+pub fn codeOf(a: Allocator, r: formats.Resolved) Allocator.Error![]const u8 {
+    const d = @min(r.decimals, 12);
     var tail: [16]u8 = undefined;
-    const zeros = if (d == 0) "" else std.fmt.bufPrint(&tail, ".{s}", .{"000000000000"[0..@min(d, 12)]}) catch "";
-    return switch (fmt) {
+    const zeros = if (d == 0) "" else std.fmt.bufPrint(&tail, ".{s}", .{"000000000000"[0..d]}) catch "";
+    const body = if (r.thousands) "#,##0" else "0";
+    return switch (r.format) {
         .general => "General",
-        .number => try std.fmt.allocPrint(a, "#,##0{s}", .{zeros}),
-        .currency => try std.fmt.allocPrint(a, "\"$\"#,##0{s}", .{zeros}),
+        .text => "@",
+        .number => if (r.negatives == .parentheses)
+            try std.fmt.allocPrint(a, "{s}{s};({s}{s})", .{ body, zeros, body, zeros })
+        else
+            try std.fmt.allocPrint(a, "{s}{s}", .{ body, zeros }),
+        .currency => blk: {
+            const sym = if (r.symbol.len == 0) "" else try std.fmt.allocPrint(a, "\"{s}\"", .{r.symbol});
+            break :blk if (r.negatives == .parentheses)
+                try std.fmt.allocPrint(a, "{s}#,##0{s};({s}#,##0{s})", .{ sym, zeros, sym, zeros })
+            else
+                try std.fmt.allocPrint(a, "{s}#,##0{s}", .{ sym, zeros });
+        },
         .percent => try std.fmt.allocPrint(a, "0{s}%", .{zeros}),
-        .date => "yyyy\\-mm\\-dd",
+        .scientific => try std.fmt.allocPrint(a, "0{s}E+00", .{zeros}),
+        .date => switch (r.pattern) {
+            .iso => "yyyy\\-mm\\-dd",
+            .us => "m/d/yyyy",
+            .eu => "d/m/yyyy",
+            .long => "d mmm yyyy",
+        },
     };
 }
 
@@ -287,7 +349,7 @@ fn cellStyle(a: Allocator, sh: *const model.LegendSheet, r: usize, c: usize) All
         .centre => .centre,
         .right => .right,
     };
-    st.format = try codeOf(a, s.format(r, c), s.decimals(r, c));
+    st.format = try codeOf(a, s.resolved(r, c));
     return st;
 }
 
@@ -356,18 +418,37 @@ test "xlsx sheets: a worksheet out to a file and back in" {
 
 test "xlsx number formats to Graven's and back" {
     const F = sheet_.style.Format;
-    try std.testing.expectEqual(NumberFormat{ .format = F.number, .decimals = 2 }, formatOf("#,##0.00").?);
-    try std.testing.expectEqual(NumberFormat{ .format = F.percent, .decimals = 1 }, formatOf("0.0%").?);
-    try std.testing.expectEqual(NumberFormat{ .format = F.currency, .decimals = 2 }, formatOf("[$$-409]#,##0.00;[RED]-[$$-409]#,##0.00").?);
-    try std.testing.expectEqual(NumberFormat{ .format = F.currency, .decimals = 0 }, formatOf("\"$\"#,##0").?);
-    try std.testing.expectEqual(NumberFormat{ .format = F.currency, .decimals = 2 }, formatOf("\\$#,##0.00").?);
-    try std.testing.expectEqual(F.date, formatOf("m/d/yyyy").?.format);
-    try std.testing.expectEqual(F.date, formatOf("yyyy\\-mm\\-dd").?.format);
+    const n = formatOf("#,##0.00").?;
+    try std.testing.expectEqual(F.number, n.format);
+    try std.testing.expectEqual(@as(u8, 2), n.decimals);
+    try std.testing.expect(n.thousands);
+    try std.testing.expect(!formatOf("0.000").?.thousands);
+    try std.testing.expectEqual(formats.Negatives.parentheses, formatOf("#,##0;(#,##0)").?.negatives);
+    try std.testing.expectEqual(@as(u8, 1), formatOf("0.0%").?.decimals);
+    try std.testing.expectEqual(F.percent, formatOf("0.0%").?.format);
+    try std.testing.expectEqual(F.currency, formatOf("[$$-409]#,##0.00;[RED]-[$$-409]#,##0.00").?.format);
+    try std.testing.expectEqualStrings("€", formatOf("#,##0.00\\ \"€\"").?.symbol);
+    try std.testing.expectEqual(@as(u8, 0), formatOf("\"$\"#,##0").?.decimals);
+    try std.testing.expectEqual(F.currency, formatOf("\\$#,##0.00").?.format);
+    try std.testing.expectEqual(F.scientific, formatOf("0.00E+00").?.format);
+    try std.testing.expectEqual(F.text, formatOf("@").?.format);
+    try std.testing.expectEqual(formats.DatePattern.us, formatOf("m/d/yyyy").?.pattern);
+    try std.testing.expectEqual(formats.DatePattern.eu, formatOf("dd/mm/yyyy").?.pattern);
+    try std.testing.expectEqual(formats.DatePattern.long, formatOf("d mmm yyyy").?.pattern);
+    try std.testing.expectEqual(formats.DatePattern.iso, formatOf("yyyy\\-mm\\-dd").?.pattern);
     try std.testing.expect(formatOf("General") == null);
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
-    for ([_]F{ .number, .currency, .percent, .date }) |f| for ([_]?u8{ null, 0, 3 }) |d| {
-        const back = formatOf(try codeOf(arena.allocator(), f, d)).?;
+    for ([_]F{ .number, .currency, .percent, .scientific, .date, .text }) |f| for ([_]u8{ 0, 3 }) |d| for ([_]bool{ false, true }) |paren| {
+        var r: formats.Resolved = .{ .format = f, .decimals = d, .symbol = "£", .pattern = .long };
+        if (paren) r.negatives = .parentheses;
+        if (f == .percent or f == .scientific or f == .date or f == .text) r.negatives = .minus;
+        if (f == .currency) r.thousands = true;
+        const back = formatOf(try codeOf(arena.allocator(), r)).?;
         try std.testing.expectEqual(f, back.format);
+        if (f == .date or f == .text) continue;
+        try std.testing.expectEqual(r.decimals, back.decimals);
+        try std.testing.expectEqual(r.negatives, back.negatives);
+        if (f == .currency) try std.testing.expectEqualStrings("£", back.symbol);
     };
 }

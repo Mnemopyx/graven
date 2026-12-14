@@ -10,6 +10,8 @@ const edit = @import("edit.zig");
 const files = @import("files.zig");
 const links = @import("links.zig");
 const select = @import("select.zig");
+const schema_form = @import("../schema_form.zig");
+const formats = layout.sheet.formats;
 
 /// A sheet from an extension's file: whether it still holds what that
 /// file makes, and the way back to it (Reload from extension).
@@ -207,16 +209,7 @@ fn cellStyleProperties(sh: *const layout.model.LegendSheet) void {
         const was = choice;
         if (app.tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 9724 })) if (choice != was) edit.setStyle(sh.id, t, "align", if (choice == 0) "none" else names[choice]);
     }
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9728 });
-        defer row.deinit();
-        app.propName("Format");
-        const names = [_][]const u8{ "general", "number", "currency", "percent", "date" };
-        var choice: usize = if (st.format(g.row, g.col)) |f| @intFromEnum(f) else 0;
-        const was = choice;
-        if (app.tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 9728 })) if (choice != was) edit.setStyle(sh.id, t, "format", names[choice]);
-    }
-    if (app.textProp("Decimals", st.get(g.row, g.col, "decimals") orelse "", 9725)) |typed| edit.setStyle(sh.id, t, "decimals", typed);
+    formatProperties(sh, t, g);
     // Properties Graven does not read: kept, saved, listed.
     var other: std.ArrayList(u8) = .empty;
     const a = dvui.currentWindow().arena();
@@ -386,3 +379,152 @@ pub fn sheetsProperties() void {
     app.keyButton(@src(), "import-colours", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
     if (app.labelSheetFind(undefined, doc.label_store.sheet) == null) app.keyButton(@src(), "make-interface-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
 }
+
+/// Where Properties › Format writes: the cells chosen, their rows, their
+/// columns, the sheet, or (in a workbook) the workbook.
+const Level = enum { cells, rows, columns, sheet, workbook };
+var apply_to: Level = .cells;
+
+/// The formats' settings as the extensions' form reads them (parsed once).
+var format_ops: ?[]schema_form.Operation = null;
+
+const FormCtx = struct { sh: *const layout.model.LegendSheet, t: sheet_style.Target, row: usize, col: usize };
+var form_ctx: FormCtx = undefined;
+
+fn levelTarget(t: sheet_style.Target, l: Level) sheet_style.Target {
+    return switch (l) {
+        .cells => t,
+        .rows => .{ .row = t.row, .rows = t.rows },
+        .columns => .{ .col = t.col, .cols = t.cols },
+        .sheet, .workbook => .{},
+    };
+}
+
+/// `key: value` written where Properties › Format applies (empty: cleared).
+fn writeFormat(sh: *const layout.model.LegendSheet, t: sheet_style.Target, key: []const u8, value: []const u8) void {
+    if (apply_to == .workbook) {
+        _ = app.act(.setWorkbookStyle, .{ key, value }) catch {};
+        return;
+    }
+    edit.setStyle(sh.id, levelTarget(t, apply_to), key, value);
+}
+
+/// The cell's output format and its settings (Mnemopyx, 2026-12-14):
+/// each a facet inherited workbook › sheet › column › row › cell, set at
+/// the level chosen; the settings shown by the extensions' own form
+/// (`schema_form`), each saying where its value comes from.
+fn formatProperties(sh: *const layout.model.LegendSheet, t: sheet_style.Target, g: layout.model.CellMerge) void {
+    const st = &sh.style;
+    const in_book = doc.state.model.workbook;
+    if (apply_to == .workbook and !in_book) apply_to = .sheet;
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9729 });
+        defer row.deinit();
+        app.propName("Apply to");
+        const all = [_][]const u8{ "cells", "rows", "columns", "sheet", "workbook" };
+        const names = if (in_book) all[0..] else all[0..4];
+        var choice: usize = @intFromEnum(apply_to);
+        if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 9729 })) apply_to = @enumFromInt(choice);
+    }
+    const r = st.resolved(g.row, g.col);
+    const defs = formats.defs();
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9728 });
+        defer row.deinit();
+        app.propName("Format");
+        const a = dvui.currentWindow().arena();
+        const names = a.alloc([]const u8, defs.len) catch return;
+        var choice: usize = 0;
+        for (defs, names, 0..) |d, *n, k| {
+            n.* = d.title;
+            if (d.format == r.format) choice = k;
+        }
+        const was = choice;
+        if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 9728 })) if (choice != was) writeFormat(sh, t, "format", defs[choice].name);
+    }
+    if (st.source(g.row, g.col, "format")) |src| app.propText("", "{s}", .{originText(src)}, 9730);
+    // The format's settings, as an extension's operation's parameters.
+    if (format_ops == null) format_ops = schema_form.parseOps(std.heap.page_allocator, formats.schema_json) catch &.{};
+    const op = for (format_ops.?) |*o| {
+        if (std.mem.eql(u8, o.name, @tagName(r.format))) break o;
+    } else return;
+    if (op.params.len == 0) return;
+    for (op.params) |*p| {
+        var b: [16]u8 = undefined;
+        const v = formats.settingText(r, p.key, &b);
+        switch (p.kind) {
+            .choice => for (p.choices, 0..) |ch, k| {
+                if (std.mem.eql(u8, ch, v)) p.value = @floatFromInt(k);
+            },
+            .boolean => p.value = if (std.mem.eql(u8, v, "yes")) 1 else 0,
+            else => p.value = std.fmt.parseFloat(f64, v) catch p.default,
+        }
+    }
+    form_ctx = .{ .sh = sh, .t = t, .row = g.row, .col = g.col };
+    var box = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .id_extra = 9731, .margin = .{ .x = 8 } });
+    defer box.deinit();
+    const ch = schema_form.rows(op, .{ .ctx = &form_ctx, .origin = Hooks.origin, .clear = Hooks.clear }) orelse return;
+    if (!ch.committed) return;
+    const p = &op.params[ch.index];
+    var vb: [32]u8 = undefined;
+    const value: []const u8 = switch (p.kind) {
+        .choice => p.choices[@intFromFloat(p.value)],
+        .boolean => formats.writeFlag(p.value != 0),
+        else => std.fmt.bufPrint(&vb, "{d}", .{@as(i64, @intFromFloat(@round(p.value)))}) catch return,
+    };
+    var kb: [64]u8 = undefined;
+    // A setting set alone, without the format named at that level: the
+    // format comes as it is inherited (a cell can change its decimals).
+    writeFormat(sh, t, std.fmt.bufPrint(&kb, "format.{s}", .{p.key}) catch return, dvui.currentWindow().arena().dupe(u8, value) catch return);
+}
+
+fn originText(src: sheet_style.Source) []const u8 {
+    const a = dvui.currentWindow().arena();
+    return switch (src) {
+        .workbook => "from the workbook",
+        .sheet => |tg| switch (tg.level()) {
+            4 => "set on the cell",
+            3 => std.fmt.allocPrint(a, "from row {d}", .{tg.row + 1}) catch "from its row",
+            2 => blk: {
+                var cb: [8]u8 = undefined;
+                var n: usize = cb.len;
+                var x: usize = tg.col + 1;
+                while (x > 0 and n > 0) {
+                    n -= 1;
+                    cb[n] = @intCast('A' + (x - 1) % 26);
+                    x = (x - 1) / 26;
+                }
+                break :blk std.fmt.allocPrint(a, "from column {s}", .{cb[n..]}) catch "from its column";
+            },
+            else => "from the sheet",
+        },
+    };
+}
+
+fn levelOf(src: sheet_style.Source) Level {
+    return switch (src) {
+        .workbook => .workbook,
+        .sheet => |tg| switch (tg.level()) {
+            4 => .cells,
+            3 => .rows,
+            2 => .columns,
+            else => .sheet,
+        },
+    };
+}
+
+const Hooks = struct {
+    fn origin(ctx: *anyopaque, p: *const schema_form.Param) ?schema_form.Origin {
+        const c: *FormCtx = @ptrCast(@alignCast(ctx));
+        var kb: [64]u8 = undefined;
+        const key = std.fmt.bufPrint(&kb, "format.{s}", .{p.key}) catch return null;
+        const src = c.sh.style.source(c.row, c.col, key) orelse return .{ .text = "default" };
+        return .{ .text = originText(src), .clearable = levelOf(src) == apply_to };
+    }
+    fn clear(ctx: *anyopaque, p: *const schema_form.Param) void {
+        const c: *FormCtx = @ptrCast(@alignCast(ctx));
+        var kb: [64]u8 = undefined;
+        const key = std.fmt.bufPrint(&kb, "format.{s}", .{p.key}) catch return;
+        writeFormat(c.sh, c.t, dvui.currentWindow().arena().dupe(u8, key) catch return, "");
+    }
+};

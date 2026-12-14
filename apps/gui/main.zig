@@ -36,6 +36,7 @@ const settings_view = @import("settings/root.zig");
 const menus = @import("menus.zig");
 const maturity = @import("maturity.zig");
 const wasm_widgets = @import("wasm_widgets.zig");
+const schema_form = @import("schema_form.zig");
 const iconfile = @import("iconfile.zig");
 const motd = @import("motd.zig");
 const use_cases = @import("use_cases.zig");
@@ -6201,7 +6202,7 @@ fn loadPrefs() void {
     // GRAVEN_WASM=1: the Wasm widgets window open from the start.
     // Installed extensions (zips in the extensions folder), before
     // anything names one.
-    wasm_widgets.pick_source = gen_objects.pickChoices;
+    schema_form.pick_source = gen_objects.pickChoices;
     // Graven as extensions reach it (graven_app): from the start, as an
     // extension can be called outside its own view (a required one adding
     // sheets for a pick in Properties).

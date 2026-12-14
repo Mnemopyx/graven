@@ -6,7 +6,11 @@
 //! (`colour`, `weight`, `alignment`, `count`); a key it does not know is
 //! kept, saved and copied like any other, and simply not read (an
 //! extension's own, say). Where several properties of a key hold a cell,
-//! the last in the list wins, as in CSS, and setting one moves it last.
+//! the most specific level wins: a cell (or block) over a row, a row over
+//! a column, a column over the sheet, the sheet over its workbook's style
+//! (Mnemopyx, 2026-12-14: facets inherited, each level overriding the
+//! one before; live, so a column's change reaches every cell in it
+//! without its own). Within a level the last in the list wins.
 //!
 //! Targets count rows and columns of the whole grid, from 0: row 0 is
 //! row 1 (the titles), column 0 is column A (the names), neither special
@@ -15,6 +19,7 @@
 
 const std = @import("std");
 const colour_ = @import("graven_colour");
+const formats = @import("formats.zig");
 
 const Allocator = std.mem.Allocator;
 
@@ -55,6 +60,15 @@ pub const Target = struct {
 
     /// `t` after a row (`col` false) or column inserted at `at` (`by` 1)
     /// or removed there (`by` -1); null once it holds no cell.
+    /// How specific it is: 4 a cell or block, 3 a whole row (or rows), 2
+    /// a whole column, 1 the sheet.
+    pub fn level(t: Target) u3 {
+        if (t.rows > 0 and t.cols > 0) return 4;
+        if (t.rows > 0) return 3;
+        if (t.cols > 0) return 2;
+        return 1;
+    }
+
     pub fn shifted(t: Target, col: bool, at: usize, by: i2) ?Target {
         var n = t;
         const start = if (col) &n.col else &n.row;
@@ -97,6 +111,8 @@ pub const Kind = enum {
     size,
     /// `yes` or `no`.
     flag,
+    /// A format's setting, as its declaration reads it.
+    setting,
 };
 
 pub const Known = struct { key: []const u8, kind: Kind, about: []const u8 };
@@ -107,15 +123,18 @@ pub const known = [_]Known{
     .{ .key = "ink", .kind = .colour, .about = "the cell's text" },
     .{ .key = "weight", .kind = .weight, .about = "the text's weight" },
     .{ .key = "align", .kind = .alignment, .about = "the text's place across the cell" },
-    .{ .key = "decimals", .kind = .count, .about = "figures after the point in a value" },
-    .{ .key = "format", .kind = .format, .about = "how a value shows: general, number, currency, percent or date" },
+    .{ .key = "format", .kind = .format, .about = "how a value shows: general, number, currency, percent, scientific, date or text (formats.json); its settings are keys of their own, format.decimals …" },
     .{ .key = "width", .kind = .size, .about = "a column's width, in points" },
     .{ .key = "height", .kind = .size, .about = "a row's height, in points" },
     .{ .key = "freeze", .kind = .flag, .about = "on the first cell that scrolls: the rows above it and the columns left of it stay put (Calc's Freeze Cells)" },
 };
 
+/// A format's setting (`format.decimals`): read by the format declared.
+const format_setting: Known = .{ .key = "format.*", .kind = .setting, .about = "a setting of the cell's format (formats.json)" };
+
 pub fn knownKey(key: []const u8) ?Known {
     for (known) |k| if (std.mem.eql(u8, k.key, key)) return k;
+    if (std.mem.startsWith(u8, key, "format.")) return format_setting;
     return null;
 }
 
@@ -136,6 +155,7 @@ pub fn accepts(key: []const u8, value: []const u8) bool {
         .format => readFormat(v) != null,
         .size => readSize(v) != null,
         .flag => readFlag(v) != null,
+        .setting => true,
     };
 }
 
@@ -164,13 +184,12 @@ fn readAlignment(v: []const u8) ?Alignment {
     return null;
 }
 
-/// How a value shows (the `format` key), as a spreadsheet's number
-/// formats (the owner, 2026-12-12: Calc's gaps).
-pub const Format = enum { general, number, currency, percent, date };
+/// How a value shows (the `format` key): the formats `formats.json`
+/// declares.
+pub const Format = formats.Format;
 
 fn readFormat(v: []const u8) ?Format {
-    for (std.enums.values(Format)) |f| if (std.ascii.eqlIgnoreCase(v, @tagName(f))) return f;
-    return null;
+    return formats.byName(v);
 }
 
 fn readCount(v: []const u8) ?u8 {
@@ -178,17 +197,53 @@ fn readCount(v: []const u8) ?u8 {
     return if (n <= 12) n else null;
 }
 
+/// Where a cell's value of a key comes from.
+pub const Source = union(enum) {
+    /// A property of the sheet's (its target: the cell or block, row,
+    /// column or sheet).
+    sheet: Target,
+    /// The workbook's style.
+    workbook,
+};
+
 pub const Style = struct {
     props: std.ArrayList(Prop) = .empty,
+    /// The workbook's style's properties, under the sheet's own (set at
+    /// each sync; not saved with the sheet).
+    inherited: []const Prop = &.{},
 
-    /// Key `key`'s value on the cell at `row`, `col`: the last property
-    /// of that key holding it, or null.
+    pub const unsaved = .{"inherited"};
+
+    /// Key `key`'s value on the cell at `row`, `col`: the most specific
+    /// property of that key holding it (the last of a level), else the
+    /// workbook's; or null.
     pub fn get(s: *const Style, row: usize, col: usize, key: []const u8) ?[]const u8 {
-        var i = s.props.items.len;
+        const k = s.find(row, col, key) orelse return null;
+        return k.value;
+    }
+
+    /// Where key `key`'s value on the cell at `row`, `col` comes from.
+    pub fn source(s: *const Style, row: usize, col: usize, key: []const u8) ?Source {
+        const k = s.find(row, col, key) orelse return null;
+        return k.from;
+    }
+
+    fn find(s: *const Style, row: usize, col: usize, key: []const u8) ?struct { value: []const u8, from: Source } {
+        var best: ?Prop = null;
+        var best_level: u3 = 0;
+        for (s.props.items) |p| {
+            if (!std.mem.eql(u8, p.key, key) or !p.target.holds(row, col)) continue;
+            const l = p.target.level();
+            if (l >= best_level) {
+                best = p;
+                best_level = l;
+            }
+        }
+        if (best) |p| return .{ .value = p.value, .from = .{ .sheet = p.target } };
+        var i = s.inherited.len;
         while (i > 0) {
             i -= 1;
-            const p = s.props.items[i];
-            if (std.mem.eql(u8, p.key, key) and p.target.holds(row, col)) return p.value;
+            if (std.mem.eql(u8, s.inherited[i].key, key)) return .{ .value = s.inherited[i].value, .from = .workbook };
         }
         return null;
     }
@@ -239,8 +294,28 @@ pub const Style = struct {
         return readFormat(std.mem.trim(u8, s.get(row, col, "format") orelse return null, " "));
     }
 
-    pub fn decimals(s: *const Style, row: usize, col: usize) ?u8 {
-        return readCount(std.mem.trim(u8, s.get(row, col, "decimals") orelse return null, " "));
+    /// The cell's format with each setting resolved on its own (its
+    /// `format.<setting>` key inherited like any other, else the
+    /// format's declared default).
+    pub fn resolved(s: *const Style, row: usize, col: usize) formats.Resolved {
+        const At = struct { s: *const Style, row: usize, col: usize };
+        const get_ = struct {
+            fn f(at: At, key: []const u8) ?[]const u8 {
+                var kb: [64]u8 = undefined;
+                const k = std.fmt.bufPrint(&kb, "format.{s}", .{key}) catch return null;
+                return at.s.get(at.row, at.col, k);
+            }
+        }.f;
+        return formats.resolve(s.format(row, col) orelse .general, At{ .s = s, .row = row, .col = col }, get_);
+    }
+
+    /// Whether the cell's format or any of its settings is set (on it or
+    /// inherited).
+    pub fn formatted(s: *const Style, row: usize, col: usize) bool {
+        if (s.get(row, col, "format") != null) return true;
+        for (s.props.items) |p| if (std.mem.startsWith(u8, p.key, "format.") and p.target.holds(row, col)) return true;
+        for (s.inherited) |p| if (std.mem.startsWith(u8, p.key, "format")) return true;
+        return false;
     }
 
     /// Column `col`'s width in points, if styled (a `width` property on
@@ -270,7 +345,33 @@ pub const Style = struct {
     }
 };
 
-test "the last property holding a cell wins, and setting one moves it last" {
+test "the most specific level wins; the last within a level; the workbook under all" {
+    const a = std.testing.allocator;
+    var s: Style = .{};
+    defer s.props.deinit(a);
+    try s.set(a, .{ .row = 2, .rows = 1 }, "fill", "green");
+    try s.set(a, .cell(2, 1), "fill", "red");
+    try s.set(a, .{ .col = 1, .cols = 1 }, "fill", "blue");
+    // Setting the column replaced the cell's own fill (as Excel); set
+    // again, the cell wins over both the column and the row, whatever
+    // order they came in.
+    try s.set(a, .cell(2, 1), "fill", "red");
+    try std.testing.expectEqualStrings("blue", s.get(1, 1, "fill").?);
+    try std.testing.expectEqualStrings("red", s.get(2, 1, "fill").?);
+    try std.testing.expectEqualStrings("green", s.get(2, 3, "fill").?);
+    try std.testing.expectEqualStrings("blue", s.get(5, 1, "fill").?);
+    const wb = [_]Prop{.{ .key = "format", .value = "currency" }};
+    s.inherited = &wb;
+    try std.testing.expectEqual(Format.currency, s.format(7, 7).?);
+    try std.testing.expectEqual(Source.workbook, s.source(7, 7, "format").?);
+    try s.set(a, .{ .col = 1, .cols = 1 }, "format.decimals", "0");
+    const r = s.resolved(4, 1);
+    try std.testing.expectEqual(Format.currency, r.format);
+    try std.testing.expectEqual(@as(u8, 0), r.decimals);
+    try std.testing.expectEqual(@as(u8, 2), s.resolved(4, 2).decimals);
+}
+
+test "setting a column replaces what its cells held (as Excel), and a cell then overrides it" {
     const a = std.testing.allocator;
     var s: Style = .{};
     defer s.props.deinit(a);

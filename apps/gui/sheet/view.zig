@@ -82,20 +82,19 @@ const Look = struct {
     ink: ?dvui.Color = null,
     bold: bool = false,
     al: ?sheet_style.Alignment = null,
-    decimals: ?u8 = null,
-    format: ?sheet_style.Format = null,
+    /// Its number format, settings resolved; null when none applies.
+    format: ?layout.sheet.formats.Resolved = null,
 };
 
 fn cellLook(sh: *const layout.model.LegendSheet, r: usize, c: usize) Look {
     const st = &sh.style;
-    if (st.props.items.len == 0) return .{};
+    if (st.props.items.len == 0 and st.inherited.len == 0) return .{};
     return .{
         .fill = if (st.colour(r, c, "fill")) |v| style_props.screenColour(v) else null,
         .ink = if (st.colour(r, c, "ink")) |v| style_props.screenColour(v) else null,
         .bold = st.bold(r, c),
         .al = st.alignment(r, c),
-        .decimals = st.decimals(r, c),
-        .format = st.format(r, c),
+        .format = if (st.formatted(r, c)) st.resolved(r, c) else null,
     };
 }
 
@@ -111,12 +110,6 @@ fn gx(al: ?sheet_style.Alignment, default: f32) f32 {
 
 /// `s` with `d` figures after the point, when it is a number and the
 /// style gives a count.
-fn withDecimals(buf: []u8, s: []const u8, d: ?u8) []const u8 {
-    const n = d orelse return s;
-    const x = std.fmt.parseFloat(f64, std.mem.trim(u8, s, " ")) catch return s;
-    return std.fmt.bufPrint(buf, "{[x]d:.[n]}", .{ .x = x, .n = n }) catch s;
-}
-
 /// Formula results as shown, kept between frames: the controller's change
 /// list (`Calc.changed`) says which to show afresh after a commit; another
 /// calc (made again: sheets, rows or columns changed), or a commit
@@ -1047,8 +1040,9 @@ fn cellContent(si: usize, sh: *const layout.model.LegendSheet, r: usize, c: usiz
         var db: [64]u8 = undefined;
         const raw = shown orelse text;
         const right = numeric(ms, raw);
-        // In its number format (a number shown so), else its decimals.
-        const t = if (look.format) |f| (if (std.fmt.parseFloat(f64, std.mem.trim(u8, raw, " "))) |x| layout.sheet.numfmt.show(&db, x, f, look.decimals) else |_| raw) else withDecimals(&db, raw, look.decimals);
+        // In its number format (a number shown so; Text shows as typed).
+        const fmt_ = if (look.format) |f| (if (f.format == .general or f.format == .text) null else f) else null;
+        const t = if (fmt_) |f| (if (std.fmt.parseFloat(f64, std.mem.trim(u8, raw, " "))) |x| layout.sheet.numfmt.show(&db, x, f) else |_| raw) else raw;
         if (!right and geo != null) return spill(font, t, cr, s, look, if (ok and !fault) ink else app.colors.overflow, sh, r, c, geo.?, scroll, ox, oy, c_last);
         drawText(font, t, cr, s, gx(look.al, if (right) 1 else 0), cr, if (ok and !fault) ink else app.colors.overflow);
         return;

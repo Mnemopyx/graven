@@ -16,6 +16,7 @@ pub const sheet = struct {
     pub const block = lib.block;
     pub const calc = lib.calc;
     pub const numfmt = lib.numfmt;
+    pub const formats = lib.formats;
     pub const edit = lib.edit;
 };
 pub const tags = @import("tags.zig");

@@ -3357,6 +3357,10 @@ pub const Model = struct {
     /// lives in a project as its own file (Mnemopyx, 2026-12-13). A part
     /// (false) is everything else.
     workbook: bool = false,
+    /// A workbook's own style: properties under every sheet's (cells'
+    /// output formats first), each sheet's style inheriting them
+    /// (`Style.inherited`, kept in step by `syncSheets`).
+    workbook_style: sheet_style.Style = .{},
     /// The document's units, chosen when its canvas was made: how lengths
     /// are shown and typed outside a sheet. Lengths are stored in mm.
     units: Units = .mm,
@@ -8251,6 +8255,7 @@ pub const Model = struct {
     /// content. Run after every action (as constraints are solved), so
     /// the keys always show their sheets.
     pub fn syncSheets(m: *Model) Error!void {
+        m.syncInherited();
         // Inside a block being committed: once, after its last edit.
         if (m.sheet_hold > 0) return;
         try m.syncSheetsNow();
@@ -9617,6 +9622,19 @@ pub const Model = struct {
     /// formula's text starts with `=`): a sheet read from another
     /// program's file (.xlsx), `merges` its merged blocks, `style` its
     /// style's properties. Every column general. Returns its ID.
+    /// Every sheet's style made to inherit the workbook's.
+    pub fn syncInherited(m: *Model) void {
+        for (m.sheets.items) |*sh| sh.style.inherited = m.workbook_style.props.items;
+    }
+
+    /// Sets `key: value` in the workbook's own style (an empty value
+    /// clears it): every sheet inherits it under its own properties.
+    pub fn setWorkbookStyle(m: *Model, key: []const u8, value: []const u8) Error!void {
+        const al = m.arena.allocator();
+        try m.workbook_style.set(al, .{}, try al.dupe(u8, key), try al.dupe(u8, value));
+        try m.syncSheets();
+    }
+
     pub fn addWorksheetGrid(m: *Model, name: []const u8, cols: usize, texts: []const []const u8, merges: []const CellMerge, style: []const sheet_style.Prop) Error!ObjectId {
         if (cols == 0) return error.BadValue;
         const rows = (texts.len + cols - 1) / cols;
