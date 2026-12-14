@@ -12,6 +12,10 @@ const files = @import("files.zig");
 const links = @import("links.zig");
 const figure_props = @import("../figure_props.zig");
 const canvas_images = @import("../canvas/images.zig");
+const select = @import("select.zig");
+const view = @import("view.zig");
+const sheet_style = layout.sheet.style;
+const Line = sheet_style.Line;
 
 /// A legend sheet view's ribbon: its rows, its keys' names, and the canvas
 /// beside it. (No single keys: letters type into the cells.)
@@ -27,6 +31,8 @@ pub fn sheetRibbon() void {
     ribbon_pane.ribbonButton(@src(), "sheet.cell.merge-across", dvui.entypo.flow_parallel);
     ribbon_pane.ribbonButton(@src(), "sheet.cell.unmerge-cells", dvui.entypo.flow_branch);
     ribbon_pane.ribbonButton(@src(), "sheet.cell.clear-cells", dvui.entypo.eraser);
+    ribbon_pane.ribbonGap(@src());
+    outlineWidget();
     ribbon_pane.ribbonGap(@src());
     ribbon_pane.ribbonButton(@src(), "sheet.cell.freeze-rows-and-columns", dvui.entypo.lock);
     ribbon_pane.ribbonButton(@src(), "sheet.cell.freeze-first-row", dvui.entypo.align_top);
@@ -259,3 +265,120 @@ pub const handlers_sheet = [_]app.ButtonHandler{
         }
     }.f),
 };
+
+/// The outline square (Mnemopyx, 2026-12-14, after Excel's borders
+/// widget): it stands for the chosen block; its top, bottom, left and
+/// right edges and its inner lines across and down each show the lines
+/// the block has there (greyed where they differ) and, clicked, move to
+/// the next style (none, thin, medium, thick, dashed, dotted, double);
+/// Shift+click the one before. Each line between cells is one style
+/// property (`outline.h` / `outline.v`), so the cells either side share it.
+const Side = enum { top, bottom, left, right, inner_h, inner_v };
+
+fn sideTarget(t: sheet_style.Target, side: Side) ?sheet_style.Target {
+    const hz = side == .top or side == .bottom or side == .inner_h;
+    // A whole column (rows 0): every line across it; a whole row alike.
+    if (hz and t.rows == 0) return .{ .col = t.col, .cols = t.cols };
+    if (!hz and t.cols == 0) return .{ .row = t.row, .rows = t.rows };
+    return switch (side) {
+        .top => .{ .row = t.row, .rows = 1, .col = t.col, .cols = t.cols },
+        .bottom => .{ .row = t.row + t.rows, .rows = 1, .col = t.col, .cols = t.cols },
+        .inner_h => if (t.rows > 1) .{ .row = t.row + 1, .rows = t.rows - 1, .col = t.col, .cols = t.cols } else null,
+        .left => .{ .col = t.col, .cols = 1, .row = t.row, .rows = t.rows },
+        .right => .{ .col = t.col + t.cols, .cols = 1, .row = t.row, .rows = t.rows },
+        .inner_v => if (t.cols > 1) .{ .col = t.col + 1, .cols = t.cols - 1, .row = t.row, .rows = t.rows } else null,
+    };
+}
+
+/// The line every line of `side` has, null where they differ.
+fn sideLine(sh: *const layout.model.LegendSheet, t: sheet_style.Target, side: Side) ?Line {
+    const st = sideTarget(t, side) orelse return .none;
+    const hz = side == .top or side == .bottom or side == .inner_h;
+    // Lines are counted on the axis across them; cells along it.
+    const l0: usize = if (hz) st.row else st.col;
+    const ln: usize = if (hz) st.rows else st.cols;
+    const a0: usize = if (hz) st.col else st.row;
+    const an: usize = if (hz) st.cols else st.rows;
+    const l_end = l0 + @min(if (ln == 0) (if (hz) sh.gridRows() else sh.gridCols()) + 1 else ln, 64);
+    const a_end = a0 + @min(if (an == 0) @max(if (hz) sh.gridCols() else sh.gridRows(), 1) else an, 64);
+    var got: ?Line = null;
+    for (l0..l_end) |l| for (a0..a_end) |x| {
+        const v = sh.style.outline(hz, l, x);
+        if (got) |g| {
+            if (g != v) return null;
+        } else got = v;
+    };
+    return got orelse .none;
+}
+
+fn outlineWidget() void {
+    const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return;
+    const sh = &doc.state.model.sheets.items[si];
+    const t = select.styleTarget(sh);
+    const size: f32 = ribbon_pane.ribbonPitch() - 6;
+    var box = dvui.box(@src(), .{ .dir = .horizontal }, .{ .min_size_content = .{ .w = size, .h = size }, .margin = .{ .x = 3, .w = 3, .y = 3, .h = 3 }, .gravity_y = 0.5 });
+    defer box.deinit();
+    const rs = box.data().contentRectScale();
+    const s = rs.s;
+    const r = rs.r;
+    const pad = 4 * s;
+    const x0 = r.x + pad;
+    const y0 = r.y + pad;
+    const x1 = r.x + r.w - pad;
+    const y1 = r.y + r.h - pad;
+    const xm = (x0 + x1) / 2;
+    const ym = (y0 + y1) / 2;
+    r.fill(.{}, .{ .color = .{ .color = .{ .r = 0xff, .g = 0xff, .b = 0xff } } });
+    const Seg = struct { side: Side, a: dvui.Point.Physical, b: dvui.Point.Physical };
+    const segs = [_]Seg{
+        .{ .side = .top, .a = .{ .x = x0, .y = y0 }, .b = .{ .x = x1, .y = y0 } },
+        .{ .side = .bottom, .a = .{ .x = x0, .y = y1 }, .b = .{ .x = x1, .y = y1 } },
+        .{ .side = .left, .a = .{ .x = x0, .y = y0 }, .b = .{ .x = x0, .y = y1 } },
+        .{ .side = .right, .a = .{ .x = x1, .y = y0 }, .b = .{ .x = x1, .y = y1 } },
+        .{ .side = .inner_h, .a = .{ .x = x0, .y = ym }, .b = .{ .x = x1, .y = ym } },
+        .{ .side = .inner_v, .a = .{ .x = xm, .y = y0 }, .b = .{ .x = xm, .y = y1 } },
+    };
+    const faint: dvui.Color = .{ .r = 0xc0, .g = 0xc0, .b = 0xc0 };
+    for (segs) |sg| {
+        const tt = t orelse {
+            dvui.Path.stroke(.{ .points = &.{ sg.a, sg.b } }, .{ .thickness = s, .color = .{ .color = faint } });
+            continue;
+        };
+        if (sideTarget(tt, sg.side) == null) continue;
+        if (sideLine(sh, tt, sg.side)) |l| {
+            if (l == .none) {
+                view.outlineLine(sg.a.x, sg.a.y, sg.b.x, sg.b.y, s, .dotted);
+                // Unset: a faint guide over the dots.
+                dvui.Path.stroke(.{ .points = &.{ sg.a, sg.b } }, .{ .thickness = s, .color = .{ .color = faint.opacity(0.7) } });
+            } else view.outlineLine(sg.a.x, sg.a.y, sg.b.x, sg.b.y, s, l);
+        } else dvui.Path.stroke(.{ .points = &.{ sg.a, sg.b } }, .{ .thickness = 3 * s, .color = .{ .color = faint } });
+    }
+    dvui.tooltip(@src(), .{ .active_rect = r }, "Outline: click an edge (or the middle lines) for its next line style, Shift+click for the one before", .{}, .{});
+    const tt = t orelse return;
+    if (sh.readOnly()) return;
+    for (dvui.events()) |*e| {
+        if (e.handled or e.evt != .mouse) continue;
+        const me = e.evt.mouse;
+        if (me.action != .press or !me.button.pointer()) continue;
+        if (!r.contains(me.p)) continue;
+        e.handle(@src(), box.data());
+        // The nearest segment that applies.
+        var best: ?Side = null;
+        var best_d: f32 = 6 * s;
+        for (segs) |sg| {
+            if (sideTarget(tt, sg.side) == null) continue;
+            const d = if (sg.a.y == sg.b.y) @abs(me.p.y - sg.a.y) + @max(0, @max(sg.a.x - me.p.x, me.p.x - sg.b.x)) else @abs(me.p.x - sg.a.x) + @max(0, @max(sg.a.y - me.p.y, me.p.y - sg.b.y));
+            if (d < best_d) {
+                best_d = d;
+                best = sg.side;
+            }
+        }
+        const side = best orelse continue;
+        const n = std.enums.values(Line).len;
+        const cur = sideLine(sh, tt, side);
+        const back = me.mod.shift();
+        const next: Line = if (cur) |c| @enumFromInt(if (back) (@intFromEnum(c) + n - 1) % n else (@intFromEnum(c) + 1) % n) else if (back) .none else .thin;
+        const key = if (side == .top or side == .bottom or side == .inner_h) "outline.h" else "outline.v";
+        edit.setStyleExact(sh.id, sideTarget(tt, side).?, key, @tagName(next));
+    }
+}

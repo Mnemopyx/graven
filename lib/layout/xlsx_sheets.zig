@@ -264,6 +264,12 @@ fn propsOf(a: Allocator, styles: []const xlsx.Style, sh: xlsx.Sheet) Allocator.E
 }
 
 fn styleProps(a: Allocator, props: *std.ArrayList(Prop), t: Target, st: xlsx.Style) Allocator.Error!void {
+    // Its sides as the lines between cells (`outline.h` / `outline.v`).
+    const b = st.border;
+    if (b.top != .none) try props.append(a, .{ .target = .{ .row = t.row, .rows = 1, .col = t.col, .cols = t.cols }, .key = "outline.h", .value = @tagName(b.top) });
+    if (b.bottom != .none) try props.append(a, .{ .target = .{ .row = t.row + 1, .rows = 1, .col = t.col, .cols = t.cols }, .key = "outline.h", .value = @tagName(b.bottom) });
+    if (b.left != .none) try props.append(a, .{ .target = .{ .row = t.row, .rows = 1, .col = t.col, .cols = t.cols }, .key = "outline.v", .value = @tagName(b.left) });
+    if (b.right != .none) try props.append(a, .{ .target = .{ .row = t.row, .rows = 1, .col = t.col + 1, .cols = t.cols }, .key = "outline.v", .value = @tagName(b.right) });
     if (st.fill) |c| try props.append(a, .{ .target = t, .key = "fill", .value = try std.fmt.allocPrint(a, "#{x:0>6}", .{c}) });
     if (st.ink) |c| if (c != 0) try props.append(a, .{ .target = t, .key = "ink", .value = try std.fmt.allocPrint(a, "#{x:0>6}", .{c}) });
     if (st.bold) try props.append(a, .{ .target = t, .key = "weight", .value = "bold" });
@@ -621,7 +627,19 @@ fn cellStyle(a: Allocator, sh: *const model.LegendSheet, r: usize, c: usize) All
         .right => .right,
     };
     st.format = try codeOf(a, s.resolved(r, c));
+    // Its four sides from the lines between cells (each line both
+    // neighbours' side, as Excel writes them).
+    if (s.hasOutlines()) st.border = .{
+        .top = lineOut(s.outline(true, r, c)),
+        .bottom = lineOut(s.outline(true, r + 1, c)),
+        .left = lineOut(s.outline(false, c, r)),
+        .right = lineOut(s.outline(false, c + 1, r)),
+    };
     return st;
+}
+
+fn lineOut(l: sheet_.style.Line) xlsx.styles.Line {
+    return std.meta.stringToEnum(xlsx.styles.Line, @tagName(l)) orelse .none;
 }
 
 fn rgb(v: @import("graven_colour").Value) u24 {
@@ -776,4 +794,32 @@ test "xlsx sheets: cells named by row and column go as defined names and come ba
     const in = try read(a, &m2, w.bytes);
     try std.testing.expectEqualStrings("=Mine.M4.Pitch*2+Mine.M3.Clearance_close", in.grids[0].texts[8]);
     try std.testing.expectEqualStrings("=Mine.M4.Pitch+1", in.grids[1].texts[0]);
+}
+
+test "xlsx sheets: outlines out as cells' borders and back as lines" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var m = Model.init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.addWorksheetGrid("Box", 2, &.{ "a", "b", "c", "d" }, &.{}, &.{
+        .{ .target = .{ .row = 0, .rows = 1, .col = 0, .cols = 2 }, .key = "outline.h", .value = "thin" },
+        .{ .target = .{ .row = 2, .rows = 1, .col = 0, .cols = 2 }, .key = "outline.h", .value = "double" },
+        .{ .target = .{ .col = 1, .cols = 1, .row = 0, .rows = 2 }, .key = "outline.v", .value = "dashed" },
+    });
+    const w = try write(a, &m);
+    const book = try xlsx.read(a, w.bytes);
+    const cell_b2 = book.sheets[0].cells[3];
+    try std.testing.expectEqual(xlsx.styles.Line.double, book.styles[cell_b2.style].border.bottom);
+    try std.testing.expectEqual(xlsx.styles.Line.dashed, book.styles[cell_b2.style].border.left);
+    var m2 = Model.init(std.testing.allocator);
+    defer m2.deinit();
+    const in = try read(a, &m2, w.bytes);
+    for (in.grids) |g| _ = try m2.addWorksheetGrid(g.name, g.cols, g.texts, g.merges, g.props);
+    const st = &m2.sheets.items[0].style;
+    try std.testing.expectEqual(sheet_.style.Line.thin, st.outline(true, 0, 1));
+    try std.testing.expectEqual(sheet_.style.Line.double, st.outline(true, 2, 0));
+    try std.testing.expectEqual(sheet_.style.Line.none, st.outline(true, 1, 0));
+    try std.testing.expectEqual(sheet_.style.Line.dashed, st.outline(false, 1, 1));
+    try std.testing.expectEqual(sheet_.style.Line.none, st.outline(false, 2, 1));
 }

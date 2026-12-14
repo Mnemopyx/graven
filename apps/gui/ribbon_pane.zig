@@ -69,7 +69,7 @@ fn ribbonSizeMenu() void {
 
 /// The ribbon keys' pitch, logical; what was drawn for 32 scales by
 /// `ribbonScale`.
-fn ribbonPitch() f32 {
+pub fn ribbonPitch() f32 {
     return app.ribbon_size.pitch();
 }
 

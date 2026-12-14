@@ -412,6 +412,45 @@ fn drawText(font: dvui.Font, t: []const u8, r: dvui.Rect.Physical, s: f32, gxv: 
     dvui.renderText(.{ .font = font, .text = t, .rs = .{ .r = r, .s = s }, .p = .{ .x = x, .y = r.y + (r.h - size.h * s) / 2 }, .color = color }) catch {};
 }
 
+/// Whether cells (r0, c0) and (r1, c1) are in one merged block (so no
+/// line between them shows); `edge` the sheet's own edge (never).
+fn sameMerge(sh: *const layout.model.LegendSheet, r0: usize, c0: usize, r1: usize, c1: usize, edge: bool) bool {
+    if (edge) return false;
+    const a = sh.mergeAt(r0, c0) orelse return false;
+    const b = sh.mergeAt(r1, c1) orelse return false;
+    return a.row == b.row and a.col == b.col;
+}
+
+const outline_ink: dvui.Color = .{ .r = 0x20, .g = 0x20, .b = 0x20 };
+
+/// An outline's line from (x0, y0) to (x1, y1) (level or upright), drawn
+/// in its style; `s` the scale.
+pub fn outlineLine(x0: f32, y0: f32, x1: f32, y1: f32, s: f32, l: sheet_style.Line) void {
+    const level = y0 == y1;
+    switch (l) {
+        .none => {},
+        .thin => line(x0, y0, x1, y1, s, outline_ink),
+        .medium => line(x0, y0, x1, y1, 2 * s, outline_ink),
+        .thick => line(x0, y0, x1, y1, 3 * s, outline_ink),
+        .double => {
+            const dx: f32 = if (level) 0 else 1.5 * s;
+            const dy: f32 = if (level) 1.5 * s else 0;
+            line(x0 - dx, y0 - dy, x1 - dx, y1 - dy, s, outline_ink);
+            line(x0 + dx, y0 + dy, x1 + dx, y1 + dy, s, outline_ink);
+        },
+        .dashed, .dotted => {
+            const on: f32 = @as(f32, if (l == .dashed) 4 else 1) * s;
+            const off: f32 = @as(f32, if (l == .dashed) 3 else 2) * s;
+            const len = @abs(x1 - x0) + @abs(y1 - y0);
+            var t: f32 = 0;
+            while (t < len) : (t += on + off) {
+                const e = @min(t + on, len);
+                if (level) line(x0 + t, y0, x0 + e, y0, s, outline_ink) else line(x0, y0 + t, x0, y0 + e, s, outline_ink);
+            }
+        },
+    }
+}
+
 fn line(x0: f32, y0: f32, x1: f32, y1: f32, w: f32, color: dvui.Color) void {
     dvui.Path.stroke(.{ .points = &.{ .{ .x = x0, .y = y0 }, .{ .x = x1, .y = y1 } } }, .{ .thickness = w, .color = .{ .color = color } });
 }
@@ -880,6 +919,25 @@ pub fn sheetView(v: u8) void {
             if (edit.draft) |d| if (d.row == g.row and d.col == g.col and editor_r != null) continue;
             const font = if (look.bold) cell_font.withWeight(.bold) else cell_font;
             cellContent(si, sh, g.row, g.col, sh.gridCell(g.row, g.col), rr, s, font, look, look.ink orelse cell_ink, null, pn.sc, ox, oy, pn.c1, cell_font);
+        }
+        // Outlines: each line between cells once, over fills and merges.
+        if (sh.style.hasOutlines()) {
+            for (pn.r0..pn.r1 + 2) |r| for (pn.c0..pn.c1 + 2) |c| {
+                if (c <= pn.c1) {
+                    const l = sh.style.outline(true, r, c);
+                    if (l != .none and !sameMerge(sh, r -| 1, c, r, c, r == 0)) {
+                        const cr = cellRect(&geo, pn.sc, ox, oy, s, r, c, 1, 1);
+                        outlineLine(cr.x, cr.y, cr.x + cr.w, cr.y, s, l);
+                    }
+                }
+                if (r <= pn.r1) {
+                    const l = sh.style.outline(false, c, r);
+                    if (l != .none and !sameMerge(sh, r, c -| 1, r, c, c == 0)) {
+                        const cr = cellRect(&geo, pn.sc, ox, oy, s, r, c, 1, 1);
+                        outlineLine(cr.x, cr.y, cr.x, cr.y + cr.h, s, l);
+                    }
+                }
+            };
         }
         // The selection: a block shaded, the chosen cell ringed, the fill
         // handle at the block's corner.

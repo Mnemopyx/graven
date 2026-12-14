@@ -113,6 +113,9 @@ pub const Kind = enum {
     flag,
     /// A format's setting, as its declaration reads it.
     setting,
+    /// An outline's line: `none`, `thin`, `medium`, `thick`, `dashed`,
+    /// `dotted` or `double` (`Line`).
+    line,
 };
 
 pub const Known = struct { key: []const u8, kind: Kind, about: []const u8 };
@@ -126,6 +129,8 @@ pub const known = [_]Known{
     .{ .key = "format", .kind = .format, .about = "how a value shows: general, number, currency, percent, scientific, date or text (formats.json); its settings are keys of their own, format.decimals …" },
     .{ .key = "width", .kind = .size, .about = "a column's width, in points" },
     .{ .key = "height", .kind = .size, .about = "a row's height, in points" },
+    .{ .key = "outline.h", .kind = .line, .about = "the horizontal lines between cells: on row n, the line above grid row n (each line once, shared by the cells either side); on a column, every such line across it" },
+    .{ .key = "outline.v", .kind = .line, .about = "the vertical lines between cells: on column n, the line left of grid column n; on a row, every such line along it" },
     .{ .key = "freeze", .kind = .flag, .about = "on the first cell that scrolls: the rows above it and the columns left of it stay put (Calc's Freeze Cells)" },
 };
 
@@ -156,8 +161,12 @@ pub fn accepts(key: []const u8, value: []const u8) bool {
         .size => readSize(v) != null,
         .flag => readFlag(v) != null,
         .setting => true,
+        .line => std.meta.stringToEnum(Line, v) != null,
     };
 }
+
+/// An outline's line style, in the order the ribbon cycles them.
+pub const Line = enum { none, thin, medium, thick, dashed, dotted, double };
 
 fn readFlag(v: []const u8) ?bool {
     if (std.ascii.eqlIgnoreCase(v, "yes") or std.ascii.eqlIgnoreCase(v, "true")) return true;
@@ -337,6 +346,23 @@ pub const Style = struct {
             return .{ p.target.row, p.target.col };
         }
         return null;
+    }
+
+    /// The line between cells (Mnemopyx, 2026-12-14: outlines, each line
+    /// stored once): horizontal line `line` (above grid row `line`) under
+    /// column `col`, or (`horizontal` false) vertical line `line` (left of
+    /// grid column `line`) beside row `row`. Inherited by level like any
+    /// key.
+    pub fn outline(s: *const Style, horizontal: bool, line: usize, along: usize) Line {
+        const v = if (horizontal) s.get(line, along, "outline.h") else s.get(along, line, "outline.v");
+        return std.meta.stringToEnum(Line, std.mem.trim(u8, v orelse return .none, " ")) orelse .none;
+    }
+
+    /// Whether any outline is set (a quick test before drawing them).
+    pub fn hasOutlines(s: *const Style) bool {
+        for (s.props.items) |p| if (std.mem.startsWith(u8, p.key, "outline.")) return true;
+        for (s.inherited) |p| if (std.mem.startsWith(u8, p.key, "outline.")) return true;
+        return false;
     }
 
     /// Row `row`'s height in points, if styled.

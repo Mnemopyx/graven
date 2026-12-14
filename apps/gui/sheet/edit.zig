@@ -62,6 +62,14 @@ pub fn setStyle(id: layout.model.ObjectId, t: sheet_style.Target, key: []const u
     commitBlock(id, &b, null) catch {};
 }
 
+/// Sets `key: value` on `t` as given (`none` kept: an outline set to none
+/// overrides one inherited), one step.
+pub fn setStyleExact(id: layout.model.ObjectId, t: sheet_style.Target, key: []const u8, value: []const u8) void {
+    var b: SheetBlock = .init(dvui.currentWindow().arena());
+    b.setStyle(t, key, value) catch return;
+    commitBlock(id, &b, null) catch {};
+}
+
 /// Merges the block selected (0: into one cell, 1: each row on its own);
 /// a merged cell chosen alone (2, or 0 on one): unmerged. The selection
 /// then the merged cell's first.

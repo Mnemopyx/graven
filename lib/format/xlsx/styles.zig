@@ -11,6 +11,40 @@ const Allocator = std.mem.Allocator;
 
 pub const Align = enum { general, left, centre, right };
 
+/// A cell's border line, as Graven's outlines have them (Excel's others
+/// read as the nearest: hair as thin, the dash-dots as dashed).
+pub const Line = enum {
+    none,
+    thin,
+    medium,
+    thick,
+    dashed,
+    dotted,
+    double,
+
+    pub fn parse(t: []const u8) Line {
+        if (std.mem.eql(u8, t, "thin") or std.mem.eql(u8, t, "hair")) return .thin;
+        if (std.mem.eql(u8, t, "medium")) return .medium;
+        if (std.mem.eql(u8, t, "thick")) return .thick;
+        if (std.mem.eql(u8, t, "dotted")) return .dotted;
+        if (std.mem.eql(u8, t, "double")) return .double;
+        if (std.mem.indexOf(u8, t, "ash") != null or std.mem.indexOf(u8, t, "Dot") != null) return .dashed;
+        return .none;
+    }
+};
+
+/// A cell's four border lines.
+pub const Border = struct {
+    left: Line = .none,
+    right: Line = .none,
+    top: Line = .none,
+    bottom: Line = .none,
+
+    pub fn eql(b: Border, o: Border) bool {
+        return b.left == o.left and b.right == o.right and b.top == o.top and b.bottom == o.bottom;
+    }
+};
+
 pub const Style = struct {
     /// sRGB, 0xRRGGBB.
     fill: ?u24 = null,
@@ -20,9 +54,10 @@ pub const Style = struct {
     /// The number format's code as Excel writes it (`#,##0.00`, `0%`,
     /// `yyyy-mm-dd`); `General` by default.
     format: []const u8 = "General",
+    border: Border = .{},
 
     pub fn eql(s: Style, o: Style) bool {
-        return s.fill == o.fill and s.ink == o.ink and s.bold == o.bold and s.alignment == o.alignment and std.mem.eql(u8, s.format, o.format);
+        return s.fill == o.fill and s.ink == o.ink and s.bold == o.bold and s.alignment == o.alignment and std.mem.eql(u8, s.format, o.format) and s.border.eql(o.border);
     }
 };
 
@@ -185,9 +220,11 @@ pub fn read(a: Allocator, styles: []const u8, theme: *const [12]u24) Allocator.E
     var formats: std.AutoHashMapUnmanaged(u32, []const u8) = .empty;
     var fonts: std.ArrayList(Font) = .empty;
     var fills: std.ArrayList(?u24) = .empty;
+    var borders: std.ArrayList(Border) = .empty;
+    var border: ?Border = null;
     var xfs: std.ArrayList(Style) = .empty;
     var r: xml.Reader = .init(styles);
-    var section: enum { none, fonts, fills, cell_xfs, other_xfs } = .none;
+    var section: enum { none, fonts, fills, borders, cell_xfs, other_xfs } = .none;
     var font: ?Font = null;
     var fill: ?struct { solid: bool, colour: ?u24 } = null;
     var xf: ?Style = null;
@@ -201,6 +238,20 @@ pub fn read(a: Allocator, styles: []const u8, theme: *const [12]u24) Allocator.E
                 section = .fonts;
             } else if (std.mem.eql(u8, n, "fills")) {
                 section = .fills;
+            } else if (std.mem.eql(u8, n, "borders")) {
+                section = .borders;
+            } else if (section == .borders and std.mem.eql(u8, n, "border")) {
+                border = .{};
+                if (st.empty) {
+                    try borders.append(a, .{});
+                    border = null;
+                }
+            } else if (border != null and (std.mem.eql(u8, n, "left") or std.mem.eql(u8, n, "right") or std.mem.eql(u8, n, "top") or std.mem.eql(u8, n, "bottom") or std.mem.eql(u8, n, "start") or std.mem.eql(u8, n, "end"))) {
+                const l = Line.parse(xml.attr(st.attrs, "style") orelse "none");
+                if (std.mem.eql(u8, n, "left") or std.mem.eql(u8, n, "start")) border.?.left = l;
+                if (std.mem.eql(u8, n, "right") or std.mem.eql(u8, n, "end")) border.?.right = l;
+                if (std.mem.eql(u8, n, "top")) border.?.top = l;
+                if (std.mem.eql(u8, n, "bottom")) border.?.bottom = l;
             } else if (std.mem.eql(u8, n, "cellXfs")) {
                 section = .cell_xfs;
             } else if (std.mem.eql(u8, n, "cellStyleXfs") or std.mem.eql(u8, n, "dxfs")) {
@@ -237,6 +288,8 @@ pub fn read(a: Allocator, styles: []const u8, theme: *const [12]u24) Allocator.E
                 }
                 const fi = std.fmt.parseInt(usize, xml.attr(st.attrs, "fillId") orelse "0", 10) catch 0;
                 if (fi < fills.items.len) s.fill = fills.items[fi];
+                const bi = std.fmt.parseInt(usize, xml.attr(st.attrs, "borderId") orelse "0", 10) catch 0;
+                if (bi < borders.items.len) s.border = borders.items[bi];
                 if (st.empty) {
                     try xfs.append(a, s);
                 } else xf = s;
@@ -253,10 +306,13 @@ pub fn read(a: Allocator, styles: []const u8, theme: *const [12]u24) Allocator.E
             } else if (std.mem.eql(u8, n, "fill")) {
                 if (fill) |f| try fills.append(a, if (f.solid) f.colour else null);
                 fill = null;
+            } else if (std.mem.eql(u8, n, "border")) {
+                if (border) |b| try borders.append(a, b);
+                border = null;
             } else if (std.mem.eql(u8, n, "xf")) {
                 if (xf) |s| try xfs.append(a, s);
                 xf = null;
-            } else if (std.mem.eql(u8, n, "fonts") or std.mem.eql(u8, n, "fills") or std.mem.eql(u8, n, "cellXfs") or std.mem.eql(u8, n, "cellStyleXfs") or std.mem.eql(u8, n, "dxfs")) section = .none;
+            } else if (std.mem.eql(u8, n, "borders") or std.mem.eql(u8, n, "fonts") or std.mem.eql(u8, n, "fills") or std.mem.eql(u8, n, "cellXfs") or std.mem.eql(u8, n, "cellStyleXfs") or std.mem.eql(u8, n, "dxfs")) section = .none;
         },
         .text => {},
     };
@@ -331,10 +387,34 @@ pub fn write(a: Allocator, styles: []const Style) Allocator.Error![]u8 {
     }
     try out.print(a, "</fonts><fills count=\"{d}\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill>", .{fills.items.len + 2});
     for (fills.items) |c| try out.print(a, "<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF{X:0>6}\"/><bgColor indexed=\"64\"/></patternFill></fill>", .{c});
-    try out.appendSlice(a, "</fills><borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>");
+    // A border per set of lines (Excel's empty one first).
+    var borders: std.ArrayList(Border) = .empty;
+    defer borders.deinit(a);
+    try borders.append(a, .{});
+    const border_ids = try a.alloc(usize, styles.len);
+    defer a.free(border_ids);
+    for (styles, border_ids) |s, *bi| bi.* = for (borders.items, 0..) |o, k| {
+        if (o.eql(s.border)) break k;
+    } else blk: {
+        try borders.append(a, s.border);
+        break :blk borders.items.len - 1;
+    };
+    try out.print(a, "</fills><borders count=\"{d}\">", .{borders.items.len});
+    for (borders.items) |b| {
+        try out.appendSlice(a, "<border>");
+        inline for (.{ "left", "right", "top", "bottom" }) |side| {
+            const l = @field(b, side);
+            if (l == .none) {
+                try out.appendSlice(a, "<" ++ side ++ "/>");
+            } else try out.print(a, "<" ++ side ++ " style=\"{s}\"><color indexed=\"64\"/></" ++ side ++ ">", .{@tagName(l)});
+        }
+        try out.appendSlice(a, "<diagonal/></border>");
+    }
+    try out.appendSlice(a, "</borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>");
     try out.print(a, "<cellXfs count=\"{d}\">", .{styles.len});
-    for (styles, fmt_ids, font_ids, fill_ids) |s, fm, fo, fi| {
-        try out.print(a, "<xf numFmtId=\"{d}\" fontId=\"{d}\" fillId=\"{d}\" borderId=\"0\" xfId=\"0\"", .{ fm, fo, fi });
+    for (styles, fmt_ids, font_ids, fill_ids, border_ids) |s, fm, fo, fi, bo| {
+        try out.print(a, "<xf numFmtId=\"{d}\" fontId=\"{d}\" fillId=\"{d}\" borderId=\"{d}\" xfId=\"0\"", .{ fm, fo, fi, bo });
+        if (bo != 0) try out.appendSlice(a, " applyBorder=\"1\"");
         if (fm != 0) try out.appendSlice(a, " applyNumberFormat=\"1\"");
         if (fo != 0) try out.appendSlice(a, " applyFont=\"1\"");
         if (fi != 0) try out.appendSlice(a, " applyFill=\"1\"");
@@ -361,6 +441,8 @@ test "xlsx styles: written and read back; theme tints" {
         .{ .ink = 0xC00000, .alignment = .centre, .format = "#,##0.00" },
         .{ .format = "yyyy-mm-dd", .fill = 0xFFFF00 },
         .{ .format = "0%" },
+        .{ .border = .{ .top = .thin, .bottom = .double, .left = .dashed } },
+        .{ .border = .{ .right = .thick }, .bold = true },
     };
     const x = try write(a, &want);
     const theme = themeColours("");
@@ -370,4 +452,15 @@ test "xlsx styles: written and read back; theme tints" {
     try std.testing.expectEqual(@as(?u24, 0xBFBFBF), colourOf("theme=\"0\" tint=\"-0.249977111117893\"", &theme));
     try std.testing.expectEqual(@as(?u24, 0xFF0000), colourOf("indexed=\"10\"", &theme));
     try std.testing.expectEqual(@as(?u24, null), colourOf("auto=\"1\"", &theme));
+}
+
+test "xlsx styles: self-closing border sides (openpyxl's)" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const x =
+        \\<styleSheet><fonts count="1"><font><sz val="11"/></font></fonts><fills count="1"><fill><patternFill/></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><bottom style="medium"/></border></borders><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0"/></cellXfs></styleSheet>
+    ;
+    const theme = themeColours("");
+    const got = try read(arena.allocator(), x, &theme);
+    try std.testing.expectEqual(Line.medium, got[1].border.bottom);
 }
