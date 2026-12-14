@@ -31,7 +31,21 @@ pub fn threadProperties(pi: Parent, ri: usize) void {
             const col = if (sh.columnCount() > 0) sh.title(@min(sh.shown, sh.columnCount() - 1)) else "default";
             break std.fmt.bufPrint(&sb, "sheet {s}, row {s}, {s}", .{ sh.name, row, col }) catch sh.name;
         } else if (m.isReading(pi, ri)) "the flow, read in its workspace" else if (m.trackFlow(pi, ri)) |f| (if (f.first_order) std.fmt.bufPrint(&sb, "flow {s}", .{f.name}) catch f.name else "its own flow") else "nothing";
-        app.propText(app.asElement("track.text-from"), "{s}", .{from}, 31);
+        const bi = m.bindingOf(.{ .track = tr.id });
+        app.propText(app.asElement("track.text-from"), "{s}", .{if (bi != null) "its expression" else from}, 31);
+        // Its text as an expression (a binding): `=Texts.B2`, `=2 * 21`.
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 32 });
+        defer row.deinit();
+        app.propName(app.asElement("track.expression"));
+        const shown = if (bi) |b| m.bindings.items[b].formula.text else "";
+        if (accepted.textField(@src(), shown, .{ .expand = .horizontal, .id_extra = 32 }, .{}, accepted.anyText)) |typed| {
+            const t = std.mem.trim(u8, typed, " ");
+            if (t.len == 0 or (t.len == 1 and t[0] == '=')) {
+                if (bi != null) app.act(.unbind, .{layout.model.BindTarget{ .track = tr.id }}) catch {};
+            } else _ = app.act(.bindTrack, .{ tr.id, t }) catch {
+                app.tell("That expression cannot be read: name cells with their sheet (Texts.B2) or by row and column (Texts.Caption1.German). ");
+            };
+        }
     }
     if (m.trackFlow(pi, ri)) |cur| {
         const a = dvui.currentWindow().arena();

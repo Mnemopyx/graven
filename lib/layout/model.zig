@@ -917,9 +917,18 @@ pub const BindTarget = union(enum) {
     /// evaluated per tile, `n` its sequence number (`Model.tileSequence`),
     /// so `=INDEX(Labels.B:B, n + 1)` gives tile n the cell n rows down.
     slot: struct { prototype: ObjectId, track: ObjectId },
+    /// A track's text (a caption's base: its uses follow it), by the
+    /// track's ID.
+    track: ObjectId,
+    /// A dial's labels (`SketchDial`): evaluated per label, `n` its
+    /// number from 1 round the dial.
+    dial: struct { sketch: ObjectId, object: u32 },
 
     pub fn eql(a: BindTarget, b: BindTarget) bool {
+        if (std.meta.activeTag(a) != std.meta.activeTag(b)) return false;
         return switch (a) {
+            .track => |x| x == b.track,
+            .dial => |x| x.sketch == b.dial.sketch and x.object == b.dial.object,
             .param => |x| switch (b) {
                 .param => |y| x.sketch == y.sketch and x.object == y.object and x.param == y.param,
                 else => false,
@@ -7986,7 +7995,7 @@ pub const Model = struct {
             .polar_grid => |x| x,
             else => return 0,
         };
-        if (pg.dial == null or d.sheet == .none) return 0;
+        if (pg.dial == null) return 0;
         const n = pg.largeCount();
         return if (pg.full(sk.vars.items)) n else n + 1;
     }
@@ -8027,25 +8036,28 @@ pub const Model = struct {
                     const d = for (m.sketches.items[u.item].dials.items) |x| {
                         if (x.id == r.dial) break x;
                     } else continue;
-                    break r.dial_tick < dialLabelCount(u.sk, d);
+                    break m.dialHasLabels(m.sketches.items[u.item].id, d) and r.dial_tick < dialLabelCount(u.sk, d);
                 } else false;
                 if (!keep) try m.removeRegion(parent, ri);
             }
         }
         for (uses.items) |u| {
             for (m.sketches.items[u.item].dials.items) |d| {
-                // A workbook's sheet is read only from here.
+                // Its labels from an expression of their number, or a
+                // sheet's column (a workbook's is read only from here).
+                const by_expr = m.bindingOf(.{ .dial = .{ .sketch = m.sketches.items[u.item].id, .object = d.object } });
                 const own: ?*LegendSheet = for (m.sheets.items) |*x| {
                     if (x.id == d.sheet) break x;
                 } else null;
-                const sh: *const LegendSheet = if (own) |o| o else m.sheetToRead(d.sheet) orelse continue;
+                const sh: ?*const LegendSheet = if (own) |o| o else m.sheetToRead(d.sheet);
+                if (sh == null and by_expr == null) continue;
                 // Its column found again by name should it have moved.
                 var col = d.col;
-                if (col >= sh.columnCount() or !LegendSheet.titleIs(sh.title(col), d.column)) {
-                    for (0..sh.columnCount()) |ci| if (LegendSheet.titleIs(sh.title(ci), d.column)) {
+                if (sh) |s_| if (col >= s_.columnCount() or !LegendSheet.titleIs(s_.title(col), d.column)) {
+                    for (0..s_.columnCount()) |ci| if (LegendSheet.titleIs(s_.title(ci), d.column)) {
                         col = ci;
                     };
-                }
+                };
                 const n = dialLabelCount(u.sk, d);
                 for (0..n) |kk| {
                     const k: u32 = @intCast(kk);
@@ -8076,16 +8088,26 @@ pub const Model = struct {
                         r.turn = spot.turn;
                         m.revision += 1;
                     }
-                    // Its text: the cell (an edit in the track into it).
-                    if (k >= sh.dataRows().len or col >= sh.columnCount()) continue;
                     const fi = m.flowIndex(r.flow) orelse continue;
                     const f = &m.flows.items[fi];
                     const now = try itemsText(al, f.items.items);
                     defer al.free(now);
+                    if (by_expr) |bk| {
+                        const text = try m.boundText(al, bk, k + 1) orelse continue;
+                        defer al.free(text);
+                        if (!std.mem.eql(u8, now, text)) {
+                            try m.setItemsText(&f.items, d.style, text);
+                            m.revision += 1;
+                        }
+                        continue;
+                    }
+                    const shc = sh.?;
+                    // Its text: the cell (an edit in the track into it).
+                    if (k >= shc.dataRows().len or col >= shc.columnCount()) continue;
                     if (own) |o| if (r.sheet_copy) |last| if (!std.mem.eql(u8, now, last)) {
                         try o.setDataCell(m.a(), k, col, try m.a().dupe(u8, now));
                     };
-                    const text = sh.dataCell(k, col);
+                    const text = shc.dataCell(k, col);
                     if (!std.mem.eql(u8, now, text)) {
                         try m.setItemsText(&f.items, d.style, text);
                         m.revision += 1;
@@ -8422,7 +8444,7 @@ pub const Model = struct {
             const back_id: PrototypeId = if (m.backOf(t)) |bp| bp.id else .none;
             for ([_][]const TileTrack{ m.prototypeOf(t).tracks, back_tracks }, [_]PrototypeId{ m.prototypeOf(t).id, back_id }) |list, pid| for (list) |tt| {
                 if (m.bindingOf(.{ .slot = .{ .prototype = pid, .track = tt.id } })) |bk| {
-                    const text = try m.slotBound(al, bk, x.n) orelse continue;
+                    const text = try m.boundText(al, bk, x.n) orelse continue;
                     defer al.free(text);
                     const now = try m.tileTrackText(al, t, tt.id);
                     defer al.free(now);
@@ -8447,9 +8469,10 @@ pub const Model = struct {
 
     /// Slot binding `k`'s text for the tile numbered `n` (in `al`), as a
     /// cell shows a value; null without a calculation.
-    fn slotBound(m: *Model, al: Allocator, k: usize, n: u32) Allocator.Error!?[]const u8 {
+    fn boundText(m: *Model, al: Allocator, k: usize, n: ?u32) Allocator.Error!?[]const u8 {
         const c = m.sheet_calc orelse return null;
-        const v = c.boundFor(k, @floatFromInt(n)) orelse return try al.dupe(u8, if (m.bindingFault(k)) |f| f else "");
+        const got = if (n) |x| c.boundFor(k, @floatFromInt(x)) else c.boundValue(k);
+        const v = got orelse return try al.dupe(u8, if (m.bindingFault(k)) |f| f else "");
         return switch (v) {
             .err => |e| try al.dupe(u8, e.label()),
             .bool => |b| try al.dupe(u8, if (b) "TRUE" else "FALSE"),
@@ -9552,6 +9575,36 @@ pub const Model = struct {
         return m.bindTo(.{ .slot = .{ .prototype = prototype, .track = track } }, text);
     }
 
+    /// Whether dial `d` of the sketch with ID `sketch` has labels: from a
+    /// sheet's column or an expression.
+    pub fn dialHasLabels(m: *const Model, sketch: ObjectId, d: SketchDial) bool {
+        return d.sheet != .none or m.bindingOf(.{ .dial = .{ .sketch = sketch, .object = d.object } }) != null;
+    }
+
+    /// Dial `object` of sketch `index` labelled by expression `text`, per
+    /// label, `n` its number from 1 (`=n * 10`, `=INDEX(Clock.B:B, n +
+    /// 1)`), in style `style`, each label's track `pitch` by `length` mm;
+    /// it replaces labels from a sheet's column.
+    pub fn bindDial(m: *Model, index: usize, object: u32, text: []const u8, style: StyleId, pitch: f64, length: f64) Error!ObjectId {
+        _ = try m.setDialLabels(index, object, .none, 0, style, pitch, length);
+        return m.bindTo(.{ .dial = .{ .sketch = m.sketches.items[index].id, .object = object } }, text);
+    }
+
+    /// Track `track`'s text (a caption's base) from expression `text`.
+    pub fn bindTrack(m: *Model, track: ObjectId, text: []const u8) Error!ObjectId {
+        if (m.trackById(track) == null) return error.NoSuchObject;
+        return m.bindTo(.{ .track = track }, text);
+    }
+
+    /// Takes binding `target` off: what it set stays as it is.
+    pub fn unbind(m: *Model, target: BindTarget) Error!void {
+        const k = m.bindingOf(target) orelse return error.NoSuchItem;
+        _ = m.bindings.orderedRemove(k);
+        m.revision += 1;
+        try m.syncSheets();
+        try m.syncDials();
+    }
+
     /// Takes the binding off prototype `prototype`'s track `track`: its
     /// tiles keep what they show.
     pub fn unbindSlot(m: *Model, prototype: PrototypeId, track: ObjectId) Error!void {
@@ -9579,7 +9632,10 @@ pub const Model = struct {
         m.revision += 1;
         try m.syncSheets();
         const now = m.bindingOf(target).?;
-        const bad = if (target == .slot) m.bindingFault(now) != null else m.bindingValue(now) == null;
+        const bad = switch (target) {
+            .param => m.bindingValue(now) == null,
+            else => m.bindingFault(now) != null,
+        };
         if (bad) {
             // Put back as it was.
             const at = m.bindingOf(target).?;
@@ -9645,6 +9701,37 @@ pub const Model = struct {
                         _ = m.editSketch(si.?, .{ .param_apply = .{ .object = p.object, .param = p.param, .value = v } }) catch {};
                         m.revision += 1;
                     };
+                },
+                .track => |id| {
+                    const tr = m.trackById(id) orelse {
+                        _ = m.bindings.orderedRemove(k);
+                        m.revision += 1;
+                        dropped += 1;
+                        continue;
+                    };
+                    const r = &m.regionsIn(tr.parent)[tr.region];
+                    const al = m.arena.child_allocator;
+                    if (m.flowIndex(r.flow)) |fi| if (try m.boundText(al, k + dropped, null)) |text| {
+                        defer al.free(text);
+                        const f = &m.flows.items[fi];
+                        const now = try itemsText(al, f.items.items);
+                        defer al.free(now);
+                        if (!std.mem.eql(u8, now, text)) {
+                            try m.setItemsText(&f.items, if (r.style) |st| st else f.style, text);
+                            m.revision += 1;
+                        }
+                    };
+                },
+                .dial => |dl| {
+                    // Written per label (`syncDials`).
+                    const si = m.sketchIndex(dl.sketch);
+                    const there = if (si) |i| m.dialOf(i, dl.object) != null else false;
+                    if (!there) {
+                        _ = m.bindings.orderedRemove(k);
+                        m.revision += 1;
+                        dropped += 1;
+                        continue;
+                    }
                 },
                 .slot => |sl| {
                     // Written per tile with the sequence numbers
@@ -17760,4 +17847,37 @@ test "a slot bound to an expression of its tile's number reads a workbook's cell
     try std.testing.expectEqualStrings("=INDEX(Labels.B:B, n + 1)", m.bindings.items[0].formula.text);
     try m.unbindSlot(p, down);
     try std.testing.expectEqual(@as(usize, 1), m.bindings.items.len);
+}
+
+test "a dial's labels and a track's text bound to expressions" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const style = try m.addStyle("Label", .{ .cap_height = 2 });
+    const si = try m.addSketchSpace("Gauge");
+    const pi = std.math.pi;
+    const g = try m.editSketch(si, .{ .dial = .{ .c = .{ .x = 0, .y = 0 }, .radii = .{ 30, 25, 27.5, 20 }, .t = .{ 1.25 * pi, 1.25 * pi - 1.5 * pi }, .large = 10, .small = 1 } });
+    const obj = sketch_.composite.objectOf(&m.sketches.items[si].sketch, g).?;
+    _ = try m.bindDial(si, obj, "=(n - 1) * 10", style, 4, 12);
+    const hs = m.homeOf(m.sketches.items[si].id).?;
+    var got: usize = 0;
+    for (m.regionsIn(.{ .space = hs })) |r| if (r.dial != .none) {
+        const fi = m.flowIndex(r.flow).?;
+        const t = try Model.itemsText(std.testing.allocator, m.flows.items[fi].items.items);
+        defer std.testing.allocator.free(t);
+        var b: [8]u8 = undefined;
+        try std.testing.expectEqualStrings(try std.fmt.bufPrint(&b, "{d}", .{r.dial_tick * 10}), t);
+        got += 1;
+    };
+    try std.testing.expectEqual(@as(usize, 11), got);
+    try m.unbind(.{ .dial = .{ .sketch = m.sketches.items[si].id, .object = obj } });
+    for (m.regionsIn(.{ .space = hs })) |r| try std.testing.expect(r.dial == .none);
+    // A track's text.
+    const ri = try m.addTracks(.{ .space = hs }, .{ .name = "Title", .origin = .{ .x = 0, .y = 40 }, .kind = .track, .style = style, .count = 1, .length = 10, .pitch = 4 });
+    const tid = m.regionsIn(.{ .space = hs })[ri].id;
+    _ = try m.bindTrack(tid, "=2 * 21");
+    const fi = m.flowIndex(m.regionsIn(.{ .space = hs })[ri].flow).?;
+    const t = try Model.itemsText(std.testing.allocator, m.flows.items[fi].items.items);
+    defer std.testing.allocator.free(t);
+    try std.testing.expectEqualStrings("42", t);
 }

@@ -14760,6 +14760,28 @@ fn dialProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
             tell("The dial's labels could not be set. ");
         };
     }
+    // Or from an expression of each label's number (a binding).
+    {
+        const target: layout.model.BindTarget = .{ .dial = .{ .sketch = doc.state.model.sketches.items[index].id, .object = obj } };
+        const bi = doc.state.model.bindingOf(target);
+        const shown = if (bi) |b| doc.state.model.bindings.items[b].formula.text else "";
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9745 });
+        defer row.deinit();
+        propName(asElement("object.labels-expression"));
+        if (accepted.textField(@src(), shown, .{ .expand = .horizontal, .id_extra = 9745 }, .{}, accepted.anyText)) |typed| {
+            const t = std.mem.trim(u8, typed, " ");
+            if (t.len == 0 or (t.len == 1 and t[0] == '=')) {
+                if (bi != null) act(.unbind, .{target}) catch {};
+            } else {
+                const key = mergeKey(.{ "dial expr", index, obj });
+                const style = if (d) |x| x.style else labelStyleIn(key) catch return;
+                const pitch = if (d) |x| x.pitch else canvas_arrays.styleLinePitch(style) orelse canvas_arrays.styleLinePitch(null) orelse 4;
+                _ = act(.bindDial, .{ index, obj, t, style, pitch, if (d) |x| x.length else 3 * pitch }) catch {
+                    tell("That expression cannot be read: n is each label's number from 1 (=(n - 1) * 10). ");
+                };
+            }
+        }
+    }
     const now = doc.state.model.dialOf(index, obj) orelse return;
     if (now.sheet == .none) return;
     const stands = [_][]const u8{ "Upright", "Along its tangent" };
