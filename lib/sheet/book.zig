@@ -13,7 +13,7 @@
 
 const std = @import("std");
 const core = @import("graven_core");
-const live = @import("zparades").zliveval;
+pub const live = @import("zparades").zliveval;
 const model = @import("model.zig");
 
 const Allocator = std.mem.Allocator;
@@ -30,9 +30,26 @@ const RefTarget = model.RefTarget;
 /// A cell by place: sheet index, grid row, grid column (A1 = 0, 0).
 pub const Place = struct { s: u32, r: u32, c: u32 };
 
+/// A sheet of another document of the project (a workbook's) that this
+/// document's formulas may name: read-only here, its cells' values from
+/// its own document (`value`), its key carrying that document's project
+/// number (`refs.sheetKey`).
+pub const Lent = struct {
+    /// The document's project number (`graven_project.Part.number`).
+    home: u32,
+    sheet: *const Sheet,
+    ctx: *const anyopaque,
+    /// A cell's value, by grid row and column (A1 = 0, 0).
+    value: *const fn (ctx: *const anyopaque, sheet: *const Sheet, r: u32, c: u32) live.Value,
+};
+
 pub const Books = struct {
     a: Allocator,
-    sheets: []const Sheet,
+    /// This document's sheets, then the lent ones (`lent`), as copies.
+    sheets: []Sheet,
+    /// How many of `sheets` are this document's own.
+    host: usize = 0,
+    lent: []const Lent = &.{},
     grids: std.ArrayList(*Grid) = .empty,
     book: refs.Book,
     /// Content handles: the place of each cell placed on a grid.
@@ -69,9 +86,12 @@ pub const Books = struct {
     };
 
     /// Grids of `sheets` as they are (`ensureTracks` done), in `a`.
-    pub fn make(a: Allocator, sheets: []const Sheet) Allocator.Error!*Books {
+    pub fn make(a: Allocator, own: []const Sheet, lent: []const Lent) Allocator.Error!*Books {
         const bs = try a.create(Books);
-        bs.* = .{ .a = a, .sheets = sheets, .book = undefined };
+        const sheets = try a.alloc(Sheet, own.len + lent.len);
+        @memcpy(sheets[0..own.len], own);
+        for (lent, sheets[own.len..]) |l, *sh| sh.* = l.sheet.*;
+        bs.* = .{ .a = a, .sheets = sheets, .host = own.len, .lent = try a.dupe(Lent, lent), .book = undefined };
         bs.book = .init(a, .{ .ctx = bs, .value = value, .text = text, .same = same, .spell = spell });
         for (sheets, 0..) |*sh, si| {
             var n: Numbers = .{};
@@ -93,7 +113,7 @@ pub const Books = struct {
             }
             try bs.numbers.append(a, n);
             try bs.grids.append(a, g);
-            try bs.book.put(key(sh), sh.name, g);
+            try bs.book.put(bs.keyAt(si), sh.name, g);
             var it = sh.eachCell();
             while (it.next()) |e| {
                 if (e.row >= sh.grid.items.len) continue;
@@ -116,8 +136,21 @@ pub const Books = struct {
     }
 
     fn sheetIndex(bs: *const Books, k: refs.SheetKey) ?usize {
-        for (bs.sheets, 0..) |*sh, si| if (key(sh) == k) return si;
+        for (0..bs.sheets.len) |si| if (bs.keyAt(si) == k) return si;
         return null;
+    }
+
+    /// Sheet `si`'s key: its own number, and for a lent sheet its
+    /// document's project number.
+    pub fn keyAt(bs: *const Books, si: usize) refs.SheetKey {
+        const own = key(&bs.sheets[si]);
+        if (si < bs.host) return own;
+        return refs.sheetKey(bs.lent[si - bs.host].home, refs.localOf(own));
+    }
+
+    /// This document's own sheets as they are now (they may have moved).
+    pub fn setOwn(bs: *Books, own: []const Sheet) void {
+        @memcpy(bs.sheets[0..@min(own.len, bs.host)], own[0..@min(own.len, bs.host)]);
     }
 
     /// The reference, for this build, to what `t` names (`#REF!` when it
@@ -193,27 +226,27 @@ pub const Books = struct {
 
     /// The sheet unqualified references in a formula mean.
     pub fn setCurrent(bs: *Books, s: u32) void {
-        bs.book.current = key(&bs.sheets[s]);
+        bs.book.current = bs.keyAt(s);
     }
 
     /// The cell at `pl` (made if need be), as a reference.
     pub fn refAt(bs: *Books, pl: Place) Allocator.Error!live.Ref {
         const g = bs.grids.items[pl.s];
-        return refs.cellRef(key(&bs.sheets[pl.s]), try g.cellAt(pl.r, pl.c));
+        return refs.cellRef(bs.keyAt(pl.s), try g.cellAt(pl.r, pl.c));
     }
 
     /// The cell at `pl` as a reference if it was ever made.
     pub fn peekAt(bs: *const Books, pl: Place) ?live.Ref {
         const g = bs.grids.items[pl.s];
         if (pl.r >= g.rows.len() or pl.c >= g.cols.len()) return null;
-        return refs.cellRef(key(&bs.sheets[pl.s]), g.peek(pl.r, pl.c) orelse return null);
+        return refs.cellRef(bs.keyAt(pl.s), g.peek(pl.r, pl.c) orelse return null);
     }
 
     /// Where a cell reference's cell is now (null: gone, or a range).
     pub fn placeOf(bs: *const Books, r: live.Ref) ?Place {
         const d = refs.decode(r);
         if (d.kind != .cell) return null;
-        for (bs.sheets, 0..) |*sh, si| if (key(sh) == d.sheet) {
+        for (0..bs.sheets.len) |si| if (bs.keyAt(si) == d.sheet) {
             const p = bs.grids.items[si].pos(@enumFromInt(d.id)) orelse return null;
             return .{ .s = @intCast(si), .r = p[0], .c = p[1] };
         };
@@ -240,7 +273,9 @@ pub const Books = struct {
     /// The ranges formulas named for the first time, kept in their
     /// sheets (so a saved formula's target finds its range again).
     pub fn keep(bs: *Books, sheets: []Sheet, al: Allocator) Allocator.Error!void {
-        for (bs.new_ranges.items) |nr| try sheets[nr.sheet].kept_ranges.append(al, nr.range);
+        // (A range in a lent sheet is not kept: that sheet is another
+        // document's.)
+        for (bs.new_ranges.items) |nr| if (nr.sheet < sheets.len) try sheets[nr.sheet].kept_ranges.append(al, nr.range);
         bs.new_ranges.clearRetainingCapacity();
     }
 
@@ -266,6 +301,10 @@ pub const Books = struct {
     fn value(ctx: *anyopaque, _: refs.SheetKey, content_: u32) live.Value {
         const bs = of(ctx);
         const pl = bs.spots.items[content_];
+        if (pl.s >= bs.host) {
+            const l = bs.lent[pl.s - bs.host];
+            return l.value(l.ctx, l.sheet, pl.r, pl.c);
+        }
         return valueOf(&bs.sheets[pl.s], pl.r, pl.c, bs.cellText(content_));
     }
 

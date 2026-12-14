@@ -25,7 +25,13 @@ fn lendSheets(stem: []const u8, m: *const layout.Model, h: *std.hash.Wyhash) voi
 
 /// The project's workbooks, open or not, whose cells this part's
 /// parameters and expressions may name (`Model.workbooks`).
-var workbook_list: std.ArrayList(*const layout.Model) = .empty;
+var workbook_list: std.ArrayList(layout.model.Workbook) = .empty;
+
+/// A document's project number, by its file's stem (0: not listed).
+fn numberOf(stem: []const u8) u32 {
+    for (app.project.parts.items) |pt| if (std.mem.eql(u8, std.fs.path.stem(pt.file), stem)) return pt.number;
+    return 0;
+}
 
 fn lendWorkbooks(h: *std.hash.Wyhash) void {
     workbook_list.clearRetainingCapacity();
@@ -34,7 +40,7 @@ fn lendWorkbooks(h: *std.hash.Wyhash) void {
             if (j == doc.cur_part) continue;
             const m = &op.parked.state.model;
             if (!m.workbook) continue;
-            workbook_list.append(doc.state.gpa, m) catch return;
+            workbook_list.append(doc.state.gpa, .{ .model = m, .number = numberOf(app.partStem(j) orelse "") }) catch return;
         }
         // Read first, all of them, then taken: reading one may move the
         // others read before (`linkedFileModel`'s list grows).
@@ -47,12 +53,13 @@ fn lendWorkbooks(h: *std.hash.Wyhash) void {
             if (open) continue;
             const path = std.fs.path.join(dvui.currentWindow().arena(), &.{ dir, pt.file }) catch continue;
             const m = app.linkedFileModel(path) orelse continue;
-            if (pass == 1) workbook_list.append(doc.state.gpa, m) catch return;
+            if (pass == 1) workbook_list.append(doc.state.gpa, .{ .model = m, .number = pt.number }) catch return;
         };
     }
-    for (workbook_list.items) |m| {
-        std.hash.autoHash(h, @intFromPtr(m));
-        std.hash.autoHash(h, m.revision);
+    for (workbook_list.items) |w| {
+        std.hash.autoHash(h, @intFromPtr(w.model));
+        std.hash.autoHash(h, w.model.revision);
+        std.hash.autoHash(h, w.number);
     }
     doc.state.model.workbooks = workbook_list.items;
 }

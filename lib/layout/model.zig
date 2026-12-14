@@ -836,6 +836,14 @@ pub const CellMerge = sheet_model_.CellMerge;
 pub const ColumnKind = sheet_model_.ColumnKind;
 pub const RefKind = sheet_model_.RefKind;
 pub const LinkedSheet = sheet_model_.LinkedSheet;
+
+/// A workbook of the project another document's sheets and expressions
+/// may name (`Model.workbooks`): its model, and its project number (the
+/// high bits of its sheets' keys in references from elsewhere).
+pub const Workbook = struct {
+    model: *const Model,
+    number: u32,
+};
 pub const linkedRowId = sheet_model_.linkedRowId;
 pub const isLinkedId = sheet_model_.isLinkedId;
 pub const CellLink = sheet_model_.CellLink;
@@ -1198,6 +1206,7 @@ pub const MeasureUnit = struct {
 const units_ = @import("zparades_constraint").units;
 const exprs_ = @import("zparades_constraint").exprs;
 pub const sheet_calc_ = @import("graven_sheet").calc;
+const sheet_book_ = @import("graven_sheet").book;
 const datasheets_ = @import("graven_sheet").builtins;
 const colour_ = @import("graven_colour");
 
@@ -3281,7 +3290,9 @@ pub const Model = struct {
     /// whose cells this document's parameters and expressions may name
     /// (`Sheet.Row.Column`; Mnemopyx, 2026-12-13: sheets live in projects):
     /// not part of the document, set by the app.
-    workbooks: []const *const Model = &.{},
+    workbooks: []const Workbook = &.{},
+    /// What `workbooks` held when the sheets' calc was made (a hash).
+    workbooks_hash: u64 = 0,
     /// What `linked` held when its references were last linked (a hash the
     /// app keeps): not part of the document.
     linked_hash: u64 = 0,
@@ -9367,9 +9378,44 @@ pub const Model = struct {
         // Made again when the shape changed, or when the model was moved
         // (undo's rebuild, opening a file): the calc's allocator points
         // into the model it was made in.
-        const stale = if (m.sheet_calc) |c| c.shape != shape or c.a.ptr != m.a().ptr else true;
-        if (stale) m.sheet_calc = try sheet_calc_.Calc.make(m.a(), m.sheets.items);
+        // The project's workbooks' sheets, which formulas may name.
+        var wh = std.hash.Wyhash.init(0x3b);
+        for (m.workbooks) |w| {
+            std.hash.autoHash(&wh, @intFromPtr(w.model));
+            std.hash.autoHash(&wh, @intFromPtr(w.model.sheets.items.ptr));
+            std.hash.autoHash(&wh, w.model.revision);
+            std.hash.autoHash(&wh, w.number);
+        }
+        const lent_hash = wh.final();
+        const stale = if (m.sheet_calc) |c| c.shape != shape or c.a.ptr != m.a().ptr or lent_hash != m.workbooks_hash else true;
+        if (stale) {
+            var lent: std.ArrayList(sheet_book_.Lent) = .empty;
+            defer lent.deinit(m.arena.child_allocator);
+            for (m.workbooks) |w| {
+                if (w.model == m or w.number == 0) continue;
+                for (w.model.sheets.items) |*sh| try lent.append(m.arena.child_allocator, .{ .home = w.number, .sheet = sh, .ctx = w.model, .value = lentValue });
+            }
+            m.sheet_calc = try sheet_calc_.Calc.make(m.a(), m.sheets.items, lent.items);
+            m.workbooks_hash = lent_hash;
+        }
         try m.sheet_calc.?.sync(m.sheets.items, m.a());
+    }
+
+    /// A workbook's cell's value, for another document's formulas: by grid
+    /// row and column (A1 = 0, 0); a formula's result as its workbook
+    /// computed it.
+    fn lentValue(ctx: *const anyopaque, sheet: *const LegendSheet, r: u32, c: u32) sheet_book_.live.Value {
+        const wb: *const Model = @ptrCast(@alignCast(ctx));
+        const si = (@intFromPtr(sheet) - @intFromPtr(wb.sheets.items.ptr)) / @sizeOf(LegendSheet);
+        const text = sheet.gridCell(r, c);
+        if (sheet_calc_.isFormula(text)) {
+            var buf: [64]u8 = undefined;
+            return switch (sheet_calc_.resultOf(wb.sheets.items, wb.sheet_calc, si, r, c, &buf)) {
+                .value => |v| if (v == .text) .{ .err = .value } else v,
+                .fault => .{ .err = .value },
+            };
+        }
+        return sheet_book_.valueOf(sheet, r, c, text);
     }
 
     /// Dotted names of sheets' cells (`graven_sheet`'s `names`).
@@ -9385,7 +9431,8 @@ pub const Model = struct {
     pub fn cellValueNamed(m: *const Model, name: []const u8) ?f64 {
         if (m.cellNamed(name)) |c| return m.sheetValue(c.sheet, c.row, c.col);
         // Not one of its own: a cell of one of the project's workbooks.
-        for (m.workbooks) |wb| {
+        for (m.workbooks) |w| {
+            const wb = w.model;
             if (wb == m) continue;
             const c = wb.cellNamed(name) orelse continue;
             return wb.sheetValue(c.sheet, c.row, c.col);
@@ -9397,7 +9444,7 @@ pub const Model = struct {
     /// or of the project's workbooks.
     pub fn namesCell(m: *const Model, name: []const u8) bool {
         if (m.cellNamed(name) != null) return true;
-        for (m.workbooks) |wb| if (wb != m and wb.cellNamed(name) != null) return true;
+        for (m.workbooks) |w| if (w.model != m and w.model.cellNamed(name) != null) return true;
         return false;
     }
 
@@ -17274,8 +17321,30 @@ test "a part's expressions read the cells of the project's workbooks by name" {
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     try std.testing.expect(m.cellValueNamed("Dims.Plate.Width") == null);
-    const books = [_]*const Model{&wb};
+    const books = [_]Workbook{.{ .model = &wb, .number = 2 }};
     m.workbooks = &books;
     try std.testing.expect(m.namesCell("Dims.Plate.Width"));
     try std.testing.expectApproxEqAbs(40, m.cellValueNamed("Dims.Plate.Width").?, 1e-9);
+}
+
+test "a part's cell formulas read a workbook's cells: Dims.B2" {
+    var wb: Model = .init(std.testing.allocator);
+    defer wb.deinit();
+    wb.workbook = true;
+    const dims = try wb.addSheetCsv("Dims", "Name,Width [mm]\nPlate,40\n", "");
+    try wb.syncSheets();
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const books = [_]Workbook{.{ .model = &wb, .number = 2 }};
+    m.workbooks = &books;
+    const id = try m.addWorksheet("Mine", 3, 4);
+    try m.setSheetCell(id, 0, 1, "=Dims.B2 * 2");
+    try std.testing.expectEqual(@as(?f64, 80), m.sheetValue(id, 0, 0));
+    // The workbook changes: the part's formula follows.
+    try wb.setSheetCell(dims, 0, 1, "45");
+    try wb.syncSheets();
+    m.workbooks = &books;
+    try m.syncSheets();
+    try std.testing.expectEqual(@as(?f64, 90), m.sheetValue(id, 0, 0));
 }
