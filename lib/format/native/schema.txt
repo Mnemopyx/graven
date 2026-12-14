@@ -3,6 +3,7 @@ model block version 2
 model.Model struct
   sheet: model.Sheet
   has_sheet: bool
+  workbook: bool
   units: model.Units
   next_id: u32
   spaces: []model.Space

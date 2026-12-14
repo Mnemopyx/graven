@@ -16,6 +16,7 @@ pub const importFromExtension = files.importFromExtension;
 pub const importSheet = files.importSheet;
 pub const makeInterfaceSheet = files.makeInterfaceSheet;
 pub const newWorksheet = files.newWorksheet;
+pub const newWorkbook = files.newWorkbook;
 pub const onSheet = links.onSheet;
 pub const sheetCellTarget = links.sheetCellTarget;
 pub const sheetCovers = links.sheetCovers;

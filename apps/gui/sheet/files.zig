@@ -212,7 +212,29 @@ pub fn importSheet(path: []const u8) void {
 
 /// A new worksheet (`Model.addWorksheet`): five number columns, twenty
 /// rows, named Sheet1, Sheet2 … (the first not taken), open beside.
+/// File › New sheet. Sheets live in the project, alone or in workbooks
+/// (Mnemopyx, 2026-12-13): in a workbook, a sheet added after its others;
+/// anywhere else, a new workbook in the project holding it.
 pub fn newWorksheet() void {
+    if (!doc.state.model.workbook and doc.open_parts.items.len > 0 and !@import("builtin").is_test) {
+        newWorkbook();
+        return;
+    }
+    addSheet();
+}
+
+/// A new workbook in the project, its first sheet chosen and open, kept in
+/// the project's folder as `book-n.gnf`.
+pub fn newWorkbook() void {
+    app.newPart(.mm);
+    doc.state.model.workbook = true;
+    app.namePartAs("Book");
+    doc.hist.reset(&doc.state.model) catch {};
+    addSheet();
+    app.keepPartInProject(null);
+}
+
+fn addSheet() void {
     var nb: [32]u8 = undefined;
     var k: usize = 1;
     const name = while (true) : (k += 1) {

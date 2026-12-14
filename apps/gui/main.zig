@@ -663,10 +663,16 @@ fn sq(x: f64) f64 {
 
 /// Names a new part "Part n", the first n no open part is called.
 fn namePart() void {
+    namePartAs("Part");
+}
+
+/// Names a new document "<what> n" ("Part 1", "Book 1"), the first n no
+/// open part is called.
+pub fn namePartAs(what: []const u8) void {
     var n: usize = 1;
     while (n < 1000) : (n += 1) {
         var nb: [32]u8 = undefined;
-        const name = std.fmt.bufPrint(&nb, "Part {d}", .{n}) catch return;
+        const name = std.fmt.bufPrint(&nb, "{s} {d}", .{ what, n }) catch return;
         // Taken when an open part has that name, or the file it gives
         // ("Part 1": part-1.gnf) once kept in the project.
         var kb: [64]u8 = undefined;
@@ -1071,7 +1077,9 @@ pub fn keepPartInProject(stem_hint: ?[]const u8) void {
     }
     const rel = projectRelative(a, doc.file_path.?);
     if (project.partOf(rel) == null) {
-        _ = project.addPart(rel) catch {};
+        if (project.addPart(rel)) |k| {
+            if (doc.state.model.workbook) project.parts.items[k].kind = .workbook;
+        } else |_| {}
         _ = writeProjectFile();
     }
 }
@@ -1502,13 +1510,14 @@ fn homeView() void {
             var lb: [160]u8 = undefined;
             const name = partName(j);
             const file = if (j == doc.cur_part) doc.file_path else op.parked.file_path;
-            const text = std.fmt.bufPrint(&lb, "{s}{s}{s}", .{ name, if (file != null) "  ·  " else "  ·  not saved", if (file) |f| projectRelative(dvui.currentWindow().arena(), f) else "" }) catch name;
+            const is_book = if (j == doc.cur_part) doc.state.model.workbook else op.parked.state.model.workbook;
+            const text = std.fmt.bufPrint(&lb, "{s}{s}{s}{s}", .{ name, if (is_book) "  ·  workbook" else "", if (file != null) "  ·  " else "  ·  not saved", if (file) |f| projectRelative(dvui.currentWindow().arena(), f) else "" }) catch name;
             if (homeRow(.file, text, listTag("project.parts", name), @intCast(op.id), 100 + j)) {}
         }
         for (project.parts.items, 0..) |pt, k| {
             if (projectPartOpen(pt.file)) continue;
             var lb: [160]u8 = undefined;
-            const text = std.fmt.bufPrint(&lb, "{s}  ·  not open", .{pt.file}) catch pt.file;
+            const text = std.fmt.bufPrint(&lb, "{s}{s}  ·  not open", .{ pt.file, if (pt.kind == .workbook) "  ·  workbook" else "" }) catch pt.file;
             _ = homeRow(.folder_open, text, listTag("project.listed", pt.key), @intCast(k), 300 + k);
         }
     }
@@ -16950,8 +16959,9 @@ fn startWorkspace(k: usize) void {
             } else |_| tell("The flow was not made. ");
         },
         2 => {
-            if (!emptyProjectPart()) return;
-            sheet_view.newWorksheet();
+            // A workbook in a new project (sheets live in projects).
+            if (!project_open and !createProject("Untitled project")) return;
+            sheet_view.newWorkbook();
         },
         3 => newProjectWork(last_units),
         else => return,

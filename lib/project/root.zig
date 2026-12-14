@@ -62,6 +62,19 @@ pub const Part = struct {
     /// never reused: the high bits of its sheets' keys when another part's
     /// formulas refer to them (`graven_sheet.cells.refs.SheetKey`). 0 until given.
     number: u16 = 0,
+    /// A part, or a workbook: a document holding sheets alone, in order
+    /// (Mnemopyx, 2026-12-13: sheets live in projects, alone or grouped
+    /// into workbooks of sequential sheets).
+    kind: PartKind = .part,
+};
+
+pub const PartKind = enum {
+    part,
+    workbook,
+
+    pub fn parse(s: []const u8) PartKind {
+        return std.meta.stringToEnum(PartKind, s) orelse .part;
+    }
 };
 
 /// A file shipped in the project folder.
@@ -206,6 +219,7 @@ pub const Project = struct {
             try d.set(path(&kb, "parts", pt.key, "file"), .{ .string = pt.file });
             try putStr(&d, path(&kb, "parts", pt.key, "description"), pt.description);
             if (pt.number > 0) try d.set(path(&kb, "parts", pt.key, "number"), .{ .integer = pt.number });
+            if (pt.kind != .part) try d.set(path(&kb, "parts", pt.key, "kind"), .{ .string = @tagName(pt.kind) });
         }
         for (p.files.items) |f| {
             try d.set(path(&kb, "files", f.key, "path"), .{ .string = f.path });
@@ -340,7 +354,7 @@ fn setField(p: *Project, table: []const u8, key: []const u8, field: []const u8, 
             try p.parts.append(a, .{ .key = try a.dupe(u8, key), .file = "" });
             break :blk &p.parts.items[p.parts.items.len - 1];
         };
-        if (std.mem.eql(u8, field, "file")) e.file = s else if (std.mem.eql(u8, field, "description")) e.description = s else return false;
+        if (std.mem.eql(u8, field, "file")) e.file = s else if (std.mem.eql(u8, field, "description")) e.description = s else if (std.mem.eql(u8, field, "kind")) e.kind = .parse(s) else return false;
         return true;
     }
     if (std.mem.eql(u8, table, "files")) {
@@ -564,6 +578,15 @@ test "parts added by file get unique keys" {
     try testing.expectEqual(@as(?usize, 1), p.partOf("other/key-pad.gnf"));
     try testing.expectEqual(@as(u16, 1), p.parts.items[0].number);
     try testing.expectEqual(@as(u16, 2), p.parts.items[1].number);
+}
+
+test "a workbook is listed with its kind" {
+    var p = try parse(testing.allocator, "[parts.book-1]\nfile = \"book-1.gnf\"\nkind = \"workbook\"\n", null);
+    defer p.deinit();
+    try testing.expectEqual(PartKind.workbook, p.parts.items[0].kind);
+    const text = try p.toText(testing.allocator);
+    defer testing.allocator.free(text);
+    try testing.expect(std.mem.indexOf(u8, text, "kind = \"workbook\"") != null);
 }
 
 test "part numbers are kept in the project file and never reused" {

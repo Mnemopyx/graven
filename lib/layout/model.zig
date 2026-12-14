@@ -3265,6 +3265,10 @@ pub const Model = struct {
     /// Whether the document has a sheet: false for a canvas started with
     /// `startCanvas`, where work is drafted without one.
     has_sheet: bool = true,
+    /// The document is a workbook: it holds sheets alone, in order, and
+    /// lives in a project as its own file (Mnemopyx, 2026-12-13). A part
+    /// (false) is everything else.
+    workbook: bool = false,
     /// The document's units, chosen when its canvas was made: how lengths
     /// are shown and typed outside a sheet. Lengths are stored in mm.
     units: Units = .mm,
