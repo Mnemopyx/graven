@@ -67,8 +67,16 @@ pub const Sheet = struct {
     freeze: ?struct { row: u32, col: u32 } = null,
 };
 
+/// A workbook's defined name: `text` what it stands for as the file
+/// writes it (`Costs!$B$2:$B$9`), `sheet` the sheet it is local to (by
+/// name), if any.
+pub const DefinedName = struct { name: []const u8, text: []const u8, sheet: ?[]const u8 = null };
+
 pub const Book = struct {
     sheets: []const Sheet,
+    /// Defined names (Excel's own `_xlnm.` ones, print areas and filters,
+    /// left out).
+    names: []const DefinedName = &.{},
     /// The cells' styles, by `Cell.style`; empty: every cell default.
     styles: []const Style = &.{},
     /// What was read but could not be kept: array formulas (values kept),
@@ -117,9 +125,24 @@ pub fn read(a: Allocator, bytes: []const u8) ReadError!Book {
         book.styles = try styles.read(a, sx, &theme);
     };
     var r: xml.Reader = .init(wb);
+    // Every sheet's name in the workbook's order (charts too): what a
+    // local name's `localSheetId` counts.
+    var order: std.ArrayList([]const u8) = .empty;
+    var names: std.ArrayList(DefinedName) = .empty;
+    var pending: ?DefinedName = null;
     while (r.next()) |t| switch (t) {
-        .start => |st| if (std.mem.eql(u8, xml.local(st.name), "sheet")) {
+        .start => |st| if (std.mem.eql(u8, xml.local(st.name), "definedName")) {
             const name = try xml.decode(a, xml.attr(st.attrs, "name") orelse continue);
+            if (std.ascii.startsWithIgnoreCase(name, "_xlnm.")) continue;
+            var dn: DefinedName = .{ .name = name, .text = "" };
+            if (xml.attr(st.attrs, "localSheetId")) |l| {
+                const k = std.fmt.parseInt(usize, l, 10) catch continue;
+                if (k < order.items.len) dn.sheet = order.items[k];
+            }
+            pending = dn;
+        } else if (std.mem.eql(u8, xml.local(st.name), "sheet")) {
+            const name = try xml.decode(a, xml.attr(st.attrs, "name") orelse continue);
+            try order.append(a, name);
             const rid = relId(st.attrs) orelse continue;
             const path = targets.get(rid) orelse continue;
             const state = xml.attr(st.attrs, "state") orelse "visible";
@@ -133,9 +156,15 @@ pub fn read(a: Allocator, bytes: []const u8) ReadError!Book {
             try sheetLayout(a, data, &sh);
             try sheets.append(a, sh);
         },
-        else => {},
+        .text => |tx| if (pending) |*dn| {
+            dn.text = try xml.decode(a, tx);
+            try names.append(a, dn.*);
+            pending = null;
+        },
+        .end => pending = null,
     };
     book.sheets = sheets.items;
+    book.names = names.items;
     return book;
 }
 
@@ -555,7 +584,26 @@ pub fn write(a: Allocator, book: Book) Allocator.Error![]u8 {
         made += 1;
     }
     try ct.appendSlice(a, "</Types>");
-    try wbx.appendSlice(a, "</sheets><calcPr calcId=\"191029\" fullCalcOnLoad=\"1\"/></workbook>");
+    try wbx.appendSlice(a, "</sheets>");
+    if (book.names.len > 0) {
+        try wbx.appendSlice(a, "<definedNames>");
+        for (book.names) |dn| {
+            try wbx.appendSlice(a, "<definedName name=\"");
+            try xml.escape(a, &wbx, dn.name);
+            try wbx.append(a, '"');
+            if (dn.sheet) |ls| for (book.sheets, 0..) |sh, k| {
+                if (std.mem.eql(u8, sh.name, ls)) {
+                    try wbx.print(a, " localSheetId=\"{d}\"", .{k});
+                    break;
+                }
+            };
+            try wbx.append(a, '>');
+            try xml.escape(a, &wbx, dn.text);
+            try wbx.appendSlice(a, "</definedName>");
+        }
+        try wbx.appendSlice(a, "</definedNames>");
+    }
+    try wbx.appendSlice(a, "<calcPr calcId=\"191029\" fullCalcOnLoad=\"1\"/></workbook>");
     const n = book.sheets.len;
     try rels.print(a, "<Relationship Id=\"rId{d}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/><Relationship Id=\"rId{d}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings\" Target=\"sharedStrings.xml\"/></Relationships>", .{ n + 1, n + 2 });
     var sst: std.ArrayList(u8) = .empty;

@@ -203,12 +203,52 @@ pub const SheetName = struct { file: []const u8, graven: []const u8 };
 /// name (by `names`; unknown ones as they are) followed by `.` instead of
 /// `!`, functions without Excel's `_xlfn.` / `_xlws.` prefixes.
 pub fn toGraven(a: Allocator, f: []const u8, names: []const SheetName) Allocator.Error![]u8 {
+    return toGravenNamed(a, f, names, null);
+}
+
+/// What a file's defined names stand for in Graven's formulas: `alone` a
+/// name by itself (a cell or a range), `meet` two names a space joins
+/// (Excel's intersection: a named row and a named column give
+/// `Sheet.Row.Column`). Null: the name stays as written.
+pub const Defined = struct {
+    ctx: *const anyopaque,
+    alone: *const fn (ctx: *const anyopaque, name: []const u8) ?[]const u8,
+    meet: *const fn (ctx: *const anyopaque, x: []const u8, y: []const u8) ?[]const u8,
+};
+
+fn isName(w: []const u8) bool {
+    if (w.len == 0) return false;
+    const c = w[0];
+    if (!(std.ascii.isAlphabetic(c) or c == '_' or c == '\\' or c >= 0x80)) return false;
+    return !std.ascii.eqlIgnoreCase(w, "TRUE") and !std.ascii.eqlIgnoreCase(w, "FALSE");
+}
+
+/// `toGraven`, the file's defined names read through `defined`.
+pub fn toGravenNamed(a: Allocator, f: []const u8, names: []const SheetName, defined: ?Defined) Allocator.Error![]u8 {
     var out: std.ArrayList(u8) = .empty;
     try out.append(a, '=');
     var x: Lexer = .{ .s = f };
     while (true) {
         const from = x.i;
         const t = x.next() orelse break;
+        if (defined) |d| if (t == .raw and isName(t.raw)) {
+            // Two names a space joins: their intersection.
+            var y = x;
+            var spaced = false;
+            while (y.i < f.len and f[y.i] == ' ') {
+                y.i += 1;
+                spaced = true;
+            }
+            if (spaced) if (y.next()) |u| if (u == .raw and isName(u.raw)) if (d.meet(d.ctx, t.raw, u.raw)) |g| {
+                try out.appendSlice(a, g);
+                x = y;
+                continue;
+            };
+            if (d.alone(d.ctx, t.raw)) |g| {
+                try out.appendSlice(a, g);
+                continue;
+            }
+        };
         switch (t) {
             .sheet => |n| {
                 const g = for (names) |nm| {
@@ -235,6 +275,19 @@ pub fn toGraven(a: Allocator, f: []const u8, names: []const SheetName) Allocator
 /// with. Null when it names what Excel cannot (a row or column by name:
 /// `M3.Pitch`): the file then holds its value alone.
 pub fn fromGraven(a: Allocator, text: []const u8, sheets: []const []const u8) Allocator.Error!?[]u8 {
+    return fromGravenNamed(a, text, sheets, null);
+}
+
+/// How a cell Graven names by row and column (`Mine.M3.Pitch`, `M3.Pitch`)
+/// is written in the file (`Mine_M3 Mine_Pitch`, or an address); null:
+/// it cannot be, and the formula goes as its value.
+pub const Named = struct {
+    ctx: *anyopaque,
+    f: *const fn (ctx: *anyopaque, word: []const u8) Allocator.Error!?[]const u8,
+};
+
+/// `fromGraven`, cells named by row and column written through `named`.
+pub fn fromGravenNamed(a: Allocator, text: []const u8, sheets: []const []const u8, named: ?Named) Allocator.Error!?[]u8 {
     var f = std.mem.trim(u8, text, " ");
     if (f.len > 0 and f[0] == '=') f = std.mem.trim(u8, f[1..], " ");
     var out: std.ArrayList(u8) = .empty;
@@ -260,6 +313,11 @@ pub fn fromGraven(a: Allocator, text: []const u8, sheets: []const []const u8) Al
                         if (std.mem.eql(u8, s, head)) break true;
                     } else false;
                     if (!is_sheet or parseRef(w[d + 1 ..]) == null) {
+                        const g = if (named) |nm| try nm.f(nm.ctx, w) else null;
+                        if (g) |gt| {
+                            try out.appendSlice(a, gt);
+                            continue;
+                        }
                         out.deinit(a);
                         return null;
                     }
@@ -310,4 +368,52 @@ test "xlsx formulas: shifted, to Graven and back" {
     defer q.deinit(a);
     try sheetName(a, &q, "AB1");
     try std.testing.expectEqualStrings("'AB1'", q.items);
+}
+
+/// A defined name's text as one area of one sheet: `Costs!$B$2:$B$9`,
+/// `'My sheet'!$C$4` (the sheet's name decoded, in `a`).
+pub const Area = struct { sheet: []const u8, row: u32, col: u32, rows: u32, cols: u32 };
+
+pub fn parseArea(a: Allocator, text: []const u8) Allocator.Error!?Area {
+    var x: Lexer = .{ .s = std.mem.trim(u8, text, " ") };
+    const sh = switch (x.next() orelse return null) {
+        .sheet => |n| try a.dupe(u8, n),
+        else => return null,
+    };
+    const r0 = switch (x.next() orelse return null) {
+        .ref => |r| r,
+        else => return null,
+    };
+    var r1 = r0;
+    if (x.next()) |t| {
+        if (t != .raw or !std.mem.eql(u8, t.raw, ":")) return null;
+        r1 = switch (x.next() orelse return null) {
+            .ref => |r| r,
+            else => return null,
+        };
+        if (x.next() != null) return null;
+    }
+    const top = @min(r0.row, r1.row);
+    const left = @min(r0.col, r1.col);
+    return .{ .sheet = sh, .row = top, .col = left, .rows = @max(r0.row, r1.row) - top + 1, .cols = @max(r0.col, r1.col) - left + 1 };
+}
+
+test "xlsx formulas: defined names, an intersection, an area" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const D = struct {
+        fn alone(_: *const anyopaque, n: []const u8) ?[]const u8 {
+            return if (std.mem.eql(u8, n, "Rate")) "Costs.B1" else null;
+        }
+        fn meet(_: *const anyopaque, p: []const u8, q: []const u8) ?[]const u8 {
+            return if (std.mem.eql(u8, p, "Costs_M3") and std.mem.eql(u8, q, "Costs_Pitch")) "Costs.M3.Pitch" else null;
+        }
+    };
+    const g = try toGravenNamed(a, "Costs_M3 Costs_Pitch*Rate+SUM(A1 B2)", &.{}, .{ .ctx = undefined, .alone = D.alone, .meet = D.meet });
+    try std.testing.expectEqualStrings("=Costs.M3.Pitch*Costs.B1+SUM(A1 B2)", g);
+    const ar = (try parseArea(a, "'My sheet'!$C$4:$C$9")).?;
+    try std.testing.expectEqualStrings("My sheet", ar.sheet);
+    try std.testing.expectEqual(Area{ .sheet = ar.sheet, .row = 3, .col = 2, .rows = 6, .cols = 1 }, ar);
+    try std.testing.expect(try parseArea(a, "Costs!$A$1+1") == null);
 }

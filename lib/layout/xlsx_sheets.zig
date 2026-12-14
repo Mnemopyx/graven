@@ -34,6 +34,8 @@ pub const Imported = struct {
     /// Array formulas (values kept), charts and macro sheets (skipped).
     array_formulas: usize = 0,
     other_sheets: usize = 0,
+    /// The file's defined names (read in its formulas).
+    names: usize = 0,
 };
 
 /// The worksheets in .xlsx `bytes`, their names made unique against
@@ -70,7 +72,7 @@ pub fn read(a: Allocator, m: *const Model, bytes: []const u8) xlsx.ReadError!Imp
         const texts = try a.alloc([]const u8, rows * cols);
         @memset(texts, "");
         for (sh.cells) |c| texts[c.row * cols + c.col] = if (c.formula.len > 0)
-            try xlsx.formula.toGraven(a, c.formula, names)
+            "" // after every sheet's values: names read them
         else switch (c.value) {
             .empty => "",
             .number => |x| try std.fmt.allocPrint(a, "{d}", .{x}),
@@ -81,7 +83,112 @@ pub fn read(a: Allocator, m: *const Model, bytes: []const u8) xlsx.ReadError!Imp
         };
         g.* = .{ .name = nm.graven, .cols = cols, .texts = texts, .merges = merges, .props = try propsOf(a, book.styles, sh) };
     }
+    // Formulas, the file's defined names read: a named row meeting a
+    // named column as `Sheet.Row.Column`, other names as what they stand
+    // for (Mnemopyx, 2026-12-14).
+    var reader: NameReader = .{ .a = a, .book = &book, .names = names, .grids = grids };
+    for (book.sheets, grids) |sh, *g| {
+        reader.sheet = sh.name;
+        const texts: [][]const u8 = @constCast(g.texts);
+        for (sh.cells) |c| if (c.formula.len > 0) {
+            texts[c.row * g.cols + c.col] = try xlsx.formula.toGravenNamed(a, c.formula, names, .{ .ctx = &reader, .alone = NameReader.alone, .meet = NameReader.meet });
+        };
+    }
+    out.names = book.names.len;
     out.grids = grids;
+    return out;
+}
+
+/// A file's defined names as Graven's formulas name what they stand for.
+const NameReader = struct {
+    a: Allocator,
+    book: *const xlsx.Book,
+    names: []const xlsx.formula.SheetName,
+    grids: []const Grid,
+    /// The sheet (file's name) whose formula is read: its local names
+    /// first.
+    sheet: []const u8 = "",
+
+    const Found = struct { area: xlsx.formula.Area, grid: usize };
+
+    fn find(r: *const NameReader, name: []const u8) ?Found {
+        var best: ?xlsx.DefinedName = null;
+        for (r.book.names) |d| {
+            if (!std.ascii.eqlIgnoreCase(d.name, name)) continue;
+            if (d.sheet) |ls| {
+                if (std.mem.eql(u8, ls, r.sheet)) best = d;
+            } else if (best == null) best = d;
+        }
+        const d = best orelse return null;
+        const area = (xlsx.formula.parseArea(r.a, d.text) catch return null) orelse return null;
+        for (r.names, 0..) |nm, k| if (std.ascii.eqlIgnoreCase(nm.file, area.sheet)) return .{ .area = area, .grid = k };
+        return null;
+    }
+
+    fn alone(ctx: *const anyopaque, name: []const u8) ?[]const u8 {
+        const r: *const NameReader = @ptrCast(@alignCast(ctx));
+        const f = r.find(name) orelse return null;
+        return r.address(f.grid, f.area.row, f.area.col, if (f.area.rows * f.area.cols > 1) f.area else null) catch null;
+    }
+
+    fn meet(ctx: *const anyopaque, x: []const u8, y: []const u8) ?[]const u8 {
+        const r: *const NameReader = @ptrCast(@alignCast(ctx));
+        const p = r.find(x) orelse return null;
+        const q = r.find(y) orelse return null;
+        if (p.grid != q.grid) return null;
+        const row0 = @max(p.area.row, q.area.row);
+        const col0 = @max(p.area.col, q.area.col);
+        const row1 = @min(p.area.row + p.area.rows, q.area.row + q.area.rows);
+        const col1 = @min(p.area.col + p.area.cols, q.area.col + q.area.cols);
+        if (row1 != row0 + 1 or col1 != col0 + 1) return null;
+        // `Sheet.Row.Column` where the row's name and the column's title
+        // name it alone; else the cell's address.
+        const g = r.grids[p.grid];
+        if (row0 >= 1 and col0 >= 1) {
+            const rn = partOf(r.a, cellText(g, row0, 0)) catch null;
+            const cn = partOf(r.a, cellText(g, 0, col0)) catch null;
+            if (rn != null and cn != null) {
+                var once_r = true;
+                var once_c = true;
+                const rows = g.texts.len / g.cols;
+                for (1..rows) |k| if (k != row0) if (partOf(r.a, cellText(g, k, 0)) catch null) |o| {
+                    if (std.mem.eql(u8, o, rn.?)) once_r = false;
+                };
+                for (1..g.cols) |k| if (k != col0) if (partOf(r.a, cellText(g, 0, k)) catch null) |o| {
+                    if (std.mem.eql(u8, o, cn.?)) once_c = false;
+                };
+                if (once_r and once_c) return std.fmt.allocPrint(r.a, "{s}.{s}.{s}", .{ g.name, rn.?, cn.? }) catch null;
+            }
+        }
+        return r.address(p.grid, row0, col0, null) catch null;
+    }
+
+    fn address(r: *const NameReader, grid: usize, row: u32, col: u32, area: ?xlsx.formula.Area) Allocator.Error![]const u8 {
+        var out: std.ArrayList(u8) = .empty;
+        try out.appendSlice(r.a, r.grids[grid].name);
+        try out.append(r.a, '.');
+        try xlsx.formula.printRef(r.a, &out, .{ .row = row, .col = col });
+        if (area) |ar| {
+            try out.append(r.a, ':');
+            try xlsx.formula.printRef(r.a, &out, .{ .row = ar.row + ar.rows - 1, .col = ar.col + ar.cols - 1 });
+        }
+        return out.items;
+    }
+};
+
+fn cellText(g: Grid, row: usize, col: usize) []const u8 {
+    const k = row * g.cols + col;
+    return if (col < g.cols and k < g.texts.len) g.texts[k] else "";
+}
+
+/// A row's name or a column's title as a formula names it (Graven's
+/// `namePartIs`: other characters as `_`; a title's unit left off); null
+/// when empty or starting with a digit.
+fn partOf(a: Allocator, text: []const u8) Allocator.Error!?[]const u8 {
+    const t = std.mem.trim(u8, sheet_.model.LegendSheet.stripUnit(std.mem.trim(u8, text, " ")), " ");
+    if (t.len == 0 or std.ascii.isDigit(t[0])) return null;
+    const out = try a.alloc(u8, t.len);
+    for (t, out) |c, *o| o.* = if (std.ascii.isAlphanumeric(c) or c == '_') c else '_';
     return out;
 }
 
@@ -337,9 +444,110 @@ fn taken(m: *const Model, made: []const xlsx.formula.SheetName, name: []const u8
     return false;
 }
 
+/// Cells formulas name by row and column (`Mine.M3.Pitch`, `M3.Pitch` in
+/// the formula's own sheet) as the file writes them (Mnemopyx, 2026-12-14:
+/// defined names both ways): a defined name for the row (`Mine_M3`, its
+/// cells from column B on) and one for the column (`Mine_Pitch`, its cells
+/// from row 2 down), joined by Excel's intersection, a space. Where the
+/// names would clash or could not be names, the cell's address.
+const Namer = struct {
+    a: Allocator,
+    m: *const Model,
+    /// The sheet whose formula is being written.
+    si: usize = 0,
+    names: std.ArrayList(xlsx.DefinedName) = .empty,
+
+    fn name(ctx: *anyopaque, word: []const u8) Allocator.Error!?[]const u8 {
+        const n: *Namer = @ptrCast(@alignCast(ctx));
+        const sheets = n.m.sheets.items;
+        var parts: [3][]const u8 = undefined;
+        var k: usize = 0;
+        var it = std.mem.splitScalar(u8, word, '.');
+        while (it.next()) |p| : (k += 1) {
+            if (k == 3) return null;
+            parts[k] = p;
+        }
+        var si = n.si;
+        var rp: []const u8 = undefined;
+        var cp: []const u8 = undefined;
+        if (k == 3) {
+            const c = sheet_.model.cellNamed(sheets, word) orelse return null;
+            si = c.index;
+            rp = parts[1];
+            cp = parts[2];
+        } else if (k == 2) {
+            rp = parts[0];
+            cp = parts[1];
+        } else return null;
+        const sh = &sheets[si];
+        const row = for (0..sh.dataRows().len) |i| {
+            if (sheet_.model.namePartIs(sh.key(i), rp)) break i;
+        } else return null;
+        const col = for (0..sh.columnCount()) |i| {
+            if (sheet_.model.titlePartIs(sh.title(i), cp)) break i;
+        } else return null;
+        const gr: u32 = @intCast(row + 1);
+        const gc: u32 = @intCast(col + 1);
+        const a = n.a;
+        const row_name = try std.fmt.allocPrint(a, "{s}_{s}", .{ sh.name, rp });
+        const col_name = try std.fmt.allocPrint(a, "{s}_{s}", .{ sh.name, cp });
+        var area: std.ArrayList(u8) = .empty;
+        try xlsx.formula.sheetName(a, &area, sh.name);
+        try area.append(a, '!');
+        const prefix = area.items.len;
+        // The row: column B to the sheet's last; the column: row 2 down.
+        const last_col: u32 = @intCast(@max(sh.gridCols(), 2) - 1);
+        const last_row: u32 = @intCast(@max(sh.gridRows(), 2) - 1);
+        try xlsx.formula.printRef(a, &area, .{ .row = gr, .col = 1, .abs_row = true, .abs_col = true });
+        try area.append(a, ':');
+        try xlsx.formula.printRef(a, &area, .{ .row = gr, .col = last_col, .abs_row = true, .abs_col = true });
+        const row_text = try a.dupe(u8, area.items);
+        area.shrinkRetainingCapacity(prefix);
+        try xlsx.formula.printRef(a, &area, .{ .row = 1, .col = gc, .abs_row = true, .abs_col = true });
+        try area.append(a, ':');
+        try xlsx.formula.printRef(a, &area, .{ .row = last_row, .col = gc, .abs_row = true, .abs_col = true });
+        const col_text = try a.dupe(u8, area.items);
+        if (!std.mem.eql(u8, row_name, col_name) and try n.claim(row_name, row_text) and try n.claim(col_name, col_text))
+            return try std.fmt.allocPrint(a, "{s} {s}", .{ row_name, col_name });
+        // Its address instead.
+        area.shrinkRetainingCapacity(prefix);
+        try xlsx.formula.printRef(a, &area, .{ .row = gr, .col = gc, .abs_row = true, .abs_col = true });
+        return area.items;
+    }
+
+    /// Whether `nm` may stand for `text`: a valid name, not yet another's.
+    fn claim(n: *Namer, nm: []const u8, text: []const u8) Allocator.Error!bool {
+        if (!validName(nm)) return false;
+        for (n.names.items) |d| if (std.ascii.eqlIgnoreCase(d.name, nm)) return std.mem.eql(u8, d.text, text);
+        try n.names.append(n.a, .{ .name = nm, .text = text });
+        return true;
+    }
+};
+
+/// Whether Excel takes `nm` as a defined name: a letter, `_` or `\`
+/// first, then letters, digits, `_` and `.`; not an address (A1 or R1C1).
+fn validName(nm: []const u8) bool {
+    if (nm.len == 0 or nm.len > 255) return false;
+    if (!(std.ascii.isAlphabetic(nm[0]) or nm[0] == '_' or nm[0] == '\\' or nm[0] >= 0x80)) return false;
+    for (nm) |c| if (!(std.ascii.isAlphanumeric(c) or c == '_' or c == '.' or c >= 0x80)) return false;
+    if (xlsx.formula.parseRef(nm) != null) return false;
+    if (nm.len >= 2 and (nm[0] == 'R' or nm[0] == 'r' or nm[0] == 'C' or nm[0] == 'c')) {
+        // R1C1-like: R, C, R12, C3, R1C2.
+        var all = true;
+        for (nm[1..]) |c| if (!(std.ascii.isDigit(c) or c == 'C' or c == 'c' or c == 'R' or c == 'r')) {
+            all = false;
+        };
+        if (all) return false;
+    }
+    if (nm.len == 1 and (nm[0] == 'R' or nm[0] == 'r' or nm[0] == 'C' or nm[0] == 'c')) return false;
+    return true;
+}
+
 pub const Written = struct {
     bytes: []u8,
     sheets: usize,
+    /// Defined names written for rows and columns formulas name.
+    names: usize = 0,
     /// Formulas Excel cannot read (rows or columns by name): their values
     /// alone written.
     values_only: usize = 0,
@@ -354,6 +562,7 @@ pub fn write(a: Allocator, m: *const Model) Allocator.Error!Written {
     var values_only: usize = 0;
     var styles: std.ArrayList(xlsx.Style) = .empty;
     try styles.append(a, .{});
+    var namer: Namer = .{ .a = a, .m = m };
     for (m.sheets.items, sheets, 0..) |*sh, *out, si| {
         var cells: std.ArrayList(xlsx.Cell) = .empty;
         for (0..sh.gridRows()) |r| for (0..sh.gridCols()) |c| {
@@ -371,7 +580,8 @@ pub fn write(a: Allocator, m: *const Model) Allocator.Error!Written {
                 continue;
             }
             if (sh.valueCell(r, c) and calc.isFormula(t)) {
-                if (try xlsx.formula.fromGraven(a, t, names)) |f| cell.formula = f else values_only += 1;
+                namer.si = si;
+                if (try xlsx.formula.fromGravenNamed(a, t, names, .{ .ctx = &namer, .f = Namer.name })) |f| cell.formula = f else values_only += 1;
                 var buf: [256]u8 = undefined;
                 cell.value = switch (calc.resultOf(m.sheets.items, m.sheet_calc, si, r, c, &buf)) {
                     .fault => |f| .{ .err = f },
@@ -395,7 +605,7 @@ pub fn write(a: Allocator, m: *const Model) Allocator.Error!Written {
         out.* = .{ .name = sh.name, .cells = cells.items, .merges = merges, .widths = widths.items, .heights = heights.items };
         if (sh.style.freeze()) |fz| out.freeze = .{ .row = @intCast(fz[0]), .col = @intCast(fz[1]) };
     }
-    return .{ .bytes = try xlsx.write(a, .{ .sheets = sheets, .styles = styles.items }), .sheets = sheets.len, .values_only = values_only };
+    return .{ .bytes = try xlsx.write(a, .{ .sheets = sheets, .styles = styles.items, .names = namer.names.items }), .sheets = sheets.len, .values_only = values_only, .names = namer.names.items.len };
 }
 
 /// Grid cell `r`, `c`'s style as Excel's.
@@ -542,4 +752,28 @@ test "xlsx: a column's numbers sharing a format give the column that format" {
     try std.testing.expect(s.bold(2, 1));
     try std.testing.expectEqual(sheet_.style.Format.percent, s.format(1, 2).?);
     try std.testing.expect(s.format(2, 2) == null);
+}
+
+test "xlsx sheets: cells named by row and column go as defined names and come back" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var m = Model.init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.addWorksheetGrid("Mine", 3, &.{ "Size", "Pitch (mm)", "Clearance close", "M3", "0.5", "3.2", "M4", "0.7", "=M4.Pitch*2+Mine.M3.Clearance_close" }, &.{}, &.{});
+    _ = try m.addWorksheetGrid("Use", 1, &.{"=Mine.M4.Pitch+1"}, &.{}, &.{});
+    const w = try write(a, &m);
+    try std.testing.expectEqual(@as(usize, 0), w.values_only);
+    const book = try xlsx.read(a, w.bytes);
+    try std.testing.expectEqualStrings("Mine_M4 Mine_Pitch*2+Mine_M3 Mine_Clearance_close", book.sheets[0].cells[8].formula);
+    try std.testing.expectEqualStrings("Mine_M4 Mine_Pitch+1", book.sheets[1].cells[0].formula);
+    try std.testing.expectEqual(@as(usize, 4), book.names.len);
+    for (book.names) |d| if (std.mem.eql(u8, d.name, "Mine_Pitch")) try std.testing.expectEqualStrings("Mine!$B$2:$B$3", d.text);
+    try std.testing.expectApproxEqAbs(@as(f64, 4.6), book.sheets[0].cells[8].value.number, 1e-12);
+
+    var m2 = Model.init(std.testing.allocator);
+    defer m2.deinit();
+    const in = try read(a, &m2, w.bytes);
+    try std.testing.expectEqualStrings("=Mine.M4.Pitch*2+Mine.M3.Clearance_close", in.grids[0].texts[8]);
+    try std.testing.expectEqualStrings("=Mine.M4.Pitch+1", in.grids[1].texts[0]);
 }
