@@ -69,6 +69,7 @@ const usage =
     \\         Folds a document's history into its model and drops it: a smaller file, with
     \\         no undo history, for example before a commit or before sharing it.
     \\       graven sheets-out <part>
+    \\       graven import <in.xlsx> <out.gnf>
     \\         Moves a part's sheets into a workbook beside it, <part>-sheets.gnf, listed
     \\         in the project file (made if there is none): what read them reads them
     \\         there. Exports and checks lend a part its project's workbooks.
@@ -138,6 +139,9 @@ pub fn main(init: std.process.Init) !void {
     }
     if (args.len == 3 and std.mem.eql(u8, args[1], "compact")) {
         return compact(init, args[2]);
+    }
+    if (args.len == 4 and std.mem.eql(u8, args[1], "import")) {
+        return importXlsx(init, args[2], args[3]);
     }
     if (args.len == 3 and std.mem.eql(u8, args[1], "sheets-out")) {
         return sheetsOut(init, args[2]);
@@ -725,6 +729,33 @@ fn linkImages(init: std.process.Init, path: []const u8) !void {
     try cwd.rename(tmp, cwd, path, io);
     for (list) |l| std.debug.print("{s}: linked {s} ({s})\n", .{ path, l.path, l.sha256[0..12] });
     std.debug.print("{s}: {d} bytes, was {d} (bytes already in its history stay until it is compacted)\n", .{ path, bytes.len, doc.bytes.len });
+}
+
+/// `graven import <in.xlsx> <out.gnf>`: an Excel workbook as a Graven
+/// workbook (its sheets alone), as File › Import sheet makes one; what it
+/// could not keep reported (for the round-trip checks,
+/// scripts/xlsx-roundtrip.py).
+fn importXlsx(init: std.process.Init, in_path: []const u8, out_path: []const u8) !void {
+    const gpa = init.gpa;
+    const io = init.io;
+    const cwd = std.Io.Dir.cwd();
+    const bytes = try cwd.readFileAlloc(io, in_path, gpa, .limited(256 << 20));
+    defer gpa.free(bytes);
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var m: layout.model.Model = .init(gpa);
+    defer m.deinit();
+    m.workbook = true;
+    const in = layout.xlsx_sheets.read(arena, &m, bytes) catch |err| {
+        std.debug.print("{s}: not read ({s})\n", .{ in_path, @errorName(err) });
+        std.process.exit(1);
+    };
+    for (in.grids) |g| _ = try m.addWorksheetGrid(g.name, g.cols, g.texts, g.merges, g.props);
+    const out = try layout.native.archive.write(gpa, &m, .{ .title = std.fs.path.stem(in_path) }, "");
+    defer gpa.free(out);
+    try cwd.writeFile(io, .{ .sub_path = out_path, .data = out });
+    std.debug.print("{s}: {d} sheet(s), {d} renamed, {d} hidden shown, {d} array formula(s) as values, {d} other sheet(s) skipped, {d} defined name(s)\n", .{ out_path, in.grids.len, in.renamed, in.hidden, in.array_formulas, in.other_sheets, in.names });
 }
 
 /// `graven sheets-out <part>`: the part's sheets moved out of it into a
