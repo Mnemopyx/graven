@@ -5,6 +5,7 @@
 //! yet (Mnemopyx, 2026-12-14).
 
 const std = @import("std");
+const live = @import("zparades").zliveval;
 const xlsx = @import("graven_format_xlsx");
 const model = @import("model.zig");
 const sheet_ = @import("graven_sheet");
@@ -863,6 +864,9 @@ pub fn write(a: Allocator, m: *const Model) Allocator.Error!Written {
             if (sh.valueCell(r, c) and calc.isFormula(t)) {
                 namer.si = si;
                 if (try xlsx.formula.fromGravenNamed(a, t, names, .{ .ctx = &namer, .f = Namer.name })) |f| cell.formula = f else values_only += 1;
+                // Ranges worked element by element: an array formula, so
+                // Excel does not intersect them with the cell's row.
+                if (sh.cellAt(r, c)) |gc| cell.array = live.Builder.savedHasElem(gc.code);
                 var buf: [256]u8 = undefined;
                 cell.value = switch (calc.resultOf(m.sheets.items, m.sheet_calc, si, r, c, &buf)) {
                     .fault => |f| .{ .err = f },
