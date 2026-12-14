@@ -923,11 +923,15 @@ pub const BindTarget = union(enum) {
     /// A dial's labels (`SketchDial`): evaluated per label, `n` its
     /// number from 1 round the dial.
     dial: struct { sketch: ObjectId, object: u32 },
+    /// One tile's slot (a legend sheet's cell for that key), over its
+    /// prototype's (`slot`).
+    tile_slot: struct { tile: TileId, track: ObjectId },
 
     pub fn eql(a: BindTarget, b: BindTarget) bool {
         if (std.meta.activeTag(a) != std.meta.activeTag(b)) return false;
         return switch (a) {
             .track => |x| x == b.track,
+            .tile_slot => |x| x.tile == b.tile_slot.tile and x.track == b.tile_slot.track,
             .dial => |x| x.sketch == b.dial.sketch and x.object == b.dial.object,
             .param => |x| switch (b) {
                 .param => |y| x.sketch == y.sketch and x.object == y.object and x.param == y.param,
@@ -3437,7 +3441,7 @@ pub const Model = struct {
     /// checkpoint again. Never saved.
     upgraded: bool = false,
 
-    pub const Error = Allocator.Error || error{ NoRoom, DuplicateDesignator, NoSuchPrototype, NoSuchTile, NoSuchTrack, NoSuchLayer, DuplicateTrack, PrototypeInUse, NoSuchRow, NoSuchItem, NoSuchStyle, BadSize, OffSheet, NotCompliant, ViewCycle, StyleLoop, BadValue, NoSuchObject, BadConstraint, BadJoin, NotFullyConstrained, NotEnclosed, SketchInUse, ReferenceInUse, ProcessInUse, MaterialInUse, NotOnACurve, Sealed, Conflict } || sketch_.Error;
+    pub const Error = Allocator.Error || error{ NoRoom, DuplicateDesignator, NoSuchPrototype, NoSuchTile, NoSuchTrack, NoSuchLayer, DuplicateTrack, PrototypeInUse, NoSuchRow, NoSuchItem, NoSuchStyle, BadSize, OffSheet, NotCompliant, ViewCycle, StyleLoop, BadValue, NoSuchObject, BadConstraint, BadJoin, NotFullyConstrained, NotEnclosed, SketchInUse, ReferenceInUse, ProcessInUse, MaterialInUse, NotOnACurve, Sealed, Conflict, InWorkbook } || sketch_.Error;
 
     pub fn init(gpa: Allocator) Model {
         return .{ .arena = .init(gpa) };
@@ -7357,9 +7361,8 @@ pub const Model = struct {
     pub fn setTileTrackText(m: *Model, tile_id: TileId, track: ObjectId, text: []const u8) Error!void {
         if (m.tileIndex(tile_id) == null) return error.NoSuchTile;
         const tt = m.tileTrackOf(tile_id, track) orelse return error.NoSuchTrack;
-        // A slot an expression drives: edited in its expression.
-        if (m.bindingOf(.{ .slot = .{ .prototype = m.prototypeOf(tile_id).id, .track = track } }) != null) return error.Sealed;
-        if (m.backOf(tile_id)) |bp| if (m.bindingOf(.{ .slot = .{ .prototype = bp.id, .track = track } }) != null) return error.Sealed;
+        // A slot an expression drives: typed into the one cell it names.
+        if (m.slotBinding(tile_id, track)) |k| return m.typeIntoBound(k, text);
         if (m.sequenceCellOf(tile_id, track)) |c| {
             // A workbook's cell is edited in the workbook.
             if (m.lentSheet(c.sheet) != null) return error.Sealed;
@@ -8443,6 +8446,7 @@ pub const Model = struct {
             const back_tracks: []const TileTrack = if (m.backOf(t)) |bp| bp.tracks else &.{};
             const back_id: PrototypeId = if (m.backOf(t)) |bp| bp.id else .none;
             for ([_][]const TileTrack{ m.prototypeOf(t).tracks, back_tracks }, [_]PrototypeId{ m.prototypeOf(t).id, back_id }) |list, pid| for (list) |tt| {
+                if (m.bindingOf(.{ .tile_slot = .{ .tile = t, .track = tt.id } }) != null) continue;
                 if (m.bindingOf(.{ .slot = .{ .prototype = pid, .track = tt.id } })) |bk| {
                     const text = try m.boundText(al, bk, x.n) orelse continue;
                     defer al.free(text);
@@ -8471,6 +8475,11 @@ pub const Model = struct {
     /// cell shows a value; null without a calculation.
     fn boundText(m: *Model, al: Allocator, k: usize, n: ?u32) Allocator.Error!?[]const u8 {
         const c = m.sheet_calc orelse return null;
+        // One cell alone, empty: nothing shown (a cell formula shows 0,
+        // as Excel's; a label stays blank, ready to type into).
+        if (m.boundCell(k)) |bc| if (m.sheetToRead(bc.sheet)) |sh| {
+            if (sh.gridCell(bc.row, bc.col).len == 0) return try al.dupe(u8, "");
+        };
         const got = if (n) |x| c.boundFor(k, @floatFromInt(x)) else c.boundValue(k);
         const v = got orelse return try al.dupe(u8, if (m.bindingFault(k)) |f| f else "");
         return switch (v) {
@@ -9590,6 +9599,14 @@ pub const Model = struct {
         return m.bindTo(.{ .dial = .{ .sketch = m.sketches.items[index].id, .object = object } }, text);
     }
 
+    /// Tile `tile`'s slot `track` from expression `text` (over its
+    /// prototype's binding, if any).
+    pub fn bindTileSlot(m: *Model, which: TileId, track: ObjectId, text: []const u8) Error!ObjectId {
+        if (m.tileIndex(which) == null) return error.NoSuchTile;
+        if (m.tileTrackOf(which, track) == null) return error.NoSuchTrack;
+        return m.bindTo(.{ .tile_slot = .{ .tile = which, .track = track } }, text);
+    }
+
     /// Track `track`'s text (a caption's base) from expression `text`.
     pub fn bindTrack(m: *Model, track: ObjectId, text: []const u8) Error!ObjectId {
         if (m.trackById(track) == null) return error.NoSuchObject;
@@ -9670,6 +9687,56 @@ pub const Model = struct {
         return v.number();
     }
 
+    /// The one cell binding `k`'s expression names, when it is that
+    /// reference alone: its sheet (this document's own ID, or a
+    /// workbook's as `workbookSheetId`) and grid place (A1 = 0, 0).
+    /// Typing on what it drives edits that cell (Mnemopyx, 2026-12-14).
+    pub fn boundCell(m: *const Model, k: usize) ?BoundCell {
+        const c = m.sheet_calc orelse return null;
+        if (k >= m.bindings.items.len) return null;
+        const pl = c.onlyCell(&m.bindings.items[k].formula) orelse return null;
+        return switch (c.books.sheetAt(pl.s)) {
+            .own => |i| .{ .sheet = m.sheets.items[i].id, .row = pl.r, .col = pl.c },
+            .lent => |l| .{ .sheet = workbookSheetId(l.home, l.id), .row = pl.r, .col = pl.c },
+        };
+    }
+
+    pub const BoundCell = struct { sheet: ObjectId, row: u32, col: u32 };
+
+    /// The binding driving tile `tile_id`'s slot `track`: the tile's own,
+    /// else its prototype's (front, then back).
+    pub fn slotBinding(m: *const Model, tile_id: TileId, track: ObjectId) ?usize {
+        if (m.bindingOf(.{ .tile_slot = .{ .tile = tile_id, .track = track } })) |k| return k;
+        if (m.tileIndex(tile_id) == null) return null;
+        if (m.bindingOf(.{ .slot = .{ .prototype = m.prototypeOf(tile_id).id, .track = track } })) |k| return k;
+        if (m.backOf(tile_id)) |bp| if (m.bindingOf(.{ .slot = .{ .prototype = bp.id, .track = track } })) |k| return k;
+        return null;
+    }
+
+    /// The one cell typing on tile `tile_id`'s slot `track` edits, if an
+    /// expression drives it and names one cell alone.
+    pub fn slotCell(m: *const Model, tile_id: TileId, track: ObjectId) ?BoundCell {
+        return m.boundCell(m.slotBinding(tile_id, track) orelse return null);
+    }
+
+    /// A workbook's sheet ID (`workbookSheetId`) taken apart: its
+    /// document's project number and the sheet's ID there.
+    pub fn workbookSheetOf(id: ObjectId) ?struct { number: u32, local: ObjectId } {
+        const v = @backingInt(id);
+        if (v & 0x4000_0000 == 0) return null;
+        return .{ .number = (v >> 20) & 0x3ff, .local = @fromBackingInt(v & 0xf_ffff) };
+    }
+
+    /// Typed `text` into what binding `k` drives: into the one cell its
+    /// expression names, in this document; `InWorkbook` when that cell
+    /// is a workbook's (the app edits it there: `boundCell`); `Sealed`
+    /// when the expression is more than one cell.
+    fn typeIntoBound(m: *Model, k: usize, text: []const u8) Error!void {
+        const bc = m.boundCell(k) orelse return error.Sealed;
+        if (workbookSheetOf(bc.sheet) != null) return error.InWorkbook;
+        return m.applySheetBlock(bc.sheet, &.{.{ .cell = .{ .row = bc.row, .col = bc.col, .text = try m.a().dupe(u8, text) } }});
+    }
+
     /// Binding `k`'s fault, if its expression cannot be read or run.
     pub fn bindingFault(m: *const Model, k: usize) ?[]const u8 {
         const c = m.sheet_calc orelse return null;
@@ -9721,6 +9788,22 @@ pub const Model = struct {
                             m.revision += 1;
                         }
                     };
+                },
+                .tile_slot => |ts| {
+                    if (m.tileIndex(ts.tile) == null or m.tileTrackOf(ts.tile, ts.track) == null) {
+                        _ = m.bindings.orderedRemove(k);
+                        m.revision += 1;
+                        dropped += 1;
+                        continue;
+                    }
+                    const al = m.arena.child_allocator;
+                    const n: ?u32 = if (m.tileSequence(ts.tile)) |sq| sq.n else null;
+                    if (try m.boundText(al, k + dropped, n)) |text| {
+                        defer al.free(text);
+                        const now = try m.tileTrackText(al, ts.tile, ts.track);
+                        defer al.free(now);
+                        if (!std.mem.eql(u8, now, text)) try m.writeDrivenSlot(ts.tile, ts.track, text);
+                    }
                 },
                 .dial => |dl| {
                     // Written per label (`syncDials`).
@@ -17842,11 +17925,66 @@ test "a slot bound to an expression of its tile's number reads a workbook's cell
         try std.testing.expectEqualStrings(want[2], n);
     }
     try std.testing.expectError(error.Sealed, m.setTileTrackText(a, down, "x"));
+    // One workbook cell: typed there, by the app.
+    const num = m.tileTrackNamed(a, "num").?;
+    _ = try m.bindSlot(p, num, "=Labels.B2");
+    try std.testing.expectError(error.InWorkbook, m.setTileTrackText(a, num, "x"));
+    const bc = m.slotCell(a, num).?;
+    const wsi = Model.workbookSheetOf(bc.sheet).?;
+    try std.testing.expectEqual(@as(u32, 3), wsi.number);
+    try std.testing.expectEqual(ws, wsi.local);
+    try std.testing.expectEqual(@as(u32, 1), bc.row);
+    try std.testing.expectEqual(@as(u32, 1), bc.col);
     // A typo: refused, the binding kept.
     try std.testing.expectError(error.BadValue, m.bindSlot(p, down, "=INDEX(Labels.B:B, n +"));
     try std.testing.expectEqualStrings("=INDEX(Labels.B:B, n + 1)", m.bindings.items[0].formula.text);
     try m.unbindSlot(p, down);
     try std.testing.expectEqual(@as(usize, 1), m.bindings.items.len);
+}
+
+test "typing on a slot bound to one cell edits that cell" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const ws = try m.addWorksheet("Labels", 3, 4);
+    try m.applySheetBlock(ws, &.{
+        .{ .cell = .{ .row = 1, .col = 1, .text = "one" } },
+        .{ .cell = .{ .row = 2, .col = 1, .text = "two" } },
+        .{ .cell = .{ .row = 1, .col = 2, .text = "7" } },
+    });
+    try m.syncSheets();
+    const plate = try m.addPanel("Plate", 60, 30);
+    const p = try m.addPrototype(.{ .name = "cap", .tracks = &.{ .{ .name = "top" }, .{ .name = "num" } } });
+    const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 10 }, .{ .cols = 1, .rows = 2, .pitch_x = 12, .pitch_y = 12 });
+    const st = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Caps", .prototype = p, .w = 8, .h = 8 });
+    const a = try m.addInstance(.{ .panel = plate }, g, st, 0, 0);
+    const b = try m.addInstance(.{ .panel = plate }, g, st, 0, 1);
+    const top = m.tileTrackNamed(a, "top").?;
+    _ = try m.bindSlot(p, top, "=Labels.B2");
+    // Tile b reads its own cell, over the prototype's binding.
+    _ = try m.bindTileSlot(b, top, "=Labels.B3");
+    inline for (.{ .{ a, "one" }, .{ b, "two" } }) |want| {
+        const d = try slotText(&m, want[0], "top");
+        defer std.testing.allocator.free(d);
+        try std.testing.expectEqualStrings(want[1], d);
+    }
+    // Emptied: blank, not 0.
+    try m.setTileTrackText(a, top, "");
+    const e = try slotText(&m, a, "top");
+    defer std.testing.allocator.free(e);
+    try std.testing.expectEqualStrings("", e);
+    try m.setTileTrackText(a, top, "uno");
+    try m.setTileTrackText(b, top, "dos");
+    inline for (.{ .{ a, "uno", 1 }, .{ b, "dos", 2 } }) |want| {
+        const d = try slotText(&m, want[0], "top");
+        defer std.testing.allocator.free(d);
+        try std.testing.expectEqualStrings(want[1], d);
+        try std.testing.expectEqualStrings(want[1], m.sheets.items[m.sheetIndex(ws).?].gridCell(want[2], 1));
+    }
+    // More than one cell: typing refused.
+    const num = m.tileTrackNamed(a, "num").?;
+    _ = try m.bindSlot(p, num, "=Labels.C2 * 2");
+    try std.testing.expectError(error.Sealed, m.setTileTrackText(a, num, "x"));
 }
 
 test "a dial's labels and a track's text bound to expressions" {

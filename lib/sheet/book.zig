@@ -253,6 +253,15 @@ pub const Books = struct {
         return null;
     }
 
+    /// Sheet `s` of these (by place): this document's own (its index
+    /// among them), or a lent one (its document's project number and the
+    /// sheet's ID there).
+    pub fn sheetAt(bs: *const Books, s: u32) union(enum) { own: usize, lent: struct { home: u32, id: core.ObjectId } } {
+        if (s < bs.host) return .{ .own = s };
+        const l = bs.lent[s - bs.host];
+        return .{ .lent = .{ .home = l.home, .id = l.sheet.id } };
+    }
+
     /// The cell at `pl` placed (it has content now) or taken off (empty).
     pub fn content(bs: *Books, pl: Place, filled: bool) Allocator.Error!void {
         const g = bs.grids.items[pl.s];

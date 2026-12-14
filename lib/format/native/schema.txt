@@ -1780,6 +1780,9 @@ model.BindTarget union
   | dial: struct
     sketch: id u32
     object: u32
+  | tile_slot: struct
+    tile: id u32
+    track: id u32
 
 model.Process struct
   id: id u32

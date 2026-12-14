@@ -5606,6 +5606,58 @@ pub fn actM(key: u64, comptime tag: history.Tag, args: history.Args(@tagName(tag
     return r;
 }
 
+/// Text typed on tile `tile`'s slot `track` (merged by `key` with the
+/// typing before, when given). A slot an expression naming one cell
+/// drives edits that cell (Mnemopyx, 2026-12-14); a workbook's is edited
+/// in the workbook (`typeIntoWorkbook`).
+pub fn setSlotText(key: ?u64, tile: layout.model.TileId, track: layout.model.ObjectId, text: []const u8) history.Error!void {
+    const done = if (key) |k| actM(k, .setTileTrackText, .{ tile, track, text }) else act(.setTileTrackText, .{ tile, track, text });
+    done catch |err| switch (err) {
+        error.InWorkbook => {
+            const bc = doc.state.model.slotCell(tile, track) orelse return err;
+            return typeIntoWorkbook(bc, text);
+        },
+        else => return err,
+    };
+}
+
+/// `text` typed into cell `bc` of a workbook (`Model.workbookSheetOf`):
+/// the workbook opened if it is not (a tab of its own), the cell edited
+/// there, in its history, and this part made current again.
+fn typeIntoWorkbook(bc: layout.model.Model.BoundCell, text: []const u8) history.Error!void {
+    const wsi = layout.model.Model.workbookSheetOf(bc.sheet) orelse return error.Sealed;
+    const back = doc.curPartId();
+    const pt = for (project.parts.items) |pt| {
+        if (pt.number == wsi.number) break pt;
+    } else {
+        tell("That cell's workbook is not in the project. ");
+        return error.Sealed;
+    };
+    const stem = std.fs.path.stem(pt.file);
+    const find = struct {
+        fn f(want: []const u8) ?usize {
+            for (doc.open_parts.items, 0..) |_, j| if (partStem(j)) |s| if (std.mem.eql(u8, s, want)) return j;
+            return null;
+        }
+    }.f;
+    if (find(stem) == null) {
+        const dir = project_dir orelse return error.Sealed;
+        const path = std.fs.path.join(dvui.currentWindow().arena(), &.{ dir, pt.file }) catch return error.OutOfMemory;
+        openDocument(path);
+    }
+    const j = find(stem) orelse {
+        tell("That cell's workbook could not be opened. ");
+        return error.Sealed;
+    };
+    doc.switchPart(j);
+    const edits = [_]layout.model.sheet_block_.Edit{.{ .cell = .{ .row = bc.row, .col = bc.col, .text = text } }};
+    const r = act(.applySheetBlock, .{ wsi.local, &edits });
+    if (doc.partIndex(back)) |i| doc.switchPart(i);
+    _ = r catch |err| return err;
+    tell("Changed in the workbook. ");
+    activatePart(back);
+}
+
 pub fn mergeKey(parts: anytype) u64 {
     var h: std.hash.Wyhash = .init(0);
     std.hash.autoHashStrat(&h, parts, .Deep);
@@ -7016,7 +7068,7 @@ pub const ExprTarget = union(enum) {
 
     pub fn store(t: ExprTarget, text: []const u8) !void {
         switch (t) {
-            .tile_track => |tt| try actM(mergeKey(.{ "tile track", tt.tile, tt.track }), .setTileTrackText, .{ tt.tile, tt.track, text }),
+            .tile_track => |tt| try setSlotText(mergeKey(.{ "tile track", tt.tile, tt.track }), tt.tile, tt.track, text),
             .run => |r| try actM(mergeKey(.{ "run", r.parent, r.region, r.item }), .setRunContent, .{ r.parent, r.region, r.item, text }),
         }
     }
@@ -13651,7 +13703,7 @@ fn tileProperties(id: TileId) !void {
         const focused = te.data().id == dvui.focusedWidgetId();
         te.deinit();
         if (focused) doc.expr_track = tt.id;
-        if (offered) |now| try act(.setTileTrackText, .{ id, tt.id, now });
+        if (offered) |now| try setSlotText(null, id, tt.id, now);
         propText("Runs", "{s}, {s}", .{ if (tt.major == .row) "in rows" else "down columns, a character at a time", @tagName(tt.alignment) }, n + 1);
         if (found) |f| {
             if (placedOf(f.parent)) |pl| for (pl.issues, 0..) |i, q| if (i.tile == id and i.slot == k) {

@@ -245,7 +245,7 @@ fn eqStore(q: CanvasEq, text: []const u8) void {
     const key = app.mergeKey(.{ "canvas equation", q.target.key(), canvas_eq_seq });
     const done = switch (q.target) {
         .run => |r| app.actM(key, .setRunContent, .{ r.parent, r.region, r.item, text }),
-        .tile_track => |tt| app.actM(key, .setTileTrackText, .{ tt.tile, tt.track, text }),
+        .tile_track => |tt| app.setSlotText(key, tt.tile, tt.track, text),
     };
     done catch {
         app.tell("The text could not be changed. ");

@@ -366,6 +366,23 @@ pub const Calc = struct {
         }
     }
 
+    /// Where the one cell formula `f` names is now, when the formula is
+    /// that reference alone (`=Legends.K30.Top`, `= Dims.B2`): a typed
+    /// value can go into it. Null for anything else.
+    pub fn onlyCell(c: *Calc, f: *const model.Cell) ?Place {
+        if (!f.kept() or f.targets.len != 1 or f.spans.len != 1) return null;
+        const t = f.targets[0];
+        if (t.kind != .cell) return null;
+        const sp = f.spans[0];
+        const text = f.text;
+        if (sp.at + sp.len > text.len) return null;
+        const before = std.mem.trim(u8, text[0..sp.at], " ");
+        const after = std.mem.trim(u8, text[sp.at + sp.len ..], " ");
+        if (!std.mem.eql(u8, before, "=") or after.len != 0) return null;
+        const r = c.books.handleOf(t) catch return null;
+        return c.books.placeOf(r);
+    }
+
     /// Binding `k`'s result as last run (null: none, or a fault).
     pub fn boundValue(c: *const Calc, k: usize) ?live.Value {
         if (k >= c.bound.items.len) return null;
