@@ -21,6 +21,7 @@ const desktop = @import("desktop.zig");
 const ghost_pane = @import("ghost.zig");
 const settings_file = @import("settings.zig");
 const graven_project = @import("graven_project");
+const graven_workbooks = @import("graven_workbooks");
 const history = layout.history;
 const locale = @import("locale.zig");
 const fontwin = @import("fontwin.zig");
@@ -1069,7 +1070,7 @@ pub fn moveSheetsOut() void {
     const stem = graven_project.keyFrom(&kb, partStem(doc.cur_part) orelse "part");
     const base = std.fmt.allocPrint(a, "{s}-sheets", .{stem}) catch return;
     const target = freePartName(a, dir, base) orelse return;
-    const bytes = (layout.native.move.sheetsToWorkbook(doc.state.gpa, m, base) catch {
+    const bytes = (layout.native.move.sheetsToWorkbook(doc.state.gpa, m, .{ .title = base }) catch {
         tell("Its sheets could not be moved to the project. ");
         return;
     }) orelse return;
@@ -4970,11 +4971,72 @@ pub fn openExample(path: []const u8) void {
     if (all) |b| doc.state.view.fit = b;
     // Kept in the project's folder, what it uses brought in with it.
     if (project_dir != null) {
+        bringInWorkbooks(path);
         keepPartInProject(std.fs.path.stem(path));
         tell("The example is copied into the project: change it as you like. ");
         return;
     }
+    // In no project: its workbooks lent as they are, read only, so what
+    // it reads from them shows.
+    lendExampleWorkbooks(path);
     tell("Opened the example as a new, untitled document. ");
+}
+
+/// The workbooks an example opened in no project reads, kept while it is.
+var example_books: ?graven_workbooks.Lent = null;
+
+fn lendExampleWorkbooks(path: []const u8) void {
+    if (example_books) |*l| l.deinit();
+    example_books = graven_workbooks.lend(doc.state.gpa, dvui.io, &doc.state.model, path, null) catch null;
+    doc.hist.reset(&doc.state.model) catch {};
+    doc.hist.markSaved();
+}
+
+/// The workbooks part `from` (an example, in its own project) reads its
+/// sheets from, copied into the project open (writable), each listed
+/// there; the current part (its copy) linked to them by their numbers
+/// here (`Model.renumberWorkbook`).
+fn bringInWorkbooks(from: []const u8) void {
+    const dir = project_dir orelse return;
+    const gpa = doc.state.gpa;
+    const a = dvui.currentWindow().arena();
+    const m = &doc.state.model;
+    var nums: std.ArrayList(u32) = .empty;
+    m.workbookNumbers(a, &nums) catch return;
+    if (nums.items.len == 0) return;
+    const src_dir = graven_project.folderOf(gpa, dvui.io, from) orelse return;
+    defer gpa.free(src_dir);
+    const pf = std.fs.path.join(a, &.{ src_dir, graven_project.file_name }) catch return;
+    const text = std.Io.Dir.cwd().readFileAlloc(dvui.io, pf, a, .limited(1 << 20)) catch return;
+    var src = graven_project.parse(gpa, text, null) catch return;
+    defer src.deinit();
+    var moved: usize = 0;
+    for (nums.items) |n| {
+        const pt = for (src.parts.items) |pt| {
+            if (pt.number == n and pt.kind == .workbook) break pt;
+        } else continue;
+        const src_path = std.fs.path.join(a, &.{ src_dir, pt.file }) catch continue;
+        const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, src_path, gpa, .limited(1 << 30)) catch continue;
+        defer gpa.free(bytes);
+        var opened = history.openFile(gpa, bytes) catch continue;
+        defer {
+            opened.model.deinit();
+            opened.history.deinit();
+        }
+        opened.history.read_only = false;
+        const out = history.archiveBytes(&opened.history, &opened.model, gpa) catch continue;
+        defer gpa.free(out);
+        const target = freePartName(a, dir, std.fs.path.stem(pt.file)) orelse continue;
+        if (!writeWhole(target, out)) continue;
+        const k = project.addPart(projectRelative(a, target)) catch continue;
+        project.parts.items[k].kind = .workbook;
+        m.renumberWorkbook(n, project.parts.items[k].number) catch {};
+        moved += 1;
+    }
+    if (moved == 0) return;
+    _ = writeProjectFile();
+    sheet_view.files.syncLinkedSheets();
+    doc.hist.reset(m) catch {};
 }
 
 /// Where a self-contained export is offered: the project's exports/

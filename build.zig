@@ -296,6 +296,18 @@ pub fn build(b: *std.Build) void {
         },
     });
 
+    // A part's project's workbooks lent to it, for tools that open a part
+    // on its own (the CLI, the GUI's tests).
+    const workbooks = b.createModule(.{
+        .root_source_file = b.path("apps/shared/workbooks.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "graven_layout", .module = layout },
+            .{ .name = "graven_project", .module = project },
+        },
+    });
+
     // Applications.
     const cli = b.addExecutable(.{
         .name = "graven",
@@ -311,6 +323,8 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "graven_fonts_folders", .module = fonts_folders },
                 .{ .name = "graven_fonts_local", .module = fonts_local },
                 .{ .name = "graven_platform", .module = platform },
+                .{ .name = "graven_workbooks", .module = workbooks },
+                .{ .name = "graven_project", .module = project },
             },
         }),
     });
@@ -399,6 +413,7 @@ pub fn build(b: *std.Build) void {
             });
             // Its 3D views, STEP files and 3D references, through OCCT.
             gui.root_module.addImport("graven_occt3d", occtView3d(b, target, optimize, zparades_occt.?, layout, platform, topo));
+            gui.root_module.addImport("graven_workbooks", workbooks);
             gui.root_module.addImport("graven_editor_fonts", editorFonts(b) orelse return);
             addWasmWidgets(b, gui.root_module, target, optimize, dep_optimize, zparades_occt.?, topo) orelse return;
             const install_gui = b.addInstallArtifact(gui, .{});
@@ -439,6 +454,7 @@ pub fn build(b: *std.Build) void {
                 },
             }) });
             t.root_module.addImport("graven_occt3d", occtView3d(b, target, optimize, zparades_occt.?, layout, platform, topo));
+            t.root_module.addImport("graven_workbooks", workbooks);
             t.root_module.addImport("graven_editor_fonts", editorFonts(b) orelse return);
             addWasmWidgets(b, t.root_module, target, optimize, optimize, zparades_occt.?, topo) orelse return;
             const run = b.addRunArtifact(t);

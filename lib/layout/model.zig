@@ -8311,8 +8311,8 @@ pub const Model = struct {
                 if (t.removed) continue;
                 const made = t.made orelse continue;
                 if (made.sheet != src.id) continue;
-                const ri = for (src.sheet.dataRows(), 0..) |r, k| {
-                    if (r.id == made.row) break k;
+                const ri = for (src.sheet.dataRows(), 0..) |_, k| {
+                    if (rowKey(src.sheet, k) == made.row) break k;
                 } else continue;
                 // Each of its tracks (front and back) from its column, or
                 // from the row it names (plan 7).
@@ -8715,8 +8715,8 @@ pub const Model = struct {
         for (slots, out) |sl, *o| o.* = .{ .name = sl.name, .color = sl.color };
         const made = t.made orelse return out;
         const src = m.buildSourceOf(made.sheet) orelse return out;
-        const ri = for (src.sheet.dataRows(), 0..) |r, i| {
-            if (r.id == made.row) break i;
+        const ri = for (src.sheet.dataRows(), 0..) |_, i| {
+            if (rowKey(src.sheet, i) == made.row) break i;
         } else return out;
         for (out) |*o| if (m.srcRowCellNamed(src, ri, o.name)) |cell| {
             if (cell.kind != .colour) continue;
@@ -8756,8 +8756,8 @@ pub const Model = struct {
         const made = t.made orelse return &.{};
         const src = m.buildSourceOf(made.sheet) orelse return &.{};
         const sh = src.sheet;
-        const ri = for (sh.dataRows(), 0..) |r, i| {
-            if (r.id == made.row) break i;
+        const ri = for (sh.dataRows(), 0..) |_, i| {
+            if (rowKey(sh, i) == made.row) break i;
         } else return &.{};
         var out: std.ArrayList(PictureImage) = .empty;
         for (sk.picture_links.items) |l| {
@@ -8902,9 +8902,8 @@ pub const Model = struct {
 
     pub fn syncBuildSheets(m: *Model) Error!void {
         const al = m.arena.child_allocator;
-        // Rows are held by ID: a build sheet's, and every row of a
-        // workbook's (another part's generator may make pieces of it).
-        for (m.sheets.items) |*sh| if (sh.build != null or m.workbook) for (sh.dataRows()) |*row| if (row.id == .none) {
+        // Rows are held by ID (a workbook's by `rowKey`).
+        for (m.sheets.items) |*sh| if (sh.build != null) for (sh.dataRows()) |*row| if (row.id == .none) {
             row.id = m.newId();
             m.revision += 1;
         };
@@ -8919,8 +8918,9 @@ pub const Model = struct {
             const Key = struct { row: ObjectId, copy: u32, ri: usize, proto: PrototypeId };
             var wanted: std.ArrayList(Key) = .empty;
             defer wanted.deinit(al);
-            for (sh.dataRows(), 0..) |*row, ri| {
-                if (row.id == .none) continue;
+            for (sh.dataRows(), 0..) |_, ri| {
+                const key = rowKey(sh, ri);
+                if (key == .none) continue;
                 // A blank row (a worksheet's rows past its content) makes
                 // nothing.
                 const blank = std.mem.trim(u8, sh.key(ri), " ").len == 0 and for (0..sh.columnCount()) |ci| {
@@ -8929,7 +8929,7 @@ pub const Model = struct {
                 if (blank) continue;
                 const q = quantityOf(sh, b.quantity, ri);
                 const pr = m.srcRowPrototype(src, ri);
-                for (0..q) |c| try wanted.append(al, .{ .row = row.id, .copy = @intCast(c), .ri = ri, .proto = pr });
+                for (0..q) |c| try wanted.append(al, .{ .row = key, .copy = @intCast(c), .ri = ri, .proto = pr });
             }
             // What the flow holds of it now, in order.
             var have: std.ArrayList(TileId) = .empty;
@@ -9003,8 +9003,8 @@ pub const Model = struct {
                 const t = item.tileOf() orelse continue;
                 const made = m.tileConst(t).made orelse continue;
                 if (made.sheet != src.id) continue;
-                const ri = for (sh.dataRows(), 0..) |r, k| {
-                    if (r.id == made.row) break k;
+                const ri = for (sh.dataRows(), 0..) |_, k| {
+                    if (rowKey(sh, k) == made.row) break k;
                 } else continue;
                 var nb: [128]u8 = undefined;
                 const want = pieceName(&nb, sh.key(ri), made.copy);
@@ -9021,6 +9021,20 @@ pub const Model = struct {
                 m.revision += 1;
             }
         }
+    }
+
+    /// Row `ri` of sheet `sh` as the pieces made from it hold it: its own
+    /// ID, else (a row never given one: a workbook's, whose part makes no
+    /// pieces) one taken from its track's 128-bit ID, bit 30 set (never a
+    /// counter's, nor a linked row's).
+    pub fn rowKey(sh: *const LegendSheet, ri: usize) ObjectId {
+        const rows = sh.dataRows();
+        if (ri >= rows.len) return .none;
+        if (rows[ri].id != .none) return rows[ri].id;
+        if (ri + 1 >= sh.cells.table.rows.len()) return .none;
+        const t: u128 = @intFromEnum(sh.cells.table.rows.at(@intCast(ri + 1)));
+        if (t == 0) return .none;
+        return @fromBackingInt(0x4000_0000 | (@as(u32, @truncate(t)) & 0x3fff_ffff));
     }
 
     /// Pieces of `prototype` made in flow `into` from the rows of sheet
@@ -9137,8 +9151,8 @@ pub const Model = struct {
         const si = m.sheetIndex(made.sheet) orelse return;
         const sh = &m.sheets.items[si];
         if (sh.build == null) return;
-        const ri = for (sh.dataRows(), 0..) |r, k| {
-            if (r.id == made.row) break k;
+        const ri = for (sh.dataRows(), 0..) |_, k| {
+            if (rowKey(sh, k) == made.row) break k;
         } else return;
         const n = buildQuantity(sh, ri);
         var col = for (0..sh.columnCount()) |k| { const c = sh.titleCell(k);
@@ -9372,22 +9386,7 @@ pub const Model = struct {
         defer moved.deinit(al);
         for (m.sheets.items) |*sh| if (m.movableSheet(sh)) try moved.put(al, sh.id, workbookSheetId(number, sh.id));
         if (moved.count() == 0) return 0;
-        const S = struct {
-            fn re(map: *const std.AutoHashMapUnmanaged(ObjectId, ObjectId), id: *ObjectId) void {
-                if (map.get(id.*)) |w| id.* = w;
-            }
-        };
-        for (m.generators.items) |*g| S.re(&moved, &g.sheet);
-        for (m.tiles.items) |*t| if (t.made) |*tm| S.re(&moved, &tm.sheet);
-        for (m.prototypes.items) |*p| for (@constCast(p.tracks)) |*tt| if (tt.sequence) |*sq| S.re(&moved, &sq.sheet);
-        for (m.sketches.items) |*it| for (it.dials.items) |*d| S.re(&moved, &d.sheet);
-        for (m.param_links.items) |*l| S.re(&moved, &l.sheet);
-        for (0..m.parentCount()) |pk| for (m.tablesIn(m.parentAt(pk))) |*t| S.re(&moved, &t.source.sheet);
-        // Bindings named the part's own sheets: read again by name.
-        for (m.bindings.items) |*b| {
-            b.formula = .{ .text = b.formula.text };
-            b.applied = null;
-        }
+        m.remapSheets(&moved);
         var k: usize = 0;
         while (k < m.sheets.items.len) {
             if (moved.contains(m.sheets.items[k].id)) {
@@ -9398,6 +9397,70 @@ pub const Model = struct {
         m.revision += 1;
         try m.syncSheets();
         return moved.count();
+    }
+
+    /// Every link the part keeps to a sheet by ID, `map`'s keys made its
+    /// values (generators, pieces, sequence slots, dials, canvas tables,
+    /// parameter links); bindings read again from their text (by name).
+    fn remapSheets(m: *Model, map: *const std.AutoHashMapUnmanaged(ObjectId, ObjectId)) void {
+        const S = struct {
+            fn re(mp: *const std.AutoHashMapUnmanaged(ObjectId, ObjectId), id: *ObjectId) void {
+                if (mp.get(id.*)) |w| id.* = w;
+            }
+        };
+        for (m.generators.items) |*g| S.re(map, &g.sheet);
+        for (m.tiles.items) |*t| if (t.made) |*tm| S.re(map, &tm.sheet);
+        for (m.prototypes.items) |*p| for (@constCast(p.tracks)) |*tt| if (tt.sequence) |*sq| S.re(map, &sq.sheet);
+        for (m.sketches.items) |*it| for (it.dials.items) |*d| S.re(map, &d.sheet);
+        for (m.param_links.items) |*l| S.re(map, &l.sheet);
+        for (0..m.parentCount()) |pk| for (m.tablesIn(m.parentAt(pk))) |*t| S.re(map, &t.source.sheet);
+        for (m.bindings.items) |*b| {
+            b.formula = .{ .text = b.formula.text };
+            b.applied = null;
+        }
+        m.sheet_calc = null;
+        m.revision += 1;
+    }
+
+    /// The project numbers of the workbooks the part's links name
+    /// (`workbookSheetId`), into `out` (each once).
+    pub fn workbookNumbers(m: *const Model, al: Allocator, out: *std.ArrayList(u32)) Allocator.Error!void {
+        const S = struct {
+            fn add(a2: Allocator, o: *std.ArrayList(u32), id: ObjectId) Allocator.Error!void {
+                const w = Model.workbookSheetOf(id) orelse return;
+                if (std.mem.indexOfScalar(u32, o.items, w.number) == null) try o.append(a2, w.number);
+            }
+        };
+        for (m.generators.items) |g| try S.add(al, out, g.sheet);
+        for (m.prototypes.items) |p| for (p.tracks) |tt| if (tt.sequence) |sq| try S.add(al, out, sq.sheet);
+        for (m.sketches.items) |it| for (it.dials.items) |d| try S.add(al, out, d.sheet);
+        for (m.param_links.items) |l| try S.add(al, out, l.sheet);
+        for (0..m.parentCount()) |pk| for (m.tablesIn(m.parentAt(pk))) |t| try S.add(al, out, t.source.sheet);
+    }
+
+    /// Links to workbook number `old`'s sheets made links to number
+    /// `new`'s (a part copied into another project with that workbook).
+    pub fn renumberWorkbook(m: *Model, old: u32, new: u32) Error!void {
+        if (old == new) return;
+        const al = m.arena.child_allocator;
+        var map: std.AutoHashMapUnmanaged(ObjectId, ObjectId) = .empty;
+        defer map.deinit(al);
+        var nums: std.ArrayList(ObjectId) = .empty;
+        defer nums.deinit(al);
+        const S = struct {
+            fn add(a2: Allocator, l: *std.ArrayList(ObjectId), id: ObjectId) Allocator.Error!void {
+                try l.append(a2, id);
+            }
+        };
+        for (m.generators.items) |g| try S.add(al, &nums, g.sheet);
+        for (m.tiles.items) |t| if (t.made) |tm| try S.add(al, &nums, tm.sheet);
+        for (m.prototypes.items) |p| for (p.tracks) |tt| if (tt.sequence) |sq| try S.add(al, &nums, sq.sheet);
+        for (m.sketches.items) |it| for (it.dials.items) |d| try S.add(al, &nums, d.sheet);
+        for (m.param_links.items) |l| try S.add(al, &nums, l.sheet);
+        for (0..m.parentCount()) |pk| for (m.tablesIn(m.parentAt(pk))) |t| try S.add(al, &nums, t.source.sheet);
+        for (nums.items) |id| if (workbookSheetOf(id)) |w| if (w.number == old) try map.put(al, id, workbookSheetId(new, w.local));
+        m.remapSheets(&map);
+        try m.syncSheets();
     }
 
     /// Every legend sheet's links made bindings (`legendToBindings`): an

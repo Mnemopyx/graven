@@ -13,7 +13,7 @@ const Allocator = std.mem.Allocator;
 /// the same IDs; null when it has none. The part still holds them: once
 /// the archive is kept as the project's workbook numbered `number`,
 /// `Model.sheetsMoved(number)` links the part to them there.
-pub fn sheetsToWorkbook(gpa: Allocator, m: *model.Model, title: []const u8) (Allocator.Error || model.Model.Error)!?[]u8 {
+pub fn sheetsToWorkbook(gpa: Allocator, m: *model.Model, meta: archive.Meta) (Allocator.Error || model.Model.Error)!?[]u8 {
     if (!m.hasSheetsToMove()) return null;
     try m.sheetsReadyToMove();
     var wb: model.Model = .init(gpa);
@@ -23,7 +23,7 @@ pub fn sheetsToWorkbook(gpa: Allocator, m: *model.Model, title: []const u8) (All
     wb.next_id = m.next_id;
     // The sheets themselves, not copies: written, never changed here.
     for (m.sheets.items) |*sh| if (m.movableSheet(sh)) try wb.sheets.append(wb.arena.allocator(), sh.*);
-    return try archive.write(gpa, &wb, .{ .title = title }, "");
+    return try archive.write(gpa, &wb, meta, "");
 }
 
 test "move: a part's sheets become a workbook's, the part reading them there" {
@@ -45,7 +45,7 @@ test "move: a part's sheets become a workbook's, the part reading them there" {
     try m.setTileTrackText(b, m.tileTrackNamed(b, "top").?, "y");
     _ = try m.makeSheet("Legends", m.panels.items[plate].grids.items[g].id);
     try std.testing.expect(m.hasSheetsToMove());
-    const bytes = (try sheetsToWorkbook(gpa, &m, "Book")).?;
+    const bytes = (try sheetsToWorkbook(gpa, &m, .{ .title = "Book" })).?;
     defer gpa.free(bytes);
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
