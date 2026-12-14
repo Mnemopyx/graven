@@ -892,6 +892,37 @@ pub const ParamLink = struct {
     applied: ?f64 = null,
 };
 
+/// A property holding an expression (Mnemopyx, 2026-12-13, the FreeCAD
+/// way: sheets live in projects; parts reach them through bindings, by
+/// ID). The expression is a formula as a cell holds one: its text as
+/// typed (`=Dims.B2 * 2`, `=Mine.M3.Pitch`), kept as zliveval bytecode
+/// with references by sheet, row and column IDs, so renames and moves
+/// never break it. Evaluated with the document's sheets and the
+/// project's workbooks (`Model.workbooks`); its value applied to the
+/// property whenever it changes. Stage 1: library objects' parameters.
+pub const Binding = struct {
+    id: ObjectId = .none,
+    target: BindTarget,
+    formula: sheet_model_.Cell = .{},
+    /// The value last applied, base units; null until one is.
+    applied: ?f64 = null,
+};
+
+/// What a binding sets.
+pub const BindTarget = union(enum) {
+    /// A library object's parameter: the sketch (`SketchItem.id`), the
+    /// object in it, the parameter's ID.
+    param: struct { sketch: ObjectId, object: u32, param: u32 },
+
+    pub fn eql(a: BindTarget, b: BindTarget) bool {
+        return switch (a) {
+            .param => |x| switch (b) {
+                .param => |y| x.sketch == y.sketch and x.object == y.object and x.param == y.param,
+            },
+        };
+    }
+};
+
 /// How a parameter link stands (`Model.paramLinkState`).
 pub const ParamLinkState = enum {
     /// The parameter measures the cell's value.
@@ -3360,6 +3391,8 @@ pub const Model = struct {
     sheets: std.ArrayList(LegendSheet) = .empty,
     /// Library objects' parameters taking their values from sheets' cells.
     param_links: std.ArrayList(ParamLink) = .empty,
+    /// Properties holding expressions (`Binding`).
+    bindings: std.ArrayList(Binding) = .empty,
     /// The process profiles its panels are made with (see `process`).
     processes: std.ArrayList(Process) = .empty,
     /// The materials its plans make parts of (see `manufacture`).
@@ -8194,6 +8227,7 @@ pub const Model = struct {
         try m.syncSheetRefs();
         try m.syncBuildSheets();
         try m.syncParamLinks();
+        try m.syncBindings();
         try m.syncSketchCells();
         try m.syncTextSheets();
         try m.syncCaptions();
@@ -9445,6 +9479,105 @@ pub const Model = struct {
             m.workbooks_hash = lent_hash;
         }
         try m.sheet_calc.?.sync(m.sheets.items, m.a());
+        const al = m.arena.child_allocator;
+        const formulas = try al.alloc(*sheet_model_.Cell, m.bindings.items.len);
+        defer al.free(formulas);
+        for (m.bindings.items, formulas) |*b, *f| f.* = &b.formula;
+        try m.sheet_calc.?.bind(formulas, m.a());
+    }
+
+    // Bindings -----------------------------------------------------------
+
+    /// Binds parameter `param` of object `object` in sketch `index` to
+    /// expression `text` (a leading `=` optional): it replaces any binding
+    /// the parameter had, and its value is applied at once. Refused
+    /// (`BadValue`) when the expression cannot be read or has no number.
+    pub fn bindParam(m: *Model, index: usize, object: u32, param: u32, text: []const u8) Error!ObjectId {
+        const it = try m.sketchAt(index);
+        const g = it.sketch.groups.get(object) catch return error.NoSuchObject;
+        if (g.param(param) == null) return error.NoSuchItem;
+        const t = std.mem.trim(u8, text, " ");
+        if (t.len == 0 or (t.len == 1 and t[0] == '=')) return error.BadValue;
+        const full = if (t[0] == '=') try m.a().dupe(u8, t) else try std.fmt.allocPrint(m.a(), "={s}", .{t});
+        const target: BindTarget = .{ .param = .{ .sketch = it.id, .object = object, .param = param } };
+        const k = m.bindingOf(target) orelse blk: {
+            try m.bindings.append(m.a(), .{ .id = m.newId(), .target = target });
+            break :blk m.bindings.items.len - 1;
+        };
+        const was = m.bindings.items[k];
+        m.bindings.items[k].formula = .{ .text = full };
+        m.bindings.items[k].applied = null;
+        m.revision += 1;
+        try m.syncSheets();
+        if (m.bindingValue(m.bindingOf(target).?) == null) {
+            // Put back as it was.
+            const at = m.bindingOf(target).?;
+            if (was.formula.text.len > 0) m.bindings.items[at] = was else _ = m.bindings.orderedRemove(at);
+            try m.syncSheets();
+            return error.BadValue;
+        }
+        return m.bindings.items[m.bindingOf(target).?].id;
+    }
+
+    /// Takes the binding off parameter `param` of object `object` in
+    /// sketch `index`: the parameter keeps its value.
+    pub fn unbindParam(m: *Model, index: usize, object: u32, param: u32) Error!void {
+        const it = try m.sketchAt(index);
+        const k = m.bindingOf(.{ .param = .{ .sketch = it.id, .object = object, .param = param } }) orelse return error.NoSuchItem;
+        _ = m.bindings.orderedRemove(k);
+        m.revision += 1;
+        try m.syncSheets();
+    }
+
+    /// The binding setting `target`, by its place in `bindings`.
+    pub fn bindingOf(m: *const Model, target: BindTarget) ?usize {
+        for (m.bindings.items, 0..) |b, k| if (b.target.eql(target)) return k;
+        return null;
+    }
+
+    /// Binding `k`'s value as last evaluated, base units (mm, degrees; a
+    /// number as it is); null when it has none (a fault, text).
+    pub fn bindingValue(m: *const Model, k: usize) ?f64 {
+        const c = m.sheet_calc orelse return null;
+        const v = c.boundValue(k) orelse return null;
+        return v.number();
+    }
+
+    /// Binding `k`'s fault, if its expression cannot be read or run.
+    pub fn bindingFault(m: *const Model, k: usize) ?[]const u8 {
+        const c = m.sheet_calc orelse return null;
+        if (k >= c.bound.items.len) return null;
+        return c.bound.items[k].fault;
+    }
+
+    /// Applies each binding's value where it changed; one whose object
+    /// or parameter is gone is dropped. Run in `syncSheets`.
+    fn syncBindings(m: *Model) Error!void {
+        var k: usize = 0;
+        // The calc's place for each: in step with `bindings` until one is
+        // dropped (then at the next sync).
+        var dropped: usize = 0;
+        while (k < m.bindings.items.len) {
+            const b = m.bindings.items[k];
+            switch (b.target) {
+                .param => |p| {
+                    const si = m.sketchIndex(p.sketch);
+                    const gone = if (si) |i| (if (m.sketches.items[i].sketch.groups.get(p.object)) |g| g.param(p.param) == null else |_| true) else true;
+                    if (gone) {
+                        _ = m.bindings.orderedRemove(k);
+                        m.revision += 1;
+                        dropped += 1;
+                        continue;
+                    }
+                    if (m.bindingValue(k + dropped)) |v| if (b.applied == null or b.applied.? != v) {
+                        m.bindings.items[k].applied = v;
+                        _ = m.editSketch(si.?, .{ .param_apply = .{ .object = p.object, .param = p.param, .value = v } }) catch {};
+                        m.revision += 1;
+                    };
+                },
+            }
+            k += 1;
+        }
     }
 
     /// A workbook's cell's value, for another document's formulas: by grid
@@ -17463,4 +17596,43 @@ test "a canvas table and a parameter link read a workbook's sheet" {
     try std.testing.expectApproxEqAbs(40, m.paramLinkValue(l).?, 1e-9);
     const pi = try m.addPanel("Plate", 60, 30);
     _ = try m.addCanvasTable(.{ .panel = pi }, "T", .{ .x = 0, .y = 0 }, 40, lent, .none, .none);
+}
+
+test "a parameter bound to an expression of a workbook's cells: applied, again when a cell changes, kept by ID through a rename, refused when it cannot be read" {
+    var wb: Model = .init(std.testing.allocator);
+    defer wb.deinit();
+    wb.workbook = true;
+    const dims = try wb.addSheetCsv("Dims", "Name,Width [mm]\nPlate,40\nHole,3\n", "");
+    try wb.syncSheets();
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const books = [_]Workbook{.{ .model = &wb, .number = 2, .name = "book-1" }};
+    m.workbooks = &books;
+    const si = try m.addSketchSpace("Plate");
+    const g = try m.editSketch(si, .{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 5, .object = true } });
+    const sk = &m.sketches.items[si].sketch;
+    const obj = sk.geometry.items[g].group;
+    const r = (try sk.groups.get(obj)).paramNamed("r").?.id;
+    _ = try m.bindParam(si, obj, r, "Dims.B3 / 2 + 0.2");
+    try std.testing.expectApproxEqAbs(1.7, try sketch_.library.value(&m.sketches.items[si].sketch, obj, r), 1e-6);
+    // The workbook's cell changes: applied again.
+    try wb.setSheetCell(dims, 1, 1, "4");
+    try wb.syncSheets();
+    try m.syncSheets();
+    try std.testing.expectApproxEqAbs(2.2, try sketch_.library.value(&m.sketches.items[si].sketch, obj, r), 1e-6);
+    // The workbook's sheet renamed: the expression follows, by ID.
+    try wb.renameSheet(dims, "Sizes");
+    try wb.syncSheets();
+    m.workbooks = &books;
+    try m.syncSheets();
+    try std.testing.expectEqualStrings("=Sizes.B3 / 2 + 0.2", m.bindings.items[0].formula.text);
+    try std.testing.expectApproxEqAbs(2.2, m.bindingValue(0).?, 1e-6);
+    // An expression that cannot be read: refused, the binding kept.
+    try std.testing.expectError(error.BadValue, m.bindParam(si, obj, r, "=Nowhere.B2 +"));
+    try std.testing.expectEqualStrings("=Sizes.B3 / 2 + 0.2", m.bindings.items[0].formula.text);
+    // Exploded: the binding goes with its parameter.
+    _ = try m.editSketch(si, .{ .explode = obj });
+    try m.syncSheets();
+    try std.testing.expectEqual(@as(usize, 0), m.bindings.items.len);
 }

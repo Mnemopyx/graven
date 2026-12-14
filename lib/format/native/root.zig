@@ -493,6 +493,9 @@ fn finishDecoded(m: *model.Model) Error!void {
             if (c.code.len > 0) c.printed = c.text;
         }
     }
+    for (m.bindings.items) |*b| if (b.formula.code.len > 0) {
+        b.formula.printed = b.formula.text;
+    };
     // Tiles' own content in one form (`Model.normalTileFlows`).
     m.normalTileFlows();
     m.rebuildConstructionGroups() catch |err| switch (err) {

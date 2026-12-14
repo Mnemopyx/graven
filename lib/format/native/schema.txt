@@ -29,6 +29,7 @@ model.Model struct
   articles: []model.Article
   sheets: []model.LegendSheet
   param_links: []model.ParamLink
+  bindings: []model.Binding
   processes: []model.Process
   materials: []manufacture.DocMaterial
   plans: []manufacture.Plan
@@ -1760,6 +1761,18 @@ model.ParamLink struct
   row: bytes
   column: bytes
   applied: ?f64
+
+model.Binding struct
+  id: id u32
+  target: model.BindTarget
+  formula: model.Cell
+  applied: ?f64
+
+model.BindTarget union
+  | param: struct
+    sketch: id u32
+    object: u32
+    param: u32
 
 model.Process struct
   id: id u32

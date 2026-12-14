@@ -97,9 +97,21 @@ pub const Calc = struct {
     /// them when the calc itself is another (made again).
     changed: std.ArrayList(Place) = .empty,
     generation: u64 = 0,
+    /// Formulas outside the sheets: a document's bindings (Mnemopyx,
+    /// 2026-12-13: any property may hold an expression), in the order
+    /// last given to `bind`.
+    bound: std.ArrayList(Bound) = .empty,
+    bound_made: u32 = 0,
     /// Which calc this is, among every one made in this run: a view
     /// tells one made again from the last by it.
     serial: u64 = 0,
+
+    pub const Bound = struct {
+        /// The text last taken (by identity, as for a cell).
+        text: ?[]const u8 = null,
+        param: ?live.ParamId = null,
+        fault: ?[]const u8 = null,
+    };
 
     const Cell = struct {
         place: Place,
@@ -208,51 +220,7 @@ pub const Calc = struct {
                 c.books.setCurrent(cell.place.s);
                 const prm = c.b.ref(try c.books.refAt(cell.place));
                 cell.param = prm.id;
-                var noted: std.ArrayList(@import("cells/root.zig").refs.Noted) = .empty;
-                if (!kept) {
-                    c.books.book.noted = &noted;
-                    c.books.book.noted_from = @intFromPtr(t.ptr);
-                }
-                const got: PError!live.Expr = if (kept) c.b.loadExpr(try c.withHandles(sc.?)) catch |err| switch (err) {
-                    error.BadProgram => error.Syntax,
-                    else => |e| e,
-                } else live.text.parse(&c.b, t, .{ .ctx = undefined, .find = noName }, null);
-                c.books.book.noted = null;
-                const e = got catch |err| {
-                    if (err == error.OutOfMemory) return error.OutOfMemory;
-                    c.b.err = null;
-                    cell.fault = faultLabel(err);
-                    try oom(prm.unassign());
-                    if (sc) |x| x.forget();
-                    continue;
-                };
-                // Kept as its program and its references' places in the
-                // text, even when it cannot run now (a cycle).
-                if (!kept) if (sc) |x| {
-                    var out: std.ArrayList(u8) = .empty;
-                    try c.b.saveExpr(al, e, &out);
-                    // Its references kept as targets, the code naming
-                    // them by index.
-                    var handles: Handles = .{ .a = c.a };
-                    _ = live.Builder.mapExprRefs(out.items, &handles, Handles.index) catch {};
-                    if (handles.oom) return error.OutOfMemory;
-                    const spans = try al.alloc(model.RefSpan, noted.items.len);
-                    for (noted.items, spans) |n, *sp| sp.* = .{ .at = n.at, .len = n.len, .target = try handles.add(n.ref), .flags = @bitCast(n.flags) };
-                    const targets = try al.alloc(model.RefTarget, handles.list.items.len);
-                    for (handles.list.items, targets) |h, *tg| tg.* = try c.books.targetOf(h);
-                    x.code = out.items;
-                    x.targets = targets;
-                    x.spans = spans;
-                    x.printed = x.text;
-                    parsed = true;
-                };
-                prm.reassign(e) catch |err| {
-                    if (err == error.OutOfMemory) return error.OutOfMemory;
-                    c.b.err = null;
-                    cell.fault = faultLabel(err);
-                    try oom(prm.unassign());
-                    continue;
-                };
+                if (try c.compile(prm, sc, t, kept, al, &cell.fault)) parsed = true;
             } else {
                 if (sc) |x| x.forget();
                 if (cell.param) |q| {
@@ -290,38 +258,156 @@ pub const Calc = struct {
         if (moved) c.generation += 1;
     }
 
+    /// Formula `t` (or `sc`'s kept program, `kept`) made the expression
+    /// of `prm`: one typed is parsed, and `sc` (if any) keeps its program
+    /// and its references' targets and places in the text. Returns
+    /// whether one was parsed (ranges named may need keeping); a fault
+    /// goes in `fault`, `prm` then unassigned.
+    fn compile(c: *Calc, prm: live.Param, sc: ?*model.Cell, t: []const u8, kept: bool, al: Allocator, fault: *?[]const u8) Allocator.Error!bool {
+        var parsed = false;
+        var noted: std.ArrayList(@import("cells/root.zig").refs.Noted) = .empty;
+        if (!kept) {
+            c.books.book.noted = &noted;
+            c.books.book.noted_from = @intFromPtr(t.ptr);
+        }
+        const got: PError!live.Expr = if (kept) c.b.loadExpr(try c.withHandles(sc.?)) catch |err| switch (err) {
+            error.BadProgram => error.Syntax,
+            else => |e| e,
+        } else live.text.parse(&c.b, t, .{ .ctx = undefined, .find = noName }, null);
+        c.books.book.noted = null;
+        const e = got catch |err| {
+            if (err == error.OutOfMemory) return error.OutOfMemory;
+            c.b.err = null;
+            fault.* = faultLabel(err);
+            try oom(prm.unassign());
+            if (sc) |x| x.forget();
+            return parsed;
+        };
+        // Kept as its program and its references' places in the
+        // text, even when it cannot run now (a cycle).
+        if (!kept) if (sc) |x| {
+            var out: std.ArrayList(u8) = .empty;
+            try c.b.saveExpr(al, e, &out);
+            // Its references kept as targets, the code naming
+            // them by index.
+            var handles: Handles = .{ .a = c.a };
+            _ = live.Builder.mapExprRefs(out.items, &handles, Handles.index) catch {};
+            if (handles.oom) return error.OutOfMemory;
+            const spans = try al.alloc(model.RefSpan, noted.items.len);
+            for (noted.items, spans) |n, *sp| sp.* = .{ .at = n.at, .len = n.len, .target = try handles.add(n.ref), .flags = @bitCast(n.flags) };
+            const targets = try al.alloc(model.RefTarget, handles.list.items.len);
+            for (handles.list.items, targets) |h, *tg| tg.* = try c.books.targetOf(h);
+            x.code = out.items;
+            x.targets = targets;
+            x.spans = spans;
+            x.printed = x.text;
+            parsed = true;
+        };
+        prm.reassign(e) catch |err| {
+            if (err == error.OutOfMemory) return error.OutOfMemory;
+            c.b.err = null;
+            fault.* = faultLabel(err);
+            try oom(prm.unassign());
+            return parsed;
+        };
+        return parsed;
+    }
+
+    /// Takes formulas outside the sheets (`formulas`, a document's
+    /// bindings, in order; `bind` again whenever one changes or the list
+    /// does): each kept as its program with references by ID, as a
+    /// cell's is, its text printed again with current names; then runs
+    /// what they reach. They name no sheet of their own: an address must
+    /// name its sheet (`Dims.B2`), or a cell be named (`Mine.M3.Pitch`).
+    /// Their results: `boundValue`, faults `bound.items[k].fault`.
+    pub fn bind(c: *Calc, formulas: []const *model.Cell, al: Allocator) Allocator.Error!void {
+        if (c.bound.items.len != formulas.len) {
+            for (c.bound.items) |bd| if (bd.param) |q| try oom(c.b.paramOf(q).unassign());
+            c.bound.clearRetainingCapacity();
+            try c.bound.appendNTimes(c.a, .{}, formulas.len);
+        }
+        var any = false;
+        var parsed = false;
+        for (formulas, c.bound.items) |f, *bd| {
+            const t = f.text;
+            if (bd.text) |old| if (old.ptr == t.ptr and old.len == t.len) continue;
+            bd.text = t;
+            bd.fault = null;
+            any = true;
+            const prm = if (bd.param) |q| c.b.paramOf(q) else blk: {
+                c.bound_made += 1;
+                const p = c.b.param(try std.fmt.allocPrint(c.a, "bound {d}", .{c.bound_made}));
+                bd.param = p.id;
+                break :blk p;
+            };
+            c.books.book.current = 0;
+            const kept = f.kept();
+            if (!kept and !isFormula(t)) {
+                f.forget();
+                bd.fault = "#NAME?";
+                try oom(prm.unassign());
+                continue;
+            }
+            if (try c.compile(prm, f, t, kept, al, &bd.fault)) parsed = true;
+        }
+        if (!any) return;
+        if (parsed) {
+            // Ranges a binding names for the first time are not kept
+            // (no sheet of the document's own holds them yet).
+            c.books.new_ranges.clearRetainingCapacity();
+        }
+        c.p.lower(&c.b) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+        c.p.run() catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+        for (formulas, c.bound.items) |f, *bd| {
+            c.books.book.current = 0;
+            if (try c.reprintOne(f, al)) |t| bd.text = t;
+        }
+    }
+
+    /// Binding `k`'s result as last run (null: none, or a fault).
+    pub fn boundValue(c: *const Calc, k: usize) ?live.Value {
+        if (k >= c.bound.items.len) return null;
+        const bd = c.bound.items[k];
+        if (bd.fault != null) return null;
+        return c.p.of(@constCast(&c.b).paramOf(bd.param orelse return null));
+    }
+
     /// Every formula's references printed again in its text: the
     /// addresses and names their cells have now (`#REF!` for one
     /// removed), the rest of the text as typed. A text that changes is
     /// written into its cell, and taken as printed.
     fn reprint(c: *Calc, m: []model.LegendSheet, al: Allocator) Allocator.Error!void {
+        for (c.cells.items) |*cell| {
+            const sc = cellAt(m, cell.place) orelse continue;
+            c.books.setCurrent(cell.place.s);
+            if (try c.reprintOne(sc, al)) |t| cell.text = t;
+        }
+    }
+
+    /// Kept formula `sc`'s references printed again (see `reprint`): its
+    /// new text, or null where it is unchanged (or not kept).
+    fn reprintOne(c: *Calc, sc: *model.Cell, al: Allocator) Allocator.Error!?[]const u8 {
+        if (!sc.kept() or sc.spans.len == 0) return null;
         var out: std.ArrayList(u8) = .empty;
         defer out.deinit(c.a);
         var spans: std.ArrayList(model.RefSpan) = .empty;
         defer spans.deinit(c.a);
-        for (c.cells.items) |*cell| {
-            const sc = cellAt(m, cell.place) orelse continue;
-            if (!sc.kept() or sc.spans.len == 0) continue;
-            c.books.setCurrent(cell.place.s);
-            out.clearRetainingCapacity();
-            spans.clearRetainingCapacity();
-            var from: usize = 0;
-            for (sc.spans) |sp| {
-                if (sp.at < from or sp.at + sp.len > sc.text.len or sp.target >= sc.targets.len) break;
-                try out.appendSlice(c.a, sc.text[from..sp.at]);
-                const at = out.items.len;
-                try c.books.book.printRef(try c.books.handleOf(sc.targets[sp.target]), @bitCast(sp.flags), &out, c.a);
-                try spans.append(c.a, .{ .at = @intCast(at), .len = @intCast(out.items.len - at), .target = sp.target, .flags = sp.flags });
-                from = sp.at + sp.len;
-            }
-            if (spans.items.len != sc.spans.len) continue;
-            try out.appendSlice(c.a, sc.text[from..]);
-            if (std.mem.eql(u8, out.items, sc.text)) continue;
-            sc.text = try al.dupe(u8, out.items);
-            sc.spans = try al.dupe(model.RefSpan, spans.items);
-            sc.printed = sc.text;
-            cell.text = sc.text;
+        var from: usize = 0;
+        for (sc.spans) |sp| {
+            if (sp.at < from or sp.at + sp.len > sc.text.len or sp.target >= sc.targets.len) break;
+            try out.appendSlice(c.a, sc.text[from..sp.at]);
+            const at = out.items.len;
+            try c.books.book.printRef(try c.books.handleOf(sc.targets[sp.target]), @bitCast(sp.flags), &out, c.a);
+            try spans.append(c.a, .{ .at = @intCast(at), .len = @intCast(out.items.len - at), .target = sp.target, .flags = sp.flags });
+            from = sp.at + sp.len;
         }
+        if (spans.items.len != sc.spans.len) return null;
+        try out.appendSlice(c.a, sc.text[from..]);
+        if (std.mem.eql(u8, out.items, sc.text)) return null;
+        sc.text = try al.dupe(u8, out.items);
+        sc.spans = try al.dupe(model.RefSpan, spans.items);
+        sc.printed = sc.text;
+        return sc.text;
     }
 
     /// A kept formula's code with its references, kept as target

@@ -14320,6 +14320,28 @@ fn paramLinks(it: sketch_session.SkPlace, obj: skl.GroupId, g: *const skl.group.
     const index = m.sketchIndex(it.item.id) orelse return;
     const ar = dvui.currentWindow().arena();
     if (plink.sketch != index or plink.object != obj) plink = .{ .sketch = index, .object = obj };
+    // Each parameter's expression (a binding, the FreeCAD way): typed, it
+    // drives the parameter from sheets' and workbooks' cells by ID
+    // (`=Dims.B2 / 2`, `=Mine.M3.Pitch`); emptied, the parameter is free.
+    for (g.params.items, 0..) |p, k| {
+        const bi = m.bindingOf(.{ .param = .{ .sketch = it.item.id, .object = obj, .param = p.id } });
+        const shown = if (bi) |b| m.bindings.items[b].formula.text else "";
+        listItem("object.expression", p.name);
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9760 + k });
+        defer row.deinit();
+        propName(std.fmt.allocPrint(ar, "{s} =", .{p.name}) catch p.name);
+        if (accepted.textField(@src(), shown, .{ .expand = .horizontal, .id_extra = 9760 + k }, .{}, accepted.anyText)) |typed| {
+            const t = std.mem.trim(u8, typed, " ");
+            if (t.len == 0 or (t.len == 1 and t[0] == '=')) {
+                if (bi != null) act(.unbindParam, .{ index, obj, p.id }) catch {};
+            } else _ = act(.bindParam, .{ index, obj, p.id, t }) catch {
+                tell("That expression cannot be read, or gives no number: name a cell with its sheet (Dims.B2) or by its row and column (Mine.M3.Pitch). ");
+            };
+        }
+        if (bi) |b| if (m.bindingFault(b)) |f| {
+            tell(std.fmt.allocPrint(ar, "{s}: {s}", .{ p.name, f }) catch f);
+        };
+    }
     for (g.params.items, 0..) |p, k| {
         const li = m.paramLinkIndex(it.item.id, obj, p.id) orelse continue;
         const l = m.param_links.items[li];
