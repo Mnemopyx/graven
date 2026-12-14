@@ -57,6 +57,9 @@ pub const Books = struct {
     numbers: std.ArrayList(Numbers) = .empty,
     /// Ranges formulas named for the first time, to keep in their sheets.
     new_ranges: std.ArrayList(struct { sheet: u32, range: model.KeptRange }) = .empty,
+    /// Values arrays spilled into cells (the calc's), read before a
+    /// cell's own.
+    spill: ?*const std.AutoHashMapUnmanaged(Place, live.Value) = null,
 
     /// Per sheet: its rows' and columns' IDs numbered for its grid, and
     /// its kept ranges by ID.
@@ -310,6 +313,7 @@ pub const Books = struct {
     fn value(ctx: *anyopaque, _: refs.SheetKey, content_: u32) live.Value {
         const bs = of(ctx);
         const pl = bs.spots.items[content_];
+        if (bs.spill) |sp| if (sp.get(pl)) |v| return v;
         if (pl.s >= bs.host) {
             const l = bs.lent[pl.s - bs.host];
             return l.value(l.ctx, l.sheet, pl.r, pl.c);

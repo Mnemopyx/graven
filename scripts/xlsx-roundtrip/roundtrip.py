@@ -134,9 +134,21 @@ def snapshot(path):
     for ws in wb.worksheets:
         s = {}
         lines = {}
+        # The cells an array formula spills over: their values are its
+        # results (cached), not the file's own.
+        spilled = set()
+        for row in ws.iter_rows():
+            for c in row:
+                if isinstance(c.value, openpyxl.worksheet.formula.ArrayFormula) and c.value.ref and ":" in c.value.ref:
+                    for rr in ws[c.value.ref]:
+                        for x in rr:
+                            if x.coordinate != c.coordinate:
+                                spilled.add(x.coordinate)
         for row in ws.iter_rows():
             for c in row:
                 f = cell_facts(c)
+                if c.coordinate in spilled:
+                    f.pop("value", None)
                 if f:
                     s[f"cell {c.coordinate}"] = f
                 for side, key in (("top", ("above", c.row, c.column)), ("bottom", ("above", c.row + 1, c.column)), ("left", ("left of", c.row, c.column)), ("right", ("left of", c.row, c.column + 1))):

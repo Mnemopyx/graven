@@ -1118,6 +1118,9 @@ fn exportDocument(init: std.process.Init, doc_path: []const u8, out_path: []cons
         defer gpa.free(d.bytes);
         defer d.opened.model.deinit();
         defer d.opened.history.deinit();
+        // Formulas calculated as the GUI does (arrays spilled), for the
+        // values written beside them.
+        d.opened.model.syncSheets() catch {};
         const w = try layout.xlsx_sheets.write(arena, &d.opened.model);
         try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = out_path, .data = w.bytes });
         std.debug.print("{s}: {d} sheet(s){s}\n", .{ out_path, w.sheets, if (w.values_only > 0) ", some formulas as values only" else "" });

@@ -9948,6 +9948,14 @@ pub const Model = struct {
     /// A formula cell's result as its sheet shows it (a number in its
     /// column's unit, or an error's label); null for a cell that is not
     /// a formula. By grid row and column (A1 = 0, 0).
+    /// The value an array beside it spilled into an empty cell, as shown
+    /// (null: none).
+    pub fn sheetSpillShown(m: *const Model, sheet_index: usize, row: usize, col: usize, buf: []u8) ?[]const u8 {
+        const c = m.sheet_calc orelse return null;
+        const v = c.spilledAt(.{ .s = @intCast(sheet_index), .r = @intCast(row), .c = @intCast(col) }) orelse return null;
+        return sheet_calc_.showValue(m.sheets.items, sheet_index, col, v, buf);
+    }
+
     pub fn sheetFormulaShown(m: *const Model, sheet_index: usize, row: usize, col: usize, buf: []u8) ?[]const u8 {
         const sh = &m.sheets.items[sheet_index];
         if (!sh.valueCell(row, col) or !sheet_calc_.isFormula(sh.gridCell(row, col))) return null;

@@ -109,6 +109,13 @@ pub const Calc = struct {
     /// Which calc this is, among every one made in this run: a view
     /// tells one made again from the last by it.
     serial: u64 = 0,
+    /// Arrays standing alone spilled over the cells beside their formula
+    /// (Excel's dynamic arrays): each such cell's value, by place (the
+    /// formula's own cell not among them).
+    spill_vals: std.AutoHashMapUnmanaged(Place, live.Value) = .empty,
+    /// Formulas (`cells` index) whose array found a cell in its way
+    /// (`#SPILL!`).
+    blocked: std.AutoHashMapUnmanaged(u32, void) = .empty,
 
     pub const Bound = struct {
         /// The text last taken (by identity, as for a cell).
@@ -148,6 +155,7 @@ pub const Calc = struct {
         made += 1;
         c.* = .{ .a = a, .b = .init(a), .p = .init(a), .books = try book.Books.make(a, m, lent), .shape = shapeOf(m), .serial = made };
         c.b.provider = c.books.provider();
+        c.books.spill = &c.spill_vals;
         // A binding's `n`: the tile's sequence number, set per tile.
         _ = c.b.number(seq_name);
         for (m, 0..) |sh, si| {
@@ -246,6 +254,7 @@ pub const Calc = struct {
             c.p.setRef(&c.b, r, v) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
         }
         c.p.run() catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+        if (try c.spill(m)) c.generation += 1;
         try c.reprint(m, al);
         // What changed: each cell whose text was taken, or whose value
         // the run moved.
@@ -265,6 +274,82 @@ pub const Calc = struct {
         if (moved) c.generation += 1;
     }
 
+    /// Arrays standing alone spread over the cells below and right of
+    /// their formula's (blocked by a cell with something in it:
+    /// `#SPILL!`); the cells whose spilled value changed given to the
+    /// program, which runs again (a few rounds: a spill read by another).
+    /// Returns whether any spilled cell changed (a view shows all again).
+    fn spill(c: *Calc, m: []model.LegendSheet) Allocator.Error!bool {
+        var moved = false;
+        var round: usize = 0;
+        while (round < 4) : (round += 1) {
+            var vals: std.AutoHashMapUnmanaged(Place, live.Value) = .empty;
+            c.blocked.clearRetainingCapacity();
+            for (c.cells.items, 0..) |cell, i| {
+                const q = cell.param orelse continue;
+                const sp = c.p.spillOf(c.b.paramOf(q)) orelse continue;
+                const a = cell.place;
+                const sh = &m[a.s];
+                var ok = true;
+                for (0..sp.rows) |r| for (0..sp.cols) |cc| {
+                    if (r == 0 and cc == 0) continue;
+                    const pl: Place = .{ .s = a.s, .r = @intCast(a.r + r), .c = @intCast(a.c + cc) };
+                    // Past the grid: not shown (the grid does not grow for it yet).
+                    if (pl.r >= sh.gridRows() or pl.c >= sh.gridCols()) continue;
+                    if (std.mem.trim(u8, cellText(m, pl), " ").len > 0 or vals.contains(pl)) ok = false;
+                };
+                if (!ok) {
+                    try c.blocked.put(c.a, @intCast(i), {});
+                    continue;
+                }
+                for (0..sp.rows) |r| for (0..sp.cols) |cc| {
+                    if (r == 0 and cc == 0) continue;
+                    const pl: Place = .{ .s = a.s, .r = @intCast(a.r + r), .c = @intCast(a.c + cc) };
+                    if (pl.r >= sh.gridRows() or pl.c >= sh.gridCols()) continue;
+                    const v = sp.at(r, cc).?;
+                    try vals.put(c.a, pl, if (v == .text) .{ .text = try c.a.dupe(u8, v.text) } else v);
+                };
+            }
+            // What changed: cells spilled over now or no longer.
+            var diff: std.ArrayList(Place) = .empty;
+            defer diff.deinit(c.a);
+            var it = vals.iterator();
+            while (it.next()) |e| {
+                const old = c.spill_vals.get(e.key_ptr.*);
+                if (old == null or !same(old, e.value_ptr.*)) try diff.append(c.a, e.key_ptr.*);
+            }
+            var ot = c.spill_vals.keyIterator();
+            while (ot.next()) |k| if (!vals.contains(k.*)) try diff.append(c.a, k.*);
+            c.spill_vals = vals;
+            if (diff.items.len == 0) break;
+            moved = true;
+            for (diff.items) |pl| {
+                const t = cellText(m, pl);
+                const v = vals.get(pl) orelse book.valueOf(&m[pl.s], pl.r, pl.c, t);
+                try c.books.content(pl, vals.contains(pl) or std.mem.trim(u8, t, " ").len > 0);
+                const r = try c.books.refAt(pl);
+                c.p.setRef(&c.b, r, v) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+            }
+            c.p.run() catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+        }
+        return moved;
+    }
+
+    /// The rows and columns the array formula at `pl` spills over (null:
+    /// it is not an array by itself, or its way is blocked).
+    pub fn spillSize(c: *Calc, pl: Place) ?[2]u32 {
+        const i = c.at.get(pl) orelse return null;
+        if (c.blocked.contains(i)) return null;
+        const q = c.cells.items[i].param orelse return null;
+        const sp = c.p.spillOf(c.b.paramOf(q)) orelse return null;
+        return .{ sp.rows, sp.cols };
+    }
+
+    /// The value spilled into cell `pl` by an array beside it, if any.
+    pub fn spilledAt(c: *const Calc, pl: Place) ?live.Value {
+        return c.spill_vals.get(pl);
+    }
+
     /// Formula `t` (or `sc`'s kept program, `kept`) made the expression
     /// of `prm`: one typed is parsed, and `sc` (if any) keeps its program
     /// and its references' targets and places in the text. Returns
@@ -282,14 +367,14 @@ pub const Calc = struct {
             else => |e| e,
         } else live.text.parse(&c.b, t, .{ .ctx = undefined, .find = find }, null);
         c.books.book.noted = null;
-        const e = got catch |err| {
+        const e = c.b.spilled(got catch |err| {
             if (err == error.OutOfMemory) return error.OutOfMemory;
             c.b.err = null;
             fault.* = faultLabel(err);
             try oom(prm.unassign());
             if (sc) |x| x.forget();
             return parsed;
-        };
+        });
         // Kept as its program and its references' places in the
         // text, even when it cannot run now (a cycle).
         if (!kept) if (sc) |x| {
@@ -534,6 +619,7 @@ pub const Calc = struct {
         const t = cell.text orelse return null;
         if (t.ptr != text.ptr or t.len != text.len) return null;
         if (cell.fault) |f| return .{ .fault = f };
+        if (c.blocked.contains(i)) return .{ .fault = "#SPILL!" };
         const q = cell.param orelse return null;
         const v = c.p.of(c.b.paramOf(q)) orelse return null;
         return .{ .value = v };
@@ -728,6 +814,11 @@ pub fn shown(m: Sheets, calc: ?*Calc, sheet: usize, row: usize, col: usize, buf:
         .fault => |f| return f,
         .value => |v| v,
     };
+    return showValue(m, sheet, col, v, buf);
+}
+
+/// Value `v` as column `col` of `sheet` shows it.
+pub fn showValue(m: Sheets, sheet: usize, col: usize, v: live.Value, buf: []u8) []const u8 {
     const ms = m[sheet].gridFormat(col);
     return switch (v) {
         .err => |e| e.label(),

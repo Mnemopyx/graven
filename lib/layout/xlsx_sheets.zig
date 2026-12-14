@@ -858,6 +858,18 @@ pub fn write(a: Allocator, m: *const Model) Allocator.Error!Written {
             };
             var cell: xlsx.Cell = .{ .row = @intCast(r), .col = @intCast(c), .style = sx };
             if (std.mem.trim(u8, t, " ").len == 0) {
+                // A value an array beside it spilled here: written as its
+                // cached value (the array formula's `ref` covers it).
+                if (m.sheet_calc) |sc| if (sc.spilledAt(.{ .s = @intCast(si), .r = @intCast(r), .c = @intCast(c) })) |v| {
+                    cell.value = switch (v) {
+                        .err => |e| .{ .err = e.label() },
+                        .bool => |b| .{ .boolean = b },
+                        .text => |s| .{ .text = try a.dupe(u8, s) },
+                        .num, .len, .ang => |x| .{ .number = x },
+                    };
+                    try cells.append(a, cell);
+                    continue;
+                };
                 if (sx != 0) try cells.append(a, cell);
                 continue;
             }
@@ -867,6 +879,11 @@ pub fn write(a: Allocator, m: *const Model) Allocator.Error!Written {
                 // Ranges worked element by element: an array formula, so
                 // Excel does not intersect them with the cell's row.
                 if (sh.cellAt(r, c)) |gc| cell.array = live.Builder.savedHasElem(gc.code);
+                if (m.sheet_calc) |sc| if (sc.spillSize(.{ .s = @intCast(si), .r = @intCast(r), .c = @intCast(c) })) |sz| {
+                    cell.array = true;
+                    cell.array_rows = sz[0];
+                    cell.array_cols = sz[1];
+                };
                 var buf: [256]u8 = undefined;
                 cell.value = switch (calc.resultOf(m.sheets.items, m.sheet_calc, si, r, c, &buf)) {
                     .fault => |f| .{ .err = f },

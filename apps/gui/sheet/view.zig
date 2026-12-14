@@ -898,7 +898,16 @@ pub fn sheetView(v: u8) void {
                 if (sh.mergeAt(r, c) != null) continue;
                 if (edit.draft) |d| if (d.row == r and d.col == c and editor_r != null) continue;
                 const text = sh.gridCell(r, c);
-                if (text.len == 0) continue;
+                if (text.len == 0) {
+                    // A value an array beside it spilled here.
+                    var sb: [64]u8 = undefined;
+                    const t = doc.state.model.sheetSpillShown(si, r, c, &sb) orelse continue;
+                    const cr = cellRect(&geo, pn.sc, ox, oy, s, r, c, 1, 1);
+                    const look = cellLook(sh, r, c);
+                    const right = numeric(sh.gridFormat(c), t);
+                    drawText(cell_font, t, cr, s, gx(look.al, if (right) 1 else 0), cr, look.ink orelse cell_ink);
+                    continue;
+                }
                 const cr = cellRect(&geo, pn.sc, ox, oy, s, r, c, 1, 1);
                 const look = cellLook(sh, r, c);
                 const font = if (look.bold) cell_font.withWeight(.bold) else cell_font;

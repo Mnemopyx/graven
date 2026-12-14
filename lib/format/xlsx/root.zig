@@ -48,6 +48,9 @@ pub const Cell = struct {
     /// An array formula of this one cell (`<f t="array" ref="E1">`): its
     /// ranges worked element by element (`{SUM(B2:B4*C2:C4)}`).
     array: bool = false,
+    /// The cells an array formula's result covers (`ref`), from this one.
+    array_rows: u32 = 1,
+    array_cols: u32 = 1,
 };
 
 /// A column's width or a row's height, in points.
@@ -433,21 +436,24 @@ fn rowOpen(a: Allocator, sx: *std.ArrayList(u8), l: Line, empty: bool) Allocator
 
 const Master = struct { row: u32, col: u32, f: []const u8 };
 
-/// Whether an array formula's `ref` is the one cell (row, col) holding it.
-fn singleCell(ref: ?[]const u8, row: u32, col: u32) bool {
-    const r = ref orelse return true;
+/// An array formula's `ref` as rows and columns from the cell (row, col)
+/// holding it (null: it does not start there).
+fn arrayBox(ref: ?[]const u8, row: u32, col: u32) ?[2]u32 {
+    const r = ref orelse return .{ 1, 1 };
     const colon = std.mem.indexOfScalar(u8, r, ':');
-    const p = formula.parseRef(if (colon) |k| r[0..k] else r) orelse return false;
-    if (p.row != row or p.col != col) return false;
+    const p = formula.parseRef(if (colon) |k| r[0..k] else r) orelse return null;
+    if (p.row != row or p.col != col) return null;
     if (colon) |k| {
-        const q = formula.parseRef(r[k + 1 ..]) orelse return false;
-        return q.row == row and q.col == col;
+        const q = formula.parseRef(r[k + 1 ..]) orelse return null;
+        if (q.row < row or q.col < col) return null;
+        return .{ q.row - row + 1, q.col - col + 1 };
     }
-    return true;
+    return .{ 1, 1 };
 }
 
 fn sheetCells(a: Allocator, data: []const u8, strings: []const []const u8, arrays: *usize) Allocator.Error![]const Cell {
     var cells: std.ArrayList(Cell) = .empty;
+    var boxes: std.ArrayList(Merge) = .empty;
     var masters: std.AutoHashMapUnmanaged(u32, Master) = .empty;
     var r: xml.Reader = .init(data);
     var row: u32 = 0;
@@ -515,11 +521,17 @@ fn sheetCells(a: Allocator, data: []const u8, strings: []const []const u8, array
                             {
                                 c.formula = try formula.shift(a, m.f, @as(i64, c.row) - m.row, @as(i64, c.col) - m.col);
                             };
-                    } else if (std.mem.eql(u8, fty, "array") and ftx.len > 0 and singleCell(xml.attr(f_attrs, "ref"), c.row, c.col)) {
-                        // An array formula giving one value: a formula
-                        // (element-wise ranges work in its reductions).
+                    } else if (std.mem.eql(u8, fty, "array") and ftx.len > 0 and arrayBox(xml.attr(f_attrs, "ref"), c.row, c.col) != null) {
+                        // An array formula: a formula (element-wise ranges
+                        // work in its reductions; an array by itself
+                        // spills over the cells its `ref` covers, which
+                        // are dropped here: their values are its).
+                        const box = arrayBox(xml.attr(f_attrs, "ref"), c.row, c.col).?;
                         c.formula = ftx;
                         c.array = true;
+                        c.array_rows = box[0];
+                        c.array_cols = box[1];
+                        if (box[0] * box[1] > 1) try boxes.append(a, .{ .row = c.row, .col = c.col, .rows = box[0], .cols = box[1] });
                     } else if (std.mem.eql(u8, fty, "array") or std.mem.eql(u8, fty, "dataTable")) {
                         arrays.* += 1;
                     } else c.formula = ftx;
@@ -542,6 +554,22 @@ fn sheetCells(a: Allocator, data: []const u8, strings: []const []const u8, array
         },
         else => {},
     };
+    // The cells array formulas spill over: theirs, not kept apart (a
+    // style kept).
+    if (boxes.items.len > 0) {
+        var w: usize = 0;
+        for (cells.items) |c| {
+            var c2 = c;
+            for (boxes.items) |b| if (c.row >= b.row and c.row < b.row + b.rows and c.col >= b.col and c.col < b.col + b.cols and !(c.row == b.row and c.col == b.col)) {
+                c2.value = .empty;
+                c2.formula = "";
+            };
+            if (c2.value == .empty and c2.formula.len == 0 and c2.style == 0) continue;
+            cells.items[w] = c2;
+            w += 1;
+        }
+        cells.shrinkRetainingCapacity(w);
+    }
     return cells.items;
 }
 
@@ -887,6 +915,10 @@ pub fn write(a: Allocator, book: Book) Allocator.Error![]u8 {
                 if (c.array) {
                     try sx.appendSlice(a, "<f t=\"array\" ref=\"");
                     try formula.printRef(a, &sx, .{ .row = c.row, .col = c.col });
+                    if (c.array_rows * c.array_cols > 1) {
+                        try sx.append(a, ':');
+                        try formula.printRef(a, &sx, .{ .row = c.row + c.array_rows - 1, .col = c.col + c.array_cols - 1 });
+                    }
                     try sx.appendSlice(a, "\">");
                 } else try sx.appendSlice(a, "<f>");
                 try xml.escape(a, &sx, c.formula);

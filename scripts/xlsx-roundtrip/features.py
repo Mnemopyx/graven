@@ -110,6 +110,14 @@ def array_formula(wb):
 
 
 @feature("formulas")
+def array_spill(wb):
+    ws = wb.active
+    table(ws, SAMPLE)
+    ws["E2"] = openpyxl.worksheet.formula.ArrayFormula("E2:E4", "=B2:B4*C2:C4")
+    ws["F2"] = "=SUM(E2:E4)"
+
+
+@feature("formulas")
 def defined_name_cell(wb):
     ws = wb.active
     table(ws, SAMPLE)
