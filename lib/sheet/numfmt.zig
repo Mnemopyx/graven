@@ -13,7 +13,11 @@ pub fn show(buf: []u8, x: f64, r: Resolved) []const u8 {
     return switch (r.format) {
         .general, .text => std.fmt.bufPrint(buf, "{d}", .{x}) catch "",
         .number => signed(buf, x, "", r.decimals, "", r.thousands, r.negatives),
-        .currency => signed(buf, x, r.symbol, r.decimals, "", true, r.negatives),
+        .currency => if (r.symbol_after and r.symbol.len > 0) blk: {
+            var pb: [16]u8 = undefined;
+            const post = std.fmt.bufPrint(&pb, "\u{a0}{s}", .{r.symbol}) catch "";
+            break :blk signed(buf, x, "", r.decimals, post, true, r.negatives);
+        } else signed(buf, x, r.symbol, r.decimals, "", true, r.negatives),
         .percent => signed(buf, x * 100, "", r.decimals, "%", false, .minus),
         .scientific => scientific(buf, x, r.decimals),
         .date => date(buf, x, r.pattern),

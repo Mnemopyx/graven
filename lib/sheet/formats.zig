@@ -84,6 +84,8 @@ pub const Resolved = struct {
     thousands: bool = true,
     negatives: Negatives = .minus,
     symbol: []const u8 = "$",
+    /// The currency's sign after the amount (1.234,50 €), not before.
+    symbol_after: bool = false,
     pattern: DatePattern = .iso,
 };
 
@@ -106,6 +108,7 @@ pub fn resolve(f: Format, ctx: anytype, comptime get: fn (@TypeOf(ctx), []const 
     r.negatives = if (std.mem.eql(u8, S.val(d, ctx, "negatives"), "(1)")) .parentheses else .minus;
     const sym = S.val(d, ctx, "symbol");
     r.symbol = if (std.mem.eql(u8, sym, "none")) "" else sym;
+    r.symbol_after = std.mem.eql(u8, S.val(d, ctx, "placement"), "after");
     const p = S.val(d, ctx, "pattern");
     r.pattern = if (std.mem.eql(u8, p, "m/d/yyyy")) .us else if (std.mem.eql(u8, p, "d/m/yyyy")) .eu else if (std.mem.eql(u8, p, "d mmm yyyy")) .long else .iso;
     return r;
@@ -117,6 +120,7 @@ pub fn settingText(r: Resolved, key: []const u8, buf: []u8) []const u8 {
     if (std.mem.eql(u8, key, "thousands")) return writeFlag(r.thousands);
     if (std.mem.eql(u8, key, "negatives")) return if (r.negatives == .parentheses) "(1)" else "-1";
     if (std.mem.eql(u8, key, "symbol")) return if (r.symbol.len == 0) "none" else r.symbol;
+    if (std.mem.eql(u8, key, "placement")) return if (r.symbol_after) "after" else "before";
     if (std.mem.eql(u8, key, "pattern")) return switch (r.pattern) {
         .iso => "yyyy-mm-dd",
         .us => "m/d/yyyy",

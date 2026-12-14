@@ -95,14 +95,58 @@ fn propsOf(a: Allocator, styles: []const xlsx.Style, sh: xlsx.Sheet) Allocator.E
             return if (x.row != y.row) x.row < y.row else x.col < y.col;
         }
     }.lt);
+    // A column whose numbers (and formulas) all share one number format
+    // takes it as the column's own facet, its cells then holding none
+    // (Mnemopyx, 2026-12-14: formats inherited by level).
+    var width: u32 = 0;
+    for (cells) |c| width = @max(width, c.col + 1);
+    const folded = try a.alloc(?[]const u8, width);
+    @memset(folded, null);
+    {
+        const agree = try a.alloc(enum { none, one, mixed }, width);
+        @memset(agree, .none);
+        const count = try a.alloc(u32, width);
+        @memset(count, 0);
+        for (cells) |c| {
+            if (c.value != .number and c.formula.len == 0) continue;
+            const code = if (c.style < styles.len) styles[c.style].format else "General";
+            count[c.col] += 1;
+            switch (agree[c.col]) {
+                .none => {
+                    agree[c.col] = .one;
+                    folded[c.col] = code;
+                },
+                .one => if (!std.mem.eql(u8, folded[c.col].?, code)) {
+                    agree[c.col] = .mixed;
+                },
+                .mixed => {},
+            }
+        }
+        for (folded, agree, count, 0..) |*f, g, n, col| {
+            if (g != .one or n < 2 or formatOf(f.*.?) == null) {
+                f.* = null;
+                continue;
+            }
+            try formatProps(a, &props, .{ .col = @intCast(col), .cols = 1 }, formatOf(f.*.?).?);
+        }
+    }
+    const Fold = struct {
+        fn skips(fd: []const ?[]const u8, st: []const xlsx.Style, c: xlsx.Cell) bool {
+            const f = fd[c.col] orelse return false;
+            return c.style < st.len and std.mem.eql(u8, st[c.style].format, f);
+        }
+    };
     var i: usize = 0;
     while (i < cells.len) {
         const c = cells[i];
+        const skip = Fold.skips(folded, styles, c);
         var j = i + 1;
-        while (j < cells.len and cells[j].row == c.row and cells[j].col == cells[j - 1].col + 1 and cells[j].style == c.style) j += 1;
+        while (j < cells.len and cells[j].row == c.row and cells[j].col == cells[j - 1].col + 1 and cells[j].style == c.style and Fold.skips(folded, styles, cells[j]) == skip) j += 1;
         if (c.style != 0 and c.style < styles.len) {
             const t: Target = .{ .row = c.row, .col = c.col, .rows = 1, .cols = @intCast(j - i) };
-            try styleProps(a, &props, t, styles[c.style]);
+            var st = styles[c.style];
+            if (skip) st.format = "General";
+            try styleProps(a, &props, t, st);
         }
         i = j;
     }
@@ -157,21 +201,31 @@ pub fn formatOf(code: []const u8) ?formats.Resolved {
     var kept: [128]u8 = undefined;
     var n: usize = 0;
     var symbol: ?[]const u8 = null;
+    var after = false;
     var i: usize = 0;
     while (i < sec.len) : (i += 1) {
         const c = sec[i];
         if (c == '"') {
             const e = std.mem.indexOfScalarPos(u8, sec, i + 1, '"') orelse sec.len;
-            if (symbolIn(sec[i + 1 .. e])) |sy| symbol = sy;
+            if (symbolIn(sec[i + 1 .. e])) |sy| {
+                symbol = sy;
+                after = std.mem.indexOfAny(u8, kept[0..n], "0#") != null;
+            }
             i = e;
         } else if (c == '[') {
             const e = std.mem.indexOfScalarPos(u8, sec, i + 1, ']') orelse sec.len;
-            if (i + 1 < sec.len and sec[i + 1] == '$') symbol = symbolIn(sec[i + 2 .. e]) orelse "$";
+            if (i + 1 < sec.len and sec[i + 1] == '$') {
+                symbol = symbolIn(sec[i + 2 .. e]) orelse "$";
+                after = std.mem.indexOfAny(u8, kept[0..n], "0#") != null;
+            }
             i = e;
         } else if (c == '\\' or c == '_' or c == '*') {
             // An escaped character is shown as it is: `\$` a currency's.
             if (c == '\\' and i + 1 < sec.len) if (symbolIn(sec[i + 1 ..])) |sy| {
-                if (std.mem.startsWith(u8, sec[i + 1 ..], sy)) symbol = sy;
+                if (std.mem.startsWith(u8, sec[i + 1 ..], sy)) {
+                    symbol = sy;
+                    after = std.mem.indexOfAny(u8, kept[0..n], "0#") != null;
+                }
             };
             i += 1;
         } else if (n < kept.len) {
@@ -180,7 +234,11 @@ pub fn formatOf(code: []const u8) ?formats.Resolved {
         }
     }
     const p = kept[0..n];
-    if (symbolIn(p)) |sy| symbol = sy;
+    if (symbolIn(p)) |sy| {
+        symbol = sy;
+        const at = std.mem.indexOf(u8, p, sy).?;
+        after = std.mem.indexOfAny(u8, p[0..at], "0#") != null;
+    }
     var date = false;
     for (p) |c| switch (std.ascii.toLower(c)) {
         'y', 'd', 'h', 's' => date = true,
@@ -217,6 +275,7 @@ pub fn formatOf(code: []const u8) ?formats.Resolved {
     } else if (symbol) |sy| {
         r.format = .currency;
         r.symbol = sy;
+        r.symbol_after = after;
     } else if (std.mem.indexOfAny(u8, p, "0#") != null) {
         r.format = .number;
     } else return null;
@@ -249,10 +308,12 @@ pub fn codeOf(a: Allocator, r: formats.Resolved) Allocator.Error![]const u8 {
             try std.fmt.allocPrint(a, "{s}{s}", .{ body, zeros }),
         .currency => blk: {
             const sym = if (r.symbol.len == 0) "" else try std.fmt.allocPrint(a, "\"{s}\"", .{r.symbol});
+            const pre = if (r.symbol_after) "" else sym;
+            const post = if (r.symbol_after and sym.len > 0) try std.fmt.allocPrint(a, "\\ {s}", .{sym}) else "";
             break :blk if (r.negatives == .parentheses)
-                try std.fmt.allocPrint(a, "{s}#,##0{s};({s}#,##0{s})", .{ sym, zeros, sym, zeros })
+                try std.fmt.allocPrint(a, "{s}#,##0{s}{s};({s}#,##0{s}{s})", .{ pre, zeros, post, pre, zeros, post })
             else
-                try std.fmt.allocPrint(a, "{s}#,##0{s}", .{ sym, zeros });
+                try std.fmt.allocPrint(a, "{s}#,##0{s}{s}", .{ pre, zeros, post });
         },
         .percent => try std.fmt.allocPrint(a, "0{s}%", .{zeros}),
         .scientific => try std.fmt.allocPrint(a, "0{s}E+00", .{zeros}),
@@ -428,6 +489,9 @@ test "xlsx number formats to Graven's and back" {
     try std.testing.expectEqual(F.percent, formatOf("0.0%").?.format);
     try std.testing.expectEqual(F.currency, formatOf("[$$-409]#,##0.00;[RED]-[$$-409]#,##0.00").?.format);
     try std.testing.expectEqualStrings("€", formatOf("#,##0.00\\ \"€\"").?.symbol);
+    try std.testing.expect(formatOf("#,##0.00\\ \"€\"").?.symbol_after);
+    try std.testing.expect(!formatOf("\"$\"#,##0").?.symbol_after);
+    try std.testing.expect(formatOf("#,##0.00 [$€-407]").?.symbol_after);
     try std.testing.expectEqual(@as(u8, 0), formatOf("\"$\"#,##0").?.decimals);
     try std.testing.expectEqual(F.currency, formatOf("\\$#,##0.00").?.format);
     try std.testing.expectEqual(F.scientific, formatOf("0.00E+00").?.format);
@@ -450,5 +514,32 @@ test "xlsx number formats to Graven's and back" {
         try std.testing.expectEqual(r.decimals, back.decimals);
         try std.testing.expectEqual(r.negatives, back.negatives);
         if (f == .currency) try std.testing.expectEqualStrings("£", back.symbol);
+        if (f == .currency) {
+            r.symbol_after = true;
+            try std.testing.expect(formatOf(try codeOf(arena.allocator(), r)).?.symbol_after);
+        }
     };
+}
+
+test "xlsx: a column's numbers sharing a format give the column that format" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const styles = [_]xlsx.Style{ .{}, .{ .format = "0.0%" }, .{ .format = "0.0%", .bold = true } };
+    const cells = [_]xlsx.Cell{
+        .{ .row = 0, .col = 1, .value = .{ .text = "Share" } },
+        .{ .row = 1, .col = 1, .value = .{ .number = 0.5 }, .style = 1 },
+        .{ .row = 2, .col = 1, .value = .{ .number = 0.25 }, .style = 2 },
+        .{ .row = 1, .col = 2, .value = .{ .number = 1 }, .style = 1 },
+        .{ .row = 2, .col = 2, .value = .{ .number = 2 } },
+    };
+    const props = try propsOf(a, &styles, .{ .name = "S", .cells = &cells });
+    var s: sheet_.style.Style = .{};
+    try s.props.appendSlice(a, props);
+    // Column B's format is the column's own; C's stays on its one cell.
+    try std.testing.expectEqual(sheet_.style.Source{ .sheet = .{ .col = 1, .cols = 1 } }, s.source(1, 1, "format").?);
+    try std.testing.expectEqual(sheet_.style.Format.percent, s.format(9, 1).?);
+    try std.testing.expect(s.bold(2, 1));
+    try std.testing.expectEqual(sheet_.style.Format.percent, s.format(1, 2).?);
+    try std.testing.expect(s.format(2, 2) == null);
 }

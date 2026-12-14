@@ -26,7 +26,8 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "symbol": { "type": "string", "title": "Symbol", "description": "The currency's sign, before the amount", "enum": ["$", "€", "£", "¥", "none"], "default": "$" },
+          "symbol": { "type": "string", "title": "Symbol", "description": "The currency's sign", "enum": ["$", "€", "£", "¥", "none"], "default": "$" },
+          "placement": { "type": "string", "title": "Symbol goes", "description": "Before the amount ($1.50) or after it (1.50 €)", "enum": ["before", "after"], "default": "before" },
           "decimals": { "type": "integer", "title": "Decimals", "description": "Figures after the point", "minimum": 0, "maximum": 12, "default": 2 },
           "negatives": { "type": "string", "title": "Negatives", "description": "How a value below zero shows", "enum": ["-1", "(1)"], "default": "-1" }
         }
