@@ -40,6 +40,7 @@ pub const info: core.FormatInfo = .{
 };
 
 pub const file = @import("file.zig");
+pub const archive = @import("archive.zig");
 
 const std = @import("std");
 const model = @import("graven_layout").model;
@@ -461,6 +462,13 @@ pub fn decodeModelBlock(gpa: Allocator, b: Block) Error!model.Model {
     const arena = m.arena;
     m = read;
     m.arena = arena;
+    try finishDecoded(&m);
+    return m;
+}
+
+/// What a model read from a file needs before use: what files do not
+/// hold made again, older files' tables brought up to date.
+fn finishDecoded(m: *model.Model) Error!void {
     m.revision = 0;
     // What is not written (`forSaving`) made again: sketches', arrays'
     // and panels' groups' member lists, from their members; sketch
@@ -491,6 +499,102 @@ pub fn decodeModelBlock(gpa: Allocator, b: Block) Error!model.Model {
         error.OutOfMemory => return error.OutOfMemory,
         else => {},
     };
+}
+
+// The model in parts ---------------------------------------------------------
+//
+// An archive (`archive.zig`) holds a model as one entry per top-level
+// object: each item of each of the model's lists (spaces, panels, tiles,
+// sketches, sheets, flows, styles, plans …) its own entry, and the rest
+// of the model (its scalar fields) one entry, "document". Each is written
+// by the same reflection as the model block, so each tolerates its type's
+// changes in the same way.
+
+/// Whether the model's field `fname` is a list of top-level objects.
+fn topList(comptime fname: []const u8) bool {
+    return comptime isList(@FieldType(model.Model, fname)) and !skipped(model.Model, fname) and !readOnly(model.Model, fname);
+}
+
+fn ListItem(comptime fname: []const u8) type {
+    return @typeInfo(@FieldType(@FieldType(model.Model, fname), "items")).pointer.child;
+}
+
+/// One part of a model: an entry's name ("document", or the list's field
+/// name and the item's place, "sketches/0003"), its kind (the list's field
+/// name), its object ID when it has one, and its bytes.
+pub const Part = struct {
+    name: []u8,
+    kind: []const u8,
+    id: ?u32 = null,
+    bytes: []u8,
+};
+
+/// The model in parts, in order (the document first), allocated from `a`
+/// (an arena suits).
+pub fn encodeParts(a: Allocator, m: *const model.Model) Allocator.Error![]Part {
+    comptime std.debug.assert(!@hasDecl(model.Model, "forSaving") and !hasFile(model.Model));
+    var out: std.ArrayList(Part) = .empty;
+    const s = @typeInfo(model.Model).@"struct";
+    var w: Writer = .{ .gpa = a };
+    var n: u32 = 0;
+    inline for (s.field_names) |fname| {
+        if (comptime !skipped(model.Model, fname) and !readOnly(model.Model, fname) and !topList(fname)) n += 1;
+    }
+    try w.int(u32, n);
+    inline for (s.field_names, s.field_types) |fname, ftype| {
+        if (comptime skipped(model.Model, fname) or readOnly(model.Model, fname) or topList(fname)) continue;
+        try w.int(u32, comptime nameHash(fname));
+        const at = try w.beginLength();
+        try w.value(ftype, @field(m.*, fname));
+        w.endLength(at);
+    }
+    try out.append(a, .{ .name = try a.dupe(u8, "document"), .kind = "document", .bytes = try w.out.toOwnedSlice(a) });
+    inline for (s.field_names) |fname| {
+        if (comptime !topList(fname)) continue;
+        const Item = ListItem(fname);
+        for (@field(m.*, fname).items, 0..) |item, i| {
+            var iw: Writer = .{ .gpa = a };
+            try iw.value(Item, item);
+            const id: ?u32 = if (comptime @hasField(Item, "id") and @typeInfo(@FieldType(Item, "id")) == .@"enum") @intFromEnum(item.id) else null;
+            try out.append(a, .{
+                .name = try std.fmt.allocPrint(a, "{s}/{d:0>4}", .{ fname, i + 1 }),
+                .kind = fname,
+                .id = id,
+                .bytes = try iw.out.toOwnedSlice(a),
+            });
+        }
+    }
+    return out.toOwnedSlice(a);
+}
+
+/// A part to read back: its kind and its bytes.
+pub const PartIn = struct { kind: []const u8, bytes: []const u8 };
+
+/// A model from its parts (`encodeParts`'), in order, the document first;
+/// in a new model's arena. A part of a kind this reader does not know is
+/// skipped.
+pub fn decodeParts(gpa: Allocator, parts: []const PartIn) Error!model.Model {
+    if (parts.len == 0 or !std.mem.eql(u8, parts[0].kind, "document")) return error.NoModel;
+    var m: model.Model = .init(gpa);
+    errdefer m.deinit();
+    const a = m.arena.allocator();
+    var r: Reader = .{ .in = parts[0].bytes, .a = a };
+    const read = try r.value(model.Model);
+    if (r.i != parts[0].bytes.len) return error.BadFile;
+    const arena = m.arena;
+    m = read;
+    m.arena = arena;
+    const s = @typeInfo(model.Model).@"struct";
+    for (parts[1..]) |p| {
+        inline for (s.field_names) |fname| {
+            if (comptime !topList(fname)) continue;
+            if (std.mem.eql(u8, p.kind, fname)) {
+                const item = try decodeValue(m.arena.allocator(), ListItem(fname), p.bytes);
+                try @field(m, fname).append(m.arena.allocator(), item);
+            }
+        }
+    }
+    try finishDecoded(&m);
     return m;
 }
 

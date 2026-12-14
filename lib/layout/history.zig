@@ -885,6 +885,7 @@ pub const changedSinceWrite = file.changedSinceWrite;
 pub const wrote = file.wrote;
 pub const fileIsAsLeft = file.fileIsAsLeft;
 pub const fileBytes = file.fileBytes;
+pub const archiveBytes = file.archiveBytes;
 pub const Unsaved = file.Unsaved;
 pub const Opened = file.Opened;
 pub const openFile = file.openFile;

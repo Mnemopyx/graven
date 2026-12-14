@@ -89,6 +89,7 @@ const title_bar = @import("title_bar.zig");
 const doc = @import("doc.zig");
 const settings_work_folder = @import("settings/work_folder.zig");
 const recovery_log = @import("recovery_log.zig");
+const staged_save = @import("staged_save.zig");
 const canvas_dims = @import("canvas/dims.zig");
 const canvas_grids = @import("canvas/grids.zig");
 const canvas_pointer = @import("canvas/pointer.zig");
@@ -4318,13 +4319,17 @@ pub fn stamp(buf: []u8, seconds: i64, sep: u8) []const u8 {
 /// the user's choice.
 pub var contention: ?history.WriteKind = null;
 
+/// A save to this file that did not finish (`staged_save.zig`): its path,
+/// waiting for the user to finish it, save it elsewhere or drop it.
+pub var pending_transfer: ?[]u8 = null;
+
 /// A file opened with unsaved steps in it, waiting for the user to keep or
 /// discard them.
 pub var recovery: ?struct { opened: history.Opened, path: []u8 } = null;
 
 /// Whether a prompt about files is up, over the new-canvas prompt.
 pub fn filePromptOpen() bool {
-    return file_prompt != null or leave_prompt != null or no_project_part != null or recovery != null or contention != null or read_only_notice > 0 or canvas_images.image_problems.items.len > 0;
+    return file_prompt != null or leave_prompt != null or no_project_part != null or recovery != null or pending_transfer != null or contention != null or read_only_notice > 0 or canvas_images.image_problems.items.len > 0;
 }
 
 /// Writes the document to `path` as a save.
@@ -4359,108 +4364,74 @@ pub fn writeWhole(path: []const u8, bytes: []const u8) bool {
     return true;
 }
 
-/// Writes `bytes` into the file at `path` at offset `at`, and syncs it.
-fn writeAt(path: []const u8, bytes: []const u8, at: u64) bool {
-    const io = dvui.io;
-    const f = std.Io.Dir.cwd().openFile(io, path, .{ .mode = .read_write }) catch return false;
-    defer f.close(io);
-    f.writePositionalAll(io, bytes, at) catch return false;
-    f.sync(io) catch return false;
-    return true;
-}
-
-/// Writes one write from the history to `path`.
-fn put(path: []const u8, w: *const history.Write) bool {
-    return if (w.at) |at| writeAt(path, w.bytes, at) else writeWhole(path, w.bytes);
-}
-
-/// Whether the file at `path` is as this run last left it; true when it
-/// is gone (nothing to overwrite). Null when it cannot be read.
-fn fileUnchanged(path: []const u8) ?bool {
-    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, doc.state.gpa, .limited(1 << 30)) catch |err| switch (err) {
-        error.FileNotFound => return true,
-        else => return null,
-    };
-    defer doc.state.gpa.free(bytes);
-    return history.fileIsAsLeft(&doc.hist, bytes);
-}
-
-/// Writes the document to `path`: a save, or an autosave of the steps
-/// since the last write. Appends when it can; `fresh` writes the whole
-/// file. Returns whether it was written.
-fn writeTo(path: []const u8, kind: history.WriteKind, fresh_asked: bool) bool {
-    var fresh = fresh_asked;
+/// Writes the document to `path` as a save: an archive, staged in the
+/// work folder and then transferred (`staged_save.zig`). `force` writes
+/// over whatever is there; otherwise a file changed elsewhere since this
+/// part read or wrote it is left as it is (`contention`). Only a save
+/// writes the file (Mnemopyx, 2026-12-13): `kind` other than `.save`
+/// writes nothing. Returns whether it was written.
+fn writeTo(path: []const u8, kind: history.WriteKind, force: bool) bool {
+    if (kind != .save) return false;
     const same = if (doc.file_path) |p| std.mem.eql(u8, p, path) else false;
     // A read-only file is never written over (the owner, 2026-12-04);
     // written under another name, the copy is writable.
     const was_read_only = doc.hist.read_only;
     if (same and was_read_only) {
-        if (kind == .save) tell("This file is read-only: save it under another name. ");
+        tell("This file is read-only: save it under another name. ");
         return false;
     }
-    if (!same) {
-        fresh = true;
-        doc.hist.read_only = false;
-    } else if (!fresh) {
-        const unchanged = fileUnchanged(path) orelse {
-            tell("The document's file could not be read: nothing was written. ");
-            return false;
-        };
-        if (!unchanged) {
+    if (!same) doc.hist.read_only = false;
+    // The views as they are, written with it.
+    doc.hist.views = encodeViews();
+    const bytes = history.archiveBytes(&doc.hist, &doc.state.model, doc.state.gpa) catch {
+        doc.hist.read_only = was_read_only;
+        tell("The document could not be made ready to write. ");
+        return false;
+    };
+    defer doc.state.gpa.free(bytes);
+    makeFolderFor(path);
+    const opened: ?[32]u8 = if (same and !force) doc.log_base else null;
+    const outcome = staged_save.save(path, bytes, opened);
+    if (outcome != .saved) doc.hist.read_only = was_read_only;
+    switch (outcome) {
+        .saved => {},
+        .conflict => {
             contention = kind;
             dvui.refresh(null, @src(), null);
             return false;
-        }
-        // Gone: written afresh.
-        if (std.Io.Dir.cwd().access(dvui.io, path, .{})) |_| {} else |_| fresh = true;
+        },
+        .no_room => {
+            tell("There is not enough room there for the file: nothing was written. ");
+            return false;
+        },
+        .no_stage => {
+            tell("The work folder could not hold the save, so nothing was written: check it in Settings › General. ");
+            return false;
+        },
+        .transfer_failed => {
+            tell("The file could not be written there. The save is kept in the work folder and offered again when you open the file. ");
+            return false;
+        },
     }
-    // The views as they are, written with it.
-    doc.hist.views = encodeViews();
-    var w = history.prepareWrite(&doc.hist, doc.state.gpa, this_run, nowSeconds(), kind, fresh) catch |err| {
-        doc.hist.read_only = was_read_only;
-        if (err == error.SavedStateLost) {
-            doc.autosave_paused = true;
-            tell("Autosave is waiting for a save: the history no longer holds the saved document. ");
-        } else tell("The document could not be made ready to write. ");
-        return false;
-    };
-    defer w.deinit(doc.state.gpa);
-    if (!put(path, &w)) {
-        doc.hist.read_only = was_read_only;
-        tell("The document could not be written there. ");
-        return false;
-    }
-    history.wrote(&doc.hist, &w);
-    // What the recovery log is recorded against from now on; a save
-    // leaves nothing for it to keep.
-    recovery_log.noteBase(path);
+    // Saved: the history's state is the file's, and what the recovery
+    // log is recorded against from now on is what was written.
+    doc.hist.markSaved();
+    doc.hist.file = null;
+    doc.log_base = staged_save.hashOf(bytes);
     doc.log_fresh = false;
     doc.logged = null;
-    if (kind == .save) recovery_log.dropCurrent();
-    if (kind == .save) {
-        setFilePath(path);
-        doc.autosave_paused = false;
-        tell(if (was_read_only and !same) "Saved as a writable copy: autosave is on again. " else "Saved. ");
-    }
+    recovery_log.dropCurrent();
+    setFilePath(path);
+    tell(if (was_read_only and !same) "Saved as a writable copy. " else "Saved. ");
     dvui.refresh(null, @src(), null);
-    if (kind == .save) if (after_save) |p| {
+    if (after_save) |p| {
         after_save = null;
         proceed(p);
-    };
+    }
     return true;
 }
 
 pub var status_buf: [256]u8 = undefined;
-
-/// The user chose not to save: the steps autosaved since the last save
-/// are dropped from the file too, so they are not offered back later.
-fn discardAutosaved() void {
-    if (doc.hist.read_only) return;
-    const path = doc.file_path orelse return;
-    var d = (history.prepareDiscard(&doc.hist, doc.state.gpa, this_run, nowSeconds()) catch return) orelse return;
-    defer d.deinit(doc.state.gpa);
-    if ((fileUnchanged(path) orelse false) and put(path, &d)) history.wroteDiscard(&doc.hist, &d);
-}
 
 pub var import_count: u64 = 0;
 pub var import_status_buf: [320]u8 = undefined;
@@ -4855,6 +4826,14 @@ fn openDocument(path: []const u8) void {
         askProjectFor(path);
         return;
     }
+    // A save to it that did not finish: asked about first.
+    if (staged_save.pendingFor(doc.state.gpa, path)) |staged| {
+        doc.state.gpa.free(staged);
+        if (pending_transfer) |p| doc.state.gpa.free(p);
+        pending_transfer = doc.state.gpa.dupe(u8, path) catch null;
+        dvui.refresh(null, @src(), null);
+        return;
+    }
     const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, doc.state.gpa, .limited(1 << 30)) catch {
         tell("That file could not be read. ");
         return;
@@ -5006,13 +4985,13 @@ fn exportSelfContained(path: []const u8) void {
         return;
     };
     h.setMeta(doc.hist.title, doc.hist.description) catch {};
-    const out = history.fileBytes(&h, gpa, this_run, nowSeconds()) catch {
+    const out = history.archiveBytes(&h, &m, gpa) catch {
         tell("The part could not be exported. ");
         return;
     };
     defer gpa.free(out);
     makeFolderFor(path);
-    if (!writeWhole(path, out)) {
+    if (staged_save.save(path, out, null) != .saved) {
         tell("The part could not be written there. ");
         return;
     }
@@ -5149,18 +5128,51 @@ fn recoveryPrompt() void {
     keyButton(@src(), "keep-them", 0, .{});
 }
 
-/// Installs the recovered document and writes its file afresh under this
-/// run, so no file mixes two runs' unsaved work.
+/// Installs the recovered document. The file is not written: it is saved
+/// only when the user saves; kept changes stay in the recovery log, whole.
 fn finishRecovery(rec: anytype, kind: history.WriteKind) void {
     install(&rec.opened, rec.path);
-    if (recovery_log.offered != null) {
-        // From the recovery log: the file is not written (it is saved
-        // only when the user saves); kept changes stay in the log, whole.
-        recovery_log.answered();
-        doc.log_fresh = kind != .save;
-    } else _ = writeTo(rec.path, kind, true);
+    recovery_log.answered();
+    doc.log_fresh = kind != .save;
     doc.state.gpa.free(rec.path);
     recovery = null;
+}
+
+/// A save that did not reach its file.
+fn pendingPrompt() void {
+    const saved_group = pushGroup("dialog.pending-save");
+    defer popGroup(saved_group);
+    const path = pending_transfer orelse return;
+    var fw = promptWindow(@src(), 18, 640, 175) orelse return;
+    defer fw.deinit();
+    var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(12) });
+    defer body.deinit();
+    dvui.label(@src(), "A save of {s} did not finish", .{std.fs.path.basename(path)}, .{ .font = dvui.Font.theme(.heading) });
+    dvui.labelNoFmt(@src(), "It was kept whole in the work folder, but writing it to the file stopped part way.", .{}, .{ .margin = .{ .y = 6 } });
+    dvui.labelNoFmt(@src(), "Finish writing it there, save it somewhere else, or discard it and open the file as it is.", .{}, .{});
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .{ .y = 10 } });
+    defer row.deinit();
+    keyButton(@src(), "discard-it", 0, .{});
+    keyButton(@src(), "save-elsewhere", 0, .{});
+    keyButton(@src(), "finish-saving", 0, .{});
+}
+
+/// Opens a pending save's staged copy as an untitled part, then asks
+/// where to save it.
+fn openPendingElsewhere(path: []const u8) void {
+    const gpa = doc.state.gpa;
+    const staged = staged_save.pendingFor(gpa, path) orelse return;
+    defer gpa.free(staged);
+    var opened = history.openFile(gpa, staged) catch {
+        tell("The kept save could not be opened. ");
+        return;
+    };
+    install(&opened, path);
+    setFilePath(null);
+    doc.hist.read_only = false;
+    // Unsaved until it is saved somewhere: a step marks it changed.
+    doc.hist.saved = null;
+    saveAs();
 }
 
 /// Another run (or program) wrote to the file since this one did.
@@ -6883,6 +6895,7 @@ fn startPrompts() void {
     if (leave_prompt) |p| leavePrompt(p);
     if (no_project_part != null and file_prompt == null) noProjectPrompt();
     if (recovery != null) recoveryPrompt();
+    if (pending_transfer != null) pendingPrompt();
     if (contention != null) contentionPrompt();
     if (read_only_notice > 0 and recovery == null and contention == null) readOnlyPrompt() else if (canvas_images.image_problems.items.len > 0 and recovery == null and contention == null) canvas_images.imageProblemsPrompt();
 }
@@ -6947,6 +6960,7 @@ fn overlays() !void {
     if (leave_prompt) |p| leavePrompt(p);
     if (no_project_part != null and file_prompt == null) noProjectPrompt();
     if (recovery != null) recoveryPrompt();
+    if (pending_transfer != null) pendingPrompt();
     if (contention != null) contentionPrompt();
     if (read_only_notice > 0 and recovery == null and contention == null) readOnlyPrompt() else if (canvas_images.image_problems.items.len > 0 and recovery == null and contention == null) canvas_images.imageProblemsPrompt();
     if (problem_menu != null and problem_menu_frame != dvui.frameTimeNS()) problemMenu();
@@ -11855,13 +11869,44 @@ const handlers_shell = [_]ButtonHandler{
             tell("Opened with the changes kept; they are not saved yet. ");
         }
     }.f),
+    // A save that did not reach its file.
+    handler("dialog.pending-save.finish-saving", struct {
+        fn f(_: i32) void {
+            const path = pending_transfer orelse return;
+            pending_transfer = null;
+            defer doc.state.gpa.free(path);
+            if (!staged_save.finishPending(path)) {
+                tell("It still could not be written there: the save stays kept in the work folder. ");
+                return;
+            }
+            openDocument(path);
+            tell("The save is finished: the file now holds it. ");
+        }
+    }.f),
+    handler("dialog.pending-save.save-elsewhere", struct {
+        fn f(_: i32) void {
+            const path = pending_transfer orelse return;
+            pending_transfer = null;
+            defer doc.state.gpa.free(path);
+            openPendingElsewhere(path);
+            staged_save.dropPending(path);
+        }
+    }.f),
+    handler("dialog.pending-save.discard-it", struct {
+        fn f(_: i32) void {
+            const path = pending_transfer orelse return;
+            pending_transfer = null;
+            defer doc.state.gpa.free(path);
+            staged_save.dropPending(path);
+            openDocument(path);
+        }
+    }.f),
     // The file changed elsewhere since this session wrote it.
     handler("dialog.contention.not-now", struct {
         fn f(_: i32) void {
             contention = null;
             after_save = null;
-            doc.autosave_paused = true;
-            tell("Not written: the file was changed elsewhere. Autosave waits until you save. ");
+            tell("Not written: the file was changed elsewhere. Your changes are still here, and in the recovery log. ");
         }
     }.f),
     handler("dialog.contention.load-theirs", struct {
@@ -11894,7 +11939,7 @@ const handlers_shell = [_]ButtonHandler{
             contention = null;
             var bb: [std.fs.max_path_bytes]u8 = undefined;
             const copy = backup(path, &bb);
-            if (writeTo(path, if (kind == .save) .save else .autosave, true)) {
+            if (writeTo(path, kind, true)) {
                 tell(if (copy) |c| std.fmt.bufPrint(&status_buf, "Written over it. Theirs is kept as {s}. ", .{std.fs.path.basename(c)}) catch "Written over it. " else "Written over it. ");
             }
         }
@@ -11909,7 +11954,6 @@ const handlers_shell = [_]ButtonHandler{
         fn f(_: i32) void {
             const p = leave_prompt orelse return;
             leave_prompt = null;
-            discardAutosaved();
             recovery_log.dropCurrent();
             proceed(p);
         }

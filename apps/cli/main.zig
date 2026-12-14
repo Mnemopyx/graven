@@ -645,7 +645,10 @@ fn compact(init: std.process.Init, path: []const u8) !void {
     var host: [platform.host_name_max]u8 = undefined;
     const who: layout.history.Writer = .{ .id = layout.history.writerId(random), .device = platform.hostName(&host), .tool = layout.history.tool_version };
     const now = std.Io.Clock.real.now(io).toSeconds();
-    const bytes = try layout.history.fileBytes(h, gpa, who, now);
+    // An archive (lib/format/native/archive.zig): the model as it stands;
+    // its history is not kept in the file.
+    _ = .{ who, now };
+    const bytes = try layout.history.archiveBytes(h, &doc.opened.model, gpa);
     defer gpa.free(bytes);
     // Written beside it, then renamed over it: never half a file.
     var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
@@ -687,7 +690,10 @@ fn linkImages(init: std.process.Init, path: []const u8) !void {
     var host: [platform.host_name_max]u8 = undefined;
     const who: layout.history.Writer = .{ .id = layout.history.writerId(random), .device = platform.hostName(&host), .tool = layout.history.tool_version };
     const now = std.Io.Clock.real.now(io).toSeconds();
-    const bytes = try layout.history.fileBytes(h, gpa, who, now);
+    // An archive (lib/format/native/archive.zig): the model as it stands;
+    // its history is not kept in the file.
+    _ = .{ who, now };
+    const bytes = try layout.history.archiveBytes(h, &doc.opened.model, gpa);
     defer gpa.free(bytes);
     var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
     const tmp = try std.fmt.bufPrint(&tmp_buf, "{s}.writing", .{path});
@@ -732,7 +738,10 @@ fn setMeta(init: std.process.Init, path: []const u8, change: MetaChange) !void {
     var host: [platform.host_name_max]u8 = undefined;
     const who: layout.history.Writer = .{ .id = layout.history.writerId(random), .device = platform.hostName(&host), .tool = layout.history.tool_version };
     const now = std.Io.Clock.real.now(io).toSeconds();
-    const bytes = try layout.history.fileBytes(h, gpa, who, now);
+    // An archive (lib/format/native/archive.zig): the model as it stands;
+    // its history is not kept in the file.
+    _ = .{ who, now };
+    const bytes = try layout.history.archiveBytes(h, &doc.opened.model, gpa);
     defer gpa.free(bytes);
     var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
     const tmp = try std.fmt.bufPrint(&tmp_buf, "{s}.writing", .{path});

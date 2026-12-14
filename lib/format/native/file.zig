@@ -6,6 +6,7 @@
 const std = @import("std");
 const layout = @import("graven_layout");
 const native = @import("root.zig");
+const archive = @import("archive.zig");
 const history = layout.history;
 const model = layout.model;
 const constrain = layout.constrain;
@@ -106,6 +107,10 @@ pub const Meta = struct {
 /// read for a list of files. Strings from `a`. Null when it is not a
 /// Graven file.
 pub fn readMeta(a: Allocator, bytes: []const u8) ?Meta {
+    if (archive.isArchive(bytes)) {
+        const m = archive.readMeta(a, bytes) orelse return null;
+        return .{ .read_only = m.read_only, .title = m.title, .description = m.description };
+    }
     if (bytes.len < native.magic.len or !std.mem.eql(u8, bytes[0..native.magic.len], native.magic)) return null;
     var i: usize = native.magic.len;
     var meta: Meta = .{};
@@ -376,6 +381,7 @@ pub const Opened = struct {
 /// Opens a document file. The checkpoint must be intact; a damaged tail
 /// of the log is dropped (see `Opened.damaged`).
 pub fn openFile(gpa: Allocator, bytes: []const u8) Error!Opened {
+    if (archive.isArchive(bytes)) return openArchive(gpa, bytes);
     if (bytes.len < native.magic.len or !std.mem.eql(u8, bytes[0..native.magic.len], native.magic)) return error.BadFile;
     var i: usize = native.magic.len;
     // Up to and including the model block: the checkpoint.
@@ -478,6 +484,38 @@ pub fn openFile(gpa: Allocator, bytes: []const u8) Error!Opened {
     h.read_only = meta.read_only;
     try h.setMeta(meta.title, meta.description);
     return .{ .model = m, .history = h, .damaged = damaged, .unsaved = unsaved, .saved_log = saved_log, .views = views };
+}
+
+/// Opens an archive (`archive.zig`): its model, with a history starting
+/// there (an archive holds no history: what is done after opening is
+/// kept in the recovery log), marked as saved.
+fn openArchive(gpa: Allocator, bytes: []const u8) Error!Opened {
+    var h: History = .init(gpa);
+    errdefer h.deinit();
+    const r = archive.read(gpa, h.arena.allocator(), bytes) catch |err| return switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        error.TooNew => error.TooNew,
+        error.TooOld => error.TooOld,
+        error.BadChecksum, error.Corrupt => error.BadChecksum,
+        error.Truncated => error.Truncated,
+        else => error.BadFile,
+    };
+    var m = r.model;
+    errdefer m.deinit();
+    try h.reset(&m);
+    m.upgraded = false;
+    m.revision = 1;
+    h.next_step = 1;
+    h.markSaved();
+    h.read_only = r.meta.read_only;
+    try h.setMeta(r.meta.title, r.meta.description);
+    return .{ .model = m, .history = h, .views = r.views };
+}
+
+/// The document as an archive, as it stands now (the model, its history's
+/// metadata, the app's views): what Save writes. From `gpa`.
+pub fn archiveBytes(h: *const History, m: *const Model, gpa: Allocator) Allocator.Error![]u8 {
+    return archive.write(gpa, m, .{ .read_only = h.read_only, .title = h.title, .description = h.description }, h.views);
 }
 
 const test_writer: Writer = .{ .id = @splat(7), .device = "test", .tool = "test" };

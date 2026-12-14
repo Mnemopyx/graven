@@ -188,6 +188,8 @@ pub fn build(b: *std.Build) void {
         .gerber = b.addModule("graven_format_gerber", .{ .root_source_file = b.path("lib/format/gerber/root.zig"), .target = target, .optimize = optimize }),
         .native = b.addModule("graven_format_native", .{ .root_source_file = b.path("lib/format/native/root.zig"), .target = target, .optimize = optimize }),
         .@"export" = b.addModule("graven_format_export", .{ .root_source_file = b.path("lib/format/export/root.zig"), .target = target, .optimize = optimize }),
+        // A container, not a format of its own (only std).
+        .zip = b.addModule("graven_format_zip", .{ .root_source_file = b.path("lib/format/zip/root.zig"), .target = target, .optimize = optimize }),
     };
     const format_list = [_]struct { []const u8, *std.Build.Module }{
         .{ "csv", format_mods.csv },         .{ "rtf", format_mods.rtf },         .{ "toml", format_mods.toml },
@@ -206,6 +208,8 @@ pub fn build(b: *std.Build) void {
     format_mods.gerber.addImport("graven_format_threemf", format_mods.threemf);
     format_mods.native.addImport("graven_glyphic", glyphic);
     format_mods.native.addImport("graven_sheet", sheet);
+    format_mods.native.addImport("graven_format_zip", format_mods.zip);
+    format_mods.native.addImport("graven_format_toml", format_mods.toml);
     richtext.addImport("graven_format_rtf", format_mods.rtf);
     sheet.addImport("graven_format_csv", format_mods.csv);
     layout.addImport("graven_format_svg", format_mods.svg);
@@ -455,7 +459,7 @@ pub fn build(b: *std.Build) void {
     const test_filter = b.option([]const u8, "test-filter", "Run only the library tests whose names contain this");
     const filters: []const []const u8 = if (test_filter) |f| b.dupeStrings(&.{f}) else &.{};
     // (zparades' own tests are in its repository.)
-    for ([_]*std.Build.Module{ geom, font, core, colour, sheet, format, format_mods.csv, format_mods.rtf, format_mods.toml, format_mods.svg, format_mods.stl, format_mods.threemf, format_mods.gerber, format_mods.native, layout, config, project, fontsearch, richtext, fonts_local, fonts_folders, glyphic, platform }) |mod| {
+    for ([_]*std.Build.Module{ geom, font, core, colour, sheet, format, format_mods.csv, format_mods.rtf, format_mods.toml, format_mods.svg, format_mods.stl, format_mods.threemf, format_mods.gerber, format_mods.native, format_mods.zip, layout, config, project, fontsearch, richtext, fonts_local, fonts_folders, glyphic, platform }) |mod| {
         test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = mod })).step);
     }
     // The GUI's window-free logic (hot edges' timing).

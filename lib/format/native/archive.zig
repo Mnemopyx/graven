@@ -1,0 +1,212 @@
+//! The native archive (Mnemopyx, 2026-12-13, blueprint "Saving"): a `.gnf`
+//! file is a ZIP holding the model one entry per top-level object, and a
+//! manifest naming each entry's kind, object ID and SHA-256.
+//!
+//!     manifest.toml          format, versions, the file's metadata
+//!                            (read-only, title, description), then
+//!                            [entry.N]: name, kind, id, sha256, in order
+//!     model/document         the model's own fields (`root.encodeParts`)
+//!     model/<list>/<nnnn>    each item of each of its lists: spaces,
+//!                            panels, sketches, sheets, flows, styles …
+//!     views                  the app's views when saved (its encoding)
+//!
+//! The archive holds the model as saved, never its history: what was done
+//! since opening is kept on this computer, in the recovery log, recorded
+//! against the archive's SHA-256. Written only on Save; how it reaches its
+//! place is the app's (staged in the work folder, then transferred).
+
+const std = @import("std");
+const zip = @import("graven_format_zip");
+const toml = @import("graven_format_toml");
+const native = @import("root.zig");
+const model = @import("graven_layout").model;
+const Allocator = std.mem.Allocator;
+const Sha256 = std.crypto.hash.sha2.Sha256;
+
+pub const manifest_name = "manifest.toml";
+pub const format_name = "Graven archive";
+/// The archive's layout version (the manifest's `version`).
+pub const version: i64 = 1;
+pub const tool = "Graven 0.1.0";
+
+/// What a file says about itself.
+pub const Meta = struct {
+    read_only: bool = false,
+    title: []const u8 = "",
+    description: []const u8 = "",
+};
+
+pub const Error = native.Error || zip.ReadError || error{ NotArchive, BadManifest };
+
+/// Whether `bytes` are an archive (a ZIP: Graven's own if its manifest
+/// says so).
+pub fn isArchive(bytes: []const u8) bool {
+    return zip.isZip(bytes);
+}
+
+fn hex(h: [32]u8) [64]u8 {
+    return std.fmt.bytesToHex(h, .lower);
+}
+
+/// The SHA-256 of `bytes`.
+pub fn hashOf(bytes: []const u8) [32]u8 {
+    var h: [32]u8 = undefined;
+    Sha256.hash(bytes, &h, .{});
+    return h;
+}
+
+/// The archive of model `m`, its metadata and the app's views (may be
+/// empty), allocated from `gpa`.
+pub fn write(gpa: Allocator, m: *const model.Model, meta: Meta, views: []const u8) Allocator.Error![]u8 {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const parts = try native.encodeParts(a, m);
+    var man: toml.Doc = .init(a);
+    try man.set("format", .{ .string = format_name });
+    try man.set("version", .{ .integer = version });
+    try man.set("model_version", .{ .integer = native.model_version });
+    try man.set("tool", .{ .string = tool });
+    try man.set("read_only", .{ .boolean = meta.read_only });
+    try man.set("title", .{ .string = meta.title });
+    try man.set("description", .{ .string = meta.description });
+    var files: std.ArrayList(zip.File) = .empty;
+    try files.append(a, .{ .name = manifest_name, .data = "", .deflate = false });
+    for (parts, 1..) |p, n| {
+        const name = try std.fmt.allocPrint(a, "model/{s}", .{p.name});
+        try files.append(a, .{ .name = name, .data = p.bytes });
+        try putEntry(a, &man, n, name, p.kind, p.id, p.bytes);
+    }
+    if (views.len > 0) {
+        try files.append(a, .{ .name = "views", .data = views });
+        try putEntry(a, &man, parts.len + 1, "views", "views", null, views);
+    }
+    var text: std.Io.Writer.Allocating = .init(a);
+    man.write(&text.writer) catch return error.OutOfMemory;
+    files.items[0].data = text.written();
+    return zip.write(gpa, files.items);
+}
+
+fn putEntry(a: Allocator, man: *toml.Doc, n: usize, name: []const u8, kind: []const u8, id: ?u32, bytes: []const u8) Allocator.Error!void {
+    var key_buf: [64]u8 = undefined;
+    const k = struct {
+        fn key(buf: []u8, i: usize, field: []const u8) []const u8 {
+            return std.fmt.bufPrint(buf, "entry.{d}.{s}", .{ i, field }) catch unreachable;
+        }
+    }.key;
+    try man.set(k(&key_buf, n, "name"), .{ .string = name });
+    try man.set(k(&key_buf, n, "kind"), .{ .string = kind });
+    if (id) |v| try man.set(k(&key_buf, n, "id"), .{ .integer = v });
+    const h = hex(hashOf(bytes));
+    try man.set(k(&key_buf, n, "sha256"), .{ .string = try a.dupe(u8, &h) });
+}
+
+/// An archive read: its model, its metadata and views (in `arena`).
+pub const Read = struct {
+    model: model.Model,
+    meta: Meta,
+    views: []const u8,
+};
+
+fn manifestOf(a: Allocator, bytes: []const u8) Error!toml.Doc {
+    const e = zip.entry(bytes, manifest_name) orelse return error.NotArchive;
+    const text = try zip.read(a, e);
+    var doc = toml.parse(a, text, null) catch return error.BadManifest;
+    errdefer doc.deinit();
+    const f = doc.get("format") orelse return error.NotArchive;
+    if (f != .string or !std.mem.eql(u8, f.string, format_name)) return error.NotArchive;
+    return doc;
+}
+
+fn str(doc: *const toml.Doc, key: []const u8) []const u8 {
+    const v = doc.get(key) orelse return "";
+    return if (v == .string) v.string else "";
+}
+
+fn metaOf(doc: *const toml.Doc) Meta {
+    const ro = doc.get("read_only");
+    return .{
+        .read_only = ro != null and ro.? == .boolean and ro.?.boolean,
+        .title = str(doc, "title"),
+        .description = str(doc, "description"),
+    };
+}
+
+/// The metadata of archive `bytes`, its strings from `a` (an arena: the
+/// manifest is read into it); null when it is not Graven's.
+pub fn readMeta(a: Allocator, bytes: []const u8) ?Meta {
+    var doc = manifestOf(a, bytes) catch return null;
+    return metaOf(&doc);
+}
+
+/// Reads archive `bytes`: every entry the manifest names must be there
+/// and match its SHA-256. The model in its own arena; the metadata's
+/// strings and the views from `a`.
+pub fn read(gpa: Allocator, a: Allocator, bytes: []const u8) Error!Read {
+    var scratch: std.heap.ArenaAllocator = .init(gpa);
+    defer scratch.deinit();
+    const s = scratch.allocator();
+    var doc = try manifestOf(s, bytes);
+    const v = doc.get("version") orelse return error.BadManifest;
+    if (v != .integer) return error.BadManifest;
+    if (v.integer > version) return error.TooNew;
+    const mv = doc.get("model_version") orelse return error.BadManifest;
+    if (mv != .integer) return error.BadManifest;
+    if (mv.integer > native.model_version) return error.TooNew;
+    if (mv.integer < native.model_version) return error.TooOld;
+    var parts: std.ArrayList(native.PartIn) = .empty;
+    var views: []const u8 = &.{};
+    var n: usize = 1;
+    var key_buf: [64]u8 = undefined;
+    while (true) : (n += 1) {
+        const name = str(&doc, std.fmt.bufPrint(&key_buf, "entry.{d}.name", .{n}) catch unreachable);
+        if (name.len == 0) break;
+        const kind = try s.dupe(u8, str(&doc, std.fmt.bufPrint(&key_buf, "entry.{d}.kind", .{n}) catch unreachable));
+        const want = str(&doc, std.fmt.bufPrint(&key_buf, "entry.{d}.sha256", .{n}) catch unreachable);
+        const e = zip.entry(bytes, name) orelse return error.Truncated;
+        const data = try zip.read(s, e);
+        const got = hex(hashOf(data));
+        if (!std.mem.eql(u8, want, &got)) return error.BadChecksum;
+        if (std.mem.eql(u8, kind, "views")) {
+            views = try a.dupe(u8, data);
+        } else try parts.append(s, .{ .kind = kind, .bytes = data });
+    }
+    const m = try native.decodeParts(gpa, parts.items);
+    const meta = metaOf(&doc);
+    return .{
+        .model = m,
+        .meta = .{ .read_only = meta.read_only, .title = try a.dupe(u8, meta.title), .description = try a.dupe(u8, meta.description) },
+        .views = views,
+    };
+}
+
+test "archive: a model written as an archive reads back the same" {
+    const gpa = std.testing.allocator;
+    var m: model.Model = .init(gpa);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    _ = try m.addPanel("plate", 100, 60);
+    _ = try m.addSketchSpace("Badge");
+    const a1 = try write(gpa, &m, .{ .title = "Plate", .read_only = true }, "views!");
+    defer gpa.free(a1);
+    try std.testing.expect(isArchive(a1));
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    var r = try read(gpa, arena.allocator(), a1);
+    defer r.model.deinit();
+    try std.testing.expectEqualStrings("Plate", r.meta.title);
+    try std.testing.expect(r.meta.read_only);
+    try std.testing.expectEqualStrings("views!", r.views);
+    try std.testing.expectEqual(m.spaces.items.len, r.model.spaces.items.len);
+    // The same model as the single block has it.
+    const e1 = try native.encode(gpa, &m);
+    defer gpa.free(e1);
+    const e2 = try native.encode(gpa, &r.model);
+    defer gpa.free(e2);
+    try std.testing.expectEqualSlices(u8, e1, e2);
+    // Written again, the same bytes.
+    const a2 = try write(gpa, &r.model, .{ .title = "Plate", .read_only = true }, "views!");
+    defer gpa.free(a2);
+    try std.testing.expectEqualSlices(u8, a1, a2);
+    try std.testing.expectEqualStrings("Plate", readMeta(arena.allocator(), a1).?.title);
+}
