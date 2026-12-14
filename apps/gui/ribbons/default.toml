@@ -1,0 +1,125 @@
+# The ribbon's default layout, as data (Mnemopyx, 2026-12-14: the UI is
+# runtime-configurable and data-driven, so extensions reach the same UI
+# features as the compiled app, and users can arrange their tools).
+#
+# A ribbon is a track: a sequence of tiles, in order. Each entry names a
+# tile by its action's id (the element registry's, apps/gui/elements.zig).
+# "|" is a gap between groups (drawn only between two shown tiles), and
+# "@name" is a provider: tiles Graven supplies as it runs (the loaded
+# extensions' keys).
+#
+# A tile's own properties are in its [tile."<id>"] table:
+#   icon     Graven's icon by name (icons.GIcon)
+#   arg      the argument its action runs with (0 when not given)
+#   drop     the pull-down or strip its ▾ opens (ribbon_pane.Drop)
+#   panel    the drop panel the key itself opens (Layers, Text style)
+#   variants the actions it stands for, one shown at a time
+# What a tile shows as Graven runs (on, faint, hidden, its icon now) is
+# not data: it comes from the tile's state (canvas/ribbon.zig).
+
+[ribbon]
+# A canvas's tools (in the sketch editor, its own palette instead).
+canvas = [
+    "tool.zoom-to-context", "tool.constrain",
+    "tool.add-prototype", "tool.duplicate-prototype", "tool.delete-prototype",
+    "tool.new-sketch", "tool.add-shape", "tool.layout", "tool.add-array",
+    "tool.fit-to-tiles", "tool.select-boundaries", "tool.construction-line",
+    "tool.select-area", "tool.transform", "tool.insert-figure",
+]
+# After either: palettes, view aids, 3D and Part Design, extensions.
+common = [
+    "|", "ribbon.layers", "tool.snap-grid", "tool.rulers",
+    "tool.project-plane", "tool.reference-plane",
+    "tool.pad", "tool.pocket", "tool.pocket-through",
+    "tool.round-edges", "tool.round-edges-chamfer", "tool.cut-plane",
+    "ribbon.styles", "@extensions",
+]
+
+[tile."tool.zoom-to-context"]
+icon = "zoom_to_context"
+
+[tile."tool.constrain"]
+icon = "constrain"
+
+[tile."tool.add-prototype"]
+icon = "add_prototype"
+
+[tile."tool.duplicate-prototype"]
+icon = "duplicate_prototype"
+
+[tile."tool.delete-prototype"]
+icon = "delete_prototype"
+
+[tile."tool.new-sketch"]
+icon = "new_sketch"
+
+[tile."tool.add-shape"]
+drop = "shape"
+
+[tile."tool.layout"]
+drop = "tracks"
+variants = ["tool.layout-column-of-rows", "tool.layout-row-of-columns", "tool.layout-single-track", "tool.layout-single-column"]
+
+[tile."tool.add-array"]
+drop = "array"
+icon = "tool_rect_array"
+
+[tile."tool.fit-to-tiles"]
+icon = "fit_to_tiles"
+
+[tile."tool.select-boundaries"]
+icon = "select_boundaries"
+
+[tile."tool.construction-line"]
+icon = "construction_line"
+
+[tile."tool.select-area"]
+icon = "select_area"
+
+[tile."tool.transform"]
+icon = "transform"
+
+[tile."tool.insert-figure"]
+icon = "insert_figure"
+
+[tile."ribbon.layers"]
+icon = "layers"
+panel = "layers"
+
+[tile."tool.snap-grid"]
+icon = "snap_grid"
+
+[tile."tool.rulers"]
+icon = "rulers"
+arg = -1
+
+[tile."tool.project-plane"]
+icon = "project_plane"
+
+[tile."tool.reference-plane"]
+icon = "reference_plane"
+
+[tile."tool.pad"]
+icon = "tool_pad"
+
+[tile."tool.pocket"]
+icon = "tool_pocket"
+
+[tile."tool.pocket-through"]
+icon = "tool_pocket_through"
+arg = 1
+
+[tile."tool.round-edges"]
+icon = "tool_fillet_edges"
+
+[tile."tool.round-edges-chamfer"]
+icon = "tool_chamfer_edges"
+arg = 1
+
+[tile."tool.cut-plane"]
+icon = "cut_plane"
+arg = -1
+
+[tile."ribbon.styles"]
+icon = "text_style"
+panel = "styles"

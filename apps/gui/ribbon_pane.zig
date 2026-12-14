@@ -31,6 +31,7 @@ const canvas_layers = @import("canvas/layers.zig");
 const canvas_snap = @import("canvas/snap.zig");
 const canvas_ribbon = @import("canvas/ribbon.zig");
 const canvas_rulers = @import("canvas/rulers.zig");
+const ribbon_tiles = @import("ribbon_tiles.zig");
 
 /// The key-size pop-up (a right-click on the ribbon): open, where, and
 /// the frame it was asked for in (it is drawn from the next).
@@ -822,86 +823,16 @@ pub fn ribbon() void {
         .canvas => {},
     }
     canvas_ribbon.toolPalette();
-    // The palettes, as drop panels.
-    if (doc.state.model.spaces.items.len > 0) {
-        ribbonGap(@src());
-        var lwd: dvui.WidgetData = undefined;
-        const r = keyIconData(@src(), "layers", icons.graven(.layers) orelse dvui.entypo.layers, &lwd, "ribbon.layers");
-        drop_anchor.set(.layers, r.toNatural());
-        app.elementTip(@src(), r, "ribbon.layers", false, 0);
-    }
-    // Snap to grid, lit while on (the owner, 2026-11-29: a toggle key).
-    {
-        var gwd: dvui.WidgetData = undefined;
-        app.keyIcon(@src(), "snap-grid", icons.graven(.snap_grid) orelse dvui.entypo.grid, 0, .{
-            .data_out = &gwd,
-            .color_fill = if (canvas_snap.snapGridOn()) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
-        });
-        app.elementTip(@src(), gwd.borderRectScale().r, "tool.snap-grid", false, 0);
-    }
-    // The rulers, lit while shown (a toggle, as Snap to grid).
-    {
-        var rwd: dvui.WidgetData = undefined;
-        app.keyIcon(@src(), "rulers", icons.graven(.rulers) orelse dvui.entypo.ruler, -1, .{
-            .data_out = &rwd,
-            .color_fill = if (canvas_rulers.show_rulers) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
-        });
-        app.elementTip(@src(), rwd.borderRectScale().r, "tool.rulers", false, 0);
-    }
-    // A 3D view's: Project plane onto surface (5), lit while on (the
-    // owner, 2026-12-09: the tool needs a key to be found).
-    if (app.vl.open[app.vl.active] and app.vl.views[app.vl.active].solid) {
-        var pwd: dvui.WidgetData = undefined;
-        app.keyIcon(@src(), "project-plane", icons.graven(.project_plane) orelse dvui.entypo.download, 0, .{
-            .data_out = &pwd,
-            .color_fill = if (project_tool.proj_tool == app.vl.active) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
-        });
-        app.elementTip(@src(), pwd.borderRectScale().r, "tool.project-plane", false, 0);
-        // Reference plane (6), lit while on (the owner, 2026-12-09).
-        var rwd2: dvui.WidgetData = undefined;
-        app.keyIcon(@src(), "reference-plane", icons.graven(.reference_plane) orelse dvui.entypo.layers, 0, .{
-            .data_out = &rwd2,
-            .color_fill = if (ref_planes.tool == app.vl.active) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
-        });
-        app.elementTip(@src(), rwd2.borderRectScale().r, "tool.reference-plane", false, 0);
-    }
-    // Part Design (E, D, Shift+D, Shift+E, Shift+C) and a 3D view's cut
-    // plane (4): keys of their own, so no tool is reached by a key alone
-    // (the owner, 2026-12-09). Unfinished: shown in developer mode.
-    {
-        const PdKey = struct { name: []const u8, icon: icons.GIcon, arg: i32, fallback: []const u8 };
-        const keys = [_]PdKey{
-            .{ .name = "pad", .icon = .tool_pad, .arg = 0, .fallback = dvui.entypo.arrow_up },
-            .{ .name = "pocket", .icon = .tool_pocket, .arg = 0, .fallback = dvui.entypo.arrow_down },
-            .{ .name = "pocket-through", .icon = .tool_pocket_through, .arg = 1, .fallback = dvui.entypo.arrow_down },
-            .{ .name = "round-edges", .icon = .tool_fillet_edges, .arg = 0, .fallback = dvui.entypo.cycle },
-            .{ .name = "round-edges-chamfer", .icon = .tool_chamfer_edges, .arg = 1, .fallback = dvui.entypo.cycle },
-        };
-        inline for (keys, 0..) |k, n| {
-            var kwd: dvui.WidgetData = undefined;
-            app.keyIcon(@src(), k.name, icons.graven(k.icon) orelse k.fallback, k.arg, .{ .data_out = &kwd, .id_extra = n });
-            app.elementTip(@src(), kwd.borderRectScale().r, "tool." ++ k.name, false, n);
-        }
-    }
-    if (app.vl.open[app.vl.active] and app.vl.views[app.vl.active].solid) {
-        var cwd: dvui.WidgetData = undefined;
-        app.keyIcon(@src(), "cut-plane", icons.graven(.cut_plane) orelse dvui.entypo.scissors, -1, .{ .data_out = &cwd });
-        app.elementTip(@src(), cwd.borderRectScale().r, "tool.cut-plane", false, 0);
-    }
-    {
-        var swd: dvui.WidgetData = undefined;
-        const r = keyIconData(@src(), "styles", icons.graven(.text_style) orelse dvui.entypo.text, &swd, "ribbon.styles");
-        drop_anchor.set(.styles, r.toNatural());
-        app.elementTip(@src(), r, "ribbon.styles", false, 0);
-    }
-    extensionKeys();
+    // Palettes, view aids, 3D and Part Design, extensions: the layout's
+    // "common" track (ribbon_tiles.zig).
+    ribbon_tiles.draw("common", true);
 }
 
 /// The ribbon's Extensions group, after Text style (the owner,
 /// 2026-12-07): the loaded extensions' icons, in the order they were
 /// loaded (the one last chosen lit; using one again places another), then
 /// the Extensions key, whose pull-down loads and chooses one.
-fn extensionKeys() void {
+pub fn extensionKeys() void {
     if (!in_ribbon and doc.state.context != .space) return;
     const saved_group = app.pushGroup("tool");
     defer app.popGroup(saved_group);
@@ -1022,7 +953,13 @@ pub fn tipExtra(id_extra: usize) usize {
 /// flow, nothing stretches it).
 /// Its widget id from the caller's place (`src`), not a picked number.
 pub fn ribbonGap(src: std.builtin.SourceLocation) void {
-    _ = dvui.separator(src, .{ .expand = .vertical, .min_size_content = .{ .h = ribbonPitch() - 8 }, .margin = .{ .x = 6, .w = 6, .y = 4, .h = 4 } });
+    ribbonGapN(src, 0);
+}
+
+/// `ribbonGap` drawn from one place more than once (a ribbon track's
+/// gaps): `n` tells them apart.
+pub fn ribbonGapN(src: std.builtin.SourceLocation, n: usize) void {
+    _ = dvui.separator(src, .{ .expand = .vertical, .min_size_content = .{ .h = ribbonPitch() - 8 }, .margin = .{ .x = 6, .w = 6, .y = 4, .h = 4 }, .id_extra = n });
 }
 
 /// A row of keys: in the ribbon, nothing of its own (its keys go straight
@@ -1051,7 +988,7 @@ fn keyIconData(src: std.builtin.SourceLocation, name: []const u8, tvg: []const u
 
 /// A key whose drop is open: tinted with its panel's colour, which the
 /// bridge carries down.
-fn openKeyTint() dvui.Color {
+pub fn openKeyTint() dvui.Color {
     return ghost_pane.darkTheme(dvui.themeGet()).color(.window, .fill).opacity(0.3);
 }
 

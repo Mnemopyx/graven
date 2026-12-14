@@ -117,196 +117,152 @@ const strokefont = geom.strokefont;
 const SkTool = @import("../sketch/tools.zig").SkTool;
 const canvas_transform = @import("transform.zig");
 const canvas_snap = @import("snap.zig");
+const canvas_rulers = @import("rulers.zig");
+const ribbon_tiles = @import("../ribbon_tiles.zig");
 const app = @import("../main.zig");
 
-/// Tools for the current context, as icon buttons; with Add shape on,
-/// which shape it draws.
+/// The canvas's tools: the layout's "canvas" track (ribbon_tiles.zig,
+/// ribbons/default.toml); in the sketch editor, its own palette.
 pub fn toolPalette() void {
     const saved_group = app.pushGroup("tool");
     defer app.popGroup(saved_group);
     if (doc.sketch_edit != null) return sketch_ribbon.sketchPalette();
-    var col = ribbon_pane.keyRow(@src(), .{ .gravity_y = 0.5 });
-    defer col.deinit();
-    // (The shape to draw is chosen in Add shape's drop, not here.)
-    toolBar();
+    ribbon_tiles.draw("canvas", false);
 }
 
-fn toolBar() void {
-    const saved_group = app.pushGroup("tool");
-    defer app.popGroup(saved_group);
-    // In the ribbon, the keys fill its height: no padding above or below.
-    const pad_y: f32 = if (ribbon_pane.in_ribbon) 0 else 3;
-    var bar = ribbon_pane.keyRow(@src(), .{ .padding = .{ .x = 2, .w = 2, .y = pad_y, .h = pad_y }, .gravity_y = 0.5 });
-    defer bar.deinit();
-    var wd: dvui.WidgetData = undefined;
-    app.keyIcon(@src(), "zoom-to-context", icons.graven(.zoom_to_context) orelse dvui.entypo.resize_full_screen, 0, .{ .data_out = &wd });
-    dvui.tooltip(@src(), .{ .active_rect = wd.borderRectScale().r }, "{s}", .{ui_labels.tip("tool.zoom-to-context", false)}, .{});
-    {
-        const on = doc.state.tool == .constrain;
-        var cwd: dvui.WidgetData = undefined;
-        app.keyIcon(@src(), "constrain", icons.graven(.constrain) orelse dvui.entypo.ruler, 0, .{
-            .data_out = &cwd,
-            .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
-        });
-        app.elementTip(@src(), cwd.borderRectScale().r, "tool.constrain", false, 0);
-    }
+// The ribbon tiles' states: what each of the canvas ribbon's keys shows
+// as Graven runs (ribbon_tiles.zig). In the ribbon every tool shows,
+// faint where it does not apply to the context yet.
 
-    switch (doc.state.context) {
-        .prototypes => {
-            var pwd: dvui.WidgetData = undefined;
-            app.keyIcon(@src(), "add-prototype", icons.graven(.add_prototype) orelse dvui.entypo.squared_plus, 0, .{ .data_out = &pwd });
-            app.elementTip(@src(), pwd.borderRectScale().r, "tool.add-prototype", false, 0);
-        },
-        .prototype => {
-            var dwd: dvui.WidgetData = undefined;
-            app.keyIcon(@src(), "duplicate-prototype", icons.graven(.duplicate_prototype) orelse dvui.entypo.copy, 0, .{ .data_out = &dwd });
-            app.elementTip(@src(), dwd.borderRectScale().r, "tool.duplicate-prototype", false, 0);
-            var rwd: dvui.WidgetData = undefined;
-            app.keyIcon(@src(), "delete-prototype", icons.graven(.delete_prototype) orelse dvui.entypo.trash, 0, .{ .data_out = &rwd });
-            app.elementTip(@src(), rwd.borderRectScale().r, "tool.delete-prototype", false, 0);
-        },
-        else => {},
-    }
+const State = ribbon_tiles.State;
 
-    const on_canvas = doc.state.context == .space;
-    // In the ribbon every tool shows, faint where it does not apply to
-    // the context yet; elsewhere only those that apply.
-    // On a canvas or in a frame: start a sketch where the next click lands.
+fn lit(on: bool) State {
+    return .{ .on = on };
+}
+
+fn onPanelOrSpace() bool {
+    return doc.state.context == .panel or doc.state.context == .space;
+}
+
+fn solidView() bool {
+    return app.vl.open[app.vl.active] and app.vl.views[app.vl.active].solid;
+}
+
+pub const states = std.StaticStringMap(ribbon_tiles.StateFn).initComptime(.{
+    .{ "tool.constrain", struct {
+        fn f() State {
+            return lit(doc.state.tool == .constrain);
+        }
+    }.f },
+    .{ "tool.add-prototype", struct {
+        fn f() State {
+            return .{ .shown = doc.state.context == .prototypes };
+        }
+    }.f },
+    .{ "tool.duplicate-prototype", struct {
+        fn f() State {
+            return .{ .shown = doc.state.context == .prototype };
+        }
+    }.f },
+    .{ "tool.delete-prototype", struct {
+        fn f() State {
+            return .{ .shown = doc.state.context == .prototype };
+        }
+    }.f },
     // Nothing is drawn directly on a canvas or in a frame, only inside a
-    // container (the owner, 2026-11-22). New sketch: always in its own
-    // space (the owner, 2026-12-01: no sketch is made on a canvas; a view
-    // of one is placed there once it exists).
-    if (showTool(on_canvas)) {
-        const prev_a = faintUnless(on_canvas);
-        defer dvui.alphaSet(prev_a);
-        var swd: dvui.WidgetData = undefined;
-        app.keyIcon(@src(), "new-sketch", icons.graven(.new_sketch) orelse dvui.entypo.pencil, 0, .{
-            .data_out = &swd,
-        });
-        app.elementTip(@src(), swd.borderRectScale().r, "tool.new-sketch", false, 0);
-    }
-
+    // container (Mnemopyx, 2026-11-22); a new sketch is always in its own
+    // space (2026-12-01).
+    .{ "tool.new-sketch", struct {
+        fn f() State {
+            return .{ .applies = doc.state.context == .space };
+        }
+    }.f },
     // Shapes (containers): straight on the canvas or a frame, or on a
-    // panel (the owner, 2026-12-02).
-    if (showTool(inDrawingContainer() or on_canvas)) {
-        const art_on = doc.state.tool == .add_art;
-        var awd: dvui.WidgetData = undefined;
-        ribbon_pane.ribbon_next_drop = .shape;
-        app.keyIcon(@src(), "add-shape", ribbon_pane.shapeIcon(@backingInt(app.shape_kind)), 0, .{
-            .data_out = &awd,
-            .color_fill = if (art_on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
-        });
-        app.elementTip(@src(), awd.borderRectScale().r, "tool.add-shape", false, 0);
-    }
-    // Containers: tracks, on a panel or on the canvas (or a frame).
-    if (showTool(doc.state.context == .panel or doc.state.context == .space)) {
-        const prev_a = faintUnless(doc.state.context == .panel or doc.state.context == .space);
-        defer dvui.alphaSet(prev_a);
-        // Two track modes, one button each: rows (tiles flow left to right)
-        // and columns (top to bottom).
-        // And a third: one track, laid out where it is drawn, running the
-        // way the drag goes.
-        // One key for the content layout tool (the owner, 2026-11-29:
-        // a tool's variants in its ▾'s strip): it shows, and starts, the
-        // variant chosen last; each variant keeps its own keyboard key.
-        const ids = [_][]const u8{ "tool.layout-column-of-rows", "tool.layout-row-of-columns", "tool.layout-single-track", "tool.layout-single-column" };
-        const mi = ribbon_pane.trackVariant();
-        const mode_on = doc.state.tool == .add_tracks;
-        var twd: dvui.WidgetData = undefined;
-        ribbon_pane.ribbon_next_drop = .tracks;
-        switch (mi) {
-            inline 0...3 => |k| {
-                app.keyIcon(@src(), ids[k], ribbon_pane.trackIcon(k), 0, .{
-                    .tag = app.uniqueTag(ids[k]),
-                    .data_out = &twd,
-                    .color_fill = if (mode_on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
-                });
-                app.elementTip(@src(), twd.borderRectScale().r, ids[k], false, 0);
-            },
-            else => {},
+    // panel (2026-12-02); its icon the shape it draws.
+    .{ "tool.add-shape", struct {
+        fn f() State {
+            return .{ .on = doc.state.tool == .add_art, .icon = ribbon_pane.shapeIcon(@backingInt(app.shape_kind)) };
         }
-    }
-    // Array: a grid of cells, its counts chosen in its drop, then dragged
-    // out on the canvas, a frame or a panel.
-    if (showTool(doc.state.context == .panel or doc.state.context == .space)) {
-        const prev_a = faintUnless(doc.state.context == .panel or doc.state.context == .space);
-        defer dvui.alphaSet(prev_a);
-        const on = doc.state.tool == .add_array;
-        var awd: dvui.WidgetData = undefined;
-        ribbon_pane.ribbon_next_drop = .array;
-        app.keyIcon(@src(), "add-array", (if (app.array_tool.polar) icons.graven(.tool_polar_array) else icons.graven(.tool_rect_array)) orelse dvui.entypo.grid, 0, .{
-            .data_out = &awd,
-            .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
-        });
-        app.elementTip(@src(), awd.borderRectScale().r, "tool.add-array", false, 0);
-    }
-    if (showTool(doc.state.context == .region)) {
-        const prev_a = faintUnless(doc.state.context == .region);
-        defer dvui.alphaSet(prev_a);
-        // Fit to tiles: the tracks shrink to what has been put in them.
-        var fwd: dvui.WidgetData = undefined;
-        app.keyIcon(@src(), "fit-to-tiles", icons.graven(.fit_to_tiles) orelse dvui.entypo.crop, 0, .{ .data_out = &fwd });
-        app.elementTip(@src(), fwd.borderRectScale().r, "tool.fit-to-tiles", false, 0);
-    }
-    {
-        // Select boundaries: a mode, kept until toggled.
-        const on = canvas_snap.boundary_mode;
-        var bwd: dvui.WidgetData = undefined;
-        app.keyIcon(@src(), "select-boundaries", icons.graven(.select_boundaries) orelse dvui.entypo.resize_full_screen, 0, .{
-            .data_out = &bwd,
-            .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
-        });
-        app.elementTip(@src(), bwd.borderRectScale().r, "tool.select-boundaries", false, 0);
-    }
-    if (doc.state.model.spaces.items.len > 0) {
-        // Construction line: a mode tool on a canvas or in a frame.
-        const on = doc.state.tool == .construction;
-        var gwd: dvui.WidgetData = undefined;
-        app.keyIcon(@src(), "construction-line", icons.graven(.construction_line) orelse dvui.entypo.flow_line, 0, .{
-            .data_out = &gwd,
-            .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
-        });
-        app.elementTip(@src(), gwd.borderRectScale().r, "tool.construction-line", false, 0);
-    }
-    if (showTool(on_canvas or doc.state.context == .selection or doc.state.context == .group)) {
-        const prev_a = faintUnless(on_canvas or doc.state.context == .selection or doc.state.context == .group);
-        defer dvui.alphaSet(prev_a);
-        const sel_on = doc.state.tool == .select_area;
-        var swd: dvui.WidgetData = undefined;
-        app.keyIcon(@src(), "select-area", icons.graven(.select_area) orelse dvui.entypo.select_arrows, 0, .{
-            .data_out = &swd,
-            .color_fill = if (sel_on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
-        });
-        app.elementTip(@src(), swd.borderRectScale().r, "tool.select-area", false, 0);
-    }
-    if (showTool(on_canvas or doc.state.context == .art)) {
-        const prev_a = faintUnless(canvas_transform.xfTarget() != null);
-        defer dvui.alphaSet(prev_a);
-        const on = doc.state.tool == .transform;
-        var twd: dvui.WidgetData = undefined;
-        app.keyIcon(@src(), "transform", icons.graven(.transform) orelse dvui.entypo.cycle, 0, .{
-            .data_out = &twd,
-            .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
-        });
-        app.elementTip(@src(), twd.borderRectScale().r, "tool.transform", false, 0);
-    }
-    // Insert figure: the figure chosen in the Browser, dragged out on the
-    // canvas or frame shown.
-    {
-        const applies = doc.state.context == .figure_def or doc.state.tool == .insert_figure;
-        if (showTool(applies)) {
-            const prev_a = faintUnless(applies);
-            defer dvui.alphaSet(prev_a);
+    }.f },
+    // One key for the content layout tool (2026-11-29: a tool's variants
+    // in its ▾'s strip): it shows, and starts, the variant chosen last.
+    .{ "tool.layout", struct {
+        fn f() State {
+            const k = ribbon_pane.trackVariant();
+            return .{ .applies = onPanelOrSpace(), .on = doc.state.tool == .add_tracks, .variant = k, .icon = ribbon_pane.trackIcon(k) };
+        }
+    }.f },
+    .{ "tool.add-array", struct {
+        fn f() State {
+            return .{ .applies = onPanelOrSpace(), .on = doc.state.tool == .add_array, .icon = if (app.array_tool.polar) icons.graven(.tool_polar_array) else null };
+        }
+    }.f },
+    .{ "tool.fit-to-tiles", struct {
+        fn f() State {
+            return .{ .applies = doc.state.context == .region };
+        }
+    }.f },
+    .{ "tool.select-boundaries", struct {
+        fn f() State {
+            return lit(canvas_snap.boundary_mode);
+        }
+    }.f },
+    .{ "tool.construction-line", struct {
+        fn f() State {
+            return .{ .shown = doc.state.model.spaces.items.len > 0, .on = doc.state.tool == .construction };
+        }
+    }.f },
+    .{ "tool.select-area", struct {
+        fn f() State {
+            const c = doc.state.context;
+            return .{ .applies = c == .space or c == .selection or c == .group, .on = doc.state.tool == .select_area };
+        }
+    }.f },
+    .{ "tool.transform", struct {
+        fn f() State {
+            return .{ .applies = canvas_transform.xfTarget() != null, .on = doc.state.tool == .transform };
+        }
+    }.f },
+    // Insert figure: the figure chosen in the Browser, dragged out.
+    .{ "tool.insert-figure", struct {
+        fn f() State {
             const on = doc.state.tool == .insert_figure;
-            var fwd: dvui.WidgetData = undefined;
-            app.keyIcon(@src(), "insert-figure", icons.graven(.insert_figure) orelse dvui.entypo.flower, 0, .{
-                .data_out = &fwd,
-                .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
-            });
-            app.elementTip(@src(), fwd.borderRectScale().r, "tool.insert-figure", false, 0);
+            return .{ .applies = doc.state.context == .figure_def or on, .on = on };
         }
-    }
-}
+    }.f },
+    .{ "ribbon.layers", struct {
+        fn f() State {
+            return .{ .shown = doc.state.model.spaces.items.len > 0 };
+        }
+    }.f },
+    // Toggles, lit while on (2026-11-29).
+    .{ "tool.snap-grid", struct {
+        fn f() State {
+            return lit(canvas_snap.snapGridOn());
+        }
+    }.f },
+    .{ "tool.rulers", struct {
+        fn f() State {
+            return lit(canvas_rulers.show_rulers);
+        }
+    }.f },
+    // A 3D view's (2026-12-09).
+    .{ "tool.project-plane", struct {
+        fn f() State {
+            return .{ .shown = solidView(), .on = project_tool.proj_tool == app.vl.active };
+        }
+    }.f },
+    .{ "tool.reference-plane", struct {
+        fn f() State {
+            return .{ .shown = solidView(), .on = ref_planes.tool == app.vl.active };
+        }
+    }.f },
+    .{ "tool.cut-plane", struct {
+        fn f() State {
+            return .{ .shown = solidView() };
+        }
+    }.f },
+});
 
 /// Whether the context is a panel that takes line art: not the canvas's
 /// own nor a frame's (nothing is drawn directly on a canvas or in a
@@ -316,11 +272,6 @@ pub fn inDrawingContainer() bool {
         .panel => |pi| pi < doc.state.model.panels.items.len,
         else => false,
     };
-}
-
-/// Whether a tool that `applies` (or not) is shown: always in the ribbon.
-fn showTool(applies: bool) bool {
-    return applies or ribbon_pane.in_ribbon;
 }
 
 /// Faint while drawn, unless it applies; the alpha before, to restore.

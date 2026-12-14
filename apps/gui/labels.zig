@@ -67,6 +67,16 @@ pub fn tip(comptime id: []const u8, alt: bool) []const u8 {
     return s.label(key, default, reader);
 }
 
+/// `tip` for an element known only at run time (a ribbon tile's, from
+/// its layout's data): `e` is the registry's, found once when loaded.
+pub fn tipOf(e: elements.Element, alt: bool) []const u8 {
+    const default = if (alt and e.tip_alt.len > 0) e.tip_alt else e.tip;
+    var kb: [160]u8 = undefined;
+    const key = std.fmt.bufPrint(&kb, "{s}{s}", .{ e.id, if (alt and e.tip_alt.len > 0) ":tip-alt" else ":tip" }) catch return default;
+    const s = store orelse return inLanguage(key, default);
+    return s.label(key, default, reader);
+}
+
 /// The label of element or group `id` (a menu's: "File"), checked when
 /// built.
 pub fn any(comptime id: []const u8) []const u8 {

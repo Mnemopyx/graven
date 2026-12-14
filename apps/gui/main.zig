@@ -11319,6 +11319,17 @@ pub fn elementTip(src: std.builtin.SourceLocation, r: dvui.Rect.Physical, compti
     } else dvui.tooltip(src, .{ .active_rect = r }, "{s}", .{text}, .{ .id_extra = id_extra });
 }
 
+/// `elementTip` for an element known only at run time (a ribbon tile's,
+/// from its layout's data): `e` is the registry's, found when loaded.
+pub fn elementTipFor(src: std.builtin.SourceLocation, r: dvui.Rect.Physical, e: elements.Element, id_extra: usize) void {
+    if (hiddenButton(e.id)) return;
+    const text = ui_labels.tipOf(e, false);
+    var kb: [48]u8 = undefined;
+    if (ribbon_pane.badgeText(&kb, e.id, 0)) |k| {
+        dvui.tooltip(src, .{ .active_rect = r }, "{s} ({s})", .{ text, k }, .{ .id_extra = id_extra });
+    } else dvui.tooltip(src, .{ .active_rect = r }, "{s}", .{text}, .{ .id_extra = id_extra });
+}
+
 /// An icon button as a virtual key (see `keyButton`): `name` its id's last
 /// part (or `.tag`), its label (the icon's name, a ribbon key's text) the
 /// element's.
