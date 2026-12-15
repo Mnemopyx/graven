@@ -304,10 +304,6 @@ fn menu() ?dvui.App.Result {
                 app.askForFile(.export_sheet);
             }
         };
-        if (!app.canvas_prompt) if (app.tmenuE(@src(), "menu.file.export-part", null, .{}, .{ .expand = .horizontal }) != null) {
-            m.close();
-            app.askForFile(.export_part);
-        };
         if (!app.canvas_prompt) if (app.tmenuE(@src(), "menu.file.export-3mf", null, .{}, .{ .expand = .horizontal }) != null) {
             m.close();
             if (app.exportPart()) |pi| {

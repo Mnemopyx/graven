@@ -331,11 +331,11 @@ pub const all = [_]Element{
     .{ .id = "fonts.remove-the-file", .kind = .item, .label = "Remove the file ({} faces)" },
     // The menu bar's items (2026-11-27): an action's item is "menu." and its
     // action's name.
-    .{ .id = "menu.file.new", .kind = .item, .label = "New part" },
+    .{ .id = "menu.file.new", .kind = .item, .label = "New project" },
     .{ .id = "menu.file.new-drawing", .kind = .item, .label = "New drawing" },
     .{ .id = "menu.file.new-sheet", .kind = .item, .label = "New sheet" },
-    .{ .id = "menu.file.open", .kind = .item, .label = "Open…" },
-    .{ .id = "menu.file.close-part", .kind = .item, .label = "Close part" },
+    .{ .id = "menu.file.open", .kind = .item, .label = "Open project…" },
+    .{ .id = "menu.file.close-part", .kind = .item, .label = "Close project" },
     .{ .id = "menu.file.open-project", .kind = .item, .label = "Open project…" },
     .{ .id = "menu.file.save-project", .kind = .item, .label = "Save project" },
     .{ .id = "project.name", .kind = .field, .label = "Name" },
@@ -421,7 +421,7 @@ pub const all = [_]Element{
     .{ .id = "menu.file.export-mesh", .kind = .item, .label = "Export 3D view as glTF or OBJ…", .tip = "The parts in 3D, in their colors, for viewers, games and renderers: .glb, .gltf or .obj" },
     .{ .id = "menu.file.export-drawing-svg", .kind = .item, .label = "Export drawing as SVG…" },
     .{ .id = "menu.file.export-drawing-svg-outlined", .kind = .item, .label = "Export drawing as SVG, strokes outlined…" },
-    .{ .id = "menu.file.import-legend-sheet", .kind = .item, .label = "Import sheet (CSV or Excel)…", .tip = "A CSV table into the sheet chosen, as a legend sheet over the keys chosen, or else as a new worksheet; an Excel workbook (.xlsx) as a new workbook in the project" },
+    .{ .id = "menu.file.import-legend-sheet", .kind = .item, .label = "Import sheet (CSV or Excel)…", .tip = "A CSV table into the sheet chosen, as a legend sheet over the keys chosen, or else as a new worksheet; an Excel workbook (.xlsx) as new sheets in the project" },
     .{ .id = "menu.file.place-image", .kind = .item, .label = "Place reference image…", .tip = "A PNG or JPEG to trace over: on the References layer, shown but never made" },
     .{ .id = "menu.file.export-svg", .kind = .item, .label = "Export SVG…" },
     .{ .id = "menu.file.quit", .kind = .item, .label = "Quit" },

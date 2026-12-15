@@ -2101,12 +2101,18 @@ fn startScreen() void {
     startKeys(area.data());
     // No part is shown: no use case's steps either.
     guide = null;
-    const g: f32 = 16;
+    // With no viewport tabs (Mnemopyx, 2026-12-15): the news where the
+    // Browser docks, recent and example projects where Properties docks,
+    // the splash behind, with what to start between them.
+    const g: f32 = overlay_gap;
+    const t: f32 = tab_size;
+    const lw = tree_pane.size;
+    const rw = props_pane.size;
+    const h = @max(120, ar.h / ns - 2 * g);
     {
-        // The middle, between the panes: Graven's mark and name, then
-        // what to make.
-        const mid_w = @max(320, ar.w / ns - 2 * (start_pane_width + 2 * g));
-        var mid = dvui.box(@src(), .{ .dir = .vertical }, .{ .rect = .{ .x = start_pane_width + 2 * g, .y = g, .w = mid_w, .h = @max(120, ar.h / ns - 2 * g) } });
+        const mid_x = t + lw + 2 * g;
+        const mid_w = @max(320, ar.w / ns - mid_x - rw - t - 2 * g);
+        var mid = dvui.box(@src(), .{ .dir = .vertical }, .{ .rect = .{ .x = mid_x, .y = g, .w = mid_w, .h = h } });
         defer mid.deinit();
         var scroll = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{ .expand = .both, .background = false });
         defer scroll.deinit();
@@ -2114,14 +2120,13 @@ fn startScreen() void {
         workspaceCards(mid_w - 8);
         startTabs(mid_w - 8);
     }
-    const h = @max(120, ar.h / ns - 2 * g);
     {
-        var left = dvui.box(@src(), .{ .dir = .vertical }, startPaneOptions(1, .{ .x = g, .y = g, .w = start_pane_width, .h = h }));
+        var left = dvui.box(@src(), .{ .dir = .vertical }, startPaneOptions(1, .{ .x = t, .y = g, .w = lw, .h = h }));
         defer left.deinit();
         motdPane();
     }
     {
-        var right = dvui.box(@src(), .{ .dir = .vertical }, startPaneOptions(2, .{ .x = @max(g, ar.w / ns - start_pane_width - g), .y = g, .w = start_pane_width, .h = h }));
+        var right = dvui.box(@src(), .{ .dir = .vertical }, startPaneOptions(2, .{ .x = @max(g, ar.w / ns - rw - t), .y = g, .w = rw, .h = h }));
         defer right.deinit();
         startChoices();
     }
@@ -2501,6 +2506,18 @@ fn startKeys(wd: *dvui.WidgetData) void {
 const graven_mark_png = @embedFile("logo/graven-mark.png");
 
 /// Graven's mark, its name, version and licence, centred.
+/// The splash without its controls: the mark beside the name, the version
+/// under it (behind the viewports, nothing to press).
+fn splashMark() void {
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 0.5 });
+    defer row.deinit();
+    _ = dvui.image(@src(), .{ .source = .{ .imageFile = .{ .bytes = graven_mark_png, .name = "graven-mark.png" } }, .shrink = .ratio }, .{ .gravity_y = 0.5, .min_size_content = .{ .w = 64, .h = 64 }, .max_size_content = .{ .w = 64, .h = 64 }, .margin = .{ .w = 14 } });
+    var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .gravity_y = 0.5 });
+    defer col.deinit();
+    dvui.labelNoFmt(@src(), "Graven", .{}, .{ .font = dvui.Font.theme(.title).larger(2), .padding = .{}, .color_text = .{ .color = colors.chrome_ink } });
+    dvui.label(@src(), "Version {s}", .{layout.version}, .{ .padding = .{}, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = colors.chrome_muted } });
+}
+
 fn splash() void {
     // Compact (the owner, 2026-12-11: the start screen is about what to
     // work on): the mark beside the name, the tagline and version.
@@ -2635,19 +2652,14 @@ fn startEmpty(text: []const u8) void {
 
 fn startChoices() void {
     dvui.labelNoFmt(@src(), "Start", .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 8 } });
-    // New work is a project (the owner, 2026-12-05): its folder made at
-    // once in the projects folder, said here.
-    const ar = dvui.currentWindow().arena();
-    const projects_at = projectsFolderShown(ar);
-    const sub = std.fmt.allocPrint(ar, "{s} {s}", .{ i18n.text("In"), projects_at }) catch "";
-    const tip = std.fmt.allocPrint(ar, "{s} {s}. {s}", .{ i18n.text("A new project: a folder of its own in"), projects_at, i18n.text("A part in it with a canvas in millimeters (I: in inches); until you save it, changes are kept in the recovery log. The folder for new projects is files.projects_folder in the settings.") }) catch "";
-    if (startRow(.file_plus, "New project", sub, "M", 1, false, tip)) newProjectWork(.mm);
-    if (startRow(.folder_open, "Open…", "A project; a part opens into a project", "O", 3, false, "A project (its folder or its graven-project.toml), or a part: a part is brought into a project, made for it or chosen")) proceed(.open);
+    // A project is one .gnf file (Mnemopyx, 2026-12-15).
+    if (startRow(.file_plus, "New project", "A canvas in millimeters (I: inches)", "M", 1, false, "A new project with a canvas in millimeters (I: in inches); nothing is written until you save it, and until then changes are kept in the recovery log")) newProjectWork(.mm);
+    if (startRow(.folder_open, "Open project…", "A .gnf file", "O", 3, false, "A project: one .gnf file, everything it needs inside it")) proceed(.open);
     // What is left of the pane: the recent files, then the examples, each
     // scrolling when it outgrows its share.
     startHeading(.clock_counter_clockwise, "Open recent", 0, 14);
     if (recent_files.items.len == 0) {
-        startEmpty("Parts and projects you open or save show here.");
+        startEmpty("Projects you open or save show here.");
     } else {
         var scroll = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{ .expand = .horizontal, .max_size_content = .{ .w = dvui.max_float_safe, .h = 5 * 50 } });
         defer scroll.deinit();
@@ -2659,6 +2671,8 @@ fn startChoices() void {
             // A project by its folder's name; a long folder shown by its
             // end, which tells files apart.
             const is_project = std.mem.eql(u8, std.fs.path.basename(path), graven_project.file_name);
+            // An old project folder: no longer opened (a project is a .gnf).
+            if (is_project) continue;
             const dir = std.fs.path.dirname(path) orelse "";
             const name = if (is_project) std.fs.path.basename(dir) else std.fs.path.basename(path);
             const where = if (is_project) (std.fs.path.dirname(dir) orelse "") else dir;
@@ -2668,6 +2682,12 @@ fn startChoices() void {
             if (picked) chosen = k;
         }
         if (chosen) |k| openRecent(k);
+    }
+    startHeading(.file, "Examples", 1, 14);
+    {
+        var scroll = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{ .expand = .both });
+        defer scroll.deinit();
+        startExamples();
     }
 }
 
@@ -5631,13 +5651,13 @@ fn leavePrompt(p: Pending) void {
     defer body.deinit();
     dvui.label(@src(), "{s} has unsaved changes", .{doc.state.file_name}, .{ .font = dvui.Font.theme(.heading) });
     const doing = switch (p) {
-        .new_canvas => "starting a new file",
+        .new_canvas => "starting a new project",
         .open => "opening another document",
-        .close_part => "closing it",
+        .close_part => "closing the project",
         .quit => "quitting",
         .example => "opening the example",
         .switch_project => "opening another project",
-        .open_path => "opening another file",
+        .open_path => "opening another project",
     };
     dvui.label(@src(), "Save them before {s}?", .{doing}, .{ .margin = .{ .y = 6 } });
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .{ .y = 10 } });
@@ -8852,10 +8872,12 @@ fn viewArea(max_w: f32) void {
 fn emptyViews() void {
     var room = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .background = true, .color_fill = .{ .color = colors.titlebar }, .margin = .{ .x = if (tree_pane.drawn()) tree_pane.size + overlay_gap else 0 } });
     defer room.deinit();
+    // The splash, the background behind every viewport (Mnemopyx,
+    // 2026-12-15), and a line pointing to the Browser.
     var note = dvui.box(@src(), .{ .dir = .vertical }, .{ .gravity_x = 0.5, .gravity_y = 0.45 });
     defer note.deinit();
-    dvui.labelNoFmt(@src(), "Nothing open", .{}, .{ .font = dvui.Font.theme(.heading).larger(2), .color_text = .{ .color = colors.chrome_ink }, .gravity_x = 0.5, .margin = .{ .h = 6 } });
-    dvui.labelNoFmt(@src(), "Content stays in the document. Choose something in the Browser to show it here.", .{}, .{ .color_text = .{ .color = colors.chrome_muted }, .gravity_x = 0.5 });
+    splashMark();
+    dvui.labelNoFmt(@src(), "Choose something in the Browser to show it here.", .{}, .{ .color_text = .{ .color = colors.chrome_muted }, .gravity_x = 0.5, .margin = .{ .y = 10 } });
 }
 
 /// A tab as drawn this frame: its view, its window (a leaf), where.
@@ -17292,7 +17314,7 @@ fn startWorkspace(k: usize) void {
 fn workspaceCards(width: f32) void {
     const ink = dvui.themeGet().color(.window, .text);
     dvui.labelNoFmt(@src(), i18n.text("How would you like to start?"), .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.title).larger(2), .margin = .{ .y = 2, .h = 2 } });
-    dvui.labelNoFmt(@src(), i18n.text("Each starts a new file in that workspace."), .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.body), .color_text = .{ .color = ink.opacity(0.65) }, .margin = .{ .h = 12 } });
+    dvui.labelNoFmt(@src(), i18n.text("Each starts a new project in that workspace."), .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.body), .color_text = .{ .color = ink.opacity(0.65) }, .margin = .{ .h = 12 } });
     const gap: f32 = 12;
     const card_w = @min(420, (width - gap) / 2);
     var chosen: ?usize = null;
@@ -17374,7 +17396,7 @@ fn workspaceCard(k: usize, w: f32, left: f32) bool {
 /// The tabs under the workspaces: Guided projects, Examples.
 fn startTabs(width: f32) void {
     const ink = dvui.themeGet().color(.window, .text);
-    const names = [_][]const u8{ "Guided projects", "Examples" };
+    const names = [_][]const u8{"Guided projects"};
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 14, .h = 10 } });
         defer row.deinit();
