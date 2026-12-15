@@ -47,6 +47,7 @@ const gpu = @import("gpu.zig");
 const screen_profile = @import("screen_profile.zig");
 const canvas_theme = @import("canvas/theme.zig");
 const chrome = @import("chrome.zig");
+const contrast_review = @import("contrast_review.zig");
 const construction_style = @import("canvas/construction.zig");
 const spark = @import("cursor.zig");
 const layouts = @import("layouts.zig");
@@ -8391,6 +8392,8 @@ fn applyDesktop(win: *dvui.Window, s: desktop.Settings) void {
     display.fixAll(dvui.Color, &theme);
     win.themeSet(theme);
     setPalette();
+    // The interface's text colours on its surfaces, assessed (both schemes).
+    contrast_review.checkInterface(theme.font_body.size, nowSeconds());
 }
 
 /// Graven's palette for the desktop's scheme, its canvas colours as the
@@ -15611,6 +15614,9 @@ const ProblemKind = enum {
     /// A panel's manufacturing features (its outline, holes, parts, ink,
     /// text) reach past the boundary of the work area it is placed in.
     outside_work_area,
+    /// A tile's text is too close in lightness to the fill under it to
+    /// read easily (APCA; logged for `graven mcp` too).
+    low_contrast,
 };
 
 /// Where a problem shows: a box on the sheet (mm), in a parent's frame
@@ -15672,6 +15678,9 @@ fn fixes(kind: ProblemKind) []const Fix {
         },
         .fold_gap => &.{
             .{ .label = "Choose the panel: its folds…", .run = fixChoosePanel },
+        },
+        .low_contrast => &.{
+            .{ .label = "Choose the tile: its colours…", .run = fixChooseTile },
         },
         .ring_fit => &.{
             .{ .label = "Choose the closed track: its shape and depth…", .run = fixChooseRegion },
@@ -16167,6 +16176,8 @@ pub fn refreshProblems() void {
             list.append(a, .{ .kind = .few_passes, .key = problemKey(.few_passes, &.{ @backingInt(plan.id), k, @backingInt(w.panel), w.passes }, ""), .level = .warning, .text = text, .plan = plan.id, .operation = k, .need_passes = w.passes }) catch {};
         }
     }
+    // Tiles' text too close to the fill under it (and the review log).
+    lowContrastProblems(a, where, &list);
     // Panels whose manufacture reaches past their work area.
     workAreaProblems(a, &list);
     doc.problems = list.items;
@@ -16188,6 +16199,43 @@ pub fn refreshProblems() void {
     if (problem_menu) |pm| if (problemByKey(pm.key) == null and !pm.gone) {
         problem_menu.?.gone = true;
     };
+}
+
+fn rgbKey(c: layout.colour.Color) u64 {
+    return (@as(u64, c.r) << 16) | (@as(u64, c.g) << 8) | c.b;
+}
+
+/// Tiles' text too close in lightness to the fill under it: a problem
+/// each, and the contrast review log's document entries.
+fn lowContrastProblems(a: std.mem.Allocator, where: anytype, list: *std.ArrayList(Problem)) void {
+    var found: std.ArrayList(contrast_review.Found) = .empty;
+    for (where) |w| {
+        const pk: u64 = switch (w.parent) {
+            .space => |si| si,
+            .panel => |pi| pi + (1 << 32),
+        };
+        const pname = switch (w.parent) {
+            .space => |si| doc.state.model.spaces.items[si].name,
+            .panel => |pi| doc.state.model.panels.items[pi].name,
+        };
+        for (w.placed.issues) |iss| {
+            if (iss.kind != .low_contrast) continue;
+            const t = iss.tile orelse continue;
+            const cs = iss.colours orelse continue;
+            var b0: [7]u8 = undefined;
+            var b1: [7]u8 = undefined;
+            const desig = doc.state.model.tileConst(t).designator;
+            const side = if (iss.back) " (its back)" else "";
+            const text = std.fmt.allocPrint(a, "Text of {s}{s} on “{s}” is hard to read: {s} on {s} has contrast Lc {d:.0}; text this size needs {d:.0}.", .{ desig, side, pname, cs[0].format(&b0), cs[1].format(&b1), @abs(iss.amount), iss.need }) catch continue;
+            var areas: std.ArrayList(ProblemArea) = .empty;
+            // A back face is not drawn where its front is: no area.
+            if (!iss.back) if (iss.box) |bx| areas.append(a, .{ .parent = w.parent, .box = sheet_view.onSheet(w.parent, bx) }) catch {};
+            list.append(a, .{ .kind = .low_contrast, .key = problemKey(.low_contrast, &.{ pk, @backingInt(t), iss.slot orelse 0, @intFromBool(iss.back), rgbKey(cs[0]), rgbKey(cs[1]) }, ""), .level = .warning, .text = text, .tile = t, .parent = w.parent, .areas = areas.items }) catch {};
+            const at = std.fmt.allocPrint(a, "“{s}”: tile {s}{s}, track {d}", .{ pname, desig, if (iss.back) " back" else "", (iss.slot orelse 0) + 1 }) catch continue;
+            found.append(a, .{ .where = at, .text = cs[0], .ground = cs[1], .px = iss.px }) catch {};
+        }
+    }
+    contrast_review.setDocument(found.items, nowSeconds());
 }
 
 /// The problems' highlights over the canvas: each area washed and outlined

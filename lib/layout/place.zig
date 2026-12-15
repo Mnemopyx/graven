@@ -223,6 +223,11 @@ pub const Issue = struct {
         /// falls on the crease between two leaves. `amount` is the fold's
         /// index in its panel's folds.
         fold_gap,
+        /// A tile's text and the solid fill under it are too close in
+        /// lightness to read easily (APCA, `colour.contrast`): `amount` is
+        /// the pair's Lc, `need` the |Lc| its size needs, `colours` the
+        /// text's and the fill's, `box` its ink.
+        low_contrast,
     },
     tile: ?TileId = null,
     slot: ?usize = null,
@@ -241,6 +246,15 @@ pub const Issue = struct {
     /// Where it is, when that is only part of what it names (text in a
     /// hinge gap: the stretch of its ink in the gap), mm in the frame.
     box: ?Box = null,
+    /// For low contrast: the text's colour and its ground's, and the |Lc|
+    /// needed.
+    colours: ?[2]art.Color = null,
+    need: f64 = 0,
+    /// For low contrast: the text's em in CSS pixels (1/96 in).
+    px: f64 = 0,
+    /// For low contrast: on the tile's back face (`box` is then in the
+    /// back's own frame, not where the front is shown).
+    back: bool = false,
 };
 
 /// A segment as placed: where its band lies.
@@ -399,6 +413,53 @@ fn faceShapes(a: Allocator, m: *const Model, labels: *Labels, pid: TileId, proto
             },
             else => |e| return e,
         } else try art.plainShapes(a, proto.*, unit, pitch_box);
+}
+
+/// The ink text is drawn in when its track gives no colour (as SVG draws
+/// it: black).
+pub const default_ink: art.Color = .{ .r = 0, .g = 0, .b = 0 };
+
+/// The solid colour under point `p` among `shapes` (back to front): the
+/// frontmost shape filling an area there, if its fill is one colour; null
+/// when nothing is under it or the frontmost is a picture.
+pub fn groundAt(shapes: []const art.Shape, p: geom.Point) ?art.Color {
+    var k = shapes.len;
+    while (k > 0) {
+        k -= 1;
+        const sh = shapes[k];
+        if (sh.paint.pen or sh.paint.fill == .none) continue;
+        if (!geom.boolean.contains(sh.outline, p)) continue;
+        return switch (sh.paint.fill) {
+            .solid => |c| c,
+            .linear => |l| l.at(p),
+            else => null,
+        };
+    }
+    return null;
+}
+
+/// Issues for tiles' text whose colour is too close to the solid fill under
+/// it (`Issue.low_contrast`).
+fn lowContrast(a: Allocator, m: *const Model, labels: []const PlacedLabel, tiles: []const PlacedTile, back: bool, issues: *std.ArrayList(Issue)) Allocator.Error!void {
+    const contrast = @import("graven_colour").contrast;
+    for (labels) |l| {
+        const tid = l.tile orelse continue;
+        const t = for (tiles) |t| {
+            if (t.id == tid) break t;
+        } else continue;
+        // Its ink, else (no outlines known yet) its box.
+        const box = if (l.render.ink.isEmpty()) l.box else l.placedBox(l.render.ink);
+        if (box.isEmpty()) continue;
+        const ground = groundAt(t.shapes, .{ .x = (box.x0 + box.x1) / 2, .y = (box.y0 + box.y1) / 2 }) orelse continue;
+        const text = l.color orelse default_ink;
+        const si = m.styleIndex(l.style) orelse continue;
+        const st = m.styles.items[si];
+        const em = st.em_size orelse st.cap_height / 0.7;
+        const px = contrast.pxOfEm(em);
+        const c = contrast.check(text, ground, px, false, .spot);
+        if (c.passes()) continue;
+        try issues.append(a, .{ .kind = .low_contrast, .tile = tid, .slot = l.slot, .amount = c.lc, .need = c.needed, .px = px, .back = back, .colours = .{ text, ground }, .box = box });
+    }
 }
 
 /// A table cell's content, for laying out its grid.
@@ -3083,6 +3144,12 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
         l.color = try m.faceTextColour(a, tid, true, l.slot);
     };
 
+    // Text on a solid fill that is too close to it in lightness to read
+    // (Mnemopyx, 2026-12-15: a perceptual check on every glyph colour set
+    // against a solid ground).
+    try lowContrast(a, m, placed_labels.items, tiles.items, false, &issues);
+    try lowContrast(a, m, back_labels.items, back_tiles.items, true, &issues);
+
     // Text in a fold's hinge gap (plan 8): on the crease of a folding
     // board. Each label once, for the first fold it meets.
     if (parent.panelIndex()) |pi| {
@@ -4486,4 +4553,43 @@ test "text in a fold's hinge gap is flagged; text clear of it is not" {
         n += 1;
     };
     try testing.expect(n >= 1);
+}
+
+test "low contrast: grey text on a grey fill is flagged; black on it is not" {
+    const gpa = testing.allocator;
+    const face = try font.Face.init(gpa, testdata.truetype, 0);
+    defer face.deinit();
+    const faces = [_]*font.Face{face};
+    var m: Model = .init(gpa);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const p = try m.addPanel("Sheet", 210, 297);
+    const body = try m.addStyle("Body", .{ .cap_height = 5 });
+    const rows = try m.addTracks(.{ .panel = p }, .{ .name = "Deck", .origin = .{ .x = 10, .y = 280 }, .style = body, .count = 1, .length = 2, .pitch = 88 });
+    const deck = m.trackFlow(.{ .panel = p }, rows).?.id;
+    const card = try m.addPrototype(.{ .name = "Card", .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .tracks = &.{.{ .name = "title", .style = body, .colour_slot = "ink" }} });
+    try m.setPrototypeColours(card, &.{ .{ .name = "ground", .color = .hex("#aaaaaa") }, .{ .name = "ink", .color = .hex("#999999") } });
+    try m.addColourArea(card, "ground", .{ .left = 1, .right = 1, .top = 1, .bottom = 1 });
+    const id = try m.addBuildSheet("Deeds", card, deck);
+    try m.addSheetRow(id, null, "One");
+    try m.addSheetRow(id, null, "Two");
+    const si = m.sheetIndex(id).?;
+    const col = for (0..m.sheets.items[si].columnCount()) |k| {
+        if (std.mem.eql(u8, m.sheets.items[si].titleCell(k).text, "ink")) break k;
+    } else return error.TestUnexpectedResult;
+    for (0..2) |r| try m.setSheetCell(id, r, 1, "Lot");
+    try m.setSheetCell(id, 1, col + 1, "black");
+    try m.syncSheets();
+    var labels: Labels = .init(gpa, &faces);
+    defer labels.deinit();
+    var s = try solve(gpa, &m, .{ .panel = p }, &labels);
+    defer s.deinit();
+    var flagged: usize = 0;
+    for (s.issues) |i| if (i.kind == .low_contrast) {
+        flagged += 1;
+        try testing.expectEqual(@as(u8, 0x99), i.colours.?[0].r);
+        try testing.expectEqual(@as(u8, 0xaa), i.colours.?[1].r);
+        try testing.expect(@abs(i.amount) < i.need);
+    };
+    try testing.expectEqual(1, flagged);
 }

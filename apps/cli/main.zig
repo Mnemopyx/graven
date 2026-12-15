@@ -13,6 +13,7 @@ const local_fonts = @import("graven_fonts_local");
 const workbooks = @import("graven_workbooks");
 const project_ = @import("graven_project");
 
+const mcp = @import("mcp.zig");
 const ext_icon_rules = @import("ext_icon_rules");
 const ext_package = @import("ext_package");
 
@@ -88,6 +89,12 @@ const usage =
     \\         document, says so and lets it be changed in memory, but never writes over
     \\         it (no save, no autosave): it is saved under another name, as a writable
     \\         copy. The examples are read-only.
+    \\       graven contrast <document>
+    \\         Prints, as JSON, the tiles whose text colour is too close to the solid fill under
+    \\         it to read easily (APCA Lc against what the text's size needs).
+    \\       graven mcp
+    \\         Serves Graven's MCP tools over stdio (contrast_check, contrast_review, and the
+    \\         resource graven://contrast-review: the GUI's contrast review log).
     \\       graven describe [--title t] [--description d] <document>
     \\         Prints a document's metadata (read-only flag, title, description), read
     \\         without opening its model; with --title or --description, sets them. The
@@ -97,6 +104,14 @@ const usage =
 
 pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
+    if (args.len == 2 and std.mem.eql(u8, args[1], "mcp")) return mcp.serve(init, reviewDocument);
+    if (args.len == 3 and std.mem.eql(u8, args[1], "contrast")) {
+        var buf: [4096]u8 = undefined;
+        var out = std.Io.File.stdout().writerStreaming(init.io, &buf);
+        try reviewDocument(init, args[2], &out.interface);
+        try out.interface.writeByte('\n');
+        return out.interface.flush();
+    }
     if (args.len == 6 and std.mem.eql(u8, args[1], "msdf")) return msdfSheet(init, args[2], args[3], args[4], args[5]);
     if (args.len == 6 and std.mem.eql(u8, args[1], "svg")) {
         return svg(init, args[2], args[3], args[4], args[5]);
@@ -1059,6 +1074,10 @@ const ExportOptions = struct {
     /// A manufacturing plan, by name: its files written into a folder (the
     /// output named, else its own beside the document; `layout.produce`).
     plan: ?[]const u8 = null,
+    /// graven contrast (and the MCP server's contrast_review): every
+    /// panel's and canvas's tiles whose text is too close to the fill under
+    /// it, as a JSON array written here; nothing else written.
+    review: ?*std.Io.Writer = null,
 };
 
 /// graven export: each panel of a document (or the one named) as SVG or
@@ -1237,7 +1256,7 @@ fn exportDocument(init: std.process.Init, doc_path: []const u8, out_path: []cons
         std.debug.print("{s}: {d} sheet(s){s}\n", .{ out_path, w.sheets, if (w.values_only > 0) ", some formulas as values only" else "" });
         return;
     }
-    if (opts.plan == null and !opts.check and !as_3mf and !std.ascii.eqlIgnoreCase(ext, ".svg")) {
+    if (opts.plan == null and !opts.check and opts.review == null and !as_3mf and !std.ascii.eqlIgnoreCase(ext, ".svg")) {
         std.debug.print("{s}: the output must end in .svg or .3mf\n", .{out_path});
         std.process.exit(2);
     }
@@ -1292,6 +1311,7 @@ fn exportDocument(init: std.process.Init, doc_path: []const u8, out_path: []cons
     try labels.syncResolved(&res);
 
     if (opts.plan) |want| return writePlan(init, m, doc_path, out_path, want, &labels, faces);
+    if (opts.review) |w| return reviewContrast(gpa, m, &labels, w);
 
     var chosen: std.ArrayList(usize) = .empty;
     for (m.panels.items, 0..) |p, pi| {
@@ -1332,4 +1352,34 @@ fn exportDocument(init: std.process.Init, doc_path: []const u8, out_path: []cons
         try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = data });
         std.debug.print("{s}: {s}, {d} tiles, {d} bytes{s}\n", .{ path, name, placed.tiles.len, data.len, if (issues > 0) " (with overflows or missing glyphs)" else "" });
     }
+}
+
+fn reviewDocument(init: std.process.Init, path: []const u8, w: *std.Io.Writer) anyerror!void {
+    return exportDocument(init, path, "", .{ .review = w });
+}
+
+/// Every panel's and canvas's low-contrast text as a JSON array of
+/// failures (`colour.contrast.writeEntryJson`) into `w`.
+fn reviewContrast(gpa: std.mem.Allocator, m: *layout.model.Model, labels: *layout.Labels, w: *std.Io.Writer) !void {
+    const contrast = layout.colour.contrast;
+    try w.writeByte('[');
+    var n: usize = 0;
+    var buf: [256]u8 = undefined;
+    const parents = m.panels.items.len + m.spaces.items.len;
+    for (0..parents) |k| {
+        const parent: layout.model.Parent = if (k < m.panels.items.len) .{ .panel = k } else .{ .space = k - m.panels.items.len };
+        const pname = if (k < m.panels.items.len) m.panels.items[k].name else m.spaces.items[k - m.panels.items.len].name;
+        var placed = layout.solve(gpa, m, parent, labels) catch continue;
+        defer placed.deinit();
+        for (placed.issues) |iss| {
+            if (iss.kind != .low_contrast) continue;
+            const cs = iss.colours orelse continue;
+            const tile = if (iss.tile) |t| m.tileConst(t).designator else "?";
+            const where = std.fmt.bufPrint(&buf, "{s} \u{201c}{s}\u{201d}: tile {s}{s}, track {d}", .{ if (k < m.panels.items.len) "panel" else "canvas", pname, tile, if (iss.back) " back" else "", (iss.slot orelse 0) + 1 }) catch "?";
+            if (n > 0) try w.writeByte(',');
+            n += 1;
+            try contrast.writeEntryJson(w, .{ .check = .{ .text = cs[0], .background = cs[1], .lc = iss.amount, .needed = iss.need }, .px = iss.px, .bold = false, .use = .spot, .where = where, .seen = 0 });
+        }
+    }
+    try w.writeByte(']');
 }

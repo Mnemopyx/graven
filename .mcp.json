@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "graven": {
+      "command": "./zig-out/bin/graven",
+      "args": ["mcp"]
+    }
+  }
+}

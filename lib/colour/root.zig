@@ -10,6 +10,9 @@
 
 const std = @import("std");
 
+/// Perceptual contrast (APCA) of text on a solid ground, and a review log.
+pub const contrast = @import("contrast.zig");
+
 /// The CSS named colours (`data/`), as a table: name, value.
 pub const css_named_csv = @embedFile("data/css-named-colours.csv");
 
@@ -248,6 +251,10 @@ fn mul(m: [3][3]f64, v: [3]f64) [3]f64 {
 }
 
 const testing = std.testing;
+
+test {
+    _ = contrast;
+}
 
 test "CSS colour text: hex, rgb() and lab(); no alpha, nothing else" {
     try testing.expectEqual(Color{ .r = 0x46, .g = 0x82, .b = 0xb4 }, parse("#4682b4").?.srgb);
