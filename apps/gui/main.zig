@@ -6883,6 +6883,73 @@ fn layoutPrompt() void {
     dvui.refresh(null, @src(), null);
 }
 
+/// Text › New flow is asking for the new flow's entry style.
+var new_flow_prompt = false;
+var new_flow_markup: layout.model.Markup = .latex;
+
+/// A new first-order flow written in entry style `markup`, chosen and
+/// opened in its workspace to be written.
+fn makeFlow(markup: layout.model.Markup) void {
+    var nb: [32]u8 = undefined;
+    const name = doc.state.model.freshName(&nb, .flows, "Flow");
+    if (act(.addFlow, .{name})) |id| {
+        doc.state.context = .{ .flow = id };
+        // Its entry style, in the same step: fixed from here on.
+        if (markup != .latex) doc.hist.join(&doc.state.model, .setFlowMarkup, .{ id, markup }) catch {};
+        flow_view.view.open_flow_pending = id;
+        dvui.refresh(null, @src(), null);
+    } else |_| tell("The flow was not made. ");
+}
+
+fn newFlowPrompt() void {
+    const saved_group = pushGroup("dialog.new-flow");
+    defer popGroup(saved_group);
+    const c = region_rect;
+    if (c.w <= 0 or c.h <= 0) return;
+    const w: f32 = 440;
+    const h: f32 = 190;
+    var r: dvui.Rect = .{ .x = c.x + (c.w - w) / 2, .y = c.y + (c.h - h) / 2, .w = w, .h = h };
+    var fw = dvui.floatingWindow(@src(), .{ .rect = &r, .resize = .none }, overlayOptions(16).override(.{ .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) } }));
+    defer fw.deinit();
+    var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(12) });
+    defer body.deinit();
+    dvui.labelNoFmt(@src(), "New flow", .{}, .{ .font = dvui.Font.theme(.heading) });
+    var go = false;
+    var cancel = false;
+    for (dvui.events()) |*e| {
+        const inv = keymap.match1(e, kmode("dialog")) orelse continue;
+        switch (inv.action) {
+            kact("dialog.confirm") => go = true,
+            kact("dialog.cancel") => cancel = true,
+            else => continue,
+        }
+        e.handle(@src(), fw.data());
+    }
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+        defer row.deinit();
+        propName(asElement("dialog.new-flow.entry-style"));
+        if (flow_view.props.markupChoice(@src(), new_flow_markup, 0)) |k| new_flow_markup = k;
+    }
+    dvui.labelNoFmt(@src(), "How its text is written. It stays with the flow once written.", .{}, .{ .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) } });
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .{ .y = 8 } });
+        defer row.deinit();
+        keyButton(@src(), "cancel", 0, .{});
+        keyButton(@src(), "make", 0, .{ .style = .highlight });
+        if (dialogAnswered(kact("dialog.confirm"))) go = true;
+        if (dialogAnswered(kact("dialog.cancel"))) cancel = true;
+    }
+    if (cancel) {
+        new_flow_prompt = false;
+        dvui.refresh(null, @src(), null);
+        return;
+    }
+    if (!go) return;
+    new_flow_prompt = false;
+    makeFlow(new_flow_markup);
+}
+
 /// Where the body (all below the title bar) is, device pixels: its corners
 /// are the hot corners.
 var body_px: dvui.Rect.Physical = .{};
@@ -7106,10 +7173,11 @@ pub fn applyTab(p: *ghost_pane.Pane, r: ghost_pane.TabResult) void {
 /// How much of each canvas edge pinned panes cover, logical pixels, so
 /// fitting a view keeps its subject clear of them.
 pub fn overlayInsets() struct { left: f32, right: f32, bottom: f32 } {
-    // Pinned panes stay over the canvas: a fitted view keeps clear of them.
+    // The side panes pinned in take their width out of the central area
+    // (`sideInsets`), so only the bottom ones lie over the views.
     return .{
-        .left = if (tree_pane.pinned and tree_pane.mode == .auto) tree_pane.size + overlay_gap else 0,
-        .right = if (props_pane.pinned and props_pane.mode == .auto) props_pane.size + overlay_gap else 0,
+        .left = 0,
+        .right = 0,
         .bottom = (if (bottom_pane.pinned and bottom_pane.mode == .auto) statusHeight() + overlay_gap else 0) + (if (log_pane.pinned and log_pane.mode == .auto) log_pane.size + overlay_gap else 0),
     };
 }
@@ -7190,6 +7258,7 @@ fn overlays() !void {
     }
     if (export_prompt) exportPrompt();
     if (layout_prompt) layoutPrompt();
+    if (new_flow_prompt) newFlowPrompt();
     if (ext_open_pending and doc.open_parts.items.len > 0 and !doc.state.model.isEmptyPart()) {
         ext_open_pending = false;
         showExtension(wasm_widgets.chosen);
@@ -8841,15 +8910,30 @@ fn panesForView() void {
 }
 
 /// The central region: the views as laid out, or the one maximized.
+/// The widths the side panes pinned in take from the central area
+/// (Mnemopyx, 2026-12-15: an always-shown pane narrows the viewports, as
+/// the Browser did for sheets); an auto-hide pane slides in over them.
+fn sideInsets() struct { left: f32, right: f32 } {
+    return .{
+        .left = if (tree_pane.pinned and tree_pane.mode == .auto and tree_pane.drawn()) tree_pane.size + overlay_gap else 0,
+        .right = if (props_pane.pinned and props_pane.mode == .auto and props_pane.drawn()) props_pane.size + overlay_gap else 0,
+    };
+}
+
 fn viewArea(max_w: f32) void {
     keepWorkedPreview();
-    var box = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .max_size_content = .{ .w = max_w, .h = dvui.max_float_safe } });
-    defer box.deinit();
+    // The whole central region (the panes are placed in it), then the
+    // views' part of it, narrowed by the side panes pinned in.
+    var outer = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .max_size_content = .{ .w = max_w, .h = dvui.max_float_safe } });
+    defer outer.deinit();
     {
         const ns = dvui.windowNaturalScale();
-        const r = box.data().contentRectScale().r;
+        const r = outer.data().contentRectScale().r;
         region_rect = .{ .x = r.x / ns, .y = r.y / ns + tab_strip_h, .w = r.w / ns, .h = @max(0, r.h / ns - tab_strip_h) };
     }
+    const side = sideInsets();
+    var box = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .margin = .{ .x = side.left, .w = side.right } });
+    defer box.deinit();
     tab_hit_n = 0;
     leaf_drawn = @splat(false);
     if (vl.isEmpty()) return emptyViews();
@@ -8873,7 +8957,7 @@ fn viewArea(max_w: f32) void {
 /// content lives in the document, not in views): a quiet note pointing to
 /// the Browser, held in beside it, centred in the room it leaves.
 fn emptyViews() void {
-    var room = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .background = true, .color_fill = .{ .color = colors.titlebar }, .margin = .{ .x = if (tree_pane.drawn()) tree_pane.size + overlay_gap else 0 } });
+    var room = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .background = true, .color_fill = .{ .color = colors.titlebar }, .margin = .{ .x = if (tree_pane.drawn() and sideInsets().left == 0) tree_pane.size + overlay_gap else 0 } });
     defer room.deinit();
     // The splash, the background behind every viewport (Mnemopyx,
     // 2026-12-15), and a line pointing to the Browser.
@@ -10305,7 +10389,7 @@ fn updateModeStack() void {
             if (doc.equation_edit != null) push(&st, &n, kmode("expression-line.run"));
         }
     }
-    if (filePromptOpen() or export_prompt or layout_prompt or canvas_images.image_prompt or doc.constrain_prompt != null or display_window) {
+    if (filePromptOpen() or export_prompt or layout_prompt or new_flow_prompt or canvas_images.image_prompt or doc.constrain_prompt != null or display_window) {
         push(&st, &n, kmode("dialog"));
     } else if (size_window) push(&st, &n, kmode("dialog.calibrate-size"));
     if (browser_pane.browserFocused()) push(&st, &n, kmode("browser"));
@@ -10923,16 +11007,10 @@ pub fn runButtonAction(inv: keymap.Invocation) bool {
         },
         kact("track.flow.take-out") => trackTakeOut(),
         kact("flows.new") => {
-            var nb: [32]u8 = undefined;
-            const name = doc.state.model.freshName(&nb, .flows, "Flow");
-            if (act(.addFlow, .{name})) |id| {
-                doc.state.context = .{ .flow = id };
-                // In the editor's markup language.
-                if (flow_view.view.flow_editor_markup != .latex) doc.hist.join(&doc.state.model, .setFlowMarkup, .{ id, flow_view.view.flow_editor_markup }) catch {};
-                // Straight into its workspace, to be written.
-                flow_view.view.open_flow_pending = id;
-                dvui.refresh(null, @src(), null);
-            } else |_| tell("The flow was not made. ");
+            // Its entry style asked for first: a flow has one from the start.
+            new_flow_prompt = true;
+            new_flow_markup = flow_view.view.flow_editor_markup;
+            dvui.refresh(null, @src(), null);
         },
         kact("flow.remove") => flowRemove(),
         kact("flow.open") => switch (doc.state.context) {
@@ -17339,13 +17417,7 @@ fn startWorkspace(k: usize) void {
         0 => sketch_session.newDrawing(),
         1 => {
             if (!emptyProjectPart()) return;
-            var nb: [32]u8 = undefined;
-            const name = doc.state.model.freshName(&nb, .flows, "Flow");
-            if (act(.addFlow, .{name})) |id| {
-                doc.state.context = .{ .flow = id };
-                if (flow_view.view.flow_editor_markup != .latex) doc.hist.join(&doc.state.model, .setFlowMarkup, .{ id, flow_view.view.flow_editor_markup }) catch {};
-                flow_view.view.open_flow_pending = id;
-            } else |_| tell("The flow was not made. ");
+            makeFlow(flow_view.view.flow_editor_markup);
         },
         2 => {
             // A workbook in a new project (sheets live in projects).

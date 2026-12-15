@@ -1200,8 +1200,9 @@ pub const Flow = struct {
     /// own flow, made when content is first entered on the track itself
     /// (listed with its track, not under Flows).
     first_order: bool = false,
-    /// The markup its runs are written in (the owner, 2026-12-05): LaTeX,
-    /// Markdown (no HTML) or Typst; never converted between, kept with it.
+    /// The entry style its runs are written in (Mnemopyx, 2026-12-05/15):
+    /// LaTeX-style, Markdown (no HTML), Typst-style, RTF-style or none;
+    /// chosen when it is made, kept with it, never converted between.
     markup: Markup = .latex,
 };
 
@@ -3460,7 +3461,7 @@ pub const Model = struct {
     /// checkpoint again. Never saved.
     upgraded: bool = false,
 
-    pub const Error = Allocator.Error || error{ NoRoom, DuplicateDesignator, NoSuchPrototype, NoSuchTile, NoSuchTrack, NoSuchLayer, DuplicateTrack, PrototypeInUse, NoSuchRow, NoSuchItem, NoSuchStyle, BadSize, OffSheet, NotCompliant, ViewCycle, StyleLoop, BadValue, NoSuchObject, BadConstraint, BadJoin, NotFullyConstrained, NotEnclosed, SketchInUse, ReferenceInUse, ProcessInUse, MaterialInUse, NotOnACurve, Sealed, Conflict, InWorkbook } || sketch_.Error;
+    pub const Error = Allocator.Error || error{ NoRoom, DuplicateDesignator, NoSuchPrototype, NoSuchTile, NoSuchTrack, NoSuchLayer, DuplicateTrack, PrototypeInUse, NoSuchRow, NoSuchItem, NoSuchStyle, BadSize, OffSheet, NotCompliant, ViewCycle, StyleLoop, BadValue, NoSuchObject, BadConstraint, BadJoin, NotFullyConstrained, NotEnclosed, SketchInUse, ReferenceInUse, ProcessInUse, MaterialInUse, NotOnACurve, Sealed, Conflict, InWorkbook, FlowHasText } || sketch_.Error;
 
     pub fn init(gpa: Allocator) Model {
         return .{ .arena = .init(gpa) };
@@ -12233,9 +12234,13 @@ pub const Model = struct {
         return if (m.trackFlow(parent, region)) |f| f.markup else .latex;
     }
 
-    /// Flow `id`'s markup language (its runs are not converted).
+    /// Flow `id`'s entry style, set while it holds no text (as it is
+    /// made): once written, changing it would be a translation (Mnemopyx,
+    /// 2026-12-15), so it is refused.
     pub fn setFlowMarkup(m: *Model, id: ObjectId, markup: Markup) Error!void {
         const f = try m.flowById(id);
+        if (f.markup == markup) return;
+        for (f.items.items) |it| if (it.what == .run and it.what.run.content.len > 0) return error.FlowHasText;
         f.markup = markup;
         m.revision += 1;
     }
@@ -14418,7 +14423,7 @@ pub const Model = struct {
             if (line.len == 0) continue;
             var scratch: std.heap.ArenaAllocator = .init(m.arena.child_allocator);
             defer scratch.deinit();
-            const esc = if (markup) line else try edit_.escape(scratch.allocator(), line);
+            const esc = if (markup) line else try edit_.escapeIn(scratch.allocator(), line, m.markupOf(parent, region));
             const items = m.flow(parent, region).items;
             if (pos.index > items.len) return error.NoSuchItem;
             const here = m.runAt(parent, region, pos.index);

@@ -110,15 +110,9 @@ pub fn flowProperties(id: layout.model.ObjectId) void {
         app.propName("Name");
         if (accepted.textField(@src(), f.name, .{ .expand = .horizontal, .id_extra = @backingInt(id) }, .{}, accepted.nonEmpty)) |name| app.act(.renameFlow, .{ id, name }) catch {};
     }
-    {
-        // Its entry style: changed, its text is not converted.
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 4 }, .id_extra = 5 });
-        defer row.deinit();
-        app.propName(app.asElement("flow.markup"));
-        const names = [_][]const u8{ "LaTeX-style", "Markdown (no HTML)", "Typst-style" };
-        var choice: usize = @backingInt(f.markup);
-        if (app.tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 5 })) app.actV(.setFlowMarkup, .{ id, @as(layout.model.Markup, @fromBackingInt(@intCast(choice))) });
-    }
+    // Its entry style, chosen when it was made: changing it would be a
+    // translation (Mnemopyx, 15 Dec), so it is shown, not offered.
+    app.propText(app.asElement("flow.markup"), "{s}", .{f.markup.label()}, 5);
     if (f.tracks.items.len == 0) {
         app.propText("Tracks", "{s}", .{"none: unplaced"}, 2);
     } else for (f.tracks.items, 0..) |tid, k| {
@@ -170,10 +164,22 @@ pub fn galleyProperties(pi: Parent, ri: usize) void {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 3 });
             defer row.deinit();
             app.propName(app.asElement("flow-editor.markup"));
-            const names = [_][]const u8{ "LaTeX-style", "Markdown (no HTML)", "Typst-style" };
-            var choice: usize = @backingInt(flow_view.flow_editor_markup);
-            if (app.tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 3 })) flow_view.setFlowEditorMarkup(@fromBackingInt(@intCast(choice)));
+            if (markupChoice(@src(), flow_view.flow_editor_markup, 3)) |k| flow_view.setFlowEditorMarkup(k);
         }
     }
     if (doc.state.model.trackFlow(pi, ri)) |f| flowProperties(f.id);
+}
+
+/// The entry styles' names, as a choice lists them (`Markup.listed`).
+pub const markup_names = blk: {
+    var n: [layout.model.Markup.listed.len][]const u8 = undefined;
+    for (layout.model.Markup.listed, &n) |k, *o| o.* = k.label();
+    break :blk n;
+};
+
+/// A choice of entry style showing `current`; the one chosen, if changed.
+pub fn markupChoice(src: std.builtin.SourceLocation, current: layout.model.Markup, id_extra: usize) ?layout.model.Markup {
+    var choice: usize = std.mem.indexOfScalar(layout.model.Markup, &layout.model.Markup.listed, current) orelse 0;
+    if (app.tdropdown(src, &markup_names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = id_extra })) return layout.model.Markup.listed[choice];
+    return null;
 }

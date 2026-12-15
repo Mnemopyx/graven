@@ -17,6 +17,7 @@ const std = @import("std");
 const font = @import("graven_font");
 const rendering = @import("render.zig");
 const glyphic = @import("graven_glyphic");
+const rt = @import("graven_richtext");
 const model = @import("model.zig");
 const fonts = @import("fonts.zig");
 
@@ -109,6 +110,11 @@ pub fn renderIn(gpa: Allocator, g: *const glyphic.Engine, faces: []const *Face, 
     var spans: glyphic.entry.Spans = .{};
     switch (language) {
         .latex => try glyphic.latex.parse(&e, &spans, markup, mode),
+        // Read into Graven's own markup first.
+        .rtf, .none => {
+            const own = (if (language == .rtf) rt.rtfRunAsMarkup(a, markup) else rt.plainAsMarkup(a, markup)) catch return error.OutOfMemory;
+            try glyphic.latex.parse(&e, &spans, own, if (mode == .math) .math else .legend);
+        },
         .markdown => try glyphic.latex.parse(&e, &spans, markup, if (mode == .math) .math else .markdown),
         .typst => try glyphic.typst.parse(&e, &spans, markup, if (mode == .math) .math else .legend),
     }

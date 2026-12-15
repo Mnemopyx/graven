@@ -779,19 +779,37 @@ test "letter case of a range" {
 // where what is on changes, bold outside italic.
 
 /// A flow's entry style: LaTeX-style, Markdown (a CommonMark subset, no
-/// HTML) or Typst-style. Styles of entry Graven reads itself, not the
-/// languages' own software (the owner, 2026-12-05).
+/// HTML), Typst-style, RTF-style or none (plain text). Styles of entry
+/// Graven reads itself, not the languages' own software (Mnemopyx,
+/// 2026-12-05). A flow has one from when it is made or loaded; changing it
+/// would be a translation, so it is never changed in place (Mnemopyx,
+/// 2026-12-15). New values go at the end: files name them by tag.
 pub const Markup = enum {
     latex,
     markdown,
     typst,
+    /// RTF's own control words in a run: `\i`/`\i0` italic, `\b`/`\b0`
+    /// bold, `\\`, `\{` and `\}` escaped; text in UTF-8.
+    rtf,
+    /// Plain text: every character as itself, no emphasis.
+    none,
+
+    /// In the order a choice lists them.
+    pub const listed = [_]Markup{ .markdown, .latex, .typst, .rtf, .none };
 
     pub fn label(k: Markup) []const u8 {
         return switch (k) {
             .latex => "LaTeX-style",
             .markdown => "Markdown",
             .typst => "Typst-style",
+            .rtf => "RTF-style",
+            .none => "None (plain text)",
         };
+    }
+
+    /// Whether its text can carry emphasis.
+    pub fn hasEmphasis(k: Markup) bool {
+        return k != .none;
     }
 
     fn italicMark(k: Markup) []const u8 {
@@ -802,12 +820,39 @@ pub const Markup = enum {
     }
 };
 
+/// Plain `text` as markup in `k` that reads back as it.
+pub fn escapeIn(a: Allocator, text: []const u8, k: Markup) Allocator.Error![]u8 {
+    const special: []const u8 = switch (k) {
+        .latex => return escape(a, text),
+        .none => return a.dupe(u8, text),
+        .markdown => "\\*_$",
+        .typst => "\\*_$#",
+        .rtf => "\\{}",
+    };
+    var out: std.ArrayList(u8) = .empty;
+    for (text) |c| {
+        if (std.mem.indexOfScalar(u8, special, c) != null) try out.append(a, '\\');
+        try out.append(a, c);
+    }
+    return out.items;
+}
+
 const DAtom = struct { start: u32, end: u32, italic: bool, bold: bool };
 
-/// What a delimiter at `i` in `src` is: its length and the emphasis it
-/// toggles; null for none.
-fn delimiterAt(src: []const u8, i: usize, k: Markup) ?struct { len: u32, which: Emphasis } {
+/// What a delimiter at `i` in `src` is: its length, the emphasis it
+/// changes, and what it sets it to (null: toggles it); null for none.
+fn delimiterAt(src: []const u8, i: usize, k: Markup) ?struct { len: u32, which: Emphasis, set: ?bool = null } {
     const c = src[i];
+    if (k == .rtf) {
+        // \i, \i0, \b, \b0, ended by a non-letter; a space after is part of it.
+        if (c != '\\' or i + 1 >= src.len or (src[i + 1] != 'i' and src[i + 1] != 'b')) return null;
+        var e = i + 2;
+        const off = e < src.len and src[e] == '0';
+        if (off) e += 1;
+        if (e < src.len and (std.ascii.isAlphanumeric(src[e]) or src[e] == '-')) return null;
+        if (e < src.len and src[e] == ' ') e += 1;
+        return .{ .len = @intCast(e - i), .which = if (src[i + 1] == 'b') .bold else .italic, .set = !off };
+    }
     if (c != '*' and c != '_') return null;
     if (k == .typst) return .{ .len = 1, .which = if (c == '*') .bold else .italic };
     const double = i + 1 < src.len and src[i + 1] == c;
@@ -816,8 +861,30 @@ fn delimiterAt(src: []const u8, i: usize, k: Markup) ?struct { len: u32, which: 
     return .{ .len = if (double) 2 else 1, .which = if (double) .bold else .italic };
 }
 
-/// `src`'s atoms (Markdown or Typst), and the emphasis on at each byte
-/// boundary is found by `stateAt`.
+/// Applies delimiter `d` to the emphasis on.
+fn applyDelimiter(d: anytype, italic: *bool, bold: *bool) void {
+    const flag = if (d.which == .bold) bold else italic;
+    flag.* = d.set orelse !flag.*;
+}
+
+/// Where the atom at `i` (not a delimiter) ends: an escape, a control word
+/// (RTF, kept whole, shown as nothing), math between dollars, or one
+/// character.
+fn atomEnd(src: []const u8, i: usize, k: Markup) usize {
+    if (k == .rtf and src[i] == '\\' and i + 1 < src.len and std.ascii.isAlphabetic(src[i + 1])) {
+        var e = i + 1;
+        while (e < src.len and std.ascii.isAlphabetic(src[e])) e += 1;
+        if (e < src.len and src[e] == '-') e += 1;
+        while (e < src.len and std.ascii.isDigit(src[e])) e += 1;
+        if (e < src.len and src[e] == ' ') e += 1;
+        return e;
+    }
+    if (src[i] == '\\' and i + 1 < src.len) return i + 2;
+    if (src[i] == '$' and k != .rtf) return if (std.mem.indexOfScalarPos(u8, src, i + 1, '$')) |e| e + 1 else src.len;
+    return @min(src.len, i + (std.unicode.utf8ByteSequenceLength(src[i]) catch 1));
+}
+
+/// `src`'s atoms (Markdown, Typst or RTF), each with the emphasis on at it.
 fn delimitedAtoms(a: Allocator, src: []const u8, k: Markup) Allocator.Error![]DAtom {
     var out: std.ArrayList(DAtom) = .empty;
     var italic = false;
@@ -825,23 +892,31 @@ fn delimitedAtoms(a: Allocator, src: []const u8, k: Markup) Allocator.Error![]DA
     var i: usize = 0;
     while (i < src.len) {
         if (delimiterAt(src, i, k)) |d| {
-            if (d.which == .bold) bold = !bold else italic = !italic;
+            applyDelimiter(d, &italic, &bold);
             i += d.len;
             continue;
         }
-        var end = i + 1;
-        if (src[i] == '\\' and i + 1 < src.len) {
-            end = i + 2;
-        } else if (src[i] == '$') {
-            end = if (std.mem.indexOfScalarPos(u8, src, i + 1, '$')) |e| e + 1 else src.len;
-        } else {
-            end = i + (std.unicode.utf8ByteSequenceLength(src[i]) catch 1);
-            end = @min(end, src.len);
-        }
+        const end = atomEnd(src, i, k);
         try out.append(a, .{ .start = @intCast(i), .end = @intCast(end), .italic = italic, .bold = bold });
         i = end;
     }
     return out.items;
+}
+
+/// A run's text as shown (in a delimited markup or RTF): each atom with
+/// what it shows (an escape's character; nothing for a control word) and
+/// its emphasis.
+pub const ShownAtom = struct { start: u32, end: u32, shown: []const u8, italic: bool, bold: bool };
+
+pub fn shownAtoms(a: Allocator, src: []const u8, k: Markup) Allocator.Error![]ShownAtom {
+    const atoms = try delimitedAtoms(a, src, k);
+    const out = try a.alloc(ShownAtom, atoms.len);
+    for (atoms, out) |at, *o| {
+        const t = src[at.start..at.end];
+        const shown = if (t.len >= 2 and t[0] == '\\') (if (std.ascii.isAlphabetic(t[1])) "" else t[1..2]) else t;
+        o.* = .{ .start = at.start, .end = at.end, .shown = shown, .italic = at.italic, .bold = at.bold };
+    }
+    return out;
 }
 
 /// The emphasis on at byte `at` (after the delimiters before it).
@@ -851,17 +926,23 @@ fn delimitedStateAt(src: []const u8, at: u32, k: Markup) [2]bool {
     var i: usize = 0;
     while (i < src.len and i < at) {
         if (delimiterAt(src, i, k)) |d| {
-            if (d.which == .bold) bold = !bold else italic = !italic;
+            applyDelimiter(d, &italic, &bold);
             i += d.len;
             continue;
         }
-        i += 1;
+        i = atomEnd(src, i, k);
     }
     return .{ italic, bold };
 }
 
 /// Writes the delimiters that take emphasis from `from` to `to`.
 fn transition(a: Allocator, out: *std.ArrayList(u8), from: [2]bool, to: [2]bool, k: Markup) Allocator.Error!void {
+    if (k == .rtf) {
+        // Set, not toggled: each mark says what it turns to.
+        if (from[1] != to[1]) try out.appendSlice(a, if (to[1]) "\\b " else "\\b0 ");
+        if (from[0] != to[0]) try out.appendSlice(a, if (to[0]) "\\i " else "\\i0 ");
+        return;
+    }
     var it = from[0];
     if (it and (!to[0] or from[1] != to[1])) {
         try out.appendSlice(a, k.italicMark());
@@ -878,6 +959,7 @@ fn flagOf(e: Emphasis) usize {
 /// `setEmphasis` in a delimited markup (Markdown, Typst).
 pub fn setEmphasisIn(a: Allocator, src: []const u8, from: u32, to: u32, e: Emphasis, on: bool, k: Markup) Allocator.Error!Emphasized {
     if (k == .latex) return setEmphasis(a, src, from, to, e, on);
+    if (k == .none) return .{ .src = try a.dupe(u8, src), .from = from, .to = to };
     const atoms = try delimitedAtoms(a, src, k);
     var out: std.ArrayList(u8) = .empty;
     var state: [2]bool = .{ false, false };
@@ -920,12 +1002,14 @@ pub fn setEmphasisIn(a: Allocator, src: []const u8, from: u32, to: u32, e: Empha
 /// `emphasisAt` in any markup.
 pub fn emphasisAtIn(a: Allocator, src: []const u8, at: u32, e: Emphasis, k: Markup) Allocator.Error!bool {
     if (k == .latex) return emphasisAt(a, src, at, e);
+    if (k == .none) return false;
     return delimitedStateAt(src, at, k)[flagOf(e)];
 }
 
 /// `emphasisAll` in any markup.
 pub fn emphasisAllIn(a: Allocator, src: []const u8, from: u32, to: u32, e: Emphasis, k: Markup) Allocator.Error!bool {
     if (k == .latex) return emphasisAll(a, src, from, to, e);
+    if (k == .none) return false;
     var any = false;
     for (try delimitedAtoms(a, src, k)) |at| {
         if (at.start < from or at.start >= to) continue;
@@ -939,6 +1023,7 @@ pub fn emphasisAllIn(a: Allocator, src: []const u8, from: u32, to: u32, e: Empha
 /// split closed in the first part and opened again in the second.
 pub fn splitAtIn(a: Allocator, src: []const u8, offset: u32, k: Markup) Allocator.Error!?[2][]u8 {
     if (k == .latex) return splitAt(a, src, offset);
+    if (k == .none) return .{ try a.dupe(u8, src[0..offset]), try a.dupe(u8, src[offset..]) };
     // Not inside an escape or math.
     for (try delimitedAtoms(a, src, k)) |at| if (offset > at.start and offset < at.end) return null;
     const s = delimitedStateAt(src, offset, k);

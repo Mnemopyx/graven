@@ -134,6 +134,46 @@ pub fn writeMarkup(w: *std.Io.Writer, spans: []const Span) std.Io.Writer.Error!v
     }
 }
 
+/// A run written RTF-style (a flow's entry style: RTF control words, text
+/// in UTF-8, no header) as Graven markup: read by the RTF reader, its
+/// spans written by `writeMarkup`; paragraphs it breaks into joined by a
+/// space. `a`: an arena suits.
+pub fn rtfRunAsMarkup(a: std.mem.Allocator, run: []const u8) (std.mem.Allocator.Error || std.Io.Writer.Error)![]u8 {
+    var src: std.Io.Writer.Allocating = .init(a);
+    try src.writer.writeAll("{\\rtf1 ");
+    // Characters past ASCII as \uN? (the reader reads bytes as code page 1252).
+    var it = std.unicode.Utf8View.initUnchecked(run).iterator();
+    while (it.nextCodepoint()) |cp| {
+        if (cp < 0x80) {
+            try src.writer.writeByte(@intCast(cp));
+        } else if (cp <= 0xFFFF) {
+            try src.writer.print("\\u{d}?", .{@as(i16, @bitCast(@as(u16, @intCast(cp))))});
+        } else {
+            // A surrogate pair.
+            const v = cp - 0x10000;
+            try src.writer.print("\\u{d}?\\u{d}?", .{ @as(i16, @bitCast(@as(u16, @intCast(0xD800 + (v >> 10))))), @as(i16, @bitCast(@as(u16, @intCast(0xDC00 + (v & 0x3FF))))) });
+        }
+    }
+    try src.writer.writeByte('}');
+    const d = rtf.read(a, src.written()) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.NotRtf => unreachable,
+    };
+    var out: std.Io.Writer.Allocating = .init(a);
+    for (d.paragraphs, 0..) |p, k| {
+        if (k > 0) try out.writer.writeByte(' ');
+        try writeMarkup(&out.writer, p.spans);
+    }
+    return out.written();
+}
+
+/// Plain text (a flow with no entry style) as Graven markup.
+pub fn plainAsMarkup(a: std.mem.Allocator, text: []const u8) std.Io.Writer.Error![]u8 {
+    var out: std.Io.Writer.Allocating = .init(a);
+    try escape(&out.writer, text);
+    return out.written();
+}
+
 /// `text` as markup that reads back as itself.
 pub fn escape(w: *std.Io.Writer, text: []const u8) std.Io.Writer.Error!void {
     var it = std.unicode.Utf8Iterator{ .bytes = text, .i = 0 };
@@ -177,4 +217,11 @@ test "spans become markup, escaped, in their variants' commands" {
 
 test {
     _ = rtf;
+}
+
+test "an RTF-style run as markup" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const m = try rtfRunAsMarkup(arena.allocator(), "The \\i brown\\i0  fox \\{é\\}");
+    try std.testing.expectEqualStrings("The \\textit{brown} fox \\{é\\}", m);
 }
