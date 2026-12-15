@@ -218,6 +218,12 @@ pub fn hashOf(bytes: []const u8) [32]u8 {
     return sum;
 }
 
+/// What a log for file `bytes` is recorded against: an archive's entry
+/// hashes (`archive.entriesKey`), else the whole file's SHA-256.
+pub fn baseOf(bytes: []const u8) [32]u8 {
+    return history.entriesKey(gpa(), bytes) orelse hashOf(bytes);
+}
+
 /// The file at `path` as it is now: the open part's base. (After an open,
 /// a save, or anything else that wrote it.)
 pub fn noteBase(path: []const u8) void {
@@ -227,7 +233,7 @@ pub fn noteBase(path: []const u8) void {
         return;
     };
     defer a.free(bytes);
-    doc.log_base = hashOf(bytes);
+    doc.log_base = baseOf(bytes);
 }
 
 /// The log's name for the open part: from its file's path, or a random
@@ -381,7 +387,7 @@ pub fn recover(a: std.mem.Allocator, path: []const u8, bytes: []const u8) ?[]u8 
         gpa().free(f.log);
         return null;
     };
-    if (!std.mem.eql(u8, &l.base, &hashOf(bytes))) {
+    if (!std.mem.eql(u8, &l.base, &baseOf(bytes))) {
         setAside(f.log);
         app.tell("Unsaved changes were found for this file, recorded against an earlier version of it; the file has changed since, so they were not applied (kept in the work folder's set-aside folder). ");
         return null;

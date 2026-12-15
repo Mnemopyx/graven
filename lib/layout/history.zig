@@ -886,6 +886,7 @@ pub const wrote = file.wrote;
 pub const fileIsAsLeft = file.fileIsAsLeft;
 pub const fileBytes = file.fileBytes;
 pub const archiveBytes = file.archiveBytes;
+pub const entriesKey = native.archive.entriesKey;
 pub const Unsaved = file.Unsaved;
 pub const Opened = file.Opened;
 pub const openFile = file.openFile;

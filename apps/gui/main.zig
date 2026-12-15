@@ -4475,7 +4475,7 @@ fn writeTo(path: []const u8, kind: history.WriteKind, force: bool) bool {
     // log is recorded against from now on is what was written.
     doc.hist.markSaved();
     doc.hist.file = null;
-    doc.log_base = staged_save.hashOf(bytes);
+    doc.log_base = recovery_log.baseOf(bytes);
     doc.log_fresh = false;
     doc.logged = null;
     recovery_log.dropCurrent();

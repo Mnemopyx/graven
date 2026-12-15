@@ -55,6 +55,31 @@ pub fn hashOf(bytes: []const u8) [32]u8 {
     return h;
 }
 
+/// What a recovery log is recorded against: the SHA-256 of the
+/// manifest's entries in order (each name and its SHA-256), so a log
+/// applies only while every entry is as it was, whatever else in the
+/// container (dates, order of bytes, metadata) changed. Null when
+/// `bytes` is not Graven's archive.
+pub fn entriesKey(gpa: Allocator, bytes: []const u8) ?[32]u8 {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    var doc = manifestOf(arena.allocator(), bytes) catch return null;
+    var h = Sha256.init(.{});
+    var key_buf: [64]u8 = undefined;
+    var n: usize = 1;
+    while (true) : (n += 1) {
+        const name = str(&doc, std.fmt.bufPrint(&key_buf, "entry.{d}.name", .{n}) catch unreachable);
+        if (name.len == 0) break;
+        const sum = str(&doc, std.fmt.bufPrint(&key_buf, "entry.{d}.sha256", .{n}) catch unreachable);
+        h.update(name);
+        h.update("\x00");
+        h.update(sum);
+        h.update("\n");
+    }
+    if (n == 1) return null;
+    return h.finalResult();
+}
+
 /// The archive of model `m`, its metadata and the app's views (may be
 /// empty), allocated from `gpa`.
 pub fn write(gpa: Allocator, m: *const model.Model, meta: Meta, views: []const u8) Allocator.Error![]u8 {
