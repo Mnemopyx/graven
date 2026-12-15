@@ -58,6 +58,17 @@ pub fn at(sts: []const Stop, p: FlowPos) ?usize {
 
 /// Whether source byte `at` falls inside one of characters `cs`, past its
 /// start (an accent on its letter).
+/// The first of `cs` (in order) starting at or after `byte`.
+fn charsFrom(cs: []const edit.Char, byte: u32) usize {
+    var lo: usize = 0;
+    var hi: usize = cs.len;
+    while (lo < hi) {
+        const mid = (lo + hi) / 2;
+        if (cs[mid].start < byte) lo = mid + 1 else hi = mid;
+    }
+    return lo;
+}
+
 fn insideChar(cs: []const edit.Char, byte: u32) bool {
     for (cs) |c| {
         if (c.start < byte and byte < c.end) return true;
@@ -67,21 +78,35 @@ fn insideChar(cs: []const edit.Char, byte: u32) bool {
 }
 
 /// The placed track of flow (`fp`, `fr`) in `pl` nearest point `p`.
-fn trackHolding(pl: *const place.Placed, fp: Parent, fr: usize, p: geom.Point) ?place.PlacedTrack {
-    var best: ?place.PlacedTrack = null;
+/// `hint`: the track the last label was on, tried first (labels come in
+/// order, many to a line: looking through every line for each was the
+/// galley's cost squared). Set to the track found.
+fn trackHolding(pl: *const place.Placed, fp: Parent, fr: usize, p: geom.Point, hint: *?usize) ?place.PlacedTrack {
+    const dist = struct {
+        fn f(t: place.PlacedTrack, q: geom.Point) f64 {
+            const b = t.unmapped();
+            const dy = if (q.y < b.y0) b.y0 - q.y else if (q.y > b.y1) q.y - b.y1 else 0;
+            const dx = if (q.x < b.x0) b.x0 - q.x else if (q.x > b.x1) q.x - b.x1 else 0;
+            return dx + dy;
+        }
+    }.f;
+    if (hint.*) |h| if (h < pl.tracks.len) {
+        const t = pl.tracks[h];
+        if (t.flow_parent.eql(fp) and t.region == fr and dist(t, p) == 0) return t;
+    };
+    var best: ?usize = null;
     var best_d: f64 = std.math.inf(f64);
-    for (pl.tracks) |t| {
+    for (pl.tracks, 0..) |t, i| {
         if (!t.flow_parent.eql(fp) or t.region != fr) continue;
-        const b = t.unmapped();
-        const dy = if (p.y < b.y0) b.y0 - p.y else if (p.y > b.y1) p.y - b.y1 else 0;
-        const dx = if (p.x < b.x0) b.x0 - p.x else if (p.x > b.x1) p.x - b.x1 else 0;
-        const d = dx + dy;
+        const d = dist(t, p);
         if (d < best_d) {
             best_d = d;
-            best = t;
+            best = i;
+            if (d == 0) break;
         }
     }
-    return best;
+    hint.* = best;
+    return if (best) |i| pl.tracks[i] else null;
 }
 
 /// Every place the caret can stop in the flow of track `fr` of `fp` (the
@@ -92,7 +117,13 @@ pub fn stops(a: Allocator, m: *const model.Model, solved: []const place.Placed, 
     if (!m.hasParent(fp) or fr >= m.regionsIn(fp).len) return &.{};
     const items = m.flowItems(fp, fr);
     var last: ?Stop = null;
+    // A run's characters and emphasis edges, made once per run (a run is
+    // set as many pieces, a word each: made per piece, a long paragraph
+    // cost its length squared, and a pasted chapter hung the editor).
+    var chars_of: std.AutoHashMapUnmanaged(usize, []const edit.Char) = .empty;
+    var edges_of: std.AutoHashMapUnmanaged(usize, []const u32) = .empty;
     for (solved, 0..) |*pl, k| {
+        var hint: ?usize = null;
         const pi = m.parentAt(k);
         for (pl.items) |it| {
             if (!it.flow_parent.eql(fp) or it.region != fr or it.index >= items.len) continue;
@@ -116,7 +147,7 @@ pub fn stops(a: Allocator, m: *const model.Model, solved: []const place.Placed, 
             if (!r.parent.eql(fp) or r.region != fr or r.item >= items.len or items[r.item].what != .run) continue;
             const run = items[r.item].what.run;
             const content = run.content;
-            const t = trackHolding(pl, fp, fr, l.at()) orelse continue;
+            const t = trackHolding(pl, fp, fr, l.at(), &hint) orelse continue;
             const piece_end = r.from + r.len;
             const add = struct {
                 fn f(lst: *std.ArrayList(Stop), al: Allocator, item: usize, off: u32, len: usize, parent: Parent, seg: usize, along: f64, edge: bool) Allocator.Error!void {
@@ -127,7 +158,14 @@ pub fn stops(a: Allocator, m: *const model.Model, solved: []const place.Placed, 
             // Its characters (grapheme clusters: a letter and its accents
             // are one), for text: no stop inside one, and one at each
             // start, inside a ligature too.
-            const cs: []const edit.Char = if (run.equation) &.{} else try edit.chars(a, content, false);
+            const all_cs: []const edit.Char = if (run.equation) &.{} else if (chars_of.get(r.item)) |got| got else blk: {
+                const made = try edit.chars(a, content, false);
+                try chars_of.put(a, r.item, made);
+                break :blk made;
+            };
+            // Only this piece's characters (they are in order), and the one
+            // a piece may start inside.
+            const cs = all_cs[charsFrom(all_cs, r.from) -| 1 .. charsFrom(all_cs, piece_end)];
             for (l.render.items) |ri| switch (ri) {
                 .glyph => |g| {
                     if (g.source < r.from or g.source >= piece_end) continue;
@@ -148,7 +186,11 @@ pub fn stops(a: Allocator, m: *const model.Model, solved: []const place.Placed, 
                     if (s < r.from or s >= piece_end) continue;
                     if (l.render.caret(s)) |cr| try add(&list, a, r.item, s, content.len, pi, t.track, l.at().x + cr.x - t.unmapped().x0, false);
                 }
-            } else for (try edit.emphasisEdges(a, content)) |s| {
+            } else for (if (edges_of.get(r.item)) |got| got else blk: {
+                const made = try edit.emphasisEdges(a, content);
+                try edges_of.put(a, r.item, made);
+                break :blk made;
+            }) |s| {
                 // Either side of a change of emphasis: shown where the next
                 // stop is (set below).
                 if (s < r.from or s >= piece_end) continue;

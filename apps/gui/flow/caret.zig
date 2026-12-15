@@ -323,8 +323,30 @@ const Motion = layout.caret.Motion;
 /// Every place the cursor can stop in the flow of track `fr` of panel `fp`
 /// (the first of its thread), in order, from the last solve.
 pub fn flowStops(fp: Parent, fr: usize) []Stop {
-    return layout.caret.stops(dvui.currentWindow().arena(), &doc.state.model, doc.state.solved.items, fp, fr) catch &.{};
+    const key: StopsKey = .{ .fp = fp, .fr = fr, .serial = app.solve_serial, .revision = doc.state.model.revision, .generation = doc.doc_generation };
+    if (stops_kept) |k| if (std.meta.eql(k.key, key)) return k.stops;
+    const gpa = std.heap.c_allocator;
+    const worked = layout.caret.stops(dvui.currentWindow().arena(), &doc.state.model, doc.state.solved.items, fp, fr) catch return &.{};
+    const made = gpa.dupe(Stop, worked) catch return worked;
+    // The one replaced is freed a frame later: a caller may still hold it.
+    const frame = dvui.currentWindow().frame_time_ns;
+    if (stops_retired_frame != frame) {
+        for (stops_retired.items) |r| gpa.free(r);
+        stops_retired.clearRetainingCapacity();
+        stops_retired_frame = frame;
+    }
+    if (stops_kept) |k| stops_retired.append(gpa, k.stops) catch gpa.free(k.stops);
+    stops_kept = .{ .key = key, .stops = made };
+    return made;
 }
+
+/// The last flow's stops, kept while its layout is the same: a long flow's
+/// take a large part of a second to work out, and every caret key and the
+/// reveal after it asked again.
+const StopsKey = struct { fp: Parent, fr: usize, serial: u64, revision: u64, generation: u64 };
+var stops_kept: ?struct { key: StopsKey, stops: []Stop } = null;
+var stops_retired: std.ArrayList([]Stop) = .empty;
+var stops_retired_frame: i128 = 0;
 
 /// The stop for flow position (`index`, `offset`): its own, else the last
 /// before it.

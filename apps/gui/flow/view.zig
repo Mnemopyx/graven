@@ -127,6 +127,8 @@ fn fitGalley(area: dvui.Rect.Physical) void {
 /// The galley's text, as DVUI lays it out: where each flow item starts in
 /// it (its gap's space before), for the flow cursor both ways.
 var galley_text: std.ArrayList(u8) = .empty;
+/// What the galley laid out last frame (its text, spans, size, width), hashed.
+var galley_layout_key: u64 = 0;
 
 /// Where in the flow each byte shown is (item, offset into its markup).
 var galley_pos: std.ArrayList(layout.model.FlowPos) = .empty;
@@ -360,7 +362,17 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
     const m: f32 = galley_margin;
     const left = m + (free.x - content.x) / ns;
     const right = m + ((content.x + content.w) - (free.x + free.w)) / ns;
-    var tl = dvui.textLayout(@src(), .{ .selection = &galley_sel, .break_lines = true, .focused = active and in_galley }, .{
+    // The same text, spans, size and width as last frame: DVUI lays out
+    // only what shows (a long flow laid out whole each frame took seconds
+    // a key).
+    var h = std.hash.Wyhash.init(0);
+    h.update(galley_text.items);
+    h.update(std.mem.sliceAsBytes(spans.items));
+    h.update(std.mem.asBytes(&[_]f32{ font.size, left, right, box.data().contentRect().w }));
+    const layout_key = h.final();
+    const same_layout = layout_key == galley_layout_key;
+    galley_layout_key = layout_key;
+    var tl = dvui.textLayout(@src(), .{ .selection = &galley_sel, .break_lines = true, .focused = active and in_galley, .cache_layout = same_layout }, .{
         .expand = .both,
         .margin = .{ .x = left, .y = m, .w = right, .h = m },
         .padding = .{},

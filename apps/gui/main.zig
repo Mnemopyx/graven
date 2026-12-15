@@ -3074,10 +3074,15 @@ fn listFonts(gpa: std.mem.Allocator) ![]Font {
     return list.toOwnedSlice(gpa);
 }
 
+/// Counts layouts (`solvePanels`): what is worked out from `State.solved`
+/// is kept while it stays the same (the flow's caret stops).
+pub var solve_serial: u64 = 0;
+
 /// Every workspace and panel laid out at once (`State.solved`), threads
 /// entering where they did when last worked out (`thread_entries`).
 fn solvePanels(labels: *layout.Labels) !void {
     clearPlaced();
+    solve_serial += 1;
     for (0..doc.state.model.parentCount()) |k| {
         try doc.state.solved.append(doc.state.gpa, try layout.place.solveWith(doc.state.gpa, &doc.state.model, doc.state.model.parentAt(k), labels, doc.thread_entries));
     }
