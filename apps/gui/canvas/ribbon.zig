@@ -141,6 +141,15 @@ fn solidView() bool {
 }
 
 pub const states = std.StaticStringMap(ribbon_tiles.StateFn).initComptime(.{
+    // Only Native and plain-text flows export as RTF; a markup's would
+    // be a translation.
+    .{ "flow.export-rtf", struct {
+        fn f(_: *const ui.Tile) State {
+            const id = app.contextFlow() orelse return .{ .applies = false };
+            const fi = doc.state.model.flowIndex(id) orelse return .{ .applies = false };
+            return .{ .applies = doc.state.model.flows.items[fi].markup.isPlain() };
+        }
+    }.f },
     .{ "tool.constrain", struct {
         fn f(_: *const ui.Tile) State {
             return lit(doc.state.tool == .constrain);

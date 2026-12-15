@@ -4711,6 +4711,16 @@ pub fn exportDir() []const u8 {
     return if (doc.file_path) |fp| (std.fs.path.dirname(fp) orelse "") else "";
 }
 
+/// The flow the context is about: a flow chosen, a track's (the galley's
+/// own in its workspace).
+pub fn contextFlow() ?ObjectId {
+    return switch (doc.state.context) {
+        .flow => |id| id,
+        .region => |r| if (doc.state.model.trackFlow(r.parent, r.region)) |f| f.id else null,
+        else => if (flow_view.view.galleyShown()) doc.state.model.spaces.items[doc.shown_space].galley else null,
+    };
+}
+
 /// Flow `id` (Native or plain) written as RTF where exports go, named
 /// after it; what RTF could not hold said.
 fn exportFlowRtf(id: ObjectId) void {
@@ -4719,6 +4729,10 @@ fn exportFlowRtf(id: ObjectId) void {
     const a = arena.allocator();
     const fi = doc.state.model.flowIndex(id) orelse return;
     const name = doc.state.model.flows.items[fi].name;
+    if (!doc.state.model.flows.items[fi].markup.isPlain()) {
+        tell("Only a Native or plain-text flow exports as RTF: a markup's would need translating. ");
+        return;
+    }
     const out = layout.import.richOut(a, &doc.state.model, id) catch {
         tell("The flow could not be exported. ");
         return;
@@ -11083,10 +11097,7 @@ pub fn runButtonAction(inv: keymap.Invocation) bool {
             } else |_| tell("The flow was not changed. "),
             else => return false,
         },
-        kact("flow.export-rtf") => switch (doc.state.context) {
-            .flow => |id| exportFlowRtf(id),
-            else => return false,
-        },
+        kact("flow.export-rtf") => exportFlowRtf(contextFlow() orelse return false),
         kact("panel.edit") => switch (doc.state.context) {
             .panel => |pi| if (doc.panel_edit == null) canvas_panel_edit.enterPanelEdit(pi),
             else => return false,

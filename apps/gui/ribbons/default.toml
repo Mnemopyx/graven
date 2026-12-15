@@ -42,6 +42,8 @@ sheet = [
     "sheet.cell.name-tiles-by-their-first-legend", "|",
     "sheet.open-it-beside-the-canvas",
 ]
+# A flow's workspace (its galley): the flow's own verbs.
+flow = ["flows.new", "|", "flow.export-rtf"]
 plan = [
     "plan.add-an-operation", "|",
     "plan.checks.check-this-plan", "plan.checks.clear-results", "|",
@@ -402,6 +404,13 @@ entypo = "check"
 
 [tile."plan.checks.clear-results"]
 entypo = "erase"
+
+[tile."flows.new"]
+entypo = "new"
+
+[tile."flow.export-rtf"]
+entypo = "export"
+state = "flow.export-rtf"
 
 [tile."plan.write-files-for-this-plan"]
 entypo = "save"

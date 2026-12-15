@@ -12,6 +12,7 @@
 const app = @import("../main.zig");
 const doc = @import("../doc.zig");
 const ribbon_tiles = @import("../ribbon_tiles.zig");
+const flow_view = @import("../flow/root.zig");
 
 /// The ribbon configuration the active view shows (its name in the
 /// layout's [view]); null for a view with no ribbon.
@@ -20,7 +21,7 @@ pub fn ribbonConfiguration() ?[]const u8 {
         .sheet => "sheet",
         .manufacture => "plan",
         .home, .extension, .settings => null,
-        .canvas => if (doc.sketch_edit != null) "sketch" else "canvas",
+        .canvas => if (doc.sketch_edit != null) "sketch" else if (flow_view.view.galleyShown()) "flow" else "canvas",
     };
 }
 
