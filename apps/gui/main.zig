@@ -6882,6 +6882,73 @@ fn layoutPrompt() void {
     dvui.refresh(null, @src(), null);
 }
 
+/// Text › New flow is asking for the new flow's entry style.
+var new_flow_prompt = false;
+var new_flow_markup: layout.model.Markup = .latex;
+
+/// A new first-order flow written in entry style `markup`, chosen and
+/// opened in its workspace to be written.
+fn makeFlow(markup: layout.model.Markup) void {
+    var nb: [32]u8 = undefined;
+    const name = doc.state.model.freshName(&nb, .flows, "Flow");
+    if (act(.addFlow, .{name})) |id| {
+        doc.state.context = .{ .flow = id };
+        // Its entry style, in the same step: fixed from here on.
+        if (markup != .latex) doc.hist.join(&doc.state.model, .setFlowMarkup, .{ id, markup }) catch {};
+        flow_view.view.open_flow_pending = id;
+        dvui.refresh(null, @src(), null);
+    } else |_| tell("The flow was not made. ");
+}
+
+fn newFlowPrompt() void {
+    const saved_group = pushGroup("dialog.new-flow");
+    defer popGroup(saved_group);
+    const c = region_rect;
+    if (c.w <= 0 or c.h <= 0) return;
+    const w: f32 = 440;
+    const h: f32 = 190;
+    var r: dvui.Rect = .{ .x = c.x + (c.w - w) / 2, .y = c.y + (c.h - h) / 2, .w = w, .h = h };
+    var fw = dvui.floatingWindow(@src(), .{ .rect = &r, .resize = .none }, overlayOptions(16).override(.{ .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) } }));
+    defer fw.deinit();
+    var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(12) });
+    defer body.deinit();
+    dvui.labelNoFmt(@src(), "New flow", .{}, .{ .font = dvui.Font.theme(.heading) });
+    var go = false;
+    var cancel = false;
+    for (dvui.events()) |*e| {
+        const inv = keymap.match1(e, kmode("dialog")) orelse continue;
+        switch (inv.action) {
+            kact("dialog.confirm") => go = true,
+            kact("dialog.cancel") => cancel = true,
+            else => continue,
+        }
+        e.handle(@src(), fw.data());
+    }
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+        defer row.deinit();
+        propName(asElement("dialog.new-flow.entry-style"));
+        if (flow_view.props.markupChoice(@src(), new_flow_markup, 0)) |k| new_flow_markup = k;
+    }
+    dvui.labelNoFmt(@src(), "How its text is written. It stays with the flow once written.", .{}, .{ .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) } });
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .{ .y = 8 } });
+        defer row.deinit();
+        keyButton(@src(), "cancel", 0, .{});
+        keyButton(@src(), "make", 0, .{ .style = .highlight });
+        if (dialogAnswered(kact("dialog.confirm"))) go = true;
+        if (dialogAnswered(kact("dialog.cancel"))) cancel = true;
+    }
+    if (cancel) {
+        new_flow_prompt = false;
+        dvui.refresh(null, @src(), null);
+        return;
+    }
+    if (!go) return;
+    new_flow_prompt = false;
+    makeFlow(new_flow_markup);
+}
+
 /// Where the body (all below the title bar) is, device pixels: its corners
 /// are the hot corners.
 var body_px: dvui.Rect.Physical = .{};
@@ -7189,6 +7256,7 @@ fn overlays() !void {
     }
     if (export_prompt) exportPrompt();
     if (layout_prompt) layoutPrompt();
+    if (new_flow_prompt) newFlowPrompt();
     if (ext_open_pending and doc.open_parts.items.len > 0 and !doc.state.model.isEmptyPart()) {
         ext_open_pending = false;
         showExtension(wasm_widgets.chosen);
@@ -10302,7 +10370,7 @@ fn updateModeStack() void {
             if (doc.equation_edit != null) push(&st, &n, kmode("expression-line.run"));
         }
     }
-    if (filePromptOpen() or export_prompt or layout_prompt or canvas_images.image_prompt or doc.constrain_prompt != null or display_window) {
+    if (filePromptOpen() or export_prompt or layout_prompt or new_flow_prompt or canvas_images.image_prompt or doc.constrain_prompt != null or display_window) {
         push(&st, &n, kmode("dialog"));
     } else if (size_window) push(&st, &n, kmode("dialog.calibrate-size"));
     if (browser_pane.browserFocused()) push(&st, &n, kmode("browser"));
@@ -10920,16 +10988,10 @@ pub fn runButtonAction(inv: keymap.Invocation) bool {
         },
         kact("track.flow.take-out") => trackTakeOut(),
         kact("flows.new") => {
-            var nb: [32]u8 = undefined;
-            const name = doc.state.model.freshName(&nb, .flows, "Flow");
-            if (act(.addFlow, .{name})) |id| {
-                doc.state.context = .{ .flow = id };
-                // In the editor's markup language.
-                if (flow_view.view.flow_editor_markup != .latex) doc.hist.join(&doc.state.model, .setFlowMarkup, .{ id, flow_view.view.flow_editor_markup }) catch {};
-                // Straight into its workspace, to be written.
-                flow_view.view.open_flow_pending = id;
-                dvui.refresh(null, @src(), null);
-            } else |_| tell("The flow was not made. ");
+            // Its entry style asked for first: a flow has one from the start.
+            new_flow_prompt = true;
+            new_flow_markup = flow_view.view.flow_editor_markup;
+            dvui.refresh(null, @src(), null);
         },
         kact("flow.remove") => flowRemove(),
         kact("flow.open") => switch (doc.state.context) {
@@ -17291,13 +17353,7 @@ fn startWorkspace(k: usize) void {
         0 => sketch_session.newDrawing(),
         1 => {
             if (!emptyProjectPart()) return;
-            var nb: [32]u8 = undefined;
-            const name = doc.state.model.freshName(&nb, .flows, "Flow");
-            if (act(.addFlow, .{name})) |id| {
-                doc.state.context = .{ .flow = id };
-                if (flow_view.view.flow_editor_markup != .latex) doc.hist.join(&doc.state.model, .setFlowMarkup, .{ id, flow_view.view.flow_editor_markup }) catch {};
-                flow_view.view.open_flow_pending = id;
-            } else |_| tell("The flow was not made. ");
+            makeFlow(flow_view.view.flow_editor_markup);
         },
         2 => {
             // A workbook in a new project (sheets live in projects).
