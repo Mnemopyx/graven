@@ -99,6 +99,26 @@ pub fn sheetMerge(how: i32) void {
     doc.sheet_sel = .{ .sheet = id, .row = g.row, .col = g.col };
 }
 
+/// The chosen cell's span set to `cols` across by `rows` down (its merge
+/// resized; 1 by 1 unmerges it): span is a cell attribute in Properties
+/// (Mnemopyx, 2026-12-15), Merge and Unmerge being verbs on the ribbon
+/// and the cell's pop-up. One undo step.
+pub fn setSpan(cols: u32, rows: u32) void {
+    const id = doc.sheet_sel.sheet;
+    const si = doc.state.model.sheetIndex(id) orelse return;
+    const sh = &doc.state.model.sheets.items[si];
+    if (sh.readOnly()) return;
+    const at = sh.mergeAt(doc.sheet_sel.row, doc.sheet_sel.col);
+    const row: u32 = if (at) |g| g.row else @intCast(doc.sheet_sel.row);
+    const col: u32 = if (at) |g| g.col else @intCast(doc.sheet_sel.col);
+    var b: SheetBlock = .init(dvui.currentWindow().arena());
+    if (at) |g| b.add(.{ .unmerge = .{ .row = g.row, .col = g.col, .rows = g.rows, .cols = g.cols } }) catch return;
+    if (cols * rows > 1) b.add(.{ .merge = .{ .row = row, .col = col, .rows = rows, .cols = cols, .across = false } }) catch return;
+    if (b.edits.items.len == 0) return;
+    commitBlock(id, &b, null) catch {};
+    doc.sheet_sel = .{ .sheet = id, .row = row, .col = col };
+}
+
 /// The cell being edited: its text as typed so far (committed when the
 /// edit ends, dropped by Escape), and whether it began by typing over the
 /// cell (Left and Right then end it and move: a spreadsheet's enter mode)

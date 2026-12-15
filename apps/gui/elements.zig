@@ -1061,6 +1061,8 @@ pub const all = [_]Element{
     .{ .id = "sheet.cell.add-a-column", .kind = .button, .label = "Add a column", .tip = "Add a column after the chosen one" },
     .{ .id = "sheet.cell.remove-this-column", .kind = .button, .label = "Remove this column" },
     .{ .id = "sheet.cell.column-name", .kind = .field, .label = "Column name" },
+    .{ .id = "sheet.cell.span-across", .kind = .field, .label = "Span across", .tip = "How many columns the chosen cell spans (1 with Span down 1: unmerged)" },
+    .{ .id = "sheet.cell.span-down", .kind = .field, .label = "Span down", .tip = "How many rows the chosen cell spans" },
     .{ .id = "sheet.cell.merge-cells", .kind = .button, .label = "Merge cells", .tip = "Merge cells: the block chosen shown as one cell, holding its first cell's content (Ctrl+M; the others keep theirs, unshown)" },
     .{ .id = "sheet.cell.merge-across", .kind = .button, .label = "Merge across", .tip = "Merge across: each row of the block chosen merged on its own (Ctrl+Shift+M)" },
     .{ .id = "sheet.cell.unmerge-cells", .kind = .button, .label = "Unmerge cells", .tip = "Unmerge cells: the merged cells chosen shown apart again, each with its own content (Ctrl+M on a merged cell)" },

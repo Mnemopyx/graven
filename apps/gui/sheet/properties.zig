@@ -10,6 +10,7 @@ const edit = @import("edit.zig");
 const files = @import("files.zig");
 const links = @import("links.zig");
 const select = @import("select.zig");
+const accepted = @import("../fields.zig");
 const schema_form = @import("../schema_form.zig");
 const formats = layout.sheet.formats;
 
@@ -355,11 +356,31 @@ pub fn sheetViewProperties() void {
     app.keyButton(@src(), "add-a-column", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
     if (doc.sheet_sel.col > 0 and doc.sheet_sel.col <= sh.columnCount()) app.keyButton(@src(), "remove-this-column", 0, .{ .expand = .horizontal });
     {
-        app.keyButton(@src(), "merge-cells", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-        app.keyButton(@src(), "merge-across", 0, .{ .expand = .horizontal });
-        app.keyButton(@src(), "unmerge-cells", 0, .{ .expand = .horizontal });
+        // Its span: a cell attribute (Mnemopyx, 2026-12-15: Properties
+        // describes; Merge and Unmerge are verbs, on the ribbon and the
+        // cell's pop-up). Typing 1 and 1 unmerges.
+        spanRows(&sh);
         app.keyButton(@src(), "clear-cells", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
         cellStyleProperties(&sh);
+    }
+}
+
+/// The chosen cell's span, across and down, as numbers typed.
+fn spanRows(sh: *const layout.model.LegendSheet) void {
+    const g = sh.mergeAt(doc.sheet_sel.row, doc.sheet_sel.col);
+    const cols: u32 = if (g) |m| m.cols else 1;
+    const rows: u32 = if (g) |m| m.rows else 1;
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+        defer row.deinit();
+        app.propName("Span across");
+        if (accepted.numberField(@src(), f64, @floatFromInt(cols), 1, 1000, .{ .expand = .horizontal })) |v| edit.setSpan(@intFromFloat(@round(v)), rows);
+    }
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
+        defer row.deinit();
+        app.propName("Span down");
+        if (accepted.numberField(@src(), f64, @floatFromInt(rows), 1, 100000, .{ .expand = .horizontal })) |v| edit.setSpan(cols, @intFromFloat(@round(v)));
     }
 }
 
