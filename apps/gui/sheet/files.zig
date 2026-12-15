@@ -185,16 +185,48 @@ pub fn sheetImportTitle() []const u8 {
     };
 }
 
+/// An import refused: said as an error, and shown in a dialog until
+/// dismissed.
+fn importFailed(why: []const u8) void {
+    app.say(.@"error", why);
+    dvui.dialog(@src(), .{}, .{ .title = "Import failed", .message = why });
+}
+
+/// Why the file at `path` cannot be imported as a sheet (null: its
+/// extension names a format Graven reads: .csv, .tsv, .txt; .xlsx goes
+/// its own way). The extension alone picks the reader.
+fn unsupportedSheet(path: []const u8) ?[]const u8 {
+    const ext = std.fs.path.extension(path);
+    for ([_][]const u8{ ".csv", ".tsv", ".txt" }) |e| if (std.ascii.eqlIgnoreCase(ext, e)) return null;
+    if (std.ascii.eqlIgnoreCase(ext, ".xls")) return "Old Excel workbooks (.xls) cannot be imported: save it as .xlsx and import that. Nothing was imported. ";
+    return "Graven imports sheets from .csv, .tsv, .txt and .xlsx files only. Nothing was imported. ";
+}
+
+/// Whether `bytes` read as a text table: UTF-8 text with no NUL or other
+/// control characters than tab and line ends.
+fn textTable(bytes: []const u8) bool {
+    if (!std.unicode.utf8ValidateSlice(bytes)) return false;
+    for (bytes) |b| if (b < 0x20 and b != '\t' and b != '\n' and b != '\r') return false;
+    return true;
+}
+
 /// Reads the table at `path` (CSV, or tab- or semicolon-separated) into a
 /// legend sheet (see `sheetImportTarget`), recording where it came from,
 /// as one undoable step; a new sheet opens beside the canvas.
 pub fn importSheet(path: []const u8) void {
     if (std.ascii.endsWithIgnoreCase(path, ".xlsx")) return importXlsx(path);
+    // The extension picks the reader; any other is refused with why,
+    // never read as a best effort (Mnemopyx, 2026-12-15).
+    if (unsupportedSheet(path)) |why| return importFailed(why);
     const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, doc.state.gpa, .limited(16 << 20)) catch {
         app.tell("That file could not be read. ");
         return;
     };
     defer doc.state.gpa.free(bytes);
+    if (!textTable(bytes)) {
+        importFailed("That file is not a text table (CSV): it holds binary data or text that is not UTF-8. Nothing was imported. ");
+        return;
+    }
     var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     defer arena.deinit();
     const aa = arena.allocator();
@@ -475,7 +507,7 @@ pub fn importXlsx(path: []const u8) void {
     const aa = arena.allocator();
     // Checked before a workbook is made for it.
     _ = layout.xlsx_sheets.read(aa, &doc.state.model, bytes) catch |e| {
-        app.tell(switch (e) {
+        importFailed(switch (e) {
             error.NotXlsx => "That is not an Excel workbook (.xlsx). ",
             error.Unsupported => "That workbook is packed in a way Graven cannot read. ",
             else => "That workbook could not be read: it is damaged. ",

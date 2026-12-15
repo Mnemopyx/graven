@@ -739,6 +739,11 @@ fn importXlsx(init: std.process.Init, in_path: []const u8, out_path: []const u8)
     const gpa = init.gpa;
     const io = init.io;
     const cwd = std.Io.Dir.cwd();
+    // The extension picks the reader: only .xlsx here.
+    if (!std.ascii.eqlIgnoreCase(std.fs.path.extension(in_path), ".xlsx")) {
+        std.debug.print("{s}: only .xlsx workbooks can be imported\n", .{in_path});
+        std.process.exit(1);
+    }
     const bytes = try cwd.readFileAlloc(io, in_path, gpa, .limited(256 << 20));
     defer gpa.free(bytes);
     var arena_state: std.heap.ArenaAllocator = .init(gpa);

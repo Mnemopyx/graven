@@ -5373,7 +5373,7 @@ fn systemFileChoice(a: std.mem.Allocator, kind: FilePromptKind) ?[:0]const u8 {
         .add_link => null,
         .open => dvui.dialogNativeFileOpen(a, .{ .title = "Open a part or a project", .filters = &.{ "*" ++ doc_ext, graven_project.file_name }, .filter_description = "Graven parts and projects" }) catch null,
         .import_text => dvui.dialogNativeFileOpen(a, .{ .title = "Import text", .filters = &.{ "*.rtf", "*.txt" }, .filter_description = "RTF or plain text" }) catch null,
-        .import_sheet => dvui.dialogNativeFileOpen(a, .{ .title = "Import a sheet", .filters = &.{ "*.csv", "*.xlsx" }, .filter_description = "CSV tables or Excel workbooks" }) catch null,
+        .import_sheet => dvui.dialogNativeFileOpen(a, .{ .title = "Import a sheet", .filters = &.{ "*.csv", "*.tsv", "*.txt", "*.xlsx" }, .filter_description = "CSV tables or Excel workbooks" }) catch null,
         .import_colours => dvui.dialogNativeFileOpen(a, .{ .title = i18n.text("Import colors"), .filters = &.{ "*.ase", "*.gpl", "*.csv", "*.txt" }, .filter_description = "Palettes (Adobe swatch exchange, GIMP, CSV)" }) catch null,
         .import_figure => dvui.dialogNativeFileOpen(a, .{ .title = "Import a figure", .filters = &.{"*.svg"}, .filter_description = "SVG drawings" }) catch null,
         .replace_figure => dvui.dialogNativeFileOpen(a, .{ .title = "Replace the figure's drawing", .filters = &.{"*.svg"}, .filter_description = "SVG drawings" }) catch null,
@@ -15312,7 +15312,7 @@ pub fn statusKey(text: []const u8) @TypeOf(logged_status) {
 }
 
 /// Says `text` to the user: on the status line, and into the log.
-fn say(level: messages.Level, us_text: []const u8) void {
+pub fn say(level: messages.Level, us_text: []const u8) void {
     // In the interface's language (a whole message: i18n.zig).
     const text = i18n.text(us_text);
     doc.state.status = text;
