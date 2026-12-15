@@ -14578,8 +14578,43 @@ pub const Model = struct {
         return .{ rf, rt };
     }
 
-    fn markOf(e: edit_.Emphasis) glyphic.Marks.Flag {
+    fn markOf(e: edit_.Emphasis) Mark {
         return if (e == .italic) .emphasis else .strong;
+    }
+
+    /// A mark set or cleared on a Native flow's text (`setMark`): a flag,
+    /// or the script (superscript, subscript: setting one clears the other).
+    pub const Mark = enum { emphasis, strong, underline, strike, sup, sub };
+
+    fn withMark(mk: glyphic.Marks, which: Mark, on: bool) glyphic.Marks {
+        var n = mk;
+        switch (which) {
+            .sup, .sub => n.script = if (on) (if (which == .sup) .sup else .sub) else .none,
+            inline else => |w| @field(n, @tagName(w)) = on,
+        }
+        return n;
+    }
+
+    fn hasMark(mk: glyphic.Marks, which: Mark) bool {
+        return switch (which) {
+            .sup => mk.script == .sup,
+            .sub => mk.script == .sub,
+            inline else => |w| @field(mk, @tagName(w)),
+        };
+    }
+
+    /// Mark `which` set (`on`) or cleared over `from`..`to` of a Native
+    /// flow's text (the caret: for what is typed there next). Other entry
+    /// styles say their marks in their text: nothing changes there.
+    pub fn setMark(m: *Model, parent: Parent, region: usize, from: FlowPos, to: FlowPos, which: Mark, on: bool, style: StyleId) Error![2]FlowPos {
+        if (m.markupOf(parent, region) != .native) return .{ from, to };
+        return m.setMarks(parent, region, from, to, which, on, style);
+    }
+
+    /// Whether all the Native text between `from` and `to` has mark `which`
+    /// (an empty range: whether text typed there would).
+    pub fn markOver(m: *const Model, parent: Parent, region: usize, from: FlowPos, to: FlowPos, which: Mark) bool {
+        return m.marksOver(parent, region, from, to, which);
     }
 
     /// Where `pos` is as an item boundary: the run there split at it if
@@ -14598,16 +14633,23 @@ pub const Model = struct {
     /// `setEmphasis` in a Native flow: the runs over the range split at its
     /// ends and mark `flag` set or cleared on them; with an empty range, an
     /// empty run marked so at the caret, to type into.
-    fn setMarks(m: *Model, parent: Parent, region: usize, from: FlowPos, to: FlowPos, flag: glyphic.Marks.Flag, on: bool, style: StyleId) Error![2]FlowPos {
+    fn setMarks(m: *Model, parent: Parent, region: usize, from: FlowPos, to: FlowPos, flag: Mark, on: bool, style: StyleId) Error![2]FlowPos {
         var f = from;
         var t = to;
         if (t.index < f.index or (t.index == f.index and t.offset < f.offset)) std.mem.swap(FlowPos, &f, &t);
         const len = m.flow(parent, region).items.len;
         if (f.index > len or t.index > len) return error.NoSuchItem;
         if (f.index == t.index and f.offset == t.offset) {
+            // An empty run made at the caret to type into (by a mark just
+            // set there): its marks change, no second one is made.
+            if (f.offset == 0) if (m.runAt(parent, region, f.index)) |r| if (r.content.len == 0 and !r.equation) {
+                r.marks = withMark(r.marks, flag, on);
+                m.revision += 1;
+                return .{ f, f };
+            };
             // What text typed there would have: the run's it is in or ends.
             const near = m.runAt(parent, region, f.index) orelse if (f.index > 0) m.runAt(parent, region, f.index - 1) else null;
-            const marks = (if (near) |r| r.marks else glyphic.Marks{}).with(flag, on);
+            const marks = withMark(if (near) |r| r.marks else glyphic.Marks{}, flag, on);
             const at = try m.splitRunAt(parent, region, f);
             try m.place(parent, region, at, .{ .what = .{ .run = .{ .style = if (near) |r| r.style else style, .content = "", .marks = marks } } });
             m.revision += 1;
@@ -14621,7 +14663,7 @@ pub const Model = struct {
         const items = m.flow(parent, region).items;
         for (lo..@min(end, items.len)) |k| switch (items[k].what) {
             .run => |*r| if (!r.equation) {
-                r.marks = r.marks.with(flag, on);
+                r.marks = withMark(r.marks, flag, on);
             },
             else => {},
         };
@@ -14663,7 +14705,7 @@ pub const Model = struct {
     }
 
     /// `emphasisOver` in a Native flow, by the runs' marks.
-    fn marksOver(m: *const Model, parent: Parent, region: usize, from: FlowPos, to: FlowPos, flag: glyphic.Marks.Flag) bool {
+    fn marksOver(m: *const Model, parent: Parent, region: usize, from: FlowPos, to: FlowPos, flag: Mark) bool {
         var f = from;
         var t = to;
         if (t.index < f.index or (t.index == f.index and t.offset < f.offset)) std.mem.swap(FlowPos, &f, &t);
@@ -14675,8 +14717,11 @@ pub const Model = struct {
             }
         }.g;
         if (f.index == t.index and f.offset == t.offset) {
-            if (f.offset == 0 and f.index > 0) if (runOf(items, f.index - 1)) |r| return r.marks.get(flag);
-            if (runOf(items, f.index)) |r| return r.marks.get(flag);
+            // An empty run at the caret (made to type into) says; else the
+            // run text typed here goes onto.
+            if (f.offset == 0) if (runOf(items, f.index)) |r| if (r.content.len == 0) return hasMark(r.marks, flag);
+            if (f.offset == 0 and f.index > 0) if (runOf(items, f.index - 1)) |r| return hasMark(r.marks, flag);
+            if (runOf(items, f.index)) |r| return hasMark(r.marks, flag);
             return false;
         }
         var any = false;
@@ -14686,7 +14731,7 @@ pub const Model = struct {
             const lo: u32 = if (k == f.index) f.offset else 0;
             const hi: u32 = if (k == t.index) t.offset else @intCast(r.content.len);
             if (hi <= lo) continue;
-            if (!r.marks.get(flag)) return false;
+            if (!hasMark(r.marks, flag)) return false;
             any = true;
         }
         return any;

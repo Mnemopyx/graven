@@ -391,6 +391,13 @@ fn menu() ?dvui.App.Result {
         const no_sel = no_text or flow_view.flowSelection() == null;
         if (menuAction("menu.text.style.bold", null, "canvas.flow", kact("text.style.bold"), 0, no_text)) m.close();
         if (menuAction("menu.text.style.italic", null, "canvas.flow", kact("text.style.italic"), 0, no_text)) m.close();
+        // The other marks: a Native flow's only (other entry styles write
+        // theirs in the text).
+        const no_native = no_text or doc.state.model.markupOf(doc.track_cursor.?.parent, doc.track_cursor.?.region) != .native;
+        if (menuAction("menu.text.style.underline", null, "canvas.flow", kact("text.style.underline"), 0, no_native)) m.close();
+        if (menuAction("menu.text.style.strike", null, "canvas.flow", kact("text.style.strike"), 0, no_native)) m.close();
+        if (menuAction("menu.text.style.superscript", null, "canvas.flow", kact("text.style.superscript"), 0, no_native)) m.close();
+        if (menuAction("menu.text.style.subscript", null, "canvas.flow", kact("text.style.subscript"), 0, no_native)) m.close();
         _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 92 });
         if (menuAction("menu.text.edit.case-upper", null, "canvas.flow", kact("text.edit.case-upper"), 0, no_sel)) m.close();
         if (menuAction("menu.text.edit.case-lower", null, "canvas.flow", kact("text.edit.case-lower"), 0, no_sel)) m.close();

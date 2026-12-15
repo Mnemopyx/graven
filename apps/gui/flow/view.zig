@@ -1,6 +1,7 @@
 const std = @import("std");
 const title_bar = @import("../title_bar.zig");
 const dvui = @import("dvui");
+const glyphic = @import("graven_glyphic");
 const layout = @import("graven_layout");
 const display = @import("../display.zig");
 const docviews = @import("../views.zig");
@@ -130,7 +131,7 @@ var galley_text: std.ArrayList(u8) = .empty;
 /// Where in the flow each byte shown is (item, offset into its markup).
 var galley_pos: std.ArrayList(layout.model.FlowPos) = .empty;
 
-const GalleySpan = struct { from: usize, to: usize, kind: enum { text, equation, tile }, italic: bool = false, bold: bool = false };
+const GalleySpan = struct { from: usize, to: usize, kind: enum { text, equation, tile }, italic: bool = false, bold: bool = false, marks: glyphic.Marks = .{} };
 
 /// Text `t` shown at flow position `pos` (every byte of it), as a span.
 fn galleyPut(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), t: []const u8, pos: layout.model.FlowPos, kind: @FieldType(GalleySpan, "kind")) !void {
@@ -195,12 +196,12 @@ fn galleyRun(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), index: usi
         .markdown, .typst => return galleyDelimited(a, spans, index, src, markup),
         .native, .none => {
             // No markup: every byte as itself; a Native run's marks as
-            // the face's italic and bold.
+            // the face's italic and bold, its rules and scripts.
             const from = galley_text.items.len;
             try galley_text.appendSlice(a, src);
             for (0..src.len) |k| try galley_pos.append(a, .{ .index = index, .offset = @intCast(k) });
             const mk: @TypeOf(r.marks) = if (markup == .native) r.marks else .{};
-            try spans.append(a, .{ .from = from, .to = galley_text.items.len, .kind = .text, .italic = mk.emphasis, .bold = mk.strong });
+            try spans.append(a, .{ .from = from, .to = galley_text.items.len, .kind = .text, .italic = mk.emphasis, .bold = mk.strong, .marks = mk });
             return;
         },
     }
@@ -378,7 +379,11 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
                 var f = font;
                 if (sp.italic) f = f.withStyle(.italic);
                 if (sp.bold) f = f.withWeight(.bold);
-                tl.addText(t, .{ .font = f });
+                if (sp.marks.underline) f = f.withUnderline(.{ .thick = 0.07 });
+                if (sp.marks.strike) f = f.withStrike(.{ .thick = 0.07 });
+                if (sp.marks.script == .none) {
+                    tl.addText(t, .{ .font = f });
+                } else galleyScript(tl, t, f, sp.marks.script == .sup, ink);
             },
             .equation => tl.addText(t, .{ .font = dvui.themeGet().font_mono.withSize(font.size * 1.2), .color_text = .{ .color = app.colors.construction } }),
             .tile => tl.addText(t, .{ .color_text = .{ .color = app.colors.construction } }),
@@ -416,6 +421,22 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
         if (was == null) dvui.focusWidget(box.data().id, null, null);
         dvui.refresh(null, @src(), null);
     }
+}
+
+/// Script text `t` in the galley (`f` the run's face): laid out smaller,
+/// unseen, where the text goes (so lines, the cursor and selection count
+/// it), then drawn over that place raised (`sup`) or lowered off the
+/// line's baseline, as on a track.
+fn galleyScript(tl: *dvui.TextLayoutWidget, t: []const u8, f: dvui.Font, sup: bool, ink: dvui.Color) void {
+    const small = f.withSize(f.size * 0.7);
+    tl.addText(t, .{ .font = small, .color_text = .{ .color = ink.opacity(0) } });
+    const w = small.textSize(t).w;
+    var ascent: f32 = 0;
+    _ = small.textSizeEx(t, .{ .ascent_out = &ascent });
+    const base = tl.insert_pt.y + @max(tl.current_line_ascent, tl.current_line_ascent_recorded);
+    const shift: f32 = if (sup) f.size * 0.45 else -f.size * 0.25;
+    const r: dvui.Rect = .{ .x = tl.insert_pt.x - w, .y = base - ascent - shift, .w = w, .h = small.lineHeight() };
+    dvui.renderText(.{ .font = small, .text = t, .rs = tl.screenRectScale(r), .color = ink }) catch {};
 }
 
 /// The galley text's byte for flow position (index, offset): the first

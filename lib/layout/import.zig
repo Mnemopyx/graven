@@ -780,3 +780,41 @@ test "a Native flow out as RTF and back in: text, marks, sizes, paragraphs" {
     try testing.expectEqualStrings("Caladea", back.fonts[sp[0].look.font.?].name);
     try testing.expect(back.paragraphs[1].spans[1].look.italic);
 }
+
+test "marks toggled at the caret in a Native flow: each applies to what is typed next" {
+    const gpa = testing.allocator;
+    var m: Model = .init(gpa);
+    defer m.deinit();
+    var h: history.History = .init(gpa);
+    defer h.deinit();
+    const body = try m.addStyle("Body", .{ .cap_height = 2.5 });
+    try h.reset(&m);
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const doc = try plain(arena.allocator(), "Plain");
+    const f = try h.doMerged(&m, 7, .addFlow, .{"notes"});
+    var rep = try rich(gpa, &h, &m, 7, f, 0, doc, body, 4);
+    defer rep.deinit(gpa);
+    const g: model.Parent = .{ .space = try m.galleySpace(f, body, 4) };
+    var p: model.FlowPos = .{ .index = 1 };
+    const steps = [_]struct { ?Model.Mark, []const u8 }{ .{ .underline, " new" }, .{ .underline, "" }, .{ .strike, " gone" }, .{ .strike, " x" } };
+    for (steps) |s| {
+        if (s[0]) |mk| {
+            const on = !m.markOver(g, 0, p, p, mk);
+            p = (try m.setMark(g, 0, p, p, mk, on, body))[0];
+        }
+        if (s[1].len > 0) p = try m.insertText(g, 0, p, s[1], body);
+    }
+    // Typing again at a caret just marked goes into the run made there;
+    // a mark set and cleared again leaves no empty run behind.
+    var runs: std.ArrayList(model.Run) = .empty;
+    defer runs.deinit(gpa);
+    for (m.flowItems(g, 0)) |it| if (it.what == .run and it.what.run.content.len > 0) try runs.append(gpa, it.what.run);
+    try testing.expectEqual(4, runs.items.len);
+    try testing.expectEqualStrings(" new", runs.items[1].content);
+    try testing.expect(runs.items[1].marks.underline and !runs.items[1].marks.strike);
+    try testing.expectEqualStrings(" gone", runs.items[2].content);
+    try testing.expect(runs.items[2].marks.strike and !runs.items[2].marks.underline);
+    try testing.expectEqualStrings(" x", runs.items[3].content);
+    try testing.expect(!runs.items[3].marks.strike);
+}

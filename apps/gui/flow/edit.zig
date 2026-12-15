@@ -51,6 +51,11 @@ pub fn flowAction(inv: keymap.Invocation) bool {
             toggleEmphasis(if (inv.action == kact("text.style.bold")) .bold else .italic);
             typing_seq += 1;
         },
+        kact("text.style.underline"), kact("text.style.strike"), kact("text.style.superscript"), kact("text.style.subscript") => {
+            const which: layout.model.Model.Mark = if (inv.action == kact("text.style.underline")) .underline else if (inv.action == kact("text.style.strike")) .strike else if (inv.action == kact("text.style.superscript")) .sup else .sub;
+            toggleMark(which);
+            typing_seq += 1;
+        },
         kact("text.select.all") => {
             const stops = caret.flowStops(c.parent, c.region);
             if (stops.len > 0) {
@@ -345,6 +350,25 @@ fn toggleEmphasis(which: layout.edit.Emphasis) void {
     const sel = orderedSelection() orelse [2]layout.model.FlowPos{ flowPos(c), flowPos(c) };
     const all = doc.state.model.emphasisOver(a, c.parent, c.region, sel[0], sel[1], which) catch return;
     const r = app.act(.setEmphasis, .{ c.parent, c.region, sel[0], sel[1], which, !all, style }) catch return;
+    if (flowSelection() != null) setFlowSelection(r[0], r[1]) else setFlowPos(r[0]);
+}
+
+/// Mark `which` toggled over the selection (or for what is typed next) in
+/// a Native flow; elsewhere a word on how that entry style says it.
+fn toggleMark(which: layout.model.Model.Mark) void {
+    const c = doc.track_cursor orelse return;
+    if (doc.state.model.markupOf(c.parent, c.region) != .native) {
+        app.tell(switch (doc.state.model.markupOf(c.parent, c.region)) {
+            .latex => "In a LaTeX-style flow, write \\underline{…}, \\sout{…}, \\textsuperscript{…} or \\textsubscript{…}. ",
+            .none => "A flow with no entry style takes no marks. ",
+            else => "Underline, strike and scripts are marks of Native flows; this entry style has none. ",
+        });
+        return;
+    }
+    const style = typingStyle(c.parent, c.region) orelse return;
+    const sel = orderedSelection() orelse [2]layout.model.FlowPos{ flowPos(c), flowPos(c) };
+    const all = doc.state.model.markOver(c.parent, c.region, sel[0], sel[1], which);
+    const r = app.act(.setMark, .{ c.parent, c.region, sel[0], sel[1], which, !all, style }) catch return;
     if (flowSelection() != null) setFlowSelection(r[0], r[1]) else setFlowPos(r[0]);
 }
 

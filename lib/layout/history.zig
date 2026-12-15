@@ -68,6 +68,7 @@ pub const actions = [_][:0]const u8{
     "mergeSheetCells", "unmergeSheetCells", "addWorksheet", "renameSheetColumn",
     "setSheetTitle", "addSheetCsv", "reloadSheetCsv",
     "applySheetBlock", "moveSheetCells", "addWorksheetGrid", "setWorkbookStyle",
+    "setMark",
 };
 
 fn Fn(comptime name: []const u8) type {

@@ -2576,14 +2576,20 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                     const from: u32 = if (prev) |p_| p_.src1 else 0;
                     const to: u32 = if (next) |n_| n_.cut.src0 else content_len;
                     const bound_on = if (next) |n_| n_.end == .forced else false;
-                    try pieces.append(a, .{ .gap = if (k == 0) item.gap else 0, .bind = bound_on, .what = .{ .run = run.? } });
-                    try cuts.append(a, .{ .render = full, .from = prev, .to = if (next) |n_| n_.cut else null, .end = if (next) |n_| n_.end else .none });
-                    try item_of.append(a, mi);
-                    try src_off.append(a, from);
-                    try src_len.append(a, @max(to, from) - from);
+                    // A run starting with a space (a Native run after a mark
+                    // changed): no empty word before it, so a line that
+                    // starts there drops the space as at any break.
+                    const lead = k == 0 and to <= from and next != null and next.?.end == .space;
+                    if (!lead) {
+                        try pieces.append(a, .{ .gap = if (k == 0) item.gap else 0, .bind = bound_on, .what = .{ .run = run.? } });
+                        try cuts.append(a, .{ .render = full, .from = prev, .to = if (next) |n_| n_.cut else null, .end = if (next) |n_| n_.end else .none });
+                        try item_of.append(a, mi);
+                        try src_off.append(a, from);
+                        try src_len.append(a, @max(to, from) - from);
+                    }
                     if (next) |n_| if (n_.end == .space) {
                         const o = full.opportunities[n_.opp.?];
-                        try pieces.append(a, .{ .what = .{ .run = run.? } });
+                        try pieces.append(a, .{ .gap = if (lead) item.gap else 0, .what = .{ .run = run.? } });
                         try cuts.append(a, .{ .render = full, .space = n_.opp.?, .end = .space });
                         try item_of.append(a, mi);
                         try src_off.append(a, o.start);
@@ -2929,7 +2935,8 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                             const piece = try a.create(rendering.Render);
                             if (c.space) |k| {
                                 // A space is drawn only where a decoration
-                                // runs under it.
+                                // runs under it, never at a line's end.
+                                if (line_ends) continue;
                                 piece.* = try c.render.spacePiece(a, k);
                                 const drawn = for (piece.items) |it| {
                                     if (it == .path) break true;

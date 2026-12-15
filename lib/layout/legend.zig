@@ -234,6 +234,12 @@ pub fn renderIn(gpa: Allocator, g: *const glyphic.Engine, faces: []const *Face, 
     // Where it may break: at a space (left out), after a soft hyphen
     // (where a hyphen is then drawn), and where the kinds allow.
     var opportunities: std.ArrayList(R.Opportunity) = .empty;
+    // A space it starts with (a Native run after a mark changed): a break
+    // there too, so a line starting at it leaves the space out.
+    if (top.len > 1 and r.e.node(top[0]).kind == .space) {
+        const sp = spans.get(top[0]);
+        try opportunities.append(a, .{ .start = sp.start, .end = sp.end, .x0 = 0, .x1 = xs[1], .item0 = first_item[0], .elem0 = 0, .item1 = first_item[1], .elem1 = 1 });
+    }
     for (try glyphic.breaks.candidates(a, &r)) |cd| {
         const k = cd.index;
         if (cd.skip > 0) {

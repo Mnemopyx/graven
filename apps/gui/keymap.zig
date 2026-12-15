@@ -323,6 +323,11 @@ pub const action_defs = [_]A{
     .{ .name = "text.delete.line", .repeat = true },
     .{ .name = "text.style.bold" },
     .{ .name = "text.style.italic" },
+    // A Native flow's other marks (the owner, 2026-12-15).
+    .{ .name = "text.style.underline" },
+    .{ .name = "text.style.strike" },
+    .{ .name = "text.style.superscript" },
+    .{ .name = "text.style.subscript" },
     .{ .name = "canvas.flow.edit-equation" },
     // 0 forward, 1 back.
     .{ .name = "canvas.flow.tab", .repeat = true, .param = .int },
@@ -717,6 +722,14 @@ pub const binds = [_]B{
     .{ .mode = "canvas.selection", .chord = "escape", .action = "canvas.selection.clear" },
 } ++ flowMoves() ++ [_]B{
     .{ .mode = "canvas.flow", .chord = "bind:copy", .action = "text.edit.copy" },
+    // A Native flow's other marks: underline (Ctrl+U is linenoise's line
+    // kill), strike (before Cut, whose binding takes Shift too), and the
+    // scripts: P raised (power), B lowered (below); Ctrl+= is zoom and
+    // Ctrl+. Ctrl+, levels, which word processors use for these.
+    .{ .mode = "canvas.flow", .chord = "primary+shift+u", .action = "text.style.underline" },
+    .{ .mode = "canvas.flow", .chord = "primary+shift+x", .action = "text.style.strike" },
+    .{ .mode = "canvas.flow", .chord = "primary+shift+p", .action = "text.style.superscript" },
+    .{ .mode = "canvas.flow", .chord = "primary+shift+b", .action = "text.style.subscript" },
     .{ .mode = "canvas.flow", .chord = "bind:cut", .action = "text.edit.cut" },
     .{ .mode = "canvas.flow", .chord = "bind:paste", .action = "text.edit.paste" },
     .{ .mode = "canvas.flow", .chord = "primary+shift+v", .action = "text.edit.paste-plain" },
