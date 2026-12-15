@@ -117,6 +117,8 @@ const Parser = struct {
                     try text.flush(p.e, p.spans, root, p.i);
                     if (double) bold = !bold else italic = !italic;
                     text.variant = variantOf(italic, bold);
+                    text.marks.emphasis = italic;
+                    text.marks.strong = bold;
                     p.i += if (double) 2 else 1;
                     continue;
                 }
@@ -140,30 +142,41 @@ const Parser = struct {
         defer text.deinit(p.gpa());
         // Groups open in the text: the letterforms outside each.
         var outside: [32]ex.Variant = undefined;
+        var outside_marks: [32]ex.Marks = undefined;
         var depth: usize = 0;
         while (!p.eof()) {
             const c = p.src[p.i];
             // Emphasis: \textbf{…}, \textit{…}, \emph{…}, \strong{…} (the
             // tags a flow is written with: emphasis and strong importance);
             // a bare group keeps what it is in.
-            const opens: ?ex.Variant = for ([_]struct { []const u8, ex.Variant }{
-                .{ "\\textbf{", .bold },
-                .{ "\\strong{", .bold },
-                .{ "\\textit{", .italic },
-                .{ "\\emph{", .italic },
-                .{ "\\textrm{", .normal },
-                .{ "\\textup{", .normal },
-                .{ "\\textnormal{", .normal },
-                .{ "{", .normal },
+            // \emph and \strong are marks (what the text is); \textit and
+            // \textbf only letterforms.
+            const M = ?ex.Marks.Flag;
+            const opens: ?struct { ex.Variant, M, u2 } = for ([_]struct { []const u8, ex.Variant, M, u2 }{
+                .{ "\\textbf{", .bold, null, 0 },
+                .{ "\\strong{", .bold, .strong, 0 },
+                .{ "\\textit{", .italic, null, 0 },
+                .{ "\\emph{", .italic, .emphasis, 0 },
+                .{ "\\underline{", .normal, .underline, 0 },
+                .{ "\\sout{", .normal, .strike, 0 },
+                .{ "\\textsuperscript{", .normal, null, 1 },
+                .{ "\\textsubscript{", .normal, null, 2 },
+                .{ "\\textrm{", .normal, null, 0 },
+                .{ "\\textup{", .normal, null, 0 },
+                .{ "\\textnormal{", .normal, null, 0 },
+                .{ "{", .normal, null, 0 },
             }) |o| {
-                if (p.startsWith(o[0])) break o[1];
+                if (p.startsWith(o[0])) break .{ o[1], o[2], o[3] };
             } else null;
-            if (opens) |v| if (depth < outside.len) {
+            if (opens) |o| if (depth < outside.len) {
                 try text.flush(p.e, p.spans, p.e.root, p.i);
                 p.i = std.mem.indexOfScalarPos(u8, p.src, p.i, '{').? + 1;
                 outside[depth] = text.variant;
+                outside_marks[depth] = text.marks;
                 depth += 1;
-                text.variant = text.variant.with(v);
+                text.variant = text.variant.with(o[0]);
+                if (o[1]) |f| text.marks = text.marks.with(f, true);
+                if (o[2] != 0) text.marks.script = @enumFromInt(o[2]);
                 continue;
             };
             if (c == '}' and depth > 0) {
@@ -171,6 +184,7 @@ const Parser = struct {
                 p.i += 1;
                 depth -= 1;
                 text.variant = outside[depth];
+                text.marks = outside_marks[depth];
                 continue;
             }
             if (c == '$') {

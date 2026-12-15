@@ -762,6 +762,8 @@ pub const Labels = struct {
         math: bool = false,
         /// The markup language (a flow's).
         syntax: model.Markup = .latex,
+        /// A Native run's marks.
+        marks: glyphic.Marks = .{},
         /// Each line's open span, where art over the label closes the rest
         /// (each line's open stretch); empty for none.
         spans: []const ?[2]f64 = &.{},
@@ -781,6 +783,7 @@ pub const Labels = struct {
             h.update(k.markup);
             h.update(&.{@intFromBool(k.math)});
             h.update(&.{@intFromEnum(k.syntax)});
+            h.update(&.{k.marks.bits()});
             for (k.spans) |sp| h.update(std.mem.asBytes(&(sp orelse [2]f64{ -1, -1 })));
             return h.final();
         }
@@ -791,7 +794,7 @@ pub const Labels = struct {
                 if ((p == null) != (q == null)) return false;
                 if (p != null and !std.mem.eql(f64, &p.?, &q.?)) return false;
             }
-            return x.style == y.style and x.anchor == y.anchor and x.math == y.math and x.syntax == y.syntax and boxes and std.mem.eql(u8, x.markup, y.markup);
+            return x.style == y.style and x.anchor == y.anchor and x.math == y.math and x.syntax == y.syntax and x.marks.eql(y.marks) and boxes and std.mem.eql(u8, x.markup, y.markup);
         }
     };
 
@@ -1160,7 +1163,7 @@ pub const Labels = struct {
         if (l.cache.get(k)) |e| return e.render;
         const st = l.context(k.style) orelse return null;
         const render: ?*rendering.Render = blk: {
-            const r = legend.renderIn(l.gpa, &l.g.?, l.faces, st.*, k.markup, if (k.math) .math else .legend, k.syntax) catch |err| switch (err) {
+            const r = legend.renderIn(l.gpa, &l.g.?, l.faces, st.*, k.markup, if (k.math) .math else .legend, k.syntax, k.marks) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
                 else => break :blk null,
             };
@@ -2543,7 +2546,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                     try whole(a, &pieces, &cuts, &item_of, &src_off, &src_len, item, mi);
                     continue;
                 }
-                const full = (try labels.get(.{ .style = run.?.style, .anchor = .start, .box = null, .markup = run.?.content, .math = run.?.equation, .syntax = flow_syntax })) orelse {
+                const full = (try labels.get(.{ .style = run.?.style, .anchor = .start, .box = null, .markup = run.?.content, .math = run.?.equation, .syntax = flow_syntax, .marks = run.?.marks })) orelse {
                     try whole(a, &pieces, &cuts, &item_of, &src_off, &src_len, item, mi);
                     continue;
                 };
@@ -2613,7 +2616,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                             try out_issues.append(a, .{ .kind = .style_error, .region = ri, .item = item_of.items[index] });
                             break :blk 0.5 * region.pitch;
                         };
-                        const render = (try labels.get(.{ .style = run.style, .anchor = .start, .box = null, .markup = run.content, .math = run.equation, .syntax = flow_syntax })) orelse break :blk 0.5 * region.pitch;
+                        const render = (try labels.get(.{ .style = run.style, .anchor = .start, .box = null, .markup = run.content, .math = run.equation, .syntax = flow_syntax, .marks = run.marks })) orelse break :blk 0.5 * region.pitch;
                         rr.* = render;
                         const d = render.design;
                         break :blk if (d.isEmpty()) 0 else if (rows) d.x1 - d.x0 else d.y1 - d.y0;

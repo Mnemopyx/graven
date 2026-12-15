@@ -12,6 +12,7 @@
 
 const std = @import("std");
 const rt = @import("graven_richtext");
+const glyphic = @import("graven_glyphic");
 const model = @import("model.zig");
 const history = @import("history.zig");
 
@@ -57,6 +58,15 @@ pub fn rich(gpa: Allocator, h: *history.History, m: *Model, key: u64, flow: mode
     defer arena.deinit();
     const a = arena.allocator();
     var index = at;
+    // Native text with marks (Mnemopyx, 2026-12-15): an empty flow becomes
+    // Native; one written in a markup already gets the markup.
+    const f = try m.flowById(flow);
+    var empty = true;
+    for (f.items.items) |it| if (it.what == .run and it.what.run.content.len > 0) {
+        empty = false;
+    };
+    if (empty and f.markup != .native) _ = try h.doMerged(m, key, .setFlowMarkup, .{ flow, .native });
+    const native = f.markup == .native or empty;
 
     for (doc.paragraphs, 0..) |para, pi| {
         const ps = try paragraphStyle(h, m, key, para.settings, track_pitch, &rep);
@@ -86,11 +96,38 @@ pub fn rich(gpa: Allocator, h: *history.History, m: *Model, key: u64, flow: mode
                     rep.coloured += 1;
                 };
             }
+            const style = try textStyle(gpa, h, m, key, doc, look, base, &rep);
+            if (native) {
+                // A run per stretch of spans marked alike: its text as it
+                // is (a tab a quad's space, for now), its look as marks.
+                var text: std.ArrayList(u8) = .empty;
+                var marks: ?glyphic.Marks = null;
+                for (spans[k..end]) |sp| {
+                    if (sp.kind != .text and sp.kind != .tab) continue;
+                    const t = if (sp.kind == .tab) "\u{2003}" else sp.text;
+                    if (t.len == 0) continue;
+                    const mk = marksOf(sp.look);
+                    if (marks != null and !marks.?.eql(mk)) {
+                        _ = try h.doMerged(m, key, .placeInFlow, .{ flow, index, .{ .what = .{ .run = .{ .style = style, .content = text.items, .marks = marks.? } } } });
+                        index += 1;
+                        rep.runs += 1;
+                        text = .empty;
+                    }
+                    marks = mk;
+                    try text.appendSlice(a, t);
+                }
+                if (marks) |mk| {
+                    _ = try h.doMerged(m, key, .placeInFlow, .{ flow, index, .{ .what = .{ .run = .{ .style = style, .content = text.items, .marks = mk } } } });
+                    index += 1;
+                    rep.runs += 1;
+                }
+                k = end;
+                continue;
+            }
             var out: std.Io.Writer.Allocating = .init(a);
             try out.writer.writeAll("\\textnormal{");
             try rt.writeMarkup(&out.writer, spans[k..end]);
             try out.writer.writeAll("}");
-            const style = try textStyle(gpa, h, m, key, doc, look, base, &rep);
             _ = try h.doMerged(m, key, .placeInFlow, .{ flow, index, .{ .what = .{ .run = .{ .style = style, .content = out.written() } } } });
             index += 1;
             rep.runs += 1;
@@ -98,6 +135,15 @@ pub fn rich(gpa: Allocator, h: *history.History, m: *Model, key: u64, flow: mode
         }
     }
     return rep;
+}
+
+/// What a span's look says, as marks: italic as emphasis, bold as strong.
+fn marksOf(l: rt.Look) glyphic.Marks {
+    return .{ .emphasis = l.italic, .strong = l.bold, .underline = l.underline, .strike = l.strike, .script = switch (l.script) {
+        .none => .none,
+        .sup => .sup,
+        .sub => .sub,
+    } };
 }
 
 /// The paragraph style for `s`: none when it sets nothing (the track's
@@ -418,17 +464,22 @@ test "an RTF document comes in as paragraphs, styles and runs, undone as one ste
     try testing.expectEqual(2, rep.styles_made);
     try testing.expectEqual(2, rep.fonts_made.items.len);
     const items = m.flowItems(p, r);
-    // Run, break, run; separator, run; separator, run.
-    try testing.expectEqual(7, items.len);
-    try testing.expectEqualStrings("\\textnormal{Some \\textbf{bold} text, red.}", items[0].what.run.content);
-    try testing.expect(items[1].what == .hard_break);
-    try testing.expect(items[3].what == .paragraph);
-    try testing.expectEqualStrings("\\textnormal{Second\\quad{}one.}", items[4].what.run.content);
-    const carlito = m.textStyle(items[4].what.run.style).*;
+    // An empty flow becomes Native: text as it is, bold as a mark.
+    try testing.expectEqual(.native, m.trackFlow(p, r).?.markup);
+    // Runs (plain, strong, plain), break, run; separator, run; separator, run.
+    try testing.expectEqual(9, items.len);
+    try testing.expectEqualStrings("Some ", items[0].what.run.content);
+    try testing.expectEqualStrings("bold", items[1].what.run.content);
+    try testing.expect(items[1].what.run.marks.strong);
+    try testing.expectEqualStrings(" text, red.", items[2].what.run.content);
+    try testing.expect(items[3].what == .hard_break);
+    try testing.expect(items[5].what == .paragraph);
+    try testing.expectEqualStrings("Second\u{2003}one.", items[6].what.run.content);
+    const carlito = m.textStyle(items[6].what.run.style).*;
     try testing.expectEqualStrings("Carlito 12 pt", carlito.name);
     try testing.expectApproxEqAbs(12 * mm_per_pt, carlito.em_size.?, 1e-9);
     try testing.expectEqual(m.paragraph_styles.items[0].alignment, .justify);
-    try testing.expectEqual(m.paragraphStyleAt(p, r, 0), m.paragraphStyleAt(p, r, 4));
+    try testing.expectEqual(m.paragraphStyleAt(p, r, 0), m.paragraphStyleAt(p, r, 6));
 
     // One undo takes it all back.
     _ = try h.undo(&m);
@@ -464,7 +515,7 @@ test "a source's URI: relative in the document's folder, else file:, percent-enc
     try testing.expectEqualStrings("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", &sha256Hex(""));
 }
 
-test "plain text into a new, unplaced flow: escaped, one undo step, its source kept" {
+test "plain text into a new, unplaced flow: Native, one undo step, its source kept" {
     const gpa = testing.allocator;
     var m: Model = .init(gpa);
     defer m.deinit();
@@ -483,7 +534,7 @@ test "plain text into a new, unplaced flow: escaped, one undo step, its source k
     try testing.expectEqual(0, fl.tracks.items.len);
     // Run; separator, run.
     try testing.expectEqual(3, fl.items.items.len);
-    try testing.expectEqualStrings("\\textnormal{First line costs \\$5}", fl.items.items[0].what.run.content);
+    try testing.expectEqualStrings("First line costs $5", fl.items.items[0].what.run.content);
     try testing.expectEqualStrings("notes.txt", fl.sources.items[0].uri);
     // Paragraphs that set nothing take no paragraph style.
     try testing.expectEqual(0, m.paragraph_styles.items.len);

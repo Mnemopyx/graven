@@ -56,6 +56,7 @@ pub const Value = param.Value;
 pub const Resolver = cascade.Resolver;
 pub const Engine = styles.Engine;
 pub const StyleId = expr.StyleId;
+pub const Marks = expr.Marks;
 pub const Rule = cascade.Rule;
 pub const Stop = stops.Stop;
 

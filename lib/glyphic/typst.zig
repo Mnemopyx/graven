@@ -107,6 +107,8 @@ const Parser = struct {
                 try text.flush(p.e, p.spans, p.e.root, p.i);
                 if (c == '*') bold = !bold else italic = !italic;
                 text.variant = if (bold and italic) .bold_italic else if (bold) .bold else if (italic) .italic else .normal;
+                text.marks.emphasis = italic;
+                text.marks.strong = bold;
                 p.i += 1;
                 continue;
             }

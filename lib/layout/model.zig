@@ -1012,6 +1012,10 @@ pub const Run = struct {
     /// An equation, built in equation mode: its own item, which text typed
     /// in the flow beside it does not join, and which no run is joined to.
     equation: bool = false,
+    /// In a Native flow: what its text is (emphasis, strong …), as data
+    /// rather than markup (Mnemopyx, 2026-12-15). Other flows' runs say it
+    /// in their markup and leave this empty.
+    marks: glyphic.Marks = .{},
 };
 
 /// A place in a track's flow: before item `index`, or `offset` bytes into
@@ -12363,7 +12367,7 @@ pub const Model = struct {
     }
 
     /// Flow `id`, to change.
-    fn flowById(m: *Model, id: ObjectId) Error!*Flow {
+    pub fn flowById(m: *Model, id: ObjectId) Error!*Flow {
         return &m.flows.items[m.flowIndex(id) orelse return error.NoSuchObject];
     }
 
@@ -14426,8 +14430,12 @@ pub const Model = struct {
             const esc = if (markup) line else try edit_.escapeIn(scratch.allocator(), line, m.markupOf(parent, region));
             const items = m.flow(parent, region).items;
             if (pos.index > items.len) return error.NoSuchItem;
-            const here = m.runAt(parent, region, pos.index);
+            var here = m.runAt(parent, region, pos.index);
             const before = if (pos.index > 0) m.runAt(parent, region, pos.index - 1) else null;
+            // In a Native flow, text typed between two runs goes on the end
+            // of the one before (keeping its marks), unless the caret is
+            // in an empty run made to type into.
+            if (m.markupOf(parent, region) == .native and pos.offset == 0 and before != null and !before.?.equation and here != null and here.?.content.len > 0) here = null;
             if (here != null and !(here.?.equation and pos.offset == 0)) {
                 // Into the run at the place (inside an equation, into it).
                 const r = here.?;
@@ -14494,7 +14502,7 @@ pub const Model = struct {
         var result: FlowPos = if (f.offset > 0) f else .{ .index = keep };
         // Runs left side by side, in one style: one run.
         if (keep > 0) if (m.runAt(parent, region, keep - 1)) |a_run| if (m.runAt(parent, region, keep)) |b_run| {
-            if (a_run.style == b_run.style and !a_run.equation and !b_run.equation) {
+            if (a_run.style == b_run.style and a_run.marks.eql(b_run.marks) and !a_run.equation and !b_run.equation) {
                 const joined_at: u32 = @intCast(a_run.content.len);
                 a_run.content = try std.mem.concat(m.a(), u8, &.{ a_run.content, b_run.content });
                 try m.removeAt(parent, region, keep);
@@ -14522,6 +14530,8 @@ pub const Model = struct {
     /// caret, twice).
     pub fn setEmphasis(m: *Model, parent: Parent, region: usize, from: FlowPos, to: FlowPos, which: edit_.Emphasis, on: bool, style: StyleId) Error![2]FlowPos {
         const syn = m.markupOf(parent, region);
+        if (syn == .native) return m.setMarks(parent, region, from, to, markOf(which), on, style);
+        if (syn == .none) return .{ from, to };
         var f = from;
         var t = to;
         if (t.index < f.index or (t.index == f.index and t.offset < f.offset)) std.mem.swap(FlowPos, &f, &t);
@@ -14568,10 +14578,62 @@ pub const Model = struct {
         return .{ rf, rt };
     }
 
+    fn markOf(e: edit_.Emphasis) glyphic.Marks.Flag {
+        return if (e == .italic) .emphasis else .strong;
+    }
+
+    /// Where `pos` is as an item boundary: the run there split at it if
+    /// it falls inside one (the second part a new run with the same style
+    /// and marks). Returns the index of the item that starts there.
+    fn splitRunAt(m: *Model, parent: Parent, region: usize, pos: FlowPos) Error!usize {
+        const r = m.runAt(parent, region, pos.index) orelse return pos.index;
+        if (pos.offset == 0) return pos.index;
+        if (pos.offset >= r.content.len) return pos.index + 1;
+        const tail: Run = .{ .style = r.style, .content = try m.a().dupe(u8, r.content[pos.offset..]), .equation = r.equation, .marks = r.marks };
+        r.content = try m.a().dupe(u8, r.content[0..pos.offset]);
+        try m.place(parent, region, pos.index + 1, .{ .what = .{ .run = tail } });
+        return pos.index + 1;
+    }
+
+    /// `setEmphasis` in a Native flow: the runs over the range split at its
+    /// ends and mark `flag` set or cleared on them; with an empty range, an
+    /// empty run marked so at the caret, to type into.
+    fn setMarks(m: *Model, parent: Parent, region: usize, from: FlowPos, to: FlowPos, flag: glyphic.Marks.Flag, on: bool, style: StyleId) Error![2]FlowPos {
+        var f = from;
+        var t = to;
+        if (t.index < f.index or (t.index == f.index and t.offset < f.offset)) std.mem.swap(FlowPos, &f, &t);
+        const len = m.flow(parent, region).items.len;
+        if (f.index > len or t.index > len) return error.NoSuchItem;
+        if (f.index == t.index and f.offset == t.offset) {
+            // What text typed there would have: the run's it is in or ends.
+            const near = m.runAt(parent, region, f.index) orelse if (f.index > 0) m.runAt(parent, region, f.index - 1) else null;
+            const marks = (if (near) |r| r.marks else glyphic.Marks{}).with(flag, on);
+            const at = try m.splitRunAt(parent, region, f);
+            try m.place(parent, region, at, .{ .what = .{ .run = .{ .style = if (near) |r| r.style else style, .content = "", .marks = marks } } });
+            m.revision += 1;
+            const p: FlowPos = .{ .index = at };
+            return .{ p, p };
+        }
+        // The end first, so the start's index holds.
+        const hi = try m.splitRunAt(parent, region, t);
+        const lo = try m.splitRunAt(parent, region, f);
+        const end = hi + (lo - f.index);
+        const items = m.flow(parent, region).items;
+        for (lo..@min(end, items.len)) |k| switch (items[k].what) {
+            .run => |*r| if (!r.equation) {
+                r.marks = r.marks.with(flag, on);
+            },
+            else => {},
+        };
+        m.revision += 1;
+        return .{ .{ .index = lo }, .{ .index = end } };
+    }
+
     /// Whether all the text between `from` and `to` has emphasis `which`
     /// (with an empty range: whether text typed there would).
     pub fn emphasisOver(m: *const Model, al: Allocator, parent: Parent, region: usize, from: FlowPos, to: FlowPos, which: edit_.Emphasis) Allocator.Error!bool {
         const syn = m.markupOf(parent, region);
+        if (syn == .native) return m.marksOver(parent, region, from, to, markOf(which));
         var f = from;
         var t = to;
         if (t.index < f.index or (t.index == f.index and t.offset < f.offset)) std.mem.swap(FlowPos, &f, &t);
@@ -14595,6 +14657,36 @@ pub const Model = struct {
             const hi: u32 = if (k == t.index) t.offset else @intCast(r.content.len);
             if (hi <= lo) continue;
             if (!try edit_.emphasisAllIn(al, r.content, lo, hi, which, syn)) return false;
+            any = true;
+        }
+        return any;
+    }
+
+    /// `emphasisOver` in a Native flow, by the runs' marks.
+    fn marksOver(m: *const Model, parent: Parent, region: usize, from: FlowPos, to: FlowPos, flag: glyphic.Marks.Flag) bool {
+        var f = from;
+        var t = to;
+        if (t.index < f.index or (t.index == f.index and t.offset < f.offset)) std.mem.swap(FlowPos, &f, &t);
+        const items = m.flowItems(parent, region);
+        const runOf = struct {
+            fn g(its: []const Item, k: usize) ?Run {
+                if (k >= its.len or its[k].what != .run or its[k].what.run.equation) return null;
+                return its[k].what.run;
+            }
+        }.g;
+        if (f.index == t.index and f.offset == t.offset) {
+            if (f.offset == 0 and f.index > 0) if (runOf(items, f.index - 1)) |r| return r.marks.get(flag);
+            if (runOf(items, f.index)) |r| return r.marks.get(flag);
+            return false;
+        }
+        var any = false;
+        var k = f.index;
+        while (k <= t.index and k < items.len) : (k += 1) {
+            const r = runOf(items, k) orelse continue;
+            const lo: u32 = if (k == f.index) f.offset else 0;
+            const hi: u32 = if (k == t.index) t.offset else @intCast(r.content.len);
+            if (hi <= lo) continue;
+            if (!r.marks.get(flag)) return false;
             any = true;
         }
         return any;
@@ -14642,8 +14734,9 @@ pub const Model = struct {
                 defer scratch.deinit();
                 if (try edit_.splitAtIn(scratch.allocator(), r.content, at.offset, m.markupOf(parent, region))) |parts| {
                     const rs = r.style;
+                    const rm = r.marks;
                     r.content = try m.a().dupe(u8, parts[0]);
-                    try m.place(parent, region, index, .{ .what = .{ .run = .{ .style = rs, .content = try m.a().dupe(u8, parts[1]) } } });
+                    try m.place(parent, region, index, .{ .what = .{ .run = .{ .style = rs, .content = try m.a().dupe(u8, parts[1]), .marks = rm } } });
                 }
             }
         };
@@ -14713,8 +14806,9 @@ pub const Model = struct {
             defer scratch.deinit();
             if (try edit_.splitAtIn(scratch.allocator(), r.content, at.offset, m.markupOf(parent, region))) |parts| {
                 const style = r.style;
+                const rm = r.marks;
                 r.content = try m.a().dupe(u8, parts[0]);
-                try m.place(parent, region, at.index + 1, .{ .what = .{ .run = .{ .style = style, .content = try m.a().dupe(u8, parts[1]) } } });
+                try m.place(parent, region, at.index + 1, .{ .what = .{ .run = .{ .style = style, .content = try m.a().dupe(u8, parts[1]), .marks = rm } } });
             }
         }
         return at.index + 1;
@@ -14729,8 +14823,9 @@ pub const Model = struct {
                 defer scratch.deinit();
                 if (try edit_.splitAtIn(scratch.allocator(), r.content, at.offset, m.markupOf(parent, region))) |parts| {
                     const style = r.style;
+                    const rm = r.marks;
                     r.content = try m.a().dupe(u8, parts[0]);
-                    try m.place(parent, region, index, .{ .what = .{ .run = .{ .style = style, .content = try m.a().dupe(u8, parts[1]) } } });
+                    try m.place(parent, region, index, .{ .what = .{ .run = .{ .style = style, .content = try m.a().dupe(u8, parts[1]), .marks = rm } } });
                 }
             }
         };

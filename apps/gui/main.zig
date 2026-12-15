@@ -7332,6 +7332,15 @@ pub const ExprTarget = union(enum) {
         };
     }
 
+    /// Whether its text is plain (a Native or None flow's run, not an
+    /// equation): no braces paired, no commands completed.
+    pub fn isPlain(t: ExprTarget) bool {
+        return switch (t) {
+            .tile_track => false,
+            .run => |r| !t.isMath() and doc.state.model.markupOf(r.parent, r.region).isPlain(),
+        };
+    }
+
     pub fn key(t: ExprTarget) u64 {
         var h: std.hash.Wyhash = .init(7);
         std.hash.autoHash(&h, t);
@@ -7500,7 +7509,8 @@ fn expressionLine() !void {
     // Kept in step with edits made elsewhere (the Text property).
     if (!focused and !std.mem.eql(u8, te.textGet(), content)) te.textSet(content, false);
     expr_entry_id = te.data().id;
-    if (te.text_changed and !std.mem.eql(u8, te.textGet(), expr_prev.items)) pairBraces(te, expr_prev.items);
+    const plain_text = target.isPlain();
+    if (!plain_text and te.text_changed and !std.mem.eql(u8, te.textGet(), expr_prev.items)) pairBraces(te, expr_prev.items);
     if (comp_accept) |i| {
         if (i < comp.items.len) acceptCompletion(te, comp.items[i]);
         comp_accept = null;
@@ -7511,7 +7521,7 @@ fn expressionLine() !void {
         if (d == std.math.maxInt(usize)) comp_dismissed_at = cursor else if (d != cursor) comp_dismissed_at = null;
     }
     comp.clearRetainingCapacity();
-    if (focused and comp_dismissed_at == null) if (partialCommand(te.textGet(), cursor)) |part| {
+    if (focused and !plain_text and comp_dismissed_at == null) if (partialCommand(te.textGet(), cursor)) |part| {
         try glyphic.symbols.completions(doc.state.gpa, part.prefix, &comp);
         if (comp.items.len > comp_max) comp.shrinkRetainingCapacity(comp_max);
         // Nothing to offer once the name is complete and alone.

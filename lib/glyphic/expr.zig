@@ -169,6 +169,50 @@ pub const Variant = enum {
     }
 };
 
+/// What text is, described (Mnemopyx, 2026-12-15): marks on a leaf, with
+/// no escapes in its text. How each looks is the style's business (by
+/// default emphasis is italic and strong bold, through `variant`); a
+/// writer turns them back into an entry syntax as far as it can.
+pub const Marks = struct {
+    emphasis: bool = false,
+    strong: bool = false,
+    underline: bool = false,
+    strike: bool = false,
+    /// Text raised or lowered as a superscript or subscript (not math's
+    /// scripts, which are structures).
+    script: enum(u2) { none, sup, sub } = .none,
+
+    pub const Flag = enum { emphasis, strong, underline, strike };
+
+    pub fn get(m: Marks, f: Flag) bool {
+        return switch (f) {
+            inline else => |t| @field(m, @tagName(t)),
+        };
+    }
+
+    pub fn with(m: Marks, f: Flag, on: bool) Marks {
+        var n = m;
+        switch (f) {
+            inline else => |t| @field(n, @tagName(t)) = on,
+        }
+        return n;
+    }
+
+    pub fn eql(a: Marks, b: Marks) bool {
+        return std.meta.eql(a, b);
+    }
+
+    /// The letterforms the marks ask for by default.
+    /// As one byte, for hashing.
+    pub fn bits(m: Marks) u8 {
+        return @as(u8, @intFromBool(m.emphasis)) | @as(u8, @intFromBool(m.strong)) << 1 | @as(u8, @intFromBool(m.underline)) << 2 | @as(u8, @intFromBool(m.strike)) << 3 | @as(u8, @intFromEnum(m.script)) << 4;
+    }
+
+    pub fn variant(m: Marks) Variant {
+        return if (m.strong and m.emphasis) .bold_italic else if (m.strong) .bold else if (m.emphasis) .italic else .normal;
+    }
+};
+
 pub const Node = struct {
     kind: Kind,
     role: Role = .none,
@@ -194,6 +238,8 @@ pub const Node = struct {
     style: StyleId = .none,
     /// A leaf's letterforms (see `Variant`).
     variant: Variant = .normal,
+    /// A leaf's marks (see `Marks`).
+    marks: Marks = .{},
     tags: Tags = .{},
     live: bool = true,
 };

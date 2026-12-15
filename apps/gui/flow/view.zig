@@ -40,7 +40,7 @@ pub fn setFlowEditorPt(pt: f32) void {
 }
 
 /// The entry style new flows are written in (editor configuration,
-/// `flow_editor.markup`: latex, markdown, typst, rtf or none); each flow
+/// `flow_editor.markup`: latex, markdown, typst, native or none); each flow
 /// keeps its own, chosen when it is made.
 /// Entry styles, not the languages: Graven reads them itself, using none of
 /// their official software (the owner, 2026-12-05).
@@ -177,27 +177,6 @@ fn galleyDelimited(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), inde
     if (galley_text.items.len > span_from) try spans.append(a, .{ .from = span_from, .to = galley_text.items.len, .kind = .text, .italic = italic, .bold = bold });
 }
 
-/// An RTF-style run (item `index`) as shown: \i/\i0 and \b/\b0 read
-/// and left out, other control words hidden, an escape as its character.
-fn galleyRtf(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), index: usize, src: []const u8) !void {
-    var arena: std.heap.ArenaAllocator = .init(a);
-    defer arena.deinit();
-    var span_from = galley_text.items.len;
-    var it_on = false;
-    var bf_on = false;
-    for (try layout.edit.shownAtoms(arena.allocator(), src, .rtf)) |at| {
-        if (at.italic != it_on or at.bold != bf_on) {
-            if (galley_text.items.len > span_from) try spans.append(a, .{ .from = span_from, .to = galley_text.items.len, .kind = .text, .italic = it_on, .bold = bf_on });
-            span_from = galley_text.items.len;
-            it_on = at.italic;
-            bf_on = at.bold;
-        }
-        try galley_text.appendSlice(a, at.shown);
-        for (at.shown) |_| try galley_pos.append(a, .{ .index = index, .offset = at.start });
-    }
-    if (galley_text.items.len > span_from) try spans.append(a, .{ .from = span_from, .to = galley_text.items.len, .kind = .text, .italic = it_on, .bold = bf_on });
-}
-
 /// Run `r` (item `index`) as shown: its emphasis tags read (\emph,
 /// \textit: italic; \strong, \textbf: bold; other groups and braces
 /// kept as they were) and left out, an escaped character as itself, the
@@ -214,13 +193,14 @@ fn galleyRun(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), index: usi
     switch (markup) {
         .latex => {},
         .markdown, .typst => return galleyDelimited(a, spans, index, src, markup),
-        .rtf => return galleyRtf(a, spans, index, src),
-        .none => {
-            // Plain text: every byte as itself.
+        .native, .none => {
+            // No markup: every byte as itself; a Native run's marks as
+            // the face's italic and bold.
             const from = galley_text.items.len;
             try galley_text.appendSlice(a, src);
             for (0..src.len) |k| try galley_pos.append(a, .{ .index = index, .offset = @intCast(k) });
-            try spans.append(a, .{ .from = from, .to = galley_text.items.len, .kind = .text });
+            const mk: @TypeOf(r.marks) = if (markup == .native) r.marks else .{};
+            try spans.append(a, .{ .from = from, .to = galley_text.items.len, .kind = .text, .italic = mk.emphasis, .bold = mk.strong });
             return;
         },
     }

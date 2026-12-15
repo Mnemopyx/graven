@@ -17,7 +17,6 @@ const std = @import("std");
 const font = @import("graven_font");
 const rendering = @import("render.zig");
 const glyphic = @import("graven_glyphic");
-const rt = @import("graven_richtext");
 const model = @import("model.zig");
 const fonts = @import("fonts.zig");
 
@@ -98,11 +97,12 @@ fn faceId(faces: []const *Face, f: *Face) ?R.FaceId {
 /// `markup` (a legend, or all math: `mode`) set on one line in style `st` of `g`, its glyphs' faces given
 /// by their place in `faces`. The render owns its memory (`deinit`).
 pub fn render(gpa: Allocator, g: *const glyphic.Engine, faces: []const *Face, st: Style, markup: []const u8, mode: glyphic.latex.Mode) !Render {
-    return renderIn(gpa, g, faces, st, markup, mode, .latex);
+    return renderIn(gpa, g, faces, st, markup, mode, .latex, .{});
 }
 
-/// `render`, the markup in `syntax` (a flow's markup language).
-pub fn renderIn(gpa: Allocator, g: *const glyphic.Engine, faces: []const *Face, st: Style, markup: []const u8, mode: glyphic.latex.Mode, language: model.Markup) !Render {
+/// `render`, the markup in `syntax` (a flow's entry style); a Native
+/// run's text carries `marks`.
+pub fn renderIn(gpa: Allocator, g: *const glyphic.Engine, faces: []const *Face, st: Style, markup: []const u8, mode: glyphic.latex.Mode, language: model.Markup, marks: glyphic.Marks) !Render {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     errdefer arena.deinit();
     const a = arena.allocator();
@@ -110,11 +110,11 @@ pub fn renderIn(gpa: Allocator, g: *const glyphic.Engine, faces: []const *Face, 
     var spans: glyphic.entry.Spans = .{};
     switch (language) {
         .latex => try glyphic.latex.parse(&e, &spans, markup, mode),
-        // Read into Graven's own markup first.
-        .rtf, .none => {
-            const own = (if (language == .rtf) rt.rtfRunAsMarkup(a, markup) else rt.plainAsMarkup(a, markup)) catch return error.OutOfMemory;
-            try glyphic.latex.parse(&e, &spans, own, if (mode == .math) .math else .legend);
-        },
+        // No markup: the text as it is, with its marks (none: none).
+        .native, .none => if (mode == .math)
+            try glyphic.latex.parse(&e, &spans, markup, .math)
+        else
+            try glyphic.entry.markedText(&e, &spans, markup, if (language == .native) marks else .{}),
         .markdown => try glyphic.latex.parse(&e, &spans, markup, if (mode == .math) .math else .markdown),
         .typst => try glyphic.typst.parse(&e, &spans, markup, if (mode == .math) .math else .legend),
     }

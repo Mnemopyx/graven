@@ -253,6 +253,17 @@ model.Run struct
   style: id u32
   content: bytes
   equation: bool
+  marks: expr.Marks
+
+expr.Marks struct
+  emphasis: bool
+  strong: bool
+  underline: bool
+  strike: bool
+  script: enum
+    | none
+    | sup
+    | sub
 
 model.CanvasTable struct
   id: id u32
@@ -1633,6 +1644,8 @@ edit.Markup enum
   | latex
   | markdown
   | typst
+  | native
+  | none
 
 model.Article struct
   id: id u32

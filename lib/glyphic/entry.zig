@@ -75,6 +75,8 @@ pub const Text = struct {
     src: std.ArrayList(u32) = .empty,
     /// The letterforms of what is collected.
     variant: ex.Variant = .normal,
+    /// What it is, described (see `ex.Marks`).
+    marks: ex.Marks = .{},
 
     pub fn deinit(t: *Text, gpa: Allocator) void {
         t.bytes.deinit(gpa);
@@ -92,11 +94,25 @@ pub const Text = struct {
     pub fn flush(t: *Text, e: *Expr, spans: *Spans, row: Id, end: usize) ex.Error!void {
         if (t.bytes.items.len == 0) return;
         try t.src.append(e.gpa, @intCast(end));
+        const first = e.nodes.items.len;
         try textObjects(e, spans, row, t.bytes.items, t.src.items, t.variant);
+        for (e.nodes.items[first..]) |*n| n.marks = t.marks;
         t.bytes.clearRetainingCapacity();
         t.src.clearRetainingCapacity();
     }
 };
+
+/// Text with no markup (a Native flow's run, or plain text) into `e`'s
+/// root row, each object carrying `marks` and the letterforms they ask
+/// for; spans are byte offsets into `text`.
+pub fn markedText(e: *Expr, spans: *Spans, text: []const u8, marks: ex.Marks) ex.Error!void {
+    var t: Text = .{ .variant = marks.variant(), .marks = marks };
+    defer t.deinit(e.gpa);
+    var it = std.unicode.Utf8View.initUnchecked(text).iterator();
+    var at: usize = 0;
+    while (it.nextCodepointSlice()) |cs| : (at += cs.len) try t.add(e.gpa, cs, at);
+    try t.flush(e, spans, e.root, text.len);
+}
 
 /// Text of a legend into `row`: words, spaces (a run of them one object)
 /// and soft hyphens, each its own object, so text breaks between words
