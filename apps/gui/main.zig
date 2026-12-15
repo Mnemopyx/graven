@@ -7172,10 +7172,11 @@ pub fn applyTab(p: *ghost_pane.Pane, r: ghost_pane.TabResult) void {
 /// How much of each canvas edge pinned panes cover, logical pixels, so
 /// fitting a view keeps its subject clear of them.
 pub fn overlayInsets() struct { left: f32, right: f32, bottom: f32 } {
-    // Pinned panes stay over the canvas: a fitted view keeps clear of them.
+    // The side panes pinned in take their width out of the central area
+    // (`sideInsets`), so only the bottom ones lie over the views.
     return .{
-        .left = if (tree_pane.pinned and tree_pane.mode == .auto) tree_pane.size + overlay_gap else 0,
-        .right = if (props_pane.pinned and props_pane.mode == .auto) props_pane.size + overlay_gap else 0,
+        .left = 0,
+        .right = 0,
         .bottom = (if (bottom_pane.pinned and bottom_pane.mode == .auto) statusHeight() + overlay_gap else 0) + (if (log_pane.pinned and log_pane.mode == .auto) log_pane.size + overlay_gap else 0),
     };
 }
@@ -8906,15 +8907,30 @@ fn panesForView() void {
 }
 
 /// The central region: the views as laid out, or the one maximized.
+/// The widths the side panes pinned in take from the central area
+/// (Mnemopyx, 2026-12-15: an always-shown pane narrows the viewports, as
+/// the Browser did for sheets); an auto-hide pane slides in over them.
+fn sideInsets() struct { left: f32, right: f32 } {
+    return .{
+        .left = if (tree_pane.pinned and tree_pane.mode == .auto and tree_pane.drawn()) tree_pane.size + overlay_gap else 0,
+        .right = if (props_pane.pinned and props_pane.mode == .auto and props_pane.drawn()) props_pane.size + overlay_gap else 0,
+    };
+}
+
 fn viewArea(max_w: f32) void {
     keepWorkedPreview();
-    var box = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .max_size_content = .{ .w = max_w, .h = dvui.max_float_safe } });
-    defer box.deinit();
+    // The whole central region (the panes are placed in it), then the
+    // views' part of it, narrowed by the side panes pinned in.
+    var outer = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .max_size_content = .{ .w = max_w, .h = dvui.max_float_safe } });
+    defer outer.deinit();
     {
         const ns = dvui.windowNaturalScale();
-        const r = box.data().contentRectScale().r;
+        const r = outer.data().contentRectScale().r;
         region_rect = .{ .x = r.x / ns, .y = r.y / ns + tab_strip_h, .w = r.w / ns, .h = @max(0, r.h / ns - tab_strip_h) };
     }
+    const side = sideInsets();
+    var box = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .margin = .{ .x = side.left, .w = side.right } });
+    defer box.deinit();
     tab_hit_n = 0;
     leaf_drawn = @splat(false);
     if (vl.isEmpty()) return emptyViews();
@@ -8938,7 +8954,7 @@ fn viewArea(max_w: f32) void {
 /// content lives in the document, not in views): a quiet note pointing to
 /// the Browser, held in beside it, centred in the room it leaves.
 fn emptyViews() void {
-    var room = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .background = true, .color_fill = .{ .color = colors.titlebar }, .margin = .{ .x = if (tree_pane.drawn()) tree_pane.size + overlay_gap else 0 } });
+    var room = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .background = true, .color_fill = .{ .color = colors.titlebar }, .margin = .{ .x = if (tree_pane.drawn() and sideInsets().left == 0) tree_pane.size + overlay_gap else 0 } });
     defer room.deinit();
     // The splash, the background behind every viewport (Mnemopyx,
     // 2026-12-15), and a line pointing to the Browser.
