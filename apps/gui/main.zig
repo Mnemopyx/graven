@@ -310,6 +310,13 @@ const SizeTo = union(enum) {
 pub const Context = union(enum) {
     /// The file: everything, the worksheet included.
     file,
+    /// The file's canvases (the canvas and its frames): a space type's
+    /// list in the Browser.
+    canvases,
+    /// What the file's spaces share and are made from (tile prototypes,
+    /// styles, processes, materials, figures, images, 3D references,
+    /// constraints): listed in the Browser after the space types.
+    definitions,
     worksheet,
     /// A workspace: the canvas, or a frame (by index).
     space: usize,
@@ -454,6 +461,8 @@ pub const Context = union(enum) {
             .constraints => "Constraints",
             .constraint => "Constraint",
             .extensions => "Extensions",
+            .canvases => "Canvases",
+            .definitions => "Definitions",
             .extension => "Extension",
         };
     }
@@ -6101,7 +6110,7 @@ fn contextValid(c: Context) bool {
         .material => |id| m.materialIndex(id) != null,
         .constraints => true,
         .constraint => |id| canvas_dims.constraintById(id) != null,
-        .extensions => true,
+        .extensions, .canvases, .definitions => true,
         .extension => |i| i < wasm_widgets.exts.len,
     };
 }
@@ -7540,7 +7549,7 @@ fn inContextOf(ctx: Context, pi: Parent, t: layout.place.PlacedTile) bool {
         .flow => |id| if (doc.state.model.trackFlow(pi, t.region)) |f| f.id == id else false,
         // A sheet's keys: those of its rows.
         .sheet => |id| sheet_view.sheetCovers(id, t.id),
-        .file, .worksheet, .space, .panel, .art, .group, .selection, .view, .layer, .image, .guide, .sketch, .sketches, .sketch_def, .prototypes, .flows, .sheets, .styles, .style, .templates, .template, .processes, .process, .plans, .plan, .materials, .material, .figures, .figure_def, .image_files, .image_file, .references3d, .reference3d, .generated, .face, .ref_plane, .figure_place, .constraints, .constraint, .table, .extensions, .extension => false,
+        .file, .worksheet, .space, .panel, .art, .group, .selection, .view, .layer, .image, .guide, .sketch, .sketches, .sketch_def, .prototypes, .flows, .sheets, .styles, .style, .templates, .template, .processes, .process, .plans, .plan, .materials, .material, .figures, .figure_def, .image_files, .image_file, .references3d, .reference3d, .generated, .face, .ref_plane, .figure_place, .constraints, .constraint, .table, .extensions, .extension, .canvases, .definitions => false,
     };
 }
 
@@ -13702,6 +13711,8 @@ fn properties() !void {
         // Shown as the picked constraint (`pickedConstraintProperties`).
         .constraint => {},
         .extensions => extensionsProperties(),
+        .canvases => propText("Canvases", "{d}", .{doc.state.model.spaces.items.len}, 1),
+        .definitions => propText("What the file's spaces share and are made from", "", .{}, 1),
         .extension => |i| extensionProperties(i),
     }
 }

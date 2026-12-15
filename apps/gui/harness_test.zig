@@ -1436,16 +1436,16 @@ test "a click on a key makes the key the context, its properties shown" {
     try r.clickAt(api.tileCenter("K2").?);
     try std.testing.expectEqualStrings("tile", api.contextName());
     // Likewise with its panel chosen in the Browser first.
-    try r.click("tree/pc-keyboard.gnf/Canvas, mm/PC keyboard (ANSI 104)");
+    try r.click("tree/pc-keyboard.gnf/Canvases/Canvas, mm/PC keyboard (ANSI 104)");
     try r.clickAt(api.tileCenter("K3").?);
     try std.testing.expectEqualStrings("tile", api.contextName());
     _ = try r.rectOf("tile.gap-before");
     // And after the flow cursor has been in its track, then the track and
     // the panel chosen in the Browser (as when keys are filled in).
-    try r.click("tree/pc-keyboard.gnf/Canvas, mm/PC keyboard (ANSI 104)/Row2");
+    try r.click("tree/pc-keyboard.gnf/Canvases/Canvas, mm/PC keyboard (ANSI 104)/Row2");
     try r.clickAt(try screen(.{ 400, 100 }));
-    try r.click("tree/pc-keyboard.gnf/Canvas, mm/PC keyboard (ANSI 104)/Row2");
-    try r.click("tree/pc-keyboard.gnf/Canvas, mm/PC keyboard (ANSI 104)");
+    try r.click("tree/pc-keyboard.gnf/Canvases/Canvas, mm/PC keyboard (ANSI 104)/Row2");
+    try r.click("tree/pc-keyboard.gnf/Canvases/Canvas, mm/PC keyboard (ANSI 104)");
     try r.clickAt(api.tileCenter("K4").?);
     try std.testing.expectEqualStrings("tile", api.contextName());
 }
@@ -1566,13 +1566,13 @@ test "the log: what is said collects, a repeat counted; the checks' counts noted
     try std.testing.expectEqual(@as(u32, 2), e[e.len - 1].count);
     // A panel with a track, then the panel made narrower than its track:
     // the track reaches past its outline, a warning in the log.
-    try r.click("tree/part-1.gnf/Canvas, mm");
+    try r.click("tree/part-1.gnf/Canvases/Canvas, mm");
     try drawPanel(&r, try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
-    try r.click("tree/part-1.gnf/Canvas, mm/Panel1");
+    try r.click("tree/part-1.gnf/Canvases/Canvas, mm/Panel1");
     try r.run("tool.layout-single-track");
     try r.drag(try screen(.{ 15, 20 }), try screen(.{ 75, 21 }));
     try r.frames(3);
-    try r.click("tree/part-1.gnf/Canvas, mm/Panel1");
+    try r.click("tree/part-1.gnf/Canvases/Canvas, mm/Panel1");
     try r.field("panel.shape.w", "30");
     try r.frames(4);
     e = api.logEntries();
@@ -1630,9 +1630,9 @@ test "a field changes nothing while typed; leaving it or Enter accepts, one undo
     // A new part, started with a canvas.
     try r.key(.c, .none);
     try r.frames(2);
-    try r.click("tree/part-1.gnf/Canvas, mm");
+    try r.click("tree/part-1.gnf/Canvases/Canvas, mm");
     try drawPanel(&r, try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
-    try r.click("tree/part-1.gnf/Canvas, mm/Panel1");
+    try r.click("tree/part-1.gnf/Canvases/Canvas, mm/Panel1");
     const steps = api.undoSteps();
     try typeInto(&r, "panel.name", "Front");
     // Typed, not yet accepted: the model is as it was.
@@ -1660,9 +1660,9 @@ test "a measurement keeps its own unit: typed with one, picked from its pop-up, 
     // A new part, started with a canvas.
     try r.key(.c, .none);
     try r.frames(2);
-    try r.click("tree/part-1.gnf/Canvas, mm");
+    try r.click("tree/part-1.gnf/Canvases/Canvas, mm");
     try drawPanel(&r, try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
-    try r.click("tree/part-1.gnf/Canvas, mm/Panel1");
+    try r.click("tree/part-1.gnf/Canvases/Canvas, mm/Panel1");
     const t = std.testing;
     const m = api.model();
     const pi = panelNamed("Panel1").?;
@@ -1695,9 +1695,9 @@ test "a field given what it cannot take, or left by Esc, goes back to how it was
     // A new part, started with a canvas.
     try r.key(.c, .none);
     try r.frames(2);
-    try r.click("tree/part-1.gnf/Canvas, mm");
+    try r.click("tree/part-1.gnf/Canvases/Canvas, mm");
     try drawPanel(&r, try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
-    try r.click("tree/part-1.gnf/Canvas, mm/Panel1");
+    try r.click("tree/part-1.gnf/Canvases/Canvas, mm/Panel1");
     const pi = panelNamed("Panel1").?;
     const w = api.model().panels.items[pi].w;
     // Not a number: refused, the width as it was.
@@ -1728,13 +1728,13 @@ test "a click elsewhere accepts the field first, then does what it was for" {
     // A new part, started with a canvas.
     try r.key(.c, .none);
     try r.frames(2);
-    try r.click("tree/part-1.gnf/Canvas, mm");
+    try r.click("tree/part-1.gnf/Canvases/Canvas, mm");
     try drawPanel(&r, try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
-    try r.click("tree/part-1.gnf/Canvas, mm/Panel1");
+    try r.click("tree/part-1.gnf/Canvases/Canvas, mm/Panel1");
     try typeInto(&r, "panel.name", "Front");
     // A click on another node of the Browser: the name is taken, and the
     // node chosen.
-    try r.click("tree/part-1.gnf/Text styles");
+    try r.click("tree/part-1.gnf/Definitions/Text styles");
     try r.frames(3);
     try std.testing.expect(panelNamed("Front") != null);
     try std.testing.expectEqualStrings("styles", api.contextName());
@@ -2426,7 +2426,7 @@ test "reveal: a choice in the Browser brings it into view, moving only as much a
     try r.key(.c, .none);
     try r.frames(2);
     try openExample(&r, "PC keyboard");
-    const kb = "tree/pc-keyboard.gnf/Canvas, mm/PC keyboard (ANSI 104)";
+    const kb = "tree/pc-keyboard.gnf/Canvases/Canvas, mm/PC keyboard (ANSI 104)";
     const inside = struct {
         fn f(b: dvui.Rect.Physical) bool {
             const c = api.canvasClear().?;
@@ -2474,7 +2474,7 @@ test "browser: a choice on the canvas opens nothing; the closed row holding it i
     try r.key(.c, .none);
     try r.frames(2);
     try openExample(&r, "PC keyboard");
-    const kb = "tree/pc-keyboard.gnf/Canvas, mm/PC keyboard (ANSI 104)";
+    const kb = "tree/pc-keyboard.gnf/Canvases/Canvas, mm/PC keyboard (ANSI 104)";
     // The example opens with its panel closed: no rows, no keys listed.
     try r.frames(2);
     try std.testing.expect(dvui.tagGet(kb) != null);
@@ -2503,12 +2503,12 @@ test "browser: what was opened is kept with the file" {
     try r.key(.c, .none);
     try r.frames(2);
     try openExample(&r, "PC keyboard");
-    const kb = "tree/pc-keyboard.gnf/Canvas, mm/PC keyboard (ANSI 104)";
+    const kb = "tree/pc-keyboard.gnf/Canvases/Canvas, mm/PC keyboard (ANSI 104)";
     try r.openTreeTo(kb ++ "/Row3/K40  W");
     try std.testing.expect(dvui.tagGet(kb ++ "/Row3") != null);
     const path = scratch ++ "/folds.gnf";
     try saveAs(&r, path);
-    const opened = "tree/folds.gnf/Canvas, mm/PC keyboard (ANSI 104)";
+    const opened = "tree/folds.gnf/Canvases/Canvas, mm/PC keyboard (ANSI 104)";
     // Closed, then opened from the file: as it was left.
     try r.click(opened ++ "#open");
     try r.frames(2);
@@ -2543,14 +2543,14 @@ test "reveal: a manufacturing view stays when the Browser chooses what it shows,
     // in, the zoom kept, the plan's view still the one shown.
     api.setActiveLook(v0.cx + 3000, v0.cy, v0.ppm);
     try r.frames(2);
-    try r.click("tree/hp15c.gnf/Canvas, mm/HP-15C keys");
+    try r.click("tree/hp15c.gnf/Canvases/Canvas, mm/HP-15C keys");
     try r.frames(3);
     const v1 = api.activeView();
     try std.testing.expectEqual(.manufacture, v1.kind);
     try std.testing.expect(v1.ppm == v0.ppm);
     try std.testing.expect(@abs(v1.cx - v0.cx) < 1000);
     // Chosen again, already in view: nothing moves.
-    try r.click("tree/hp15c.gnf/Canvas, mm/HP-15C keys");
+    try r.click("tree/hp15c.gnf/Canvases/Canvas, mm/HP-15C keys");
     try r.frames(3);
     const v2 = api.activeView();
     try std.testing.expect(v2.cx == v1.cx and v2.cy == v1.cy and v2.ppm == v1.ppm);
@@ -2572,7 +2572,7 @@ test "reveal: a Browser choice brings up the view that shows it, forwarding the 
     try std.testing.expectEqual(2, api.activeTabs());
     // A track chosen: the window's canvas tab comes forward, no new tab,
     // and the track is in view.
-    try r.click("tree/pc-keyboard.gnf/Canvas, mm/PC keyboard (ANSI 104)/Row5");
+    try r.click("tree/pc-keyboard.gnf/Canvases/Canvas, mm/PC keyboard (ANSI 104)/Row5");
     try r.frames(2);
     try std.testing.expectEqual(.canvas, api.activeView().kind);
     try std.testing.expectEqual(2, api.activeTabs());
