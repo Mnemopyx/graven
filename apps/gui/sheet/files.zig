@@ -293,10 +293,7 @@ pub fn importSheet(path: []const u8) void {
 /// (Mnemopyx, 2026-12-13): in a workbook, a sheet added after its others;
 /// anywhere else, a new workbook in the project holding it.
 pub fn newWorksheet() void {
-    if (!doc.state.model.workbook and doc.open_parts.items.len > 0 and !@import("builtin").is_test) {
-        newWorkbook();
-        return;
-    }
+    // In the file open (one .gnf per running Graven, Mnemopyx 2026-12-15).
     addSheet();
 }
 

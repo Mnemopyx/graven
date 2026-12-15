@@ -4256,7 +4256,18 @@ const Pending = union(enum) {
     /// Another project opened (`switch_project_path`): the open one's
     /// parts closed first, each in turn.
     switch_project,
+    /// Another file opened in place of the one open (`replace_path`): one
+    /// .gnf per running Graven (Mnemopyx, 2026-12-15).
+    open_path,
 };
+/// The file to open once the open one is closed (`Pending.open_path`). Owned.
+var replace_path: ?[]u8 = null;
+
+/// Every open file closed (asked about already): one .gnf per running
+/// Graven, so new work or another file takes the place of the open one.
+fn closeAllFiles() void {
+    while (doc.open_parts.items.len > 0) closePart(doc.cur_part);
+}
 pub var leave_prompt: ?Pending = null;
 var after_save: ?Pending = null;
 var quit_now = false;
@@ -4302,8 +4313,8 @@ fn updateWindowTitle() void {
 /// the part, or Graven (each part in turn), asks first.
 pub fn leave(p: Pending) void {
     switch (p) {
-        .new_canvas, .open, .example => proceed(p),
-        .close_part, .quit, .switch_project => if (!canvas_prompt and doc.hist.isDirty()) {
+        .open => proceed(p),
+        .new_canvas, .example, .open_path, .close_part, .quit, .switch_project => if (!canvas_prompt and doc.hist.isDirty()) {
             leave_prompt = p;
         } else proceed(p),
     }
@@ -4313,9 +4324,16 @@ fn proceed(p: Pending) void {
     switch (p) {
         // A new part: in the open project, kept in its folder; with none,
         // a new project.
-        .new_canvas => if (!project_open) newProjectWork(last_units) else {
-            newPart(last_units);
-            keepPartInProject(null);
+        .new_canvas => {
+            closeAllFiles();
+            newProjectWork(last_units);
+        },
+        .open_path => {
+            const path = replace_path orelse return;
+            replace_path = null;
+            defer doc.state.gpa.free(path);
+            closeAllFiles();
+            openDocument(path);
         },
         .open => {
             askForFile(.open);
@@ -4328,7 +4346,10 @@ fn proceed(p: Pending) void {
             closePart(doc.cur_part);
             leave(.quit);
         },
-        .example => |path| openExample(path),
+        .example => |path| {
+            closeAllFiles();
+            openExample(path);
+        },
         .switch_project => if (doc.open_parts.items.len == 0) {
             const sp = switch_project_path orelse return;
             switch_project_path = null;
@@ -4906,7 +4927,14 @@ fn importColours(path: []const u8) void {
 /// unsaved steps, asks first whether to keep them.
 fn openDocument(path: []const u8) void {
     // A file opens alone (Mnemopyx, 2026-12-15: no projects; the Browser
-    // lists what is loaded, nothing beside it).
+    // lists what is loaded, nothing beside it), in place of the one open:
+    // one .gnf per running Graven.
+    if (doc.open_parts.items.len > 0) {
+        if (replace_path) |r| doc.state.gpa.free(r);
+        replace_path = doc.state.gpa.dupe(u8, path) catch return;
+        leave(.open_path);
+        return;
+    }
     ensureProject();
     // A save to it that did not finish: asked about first.
     if (staged_save.pendingFor(doc.state.gpa, path)) |staged| {
@@ -5603,12 +5631,13 @@ fn leavePrompt(p: Pending) void {
     defer body.deinit();
     dvui.label(@src(), "{s} has unsaved changes", .{doc.state.file_name}, .{ .font = dvui.Font.theme(.heading) });
     const doing = switch (p) {
-        .new_canvas => "starting a new part",
+        .new_canvas => "starting a new file",
         .open => "opening another document",
         .close_part => "closing it",
         .quit => "quitting",
         .example => "opening the example",
         .switch_project => "opening another project",
+        .open_path => "opening another file",
     };
     dvui.label(@src(), "Save them before {s}?", .{doing}, .{ .margin = .{ .y = 6 } });
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .{ .y = 10 } });
