@@ -17,36 +17,8 @@ const view = @import("view.zig");
 const sheet_style = layout.sheet.style;
 const Line = sheet_style.Line;
 
-/// A legend sheet view's ribbon: its rows, its keys' names, and the canvas
-/// beside it. (No single keys: letters type into the cells.)
-pub fn sheetRibbon() void {
-    var bar = ribbon_pane.keyRow(@src(), .{ .padding = .{ .x = 2, .w = 2, .y = 3, .h = 3 }, .gravity_y = 0.5 });
-    defer bar.deinit();
-    ribbon_pane.ribbonButton(@src(), "sheet.cell.add-a-row", dvui.entypo.add_to_list);
-    ribbon_pane.ribbonButton(@src(), "sheet.cell.remove-this-row", dvui.entypo.circle_with_minus);
-    ribbon_pane.ribbonButton(@src(), "sheet.cell.add-a-column", dvui.entypo.squared_plus);
-    ribbon_pane.ribbonButton(@src(), "sheet.cell.remove-this-column", dvui.entypo.squared_minus);
-    ribbon_pane.ribbonGap(@src());
-    ribbon_pane.ribbonButton(@src(), "sheet.cell.merge-cells", dvui.entypo.merge);
-    ribbon_pane.ribbonButton(@src(), "sheet.cell.merge-across", dvui.entypo.flow_parallel);
-    ribbon_pane.ribbonButton(@src(), "sheet.cell.unmerge-cells", dvui.entypo.flow_branch);
-    ribbon_pane.ribbonButton(@src(), "sheet.cell.clear-cells", dvui.entypo.eraser);
-    ribbon_pane.ribbonGap(@src());
-    outlineWidget();
-    ribbon_pane.ribbonGap(@src());
-    ribbon_pane.ribbonButton(@src(), "sheet.cell.freeze-rows-and-columns", dvui.entypo.lock);
-    ribbon_pane.ribbonButton(@src(), "sheet.cell.freeze-first-row", dvui.entypo.align_top);
-    ribbon_pane.ribbonButton(@src(), "sheet.cell.freeze-first-column", dvui.entypo.align_left);
-    ribbon_pane.ribbonGap(@src());
-    ribbon_pane.ribbonButton(@src(), "sheet.cell.name-tiles-by-grid-position-r1c1", dvui.entypo.grid);
-    ribbon_pane.ribbonButton(@src(), "sheet.cell.name-tiles-by-their-first-legend", dvui.entypo.text);
-    ribbon_pane.ribbonGap(@src());
-    // The canvas beside it, to see its keys change.
-    const prev = doc.state.context;
-    defer doc.state.context = prev;
-    doc.state.context = .{ .sheet = doc.sheet_sel.sheet };
-    ribbon_pane.ribbonButton(@src(), "sheet.open-it-beside-the-canvas", dvui.entypo.browser);
-}
+// A sheet view's ribbon is the layout's "sheet" view (ribbons/default.toml,
+// ribbon_tiles.zig); its cell outline widget is the "@sheet-outline" tile.
 
 /// The sheets' buttons.
 pub const handlers_sheet = [_]app.ButtonHandler{
@@ -311,7 +283,7 @@ fn sideLine(sh: *const layout.model.LegendSheet, t: sheet_style.Target, side: Si
     return got orelse .none;
 }
 
-fn outlineWidget() void {
+pub fn outlineWidget() void {
     const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return;
     const sh = &doc.state.model.sheets.items[si];
     const t = select.styleTarget(sh);

@@ -119,16 +119,8 @@ const canvas_transform = @import("transform.zig");
 const canvas_snap = @import("snap.zig");
 const canvas_rulers = @import("rulers.zig");
 const ribbon_tiles = @import("../ribbon_tiles.zig");
+const ui = @import("graven_ui");
 const app = @import("../main.zig");
-
-/// The canvas's tools: the layout's "canvas" track (ribbon_tiles.zig,
-/// ribbons/default.toml); in the sketch editor, its own palette.
-pub fn toolPalette() void {
-    const saved_group = app.pushGroup("tool");
-    defer app.popGroup(saved_group);
-    if (doc.sketch_edit != null) return sketch_ribbon.sketchPalette();
-    ribbon_tiles.draw("canvas", false);
-}
 
 // The ribbon tiles' states: what each of the canvas ribbon's keys shows
 // as Graven runs (ribbon_tiles.zig). In the ribbon every tool shows,
@@ -150,22 +142,22 @@ fn solidView() bool {
 
 pub const states = std.StaticStringMap(ribbon_tiles.StateFn).initComptime(.{
     .{ "tool.constrain", struct {
-        fn f() State {
+        fn f(_: *const ui.Tile) State {
             return lit(doc.state.tool == .constrain);
         }
     }.f },
     .{ "tool.add-prototype", struct {
-        fn f() State {
+        fn f(_: *const ui.Tile) State {
             return .{ .shown = doc.state.context == .prototypes };
         }
     }.f },
     .{ "tool.duplicate-prototype", struct {
-        fn f() State {
+        fn f(_: *const ui.Tile) State {
             return .{ .shown = doc.state.context == .prototype };
         }
     }.f },
     .{ "tool.delete-prototype", struct {
-        fn f() State {
+        fn f(_: *const ui.Tile) State {
             return .{ .shown = doc.state.context == .prototype };
         }
     }.f },
@@ -173,92 +165,92 @@ pub const states = std.StaticStringMap(ribbon_tiles.StateFn).initComptime(.{
     // container (Mnemopyx, 2026-11-22); a new sketch is always in its own
     // space (2026-12-01).
     .{ "tool.new-sketch", struct {
-        fn f() State {
+        fn f(_: *const ui.Tile) State {
             return .{ .applies = doc.state.context == .space };
         }
     }.f },
     // Shapes (containers): straight on the canvas or a frame, or on a
     // panel (2026-12-02); its icon the shape it draws.
     .{ "tool.add-shape", struct {
-        fn f() State {
+        fn f(_: *const ui.Tile) State {
             return .{ .on = doc.state.tool == .add_art, .icon = ribbon_pane.shapeIcon(@backingInt(app.shape_kind)) };
         }
     }.f },
     // One key for the content layout tool (2026-11-29: a tool's variants
     // in its ▾'s strip): it shows, and starts, the variant chosen last.
     .{ "tool.layout", struct {
-        fn f() State {
+        fn f(_: *const ui.Tile) State {
             const k = ribbon_pane.trackVariant();
             return .{ .applies = onPanelOrSpace(), .on = doc.state.tool == .add_tracks, .variant = k, .icon = ribbon_pane.trackIcon(k) };
         }
     }.f },
     .{ "tool.add-array", struct {
-        fn f() State {
+        fn f(_: *const ui.Tile) State {
             return .{ .applies = onPanelOrSpace(), .on = doc.state.tool == .add_array, .icon = if (app.array_tool.polar) icons.graven(.tool_polar_array) else null };
         }
     }.f },
     .{ "tool.fit-to-tiles", struct {
-        fn f() State {
+        fn f(_: *const ui.Tile) State {
             return .{ .applies = doc.state.context == .region };
         }
     }.f },
     .{ "tool.select-boundaries", struct {
-        fn f() State {
+        fn f(_: *const ui.Tile) State {
             return lit(canvas_snap.boundary_mode);
         }
     }.f },
     .{ "tool.construction-line", struct {
-        fn f() State {
+        fn f(_: *const ui.Tile) State {
             return .{ .shown = doc.state.model.spaces.items.len > 0, .on = doc.state.tool == .construction };
         }
     }.f },
     .{ "tool.select-area", struct {
-        fn f() State {
+        fn f(_: *const ui.Tile) State {
             const c = doc.state.context;
             return .{ .applies = c == .space or c == .selection or c == .group, .on = doc.state.tool == .select_area };
         }
     }.f },
     .{ "tool.transform", struct {
-        fn f() State {
+        fn f(_: *const ui.Tile) State {
             return .{ .applies = canvas_transform.xfTarget() != null, .on = doc.state.tool == .transform };
         }
     }.f },
     // Insert figure: the figure chosen in the Browser, dragged out.
     .{ "tool.insert-figure", struct {
-        fn f() State {
+        fn f(_: *const ui.Tile) State {
             const on = doc.state.tool == .insert_figure;
             return .{ .applies = doc.state.context == .figure_def or on, .on = on };
         }
     }.f },
     .{ "ribbon.layers", struct {
-        fn f() State {
+        fn f(_: *const ui.Tile) State {
             return .{ .shown = doc.state.model.spaces.items.len > 0 };
         }
     }.f },
     // Toggles, lit while on (2026-11-29).
     .{ "tool.snap-grid", struct {
-        fn f() State {
+        fn f(_: *const ui.Tile) State {
             return lit(canvas_snap.snapGridOn());
         }
     }.f },
     .{ "tool.rulers", struct {
-        fn f() State {
+        fn f(_: *const ui.Tile) State {
             return lit(canvas_rulers.show_rulers);
         }
     }.f },
     // A 3D view's (2026-12-09).
     .{ "tool.project-plane", struct {
-        fn f() State {
+        fn f(_: *const ui.Tile) State {
             return .{ .shown = solidView(), .on = project_tool.proj_tool == app.vl.active };
         }
     }.f },
     .{ "tool.reference-plane", struct {
-        fn f() State {
+        fn f(_: *const ui.Tile) State {
             return .{ .shown = solidView(), .on = ref_planes.tool == app.vl.active };
         }
     }.f },
     .{ "tool.cut-plane", struct {
-        fn f() State {
+        fn f(_: *const ui.Tile) State {
             return .{ .shown = solidView() };
         }
     }.f },

@@ -153,6 +153,15 @@ pub fn build(b: *std.Build) void {
         },
     });
 
+    // The interface's own models (tracks of tiles: the ribbon), no GUI
+    // (Mnemopyx, 2026-12-15: MVC for UI as well as CAD elements).
+    const ui_mod = b.addModule("graven_ui", .{
+        .root_source_file = b.path("lib/ui/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "graven_core", .module = core }},
+    });
+
     const layout = b.addModule("graven_layout", .{
         .root_source_file = b.path("lib/layout/root.zig"),
         .target = target,
@@ -206,6 +215,7 @@ pub fn build(b: *std.Build) void {
         mod.addImport("graven_layout", layout);
         mod.addImport("graven_testdata", testdata);
     }
+    ui_mod.addImport("graven_format_toml", format_mods.toml);
     format_mods.rtf.addImport("graven_richtext", richtext);
     format_mods.gerber.addImport("graven_format_threemf", format_mods.threemf);
     format_mods.native.addImport("graven_glyphic", glyphic);
@@ -412,6 +422,8 @@ pub fn build(b: *std.Build) void {
                         .{ .name = "graven_glyphic", .module = glyphic },
                         .{ .name = "graven_platform", .module = platform },
                         .{ .name = "graven_keys", .module = keys },
+                        .{ .name = "graven_ui", .module = ui_mod },
+                        .{ .name = "graven_core", .module = core },
                     },
                 }),
             });
@@ -455,6 +467,8 @@ pub fn build(b: *std.Build) void {
                     .{ .name = "graven_glyphic", .module = glyphic },
                     .{ .name = "graven_platform", .module = platform },
                     .{ .name = "graven_keys", .module = keys },
+                    .{ .name = "graven_ui", .module = ui_mod },
+                    .{ .name = "graven_core", .module = core },
                 },
             }) });
             t.root_module.addImport("graven_occt3d", occtView3d(b, target, optimize, zparades_occt.?, layout, platform, topo));
@@ -479,7 +493,7 @@ pub fn build(b: *std.Build) void {
     const test_filter = b.option([]const u8, "test-filter", "Run only the library tests whose names contain this");
     const filters: []const []const u8 = if (test_filter) |f| b.dupeStrings(&.{f}) else &.{};
     // (zparades' own tests are in its repository.)
-    for ([_]*std.Build.Module{ geom, font, core, colour, sheet, format, format_mods.csv, format_mods.rtf, format_mods.toml, format_mods.svg, format_mods.stl, format_mods.threemf, format_mods.gerber, format_mods.native, format_mods.zip, format_mods.xlsx, layout, config, project, fontsearch, richtext, fonts_local, fonts_folders, glyphic, platform }) |mod| {
+    for ([_]*std.Build.Module{ geom, font, core, colour, sheet, ui_mod, format, format_mods.csv, format_mods.rtf, format_mods.toml, format_mods.svg, format_mods.stl, format_mods.threemf, format_mods.gerber, format_mods.native, format_mods.zip, format_mods.xlsx, layout, config, project, fontsearch, richtext, fonts_local, fonts_folders, glyphic, platform }) |mod| {
         test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = mod })).step);
     }
     // The GUI's window-free logic (hot edges' timing).

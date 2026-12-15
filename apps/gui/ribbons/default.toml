@@ -2,23 +2,54 @@
 # runtime-configurable and data-driven, so extensions reach the same UI
 # features as the compiled app, and users can arrange their tools).
 #
-# A ribbon is a track: a sequence of tiles, in order. Each entry names a
-# tile by its action's id (the element registry's, apps/gui/elements.zig).
-# "|" is a gap between groups (drawn only between two shown tiles), and
-# "@name" is a provider: tiles Graven supplies as it runs (the loaded
-# extensions' keys).
+# The ribbon is one live track: a sequence of tiles, made in place the
+# configuration under [view] that the active view names (canvas, sketch,
+# sheet, plan) when the view changes; tiles two views share stay (lib/ui,
+# Mnemopyx 2026-12-15). Named tracks under [ribbon] are parts a view
+# takes in with "+name". Each entry names a tile by its action's id (the
+# element registry's, apps/gui/elements.zig). "|" is a gap between groups
+# (drawn only between two shown tiles), "~" a spacer taking the rest of
+# the row, and "@name" a provider: tiles Graven supplies as it runs (the
+# loaded extensions' keys, a sketch tool's options, a sheet's cell
+# outline).
 #
 # A tile's own properties are in its [tile."<id>"] table:
-#   icon     Graven's icon by name (icons.GIcon)
-#   arg      the argument its action runs with (0 when not given)
-#   drop     the pull-down or strip its ▾ opens (ribbon_pane.Drop)
-#   panel    the drop panel the key itself opens (Layers, Text style)
-#   variants the actions it stands for, one shown at a time
+#   icon       Graven's icon by name (icons.GIcon)
+#   entypo     an Entypo icon by name, for a key with no Graven icon yet
+#   arg        the argument its action runs with (0 when not given)
+#   drop       the pull-down or strip its ▾ opens (ribbon_pane.Drop)
+#   drop-arg   what its ▾ passes on
+#   panel      the drop panel the key itself opens (Layers, Text style)
+#   variants   the actions it stands for, one shown at a time
+#   key-action the action whose key it shows, when not its own's
+#   tip        an element whose label is its tooltip, its label in {}
+#   state      the state query it takes, when not the one of its name
 # What a tile shows as Graven runs (on, faint, hidden, its icon now) is
 # not data: it comes from the tile's state (canvas/ribbon.zig).
 
+[view]
+canvas = ["+canvas", "+common"]
+sketch = ["+sketch", "+common"]
+sheet = [
+    "sheet.cell.add-a-row", "sheet.cell.remove-this-row",
+    "sheet.cell.add-a-column", "sheet.cell.remove-this-column", "|",
+    "sheet.cell.merge-cells", "sheet.cell.merge-across",
+    "sheet.cell.unmerge-cells", "sheet.cell.clear-cells", "|",
+    "@sheet-outline", "|",
+    "sheet.cell.freeze-rows-and-columns", "sheet.cell.freeze-first-row",
+    "sheet.cell.freeze-first-column", "|",
+    "sheet.cell.name-tiles-by-grid-position-r1c1",
+    "sheet.cell.name-tiles-by-their-first-legend", "|",
+    "sheet.open-it-beside-the-canvas",
+]
+plan = [
+    "plan.add-an-operation", "|",
+    "plan.checks.check-this-plan", "plan.checks.clear-results", "|",
+    "plan.write-files-for-this-plan",
+]
+
 [ribbon]
-# A canvas's tools (in the sketch editor, its own palette instead).
+# A canvas's tools.
 canvas = [
     "tool.zoom-to-context", "tool.constrain",
     "tool.add-prototype", "tool.duplicate-prototype", "tool.delete-prototype",
@@ -26,7 +57,29 @@ canvas = [
     "tool.fit-to-tiles", "tool.select-boundaries", "tool.construction-line",
     "tool.select-area", "tool.transform", "tool.insert-figure",
 ]
-# After either: palettes, view aids, 3D and Part Design, extensions.
+# The sketch editor's (Mnemopyx, 2026-11-25: one editor, its tools in
+# the ribbon): Geometry, Constrain, Ink; Update and Finish at the right.
+sketch = [
+    "sketch.palette.construction", "sketch.palette.point", "sketch.palette.line",
+    "sketch.palette.polyline", "sketch.palette.arc", "sketch.palette.circle",
+    "sketch.palette.polygon", "sketch.palette.array", "sketch.palette.tessellate",
+    "sketch.palette.dial", "sketch.palette.round-rect", "sketch.palette.slot",
+    "sketch.palette.fillet", "|",
+    "sketch.constrain.coincident", "sketch.constrain.horizontal",
+    "sketch.constrain.vertical", "sketch.constrain.on-object",
+    "sketch.constrain.tangent", "sketch.constrain.perpendicular",
+    "sketch.constrain.parallel", "sketch.constrain.equal",
+    "sketch.constrain.symmetric", "sketch.constrain.distance",
+    "sketch.constrain.horizontal-distance", "sketch.constrain.vertical-distance",
+    "sketch.constrain.radius", "sketch.constrain.diameter",
+    "sketch.constrain.angle", "sketch.constrain.lock", "|",
+    "ink.stroke-tool", "fill.fill-selection", "caption.add-caption",
+    "caption.connect", "wire.divide-path", "sketch.show.ink-only", "~",
+    "sketch.end.update", "sketch.end.discard", "sketch.end.finish",
+    "@sketch-tool-options",
+]
+# After a canvas's or a sketch's: palettes, view aids, 3D and Part
+# Design, extensions.
 common = [
     "|", "ribbon.layers", "tool.snap-grid", "tool.rulers",
     "tool.project-plane", "tool.reference-plane",
@@ -123,3 +176,232 @@ arg = -1
 [tile."ribbon.styles"]
 icon = "text_style"
 panel = "styles"
+
+[tile."sketch.palette.construction"]
+icon = "construction_line"
+
+[tile."sketch.palette.point"]
+state = "sketch.geometry"
+drop = "sketch_tool"
+
+[tile."sketch.palette.line"]
+state = "sketch.geometry"
+drop = "sketch_tool"
+
+[tile."sketch.palette.polyline"]
+state = "sketch.geometry"
+drop = "sketch_tool"
+
+[tile."sketch.palette.arc"]
+state = "sketch.geometry"
+drop = "sketch_tool"
+
+[tile."sketch.palette.circle"]
+state = "sketch.geometry"
+drop = "sketch_tool"
+
+[tile."sketch.palette.polygon"]
+state = "sketch.geometry"
+drop = "sketch_tool"
+
+[tile."sketch.palette.array"]
+state = "sketch.geometry"
+drop = "sketch_tool"
+
+[tile."sketch.palette.tessellate"]
+state = "sketch.geometry"
+drop = "sketch_tool"
+
+[tile."sketch.palette.dial"]
+state = "sketch.geometry"
+drop = "sketch_tool"
+
+[tile."sketch.palette.round-rect"]
+state = "sketch.geometry"
+drop = "sketch_tool"
+
+[tile."sketch.palette.slot"]
+state = "sketch.geometry"
+drop = "sketch_tool"
+
+[tile."sketch.palette.fillet"]
+state = "sketch.geometry"
+drop = "sketch_tool"
+
+[tile."sketch.constrain.coincident"]
+icon = "con_coincident"
+state = "sketch.constraint"
+key-action = "sketch.constraint.coincident"
+tip = "sketch.constrain.tip"
+
+[tile."sketch.constrain.horizontal"]
+icon = "con_horizontal"
+state = "sketch.constraint"
+key-action = "sketch.constraint.horizontal"
+tip = "sketch.constrain.tip"
+
+[tile."sketch.constrain.vertical"]
+icon = "con_vertical"
+state = "sketch.constraint"
+key-action = "sketch.constraint.vertical"
+tip = "sketch.constrain.tip"
+
+[tile."sketch.constrain.on-object"]
+icon = "con_on_object"
+state = "sketch.constraint"
+key-action = "sketch.constraint.point-on"
+tip = "sketch.constrain.tip"
+
+[tile."sketch.constrain.tangent"]
+icon = "con_tangent"
+state = "sketch.constraint"
+key-action = "sketch.constraint.tangent"
+tip = "sketch.constrain.tip"
+
+[tile."sketch.constrain.perpendicular"]
+icon = "con_perpendicular"
+state = "sketch.constraint"
+key-action = "sketch.constraint.perpendicular"
+tip = "sketch.constrain.tip"
+
+[tile."sketch.constrain.parallel"]
+icon = "con_parallel"
+state = "sketch.constraint"
+key-action = "sketch.constraint.parallel"
+tip = "sketch.constrain.tip"
+
+[tile."sketch.constrain.equal"]
+icon = "con_equal"
+state = "sketch.constraint"
+key-action = "sketch.constraint.equal"
+tip = "sketch.constrain.tip"
+
+[tile."sketch.constrain.symmetric"]
+icon = "con_symmetric"
+state = "sketch.constraint"
+key-action = "sketch.constraint.symmetric"
+tip = "sketch.constrain.tip"
+
+[tile."sketch.constrain.distance"]
+icon = "con_distance"
+state = "sketch.constraint"
+key-action = "sketch.constraint.distance"
+tip = "sketch.constrain.tip"
+
+[tile."sketch.constrain.horizontal-distance"]
+icon = "con_distance_x"
+state = "sketch.constraint"
+key-action = "sketch.constraint.distance-x"
+tip = "sketch.constrain.tip"
+
+[tile."sketch.constrain.vertical-distance"]
+icon = "con_distance_y"
+state = "sketch.constraint"
+key-action = "sketch.constraint.distance-y"
+tip = "sketch.constrain.tip"
+
+[tile."sketch.constrain.radius"]
+icon = "con_radius"
+state = "sketch.constraint"
+key-action = "sketch.constraint.radius"
+tip = "sketch.constrain.tip"
+
+[tile."sketch.constrain.diameter"]
+icon = "con_diameter"
+state = "sketch.constraint"
+key-action = "sketch.constraint.diameter"
+tip = "sketch.constrain.tip"
+
+[tile."sketch.constrain.angle"]
+icon = "con_angle"
+state = "sketch.constraint"
+key-action = "sketch.constraint.angle"
+tip = "sketch.constrain.tip"
+
+[tile."sketch.constrain.lock"]
+icon = "con_locked"
+state = "sketch.constraint"
+key-action = "sketch.constraint.lock"
+tip = "sketch.constrain.tip"
+
+[tile."ink.stroke-tool"]
+icon = "stroke_tool"
+
+[tile."fill.fill-selection"]
+icon = "fill_area"
+
+[tile."caption.add-caption"]
+icon = "add_caption"
+
+[tile."caption.connect"]
+icon = "connect"
+
+[tile."wire.divide-path"]
+icon = "divide_path"
+
+[tile."sketch.show.ink-only"]
+icon = "ink_only"
+
+[tile."sketch.end.update"]
+icon = "sketch_update"
+
+[tile."sketch.end.discard"]
+icon = "sketch_discard"
+
+[tile."sketch.end.finish"]
+icon = "sketch_finish"
+key-action = "sketch.finish"
+
+[tile."sheet.cell.add-a-row"]
+entypo = "add_to_list"
+
+[tile."sheet.cell.remove-this-row"]
+entypo = "circle_with_minus"
+
+[tile."sheet.cell.add-a-column"]
+entypo = "squared_plus"
+
+[tile."sheet.cell.remove-this-column"]
+entypo = "squared_minus"
+
+[tile."sheet.cell.merge-cells"]
+entypo = "merge"
+
+[tile."sheet.cell.merge-across"]
+entypo = "flow_parallel"
+
+[tile."sheet.cell.unmerge-cells"]
+entypo = "flow_branch"
+
+[tile."sheet.cell.clear-cells"]
+entypo = "eraser"
+
+[tile."sheet.cell.freeze-rows-and-columns"]
+entypo = "lock"
+
+[tile."sheet.cell.freeze-first-row"]
+entypo = "align_top"
+
+[tile."sheet.cell.freeze-first-column"]
+entypo = "align_left"
+
+[tile."sheet.cell.name-tiles-by-grid-position-r1c1"]
+entypo = "grid"
+
+[tile."sheet.cell.name-tiles-by-their-first-legend"]
+entypo = "text"
+
+[tile."sheet.open-it-beside-the-canvas"]
+entypo = "browser"
+
+[tile."plan.add-an-operation"]
+entypo = "add_to_list"
+
+[tile."plan.checks.check-this-plan"]
+entypo = "check"
+
+[tile."plan.checks.clear-results"]
+entypo = "erase"
+
+[tile."plan.write-files-for-this-plan"]
+entypo = "save"

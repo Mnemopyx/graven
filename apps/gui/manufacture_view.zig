@@ -1347,22 +1347,6 @@ fn drawSheetSide(area: dvui.Rect.Physical, placed: *const layout.place.Placed, o
 // projection through that object (`model.Projection`), the object chosen
 // so Properties shows its modes.
 
-/// A manufacturing view's ribbon: its plan's operations, checks and export.
-/// The buttons act on the view's plan (pressed with it as the context).
-pub fn planRibbon() void {
-    var bar = ribbon_pane.keyRow(@src(), .{ .padding = .{ .x = 2, .w = 2, .y = 3, .h = 3 }, .gravity_y = 0.5 });
-    defer bar.deinit();
-    const prev = doc.state.context;
-    defer doc.state.context = prev;
-    doc.state.context = .{ .plan = @fromBackingInt(@intCast(app.vl.views[app.vl.active].target)) };
-    ribbon_pane.ribbonButton(@src(), "plan.add-an-operation", dvui.entypo.add_to_list);
-    ribbon_pane.ribbonGap(@src());
-    ribbon_pane.ribbonButton(@src(), "plan.checks.check-this-plan", dvui.entypo.check);
-    ribbon_pane.ribbonButton(@src(), "plan.checks.clear-results", dvui.entypo.erase);
-    ribbon_pane.ribbonGap(@src());
-    ribbon_pane.ribbonButton(@src(), "plan.write-files-for-this-plan", dvui.entypo.save);
-}
-
 /// The context plan's id and a copy of it to change.
 pub fn contextPlan() ?struct { id: ObjectId, plan: manufacture.Plan } {
     const id = switch (doc.state.context) {

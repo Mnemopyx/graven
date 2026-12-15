@@ -27,7 +27,6 @@ pub const sheetKindName = properties.sheetKindName;
 pub const sheetMap = links.sheetMap;
 pub const sheetMove = select.sheetMove;
 pub const sheetProperties = properties.sheetProperties;
-pub const sheetRibbon = ribbon.sheetRibbon;
 pub const sheetToExport = files.sheetToExport;
 pub const sheetView = view.sheetView;
 pub const sheetViewProperties = properties.sheetViewProperties;

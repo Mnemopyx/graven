@@ -32,6 +32,7 @@ const canvas_snap = @import("canvas/snap.zig");
 const canvas_ribbon = @import("canvas/ribbon.zig");
 const canvas_rulers = @import("canvas/rulers.zig");
 const ribbon_tiles = @import("ribbon_tiles.zig");
+const active_view = @import("control/active_view.zig");
 
 /// The key-size pop-up (a right-click on the ribbon): open, where, and
 /// the frame it was asked for in (it is drawn from the next).
@@ -766,6 +767,30 @@ pub fn badgeText(buf: *[48]u8, tag: []const u8, arg: i32) ?[]const u8 {
     return buf[0..sc.len];
 }
 
+/// `badgeText` for action `a` itself (a key showing another action's
+/// key: a constraint's).
+pub fn badgeOfAction(buf: *[48]u8, a: keymap.ActionId, arg: i32) ?[]const u8 {
+    var kb: [48]u8 = undefined;
+    const st = keymap.stack();
+    var i = st.len;
+    const sc = while (i > 0) {
+        i -= 1;
+        if (keymap.shortcutPreferring(&kb, st[i], a, arg, false)) |x| break x;
+    } else keymap.shortcutPreferring(&kb, kmode("canvas"), a, arg, false) orelse keymap.shortcutPreferring(&kb, kmode("view"), a, arg, false) orelse return null;
+    @memcpy(buf[0..sc.len], sc);
+    return buf[0..sc.len];
+}
+
+/// A key's mixed state (a tri-state's dash): half its fill, a bar across
+/// its foot.
+pub fn mixedMark(r: dvui.Rect.Physical) void {
+    const focus = dvui.themeGet().focus;
+    r.fill(.all(3 * dvui.windowNaturalScale()), .{ .color = .{ .color = focus.opacity(0.15) } });
+    const k = dvui.windowNaturalScale();
+    const y = r.y + r.h - 4 * k;
+    dvui.Path.stroke(.{ .points = &.{ .{ .x = r.x + r.w * 0.3, .y = y }, .{ .x = r.x + r.w * 0.7, .y = y } } }, .{ .thickness = 2 * k, .color = .{ .color = focus } });
+}
+
 fn badgeFont(held: bool) dvui.Font {
     return dvui.Font.theme(.body).withSize(if (held) 10 else 8.5);
 }
@@ -816,16 +841,14 @@ pub fn ribbon() void {
     defer if (canvas_pointer.constrain_objects_menu and app.constrain_menu_frame != dvui.frameTimeNS()) canvas_pointer.objectsMenu();
     in_ribbon = true;
     defer in_ribbon = false;
-    switch (app.activeKind()) {
-        .sheet => return sheet_view.sheetRibbon(),
-        .manufacture => return manufacture_view.planRibbon(),
-        .home, .extension, .settings => return,
-        .canvas => {},
-    }
-    canvas_ribbon.toolPalette();
-    // Palettes, view aids, 3D and Part Design, extensions: the layout's
-    // "common" track (ribbon_tiles.zig).
-    ribbon_tiles.draw("common", true);
+    // One live ribbon: made the active view's configuration when the view
+    // changes (control/active_view.zig), drawn here (ribbon_tiles.zig),
+    // its keys looked up in the view's context.
+    if (!active_view.syncRibbon()) return;
+    const prev = doc.state.context;
+    defer doc.state.context = prev;
+    doc.state.context = active_view.ribbonContext();
+    ribbon_tiles.draw();
 }
 
 /// The ribbon's Extensions group, after Text style (the owner,

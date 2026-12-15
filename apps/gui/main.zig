@@ -11396,9 +11396,10 @@ pub fn elementTip(src: std.builtin.SourceLocation, r: dvui.Rect.Physical, compti
 
 /// `elementTip` for an element known only at run time (a ribbon tile's,
 /// from its layout's data): `e` is the registry's, found when loaded.
-pub fn elementTipFor(src: std.builtin.SourceLocation, r: dvui.Rect.Physical, e: elements.Element, id_extra: usize) void {
+pub fn elementTipFor(src: std.builtin.SourceLocation, r: dvui.Rect.Physical, e: elements.Element, alt: bool, id_extra: usize) void {
     if (hiddenButton(e.id)) return;
-    const text = ui_labels.tipOf(e, false);
+    // No tip: its label.
+    const text = if (e.tip.len > 0) ui_labels.tipOf(e, alt) else (ui_labels.of(e.id) orelse e.label);
     var kb: [48]u8 = undefined;
     if (ribbon_pane.badgeText(&kb, e.id, 0)) |k| {
         dvui.tooltip(src, .{ .active_rect = r }, "{s} ({s})", .{ text, k }, .{ .id_extra = id_extra });
