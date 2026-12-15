@@ -8832,6 +8832,7 @@ fn encodeViews() []const u8 {
     var it = doc.state.expanded.iterator();
     while (it.next()) |kv| folds.append(doc.state.gpa, .{ .key = kv.key_ptr.*, .open = kv.value_ptr.open, .at = kv.value_ptr.at, .branch_open = kv.value_ptr.branch_open, .branch_at = kv.value_ptr.branch_at }) catch {};
     l.folds = folds.items;
+    l.device = this_run.device;
     views_bytes = layout.native.encodeValue(doc.state.gpa, docviews.Layout, l) catch &.{};
     return views_bytes;
 }
@@ -8877,9 +8878,20 @@ fn loadViews(bytes: []const u8) void {
     // Beside other parts: it shows in the tab it was given (`install`).
     if (otherPartsShown()) return;
     resetViews();
-    var got = decoded orelse return;
+    // No layout kept (or one this version cannot read): the canvas fitted
+    // to its content when first drawn, as Ctrl+0 does.
+    const fitted = struct {
+        fn f() void {
+            doc.state.view = .{};
+            fit_content[0] = true;
+        }
+    }.f;
+    var got = decoded orelse return fitted();
     got.folds = &.{};
-    if (!got.valid()) return;
+    // Where the views looked holds only on the computer that wrote them.
+    const here = got.device.len > 0 and std.mem.eql(u8, got.device, this_run.device);
+    got.device = "";
+    if (!got.valid()) return fitted();
     vl = got;
     // Its views are its own, whatever part they were before.
     for (&vl.views) |*v| v.part = doc.curPartId();
@@ -8898,7 +8910,9 @@ fn loadViews(bytes: []const u8) void {
         const i: u8 = @intCast(k);
         if (!vl.open[i] or vl.views[i].kind != .canvas) continue;
         const v = vl.views[i];
-        const look: View = if (v.ppm > 0) .{ .cx = v.cx, .cy = v.cy, .ppm = v.ppm } else originView();
+        // Elsewhere: fitted to its content when first drawn (as Ctrl+0).
+        const look: View = if (!here) .{} else if (v.ppm > 0) .{ .cx = v.cx, .cy = v.cy, .ppm = v.ppm } else originView();
+        if (!here) fit_content[i] = true;
         if (i == owner) {
             doc.state.view = look;
             doc.shown_space = targetSpace(v.target);

@@ -106,6 +106,11 @@ pub const Layout = struct {
     /// when the file is written (empty in the live layout: the Browser
     /// holds them).
     folds: []const Fold = &.{},
+    /// The computer it was written on (its host name): where the views
+    /// looked is used only when the file opens there again; elsewhere
+    /// each canvas view opens fitted to its content (Mnemopyx,
+    /// 2026-12-15: an example opened on another screen comes centred).
+    device: []const u8 = "",
 
     /// A layout of one view, `first`.
     pub fn init(first: View) Layout {
