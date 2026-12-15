@@ -2,7 +2,8 @@
 //! DVUI widget space, not Graven's vector drawing, shown in one viewport
 //! tab (opened again on purpose, a second). It has sections, one per
 //! group of configuration, chosen on its left: General, Appearance,
-//! Developer and Extensions, the extension manager.
+//! Styles (the project's, stored with the file), Developer and Extensions,
+//! the extension manager.
 //!
 //! The extension manager is where every extension Graven knows is seen:
 //! built in or installed, loaded or not, failed or refused (with why). It
@@ -33,10 +34,12 @@ const controls = @import("controls.zig");
 const ext_manager = @import("ext_manager.zig");
 const work_folder = @import("work_folder.zig");
 const prefs = @import("prefs.zig");
+const styles_section = @import("styles.zig");
 
 pub const Section = enum(u8) {
     general,
     appearance,
+    styles,
     developer,
     extensions,
 
@@ -44,6 +47,7 @@ pub const Section = enum(u8) {
         return switch (s) {
             .general => "General",
             .appearance => "Appearance",
+            .styles => "Styles",
             .developer => "Developer",
             .extensions => "Extensions",
         };
@@ -53,6 +57,7 @@ pub const Section = enum(u8) {
         return switch (s) {
             .general => "Units, saving and where projects go.",
             .appearance => "How the canvas and the chrome around it look.",
+            .styles => "This project's styles: made, copied, renamed and edited here, stored with the file. Choosing a style for something stays in its Properties.",
             .developer => "Features still being designed or built, and the tools for building Graven.",
             .extensions => "Extensions add operations and widgets to Graven. Every one Graven knows is listed here; the Browser lists those loaded.",
         };
@@ -114,6 +119,7 @@ pub fn view(v: u8) void {
     switch (section) {
         .general => prefs.general(),
         .appearance => prefs.appearance(),
+        .styles => styles_section.styles(),
         .developer => prefs.developer(),
         .extensions => ext_manager.extensions(),
     }
@@ -169,6 +175,7 @@ fn sectionIcon(s: Section, i: usize) void {
     switch (s) {
         .general => icons.image(@src(), .sliders_horizontal, side, i, app.colors.accent.opacity(0.4)),
         .appearance => icons.image(@src(), .palette, side, i, app.colors.accent.opacity(0.4)),
+        .styles => icons.image(@src(), .text_aa, side, i, app.colors.accent.opacity(0.4)),
         .developer => icons.image(@src(), .code, side, i, app.colors.accent.opacity(0.4)),
         .extensions => {
             var ic = dvui.box(@src(), .{}, .{ .id_extra = i, .min_size_content = .{ .w = side, .h = side }, .max_size_content = .size(.{ .w = side, .h = side }), .gravity_y = 0.5 });

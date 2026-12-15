@@ -74,55 +74,226 @@ pub fn sketchInkProperties() void {
             app.propName("Stroke style");
             if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 8196 })) app.actV(.setCurrentStroke, .{m.stroke_styles.items[choice].id});
         }
-        const st = m.stroke_styles.items[choice];
-        if (canvas_grids.numberProp("Width, mm", st.stroke.width, 0.01, 100, 8197)) |w| {
-            var next = st.stroke;
-            next.width = w;
-            _ = app.actM(app.mergeKey(.{ "stroke-width", st.id }), .setStrokeStyle, .{ st.id, st.name, next }) catch {};
-        }
-        if (style_props.namedColourEntry("Color", st.stroke.color, st.colour, 8200)) |cp| switch (cp) {
-            .value => |c| {
-                var next = st.stroke;
-                next.color = c;
-                app.actV(.setStrokeStyle, .{ st.id, st.name, next });
-            },
-            .name => |nm| _ = app.act(.setStrokeColourByName, .{ st.id, nm }) catch app.tell(i18n.allocPrint(dvui.currentWindow().arena(), "No color is named \u{201c}{s}\u{201d}: try a CSS name (steelblue, gold) or #rrggbb. ", .{nm}) catch "No color of that name. "),
-        };
-        {
-            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8201 });
-            defer row.deinit();
-            app.propName("Cap");
-            const caps = [_][]const u8{ "Butt", "Round", "Square" };
-            var cap: usize = @backingInt(st.stroke.cap);
-            if (app.tdropdown(@src(), &caps, .{ .choice = &cap }, .{}, .{ .expand = .horizontal, .id_extra = 8201 })) {
-                var next = st.stroke;
-                next.cap = @fromBackingInt(@intCast(cap));
-                // A preset's dashes stay that preset (its lengths for the
-                // new caps, which reach past a dash's ends or don't).
-                if (dashPreset(st.stroke)) |d| if (d > 0) {
-                    const want = if (next.cap != .butt) dash_presets[d].capped else dash_presets[d].butt;
-                    const dash = dvui.currentWindow().arena().alloc(f64, want.len) catch return;
-                    for (want, dash) |x, *o| o.* = x * next.width;
-                    next.dash = dash;
-                };
-                app.actV(.setStrokeStyle, .{ st.id, st.name, next });
-            }
-        }
-        {
-            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8202 });
-            defer row.deinit();
-            app.propName("Join");
-            const joins = [_][]const u8{ "Miter", "Round", "Bevel" };
-            var join: usize = @backingInt(st.stroke.join);
-            if (app.tdropdown(@src(), &joins, .{ .choice = &join }, .{}, .{ .expand = .horizontal, .id_extra = 8202 })) {
-                var next = st.stroke;
-                next.join = @fromBackingInt(@intCast(join));
-                app.actV(.setStrokeStyle, .{ st.id, st.name, next });
-            }
-        }
-        strokeDashProps(st);
+        strokeStyleFields(choice);
     } else app.propText("Pen", "{s}", .{"0.3 mm black, made with the first ink"}, 8196);
     app.keyButton(@src(), "new-stroke-style", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
+}
+
+/// Stroke style `i`'s settings (width, colour, cap, join, dashes), each
+/// change an edit of the style: shared by the sketch's Ink properties and
+/// Settings › Styles.
+pub fn strokeStyleFields(si: usize) void {
+    const m = &doc.state.model;
+    if (si >= m.stroke_styles.items.len) return;
+    const st = m.stroke_styles.items[si];
+    if (canvas_grids.numberProp("Width, mm", st.stroke.width, 0.01, 100, 8197)) |w| {
+        var next = st.stroke;
+        next.width = w;
+        _ = app.actM(app.mergeKey(.{ "stroke-width", st.id }), .setStrokeStyle, .{ st.id, st.name, next }) catch {};
+    }
+    if (style_props.namedColourEntry("Color", st.stroke.color, st.colour, 8200)) |cp| switch (cp) {
+        .value => |c| {
+            var next = st.stroke;
+            next.color = c;
+            app.actV(.setStrokeStyle, .{ st.id, st.name, next });
+        },
+        .name => |nm| _ = app.act(.setStrokeColourByName, .{ st.id, nm }) catch app.tell(i18n.allocPrint(dvui.currentWindow().arena(), "No color is named \u{201c}{s}\u{201d}: try a CSS name (steelblue, gold) or #rrggbb. ", .{nm}) catch "No color of that name. "),
+    };
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8201 });
+        defer row.deinit();
+        app.propName("Cap");
+        const caps = [_][]const u8{ "Butt", "Round", "Square" };
+        var cap: usize = @backingInt(st.stroke.cap);
+        if (app.tdropdown(@src(), &caps, .{ .choice = &cap }, .{}, .{ .expand = .horizontal, .id_extra = 8201 })) {
+            var next = st.stroke;
+            next.cap = @fromBackingInt(@intCast(cap));
+            // A preset's dashes stay that preset (its lengths for the
+            // new caps, which reach past a dash's ends or don't).
+            if (dashPreset(st.stroke)) |d| if (d > 0) {
+                const want = if (next.cap != .butt) dash_presets[d].capped else dash_presets[d].butt;
+                const dash = dvui.currentWindow().arena().alloc(f64, want.len) catch return;
+                for (want, dash) |x, *o| o.* = x * next.width;
+                next.dash = dash;
+            };
+            app.actV(.setStrokeStyle, .{ st.id, st.name, next });
+        }
+    }
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8202 });
+        defer row.deinit();
+        app.propName("Join");
+        const joins = [_][]const u8{ "Miter", "Round", "Bevel" };
+        var join: usize = @backingInt(st.stroke.join);
+        if (app.tdropdown(@src(), &joins, .{ .choice = &join }, .{}, .{ .expand = .horizontal, .id_extra = 8202 })) {
+            var next = st.stroke;
+            next.join = @fromBackingInt(@intCast(join));
+            app.actV(.setStrokeStyle, .{ st.id, st.name, next });
+        }
+    }
+    strokeDashProps(st);
+}
+
+/// Fill style `i`'s settings (pattern, colour, what it means on a board),
+/// each change an edit of the style: shared by the sketch's Fill
+/// properties and Settings › Styles.
+pub fn fillStyleFields(fi: usize) void {
+    const m = &doc.state.model;
+    if (fi >= m.fill_styles.items.len) return;
+    const ar = dvui.currentWindow().arena();
+    const st = m.fill_styles.items[fi];
+    var next = st;
+    var changed = false;
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8183 });
+        defer row.deinit();
+        app.propName("Pattern");
+        const kinds = [_][]const u8{ "Solid", "Hatch", "Image" };
+        var k: usize = @backingInt(std.meta.activeTag(st.pattern));
+        if (app.tdropdown(@src(), &kinds, .{ .choice = &k }, .{}, .{ .expand = .horizontal, .id_extra = 8183 })) {
+            if (k == 2) {
+                // The document's first image, or one asked for.
+                if (m.image_files.items.len == 0) {
+                    if (canvas_images.pickImageFile()) |ii| {
+                        next.pattern = .{ .image = .{ .image = m.image_files.items[ii].id } };
+                        changed = true;
+                    }
+                } else {
+                    next.pattern = .{ .image = .{ .image = m.image_files.items[0].id } };
+                    changed = true;
+                }
+            } else {
+                next.pattern = if (k == 0) .solid else .{ .hatch = .{} };
+                changed = true;
+            }
+        }
+    }
+    if (style_props.namedColourEntry("Color", st.color, st.colour, 8188)) |cp| switch (cp) {
+        .value => |c| {
+            next.color = c;
+            changed = true;
+        },
+        .name => |nm| _ = app.act(.setFillColourByName, .{ st.id, nm }) catch app.tell(i18n.allocPrint(dvui.currentWindow().arena(), "No color is named \u{201c}{s}\u{201d}: try a CSS name (steelblue, gold) or #rrggbb. ", .{nm}) catch "No color of that name. "),
+    };
+    switch (st.pattern) {
+        .solid => {},
+        .hatch => |h| {
+            var nh = h;
+            if (canvas_grids.numberProp("Angle, °", h.angle, -360, 360, 8184)) |v| {
+                nh.angle = v;
+                changed = true;
+            }
+            if (canvas_grids.numberProp("Spacing, mm", h.spacing, 0.05, 100, 8185)) |v| {
+                nh.spacing = v;
+                changed = true;
+            }
+            if (canvas_grids.numberProp("Line width, mm", h.width, 0.01, 100, 8186)) |v| {
+                nh.width = v;
+                changed = true;
+            }
+            if (changed and std.meta.activeTag(next.pattern) == .hatch) next.pattern = .{ .hatch = nh };
+        },
+        .image => |im| {
+            var ni = im;
+            const inames = ar.alloc([]const u8, m.image_files.items.len) catch return;
+            for (m.image_files.items, 0..) |f, i| inames[i] = f.name;
+            var ic: usize = m.imageFileIndex(im.image) orelse 0;
+            {
+                var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8190 });
+                defer row.deinit();
+                app.propName("Image");
+                if (inames.len > 0 and app.tdropdown(@src(), inames, .{ .choice = &ic }, .{}, .{ .expand = .horizontal, .id_extra = 8190 })) {
+                    ni.image = m.image_files.items[ic].id;
+                    changed = true;
+                }
+            }
+            if (canvas_grids.numberProp("Bleed, mm", im.bleed, 0, 50, 8191)) |v| {
+                ni.bleed = v;
+                changed = true;
+            }
+            if (canvas_grids.numberProp("Scale", im.scale, 0.05, 50, 8192)) |v| {
+                ni.scale = v;
+                changed = true;
+            }
+            if (canvas_grids.numberProp("Turn, °", im.turn, -360, 360, 8193)) |v| {
+                ni.turn = v;
+                changed = true;
+            }
+            if (changed and std.meta.activeTag(next.pattern) == .image) next.pattern = .{ .image = ni };
+            app.keyButton(@src(), "import-image", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
+        },
+    }
+    // On a piece, its colour from a prototype's colour slot.
+    {
+        var slots: std.ArrayList([]const u8) = .empty;
+        slots.append(ar, "its own") catch return;
+        for (m.prototypes.items) |pr| for (pr.colours) |sl| {
+            const dup = for (slots.items) |x| {
+                if (std.mem.eql(u8, x, sl.name)) break true;
+            } else false;
+            if (!dup) slots.append(ar, sl.name) catch return;
+        };
+        if (st.slot.len > 0) {
+            const there = for (slots.items) |x| {
+                if (std.mem.eql(u8, x, st.slot)) break true;
+            } else false;
+            if (!there) slots.append(ar, st.slot) catch return;
+        }
+        var from_slot: usize = 0;
+        for (slots.items, 0..) |x, i| if (i > 0 and std.mem.eql(u8, x, st.slot)) {
+            from_slot = i;
+        };
+        if (slots.items.len > 1) {
+            const was = from_slot;
+            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8194 });
+            defer row.deinit();
+            app.propName(app.asElement("fill.colour-from"));
+            if (app.tdropdown(@src(), slots.items, .{ .choice = &from_slot }, .{}, .{ .expand = .horizontal, .id_extra = 8194 })) if (from_slot != was) {
+                next.slot = if (from_slot == 0) "" else slots.items[from_slot];
+                changed = true;
+            };
+        }
+    }
+    // A cutout's holes on a board: plated with a copper ring, or not.
+    if (st.cutout) {
+        const Mf = layout.model.manufacture;
+        const shown = [_][]const u8{ "not plated", "plated (copper ring)" };
+        var fc: usize = if (std.mem.eql(u8, st.finish, Mf.pcb_plated)) 1 else 0;
+        const was = fc;
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8196 });
+        defer row.deinit();
+        app.propName(app.asElement("fill.holes-on-a-board"));
+        if (app.tdropdown(@src(), &shown, .{ .choice = &fc }, .{}, .{ .expand = .horizontal, .id_extra = 8196 })) if (fc != was) {
+            next.finish = if (fc == 1) Mf.pcb_plated else "";
+            changed = true;
+        };
+    }
+    // What a board makes where it fills (a PCB's mask-free areas).
+    if (!st.cutout) {
+        const Mf = layout.model.manufacture;
+        const finishes = [_][]const u8{ "", Mf.pcb_silkscreen, Mf.pcb_exposed_copper, Mf.pcb_bare_board, Mf.pcb_copper_under_mask };
+        const shown = [_][]const u8{ "as its layer says", "silkscreen", "exposed copper (no mask)", "bare board (no mask)", "copper under mask" };
+        var fc: usize = 0;
+        for (finishes, 0..) |f, i| if (std.mem.eql(u8, f, st.finish)) {
+            fc = i;
+        };
+        const was = fc;
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8195 });
+        defer row.deinit();
+        app.propName(app.asElement("fill.on-a-board"));
+        if (app.tdropdown(@src(), &shown, .{ .choice = &fc }, .{}, .{ .expand = .horizontal, .id_extra = 8195 })) if (fc != was) {
+            next.finish = finishes[fc];
+            changed = true;
+        };
+    }
+    var cut = st.cutout;
+    if (app.tcheckbox(@src(), &cut, "Means a cutout", .{ .id_extra = 8187 })) {
+        next.cutout = cut;
+        changed = true;
+    }
+    if (changed) _ = app.actM(app.mergeKey(.{ "fill-style", st.id }), .setFillStyle, .{ st.id, next }) catch {
+        app.tell("A hatch's lines must be narrower than their spacing. ");
+    };
 }
 
 /// The dash presets, as multiples of the pen's width (on, off, …), for
@@ -229,159 +400,7 @@ pub fn sketchFillProperties() void {
             app.propName("Fill style");
             if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 8182 })) app.actV(.setCurrentFill, .{m.fill_styles.items[choice].id});
         }
-        const st = m.fill_styles.items[choice];
-        var next = st;
-        var changed = false;
-        {
-            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8183 });
-            defer row.deinit();
-            app.propName("Pattern");
-            const kinds = [_][]const u8{ "Solid", "Hatch", "Image" };
-            var k: usize = @backingInt(std.meta.activeTag(st.pattern));
-            if (app.tdropdown(@src(), &kinds, .{ .choice = &k }, .{}, .{ .expand = .horizontal, .id_extra = 8183 })) {
-                if (k == 2) {
-                    // The document's first image, or one asked for.
-                    if (m.image_files.items.len == 0) {
-                        if (canvas_images.pickImageFile()) |ii| {
-                            next.pattern = .{ .image = .{ .image = m.image_files.items[ii].id } };
-                            changed = true;
-                        }
-                    } else {
-                        next.pattern = .{ .image = .{ .image = m.image_files.items[0].id } };
-                        changed = true;
-                    }
-                } else {
-                    next.pattern = if (k == 0) .solid else .{ .hatch = .{} };
-                    changed = true;
-                }
-            }
-        }
-        if (style_props.namedColourEntry("Color", st.color, st.colour, 8188)) |cp| switch (cp) {
-            .value => |c| {
-                next.color = c;
-                changed = true;
-            },
-            .name => |nm| _ = app.act(.setFillColourByName, .{ st.id, nm }) catch app.tell(i18n.allocPrint(dvui.currentWindow().arena(), "No color is named \u{201c}{s}\u{201d}: try a CSS name (steelblue, gold) or #rrggbb. ", .{nm}) catch "No color of that name. "),
-        };
-        switch (st.pattern) {
-            .solid => {},
-            .hatch => |h| {
-                var nh = h;
-                if (canvas_grids.numberProp("Angle, °", h.angle, -360, 360, 8184)) |v| {
-                    nh.angle = v;
-                    changed = true;
-                }
-                if (canvas_grids.numberProp("Spacing, mm", h.spacing, 0.05, 100, 8185)) |v| {
-                    nh.spacing = v;
-                    changed = true;
-                }
-                if (canvas_grids.numberProp("Line width, mm", h.width, 0.01, 100, 8186)) |v| {
-                    nh.width = v;
-                    changed = true;
-                }
-                if (changed and std.meta.activeTag(next.pattern) == .hatch) next.pattern = .{ .hatch = nh };
-            },
-            .image => |im| {
-                var ni = im;
-                const inames = ar.alloc([]const u8, m.image_files.items.len) catch return;
-                for (m.image_files.items, 0..) |f, i| inames[i] = f.name;
-                var ic: usize = m.imageFileIndex(im.image) orelse 0;
-                {
-                    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8190 });
-                    defer row.deinit();
-                    app.propName("Image");
-                    if (inames.len > 0 and app.tdropdown(@src(), inames, .{ .choice = &ic }, .{}, .{ .expand = .horizontal, .id_extra = 8190 })) {
-                        ni.image = m.image_files.items[ic].id;
-                        changed = true;
-                    }
-                }
-                if (canvas_grids.numberProp("Bleed, mm", im.bleed, 0, 50, 8191)) |v| {
-                    ni.bleed = v;
-                    changed = true;
-                }
-                if (canvas_grids.numberProp("Scale", im.scale, 0.05, 50, 8192)) |v| {
-                    ni.scale = v;
-                    changed = true;
-                }
-                if (canvas_grids.numberProp("Turn, °", im.turn, -360, 360, 8193)) |v| {
-                    ni.turn = v;
-                    changed = true;
-                }
-                if (changed and std.meta.activeTag(next.pattern) == .image) next.pattern = .{ .image = ni };
-                app.keyButton(@src(), "import-image", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-            },
-        }
-        // On a piece, its colour from a prototype's colour slot.
-        {
-            var slots: std.ArrayList([]const u8) = .empty;
-            slots.append(ar, "its own") catch return;
-            for (m.prototypes.items) |pr| for (pr.colours) |sl| {
-                const dup = for (slots.items) |x| {
-                    if (std.mem.eql(u8, x, sl.name)) break true;
-                } else false;
-                if (!dup) slots.append(ar, sl.name) catch return;
-            };
-            if (st.slot.len > 0) {
-                const there = for (slots.items) |x| {
-                    if (std.mem.eql(u8, x, st.slot)) break true;
-                } else false;
-                if (!there) slots.append(ar, st.slot) catch return;
-            }
-            var from_slot: usize = 0;
-            for (slots.items, 0..) |x, i| if (i > 0 and std.mem.eql(u8, x, st.slot)) {
-                from_slot = i;
-            };
-            if (slots.items.len > 1) {
-                const was = from_slot;
-                var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8194 });
-                defer row.deinit();
-                app.propName(app.asElement("fill.colour-from"));
-                if (app.tdropdown(@src(), slots.items, .{ .choice = &from_slot }, .{}, .{ .expand = .horizontal, .id_extra = 8194 })) if (from_slot != was) {
-                    next.slot = if (from_slot == 0) "" else slots.items[from_slot];
-                    changed = true;
-                };
-            }
-        }
-        // A cutout's holes on a board: plated with a copper ring, or not.
-        if (st.cutout) {
-            const Mf = layout.model.manufacture;
-            const shown = [_][]const u8{ "not plated", "plated (copper ring)" };
-            var fc: usize = if (std.mem.eql(u8, st.finish, Mf.pcb_plated)) 1 else 0;
-            const was = fc;
-            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8196 });
-            defer row.deinit();
-            app.propName(app.asElement("fill.holes-on-a-board"));
-            if (app.tdropdown(@src(), &shown, .{ .choice = &fc }, .{}, .{ .expand = .horizontal, .id_extra = 8196 })) if (fc != was) {
-                next.finish = if (fc == 1) Mf.pcb_plated else "";
-                changed = true;
-            };
-        }
-        // What a board makes where it fills (a PCB's mask-free areas).
-        if (!st.cutout) {
-            const Mf = layout.model.manufacture;
-            const finishes = [_][]const u8{ "", Mf.pcb_silkscreen, Mf.pcb_exposed_copper, Mf.pcb_bare_board, Mf.pcb_copper_under_mask };
-            const shown = [_][]const u8{ "as its layer says", "silkscreen", "exposed copper (no mask)", "bare board (no mask)", "copper under mask" };
-            var fc: usize = 0;
-            for (finishes, 0..) |f, i| if (std.mem.eql(u8, f, st.finish)) {
-                fc = i;
-            };
-            const was = fc;
-            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8195 });
-            defer row.deinit();
-            app.propName(app.asElement("fill.on-a-board"));
-            if (app.tdropdown(@src(), &shown, .{ .choice = &fc }, .{}, .{ .expand = .horizontal, .id_extra = 8195 })) if (fc != was) {
-                next.finish = finishes[fc];
-                changed = true;
-            };
-        }
-        var cut = st.cutout;
-        if (app.tcheckbox(@src(), &cut, "Means a cutout", .{ .id_extra = 8187 })) {
-            next.cutout = cut;
-            changed = true;
-        }
-        if (changed) _ = app.actM(app.mergeKey(.{ "fill-style", st.id }), .setFillStyle, .{ st.id, next }) catch {
-            app.tell("A hatch's lines must be narrower than their spacing. ");
-        };
+        fillStyleFields(choice);
     }
     app.keyButton(@src(), "new-fill-style", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
 }

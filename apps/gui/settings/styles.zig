@@ -1,0 +1,294 @@
+//! Settings › Styles (Mnemopyx, 2026-12-15): the project's styles made and
+//! managed in one place, in Settings' Project scope (stored with the
+//! file). Choosing a style for something stays a value in its Properties;
+//! here styles are listed by kind, made, copied, renamed and edited.
+//!
+//! Kinds: text styles, paragraph styles, pens (stroke styles) and fills.
+//! Each kind's editor is the one Properties already used, so a style edits
+//! the same wherever it is reached. Removing a style is not offered yet:
+//! the model has no removal that lets go of what uses it.
+
+const std = @import("std");
+const dvui = @import("dvui");
+const layout = @import("graven_layout");
+const app = @import("../main.zig");
+const doc = @import("../doc.zig");
+const i18n = @import("../i18n.zig");
+const controls = @import("controls.zig");
+const ext_manager = @import("ext_manager.zig");
+const style_props = @import("../style_props.zig");
+const sketch_properties = @import("../sketch/properties.zig");
+const sketch_ink = @import("../sketch/ink.zig");
+
+pub const Kind = enum(u8) {
+    text,
+    paragraph,
+    pen,
+    fill,
+
+    pub fn label(k: Kind) []const u8 {
+        return switch (k) {
+            .text => "Text",
+            .paragraph => "Paragraph",
+            .pen => "Pens",
+            .fill => "Fills",
+        };
+    }
+
+    fn about(k: Kind) []const u8 {
+        return switch (k) {
+            .text => "Faces, size and rules for text: what tracks, captions and cells are set in.",
+            .paragraph => "Alignment, indents and spacing that paragraphs of flows take.",
+            .pen => "What inked line art is drawn with: width, colour, caps, joins and dashes.",
+            .fill => "What sketch areas are filled with: solid, hatch or image, and what a fill means when made.",
+        };
+    }
+};
+
+const kinds = std.enums.values(Kind);
+
+/// The kind shown, and the style chosen in each kind's list (an index).
+/// Which one is looked at here, not a state of the document.
+pub var kind: Kind = .text;
+pub var chosen: [kinds.len]usize = @splat(0);
+
+fn count(k: Kind) usize {
+    const m = &doc.state.model;
+    return switch (k) {
+        .text => m.styles.items.len,
+        .paragraph => m.paragraph_styles.items.len,
+        .pen => m.stroke_styles.items.len,
+        .fill => m.fill_styles.items.len,
+    };
+}
+
+fn nameOf(k: Kind, i: usize) []const u8 {
+    const m = &doc.state.model;
+    return switch (k) {
+        .text => m.styles.items[i].name,
+        .paragraph => m.paragraph_styles.items[i].name,
+        .pen => m.stroke_styles.items[i].name,
+        .fill => m.fill_styles.items[i].name,
+    };
+}
+
+/// The section: the scope it is stored in, the kinds as tabs, then the
+/// kind's styles beside the chosen one's settings.
+pub fn styles() void {
+    {
+        var bar = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .h = 10 } });
+        defer bar.deinit();
+        ext_manager.chip("Project · stored with the file", true, 1);
+    }
+    if (doc.open_parts.items.len == 0) {
+        controls.para("Open or start a project to see its styles.", 2, true);
+        return;
+    }
+    kindTabs();
+    controls.para(kind.about(), 3, true);
+    const n = count(kind);
+    const ki = @backingInt(kind);
+    if (chosen[ki] >= n and n > 0) chosen[ki] = n - 1;
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
+    defer row.deinit();
+    {
+        var left = dvui.box(@src(), .{ .dir = .vertical }, .{ .min_size_content = .{ .w = 230 }, .max_size_content = .width(230), .margin = .{ .w = 20 } });
+        defer left.deinit();
+        {
+            var list = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .border = .all(1), .color_border = .{ .color = app.colors.hairline }, .corners = .all(3), .background = true, .color_fill = .{ .color = app.colors.surface } });
+            defer list.deinit();
+            if (n == 0) controls.para("None yet.", 4, true);
+            for (0..n) |i| styleRow(i, n);
+        }
+        {
+            var bar = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+            defer bar.deinit();
+            ext_manager.iconButton(@src(), "settings.styles.new", .plus_circle, @backingInt(kind), .{ .gravity_y = 0.5 });
+            if (n > 0) ext_manager.iconButton(@src(), "settings.styles.duplicate", .stack, @backingInt(kind), .{ .gravity_y = 0.5, .margin = .{ .x = 6 } });
+        }
+    }
+    {
+        var right = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal });
+        defer right.deinit();
+        if (n > 0) editor(kind, chosen[ki]) else controls.para("Make one with New: it starts from Graven's defaults.", 5, true);
+    }
+}
+
+/// The kinds, a row of tabs: the shown one tinted, an accent bar under it.
+fn kindTabs() void {
+    var bar = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .h = 8 }, .border = .{ .h = 1 }, .color_border = .{ .color = app.colors.hairline } });
+    defer bar.deinit();
+    for (kinds, 0..) |k, i| {
+        const tag = app.uniqueTag("settings.styles.kind");
+        const on = k == kind;
+        var bw: dvui.ButtonWidget = undefined;
+        bw.init(@src(), .{}, .{
+            .id_extra = i,
+            .tag = tag,
+            .label = .{ .text = k.label() },
+            .margin = .{ .w = 2 },
+            .padding = .{ .x = 14, .y = 6, .w = 14, .h = 7 },
+            .corners = .all(0),
+            .border = .all(0),
+            .background = true,
+            .color_fill = .{ .color = if (on) app.colors.accent_tint else app.colors.surface.opacity(0) },
+            .color_fill_hover = .{ .color = if (on) app.colors.accent_tint else app.colors.chrome_ink.opacity(0.06) },
+            .color_fill_press = .{ .color = app.colors.chrome_ink.opacity(0.12) },
+        });
+        bw.processEvents();
+        bw.drawBackground();
+        var cb: [48]u8 = undefined;
+        const text = std.fmt.bufPrint(&cb, "{s}  {d}", .{ i18n.text(k.label()), count(k) }) catch k.label();
+        dvui.labelNoFmt(@src(), text, .{}, .{ .padding = .all(0), .font = if (on) dvui.Font.theme(.body).withWeight(.bold) else dvui.Font.theme(.body), .color_text = .{ .color = app.colors.chrome_ink } });
+        if (on) {
+            const r = bw.data().borderRectScale().r;
+            const sc = dvui.windowNaturalScale();
+            (dvui.Rect.Physical{ .x = r.x, .y = r.y + r.h - 3 * sc, .w = r.w, .h = 3 * sc }).fill(.all(0), .{ .color = .{ .color = app.colors.accent } });
+        }
+        if (bw.clicked()) app.pushButtonEvent(tag, @intCast(i));
+        bw.drawFocus();
+        bw.deinit();
+        app.recordDrawn(tag, @intCast(i));
+    }
+}
+
+/// A style in the list: its name; a click shows its settings.
+fn styleRow(i: usize, n: usize) void {
+    const tag = app.uniqueTag("settings.styles.style");
+    const on = i == chosen[@backingInt(kind)];
+    const name = nameOf(kind, i);
+    var bw: dvui.ButtonWidget = undefined;
+    bw.init(@src(), .{}, .{
+        .id_extra = i,
+        .expand = .horizontal,
+        .tag = tag,
+        .label = .{ .text = name },
+        .margin = .all(0),
+        .padding = .{ .x = 10, .y = 6, .w = 10, .h = 6 },
+        .corners = .all(0),
+        .border = .{ .h = if (i + 1 < n) 1 else 0 },
+        .color_border = .{ .color = app.colors.hairline.opacity(0.6) },
+        .background = true,
+        .color_fill = .{ .color = if (on) app.colors.accent_tint else app.colors.surface },
+        .color_fill_hover = .{ .color = if (on) app.colors.accent_tint else app.colors.chrome_ink.opacity(0.05) },
+        .color_fill_press = .{ .color = app.colors.chrome_ink.opacity(0.1) },
+    });
+    bw.processEvents();
+    bw.drawBackground();
+    dvui.labelNoFmt(@src(), name, .{}, .{ .padding = .all(0), .font = if (on) dvui.Font.theme(.body).withWeight(.bold) else dvui.Font.theme(.body) });
+    if (bw.clicked()) app.pushButtonEvent(tag, @intCast(i));
+    bw.drawFocus();
+    bw.deinit();
+    app.recordDrawn(tag, @intCast(i));
+}
+
+/// Style `i` of kind `k`: its name, then its settings, edited as
+/// Properties edits them.
+fn editor(k: Kind, i: usize) void {
+    const saved_group = app.pushGroup("settings.styles");
+    defer app.popGroup(saved_group);
+    const m = &doc.state.model;
+    dvui.labelNoFmt(@src(), nameOf(k, i), .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 6 } });
+    switch (k) {
+        .text => style_props.styleProperties(m.styles.items[i].id) catch {},
+        .paragraph => {
+            var ps = m.paragraph_styles.items[i];
+            if (app.textProp("Name", ps.name, 1)) |name| {
+                ps.name = name;
+                _ = app.actM(app.mergeKey(.{ "paragraph style name", ps.id }), .setParagraphStyle, .{ ps.id, ps }) catch {};
+                return;
+            }
+            if (style_props.paragraphFields(&ps, 0, null)) _ = app.act(.setParagraphStyle, .{ ps.id, ps }) catch {
+                app.tell("Those paragraph settings could not be used. ");
+            };
+        },
+        .pen => {
+            const st = m.stroke_styles.items[i];
+            if (app.textProp("Name", st.name, 1)) |name| {
+                _ = app.actM(app.mergeKey(.{ "pen name", st.id }), .setStrokeStyle, .{ st.id, name, st.stroke }) catch {};
+                return;
+            }
+            sketch_properties.strokeStyleFields(i);
+        },
+        .fill => {
+            var st = m.fill_styles.items[i];
+            if (app.textProp("Name", st.name, 1)) |name| {
+                st.name = name;
+                _ = app.actM(app.mergeKey(.{ "fill name", st.id }), .setFillStyle, .{ st.id, st }) catch {};
+                return;
+            }
+            sketch_properties.fillStyleFields(i);
+        },
+    }
+}
+
+/// A new style of kind `k`, chosen: from Graven's defaults (a pen or fill
+/// from the current one, as the sketch's New does).
+pub fn newStyle(k: Kind) void {
+    const m = &doc.state.model;
+    var buf: [48]u8 = undefined;
+    switch (k) {
+        .text => {
+            const name = std.fmt.bufPrint(&buf, "Style {d}", .{m.styles.items.len + 1}) catch "Style";
+            _ = app.act(.addStyle, .{ name, layout.model.StyleSize{ .cap_height = 3 } }) catch return;
+        },
+        .paragraph => {
+            var ps: layout.model.ParagraphStyle = .{ .name = "" };
+            ps.name = m.nextParagraphStyleName(&buf);
+            _ = app.act(.addParagraphStyle, .{ps}) catch return;
+        },
+        .pen => sketch_ink.newStrokeStyle(),
+        .fill => sketch_ink.newFillStyle(),
+    }
+    kind = k;
+    chosen[@backingInt(k)] = count(k) -| 1;
+}
+
+/// A copy of the chosen style of kind `k`, chosen.
+pub fn duplicate(k: Kind) void {
+    const m = &doc.state.model;
+    const i = chosen[@backingInt(k)];
+    if (i >= count(k)) return;
+    var buf: [160]u8 = undefined;
+    const name = std.fmt.bufPrint(&buf, "{s} copy", .{nameOf(k, i)}) catch "Copy";
+    switch (k) {
+        .text => _ = app.act(.copyStyle, .{ m.styles.items[i].id, name }) catch return,
+        .paragraph => _ = app.act(.copyParagraphStyle, .{ m.paragraph_styles.items[i].id, name }) catch return,
+        .pen => _ = app.act(.addStrokeStyle, .{ name, m.stroke_styles.items[i].stroke }) catch return,
+        .fill => {
+            var st = m.fill_styles.items[i];
+            st.name = name;
+            _ = app.act(.addFillStyle, .{st}) catch return;
+        },
+    }
+    chosen[@backingInt(k)] = count(k) -| 1;
+}
+
+pub const handlers = [_]app.ButtonHandler{
+    app.handler("styles.manage-styles", struct {
+        fn f(_: i32) void {
+            kind = .text;
+            @import("view.zig").show(.styles, false);
+        }
+    }.f),
+    app.handler("settings.styles.kind", struct {
+        fn f(arg: i32) void {
+            if (arg >= 0 and arg < kinds.len) kind = kinds[@intCast(arg)];
+        }
+    }.f),
+    app.handler("settings.styles.style", struct {
+        fn f(arg: i32) void {
+            if (arg >= 0) chosen[@backingInt(kind)] = @intCast(arg);
+        }
+    }.f),
+    app.handler("settings.styles.new", struct {
+        fn f(arg: i32) void {
+            if (arg >= 0 and arg < kinds.len) newStyle(kinds[@intCast(arg)]);
+        }
+    }.f),
+    app.handler("settings.styles.duplicate", struct {
+        fn f(arg: i32) void {
+            if (arg >= 0 and arg < kinds.len) duplicate(kinds[@intCast(arg)]);
+        }
+    }.f),
+};

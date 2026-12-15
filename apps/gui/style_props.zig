@@ -557,7 +557,10 @@ pub fn stylesProperties() !void {
     const saved_group = app.pushGroup("styles");
     defer app.popGroup(saved_group);
     app.propText("Text styles", "{d}", .{doc.state.model.styles.items.len}, 1);
-    app.keyButton(@src(), "add-a-style", 0, .{ .expand = .horizontal, .id_extra = 2, .margin = .{ .y = 6 } });
+    // Styles are made and managed in Settings › Styles (Mnemopyx,
+    // 2026-12-15); a text style chosen here shows its settings.
+    app.keyButton(@src(), "manage-styles", 0, .{ .expand = .horizontal, .id_extra = 2, .margin = .{ .y = 6 } });
+    app.keyButton(@src(), "add-a-style", 0, .{ .expand = .horizontal, .id_extra = 3, .margin = .{ .y = 2 } });
     app.heading("From a math package", .{}, 10);
     for (layout.fonts.packages, 0..) |pkg, i| {
         var lb: [64]u8 = undefined;

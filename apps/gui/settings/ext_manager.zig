@@ -120,7 +120,7 @@ fn kindName(kind: []const u8) []const u8 {
 }
 
 /// A small label in a rounded box: `strong` in the accent.
-fn chip(text: []const u8, strong: bool, id: usize) void {
+pub fn chip(text: []const u8, strong: bool, id: usize) void {
     dvui.labelNoFmt(@src(), i18n.text(text), .{}, .{
         .id_extra = id,
         .gravity_y = 0.5,
