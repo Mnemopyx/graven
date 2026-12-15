@@ -149,6 +149,7 @@ fn facesOf(s: Shown) ?*const Faces {
                 if (got.found_existing) join(parent, @intCast(ti), got.value_ptr.*) else got.value_ptr.* = @intCast(ti);
             }
         }
+        joinIslands(gpa, ms, parent, ow.tris[0], hi);
         // Numbered in the order the mesh holds them.
         var number: std.AutoHashMapUnmanaged(u32, u32) = .empty;
         defer number.deinit(gpa);
@@ -166,6 +167,178 @@ fn facesOf(s: Shown) ?*const Faces {
     if (slot.owner_of.len > 0) gpa.free(slot.owner_of);
     slot.* = .{ .key = key, .face_of = face_of, .owner_of = owner_of };
     return slot;
+}
+
+/// A flat face's islands made part of it: faces of the same object in the
+/// same plane that lie inside its outer boundary (a letter's counter left
+/// standing by an engraving round it, the panel's surface inside a ring).
+/// The mesh keeps them apart (OCCT makes each its own face), but they are
+/// one surface to whoever points at it: hovered, chosen and measured whole.
+/// `parent`: the union-find over triangles `lo..hi`, joined further.
+fn joinIslands(gpa: std.mem.Allocator, ms: occt3d.Mesh, parent: []u32, lo: usize, hi: usize) void {
+    const Comp = struct {
+        root: u32,
+        n: [3]f64,
+        d: f64,
+        flat: bool = true,
+        /// The plane's two in-plane axes (indices into x, y, z).
+        ax: [2]u8 = .{ 0, 1 },
+        box: [4]f64 = .{ std.math.inf(f64), std.math.inf(f64), -std.math.inf(f64), -std.math.inf(f64) },
+        /// The outer boundary's edges (vertex pairs), its box.
+        outer: []const [2]u32 = &.{},
+        obox: [4]f64 = .{ 0, 0, 0, 0 },
+        tris: std.ArrayList(u32) = .empty,
+    };
+    var comps: std.ArrayList(Comp) = .empty;
+    defer {
+        for (comps.items) |*c| {
+            c.tris.deinit(gpa);
+            gpa.free(c.outer);
+        }
+        comps.deinit(gpa);
+    }
+    var at: std.AutoHashMapUnmanaged(u32, u32) = .empty;
+    defer at.deinit(gpa);
+    var ti = lo;
+    while (ti < hi) : (ti += 1) {
+        const t = ms.tris[ti];
+        const n = triNormal(ms, t);
+        if (!std.math.isFinite(n[0])) continue;
+        const r = find(parent, @intCast(ti));
+        const got = at.getOrPut(gpa, r) catch return;
+        if (!got.found_existing) {
+            got.value_ptr.* = @intCast(comps.items.len);
+            comps.append(gpa, .{ .root = r, .n = n, .d = shade3d.vdot(n, shade3d.v64(ms.pos[t[0]])) }) catch return;
+        }
+        const c = &comps.items[got.value_ptr.*];
+        c.tris.append(gpa, @intCast(ti)) catch return;
+        if (shade3d.vdot(n, c.n) < 1 - 1e-6) c.flat = false;
+        for (t) |vi| if (@abs(shade3d.vdot(c.n, shade3d.v64(ms.pos[vi])) - c.d) > 1e-4) {
+            c.flat = false;
+        };
+    }
+    // Flat faces sharing a plane with another: only those can join.
+    var flat: std.ArrayList(u32) = .empty;
+    defer flat.deinit(gpa);
+    for (comps.items, 0..) |*c, i| {
+        if (!c.flat) continue;
+        var shares = false;
+        for (comps.items, 0..) |o, j| if (j != i and o.flat and shade3d.vdot(o.n, c.n) > 1 - 1e-6 and @abs(o.d - c.d) < 1e-4) {
+            shares = true;
+            break;
+        };
+        if (!shares) continue;
+        flat.append(gpa, @intCast(i)) catch return;
+        // In-plane axes: drop the normal's largest component.
+        const a = [3]f64{ @abs(c.n[0]), @abs(c.n[1]), @abs(c.n[2]) };
+        c.ax = if (a[2] >= a[0] and a[2] >= a[1]) .{ 0, 1 } else if (a[1] >= a[0]) .{ 0, 2 } else .{ 1, 2 };
+        outerOf(gpa, ms, c.tris.items, c.ax, &c.outer, &c.obox, &c.box);
+    }
+    for (flat.items) |i| {
+        const a = &comps.items[i];
+        if (a.tris.items.len == 0) continue;
+        const pv = ms.pos[ms.tris[a.tris.items[0]][0]];
+        const px: f64 = pv[a.ax[0]];
+        const py: f64 = pv[a.ax[1]];
+        for (flat.items) |j| {
+            if (j == i) continue;
+            const b = &comps.items[j];
+            if (shade3d.vdot(a.n, b.n) < 1 - 1e-6 or @abs(a.d - b.d) >= 1e-4) continue;
+            // a's box inside b's outer boundary's box, then a point of a.
+            if (!(a.box[0] >= b.obox[0] and a.box[1] >= b.obox[1] and a.box[2] <= b.obox[2] and a.box[3] <= b.obox[3])) continue;
+            if (a.box[0] == b.obox[0] and a.box[1] == b.obox[1] and a.box[2] == b.obox[2] and a.box[3] == b.obox[3]) continue;
+            var inside = false;
+            for (b.outer) |e| {
+                const p0 = ms.pos[e[0]];
+                const p1 = ms.pos[e[1]];
+                const x0: f64 = p0[b.ax[0]];
+                const y0: f64 = p0[b.ax[1]];
+                const x1: f64 = p1[b.ax[0]];
+                const y1: f64 = p1[b.ax[1]];
+                if ((y0 > py) != (y1 > py) and px < x0 + (py - y0) * (x1 - x0) / (y1 - y0)) inside = !inside;
+            }
+            if (inside) {
+                join(parent, a.root, b.root);
+                break;
+            }
+        }
+    }
+}
+
+/// The outer boundary of a face (triangles `tris`, projected on axes
+/// `ax`): its boundary edges (used by one triangle) split into loops, the
+/// loop with the largest box; `box` the whole face's box.
+fn outerOf(gpa: std.mem.Allocator, ms: occt3d.Mesh, tris: []const u32, ax: [2]u8, outer: *[]const [2]u32, obox: *[4]f64, box: *[4]f64) void {
+    var uses: std.AutoHashMapUnmanaged([2]u32, u32) = .empty;
+    defer uses.deinit(gpa);
+    for (tris) |ti| {
+        const t = ms.tris[ti];
+        for (0..3) |q| {
+            const a = t[q];
+            const b = t[(q + 1) % 3];
+            const got = uses.getOrPut(gpa, .{ @min(a, b), @max(a, b) }) catch return;
+            got.value_ptr.* = if (got.found_existing) got.value_ptr.* + 1 else 1;
+            const p = ms.pos[a];
+            box[0] = @min(box[0], p[ax[0]]);
+            box[1] = @min(box[1], p[ax[1]]);
+            box[2] = @max(box[2], p[ax[0]]);
+            box[3] = @max(box[3], p[ax[1]]);
+        }
+    }
+    // Loops: boundary edges joined through their vertices.
+    var vp: std.AutoHashMapUnmanaged(u32, u32) = .empty;
+    defer vp.deinit(gpa);
+    const Root = struct {
+        fn of(m: *std.AutoHashMapUnmanaged(u32, u32), v: u32) u32 {
+            var x = v;
+            while (m.get(x)) |p| {
+                if (p == x) break;
+                x = p;
+            }
+            return x;
+        }
+    };
+    var edges: std.ArrayList([2]u32) = .empty;
+    defer edges.deinit(gpa);
+    var it = uses.iterator();
+    while (it.next()) |kv| if (kv.value_ptr.* == 1) {
+        const e = kv.key_ptr.*;
+        edges.append(gpa, e) catch return;
+        for (e) |v| _ = vp.getOrPutValue(gpa, v, v) catch return;
+        const ra = Root.of(&vp, e[0]);
+        const rb = Root.of(&vp, e[1]);
+        if (ra != rb) vp.put(gpa, @max(ra, rb), @min(ra, rb)) catch return;
+    };
+    var boxes: std.AutoHashMapUnmanaged(u32, [4]f64) = .empty;
+    defer boxes.deinit(gpa);
+    for (edges.items) |e| {
+        const r = Root.of(&vp, e[0]);
+        const got = boxes.getOrPut(gpa, r) catch return;
+        if (!got.found_existing) got.value_ptr.* = .{ std.math.inf(f64), std.math.inf(f64), -std.math.inf(f64), -std.math.inf(f64) };
+        for (e) |v| {
+            const p = ms.pos[v];
+            got.value_ptr[0] = @min(got.value_ptr[0], p[ax[0]]);
+            got.value_ptr[1] = @min(got.value_ptr[1], p[ax[1]]);
+            got.value_ptr[2] = @max(got.value_ptr[2], p[ax[0]]);
+            got.value_ptr[3] = @max(got.value_ptr[3], p[ax[1]]);
+        }
+    }
+    var best: ?u32 = null;
+    var best_a: f64 = -1;
+    var bi = boxes.iterator();
+    while (bi.next()) |kv| {
+        const b = kv.value_ptr.*;
+        const a = (b[2] - b[0]) * (b[3] - b[1]);
+        if (a > best_a) {
+            best_a = a;
+            best = kv.key_ptr.*;
+            obox.* = b;
+        }
+    }
+    const r = best orelse return;
+    var out: std.ArrayList([2]u32) = .empty;
+    for (edges.items) |e| if (Root.of(&vp, e[0]) == r) out.append(gpa, e) catch break;
+    outer.* = out.toOwnedSlice(gpa) catch &.{};
 }
 
 /// The face triangle `ti` of `s` belongs to.
