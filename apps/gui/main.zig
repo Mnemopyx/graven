@@ -11091,12 +11091,9 @@ pub fn runButtonAction(inv: keymap.Invocation) bool {
             },
             else => return false,
         },
-        kact("flow.make-independent") => switch (doc.state.context) {
-            .flow => |id| if (act(.setFlowFirstOrder, .{ id, true })) {
-                tell("The flow is an object of its own now, under Flows in the Browser: other tracks may run it. ");
-            } else |_| tell("The flow was not changed. "),
-            else => return false,
-        },
+        kact("flow.make-independent") => if (act(.setFlowFirstOrder, .{ contextFlow() orelse return false, true })) {
+            tell("The flow is an object of its own now, under Flows in the Browser: other tracks may run it. ");
+        } else |_| tell("The flow was not changed. "),
         kact("flow.export-rtf") => exportFlowRtf(contextFlow() orelse return false),
         kact("panel.edit") => switch (doc.state.context) {
             .panel => |pi| if (doc.panel_edit == null) canvas_panel_edit.enterPanelEdit(pi),
@@ -11182,23 +11179,21 @@ fn trackTakeOut() void {
     } else |_| tell("The track was not taken out. ");
 }
 
-/// The context flow removed; one holding anything takes a second press.
+/// The context's flow removed (its workspace with it); undo brings it
+/// back, so it takes one press.
 fn flowRemove() void {
-    const id = switch (doc.state.context) {
-        .flow => |id| id,
-        else => return,
-    };
-    const fi = doc.state.model.flowIndex(id) orelse return;
-    const empty = doc.state.model.flows.items[fi].items.items.len == 0;
-    const armed = if (doc.flow_remove_armed) |x| x == id else false;
-    if (!(empty or armed)) {
-        doc.flow_remove_armed = id;
-        return;
+    const id = contextFlow() orelse return;
+    // Its workspace's tabs closed first: the space goes with the flow.
+    if (doc.state.model.galleyOf(id)) |sp| {
+        const t = spaceTarget(sp);
+        for (0..docviews.max_views) |k| {
+            const v: u8 = @intCast(k);
+            if (vl.open[v] and vl.views[v].kind == .canvas and vl.views[v].target == t) closeView(v);
+        }
     }
-    doc.flow_remove_armed = null;
     if (act(.removeFlow, .{id})) {
         doc.state.context = .flows;
-        tell("Flow removed; its tracks have empty flows of their own. ");
+        tell("Flow removed; its tracks have empty flows of their own (Ctrl+Z brings it back). ");
     } else |_| tell("The flow was not removed. ");
 }
 

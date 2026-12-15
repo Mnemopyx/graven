@@ -150,6 +150,19 @@ pub const states = std.StaticStringMap(ribbon_tiles.StateFn).initComptime(.{
             return .{ .applies = doc.state.model.flows.items[fi].markup.isPlain() };
         }
     }.f },
+    // A track's own flow can become an object of its own.
+    .{ "flow.make-independent", struct {
+        fn f(_: *const ui.Tile) State {
+            const id = app.contextFlow() orelse return .{ .applies = false };
+            const fi = doc.state.model.flowIndex(id) orelse return .{ .applies = false };
+            return .{ .applies = !doc.state.model.flows.items[fi].first_order };
+        }
+    }.f },
+    .{ "flow.remove", struct {
+        fn f(_: *const ui.Tile) State {
+            return .{ .applies = app.contextFlow() != null };
+        }
+    }.f },
     .{ "tool.constrain", struct {
         fn f(_: *const ui.Tile) State {
             return lit(doc.state.tool == .constrain);

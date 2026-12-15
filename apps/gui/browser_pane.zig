@@ -19,6 +19,7 @@ const canvas_select = @import("canvas/select.zig");
 const canvas_grids = @import("canvas/grids.zig");
 const canvas_dims = @import("canvas/dims.zig");
 const flow_view = @import("flow/root.zig");
+const menus = @import("menus.zig");
 const sketch_session = @import("sketch/session.zig");
 const canvas_panels = @import("canvas/panels.zig");
 const canvas_arrays = @import("canvas/arrays.zig");
@@ -152,6 +153,7 @@ pub fn treeContent() void {
     @memset(&tree_chain, 0);
     @memset(&tree_vis_chain, 0);
     extensionsTree();
+    rowMenu();
     // What holds a match, for the next frame; drawn again when it differs.
     if (tree_filter_len > 0 and !sameKeys(&tree_filter_seen, &tree_filter_next)) dvui.refresh(null, @src(), null);
     std.mem.swap(std.AutoHashMapUnmanaged(u64, void), &tree_filter_seen, &tree_filter_next);
@@ -649,6 +651,24 @@ fn treeNodeSalted(ctx: app.Context, text: []const u8, depth: usize, has_children
         var cb: [24]u8 = undefined;
         treerow.figure(if (insideCount(ctx)) |n| (std.fmt.bufPrint(&cb, "{d}", .{n}) catch "") else "");
     }
+    // A right click (or a touch held) on a row with a pop-up: the row
+    // chosen and its verbs offered (Mnemopyx, 15 Dec: the object-oriented
+    // way to act on the selection, never the only way).
+    if (menuItems(ctx).len > 0) {
+        const rr = row.data().borderRectScale().r;
+        for (dvui.events()) |*e| {
+            if (e.evt != .mouse or e.handled) continue;
+            const me = e.evt.mouse;
+            if (me.action != .press or me.button != .right or !rr.contains(me.p)) continue;
+            e.handle(@src(), row.data());
+            // The pop-up stays open while the pane it opens from has
+            // the focus.
+            dvui.focusSubwindow(dvui.subwindowCurrentId(), null);
+            chooseInBrowser(ctx);
+            menu_at = .{ .ctx = ctx, .p = me.p.toNatural() };
+            dvui.refresh(null, @src(), null);
+        }
+    }
     if (dvui.labelClick(@src(), "{s}", .{text}, .{}, .{
         .data_out = &label_wd,
         .tag = node_tag,
@@ -687,6 +707,89 @@ fn treeNodeSalted(ctx: app.Context, text: []const u8, depth: usize, has_children
         chooseInBrowser(ctx);
     }
     return open;
+}
+
+/// The Browser's pop-up, open on a row's object at `p`.
+/// It opens the frame after the press, past the press's own focus event
+/// (which closes a pop-up it lands outside of).
+var menu_at: ?struct { ctx: app.Context, p: dvui.Point.Natural, fresh: bool = true } = null;
+
+const MenuItem = struct { id: []const u8, action: keymap.ActionId, sep: bool = false };
+
+/// The pop-up's items for a row: each an action the ribbon (or a key)
+/// reaches too.
+fn menuItems(ctx: app.Context) []const MenuItem {
+    return switch (ctx) {
+        .flow => &flow_menu,
+        else => &.{},
+    };
+}
+
+const flow_menu = [_]MenuItem{
+    .{ .id = "browser.menu.open-flow-workspace", .action = kact("flow.open") },
+    .{ .id = "browser.menu.export-as-rtf", .action = kact("flow.export-rtf") },
+    .{ .id = "browser.menu.make-independent", .action = kact("flow.make-independent") },
+    .{ .id = "browser.menu.remove-flow", .action = kact("flow.remove"), .sep = true },
+};
+
+/// Whether item `it` applies to the row's object now (an item that
+/// cannot is left out, as its ribbon tile is faint).
+fn menuApplies(ctx: app.Context, it: MenuItem) bool {
+    const m = &doc.state.model;
+    return switch (ctx) {
+        .flow => |id| blk: {
+            const fi = m.flowIndex(id) orelse break :blk false;
+            const f = m.flows.items[fi];
+            if (it.action == kact("flow.export-rtf")) break :blk f.markup.isPlain();
+            if (it.action == kact("flow.make-independent")) break :blk !f.first_order;
+            break :blk true;
+        },
+        else => true,
+    };
+}
+
+/// The pop-up, while open: each item runs its action on the row's
+/// object, its key shown beside it.
+fn rowMenu() void {
+    const at = menu_at orelse return;
+    if (at.fresh) {
+        menu_at.?.fresh = false;
+        dvui.refresh(null, @src(), null);
+        return;
+    }
+    const prev_root = dvui.MenuWidget.Root.set(.{ .ptr = &menu_at, .close = struct {
+        fn f(_: *anyopaque, _: dvui.MenuWidget.CloseReason) void {
+            menu_at = null;
+        }
+    }.f });
+    defer _ = dvui.MenuWidget.Root.set(prev_root);
+    var fm = menus.floatingMenu(@src(), .{ .from = .{ .x = at.p.x, .y = at.p.y, .w = 0, .h = 0 } }, .{});
+    defer fm.deinit();
+    const saved = app.pushGroup("browser.menu");
+    defer app.popGroup(saved);
+    const ink = dvui.themeGet().color(.window, .text);
+    for (menuItems(at.ctx), 0..) |it, i| {
+        if (!menuApplies(at.ctx, it)) continue;
+        if (it.sep and i > 0) _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = i });
+        const tag = app.uniqueTag(it.id);
+        var mi = dvui.menuItem(@src(), .{}, .{ .expand = .horizontal, .id_extra = i, .tag = tag });
+        defer mi.deinit();
+        const chosen = mi.activeRect() != null or app.pressedByScript(tag);
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
+        defer row.deinit();
+        const base = mi.style().strip().override(.{ .label = .{ .for_id = mi.data().id } });
+        dvui.labelNoFmt(@src(), ui_labels.of(it.id) orelse it.id, .{}, base.override(.{ .expand = .horizontal }));
+        const a = it.action;
+        var kb: [48]u8 = undefined;
+        if (keymap.shortcut(&kb, kmode("global"), a, 0)) |sc| {
+            dvui.labelNoFmt(@src(), sc, .{}, mi.style().strip().override(.{ .padding = .{ .x = 28, .y = 0, .w = 0, .h = 0 }, .color_text = .{ .color = ink.opacity(0.55) } }));
+        }
+        if (chosen) {
+            doc.state.context = at.ctx;
+            _ = app.runButtonAction(.{ .action = a, .arg = 0 });
+            fm.close();
+        }
+    }
 }
 
 /// What a Browser row is, for its kind column: an object's kind; nothing

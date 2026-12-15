@@ -146,11 +146,9 @@ pub fn flowProperties(id: layout.model.ObjectId) void {
         var tb: [24]u8 = undefined;
         app.propText(if (k == 0) "Source" else "", "{s}, {s}", .{ src.uri, app.stamp(&tb, src.imported, ':') }, 40 + k);
     }
-    app.actionButton(@src(), "flow.open", null, 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-    if (!f.first_order) app.actionButton(@src(), "flow.make-independent", null, 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-    if (doc.flow_remove_armed != null and doc.flow_remove_armed.? != id) doc.flow_remove_armed = null;
-    const armed = doc.flow_remove_armed != null;
-    app.actionButton(@src(), "flow.remove", if (armed) "Remove it and all it holds: press again" else "Remove flow", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+    // Its verbs (open, export, make independent, remove) are the flow
+    // workspace's ribbon and the Browser's pop-up, not Properties
+    // (Mnemopyx, 15 Dec: Properties describe).
 }
 
 /// A flow's workspace's properties: the flow's, and the editor's text

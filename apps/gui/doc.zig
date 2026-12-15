@@ -136,7 +136,6 @@ const Parked = struct {
     sample_edit_home: @TypeOf(sample_edit_home),
     close_home: @TypeOf(close_home),
     delete_sketch: @TypeOf(delete_sketch),
-    flow_remove_armed: @TypeOf(flow_remove_armed),
     remove_figure_armed: @TypeOf(remove_figure_armed),
     text_style: @TypeOf(text_style),
     chosen_view_layer: @TypeOf(chosen_view_layer),
@@ -531,8 +530,6 @@ pub var constraint_issues: []constrain.Issue = &.{};
 
 pub var constraint_issues_rev: u64 = std.math.maxInt(u64);
 
-/// Removing a flow with content takes a second click: the flow armed.
-pub var flow_remove_armed: ?layout.model.ObjectId = null;
 
 /// The last Ctrl-click: where, the containers whose edges were near it
 /// (nearest first), and which of them it took.

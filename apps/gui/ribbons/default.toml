@@ -43,7 +43,7 @@ sheet = [
     "sheet.open-it-beside-the-canvas",
 ]
 # A flow's workspace (its galley): the flow's own verbs.
-flow = ["flows.new", "|", "flow.export-rtf"]
+flow = ["flows.new", "|", "flow.export-rtf", "flow.make-independent", "|", "flow.remove"]
 plan = [
     "plan.add-an-operation", "|",
     "plan.checks.check-this-plan", "plan.checks.clear-results", "|",
@@ -411,6 +411,12 @@ entypo = "new"
 [tile."flow.export-rtf"]
 entypo = "export"
 state = "flow.export-rtf"
+
+[tile."flow.make-independent"]
+entypo = "level_up"
+
+[tile."flow.remove"]
+entypo = "trash"
 
 [tile."plan.write-files-for-this-plan"]
 entypo = "save"
