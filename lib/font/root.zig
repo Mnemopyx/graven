@@ -10,6 +10,8 @@ const face = @import("face.zig");
 pub const container = @import("container.zig");
 /// Grapheme clusters: what a reader takes for one character.
 pub const graphemes = @import("graphemes.zig");
+/// A legacy `kern` table from GPOS, for FreeType-kerned text (DVUI's).
+pub const legacy_kern = @import("legacy_kern.zig");
 
 pub const Face = face.Face;
 pub const faceCount = face.faceCount;
@@ -21,6 +23,7 @@ test {
     _ = face;
     _ = container;
     _ = graphemes;
+    _ = legacy_kern;
 }
 
 test "x-height is measured from x's outline" {

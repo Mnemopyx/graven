@@ -8504,10 +8504,50 @@ const editor_dvui_fonts: []const dvui.Font.Source = blk: {
     break :blk out;
 };
 
+/// The interface's and the editor's fonts, each given a legacy `kern`
+/// table from its GPOS kerning where it has none: DVUI kerns through
+/// FreeType's FT_Get_Kerning, which reads only that table, and Graven UI
+/// (Manrope) and Source Serif 4 keep their kerning in GPOS alone, so
+/// without it their text set unkerned (uneven: "To", "AV", "r."). Made
+/// once, at the first theme.
+var kerned_fonts: ?[]const dvui.Font.Source = null;
+
+fn kernedFonts() []const dvui.Font.Source {
+    if (kerned_fonts) |k| return k;
+    const all = ui_fonts ++ editor_dvui_fonts;
+    const out = std.heap.c_allocator.dupe(dvui.Font.Source, all) catch return all;
+    const t0 = platform.monotonicNs();
+    for (out) |*f| {
+        if (std.mem.indexOf(u8, &f.family, "Mono") != null) continue; // fixed pitch: nothing to kern
+        if (kernCached(f.bytes)) |k| f.bytes = k;
+    }
+    if (platform.env("GRAVEN_FRAME_LOG") != null) std.log.info("fonts kerned for the interface in {d} ms", .{@divTrunc(platform.monotonicNs() - t0, std.time.ns_per_ms)});
+    kerned_fonts = out;
+    return out;
+}
+
+/// `bytes` with a `kern` table (`legacy_kern`), kept in Graven's cache
+/// folder by the font's hash, as measuring a face's pairs takes a large
+/// part of a second; null when it needs none.
+fn kernCached(bytes: []const u8) ?[]const u8 {
+    const gpa = std.heap.c_allocator;
+    var nb: [48]u8 = undefined;
+    const name = std.fmt.bufPrint(&nb, "kerned/{x:0>16}-1.ttf", .{std.hash.Wyhash.hash(0, bytes)}) catch return null;
+    const path = platform.appFile(gpa, .cache, name) catch null;
+    defer if (path) |p| gpa.free(p);
+    if (path) |p| if (std.Io.Dir.cwd().readFileAlloc(dvui.io, p, gpa, .limited(64 << 20))) |got| return got else |_| {};
+    const k = layout.font.legacy_kern.withKern(gpa, bytes) orelse return null;
+    if (path) |p| {
+        if (std.fs.path.dirname(p)) |d| std.Io.Dir.cwd().createDirPath(dvui.io, d) catch {};
+        std.Io.Dir.cwd().writeFile(dvui.io, .{ .sub_path = p, .data = k }) catch {};
+    }
+    return k;
+}
+
 /// `theme` with the interface's fonts (`ui_fonts`), its sizes kept.
 fn withUiFonts(theme: dvui.Theme) dvui.Theme {
     var t = theme;
-    t.embedded_fonts = ui_fonts ++ editor_dvui_fonts;
+    t.embedded_fonts = kernedFonts();
     t.font_body = t.font_body.withFamily("Graven UI");
     t.font_heading = t.font_heading.withFamily("Graven UI");
     t.font_title = t.font_title.withFamily("Graven UI");

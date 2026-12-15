@@ -352,7 +352,7 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
 
     const ns = dvui.windowNaturalScale();
     const font = dvui.themeGet().font_body.withFamily(app.editor_face_family).withSize(galleyFontSize());
-    const ink = dvui.themeGet().color(.content, .text);
+    const ink = app.colors.ink; // the paper's own ink, whatever the chrome's scheme
     var scroll = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{ .expand = .both, .background = false });
     defer scroll.deinit();
     const free = if (doc.canvas_free) |cf| cf.free else box.data().contentRectScale().r;
