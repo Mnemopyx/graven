@@ -32,6 +32,7 @@ pub const sketch_ = @import("zparades_sketch");
 pub const topo_ = @import("zparades");
 const constrain_ = @import("constrain.zig");
 const edit_ = @import("edit.zig");
+pub const id_users = @import("id_users.zig");
 pub const tags_ = @import("tags.zig");
 
 /// A tile's ID: its own object ID.
@@ -13930,6 +13931,49 @@ pub const Model = struct {
         s.name = try m.a().dupe(u8, style.name);
         s.id = id;
         m.paragraph_styles.items[i] = s;
+        m.revision += 1;
+    }
+
+    /// The record of style `id` (text, paragraph, pen or fill), for the
+    /// walk to pass over: its own ID is no use of it.
+    fn styleRecord(m: *Model, id: ObjectId) ?*const anyopaque {
+        if (m.styleIndex(id)) |i| return @ptrCast(&m.styles.items[i]);
+        if (m.paraIndex(id)) |i| return @ptrCast(&m.paragraph_styles.items[i]);
+        if (m.strokeStyleIndex(id)) |i| return @ptrCast(&m.stroke_styles.items[i]);
+        if (m.fillStyleIndex(id)) |i| return @ptrCast(&m.fill_styles.items[i]);
+        return null;
+    }
+
+    /// What uses style `id`: how many references, and the named things
+    /// they are in (Mnemopyx, 2026-12-15: show what depends on a style).
+    pub fn usesOfStyle(m: *const Model, id: ObjectId) id_users.Visit {
+        const mm: *Model = @constCast(m);
+        var v: id_users.Visit = .{ .id = id, .skip = mm.styleRecord(id) };
+        id_users.walkModel(Model, mm, &v);
+        return v;
+    }
+
+    /// Removes style `id` (text, paragraph, pen or fill), its users moved
+    /// onto style `to` of the same kind (the document's default; Mnemopyx,
+    /// 2026-12-15).
+    pub fn removeStyle(m: *Model, id: ObjectId, to: ObjectId) Error!void {
+        if (id == to) return error.BadValue;
+        if (m.styleIndex(id)) |i| {
+            if (m.styleIndex(to) == null) return error.NoSuchStyle;
+            _ = m.styles.orderedRemove(i);
+        } else if (m.paraIndex(id)) |i| {
+            if (m.paraIndex(to) == null) return error.NoSuchStyle;
+            _ = m.paragraph_styles.orderedRemove(i);
+        } else if (m.strokeStyleIndex(id)) |i| {
+            if (m.strokeStyleIndex(to) == null) return error.NoSuchStyle;
+            _ = m.stroke_styles.orderedRemove(i);
+        } else if (m.fillStyleIndex(id)) |i| {
+            if (m.fillStyleIndex(to) == null) return error.NoSuchStyle;
+            _ = m.fill_styles.orderedRemove(i);
+        } else return error.NoSuchStyle;
+        var v: id_users.Visit = .{ .id = id, .to = to };
+        id_users.walkModel(Model, m, &v);
+        try m.syncSketchFigures(.none);
         m.revision += 1;
     }
 

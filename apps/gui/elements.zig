@@ -598,6 +598,7 @@ pub const all = [_]Element{
     .{ .id = "settings.styles.kind", .kind = .button, .label = "Kind of style", .tip = "Show this kind of style: text, paragraph, pens or fills" },
     .{ .id = "settings.styles.style", .kind = .button, .label = "Style", .tip = "Show this style's settings" },
     .{ .id = "settings.styles.new", .kind = .button, .label = "New", .tip = "A new style of this kind, stored with the project" },
+    .{ .id = "settings.styles.delete", .kind = .button, .label = "Delete", .tip = "Delete this style: what uses it moves to the document's default style of its kind (one undo step)" },
     .{ .id = "settings.styles.duplicate", .kind = .button, .label = "Duplicate", .tip = "A copy of the chosen style, its own from now on" },
     .{ .id = "settings.extensions.install", .kind = .button, .label = "Install from a .zip…", .tip = "Install an extension from its .zip file: copied into the extensions folder, listed, not loaded" },
     .{ .id = "settings.extensions.show-folder", .kind = .button, .label = "Show the folder", .tip = "Open the extensions folder in the file manager" },

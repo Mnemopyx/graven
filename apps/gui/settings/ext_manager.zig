@@ -213,7 +213,7 @@ pub fn iconButton(src: std.builtin.SourceLocation, comptime id: []const u8, comp
     bw.drawFocus();
     const r = bw.data().borderRectScale().r;
     bw.deinit();
-    if (e.tip.len > 0) dvui.tooltip(src, .{ .active_rect = r }, "{s}", .{i18n.text(e.tip)}, .{ .id_extra = opts.id_extra orelse 0 });
+    if (e.tip.len > 0) dvui.tooltip(src, .{ .active_rect = r }, "{s}", .{i18n.text(e.tip)}, .{ .id_extra = (opts.id_extra orelse 0) + 100_000 });
     app.recordDrawn(tag, arg);
 }
 
