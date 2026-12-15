@@ -177,7 +177,7 @@ pub fn titleBar() ?dvui.App.Result {
             dvui.labelNoFmt(@src(), app.projectName(), .{}, .{ .font = app.styled(.theme(.body), app.project_dir == null), .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
             dvui.labelNoFmt(@src(), "  —  Project", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
         } else {
-            dvui.labelNoFmt(@src(), doc.state.file_name, .{}, .{ .font = app.styled(.theme(.body), !doc.state.file_name_set), .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
+            dvui.labelNoFmt(@src(), if (doc.state.file_name_set) doc.state.file_name else "Untitled", .{}, .{ .font = app.styled(.theme(.body), !doc.state.file_name_set), .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
             // Kept in sight: nothing will be written to it.
             if (doc.hist.read_only) dvui.labelNoFmt(@src(), " (read-only)", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
         }
@@ -284,8 +284,6 @@ fn menu() ?dvui.App.Result {
         if (menuAction("menu.file.new-sheet", null, "global", kact("file.new-sheet"), 0, false)) m.close();
         if (menuAction("menu.file.open", null, "global", kact("file.open"), 0, false)) m.close();
         if (!app.canvas_prompt) if (menuAction("menu.file.close-part", null, "global", kact("file.close-part"), 0, false)) m.close();
-        if (menuAction("menu.file.open-project", null, "global", kact("file.open-project"), 0, false)) m.close();
-        if (!app.canvas_prompt) if (menuAction("menu.file.save-project", null, "global", kact("file.save-project"), 0, false)) m.close();
         if (!app.canvas_prompt) {
             if (menuAction("menu.file.save", null, "global", kact("file.save"), 0, false)) m.close();
             if (menuAction("menu.file.save-as", null, "global", kact("file.save-as"), 0, false)) m.close();

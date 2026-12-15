@@ -1020,6 +1020,15 @@ pub fn projectsFolderShown(a: std.mem.Allocator) []const u8 {
 /// projects folder (" 2", " 3" … when the name is taken), its project file
 /// written: the open project. Only with no part open. Whether it was made.
 pub fn createProject(name_in: []const u8) bool {
+    // No projects (Mnemopyx, 2026-12-15): a .gnf archive holds everything a
+    // piece of work needs; nothing is made on disk until it is saved. The
+    // in-memory list of open files stays.
+    _ = name_in;
+    ensureProject();
+    return true;
+}
+
+fn createProjectFolder(name_in: []const u8) bool {
     if (doc.open_parts.items.len > 0) return false;
     const a = dvui.currentWindow().arena();
     const base = projectsFolder(a);
@@ -1104,6 +1113,8 @@ pub fn moveSheetsOut() void {
 }
 
 pub fn keepPartInProject(stem_hint: ?[]const u8) void {
+    // No projects: a file is kept where it is saved, when it is saved.
+    if (true) return;
     const dir = project_dir orelse return;
     if (doc.cur_part >= doc.open_parts.items.len) return;
     const a = dvui.currentWindow().arena();
@@ -1396,6 +1407,13 @@ fn freePartName(a: std.mem.Allocator, dir: []const u8, stem: []const u8) ?[]cons
 /// Opens the project in folder `path` (or whose project file `path` is):
 /// its parts, each in a part of its own; the first's view shown.
 fn openProject(path: []const u8) void {
+    openProjectWith(path, null);
+}
+
+/// Opens the project at `path`: every part it lists, or (`only`, a part's
+/// path) that part alone, the folder its project (the owner, 2026-12-15:
+/// opening one file loads only it; the Browser shows what is loaded).
+fn openProjectWith(path: []const u8, only: ?[]const u8) void {
     link_states_stale = true;
     const a = dvui.currentWindow().arena();
     const is_file = std.mem.eql(u8, std.fs.path.basename(path), graven_project.file_name);
@@ -1427,6 +1445,12 @@ fn openProject(path: []const u8) void {
     noteRecent(file);
     var opened: usize = 0;
     open_in_place = true;
+    if (only) |o| {
+        open_in_place = false;
+        tell(std.fmt.bufPrint(&status_buf, "In the project {s}. ", .{projectName()}) catch "");
+        openDocument(o);
+        return;
+    }
     for (project.parts.items) |pt| {
         const p = std.fs.path.join(a, &.{ dir, pt.file }) catch continue;
         const before = doc.open_parts.items.len;
@@ -2049,11 +2073,15 @@ fn openRecent(k: usize) void {
 fn openFile(path: []const u8) void {
     const trimmed = std.mem.trimEnd(u8, path, "/\\");
     const p = if (trimmed.len > 0) trimmed else path;
-    if (std.mem.eql(u8, std.fs.path.basename(p), graven_project.file_name)) return openProject(p);
+    if (std.mem.eql(u8, std.fs.path.basename(p), graven_project.file_name)) {
+        tell("Graven has no projects any more: open a .gnf file. ");
+        return;
+    }
     if (std.Io.Dir.cwd().openDir(dvui.io, p, .{})) |d| {
         var dir = d;
         dir.close(dvui.io);
-        return openProject(p);
+        tell("That is a folder: open a .gnf file. ");
+        return;
     } else |_| {}
     openDocument(p);
 }
@@ -4877,22 +4905,9 @@ fn importColours(path: []const u8) void {
 /// Opens the document at `path`, replacing the one open; when it holds
 /// unsaved steps, asks first whether to keep them.
 fn openDocument(path: []const u8) void {
-    // A part of a project, with none open: the project, this part among
-    // its parts.
-    if (!project_open and doc.open_parts.items.len == 0) {
-        if (graven_project.folderOf(doc.state.gpa, dvui.io, path)) |dir| {
-            defer doc.state.gpa.free(dir);
-            openProject(dir);
-            if (projectPartOpen(projectRelative(dvui.currentWindow().arena(), path))) return;
-        }
-    }
-    // Every part is in a project (the owner, 2026-12-05): with none open,
-    // one is made or chosen for it first. (The GUI's tests open parts
-    // alone, in an untitled project.)
-    if (!project_open and !builtin.is_test) {
-        askProjectFor(path);
-        return;
-    }
+    // A file opens alone (Mnemopyx, 2026-12-15: no projects; the Browser
+    // lists what is loaded, nothing beside it).
+    ensureProject();
     // A save to it that did not finish: asked about first.
     if (staged_save.pendingFor(doc.state.gpa, path)) |staged| {
         doc.state.gpa.free(staged);
@@ -5168,7 +5183,7 @@ fn install(opened: *history.Opened, path: []const u8) void {
     doc.logged = null;
     canvas_images.loadLinkedImages(path);
     if (doc.hist.read_only) noteReadOnly(doc.state.file_name);
-    moveSheetsOut();
+    // Sheets stay in the file (no projects, Mnemopyx 2026-12-15).
     dvui.refresh(null, @src(), null);
 }
 
@@ -17248,7 +17263,7 @@ fn startWorkspace(k: usize) void {
 fn workspaceCards(width: f32) void {
     const ink = dvui.themeGet().color(.window, .text);
     dvui.labelNoFmt(@src(), i18n.text("How would you like to start?"), .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.title).larger(2), .margin = .{ .y = 2, .h = 2 } });
-    dvui.labelNoFmt(@src(), i18n.text("Each starts a new project in that workspace. All of it can go into a part."), .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.body), .color_text = .{ .color = ink.opacity(0.65) }, .margin = .{ .h = 12 } });
+    dvui.labelNoFmt(@src(), i18n.text("Each starts a new file in that workspace."), .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.body), .color_text = .{ .color = ink.opacity(0.65) }, .margin = .{ .h = 12 } });
     const gap: f32 = 12;
     const card_w = @min(420, (width - gap) / 2);
     var chosen: ?usize = null;

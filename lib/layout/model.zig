@@ -9410,7 +9410,7 @@ pub const Model = struct {
     /// Every link the part keeps to a sheet by ID, `map`'s keys made its
     /// values (generators, pieces, sequence slots, dials, canvas tables,
     /// parameter links); bindings read again from their text (by name).
-    fn remapSheets(m: *Model, map: *const std.AutoHashMapUnmanaged(ObjectId, ObjectId)) void {
+    pub fn remapSheets(m: *Model, map: *const std.AutoHashMapUnmanaged(ObjectId, ObjectId)) void {
         const S = struct {
             fn re(mp: *const std.AutoHashMapUnmanaged(ObjectId, ObjectId), id: *ObjectId) void {
                 if (mp.get(id.*)) |w| id.* = w;

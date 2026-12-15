@@ -68,6 +68,9 @@ const usage =
     \\       graven compact <document>
     \\         Folds a document's history into its model and drops it: a smaller file, with
     \\         no undo history, for example before a commit or before sharing it.
+    \\       graven sheets-in <part>
+    \\         Moves the sheets a part reads from its project's workbooks back into the
+    \\         part (Mnemopyx, 2026-12-15: a .gnf is self-contained, no projects).
     \\       graven sheets-out <part>
     \\       graven import <in.xlsx> <out.gnf>
     \\         Moves a part's sheets into a workbook beside it, <part>-sheets.gnf, listed
@@ -142,6 +145,9 @@ pub fn main(init: std.process.Init) !void {
     }
     if (args.len == 4 and std.mem.eql(u8, args[1], "import")) {
         return importXlsx(init, args[2], args[3]);
+    }
+    if (args.len == 3 and std.mem.eql(u8, args[1], "sheets-in")) {
+        return sheetsIn(init, args[2]);
     }
     if (args.len == 3 and std.mem.eql(u8, args[1], "sheets-out")) {
         return sheetsOut(init, args[2]);
@@ -820,6 +826,51 @@ fn sheetsOut(init: std.process.Init, path: []const u8) !void {
     defer gpa.free(out);
     try cwd.writeFile(io, .{ .sub_path = path, .data = out });
     std.debug.print("{s}: {d} sheet{s} moved to {s} (workbook {d} of the project)\n", .{ path, n, if (n == 1) "" else "s", book_path, number });
+}
+
+/// `graven sheets-in <part>`: the sheets the part reads from its
+/// project's workbooks put back into the part, by their own IDs, and its
+/// links to them made links to its own (Mnemopyx, 2026-12-15: no
+/// projects; a .gnf holds everything it needs). The workbooks are left as
+/// they are.
+fn sheetsIn(init: std.process.Init, path: []const u8) !void {
+    const gpa = init.gpa;
+    const io = init.io;
+    var doc = try openPart(init, path);
+    defer gpa.free(doc.bytes);
+    defer doc.opened.model.deinit();
+    defer doc.opened.history.deinit();
+    const m = &doc.opened.model;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var nums: std.ArrayList(u32) = .empty;
+    try m.workbookNumbers(a, &nums);
+    var map: std.AutoHashMapUnmanaged(layout.model.ObjectId, layout.model.ObjectId) = .empty;
+    var extra: std.ArrayList(layout.native.PartIn) = .empty;
+    for (m.workbooks) |w| {
+        if (std.mem.indexOfScalar(u32, nums.items, w.number) == null) continue;
+        for (w.model.sheets.items) |sh| try map.put(a, layout.model.workbookSheetId(w.number, sh.id), sh.id);
+        for (try layout.native.encodeParts(a, w.model)) |pt| {
+            if (std.mem.eql(u8, pt.kind, "sheets")) try extra.append(a, .{ .kind = pt.kind, .bytes = pt.bytes });
+        }
+    }
+    if (extra.items.len == 0) {
+        std.debug.print("{s}: reads no workbook's sheets\n", .{path});
+        return;
+    }
+    m.remapSheets(&map);
+    var parts: std.ArrayList(layout.native.PartIn) = .empty;
+    for (try layout.native.encodeParts(a, m)) |pt| try parts.append(a, .{ .kind = pt.kind, .bytes = pt.bytes });
+    try parts.appendSlice(a, extra.items);
+    var whole = try layout.native.decodeParts(gpa, parts.items);
+    defer whole.deinit();
+    const h = &doc.opened.history;
+    h.views = doc.opened.views;
+    const out = try layout.history.archiveBytes(h, &whole, gpa);
+    defer gpa.free(out);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = out });
+    std.debug.print("{s}: {d} sheet{s} moved in\n", .{ path, extra.items.len, if (extra.items.len == 1) "" else "s" });
 }
 
 /// What `setMeta` changes in a document's metadata: null leaves it.
