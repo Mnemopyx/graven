@@ -421,7 +421,7 @@ pub const all = [_]Element{
     .{ .id = "menu.file.export-mesh", .kind = .item, .label = "Export 3D view as glTF or OBJ…", .tip = "The parts in 3D, in their colors, for viewers, games and renderers: .glb, .gltf or .obj" },
     .{ .id = "menu.file.export-drawing-svg", .kind = .item, .label = "Export drawing as SVG…" },
     .{ .id = "menu.file.export-drawing-svg-outlined", .kind = .item, .label = "Export drawing as SVG, strokes outlined…" },
-    .{ .id = "menu.file.import-legend-sheet", .kind = .item, .label = "Import sheet (CSV)…", .tip = "A table into the sheet chosen, as a legend sheet over the keys chosen, or else as a new worksheet" },
+    .{ .id = "menu.file.import-legend-sheet", .kind = .item, .label = "Import sheet (CSV or Excel)…", .tip = "A CSV table into the sheet chosen, as a legend sheet over the keys chosen, or else as a new worksheet; an Excel workbook (.xlsx) as a new workbook in the project" },
     .{ .id = "menu.file.place-image", .kind = .item, .label = "Place reference image…", .tip = "A PNG or JPEG to trace over: on the References layer, shown but never made" },
     .{ .id = "menu.file.export-svg", .kind = .item, .label = "Export SVG…" },
     .{ .id = "menu.file.quit", .kind = .item, .label = "Quit" },
