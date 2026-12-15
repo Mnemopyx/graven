@@ -6,6 +6,8 @@
 //! left out and counted (a table's cells come through as tab-separated
 //! paragraphs). Characters outside Unicode escapes are read in code page
 //! 1252 (Windows Western), the usual one; others are counted as unmapped.
+//! `write` goes the other way: styled text out as RTF, as much of it as
+//! RTF can say (Native flows exported, Mnemopyx 2026-12-15).
 //! (lib/format, docs/source-layout.md.)
 
 const core = @import("graven_core");
@@ -13,11 +15,11 @@ const core = @import("graven_core");
 pub const info: core.FormatInfo = .{
     .id = "rtf",
     .name = "Rich Text Format",
-    .description = "Styled text (fonts, sizes, weights, colours, paragraphs) from word processors, imported into flows.",
+    .description = "Styled text (fonts, sizes, weights, colours, paragraphs) from word processors, imported into flows and exported from Native ones.",
     .extensions = &.{".rtf"},
     .media_type = "application/rtf",
     .reads = true,
-    .writes = false,
+    .writes = true,
 };
 
 
@@ -496,4 +498,139 @@ test "skipped destinations are counted, fields keep their shown text, and \\u pa
 
 test "not RTF is refused" {
     try testing.expectError(error.NotRtf, read(testing.allocator, "hello"));
+}
+
+
+// Writing -----------------------------------------------------------------
+
+fn toTwips(v_mm: f64) i64 {
+    return @intFromFloat(@round(v_mm / 25.4 * 1440.0));
+}
+
+/// Writes `doc` as RTF 1.9: its fonts and colours as tables, each
+/// paragraph's settings, each span's font, size (half-points), weight,
+/// slant, underline, strikethrough, script and colour; text escaped,
+/// characters past ASCII as \uN? escapes.
+pub fn write(w: *std.Io.Writer, doc: rt.Doc) std.Io.Writer.Error!void {
+    try w.writeAll("{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n{\\fonttbl");
+    if (doc.fonts.len == 0) try w.writeAll("{\\f0\\fnil Helvetica;}");
+    for (doc.fonts, 0..) |f, k| {
+        try w.print("{{\\f{d}\\f{s} ", .{ k, switch (f.kind) {
+            .any => "nil",
+            .roman => "roman",
+            .swiss => "swiss",
+            .modern => "modern",
+            .script => "script",
+            .decor => "decor",
+            .tech => "tech",
+            .bidi => "bidi",
+        } });
+        try text(w, f.name);
+        try w.writeAll(";}");
+    }
+    try w.writeAll("}\n");
+    if (doc.colors.len > 0) {
+        try w.writeAll("{\\colortbl;");
+        for (doc.colors) |c| if (c) |col| try w.print("\\red{d}\\green{d}\\blue{d};", .{ col.r, col.g, col.b }) else try w.writeAll(";");
+        try w.writeAll("}\n");
+    }
+    for (doc.paragraphs) |p| {
+        const st = p.settings;
+        try w.writeAll("\\pard");
+        try w.writeAll(switch (st.alignment) {
+            .start => "\\ql",
+            .centre => "\\qc",
+            .end => "\\qr",
+            .justify => "\\qj",
+        });
+        if (st.indent_start != 0) try w.print("\\li{d}", .{toTwips(st.indent_start)});
+        if (st.indent_end != 0) try w.print("\\ri{d}", .{toTwips(st.indent_end)});
+        if (st.first != 0) try w.print("\\fi{d}", .{toTwips(st.first)});
+        if (st.space_before != 0) try w.print("\\sb{d}", .{toTwips(st.space_before)});
+        if (st.space_after != 0) try w.print("\\sa{d}", .{toTwips(st.space_after)});
+        if (st.line_pitch) |lp| try w.print("\\sl{d}\\slmult0", .{toTwips(lp)});
+        try w.writeByte(' ');
+        for (p.spans) |sp| switch (sp.kind) {
+            .line_break => try w.writeAll("\\line "),
+            .tab => try w.writeAll("\\tab "),
+            .text => {
+                if (sp.text.len == 0) continue;
+                const l = sp.look;
+                try w.writeAll("{\\plain");
+                if (l.font) |f| try w.print("\\f{d}", .{f});
+                if (l.size) |pt| try w.print("\\fs{d}", .{@as(i64, @intFromFloat(@round(pt * 2)))});
+                if (l.bold) try w.writeAll("\\b");
+                if (l.italic) try w.writeAll("\\i");
+                if (l.underline) try w.writeAll("\\ul");
+                if (l.strike) try w.writeAll("\\strike");
+                switch (l.script) {
+                    .none => {},
+                    .sup => try w.writeAll("\\super"),
+                    .sub => try w.writeAll("\\sub"),
+                }
+                if (l.color) |c| try w.print("\\cf{d}", .{c + 1});
+                try w.writeByte(' ');
+                try text(w, sp.text);
+                try w.writeByte('}');
+            },
+        };
+        try w.writeAll("\\par\n");
+    }
+    try w.writeAll("}\n");
+}
+
+/// `t` (UTF-8) as RTF text: \\, \{ and \} escaped, a tab as \tab, a
+/// soft hyphen as \-, other characters past ASCII as \uN? (UTF-16, signed).
+fn text(w: *std.Io.Writer, t: []const u8) std.Io.Writer.Error!void {
+    var it = std.unicode.Utf8View.initUnchecked(t).iterator();
+    while (it.nextCodepoint()) |cp| switch (cp) {
+        '\\', '{', '}' => try w.print("\\{c}", .{@as(u8, @intCast(cp))}),
+        '\t' => try w.writeAll("\\tab "),
+        '\n' => try w.writeAll("\\line "),
+        0xAD => try w.writeAll("\\-"),
+        0...8, 11...31 => {},
+        32...0x5B, 0x5D...0x7A, 0x7C, 0x7E...0x7F => try w.writeByte(@intCast(cp)),
+        else => {
+            var units: [2]u16 = undefined;
+            const n: usize = if (cp > 0xFFFF) blk: {
+                const v = cp - 0x10000;
+                units = .{ @intCast(0xD800 + (v >> 10)), @intCast(0xDC00 + (v & 0x3FF)) };
+                break :blk 2;
+            } else blk: {
+                units[0] = @intCast(cp);
+                break :blk 1;
+            };
+            for (units[0..n]) |u| try w.print("\\u{d}?", .{@as(i16, @bitCast(u))});
+        },
+    };
+}
+
+test "written RTF reads back: fonts, marks, settings, escapes, Unicode" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const doc: rt.Doc = .{
+        .fonts = &.{.{ .name = "Caladea", .kind = .roman }},
+        .paragraphs = &.{
+            .{ .settings = .{ .alignment = .centre, .space_after = 2 }, .spans = &.{
+                .{ .text = "Caf\u{e9} {x} ", .look = .{ .font = 0, .size = 12 } },
+                .{ .text = "bold", .look = .{ .font = 0, .size = 12, .bold = true, .underline = true } },
+                .{ .text = "2", .look = .{ .font = 0, .size = 12, .script = .sup } },
+            } },
+            .{ .spans = &.{.{ .text = "\u{1F600}\\" }} },
+        },
+    };
+    var out: std.Io.Writer.Allocating = .init(a);
+    try write(&out.writer, doc);
+    const back = try read(a, out.written());
+    try std.testing.expectEqual(2, back.paragraphs.len);
+    try std.testing.expectEqualStrings("Caladea", back.fonts[0].name);
+    const p0 = back.paragraphs[0];
+    try std.testing.expectEqual(rt.Align.centre, p0.settings.alignment);
+    try std.testing.expectApproxEqAbs(2, p0.settings.space_after, 0.02);
+    try std.testing.expectEqualStrings("Caf\u{e9} {x} ", p0.spans[0].text);
+    try std.testing.expect(p0.spans[1].look.bold and p0.spans[1].look.underline and !p0.spans[0].look.bold);
+    try std.testing.expectEqual(rt.Script.sup, p0.spans[2].look.script);
+    try std.testing.expectEqual(@as(?f64, 12), p0.spans[0].look.size);
+    try std.testing.expectEqualStrings("\u{1F600}\\", back.paragraphs[1].spans[0].text);
 }

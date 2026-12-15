@@ -164,7 +164,7 @@ pub const Layout = struct {
         defer l.nest = nest;
         var out: Laid = switch (node.kind) {
             .row => try l.layRow(id, cap0, cap),
-            .number, .variable, .constant, .symbol, .operator, .relation, .punct, .word, .ellipsis, .space => try l.layText(id, node.text, cap, node.kind),
+            .number, .variable, .constant, .symbol, .operator, .relation, .punct, .word, .ellipsis, .space => try l.layMarked(id, node.text, cap, node.kind, node.marks),
             // Nothing, until a line breaks there (see `hyphen`).
             .soft_hyphen => .{},
             .fraction => try l.layFraction(id, cap0, cap),
@@ -240,6 +240,43 @@ pub const Layout = struct {
     }
 
     // Text --------------------------------------------------------------------------
+
+    /// A leaf's text with its marks drawn: a text superscript or subscript
+    /// smaller and raised or dropped (as math's scripts are, by the same
+    /// parameters), an underline below the baseline and a strike through
+    /// the lower-case middle, as rules the leaf's width (so they run on
+    /// across spaces).
+    fn layMarked(l: *Layout, id: Id, text: []const u8, cap: f64, kind: Kind, marks: ex.Marks) !Laid {
+        const scripted = marks.script != .none;
+        const c = if (scripted) cap * l.val(id, .script_scale) else cap;
+        var out = try l.layText(id, text, c, kind);
+        if (scripted) {
+            const dy = if (marks.script == .sup) l.val(id, .sup_raise) * cap else -l.val(id, .sub_drop) * cap;
+            out.transform(Affine.translate(0, dy));
+            out.height = @max(0, out.height + dy);
+            out.depth = @max(0, out.depth - dy);
+        }
+        if ((marks.underline or marks.strike) and out.width > 0) {
+            const t = 0.075 * c;
+            const base: f64 = switch (marks.script) {
+                .none => 0,
+                .sup => l.val(id, .sup_raise) * cap,
+                .sub => -l.val(id, .sub_drop) * cap,
+            };
+            if (marks.underline) {
+                const y = base - 0.15 * c;
+                try out.items.append(l.a, .{ .rule = .{ .corners = rect(0, y - t, out.width, y), .object = id } });
+                out.ink = out.ink.join(.{ .x0 = 0, .y0 = y - t, .x1 = out.width, .y1 = y });
+                out.depth = @max(out.depth, -(y - t));
+            }
+            if (marks.strike) {
+                const y = base + 0.33 * c;
+                try out.items.append(l.a, .{ .rule = .{ .corners = rect(0, y - t / 2, out.width, y + t / 2), .object = id } });
+                out.ink = out.ink.join(.{ .x0 = 0, .y0 = y - t / 2, .x1 = out.width, .y1 = y + t / 2 });
+            }
+        }
+        return out;
+    }
 
     /// A leaf's characters, each from the face its kind and shape choose,
     /// runs in one face shaped together.

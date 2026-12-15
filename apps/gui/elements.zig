@@ -515,6 +515,7 @@ pub const all = [_]Element{
     .{ .id = "flow-editor.markup", .kind = .choice, .label = "Entry style for new flows" },
     .{ .id = "flow.markup", .kind = .value, .label = "Entry style" },
     .{ .id = "flow.make-independent", .kind = .button, .label = "Make independent" },
+    .{ .id = "flow.export-rtf", .kind = .button, .label = "Export as RTF", .tip = "Written into the project's exports folder; what RTF cannot hold is reported" },
     .{ .id = "panel.edit", .kind = .button, .label = "Edit panel" },
     .{ .id = "panel.release", .kind = .button, .label = "Release panel" },
     .{ .id = "tool.promote-to-panel", .kind = .button, .label = "Promote to panel", .tip = "Promote to panel: the chosen shape, or enclosed sketch inset, becomes a panel, a part its process must make (its parameters keep driving its outline)" },

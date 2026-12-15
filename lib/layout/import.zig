@@ -652,3 +652,131 @@ test "a sheet as CSV reads back as it was" {
         for (got[1..], 0..) |f, ci| try testing.expectEqualStrings(sh.dataCell(ri, ci), f);
     }
 }
+
+// Out: a Native flow as styled text ---------------------------------------------
+
+/// What a flow's export left out (RTF cannot say it).
+pub const Lost = struct {
+    /// Tiles, not text: left out.
+    tiles: usize = 0,
+    /// Equations: written as their source.
+    equations: usize = 0,
+
+    pub fn any(l: Lost) bool {
+        return l.tiles + l.equations > 0;
+    }
+};
+
+pub const RichOut = struct { doc: rt.Doc, lost: Lost };
+
+/// Flow `flow` (Native, or None: plain) as styled text, for RTF: its
+/// paragraphs with their styles' settings, each run a span in its text
+/// style's family and size with its marks; hard breaks as line breaks.
+/// Allocated from `a` (an arena suits).
+pub fn richOut(a: Allocator, m: *const Model, flow: model.ObjectId) !RichOut {
+    const fi = m.flowIndex(flow) orelse return error.NoSuchObject;
+    const f = m.flows.items[fi];
+    var fonts: std.ArrayList(rt.Font) = .empty;
+    var paras: std.ArrayList(rt.Paragraph) = .empty;
+    var spans: std.ArrayList(rt.Span) = .empty;
+    var lost: Lost = .{};
+    var settings = settingsOf(m, f.paragraph orelse f.paragraph_default);
+    for (f.items.items) |it| switch (it.what) {
+        .paragraph => |ps| {
+            try paras.append(a, .{ .settings = settings, .spans = try spans.toOwnedSlice(a) });
+            settings = settingsOf(m, ps orelse f.paragraph_default);
+        },
+        .hard_break => try spans.append(a, .{ .kind = .line_break }),
+        .tile => lost.tiles += 1,
+        .run => |r| {
+            if (r.content.len == 0) continue;
+            if (r.equation) lost.equations += 1;
+            const marks = if (f.markup == .native) r.marks else glyphic.Marks{};
+            var look: rt.Look = .{ .bold = marks.strong, .italic = marks.emphasis, .underline = marks.underline, .strike = marks.strike, .script = switch (marks.script) {
+                .none => .none,
+                .sup => .sup,
+                .sub => .sub,
+            } };
+            // The style's family (its own, else its base's) and size.
+            var sid = if (r.style != .none) r.style else f.style;
+            var depth: usize = 0;
+            while (m.styleIndex(sid) != null and depth < 16) : (depth += 1) {
+                const st = m.textStyle(sid);
+                if (look.size == null) {
+                    if (st.em_size) |em| look.size = em / mm_per_pt;
+                }
+                if (look.font == null) if (st.face("text")) |fam| {
+                    const k = for (fonts.items, 0..) |fo, i| {
+                        if (std.ascii.eqlIgnoreCase(fo.name, fam.family)) break i;
+                    } else blk: {
+                        try fonts.append(a, .{ .name = fam.family });
+                        break :blk fonts.items.len - 1;
+                    };
+                    look.font = @intCast(k);
+                };
+                if (st.base == .none or st.base == sid) break;
+                sid = st.base;
+            }
+            if (look.size == null) if (m.styleIndex(r.style) != null) {
+                // A cap height alone: the usual cap-to-em, about 0.7.
+                look.size = @round(m.textStyle(r.style).cap_height / 0.7 / mm_per_pt * 2) / 2;
+            };
+            try spans.append(a, .{ .text = r.content, .look = look });
+        },
+    };
+    try paras.append(a, .{ .settings = settings, .spans = try spans.toOwnedSlice(a) });
+    return .{ .doc = .{ .fonts = fonts.items, .paragraphs = paras.items }, .lost = lost };
+}
+
+fn settingsOf(m: *const Model, ps: ?ParaId) rt.Settings {
+    const p = m.paraStyle(ps orelse return .{}) orelse return .{};
+    return .{
+        .alignment = switch (p.alignment) {
+            .start => .start,
+            .centre => .centre,
+            .end => .end,
+            .justify => .justify,
+        },
+        .indent_start = p.indent_start,
+        .indent_end = p.indent_end,
+        .first = p.first,
+        .space_before = p.space_before,
+        .space_after = p.space_after,
+    };
+}
+
+test "a Native flow out as RTF and back in: text, marks, sizes, paragraphs" {
+    const gpa = testing.allocator;
+    var m: Model = .init(gpa);
+    defer m.deinit();
+    var h: history.History = .init(gpa);
+    defer h.deinit();
+    const body = try m.addStyle("Body", .{ .cap_height = 2.5 });
+    try h.reset(&m);
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const doc = try rt.rtf.read(a,
+        \\{\rtf1\ansi\deff0{\fonttbl{\f0 Caladea;}}
+        \\\pard\qc\f0\fs24 Plain {\b strong} and {\ul under}{\super 2}.\par
+        \\\pard Next {\i one}.\par}
+    );
+    const f = try h.doMerged(&m, 7, .addFlow, .{"notes"});
+    var rep = try rich(gpa, &h, &m, 7, f, 0, doc, body, 4);
+    defer rep.deinit(gpa);
+    const out = try richOut(a, &m, f);
+    try testing.expect(!out.lost.any());
+    var w: std.Io.Writer.Allocating = .init(a);
+    try rt.rtf.write(&w.writer, out.doc);
+    const back = try rt.rtf.read(a, w.written());
+    try testing.expectEqual(2, back.paragraphs.len);
+    try testing.expectEqual(rt.Align.centre, back.paragraphs[0].settings.alignment);
+    const sp = back.paragraphs[0].spans;
+    try testing.expectEqualStrings("Plain ", sp[0].text);
+    try testing.expect(sp[1].look.bold and std.mem.eql(u8, sp[1].text, "strong"));
+    try testing.expect(sp[3].look.underline);
+    try testing.expectEqual(rt.Script.sup, sp[4].look.script);
+    try testing.expectEqual(@as(?f64, 12), sp[0].look.size);
+    try testing.expectEqualStrings("Caladea", back.fonts[sp[0].look.font.?].name);
+    try testing.expect(back.paragraphs[1].spans[1].look.italic);
+}

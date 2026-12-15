@@ -148,6 +148,8 @@ pub fn flowProperties(id: layout.model.ObjectId) void {
     }
     app.actionButton(@src(), "flow.open", null, 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
     if (!f.first_order) app.actionButton(@src(), "flow.make-independent", null, 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
+    // Native or plain text only: a markup's would be a translation.
+    if (f.markup.isPlain()) app.actionButton(@src(), "flow.export-rtf", null, 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
     if (doc.flow_remove_armed != null and doc.flow_remove_armed.? != id) doc.flow_remove_armed = null;
     const armed = doc.flow_remove_armed != null;
     app.actionButton(@src(), "flow.remove", if (armed) "Remove it and all it holds: press again" else "Remove flow", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });

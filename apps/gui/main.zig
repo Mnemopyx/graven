@@ -4099,6 +4099,20 @@ fn frame() !dvui.App.Result {
         // GRAVEN_IMPORT_SHEET=file.xlsx (or .csv): that file imported as
         // File › Import sheet does.
         if (platform.env("GRAVEN_IMPORT_SHEET")) |path| sheet_view.importSheet(path);
+        // GRAVEN_IMPORT_TEXT=file.rtf (or plain text): that file imported
+        // as a new (Native) flow, run through the canvas's first track
+        // when there is one (with GRAVEN_SAMPLE=text: in place of its own).
+        if (platform.env("GRAVEN_IMPORT_TEXT")) |path| {
+            if (canvas_prompt) createCanvas(.mm);
+            doc.track_cursor = null;
+            doc.state.context = .file;
+            const before = doc.state.model.flows.items.len;
+            importText(path);
+            if (doc.state.model.flows.items.len > before) if (doc.state.model.canvas()) |cv| if (doc.state.model.regionsIn(cv).len > 0) {
+                const id = doc.state.model.flows.items[doc.state.model.flows.items.len - 1].id;
+                act(.assignTrack, .{ cv, 0, id, null }) catch tell("The imported flow could not run through the track. ");
+            };
+        }
         // GRAVEN_IMAGE=file.png: that image placed as a reference image,
         // made the context.
         if (platform.env("GRAVEN_IMAGE")) |path| {
@@ -4695,6 +4709,35 @@ pub fn exportDir() []const u8 {
     const a = dvui.currentWindow().arena();
     if (project_dir) |d| return std.fs.path.join(a, &.{ d, layout.produce.exports_dir }) catch d;
     return if (doc.file_path) |fp| (std.fs.path.dirname(fp) orelse "") else "";
+}
+
+/// Flow `id` (Native or plain) written as RTF where exports go, named
+/// after it; what RTF could not hold said.
+fn exportFlowRtf(id: ObjectId) void {
+    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const fi = doc.state.model.flowIndex(id) orelse return;
+    const name = doc.state.model.flows.items[fi].name;
+    const out = layout.import.richOut(a, &doc.state.model, id) catch {
+        tell("The flow could not be exported. ");
+        return;
+    };
+    var w: std.Io.Writer.Allocating = .init(a);
+    richtext.rtf.write(&w.writer, out.doc) catch return;
+    const dir = exportDir();
+    const path = (if (dir.len > 0) std.fmt.allocPrint(a, "{s}{c}{s}.rtf", .{ dir, std.fs.path.sep, name }) else std.fmt.allocPrint(a, "{s}.rtf", .{name})) catch return;
+    makeFolderFor(path);
+    std.Io.Dir.cwd().writeFile(dvui.io, .{ .sub_path = path, .data = w.written() }) catch {
+        tell("The RTF file could not be written. ");
+        return;
+    };
+    const lost = out.lost;
+    const msg = if (lost.any())
+        std.fmt.allocPrint(a, "Written: {s}. Left out: {d} tiles; {d} equations as their source. ", .{ path, lost.tiles, lost.equations }) catch return
+    else
+        std.fmt.allocPrint(a, "Written: {s}. ", .{path}) catch return;
+    tell(msg);
 }
 
 /// Makes the folder `path` is to be written in, when it is not there yet
@@ -10980,7 +11023,7 @@ fn dispatchButtons() void {
 }
 
 /// The button actions `runButtonAction` handles in its own switch.
-const switch_handled = [_][]const u8{ "track.make-tracks", "track.remove", "track.name-tiles", "panel.name-tiles", "track.flow.show", "track.flow.join-after", "track.flow.take-out", "flows.new", "flow.remove", "flow.open", "flow.make-independent", "panel.edit", "panel.release", "dialog.confirm", "dialog.cancel", "flow-style.update-style-for-all-flows", "flow-style.clear-overrides", "flow-style.save-as-template" };
+const switch_handled = [_][]const u8{ "track.make-tracks", "track.remove", "track.name-tiles", "panel.name-tiles", "track.flow.show", "track.flow.join-after", "track.flow.take-out", "flows.new", "flow.remove", "flow.open", "flow.make-independent", "flow.export-rtf", "panel.edit", "panel.release", "dialog.confirm", "dialog.cancel", "flow-style.update-style-for-all-flows", "flow-style.clear-overrides", "flow-style.save-as-template" };
 
 /// Whether a button's action has a handler (every one should: a test
 /// checks).
@@ -11038,6 +11081,10 @@ pub fn runButtonAction(inv: keymap.Invocation) bool {
             .flow => |id| if (act(.setFlowFirstOrder, .{ id, true })) {
                 tell("The flow is an object of its own now, under Flows in the Browser: other tracks may run it. ");
             } else |_| tell("The flow was not changed. "),
+            else => return false,
+        },
+        kact("flow.export-rtf") => switch (doc.state.context) {
+            .flow => |id| exportFlowRtf(id),
             else => return false,
         },
         kact("panel.edit") => switch (doc.state.context) {

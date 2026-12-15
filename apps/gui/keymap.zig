@@ -98,6 +98,7 @@ pub const action_defs = [_]A{
     .{ .name = "flow.remove" },
     .{ .name = "flow.open" },
     .{ .name = "flow.make-independent" },
+    .{ .name = "flow.export-rtf" },
     .{ .name = "panel.edit" },
     .{ .name = "panel.release" },
 
