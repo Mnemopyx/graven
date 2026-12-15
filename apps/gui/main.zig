@@ -9438,49 +9438,67 @@ fn viewLeaf(leaf: u8, shown: u8) void {
         leaf_drawn[leaf] = true;
         const at_left = strip.data().rect.x <= 0.5 and @abs(strip.data().borderRectScale().r.x / dvui.windowNaturalScale() - region_rect.x) < 1;
         const tab_font = dvui.Font.theme(.body).larger(-1);
-        // The window's tab shown: a surface, the active view's tinted and
-        // underlined in the accent; its name, then ▾ for the window's
-        // other tabs and the document's contexts (Ctrl+E), then ×.
-        {
-            const is_active = vl.open[shown] and shown == vl.active;
-            var tab = dvui.box(@src(), .{ .dir = .horizontal }, .{
-                .expand = .vertical,
-                .margin = .{ .x = if (at_left) 0 else 4 },
-                .padding = .{ .x = 4, .w = 4, .y = 0, .h = 0 },
-                .background = vl.open[shown],
-                .color_fill = .{ .color = if (is_active) colors.accent_tint else colors.surface },
-            });
-            defer tab.deinit();
-            tabHit(shown, leaf, tab.data().borderRectScale().r);
-            // × at the left, small, balancing the ▾ at the right (the
-            // owner, 2026-12-05).
-            if (vl.open[shown]) tabClose(shown, leaf, false);
-            if (vl.open[shown]) tabIcon(shown, leaf, false);
-            var lb: [96]u8 = undefined;
-            const label = if (vl.open[shown]) viewLabel(&lb, shown) else "";
-            const shown_font = tab_font.withWeight(.bold);
-            // Room for descenders: no margin, a little padding below.
-            if (dvui.labelClick(@src(), "{s}", .{label}, .{}, .{ .font = if (view_preview[shown]) shown_font.withStyle(.italic) else shown_font, .gravity_y = 0.5, .margin = .all(0), .padding = .{ .x = 2, .w = 2, .y = 1, .h = 3 }, .color_text = .{ .color = colors.chrome_ink } })) {
-                const now = std.Io.Clock.awake.now(dvui.io).toMilliseconds();
-                if (tab_click.view == shown and now - tab_click.ms < 400) {
-                    // A preview's: kept; a kept tab's: the region filled.
-                    if (view_preview[shown]) view_preview[shown] = false else vl.toggleMaximize(shown);
-                    tab_click = .{};
-                } else tab_click = .{ .view = shown, .ms = now };
-                if (shown != vl.active) view_to_activate = shown else vl.select(shown);
-            }
-            stripIcon(@src(), .caret_down, "views.add", @as(i32, shown) + 1, leaf, &tab_add_from[leaf]);
-            if (vl.open[shown]) tabUnderline(tab.data().borderRectScale().r, strip.data().borderRectScale().r, is_active);
+        // The window's tabs in their own order (Mnemopyx, 2026-12-15: the
+        // tab chosen stays where it is, never moved to the front): the
+        // one shown a surface, the active view's tinted and underlined in
+        // the accent, its name, then ▾ for the window's other tabs and the
+        // document's contexts (Ctrl+E), then ×; the others faint, where
+        // there is room: a click shows one.
+        const listed = n.tabList();
+        const in_list = for (listed) |v| {
+            if (v == shown) break true;
+        } else false;
+        var order_buf: [docviews.max_views + 1]u8 = undefined;
+        var order_n: usize = 0;
+        if (!in_list) {
+            order_buf[0] = shown;
+            order_n = 1;
         }
-        // A paged context: its page, and flipping.
-        if (vl.open[shown]) pageControl(shown, leaf);
-        // The window's other tabs, faint, where there is room: a click shows one.
-        for (n.tabList(), 0..) |v, k| {
-            if (v == shown) continue;
+        for (listed) |v| {
+            order_buf[order_n] = v;
+            order_n += 1;
+        }
+        for (order_buf[0..order_n], 0..) |v, k| {
+            if (v == shown) {
+                {
+                    const is_active = vl.open[shown] and shown == vl.active;
+                    var tab = dvui.box(@src(), .{ .dir = .horizontal }, .{
+                        .expand = .vertical,
+                        .margin = .{ .x = if (at_left and k == 0) 0 else 4 },
+                        .padding = .{ .x = 4, .w = 4, .y = 0, .h = 0 },
+                        .background = vl.open[shown],
+                        .color_fill = .{ .color = if (is_active) colors.accent_tint else colors.surface },
+                    });
+                    defer tab.deinit();
+                    tabHit(shown, leaf, tab.data().borderRectScale().r);
+                    // × at the left, small, balancing the ▾ at the right (the
+                    // owner, 2026-12-05).
+                    if (vl.open[shown]) tabClose(shown, leaf, false);
+                    if (vl.open[shown]) tabIcon(shown, leaf, false);
+                    var lb: [96]u8 = undefined;
+                    const label = if (vl.open[shown]) viewLabel(&lb, shown) else "";
+                    const shown_font = tab_font.withWeight(.bold);
+                    // Room for descenders: no margin, a little padding below.
+                    if (dvui.labelClick(@src(), "{s}", .{label}, .{}, .{ .font = if (view_preview[shown]) shown_font.withStyle(.italic) else shown_font, .gravity_y = 0.5, .margin = .all(0), .padding = .{ .x = 2, .w = 2, .y = 1, .h = 3 }, .color_text = .{ .color = colors.chrome_ink } })) {
+                        const now = std.Io.Clock.awake.now(dvui.io).toMilliseconds();
+                        if (tab_click.view == shown and now - tab_click.ms < 400) {
+                            // A preview's: kept; a kept tab's: the region filled.
+                            if (view_preview[shown]) view_preview[shown] = false else vl.toggleMaximize(shown);
+                            tab_click = .{};
+                        } else tab_click = .{ .view = shown, .ms = now };
+                        if (shown != vl.active) view_to_activate = shown else vl.select(shown);
+                    }
+                    stripIcon(@src(), .caret_down, "views.add", @as(i32, shown) + 1, leaf, &tab_add_from[leaf]);
+                    if (vl.open[shown]) tabUnderline(tab.data().borderRectScale().r, strip.data().borderRectScale().r, is_active);
+                }
+                // A paged context: its page, and flipping.
+                if (vl.open[shown]) pageControl(shown, leaf);
+                continue;
+            }
             var lb: [96]u8 = undefined;
             const label = viewLabel(&lb, v);
             const f = if (view_preview[v]) tab_font.withStyle(.italic) else tab_font;
-            var other = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = k, .gravity_y = 0.5, .margin = .{ .x = 2 }, .padding = .{ .x = 4, .w = 8 } });
+            var other = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = k, .gravity_y = 0.5, .margin = .{ .x = if (at_left and k == 0) 0 else 4 }, .padding = .{ .x = 4, .w = 8 } });
             defer other.deinit();
             tabHit(v, leaf, other.data().borderRectScale().r);
             tabClose(v, leaf, true);
