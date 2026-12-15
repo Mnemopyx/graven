@@ -68,6 +68,9 @@ const usage =
     \\       graven compact <document>
     \\         Folds a document's history into its model and drops it: a smaller file, with
     \\         no undo history, for example before a commit or before sharing it.
+    \\       graven embed <document>
+    \\         Puts the files a document names by path (3D references' STEP, linked
+    \\         images) into it, as assets: the .gnf is then self-contained.
     \\       graven sheets-in <part>
     \\         Moves the sheets a part reads from its project's workbooks back into the
     \\         part (Mnemopyx, 2026-12-15: a .gnf is self-contained, no projects).
@@ -145,6 +148,9 @@ pub fn main(init: std.process.Init) !void {
     }
     if (args.len == 4 and std.mem.eql(u8, args[1], "import")) {
         return importXlsx(init, args[2], args[3]);
+    }
+    if (args.len == 3 and std.mem.eql(u8, args[1], "embed")) {
+        return embedFiles(init, args[2]);
     }
     if (args.len == 3 and std.mem.eql(u8, args[1], "sheets-in")) {
         return sheetsIn(init, args[2]);
@@ -826,6 +832,55 @@ fn sheetsOut(init: std.process.Init, path: []const u8) !void {
     defer gpa.free(out);
     try cwd.writeFile(io, .{ .sub_path = path, .data = out });
     std.debug.print("{s}: {d} sheet{s} moved to {s} (workbook {d} of the project)\n", .{ path, n, if (n == 1) "" else "s", book_path, number });
+}
+
+/// `graven embed <document>`: the files the document names by path, read
+/// (relative to its folder) into it: 3D references' STEP and linked
+/// images, kept as assets in the archive (Mnemopyx, 2026-12-15: a .gnf is
+/// self-contained).
+fn embedFiles(init: std.process.Init, path: []const u8) !void {
+    const gpa = init.gpa;
+    const io = init.io;
+    var doc = try openDocument(init, path);
+    defer gpa.free(doc.bytes);
+    defer doc.opened.model.deinit();
+    defer doc.opened.history.deinit();
+    const m = &doc.opened.model;
+    const a = m.arena.allocator();
+    const dir = std.fs.path.dirname(path) orelse ".";
+    var n: usize = 0;
+    for (m.references3d.items) |*r| {
+        if (r.data.len > 0 or r.path.len == 0) continue;
+        const full = try layout.linked.resolve(a, dir, r.path);
+        r.data = std.Io.Dir.cwd().readFileAlloc(io, full, a, .limited(256 << 20)) catch {
+            std.debug.print("{s}: {s} could not be read\n", .{ path, full });
+            std.process.exit(1);
+        };
+        r.sha256 = try a.dupe(u8, &layout.linked.sha256Hex(r.data));
+        r.path = std.fs.path.basename(r.path);
+        n += 1;
+    }
+    for (m.image_files.items) |*f| {
+        if (f.path.len == 0) continue;
+        const full = try layout.linked.resolve(a, dir, f.path);
+        f.data = std.Io.Dir.cwd().readFileAlloc(io, full, a, .limited(256 << 20)) catch {
+            std.debug.print("{s}: {s} could not be read\n", .{ path, full });
+            std.process.exit(1);
+        };
+        f.sha256 = try a.dupe(u8, &layout.linked.sha256Hex(f.data));
+        f.path = "";
+        n += 1;
+    }
+    if (n == 0) {
+        std.debug.print("{s}: nothing to embed\n", .{path});
+        return;
+    }
+    const h = &doc.opened.history;
+    h.views = doc.opened.views;
+    const out = try layout.history.archiveBytes(h, m, gpa);
+    defer gpa.free(out);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = out });
+    std.debug.print("{s}: {d} file{s} embedded\n", .{ path, n, if (n == 1) "" else "s" });
 }
 
 /// `graven sheets-in <part>`: the sheets the part reads from its

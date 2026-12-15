@@ -86,7 +86,17 @@ pub fn write(gpa: Allocator, m: *const model.Model, meta: Meta, views: []const u
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
-    const parts = try native.encodeParts(a, m);
+    // Assets (Mnemopyx, 2026-12-15): images' and embedded STEP's bytes as
+    // files of their own, `assets/<sha256>`, each once however often used;
+    // the records keep the hash and leave the bytes out.
+    var assets: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
+    var mm = m.*;
+    mm.image_files = try withoutBytes(model.ImageFile, a, m.image_files.items, &assets);
+    mm.references3d = try withoutBytes(model.Reference3d, a, m.references3d.items, &assets);
+    const spaces = try a.dupe(model.Space, m.spaces.items);
+    for (spaces) |*sp| sp.images = try withoutBytes(model.Image, a, sp.images.items, &assets);
+    mm.spaces = .fromOwnedSlice(spaces);
+    const parts = try native.encodeParts(a, &mm);
     var man: toml.Doc = .init(a);
     try man.set("format", .{ .string = format_name });
     try man.set("version", .{ .integer = version });
@@ -102,14 +112,47 @@ pub fn write(gpa: Allocator, m: *const model.Model, meta: Meta, views: []const u
         try files.append(a, .{ .name = name, .data = p.bytes });
         try putEntry(a, &man, n, name, p.kind, p.id, p.bytes);
     }
+    var n_entry = parts.len;
+    for (assets.keys(), assets.values()) |h, bytes| {
+        n_entry += 1;
+        const name = try std.fmt.allocPrint(a, "assets/{s}", .{h});
+        // PNG and JPEG are packed already; STEP (text) is not.
+        const packed_ = std.mem.startsWith(u8, bytes, "\x89PNG") or std.mem.startsWith(u8, bytes, "\xff\xd8\xff");
+        try files.append(a, .{ .name = name, .data = bytes, .deflate = !packed_ });
+        try putEntry(a, &man, n_entry, name, "asset", null, bytes);
+    }
     if (views.len > 0) {
         try files.append(a, .{ .name = "views", .data = views });
-        try putEntry(a, &man, parts.len + 1, "views", "views", null, views);
+        try putEntry(a, &man, n_entry + 1, "views", "views", null, views);
     }
     var text: std.Io.Writer.Allocating = .init(a);
     man.write(&text.writer) catch return error.OutOfMemory;
     files.items[0].data = text.written();
     return zip.write(gpa, files.items);
+}
+
+/// `items` copied with their embedded bytes moved into `assets` (by
+/// SHA-256, hex): each kept record names its asset by `sha256`. Linked
+/// ones (a path, no bytes) stay as they are.
+fn withoutBytes(comptime T: type, a: Allocator, items: []const T, assets: *std.StringArrayHashMapUnmanaged([]const u8)) Allocator.Error!std.ArrayList(T) {
+    const out = try a.dupe(T, items);
+    for (out) |*it| {
+        if (it.data.len == 0) continue;
+        const h = try a.dupe(u8, &hex(hashOf(it.data)));
+        try assets.put(a, h, it.data);
+        it.data = "";
+        it.sha256 = h;
+    }
+    return .fromOwnedSlice(out);
+}
+
+/// Records naming an asset (`sha256`, no bytes) given its bytes from
+/// `assets`, in `al`.
+fn withBytes(comptime T: type, al: Allocator, items: []T, assets: *const std.StringHashMapUnmanaged([]const u8)) Allocator.Error!void {
+    for (items) |*it| {
+        if (it.data.len > 0 or it.sha256.len == 0) continue;
+        if (assets.get(it.sha256)) |b| it.data = try al.dupe(u8, b);
+    }
 }
 
 fn putEntry(a: Allocator, man: *toml.Doc, n: usize, name: []const u8, kind: []const u8, id: ?u32, bytes: []const u8) Allocator.Error!void {
@@ -180,6 +223,7 @@ pub fn read(gpa: Allocator, a: Allocator, bytes: []const u8) Error!Read {
     if (mv.integer > native.model_version) return error.TooNew;
     if (mv.integer < native.model_version) return error.TooOld;
     var parts: std.ArrayList(native.PartIn) = .empty;
+    var assets: std.StringHashMapUnmanaged([]const u8) = .empty;
     var views: []const u8 = &.{};
     var n: usize = 1;
     var key_buf: [64]u8 = undefined;
@@ -194,9 +238,18 @@ pub fn read(gpa: Allocator, a: Allocator, bytes: []const u8) Error!Read {
         if (!std.mem.eql(u8, want, &got)) return error.BadChecksum;
         if (std.mem.eql(u8, kind, "views")) {
             views = try a.dupe(u8, data);
+        } else if (std.mem.eql(u8, kind, "asset")) {
+            try assets.put(s, try s.dupe(u8, got[0..]), data);
         } else try parts.append(s, .{ .kind = kind, .bytes = data });
     }
-    const m = try native.decodeParts(gpa, parts.items);
+    var m = try native.decodeParts(gpa, parts.items);
+    {
+        errdefer m.deinit();
+        const ma = m.arena.allocator();
+        try withBytes(model.ImageFile, ma, m.image_files.items, &assets);
+        try withBytes(model.Reference3d, ma, m.references3d.items, &assets);
+        for (m.spaces.items) |*sp| try withBytes(model.Image, ma, sp.images.items, &assets);
+    }
     const meta = metaOf(&doc);
     return .{
         .model = m,
