@@ -127,10 +127,10 @@ pub fn treeContent() void {
     }
     tree_rows.clearRetainingCapacity();
     tree_filter_next.clearRetainingCapacity();
-    // The parts, at the top (the owner, 2026-11-28): each its own tree,
-    // listed with its state swapped in. A choice in a part not current
-    // makes it current.
-    projectRow();
+    // The open files, at the top (the owner, 2026-12-15): each its own
+    // tree, listed with its state swapped in; a project is only a folder
+    // the files are kept in, not a level above them. A choice in a part
+    // not current makes it current.
     const was = doc.cur_part;
     defer doc.switchPart(was);
     for (0..doc.open_parts.items.len) |j| {
@@ -200,22 +200,6 @@ fn treeFilterEntry() void {
         tree_filter_seen.clearRetainingCapacity();
         dvui.refresh(null, @src(), null);
     }
-}
-
-/// The project, atop the Browser: a click shows its home page.
-fn projectRow() void {
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
-    defer row.deinit();
-    icons.image(@src(), .folder_open, 16, 0, null);
-    const home_shown = app.vl.views[app.vl.active].kind == .home;
-    if (dvui.labelClick(@src(), "{s}", .{app.projectName()}, .{}, .{
-        .tag = "tree/project",
-        .expand = .horizontal,
-        .background = home_shown,
-        .color_fill = if (home_shown) .{ .color = dvui.themeGet().focus.opacity(0.25) } else null,
-        .font = app.styled(.theme(.heading), app.project_dir == null),
-        .padding = .{ .x = 6, .y = 2, .h = 2 },
-    })) app.showHome();
 }
 
 /// The loaded extensions, each with its version.
