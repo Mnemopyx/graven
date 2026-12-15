@@ -803,7 +803,7 @@ pub const Markup = enum {
             .latex => "LaTeX-style",
             .markdown => "Markdown",
             .typst => "Typst-style",
-            .native => "Native (no markup)",
+            .native => "Native (styled with tools, no escapes)",
             .none => "None (plain text)",
         };
     }

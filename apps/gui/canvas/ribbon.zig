@@ -158,6 +158,44 @@ pub const states = std.StaticStringMap(ribbon_tiles.StateFn).initComptime(.{
             return .{ .applies = !doc.state.model.flows.items[fi].first_order };
         }
     }.f },
+    // The flow's text marks: lit while the selection (or what is typed
+    // next) has it; faint where its entry style cannot say it.
+    .{ "text.style.bold", struct {
+        fn f(_: *const ui.Tile) State {
+            const s = flow_view.edit.textMarkState(.bold);
+            return .{ .applies = s.applies, .on = s.on };
+        }
+    }.f },
+    .{ "text.style.italic", struct {
+        fn f(_: *const ui.Tile) State {
+            const s = flow_view.edit.textMarkState(.italic);
+            return .{ .applies = s.applies, .on = s.on };
+        }
+    }.f },
+    .{ "text.style.underline", struct {
+        fn f(_: *const ui.Tile) State {
+            const s = flow_view.edit.textMarkState(.underline);
+            return .{ .applies = s.applies, .on = s.on };
+        }
+    }.f },
+    .{ "text.style.strike", struct {
+        fn f(_: *const ui.Tile) State {
+            const s = flow_view.edit.textMarkState(.strike);
+            return .{ .applies = s.applies, .on = s.on };
+        }
+    }.f },
+    .{ "text.style.superscript", struct {
+        fn f(_: *const ui.Tile) State {
+            const s = flow_view.edit.textMarkState(.superscript);
+            return .{ .applies = s.applies, .on = s.on };
+        }
+    }.f },
+    .{ "text.style.subscript", struct {
+        fn f(_: *const ui.Tile) State {
+            const s = flow_view.edit.textMarkState(.subscript);
+            return .{ .applies = s.applies, .on = s.on };
+        }
+    }.f },
     .{ "flow.remove", struct {
         fn f(_: *const ui.Tile) State {
             return .{ .applies = app.contextFlow() != null };

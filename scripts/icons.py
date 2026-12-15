@@ -1113,6 +1113,14 @@ ICONS = {
     "add-shape": construction(closed([(2.5, 2.5), (21.5, 2.5), (21.5, 17.5), (2.5, 17.5)])) + circle(9, 8.5, 5.2, "result") + rect(10.5, 9, 9, 7.5, "result", 0.4) + drag_corners(2.5, 2.5, 21.5, 17.5),
     # Text: a style (a line of text set in it, on its track).
     "text-style": rect(2.5, 9.5, 19, 6.5, "subject", 0.8) + polyline([(5, 3), (13, 3)]) + line(9, 3, 9, 13.5) + polyline([(14.5, 13.5), (17, 6.5), (19.5, 13.5)]) + line(15.4, 11, 18.6, 11),
+    # Text marks (the flow editor's ribbon): the letter each is known by,
+    # in plain ink; bold drawn heavier.
+    "text-bold": width(polyline([(7.5, 14), (7.5, 2), (11.5, 2)] + arc(11.5, 5, 3, -math.pi / 2, math.pi / 2) + [(7.5, 8), (12, 8)] + arc(12, 11, 3, -math.pi / 2, math.pi / 2) + [(7.5, 14)]), 2.4),
+    "text-italic": line(15, 2, 10, 14) + line(12, 2, 18, 2) + line(7, 14, 13, 14),
+    "text-underline": polyline([(8, 2), (8, 7)] + arc(12, 7, 4, math.pi, 0) + [(16, 2)]) + line(5.5, 14, 18.5, 14),
+    "text-strike": polyline(arc(12, 4.5, 2.6, -0.35, -1.5 * math.pi, 12) + arc(12, 9.7, 2.6, -math.pi / 2, math.pi - 0.35, 12)) + line(5, 7.1, 19, 7.1),
+    "text-superscript": line(4, 7, 10.5, 13.5) + line(10.5, 7, 4, 13.5) + polyline([(13.5, 3.3), (14.8, 2), (17.2, 2), (18.5, 3.2), (18.5, 4.3), (13.5, 8.5), (18.8, 8.5)]),
+    "text-subscript": line(4, 2, 10.5, 8.5) + line(10.5, 2, 4, 8.5) + polyline([(13.5, 8.3), (14.8, 7), (17.2, 7), (18.5, 8.2), (18.5, 9.3), (13.5, 13.5), (18.8, 13.5)]),
     # Drawing tools (the click-point rule): the points clicked hot, the
     # construction thin and dashed, the result inked over a subtle cool fill.
     "tool-slot": tool_slot(),

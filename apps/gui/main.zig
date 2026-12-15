@@ -13139,7 +13139,7 @@ const handlers_sketch = [_]ButtonHandler{
 };
 
 /// The buttons' effects (an unknown action fails the build), by area.
-const button_handlers = handlers_shell ++ handlers_sketch ++ canvas_handlers.handlers_canvas ++ sheet_view.handlers_sheet ++ manufacture_view.handlers_manufacture ++ settings_view.handlers;
+const button_handlers = handlers_shell ++ flow_view.edit.handlers ++ handlers_sketch ++ canvas_handlers.handlers_canvas ++ sheet_view.handlers_sheet ++ manufacture_view.handlers_manufacture ++ settings_view.handlers;
 
 /// The context panel (a grid's or an instance's too), if any.
 pub fn contextPanel() ?usize {

@@ -447,3 +447,46 @@ fn insertAtCursor(kind: enum { tile, blank, run, hard_break, paragraph }, size: 
     }
     doc.track_cursor.?.index += 1;
 }
+
+/// The text-mark keys of the flow's ribbon (bold … subscript): whether
+/// one applies to the flow being edited (bold and italic to any entry
+/// style but None; underline, strike and scripts to Native flows, whose
+/// styling is by tools, not escapes), and whether the selection (or what
+/// is typed next) has it.
+pub const TextMark = enum { bold, italic, underline, strike, superscript, subscript };
+
+pub fn textMarkState(which: TextMark) struct { applies: bool, on: bool } {
+    const c = doc.track_cursor orelse return .{ .applies = false, .on = false };
+    const markup = doc.state.model.markupOf(c.parent, c.region);
+    const sel = orderedSelection() orelse [2]layout.model.FlowPos{ flowPos(c), flowPos(c) };
+    switch (which) {
+        .bold, .italic => {
+            if (markup == .none) return .{ .applies = false, .on = false };
+            const e: layout.edit.Emphasis = if (which == .bold) .bold else .italic;
+            const on = doc.state.model.emphasisOver(dvui.currentWindow().arena(), c.parent, c.region, sel[0], sel[1], e) catch false;
+            return .{ .applies = true, .on = on };
+        },
+        else => {
+            if (markup != .native) return .{ .applies = false, .on = false };
+            const m: layout.model.Model.Mark = switch (which) {
+                .underline => .underline,
+                .strike => .strike,
+                .superscript => .sup,
+                else => .sub,
+            };
+            return .{ .applies = true, .on = doc.state.model.markOver(c.parent, c.region, sel[0], sel[1], m) };
+        },
+    }
+}
+
+/// The text-mark keys as ribbon buttons: the same actions their keys run.
+pub const handlers = blk: {
+    const names = [_][]const u8{ "text.style.bold", "text.style.italic", "text.style.underline", "text.style.strike", "text.style.superscript", "text.style.subscript" };
+    var out: [names.len]app.ButtonHandler = undefined;
+    for (names, &out) |n, *h| h.* = app.handler(n, struct {
+        fn f(_: i32) void {
+            _ = flowAction(.{ .action = kact(n), .arg = 0 });
+        }
+    }.f);
+    break :blk out;
+};
