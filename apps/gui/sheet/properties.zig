@@ -346,21 +346,12 @@ pub fn sheetViewProperties() void {
         }
     }
     if (doc.sheet_sel.col > 0 and doc.sheet_sel.col <= sh.columnCount() and doc.sheet_sel.row <= sh.dataRows().len) cellColumnProperties(si, if (doc.sheet_sel.row == 0) std.math.maxInt(usize) else dr, doc.sheet_sel.col - 1);
-    if (!sh.texts and !sh.data and sh.build == null) {
-        app.keyButton(@src(), "name-tiles-by-grid-position-r1c1", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-        app.keyButton(@src(), "name-tiles-by-their-first-legend", 0, .{ .expand = .horizontal });
-    }
+    // Verbs on the sheet (rows and columns added or removed, cells
+    // cleared, tiles named) are on its ribbon and the cell's pop-up
+    // (Mnemopyx, 2026-12-15: Properties describes).
     if (sh.readOnly()) return;
-    app.keyButton(@src(), "add-a-row", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-    if (doc.sheet_sel.row > 0 and dr < sh.dataRows().len) app.keyButton(@src(), "remove-this-row", 0, .{ .expand = .horizontal });
-    app.keyButton(@src(), "add-a-column", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-    if (doc.sheet_sel.col > 0 and doc.sheet_sel.col <= sh.columnCount()) app.keyButton(@src(), "remove-this-column", 0, .{ .expand = .horizontal });
     {
-        // Its span: a cell attribute (Mnemopyx, 2026-12-15: Properties
-        // describes; Merge and Unmerge are verbs, on the ribbon and the
-        // cell's pop-up). Typing 1 and 1 unmerges.
         spanRows(&sh);
-        app.keyButton(@src(), "clear-cells", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
         cellStyleProperties(&sh);
     }
 }

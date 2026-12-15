@@ -1076,6 +1076,7 @@ pub const all = [_]Element{
     .{ .id = "sheet.menu.delete-columns", .kind = .item, .label = "Delete columns" },
     .{ .id = "sheet.menu.clear-contents", .kind = .item, .label = "Clear contents" },
     .{ .id = "sheet.menu.merge-cells", .kind = .item, .label = "Merge cells" },
+    .{ .id = "sheet.menu.merge-across", .kind = .item, .label = "Merge across" },
     .{ .id = "sheet.menu.unmerge-cells", .kind = .item, .label = "Unmerge cells" },
     .{ .id = "sheet.cell.freeze-rows-and-columns", .kind = .button, .label = "Freeze rows and columns", .tip = "Freeze rows and columns: those above and left of the chosen cell stay put while the rest scroll (again: unfrozen)" },
     .{ .id = "sheet.cell.freeze-first-row", .kind = .button, .label = "Freeze first row" },

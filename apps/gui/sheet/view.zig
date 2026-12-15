@@ -219,6 +219,7 @@ const menu_items = [_]struct { id: []const u8, action: []const u8, arg: i32 = 0,
     .{ .id = "sheet.menu.delete-columns", .action = "sheet.delete", .arg = 1 },
     .{ .id = "sheet.menu.clear-contents", .action = "sheet.clear", .sep = true },
     .{ .id = "sheet.menu.merge-cells", .action = "sheet.merge" },
+    .{ .id = "sheet.menu.merge-across", .action = "sheet.merge", .arg = 1 },
     .{ .id = "sheet.menu.unmerge-cells", .action = "sheet.merge", .arg = 2 },
 };
 
