@@ -57,6 +57,7 @@ v1 (`lib/engine`) was deleted on 2026-11-16 (step 5 of the route onto v2); glyph
 
 - The native `.graven` format: a checkpoint codec plus an operation log. Undo history is kept in the file, so undo works after reopening.
 - Crash recovery by a recovery log in the work folder (built 2026-12-14, below); the archive and staged save (built 2026-12-14, below).
+- Archive entries as action programs, stage 1 (2026-12-16): one literal make action per entry, opened by replay; archive version 2 (docs/saving.md).
 - History limits, plus the `graven dump` and `graven compact` commands.
 
 ### GUI editor (`apps/gui`, about 12,000 lines)

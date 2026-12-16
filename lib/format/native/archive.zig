@@ -25,8 +25,9 @@ const Sha256 = std.crypto.hash.sha2.Sha256;
 
 pub const manifest_name = "manifest.toml";
 pub const format_name = "Graven archive";
-/// The archive's layout version (the manifest's `version`).
-pub const version: i64 = 1;
+/// The archive's layout version (the manifest's `version`). 2 (2026-12-16):
+/// model entries are action programs (`program.zig`).
+pub const version: i64 = 2;
 pub const tool = "Graven 0.1.0";
 
 /// What a file says about itself.
@@ -218,6 +219,7 @@ pub fn read(gpa: Allocator, a: Allocator, bytes: []const u8) Error!Read {
     const v = doc.get("version") orelse return error.BadManifest;
     if (v != .integer) return error.BadManifest;
     if (v.integer > version) return error.TooNew;
+    if (v.integer < version) return error.TooOld;
     const mv = doc.get("model_version") orelse return error.BadManifest;
     if (mv != .integer) return error.BadManifest;
     if (mv.integer > native.model_version) return error.TooNew;

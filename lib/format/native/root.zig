@@ -60,7 +60,15 @@ pub const model_block = "MODL".*;
 /// are not read (no migration was wanted).
 pub const model_version: u16 = 2;
 
-pub const Error = Allocator.Error || error{ BadFile, BadChecksum, Truncated, UnknownTag, NoModel, TooNew, TooOld };
+pub const Error = Allocator.Error || error{ BadFile, BadChecksum, Truncated, UnknownTag, NoModel, TooNew, TooOld, BadProgram, UnknownAction };
+
+/// Archive entries as action programs (`program.zig`).
+pub const program = @import("program.zig");
+
+/// The version of the literal make actions (`make.document`,
+/// `make.<list>`) entries are written as: their arguments are the
+/// object's fields as this file's reflection writes them.
+pub const make_version: u16 = 1;
 
 fn crc(bytes: []const u8) u32 {
     return std.hash.crc.@"CRC-32/ISCSI".hash(bytes);
@@ -556,7 +564,7 @@ pub fn encodeParts(a: Allocator, m: *const model.Model) Allocator.Error![]Part {
         try w.value(ftype, @field(m.*, fname));
         w.endLength(at);
     }
-    try out.append(a, .{ .name = try a.dupe(u8, "document"), .kind = "document", .bytes = try w.out.toOwnedSlice(a) });
+    try out.append(a, .{ .name = try a.dupe(u8, "document"), .kind = "document", .bytes = try makeProgram(a, "make.document", w.out.items) });
     inline for (s.field_names) |fname| {
         if (comptime !topList(fname)) continue;
         const Item = ListItem(fname);
@@ -568,11 +576,16 @@ pub fn encodeParts(a: Allocator, m: *const model.Model) Allocator.Error![]Part {
                 .name = try std.fmt.allocPrint(a, "{s}/{d:0>4}", .{ fname, i + 1 }),
                 .kind = fname,
                 .id = id,
-                .bytes = try iw.out.toOwnedSlice(a),
+                .bytes = try makeProgram(a, "make." ++ fname, iw.out.items),
             });
         }
     }
     return out.toOwnedSlice(a);
+}
+
+/// An entry's program of one literal make action, `op`, carrying `fields`.
+fn makeProgram(a: Allocator, comptime op: []const u8, fields: []const u8) Allocator.Error![]u8 {
+    return program.write(a, &.{.{ .name = program.nameHash(op), .version = make_version, .args = fields }});
 }
 
 /// A part to read back: its kind and its bytes.
@@ -585,25 +598,44 @@ pub fn decodeParts(gpa: Allocator, parts: []const PartIn) Error!model.Model {
     if (parts.len == 0 or !std.mem.eql(u8, parts[0].kind, "document")) return error.NoModel;
     var m: model.Model = .init(gpa);
     errdefer m.deinit();
-    const a = m.arena.allocator();
-    var r: Reader = .{ .in = parts[0].bytes, .a = a };
-    const read = try r.value(model.Model);
-    if (r.i != parts[0].bytes.len) return error.BadFile;
-    const arena = m.arena;
-    m = read;
-    m.arena = arena;
-    const s = @typeInfo(model.Model).@"struct";
-    for (parts[1..]) |p| {
-        inline for (s.field_names) |fname| {
-            if (comptime !topList(fname)) continue;
-            if (std.mem.eql(u8, p.kind, fname)) {
-                const item = try decodeValue(m.arena.allocator(), ListItem(fname), p.bytes);
-                try @field(m, fname).append(m.arena.allocator(), item);
-            }
-        }
+    var made_document = false;
+    // Every entry's program run in order: the document's first.
+    for (parts) |p| {
+        var it = try program.iterate(p.bytes);
+        while (try it.next()) |act| try runAction(&m, act, &made_document);
     }
+    if (!made_document) return error.NoModel;
     try finishDecoded(&m);
     return m;
+}
+
+/// Runs one action of an entry's program on `m`. Stage 1 knows the
+/// literal make actions; an action this reader does not know is refused.
+fn runAction(m: *model.Model, act: program.Action, made_document: *bool) Error!void {
+    const s = @typeInfo(model.Model).@"struct";
+    if (act.name == program.nameHash("make.document")) {
+        try program.checkVersion(act.version, make_version);
+        if (made_document.*) return error.BadProgram;
+        var r: Reader = .{ .in = act.args, .a = m.arena.allocator() };
+        const read = try r.value(model.Model);
+        if (r.i != act.args.len) return error.BadFile;
+        const arena = m.arena;
+        m.* = read;
+        m.arena = arena;
+        made_document.* = true;
+        return;
+    }
+    inline for (s.field_names) |fname| {
+        if (comptime !topList(fname)) continue;
+        if (act.name == program.nameHash("make." ++ fname)) {
+            try program.checkVersion(act.version, make_version);
+            if (!made_document.*) return error.BadProgram;
+            const item = try decodeValue(m.arena.allocator(), ListItem(fname), act.args);
+            try @field(m.*, fname).append(m.arena.allocator(), item);
+            return;
+        }
+    }
+    return error.UnknownAction;
 }
 
 /// Reads a native file into a new model, its strings and lists in the
@@ -1083,5 +1115,6 @@ test "the saved model's format matches schema.txt (zig build schema writes it ag
 test {
     _ = file;
     _ = archive;
+    _ = program;
     _ = move;
 }
