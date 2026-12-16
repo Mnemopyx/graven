@@ -1969,7 +1969,7 @@ pub fn addUnhandledObjects() void {
         .{ .pieces = &.{.{ .arc = .{ .centre = .{ .x = 55, .y = 90 }, .r = 8, .a0 = 0, .a1 = 2 * std.math.pi } }}, .closed = true, .stroke = .{ .rgba = 0x3070c0ff, .width = 0.5 } },
         .{ .pieces = &.{.{ .cubic = .{ .{ .x = 45, .y = 90 }, .{ .x = 50, .y = 100 }, .{ .x = 60, .y = 80 }, .{ .x = 65, .y = 90 } } }}, .stroke = .{ .rgba = 0x3070c0ff, .width = 0.5 } },
     };
-    add(m, al, base, .{ .name = "hologram", .bounds = .{ .x0 = 41, .y0 = 76, .x1 = 69, .y1 = 104 }, .outline = al.dupe(geom.Point, &hex) catch return, .drawn = al.dupe(layout.model.DrawnPath, &drawn) catch return, .drawn_hash = 1, .moved = .{ .x = 5, .y = 0 } }) catch return;
-    add(m, al, base, .{ .name = "sound-zone", .bounds = .{ .x0 = 40, .y0 = 20, .x1 = 80, .y1 = 50 } }) catch return;
+    add(m, al, base, .{ .name = "hologram", .extent = .of(.{ .x0 = 41, .y0 = 76, .x1 = 69, .y1 = 104 }), .outline = al.dupe(geom.Point, &hex) catch return, .drawn = al.dupe(layout.model.DrawnPath, &drawn) catch return, .drawn_hash = 1, .moved = .{ .x = .ofMm(5) } }) catch return;
+    add(m, al, base, .{ .name = "sound-zone", .extent = .of(.{ .x0 = 40, .y0 = 20, .x1 = 80, .y1 = 50 }) }) catch return;
     add(m, al, base, .{ .name = "laser-guide", .unbounded = al.dupe(layout.model.Ray, &.{.{ .at = .{ .x = 40, .y = 0 }, .dir = .{ .x = 1, .y = 1 } }}) catch return }) catch return;
 }

@@ -457,7 +457,7 @@ fn drawUnhandled(area: dvui.Rect.Physical, space: usize, li: usize) void {
         const id = ms.at(@intCast(i));
         if (m.logic.s.kindOf(id).? != .unhandled) continue;
         const fb = m.logic.fallback.get(id) orelse continue;
-        const d = fb.moved;
+        const d = fb.moved.mm();
         var corner: ?dvui.Point.Physical = null;
         // Its cached drawing, if its version saved one, over the outline.
         for (fb.drawn) |path| {
@@ -504,8 +504,13 @@ fn drawUnhandled(area: dvui.Rect.Physical, space: usize, li: usize) void {
                 top = q;
             };
             corner = top;
-        } else if (fb.bounds) |b| {
-            const box: geom.Box = .{ .x0 = b.x0 + d.x, .y0 = b.y0 + d.y, .x1 = b.x1 + d.x, .y1 = b.y1 + d.y };
+        } else if (fb.unbounded.len == 0) {
+            // Its box, inset edges from the space's bound; an infinite edge
+            // runs to the view's edge (clipped when drawn).
+            const b = fb.extent.moved(fb.moved).resolve(sp.bound);
+            const big = 1e5;
+            const box: geom.Box = .{ .x0 = @max(b.x0, -big), .y0 = @max(b.y0, -big), .x1 = @min(b.x1, big), .y1 = @min(b.y1, big) };
+            if (!(box.x1 >= box.x0 and box.y1 >= box.y0)) continue;
             doc.state.view.rect(area, box).stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = colour } });
             corner = doc.state.view.toPx(area, .{ .x = box.x0, .y = box.y1 });
         }

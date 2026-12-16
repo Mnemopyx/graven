@@ -2098,12 +2098,27 @@ model.LogicFile.OfLayer struct
 model.LogicFile.OfMember struct
   id: id u128
   kind: bytes
-  bounds: ?curve.Box
+  extent: model.Extent
   outline: []curve.Point
   drawn: []model.DrawnPath
   drawn_hash: u64
   unbounded: []model.Ray
-  moved: curve.Point
+  pending_move: model.Offset
+
+model.Extent struct
+  x0: model.Edge
+  y0: model.Edge
+  x1: model.Edge
+  y1: model.Edge
+
+model.Edge union
+  | at: model.Length
+  | inset: model.Length
+
+model.Length struct
+  mm: f64
+  value: f64
+  unit: bytes
 
 model.DrawnPath struct
   pieces: []model.DrawnPiece
@@ -2126,6 +2141,10 @@ model.Ray struct
   at: curve.Point
   dir: curve.Point
   both: bool
+
+model.Offset struct
+  x: model.Length
+  y: model.Length
 
 model.LogicFile.OldMember struct
   id: id u128

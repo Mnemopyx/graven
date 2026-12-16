@@ -3498,6 +3498,99 @@ pub const KeptField = struct { hash: u32, bytes: []const u8 };
 /// written back unchanged.
 pub const KeptPart = struct { kind: []const u8, id: ?u32 = null, bytes: []const u8 };
 
+/// A length as it was specified, and its size (Mnemopyx, 2026-11-23:
+/// values keep the unit they were typed in and convert only when needed;
+/// 2026-12-16: so do these). `value` and `unit` are kept and written back
+/// as they are; `mm` is what any Graven draws with, so one that does not
+/// know a newer unit (written by its symbol, never as an enum) still can.
+pub const Length = struct {
+    mm: f64,
+    value: f64,
+    unit: []const u8 = "mm",
+
+    pub fn ofMm(v: f64) Length {
+        return .{ .mm = v, .value = v };
+    }
+
+    /// A quantity as typed (`units_.Quantity`), its size resolved against
+    /// `reference` (mm) where it is relative.
+    pub fn ofQuantity(q: units_.Quantity, reference: ?f64) ?Length {
+        const v = q.resolve(reference) orelse return null;
+        return .{ .mm = v, .value = q.value, .unit = q.unit.symbol() };
+    }
+
+    /// Moved by `d` mm, in its own unit where this Graven knows it (else
+    /// in mm from then on).
+    pub fn plus(l: Length, d: f64) Length {
+        for (units_.table) |u| if (u.base > 0 and std.mem.eql(u8, u.symbols[0], l.unit)) {
+            return .{ .mm = l.mm + d, .value = l.value + d / u.base, .unit = l.unit };
+        };
+        return ofMm(l.mm + d);
+    }
+};
+
+/// An edge of an `Extent`: a coordinate (±inf: no end that way), or a
+/// distance in from the same edge of the parent container (its space's
+/// bound, or the object holding it).
+pub const Edge = union(enum) {
+    at: Length,
+    inset: Length,
+};
+
+/// A bounding box whose edges may be infinite or inset within the parent
+/// container (`Fallback.extent`).
+pub const Extent = struct {
+    x0: Edge,
+    y0: Edge,
+    x1: Edge,
+    y1: Edge,
+
+    const inf = std.math.inf(f64);
+    /// No end on any side (what it covers is not known from its record).
+    pub const everywhere: Extent = .{ .x0 = .{ .at = .ofMm(-inf) }, .y0 = .{ .at = .ofMm(-inf) }, .x1 = .{ .at = .ofMm(inf) }, .y1 = .{ .at = .ofMm(inf) } };
+
+    pub fn of(b: geom.Box) Extent {
+        return .{ .x0 = .{ .at = .ofMm(b.x0) }, .y0 = .{ .at = .ofMm(b.y0) }, .x1 = .{ .at = .ofMm(b.x1) }, .y1 = .{ .at = .ofMm(b.y1) } };
+    }
+
+    /// The box, mm, its inset edges taken from `parent` (none: the parent
+    /// has no end, so neither has an inset edge).
+    pub fn resolve(e: Extent, parent: ?geom.Box) geom.Box {
+        const P = parent orelse geom.Box{ .x0 = -inf, .y0 = -inf, .x1 = inf, .y1 = inf };
+        return .{
+            .x0 = switch (e.x0) { .at => |v| v.mm, .inset => |d| P.x0 + d.mm },
+            .y0 = switch (e.y0) { .at => |v| v.mm, .inset => |d| P.y0 + d.mm },
+            .x1 = switch (e.x1) { .at => |v| v.mm, .inset => |d| P.x1 - d.mm },
+            .y1 = switch (e.y1) { .at => |v| v.mm, .inset => |d| P.y1 - d.mm },
+        };
+    }
+
+    pub fn moved(e: Extent, d: Offset) Extent {
+        var out = e;
+        inline for (.{ "x0", "x1" }) |f| if (@field(out, f) == .at) {
+            @field(out, f).at = @field(out, f).at.plus(d.x.mm);
+        };
+        inline for (.{ "y0", "y1" }) |f| if (@field(out, f) == .at) {
+            @field(out, f).at = @field(out, f).at.plus(d.y.mm);
+        };
+        return out;
+    }
+};
+
+/// A move, each axis a `Length`.
+pub const Offset = struct {
+    x: Length = .ofMm(0),
+    y: Length = .ofMm(0),
+
+    pub fn mm(o: Offset) geom.Point {
+        return .{ .x = o.x.mm, .y = o.y.mm };
+    }
+
+    pub fn isZero(o: Offset) bool {
+        return o.x.mm == 0 and o.y.mm == 0;
+    }
+};
+
 /// A line without end (`both`) or a ray from `at` along `dir`.
 pub const Ray = struct { at: geom.Point, dir: geom.Point, both: bool = true };
 
@@ -3528,9 +3621,10 @@ pub const Fallback = struct {
     /// Its kind's name, kept for an object of a kind this Graven does
     /// not know (`LogicKind.unhandled`); empty otherwise.
     name: []const u8 = "",
-    /// Its bounding box, mm, in its space's coordinates; null: none to
-    /// show (a construction line runs without end).
-    bounds: ?geom.Box = null,
+    /// Its bounding box (Mnemopyx, 2026-12-16: required; infinite per
+    /// axis where it has no end; an edge may be an inset within its
+    /// parent container), mm, in its space's coordinates.
+    extent: Extent = .everywhere,
     /// Its outline, a closed polyline in the same coordinates; empty:
     /// draw the box.
     outline: []const geom.Point = &.{},
@@ -3551,7 +3645,7 @@ pub const Fallback = struct {
     /// position and outline are known): a Graven that does not handle
     /// the kind adds to it, and shifts what it draws by it; one that
     /// does applies it to the object on opening and clears it.
-    moved: geom.Point = .{ .x = 0, .y = 0 },
+    moved: Offset = .{},
 };
 
 /// What `Model.logic` holds: a space's list each object comes from (its
@@ -3614,12 +3708,12 @@ pub const LogicStore = struct {
                     mb.* = .{
                         .id = oid,
                         .kind = if (kind == .unhandled) fb.name else @tagName(kind),
-                        .bounds = fb.bounds,
+                        .extent = fb.extent,
                         .outline = fb.outline,
                         .drawn = fb.drawn,
                         .drawn_hash = fb.drawn_hash,
                         .unbounded = fb.unbounded,
-                        .moved = fb.moved,
+                        .pending_move = fb.moved,
                     };
                 }
                 l.* = .{ .id = lid, .objects = members };
@@ -3643,12 +3737,12 @@ pub const LogicStore = struct {
                     try st.s.add(a, l.id, @intCast(j), mb.id, kind);
                     try st.fallback.put(a, mb.id, .{
                         .name = if (kind == .unhandled) mb.kind else "",
-                        .bounds = mb.bounds,
+                        .extent = mb.extent,
                         .outline = mb.outline,
                         .drawn = mb.drawn,
                         .drawn_hash = mb.drawn_hash,
                         .unbounded = mb.unbounded,
-                        .moved = mb.moved,
+                        .moved = mb.pending_move,
                     });
                 }
             }
@@ -3687,12 +3781,14 @@ pub const LogicFile = struct {
     pub const OfMember = struct {
         id: CoreId,
         kind: []const u8,
-        bounds: ?geom.Box = null,
+        /// Required: every writer gives it.
+        extent: Extent,
         outline: []const geom.Point = &.{},
         drawn: []const DrawnPath = &.{},
         drawn_hash: u64 = 0,
         unbounded: []const Ray = &.{},
-        moved: geom.Point = .{ .x = 0, .y = 0 },
+        /// `Fallback.moved`.
+        pending_move: Offset = .{},
     };
 };
 
@@ -4223,15 +4319,35 @@ pub const Model = struct {
         for (m.spaces.items) |*sp| {
             inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
                 if (comptime isItemList(ftype)) {
-                    for (@field(sp, fname).items) |*it| try m.logic.fallback.put(al, it.uid, .{ .bounds = boundsOf(it) });
+                    for (@field(sp, fname).items) |*it| try m.logic.fallback.put(al, it.uid, .{ .extent = extentOf(it) });
                 }
             }
         }
-        for (m.panels.items) |*pn| try m.logic.fallback.put(al, pn.uid, .{ .bounds = boundsOf(pn) });
+        for (m.panels.items) |*pn| try m.logic.fallback.put(al, pn.uid, .{ .extent = extentOf(pn) });
     }
 
-    /// The bounding box of an object a space holds, where its record
-    /// alone gives it: a corner and a size, or its own `bounds`.
+    /// The extent of an object a space holds, from its record: a corner
+    /// and a size, its own `bounds`, or (a construction line) infinite
+    /// along it. Kinds whose extent their record alone does not give are
+    /// `everywhere` for now (docs/data-model.md lists them).
+    fn extentOf(it: anytype) Extent {
+        const T = @TypeOf(it.*);
+        if (T == Guide) {
+            const inf = std.math.inf(f64);
+            const c = @cos(it.angle * std.math.pi / 180.0);
+            const sn = @sin(it.angle * std.math.pi / 180.0);
+            const flat = @abs(sn) < 1e-12;
+            const upright = @abs(c) < 1e-12;
+            return .{
+                .x0 = .{ .at = .ofMm(if (upright) it.at.x else -inf) },
+                .x1 = .{ .at = .ofMm(if (upright) it.at.x else inf) },
+                .y0 = .{ .at = .ofMm(if (flat) it.at.y else -inf) },
+                .y1 = .{ .at = .ofMm(if (flat) it.at.y else inf) },
+            };
+        }
+        return if (boundsOf(it)) |b| Extent.of(b) else .everywhere;
+    }
+
     fn boundsOf(it: anytype) ?geom.Box {
         const T = @TypeOf(it.*);
         if (comptime @hasDecl(T, "bounds") and @typeInfo(@TypeOf(T.bounds)) == .@"fn") return it.bounds();
@@ -4260,15 +4376,15 @@ pub const Model = struct {
 
     fn applyPendingMove(m: *Model, it: anytype) bool {
         const fb = m.logic.fallback.getPtr(it.uid) orelse return false;
-        const d = fb.moved;
-        if (d.x == 0 and d.y == 0) return false;
+        if (fb.moved.isZero()) return false;
+        const d = fb.moved.mm();
         const T = @TypeOf(it.*);
         if (comptime @hasField(T, "at") and @FieldType(T, "at") == geom.Point) {
             it.at = .{ .x = it.at.x + d.x, .y = it.at.y + d.y };
         } else if (comptime @hasField(T, "origin") and @FieldType(T, "origin") == geom.Point) {
             it.origin = .{ .x = it.origin.x + d.x, .y = it.origin.y + d.y };
         } else return false; // no position of its own to move: kept
-        fb.moved = .{ .x = 0, .y = 0 };
+        fb.moved = .{};
         return true;
     }
 
@@ -19426,4 +19542,23 @@ test "LogicKind names are the saved ones" {
     // Compatibility). Change this list only on purpose.
     const saved = [_][]const u8{ "regions", "tables", "grids", "groups", "generated", "projections", "ref_planes", "views", "images", "figure_places", "sketch_views", "guides", "panels" };
     inline for (saved) |n| try std.testing.expect(@hasField(LogicKind, n));
+}
+
+test "Extent: edges at a coordinate, infinite, or inset within the parent" {
+    const inf = std.math.inf(f64);
+    const e: Extent = .{ .x0 = .{ .inset = .ofMm(5) }, .y0 = .{ .at = .ofMm(-inf) }, .x1 = .{ .inset = .ofMm(5) }, .y1 = .{ .at = .{ .mm = 20, .value = 20.0 / 25.4, .unit = "in" } } };
+    const b = e.resolve(.{ .x0 = 0, .y0 = 0, .x1 = 100, .y1 = 50 });
+    try std.testing.expectEqual(5, b.x0);
+    try std.testing.expectEqual(95, b.x1);
+    try std.testing.expectEqual(-inf, b.y0);
+    try std.testing.expectEqual(20, b.y1);
+    // A parent without end: an inset edge has none either.
+    try std.testing.expectEqual(inf, e.resolve(null).x1);
+    // Moved: coordinates shift, insets stay.
+    const mv = e.moved(.{ .x = .ofMm(3), .y = .ofMm(25.4) });
+    try std.testing.expectEqual(5, mv.x0.inset.mm);
+    // Kept in the unit it was given in.
+    try std.testing.expectEqualStrings("in", mv.y1.at.unit);
+    try std.testing.expectApproxEqAbs(20.0 / 25.4 + 1.0, mv.y1.at.value, 1e-12);
+    try std.testing.expectApproxEqAbs(45.4, mv.y1.at.mm, 1e-12);
 }

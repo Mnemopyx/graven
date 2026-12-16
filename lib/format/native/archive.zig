@@ -363,7 +363,7 @@ test "archive: what a newer Graven wrote and this one does not know is kept, sho
     const holo: model.CoreId = .fresh();
     const base = sp.layers.items[sp.layerIndex(.none).?].uid;
     try m.logic.s.add(al, base, @intCast(m.logic.s.membersOf(base).?.len()), holo, .unhandled);
-    try m.logic.fallback.put(al, holo, .{ .name = "hologram", .bounds = .{ .x0 = 1, .y0 = 2, .x1 = 3, .y1 = 4 }, .outline = &.{ .{ .x = 1, .y = 2 }, .{ .x = 3, .y = 4 } } });
+    try m.logic.fallback.put(al, holo, .{ .name = "hologram", .extent = .of(.{ .x0 = 1, .y0 = 2, .x1 = 3, .y1 = 4 }), .outline = &.{ .{ .x = 1, .y = 2 }, .{ .x = 3, .y = 4 } } });
     const holo_entry = try program.write(al, &.{.{ .name = program.nameHash("make.holograms"), .version = 1, .args = "data" }});
     m.kept_parts = &.{.{ .kind = "holograms", .id = 7, .bytes = holo_entry }};
 
@@ -381,7 +381,7 @@ test "archive: what a newer Graven wrote and this one does not know is kept, sho
     try std.testing.expectEqual(.unhandled, back.logic.s.kindOf(holo).?);
     const fb = back.logic.fallback.get(holo).?;
     try std.testing.expectEqualStrings("hologram", fb.name);
-    try std.testing.expectEqual(3, fb.bounds.?.x1);
+    try std.testing.expectEqual(3, fb.extent.x1.at.mm);
     try std.testing.expectEqual(2, fb.outline.len);
     try std.testing.expectEqual(1, back.kept_parts.len);
     try std.testing.expectEqualStrings("holograms", back.kept_parts[0].kind);
@@ -394,13 +394,13 @@ test "archive: what a newer Graven wrote and this one does not know is kept, sho
     try std.testing.expectEqualSlices(u8, a1, a2);
     // Moved by this one (as an older Graven moves an unhandled object),
     // and a pending move on a panel applied on opening, then cleared.
-    back.logic.fallback.getPtr(holo).?.moved = .{ .x = 5, .y = 0 };
+    back.logic.fallback.getPtr(holo).?.moved = .{ .x = .{ .mm = 5, .value = 0.5, .unit = "cm" } };
     const x0 = back.panels.items[pi].origin.x;
     // (Fallbacks are made again on writing: the panel's pending move set
     // after that, as a newer file would carry it.)
     const parts = blk: {
         try native.freshLogic(back);
-        back.logic.fallback.getPtr(back.panels.items[pi].uid).?.moved = .{ .x = 10, .y = -2 };
+        back.logic.fallback.getPtr(back.panels.items[pi].uid).?.moved = .{ .x = .ofMm(10), .y = .ofMm(-2) };
         break :blk try native.encodeParts(arena.allocator(), back);
     };
     var ins: std.ArrayList(native.PartIn) = .empty;
@@ -408,7 +408,7 @@ test "archive: what a newer Graven wrote and this one does not know is kept, sho
     var again = try native.decodeParts(gpa, ins.items);
     defer again.deinit();
     try std.testing.expectEqual(x0 + 10, again.panels.items[pi].origin.x);
-    try std.testing.expectEqual(0, again.logic.fallback.get(again.panels.items[pi].uid).?.moved.x);
-    try std.testing.expectEqual(5, again.logic.fallback.get(holo).?.moved.x);
+    try std.testing.expect(again.logic.fallback.get(again.panels.items[pi].uid).?.moved.isZero());
+    try std.testing.expectEqualStrings("cm", again.logic.fallback.get(holo).?.moved.x.unit);
     try std.testing.expectEqual(.unhandled, again.logic.s.kindOf(holo).?);
 }
