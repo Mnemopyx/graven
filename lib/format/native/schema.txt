@@ -123,7 +123,6 @@ model.TileRegion struct
   id: id u32
   uid: id u128
   name: bytes
-  origin: curve.Point
   w: f64
   h: f64
   pitch: f64
@@ -151,10 +150,7 @@ model.TileRegion struct
   dial: id u32
   dial_tick: u32
   sheet_copy: ?bytes
-
-curve.Point struct
-  x: f64
-  y: f64
+  origin: curve.Point (read only: old_origin)
 
 model.Ring struct
   shape: model.Ring.Shape
@@ -168,6 +164,10 @@ model.Ring.Shape enum
   | rect
   | ellipse
   | path
+
+curve.Point struct
+  x: f64
+  y: f64
 
 model.Ring.Facing enum
   | outer
@@ -273,13 +273,13 @@ model.CanvasTable struct
   id: id u32
   uid: id u128
   name: bytes
-  origin: curve.Point
   width: f64
   table: model.TileTable
   source: model.SheetRange
   style: id u32
   header_style: id u32
   alignments: []model.Align
+  origin: curve.Point (read only: old_origin)
 
 model.TileTable struct
   id: id u32
@@ -748,9 +748,9 @@ model.PlacedModel struct
   name: bytes
   layer: id u32 (read only: old_layer)
   reference: id u32
-  at: curve.Point
   turn: f64
   foot: [2]f64
+  at: curve.Point (read only: old_at)
 
 model.Projection struct
   id: id u32
@@ -801,10 +801,10 @@ model.Inset struct
   uid: id u128
   name: bytes
   source: id u32
-  at: curve.Point
   scale: f64
   window: ?curve.Box
   layer: id u32 (read only: old_layer)
+  at: curve.Point (read only: old_at)
 
 model.Layer struct
   id: id u32
@@ -837,7 +837,6 @@ model.Image struct
   uid: id u128
   name: bytes
   layer: id u32 (read only: old_layer)
-  at: curve.Point
   w: f64
   h: f64
   holds: model.OriginPoint
@@ -847,6 +846,7 @@ model.Image struct
   format: root.Format
   path: bytes
   sha256: bytes
+  at: curve.Point (read only: old_at)
 
 root.Format enum
   | png
@@ -864,12 +864,12 @@ model.FigurePlace struct
   name: bytes
   layer: id u32 (read only: old_layer)
   figure: id u32
-  at: curve.Point
   w: f64
   h: f64
   margin: f64
   holds: model.OriginPoint
   border: model.FigureBorder
+  at: curve.Point (read only: old_at)
 
 model.FigureBorder struct
   kind: model.BorderKind
@@ -921,16 +921,16 @@ model.SketchInset struct
   id: id u32
   uid: id u128
   sketch: id u32
-  at: curve.Point
   layer: id u32 (read only: old_layer)
+  at: curve.Point (read only: old_at)
 
 model.Guide struct
   id: id u32
   uid: id u128
   name: bytes
-  at: curve.Point
   angle: f64
   lock: model.GuideLock
+  at: curve.Point (read only: old_at)
 
 model.GuideLock enum
   | free
@@ -967,7 +967,6 @@ model.Panel struct
   name: bytes
   default_name: bool
   space: id u32
-  origin: curve.Point
   w: f64
   h: f64
   regions: []model.TileRegion
@@ -992,6 +991,7 @@ model.Panel struct
   holder: id u32
   wrap: model.Wrap
   clearance: f64
+  origin: curve.Point (read only: old_origin)
 
 model.PanelArt struct
   id: id u32
@@ -2112,6 +2112,7 @@ model.MeasureUnit struct
 
 model.LogicFile struct
   spaces: []model.LogicFile.OfSpace
+  places: []model.LogicFile.OfPlace
 
 model.LogicFile.OfSpace struct
   id: id u128
@@ -2202,4 +2203,9 @@ model.LogicKind enum
   | panels
   | models
   | unhandled
+
+model.LogicFile.OfPlace struct
+  id: id u128
+  x: f64
+  y: f64
 

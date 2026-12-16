@@ -68,7 +68,7 @@ spaces: [ { id, layers: [ { id, members: [ { id, kind } ] } ] } ]
 Spaces are sorted by Id, layers bottom first, and members in order. `kind` is written as its tag name.
 
 ### Facet (`lib/core/facet/`)
-`Facet(T)` holds plain values (no pointers) attached by Id. `node.zig` is a structured facet: a flat tree of named nodes with typed attributes, which may name cells by row and column Ids. **Used by:** a sheet's imported extras (conditional formats, validations and the like, written back on export). **Used by:** layer looks (`Facet(LayerLook)`). **Planned:** positions (`Facet(Placement)`).
+`Facet(T)` holds plain values (no pointers) attached by Id. `node.zig` is a structured facet: a flat tree of named nodes with typed attributes, which may name cells by row and column Ids. **Used by:** a sheet's imported extras (conditional formats, validations and the like, written back on export); layer looks (`Facet(LayerLook)`); positions (`Facet(Position)`, `LogicStore.places`).
 
 ### Codec (`lib/core/codec.zig`)
 Writes action arguments by reflection: integers and enums little-endian, a union as its tag then its payload, a slice as its length then its items, a struct as its fields in order.
@@ -96,7 +96,7 @@ ObjectId is being retired kind by kind as core Ids take over (Mnemopyx chose "Co
 | What a space may hold | Spaces `admits` | In core; Graven admits every kind for now |
 | Undo and redo of all of the above | Actions, recorded Ids, checkpoint | Built |
 | Sheet cells, merges, kept ranges, references by Id | Table | Built |
-| Positions of objects | Graven fields | Facet planned |
+| Positions of objects (`at` / `origin` of panels, tracks (panels' too), tables, images, figure places, insets, sketch views, placed models, guides) | Saved: `LogicStore.places` (core facet by core Id, `LogicFile.places`, mm in the parent's frame). In memory Graven still reads and edits the objects' own fields, which are not saved: `syncPlaces` (end of `syncLogic`, after every action and before writing) writes them to the facet, `placesToObjects` gives them back on opening | Saved form on core; readers onto the facet next |
 | Flow track order | `Flow.order` (core Sequence) | Built |
 | Workbooks, pages | Graven lists | Sequence planned |
 

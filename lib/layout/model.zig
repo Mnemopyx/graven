@@ -648,6 +648,12 @@ pub const CanvasTable = struct {
     alignments: []const Align = &.{},
 
     /// The sheet columns and rows it shows, clipped to the sheet.
+    /// Its place as files from before places were saved on core
+    /// (2026-12-16) had it: read, never written (conversion).
+    old_origin: geom.Point = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) },
+
+    pub const unsaved = .{"origin"};
+    pub const file_names = .{ .old_origin = "origin" };
     pub fn span(t: CanvasTable, sh: *const LegendSheet) struct { col0: usize, cols: usize, row0: usize, rows: usize } {
         const all_cols = sh.columnCount() + 1;
         const col0 = @min(t.source.first_col, all_cols);
@@ -1375,7 +1381,7 @@ pub const TileRegion = struct {
     unknown_fields: []const KeptField = &.{},
     name: []const u8,
     /// The region's top-left corner in the panel frame, mm.
-    origin: geom.Point,
+    origin: geom.Point = .{ .x = 0, .y = 0 },
     /// Its size in u: a segment's length along, and the room across.
     w: f64,
     h: f64,
@@ -1461,6 +1467,12 @@ pub const TileRegion = struct {
     /// change to the sheet. Null while no sheet drives it.
     sheet_copy: ?[]const u8 = null,
 
+    /// Its place as files from before places were saved on core
+    /// (2026-12-16) had it: read, never written (conversion).
+    old_origin: geom.Point = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) },
+
+    pub const unsaved = .{"origin"};
+    pub const file_names = .{ .old_origin = "origin" };
     pub const Kind = enum { region, track };
     pub const Side = enum { right, left };
 
@@ -1878,12 +1890,18 @@ pub const Guide = struct {
     unknown_fields: []const KeptField = &.{},
     name: []const u8 = "",
     /// A point it passes through, mm in the space.
-    at: geom.Point,
+    at: geom.Point = .{ .x = 0, .y = 0 },
     /// Its direction, degrees anticlockwise from the x axis, in [0, 180).
     angle: f64,
     lock: GuideLock = .free,
 
     /// Its unit direction.
+    /// Its place as files from before places were saved on core
+    /// (2026-12-16) had it: read, never written (conversion).
+    old_at: geom.Point = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) },
+
+    pub const unsaved = .{"at"};
+    pub const file_names = .{ .old_at = "at" };
     pub fn dir(g: Guide) geom.Point {
         const r = g.angle * std.math.pi / 180;
         return .{ .x = @cos(r), .y = @sin(r) };
@@ -2023,6 +2041,10 @@ pub const Layer = struct {
     }
 };
 
+/// An object's position in its parent's frame, mm (units parked until
+/// before 1.0, Mnemopyx 2026-12-16).
+pub const Position = struct { x: f64 = 0, y: f64 = 0 };
+
 /// A layer's look: kept by the layer's core ID in a core facet
 /// (`LogicStore.looks`), saved with the layer in `LogicFile`.
 pub const LayerLook = struct {
@@ -2161,12 +2183,17 @@ pub const SketchInset = struct {
     /// The sketch (its `SketchItem.id`).
     sketch: ObjectId,
     /// Where the sketch's origin sits, mm in the space.
-    at: geom.Point,
+    at: geom.Point = .{ .x = 0, .y = 0 },
     /// Its layer before the layers' members were saved on core
     /// (`Model.logic`, 2026-12-16): read from older files, never written.
     old_layer: ObjectId = .none,
 
-    pub const file_names = .{ .old_layer = "layer" };
+    /// Its place as files from before places were saved on core
+    /// (2026-12-16) had it: read, never written (conversion).
+    old_at: geom.Point = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) },
+
+    pub const unsaved = .{"at"};
+    pub const file_names = .{ .old_layer = "layer", .old_at = "at" };
 };
 
 /// One change to a sketch, as `editSketch` makes it (in the sketch's own
@@ -2462,6 +2489,11 @@ pub const PlacedModel = struct {
     foot: [2]f64 = .{ 0, 0 },
 
     /// Its footprint's box in the space, turned.
+    /// Its place as files from before places were saved on core
+    /// (2026-12-16) had it: read, never written (conversion).
+    old_at: geom.Point = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) },
+
+    pub const unsaved = .{"at"};
     pub fn bounds(p: PlacedModel) geom.Box {
         const r = p.turn * std.math.pi / 180.0;
         const c = @abs(@cos(r));
@@ -2471,7 +2503,7 @@ pub const PlacedModel = struct {
         return .{ .x0 = p.at.x - hw, .y0 = p.at.y - hh, .x1 = p.at.x + hw, .y1 = p.at.y + hh };
     }
 
-    pub const file_names = .{ .old_layer = "layer" };
+    pub const file_names = .{ .old_layer = "layer", .old_at = "at" };
 };
 
 /// A sketch's profiles (its faces, as `FabSource.sketch` takes them) on
@@ -2611,7 +2643,7 @@ pub const Image = struct {
     /// (`Model.logic`, 2026-12-16): read from older files, never written.
     old_layer: ObjectId = .none,
     /// Its bottom-left corner, mm in the space.
-    at: geom.Point,
+    at: geom.Point = .{ .x = 0, .y = 0 },
     /// Its size, mm.
     w: f64,
     h: f64,
@@ -2629,6 +2661,11 @@ pub const Image = struct {
     sha256: []const u8 = "",
 
     /// As written to a file: a linked image without its bytes.
+    /// Its place as files from before places were saved on core
+    /// (2026-12-16) had it: read, never written (conversion).
+    old_at: geom.Point = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) },
+
+    pub const unsaved = .{"at"};
     pub fn forSaving(i: Image) Image {
         var v = i;
         if (v.path.len > 0) v.data = &.{};
@@ -2644,7 +2681,7 @@ pub const Image = struct {
         return @as(f64, @floatFromInt(i.px_w)) / (i.w / 25.4);
     }
 
-    pub const file_names = .{ .old_layer = "layer" };
+    pub const file_names = .{ .old_layer = "layer", .old_at = "at" };
 };
 
 /// How a figure's placement is bordered: a box round its ink at the
@@ -2705,7 +2742,7 @@ pub const FigurePlace = struct {
     /// The figure's id.
     figure: ObjectId,
     /// Its ink's bottom-left corner, mm in the space.
-    at: geom.Point,
+    at: geom.Point = .{ .x = 0, .y = 0 },
     /// Its ink's size, mm.
     w: f64,
     h: f64,
@@ -2716,6 +2753,11 @@ pub const FigurePlace = struct {
     border: FigureBorder = .{},
 
     /// Its ink's box.
+    /// Its place as files from before places were saved on core
+    /// (2026-12-16) had it: read, never written (conversion).
+    old_at: geom.Point = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) },
+
+    pub const unsaved = .{"at"};
     pub fn inkBox(f: FigurePlace) geom.Box {
         return .{ .x0 = f.at.x, .y0 = f.at.y, .x1 = f.at.x + f.w, .y1 = f.at.y + f.h };
     }
@@ -2727,7 +2769,7 @@ pub const FigurePlace = struct {
         return .{ .x0 = f.at.x - g, .y0 = f.at.y - g, .x1 = f.at.x + f.w + g, .y1 = f.at.y + f.h + g };
     }
 
-    pub const file_names = .{ .old_layer = "layer" };
+    pub const file_names = .{ .old_layer = "layer", .old_at = "at" };
 };
 
 /// A new placement's margin, mm.
@@ -2774,7 +2816,7 @@ pub const Inset = struct {
     source: ObjectId,
     /// Where the source point `look.x0, look.y0` (the window's corner)
     /// lands in this space, mm.
-    at: geom.Point,
+    at: geom.Point = .{ .x = 0, .y = 0 },
     /// Host mm per source mm.
     scale: f64 = 1,
     /// The part of the source it shows, in the source's coordinates; null
@@ -2786,11 +2828,16 @@ pub const Inset = struct {
 
     /// Where source point `q` lands in the host, given the window's corner
     /// `corner`.
+    /// Its place as files from before places were saved on core
+    /// (2026-12-16) had it: read, never written (conversion).
+    old_at: geom.Point = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) },
+
+    pub const unsaved = .{"at"};
     pub fn toHost(v: Inset, corner: geom.Point, q: geom.Point) geom.Point {
         return .{ .x = v.at.x + (q.x - corner.x) * v.scale, .y = v.at.y + (q.y - corner.y) * v.scale };
     }
 
-    pub const file_names = .{ .old_layer = "layer" };
+    pub const file_names = .{ .old_layer = "layer", .old_at = "at" };
 };
 
 /// Where an object is: a panel, or one of a panel's labels, tracks
@@ -3128,6 +3175,11 @@ pub const Panel = struct {
     clearance: f64 = 1,
 
     /// The panel's outline on the worksheet.
+    /// Its place as files from before places were saved on core
+    /// (2026-12-16) had it: read, never written (conversion).
+    old_origin: geom.Point = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) },
+
+    pub const unsaved = .{"origin"};
     pub fn box(p: Panel) geom.Box {
         return .{ .x0 = p.origin.x, .y0 = p.origin.y, .x1 = p.origin.x + p.w, .y1 = p.origin.y + p.h };
     }
@@ -3137,7 +3189,7 @@ pub const Panel = struct {
         return p.margins.inset(p.box());
     }
 
-    pub const file_names = .{ .old_layer = "layer" };
+    pub const file_names = .{ .old_layer = "layer", .old_origin = "origin" };
 };
 
 /// A part as made: a base of some thickness and a stack of layer
@@ -3786,6 +3838,12 @@ pub const LogicStore = struct {
     fallback: std.AutoHashMapUnmanaged(CoreId, Fallback) = .empty,
     /// Each layer's look, by the layer's core ID (none: the default).
     looks: @import("graven_core").Facet(LayerLook) = .{},
+    /// Each placed object's position in its parent's frame (its `at` or
+    /// `origin`), by its core ID: the saved record (`LogicFile.places`).
+    /// For now the objects' own fields are what Graven reads and edits;
+    /// `Model.syncPlaces` writes them here after every action, and
+    /// `placesToObjects` gives them back on opening.
+    places: @import("graven_core").Facet(Position) = .{},
 
     pub const File = LogicFile;
 
@@ -3827,11 +3885,22 @@ pub const LogicStore = struct {
             }
             out.* = .{ .id = id, .layers = layers };
         }
-        return .{ .spaces = spaces };
+        // Places in ID order, so a file does not depend on a map's order.
+        const places = try a.alloc(LogicFile.OfPlace, v.places.count());
+        var pi = v.places.iterator();
+        var np: usize = 0;
+        while (pi.next()) |e| : (np += 1) places[np] = .{ .id = e.key_ptr.*, .x = e.value_ptr.x, .y = e.value_ptr.y };
+        std.mem.sort(LogicFile.OfPlace, places, {}, struct {
+            fn lt(_: void, x: LogicFile.OfPlace, y: LogicFile.OfPlace) bool {
+                return @intFromEnum(x.id) < @intFromEnum(y.id);
+            }
+        }.lt);
+        return .{ .spaces = spaces, .places = places };
     }
 
     pub fn fromFile(f: LogicFile, a: Allocator) !LogicStore {
         var st: LogicStore = .{};
+        for (f.places) |pl| if (pl.id != .none) try st.places.set(a, pl.id, .{ .x = pl.x, .y = pl.y });
         for (f.spaces) |sp| {
             try st.s.createSpace(a, sp.id, .full);
             for (sp.layers, 0..) |l, i| {
@@ -3871,6 +3940,9 @@ fn kindNamed(name: []const u8) ?LogicKind {
 /// first), each with its members in order.
 pub const LogicFile = struct {
     spaces: []const OfSpace = &.{},
+    /// Placed objects' positions (`LogicStore.places`), in ID order.
+    places: []const OfPlace = &.{},
+    pub const OfPlace = struct { id: CoreId, x: f64, y: f64 };
     pub const OfSpace = struct { id: CoreId, layers: []const OfLayer };
     pub const OfLayer = struct {
         id: CoreId,
@@ -4332,6 +4404,62 @@ pub const Model = struct {
         var si = lg.spaces.keyIterator();
         while (si.next()) |k| if (!present.contains(k.*)) try gone.append(gpa, k.*);
         for (gone.items) |id| lg.destroySpace(al, id) catch |e| return logicFailed(e);
+        try m.syncPlaces();
+    }
+
+    /// Calls `f(ctx, uid, *point)` for every placed object: space-held
+    /// objects with a position (`at` or `origin`), panels, and tracks in
+    /// panels.
+    fn eachPlaced(m: *Model, ctx: anytype, comptime f: fn (@TypeOf(ctx), CoreId, *geom.Point, ?*geom.Point) anyerror!void) anyerror!void {
+        for (m.spaces.items) |*sp| {
+            inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
+                if (comptime isItemList(ftype)) {
+                    const T = @typeInfo(@FieldType(ftype, "items")).pointer.child;
+                    if (comptime @hasField(T, "old_at")) {
+                        for (@field(sp, fname).items) |*it| try f(ctx, it.uid, &it.at, &it.old_at);
+                    } else if (comptime @hasField(T, "old_origin")) {
+                        for (@field(sp, fname).items) |*it| try f(ctx, it.uid, &it.origin, &it.old_origin);
+                    }
+                }
+            }
+        }
+        for (m.panels.items) |*pn| {
+            try f(ctx, pn.uid, &pn.origin, &pn.old_origin);
+            for (pn.regions.items) |*r| try f(ctx, r.uid, &r.origin, &r.old_origin);
+        }
+    }
+
+    /// Every placed object's position written to `logic.places` (those
+    /// gone taken out): after every action, and before writing.
+    pub fn syncPlaces(m: *Model) Allocator.Error!void {
+        m.logic.places.values.clearRetainingCapacity();
+        m.eachPlaced(m, struct {
+            fn f(mm: *Model, uid: CoreId, at: *geom.Point, _: ?*geom.Point) anyerror!void {
+                if (uid == .none) return;
+                try mm.logic.places.set(mm.a(), uid, .{ .x = at.x, .y = at.y });
+            }
+        }.f) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else unreachable;
+    }
+
+    /// On opening: every placed object's position from `logic.places`;
+    /// in a file from before they were saved there (2026-12-16), from its
+    /// own old field (conversion, goes when the move onto core is done).
+    /// Whether any came from an old field. After `giveUids`, before
+    /// `syncLogic`.
+    pub fn placesToObjects(m: *Model) bool {
+        var converted = false;
+        m.eachPlaced(.{ m, &converted }, struct {
+            fn f(c: struct { *Model, *bool }, uid: CoreId, at: *geom.Point, old: ?*geom.Point) anyerror!void {
+                if (c[0].logic.places.get(uid)) |p| {
+                    at.* = .{ .x = p.x, .y = p.y };
+                } else if (old) |o| if (!std.math.isNan(o.x)) {
+                    at.* = o.*;
+                    c[1].* = true;
+                };
+                if (old) |o| o.* = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) };
+            }
+        }.f) catch unreachable;
+        return converted;
     }
 
     /// An object of space `sp` in `logic`: added on the base layer if new

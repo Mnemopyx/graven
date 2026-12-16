@@ -541,6 +541,9 @@ fn finishDecoded(m: *model.Model) Error!void {
     // (2026-12-16): them given (the file is then written again).
     const from_file = m.logic.s.spaces.count() > 0;
     if (try m.giveUids()) m.upgraded = true;
+    // Positions from the core store (files from before it held them,
+    // 2026-12-16: from the objects' own fields).
+    if (m.placesToObjects()) m.upgraded = true;
     // Layer order and every object's layer from the file's logical
     // spaces; a file from before them (2026-12-16) had each object's
     // layer in a field of its own.
