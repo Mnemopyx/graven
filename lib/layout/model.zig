@@ -1750,6 +1750,8 @@ pub const Space = struct {
     groups: std.ArrayList(Group) = .empty,
     /// Generated objects placed in it (see `Generated`).
     generated: std.ArrayList(Generated) = .empty,
+    /// 3D models placed in it (see `PlacedModel`).
+    models: std.ArrayList(PlacedModel) = .empty,
     /// Sketches projected into its 3D objects, in order (see `Projection`).
     projections: std.ArrayList(Projection) = .empty,
     /// Its reference planes, in 3D (see `RefPlane`).
@@ -2370,6 +2372,45 @@ pub const Generated = struct {
     args: []const u8,
     /// Where its origin (the result's own origin) sits in the space, mm.
     at: geom.Point = .{ .x = 0, .y = 0 },
+};
+
+/// A 3D model (a `Reference3d`, read from its STEP file) placed in a
+/// space (Mnemopyx, 2026-12-16: STEP models imported into the Browser's
+/// 3D models, placed on a canvas, seen in its 2D and 3D views): drawn
+/// from above in 2D, as its mesh in 3D. Read-only: only where it stands
+/// and how far it is turned change.
+pub const PlacedModel = struct {
+    id: ObjectId = .none,
+    /// Its core ID (`core.Id`): random, made once by the action that
+    /// made it (`Model.giveUids`), what core models know it by.
+    uid: CoreId = .none,
+    /// Fields a newer Graven wrote that this one does not know, kept as
+    /// they were read and written back (docs/data-model.md,
+    /// Compatibility).
+    unknown_fields: []const KeptField = &.{},
+    name: []const u8,
+    layer: ObjectId = .none,
+    /// The 3D reference it shows.
+    reference: ObjectId,
+    /// Where the centre of its footprint (seen from above) stands, mm in
+    /// the space; it stands on the space's plane.
+    at: geom.Point = .{ .x = 0, .y = 0 },
+    /// How far it is turned about the up axis, degrees counter-clockwise.
+    turn: f64 = 0,
+    /// Its footprint's size unturned (x, y), mm, as its file was last
+    /// read: only for its extent (`bounds`), which a Graven that does not
+    /// know this kind draws; 0 before it was read.
+    foot: [2]f64 = .{ 0, 0 },
+
+    /// Its footprint's box in the space, turned.
+    pub fn bounds(p: PlacedModel) geom.Box {
+        const r = p.turn * std.math.pi / 180.0;
+        const c = @abs(@cos(r));
+        const s = @abs(@sin(r));
+        const hw = (p.foot[0] * c + p.foot[1] * s) / 2;
+        const hh = (p.foot[0] * s + p.foot[1] * c) / 2;
+        return .{ .x0 = p.at.x - hw, .y0 = p.at.y - hh, .x1 = p.at.x + hw, .y1 = p.at.y + hh };
+    }
 };
 
 /// A sketch's profiles (its faces, as `FabSource.sketch` takes them) on
@@ -3675,6 +3716,9 @@ pub const LogicKind = enum {
     sketch_views,
     guides,
     panels,
+    /// Placed 3D models (after `panels`: files of 16 Dec wrote kinds by
+    /// number, so a new tag goes last).
+    models,
     /// Of a kind this Graven does not know: its name and look are in
     /// `LogicStore.fallback`. Never written as itself.
     unhandled,
@@ -4806,7 +4850,7 @@ pub const Model = struct {
         .{ "Styles", .styles },       .{ "ParagraphStyles", .paragraph_styles }, .{ "Prototypes", .prototypes },
         .{ "Flows", .flows },         .{ "Sheets", .sheets },                    .{ "Sketches", .sketches },
         .{ "Processes", .processes }, .{ "Materials", .materials },              .{ "Plans", .plans },
-        .{ "Figures", .figures },     .{ "3D references", .references3d },
+        .{ "Figures", .figures },     .{ "3D models", .references3d },
     };
 
     /// The object a name path reaches: names joined by "." (a name that is
@@ -6404,6 +6448,66 @@ pub const Model = struct {
         for (p.origin) |v| if (!std.math.isFinite(v)) return error.BadValue;
     }
 
+    /// Places 3D reference `reference` in space `space`, its footprint's
+    /// centre at `at`, turned `turn` degrees; `foot`: its footprint's size
+    /// as read (for its extent). Its name is the reference's, numbered
+    /// when taken; its ID.
+    pub fn addPlacedModel(m: *Model, space: usize, reference: ObjectId, at: geom.Point, turn: f64, foot: [2]f64) Error!ObjectId {
+        if (space >= m.spaces.items.len) return error.NoSuchItem;
+        const ri = m.reference3dIndex(reference) orelse return error.NoSuchObject;
+        if (!std.math.isFinite(at.x) or !std.math.isFinite(at.y) or !std.math.isFinite(turn)) return error.BadValue;
+        const al = m.a();
+        const name = m.references3d.items[ri].name;
+        var buf: [128]u8 = undefined;
+        var n = name;
+        var k: usize = 2;
+        while (m.placedModelByName(n) != null) : (k += 1) n = std.fmt.bufPrint(&buf, "{s} {d}", .{ name, k }) catch return error.BadValue;
+        const id = m.newId();
+        try m.spaces.items[space].models.append(al, .{ .id = id, .name = try al.dupe(u8, n), .reference = reference, .at = at, .turn = turn, .foot = foot });
+        m.revision += 1;
+        return id;
+    }
+
+    /// Placed model `id` changed: where it stands, its turn, its name,
+    /// its layer, its footprint (its reference stays).
+    pub fn setPlacedModel(m: *Model, id: ObjectId, p: PlacedModel) Error!void {
+        const cur = m.placedModelPtr(id) orelse return error.NoSuchObject;
+        if (p.name.len == 0 or !std.math.isFinite(p.at.x) or !std.math.isFinite(p.at.y) or !std.math.isFinite(p.turn)) return error.BadValue;
+        if (m.placedModelByName(p.name)) |o| if (o != id) return error.BadValue;
+        // Its layer, in the space it is in (through the core store).
+        if (p.layer != cur.layer) for (m.spaces.items, 0..) |*sp, si| for (sp.models.items) |x| if (x.id == id) {
+            if (sp.layerIndex(p.layer) == null) return error.NoSuchLayer;
+            try m.putOnLayer(si, cur.uid, p.layer);
+            cur.layer = p.layer;
+        };
+        var c = cur.*;
+        c.name = try m.a().dupe(u8, p.name);
+        c.at = p.at;
+        c.turn = p.turn;
+        c.foot = p.foot;
+        cur.* = c;
+        m.revision += 1;
+    }
+
+    pub fn removePlacedModel(m: *Model, id: ObjectId) Error!void {
+        for (m.spaces.items) |*sp| for (sp.models.items, 0..) |g, i| if (g.id == id) {
+            _ = sp.models.orderedRemove(i);
+            m.revision += 1;
+            return;
+        };
+        return error.NoSuchObject;
+    }
+
+    pub fn placedModelPtr(m: *Model, id: ObjectId) ?*PlacedModel {
+        for (m.spaces.items) |*sp| for (sp.models.items) |*g| if (g.id == id) return g;
+        return null;
+    }
+
+    pub fn placedModelByName(m: *const Model, name: []const u8) ?ObjectId {
+        for (m.spaces.items) |sp| for (sp.models.items) |g| if (std.mem.eql(u8, g.name, name)) return g.id;
+        return null;
+    }
+
     pub fn removeGenerated(m: *Model, id: ObjectId) Error!void {
         for (m.spaces.items) |*sp| for (sp.generated.items, 0..) |g, i| if (g.id == id) {
             _ = sp.generated.orderedRemove(i);
@@ -6443,6 +6547,7 @@ pub const Model = struct {
     pub fn removeReference3d(m: *Model, id: ObjectId) Error!void {
         const i = m.reference3dIndex(id) orelse return error.NoSuchObject;
         for (m.prototypes.items) |p| for (p.solids) |so| if (so.reference == id) return error.ReferenceInUse;
+        for (m.spaces.items) |sp| for (sp.models.items) |pm| if (pm.reference == id) return error.ReferenceInUse;
         _ = m.references3d.orderedRemove(i);
         m.revision += 1;
     }
@@ -19572,7 +19677,7 @@ test "LogicKind names are the saved ones" {
     // Written by name in every file (`LogicFile`): adding a tag is safe;
     // renaming or removing one breaks files (docs/data-model.md,
     // Compatibility). Change this list only on purpose.
-    const saved = [_][]const u8{ "regions", "tables", "grids", "groups", "generated", "projections", "ref_planes", "views", "images", "figure_places", "sketch_views", "guides", "panels" };
+    const saved = [_][]const u8{ "regions", "tables", "grids", "groups", "generated", "projections", "ref_planes", "views", "images", "figure_places", "sketch_views", "guides", "panels", "models" };
     inline for (saved) |n| try std.testing.expect(@hasField(LogicKind, n));
 }
 

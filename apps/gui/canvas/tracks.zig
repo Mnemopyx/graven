@@ -4,6 +4,7 @@ const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const construction_style = @import("construction.zig");
 const gen_objects = @import("../gen_objects.zig");
+const placed_models = @import("../placed_models.zig");
 const sheet_view = @import("../sheet/root.zig");
 const eq_edit = @import("../eq_edit.zig");
 const doc = @import("../doc.zig");
@@ -58,6 +59,8 @@ pub const HoverTarget = union(enum) {
     /// A generated object (an extension's result), by its box seen from
     /// above.
     generated: ObjectId,
+    /// A placed 3D model, by its footprint's box.
+    placed_model: ObjectId,
     /// Inside a tile, a slot's text: its label, and where in its source.
     slot: struct { tile: TileId, parent: Parent, label: usize, box: geom.Box, offset: u32 },
     /// In an expression being edited: near an object's box (chosen by a
@@ -665,6 +668,12 @@ fn eachBoundary(k: anytype) void {
             const bd = Boundary.box(a, gen_objects.genBox(g, gc)) catch continue;
             k.consider(.{ .generated = g.id }, bd, false);
         }
+        // Placed 3D models, by their footprints' boxes.
+        for (sp.models.items) |pm| {
+            if (!canvas_layers.layerOpen(doc.shown_space, pm.layer)) continue;
+            const bd = Boundary.box(a, placed_models.current(pm).bounds()) catch continue;
+            k.consider(.{ .placed_model = pm.id }, bd, false);
+        }
         // Sketches' views, by their curves: a sketch has no box round it
         // (the owner, 2026-12-01: sketches are not bounded).
         for (sp.sketch_views.items, 0..) |_, i| {
@@ -691,6 +700,7 @@ fn targetContext(t: HoverTarget) ?app.Context {
         .image => |x| .{ .image = .{ .space = x.space, .index = x.index } },
         .sketch => |x| .{ .sketch = .{ .space = x.space, .index = x.index } },
         .generated => |id| .{ .generated = id },
+        .placed_model => |id| .{ .placed_model = id },
         .slot, .eq_object, .eq_caret => null,
     };
 }
@@ -1068,7 +1078,7 @@ pub fn drawHover(area: dvui.Rect.Physical) void {
         sketch_draw.skRing(c, 3 * px, app.colors.select, 1.5 * px);
     };
     switch (t) {
-        .tile, .track, .row, .panel, .grid, .art, .guide, .figure_place, .frame, .view, .image, .sketch, .generated => {},
+        .tile, .track, .row, .panel, .grid, .art, .guide, .figure_place, .frame, .view, .image, .sketch, .generated, .placed_model => {},
         .slot => |x| {
             doc.state.view.rect(area, x.box).fill(.square, .{ .color = .{ .color = app.colors.select.opacity(0.08) } });
             doc.state.view.rect(area, x.box).stroke(.square, .{ .thickness = px, .color = .{ .color = hover } });
@@ -1094,7 +1104,7 @@ pub fn hoverPress(p: geom.Point) bool {
 pub fn outlinePress(p: geom.Point) bool {
     const h = nearestBoundaryWithin(p, edgeMm(), false, if (canvas_snap.boundary_mode) .all else .default) orelse return false;
     switch (h.target) {
-        .art, .figure_place, .grid, .guide, .image, .view, .sketch, .generated => return pressTarget(h.target),
+        .art, .figure_place, .grid, .guide, .image, .view, .sketch, .generated, .placed_model => return pressTarget(h.target),
         else => return false,
     }
 }
@@ -1177,6 +1187,12 @@ pub fn pressTarget(t: HoverTarget) bool {
             doc.track_cursor = null;
             doc.selection.clearRetainingCapacity();
             canvas_levels.levelSet(.{ .generated = id });
+        },
+        .placed_model => |id| {
+            if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
+            doc.track_cursor = null;
+            doc.selection.clearRetainingCapacity();
+            canvas_levels.levelSet(.{ .placed_model = id });
         },
         .slot => |x| return slotPress(x),
         .eq_object => |x| {

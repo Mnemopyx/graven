@@ -101,6 +101,7 @@ model.Space struct
   bound: ?curve.Box
   groups: []model.Group
   generated: []model.Generated
+  models: []model.PlacedModel
   projections: []model.Projection
   ref_planes: []model.RefPlane
   views: []model.Inset
@@ -741,6 +742,16 @@ model.Generated struct
   args: bytes
   at: curve.Point
 
+model.PlacedModel struct
+  id: id u32
+  uid: id u128
+  name: bytes
+  layer: id u32
+  reference: id u32
+  at: curve.Point
+  turn: f64
+  foot: [2]f64
+
 model.Projection struct
   id: id u32
   uid: id u128
@@ -833,11 +844,11 @@ model.Image struct
   px_w: u32
   px_h: u32
   data: bytes
-  format: model.ImageFormat
+  format: root.Format
   path: bytes
   sha256: bytes
 
-model.ImageFormat enum
+root.Format enum
   | png
   | jpeg
   | bmp
@@ -1364,7 +1375,7 @@ model.ImageFile struct
   px_w: u32
   px_h: u32
   data: bytes
-  format: model.ImageFormat
+  format: root.Format
   source: bytes
   tint: root.Color
   path: bytes
@@ -2176,5 +2187,6 @@ model.LogicKind enum
   | sketch_views
   | guides
   | panels
+  | models
   | unhandled
 

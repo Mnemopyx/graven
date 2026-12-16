@@ -63,6 +63,7 @@ const shade3d = @import("../view3d/shade3d.zig");
 const samples = @import("../samples.zig");
 const test_api = @import("../test_api.zig");
 const gen_objects = @import("../gen_objects.zig");
+const placed_models = @import("../placed_models.zig");
 const sheet_view = @import("../sheet/root.zig");
 const manufacture_view = @import("../manufacture_view.zig");
 const eq_edit = @import("../eq_edit.zig");
@@ -437,6 +438,7 @@ pub fn drawSpaceLayer(area: dvui.Rect.Physical, space: usize, depth: usize, li: 
     defer dvui.alphaSet(prev);
     canvas_images.drawImages(area, space, l.id, l.blend);
     if (li == 0) app.drawGenerated(area, space);
+    placed_models.drawModels(area, space, l.id);
     canvas_figures.drawFigurePlaces(area, space, l.id);
     canvas_insets.drawViews(area, space, depth, l.id);
     drawSpacePanels(area, space, l.id);

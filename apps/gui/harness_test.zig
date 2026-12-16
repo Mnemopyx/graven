@@ -709,7 +709,7 @@ fn makeKeyboard(r: *Run) !void {
     // 3D references; the key prototype's tiles carry them by size, a 2 u
     // cap stood on end for a 1 × 2 u tile.
     for (dsa_caps) |cap| {
-        try r.select("3D references");
+        try r.select("3D models");
         var pb: [96]u8 = undefined;
         try r.field("references3d.add-from-file", try std.fmt.bufPrint(&pb, "keycaps/dsa/{s}.step", .{cap[0]}));
         try r.choose("reference3d.up-axis", "y");
@@ -726,7 +726,7 @@ fn makeKeyboard(r: *Run) !void {
     // front legend centred on the front plane, projected onto the cap.
     for (dsa_caps) |cap| {
         var sb: [96]u8 = undefined;
-        try r.select(try std.fmt.bufPrint(&sb, "\"3D references\".\"{s}\"", .{cap[0]}));
+        try r.select(try std.fmt.bufPrint(&sb, "\"3D models\".\"{s}\"", .{cap[0]}));
         try r.press("reference3d.plane-top");
         try r.press("reference3d.plane-front");
     }

@@ -13,6 +13,7 @@ const elements = @import("elements.zig");
 const ui_labels = @import("labels.zig");
 const i18n = @import("i18n.zig");
 const mesh_jobs = @import("view3d/mesh_jobs.zig");
+const placed_models = @import("placed_models.zig");
 const ref_planes = @import("view3d/ref_planes.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 const title_bar = @import("title_bar.zig");
@@ -31,7 +32,7 @@ const figure_tol = layout.model.figure_tolerance;
 pub fn references3dProperties() void {
     const saved_group = app.pushGroup("references3d");
     defer app.popGroup(saved_group);
-    app.propText("3D references", "{d}", .{doc.state.model.references3d.items.len}, 1);
+    app.propText("3D models", "{d}", .{doc.state.model.references3d.items.len}, 1);
     // A path typed (relative to the document's folder) adds it.
     if (app.textProp("Add from file", "", 3)) |path| addReference3d(path);
     app.keyButton(@src(), "add-a-3d-reference", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
@@ -42,7 +43,7 @@ pub fn references3dProperties() void {
 pub fn addReference3d(path: []const u8) void {
     const ext = std.fs.path.extension(path);
     if (!std.ascii.eqlIgnoreCase(ext, ".step") and !std.ascii.eqlIgnoreCase(ext, ".stp") and layout.meshfile.kindOf(path) == null) {
-        app.tell("A 3D reference is a STEP, STL or 3MF file (.step, .stp, .stl or .3mf). ");
+        app.tell("A 3D model is a STEP, STL or 3MF file (.step, .stp, .stl or .3mf). ");
         return;
     }
     var kept = path;
@@ -53,11 +54,11 @@ pub fn addReference3d(path: []const u8) void {
     const base = std.fs.path.basename(path);
     const stem = base[0 .. base.len - ext.len];
     const i = app.act(.addReference3d, .{ stem, kept, layout.model.Up3d.z }) catch {
-        app.tell("That 3D reference could not be added. ");
+        app.tell("That 3D model could not be imported. ");
         return;
     };
     doc.state.context = .{ .reference3d = i };
-    app.tell("3D reference added: give tiles it in their prototype's 3D references, and see it in a manufacturing view in 3D. ");
+    app.tell("3D model imported, under 3D models in the Browser: Place on canvas puts it on the canvas shown; tiles can carry it too. ");
 }
 
 /// A 3D reference's properties: its name, file, up axis and colour; how
@@ -113,6 +114,8 @@ pub fn reference3dProperties(index: usize) void {
         if (so.reference == r.id) uses += 1;
     }
     app.propText("Tiles carrying it", "{d}", .{uses}, 5);
+    app.propText("Placed", "{d}", .{placed_models.placements(r.id)}, 7);
+    app.keyButton(@src(), "place-on-canvas", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
     // Reference planes on its faces (the owner, 2026-12-09: tracks of the
     // tiles carrying it set on them, projected onto it).
     app.heading("Reference planes", .{}, 6);

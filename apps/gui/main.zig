@@ -82,6 +82,7 @@ const shade3d = @import("view3d/shade3d.zig");
 const samples = @import("samples.zig");
 const test_api = @import("test_api.zig");
 const gen_objects = @import("gen_objects.zig");
+const placed_models = @import("placed_models.zig");
 const sheet_view = @import("sheet/root.zig");
 const manufacture_view = @import("manufacture_view.zig");
 const eq_edit = @import("eq_edit.zig");
@@ -361,6 +362,8 @@ pub const Context = union(enum) {
     /// A generated object on a space (an extension's result, kept as its
     /// operation and arguments): its properties are its parameters.
     generated: ObjectId,
+    /// A 3D model placed in a space (`placed_models.zig`).
+    placed_model: ObjectId,
     /// A face of what a 3D view shows (`view3d/faces.zig`): its object
     /// and its number there.
     face: faces3d.FaceRef,
@@ -433,6 +436,7 @@ pub const Context = union(enum) {
             .image => "Reference image",
             .unhandled => "Unhandled object",
             .generated => "Generated object",
+            .placed_model => "Placed 3D model",
             .face => "Face",
             .ref_plane => "Reference plane",
             .guide => "Construction line",
@@ -443,7 +447,7 @@ pub const Context = union(enum) {
             .figure_def => "Figure",
             .image_files => "Images",
             .image_file => "Image file",
-            .references3d => "3D references",
+            .references3d => "3D models",
             .reference3d => "3D reference",
             .grid => "Grid",
             .table => "Table",
@@ -4147,6 +4151,34 @@ fn frame() !dvui.App.Result {
             if (canvas_prompt) createCanvas(.mm);
             canvas_images.placeImage(path);
         }
+        // GRAVEN_MODEL=file.step[;file2.step …]: each imported as a 3D
+        // model (File › Import 3D model) and placed on the canvas, side by
+        // side from the view's centre; the last one chosen.
+        if (platform.env("GRAVEN_MODEL")) |list| {
+            if (canvas_prompt) createCanvas(.mm);
+            var it = std.mem.splitScalar(u8, list, ';');
+            var x = doc.state.view.cx;
+            while (it.next()) |path| {
+                if (path.len == 0) continue;
+                refs3d.addReference3d(path);
+                const ri = switch (doc.state.context) {
+                    .reference3d => |i| i,
+                    else => continue,
+                };
+                // GRAVEN_MODEL_UP=y (or x): the files' up axis.
+                if (platform.env("GRAVEN_MODEL_UP")) |u| if (std.meta.stringToEnum(layout.model.Up3d, u)) |up| {
+                    var r = doc.state.model.references3d.items[ri];
+                    r.up = up;
+                    act(.setReference3d, .{ r.id, r }) catch {};
+                };
+                const t = placed_models.topOf(doc.state.model.references3d.items[ri]) orelse continue;
+                const cx = doc.state.view.cx;
+                doc.state.view.cx = x + t.size[0] / 2;
+                placed_models.placeOnCanvas(ri);
+                doc.state.view.cx = cx;
+                x += t.size[0] + 5;
+            }
+        }
         // GRAVEN_WORK_AREA=x0,y0,x1,y1: a frame with that boundary (mm),
         // the canvas's panels moved into it, shown (the work area check).
         if (platform.env("GRAVEN_WORK_AREA")) |v| samples.sampleWorkArea(v);
@@ -4302,7 +4334,7 @@ pub const all_panes = [_]*ghost_pane.Pane{ &tree_pane, &tools_pane, &props_pane,
 // over it, so a failed save never leaves half a file. New, Open and Quit
 // with unsaved changes first ask whether to save them.
 
-const FilePromptKind = enum { install_extension, open_project, save_project, export_part, load_part, reference_part, add_file, add_link, open, save_as, import_text, import_sheet, import_figure, replace_figure, export_sheet, export_3mf, export_mesh, export_drawing, export_drawing_outlined, open_profile, import_colours };
+const FilePromptKind = enum { install_extension, open_project, save_project, export_part, load_part, reference_part, add_file, add_link, open, save_as, import_text, import_sheet, import_figure, import_model, replace_figure, export_sheet, export_3mf, export_mesh, export_drawing, export_drawing_outlined, open_profile, import_colours };
 /// A file name is being asked for.
 var file_prompt: ?FilePromptKind = null;
 var file_prompt_new = false;
@@ -5534,6 +5566,7 @@ fn systemFileChoice(a: std.mem.Allocator, kind: FilePromptKind) ?[:0]const u8 {
         .import_sheet => dvui.dialogNativeFileOpen(a, .{ .title = "Import a sheet", .filters = &.{ "*.csv", "*.tsv", "*.txt", "*.xlsx" }, .filter_description = "CSV tables or Excel workbooks" }) catch null,
         .import_colours => dvui.dialogNativeFileOpen(a, .{ .title = i18n.text("Import colors"), .filters = &.{ "*.ase", "*.gpl", "*.csv", "*.txt" }, .filter_description = "Palettes (Adobe swatch exchange, GIMP, CSV)" }) catch null,
         .import_figure => dvui.dialogNativeFileOpen(a, .{ .title = "Import a figure", .filters = &.{"*.svg"}, .filter_description = "SVG drawings" }) catch null,
+        .import_model => dvui.dialogNativeFileOpen(a, .{ .title = "Import a 3D model", .filters = &.{ "*.step", "*.stp", "*.stl", "*.3mf" }, .filter_description = "STEP (or STL, 3MF) files" }) catch null,
         .replace_figure => dvui.dialogNativeFileOpen(a, .{ .title = "Replace the figure's drawing", .filters = &.{"*.svg"}, .filter_description = "SVG drawings" }) catch null,
         .open_profile => dvui.dialogNativeFileOpen(a, .{ .title = i18n.text("The screen's color profile"), .filters = &.{ "*.icc", "*.icm" }, .filter_description = "ICC profiles" }) catch null,
         .save_as => dvui.dialogNativeFileSave(a, .{ .title = "Save the document as", .path = saveAsName(), .filters = &.{"*" ++ doc_ext}, .filter_description = "Graven documents" }) catch null,
@@ -5568,6 +5601,7 @@ fn fileChosen(kind: FilePromptKind, path: []const u8) void {
         .import_sheet => sheet_view.importSheet(path),
         .import_colours => importColours(path),
         .import_figure => figure_props.importFigure(path),
+        .import_model => refs3d.addReference3d(path),
         .replace_figure => figure_props.replaceFigureFrom(path),
         .open_profile => {
             screen_profile.set(.file, path);
@@ -5648,6 +5682,7 @@ fn filePrompt(kind: FilePromptKind) void {
         .import_sheet => sheet_view.sheetImportTitle(),
         .import_colours => i18n.text("Import colors: a palette (Adobe .ase, GIMP .gpl, or a CSV of names and colors)"),
         .import_figure => "Import a figure from an SVG file",
+        .import_model => "Import a 3D model from a STEP file",
         .replace_figure => "Replace the figure's drawing from an SVG file",
         .open_profile => i18n.text("The screen's color profile (an ICC file)"),
         .export_sheet => "Export the sheet as CSV, or every sheet as Excel (.xlsx)",
@@ -5702,7 +5737,7 @@ fn filePrompt(kind: FilePromptKind) void {
             .save_project => "save",
             .add_file, .add_link, .install_extension => "use",
             .save_as => "save",
-            .import_text, .import_sheet, .import_figure, .replace_figure, .import_colours => "import",
+            .import_text, .import_sheet, .import_figure, .import_model, .replace_figure, .import_colours => "import",
             .open_profile => "use",
             .export_sheet, .export_3mf, .export_mesh, .export_drawing, .export_drawing_outlined, .export_part => "export",
         }, 0, .{});
@@ -6234,9 +6269,11 @@ fn contextValid(c: Context) bool {
         .references3d => true,
         .reference3d => |i| i < m.references3d.items.len,
         .generated => |id| m.generatedPtr(id) != null,
+        .placed_model => |id| m.placedModelPtr(id) != null,
         .face => |f| switch (f.owner) {
             .panel => |id| m.panelIndex(id) != null,
             .generated => |id| m.generatedPtr(id) != null,
+            .model => |id| m.placedModelPtr(id) != null,
             .reference => |r| m.reference3dIndex(r.reference) != null and m.tileIndex(r.tile) != null,
             .plane => true,
         },
@@ -7779,7 +7816,7 @@ fn inContextOf(ctx: Context, pi: Parent, t: layout.place.PlacedTile) bool {
         .flow => |id| if (doc.state.model.trackFlow(pi, t.region)) |f| f.id == id else false,
         // A sheet's keys: those of its rows.
         .sheet => |id| sheet_view.sheetCovers(id, t.id),
-        .file, .worksheet, .space, .panel, .art, .group, .selection, .view, .layer, .image, .unhandled, .guide, .sketch, .sketches, .sketch_def, .prototypes, .flows, .sheets, .styles, .style, .templates, .template, .processes, .process, .plans, .plan, .materials, .material, .figures, .figure_def, .image_files, .image_file, .references3d, .reference3d, .generated, .face, .ref_plane, .figure_place, .constraints, .constraint, .table, .extensions, .extension, .canvases, .definitions => false,
+        .file, .worksheet, .space, .panel, .art, .group, .selection, .view, .layer, .image, .unhandled, .guide, .sketch, .sketches, .sketch_def, .prototypes, .flows, .sheets, .styles, .style, .templates, .template, .processes, .process, .plans, .plan, .materials, .material, .figures, .figure_def, .image_files, .image_file, .references3d, .reference3d, .generated, .placed_model, .face, .ref_plane, .figure_place, .constraints, .constraint, .table, .extensions, .extension, .canvases, .definitions => false,
     };
 }
 
@@ -10972,7 +11009,7 @@ fn lowerKind() []const u8 {
         .figure_def => "figure",
         .image_files => "images",
         .image_file => "image file",
-        .references3d => "3D references",
+        .references3d => "3D models",
         .reference3d => "3D reference",
         .figure_place => "placed figure",
     };
@@ -13998,6 +14035,7 @@ fn properties() !void {
         .references3d => refs3d.references3dProperties(),
         .reference3d => |i| refs3d.reference3dProperties(i),
         .generated => |id| gen_objects.generatedProperties(id),
+        .placed_model => |id| placed_models.properties(id),
         .face => |f| faces3d.faceProperties(f),
         .ref_plane => |id| ref_planes.properties(id),
         .grid => |g| try canvas_grids.gridProperties(g.parent, g.index),

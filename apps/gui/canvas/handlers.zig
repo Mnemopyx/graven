@@ -83,6 +83,7 @@ const sketch_draw = @import("../sketch/draw.zig");
 const sketch_tools = @import("../sketch/tools.zig");
 const part_design = @import("../view3d/part_design.zig");
 const refs3d = @import("../refs3d.zig");
+const placed_models = @import("../placed_models.zig");
 const figure_props = @import("../figure_props.zig");
 const tile_sketch = @import("../tile_sketch.zig");
 const sketch_pick = @import("../sketch/pick.zig");
@@ -720,6 +721,34 @@ const handlers_objects = [_]app.ButtonHandler{
             }
         }
     }.f),
+    app.handler("reference3d.place-on-canvas", struct {
+        fn f(_: i32) void {
+            switch (doc.state.context) {
+                .reference3d => |i| placed_models.placeOnCanvas(i),
+                else => {},
+            }
+        }
+    }.f),
+    app.handler("placed-model.show-model", struct {
+        fn f(_: i32) void {
+            const id = switch (doc.state.context) {
+                .placed_model => |id| id,
+                else => return,
+            };
+            const pm = doc.state.model.placedModelPtr(id) orelse return;
+            if (doc.state.model.reference3dIndex(pm.reference)) |ri| doc.state.context = .{ .reference3d = ri };
+        }
+    }.f),
+    app.handler("placed-model.remove", struct {
+        fn f(_: i32) void {
+            const id = switch (doc.state.context) {
+                .placed_model => |id| id,
+                else => return,
+            };
+            app.act(.removePlacedModel, .{id}) catch return;
+            doc.state.context = .{ .space = doc.shown_space };
+        }
+    }.f),
     app.handler("reference3d.remove", struct {
         fn f(_: i32) void {
             const i = switch (doc.state.context) {
@@ -729,7 +758,7 @@ const handlers_objects = [_]app.ButtonHandler{
             const m = &doc.state.model;
             if (i >= m.references3d.items.len) return;
             app.act(.removeReference3d, .{m.references3d.items[i].id}) catch {
-                app.tell("Tiles carry that 3D reference: choose none for them in their prototype first. ");
+                app.tell("That 3D model is in use: remove its placements, and choose none for tiles carrying it in their prototype, first. ");
                 return;
             };
             doc.state.context = .references3d;

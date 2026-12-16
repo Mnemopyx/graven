@@ -30,6 +30,8 @@ const canvas_paint = @import("../canvas/paint.zig");
 pub const Owner = union(enum) {
     panel: ObjectId,
     generated: ObjectId,
+    /// A 3D model placed in a space (`PlacedModel`).
+    model: ObjectId,
     /// A 3D reference as a tile carries it.
     reference: struct { reference: ObjectId, tile: ObjectId },
     /// The canvas's plane under everything.
@@ -60,7 +62,7 @@ pub const Filter = struct {
         return switch (o) {
             .panel => f.panels,
             .generated => f.generated,
-            .reference => f.references,
+            .reference, .model => f.references,
             .plane => f.plane,
         };
     }
@@ -534,6 +536,7 @@ pub fn ownerName(buf: []u8, o: Owner) []const u8 {
         },
         .generated => |id| if (m.generatedPtr(id)) |g| std.fmt.bufPrint(buf, "Generated object {s}", .{g.name}) catch "Generated object" else "A generated object no longer there",
         .reference => |r| if (m.reference3dIndex(r.reference)) |ri| std.fmt.bufPrint(buf, "3D reference {s}, on a tile", .{m.references3d.items[ri].name}) catch "3D reference" else "A 3D reference no longer there",
+        .model => |id| if (m.placedModelPtr(id)) |pm| std.fmt.bufPrint(buf, "Placed 3D model {s}", .{pm.name}) catch "Placed 3D model" else "A placed 3D model no longer there",
         .plane => "The canvas's plane",
     };
 }

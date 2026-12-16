@@ -49,7 +49,8 @@ Layers are part of a space, not a concept of their own: a layer is an ordered pa
 Proposed and awaiting Mnemopyx: every space has at least one layer (its base layer, made with the space, never removed), and how many layers a space may have is policy beside admission (one for a sketch's own space or a flow's galley).
 
 **In Graven:** `Model.logic` is a `LogicStore` holding `Spaces(LogicKind)`. It is the authority for layer order and for which layer each object is on.
-- `LogicKind` is the `Space` list an object comes from (`regions`, `tables`, `grids`, `groups`, `generated`, `projections`, `ref_planes`, `views`, `images`, `figure_places`, `sketch_views`, `guides`), or `panels`.
+- `LogicKind` is the `Space` list an object comes from (`regions`, `tables`, `grids`, `groups`, `generated`, `projections`, `ref_planes`, `views`, `images`, `figure_places`, `sketch_views`, `guides`, `models`), or `panels`. A new tag goes last (`models` came after `panels`), since files of 16 Dec wrote kinds by number.
+- Placed 3D models (`PlacedModel`, `Space.models`, Mnemopyx 2026-12-16): a `Reference3d` (STEP, or STL/3MF; the Browser's "3D models") placed in a space by its footprint's centre (`at`) and a turn about the up axis; it stands on the space's plane. Read-only: actions `addPlacedModel`, `setPlacedModel` (place, turn, name, layer), `removePlacedModel`; a reference with placements can't be removed. `foot` keeps its footprint's size as last read, only for its extent (`bounds`), so an older Graven draws its turned footprint's box. Drawn from above in 2D (shaded mesh), as its mesh in a canvas's 3D view.
 - `Model.syncLogic` runs after every action. It adds what is new (an object goes on the layer its `layer` field names; with none, the base layer) and removes what is gone.
 - Objects' `layer` fields and the order of `Space.layers` are derived from the store.
 - Edits go through it: `moveLayer`, and `putOnLayer` from `setPanelLayer`, `setImage`, `setFigurePlace`.
@@ -110,7 +111,7 @@ Mnemopyx, 2026-12-16: as Graven gains new kinds of object that go in layers, old
 - **Nothing is lost.** Struct fields a reader doesn't know (`unknown_fields`, on the model, spaces, layers, panels and every space-held object) and archive entries of unknown kinds (`Model.kept_parts`) are kept as raw bytes and written back unchanged.
 - **Versions.** The manifest's `reads_from.version` and `reads_from.model_version` name the oldest Graven that can read the file. A newer file opens unless those exclude the reader. Raise them only for a change older readers would get wrong. A new kind of content goes in a new field or a new entry kind; adding actions to an existing entry's program needs a `reads_from` raise.
 
-Still to do: every kind still needs an exact extent. Today that is panels, images, figure placements and regions (from their records) and construction lines (infinite along them); the other kinds write `everywhere` until they compute one.
+Still to do: every kind still needs an exact extent. Today that is panels, images, figure placements, placed 3D models and regions (from their records) and construction lines (infinite along them); the other kinds write `everywhere` until they compute one.
 
 ## Units
 

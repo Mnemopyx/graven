@@ -63,6 +63,7 @@ const shade3d = @import("../view3d/shade3d.zig");
 const samples = @import("../samples.zig");
 const test_api = @import("../test_api.zig");
 const gen_objects = @import("../gen_objects.zig");
+const placed_models = @import("../placed_models.zig");
 const sheet_view = @import("../sheet/root.zig");
 const manufacture_view = @import("../manufacture_view.zig");
 const eq_edit = @import("../eq_edit.zig");
@@ -509,6 +510,14 @@ fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
             return true;
         }
     }
+    // A chosen placed 3D model: arrow keys move it by the nudge step.
+    if (doc.state.context == .placed_model and flow_view.cursorKeysReach()) {
+        if (if (canvasNudge(e)) |d| placed_models.moveKey(arrowCode(d)) else false) {
+            e.handle(@src(), box.data());
+            dvui.refresh(null, @src(), box.data().id);
+            return true;
+        }
+    }
     // A chosen generated object: arrow keys move it by the nudge step.
     if (doc.state.context == .generated and flow_view.cursorKeysReach()) {
         if (if (canvasNudge(e)) |d| app.moveGeneratedKey(arrowCode(d)) else false) {
@@ -928,6 +937,10 @@ fn onMotion(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, me: 
         e.handle(@src(), box.data());
         gen_objects.genDragTo(doc.state.view.toMm(area, me.p));
         dvui.refresh(null, @src(), box.data().id);
+    } else if (placed_models.drag != null) {
+        e.handle(@src(), box.data());
+        placed_models.dragTo(doc.state.view.toMm(area, me.p));
+        dvui.refresh(null, @src(), box.data().id);
     } else if (doc.resize_drag != null or doc.sel_press != null) {
         e.handle(@src(), box.data());
         canvas_select.selectionDrag(doc.state.view.toMm(area, me.p));
@@ -953,7 +966,7 @@ fn onMotion(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, me: 
         // area, then a drag). Space held (or the middle
         // button) pans too.
         const from = doc.state.press_at;
-        const empty = from != null and !canvas_levels.band_drag and canvas_pick.grabbedPanel() == null and canvas_pick.dragTakes(from.?) == null and gen_objects.generatedAt(from.?) == null;
+        const empty = from != null and !canvas_levels.band_drag and canvas_pick.grabbedPanel() == null and canvas_pick.dragTakes(from.?) == null and gen_objects.generatedAt(from.?) == null and placed_models.modelAt(from.?) == null;
         const plane = empty and !(canvas_select.primaryMod(me.mod) and doc.track_cursor == null);
         if (from == null or canvas_navigate.space_pan or doc.state.tool != .select or plane) {
             doc.state.view.fit = null;
@@ -980,6 +993,15 @@ fn onMotion(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, me: 
                 canvas_select.drag_count += 1;
                 gen_objects.gen_drag = .{ .id = id, .start = from.?, .at0 = g.at, .key = app.mergeKey(.{ "genmove", canvas_select.drag_count }) };
                 gen_objects.genDragTo(doc.state.view.toMm(area, me.p));
+            }
+        } else if (placed_models.drag == null and placed_models.modelAt(from.?) != null) {
+            // A placed 3D model: chosen, and moved as a whole.
+            const id = placed_models.modelAt(from.?).?;
+            _ = canvas_tracks.pressTarget(.{ .placed_model = id });
+            if (doc.state.model.placedModelPtr(id)) |pm| {
+                canvas_select.drag_count += 1;
+                placed_models.drag = .{ .id = id, .start = from.?, .at0 = pm.at, .key = app.mergeKey(.{ "modelmove", canvas_select.drag_count }) };
+                placed_models.dragTo(doc.state.view.toMm(area, me.p));
             }
         } else if (canvas_pick.dragTakes(from.?)) |id| {
             if (canvas_select.selectedAt(id) == null) {
@@ -1017,6 +1039,9 @@ fn onRelease(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, me:
         if (!canvas_select.engageRelease()) canvas_pick.clickAt(doc.state.view.toMm(area, me.p), me.p);
     } else if (gen_objects.gen_drag != null) {
         gen_objects.gen_drag = null;
+        canvas_snap.snap_guide = .{};
+    } else if (placed_models.drag != null) {
+        placed_models.drag = null;
         canvas_snap.snap_guide = .{};
     } else if (doc.resize_drag != null or doc.sel_press != null) {
         // A click on a selected box that did not drag keeps

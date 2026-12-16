@@ -318,8 +318,8 @@ fn definitionsTree() void {
     if (m.image_files.items.len > 0) if (treeNode(.image_files, "Images", 2, true, false)) {
         for (m.image_files.items, 0..) |f, i| _ = treeNode(.{ .image_file = i }, f.name, 3, false, false);
     };
-    // Always listed: where 3D references are added.
-    if (treeNode(.references3d, "3D references", 2, m.references3d.items.len > 0, false)) {
+    // Always listed: where 3D models (STEP files) are imported.
+    if (treeNode(.references3d, "3D models", 2, m.references3d.items.len > 0, false)) {
         for (m.references3d.items, 0..) |r, i| _ = treeNode(.{ .reference3d = i }, r.name, 3, false, false);
     }
     // Every constraint, wherever it is and whether what it names is still

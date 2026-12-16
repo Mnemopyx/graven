@@ -8,6 +8,7 @@ const ObjectId = layout.model.ObjectId;
 const occt3d = @import("graven_occt3d");
 const app = @import("../main.zig");
 const gen_objects = @import("../gen_objects.zig");
+const placed_models = @import("../placed_models.zig");
 const doc = @import("../doc.zig");
 const faces = @import("faces.zig");
 const slots3d = @import("slots3d.zig");
@@ -554,6 +555,25 @@ fn startMeshJob(src: MeshSource, tolerance: f64) void {
                 b = b.join(.{ .x0 = g.at.x + gc.box.x0, .y0 = g.at.y + gc.box.y0, .x1 = g.at.x + gc.box.x1, .y1 = g.at.y + gc.box.y1 });
             };
             job.extras = extras.items;
+            // Its placed 3D models, standing on its plane.
+            if (m.spaceIndex(sid)) |si| for (m.spaces.items[si].models.items) |pm| {
+                const ri = m.reference3dIndex(pm.reference) orelse continue;
+                const ref = m.references3d.items[ri];
+                instances.append(a, .{
+                    .path = refFile(a, ref),
+                    .name = ref.name,
+                    .up = ref.up,
+                    .scale = ref.units.mm_per(),
+                    .colour = .{ .name = ref.name, .color = ref.colour },
+                    .owner = .{ .model = pm.id },
+                    .x = pm.at.x,
+                    .y = pm.at.y,
+                    .z = 0,
+                    .turn = pm.turn,
+                }) catch continue;
+                const cur = placed_models.current(pm);
+                if (cur.foot[0] > 0) b = b.join(cur.bounds());
+            };
             if (b.isEmpty()) b = .{ .x0 = 0, .y0 = 0, .x1 = 100, .y1 = 100 };
             const pad = 0.15 * @max(b.width(), b.height()) + 5;
             job.plane = .{ .{ b.x0 - pad, b.y0 - pad }, .{ b.x1 + pad, b.y1 + pad } };
