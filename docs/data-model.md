@@ -26,7 +26,7 @@ A B+ tree of opaque u32 handles, where every node counts the keys under it. Find
 ### Sequence (`lib/core/sequence/`)
 Members in order, each named by an Id and by its current index. It is built on the counted tree plus an Id ↔ handle map. Actions: insert, remove, move.
 - **Used by:** layer order and layer members (inside Spaces), each axis of a table.
-- **Used by:** a flow's track order (`Flow.order`, a `TrackOrder`: a `Sequence(void)` of the tracks' core Ids, saved as their list; `Flow.tracks`, the same tracks by ObjectId, is kept in step by `flowInsertTracks` / `flowRemoveTrack` and made from it on opening, never saved). Every track has a core Id, panels' tracks too.
+- **Used by:** a flow's track order (`Flow.order`, a `TrackOrder`: a `Sequence(void)` of the tracks' core Ids, saved as their list; `Flow.tracks`, the same tracks by ObjectId, is kept in step by `flowInsertTracks` / `flowRemoveTrack` and made from it on opening, never saved). Every track has a core Id, panels' tracks too. A flow's content order (`Flow.content`, an `IdOrder` of its items' core Ids, `Item.uid`): a tile's sequence number is its place among the tiles in it. Items get their Id when they first appear in a flow (a copy sharing one gets its own); `syncFlowContent` (end of `syncLogic`) keeps the order in step with `Flow.items`, which are saved as the items' records, and on opening `itemsInOrder` puts them in the saved order. A prototype's tile flows carry no Ids.
 - **Planned:** workbooks (sheets in order), pages in an article, tiles in a track.
 
 ### Table (`lib/core/table/`)
@@ -98,6 +98,7 @@ ObjectId is being retired kind by kind as core Ids take over (Mnemopyx chose "Co
 | Sheet cells, merges, kept ranges, references by Id | Table | Built |
 | Positions of objects (`at` / `origin` of panels, tracks (panels' too), tables, images, figure places, insets, sketch views, placed models, guides) | Saved: `LogicStore.places` (core facet by core Id, `LogicFile.places`, mm in the parent's frame). In memory Graven still reads and edits the objects' own fields, which are not saved: `syncPlaces` (end of `syncLogic`, after every action and before writing) writes them to the facet, `placesToObjects` gives them back on opening | Saved form on core; readers onto the facet next |
 | Flow track order | `Flow.order` (core Sequence) | Built |
+| Flow content (tiles, runs, breaks) order | `Flow.content` (core Sequence of item Ids) | Built; items' records still a Graven list |
 | Workbooks, pages | Graven lists | Sequence planned |
 
 ## Objects of kinds a reader does not know

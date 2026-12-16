@@ -1041,6 +1041,10 @@ pub const FlowPos = struct { index: usize, offset: u32 = 0 };
 /// of the built-in Blank prototype), a run of markup, or a hard break,
 /// which ends its segment so the next item starts the next one.
 pub const Item = struct {
+    /// Its core ID: given when it first appears in a flow (`Model.syncFlowContent`),
+    /// kept through moves and edits, what the flow's `content` order
+    /// names. None in a prototype's tile flow.
+    uid: CoreId = .none,
     gap: f64 = 0,
     /// No break between this item and the next: they belong to one group
     /// (the arrow cluster, a modifier with its key), which breaks as one
@@ -1184,7 +1188,13 @@ pub const Flow = struct {
     name: []const u8 = "",
     /// The tracks it runs through, in order: a core sequence of their
     /// core IDs (`TileRegion.uid`), the one record of the order, saved.
-    order: TrackOrder = .{},
+    order: IdOrder = .{},
+    /// Its content's order: a core sequence of its items' core IDs
+    /// (`Item.uid`), the record of the order (a tile's sequence number is
+    /// its place among the tiles in it). Made from `items` after every
+    /// action (`Model.syncFlowContent`); on opening, `items` are put in
+    /// its order (`Model.itemsInOrder`).
+    content: IdOrder = .{},
     /// The same tracks by ObjectId, kept in step with `order` by every
     /// change (`Model.flowInsertTracks`, `flowRemoveTrack`) and made from
     /// it on opening (`Model.flowTracksFromOrder`); never saved.
@@ -1236,21 +1246,21 @@ pub const Flow = struct {
     pub const file_names = .{ .old_tracks = "tracks" };
 };
 
-/// A flow's track order: a core sequence of the tracks' core IDs, saved
-/// as the list of them in order.
-pub const TrackOrder = struct {
+/// An order of objects by core ID (a flow's tracks, a flow's content): a
+/// core sequence, saved as the list of IDs in order.
+pub const IdOrder = struct {
     s: @import("graven_core").Sequence(void) = .empty,
 
     pub const File = struct { ids: []const CoreId = &.{} };
 
-    pub fn toFile(v: TrackOrder, a: Allocator) Allocator.Error!File {
+    pub fn toFile(v: IdOrder, a: Allocator) Allocator.Error!File {
         const ids = try a.alloc(CoreId, v.s.len());
         for (ids, 0..) |*id, k| id.* = v.s.at(@intCast(k));
         return .{ .ids = ids };
     }
 
-    pub fn fromFile(f: File, a: Allocator) !TrackOrder {
-        var o: TrackOrder = .{};
+    pub fn fromFile(f: File, a: Allocator) !IdOrder {
+        var o: IdOrder = .{};
         // A track named twice (a damaged file) is kept once.
         for (f.ids) |id| if (id != .none and !o.s.contains(id)) try o.s.insert(a, o.s.len(), &.{id});
         return o;
@@ -4405,6 +4415,63 @@ pub const Model = struct {
         while (si.next()) |k| if (!present.contains(k.*)) try gone.append(gpa, k.*);
         for (gone.items) |id| lg.destroySpace(al, id) catch |e| return logicFailed(e);
         try m.syncPlaces();
+        _ = try m.syncFlowContent();
+    }
+
+    /// Every flow's items given core IDs (new ones, and copies that share
+    /// one, get their own), and its `content` order made theirs: after
+    /// every action (end of `syncLogic`) and before writing.
+    pub fn syncFlowContent(m: *Model) Allocator.Error!bool {
+        const gpa = m.arena.child_allocator;
+        var seen: std.AutoHashMapUnmanaged(CoreId, void) = .empty;
+        defer seen.deinit(gpa);
+        var gave = false;
+        for (m.flows.items) |*f| {
+            for (f.items.items) |*it| {
+                if (it.uid == .none or seen.contains(it.uid)) {
+                    it.uid = CoreId.fresh();
+                    gave = true;
+                }
+                try seen.put(gpa, it.uid, {});
+            }
+            const seq = &f.content.s;
+            const same = seq.len() == f.items.items.len and for (f.items.items, 0..) |it, k| {
+                if (seq.at(@intCast(k)) != it.uid) break false;
+            } else true;
+            if (same) continue;
+            seq.remove(m.a(), 0, seq.len()) catch {};
+            const ids = try gpa.alloc(CoreId, f.items.items.len);
+            defer gpa.free(ids);
+            for (f.items.items, ids) |it, *id| id.* = it.uid;
+            seq.insert(m.a(), 0, ids) catch |e| switch (e) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => unreachable,
+            };
+        }
+        return gave;
+    }
+
+    /// On opening: each flow's items put in its saved `content` order
+    /// (items it does not name, after them). Before `syncLogic`.
+    pub fn itemsInOrder(m: *Model) Allocator.Error!void {
+        const gpa = m.arena.child_allocator;
+        for (m.flows.items) |*f| {
+            const seq = &f.content.s;
+            if (seq.len() == 0 or f.items.items.len == 0) continue;
+            var out: std.ArrayList(Item) = try .initCapacity(m.a(), f.items.items.len);
+            var by: std.AutoHashMapUnmanaged(CoreId, usize) = .empty;
+            defer by.deinit(gpa);
+            for (f.items.items, 0..) |it, k| if (it.uid != .none) try by.put(gpa, it.uid, k);
+            const used = try gpa.alloc(bool, f.items.items.len);
+            defer gpa.free(used);
+            @memset(used, false);
+            for (0..seq.len()) |k| if (by.get(seq.at(@intCast(k)))) |i| if (!used[i]) {
+                used[i] = true;
+                out.appendAssumeCapacity(f.items.items[i]);
+            };
+            for (f.items.items, used) |it, u| if (!u) out.appendAssumeCapacity(it);
+            f.items = out;
+        }
     }
 
     /// Calls `f(ctx, uid, *point)` for every placed object: space-held

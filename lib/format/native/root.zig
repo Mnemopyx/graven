@@ -544,6 +544,11 @@ fn finishDecoded(m: *model.Model) Error!void {
     // Positions from the core store (files from before it held them,
     // 2026-12-16: from the objects' own fields).
     if (m.placesToObjects()) m.upgraded = true;
+    // Flows' items in their core content order; items of files from
+    // before it (2026-12-16) get core IDs (the file is then written
+    // again).
+    try m.itemsInOrder();
+    if (m.flows.items.len > 0 and (try m.syncFlowContent())) m.upgraded = true;
     // Layer order and every object's layer from the file's logical
     // spaces; a file from before them (2026-12-16) had each object's
     // layer in a field of its own.
@@ -1319,4 +1324,32 @@ test "a layer's look is kept on core and reads back" {
     const look = back.layerLook(0, li);
     try testing.expectEqual(model.LayerLook{ .visible = false, .locked = true, .opacity = 0.25, .blend = .screen, .output = .none }, look);
     try testing.expectEqualStrings("Guides", back.spaces.items[0].layers.items[li].name);
+}
+
+test "a flow's content is a core sequence of its items' IDs, kept across a save" {
+    const gpa = testing.allocator;
+    var m: model.Model = .init(gpa);
+    defer m.deinit();
+    const c: model.Parent = .{ .space = try m.startCanvas(.mm) };
+    const style = try m.addStyle("Label", .{ .cap_height = 3 });
+    const key = try m.addPrototype(.{ .name = "key", .unit = 19.05 });
+    const r = try m.addTracks(c, .{ .name = "keys", .origin = .{ .x = 10, .y = 50 }, .prototype = key, .count = 1, .length = 8, .pitch = 19.05 });
+    _ = try m.insertTile(c, r, 0, key, 1);
+    try m.insertRun(c, r, 1, .{ .style = style, .content = "x" });
+    _ = try m.insertTile(c, r, 2, key, 1);
+    try m.syncLogic();
+    const f = m.trackFlow(c, r).?;
+    try testing.expectEqual(f.items.items.len, f.content.s.len());
+    for (f.items.items, 0..) |it, k| {
+        try testing.expect(it.uid != .none);
+        try testing.expectEqual(it.uid, f.content.s.at(@intCast(k)));
+    }
+    const bytes = try encode(gpa, &m);
+    defer gpa.free(bytes);
+    var back = try decode(gpa, bytes);
+    defer back.deinit();
+    const g = back.trackFlow(c, r).?;
+    try testing.expectEqual(f.items.items.len, g.items.items.len);
+    for (f.items.items, g.items.items) |a, b| try testing.expectEqual(a.uid, b.uid);
+    try testing.expect(!back.upgraded);
 }
