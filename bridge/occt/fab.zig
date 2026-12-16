@@ -20,6 +20,9 @@ pub const Part = struct {
     volume: f64 = 0,
     expected: f64 = 0,
     valid: bool = false,
+    /// Its operation's input hash in the block (`topo.Block.hashOf`): the
+    /// same for the same solid, built or taken from a cache.
+    hash: u64 = 0,
 };
 
 pub const Result = struct {
@@ -75,10 +78,14 @@ pub fn build(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, opts:
     /// Edges rounded once each colour's solid is made (`Fab.edges`); one
     /// that fails is left square and told in `skipped`.
     rounds: []const layout.fab.Round = &.{},
+    /// Solids kept from earlier builds by their operations' input hashes
+    /// (`zparades_occt.ResultCache`, its allocator `gpa`): an operation
+    /// whose inputs are unchanged takes its solid from there, not OCCT.
+    cache: ?*occt.ResultCache = null,
 }) Error!Result {
     var clock = Clock.start();
     var eng: occt.Engine = .{ .gpa = gpa };
-    var b: topo.Block = .init(gpa, .{ .solids = eng.solids() });
+    var b: topo.Block = .init(gpa, .{ .solids = eng.solids(), .cache = if (opts.cache) |c| c.cache() else null });
     defer b.deinit();
     const bp = try layout.fab.program(&b, a, slabs, opts.rounds);
     b.end() catch {
@@ -105,7 +112,7 @@ pub fn build(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, opts:
             v = sh.volume() catch |e| return noted(e);
             ok = sh.valid() catch |e| return noted(e);
         }
-        try parts.append(gpa, .{ .colour = p.colour, .solid = sh.clone(), .volume = v, .expected = p.expected, .valid = ok });
+        try parts.append(gpa, .{ .colour = p.colour, .solid = sh.clone(), .volume = v, .expected = p.expected, .valid = ok, .hash = b.hashOf(p.solid) });
     }
     if (opts.trace) std.debug.print("    {d} slabs, {d} operations built in {d:.0} ms, checked in {d:.0} ms\n", .{ slabs.len, b.program().len, t_build, clock.lap() });
     return .{ .parts = try parts.toOwnedSlice(gpa), .skipped = skipped.items };

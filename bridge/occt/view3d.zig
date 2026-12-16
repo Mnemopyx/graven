@@ -10,6 +10,8 @@ const occt = @import("zparades_occt");
 const solid = occt.solid;
 const layout = @import("graven_layout");
 const fab = @import("fab.zig");
+/// Solids kept between builds by input hash (zparades' block cache).
+pub const ResultCache = occt.ResultCache;
 const Allocator = std.mem.Allocator;
 
 pub const Error = Allocator.Error || error{Occt};
@@ -42,13 +44,18 @@ pub const Mesh = struct {
 /// `slabs` as OCCT solids, meshed within `deflection` mm, moved by
 /// `offset` (where the part sits), appended to `into` (in `a`).
 pub fn meshSlabs(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, offset: [2]f64, deflection: f64, into: *Mesh) Error!void {
-    return meshRounded(gpa, a, slabs, &.{}, offset, deflection, into);
+    return meshRounded(gpa, a, slabs, &.{}, offset, deflection, null, into);
 }
 
 /// `meshSlabs`, with edges rounded (`Fab.edges`) once each colour's solid
 /// is made.
-pub fn meshRounded(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, rounds: []const layout.fab.Round, offset: [2]f64, deflection: f64, into: *Mesh) Error!void {
-    var built = try fab.build(gpa, a, slabs, .{ .rounds = rounds });
+/// `cache`: solids kept from earlier builds (`results`, whose allocator
+/// must be `gpa`): a part whose operations' inputs are unchanged is not
+/// built again, and its faces keep the triangles OCCT gave them.
+pub fn meshRounded(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, rounds: []const layout.fab.Round, offset: [2]f64, deflection: f64, cache: ?*occt.ResultCache, into: *Mesh) Error!void {
+    var built = try fab.build(gpa, a, slabs, .{ .rounds = rounds, .cache = cache });
+    // With a cache, its meshes too, by the solid's input hash.
+    const meshes: ?*MeshCache = if (cache != null) &part_meshes else null;
     defer built.deinit(gpa);
     var kept: std.ArrayList(Mesh.Kept) = .empty;
     errdefer for (kept.items[into.solids.len..]) |k| freeSolid(k.solid);
@@ -62,8 +69,11 @@ pub fn meshRounded(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab,
     var edges: std.ArrayList([2]u32) = .empty;
     try edges.appendSlice(a, into.edges);
     for (built.parts) |*p| {
-        const m = solid.mesh.mesh(gpa, &p.solid, deflection, 0.6) catch |e| return occtErr(e);
-        defer m.deinit(gpa);
+        const m = if (meshes) |mc| try mc.meshOf(gpa, a, p, deflection) else blk: {
+            const got = solid.mesh.mesh(gpa, &p.solid, deflection, 0.6) catch |e| return occtErr(e);
+            defer got.deinit(gpa);
+            break :blk try PartMesh.copy(a, got.xyz, got.idx, got.edges);
+        };
         const n_verts = m.xyz.len / 3;
         const n_tris = m.idx.len / 3;
         const base: u32 = @intCast(pos.items.len);
@@ -77,6 +87,83 @@ pub fn meshRounded(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab,
     }
     into.* = .{ .pos = pos.items, .tris = tris.items, .colour = colour.items, .edges = edges.items, .skipped = into.skipped + built.skipped.len, .solids = kept.items };
 }
+
+/// A part's mesh, where it was made (OCCT's arrays, copied).
+const PartMesh = struct {
+    xyz: []const f32,
+    idx: []const u32,
+    edges: []const u32,
+
+    fn copy(a: Allocator, xyz: []const f32, idx: []const u32, edges: []const u32) Allocator.Error!PartMesh {
+        return .{ .xyz = try a.dupe(f32, xyz), .idx = try a.dupe(u32, idx), .edges = try a.dupe(u32, edges) };
+    }
+};
+
+/// Parts' meshes kept by their solid's input hash and the deflection:
+/// meshing (OCCT's, then the arrays read out) costs more than a cached
+/// solid, so a part whose operations are unchanged is not meshed again.
+/// The least recently used dropped past `max`. Safe between threads.
+pub const MeshCache = struct {
+    max: usize = 256,
+    map: std.AutoHashMapUnmanaged(u64, struct { mesh: PartMesh, used: u64 }) = .empty,
+    tick: u64 = 0,
+    lock: std.atomic.Mutex = .unlocked,
+    hits: u64 = 0,
+    misses: u64 = 0,
+
+    const gpa = std.heap.c_allocator;
+
+    /// Part `p`'s mesh within `deflection` (kept, or made and kept), in `a`.
+    fn meshOf(mc: *MeshCache, mgpa: Allocator, a: Allocator, p: *fab.Part, deflection: f64) Error!PartMesh {
+        const key = std.hash.Wyhash.hash(p.hash, std.mem.asBytes(&deflection));
+        {
+            mc.hold();
+            defer mc.lock.unlock();
+            if (mc.map.getPtr(key)) |e| {
+                mc.tick += 1;
+                e.used = mc.tick;
+                mc.hits += 1;
+                return PartMesh.copy(a, e.mesh.xyz, e.mesh.idx, e.mesh.edges);
+            }
+            mc.misses += 1;
+        }
+        const got = solid.mesh.mesh(mgpa, &p.solid, deflection, 0.6) catch |e| return occtErr(e);
+        defer got.deinit(mgpa);
+        mc.hold();
+        defer mc.lock.unlock();
+        if (!mc.map.contains(key)) keep: {
+            const kept = PartMesh.copy(gpa, got.xyz, got.idx, got.edges) catch break :keep;
+            if (mc.map.count() >= mc.max) mc.dropOldest();
+            mc.tick += 1;
+            mc.map.put(gpa, key, .{ .mesh = kept, .used = mc.tick }) catch free(kept);
+        }
+        return PartMesh.copy(a, got.xyz, got.idx, got.edges);
+    }
+
+    fn hold(mc: *MeshCache) void {
+        while (!mc.lock.tryLock()) std.atomic.spinLoopHint();
+    }
+
+    fn free(m: PartMesh) void {
+        gpa.free(m.xyz);
+        gpa.free(m.idx);
+        gpa.free(m.edges);
+    }
+
+    fn dropOldest(mc: *MeshCache) void {
+        var oldest: ?u64 = null;
+        var at: u64 = std.math.maxInt(u64);
+        var it = mc.map.iterator();
+        while (it.next()) |e| if (e.value_ptr.used < at) {
+            at = e.value_ptr.used;
+            oldest = e.key_ptr.*;
+        };
+        if (oldest) |k| if (mc.map.fetchRemove(k)) |kv| free(kv.value.mesh);
+    }
+};
+
+/// The meshes `meshRounded` keeps when given a solid cache.
+pub var part_meshes: MeshCache = .{};
 
 /// A 3D reference file's surface (STEP), meshed within `deflection` mm,
 /// in the file's own axes (mm), one colour: what `placeInstances` copies.

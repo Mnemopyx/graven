@@ -59,6 +59,7 @@ v1 (`lib/engine`) was deleted on 2026-11-16 (step 5 of the route onto v2); glyph
 - Crash recovery by a recovery log in the work folder (built 2026-12-14, below); the archive and staged save (built 2026-12-14, below).
 - Archive entries as action programs, stage 1 (2026-12-16): one literal make action per entry, opened by replay; archive version 2 (docs/saving.md).
 - Stage 2 (2026-12-16): a sheet entry is `sheet.make` + its core table's program (`sheet.table`) + its cells (`sheet.cell`); archive version 3 (docs/saving.md).
+- Stage 3 (2026-12-16): Part Design solids and their meshes cached by input hash (zparades block `Cache`, OCCT `ResultCache`); a 3D rebuild after an edit or undo reuses every unchanged solid (docs/saving.md).
 - History limits, plus the `graven dump` and `graven compact` commands.
 
 ### GUI editor (`apps/gui`, about 12,000 lines)

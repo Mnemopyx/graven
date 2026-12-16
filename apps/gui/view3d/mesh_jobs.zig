@@ -50,6 +50,12 @@ const MeshSlot = struct {
 
 var mesh_slots: [4]MeshSlot = @splat(.{});
 
+/// Parts' solids kept between 3D builds by their operations' input hashes
+/// (zparades' block cache, stage 3 of the action-program save, 2026-12-16):
+/// an edit rebuilds only the parts whose operations it changes, and undo
+/// or a second view of the same parts takes them from here.
+pub var part_results: occt3d.ResultCache = .{ .gpa = std.heap.c_allocator };
+
 var mesh_tick: u64 = 0;
 
 /// The slot holding source `src`'s mesh, if one does.
@@ -109,7 +115,7 @@ const MeshJob = struct {
         var clock = Clock.start();
         for (job.parts) |pt| {
             const from = job.result.tris.len;
-            occt3d.meshRounded(std.heap.c_allocator, a, pt.slabs, pt.rounds, pt.offset, job.tolerance, &job.result) catch {
+            occt3d.meshRounded(std.heap.c_allocator, a, pt.slabs, pt.rounds, pt.offset, job.tolerance, &part_results, &job.result) catch {
                 job.failed = a.dupe(u8, occt3d.lastError()) catch "OCCT failed";
                 break;
             };
