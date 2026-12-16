@@ -1967,6 +1967,32 @@ pub const Layer = struct {
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
     name: []const u8,
+    /// Its look before looks moved onto core (`LogicStore.looks`): read
+    /// from older files, never written (conversion, goes when the move
+    /// onto core is done).
+    old_visible: bool = true,
+    old_locked: bool = false,
+    old_opacity: f64 = 1,
+    old_blend: Blend = .normal,
+    old_output: Output = .print,
+    old_hidden: tags_.Tags = .{},
+    pub const file_names = .{
+        .old_visible = "visible",
+        .old_locked = "locked",
+        .old_opacity = "opacity",
+        .old_blend = "blend",
+        .old_output = "output",
+        .old_hidden = "hidden",
+    };
+
+    pub fn oldLook(l: Layer) LayerLook {
+        return .{ .visible = l.old_visible, .locked = l.old_locked, .opacity = l.old_opacity, .blend = l.old_blend, .output = l.old_output, .hidden = l.old_hidden };
+    }
+};
+
+/// A layer's look: kept by the layer's core ID in a core facet
+/// (`LogicStore.looks`), saved with the layer in `LogicFile`.
+pub const LayerLook = struct {
     visible: bool = true,
     locked: bool = false,
     /// 0 (clear) to 1.
@@ -3725,6 +3751,8 @@ pub const LogicStore = struct {
     /// made for every object before writing (`Model.makeFallbacks`), and
     /// kept as read for an object of a kind this one does not know.
     fallback: std.AutoHashMapUnmanaged(CoreId, Fallback) = .empty,
+    /// Each layer's look, by the layer's core ID (none: the default).
+    looks: @import("graven_core").Facet(LayerLook) = .{},
 
     pub const File = LogicFile;
 
@@ -3762,7 +3790,7 @@ pub const LogicStore = struct {
                         .pending_move = fb.moved,
                     };
                 }
-                l.* = .{ .id = lid, .objects = members };
+                l.* = .{ .id = lid, .objects = members, .look = v.looks.get(lid) orelse .{} };
             }
             out.* = .{ .id = id, .layers = layers };
         }
@@ -3775,6 +3803,7 @@ pub const LogicStore = struct {
             try st.s.createSpace(a, sp.id, .full);
             for (sp.layers, 0..) |l, i| {
                 try st.s.addLayer(a, sp.id, @intCast(i), l.id);
+                if (l.look) |look| try st.looks.set(a, l.id, look);
                 for (l.old_members, 0..) |mb, j| try st.s.add(a, l.id, @intCast(j), mb.id, mb.kind);
                 for (l.objects, 0..) |mb, j| {
                     // A kind this Graven does not know is kept, by name,
@@ -3812,6 +3841,8 @@ pub const LogicFile = struct {
     pub const OfSpace = struct { id: CoreId, layers: []const OfLayer };
     pub const OfLayer = struct {
         id: CoreId,
+        /// Its look (absent in files from before looks moved here).
+        look: ?LayerLook = null,
         /// Its objects in order (bottom first).
         objects: []const OfMember = &.{},
         /// From files of 16 Dec before kinds were written by name: read,
@@ -5770,16 +5801,51 @@ pub const Model = struct {
         m.revision += 1;
     }
 
-    /// Changes a layer's settings (not its ID).
-    pub fn setLayer(m: *Model, space: usize, index: usize, layer: Layer) Error!void {
+    /// Layer `index` of space `space`'s look (`LogicStore.looks`).
+    pub fn layerLook(m: *const Model, space: usize, index: usize) LayerLook {
+        const l = m.spaces.items[space].layers.items[index];
+        return m.logic.looks.get(l.uid) orelse .{};
+    }
+
+    /// The look of the layer `id` names in space `space` (`.none`: its
+    /// base layer).
+    pub fn layerLookOf(m: *const Model, space: usize, id: ObjectId) LayerLook {
+        const sp = m.spaces.items[space];
+        const want = if (id == .none) sp.base_layer else id;
+        const i = sp.layerIndex(want) orelse return .{};
+        return m.layerLook(space, i);
+    }
+
+    /// Changes a layer's name and look (not its ID).
+    pub fn setLayer(m: *Model, space: usize, index: usize, name: []const u8, look: LayerLook) Error!void {
         const list = m.spaces.items[space].layers.items;
         if (index >= list.len) return error.NoSuchLayer;
-        if (!(layer.opacity >= 0 and layer.opacity <= 1)) return error.BadSize;
-        var l = layer;
-        l.id = list[index].id;
-        if (!std.mem.eql(u8, l.name, list[index].name)) l.name = try m.a().dupe(u8, layer.name);
-        list[index] = l;
+        if (!(look.opacity >= 0 and look.opacity <= 1)) return error.BadSize;
+        if (!std.mem.eql(u8, name, list[index].name)) list[index].name = try m.a().dupe(u8, name);
+        _ = try m.giveUids();
+        m.logic.looks.set(m.a(), list[index].uid, look) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return error.NoSuchLayer,
+        };
         m.revision += 1;
+    }
+
+    /// On opening a file from before layers' looks moved onto core
+    /// (2026-12-16): each layer's look from its own old fields. Whether
+    /// any had one. Conversion: goes when the move onto core is done.
+    pub fn looksFromOld(m: *Model) Allocator.Error!bool {
+        var any = false;
+        for (m.spaces.items) |sp| for (sp.layers.items) |l| {
+            if (l.uid == .none or m.logic.looks.get(l.uid) != null) continue;
+            const look = l.oldLook();
+            if (std.meta.eql(look, LayerLook{})) continue;
+            m.logic.looks.set(m.a(), l.uid, look) catch |e| switch (e) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => continue,
+            };
+            any = true;
+        };
+        return any;
     }
 
     /// Moves a layer one place up (toward the top) or down the stack;
@@ -12282,13 +12348,14 @@ pub const Model = struct {
         var out: std.ArrayList(LayerIssue) = .empty;
         errdefer out.deinit(gpa);
         for (m.spaces.items, 0..) |sp, si| {
-            for (sp.layers.items, 0..) |l, li| {
+            for (0..sp.layers.items.len) |li| {
+                const l = m.layerLook(si, li);
                 if (!l.output.blends() and (l.opacity < 1 or l.blend != .normal) and m.layerUsed(si, li))
                     try out.append(gpa, .{ .space = si, .layer = li, .kind = .blend_ignored });
             }
             for (sp.images.items, 0..) |im, ii| {
                 const li = sp.layerIndex(m.layerOf(si, im.uid)) orelse continue;
-                if (sp.layers.items[li].output == .print and im.dpi() < min_print_dpi)
+                if (m.layerLook(si, li).output == .print and im.dpi() < min_print_dpi)
                     try out.append(gpa, .{ .space = si, .layer = li, .kind = .low_resolution, .image = ii });
             }
         }
@@ -17317,10 +17384,9 @@ test "layers: a background image under a panel, and blending on an engrave layer
     try std.testing.expectEqualStrings("Layer2", m.spaces.items[0].layers.items[bg].name);
     const at = try m.moveLayer(0, bg, false);
     try std.testing.expectEqual(0, at);
-    var l = m.spaces.items[0].layers.items[0];
-    l.name = "Background";
+    var l = m.layerLook(0, 0);
     l.opacity = 0.5;
-    try m.setLayer(0, 0, l);
+    try m.setLayer(0, 0, "Background", l);
     const bg_id = m.spaces.items[0].layers.items[0].id;
     // An image 400 × 200 px placed 100 mm wide: 50 mm tall, 101.6 dpi.
     const im = try m.addImage(0, "photo.png", "not decoded here", .png, 400, 200, .{ .x0 = 0, .y0 = 0, .x1 = 100, .y1 = 50 }, bg_id);
@@ -17340,10 +17406,10 @@ test "layers: a background image under a panel, and blending on an engrave layer
     }
     // Set to engrave, the half-opaque layer is flagged; resolution is not
     // checked for engraving here.
-    l = m.spaces.items[0].layers.items[0];
+    l = m.layerLook(0, 0);
     l.output = .engrave;
     l.blend = .multiply;
-    try m.setLayer(0, 0, l);
+    try m.setLayer(0, 0, "Background", l);
     {
         const issues = try m.layerIssues(std.testing.allocator);
         defer std.testing.allocator.free(issues);

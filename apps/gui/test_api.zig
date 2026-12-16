@@ -131,6 +131,10 @@ pub const testing_api = struct {
         if (doc.shown_space >= doc.state.model.spaces.items.len) return &.{};
         return doc.state.model.spaces.items[doc.shown_space].layers.items;
     }
+    /// Layer `li` of the shown space's look.
+    pub fn shownLayerLook(li: usize) layout.model.LayerLook {
+        return doc.state.model.layerLook(doc.shown_space, li);
+    }
     /// Whether the view's own layer named `name` (`grid`, `axes`,
     /// `guides` …) is shown, and how many document layers lie below it
     /// (`maxInt(u16)`: above them all).

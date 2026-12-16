@@ -501,9 +501,9 @@ const handlers_styles = [_]app.ButtonHandler{
             const li: usize = @intCast(arg);
             const list = doc.state.model.spaces.items[doc.shown_space].layers.items;
             if (li >= list.len) return;
-            var l = list[li];
-            l.visible = !l.visible;
-            app.act(.setLayer, .{ doc.shown_space, li, l }) catch {};
+            var look = doc.state.model.layerLook(doc.shown_space, li);
+            look.visible = !look.visible;
+            app.act(.setLayer, .{ doc.shown_space, li, list[li].name, look }) catch {};
         }
     }.f),
     app.handler("layers-palette.*.choose", struct {

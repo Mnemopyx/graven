@@ -2307,8 +2307,8 @@ test "the ribbon's Layers panel shows the view's layers, top first; an eye hides
     try r.press("layers-palette.layer2.shown");
     try r.frames(2);
     ls = api.shownLayers();
-    try std.testing.expect(!ls[1].visible);
-    try std.testing.expect(ls[2].visible);
+    try std.testing.expect(!api.shownLayerLook(1).visible);
+    try std.testing.expect(api.shownLayerLook(2).visible);
     // Layer3, shown first, dragged by its grip (at its row's right end)
     // below Layer1: to the bottom of the stack.
     const top = try r.rectOf("layers-palette.layer3.choose");

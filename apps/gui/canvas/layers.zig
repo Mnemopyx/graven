@@ -147,11 +147,12 @@ pub fn layersList(space: usize) void {
         const l = sp.layers.items[li];
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = li });
         defer row.deinit();
-        var vis = l.visible;
+        const look = doc.state.model.layerLook(space, li);
+        var vis = look.visible;
         if (app.tcheckbox(@src(), &vis, null, .{ .id_extra = li })) {
-            var nl = l;
+            var nl = look;
             nl.visible = vis;
-            app.act(.setLayer, .{ space, li, nl }) catch {};
+            app.act(.setLayer, .{ space, li, l.name, nl }) catch {};
         }
         var flagged = false;
         for (doc.state.layer_issues) |iss| {
@@ -159,7 +160,7 @@ pub fn layersList(space: usize) void {
         }
         var buf: [96]u8 = undefined;
         const active = l.id == newObjectLayer();
-        const text = std.fmt.bufPrint(&buf, "{s}{s}{s}{s}", .{ l.name, if (l.locked) ui_labels.get("layers.locked-mark") else "", if (active) ui_labels.get("layers.new-objects-mark") else "", if (flagged) ui_labels.get("layers.flagged-mark") else "" }) catch l.name;
+        const text = std.fmt.bufPrint(&buf, "{s}{s}{s}{s}", .{ l.name, if (look.locked) ui_labels.get("layers.locked-mark") else "", if (active) ui_labels.get("layers.new-objects-mark") else "", if (flagged) ui_labels.get("layers.flagged-mark") else "" }) catch l.name;
         app.keyButtonText(@src(), text, @intCast(li), .{ .id_extra = li, .expand = .horizontal, .color_text = if (flagged) .{ .color = app.colors.overflow } else null });
     }
     app.keyButton(@src(), "add-layer", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
@@ -172,9 +173,10 @@ pub fn layerProperties(space: usize, li: usize) !void {
     defer app.popGroup(saved_group);
     const sp = doc.state.model.spaces.items[space];
     if (li >= sp.layers.items.len) return;
-    var l = sp.layers.items[li];
+    const lay = sp.layers.items[li];
+    var l = doc.state.model.layerLook(space, li);
     var changed = false;
-    app.propText("Name", "{s}", .{l.name}, 1);
+    app.propText("Name", "{s}", .{lay.name}, 1);
     app.propText("Place", "{d} of {d}, from the bottom", .{ li + 1, sp.layers.items.len }, 2);
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 3 });
@@ -248,8 +250,8 @@ pub fn layerProperties(space: usize, li: usize) !void {
             }
         }
     }
-    if (changed) try app.act(.setLayer, .{ space, li, l });
-    app.propText("New objects", "{s}", .{if (l.id == newObjectLayer()) "go on this layer" else "go elsewhere"}, 8);
+    if (changed) try app.act(.setLayer, .{ space, li, lay.name, l });
+    app.propText("New objects", "{s}", .{if (lay.id == newObjectLayer()) "go on this layer" else "go elsewhere"}, 8);
     layerFlags(space, li, 9);
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
@@ -317,7 +319,7 @@ pub fn layersPalette() void {
                 before = k;
             }
             const name, const visible, const chosen, const arg: i32 = switch (e) {
-                .doc => |li| .{ sp.layers.items[li].name, sp.layers.items[li].visible, doc.chosen_view_layer == null and sp.layers.items[li].id == newObjectLayer(), @intCast(li) },
+                .doc => |li| .{ sp.layers.items[li].name, doc.state.model.layerLook(space, li).visible, doc.chosen_view_layer == null and sp.layers.items[li].id == newObjectLayer(), @intCast(li) },
                 .view => |v| .{ v.label(), v.shown(), doc.chosen_view_layer == v, -1 - @as(i32, @backingInt(v)) },
             };
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .background = true, .color_fill = .{ .color = if (chosen) dvui.themeGet().color(.highlight, .fill) else dvui.themeGet().color(.window, .fill) }, .corners = .all(3), .margin = .{ .y = 1, .h = 1 } });
@@ -346,7 +348,7 @@ pub fn layersPalette() void {
                     bw.init(@src(), .{}, .{ .expand = .horizontal, .id_extra = id_extra, .tag = tag, .padding = .{ .x = 4, .w = 4, .y = 3, .h = 4 }, .margin = .all(0), .background = false, .gravity_y = 0.5 });
                     bw.processEvents();
                     var buf: [96]u8 = undefined;
-                    const text = std.fmt.bufPrint(&buf, "{s}{s}", .{ name, if (sp.layers.items[li].locked) " (locked)" else "" }) catch name;
+                    const text = std.fmt.bufPrint(&buf, "{s}{s}", .{ name, if (doc.state.model.layerLook(space, li).locked) " (locked)" else "" }) catch name;
                     dvui.labelNoFmt(@src(), text, .{}, .{ .padding = .all(0), .margin = .all(0), .color_text = dim });
                     if (bw.clicked()) app.pushButtonEvent(tag, arg);
                     bw.deinit();
@@ -497,7 +499,7 @@ pub fn layerOpen(space: usize, id: layout.model.ObjectId) bool {
     if (space >= doc.state.model.spaces.items.len) return true;
     const sp = doc.state.model.spaces.items[space];
     const li = sp.layerIndex(id) orelse return true;
-    const l = sp.layers.items[li];
+    const l = doc.state.model.layerLook(space, li);
     return l.visible and !l.locked;
 }
 
@@ -644,8 +646,8 @@ fn drawFlowMarksLayer(area: dvui.Rect.Physical, space: usize) void {
         const pi = doc.state.model.parentAt(k);
         if (doc.state.model.spaceOfParent(pi) != space) continue;
         const lid = if (pi.panelIndex()) |i| panelLayer(i) else sp.base_layer;
-        const visible = for (sp.layers.items) |l| {
-            if (l.id == lid) break l.visible;
+        const visible = for (sp.layers.items, 0..) |l, li| {
+            if (l.id == lid) break doc.state.model.layerLook(space, li).visible;
         } else true;
         if (!visible) continue;
         canvas_select.drawThreads(area, pi, &doc.state.solved.items[k]);
@@ -692,7 +694,7 @@ pub fn layerFlags(space: usize, li: usize, n: usize) void {
     for (doc.state.layer_issues) |iss| {
         if (iss.space != space or iss.layer != li) continue;
         const sp = doc.state.model.spaces.items[space];
-        const l = sp.layers.items[li];
+        const l = doc.state.model.layerLook(space, li);
         var buf: [160]u8 = undefined;
         const text = switch (iss.kind) {
             .blend_ignored => std.fmt.bufPrint(&buf, "Opacity and blending mean nothing to {s}: what is made ignores them.", .{@tagName(l.output)}) catch "",

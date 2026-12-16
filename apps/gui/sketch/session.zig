@@ -92,16 +92,16 @@ fn sketchLayer(space: usize, sketch: usize, at: geom.Point) ?usize {
 fn layerHidden(space: usize, li: ?usize) Tags {
     const i = li orelse return .{};
     if (space >= doc.state.model.spaces.items.len or i >= doc.state.model.spaces.items[space].layers.items.len) return .{};
-    return doc.state.model.spaces.items[space].layers.items[i].hidden;
+    return doc.state.model.layerLook(space, i).hidden;
 }
 
 /// Layer `li` of space `space` hides `hidden`: one step of the document's.
 fn setLayerHidden(space: usize, li: usize, hidden: Tags) void {
     if (space >= doc.state.model.spaces.items.len or li >= doc.state.model.spaces.items[space].layers.items.len) return;
-    var l = doc.state.model.spaces.items[space].layers.items[li];
+    var l = doc.state.model.layerLook(space, li);
     if (l.hidden.eql(hidden)) return;
     l.hidden = hidden;
-    app.act(.setLayer, .{ space, li, l }) catch {};
+    app.act(.setLayer, .{ space, li, doc.state.model.spaces.items[space].layers.items[li].name, l }) catch {};
 }
 
 /// The layer of the sketch being edited.

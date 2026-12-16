@@ -44,7 +44,7 @@ A store of spaces. Each space has:
 
 Each **layer** belongs to one space and holds its **members** as a sequence of object Ids. Each **object** is in exactly one layer and has one kind. An object may itself be a space (nesting), and a space may never contain itself.
 
-Layers are part of a space, not a concept of their own: a layer is an ordered partition of one space's contents (Mnemopyx's question, 2026-12-16). A layer's look (name, visibility, lock, opacity, blend, output, hidden tags) is not in core. It stays in Graven's `model.Layer` for now and is to become a styling facet keyed by the layer's Id.
+Layers are part of a space, not a concept of their own: a layer is an ordered partition of one space's contents (Mnemopyx's question, 2026-12-16). A layer's look (visibility, lock, opacity, blend, output, hidden tags: `LayerLook`) is a core facet keyed by the layer's Id (`LogicStore.looks`, a `Facet(LayerLook)`), saved with the layer in `LogicFile` (`look`), read through `Model.layerLook` and changed only by the `setLayer` action. Its name stays in `model.Layer` until core has text.
 
 Proposed and awaiting Mnemopyx: every space has at least one layer (its base layer, made with the space, never removed), and how many layers a space may have is policy beside admission (one for a sketch's own space or a flow's galley).
 
@@ -67,7 +67,7 @@ spaces: [ { id, layers: [ { id, members: [ { id, kind } ] } ] } ]
 Spaces are sorted by Id, layers bottom first, and members in order. `kind` is written as its tag name.
 
 ### Facet (`lib/core/facet/`)
-`Facet(T)` holds plain values (no pointers) attached by Id. `node.zig` is a structured facet: a flat tree of named nodes with typed attributes, which may name cells by row and column Ids. **Used by:** a sheet's imported extras (conditional formats, validations and the like, written back on export). **Planned:** layer looks, positions (`Facet(Placement)`).
+`Facet(T)` holds plain values (no pointers) attached by Id. `node.zig` is a structured facet: a flat tree of named nodes with typed attributes, which may name cells by row and column Ids. **Used by:** a sheet's imported extras (conditional formats, validations and the like, written back on export). **Used by:** layer looks (`Facet(LayerLook)`). **Planned:** positions (`Facet(Placement)`).
 
 ### Codec (`lib/core/codec.zig`)
 Writes action arguments by reflection: integers and enums little-endian, a union as its tag then its payload, a slice as its length then its items, a struct as its fields in order.
@@ -77,7 +77,7 @@ Writes action arguments by reflection: integers and enums little-endian, a union
 | Kind | Identity | Container and order | Looks and place | On core? |
 |---|---|---|---|---|
 | Space (canvas, frame, sketch's own, galley, page) | ObjectId + core Id | Spaces store | `Space` fields | Containment and layers: yes |
-| Layer | ObjectId + core Id | Spaces store (order) | `model.Layer` | Order and membership: yes; looks: no (facet planned) |
+| Layer | ObjectId + core Id | Spaces store (order) | look: core facet; name: `model.Layer` | Order, membership and look: yes; name: no (needs core text) |
 | Panel | ObjectId + core Id | Spaces store (its layer); `Model.panels` list | `Panel` fields | Membership: yes |
 | Space-held objects (the `LogicKind` lists) | ObjectId + core Id | Spaces store (its layer); the space's list | Their own fields | Membership: yes |
 | Sheet | ObjectId (workbook sheet keys) | project workbooks | sheet style | Cells, merges, ranges: Table |
@@ -90,7 +90,7 @@ ObjectId is being retired kind by kind as core Ids take over (Mnemopyx chose "Co
 | Feature | Rests on | State |
 |---|---|---|
 | Layers: order, add, remove, move, put an object on one | Spaces | Built |
-| Layer looks (visible, lock, opacity, blend, output) | `model.Layer` | Built; facet planned |
+| Layer looks (visible, lock, opacity, blend, output, hidden) | `LogicStore.looks` (core facet) | Built |
 | Objects in spaces, nesting (panels or groups as spaces) | Spaces | Membership built; nesting not used yet |
 | What a space may hold | Spaces `admits` | In core; Graven admits every kind for now |
 | Undo and redo of all of the above | Actions, recorded Ids, checkpoint | Built |

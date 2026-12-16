@@ -521,13 +521,13 @@ pub fn importImageFile(path: []const u8) ?usize {
 /// made at the top of its stack if it has none.
 fn referenceLayer() ?layout.model.ObjectId {
     if (doc.shown_space >= doc.state.model.spaces.items.len) return null;
-    for (doc.state.model.spaces.items[doc.shown_space].layers.items) |l| {
-        if (std.mem.eql(u8, l.name, "References") and l.output == .none) return l.id;
+    for (doc.state.model.spaces.items[doc.shown_space].layers.items, 0..) |l, li| {
+        if (std.mem.eql(u8, l.name, "References") and doc.state.model.layerLook(doc.shown_space, li).output == .none) return l.id;
     }
     const li = app.act(.addLayer, .{ doc.shown_space, @as([]const u8, "References") }) catch return null;
-    var l = doc.state.model.spaces.items[doc.shown_space].layers.items[li];
-    l.output = .none;
-    app.act(.setLayer, .{ doc.shown_space, li, l }) catch return null;
+    var look = doc.state.model.layerLook(doc.shown_space, li);
+    look.output = .none;
+    app.act(.setLayer, .{ doc.shown_space, li, @as([]const u8, "References"), look }) catch return null;
     return doc.state.model.spaces.items[doc.shown_space].layers.items[li].id;
 }
 

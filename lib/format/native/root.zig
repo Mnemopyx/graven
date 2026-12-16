@@ -547,6 +547,9 @@ fn finishDecoded(m: *model.Model) Error!void {
     if (from_file) m.layersFromLogic();
     try m.syncLogic();
     if (!from_file and try m.layersFromOld()) m.upgraded = true;
+    // Layers' looks from their own fields, in files from before they
+    // moved onto core (2026-12-16).
+    if (try m.looksFromOld()) m.upgraded = true;
     // Moves an older Graven made to objects it did not handle.
     if (m.applyPendingMoves()) m.upgraded = true;
     // Sheets' formulas: their texts as saved are as printed from their
@@ -1294,4 +1297,20 @@ test "a length in a unit a newer Graven added reads as its size in mm" {
     const known = try encodeValue(std.testing.allocator, model.Length, .{ .mm = 25.4, .value = 1, .unit = .in });
     defer std.testing.allocator.free(known);
     try std.testing.expectEqual(model.Length{ .mm = 25.4, .value = 1, .unit = .in }, try decodeValue(arena.allocator(), model.Length, known));
+}
+
+test "a layer's look is kept on core and reads back" {
+    const gpa = testing.allocator;
+    var m: model.Model = .init(gpa);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const li = try m.addLayer(0, "Guides");
+    try m.setLayer(0, li, "Guides", .{ .visible = false, .locked = true, .opacity = 0.25, .blend = .screen, .output = .none });
+    const bytes = try encode(gpa, &m);
+    defer gpa.free(bytes);
+    var back = try decode(gpa, bytes);
+    defer back.deinit();
+    const look = back.layerLook(0, li);
+    try testing.expectEqual(model.LayerLook{ .visible = false, .locked = true, .opacity = 0.25, .blend = .screen, .output = .none }, look);
+    try testing.expectEqualStrings("Guides", back.spaces.items[0].layers.items[li].name);
 }

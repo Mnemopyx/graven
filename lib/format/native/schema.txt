@@ -810,12 +810,12 @@ model.Layer struct
   id: id u32
   uid: id u128
   name: bytes
-  visible: bool
-  locked: bool
-  opacity: f64
-  blend: model.Blend
-  output: model.Output
-  hidden: tags.Tags
+  visible: bool (read only: old_visible)
+  locked: bool (read only: old_locked)
+  opacity: f64 (read only: old_opacity)
+  blend: model.Blend (read only: old_blend)
+  output: model.Output (read only: old_output)
+  hidden: tags.Tags (read only: old_hidden)
 
 model.Blend enum
   | normal
@@ -2115,8 +2115,17 @@ model.LogicFile.OfSpace struct
 
 model.LogicFile.OfLayer struct
   id: id u128
+  look: ?model.LayerLook
   objects: []model.LogicFile.OfMember
   members: []model.LogicFile.OldMember (read only: old_members)
+
+model.LayerLook struct
+  visible: bool
+  locked: bool
+  opacity: f64
+  blend: model.Blend
+  output: model.Output
+  hidden: tags.Tags
 
 model.LogicFile.OfMember struct
   id: id u128

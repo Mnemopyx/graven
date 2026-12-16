@@ -433,10 +433,11 @@ pub fn drawSpace(area: dvui.Rect.Physical, space: usize, depth: usize) void {
 /// Layer `li` of space `space`, at its opacity (nothing when hidden).
 pub fn drawSpaceLayer(area: dvui.Rect.Physical, space: usize, depth: usize, li: usize) void {
     const l = doc.state.model.spaces.items[space].layers.items[li];
-    if (!l.visible) return;
-    const prev = dvui.alpha(@floatCast(l.opacity));
+    const look = doc.state.model.layerLook(space, li);
+    if (!look.visible) return;
+    const prev = dvui.alpha(@floatCast(look.opacity));
     defer dvui.alphaSet(prev);
-    canvas_images.drawImages(area, space, l.id, l.blend);
+    canvas_images.drawImages(area, space, l.id, look.blend);
     if (li == 0) app.drawGenerated(area, space);
     placed_models.drawModels(area, space, l.id);
     canvas_figures.drawFigurePlaces(area, space, l.id);
