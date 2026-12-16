@@ -118,6 +118,43 @@ pub const Resolved = struct {
         r.* = undefined;
     }
 
+    /// All it says (the face table, each style's faces by role, the
+    /// substitutions, the plain faces), hashed: two that hash the same set
+    /// every legend the same.
+    pub fn hash(r: *const Resolved) u64 {
+        var h = std.hash.Wyhash.init(0);
+        for (r.faces.items) |f| h.update(std.mem.asBytes(&@intFromPtr(f)));
+        const roles = struct {
+            fn f(hh: *std.hash.Wyhash, list: []const RoleFace) void {
+                hh.update(std.mem.asBytes(&list.len));
+                for (list) |rf| {
+                    hh.update(rf.role);
+                    hh.update(&.{0});
+                    hh.update(std.mem.asBytes(&rf.face));
+                }
+            }
+        }.f;
+        for (r.styles.items) |st| {
+            h.update(std.mem.asBytes(&st.id));
+            roles(&h, st.faces);
+        }
+        roles(&h, r.plain.items);
+        for (r.substitutions.items) |s| {
+            h.update(std.mem.asBytes(&s.style));
+            h.update(s.wanted.family);
+            h.update(&.{0});
+            h.update(s.wanted.style);
+            h.update(&.{0});
+            if (s.got) |g| {
+                h.update(g.family);
+                h.update(&.{0});
+                h.update(g.style);
+            }
+            h.update(&.{1});
+        }
+        return h.final();
+    }
+
     /// Style `id`'s own faces (none for a style it does not have).
     pub fn of(r: *const Resolved, id: StyleId) []const RoleFace {
         for (r.styles.items) |st| if (st.id == id) return st.faces;

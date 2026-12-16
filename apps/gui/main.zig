@@ -3346,6 +3346,19 @@ fn resolveFonts(labels: *layout.Labels) void {
     // italic from its family.
     const default_name: ?layout.model.FontName = if (doc.state.fonts.len > 0) .{ .family = doc.state.fonts[doc.state.font_choice].family, .style = doc.state.fonts[doc.state.font_choice].style } else null;
     const next = layout.fonts.resolveWith(doc.state.gpa, &doc.state.model, cat, doc.state.faces[0], default_name) catch return;
+    const next_hash = next.hash();
+    // The same faces for every style as before (an edit to the text, not
+    // to fonts): the labels' renders and the glyph atlas stay; clearing
+    // them made each key in a long flow set all of it again.
+    if (!doc_changed and doc.resolved != null and next_hash == doc.resolved_hash and doc.resolved_gen == fontwin.generation) {
+        if (doc.resolved) |*old| old.deinit();
+        doc.resolved = next;
+        doc.resolved_rev = doc.state.model.revision;
+        labels.resolved = &doc.resolved.?;
+        labels.faces = doc.resolved.?.faces.items;
+        return;
+    }
+    doc.resolved_hash = next_hash;
     if (doc_changed) doc.state.placed_rev = std.math.maxInt(u64);
     if (doc.resolved) |*old| old.deinit();
     facesChanged();

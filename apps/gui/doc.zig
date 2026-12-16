@@ -81,6 +81,7 @@ const Parked = struct {
     resolved: @TypeOf(resolved),
     resolved_rev: @TypeOf(resolved_rev),
     resolved_gen: @TypeOf(resolved_gen),
+    resolved_hash: @TypeOf(resolved_hash),
     doc_fonts: @TypeOf(doc_fonts),
     doc_fonts_for: @TypeOf(doc_fonts_for),
     doc_fonts_loaded: @TypeOf(doc_fonts_loaded),
@@ -327,6 +328,10 @@ pub var resolved_rev: u64 = std.math.maxInt(u64);
 /// The font index's generation they were resolved against: a scan, an
 /// install or a removal makes a new one (see fontwin.generation).
 pub var resolved_gen: u32 = 0;
+
+/// What `resolved` says (`Resolved.hash`): a re-resolve that says the same
+/// keeps the labels' renders and the glyph atlas.
+pub var resolved_hash: u64 = 0;
 
 /// Glyph rasters from distance fields, for drawing text (see glyphs.zig).
 /// Keyed by face: cleared whenever the faces change.

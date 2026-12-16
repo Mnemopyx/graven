@@ -40,6 +40,8 @@ pub const Face = struct {
     arena: std.heap.ArenaAllocator,
     /// `weightOf`'s measures, by `WeightRef`, once measured.
     weights: [2]??f64 = .{ null, null },
+    /// `capHeight`, once measured (asked for every line set).
+    cap: ??f64 = null,
 
     /// Loads face `index` from a copy of `bytes`; the caller keeps its own.
     /// WOFF and WOFF2 are unwrapped to sfnt first (HarfBuzz reads sfnt only).
@@ -236,9 +238,15 @@ pub const Face = struct {
     /// Cap height measured from the top of H's outline, not read from OS/2,
     /// whose sCapHeight is often missing or wrong. Null if the face has no H.
     pub fn capHeight(self: *Face) Error!?f64 {
-        const gid = self.glyph('H') orelse return null;
+        if (self.cap) |c| return c;
+        const gid = self.glyph('H') orelse {
+            self.cap = @as(?f64, null);
+            return null;
+        };
         const b = (try self.outline(gid)).bounds();
-        return if (b.isEmpty()) null else b.y1;
+        const c: ?f64 = if (b.isEmpty()) null else b.y1;
+        self.cap = c;
+        return c;
     }
 
     /// The vertical stem of capital I at half its height, font units: a
