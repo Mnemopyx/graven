@@ -38,6 +38,7 @@ model.Model struct
   active_plan: id u32
   constraints: []model.Constraint
   measure_units: []model.MeasureUnit
+  logic: model.LogicFile
 
 model.Sheet struct
   name: bytes
@@ -792,7 +793,7 @@ model.Inset struct
   at: curve.Point
   scale: f64
   window: ?curve.Box
-  layer: id u32
+  layer: id u32 (read only: old_layer)
 
 model.Layer struct
   id: id u32
@@ -824,7 +825,7 @@ model.Image struct
   id: id u32
   uid: id u128
   name: bytes
-  layer: id u32
+  layer: id u32 (read only: old_layer)
   at: curve.Point
   w: f64
   h: f64
@@ -839,7 +840,7 @@ model.FigurePlace struct
   id: id u32
   uid: id u128
   name: bytes
-  layer: id u32
+  layer: id u32 (read only: old_layer)
   figure: id u32
   at: curve.Point
   w: f64
@@ -899,7 +900,7 @@ model.SketchInset struct
   uid: id u128
   sketch: id u32
   at: curve.Point
-  layer: id u32
+  layer: id u32 (read only: old_layer)
 
 model.Guide struct
   id: id u32
@@ -954,7 +955,7 @@ model.Panel struct
   holds: model.OriginPoint
   default_margins: bool
   edge: ?model.PanelArt
-  layer: id u32
+  layer: id u32 (read only: old_layer)
   sketch: id u32
   sketch_at: curve.Point
   drawing: id u32
@@ -2081,4 +2082,34 @@ model.Feature enum
 model.MeasureUnit struct
   key: bytes
   unit: units.Unit
+
+model.LogicFile struct
+  spaces: []model.LogicFile.OfSpace
+
+model.LogicFile.OfSpace struct
+  id: id u128
+  layers: []model.LogicFile.OfLayer
+
+model.LogicFile.OfLayer struct
+  id: id u128
+  members: []model.LogicFile.OfMember
+
+model.LogicFile.OfMember struct
+  id: id u128
+  kind: model.LogicKind
+
+model.LogicKind enum
+  | regions
+  | tables
+  | grids
+  | groups
+  | generated
+  | projections
+  | ref_planes
+  | views
+  | images
+  | figure_places
+  | sketch_views
+  | guides
+  | panels
 

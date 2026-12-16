@@ -93,6 +93,8 @@ pub fn write(gpa: Allocator, m: *const model.Model, meta: Meta, views: []const u
     // files of their own, `assets/<sha256>`, each once however often used;
     // the records keep the hash and leave the bytes out.
     var assets: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
+    // Before the copy below, which shares its arenas.
+    try native.freshLogic(m);
     var mm = m.*;
     mm.image_files = try withoutBytes(model.ImageFile, a, m.image_files.items, &assets);
     mm.references3d = try withoutBytes(model.Reference3d, a, m.references3d.items, &assets);

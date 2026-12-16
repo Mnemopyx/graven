@@ -931,6 +931,7 @@ fn sheetsIn(init: std.process.Init, path: []const u8) !void {
     }
     m.remapSheets(&map);
     var parts: std.ArrayList(layout.native.PartIn) = .empty;
+    try layout.native.freshLogic(m);
     for (try layout.native.encodeParts(a, m)) |pt| try parts.append(a, .{ .kind = pt.kind, .bytes = pt.bytes });
     try parts.appendSlice(a, extra.items);
     var whole = try layout.native.decodeParts(gpa, parts.items);

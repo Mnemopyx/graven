@@ -195,13 +195,23 @@ const Writer = struct {
     }
 };
 
+/// The logical spaces made fresh from the document's lists before they
+/// are written: until those lists move onto `Model.logic` themselves
+/// (Mnemopyx's move onto lib/core), the lists are what edits change, so a
+/// model changed outside history is written right too.
+pub fn freshLogic(m: *const model.Model) Allocator.Error!void {
+    const mm: *model.Model = @constCast(m);
+    _ = try mm.giveUids();
+    try mm.syncLogic();
+}
+
 /// Fields that are not part of a document: the model's allocator, and its
 /// revision counter (a session's change count).
 /// A type may name fields of its own made again on reading (`unsaved`).
 fn skipped(comptime T: type, comptime field: []const u8) bool {
     if (T == model.Model) {
         @setEvalBranchQuota(100_000);
-        inline for (.{ "arena", "revision", "linked", "workbooks", "workbooks_hash", "linked_hash", "linked_rev", "sheet_calc", "sheet_hold", "upgraded", "logic", "logic_arena" }) |n| if (std.mem.eql(u8, field, n)) return true;
+        inline for (.{ "arena", "revision", "linked", "workbooks", "workbooks_hash", "linked_hash", "linked_rev", "sheet_calc", "sheet_hold", "upgraded", "logic_arena" }) |n| if (std.mem.eql(u8, field, n)) return true;
         return false;
     }
     if (@typeInfo(T) == .@"struct" and @hasDecl(T, "unsaved")) {
@@ -245,6 +255,7 @@ fn block(w: *Writer, kind: [4]u8, version: u16, payload: []const u8) Allocator.E
 
 /// The model as a native file's bytes, allocated from `gpa`.
 pub fn encode(gpa: Allocator, m: *const model.Model) Allocator.Error![]u8 {
+    try freshLogic(m);
     var body: Writer = .{ .gpa = gpa };
     defer body.out.deinit(gpa);
     try body.value(model.Model, m.*);
@@ -492,7 +503,14 @@ fn finishDecoded(m: *model.Model) Error!void {
     }
     // A file from before core IDs for spaces, layers and their objects
     // (2026-12-16): them given (the file is then written again).
+    const from_file = m.logic.s.spaces.count() > 0;
     if (try m.giveUids()) m.upgraded = true;
+    // Layer order and every object's layer from the file's logical
+    // spaces; a file from before them (2026-12-16) had each object's
+    // layer in a field of its own.
+    if (from_file) m.layersFromLogic() else if (m.layersFromOld()) {
+        m.upgraded = true;
+    }
     try m.syncLogic();
     // Sheets' formulas: their texts as saved are as printed from their
     // programs (`Cell.kept`).
@@ -554,6 +572,7 @@ pub const Part = struct {
 
 /// The model in parts, in order (the document first), allocated from `a`
 /// (an arena suits).
+/// The caller makes `m.logic` fresh first (`freshLogic`).
 pub fn encodeParts(a: Allocator, m: *const model.Model) Allocator.Error![]Part {
     comptime std.debug.assert(!@hasDecl(model.Model, "forSaving") and !hasFile(model.Model));
     var out: std.ArrayList(Part) = .empty;

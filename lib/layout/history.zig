@@ -757,17 +757,27 @@ test "the document's spaces on core Spaces: layers in order, every object on its
     const top = m.spaces.items[ci].layers.items[li];
     try h.do(&m, .setPanelLayer, .{ c, top.id });
     const sp = &m.spaces.items[ci];
-    const layers = m.logic.layersOf(sp.uid).?;
+    const layers = m.logic.s.layersOf(sp.uid).?;
     try testing.expectEqual(sp.layers.items.len, layers.len());
     for (sp.layers.items, 0..) |l, i| try testing.expectEqual(l.uid, layers.at(@intCast(i)));
-    try testing.expectEqual(top.uid, m.logic.layerOf(m.panels.items[c].uid).?);
-    try testing.expectEqual(sp.uid, m.logic.spaceOf(m.panels.items[c].uid).?);
-    try testing.expectEqual(.panels, m.logic.kindOf(m.panels.items[c].uid).?);
-    try m.logic.verify();
+    try testing.expectEqual(top.uid, m.logic.s.layerOf(m.panels.items[c].uid).?);
+    try testing.expectEqual(sp.uid, m.logic.s.spaceOf(m.panels.items[c].uid).?);
+    try testing.expectEqual(.panels, m.logic.s.kindOf(m.panels.items[c].uid).?);
+    try m.logic.s.verify();
+    // Written and read back: the layer from the saved logical spaces (the
+    // panel's own field is not written).
+    {
+        const bytes = try native.encode(gpa, &m);
+        defer gpa.free(bytes);
+        var back = try native.decode(gpa, bytes);
+        defer back.deinit();
+        try testing.expectEqual(top.id, back.panels.items[c].layer);
+        try testing.expect(back.logic.s.eql(&m.logic.s));
+    }
     // Undone: the panel back on the base layer.
     try testing.expect(try h.undo(&m));
     const base = m.spaces.items[ci].layers.items[m.spaces.items[ci].layerIndex(.none).?].uid;
-    try testing.expectEqual(base, m.logic.layerOf(m.panels.items[c].uid).?);
+    try testing.expectEqual(base, m.logic.s.layerOf(m.panels.items[c].uid).?);
 }
 
 test "ops with one merge key make one step; joined ops undo with their step; snapshots replay" {

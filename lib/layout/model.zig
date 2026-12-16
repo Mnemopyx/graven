@@ -2078,6 +2078,12 @@ pub const SketchInset = struct {
     /// Where the sketch's origin sits, mm in the space.
     at: geom.Point,
     layer: ObjectId = .none,
+    /// Its layer before the layers' members were saved on core
+    /// (`Model.logic`, 2026-12-16): read from older files, never written.
+    old_layer: ObjectId = .none,
+
+    pub const unsaved = .{"layer"};
+    pub const file_names = .{ .old_layer = "layer" };
 };
 
 /// One change to a sketch, as `editSketch` makes it (in the sketch's own
@@ -2455,6 +2461,9 @@ pub const Image = struct {
     uid: CoreId = .none,
     name: []const u8,
     layer: ObjectId = .none,
+    /// Its layer before the layers' members were saved on core
+    /// (`Model.logic`, 2026-12-16): read from older files, never written.
+    old_layer: ObjectId = .none,
     /// Its bottom-left corner, mm in the space.
     at: geom.Point,
     /// Its size, mm.
@@ -2487,6 +2496,9 @@ pub const Image = struct {
     pub fn dpi(i: Image) f64 {
         return @as(f64, @floatFromInt(i.px_w)) / (i.w / 25.4);
     }
+
+    pub const unsaved = .{"layer"};
+    pub const file_names = .{ .old_layer = "layer" };
 };
 
 /// How a figure's placement is bordered: a box round its ink at the
@@ -2538,6 +2550,9 @@ pub const FigurePlace = struct {
     uid: CoreId = .none,
     name: []const u8,
     layer: ObjectId = .none,
+    /// Its layer before the layers' members were saved on core
+    /// (`Model.logic`, 2026-12-16): read from older files, never written.
+    old_layer: ObjectId = .none,
     /// The figure's id.
     figure: ObjectId,
     /// Its ink's bottom-left corner, mm in the space.
@@ -2562,6 +2577,9 @@ pub const FigurePlace = struct {
         const g = f.margin;
         return .{ .x0 = f.at.x - g, .y0 = f.at.y - g, .x1 = f.at.x + f.w + g, .y1 = f.at.y + f.h + g };
     }
+
+    pub const unsaved = .{"layer"};
+    pub const file_names = .{ .old_layer = "layer" };
 };
 
 /// A new placement's margin, mm.
@@ -2612,12 +2630,18 @@ pub const Inset = struct {
     window: ?geom.Box = null,
     /// The layer of the host it is on (`.none`: the base layer).
     layer: ObjectId = .none,
+    /// Its layer before the layers' members were saved on core
+    /// (`Model.logic`, 2026-12-16): read from older files, never written.
+    old_layer: ObjectId = .none,
 
     /// Where source point `q` lands in the host, given the window's corner
     /// `corner`.
     pub fn toHost(v: Inset, corner: geom.Point, q: geom.Point) geom.Point {
         return .{ .x = v.at.x + (q.x - corner.x) * v.scale, .y = v.at.y + (q.y - corner.y) * v.scale };
     }
+
+    pub const unsaved = .{"layer"};
+    pub const file_names = .{ .old_layer = "layer" };
 };
 
 /// Where an object is: a panel, or one of a panel's labels, tracks
@@ -2895,6 +2919,9 @@ pub const Panel = struct {
     /// The layer of its space it is on (`.none`: the base layer). A
     /// space's own panel is always on the base layer.
     layer: ObjectId = .none,
+    /// Its layer before the layers' members were saved on core
+    /// (`Model.logic`, 2026-12-16): read from older files, never written.
+    old_layer: ObjectId = .none,
     /// The sketch whose outlines it is made from (see
     /// `Model.makeSketchPanel`), and where that sketch's origin sits in the
     /// space; `.none` for a panel of another kind. Its edge follows the
@@ -2951,6 +2978,9 @@ pub const Panel = struct {
     pub fn inkArea(p: Panel) geom.Box {
         return p.margins.inset(p.box());
     }
+
+    pub const unsaved = .{"layer"};
+    pub const file_names = .{ .old_layer = "layer" };
 };
 
 /// A part as made: a base of some thickness and a stack of layer
@@ -3405,6 +3435,66 @@ var spill_growing = false;
 pub const LogicKind = enum { regions, tables, grids, groups, generated, projections, ref_planes, views, images, figure_places, sketch_views, guides, panels };
 pub const Logic = @import("graven_core").Spaces(LogicKind);
 
+/// `Model.logic`: the store, saved as each space's layers in order with
+/// their members (`LogicFile`), the layer order and every object's layer
+/// the document's lists and `layer` fields take on opening.
+pub const LogicStore = struct {
+    s: Logic = .{},
+
+    pub const File = LogicFile;
+
+    pub fn toFile(v: LogicStore, a: Allocator) Allocator.Error!LogicFile {
+        const ids = try a.alloc(CoreId, v.s.spaces.count());
+        var it = v.s.spaces.keyIterator();
+        var n: usize = 0;
+        while (it.next()) |k| : (n += 1) ids[n] = k.*;
+        // In ID order, so a file does not depend on a map's order.
+        std.mem.sort(CoreId, ids, {}, struct {
+            fn lt(_: void, x: CoreId, y: CoreId) bool {
+                return @intFromEnum(x) < @intFromEnum(y);
+            }
+        }.lt);
+        const spaces = try a.alloc(LogicFile.OfSpace, ids.len);
+        for (ids, spaces) |id, *out| {
+            const seq = v.s.layersOf(id).?;
+            const layers = try a.alloc(LogicFile.OfLayer, seq.len());
+            for (layers, 0..) |*l, i| {
+                const lid = seq.at(@intCast(i));
+                const ms = v.s.membersOf(lid).?;
+                const members = try a.alloc(LogicFile.OfMember, ms.len());
+                for (members, 0..) |*mb, j| {
+                    const oid = ms.at(@intCast(j));
+                    mb.* = .{ .id = oid, .kind = v.s.kindOf(oid).? };
+                }
+                l.* = .{ .id = lid, .members = members };
+            }
+            out.* = .{ .id = id, .layers = layers };
+        }
+        return .{ .spaces = spaces };
+    }
+
+    pub fn fromFile(f: LogicFile, a: Allocator) !LogicStore {
+        var st: LogicStore = .{};
+        for (f.spaces) |sp| {
+            try st.s.createSpace(a, sp.id, .full);
+            for (sp.layers, 0..) |l, i| {
+                try st.s.addLayer(a, sp.id, @intCast(i), l.id);
+                for (l.members, 0..) |mb, j| try st.s.add(a, l.id, @intCast(j), mb.id, mb.kind);
+            }
+        }
+        return st;
+    }
+};
+
+/// How `Model.logic` is written: each space's layers in order (bottom
+/// first), each with its members in order.
+pub const LogicFile = struct {
+    spaces: []const OfSpace = &.{},
+    pub const OfSpace = struct { id: CoreId, layers: []const OfLayer };
+    pub const OfLayer = struct { id: CoreId, members: []const OfMember };
+    pub const OfMember = struct { id: CoreId, kind: LogicKind };
+};
+
 pub const Model = struct {
     /// Owns every string and list in the model.
     arena: std.heap.ArenaAllocator,
@@ -3517,8 +3607,10 @@ pub const Model = struct {
     /// The document's spaces on `lib/core`'s logical model (`core.Spaces`):
     /// every space by its core ID, its layers in order (bottom first) and
     /// every object it holds on its layer. Made again from the document
-    /// after every action (`syncLogic`); never saved.
-    logic: Logic = .{},
+    /// after every action (`syncLogic`) and before writing; saved, and on
+    /// opening the document's layer order and objects' layers are taken
+    /// from it (`layersFromLogic`).
+    logic: LogicStore = .{},
     /// What `logic` is made in, emptied each time it is made again.
     logic_arena: ?std.heap.ArenaAllocator = null,
 
@@ -3769,12 +3861,13 @@ pub const Model = struct {
         const la = &m.logic_arena.?;
         _ = la.reset(.retain_capacity);
         m.logic = .{};
+        const lg = &m.logic.s;
         const al = la.allocator();
         const all: Logic.Kinds = .full;
         for (m.spaces.items) |*sp| {
             if (sp.uid == .none) continue;
-            m.logic.createSpace(al, sp.uid, all) catch |e| return logicFailed(e);
-            for (sp.layers.items, 0..) |l, i| m.logic.addLayer(al, sp.uid, @intCast(i), l.uid) catch |e| return logicFailed(e);
+            lg.createSpace(al, sp.uid, all) catch |e| return logicFailed(e);
+            for (sp.layers.items, 0..) |l, i| lg.addLayer(al, sp.uid, @intCast(i), l.uid) catch |e| return logicFailed(e);
             inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
                 if (comptime isItemList(ftype)) {
                     const kind = comptime @field(LogicKind, fname);
@@ -3791,11 +3884,72 @@ pub const Model = struct {
         }
     }
 
+    /// On opening: the layer order of each space and every object's layer
+    /// as `logic`, read from the file, has them.
+    pub fn layersFromLogic(m: *Model) void {
+        const lg = &m.logic.s;
+        for (m.spaces.items) |*sp| {
+            const seq = lg.layersOf(sp.uid) orelse continue;
+            // Its layers in the store's order; any it lacks stay above.
+            var at: usize = 0;
+            for (0..seq.len()) |i| {
+                const want = seq.at(@intCast(i));
+                for (sp.layers.items[at..], at..) |l, k| if (l.uid == want) {
+                    std.mem.swap(Layer, &sp.layers.items[at], &sp.layers.items[k]);
+                    at += 1;
+                    break;
+                };
+            }
+            inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
+                if (comptime isItemList(ftype)) {
+                    if (@hasField(@typeInfo(@FieldType(ftype, "items")).pointer.child, "layer")) {
+                        for (@field(sp, fname).items) |*it| it.layer = layerFor(sp, lg.layerOf(it.uid));
+                    }
+                }
+            }
+        }
+        for (m.panels.items) |*pn| {
+            const si = m.spaceIndex(pn.space) orelse continue;
+            pn.layer = layerFor(&m.spaces.items[si], lg.layerOf(pn.uid));
+        }
+    }
+
+    fn layerFor(sp: *const Space, uid: ?CoreId) ObjectId {
+        const u = uid orelse return .none;
+        for (sp.layers.items) |l| if (l.uid == u) return if (l.id == sp.base_layer) .none else l.id;
+        return .none;
+    }
+
+    /// On opening a file from before `logic` was saved (2026-12-16): every
+    /// object's layer from the field it was saved in. Whether any had one.
+    pub fn layersFromOld(m: *Model) bool {
+        var any = false;
+        for (m.spaces.items) |*sp| {
+            inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
+                if (comptime isItemList(ftype)) {
+                    if (@hasField(@typeInfo(@FieldType(ftype, "items")).pointer.child, "old_layer")) {
+                        for (@field(sp, fname).items) |*it| if (it.old_layer != .none) {
+                            it.layer = it.old_layer;
+                            it.old_layer = .none;
+                            any = true;
+                        };
+                    }
+                }
+            }
+        }
+        for (m.panels.items) |*pn| if (pn.old_layer != .none) {
+            pn.layer = pn.old_layer;
+            pn.old_layer = .none;
+            any = true;
+        };
+        return any;
+    }
+
     fn addToLogic(m: *Model, al: Allocator, sp: *const Space, on: ObjectId, uid: CoreId, kind: LogicKind) Allocator.Error!void {
         const li = sp.layerIndex(on) orelse sp.layerIndex(.none) orelse return;
         const layer = sp.layers.items[li].uid;
-        const n = (m.logic.membersOf(layer) orelse return).len();
-        m.logic.add(al, layer, n, uid, kind) catch |e| return logicFailed(e);
+        const n = (m.logic.s.membersOf(layer) orelse return).len();
+        m.logic.s.add(al, layer, n, uid, kind) catch |e| return logicFailed(e);
     }
 
     fn logicFailed(e: Logic.Error) Allocator.Error {
