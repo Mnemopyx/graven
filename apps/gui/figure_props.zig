@@ -2,6 +2,7 @@ const std = @import("std");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const canvas_images = @import("canvas/images.zig");
 const skl = layout.model.sketch_;
 const icons = @import("icons.zig");
 const canvas_theme = @import("canvas/theme.zig");
@@ -49,6 +50,7 @@ pub fn imageFileProperties(index: usize) void {
         uses += 1;
     };
     app.propText("Fill styles", "{d}", .{uses}, 4);
+    canvas_images.fileProperties(f.data, f.format, 100);
 }
 
 pub fn figuresProperties() void {

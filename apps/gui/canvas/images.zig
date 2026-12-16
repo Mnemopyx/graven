@@ -118,6 +118,7 @@ const SkTool = @import("../sketch/tools.zig").SkTool;
 const canvas_layers = @import("layers.zig");
 const canvas_events = @import("events.zig");
 const app = @import("../main.zig");
+const image_format = layout.format_image;
 const canvas_panels = @import("panels.zig");
 const canvas_transform = @import("transform.zig");
 const canvas_paint = @import("paint.zig");
@@ -141,11 +142,38 @@ pub fn imageProperties(space: usize, index: usize) !void {
         };
     };
     app.propText("Height", "{d:.2} mm (keeps its proportions)", .{im.h}, 5);
-    app.propText("Pixels", "{d} × {d}, {s}", .{ im.px_w, im.px_h, @tagName(im.format) }, 6);
     app.propText("Resolution", "{d:.0} dpi at this size", .{im.dpi()}, 7);
     app.propText("Moves", "{s}", .{"arrow keys, 1 mm"}, 8);
     if (doc.state.model.spaces.items[space].layerIndex(im.layer)) |li| canvas_layers.layerFlags(space, li, 9);
     app.keyButton(@src(), "remove-image", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+    fileProperties(im.data, im.format, 100);
+}
+
+/// What image file `data` (in `format`) says of itself, read from its
+/// headers (`graven_format_image`): what every image has, then what its
+/// format embeds (text, camera data, comments …), each under a heading.
+pub fn fileProperties(data: []const u8, format: layout.model.ImageFormat, n: usize) void {
+    if (data.len == 0) {
+        app.propText("Image file", "{s}", .{"linked, not read"}, n);
+        return;
+    }
+    const props = image_format.properties(dvui.currentWindow().arena(), data, format) catch return;
+    {
+        const saved_group = app.pushGroup("image-info");
+        defer app.popGroup(saved_group);
+        app.heading("{s}", .{"Image file"}, n);
+        for (props.common, 0..) |p, k| app.propText(p.key, "{s}", .{p.value}, n + 1 + k);
+    }
+    if (props.embedded.len == 0) return;
+    app.heading("{s}", .{"Embedded in it"}, n + 50);
+    // Names a file chose (its text chunks' keywords): plain rows, not
+    // elements of the registry.
+    for (props.embedded, 0..) |p, k| {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n + 51 + k });
+        defer row.deinit();
+        dvui.labelNoFmt(@src(), p.key, .{}, .{ .min_size_content = .{ .w = app.label_width }, .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.65) } });
+        dvui.labelNoFmt(@src(), p.value, .{}, .{ .expand = .horizontal });
+    }
 }
 
 /// Moves the selected image 1 mm the way an arrow points.

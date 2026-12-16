@@ -10980,7 +10980,7 @@ fn lowerKind() []const u8 {
 
 /// Property rows lay out as name and value. `n` numbers rows within a pane
 /// so each has its own widget id.
-const label_width = 104;
+pub const label_width = 104;
 
 // Element ids ------------------------------------------------------------------
 //

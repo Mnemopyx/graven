@@ -32,6 +32,7 @@ pub const geometry = @import("geometry.zig");
 pub const drc = @import("drc.zig");
 pub const output = @import("graven_format_svg").write;
 pub const native = @import("graven_format_native");
+pub const format_image = @import("graven_format_image");
 pub const linked = @import("linked.zig");
 pub const history = @import("history.zig");
 pub const extapi = @import("extapi.zig");

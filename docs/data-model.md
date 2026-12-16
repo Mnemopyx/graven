@@ -53,7 +53,7 @@ Proposed and awaiting Mnemopyx: every space has at least one layer (its base lay
 - `Model.syncLogic` runs after every action. It adds what is new (an object goes on the layer its `layer` field names; with none, the base layer) and removes what is gone.
 - Objects' `layer` fields and the order of `Space.layers` are derived from the store.
 - Edits go through it: `moveLayer`, and `putOnLayer` from `setPanelLayer`, `setImage`, `setFigurePlace`.
-- Raster images (`Image` placed in a space, `ImageFile` for image fills) keep their file's bytes and its `ImageFormat` (png, jpeg, bmp, gif, tga, psd, pnm, pic: what DVUI's decoder reads; saved by name). `addImage` takes the bytes, their format, their pixel size and the bounding box they fill (Mnemopyx, 2026-12-16).
+- Raster images (`Image` placed in a space, `ImageFile` for image fills) keep their file's bytes and its `ImageFormat` (png, jpeg, bmp, gif, tga, psd, pnm, pic: what DVUI's decoder reads; saved by name). `addImage` takes the bytes, their format, their pixel size and the bounding box they fill (Mnemopyx, 2026-12-16). What a file says of itself is read from its bytes when shown, never saved: `graven_format_image.properties` gives the properties every image has (format, pixels, bit depth, colour, resolution in file, colour profile, frames, file size) and those its format embeds (PNG text chunks, gamma, time; JPEG JFIF, EXIF, XMP, comments, coding; GIF frames, loops, comments; BMP header and compression; TGA type and origin; PSD mode, layers, EXIF; PNM maxval and comments; PIC comment), shown in Properties.
 - Code that reads an object's layer still reads the fields; moving those readers onto the store is next.
 
 **Saved** as `LogicFile`, in the document entry:

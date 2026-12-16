@@ -2277,42 +2277,9 @@ pub const SketchEdit = union(enum) {
 /// An image file kept in the document (PNG or JPEG, its bytes as they
 /// were), by name: what image fills paint with (`figure.Pattern.image`).
 /// One file, used by any number of fills.
-/// The raster formats Graven reads (Mnemopyx, 2026-12-16: whatever the
-/// GUI's decoder, DVUI's stb_image, reads), each image's saved by name
-/// beside its bytes.
-pub const ImageFormat = enum {
-    png,
-    jpeg,
-    bmp,
-    gif,
-    tga,
-    psd,
-    pnm,
-    pic,
-
-    /// Them all, for a message.
-    pub const names = "PNG, JPEG, BMP, GIF, TGA, PSD, PNM or PIC";
-    /// File name patterns, for a file dialog.
-    pub const patterns = [_][]const u8{ "*.png", "*.jpg", "*.jpeg", "*.bmp", "*.gif", "*.tga", "*.psd", "*.pnm", "*.ppm", "*.pgm", "*.pic" };
-
-    /// The format `bytes` are in, by their signature; null for none known
-    /// (TGA has none: a file the decoder reads that matches none is one).
-    pub fn sniff(bytes: []const u8) ?ImageFormat {
-        const has = struct {
-            fn f(b: []const u8, sig: []const u8) bool {
-                return std.mem.startsWith(u8, b, sig);
-            }
-        }.f;
-        if (has(bytes, "\x89PNG\r\n\x1a\n")) return .png;
-        if (has(bytes, "\xff\xd8\xff")) return .jpeg;
-        if (has(bytes, "BM")) return .bmp;
-        if (has(bytes, "GIF87a") or has(bytes, "GIF89a")) return .gif;
-        if (has(bytes, "8BPS")) return .psd;
-        if (has(bytes, "\x53\x80\xf6\x34")) return .pic;
-        if (bytes.len >= 2 and bytes[0] == 'P' and bytes[1] >= '1' and bytes[1] <= '6') return .pnm;
-        return null;
-    }
-};
+/// The raster formats Graven reads (`graven_format_image`), each image's
+/// saved by name beside its bytes.
+pub const ImageFormat = @import("graven_format_image").Format;
 
 pub const ImageFile = struct {
     id: ObjectId = .none,
@@ -19626,13 +19593,4 @@ test "Extent: edges at a coordinate, infinite, or inset within the parent" {
     try std.testing.expectEqual(.in, mv.y1.at.unit);
     try std.testing.expectApproxEqAbs(20.0 / 25.4 + 1.0, mv.y1.at.value, 1e-12);
     try std.testing.expectApproxEqAbs(45.4, mv.y1.at.mm, 1e-12);
-}
-
-test "image formats known by their signatures" {
-    try std.testing.expectEqual(ImageFormat.png, ImageFormat.sniff("\x89PNG\r\n\x1a\n...").?);
-    try std.testing.expectEqual(ImageFormat.jpeg, ImageFormat.sniff("\xff\xd8\xff\xe0").?);
-    try std.testing.expectEqual(ImageFormat.bmp, ImageFormat.sniff("BM6...").?);
-    try std.testing.expectEqual(ImageFormat.gif, ImageFormat.sniff("GIF89a").?);
-    try std.testing.expectEqual(ImageFormat.pnm, ImageFormat.sniff("P6\n4 4\n255\n").?);
-    try std.testing.expectEqual(@as(?ImageFormat, null), ImageFormat.sniff("\x00\x00\x02\x00"));
 }

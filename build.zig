@@ -198,6 +198,8 @@ pub fn build(b: *std.Build) void {
         .xlsx = b.addModule("graven_format_xlsx", .{ .root_source_file = b.path("lib/format/xlsx/root.zig"), .target = target, .optimize = optimize }),
         .native = b.addModule("graven_format_native", .{ .root_source_file = b.path("lib/format/native/root.zig"), .target = target, .optimize = optimize }),
         .@"export" = b.addModule("graven_format_export", .{ .root_source_file = b.path("lib/format/export/root.zig"), .target = target, .optimize = optimize }),
+        // Raster images' formats and properties (std and core only).
+        .image = b.addModule("graven_format_image", .{ .root_source_file = b.path("lib/format/image/root.zig"), .target = target, .optimize = optimize }),
         // A container, not a format of its own (only std).
         .zip = b.addModule("graven_format_zip", .{ .root_source_file = b.path("lib/format/zip/root.zig"), .target = target, .optimize = optimize }),
     };
@@ -215,6 +217,8 @@ pub fn build(b: *std.Build) void {
         mod.addImport("graven_layout", layout);
         mod.addImport("graven_testdata", testdata);
     }
+    format_mods.image.addImport("graven_core", core);
+    layout.addImport("graven_format_image", format_mods.image);
     ui_mod.addImport("graven_format_toml", format_mods.toml);
     format_mods.rtf.addImport("graven_richtext", richtext);
     format_mods.gerber.addImport("graven_format_threemf", format_mods.threemf);
@@ -238,6 +242,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{.{ .name = "graven_core", .module = core }},
     });
     for (format_list) |f| format.addImport(b.fmt("graven_format_{s}", .{f[0]}), f[1]);
+    format.addImport("graven_format_image", format_mods.image);
 
     // Font search: describing, searching and comparing fonts from any
     // source. A separate tool's library; Graven may use it too.
@@ -493,7 +498,7 @@ pub fn build(b: *std.Build) void {
     const test_filter = b.option([]const u8, "test-filter", "Run only the library tests whose names contain this");
     const filters: []const []const u8 = if (test_filter) |f| b.dupeStrings(&.{f}) else &.{};
     // (zparades' own tests are in its repository.)
-    for ([_]*std.Build.Module{ geom, font, core, colour, sheet, ui_mod, format, format_mods.csv, format_mods.rtf, format_mods.toml, format_mods.svg, format_mods.stl, format_mods.threemf, format_mods.gerber, format_mods.native, format_mods.zip, format_mods.xlsx, layout, config, project, fontsearch, richtext, fonts_local, fonts_folders, glyphic, platform }) |mod| {
+    for ([_]*std.Build.Module{ geom, font, core, colour, sheet, ui_mod, format, format_mods.csv, format_mods.rtf, format_mods.toml, format_mods.svg, format_mods.stl, format_mods.threemf, format_mods.gerber, format_mods.native, format_mods.zip, format_mods.xlsx, format_mods.image, layout, config, project, fontsearch, richtext, fonts_local, fonts_folders, glyphic, platform }) |mod| {
         test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = mod })).step);
     }
     // The GUI's window-free logic (hot edges' timing).
