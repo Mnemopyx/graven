@@ -201,7 +201,7 @@ const Writer = struct {
 fn skipped(comptime T: type, comptime field: []const u8) bool {
     if (T == model.Model) {
         @setEvalBranchQuota(100_000);
-        inline for (.{ "arena", "revision", "linked", "workbooks", "workbooks_hash", "linked_hash", "linked_rev", "sheet_calc", "sheet_hold", "upgraded" }) |n| if (std.mem.eql(u8, field, n)) return true;
+        inline for (.{ "arena", "revision", "linked", "workbooks", "workbooks_hash", "linked_hash", "linked_rev", "sheet_calc", "sheet_hold", "upgraded", "logic", "logic_arena" }) |n| if (std.mem.eql(u8, field, n)) return true;
         return false;
     }
     if (@typeInfo(T) == .@"struct" and @hasDecl(T, "unsaved")) {
@@ -493,6 +493,7 @@ fn finishDecoded(m: *model.Model) Error!void {
     // A file from before core IDs for spaces, layers and their objects
     // (2026-12-16): them given (the file is then written again).
     if (try m.giveUids()) m.upgraded = true;
+    try m.syncLogic();
     // Sheets' formulas: their texts as saved are as printed from their
     // programs (`Cell.kept`).
     for (m.sheets.items) |*sh| {

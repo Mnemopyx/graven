@@ -123,6 +123,7 @@ pub fn apply(m: *Model, op: Op) Error!void {
     try applyOnly(m, op);
     // Core IDs for what it made, as the first time (`Model.giveUids`).
     _ = try m.giveUids();
+    try m.syncLogic();
     // The keys show their sheets, whatever the op changed.
     try m.syncSheets();
     try constrain.solve(m, m.arena.child_allocator, null);
@@ -337,6 +338,7 @@ pub const History = struct {
     /// none of their own and every logged op gets back the IDs it made.
     pub fn reset(h: *History, m: *Model) Allocator.Error!void {
         _ = try m.giveUids();
+        try m.syncLogic();
         const bytes = try native.encode(h.gpa, m);
         h.gpa.free(h.checkpoint);
         h.checkpoint = bytes;
@@ -412,6 +414,7 @@ pub const History = struct {
         // their sheets, and what constraints hold follows, as replaying
         // the op does.
         _ = try m.giveUids();
+        try m.syncLogic();
         try m.syncSheets();
         try constrain.solve(m, h.gpa, null);
         core_id.active = before;
@@ -738,6 +741,33 @@ test "core IDs: made once by the action that makes an object, the same after und
     try testing.expect(try m.giveUids());
     try testing.expect(m.spaces.items[n].uid != ua);
     try testing.expectEqual(ua, m.spaces.items[n - 2].uid);
+}
+
+test "the document's spaces on core Spaces: layers in order, every object on its layer" {
+    const gpa = testing.allocator;
+    var m: Model = .init(gpa);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const c = try m.addPanel("Panel", 200, 100);
+    var h: History = .init(gpa);
+    defer h.deinit();
+    try h.reset(&m);
+    const ci = m.canvasIndex().?;
+    const li = try h.do(&m, .addLayer, .{ ci, "Top" });
+    const top = m.spaces.items[ci].layers.items[li];
+    try h.do(&m, .setPanelLayer, .{ c, top.id });
+    const sp = &m.spaces.items[ci];
+    const layers = m.logic.layersOf(sp.uid).?;
+    try testing.expectEqual(sp.layers.items.len, layers.len());
+    for (sp.layers.items, 0..) |l, i| try testing.expectEqual(l.uid, layers.at(@intCast(i)));
+    try testing.expectEqual(top.uid, m.logic.layerOf(m.panels.items[c].uid).?);
+    try testing.expectEqual(sp.uid, m.logic.spaceOf(m.panels.items[c].uid).?);
+    try testing.expectEqual(.panels, m.logic.kindOf(m.panels.items[c].uid).?);
+    try m.logic.verify();
+    // Undone: the panel back on the base layer.
+    try testing.expect(try h.undo(&m));
+    const base = m.spaces.items[ci].layers.items[m.spaces.items[ci].layerIndex(.none).?].uid;
+    try testing.expectEqual(base, m.logic.layerOf(m.panels.items[c].uid).?);
 }
 
 test "ops with one merge key make one step; joined ops undo with their step; snapshots replay" {

@@ -3400,6 +3400,11 @@ fn dim(al: Allocator, sk: *sketch_.Sketch, kind: @FieldType(sketch_.Constraint, 
 /// Set while sheets are synced again after growing for a spill (once).
 var spill_growing = false;
 
+/// What `Model.logic` holds: a space's list each object comes from (its
+/// field of `Space`), and panels.
+pub const LogicKind = enum { regions, tables, grids, groups, generated, projections, ref_planes, views, images, figure_places, sketch_views, guides, panels };
+pub const Logic = @import("graven_core").Spaces(LogicKind);
+
 pub const Model = struct {
     /// Owns every string and list in the model.
     arena: std.heap.ArenaAllocator,
@@ -3509,6 +3514,13 @@ pub const Model = struct {
     /// date (sheets' cells into their tables): `file.openFile` writes its
     /// checkpoint again. Never saved.
     upgraded: bool = false,
+    /// The document's spaces on `lib/core`'s logical model (`core.Spaces`):
+    /// every space by its core ID, its layers in order (bottom first) and
+    /// every object it holds on its layer. Made again from the document
+    /// after every action (`syncLogic`); never saved.
+    logic: Logic = .{},
+    /// What `logic` is made in, emptied each time it is made again.
+    logic_arena: ?std.heap.ArenaAllocator = null,
 
     pub const Error = Allocator.Error || error{ NoRoom, DuplicateDesignator, NoSuchPrototype, NoSuchTile, NoSuchTrack, NoSuchLayer, DuplicateTrack, PrototypeInUse, NoSuchRow, NoSuchItem, NoSuchStyle, BadSize, OffSheet, NotCompliant, ViewCycle, StyleLoop, BadValue, NoSuchObject, BadConstraint, BadJoin, NotFullyConstrained, NotEnclosed, SketchInUse, ReferenceInUse, ProcessInUse, MaterialInUse, NotOnACurve, Sealed, Conflict, InWorkbook, FlowHasText } || sketch_.Error;
 
@@ -3517,6 +3529,7 @@ pub const Model = struct {
     }
 
     pub fn deinit(m: *Model) void {
+        if (m.logic_arena) |*la| la.deinit();
         m.arena.deinit();
         m.* = undefined;
     }
@@ -3745,6 +3758,53 @@ pub const Model = struct {
         }
         for (m.panels.items) |*pn| try give(gpa, &seen, &pn.uid, &gave);
         return gave;
+    }
+
+    /// Makes `logic` again from the document: each space (by its core
+    /// ID) with its layers in order and, on them, every object it holds and
+    /// every panel in it (an object with no layer of its own on the base
+    /// layer). Run after every action, after `giveUids`.
+    pub fn syncLogic(m: *Model) Allocator.Error!void {
+        if (m.logic_arena == null) m.logic_arena = .init(m.arena.child_allocator);
+        const la = &m.logic_arena.?;
+        _ = la.reset(.retain_capacity);
+        m.logic = .{};
+        const al = la.allocator();
+        const all: Logic.Kinds = .full;
+        for (m.spaces.items) |*sp| {
+            if (sp.uid == .none) continue;
+            m.logic.createSpace(al, sp.uid, all) catch |e| return logicFailed(e);
+            for (sp.layers.items, 0..) |l, i| m.logic.addLayer(al, sp.uid, @intCast(i), l.uid) catch |e| return logicFailed(e);
+            inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
+                if (comptime isItemList(ftype)) {
+                    const kind = comptime @field(LogicKind, fname);
+                    for (@field(sp, fname).items) |it| {
+                        const on: ObjectId = if (@hasField(@TypeOf(it), "layer")) it.layer else .none;
+                        try m.addToLogic(al, sp, on, it.uid, kind);
+                    }
+                }
+            }
+        }
+        for (m.panels.items) |pn| {
+            const si = m.spaceIndex(pn.space) orelse continue;
+            try m.addToLogic(al, &m.spaces.items[si], pn.layer, pn.uid, .panels);
+        }
+    }
+
+    fn addToLogic(m: *Model, al: Allocator, sp: *const Space, on: ObjectId, uid: CoreId, kind: LogicKind) Allocator.Error!void {
+        const li = sp.layerIndex(on) orelse sp.layerIndex(.none) orelse return;
+        const layer = sp.layers.items[li].uid;
+        const n = (m.logic.membersOf(layer) orelse return).len();
+        m.logic.add(al, layer, n, uid, kind) catch |e| return logicFailed(e);
+    }
+
+    fn logicFailed(e: Logic.Error) Allocator.Error {
+        return switch (e) {
+            error.OutOfMemory => error.OutOfMemory,
+            // The document's own lists can't break the store's rules once
+            // `giveUids` has run: a bug if they do.
+            else => std.debug.panic("syncLogic: {t}", .{e}),
+        };
     }
 
     fn isItemList(comptime T: type) bool {
