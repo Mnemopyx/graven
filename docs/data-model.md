@@ -95,6 +95,26 @@ ObjectId is being retired kind by kind as core Ids take over (Mnemopyx chose "Co
 | Positions of objects | Graven fields | Facet planned |
 | Flow track order, workbooks, pages | Graven lists | Sequence planned |
 
+## Objects of kinds a reader does not know
+
+Mnemopyx, 2026-12-16: as Graven gains new kinds of object that go in layers, older versions must show the ones they don't handle in a consistent way. Built (`4f899c0`, `bacb64f`):
+
+- **Kind by name.** `LogicFile` writes each object's kind as its name, never as an enum value. A reader that doesn't know the name keeps the object as `LogicKind.unhandled`, under that name, instead of refusing the file.
+- **A fallback look per object** (`Fallback`, written for every object in a layer by the version that made it):
+  - `extent` (required): a bounding box whose four edges are each a coordinate, which may be ±∞ ("infinite per axis"), or an inset in from the same edge of the parent container. Each edge is a `Length`: the value and unit as specified, with the unit written by its symbol, plus its size in mm, which any reader can draw with.
+  - `outline` (optional): a closed polyline in mm.
+  - `drawn` + `drawn_hash` (optional, per kind): a cached drawing as basic geometry (lines, arcs, cubics with stroke and fill), derived, with the hash of its inputs. A kind whose drawing would be large or infinite leaves it out.
+  - `unbounded` (optional): lines and rays (a point and a direction) for objects without end, drawn clipped to the viewport.
+- **Older readers.** An unhandled object is drawn from its cached drawing, else its outline, else its box, or its rays, and marked "unhandled: <kind>". It may be moved, which adds to `pending_move` (an `Offset` of `Length`s); a Graven that handles the kind applies that move to the object on opening, then clears it. It may also be moved between layers, which goes through the core store that every version reads. `GRAVEN_SAMPLE=unhandled` shows three made-up kinds.
+- **Nothing is lost.** Struct fields a reader doesn't know (`unknown_fields`, on the model, spaces, layers, panels and every space-held object) and archive entries of unknown kinds (`Model.kept_parts`) are kept as raw bytes and written back unchanged.
+- **Versions.** The manifest's `reads_from.version` and `reads_from.model_version` name the oldest Graven that can read the file. A newer file opens unless those exclude the reader. Raise them only for a change older readers would get wrong. A new kind of content goes in a new field or a new entry kind; adding actions to an existing entry's program needs a `reads_from` raise.
+
+Still to do: picking, moving and changing the layer of unhandled objects in the GUI (the model side is built). Every kind still needs an exact extent. Today that is panels, images, figure placements and regions (from their records) and construction lines (infinite along them); the other kinds write `everywhere` until they compute one.
+
+## Units
+
+Mnemopyx, 2026-12-16: there is no single native unit system. Graven supports every unit zparades supports (the units STEP allows: every SI prefix of the metre, inch, foot, mile, mil, microinch, pt, pc, `u`; degrees, radians, milliradians, microradians). A space specifies default units for itself, and a value may override them. Today values are stored in mm (or degrees) with the typed unit beside them (`docs/units.md`), and `Length` (value + unit + mm) carries a specified length in the saved fallbacks. Next: a space's default units, and values stored in their own or their space's unit, converted only where spaces meet, on export and for display.
+
 ## Compatibility
 
 Until the move onto core is complete, files may break. Each break shows as a diff in `lib/format/native/schema.txt`, and the code that converts older files is removed once the move is done (Mnemopyx, 2026-12-16).
@@ -102,6 +122,7 @@ Until the move onto core is complete, files may break. Each break shows as a dif
 The saved form of the models now on core is meant to last. For Spaces from 2026-12-16:
 - **Never reuse or remake an Id.** A file's Ids are what everything else refers to.
 - **`LogicKind` tags are written by name.** Adding a tag is safe. Renaming or removing one breaks files, so keep the old name as the tag even if the `Space` list it comes from is renamed. A test pins the names (`LogicKind names are the saved ones`).
+- **A kind is written by name; an object's fallback look and pending move are read by every version** (see above).
 - **`LogicFile` gains fields only with defaults.** A reader that meets an unknown field skips it, and a missing field reads as its default.
 - **Layer order is bottom first,** and members are in insertion order unless an edit moved them. Never reinterpret either.
 - **Policy is not structure.** Admission (and any layer limit) is given when a space is made, so a file never depends on a policy changing.
