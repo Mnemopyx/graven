@@ -5723,6 +5723,26 @@ pub const Model = struct {
         m.revision += 1;
     }
 
+    /// Moves an object of a kind this Graven does not handle by (`dx`,
+    /// `dy`) mm: added to its pending move, in that move's own units, for
+    /// a Graven that handles the kind to apply (Mnemopyx, 2026-12-16).
+    pub fn moveUnhandled(m: *Model, id: CoreId, dx: f64, dy: f64) Error!void {
+        if (m.logic.s.kindOf(id) != .unhandled) return error.NoSuchItem;
+        const fb = m.logic.fallback.getPtr(id) orelse return error.NoSuchItem;
+        fb.moved = .{ .x = fb.moved.x.plus(dx), .y = fb.moved.y.plus(dy) };
+        m.revision += 1;
+    }
+
+    /// Puts an object of a kind this Graven does not handle on layer
+    /// `layer` of space `space` (its top), as any object can be.
+    pub fn setUnhandledLayer(m: *Model, space: usize, id: CoreId, layer: ObjectId) Error!void {
+        if (space >= m.spaces.items.len) return error.NoSuchItem;
+        if (m.logic.s.kindOf(id) != .unhandled) return error.NoSuchItem;
+        if (m.spaces.items[space].layerIndex(layer) == null) return error.NoSuchLayer;
+        try m.putOnLayer(space, id, layer);
+        m.revision += 1;
+    }
+
     /// Places image file `data` (`px_w` × `px_h` pixels) in space `space`,
     /// its corner at `at`, `w` mm wide (its height keeps its proportions),
     /// on layer `layer`. The bytes are copied into the document. Returns

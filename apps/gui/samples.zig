@@ -1972,4 +1972,8 @@ pub fn addUnhandledObjects() void {
     add(m, al, base, .{ .name = "hologram", .extent = .of(.{ .x0 = 41, .y0 = 76, .x1 = 69, .y1 = 104 }), .outline = al.dupe(geom.Point, &hex) catch return, .drawn = al.dupe(layout.model.DrawnPath, &drawn) catch return, .drawn_hash = 1, .moved = .{ .x = .ofMm(5) } }) catch return;
     add(m, al, base, .{ .name = "sound-zone", .extent = .of(.{ .x0 = 40, .y0 = 20, .x1 = 80, .y1 = 50 }) }) catch return;
     add(m, al, base, .{ .name = "laser-guide", .unbounded = al.dupe(layout.model.Ray, &.{.{ .at = .{ .x = 40, .y = 0 }, .dir = .{ .x = 1, .y = 1 } }}) catch return }) catch return;
+    // A second layer to move them to; then as if opened from a file (undo
+    // goes back to here).
+    _ = m.addLayer(ci, "Annotations") catch return;
+    doc.hist.reset(m) catch {};
 }

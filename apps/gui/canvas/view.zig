@@ -125,6 +125,7 @@ const canvas_snap = @import("snap.zig");
 const canvas_events = @import("events.zig");
 const canvas_arrays = @import("arrays.zig");
 const app = @import("../main.zig");
+const canvas_unhandled = @import("unhandled.zig");
 const canvas_paint = @import("paint.zig");
 const canvas_layers = @import("layers.zig");
 const canvas_levels = @import("levels.zig");
@@ -459,6 +460,7 @@ fn drawUnhandled(area: dvui.Rect.Physical, space: usize, li: usize) void {
         const fb = m.logic.fallback.get(id) orelse continue;
         const d = fb.moved.mm();
         var corner: ?dvui.Point.Physical = null;
+        if (canvas_unhandled.chosen(space, id)) if (canvas_unhandled.pickBox(space, fb)) |b| canvas_tracks.marchingBox(area, b, app.colors.select, 2 * px);
         // Its cached drawing, if its version saved one, over the outline.
         for (fb.drawn) |path| {
             var pts: std.ArrayList(dvui.Point.Physical) = .empty;

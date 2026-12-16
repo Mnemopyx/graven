@@ -128,6 +128,7 @@ const canvas_transform = @import("canvas/transform.zig");
 const canvas_paint = @import("canvas/paint.zig");
 const canvas_layers = @import("canvas/layers.zig");
 const canvas_images = @import("canvas/images.zig");
+const canvas_unhandled = @import("canvas/unhandled.zig");
 const canvas_insets = @import("canvas/insets.zig");
 const canvas_snap = @import("canvas/snap.zig");
 const canvas_events = @import("canvas/events.zig");
@@ -337,6 +338,8 @@ pub const Context = union(enum) {
     layer: struct { space: usize, index: usize },
     /// A raster image placed in a space.
     image: struct { space: usize, index: usize },
+    /// An object of a kind this Graven does not handle, in a space.
+    unhandled: struct { space: usize, id: layout.model.CoreId },
     /// A figure placed in a space.
     figure_place: struct { space: usize, index: usize },
     /// A construction line of a space.
@@ -428,6 +431,7 @@ pub const Context = union(enum) {
             .view => "Inset",
             .layer => "Layer",
             .image => "Reference image",
+            .unhandled => "Unhandled object",
             .generated => "Generated object",
             .face => "Face",
             .ref_plane => "Reference plane",
@@ -6217,6 +6221,7 @@ fn contextValid(c: Context) bool {
         .view => |v| v.space < m.spaces.items.len and v.index < m.spaces.items[v.space].views.items.len,
         .layer => |l| l.space < m.spaces.items.len and l.index < m.spaces.items[l.space].layers.items.len,
         .image => |im| im.space < m.spaces.items.len and im.index < m.spaces.items[im.space].images.items.len,
+        .unhandled => |u| u.space < m.spaces.items.len and m.logic.s.kindOf(u.id) == .unhandled,
         .figure_place => |fc| fc.space < m.spaces.items.len and fc.index < m.spaces.items[fc.space].figure_places.items.len,
         .guide => |g| g.space < m.spaces.items.len and g.index < m.spaces.items[g.space].guides.items.len,
         .sketch => |sc| sc.space < m.spaces.items.len and sc.index < m.spaces.items[sc.space].sketch_views.items.len,
@@ -7774,7 +7779,7 @@ fn inContextOf(ctx: Context, pi: Parent, t: layout.place.PlacedTile) bool {
         .flow => |id| if (doc.state.model.trackFlow(pi, t.region)) |f| f.id == id else false,
         // A sheet's keys: those of its rows.
         .sheet => |id| sheet_view.sheetCovers(id, t.id),
-        .file, .worksheet, .space, .panel, .art, .group, .selection, .view, .layer, .image, .guide, .sketch, .sketches, .sketch_def, .prototypes, .flows, .sheets, .styles, .style, .templates, .template, .processes, .process, .plans, .plan, .materials, .material, .figures, .figure_def, .image_files, .image_file, .references3d, .reference3d, .generated, .face, .ref_plane, .figure_place, .constraints, .constraint, .table, .extensions, .extension, .canvases, .definitions => false,
+        .file, .worksheet, .space, .panel, .art, .group, .selection, .view, .layer, .image, .unhandled, .guide, .sketch, .sketches, .sketch_def, .prototypes, .flows, .sheets, .styles, .style, .templates, .template, .processes, .process, .plans, .plan, .materials, .material, .figures, .figure_def, .image_files, .image_file, .references3d, .reference3d, .generated, .face, .ref_plane, .figure_place, .constraints, .constraint, .table, .extensions, .extension, .canvases, .definitions => false,
     };
 }
 
@@ -13980,6 +13985,7 @@ fn properties() !void {
         .view => |v| try canvas_insets.insetProperties(v.space, v.index),
         .layer => |l| try canvas_layers.layerProperties(l.space, l.index),
         .image => |im| try canvas_images.imageProperties(im.space, im.index),
+        .unhandled => |u| try canvas_unhandled.properties(u.space, u.id),
         .figure_place => |c| canvas_figures.figurePlaceProperties(c.space, c.index),
         .guide => |g| canvas_tracks.guideProperties(g.space, g.index),
         .sketch => |sc| sketch_properties.sketchProperties(sc.space, sc.index),

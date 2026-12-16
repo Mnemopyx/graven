@@ -127,6 +127,7 @@ const canvas_levels = @import("levels.zig");
 const canvas_pick = @import("pick.zig");
 const canvas_arrays = @import("arrays.zig");
 const app = @import("../main.zig");
+const canvas_unhandled = @import("unhandled.zig");
 const canvas_panel_edit = @import("panel_edit.zig");
 const canvas_figures = @import("figures.zig");
 
@@ -486,6 +487,15 @@ fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
     // A selected group: arrow keys move all of it 1 mm.
     if (doc.state.context == .group and flow_view.cursorKeysReach()) {
         if (if (canvasNudge(e)) |d| canvas_groups.moveGroupKey(arrowCode(d)) else false) {
+            e.handle(@src(), box.data());
+            dvui.refresh(null, @src(), box.data().id);
+            return true;
+        }
+    }
+    // A chosen object of a kind this Graven does not handle: arrow keys
+    // add to its pending move.
+    if (doc.state.context == .unhandled and flow_view.cursorKeysReach()) {
+        if (if (canvasNudge(e)) |d| canvas_unhandled.moveKey(arrowCode(d)) else false) {
             e.handle(@src(), box.data());
             dvui.refresh(null, @src(), box.data().id);
             return true;

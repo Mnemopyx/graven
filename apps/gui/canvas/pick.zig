@@ -119,6 +119,7 @@ const canvas_groups = @import("groups.zig");
 const canvas_insets = @import("insets.zig");
 const canvas_levels = @import("levels.zig");
 const app = @import("../main.zig");
+const canvas_unhandled = @import("unhandled.zig");
 const canvas_layers = @import("layers.zig");
 const canvas_images = @import("images.zig");
 const canvas_figures = @import("figures.zig");
@@ -348,6 +349,7 @@ pub fn pick(at: geom.Point) void {
     doc.segment_picks.clearRetainingCapacity();
     // An image, then a view, by their boxes; anything over them wins.
     if (canvas_images.imageUnder(at)) |im| doc.state.context = im;
+    if (canvas_unhandled.under(at)) |u| doc.state.context = u;
     if (canvas_figures.figurePlaceUnder(at)) |fc| {
         doc.state.context = fc;
         // The container is the selection: its drag points show.
