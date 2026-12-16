@@ -3611,8 +3611,6 @@ pub const Model = struct {
     /// opening the document's layer order and objects' layers are taken
     /// from it (`layersFromLogic`).
     logic: LogicStore = .{},
-    /// What `logic` is made in, emptied each time it is made again.
-    logic_arena: ?std.heap.ArenaAllocator = null,
 
     pub const Error = Allocator.Error || error{ NoRoom, DuplicateDesignator, NoSuchPrototype, NoSuchTile, NoSuchTrack, NoSuchLayer, DuplicateTrack, PrototypeInUse, NoSuchRow, NoSuchItem, NoSuchStyle, BadSize, OffSheet, NotCompliant, ViewCycle, StyleLoop, BadValue, NoSuchObject, BadConstraint, BadJoin, NotFullyConstrained, NotEnclosed, SketchInUse, ReferenceInUse, ProcessInUse, MaterialInUse, NotOnACurve, Sealed, Conflict, InWorkbook, FlowHasText } || sketch_.Error;
 
@@ -3621,7 +3619,6 @@ pub const Model = struct {
     }
 
     pub fn deinit(m: *Model) void {
-        if (m.logic_arena) |*la| la.deinit();
         m.arena.deinit();
         m.* = undefined;
     }
@@ -3852,36 +3849,91 @@ pub const Model = struct {
         return gave;
     }
 
-    /// Makes `logic` again from the document: each space (by its core
-    /// ID) with its layers in order and, on them, every object it holds and
-    /// every panel in it (an object with no layer of its own on the base
-    /// layer). Run after every action, after `giveUids`.
+    /// Brings `logic` up to what the document holds, which it is the
+    /// authority for: what it has keeps its place and its layer (changed
+    /// only through it: `putOnLayer`, `moveLayer`), and the objects'
+    /// `layer` fields are made from it; a space, layer or object new to it
+    /// is added (an object on the layer its field names, none: the base
+    /// layer; a layer at its place in the list), one gone is taken out.
+    /// Run after every action, after `giveUids`, and before writing.
     pub fn syncLogic(m: *Model) Allocator.Error!void {
-        if (m.logic_arena == null) m.logic_arena = .init(m.arena.child_allocator);
-        const la = &m.logic_arena.?;
-        _ = la.reset(.retain_capacity);
-        m.logic = .{};
+        const al = m.a();
         const lg = &m.logic.s;
-        const al = la.allocator();
+        const gpa = m.arena.child_allocator;
+        var present: std.AutoHashMapUnmanaged(CoreId, void) = .empty;
+        defer present.deinit(gpa);
         const all: Logic.Kinds = .full;
         for (m.spaces.items) |*sp| {
             if (sp.uid == .none) continue;
-            lg.createSpace(al, sp.uid, all) catch |e| return logicFailed(e);
-            for (sp.layers.items, 0..) |l, i| lg.addLayer(al, sp.uid, @intCast(i), l.uid) catch |e| return logicFailed(e);
+            try present.put(gpa, sp.uid, {});
+            if (!lg.isSpace(sp.uid)) lg.createSpace(al, sp.uid, all) catch |e| return logicFailed(e);
+            for (sp.layers.items, 0..) |l, i| {
+                try present.put(gpa, l.uid, {});
+                if (lg.spaceOfLayer(l.uid) == null) {
+                    const at = @min(i, lg.layersOf(sp.uid).?.len());
+                    lg.addLayer(al, sp.uid, @intCast(at), l.uid) catch |e| return logicFailed(e);
+                }
+            }
             inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
                 if (comptime isItemList(ftype)) {
                     const kind = comptime @field(LogicKind, fname);
-                    for (@field(sp, fname).items) |it| {
-                        const on: ObjectId = if (@hasField(@TypeOf(it), "layer")) it.layer else .none;
-                        try m.addToLogic(al, sp, on, it.uid, kind);
+                    for (@field(sp, fname).items) |*it| {
+                        try present.put(gpa, it.uid, {});
+                        if (@hasField(@TypeOf(it.*), "layer")) {
+                            it.layer = try m.placeInLogic(sp, it.layer, it.uid, kind);
+                        } else _ = try m.placeInLogic(sp, .none, it.uid, kind);
                     }
                 }
             }
         }
-        for (m.panels.items) |pn| {
+        for (m.panels.items) |*pn| {
             const si = m.spaceIndex(pn.space) orelse continue;
-            try m.addToLogic(al, &m.spaces.items[si], pn.layer, pn.uid, .panels);
+            try present.put(gpa, pn.uid, {});
+            pn.layer = try m.placeInLogic(&m.spaces.items[si], pn.layer, pn.uid, .panels);
         }
+        // What the document no longer has: objects, then layers, then
+        // spaces.
+        var gone: std.ArrayList(CoreId) = .empty;
+        defer gone.deinit(gpa);
+        var oi = lg.objects.keyIterator();
+        while (oi.next()) |k| if (!present.contains(k.*)) try gone.append(gpa, k.*);
+        for (gone.items) |id| lg.remove(al, id) catch |e| return logicFailed(e);
+        gone.clearRetainingCapacity();
+        var li = lg.layers.keyIterator();
+        while (li.next()) |k| if (!present.contains(k.*)) try gone.append(gpa, k.*);
+        for (gone.items) |id| lg.removeLayer(al, id) catch |e| return logicFailed(e);
+        gone.clearRetainingCapacity();
+        var si = lg.spaces.keyIterator();
+        while (si.next()) |k| if (!present.contains(k.*)) try gone.append(gpa, k.*);
+        for (gone.items) |id| lg.destroySpace(al, id) catch |e| return logicFailed(e);
+    }
+
+    /// An object of space `sp` in `logic`: added on layer `field` if new
+    /// (or moved there if `logic` has it in another space); its layer as
+    /// `logic` has it, for its field.
+    fn placeInLogic(m: *Model, sp: *const Space, field: ObjectId, uid: CoreId, kind: LogicKind) Allocator.Error!ObjectId {
+        if (uid == .none) return field;
+        const lg = &m.logic.s;
+        if (lg.layerOf(uid)) |cur| {
+            if (lg.spaceOfLayer(cur) == sp.uid) return layerFor(sp, cur);
+            const to = (sp.layers.items[sp.layerIndex(field) orelse sp.layerIndex(.none) orelse return field]).uid;
+            lg.move(m.a(), uid, to, @intCast(lg.membersOf(to).?.len())) catch |e| return logicFailed(e);
+            return layerFor(sp, to);
+        }
+        try m.addToLogic(m.a(), sp, field, uid, kind);
+        return field;
+    }
+
+    /// Puts object `uid` of space `space` on layer `layer` (`.none`: the
+    /// base layer), in `logic`, at the top of the layer's members.
+    fn putOnLayer(m: *Model, space: usize, uid: CoreId, layer: ObjectId) Allocator.Error!void {
+        const sp = &m.spaces.items[space];
+        const li = sp.layerIndex(layer) orelse return;
+        const to = sp.layers.items[li].uid;
+        const lg = &m.logic.s;
+        const cur = lg.layerOf(uid) orelse return; // new: added from its field
+        if (cur == to or lg.spaceOfLayer(to) == null) return;
+        lg.move(m.a(), uid, to, @intCast(lg.membersOf(to).?.len())) catch |e| return logicFailed(e);
     }
 
     /// On opening: the layer order of each space and every object's layer
@@ -5229,6 +5281,8 @@ pub const Model = struct {
         if (index >= list.len) return error.NoSuchLayer;
         const to = if (up) index + 1 else if (index == 0) return index else index - 1;
         if (to >= list.len) return index;
+        if (m.logic.s.spaceOfLayer(list[index].uid) != null)
+            m.logic.s.moveLayer(m.a(), list[index].uid, @intCast(to)) catch |e| return logicFailed(e);
         std.mem.swap(Layer, &list[index], &list[to]);
         m.revision += 1;
         return to;
@@ -5264,6 +5318,7 @@ pub const Model = struct {
     pub fn setPanelLayer(m: *Model, panel: usize, layer: ObjectId) Error!void {
         const p = &m.panels.items[panel];
         if (m.spaces.items[m.spaceOf(panel)].layerIndex(layer) == null) return error.NoSuchLayer;
+        try m.putOnLayer(m.spaceOf(panel), p.uid, layer);
         p.layer = layer;
         m.revision += 1;
     }
@@ -5303,6 +5358,7 @@ pub const Model = struct {
         im.at = at;
         im.h = w * @as(f64, @floatFromInt(im.px_h)) / @as(f64, @floatFromInt(im.px_w));
         im.w = w;
+        try m.putOnLayer(space, im.uid, layer);
         im.layer = layer;
         m.revision += 1;
     }
@@ -5394,6 +5450,7 @@ pub const Model = struct {
         fp.at = at;
         const remake = fp.margin != margin;
         fp.margin = margin;
+        try m.putOnLayer(space, fp.uid, layer);
         fp.layer = layer;
         if (remake and fp.border.kind == .dubins) if (m.figureIndex(fp.figure)) |fi| {
             fp.border.path = try m.figureWrap(fi, fp.w, fp.margin, fp.border.radius);

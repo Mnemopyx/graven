@@ -774,6 +774,21 @@ test "the document's spaces on core Spaces: layers in order, every object on its
         try testing.expectEqual(top.id, back.panels.items[c].layer);
         try testing.expect(back.logic.s.eql(&m.logic.s));
     }
+    // A layer moved down: the store's order, and the list's from it.
+    _ = try h.do(&m, .moveLayer, .{ ci, li, false });
+    {
+        const sp2 = &m.spaces.items[ci];
+        const ls = m.logic.s.layersOf(sp2.uid).?;
+        for (sp2.layers.items, 0..) |l, i| try testing.expectEqual(l.uid, ls.at(@intCast(i)));
+        try testing.expectEqual(top.uid, ls.at(@intCast(li - 1)));
+    }
+    _ = try h.undo(&m);
+    // A panel removed leaves the store.
+    const gone_uid = m.panels.items[c].uid;
+    try h.do(&m, .removePanel, .{c});
+    try testing.expect(m.logic.s.kindOf(gone_uid) == null);
+    try m.logic.s.verify();
+    _ = try h.undo(&m);
     // Undone: the panel back on the base layer.
     try testing.expect(try h.undo(&m));
     const base = m.spaces.items[ci].layers.items[m.spaces.items[ci].layerIndex(.none).?].uid;
