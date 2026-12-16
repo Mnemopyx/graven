@@ -117,6 +117,8 @@ Mnemopyx, 2026-12-16: there is no single native unit system. Graven supports eve
 
 Two levels only (Mnemopyx, 2026-12-16): a value with no unit takes its space's default units; a value with a unit keeps it. Containers within a space do not set their own defaults, so a bare number means the same wherever it sits in a space and moving an object between containers or layers never changes it. What is stored stays in the unit it was specified in, and is converted only for display (to the viewport's display units) and where spaces meet, on export or measurement. Something with different defaults (a sketch, a sheet) is its own space.
 
+Open, to revisit before 1.0 (Mnemopyx, 2026-12-16): the units design as a whole (space defaults, per-value units, the fixed enum, units outside it). What is built stands until then.
+
 ## Compatibility
 
 Until the move onto core is complete, files may break. Each break shows as a diff in `lib/format/native/schema.txt`, and the code that converts older files is removed once the move is done (Mnemopyx, 2026-12-16).
