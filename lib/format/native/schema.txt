@@ -91,6 +91,7 @@ style.Target struct
 
 model.Space struct
   id: id u32
+  uid: id u128
   name: bytes
   default_name: bool
   regions: []model.TileRegion
@@ -118,6 +119,7 @@ model.Space struct
 
 model.TileRegion struct
   id: id u32
+  uid: id u128
   name: bytes
   origin: curve.Point
   w: f64
@@ -267,6 +269,7 @@ expr.Marks struct
 
 model.CanvasTable struct
   id: id u32
+  uid: id u128
   name: bytes
   origin: curve.Point
   width: f64
@@ -309,6 +312,7 @@ model.SheetRange struct
 
 model.Grid struct
   id: id u32
+  uid: id u128
   name: bytes
   default_name: bool
   origin: curve.Point
@@ -723,11 +727,13 @@ curve.Box struct
 
 model.Group struct
   id: id u32
+  uid: id u128
   name: bytes
   members: []id u32
 
 model.Generated struct
   id: id u32
+  uid: id u128
   name: bytes
   extension: bytes
   operation: bytes
@@ -736,6 +742,7 @@ model.Generated struct
 
 model.Projection struct
   id: id u32
+  uid: id u128
   name: bytes
   sketch: id u32
   origin: [3]f64
@@ -770,6 +777,7 @@ model.Look struct
 
 model.RefPlane struct
   id: id u32
+  uid: id u128
   name: bytes
   origin: [3]f64
   x: [3]f64
@@ -778,6 +786,7 @@ model.RefPlane struct
 
 model.Inset struct
   id: id u32
+  uid: id u128
   name: bytes
   source: id u32
   at: curve.Point
@@ -787,6 +796,7 @@ model.Inset struct
 
 model.Layer struct
   id: id u32
+  uid: id u128
   name: bytes
   visible: bool
   locked: bool
@@ -812,6 +822,7 @@ tags.Tags struct
 
 model.Image struct
   id: id u32
+  uid: id u128
   name: bytes
   layer: id u32
   at: curve.Point
@@ -826,6 +837,7 @@ model.Image struct
 
 model.FigurePlace struct
   id: id u32
+  uid: id u128
   name: bytes
   layer: id u32
   figure: id u32
@@ -884,12 +896,14 @@ curve.FillRule enum
 
 model.SketchInset struct
   id: id u32
+  uid: id u128
   sketch: id u32
   at: curve.Point
   layer: id u32
 
 model.Guide struct
   id: id u32
+  uid: id u128
   name: bytes
   at: curve.Point
   angle: f64
@@ -926,6 +940,7 @@ model.OverlayState struct
 
 model.Panel struct
   id: id u32
+  uid: id u128
   name: bytes
   default_name: bool
   space: id u32

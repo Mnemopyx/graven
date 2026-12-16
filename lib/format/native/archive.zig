@@ -269,6 +269,7 @@ test "archive: a model written as an archive reads back the same" {
     _ = try m.startCanvas(.mm);
     _ = try m.addPanel("plate", 100, 60);
     _ = try m.addSketchSpace("Badge");
+    _ = try m.giveUids(); // as history gives them after each action
     const a1 = try write(gpa, &m, .{ .title = "Plate", .read_only = true }, "views!");
     defer gpa.free(a1);
     try std.testing.expect(isArchive(a1));

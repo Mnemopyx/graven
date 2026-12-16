@@ -61,6 +61,7 @@ v1 (`lib/engine`) was deleted on 2026-11-16 (step 5 of the route onto v2); glyph
 - Stage 2 (2026-12-16): a sheet entry is `sheet.make` + its core table's program (`sheet.table`) + its cells (`sheet.cell`); archive version 3 (docs/saving.md).
 - Stage 3 (2026-12-16): Part Design solids and their meshes cached by input hash (zparades block `Cache`, OCCT `ResultCache`); a 3D rebuild after an edit or undo reuses every unchanged solid (docs/saving.md).
 - Stage 4 step (2026-12-16): sheet merges and kept ranges are the core table's spans and ranges, saved in its program; old files converted on open (`upgradeSpans`).
+- Stage 4 step (2026-12-16): spaces, layers, space-held objects and panels carry a core ID (`uid`) beside ObjectId, given by the action (`Model.giveUids`), replayed by undo, saved; old files get them on open.
 - History limits, plus the `graven dump` and `graven compact` commands.
 
 ### GUI editor (`apps/gui`, about 12,000 lines)

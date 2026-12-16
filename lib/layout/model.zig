@@ -43,6 +43,7 @@ pub const TileId = ObjectId;
 /// moves, so references to it (groups, selections, later constraints) never
 /// go stale as other objects come and go. A copy gets a new one.
 pub const ObjectId = @import("graven_core").ObjectId;
+pub const CoreId = @import("graven_core").Id;
 
 /// A tile prototype's ID: its own object ID.
 pub const PrototypeId = ObjectId;
@@ -625,6 +626,9 @@ pub const SheetRange = struct {
 /// as tall as its rows, its cells a sheet range's.
 pub const CanvasTable = struct {
     id: ObjectId = .none,
+    /// Its core ID (`core.Id`): random, made once by the action that
+    /// made it (`Model.giveUids`), what core models know it by.
+    uid: CoreId = .none,
     name: []const u8,
     origin: geom.Point = .{ .x = 0, .y = 0 },
     width: f64 = 100,
@@ -1325,6 +1329,9 @@ pub const Ring = struct {
 
 pub const TileRegion = struct {
     id: ObjectId = .none,
+    /// Its core ID (`core.Id`): random, made once by the action that
+    /// made it (`Model.giveUids`), what core models know it by.
+    uid: CoreId = .none,
     name: []const u8,
     /// The region's top-left corner in the panel frame, mm.
     origin: geom.Point,
@@ -1712,6 +1719,9 @@ pub const PanelArt = struct {
 /// groups, never loose content.
 pub const Space = struct {
     id: ObjectId = .none,
+    /// Its core ID (`core.Id`): random, made once by the action that
+    /// made it (`Model.giveUids`), what core models know it by.
+    uid: CoreId = .none,
     name: []const u8,
     /// True while the name is one the app gave it (Frame 1).
     default_name: bool = false,
@@ -1812,6 +1822,9 @@ pub const GuideLock = enum {
 /// containers.
 pub const Guide = struct {
     id: ObjectId = .none,
+    /// Its core ID (`core.Id`): random, made once by the action that
+    /// made it (`Model.giveUids`), what core models know it by.
+    uid: CoreId = .none,
     name: []const u8 = "",
     /// A point it passes through, mm in the space.
     at: geom.Point,
@@ -1928,6 +1941,9 @@ pub const Overlays = struct {
 
 pub const Layer = struct {
     id: ObjectId = .none,
+    /// Its core ID (`core.Id`): random, made once by the action that
+    /// made it (`Model.giveUids`), what core models know it by.
+    uid: CoreId = .none,
     name: []const u8,
     visible: bool = true,
     locked: bool = false,
@@ -2054,6 +2070,9 @@ pub const ShapeSketch = enum { circle, rectangle, rounded_rectangle, slot, hexag
 /// on it keep their old names: `addSketchView` and the rest.)
 pub const SketchInset = struct {
     id: ObjectId = .none,
+    /// Its core ID (`core.Id`): random, made once by the action that
+    /// made it (`Model.giveUids`), what core models know it by.
+    uid: CoreId = .none,
     /// The sketch (its `SketchItem.id`).
     sketch: ObjectId,
     /// Where the sketch's origin sits, mm in the space.
@@ -2300,6 +2319,9 @@ pub const Up3d = enum { z, y, x };
 /// is edited directly.
 pub const Generated = struct {
     id: ObjectId = .none,
+    /// Its core ID (`core.Id`): random, made once by the action that
+    /// made it (`Model.giveUids`), what core models know it by.
+    uid: CoreId = .none,
     name: []const u8,
     /// The extension that makes it (a built-in one's name, for now).
     extension: []const u8,
@@ -2318,6 +2340,9 @@ pub const Generated = struct {
 /// then goes on as `mode` says.
 pub const Projection = struct {
     id: ObjectId = .none,
+    /// Its core ID (`core.Id`): random, made once by the action that
+    /// made it (`Model.giveUids`), what core models know it by.
+    uid: CoreId = .none,
     name: []const u8 = "",
     sketch: ObjectId,
     /// The plane in the space: its origin, its x direction and its normal
@@ -2347,6 +2372,9 @@ pub const Projection = struct {
 /// directions (unit, square to each other); its normal is x × y.
 pub const RefPlane = struct {
     id: ObjectId = .none,
+    /// Its core ID (`core.Id`): random, made once by the action that
+    /// made it (`Model.giveUids`), what core models know it by.
+    uid: CoreId = .none,
     name: []const u8 = "",
     origin: [3]f64 = .{ 0, 0, 0 },
     x: [3]f64 = .{ 1, 0, 0 },
@@ -2422,6 +2450,9 @@ pub const PlaneSlot = struct {
 
 pub const Image = struct {
     id: ObjectId = .none,
+    /// Its core ID (`core.Id`): random, made once by the action that
+    /// made it (`Model.giveUids`), what core models know it by.
+    uid: CoreId = .none,
     name: []const u8,
     layer: ObjectId = .none,
     /// Its bottom-left corner, mm in the space.
@@ -2502,6 +2533,9 @@ pub const FigureBorder = struct {
 /// will keep clear of.
 pub const FigurePlace = struct {
     id: ObjectId = .none,
+    /// Its core ID (`core.Id`): random, made once by the action that
+    /// made it (`Model.giveUids`), what core models know it by.
+    uid: CoreId = .none,
     name: []const u8,
     layer: ObjectId = .none,
     /// The figure's id.
@@ -2562,6 +2596,9 @@ pub const min_print_dpi = 150.0;
 /// A frame used this way many times is a symbol.
 pub const Inset = struct {
     id: ObjectId = .none,
+    /// Its core ID (`core.Id`): random, made once by the action that
+    /// made it (`Model.giveUids`), what core models know it by.
+    uid: CoreId = .none,
     name: []const u8,
     /// The space it shows (see `Model.spaceIndex`).
     source: ObjectId,
@@ -2596,6 +2633,8 @@ pub const Member = union(enum) {
 /// Groups nest: a member may be another group of the same space.
 pub const Group = struct {
     id: ObjectId,
+    /// Its core ID (`Model.giveUids`).
+    uid: CoreId = .none,
     name: []const u8,
     members: std.ArrayList(ObjectId) = .empty,
 };
@@ -2726,6 +2765,9 @@ pub const GridShape = struct {
 /// step (keys over the holes they come through).
 pub const Grid = struct {
     id: ObjectId = .none,
+    /// Its core ID (`core.Id`): random, made once by the action that
+    /// made it (`Model.giveUids`), what core models know it by.
+    uid: CoreId = .none,
     name: []const u8,
     default_name: bool = false,
     /// Point (0, 0), the top-left one, mm in the panel frame.
@@ -2820,6 +2862,9 @@ pub fn leavesOf(a: Allocator, folds: []const Fold, w: f64, h: f64) Allocator.Err
 
 pub const Panel = struct {
     id: ObjectId = .none,
+    /// Its core ID (`core.Id`): random, made once by the action that
+    /// made it (`Model.giveUids`), what core models know it by.
+    uid: CoreId = .none,
     name: []const u8,
     /// True while the name is one the app gave it (Panel 1), not the user.
     default_name: bool = false,
@@ -3671,6 +3716,43 @@ pub const Model = struct {
     }
 
     /// A new object ID.
+    /// Gives a core ID (`CoreId.fresh`) to every space, layer, panel and
+    /// object a space holds that has none, or that shares one with an
+    /// object before it (a copy). Run after every action, where the IDs it
+    /// makes are recorded with the action and given back on replay
+    /// (`history`), and on opening a file from before them. Whether it
+    /// gave any.
+    pub fn giveUids(m: *Model) Allocator.Error!bool {
+        var seen: std.AutoHashMapUnmanaged(CoreId, void) = .empty;
+        defer seen.deinit(m.arena.child_allocator);
+        var gave = false;
+        const give = struct {
+            fn f(gpa: Allocator, set: *std.AutoHashMapUnmanaged(CoreId, void), uid: *CoreId, any: *bool) Allocator.Error!void {
+                if (uid.* == .none or set.contains(uid.*)) {
+                    uid.* = CoreId.fresh();
+                    any.* = true;
+                }
+                try set.put(gpa, uid.*, {});
+            }
+        }.f;
+        const gpa = m.arena.child_allocator;
+        for (m.spaces.items) |*sp| {
+            try give(gpa, &seen, &sp.uid, &gave);
+            for (sp.layers.items) |*l| try give(gpa, &seen, &l.uid, &gave);
+            inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
+                if (comptime isItemList(ftype)) for (@field(sp, fname).items) |*it| try give(gpa, &seen, &it.uid, &gave);
+            }
+        }
+        for (m.panels.items) |*pn| try give(gpa, &seen, &pn.uid, &gave);
+        return gave;
+    }
+
+    fn isItemList(comptime T: type) bool {
+        if (@typeInfo(T) != .@"struct" or !@hasField(T, "items") or !@hasField(T, "capacity")) return false;
+        const It = @typeInfo(@FieldType(T, "items")).pointer.child;
+        return It != Layer and @typeInfo(It) == .@"struct" and @hasField(It, "uid");
+    }
+
     pub fn newId(m: *Model) ObjectId {
         const id: ObjectId = @fromBackingInt(@intCast(m.next_id));
         m.next_id += 1;

@@ -490,6 +490,9 @@ fn finishDecoded(m: *model.Model) Error!void {
         try it.sketch.rebuildGroups(m.arena.allocator());
         if (it.accepted) |*acc| try acc.rebuildGroups(m.arena.allocator());
     }
+    // A file from before core IDs for spaces, layers and their objects
+    // (2026-12-16): them given (the file is then written again).
+    if (try m.giveUids()) m.upgraded = true;
     // Sheets' formulas: their texts as saved are as printed from their
     // programs (`Cell.kept`).
     for (m.sheets.items) |*sh| {
@@ -1053,6 +1056,7 @@ test "a model writes and reads back to the same bytes, with its content" {
     try sk0.groups.setProp(m.arena.allocator(), obj, "corners", 4);
     const inside = sk0.groups.list.items[obj].constraints.items.len;
     try testing.expect(inside > 0 and inside < sk0.constraints.items.len);
+    _ = try m.giveUids(); // as history gives them after each action
 
     const bytes = try encode(gpa, &m);
     defer gpa.free(bytes);

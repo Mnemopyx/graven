@@ -121,6 +121,8 @@ pub const Error = Model.Error || native.Error;
 /// constrain follows (see `constrain`).
 pub fn apply(m: *Model, op: Op) Error!void {
     try applyOnly(m, op);
+    // Core IDs for what it made, as the first time (`Model.giveUids`).
+    _ = try m.giveUids();
     // The keys show their sheets, whatever the op changed.
     try m.syncSheets();
     try constrain.solve(m, m.arena.child_allocator, null);
@@ -330,7 +332,11 @@ pub const History = struct {
     }
 
     /// Starts afresh from `m` as it is now: no undo, no redo.
-    pub fn reset(h: *History, m: *const Model) Allocator.Error!void {
+    /// What it holds is given core IDs first (`Model.giveUids`, random:
+    /// nothing records them but the checkpoint), so replays from it make
+    /// none of their own and every logged op gets back the IDs it made.
+    pub fn reset(h: *History, m: *Model) Allocator.Error!void {
+        _ = try m.giveUids();
         const bytes = try native.encode(h.gpa, m);
         h.gpa.free(h.checkpoint);
         h.checkpoint = bytes;
@@ -402,8 +408,10 @@ pub const History = struct {
             model.sheet_undo = null;
         };
         const result = if (@typeInfo(R) == .error_union) try @call(.auto, f, .{m} ++ args) else @call(.auto, f, .{m} ++ args);
-        // The keys show their sheets, and what constraints hold follows,
-        // as replaying the op does.
+        // Core IDs for what it made (recorded with it), the keys show
+        // their sheets, and what constraints hold follows, as replaying
+        // the op does.
+        _ = try m.giveUids();
         try m.syncSheets();
         try constrain.solve(m, h.gpa, null);
         core_id.active = before;
@@ -702,6 +710,34 @@ test "a sketch is drawn and constrained through the history, and saves and reope
     try testing.expectEqualStrings("w", back2.sketches.items[0].sketch.params.items[0].name);
     try testing.expect(try h.undo(&m));
     try testing.expectEqual(@as(usize, 0), m.sketches.items[0].sketch.constraints.items[2].expr.len);
+}
+
+test "core IDs: made once by the action that makes an object, the same after undo and redo, new for a copy" {
+    const gpa = testing.allocator;
+    var m: Model = .init(gpa);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    var h: History = .init(gpa);
+    defer h.deinit();
+    try h.reset(&m);
+    _ = try h.do(&m, .addSketchSpace, .{"A"});
+    _ = try h.do(&m, .addSketchSpace, .{"B"});
+    const n = m.spaces.items.len;
+    const ua = m.spaces.items[n - 2].uid;
+    const ub = m.spaces.items[n - 1].uid;
+    try testing.expect(ua != .none and ub != .none and ua != ub);
+    try testing.expect(m.spaces.items[n - 1].layers.items[0].uid != .none);
+    // Undone (the model replayed from the checkpoint) and redone: the
+    // same IDs.
+    try testing.expect(try h.undo(&m));
+    try testing.expectEqual(ua, m.spaces.items[n - 2].uid);
+    try testing.expect(try h.redoStep(&m));
+    try testing.expectEqual(ub, m.spaces.items[n - 1].uid);
+    // A copy sharing one gets its own.
+    try m.spaces.append(m.arena.allocator(), m.spaces.items[n - 2]);
+    try testing.expect(try m.giveUids());
+    try testing.expect(m.spaces.items[n].uid != ua);
+    try testing.expectEqual(ua, m.spaces.items[n - 2].uid);
 }
 
 test "ops with one merge key make one step; joined ops undo with their step; snapshots replay" {
