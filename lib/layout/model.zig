@@ -1176,8 +1176,17 @@ pub const TrackRef = struct { parent: Parent, region: usize };
 pub const Flow = struct {
     id: ObjectId = .none,
     name: []const u8 = "",
-    /// The tracks it runs through, in order.
+    /// The tracks it runs through, in order: a core sequence of their
+    /// core IDs (`TileRegion.uid`), the one record of the order, saved.
+    order: TrackOrder = .{},
+    /// The same tracks by ObjectId, kept in step with `order` by every
+    /// change (`Model.flowInsertTracks`, `flowRemoveTrack`) and made from
+    /// it on opening (`Model.flowTracksFromOrder`); never saved.
     tracks: std.ArrayList(ObjectId) = .empty,
+    /// The tracks as files from before `order` (2026-12-16) had them:
+    /// read, never written (conversion, goes when the move onto core is
+    /// done).
+    old_tracks: []const ObjectId = &.{},
     /// The paragraph style of its first paragraph (each later one takes
     /// its separator's); null for none: segments set by their track's
     /// `alignment`.
@@ -1216,6 +1225,30 @@ pub const Flow = struct {
     /// LaTeX-style, Markdown (no HTML), Typst-style, RTF-style or none;
     /// chosen when it is made, kept with it, never converted between.
     markup: Markup = .latex,
+
+    pub const unsaved = .{"tracks"};
+    pub const file_names = .{ .old_tracks = "tracks" };
+};
+
+/// A flow's track order: a core sequence of the tracks' core IDs, saved
+/// as the list of them in order.
+pub const TrackOrder = struct {
+    s: @import("graven_core").Sequence(void) = .empty,
+
+    pub const File = struct { ids: []const CoreId = &.{} };
+
+    pub fn toFile(v: TrackOrder, a: Allocator) Allocator.Error!File {
+        const ids = try a.alloc(CoreId, v.s.len());
+        for (ids, 0..) |*id, k| id.* = v.s.at(@intCast(k));
+        return .{ .ids = ids };
+    }
+
+    pub fn fromFile(f: File, a: Allocator) !TrackOrder {
+        var o: TrackOrder = .{};
+        // A track named twice (a damaged file) is kept once.
+        for (f.ids) |id| if (id != .none and !o.s.contains(id)) try o.s.insert(a, o.s.len(), &.{id});
+        return o;
+    }
 };
 
 /// A page layout (plan 10, the pages model the owner approved
@@ -4225,7 +4258,11 @@ pub const Model = struct {
                 if (comptime isItemList(ftype)) for (@field(sp, fname).items) |*it| try give(gpa, &seen, &it.uid, &gave);
             }
         }
-        for (m.panels.items) |*pn| try give(gpa, &seen, &pn.uid, &gave);
+        for (m.panels.items) |*pn| {
+            try give(gpa, &seen, &pn.uid, &gave);
+            // Tracks in panels: flows know them by it (`Flow.order`).
+            for (pn.regions.items) |*r| try give(gpa, &seen, &r.uid, &gave);
+        }
         return gave;
     }
 
@@ -5441,7 +5478,11 @@ pub const Model = struct {
         const src = m.trackById(r.id);
         const own: []const Item = if (src) |t| m.ownItems(t.parent, t.region) else &.{};
         const src_flow: ?Flow = if (src) |t| (if (m.trackFlow(t.parent, t.region)) |f| f.* else null) else null;
-        const fi = try m.newFlow(r.name, c.id);
+        // A core ID of its own (a copy is a new object), and a flow of its
+        // own running through it.
+        c.uid = CoreId.fresh();
+        const fi = try m.newFlow(r.name, .none);
+        try m.flowPutTrack(fi, 0, c.id, c.uid);
         c.flow = m.flows.items[fi].id;
         if (src_flow) |f| {
             m.flows.items[fi].indent = f.indent;
@@ -5494,7 +5535,7 @@ pub const Model = struct {
                 if (id == r.id) continue;
                 const n = m.regionIndex(.{ .panel = pi }, id) orelse continue;
                 const gone = c.regions.items[n].flow;
-                try m.flows.items[into].tracks.append(m.a(), c.regions.items[n].id);
+                try m.flowPutTrack(into, m.flows.items[into].tracks.items.len, c.regions.items[n].id, c.regions.items[n].uid);
                 c.regions.items[n].flow = m.flows.items[into].id;
                 if (m.flowIndex(gone)) |gi| _ = m.flows.orderedRemove(gi);
             }
@@ -12609,11 +12650,12 @@ pub const Model = struct {
         if (r.kind == .track) {
             if (r.major() == .row) r.h = 1 else r.w = 1;
         }
-        // A flow of its own.
-        const fi = try m.newFlow(r.name, r.id);
+        // A flow of its own, running through it once it is there.
+        const fi = try m.newFlow(r.name, .none);
         r.flow = m.flows.items[fi].id;
         const regions = m.regionList(parent);
         try regions.append(m.a(), r);
+        try m.flowInsertTracks(fi, 0, &.{r.id});
         m.revision += 1;
         return regions.items.len - 1;
     }
@@ -12801,6 +12843,75 @@ pub const Model = struct {
         return null;
     }
 
+    /// Puts tracks `ids` into flow `fi` before its track `at` (its track
+    /// count: at the end), in its core order and its ObjectId list alike.
+    fn flowInsertTracks(m: *Model, fi: usize, at: usize, ids: []const ObjectId) Error!void {
+        _ = try m.giveUids();
+        const f = &m.flows.items[fi];
+        const uids = try m.a().alloc(CoreId, ids.len);
+        for (ids, uids) |id, *u| {
+            const t = m.trackById(id) orelse return error.NoSuchObject;
+            u.* = m.trackPtr(t).uid;
+        }
+        f.order.s.insert(m.a(), @intCast(at), uids) catch |e| return switch (e) {
+            error.OutOfMemory => error.OutOfMemory,
+            else => error.BadJoin,
+        };
+        try f.tracks.insertSlice(m.a(), at, ids);
+    }
+
+    /// Puts track `id` (core ID `uid`) into flow `fi` before its track
+    /// `at`: for a track not yet in its parent's list.
+    fn flowPutTrack(m: *Model, fi: usize, at: usize, id: ObjectId, uid: CoreId) Error!void {
+        const f = &m.flows.items[fi];
+        f.order.s.insert(m.a(), @intCast(at), &.{uid}) catch |e| return switch (e) {
+            error.OutOfMemory => error.OutOfMemory,
+            else => error.BadJoin,
+        };
+        try f.tracks.insert(m.a(), at, id);
+    }
+
+    /// Takes flow `fi`'s track `k` out of it.
+    fn flowRemoveTrack(m: *Model, fi: usize, k: usize) void {
+        const f = &m.flows.items[fi];
+        f.order.s.remove(m.a(), @intCast(k), 1) catch {};
+        _ = f.tracks.orderedRemove(k);
+    }
+
+    /// On opening: every flow's ObjectId list made from its core order
+    /// (tracks gone dropped from both), or, in a file from before the
+    /// order was saved (2026-12-16), the order made from its old list
+    /// (conversion). Whether any was converted. After `giveUids`.
+    pub fn flowTracksFromOrder(m: *Model) Error!bool {
+        var by_uid: std.AutoHashMapUnmanaged(CoreId, ObjectId) = .empty;
+        defer by_uid.deinit(m.arena.child_allocator);
+        for (0..m.parentCount()) |i| for (m.regionsIn(m.parentAt(i))) |r| {
+            if (r.uid != .none) try by_uid.put(m.arena.child_allocator, r.uid, r.id);
+        };
+        var converted = false;
+        for (m.flows.items, 0..) |*f, fi| {
+            f.tracks = .empty;
+            if (f.order.s.len() == 0 and f.old_tracks.len > 0) {
+                const old = f.old_tracks;
+                f.old_tracks = &.{};
+                for (old) |id| if (m.trackById(id) != null) {
+                    if (std.mem.indexOfScalar(ObjectId, f.tracks.items, id) != null) continue;
+                    try m.flowInsertTracks(fi, f.tracks.items.len, &.{id});
+                };
+                converted = true;
+                continue;
+            }
+            var k: u32 = 0;
+            while (k < f.order.s.len()) {
+                if (by_uid.get(f.order.s.at(k))) |id| {
+                    try f.tracks.append(m.a(), id);
+                    k += 1;
+                } else f.order.s.remove(m.a(), k, 1) catch {};
+            }
+        }
+        return converted;
+    }
+
     /// The index of the flow track `region` of `panel` is assigned to.
     pub fn trackFlowIndex(m: *const Model, parent: Parent, region: usize) ?usize {
         return m.flowIndex(m.regionsIn(parent)[region].flow);
@@ -12866,10 +12977,11 @@ pub const Model = struct {
         var ib: [96]u8 = undefined;
         const id = names.identifier(&ib, name, "Flow");
         const unique = if (!m.nameTaken(.flows, id)) id else m.freshName(&nb, .flows, "Flow");
-        var f: Flow = .{ .id = m.newId(), .name = try m.a().dupe(u8, unique) };
-        if (track != .none) try f.tracks.append(m.a(), track);
+        const f: Flow = .{ .id = m.newId(), .name = try m.a().dupe(u8, unique) };
         try m.flows.append(m.a(), f);
-        return m.flows.items.len - 1;
+        const fi = m.flows.items.len - 1;
+        if (track != .none) try m.flowInsertTracks(fi, 0, &.{track});
+        return fi;
     }
 
     /// Whether a flow is named `name`.
@@ -12883,10 +12995,10 @@ pub const Model = struct {
     /// its tiles (removed, unless placed in another flow); one left with
     /// nothing at all goes.
     fn tidyFlows(m: *Model) void {
-        for (m.flows.items) |*f| {
+        for (m.flows.items, 0..) |*f, fi| {
             var k: usize = 0;
             while (k < f.tracks.items.len) {
-                if (m.trackById(f.tracks.items[k]) == null) _ = f.tracks.orderedRemove(k) else k += 1;
+                if (m.trackById(f.tracks.items[k]) == null) m.flowRemoveTrack(fi, k) else k += 1;
             }
         }
         var i: usize = 0;
@@ -13337,11 +13449,11 @@ pub const Model = struct {
         // Out of the flow it is in.
         if (m.trackFlowIndex(parent, region)) |from| {
             const k = m.flowPosition(parent, region).?;
-            _ = m.flows.items[from].tracks.orderedRemove(k);
+            m.flowRemoveTrack(from, k);
         }
         const list = &m.flows.items[to].tracks;
         const at = @min(position orelse list.items.len, list.items.len);
-        try list.insert(m.a(), at, r.id);
+        try m.flowInsertTracks(to, at, &.{r.id});
         m.regionsIn(parent)[region].flow = id;
         m.tidyFlows();
         m.revision += 1;
@@ -13356,7 +13468,7 @@ pub const Model = struct {
         const f = m.trackFlow(parent, region) orelse return error.BadJoin;
         if (f.tracks.items.len <= 1 and f.items.items.len == 0) return error.BadJoin;
         const fi = m.trackFlowIndex(parent, region).?;
-        _ = m.flows.items[fi].tracks.orderedRemove(m.flowPosition(parent, region).?);
+        m.flowRemoveTrack(fi, m.flowPosition(parent, region).?);
         const r = &m.regionsIn(parent)[region];
         const ni = try m.newFlow(r.name, r.id);
         m.flows.items[ni].indent = m.flows.items[fi].indent;
@@ -15343,14 +15455,17 @@ pub const Model = struct {
         // flow's, as a new paragraph; its flow goes.
         const at = (m.flowPosition(from_parent, from) orelse return error.BadJoin) + 1;
         const g = m.flows.items[gi];
+        // Out of `to`'s flow first: a sequence holds a track once.
+        const moving = try m.a().dupe(ObjectId, g.tracks.items);
+        while (m.flows.items[gi].tracks.items.len > 0) m.flowRemoveTrack(gi, 0);
+        try m.flowInsertTracks(fi, at, moving);
         const into = &m.flows.items[fi];
-        try into.tracks.insertSlice(m.a(), at, g.tracks.items);
         if (g.items.items.len > 0) {
             if (into.items.items.len > 0) try into.items.append(m.a(), .{ .what = .{ .paragraph = g.paragraph } });
             try into.items.appendSlice(m.a(), g.items.items);
         }
         const fid = into.id;
-        for (g.tracks.items) |id| if (m.trackById(id)) |tr| {
+        for (moving) |id| if (m.trackById(id)) |tr| {
             m.trackPtr(tr).flow = fid;
         };
         _ = m.flows.orderedRemove(gi);
@@ -15370,7 +15485,7 @@ pub const Model = struct {
         // started in this one); the track gets a flow of its own, empty.
         const fi = m.trackFlowIndex(parent, region).?;
         const k = m.flowPosition(parent, region).?;
-        _ = m.flows.items[fi].tracks.orderedRemove(k);
+        m.flowRemoveTrack(fi, k);
         const indent = m.flows.items[fi].indent;
         const r = &m.regionsIn(parent)[region];
         const ni = try m.newFlow(r.name, r.id);

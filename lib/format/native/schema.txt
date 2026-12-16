@@ -1662,7 +1662,8 @@ model.SortSize union
 model.Flow struct
   id: id u32
   name: bytes
-  tracks: []id u32
+  order: model.TrackOrder.File
+  tracks: []id u32 (read only: old_tracks)
   paragraph: ?id u32
   indent: f64
   items: []model.Item
@@ -1673,6 +1674,9 @@ model.Flow struct
   template: id u32
   first_order: bool
   markup: edit.Markup
+
+model.TrackOrder.File struct
+  ids: []id u128
 
 root.Source struct
   uri: bytes

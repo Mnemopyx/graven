@@ -550,6 +550,9 @@ fn finishDecoded(m: *model.Model) Error!void {
     // Layers' looks from their own fields, in files from before they
     // moved onto core (2026-12-16).
     if (try m.looksFromOld()) m.upgraded = true;
+    // Flows' ObjectId lists from their core track orders (files from
+    // before those, 2026-12-16: the orders from the lists).
+    if (m.flowTracksFromOrder() catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.BadFile) m.upgraded = true;
     // Moves an older Graven made to objects it did not handle.
     if (m.applyPendingMoves()) m.upgraded = true;
     // Sheets' formulas: their texts as saved are as printed from their

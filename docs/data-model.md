@@ -26,7 +26,8 @@ A B+ tree of opaque u32 handles, where every node counts the keys under it. Find
 ### Sequence (`lib/core/sequence/`)
 Members in order, each named by an Id and by its current index. It is built on the counted tree plus an Id ↔ handle map. Actions: insert, remove, move.
 - **Used by:** layer order and layer members (inside Spaces), each axis of a table.
-- **Planned:** flow track order, workbooks (sheets in order), pages in an article, tiles in a track.
+- **Used by:** a flow's track order (`Flow.order`, a `TrackOrder`: a `Sequence(void)` of the tracks' core Ids, saved as their list; `Flow.tracks`, the same tracks by ObjectId, is kept in step by `flowInsertTracks` / `flowRemoveTrack` and made from it on opening, never saved). Every track has a core Id, panels' tracks too.
+- **Planned:** workbooks (sheets in order), pages in an article, tiles in a track.
 
 ### Table (`lib/core/table/`)
 Two sequences (rows and columns) and what lies where they cross.
@@ -96,7 +97,8 @@ ObjectId is being retired kind by kind as core Ids take over (Mnemopyx chose "Co
 | Undo and redo of all of the above | Actions, recorded Ids, checkpoint | Built |
 | Sheet cells, merges, kept ranges, references by Id | Table | Built |
 | Positions of objects | Graven fields | Facet planned |
-| Flow track order, workbooks, pages | Graven lists | Sequence planned |
+| Flow track order | `Flow.order` (core Sequence) | Built |
+| Workbooks, pages | Graven lists | Sequence planned |
 
 ## Objects of kinds a reader does not know
 
