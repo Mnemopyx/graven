@@ -400,6 +400,7 @@ const Reader = struct {
                 }
                 var out: T = defaultOf(T);
                 var kept: std.ArrayList(model.KeptField) = .empty;
+                var unknown_tag = false;
                 const n = try r.int(u32);
                 for (0..n) |_| {
                     const h = try r.int(u32);
@@ -410,8 +411,16 @@ const Reader = struct {
                     inline for (s.field_names, s.field_types) |fname, ftype| {
                         if (comptime skipped(T, fname)) continue;
                         if (h == (comptime nameHash(fileName(T, fname)))) {
-                            @field(out, fname) = try r.value(ftype);
-                            if (r.i != end) return error.BadFile;
+                            // A tag a newer Graven added (a unit, say):
+                            // the field keeps its default where the type
+                            // says how to stand in for it.
+                            if (r.value(ftype)) |v| {
+                                @field(out, fname) = v;
+                                if (r.i != end) return error.BadFile;
+                            } else |e| {
+                                if (!(@hasDecl(T, "onUnknownTag") and e == error.UnknownTag)) return e;
+                                unknown_tag = true;
+                            }
                             known = true;
                         }
                     }
@@ -422,6 +431,7 @@ const Reader = struct {
                     r.i = end;
                 }
                 if (comptime @hasField(T, "unknown_fields")) out.unknown_fields = kept.items;
+                if (comptime @hasDecl(T, "onUnknownTag")) if (unknown_tag) out.onUnknownTag();
                 return out;
             },
             else => @compileError("cannot read " ++ @typeName(T)),
@@ -1271,4 +1281,17 @@ test {
     _ = archive;
     _ = program;
     _ = move;
+}
+
+test "a length in a unit a newer Graven added reads as its size in mm" {
+    const Newer = struct { mm: f64, value: f64, unit: enum { mm, furlong } };
+    const bytes = try encodeValue(std.testing.allocator, Newer, .{ .mm = 201168, .value = 1, .unit = .furlong });
+    defer std.testing.allocator.free(bytes);
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const l = try decodeValue(arena.allocator(), model.Length, bytes);
+    try std.testing.expectEqual(model.Length.ofMm(201168), l);
+    const known = try encodeValue(std.testing.allocator, model.Length, .{ .mm = 25.4, .value = 1, .unit = .in });
+    defer std.testing.allocator.free(known);
+    try std.testing.expectEqual(model.Length{ .mm = 25.4, .value = 1, .unit = .in }, try decodeValue(arena.allocator(), model.Length, known));
 }

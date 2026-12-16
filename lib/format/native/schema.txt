@@ -2118,7 +2118,7 @@ model.Edge union
 model.Length struct
   mm: f64
   value: f64
-  unit: bytes
+  unit: units.Unit
 
 model.DrawnPath struct
   pieces: []model.DrawnPiece

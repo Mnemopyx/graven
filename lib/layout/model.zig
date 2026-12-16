@@ -3500,13 +3500,14 @@ pub const KeptPart = struct { kind: []const u8, id: ?u32 = null, bytes: []const 
 
 /// A length as it was specified, and its size (Mnemopyx, 2026-11-23:
 /// values keep the unit they were typed in and convert only when needed;
-/// 2026-12-16: so do these). `value` and `unit` are kept and written back
-/// as they are; `mm` is what any Graven draws with, so one that does not
-/// know a newer unit (written by its symbol, never as an enum) still can.
+/// 2026-12-16: so do these; units of length, angle and ratio are a fixed
+/// enum, zparades' `Unit`, written by name). `mm` is what any Graven draws
+/// with, so one that meets a unit name it does not know still can: it
+/// reads the length as mm (`onUnknownTag`).
 pub const Length = struct {
     mm: f64,
     value: f64,
-    unit: []const u8 = "mm",
+    unit: units_.Unit = .mm,
 
     pub fn ofMm(v: f64) Length {
         return .{ .mm = v, .value = v };
@@ -3516,16 +3517,20 @@ pub const Length = struct {
     /// `reference` (mm) where it is relative.
     pub fn ofQuantity(q: units_.Quantity, reference: ?f64) ?Length {
         const v = q.resolve(reference) orelse return null;
-        return .{ .mm = v, .value = q.value, .unit = q.unit.symbol() };
+        return .{ .mm = v, .value = q.value, .unit = q.unit };
     }
 
-    /// Moved by `d` mm, in its own unit where this Graven knows it (else
-    /// in mm from then on).
+    /// Moved by `d` mm, in its own unit where it has a fixed size (a
+    /// length unit), else in mm from then on.
     pub fn plus(l: Length, d: f64) Length {
-        for (units_.table) |u| if (u.base > 0 and std.mem.eql(u8, u.symbols[0], l.unit)) {
-            return .{ .mm = l.mm + d, .value = l.value + d / u.base, .unit = l.unit };
-        };
+        const u = l.unit.def();
+        if (u.dimension == .length and u.base > 0) return .{ .mm = l.mm + d, .value = l.value + d / u.base, .unit = l.unit };
         return ofMm(l.mm + d);
+    }
+
+    /// Read from a file whose unit this Graven does not know: its size in mm.
+    pub fn onUnknownTag(l: *Length) void {
+        l.* = ofMm(l.mm);
     }
 };
 
@@ -19546,7 +19551,7 @@ test "LogicKind names are the saved ones" {
 
 test "Extent: edges at a coordinate, infinite, or inset within the parent" {
     const inf = std.math.inf(f64);
-    const e: Extent = .{ .x0 = .{ .inset = .ofMm(5) }, .y0 = .{ .at = .ofMm(-inf) }, .x1 = .{ .inset = .ofMm(5) }, .y1 = .{ .at = .{ .mm = 20, .value = 20.0 / 25.4, .unit = "in" } } };
+    const e: Extent = .{ .x0 = .{ .inset = .ofMm(5) }, .y0 = .{ .at = .ofMm(-inf) }, .x1 = .{ .inset = .ofMm(5) }, .y1 = .{ .at = .{ .mm = 20, .value = 20.0 / 25.4, .unit = .in } } };
     const b = e.resolve(.{ .x0 = 0, .y0 = 0, .x1 = 100, .y1 = 50 });
     try std.testing.expectEqual(5, b.x0);
     try std.testing.expectEqual(95, b.x1);
@@ -19558,7 +19563,7 @@ test "Extent: edges at a coordinate, infinite, or inset within the parent" {
     const mv = e.moved(.{ .x = .ofMm(3), .y = .ofMm(25.4) });
     try std.testing.expectEqual(5, mv.x0.inset.mm);
     // Kept in the unit it was given in.
-    try std.testing.expectEqualStrings("in", mv.y1.at.unit);
+    try std.testing.expectEqual(.in, mv.y1.at.unit);
     try std.testing.expectApproxEqAbs(20.0 / 25.4 + 1.0, mv.y1.at.value, 1e-12);
     try std.testing.expectApproxEqAbs(45.4, mv.y1.at.mm, 1e-12);
 }

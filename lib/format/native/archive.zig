@@ -394,7 +394,7 @@ test "archive: what a newer Graven wrote and this one does not know is kept, sho
     try std.testing.expectEqualSlices(u8, a1, a2);
     // Moved by this one (as an older Graven moves an unhandled object),
     // and a pending move on a panel applied on opening, then cleared.
-    back.logic.fallback.getPtr(holo).?.moved = .{ .x = .{ .mm = 5, .value = 0.5, .unit = "cm" } };
+    back.logic.fallback.getPtr(holo).?.moved = .{ .x = .{ .mm = 5, .value = 0.5, .unit = .cm } };
     const x0 = back.panels.items[pi].origin.x;
     // (Fallbacks are made again on writing: the panel's pending move set
     // after that, as a newer file would carry it.)
@@ -409,6 +409,6 @@ test "archive: what a newer Graven wrote and this one does not know is kept, sho
     defer again.deinit();
     try std.testing.expectEqual(x0 + 10, again.panels.items[pi].origin.x);
     try std.testing.expect(again.logic.fallback.get(again.panels.items[pi].uid).?.moved.isZero());
-    try std.testing.expectEqualStrings("cm", again.logic.fallback.get(holo).?.moved.x.unit);
+    try std.testing.expectEqual(.cm, again.logic.fallback.get(holo).?.moved.x.unit);
     try std.testing.expectEqual(.unhandled, again.logic.s.kindOf(holo).?);
 }
