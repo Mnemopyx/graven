@@ -4054,6 +4054,9 @@ fn frame() !dvui.App.Result {
                 samples.sample_objects = true;
             } else if (std.mem.eql(u8, which, "tessellation")) {
                 samples.sample_tessellation = true;
+            } else if (std.mem.eql(u8, which, "unhandled")) {
+                openExample("examples/eurorack.gnf");
+                samples.addUnhandledObjects();
             } else if (std.mem.eql(u8, which, "eurorack")) {
                 samples.loadEurorackSample();
             } else if (std.mem.eql(u8, which, "grid-fill")) {

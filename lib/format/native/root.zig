@@ -59,6 +59,10 @@ pub const model_block = "MODL".*;
 /// 2: text styles became glyphic contexts (2026-11-16); version 1 files
 /// are not read (no migration was wanted).
 pub const model_version: u16 = 2;
+/// The oldest model version a reader must have for this one's files:
+/// raised only by a change older readers would get wrong (they keep what
+/// they do not know and write it back).
+pub const reads_from_model_version: u16 = 2;
 
 pub const Error = Allocator.Error || error{ BadFile, BadChecksum, Truncated, UnknownTag, NoModel, TooNew, TooOld, BadProgram, UnknownAction };
 
@@ -175,6 +179,15 @@ const Writer = struct {
         }
     }
 
+    /// Fields a newer Graven wrote that this one kept unread: as read.
+    fn keptFields(w: *Writer, kept: []const model.KeptField) Allocator.Error!void {
+        for (kept) |f| {
+            try w.int(u32, f.hash);
+            try w.int(u32, @intCast(f.bytes.len));
+            try w.bytes(f.bytes);
+        }
+    }
+
     fn valueFields(w: *Writer, comptime T: type, comptime s: std.builtin.Type.Struct, v: T) Allocator.Error!void {
         {
             {
@@ -182,7 +195,8 @@ const Writer = struct {
                 inline for (s.field_names) |fname| {
                     if (comptime !skipped(T, fname) and !readOnly(T, fname)) n += 1;
                 }
-                try w.int(u32, n);
+                const kept: []const model.KeptField = if (comptime @hasField(T, "unknown_fields")) v.unknown_fields else &.{};
+                try w.int(u32, n + @as(u32, @intCast(kept.len)));
                 inline for (s.field_names, s.field_types) |fname, ftype| {
                     if (comptime skipped(T, fname) or readOnly(T, fname)) continue;
                     try w.int(u32, comptime nameHash(fname));
@@ -190,6 +204,7 @@ const Writer = struct {
                     try w.value(ftype, @field(v, fname));
                     w.endLength(at);
                 }
+                try w.keptFields(kept);
             }
         }
     }
@@ -203,15 +218,19 @@ pub fn freshLogic(m: *const model.Model) Allocator.Error!void {
     const mm: *model.Model = @constCast(m);
     _ = try mm.giveUids();
     try mm.syncLogic();
+    try mm.makeFallbacks();
 }
 
 /// Fields that are not part of a document: the model's allocator, and its
 /// revision counter (a session's change count).
 /// A type may name fields of its own made again on reading (`unsaved`).
 fn skipped(comptime T: type, comptime field: []const u8) bool {
+    // Fields a newer Graven wrote: written back by `valueFields` as they
+    // were read, never as a field of their own.
+    if (comptime std.mem.eql(u8, field, "unknown_fields")) return true;
     if (T == model.Model) {
         @setEvalBranchQuota(100_000);
-        inline for (.{ "arena", "revision", "linked", "workbooks", "workbooks_hash", "linked_hash", "linked_rev", "sheet_calc", "sheet_hold", "upgraded" }) |n| if (std.mem.eql(u8, field, n)) return true;
+        inline for (.{ "arena", "revision", "linked", "workbooks", "workbooks_hash", "linked_hash", "linked_rev", "sheet_calc", "sheet_hold", "upgraded", "kept_parts" }) |n| if (std.mem.eql(u8, field, n)) return true;
         return false;
     }
     if (@typeInfo(T) == .@"struct" and @hasDecl(T, "unsaved")) {
@@ -380,22 +399,29 @@ const Reader = struct {
                     return list;
                 }
                 var out: T = defaultOf(T);
+                var kept: std.ArrayList(model.KeptField) = .empty;
                 const n = try r.int(u32);
                 for (0..n) |_| {
                     const h = try r.int(u32);
                     const len = try r.int(u32);
                     const end = r.i + len;
                     if (end > r.in.len) return error.Truncated;
+                    var known = false;
                     inline for (s.field_names, s.field_types) |fname, ftype| {
                         if (comptime skipped(T, fname)) continue;
                         if (h == (comptime nameHash(fileName(T, fname)))) {
                             @field(out, fname) = try r.value(ftype);
                             if (r.i != end) return error.BadFile;
+                            known = true;
                         }
                     }
-                    // A field this reader does not know: skipped.
+                    // A field this reader does not know: kept to be
+                    // written back where the type keeps them (a newer
+                    // Graven's), else skipped.
+                    if (!known and @hasField(T, "unknown_fields")) try kept.append(r.a, .{ .hash = h, .bytes = try r.a.dupe(u8, r.in[r.i..end]) });
                     r.i = end;
                 }
+                if (comptime @hasField(T, "unknown_fields")) out.unknown_fields = kept.items;
                 return out;
             },
             else => @compileError("cannot read " ++ @typeName(T)),
@@ -512,6 +538,8 @@ fn finishDecoded(m: *model.Model) Error!void {
         m.upgraded = true;
     }
     try m.syncLogic();
+    // Moves an older Graven made to objects it did not handle.
+    if (m.applyPendingMoves()) m.upgraded = true;
     // Sheets' formulas: their texts as saved are as printed from their
     // programs (`Cell.kept`).
     for (m.sheets.items) |*sh| {
@@ -582,7 +610,7 @@ pub fn encodeParts(a: Allocator, m: *const model.Model) Allocator.Error![]Part {
     inline for (s.field_names) |fname| {
         if (comptime !skipped(model.Model, fname) and !readOnly(model.Model, fname) and !topList(fname)) n += 1;
     }
-    try w.int(u32, n);
+    try w.int(u32, n + @as(u32, @intCast(m.unknown_fields.len)));
     inline for (s.field_names, s.field_types) |fname, ftype| {
         if (comptime skipped(model.Model, fname) or readOnly(model.Model, fname) or topList(fname)) continue;
         try w.int(u32, comptime nameHash(fname));
@@ -590,6 +618,7 @@ pub fn encodeParts(a: Allocator, m: *const model.Model) Allocator.Error![]Part {
         try w.value(ftype, @field(m.*, fname));
         w.endLength(at);
     }
+    try w.keptFields(m.unknown_fields);
     try out.append(a, .{ .name = try a.dupe(u8, "document"), .kind = "document", .bytes = try makeProgram(a, "make.document", w.out.items) });
     inline for (s.field_names) |fname| {
         if (comptime !topList(fname)) continue;
@@ -609,6 +638,13 @@ pub fn encodeParts(a: Allocator, m: *const model.Model) Allocator.Error![]Part {
             });
         }
     }
+    // Entries of kinds this Graven does not know (a newer one's), as read.
+    for (m.kept_parts, 0..) |k, i| try out.append(a, .{
+        .name = try std.fmt.allocPrint(a, "kept/{d:0>4}", .{i + 1}),
+        .kind = k.kind,
+        .id = k.id,
+        .bytes = try a.dupe(u8, k.bytes),
+    });
     return out.toOwnedSlice(a);
 }
 
@@ -690,7 +726,7 @@ fn runSheetAction(m: *model.Model, act: program.Action) Error!bool {
 }
 
 /// A part to read back: its kind and its bytes.
-pub const PartIn = struct { kind: []const u8, bytes: []const u8 };
+pub const PartIn = struct { kind: []const u8, id: ?u32 = null, bytes: []const u8 };
 
 /// A model from its parts (`encodeParts`'), in order, the document first;
 /// in a new model's arena. A part of a kind this reader does not know is
@@ -701,10 +737,24 @@ pub fn decodeParts(gpa: Allocator, parts: []const PartIn) Error!model.Model {
     errdefer m.deinit();
     var made_document = false;
     // Every entry's program run in order: the document's first.
+    var kept: std.ArrayList(model.KeptPart) = .empty;
     for (parts) |p| {
         var it = try program.iterate(p.bytes);
-        while (try it.next()) |act| try runAction(&m, act, &made_document);
+        var first = true;
+        while (try it.next()) |act| : (first = false) {
+            runAction(&m, act, &made_document) catch |e| switch (e) {
+                // An entry a newer Graven wrote, of a kind this one does
+                // not know (its first action unknown): kept whole and
+                // written back (docs/data-model.md, Compatibility).
+                error.UnknownAction => if (first and made_document) {
+                    try kept.append(m.arena.allocator(), .{ .kind = try m.arena.allocator().dupe(u8, p.kind), .id = p.id, .bytes = try m.arena.allocator().dupe(u8, p.bytes) });
+                    break;
+                } else return e,
+                else => return e,
+            };
+        }
     }
+    m.kept_parts = kept.items;
     if (!made_document) return error.NoModel;
     try finishDecoded(&m);
     return m;

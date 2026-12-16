@@ -30,6 +30,9 @@ pub const format_name = "Graven archive";
 /// sheet's entry is its own program (`sheet.make`, its table's actions,
 /// its cells).
 pub const version: i64 = 3;
+/// The oldest archive layout version a reader must have for this one's
+/// files (see `read`).
+pub const reads_from_version: i64 = 3;
 pub const tool = "Graven 0.1.0";
 
 /// What a file says about itself.
@@ -106,6 +109,10 @@ pub fn write(gpa: Allocator, m: *const model.Model, meta: Meta, views: []const u
     try man.set("format", .{ .string = format_name });
     try man.set("version", .{ .integer = version });
     try man.set("model_version", .{ .integer = native.model_version });
+    // The oldest Graven that can read this file (what it doesn't know it
+    // keeps): raise only for a change older readers would get wrong.
+    try man.set("reads_from.version", .{ .integer = reads_from_version });
+    try man.set("reads_from.model_version", .{ .integer = native.reads_from_model_version });
     try man.set("tool", .{ .string = tool });
     try man.set("read_only", .{ .boolean = meta.read_only });
     try man.set("title", .{ .string = meta.title });
@@ -222,12 +229,20 @@ pub fn read(gpa: Allocator, a: Allocator, bytes: []const u8) Error!Read {
     var doc = try manifestOf(s, bytes);
     const v = doc.get("version") orelse return error.BadManifest;
     if (v != .integer) return error.BadManifest;
-    if (v.integer > version) return error.TooNew;
     if (v.integer < version) return error.TooOld;
     const mv = doc.get("model_version") orelse return error.BadManifest;
     if (mv != .integer) return error.BadManifest;
-    if (mv.integer > native.model_version) return error.TooNew;
     if (mv.integer < native.model_version) return error.TooOld;
+    // A newer Graven's file opens here unless it says this one can't
+    // read it (`reads_from`, the oldest versions that can: raised only by
+    // a change older readers would get wrong). What this one does not
+    // know is kept and written back (docs/data-model.md, Compatibility).
+    if (v.integer > version or mv.integer > native.model_version) {
+        const rv = doc.get("reads_from.version") orelse return error.TooNew;
+        const rm = doc.get("reads_from.model_version") orelse return error.TooNew;
+        if (rv != .integer or rm != .integer) return error.BadManifest;
+        if (rv.integer > version or rm.integer > native.model_version) return error.TooNew;
+    }
     var parts: std.ArrayList(native.PartIn) = .empty;
     var assets: std.StringHashMapUnmanaged([]const u8) = .empty;
     var views: []const u8 = &.{};
@@ -246,7 +261,11 @@ pub fn read(gpa: Allocator, a: Allocator, bytes: []const u8) Error!Read {
             views = try a.dupe(u8, data);
         } else if (std.mem.eql(u8, kind, "asset")) {
             try assets.put(s, try s.dupe(u8, got[0..]), data);
-        } else try parts.append(s, .{ .kind = kind, .bytes = data });
+        } else {
+            const idv = doc.get(std.fmt.bufPrint(&key_buf, "entry.{d}.id", .{n}) catch unreachable);
+            const id: ?u32 = if (idv) |x| (if (x == .integer) std.math.cast(u32, x.integer) else null) else null;
+            try parts.append(s, .{ .kind = kind, .id = id, .bytes = data });
+        }
     }
     var m = try native.decodeParts(gpa, parts.items);
     {
@@ -320,4 +339,76 @@ test "archive: a sheet's merges and kept ranges read back from its table's progr
     const ranges = try back.keptRanges(arena.allocator());
     try std.testing.expectEqual(1, ranges.len);
     try std.testing.expectEqual(kr, ranges[0]);
+}
+
+test "archive: what a newer Graven wrote and this one does not know is kept, shown and moved, and written back" {
+    // Mnemopyx, 2026-12-16: older versions present objects of kinds they
+    // do not handle by bounding box or outline, marked unhandled; they
+    // may move them, and move them between layers.
+    const gpa = std.testing.allocator;
+    const program = @import("program.zig");
+    var m: model.Model = .init(gpa);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const pi = try m.addPanel("plate", 100, 60);
+    _ = try m.giveUids();
+    try m.syncLogic();
+    const al = m.arena.allocator();
+    const ci = m.canvasIndex().?;
+    const sp = &m.spaces.items[ci];
+    // As a newer Graven would have written them: a field of the space's
+    // this one does not know, an object of an unknown kind on the base
+    // layer, an entry of an unknown kind, and a pending move on the panel.
+    sp.unknown_fields = &.{.{ .hash = 0xdeadbeef, .bytes = "holograms!" }};
+    const holo: model.CoreId = .fresh();
+    const base = sp.layers.items[sp.layerIndex(.none).?].uid;
+    try m.logic.s.add(al, base, @intCast(m.logic.s.membersOf(base).?.len()), holo, .unhandled);
+    try m.logic.fallback.put(al, holo, .{ .name = "hologram", .bounds = .{ .x0 = 1, .y0 = 2, .x1 = 3, .y1 = 4 }, .outline = &.{ .{ .x = 1, .y = 2 }, .{ .x = 3, .y = 4 } } });
+    const holo_entry = try program.write(al, &.{.{ .name = program.nameHash("make.holograms"), .version = 1, .args = "data" }});
+    m.kept_parts = &.{.{ .kind = "holograms", .id = 7, .bytes = holo_entry }};
+
+    const a1 = try write(gpa, &m, .{ .title = "Newer" }, "");
+    defer gpa.free(a1);
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    var r = try read(gpa, arena.allocator(), a1);
+    defer r.model.deinit();
+    const back = &r.model;
+    const bsp = &back.spaces.items[back.canvasIndex().?];
+    // The unknown field, the unknown object and the unknown entry kept.
+    try std.testing.expectEqual(1, bsp.unknown_fields.len);
+    try std.testing.expectEqualStrings("holograms!", bsp.unknown_fields[0].bytes);
+    try std.testing.expectEqual(.unhandled, back.logic.s.kindOf(holo).?);
+    const fb = back.logic.fallback.get(holo).?;
+    try std.testing.expectEqualStrings("hologram", fb.name);
+    try std.testing.expectEqual(3, fb.bounds.?.x1);
+    try std.testing.expectEqual(2, fb.outline.len);
+    try std.testing.expectEqual(1, back.kept_parts.len);
+    try std.testing.expectEqualStrings("holograms", back.kept_parts[0].kind);
+    try std.testing.expectEqual(7, back.kept_parts[0].id.?);
+    // Kept through an edit (the store reconciled) and written the same.
+    try back.syncLogic();
+    try std.testing.expectEqual(.unhandled, back.logic.s.kindOf(holo).?);
+    const a2 = try write(gpa, back, .{ .title = "Newer" }, "");
+    defer gpa.free(a2);
+    try std.testing.expectEqualSlices(u8, a1, a2);
+    // Moved by this one (as an older Graven moves an unhandled object),
+    // and a pending move on a panel applied on opening, then cleared.
+    back.logic.fallback.getPtr(holo).?.moved = .{ .x = 5, .y = 0 };
+    const x0 = back.panels.items[pi].origin.x;
+    // (Fallbacks are made again on writing: the panel's pending move set
+    // after that, as a newer file would carry it.)
+    const parts = blk: {
+        try native.freshLogic(back);
+        back.logic.fallback.getPtr(back.panels.items[pi].uid).?.moved = .{ .x = 10, .y = -2 };
+        break :blk try native.encodeParts(arena.allocator(), back);
+    };
+    var ins: std.ArrayList(native.PartIn) = .empty;
+    for (parts) |p| try ins.append(arena.allocator(), .{ .kind = p.kind, .id = p.id, .bytes = p.bytes });
+    var again = try native.decodeParts(gpa, ins.items);
+    defer again.deinit();
+    try std.testing.expectEqual(x0 + 10, again.panels.items[pi].origin.x);
+    try std.testing.expectEqual(0, again.logic.fallback.get(again.panels.items[pi].uid).?.moved.x);
+    try std.testing.expectEqual(5, again.logic.fallback.get(holo).?.moved.x);
+    try std.testing.expectEqual(.unhandled, again.logic.s.kindOf(holo).?);
 }

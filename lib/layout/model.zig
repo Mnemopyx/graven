@@ -629,6 +629,10 @@ pub const CanvasTable = struct {
     /// Its core ID (`core.Id`): random, made once by the action that
     /// made it (`Model.giveUids`), what core models know it by.
     uid: CoreId = .none,
+    /// Fields a newer Graven wrote that this one does not know, kept as
+    /// they were read and written back (docs/data-model.md,
+    /// Compatibility).
+    unknown_fields: []const KeptField = &.{},
     name: []const u8,
     origin: geom.Point = .{ .x = 0, .y = 0 },
     width: f64 = 100,
@@ -1332,6 +1336,10 @@ pub const TileRegion = struct {
     /// Its core ID (`core.Id`): random, made once by the action that
     /// made it (`Model.giveUids`), what core models know it by.
     uid: CoreId = .none,
+    /// Fields a newer Graven wrote that this one does not know, kept as
+    /// they were read and written back (docs/data-model.md,
+    /// Compatibility).
+    unknown_fields: []const KeptField = &.{},
     name: []const u8,
     /// The region's top-left corner in the panel frame, mm.
     origin: geom.Point,
@@ -1722,6 +1730,10 @@ pub const Space = struct {
     /// Its core ID (`core.Id`): random, made once by the action that
     /// made it (`Model.giveUids`), what core models know it by.
     uid: CoreId = .none,
+    /// Fields a newer Graven wrote that this one does not know, kept as
+    /// they were read and written back (docs/data-model.md,
+    /// Compatibility).
+    unknown_fields: []const KeptField = &.{},
     name: []const u8,
     /// True while the name is one the app gave it (Frame 1).
     default_name: bool = false,
@@ -1825,6 +1837,10 @@ pub const Guide = struct {
     /// Its core ID (`core.Id`): random, made once by the action that
     /// made it (`Model.giveUids`), what core models know it by.
     uid: CoreId = .none,
+    /// Fields a newer Graven wrote that this one does not know, kept as
+    /// they were read and written back (docs/data-model.md,
+    /// Compatibility).
+    unknown_fields: []const KeptField = &.{},
     name: []const u8 = "",
     /// A point it passes through, mm in the space.
     at: geom.Point,
@@ -1944,6 +1960,10 @@ pub const Layer = struct {
     /// Its core ID (`core.Id`): random, made once by the action that
     /// made it (`Model.giveUids`), what core models know it by.
     uid: CoreId = .none,
+    /// Fields a newer Graven wrote that this one does not know, kept as
+    /// they were read and written back (docs/data-model.md,
+    /// Compatibility).
+    unknown_fields: []const KeptField = &.{},
     name: []const u8,
     visible: bool = true,
     locked: bool = false,
@@ -2073,6 +2093,10 @@ pub const SketchInset = struct {
     /// Its core ID (`core.Id`): random, made once by the action that
     /// made it (`Model.giveUids`), what core models know it by.
     uid: CoreId = .none,
+    /// Fields a newer Graven wrote that this one does not know, kept as
+    /// they were read and written back (docs/data-model.md,
+    /// Compatibility).
+    unknown_fields: []const KeptField = &.{},
     /// The sketch (its `SketchItem.id`).
     sketch: ObjectId,
     /// Where the sketch's origin sits, mm in the space.
@@ -2328,6 +2352,10 @@ pub const Generated = struct {
     /// Its core ID (`core.Id`): random, made once by the action that
     /// made it (`Model.giveUids`), what core models know it by.
     uid: CoreId = .none,
+    /// Fields a newer Graven wrote that this one does not know, kept as
+    /// they were read and written back (docs/data-model.md,
+    /// Compatibility).
+    unknown_fields: []const KeptField = &.{},
     name: []const u8,
     /// The extension that makes it (a built-in one's name, for now).
     extension: []const u8,
@@ -2349,6 +2377,10 @@ pub const Projection = struct {
     /// Its core ID (`core.Id`): random, made once by the action that
     /// made it (`Model.giveUids`), what core models know it by.
     uid: CoreId = .none,
+    /// Fields a newer Graven wrote that this one does not know, kept as
+    /// they were read and written back (docs/data-model.md,
+    /// Compatibility).
+    unknown_fields: []const KeptField = &.{},
     name: []const u8 = "",
     sketch: ObjectId,
     /// The plane in the space: its origin, its x direction and its normal
@@ -2381,6 +2413,10 @@ pub const RefPlane = struct {
     /// Its core ID (`core.Id`): random, made once by the action that
     /// made it (`Model.giveUids`), what core models know it by.
     uid: CoreId = .none,
+    /// Fields a newer Graven wrote that this one does not know, kept as
+    /// they were read and written back (docs/data-model.md,
+    /// Compatibility).
+    unknown_fields: []const KeptField = &.{},
     name: []const u8 = "",
     origin: [3]f64 = .{ 0, 0, 0 },
     x: [3]f64 = .{ 1, 0, 0 },
@@ -2459,6 +2495,10 @@ pub const Image = struct {
     /// Its core ID (`core.Id`): random, made once by the action that
     /// made it (`Model.giveUids`), what core models know it by.
     uid: CoreId = .none,
+    /// Fields a newer Graven wrote that this one does not know, kept as
+    /// they were read and written back (docs/data-model.md,
+    /// Compatibility).
+    unknown_fields: []const KeptField = &.{},
     name: []const u8,
     layer: ObjectId = .none,
     /// Its layer before the layers' members were saved on core
@@ -2548,6 +2588,10 @@ pub const FigurePlace = struct {
     /// Its core ID (`core.Id`): random, made once by the action that
     /// made it (`Model.giveUids`), what core models know it by.
     uid: CoreId = .none,
+    /// Fields a newer Graven wrote that this one does not know, kept as
+    /// they were read and written back (docs/data-model.md,
+    /// Compatibility).
+    unknown_fields: []const KeptField = &.{},
     name: []const u8,
     layer: ObjectId = .none,
     /// Its layer before the layers' members were saved on core
@@ -2617,6 +2661,10 @@ pub const Inset = struct {
     /// Its core ID (`core.Id`): random, made once by the action that
     /// made it (`Model.giveUids`), what core models know it by.
     uid: CoreId = .none,
+    /// Fields a newer Graven wrote that this one does not know, kept as
+    /// they were read and written back (docs/data-model.md,
+    /// Compatibility).
+    unknown_fields: []const KeptField = &.{},
     name: []const u8,
     /// The space it shows (see `Model.spaceIndex`).
     source: ObjectId,
@@ -2659,6 +2707,10 @@ pub const Group = struct {
     id: ObjectId,
     /// Its core ID (`Model.giveUids`).
     uid: CoreId = .none,
+    /// Fields a newer Graven wrote that this one does not know, kept as
+    /// they were read and written back (docs/data-model.md,
+    /// Compatibility).
+    unknown_fields: []const KeptField = &.{},
     name: []const u8,
     members: std.ArrayList(ObjectId) = .empty,
 };
@@ -2792,6 +2844,10 @@ pub const Grid = struct {
     /// Its core ID (`core.Id`): random, made once by the action that
     /// made it (`Model.giveUids`), what core models know it by.
     uid: CoreId = .none,
+    /// Fields a newer Graven wrote that this one does not know, kept as
+    /// they were read and written back (docs/data-model.md,
+    /// Compatibility).
+    unknown_fields: []const KeptField = &.{},
     name: []const u8,
     default_name: bool = false,
     /// Point (0, 0), the top-left one, mm in the panel frame.
@@ -2889,6 +2945,10 @@ pub const Panel = struct {
     /// Its core ID (`core.Id`): random, made once by the action that
     /// made it (`Model.giveUids`), what core models know it by.
     uid: CoreId = .none,
+    /// Fields a newer Graven wrote that this one does not know, kept as
+    /// they were read and written back (docs/data-model.md,
+    /// Compatibility).
+    unknown_fields: []const KeptField = &.{},
     name: []const u8,
     /// True while the name is one the app gave it (Panel 1), not the user.
     default_name: bool = false,
@@ -3430,9 +3490,90 @@ fn dim(al: Allocator, sk: *sketch_.Sketch, kind: @FieldType(sketch_.Constraint, 
 /// Set while sheets are synced again after growing for a spill (once).
 var spill_growing = false;
 
+/// A field a newer Graven wrote that this one does not know: its name's
+/// hash and its value's bytes, kept to be written back unchanged.
+pub const KeptField = struct { hash: u32, bytes: []const u8 };
+
+/// An archive entry of a kind this Graven does not know, kept to be
+/// written back unchanged.
+pub const KeptPart = struct { kind: []const u8, id: ?u32 = null, bytes: []const u8 };
+
+/// A line without end (`both`) or a ray from `at` along `dir`.
+pub const Ray = struct { at: geom.Point, dir: geom.Point, both: bool = true };
+
+/// A path of a cached drawing (`Fallback.drawn`): its pieces in order,
+/// mm in its space's coordinates, and how it is painted.
+pub const DrawnPath = struct {
+    pieces: []const DrawnPiece,
+    closed: bool = false,
+    /// Stroke colour (0xRRGGBBAA) and width, mm; none: not stroked.
+    stroke: ?struct { rgba: u32, width: f64 } = null,
+    /// Fill colour (0xRRGGBBAA); none: not filled.
+    fill: ?u32 = null,
+};
+
+/// A piece of a cached drawing: a line, a circular arc (centre, radius,
+/// start and end angles in radians, counter-clockwise) or a cubic curve.
+pub const DrawnPiece = union(enum) {
+    line: [2]geom.Point,
+    arc: struct { centre: geom.Point, r: f64, a0: f64, a1: f64 },
+    cubic: [4]geom.Point,
+};
+
+/// How an object looks to a Graven that does not handle its kind
+/// (Mnemopyx, 2026-12-16: older versions present unhandled objects
+/// consistently, by their bounding box or outline, marked unhandled):
+/// written for every object in a layer by the version that made it.
+pub const Fallback = struct {
+    /// Its kind's name, kept for an object of a kind this Graven does
+    /// not know (`LogicKind.unhandled`); empty otherwise.
+    name: []const u8 = "",
+    /// Its bounding box, mm, in its space's coordinates; null: none to
+    /// show (a construction line runs without end).
+    bounds: ?geom.Box = null,
+    /// Its outline, a closed polyline in the same coordinates; empty:
+    /// draw the box.
+    outline: []const geom.Point = &.{},
+    /// Its drawn elements as they looked when saved, as basic geometry
+    /// (Mnemopyx, 2026-12-16: a parameterized object built by its
+    /// construction action may include a cached drawing): derived, so a
+    /// Graven that handles the kind ignores it; one that does not draws
+    /// it in place of the outline. Written only by kinds that choose to.
+    drawn: []const DrawnPath = &.{},
+    /// The hash of the inputs `drawn` was made from (0: none).
+    drawn_hash: u64 = 0,
+    /// For an object without end (Mnemopyx, 2026-12-16: some are
+    /// conceptually infinite, clipped to the viewport when drawn): lines
+    /// and rays a Graven that does not handle it draws clipped.
+    unbounded: []const Ray = &.{},
+    /// A move not yet applied to the object itself, mm (Mnemopyx,
+    /// 2026-12-16: unhandled objects may still be moved when their
+    /// position and outline are known): a Graven that does not handle
+    /// the kind adds to it, and shifts what it draws by it; one that
+    /// does applies it to the object on opening and clears it.
+    moved: geom.Point = .{ .x = 0, .y = 0 },
+};
+
 /// What `Model.logic` holds: a space's list each object comes from (its
 /// field of `Space`), and panels.
-pub const LogicKind = enum { regions, tables, grids, groups, generated, projections, ref_planes, views, images, figure_places, sketch_views, guides, panels };
+pub const LogicKind = enum {
+    regions,
+    tables,
+    grids,
+    groups,
+    generated,
+    projections,
+    ref_planes,
+    views,
+    images,
+    figure_places,
+    sketch_views,
+    guides,
+    panels,
+    /// Of a kind this Graven does not know: its name and look are in
+    /// `LogicStore.fallback`. Never written as itself.
+    unhandled,
+};
 pub const Logic = @import("graven_core").Spaces(LogicKind);
 
 /// `Model.logic`: the store, saved as each space's layers in order with
@@ -3440,6 +3581,10 @@ pub const Logic = @import("graven_core").Spaces(LogicKind);
 /// the document's lists and `layer` fields take on opening.
 pub const LogicStore = struct {
     s: Logic = .{},
+    /// Each object's look for a Graven that does not handle its kind:
+    /// made for every object before writing (`Model.makeFallbacks`), and
+    /// kept as read for an object of a kind this one does not know.
+    fallback: std.AutoHashMapUnmanaged(CoreId, Fallback) = .empty,
 
     pub const File = LogicFile;
 
@@ -3464,9 +3609,20 @@ pub const LogicStore = struct {
                 const members = try a.alloc(LogicFile.OfMember, ms.len());
                 for (members, 0..) |*mb, j| {
                     const oid = ms.at(@intCast(j));
-                    mb.* = .{ .id = oid, .kind = v.s.kindOf(oid).? };
+                    const kind = v.s.kindOf(oid).?;
+                    const fb = v.fallback.get(oid) orelse Fallback{};
+                    mb.* = .{
+                        .id = oid,
+                        .kind = if (kind == .unhandled) fb.name else @tagName(kind),
+                        .bounds = fb.bounds,
+                        .outline = fb.outline,
+                        .drawn = fb.drawn,
+                        .drawn_hash = fb.drawn_hash,
+                        .unbounded = fb.unbounded,
+                        .moved = fb.moved,
+                    };
                 }
-                l.* = .{ .id = lid, .members = members };
+                l.* = .{ .id = lid, .objects = members };
             }
             out.* = .{ .id = id, .layers = layers };
         }
@@ -3479,20 +3635,65 @@ pub const LogicStore = struct {
             try st.s.createSpace(a, sp.id, .full);
             for (sp.layers, 0..) |l, i| {
                 try st.s.addLayer(a, sp.id, @intCast(i), l.id);
-                for (l.members, 0..) |mb, j| try st.s.add(a, l.id, @intCast(j), mb.id, mb.kind);
+                for (l.old_members, 0..) |mb, j| try st.s.add(a, l.id, @intCast(j), mb.id, mb.kind);
+                for (l.objects, 0..) |mb, j| {
+                    // A kind this Graven does not know is kept, by name,
+                    // with its look: never refused (docs/data-model.md).
+                    const kind = kindNamed(mb.kind) orelse .unhandled;
+                    try st.s.add(a, l.id, @intCast(j), mb.id, kind);
+                    try st.fallback.put(a, mb.id, .{
+                        .name = if (kind == .unhandled) mb.kind else "",
+                        .bounds = mb.bounds,
+                        .outline = mb.outline,
+                        .drawn = mb.drawn,
+                        .drawn_hash = mb.drawn_hash,
+                        .unbounded = mb.unbounded,
+                        .moved = mb.moved,
+                    });
+                }
             }
         }
         return st;
     }
 };
 
+fn kindNamed(name: []const u8) ?LogicKind {
+    inline for (@typeInfo(LogicKind).@"enum".field_names) |n| {
+        if (comptime std.mem.eql(u8, n, "unhandled")) continue;
+        if (std.mem.eql(u8, n, name)) return @field(LogicKind, n);
+    }
+    return null;
+}
+
 /// How `Model.logic` is written: each space's layers in order (bottom
 /// first), each with its members in order.
 pub const LogicFile = struct {
     spaces: []const OfSpace = &.{},
     pub const OfSpace = struct { id: CoreId, layers: []const OfLayer };
-    pub const OfLayer = struct { id: CoreId, members: []const OfMember };
-    pub const OfMember = struct { id: CoreId, kind: LogicKind };
+    pub const OfLayer = struct {
+        id: CoreId,
+        /// Its objects in order (bottom first).
+        objects: []const OfMember = &.{},
+        /// From files of 16 Dec before kinds were written by name: read,
+        /// never written (conversion, goes once the move onto core is
+        /// complete).
+        old_members: []const OldMember = &.{},
+        pub const file_names = .{ .old_members = "members" };
+    };
+    pub const OldMember = struct { id: CoreId, kind: LogicKind };
+    /// `kind` by name, never as an enum: a reader that does not know it
+    /// keeps the object as unhandled and shows it by `bounds` or
+    /// `outline`.
+    pub const OfMember = struct {
+        id: CoreId,
+        kind: []const u8,
+        bounds: ?geom.Box = null,
+        outline: []const geom.Point = &.{},
+        drawn: []const DrawnPath = &.{},
+        drawn_hash: u64 = 0,
+        unbounded: []const Ray = &.{},
+        moved: geom.Point = .{ .x = 0, .y = 0 },
+    };
 };
 
 pub const Model = struct {
@@ -3611,6 +3812,12 @@ pub const Model = struct {
     /// opening the document's layer order and objects' layers are taken
     /// from it (`layersFromLogic`).
     logic: LogicStore = .{},
+    /// The model's own fields a newer Graven wrote that this one does not
+    /// know, written back as read.
+    unknown_fields: []const KeptField = &.{},
+    /// Archive entries of kinds this Graven does not know (a newer one's),
+    /// written back as read. Never in the model block.
+    kept_parts: []const KeptPart = &.{},
 
     pub const Error = Allocator.Error || error{ NoRoom, DuplicateDesignator, NoSuchPrototype, NoSuchTile, NoSuchTrack, NoSuchLayer, DuplicateTrack, PrototypeInUse, NoSuchRow, NoSuchItem, NoSuchStyle, BadSize, OffSheet, NotCompliant, ViewCycle, StyleLoop, BadValue, NoSuchObject, BadConstraint, BadJoin, NotFullyConstrained, NotEnclosed, SketchInUse, ReferenceInUse, ProcessInUse, MaterialInUse, NotOnACurve, Sealed, Conflict, InWorkbook, FlowHasText } || sketch_.Error;
 
@@ -3896,12 +4103,23 @@ pub const Model = struct {
         var gone: std.ArrayList(CoreId) = .empty;
         defer gone.deinit(gpa);
         var oi = lg.objects.keyIterator();
-        while (oi.next()) |k| if (!present.contains(k.*)) try gone.append(gpa, k.*);
+        // (An object of a kind this Graven does not know is in no list:
+        // it stays while its layer does.)
+        while (oi.next()) |k| if (!present.contains(k.*) and lg.kindOf(k.*).? != .unhandled) try gone.append(gpa, k.*);
         for (gone.items) |id| lg.remove(al, id) catch |e| return logicFailed(e);
         gone.clearRetainingCapacity();
         var li = lg.layers.keyIterator();
         while (li.next()) |k| if (!present.contains(k.*)) try gone.append(gpa, k.*);
-        for (gone.items) |id| lg.removeLayer(al, id) catch |e| return logicFailed(e);
+        for (gone.items) |id| {
+            // What it still holds (unhandled objects) goes with it.
+            const ms = lg.membersOf(id).?;
+            while (ms.len() > 0) {
+                const o = ms.at(0);
+                lg.remove(al, o) catch |e| return logicFailed(e);
+                _ = m.logic.fallback.remove(o);
+            }
+            lg.removeLayer(al, id) catch |e| return logicFailed(e);
+        }
         gone.clearRetainingCapacity();
         var si = lg.spaces.keyIterator();
         while (si.next()) |k| if (!present.contains(k.*)) try gone.append(gpa, k.*);
@@ -3995,6 +4213,63 @@ pub const Model = struct {
             any = true;
         };
         return any;
+    }
+
+    /// Every object's look for a Graven that does not handle its kind
+    /// (`Fallback`), made before writing. Kept as read for objects of
+    /// kinds this one does not know.
+    pub fn makeFallbacks(m: *Model) Allocator.Error!void {
+        const al = m.a();
+        for (m.spaces.items) |*sp| {
+            inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
+                if (comptime isItemList(ftype)) {
+                    for (@field(sp, fname).items) |*it| try m.logic.fallback.put(al, it.uid, .{ .bounds = boundsOf(it) });
+                }
+            }
+        }
+        for (m.panels.items) |*pn| try m.logic.fallback.put(al, pn.uid, .{ .bounds = boundsOf(pn) });
+    }
+
+    /// The bounding box of an object a space holds, where its record
+    /// alone gives it: a corner and a size, or its own `bounds`.
+    fn boundsOf(it: anytype) ?geom.Box {
+        const T = @TypeOf(it.*);
+        if (comptime @hasDecl(T, "bounds") and @typeInfo(@TypeOf(T.bounds)) == .@"fn") return it.bounds();
+        if (comptime @hasField(T, "w") and @hasField(T, "h") and @FieldType(T, "w") == f64 and @FieldType(T, "h") == f64) {
+            const at: ?geom.Point = if (comptime @hasField(T, "at") and @FieldType(T, "at") == geom.Point) it.at else if (comptime @hasField(T, "origin") and @FieldType(T, "origin") == geom.Point) it.origin else null;
+            if (at) |p| return .{ .x0 = p.x, .y0 = p.y, .x1 = p.x + it.w, .y1 = p.y + it.h };
+        }
+        return null;
+    }
+
+    /// On opening: moves an older Graven made to objects whose kind it did
+    /// not handle (`Fallback.moved`), applied to the objects, then
+    /// cleared. Whether any were.
+    pub fn applyPendingMoves(m: *Model) bool {
+        var any = false;
+        for (m.spaces.items) |*sp| {
+            inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
+                if (comptime isItemList(ftype)) {
+                    for (@field(sp, fname).items) |*it| any = m.applyPendingMove(it) or any;
+                }
+            }
+        }
+        for (m.panels.items) |*pn| any = m.applyPendingMove(pn) or any;
+        return any;
+    }
+
+    fn applyPendingMove(m: *Model, it: anytype) bool {
+        const fb = m.logic.fallback.getPtr(it.uid) orelse return false;
+        const d = fb.moved;
+        if (d.x == 0 and d.y == 0) return false;
+        const T = @TypeOf(it.*);
+        if (comptime @hasField(T, "at") and @FieldType(T, "at") == geom.Point) {
+            it.at = .{ .x = it.at.x + d.x, .y = it.at.y + d.y };
+        } else if (comptime @hasField(T, "origin") and @FieldType(T, "origin") == geom.Point) {
+            it.origin = .{ .x = it.origin.x + d.x, .y = it.origin.y + d.y };
+        } else return false; // no position of its own to move: kept
+        fb.moved = .{ .x = 0, .y = 0 };
+        return true;
     }
 
     fn addToLogic(m: *Model, al: Allocator, sp: *const Space, on: ObjectId, uid: CoreId, kind: LogicKind) Allocator.Error!void {
@@ -5293,6 +5568,10 @@ pub const Model = struct {
         const sp = m.spaces.items[space];
         const id = sp.layers.items[index].id;
         const base = id == sp.base_layer;
+        // Objects of kinds this Graven does not know.
+        if (m.logic.s.membersOf(sp.layers.items[index].uid)) |ms| if (ms.len() > 0) {
+            for (0..ms.len()) |i| if (m.logic.s.kindOf(ms.at(@intCast(i))).? == .unhandled) return true;
+        };
         // Content layouts and grids set on the workspace are on its base
         // layer.
         if (base and (sp.regions.items.len > 0 or sp.grids.items.len > 0)) return true;

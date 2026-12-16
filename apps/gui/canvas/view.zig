@@ -439,4 +439,85 @@ pub fn drawSpaceLayer(area: dvui.Rect.Physical, space: usize, depth: usize, li: 
     canvas_figures.drawFigurePlaces(area, space, l.id);
     canvas_insets.drawViews(area, space, depth, l.id);
     drawSpacePanels(area, space, l.id);
+    drawUnhandled(area, space, li);
+}
+
+/// Objects on layer `li` of a kind this Graven does not handle (a newer
+/// one's: `LogicKind.unhandled`), as their version described them: their
+/// outline, else their bounding box, moved by any pending move, marked
+/// "unhandled" with their kind's name (Mnemopyx, 2026-12-16).
+fn drawUnhandled(area: dvui.Rect.Physical, space: usize, li: usize) void {
+    const m = &doc.state.model;
+    const sp = m.spaces.items[space];
+    const ms = m.logic.s.membersOf(sp.layers.items[li].uid) orelse return;
+    const px = dvui.windowNaturalScale();
+    const colour = app.colors.overflow;
+    const arena = dvui.currentWindow().arena();
+    for (0..ms.len()) |i| {
+        const id = ms.at(@intCast(i));
+        if (m.logic.s.kindOf(id).? != .unhandled) continue;
+        const fb = m.logic.fallback.get(id) orelse continue;
+        const d = fb.moved;
+        var corner: ?dvui.Point.Physical = null;
+        // Its cached drawing, if its version saved one, over the outline.
+        for (fb.drawn) |path| {
+            var pts: std.ArrayList(dvui.Point.Physical) = .empty;
+            for (path.pieces) |piece| switch (piece) {
+                .line => |l| for (l) |q| pts.append(arena, doc.state.view.toPx(area, .{ .x = q.x + d.x, .y = q.y + d.y })) catch {},
+                .arc => |c| for (0..33) |k| {
+                    const t = c.a0 + (c.a1 - c.a0) * @as(f64, @floatFromInt(k)) / 32.0;
+                    pts.append(arena, doc.state.view.toPx(area, .{ .x = c.centre.x + c.r * @cos(t) + d.x, .y = c.centre.y + c.r * @sin(t) + d.y })) catch {};
+                },
+                .cubic => |c| for (0..17) |k| {
+                    const t = @as(f64, @floatFromInt(k)) / 16.0;
+                    const u = 1 - t;
+                    const x = u * u * u * c[0].x + 3 * u * u * t * c[1].x + 3 * u * t * t * c[2].x + t * t * t * c[3].x;
+                    const y = u * u * u * c[0].y + 3 * u * u * t * c[1].y + 3 * u * t * t * c[2].y + t * t * t * c[3].y;
+                    pts.append(arena, doc.state.view.toPx(area, .{ .x = x + d.x, .y = y + d.y })) catch {};
+                },
+            };
+            if (path.closed and pts.items.len > 0) pts.append(arena, pts.items[0]) catch {};
+            if (pts.items.len < 2) continue;
+            const rgba = if (path.stroke) |st| st.rgba else path.fill orelse 0x808080ff;
+            const c: dvui.Color = .{ .r = @truncate(rgba >> 24), .g = @truncate(rgba >> 16), .b = @truncate(rgba >> 8), .a = @truncate(rgba) };
+            dvui.Path.stroke(.{ .points = pts.items }, .{ .thickness = 1.5 * px, .color = .{ .color = c } });
+        }
+        // Lines and rays without end, clipped to the view.
+        for (fb.unbounded) |ray| {
+            const len = @sqrt(ray.dir.x * ray.dir.x + ray.dir.y * ray.dir.y);
+            if (!(len > 0)) continue;
+            const far = 1e5 / len;
+            const a0: geom.Point = if (ray.both) .{ .x = ray.at.x - ray.dir.x * far, .y = ray.at.y - ray.dir.y * far } else ray.at;
+            const a1: geom.Point = .{ .x = ray.at.x + ray.dir.x * far, .y = ray.at.y + ray.dir.y * far };
+            const p0 = doc.state.view.toPx(area, .{ .x = a0.x + d.x, .y = a0.y + d.y });
+            const p1 = doc.state.view.toPx(area, .{ .x = a1.x + d.x, .y = a1.y + d.y });
+            dvui.Path.stroke(.{ .points = &.{ p0, p1 } }, .{ .thickness = 1.5 * px, .color = .{ .color = colour } });
+            if (corner == null) corner = doc.state.view.toPx(area, .{ .x = ray.at.x + d.x, .y = ray.at.y + d.y });
+        }
+        if (fb.outline.len >= 2) {
+            const pts = arena.alloc(dvui.Point.Physical, fb.outline.len + 1) catch continue;
+            for (fb.outline, 0..) |q, k| pts[k] = doc.state.view.toPx(area, .{ .x = q.x + d.x, .y = q.y + d.y });
+            pts[fb.outline.len] = pts[0];
+            dvui.Path.stroke(.{ .points = pts }, .{ .thickness = 1.5 * px, .color = .{ .color = colour } });
+            var top = pts[0];
+            for (pts) |q| if (q.y < top.y or (q.y == top.y and q.x < top.x)) {
+                top = q;
+            };
+            corner = top;
+        } else if (fb.bounds) |b| {
+            const box: geom.Box = .{ .x0 = b.x0 + d.x, .y0 = b.y0 + d.y, .x1 = b.x1 + d.x, .y1 = b.y1 + d.y };
+            doc.state.view.rect(area, box).stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = colour } });
+            corner = doc.state.view.toPx(area, .{ .x = box.x0, .y = box.y1 });
+        }
+        const at = corner orelse continue;
+        const font = dvui.Font.theme(.body).larger(-2);
+        const text = std.fmt.allocPrint(arena, "unhandled: {s}", .{fb.name}) catch continue;
+        dvui.labelNoFmt(@src(), text, .{}, .{
+            .id_extra = i,
+            .rect = canvas_insets.annotationRect(area, at, font, 240),
+            .padding = .{ .x = 0, .w = 0, .y = app.annotation_pad, .h = app.annotation_pad },
+            .color_text = .{ .color = colour },
+            .font = font,
+        });
+    }
 }

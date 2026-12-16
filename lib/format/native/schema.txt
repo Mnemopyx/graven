@@ -2092,9 +2092,42 @@ model.LogicFile.OfSpace struct
 
 model.LogicFile.OfLayer struct
   id: id u128
-  members: []model.LogicFile.OfMember
+  objects: []model.LogicFile.OfMember
+  members: []model.LogicFile.OldMember (read only: old_members)
 
 model.LogicFile.OfMember struct
+  id: id u128
+  kind: bytes
+  bounds: ?curve.Box
+  outline: []curve.Point
+  drawn: []model.DrawnPath
+  drawn_hash: u64
+  unbounded: []model.Ray
+  moved: curve.Point
+
+model.DrawnPath struct
+  pieces: []model.DrawnPiece
+  closed: bool
+  stroke: ?struct
+    rgba: u32
+    width: f64
+  fill: ?u32
+
+model.DrawnPiece union
+  | line: [2]curve.Point
+  | arc: struct
+    centre: curve.Point
+    r: f64
+    a0: f64
+    a1: f64
+  | cubic: [4]curve.Point
+
+model.Ray struct
+  at: curve.Point
+  dir: curve.Point
+  both: bool
+
+model.LogicFile.OldMember struct
   id: id u128
   kind: model.LogicKind
 
@@ -2112,4 +2145,5 @@ model.LogicKind enum
   | sketch_views
   | guides
   | panels
+  | unhandled
 

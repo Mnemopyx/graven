@@ -1941,3 +1941,35 @@ pub fn sineCubics(a: std.mem.Allocator, len: f64, amp: f64, periods: u32, per: u
     }
     return out;
 }
+
+/// GRAVEN_SAMPLE=unhandled: the Eurorack example with two objects of
+/// kinds this Graven does not know, as a newer Graven would have saved
+/// them: a "hologram" with an outline and a cached drawing, moved 5 mm
+/// since by an older version, and a "sound-zone" with a bounding box only, and a "laser-guide" line without end
+/// (docs/data-model.md, Compatibility).
+pub fn addUnhandledObjects() void {
+    const m = &doc.state.model;
+    const ci = m.canvasIndex() orelse return;
+    const sp = &m.spaces.items[ci];
+    const base = sp.layers.items[sp.layerIndex(.none) orelse return].uid;
+    const al = m.arena.allocator();
+    const add = struct {
+        fn f(mm: *layout.model.Model, a: std.mem.Allocator, layer: layout.model.CoreId, fb: layout.model.Fallback) !void {
+            const id: layout.model.CoreId = .fresh();
+            try mm.logic.s.add(a, layer, @intCast(mm.logic.s.membersOf(layer).?.len()), id, .unhandled);
+            try mm.logic.fallback.put(a, id, fb);
+        }
+    }.f;
+    var hex: [6]geom.Point = undefined;
+    for (&hex, 0..) |*p, k| {
+        const t = std.math.pi / 3.0 * @as(f64, @floatFromInt(k));
+        p.* = .{ .x = 55 + 14 * @cos(t), .y = 90 + 14 * @sin(t) };
+    }
+    const drawn = [_]layout.model.DrawnPath{
+        .{ .pieces = &.{.{ .arc = .{ .centre = .{ .x = 55, .y = 90 }, .r = 8, .a0 = 0, .a1 = 2 * std.math.pi } }}, .closed = true, .stroke = .{ .rgba = 0x3070c0ff, .width = 0.5 } },
+        .{ .pieces = &.{.{ .cubic = .{ .{ .x = 45, .y = 90 }, .{ .x = 50, .y = 100 }, .{ .x = 60, .y = 80 }, .{ .x = 65, .y = 90 } } }}, .stroke = .{ .rgba = 0x3070c0ff, .width = 0.5 } },
+    };
+    add(m, al, base, .{ .name = "hologram", .bounds = .{ .x0 = 41, .y0 = 76, .x1 = 69, .y1 = 104 }, .outline = al.dupe(geom.Point, &hex) catch return, .drawn = al.dupe(layout.model.DrawnPath, &drawn) catch return, .drawn_hash = 1, .moved = .{ .x = 5, .y = 0 } }) catch return;
+    add(m, al, base, .{ .name = "sound-zone", .bounds = .{ .x0 = 40, .y0 = 20, .x1 = 80, .y1 = 50 } }) catch return;
+    add(m, al, base, .{ .name = "laser-guide", .unbounded = al.dupe(layout.model.Ray, &.{.{ .at = .{ .x = 40, .y = 0 }, .dir = .{ .x = 1, .y = 1 } }}) catch return }) catch return;
+}
