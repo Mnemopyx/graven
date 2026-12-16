@@ -85,7 +85,7 @@ Trade-offs:
 - **Determinism.** The same program must give the same result across OCCT versions and platforms. Each new OCCT version is tested by rebuilding the examples and comparing them. Extension features already have to be deterministic.
 - **Lock-in trap.** Importing into Graven becomes easy, but other software can't read an action program, so getting Graven files out becomes hard. To consider: an opt-in save or export mode that embeds the final evaluated geometry (3D as STEP, 2D as flat paths) beside the program. It would be marked derived and stamped with its input hash, and Graven ignores it and rebuilds on open. It is a deliberate exception to "derived data is never saved".
 - **File names (decided, the owner 2026-12-11).** `.gnf` (Graven native format, `lib/format/native`, magic `GNF\r\n\x1a\n\x01`) is the native file; `.graven` files are no longer read (support dropped before 1.0) and the examples were written again as `.gnf`. `.gxf` (Graven export format, `lib/format/export`) holds embedded geometry; not built yet. The `.gxf` extension is already used, by Geosoft's grid exchange format and by SMPTE's GXF video format. One shape for the export: a plain zip container like 3MF, holding the actions, STEP, SVG and a manifest.
-- **Open:** how the checkpoint and appended segments (above) map onto a program whose entries change in place, and whether undo history stays in the file.
+- **Saved state and history are separate (the owner, 2026-12-16; settles the earlier open point).** A save the user asks for writes the current state, with no history, as actions in the file. The recovery log, kept on this computer, holds every action since that save. There is no conflict between them.
 
 ## Autosave, recovery and other writers (built)
 
