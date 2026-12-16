@@ -26,8 +26,10 @@ const Sha256 = std.crypto.hash.sha2.Sha256;
 pub const manifest_name = "manifest.toml";
 pub const format_name = "Graven archive";
 /// The archive's layout version (the manifest's `version`). 2 (2026-12-16):
-/// model entries are action programs (`program.zig`).
-pub const version: i64 = 2;
+/// model entries are action programs (`program.zig`); 3 (the same day): a
+/// sheet's entry is its own program (`sheet.make`, its table's actions,
+/// its cells).
+pub const version: i64 = 3;
 pub const tool = "Graven 0.1.0";
 
 /// What a file says about itself.

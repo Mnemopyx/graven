@@ -569,14 +569,17 @@ pub fn encodeParts(a: Allocator, m: *const model.Model) Allocator.Error![]Part {
         if (comptime !topList(fname)) continue;
         const Item = ListItem(fname);
         for (@field(m.*, fname).items, 0..) |item, i| {
-            var iw: Writer = .{ .gpa = a };
-            try iw.value(Item, item);
             const id: ?u32 = if (comptime @hasField(Item, "id") and @typeInfo(@FieldType(Item, "id")) == .@"enum") @intFromEnum(item.id) else null;
+            const bytes = if (comptime Item == sheet_model_.LegendSheet) try sheetProgram(a, item) else blk: {
+                var iw: Writer = .{ .gpa = a };
+                try iw.value(Item, item);
+                break :blk try makeProgram(a, "make." ++ fname, iw.out.items);
+            };
             try out.append(a, .{
                 .name = try std.fmt.allocPrint(a, "{s}/{d:0>4}", .{ fname, i + 1 }),
                 .kind = fname,
                 .id = id,
-                .bytes = try makeProgram(a, "make." ++ fname, iw.out.items),
+                .bytes = bytes,
             });
         }
     }
@@ -586,6 +589,78 @@ pub fn encodeParts(a: Allocator, m: *const model.Model) Allocator.Error![]Part {
 /// An entry's program of one literal make action, `op`, carrying `fields`.
 fn makeProgram(a: Allocator, comptime op: []const u8, fields: []const u8) Allocator.Error![]u8 {
     return program.write(a, &.{.{ .name = program.nameHash(op), .version = make_version, .args = fields }});
+}
+
+// Sheets as programs (stage 2, 2026-12-16) --------------------------------------
+//
+// A sheet's entry: `sheet.make`, the sheet with its cells left out (its
+// grid, formats, merges, style, kept ranges, facets); then its cells'
+// table as the core table's own fewest actions (`Actions(Table).program`:
+// its rows, its columns, each content placed), each `sheet.table`,
+// written by `core.codec`; then each content's cell, `sheet.cell` (its
+// ID and the cell), in reading order.
+
+const SheetTableActions = core.table.Actions(sheet_model_.Cells.Table);
+pub const sheet_version: u16 = 1;
+
+fn sheetProgram(a: Allocator, sh: sheet_model_.LegendSheet) Allocator.Error![]u8 {
+    var acts: std.ArrayList(program.Action) = .empty;
+    var shell = sh;
+    shell.cells = .{};
+    var w: Writer = .{ .gpa = a };
+    try w.value(sheet_model_.LegendSheet, shell);
+    try acts.append(a, .{ .name = program.nameHash("sheet.make"), .version = sheet_version, .args = w.out.items });
+    var table: std.ArrayList(SheetTableActions.Action) = .empty;
+    try SheetTableActions.program(&sh.cells.table, a, &table);
+    for (table.items) |act| {
+        var b: std.ArrayList(u8) = .empty;
+        try core.codec.encode(SheetTableActions.Action, act, a, &b);
+        try acts.append(a, .{ .name = program.nameHash("sheet.table"), .version = sheet_version, .args = b.items });
+    }
+    for (table.items) |act| switch (act) {
+        .place => |x| {
+            var cw: Writer = .{ .gpa = a };
+            try cw.value(core.Id, x.content);
+            try cw.value(sheet_model_.Cell, sh.cells.content.get(x.content).?);
+            try acts.append(a, .{ .name = program.nameHash("sheet.cell"), .version = sheet_version, .args = cw.out.items });
+        },
+        else => {},
+    };
+    return program.write(a, acts.items);
+}
+
+/// Runs a sheet's action on `m`; false when `act` is not one.
+fn runSheetAction(m: *model.Model, act: program.Action) Error!bool {
+    const al = m.arena.allocator();
+    if (act.name == program.nameHash("sheet.make")) {
+        try program.checkVersion(act.version, sheet_version);
+        try m.sheets.append(al, try decodeValue(al, sheet_model_.LegendSheet, act.args));
+    } else if (act.name == program.nameHash("sheet.table")) {
+        try program.checkVersion(act.version, sheet_version);
+        if (m.sheets.items.len == 0) return error.BadProgram;
+        var r: core.codec.Reader = .{ .s = act.args };
+        const t = core.codec.decode(SheetTableActions.Action, al, &r) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.BadRecord => return error.BadProgram,
+        };
+        if (!r.done()) return error.BadProgram;
+        const sh = &m.sheets.items[m.sheets.items.len - 1];
+        SheetTableActions.apply(&sh.cells.table, al, t, al, null) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return error.BadProgram,
+        };
+    } else if (act.name == program.nameHash("sheet.cell")) {
+        try program.checkVersion(act.version, sheet_version);
+        if (m.sheets.items.len == 0) return error.BadProgram;
+        var r: Reader = .{ .in = act.args, .a = al };
+        const id = try r.value(core.Id);
+        const cell = try r.value(sheet_model_.Cell);
+        if (r.i != act.args.len) return error.BadProgram;
+        const sh = &m.sheets.items[m.sheets.items.len - 1];
+        if (sh.cells.table.cellOf(id) == null) return error.BadProgram;
+        try sh.cells.content.put(al, id, cell);
+    } else return false;
+    return true;
 }
 
 /// A part to read back: its kind and its bytes.
@@ -625,8 +700,10 @@ fn runAction(m: *model.Model, act: program.Action, made_document: *bool) Error!v
         made_document.* = true;
         return;
     }
+    if (made_document.* and try runSheetAction(m, act)) return;
     inline for (s.field_names) |fname| {
         if (comptime !topList(fname)) continue;
+        if (comptime ListItem(fname) == sheet_model_.LegendSheet) continue;
         if (act.name == program.nameHash("make." ++ fname)) {
             try program.checkVersion(act.version, make_version);
             if (!made_document.*) return error.BadProgram;
