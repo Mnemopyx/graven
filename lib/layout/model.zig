@@ -4372,24 +4372,65 @@ pub const Model = struct {
     /// kinds this one does not know.
     pub fn makeFallbacks(m: *Model) Allocator.Error!void {
         const al = m.a();
-        for (m.spaces.items) |*sp| {
+        for (m.spaces.items, 0..) |*sp, si| {
             inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
                 if (comptime isItemList(ftype)) {
-                    for (@field(sp, fname).items) |*it| try m.logic.fallback.put(al, it.uid, .{ .extent = extentOf(it) });
+                    for (@field(sp, fname).items) |*it| try m.logic.fallback.put(al, it.uid, .{ .extent = m.extentIn(si, it) });
                 }
             }
         }
-        for (m.panels.items) |*pn| try m.logic.fallback.put(al, pn.uid, .{ .extent = extentOf(pn) });
+        for (m.panels.items) |*pn| try m.logic.fallback.put(al, pn.uid, .{ .extent = m.extentIn(m.spaceIndex(pn.space) orelse 0, pn) });
     }
 
-    /// The extent of an object a space holds, from its record: a corner
-    /// and a size, its own `bounds`, or (a construction line) infinite
-    /// along it. Kinds whose extent their record alone does not give are
-    /// `everywhere` for now (docs/data-model.md lists them).
-    fn extentOf(it: anytype) Extent {
+    /// Where an app that draws what the model alone cannot measure (an
+    /// inset's window, a sketch's ink, an extension's result, a table's
+    /// rows) says an object of space `space` lies, for its fallback extent:
+    /// null where it does not know. The GUI sets it; the CLI has none.
+    pub var extent_hook: ?*const fn (m: *const Model, space: usize, uid: CoreId) ?geom.Box = null;
+
+    /// The extent of object `it` of space `space`: what `extent_hook`
+    /// measures, else from its record (a corner and a size, its own
+    /// `bounds`, a construction line infinite along it, a reference
+    /// plane's square seen from above, a grid's instances, a group's
+    /// members, a table's width with its rows unbounded below). What none
+    /// of those gives is `everywhere` (docs/data-model.md lists them).
+    fn extentIn(m: *const Model, space: usize, it: anytype) Extent {
         const T = @TypeOf(it.*);
+        if (extent_hook) |h| if (h(m, space, it.uid)) |b| if (!b.isEmpty()) return .of(b);
+        const inf = std.math.inf(f64);
+        if (T == RefPlane) {
+            var b: geom.Box = .empty;
+            for ([_]f64{ -0.5, 0.5 }) |u| for ([_]f64{ -0.5, 0.5 }) |v| {
+                const x = it.origin[0] + (u * it.x[0] + v * it.y[0]) * it.size;
+                const y = it.origin[1] + (u * it.x[1] + v * it.y[1]) * it.size;
+                b = b.join(.{ .x0 = x, .y0 = y, .x1 = x, .y1 = y });
+            };
+            return .of(b);
+        }
+        if (T == Grid) {
+            const gi = for (m.spaces.items[space].grids.items, 0..) |g, k| {
+                if (g.uid == it.uid) break k;
+            } else return .everywhere;
+            var b: geom.Box = .empty;
+            for (0..it.instances.items.len) |ii| if (m.instanceBox(.{ .space = space }, gi, ii)) |ib| {
+                b = b.join(ib);
+            };
+            return if (b.isEmpty()) .everywhere else .of(b);
+        }
+        if (T == Group) {
+            var b: geom.Box = .empty;
+            for (it.members.items) |id| if (m.boxOfId(space, id)) |mb| {
+                b = b.join(mb);
+            };
+            return if (b.isEmpty()) .everywhere else .of(b);
+        }
+        if (T == CanvasTable) return .{
+            .x0 = .{ .at = .ofMm(it.origin.x) },
+            .x1 = .{ .at = .ofMm(it.origin.x + it.width) },
+            .y0 = .{ .at = .ofMm(-inf) },
+            .y1 = .{ .at = .ofMm(inf) },
+        };
         if (T == Guide) {
-            const inf = std.math.inf(f64);
             const c = @cos(it.angle * std.math.pi / 180.0);
             const sn = @sin(it.angle * std.math.pi / 180.0);
             const flat = @abs(sn) < 1e-12;
@@ -4402,6 +4443,26 @@ pub const Model = struct {
             };
         }
         return if (boundsOf(it)) |b| Extent.of(b) else .everywhere;
+    }
+
+    /// The box an object of space `space` (a group's member) takes, from
+    /// its record: a panel, a content layout, an image, a placed figure or
+    /// model, or a group of them.
+    fn boxOfId(m: *const Model, space: usize, id: ObjectId) ?geom.Box {
+        for (m.panels.items) |p| if (p.id == id) return p.box();
+        const sp = m.spaces.items[space];
+        for (sp.regions.items) |r| if (r.id == id) return r.bounds();
+        for (sp.images.items) |x| if (x.id == id) return x.box();
+        for (sp.figure_places.items) |x| if (x.id == id) return x.box();
+        for (sp.models.items) |x| if (x.id == id) return x.bounds();
+        for (sp.groups.items) |g| if (g.id == id) {
+            var b: geom.Box = .empty;
+            for (g.members.items) |mid| if (mid != id) if (m.boxOfId(space, mid)) |mb| {
+                b = b.join(mb);
+            };
+            return if (b.isEmpty()) null else b;
+        };
+        return null;
     }
 
     fn boundsOf(it: anytype) ?geom.Box {
@@ -19702,4 +19763,23 @@ test "Extent: edges at a coordinate, infinite, or inset within the parent" {
     try std.testing.expectEqual(.in, mv.y1.at.unit);
     try std.testing.expectApproxEqAbs(20.0 / 25.4 + 1.0, mv.y1.at.value, 1e-12);
     try std.testing.expectApproxEqAbs(45.4, mv.y1.at.mm, 1e-12);
+}
+
+test "fallback extents: a reference plane seen from above, a group by its members" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const p = try m.placePanel(.{ .name = "A", .origin = .{ .x = 10, .y = 20 }, .w = 30, .h = 40 });
+    const q = try m.placePanel(.{ .name = "B", .origin = .{ .x = 50, .y = 0 }, .w = 10, .h = 10 });
+    const g = try m.makeGroup(&.{ m.panels.items[p].id, m.panels.items[q].id }, "G");
+    _ = try m.addRefPlane(0, .{ .origin = .{ 100, 100, 0 }, .size = 20 });
+    _ = try m.giveUids();
+    try m.syncLogic();
+    try m.makeFallbacks();
+    const sp = m.spaces.items[0];
+    const gb = m.logic.fallback.get(sp.groups.items[0].uid).?.extent.resolve(null);
+    _ = g;
+    try std.testing.expectEqual(geom.Box{ .x0 = 10, .y0 = 0, .x1 = 60, .y1 = 60 }, gb);
+    const rb = m.logic.fallback.get(sp.ref_planes.items[0].uid).?.extent.resolve(null);
+    try std.testing.expectEqual(geom.Box{ .x0 = 90, .y0 = 90, .x1 = 110, .y1 = 110 }, rb);
 }

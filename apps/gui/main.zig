@@ -1798,6 +1798,9 @@ fn linksFetched(done: []const links.Outcome) void {
 
 fn init(win: *dvui.Window) !void {
     const gpa = win.gpa;
+    // Fallback extents of what only the GUI measures (older Gravens draw
+    // them for kinds they do not handle).
+    layout.model.Model.extent_hook = canvas_unhandled.extentHook;
     // The part's own globals as they start: a new part's.
     doc.takeFreshGlobals();
     title_bar.initWindowFrame(win);

@@ -13,6 +13,8 @@ const doc = @import("../doc.zig");
 const app = @import("../main.zig");
 const canvas_layers = @import("layers.zig");
 const canvas_events = @import("events.zig");
+const canvas_insets = @import("insets.zig");
+const gen_objects = @import("../gen_objects.zig");
 
 const CoreId = layout.model.CoreId;
 const ObjectId = layout.model.ObjectId;
@@ -129,4 +131,24 @@ pub fn properties(space: usize, id: CoreId) !void {
 
 fn lengthText(buf: []u8, l: layout.model.Length) []const u8 {
     return std.fmt.bufPrint(buf, "{d:.2} {s}", .{ l.value, l.unit.symbol() }) catch "";
+}
+
+/// `Model.extent_hook`: where the GUI draws what the model alone cannot
+/// measure, for the box an older Graven shows of it: an inset by its
+/// window, a sketch's view by its ink, a generated object by its last
+/// result. Only for the document shown (it measures through the GUI's
+/// own state).
+pub fn extentHook(m: *const layout.model.Model, space: usize, uid: CoreId) ?geom.Box {
+    if (m != &doc.state.model or space >= m.spaces.items.len) return null;
+    const sp = m.spaces.items[space];
+    for (sp.views.items) |sv| if (sv.uid == uid) return canvas_insets.insetBox(sv);
+    for (sp.sketch_views.items) |v| if (v.uid == uid) {
+        const si = m.sketchIndex(v.sketch) orelse return null;
+        return app.sketchUseBox(si, v.at);
+    };
+    for (sp.generated.items) |g| if (g.uid == uid) {
+        const gc = gen_objects.gen_cache.getPtr(g.id) orelse return null;
+        return gen_objects.genBox(g, gc);
+    };
+    return null;
 }

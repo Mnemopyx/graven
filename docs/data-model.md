@@ -112,7 +112,7 @@ Mnemopyx, 2026-12-16: as Graven gains new kinds of object that go in layers, old
 - **Nothing is lost.** Struct fields a reader doesn't know (`unknown_fields`, on the model, spaces, layers, panels and every space-held object) and archive entries of unknown kinds (`Model.kept_parts`) are kept as raw bytes and written back unchanged.
 - **Versions.** The manifest's `reads_from.version` and `reads_from.model_version` name the oldest Graven that can read the file. A newer file opens unless those exclude the reader. Raise them only for a change older readers would get wrong. A new kind of content goes in a new field or a new entry kind; adding actions to an existing entry's program needs a `reads_from` raise.
 
-Still to do: every kind still needs an exact extent. Today that is panels, images, figure placements, placed 3D models and regions (from their records) and construction lines (infinite along them); the other kinds write `everywhere` until they compute one.
+Extents: panels, images, figure placements, placed 3D models, regions, reference planes (their square), grids (the union of their instances), groups (the union of their members) and canvas tables (across their width, unbounded down) come from their records (`Model.extentIn`); construction lines are infinite along them. Insets, sketch views and generated objects need the GUI's measures, so the GUI sets `Model.extent_hook` for them. Projections (3D only) and anything without a measure (a CLI save of those kinds) write `everywhere`.
 
 ## Units
 
