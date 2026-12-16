@@ -486,10 +486,9 @@ pub const handlers = [_]app.ButtonHandler{
 /// The layer a panel is on, resolved (one on none is on its space's base
 /// layer).
 pub fn panelLayer(pi: usize) layout.model.ObjectId {
-    const p = doc.state.model.panels.items[pi];
     if (doc.state.model.spaces.items.len == 0) return .none;
     const sp = doc.state.model.spaces.items[doc.state.model.spaceOf(pi)];
-    return if (p.layer == .none) sp.base_layer else p.layer;
+    return if (doc.state.model.panelLayer(pi) == .none) sp.base_layer else doc.state.model.panelLayer(pi);
 }
 
 /// Whether what is on layer `id` of space `space` can be picked: the layer

@@ -268,7 +268,7 @@ pub fn drawFigurePlaces(area: dvui.Rect.Physical, space: usize, layer: layout.mo
     const sp = doc.state.model.spaces.items[space];
     const px = dvui.windowNaturalScale();
     for (sp.figure_places.items, 0..) |fp, k| {
-        if ((if (fp.layer == .none) sp.base_layer else fp.layer) != layer) continue;
+        if ((if (doc.state.model.layerOf(space, fp.uid) == .none) sp.base_layer else doc.state.model.layerOf(space, fp.uid)) != layer) continue;
         if (doc.state.model.figureIndex(fp.figure)) |fi| {
             drawFigureInk(area, fi, fp.inkBox(), 1);
         } else {
@@ -296,8 +296,8 @@ pub fn figurePlaceUnder(at: geom.Point) ?app.Context {
     var hit: ?app.Context = null;
     var hit_layer: usize = 0;
     for (sp.figure_places.items, 0..) |fp, k| {
-        if (!canvas_pick.contains(fp.box(), at) or !canvas_layers.layerOpen(doc.shown_space, fp.layer)) continue;
-        const li = sp.layerIndex(fp.layer) orelse 0;
+        if (!canvas_pick.contains(fp.box(), at) or !canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, fp.uid))) continue;
+        const li = sp.layerIndex(doc.state.model.layerOf(doc.shown_space, fp.uid)) orelse 0;
         if (hit == null or li >= hit_layer) {
             hit = .{ .figure_place = .{ .space = doc.shown_space, .index = k } };
             hit_layer = li;
@@ -457,11 +457,11 @@ pub fn figurePlaceProperties(space: usize, index: usize) void {
     const fp = figurePlaceAt(space, index) orelse return;
     const fname = if (doc.state.model.figureIndex(fp.figure)) |fi| doc.state.model.figures.items[fi].name else "(removed)";
     app.propText("Figure", "{s}", .{fname}, 1);
-    if (canvas_layers.layerChoice(space, fp.layer, 2)) |l| app.act(.setFigurePlace, .{ space, index, fp.at, fp.w, fp.margin, l }) catch {};
+    if (canvas_layers.layerChoice(space, doc.state.model.layerOf(space, fp.uid), 2)) |l| app.act(.setFigurePlace, .{ space, index, fp.at, fp.w, fp.margin, l }) catch {};
     app.propText("Place", "({d:.2}, {d:.2}) mm", .{ fp.at.x, fp.at.y }, 3);
     var buf: [32]u8 = undefined;
     if (app.sizesProp("Width, mm", std.fmt.bufPrint(&buf, "{d:.2}", .{fp.w}) catch "", 4)) |list| if (list.len == 1) {
-        app.act(.setFigurePlace, .{ space, index, fp.at, list[0], fp.margin, fp.layer }) catch {
+        app.act(.setFigurePlace, .{ space, index, fp.at, list[0], fp.margin, doc.state.model.layerOf(space, fp.uid) }) catch {
             app.tell("A width must be more than 0. ");
         };
     };
@@ -469,7 +469,7 @@ pub fn figurePlaceProperties(space: usize, index: usize) void {
     app.keyButton(@src(), "show-figure", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
     var mb: [32]u8 = undefined;
     if (app.sizesProp("Margin, mm", std.fmt.bufPrint(&mb, "{d:.2}", .{fp.margin}) catch "", 6)) |list| if (list.len == 1) {
-        app.act(.setFigurePlace, .{ space, index, fp.at, fp.w, list[0], fp.layer }) catch {
+        app.act(.setFigurePlace, .{ space, index, fp.at, fp.w, list[0], doc.state.model.layerOf(space, fp.uid) }) catch {
             app.tell("A margin cannot be negative. ");
         };
     };

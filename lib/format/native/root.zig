@@ -544,10 +544,9 @@ fn finishDecoded(m: *model.Model) Error!void {
     // Layer order and every object's layer from the file's logical
     // spaces; a file from before them (2026-12-16) had each object's
     // layer in a field of its own.
-    if (from_file) m.layersFromLogic() else if (m.layersFromOld()) {
-        m.upgraded = true;
-    }
+    if (from_file) m.layersFromLogic();
     try m.syncLogic();
+    if (!from_file and try m.layersFromOld()) m.upgraded = true;
     // Moves an older Graven made to objects it did not handle.
     if (m.applyPendingMoves()) m.upgraded = true;
     // Sheets' formulas: their texts as saved are as printed from their
@@ -886,6 +885,7 @@ fn dumpList(w: *std.Io.Writer, comptime T: type, items: []const T, indent: usize
 /// Writes `v`: a scalar after its label, anything else on the lines after
 /// it at `indent`.
 fn dumpValue(w: *std.Io.Writer, comptime T: type, v: T, indent: usize) std.Io.Writer.Error!void {
+    @setEvalBranchQuota(100_000);
     switch (@typeInfo(T)) {
         .void => try w.writeAll("-"),
         .bool => try w.writeAll(if (v) "true" else "false"),

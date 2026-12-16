@@ -2103,12 +2103,10 @@ pub const SketchInset = struct {
     sketch: ObjectId,
     /// Where the sketch's origin sits, mm in the space.
     at: geom.Point,
-    layer: ObjectId = .none,
     /// Its layer before the layers' members were saved on core
     /// (`Model.logic`, 2026-12-16): read from older files, never written.
     old_layer: ObjectId = .none,
 
-    pub const unsaved = .{"layer"};
     pub const file_names = .{ .old_layer = "layer" };
 };
 
@@ -2389,7 +2387,9 @@ pub const PlacedModel = struct {
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
     name: []const u8,
-    layer: ObjectId = .none,
+    /// Its layer as files of 16 Dec wrote it, before the layers' members
+    /// alone said (read-only: conversion).
+    old_layer: ObjectId = .none,
     /// The 3D reference it shows.
     reference: ObjectId,
     /// Where the centre of its footprint (seen from above) stands, mm in
@@ -2411,6 +2411,8 @@ pub const PlacedModel = struct {
         const hh = (p.foot[0] * s + p.foot[1] * c) / 2;
         return .{ .x0 = p.at.x - hw, .y0 = p.at.y - hh, .x1 = p.at.x + hw, .y1 = p.at.y + hh };
     }
+
+    pub const file_names = .{ .old_layer = "layer" };
 };
 
 /// A sketch's profiles (its faces, as `FabSource.sketch` takes them) on
@@ -2546,7 +2548,6 @@ pub const Image = struct {
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
     name: []const u8,
-    layer: ObjectId = .none,
     /// Its layer before the layers' members were saved on core
     /// (`Model.logic`, 2026-12-16): read from older files, never written.
     old_layer: ObjectId = .none,
@@ -2584,7 +2585,6 @@ pub const Image = struct {
         return @as(f64, @floatFromInt(i.px_w)) / (i.w / 25.4);
     }
 
-    pub const unsaved = .{"layer"};
     pub const file_names = .{ .old_layer = "layer" };
 };
 
@@ -2640,7 +2640,6 @@ pub const FigurePlace = struct {
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
     name: []const u8,
-    layer: ObjectId = .none,
     /// Its layer before the layers' members were saved on core
     /// (`Model.logic`, 2026-12-16): read from older files, never written.
     old_layer: ObjectId = .none,
@@ -2669,7 +2668,6 @@ pub const FigurePlace = struct {
         return .{ .x0 = f.at.x - g, .y0 = f.at.y - g, .x1 = f.at.x + f.w + g, .y1 = f.at.y + f.h + g };
     }
 
-    pub const unsaved = .{"layer"};
     pub const file_names = .{ .old_layer = "layer" };
 };
 
@@ -2723,8 +2721,6 @@ pub const Inset = struct {
     /// The part of the source it shows, in the source's coordinates; null
     /// shows the source's boundary, or all its content when it has none.
     window: ?geom.Box = null,
-    /// The layer of the host it is on (`.none`: the base layer).
-    layer: ObjectId = .none,
     /// Its layer before the layers' members were saved on core
     /// (`Model.logic`, 2026-12-16): read from older files, never written.
     old_layer: ObjectId = .none,
@@ -2735,7 +2731,6 @@ pub const Inset = struct {
         return .{ .x = v.at.x + (q.x - corner.x) * v.scale, .y = v.at.y + (q.y - corner.y) * v.scale };
     }
 
-    pub const unsaved = .{"layer"};
     pub const file_names = .{ .old_layer = "layer" };
 };
 
@@ -3023,9 +3018,6 @@ pub const Panel = struct {
     /// The closed path its outline was made from (Make panel), in the
     /// panel frame, its box from (0, 0) to (w, h); none for a rectangle.
     edge: ?PanelArt = null,
-    /// The layer of its space it is on (`.none`: the base layer). A
-    /// space's own panel is always on the base layer.
-    layer: ObjectId = .none,
     /// Its layer before the layers' members were saved on core
     /// (`Model.logic`, 2026-12-16): read from older files, never written.
     old_layer: ObjectId = .none,
@@ -3086,7 +3078,6 @@ pub const Panel = struct {
         return p.margins.inset(p.box());
     }
 
-    pub const unsaved = .{"layer"};
     pub const file_names = .{ .old_layer = "layer" };
 };
 
@@ -4237,9 +4228,7 @@ pub const Model = struct {
                     const kind = comptime @field(LogicKind, fname);
                     for (@field(sp, fname).items) |*it| {
                         try present.put(gpa, it.uid, {});
-                        if (@hasField(@TypeOf(it.*), "layer")) {
-                            it.layer = try m.placeInLogic(sp, it.layer, it.uid, kind);
-                        } else _ = try m.placeInLogic(sp, .none, it.uid, kind);
+                        try m.placeInLogic(sp, it.uid, kind);
                     }
                 }
             }
@@ -4247,7 +4236,7 @@ pub const Model = struct {
         for (m.panels.items) |*pn| {
             const si = m.spaceIndex(pn.space) orelse continue;
             try present.put(gpa, pn.uid, {});
-            pn.layer = try m.placeInLogic(&m.spaces.items[si], pn.layer, pn.uid, .panels);
+            try m.placeInLogic(&m.spaces.items[si], pn.uid, .panels);
         }
         // What the document no longer has: objects, then layers, then
         // spaces.
@@ -4277,20 +4266,41 @@ pub const Model = struct {
         for (gone.items) |id| lg.destroySpace(al, id) catch |e| return logicFailed(e);
     }
 
-    /// An object of space `sp` in `logic`: added on layer `field` if new
-    /// (or moved there if `logic` has it in another space); its layer as
-    /// `logic` has it, for its field.
-    fn placeInLogic(m: *Model, sp: *const Space, field: ObjectId, uid: CoreId, kind: LogicKind) Allocator.Error!ObjectId {
-        if (uid == .none) return field;
+    /// An object of space `sp` in `logic`: added on the base layer if new
+    /// (`admit` puts what an action makes on its layer), moved there if
+    /// `logic` has it in another space.
+    fn placeInLogic(m: *Model, sp: *const Space, uid: CoreId, kind: LogicKind) Allocator.Error!void {
+        if (uid == .none) return;
         const lg = &m.logic.s;
         if (lg.layerOf(uid)) |cur| {
-            if (lg.spaceOfLayer(cur) == sp.uid) return layerFor(sp, cur);
-            const to = (sp.layers.items[sp.layerIndex(field) orelse sp.layerIndex(.none) orelse return field]).uid;
+            if (lg.spaceOfLayer(cur) == sp.uid) return;
+            const to = (sp.layers.items[sp.layerIndex(.none) orelse return]).uid;
             lg.move(m.a(), uid, to, @intCast(lg.membersOf(to).?.len())) catch |e| return logicFailed(e);
-            return layerFor(sp, to);
+            return;
         }
-        try m.addToLogic(m.a(), sp, field, uid, kind);
-        return field;
+        try m.addToLogic(m.a(), sp, .none, uid, kind);
+    }
+
+    /// What an action has just made in space `space` (its record's `uid`
+    /// field, given here if it has none) put on layer `layer` (`.none`:
+    /// the base layer): the store is where an object's layer is kept.
+    pub fn admit(m: *Model, space: usize, uid: *CoreId, layer: ObjectId) Allocator.Error!void {
+        _ = try m.giveUids();
+        try m.syncLogic();
+        try m.putOnLayer(space, uid.*, layer);
+    }
+
+    /// The layer of space `space` object `uid` is on (`.none`: the base
+    /// layer), as `logic` has it.
+    pub fn layerOf(m: *const Model, space: usize, uid: CoreId) ObjectId {
+        if (space >= m.spaces.items.len) return .none;
+        return layerFor(&m.spaces.items[space], m.logic.s.layerOf(uid));
+    }
+
+    /// The layer panel `pi` is on (`.none`: the base layer).
+    pub fn panelLayer(m: *const Model, pi: usize) ObjectId {
+        const pn = m.panels.items[pi];
+        return m.layerOf(m.spaceIndex(pn.space) orelse return .none, pn.uid);
     }
 
     /// Puts object `uid` of space `space` on layer `layer` (`.none`: the
@@ -4321,17 +4331,6 @@ pub const Model = struct {
                     break;
                 };
             }
-            inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
-                if (comptime isItemList(ftype)) {
-                    if (@hasField(@typeInfo(@FieldType(ftype, "items")).pointer.child, "layer")) {
-                        for (@field(sp, fname).items) |*it| it.layer = layerFor(sp, lg.layerOf(it.uid));
-                    }
-                }
-            }
-        }
-        for (m.panels.items) |*pn| {
-            const si = m.spaceIndex(pn.space) orelse continue;
-            pn.layer = layerFor(&m.spaces.items[si], lg.layerOf(pn.uid));
         }
     }
 
@@ -4342,15 +4341,17 @@ pub const Model = struct {
     }
 
     /// On opening a file from before `logic` was saved (2026-12-16): every
-    /// object's layer from the field it was saved in. Whether any had one.
-    pub fn layersFromOld(m: *Model) bool {
+    /// object put on the layer its own field named (after `syncLogic`).
+    /// Whether any had one. Conversion: goes when the move onto core is
+    /// done.
+    pub fn layersFromOld(m: *Model) Allocator.Error!bool {
         var any = false;
-        for (m.spaces.items) |*sp| {
+        for (m.spaces.items, 0..) |*sp, si| {
             inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
                 if (comptime isItemList(ftype)) {
                     if (@hasField(@typeInfo(@FieldType(ftype, "items")).pointer.child, "old_layer")) {
                         for (@field(sp, fname).items) |*it| if (it.old_layer != .none) {
-                            it.layer = it.old_layer;
+                            try m.putOnLayer(si, it.uid, it.old_layer);
                             it.old_layer = .none;
                             any = true;
                         };
@@ -4359,7 +4360,7 @@ pub const Model = struct {
             }
         }
         for (m.panels.items) |*pn| if (pn.old_layer != .none) {
-            pn.layer = pn.old_layer;
+            if (m.spaceIndex(pn.space)) |si| try m.putOnLayer(si, pn.uid, pn.old_layer);
             pn.old_layer = .none;
             any = true;
         };
@@ -5321,8 +5322,8 @@ pub const Model = struct {
                 try pairs.append(m.a(), .{ orig.id, got.id });
                 for (orig.regions.items, got.regions.items) |o, n| try pairs.append(m.a(), .{ o.id, n.id });
                 for (orig.art.items, got.art.items) |o, n| try pairs.append(m.a(), .{ o.id, n.id });
-                // Layers belong to their space: it lands on dest's base layer.
-                m.panels.items[target].layer = .none;
+                // Layers belong to their space: it lands on dest's base
+                // layer (`syncLogic` moves it there).
                 return m.panels.items[target].id;
             },
         }
@@ -5739,26 +5740,23 @@ pub const Model = struct {
         const sp = m.spaces.items[space];
         const id = sp.layers.items[index].id;
         const base = id == sp.base_layer;
-        // Objects of kinds this Graven does not know.
-        if (m.logic.s.membersOf(sp.layers.items[index].uid)) |ms| if (ms.len() > 0) {
-            for (0..ms.len()) |i| if (m.logic.s.kindOf(ms.at(@intCast(i))).? == .unhandled) return true;
-        };
         // Content layouts and grids set on the workspace are on its base
         // layer.
         if (base and (sp.regions.items.len > 0 or sp.grids.items.len > 0)) return true;
-        for (m.panels.items) |p| {
-            if (p.space != sp.id) continue;
-            if (p.layer == id or (p.layer == .none and base)) return true;
-        }
-        for (sp.views.items) |v| if (v.layer == id or (v.layer == .none and base)) return true;
-        for (sp.images.items) |im| if (im.layer == id or (im.layer == .none and base)) return true;
-        return false;
+        // Anything the store has on it, of any kind (one this Graven does
+        // not know too).
+        const ms = m.logic.s.membersOf(sp.layers.items[index].uid) orelse return false;
+        return ms.len() > 0;
     }
 
     /// Removes an empty layer that is not the base layer.
     pub fn removeLayer(m: *Model, space: usize, index: usize) Error!void {
         const sp = &m.spaces.items[space];
         if (index >= sp.layers.items.len) return error.NoSuchLayer;
+        // What is on it as the store has it now (an edit outside the
+        // history may not have brought the store up to date).
+        _ = try m.giveUids();
+        try m.syncLogic();
         if (sp.layers.items[index].id == sp.base_layer or m.layerUsed(space, index)) return error.NoRoom;
         _ = sp.layers.orderedRemove(index);
         m.revision += 1;
@@ -5769,7 +5767,6 @@ pub const Model = struct {
         const p = &m.panels.items[panel];
         if (m.spaces.items[m.spaceOf(panel)].layerIndex(layer) == null) return error.NoSuchLayer;
         try m.putOnLayer(m.spaceOf(panel), p.uid, layer);
-        p.layer = layer;
         m.revision += 1;
     }
 
@@ -5806,7 +5803,6 @@ pub const Model = struct {
         try list.append(m.a(), .{
             .id = m.newId(),
             .name = try m.a().dupe(u8, name),
-            .layer = layer,
             .at = .{ .x = box.x0, .y = box.y0 },
             .w = box.x1 - box.x0,
             .h = box.y1 - box.y0,
@@ -5815,6 +5811,7 @@ pub const Model = struct {
             .data = try m.a().dupe(u8, data),
             .format = format,
         });
+        try m.admit(space, &list.items[list.items.len - 1].uid, layer);
         m.revision += 1;
         return list.items.len - 1;
     }
@@ -5830,7 +5827,6 @@ pub const Model = struct {
         im.h = w * @as(f64, @floatFromInt(im.px_h)) / @as(f64, @floatFromInt(im.px_w));
         im.w = w;
         try m.putOnLayer(space, im.uid, layer);
-        im.layer = layer;
         m.revision += 1;
     }
 
@@ -5897,12 +5893,12 @@ pub const Model = struct {
         try list.append(m.a(), .{
             .id = m.newId(),
             .name = try m.a().dupe(u8, f.name),
-            .layer = layer,
             .figure = f.id,
             .at = at,
             .w = w,
             .h = w * fb.height() / fb.width(),
         });
+        try m.admit(space, &list.items[list.items.len - 1].uid, layer);
         m.revision += 1;
         return list.items.len - 1;
     }
@@ -5922,7 +5918,6 @@ pub const Model = struct {
         const remake = fp.margin != margin;
         fp.margin = margin;
         try m.putOnLayer(space, fp.uid, layer);
-        fp.layer = layer;
         if (remake and fp.border.kind == .dubins) if (m.figureIndex(fp.figure)) |fi| {
             fp.border.path = try m.figureWrap(fi, fp.w, fp.margin, fp.border.radius);
             fp.border.made_w = fp.w;
@@ -6468,18 +6463,23 @@ pub const Model = struct {
         return id;
     }
 
+    /// Puts placed model `id` on layer `layer` of its space.
+    pub fn setPlacedModelLayer(m: *Model, id: ObjectId, layer: ObjectId) Error!void {
+        for (m.spaces.items, 0..) |*sp, si| for (sp.models.items) |x| if (x.id == id) {
+            if (sp.layerIndex(layer) == null) return error.NoSuchLayer;
+            try m.putOnLayer(si, x.uid, layer);
+            m.revision += 1;
+            return;
+        };
+        return error.NoSuchObject;
+    }
+
     /// Placed model `id` changed: where it stands, its turn, its name,
-    /// its layer, its footprint (its reference stays).
+    /// its footprint (its reference stays; its layer: `setPlacedModelLayer`).
     pub fn setPlacedModel(m: *Model, id: ObjectId, p: PlacedModel) Error!void {
         const cur = m.placedModelPtr(id) orelse return error.NoSuchObject;
         if (p.name.len == 0 or !std.math.isFinite(p.at.x) or !std.math.isFinite(p.at.y) or !std.math.isFinite(p.turn)) return error.BadValue;
         if (m.placedModelByName(p.name)) |o| if (o != id) return error.BadValue;
-        // Its layer, in the space it is in (through the core store).
-        if (p.layer != cur.layer) for (m.spaces.items, 0..) |*sp, si| for (sp.models.items) |x| if (x.id == id) {
-            if (sp.layerIndex(p.layer) == null) return error.NoSuchLayer;
-            try m.putOnLayer(si, cur.uid, p.layer);
-            cur.layer = p.layer;
-        };
         var c = cur.*;
         c.name = try m.a().dupe(u8, p.name);
         c.at = p.at;
@@ -6813,7 +6813,6 @@ pub const Model = struct {
             .h = 1,
             .sketch = v.sketch,
             .sketch_at = v.at,
-            .layer = v.layer,
             // The drawing being worked on now, kept when another is chosen.
             .drawing = if (m.sketchFigure(v.sketch)) |fi| m.figures.items[fi].id else .none,
         };
@@ -6858,8 +6857,10 @@ pub const Model = struct {
                 try p.grids.insert(m.a(), 0, src.grids.orderedRemove(gi));
             }
         }
+        const on = m.layerOf(space, v.uid);
         _ = m.spaces.items[space].sketch_views.orderedRemove(view);
         try m.panels.append(m.a(), p);
+        try m.admit(space, &m.panels.items[m.panels.items.len - 1].uid, on);
         try m.syncSketchPanelInk(m.panels.items.len - 1);
         m.revision += 1;
         return m.panels.items.len - 1;
@@ -12225,7 +12226,7 @@ pub const Model = struct {
                     try out.append(gpa, .{ .space = si, .layer = li, .kind = .blend_ignored });
             }
             for (sp.images.items, 0..) |im, ii| {
-                const li = sp.layerIndex(im.layer) orelse continue;
+                const li = sp.layerIndex(m.layerOf(si, im.uid)) orelse continue;
                 if (sp.layers.items[li].output == .print and im.dpi() < min_print_dpi)
                     try out.append(gpa, .{ .space = si, .layer = li, .kind = .low_resolution, .image = ii });
             }
@@ -12320,7 +12321,10 @@ pub const Model = struct {
         var took: ObjectId = .none;
         if (p.sketch != .none) {
             took = m.newId();
-            try m.spaces.items[space].sketch_views.append(m.a(), .{ .id = took, .sketch = p.sketch, .at = p.sketch_at, .layer = p.layer });
+            const on = m.panelLayer(panel);
+            const views = &m.spaces.items[space].sketch_views;
+            try views.append(m.a(), .{ .id = took, .sketch = p.sketch, .at = p.sketch_at });
+            try m.admit(space, &views.items[views.items.len - 1].uid, on);
         }
         const dst = &m.spaces.items[space];
         for (p.regions.items) |r| {
@@ -17264,7 +17268,7 @@ test "layers: a background image under a panel, and blending on an engrave layer
     try std.testing.expectApproxEqAbs(101.6, image.dpi(), 1e-9);
     // A panel on the base layer, above it.
     const p = try m.placePanel(.{ .name = "Front", .origin = .{ .x = 10, .y = 10 }, .w = 60, .h = 30 });
-    try std.testing.expectEqual(1, m.spaces.items[0].layerIndex(m.panels.items[p].layer).?);
+    try std.testing.expectEqual(1, m.spaces.items[0].layerIndex(m.panelLayer(p)).?);
     // The image prints under 150 dpi: flagged. Blending on a print layer
     // is not.
     {
@@ -17297,7 +17301,7 @@ test "layers: a background image under a panel, and blending on an engrave layer
     const f = try m.addFrame("F", null);
     try std.testing.expectEqual(1, m.spaces.items[f].layers.items.len);
     _ = try m.moveToSpace(&.{m.panels.items[p].id}, f);
-    try std.testing.expectEqual(.none, m.panels.items[p].layer);
+    try std.testing.expectEqual(.none, m.panelLayer(p));
 }
 
 test "a flow is edited in place: typed into, deleted across items, broken and joined" {

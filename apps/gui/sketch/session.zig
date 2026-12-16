@@ -83,7 +83,7 @@ fn sketchLayer(space: usize, sketch: usize, at: geom.Point) ?usize {
     if (space >= doc.state.model.spaces.items.len) return null;
     const sp = doc.state.model.spaces.items[space];
     for (sp.sketch_views.items) |v| {
-        if (doc.state.model.sketchIndex(v.sketch) == sketch and v.at.x == at.x and v.at.y == at.y) return sp.layerIndex(v.layer);
+        if (doc.state.model.sketchIndex(v.sketch) == sketch and v.at.x == at.x and v.at.y == at.y) return sp.layerIndex(doc.state.model.layerOf(space, v.uid));
     }
     return sp.layerIndex(.none);
 }
@@ -126,7 +126,7 @@ pub fn viewPlace(space: usize, view: usize) ?SkPlace {
     var p = SkPlace.of(doc.state.model.sketchIndex(v.sketch) orelse return null, v.at) orelse return null;
     // A view is a use: it shows the sketch as last accepted.
     p.sketch = p.item.used();
-    p.hidden = layerHidden(space, doc.state.model.spaces.items[space].layerIndex(v.layer));
+    p.hidden = layerHidden(space, doc.state.model.spaces.items[space].layerIndex(doc.state.model.layerOf(space, v.uid)));
     return p;
 }
 

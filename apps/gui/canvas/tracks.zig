@@ -623,7 +623,7 @@ fn eachBoundary(k: anytype) void {
     }
     // Placed figures: their boundaries.
     if (doc.shown_space < doc.state.model.spaces.items.len) for (doc.state.model.spaces.items[doc.shown_space].figure_places.items, 0..) |fp, fk| {
-        if (!canvas_layers.layerOpen(doc.shown_space, fp.layer)) continue;
+        if (!canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, fp.uid))) continue;
         const b = fp.box();
         const bd = (if (fp.border.fractions() != null)
             Boundary.outline(a, fp.border.outline(a, fp.inkBox(), fp.margin) catch continue, tol, .{ .x = 0, .y = 0 })
@@ -652,13 +652,13 @@ fn eachBoundary(k: anytype) void {
         const sp = doc.state.model.spaces.items[doc.shown_space];
         // Views of other spaces, by the window they show.
         for (sp.views.items, 0..) |sv, vi| {
-            if (!canvas_layers.layerOpen(doc.shown_space, sv.layer)) continue;
+            if (!canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, sv.uid))) continue;
             const bd = Boundary.box(a, canvas_insets.insetBox(sv)) catch continue;
             k.consider(.{ .view = .{ .space = doc.shown_space, .index = vi } }, bd, false);
         }
         // Raster images, by their boxes (an image is its rectangle).
         for (sp.images.items, 0..) |im, ii| {
-            if (!canvas_layers.layerOpen(doc.shown_space, im.layer)) continue;
+            if (!canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, im.uid))) continue;
             const bd = Boundary.box(a, im.box()) catch continue;
             k.consider(.{ .image = .{ .space = doc.shown_space, .index = ii } }, bd, false);
         }
@@ -670,7 +670,7 @@ fn eachBoundary(k: anytype) void {
         }
         // Placed 3D models, by their footprints' boxes.
         for (sp.models.items) |pm| {
-            if (!canvas_layers.layerOpen(doc.shown_space, pm.layer)) continue;
+            if (!canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, pm.uid))) continue;
             const bd = Boundary.box(a, placed_models.current(pm).bounds()) catch continue;
             k.consider(.{ .placed_model = pm.id }, bd, false);
         }

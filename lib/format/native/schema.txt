@@ -746,7 +746,7 @@ model.PlacedModel struct
   id: id u32
   uid: id u128
   name: bytes
-  layer: id u32
+  layer: id u32 (read only: old_layer)
   reference: id u32
   at: curve.Point
   turn: f64
