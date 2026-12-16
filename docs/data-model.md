@@ -115,6 +115,8 @@ Still to do: picking, moving and changing the layer of unhandled objects in the 
 
 Mnemopyx, 2026-12-16: there is no single native unit system. Graven supports every unit zparades supports (the units STEP allows: every SI prefix of the metre, inch, foot, mile, mil, microinch, pt, pc, `u`; degrees, radians, milliradians, microradians). A space specifies default units for itself, and a value may override them. Today values are stored in mm (or degrees) with the typed unit beside them (`docs/units.md`), and `Length` (value + unit + mm) carries a specified length in the saved fallbacks. Next: a space's default units, and values stored in their own or their space's unit, converted only where spaces meet, on export and for display.
 
+Defaults are scoped (Mnemopyx, 2026-12-16): a space's default units may be overridden within the space (by a layer, a container or an object inside it, nearest scope wins), and a value may override whatever scope it is in. Every scope's units are handled the same way: what is stored stays in the unit it was specified in, and is converted only for display (to the viewport's display units) and where it meets another scope, on export or measurement. Proposed shape: a `units` facet keyed by core Id (space, layer or object), each entry giving defaults per dimension (length, angle), unset meaning inherit.
+
 ## Compatibility
 
 Until the move onto core is complete, files may break. Each break shows as a diff in `lib/format/native/schema.txt`, and the code that converts older files is removed once the move is done (Mnemopyx, 2026-12-16).
