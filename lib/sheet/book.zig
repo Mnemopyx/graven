@@ -107,7 +107,7 @@ pub const Books = struct {
             for (col_ids, cols) |id, *k| k.* = try n.number(a, id);
             const g = try a.create(Grid);
             g.* = try .initTracks(a, rows, cols, @intCast(n.ids.items.len), &.{}, &.{});
-            for (sh.kept_ranges.items) |kr| {
+            for (try sh.keptRanges(a)) |kr| {
                 const r = try bs.legacyRange(g, &n, kr) orelse continue;
                 const rid = try g.range(r);
                 try n.range_of.put(a, kr.id, rid);
@@ -287,7 +287,7 @@ pub const Books = struct {
     pub fn keep(bs: *Books, sheets: []Sheet, al: Allocator) Allocator.Error!void {
         // (A range in a lent sheet is not kept: that sheet is another
         // document's.)
-        for (bs.new_ranges.items) |nr| if (nr.sheet < sheets.len) try sheets[nr.sheet].kept_ranges.append(al, nr.range);
+        for (bs.new_ranges.items) |nr| if (nr.sheet < sheets.len) try sheets[nr.sheet].keepRange(al, nr.range);
         bs.new_ranges.clearRetainingCapacity();
     }
 

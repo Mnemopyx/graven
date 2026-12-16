@@ -497,6 +497,9 @@ fn finishDecoded(m: *model.Model) Error!void {
         // cells put in the table. The file's checkpoint is then written
         // again (`file.openFile`), so the IDs made here are made once.
         if (try sheet_model_.upgradeCells(sh, m.arena.allocator())) m.upgraded = true;
+        // A file from before merges and kept ranges were the table's
+        // spans and ranges (2026-12-16): them put in the table.
+        if (try sheet_model_.upgradeSpans(sh, m.arena.allocator())) m.upgraded = true;
         var it = sh.cells.content.valueIterator();
         while (it.next()) |c| {
             if (c.code.len > 0) c.printed = c.text;

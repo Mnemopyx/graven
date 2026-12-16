@@ -89,7 +89,7 @@ fn applyOne(sh: *Sheet, al: Allocator, e: block_.Edit) Error!bool {
             return true;
         },
         .merge => |g| return merge(sh, al, g.row, g.col, g.rows, g.cols, g.across),
-        .unmerge => |g| return unmerge(sh, g.row, g.col, g.rows, g.cols),
+        .unmerge => |g| return unmerge(sh, al, g.row, g.col, g.rows, g.cols),
         .insert_row => |r| {
             const k = @min(r.at, sh.dataRows().len);
             try sh.insertRow(al, k, .{}, &.{try al.dupe(u8, r.name)});
@@ -135,14 +135,16 @@ pub fn merge(sh: *Sheet, al: Allocator, row: usize, col: usize, rows: usize, col
     try grow(sh, al, row + nr - 1, col + nc - 1);
     for (0..if (across) nr else 1) |k| {
         var g: CellMerge = .{ .row = @intCast(row + k), .col = @intCast(col), .rows = if (across) 1 else nr, .cols = nc };
-        var i: usize = 0;
-        while (i < sh.merges.items.len) {
-            if (sh.merges.items[i].meets(g)) {
-                g = g.join(sh.merges.orderedRemove(i));
-                i = 0;
-            } else i += 1;
+        var grew = true;
+        while (grew) {
+            grew = false;
+            for (try sh.mergeList(al)) |o| if (o.meets(g)) {
+                g = g.join(o);
+                try sh.dropMerge(al, o);
+                grew = true;
+            };
         }
-        try sh.merges.append(al, g);
+        try sh.addMerge(al, g);
         // Excel's merge: the covered cells' content is deleted (Mnemopyx,
         // 2026-12-12: "Go with the Excel delete behavior of underlying
         // cells"); undo brings it back. References to them read empty.
@@ -156,16 +158,13 @@ pub fn merge(sh: *Sheet, al: Allocator, row: usize, col: usize, rows: usize, col
 
 /// Splits every merge meeting the block from grid `row`, `col`, `rows` by
 /// `cols`: its cells shown again (empty: merging deleted their content).
-pub fn unmerge(sh: *Sheet, row: usize, col: usize, rows: usize, cols: usize) bool {
+pub fn unmerge(sh: *Sheet, al: Allocator, row: usize, col: usize, rows: usize, cols: usize) Allocator.Error!bool {
     const b: CellMerge = .{ .row = @intCast(row), .col = @intCast(col), .rows = @intCast(@max(rows, 1)), .cols = @intCast(@max(cols, 1)) };
-    var i: usize = 0;
     var any = false;
-    while (i < sh.merges.items.len) {
-        if (sh.merges.items[i].meets(b)) {
-            _ = sh.merges.orderedRemove(i);
-            any = true;
-        } else i += 1;
-    }
+    for (try sh.mergeList(al)) |g| if (g.meets(b)) {
+        try sh.dropMerge(al, g);
+        any = true;
+    };
     return any;
 }
 

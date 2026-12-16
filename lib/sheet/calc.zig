@@ -196,7 +196,11 @@ pub const Calc = struct {
                 h.update(sh.key(r));
                 h.update(&.{0});
             }
-            h.update(std.mem.sliceAsBytes(sh.merges.items));
+            var mi = sh.eachMerge();
+            var mh: u64 = 0;
+            // In no order: summed, so the order does not matter.
+            while (mi.next()) |g| mh +%= std.hash.Wyhash.hash(0, std.mem.asBytes(&g));
+            h.update(std.mem.asBytes(&mh));
         }
         return h.final();
     }

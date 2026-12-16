@@ -84,7 +84,6 @@ pub const LegendSheet = struct {
     /// Its scope is `.none`; its rows name the pieces they make.
     build: ?SheetBuild = null,
     /// Blocks of cells shown as one (`CellMerge`; the owner, 2026-12-11).
-    merges: std.ArrayList(CellMerge) = .empty,
     /// Its one style: properties by contract (`style.zig`), not typed
     /// fields; what the view shows its cells in.
     style: Style = .{},
@@ -101,10 +100,10 @@ pub const LegendSheet = struct {
     /// Read only, from files before the cells' table.
     old_col_ids: std.ArrayList(Id) = .empty,
     old_tail_ids: std.ArrayList(Id) = .empty,
-    /// The ranges formulas name (`A1:C9`, `B:D`), each kept by an ID of
-    /// its own so it can shrink as Excel's do when rows or columns at its
-    /// ends are removed.
-    kept_ranges: std.ArrayList(KeptRange) = .empty,
+    /// Read only, from files before merges and kept ranges moved into the
+    /// cells' table (2026-12-16): put there on opening (`upgradeSpans`).
+    old_merges: std.ArrayList(CellMerge) = .empty,
+    old_kept_ranges: std.ArrayList(KeptRange) = .empty,
     /// Structured facets (`core.facet.node`): what a file it came from
     /// holds that Graven does not yet handle (an .xlsx sheet's
     /// conditional formats, validations, links, comments …), kept for
@@ -116,7 +115,7 @@ pub const LegendSheet = struct {
     moves: u32 = 0,
 
     pub const unsaved = .{"moves"};
-    pub const file_names = .{ .old_col_ids = "col_ids", .old_tail_ids = "tail_ids" };
+    pub const file_names = .{ .old_col_ids = "col_ids", .old_tail_ids = "tail_ids", .old_merges = "merges", .old_kept_ranges = "kept_ranges" };
 
     /// Every grid row and column given its track in the table (rows
     /// added by a caller straight into `grid`). IDs come from
@@ -168,30 +167,33 @@ pub const LegendSheet = struct {
         return sh.cells.table.axis(ax).indexOf(t) orelse null;
     }
 
-    /// Ranges' ends on the row or column at grid position `at`, which is
-    /// being removed, moved to the next one inside the range (Excel:
-    /// `A1:A5` with row 5 removed is `A1:A4`); a range of that row or
-    /// column alone is left to be gone (`#REF!`).
-    fn shrinkRanges(sh: *LegendSheet, ax: Axis, at: usize) void {
-        const t = sh.trackAt(ax, at);
-        if (t == .none) return;
-        const before = if (at > 0) sh.trackAt(ax, at - 1) else .none;
-        const after = sh.trackAt(ax, at + 1);
-        const i: usize = @intFromEnum(ax);
-        for (sh.kept_ranges.items) |*rg| {
-            if (rg.kind != .cells and @intFromEnum(rg.kind) != i + 1) continue;
-            const ra = sh.rankOf(ax, rg.a[i]) orelse continue;
-            const rb = sh.rankOf(ax, rg.b[i]) orelse continue;
-            if (ra == rb) continue;
-            for ([_]*[2]Id{ &rg.a, &rg.b }, [_]usize{ ra, rb }, [_]usize{ rb, ra }) |end, mine, other| {
-                if (end[i] != t) continue;
-                const to = if (mine < other) after else before;
-                if (to != .none) end[i] = to;
+    /// The ranges formulas name (`A1:C9`, `B:D`), each kept by an ID of
+    /// its own in the cells' table (`core.table` ranges: they shrink as
+    /// Excel's do when rows or columns at their ends are removed, and move
+    /// whole with a block), as `KeptRange`s, in order of ID.
+    pub fn keptRanges(sh: *const LegendSheet, al: Allocator) Allocator.Error![]KeptRange {
+        const out = try al.alloc(KeptRange, sh.cells.table.ranges.count());
+        var it = sh.cells.table.ranges.iterator();
+        var k: usize = 0;
+        while (it.next()) |e| : (k += 1) out[k] = KeptRange.of(e.key_ptr.*, e.value_ptr.*);
+        std.mem.sortUnstable(KeptRange, out, {}, struct {
+            fn lt(_: void, x: KeptRange, y: KeptRange) bool {
+                return @intFromEnum(x.id) < @intFromEnum(y.id);
             }
-        }
+        }.lt);
+        return out;
     }
 
-    /// `shrinkRanges` for the areas facets name: an end on the row or
+    /// Keeps range `kr` in the cells' table (one naming a row or column
+    /// the table lacks is left out).
+    pub fn keepRange(sh: *LegendSheet, al: Allocator, kr: KeptRange) Allocator.Error!void {
+        sh.cells.table.setRange(al, kr.id, kr.range()) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => {},
+        };
+    }
+
+    /// The table's range shrinking (`core.table.shrunk`) for the areas facets name: an end on the row or
     /// column at `at`, being removed, moved to the next one inside; an
     /// area of that row or column alone keeps naming it (gone: whoever
     /// reads the facet leaves it out, an element of no cells too). Nodes
@@ -301,6 +303,14 @@ pub const LegendSheet = struct {
             if (src.has(p)) continue;
             if (t.contentAt(t.cellAt(p))) |id| _ = sh.cells.content.remove(id);
         };
+        // A merge the block cuts through, or one it lands on that does not
+        // move with it, is split first (the table moves only whole spans).
+        const dst: core.table.Box = .{ .row = @intCast(to_row), .col = @intCast(to_col), .rows = @intCast(rows), .cols = @intCast(cols) };
+        for (try sh.mergeList(al)) |g| {
+            const b: core.table.Box = .{ .row = g.row, .col = g.col, .rows = g.rows, .cols = g.cols };
+            const whole = src.has(.{ .row = b.row, .col = b.col }) and src.has(.{ .row = b.row + b.rows - 1, .col = b.col + b.cols - 1 });
+            if ((b.overlaps(src) and !whole) or (b.overlaps(dst) and !whole)) try sh.dropMerge(al, g);
+        }
         t.moveBlock(al, src, .{ .row = @intCast(to_row), .col = @intCast(to_col) }) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             else => unreachable,
@@ -313,23 +323,8 @@ pub const LegendSheet = struct {
             });
             try landed.append(al, .cellAt(k, sh.trackAt(.rows, to_row + r), sh.trackAt(.cols, to_col + c)));
         };
-        // Ranges wholly inside the block move with it (Excel); a range
-        // moved in part keeps its corners where they were.
-        const inside = struct {
-            fn f(s: *const LegendSheet, e: [2]Id, r0: usize, c0: usize, nr: usize, nc: usize) ?[2]usize {
-                const r = s.rowOfTrack(e[0]) orelse return null;
-                const c = s.colOfTrack(e[1]) orelse return null;
-                if (r < r0 or r >= r0 + nr or c < c0 or c >= c0 + nc) return null;
-                return .{ r, c };
-            }
-        }.f;
-        for (sh.kept_ranges.items) |*rg| {
-            if (rg.kind != .cells) continue;
-            const pa = inside(sh, rg.a, row, col, rows, cols) orelse continue;
-            const pb = inside(sh, rg.b, row, col, rows, cols) orelse continue;
-            rg.a = .{ sh.trackAt(.rows, pa[0] - row + to_row), sh.trackAt(.cols, pa[1] - col + to_col) };
-            rg.b = .{ sh.trackAt(.rows, pb[0] - row + to_row), sh.trackAt(.cols, pb[1] - col + to_col) };
-        }
+        // Ranges wholly inside the block moved with it (Excel), in the
+        // table; a range moved in part keeps its corners where they were.
         sh.moves +%= 1;
     }
 
@@ -581,7 +576,6 @@ pub const LegendSheet = struct {
     /// Column `col` (from 0, after the names) removed.
     pub fn removeColumn(sh: *LegendSheet, al: Allocator, col: usize) Allocator.Error!void {
         try sh.ensureTracks(al);
-        sh.shrinkRanges(.cols, col + 1);
         try sh.shrinkFacets(al, .cols, col + 1);
         try sh.removeTrack(al, .cols, col + 1);
         if (col + 1 < sh.width) sh.width -= 1;
@@ -617,7 +611,6 @@ pub const LegendSheet = struct {
 
     pub fn removeRow(sh: *LegendSheet, al: Allocator, row: usize) Allocator.Error!void {
         try sh.ensureTracks(al);
-        sh.shrinkRanges(.rows, row + 1);
         try sh.shrinkFacets(al, .rows, row + 1);
         try sh.removeTrack(al, .rows, row + 1);
         _ = sh.grid.orderedRemove(row + 1);
@@ -634,10 +627,25 @@ pub const LegendSheet = struct {
             const p: core.table.Pos = if (ax == .rows) .{ .row = @intCast(at), .col = @intCast(o) } else .{ .row = @intCast(o), .col = @intCast(at) };
             if (t.contentAt(t.cellAt(p))) |id| _ = sh.cells.content.remove(id);
         }
+        // A merge starting on the track goes on from the next one (Excel;
+        // the table drops a span whose top-left goes).
+        var kept: std.ArrayList(CellMerge) = .empty;
+        defer kept.deinit(al);
+        var mi = sh.eachMerge();
+        while (mi.next()) |g| {
+            const start = if (ax == .rows) g.row else g.col;
+            const len = if (ax == .rows) g.rows else g.cols;
+            if (start != at or len < 2) continue;
+            var h = g;
+            if (ax == .rows) h.rows -= 1 else h.cols -= 1;
+            try kept.append(al, h);
+        }
+        for (kept.items) |g| try sh.dropMerge(al, if (ax == .rows) .{ .row = g.row, .col = g.col, .rows = g.rows + 1, .cols = g.cols } else .{ .row = g.row, .col = g.col, .rows = g.rows, .cols = g.cols + 1 });
         t.removeTracks(al, ax, @intCast(at), 1) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             else => unreachable,
         };
+        for (kept.items) |g| try sh.addMerge(al, g);
     }
 
     /// What lies over the cells kept in step with a row (`col` false) or
@@ -648,13 +656,7 @@ pub const LegendSheet = struct {
     /// nothing is left behind (Mnemopyx, 2026-12-12).
     fn shiftAll(sh: *LegendSheet, al: Allocator, col: bool, at: usize, by: i2) Allocator.Error!void {
         sh.style.shift(col, at, by);
-        var i: usize = 0;
-        while (i < sh.merges.items.len) {
-            if (sh.merges.items[i].shifted(col, at, by)) |g| {
-                sh.merges.items[i] = g;
-                i += 1;
-            } else _ = sh.merges.orderedRemove(i);
-        }
+        // Merges are the table's spans: they follow its tracks.
         // A formula kept as its program names cells by ID: its text is
         // printed again at the next sync. Only formula text not yet
         // parsed has its addresses moved here.
@@ -671,9 +673,7 @@ pub const LegendSheet = struct {
         return .{
             .grid = try al.dupe(SheetRow, sh.grid.items),
             .formats = try al.dupe(ColumnMeasure, sh.formats.items),
-            .merges = try al.dupe(CellMerge, sh.merges.items),
             .style = try al.dupe(@import("style.zig").Prop, sh.style.props.items),
-            .kept_ranges = try al.dupe(KeptRange, sh.kept_ranges.items),
             .facets = try al.dupe(FacetNode, sh.facets.items),
             .cells = try sh.cells.toFile(al),
             .width = sh.width,
@@ -686,12 +686,8 @@ pub const LegendSheet = struct {
         try sh.grid.appendSlice(al, x.grid);
         sh.formats = .empty;
         try sh.formats.appendSlice(al, x.formats);
-        sh.merges = .empty;
-        try sh.merges.appendSlice(al, x.merges);
         sh.style.props = .empty;
         try sh.style.props.appendSlice(al, x.style);
-        sh.kept_ranges = .empty;
-        try sh.kept_ranges.appendSlice(al, x.kept_ranges);
         sh.facets = .empty;
         try sh.facets.appendSlice(al, x.facets);
         sh.cells = Cells.fromFile(x.cells, al) catch |e| switch (e) {
@@ -757,8 +753,56 @@ pub const LegendSheet = struct {
 
     /// The merge the grid cell at `row`, `col` (A1 = 0, 0) is in, if any.
     pub fn mergeAt(sh: *const LegendSheet, row: usize, col: usize) ?CellMerge {
-        for (sh.merges.items) |g| if (g.holds(row, col)) return g;
-        return null;
+        const t = &sh.cells.table;
+        if (row >= t.rows.len() or col >= t.cols.len()) return null;
+        const tl = t.coveredBy(.{ .row = @intCast(row), .col = @intCast(col) }) orelse return null;
+        return mergeOf(t.spanOf(tl) orelse return null);
+    }
+
+    /// Its merged blocks (the cells' table's spans), by grid position, in
+    /// reading order.
+    pub fn mergeList(sh: *const LegendSheet, al: Allocator) Allocator.Error![]CellMerge {
+        return sh.cells.merges(al);
+    }
+
+    /// Its merges, one by one, in no order (no allocation: for drawing).
+    pub fn eachMerge(sh: *const LegendSheet) MergeIterator {
+        return .{ .t = &sh.cells.table, .it = sh.cells.table.spans.keyIterator() };
+    }
+
+    pub const MergeIterator = struct {
+        t: *const Cells.Table,
+        it: @FieldType(Cells.Table, "spans").KeyIterator,
+
+        pub fn next(m: *MergeIterator) ?CellMerge {
+            const tl = m.it.next() orelse return null;
+            return mergeOf(m.t.spanOf(tl.*).?);
+        }
+    };
+
+    /// Merges block `g` (by grid position), its rows and columns made in
+    /// the table as needed; it must meet no other merge.
+    pub fn addMerge(sh: *LegendSheet, al: Allocator, g: CellMerge) Allocator.Error!void {
+        if (g.rows * g.cols < 2) return;
+        try sh.ensureTracks(al);
+        const t = &sh.cells.table;
+        while (t.rows.len() < g.row + g.rows) try sh.newTracks(al, .rows, t.rows.len(), 1);
+        while (t.cols.len() < g.col + g.cols) try sh.newTracks(al, .cols, t.cols.len(), 1);
+        const tl = t.cellAt(.{ .row = g.row, .col = g.col });
+        const end = t.cellAt(.{ .row = g.row + g.rows - 1, .col = g.col + g.cols - 1 });
+        t.setSpan(al, tl, end) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => {},
+        };
+    }
+
+    /// Splits merge `g` (as `mergeList` gives it).
+    pub fn dropMerge(sh: *LegendSheet, al: Allocator, g: CellMerge) Allocator.Error!void {
+        const t = &sh.cells.table;
+        t.setSpan(al, t.cellAt(.{ .row = g.row, .col = g.col }), null) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => {},
+        };
     }
 
     /// Whether the cell is covered by a merge: in one, not its first.
@@ -774,6 +818,11 @@ pub const LegendSheet = struct {
 /// cells it covers are emptied when it is made, as Excel's merge deletes
 /// them (Mnemopyx, 2026-12-12); undo brings them back. Rows and columns by
 /// place, kept in step as rows and columns are added and removed.
+/// A table span as a merge by grid position.
+fn mergeOf(b: core.table.Box) CellMerge {
+    return .{ .row = b.row, .col = b.col, .rows = b.rows, .cols = b.cols };
+}
+
 pub const CellMerge = struct {
     row: u32,
     col: u32,
@@ -1059,6 +1108,24 @@ pub const KeptRange = struct {
     kind: enum(u8) { cells = 0, rows = 1, cols = 2 },
     a: [2]Id = .{ .none, .none },
     b: [2]Id = .{ .none, .none },
+
+    /// The table's range `r`, kept as `id`.
+    pub fn of(id: Id, r: core.table.Range) KeptRange {
+        return switch (r) {
+            .cells => |c| .{ .id = id, .kind = .cells, .a = .{ c.a.row, c.a.col }, .b = .{ c.b.row, c.b.col } },
+            .rows => |t| .{ .id = id, .kind = .rows, .a = .{ t.a, .none }, .b = .{ t.b, .none } },
+            .cols => |t| .{ .id = id, .kind = .cols, .a = .{ .none, t.a }, .b = .{ .none, t.b } },
+        };
+    }
+
+    /// As the table keeps it.
+    pub fn range(kr: KeptRange) core.table.Range {
+        return switch (kr.kind) {
+            .cells => .{ .cells = .{ .a = .{ .row = kr.a[0], .col = kr.a[1] }, .b = .{ .row = kr.b[0], .col = kr.b[1] } } },
+            .rows => .{ .rows = .{ .a = kr.a[0], .b = kr.b[0] } },
+            .cols => .{ .cols = .{ .a = kr.a[1], .b = kr.b[1] } },
+        };
+    }
 };
 
 /// A cell moved: from where to where (both `kind` cell).
@@ -1117,9 +1184,7 @@ pub const SheetRow = struct {
 pub const Snapshot = struct {
     grid: []const SheetRow = &.{},
     formats: []const ColumnMeasure = &.{},
-    merges: []const CellMerge = &.{},
     style: []const @import("style.zig").Prop = &.{},
-    kept_ranges: []const KeptRange = &.{},
     facets: []const FacetNode = &.{},
     cells: CellsFile = .{},
     width: u32 = 0,
@@ -1185,7 +1250,30 @@ pub const Cells = struct {
                 return x.row < y.row or (x.row == y.row and x.col < y.col);
             }
         }.lt);
-        return .{ .rows = rows, .cols = cols, .placed = placed };
+        const ranges = try a.alloc(KeptRange, c.table.ranges.count());
+        var ri = c.table.ranges.iterator();
+        var j: usize = 0;
+        while (ri.next()) |e| : (j += 1) ranges[j] = KeptRange.of(e.key_ptr.*, e.value_ptr.*);
+        std.mem.sortUnstable(KeptRange, ranges, {}, struct {
+            fn lt(_: void, x: KeptRange, y: KeptRange) bool {
+                return @intFromEnum(x.id) < @intFromEnum(y.id);
+            }
+        }.lt);
+        return .{ .rows = rows, .cols = cols, .placed = placed, .ranges = ranges, .merges = try c.merges(a) };
+    }
+
+    /// Its spans as merges by position, in reading order.
+    pub fn merges(c: Cells, a: Allocator) Allocator.Error![]CellMerge {
+        const out = try a.alloc(CellMerge, c.table.spans.count());
+        var it = c.table.spans.keyIterator();
+        var k: usize = 0;
+        while (it.next()) |tl| : (k += 1) out[k] = mergeOf(c.table.spanOf(tl.*).?);
+        std.mem.sortUnstable(CellMerge, out, {}, struct {
+            fn lt(_: void, x: CellMerge, y: CellMerge) bool {
+                return x.row < y.row or (x.row == y.row and x.col < y.col);
+            }
+        }.lt);
+        return out;
     }
 
     pub fn fromFile(f: CellsFile, a: Allocator) !Cells {
@@ -1196,6 +1284,11 @@ pub const Cells = struct {
             if (p.row >= f.rows.len or p.col >= f.cols.len) return error.BadFile;
             try c.table.place(a, c.table.cellAt(.{ .row = p.row, .col = p.col }), p.id);
             try c.content.put(a, p.id, p.cell);
+        }
+        for (f.ranges) |kr| try c.table.setRange(a, kr.id, kr.range());
+        for (f.merges) |g| {
+            if (g.row + g.rows > f.rows.len or g.col + g.cols > f.cols.len) return error.BadFile;
+            try c.table.setSpan(a, c.table.cellAt(.{ .row = g.row, .col = g.col }), c.table.cellAt(.{ .row = g.row + g.rows - 1, .col = g.col + g.cols - 1 }));
         }
         return c;
     }
@@ -1209,7 +1302,15 @@ pub const Cells = struct {
         for (cols) |*x| x.* = Id.fresh();
         const placed = try a.dupe(Placed, f.placed);
         for (placed) |*p| p.id = Id.fresh();
-        return fromFile(.{ .rows = rows, .cols = cols, .placed = placed }, a);
+        // Ranges keep their IDs (formulas name them), on the new tracks.
+        const ranges = try a.dupe(KeptRange, f.ranges);
+        for (ranges) |*kr| for ([_]*[2]Id{ &kr.a, &kr.b }) |end| {
+            for (end, [_][]const Id{ f.rows, f.cols }, [_][]const Id{ rows, cols }) |*t, old, new| {
+                if (t.* == .none) continue;
+                t.* = new[std.mem.indexOfScalar(Id, old, t.*) orelse continue];
+            }
+        };
+        return fromFile(.{ .rows = rows, .cols = cols, .placed = placed, .ranges = ranges, .merges = f.merges }, a);
     }
 };
 
@@ -1219,9 +1320,24 @@ pub const CellsFile = struct {
     rows: []const Id = &.{},
     cols: []const Id = &.{},
     placed: []const Placed = &.{},
+    /// The ranges formulas name, by their IDs (`LegendSheet.keptRanges`).
+    ranges: []const KeptRange = &.{},
+    /// Merged blocks (the table's spans), by position.
+    merges: []const CellMerge = &.{},
 };
 
 pub const Placed = struct { row: u32, col: u32, id: Id, cell: Cell };
+
+/// A sheet read from a file from before merges and kept ranges moved into
+/// the cells' table (2026-12-16): them put there. Whether any was.
+pub fn upgradeSpans(sh: *LegendSheet, al: Allocator) Allocator.Error!bool {
+    const any = sh.old_merges.items.len + sh.old_kept_ranges.items.len > 0;
+    for (sh.old_merges.items) |g| try sh.addMerge(al, g);
+    for (sh.old_kept_ranges.items) |kr| try sh.keepRange(al, kr);
+    sh.old_merges = .empty;
+    sh.old_kept_ranges = .empty;
+    return any;
+}
 
 /// A sheet read from a file before the cells' table: its rows' cells put
 /// in the table (rows and columns keeping the IDs they had). Whether any

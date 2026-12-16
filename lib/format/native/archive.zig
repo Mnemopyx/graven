@@ -292,3 +292,29 @@ test "archive: a model written as an archive reads back the same" {
     try std.testing.expectEqualSlices(u8, a1, a2);
     try std.testing.expectEqualStrings("Plate", readMeta(arena.allocator(), a1).?.title);
 }
+
+test "archive: a sheet's merges and kept ranges read back from its table's program" {
+    const gpa = std.testing.allocator;
+    var m: model.Model = .init(gpa);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const sheet = try m.addSheetCsv("Mine", "name,a,b\nx,1,2\ny,3,4\nz,5,6\n", "");
+    try m.mergeSheetCells(sheet, 1, 1, 2, 2, false);
+    const sh = &m.sheets.items[m.sheetIndex(sheet).?];
+    const al = m.arena.allocator();
+    const kr: @import("graven_sheet").model.KeptRange = .{ .id = .fresh(), .kind = .cells, .a = .{ sh.trackAt(.rows, 1), sh.trackAt(.cols, 1) }, .b = .{ sh.trackAt(.rows, 3), sh.trackAt(.cols, 2) } };
+    try sh.keepRange(al, kr);
+    const a1 = try write(gpa, &m, .{ .title = "Sheet" }, "");
+    defer gpa.free(a1);
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    var r = try read(gpa, arena.allocator(), a1);
+    defer r.model.deinit();
+    const back = &r.model.sheets.items[r.model.sheetIndex(sheet).?];
+    const merges = try back.mergeList(arena.allocator());
+    try std.testing.expectEqual(1, merges.len);
+    try std.testing.expectEqual(@import("graven_sheet").model.CellMerge{ .row = 1, .col = 1, .rows = 2, .cols = 2 }, merges[0]);
+    const ranges = try back.keptRanges(arena.allocator());
+    try std.testing.expectEqual(1, ranges.len);
+    try std.testing.expectEqual(kr, ranges[0]);
+}

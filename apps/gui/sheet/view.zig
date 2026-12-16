@@ -919,7 +919,8 @@ pub fn sheetView(v: u8) void {
         }
         // Merges: their block filled over the cells' rules, their first
         // cell's content in it.
-        for (sh.merges.items) |g| {
+        var mi = sh.eachMerge();
+        while (mi.next()) |g| {
             if (g.row > pn.r1 or g.row + g.rows <= pn.r0 or g.col > pn.c1 or g.col + g.cols <= pn.c0) continue;
             const rr = cellRect(&geo, pn.sc, ox, oy, s, g.row, g.col, g.rows, g.cols);
             const look = cellLook(sh, g.row, g.col);

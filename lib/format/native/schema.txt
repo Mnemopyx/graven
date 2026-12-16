@@ -1670,13 +1670,13 @@ model.LegendSheet struct
   builtin: bytes
   builtin_version: u32
   build: ?model.SheetBuild
-  merges: []model.CellMerge
   style: style.Style
   cells: model.CellsFile
   width: u32
   col_ids: []id u128 (read only: old_col_ids)
   tail_ids: []id u128 (read only: old_tail_ids)
-  kept_ranges: []model.KeptRange
+  merges: []model.CellMerge (read only: old_merges)
+  kept_ranges: []model.KeptRange (read only: old_kept_ranges)
   facets: []facet.node.Node
 
 model.SheetRow struct
@@ -1742,16 +1742,12 @@ model.SheetBuild struct
   flow: id u32
   quantity: bytes
 
-model.CellMerge struct
-  row: u32
-  col: u32
-  rows: u32
-  cols: u32
-
 model.CellsFile struct
   rows: []id u128
   cols: []id u128
   placed: []model.Placed
+  ranges: []model.KeptRange
+  merges: []model.CellMerge
 
 model.Placed struct
   row: u32
@@ -1767,6 +1763,12 @@ model.KeptRange struct
     | cols
   a: [2]id u128
   b: [2]id u128
+
+model.CellMerge struct
+  row: u32
+  col: u32
+  rows: u32
+  cols: u32
 
 facet.node.Node struct
   depth: u16

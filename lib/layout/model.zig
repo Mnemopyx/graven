@@ -9598,7 +9598,7 @@ pub const Model = struct {
     pub fn unmergeSheetCells(m: *Model, id: ObjectId, row: usize, col: usize, rows: usize, cols: usize) Error!void {
         const sh = try m.sheetById(id);
         if (sh.readOnly()) return error.Sealed;
-        if (!sheet_edit_.unmerge(sh, row, col, rows, cols)) return;
+        if (!try sheet_edit_.unmerge(sh, m.a(), row, col, rows, cols)) return;
         try m.syncSheets();
         m.revision += 1;
     }
@@ -9664,9 +9664,9 @@ pub const Model = struct {
         // them), each within the grid and apart from the others.
         for (merges) |g| {
             if (g.rows * g.cols < 2 or g.row + g.rows > @max(rows, 2) or g.col + g.cols > @max(cols, 2)) continue;
-            for (sh.merges.items) |o| {
+            for (try sh.mergeList(m.a())) |o| {
                 if (o.meets(g)) break;
-            } else try sh.merges.append(m.a(), g);
+            } else try sh.addMerge(m.a(), g);
         }
         // Its style, each property as given (unknown keys kept).
         for (style) |p| try sh.style.props.append(m.a(), .{ .target = p.target, .key = try m.a().dupe(u8, p.key), .value = try m.a().dupe(u8, p.value) });
@@ -9892,7 +9892,6 @@ pub const Model = struct {
         }
         try sh.formats.appendSlice(m.a(), from.formats.items);
         for (from.sources.items) |src| try sh.sources.append(m.a(), src);
-        for (from.merges.items) |g| try sh.merges.append(m.a(), g);
         try sh.style.props.appendSlice(m.a(), from.style.props.items);
         try m.sheets.append(m.a(), sh);
         m.revision += 1;
@@ -12456,7 +12455,6 @@ pub const Model = struct {
         sh.cells = .{};
         sh.width = 0;
         sh.formats = .empty;
-        sh.merges = .empty;
         try m.fillSheet(sh, &t);
         sh.sources = .empty;
         if (source.len > 0) try sh.sources.append(m.a(), .{ .uri = try m.a().dupe(u8, source) });
@@ -18286,7 +18284,7 @@ test "merged cells: one cell shown, covered cells emptied (Excel) and read as em
     const pitch = m.sheetColumnNamed(sheet, "Pitch").?;
     // M2 and M2.5's Pitch and Clearance close as one cell.
     try m.mergeSheetCells(sheet, m2 + 1, pitch + 1, 2, 2, false);
-    try std.testing.expectEqual(@as(usize, 1), sh.merges.items.len);
+    try std.testing.expectEqual(@as(usize, 1), (try sh.mergeList(m.a())).len);
     try std.testing.expect(!sh.covered(m2 + 1, pitch + 1));
     try std.testing.expect(sh.covered(m2 + 2, pitch + 2));
     try std.testing.expectEqual(@as(?f64, 0.4), m.sheetValue(sheet, m2, pitch));
@@ -18296,22 +18294,22 @@ test "merged cells: one cell shown, covered cells emptied (Excel) and read as em
     try std.testing.expectApproxEqAbs(0.35 + 0.4 + 0.5, m.sheetValue(sheet, 0, pitch + 1).?, 1e-9);
     // A merge it meets joins it.
     try m.mergeSheetCells(sheet, m2 + 2, pitch + 2, 2, 1, false);
-    try std.testing.expectEqual(@as(usize, 1), sh.merges.items.len);
-    try std.testing.expectEqual(CellMerge{ .row = @intCast(m2 + 1), .col = @intCast(pitch + 1), .rows = 3, .cols = 2 }, sh.merges.items[0]);
+    try std.testing.expectEqual(@as(usize, 1), (try sh.mergeList(m.a())).len);
+    try std.testing.expectEqual(CellMerge{ .row = @intCast(m2 + 1), .col = @intCast(pitch + 1), .rows = 3, .cols = 2 }, (try sh.mergeList(m.a()))[0]);
     // A row added inside it grows it; one removed above moves it.
     try m.addSheetRow(sheet, m2 + 1, "Mx");
-    try std.testing.expectEqual(@as(u32, 4), sh.merges.items[0].rows);
+    try std.testing.expectEqual(@as(u32, 4), (try sh.mergeList(m.a()))[0].rows);
     try m.removeSheetRow(sheet, 0);
-    try std.testing.expectEqual(@as(u32, @intCast(m2)), sh.merges.items[0].row);
+    try std.testing.expectEqual(@as(u32, @intCast(m2)), (try sh.mergeList(m.a()))[0].row);
     // Unmerged: the covered cells stay empty (merging deleted them, as
     // Excel's does; undo brings them back).
     try m.unmergeSheetCells(sheet, m2 + 1, pitch + 1, 1, 1);
-    try std.testing.expectEqual(@as(usize, 0), sh.merges.items.len);
+    try std.testing.expectEqual(@as(usize, 0), (try sh.mergeList(m.a())).len);
     try std.testing.expectEqualStrings("", sh.gridCell(m.sheetRowNamed(sheet, "M2.5").? + 1, pitch + 1));
     // Merge across: a merge per row; row 1 and column A merge as any
     // cells do (the grid's counting: A1 = 0, 0).
     try m.mergeSheetCells(sheet, 0, 0, 3, 2, true);
-    try std.testing.expectEqual(@as(usize, 3), sh.merges.items.len);
+    try std.testing.expectEqual(@as(usize, 3), (try sh.mergeList(m.a())).len);
     try std.testing.expect(sh.covered(0, 1));
 }
 

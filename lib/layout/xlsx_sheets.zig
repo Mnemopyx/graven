@@ -898,8 +898,9 @@ pub fn write(a: Allocator, m: *const Model) Allocator.Error!Written {
             } else cell.value = plain(t);
             try cells.append(a, cell);
         };
-        const merges = try a.alloc(xlsx.Merge, sh.merges.items.len);
-        for (sh.merges.items, merges) |g, *mg| mg.* = .{ .row = g.row, .col = g.col, .rows = g.rows, .cols = g.cols };
+        const sheet_merges = try sh.mergeList(a);
+        const merges = try a.alloc(xlsx.Merge, sheet_merges.len);
+        for (sheet_merges, merges) |g, *mg| mg.* = .{ .row = g.row, .col = g.col, .rows = g.rows, .cols = g.cols };
         var widths: std.ArrayList(xlsx.Size) = .empty;
         for (0..sh.gridCols()) |c| if (sh.style.width(c)) |w| try widths.append(a, .{ .index = @intCast(c), .points = w });
         var heights: std.ArrayList(xlsx.Size) = .empty;
@@ -1009,7 +1010,7 @@ test "xlsx sheets: a worksheet out to a file and back in" {
     try std.testing.expectEqualStrings("Sum_up", in.grids[1].name);
     try std.testing.expectEqualStrings("=B2*4", in.grids[0].texts[5]);
     for (in.grids) |g| _ = try m2.addWorksheetGrid(g.name, g.cols, g.texts, g.merges, g.props, g.facets);
-    try std.testing.expectEqual(@as(usize, 1), m2.sheets.items[0].merges.items.len);
+    try std.testing.expectEqual(@as(usize, 1), (try m2.sheets.items[0].mergeList(m2.arena.allocator())).len);
     const st = &m2.sheets.items[0].style;
     try std.testing.expect(st.bold(0, 2));
     try std.testing.expect(!st.bold(1, 2));

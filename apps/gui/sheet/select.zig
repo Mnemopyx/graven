@@ -18,7 +18,8 @@ pub fn sheetBlock(sh: *const layout.model.LegendSheet) ?layout.model.CellMerge {
     var grew = true;
     while (grew) {
         grew = false;
-        for (sh.merges.items) |o| if (o.meets(g) and !std.meta.eql(o.join(g), g)) {
+        var mi = sh.eachMerge();
+        while (mi.next()) |o| if (o.meets(g) and !std.meta.eql(o.join(g), g)) {
             g = g.join(o);
             grew = true;
         };
