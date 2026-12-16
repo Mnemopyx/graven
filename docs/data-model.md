@@ -53,6 +53,7 @@ Proposed and awaiting Mnemopyx: every space has at least one layer (its base lay
 - `Model.syncLogic` runs after every action. It adds what is new (an object goes on the layer its `layer` field names; with none, the base layer) and removes what is gone.
 - Objects' `layer` fields and the order of `Space.layers` are derived from the store.
 - Edits go through it: `moveLayer`, and `putOnLayer` from `setPanelLayer`, `setImage`, `setFigurePlace`.
+- Raster images (`Image` placed in a space, `ImageFile` for image fills) keep their file's bytes and its `ImageFormat` (png, jpeg, bmp, gif, tga, psd, pnm, pic: what DVUI's decoder reads; saved by name). `addImage` takes the bytes, their format, their pixel size and the bounding box they fill (Mnemopyx, 2026-12-16).
 - Code that reads an object's layer still reads the fields; moving those readers onto the store is next.
 
 **Saved** as `LogicFile`, in the document entry:
@@ -109,7 +110,7 @@ Mnemopyx, 2026-12-16: as Graven gains new kinds of object that go in layers, old
 - **Nothing is lost.** Struct fields a reader doesn't know (`unknown_fields`, on the model, spaces, layers, panels and every space-held object) and archive entries of unknown kinds (`Model.kept_parts`) are kept as raw bytes and written back unchanged.
 - **Versions.** The manifest's `reads_from.version` and `reads_from.model_version` name the oldest Graven that can read the file. A newer file opens unless those exclude the reader. Raise them only for a change older readers would get wrong. A new kind of content goes in a new field or a new entry kind; adding actions to an existing entry's program needs a `reads_from` raise.
 
-Still to do: picking, moving and changing the layer of unhandled objects in the GUI (the model side is built). Every kind still needs an exact extent. Today that is panels, images, figure placements and regions (from their records) and construction lines (infinite along them); the other kinds write `everywhere` until they compute one.
+Still to do: every kind still needs an exact extent. Today that is panels, images, figure placements and regions (from their records) and construction lines (infinite along them); the other kinds write `everywhere` until they compute one.
 
 ## Units
 

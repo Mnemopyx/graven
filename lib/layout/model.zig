@@ -2277,12 +2277,50 @@ pub const SketchEdit = union(enum) {
 /// An image file kept in the document (PNG or JPEG, its bytes as they
 /// were), by name: what image fills paint with (`figure.Pattern.image`).
 /// One file, used by any number of fills.
+/// The raster formats Graven reads (Mnemopyx, 2026-12-16: whatever the
+/// GUI's decoder, DVUI's stb_image, reads), each image's saved by name
+/// beside its bytes.
+pub const ImageFormat = enum {
+    png,
+    jpeg,
+    bmp,
+    gif,
+    tga,
+    psd,
+    pnm,
+    pic,
+
+    /// Them all, for a message.
+    pub const names = "PNG, JPEG, BMP, GIF, TGA, PSD, PNM or PIC";
+    /// File name patterns, for a file dialog.
+    pub const patterns = [_][]const u8{ "*.png", "*.jpg", "*.jpeg", "*.bmp", "*.gif", "*.tga", "*.psd", "*.pnm", "*.ppm", "*.pgm", "*.pic" };
+
+    /// The format `bytes` are in, by their signature; null for none known
+    /// (TGA has none: a file the decoder reads that matches none is one).
+    pub fn sniff(bytes: []const u8) ?ImageFormat {
+        const has = struct {
+            fn f(b: []const u8, sig: []const u8) bool {
+                return std.mem.startsWith(u8, b, sig);
+            }
+        }.f;
+        if (has(bytes, "\x89PNG\r\n\x1a\n")) return .png;
+        if (has(bytes, "\xff\xd8\xff")) return .jpeg;
+        if (has(bytes, "BM")) return .bmp;
+        if (has(bytes, "GIF87a") or has(bytes, "GIF89a")) return .gif;
+        if (has(bytes, "8BPS")) return .psd;
+        if (has(bytes, "\x53\x80\xf6\x34")) return .pic;
+        if (bytes.len >= 2 and bytes[0] == 'P' and bytes[1] >= '1' and bytes[1] <= '6') return .pnm;
+        return null;
+    }
+};
+
 pub const ImageFile = struct {
     id: ObjectId = .none,
     name: []const u8,
     px_w: u32,
     px_h: u32,
     data: []const u8,
+    format: ImageFormat = .png,
     /// The file it came from (its name only).
     source: []const u8 = "",
     /// Its mean colour, standing for it where one colour must.
@@ -2514,8 +2552,9 @@ pub const Image = struct {
     /// Its pixels.
     px_w: u32,
     px_h: u32,
-    /// The image file's bytes.
+    /// The image file's bytes, and their format.
     data: []const u8,
+    format: ImageFormat = .png,
     /// Linked: its file (relative to the part's folder) and SHA-256 (hex),
     /// its bytes not written into the part (as `ImageFile`'s).
     path: []const u8 = "",
@@ -5743,26 +5782,27 @@ pub const Model = struct {
         m.revision += 1;
     }
 
-    /// Places image file `data` (`px_w` × `px_h` pixels) in space `space`,
-    /// its corner at `at`, `w` mm wide (its height keeps its proportions),
-    /// on layer `layer`. The bytes are copied into the document. Returns
-    /// its index among the space's images.
-    pub fn addImage(m: *Model, space: usize, name: []const u8, data: []const u8, px_w: u32, px_h: u32, at: geom.Point, w: f64, layer: ObjectId) Error!usize {
+    /// Places image file `data` (its bytes, in `format`; `px_w` × `px_h`
+    /// pixels) in space `space`, filling bounding box `box` (mm), on layer
+    /// `layer` (Mnemopyx, 2026-12-16: the create action gives the box, the
+    /// data and its length, and its format). The bytes are copied into the
+    /// document. Returns its index among the space's images.
+    pub fn addImage(m: *Model, space: usize, name: []const u8, data: []const u8, format: ImageFormat, px_w: u32, px_h: u32, box: geom.Box, layer: ObjectId) Error!usize {
         if (space >= m.spaces.items.len) return error.NoSuchItem;
-        if (px_w == 0 or px_h == 0 or !(w > 0)) return error.BadSize;
+        if (px_w == 0 or px_h == 0 or !(box.x1 > box.x0) or !(box.y1 > box.y0)) return error.BadSize;
         if (m.spaces.items[space].layerIndex(layer) == null) return error.NoSuchLayer;
-        const h = w * @as(f64, @floatFromInt(px_h)) / @as(f64, @floatFromInt(px_w));
         const list = &m.spaces.items[space].images;
         try list.append(m.a(), .{
             .id = m.newId(),
             .name = try m.a().dupe(u8, name),
             .layer = layer,
-            .at = at,
-            .w = w,
-            .h = h,
+            .at = .{ .x = box.x0, .y = box.y0 },
+            .w = box.x1 - box.x0,
+            .h = box.y1 - box.y0,
             .px_w = px_w,
             .px_h = px_h,
             .data = try m.a().dupe(u8, data),
+            .format = format,
         });
         m.revision += 1;
         return list.items.len - 1;
@@ -6080,14 +6120,14 @@ pub const Model = struct {
     /// Keeps image file `data` (`px_w` × `px_h` pixels, mean colour
     /// `tint`) in the document as `name` (made unique among its images);
     /// its index.
-    pub fn addImageFile(m: *Model, name: []const u8, data: []const u8, px_w: u32, px_h: u32, tint: art_.Color, source: []const u8) Error!usize {
+    pub fn addImageFile(m: *Model, name: []const u8, data: []const u8, format: ImageFormat, px_w: u32, px_h: u32, tint: art_.Color, source: []const u8) Error!usize {
         if (px_w == 0 or px_h == 0 or data.len == 0) return error.BadSize;
         const al = m.a();
         var buf: [96]u8 = undefined;
         var n = name;
         var k: usize = 2;
         while (m.imageFileByName(n) != null) : (k += 1) n = std.fmt.bufPrint(&buf, "{s} {d}", .{ name, k }) catch return error.BadValue;
-        try m.image_files.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, n), .px_w = px_w, .px_h = px_h, .data = try al.dupe(u8, data), .source = try al.dupe(u8, source), .tint = tint });
+        try m.image_files.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, n), .px_w = px_w, .px_h = px_h, .data = try al.dupe(u8, data), .format = format, .source = try al.dupe(u8, source), .tint = tint });
         m.revision += 1;
         return m.image_files.items.len - 1;
     }
@@ -6096,14 +6136,14 @@ pub const Model = struct {
     /// to the part's folder) and SHA-256 `sha256` (hex), its bytes those
     /// this run keeps by that hash (`linked.put` first), else none until
     /// the file is read. `name` made unique among its images; its index.
-    pub fn addLinkedImageFile(m: *Model, name: []const u8, path: []const u8, sha256: []const u8, px_w: u32, px_h: u32, tint: art_.Color, source: []const u8) Error!usize {
+    pub fn addLinkedImageFile(m: *Model, name: []const u8, path: []const u8, sha256: []const u8, format: ImageFormat, px_w: u32, px_h: u32, tint: art_.Color, source: []const u8) Error!usize {
         if (px_w == 0 or px_h == 0 or path.len == 0 or sha256.len != 64) return error.BadSize;
         const al = m.a();
         var buf: [96]u8 = undefined;
         var n = name;
         var k: usize = 2;
         while (m.imageFileByName(n) != null) : (k += 1) n = std.fmt.bufPrint(&buf, "{s} {d}", .{ name, k }) catch return error.BadValue;
-        try m.image_files.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, n), .px_w = px_w, .px_h = px_h, .data = linked_.get(sha256) orelse &.{}, .source = try al.dupe(u8, source), .tint = tint, .path = try al.dupe(u8, path), .sha256 = try al.dupe(u8, sha256) });
+        try m.image_files.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, n), .px_w = px_w, .px_h = px_h, .data = linked_.get(sha256) orelse &.{}, .format = format, .source = try al.dupe(u8, source), .tint = tint, .path = try al.dupe(u8, path), .sha256 = try al.dupe(u8, sha256) });
         m.revision += 1;
         return m.image_files.items.len - 1;
     }
@@ -6129,9 +6169,9 @@ pub const Model = struct {
 
     /// Places an image linked, not embedded (see `addLinkedImageFile`), in
     /// space `space` as `addImage` does; its index.
-    pub fn addLinkedImage(m: *Model, space: usize, name: []const u8, path: []const u8, sha256: []const u8, px_w: u32, px_h: u32, at: geom.Point, w: f64, layer: ObjectId) Error!usize {
+    pub fn addLinkedImage(m: *Model, space: usize, name: []const u8, path: []const u8, sha256: []const u8, format: ImageFormat, px_w: u32, px_h: u32, box: geom.Box, layer: ObjectId) Error!usize {
         if (path.len == 0 or sha256.len != 64) return error.BadValue;
-        const k = try m.addImage(space, name, "", px_w, px_h, at, w, layer);
+        const k = try m.addImage(space, name, "", format, px_w, px_h, box, layer);
         const im = &m.spaces.items[space].images.items[k];
         im.path = try m.a().dupe(u8, path);
         im.sha256 = try m.a().dupe(u8, sha256);
@@ -17146,7 +17186,7 @@ test "layers: a background image under a panel, and blending on an engrave layer
     try m.setLayer(0, 0, l);
     const bg_id = m.spaces.items[0].layers.items[0].id;
     // An image 400 × 200 px placed 100 mm wide: 50 mm tall, 101.6 dpi.
-    const im = try m.addImage(0, "photo.png", "not decoded here", 400, 200, .{ .x = 0, .y = 0 }, 100, bg_id);
+    const im = try m.addImage(0, "photo.png", "not decoded here", .png, 400, 200, .{ .x0 = 0, .y0 = 0, .x1 = 100, .y1 = 50 }, bg_id);
     const image = m.spaces.items[0].images.items[im];
     try std.testing.expectEqual(50, image.h);
     try std.testing.expectApproxEqAbs(101.6, image.dpi(), 1e-9);
@@ -18502,7 +18542,7 @@ test "a linked image is written without its bytes, which come back from the run'
     defer m.deinit();
     _ = try m.startCanvas(.mm);
     const bytes = "LINKED-IMAGE-BYTES-0123456789";
-    const ii = try m.addImageFile("Forest", bytes, 4, 4, .{ .r = 1, .g = 2, .b = 3 }, "Forest.png");
+    const ii = try m.addImageFile("Forest", bytes, .png, 4, 4, .{ .r = 1, .g = 2, .b = 3 }, "Forest.png");
     const h = linked_.put(bytes);
     try m.linkImageFile(m.image_files.items[ii].id, "images/Forest.png", &h);
     const enc = try native.encode(std.testing.allocator, &m);
@@ -19586,4 +19626,13 @@ test "Extent: edges at a coordinate, infinite, or inset within the parent" {
     try std.testing.expectEqual(.in, mv.y1.at.unit);
     try std.testing.expectApproxEqAbs(20.0 / 25.4 + 1.0, mv.y1.at.value, 1e-12);
     try std.testing.expectApproxEqAbs(45.4, mv.y1.at.mm, 1e-12);
+}
+
+test "image formats known by their signatures" {
+    try std.testing.expectEqual(ImageFormat.png, ImageFormat.sniff("\x89PNG\r\n\x1a\n...").?);
+    try std.testing.expectEqual(ImageFormat.jpeg, ImageFormat.sniff("\xff\xd8\xff\xe0").?);
+    try std.testing.expectEqual(ImageFormat.bmp, ImageFormat.sniff("BM6...").?);
+    try std.testing.expectEqual(ImageFormat.gif, ImageFormat.sniff("GIF89a").?);
+    try std.testing.expectEqual(ImageFormat.pnm, ImageFormat.sniff("P6\n4 4\n255\n").?);
+    try std.testing.expectEqual(@as(?ImageFormat, null), ImageFormat.sniff("\x00\x00\x02\x00"));
 }

@@ -833,8 +833,19 @@ model.Image struct
   px_w: u32
   px_h: u32
   data: bytes
+  format: model.ImageFormat
   path: bytes
   sha256: bytes
+
+model.ImageFormat enum
+  | png
+  | jpeg
+  | bmp
+  | gif
+  | tga
+  | psd
+  | pnm
+  | pic
 
 model.FigurePlace struct
   id: id u32
@@ -1353,6 +1364,7 @@ model.ImageFile struct
   px_w: u32
   px_h: u32
   data: bytes
+  format: model.ImageFormat
   source: bytes
   tint: root.Color
   path: bytes

@@ -141,7 +141,7 @@ pub fn imageProperties(space: usize, index: usize) !void {
         };
     };
     app.propText("Height", "{d:.2} mm (keeps its proportions)", .{im.h}, 5);
-    app.propText("Pixels", "{d} × {d}", .{ im.px_w, im.px_h }, 6);
+    app.propText("Pixels", "{d} × {d}, {s}", .{ im.px_w, im.px_h, @tagName(im.format) }, 6);
     app.propText("Resolution", "{d:.0} dpi at this size", .{im.dpi()}, 7);
     app.propText("Moves", "{s}", .{"arrow keys, 1 mm"}, 8);
     if (doc.state.model.spaces.items[space].layerIndex(im.layer)) |li| canvas_layers.layerFlags(space, li, 9);
@@ -175,7 +175,7 @@ pub var image_prompt_system = false;
 /// The prompt has just opened: its file field takes the keyboard.
 pub var image_prompt_new = false;
 
-/// The Place image prompt: a PNG or JPEG file, placed in the shown space
+/// The Place image prompt: an image file (`ImageFormat`), placed in the shown space
 /// at 150 dpi on the active layer.
 pub fn imagePrompt() void {
     if (image_prompt_system) {
@@ -191,7 +191,7 @@ pub fn imagePrompt() void {
         image_prompt_system = false;
         image_prompt = false;
         dvui.refresh(null, @src(), null);
-        if (dvui.dialogNativeFileOpen(dvui.currentWindow().arena(), .{ .title = "Place a reference image", .filters = &.{ "*.png", "*.jpg", "*.jpeg" }, .filter_description = "PNG or JPEG images" }) catch null) |path| placeImage(path);
+        if (dvui.dialogNativeFileOpen(dvui.currentWindow().arena(), .{ .title = "Place a reference image", .filters = &layout.model.ImageFormat.patterns, .filter_description = "Images (" ++ layout.model.ImageFormat.names ++ ")" }) catch null) |path| placeImage(path);
         return;
     }
     const saved_group = app.pushGroup("dialog.image");
@@ -205,7 +205,7 @@ pub fn imagePrompt() void {
     defer fw.deinit();
     var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(12) });
     defer body.deinit();
-    dvui.labelNoFmt(@src(), "Place reference image (PNG or JPEG)", .{}, .{ .font = dvui.Font.theme(.heading) });
+    dvui.labelNoFmt(@src(), "Place reference image", .{}, .{ .font = dvui.Font.theme(.heading) });
     var go = false;
     var cancel = false;
     for (dvui.events()) |*e| {
@@ -255,7 +255,7 @@ pub fn imagePrompt() void {
 /// Asks for an image file (the system's dialog) and keeps it in the
 /// document; its index among the document's images.
 pub fn pickImageFile() ?usize {
-    const path = (dvui.dialogNativeFileOpen(dvui.currentWindow().arena(), .{ .title = "Import an image", .filters = &.{ "*.png", "*.jpg", "*.jpeg" }, .filter_description = "PNG or JPEG images" }) catch null) orelse return null;
+    const path = (dvui.dialogNativeFileOpen(dvui.currentWindow().arena(), .{ .title = "Import an image", .filters = &layout.model.ImageFormat.patterns, .filter_description = "Images (" ++ layout.model.ImageFormat.names ++ ")" }) catch null) orelse return null;
     return importImageFile(path);
 }
 
@@ -455,7 +455,7 @@ pub fn importImageFile(path: []const u8) ?usize {
     var channels: c_int = 0;
     const px = dvui.c.stbi_load_from_memory(bytes.ptr, @intCast(bytes.len), &pw, &ph, &channels, 4);
     if (px == null or pw <= 0 or ph <= 0) {
-        app.tell("That is not a PNG or JPEG image. ");
+        app.tell("That is not an image Graven reads (" ++ layout.model.ImageFormat.names ++ "). ");
         return null;
     }
     defer dvui.c.stbi_image_free(px);
@@ -474,14 +474,14 @@ pub fn importImageFile(path: []const u8) ?usize {
     const stem = base[0 .. base.len - std.fs.path.extension(base).len];
     // In a project, linked (the owner, 2026-12-04); else kept in the part.
     if (linkTarget(path, bytes)) |ln| {
-        const ii = app.act(.addLinkedImageFile, .{ stem, ln.path, @as([]const u8, &ln.sha256), @as(u32, @intCast(pw)), @as(u32, @intCast(ph)), tint, base }) catch {
+        const ii = app.act(.addLinkedImageFile, .{ stem, ln.path, @as([]const u8, &ln.sha256), formatOf(bytes), @as(u32, @intCast(pw)), @as(u32, @intCast(ph)), tint, base }) catch {
             app.tell("The image could not be linked. ");
             return null;
         };
         app.tell(std.fmt.bufPrint(&app.status_buf, "Image linked from the project ({s}): choose it in an image fill. ", .{ln.path}) catch "Image linked from the project. ");
         return ii;
     }
-    const ii = app.act(.addImageFile, .{ stem, bytes, @as(u32, @intCast(pw)), @as(u32, @intCast(ph)), tint, base }) catch {
+    const ii = app.act(.addImageFile, .{ stem, bytes, formatOf(bytes), @as(u32, @intCast(pw)), @as(u32, @intCast(ph)), tint, base }) catch {
         app.tell("The image could not be kept. ");
         return null;
     };
@@ -515,13 +515,14 @@ pub fn placeImage(path: []const u8) void {
     var ph: c_int = 0;
     var channels: c_int = 0;
     if (dvui.c.stbi_info_from_memory(bytes.ptr, @intCast(bytes.len), &pw, &ph, &channels) == 0 or pw <= 0 or ph <= 0) {
-        app.tell("That is not a PNG or JPEG image. ");
+        app.tell("That is not an image Graven reads (" ++ layout.model.ImageFormat.names ++ "). ");
         return;
     }
     // At 150 dpi, centred in the view.
     const w = @as(f64, @floatFromInt(pw)) / 150.0 * 25.4;
     const hgt = w * @as(f64, @floatFromInt(ph)) / @as(f64, @floatFromInt(pw));
     const at: geom.Point = .{ .x = doc.state.view.cx - w / 2, .y = doc.state.view.cy - hgt / 2 };
+    const box: geom.Box = .{ .x0 = at.x, .y0 = at.y, .x1 = at.x + w, .y1 = at.y + hgt };
     // A placed image is a reference to trace over (the owner, 2026-12-02):
     // on the space's References layer, which is shown but never made.
     // Images that are made go through image fills.
@@ -530,17 +531,23 @@ pub fn placeImage(path: []const u8) void {
         return;
     };
     const ii = if (linkTarget(path, bytes)) |ln|
-        app.act(.addLinkedImage, .{ doc.shown_space, std.fs.path.basename(path), ln.path, @as([]const u8, &ln.sha256), @as(u32, @intCast(pw)), @as(u32, @intCast(ph)), at, w, layer }) catch {
+        app.act(.addLinkedImage, .{ doc.shown_space, std.fs.path.basename(path), ln.path, @as([]const u8, &ln.sha256), formatOf(bytes), @as(u32, @intCast(pw)), @as(u32, @intCast(ph)), box, layer }) catch {
             app.tell("The image could not be placed. ");
             return;
         }
     else
-        app.act(.addImage, .{ doc.shown_space, std.fs.path.basename(path), bytes, @intCast(pw), @intCast(ph), at, w, layer }) catch {
+        app.act(.addImage, .{ doc.shown_space, std.fs.path.basename(path), bytes, formatOf(bytes), @intCast(pw), @intCast(ph), box, layer }) catch {
             app.tell("The image could not be placed. ");
             return;
         };
     doc.state.context = .{ .image = .{ .space = doc.shown_space, .index = ii } };
     app.tell("A reference image, at 150 dpi, on the References layer (never made): set its width in its properties. ");
+}
+
+/// The format of bytes the decoder has read: by their signature, else
+/// TGA (which has none).
+fn formatOf(bytes: []const u8) layout.model.ImageFormat {
+    return layout.model.ImageFormat.sniff(bytes) orelse .tga;
 }
 
 pub fn imageAt(space: usize, index: usize) ?layout.model.Image {

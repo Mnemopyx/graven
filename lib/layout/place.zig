@@ -4192,8 +4192,8 @@ test "a picture slot: each piece shows its row's image, covering its window, hel
     const rows = try m.addTracks(.{ .panel = p }, .{ .name = "Deck", .origin = .{ .x = 10, .y = 280 }, .style = body, .count = 1, .length = 3, .pitch = 88 });
     const deck = m.trackFlow(.{ .panel = p }, rows).?.id;
     const card = try m.addPrototype(.{ .name = "Card", .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .body_inset = .all(1.5) });
-    const wide = try m.addImageFile("Wide", "x", 400, 100, .{ .r = 1, .g = 2, .b = 3 }, "");
-    const tall = try m.addImageFile("Tall", "x", 100, 400, .{ .r = 1, .g = 2, .b = 3 }, "");
+    const wide = try m.addImageFile("Wide", "x", .png, 400, 100, .{ .r = 1, .g = 2, .b = 3 }, "");
+    const tall = try m.addImageFile("Tall", "x", .png, 100, 400, .{ .r = 1, .g = 2, .b = 3 }, "");
     try m.addPictureSlot(card, "art", m.image_files.items[wide].id, .{ .left = 5, .right = 5, .top = 22, .bottom = 22 }, .cover);
     try testing.expect(m.proto(card).sketch != null);
     const id = try m.addBuildSheet("Deck", card, deck);
