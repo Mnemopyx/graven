@@ -37,6 +37,23 @@ var frame_hole_count: usize = 0;
 
 /// Physical pixels per window coordinate (SDL's hit test gives points).
 var frame_density: f32 = 1;
+/// Where the average frame time goes, kept free on the title bar's right
+/// this frame; null until the bar is laid out.
+pub var frame_time_slot: ?dvui.RectScale = null;
+/// The widest frame time the slot is sized for.
+const frame_time_widest = "000.0 ms";
+
+/// The average frame time in its slot, right-aligned: drawn directly at the
+/// frame's end, after every widget, so the frame's own time is all in it.
+pub fn drawFrameTime(ms: f64) void {
+    const slot = frame_time_slot orelse return;
+    var buf: [32]u8 = undefined;
+    const text = std.fmt.bufPrint(&buf, "{d:.1} ms", .{ms}) catch return;
+    const font = dvui.Font.theme(.body);
+    const size = font.textSize(text).scale(slot.s, dvui.Size.Physical);
+    const at: dvui.Point.Physical = .{ .x = slot.r.x + slot.r.w - size.w, .y = slot.r.y + (slot.r.h - size.h) / 2 };
+    dvui.renderText(.{ .font = font, .text = text, .rs = slot, .p = at, .color = app.colors.chrome_ink.opacity(0.6) }) catch {};
+}
 
 const title_height = 34;
 
@@ -189,6 +206,13 @@ pub fn titleBar() ?dvui.App.Result {
             const t = if (app.canvas_prompt or doc.state.model.isEmptyPart()) "Start" else if (!doc.state.model.isCanvas(doc.shown_space) and doc.shown_space < doc.state.model.spaces.items.len) std.fmt.bufPrint(&tb, "{s}, {s}", .{ doc.state.model.spaces.items[doc.shown_space].name, doc.state.model.units.symbol() }) catch "Frame" else std.fmt.bufPrint(&tb, "Canvas, {s}", .{doc.state.model.units.symbol()}) catch "Canvas";
             dvui.labelNoFmt(@src(), t, .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
         } else dvui.labelNoFmt(@src(), doc.state.model.sheet.name, .{}, .{ .font = app.styled(.theme(.body), doc.state.model.sheet.default_name), .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
+    }
+
+    // Room for the average frame time, drawn there at the frame's end.
+    {
+        var slot = dvui.box(@src(), .{}, .{ .gravity_y = 0.5, .min_size_content = .{ .w = dvui.Font.theme(.body).textSize(frame_time_widest).w, .h = 18 }, .margin = .{ .x = 8, .w = 10 } });
+        frame_time_slot = slot.data().contentRectScale();
+        slot.deinit();
     }
 
     if (!native_frame) if (windowButtons(app.desk.layout.rightSide())) |r| return r;

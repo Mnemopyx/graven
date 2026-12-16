@@ -3543,38 +3543,52 @@ fn dumpPrint(comptime fmt: []const u8, args: anytype) void {
     dump_svg.appendSlice(doc.state.gpa, t) catch {};
 }
 
-/// Frame times over a sliding window: each frame's time from the start of
-/// `frame` to its end (building the UI and drawing it), kept for
-/// `frame_window_ns`, averaged for the status bar.
-const frame_window_ns: i96 = 30 * std.time.ns_per_s;
-const FrameSample = struct { at: i96, ns: i96 };
-var frame_samples: [8192]FrameSample = undefined;
-var frame_head: usize = 0;
-var frame_count: usize = 0;
+/// Frame times (Mnemopyx, 16 Dec): each frame's time from the top of
+/// `frame` to its end, in a fixed ring of the last `frame_ring.len` frames
+/// with a running sum, so the average costs one add and one subtract. The
+/// average is drawn on the title bar's right as the frame's last drawing
+/// (`title_bar.drawFrameTime`); it can't include its own drawing, nor what
+/// DVUI does after `frame` returns (deferred subwindow rendering, present).
+var frame_ring: [120]u64 = @splat(0);
+var frame_next: usize = 0;
+var frame_filled: usize = 0;
+var frame_sum: u64 = 0;
 /// GRAVEN_FRAME_LOG set: each frame's time printed.
 var frame_log = false;
 
-fn recordFrame(at: i96, ns: i96) void {
-    frame_samples[(frame_head + frame_count) % frame_samples.len] = .{ .at = at, .ns = ns };
-    if (frame_count < frame_samples.len) frame_count += 1 else frame_head = (frame_head + 1) % frame_samples.len;
-    // Drop what has slid out of the window.
-    while (frame_count > 0 and at - frame_samples[frame_head].at > frame_window_ns) {
-        frame_head = (frame_head + 1) % frame_samples.len;
-        frame_count -= 1;
-    }
+fn recordFrame(ns: u64) void {
+    frame_sum -= frame_ring[frame_next];
+    frame_ring[frame_next] = ns;
+    frame_sum += ns;
+    frame_next = (frame_next + 1) % frame_ring.len;
+    if (frame_filled < frame_ring.len) frame_filled += 1;
 }
 
-/// The average frame time in the window, ms, and how many frames it holds.
-fn frameAverage() struct { ms: f64, n: usize } {
-    if (frame_count == 0) return .{ .ms = 0, .n = 0 };
-    var total: i96 = 0;
-    for (0..frame_count) |k| total += frame_samples[(frame_head + k) % frame_samples.len].ns;
-    return .{ .ms = @as(f64, @floatFromInt(total)) / @as(f64, @floatFromInt(frame_count)) / 1e6, .n = frame_count };
+/// The average frame time over the ring, ms.
+fn frameAverageMs() f64 {
+    if (frame_filled == 0) return 0;
+    return @as(f64, @floatFromInt(frame_sum)) / @as(f64, @floatFromInt(frame_filled)) / 1e6;
 }
 
 var elements_log_opened = false;
 
 fn frame() !dvui.App.Result {
+    // The frame's time: from here to the end of everything `frame` draws.
+    const frame_start: std.Io.Timestamp = .now(dvui.io, .awake);
+    title_bar.frame_time_slot = null;
+    defer {
+        const end: std.Io.Timestamp = .now(dvui.io, .awake);
+        const ns: u64 = @intCast(@max(0, frame_start.durationTo(end).nanoseconds));
+        recordFrame(ns);
+        if (frame_log) {
+            const ms = @as(f64, @floatFromInt(ns)) / 1e6;
+            if (doc.atlas) |*ga| {
+                std.debug.print("frame {d:.2} ms  atlas: {d} pages ({d} emptied), {d} rasters, {d} fields ({d:.1} MB, {d} forgotten); raster {d:.1} ms, upload {d:.1} ms\n", .{ ms, ga.pages.items.len, ga.evicted_pages, ga.made_rasters, ga.fields.count(), @as(f64, @floatFromInt(ga.field_bytes)) / (1 << 20), ga.evicted_fields, @as(f64, @floatFromInt(ga.raster_ns)) / 1e6, @as(f64, @floatFromInt(ga.upload_ns)) / 1e6 });
+            } else std.debug.print("frame {d:.2} ms\n", .{ms});
+        }
+        // The last thing the frame draws.
+        title_bar.drawFrameTime(frameAverageMs());
+    }
     keymap.beginFrame();
     defer flow_view.noteTextFocus();
     // The part a Browser click in another part asked for; then the active
@@ -3972,17 +3986,6 @@ fn frame() !dvui.App.Result {
     };
     sketch_select.skPruneSelection();
     ghost_pane.fieldsFollowTheme();
-    const frame_start: std.Io.Timestamp = .now(dvui.io, .awake);
-    defer {
-        const end: std.Io.Timestamp = .now(dvui.io, .awake);
-        recordFrame(end.nanoseconds, frame_start.durationTo(end).nanoseconds);
-        if (frame_log) {
-            const ms = @as(f64, @floatFromInt(frame_start.durationTo(end).nanoseconds)) / 1e6;
-            if (doc.atlas) |*ga| {
-                std.debug.print("frame {d:.2} ms  atlas: {d} pages ({d} emptied), {d} rasters, {d} fields ({d:.1} MB, {d} forgotten); raster {d:.1} ms, upload {d:.1} ms\n", .{ ms, ga.pages.items.len, ga.evicted_pages, ga.made_rasters, ga.fields.count(), @as(f64, @floatFromInt(ga.field_bytes)) / (1 << 20), ga.evicted_fields, @as(f64, @floatFromInt(ga.raster_ns)) / 1e6, @as(f64, @floatFromInt(ga.upload_ns)) / 1e6 });
-            } else std.debug.print("frame {d:.2} ms\n", .{ms});
-        }
-    }
     // Glyph fields made since the last frame.
     if (doc.atlas) |*ga| _ = ga.beginFrame();
     if (dump_path) |p| {
@@ -15600,8 +15603,7 @@ fn statusContent() void {
 
     var right_buf: [160]u8 = undefined;
     const font = if (doc.state.fonts.len > 0) doc.state.fonts[doc.state.font_choice].name else "-";
-    const fa = frameAverage();
-    const right = std.fmt.bufPrint(&right_buf, "{s} · {d:.1} px/mm · solve {d:.1} ms · frame {d:.1} ms", .{ font, doc.state.view.ppm, doc.state.solve_ms, fa.ms }) catch "";
+    const right = std.fmt.bufPrint(&right_buf, "{s} · {d:.1} px/mm · solve {d:.1} ms", .{ font, doc.state.view.ppm, doc.state.solve_ms }) catch "";
     dvui.labelNoFmt(@src(), right, .{}, field.override(muted));
 }
 
