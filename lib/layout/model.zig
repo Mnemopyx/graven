@@ -19140,3 +19140,11 @@ test "a dial's labels and a track's text bound to expressions" {
     defer std.testing.allocator.free(t);
     try std.testing.expectEqualStrings("42", t);
 }
+
+test "LogicKind names are the saved ones" {
+    // Written by name in every file (`LogicFile`): adding a tag is safe;
+    // renaming or removing one breaks files (docs/data-model.md,
+    // Compatibility). Change this list only on purpose.
+    const saved = [_][]const u8{ "regions", "tables", "grids", "groups", "generated", "projections", "ref_planes", "views", "images", "figure_places", "sketch_views", "guides", "panels" };
+    inline for (saved) |n| try std.testing.expect(@hasField(LogicKind, n));
+}

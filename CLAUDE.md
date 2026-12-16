@@ -5,6 +5,7 @@ Graven composes control-panel and keycap legends, and tabletop game pieces (boar
 ## Where things are written down
 
 - **Design blueprint** (the record of every decision and every built stage): Claude Doc in project `bc736950-0461-4874-ab75-1255551cc7eb`, node `1d9e376a-fcde`, https://claude.ai/artifact/QGhg35uPYQE2q4crhg2uFQ. New sections go at the end; record decisions as they are made and stages as they are built.
+- **[docs/data-model.md](docs/data-model.md):** the data model, model by model (core and Graven's), its saved form, feature coverage and the compatibility rules for what is on core. Keep it in step with every model change.
 - **[docs/status.md](docs/status.md):** what exists, what is agreed but not built, gaps, to-do lists, housekeeping.
 - **[docs/ui-inventory.md](docs/ui-inventory.md):** the GUI as it stands, surface by surface, with the inconsistencies seen so far: the starting point for UI design work.
 - **[docs/handoff.md](docs/handoff.md):** the state of every open thread at the last session's end, and what each next step is.
