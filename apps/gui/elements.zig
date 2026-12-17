@@ -1178,6 +1178,8 @@ pub const all = [_]Element{
     .{ .id = "sheets.fastener-sheets", .kind = .button, .label = "Fastener sheets", .tip = "Open the Fastener sheets extension: ISO metric coarse and Unified inch screw sizes (pitch, clearance holes close, normal and loose, tap drill, nut across flats), added to the document as sheets you can edit" },
     .{ .id = "sheets.filaments", .kind = .button, .label = "3D printing filaments", .tip = "Open the 3D printing filaments extension: a starting list of filaments (name, material, color, finish; gloss and metallic 0 to 1) added as your own sheet, what extensions offer to show their results in" },
     .{ .id = "sheet.reload-from-extension", .kind = .button, .label = "Reload from extension", .tip = "Make this sheet again from the extension file it was imported from: your edits to it are replaced (undo brings them back)" },
+    .{ .id = "sheet.from", .kind = .value, .label = "From", .tip = "The extension and its file this sheet was imported from" },
+    .{ .id = "sheet.source", .kind = .value, .label = "Source", .tip = "Whether the sheet still matches the file it was imported from" },
     .{ .id = "colour.choose", .kind = .button, .label = "Choose a color", .tip = "The document's colors and the named colors to choose from, with a search" },
     .{ .id = "colour.filter", .kind = .field, .label = "Find a color" },
     .{ .id = "colour.choices.*", .kind = .item, .label = "A color to take" },

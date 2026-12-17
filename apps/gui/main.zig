@@ -6035,7 +6035,15 @@ fn expressionHeight() f32 {
 }
 
 fn statusHeight() f32 {
+    if (!expressionShown()) return @round(status_line_height * bottom_pane.text_scale);
     return @round(default_status_height * bottom_pane.text_scale);
+}
+
+/// The expression line edits a tile's or a flow's markup: a sheet has its
+/// own input line (formula bar), so in a sheet the bottom area is the
+/// status line alone.
+fn expressionShown() bool {
+    return activeKind() != .sheet;
 }
 /// Space between the key palette and the panes beside it.
 const overlay_gap = 6;
@@ -6225,6 +6233,8 @@ fn overlays() !void {
         }
     }
     if (bottom_pane.drawn()) {
+        // In a sheet it holds the status line alone (expressionShown).
+        bottom_pane.name = if (expressionShown()) "Expression bar" else "Status bar";
         var o = ghost_pane.begin(&bottom_pane, bottom_pane.slid(.{ .x = c.x, .y = c.y + c.h - statusHeight(), .w = c.w, .h = statusHeight() }), 3);
         defer o.end();
         try bottomContent();
@@ -6264,12 +6274,14 @@ fn overlays() !void {
 
 /// The bottom area: the expression line, then the status line.
 fn bottomContent() !void {
-    {
-        var line = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .min_size_content = .{ .h = expressionHeight() - 2 } });
-        defer line.deinit();
-        try expressionLine();
+    if (expressionShown()) {
+        {
+            var line = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .min_size_content = .{ .h = expressionHeight() - 2 } });
+            defer line.deinit();
+            try expressionLine();
+        }
+        _ = dvui.separator(@src(), .{ .expand = .horizontal });
     }
-    _ = dvui.separator(@src(), .{ .expand = .horizontal });
     var bar = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
     defer bar.deinit();
     statusContent();
@@ -7650,6 +7662,9 @@ pub fn takeCanvas(to: u8) void {
 /// Makes view `to` the active one (a canvas view takes the canvas's
 /// state too).
 pub fn activateView(to: u8) void {
+    // The status line speaks for the active view: a message of the one
+    // left (a sketch's readout) goes with it.
+    if (to != vl.active) doc.state.status = "";
     // A 3D view draws no flat canvas: the canvas's state stays with the
     // 2D view that has it (a 3D view looks at its space through its slot).
     if (vl.views[to].kind == .canvas and !vl.views[to].solid) {

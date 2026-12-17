@@ -333,7 +333,9 @@ pub fn drawSketchMode(area: dvui.Rect.Physical) void {
     drawConstraintLayer(area, it, an, px);
     drawPointerTarget(area, it, px);
     drawPlacing(area, it, px);
-    writeReadout(it, an);
+    // The status line is the active view's: a sketch shown beside a
+    // sheet or flow being worked in leaves it alone.
+    if (app.activeKind() != .sheet and !flow_view.galleyShown()) writeReadout(it, an);
     sketch_constrain.skDimEntry(area);
     if (sk_summary) skSummary(area);
 }

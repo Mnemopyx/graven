@@ -377,6 +377,7 @@ pub fn sheetViewProperties() void {
     const sh = m.sheets.items[si];
     app.headingAs("sheet.cell", "{s}", .{sh.name}, 9700);
     sourceStatus(&sh);
+    app.heading("Cell", .{}, 9740);
     // The selection's data row (after row 1), for what rows link to.
     const dr = doc.sheet_sel.row -| 1;
     if (doc.sheet_sel.row == 0 or doc.sheet_sel.row > sh.dataRows().len) app.propText("Row", "{d}", .{doc.sheet_sel.row + 1}, 9701);
