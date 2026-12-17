@@ -13,7 +13,7 @@ Graven composes control-panel and keycap legends, and tabletop game pieces (boar
 
 ## Working with Mnemopyx
 
-- **The owner is Mnemopyx.** Refer to them as Mnemopyx in artifacts, replies, code, comments, docs and commits (Mnemopyx, 2026-12-17); never by any other name or title.
+- **Refer to Mnemopyx as Mnemopyx** as Mnemopyx in artifacts, replies, code, comments, docs and commits (Mnemopyx, 2026-12-17); never by any other name or title.
 - Pick sensible defaults, say what they are, and build; do not ask question after question.
 - Flag problems rather than refuse.
 - Single keys with no modifiers are preferred for commands.
