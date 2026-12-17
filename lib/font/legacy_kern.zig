@@ -61,6 +61,7 @@ fn measure(a: Allocator, bytes: []const u8) ![]Pair {
         // faces draw it with the space's glyph.
         while (cp <= r[1]) : (cp += 1) if (cp != 0xad and face.glyph(cp) != null) try cps.append(a, cp);
     }
+    const space_gid: u32 = face.glyph(' ') orelse 0xffff_ffff;
     var seen: std.AutoHashMapUnmanaged(u32, i16) = .empty;
     var text: std.ArrayListUnmanaged(u8) = .empty;
     var buf: [4]u8 = undefined;
@@ -83,6 +84,9 @@ fn measure(a: Allocator, bytes: []const u8) ![]Pair {
         for (shaped[0 .. shaped.len - 1], shaped[1..]) |g, next| {
             const k = g.advance - face.advance(g.gid) + next.x_offset;
             if (k == 0 or g.gid > 0xffff or next.gid > 0xffff) continue;
+            // Not against a space: a word space keeps its width (Manrope
+            // kerns "L " so tight that "CELL STYLE" read as one word).
+            if (g.gid == space_gid or next.gid == space_gid) continue;
             const key = (g.gid << 16) | next.gid;
             try seen.put(a, key, @intCast(std.math.clamp(k, -32768, 32767)));
         }

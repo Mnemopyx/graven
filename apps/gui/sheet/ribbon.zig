@@ -167,11 +167,9 @@ pub const handlers_sheet = [_]app.ButtonHandler{
             links.nameSheetKeys(si, .legend);
         }
     }.f),
-    app.handler("sheet.cell.add-a-row", struct {
+    app.handler("sheet.cell.insert-rows", struct {
         fn f(_: i32) void {
-            var nb: [32]u8 = undefined;
-            const name = doc.state.model.freshName(&nb, .keys, "Row");
-            app.act(.addSheetRow, .{ doc.sheet_sel.sheet, doc.sheet_sel.row, name }) catch {};
+            edit.sheetInsert(false);
         }
     }.f),
     app.handler("sheets.new-sheet", struct {
@@ -179,18 +177,14 @@ pub const handlers_sheet = [_]app.ButtonHandler{
             files.newWorksheet();
         }
     }.f),
-    app.handler("sheet.cell.add-a-column", struct {
+    app.handler("sheet.cell.insert-columns", struct {
         fn f(_: i32) void {
-            files.addColumn();
+            edit.sheetInsert(true);
         }
     }.f),
-    app.handler("sheet.cell.remove-this-column", struct {
+    app.handler("sheet.cell.delete-columns", struct {
         fn f(_: i32) void {
-            const id = doc.sheet_sel.sheet;
-            if (doc.sheet_sel.col == 0) return;
-            app.act(.removeSheetColumn, .{ id, doc.sheet_sel.col - 1 }) catch return;
-            const si = doc.state.model.sheetIndex(id) orelse return;
-            doc.sheet_sel.col = @max(1, @min(doc.sheet_sel.col, doc.state.model.sheets.items[si].columnCount()));
+            edit.sheetDelete(true);
         }
     }.f),
     app.handler("sheet.cell.merge-cells", struct {
@@ -228,12 +222,9 @@ pub const handlers_sheet = [_]app.ButtonHandler{
             edit.sheetClear();
         }
     }.f),
-    app.handler("sheet.cell.remove-this-row", struct {
+    app.handler("sheet.cell.delete-rows", struct {
         fn f(_: i32) void {
-            const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return;
-            if (doc.sheet_sel.row == 0) return;
-            app.act(.removeSheetRow, .{ doc.sheet_sel.sheet, doc.sheet_sel.row - 1 }) catch {};
-            if (doc.sheet_sel.row > 1 and doc.sheet_sel.row > doc.state.model.sheets.items[si].dataRows().len) doc.sheet_sel.row -= 1;
+            edit.sheetDelete(false);
         }
     }.f),
 };
@@ -353,4 +344,90 @@ pub fn outlineWidget() void {
         const key = if (side == .top or side == .bottom or side == .inner_h) "outline.h" else "outline.v";
         edit.setStyleExact(sh.id, sideTarget(tt, side).?, key, @tagName(next));
     }
+}
+
+/// The sheet ribbon's tiles' states: faint where they cannot act on the
+/// sheet shown (a built-in sheet is read-only; Unmerge needs a merged
+/// cell, Merge a block), lit while on (frozen panes); the keys-naming
+/// tiles shown only on a sheet that names keys (a worksheet holds data).
+pub const states = std.StaticStringMap(ribbon_tiles.StateFn).initComptime(.{
+    .{ "sheet.cell.insert-rows", editable },
+    .{ "sheet.cell.delete-rows", editable },
+    .{ "sheet.cell.insert-columns", editable },
+    .{ "sheet.cell.delete-columns", editable },
+    .{ "sheet.cell.clear-cells", editable },
+    .{ "sheet.cell.merge-cells", struct {
+        fn f(_: *const ui.Tile) State {
+            const sh = shown() orelse return .{ .applies = false };
+            if (sh.readOnly()) return .{ .applies = false };
+            const g = select.sheetBlock(sh) orelse return .{ .applies = false };
+            return .{ .applies = g.rows * g.cols > 1 or sh.mergeAt(g.row, g.col) != null };
+        }
+    }.f },
+    .{ "sheet.cell.merge-across", struct {
+        fn f(_: *const ui.Tile) State {
+            const sh = shown() orelse return .{ .applies = false };
+            if (sh.readOnly()) return .{ .applies = false };
+            const g = select.sheetBlock(sh) orelse return .{ .applies = false };
+            return .{ .applies = g.cols > 1 };
+        }
+    }.f },
+    .{ "sheet.cell.unmerge-cells", struct {
+        fn f(_: *const ui.Tile) State {
+            const sh = shown() orelse return .{ .applies = false };
+            if (sh.readOnly()) return .{ .applies = false };
+            const g = select.sheetBlock(sh) orelse return .{ .applies = false };
+            for (g.row..g.row + g.rows) |r| for (g.col..g.col + g.cols) |c| {
+                if (sh.mergeAt(r, c) != null) return .{};
+            };
+            return .{ .applies = false };
+        }
+    }.f },
+    .{ "sheet.cell.freeze-rows-and-columns", struct {
+        fn f(_: *const ui.Tile) State {
+            const sh = shown() orelse return .{ .applies = false };
+            const fz = sh.style.freeze() orelse return .{};
+            return .{ .on = fz[0] != 0 and fz[1] != 0 };
+        }
+    }.f },
+    .{ "sheet.cell.freeze-first-row", struct {
+        fn f(_: *const ui.Tile) State {
+            const sh = shown() orelse return .{ .applies = false };
+            const fz = sh.style.freeze() orelse return .{};
+            return .{ .on = fz[0] == 1 and fz[1] == 0 };
+        }
+    }.f },
+    .{ "sheet.cell.freeze-first-column", struct {
+        fn f(_: *const ui.Tile) State {
+            const sh = shown() orelse return .{ .applies = false };
+            const fz = sh.style.freeze() orelse return .{};
+            return .{ .on = fz[0] == 0 and fz[1] == 1 };
+        }
+    }.f },
+    .{ "sheet.cell.name-tiles-by-grid-position-r1c1", namesKeys },
+    .{ "sheet.cell.name-tiles-by-their-first-legend", namesKeys },
+    .{ "sheet.open-it-beside-the-canvas", namesKeys },
+});
+
+const ui = @import("graven_ui");
+const ribbon_tiles = @import("../ribbon_tiles.zig");
+const State = ribbon_tiles.State;
+
+fn shown() ?*const layout.model.LegendSheet {
+    const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return null;
+    return &doc.state.model.sheets.items[si];
+}
+
+fn editable(_: *const ui.Tile) State {
+    const sh = shown() orelse return .{ .applies = false };
+    return .{ .applies = !sh.readOnly() };
+}
+
+fn namesKeys(_: *const ui.Tile) State {
+    const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return .{ .shown = false };
+    const sh = &doc.state.model.sheets.items[si];
+    if (!sh.data) return .{};
+    // A worksheet whose rows name keys on a canvas (the HP-15C's legends).
+    for (0..sh.dataRows().len) |r| if (links.sheetRowKey(si, r) != null) return .{};
+    return .{ .shown = false };
 }

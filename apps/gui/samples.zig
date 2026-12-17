@@ -172,8 +172,8 @@ pub fn loadInterfaceSample() void {
         .{ "tool.constrain", "Bemaßen" },
         .{ "tool.new-sketch", "Neue Skizze" },
         .{ "sheets.make-interface-sheet", "Oberflächenblatt anlegen" },
-        .{ "sheet.cell.add-a-row", "Zeile hinzufügen" },
-        .{ "sheet.cell.remove-this-row", "Diese Zeile entfernen" },
+        .{ "sheet.cell.insert-rows", "Zeilen einfügen" },
+        .{ "sheet.cell.delete-rows", "Zeilen löschen" },
         .{ "sheet.open-it-beside-the-canvas", "Neben der Leinwand öffnen" },
         .{ "sheet.remove-sheet", "Blatt entfernen" },
     };

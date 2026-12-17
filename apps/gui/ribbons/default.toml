@@ -31,8 +31,8 @@
 canvas = ["+canvas", "+common"]
 sketch = ["+sketch", "+common"]
 sheet = [
-    "sheet.cell.add-a-row", "sheet.cell.remove-this-row",
-    "sheet.cell.add-a-column", "sheet.cell.remove-this-column", "|",
+    "sheet.cell.insert-rows", "sheet.cell.delete-rows",
+    "sheet.cell.insert-columns", "sheet.cell.delete-columns", "|",
     "sheet.cell.merge-cells", "sheet.cell.merge-across",
     "sheet.cell.unmerge-cells", "sheet.cell.clear-cells", "|",
     "@sheet-outline", "|",
@@ -362,47 +362,64 @@ icon = "sketch_discard"
 icon = "sketch_finish"
 key-action = "sketch.finish"
 
-[tile."sheet.cell.add-a-row"]
-entypo = "add_to_list"
+[tile."sheet.cell.insert-rows"]
+icon = "table_add_row"
+key-action = "sheet.insert"
 
-[tile."sheet.cell.remove-this-row"]
-entypo = "circle_with_minus"
+[tile."sheet.cell.delete-rows"]
+icon = "table_remove_row"
+key-action = "sheet.delete"
 
-[tile."sheet.cell.add-a-column"]
-entypo = "squared_plus"
+[tile."sheet.cell.insert-columns"]
+icon = "table_add_column"
+key-action = "sheet.insert"
+key-arg = 1
 
-[tile."sheet.cell.remove-this-column"]
-entypo = "squared_minus"
+[tile."sheet.cell.delete-columns"]
+icon = "table_remove_column"
+key-action = "sheet.delete"
+key-arg = 1
 
 [tile."sheet.cell.merge-cells"]
-entypo = "merge"
+icon = "sheet_merge"
+key-action = "sheet.merge"
 
 [tile."sheet.cell.merge-across"]
-entypo = "flow_parallel"
+icon = "sheet_merge_across"
+key-action = "sheet.merge"
+key-arg = 1
 
 [tile."sheet.cell.unmerge-cells"]
-entypo = "flow_branch"
+icon = "sheet_unmerge"
+key-action = "sheet.merge"
+key-arg = 2
 
 [tile."sheet.cell.clear-cells"]
-entypo = "eraser"
+icon = "sheet_clear"
+key-action = "sheet.clear"
 
 [tile."sheet.cell.freeze-rows-and-columns"]
-entypo = "lock"
+icon = "sheet_freeze"
+key-action = "sheet.freeze"
 
 [tile."sheet.cell.freeze-first-row"]
-entypo = "align_top"
+icon = "sheet_freeze_row"
+key-action = "sheet.freeze"
+key-arg = 1
 
 [tile."sheet.cell.freeze-first-column"]
-entypo = "align_left"
+icon = "sheet_freeze_column"
+key-action = "sheet.freeze"
+key-arg = 2
 
 [tile."sheet.cell.name-tiles-by-grid-position-r1c1"]
-entypo = "grid"
+icon = "sheet_name_by_position"
 
 [tile."sheet.cell.name-tiles-by-their-first-legend"]
-entypo = "text"
+icon = "sheet_name_by_legend"
 
 [tile."sheet.open-it-beside-the-canvas"]
-entypo = "browser"
+icon = "sheet_open_beside"
 
 [tile."plan.add-an-operation"]
 entypo = "add_to_list"

@@ -191,7 +191,7 @@ fn resolve(a: std.mem.Allocator, t: *const ui.Tile) !Resolved {
 
 /// The state query named `name`: Graven's own, by area.
 fn stateNamed(name: []const u8) ?StateFn {
-    return canvas_ribbon.states.get(name) orelse sketch_ribbon.states.get(name);
+    return canvas_ribbon.states.get(name) orelse sketch_ribbon.states.get(name) orelse sheet_ribbon.states.get(name);
 }
 
 fn actionNamed(name: []const u8) ?keymap.ActionId {
@@ -287,7 +287,7 @@ fn drawKey(tile: *const ui.Tile, r: *const Resolved, st: State) dvui.Rect.Physic
     }
     // Its key: another action's, when it shows one; Enter as ↵, to fit.
     var kb: [48]u8 = undefined;
-    const badge = if (r.key_action) |a| ribbon_pane.badgeOfAction(&kb, a, 0) else ribbon_pane.badgeText(&kb, tag, arg);
+    const badge = if (r.key_action) |a| ribbon_pane.badgeOfAction(&kb, a, tile.key_arg) else ribbon_pane.badgeText(&kb, tag, arg);
     if (badge) |b| ribbon_pane.ribbon_next_badge = if (std.mem.eql(u8, b, "Enter")) "\u{21B5}" else b;
     const extra = title_bar.nameId(tag, arg);
     var wd: dvui.WidgetData = undefined;
@@ -300,18 +300,18 @@ fn drawKey(tile: *const ui.Tile, r: *const Resolved, st: State) dvui.Rect.Physic
     const rect = wd.borderRectScale().r;
     if (st.mixed) ribbon_pane.mixedMark(rect);
     if (r.panel) |p| ribbon_pane.drop_anchor.set(p, rect.toNatural());
-    tooltip(r, e, st, rect, ribbon_pane.tipExtra(extra));
+    tooltip(r, e, st, rect, ribbon_pane.tipExtra(extra), badge);
     return rect;
 }
 
 /// A tile's tooltip: its template's, its variant after its label, or its
 /// element's (its label when it has none), its key after it.
-fn tooltip(r: *const Resolved, e: elements.Element, st: State, rect: dvui.Rect.Physical, id_extra: usize) void {
+fn tooltip(r: *const Resolved, e: elements.Element, st: State, rect: dvui.Rect.Physical, id_extra: usize, key: ?[]const u8) void {
     if (r.tip) |t| {
         var tb: [160]u8 = undefined;
         const text = ui_labels.fill(&tb, ui_labels.of(t.id) orelse t.label, .{ui_labels.of(e.id) orelse e.label});
         dvui.tooltip(@src(), .{ .active_rect = rect }, "{s}", .{text}, .{ .id_extra = id_extra });
     } else if (st.detail) |v| {
         dvui.tooltip(@src(), .{ .active_rect = rect }, "{s}: {s}", .{ ui_labels.of(e.id) orelse e.label, v }, .{ .id_extra = id_extra });
-    } else app.elementTipFor(@src(), rect, e, st.alt_tip, id_extra);
+    } else app.elementTipFor(@src(), rect, e, st.alt_tip, id_extra, key);
 }
