@@ -539,7 +539,12 @@ pub fn textMarkState(which: TextMark) struct { applies: bool, on: bool } {
 
 /// The text-mark keys as ribbon buttons: the same actions their keys run.
 pub const handlers = blk: {
-    const names = [_][]const u8{ "text.style.bold", "text.style.italic", "text.style.underline", "text.style.strike", "text.style.superscript", "text.style.subscript" };
+    const names = [_][]const u8{
+        "text.style.bold",             "text.style.italic",          "text.style.underline",        "text.style.strike",
+        "text.style.superscript",      "text.style.subscript",       "text.paragraph.heading-1",    "text.paragraph.heading-2",
+        "text.paragraph.heading-3",    "text.paragraph.body",        "text.insert-table",           "text.table.add-row",
+        "text.table.add-column",       "text.table.remove-row",      "text.table.remove-column",
+    };
     var out: [names.len]app.ButtonHandler = undefined;
     for (names, &out) |n, *h| h.* = app.handler(n, struct {
         fn f(_: i32) void {
