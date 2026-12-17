@@ -251,7 +251,7 @@ fn partTree() void {
                 for (m.figures.items, 0..) |f, fi| {
                     if (f.sketch != sk.id) continue;
                     // Salted: the same drawing also has a row under Figures.
-                    _ = treeNodeSalted(.{ .figure_def = fi }, f.name, 3, false, f.default_name, 0x5f20);
+                    _ = treeNodeSalted(.{ .figure_def = fi }, doc.state.model.nameOf(f), 3, false, f.default_name, 0x5f20);
                 }
                 if (in_home) parentChildren(pi, 3);
             }
@@ -313,7 +313,7 @@ fn definitionsTree() void {
     }
     // Always listed: where figures are imported into.
     if (treeNode(.figures, "Figures", 2, m.figures.items.len > 0, false)) {
-        for (m.figures.items, 0..) |f, i| _ = treeNode(.{ .figure_def = i }, f.name, 3, false, f.default_name);
+        for (m.figures.items, 0..) |f, i| _ = treeNode(.{ .figure_def = i }, doc.state.model.nameOf(f), 3, false, f.default_name);
     }
     if (m.image_files.items.len > 0) if (treeNode(.image_files, "Images", 2, true, false)) {
         for (m.image_files.items, 0..) |f, i| _ = treeNode(.{ .image_file = i }, f.name, 3, false, false);

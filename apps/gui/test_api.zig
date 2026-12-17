@@ -465,7 +465,7 @@ pub const testing_api = struct {
     /// The document's figures' names, in the Browser's order.
     pub fn figureNames(a: std.mem.Allocator) ![]const []const u8 {
         const out = try a.alloc([]const u8, doc.state.model.figures.items.len);
-        for (doc.state.model.figures.items, out) |f, *n| n.* = f.name;
+        for (doc.state.model.figures.items, out) |f, *n| n.* = doc.state.model.nameOf(f);
         return out;
     }
     pub fn importFigureFile(path: []const u8) ?usize {

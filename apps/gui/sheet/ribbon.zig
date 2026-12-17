@@ -136,7 +136,7 @@ pub const handlers_sheet = [_]app.ButtonHandler{
                     const before = m.figures.items.len;
                     figure_props.importFigure(path);
                     if (m.figures.items.len == before) return;
-                    break :blk m.figures.items[m.figures.items.len - 1].name;
+                    break :blk doc.state.model.nameOf(m.figures.items[m.figures.items.len - 1]);
                 },
                 else => return,
             };

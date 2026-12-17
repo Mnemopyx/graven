@@ -870,7 +870,7 @@ test "a 10 mm square, filled, from a document in mm" {
     const p = r.paths[0];
     try std.testing.expectEqual(255, p.fill.?.r);
     try std.testing.expect(p.stroke == null);
-    const shapes = try figure.ink(a, .{ .name = "t", .paths = r.paths }, 1e-3);
+    const shapes = try figure.ink(a, .{ .paths = r.paths }, 1e-3);
     const b = figure.inkBounds(shapes);
     // y flipped: the square's top (y 2 in SVG) is 18 mm up.
     try std.testing.expectApproxEqAbs(18, b.y1, 1e-9);
@@ -912,7 +912,7 @@ test "a circle is four exact conics; its area is a circle's" {
     const segs = r.paths[0].subpaths[0].segments;
     try std.testing.expectEqual(4, segs.len);
     try std.testing.expect(segs[0] == .conic);
-    const shapes = try figure.ink(a, .{ .name = "c", .paths = r.paths }, 1e-3);
+    const shapes = try figure.ink(a, .{ .paths = r.paths }, 1e-3);
     try std.testing.expectApproxEqAbs(std.math.pi * 100, area(shapes[0].outline), 1e-6);
 }
 
@@ -933,7 +933,7 @@ test "arcs in a path; px sized documents; nested styles; skipped text" {
     try std.testing.expectEqual(255, st.color.b);
     // 4 px is 4 × 25.4 / 96 mm.
     try std.testing.expectApproxEqAbs(4 * 25.4 / 96.0, st.width, 1e-12);
-    const shapes = try figure.ink(a, .{ .name = "ring", .paths = r.paths }, 1e-4);
+    const shapes = try figure.ink(a, .{ .paths = r.paths }, 1e-4);
     // A ring 38 ± 2 px: π (40² − 36²) px².
     const s: f64 = 25.4 / 96.0;
     try std.testing.expectApproxEqAbs(std.math.pi * (40 * 40 - 36 * 36) * s * s, area(shapes[0].outline), 1e-2);

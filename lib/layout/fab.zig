@@ -559,7 +559,7 @@ test "a drawing's ink is stroked, so it is ink and not fill" {
     const a = arena.allocator();
     const figure = @import("figure.zig");
     const segs = [_]geom.Segment{.{ .line = .{ .{ .x = 0, .y = 0 }, .{ .x = 10, .y = 0 } } }};
-    const f: figure.Figure = .{ .name = "L", .paths = &.{.{ .subpaths = &.{.{ .segments = &segs }}, .stroke = .{ .color = .hex("#000000"), .width = 1 } }} };
+    const f: figure.Figure = .{ .paths = &.{.{ .subpaths = &.{.{ .segments = &segs }}, .stroke = .{ .color = .hex("#000000"), .width = 1 } }} };
     const shapes = try figure.ink(a, f, 1e-3);
     const ink = try art.inkRegions(a, shapes[0], 1e-3);
     try testing.expect(ink.fill == null and ink.edge == null);

@@ -455,7 +455,7 @@ pub fn figurePlaceProperties(space: usize, index: usize) void {
     const saved_group = app.pushGroup("figure-place");
     defer app.popGroup(saved_group);
     const fp = figurePlaceAt(space, index) orelse return;
-    const fname = if (doc.state.model.figureIndex(fp.figure)) |fi| doc.state.model.figures.items[fi].name else "(removed)";
+    const fname = if (doc.state.model.figureIndex(fp.figure)) |fi| doc.state.model.nameOf(doc.state.model.figures.items[fi]) else "(removed)";
     app.propText("Figure", "{s}", .{fname}, 1);
     if (canvas_layers.layerChoice(space, doc.state.model.layerOf(space, fp.uid), 2)) |l| app.act(.setFigurePlace, .{ space, index, doc.state.model.posOf(fp), fp.w, fp.margin, l }) catch {};
     app.propText("Place", "({d:.2}, {d:.2}) mm", .{ doc.state.model.posOf(fp).x, doc.state.model.posOf(fp).y }, 3);

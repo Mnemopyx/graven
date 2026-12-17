@@ -4991,7 +4991,7 @@ pub fn askForDrawingSvg(outlined: bool) void {
 var drawing_svg_name: [600]u8 = undefined;
 fn drawingSvgName() []const u8 {
     const fi = drawingToExport() orelse return "";
-    const name = doc.state.model.figures.items[fi].name;
+    const name = doc.state.model.nameOf(doc.state.model.figures.items[fi]);
     const dir = exportDir();
     return (if (dir.len > 0)
         std.fmt.bufPrint(&drawing_svg_name, "{s}/{s}.svg", .{ dir, name })
@@ -5004,7 +5004,7 @@ fn drawingSvgName() []const u8 {
 fn exportDrawingSvg(path: []const u8, outlined: bool) void {
     const fi = drawingToExport() orelse return;
     const f = doc.state.model.figures.items[fi];
-    const data = layout.output.figureSvg(doc.state.gpa, f, .{ .outline_strokes = outlined }) catch {
+    const data = layout.output.figureSvg(doc.state.gpa, f, .{ .title = doc.state.model.nameOf(f), .outline_strokes = outlined }) catch {
         tell("The SVG could not be made. ");
         return;
     };

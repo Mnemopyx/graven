@@ -203,6 +203,8 @@ pub fn panelSvg(gpa: std.mem.Allocator, placed: *const place.Placed, faces: []co
 }
 
 pub const FigureSvgOptions = struct {
+    /// Its title: the figure's name (`Model.nameOf`).
+    title: []const u8 = "",
     /// Margin round the drawing, mm.
     margin: f64 = 1,
     /// Strokes written as the outlines of the area their pens cover
@@ -243,7 +245,7 @@ pub fn figureSvg(gpa: std.mem.Allocator, f: figure.Figure, opts: FigureSvgOption
         .{ width, height, width, height },
     );
     try w.writeAll("<title>");
-    try xmlText(w, f.name);
+    try xmlText(w, opts.title);
     try w.writeAll("</title>\n");
     // Flip y: SVG's y points down.
     try w.print("<g transform=\"matrix(1 0 0 -1 {d} {d})\">\n", .{ -x0, y1 });
@@ -581,14 +583,14 @@ test "figureSvg: centrelines carry the pen; outlined, the pen's area" {
     const segs = [_]geom.Segment{.{ .line = .{ .{ .x = 0, .y = 0 }, .{ .x = 10, .y = 0 } } }};
     const subs = [_]figure.Subpath{.{ .segments = &segs }};
     const paths = [_]figure.Path{.{ .subpaths = &subs, .stroke = .{ .color = .{ .r = 255, .g = 0, .b = 0 }, .width = 0.5, .cap = .round, .dash = &.{ 2, 1 } } }};
-    const f: figure.Figure = .{ .name = "a<b", .paths = &paths };
-    const c = try figureSvg(testing.allocator, f, .{});
+    const f: figure.Figure = .{ .paths = &paths };
+    const c = try figureSvg(testing.allocator, f, .{ .title = "a<b" });
     defer testing.allocator.free(c);
     try testing.expect(std.mem.indexOf(u8, c, "stroke=\"#ff0000\" stroke-width=\"0.5\" stroke-linecap=\"round\"") != null);
     try testing.expect(std.mem.indexOf(u8, c, "stroke-dasharray=\"2 1\"") != null);
     try testing.expect(std.mem.indexOf(u8, c, "d=\"M0 0L10 0\"") != null);
     try testing.expect(std.mem.indexOf(u8, c, "<title>a&lt;b</title>") != null);
-    const o = try figureSvg(testing.allocator, f, .{ .outline_strokes = true });
+    const o = try figureSvg(testing.allocator, f, .{ .title = "a<b", .outline_strokes = true });
     defer testing.allocator.free(o);
     try testing.expect(std.mem.indexOf(u8, o, "stroke=") == null);
     // Four dashes, each its own filled outline, in one path.

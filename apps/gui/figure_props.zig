@@ -67,7 +67,7 @@ pub fn figureProperties(index: usize) void {
     defer app.popGroup(saved_group);
     if (index >= doc.state.model.figures.items.len) return;
     const f = doc.state.model.figures.items[index];
-    if (app.textProp("Name", f.name, 1)) |v| app.act(.renameFigure, .{ index, v }) catch {};
+    if (app.textProp("Name", doc.state.model.nameOf(f), 1)) |v| app.act(.renameFigure, .{ index, v }) catch {};
     if (f.source.len > 0) app.propText("From", "{s}", .{f.source}, 2);
     // A drawing over a sketch: its ink follows the sketch, never a file.
     const over = doc.state.model.sketchIndex(f.sketch);

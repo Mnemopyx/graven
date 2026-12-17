@@ -147,7 +147,6 @@ pub const Figure = struct {
     /// Its name as files from before its kind's names were saved on
     /// core (2026-12-17) had it: read, never written (conversion).
     old_name: []const u8 = @import("model.zig").no_old_name,
-    name: []const u8 = "",
     /// True while the name is one the app gave it (Figure 1).
     default_name: bool = false,
     /// Back to front.
@@ -200,7 +199,6 @@ pub const Figure = struct {
         return b;
     }
 
-    pub const unsaved = .{"name"};
     pub const file_names = .{ .old_name = "name" };
 };
 
@@ -335,7 +333,7 @@ test "a stroked open line's ink is its stroke; a filled one closes" {
     defer arena.deinit();
     const a = arena.allocator();
     const segs = [_]Segment{ .{ .line = .{ .{ .x = 0, .y = 0 }, .{ .x = 10, .y = 0 } } }, .{ .line = .{ .{ .x = 10, .y = 0 }, .{ .x = 10, .y = 10 } } } };
-    const f: Figure = .{ .name = "L", .paths = &.{.{
+    const f: Figure = .{ .paths = &.{.{
         .subpaths = &.{.{ .segments = &segs }},
         .fill = art.Color.hex("#cccccc"),
         .stroke = .{ .color = art.Color.hex("#000000"), .width = 2, .cap = .square },

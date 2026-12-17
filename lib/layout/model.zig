@@ -5399,7 +5399,7 @@ pub const Model = struct {
             .flows => for (m.flows.items) |f| if (eq(u8, f.name, name)) return true,
             .sheets => for (m.sheets.items) |sh| if (eq(u8, sh.name, name)) return true,
             .sketches => for (m.sketches.items) |sk| if (eq(u8, m.nameOf(sk), name)) return true,
-            .figures => for (m.figures.items) |f| if (eq(u8, f.name, name)) return true,
+            .figures => for (m.figures.items) |f| if (eq(u8, m.nameOf(f), name)) return true,
             .processes => for (m.processes.items) |pr| if (eq(u8, pr.profile.name, name)) return true,
             .materials => for (m.materials.items) |mt| if (eq(u8, mt.material.name, name)) return true,
             .plans => for (m.plans.items) |pl| if (eq(u8, pl.name, name)) return true,
@@ -5549,7 +5549,7 @@ pub const Model = struct {
                 .flows => for (m.flows.items) |f| if (eq(u8, f.name, name)) return .{ .flow = f.id },
                 .sheets => for (m.sheets.items) |sh| if (eq(u8, sh.name, name)) return .{ .sheet = sh.id },
                 .sketches => for (m.sketches.items, 0..) |sk, i| if (eq(u8, m.nameOf(sk), name)) return .{ .sketch = i },
-                .figures => for (m.figures.items, 0..) |f, i| if (eq(u8, f.name, name)) return .{ .figure = i },
+                .figures => for (m.figures.items, 0..) |f, i| if (eq(u8, m.nameOf(f), name)) return .{ .figure = i },
                 .references3d => for (m.references3d.items, 0..) |r, i| if (eq(u8, r.name, name)) return .{ .reference3d = i },
                 .processes => for (m.processes.items) |pr| if (eq(u8, pr.profile.name, name)) return .{ .process = pr.id },
                 .materials => for (m.materials.items) |mt| if (eq(u8, mt.material.name, name)) return .{ .material = mt.id },
@@ -6564,7 +6564,7 @@ pub const Model = struct {
         const list = &m.spaces.items[space].figure_places;
         const uid = CoreId.fresh();
         try m.setPlace(uid, at);
-        try m.setName(uid, f.name);
+        try m.setName(uid, m.nameOf(f));
         try list.append(m.a(), .{
             .id = m.newId(),
             .uid = uid,
@@ -7270,10 +7270,10 @@ pub const Model = struct {
         }
         try m.figures.append(al, .{
             .id = m.newId(),
-            .name = try al.dupe(u8, name),
             .paths = copy,
             .source = try al.dupe(u8, source),
         });
+        try m.nameItem(&m.figures.items[m.figures.items.len - 1], name);
         m.revision += 1;
         return m.figures.items.len - 1;
     }
@@ -7283,7 +7283,7 @@ pub const Model = struct {
         if (index >= m.figures.items.len) return error.NoSuchItem;
         const id = m.figures.items[index].id;
         const n = try m.a().dupe(u8, name);
-        m.figures.items[index].name = n;
+        try m.nameItem(&m.figures.items[index], n);
         m.figures.items[index].default_name = false;
         for (m.spaces.items) |*sp| for (sp.figure_places.items) |*fp| {
             if (fp.figure == id) try m.nameItem(&fp, n);
@@ -7377,7 +7377,7 @@ pub const Model = struct {
         const list = &m.panels.items[panel].art;
         try list.append(m.a(), .{
             .id = m.newId(),
-            .name = try m.a().dupe(u8, f.name),
+            .name = try m.a().dupe(u8, m.nameOf(f)),
             .at = at,
             .shapes = shapes,
             .wrap = .bounds,
@@ -12530,7 +12530,7 @@ pub const Model = struct {
         g.paths = try m.figurePathsFrom(sk, g);
         const shapes = try figure_.ink(al, g, figure_tolerance);
         if (shapes.len == 0) return;
-        try made.insert(al, first, .{ .id = m.newId(), .name = try al.dupe(u8, f.name), .at = at, .shapes = shapes, .wrap = wrap, .clearance = clearance, .figure = f.id, .sketch_ink = true, .tile = for_tile });
+        try made.insert(al, first, .{ .id = m.newId(), .name = try al.dupe(u8, m.nameOf(f)), .at = at, .shapes = shapes, .wrap = wrap, .clearance = clearance, .figure = f.id, .sketch_ink = true, .tile = for_tile });
     }
 
     /// `editSketch` as a draft: the sketch as it stands is kept as the
@@ -14498,7 +14498,8 @@ pub const Model = struct {
     pub fn addDrawing(m: *Model, index: usize, name: []const u8) Error!usize {
         const it = try m.sketchAt(index);
         const id = m.newId();
-        try m.figures.append(m.a(), .{ .id = id, .name = try m.a().dupe(u8, name), .paths = &.{}, .sketch = it.id });
+        try m.figures.append(m.a(), .{ .id = id, .paths = &.{}, .sketch = it.id });
+        try m.nameItem(&m.figures.items[m.figures.items.len - 1], try m.a().dupe(u8, name));
         it.drawing = id;
         m.revision += 1;
         return m.figures.items.len - 1;
@@ -15189,7 +15190,8 @@ pub const Model = struct {
         const base = std.fmt.bufPrint(&name_buf, "{s} figure", .{m.nameOf(item)}) catch "Figure";
         var buf2: [80]u8 = undefined;
         const name = m.freshName(&buf2, .figures, base);
-        try m.figures.append(m.a(), .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .paths = &.{}, .sketch = item.id });
+        try m.figures.append(m.a(), .{ .id = m.newId(), .paths = &.{}, .sketch = item.id });
+        try m.nameItem(&m.figures.items[m.figures.items.len - 1], try m.a().dupe(u8, name));
         return m.figures.items.len - 1;
     }
 
@@ -16931,7 +16933,8 @@ pub const Model = struct {
             m.figures.items[pfi].inks = p_inks.items;
             m.figures.items[pfi].fills = p_fills.items;
             const did = m.newId();
-            try m.figures.append(al, .{ .id = did, .name = try al.dupe(u8, pf.name), .paths = &.{}, .sketch = tsid, .inks = t_inks.items, .fills = t_fills.items });
+            try m.figures.append(al, .{ .id = did, .paths = &.{}, .sketch = tsid, .inks = t_inks.items, .fills = t_fills.items });
+            try m.nameItem(&m.figures.items[m.figures.items.len - 1], m.nameOf(pf));
             m.sketches.items[tsi].drawing = did;
         };
 

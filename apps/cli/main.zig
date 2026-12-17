@@ -1223,16 +1223,16 @@ fn exportDrawing(init: std.process.Init, doc_path: []const u8, out_path: []const
     try m.syncSketchFigures(.none);
     const want = opts.drawing.?;
     const f = for (m.figures.items) |f| {
-        if (std.mem.eql(u8, f.name, want)) break f;
+        if (std.mem.eql(u8, m.nameOf(f), want)) break f;
     } else {
         std.debug.print("{s}: no drawing named {s}; there are:\n", .{ doc_path, want });
-        for (m.figures.items) |f| std.debug.print("  {s}\n", .{f.name});
+        for (m.figures.items) |f| std.debug.print("  {s}\n", .{m.nameOf(f)});
         std.process.exit(1);
     };
-    const data = try layout.output.figureSvg(init.gpa, f, .{ .outline_strokes = opts.outline_strokes });
+    const data = try layout.output.figureSvg(init.gpa, f, .{ .title = m.nameOf(f), .outline_strokes = opts.outline_strokes });
     defer init.gpa.free(data);
     try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = out_path, .data = data });
-    std.debug.print("{s}: {s}, {d} paths, strokes as {s}, {d} bytes\n", .{ out_path, f.name, f.paths.len, if (opts.outline_strokes) "outlines" else "centrelines", data.len });
+    std.debug.print("{s}: {s}, {d} paths, strokes as {s}, {d} bytes\n", .{ out_path, m.nameOf(f), f.paths.len, if (opts.outline_strokes) "outlines" else "centrelines", data.len });
 }
 
 fn exportDocument(init: std.process.Init, doc_path: []const u8, out_path: []const u8, opts: ExportOptions) !void {
