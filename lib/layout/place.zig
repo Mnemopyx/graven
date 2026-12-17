@@ -587,6 +587,145 @@ fn canvasTableCells(a: Allocator, m: *const Model, t: model.CanvasTable) Allocat
     return .{ .cells = cells.items, .cols = sp.cols, .rows = sp.rows + head };
 }
 
+/// A flow table laid out (Mnemopyx, 2026-12-17: tables in flows): its
+/// grid, and each word of its cells where it goes.
+pub const FlowTableLaid = struct {
+    xs: []const f64,
+    ys: []const f64,
+    words: []const Word,
+
+    pub const Word = struct {
+        render: *const rendering.Render,
+        style: StyleId,
+        /// Its cell (row by row) and its bytes in that cell's markup.
+        cell: u32,
+        from: u32,
+        len: u32,
+        /// Its left edge along and the band of its line, mm.
+        x: f64,
+        band: Box,
+    };
+};
+
+/// Flow table `t` laid out between `x0` and `x1`, its top at `top`: its
+/// columns shared out, each cell's words (markup in `syntax`, in `style`;
+/// the header row's in `header_style`) set greedily in lines of the
+/// style's pitch, aligned as its column says, each row as tall as its
+/// tallest cell, plus padding.
+pub fn layFlowTable(a: Allocator, labels: *Labels, t: model.FlowTable, style: StyleId, header_style: StyleId, syntax: model.Markup, x0: f64, x1: f64, top: f64) Allocator.Error!FlowTableLaid {
+    const ncols: usize = t.cols;
+    const nrows = t.rows();
+    const grid = try tableGrid(a, labels, t.columns, ncols, &.{}, 0, t.padding, .{ .x0 = x0, .x1 = x1, .y0 = top - 1e6, .y1 = top }, &.{});
+    const xs = grid.xs;
+    const ys = try a.alloc(f64, nrows + 1);
+    ys[0] = top;
+    var words: std.ArrayList(FlowTableLaid.Word) = .empty;
+    const pad = t.padding;
+    for (0..nrows) |r| {
+        const st = if (r == 0 and t.header and header_style != .none) header_style else style;
+        const ctx = labels.context(st);
+        const cap = if (ctx) |c| c.cap_height else 2;
+        const pitch: f64 = if (ctx) |c| c.line_pitch else 1.4 * cap;
+        const space = 0.3 * cap;
+        var row_lines: usize = 1;
+        const row_first = words.items.len;
+        for (0..ncols) |c| {
+            const text = t.cell(r, c);
+            const inner = @max(1e-3, xs[c + 1] - xs[c] - 2 * pad);
+            const cell_first = words.items.len;
+            var line: usize = 0;
+            var x: f64 = 0;
+            var line_first = words.items.len;
+            const alignment: model.Align = if (c < t.alignments.len) t.alignments[c] else .start;
+            const CellLine = struct {
+                fn finish(ws: []FlowTableLaid.Word, used: f64, room: f64, al_: model.Align) void {
+                    const shift = switch (al_) {
+                        .start => 0,
+                        .centre => @max(0, room - used) / 2,
+                        .end => @max(0, room - used),
+                    };
+                    for (ws) |*w| w.x += shift;
+                }
+            };
+            var i: usize = 0;
+            while (i < text.len) {
+                while (i < text.len and text[i] == ' ') i += 1;
+                if (i >= text.len) break;
+                const from = i;
+                while (i < text.len and text[i] != ' ') i += 1;
+                const word = text[from..i];
+                const rd = try labels.get(.{ .style = st, .anchor = .start, .box = null, .markup = word, .syntax = syntax }) orelse continue;
+                const w = rd.design.width();
+                if (x > 0 and x + space + w > inner) {
+                    CellLine.finish(words.items[line_first..], x, inner, alignment);
+                    line += 1;
+                    x = 0;
+                    line_first = words.items.len;
+                }
+                if (x > 0) x += space;
+                try words.append(a, .{ .render = rd, .style = st, .cell = @intCast(r * ncols + c), .from = @intCast(from), .len = @intCast(word.len), .x = xs[c] + pad + x, .band = .{ .x0 = 0, .x1 = 0, .y0 = @floatFromInt(line), .y1 = 0 } });
+                x += w;
+            }
+            CellLine.finish(words.items[line_first..], x, inner, alignment);
+            if (words.items.len > cell_first) row_lines = @max(row_lines, line + 1);
+        }
+        const h = @as(f64, @floatFromInt(row_lines)) * pitch + 2 * pad;
+        ys[r + 1] = ys[r] - h;
+        // Each word's line as a band of the pitch, from the row's top.
+        for (words.items[row_first..]) |*w| {
+            const ln: f64 = w.band.y0;
+            const y1 = ys[r] - pad - ln * pitch;
+            w.band = .{ .x0 = xs[0], .x1 = xs[ncols], .y0 = y1 - pitch, .y1 = y1 };
+        }
+    }
+    return .{ .xs = xs, .ys = ys, .words = words.items };
+}
+
+/// Flow table `t`'s rules over its grid: in its pen, or with none a
+/// hairline (0.2 mm) in the ink.
+fn flowTableRules(a: Allocator, m: *const Model, t: model.FlowTable, g: FlowTableLaid) Allocator.Error![]const art.Shape {
+    var out: std.ArrayList(art.Shape) = .empty;
+    if (g.xs.len < 2 or g.ys.len < 2) return out.items;
+    const x0 = g.xs[0];
+    const x1 = g.xs[g.xs.len - 1];
+    const y0 = g.ys[g.ys.len - 1];
+    const y1 = g.ys[0];
+    const RuleLine = struct {
+        fn add(al: Allocator, mm: *const Model, pen: model.ObjectId, o: *std.ArrayList(art.Shape), p0: Point, p1: Point) Allocator.Error!void {
+            if (pen != .none) {
+                if (try penLine(al, mm, pen, p0, p1)) |sh| try o.append(al, sh);
+                return;
+            }
+            const pts = try al.dupe(Point, &.{ p0, p1 });
+            const ol = try geom.stroke.stroke(al, &.{.{ .pts = pts, .closed = false }}, .{ .width = 0.2, .cap = .butt, .join = .miter, .miter_limit = 4 }, model.figure_tolerance);
+            if (ol.wires.len > 0) try o.append(al, .{ .name = "rule", .outline = ol, .paint = .{ .fill = .{ .solid = .{ .r = 0, .g = 0, .b = 0 } }, .pen = true } });
+        }
+    }.add;
+    for (g.ys[1 .. g.ys.len - 1], 1..) |y, k| {
+        if ((k == 1 and t.header and t.rules.header) or ((k > 1 or !t.header) and t.rules.rows)) try RuleLine(a, m, t.pen, &out, .{ .x = x0, .y = y }, .{ .x = x1, .y = y });
+    }
+    if (t.rules.columns) for (g.xs[1 .. g.xs.len - 1]) |x| try RuleLine(a, m, t.pen, &out, .{ .x = x, .y = y0 }, .{ .x = x, .y = y1 });
+    if (t.rules.frame) {
+        const cs = [_]Point{ .{ .x = x0, .y = y0 }, .{ .x = x1, .y = y0 }, .{ .x = x1, .y = y1 }, .{ .x = x0, .y = y1 } };
+        for (0..4) |k| try RuleLine(a, m, t.pen, &out, cs[k], cs[(k + 1) % 4]);
+    }
+    return out.items;
+}
+
+/// The text style of flow table item `index` of `items`: its own, else
+/// the nearest run's before it (after it, for one first), else `fallback`.
+fn flowTableStyle(items: []const model.Item, index: usize, fallback: StyleId) StyleId {
+    const t = items[index].what.table;
+    if (t.style != .none) return t.style;
+    var k = index;
+    while (k > 0) {
+        k -= 1;
+        if (items[k].what == .run and items[k].what.run.style != .none) return items[k].what.run.style;
+    }
+    for (items[index..]) |it| if (it.what == .run and it.what.run.style != .none) return it.what.run.style;
+    return fallback;
+}
+
 /// Canvas table `t`'s grid.
 fn canvasTableGrid(a: Allocator, labels: *Labels, t: model.CanvasTable, origin: geom.Point, cells: []const GridCell, cols: usize, rows: usize) Allocator.Error!TableGrid {
     const box: Box = .{ .x0 = origin.x, .x1 = origin.x + t.width, .y0 = origin.y - 1e6, .y1 = origin.y };
@@ -1832,7 +1971,7 @@ const ParaMemo = struct {
                     h.update(std.mem.asBytes(&r.content.len));
                 },
                 .hard_break => h.update("b"),
-                .tile, .paragraph => h.update("x"),
+                .tile, .paragraph, .table => h.update("x"),
             }
         }
         if (style) |st| {
@@ -2938,7 +3077,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                 if (plain and (mi == 0 or flow_items[mi - 1].what == .paragraph)) para: {
                     var end = mi;
                     while (end < flow_items.len and flow_items[end].what != .paragraph) : (end += 1) {
-                        if (flow_items[end].what == .tile) break :para;
+                        if (flow_items[end].what == .tile or flow_items[end].what == .table) break :para;
                     }
                     if (end == mi) break :para;
                     const sid: ?model.ParaId = if (mi == 0) entry.?.paragraph else flow_items[mi - 1].what.paragraph.style orelse flow_default;
@@ -3010,6 +3149,9 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
             @memset(blocks, null);
             for (block_at.items) |b| blocks[b.piece] = b.pm;
             const block_first = try a.alloc(usize, items.len);
+            // Each table piece laid out (its grid and words), where it lands.
+            const tables_laid = try a.alloc(?FlowTableLaid, items.len);
+            @memset(tables_laid, null);
 
             stage_ns[0] += nowNs() - t_stage;
             t_stage = nowNs();
@@ -3042,7 +3184,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                         const d = render.design;
                         break :blk if (d.isEmpty()) 0 else if (rows) d.x1 - d.x0 else d.y1 - d.y0;
                     },
-                    .hard_break, .paragraph => 0,
+                    .hard_break, .paragraph, .table => 0,
                 };
             }
 
@@ -3156,6 +3298,48 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                         spans[index] = .{ pm.end_pos, pm.end_pos };
                         pos = pm.end_pos;
                         para = pm.natural;
+                        in_seg = 1;
+                        first_in_seg = index + 1;
+                        block_line = true;
+                        grow.prev = null;
+                        line = lineIn(style, false, segLength(&path, rows, seg));
+                        continue;
+                    }
+                    // A table: a paragraph of its own, set across the
+                    // line's width from a fresh line, taking as many whole
+                    // lines as it is tall.
+                    if (item.what == .table and rows) {
+                        if (in_seg > 0 and seg + 1 < max_segments) {
+                            try grow.line(a, labels, items, cuts.items, renders, flow, &path, style, seg, first_in_seg, index);
+                            try flow.leave(a, &path, &shifts, &tall, out_issues, seg, first_in_seg, index, closed.items.len > 0, line);
+                            seg += 1;
+                            path.lead = if (style) |st| st.line_gap else 0;
+                            try flow.enter(a, &path, seg, tall.items, up_keep.items, &closed);
+                            line = lineIn(style, false, segLength(&path, rows, seg));
+                            pos = line.lo;
+                        }
+                        const t = item.what.table;
+                        const band = path.boxes.items[seg];
+                        const st = flowTableStyle(items, index, region.style orelse .none);
+                        const laid = try layFlowTable(a, labels, t, st, t.header_style, flow_syntax, band.x0 + line.lo, band.x0 + line.hi, band.y1);
+                        tables_laid[index] = laid;
+                        const height = laid.ys[0] - laid.ys[laid.ys.len - 1];
+                        const gap_mm = if (style) |ps| ps.line_gap else 0;
+                        const step = band.height() + gap_mm;
+                        const more_lines: usize = if (height > band.height() and step > 0) @intFromFloat(@ceil((height - band.height()) / step - 1e-9)) else 0;
+                        block_first[index] = seg;
+                        for (0..more_lines + 1) |ln| {
+                            if (ln > 0 and seg + 1 < max_segments) {
+                                seg += 1;
+                                path.lead = gap_mm;
+                                try flow.enter(a, &path, seg, tall.items, up_keep.items, &closed);
+                            }
+                            if (shifts.items.len <= seg) try shifts.append(a, 0);
+                            path.reach.items[seg] = @max(path.reach.items[seg], line.hi);
+                        }
+                        segs_of[index] = block_first[index];
+                        spans[index] = .{ line.lo, line.hi };
+                        pos = line.hi;
                         in_seg = 1;
                         first_in_seg = index + 1;
                         block_line = true;
@@ -3495,6 +3679,38 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                         if (lacksVariant(render.diagnostics)) try out_issues.append(a, .{ .kind = .variant_missing, .region = ri, .row = sg, .item = item_of.items[index] });
                     },
                     .hard_break, .paragraph => {},
+                    // A table: its words where its layout put them (moved
+                    // with its first line, should that have moved), and its
+                    // rules.
+                    .table => |t| if (tables_laid[index]) |laid| {
+                        const first_band = path.boxes.items[block_first[index]];
+                        const dy = first_band.y1 - laid.ys[0];
+                        for (laid.words) |w| {
+                            const cap = if (labels.context(w.style)) |c| c.cap_height else 2;
+                            const d = w.render.design;
+                            const y0 = w.band.y0 + dy;
+                            const y1 = w.band.y1 + dy;
+                            try placed_labels.append(a, .{
+                                .member = thread[path.member.items[sg]],
+                                .tile = null,
+                                .slot = item_of.items[index],
+                                .box = .{ .x0 = w.x, .x1 = w.x + d.width(), .y0 = y0, .y1 = y1 },
+                                .origin = .{ .x = w.x - d.x0, .y = (y0 + y1 - cap) / 2 },
+                                .style = w.style,
+                                .render = w.render,
+                            });
+                        }
+                        var moved = laid;
+                        const ys = try a.alloc(f64, laid.ys.len);
+                        for (ys, laid.ys) |*o, y| o.* = y + dy;
+                        moved.ys = ys;
+                        const shapes = try flowTableRules(a, m, t, moved);
+                        if (shapes.len > 0) {
+                            const box: Box = .{ .x0 = laid.xs[0], .x1 = laid.xs[laid.xs.len - 1], .y0 = ys[ys.len - 1], .y1 = ys[0] };
+                            try placed_rules.append(a, .{ .region = fri, .flow_parent = fpi, .item = item_of.items[index], .above = false, .box = box, .shapes = shapes });
+                            bounds = bounds.join(box);
+                        }
+                    },
                 }
             }
             // Each paragraph set in full here, kept for the next setting
@@ -4272,6 +4488,80 @@ test "paragraphs: indents, a justified paragraph, a centred one, and space betwe
         const step_centred = s.tracks[c + 1].origin.across - s.tracks[c].origin.across;
         try testing.expectApproxEqAbs(step_in + 0.2, step_centred, 1e-9);
     }
+}
+
+test "a table in a flow is set across its track as whole lines, its cells' words in their columns, the paragraph after moved on" {
+    const gpa = testing.allocator;
+    const face = try font.Face.init(gpa, testdata.truetype, 0);
+    defer face.deinit();
+    const faces = [_]*font.Face{face};
+    var m: Model = .init(gpa);
+    defer m.deinit();
+    const p = try m.addPanel("page", 200, 400);
+    const body = try m.addStyle("Body", .{ .cap_height = 4 });
+    const r = try m.addTracks(.{ .panel = p }, .{ .name = "text", .origin = .{ .x = 0, .y = 400 }, .style = body, .count = 40, .length = 12, .pitch = 8 });
+    try m.insertRun(.{ .panel = p }, r, 0, .{ .style = body, .content = "HOD ADD" });
+    try m.insertParagraph(.{ .panel = p }, r, 1, null);
+    try m.insertRun(.{ .panel = p }, r, 2, .{ .style = body, .content = "ADD" });
+    var labels: Labels = .init(gpa, &faces);
+    defer labels.deinit();
+    var s0 = try solve(gpa, &m, .{ .panel = p }, &labels);
+    const after_y0 = s0.labels[s0.labels.len - 1].box.y1;
+    s0.deinit();
+
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const md = [_][]const u8{ "| A | B |", "| --- | --: |", "| HOD | ADD ADD |", "| ADD | HOD |" };
+    const t = (try model.FlowTable.parseMarkdown(arena.allocator(), &md)).?;
+    try testing.expectEqual(@as(u32, 2), t.cols);
+    try testing.expectEqual(@as(usize, 3), t.rows());
+    try testing.expect(t.header);
+    try testing.expectEqualStrings("ADD ADD", t.cell(1, 1));
+    try testing.expectEqual(model.Align.end, t.alignments[1]);
+    const after = try m.insertTable(.{ .panel = p }, r, .{ .index = 0, .offset = 7 }, t);
+    try testing.expectEqual(@as(usize, 4), after.index);
+    try testing.expectEqual(@as(usize, 5), m.flowItems(.{ .panel = p }, r).len);
+
+    var s1 = try solve(gpa, &m, .{ .panel = p }, &labels);
+    defer s1.deinit();
+    // The table's seven words, set between the paragraphs.
+    var in_table: usize = 0;
+    var last_y: f64 = 0;
+    for (s1.labels) |l| {
+        if (l.run == null and l.slot == 2) in_table += 1;
+        if (l.run) |rr| if (rr.item == 4) {
+            last_y = l.box.y1;
+        };
+    }
+    try testing.expectEqual(@as(usize, 7), in_table);
+    // Its rules: one shape set (frame, header, rows, columns).
+    try testing.expect(s1.rules.len >= 1);
+    // The paragraph after it moved down past the table.
+    try testing.expect(last_y <= after_y0 - 3 * 8 + 1e-6);
+    // As Markdown again.
+    const text = try Model.itemsText(arena.allocator(), m.flowItems(.{ .panel = p }, r));
+    try testing.expect(std.mem.indexOf(u8, text, "| HOD | ADD ADD |") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "| --- | --: |") != null);
+}
+
+test "Markdown pipe tables pasted into a flow become tables, the text round them text" {
+    const gpa = testing.allocator;
+    var m: Model = .init(gpa);
+    defer m.deinit();
+    const p = try m.addPanel("page", 200, 400);
+    const body = try m.addStyle("Body", .{ .cap_height = 4 });
+    const r = try m.addTracks(.{ .panel = p }, .{ .name = "text", .origin = .{ .x = 0, .y = 400 }, .style = body, .count = 40, .length = 12, .pitch = 8 });
+    _ = try m.insertText(.{ .panel = p }, r, .{ .index = 0 }, "Parts:\n| Part | Qty |\n|---|--:|\n| Bolt | 4 |\nThat is all.", body);
+    const items = m.flowItems(.{ .panel = p }, r);
+    var tables: usize = 0;
+    for (items) |it| if (it.what == .table) {
+        tables += 1;
+        try testing.expectEqualStrings("Qty", it.what.table.cell(0, 1));
+        try testing.expectEqualStrings("4", it.what.table.cell(1, 1));
+    };
+    try testing.expectEqual(@as(usize, 1), tables);
+    try testing.expectEqualStrings("Parts:", items[0].what.run.content);
+    try testing.expectEqualStrings("That is all.", items[items.len - 1].what.run.content);
 }
 
 test "bench: a long flow edited (text from /tmp/graven-bench.txt)" {

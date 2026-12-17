@@ -953,7 +953,7 @@ pub fn eqPiece(pi: Parent, l: layout.place.PlacedLabel) ?EqPiece {
             for (f.items.items[0..@min(tr.item, f.items.items.len)]) |it| base += switch (it.what) {
                 .run => |r| @intCast(r.content.len),
                 .hard_break, .paragraph => 1,
-                .tile => 0,
+                .tile, .table => 0,
             };
             break :blk .{ .from = tr.from, .len = tr.len, .base = base };
         },

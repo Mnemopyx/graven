@@ -71,6 +71,7 @@ const PartGlobals = struct {
     figure_draft_tris: @TypeOf(figure_draft_tris),
     constraint_issues: @TypeOf(constraint_issues),
     constraint_issues_rev: @TypeOf(constraint_issues_rev),
+    table_cell: @TypeOf(table_cell),
 };
 
 /// A document is open (false: the start screen).
@@ -498,6 +499,9 @@ pub var remove_figure_armed: layout.model.ObjectId = .none;
 
 // The document's own globals (in PartGlobals), kept here.
 pub var track_cursor: ?flow_view.TrackCursor = null;
+
+/// The caret in a cell of a table in a flow (its keys and typing go there).
+pub var table_cell: ?flow_view.table.CellEdit = null;
 
 /// Where a selection in the flow started (Shift with a movement key): it
 /// runs from here to the cursor.

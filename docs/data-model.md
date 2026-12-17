@@ -104,6 +104,7 @@ An object has one ID, `id` (ObjectId is the core `Id` itself, 2026-12-17; Mnemop
 | Flow track order | `Flow.order` (core Sequence) | Built |
 | Flow content (tiles, runs, breaks) order | `Flow.content` (core Sequence of item Ids) | Built; items' records still a Graven list |
 | Paragraph kinds (body, heading 1 to 3) | A separator's `Item.what.paragraph` is a `ParaBreak { style, kind }`; the first paragraph's kind is `Flow.first_kind`. A style template assigns each heading level a template (`StyleTemplate.heading_1..3`, `.none`: none); placement sets a heading's runs in the flow's own text style in the assignment's text style and its separator (no style of its own) in its paragraph style. Actions `setParaKindAt(In)`, `setHeadingStyle`, `addHeadingStyles`, `setFlowTemplate` | Graven fields (Mnemopyx, 2026-12-17) |
+| Tables in flows | `Item.what.table: FlowTable { cols, cells (row by row, plain text), header, style, header_style, columns: []TableColumn, rules: TableRules { frame, header, rows, columns }, pen, padding, alignments }`, a paragraph of its own (a separator follows). Read from and written as Markdown pipe tables. Actions `insertTable`, `setTableCell`, `setTable` | Graven fields (Mnemopyx, 2026-12-17) |
 | Workbooks, pages | Graven lists | Sequence planned |
 
 ## Objects of kinds a reader does not know

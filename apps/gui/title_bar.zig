@@ -428,6 +428,13 @@ fn menu() ?dvui.App.Result {
         if (menuAction("menu.text.paragraph.heading-2", null, "canvas.flow", kact("text.paragraph.heading-2"), 0, no_text)) m.close();
         if (menuAction("menu.text.paragraph.heading-3", null, "canvas.flow", kact("text.paragraph.heading-3"), 0, no_text)) m.close();
         if (menuAction("menu.text.paragraph.body", null, "canvas.flow", kact("text.paragraph.body"), 0, no_text)) m.close();
+        _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 97 });
+        const no_cell = doc.table_cell == null;
+        if (menuAction("menu.text.insert-table", null, "canvas.flow", kact("text.insert-table"), 0, no_text or !no_cell)) m.close();
+        if (menuAction("menu.text.table.add-row", null, "canvas.flow.table", kact("text.table.add-row"), 0, no_cell)) m.close();
+        if (menuAction("menu.text.table.add-column", null, "canvas.flow.table", kact("text.table.add-column"), 0, no_cell)) m.close();
+        if (menuAction("menu.text.table.remove-row", null, "canvas.flow.table", kact("text.table.remove-row"), 0, no_cell)) m.close();
+        if (menuAction("menu.text.table.remove-column", null, "canvas.flow.table", kact("text.table.remove-column"), 0, no_cell)) m.close();
         _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 92 });
         if (menuAction("menu.text.edit.case-upper", null, "canvas.flow", kact("text.edit.case-upper"), 0, no_sel)) m.close();
         if (menuAction("menu.text.edit.case-lower", null, "canvas.flow", kact("text.edit.case-lower"), 0, no_sel)) m.close();

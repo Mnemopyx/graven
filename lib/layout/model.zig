@@ -1029,6 +1029,172 @@ pub const Run = struct {
     marks: glyphic.Marks = .{},
 };
 
+/// A table in a flow (Mnemopyx, 2026-12-17: flows hold in-line tables,
+/// as Markdown does): a paragraph of its own, set across the track
+/// between the paragraphs before and after it, its cells short texts in
+/// the flow's entry style, row by row.
+pub const FlowTable = struct {
+    /// Columns a row.
+    cols: u32 = 1,
+    /// Each cell's markup, row by row (`cols` to a row; a short last row
+    /// is filled out with empty cells).
+    cells: []const []const u8 = &.{},
+    /// Its first row is a header: set in the header style, a rule under it.
+    header: bool = true,
+    /// Its cells' text style (none: the run style before it), and its
+    /// header's (none: the cells' style, bold where the face has it).
+    style: StyleId = .none,
+    header_style: StyleId = .none,
+    /// Column widths (missing ones share what is left), rules, their pen
+    /// (none: a hairline in the ink) and the padding round each cell's text.
+    columns: []const TableColumn = &.{},
+    rules: TableRules = .{ .frame = true, .header = true, .rows = true, .columns = true },
+    pen: ObjectId = .none,
+    padding: f64 = 1,
+    /// Its columns' alignments in turn; missing: start.
+    alignments: []const Align = &.{},
+
+    pub fn rows(t: FlowTable) usize {
+        if (t.cols == 0) return 0;
+        return (t.cells.len + t.cols - 1) / t.cols;
+    }
+
+    /// Cell (`row`, `col`)'s markup (empty past the cells).
+    pub fn cell(t: FlowTable, row: usize, col: usize) []const u8 {
+        const k = row * t.cols + col;
+        return if (col < t.cols and k < t.cells.len) t.cells[k] else "";
+    }
+
+    /// A copy owning its cells, columns and alignments (allocated with `al`).
+    pub fn dupe(t: FlowTable, al: Allocator) Allocator.Error!FlowTable {
+        var out = t;
+        const cells = try al.alloc([]const u8, t.cells.len);
+        for (cells, t.cells) |*d, c| d.* = try al.dupe(u8, c);
+        out.cells = cells;
+        out.columns = try al.dupe(TableColumn, t.columns);
+        out.alignments = try al.dupe(Align, t.alignments);
+        return out;
+    }
+
+    /// What it shows and how, into hash `h`.
+    pub fn hash(t: FlowTable, h: *std.hash.Wyhash) void {
+        h.update(std.mem.asBytes(&t.cols));
+        for (t.cells) |c| {
+            h.update(std.mem.asBytes(&c.len));
+            h.update(c);
+        }
+        h.update(std.mem.asBytes(&t.header));
+        h.update(std.mem.asBytes(&t.style));
+        h.update(std.mem.asBytes(&t.header_style));
+        h.update(std.mem.sliceAsBytes(t.columns));
+        h.update(std.mem.asBytes(&t.rules));
+        h.update(std.mem.asBytes(&t.pen));
+        h.update(std.mem.asBytes(&t.padding));
+        h.update(std.mem.sliceAsBytes(t.alignments));
+    }
+
+    /// Whether `line` is a row of a Markdown pipe table (it starts with
+    /// `|`, spaces before it aside).
+    pub fn isPipeRow(line: []const u8) bool {
+        const t = std.mem.trim(u8, line, " \t\r");
+        return t.len >= 2 and t[0] == '|';
+    }
+
+    /// The cells of pipe-table row `line`, trimmed, `\|` read as `|`
+    /// (allocated with `al`).
+    fn pipeCells(al: Allocator, line: []const u8) Allocator.Error![]const []const u8 {
+        var t = std.mem.trim(u8, line, " \t\r");
+        if (t.len > 0 and t[0] == '|') t = t[1..];
+        if (t.len > 0 and t[t.len - 1] == '|' and !(t.len > 1 and t[t.len - 2] == '\\')) t = t[0 .. t.len - 1];
+        var cells: std.ArrayList([]const u8) = .empty;
+        var cur: std.ArrayList(u8) = .empty;
+        var i: usize = 0;
+        while (i < t.len) : (i += 1) {
+            if (t[i] == '\\' and i + 1 < t.len and t[i + 1] == '|') {
+                try cur.append(al, '|');
+                i += 1;
+            } else if (t[i] == '|') {
+                try cells.append(al, std.mem.trim(u8, cur.items, " \t"));
+                cur = .empty;
+            } else try cur.append(al, t[i]);
+        }
+        try cells.append(al, std.mem.trim(u8, cur.items, " \t"));
+        return cells.items;
+    }
+
+    /// The column alignments of delimiter row `line` (`---`, `:--`,
+    /// `:-:`, `--:`), or null if it is not one.
+    fn delimiterRow(al: Allocator, line: []const u8) Allocator.Error!?[]const Align {
+        const cells = try pipeCells(al, line);
+        const out = try al.alloc(Align, cells.len);
+        for (cells, out) |c, *o| {
+            if (c.len == 0) return null;
+            const l = c[0] == ':';
+            const r = c[c.len - 1] == ':';
+            const dashes = c[@intFromBool(l) .. c.len - @intFromBool(r and c.len > 1)];
+            if (dashes.len == 0) return null;
+            for (dashes) |ch| if (ch != '-') return null;
+            o.* = if (l and r) .centre else if (r) .end else .start;
+        }
+        return out;
+    }
+
+    /// A table from Markdown pipe-table rows `lines` (GFM: a header row,
+    /// a delimiter row, then the body; without a delimiter row, every row
+    /// is body and there is no header). Allocated with `al`.
+    pub fn parseMarkdown(al: Allocator, lines: []const []const u8) Allocator.Error!?FlowTable {
+        if (lines.len == 0) return null;
+        var aligns: []const Align = &.{};
+        var header = false;
+        var rows_: std.ArrayList([]const []const u8) = .empty;
+        for (lines, 0..) |ln, k| {
+            if (k == 1) if (try delimiterRow(al, ln)) |a_| {
+                aligns = a_;
+                header = true;
+                continue;
+            };
+            try rows_.append(al, try pipeCells(al, ln));
+        }
+        var cols: usize = 0;
+        for (rows_.items) |r| cols = @max(cols, r.len);
+        if (cols == 0) return null;
+        const cells = try al.alloc([]const u8, rows_.items.len * cols);
+        for (rows_.items, 0..) |r, ri| for (0..cols) |c| {
+            cells[ri * cols + c] = if (c < r.len) r[c] else "";
+        };
+        return .{ .cols = @intCast(cols), .cells = cells, .header = header, .alignments = aligns };
+    }
+
+    /// As a Markdown pipe table (GFM): a line a row, the header's
+    /// delimiter row after the first; `|` in a cell escaped.
+    pub fn writeMarkdown(t: FlowTable, al: Allocator, out: *std.ArrayList(u8)) Allocator.Error!void {
+        for (0..t.rows()) |r| {
+            try out.append(al, '|');
+            for (0..t.cols) |c| {
+                try out.append(al, ' ');
+                for (t.cell(r, c)) |ch| {
+                    if (ch == '|') try out.append(al, '\\');
+                    try out.append(al, ch);
+                }
+                try out.appendSlice(al, " |");
+            }
+            try out.append(al, '\n');
+            if (r == 0 and t.header) {
+                try out.append(al, '|');
+                for (0..t.cols) |c| {
+                    const al_c: Align = if (c < t.alignments.len) t.alignments[c] else .start;
+                    try out.appendSlice(al, switch (al_c) {
+                        .start => " --- |",
+                        .centre => " :-: |",
+                        .end => " --: |",
+                    });
+                }
+                try out.append(al, '\n');
+            }
+        }
+    }
+};
+
 /// A place in a track's flow: before item `index`, or `offset` bytes into
 /// the markup of the run there.
 pub const FlowPos = struct { index: usize, offset: u32 = 0 };
@@ -1056,6 +1222,9 @@ pub const Item = struct {
         /// in the paragraph style it names (null: the track's own) and of
         /// the kind it names.
         paragraph: ParaBreak,
+        /// A table: a paragraph of its own (a separator before and after
+        /// it, unless it starts or ends the flow).
+        table: FlowTable,
     },
 
     /// Whether this item and `next`, which follows it, are in one group.
@@ -5725,6 +5894,7 @@ pub const Model = struct {
                     it.what = .{ .tile = try m.addTile(copy_t) };
                 },
                 .run => |run| it.what.run.content = try m.a().dupe(u8, run.content),
+                .table => |t| it.what.table = try t.dupe(m.a()),
                 .hard_break, .paragraph => {},
             }
             try items.append(m.a(), it);
@@ -8647,6 +8817,7 @@ pub const Model = struct {
         for (items) |it| switch (it.what) {
             .run => |r| try out.appendSlice(al, r.content),
             .hard_break, .paragraph => try out.append(al, '\n'),
+            .table => |t| try t.writeMarkdown(al, &out),
             .tile => {},
         };
         return out.toOwnedSlice(al);
@@ -13121,6 +13292,7 @@ pub const Model = struct {
                     },
                     .hard_break => h.update("\n"),
                     .paragraph => |pp| h.update(std.mem.asBytes(&pp)),
+                    .table => |t| t.hash(&h),
                     .tile => {},
                 };
             }
@@ -13644,6 +13816,7 @@ pub const Model = struct {
         if (at > items.items.len) return error.NoSuchItem;
         var it = item;
         if (it.what == .run) it.what.run.content = try m.a().dupe(u8, it.what.run.content);
+        if (it.what == .table) it.what.table = try it.what.table.dupe(m.a());
         try items.insert(m.a(), at, it);
         m.revision += 1;
     }
@@ -13678,7 +13851,7 @@ pub const Model = struct {
         const id = item.tileOf() orelse return false;
         if (!m.proto(m.tileConst(id).prototype).letter) return false;
         return switch (next.what) {
-            .hard_break, .paragraph => false,
+            .hard_break, .paragraph, .table => false,
             .run => true,
             .tile => |nid| blk: {
                 const np = m.proto(m.tileConst(nid).prototype).*;
@@ -15669,6 +15842,46 @@ pub const Model = struct {
     }
 
     fn insertSource(m: *Model, parent: Parent, region: usize, at: FlowPos, text: []const u8, style: StyleId, markup: bool) Error!FlowPos {
+        // Markdown pipe tables in it (two rows or more, each starting
+        // with `|`): the first put in as a table, the text round it as text.
+        {
+            var line_start: usize = 0;
+            var b: ?usize = null;
+            var e: usize = 0;
+            var rows: usize = 0;
+            var found = false;
+            while (line_start <= text.len) {
+                const k = std.mem.indexOfScalarPos(u8, text, line_start, '\n') orelse text.len;
+                if (FlowTable.isPipeRow(text[line_start..k])) {
+                    if (b == null) b = line_start;
+                    rows += 1;
+                    e = k;
+                } else {
+                    if (b != null and rows >= 2) {
+                        found = true;
+                        break;
+                    }
+                    b = null;
+                    rows = 0;
+                }
+                line_start = k + 1;
+            }
+            if (b != null and rows >= 2) found = true;
+            if (found) {
+                var scratch: std.heap.ArenaAllocator = .init(m.arena.child_allocator);
+                defer scratch.deinit();
+                var lines: std.ArrayList([]const u8) = .empty;
+                var it = std.mem.splitScalar(u8, text[b.?..e], '\n');
+                while (it.next()) |l| try lines.append(scratch.allocator(), l);
+                var pos = at;
+                const before = std.mem.trimEnd(u8, text[0..b.?], "\r\n");
+                if (before.len > 0) pos = try m.insertSource(parent, region, pos, before, style, markup);
+                if (try FlowTable.parseMarkdown(scratch.allocator(), lines.items)) |t| pos = try m.insertTable(parent, region, pos, t);
+                const rest = std.mem.trimStart(u8, text[e..], "\r\n");
+                if (rest.len > 0) pos = try m.insertSource(parent, region, pos, rest, style, markup);
+                return pos;
+            }
+        }
         var pos = at;
         var lines = std.mem.splitScalar(u8, text, '\n');
         var first = true;
@@ -16134,6 +16347,52 @@ pub const Model = struct {
         }
         const n = try m.insertBreak(parent, region, index);
         return .{ .index = index + n };
+    }
+
+    /// Puts table `t` in at `at` as a paragraph of its own (Mnemopyx,
+    /// 2026-12-17): the paragraph there broken first unless `at` starts
+    /// one, a separator after it in the same paragraph style. Returns the
+    /// place after it (the start of the paragraph that follows).
+    pub fn insertTable(m: *Model, parent: Parent, region: usize, at: FlowPos, t: FlowTable) Error!FlowPos {
+        var pos = at;
+        const items0 = m.flow(parent, region).items;
+        if (pos.index > items0.len) return error.NoSuchItem;
+        const starts = pos.offset == 0 and (pos.index == 0 or items0[pos.index - 1].what == .paragraph);
+        // At a paragraph's end: after its separator (none at the flow's
+        // end: one made).
+        const next = if (pos.offset > 0) pos.index + 1 else pos.index;
+        const run_end = pos.offset == 0 or (items0[pos.index].what == .run and pos.offset >= items0[pos.index].what.run.content.len);
+        if (!starts and run_end and next < items0.len and items0[next].what == .paragraph) {
+            pos = .{ .index = next + 1 };
+        } else if (!starts) pos = try m.breakAt(parent, region, pos, true);
+        const style = m.paragraphStyleAfter(parent, region, pos.index);
+        try m.place(parent, region, pos.index, .{ .what = .{ .table = t } });
+        try m.insertParagraph(parent, region, pos.index + 1, style);
+        return .{ .index = pos.index + 2 };
+    }
+
+    /// Sets cell `cell` (row by row) of the table at item `index` to
+    /// markup `text`, the table growing a row if the cell is past it.
+    pub fn setTableCell(m: *Model, parent: Parent, region: usize, index: usize, cell: usize, text: []const u8) Error!void {
+        const items = m.flow(parent, region).items;
+        if (index >= items.len or items[index].what != .table) return error.NoSuchItem;
+        const t = &items[index].what.table;
+        const cols: usize = @max(1, t.cols);
+        const need = @max(t.cells.len, (cell / cols + 1) * cols);
+        const cells = try m.a().alloc([]const u8, need);
+        for (cells, 0..) |*c, k| c.* = if (k < t.cells.len) t.cells[k] else "";
+        cells[cell] = try m.a().dupe(u8, text);
+        t.cells = cells;
+        m.revision += 1;
+    }
+
+    /// Replaces the table at item `index` with `t` (rows or columns added
+    /// or removed, its rules, its header).
+    pub fn setTable(m: *Model, parent: Parent, region: usize, index: usize, t: FlowTable) Error!void {
+        const items = m.flow(parent, region).items;
+        if (index >= items.len or items[index].what != .table) return error.NoSuchItem;
+        items[index].what.table = try t.dupe(m.a());
+        m.revision += 1;
     }
 
     /// The plain text between `from` and `to` (either way round): the

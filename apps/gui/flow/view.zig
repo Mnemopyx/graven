@@ -1,4 +1,5 @@
 const std = @import("std");
+const table_view = @import("table.zig");
 const title_bar = @import("../title_bar.zig");
 const dvui = @import("dvui");
 const glyphic = @import("graven_glyphic");
@@ -136,7 +137,7 @@ var galley_pos: std.ArrayList(layout.model.FlowPos) = .empty;
 const GalleySpan = struct {
     from: usize,
     to: usize,
-    kind: enum { text, equation, tile },
+    kind: enum { text, equation, tile, table },
     italic: bool = false,
     bold: bool = false,
     marks: glyphic.Marks = .{},
@@ -330,6 +331,23 @@ fn galleyFontSize() f32 {
 /// as the view less a slight margin, scrolled up and down only. Graven's
 /// flow cursor does the editing; clicks and the line keys move it through
 /// the layout.
+/// The galley's body font (the editor's face at its size).
+fn galleyBodyFont() dvui.Font {
+    return dvui.themeGet().font_body.withFamily(app.editor_face_family).withSize(galleyFontSize());
+}
+
+/// The galley text's width, in the layout's units: the box less its
+/// margins (and the part a pane covers).
+fn galleyTextWidth(box: *dvui.BoxWidget) f32 {
+    const ns = dvui.windowNaturalScale();
+    const free = if (doc.canvas_free) |cf| cf.free else box.data().contentRectScale().r;
+    const content = box.data().contentRectScale().r;
+    const m: f32 = galley_margin;
+    const left = m + (free.x - content.x) / ns;
+    const right = m + ((content.x + content.w) - (free.x + free.w)) / ns;
+    return @max(40, box.data().contentRect().w - left - right - 2);
+}
+
 pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) void {
     // A page to write on: the paper colour, nothing of the canvas.
     area.fill(.{}, .{ .color = .{ .color = app.colors.paper } });
@@ -363,6 +381,22 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
             .run => |r| galleyRun(a, &spans, i, r, doc.state.model.markupOf(g, 0)) catch return,
             .tile => galleyPut(a, &spans, "\u{25A1}", .{ .index = i }, .tile) catch return,
             .hard_break, .paragraph => galleyPut(a, &spans, "\n", .{ .index = i }, .text) catch return,
+            // A table: a line as tall as its grid, held by a space, the
+            // grid drawn over it.
+            .table => {
+                // As many lines as its grid is tall (laid out below).
+                const tg = table_view.layGalleyTable(dvui.currentWindow().arena(), it.what.table, i, galleyBodyFont(), galleyTextWidth(box)) catch return;
+                const lh = galleyBodyFont().lineHeight();
+                const n: usize = @max(1, @as(usize, @intFromFloat(@ceil(tg.height() / lh - 1e-3))));
+                const from = galley_text.items.len;
+                galleyPut(a, &spans, " ", .{ .index = i }, .table) catch return;
+                for (1..n) |_| {
+                    galley_text.append(a, '\n') catch return;
+                    galley_pos.append(a, .{ .index = i }) catch return;
+                }
+                spans.items[spans.items.len - 1].to = galley_text.items.len;
+                _ = from;
+            },
         }
     }
 
@@ -395,14 +429,24 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
     // The same text, spans, size and width as last frame: DVUI lays out
     // only what shows (a long flow laid out whole each frame took seconds
     // a key).
+    // Its tables laid out across the text's width.
+    const fa = dvui.currentWindow().arena();
+    const text_w: f32 = galleyTextWidth(box);
+    var tables: std.ArrayList(table_view.GalleyTable) = .empty;
+    for (spans.items) |sp| if (sp.kind == .table) {
+        const ti = galley_pos.items[sp.from].index;
+        const g_t = table_view.layGalleyTable(fa, items[ti].what.table, ti, font, text_w) catch continue;
+        tables.append(fa, g_t) catch {};
+    };
     var h = std.hash.Wyhash.init(0);
     h.update(galley_text.items);
     h.update(std.mem.sliceAsBytes(spans.items));
+    for (tables.items) |tg| h.update(std.mem.sliceAsBytes(tg.ys));
     h.update(std.mem.asBytes(&[_]f32{ font.size, left, right, box.data().contentRect().w }));
     const layout_key = h.final();
     const same_layout = layout_key == galley_layout_key;
     galley_layout_key = layout_key;
-    var tl = dvui.textLayout(@src(), .{ .selection = &galley_sel, .break_lines = true, .focused = active and in_galley, .cache_layout = same_layout }, .{
+    var tl = dvui.textLayout(@src(), .{ .selection = &galley_sel, .break_lines = true, .focused = active and in_galley and doc.table_cell == null, .cache_layout = same_layout }, .{
         .expand = .both,
         .margin = .{ .x = left, .y = m, .w = right, .h = m },
         .padding = .{},
@@ -418,6 +462,8 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
     var tags: [64]struct { y: f32, level: u8 } = undefined;
     var n_tags: usize = 0;
     var line_start = true;
+    var table_k: usize = 0;
+    var table_rs: [32]dvui.RectScale = undefined;
     for (spans.items) |sp| {
         const t = galley_text.items[sp.from..sp.to];
         if (line_start and sp.level > 0 and n_tags < tags.len) {
@@ -439,6 +485,14 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
             },
             .equation => tl.addText(t, .{ .font = dvui.themeGet().font_mono.withSize(font.size * 1.2), .color_text = .{ .color = app.colors.construction } }),
             .tile => tl.addText(t, .{ .color_text = .{ .color = app.colors.construction } }),
+            .table => {
+                if (table_k < tables.items.len and table_k < table_rs.len) {
+                    const tg = tables.items[table_k];
+                    table_rs[table_k] = tl.screenRectScale(.{ .x = 0, .y = tl.insert_pt.y, .w = text_w, .h = tg.height() });
+                    tl.addText(t, .{ .color_text = .{ .color = ink.opacity(0) } });
+                } else tl.addText(t, .{});
+                table_k += 1;
+            },
         }
     }
     tl.addTextDone(.{});
@@ -452,12 +506,18 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
         rs.* = tl.screenRectScale(.{ .x = -sz.w - 8, .y = tg.y + asc - sz.h * 0.6, .w = sz.w, .h = sz.h });
     }
     // The cursor, as a text entry draws it.
-    if (active and in_galley and galley_sel.empty()) {
+    if (active and in_galley and galley_sel.empty() and doc.table_cell == null) {
         var cr = tl.cursor_rect.plus(.{ .x = -1 });
         cr.w = 2;
         tl.screenRectScale(cr).r.fill(.{}, .{ .color = .{ .color = app.colors.select } });
     }
     tl.deinit();
+    // The tables' grids, over the lines that hold them.
+    const shown_tables = @min(table_k, tables.items.len, table_rs.len);
+    for (tables.items[0..shown_tables], table_rs[0..shown_tables]) |tg, rs| {
+        const editing: ?table_view.CellEdit = if (doc.table_cell) |ce| (if (ce.parent.eql(g) and ce.region == 0 and ce.index == tg.index) ce else null) else null;
+        table_view.drawGalleyTable(tg, items[tg.index].what.table, rs, font, ink, ink.opacity(0.45), app.colors.select.opacity(0.14), app.colors.select, if (active) editing else null);
+    }
     for (tags[0..n_tags], tag_rs[0..n_tags]) |tg, rs| {
         var buf: [4]u8 = undefined;
         const label = std.fmt.bufPrint(&buf, "H{d}", .{tg.level}) catch continue;
@@ -471,6 +531,27 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
             doc.track_cursor = .{ .parent = g, .region = 0, .index = items.len };
             doc.state.context = .{ .region = .{ .parent = g, .region = 0 } };
         }
+        break;
+    };
+    // A click in a table's grid: the caret into the cell clicked (not
+    // where the layout put its cursor). Elsewhere: out of the table.
+    for (dvui.events()) |e| if (e.evt == .mouse and e.evt.mouse.action == .press and area.contains(e.evt.mouse.p)) {
+        const p = e.evt.mouse.p;
+        var hit = false;
+        for (tables.items[0..shown_tables], table_rs[0..shown_tables]) |tg, rs| {
+            if (!rs.r.contains(p)) continue;
+            const cell = tg.cellAt((p.x - rs.r.x) / rs.s, (p.y - rs.r.y) / rs.s) orelse continue;
+            table_view.enter(.{ .parent = g, .region = 0, .index = tg.index, .cell = @intCast(cell), .offset = std.math.maxInt(u32) });
+            hit = true;
+        }
+        if (hit) {
+            galley_sel.cursor = galley_set_byte;
+            galley_sel.start = galley_set_byte;
+            galley_sel.end = galley_set_byte;
+            dvui.refresh(null, @src(), null);
+            return;
+        }
+        doc.table_cell = null;
         break;
     };
     // A click or a line key moved the layout's cursor: the flow cursor follows.

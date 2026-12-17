@@ -658,9 +658,11 @@ pub const Lost = struct {
     tiles: usize = 0,
     /// Equations: written as their source.
     equations: usize = 0,
+    /// Tables: written as rows of tab-separated cells.
+    tables: usize = 0,
 
     pub fn any(l: Lost) bool {
-        return l.tiles + l.equations > 0;
+        return l.tiles + l.equations + l.tables > 0;
     }
 };
 
@@ -685,6 +687,16 @@ pub fn richOut(a: Allocator, m: *const Model, flow: model.ObjectId) !RichOut {
         },
         .hard_break => try spans.append(a, .{ .kind = .line_break }),
         .tile => lost.tiles += 1,
+        .table => |t| {
+            lost.tables += 1;
+            for (0..t.rows()) |row| {
+                for (0..t.cols) |c| {
+                    if (c > 0) try spans.append(a, .{ .kind = .tab });
+                    try spans.append(a, .{ .text = t.cell(row, c) });
+                }
+                if (row + 1 < t.rows()) try spans.append(a, .{ .kind = .line_break });
+            }
+        },
         .run => |r| {
             if (r.content.len == 0) continue;
             if (r.equation) lost.equations += 1;

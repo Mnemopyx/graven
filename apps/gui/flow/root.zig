@@ -8,6 +8,7 @@ pub const styles = @import("styles.zig");
 pub const props = @import("props.zig");
 pub const caret = @import("caret.zig");
 pub const cases = @import("cases.zig");
+pub const table = @import("table.zig");
 
 pub const TrackCursor = caret.TrackCursor;
 pub const caseHint = cases.caseHint;

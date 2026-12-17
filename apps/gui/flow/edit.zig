@@ -56,6 +56,11 @@ pub fn flowAction(inv: keymap.Invocation) bool {
             toggleMark(which);
             typing_seq += 1;
         },
+        kact("text.insert-table") => @import("table.zig").insertTable(),
+        kact("text.table.add-row") => @import("table.zig").reshape(true, false),
+        kact("text.table.add-column") => @import("table.zig").reshape(true, true),
+        kact("text.table.remove-row") => @import("table.zig").reshape(false, false),
+        kact("text.table.remove-column") => @import("table.zig").reshape(false, true),
         kact("text.paragraph.heading-1"), kact("text.paragraph.heading-2"), kact("text.paragraph.heading-3"), kact("text.paragraph.body") => {
             const kind: layout.model.ParaKind = if (inv.action == kact("text.paragraph.heading-1")) .heading_1 else if (inv.action == kact("text.paragraph.heading-2")) .heading_2 else if (inv.action == kact("text.paragraph.heading-3")) .heading_3 else .body;
             setParaKind(kind, inv.action != kact("text.paragraph.body"));

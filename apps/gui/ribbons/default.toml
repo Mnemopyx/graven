@@ -47,6 +47,8 @@ flow = [
     "flows.new", "|",
     "text.paragraph.heading-1", "text.paragraph.heading-2",
     "text.paragraph.heading-3", "text.paragraph.body", "|",
+    "text.insert-table", "text.table.add-row", "text.table.add-column",
+    "text.table.remove-row", "text.table.remove-column", "|",
     "text.style.bold", "text.style.italic", "text.style.underline",
     "text.style.strike", "text.style.superscript", "text.style.subscript", "|",
     "flow.export-rtf", "flow.make-independent", "|", "flow.remove"]
@@ -425,6 +427,21 @@ icon = "heading_3"
 
 [tile."text.paragraph.body"]
 icon = "paragraph_body"
+
+[tile."text.insert-table"]
+icon = "table_insert"
+
+[tile."text.table.add-row"]
+icon = "table_add_row"
+
+[tile."text.table.add-column"]
+icon = "table_add_column"
+
+[tile."text.table.remove-row"]
+icon = "table_remove_row"
+
+[tile."text.table.remove-column"]
+icon = "table_remove_column"
 
 [tile."text.style.bold"]
 icon = "text_bold"

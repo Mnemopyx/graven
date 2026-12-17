@@ -54,6 +54,8 @@ pub const modes = [_]M{
     // Choosing a case (Ctrl+Space in a flow): a digit picks one, Space goes
     // back to the case before.
     .{ .name = "canvas.flow.case-picker", .kind = .sub, .lifetime = .until_left, .parent = "canvas.flow", .takes_text = true, .allows = &.{"canvas.flow.case-picker"} },
+    // The caret in a table's cell (a table in a flow): its keys first.
+    .{ .name = "canvas.flow.table", .kind = .sub, .lifetime = .until_left, .parent = "canvas.flow", .takes_text = true, .allows = &.{"text.table"} },
     .{ .name = "canvas.equation", .kind = .sub, .lifetime = .until_left, .parent = "canvas", .takes_text = true, .allows = &.{"canvas.equation"} },
     .{ .name = "canvas.equation.head", .kind = .sub, .parent = "canvas.equation", .allows = &.{"canvas.equation.head"} },
     // The expression line under the canvas.
@@ -323,6 +325,25 @@ pub const action_defs = [_]A{
     .{ .name = "text.paragraph.heading-2" },
     .{ .name = "text.paragraph.heading-3" },
     .{ .name = "text.paragraph.body" },
+    // Tables in flows (Mnemopyx, 2026-12-17): one put in at the cursor;
+    // rows and columns at the caret's cell; the caret's moves in a table.
+    .{ .name = "text.insert-table" },
+    .{ .name = "text.table.add-row" },
+    .{ .name = "text.table.add-column" },
+    .{ .name = "text.table.remove-row" },
+    .{ .name = "text.table.remove-column" },
+    .{ .name = "text.table.leave" },
+    // 0 forward, 1 back.
+    .{ .name = "text.table.next-cell", .repeat = true, .param = .int },
+    .{ .name = "text.table.next-row", .repeat = true },
+    .{ .name = "text.table.row-up", .repeat = true },
+    .{ .name = "text.table.row-down", .repeat = true },
+    .{ .name = "text.table.caret-left", .repeat = true },
+    .{ .name = "text.table.caret-right", .repeat = true },
+    .{ .name = "text.table.caret-start" },
+    .{ .name = "text.table.caret-end" },
+    .{ .name = "text.table.delete-back", .repeat = true },
+    .{ .name = "text.table.delete-forward", .repeat = true },
     .{ .name = "canvas.flow.edit-equation" },
     // 0 forward, 1 back.
     .{ .name = "canvas.flow.tab", .repeat = true, .param = .int },
@@ -730,6 +751,22 @@ pub const binds = [_]B{
     .{ .mode = "canvas.flow", .chord = "primary+alt+one", .action = "text.paragraph.heading-1" },
     .{ .mode = "canvas.flow", .chord = "primary+alt+two", .action = "text.paragraph.heading-2" },
     .{ .mode = "canvas.flow", .chord = "primary+alt+three", .action = "text.paragraph.heading-3" },
+    .{ .mode = "canvas.flow", .chord = "primary+alt+t", .action = "text.insert-table" },
+    .{ .mode = "canvas.flow.table", .chord = "escape", .action = "text.table.leave" },
+    .{ .mode = "canvas.flow.table", .chord = "tab", .action = "text.table.next-cell", .arg = 0 },
+    .{ .mode = "canvas.flow.table", .chord = "shift+tab", .action = "text.table.next-cell", .arg = 1 },
+    .{ .mode = "canvas.flow.table", .chord = "enter", .action = "text.table.next-row" },
+    .{ .mode = "canvas.flow.table", .chord = "kp_enter", .action = "text.table.next-row" },
+    .{ .mode = "canvas.flow.table", .chord = "up", .action = "text.table.row-up" },
+    .{ .mode = "canvas.flow.table", .chord = "down", .action = "text.table.row-down" },
+    .{ .mode = "canvas.flow.table", .chord = "left", .action = "text.table.caret-left" },
+    .{ .mode = "canvas.flow.table", .chord = "right", .action = "text.table.caret-right" },
+    .{ .mode = "canvas.flow.table", .chord = "home", .action = "text.table.caret-start" },
+    .{ .mode = "canvas.flow.table", .chord = "end", .action = "text.table.caret-end" },
+    .{ .mode = "canvas.flow.table", .chord = "backspace", .action = "text.table.delete-back" },
+    .{ .mode = "canvas.flow.table", .chord = "delete", .action = "text.table.delete-forward" },
+    .{ .mode = "canvas.flow.table", .chord = "primary+alt+r", .action = "text.table.add-row" },
+    .{ .mode = "canvas.flow.table", .chord = "primary+alt+c", .action = "text.table.add-column" },
     .{ .mode = "canvas.flow", .chord = "bind:cut", .action = "text.edit.cut" },
     .{ .mode = "canvas.flow", .chord = "bind:paste", .action = "text.edit.paste" },
     .{ .mode = "canvas.flow", .chord = "primary+shift+v", .action = "text.edit.paste-plain" },

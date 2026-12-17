@@ -1164,6 +1164,13 @@ ICONS = {
     "heading-1": line(3, 2, 3, 14) + line(10, 2, 10, 14) + line(3, 8, 10, 8) + polyline([(13.5, 4.5), (16.5, 2), (16.5, 14)]) + line(13.5, 14, 19.5, 14),
     "heading-2": line(3, 2, 3, 14) + line(10, 2, 10, 14) + line(3, 8, 10, 8) + polyline([(13.5, 4), (15, 2), (18, 2), (19.5, 3.5), (19.5, 5.5), (13.5, 14), (19.8, 14)]),
     "heading-3": line(3, 2, 3, 14) + line(10, 2, 10, 14) + line(3, 8, 10, 8) + polyline([(13.5, 2), (19.5, 2), (16.2, 6.8)] + arc(16.2, 10.3, 3.5, -math.pi / 2, 0.8 * math.pi)),
+    # Tables in flows: a grid; a row or column added (+) or removed (-),
+    # the one meant drawn heavier.
+    "table-insert": polyline(closed(rounded(3, 2, 18, 12, 0.8))) + line(3, 6, 21, 6) + line(3, 10, 21, 10) + line(9, 2, 9, 14) + line(15, 2, 15, 14),
+    "table-add-row": polyline(closed(rounded(3, 2, 18, 7, 0.8))) + line(3, 5.5, 21, 5.5) + line(9, 2, 9, 9) + line(15, 2, 15, 9) + width(line(12, 10.5, 12, 14.5) + line(10, 12.5, 14, 12.5), 1.8),
+    "table-add-column": polyline(closed(rounded(2, 2, 10, 12, 0.8))) + line(2, 6, 12, 6) + line(2, 10, 12, 10) + line(7, 2, 7, 14) + width(line(17, 6, 17, 10) + line(15, 8, 19, 8), 1.8),
+    "table-remove-row": polyline(closed(rounded(3, 2, 18, 7, 0.8))) + line(3, 5.5, 21, 5.5) + line(9, 2, 9, 9) + line(15, 2, 15, 9) + width(line(10, 12.5, 14, 12.5), 1.8),
+    "table-remove-column": polyline(closed(rounded(2, 2, 10, 12, 0.8))) + line(2, 6, 12, 6) + line(2, 10, 12, 10) + line(7, 2, 7, 14) + width(line(15, 8, 19, 8), 1.8),
     "paragraph-body": polyline([(17.5, 2), (10.5, 2)] + arc(10.5, 5.5, 3.5, -math.pi / 2, -1.5 * math.pi) + [(13, 9)]) + line(13, 2, 13, 14) + line(16.5, 2, 16.5, 14),
     # Drawing tools (the click-point rule): the points clicked hot, the
     # construction thin and dashed, the result inked over a subtle cool fill.

@@ -432,6 +432,28 @@ fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
             return true;
         }
     }
+    // The caret in a table's cell: its keys and typing first.
+    if (doc.table_cell != null and !e.handled and !app.canvas_prompt and flow_view.cursorKeysReach()) {
+        if (keymap.match(e, &.{kmode("canvas.flow.table")})) |inv| {
+            if (flow_view.table.tableAction(inv)) {
+                e.handle(@src(), box.data());
+                dvui.refresh(null, @src(), box.data().id);
+                return true;
+            }
+        }
+        if (e.evt == .text) {
+            const txt = switch (e.evt.text.action) {
+                .value => |v| v.txt,
+                else => "",
+            };
+            if (txt.len > 0 and txt[0] >= ' ') {
+                e.handle(@src(), box.data());
+                flow_view.table.typeText(txt);
+                dvui.refresh(null, @src(), box.data().id);
+                return true;
+            }
+        }
+    }
     // Editing an equation on the canvas: its keys and its typing first.
     if (doc.canvas_eq != null and !e.handled and !app.canvas_prompt and flow_view.cursorKeysReach()) {
         // The head's keys first (when the caret is on a head), then

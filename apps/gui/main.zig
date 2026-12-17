@@ -3796,7 +3796,7 @@ fn exportFlowRtf(id: ObjectId) void {
     };
     const lost = out.lost;
     const msg = if (lost.any())
-        std.fmt.allocPrint(a, "Written: {s}. Left out: {d} tiles; {d} equations as their source. ", .{ path, lost.tiles, lost.equations }) catch return
+        std.fmt.allocPrint(a, "Written: {s}. Left out: {d} tiles; {d} equations as their source; {d} tables as tab-separated rows. ", .{ path, lost.tiles, lost.equations, lost.tables }) catch return
     else
         std.fmt.allocPrint(a, "Written: {s}. ", .{path}) catch return;
     tell(msg);
@@ -9375,6 +9375,7 @@ fn updateModeStack() void {
         if (canvas_pointer.constrain_objects_menu) push(&st, &n, kmode("canvas.constrain-objects"));
         if (doc.track_cursor != null) push(&st, &n, kmode("canvas.flow"));
         if (doc.track_cursor != null and flow_view.cases.case_picker) push(&st, &n, kmode("canvas.flow.case-picker"));
+        if (doc.table_cell != null) push(&st, &n, kmode("canvas.flow.table"));
         if (doc.canvas_eq) |q| {
             push(&st, &n, kmode("canvas.equation"));
             if (q.head != null) push(&st, &n, kmode("canvas.equation.head"));

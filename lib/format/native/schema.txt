@@ -247,6 +247,7 @@ model.Item struct
     | run: model.Run
     | hard_break: void
     | paragraph: model.ParaBreak
+    | table: model.FlowTable
 
 model.Run struct
   style: id u128
@@ -274,6 +275,28 @@ model.ParaKind enum
   | heading_2
   | heading_3
 
+model.FlowTable struct
+  cols: u32
+  cells: []bytes
+  header: bool
+  style: id u128
+  header_style: id u128
+  columns: []model.TableColumn
+  rules: model.TableRules
+  pen: id u128
+  padding: f64
+  alignments: []model.Align
+
+model.TableColumn struct
+  width: f64
+  share: f64
+
+model.TableRules struct
+  frame: bool
+  header: bool
+  rows: bool
+  columns: bool
+
 model.CanvasTable struct
   id: id u128
   width: f64
@@ -295,16 +318,6 @@ model.TileTable struct
 
 model.FacePlace struct
   inset: model.Sides
-
-model.TableColumn struct
-  width: f64
-  share: f64
-
-model.TableRules struct
-  frame: bool
-  header: bool
-  rows: bool
-  columns: bool
 
 model.SheetRange struct
   sheet: id u128
