@@ -2287,8 +2287,9 @@ fn update() !void {
     doc.state.solve_ms = @as(f64, @floatFromInt(t0.untilNow(dvui.io, .awake).toNanoseconds())) / 1e6;
     if (platform.env("GRAVEN_SOLVE_LOG") != null) {
         const st = &layout.place.stage_ns;
-        std.debug.print("solve {d:.1} ms: pieces {d:.1} sizes {d:.1} setting {d:.1} emit {d:.1}\n", .{ doc.state.solve_ms, @as(f64, @floatFromInt(st[0])) / 1e6, @as(f64, @floatFromInt(st[1])) / 1e6, @as(f64, @floatFromInt(st[2])) / 1e6, @as(f64, @floatFromInt(st[3])) / 1e6 });
+        std.debug.print("solve {d:.1} ms: pieces {d:.1} sizes {d:.1} setting {d:.1} emit {d:.1}, {d} paragraphs kept\n", .{ doc.state.solve_ms, @as(f64, @floatFromInt(st[0])) / 1e6, @as(f64, @floatFromInt(st[1])) / 1e6, @as(f64, @floatFromInt(st[2])) / 1e6, @as(f64, @floatFromInt(st[3])) / 1e6, layout.place.para_kept_hits });
         st.* = .{ 0, 0, 0, 0, 0 };
+        layout.place.para_kept_hits = 0;
     }
     doc.state.placed_rev = doc.state.model.revision;
     doc.state.flat.reset(doc.state.flat.tol);

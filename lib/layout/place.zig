@@ -727,6 +727,10 @@ fn lacksVariant(diagnostics: []const rendering.Diagnostic) bool {
 
 /// Renders labels for one face table, caching each render.
 pub const Labels = struct {
+    /// Counts renders freed: a paragraph's setting kept (`ParaMemo`) is
+    /// good while it stays the same, for this cache (`serial`) only.
+    epoch: u64 = 0,
+    serial: u64 = 0,
     gpa: Allocator,
     faces: []const *font.Face,
     /// The resolved fonts last given to `syncResolved`, which `sync` then
@@ -800,7 +804,7 @@ pub const Labels = struct {
 
     /// `faces` must outlive the cache.
     pub fn init(gpa: Allocator, faces: []const *font.Face) Labels {
-        return .{ .gpa = gpa, .faces = faces };
+        return .{ .gpa = gpa, .faces = faces, .serial = labels_made.fetchAdd(1, .monotonic) + 1 };
     }
 
     /// Why prototype sketch `ps` gave no shapes for `box` and `params`
@@ -976,6 +980,8 @@ pub const Labels = struct {
     }
 
     fn free(l: *Labels, k: Key, e: Entry) void {
+        // A render freed: what was kept that may point into it goes.
+        l.epoch +%= 1;
         l.gpa.free(k.markup);
         l.gpa.free(k.spans);
         if (e.render) |r| {
@@ -1743,6 +1749,190 @@ const FlowMemo = struct {
     }
 };
 
+/// Label caches made, each given its number.
+var labels_made: std.atomic.Value(u64) = .init(0);
+
+/// A paragraph's setting, kept (Mnemopyx, 2026-12-17: editing a paragraph
+/// re-wraps only within it; the paragraphs after move on by whole lines,
+/// never wrapped again): its lines, and what was placed on each, relative
+/// to the line's band. An unchanged paragraph met again (by `key`, its
+/// content and everything its wrapping depends on) is laid line by line on
+/// the segments the path gives it, its pieces neither cut nor set again.
+/// Kept only for a plain leg: rows, one track, nothing to flow around.
+const ParaMemo = struct {
+    arena: std.heap.ArenaAllocator,
+    lines: usize,
+    /// Each line's alignment shift, how far its content reaches, and its
+    /// text's span (for rules).
+    shifts: []const f64,
+    reach: []const f64,
+    text_span: []const [2]f64,
+    /// Where the last line's content ends, and the paragraph's natural
+    /// length along.
+    end_pos: f64,
+    natural: f64,
+    labels: []const PlacedLabel,
+    label_line: []const usize,
+    /// Its items' places: `index` from its first item, `segment` its line.
+    items: []const PlacedItem,
+    wraps: []const PlacedWrap,
+    /// Problems found setting it: `row` its line, `item` from its first.
+    issues: []const Issue,
+    used: u64 = 0,
+
+    threadlocal var kept: std.AutoHashMapUnmanaged(u64, *ParaMemo) = .empty;
+    threadlocal var kept_for: struct { labels: u64 = 0, epoch: u64 = 0 } = .{};
+    threadlocal var clock: u64 = 0;
+    const gpa = std.heap.page_allocator;
+
+    /// The paragraphs kept for `labels` as it is now (all dropped when a
+    /// render they may point into has gone).
+    fn begin(labels: *const Labels) void {
+        clock += 1;
+        if (labels.serial != 0 and kept_for.labels == labels.serial and kept_for.epoch == labels.epoch and kept.count() < 40000) return;
+        var it = kept.valueIterator();
+        while (it.next()) |v| v.*.arena.deinit();
+        kept.clearAndFree(gpa);
+        kept_for = .{ .labels = labels.serial, .epoch = labels.epoch };
+    }
+
+    fn get(key: u64) ?*ParaMemo {
+        const pm = kept.get(key) orelse return null;
+        pm.used = clock;
+        return pm;
+    }
+
+    /// Drops those not met for a while.
+    fn sweep() void {
+        if (kept.count() < 4000) return;
+        var it = kept.iterator();
+        while (it.next()) |e| if (clock - e.value_ptr.*.used > 64) {
+            const v = e.value_ptr.*;
+            kept.removeByPtr(e.key_ptr);
+            v.arena.deinit();
+            it = kept.iterator();
+        };
+    }
+
+    /// The key of a paragraph's content `items` set in style `style`
+    /// (its first line `first`), in lines of length `length` of a track
+    /// of pitch `pitch` and alignment `alignment`, its text of cap `cap`.
+    fn keyOf(items: []const model.Item, style: ?model.ParagraphStyle, first: bool, length: f64, pitch: f64, alignment: anytype, cap: f64, syntax: model.Markup) u64 {
+        var h = std.hash.Wyhash.init(0x9a7a);
+        for (items) |it| {
+            h.update(std.mem.asBytes(&it.gap));
+            h.update(std.mem.asBytes(&it.bind));
+            switch (it.what) {
+                .run => |r| {
+                    h.update("r");
+                    h.update(r.content);
+                    h.update(std.mem.asBytes(&r.style));
+                    h.update(std.mem.asBytes(&r.equation));
+                    h.update(std.mem.asBytes(&r.marks));
+                    h.update(std.mem.asBytes(&r.content.len));
+                },
+                .hard_break => h.update("b"),
+                .tile, .paragraph => h.update("x"),
+            }
+        }
+        if (style) |st| {
+            var c = st;
+            c.id = .none;
+            c.next = null;
+            h.update(std.mem.asBytes(&c));
+        } else h.update("none");
+        h.update(std.mem.asBytes(&first));
+        h.update(std.mem.asBytes(&length));
+        h.update(std.mem.asBytes(&pitch));
+        h.update(std.mem.asBytes(&alignment));
+        h.update(std.mem.asBytes(&cap));
+        h.update(std.mem.asBytes(&syntax));
+        return h.final();
+    }
+};
+
+/// A paragraph set in full in a plain leg: its first piece and item, its
+/// key, style and whether its first line is a first line.
+const ParaStart = struct { piece: usize, item: usize, key: u64, style: ?model.ParagraphStyle, first: bool };
+
+/// What a paragraph set in full placed, on lines `boxes` (from segment
+/// `s_0`, its outputs' segments from `seg_base`): kept as a `ParaMemo`.
+const ParaSet = struct {
+    lines: usize,
+    boxes: []const Box,
+    shifts: []const f64,
+    reach: []const f64,
+    text_span: []const [2]f64,
+    end_pos: f64,
+    natural: f64,
+    labels: []const PlacedLabel,
+    items: []const PlacedItem,
+    wraps: []const PlacedWrap,
+    issues: []const Issue,
+    seg_base: usize,
+    s_0: usize,
+};
+
+fn keepPara(ps: ParaStart, set: ParaSet) Allocator.Error!void {
+    var arena: std.heap.ArenaAllocator = .init(ParaMemo.gpa);
+    errdefer arena.deinit();
+    const a = arena.allocator();
+    const labels = try a.alloc(PlacedLabel, set.labels.len);
+    const label_line = try a.alloc(usize, set.labels.len);
+    for (set.labels, labels, label_line) |l, *out, *ln| {
+        // Its line: the band whose top it shares.
+        var at: usize = 0;
+        for (set.boxes, 0..) |b, k| if (b.y0 == l.box.y0 and b.y1 == l.box.y1) {
+            at = k;
+            break;
+        };
+        const band = set.boxes[at];
+        out.* = l;
+        out.box = .{ .x0 = l.box.x0 - band.x0, .x1 = l.box.x1 - band.x0, .y0 = l.box.y0 - band.y0, .y1 = l.box.y1 - band.y0 };
+        out.origin = .{ .x = l.origin.x - band.x0, .y = l.origin.y - band.y0 };
+        if (out.run) |*r| r.item -= ps.item;
+        out.slot = l.slot - ps.item;
+        ln.* = at;
+    }
+    const items = try a.alloc(PlacedItem, set.items.len);
+    for (set.items, items) |it, *out| {
+        out.* = it;
+        out.index = it.index - ps.item;
+        out.segment = it.segment - set.seg_base;
+    }
+    const wraps = try a.alloc(PlacedWrap, set.wraps.len);
+    for (set.wraps, wraps) |w, *out| {
+        out.* = w;
+        out.segment = w.segment - set.seg_base;
+    }
+    const issues = try a.alloc(Issue, set.issues.len);
+    for (set.issues, issues) |is, *out| {
+        out.* = is;
+        if (is.row) |r| out.row = r -| set.s_0;
+        if (is.item) |it| out.item = it -| ps.item;
+    }
+    const pm = try a.create(ParaMemo);
+    pm.* = .{
+        .arena = undefined,
+        .lines = set.lines,
+        .shifts = try a.dupe(f64, set.shifts),
+        .reach = try a.dupe(f64, set.reach),
+        .text_span = try a.dupe([2]f64, set.text_span),
+        .end_pos = set.end_pos,
+        .natural = set.natural,
+        .labels = labels,
+        .label_line = label_line,
+        .items = items,
+        .wraps = wraps,
+        .issues = issues,
+        .used = ParaMemo.clock,
+    };
+    pm.arena = arena;
+    const got = try ParaMemo.kept.getOrPut(ParaMemo.gpa, ps.key);
+    if (got.found_existing) got.value_ptr.*.arena.deinit();
+    got.value_ptr.* = pm;
+}
+
 /// How far a line's text reaches above and below its baseline, mm: its
 /// ink (`asc`, `desc`, never less than its fonts' own) and its fonts' own
 /// ascender and descender (`fasc`, `fdesc`).
@@ -2355,6 +2545,8 @@ fn readingItems(a: Allocator, m: *const model.Model, parent: model.Parent, regio
 /// Time spent in the flow pass's stages, ns (pieces, sizes, setting,
 /// emitting), summed over solves since last cleared: for profiling.
 pub var stage_ns: [5]i128 = .{ 0, 0, 0, 0, 0 };
+/// Paragraphs laid from their kept setting (counted for the tests and GRAVEN_SOLVE_LOG).
+pub var para_kept_hits: usize = 0;
 
 fn nowNs() i128 {
     var ts: std.posix.timespec = undefined;
@@ -2715,12 +2907,46 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
             // at a segment's start). A formula has no breaks and stays whole.
             // Each piece remembers its item, and its source bytes there.
             var t_stage = nowNs();
+            // A plain leg (rows, one track, nothing to flow around): its
+            // unchanged paragraphs come from their setting kept
+            // (`ParaMemo`), each a block piece laid line by line.
+            const plain = own and rows and thread.len == 1 and more == null and keepouts.items.len == 0 and entry != null and !entry.?.soft and entry.?.segment == 0 and entry.?.piece == 0;
+            if (plain) ParaMemo.begin(labels);
+            const leg_cap = trackCap(m, labels, region);
+            var block_at: std.ArrayList(struct { piece: usize, pm: *ParaMemo }) = .empty;
+            var paras: std.ArrayList(ParaStart) = .empty;
+            var skip_to: usize = 0;
             var pieces: std.ArrayList(model.Item) = .empty;
             var cuts: std.ArrayList(?Cut) = .empty;
             var item_of: std.ArrayList(usize) = .empty;
             var src_off: std.ArrayList(u32) = .empty;
             var src_len: std.ArrayList(u32) = .empty;
             for (flow_items, 0..) |item, mi| {
+                if (mi < skip_to) continue;
+                if (plain and (mi == 0 or flow_items[mi - 1].what == .paragraph)) para: {
+                    var end = mi;
+                    while (end < flow_items.len and flow_items[end].what != .paragraph) : (end += 1) {
+                        if (flow_items[end].what == .tile) break :para;
+                    }
+                    if (end == mi) break :para;
+                    const sid: ?model.ParaId = if (mi == 0) entry.?.paragraph else flow_items[mi - 1].what.paragraph.style orelse flow_default;
+                    const pst: ?model.ParagraphStyle = if (sid) |id| (if (m.paraStyle(id)) |ps| ps.* else null) else null;
+                    if (pst) |st| if (st.tall == .move) break :para;
+                    const first = if (mi == 0) entry.?.first_line else true;
+                    const key = ParaMemo.keyOf(flow_items[mi..end], pst, first, length, region.pitch, region.alignment, leg_cap, flow_syntax);
+                    if (ParaMemo.get(key)) |pm| {
+                        _ = @atomicRmw(usize, &para_kept_hits, .Add, 1, .monotonic);
+                        try block_at.append(a, .{ .piece = pieces.items.len, .pm = pm });
+                        try pieces.append(a, .{ .what = .{ .run = .{ .content = "" } } });
+                        try cuts.append(a, null);
+                        try item_of.append(a, mi);
+                        try src_off.append(a, 0);
+                        try src_len.append(a, 0);
+                        skip_to = end;
+                        continue;
+                    }
+                    try paras.append(a, .{ .piece = pieces.items.len, .item = mi, .key = key, .style = pst, .first = first });
+                }
                 const whole = struct {
                     fn add(al: Allocator, ps: *std.ArrayList(model.Item), cs: *std.ArrayList(?Cut), io: *std.ArrayList(usize), so: *std.ArrayList(u32), sl: *std.ArrayList(u32), it: model.Item, index: usize) Allocator.Error!void {
                         try ps.append(al, it);
@@ -2766,6 +2992,12 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                 pieces.items[pieces.items.len - 1].bind = item.bind;
             }
             const items = pieces.items;
+            // Each piece's kept paragraph, for a block; and the line a
+            // block starts on.
+            const blocks = try a.alloc(?*ParaMemo, items.len);
+            @memset(blocks, null);
+            for (block_at.items) |b| blocks[b.piece] = b.pm;
+            const block_first = try a.alloc(usize, items.len);
 
             stage_ns[0] += nowNs() - t_stage;
             t_stage = nowNs();
@@ -2774,6 +3006,10 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
             const renders = try a.alloc(?*const rendering.Render, items.len);
             for (items, sizes, renders, 0..) |item, *size, *rr, index| {
                 rr.* = null;
+                if (blocks[index] != null) {
+                    size.* = 0;
+                    continue;
+                }
                 size.* = switch (item.what) {
                     // In its prototype's unit, so a key keeps its size in a
                     // track of another pitch.
@@ -2875,6 +3111,9 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                 // line before's.
                 var grow: Grow = .{};
                 var pos: f64 = line.lo;
+                // The segment being filled holds a block's last line: its
+                // shift is the block's, not worked out again.
+                var block_line = false;
                 items: for (items[leg_lo..], leg_lo..) |item, index| {
                     // Entering after a wrap upstream: what a wrap drops at a
                     // line's start is dropped here too.
@@ -2888,15 +3127,43 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                             continue;
                         }
                     }
+                    // A paragraph kept: its lines laid on the segments the
+                    // path gives, nothing in it set again.
+                    if (blocks[index]) |pm| {
+                        block_first[index] = seg;
+                        for (0..pm.lines) |ln| {
+                            if (ln > 0 and seg + 1 < max_segments) {
+                                seg += 1;
+                                path.lead = if (style) |st| st.line_gap else 0;
+                                try flow.enter(a, &path, seg, tall.items, up_keep.items, &closed);
+                            }
+                            if (shifts.items.len <= seg) try shifts.append(a, pm.shifts[ln]);
+                            path.reach.items[seg] = @max(path.reach.items[seg], pm.reach[ln]);
+                        }
+                        segs_of[index] = seg;
+                        spans[index] = .{ pm.end_pos, pm.end_pos };
+                        pos = pm.end_pos;
+                        para = pm.natural;
+                        in_seg = 1;
+                        first_in_seg = index + 1;
+                        block_line = true;
+                        grow.prev = null;
+                        line = lineIn(style, false, segLength(&path, rows, seg));
+                        continue;
+                    }
                     if (item.breaks()) {
                         segs_of[index] = seg;
                         spans[index] = .{ pos, pos };
                         natural = @max(natural, para);
                         para = 0;
                         if (seg + 1 < max_segments) {
-                            if (rows) try grow.line(a, labels, items, cuts.items, renders, flow, &path, style, seg, first_in_seg, index);
-                            try flow.leave(a, &path, &shifts, &tall, out_issues, seg, first_in_seg, index, closed.items.len > 0, line);
-                            if (rows) try around.line(a, labels, items, cuts.items, renders, flow, &path, style, seg, first_in_seg, index, shifts.items[seg], &tall);
+                            if (block_line) {
+                                block_line = false;
+                            } else {
+                                if (rows) try grow.line(a, labels, items, cuts.items, renders, flow, &path, style, seg, first_in_seg, index);
+                                try flow.leave(a, &path, &shifts, &tall, out_issues, seg, first_in_seg, index, closed.items.len > 0, line);
+                                if (rows) try around.line(a, labels, items, cuts.items, renders, flow, &path, style, seg, first_in_seg, index, shifts.items[seg], &tall);
+                            }
                             seg += 1;
                             first_in_seg = index + 1;
                             // A line break: the paragraph's next line. A separator:
@@ -3012,7 +3279,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                     segs_of[index] = seg;
                     spans[index] = .{ start, end };
                 }
-                if (!exited) {
+                if (!exited and !block_line) {
                     if (rows) try grow.line(a, labels, items, cuts.items, renders, flow, &path, style, seg, first_in_seg, items.len);
                     try flow.leave(a, &path, &shifts, &tall, out_issues, seg, first_in_seg, items.len, closed.items.len > 0, line);
                     if (rows) try around.line(a, labels, items, cuts.items, renders, flow, &path, style, seg, first_in_seg, items.len, shifts.items[seg], &tall);
@@ -3035,7 +3302,60 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
             const text_span = try a.alloc([2]f64, path.boxes.items.len);
             @memset(text_span, .{ std.math.inf(f64), -std.math.inf(f64) });
             var chain: ?usize = null;
+            // Where each piece's outputs start, for keeping paragraphs'.
+            const Marks = struct { labels: usize, items: usize, wraps: usize, issues: usize };
+            const marks = try a.alloc(Marks, if (plain) items.len + 1 else 0);
             for (items[leg_lo..leg_hi], leg_lo..) |item, index| {
+                if (plain) marks[index] = .{ .labels = placed_labels.items.len, .items = out_placed_items.items.len, .wraps = out_wraps.items.len, .issues = out_issues.items.len };
+                // A paragraph kept: what was placed on each of its lines,
+                // moved to the line's band.
+                if (blocks[index]) |pm| {
+                    chain = null;
+                    const s_0 = block_first[index];
+                    const base = item_of.items[index];
+                    const last = path.boxes.items.len - 1;
+                    for (pm.labels, pm.label_line) |l0, ln| {
+                        const sg = @min(s_0 + ln, last);
+                        const band = path.boxes.items[sg];
+                        var l = l0;
+                        l.box = .{ .x0 = l0.box.x0 + band.x0, .x1 = l0.box.x1 + band.x0, .y0 = l0.box.y0 + band.y0, .y1 = l0.box.y1 + band.y0 };
+                        l.origin = .{ .x = l0.origin.x + band.x0, .y = l0.origin.y + band.y0 };
+                        l.member = thread[path.member.items[sg]];
+                        if (l.run) |*r| {
+                            r.item += base;
+                            r.region = fri;
+                            r.parent = fpi;
+                        }
+                        l.slot = l0.slot + base;
+                        try placed_labels.append(a, l);
+                    }
+                    for (pm.items) |p0| {
+                        var p_ = p0;
+                        p_.index += base;
+                        p_.segment = seg0 + @min(s_0 + p0.segment, last);
+                        p_.region = fri;
+                        p_.flow_parent = fpi;
+                        try out_placed_items.append(a, p_);
+                    }
+                    for (pm.wraps) |w0| {
+                        var w = w0;
+                        w.segment = seg0 + @min(s_0 + w0.segment, last);
+                        w.region = fri;
+                        w.flow_parent = fpi;
+                        try out_wraps.append(a, w);
+                    }
+                    for (pm.issues) |is0| {
+                        var is = is0;
+                        if (is.row) |r| is.row = @min(s_0 + r, last);
+                        if (is.item) |it| is.item = it + base;
+                        is.region = ri;
+                        try out_issues.append(a, is);
+                    }
+                    for (pm.text_span, 0..) |ts, ln| if (s_0 + ln < text_span.len) {
+                        text_span[s_0 + ln] = ts;
+                    };
+                    continue;
+                }
                 const sg = segs_of[index];
                 if (endsIn(cuts.items, index, .forced) and !dropped[index] and index + 1 < leg_hi and segs_of[index + 1] == sg and !dropped[index + 1]) {
                     if (chain == null) chain = index;
@@ -3153,6 +3473,49 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                     .hard_break, .paragraph => {},
                 }
             }
+            // Each paragraph set in full here, kept for the next setting
+            // (only where nothing reached up into lines before: set once).
+            if (plain and attempt == 0 and !exited) {
+                marks[leg_hi] = .{ .labels = placed_labels.items.len, .items = out_placed_items.items.len, .wraps = out_wraps.items.len, .issues = out_issues.items.len };
+                for (paras.items) |ps| {
+                    const pa = ps.piece;
+                    if (pa >= leg_hi) continue;
+                    var pb = pa;
+                    while (pb < leg_hi and items[pb].what != .paragraph) pb += 1;
+                    const s_0 = segs_of[pa];
+                    var s_1 = s_0;
+                    for (pa..pb) |k| s_1 = @max(s_1, segs_of[k]);
+                    if (s_1 >= path.boxes.items.len or s_1 >= shifts.items.len) continue;
+                    try keepPara(ps, .{
+                        .lines = s_1 - s_0 + 1,
+                        .boxes = path.boxes.items[s_0 .. s_1 + 1],
+                        .shifts = shifts.items[s_0 .. s_1 + 1],
+                        .reach = path.reach.items[s_0 .. s_1 + 1],
+                        .text_span = text_span[s_0 .. s_1 + 1],
+                        .end_pos = blk: {
+                            var e = lineIn(ps.style, s_1 == s_0 and ps.first, segLength(&path, rows, s_1)).lo;
+                            for (pa..pb) |k| if (segs_of[k] == s_1 and !dropped[k] and !dup[k]) {
+                                e = @max(e, spans[k][1]);
+                            };
+                            break :blk e;
+                        },
+                        .natural = blk: {
+                            var n: f64 = 0;
+                            for (pa..pb) |k| if (!dropped[k]) {
+                                n += items[k].gap * region.pitch + sizes[k];
+                            };
+                            break :blk n;
+                        },
+                        .labels = placed_labels.items[marks[pa].labels..marks[pb].labels],
+                        .items = out_placed_items.items[marks[pa].items..marks[pb].items],
+                        .wraps = out_wraps.items[marks[pa].wraps..marks[pb].wraps],
+                        .issues = out_issues.items[marks[pa].issues..marks[pb].issues],
+                        .seg_base = seg0 + s_0,
+                        .s_0 = s_0,
+                    });
+                }
+                ParaMemo.sweep();
+            }
             // Its paragraphs' rules: above a paragraph that starts in this
             // leg, over its first line; below one that ends in it, under
             // its last.
@@ -3164,7 +3527,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                 while (k <= leg_hi) : (k += 1) {
                     if (k < leg_hi and items[k].what != .paragraph) continue;
                     const segs: ?[2]usize = if (p_first < leg_hi)
-                        .{ segs_of[p_first], segs_of[if (k < leg_hi) k else leg_hi - 1] }
+                        .{ if (blocks[p_first] != null) block_first[p_first] else segs_of[p_first], segs_of[if (k < leg_hi) k else leg_hi - 1] }
                     else if (!exited and p_first > leg_lo and segs_of[leg_hi - 1] + 1 < path.boxes.items.len)
                         .{ segs_of[leg_hi - 1] + 1, segs_of[leg_hi - 1] + 1 }
                     else
@@ -3884,6 +4247,72 @@ test "paragraphs: indents, a justified paragraph, a centred one, and space betwe
     if (c + 1 < s.tracks.len) {
         const step_centred = s.tracks[c + 1].origin.across - s.tracks[c].origin.across;
         try testing.expectApproxEqAbs(step_in + 0.2, step_centred, 1e-9);
+    }
+}
+
+test "a paragraph edited is set again; those kept are laid on as before, as a full setting lays them" {
+    const gpa = testing.allocator;
+    const face = try font.Face.init(gpa, testdata.truetype, 0);
+    defer face.deinit();
+    const faces = [_]*font.Face{face};
+    var m: Model = .init(gpa);
+    defer m.deinit();
+    const p = try m.addPanel("page", 200, 400);
+    const body = try m.addStyle("Body", .{ .cap_height = 4 });
+    const r = try m.addTracks(.{ .panel = p }, .{ .name = "text", .origin = .{ .x = 0, .y = 400 }, .style = body, .count = 30, .length = 6, .pitch = 10 });
+    const just = try m.addParagraphStyle("Body", .{ .alignment = .justify, .indent_start = 4, .first = 6, .space_after = 5 });
+    const centred = try m.addParagraphStyle("Centred", .{ .alignment = .centre, .space_before = 3, .line_gap = 2 });
+    try m.setParagraphAt(.{ .panel = p }, r, 0, just);
+    try m.insertRun(.{ .panel = p }, r, 0, .{ .style = body, .content = "HOD ADD HOD ADD HOD ADD HOD" });
+    try m.insertParagraph(.{ .panel = p }, r, 1, centred);
+    try m.insertRun(.{ .panel = p }, r, 2, .{ .style = body, .content = "HOD ADD HOD ADD HOD ADD" });
+    try m.insertParagraph(.{ .panel = p }, r, 3, just);
+    try m.insertRun(.{ .panel = p }, r, 4, .{ .style = body, .content = "ADD HOD ADD HOD ADD" });
+    try m.insertParagraph(.{ .panel = p }, r, 5, null);
+    try m.insertRun(.{ .panel = p }, r, 6, .{ .style = body, .content = "HOD HOD HOD HOD HOD HOD HOD HOD" });
+
+    var labels: Labels = .init(gpa, &faces);
+    defer labels.deinit();
+    var s1 = try solve(gpa, &m, .{ .panel = p }, &labels);
+    defer s1.deinit();
+    // The second paragraph grows by a line: the two after move on.
+    try m.setRunContent(.{ .panel = p }, r, 2, "HOD ADD HOD ADD HOD ADD HOD ADD HOD ADD HOD ADD");
+    para_kept_hits = 0;
+    var s2 = try solve(gpa, &m, .{ .panel = p }, &labels);
+    defer s2.deinit();
+    // The first, third and fourth paragraphs were laid from what was kept.
+    try testing.expectEqual(@as(usize, 3), para_kept_hits);
+    // The same, set in full (a new cache keeps nothing).
+    var fresh: Labels = .init(gpa, &faces);
+    defer fresh.deinit();
+    var s3 = try solve(gpa, &m, .{ .panel = p }, &fresh);
+    defer s3.deinit();
+    try testing.expect(s2.tracks.len > s1.tracks.len);
+    try testing.expectEqual(s3.labels.len, s2.labels.len);
+    try testing.expectEqual(s3.tracks.len, s2.tracks.len);
+    try testing.expectEqual(s3.items.len, s2.items.len);
+    try testing.expectEqual(s3.issues.len, s2.issues.len);
+    try testing.expectEqual(s3.rules.len, s2.rules.len);
+    for (s2.labels, s3.labels) |x, y| {
+        try testing.expectApproxEqAbs(y.box.x0, x.box.x0, 1e-9);
+        try testing.expectApproxEqAbs(y.box.y0, x.box.y0, 1e-9);
+        try testing.expectApproxEqAbs(y.box.x1, x.box.x1, 1e-9);
+        try testing.expectApproxEqAbs(y.origin.x, x.origin.x, 1e-9);
+        try testing.expectApproxEqAbs(y.origin.y, x.origin.y, 1e-9);
+        try testing.expectEqual(y.run.?.item, x.run.?.item);
+        try testing.expectEqual(y.run.?.from, x.run.?.from);
+        try testing.expectEqual(y.run.?.len, x.run.?.len);
+        try testing.expectEqual(y.member, x.member);
+    }
+    for (s2.tracks, s3.tracks) |x, y| {
+        try testing.expectApproxEqAbs(y.box.y0, x.box.y0, 1e-9);
+        try testing.expectEqual(y.track, x.track);
+    }
+    for (s2.items, s3.items) |x, y| {
+        try testing.expectEqual(y.index, x.index);
+        try testing.expectEqual(y.segment, x.segment);
+        try testing.expectApproxEqAbs(y.span[0], x.span[0], 1e-9);
+        try testing.expectApproxEqAbs(y.span[1], x.span[1], 1e-9);
     }
 }
 
