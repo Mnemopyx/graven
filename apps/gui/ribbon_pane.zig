@@ -179,10 +179,17 @@ pub fn keyFade(r: dvui.Rect.Physical, text: []const u8) void {
     // on the accent's tint in its ink.
     const s = dvui.windowNaturalScale();
     const held = dvui.currentWindow().modifiers.alt();
-    const font = dvui.Font.theme(.body).withSize(9 * ribbonScale()).withWeight(.bold);
+    var font = dvui.Font.theme(.body).withSize(9 * ribbonScale()).withWeight(.bold);
     var ascent: f32 = 0;
-    const size = font.textSizeEx(text, .{ .ascent_out = &ascent });
+    var size = font.textSizeEx(text, .{ .ascent_out = &ascent });
     const pad = 2 * ribbonScale() * s;
+    // A chord (Ctrl+Shift+U) set smaller to stay inside its own key, never
+    // over the next one (Mnemopyx, 2026-12-17: a key's chip is its own).
+    const room = r.w - 2 * pad;
+    if (size.w * s > room and size.w > 0) {
+        font = font.withSize(@max(6.5 * ribbonScale(), font.size * room / (size.w * s)));
+        size = font.textSizeEx(text, .{ .ascent_out = &ascent });
+    }
     const x = r.x + r.w - size.w * s - pad;
     const y = r.y + r.h - (ribbonKeyMargin() + ascent) * s;
     // A chip under it, so it reads over the icon's corner.

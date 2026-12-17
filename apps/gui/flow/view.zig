@@ -526,5 +526,5 @@ pub fn openFlowSpace(id: layout.model.ObjectId) void {
         doc.state.context = .{ .region = .{ .parent = g, .region = 0 } };
         doc.track_cursor = .{ .parent = g, .region = 0, .index = doc.state.model.flowItems(g, 0).len };
     }
-    app.tell("The flow's workspace: its content as markup, set in the editor's face (flow_editor.face). What you type here changes every track the flow runs through. ");
+    app.tell("The flow's workspace: its content as markup, set in the editor's face (Settings › Appearance). What you type here changes every track the flow runs through. ");
 }

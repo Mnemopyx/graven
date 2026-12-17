@@ -1079,6 +1079,44 @@ def space_project():
     return polygon(back, "neutral") + polygon(front, "base")
 
 
+
+# --- A flow's workspace (Mnemopyx, 2026-12-17: its ribbon in Graven's
+# own icons, as every other workspace's) ------------------------------------
+
+
+def text_page(x, y, w, h, kind="paper", lines=4):
+    """A page of running text: its lines, the last one short."""
+    out = rect(x, y, w, h, kind, 1.2)
+    step = (h - 6) / max(lines - 1, 1)
+    for k in range(lines):
+        ly = y + 3 + k * step
+        x1 = x + w - 3 if k < lines - 1 else x + w * 0.55
+        out += width(line(x + 3, ly, x1, ly), 1.0)
+    return out
+
+
+def space_flow():
+    """A flow (its galley): a column of running text."""
+    return text_page(4, 2, 16, 20, "paper", 5)
+
+
+def new_flow():
+    """New flow: a page of text, added."""
+    return text_page(2.5, 2, 13, 17, "paper", 4) + adds()
+
+
+def flow_export():
+    """Export the flow as a file (RTF): its page, carried out."""
+    return text_page(2.5, 2, 12.5, 18, "paper", 4) + width(arrow(11, 15, 21.5, 15, 3.2), 1.6)
+
+
+def flow_make_independent():
+    """Make the flow independent of its track: its text lifted off the
+    track (dashed, below), an object of its own."""
+    track = [(2.5, 16), (21.5, 16), (21.5, 21.5), (2.5, 21.5)]
+    return dashes(track + [track[0]]) + text_page(6, 2, 12, 11, "subject", 3) + width(arrow(12, 19.5, 12, 14.5, 2.4), 1.2)
+
+
 ICONS = {
     # Containers made on the canvas.
     # Dragged out: the panel between its two corners.
@@ -1187,6 +1225,10 @@ ICONS = {
     "space-sheet": space_sheet(),
     "space-manufacture": space_manufacture(),
     "space-project": space_project(),
+    "space-flow": space_flow(),
+    "new-flow": new_flow(),
+    "flow-export": flow_export(),
+    "flow-make-independent": flow_make_independent(),
     # A 3D view's tools.
     "project-plane": project_plane(),
     "reference-plane": reference_plane(),

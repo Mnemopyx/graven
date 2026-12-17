@@ -55,8 +55,8 @@ pub const Section = enum(u8) {
 
     fn about(s: Section) []const u8 {
         return switch (s) {
-            .general => "Units, saving and where projects go.",
-            .appearance => "How the canvas and the chrome around it look.",
+            .general => "Units and entry styles for new work, saving, and this computer's work folder.",
+            .appearance => "How the canvas, the flow editor and the chrome around them look.",
             .styles => "This project's styles: made, copied, renamed and edited here, stored with the file. Choosing a style for something stays in its Properties.",
             .developer => "Features still being designed or built, and the tools for building Graven.",
             .extensions => "Extensions add operations and widgets to Graven. Every one Graven knows is listed here; the Browser lists those loaded.",

@@ -175,6 +175,9 @@ pub const GIcon = enum {
     add_prototype,
     duplicate_prototype,
     delete_prototype,
+    new_flow,
+    flow_export,
+    flow_make_independent,
 
     fn svg(comptime g: GIcon) []const u8 {
         const name = comptime blk: {

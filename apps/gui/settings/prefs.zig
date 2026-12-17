@@ -8,6 +8,9 @@ const layout = @import("graven_layout");
 const controls = @import("controls.zig");
 const recovery_log = @import("../recovery_log.zig");
 const canvas_navigate = @import("../canvas/navigate.zig");
+const accepted = @import("../fields.zig");
+const flow_view = @import("../flow/view.zig");
+const flow_props = @import("../flow/props.zig");
 
 pub fn general() void {
     controls.heading("New work", 1);
@@ -16,6 +19,19 @@ pub fn general() void {
         if (controls.choice(layout.model.Units, "Units for new parts", &app.last_units, &names, 2)) app.tell("New parts start in the units chosen. ");
         controls.note("A part keeps its own units; this is what a new one starts in.", 3);
     }
+    // The flow editor's preferences (Mnemopyx, 2026-12-17: preferences
+    // live in Settings, not in a flow's Properties).
+    {
+        const saved = app.pushGroup("flow-editor");
+        defer app.popGroup(saved);
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 11, .margin = .{ .y = 3 } });
+        defer row.deinit();
+        controls.rowName(app.asElement("flow-editor.markup"));
+        var box = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = 220 }, .gravity_y = 0.5 });
+        defer box.deinit();
+        if (flow_props.markupChoice(@src(), flow_view.flow_editor_markup, 11)) |k| flow_view.setFlowEditorMarkup(k);
+    }
+    controls.note("New flow offers this one first. A flow keeps the entry style it was made with.", 12);
     controls.heading("Saving", 6);
     {
         const steps = [_]u32{ 2, 10, 30, 60, 300, 0 };
@@ -58,6 +74,18 @@ pub fn appearance() void {
         _ = controls.choice(canvas_navigate.ScrollMode, "Scrolling", &canvas_navigate.scroll_mode, &names, 4);
         controls.note("What the mouse wheel does on the canvas. Automatic tells a mouse from a touchpad.", 5);
     }
+    controls.heading("Flow editor", 9);
+    {
+        const saved = app.pushGroup("flow-editor");
+        defer app.popGroup(saved);
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 10, .margin = .{ .y = 3 } });
+        defer row.deinit();
+        controls.rowName(app.asElement("flow-editor.text-size"));
+        var box = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = 220 }, .gravity_y = 0.5 });
+        defer box.deinit();
+        if (accepted.numberField(@src(), f64, flow_view.flow_editor_pt, 6, 48, .{ .expand = .horizontal, .id_extra = 10 })) |v| flow_view.setFlowEditorPt(@floatCast(v));
+    }
+    controls.note("The size text is set in while you write a flow, in real points on this screen. The flow's own styles decide how it looks where it is placed.", 11);
     controls.heading("Ribbon", 6);
     {
         var names: [std.enums.values(app.RibbonSize).len][]const u8 = undefined;

@@ -410,7 +410,7 @@ entypo = "check"
 entypo = "erase"
 
 [tile."flows.new"]
-entypo = "new"
+icon = "new_flow"
 
 [tile."text.style.bold"]
 icon = "text_bold"
@@ -431,14 +431,14 @@ icon = "text_superscript"
 icon = "text_subscript"
 
 [tile."flow.export-rtf"]
-entypo = "export"
+icon = "flow_export"
 state = "flow.export-rtf"
 
 [tile."flow.make-independent"]
-entypo = "level_up"
+icon = "flow_make_independent"
 
 [tile."flow.remove"]
-entypo = "trash"
+icon = "delete_prototype"
 
 [tile."plan.write-files-for-this-plan"]
 entypo = "save"

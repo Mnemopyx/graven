@@ -1589,7 +1589,7 @@ pub fn shortcutPreferring(buf: []u8, m: ModeId, a: ActionId, arg: i32, chorded: 
             true;
         if (better) best = b;
     }
-    const b = best orelse return null;
+    const b = best orelse return bindShortcut(buf, m, a, arg);
     var w: std.Io.Writer = .fixed(buf);
     for (0..b.len()) |i| {
         var cb: [32]u8 = undefined;
@@ -1597,6 +1597,26 @@ pub fn shortcutPreferring(buf: []u8, m: ModeId, a: ActionId, arg: i32, chorded: 
         w.writeAll(chordText(&cb, b.key(i)) orelse return null) catch return null;
     }
     return w.buffered();
+}
+
+/// Action `a`'s key when it is bound only through the toolkit's own
+/// binding (`bind:copy`): that binding's keys as this system has them, so
+/// menus show Cut, Copy and Paste's keys too (Mnemopyx, 2026-12-17).
+fn bindShortcut(buf: []u8, m: ModeId, a: ActionId, arg: i32) ?[]const u8 {
+    for (R.tables[m]) |b| {
+        if (b.action != a or b.arg != arg or b.chord.what != .bind) continue;
+        const tk = dvui.currentWindow().keybinds.get(b.chord.what.bind) orelse continue;
+        const key = tk.key orelse continue;
+        var w: std.Io.Writer = .fixed(buf);
+        const kn = platform.key_names;
+        if (tk.control orelse false) w.writeAll(kn.ctrl) catch return null;
+        if (tk.command orelse false) w.writeAll(kn.cmd) catch return null;
+        if (tk.alt orelse false) w.writeAll(kn.alt) catch return null;
+        if (tk.shift orelse false) w.writeAll(kn.shift) catch return null;
+        w.writeAll(keyName(key)) catch return null;
+        return w.buffered();
+    }
+    return null;
 }
 
 /// One chord as shown ("Ctrl+Shift+S", "G").

@@ -8324,6 +8324,8 @@ fn spaceIconName(v: u8) []const u8 {
             const space = viewSpace(v);
             const spaces = doc.state.model.spaces.items;
             if (space < spaces.len and doc.state.model.sketchIndex(spaces[space].home) != null) break :blk "space-sketch";
+            // A flow's workspace (its galley).
+            if (space < spaces.len and spaces[space].galley != .none) break :blk "space-flow";
             break :blk "space-canvas";
         },
     };
@@ -14282,6 +14284,9 @@ fn statusSegment(text: []const u8, dot: ?dvui.Color, id: usize) void {
 fn statusContent() void {
     const saved_group = pushGroup("status");
     defer popGroup(saved_group);
+    // A flow's workspace has no pointer position, zoom, panels or glyph
+    // checks to show: its own counts instead (Mnemopyx, 2026-12-17).
+    if (flow_view.galleyShown()) return flowStatus();
     var tiles: usize = 0;
     var labels: usize = 0;
     var missing: usize = 0;
@@ -14371,6 +14376,36 @@ fn statusContent() void {
     const font = if (doc.state.fonts.len > 0) doc.state.fonts[doc.state.font_choice].name else "-";
     const right = std.fmt.bufPrint(&right_buf, "{s} · {d:.1} px/mm · solve {d:.1} ms", .{ font, doc.state.view.ppm, doc.state.solve_ms }) catch "";
     dvui.labelNoFmt(@src(), right, .{}, field.override(muted));
+}
+
+/// The status line in a flow's workspace: what the flow holds, its entry
+/// style, any message, then the editor's face and size.
+fn flowStatus() void {
+    const m = &doc.state.model;
+    const fid = m.spaces.items[doc.shown_space].galley;
+    var words: usize = 0;
+    var paragraphs: usize = 1;
+    var markup: []const u8 = "";
+    if (m.flowIndex(fid)) |fi| {
+        const f = m.flows.items[fi];
+        markup = f.markup.label();
+        for (f.items.items) |item| switch (item.what) {
+            .run => |r| {
+                var it = std.mem.tokenizeAny(u8, r.content, " \t\n");
+                while (it.next()) |_| words += 1;
+            },
+            .paragraph => paragraphs += 1,
+            else => {},
+        };
+    }
+    const field: dvui.Options = .{ .gravity_y = 0.5, .padding = .{ .x = 8, .w = 8, .y = 2, .h = 2 } };
+    const muted: dvui.Options = .{ .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.65) } };
+    var b1: [80]u8 = undefined;
+    statusSegment(std.fmt.bufPrint(&b1, "{d} word{s} · {d} paragraph{s}", .{ words, if (words == 1) "" else "s", paragraphs, if (paragraphs == 1) "" else "s" }) catch "", null, 11);
+    statusSegment(markup, null, 12);
+    var rb: [128]u8 = undefined;
+    statusSegment(std.fmt.bufPrint(&rb, "{s} · {d:.0} pt", .{ flow_view.view.flow_editor_face, flow_view.view.flow_editor_pt }) catch "", null, 13);
+    dvui.labelNoFmt(@src(), i18n.text(doc.state.status), .{}, field.override(.{ .expand = .horizontal }).override(muted));
 }
 
 // The log ------------------------------------------------------------------

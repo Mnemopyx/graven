@@ -151,20 +151,10 @@ pub fn flowProperties(id: layout.model.ObjectId) void {
     // (Mnemopyx, 15 Dec: Properties describe).
 }
 
-/// A flow's workspace's properties: the flow's, and the editor's text
-/// size (real points on the screen).
+/// A flow's workspace's properties: the flow's own. The editor's
+/// preferences (its text size, the entry style new flows start in) are
+/// Settings' (Mnemopyx, 2026-12-17: Properties describe the selection).
 pub fn galleyProperties(pi: Parent, ri: usize) void {
-    {
-        const saved = app.pushGroup("flow-editor");
-        defer app.popGroup(saved);
-        if (canvas_grids.numberProp(app.asElement("flow-editor.text-size"), flow_view.flow_editor_pt, 6, 48, 1)) |v| flow_view.setFlowEditorPt(@floatCast(v));
-        {
-            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 3 });
-            defer row.deinit();
-            app.propName(app.asElement("flow-editor.markup"));
-            if (markupChoice(@src(), flow_view.flow_editor_markup, 3)) |k| flow_view.setFlowEditorMarkup(k);
-        }
-    }
     if (doc.state.model.trackFlow(pi, ri)) |f| flowProperties(f.id);
 }
 
