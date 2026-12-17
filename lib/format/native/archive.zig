@@ -167,7 +167,7 @@ fn withBytes(comptime T: type, al: Allocator, items: []T, assets: *const std.Str
     }
 }
 
-fn putEntry(a: Allocator, man: *toml.Doc, n: usize, name: []const u8, kind: []const u8, id: ?u32, bytes: []const u8) Allocator.Error!void {
+fn putEntry(a: Allocator, man: *toml.Doc, n: usize, name: []const u8, kind: []const u8, id: ?u128, bytes: []const u8) Allocator.Error!void {
     var key_buf: [64]u8 = undefined;
     const k = struct {
         fn key(buf: []u8, i: usize, field: []const u8) []const u8 {
@@ -176,7 +176,7 @@ fn putEntry(a: Allocator, man: *toml.Doc, n: usize, name: []const u8, kind: []co
     }.key;
     try man.set(k(&key_buf, n, "name"), .{ .string = name });
     try man.set(k(&key_buf, n, "kind"), .{ .string = kind });
-    if (id) |v| try man.set(k(&key_buf, n, "id"), .{ .integer = v });
+    if (id) |v| try man.set(k(&key_buf, n, "id"), .{ .string = try std.fmt.allocPrint(a, "{x:0>32}", .{v}) });
     const h = hex(hashOf(bytes));
     try man.set(k(&key_buf, n, "sha256"), .{ .string = try a.dupe(u8, &h) });
 }
@@ -232,7 +232,12 @@ pub fn read(gpa: Allocator, a: Allocator, bytes: []const u8) Error!Read {
     if (v.integer < version) return error.TooOld;
     const mv = doc.get("model_version") orelse return error.BadManifest;
     if (mv != .integer) return error.BadManifest;
-    if (mv.integer < native.model_version) return error.TooOld;
+    // Model version 2 (before 2026-12-17): object IDs 32 bits wide, read
+    // so and made fresh once read (`native.narrow_ids`).
+    if (mv.integer < native.model_version - 1) return error.TooOld;
+    const narrow = mv.integer < native.model_version;
+    native.narrow_ids = narrow;
+    defer native.narrow_ids = false;
     // A newer Graven's file opens here unless it says this one can't
     // read it (`reads_from`, the oldest versions that can: raised only by
     // a change older readers would get wrong). What this one does not
@@ -258,16 +263,25 @@ pub fn read(gpa: Allocator, a: Allocator, bytes: []const u8) Error!Read {
         const got = hex(hashOf(data));
         if (!std.mem.eql(u8, want, &got)) return error.BadChecksum;
         if (std.mem.eql(u8, kind, "views")) {
-            views = try a.dupe(u8, data);
+            // Views name objects by ID: a narrow file's are dropped.
+            if (!narrow) views = try a.dupe(u8, data);
         } else if (std.mem.eql(u8, kind, "asset")) {
             try assets.put(s, try s.dupe(u8, got[0..]), data);
         } else {
             const idv = doc.get(std.fmt.bufPrint(&key_buf, "entry.{d}.id", .{n}) catch unreachable);
-            const id: ?u32 = if (idv) |x| (if (x == .integer) std.math.cast(u32, x.integer) else null) else null;
+            const id: ?u128 = if (idv) |x| switch (x) {
+                .integer => |iv| std.math.cast(u128, iv),
+                .string => |t| std.fmt.parseInt(u128, t, 16) catch null,
+                else => null,
+            } else null;
             try parts.append(s, .{ .kind = kind, .id = id, .bytes = data });
         }
     }
     var m = try native.decodeParts(gpa, parts.items);
+    if (narrow) native.freshIds(&m) catch |e| {
+        m.deinit();
+        return e;
+    };
     {
         errdefer m.deinit();
         const ma = m.arena.allocator();

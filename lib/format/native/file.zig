@@ -492,7 +492,11 @@ pub fn openFile(gpa: Allocator, bytes: []const u8) Error!Opened {
 fn openArchive(gpa: Allocator, bytes: []const u8) Error!Opened {
     var h: History = .init(gpa);
     errdefer h.deinit();
-    const r = archive.read(gpa, h.arena.allocator(), bytes) catch |err| return switch (err) {
+    // The metadata and views read into an arena of their own: `h.reset`
+    // empties the history's.
+    var read_arena: std.heap.ArenaAllocator = .init(gpa);
+    defer read_arena.deinit();
+    const r = archive.read(gpa, read_arena.allocator(), bytes) catch |err| return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         error.TooNew => error.TooNew,
         error.TooOld => error.TooOld,
@@ -509,7 +513,7 @@ fn openArchive(gpa: Allocator, bytes: []const u8) Error!Opened {
     h.markSaved();
     h.read_only = r.meta.read_only;
     try h.setMeta(r.meta.title, r.meta.description);
-    return .{ .model = m, .history = h, .views = r.views };
+    return .{ .model = m, .history = h, .views = try h.arena.allocator().dupe(u8, r.views) };
 }
 
 /// The document as an archive, as it stands now (the model, its history's

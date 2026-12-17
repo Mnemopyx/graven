@@ -920,7 +920,7 @@ fn sheetsIn(init: std.process.Init, path: []const u8) !void {
     var extra: std.ArrayList(layout.native.PartIn) = .empty;
     for (m.workbooks) |w| {
         if (std.mem.indexOfScalar(u32, nums.items, w.number) == null) continue;
-        for (w.model.sheets.items) |sh| try map.put(a, layout.model.workbookSheetId(w.number, sh.id), sh.id);
+        for (w.model.sheets.items) |sh| try map.put(a, sh.id, sh.id);
         for (try layout.native.encodeParts(a, w.model)) |pt| {
             if (std.mem.eql(u8, pt.kind, "sheets")) try extra.append(a, .{ .kind = pt.kind, .bytes = pt.bytes });
         }

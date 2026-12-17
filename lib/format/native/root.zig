@@ -58,11 +58,26 @@ pub const magic = "GNF\r\n\x1a\n\x01";
 pub const model_block = "MODL".*;
 /// 2: text styles became glyphic contexts (2026-11-16); version 1 files
 /// are not read (no migration was wanted).
-pub const model_version: u16 = 2;
+pub const model_version: u16 = 3;
 /// The oldest model version a reader must have for this one's files:
 /// raised only by a change older readers would get wrong (they keep what
 /// they do not know and write it back).
-pub const reads_from_model_version: u16 = 2;
+pub const reads_from_model_version: u16 = 3;
+
+/// While reading a file of model version 2: object IDs are 32 bits wide
+/// there (`freshIds` then gives every object a new one).
+pub threadlocal var narrow_ids: bool = false;
+
+/// Every object ID in `m` replaced by a fresh one, references alike (IDs
+/// are unique across a model): after reading a file of model version 2,
+/// whose IDs were counted (conversion, goes once the examples are
+/// re-saved).
+pub fn freshIds(m: *model.Model) Allocator.Error!void {
+    const gpa = m.arena.child_allocator;
+    var map: std.AutoHashMapUnmanaged(model.ObjectId, model.ObjectId) = .empty;
+    defer map.deinit(gpa);
+    try model.id_users.remapAll(model.Model, m, gpa, &map);
+}
 
 pub const Error = Allocator.Error || error{ BadFile, BadChecksum, Truncated, UnknownTag, NoModel, TooNew, TooOld, BadProgram, UnknownAction };
 
@@ -392,6 +407,7 @@ const Reader = struct {
                 }
                 return error.UnknownTag;
             } else {
+                if (T == model.ObjectId and narrow_ids) return @enumFromInt(try r.int(u32));
                 return @enumFromInt(try r.value(e.tag_type));
             },
             .optional => |o| return if ((try r.int(u8)) != 0) try r.value(o.child) else null,
@@ -641,7 +657,7 @@ fn ListItem(comptime fname: []const u8) type {
 pub const Part = struct {
     name: []u8,
     kind: []const u8,
-    id: ?u32 = null,
+    id: ?u128 = null,
     bytes: []u8,
 };
 
@@ -671,7 +687,7 @@ pub fn encodeParts(a: Allocator, m: *const model.Model) Allocator.Error![]Part {
         if (comptime !topList(fname)) continue;
         const Item = ListItem(fname);
         for (@field(m.*, fname).items, 0..) |item, i| {
-            const id: ?u32 = if (comptime @hasField(Item, "id") and @typeInfo(@FieldType(Item, "id")) == .@"enum") @intFromEnum(item.id) else null;
+            const id: ?u128 = if (comptime @hasField(Item, "id") and @typeInfo(@FieldType(Item, "id")) == .@"enum") @as(u128, @intFromEnum(item.id)) else null;
             const bytes = if (comptime Item == sheet_model_.LegendSheet) try sheetProgram(a, item) else blk: {
                 var iw: Writer = .{ .gpa = a };
                 try iw.value(Item, item);
@@ -773,7 +789,7 @@ fn runSheetAction(m: *model.Model, act: program.Action) Error!bool {
 }
 
 /// A part to read back: its kind and its bytes.
-pub const PartIn = struct { kind: []const u8, id: ?u32 = null, bytes: []const u8 };
+pub const PartIn = struct { kind: []const u8, id: ?u128 = null, bytes: []const u8 };
 
 /// A model from its parts (`encodeParts`'), in order, the document first;
 /// in a new model's arena. A part of a kind this reader does not know is

@@ -1,4 +1,4 @@
-model block version 2
+model block version 3
 
 model.Model struct
   sheet: model.Sheet
@@ -15,15 +15,15 @@ model.Model struct
   figures: []figure.Figure
   image_files: []model.ImageFile
   references3d: []model.Reference3d
-  blank_prototype: ?id u32
+  blank_prototype: ?id u128
   styles: []model.TextStyle
   paragraph_styles: []model.ParagraphStyle
   stroke_styles: []model.StrokeStyle
   connector_styles: []model.ConnectorStyle
   fill_styles: []model.FillStyle
-  current_fill: id u32
+  current_fill: id u128
   colours: []model.DocColour
-  current_stroke: id u32
+  current_stroke: id u128
   templates: []model.StyleTemplate
   cases: []model.Case
   flows: []model.Flow
@@ -35,7 +35,7 @@ model.Model struct
   processes: []model.Process
   materials: []manufacture.DocMaterial
   plans: []manufacture.Plan
-  active_plan: id u32
+  active_plan: id u128
   constraints: []model.Constraint
   measure_units: []model.MeasureUnit
   logic: model.LogicFile
@@ -91,7 +91,7 @@ style.Target struct
   cols: u32
 
 model.Space struct
-  id: id u32
+  id: id u128
   uid: id u128
   default_name: bool
   regions: []model.TileRegion
@@ -105,21 +105,21 @@ model.Space struct
   ref_planes: []model.RefPlane
   views: []model.Inset
   layers: []model.Layer
-  base_layer: id u32
+  base_layer: id u128
   images: []model.Image
   figure_places: []model.FigurePlace
   sketch_views: []model.SketchInset
   guides: []model.Guide
-  home: id u32
-  galley: id u32
+  home: id u128
+  galley: id u128
   page_layout: ?model.PageLayout
   page: ?model.PageOf
-  pages_of: id u32
+  pages_of: id u128
   overlays: model.Overlays
   grid_spacing: f64
 
 model.TileRegion struct
-  id: id u32
+  id: id u128
   uid: id u128
   w: f64
   h: f64
@@ -134,18 +134,18 @@ model.TileRegion struct
   shift: curve.Point
   stack: model.TileRegion.Side
   holds: model.OriginPoint
-  prototype: ?id u32
-  style: ?id u32
+  prototype: ?id u128
+  style: ?id u128
   path: []model.ControlPoint
   gap: f64
   leading: ?units.Quantity
   alignment: model.Align
-  flow: id u32
+  flow: id u128
   body: bool
-  caption: id u32
+  caption: id u128
   caption_copy: []model.Item
   caption_own: bool
-  dial: id u32
+  dial: id u128
   dial_tick: u32
   sheet_copy: ?bytes
 
@@ -195,7 +195,7 @@ model.Third enum
   | high
 
 model.ControlPoint struct
-  id: id u32
+  id: id u128
   along: f64
   across: f64
 
@@ -246,13 +246,13 @@ model.Item struct
   gap: f64
   bind: bool
   what: union
-    | tile: id u32
+    | tile: id u128
     | run: model.Run
     | hard_break: void
-    | paragraph: ?id u32
+    | paragraph: ?id u128
 
 model.Run struct
-  style: id u32
+  style: id u128
   content: bytes
   equation: bool
   marks: expr.Marks
@@ -268,22 +268,22 @@ expr.Marks struct
     | sub
 
 model.CanvasTable struct
-  id: id u32
+  id: id u128
   uid: id u128
   width: f64
   table: model.TileTable
   source: model.SheetRange
-  style: id u32
-  header_style: id u32
+  style: id u128
+  header_style: id u128
   alignments: []model.Align
 
 model.TileTable struct
-  id: id u32
+  id: id u128
   name: bytes
   place: model.FacePlace
   columns: []model.TableColumn
   rows: []f64
-  pen: id u32
+  pen: id u128
   rules: model.TableRules
   padding: f64
 
@@ -301,7 +301,7 @@ model.TableRules struct
   columns: bool
 
 model.SheetRange struct
-  sheet: id u32
+  sheet: id u128
   first_row: u32
   first_col: u32
   rows: u32
@@ -309,13 +309,13 @@ model.SheetRange struct
   header: bool
 
 model.Grid struct
-  id: id u32
+  id: id u128
   uid: id u128
   default_name: bool
   origin: curve.Point
   shape: model.GridShape
-  link: id u32
-  sketch: id u32
+  link: id u128
+  sketch: id u128
   array: ?arrays.Refs
   construction: ?root.Sketch
   at: curve.Point
@@ -600,7 +600,7 @@ connector.Connector struct
   held_end: bool
   radius: f64
   lead: f64
-  style: u32
+  style: u128
 
 connector.Kind enum
   | segments
@@ -682,17 +682,17 @@ geometry.Wire struct
 root.Sketch.PictureLink struct
   group: u32
   name: bytes
-  image: u64
+  image: u128
 
 model.Stamp struct
-  id: id u32
+  id: id u128
   name: bytes
-  prototype: id u32
+  prototype: id u128
   role: model.GridRole
   w: f64
   h: f64
   offset: curve.Point
-  sketch: id u32
+  sketch: id u128
   params: []model.TileParam
   xf: curve.Transform
   pivot: curve.Point
@@ -708,8 +708,8 @@ model.TileParam struct
   value: f64
 
 model.GridInstance struct
-  tile: id u32
-  stamp: id u32
+  tile: id u128
+  stamp: id u128
   col: u32
   row: u32
   cols: u32
@@ -723,12 +723,12 @@ curve.Box struct
   y1: f64
 
 model.Group struct
-  id: id u32
+  id: id u128
   uid: id u128
-  members: []id u32
+  members: []id u128
 
 model.Generated struct
-  id: id u32
+  id: id u128
   uid: id u128
   extension: bytes
   operation: bytes
@@ -736,23 +736,23 @@ model.Generated struct
   at: curve.Point
 
 model.PlacedModel struct
-  id: id u32
+  id: id u128
   uid: id u128
-  reference: id u32
+  reference: id u128
   turn: f64
   foot: [2]f64
 
 model.Projection struct
-  id: id u32
+  id: id u128
   uid: id u128
-  sketch: id u32
+  sketch: id u128
   origin: [3]f64
   x: [3]f64
   normal: [3]f64
   mode: model.ProjectionMode
   depth: ?f64
   raise: bool
-  targets: []id u32
+  targets: []id u128
   keep: ?model.FabColour
 
 model.ProjectionMode enum
@@ -777,7 +777,7 @@ model.Look struct
   metallic: f32
 
 model.RefPlane struct
-  id: id u32
+  id: id u128
   uid: id u128
   name: bytes
   origin: [3]f64
@@ -786,18 +786,18 @@ model.RefPlane struct
   size: f64
 
 model.Inset struct
-  id: id u32
+  id: id u128
   uid: id u128
-  source: id u32
+  source: id u128
   scale: f64
   window: ?curve.Box
 
 model.Layer struct
-  id: id u32
+  id: id u128
   uid: id u128
 
 model.Image struct
-  id: id u32
+  id: id u128
   uid: id u128
   w: f64
   h: f64
@@ -820,9 +820,9 @@ root.Format enum
   | pic
 
 model.FigurePlace struct
-  id: id u32
+  id: id u128
   uid: id u128
-  figure: id u32
+  figure: id u128
   w: f64
   h: f64
   margin: f64
@@ -876,12 +876,12 @@ curve.FillRule enum
   | evenodd
 
 model.SketchInset struct
-  id: id u32
+  id: id u128
   uid: id u128
-  sketch: id u32
+  sketch: id u128
 
 model.Guide struct
-  id: id u32
+  id: id u128
   uid: id u128
   angle: f64
   lock: model.GuideLock
@@ -897,7 +897,7 @@ model.PageLayout struct
   h: f64
 
 model.PageOf struct
-  article: id u32
+  article: id u128
   number: u32
 
 model.Overlays struct
@@ -916,10 +916,10 @@ model.OverlayState struct
   below: u16
 
 model.Panel struct
-  id: id u32
+  id: id u128
   uid: id u128
   default_name: bool
-  space: id u32
+  space: id u128
   w: f64
   h: f64
   regions: []model.TileRegion
@@ -929,9 +929,9 @@ model.Panel struct
   holds: model.OriginPoint
   default_margins: bool
   edge: ?model.PanelArt
-  sketch: id u32
+  sketch: id u128
   sketch_at: curve.Point
-  drawing: id u32
+  drawing: id u128
   islands: bool
   folds: []model.Fold
   tiles: []model.PanelTile
@@ -940,12 +940,12 @@ model.Panel struct
   construction: ?root.Sketch
   object: ?u32
   promoted: bool
-  holder: id u32
+  holder: id u128
   wrap: model.Wrap
   clearance: f64
 
 model.PanelArt struct
-  id: id u32
+  id: id u128
   name: bytes
   at: curve.Point
   shapes: []art.Shape
@@ -955,10 +955,10 @@ model.PanelArt struct
   holds: model.OriginPoint
   prim: art.Primitive
   cutout: bool
-  figure: id u32
+  figure: id u128
   border: model.FigureBorder
   sketch_ink: bool
-  tile: id u32
+  tile: id u128
   ink_w: f64
   xf: curve.Transform
   pivot: ?curve.Point
@@ -988,7 +988,7 @@ art.Linear struct
   end: root.Color
 
 art.ImagePaint struct
-  image: id u32
+  image: id u128
   uv: curve.Affine
   bleed: f64
   tint: root.Color
@@ -1028,14 +1028,14 @@ model.Fold struct
   gap: f64
 
 model.PanelTile struct
-  tile: id u32
+  tile: id u128
   at: curve.Point
 
 model.Fab struct
   thickness: f64
   layers: []model.FabLayer
   edges: []model.FabEdges
-  process: id u32
+  process: id u128
 
 model.FabLayer struct
   name: bytes
@@ -1058,7 +1058,7 @@ model.FabSource union
   | text: bytes
   | ink: bytes
   | fills: bytes
-  | sketch: id u32
+  | sketch: id u128
 
 model.FabFace struct
   layer: ?u32
@@ -1078,27 +1078,27 @@ model.FabEdges struct
   size: f64
 
 model.Tile struct
-  id: id u32
+  id: id u128
   designator: bytes
   w: f64
   h: f64
-  prototype: id u32
+  prototype: id u128
   removed: bool
   params: []model.TileParam
   flows: []model.TileFlow
   made: ?model.TileMade
 
 model.TileFlow struct
-  track: id u32
+  track: id u128
   items: []model.Item
 
 model.TileMade struct
-  sheet: id u32
-  row: id u32
+  sheet: id u128
+  row: id u128
   copy: u32
 
 model.TilePrototype struct
-  id: id u32
+  id: id u128
   uid: id u128
   body_inset: model.Sides
   face_inset: model.Sides
@@ -1112,8 +1112,8 @@ model.TilePrototype struct
   sketch: ?model.PrototypeSketch
   colours: []model.ColourSlot
   tables: []model.TileTable
-  back: id u32
-  back_of: id u32
+  back: id u128
+  back_of: id u128
   solids: []model.TileSolid
   on_panel: ?model.OnPanel
   depth: ?f64
@@ -1124,11 +1124,11 @@ model.TilePrototype struct
   baseline: ?f64
 
 model.TileTrack struct
-  id: id u32
+  id: id u128
   name: bytes
   place: model.FacePlace
   major: model.Major
-  style: id u32
+  style: id u128
   alignment: model.Align
   colour_slot: bytes
   colour: ?root.Color
@@ -1141,12 +1141,12 @@ model.Major enum
   | column
 
 model.TableCell struct
-  table: id u32
+  table: id u128
   row: u32
   col: u32
 
 model.SequenceCell struct
-  sheet: id u32
+  sheet: id u128
   row: u32
   col: u32
   advance: model.SequenceCell.Advance
@@ -1170,8 +1170,8 @@ art.Layer struct
   paint: art.Paint
 
 model.PrototypeSketch struct
-  id: id u32
-  from: id u32
+  id: id u128
+  from: id u128
   sketch: root.Sketch
   width_param: bytes
   height_param: bytes
@@ -1186,29 +1186,29 @@ model.ColourSlot struct
 model.TileSolid struct
   w: f64
   h: f64
-  reference: id u32
+  reference: id u128
   turn: f64
   slots: []model.PlaneSlot
 
 model.PlaneSlot struct
-  track: id u32
-  plane: id u32
+  track: id u128
+  plane: id u128
   centred: bool
 
 model.OnPanel struct
-  sketch: id u32
+  sketch: id u128
   art: []model.PanelArt
   box: curve.Box
 
 model.SketchItem struct
-  id: id u32
+  id: id u128
   uid: id u128
   default_name: bool
   sketch: root.Sketch
   version: u32
   shape: ?model.ShapeSketch
   accepted: ?root.Sketch
-  drawing: id u32
+  drawing: id u128
   captions: []model.SketchCaption
   dials: []model.SketchDial
   support: model.SketchSupport
@@ -1221,40 +1221,40 @@ model.ShapeSketch enum
   | hexagon
 
 model.SketchCaption struct
-  id: id u32
+  id: id u128
   name: bytes
   end: geometry.PointRef
   right: bool
-  style: id u32
+  style: id u128
   pitch: f64
   length: f64
-  base: id u32
+  base: id u128
   connector: u32
   held: ?curve.Point
 
 model.SketchDial struct
-  id: id u32
+  id: id u128
   object: u32
-  sheet: id u32
+  sheet: id u128
   column: bytes
   col: u64
-  style: id u32
+  style: id u128
   pitch: f64
   length: f64
   upright: bool
   offset: f64
 
 model.SketchSupport struct
-  panel: id u32
+  panel: id u128
   face: model.FabFace
 
 figure.Figure struct
-  id: id u32
+  id: id u128
   uid: id u128
   default_name: bool
   paths: []figure.Path
   source: bytes
-  sketch: id u32
+  sketch: id u128
   inks: []figure.Ink
   fills: []figure.Fill
   draft: []figure.Path
@@ -1301,12 +1301,12 @@ figure.Ink struct
   part: geometry.Part
   from: ?geometry.PointRef
   to: ?geometry.PointRef
-  style: id u32
+  style: id u128
 
 figure.Fill struct
   geoms: []u32
   pieces: []geometry.Piece
-  style: id u32
+  style: id u128
   enclosed: bool
   cell: ?figure.Fill.Cell
 
@@ -1321,7 +1321,7 @@ figure.Marks struct
   fills: []figure.Fill
 
 model.ImageFile struct
-  id: id u32
+  id: id u128
   name: bytes
   px_w: u32
   px_h: u32
@@ -1333,7 +1333,7 @@ model.ImageFile struct
   sha256: bytes
 
 model.Reference3d struct
-  id: id u32
+  id: id u128
   name: bytes
   path: bytes
   up: model.Up3d
@@ -1355,9 +1355,9 @@ model.Units3d enum
   | inch
 
 model.TextStyle struct
-  id: id u32
+  id: id u128
   uid: id u128
-  base: id u32
+  base: id u128
   cap_height: f64
   em_size: ?f64
   line_pitch: ?f64
@@ -1463,7 +1463,7 @@ param.Value union
   | name: bytes
 
 model.ParagraphStyle struct
-  id: id u32
+  id: id u128
   uid: id u128
   alignment: model.ParagraphAlign
   indent_start: f64
@@ -1473,7 +1473,7 @@ model.ParagraphStyle struct
   space_after: f64
   line_gap: f64
   tall: model.TallContent
-  next: ?id u32
+  next: ?id u128
   rule_above: model.ParagraphRule
   rule_below: model.ParagraphRule
 
@@ -1489,7 +1489,7 @@ model.TallContent enum
   | fixed
 
 model.ParagraphRule struct
-  pen: id u32
+  pen: id u128
   weight: ?units.Quantity
   offset: units.Quantity
   length: model.RuleLength
@@ -1500,15 +1500,15 @@ model.RuleLength enum
   | text
 
 model.StrokeStyle struct
-  id: id u32
+  id: id u128
   uid: id u128
   stroke: figure.Stroke
-  colour: id u32
+  colour: id u128
 
 model.ConnectorStyle struct
-  id: id u32
+  id: id u128
   uid: id u128
-  stroke: id u32
+  stroke: id u128
   start: model.ConnectorEnd
   end: model.ConnectorEnd
   size: f64
@@ -1522,12 +1522,12 @@ model.ConnectorEnd enum
   | bar
 
 model.FillStyle struct
-  id: id u32
+  id: id u128
   uid: id u128
   color: root.Color
   pattern: figure.Pattern
   cutout: bool
-  colour: id u32
+  colour: id u128
   slot: bytes
   finish: bytes
 
@@ -1542,17 +1542,17 @@ figure.Pattern.Hatch struct
   width: f64
 
 figure.Pattern.Image struct
-  image: id u32
+  image: id u128
   bleed: f64
   scale: f64
   offset: curve.Point
   turn: f64
 
 model.DocColour struct
-  id: id u32
+  id: id u128
   uid: id u128
   value: root.Value
-  sheet: id u32
+  sheet: id u128
   row: bytes
 
 root.Value union
@@ -1565,14 +1565,14 @@ root.Lab struct
   b: f64
 
 model.StyleTemplate struct
-  id: id u32
+  id: id u128
   uid: id u128
-  text: id u32
-  paragraph: ?id u32
+  text: id u128
+  paragraph: ?id u128
   leading: ?units.Quantity
 
 model.Case struct
-  id: id u32
+  id: id u128
   uid: id u128
   keys: []model.CaseKey
 
@@ -1599,7 +1599,7 @@ root.Row enum
 model.Sort union
   | text: bytes
   | tile: struct
-    prototype: ?id u32
+    prototype: ?id u128
     size: model.SortSize
     id: bytes
   | blank: struct
@@ -1611,18 +1611,18 @@ model.SortSize union
   | step: u8
 
 model.Flow struct
-  id: id u32
+  id: id u128
   name: bytes
   order: model.IdOrder.File
   content: model.IdOrder.File
-  paragraph: ?id u32
+  paragraph: ?id u128
   indent: f64
   items: []model.Item
   sources: []root.Source
-  style: id u32
-  paragraph_default: ?id u32
+  style: id u128
+  paragraph_default: ?id u128
   leading: ?units.Quantity
-  template: id u32
+  template: id u128
   first_order: bool
   markup: edit.Markup
 
@@ -1642,19 +1642,19 @@ edit.Markup enum
   | none
 
 model.Article struct
-  id: id u32
+  id: id u128
   name: bytes
-  layout: id u32
-  layout_left: id u32
-  flow: id u32
+  layout: id u128
+  layout_left: id u128
+  flow: id u128
   facing: bool
   pages: u32
   made_from: u64
 
 model.LegendSheet struct
-  id: id u32
+  id: id u128
   name: bytes
-  scope: id u32
+  scope: id u128
   grid: []model.SheetRow
   formats: []model.ColumnMeasure
   sources: []root.Source
@@ -1670,8 +1670,8 @@ model.LegendSheet struct
   facets: []facet.node.Node
 
 model.SheetRow struct
-  id: id u32
-  target: id u32
+  id: id u128
+  target: id u128
 
 model.ColumnMeasure struct
   kind: model.ColumnKind
@@ -1700,8 +1700,8 @@ model.RefKind enum
   | row
 
 model.SheetBuild struct
-  prototype: id u32
-  flow: id u32
+  prototype: id u128
+  flow: id u128
   quantity: bytes
 
 model.CellsFile struct
@@ -1740,7 +1740,7 @@ model.RefSpan struct
   flags: u8
 
 model.CellLink struct
-  id: id u32
+  id: id u128
   name: bytes
 
 model.KeptRange struct
@@ -1786,44 +1786,44 @@ facet.node.Area struct
   b: [2]id u128
 
 model.ParamLink struct
-  id: id u32
-  sketch: id u32
+  id: id u128
+  sketch: id u128
   object: u32
   param: u32
-  sheet: id u32
+  sheet: id u128
   row: bytes
   column: bytes
   applied: ?f64
 
 model.Binding struct
-  id: id u32
+  id: id u128
   target: model.BindTarget
   formula: model.Cell
   applied: ?f64
 
 model.BindTarget union
   | param: struct
-    sketch: id u32
+    sketch: id u128
     object: u32
     param: u32
   | slot: struct
-    prototype: id u32
-    track: id u32
-  | track: id u32
+    prototype: id u128
+    track: id u128
+  | track: id u128
   | dial: struct
-    sketch: id u32
+    sketch: id u128
     object: u32
   | tile_slot: struct
-    tile: id u32
-    track: id u32
+    tile: id u128
+    track: id u128
 
 model.Generator struct
-  id: id u32
-  sheet: id u32
+  id: id u128
+  sheet: id u128
   build: model.SheetBuild
 
 model.Process struct
-  id: id u32
+  id: id u128
   profile: process.Profile
 
 process.Profile struct
@@ -1912,7 +1912,7 @@ process.Band struct
   fail: f64
 
 manufacture.DocMaterial struct
-  id: id u32
+  id: id u128
   material: manufacture.Material
 
 manufacture.Material struct
@@ -1945,21 +1945,21 @@ manufacture.Surface enum
   | solder_mask
 
 manufacture.Plan struct
-  id: id u32
+  id: id u128
   name: bytes
   tolerance: f64
   parts: []manufacture.Part
   operations: []manufacture.Operation
 
 manufacture.Part struct
-  panel: id u32
-  material: id u32
+  panel: id u128
+  material: id u128
   leaves: bool
   wrap: f64
 
 manufacture.Operation struct
   name: bytes
-  process: id u32
+  process: id u128
   targets: []manufacture.Target
   passes: u32
   tabs: manufacture.Tabs
@@ -1967,7 +1967,7 @@ manufacture.Operation struct
   bed: ?manufacture.BedLayout
 
 manufacture.Target struct
-  panel: id u32
+  panel: id u128
   layer: bytes
   colour: ?model.FabColour
 
@@ -1976,7 +1976,7 @@ manufacture.Tabs struct
   width: f64
 
 manufacture.Imposition struct
-  sheets: []id u32
+  sheets: []id u128
   media: manufacture.Media
   landscape: bool
   method: manufacture.CutMethod
@@ -1985,10 +1985,10 @@ manufacture.Imposition struct
   turn: bool
   backs: manufacture.BackFlip
   back_offset: curve.Point
-  panels: []id u32
+  panels: []id u128
   join: manufacture.Join
   overlap: f64
-  article: id u32
+  article: id u128
   binding: manufacture.Binding
   paper: f64
 
@@ -2017,12 +2017,12 @@ manufacture.Binding enum
   | cut_and_stack
 
 manufacture.BedLayout struct
-  sheets: []id u32
+  sheets: []id u128
   margin: f64
   spacing: f64
 
 model.Constraint struct
-  id: id u32
+  id: id u128
   kind: enum
     | offset
     | equal_size
@@ -2032,11 +2032,11 @@ model.Constraint struct
   side: f64
   driving: bool
   place: dimension.Placement
-  peers: []id u32
+  peers: []id u128
   shared: f64
 
 model.ConstraintEnd struct
-  object: id u32
+  object: id u128
   feature: model.Feature
   point: ?geometry.PointRef
 

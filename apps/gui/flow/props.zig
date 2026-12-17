@@ -108,7 +108,7 @@ pub fn flowProperties(id: layout.model.ObjectId) void {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
         defer row.deinit();
         app.propName("Name");
-        if (accepted.textField(@src(), f.name, .{ .expand = .horizontal, .id_extra = @backingInt(id) }, .{}, accepted.nonEmpty)) |name| app.act(.renameFlow, .{ id, name }) catch {};
+        if (accepted.textField(@src(), f.name, .{ .expand = .horizontal, .id_extra = @truncate(@backingInt(id)) }, .{}, accepted.nonEmpty)) |name| app.act(.renameFlow, .{ id, name }) catch {};
     }
     // Its entry style, chosen when it was made: changing it would be a
     // translation (Mnemopyx, 15 Dec), so it is shown, not offered.

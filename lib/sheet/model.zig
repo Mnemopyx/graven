@@ -927,19 +927,6 @@ pub const LinkedSheet = struct {
     sheet: *const LegendSheet,
 };
 
-/// The ID here of row `row` of a sheet lent by part `part`: the top bit
-/// set (this part's own IDs never reach it), the part's name hashed into
-/// the next 11 bits, the row's own ID in the low 20. The same in every
-/// session, so a cell's link to it is saved like any other.
-pub fn linkedRowId(part: []const u8, row: ObjectId) ObjectId {
-    const h: u32 = @truncate(std.hash.Wyhash.hash(0x5eed, part));
-    return @fromBackingInt(0x8000_0000 | ((h & 0x7ff) << 20) | (@backingInt(row) & 0xf_ffff));
-}
-
-pub fn isLinkedId(id: ObjectId) bool {
-    return @backingInt(id) & 0x8000_0000 != 0;
-}
-
 pub const CellLink = struct {
     id: ObjectId = .none,
     name: []const u8 = "",

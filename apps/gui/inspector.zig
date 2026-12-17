@@ -77,9 +77,9 @@ var indexed_model: ?*const Model = null;
 var indexed_rev: u64 = std.math.maxInt(u64);
 /// Every object with an ID: where it is, and its name.
 const Found = struct { path: []const u8, name: []const u8 };
-var ids: std.AutoHashMapUnmanaged(u32, Found) = .empty;
+var ids: std.AutoHashMapUnmanaged(u128, Found) = .empty;
 /// Every field holding an ID (other than an object's own), by the ID.
-var refs: std.AutoHashMapUnmanaged(u32, std.ArrayList([]const u8)) = .empty;
+var refs: std.AutoHashMapUnmanaged(u128, std.ArrayList([]const u8)) = .empty;
 /// Heap bytes per display key, for this revision.
 var sizes: std.AutoHashMapUnmanaged(u64, usize) = .empty;
 

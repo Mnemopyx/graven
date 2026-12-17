@@ -1043,7 +1043,7 @@ pub fn sheetView(v: u8) void {
         var te = dvui.textEntry(@src(), .{}, .{ .rect = nat, .font = cell_font, .id_extra = v, .margin = .{}, .padding = .{ .x = 3, .w = 3 }, .border = .all(2), .color_border = .{ .color = focus }, .background = true, .color_fill = .{ .color = dvui.Color.white }, .color_text = .{ .color = cell_ink } });
         defer te.deinit();
         sheet_editor_id = te.data().id;
-        const here = (@as(u64, d.row) << 16) | d.col | (@as(u64, @backingInt(id)) << 32);
+        const here = (@as(u64, d.row) << 16) | d.col | (@as(u64, @as(u32, @truncate(@backingInt(id)))) << 32);
         if (sheet_focus_for != here) {
             sheet_focus_for = here;
             te.textSet(d.text(), false);

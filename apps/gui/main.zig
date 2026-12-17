@@ -5198,9 +5198,9 @@ fn bringInWorkbooks(from: []const u8) void {
     const gpa = doc.state.gpa;
     const a = dvui.currentWindow().arena();
     const m = &doc.state.model;
-    var nums: std.ArrayList(u32) = .empty;
-    m.workbookNumbers(a, &nums) catch return;
-    if (nums.items.len == 0) return;
+    var want: std.ArrayList(layout.model.ObjectId) = .empty;
+    m.foreignSheets(a, &want) catch return;
+    if (want.items.len == 0) return;
     const src_dir = graven_project.folderOf(gpa, dvui.io, from) orelse return;
     defer gpa.free(src_dir);
     const pf = std.fs.path.join(a, &.{ src_dir, graven_project.file_name }) catch return;
@@ -5208,10 +5208,8 @@ fn bringInWorkbooks(from: []const u8) void {
     var src = graven_project.parse(gpa, text, null) catch return;
     defer src.deinit();
     var moved: usize = 0;
-    for (nums.items) |n| {
-        const pt = for (src.parts.items) |pt| {
-            if (pt.number == n and pt.kind == .workbook) break pt;
-        } else continue;
+    for (src.parts.items) |pt| {
+        if (pt.kind != .workbook) continue;
         const src_path = std.fs.path.join(a, &.{ src_dir, pt.file }) catch continue;
         const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, src_path, gpa, .limited(1 << 30)) catch continue;
         defer gpa.free(bytes);
@@ -5220,6 +5218,10 @@ fn bringInWorkbooks(from: []const u8) void {
             opened.model.deinit();
             opened.history.deinit();
         }
+        const named = for (opened.model.sheets.items) |sh| {
+            if (std.mem.indexOfScalar(layout.model.ObjectId, want.items, sh.id) != null) break true;
+        } else false;
+        if (!named) continue;
         opened.history.read_only = false;
         const out = history.archiveBytes(&opened.history, &opened.model, gpa) catch continue;
         defer gpa.free(out);
@@ -5227,7 +5229,6 @@ fn bringInWorkbooks(from: []const u8) void {
         if (!writeWhole(target, out)) continue;
         const k = project.addPart(projectRelative(a, target)) catch continue;
         project.parts.items[k].kind = .workbook;
-        m.renumberWorkbook(n, project.parts.items[k].number) catch {};
         moved += 1;
     }
     if (moved == 0) return;
@@ -5930,7 +5931,7 @@ pub fn setSlotText(key: ?u64, tile: layout.model.TileId, track: layout.model.Obj
 /// the workbook opened if it is not (a tab of its own), the cell edited
 /// there, in its history, and this part made current again.
 fn typeIntoWorkbook(bc: layout.model.Model.BoundCell, text: []const u8) history.Error!void {
-    const wsi = layout.model.Model.workbookSheetOf(bc.sheet) orelse return error.Sealed;
+    const wsi = doc.state.model.workbookSheetOf(bc.sheet) orelse return error.Sealed;
     const back = doc.curPartId();
     const pt = for (project.parts.items) |pt| {
         if (pt.number == wsi.number) break pt;
@@ -6892,7 +6893,7 @@ fn extensionView(v: u8) void {
     // Which extension it shows is chosen from the ribbon's Extensions
     // key (its pull-down), not here (the owner, 2026-12-07).
     wasm_widgets.app = app_host;
-    wasm_widgets.bodyOf(index, tell, gen_objects.extMade, null);
+    wasm_widgets.bodyOf(@intCast(index), tell, gen_objects.extMade, null);
 }
 
 /// Moves the chosen generated object the way an arrow points, by the
@@ -8903,12 +8904,12 @@ pub fn openInWindow(leaf: u8, view: docviews.View, space: usize, preview: bool) 
 }
 
 /// A space's ID as a view's target, and back.
-pub fn spaceTarget(space: usize) u32 {
+pub fn spaceTarget(space: usize) u128 {
     if (space >= doc.state.model.spaces.items.len) return 0;
     return @backingInt(doc.state.model.spaces.items[space].id);
 }
 
-fn targetSpace(target: u32) usize {
+fn targetSpace(target: u128) usize {
     for (doc.state.model.spaces.items, 0..) |sp, i| if (@backingInt(sp.id) == target) return i;
     return 0;
 }
@@ -10614,13 +10615,13 @@ fn updateModeStack() void {
 /// The labels' sheets: the open document's text sheets.
 const label_sheets: ui_labels.Sheets = .{ .ctx = undefined, .find = labelSheetFind, .cell = labelSheetCell };
 
-pub fn labelSheetFind(_: *anyopaque, name: []const u8) ?u64 {
+pub fn labelSheetFind(_: *anyopaque, name: []const u8) ?u128 {
     for (doc.state.model.sheets.items) |sh| if (sh.texts and std.mem.eql(u8, sh.name, name)) return @backingInt(sh.id);
     return null;
 }
 
-fn labelSheetCell(_: *anyopaque, id: u64, row: []const u8, column: ?[]const u8) ?[]const u8 {
-    const si = doc.state.model.sheetIndex(@fromBackingInt(@intCast(@as(u32, @intCast(id))))) orelse return null;
+fn labelSheetCell(_: *anyopaque, id: u128, row: []const u8, column: ?[]const u8) ?[]const u8 {
+    const si = doc.state.model.sheetIndex(@fromBackingInt(id)) orelse return null;
     const sh = &doc.state.model.sheets.items[si];
     const col: usize = if (column) |c| blk: {
         if (c.len == 0) break :blk 0;
@@ -13298,12 +13299,19 @@ pub fn stepFont(next: bool) void {
 }
 
 /// An object id as a button's argument, and back.
+/// IDs are 128 bits and a button's argument 32: an ID given as an
+/// argument is kept in `id_args` (each once), its place there the argument.
+var id_args: std.ArrayList(ObjectId) = .empty;
+
 pub fn idArg(id: ObjectId) i32 {
-    return @bitCast(@backingInt(id));
+    if (std.mem.indexOfScalar(ObjectId, id_args.items, id)) |k| return @intCast(k);
+    id_args.append(std.heap.page_allocator, id) catch return -1;
+    return @intCast(id_args.items.len - 1);
 }
 
 pub fn argId(arg: i32) ObjectId {
-    return @fromBackingInt(@intCast(@as(u32, @bitCast(arg))));
+    if (arg < 0 or arg >= id_args.items.len) return .none;
+    return id_args.items[@intCast(arg)];
 }
 
 /// The space whose layers the context shows: a frame's, else the canvas.
@@ -14180,7 +14188,7 @@ fn tileProperties(id: TileId) !void {
         var te = dvui.textEntry(@src(), .{ .text_initial = text, .multiline = true }, .{
             .expand = .horizontal,
             .min_size_content = .{ .h = 40 },
-            .id_extra = @as(usize, @backingInt(id)) * 64 + k,
+            .id_extra = @as(usize, @truncate(@backingInt(id))) *% 64 +% k,
         });
         // Taken when the field is left (Enter is a line break here).
         const offered = accepted.accept(te, text);
@@ -14399,7 +14407,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
             // The project's workbooks' sheets (sheets live in projects).
             for (m.workbooks) |w| for (w.model.sheets.items) |sh| {
                 names.append(ar, std.fmt.allocPrint(ar, "sheet {s} in {s} by number", .{ sh.name, w.name }) catch sh.name) catch return;
-                ids.append(ar, layout.model.workbookSheetId(w.number, sh.id)) catch return;
+                ids.append(ar, sh.id) catch return;
             };
             var choice: usize = 0;
             if (tt.sequence) |sc| for (ids.items, 0..) |x, xi| {
@@ -14852,7 +14860,7 @@ fn plinkSheets(ar: std.mem.Allocator, names: *std.ArrayList([]const u8), ids: *s
     // The project's workbooks' sheets (sheets live in projects).
     for (m.workbooks) |w| for (w.model.sheets.items) |sh| {
         names.append(ar, std.fmt.allocPrint(ar, "{s} (in {s})", .{ sh.name, w.name }) catch return) catch return;
-        ids.append(ar, layout.model.workbookSheetId(w.number, sh.id)) catch return;
+        ids.append(ar, sh.id) catch return;
         builtins.append(ar, "") catch return;
     };
     for (layout.datasheets.builtins) |b| {
@@ -15275,7 +15283,7 @@ fn dialProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
     for (doc.state.model.workbooks) |w| srcs.append(ar, .{ .sheets = w.model.sheets.items, .book = w.name, .number = w.number }) catch return;
     for (srcs.items) |src| for (src.sheets) |sh| for (0..sh.columnCount()) |ci| {
         const col = sh.titleCell(ci);
-        const id = if (src.number == 0) sh.id else layout.model.workbookSheetId(src.number, sh.id);
+        const id = sh.id;
         const label = (if (src.number == 0)
             std.fmt.allocPrint(ar, "{s}: {s}", .{ sh.name, col.text })
         else
@@ -16236,7 +16244,7 @@ fn fixInstallFont(p: *const Problem) void {
     fontwin.openFor(st, true);
 }
 
-fn problemKey(kind: ProblemKind, parts: []const u64, name: []const u8) u64 {
+fn problemKey(kind: ProblemKind, parts: []const u128, name: []const u8) u64 {
     var h = std.hash.Wyhash.init(@as(u64, @backingInt(kind)) + 1);
     h.update(std.mem.sliceAsBytes(parts));
     h.update(name);
@@ -16274,7 +16282,7 @@ pub fn refreshProblems() void {
         var areas: std.ArrayList(ProblemArea) = .empty;
         for (where) |w| for (w.placed.labels) |l| if (l.style == sub.style) areas.append(a, .{ .parent = w.parent, .box = sheet_view.onSheet(w.parent, l.box) }) catch {};
         const text = std.fmt.allocPrint(a, "Font {s} {s} is not installed (style “{s}”): set {s}.", .{ sub.wanted.family, sub.wanted.style, styleName(sub.style), if (sub.got) |g| std.fmt.allocPrint(a, "in {s} {s} instead", .{ g.family, g.style }) catch "in another style" else "in the default face instead" }) catch continue;
-        list.append(a, .{ .kind = .missing_font, .key = problemKey(.missing_font, &.{@backingInt(sub.style)}, std.fmt.allocPrint(a, "{s}/{s}", .{ sub.wanted.family, sub.wanted.style }) catch ""), .level = .warning, .text = text, .style = sub.style, .areas = areas.items }) catch {};
+        list.append(a, .{ .kind = .missing_font, .key = problemKey(.missing_font, &.{@truncate(@backingInt(sub.style))}, std.fmt.allocPrint(a, "{s}/{s}", .{ sub.wanted.family, sub.wanted.style }) catch ""), .level = .warning, .text = text, .style = sub.style, .areas = areas.items }) catch {};
     };
     // Text with characters no face has: one problem per text.
     for (where) |w| {
@@ -16292,7 +16300,7 @@ pub fn refreshProblems() void {
                 .space => |si| si,
                 .panel => |pi| pi + (1 << 32),
             };
-            const subject: u64 = if (iss.tile) |t| @backingInt(t) else (iss.item orelse 0) + ((iss.region orelse 0) << 24);
+            const subject: u64 = if (iss.tile) |t| @truncate(@backingInt(t)) else (iss.item orelse 0) + ((iss.region orelse 0) << 24);
             const text = std.fmt.allocPrint(a, "Characters no font has, in text set in style “{s}”: drawn as boxes.", .{if (style) |s| styleName(s) else "?"}) catch continue;
             list.append(a, .{ .kind = .missing_glyph, .key = problemKey(.missing_glyph, &.{ pk, subject, iss.slot orelse 0 }, ""), .level = .warning, .text = text, .style = style, .areas = areas.items }) catch {};
         }
@@ -16348,7 +16356,7 @@ pub fn refreshProblems() void {
                 areas.append(a, .{ .parent = w.parent, .box = sheet_view.onSheet(w.parent, iss.box orelse panel.folds[fi].band(panel.w, panel.h)) }) catch {};
                 const what = if (iss.tile) |t| doc.state.model.tileConst(t).designator else "a text";
                 const text = std.fmt.allocPrint(a, "Text of {s} on panel “{s}” lies in a fold's hinge gap: on a folding board it falls on the crease.", .{ what, doc.state.model.nameOf(panel) }) catch continue;
-                const subject: u64 = if (iss.tile) |t| @backingInt(t) else (iss.region orelse 0) + (1 << 40);
+                const subject: u128 = if (iss.tile) |t| @backingInt(t) else (iss.region orelse 0) + (1 << 40);
                 list.append(a, .{ .kind = .fold_gap, .key = problemKey(.fold_gap, &.{ pk, subject, iss.slot orelse 0, fi }, ""), .level = .warning, .text = text, .parent = w.parent, .tile = iss.tile, .areas = areas.items }) catch {};
                 continue;
             }

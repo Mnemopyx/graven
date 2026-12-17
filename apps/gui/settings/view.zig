@@ -68,7 +68,7 @@ const sections = std.enums.values(Section);
 
 fn sectionOf(v: u8) Section {
     const t = app.vl.views[v].target;
-    return if (t < sections.len) sections[t] else .general;
+    return if (t < sections.len) sections[@intCast(t)] else .general;
 }
 
 /// Opens Settings at `section` (else where it was) in the active window:

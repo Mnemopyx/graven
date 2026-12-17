@@ -141,3 +141,91 @@ fn holds(comptime T: type, comptime depth: usize) bool {
         else => false,
     };
 }
+
+/// Every `ObjectId` in model `m` replaced by a fresh one, the same old
+/// ID always by the same new one (`map`, old to new): references follow
+/// what they name, as IDs are unique across a model. Walks every field
+/// the native format writes, tables written by a hook of their own too.
+pub fn remapAll(comptime M: type, m: *M, gpa: std.mem.Allocator, map: *std.AutoHashMapUnmanaged(ObjectId, ObjectId)) std.mem.Allocator.Error!void {
+    @setEvalBranchQuota(1_000_000);
+    var r: Remap = .{ .gpa = gpa, .map = map };
+    const s = @typeInfo(M).@"struct";
+    inline for (s.field_names, s.field_types) |fname, ftype| {
+        const skip = comptime blk: {
+            for (skipped) |n| if (std.mem.eql(u8, n, fname)) break :blk true;
+            break :blk false;
+        };
+        if (!skip) try remap(ftype, &@field(m, fname), &r);
+    }
+}
+
+const Remap = struct {
+    gpa: std.mem.Allocator,
+    map: *std.AutoHashMapUnmanaged(ObjectId, ObjectId),
+};
+
+fn remap(comptime T: type, p: *T, r: *Remap) std.mem.Allocator.Error!void {
+    if (T == ObjectId) {
+        if (p.* == .none) return;
+        const got = try r.map.getOrPut(r.gpa, p.*);
+        if (!got.found_existing) got.value_ptr.* = .fresh();
+        p.* = got.value_ptr.*;
+        return;
+    }
+    if (comptime !remapHolds(T, 0)) return;
+    switch (@typeInfo(T)) {
+        .optional => |o| if (p.*) |*x| try remap(o.child, x, r),
+        .array => |arr| for (p) |*x| try remap(arr.child, x, r),
+        .pointer => |ptr| {
+            if (ptr.size != .slice or ptr.child == u8) return;
+            const items = @constCast(p.*);
+            for (items) |*x| try remap(ptr.child, x, r);
+        },
+        .@"union" => |u| {
+            if (u.tag_type == null) return;
+            switch (p.*) {
+                inline else => |*payload| try remap(@TypeOf(payload.*), payload, r),
+            }
+        },
+        .@"struct" => |s| {
+            if (comptime isList(T)) {
+                const Item = @typeInfo(@FieldType(T, "items")).pointer.child;
+                for (p.items) |*x| try remap(Item, x, r);
+                return;
+            }
+            if (comptime isMap(T)) {
+                var it = p.valueIterator();
+                while (it.next()) |v| try remap(@TypeOf(v.*), v, r);
+                return;
+            }
+            inline for (s.field_names, s.field_types) |fname, ftype| try remap(ftype, &@field(p, fname), r);
+        },
+        else => {},
+    }
+}
+
+fn isMap(comptime T: type) bool {
+    return @typeInfo(T) == .@"struct" and @hasDecl(T, "KV") and @hasDecl(T, "valueIterator");
+}
+
+fn remapHolds(comptime T: type, comptime depth: usize) bool {
+    if (T == ObjectId) return true;
+    if (depth > 24) return true;
+    return switch (@typeInfo(T)) {
+        .optional => |o| remapHolds(o.child, depth + 1),
+        .array => |arr| remapHolds(arr.child, depth + 1),
+        .pointer => |ptr| ptr.size == .slice and ptr.child != u8 and remapHolds(ptr.child, depth + 1),
+        .@"union" => |u| blk: {
+            if (u.tag_type == null) break :blk false;
+            for (u.field_types) |ft| if (remapHolds(ft, depth + 1)) break :blk true;
+            break :blk false;
+        },
+        .@"struct" => |s| blk: {
+            if (isList(T)) break :blk remapHolds(@typeInfo(@FieldType(T, "items")).pointer.child, depth + 1);
+            if (isMap(T)) break :blk remapHolds(@FieldType(T.KV, "value"), depth + 1);
+            for (s.field_types) |ft| if (remapHolds(ft, depth + 1)) break :blk true;
+            break :blk false;
+        },
+        else => false,
+    };
+}

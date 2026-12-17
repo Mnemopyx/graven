@@ -38,7 +38,7 @@ pub const View = struct {
     kind: Kind = .canvas,
     /// A canvas: its space's ID; a sheet: the sheet's; a manufacturing
     /// view: its plan's.
-    target: u32 = 0,
+    target: u128 = 0,
     cx: f64 = 0,
     cy: f64 = 0,
     ppm: f64 = 0,
@@ -448,7 +448,7 @@ pub const Layout = struct {
     }
 
     /// The open views of part `part` showing `kind` `target`, into `out`.
-    pub fn viewsOf(l: *const Layout, part: u32, kind: Kind, target: u32, out: []u8) []u8 {
+    pub fn viewsOf(l: *const Layout, part: u32, kind: Kind, target: u128, out: []u8) []u8 {
         var n: usize = 0;
         for (0..max_views) |i| if (l.open[i] and l.views[i].part == part and l.views[i].kind == kind and l.views[i].target == target and n < out.len) {
             out[n] = @intCast(i);

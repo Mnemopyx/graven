@@ -81,7 +81,7 @@ pub fn generatedProperties(id: ObjectId) void {
         };
     };
     const op = wasm_widgets.operation(index, oi) orelse return;
-    const h = std.hash.Wyhash.hash(@backingInt(id), g.args);
+    const h = std.hash.Wyhash.hash(@truncate(@backingInt(id) ^ (@backingInt(id) >> 64)), g.args);
     if (gen_props_loaded != h) {
         wasm_widgets.loadArgs(index, oi, g.args);
         gen_props_loaded = h;
@@ -97,7 +97,7 @@ pub fn generatedProperties(id: ObjectId) void {
     if (wasm_widgets.currentArgs(&buf, index, oi)) |args| {
         if (!std.mem.eql(u8, args, g.args) and dvui.captureMouseGet(null) == null) {
             _ = app.act(.setGeneratedArgs, .{ id, args }) catch app.tell("It could not be changed. ");
-            if (doc.state.model.generatedPtr(id)) |ng| gen_props_loaded = std.hash.Wyhash.hash(@backingInt(id), ng.args);
+            if (doc.state.model.generatedPtr(id)) |ng| gen_props_loaded = std.hash.Wyhash.hash(@truncate(@backingInt(id) ^ (@backingInt(id) >> 64)), ng.args);
         }
     }
     const gnow = doc.state.model.generatedPtr(id) orelse return;

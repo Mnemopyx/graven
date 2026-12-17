@@ -147,11 +147,11 @@ pub const Value = union(enum) {
 pub const Sheets = struct {
     ctx: *anyopaque,
     /// The ID of the text sheet named `name`, if there is one.
-    find: *const fn (ctx: *anyopaque, name: []const u8) ?u64,
+    find: *const fn (ctx: *anyopaque, name: []const u8) ?u128,
     /// The cell of row `row` of sheet `id` in column `column` (by its
     /// name; null: the column the sheet shows); null when the sheet, the
     /// row or the column is not there. An empty cell is "".
-    cell: *const fn (ctx: *anyopaque, id: u64, row: []const u8, column: ?[]const u8) ?[]const u8,
+    cell: *const fn (ctx: *anyopaque, id: u128, row: []const u8, column: ?[]const u8) ?[]const u8,
 };
 
 /// The sheet looked for when nothing names one.
@@ -168,7 +168,7 @@ pub const Store = struct {
     /// sheet's shown column.
     language: ?[]const u8 = null,
     /// Sheets found by name, held by ID from then on.
-    held: std.StringHashMapUnmanaged(u64) = .empty,
+    held: std.StringHashMapUnmanaged(u128) = .empty,
 
     pub fn deinit(s: *Store) void {
         s.clear();
@@ -256,7 +256,7 @@ pub const Store = struct {
     }
 
     /// The sheet named `name`: found once, then held by its ID.
-    fn sheetId(s: *Store, name: []const u8, sh: Sheets) ?u64 {
+    fn sheetId(s: *Store, name: []const u8, sh: Sheets) ?u128 {
         if (s.held.get(name)) |id| return id;
         const id = sh.find(sh.ctx, name) orelse return null;
         const k = s.gpa.dupe(u8, name) catch return id;
@@ -293,12 +293,12 @@ const Fake = struct {
     const cols = [_][]const u8{ "Default", "de", "fr" };
     const rows = [_][3][]const u8{ .{ "Save", "Sichern", "" }, .{ "Open", "", "Ouvrir" } };
 
-    fn find(ctx: *anyopaque, name: []const u8) ?u64 {
+    fn find(ctx: *anyopaque, name: []const u8) ?u128 {
         const f: *Fake = @ptrCast(@alignCast(ctx));
         f.finds += 1;
         return if (std.mem.eql(u8, name, f.name)) 7 else null;
     }
-    fn cell(ctx: *anyopaque, id: u64, row: []const u8, column: ?[]const u8) ?[]const u8 {
+    fn cell(ctx: *anyopaque, id: u128, row: []const u8, column: ?[]const u8) ?[]const u8 {
         const f: *Fake = @ptrCast(@alignCast(ctx));
         if (id != 7) return null;
         const r: usize = if (std.mem.eql(u8, row, "a")) 0 else if (std.mem.eql(u8, row, "b")) 1 else return null;
