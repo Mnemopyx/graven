@@ -216,7 +216,7 @@ pub const WriteError = Error || error{
 fn appendSegment(gpa: Allocator, out: *std.ArrayList(u8), base: u64, previous: u32, who: Writer, now: i64, first: usize, entries: []const Entry, log_len: usize, saved: bool, views: []const u8, h: *const History) Allocator.Error!struct { at: u64, crc: u32 } {
     const at = out.items.len;
     const seg: Segment = .{ .writer = who.id, .device = who.device, .time = now, .tool = who.tool, .first = first, .entries = entries, .views = views, .read_only = h.read_only, .title = h.title, .description = h.description };
-    const payload = try native.encodeCopy(gpa, Segment, seg);
+    const payload = try native.encodeValue(gpa, Segment, seg);
     defer gpa.free(payload);
     try native.appendBlock(gpa, out, segment_block, segment_version, payload);
     const block = out.items[at..];
@@ -414,7 +414,7 @@ pub fn openFile(gpa: Allocator, bytes: []const u8) Error!Opened {
                 damaged = true;
                 break;
             }
-            pending = native.decodeCopy(a, Segment, b.payload) catch {
+            pending = native.decodeValue(a, Segment, b.payload) catch {
                 damaged = true;
                 break;
             };

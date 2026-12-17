@@ -632,7 +632,7 @@ fn dump(init: std.process.Init, path: []const u8, with_log: bool) !void {
             if (std.mem.eql(u8, &b.kind, &layout.history.segment_block) and b.version >= 2) {
                 var arena: std.heap.ArenaAllocator = .init(gpa);
                 defer arena.deinit();
-                if (layout.native.decodeCopy(arena.allocator(), layout.history.Segment, b.payload)) |seg| {
+                if (layout.native.decodeValue(arena.allocator(), layout.history.Segment, b.payload)) |seg| {
                     try w.writeAll("segment: writer ");
                     try printWriter(w, seg.writer);
                     try w.print(" on \"{s}\" at {d} ({s}): entries {d} to {d}\n", .{ seg.device, seg.time, seg.tool, seg.first, seg.first + seg.entries.len });

@@ -121,8 +121,8 @@ pub const Error = Model.Error || native.Error;
 /// constrain follows (see `constrain`).
 pub fn apply(m: *Model, op: Op) Error!void {
     try applyOnly(m, op);
-    // Core IDs for what it made, as the first time (`Model.giveUids`).
-    _ = try m.giveUids();
+    // Core IDs for what it made, as the first time (`Model.giveIds`).
+    _ = try m.giveIds();
     try m.syncLogic();
     // The keys show their sheets, whatever the op changed.
     try m.syncSheets();
@@ -154,8 +154,8 @@ pub fn applyOnly(m: *Model, op: Op) Error!void {
 pub fn copyOp(a: Allocator, op: Op) Error!Op {
     var buf: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
     defer buf.deinit();
-    const bytes = try native.encodeCopy(buf.allocator(), Op, op);
-    return native.decodeCopy(a, Op, bytes);
+    const bytes = try native.encodeValue(buf.allocator(), Op, op);
+    return native.decodeValue(a, Op, bytes);
 }
 
 pub const Entry = struct {
@@ -333,11 +333,11 @@ pub const History = struct {
     }
 
     /// Starts afresh from `m` as it is now: no undo, no redo.
-    /// What it holds is given core IDs first (`Model.giveUids`, random:
+    /// What it holds is given core IDs first (`Model.giveIds`, random:
     /// nothing records them but the checkpoint), so replays from it make
     /// none of their own and every logged op gets back the IDs it made.
     pub fn reset(h: *History, m: *Model) Allocator.Error!void {
-        _ = try m.giveUids();
+        _ = try m.giveIds();
         try m.syncLogic();
         const bytes = try native.encode(h.gpa, m);
         h.gpa.free(h.checkpoint);
@@ -413,15 +413,15 @@ pub const History = struct {
         // Core IDs for what it made (recorded with it), the keys show
         // their sheets, and what constraints hold follows, as replaying
         // the op does.
-        _ = try m.giveUids();
+        _ = try m.giveIds();
         try m.syncLogic();
         try m.syncSheets();
         try constrain.solve(m, h.gpa, null);
         core_id.active = before;
         // The arguments, copied: what the caller passed may not outlive it.
-        const bytes = try native.encodeCopy(h.gpa, Args(@tagName(tag)), args);
+        const bytes = try native.encodeValue(h.gpa, Args(@tagName(tag)), args);
         defer h.gpa.free(bytes);
-        const copy = try native.decodeCopy(h.arena.allocator(), Args(@tagName(tag)), bytes);
+        const copy = try native.decodeValue(h.arena.allocator(), Args(@tagName(tag)), bytes);
         try h.record(@unionInit(Op, @tagName(tag), copy), @intCast(bytes.len), mode);
         const last = &h.log.items[h.log.items.len - 1];
         if (src.made.items.len > 0) last.ids = try h.arena.allocator().dupe(core_id.Id, src.made.items);
@@ -738,7 +738,7 @@ test "core IDs: made once by the action that makes an object, the same after und
     try testing.expectEqual(ub, m.spaces.items[n - 1].id);
     // A copy sharing one gets its own.
     try m.spaces.append(m.arena.allocator(), m.spaces.items[n - 2]);
-    try testing.expect(try m.giveUids());
+    try testing.expect(try m.giveIds());
     try testing.expect(m.spaces.items[n].id != ua);
     try testing.expectEqual(ua, m.spaces.items[n - 2].id);
 }

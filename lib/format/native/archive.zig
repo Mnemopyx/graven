@@ -294,7 +294,7 @@ test "archive: a model written as an archive reads back the same" {
     _ = try m.startCanvas(.mm);
     _ = try m.addPanel("plate", 100, 60);
     _ = try m.addSketchSpace("Badge");
-    _ = try m.giveUids(); // as history gives them after each action
+    _ = try m.giveIds(); // as history gives them after each action
     const a1 = try write(gpa, &m, .{ .title = "Plate", .read_only = true }, "views!");
     defer gpa.free(a1);
     try std.testing.expect(isArchive(a1));
@@ -355,7 +355,7 @@ test "archive: what a newer Graven wrote and this one does not know is kept, sho
     defer m.deinit();
     _ = try m.startCanvas(.mm);
     const pi = try m.addPanel("plate", 100, 60);
-    _ = try m.giveUids();
+    _ = try m.giveIds();
     try m.syncLogic();
     const al = m.arena.allocator();
     const ci = m.canvasIndex().?;

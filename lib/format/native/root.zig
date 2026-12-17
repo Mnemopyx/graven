@@ -87,9 +87,6 @@ fn nameHash(name: []const u8) u32 {
 const Writer = struct {
     out: std.ArrayList(u8) = .empty,
     gpa: Allocator,
-    /// A copy of a value within a session (`encodeValue`: history's
-    /// ops), not a file: mirrored names (`inCopy`) are kept.
-    copy: bool = false,
 
     fn bytes(w: *Writer, b: []const u8) Allocator.Error!void {
         try w.out.appendSlice(w.gpa, b);
@@ -196,20 +193,16 @@ const Writer = struct {
                 var n: u32 = 0;
                 inline for (s.field_names) |fname| {
                     if (comptime !skipped(T, fname) and !readOnly(T, fname)) n += 1;
-                    if (comptime inCopy(T, fname)) if (w.copy) {
-                        n += 1;
-                    };
                 }
                 const kept: []const model.KeptField = if (comptime @hasField(T, "unknown_fields")) v.unknown_fields else &.{};
                 try w.int(u32, n + @as(u32, @intCast(kept.len)));
                 inline for (s.field_names, s.field_types) |fname, ftype| {
-                    const in_copy = comptime inCopy(T, fname);
-                    if (comptime in_copy or !(skipped(T, fname) or readOnly(T, fname))) if (!in_copy or w.copy) {
+                    if (comptime !(skipped(T, fname) or readOnly(T, fname))) {
                         try w.int(u32, comptime nameHash(fname));
                         const at = try w.beginLength();
                         try w.value(ftype, @field(v, fname));
                         w.endLength(at);
-                    };
+                    }
                 }
                 try w.keptFields(kept);
             }
@@ -223,7 +216,7 @@ const Writer = struct {
 /// model changed outside history is written right too.
 pub fn freshLogic(m: *const model.Model) Allocator.Error!void {
     const mm: *model.Model = @constCast(m);
-    _ = try mm.giveUids();
+    _ = try mm.giveIds();
     try mm.syncLogic();
     try mm.makeFallbacks();
 }
@@ -232,18 +225,7 @@ pub fn freshLogic(m: *const model.Model) Allocator.Error!void {
 /// revision counter (a session's change count).
 /// A type may name fields of its own made again on reading (`unsaved`).
 fn skipped(comptime T: type, comptime field: []const u8) bool {
-    if (comptime inCopy(T, field)) return true;
     return skippedInFile(T, field);
-}
-
-/// An unsaved field kept when a value is copied within a session
-/// (`encodeValue`, history's ops): a name held on core (`logic.names`)
-/// and mirrored in the object's own `name` field.
-fn inCopy(comptime T: type, comptime field: []const u8) bool {
-    if (@typeInfo(T) != .@"struct" or !@hasDecl(T, "unsaved")) return false;
-    if (!std.mem.eql(u8, field, "name")) return false;
-    inline for (T.unsaved) |name| if (std.mem.eql(u8, name, field)) return true;
-    return false;
 }
 
 fn skippedInFile(comptime T: type, comptime field: []const u8) bool {
@@ -310,17 +292,7 @@ pub fn encode(gpa: Allocator, m: *const model.Model) Allocator.Error![]u8 {
 /// Any value the codec writes (a model, an op's arguments), as bytes in
 /// the same encoding, allocated from `gpa`.
 pub fn encodeValue(gpa: Allocator, comptime T: type, v: T) Allocator.Error![]u8 {
-    return encodeAs(gpa, T, v, false);
-}
-
-/// `encodeValue` for a copy within a session (history's ops): names held
-/// on core and mirrored in objects' `name` fields are kept.
-pub fn encodeCopy(gpa: Allocator, comptime T: type, v: T) Allocator.Error![]u8 {
-    return encodeAs(gpa, T, v, true);
-}
-
-fn encodeAs(gpa: Allocator, comptime T: type, v: T, copy: bool) Allocator.Error![]u8 {
-    var w: Writer = .{ .gpa = gpa, .copy = copy };
+    var w: Writer = .{ .gpa = gpa };
     errdefer w.out.deinit(gpa);
     try w.value(T, v);
     return w.out.toOwnedSlice(gpa);
@@ -329,16 +301,7 @@ fn encodeAs(gpa: Allocator, comptime T: type, v: T, copy: bool) Allocator.Error!
 /// A value read from `encodeValue`'s bytes, its strings and lists
 /// allocated from `a` (an arena suits).
 pub fn decodeValue(a: Allocator, comptime T: type, bytes: []const u8) Error!T {
-    return decodeAs(a, T, bytes, false);
-}
-
-/// Reads `encodeCopy`'s bytes.
-pub fn decodeCopy(a: Allocator, comptime T: type, bytes: []const u8) Error!T {
-    return decodeAs(a, T, bytes, true);
-}
-
-fn decodeAs(a: Allocator, comptime T: type, bytes: []const u8, copy: bool) Error!T {
-    var r: Reader = .{ .in = bytes, .a = a, .copy = copy };
+    var r: Reader = .{ .in = bytes, .a = a };
     const v = try r.value(T);
     if (r.i != bytes.len) return error.BadFile;
     return v;
@@ -350,8 +313,6 @@ const Reader = struct {
     in: []const u8,
     i: usize = 0,
     a: Allocator,
-    /// Reading `encodeValue`'s bytes (see `Writer.copy`).
-    copy: bool = false,
 
     fn take(r: *Reader, n: usize) Error![]const u8 {
         if (r.in.len - r.i < n) return error.Truncated;
@@ -452,9 +413,7 @@ const Reader = struct {
                     if (end > r.in.len) return error.Truncated;
                     var known = false;
                     inline for (s.field_names, s.field_types) |fname, ftype| {
-                        const in_copy = comptime inCopy(T, fname);
-                        const read_only = comptime readOnly(T, fname);
-                        if (comptime in_copy or !skipped(T, fname)) if ((!in_copy or r.copy) and !(read_only and r.copy) and h == (comptime nameHash(fileName(T, fname)))) {
+                        if (comptime !skipped(T, fname)) if (h == (comptime nameHash(fileName(T, fname)))) {
                             // A tag a newer Graven added (a unit, say):
                             // the field keeps its default where the type
                             // says how to stand in for it.
@@ -581,8 +540,6 @@ fn finishDecoded(m: *model.Model) Error!void {
         try it.sketch.rebuildGroups(m.arena.allocator());
         if (it.accepted) |*acc| try acc.rebuildGroups(m.arena.allocator());
     }
-    // Names kept as fields (cases') from the core store.
-    m.namesToObjects();
     // Flows' items in their core content order.
     try m.itemsInOrder();
     // Layer order and every object's layer from the file's logical
@@ -1173,7 +1130,7 @@ test "a model writes and reads back to the same bytes, with its content" {
     try sk0.groups.setProp(m.arena.allocator(), obj, "corners", 4);
     const inside = sk0.groups.list.items[obj].constraints.items.len;
     try testing.expect(inside > 0 and inside < sk0.constraints.items.len);
-    _ = try m.giveUids(); // as history gives them after each action
+    _ = try m.giveIds(); // as history gives them after each action
 
     const bytes = try encode(gpa, &m);
     defer gpa.free(bytes);
@@ -1210,7 +1167,6 @@ test "a model writes and reads back to the same bytes, with its content" {
     try testing.expectEqual(@as(?f64, 4), gb.prop("corners"));
     try testing.expectEqualSlices(u32, members.items, gb.geometry.items);
     try testing.expectEqual(inside, gb.constraints.items.len);
-    try testing.expectEqual(m.next_id, back.next_id);
     // It goes on being edited like any model.
     try back.insertRun(c, r, 0, .{ .style = style, .content = "more" });
 }
@@ -1388,7 +1344,7 @@ test "names are kept on core (a core text store by ID), across a save" {
     try testing.expectEqualStrings("Caption", m.logic.names.get(uid).?);
     // Renamed: the store follows after the action.
     try m.renameRegion(c, r, "Title");
-    _ = try m.giveUids();
+    _ = try m.giveIds();
     try m.syncLogic();
     try testing.expectEqualStrings("Title", m.logic.names.get(uid).?);
     const bytes = try encode(gpa, &m);

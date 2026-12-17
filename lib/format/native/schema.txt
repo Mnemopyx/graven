@@ -6,7 +6,6 @@ model.Model struct
   workbook: bool
   workbook_style: style.Style
   units: model.Units
-  next_id: u32
   spaces: []model.Space
   panels: []model.Panel
   tiles: []model.Tile
@@ -1547,6 +1546,7 @@ model.StyleTemplate struct
 
 model.Case struct
   id: id u128
+  name: bytes
   keys: []model.CaseKey
 
 model.CaseKey struct

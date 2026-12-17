@@ -419,7 +419,7 @@ pub const CaseKey = struct {
 /// `builtin_cases`.
 pub const Case = struct {
     id: ObjectId = .none,
-    /// Kept as a field (a mirror of `logic.names`): Graven's own cases
+    /// Its name, a field of its own (not on core): Graven's own cases
     /// (`builtin_cases`) are constants with no core ID.
     name: []const u8 = "",
     keys: []const CaseKey = &.{},
@@ -432,9 +432,6 @@ pub const Case = struct {
         for (c.keys) |k| if (k.key.on(on)) |p| if (p.eql(at.pos)) return if (at.shift) k.upper else k.lower;
         return null;
     }
-
-    pub const unsaved = .{"name"};
-    pub const named_on_core = true;
 };
 
 /// Graven's own cases. Tiles: the digit row's keys (E01 to E10, which type
@@ -3729,10 +3726,9 @@ pub const LogicStore = struct {
     /// `placesToObjects` gives them back on opening.
     places: @import("graven_core").Facet(Position) = .{},
     /// Each named object's name, by its core ID: the saved record
-    /// (`LogicFile.names`). For now the objects' own `name` fields are
-    /// what Graven reads and edits; `Model.syncNames` writes them here
-    /// after every action, and `namesToObjects` gives them back on
-    /// opening.
+    /// (`LogicFile.names`), read through `Model.nameOf`; `Model.syncNames`
+    /// writes a kind's own `name` field here (where one still has one)
+    /// after every action.
     names: @import("graven_core").Texts = .{},
 
     pub const File = LogicFile;
@@ -3890,8 +3886,6 @@ pub const Model = struct {
     /// The document's units, chosen when its canvas was made: how lengths
     /// are shown and typed outside a sheet. Lengths are stored in mm.
     units: Units = .mm,
-    /// The next object ID to give out.
-    next_id: u32 = 1,
     /// The canvas (space 0) and the frames, once the document is a canvas.
     spaces: std.ArrayList(Space) = .empty,
     panels: std.ArrayList(Panel) = .empty,
@@ -4196,7 +4190,7 @@ pub const Model = struct {
     /// gave any.
     threadlocal var copy_from: ?*Model = null;
 
-    pub fn giveUids(m: *Model) Allocator.Error!bool {
+    pub fn giveIds(m: *Model) Allocator.Error!bool {
         var seen: std.AutoHashMapUnmanaged(CoreId, void) = .empty;
         defer seen.deinit(m.arena.child_allocator);
         var gave = false;
@@ -4237,6 +4231,7 @@ pub const Model = struct {
             for (pn.grids.items) |*g| try give(gpa, &seen, &g.id, &gave);
         }
         inline for (top_named) |fname| for (@field(m, fname).items) |*it| try give(gpa, &seen, &it.id, &gave);
+        for (m.cases.items) |*it| try give(gpa, &seen, &it.id, &gave);
         return gave;
     }
 
@@ -4246,7 +4241,7 @@ pub const Model = struct {
     /// `layer` fields are made from it; a space, layer or object new to it
     /// is added (an object on the layer its field names, none: the base
     /// layer; a layer at its place in the list), one gone is taken out.
-    /// Run after every action, after `giveUids`, and before writing.
+    /// Run after every action, after `giveIds`, and before writing.
     pub fn syncLogic(m: *Model) Allocator.Error!void {
         const al = m.a();
         const lg = &m.logic.s;
@@ -4490,8 +4485,8 @@ pub const Model = struct {
     }
 
     /// The document's own lists of named objects outside spaces: styles,
-    /// colours, templates, sketches, figures, tile prototypes, cases.
-    pub const top_named = .{ "styles", "paragraph_styles", "stroke_styles", "connector_styles", "fill_styles", "colours", "templates", "sketches", "figures", "prototypes", "cases" };
+    /// colours, templates, sketches, figures, tile prototypes.
+    pub const top_named = .{ "styles", "paragraph_styles", "stroke_styles", "connector_styles", "fill_styles", "colours", "templates", "sketches", "figures", "prototypes" };
 
     /// The objects' `name` fields written to `logic.names` (and names of
     /// objects gone taken out): after every action (end of `syncLogic`).
@@ -4515,17 +4510,6 @@ pub const Model = struct {
         for (gone.items) |id| m.logic.names.clear(m.a(), id) catch {};
     }
 
-    /// On opening: names kept as fields (cases') set from `logic.names`.
-    pub fn namesToObjects(m: *Model) void {
-        m.eachNamed(m, struct {
-            fn f(mm: *Model, uid: CoreId, name: ?*[]const u8) anyerror!void {
-                if (name) |p| if (mm.logic.names.get(uid)) |n| {
-                    p.* = try mm.a().dupe(u8, n);
-                };
-            }
-        }.f) catch {};
-    }
-
     /// An object of space `sp` in `logic`: added on the base layer if new
     /// (`admit` puts what an action makes on its layer), moved there if
     /// `logic` has it in another space.
@@ -4545,7 +4529,7 @@ pub const Model = struct {
     /// field, given here if it has none) put on layer `layer` (`.none`:
     /// the base layer): the store is where an object's layer is kept.
     pub fn admit(m: *Model, space: usize, uid: *CoreId, layer: ObjectId) Allocator.Error!void {
-        _ = try m.giveUids();
+        _ = try m.giveIds();
         try m.syncLogic();
         try m.putOnLayer(space, uid.*, layer);
     }
@@ -4754,7 +4738,7 @@ pub const Model = struct {
         return switch (e) {
             error.OutOfMemory => error.OutOfMemory,
             // The document's own lists can't break the store's rules once
-            // `giveUids` has run: a bug if they do.
+            // `giveIds` has run: a bug if they do.
             else => std.debug.panic("syncLogic: {t}", .{e}),
         };
     }
@@ -4766,9 +4750,8 @@ pub const Model = struct {
     }
 
     pub fn newId(m: *Model) ObjectId {
-        const id: ObjectId = .fresh();
-        m.next_id += 1;
-        return id;
+        _ = m;
+        return .fresh();
     }
 
     /// The canvas, as a parent, if the document is a canvas.
@@ -4827,7 +4810,7 @@ pub const Model = struct {
             const uid = t.id;
             t.* = to;
             t.id = uid;
-            if (t.id == .none) _ = try m.giveUids();
+            if (t.id == .none) _ = try m.giveIds();
             try m.setPlace(t.id, origin);
             t.id = id;
             try m.setName(t.id, name);
@@ -5697,7 +5680,7 @@ pub const Model = struct {
         const p = m.panels.items[pi];
         var c = p;
         c.id = m.newId();
-        // Its name (and place) come with its core ID: `giveUids` gives
+        // Its name (and place) come with its core ID: `giveIds` gives
         // the copy its own and copies them over.
         c.regions = .empty;
         c.art = .empty;
@@ -5832,7 +5815,7 @@ pub const Model = struct {
         const p = m.panels.items[panel];
         if (!m.gripsSheet(p.box(origin))) return error.OffSheet;
         const was = m.posOf(p);
-        if (p.id == .none) _ = try m.giveUids();
+        if (p.id == .none) _ = try m.giveIds();
         try m.setPlace(m.panels.items[panel].id, origin);
         const dx = origin.x - was.x;
         const dy = origin.y - was.y;
@@ -6047,7 +6030,7 @@ pub const Model = struct {
         if (index >= list.len) return error.NoSuchLayer;
         if (!(look.opacity >= 0 and look.opacity <= 1)) return error.BadSize;
         if (!std.mem.eql(u8, name, m.nameOf(list[index]))) try m.nameItem(&list[index], name);
-        _ = try m.giveUids();
+        _ = try m.giveIds();
         m.logic.looks.set(m.a(), list[index].id, look) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             else => return error.NoSuchLayer,
@@ -6089,7 +6072,7 @@ pub const Model = struct {
         if (index >= sp.layers.items.len) return error.NoSuchLayer;
         // What is on it as the store has it now (an edit outside the
         // history may not have brought the store up to date).
-        _ = try m.giveUids();
+        _ = try m.giveIds();
         try m.syncLogic();
         if (sp.layers.items[index].id == sp.base_layer or m.layerUsed(space, index)) return error.NoRoom;
         _ = sp.layers.orderedRemove(index);
@@ -6158,7 +6141,7 @@ pub const Model = struct {
         if (!(w > 0)) return error.BadSize;
         if (m.spaces.items[space].layerIndex(layer) == null) return error.NoSuchLayer;
         const im = &list[index];
-        if (im.id == .none) _ = try m.giveUids();
+        if (im.id == .none) _ = try m.giveIds();
         try m.setPlace(im.id, at);
         im.h = w * @as(f64, @floatFromInt(im.px_h)) / @as(f64, @floatFromInt(im.px_w));
         im.w = w;
@@ -6199,7 +6182,7 @@ pub const Model = struct {
         if (index >= list.len) return error.NoSuchItem;
         if (!std.math.isFinite(angle) or !std.math.isFinite(at.x) or !std.math.isFinite(at.y)) return error.BadSize;
         const g = &list[index];
-        if (g.id == .none) _ = try m.giveUids();
+        if (g.id == .none) _ = try m.giveIds();
         try m.setPlace(g.id, at);
         g.lock = lock;
         var deg = @mod(angle, 180);
@@ -6255,7 +6238,7 @@ pub const Model = struct {
         const fp = &list[index];
         fp.h = if (fp.w > 0) w * fp.h / fp.w else fp.h;
         fp.w = w;
-        if (fp.id == .none) _ = try m.giveUids();
+        if (fp.id == .none) _ = try m.giveIds();
         try m.setPlace(fp.id, at);
         const remake = fp.margin != margin;
         fp.margin = margin;
@@ -6409,7 +6392,7 @@ pub const Model = struct {
 
     pub fn moveSketchView(m: *Model, space: usize, view: usize, at: geom.Point) Error!void {
         const v = try m.sketchView(space, view);
-        if (v.id == .none) _ = try m.giveUids();
+        if (v.id == .none) _ = try m.giveIds();
         try m.setPlace(v.id, at);
         m.revision += 1;
     }
@@ -6838,7 +6821,7 @@ pub const Model = struct {
         c.turn = p.turn;
         c.foot = p.foot;
         cur.* = c;
-        if (cur.id == .none) _ = try m.giveUids();
+        if (cur.id == .none) _ = try m.giveIds();
         try m.setPlace(m.placedModelPtr(id).?.id, at);
         m.revision += 1;
     }
@@ -11840,9 +11823,7 @@ pub const Model = struct {
             var read: std.ArrayList(PanelArt) = .empty;
             for (pn.art.items) |art| if (art.sketch_ink) try read.append(m.a(), art);
             if (read.items.len == 0) continue;
-            const next = m.next_id;
             try m.syncSketchPanelInk(pi);
-            m.next_id = next;
             const p = &m.panels.items[pi];
             var k: usize = 0;
             for (p.art.items) |*art| {
@@ -12385,7 +12366,7 @@ pub const Model = struct {
     pub fn moveView(m: *Model, host: usize, index: usize, at: geom.Point) Error!void {
         const list = m.spaces.items[host].views.items;
         if (index >= list.len) return error.NoSuchItem;
-        if (list[index].id == .none) _ = try m.giveUids();
+        if (list[index].id == .none) _ = try m.giveIds();
         try m.setPlace(list[index].id, at);
         m.revision += 1;
     }
@@ -12801,7 +12782,7 @@ pub const Model = struct {
     /// Puts tracks `ids` into flow `fi` before its track `at` (its track
     /// count: at the end), in its core order and its ObjectId list alike.
     fn flowInsertTracks(m: *Model, fi: usize, at: usize, ids: []const ObjectId) Error!void {
-        _ = try m.giveUids();
+        _ = try m.giveIds();
         const f = &m.flows.items[fi];
         const uids = try m.a().alloc(CoreId, ids.len);
         for (ids, uids) |id, *u| {
@@ -12834,7 +12815,7 @@ pub const Model = struct {
     }
 
     /// On opening: every flow's ObjectId list made from its core order
-    /// (tracks gone dropped from both). After `giveUids`.
+    /// (tracks gone dropped from both). After `giveIds`.
     pub fn flowTracksFromOrder(m: *Model) Error!void {
         var by_uid: std.AutoHashMapUnmanaged(CoreId, ObjectId) = .empty;
         defer by_uid.deinit(m.arena.child_allocator);
@@ -19689,7 +19670,7 @@ test "fallback extents: a reference plane seen from above, a group by its member
     const q = try m.placePanel("B", .{ .w = 10, .h = 10 }, .{ .x = 50, .y = 0 });
     const g = try m.makeGroup(&.{ m.panels.items[p].id, m.panels.items[q].id }, "G");
     _ = try m.addRefPlane(0, .{ .origin = .{ 100, 100, 0 }, .size = 20 });
-    _ = try m.giveUids();
+    _ = try m.giveIds();
     try m.syncLogic();
     try m.makeFallbacks();
     const sp = m.spaces.items[0];
