@@ -41,7 +41,6 @@ pub const info: core.FormatInfo = .{
 
 pub const file = @import("file.zig");
 pub const archive = @import("archive.zig");
-pub const move = @import("move.zig");
 
 const std = @import("std");
 const model = @import("graven_layout").model;
@@ -58,16 +57,11 @@ pub const magic = "GNF\r\n\x1a\n\x01";
 pub const model_block = "MODL".*;
 /// 2: text styles became glyphic contexts (2026-11-16); version 1 files
 /// are not read (no migration was wanted).
-pub const model_version: u16 = 6;
+pub const model_version: u16 = 7;
 /// The oldest model version a reader must have for this one's files:
 /// raised only by a change older readers would get wrong (they keep what
 /// they do not know and write it back).
-pub const reads_from_model_version: u16 = 6;
-
-/// While reading a file of model version 4 (2026-12-17): its objects'
-/// `uid` fields (equal to their IDs since version 4) skipped, not kept
-/// (conversion, goes once the examples are re-saved).
-pub threadlocal var drop_uid: bool = false;
+pub const reads_from_model_version: u16 = 7;
 
 pub const Error = Allocator.Error || error{ BadFile, BadChecksum, Truncated, UnknownTag, NoModel, TooNew, TooOld, BadProgram, UnknownAction };
 
@@ -258,7 +252,7 @@ fn skippedInFile(comptime T: type, comptime field: []const u8) bool {
     if (comptime std.mem.eql(u8, field, "unknown_fields")) return true;
     if (T == model.Model) {
         @setEvalBranchQuota(100_000);
-        inline for (.{ "arena", "revision", "linked", "workbooks", "workbooks_hash", "linked_hash", "linked_rev", "sheet_calc", "sheet_hold", "upgraded", "kept_parts" }) |n| if (std.mem.eql(u8, field, n)) return true;
+        inline for (.{ "arena", "revision", "sheet_calc", "sheet_hold", "upgraded", "kept_parts" }) |n| if (std.mem.eql(u8, field, n)) return true;
         return false;
     }
     if (@typeInfo(T) == .@"struct" and @hasDecl(T, "unsaved")) {
@@ -477,7 +471,7 @@ const Reader = struct {
                     // A field this reader does not know: kept to be
                     // written back where the type keeps them (a newer
                     // Graven's), else skipped.
-                    if (!known and @hasField(T, "unknown_fields") and !(drop_uid and h == comptime nameHash("uid"))) try kept.append(r.a, .{ .hash = h, .bytes = try r.a.dupe(u8, r.in[r.i..end]) });
+                    if (!known and @hasField(T, "unknown_fields")) try kept.append(r.a, .{ .hash = h, .bytes = try r.a.dupe(u8, r.in[r.i..end]) });
                     r.i = end;
                 }
                 if (comptime @hasField(T, "unknown_fields")) out.unknown_fields = kept.items;
@@ -599,9 +593,6 @@ fn finishDecoded(m: *model.Model) Error!void {
     m.flowTracksFromOrder() catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.BadFile;
     // Moves an older Graven made to objects it did not handle.
     if (m.applyPendingMoves()) m.upgraded = true;
-    // Formulas' references by sheet key (files of model version 5 and
-    // before) made references by sheet ID.
-    if (sheet_model_.sheetsFromKeys(m.sheets.items)) m.upgraded = true;
     // Sheets' formulas: their texts as saved are as printed from their
     // programs (`Cell.kept`).
     for (m.sheets.items) |*sh| {
@@ -1326,7 +1317,6 @@ test {
     _ = file;
     _ = archive;
     _ = program;
-    _ = move;
 }
 
 test "a length in a unit a newer Graven added reads as its size in mm" {

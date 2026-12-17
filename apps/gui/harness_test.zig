@@ -867,9 +867,6 @@ fn sameAsExample(m: *layout.Model, path: []const u8, names: []const []const u8) 
         opened.model.deinit();
         opened.history.deinit();
     }
-    // Its worksheet lives in the examples' project, in a workbook.
-    var books = try @import("graven_workbooks").lend(a, io, &opened.model, path, null);
-    defer books.deinit();
     const font = try std.Io.Dir.cwd().readFileAlloc(io, "examples/fonts/Inter-Medium.otf", a, .limited(64 << 20));
     defer a.free(font);
     const face = try layout.Face.init(a, font, 0);

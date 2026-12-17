@@ -42,7 +42,7 @@ pub const Visit = struct {
 
 /// Fields of the model that are not its content (memory, caches, what is
 /// made again on reading): not walked.
-const skipped = [_][]const u8{ "arena", "revision", "linked", "workbooks", "workbooks_hash", "linked_hash", "linked_rev", "sheet_calc", "sheet_hold", "upgraded" };
+const skipped = [_][]const u8{ "arena", "revision", "sheet_calc", "sheet_hold", "upgraded" };
 
 /// Walks model `m` (a `*Model`), field by field.
 pub fn walkModel(comptime M: type, m: *M, v: *Visit) void {

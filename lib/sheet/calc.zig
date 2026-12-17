@@ -153,10 +153,10 @@ pub const Calc = struct {
 
     /// A calc of sheets `m` as they are (their tracks given:
     /// `ensureTracks`), in `a` (the model's arena).
-    pub fn make(a: Allocator, m: Sheets, lent: []const book.Lent) Allocator.Error!*Calc {
+    pub fn make(a: Allocator, m: Sheets) Allocator.Error!*Calc {
         const c = try a.create(Calc);
         made += 1;
-        c.* = .{ .a = a, .b = .init(a), .p = .init(a), .books = try book.Books.make(a, m, lent), .shape = shapeOf(m), .serial = made };
+        c.* = .{ .a = a, .b = .init(a), .p = .init(a), .books = try book.Books.make(a, m), .shape = shapeOf(m), .serial = made };
         c.b.provider = c.books.provider();
         c.books.spill = &c.spill_vals;
         // A binding's `n`: the tile's sequence number, set per tile.

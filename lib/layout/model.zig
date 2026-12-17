@@ -855,22 +855,6 @@ pub const LegendSheet = sheet_model_.LegendSheet;
 pub const CellMerge = sheet_model_.CellMerge;
 pub const ColumnKind = sheet_model_.ColumnKind;
 pub const RefKind = sheet_model_.RefKind;
-pub const LinkedSheet = sheet_model_.LinkedSheet;
-
-/// A workbook of the project another document's sheets and expressions
-/// may name (`Model.workbooks`): its model, and its project number (the
-/// high bits of its sheets' keys in references from elsewhere).
-pub const Workbook = struct {
-    model: *const Model,
-    number: u32,
-    /// Its file's stem, to show.
-    name: []const u8 = "",
-};
-
-
-/// A workbook's sheet named from a part: its workbook, its ID and place
-/// there.
-pub const LentSheet = struct { model: *const Model, id: ObjectId, index: usize, book: []const u8 };
 pub const CellLink = sheet_model_.CellLink;
 pub const ColumnMeasure = sheet_model_.ColumnMeasure;
 pub const titleWithUnit = sheet_model_.titleWithUnit;
@@ -3908,21 +3892,6 @@ pub const Model = struct {
     units: Units = .mm,
     /// The next object ID to give out.
     next_id: u32 = 1,
-    /// Build sheets lent by the project's other parts (`LinkedSheet`):
-    /// not part of the document, set by the app.
-    linked: []const LinkedSheet = &.{},
-    /// The project's workbooks (other documents holding sheets alone),
-    /// whose cells this document's parameters and expressions may name
-    /// (`Sheet.Row.Column`; Mnemopyx, 2026-12-13: sheets live in projects):
-    /// not part of the document, set by the app.
-    workbooks: []const Workbook = &.{},
-    /// What `workbooks` held when the sheets' calc was made (a hash).
-    workbooks_hash: u64 = 0,
-    /// What `linked` held when its references were last linked (a hash the
-    /// app keeps): not part of the document.
-    linked_hash: u64 = 0,
-    /// The revision its references were last linked at, with `linked`.
-    linked_rev: u64 = std.math.maxInt(u64),
     /// The canvas (space 0) and the frames, once the document is a canvas.
     spaces: std.ArrayList(Space) = .empty,
     panels: std.ArrayList(Panel) = .empty,
@@ -4011,7 +3980,7 @@ pub const Model = struct {
     /// written back as read. Never in the model block.
     kept_parts: []const KeptPart = &.{},
 
-    pub const Error = Allocator.Error || error{ NoRoom, DuplicateDesignator, NoSuchPrototype, NoSuchTile, NoSuchTrack, NoSuchLayer, DuplicateTrack, PrototypeInUse, NoSuchRow, NoSuchItem, NoSuchStyle, BadSize, OffSheet, NotCompliant, ViewCycle, StyleLoop, BadValue, NoSuchObject, BadConstraint, BadJoin, NotFullyConstrained, NotEnclosed, SketchInUse, ReferenceInUse, ProcessInUse, MaterialInUse, NotOnACurve, Sealed, Conflict, InWorkbook, FlowHasText } || sketch_.Error;
+    pub const Error = Allocator.Error || error{ NoRoom, DuplicateDesignator, NoSuchPrototype, NoSuchTile, NoSuchTrack, NoSuchLayer, DuplicateTrack, PrototypeInUse, NoSuchRow, NoSuchItem, NoSuchStyle, BadSize, OffSheet, NotCompliant, ViewCycle, StyleLoop, BadValue, NoSuchObject, BadConstraint, BadJoin, NotFullyConstrained, NotEnclosed, SketchInUse, ReferenceInUse, ProcessInUse, MaterialInUse, NotOnACurve, Sealed, Conflict, FlowHasText } || sketch_.Error;
 
     pub fn init(gpa: Allocator) Model {
         return .{ .arena = .init(gpa) };
@@ -8662,8 +8631,6 @@ pub const Model = struct {
         // A slot an expression drives: typed into the one cell it names.
         if (m.slotBinding(tile_id, track)) |k| return m.typeIntoBound(k, text);
         if (m.sequenceCellOf(tile_id, track)) |c| {
-            // A workbook's cell is edited in the workbook.
-            if (m.lentSheet(c.sheet) != null) return error.Sealed;
             return m.applySheetBlock(c.sheet, &.{.{ .cell = .{ .row = c.row, .col = c.col, .text = try m.a().dupe(u8, text) } }});
         }
         if (m.sheetCellOf(tile_id, tt.name)) |c| {
@@ -8911,21 +8878,10 @@ pub const Model = struct {
         return null;
     }
 
-    /// Sheet `id`: this part's own, or a workbook's it names
-    /// (by its own ID), read only.
+    /// Sheet `id`, read only.
     pub fn sheetToRead(m: *const Model, id: ObjectId) ?*const LegendSheet {
-        if (m.sheetIndex(id)) |i| return &m.sheets.items[i];
-        const ls = m.lentSheet(id) orelse return null;
-        return &ls.model.sheets.items[ls.index];
-    }
-
-    /// The workbook sheet `id` names (by its own ID), while the
-    /// project's workbooks are lent (`workbooks`).
-    pub fn lentSheet(m: *const Model, id: ObjectId) ?LentSheet {
-        if (id == .none or m.sheetIndex(id) != null) return null;
-        for (m.workbooks) |w| if (w.model.sheetIndex(id)) |i|
-            return .{ .model = w.model, .id = id, .index = i, .book = w.name };
-        return null;
+        const i = m.sheetIndex(id) orelse return null;
+        return &m.sheets.items[i];
     }
 
     pub fn sheetById(m: *Model, id: ObjectId) Error!*LegendSheet {
@@ -9717,7 +9673,7 @@ pub const Model = struct {
     pub fn sequenceCellOf(m: *const Model, t: TileId, track: ObjectId) ?struct { sheet: ObjectId, row: u32, col: u32 } {
         const tt = m.tileTrackOf(t, track) orelse return null;
         const sc = tt.sequence orelse return null;
-        if (m.sheetIndex(sc.sheet) == null and m.lentSheet(sc.sheet) == null) return null;
+        if (m.sheetIndex(sc.sheet) == null) return null;
         const seq = m.tileSequence(t) orelse return null;
         const c = sc.cellFor(seq.n);
         return .{ .sheet = sc.sheet, .row = c.row, .col = c.col };
@@ -9762,8 +9718,6 @@ pub const Model = struct {
                 const c = sc.cellFor(x.n);
                 const text = if (m.sheetIndex(sc.sheet)) |si|
                     try m.sheetCellShown(al, si, c.row, c.col)
-                else if (m.lentSheet(sc.sheet)) |ls|
-                    try ls.model.sheetCellShown(al, ls.index, c.row, c.col)
                 else
                     continue;
                 defer al.free(text);
@@ -9835,10 +9789,6 @@ pub const Model = struct {
                         n += 1;
                     };
                 }
-                for (m.linked) |ls| for (ls.sheet.dataRows(), 0..) |r, ri| if (r.id != .none and std.mem.eql(u8, ls.sheet.key(ri), t)) {
-                    found = r.id;
-                    n += 1;
-                };
             },
         }
         if (ambiguous) |amb| amb.* = n > 1;
@@ -9864,20 +9814,10 @@ pub const Model = struct {
             .stroke_style => S.look(m, m.stroke_styles.items, id),
             .reference3d => S.look(m, m.references3d.items, id),
             .flow => S.look(m, m.flows.items, id),
-            .row => if (m.linkedRow(id)) |lr| lr.sheet.key(lr.ri) else for (m.sheets.items) |sh| {
+            .row => for (m.sheets.items) |sh| {
                 for (sh.dataRows(), 0..) |r, ri| if (r.id == id) return sh.key(ri);
             } else null,
         };
-    }
-
-    /// The lent sheet's row a linked ID (`linkedRowId`) names, while it is
-    /// lent.
-    pub fn linkedRow(m: *const Model, id: ObjectId) ?SheetAt {
-        if (id == .none) return null;
-        for (m.linked) |ls| for (ls.sheet.dataRows(), 0..) |r, rj| {
-            if (r.id == id) return .{ .sheet = ls.sheet, .ri = rj };
-        };
-        return null;
     }
 
     /// Where build sheet row `ri` of sheet `si` reads cells it leaves
@@ -9929,7 +9869,6 @@ pub const Model = struct {
             const cm = sh.measure(ci);
             if (cm.kind != .reference or cm.of != .row) continue;
             const id = m.srcCellRef(src, ri, ci) orelse return null;
-            if (m.linkedRow(id)) |lr| return lr;
             for (m.sheets.items, 0..) |*other, sj| for (other.dataRows(), 0..) |r, rj| {
                 if (r.id == id and !(src.own != null and sj == src.own.? and rj == ri)) return .{ .sheet = other, .ri = rj };
             };
@@ -10618,135 +10557,6 @@ pub const Model = struct {
     // Sheets out of parts (Mnemopyx, 2026-12-13: sheets live in
     // projects; one move, after bindings) --------------------------------
 
-    /// Whether sheet `sh` leaves the part for its project's workbook: any
-    /// but a built-in's copy and a colour catalogue the part's colours
-    /// are linked to (those stay with what reads them, for now).
-    pub fn movableSheet(m: *const Model, sh: *const LegendSheet) bool {
-        if (sh.builtin.len > 0) return false;
-        for (m.colours.items) |c| if (c.sheet == sh.id) return false;
-        return true;
-    }
-
-    /// Whether the part has sheets to move out (`movableSheet`).
-    pub fn hasSheetsToMove(m: *const Model) bool {
-        if (m.workbook) return false;
-        for (m.sheets.items) |*sh| if (m.movableSheet(sh)) return true;
-        return false;
-    }
-
-    /// The part's sheets made ready to leave it: legend sheets' and text
-    /// sheets' links made bindings, build sheets made the part's
-    /// generators (their sheets plain), every link the part keeps to a
-    /// sheet then by ID (rewritten by `sheetsMoved`).
-    pub fn sheetsReadyToMove(m: *Model) Error!void {
-        var k: usize = 0;
-        while (k < m.sheets.items.len) : (k += 1) {
-            const sh = &m.sheets.items[k];
-            if (!m.movableSheet(sh)) continue;
-            const id = sh.id;
-            if (sh.texts) {
-                _ = try m.textsToBindings(id);
-            } else if (sh.build) |b| {
-                try m.generators.append(m.a(), .{ .id = m.newId(), .sheet = id, .build = b });
-                m.sheets.items[k].build = null;
-                m.sheets.items[k].data = true;
-            } else if (!sh.data) {
-                _ = try m.legendToBindings(id);
-            }
-        }
-        m.revision += 1;
-        try m.syncSheets();
-    }
-
-    /// The part's movable sheets are now workbook `number`'s, by the same
-    /// IDs there: every link to one names it by its own ID, the
-    /// bindings are read again from their text (sheet names, which the
-    /// workbook keeps), and the sheets leave the part. Returns how many.
-    pub fn sheetsMoved(m: *Model, number: u32) Error!usize {
-        _ = number;
-        const al = m.arena.child_allocator;
-        var moved: std.AutoHashMapUnmanaged(ObjectId, ObjectId) = .empty;
-        defer moved.deinit(al);
-        for (m.sheets.items) |*sh| if (m.movableSheet(sh)) try moved.put(al, sh.id, sh.id);
-        if (moved.count() == 0) return 0;
-        m.remapSheets(&moved);
-        var k: usize = 0;
-        while (k < m.sheets.items.len) {
-            if (moved.contains(m.sheets.items[k].id)) {
-                _ = m.sheets.orderedRemove(k);
-            } else k += 1;
-        }
-        m.sheet_calc = null;
-        m.revision += 1;
-        try m.syncSheets();
-        return moved.count();
-    }
-
-    /// Every link the part keeps to a sheet by ID, `map`'s keys made its
-    /// values (generators, pieces, sequence slots, dials, canvas tables,
-    /// parameter links); bindings read again from their text (by name).
-    pub fn remapSheets(m: *Model, map: *const std.AutoHashMapUnmanaged(ObjectId, ObjectId)) void {
-        const S = struct {
-            fn re(mp: *const std.AutoHashMapUnmanaged(ObjectId, ObjectId), id: *ObjectId) void {
-                if (mp.get(id.*)) |w| id.* = w;
-            }
-        };
-        for (m.generators.items) |*g| S.re(map, &g.sheet);
-        for (m.tiles.items) |*t| if (t.made) |*tm| S.re(map, &tm.sheet);
-        for (m.prototypes.items) |*p| for (@constCast(p.tracks)) |*tt| if (tt.sequence) |*sq| S.re(map, &sq.sheet);
-        for (m.sketches.items) |*it| for (it.dials.items) |*d| S.re(map, &d.sheet);
-        for (m.param_links.items) |*l| S.re(map, &l.sheet);
-        for (0..m.parentCount()) |pk| for (m.tablesIn(m.parentAt(pk))) |*t| S.re(map, &t.source.sheet);
-        for (m.bindings.items) |*b| {
-            b.formula = .{ .text = b.formula.text };
-            b.applied = null;
-        }
-        m.sheet_calc = null;
-        m.revision += 1;
-    }
-
-    /// The sheets the part's links name by ID that are not its own
-    /// (a workbook's), into `out` (each once).
-    pub fn foreignSheets(m: *const Model, al: Allocator, out: *std.ArrayList(ObjectId)) Allocator.Error!void {
-        const S = struct {
-            fn add(mm: *const Model, a2: Allocator, o: *std.ArrayList(ObjectId), id: ObjectId) Allocator.Error!void {
-                if (id == .none or mm.sheetIndex(id) != null) return;
-                if (std.mem.indexOfScalar(ObjectId, o.items, id) == null) try o.append(a2, id);
-            }
-        };
-        for (m.generators.items) |g| try S.add(m, al, out, g.sheet);
-        for (m.prototypes.items) |p| for (p.tracks) |tt| if (tt.sequence) |sq| try S.add(m, al, out, sq.sheet);
-        for (m.sketches.items) |it| for (it.dials.items) |d| try S.add(m, al, out, d.sheet);
-        for (m.param_links.items) |l| try S.add(m, al, out, l.sheet);
-        for (0..m.parentCount()) |pk| for (m.tablesIn(m.parentAt(pk))) |t| try S.add(m, al, out, t.source.sheet);
-    }
-
-    /// The project numbers of the lent workbooks the part's links name,
-    /// into `out` (each once).
-    pub fn workbookNumbers(m: *const Model, al: Allocator, out: *std.ArrayList(u32)) Allocator.Error!void {
-        var ids: std.ArrayList(ObjectId) = .empty;
-        defer ids.deinit(al);
-        try m.foreignSheets(al, &ids);
-        for (ids.items) |id| {
-            const w = m.workbookSheetOf(id) orelse continue;
-            if (std.mem.indexOfScalar(u32, out.items, w.number) == null) try out.append(al, w.number);
-        }
-    }
-
-    /// Every legend sheet's links made bindings (`legendToBindings`): an
-    /// older file's, on opening. Whether there were any.
-    pub fn convertLegendSheets(m: *Model) Error!bool {
-        var any = false;
-        var k: usize = 0;
-        while (k < m.sheets.items.len) : (k += 1) {
-            const sh = m.sheets.items[k];
-            if (sh.texts or sh.data or sh.build != null or sh.builtin.len > 0) continue;
-            _ = try m.legendToBindings(sh.id);
-            any = true;
-        }
-        return any;
-    }
-
     /// Sets the cell of sheet `id` at row `row`, column `col`: column 0
     /// is the row's name (renaming what it is linked to too), the
     /// others the columns' slots, which follow.
@@ -11190,7 +11000,6 @@ pub const Model = struct {
     /// it is); null for an empty cell, a markup column, or a cell that is
     /// not a measurement.
     pub fn sheetValue(m: *const Model, id: ObjectId, row: usize, col: usize) ?f64 {
-        if (m.lentSheet(id)) |ls| return ls.model.sheetValue(ls.id, row, col);
         const sh = &m.sheets.items[m.sheetIndex(id) orelse return null];
         if (row >= sh.dataRows().len) return null;
         if (sh.covered(row + 1, col + 1)) return null;
@@ -11236,26 +11045,8 @@ pub const Model = struct {
         // Made again when the shape changed, or when the model was moved
         // (undo's rebuild, opening a file): the calc's allocator points
         // into the model it was made in.
-        // The project's workbooks' sheets, which formulas may name.
-        var wh = std.hash.Wyhash.init(0x3b);
-        for (m.workbooks) |w| {
-            std.hash.autoHash(&wh, @intFromPtr(w.model));
-            std.hash.autoHash(&wh, @intFromPtr(w.model.sheets.items.ptr));
-            std.hash.autoHash(&wh, w.model.revision);
-            std.hash.autoHash(&wh, w.number);
-        }
-        const lent_hash = wh.final();
-        const stale = if (m.sheet_calc) |c| c.shape != shape or c.a.ptr != m.a().ptr or lent_hash != m.workbooks_hash else true;
-        if (stale) {
-            var lent: std.ArrayList(sheet_book_.Lent) = .empty;
-            defer lent.deinit(m.arena.child_allocator);
-            for (m.workbooks) |w| {
-                if (w.model == m or w.number == 0) continue;
-                for (w.model.sheets.items) |*sh| try lent.append(m.arena.child_allocator, .{ .home = w.number, .sheet = sh, .ctx = w.model, .value = lentValue });
-            }
-            m.sheet_calc = try sheet_calc_.Calc.make(m.a(), m.sheets.items, lent.items);
-            m.workbooks_hash = lent_hash;
-        }
+        const stale = if (m.sheet_calc) |c| c.shape != shape or c.a.ptr != m.a().ptr else true;
+        if (stale) m.sheet_calc = try sheet_calc_.Calc.make(m.a(), m.sheets.items);
         try m.sheet_calc.?.sync(m.sheets.items, m.a());
         // Arrays spilling past a sheet's grid: grown for them, and
         // synced again (once: the calc made again for the new shape).
@@ -11409,17 +11200,13 @@ pub const Model = struct {
     }
 
     /// The one cell binding `k`'s expression names, when it is that
-    /// reference alone: its sheet (this document's own ID, or a
-    /// workbook's by its own ID) and grid place (A1 = 0, 0).
+    /// reference alone: its sheet and grid place (A1 = 0, 0).
     /// Typing on what it drives edits that cell (Mnemopyx, 2026-12-14).
     pub fn boundCell(m: *const Model, k: usize) ?BoundCell {
         const c = m.sheet_calc orelse return null;
         if (k >= m.bindings.items.len) return null;
         const pl = c.onlyCell(&m.bindings.items[k].formula) orelse return null;
-        return switch (c.books.sheetAt(pl.s)) {
-            .own => |i| .{ .sheet = m.sheets.items[i].id, .row = pl.r, .col = pl.c },
-            .lent => |l| .{ .sheet = l.id, .row = pl.r, .col = pl.c },
-        };
+        return .{ .sheet = m.sheets.items[pl.s].id, .row = pl.r, .col = pl.c };
     }
 
     pub const BoundCell = struct { sheet: ObjectId, row: u32, col: u32 };
@@ -11440,21 +11227,11 @@ pub const Model = struct {
         return m.boundCell(m.slotBinding(tile_id, track) orelse return null);
     }
 
-    /// A workbook's sheet ID (by its own ID) taken apart: its
-    /// document's project number and the sheet's ID there.
-    pub fn workbookSheetOf(m: *const Model, id: ObjectId) ?struct { number: u32, local: ObjectId } {
-        if (id == .none or m.sheetIndex(id) != null) return null;
-        for (m.workbooks) |w| if (w.model.sheetIndex(id) != null) return .{ .number = w.number, .local = id };
-        return null;
-    }
-
     /// Typed `text` into what binding `k` drives: into the one cell its
-    /// expression names, in this document; `InWorkbook` when that cell
-    /// is a workbook's (the app edits it there: `boundCell`); `Sealed`
-    /// when the expression is more than one cell.
+    /// expression names; `Sealed` when the expression is more than one
+    /// cell.
     fn typeIntoBound(m: *Model, k: usize, text: []const u8) Error!void {
         const bc = m.boundCell(k) orelse return error.Sealed;
-        if (m.workbookSheetOf(bc.sheet) != null) return error.InWorkbook;
         return m.applySheetBlock(bc.sheet, &.{.{ .cell = .{ .row = bc.row, .col = bc.col, .text = try m.a().dupe(u8, text) } }});
     }
 
@@ -11569,23 +11346,6 @@ pub const Model = struct {
         }
     }
 
-    /// A workbook's cell's value, for another document's formulas: by grid
-    /// row and column (A1 = 0, 0); a formula's result as its workbook
-    /// computed it.
-    fn lentValue(ctx: *const anyopaque, sheet: *const LegendSheet, r: u32, c: u32) sheet_book_.live.Value {
-        const wb: *const Model = @ptrCast(@alignCast(ctx));
-        const si = (@intFromPtr(sheet) - @intFromPtr(wb.sheets.items.ptr)) / @sizeOf(LegendSheet);
-        const text = sheet.gridCell(r, c);
-        if (sheet_calc_.isFormula(text)) {
-            var buf: [64]u8 = undefined;
-            return switch (sheet_calc_.resultOf(wb.sheets.items, wb.sheet_calc, si, r, c, &buf)) {
-                .value => |v| if (v == .text) .{ .err = .value } else v,
-                .fault => .{ .err = .value },
-            };
-        }
-        return sheet_book_.valueOf(sheet, r, c, text);
-    }
-
     /// Dotted names of sheets' cells (`graven_sheet`'s `names`).
     pub const namePartIs = sheet_model_.namePartIs;
     pub const titlePartIs = sheet_model_.titlePartIs;
@@ -11597,23 +11357,13 @@ pub const Model = struct {
 
     /// The value of the cell dotted name `name` names, in base units.
     pub fn cellValueNamed(m: *const Model, name: []const u8) ?f64 {
-        if (m.cellNamed(name)) |c| return m.sheetValue(c.sheet, c.row, c.col);
-        // Not one of its own: a cell of one of the project's workbooks.
-        for (m.workbooks) |w| {
-            const wb = w.model;
-            if (wb == m) continue;
-            const c = wb.cellNamed(name) orelse continue;
-            return wb.sheetValue(c.sheet, c.row, c.col);
-        }
-        return null;
+        const c = m.cellNamed(name) orelse return null;
+        return m.sheetValue(c.sheet, c.row, c.col);
     }
 
-    /// Whether dotted name `name` names a cell of this document's sheets
-    /// or of the project's workbooks.
+    /// Whether dotted name `name` names a cell of this document's sheets.
     pub fn namesCell(m: *const Model, name: []const u8) bool {
-        if (m.cellNamed(name) != null) return true;
-        for (m.workbooks) |w| if (w.model != m and w.model.cellNamed(name) != null) return true;
-        return false;
+        return m.cellNamed(name) != null;
     }
 
     /// Sheet cells as values outside an expression table
@@ -11727,11 +11477,6 @@ pub const Model = struct {
     /// The value link `l`'s cell holds now, base units; null when its
     /// sheet, row or column is gone or the cell is not a value.
     pub fn paramLinkValue(m: *const Model, l: ParamLink) ?f64 {
-        if (m.lentSheet(l.sheet)) |ls| {
-            var o = l;
-            o.sheet = ls.id;
-            return ls.model.paramLinkValue(o);
-        }
         const r = m.sheetRowNamed(l.sheet, l.row) orelse return null;
         const c = m.sheetColumnNamed(l.sheet, l.column) orelse return null;
         return m.sheetValue(l.sheet, r, c);
@@ -18255,8 +18000,6 @@ test "a legend sheet made bindings: its cells still drive the keys, typing edits
     defer std.testing.allocator.free(t2);
     try std.testing.expectEqualStrings("ASIN", t2);
     try std.testing.expectEqualStrings("=Legends.C3", m.bindings.items[m.bindingOf(.{ .tile_slot = .{ .tile = fx.a, .track = m.tileTrackNamed(fx.a, "g").? } }).?].formula.text);
-    // Nothing left to convert.
-    try std.testing.expect(!try m.convertLegendSheets());
 }
 
 test "the sheet drives the slots: a cell sets them, an edit on the key sets the cell" {
@@ -19327,42 +19070,6 @@ fn flowNames(m: *const Model, flow_id: ObjectId, buf: []u8) []const u8 {
     return buf[0..n];
 }
 
-test "a part's generator makes pieces from a workbook's sheet" {
-    var wb: Model = .init(std.testing.allocator);
-    defer wb.deinit();
-    wb.workbook = true;
-    const ws = try wb.addWorksheet("Deck", 4, 3);
-    try wb.applySheetBlock(ws, &.{
-        .{ .cell = .{ .row = 0, .col = 1, .text = "title" } },
-        .{ .cell = .{ .row = 0, .col = 2, .text = "Quantity" } },
-        .{ .cell = .{ .row = 1, .col = 0, .text = "Solar flare" } },
-        .{ .cell = .{ .row = 1, .col = 1, .text = "Flare!" } },
-        .{ .cell = .{ .row = 2, .col = 0, .text = "Comet" } },
-        .{ .cell = .{ .row = 2, .col = 1, .text = "Comet!" } },
-        .{ .cell = .{ .row = 2, .col = 2, .text = "2" } },
-    });
-    try wb.syncSheets();
-    var m: Model = .init(std.testing.allocator);
-    defer m.deinit();
-    _ = try m.startCanvas(.mm);
-    const books = [_]Workbook{.{ .model = &wb, .number = 3, .name = "book-1" }};
-    m.workbooks = &books;
-    const p = try m.addPanel("Sheet", 210, 297);
-    const body = try m.addStyle("Body", .{ .cap_height = 2.5 });
-    const rows = try m.addTracks(.{ .panel = p }, .{ .name = "Deck", .origin = .{ .x = 10, .y = 280 }, .style = body, .count = 3, .length = 3, .pitch = 88 });
-    const deck = m.trackFlow(.{ .panel = p }, rows).?.id;
-    const card = try m.addPrototype("Card", .{ .unit = 88, .tracks = &.{ .{ .name = "title" }, .{ .name = "value" } } });
-    _ = try m.addGenerator(ws, card, deck, "Quantity");
-    var buf: [256]u8 = undefined;
-    try std.testing.expectEqualStrings("SolarFlare Comet CometCopy2", flowNames(&m, deck, &buf));
-    const t1 = try slotText(&m, m.findTile("CometCopy2").?, "title");
-    defer std.testing.allocator.free(t1);
-    try std.testing.expectEqualStrings("Comet!", t1);
-    // The workbook's row renamed: the piece follows (held by the row's ID).
-    try wb.applySheetBlock(ws, &.{.{ .cell = .{ .row = 1, .col = 0, .text = "Big flare" } }});
-    try m.syncSheets();
-    try std.testing.expectEqualStrings("BigFlare Comet CometCopy2", flowNames(&m, deck, &buf));
-}
 
 test "a build sheet makes a piece per row and copy, in its order, and follows its rows" {
     var m: Model = .init(std.testing.allocator);
@@ -19863,194 +19570,11 @@ test "a sheet from CSV: titles, units as formats, names, its source; editable" {
     try std.testing.expect(m.cellNamed("Screws.M3.Diameter") != null);
 }
 
-test "a part's expressions read the cells of the project's workbooks by name" {
-    var wb: Model = .init(std.testing.allocator);
-    defer wb.deinit();
-    wb.workbook = true;
-    _ = try wb.addSheetCsv("Dims", "Name,Width [mm]\nPlate,40\n", "");
-    var m: Model = .init(std.testing.allocator);
-    defer m.deinit();
-    try std.testing.expect(m.cellValueNamed("Dims.Plate.Width") == null);
-    const books = [_]Workbook{.{ .model = &wb, .number = 2 }};
-    m.workbooks = &books;
-    try std.testing.expect(m.namesCell("Dims.Plate.Width"));
-    try std.testing.expectApproxEqAbs(40, m.cellValueNamed("Dims.Plate.Width").?, 1e-9);
-}
 
-test "a part's cell formulas read a workbook's cells: Dims.B2" {
-    var wb: Model = .init(std.testing.allocator);
-    defer wb.deinit();
-    wb.workbook = true;
-    const dims = try wb.addSheetCsv("Dims", "Name,Width [mm]\nPlate,40\n", "");
-    try wb.syncSheets();
-    var m: Model = .init(std.testing.allocator);
-    defer m.deinit();
-    _ = try m.startCanvas(.mm);
-    const books = [_]Workbook{.{ .model = &wb, .number = 2 }};
-    m.workbooks = &books;
-    const id = try m.addWorksheet("Mine", 3, 4);
-    try m.setSheetCell(id, 0, 1, "=Dims.B2 * 2");
-    try std.testing.expectEqual(@as(?f64, 80), m.sheetValue(id, 0, 0));
-    // The workbook changes: the part's formula follows.
-    try wb.setSheetCell(dims, 0, 1, "45");
-    try wb.syncSheets();
-    m.workbooks = &books;
-    try m.syncSheets();
-    try std.testing.expectEqual(@as(?f64, 90), m.sheetValue(id, 0, 0));
-}
 
-test "a slot reads its cell by number from a workbook's sheet" {
-    var wb: Model = .init(std.testing.allocator);
-    defer wb.deinit();
-    wb.workbook = true;
-    const ws = try wb.addWorksheet("Labels", 3, 4);
-    try wb.applySheetBlock(ws, &.{
-        .{ .cell = .{ .row = 1, .col = 1, .text = "one" } },
-        .{ .cell = .{ .row = 2, .col = 1, .text = "=2*21" } },
-    });
-    try wb.syncSheets();
-    var m: Model = .init(std.testing.allocator);
-    defer m.deinit();
-    _ = try m.startCanvas(.mm);
-    const books = [_]Workbook{.{ .model = &wb, .number = 3, .name = "book-1" }};
-    m.workbooks = &books;
-    const lent = ws;
-    try std.testing.expectEqual(ws, m.lentSheet(lent).?.id);
-    const plate = try m.addPanel("Plate", 60, 30);
-    const p = try m.addPrototype("cap", .{ .tracks = &.{
-        .{ .name = "down", .sequence = .{ .sheet = lent, .row = 1, .col = 1 } },
-    } });
-    const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 10 }, .{ .cols = 1, .rows = 2, .pitch_x = 12, .pitch_y = 12 });
-    const st = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Caps", .prototype = p, .w = 8, .h = 8 });
-    const a = try m.addInstance(.{ .panel = plate }, g, st, 0, 0);
-    const b = try m.addInstance(.{ .panel = plate }, g, st, 0, 1);
-    // The part has no sheets of its own.
-    try std.testing.expectEqual(@as(usize, 0), m.sheets.items.len);
-    try m.syncSheets();
-    inline for (.{ .{ a, "one" }, .{ b, "42" } }) |want| {
-        const d = try slotText(&m, want[0], "down");
-        defer std.testing.allocator.free(d);
-        try std.testing.expectEqualStrings(want[1], d);
-    }
-    // Typed on the tile: refused here; the workbook's cell is edited there.
-    try std.testing.expectError(error.Sealed, m.setTileTrackText(a, m.tileTrackNamed(a, "down").?, "ONE"));
-    try wb.applySheetBlock(ws, &.{.{ .cell = .{ .row = 1, .col = 1, .text = "uno" } }});
-    try wb.syncSheets();
-    try m.syncSheets();
-    const d = try slotText(&m, a, "down");
-    defer std.testing.allocator.free(d);
-    try std.testing.expectEqualStrings("uno", d);
-}
 
-test "a canvas table and a parameter link read a workbook's sheet" {
-    var wb: Model = .init(std.testing.allocator);
-    defer wb.deinit();
-    wb.workbook = true;
-    const dims = try wb.addSheetCsv("Dims", "Name,Width [mm]\nPlate,40\n", "");
-    try wb.syncSheets();
-    var m: Model = .init(std.testing.allocator);
-    defer m.deinit();
-    _ = try m.startCanvas(.mm);
-    const books = [_]Workbook{.{ .model = &wb, .number = 2 }};
-    m.workbooks = &books;
-    const lent = dims;
-    try std.testing.expect(m.sheetToRead(lent) != null);
-    try std.testing.expectEqual(@as(?usize, 0), m.sheetRowNamed(lent, "Plate"));
-    try std.testing.expectEqual(@as(?usize, 0), m.sheetColumnNamed(lent, "Width"));
-    const l: ParamLink = .{ .sketch = .none, .object = 0, .param = 0, .sheet = lent, .row = "Plate", .column = "Width" };
-    try std.testing.expectApproxEqAbs(40, m.paramLinkValue(l).?, 1e-9);
-    const pi = try m.addPanel("Plate", 60, 30);
-    _ = try m.addCanvasTable(.{ .panel = pi }, "T", .{ .x = 0, .y = 0 }, 40, lent, .none, .none);
-}
 
-test "a parameter bound to an expression of a workbook's cells: applied, again when a cell changes, kept by ID through a rename, refused when it cannot be read" {
-    var wb: Model = .init(std.testing.allocator);
-    defer wb.deinit();
-    wb.workbook = true;
-    const dims = try wb.addSheetCsv("Dims", "Name,Width [mm]\nPlate,40\nHole,3\n", "");
-    try wb.syncSheets();
-    var m: Model = .init(std.testing.allocator);
-    defer m.deinit();
-    _ = try m.startCanvas(.mm);
-    const books = [_]Workbook{.{ .model = &wb, .number = 2, .name = "book-1" }};
-    m.workbooks = &books;
-    const si = try m.addSketchSpace("Plate");
-    const g = try m.editSketch(si, .{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 5, .object = true } });
-    const sk = &m.sketches.items[si].sketch;
-    const obj = sk.geometry.items[g].group;
-    const r = (try sk.groups.get(obj)).paramNamed("r").?.id;
-    _ = try m.bindParam(si, obj, r, "Dims.B3 / 2 + 0.2");
-    try std.testing.expectApproxEqAbs(1.7, try sketch_.library.value(&m.sketches.items[si].sketch, obj, r), 1e-6);
-    // The workbook's cell changes: applied again.
-    try wb.setSheetCell(dims, 1, 1, "4");
-    try wb.syncSheets();
-    try m.syncSheets();
-    try std.testing.expectApproxEqAbs(2.2, try sketch_.library.value(&m.sketches.items[si].sketch, obj, r), 1e-6);
-    // The workbook's sheet renamed: the expression follows, by ID.
-    try wb.renameSheet(dims, "Sizes");
-    try wb.syncSheets();
-    m.workbooks = &books;
-    try m.syncSheets();
-    try std.testing.expectEqualStrings("=Sizes.B3 / 2 + 0.2", m.bindings.items[0].formula.text);
-    try std.testing.expectApproxEqAbs(2.2, m.bindingValue(0).?, 1e-6);
-    // An expression that cannot be read: refused, the binding kept.
-    try std.testing.expectError(error.BadValue, m.bindParam(si, obj, r, "=Nowhere.B2 +"));
-    try std.testing.expectEqualStrings("=Sizes.B3 / 2 + 0.2", m.bindings.items[0].formula.text);
-    // Exploded: the binding goes with its parameter.
-    _ = try m.editSketch(si, .{ .explode = obj });
-    try m.syncSheets();
-    try std.testing.expectEqual(@as(usize, 0), m.bindings.items.len);
-}
 
-test "a slot bound to an expression of its tile's number reads a workbook's cells" {
-    var wb: Model = .init(std.testing.allocator);
-    defer wb.deinit();
-    wb.workbook = true;
-    const ws = try wb.addWorksheet("Labels", 3, 4);
-    try wb.applySheetBlock(ws, &.{
-        .{ .cell = .{ .row = 1, .col = 1, .text = "one" } },
-        .{ .cell = .{ .row = 2, .col = 1, .text = "=2*21" } },
-    });
-    try wb.syncSheets();
-    var m: Model = .init(std.testing.allocator);
-    defer m.deinit();
-    _ = try m.startCanvas(.mm);
-    const books = [_]Workbook{.{ .model = &wb, .number = 3, .name = "book-1" }};
-    m.workbooks = &books;
-    const plate = try m.addPanel("Plate", 60, 30);
-    const p = try m.addPrototype("cap", .{ .tracks = &.{ .{ .name = "down" }, .{ .name = "num" } } });
-    const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 10 }, .{ .cols = 1, .rows = 2, .pitch_x = 12, .pitch_y = 12 });
-    const st = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Caps", .prototype = p, .w = 8, .h = 8 });
-    const a = try m.addInstance(.{ .panel = plate }, g, st, 0, 0);
-    const b = try m.addInstance(.{ .panel = plate }, g, st, 0, 1);
-    const down = m.tileTrackNamed(a, "down").?;
-    _ = try m.bindSlot(p, down, "INDEX(Labels.B:B, n + 1)");
-    _ = try m.bindSlot(p, m.tileTrackNamed(a, "num").?, "=n * 10");
-    inline for (.{ .{ a, "one", "10" }, .{ b, "42", "20" } }) |want| {
-        const d = try slotText(&m, want[0], "down");
-        defer std.testing.allocator.free(d);
-        try std.testing.expectEqualStrings(want[1], d);
-        const n = try slotText(&m, want[0], "num");
-        defer std.testing.allocator.free(n);
-        try std.testing.expectEqualStrings(want[2], n);
-    }
-    try std.testing.expectError(error.Sealed, m.setTileTrackText(a, down, "x"));
-    // One workbook cell: typed there, by the app.
-    const num = m.tileTrackNamed(a, "num").?;
-    _ = try m.bindSlot(p, num, "=Labels.B2");
-    try std.testing.expectError(error.InWorkbook, m.setTileTrackText(a, num, "x"));
-    const bc = m.slotCell(a, num).?;
-    const wsi = m.workbookSheetOf(bc.sheet).?;
-    try std.testing.expectEqual(@as(u32, 3), wsi.number);
-    try std.testing.expectEqual(ws, wsi.local);
-    try std.testing.expectEqual(@as(u32, 1), bc.row);
-    try std.testing.expectEqual(@as(u32, 1), bc.col);
-    // A typo: refused, the binding kept.
-    try std.testing.expectError(error.BadValue, m.bindSlot(p, down, "=INDEX(Labels.B:B, n +"));
-    try std.testing.expectEqualStrings("=INDEX(Labels.B:B, n + 1)", m.bindings.items[0].formula.text);
-    try m.unbindSlot(p, down);
-    try std.testing.expectEqual(@as(usize, 1), m.bindings.items.len);
-}
 
 test "typing on a slot bound to one cell edits that cell" {
     var m: Model = .init(std.testing.allocator);

@@ -10,8 +10,6 @@ const richtext = @import("graven_richtext");
 const glyphic = @import("graven_glyphic");
 const folders = @import("graven_fonts_folders");
 const local_fonts = @import("graven_fonts_local");
-const workbooks = @import("graven_workbooks");
-const project_ = @import("graven_project");
 
 const mcp = @import("mcp.zig");
 const ext_icon_rules = @import("ext_icon_rules");
@@ -72,14 +70,8 @@ const usage =
     \\       graven embed <document>
     \\         Puts the files a document names by path (3D references' STEP, linked
     \\         images) into it, as assets: the .gnf is then self-contained.
-    \\       graven sheets-in <part>
-    \\         Moves the sheets a part reads from its project's workbooks back into the
-    \\         part (Mnemopyx, 2026-12-15: a .gnf is self-contained, no projects).
-    \\       graven sheets-out <part>
     \\       graven import <in.xlsx> <out.gnf>
-    \\         Moves a part's sheets into a workbook beside it, <part>-sheets.gnf, listed
-    \\         in the project file (made if there is none): what read them reads them
-    \\         there. Exports and checks lend a part its project's workbooks.
+    \\         Makes a document of an Excel workbook's sheets (cells, values, formulas).
     \\       graven link-images <document>
     \\         Links a document's embedded images instead: each written into an images/
     \\         folder beside it (a file with the same bytes there is used as it is) and
@@ -166,12 +158,6 @@ pub fn main(init: std.process.Init) !void {
     }
     if (args.len == 3 and std.mem.eql(u8, args[1], "embed")) {
         return embedFiles(init, args[2]);
-    }
-    if (args.len == 3 and std.mem.eql(u8, args[1], "sheets-in")) {
-        return sheetsIn(init, args[2]);
-    }
-    if (args.len == 3 and std.mem.eql(u8, args[1], "sheets-out")) {
-        return sheetsOut(init, args[2]);
     }
     if (args.len == 3 and std.mem.eql(u8, args[1], "link-images")) {
         return linkImages(init, args[2]);
@@ -605,20 +591,6 @@ fn openDocument(init: std.process.Init, path: []const u8) !struct { bytes: []u8,
     return .{ .bytes = bytes, .opened = opened };
 }
 
-/// The project's workbooks lent to a part opened from it (its sheets live
-/// there): read once, kept for the run.
-var lent_books: ?workbooks.Lent = null;
-
-/// Opens part `path` with its project's workbooks lent to it (see
-/// `openDocument`): what reads, exports and checks a part use.
-fn openPart(init: std.process.Init, path: []const u8) !struct { bytes: []u8, opened: layout.history.Opened } {
-    var doc = try openDocument(init, path);
-    var skipped: usize = 0;
-    lent_books = try workbooks.lend(std.heap.page_allocator, init.io, &doc.opened.model, path, &skipped);
-    if (skipped > 0) std.debug.print("{s}: {d} of its project's workbooks could not be read: what they hold is left out\n", .{ path, skipped });
-    return .{ .bytes = doc.bytes, .opened = doc.opened };
-}
-
 /// Reads model `m`'s linked images from their files beside `path`; says
 /// which could not be used (missing, or changed since they were linked).
 fn linkedImages(init: std.process.Init, m: *layout.Model, path: []const u8) void {
@@ -790,65 +762,6 @@ fn importXlsx(init: std.process.Init, in_path: []const u8, out_path: []const u8)
     std.debug.print("{s}: {d} sheet(s), {d} renamed, {d} hidden shown, {d} array formula(s) as values, {d} other sheet(s) skipped, {d} defined name(s)\n", .{ out_path, in.grids.len, in.renamed, in.hidden, in.array_formulas, in.other_sheets, in.names });
 }
 
-/// `graven sheets-out <part>`: the part's sheets moved out of it into a
-/// workbook of its project (Mnemopyx, 2026-12-13: sheets live in
-/// projects), as the GUI does on opening such a part: `<part>-sheets.gnf`
-/// beside it, listed in the project file, the part written again linking
-/// to it (its read-only flag, title and views kept; the workbook takes its
-/// read-only flag).
-fn sheetsOut(init: std.process.Init, path: []const u8) !void {
-    const gpa = init.gpa;
-    const io = init.io;
-    const cwd = std.Io.Dir.cwd();
-    var doc = try openDocument(init, path);
-    defer gpa.free(doc.bytes);
-    defer doc.opened.model.deinit();
-    defer doc.opened.history.deinit();
-    const m = &doc.opened.model;
-    if (!m.hasSheetsToMove()) {
-        std.debug.print("{s}: no sheets to move\n", .{path});
-        return;
-    }
-    const dir = project_.folderOf(gpa, io, path) orelse {
-        std.debug.print("{s}: in no project (no {s} in its folder or above)\n", .{ path, project_.file_name });
-        std.process.exit(1);
-    };
-    defer gpa.free(dir);
-    const pf = try std.fs.path.join(gpa, &.{ dir, project_.file_name });
-    defer gpa.free(pf);
-    const text = try cwd.readFileAlloc(io, pf, gpa, .limited(1 << 20));
-    defer gpa.free(text);
-    var p = try project_.parse(gpa, text, null);
-    defer p.deinit();
-    const stem = std.fs.path.stem(path);
-    const book_path = try std.fmt.allocPrint(gpa, "{s}{s}{s}-sheets.gnf", .{ std.fs.path.dirname(path) orelse ".", std.fs.path.sep_str, stem });
-    defer gpa.free(book_path);
-    if (cwd.access(io, book_path, .{})) |_| {
-        std.debug.print("{s}: already there\n", .{book_path});
-        std.process.exit(1);
-    } else |_| {}
-    const rel = if (book_path.len > dir.len + 1 and std.mem.startsWith(u8, book_path, dir) and book_path[dir.len] == std.fs.path.sep) book_path[dir.len + 1 ..] else std.fs.path.basename(book_path);
-    const h = &doc.opened.history;
-    var tb: [256]u8 = undefined;
-    const title = std.fmt.bufPrint(&tb, "{s}: sheets", .{if (h.title.len > 0) h.title else stem}) catch stem;
-    const bytes = (try layout.native.move.sheetsToWorkbook(gpa, m, .{ .title = title, .read_only = h.read_only })).?;
-    defer gpa.free(bytes);
-    try cwd.writeFile(io, .{ .sub_path = book_path, .data = bytes });
-    const k = try p.addPart(rel);
-    p.parts.items[k].kind = .workbook;
-    const number = p.parts.items[k].number;
-    const toml = try p.toText(gpa);
-    defer gpa.free(toml);
-    try cwd.writeFile(io, .{ .sub_path = pf, .data = toml });
-    lent_books = try workbooks.lend(std.heap.page_allocator, io, m, path, null);
-    const n = try m.sheetsMoved(number);
-    h.views = doc.opened.views;
-    const out = try layout.history.archiveBytes(h, m, gpa);
-    defer gpa.free(out);
-    try cwd.writeFile(io, .{ .sub_path = path, .data = out });
-    std.debug.print("{s}: {d} sheet{s} moved to {s} (workbook {d} of the project)\n", .{ path, n, if (n == 1) "" else "s", book_path, number });
-}
-
 /// `graven embed <document>`: the files the document names by path, read
 /// (relative to its folder) into it: 3D references' STEP and linked
 /// images, kept as assets in the archive (Mnemopyx, 2026-12-15: a .gnf is
@@ -896,52 +809,6 @@ fn embedFiles(init: std.process.Init, path: []const u8) !void {
     defer gpa.free(out);
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = out });
     std.debug.print("{s}: {d} file{s} embedded\n", .{ path, n, if (n == 1) "" else "s" });
-}
-
-/// `graven sheets-in <part>`: the sheets the part reads from its
-/// project's workbooks put back into the part, by their own IDs, and its
-/// links to them made links to its own (Mnemopyx, 2026-12-15: no
-/// projects; a .gnf holds everything it needs). The workbooks are left as
-/// they are.
-fn sheetsIn(init: std.process.Init, path: []const u8) !void {
-    const gpa = init.gpa;
-    const io = init.io;
-    var doc = try openPart(init, path);
-    defer gpa.free(doc.bytes);
-    defer doc.opened.model.deinit();
-    defer doc.opened.history.deinit();
-    const m = &doc.opened.model;
-    var arena: std.heap.ArenaAllocator = .init(gpa);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var nums: std.ArrayList(u32) = .empty;
-    try m.workbookNumbers(a, &nums);
-    var map: std.AutoHashMapUnmanaged(layout.model.ObjectId, layout.model.ObjectId) = .empty;
-    var extra: std.ArrayList(layout.native.PartIn) = .empty;
-    for (m.workbooks) |w| {
-        if (std.mem.indexOfScalar(u32, nums.items, w.number) == null) continue;
-        for (w.model.sheets.items) |sh| try map.put(a, sh.id, sh.id);
-        for (try layout.native.encodeParts(a, w.model)) |pt| {
-            if (std.mem.eql(u8, pt.kind, "sheets")) try extra.append(a, .{ .kind = pt.kind, .bytes = pt.bytes });
-        }
-    }
-    if (extra.items.len == 0) {
-        std.debug.print("{s}: reads no workbook's sheets\n", .{path});
-        return;
-    }
-    m.remapSheets(&map);
-    var parts: std.ArrayList(layout.native.PartIn) = .empty;
-    try layout.native.freshLogic(m);
-    for (try layout.native.encodeParts(a, m)) |pt| try parts.append(a, .{ .kind = pt.kind, .bytes = pt.bytes });
-    try parts.appendSlice(a, extra.items);
-    var whole = try layout.native.decodeParts(gpa, parts.items);
-    defer whole.deinit();
-    const h = &doc.opened.history;
-    h.views = doc.opened.views;
-    const out = try layout.history.archiveBytes(h, &whole, gpa);
-    defer gpa.free(out);
-    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = out });
-    std.debug.print("{s}: {d} sheet{s} moved in\n", .{ path, extra.items.len, if (extra.items.len == 1) "" else "s" });
 }
 
 /// What `setMeta` changes in a document's metadata: null leaves it.
@@ -1215,7 +1082,7 @@ fn exportDrawing(init: std.process.Init, doc_path: []const u8, out_path: []const
         std.debug.print("{s}: a drawing is exported as SVG: the output must end in .svg\n", .{out_path});
         std.process.exit(2);
     }
-    var doc = try openPart(init, doc_path);
+    var doc = try openDocument(init, doc_path);
     defer init.gpa.free(doc.bytes);
     defer doc.opened.model.deinit();
     defer doc.opened.history.deinit();
@@ -1245,7 +1112,7 @@ fn exportDocument(init: std.process.Init, doc_path: []const u8, out_path: []cons
     const as_3mf = std.ascii.eqlIgnoreCase(ext, ".3mf");
     if (std.ascii.eqlIgnoreCase(ext, ".xlsx")) {
         // Its sheets as an Excel workbook.
-        var d = try openPart(init, doc_path);
+        var d = try openDocument(init, doc_path);
         defer gpa.free(d.bytes);
         defer d.opened.model.deinit();
         defer d.opened.history.deinit();
@@ -1261,7 +1128,7 @@ fn exportDocument(init: std.process.Init, doc_path: []const u8, out_path: []cons
         std.debug.print("{s}: the output must end in .svg or .3mf\n", .{out_path});
         std.process.exit(2);
     }
-    var doc = try openPart(init, doc_path);
+    var doc = try openDocument(init, doc_path);
     defer gpa.free(doc.bytes);
     defer doc.opened.model.deinit();
     defer doc.opened.history.deinit();

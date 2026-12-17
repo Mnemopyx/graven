@@ -1,4 +1,4 @@
-model block version 6
+model block version 7
 
 model.Model struct
   sheet: model.Sheet
@@ -1705,7 +1705,6 @@ model.RefTarget struct
   sheet_id: id u128
   a: id u128
   b: id u128
-  sheet: u32 (read only: old_sheet)
 
 model.RefSpan struct
   at: u32

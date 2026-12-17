@@ -45,8 +45,6 @@ const RefFlags = live.RefFlags;
 /// keeps them.
 pub const SheetKey = u32;
 pub const max_sheet_key: SheetKey = (1 << 30) - 1;
-pub const max_part: u32 = (1 << 10) - 1;
-pub const max_local_sheet: u32 = (1 << 20) - 1;
 
 /// The key of the sheet with ID `id` in this process: a number given the
 /// first time the ID is asked about and kept (sheet IDs are 128 random
@@ -74,21 +72,6 @@ pub fn idOfKey(k: SheetKey) u128 {
 var key_lock: std.atomic.Mutex = .unlocked;
 var key_table: std.AutoHashMapUnmanaged(u128, SheetKey) = .empty;
 var key_ids: std.ArrayList(u128) = .empty;
-
-pub fn sheetKey(part: u32, local: u32) SheetKey {
-    std.debug.assert(part <= max_part and local <= max_local_sheet);
-    return (part << 20) | local;
-}
-
-/// The part a key names (0: the reference's own).
-pub fn partOf(k: SheetKey) u32 {
-    return k >> 20;
-}
-
-/// The sheet's number within its part.
-pub fn localOf(k: SheetKey) u32 {
-    return k & max_local_sheet;
-}
 
 pub const Kind = enum(u2) { cell = 0, range = 1 };
 

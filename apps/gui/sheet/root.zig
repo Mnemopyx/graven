@@ -34,4 +34,3 @@ pub const sheetsProperties = properties.sheetsProperties;
 pub const sheetsTree = properties.sheetsTree;
 pub const showSheetView = view.showSheetView;
 pub const startBuildSheet = files.startBuildSheet;
-pub const syncLinkedSheets = files.syncLinkedSheets;

@@ -251,9 +251,6 @@ pub fn partIndex(id: u32) ?usize {
 pub fn switchPart(j: usize) void {
     if (j == cur_part or j >= open_parts.items.len) return;
     const fonts = state.fonts;
-    // A parked part keeps no lent sheets (they are the other parts'
-    // memory); `syncLinkedSheets` lends them again once it is shown.
-    state.model.linked = &.{};
     if (cur_part < open_parts.items.len) swapGlobals(&open_parts.items[cur_part].parked);
     swapGlobals(&open_parts.items[j].parked);
     state.fonts = fonts;

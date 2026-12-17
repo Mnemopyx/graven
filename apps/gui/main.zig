@@ -21,7 +21,6 @@ const desktop = @import("desktop.zig");
 const ghost_pane = @import("ghost.zig");
 const settings_file = @import("settings.zig");
 const graven_project = @import("graven_project");
-const graven_workbooks = @import("graven_workbooks");
 const history = layout.history;
 const locale = @import("locale.zig");
 const fontwin = @import("fontwin.zig");
@@ -1080,47 +1079,6 @@ fn pathInside(dir: []const u8, path: []const u8) bool {
 /// project file as `<stem>.gnf` (`stem` or its name), what it used
 /// brought in with it, and listed in the project file; from then on it is
 /// autosaved. A part already in the folder is only listed.
-/// The current part's sheets moved out of it (Mnemopyx, 2026-12-13:
-/// sheets live in projects; one move, after bindings): written as a
-/// workbook of the project beside it (`<part>-sheets.gnf`), the part then
-/// reading them there (legend and text sheets as bindings, build sheets as
-/// the part's generators, every other link by the workbook's sheet IDs).
-/// The part is left with changes to save. Nothing happens to a part with
-/// no sheets, a workbook, or outside a project.
-pub fn moveSheetsOut() void {
-    if (!project_open or builtin.is_test) return;
-    const dir = project_dir orelse return;
-    if (doc.cur_part >= doc.open_parts.items.len or doc.hist.read_only) return;
-    const m = &doc.state.model;
-    if (!m.hasSheetsToMove()) return;
-    const a = dvui.currentWindow().arena();
-    var kb: [64]u8 = undefined;
-    const stem = graven_project.keyFrom(&kb, partStem(doc.cur_part) orelse "part");
-    const base = std.fmt.allocPrint(a, "{s}-sheets", .{stem}) catch return;
-    const target = freePartName(a, dir, base) orelse return;
-    const bytes = (layout.native.move.sheetsToWorkbook(doc.state.gpa, m, .{ .title = base }) catch {
-        tell("Its sheets could not be moved to the project. ");
-        return;
-    }) orelse return;
-    defer doc.state.gpa.free(bytes);
-    if (!writeWhole(target, bytes)) {
-        tell("Its sheets could not be written to the project. ");
-        return;
-    }
-    const rel = projectRelative(a, target);
-    const k = project.addPart(rel) catch return;
-    project.parts.items[k].kind = .workbook;
-    const number = project.parts.items[k].number;
-    _ = writeProjectFile();
-    // The workbook lent first, so the part's expressions find its sheets.
-    sheet_view.files.syncLinkedSheets();
-    const n = m.sheetsMoved(number) catch 0;
-    doc.hist.reset(m) catch {};
-    doc.hist.saved_lost = true;
-    var nb: [160]u8 = undefined;
-    tell(std.fmt.bufPrint(&nb, "Moved {d} sheet{s} to the project's workbook {s}: save this part to keep it so. ", .{ n, if (n == 1) "" else "s", std.fs.path.basename(target) }) catch "Its sheets moved to a workbook of the project. ");
-}
-
 pub fn keepPartInProject(stem_hint: ?[]const u8) void {
     // No projects: a file is kept where it is saved, when it is saved.
     if (true) return;
@@ -3111,40 +3069,6 @@ fn forgetThreads() void {
     doc.catching_up = false;
     doc.doc_generation += 1;
 }
-/// Build sheets the project's other parts lend this part (Travis, 7 Dec
-/// 2026: the board and the deeds in parts of their own, the board's lots
-/// reading their deed's row): `Model.linked`, set again each frame from
-/// the other parts, open (their own model) or else read from their files
-/// (kept while the file is unchanged). A change in them re-solves.
-pub var linked_list: std.ArrayList(layout.model.LinkedSheet) = .empty;
-const LinkedFile = struct { path: []u8, mtime: i96, opened: layout.history.Opened };
-var linked_files: std.ArrayList(LinkedFile) = .empty;
-
-pub fn linkedFileModel(path: []const u8) ?*const layout.Model {
-    const st = std.Io.Dir.cwd().statFile(dvui.io, path, .{}) catch return null;
-    const mt: i96 = st.mtime.nanoseconds;
-    for (linked_files.items) |*lf| if (std.mem.eql(u8, lf.path, path)) {
-        if (lf.mtime == mt) return &lf.opened.model;
-        const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, doc.state.gpa, .limited(1 << 30)) catch return &lf.opened.model;
-        defer doc.state.gpa.free(bytes);
-        var fresh = layout.history.openFile(doc.state.gpa, bytes) catch return &lf.opened.model;
-        fresh.model.syncSheets() catch {};
-        lf.opened.model.deinit();
-        lf.opened.history.deinit();
-        lf.opened = fresh;
-        lf.mtime = mt;
-        return &lf.opened.model;
-    };
-    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, doc.state.gpa, .limited(1 << 30)) catch return null;
-    defer doc.state.gpa.free(bytes);
-    var opened = layout.history.openFile(doc.state.gpa, bytes) catch return null;
-    // Its formulas' results, for what reads its cells.
-    opened.model.syncSheets() catch {};
-    const p = doc.state.gpa.dupe(u8, path) catch return null;
-    linked_files.append(doc.state.gpa, .{ .path = p, .mtime = mt, .opened = opened }) catch return null;
-    return &linked_files.items[linked_files.items.len - 1].opened.model;
-}
-
 /// Articles' page counts (plan 10) kept up with their text: a page more
 /// while the last page's body overflows, one fewer while it holds none
 /// of the text; each change joined to the edit that caused it, one a
@@ -3236,7 +3160,6 @@ fn followThreads(labels: *layout.Labels) !void {
 /// font changed.
 fn update() !void {
     followContext();
-    sheet_view.syncLinkedSheets();
     // Articles' page counts from the last layout, while it is current
     // (a change re-solves below).
     if (!doc.catching_up and doc.state.placed_rev == doc.state.model.revision) syncArticlePages();
@@ -5168,73 +5091,11 @@ pub fn openExample(path: []const u8) void {
     if (all) |b| doc.state.view.fit = b;
     // Kept in the project's folder, what it uses brought in with it.
     if (project_dir != null) {
-        bringInWorkbooks(path);
         keepPartInProject(std.fs.path.stem(path));
         tell("The example is copied into the project: change it as you like. ");
         return;
     }
-    // In no project: its workbooks lent as they are, read only, so what
-    // it reads from them shows.
-    lendExampleWorkbooks(path);
     tell("Opened the example as a new, untitled document. ");
-}
-
-/// The workbooks an example opened in no project reads, kept while it is.
-var example_books: ?graven_workbooks.Lent = null;
-
-fn lendExampleWorkbooks(path: []const u8) void {
-    if (example_books) |*l| l.deinit();
-    example_books = graven_workbooks.lend(doc.state.gpa, dvui.io, &doc.state.model, path, null) catch null;
-    doc.hist.reset(&doc.state.model) catch {};
-    doc.hist.markSaved();
-}
-
-/// The workbooks part `from` (an example, in its own project) reads its
-/// sheets from, copied into the project open (writable), each listed
-/// there; the current part (its copy) linked to them by their numbers
-/// here (`Model.renumberWorkbook`).
-fn bringInWorkbooks(from: []const u8) void {
-    const dir = project_dir orelse return;
-    const gpa = doc.state.gpa;
-    const a = dvui.currentWindow().arena();
-    const m = &doc.state.model;
-    var want: std.ArrayList(layout.model.ObjectId) = .empty;
-    m.foreignSheets(a, &want) catch return;
-    if (want.items.len == 0) return;
-    const src_dir = graven_project.folderOf(gpa, dvui.io, from) orelse return;
-    defer gpa.free(src_dir);
-    const pf = std.fs.path.join(a, &.{ src_dir, graven_project.file_name }) catch return;
-    const text = std.Io.Dir.cwd().readFileAlloc(dvui.io, pf, a, .limited(1 << 20)) catch return;
-    var src = graven_project.parse(gpa, text, null) catch return;
-    defer src.deinit();
-    var moved: usize = 0;
-    for (src.parts.items) |pt| {
-        if (pt.kind != .workbook) continue;
-        const src_path = std.fs.path.join(a, &.{ src_dir, pt.file }) catch continue;
-        const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, src_path, gpa, .limited(1 << 30)) catch continue;
-        defer gpa.free(bytes);
-        var opened = history.openFile(gpa, bytes) catch continue;
-        defer {
-            opened.model.deinit();
-            opened.history.deinit();
-        }
-        const named = for (opened.model.sheets.items) |sh| {
-            if (std.mem.indexOfScalar(layout.model.ObjectId, want.items, sh.id) != null) break true;
-        } else false;
-        if (!named) continue;
-        opened.history.read_only = false;
-        const out = history.archiveBytes(&opened.history, &opened.model, gpa) catch continue;
-        defer gpa.free(out);
-        const target = freePartName(a, dir, std.fs.path.stem(pt.file)) orelse continue;
-        if (!writeWhole(target, out)) continue;
-        const k = project.addPart(projectRelative(a, target)) catch continue;
-        project.parts.items[k].kind = .workbook;
-        moved += 1;
-    }
-    if (moved == 0) return;
-    _ = writeProjectFile();
-    sheet_view.files.syncLinkedSheets();
-    doc.hist.reset(m) catch {};
 }
 
 /// Where a self-contained export is offered: the project's exports/
@@ -5914,54 +5775,9 @@ pub fn actM(key: u64, comptime tag: history.Tag, args: history.Args(@tagName(tag
 
 /// Text typed on tile `tile`'s slot `track` (merged by `key` with the
 /// typing before, when given). A slot an expression naming one cell
-/// drives edits that cell (Mnemopyx, 2026-12-14); a workbook's is edited
-/// in the workbook (`typeIntoWorkbook`).
+/// drives edits that cell (Mnemopyx, 2026-12-14).
 pub fn setSlotText(key: ?u64, tile: layout.model.TileId, track: layout.model.ObjectId, text: []const u8) history.Error!void {
-    const done = if (key) |k| actM(k, .setTileTrackText, .{ tile, track, text }) else act(.setTileTrackText, .{ tile, track, text });
-    done catch |err| switch (err) {
-        error.InWorkbook => {
-            const bc = doc.state.model.slotCell(tile, track) orelse return err;
-            return typeIntoWorkbook(bc, text);
-        },
-        else => return err,
-    };
-}
-
-/// `text` typed into cell `bc` of a workbook (`Model.workbookSheetOf`):
-/// the workbook opened if it is not (a tab of its own), the cell edited
-/// there, in its history, and this part made current again.
-fn typeIntoWorkbook(bc: layout.model.Model.BoundCell, text: []const u8) history.Error!void {
-    const wsi = doc.state.model.workbookSheetOf(bc.sheet) orelse return error.Sealed;
-    const back = doc.curPartId();
-    const pt = for (project.parts.items) |pt| {
-        if (pt.number == wsi.number) break pt;
-    } else {
-        tell("That cell's workbook is not in the project. ");
-        return error.Sealed;
-    };
-    const stem = std.fs.path.stem(pt.file);
-    const find = struct {
-        fn f(want: []const u8) ?usize {
-            for (doc.open_parts.items, 0..) |_, j| if (partStem(j)) |s| if (std.mem.eql(u8, s, want)) return j;
-            return null;
-        }
-    }.f;
-    if (find(stem) == null) {
-        const dir = project_dir orelse return error.Sealed;
-        const path = std.fs.path.join(dvui.currentWindow().arena(), &.{ dir, pt.file }) catch return error.OutOfMemory;
-        openDocument(path);
-    }
-    const j = find(stem) orelse {
-        tell("That cell's workbook could not be opened. ");
-        return error.Sealed;
-    };
-    doc.switchPart(j);
-    const edits = [_]layout.model.sheet_block_.Edit{.{ .cell = .{ .row = bc.row, .col = bc.col, .text = text } }};
-    const r = act(.applySheetBlock, .{ wsi.local, &edits });
-    if (doc.partIndex(back)) |i| doc.switchPart(i);
-    _ = r catch |err| return err;
-    tell("Changed in the workbook. ");
-    activatePart(back);
+    return if (key) |k| actM(k, .setTileTrackText, .{ tile, track, text }) else act(.setTileTrackText, .{ tile, track, text });
 }
 
 pub fn mergeKey(parts: anytype) u64 {
@@ -14420,11 +14236,6 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
                 names.append(ar, std.fmt.allocPrint(ar, "sheet {s} by number", .{sh.name}) catch sh.name) catch return;
                 ids.append(ar, sh.id) catch return;
             }
-            // The project's workbooks' sheets (sheets live in projects).
-            for (m.workbooks) |w| for (w.model.sheets.items) |sh| {
-                names.append(ar, std.fmt.allocPrint(ar, "sheet {s} in {s} by number", .{ sh.name, w.name }) catch sh.name) catch return;
-                ids.append(ar, sh.id) catch return;
-            };
             var choice: usize = 0;
             if (tt.sequence) |sc| for (ids.items, 0..) |x, xi| {
                 if (x == sc.sheet and x != .none) choice = xi;
@@ -14873,12 +14684,6 @@ fn plinkSheets(ar: std.mem.Allocator, names: *std.ArrayList([]const u8), ids: *s
         ids.append(ar, sh.id) catch return;
         builtins.append(ar, "") catch return;
     };
-    // The project's workbooks' sheets (sheets live in projects).
-    for (m.workbooks) |w| for (w.model.sheets.items) |sh| {
-        names.append(ar, std.fmt.allocPrint(ar, "{s} (in {s})", .{ sh.name, w.name }) catch return) catch return;
-        ids.append(ar, sh.id) catch return;
-        builtins.append(ar, "") catch return;
-    };
     for (layout.datasheets.builtins) |b| {
         if (b.colours) continue;
         const there = for (m.sheets.items) |sh| {
@@ -15292,18 +15097,10 @@ fn dialProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
     names.append(ar, "None") catch return;
     which.append(ar, .{ .sheet = .none, .col = 0 }) catch return;
     var cur: usize = 0;
-    // This part's sheets, then the project's workbooks' (read only).
-    const Src = struct { sheets: []const layout.model.LegendSheet, book: []const u8, number: u32 };
-    var srcs: std.ArrayList(Src) = .empty;
-    srcs.append(ar, .{ .sheets = doc.state.model.sheets.items, .book = "", .number = 0 }) catch return;
-    for (doc.state.model.workbooks) |w| srcs.append(ar, .{ .sheets = w.model.sheets.items, .book = w.name, .number = w.number }) catch return;
-    for (srcs.items) |src| for (src.sheets) |sh| for (0..sh.columnCount()) |ci| {
+    for (doc.state.model.sheets.items) |sh| for (0..sh.columnCount()) |ci| {
         const col = sh.titleCell(ci);
         const id = sh.id;
-        const label = (if (src.number == 0)
-            std.fmt.allocPrint(ar, "{s}: {s}", .{ sh.name, col.text })
-        else
-            std.fmt.allocPrint(ar, "{s}: {s} (in {s})", .{ sh.name, col.text, src.book })) catch continue;
+        const label = std.fmt.allocPrint(ar, "{s}: {s}", .{ sh.name, col.text }) catch continue;
         if (d) |x| if (x.sheet == id and x.col == ci) {
             cur = names.items.len;
         };

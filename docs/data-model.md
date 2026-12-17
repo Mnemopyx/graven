@@ -84,11 +84,11 @@ Writes action arguments by reflection: integers and enums little-endian, a union
 | Layer | ID (core Id) | Spaces store (order) | look: core facet; name: core text (`LogicStore.names`) | Yes |
 | Panel | ID (core Id) | Spaces store (its layer); `Model.panels` list | `Panel` fields | Membership: yes |
 | Space-held objects (the `LogicKind` lists) | ID (core Id) | Spaces store (its layer); the space's list | Their own fields | Membership: yes |
-| Sheet | ObjectId (a workbook's sheets by their own ID) | project workbooks | sheet style | Cells, merges, ranges: Table |
+| Sheet | ObjectId | the document | sheet style | Cells, merges, ranges: Table |
 | Styles, colours, templates, sketches, figures, tile prototypes, cases | ID (core Id) | Graven lists | name: core text; the rest Graven fields | Names |
 | Flow, tiles | ObjectId or index | Graven lists | Graven fields | Order (core Sequence) |
 
-An object has one ID, `id` (ObjectId is the core `Id` itself, 2026-12-17; Mnemopyx chose "One swap to core IDs"): 128 random bits, made by the action that makes the object and recorded with it, what core stores (spaces, names, places, looks, fallbacks) and every reference know it by. Unique across a project, so a workbook's sheet and a lent sheet's row are named by their own IDs. A manifest entry's `id` is 32 hex digits. A version 4 file's `uid` fields (equal to the IDs) are skipped on reading (`native.drop_uid`). A formula's saved reference names its sheet by ID (`RefTarget.sheet_id`); in memory zliveval's 64-bit references carry a small per-process key for it (`refs.keyOf`, never saved). Model version 6 (version 5 files' references by 20-bit key converted on opening, `sheetsFromKeys`).
+An object has one ID, `id` (ObjectId is the core `Id` itself, 2026-12-17; Mnemopyx chose "One swap to core IDs"): 128 random bits, made by the action that makes the object and recorded with it, what core stores (spaces, names, places, looks, fallbacks) and every reference know it by. A manifest entry's `id` is 32 hex digits. A formula's saved reference names its sheet by ID (`RefTarget.sheet_id`); in memory zliveval's 64-bit references carry a small per-process key for it (`refs.keyOf`, never saved). Model version 7: files of earlier versions are not read (the conversions were removed, 2026-12-17; a document holds every sheet it reads, no workbooks lent from other files).
 
 ## Feature coverage
 

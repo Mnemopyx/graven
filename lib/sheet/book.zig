@@ -30,26 +30,10 @@ const RefTarget = model.RefTarget;
 /// A cell by place: sheet index, grid row, grid column (A1 = 0, 0).
 pub const Place = struct { s: u32, r: u32, c: u32 };
 
-/// A sheet of another document of the project (a workbook's) that this
-/// document's formulas may name: read-only here, its cells' values from
-/// its own document (`value`), its key carrying that document's project
-/// number (`refs.sheetKey`).
-pub const Lent = struct {
-    /// The document's project number (`graven_project.Part.number`).
-    home: u32,
-    sheet: *const Sheet,
-    ctx: *const anyopaque,
-    /// A cell's value, by grid row and column (A1 = 0, 0).
-    value: *const fn (ctx: *const anyopaque, sheet: *const Sheet, r: u32, c: u32) live.Value,
-};
-
 pub const Books = struct {
     a: Allocator,
-    /// This document's sheets, then the lent ones (`lent`), as copies.
+    /// The document's sheets, as copies.
     sheets: []Sheet,
-    /// How many of `sheets` are this document's own.
-    host: usize = 0,
-    lent: []const Lent = &.{},
     grids: std.ArrayList(*Grid) = .empty,
     book: refs.Book,
     /// Content handles: the place of each cell placed on a grid.
@@ -89,12 +73,10 @@ pub const Books = struct {
     };
 
     /// Grids of `sheets` as they are (`ensureTracks` done), in `a`.
-    pub fn make(a: Allocator, own: []const Sheet, lent: []const Lent) Allocator.Error!*Books {
+    pub fn make(a: Allocator, own: []const Sheet) Allocator.Error!*Books {
         const bs = try a.create(Books);
-        const sheets = try a.alloc(Sheet, own.len + lent.len);
-        @memcpy(sheets[0..own.len], own);
-        for (lent, sheets[own.len..]) |l, *sh| sh.* = l.sheet.*;
-        bs.* = .{ .a = a, .sheets = sheets, .host = own.len, .lent = try a.dupe(Lent, lent), .book = undefined };
+        const sheets = try a.dupe(Sheet, own);
+        bs.* = .{ .a = a, .sheets = sheets, .book = undefined };
         bs.book = .init(a, .{ .ctx = bs, .value = value, .text = text, .same = same, .spell = spell });
         for (sheets, 0..) |*sh, si| {
             var n: Numbers = .{};
@@ -143,15 +125,15 @@ pub const Books = struct {
         return null;
     }
 
-    /// Sheet `si`'s key: its own number, and for a lent sheet its
-    /// document's project number.
+    /// Sheet `si`'s key (`refs.keyOf` its ID).
     pub fn keyAt(bs: *const Books, si: usize) refs.SheetKey {
         return key(&bs.sheets[si]);
     }
 
     /// This document's own sheets as they are now (they may have moved).
     pub fn setOwn(bs: *Books, own: []const Sheet) void {
-        @memcpy(bs.sheets[0..@min(own.len, bs.host)], own[0..@min(own.len, bs.host)]);
+        const n = @min(own.len, bs.sheets.len);
+        @memcpy(bs.sheets[0..n], own[0..n]);
     }
 
     /// The reference, for this build, to what `t` names (`#REF!` when it
@@ -215,8 +197,7 @@ pub const Books = struct {
         }
     }
 
-    /// A sheet's key in references (`refs.keyOf` its ID: IDs are unique
-    /// across a project, so a lent sheet's is its own too).
+    /// A sheet's key in references (`refs.keyOf` its ID).
     pub fn key(sh: *const Sheet) refs.SheetKey {
         return sh.refKey();
     }
@@ -254,15 +235,6 @@ pub const Books = struct {
         return null;
     }
 
-    /// Sheet `s` of these (by place): this document's own (its index
-    /// among them), or a lent one (its document's project number and the
-    /// sheet's ID there).
-    pub fn sheetAt(bs: *const Books, s: u32) union(enum) { own: usize, lent: struct { home: u32, id: core.ObjectId } } {
-        if (s < bs.host) return .{ .own = s };
-        const l = bs.lent[s - bs.host];
-        return .{ .lent = .{ .home = l.home, .id = l.sheet.id } };
-    }
-
     /// The cell at `pl` placed (it has content now) or taken off (empty).
     pub fn content(bs: *Books, pl: Place, filled: bool) Allocator.Error!void {
         const g = bs.grids.items[pl.s];
@@ -283,8 +255,6 @@ pub const Books = struct {
     /// The ranges formulas named for the first time, kept in their
     /// sheets (so a saved formula's target finds its range again).
     pub fn keep(bs: *Books, sheets: []Sheet, al: Allocator) Allocator.Error!void {
-        // (A range in a lent sheet is not kept: that sheet is another
-        // document's.)
         for (bs.new_ranges.items) |nr| if (nr.sheet < sheets.len) try sheets[nr.sheet].keepRange(al, nr.range);
         bs.new_ranges.clearRetainingCapacity();
     }
@@ -312,10 +282,6 @@ pub const Books = struct {
         const bs = of(ctx);
         const pl = bs.spots.items[content_];
         if (bs.spill) |sp| if (sp.get(pl)) |v| return v;
-        if (pl.s >= bs.host) {
-            const l = bs.lent[pl.s - bs.host];
-            return l.value(l.ctx, l.sheet, pl.r, pl.c);
-        }
         return valueOf(&bs.sheets[pl.s], pl.r, pl.c, bs.cellText(content_));
     }
 

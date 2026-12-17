@@ -916,16 +916,6 @@ pub const RefKind = enum {
 /// name when the link was made or last followed, so a rename of the
 /// object (the cell follows it) is told from an edit of the cell (it is
 /// looked up again).
-/// A build sheet of another part of the project (Travis, 7 Dec 2026: a
-/// game's board and its deeds in parts of their own), lent to this part
-/// so its row references may name that sheet's rows: never saved, set
-/// again by the app from the other part (open, or read from its file).
-pub const LinkedSheet = struct {
-    /// The other part's file stem: its rows' IDs here are tagged with it.
-    part: []const u8,
-    sheet: *const LegendSheet,
-};
-
 pub const CellLink = struct {
     id: ObjectId = .none,
     name: []const u8 = "",
@@ -1065,13 +1055,6 @@ pub const RefTarget = struct {
     sheet_id: Id = .none,
     a: Id = .none,
     b: Id = .none,
-    /// Files of model version 5 and before: the sheet by a key (the low
-    /// 20 bits of its ID; `sheetsFromKeys` on opening). Conversion, goes
-    /// once the examples are re-saved.
-    old_sheet: u32 = 0,
-
-    pub const file_names = .{ .old_sheet = "sheet" };
-
     pub fn cellAt(sheet: Id, row: Id, col: Id) RefTarget {
         return .{ .kind = .cell, .sheet_id = sheet, .a = row, .b = col };
     }
@@ -1080,28 +1063,6 @@ pub const RefTarget = struct {
         return x.kind == y.kind and x.sheet_id == y.sheet_id and x.a == y.a and x.b == y.b;
     }
 };
-
-/// Formulas' references in sheets `sheets` from a file of model version 5
-/// or before, by sheet key, made references by sheet ID (a key naming
-/// none of them, another document's: dead). True if any was.
-pub fn sheetsFromKeys(sheets: []LegendSheet) bool {
-    var any = false;
-    for (sheets) |*sh| {
-        var it = sh.cells.content.valueIterator();
-        while (it.next()) |c| for (@constCast(c.targets)) |*t| {
-            if (t.sheet_id != .none or t.kind == .dead) continue;
-            any = true;
-            const local = t.old_sheet & refs_.max_local_sheet;
-            const part = refs_.partOf(t.old_sheet);
-            t.sheet_id = for (sheets) |o| {
-                if (part == 0 and @as(u32, @truncate(@intFromEnum(o.id))) & refs_.max_local_sheet == local) break o.id;
-            } else .none;
-            if (t.sheet_id == .none) t.kind = .dead;
-            t.old_sheet = 0;
-        };
-    }
-    return any;
-}
 
 pub const FacetNode = core.facet.Node;
 
