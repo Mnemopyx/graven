@@ -2728,7 +2728,7 @@ test "a horizontal construction line chosen with Constrain and held a distance f
     try r.key(.enter, .none);
     try r.frames(3);
     try std.testing.expectEqual(1, api.model().constraints.items.len);
-    try std.testing.expectApproxEqAbs(35, api.guides()[0].at.y, 1e-9);
+    try std.testing.expectApproxEqAbs(35, api.guideAt(0).y, 1e-9);
 }
 
 test "the Text style panel: a style added there; new rows still take their flow's template's style" {
@@ -2835,7 +2835,7 @@ test "a construction line chosen, then K: H holds it horizontal; K, D and a clic
     try r.key(.h, .none);
     try r.frames(2);
     try std.testing.expectApproxEqAbs(0, api.guides()[0].angle, 1e-9);
-    const y0 = api.guides()[0].at.y;
+    const y0 = api.guideAt(0).y;
     // K again: Distance from…, then the canvas's origin line.
     try r.key(.k, .none);
     try r.frames(2);
@@ -2850,7 +2850,7 @@ test "a construction line chosen, then K: H holds it horizontal; K, D and a clic
     try r.key(.enter, .none);
     try r.frames(3);
     try std.testing.expect(y0 != 30);
-    try std.testing.expectApproxEqAbs(30, api.guides()[0].at.y, 1e-9);
+    try std.testing.expectApproxEqAbs(30, api.guideAt(0).y, 1e-9);
 }
 
 test "a click on empty canvas or frame chooses it, Select boundaries on or off, and the ribbon has its tools" {

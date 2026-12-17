@@ -100,8 +100,8 @@ pub fn current(pm: PlacedModel) PlacedModel {
 /// Whether worksheet point `p` is on placed model `pm`'s footprint.
 fn onFoot(pm: PlacedModel, p: geom.Point) bool {
     const r = -pm.turn * std.math.pi / 180.0;
-    const dx = p.x - pm.at.x;
-    const dy = p.y - pm.at.y;
+    const dx = p.x - doc.state.model.posOf(pm).x;
+    const dy = p.y - doc.state.model.posOf(pm).y;
     const lx = dx * @cos(r) - dy * @sin(r);
     const ly = dx * @sin(r) + dy * @cos(r);
     return @abs(lx) <= pm.foot[0] / 2 and @abs(ly) <= pm.foot[1] / 2;
@@ -131,15 +131,15 @@ pub fn drawModels(area: dvui.Rect.Physical, space: usize, layer: ObjectId) void 
         const ref = refOf(pm) orelse continue;
         const t = topOf(ref) orelse {
             // Its file could not be read: its box as saved.
-            if (pm.foot[0] > 0) canvas_tracks.marchingBox(area, pm.bounds(), app.colors.select.opacity(0.5), dvui.windowNaturalScale());
+            if (pm.foot[0] > 0) canvas_tracks.marchingBox(area, pm.bounds(doc.state.model.posOf(pm)), app.colors.select.opacity(0.5), dvui.windowNaturalScale());
             continue;
         };
-        manufacture_view.drawMeshTop(area, t.mesh, pm.at, pm.turn, ref.colour);
+        manufacture_view.drawMeshTop(area, t.mesh, doc.state.model.posOf(pm), pm.turn, ref.colour);
         const sel = switch (doc.state.context) {
             .placed_model => |id| id == pm.id,
             else => false,
         };
-        if (sel) canvas_tracks.marchingBox(area, current(pm).bounds(), app.colors.select, 2 * dvui.windowNaturalScale());
+        if (sel) canvas_tracks.marchingBox(area, current(pm).bounds(doc.state.model.posOf(current(pm))), app.colors.select, 2 * dvui.windowNaturalScale());
     }
 }
 
@@ -175,13 +175,10 @@ pub var drag: ?struct { id: ObjectId, start: geom.Point, at0: geom.Point, key: u
 pub fn dragTo(p: geom.Point) void {
     const d = drag orelse return;
     const pm = doc.state.model.placedModelPtr(d.id) orelse return;
-    var at0 = current(pm.*);
-    at0.at = d.at0;
+    const at0 = current(pm.*);
     canvas_snap.snap_guide = .{};
-    const sh = canvas_snap.snapMove(at0.bounds(), p.x - d.start.x, p.y - d.start.y, 0, 2, &.{});
-    var next = pm.*;
-    next.at = .{ .x = d.at0.x + sh.x, .y = d.at0.y + sh.y };
-    _ = app.actM(d.key, .setPlacedModel, .{ d.id, next }) catch {};
+    const sh = canvas_snap.snapMove(at0.bounds(d.at0), p.x - d.start.x, p.y - d.start.y, 0, 2, &.{});
+    _ = app.actM(d.key, .setPlacedModel, .{ d.id, pm.*, geom.Point{ .x = d.at0.x + sh.x, .y = d.at0.y + sh.y } }) catch {};
 }
 
 /// Moves the chosen placed model the way an arrow points, by the nudge
@@ -200,9 +197,8 @@ pub fn moveKey(code: dvui.enums.Key) bool {
         .right => .{ .x = n, .y = 0 },
         else => return false,
     };
-    var next = pm.*;
-    next.at = .{ .x = pm.at.x + d.x, .y = pm.at.y + d.y };
-    _ = app.actM(app.mergeKey(.{ "placedModelKey", @backingInt(id) }), .setPlacedModel, .{ id, next }) catch return false;
+    const pat = doc.state.model.posOf(pm);
+    _ = app.actM(app.mergeKey(.{ "placedModelKey", @backingInt(id) }), .setPlacedModel, .{ id, pm.*, geom.Point{ .x = pat.x + d.x, .y = pat.y + d.y } }) catch return false;
     return true;
 }
 
@@ -219,6 +215,7 @@ pub fn properties(id: ObjectId) void {
     };
     const key = app.mergeKey(.{ "placed-model", @backingInt(id) });
     var next = current(pm);
+    var at = m.posOf(pm);
     var changed = false;
     if (app.textProp("Name", pm.name, 1)) |v| {
         next.name = v;
@@ -227,19 +224,19 @@ pub fn properties(id: ObjectId) void {
     const ref = refOf(pm);
     app.propText("Model", "{s}", .{if (ref) |r| r.name else "(gone)"}, 2);
     if (canvas_layers.layerChoice(space, doc.state.model.layerOf(space, pm.uid), 3)) |l| app.act(.setPlacedModelLayer, .{ pm.id, l }) catch {};
-    if (canvas_grids.numberProp("X, mm", pm.at.x, -1e6, 1e6, 4)) |v| {
-        next.at.x = v;
+    if (canvas_grids.numberProp("X, mm", at.x, -1e6, 1e6, 4)) |v| {
+        at.x = v;
         changed = true;
     }
-    if (canvas_grids.numberProp("Y, mm", pm.at.y, -1e6, 1e6, 5)) |v| {
-        next.at.y = v;
+    if (canvas_grids.numberProp("Y, mm", at.y, -1e6, 1e6, 5)) |v| {
+        at.y = v;
         changed = true;
     }
     if (canvas_grids.numberProp("Turn, °", pm.turn, -360, 360, 6)) |v| {
         next.turn = v;
         changed = true;
     }
-    if (changed) app.actM(key, .setPlacedModel, .{ id, next }) catch app.tell("That name is taken or that value cannot be used. ");
+    if (changed) app.actM(key, .setPlacedModel, .{ id, next, at }) catch app.tell("That name is taken or that value cannot be used. ");
     if (ref) |r| if (topOf(r)) |t| {
         app.propText("Footprint", "{d:.2} × {d:.2} mm", .{ t.size[0], t.size[1] }, 7);
         app.propText("Height", "{d:.2} mm", .{t.size[2]}, 8);

@@ -119,7 +119,7 @@ pub fn drawSketches(area: dvui.Rect.Physical) void {
         const ref: sketch_session.SketchRef = .{ .space = doc.shown_space, .index = i };
         const it = sketch_session.viewPlace(doc.shown_space, i) orelse continue;
         // The one being edited draws in sketch mode.
-        if (doc.sketch_edit) |e| if (e.space == doc.shown_space and doc.state.model.sketchIndex(v.sketch) == e.sketch and e.at.x == v.at.x and e.at.y == v.at.y) continue;
+        if (doc.sketch_edit) |e| if (e.space == doc.shown_space and doc.state.model.sketchIndex(v.sketch) == e.sketch and e.at.x == doc.state.model.posOf(v).x and e.at.y == doc.state.model.posOf(v).y) continue;
         const b = sketchBox(it) orelse continue;
         drawSketchPictures(area, it, 1);
         // Construction, clipped to the box (display only).

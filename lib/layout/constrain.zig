@@ -120,10 +120,10 @@ fn locateEnd(m: *const Model, end: model.ConstraintEnd) ?Loc {
 /// A sketch view's point (or, none named, its origin) in its space.
 fn sketchPointAt(m: *const Model, loc: Loc) ?geom.Point {
     const v = m.spaces.items[loc.holder].sketch_views.items[loc.index];
-    const r = loc.point orelse return v.at;
+    const r = loc.point orelse return m.posOf(v);
     const si = m.sketchIndex(v.sketch) orelse return null;
     const p = viewSketch(m, loc.holder, si).point(r) catch return null;
-    return .{ .x = v.at.x + p.x, .y = v.at.y + p.y };
+    return .{ .x = m.posOf(v).x + p.x, .y = m.posOf(v).y + p.y };
 }
 
 /// The sketch a view of sketch `si` in space `space` shows: in the
@@ -161,7 +161,7 @@ fn followCaptions(m: *Model, gpa: Allocator) Allocator.Error!void {
         const pa = parentOf(m, sc.base) orelse continue;
         const tx = featureInSpace(m, pa, cx.a) orelse continue;
         const ty = featureInSpace(m, pa, cy.a) orelse continue;
-        const target: geom.Point = .{ .x = tx - v.at.x, .y = ty - v.at.y };
+        const target: geom.Point = .{ .x = tx - m.posOf(v).x, .y = ty - m.posOf(v).y };
         const eps = 1e-6;
         const moved_end = if (sc.held) |h| @abs(h.x - e.x) > eps or @abs(h.y - e.y) > eps else true;
         const apart = @abs(target.x - e.x) > eps or @abs(target.y - e.y) > eps;
@@ -259,11 +259,11 @@ fn shapeOf(m: *const Model, loc: Loc, vertical: bool) Shape {
         },
         .image => blk: {
             const im = m.spaces.items[loc.holder].images.items[loc.index];
-            break :blk pick(im.box(), im.holds, vertical, true);
+            break :blk pick(im.box(m.posOf(im)), im.holds, vertical, true);
         },
         .figure_place => blk: {
             const fp = m.spaces.items[loc.holder].figure_places.items[loc.index];
-            break :blk pick(fp.box(), fp.holds, vertical, true);
+            break :blk pick(fp.box(m.posOf(fp)), fp.holds, vertical, true);
         },
         .control_point => blk: {
             const at = controlPointAt(m.regionsIn(loc.parent)[loc.index], loc.sub);
@@ -277,7 +277,7 @@ fn shapeOf(m: *const Model, loc: Loc, vertical: bool) Shape {
         },
         // A construction line: its point, on each axis.
         .guide => blk: {
-            const at = m.spaces.items[loc.holder].guides.items[loc.index].at;
+            const at = m.placeOf(m.spaces.items[loc.holder].guides.items[loc.index].uid);
             const v = if (vertical) at.y else at.x;
             break :blk .{ .lo = v, .hi = v, .f = 0, .resizable = false };
         },
@@ -368,43 +368,49 @@ fn place(m: *Model, loc: Loc, vertical: bool, o: f64, s: f64) void {
         },
         .image => {
             const im = &m.spaces.items[loc.holder].images.items[loc.index];
+            var iat = m.posOf(im);
             if (vertical) {
-                im.at.y = lo;
+                iat.y = lo;
                 im.h = s;
             } else {
-                im.at.x = lo;
+                iat.x = lo;
                 im.w = s;
             }
+            m.setPlace(im.uid, iat) catch {};
         },
         // Its boundary at `lo`, `s` long: the ink inside it at the
         // margin (a placement keeps its proportions: the editor's resize
         // keeps them; here each axis is as given).
         .figure_place => {
             const fp = &m.spaces.items[loc.holder].figure_places.items[loc.index];
+            var fat = m.posOf(fp);
+            defer m.setPlace(fp.uid, fat) catch {};
             // A wrap: its bounds scale with the ink's width.
             if (fp.border.fractions()) |fr| {
                 if (vertical) {
-                    fp.at.y = lo - fr.y0 * fp.w;
+                    fat.y = lo - fr.y0 * fp.w;
                 } else {
                     const w = @max(s / @max(fr.x1 - fr.x0, 1e-9), 1e-3);
                     if (fp.w > 0) fp.h = w * fp.h / fp.w;
                     fp.w = w;
-                    fp.at.x = lo - fr.x0 * w;
+                    fat.x = lo - fr.x0 * w;
                 }
                 return;
             }
             const ink = @max(s - 2 * fp.margin, 1e-3);
             if (vertical) {
-                fp.at.y = lo + fp.margin;
+                fat.y = lo + fp.margin;
                 fp.h = ink;
             } else {
-                fp.at.x = lo + fp.margin;
+                fat.x = lo + fp.margin;
                 fp.w = ink;
             }
         },
         .guide => {
             const g = &m.spaces.items[loc.holder].guides.items[loc.index];
-            if (vertical) g.at.y = o else g.at.x = o;
+            var at = m.placeOf(g.uid);
+            if (vertical) at.y = o else at.x = o;
+            m.setPlace(g.uid, at) catch {};
         },
         // Placed by its sketch, never by a constraint.
         .sketch_point => {},

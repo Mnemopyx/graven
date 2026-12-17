@@ -1000,7 +1000,7 @@ fn onMotion(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, me: 
             _ = canvas_tracks.pressTarget(.{ .placed_model = id });
             if (doc.state.model.placedModelPtr(id)) |pm| {
                 canvas_select.drag_count += 1;
-                placed_models.drag = .{ .id = id, .start = from.?, .at0 = pm.at, .key = app.mergeKey(.{ "modelmove", canvas_select.drag_count }) };
+                placed_models.drag = .{ .id = id, .start = from.?, .at0 = doc.state.model.posOf(pm), .key = app.mergeKey(.{ "modelmove", canvas_select.drag_count }) };
                 placed_models.dragTo(doc.state.view.toMm(area, me.p));
             }
         } else if (canvas_pick.dragTakes(from.?)) |id| {

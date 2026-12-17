@@ -145,10 +145,10 @@ fn insetWindow(sv: layout.model.Inset) geom.Box {
 /// Where a view lies in its host, mm.
 pub fn insetBox(sv: layout.model.Inset) geom.Box {
     const w = insetWindow(sv);
-    if (w.isEmpty()) return .{ .x0 = sv.at.x, .y0 = sv.at.y, .x1 = sv.at.x + 20, .y1 = sv.at.y + 10 };
+    if (w.isEmpty()) return .{ .x0 = doc.state.model.posOf(sv).x, .y0 = doc.state.model.posOf(sv).y, .x1 = doc.state.model.posOf(sv).x + 20, .y1 = doc.state.model.posOf(sv).y + 10 };
     const c: geom.Point = .{ .x = w.x0, .y = w.y0 };
-    const lo = sv.toHost(c, c);
-    const hi = sv.toHost(c, .{ .x = w.x1, .y = w.y1 });
+    const lo = sv.toHost(doc.state.model.posOf(sv), c, c);
+    const hi = sv.toHost(doc.state.model.posOf(sv), c, .{ .x = w.x1, .y = w.y1 });
     return .{ .x0 = lo.x, .y0 = lo.y, .x1 = hi.x, .y1 = hi.y };
 }
 
@@ -174,16 +174,16 @@ pub fn extentsOf(space: usize, depth: usize) geom.Box {
         b = b.join(pl.bounds);
     };
     if (space < doc.state.model.spaces.items.len) for (doc.state.model.spaces.items[space].images.items) |im| {
-        b = b.join(im.box());
+        b = b.join(im.box(doc.state.model.posOf(im)));
     };
     if (space < doc.state.model.spaces.items.len) for (doc.state.model.spaces.items[space].figure_places.items) |fp| {
-        b = b.join(fp.box());
+        b = b.join(fp.box(doc.state.model.posOf(fp)));
     };
     // Sketches drawn in the space (a sketch's own space holds its sketch
     // this way): what they draw.
     if (space < doc.state.model.spaces.items.len) for (doc.state.model.spaces.items[space].sketch_views.items) |v| {
         const si = doc.state.model.sketchIndex(v.sketch) orelse continue;
-        b = b.join(app.sketchUseBox(si, v.at));
+        b = b.join(app.sketchUseBox(si, doc.state.model.posOf(v)));
     };
     if (depth < app.view_depth and space < doc.state.model.spaces.items.len) for (doc.state.model.spaces.items[space].views.items) |sv| {
         const src = doc.state.model.spaceIndex(sv.source) orelse continue;
@@ -211,8 +211,8 @@ pub fn drawViews(area: dvui.Rect.Physical, host: usize, depth: usize, layer: lay
             const prev = doc.state.view;
             const prev_clip = dvui.clip(r);
             doc.state.view.ppm = prev.ppm * sv.scale;
-            doc.state.view.cx = w.x0 + (prev.cx - sv.at.x) / sv.scale;
-            doc.state.view.cy = w.y0 + (prev.cy - sv.at.y) / sv.scale;
+            doc.state.view.cx = w.x0 + (prev.cx - doc.state.model.posOf(sv).x) / sv.scale;
+            doc.state.view.cy = w.y0 + (prev.cy - doc.state.model.posOf(sv).y) / sv.scale;
             if (doc.state.model.spaceIndex(sv.source)) |src| canvas_view.drawSpace(area, src, depth + 1);
             doc.state.view = prev;
             dvui.clipSet(prev_clip);
@@ -341,7 +341,7 @@ pub fn moveInsetKey(code: dvui.enums.Key) bool {
         .right => .{ .x = canvas_events.nudge_mm, .y = 0 },
         else => return false,
     };
-    app.actM(app.mergeKey(.{ "moveViewKey", doc.state.context }), .moveView, .{ v.space, v.index, .{ .x = sv.at.x + d.x, .y = sv.at.y + d.y } }) catch return false;
+    app.actM(app.mergeKey(.{ "moveViewKey", doc.state.context }), .moveView, .{ v.space, v.index, .{ .x = doc.state.model.posOf(sv).x + d.x, .y = doc.state.model.posOf(sv).y + d.y } }) catch return false;
     return true;
 }
 

@@ -634,7 +634,6 @@ pub const CanvasTable = struct {
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
     name: []const u8,
-    origin: geom.Point = .{ .x = 0, .y = 0 },
     width: f64 = 100,
     /// Columns (missing ones share what is left), each row's height (0 or
     /// missing: as tall as its text), rules, pen and padding.
@@ -647,13 +646,12 @@ pub const CanvasTable = struct {
     /// rest end.
     alignments: []const Align = &.{},
 
-    /// The sheet columns and rows it shows, clipped to the sheet.
     /// Its place as files from before places were saved on core
     /// (2026-12-16) had it: read, never written (conversion).
     old_origin: geom.Point = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) },
 
-    pub const unsaved = .{"origin"};
     pub const file_names = .{ .old_origin = "origin" };
+    /// The sheet columns and rows it shows, clipped to the sheet.
     pub fn span(t: CanvasTable, sh: *const LegendSheet) struct { col0: usize, cols: usize, row0: usize, rows: usize } {
         const all_cols = sh.columnCount() + 1;
         const col0 = @min(t.source.first_col, all_cols);
@@ -1899,33 +1897,33 @@ pub const Guide = struct {
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
     name: []const u8 = "",
-    /// A point it passes through, mm in the space.
-    at: geom.Point = .{ .x = 0, .y = 0 },
+    /// A point it passes through, mm in the space, is its position
+    /// (`Model.placeOf`).
     /// Its direction, degrees anticlockwise from the x axis, in [0, 180).
     angle: f64,
     lock: GuideLock = .free,
 
-    /// Its unit direction.
     /// Its place as files from before places were saved on core
     /// (2026-12-16) had it: read, never written (conversion).
     old_at: geom.Point = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) },
 
-    pub const unsaved = .{"at"};
     pub const file_names = .{ .old_at = "at" };
+    /// Its unit direction.
     pub fn dir(g: Guide) geom.Point {
         const r = g.angle * std.math.pi / 180;
         return .{ .x = @cos(r), .y = @sin(r) };
     }
 
-    /// The part of it inside box `b`, or null where it misses it.
-    pub fn clip(g: Guide, b: geom.Box) ?[2]geom.Point {
-        return clipLine(g.at, g.dir(), b);
+    /// The part of it through `at` (its position) inside box `b`, or
+    /// null where it misses it.
+    pub fn clip(g: Guide, at: geom.Point, b: geom.Box) ?[2]geom.Point {
+        return clipLine(at, g.dir(), b);
     }
 
-    /// How far point `p` is from it, mm.
-    pub fn distance(g: Guide, p: geom.Point) f64 {
+    /// How far point `p` is from it, through `at` (its position), mm.
+    pub fn distance(g: Guide, at: geom.Point, p: geom.Point) f64 {
         const d = g.dir();
-        return @abs((p.x - g.at.x) * d.y - (p.y - g.at.y) * d.x);
+        return @abs((p.x - at.x) * d.y - (p.y - at.y) * d.x);
     }
 };
 
@@ -2192,8 +2190,7 @@ pub const SketchInset = struct {
     unknown_fields: []const KeptField = &.{},
     /// The sketch (its `SketchItem.id`).
     sketch: ObjectId,
-    /// Where the sketch's origin sits, mm in the space.
-    at: geom.Point = .{ .x = 0, .y = 0 },
+    /// (Its position, `Model.placeOf`:) Where the sketch's origin sits, mm in the space.
     /// Its layer before the layers' members were saved on core
     /// (`Model.logic`, 2026-12-16): read from older files, never written.
     old_layer: ObjectId = .none,
@@ -2202,7 +2199,6 @@ pub const SketchInset = struct {
     /// (2026-12-16) had it: read, never written (conversion).
     old_at: geom.Point = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) },
 
-    pub const unsaved = .{"at"};
     pub const file_names = .{ .old_layer = "layer", .old_at = "at" };
 };
 
@@ -2488,9 +2484,8 @@ pub const PlacedModel = struct {
     old_layer: ObjectId = .none,
     /// The 3D reference it shows.
     reference: ObjectId,
-    /// Where the centre of its footprint (seen from above) stands, mm in
+    /// (Its position, `Model.placeOf`:) Where the centre of its footprint (seen from above) stands, mm in
     /// the space; it stands on the space's plane.
-    at: geom.Point = .{ .x = 0, .y = 0 },
     /// How far it is turned about the up axis, degrees counter-clockwise.
     turn: f64 = 0,
     /// Its footprint's size unturned (x, y), mm, as its file was last
@@ -2498,19 +2493,18 @@ pub const PlacedModel = struct {
     /// know this kind draws; 0 before it was read.
     foot: [2]f64 = .{ 0, 0 },
 
-    /// Its footprint's box in the space, turned.
     /// Its place as files from before places were saved on core
     /// (2026-12-16) had it: read, never written (conversion).
     old_at: geom.Point = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) },
 
-    pub const unsaved = .{"at"};
-    pub fn bounds(p: PlacedModel) geom.Box {
+    /// Its footprint's box in the space, turned.
+    pub fn bounds(p: PlacedModel, at: geom.Point) geom.Box {
         const r = p.turn * std.math.pi / 180.0;
         const c = @abs(@cos(r));
         const s = @abs(@sin(r));
         const hw = (p.foot[0] * c + p.foot[1] * s) / 2;
         const hh = (p.foot[0] * s + p.foot[1] * c) / 2;
-        return .{ .x0 = p.at.x - hw, .y0 = p.at.y - hh, .x1 = p.at.x + hw, .y1 = p.at.y + hh };
+        return .{ .x0 = at.x - hw, .y0 = at.y - hh, .x1 = at.x + hw, .y1 = at.y + hh };
     }
 
     pub const file_names = .{ .old_layer = "layer", .old_at = "at" };
@@ -2652,8 +2646,7 @@ pub const Image = struct {
     /// Its layer before the layers' members were saved on core
     /// (`Model.logic`, 2026-12-16): read from older files, never written.
     old_layer: ObjectId = .none,
-    /// Its bottom-left corner, mm in the space.
-    at: geom.Point = .{ .x = 0, .y = 0 },
+    /// (Its position, `Model.placeOf`:) Its bottom-left corner, mm in the space.
     /// Its size, mm.
     w: f64,
     h: f64,
@@ -2670,20 +2663,20 @@ pub const Image = struct {
     path: []const u8 = "",
     sha256: []const u8 = "",
 
-    /// As written to a file: a linked image without its bytes.
     /// Its place as files from before places were saved on core
     /// (2026-12-16) had it: read, never written (conversion).
     old_at: geom.Point = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) },
 
-    pub const unsaved = .{"at"};
+    /// As written to a file: a linked image without its bytes.
     pub fn forSaving(i: Image) Image {
         var v = i;
         if (v.path.len > 0) v.data = &.{};
         return v;
     }
 
-    pub fn box(i: Image) geom.Box {
-        return .{ .x0 = i.at.x, .y0 = i.at.y, .x1 = i.at.x + i.w, .y1 = i.at.y + i.h };
+    /// Its box, at `at` (its position).
+    pub fn box(i: Image, at: geom.Point) geom.Box {
+        return .{ .x0 = at.x, .y0 = at.y, .x1 = at.x + i.w, .y1 = at.y + i.h };
     }
 
     /// Its effective resolution, pixels per inch across.
@@ -2751,8 +2744,7 @@ pub const FigurePlace = struct {
     old_layer: ObjectId = .none,
     /// The figure's id.
     figure: ObjectId,
-    /// Its ink's bottom-left corner, mm in the space.
-    at: geom.Point = .{ .x = 0, .y = 0 },
+    /// (Its position, `Model.placeOf`:) Its ink's bottom-left corner, mm in the space.
     /// Its ink's size, mm.
     w: f64,
     h: f64,
@@ -2762,21 +2754,20 @@ pub const FigurePlace = struct {
     holds: OriginPoint = .{},
     border: FigureBorder = .{},
 
-    /// Its ink's box.
     /// Its place as files from before places were saved on core
     /// (2026-12-16) had it: read, never written (conversion).
     old_at: geom.Point = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) },
 
-    pub const unsaved = .{"at"};
-    pub fn inkBox(f: FigurePlace) geom.Box {
-        return .{ .x0 = f.at.x, .y0 = f.at.y, .x1 = f.at.x + f.w, .y1 = f.at.y + f.h };
+    /// Its ink's box.
+    pub fn inkBox(f: FigurePlace, at: geom.Point) geom.Box {
+        return .{ .x0 = at.x, .y0 = at.y, .x1 = at.x + f.w, .y1 = at.y + f.h };
     }
     /// Its boundary's box: the ink's box grown by the margin, or its
     /// wrap's bounds.
-    pub fn box(f: FigurePlace) geom.Box {
-        if (f.border.fractions()) |fr| return .{ .x0 = f.at.x + fr.x0 * f.w, .y0 = f.at.y + fr.y0 * f.w, .x1 = f.at.x + fr.x1 * f.w, .y1 = f.at.y + fr.y1 * f.w };
+    pub fn box(f: FigurePlace, at: geom.Point) geom.Box {
+        if (f.border.fractions()) |fr| return .{ .x0 = at.x + fr.x0 * f.w, .y0 = at.y + fr.y0 * f.w, .x1 = at.x + fr.x1 * f.w, .y1 = at.y + fr.y1 * f.w };
         const g = f.margin;
-        return .{ .x0 = f.at.x - g, .y0 = f.at.y - g, .x1 = f.at.x + f.w + g, .y1 = f.at.y + f.h + g };
+        return .{ .x0 = at.x - g, .y0 = at.y - g, .x1 = at.x + f.w + g, .y1 = at.y + f.h + g };
     }
 
     pub const file_names = .{ .old_layer = "layer", .old_at = "at" };
@@ -2824,9 +2815,8 @@ pub const Inset = struct {
     name: []const u8,
     /// The space it shows (see `Model.spaceIndex`).
     source: ObjectId,
-    /// Where the source point `look.x0, look.y0` (the window's corner)
+    /// (Its position, `Model.placeOf`:) Where the source point `look.x0, look.y0` (the window's corner)
     /// lands in this space, mm.
-    at: geom.Point = .{ .x = 0, .y = 0 },
     /// Host mm per source mm.
     scale: f64 = 1,
     /// The part of the source it shows, in the source's coordinates; null
@@ -2836,15 +2826,14 @@ pub const Inset = struct {
     /// (`Model.logic`, 2026-12-16): read from older files, never written.
     old_layer: ObjectId = .none,
 
-    /// Where source point `q` lands in the host, given the window's corner
-    /// `corner`.
     /// Its place as files from before places were saved on core
     /// (2026-12-16) had it: read, never written (conversion).
     old_at: geom.Point = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) },
 
-    pub const unsaved = .{"at"};
-    pub fn toHost(v: Inset, corner: geom.Point, q: geom.Point) geom.Point {
-        return .{ .x = v.at.x + (q.x - corner.x) * v.scale, .y = v.at.y + (q.y - corner.y) * v.scale };
+    /// Where source point `q` lands in the host, given the window's corner
+    /// `corner`, the inset at `at` (its position).
+    pub fn toHost(v: Inset, at: geom.Point, corner: geom.Point, q: geom.Point) geom.Point {
+        return .{ .x = at.x + (q.x - corner.x) * v.scale, .y = at.y + (q.y - corner.y) * v.scale };
     }
 
     pub const file_names = .{ .old_layer = "layer", .old_at = "at" };
@@ -3184,12 +3173,12 @@ pub const Panel = struct {
     wrap: Wrap = .none,
     clearance: f64 = 1,
 
-    /// The panel's outline on the worksheet.
     /// Its place as files from before places were saved on core
     /// (2026-12-16) had it: read, never written (conversion).
     old_origin: geom.Point = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) },
 
     pub const unsaved = .{"origin"};
+    /// The panel's outline on the worksheet.
     pub fn box(p: Panel) geom.Box {
         return .{ .x0 = p.origin.x, .y0 = p.origin.y, .x1 = p.origin.x + p.w, .y1 = p.origin.y + p.h };
     }
@@ -4319,15 +4308,25 @@ pub const Model = struct {
     /// makes are recorded with the action and given back on replay
     /// (`history`), and on opening a file from before them. Whether it
     /// gave any.
+    threadlocal var copy_from: ?*Model = null;
+
     pub fn giveUids(m: *Model) Allocator.Error!bool {
         var seen: std.AutoHashMapUnmanaged(CoreId, void) = .empty;
         defer seen.deinit(m.arena.child_allocator);
         var gave = false;
+        copy_from = m;
+        defer copy_from = null;
         const give = struct {
             fn f(gpa: Allocator, set: *std.AutoHashMapUnmanaged(CoreId, void), uid: *CoreId, any: *bool) Allocator.Error!void {
                 if (uid.* == .none or set.contains(uid.*)) {
+                    const was = uid.*;
                     uid.* = CoreId.fresh();
                     any.* = true;
+                    // A copy: its position and look start as its
+                    // original's.
+                    if (was != .none) if (copy_from) |mm| {
+                        if (mm.logic.places.get(was)) |p| mm.logic.places.set(mm.a(), uid.*, p) catch |e| if (e == error.OutOfMemory) return error.OutOfMemory;
+                    };
                 }
                 try set.put(gpa, uid.*, {});
             }
@@ -4477,55 +4476,86 @@ pub const Model = struct {
     /// Calls `f(ctx, uid, *point)` for every placed object: space-held
     /// objects with a position (`at` or `origin`), panels, and tracks in
     /// panels.
-    fn eachPlaced(m: *Model, ctx: anytype, comptime f: fn (@TypeOf(ctx), CoreId, *geom.Point, ?*geom.Point) anyerror!void) anyerror!void {
+    fn eachPlaced(m: *Model, ctx: anytype, comptime f: fn (@TypeOf(ctx), CoreId, ?*geom.Point, ?*geom.Point) anyerror!void) anyerror!void {
         for (m.spaces.items) |*sp| {
             inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
                 if (comptime isItemList(ftype)) {
                     const T = @typeInfo(@FieldType(ftype, "items")).pointer.child;
                     if (comptime @hasField(T, "old_at")) {
-                        for (@field(sp, fname).items) |*it| try f(ctx, it.uid, &it.at, &it.old_at);
+                        for (@field(sp, fname).items) |*it| try f(ctx, it.uid, if (comptime @hasField(T, "at")) &it.at else null, &it.old_at);
                     } else if (comptime @hasField(T, "old_origin")) {
-                        for (@field(sp, fname).items) |*it| try f(ctx, it.uid, &it.origin, &it.old_origin);
+                        for (@field(sp, fname).items) |*it| try f(ctx, it.uid, if (comptime @hasField(T, "origin")) &it.origin else null, &it.old_origin);
                     }
                 }
             }
         }
         for (m.panels.items) |*pn| {
-            try f(ctx, pn.uid, &pn.origin, &pn.old_origin);
-            for (pn.regions.items) |*r| try f(ctx, r.uid, &r.origin, &r.old_origin);
+            try f(ctx, pn.uid, if (comptime @hasField(Panel, "origin")) &pn.origin else null, &pn.old_origin);
+            for (pn.regions.items) |*r| try f(ctx, r.uid, if (comptime @hasField(TileRegion, "origin")) &r.origin else null, &r.old_origin);
         }
     }
 
-    /// Every placed object's position written to `logic.places` (those
-    /// gone taken out): after every action, and before writing.
-    pub fn syncPlaces(m: *Model) Allocator.Error!void {
-        m.logic.places.values.clearRetainingCapacity();
-        m.eachPlaced(m, struct {
-            fn f(mm: *Model, uid: CoreId, at: *geom.Point, _: ?*geom.Point) anyerror!void {
-                if (uid == .none) return;
-                try mm.logic.places.set(mm.a(), uid, .{ .x = at.x, .y = at.y });
-            }
-        }.f) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else unreachable;
+    /// Object `uid`'s position in its parent's frame (`logic.places`;
+    /// none recorded: the origin).
+    pub fn placeOf(m: *const Model, uid: CoreId) geom.Point {
+        const p = m.logic.places.get(uid) orelse return .{ .x = 0, .y = 0 };
+        return .{ .x = p.x, .y = p.y };
     }
 
-    /// On opening: every placed object's position from `logic.places`;
-    /// in a file from before they were saved there (2026-12-16), from its
-    /// own old field (conversion, goes when the move onto core is done).
-    /// Whether any came from an old field. After `giveUids`, before
-    /// `syncLogic`.
+    /// Object `it`'s position (it has a `uid`).
+    pub fn posOf(m: *const Model, it: anytype) geom.Point {
+        return m.placeOf(it.uid);
+    }
+
+    /// Sets object `uid`'s position (`logic.places`). Within an action.
+    pub fn setPlace(m: *Model, uid: CoreId, at: geom.Point) Allocator.Error!void {
+        if (uid == .none) return;
+        m.logic.places.set(m.a(), uid, .{ .x = at.x, .y = at.y }) catch |e| return switch (e) {
+            error.OutOfMemory => error.OutOfMemory,
+            else => {},
+        };
+    }
+
+    /// The objects whose position is still a field of their own write it
+    /// to `logic.places`; entries of objects gone are taken out: after
+    /// every action, and before writing.
+    pub fn syncPlaces(m: *Model) Allocator.Error!void {
+        const gpa = m.arena.child_allocator;
+        var present: std.AutoHashMapUnmanaged(CoreId, void) = .empty;
+        defer present.deinit(gpa);
+        m.eachPlaced(.{ m, &present }, struct {
+            fn f(c: struct { *Model, *std.AutoHashMapUnmanaged(CoreId, void) }, uid: CoreId, at: ?*geom.Point, _: ?*geom.Point) anyerror!void {
+                if (uid == .none) return;
+                try c[1].put(c[0].arena.child_allocator, uid, {});
+                if (at) |p| try c[0].setPlace(uid, p.*);
+            }
+        }.f) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else unreachable;
+        var gone: std.ArrayList(CoreId) = .empty;
+        defer gone.deinit(gpa);
+        var it = m.logic.places.iterator();
+        while (it.next()) |e| if (!present.contains(e.key_ptr.*)) try gone.append(gpa, e.key_ptr.*);
+        for (gone.items) |id| m.logic.places.clear(id) catch {};
+    }
+
+    /// On opening: positions kept as fields set from `logic.places`; in a
+    /// file from before they were saved there (2026-12-16), the record
+    /// made from the object's own old field (conversion, goes when the
+    /// move onto core is done). Whether any came from an old field. After
+    /// `giveUids`, before `syncLogic`.
     pub fn placesToObjects(m: *Model) bool {
         var converted = false;
         m.eachPlaced(.{ m, &converted }, struct {
-            fn f(c: struct { *Model, *bool }, uid: CoreId, at: *geom.Point, old: ?*geom.Point) anyerror!void {
+            fn f(c: struct { *Model, *bool }, uid: CoreId, at: ?*geom.Point, old: ?*geom.Point) anyerror!void {
                 if (c[0].logic.places.get(uid)) |p| {
-                    at.* = .{ .x = p.x, .y = p.y };
+                    if (at) |q| q.* = .{ .x = p.x, .y = p.y };
                 } else if (old) |o| if (!std.math.isNan(o.x)) {
-                    at.* = o.*;
+                    if (at) |q| q.* = o.*;
+                    try c[0].setPlace(uid, o.*);
                     c[1].* = true;
                 };
                 if (old) |o| o.* = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) };
             }
-        }.f) catch unreachable;
+        }.f) catch {};
         return converted;
     }
 
@@ -4688,24 +4718,25 @@ pub const Model = struct {
             return if (b.isEmpty()) .everywhere else .of(b);
         }
         if (T == CanvasTable) return .{
-            .x0 = .{ .at = .ofMm(it.origin.x) },
-            .x1 = .{ .at = .ofMm(it.origin.x + it.width) },
+            .x0 = .{ .at = .ofMm(m.posOf(it).x) },
+            .x1 = .{ .at = .ofMm(m.posOf(it).x + it.width) },
             .y0 = .{ .at = .ofMm(-inf) },
             .y1 = .{ .at = .ofMm(inf) },
         };
         if (T == Guide) {
+            const at = m.placeOf(it.uid);
             const c = @cos(it.angle * std.math.pi / 180.0);
             const sn = @sin(it.angle * std.math.pi / 180.0);
             const flat = @abs(sn) < 1e-12;
             const upright = @abs(c) < 1e-12;
             return .{
-                .x0 = .{ .at = .ofMm(if (upright) it.at.x else -inf) },
-                .x1 = .{ .at = .ofMm(if (upright) it.at.x else inf) },
-                .y0 = .{ .at = .ofMm(if (flat) it.at.y else -inf) },
-                .y1 = .{ .at = .ofMm(if (flat) it.at.y else inf) },
+                .x0 = .{ .at = .ofMm(if (upright) at.x else -inf) },
+                .x1 = .{ .at = .ofMm(if (upright) at.x else inf) },
+                .y0 = .{ .at = .ofMm(if (flat) at.y else -inf) },
+                .y1 = .{ .at = .ofMm(if (flat) at.y else inf) },
             };
         }
-        return if (boundsOf(it)) |b| Extent.of(b) else .everywhere;
+        return if (m.boundsOf(it)) |b| Extent.of(b) else .everywhere;
     }
 
     /// The box an object of space `space` (a group's member) takes, from
@@ -4715,9 +4746,9 @@ pub const Model = struct {
         for (m.panels.items) |p| if (p.id == id) return p.box();
         const sp = m.spaces.items[space];
         for (sp.regions.items) |r| if (r.id == id) return r.bounds();
-        for (sp.images.items) |x| if (x.id == id) return x.box();
-        for (sp.figure_places.items) |x| if (x.id == id) return x.box();
-        for (sp.models.items) |x| if (x.id == id) return x.bounds();
+        for (sp.images.items) |x| if (x.id == id) return x.box(m.posOf(x));
+        for (sp.figure_places.items) |x| if (x.id == id) return x.box(m.posOf(x));
+        for (sp.models.items) |x| if (x.id == id) return x.bounds(m.posOf(x));
         for (sp.groups.items) |g| if (g.id == id) {
             var b: geom.Box = .empty;
             for (g.members.items) |mid| if (mid != id) if (m.boxOfId(space, mid)) |mb| {
@@ -4728,11 +4759,13 @@ pub const Model = struct {
         return null;
     }
 
-    fn boundsOf(it: anytype) ?geom.Box {
+    fn boundsOf(m: *const Model, it: anytype) ?geom.Box {
         const T = @TypeOf(it.*);
-        if (comptime @hasDecl(T, "bounds") and @typeInfo(@TypeOf(T.bounds)) == .@"fn") return it.bounds();
+        if (comptime @hasDecl(T, "bounds") and @typeInfo(@TypeOf(T.bounds)) == .@"fn") {
+            return if (comptime @typeInfo(@TypeOf(T.bounds)).@"fn".param_types.len == 2) it.bounds(m.posOf(it)) else it.bounds();
+        }
         if (comptime @hasField(T, "w") and @hasField(T, "h") and @FieldType(T, "w") == f64 and @FieldType(T, "h") == f64) {
-            const at: ?geom.Point = if (comptime @hasField(T, "at") and @FieldType(T, "at") == geom.Point) it.at else if (comptime @hasField(T, "origin") and @FieldType(T, "origin") == geom.Point) it.origin else null;
+            const at: ?geom.Point = if (comptime @hasField(T, "at") and @FieldType(T, "at") == geom.Point) it.at else if (comptime @hasField(T, "origin") and @FieldType(T, "origin") == geom.Point) it.origin else if (comptime @hasField(T, "old_at") or @hasField(T, "old_origin")) m.posOf(it) else null;
             if (at) |p| return .{ .x0 = p.x, .y0 = p.y, .x1 = p.x + it.w, .y1 = p.y + it.h };
         }
         return null;
@@ -4831,10 +4864,12 @@ pub const Model = struct {
         if (m.sheetToRead(sheet) == null) return error.NoSuchObject;
         if (!(width > 0)) return error.BadSize;
         const id = m.newId();
+        const uid = CoreId.fresh();
+        try m.setPlace(uid, origin);
         try m.tableList(parent).append(m.a(), .{
             .id = id,
+            .uid = uid,
             .name = try m.a().dupe(u8, name),
-            .origin = origin,
             .width = width,
             .table = .{ .name = "", .pen = pen },
             .source = .{ .sheet = sheet },
@@ -4845,10 +4880,14 @@ pub const Model = struct {
     }
 
     /// Sets table `id` on `parent` to `to` (its ID kept).
-    pub fn setCanvasTable(m: *Model, parent: Parent, id: ObjectId, to: CanvasTable) Error!void {
+    pub fn setCanvasTable(m: *Model, parent: Parent, id: ObjectId, to: CanvasTable, origin: geom.Point) Error!void {
         const al = m.a();
         for (m.tableList(parent).items) |*t| if (t.id == id) {
+            const uid = t.uid;
             t.* = to;
+            t.uid = uid;
+            if (t.uid == .none) _ = try m.giveUids();
+            try m.setPlace(t.uid, origin);
             t.id = id;
             t.name = try al.dupe(u8, to.name);
             t.table.columns = try al.dupe(TableColumn, to.table.columns);
@@ -5863,7 +5902,8 @@ pub const Model = struct {
         if (space < m.spaces.items.len) for (m.panels.items[panel].grids.items) |g| {
             if (g.sketch == .none) continue;
             for (m.spaces.items[space].sketch_views.items) |*v| if (v.sketch == g.sketch) {
-                v.at = .{ .x = v.at.x + origin.x - was.x, .y = v.at.y + origin.y - was.y };
+                const vat = m.posOf(v);
+                try m.setPlace(v.uid, .{ .x = vat.x + origin.x - was.x, .y = vat.y + origin.y - was.y });
             };
         };
         m.revision += 1;
@@ -6163,10 +6203,12 @@ pub const Model = struct {
         if (px_w == 0 or px_h == 0 or !(box.x1 > box.x0) or !(box.y1 > box.y0)) return error.BadSize;
         if (m.spaces.items[space].layerIndex(layer) == null) return error.NoSuchLayer;
         const list = &m.spaces.items[space].images;
+        const uid = CoreId.fresh();
+        try m.setPlace(uid, .{ .x = box.x0, .y = box.y0 });
         try list.append(m.a(), .{
             .id = m.newId(),
+            .uid = uid,
             .name = try m.a().dupe(u8, name),
-            .at = .{ .x = box.x0, .y = box.y0 },
             .w = box.x1 - box.x0,
             .h = box.y1 - box.y0,
             .px_w = px_w,
@@ -6186,7 +6228,8 @@ pub const Model = struct {
         if (!(w > 0)) return error.BadSize;
         if (m.spaces.items[space].layerIndex(layer) == null) return error.NoSuchLayer;
         const im = &list[index];
-        im.at = at;
+        if (im.uid == .none) _ = try m.giveUids();
+        try m.setPlace(im.uid, at);
         im.h = w * @as(f64, @floatFromInt(im.px_h)) / @as(f64, @floatFromInt(im.px_w));
         im.w = w;
         try m.putOnLayer(space, im.uid, layer);
@@ -6210,7 +6253,9 @@ pub const Model = struct {
         };
         var deg = @mod(angle, 180);
         if (deg < 0) deg += 180;
-        try list.append(m.a(), .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .at = at, .angle = deg });
+        const uid = CoreId.fresh();
+        try list.append(m.a(), .{ .id = m.newId(), .uid = uid, .name = try m.a().dupe(u8, name), .angle = deg });
+        try m.setPlace(uid, at);
         m.revision += 1;
         return list.items.len - 1;
     }
@@ -6223,7 +6268,8 @@ pub const Model = struct {
         if (index >= list.len) return error.NoSuchItem;
         if (!std.math.isFinite(angle) or !std.math.isFinite(at.x) or !std.math.isFinite(at.y)) return error.BadSize;
         const g = &list[index];
-        g.at = at;
+        if (g.uid == .none) _ = try m.giveUids();
+        try m.setPlace(g.uid, at);
         g.lock = lock;
         var deg = @mod(angle, 180);
         if (deg < 0) deg += 180;
@@ -6253,11 +6299,13 @@ pub const Model = struct {
         const fb = f.bounds();
         if (fb.isEmpty() or !(fb.width() > 0)) return error.BadSize;
         const list = &m.spaces.items[space].figure_places;
+        const uid = CoreId.fresh();
+        try m.setPlace(uid, at);
         try list.append(m.a(), .{
             .id = m.newId(),
+            .uid = uid,
             .name = try m.a().dupe(u8, f.name),
             .figure = f.id,
-            .at = at,
             .w = w,
             .h = w * fb.height() / fb.width(),
         });
@@ -6277,7 +6325,8 @@ pub const Model = struct {
         const fp = &list[index];
         fp.h = if (fp.w > 0) w * fp.h / fp.w else fp.h;
         fp.w = w;
-        fp.at = at;
+        if (fp.uid == .none) _ = try m.giveUids();
+        try m.setPlace(fp.uid, at);
         const remake = fp.margin != margin;
         fp.margin = margin;
         try m.putOnLayer(space, fp.uid, layer);
@@ -6365,7 +6414,9 @@ pub const Model = struct {
             .name = try m.a().dupe(u8, name),
             .sketch = try sketch_.Sketch.init(m.a()),
         });
-        try m.spaces.items[space].sketch_views.append(m.a(), .{ .id = m.newId(), .sketch = id, .at = at });
+        const vuid = CoreId.fresh();
+        try m.setPlace(vuid, at);
+        try m.spaces.items[space].sketch_views.append(m.a(), .{ .id = m.newId(), .uid = vuid, .sketch = id });
         m.revision += 1;
         return m.sketches.items.len - 1;
     }
@@ -6394,7 +6445,7 @@ pub const Model = struct {
         const sid = m.spaces.items.len;
         try m.spaces.append(m.a(), .{ .id = m.newId(), .name = try m.a().dupe(u8, sk.name), .home = sk.id });
         try m.addBaseLayer(sid);
-        try m.spaces.items[sid].sketch_views.append(m.a(), .{ .id = m.newId(), .sketch = sk.id, .at = .{ .x = 0, .y = 0 } });
+        try m.spaces.items[sid].sketch_views.append(m.a(), .{ .id = m.newId(), .sketch = sk.id });
         m.revision += 1;
         return sid;
     }
@@ -6418,13 +6469,17 @@ pub const Model = struct {
         if (space >= m.spaces.items.len) return error.NoSuchItem;
         const sk = try m.sketchAt(index);
         const list = &m.spaces.items[space].sketch_views;
-        try list.append(m.a(), .{ .id = m.newId(), .sketch = sk.id, .at = at });
+        const vuid = CoreId.fresh();
+        try m.setPlace(vuid, at);
+        try list.append(m.a(), .{ .id = m.newId(), .uid = vuid, .sketch = sk.id });
         m.revision += 1;
         return list.items.len - 1;
     }
 
     pub fn moveSketchView(m: *Model, space: usize, view: usize, at: geom.Point) Error!void {
-        (try m.sketchView(space, view)).at = at;
+        const v = try m.sketchView(space, view);
+        if (v.uid == .none) _ = try m.giveUids();
+        try m.setPlace(v.uid, at);
         m.revision += 1;
     }
 
@@ -6821,7 +6876,9 @@ pub const Model = struct {
         var k: usize = 2;
         while (m.placedModelByName(n) != null) : (k += 1) n = std.fmt.bufPrint(&buf, "{s} {d}", .{ name, k }) catch return error.BadValue;
         const id = m.newId();
-        try m.spaces.items[space].models.append(al, .{ .id = id, .name = try al.dupe(u8, n), .reference = reference, .at = at, .turn = turn, .foot = foot });
+        const uid = CoreId.fresh();
+        try m.setPlace(uid, at);
+        try m.spaces.items[space].models.append(al, .{ .id = id, .uid = uid, .name = try al.dupe(u8, n), .reference = reference, .turn = turn, .foot = foot });
         m.revision += 1;
         return id;
     }
@@ -6839,16 +6896,17 @@ pub const Model = struct {
 
     /// Placed model `id` changed: where it stands, its turn, its name,
     /// its footprint (its reference stays; its layer: `setPlacedModelLayer`).
-    pub fn setPlacedModel(m: *Model, id: ObjectId, p: PlacedModel) Error!void {
+    pub fn setPlacedModel(m: *Model, id: ObjectId, p: PlacedModel, at: geom.Point) Error!void {
         const cur = m.placedModelPtr(id) orelse return error.NoSuchObject;
-        if (p.name.len == 0 or !std.math.isFinite(p.at.x) or !std.math.isFinite(p.at.y) or !std.math.isFinite(p.turn)) return error.BadValue;
+        if (p.name.len == 0 or !std.math.isFinite(at.x) or !std.math.isFinite(at.y) or !std.math.isFinite(p.turn)) return error.BadValue;
         if (m.placedModelByName(p.name)) |o| if (o != id) return error.BadValue;
         var c = cur.*;
         c.name = try m.a().dupe(u8, p.name);
-        c.at = p.at;
         c.turn = p.turn;
         c.foot = p.foot;
         cur.* = c;
+        if (cur.uid == .none) _ = try m.giveUids();
+        try m.setPlace(m.placedModelPtr(id).?.uid, at);
         m.revision += 1;
     }
 
@@ -7175,14 +7233,14 @@ pub const Model = struct {
             .w = 1,
             .h = 1,
             .sketch = v.sketch,
-            .sketch_at = v.at,
+            .sketch_at = m.posOf(v),
             // The drawing being worked on now, kept when another is chosen.
             .drawing = if (m.sketchFigure(v.sketch)) |fi| m.figures.items[fi].id else .none,
         };
         const edge = (try m.sketchEdge(m.sketches.items[si].used(), true, m.sketchFigure(v.sketch) != null)) orelse return error.NotEnclosed;
         var edge_art = edge.art;
         edge_art.id = m.newId();
-        p.origin = .{ .x = v.at.x + edge.min.x, .y = v.at.y + edge.min.y };
+        p.origin = .{ .x = m.posOf(v).x + edge.min.x, .y = m.posOf(v).y + edge.min.y };
         p.w = edge.w;
         p.h = edge.h;
         p.edge = edge_art;
@@ -7297,7 +7355,7 @@ pub const Model = struct {
         };
         if (space >= m.spaces.items.len) return null;
         for (m.spaces.items[space].sketch_views.items) |v| if (v.sketch == g.sketch) {
-            var o = v.at;
+            var o = m.posOf(v);
             if (parent == .panel) {
                 const po = m.panels.items[parent.panel].origin;
                 o = .{ .x = o.x - po.x, .y = o.y - po.y };
@@ -7390,7 +7448,7 @@ pub const Model = struct {
             if (space >= m.spaces.items.len) return null;
             var at: ?geom.Point = null;
             for (m.spaces.items[space].sketch_views.items) |v| if (v.sketch == g.sketch) {
-                at = v.at;
+                at = m.posOf(v);
                 break;
             };
             o = at orelse return null;
@@ -7483,7 +7541,7 @@ pub const Model = struct {
         const at: geom.Point = switch (parent) {
             .space => |sp| blk: {
                 if (sp >= m.spaces.items.len) return null;
-                for (m.spaces.items[sp].sketch_views.items) |v| if (v.sketch == g.sketch) break :blk v.at;
+                for (m.spaces.items[sp].sketch_views.items) |v| if (v.sketch == g.sketch) break :blk m.posOf(v);
                 return null;
             },
             .panel => |pi| blk: {
@@ -7491,7 +7549,7 @@ pub const Model = struct {
                 if (p.sketch == g.sketch) break :blk .{ .x = p.sketch_at.x - p.origin.x, .y = p.sketch_at.y - p.origin.y };
                 const sp = m.spaceOf(pi);
                 if (sp >= m.spaces.items.len) return null;
-                for (m.spaces.items[sp].sketch_views.items) |v| if (v.sketch == g.sketch) break :blk .{ .x = v.at.x - p.origin.x, .y = v.at.y - p.origin.y };
+                for (m.spaces.items[sp].sketch_views.items) |v| if (v.sketch == g.sketch) break :blk .{ .x = m.posOf(v).x - p.origin.x, .y = m.posOf(v).y - p.origin.y };
                 return null;
             },
         };
@@ -7674,7 +7732,7 @@ pub const Model = struct {
         _ = try m.sketchFigureFor(ski, true);
         try m.syncSketchFigures(m.sketches.items[ski].id);
         const e = try sk.point(lead.end);
-        const at: geom.Point = .{ .x = v.at.x + e.x, .y = v.at.y + e.y };
+        const at: geom.Point = .{ .x = m.posOf(v).x + e.x, .y = m.posOf(v).y + e.y };
         // The panel it is over.
         var parent: Parent = .{ .space = si };
         var off: geom.Point = .{ .x = 0, .y = 0 };
@@ -9293,7 +9351,7 @@ pub const Model = struct {
             // Its own space, where it is defined and edited, at its origin.
             if (m.homeOf(item.id)) |hs| try uses.append(al, .{ .parent = .{ .space = hs }, .off = .{ .x = 0, .y = 0 }, .sk = &item.sketch, .item = ii });
             for (m.spaces.items, 0..) |sp, si| for (sp.sketch_views.items) |v| {
-                if (v.sketch == item.id) try uses.append(al, .{ .parent = .{ .space = si }, .off = v.at, .sk = &item.sketch, .item = ii });
+                if (v.sketch == item.id) try uses.append(al, .{ .parent = .{ .space = si }, .off = m.posOf(v), .sk = &item.sketch, .item = ii });
             };
             for (m.panels.items, 0..) |p, pi| {
                 if (p.sketch == item.id) try uses.append(al, .{ .parent = .{ .panel = pi }, .off = .{ .x = p.sketch_at.x - p.origin.x, .y = p.sketch_at.y - p.origin.y }, .sk = item.used(), .item = ii });
@@ -12608,7 +12666,9 @@ pub const Model = struct {
         var buf: [96]u8 = undefined;
         const name = std.fmt.bufPrint(&buf, "View of {s}", .{m.spaces.items[source].name}) catch "View";
         const list = &m.spaces.items[host].views;
-        try list.append(m.a(), .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .source = m.spaces.items[source].id, .at = at, .scale = scale });
+        const uid = CoreId.fresh();
+        try m.setPlace(uid, at);
+        try list.append(m.a(), .{ .id = m.newId(), .uid = uid, .name = try m.a().dupe(u8, name), .source = m.spaces.items[source].id, .scale = scale });
         m.revision += 1;
         return list.items.len - 1;
     }
@@ -12626,7 +12686,8 @@ pub const Model = struct {
     pub fn moveView(m: *Model, host: usize, index: usize, at: geom.Point) Error!void {
         const list = m.spaces.items[host].views.items;
         if (index >= list.len) return error.NoSuchItem;
-        list[index].at = at;
+        if (list[index].uid == .none) _ = try m.giveUids();
+        try m.setPlace(list[index].uid, at);
         m.revision += 1;
     }
 
@@ -12687,7 +12748,9 @@ pub const Model = struct {
             took = m.newId();
             const on = m.panelLayer(panel);
             const views = &m.spaces.items[space].sketch_views;
-            try views.append(m.a(), .{ .id = took, .sketch = p.sketch, .at = p.sketch_at });
+            const vuid = CoreId.fresh();
+            try m.setPlace(vuid, p.sketch_at);
+            try views.append(m.a(), .{ .id = took, .uid = vuid, .sketch = p.sketch });
             try m.admit(space, &views.items[views.items.len - 1].uid, on);
         }
         const dst = &m.spaces.items[space];
@@ -13542,7 +13605,11 @@ pub const Model = struct {
                 break :blk spread * (2 * w + gap) + (if (left) 0 else w);
             } else (n - 1) * (w + gap);
             var nb: [64]u8 = undefined;
-            try m.spaces.items[si].views.append(m.a(), .{ .id = m.newId(), .name = try m.a().dupe(u8, std.fmt.bufPrint(&nb, "Page {d}", .{number}) catch "Page"), .source = m.spaces.items[pi].id, .at = .{ .x = x, .y = 0 }, .window = b });
+            try m.spaces.items[si].views.append(m.a(), .{ .id = m.newId(), .name = try m.a().dupe(u8, std.fmt.bufPrint(&nb, "Page {d}", .{number}) catch "Page"), .uid = blk: {
+                const u = CoreId.fresh();
+                try m.setPlace(u, .{ .x = x, .y = 0 });
+                break :blk u;
+            }, .source = m.spaces.items[pi].id, .window = b });
         }
         m.revision += 1;
     }
@@ -14268,7 +14335,8 @@ pub const Model = struct {
             if (fp.figure != f.id) continue;
             if (was.bounds.isEmpty() or !(was.bounds.width() > 0) or now.bounds.isEmpty()) continue;
             const k = fp.w / was.bounds.width();
-            fp.at = .{ .x = fp.at.x + (now.bounds.x0 - was.bounds.x0) * k, .y = fp.at.y + (now.bounds.y0 - was.bounds.y0) * k };
+            const fat = m.posOf(fp);
+            try m.setPlace(fp.uid, .{ .x = fat.x + (now.bounds.x0 - was.bounds.x0) * k, .y = fat.y + (now.bounds.y0 - was.bounds.y0) * k });
             fp.w = @max(1e-6, now.bounds.width() * k);
             fp.h = now.bounds.height() * k;
             if (fp.border.kind == .dubins) {
@@ -17661,7 +17729,7 @@ test "a view shows another space live, at a scale, and views that would show the
     try std.testing.expectEqualStrings("View of Front", view.name);
     try std.testing.expect(view.id != .none);
     // The frame's corner lands at the view's place; its far corner at half.
-    const far = view.toHost(.{ .x = 0, .y = 0 }, .{ .x = 100, .y = 50 });
+    const far = view.toHost(m.posOf(view), .{ .x = 0, .y = 0 }, .{ .x = 100, .y = 50 });
     try std.testing.expectEqual(250, far.x);
     try std.testing.expectEqual(35, far.y);
     // A space in itself, or in a space it shows, is refused.

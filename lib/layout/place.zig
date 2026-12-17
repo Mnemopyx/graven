@@ -588,8 +588,8 @@ fn canvasTableCells(a: Allocator, m: *const Model, t: model.CanvasTable) Allocat
 }
 
 /// Canvas table `t`'s grid.
-fn canvasTableGrid(a: Allocator, labels: *Labels, t: model.CanvasTable, cells: []const GridCell, cols: usize, rows: usize) Allocator.Error!TableGrid {
-    const box: Box = .{ .x0 = t.origin.x, .x1 = t.origin.x + t.width, .y0 = t.origin.y - 1e6, .y1 = t.origin.y };
+fn canvasTableGrid(a: Allocator, labels: *Labels, t: model.CanvasTable, origin: geom.Point, cells: []const GridCell, cols: usize, rows: usize) Allocator.Error!TableGrid {
+    const box: Box = .{ .x0 = origin.x, .x1 = origin.x + t.width, .y0 = origin.y - 1e6, .y1 = origin.y };
     return tableGrid(a, labels, t.table.columns, cols, t.table.rows, rows, t.table.padding, box, cells);
 }
 
@@ -1861,7 +1861,7 @@ fn canvasTableRegions(a: Allocator, m: *const Model, labels: *Labels, parent: mo
     for (m.tablesIn(parent)) |t| {
         const got = try canvasTableCells(a, m, t);
         if (got.cols == 0) continue;
-        const g = try canvasTableGrid(a, labels, t, got.cells, got.cols, got.rows);
+        const g = try canvasTableGrid(a, labels, t, m.posOf(t), got.cells, got.cols, got.rows);
         const pad = t.table.padding;
         for (got.cells, 0..) |cell, k| {
             if (cell.items.len == 0) continue;
@@ -4381,7 +4381,7 @@ test "a canvas table mirrors a sheet range: a header of column names, rows growi
     to.source.first_col = 1;
     to.source.cols = 2;
     to.table.rules.frame = true;
-    try m.setCanvasTable(.{ .panel = pi }, t, to);
+    try m.setCanvasTable(.{ .panel = pi }, t, to, m.posOf(to));
     var labels: Labels = .init(gpa, &faces);
     defer labels.deinit();
     const count = struct {

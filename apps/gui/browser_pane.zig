@@ -406,17 +406,18 @@ pub fn canvasTableProperties(parent: Parent, id: layout.model.ObjectId) void {
         if (ct.id == id) break ct;
     } else return;
     var next = t;
+    var origin = doc.state.model.posOf(t);
     var changed = false;
     if (app.textProp("Name", t.name, 1)) |name| {
         next.name = name;
         changed = true;
     }
-    if (canvas_grids.numberProp("Left, mm", t.origin.x, -100000, 100000, 2)) |v| {
-        next.origin.x = v;
+    if (canvas_grids.numberProp("Left, mm", doc.state.model.posOf(t).x, -100000, 100000, 2)) |v| {
+        origin.x = v;
         changed = true;
     }
-    if (canvas_grids.numberProp("Top, mm", t.origin.y, -100000, 100000, 3)) |v| {
-        next.origin.y = v;
+    if (canvas_grids.numberProp("Top, mm", origin.y, -100000, 100000, 3)) |v| {
+        origin.y = v;
         changed = true;
     }
     if (canvas_grids.numberProp("Width, mm", t.width, 1, 100000, 4)) |v| {
@@ -438,7 +439,7 @@ pub fn canvasTableProperties(parent: Parent, id: layout.model.ObjectId) void {
         changed = true;
     }
     if (tableLayoutProps(&next.table, 11)) changed = true;
-    if (changed) app.actM(app.mergeKey(.{ "canvas table", id }), .setCanvasTable, .{ parent, id, next }) catch app.tell("That table cannot be set so. ");
+    if (changed) app.actM(app.mergeKey(.{ "canvas table", id }), .setCanvasTable, .{ parent, id, next, origin }) catch app.tell("That table cannot be set so. ");
     app.keyButton(@src(), "remove-table", 0, .{ .id_extra = 30, .expand = .horizontal, .margin = .{ .y = 8 } });
 }
 

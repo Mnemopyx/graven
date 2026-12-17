@@ -696,7 +696,7 @@ test "a sketch is drawn and constrained through the history, and saves and reope
     defer back.deinit();
     const bk = &back.sketches.items[0];
     try testing.expectEqualStrings("Sketch 1", bk.name);
-    try testing.expectEqual(@as(f64, 10), back.spaces.items[0].sketch_views.items[0].at.x);
+    try testing.expectEqual(@as(f64, 10), back.posOf(back.spaces.items[0].sketch_views.items[0]).x);
     try testing.expectEqualStrings("len", bk.sketch.constraints.items[2].name);
     _ = try back.editSketch(0, .{ .value = .{ .c = 2, .value = 15 } });
     try testing.expectApproxEqAbs(@as(f64, 15), (try bk.sketch.point(.{ .geom = seg, .role = .end })).x, 1e-9);

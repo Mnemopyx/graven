@@ -318,6 +318,10 @@ pub const testing_api = struct {
         if (doc.shown_space >= doc.state.model.spaces.items.len) return &.{};
         return doc.state.model.spaces.items[doc.shown_space].guides.items;
     }
+    /// Construction line `i` of the shown space's position.
+    pub fn guideAt(i: usize) geom.Point {
+        return doc.state.model.placeOf(guides()[i].uid);
+    }
     pub fn boundaryMode() bool {
         return canvas_snap.boundary_mode;
     }

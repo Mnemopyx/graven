@@ -7834,7 +7834,7 @@ fn contextExtents() geom.Box {
             const b = canvas_insets.insetBox(sv);
             if (!b.isEmpty()) return canvas_insets.withNameRoom(b);
         },
-        .image => |im| if (canvas_images.imageAt(im.space, im.index)) |image| return image.box(),
+        .image => |im| if (canvas_images.imageAt(im.space, im.index)) |image| return image.box(doc.state.model.posOf(image)),
         // A sketch placed in a space, a figure placed, a group, a track,
         // a definition (its uses in the shown space): what Reveal shows.
         .sketch, .figure_place, .group, .region, .sketch_def, .figure_def => if (revealBox()) |b| return b,
@@ -8078,14 +8078,14 @@ pub fn revealBox() ?geom.Box {
             for (canvas_tracks.trackOutline(rg.parent, rg.region)) |q| b = b.join(.{ .x0 = q.x, .y0 = q.y, .x1 = q.x, .y1 = q.y });
             return if (b.isEmpty()) null else b;
         },
-        .figure_place => |f| return if (canvas_figures.figurePlaceAt(f.space, f.index)) |fp| fp.box() else null,
+        .figure_place => |f| return if (canvas_figures.figurePlaceAt(f.space, f.index)) |fp| fp.box(doc.state.model.posOf(fp)) else null,
         .sketch => |sv| {
             if (sv.space >= doc.state.model.spaces.items.len) return null;
             const views = doc.state.model.spaces.items[sv.space].sketch_views.items;
             if (sv.index >= views.len) return null;
             const v = views[sv.index];
             const si = doc.state.model.sketchIndex(v.sketch) orelse return null;
-            return sketchUseBox(si, v.at);
+            return sketchUseBox(si, doc.state.model.posOf(v));
         },
         .group => |g| {
             const b = canvas_groups.idBox(g);
@@ -8145,7 +8145,7 @@ fn usesOf(a: std.mem.Allocator, ctx: Context) []Use {
         .figure_def => |fi| if (fi < m.figures.items.len) {
             const fid = m.figures.items[fi].id;
             for (m.spaces.items, 0..) |sp, s| for (sp.figure_places.items) |fp| {
-                if (fp.figure == fid) add(a, &list, s, fp.box());
+                if (fp.figure == fid) add(a, &list, s, fp.box(doc.state.model.posOf(fp)));
             };
             sketch = m.sketchIndex(m.figures.items[fi].sketch);
         },
@@ -8161,7 +8161,7 @@ fn usesOf(a: std.mem.Allocator, ctx: Context) []Use {
     if (sketch) |si| if (si < m.sketches.items.len) {
         const id = m.sketches.items[si].id;
         for (m.spaces.items, 0..) |sp, s| for (sp.sketch_views.items) |v| {
-            if (v.sketch == id) add(a, &list, s, sketchUseBox(si, v.at));
+            if (v.sketch == id) add(a, &list, s, sketchUseBox(si, doc.state.model.posOf(v)));
         };
         // Panels made from it.
         for (m.panels.items, 0..) |p, pi| if (p.sketch == id) add(a, &list, m.spaceOf(pi), p.box());
@@ -11866,7 +11866,7 @@ fn holdGuide(lock: layout.model.GuideLock) void {
     if (cm.index >= list.len) return;
     const g = list[cm.index];
     const angle: f64 = if (lock == .horizontal) 0 else 90;
-    act(.setGuide, .{ cm.space, cm.index, g.at, angle, lock }) catch return;
+    act(.setGuide, .{ cm.space, cm.index, doc.state.model.placeOf(g.uid), angle, lock }) catch return;
     tell(if (lock == .horizontal) "Held horizontal. " else "Held vertical. ");
 }
 
@@ -11883,7 +11883,7 @@ fn guideFeature(space: usize, index: usize) ?canvas_select.FeatureHit {
     if (!horizontal and @abs(@cos(r)) >= 1e-9) return null;
     const far = 1e5;
     const clip: geom.Box = if (doc.canvas_free) |cf| canvas_tracks.guideClipBox(cf.area, space) else .{ .x0 = -far, .x1 = far, .y0 = -far, .y1 = far };
-    const seg = g.clip(clip) orelse return null;
+    const seg = g.clip(doc.state.model.placeOf(g.uid), clip) orelse return null;
     return .{ .end = .{ .object = g.id, .feature = if (horizontal) .origin_y else .origin_x }, .parent = .{ .space = space }, .p0 = seg[0], .p1 = seg[1] };
 }
 
@@ -16406,7 +16406,7 @@ pub fn refreshProblems() void {
             for (segs.items) |sg| gb = gb.join(sg.bounds());
             if (!gb.isEmpty()) for (doc.state.model.spaces.items, 0..) |sp, si| for (sp.sketch_views.items) |v| {
                 if (doc.state.model.sketchIndex(v.sketch) != k) continue;
-                areas.append(a, .{ .parent = .{ .space = si }, .box = sheet_view.onSheet(.{ .space = si }, .{ .x0 = gb.x0 + v.at.x, .y0 = gb.y0 + v.at.y, .x1 = gb.x1 + v.at.x, .y1 = gb.y1 + v.at.y }) }) catch {};
+                areas.append(a, .{ .parent = .{ .space = si }, .box = sheet_view.onSheet(.{ .space = si }, .{ .x0 = gb.x0 + doc.state.model.posOf(v).x, .y0 = gb.y0 + doc.state.model.posOf(v).y, .x1 = gb.x1 + doc.state.model.posOf(v).x, .y1 = gb.y1 + doc.state.model.posOf(v).y }) }) catch {};
             };
             const nc = skl.composite.countNeeded(sk, c, "columns");
             const nr = skl.composite.countNeeded(sk, c, "rings");

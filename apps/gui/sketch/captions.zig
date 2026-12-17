@@ -55,7 +55,7 @@ fn skViewId() ?layout.model.ObjectId {
     if (r.space >= doc.state.model.spaces.items.len) return null;
     const sid = doc.state.model.sketches.items[r.sketch].id;
     for (doc.state.model.spaces.items[r.space].sketch_views.items) |v| {
-        if (v.sketch == sid and v.at.x == r.at.x and v.at.y == r.at.y) return v.id;
+        if (v.sketch == sid and doc.state.model.posOf(v).x == r.at.x and doc.state.model.posOf(v).y == r.at.y) return v.id;
     }
     return null;
 }

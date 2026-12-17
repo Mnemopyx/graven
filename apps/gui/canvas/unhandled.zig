@@ -144,7 +144,7 @@ pub fn extentHook(m: *const layout.model.Model, space: usize, uid: CoreId) ?geom
     for (sp.views.items) |sv| if (sv.uid == uid) return canvas_insets.insetBox(sv);
     for (sp.sketch_views.items) |v| if (v.uid == uid) {
         const si = m.sketchIndex(v.sketch) orelse return null;
-        return app.sketchUseBox(si, v.at);
+        return app.sketchUseBox(si, doc.state.model.posOf(v));
     };
     for (sp.generated.items) |g| if (g.uid == uid) {
         const gc = gen_objects.gen_cache.getPtr(g.id) orelse return null;

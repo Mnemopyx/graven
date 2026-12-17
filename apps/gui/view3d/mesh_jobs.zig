@@ -566,13 +566,13 @@ fn startMeshJob(src: MeshSource, tolerance: f64) void {
                     .scale = ref.units.mm_per(),
                     .colour = .{ .name = ref.name, .color = ref.colour },
                     .owner = .{ .model = pm.id },
-                    .x = pm.at.x,
-                    .y = pm.at.y,
+                    .x = doc.state.model.posOf(pm).x,
+                    .y = doc.state.model.posOf(pm).y,
                     .z = 0,
                     .turn = pm.turn,
                 }) catch continue;
                 const cur = placed_models.current(pm);
-                if (cur.foot[0] > 0) b = b.join(cur.bounds());
+                if (cur.foot[0] > 0) b = b.join(cur.bounds(doc.state.model.posOf(cur)));
             };
             if (b.isEmpty()) b = .{ .x0 = 0, .y0 = 0, .x1 = 100, .y1 = 100 };
             const pad = 0.15 * @max(b.width(), b.height()) + 5;

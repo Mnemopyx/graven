@@ -133,11 +133,11 @@ pub fn imageProperties(space: usize, index: usize) !void {
     defer app.popGroup(saved_group);
     const im = imageAt(space, index) orelse return;
     app.propText("Name", "{s}", .{im.name}, 1);
-    if (canvas_layers.layerChoice(space, doc.state.model.layerOf(space, im.uid), 2)) |l| try app.act(.setImage, .{ space, index, im.at, im.w, l });
-    app.propText("Place", "({d:.1}, {d:.1}) mm", .{ im.at.x, im.at.y }, 3);
+    if (canvas_layers.layerChoice(space, doc.state.model.layerOf(space, im.uid), 2)) |l| try app.act(.setImage, .{ space, index, doc.state.model.posOf(im), im.w, l });
+    app.propText("Place", "({d:.1}, {d:.1}) mm", .{ doc.state.model.posOf(im).x, doc.state.model.posOf(im).y }, 3);
     var buf: [32]u8 = undefined;
     if (app.sizesProp("Width, mm", std.fmt.bufPrint(&buf, "{d:.2}", .{im.w}) catch "", 4)) |list| if (list.len == 1) {
-        app.act(.setImage, .{ space, index, im.at, list[0], doc.state.model.layerOf(space, im.uid) }) catch {
+        app.act(.setImage, .{ space, index, doc.state.model.posOf(im), list[0], doc.state.model.layerOf(space, im.uid) }) catch {
             app.tell("A width must be more than 0. ");
         };
     };
@@ -190,7 +190,7 @@ pub fn moveImageKey(code: dvui.enums.Key) bool {
         .right => .{ .x = canvas_events.nudge_mm, .y = 0 },
         else => return false,
     };
-    app.actM(app.mergeKey(.{ "moveImageKey", doc.state.context }), .setImage, .{ c.space, c.index, .{ .x = im.at.x + d.x, .y = im.at.y + d.y }, im.w, doc.state.model.layerOf(c.space, im.uid) }) catch return false;
+    app.actM(app.mergeKey(.{ "moveImageKey", doc.state.context }), .setImage, .{ c.space, c.index, .{ .x = doc.state.model.posOf(im).x + d.x, .y = doc.state.model.posOf(im).y + d.y }, im.w, doc.state.model.layerOf(c.space, im.uid) }) catch return false;
     return true;
 }
 
@@ -591,7 +591,7 @@ pub fn drawImages(area: dvui.Rect.Physical, space: usize, layer: layout.model.Ob
     const px = dvui.windowNaturalScale();
     for (sp.images.items, 0..) |im, ii| {
         if ((if (doc.state.model.layerOf(space, im.uid) == .none) sp.base_layer else doc.state.model.layerOf(space, im.uid)) != layer) continue;
-        const r = doc.state.view.rect(area, im.box());
+        const r = doc.state.view.rect(area, im.box(doc.state.model.posOf(im)));
         const src: dvui.ImageSource = .{ .imageFile = .{ .bytes = im.data, .name = im.name } };
         const tex = src.getTexture() catch {
             r.stroke(.square, .{ .thickness = px, .color = .{ .color = app.colors.overflow } });
@@ -609,7 +609,7 @@ pub fn drawImages(area: dvui.Rect.Physical, space: usize, layer: layout.model.Ob
             .image => |c| c.space == space and c.index == ii,
             else => false,
         };
-        if (sel) canvas_tracks.marchingBox(area, im.box(), app.colors.select, 2 * px);
+        if (sel) canvas_tracks.marchingBox(area, im.box(doc.state.model.posOf(im)), app.colors.select, 2 * px);
     }
 }
 
@@ -620,7 +620,7 @@ pub fn imageUnder(at: geom.Point) ?app.Context {
     var hit: ?app.Context = null;
     var hit_layer: usize = 0;
     for (sp.images.items, 0..) |im, ii| {
-        if (!canvas_pick.contains(im.box(), at) or !canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, im.uid))) continue;
+        if (!canvas_pick.contains(im.box(doc.state.model.posOf(im)), at) or !canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, im.uid))) continue;
         const li = sp.layerIndex(doc.state.model.layerOf(doc.shown_space, im.uid)) orelse 0;
         if (hit == null or li >= hit_layer) {
             hit = .{ .image = .{ .space = doc.shown_space, .index = ii } };
