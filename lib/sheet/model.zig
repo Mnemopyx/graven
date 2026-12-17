@@ -130,10 +130,9 @@ pub const LegendSheet = struct {
         };
     }
 
-    /// The key its own part's formulas name it by (`refs.SheetKey`: part
-    /// 0, its ID as its number in the part).
+    /// The key formulas' references name it by in memory (`refs.keyOf`).
     pub fn refKey(sh: *const LegendSheet) u32 {
-        return refs_.sheetKey(0, @intCast(@intFromEnum(sh.id) & refs_.max_local_sheet));
+        return refs_.keyOf(@intFromEnum(sh.id));
     }
 
     /// The grid grown to hold grid row `row`, column `col` (A1 = 0, 0):
@@ -307,7 +306,7 @@ pub const LegendSheet = struct {
             error.OutOfMemory => return error.OutOfMemory,
             else => unreachable,
         };
-        const k = sh.refKey();
+        const k = sh.id;
         for (0..rows) |r| for (0..cols) |c| {
             try moved.append(al, .{
                 .from = .cellAt(k, sh.trackAt(.rows, row + r), sh.trackAt(.cols, col + c)),
@@ -1059,23 +1058,50 @@ pub const Cell = struct {
 pub const RefSpan = struct { at: u32, len: u32, target: u32, flags: u8 };
 
 /// What a formula's reference names (`Cell.targets`): a cell, by its
-/// sheet (`LegendSheet.refKey`) and its row's and column's IDs; a kept
-/// range (`a`: its ID); or nothing any more (`#REF!`: a cell landed on by
-/// a move).
+/// sheet's ID and its row's and column's IDs; a kept range (`a`: its ID);
+/// or nothing any more (`#REF!`: a cell landed on by a move).
 pub const RefTarget = struct {
     kind: enum(u8) { cell, range, dead } = .dead,
-    sheet: u32 = 0,
+    sheet_id: Id = .none,
     a: Id = .none,
     b: Id = .none,
+    /// Files of model version 5 and before: the sheet by a key (the low
+    /// 20 bits of its ID; `sheetsFromKeys` on opening). Conversion, goes
+    /// once the examples are re-saved.
+    old_sheet: u32 = 0,
 
-    pub fn cellAt(sheet: u32, row: Id, col: Id) RefTarget {
-        return .{ .kind = .cell, .sheet = sheet, .a = row, .b = col };
+    pub const file_names = .{ .old_sheet = "sheet" };
+
+    pub fn cellAt(sheet: Id, row: Id, col: Id) RefTarget {
+        return .{ .kind = .cell, .sheet_id = sheet, .a = row, .b = col };
     }
 
     pub fn eql(x: RefTarget, y: RefTarget) bool {
-        return x.kind == y.kind and x.sheet == y.sheet and x.a == y.a and x.b == y.b;
+        return x.kind == y.kind and x.sheet_id == y.sheet_id and x.a == y.a and x.b == y.b;
     }
 };
+
+/// Formulas' references in sheets `sheets` from a file of model version 5
+/// or before, by sheet key, made references by sheet ID (a key naming
+/// none of them, another document's: dead). True if any was.
+pub fn sheetsFromKeys(sheets: []LegendSheet) bool {
+    var any = false;
+    for (sheets) |*sh| {
+        var it = sh.cells.content.valueIterator();
+        while (it.next()) |c| for (@constCast(c.targets)) |*t| {
+            if (t.sheet_id != .none or t.kind == .dead) continue;
+            any = true;
+            const local = t.old_sheet & refs_.max_local_sheet;
+            const part = refs_.partOf(t.old_sheet);
+            t.sheet_id = for (sheets) |o| {
+                if (part == 0 and @as(u32, @truncate(@intFromEnum(o.id))) & refs_.max_local_sheet == local) break o.id;
+            } else .none;
+            if (t.sheet_id == .none) t.kind = .dead;
+            t.old_sheet = 0;
+        };
+    }
+    return any;
+}
 
 pub const FacetNode = core.facet.Node;
 

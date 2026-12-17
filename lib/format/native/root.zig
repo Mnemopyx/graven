@@ -58,11 +58,11 @@ pub const magic = "GNF\r\n\x1a\n\x01";
 pub const model_block = "MODL".*;
 /// 2: text styles became glyphic contexts (2026-11-16); version 1 files
 /// are not read (no migration was wanted).
-pub const model_version: u16 = 5;
+pub const model_version: u16 = 6;
 /// The oldest model version a reader must have for this one's files:
 /// raised only by a change older readers would get wrong (they keep what
 /// they do not know and write it back).
-pub const reads_from_model_version: u16 = 5;
+pub const reads_from_model_version: u16 = 6;
 
 /// While reading a file of model version 4 (2026-12-17): its objects'
 /// `uid` fields (equal to their IDs since version 4) skipped, not kept
@@ -599,6 +599,9 @@ fn finishDecoded(m: *model.Model) Error!void {
     m.flowTracksFromOrder() catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.BadFile;
     // Moves an older Graven made to objects it did not handle.
     if (m.applyPendingMoves()) m.upgraded = true;
+    // Formulas' references by sheet key (files of model version 5 and
+    // before) made references by sheet ID.
+    if (sheet_model_.sheetsFromKeys(m.sheets.items)) m.upgraded = true;
     // Sheets' formulas: their texts as saved are as printed from their
     // programs (`Cell.kept`).
     for (m.sheets.items) |*sh| {

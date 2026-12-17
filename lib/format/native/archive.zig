@@ -234,8 +234,8 @@ pub fn read(gpa: Allocator, a: Allocator, bytes: []const u8) Error!Read {
     if (mv != .integer) return error.BadManifest;
     // Model version 4 (2026-12-17): objects' `uid` fields, equal to their
     // IDs, dropped (`native.drop_uid`).
-    if (mv.integer < native.model_version - 1) return error.TooOld;
-    native.drop_uid = mv.integer < native.model_version;
+    if (mv.integer < native.model_version - 2) return error.TooOld;
+    native.drop_uid = mv.integer < native.model_version - 1;
     defer native.drop_uid = false;
     // A newer Graven's file opens here unless it says this one can't
     // read it (`reads_from`, the oldest versions that can: raised only by

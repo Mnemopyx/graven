@@ -146,9 +146,7 @@ pub const Books = struct {
     /// Sheet `si`'s key: its own number, and for a lent sheet its
     /// document's project number.
     pub fn keyAt(bs: *const Books, si: usize) refs.SheetKey {
-        const own = key(&bs.sheets[si]);
-        if (si < bs.host) return own;
-        return refs.sheetKey(bs.lent[si - bs.host].home, refs.localOf(own));
+        return key(&bs.sheets[si]);
     }
 
     /// This document's own sheets as they are now (they may have moved).
@@ -159,14 +157,15 @@ pub const Books = struct {
     /// The reference, for this build, to what `t` names (`#REF!` when it
     /// is gone: a sheet, row or column removed, a cell landed on).
     pub fn handleOf(bs: *Books, t: RefTarget) Allocator.Error!live.Ref {
-        const dead = refs.cellRef(t.sheet, .none);
-        const si = bs.sheetIndex(t.sheet) orelse return dead;
+        const k = refs.keyOf(@intFromEnum(t.sheet_id));
+        const dead = refs.cellRef(k, .none);
+        const si = bs.sheetIndex(k) orelse return dead;
         const n = &bs.numbers.items[si];
         const g = bs.grids.items[si];
         return switch (t.kind) {
             .dead => dead,
-            .cell => refs.cellRef(t.sheet, try g.cellOn(n.track(t.a) orelse return dead, n.track(t.b) orelse return dead)),
-            .range => refs.rangeRef(t.sheet, n.range_of.get(t.a) orelse return dead),
+            .cell => refs.cellRef(k, try g.cellOn(n.track(t.a) orelse return dead, n.track(t.b) orelse return dead)),
+            .range => refs.rangeRef(k, n.range_of.get(t.a) orelse return dead),
         };
     }
 
@@ -175,6 +174,7 @@ pub const Books = struct {
     pub fn targetOf(bs: *Books, r: live.Ref) Allocator.Error!RefTarget {
         const d = refs.decode(r);
         const si = bs.sheetIndex(d.sheet) orelse return .{};
+        const sid: Id = @enumFromInt(refs.idOfKey(d.sheet));
         const n = &bs.numbers.items[si];
         const g = bs.grids.items[si];
         switch (d.kind) {
@@ -183,11 +183,11 @@ pub const Books = struct {
                 const row = n.idOf(t[0]);
                 const col = n.idOf(t[1]);
                 if (row == .none or col == .none) return .{};
-                return .cellAt(d.sheet, row, col);
+                return .cellAt(sid, row, col);
             },
             .range => {
                 const rid: RangeId = @enumFromInt(d.id);
-                if (n.kept_of.get(rid)) |id| return .{ .kind = .range, .sheet = d.sheet, .a = id };
+                if (n.kept_of.get(rid)) |id| return .{ .kind = .range, .sheet_id = sid, .a = id };
                 var kr: model.KeptRange = .{ .id = Id.fresh(), .kind = .cells };
                 switch (g.rangeOf(rid)) {
                     .cells => |c| {
@@ -210,15 +210,13 @@ pub const Books = struct {
                 try n.kept_of.put(bs.a, rid, kr.id);
                 try n.range_of.put(bs.a, kr.id, rid);
                 try bs.new_ranges.append(bs.a, .{ .sheet = @intCast(si), .range = kr });
-                return .{ .kind = .range, .sheet = d.sheet, .a = kr.id };
+                return .{ .kind = .range, .sheet_id = sid, .a = kr.id };
             },
         }
     }
 
-    /// A sheet's key as its own part's formulas name it: part 0 (this
-    /// part), the sheet's ID as its number in the part. Another part's
-    /// formulas would name it with this part's project number in the high
-    /// bits (`refs.sheetKey`; not evaluated yet).
+    /// A sheet's key in references (`refs.keyOf` its ID: IDs are unique
+    /// across a project, so a lent sheet's is its own too).
     pub fn key(sh: *const Sheet) refs.SheetKey {
         return sh.refKey();
     }
@@ -371,8 +369,8 @@ pub fn moveAcross(al: Allocator, sheets: []Sheet, from: usize, row: usize, col: 
         try b.growTo(al, to_row + rows - 1, to_col + cols - 1);
         try a.ensureTracks(al);
         try b.ensureTracks(al);
-        const ka = a.refKey();
-        const kb = b.refKey();
+        const ka = a.id;
+        const kb = b.id;
         // Taken out first, then put down: the content keeps its ID.
         const Taken = struct { id: Id, cell: model.Cell };
         const taken = try al.alloc(?Taken, rows * cols);

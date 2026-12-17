@@ -48,6 +48,33 @@ pub const max_sheet_key: SheetKey = (1 << 30) - 1;
 pub const max_part: u32 = (1 << 10) - 1;
 pub const max_local_sheet: u32 = (1 << 20) - 1;
 
+/// The key of the sheet with ID `id` in this process: a number given the
+/// first time the ID is asked about and kept (sheet IDs are 128 random
+/// bits, too wide for a reference; the key never leaves memory: saved
+/// references hold the sheet's ID, `model.RefTarget`). Never 0.
+pub fn keyOf(id: u128) SheetKey {
+    while (!key_lock.tryLock()) std.atomic.spinLoopHint();
+    defer key_lock.unlock();
+    if (key_table.get(id)) |k| return k;
+    const k: SheetKey = @intCast(key_ids.items.len + 1);
+    std.debug.assert(k <= max_sheet_key);
+    key_ids.append(std.heap.page_allocator, id) catch @panic("out of memory");
+    key_table.put(std.heap.page_allocator, id, k) catch @panic("out of memory");
+    return k;
+}
+
+/// The sheet ID key `k` was given (0: none).
+pub fn idOfKey(k: SheetKey) u128 {
+    while (!key_lock.tryLock()) std.atomic.spinLoopHint();
+    defer key_lock.unlock();
+    if (k == 0 or k > key_ids.items.len) return 0;
+    return key_ids.items[k - 1];
+}
+
+var key_lock: std.atomic.Mutex = .unlocked;
+var key_table: std.AutoHashMapUnmanaged(u128, SheetKey) = .empty;
+var key_ids: std.ArrayList(u128) = .empty;
+
 pub fn sheetKey(part: u32, local: u32) SheetKey {
     std.debug.assert(part <= max_part and local <= max_local_sheet);
     return (part << 20) | local;
