@@ -254,15 +254,16 @@ fn partTree() void {
     // track has gone). Always listed: where new flows are made.
     var listed: usize = 0;
     for (m.flows.items) |f| {
-        if (f.first_order or f.tracks.items.len == 0) listed += 1;
+        if (f.first_order or f.trackCount() == 0) listed += 1;
     }
     if (treeNode(.flows, "Flows", 1, listed > 0, false)) {
         for (m.flows.items) |f| {
-            if (!(f.first_order or f.tracks.items.len == 0)) continue;
+            if (!(f.first_order or f.trackCount() == 0)) continue;
             var lb: [96]u8 = undefined;
-            const label = if (f.tracks.items.len == 0) std.fmt.bufPrint(&lb, "{s} · unplaced", .{f.name}) catch f.name else f.name;
-            if (!treeNodeSalted(.{ .flow = f.id }, label, 2, f.tracks.items.len > 0, false, 0)) continue;
-            for (f.tracks.items) |tid| if (m.trackById(tid)) |t| {
+            const label = if (f.trackCount() == 0) std.fmt.bufPrint(&lb, "{s} · unplaced", .{f.name}) catch f.name else f.name;
+            if (!treeNodeSalted(.{ .flow = f.id }, label, 2, f.trackCount() > 0, false, 0)) continue;
+            var track_it1 = f.trackIds();
+            while (track_it1.next()) |tid| if (m.trackById(tid)) |t| {
                 var tb: [160]u8 = undefined;
                 const tname = trackPlaceLabel(&tb, t);
                 // Salted: the same track also has a row on its panel.

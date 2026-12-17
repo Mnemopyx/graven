@@ -98,6 +98,55 @@ pub fn CountedTree(comptime Summary: type) type {
             return t.nodes.items[f.leaf].keys[f.slot];
         }
 
+        /// The keys in order, one by one: O(1) a key on average (a leaf's
+        /// keys in turn, then up to the next leaf), so a whole pass is
+        /// O(n) where `at` for each would be O(n log n). The tree must not
+        /// change while it runs.
+        pub const Iterator = struct {
+            t: *const Tree,
+            node: u32,
+            slot: u8 = 0,
+
+            pub fn next(it: *Iterator) ?u32 {
+                const nodes = it.t.nodes.items;
+                while (it.node != nil) {
+                    const nd = &nodes[it.node];
+                    if (nd.leaf and it.slot < nd.n) {
+                        defer it.slot += 1;
+                        return nd.keys[it.slot];
+                    }
+                    // Up until a node has a child after the one come from,
+                    // then down its leftmost side.
+                    var child = it.node;
+                    var p = nd.parent;
+                    it.node = nil;
+                    while (p != nil) {
+                        const pn = &nodes[p];
+                        const k = std.mem.indexOfScalar(u32, pn.keys[0..pn.n], child).?;
+                        if (k + 1 < pn.n) {
+                            it.node = it.t.leftmost(pn.keys[k + 1]);
+                            it.slot = 0;
+                            break;
+                        }
+                        child = p;
+                        p = pn.parent;
+                    }
+                }
+                return null;
+            }
+        };
+
+        pub fn iterator(t: *const Tree) Iterator {
+            if (t.nodes.items.len == 0) return .{ .t = t, .node = nil };
+            return .{ .t = t, .node = t.leftmost(t.root) };
+        }
+
+        fn leftmost(t: *const Tree, from: u32) u32 {
+            var c = from;
+            while (!t.nodes.items[c].leaf and t.nodes.items[c].n > 0) c = t.nodes.items[c].keys[0];
+            return c;
+        }
+
         /// The position of `key` now; null if it is not in the tree.
         pub fn rank(t: *const Tree, key: u32) ?u32 {
             if (!t.contains(key)) return null;
@@ -437,6 +486,9 @@ test "counted tree: positions and keys through inserts and removals, checked eac
         }
         try t.verify();
         try std.testing.expectEqual(@as(u32, @intCast(model.items.len)), t.len());
+        var it = t.iterator();
+        for (model.items) |key| try std.testing.expectEqual(key, it.next().?);
+        try std.testing.expectEqual(null, it.next());
     }
     for (model.items, 0..) |key, i| {
         try std.testing.expectEqual(key, t.at(@intCast(i)));

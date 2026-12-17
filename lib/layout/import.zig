@@ -528,7 +528,7 @@ test "plain text into a new, unplaced flow: Native, one undo step, its source ke
     defer rep.deinit(gpa);
     _ = try h.doMerged(&m, 7, .addFlowSource, .{ f, .{ .uri = "notes.txt", .sha256 = &sha256Hex("x"), .imported = 1763424000 } });
     const fl = m.flows.items[m.flowIndex(f).?];
-    try testing.expectEqual(0, fl.tracks.items.len);
+    try testing.expectEqual(0, fl.trackCount());
     // Run; separator, run.
     try testing.expectEqual(3, fl.items.items.len);
     try testing.expectEqualStrings("First line costs $5", fl.items.items[0].what.run.content);

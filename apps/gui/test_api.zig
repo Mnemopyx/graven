@@ -503,8 +503,8 @@ pub const testing_api = struct {
             .flow => |id| blk: {
                 const fi = doc.state.model.flowIndex(id) orelse return false;
                 const f = doc.state.model.flows.items[fi];
-                if (f.tracks.items.len == 0) return false;
-                const tr = doc.state.model.trackById(f.tracks.items[0]) orelse return false;
+                if (f.trackCount() == 0) return false;
+                const tr = doc.state.model.trackById(f.trackAt(0)) orelse return false;
                 break :blk tr;
             },
             else => return false,

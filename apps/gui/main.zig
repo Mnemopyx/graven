@@ -6662,7 +6662,8 @@ fn contextExtents() geom.Box {
         // A flow: its tracks in the shown space.
         .flow => |id| if (doc.state.model.flowIndex(id)) |fi| {
             var fb: geom.Box = .empty;
-            for (doc.state.model.flows.items[fi].tracks.items) |tid| if (doc.state.model.trackById(tid)) |t| {
+            var track_it1 = doc.state.model.flows.items[fi].trackIds();
+            while (track_it1.next()) |tid| if (doc.state.model.trackById(tid)) |t| {
                 if (doc.state.model.spaceOfParent(t.parent) != doc.shown_space) continue;
                 for (canvas_tracks.trackOutline(t.parent, t.region)) |q| fb = fb.join(.{ .x0 = q.x, .y0 = q.y, .x1 = q.x, .y1 = q.y });
             };
@@ -10095,7 +10096,7 @@ fn trackTakeOut() void {
         else => return,
     };
     const f = doc.state.model.trackFlow(r.parent, r.region) orelse return;
-    const alone = f.tracks.items.len == 1;
+    const alone = f.trackCount() == 1;
     if (act(.detachTrack, .{ r.parent, r.region })) {
         tell(if (alone) "Taken out: its text is kept in the flow, now unplaced (under Flows in the Browser). " else "Taken out: the flow keeps all its text, on its other tracks. ");
     } else |_| tell("The track was not taken out. ");
