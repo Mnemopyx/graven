@@ -44,18 +44,9 @@ pub const address = struct {
 };
 
 /// An object's ID in its document: unique, kept for its life, never
-/// reused; `.none` for no object. 128 random bits, made as a core `Id`
-/// is (Mnemopyx, 2026-12-17: one swap onto core IDs); its own type until
-/// the objects' `id` and `uid` merge.
-pub const ObjectId = enum(u128) {
-    none = 0,
-    _,
-
-    /// A new ID (`Id.fresh`: recorded by the edit that makes it).
-    pub fn fresh() ObjectId {
-        return @enumFromInt(@intFromEnum(id.Id.fresh()));
-    }
-};
+/// reused; `.none` for no object. The core `Id` (Mnemopyx, 2026-12-17:
+/// one swap onto core IDs).
+pub const ObjectId = id.Id;
 
 /// Where imported content came from: the source's URI (relative to the
 /// document when it lies in the document's folder, else absolute; a

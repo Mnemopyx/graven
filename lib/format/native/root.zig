@@ -58,25 +58,17 @@ pub const magic = "GNF\r\n\x1a\n\x01";
 pub const model_block = "MODL".*;
 /// 2: text styles became glyphic contexts (2026-11-16); version 1 files
 /// are not read (no migration was wanted).
-pub const model_version: u16 = 3;
+pub const model_version: u16 = 4;
 /// The oldest model version a reader must have for this one's files:
 /// raised only by a change older readers would get wrong (they keep what
 /// they do not know and write it back).
-pub const reads_from_model_version: u16 = 3;
+pub const reads_from_model_version: u16 = 4;
 
-/// While reading a file of model version 2: object IDs are 32 bits wide
-/// there (`freshIds` then gives every object a new one).
-pub threadlocal var narrow_ids: bool = false;
-
-/// Every object ID in `m` replaced by a fresh one, references alike (IDs
-/// are unique across a model): after reading a file of model version 2,
-/// whose IDs were counted (conversion, goes once the examples are
-/// re-saved).
-pub fn freshIds(m: *model.Model) Allocator.Error!void {
-    const gpa = m.arena.child_allocator;
-    var map: std.AutoHashMapUnmanaged(model.ObjectId, model.ObjectId) = .empty;
-    defer map.deinit(gpa);
-    try model.id_users.remapAll(model.Model, m, gpa, &map);
+/// After reading a file of model version 3 (an object's `id` and core
+/// `uid` apart): the uid made its ID, references following
+/// (conversion, goes once the examples are re-saved).
+pub fn mergeUids(m: *model.Model) Allocator.Error!void {
+    try model.id_users.mergeUids(model.Model, m, m.arena.child_allocator);
 }
 
 pub const Error = Allocator.Error || error{ BadFile, BadChecksum, Truncated, UnknownTag, NoModel, TooNew, TooOld, BadProgram, UnknownAction };
@@ -407,7 +399,6 @@ const Reader = struct {
                 }
                 return error.UnknownTag;
             } else {
-                if (T == model.ObjectId and narrow_ids) return @enumFromInt(try r.int(u32));
                 return @enumFromInt(try r.value(e.tag_type));
             },
             .optional => |o| return if ((try r.int(u8)) != 0) try r.value(o.child) else null,

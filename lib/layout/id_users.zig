@@ -162,11 +162,80 @@ pub fn remapAll(comptime M: type, m: *M, gpa: std.mem.Allocator, map: *std.AutoH
 const Remap = struct {
     gpa: std.mem.Allocator,
     map: *std.AutoHashMapUnmanaged(ObjectId, ObjectId),
+    /// An ID the map lacks kept (else made fresh).
+    keep: bool = false,
 };
+
+/// Files of model version 3 (2026-12-17): an object with both an `id`
+/// and a core `uid` takes the uid as its ID, every reference to it
+/// following (one ID per object from version 4).
+pub fn mergeUids(comptime M: type, m: *M, gpa: std.mem.Allocator) std.mem.Allocator.Error!void {
+    @setEvalBranchQuota(1_000_000);
+    var map: std.AutoHashMapUnmanaged(ObjectId, ObjectId) = .empty;
+    defer map.deinit(gpa);
+    var r: Remap = .{ .gpa = gpa, .map = &map, .keep = true };
+    const s = @typeInfo(M).@"struct";
+    inline for (.{ false, true }) |apply| {
+        inline for (s.field_names, s.field_types) |fname, ftype| {
+            const skip = comptime blk: {
+                for (skipped) |n| if (std.mem.eql(u8, n, fname)) break :blk true;
+                break :blk false;
+            };
+            if (!skip) {
+                if (apply) try remap(ftype, &@field(m, fname), &r) else try pairs(ftype, &@field(m, fname), &r);
+            }
+        }
+    }
+}
+
+fn pairs(comptime T: type, p: *T, r: *Remap) std.mem.Allocator.Error!void {
+    if (T == ObjectId) return;
+    if (comptime !remapHolds(T, 0)) return;
+    switch (@typeInfo(T)) {
+        .optional => |o| if (p.*) |*x| try pairs(o.child, x, r),
+        .array => |arr| for (p) |*x| try pairs(arr.child, x, r),
+        .pointer => |ptr| {
+            if (ptr.size != .slice or ptr.child == u8) return;
+            const items = @constCast(p.*);
+            for (items) |*x| try pairs(ptr.child, x, r);
+        },
+        .@"union" => |u| {
+            if (u.tag_type == null) return;
+            switch (p.*) {
+                inline else => |*payload| try pairs(@TypeOf(payload.*), payload, r),
+            }
+        },
+        .@"struct" => |s| {
+            if (comptime isList(T)) {
+                const Item = @typeInfo(@FieldType(T, "items")).pointer.child;
+                for (p.items) |*x| try pairs(Item, x, r);
+                return;
+            }
+            if (comptime isMap(T)) {
+                var it = p.valueIterator();
+                while (it.next()) |v| try pairs(@TypeOf(v.*), v, r);
+                return;
+            }
+            if (comptime @hasField(T, "id") and @hasField(T, "uid") and @FieldType(T, "id") == ObjectId and @FieldType(T, "uid") == ObjectId) {
+                if (p.uid != .none) {
+                    if (p.id == .none) {
+                        p.id = p.uid;
+                    } else if (p.id != p.uid) try r.map.put(r.gpa, p.id, p.uid);
+                }
+            }
+            inline for (s.field_names, s.field_types) |fname, ftype| try pairs(ftype, &@field(p, fname), r);
+        },
+        else => {},
+    }
+}
 
 fn remap(comptime T: type, p: *T, r: *Remap) std.mem.Allocator.Error!void {
     if (T == ObjectId) {
         if (p.* == .none) return;
+        if (r.keep) {
+            if (r.map.get(p.*)) |v| p.* = v;
+            return;
+        }
         const got = try r.map.getOrPut(r.gpa, p.*);
         if (!got.found_existing) got.value_ptr.* = .fresh();
         p.* = got.value_ptr.*;

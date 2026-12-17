@@ -232,12 +232,10 @@ pub fn read(gpa: Allocator, a: Allocator, bytes: []const u8) Error!Read {
     if (v.integer < version) return error.TooOld;
     const mv = doc.get("model_version") orelse return error.BadManifest;
     if (mv != .integer) return error.BadManifest;
-    // Model version 2 (before 2026-12-17): object IDs 32 bits wide, read
-    // so and made fresh once read (`native.narrow_ids`).
+    // Model version 3 (2026-12-17): objects' `id` and `uid` apart, merged
+    // once read (`native.mergeUids`).
     if (mv.integer < native.model_version - 1) return error.TooOld;
-    const narrow = mv.integer < native.model_version;
-    native.narrow_ids = narrow;
-    defer native.narrow_ids = false;
+    const merge = mv.integer < native.model_version;
     // A newer Graven's file opens here unless it says this one can't
     // read it (`reads_from`, the oldest versions that can: raised only by
     // a change older readers would get wrong). What this one does not
@@ -263,8 +261,8 @@ pub fn read(gpa: Allocator, a: Allocator, bytes: []const u8) Error!Read {
         const got = hex(hashOf(data));
         if (!std.mem.eql(u8, want, &got)) return error.BadChecksum;
         if (std.mem.eql(u8, kind, "views")) {
-            // Views name objects by ID: a narrow file's are dropped.
-            if (!narrow) views = try a.dupe(u8, data);
+            // Views name objects by ID: a version 3 file's are dropped.
+            if (!merge) views = try a.dupe(u8, data);
         } else if (std.mem.eql(u8, kind, "asset")) {
             try assets.put(s, try s.dupe(u8, got[0..]), data);
         } else {
@@ -278,7 +276,7 @@ pub fn read(gpa: Allocator, a: Allocator, bytes: []const u8) Error!Read {
         }
     }
     var m = try native.decodeParts(gpa, parts.items);
-    if (narrow) native.freshIds(&m) catch |e| {
+    if (merge) native.mergeUids(&m) catch |e| {
         m.deinit();
         return e;
     };
