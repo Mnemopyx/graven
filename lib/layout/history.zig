@@ -267,12 +267,6 @@ pub const History = struct {
     /// tests and timing).
     inverse_undos: u32 = 0,
     replayed_undos: u32 = 0,
-    /// The file this history was last written to or opened from, as it
-    /// was then; null when there is none.
-    file: ?FileState = null,
-    /// The log's first `stable` entries are as they were when the file was
-    /// last written (undo lowers it).
-    stable: usize = 0,
 
     const Mark = struct { len: usize, last: u32 };
 
@@ -348,8 +342,6 @@ pub const History = struct {
         h.merge_key = null;
         h.saved = null;
         h.saved_lost = false;
-        h.file = null;
-        h.stable = 0;
     }
 
     pub fn canUndo(h: *const History) bool {
@@ -536,8 +528,6 @@ pub const History = struct {
         h.arena = arena;
         std.mem.copyForwards(Entry, h.log.items, h.log.items[n..]);
         h.log.shrinkRetainingCapacity(h.log.items.len - n);
-        h.stable = 0;
-        if (h.file) |*f| f.appendable = false;
     }
 
     /// Folds the whole log into the checkpoint and drops the redo: the
@@ -567,7 +557,6 @@ pub const History = struct {
         while (first > 0 and items[first - 1].step == step) first -= 1;
         try h.redo.appendSlice(h.gpa, items[first..]);
         h.log.shrinkRetainingCapacity(first);
-        h.stable = @min(h.stable, first);
         h.merge_key = null;
         const step_entries = h.redo.items[h.redo.items.len - (items.len - first) ..];
         if (try undoByInverse(h, m, step_entries)) {
@@ -966,16 +955,9 @@ pub const writerId = file.writerId;
 pub const Segment = file.Segment;
 pub const Meta = file.Meta;
 pub const readMeta = file.readMeta;
-pub const FileState = file.FileState;
-pub const Write = file.Write;
 pub const WriteKind = file.WriteKind;
 pub const WriteError = file.WriteError;
 pub const prepareWrite = file.prepareWrite;
-pub const prepareDiscard = file.prepareDiscard;
-pub const wroteDiscard = file.wroteDiscard;
-pub const changedSinceWrite = file.changedSinceWrite;
-pub const wrote = file.wrote;
-pub const fileIsAsLeft = file.fileIsAsLeft;
 pub const fileBytes = file.fileBytes;
 pub const archiveBytes = file.archiveBytes;
 pub const entriesKey = native.archive.entriesKey;

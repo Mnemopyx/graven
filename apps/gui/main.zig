@@ -3614,9 +3614,7 @@ fn writeTo(path: []const u8, kind: history.WriteKind, force: bool) bool {
     // Saved: the history's state is the file's, and what the recovery
     // log is recorded against from now on is what was written.
     doc.hist.markSaved();
-    doc.hist.file = null;
     doc.log_base = recovery_log.baseOf(bytes);
-    doc.log_fresh = false;
     doc.logged = null;
     recovery_log.dropCurrent();
     setFilePath(path);
@@ -4253,7 +4251,6 @@ fn install(opened: *history.Opened, path: []const u8) void {
     setFilePath(path);
     doc.autosave_paused = false;
     recovery_log.noteBase(path);
-    doc.log_fresh = false;
     doc.logged = null;
     canvas_images.loadLinkedImages(path);
     if (doc.hist.read_only) noteReadOnly(doc.state.file_name);
@@ -4348,10 +4345,9 @@ fn recoveryPrompt() void {
 
 /// Installs the recovered document. The file is not written: it is saved
 /// only when the user saves; kept changes stay in the recovery log, whole.
-fn finishRecovery(rec: anytype, kind: history.WriteKind) void {
+fn finishRecovery(rec: anytype) void {
     install(&rec.opened, rec.path);
     recovery_log.answered();
-    doc.log_fresh = kind != .save;
     doc.state.gpa.free(rec.path);
     recovery = null;
 }
@@ -11131,14 +11127,14 @@ const handlers_shell = [_]ButtonHandler{
                 tell("The saved document could not be rebuilt. ");
                 return;
             };
-            finishRecovery(rec, .save);
+            finishRecovery(rec);
             tell(if (copy) |c| std.fmt.bufPrint(&status_buf, "Opened as last saved. The file as it was is kept as {s}. ", .{std.fs.path.basename(c)}) catch "Opened as last saved. " else "Opened as last saved. A backup copy could not be made. ");
         }
     }.f),
     handler("dialog.recovery.keep-them", struct {
         fn f(_: i32) void {
             const rec = &(recovery orelse return);
-            finishRecovery(rec, .autosave);
+            finishRecovery(rec);
             tell("Opened with the changes kept; they are not saved yet. ");
         }
     }.f),

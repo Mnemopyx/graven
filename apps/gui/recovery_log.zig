@@ -12,7 +12,7 @@
 //!     "GNFLOG1\n"
 //!     u32 path length, path (empty: an untitled part)
 //!     [32]u8 the SHA-256 of the file it applies to (zeros: none)
-//!     u64 where its bytes go in that file (all ones: they are a whole file)
+//!     u64 all ones (once: where its bytes went in that file; now always a whole file)
 //!     u64 bytes' length, the bytes (a segment of unsaved steps, or a file)
 //!     [32]u8 the SHA-256 of everything before it
 //!
@@ -188,7 +188,7 @@ fn parse(bytes: []const u8) ?Log {
     return .{ .path = path, .base = base, .at = where, .bytes = body[at..] };
 }
 
-fn encode(a: std.mem.Allocator, path: []const u8, base: ?[32]u8, at: ?u64, bytes: []const u8) ![]u8 {
+fn encode(a: std.mem.Allocator, path: []const u8, base: ?[32]u8, bytes: []const u8) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(a);
     try out.appendSlice(a, magic);
@@ -198,7 +198,7 @@ fn encode(a: std.mem.Allocator, path: []const u8, base: ?[32]u8, at: ?u64, bytes
     try out.appendSlice(a, path);
     try out.appendSlice(a, &(base orelse @as([32]u8, @splat(0))));
     var b8: [8]u8 = undefined;
-    std.mem.writeInt(u64, &b8, at orelse whole, .little);
+    std.mem.writeInt(u64, &b8, whole, .little);
     try out.appendSlice(a, &b8);
     std.mem.writeInt(u64, &b8, bytes.len, .little);
     try out.appendSlice(a, &b8);
@@ -278,13 +278,12 @@ pub fn tick(id: dvui.Id) void {
         doc.logged = now;
         return;
     }
-    // What a save would add to the file as it was opened or last saved:
-    // the steps since, or the whole file when it cannot be appended to.
-    const fresh = doc.file_path == null or doc.log_base == null or doc.log_fresh;
-    var w = history.prepareWrite(&doc.hist, doc.state.gpa, app.thisRun(), app.nowSeconds(), .autosave, fresh) catch return;
-    defer w.deinit(doc.state.gpa);
+    // The document as a whole file of segments: the checkpoint it was
+    // opened or last saved with, and every step since.
+    const w = history.prepareWrite(&doc.hist, doc.state.gpa, app.thisRun(), app.nowSeconds(), .autosave) catch return;
+    defer doc.state.gpa.free(w);
     const path = doc.file_path orelse "";
-    const bytes = encode(gpa(), path, if (path.len > 0) doc.log_base else null, w.at, w.bytes) catch return;
+    const bytes = encode(gpa(), path, if (path.len > 0) doc.log_base else null, w) catch return;
     if (!submit(name, bytes)) {
         gpa().free(bytes);
         return; // Busy: tried again at the next tick.
@@ -392,13 +391,9 @@ pub fn recover(a: std.mem.Allocator, path: []const u8, bytes: []const u8) ?[]u8 
         app.tell("Unsaved changes were found for this file, recorded against an earlier version of it; the file has changed since, so they were not applied (kept in the work folder's set-aside folder). ");
         return null;
     }
-    const out = if (l.at == whole) a.dupe(u8, l.bytes) catch return null else blk: {
-        if (l.at > bytes.len) return null;
-        const o = a.alloc(u8, l.at + l.bytes.len) catch return null;
-        @memcpy(o[0..l.at], bytes[0..l.at]);
-        @memcpy(o[l.at..], l.bytes);
-        break :blk o;
-    };
+    // Logs are whole files (appended segments are no longer written).
+    if (l.at != whole) return null;
+    const out = a.dupe(u8, l.bytes) catch return null;
     if (offered) |o| gpa().free(o);
     offered = f.log;
     return out;
@@ -428,12 +423,12 @@ fn setAside(log_path: []u8) void {
 test "a log reads back as written, and a changed byte fails it" {
     const a = std.testing.allocator;
     const base = hashOf("the file");
-    const bytes = try encode(a, "/p/part.gnf", base, 8, "steps");
+    const bytes = try encode(a, "/p/part.gnf", base, "steps");
     defer a.free(bytes);
     const l = parse(bytes).?;
     try std.testing.expectEqualStrings("/p/part.gnf", l.path);
     try std.testing.expectEqual(base, l.base);
-    try std.testing.expectEqual(8, l.at);
+    try std.testing.expectEqual(whole, l.at);
     try std.testing.expectEqualStrings("steps", l.bytes);
     bytes[magic.len + 6] ^= 1;
     try std.testing.expect(parse(bytes) == null);

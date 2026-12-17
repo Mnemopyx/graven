@@ -179,9 +179,6 @@ pub var autosave_paused = false;
 /// The recovery log (`recovery_log.zig`): the SHA-256 of the part's file
 /// as last opened or saved, which its log is recorded against.
 pub var log_base: ?[32]u8 = null;
-/// The history no longer matches the file's bytes (its unsaved steps
-/// were recovered): the log holds the whole file.
-pub var log_fresh = false;
 /// The history as the log last had it.
 pub var logged: ?LogState = null;
 /// An untitled part's log's name.
