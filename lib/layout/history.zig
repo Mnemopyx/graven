@@ -154,8 +154,8 @@ pub fn applyOnly(m: *Model, op: Op) Error!void {
 pub fn copyOp(a: Allocator, op: Op) Error!Op {
     var buf: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
     defer buf.deinit();
-    const bytes = try native.encodeValue(buf.allocator(), Op, op);
-    return native.decodeValue(a, Op, bytes);
+    const bytes = try native.encodeCopy(buf.allocator(), Op, op);
+    return native.decodeCopy(a, Op, bytes);
 }
 
 pub const Entry = struct {
@@ -419,9 +419,9 @@ pub const History = struct {
         try constrain.solve(m, h.gpa, null);
         core_id.active = before;
         // The arguments, copied: what the caller passed may not outlive it.
-        const bytes = try native.encodeValue(h.gpa, Args(@tagName(tag)), args);
+        const bytes = try native.encodeCopy(h.gpa, Args(@tagName(tag)), args);
         defer h.gpa.free(bytes);
-        const copy = try native.decodeValue(h.arena.allocator(), Args(@tagName(tag)), bytes);
+        const copy = try native.decodeCopy(h.arena.allocator(), Args(@tagName(tag)), bytes);
         try h.record(@unionInit(Op, @tagName(tag), copy), @intCast(bytes.len), mode);
         const last = &h.log.items[h.log.items.len - 1];
         if (src.made.items.len > 0) last.ids = try h.arena.allocator().dupe(core_id.Id, src.made.items);

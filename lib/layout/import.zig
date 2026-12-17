@@ -171,6 +171,8 @@ fn paragraphStyle(h: *history.History, m: *Model, key: u64, s: rt.Settings, trac
         var q = p;
         q.name = "";
         q.id = .none;
+        q.uid = .none;
+        q.old_name = model.no_old_name;
         if (std.meta.eql(q, want)) return p.id;
     }
     var buf: [32]u8 = undefined;

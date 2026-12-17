@@ -141,7 +141,13 @@ pub const Marks = struct {
 
 pub const Figure = struct {
     id: @import("model.zig").ObjectId = .none,
-    name: []const u8,
+    /// Its core ID (`core.Id`): random, made once by the action that
+    /// made it (`Model.giveUids`), what core models know it by.
+    uid: @import("model.zig").CoreId = .none,
+    /// Its name as files from before its kind's names were saved on
+    /// core (2026-12-17) had it: read, never written (conversion).
+    old_name: []const u8 = @import("model.zig").no_old_name,
+    name: []const u8 = "",
     /// True while the name is one the app gave it (Figure 1).
     default_name: bool = false,
     /// Back to front.
@@ -193,6 +199,9 @@ pub const Figure = struct {
         }
         return b;
     }
+
+    pub const unsaved = .{"name"};
+    pub const file_names = .{ .old_name = "name" };
 };
 
 /// A figure's ink, back to front: for each path, its fill's region, then

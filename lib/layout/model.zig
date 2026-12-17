@@ -208,11 +208,20 @@ pub const ConstraintPlace = @import("zparades_constraint").dimension.Placement;
 /// Ink that takes it follows when it changes.
 pub const StrokeStyle = struct {
     id: ObjectId = .none,
-    name: []const u8,
+    /// Its core ID (`core.Id`): random, made once by the action that
+    /// made it (`Model.giveUids`), what core models know it by.
+    uid: CoreId = .none,
+    /// Its name as files from before its kind's names were saved on
+    /// core (2026-12-17) had it: read, never written (conversion).
+    old_name: []const u8 = no_old_name,
+    name: []const u8 = "",
     stroke: figure_.Stroke,
     /// The document colour its colour is (`DocColour`), kept in its
     /// stroke's colour; `.none`: the stroke's own value.
     colour: ObjectId = .none,
+
+    pub const unsaved = .{"name"};
+    pub const file_names = .{ .old_name = "name" };
 };
 
 /// A named colour of the document (blueprint "Named colours for ink and
@@ -225,7 +234,13 @@ pub const StrokeStyle = struct {
 /// detached.
 pub const DocColour = struct {
     id: ObjectId = .none,
-    name: []const u8,
+    /// Its core ID (`core.Id`): random, made once by the action that
+    /// made it (`Model.giveUids`), what core models know it by.
+    uid: CoreId = .none,
+    /// Its name as files from before its kind's names were saved on
+    /// core (2026-12-17) had it: read, never written (conversion).
+    old_name: []const u8 = no_old_name,
+    name: []const u8 = "",
     /// Additive (sRGB) as a CSS name is in design; subtractive (Lab)
     /// colours come with the manufacturing view.
     value: colour_.Value,
@@ -237,6 +252,9 @@ pub const DocColour = struct {
     pub fn linked(c: DocColour) bool {
         return c.sheet != .none;
     }
+
+    pub const unsaved = .{"name"};
+    pub const file_names = .{ .old_name = "name" };
 };
 
 /// What a connection's end is drawn with.
@@ -246,7 +264,13 @@ pub const ConnectorEnd = enum { none, arrow, dot, bar };
 /// what marks each end. A connection names one by its ID.
 pub const ConnectorStyle = struct {
     id: ObjectId = .none,
-    name: []const u8,
+    /// Its core ID (`core.Id`): random, made once by the action that
+    /// made it (`Model.giveUids`), what core models know it by.
+    uid: CoreId = .none,
+    /// Its name as files from before its kind's names were saved on
+    /// core (2026-12-17) had it: read, never written (conversion).
+    old_name: []const u8 = no_old_name,
+    name: []const u8 = "",
     /// Its path's stroke style. With one, its connections are
     /// manufactured: drawn in the sketch's figure, so in panels and
     /// output. With none, they are annotation: seen only as the sketch's
@@ -261,13 +285,22 @@ pub const ConnectorStyle = struct {
     /// connection starts; each may then change its own.
     radius: f64 = 2,
     lead: f64 = 1,
+
+    pub const unsaved = .{"name"};
+    pub const file_names = .{ .old_name = "name" };
 };
 
 /// A named fill: a colour in a pattern (solid, or a hatch). `cutout`
 /// says what it means for manufacture: the area is cut out.
 pub const FillStyle = struct {
     id: ObjectId = .none,
-    name: []const u8,
+    /// Its core ID (`core.Id`): random, made once by the action that
+    /// made it (`Model.giveUids`), what core models know it by.
+    uid: CoreId = .none,
+    /// Its name as files from before its kind's names were saved on
+    /// core (2026-12-17) had it: read, never written (conversion).
+    old_name: []const u8 = no_old_name,
+    name: []const u8 = "",
     color: art_.Color,
     pattern: figure_.Pattern,
     cutout: bool = false,
@@ -284,6 +317,9 @@ pub const FillStyle = struct {
     /// "silkscreen". Empty: as the stack layer taking it says. Its fills
     /// on a panel are art of their own, named after the style.
     finish: []const u8 = "",
+
+    pub const unsaved = .{"name"};
+    pub const file_names = .{ .old_name = "name" };
 };
 
 /// A prototype's colour slot (plan 3, the owner 2026-12-05): a name
@@ -415,7 +451,13 @@ pub const CaseKey = struct {
 /// `builtin_cases`.
 pub const Case = struct {
     id: ObjectId = .none,
-    name: []const u8,
+    /// Its core ID (`core.Id`): random, made once by the action that
+    /// made it (`Model.giveUids`), what core models know it by.
+    uid: CoreId = .none,
+    /// Its name as files from before its kind's names were saved on
+    /// core (2026-12-17) had it: read, never written (conversion).
+    old_name: []const u8 = no_old_name,
+    name: []const u8 = "",
     keys: []const CaseKey = &.{},
 
     /// The sort typed text `txt` stands for in this case, on keyboard
@@ -426,6 +468,9 @@ pub const Case = struct {
         for (c.keys) |k| if (k.key.on(on)) |p| if (p.eql(at.pos)) return if (at.shift) k.upper else k.lower;
         return null;
     }
+
+    pub const unsaved = .{"name"};
+    pub const file_names = .{ .old_name = "name" };
 };
 
 /// Graven's own cases. Tiles: the digit row's keys (E01 to E10, which type
@@ -486,7 +531,13 @@ const tiles_keys = blk: {
 
 pub const ParagraphStyle = struct {
     id: ObjectId = .none,
-    name: []const u8,
+    /// Its core ID (`core.Id`): random, made once by the action that
+    /// made it (`Model.giveUids`), what core models know it by.
+    uid: CoreId = .none,
+    /// Its name as files from before its kind's names were saved on
+    /// core (2026-12-17) had it: read, never written (conversion).
+    old_name: []const u8 = no_old_name,
+    name: []const u8 = "",
     alignment: ParagraphAlign = .start,
     indent_start: f64 = 0,
     indent_end: f64 = 0,
@@ -506,6 +557,9 @@ pub const ParagraphStyle = struct {
     /// Rules over its first line and under its last (none by default).
     rule_above: ParagraphRule = .{},
     rule_below: ParagraphRule = .{},
+
+    pub const unsaved = .{"name"};
+    pub const file_names = .{ .old_name = "name" };
 };
 
 /// Where a track lies on a tile's face.
@@ -688,7 +742,13 @@ pub const Expand = struct {
 /// change to it changes them all.
 pub const TilePrototype = struct {
     id: ObjectId = .none,
-    name: []const u8,
+    /// Its core ID (`core.Id`): random, made once by the action that
+    /// made it (`Model.giveUids`), what core models know it by.
+    uid: CoreId = .none,
+    /// Its name as files from before its kind's names were saved on
+    /// core (2026-12-17) had it: read, never written (conversion).
+    old_name: []const u8 = no_old_name,
+    name: []const u8 = "",
     /// A tile's body: its pitch box less this inset, mm.
     body_inset: Sides = .{},
     /// Its labelling face: the body less this inset, mm.
@@ -797,6 +857,9 @@ pub const TilePrototype = struct {
         for (sizes) |s| if (@abs(size - s) <= tol) return true;
         return false;
     }
+
+    pub const unsaved = .{"name"};
+    pub const file_names = .{ .old_name = "name" };
 };
 
 pub const Tile = struct {
@@ -1311,12 +1374,21 @@ pub const Article = struct {
 /// does not override them.
 pub const StyleTemplate = struct {
     id: ObjectId = .none,
-    name: []const u8,
+    /// Its core ID (`core.Id`): random, made once by the action that
+    /// made it (`Model.giveUids`), what core models know it by.
+    uid: CoreId = .none,
+    /// Its name as files from before its kind's names were saved on
+    /// core (2026-12-17) had it: read, never written (conversion).
+    old_name: []const u8 = no_old_name,
+    name: []const u8 = "",
     /// The text style and paragraph style it holds (the document's, kept
     /// for it), and its leading.
     text: StyleId = .none,
     paragraph: ?ParaId = null,
     leading: ?Leading = null,
+
+    pub const unsaved = .{"name"};
+    pub const file_names = .{ .old_name = "name" };
 };
 
 /// Where imported text came from: the source's URI (relative to the
@@ -2136,7 +2208,13 @@ pub const SketchDial = struct {
 
 pub const SketchItem = struct {
     id: ObjectId = .none,
-    name: []const u8,
+    /// Its core ID (`core.Id`): random, made once by the action that
+    /// made it (`Model.giveUids`), what core models know it by.
+    uid: CoreId = .none,
+    /// Its name as files from before its kind's names were saved on
+    /// core (2026-12-17) had it: read, never written (conversion).
+    old_name: []const u8 = no_old_name,
+    name: []const u8 = "",
     /// True while the name is one the app gave it (Sketch 1).
     default_name: bool = false,
     sketch: sketch_.Sketch,
@@ -2176,6 +2254,9 @@ pub const SketchItem = struct {
         if (it.accepted) |*a| return a;
         return &it.sketch;
     }
+
+    pub const unsaved = .{"name"};
+    pub const file_names = .{ .old_name = "name" };
 };
 
 /// The sketches Graven offers ready-made (see `Model.addShapeSketch`):
@@ -3523,7 +3604,13 @@ pub const StyleSize = struct {
 /// glyphic's defaults. Its size is the text's cap height.
 pub const TextStyle = struct {
     id: ObjectId = .none,
-    name: []const u8,
+    /// Its core ID (`core.Id`): random, made once by the action that
+    /// made it (`Model.giveUids`), what core models know it by.
+    uid: CoreId = .none,
+    /// Its name as files from before its kind's names were saved on
+    /// core (2026-12-17) had it: read, never written (conversion).
+    old_name: []const u8 = no_old_name,
+    name: []const u8 = "",
     base: StyleId = .none,
     cap_height: f64,
     em_size: ?f64 = null,
@@ -3536,6 +3623,9 @@ pub const TextStyle = struct {
         for (st.faces.items) |f| if (std.mem.eql(u8, f.role, role)) return f.font;
         return null;
     }
+
+    pub const unsaved = .{"name"};
+    pub const file_names = .{ .old_name = "name" };
 };
 
 /// Draws ready-made shape `kind` into the empty sketch `sk` (see
@@ -4408,6 +4498,7 @@ pub const Model = struct {
             for (pn.tables.items) |*t| try give(gpa, &seen, &t.uid, &gave);
             for (pn.grids.items) |*g| try give(gpa, &seen, &g.uid, &gave);
         }
+        inline for (top_named) |fname| for (@field(m, fname).items) |*it| try give(gpa, &seen, &it.uid, &gave);
         return gave;
     }
 
@@ -4668,7 +4759,12 @@ pub const Model = struct {
             for (pn.tables.items) |*t| try one(ctx, t);
             for (pn.grids.items) |*g| try one(ctx, g);
         }
+        inline for (top_named) |fname| for (@field(m, fname).items) |*it| try one(ctx, it);
     }
+
+    /// The document's own lists of named objects outside spaces: styles,
+    /// colours, templates, sketches, figures, tile prototypes, cases.
+    pub const top_named = .{ "styles", "paragraph_styles", "stroke_styles", "connector_styles", "fill_styles", "colours", "templates", "sketches", "figures", "prototypes", "cases" };
 
     /// The objects' `name` fields written to `logic.names` (and names of
     /// objects gone taken out): after every action (end of `syncLogic`).
