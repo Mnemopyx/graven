@@ -10,9 +10,12 @@
 const std = @import("std");
 
 /// Whether `s` is an identifier: a letter, then letters and digits.
+/// Whether `s` is an identifier, `[A-Za-z_][0-9A-Za-z_]*` (Mnemopyx,
+/// 2026-12-17: every name Graven makes fits it, so an expression can
+/// name it).
 pub fn isIdentifier(s: []const u8) bool {
-    if (s.len == 0 or !std.ascii.isAlphabetic(s[0])) return false;
-    for (s) |c| if (!std.ascii.isAlphanumeric(c)) return false;
+    if (s.len == 0 or !(std.ascii.isAlphabetic(s[0]) or s[0] == '_')) return false;
+    for (s) |c| if (!(std.ascii.isAlphanumeric(c) or c == '_')) return false;
     return true;
 }
 
@@ -24,7 +27,7 @@ pub fn identifier(buf: []u8, text: []const u8, fallback: []const u8) []const u8 
     var n: usize = 0;
     var word_start = false;
     for (text) |c| {
-        if (!std.ascii.isAlphanumeric(c)) {
+        if (!(std.ascii.isAlphanumeric(c) or c == '_')) {
             word_start = n > 0;
             continue;
         }
@@ -41,9 +44,12 @@ pub fn identifier(buf: []u8, text: []const u8, fallback: []const u8) []const u8 
     return if (n == 0) fallback else buf[0..n];
 }
 
-/// `prefix` followed by the lowest number from 1 that `taken` (on
-/// `ctx`) does not hold: Track1, Track2 …
-pub fn fresh(buf: []u8, prefix: []const u8, ctx: anytype, comptime taken: fn (@TypeOf(ctx), []const u8) bool) []const u8 {
+/// `prefix` (made an identifier: "Grid fill" → GridFill) followed by the
+/// lowest number from 1 that `taken` (on `ctx`) does not hold: Track1,
+/// Track2 …
+pub fn fresh(buf: []u8, prefix_in: []const u8, ctx: anytype, comptime taken: fn (@TypeOf(ctx), []const u8) bool) []const u8 {
+    var pb: [96]u8 = undefined;
+    const prefix = identifier(&pb, prefix_in, "Item");
     var n: usize = 1;
     while (true) : (n += 1) {
         const candidate = std.fmt.bufPrint(buf, "{s}{d}", .{ prefix, n }) catch return prefix;
@@ -69,6 +75,7 @@ test "identifiers: a letter, then letters and digits" {
     try testing.expect(!isIdentifier("Track 1"));
     try testing.expect(!isIdentifier("1st"));
     try testing.expect(!isIdentifier(""));
+    try testing.expect(isIdentifier("_tmp_2"));
     try testing.expect(!isIdentifier("A-2"));
 }
 

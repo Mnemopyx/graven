@@ -683,13 +683,13 @@ fn namePart() void {
     namePartAs("Project");
 }
 
-/// Names a new document "<what> 1" ("Part 1", "Book 1"): one document is
+/// Names a new document "<what>1" ("Project1", "Book1": an identifier): one document is
 /// open at a time.
 pub fn namePartAs(what: []const u8) void {
     var nb: [32]u8 = undefined;
-    const name = std.fmt.bufPrint(&nb, "{s} 1", .{what}) catch return;
+    const name = std.fmt.bufPrint(&nb, "{s}1", .{what}) catch return;
     // Kept for the session, as a file's name is (a few bytes).
-    doc.state.file_name = std.heap.page_allocator.dupe(u8, name) catch "Project";
+    doc.state.file_name = std.heap.page_allocator.dupe(u8, name) catch "Project1";
     doc.state.file_name_set = false;
 }
 
@@ -790,18 +790,41 @@ fn dropPartState() void {
     manufacture_view.clearPlanChecks();
 }
 
-/// An empty part's view: what to start it with. C a canvas (in the part's
-/// units), S a sketch in its own space.
+/// An empty view: any space to add to the document (Mnemopyx, 2026-12-17).
+/// C a canvas (in the document's units), S a sketch, W a sheet, T a text
+/// flow; each in its own space.
 pub fn partStartChooser(active: bool) void {
     var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .gravity_x = 0.5, .gravity_y = 0.4, .min_size_content = .{ .w = 340 } });
     defer col.deinit();
     if (active) partStartKeys(col.data());
     var tb: [96]u8 = undefined;
-    dvui.labelNoFmt(@src(), std.fmt.bufPrint(&tb, "Start {s} with", .{doc.state.file_name}) catch "Start with", .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 8 } });
+    dvui.labelNoFmt(@src(), std.fmt.bufPrint(&tb, "Add to {s}", .{doc.state.file_name}) catch "Add", .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 8 } });
     var ub: [64]u8 = undefined;
     const sub = std.fmt.bufPrint(&ub, "A workspace for panels and text, in {s}", .{doc.state.model.units.symbol()}) catch "";
-    if (startRow(.file_plus, "Canvas", sub, "C", 101, false, "")) startPartCanvas(doc.state.model.units);
-    if (startRow(.file_plus, "Sketch", "Construction geometry, then ink, in its own tab", "S", 102, false, "")) sketch_session.newDrawing();
+    if (startRow(.file_plus, "Canvas", sub, "C", 101, false, "")) choosePartStart(.canvas);
+    if (startRow(.file_plus, "Sketch", "Construction geometry, then ink, in its own tab", "S", 102, false, "")) choosePartStart(.sketch);
+    if (startRow(.file_plus, "Sheet", "Data and formulas in a table", "W", 103, false, "")) choosePartStart(.sheet);
+    if (startRow(.file_plus, "Text", "A flow of rich, semantic content", "T", 104, false, "")) choosePartStart(.text);
+}
+
+const PartStart = enum { canvas, sketch, sheet, text };
+
+/// A space chosen in the empty view, added at the next frame's start.
+var part_start_pending: ?PartStart = null;
+
+fn choosePartStart(k: PartStart) void {
+    part_start_pending = k;
+    dvui.refresh(null, @src(), null);
+}
+
+fn partStart(k: PartStart) void {
+    switch (k) {
+        .canvas => startPartCanvas(doc.state.model.units),
+        .sketch => sketch_session.newDrawing(),
+        .sheet => sheet_view.newWorksheet(),
+        .text => makeFlow(flow_view.view.flow_editor_markup),
+    }
+    dvui.refresh(null, @src(), null);
 }
 
 /// C and S while an empty part's view is active.
@@ -810,8 +833,10 @@ fn partStartKeys(wd: *dvui.WidgetData) void {
     for (dvui.events()) |*e| {
         const inv = keymap.match1(e, kmode("part-start")) orelse continue;
         switch (inv.action) {
-            kact("part-start.canvas") => startPartCanvas(doc.state.model.units),
-            kact("part-start.sketch") => sketch_session.newDrawing(),
+            kact("part-start.canvas") => choosePartStart(.canvas),
+            kact("part-start.sketch") => choosePartStart(.sketch),
+            kact("part-start.sheet") => choosePartStart(.sheet),
+            kact("part-start.text") => choosePartStart(.text),
             else => continue,
         }
         e.handle(@src(), wd);
@@ -7932,6 +7957,12 @@ fn sideInsets() struct { left: f32, right: f32 } {
 }
 
 fn viewArea(max_w: f32) void {
+    // A space chosen in an empty view last frame: added before any view is
+    // drawn (adding it closes the view that chose it).
+    if (part_start_pending) |k| {
+        part_start_pending = null;
+        partStart(k);
+    }
     keepWorkedPreview();
     // The whole central region (the panes are placed in it), then the
     // views' part of it, narrowed by the side panes pinned in.
@@ -12012,14 +12043,14 @@ pub fn addStampKind(name: []const u8, role: layout.model.GridRole, w: f64, h: f6
     const g = contextGrid() orelse return;
     const sh = doc.state.model.gridShape(g.parent, g.index);
     const proto_id = if (doc.state.model.prototypes.items.len == 0) (act(.addPrototype, .{"Key", layout.model.TilePrototype{ .tracks = &.{.{ .name = "top", .alignment = .centre }} }}) catch return) else doc.state.model.prototypes.items[0].id;
-    // A second stamp of a kind is numbered ("Legends 2"): each has a name
+    // A second stamp of a kind is numbered ("Legends2"): each has a name
     // of its own in the grid, to be told apart where it is chosen.
     var nb: [64]u8 = undefined;
     var free = name;
     var k: usize = 2;
     while (for (doc.state.model.gridsIn(g.parent)[g.index].stamps.items) |st| {
         if (std.mem.eql(u8, st.name, free)) break true;
-    } else false) : (k += 1) free = std.fmt.bufPrint(&nb, "{s} {d}", .{ name, k }) catch return;
+    } else false) : (k += 1) free = std.fmt.bufPrint(&nb, "{s}{d}", .{ name, k }) catch return;
     _ = act(.addStamp, .{ g.parent, g.index, layout.model.Stamp{ .name = free, .prototype = proto_id, .role = role, .w = sh.stepX() * w, .h = sh.stepY() * h, .offset = .{ .x = 0, .y = sh.stepY() * dy } } }) catch {
         tell("The stamp could not be added. ");
     };

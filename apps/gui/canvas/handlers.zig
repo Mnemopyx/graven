@@ -560,7 +560,7 @@ const handlers_styles = [_]app.ButtonHandler{
             if (i >= layout.fonts.packages.len) return;
             const pkg = layout.fonts.packages[i];
             var lb: [64]u8 = undefined;
-            const name = if (style_props.styleNamed(pkg.name) == null) pkg.name else std.fmt.bufPrint(&lb, "{s} {d}", .{ pkg.name, doc.state.model.styles.items.len + 1 }) catch pkg.name;
+            const name = if (style_props.styleNamed(pkg.name) == null) pkg.name else std.fmt.bufPrint(&lb, "{s}{d}", .{ pkg.name, doc.state.model.styles.items.len + 1 }) catch pkg.name;
             // One step: the style and the package's faces and rules on it.
             const key = app.mergeKey(.{ "package style", pkg.name, doc.state.model.styles.items.len });
             const id = app.actM(key, .addStyle, .{ name, layout.model.StyleSize{} }) catch return;

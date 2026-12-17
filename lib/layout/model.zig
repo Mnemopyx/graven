@@ -6695,7 +6695,7 @@ pub const Model = struct {
         var buf: [96]u8 = undefined;
         var n = name;
         var k: usize = 2;
-        while (m.imageFileByName(n) != null) : (k += 1) n = std.fmt.bufPrint(&buf, "{s} {d}", .{ name, k }) catch return error.BadValue;
+        while (m.imageFileByName(n) != null) : (k += 1) n = std.fmt.bufPrint(&buf, "{s}{d}", .{ name, k }) catch return error.BadValue;
         try m.image_files.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, n), .px_w = px_w, .px_h = px_h, .data = try al.dupe(u8, data), .format = format, .source = try al.dupe(u8, source), .tint = tint });
         m.revision += 1;
         return m.image_files.items.len - 1;
@@ -6711,7 +6711,7 @@ pub const Model = struct {
         var buf: [96]u8 = undefined;
         var n = name;
         var k: usize = 2;
-        while (m.imageFileByName(n) != null) : (k += 1) n = std.fmt.bufPrint(&buf, "{s} {d}", .{ name, k }) catch return error.BadValue;
+        while (m.imageFileByName(n) != null) : (k += 1) n = std.fmt.bufPrint(&buf, "{s}{d}", .{ name, k }) catch return error.BadValue;
         try m.image_files.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, n), .px_w = px_w, .px_h = px_h, .data = linked_.get(sha256) orelse &.{}, .format = format, .source = try al.dupe(u8, source), .tint = tint, .path = try al.dupe(u8, path), .sha256 = try al.dupe(u8, sha256) });
         m.revision += 1;
         return m.image_files.items.len - 1;
@@ -6778,7 +6778,7 @@ pub const Model = struct {
         var buf: [128]u8 = undefined;
         var n = name;
         var k: usize = 2;
-        while (m.reference3dByName(n) != null) : (k += 1) n = std.fmt.bufPrint(&buf, "{s} {d}", .{ name, k }) catch return error.BadValue;
+        while (m.reference3dByName(n) != null) : (k += 1) n = std.fmt.bufPrint(&buf, "{s}{d}", .{ name, k }) catch return error.BadValue;
         try m.references3d.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, n), .path = try al.dupe(u8, path), .up = up });
         m.revision += 1;
         return m.references3d.items.len - 1;
@@ -6794,7 +6794,7 @@ pub const Model = struct {
         var buf: [128]u8 = undefined;
         var n = name;
         var k: usize = 2;
-        while (m.generatedByName(n) != null) : (k += 1) n = std.fmt.bufPrint(&buf, "{s} {d}", .{ name, k }) catch return error.BadValue;
+        while (m.generatedByName(n) != null) : (k += 1) n = std.fmt.bufPrint(&buf, "{s}{d}", .{ name, k }) catch return error.BadValue;
         const id = m.newId();
         try m.spaces.items[space].generated.append(al, .{ .id = id, .extension = try al.dupe(u8, extension), .operation = try al.dupe(u8, operation), .args = try al.dupe(u8, args), .at = at });
         try m.nameItem(&m.spaces.items[space].generated.items[m.spaces.items[space].generated.items.len - 1], n);
@@ -6829,7 +6829,7 @@ pub const Model = struct {
         const base = if (m.nameOf(p).len > 0) m.nameOf(p) else "Projection";
         var n = base;
         var k: usize = 2;
-        while (m.projectionByName(n) != null) : (k += 1) n = std.fmt.bufPrint(&buf, "{s} {d}", .{ base, k }) catch return error.BadValue;
+        while (m.projectionByName(n) != null) : (k += 1) n = std.fmt.bufPrint(&buf, "{s}{d}", .{ base, k }) catch return error.BadValue;
         var q = p;
         q.id = m.newId();
         try m.nameItem(&q, n);
@@ -6865,10 +6865,10 @@ pub const Model = struct {
         const base = if (p.name.len > 0) p.name else "Plane";
         var n = base;
         var k: usize = 1;
-        if (p.name.len == 0) n = std.fmt.bufPrint(&buf, "{s} {d}", .{ base, k }) catch return error.BadValue;
+        if (p.name.len == 0) n = std.fmt.bufPrint(&buf, "{s}{d}", .{ base, k }) catch return error.BadValue;
         while (m.refPlaneByName(n) != null) {
             k += 1;
-            n = std.fmt.bufPrint(&buf, "{s} {d}", .{ base, k }) catch return error.BadValue;
+            n = std.fmt.bufPrint(&buf, "{s}{d}", .{ base, k }) catch return error.BadValue;
         }
         var q = p;
         q.id = m.newId();
@@ -6890,10 +6890,10 @@ pub const Model = struct {
         const r = &m.references3d.items[ri];
         var n: []const u8 = p.name;
         var k: usize = 1;
-        if (p.name.len == 0) n = std.fmt.bufPrint(&buf, "Plane {d}", .{k}) catch return error.BadValue;
+        if (p.name.len == 0) n = std.fmt.bufPrint(&buf, "Plane{d}", .{k}) catch return error.BadValue;
         while (planeNamed(r.planes, n)) {
             k += 1;
-            n = std.fmt.bufPrint(&buf, "{s} {d}", .{ if (p.name.len > 0) p.name else "Plane", k }) catch return error.BadValue;
+            n = std.fmt.bufPrint(&buf, "{s}{d}", .{ if (p.name.len > 0) p.name else "Plane", k }) catch return error.BadValue;
         }
         var q = p;
         q.id = m.newId();
@@ -7020,7 +7020,7 @@ pub const Model = struct {
         var buf: [128]u8 = undefined;
         var n = name;
         var k: usize = 2;
-        while (m.placedModelByName(n) != null) : (k += 1) n = std.fmt.bufPrint(&buf, "{s} {d}", .{ name, k }) catch return error.BadValue;
+        while (m.placedModelByName(n) != null) : (k += 1) n = std.fmt.bufPrint(&buf, "{s}{d}", .{ name, k }) catch return error.BadValue;
         const id = m.newId();
         const uid = id;
         try m.setPlace(uid, at);
@@ -10936,7 +10936,7 @@ pub const Model = struct {
         var k: usize = 2;
         while (for (m.sheets.items) |o| {
             if (std.mem.eql(u8, o.name, unique)) break true;
-        } else false) : (k += 1) unique = try std.fmt.allocPrint(m.a(), "{s} {d}", .{ base, k });
+        } else false) : (k += 1) unique = try std.fmt.allocPrint(m.a(), "{s}{d}", .{ base, k });
         var sh: LegendSheet = .{ .id = m.newId(), .name = unique, .scope = .none, .data = true };
         for (0..@max(cols, 2) - 1) |_| try sh.addColumn(m.a(), "", .{ .kind = .general });
         try sh.ensureTitles(m.a());
@@ -11116,7 +11116,7 @@ pub const Model = struct {
         var k: usize = 2;
         while (for (m.sheets.items) |o| {
             if (std.mem.eql(u8, o.name, unique)) break true;
-        } else false) : (k += 1) unique = try std.fmt.allocPrint(m.a(), "{s} {d}", .{ base, k });
+        } else false) : (k += 1) unique = try std.fmt.allocPrint(m.a(), "{s}{d}", .{ base, k });
         var sh: LegendSheet = .{ .id = m.newId(), .name = unique, .scope = .none, .data = true };
         try m.fillSheet(&sh, &t);
         if (source.len > 0) try sh.sources.append(m.a(), .{ .uri = try m.a().dupe(u8, source) });
@@ -11145,7 +11145,7 @@ pub const Model = struct {
         var k: usize = 2;
         while (for (m.sheets.items) |o| {
             if (std.mem.eql(u8, o.name, unique)) break true;
-        } else false) : (k += 1) unique = try std.fmt.allocPrint(m.a(), "{s} {d}", .{ base, k });
+        } else false) : (k += 1) unique = try std.fmt.allocPrint(m.a(), "{s}{d}", .{ base, k });
         var sh: LegendSheet = .{ .id = m.newId(), .name = unique, .scope = .none, .data = true };
         try m.fillSheet(&sh, &t);
         try m.sheets.append(m.a(), sh);
@@ -16899,7 +16899,7 @@ pub const Model = struct {
             var k: u32 = 2;
             while (for (tracks.items) |tt| {
                 if (std.mem.eql(u8, tt.name, tname)) break true;
-            } else false) : (k += 1) tname = std.fmt.bufPrint(&tb, "{s} {d}", .{ m.nameOf(r), k }) catch m.nameOf(r);
+            } else false) : (k += 1) tname = std.fmt.bufPrint(&tb, "{s}{d}", .{ m.nameOf(r), k }) catch m.nameOf(r);
             const tid = m.newId();
             try tracks.append(sa, .{
                 .id = tid,

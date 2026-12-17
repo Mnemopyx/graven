@@ -610,7 +610,7 @@ pub fn sheetView(v: u8) void {
             if (y0 - scroll[1] < fy) scroll[1] = @max(0, y0 - fy) else if (y1 - scroll[1] > area_h) scroll[1] = @max(0, @min(y0 - fy, y1 - area_h));
         }
     }
-    select.page_rows = @max(1, @as(usize, @intFromFloat(area_h / geo.def_h)) -| 1);
+    select.page_rows = @max(1, @as(usize, @intFromFloat(@max(0, area_h) / geo.def_h)) -| 1);
     // Physical places: the cells' area starts right of the row numbers
     // and under the column letters.
     const ox = rs.r.x + addr_w * s;

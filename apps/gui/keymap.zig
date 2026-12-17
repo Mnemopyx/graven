@@ -273,6 +273,8 @@ pub const action_defs = [_]A{
     // What a new part starts with.
     .{ .name = "part-start.canvas" },
     .{ .name = "part-start.sketch" },
+    .{ .name = "part-start.sheet" },
+    .{ .name = "part-start.text" },
     .{ .name = "start.open" },
     // A new project in a workspace: 0 sketch, 1 text, 2 worksheet, 3 layout.
     .{ .name = "start.workspace", .param = .int },
@@ -669,6 +671,8 @@ pub const binds = [_]B{
     .{ .mode = "start", .chord = "i", .action = "start.new-part", .arg = 1 },
     .{ .mode = "part-start", .chord = "c", .action = "part-start.canvas" },
     .{ .mode = "part-start", .chord = "s", .action = "part-start.sketch" },
+    .{ .mode = "part-start", .chord = "w", .action = "part-start.sheet" },
+    .{ .mode = "part-start", .chord = "t", .action = "part-start.text" },
     .{ .mode = "start", .chord = "o", .action = "start.open" },
     .{ .mode = "start", .chord = "d", .action = "start.display-correction" },
     .{ .mode = "start", .chord = "s", .action = "start.workspace", .arg = 0 },
