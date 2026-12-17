@@ -93,7 +93,7 @@ style.Target struct
 model.Space struct
   id: id u32
   uid: id u128
-  name: bytes
+  name: bytes (read only: old_name)
   default_name: bool
   regions: []model.TileRegion
   tables: []model.CanvasTable
@@ -122,7 +122,7 @@ model.Space struct
 model.TileRegion struct
   id: id u32
   uid: id u128
-  name: bytes
+  name: bytes (read only: old_name)
   w: f64
   h: f64
   pitch: f64
@@ -273,7 +273,7 @@ expr.Marks struct
 model.CanvasTable struct
   id: id u32
   uid: id u128
-  name: bytes
+  name: bytes (read only: old_name)
   width: f64
   table: model.TileTable
   source: model.SheetRange
@@ -316,7 +316,7 @@ model.SheetRange struct
 model.Grid struct
   id: id u32
   uid: id u128
-  name: bytes
+  name: bytes (read only: old_name)
   default_name: bool
   origin: curve.Point
   shape: model.GridShape
@@ -731,13 +731,13 @@ curve.Box struct
 model.Group struct
   id: id u32
   uid: id u128
-  name: bytes
+  name: bytes (read only: old_name)
   members: []id u32
 
 model.Generated struct
   id: id u32
   uid: id u128
-  name: bytes
+  name: bytes (read only: old_name)
   extension: bytes
   operation: bytes
   args: bytes
@@ -746,7 +746,7 @@ model.Generated struct
 model.PlacedModel struct
   id: id u32
   uid: id u128
-  name: bytes
+  name: bytes (read only: old_name)
   layer: id u32 (read only: old_layer)
   reference: id u32
   turn: f64
@@ -756,7 +756,7 @@ model.PlacedModel struct
 model.Projection struct
   id: id u32
   uid: id u128
-  name: bytes
+  name: bytes (read only: old_name)
   sketch: id u32
   origin: [3]f64
   x: [3]f64
@@ -791,7 +791,7 @@ model.Look struct
 model.RefPlane struct
   id: id u32
   uid: id u128
-  name: bytes
+  name: bytes (read only: old_name)
   origin: [3]f64
   x: [3]f64
   y: [3]f64
@@ -800,7 +800,7 @@ model.RefPlane struct
 model.Inset struct
   id: id u32
   uid: id u128
-  name: bytes
+  name: bytes (read only: old_name)
   source: id u32
   scale: f64
   window: ?curve.Box
@@ -810,7 +810,7 @@ model.Inset struct
 model.Layer struct
   id: id u32
   uid: id u128
-  name: bytes
+  name: bytes (read only: old_name)
   visible: bool (read only: old_visible)
   locked: bool (read only: old_locked)
   opacity: f64 (read only: old_opacity)
@@ -836,7 +836,7 @@ tags.Tags struct
 model.Image struct
   id: id u32
   uid: id u128
-  name: bytes
+  name: bytes (read only: old_name)
   layer: id u32 (read only: old_layer)
   w: f64
   h: f64
@@ -862,7 +862,7 @@ root.Format enum
 model.FigurePlace struct
   id: id u32
   uid: id u128
-  name: bytes
+  name: bytes (read only: old_name)
   layer: id u32 (read only: old_layer)
   figure: id u32
   w: f64
@@ -928,7 +928,7 @@ model.SketchInset struct
 model.Guide struct
   id: id u32
   uid: id u128
-  name: bytes
+  name: bytes (read only: old_name)
   angle: f64
   lock: model.GuideLock
   at: curve.Point (read only: old_at)
@@ -965,7 +965,7 @@ model.OverlayState struct
 model.Panel struct
   id: id u32
   uid: id u128
-  name: bytes
+  name: bytes (read only: old_name)
   default_name: bool
   space: id u32
   w: f64
@@ -2115,6 +2115,7 @@ model.MeasureUnit struct
 model.LogicFile struct
   spaces: []model.LogicFile.OfSpace
   places: []model.LogicFile.OfPlace
+  names: []model.LogicFile.OfName
 
 model.LogicFile.OfSpace struct
   id: id u128
@@ -2210,4 +2211,8 @@ model.LogicFile.OfPlace struct
   id: id u128
   x: f64
   y: f64
+
+model.LogicFile.OfName struct
+  id: id u128
+  text: bytes
 

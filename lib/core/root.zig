@@ -1,7 +1,7 @@
 //! The logical core of Graven's data model (Mnemopyx, 2026-12-13: "Core
 //! contains logical data models and their data-agnostic manipulation"):
-//! IDs, the counted tree, sequences, tables, spaces and model facets
-//! (values attached by ID), and text addressing as a layer over 0-based
+//! IDs, the counted tree, sequences, tables, spaces, model facets
+//! (values attached by ID) and text attached by ID, and text addressing as a layer over 0-based
 //! indices. Nothing here has a size, a place in space or a style: those
 //! are models attached by ID above it. It depends on nothing of Graven,
 //! nor anything outside the standard library.
@@ -33,6 +33,9 @@ pub const Spaces = space.Spaces;
 /// Model facets: values attached by ID (spatial, styling …).
 pub const facet = @import("facet/root.zig");
 pub const Facet = facet.Facet;
+/// Text attached by ID (names, captions), owned by the store.
+pub const text = @import("text/root.zig");
+pub const Texts = text.Texts;
 /// Actions written and read by reflection.
 pub const codec = @import("codec.zig");
 /// Text addresses over indices.
@@ -103,6 +106,7 @@ test {
     _ = table;
     _ = space;
     _ = facet;
+    _ = text;
     _ = codec;
     _ = address.a1;
 }

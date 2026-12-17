@@ -70,6 +70,9 @@ Spaces are sorted by Id, layers bottom first, and members in order. `kind` is wr
 ### Facet (`lib/core/facet/`)
 `Facet(T)` holds plain values (no pointers) attached by Id. `node.zig` is a structured facet: a flat tree of named nodes with typed attributes, which may name cells by row and column Ids. **Used by:** a sheet's imported extras (conditional formats, validations and the like, written back on export); layer looks (`Facet(LayerLook)`); positions (`Facet(Position)`, `LogicStore.places`).
 
+### Text (`lib/core/text/`)
+`Texts` holds strings attached by Id, owned by the store (a facet's values are plain data, so text lives here). Actions `set` and `clear`, each undone by putting the old text back. **Used by:** names (`LogicStore.names`, saved as `LogicFile.names`: `[ { id, text } ]` in Id order) of spaces, layers, panels, tracks and every object a space holds. For now the objects' own `name` fields are mirrors Graven reads and edits: `Model.syncNames` (end of `syncLogic`) writes them to the store, `namesToObjects` gives them back on opening; files from before 2026-12-17 have their names converted from the objects' own `name` (read as `old_name`).
+
 ### Codec (`lib/core/codec.zig`)
 Writes action arguments by reflection: integers and enums little-endian, a union as its tag then its payload, a slice as its length then its items, a struct as its fields in order.
 
@@ -78,7 +81,7 @@ Writes action arguments by reflection: integers and enums little-endian, a union
 | Kind | Identity | Container and order | Looks and place | On core? |
 |---|---|---|---|---|
 | Space (canvas, frame, sketch's own, galley, page) | ObjectId + core Id | Spaces store | `Space` fields | Containment and layers: yes |
-| Layer | ObjectId + core Id | Spaces store (order) | look: core facet; name: `model.Layer` | Order, membership and look: yes; name: no (needs core text) |
+| Layer | ObjectId + core Id | Spaces store (order) | look: core facet; name: core text (`LogicStore.names`) | Yes |
 | Panel | ObjectId + core Id | Spaces store (its layer); `Model.panels` list | `Panel` fields | Membership: yes |
 | Space-held objects (the `LogicKind` lists) | ObjectId + core Id | Spaces store (its layer); the space's list | Their own fields | Membership: yes |
 | Sheet | ObjectId (workbook sheet keys) | project workbooks | sheet style | Cells, merges, ranges: Table |

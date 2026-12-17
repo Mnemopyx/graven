@@ -544,6 +544,7 @@ fn finishDecoded(m: *model.Model) Error!void {
     // Positions from the core store (files from before it held them,
     // 2026-12-16: from the objects' own fields).
     if (m.placesToObjects()) m.upgraded = true;
+    if (m.namesToObjects()) m.upgraded = true;
     // Flows' items in their core content order; items of files from
     // before it (2026-12-16) get core IDs (the file is then written
     // again).
@@ -1351,5 +1352,28 @@ test "a flow's content is a core sequence of its items' IDs, kept across a save"
     const g = back.trackFlow(c, r).?;
     try testing.expectEqual(f.items.items.len, g.items.items.len);
     for (f.items.items, g.items.items) |a, b| try testing.expectEqual(a.uid, b.uid);
+    try testing.expect(!back.upgraded);
+}
+
+test "names are kept on core (a core text store by ID), across a save" {
+    const gpa = testing.allocator;
+    var m: model.Model = .init(gpa);
+    defer m.deinit();
+    const c: model.Parent = .{ .space = try m.startCanvas(.mm) };
+    const style = try m.addStyle("Label", .{ .cap_height = 3 });
+    const r = try m.addTracks(c, .{ .name = "Caption", .origin = .{ .x = 10, .y = 50 }, .style = style, .count = 1, .length = 8, .pitch = 5 });
+    try m.syncLogic();
+    const uid = m.regionsIn(c)[r].uid;
+    try testing.expectEqualStrings("Caption", m.logic.names.get(uid).?);
+    // Renamed: the store follows after the action.
+    m.regionsIn(c)[r].name = "Title";
+    try m.syncLogic();
+    try testing.expectEqualStrings("Title", m.logic.names.get(uid).?);
+    const bytes = try encode(gpa, &m);
+    defer gpa.free(bytes);
+    var back = try decode(gpa, bytes);
+    defer back.deinit();
+    try testing.expectEqualStrings("Title", back.regionsIn(c)[r].name);
+    try testing.expectEqualStrings("Title", back.logic.names.get(uid).?);
     try testing.expect(!back.upgraded);
 }
