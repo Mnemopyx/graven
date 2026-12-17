@@ -177,10 +177,124 @@ fn galleySyntax(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), index: 
     try spans.append(a, .{ .from = from, .to = galley_text.items.len, .kind = .text, .syntax = true });
 }
 
+/// A piece of markup in a run: a tag or delimiter opening or closing a
+/// group, or an escape; and its partner (an opening's closing).
+const Ev = struct { at: usize, len: usize, kind: enum { open, close, escape }, partner: ?usize = null };
+
+/// Which of a run's markup pieces show, the cursor at `cur` in it
+/// (Mnemopyx, 2026-12-17, as Joplin: only the markup of the group the
+/// cursor is in, from its opening to its closing, and an escape the
+/// cursor is at).
+fn shownEvents(a: std.mem.Allocator, evs: []Ev, cur: ?u32) ![]bool {
+    const show = try a.alloc(bool, evs.len);
+    @memset(show, false);
+    const c = cur orelse return show;
+    for (evs, show) |e, *sh| switch (e.kind) {
+        .escape => sh.* = c >= e.at and c <= e.at + e.len + 1,
+        .open, .close => {
+            const o = if (e.kind == .open) e else if (e.partner) |p| evs[p] else e;
+            const cl: ?Ev = if (e.kind == .close) e else if (e.partner) |p| evs[p] else null;
+            const end = if (cl) |x| x.at + x.len else std.math.maxInt(usize);
+            sh.* = c >= o.at and c <= end;
+        },
+    };
+    return show;
+}
+
+/// A Markdown or Typst run's delimiters and escapes, paired, in the
+/// order `galleyDelimited` meets them.
+fn delimitedEvents(a: std.mem.Allocator, src: []const u8, markup: layout.model.Markup) ![]Ev {
+    var evs: std.ArrayList(Ev) = .empty;
+    var open_it: ?usize = null;
+    var open_bf: ?usize = null;
+    var i: usize = 0;
+    var math = false;
+    while (i < src.len) {
+        const c = src[i];
+        if (!math and (c == '*' or c == '_')) {
+            const double = markup == .markdown and i + 1 < src.len and src[i + 1] == c;
+            const in_word = markup == .markdown and c == '_' and i > 0 and std.ascii.isAlphanumeric(src[i - 1]) and i + 1 < src.len and std.ascii.isAlphanumeric(src[i + 1]);
+            if (!in_word) {
+                const is_bold = if (markup == .typst) c == '*' else double;
+                const n: usize = if (double) 2 else 1;
+                const slot = if (is_bold) &open_bf else &open_it;
+                if (slot.*) |o| {
+                    evs.items[o].partner = evs.items.len;
+                    try evs.append(a, .{ .at = i, .len = n, .kind = .close, .partner = o });
+                    slot.* = null;
+                } else {
+                    slot.* = evs.items.len;
+                    try evs.append(a, .{ .at = i, .len = n, .kind = .open });
+                }
+                i += n;
+                continue;
+            }
+        }
+        if (c == '$') math = !math;
+        if (!math and c == '\\' and i + 1 < src.len) {
+            try evs.append(a, .{ .at = i, .len = 1, .kind = .escape });
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    return evs.items;
+}
+
+/// A LaTeX-style run's tags, braces and escapes, paired, in the order
+/// `galleyRun` meets them.
+fn latexEvents(a: std.mem.Allocator, src: []const u8) ![]Ev {
+    var evs: std.ArrayList(Ev) = .empty;
+    var stack: [32]usize = undefined;
+    var depth: usize = 0;
+    var i: usize = 0;
+    var math = false;
+    while (i < src.len) {
+        const opens: ?usize = if (math) null else for (latex_tags) |t| {
+            if (std.mem.startsWith(u8, src[i..], t[0])) break t[0].len;
+        } else null;
+        if (opens) |n| {
+            if (depth < stack.len) {
+                stack[depth] = evs.items.len;
+                depth += 1;
+            }
+            try evs.append(a, .{ .at = i, .len = n, .kind = .open });
+            i += n;
+            continue;
+        }
+        if (!math and src[i] == '}' and depth > 0) {
+            depth -= 1;
+            const o = stack[depth];
+            evs.items[o].partner = evs.items.len;
+            try evs.append(a, .{ .at = i, .len = 1, .kind = .close, .partner = o });
+            i += 1;
+            continue;
+        }
+        if (src[i] == '$') math = !math;
+        if (!math and src[i] == '\\' and i + 1 < src.len and !std.ascii.isAlphabetic(src[i + 1])) {
+            try evs.append(a, .{ .at = i, .len = 1, .kind = .escape });
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    return evs.items;
+}
+
+const LatexOpen = enum { italic, bold, plain };
+const latex_tags = [_]struct { []const u8, LatexOpen }{
+    .{ "\\emph{", .italic },      .{ "\\textit{", .italic }, .{ "\\strong{", .bold },
+    .{ "\\textbf{", .bold },      .{ "\\textrm{", .plain },  .{ "\\textup{", .plain },
+    .{ "\\textnormal{", .plain }, .{ "{", .plain },
+};
+
 /// A Markdown or Typst run (item `index`) as shown: its emphasis
 /// delimiters read (Markdown `*`/`_` italic, `**`/`__` bold; Typst `_`
 /// italic, `*` bold) and left out, an escaped character as itself.
-fn galleyDelimited(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), index: usize, src: []const u8, markup: layout.model.Markup, raw: bool) !void {
+fn galleyDelimited(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), index: usize, src: []const u8, markup: layout.model.Markup, cur: ?u32) !void {
+    const fa = dvui.currentWindow().arena();
+    const show = try shownEvents(fa, try delimitedEvents(fa, src, markup), cur);
+    var ek: usize = 0;
     var italic = false;
     var bold = false;
     var span_from = galley_text.items.len;
@@ -198,7 +312,8 @@ fn galleyDelimited(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), inde
                 const n: usize = if (double) 2 else 1;
                 // An opening delimiter shown in the face it opens; a
                 // closing one in the face it closes.
-                if (raw) try galleySyntax(a, spans, index, src, i, n);
+                if (ek < show.len and show[ek]) try galleySyntax(a, spans, index, src, i, n);
+                ek += 1;
                 if (is_bold) bold = !bold else italic = !italic;
                 i += n;
                 span_from = galley_text.items.len;
@@ -207,6 +322,8 @@ fn galleyDelimited(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), inde
         }
         if (c == '$') math = !math;
         if (!math and c == '\\' and i + 1 < src.len) {
+            const raw = ek < show.len and show[ek];
+            ek += 1;
             if (raw) {
                 if (galley_text.items.len > span_from) try spans.append(a, .{ .from = span_from, .to = galley_text.items.len, .kind = .text, .italic = italic, .bold = bold });
                 try galleySyntax(a, spans, index, src, i, 1);
@@ -232,7 +349,7 @@ fn galleyDelimited(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), inde
 /// \textit: italic; \strong, \textbf: bold; other groups and braces
 /// kept as they were) and left out, an escaped character as itself, the
 /// rest of its markup as written; an equation as its source.
-fn galleyRun(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), index: usize, r: layout.model.Run, markup: layout.model.Markup, raw: bool) !void {
+fn galleyRun(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), index: usize, r: layout.model.Run, markup: layout.model.Markup, cur: ?u32) !void {
     const src = r.content;
     if (r.equation) {
         const from = galley_text.items.len;
@@ -243,7 +360,7 @@ fn galleyRun(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), index: usi
     }
     switch (markup) {
         .latex => {},
-        .markdown, .typst => return galleyDelimited(a, spans, index, src, markup, raw),
+        .markdown, .typst => return galleyDelimited(a, spans, index, src, markup, cur),
         .native, .none => {
             // No markup: every byte as itself; a Native run's marks as
             // the face's italic and bold, its rules and scripts.
@@ -255,7 +372,10 @@ fn galleyRun(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), index: usi
             return;
         },
     }
-    const Open = enum { italic, bold, plain };
+    const Open = LatexOpen;
+    const fa = dvui.currentWindow().arena();
+    const show = try shownEvents(fa, try latexEvents(fa, src), cur);
+    var ek: usize = 0;
     var stack: [32]Open = undefined;
     var depth: usize = 0;
     var span_from = galley_text.items.len;
@@ -264,16 +384,13 @@ fn galleyRun(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), index: usi
     var i: usize = 0;
     var math = false;
     while (i < src.len) {
-        const tags = [_]struct { []const u8, Open }{
-            .{ "\\emph{", .italic },      .{ "\\textit{", .italic }, .{ "\\strong{", .bold },
-            .{ "\\textbf{", .bold },      .{ "\\textrm{", .plain },  .{ "\\textup{", .plain },
-            .{ "\\textnormal{", .plain }, .{ "{", .plain },
-        };
-        const opens: ?struct { usize, Open } = if (math) null else for (tags) |t| {
+        const opens: ?struct { usize, Open } = if (math) null else for (latex_tags) |t| {
             if (std.mem.startsWith(u8, src[i..], t[0])) break .{ t[0].len, t[1] };
         } else null;
         const closes = !math and src[i] == '}' and depth > 0;
         if (opens != null or closes) {
+            const raw = ek < show.len and show[ek];
+            ek += 1;
             if (raw) {
                 if (galley_text.items.len > span_from) try spans.append(a, .{ .from = span_from, .to = galley_text.items.len, .kind = .text, .italic = it_on, .bold = bf_on });
                 try galleySyntax(a, spans, index, src, i, if (opens) |o| o[0] else 1);
@@ -307,6 +424,8 @@ fn galleyRun(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), index: usi
         if (src[i] == '$') math = !math;
         // An escaped character (\%, \{): the character.
         if (!math and src[i] == '\\' and i + 1 < src.len and !std.ascii.isAlphabetic(src[i + 1])) {
+            const raw = ek < show.len and show[ek];
+            ek += 1;
             if (raw) {
                 if (galley_text.items.len > span_from) try spans.append(a, .{ .from = span_from, .to = galley_text.items.len, .kind = .text, .italic = it_on, .bold = bf_on });
                 try galleySyntax(a, spans, index, src, i, 1);
@@ -403,18 +522,15 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
     var spans: std.ArrayList(GalleySpan) = .empty;
     defer spans.deinit(a);
     var level: u8 = if (doc.state.model.trackFlow(g, 0)) |f| @intFromEnum(f.first_kind) else 0;
-    // The paragraph holding the flow cursor shows its markup as written
-    // (tags, delimiters, escapes, dimmed); the others as formatted
-    // (Mnemopyx, 2026-12-17: as recent Joplin does).
-    const raw_from: usize, const raw_to: usize = blk: {
-        const c = doc.track_cursor orelse break :blk .{ 1, 0 };
-        if (!c.parent.eql(g) or c.region != 0) break :blk .{ 1, 0 };
-        const ci = @min(c.index, items.len);
-        var from = ci;
-        while (from > 0 and items[from - 1].what != .paragraph) from -= 1;
-        var to = ci;
-        while (to < items.len and items[to].what != .paragraph) to += 1;
-        break :blk .{ from, to };
+    // Markup shows where the cursor is, only for the groups it is in
+    // (a tag's opening to its closing, an escape it is at), the rest
+    // formatted (Mnemopyx, 2026-12-17: as recent Joplin does).
+    const cur_item: ?usize, const cur_offset: ?u32 = blk: {
+        const c = doc.track_cursor orelse break :blk .{ null, null };
+        if (!c.parent.eql(g) or c.region != 0) break :blk .{ null, null };
+        // At a run's very start the cursor may be held by the item
+        // before it (its end); the run it is in is the one at its index.
+        break :blk .{ c.index, c.offset };
     };
     for (items, 0..) |it, i| {
         const spans_before = spans.items.len;
@@ -432,7 +548,7 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
             galleyPut(a, &spans, " ", .{ .index = i - 1, .offset = before }, .text) catch return;
         }
         switch (it.what) {
-            .run => |r| galleyRun(a, &spans, i, r, doc.state.model.markupOf(g, 0), i >= raw_from and i <= raw_to) catch return,
+            .run => |r| galleyRun(a, &spans, i, r, doc.state.model.markupOf(g, 0), if (cur_item == i) cur_offset else null) catch return,
             .tile => galleyPut(a, &spans, "\u{25A1}", .{ .index = i }, .tile) catch return,
             .hard_break, .paragraph => galleyPut(a, &spans, "\n", .{ .index = i }, .text) catch return,
             // A table: a line as tall as its grid, held by a space, the
