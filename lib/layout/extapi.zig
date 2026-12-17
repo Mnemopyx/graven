@@ -322,7 +322,7 @@ test "extapi: an op by name, its arguments from JSON, read back by path" {
 
     try std.testing.expectEqual(Status.ok, op(&h, &m, 1, "startCanvas", "[\"mm\"]", arena.allocator(), &buf.writer));
     buf.clearRetainingCapacity();
-    try std.testing.expectEqual(Status.ok, op(&h, &m, 1, "placePanel", "[{\"name\": \"Probe\", \"w\": 80, \"h\": 40, \"origin\": {\"x\": 10, \"y\": 10}}]", arena.allocator(), &buf.writer));
+    try std.testing.expectEqual(Status.ok, op(&h, &m, 1, "placePanel", "[{\"name\": \"Probe\", \"w\": 80, \"h\": 40}, {\"x\": 10, \"y\": 10}]", arena.allocator(), &buf.writer));
     try std.testing.expectEqualStrings("0", buf.written());
     buf.clearRetainingCapacity();
     try std.testing.expectEqual(Status.unknown, op(&h, &m, 1, "noSuchAction", "[]", arena.allocator(), &buf.writer));

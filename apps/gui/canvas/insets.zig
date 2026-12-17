@@ -168,7 +168,7 @@ pub fn extentsOf(space: usize, depth: usize) geom.Box {
         if (app.placedOf(.{ .panel = pi })) |pl| if (!pl.bounds.isEmpty()) {
             b = b.join(sheet_view.onSheet(.{ .panel = pi }, pl.bounds));
         };
-        b = b.join(p.box());
+        b = b.join(p.box(doc.state.model.posOf(p)));
     }
     if (space < doc.state.model.spaces.items.len) if (app.placedOf(.{ .space = space })) |pl| if (!pl.bounds.isEmpty()) {
         b = b.join(pl.bounds);

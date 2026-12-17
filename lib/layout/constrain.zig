@@ -246,7 +246,7 @@ fn shapeOf(m: *const Model, loc: Loc, vertical: bool) Shape {
     const p: *model.Panel = if (loc.kind == .panel or loc.kind == .art) &m.panels.items[loc.holder] else undefined;
     return switch (loc.kind) {
         // A shape is resized only where its parameters size it.
-        .panel => pick(p.box(), p.holds, vertical, p.construction == null or model.Model.shapeSized(p.*)),
+        .panel => pick(p.box(m.posOf(p)), p.holds, vertical, p.construction == null or model.Model.shapeSized(p.*)),
         .region => blk: {
             const r = m.regionsIn(loc.parent)[loc.index];
             break :blk pick(r.softArea(), r.holds, vertical, true);
@@ -308,26 +308,32 @@ fn place(m: *Model, loc: Loc, vertical: bool, o: f64, s: f64) void {
         // nanometre of where it is stays put.
         .panel => if (p.construction != null) {
             const pi = loc.holder;
-            const at = if (vertical) p.origin.y else p.origin.x;
+            const at = if (vertical) m.posOf(p).y else m.posOf(p).x;
             const size = if (vertical) p.h else p.w;
             if (@abs(s - size) > 1e-9) m.setShapeParam(pi, if (vertical) "h" else "w", s) catch {};
             const q = &m.panels.items[pi];
-            const now = if (vertical) q.origin.y else q.origin.x;
+            const now = if (vertical) m.posOf(q).y else m.posOf(q).x;
             const d = lo - now;
             if (@abs(lo - at) > 1e-9 and @abs(d) > 0) {
+                var qat = m.posOf(q);
+                defer m.setPlace(q.uid, qat) catch {};
                 if (vertical) {
-                    q.origin.y = lo;
+                    qat.y = lo;
                     q.sketch_at.y += d;
                 } else {
-                    q.origin.x = lo;
+                    qat.x = lo;
                     q.sketch_at.x += d;
                 }
             }
         } else if (vertical) {
-            p.origin.y = lo;
+            var pat = m.posOf(p);
+            pat.y = lo;
+            m.setPlace(p.uid, pat) catch {};
             p.h = s;
         } else {
-            p.origin.x = lo;
+            var pat = m.posOf(p);
+            pat.x = lo;
+            m.setPlace(p.uid, pat) catch {};
             p.w = s;
         },
         .region => {
@@ -474,7 +480,7 @@ pub fn spaceOf(m: *const Model, parent: Parent) usize {
 pub fn frameOffset(m: *const Model, parent: Parent) geom.Point {
     return switch (parent) {
         .space => .{ .x = 0, .y = 0 },
-        .panel => |pi| m.panels.items[pi].origin,
+        .panel => |pi| m.posOf(m.panels.items[pi]),
     };
 }
 
@@ -1130,7 +1136,7 @@ test "sizes change about the origin, follow a resized parent, and conflicts are 
     var h: history.History = .init(gpa);
     defer h.deinit();
     const c: model.Parent = .{ .space = try m.startCanvas(.mm) };
-    const p = try m.placePanel(.{ .name = "P", .space = m.spaces.items[0].id, .origin = .{ .x = 0, .y = 0 }, .w = 100, .h = 60 });
+    const p = try m.placePanel(.{ .name = "P", .space = m.spaces.items[0].id, .w = 100, .h = 60 }, .{ .x = 0, .y = 0 });
     const style = try m.addStyle("Body", .{ .cap_height = 3 });
     const r = try m.addTracks(.{ .panel = p }, .{ .name = "t", .origin = .{ .x = 9, .y = 52 }, .style = style, .count = 4, .length = 10, .pitch = 5 });
     _ = c;
@@ -1141,7 +1147,7 @@ test "sizes change about the origin, follow a resized parent, and conflicts are 
     // The panel's origin at its centre: a width of 120 grows both ways.
     try h.do(&m, .setObjectOrigin, .{ pid, model.OriginPoint{ .x = .mid, .y = .mid } });
     const w = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = pid, .feature = .right }, .b = .{ .object = pid, .feature = .left }, .value = 120 }});
-    const pb = m.panels.items[p].box();
+    const pb = m.panels.items[p].box(m.posOf(m.panels.items[p]));
     try testing.expectApproxEqAbs(@as(f64, -10), pb.x0, 1e-9);
     try testing.expectApproxEqAbs(@as(f64, 110), pb.x1, 1e-9);
 
@@ -1183,9 +1189,9 @@ test "peers: an equal set, led by whichever member changes" {
     defer h.deinit();
     _ = try m.startCanvas(.mm);
     const sp = m.spaces.items[0].id;
-    _ = try m.placePanel(.{ .name = "A", .space = sp, .origin = .{ .x = 0, .y = 0 }, .w = 50, .h = 30 });
-    _ = try m.placePanel(.{ .name = "B", .space = sp, .origin = .{ .x = 70, .y = 3 }, .w = 41, .h = 22 });
-    _ = try m.placePanel(.{ .name = "C", .space = sp, .origin = .{ .x = 130, .y = 5 }, .w = 30, .h = 10 });
+    _ = try m.placePanel(.{ .name = "A", .space = sp, .w = 50, .h = 30 }, .{ .x = 0, .y = 0 });
+    _ = try m.placePanel(.{ .name = "B", .space = sp, .w = 41, .h = 22 }, .{ .x = 70, .y = 3 });
+    _ = try m.placePanel(.{ .name = "C", .space = sp, .w = 30, .h = 10 }, .{ .x = 130, .y = 5 });
     try h.reset(&m);
     const ids = [_]ObjectId{ m.panels.items[1].id, m.panels.items[0].id, m.panels.items[2].id };
     const width = struct {
@@ -1202,7 +1208,7 @@ test "peers: an equal set, led by whichever member changes" {
     // C made 70 wide: C holds, and the others follow it, origins kept.
     try h.do(&m, .setPanelSize, .{ 2, 70, 10 });
     for (0..3) |i| try testing.expectApproxEqAbs(@as(f64, 70), width(&m, i), 1e-9);
-    try testing.expectApproxEqAbs(@as(f64, 70), m.panels.items[1].origin.x, 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, 70), m.posOf(m.panels.items[1]).x, 1e-9);
     // Then A, the middle one chosen, 25: all follow it.
     try h.do(&m, .setPanelSize, .{ 0, 25, 30 });
     for (0..3) |i| try testing.expectApproxEqAbs(@as(f64, 25), width(&m, i), 1e-9);
@@ -1227,7 +1233,7 @@ test "peers: a set held by a typed width refuses a drag; sets meeting merge" {
     defer h.deinit();
     _ = try m.startCanvas(.mm);
     const sp = m.spaces.items[0].id;
-    for (0..4) |i| _ = try m.placePanel(.{ .name = "P", .space = sp, .origin = .{ .x = @as(f64, @floatFromInt(i)) * 60, .y = 0 }, .w = 20 + @as(f64, @floatFromInt(i)), .h = 10 });
+    for (0..4) |i| _ = try m.placePanel(.{ .name = "P", .space = sp, .w = 20 + @as(f64, @floatFromInt(i)), .h = 10 }, .{ .x = @as(f64, @floatFromInt(i)) * 60, .y = 0 });
     try h.reset(&m);
     var ids: [4]ObjectId = undefined;
     for (&ids, 0..) |*id, i| id.* = m.panels.items[i].id;
@@ -1259,8 +1265,8 @@ test "peers: an equal pair made is a set, the first chosen setting the size" {
     var h: history.History = .init(gpa);
     defer h.deinit();
     _ = try m.startCanvas(.mm);
-    const p1 = try m.placePanel(.{ .name = "A", .space = m.spaces.items[0].id, .origin = .{ .x = 0, .y = 0 }, .w = 50, .h = 30 });
-    const p2 = try m.placePanel(.{ .name = "B", .space = m.spaces.items[0].id, .origin = .{ .x = 70, .y = 3 }, .w = 41, .h = 22 });
+    const p1 = try m.placePanel(.{ .name = "A", .space = m.spaces.items[0].id, .w = 50, .h = 30 }, .{ .x = 0, .y = 0 });
+    const p2 = try m.placePanel(.{ .name = "B", .space = m.spaces.items[0].id, .w = 41, .h = 22 }, .{ .x = 70, .y = 3 });
     try h.reset(&m);
     const a = m.panels.items[p1].id;
     const b = m.panels.items[p2].id;
@@ -1271,13 +1277,13 @@ test "peers: an equal pair made is a set, the first chosen setting the size" {
     const pb = m.panels.items[p2];
     try testing.expectApproxEqAbs(@as(f64, 50), pb.w, 1e-6);
     try testing.expectApproxEqAbs(@as(f64, 30), pb.h, 1e-6);
-    try testing.expectApproxEqAbs(@as(f64, 0), pb.origin.y, 1e-6);
+    try testing.expectApproxEqAbs(@as(f64, 0), m.posOf(pb).y, 1e-6);
     // Its origin (bottom-left) stayed: it grew up and right.
-    try testing.expectApproxEqAbs(@as(f64, 70), pb.origin.x, 1e-6);
+    try testing.expectApproxEqAbs(@as(f64, 70), m.posOf(pb).x, 1e-6);
     // A, chosen first, is as it was; the two are one set.
     try testing.expect(m.constraints.items[0].isSet());
     try testing.expectApproxEqAbs(@as(f64, 50), m.panels.items[p1].w, 1e-9);
-    try testing.expectApproxEqAbs(@as(f64, 0), m.panels.items[p1].origin.y, 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, 0), m.posOf(m.panels.items[p1]).y, 1e-9);
 }
 
 test "side-by-side text columns share their first baseline" {
@@ -1287,7 +1293,7 @@ test "side-by-side text columns share their first baseline" {
     var h: history.History = .init(gpa);
     defer h.deinit();
     _ = try m.startCanvas(.mm);
-    const p = try m.placePanel(.{ .name = "P", .space = m.spaces.items[0].id, .origin = .{ .x = 0, .y = 0 }, .w = 200, .h = 100 });
+    const p = try m.placePanel(.{ .name = "P", .space = m.spaces.items[0].id, .w = 200, .h = 100 }, .{ .x = 0, .y = 0 });
     const body = try m.addStyle("Body", .{ .cap_height = 3 });
     const big = try m.addStyle("Big", .{ .cap_height = 5 });
     const left = try m.addTracks(.{ .panel = p }, .{ .name = "left", .origin = .{ .x = 10, .y = 90 }, .style = body, .count = 5, .length = 10, .pitch = 6 });
@@ -1320,7 +1326,7 @@ test "moving into a frame takes the constraint group; copying copies its constra
     _ = try m.startCanvas(.mm);
     var ids: [3]ObjectId = undefined;
     for ([_]geom.Point{ .{ .x = 10, .y = 10 }, .{ .x = 40, .y = 12 }, .{ .x = 80, .y = 30 } }, 0..) |at, k| {
-        const pi = try m.placePanel(.{ .name = "x", .origin = at, .w = 5, .h = 5 });
+        const pi = try m.placePanel(.{ .name = "x", .w = 5, .h = 5 }, at);
         ids[k] = m.panels.items[pi].id;
     }
     const frame = try m.addFrame("Frame", null);
@@ -1393,7 +1399,7 @@ test "a track's control point can be constrained, and the rows follow it" {
     var h: history.History = .init(gpa);
     defer h.deinit();
     _ = try m.startCanvas(.mm);
-    const p = try m.placePanel(.{ .name = "P", .space = m.spaces.items[0].id, .origin = .{ .x = 0, .y = 0 }, .w = 200, .h = 120 });
+    const p = try m.placePanel(.{ .name = "P", .space = m.spaces.items[0].id, .w = 200, .h = 120 }, .{ .x = 0, .y = 0 });
     const body = try m.addStyle("Body", .{ .cap_height = 3 });
     const r = try m.addTracks(.{ .panel = p }, .{ .name = "poem", .origin = .{ .x = 20, .y = 110 }, .style = body, .count = 12, .length = 20, .pitch = 6 });
     try h.reset(&m);
@@ -1418,8 +1424,8 @@ test "objects move and resize only where their constraints leave them free" {
     var h: history.History = .init(gpa);
     defer h.deinit();
     _ = try m.startCanvas(.mm);
-    const p = try m.placePanel(.{ .name = "P", .space = m.spaces.items[0].id, .origin = .{ .x = 0, .y = 0 }, .w = 100, .h = 80 });
-    const q = try m.placePanel(.{ .name = "Q", .space = m.spaces.items[0].id, .origin = .{ .x = 150, .y = 0 }, .w = 40, .h = 40 });
+    const p = try m.placePanel(.{ .name = "P", .space = m.spaces.items[0].id, .w = 100, .h = 80 }, .{ .x = 0, .y = 0 });
+    const q = try m.placePanel(.{ .name = "Q", .space = m.spaces.items[0].id, .w = 40, .h = 40 }, .{ .x = 150, .y = 0 });
     const pid = m.panels.items[p].id;
     const qid = m.panels.items[q].id;
     try h.reset(&m);
@@ -1479,7 +1485,7 @@ test "a column in a panel keeps to construction lines on the canvas; values are 
     var h: history.History = .init(gpa);
     defer h.deinit();
     _ = try m.startCanvas(.mm);
-    const p = try m.placePanel(.{ .name = "P", .space = m.spaces.items[0].id, .origin = .{ .x = 30, .y = 20 }, .w = 200, .h = 140 });
+    const p = try m.placePanel(.{ .name = "P", .space = m.spaces.items[0].id, .w = 200, .h = 140 }, .{ .x = 30, .y = 20 });
     const body = try m.addStyle("Body", .{ .cap_height = 3 });
     const r = try m.addTracks(.{ .panel = p }, .{ .name = "Column1", .origin = .{ .x = 20, .y = 110 }, .style = body, .count = 12, .length = 20, .pitch = 6 });
     const gi = try m.addGuide(0, .{ .x = 0, .y = 150 }, 0);
@@ -1516,15 +1522,15 @@ test "a reference dimension follows what it measures and moves nothing; made dri
     var h: history.History = .init(gpa);
     defer h.deinit();
     _ = try m.startCanvas(.mm);
-    const p = try m.placePanel(.{ .name = "A", .space = m.spaces.items[0].id, .origin = .{ .x = 0, .y = 0 }, .w = 50, .h = 30 });
-    const q = try m.placePanel(.{ .name = "B", .space = m.spaces.items[0].id, .origin = .{ .x = 70, .y = 0 }, .w = 40, .h = 30 });
+    const p = try m.placePanel(.{ .name = "A", .space = m.spaces.items[0].id, .w = 50, .h = 30 }, .{ .x = 0, .y = 0 });
+    const q = try m.placePanel(.{ .name = "B", .space = m.spaces.items[0].id, .w = 40, .h = 30 }, .{ .x = 70, .y = 0 });
     try h.reset(&m);
     const a = m.panels.items[p].id;
     const b = m.panels.items[q].id;
     // A reference: B's left from A's right, 20 now; any value given is
     // not held.
     const k = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = b, .feature = .left }, .b = .{ .object = a, .feature = .right }, .value = 5, .driving = false }});
-    try testing.expectApproxEqAbs(@as(f64, 70), m.panels.items[q].origin.x, 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, 70), m.posOf(m.panels.items[q]).x, 1e-9);
     try testing.expectApproxEqAbs(@as(f64, 20), shownValue(&m, m.constraints.items[0]), 1e-9);
     try h.do(&m, .placeObjects, .{ &[_]ObjectId{b}, &[_]geom.Box{.{ .x0 = 80, .x1 = 120, .y0 = 0, .y1 = 30 }} });
     try testing.expectApproxEqAbs(@as(f64, 30), shownValue(&m, m.constraints.items[0]), 1e-9);
@@ -1533,7 +1539,7 @@ test "a reference dimension follows what it measures and moves nothing; made dri
     try testing.expectEqual(0, issues.len);
     // Made driving at what it measures: nothing moves, then it holds.
     try h.do(&m, .setConstraintDriving, .{ k, true, 30.0, 1.0 });
-    try testing.expectApproxEqAbs(@as(f64, 80), m.panels.items[q].origin.x, 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, 80), m.posOf(m.panels.items[q]).x, 1e-9);
     try h.do(&m, .placeObjects, .{ &[_]ObjectId{a}, &[_]geom.Box{.{ .x0 = 10, .x1 = 60, .y0 = 0, .y1 = 30 }} });
-    try testing.expectApproxEqAbs(@as(f64, 90), m.panels.items[q].origin.x, 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, 90), m.posOf(m.panels.items[q]).x, 1e-9);
 }

@@ -198,7 +198,7 @@ pub fn featureHit(at: geom.Point) ?FeatureHit {
         const off = constrain.frameOffset(m, parent);
         const far = 1e5;
         var pbox: geom.Box = .{ .x0 = -far, .x1 = far, .y0 = -far, .y1 = far };
-        if (parent == .panel) pbox = m.panels.items[parent.panel].box();
+        if (parent == .panel) pbox = m.panels.items[parent.panel].box(doc.state.model.posOf(m.panels.items[parent.panel]));
         for (all_features) |f| {
             if (f.vertical() != fh.end.feature.vertical()) continue;
             const end: ConstraintEnd = .{ .feature = f };

@@ -153,7 +153,7 @@ pub fn addShapeFromDrag(b: geom.Box) void {
 /// worksheet point `at`, and makes it the context. Drawn as an outline:
 /// these are paths to cut or to make panels from.
 fn addPrimitive(pi: usize, prim: layout.art.Primitive, at: geom.Point) void {
-    const o = doc.state.model.panels.items[pi].origin;
+    const o = doc.state.model.posOf(doc.state.model.panels.items[pi]);
     var name_buf: [48]u8 = undefined;
     var ib: [48]u8 = undefined;
     const name = doc.state.model.freshName(&name_buf, .{ .panel = pi }, layout.names.identifier(&ib, prim.label(), "Shape"));

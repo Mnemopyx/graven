@@ -343,7 +343,7 @@ pub fn planTracks(from: geom.Point, at: geom.Point) ?TrackPlan {
 
 pub fn drawTrackPlan(area: dvui.Rect.Physical, plan: TrackPlan) void {
     const px = dvui.windowNaturalScale();
-    const fits = if (plan.parent.panelIndex()) |i| layout.model.within(plan.box, doc.state.model.panels.items[i].box()) else true;
+    const fits = if (plan.parent.panelIndex()) |i| layout.model.within(plan.box, doc.state.model.panels.items[i].box(doc.state.model.posOf(doc.state.model.panels.items[i]))) else true;
     const colour = if (fits) app.colors.select else app.colors.overflow;
     const r = doc.state.view.rect(area, plan.box);
     r.fill(.square, .{ .color = .{ .color = colour.opacity(0.12) } });

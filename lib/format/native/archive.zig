@@ -395,7 +395,7 @@ test "archive: what a newer Graven wrote and this one does not know is kept, sho
     // Moved by this one (as an older Graven moves an unhandled object),
     // and a pending move on a panel applied on opening, then cleared.
     back.logic.fallback.getPtr(holo).?.moved = .{ .x = .{ .mm = 5, .value = 0.5, .unit = .cm } };
-    const x0 = back.panels.items[pi].origin.x;
+    const x0 = back.posOf(back.panels.items[pi]).x;
     // (Fallbacks are made again on writing: the panel's pending move set
     // after that, as a newer file would carry it.)
     const parts = blk: {
@@ -407,7 +407,7 @@ test "archive: what a newer Graven wrote and this one does not know is kept, sho
     for (parts) |p| try ins.append(arena.allocator(), .{ .kind = p.kind, .id = p.id, .bytes = p.bytes });
     var again = try native.decodeParts(gpa, ins.items);
     defer again.deinit();
-    try std.testing.expectEqual(x0 + 10, again.panels.items[pi].origin.x);
+    try std.testing.expectEqual(x0 + 10, again.posOf(again.panels.items[pi]).x);
     try std.testing.expect(again.logic.fallback.get(again.panels.items[pi].uid).?.moved.isZero());
     try std.testing.expectEqual(.cm, again.logic.fallback.get(holo).?.moved.x.unit);
     try std.testing.expectEqual(.unhandled, again.logic.s.kindOf(holo).?);

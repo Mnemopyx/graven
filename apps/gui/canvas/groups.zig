@@ -293,7 +293,7 @@ pub fn idBox(id: layout.model.ObjectId) geom.Box {
 /// a track's segments.
 fn memberBox(mb: layout.model.Member) geom.Box {
     switch (mb) {
-        .panel => |pi| return doc.state.model.panels.items[pi].box(),
+        .panel => |pi| return doc.state.model.panels.items[pi].box(doc.state.model.posOf(doc.state.model.panels.items[pi])),
         .art => |l| return sheet_view.onSheet(.{ .panel = l.panel }, doc.state.model.panels.items[l.panel].art.items[l.index].box()),
         .region => |l| {
             var b: geom.Box = .empty;
@@ -347,7 +347,7 @@ pub fn selectArea(b: geom.Box) void {
     defer inside.deinit(doc.state.gpa);
     for (doc.state.model.panels.items, 0..) |p, pi| {
         if (!app.shownPanel(pi)) continue;
-        if (layout.model.within(p.box(), b)) inside.append(doc.state.gpa, p.id) catch {};
+        if (layout.model.within(p.box(doc.state.model.posOf(p)), b)) inside.append(doc.state.gpa, p.id) catch {};
     }
     // The content layouts set straight on the shown workspace.
     if (app.shownParent()) |sp| for (0..doc.state.model.regionsIn(sp).len) |i| {
@@ -364,7 +364,7 @@ pub fn selectArea(b: geom.Box) void {
     // Inside one panel: its tracks wholly inside, and the area kept for
     // Make tile.
     if (doc.selection.items.len == 0) for (doc.state.model.panels.items, 0..) |p, pi| {
-        if (!app.shownPanel(pi) or !layout.model.within(b, p.box())) continue;
+        if (!app.shownPanel(pi) or !layout.model.within(b, p.box(doc.state.model.posOf(p)))) continue;
         const o = app.panelOrigin(pi);
         select_area = .{ .panel = pi, .box = .{ .x0 = b.x0 - o.x, .x1 = b.x1 - o.x, .y0 = b.y0 - o.y, .y1 = b.y1 - o.y }, .generation = doc.doc_generation };
         const par: Parent = .{ .panel = pi };

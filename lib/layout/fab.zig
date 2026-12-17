@@ -439,7 +439,7 @@ test "a plate's stack: base, holes through, an inlaid legend; heights from its s
     defer m.deinit();
     _ = try m.startCanvas(.mm);
     const style = try m.addStyle("Legend", .{ .cap_height = 2 });
-    const plate = try m.placePanel(.{ .name = "Plate", .space = m.spaces.items[0].id, .origin = .{ .x = 0, .y = 0 }, .w = 40, .h = 20 });
+    const plate = try m.placePanel(.{ .name = "Plate", .space = m.spaces.items[0].id, .w = 40, .h = 20 }, .{ .x = 0, .y = 0 });
     const key = try m.addPrototype(.{ .name = "Key" });
     const legend = try m.addPrototype(.{ .name = "Legend", .tracks = &.{.{ .name = "f", .style = style, .alignment = .centre }} });
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 8 }, .{ .cols = 2, .rows = 1, .pitch_x = 20, .pitch_y = 10 });
@@ -511,7 +511,7 @@ test "line art's ink and fills are sources: edges stroked exactly, fills as fill
     var m: model.Model = .init(gpa);
     defer m.deinit();
     _ = try m.startCanvas(.mm);
-    const plate = try m.placePanel(.{ .name = "Plate", .space = m.spaces.items[0].id, .origin = .{ .x = 0, .y = 0 }, .w = 40, .h = 20 });
+    const plate = try m.placePanel(.{ .name = "Plate", .space = m.spaces.items[0].id, .w = 40, .h = 20 }, .{ .x = 0, .y = 0 });
     var shape_arena: std.heap.ArenaAllocator = .init(gpa);
     defer shape_arena.deinit();
     const square = try art.primitive(shape_arena.allocator(), "square", .{ .rect = .{ .w = 10, .h = 10 } }, .{});

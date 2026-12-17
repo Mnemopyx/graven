@@ -3473,7 +3473,7 @@ pub fn parentOrigin(p: Parent) geom.Point {
 /// Where panel `pi` sits on the worksheet: its origin, or its preview
 /// position while it is being dragged (whole millimetres of travel).
 pub fn panelOrigin(pi: usize) geom.Point {
-    const o = doc.state.model.panels.items[pi].origin;
+    const o = doc.state.model.posOf(doc.state.model.panels.items[pi]);
     // It may be dragged past the sheet's edge, but keeps a grip on it.
     if (doc.state.moving) |mv| if (mv.panel == pi) {
         // Its origin on the grid when snapping; else wherever it is taken.
@@ -5163,7 +5163,7 @@ pub fn openExample(path: []const u8) void {
     // Shown whole: its panels fill the view.
     var all: ?geom.Box = null;
     for (doc.state.model.panels.items) |pn| {
-        all = if (all) |b| b.join(pn.box()) else pn.box();
+        all = if (all) |b| b.join(pn.box(doc.state.model.posOf(pn))) else pn.box(doc.state.model.posOf(pn));
     }
     if (all) |b| doc.state.view.fit = b;
     // Kept in the project's folder, what it uses brought in with it.
@@ -7828,7 +7828,7 @@ fn contextExtents() geom.Box {
     switch (doc.state.context) {
         .file, .worksheet, .prototypes => return if (openCanvas()) contentExtents() else doc.state.model.sheet.box(),
         .space => return contentExtents(),
-        .panel => |pi| return doc.state.model.panels.items[pi].box(),
+        .panel => |pi| return doc.state.model.panels.items[pi].box(doc.state.model.posOf(doc.state.model.panels.items[pi])),
         .art => |l| return sheet_view.onSheet(.{ .panel = l.panel }, doc.state.model.panels.items[l.panel].art.items[l.index].box()),
         .view => |v| if (canvas_insets.insetAt(v.space, v.index)) |sv| {
             const b = canvas_insets.insetBox(sv);
@@ -8066,7 +8066,7 @@ pub fn revealBox() ?geom.Box {
     switch (doc.state.context) {
         .panel => |pi| {
             if (pi >= doc.state.model.panels.items.len) return null;
-            return doc.state.model.panels.items[pi].box();
+            return doc.state.model.panels.items[pi].box(doc.state.model.posOf(doc.state.model.panels.items[pi]));
         },
         .art, .view, .image, .flow => {
             const b = contextExtents();
@@ -8164,7 +8164,7 @@ fn usesOf(a: std.mem.Allocator, ctx: Context) []Use {
             if (v.sketch == id) add(a, &list, s, sketchUseBox(si, doc.state.model.posOf(v)));
         };
         // Panels made from it.
-        for (m.panels.items, 0..) |p, pi| if (p.sketch == id) add(a, &list, m.spaceOf(pi), p.box());
+        for (m.panels.items, 0..) |p, pi| if (p.sketch == id) add(a, &list, m.spaceOf(pi), p.box(doc.state.model.posOf(p)));
         // Grid instances drawn from it (a stamp's shape), or every
         // instance of a grid whose points it gives.
         for (doc.state.solved.items, 0..) |*placed, k| {
@@ -13874,10 +13874,10 @@ fn properties() !void {
             if (textProp("Name", panel.name, 1)) |name| actM(mergeKey(.{ "panel name", pi }), .renamePanel, .{ pi, name }) catch {};
             // Typed exactly: where it sits (bottom left, mm) and, for a
             // rectangle, how big it is.
-            if (canvas_grids.numberProp("Origin across, mm", panel.origin.x, -100000, 100000, 2)) |v| actM(mergeKey(.{ "panel at", pi }), .movePanel, .{ pi, geom.Point{ .x = v, .y = panel.origin.y } }) catch {
+            if (canvas_grids.numberProp("Origin across, mm", doc.state.model.posOf(panel).x, -100000, 100000, 2)) |v| actM(mergeKey(.{ "panel at", pi }), .movePanel, .{ pi, geom.Point{ .x = v, .y = doc.state.model.posOf(panel).y } }) catch {
                 tell("The panel cannot go there. ");
             };
-            if (canvas_grids.numberProp("Origin up, mm", panel.origin.y, -100000, 100000, 11)) |v| actM(mergeKey(.{ "panel at", pi }), .movePanel, .{ pi, geom.Point{ .x = panel.origin.x, .y = v } }) catch {
+            if (canvas_grids.numberProp("Origin up, mm", doc.state.model.posOf(panel).y, -100000, 100000, 11)) |v| actM(mergeKey(.{ "panel at", pi }), .movePanel, .{ pi, geom.Point{ .x = doc.state.model.posOf(panel).x, .y = v } }) catch {
                 tell("The panel cannot go there. ");
             };
             // A shape's size is its parameters' (below).
@@ -16054,7 +16054,7 @@ fn workAreaProblems(a: std.mem.Allocator, list: *std.ArrayList(Problem)) void {
         for (m.panels.items, 0..) |pn, pi| {
             if (pn.space != sp.id) continue;
             const placed = placedOf(.{ .panel = pi }) orelse continue;
-            const o = pn.origin;
+            const o = doc.state.model.posOf(pn);
             const bound = layout.workarea.boxOutline(a, .{ .x0 = b.x0 - o.x, .y0 = b.y0 - o.y, .x1 = b.x1 - o.x, .y1 = b.y1 - o.y }) catch continue;
             const past = layout.workarea.outside(a, m, pi, placed, faceTable(), bound) catch continue;
             if (past.len == 0) continue;
@@ -16808,7 +16808,7 @@ fn loadNameplateStarter() void {
     } } }) catch {};
     doc.hist.snapshot(m) catch {};
     doc.state.context = .{ .panel = pi_panel };
-    doc.state.view.fit = m.panels.items[pi_panel].box();
+    doc.state.view.fit = m.panels.items[pi_panel].box(doc.state.model.posOf(m.panels.items[pi_panel]));
 }
 
 // The Guide pane (plan 11) ------------------------------------------------
@@ -17156,7 +17156,7 @@ pub fn guideSpaceDraw(area: dvui.Rect.Physical, space: usize) void {
     const pi = panelByName(panel_name) orelse return;
     const pn = doc.state.model.panels.items[pi];
     if (doc.state.model.spaceIndex(pn.space) != space) return;
-    const o = pn.origin;
+    const o = doc.state.model.posOf(pn);
     const phase: f32 = @floatCast(@as(f64, @floatFromInt(@mod(dvui.frameTimeNS(), 2 * std.time.ns_per_s))) / @as(f64, std.time.ns_per_s));
     const beat_pulse = 0.65 + 0.35 * @sin(phase * std.math.pi);
     dvui.refresh(null, @src(), null);

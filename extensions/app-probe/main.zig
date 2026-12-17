@@ -131,7 +131,7 @@ export fn frame() void {
     if (button("Make a panel (op placePanel)")) {
         made += 1;
         var args: [200]u8 = undefined;
-        const json = std.fmt.bufPrint(&args, "[{{\"name\": \"Probe {d}\", \"w\": 60, \"h\": 30, \"origin\": {{\"x\": {d}, \"y\": 20}}}}]", .{ made, 20 + 70 * (made - 1) }) catch "[]";
+        const json = std.fmt.bufPrint(&args, "[{{\"name\": \"Probe {d}\", \"w\": 60, \"h\": 30}}, {{\"x\": {d}, \"y\": 20}}]", .{ made, 20 + 70 * (made - 1) }) catch "[]";
         last_status = app.op("placePanel", 10, json.ptr, json.len);
         last_reply_len = keep(&last_reply, reply());
     }

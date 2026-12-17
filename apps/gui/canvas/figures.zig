@@ -350,7 +350,7 @@ pub fn insertFigureFromDrag(from: geom.Point, at: geom.Point) void {
     };
     // Started on a panel: line art on it, made with it.
     if (panelUnderForFigure(from)) |pi| {
-        const o = doc.state.model.panels.items[pi].origin;
+        const o = doc.state.model.posOf(doc.state.model.panels.items[pi]);
         const ai = app.act(.placeFigureOnPanel, .{ pi, fi, geom.Point{ .x = b.x0 - o.x, .y = b.y0 - o.y }, b.width() }) catch {
             app.tell("The figure was not placed. ");
             return;

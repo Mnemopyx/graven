@@ -446,7 +446,7 @@ fn drawLayFlash(area: dvui.Rect.Physical) void {
     const far = 1e5;
     const box: geom.Box = if (end.object != .none)
         canvas_select.offsetBox(constrain.boxOf(m, end.object) orelse return, off)
-    else if (parent == .panel) canvas_select.offsetBox(m.panels.items[parent.panel].box(), off) else .{ .x0 = -far, .x1 = far, .y0 = -far, .y1 = far };
+    else if (parent == .panel) canvas_select.offsetBox(m.panels.items[parent.panel].box(doc.state.model.posOf(m.panels.items[parent.panel])), off) else .{ .x0 = -far, .x1 = far, .y0 = -far, .y1 = far };
     const px = dvui.windowNaturalScale();
     if (c.kind == .equal_size) {
         const pts = [_]geom.Point{ .{ .x = box.x0, .y = box.y0 }, .{ .x = box.x1, .y = box.y0 }, .{ .x = box.x1, .y = box.y1 }, .{ .x = box.x0, .y = box.y1 }, .{ .x = box.x0, .y = box.y0 } };

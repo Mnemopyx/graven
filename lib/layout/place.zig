@@ -2271,7 +2271,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
             .space => |si| if (si < m.spaces.items.len) m.spaces.items[si].id else .none,
             .panel => |pi| m.panels.items[pi].id,
         };
-        const po: Point = if (parent.panelIndex()) |pi| m.panels.items[pi].origin else .{ .x = 0, .y = 0 };
+        const po: Point = if (parent.panelIndex()) |pi| m.posOf(m.panels.items[pi]) else .{ .x = 0, .y = 0 };
         for (m.panels.items, 0..) |q, qi| {
             if (q.wrap == .none) continue;
             if (parent.panelIndex()) |pi| if (pi == qi) continue;
@@ -2280,7 +2280,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                 .panel => q.holder == here_id,
             };
             if (!on_here) continue;
-            const d: Point = .{ .x = q.origin.x - po.x, .y = q.origin.y - po.y };
+            const d: Point = .{ .x = m.posOf(q).x - po.x, .y = m.posOf(q).y - po.y };
             const k: KeepOut = if (q.wrap == .bounds)
                 .{ .box = .{ .x0 = d.x, .y0 = d.y, .x1 = d.x + q.w, .y1 = d.y + q.h }, .polys = &.{}, .clearance = q.clearance }
             else
@@ -3758,7 +3758,7 @@ test "a panel made from a rounded rectangle exports its outline with the cutouts
     const a = arena.allocator();
     const prim: art.Primitive = .{ .rounded = .{ .w = 80, .h = 50, .r = 5 } };
     const outline: model.PanelArt = .{ .name = "Outline", .at = .{ .x = 0, .y = 0 }, .shapes = try art.primitive(a, "Outline", prim, .{ .edge = .{ .r = 0, .g = 0, .b = 0 } }), .prim = prim };
-    const c = try m.placePanel(.{ .name = "Panel", .w = 80, .h = 50, .edge = outline });
+    const c = try m.placePanel(.{ .name = "Panel", .w = 80, .h = 50, .edge = outline }, .{ .x = 0, .y = 0 });
     for ([_]f64{ 8, 66 }) |x| {
         const hole: art.Primitive = .{ .circle = 6 };
         const ai = try m.addArt(c, .{ .name = "Hole", .at = .{ .x = x, .y = 22 }, .shapes = try art.primitive(a, "Hole", hole, .{}), .prim = hole });
@@ -3994,7 +3994,7 @@ test "a grid stamp drawn from a ready-made sketch: each hole is the sketch solve
     var m: Model = .init(gpa);
     defer m.deinit();
     _ = try m.startCanvas(.mm);
-    const plate = try m.placePanel(.{ .name = "Plate", .space = m.spaces.items[0].id, .origin = .{ .x = 0, .y = 0 }, .w = 60, .h = 30 });
+    const plate = try m.placePanel(.{ .name = "Plate", .space = m.spaces.items[0].id, .w = 60, .h = 30 }, .{ .x = 0, .y = 0 });
     const key = try m.addPrototype(.{ .name = "Key" });
     const rr = try m.addShapeSketch(.rounded_rectangle);
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 15 }, .{ .cols = 3, .rows = 1, .pitch_x = 15, .pitch_y = 12 });
@@ -4051,7 +4051,7 @@ test "a hole's sketch solved inside out is flagged, with why; overlapping holes 
     var m: Model = .init(gpa);
     defer m.deinit();
     _ = try m.startCanvas(.mm);
-    const plate = try m.placePanel(.{ .name = "Plate", .space = m.spaces.items[0].id, .origin = .{ .x = 0, .y = 0 }, .w = 60, .h = 30 });
+    const plate = try m.placePanel(.{ .name = "Plate", .space = m.spaces.items[0].id, .w = 60, .h = 30 }, .{ .x = 0, .y = 0 });
     const key = try m.addPrototype(.{ .name = "Key" });
     const rr = try m.addShapeSketch(.rounded_rectangle);
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 15 }, .{ .cols = 3, .rows = 1, .pitch_x = 15, .pitch_y = 12 });

@@ -31,8 +31,8 @@ pub fn panelIssues(gpa: std.mem.Allocator, m: *const model.Model) ![]PanelIssue 
     for (m.panels.items, 0..) |p, pi| {
         // Without a sheet there is nothing to comply with here.
         if (!m.has_sheet) continue;
-        const off = overhang(p.box(), m.sheet.box());
-        const ink = overhang(p.inkArea(), m.sheet.inkArea());
+        const off = overhang(p.box(m.posOf(p)), m.sheet.box());
+        const ink = overhang(p.inkArea(m.posOf(p)), m.sheet.inkArea());
         if (off > 1e-9 or ink > 1e-9) try out.append(gpa, .{ .panel = pi, .off_sheet = @max(off, 0), .ink_outside = @max(ink, 0) });
     }
     return out.toOwnedSlice(gpa);
@@ -47,7 +47,7 @@ test "a sheet change that leaves a panel out of compliance is reported" {
     const gpa = std.testing.allocator;
     var m: model.Model = .init(gpa);
     defer m.deinit();
-    _ = try m.placePanel(.{ .name = "P", .origin = .{ .x = 400, .y = 10 }, .w = 150, .h = 100 });
+    _ = try m.placePanel(.{ .name = "P", .w = 150, .h = 100 }, .{ .x = 400, .y = 10 });
     const none = try panelIssues(gpa, &m);
     defer gpa.free(none);
     try std.testing.expectEqual(0, none.len);
@@ -64,12 +64,12 @@ test "a panel reaching only into the sheet's margins complies; its ink area ther
     var m: model.Model = .init(gpa);
     defer m.deinit();
     // Outline from x = 16 (inside the 20 mm margin), ink area from 21.
-    _ = try m.placePanel(.{ .name = "P", .origin = .{ .x = 16, .y = 50 }, .w = 100, .h = 50 });
+    _ = try m.placePanel(.{ .name = "P", .w = 100, .h = 50 }, .{ .x = 16, .y = 50 });
     const ok = try panelIssues(gpa, &m);
     defer gpa.free(ok);
     try std.testing.expectEqual(0, ok.len);
     try m.movePanel(0, .{ .x = 15, .y = 50 });
-    _ = try m.placePanel(.{ .name = "Q", .origin = .{ .x = 12, .y = 200 }, .w = 100, .h = 50 });
+    _ = try m.placePanel(.{ .name = "Q", .w = 100, .h = 50 }, .{ .x = 12, .y = 200 });
     const found = try panelIssues(gpa, &m);
     defer gpa.free(found);
     try std.testing.expectEqual(1, found.len);
@@ -110,7 +110,7 @@ pub fn marginIntrusions(gpa: std.mem.Allocator, m: *const model.Model, placed: [
     for (placed, 0..) |p, k| {
         const pi = m.parentAt(k);
         const o = m.parentOrigin(pi);
-        const pa = if (pi.panelIndex()) |i| m.panels.items[i].inkArea() else open;
+        const pa = if (pi.panelIndex()) |i| m.panels.items[i].inkArea(m.posOf(m.panels.items[i])) else open;
         const area: Box = .{ .x0 = @max(sheet.x0, pa.x0), .y0 = @max(sheet.y0, pa.y0), .x1 = @min(sheet.x1, pa.x1), .y1 = @min(sheet.y1, pa.y1) };
         for (p.labels) |l| {
             const ink = l.render.ink;
@@ -136,7 +136,7 @@ test "ink past a margin is found; a panel in the margin alone is not" {
     defer m.deinit();
     const style = try m.addStyle("legend", .{ .cap_height = 3 });
     // A panel reaching 15 mm into the 20 mm left margin.
-    const p = try m.placePanel(.{ .name = "P", .origin = .{ .x = 5, .y = 100 }, .w = 60, .h = 30 });
+    const p = try m.placePanel(.{ .name = "P", .w = 60, .h = 30 }, .{ .x = 5, .y = 100 });
     // No panel margins: this test is about the sheet's.
     try m.setPanelMargins(p, .{});
     const r = try m.addRegion(.{ .panel = p }, .{ .name = "row", .origin = .{ .x = 0, .y = 30 }, .w = 3, .h = 1, .pitch = 19.05 });

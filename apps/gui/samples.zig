@@ -392,7 +392,7 @@ pub fn loadBoardSample() void {
     const style = app.labelStyle() catch return;
     app.starwardFace(style, "Medium");
     const space = doc.state.model.spaces.items[doc.shown_space].id;
-    const pi = app.act(.placePanel, .{layout.model.Panel{ .name = "Board", .space = space, .origin = .{ .x = 420, .y = -500 }, .w = 500, .h = 500 }}) catch return;
+    const pi = app.act(.placePanel, .{layout.model.Panel{ .name = "Board", .space = space, .w = 500, .h = 500 }, .{ .x = 420, .y = -500 }}) catch return;
     const depth = 64.0;
     const band: []const layout.model.ColourSlot = &.{.{ .name = "band", .color = .{ .r = 0x9a, .g = 0xa5, .b = 0xb1 } }};
     const ink: layout.art.Color = .{ .r = 0x1d, .g = 0x1d, .b = 0x1b };
@@ -1052,7 +1052,7 @@ pub fn loadColumnsSampleWith(constrained: bool) !void {
     const m = &doc.state.model;
     const space = doc.shown_space;
     const style = try app.labelStyle();
-    const p = try m.placePanel(.{ .name = "Panel", .space = m.spaces.items[space].id, .origin = .{ .x = 30, .y = 20 }, .w = 210, .h = 150 });
+    const p = try m.placePanel(.{ .name = "Panel", .space = m.spaces.items[space].id, .w = 210, .h = 150 }, .{ .x = 30, .y = 20 });
     var ids: [3]layout.model.ObjectId = undefined;
     for ([_]f64{ 15, 80, 150 }, [_]f64{ 48, 60, 44 }, [_]f64{ 125, 118, 121 }, 0..) |x, w, top, k| {
         var nb: [16]u8 = undefined;
@@ -1120,7 +1120,7 @@ pub fn loadShapesSample() !void {
     try m.setPanelMargins(rr, .all(5));
     const pid = m.panels.items[rr].id;
     _ = try m.addShape(space, pid, .polygon, .{ .x0 = 80, .y0 = -75, .x1 = 130, .y1 = -30 }, 6);
-    const po = m.panels.items[rr].origin;
+    const po = m.posOf(m.panels.items[rr]);
     _ = try m.addTracks(.{ .panel = rr }, .{ .name = "Text", .origin = .{ .x = 0, .y = -15 - po.y }, .style = style, .count = 16, .length = 210.0 / 5.0, .pitch = 5 });
     try m.insertRun(.{ .panel = rr }, 0, 0, .{ .style = style, .content = buf[0 .. words.len * 2] });
     try doc.hist.snapshot(m);

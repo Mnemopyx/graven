@@ -3103,9 +3103,6 @@ pub const Panel = struct {
     /// `Model.spaceOf`); its origin is in that space's coordinates.
     /// `.none` for a panel of a worksheet, which has no spaces.
     space: ObjectId = .none,
-    /// Where the panel's frame origin (its bottom-left corner) sits on the
-    /// worksheet, mm.
-    origin: geom.Point = .{ .x = 0, .y = 0 },
     /// Outline size, mm; the frame's origin is the bottom-left corner.
     w: f64,
     h: f64,
@@ -3177,15 +3174,16 @@ pub const Panel = struct {
     /// (2026-12-16) had it: read, never written (conversion).
     old_origin: geom.Point = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) },
 
-    pub const unsaved = .{"origin"};
     /// The panel's outline on the worksheet.
-    pub fn box(p: Panel) geom.Box {
-        return .{ .x0 = p.origin.x, .y0 = p.origin.y, .x1 = p.origin.x + p.w, .y1 = p.origin.y + p.h };
+    /// Its box, its frame's origin at `origin` (its position,
+    /// `Model.posOf`).
+    pub fn box(p: Panel, origin: geom.Point) geom.Box {
+        return .{ .x0 = origin.x, .y0 = origin.y, .x1 = origin.x + p.w, .y1 = origin.y + p.h };
     }
 
     /// Where the panel's ink may go, on the worksheet.
-    pub fn inkArea(p: Panel) geom.Box {
-        return p.margins.inset(p.box());
+    pub fn inkArea(p: Panel, origin: geom.Point) geom.Box {
+        return p.margins.inset(p.box(origin));
     }
 
     pub const file_names = .{ .old_layer = "layer", .old_origin = "origin" };
@@ -4743,7 +4741,7 @@ pub const Model = struct {
     /// its record: a panel, a content layout, an image, a placed figure or
     /// model, or a group of them.
     fn boxOfId(m: *const Model, space: usize, id: ObjectId) ?geom.Box {
-        for (m.panels.items) |p| if (p.id == id) return p.box();
+        for (m.panels.items) |p| if (p.id == id) return p.box(m.posOf(p));
         const sp = m.spaces.items[space];
         for (sp.regions.items) |r| if (r.id == id) return r.bounds();
         for (sp.images.items) |x| if (x.id == id) return x.box(m.posOf(x));
@@ -4796,6 +4794,8 @@ pub const Model = struct {
             it.at = .{ .x = it.at.x + d.x, .y = it.at.y + d.y };
         } else if (comptime @hasField(T, "origin") and @FieldType(T, "origin") == geom.Point) {
             it.origin = .{ .x = it.origin.x + d.x, .y = it.origin.y + d.y };
+        } else if (m.logic.places.get(it.uid)) |at| {
+            m.setPlace(it.uid, .{ .x = at.x + d.x, .y = at.y + d.y }) catch return false;
         } else return false; // no position of its own to move: kept
         fb.moved = .{};
         return true;
@@ -4974,7 +4974,7 @@ pub const Model = struct {
     pub fn parentOrigin(m: *const Model, parent: Parent) geom.Point {
         return switch (parent) {
             .space => .{ .x = 0, .y = 0 },
-            .panel => |i| m.panels.items[i].origin,
+            .panel => |i| m.posOf(m.panels.items[i]),
         };
     }
 
@@ -5471,8 +5471,8 @@ pub const Model = struct {
             const loc = m.locate(oid) orelse continue;
             switch (loc) {
                 .panel => |pi| {
-                    const o = &m.panels.items[pi].origin;
-                    o.* = .{ .x = o.x + dx, .y = o.y + dy };
+                    const o = m.posOf(m.panels.items[pi]);
+                    try m.setPlace(m.panels.items[pi].uid, .{ .x = o.x + dx, .y = o.y + dy });
                 },
                 .art => |l| {
                     const at = &m.panels.items[l.panel].art.items[l.index].at;
@@ -5800,18 +5800,20 @@ pub const Model = struct {
     }
 
     pub fn addPanel(m: *Model, name: []const u8, w: f64, h: f64) Error!usize {
-        return m.placePanel(.{ .name = name, .w = w, .h = h });
+        return m.placePanel(.{ .name = name, .w = w, .h = h }, .{ .x = 0, .y = 0 });
     }
 
     /// Adds a panel on the worksheet: its name, size, origin and whether
     /// the name is the app's choice are taken from `panel`.
-    pub fn placePanel(m: *Model, panel: Panel) Error!usize {
+    pub fn placePanel(m: *Model, panel: Panel, origin: geom.Point) Error!usize {
         if (!(panel.w > 0 and panel.h > 0)) return error.BadSize;
         // It may hang past the sheet's edge (it is flagged), but not lie
         // off it.
-        if (!m.gripsSheet(panel.box())) return error.OffSheet;
+        if (!m.gripsSheet(panel.box(origin))) return error.OffSheet;
         var p = panel;
         p.id = m.newId();
+        p.uid = CoreId.fresh();
+        try m.setPlace(p.uid, origin);
         p.name = try m.a().dupe(u8, panel.name);
         p.regions = .empty;
         p.art = .empty;
@@ -5881,11 +5883,11 @@ pub const Model = struct {
     /// Moves a panel. Like tracks on a panel, it may hang past the sheet's
     /// edge, flagged, but a grip of it must stay on the sheet.
     pub fn movePanel(m: *Model, panel: usize, origin: geom.Point) Error!void {
-        var p = m.panels.items[panel];
-        p.origin = origin;
-        if (!m.gripsSheet(p.box())) return error.OffSheet;
-        const was = m.panels.items[panel].origin;
-        m.panels.items[panel].origin = origin;
+        const p = m.panels.items[panel];
+        if (!m.gripsSheet(p.box(origin))) return error.OffSheet;
+        const was = m.posOf(p);
+        if (p.uid == .none) _ = try m.giveUids();
+        try m.setPlace(m.panels.items[panel].uid, origin);
         const dx = origin.x - was.x;
         const dy = origin.y - was.y;
         // Its own construction goes with it, and the shapes drawn on it.
@@ -5895,7 +5897,7 @@ pub const Model = struct {
         }
         const pid = m.panels.items[panel].id;
         for (m.panels.items, 0..) |q, k| if (q.holder == pid and k != panel) {
-            m.movePanel(k, .{ .x = q.origin.x + dx, .y = q.origin.y + dy }) catch {};
+            m.movePanel(k, .{ .x = m.posOf(q).x + dx, .y = m.posOf(q).y + dy }) catch {};
         };
         // Its arrays' sketches move with it (their views are in the space).
         const space = m.spaceOf(panel);
@@ -5960,14 +5962,13 @@ pub const Model = struct {
     /// inside the sheet's ink area (its outline may reach into the sheet's
     /// margins).
     pub fn compliant(m: *const Model, panel: usize) bool {
-        return m.compliantAt(panel, m.panels.items[panel].origin);
+        return m.compliantAt(panel, m.posOf(m.panels.items[panel]));
     }
 
     pub fn compliantAt(m: *const Model, panel: usize, origin: geom.Point) bool {
         if (!m.has_sheet) return true;
-        var p = m.panels.items[panel];
-        p.origin = origin;
-        return m.onSheet(p.box()) and within(p.inkArea(), m.sheet.inkArea());
+        const p = m.panels.items[panel];
+        return m.onSheet(p.box(origin)) and within(p.inkArea(origin), m.sheet.inkArea());
     }
 
     /// Places line art on a panel; returns its index there.
@@ -7240,13 +7241,14 @@ pub const Model = struct {
         const edge = (try m.sketchEdge(m.sketches.items[si].used(), true, m.sketchFigure(v.sketch) != null)) orelse return error.NotEnclosed;
         var edge_art = edge.art;
         edge_art.id = m.newId();
-        p.origin = .{ .x = m.posOf(v).x + edge.min.x, .y = m.posOf(v).y + edge.min.y };
+        p.uid = CoreId.fresh();
+        try m.setPlace(p.uid, .{ .x = m.posOf(v).x + edge.min.x, .y = m.posOf(v).y + edge.min.y });
         p.w = edge.w;
         p.h = edge.h;
         p.edge = edge_art;
         // What the outermost outline encloses moves onto the panel.
         const outer: geom.Region = .{ .wires = edge.art.shapes[0].outline.wires[0..1] };
-        const off: geom.Point = p.origin;
+        const off: geom.Point = m.posOf(p);
         const inside = struct {
             fn f(o: geom.Region, d: geom.Point, q: geom.Point) bool {
                 return art_.contains(o, .{ .x = q.x - d.x, .y = q.y - d.y });
@@ -7357,7 +7359,7 @@ pub const Model = struct {
         for (m.spaces.items[space].sketch_views.items) |v| if (v.sketch == g.sketch) {
             var o = m.posOf(v);
             if (parent == .panel) {
-                const po = m.panels.items[parent.panel].origin;
+                const po = m.posOf(m.panels.items[parent.panel]);
                 o = .{ .x = o.x - po.x, .y = o.y - po.y };
             }
             return .{ .sketch = si, .object = obj, .at = o };
@@ -7453,7 +7455,7 @@ pub const Model = struct {
             };
             o = at orelse return null;
             if (parent == .panel) {
-                const po = m.panels.items[parent.panel].origin;
+                const po = m.posOf(m.panels.items[parent.panel]);
                 o = .{ .x = o.x - po.x, .y = o.y - po.y };
             }
         }
@@ -7546,10 +7548,10 @@ pub const Model = struct {
             },
             .panel => |pi| blk: {
                 const p = m.panels.items[pi];
-                if (p.sketch == g.sketch) break :blk .{ .x = p.sketch_at.x - p.origin.x, .y = p.sketch_at.y - p.origin.y };
+                if (p.sketch == g.sketch) break :blk .{ .x = p.sketch_at.x - m.posOf(p).x, .y = p.sketch_at.y - m.posOf(p).y };
                 const sp = m.spaceOf(pi);
                 if (sp >= m.spaces.items.len) return null;
-                for (m.spaces.items[sp].sketch_views.items) |v| if (v.sketch == g.sketch) break :blk .{ .x = m.posOf(v).x - p.origin.x, .y = m.posOf(v).y - p.origin.y };
+                for (m.spaces.items[sp].sketch_views.items) |v| if (v.sketch == g.sketch) break :blk .{ .x = m.posOf(v).x - m.posOf(p).x, .y = m.posOf(v).y - m.posOf(p).y };
                 return null;
             },
         };
@@ -7738,10 +7740,10 @@ pub const Model = struct {
         var off: geom.Point = .{ .x = 0, .y = 0 };
         for (m.panels.items, 0..) |pn, pi| {
             if (m.spaceOf(pi) != si) continue;
-            const b = pn.box();
+            const b = pn.box(m.posOf(pn));
             if (at.x >= b.x0 and at.x <= b.x1 and at.y >= b.y0 and at.y <= b.y1) {
                 parent = .{ .panel = pi };
-                off = pn.origin;
+                off = m.posOf(pn);
             }
         }
         var name_buf: [32]u8 = undefined;
@@ -7785,7 +7787,7 @@ pub const Model = struct {
         g.object = obj;
         g.at = switch (parent) {
             .space => at,
-            .panel => |pi| .{ .x = at.x - m.panels.items[pi].origin.x, .y = at.y - m.panels.items[pi].origin.y },
+            .panel => |pi| .{ .x = at.x - m.posOf(m.panels.items[pi]).x, .y = at.y - m.posOf(m.panels.items[pi]).y },
         };
         m.revision += 1;
         return gi;
@@ -7836,12 +7838,14 @@ pub const Model = struct {
             .polygon => "Polygon",
         };
         const name = m.nextPanelName(&name_buf, m.spaces.items[space].id, label);
+        const puid = CoreId.fresh();
+        try m.setPlace(puid, .{ .x = b.x0, .y = b.y0 });
         try m.panels.append(m.a(), .{
             .id = m.newId(),
+            .uid = puid,
             .name = try m.a().dupe(u8, name),
             .default_name = true,
             .space = m.spaces.items[space].id,
-            .origin = .{ .x = b.x0, .y = b.y0 },
             .w = b.width(),
             .h = b.height(),
             .margins = .all(2),
@@ -7869,8 +7873,8 @@ pub const Model = struct {
         const obj = p.object orelse return error.NoSuchItem;
         const g = sk.groups.get(obj) catch return error.NoSuchItem;
         const gpa = m.arena.child_allocator;
-        const x0 = p.origin.x;
-        const y0 = p.origin.y;
+        const x0 = m.posOf(p).x;
+        const y0 = m.posOf(p).y;
         if (g.kind == .library) {
             const pr = g.paramNamed(name) orelse return error.NoSuchItem;
             const v = if (pr.dimension == .angle) std.math.degreesToRadians(value) else value;
@@ -7887,7 +7891,7 @@ pub const Model = struct {
         // panel's always did.
         if (std.mem.eql(u8, name, "w") or std.mem.eql(u8, name, "h")) {
             const q = &m.panels.items[panel];
-            const d: geom.Point = .{ .x = x0 - q.origin.x, .y = y0 - q.origin.y };
+            const d: geom.Point = .{ .x = x0 - m.posOf(q).x, .y = y0 - m.posOf(q).y };
             if (d.x != 0 or d.y != 0) {
                 q.sketch_at = .{ .x = q.sketch_at.x + d.x, .y = q.sketch_at.y + d.y };
                 try m.syncSketchPanel(panel);
@@ -7941,7 +7945,7 @@ pub const Model = struct {
         const made = try m.shapeConstruction(.rect, .{ .x0 = 0, .y0 = 0, .x1 = p.w, .y1 = p.h }, 4);
         p.construction = made.sketch;
         p.object = made.object;
-        p.sketch_at = p.origin;
+        p.sketch_at = m.posOf(p);
     }
 
     /// Whether panel `p`'s own construction measures its size by `w` and
@@ -9206,7 +9210,7 @@ pub const Model = struct {
             const parent: Parent = .{ .panel = pi };
             for (item.captions.items) |sc| {
                 const e = sk.point(sc.end) catch continue;
-                const at: geom.Point = .{ .x = p.sketch_at.x - p.origin.x + e.x, .y = p.sketch_at.y - p.origin.y + e.y };
+                const at: geom.Point = .{ .x = p.sketch_at.x - m.posOf(p).x + e.x, .y = p.sketch_at.y - m.posOf(p).y + e.y };
                 const origin: geom.Point = .{ .x = if (sc.right) at.x else at.x - sc.length, .y = at.y + sc.pitch / 2 };
                 const ri = for (m.regionsIn(parent), 0..) |r, k| {
                     if (r.caption == sc.id) break k;
@@ -9354,7 +9358,7 @@ pub const Model = struct {
                 if (v.sketch == item.id) try uses.append(al, .{ .parent = .{ .space = si }, .off = m.posOf(v), .sk = &item.sketch, .item = ii });
             };
             for (m.panels.items, 0..) |p, pi| {
-                if (p.sketch == item.id) try uses.append(al, .{ .parent = .{ .panel = pi }, .off = .{ .x = p.sketch_at.x - p.origin.x, .y = p.sketch_at.y - p.origin.y }, .sk = item.used(), .item = ii });
+                if (p.sketch == item.id) try uses.append(al, .{ .parent = .{ .panel = pi }, .off = .{ .x = p.sketch_at.x - m.posOf(p).x, .y = p.sketch_at.y - m.posOf(p).y }, .sk = item.used(), .item = ii });
             }
         }
         // Labels no longer wanted, in every parent.
@@ -12061,11 +12065,11 @@ pub const Model = struct {
         // A sketch that no longer encloses leaves the edge as it was.
         const edge = (try m.sketchEdge(sk, p.islands, drawn)) orelse return;
         const origin: geom.Point = .{ .x = p.sketch_at.x + edge.min.x, .y = p.sketch_at.y + edge.min.y };
-        const d: geom.Point = .{ .x = p.origin.x - origin.x, .y = p.origin.y - origin.y };
+        const d: geom.Point = .{ .x = m.posOf(p).x - origin.x, .y = m.posOf(p).y - origin.y };
         for (p.regions.items) |*rg| rg.origin = .{ .x = rg.origin.x + d.x, .y = rg.origin.y + d.y };
         for (p.art.items) |*pa| pa.at = .{ .x = pa.at.x + d.x, .y = pa.at.y + d.y };
         for (p.tiles.items) |*pt| pt.at = .{ .x = pt.at.x + d.x, .y = pt.at.y + d.y };
-        p.origin = origin;
+        try m.setPlace(p.uid, origin);
         p.w = edge.w;
         p.h = edge.h;
         // A shape's sizes as typed, not as solved to the last bit (62, not
@@ -12073,7 +12077,7 @@ pub const Model = struct {
         if (p.construction != null) {
             p.w = cleanMm(p.w);
             p.h = cleanMm(p.h);
-            p.origin = .{ .x = cleanMm(p.origin.x), .y = cleanMm(p.origin.y) };
+        { const po = m.posOf(p.*); try m.setPlace(p.uid, .{ .x = cleanMm(po.x), .y = cleanMm(po.y) }); }
         }
         // A shape that is its box (a rectangle, level) keeps no edge: its
         // box is its outline, as a plain panel's was.
@@ -12186,7 +12190,7 @@ pub const Model = struct {
         }
         var made: std.ArrayList(PanelArt) = .empty;
         if (p.sketch != .none) if (m.sketchIndex(p.sketch)) |si| {
-            const at: geom.Point = .{ .x = p.sketch_at.x - p.origin.x, .y = p.sketch_at.y - p.origin.y };
+            const at: geom.Point = .{ .x = p.sketch_at.x - m.posOf(p).x, .y = p.sketch_at.y - m.posOf(p).y };
             if (m.panelDrawing(panel)) |fi| try m.sketchArt(&made, m.sketches.items[si].used(), m.figures.items[fi], at, wrap, clearance, .none);
         };
         // Its panel tiles' drawings, each where its tile is: its
@@ -12742,7 +12746,7 @@ pub const Model = struct {
         const p = m.panels.items[panel];
         if (p.art.items.len > 0 or p.grids.items.len > 0) return error.NoRoom;
         const space = m.spaceOf(panel);
-        const d = p.origin;
+        const d = m.posOf(p);
         var took: ObjectId = .none;
         if (p.sketch != .none) {
             took = m.newId();
@@ -16550,7 +16554,7 @@ pub const Model = struct {
         if (psi) |si| {
             if (m.sketches.items[si].accepted != null) return error.Conflict;
             const sk = &m.sketches.items[si].sketch;
-            const off: geom.Point = .{ .x = p0.sketch_at.x - p0.origin.x, .y = p0.sketch_at.y - p0.origin.y };
+            const off: geom.Point = .{ .x = p0.sketch_at.x - m.posOf(p0).x, .y = p0.sketch_at.y - m.posOf(p0).y };
             const in_sketch: geom.Box = .{ .x0 = area.x0 - off.x, .x1 = area.x1 - off.x, .y0 = area.y0 - off.y, .y1 = area.y1 - off.y };
             const n = sk.geometry.items.len;
             const unit_ok = try sa.alloc(?bool, n);
@@ -16599,7 +16603,7 @@ pub const Model = struct {
         var tsk = if (psi) |si| try m.sketches.items[si].sketch.clone(al) else try sketch_.Sketch.init(al);
         if (psi) |si| {
             const p = m.panels.items[panel];
-            const off: geom.Point = .{ .x = p.sketch_at.x - p.origin.x, .y = p.sketch_at.y - p.origin.y };
+            const off: geom.Point = .{ .x = p.sketch_at.x - m.posOf(p).x, .y = p.sketch_at.y - m.posOf(p).y };
             try dropUnchosen(&tsk, al, chosen.items, objects.items, false);
             if (chosen.items.len > 0) _ = tsk.dragGeoms(al, gpa, chosen.items, .{ .x = off.x - centre.x, .y = off.y - centre.y }) catch {};
             // And the panel's own, less what was.
@@ -17314,10 +17318,10 @@ test "panels may hang off the sheet, flagged, but keep a grip on it; a smaller s
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     // A2 landscape is 594 wide: a 700 mm panel hangs off, but is placed.
-    const big = try m.placePanel(.{ .name = "big", .w = 700, .h = 100 });
+    const big = try m.placePanel(.{ .name = "big", .w = 700, .h = 100 }, .{ .x = 0, .y = 0 });
     try std.testing.expect(!m.compliant(big));
-    try std.testing.expectError(error.OffSheet, m.placePanel(.{ .name = "away", .origin = .{ .x = 600, .y = 10 }, .w = 50, .h = 50 }));
-    const p = try m.placePanel(.{ .name = "P", .origin = .{ .x = 400, .y = 10 }, .w = 150, .h = 100 });
+    try std.testing.expectError(error.OffSheet, m.placePanel(.{ .name = "away", .w = 50, .h = 50 }, .{ .x = 600, .y = 10 }));
+    const p = try m.placePanel(.{ .name = "P", .w = 150, .h = 100 }, .{ .x = 400, .y = 10 });
     // Past the right edge: allowed, and flagged.
     try m.movePanel(p, .{ .x = 500, .y = 10 });
     try std.testing.expect(!m.compliant(p));
@@ -17326,7 +17330,7 @@ test "panels may hang off the sheet, flagged, but keep a grip on it; a smaller s
     try std.testing.expectEqual(589, m.clampOnSheet(p, .{ .x = 700, .y = 10 }).x);
     try std.testing.expectEqual(-145, m.clampOnSheet(p, .{ .x = -400, .y = 10 }).x);
     try m.setSheet(.standard(1, .portrait)); // A3 portrait: 297 wide
-    try std.testing.expectEqual(500, m.panels.items[p].origin.x);
+    try std.testing.expectEqual(500, m.posOf(m.panels.items[p]).x);
     // Left entirely off by the smaller sheet, it can be brought back.
     try m.movePanel(p, .{ .x = 100, .y = 10 });
     // Ink area 105..245 inside the sheet's 20..287: compliant.
@@ -17339,8 +17343,8 @@ test "panels may hang off the sheet, flagged, but keep a grip on it; a smaller s
 test "removing a panel removes its tiles and frees their designators" {
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
-    _ = try m.placePanel(.{ .name = "A", .w = 50, .h = 50 });
-    const b = try m.placePanel(.{ .name = "B", .origin = .{ .x = 100, .y = 0 }, .w = 50, .h = 50 });
+    _ = try m.placePanel(.{ .name = "A", .w = 50, .h = 50 }, .{ .x = 0, .y = 0 });
+    const b = try m.placePanel(.{ .name = "B", .w = 50, .h = 50 }, .{ .x = 100, .y = 0 });
     const r = try m.addRegion(.{ .panel = b }, .{ .name = "row", .origin = .{ .x = 0, .y = 50 }, .w = 2, .h = 1, .pitch = 19.05 });
     try m.place(.{ .panel = b }, r, null, .{ .what = .{ .tile = try m.addTile(.{ .designator = "K1" }) } });
     m.removePanel(0);
@@ -17599,7 +17603,7 @@ test "a canvas: units chosen up front, no sheet; it holds containers, never cont
     try std.testing.expectEqual(Member{ .region = .{ .parent = c, .index = r } }, m.locate(m.regionsIn(c)[r].id).?);
     try std.testing.expectEqual(ci, m.spaceOfId(m.regionsIn(c)[r].id).?);
     // A panel too can go anywhere: there is no sheet to keep to.
-    const p = try m.placePanel(.{ .name = "Part", .origin = .{ .x = 5000, .y = -5000 }, .w = 50, .h = 20 });
+    const p = try m.placePanel(.{ .name = "Part", .w = 50, .h = 20 }, .{ .x = 5000, .y = -5000 });
     try std.testing.expect(m.compliant(p));
     m.setCanvasUnits(.mm);
     try std.testing.expectEqual(Units.mm, m.units);
@@ -17612,7 +17616,7 @@ test "frames are spaces: moving keeps coordinates and IDs, and arrives as one gr
     const c: Parent = .{ .space = try m.startCanvas(.mm) };
     // On the canvas: a panel holding line art, and a track set straight
     // on the canvas.
-    const p = try m.placePanel(.{ .name = "Front", .origin = .{ .x = 10, .y = 10 }, .w = 50, .h = 30 });
+    const p = try m.placePanel(.{ .name = "Front", .w = 50, .h = 30 }, .{ .x = 10, .y = 10 });
     _ = try testDot(&m, p, "Dot", .{ .x = 5, .y = 8 });
     const key = try m.addPrototype(.{ .name = "key", .unit = 10 });
     const r = try m.addTracks(c, .{ .name = "keys", .origin = .{ .x = 100, .y = 50 }, .prototype = key, .count = 1, .length = 3, .pitch = 10 });
@@ -17626,7 +17630,7 @@ test "frames are spaces: moving keeps coordinates and IDs, and arrives as one gr
     // Panels change space, their line art with them; the track is set on
     // the frame; coordinates and IDs kept.
     try std.testing.expectEqual(f, m.spaceOf(p));
-    try std.testing.expectEqual(10, m.panels.items[p].origin.x);
+    try std.testing.expectEqual(10, m.posOf(m.panels.items[p]).x);
     try std.testing.expectEqual(1, m.panels.items[p].art.items.len);
     try std.testing.expectEqual(0, m.regionsIn(c).len);
     try std.testing.expectEqual(Member{ .region = .{ .parent = fp, .index = 0 } }, m.locate(rid).?);
@@ -17637,7 +17641,7 @@ test "frames are spaces: moving keeps coordinates and IDs, and arrives as one gr
     try std.testing.expectEqualStrings("from Canvas", group.name);
     try std.testing.expectEqual(2, group.members.items.len);
     try m.moveGroup(g, -10, 5);
-    try std.testing.expectEqual(0, m.panels.items[p].origin.x);
+    try std.testing.expectEqual(0, m.posOf(m.panels.items[p]).x);
     try std.testing.expectEqual(90, m.regionsIn(fp)[0].origin.x);
     // Copying leaves the original, and copies get new IDs (and tiles new
     // designators).
@@ -17701,7 +17705,7 @@ test "releasing a panel sets its content layouts on its workspace; one holding l
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     const c: Parent = .{ .space = try m.startCanvas(.mm) };
-    const p = try m.placePanel(.{ .name = "Front", .origin = .{ .x = 10, .y = 10 }, .w = 100, .h = 60 });
+    const p = try m.placePanel(.{ .name = "Front", .w = 100, .h = 60 }, .{ .x = 10, .y = 10 });
     const key = try m.addPrototype(.{ .name = "key", .unit = 10 });
     _ = try m.addTracks(.{ .panel = p }, .{ .name = "keys", .origin = .{ .x = 30, .y = 40 }, .prototype = key, .count = 1, .length = 3, .pitch = 10 });
     const g = try m.makeGroup(&.{m.panels.items[p].id}, "g");
@@ -17712,7 +17716,7 @@ test "releasing a panel sets its content layouts on its workspace; one holding l
     try std.testing.expectEqual(1, m.regionsIn(c).len);
     try std.testing.expectEqual(40, m.regionsIn(c)[0].origin.x);
     try std.testing.expectEqual(null, m.group(g));
-    const q = try m.placePanel(.{ .name = "Back", .w = 100, .h = 60 });
+    const q = try m.placePanel(.{ .name = "Back", .w = 100, .h = 60 }, .{ .x = 0, .y = 0 });
     _ = try testDot(&m, q, "Dot", .{ .x = 5, .y = 5 });
     try std.testing.expectError(error.NoRoom, m.releasePanel(q));
 }
@@ -17772,7 +17776,7 @@ test "layers: a background image under a panel, and blending on an engrave layer
     try std.testing.expectEqual(50, image.h);
     try std.testing.expectApproxEqAbs(101.6, image.dpi(), 1e-9);
     // A panel on the base layer, above it.
-    const p = try m.placePanel(.{ .name = "Front", .origin = .{ .x = 10, .y = 10 }, .w = 60, .h = 30 });
+    const p = try m.placePanel(.{ .name = "Front", .w = 60, .h = 30 }, .{ .x = 10, .y = 10 });
     try std.testing.expectEqual(1, m.spaces.items[0].layerIndex(m.panelLayer(p)).?);
     // The image prints under 150 dpi: flagged. Blending on a print layer
     // is not.
@@ -17912,7 +17916,7 @@ test "a panel made from an enclosed sketch: cut by nesting, following its sketch
     const pi = try m.makeSketchPanel(0, 0);
     const p = m.panels.items[pi];
     try std.testing.expectEqual(@as(usize, 0), m.spaces.items[0].sketch_views.items.len);
-    try std.testing.expectApproxEqAbs(@as(f64, 10), p.origin.x, 1e-9);
+    try std.testing.expectApproxEqAbs(@as(f64, 10), m.posOf(p).x, 1e-9);
     try std.testing.expectApproxEqAbs(@as(f64, 40), p.w, 1e-9);
     // Outline, hole, island: even-odd, the outline first.
     const edge = p.edge.?.shapes[0].outline;
@@ -17920,7 +17924,7 @@ test "a panel made from an enclosed sketch: cut by nesting, following its sketch
     try std.testing.expectApproxEqAbs(@as(f64, 40), edge.wires[0].bounds().width(), 1e-9);
     // The track inside came onto the panel, where it was.
     try std.testing.expectEqual(@as(usize, 1), p.regions.items.len);
-    try std.testing.expectApproxEqAbs(@as(f64, 12), p.origin.x + p.regions.items[0].origin.x, 1e-9);
+    try std.testing.expectApproxEqAbs(@as(f64, 12), m.posOf(p).x + p.regions.items[0].origin.x, 1e-9);
     // Without islands: the outline and the hole only.
     try m.setPanelIslands(pi, false);
     try std.testing.expectEqual(@as(usize, 2), m.panels.items[pi].edge.?.shapes[0].outline.wires.len);
@@ -17928,8 +17932,8 @@ test "a panel made from an enclosed sketch: cut by nesting, following its sketch
     try m.setPanelIslands(pi, true);
     _ = try m.editSketch(si, .{ .drag = .{ .p = .{ .geom = bottom, .role = .start }, .to = P(-5, 0) } });
     const q = m.panels.items[pi];
-    try std.testing.expectApproxEqAbs(@as(f64, 5), q.origin.x, 1e-6);
-    try std.testing.expectApproxEqAbs(@as(f64, 12), q.origin.x + q.regions.items[0].origin.x, 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f64, 5), m.posOf(q).x, 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f64, 12), m.posOf(q).x + q.regions.items[0].origin.x, 1e-6);
     // A sketch with two separate outlines does not make one panel.
     const two = try m.addSketch(0, "Two", .{ .x = 200, .y = 0 });
     const sk2 = &m.sketches.items[two].sketch;
@@ -18489,11 +18493,11 @@ test "shaped containers: drawn on a canvas, sized by parameters, promoted; a pla
     const cp = m.panels.items[c];
     try std.testing.expect(!cp.promoted and cp.edge != null and cp.construction != null);
     try std.testing.expectApproxEqAbs(@as(f64, 40), cp.w, 1e-6);
-    try std.testing.expectApproxEqAbs(@as(f64, 10), cp.origin.x, 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f64, 10), m.posOf(cp).x, 1e-6);
     // Its radius set: centred where it was.
     try m.setShapeParam(c, "r", 10);
     try std.testing.expectApproxEqAbs(@as(f64, 20), m.panels.items[c].w, 1e-6);
-    try std.testing.expectApproxEqAbs(@as(f64, 20), m.panels.items[c].origin.x, 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f64, 20), m.posOf(m.panels.items[c]).x, 1e-6);
     // Its ink area: the circle moved in by its margins (2 mm): 16 across.
     var scratch: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer scratch.deinit();
@@ -18507,17 +18511,17 @@ test "shaped containers: drawn on a canvas, sized by parameters, promoted; a pla
     try std.testing.expectEqualStrings("Panel1", m.panels.items[c].name);
     // A plain w x h panel: a promoted rectangle, its box its outline (no
     // edge); its width a parameter, grown from its bottom-left corner.
-    const p = try m.placePanel(.{ .name = "Plate", .origin = .{ .x = 100, .y = 0 }, .w = 60, .h = 30 });
+    const p = try m.placePanel(.{ .name = "Plate", .w = 60, .h = 30 }, .{ .x = 100, .y = 0 });
     try std.testing.expect(m.panels.items[p].construction != null and m.panels.items[p].edge == null);
     try m.setPanelSize(p, 80, 30);
     try std.testing.expectEqual(@as(f64, 80), m.panels.items[p].w);
-    try std.testing.expectEqual(@as(f64, 100), m.panels.items[p].origin.x);
+    try std.testing.expectEqual(@as(f64, 100), m.posOf(m.panels.items[p]).x);
     try std.testing.expect(m.panels.items[p].edge == null);
     // Moved, its construction goes with it.
     try m.movePanel(p, .{ .x = 110, .y = 5 });
     try m.setShapeParam(p, "h", 40);
-    try std.testing.expectEqual(@as(f64, 110), m.panels.items[p].origin.x);
-    try std.testing.expectEqual(@as(f64, 5), m.panels.items[p].origin.y);
+    try std.testing.expectEqual(@as(f64, 110), m.posOf(m.panels.items[p]).x);
+    try std.testing.expectEqual(@as(f64, 5), m.posOf(m.panels.items[p]).y);
 }
 
 test "construction lines: added named, clipped to a box, set by their locks, removed" {
@@ -18531,12 +18535,12 @@ test "construction lines: added named, clipped to a box, set by their locks, rem
     try testing.expectEqualStrings("Guide1", gs[g0].name);
     try testing.expectEqualStrings("Guide2", gs[g1].name);
     // The 45° line through the origin crosses a 10 mm box corner to corner.
-    const seg = gs[g0].clip(.{ .x0 = 0, .y0 = 0, .x1 = 10, .y1 = 10 }).?;
+    const seg = gs[g0].clip(m.posOf(gs[g0]), .{ .x0 = 0, .y0 = 0, .x1 = 10, .y1 = 10 }).?;
     try testing.expectApproxEqAbs(0, seg[0].x, 1e-9);
     try testing.expectApproxEqAbs(10, seg[1].y, 1e-9);
     // A horizontal one at y 1 misses a box above it.
-    try testing.expect(gs[g1].clip(.{ .x0 = 0, .y0 = 2, .x1 = 10, .y1 = 10 }) == null);
-    try testing.expectApproxEqAbs(1, gs[g1].distance(.{ .x = 100, .y = 2 }), 1e-9);
+    try testing.expect(gs[g1].clip(m.posOf(gs[g1]), .{ .x0 = 0, .y0 = 2, .x1 = 10, .y1 = 10 }) == null);
+    try testing.expectApproxEqAbs(1, gs[g1].distance(m.posOf(gs[g1]), .{ .x = 100, .y = 2 }), 1e-9);
     // Locked vertical: its angle is 90 whatever is given.
     try m.setGuide(0, g1, .{ .x = 5, .y = 1 }, 30, .vertical);
     try testing.expectEqual(@as(f64, 90), m.spaces.items[0].guides.items[g1].angle);
@@ -18656,7 +18660,7 @@ test "a sketch's caption shows in its panel: at its leader's end, with the base 
     const r = m.panels.items[p].regions.items[k];
     // At the leader's end (the sketch's 0,0 at 50,50).
     const e = try m.sketches.items[si].sketch.point(sc.end);
-    try std.testing.expectApproxEqAbs(50 + e.x - m.panels.items[p].origin.x, r.origin.x, 1e-6);
+    try std.testing.expectApproxEqAbs(50 + e.x - m.posOf(m.panels.items[p]).x, r.origin.x, 1e-6);
     // The base text.
     const f = m.trackFlow(.{ .panel = p }, k).?;
     try std.testing.expectEqual(1, f.items.items.len);
@@ -18703,7 +18707,7 @@ test "a caption's text and its leader's end are one system: either moved, the ot
     const cap = try m.addCaption(view, .{ .curve = g }, style, 4, 30);
     try constrain.solve(&m, std.testing.allocator, null);
     const sc = m.sketches.items[si].captions.items[0];
-    const at = m.spaces.items[home].sketch_views.items[0].at;
+    const at = m.posOf(m.spaces.items[home].sketch_views.items[0]);
     // Free to move: the leader follows.
     const fr = try constrain.freedom(std.testing.allocator, &m, m.regionsIn(cap.parent)[cap.region].id);
     try std.testing.expect(fr.x and fr.y);
@@ -19349,7 +19353,7 @@ test "a parameter linked to a sheet's cell: applied, again when the cell changes
 test "line art turns about its centre, or a point chosen, its drawing kept when the pivot moves" {
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
-    const p = try m.placePanel(.{ .name = "A", .w = 50, .h = 50 });
+    const p = try m.placePanel(.{ .name = "A", .w = 50, .h = 50 }, .{ .x = 0, .y = 0 });
     const i = try m.addArt(p, .{ .name = "art", .at = .{ .x = 10, .y = 5 }, .shapes = &.{} });
     try m.setArtTransform(p, i, .{ .rotate = 0.7, .skew_x = 0.2 });
     const q: geom.Point = .{ .x = 3, .y = -2 };
@@ -20213,8 +20217,8 @@ test "fallback extents: a reference plane seen from above, a group by its member
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     _ = try m.startCanvas(.mm);
-    const p = try m.placePanel(.{ .name = "A", .origin = .{ .x = 10, .y = 20 }, .w = 30, .h = 40 });
-    const q = try m.placePanel(.{ .name = "B", .origin = .{ .x = 50, .y = 0 }, .w = 10, .h = 10 });
+    const p = try m.placePanel(.{ .name = "A", .w = 30, .h = 40 }, .{ .x = 10, .y = 20 });
+    const q = try m.placePanel(.{ .name = "B", .w = 10, .h = 10 }, .{ .x = 50, .y = 0 });
     const g = try m.makeGroup(&.{ m.panels.items[p].id, m.panels.items[q].id }, "G");
     _ = try m.addRefPlane(0, .{ .origin = .{ 100, 100, 0 }, .size = 20 });
     _ = try m.giveUids();
