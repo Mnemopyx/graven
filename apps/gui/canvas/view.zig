@@ -358,7 +358,7 @@ fn drawFrameBound(area: dvui.Rect.Physical) void {
     doc.state.view.rect(area, b).stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = colour } });
     const corner = doc.state.view.toPx(area, .{ .x = b.x0, .y = b.y1 });
     const font = dvui.Font.theme(.body).larger(-1);
-    dvui.labelNoFmt(@src(), sp.name, .{}, .{
+    dvui.labelNoFmt(@src(), doc.state.model.nameOf(sp), .{}, .{
         .rect = canvas_insets.annotationRect(area, corner, font, 240),
         .padding = .{ .x = 0, .w = 0, .y = app.annotation_pad, .h = app.annotation_pad },
         .color_text = .{ .color = colour },

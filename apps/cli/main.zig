@@ -1091,7 +1091,7 @@ fn printChecks(init: std.process.Init, m: *const layout.Model, pi: usize, placed
     var arena_state: std.heap.ArenaAllocator = .init(init.gpa);
     defer arena_state.deinit();
     const a = arena_state.allocator();
-    const name = m.panels.items[pi].name;
+    const name = m.nameOf(m.panels.items[pi]);
     const t0 = std.Io.Clock.awake.now(init.io);
     var cache: layout.check.Cache = .init(init.gpa);
     defer cache.deinit();
@@ -1316,7 +1316,7 @@ fn exportDocument(init: std.process.Init, doc_path: []const u8, out_path: []cons
 
     var chosen: std.ArrayList(usize) = .empty;
     for (m.panels.items, 0..) |p, pi| {
-        if (opts.panel) |want| if (!std.mem.eql(u8, p.name, want)) continue;
+        if (opts.panel) |want| if (!std.mem.eql(u8, m.nameOf(p), want)) continue;
         try chosen.append(arena, pi);
     }
     if (chosen.items.len == 0) {
@@ -1325,7 +1325,7 @@ fn exportDocument(init: std.process.Init, doc_path: []const u8, out_path: []cons
     }
     const stem = out_path[0 .. out_path.len - ext.len];
     for (chosen.items) |pi| {
-        const name = m.panels.items[pi].name;
+        const name = m.nameOf(m.panels.items[pi]);
         const path = if (chosen.items.len == 1) out_path else blk: {
             const safe = try arena.dupe(u8, name);
             for (safe) |*c| if (c.* == '/' or c.* == '\\') {
@@ -1369,7 +1369,7 @@ fn reviewContrast(gpa: std.mem.Allocator, m: *layout.model.Model, labels: *layou
     const parents = m.panels.items.len + m.spaces.items.len;
     for (0..parents) |k| {
         const parent: layout.model.Parent = if (k < m.panels.items.len) .{ .panel = k } else .{ .space = k - m.panels.items.len };
-        const pname = if (k < m.panels.items.len) m.panels.items[k].name else m.spaces.items[k - m.panels.items.len].name;
+        const pname = if (k < m.panels.items.len) m.nameOf(m.panels.items[k]) else m.nameOf(m.spaces.items[k - m.panels.items.len]);
         var placed = layout.solve(gpa, m, parent, labels) catch continue;
         defer placed.deinit();
         for (placed.issues) |iss| {

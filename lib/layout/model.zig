@@ -633,7 +633,6 @@ pub const CanvasTable = struct {
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
-    name: []const u8 = "",
     /// Its name as files from before names were saved on core
     /// (2026-12-17) had it: read, never written (conversion).
     old_name: []const u8 = no_old_name,
@@ -653,8 +652,7 @@ pub const CanvasTable = struct {
     /// (2026-12-16) had it: read, never written (conversion).
     old_origin: geom.Point = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) },
 
-    pub const unsaved = .{"name"};
-    pub const file_names = .{ .old_origin = "origin", .old_name = "name" };
+        pub const file_names = .{ .old_origin = "origin", .old_name = "name" };
     /// The sheet columns and rows it shows, clipped to the sheet.
     pub fn span(t: CanvasTable, sh: *const LegendSheet) struct { col0: usize, cols: usize, row0: usize, rows: usize } {
         const all_cols = sh.columnCount() + 1;
@@ -1483,7 +1481,6 @@ pub const TileRegion = struct {
     /// (2026-12-16) had it: read, never written (conversion).
     old_origin: geom.Point = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) },
 
-    pub const unsaved = .{"name"};
     pub const file_names = .{ .old_origin = "origin", .old_name = "name" };
     pub const Kind = enum { region, track };
     pub const Side = enum { right, left };
@@ -1791,7 +1788,6 @@ pub const Space = struct {
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
-    name: []const u8 = "",
     /// Its name as files from before names were saved on core
     /// (2026-12-17) had it: read, never written (conversion).
     old_name: []const u8 = no_old_name,
@@ -1866,8 +1862,7 @@ pub const Space = struct {
     /// Whether it is an object's own space (a sketch's or a flow's), not
     /// the canvas or a frame.
 
-    pub const unsaved = .{"name"};
-    pub const file_names = .{ .old_name = "name" };
+        pub const file_names = .{ .old_name = "name" };
     pub fn own(sp: Space) bool {
         return sp.home != .none or sp.galley != .none;
     }
@@ -1906,7 +1901,6 @@ pub const Guide = struct {
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
-    name: []const u8 = "",
     /// Its name as files from before names were saved on core
     /// (2026-12-17) had it: read, never written (conversion).
     old_name: []const u8 = no_old_name,
@@ -1920,8 +1914,7 @@ pub const Guide = struct {
     /// (2026-12-16) had it: read, never written (conversion).
     old_at: geom.Point = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) },
 
-    pub const unsaved = .{"name"};
-    pub const file_names = .{ .old_at = "at", .old_name = "name" };
+        pub const file_names = .{ .old_at = "at", .old_name = "name" };
     /// Its unit direction.
     pub fn dir(g: Guide) geom.Point {
         const r = g.angle * std.math.pi / 180;
@@ -2039,7 +2032,6 @@ pub const Layer = struct {
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
-    name: []const u8 = "",
     /// Its name as files from before names were saved on core
     /// (2026-12-17) had it: read, never written (conversion).
     old_name: []const u8 = no_old_name,
@@ -2052,8 +2044,7 @@ pub const Layer = struct {
     old_blend: Blend = .normal,
     old_output: Output = .print,
     old_hidden: tags_.Tags = .{},
-    pub const unsaved = .{"name"};
-    pub const file_names = .{
+        pub const file_names = .{
         .old_visible = "visible",
         .old_locked = "locked",
         .old_opacity = "opacity",
@@ -2472,7 +2463,6 @@ pub const Generated = struct {
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
-    name: []const u8 = "",
     /// Its name as files from before names were saved on core
     /// (2026-12-17) had it: read, never written (conversion).
     old_name: []const u8 = no_old_name,
@@ -2485,8 +2475,7 @@ pub const Generated = struct {
     /// Where its origin (the result's own origin) sits in the space, mm.
     at: geom.Point = .{ .x = 0, .y = 0 },
 
-    pub const unsaved = .{"name"};
-    pub const file_names = .{ .old_name = "name" };
+        pub const file_names = .{ .old_name = "name" };
 };
 
 /// A 3D model (a `Reference3d`, read from its STEP file) placed in a
@@ -2503,7 +2492,6 @@ pub const PlacedModel = struct {
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
-    name: []const u8 = "",
     /// Its name as files from before names were saved on core
     /// (2026-12-17) had it: read, never written (conversion).
     old_name: []const u8 = no_old_name,
@@ -2535,8 +2523,7 @@ pub const PlacedModel = struct {
         return .{ .x0 = at.x - hw, .y0 = at.y - hh, .x1 = at.x + hw, .y1 = at.y + hh };
     }
 
-    pub const unsaved = .{"name"};
-    pub const file_names = .{ .old_layer = "layer", .old_at = "at", .old_name = "name" };
+        pub const file_names = .{ .old_layer = "layer", .old_at = "at", .old_name = "name" };
 };
 
 /// A sketch's profiles (its faces, as `FabSource.sketch` takes them) on
@@ -2553,7 +2540,6 @@ pub const Projection = struct {
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
-    name: []const u8 = "",
     /// Its name as files from before names were saved on core
     /// (2026-12-17) had it: read, never written (conversion).
     old_name: []const u8 = no_old_name,
@@ -2577,8 +2563,7 @@ pub const Projection = struct {
     /// colour or material; null: dropped.
     keep: ?FabColour = null,
 
-    pub const unsaved = .{"name"};
-    pub const file_names = .{ .old_name = "name" };
+        pub const file_names = .{ .old_name = "name" };
 };
 
 /// A reference plane in a space's 3D (the owner, 2026-12-09: "These
@@ -2596,18 +2581,11 @@ pub const RefPlane = struct {
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
     name: []const u8 = "",
-    /// Its name as files from before names were saved on core
-    /// (2026-12-17) had it: read, never written (conversion).
-    old_name: []const u8 = no_old_name,
     origin: [3]f64 = .{ 0, 0, 0 },
     x: [3]f64 = .{ 1, 0, 0 },
     y: [3]f64 = .{ 0, 1, 0 },
     /// Half its side as drawn, mm: how big it shows, nothing more.
     size: f64 = 15,
-
-
-    pub const unsaved = .{"name"};
-    pub const file_names = .{ .old_name = "name" };
     pub fn normal(p: RefPlane) [3]f64 {
         return .{ p.x[1] * p.y[2] - p.x[2] * p.y[1], p.x[2] * p.y[0] - p.x[0] * p.y[2], p.x[0] * p.y[1] - p.x[1] * p.y[0] };
     }
@@ -2683,7 +2661,6 @@ pub const Image = struct {
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
-    name: []const u8 = "",
     /// Its name as files from before names were saved on core
     /// (2026-12-17) had it: read, never written (conversion).
     old_name: []const u8 = no_old_name,
@@ -2728,8 +2705,7 @@ pub const Image = struct {
         return @as(f64, @floatFromInt(i.px_w)) / (i.w / 25.4);
     }
 
-    pub const unsaved = .{"name"};
-    pub const file_names = .{ .old_layer = "layer", .old_at = "at", .old_name = "name" };
+        pub const file_names = .{ .old_layer = "layer", .old_at = "at", .old_name = "name" };
 };
 
 /// How a figure's placement is bordered: a box round its ink at the
@@ -2783,7 +2759,6 @@ pub const FigurePlace = struct {
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
-    name: []const u8 = "",
     /// Its name as files from before names were saved on core
     /// (2026-12-17) had it: read, never written (conversion).
     old_name: []const u8 = no_old_name,
@@ -2818,8 +2793,7 @@ pub const FigurePlace = struct {
         return .{ .x0 = at.x - g, .y0 = at.y - g, .x1 = at.x + f.w + g, .y1 = at.y + f.h + g };
     }
 
-    pub const unsaved = .{"name"};
-    pub const file_names = .{ .old_layer = "layer", .old_at = "at", .old_name = "name" };
+        pub const file_names = .{ .old_layer = "layer", .old_at = "at", .old_name = "name" };
 };
 
 /// A new placement's margin, mm.
@@ -2861,7 +2835,6 @@ pub const Inset = struct {
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
-    name: []const u8 = "",
     /// Its name as files from before names were saved on core
     /// (2026-12-17) had it: read, never written (conversion).
     old_name: []const u8 = no_old_name,
@@ -2888,8 +2861,7 @@ pub const Inset = struct {
         return .{ .x = at.x + (q.x - corner.x) * v.scale, .y = at.y + (q.y - corner.y) * v.scale };
     }
 
-    pub const unsaved = .{"name"};
-    pub const file_names = .{ .old_layer = "layer", .old_at = "at", .old_name = "name" };
+        pub const file_names = .{ .old_layer = "layer", .old_at = "at", .old_name = "name" };
 };
 
 /// Where an object is: a panel, or one of a panel's labels, tracks
@@ -2911,14 +2883,12 @@ pub const Group = struct {
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
-    name: []const u8 = "",
     /// Its name as files from before names were saved on core
     /// (2026-12-17) had it: read, never written (conversion).
     old_name: []const u8 = no_old_name,
     members: std.ArrayList(ObjectId) = .empty,
 
-    pub const unsaved = .{"name"};
-    pub const file_names = .{ .old_name = "name" };
+        pub const file_names = .{ .old_name = "name" };
 };
 
 /// What a grid's instances are, as made: a part (a key, drawn as its
@@ -3054,7 +3024,6 @@ pub const Grid = struct {
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
-    name: []const u8 = "",
     /// Its name as files from before names were saved on core
     /// (2026-12-17) had it: read, never written (conversion).
     old_name: []const u8 = no_old_name,
@@ -3088,8 +3057,7 @@ pub const Grid = struct {
     stamps: std.ArrayList(Stamp) = .empty,
     instances: std.ArrayList(GridInstance) = .empty,
 
-    pub const unsaved = .{"name"};
-    pub const file_names = .{ .old_name = "name" };
+        pub const file_names = .{ .old_name = "name" };
 };
 
 /// A fold across a panel (plan 8): a straight line, upright at `at` mm
@@ -3161,7 +3129,6 @@ pub const Panel = struct {
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
-    name: []const u8 = "",
     /// Its name as files from before names were saved on core
     /// (2026-12-17) had it: read, never written (conversion).
     old_name: []const u8 = no_old_name,
@@ -3254,8 +3221,7 @@ pub const Panel = struct {
         return p.margins.inset(p.box(origin));
     }
 
-    pub const unsaved = .{"name"};
-    pub const file_names = .{ .old_layer = "layer", .old_origin = "origin", .old_name = "name" };
+        pub const file_names = .{ .old_layer = "layer", .old_origin = "origin", .old_name = "name" };
 };
 
 /// A part as made: a base of some thickness and a stack of layer
@@ -4365,7 +4331,8 @@ pub const Model = struct {
         if (m.spaces.items.len == 0) m.units = units;
         m.has_sheet = false;
         const ci = m.spaces.items.len;
-        try m.spaces.append(m.a(), .{ .id = m.newId(), .name = "Canvas" });
+        try m.spaces.append(m.a(), .{ .id = m.newId() });
+        try m.nameItem(&m.spaces.items[m.spaces.items.len - 1], "Canvas");
         try m.addBaseLayer(ci);
         m.revision += 1;
         return ci;
@@ -4438,6 +4405,8 @@ pub const Model = struct {
             try give(gpa, &seen, &pn.uid, &gave);
             // Tracks in panels: flows know them by it (`Flow.order`).
             for (pn.regions.items) |*r| try give(gpa, &seen, &r.uid, &gave);
+            for (pn.tables.items) |*t| try give(gpa, &seen, &t.uid, &gave);
+            for (pn.grids.items) |*g| try give(gpa, &seen, &g.uid, &gave);
         }
         return gave;
     }
@@ -4608,6 +4577,14 @@ pub const Model = struct {
         return m.logic.names.get(it.uid) orelse "";
     }
 
+    /// Names object `it` (a pointer to it) `s`, giving it its core ID
+    /// first when it has none yet (one just made). Within an action.
+    pub fn nameItem(m: *Model, it: anytype, s: []const u8) Allocator.Error!void {
+        if (comptime @typeInfo(@typeInfo(@TypeOf(it)).pointer.child) == .pointer) return m.nameItem(it.*, s);
+        if (it.uid == .none) it.uid = CoreId.fresh();
+        try m.setName(it.uid, s);
+    }
+
     /// Names object `uid` `s` (`logic.names`). Within an action.
     pub fn setName(m: *Model, uid: CoreId, s: []const u8) Allocator.Error!void {
         if (uid == .none) return;
@@ -4688,6 +4665,8 @@ pub const Model = struct {
         for (m.panels.items) |*pn| {
             try one(ctx, pn);
             for (pn.regions.items) |*r| try one(ctx, r);
+            for (pn.tables.items) |*t| try one(ctx, t);
+            for (pn.grids.items) |*g| try one(ctx, g);
         }
     }
 
@@ -5044,10 +5023,10 @@ pub const Model = struct {
         const id = m.newId();
         const uid = CoreId.fresh();
         try m.setPlace(uid, origin);
+        try m.setName(uid, name);
         try m.tableList(parent).append(m.a(), .{
             .id = id,
             .uid = uid,
-            .name = try m.a().dupe(u8, name),
             .width = width,
             .table = .{ .name = "", .pen = pen },
             .source = .{ .sheet = sheet },
@@ -5058,7 +5037,7 @@ pub const Model = struct {
     }
 
     /// Sets table `id` on `parent` to `to` (its ID kept).
-    pub fn setCanvasTable(m: *Model, parent: Parent, id: ObjectId, to: CanvasTable, origin: geom.Point) Error!void {
+    pub fn setCanvasTable(m: *Model, parent: Parent, id: ObjectId, to: CanvasTable, origin: geom.Point, name: []const u8) Error!void {
         const al = m.a();
         for (m.tableList(parent).items) |*t| if (t.id == id) {
             const uid = t.uid;
@@ -5067,7 +5046,7 @@ pub const Model = struct {
             if (t.uid == .none) _ = try m.giveUids();
             try m.setPlace(t.uid, origin);
             t.id = id;
-            t.name = try al.dupe(u8, to.name);
+            try m.setName(t.uid, name);
             t.table.columns = try al.dupe(TableColumn, to.table.columns);
             t.table.rows = try al.dupe(f64, to.table.rows);
             t.alignments = try al.dupe(Align, to.alignments);
@@ -5174,8 +5153,8 @@ pub const Model = struct {
     /// `parent`'s name.
     pub fn parentName(m: *const Model, parent: Parent) []const u8 {
         return switch (parent) {
-            .space => |i| m.spaces.items[i].name,
-            .panel => |i| m.panels.items[i].name,
+            .space => |i| m.nameOf(m.spaces.items[i]),
+            .panel => |i| m.nameOf(m.panels.items[i]),
         };
     }
 
@@ -5214,7 +5193,8 @@ pub const Model = struct {
         const sid = m.spaces.items.len;
         const id = m.newId();
         const owned = try m.a().dupe(u8, name);
-        try m.spaces.append(m.a(), .{ .id = id, .name = owned, .bound = edge });
+        try m.spaces.append(m.a(), .{ .id = id, .bound = edge });
+        try m.nameItem(&m.spaces.items[m.spaces.items.len - 1], owned);
         try m.addBaseLayer(sid);
         m.revision += 1;
         return sid;
@@ -5297,22 +5277,22 @@ pub const Model = struct {
     pub fn nameTaken(m: *const Model, c: Container, name: []const u8) bool {
         const eq = std.mem.eql;
         switch (c) {
-            .spaces => for (m.spaces.items) |sp| if (eq(u8, sp.name, name)) return true,
+            .spaces => for (m.spaces.items) |sp| if (eq(u8, m.nameOf(sp), name)) return true,
             .space => |sid| {
-                for (m.panels.items) |p| if (p.space == sid and eq(u8, p.name, name)) return true;
+                for (m.panels.items) |p| if (p.space == sid and eq(u8, m.nameOf(p), name)) return true;
                 if (m.spaceIndex(sid)) |si| {
                     const sp = m.spaces.items[si];
                     for (sp.regions.items) |r| if (eq(u8, m.nameOf(r), name)) return true;
-                    for (sp.grids.items) |g| if (eq(u8, g.name, name)) return true;
-                    for (sp.layers.items) |l| if (eq(u8, l.name, name)) return true;
-                    for (sp.groups.items) |g| if (eq(u8, g.name, name)) return true;
-                    for (sp.images.items) |im| if (eq(u8, im.name, name)) return true;
+                    for (sp.grids.items) |g| if (eq(u8, m.nameOf(g), name)) return true;
+                    for (sp.layers.items) |l| if (eq(u8, m.nameOf(l), name)) return true;
+                    for (sp.groups.items) |g| if (eq(u8, m.nameOf(g), name)) return true;
+                    for (sp.images.items) |im| if (eq(u8, m.nameOf(im), name)) return true;
                 }
             },
             .panel => |pi| if (pi < m.panels.items.len) {
                 const p = m.panels.items[pi];
                 for (p.regions.items) |r| if (eq(u8, m.nameOf(r), name)) return true;
-                for (p.grids.items) |g| if (eq(u8, g.name, name)) return true;
+                for (p.grids.items) |g| if (eq(u8, m.nameOf(g), name)) return true;
                 for (p.art.items) |a_| if (eq(u8, a_.name, name)) return true;
             },
             .fab => |pi| if (pi < m.panels.items.len) {
@@ -5438,8 +5418,8 @@ pub const Model = struct {
     fn resolveFirst(m: *const Model, name: []const u8) ?Ref {
         const eq = std.mem.eql;
         // A sketch's own space goes by its sketch's name, not its own.
-        for (m.spaces.items, 0..) |sp, i| if (!sp.own() and eq(u8, sp.name, name)) return .{ .space = i };
-        for (m.panels.items, 0..) |p, i| if (eq(u8, p.name, name)) return .{ .panel = i };
+        for (m.spaces.items, 0..) |sp, i| if (!sp.own() and eq(u8, m.nameOf(sp), name)) return .{ .space = i };
+        for (m.panels.items, 0..) |p, i| if (eq(u8, m.nameOf(p), name)) return .{ .panel = i };
         for (collection_names) |c| if (eq(u8, c[0], name)) return .{ .collection = c[1] };
         for (collection_names) |c| if (m.resolveIn(.{ .collection = c[1] }, name)) |r| return r;
         return null;
@@ -5450,15 +5430,15 @@ pub const Model = struct {
         switch (at) {
             .space => |si| {
                 const sp = m.spaces.items[si];
-                for (m.panels.items, 0..) |p, i| if (p.space == sp.id and eq(u8, p.name, name)) return .{ .panel = i };
+                for (m.panels.items, 0..) |p, i| if (p.space == sp.id and eq(u8, m.nameOf(p), name)) return .{ .panel = i };
                 for (sp.regions.items, 0..) |r, i| if (eq(u8, m.nameOf(r), name)) return .{ .region = .{ .parent = .{ .space = si }, .region = i } };
-                for (sp.grids.items, 0..) |g, i| if (eq(u8, g.name, name)) return .{ .grid = .{ .parent = .{ .space = si }, .index = i } };
+                for (sp.grids.items, 0..) |g, i| if (eq(u8, m.nameOf(g), name)) return .{ .grid = .{ .parent = .{ .space = si }, .index = i } };
                 return null;
             },
             .panel => |pi| {
                 const p = m.panels.items[pi];
                 for (p.regions.items, 0..) |r, i| if (eq(u8, m.nameOf(r), name)) return .{ .region = .{ .parent = .{ .panel = pi }, .region = i } };
-                for (p.grids.items, 0..) |g, i| if (eq(u8, g.name, name)) return .{ .grid = .{ .parent = .{ .panel = pi }, .index = i } };
+                for (p.grids.items, 0..) |g, i| if (eq(u8, m.nameOf(g), name)) return .{ .grid = .{ .parent = .{ .panel = pi }, .index = i } };
                 for (p.art.items, 0..) |a_, i| if (eq(u8, a_.name, name)) return .{ .art = .{ .panel = pi, .index = i } };
                 return null;
             },
@@ -5587,7 +5567,8 @@ pub const Model = struct {
         const space = m.spaceOfId(ids[0]) orelse return error.NoSuchItem;
         for (ids) |id| if (m.spaceOfId(id) != space) return error.NoSuchItem;
         const gid = m.newId();
-        var g: Group = .{ .id = gid, .name = try m.a().dupe(u8, name) };
+        var g: Group = .{ .id = gid };
+        try m.nameItem(&g, name);
         try g.members.appendSlice(m.a(), ids);
         // Out of their old group, which holds the new one instead.
         const parent = m.parentGroup(ids[0]);
@@ -5689,7 +5670,7 @@ pub const Model = struct {
         for (ids) |id| if (m.spaceOfId(id) != from) return error.NoSuchItem;
         if (from == dest and !copy) return error.NoSuchItem;
         var name_buf: [96]u8 = undefined;
-        const gname = std.fmt.bufPrint(&name_buf, "from {s}", .{m.spaces.items[from].name}) catch "moved";
+        const gname = std.fmt.bufPrint(&name_buf, "from {s}", .{m.nameOf(m.spaces.items[from])}) catch "moved";
 
         // The constraint group: what is constrained to anything going comes
         // too (and what is constrained to that), so the layout holds.
@@ -5797,7 +5778,8 @@ pub const Model = struct {
             }
         }
         const gid = m.newId();
-        var g: Group = .{ .id = gid, .name = try m.a().dupe(u8, gname) };
+        var g: Group = .{ .id = gid };
+        try m.nameItem(&g, gname);
         try g.members.appendSlice(m.a(), arrived.items);
         try m.spaces.items[dest].groups.append(m.a(), g);
         m.revision += 1;
@@ -5833,7 +5815,8 @@ pub const Model = struct {
             for (g.members.items) |mb| try members.append(m.a(), try m.carry(mb, dest, copy, pairs));
             if (copy) {
                 const nid = m.newId();
-                try m.spaces.items[dest].groups.append(m.a(), .{ .id = nid, .name = try m.a().dupe(u8, g.name), .members = members });
+                try m.spaces.items[dest].groups.append(m.a(), .{ .id = nid, .members = members });
+                try m.nameItem(&m.spaces.items[dest].groups.items[m.spaces.items[dest].groups.items.len - 1], m.nameOf(g));
                 return nid;
             }
             // The group itself moves: out of the source's list, into dest's.
@@ -5931,7 +5914,8 @@ pub const Model = struct {
         const p = m.panels.items[pi];
         var c = p;
         c.id = m.newId();
-        c.name = try m.a().dupe(u8, p.name);
+        // Its name (and place) come with its core ID: `giveUids` gives
+        // the copy its own and copies them over.
         c.regions = .empty;
         c.art = .empty;
         for (p.regions.items) |r| try c.regions.append(m.a(), try m.copyRegion(r));
@@ -5980,12 +5964,12 @@ pub const Model = struct {
     }
 
     pub fn addPanel(m: *Model, name: []const u8, w: f64, h: f64) Error!usize {
-        return m.placePanel(.{ .name = name, .w = w, .h = h }, .{ .x = 0, .y = 0 });
+        return m.placePanel(name, .{ .w = w, .h = h }, .{ .x = 0, .y = 0 });
     }
 
     /// Adds a panel on the worksheet: its name, size, origin and whether
     /// the name is the app's choice are taken from `panel`.
-    pub fn placePanel(m: *Model, panel: Panel, origin: geom.Point) Error!usize {
+    pub fn placePanel(m: *Model, name: []const u8, panel: Panel, origin: geom.Point) Error!usize {
         if (!(panel.w > 0 and panel.h > 0)) return error.BadSize;
         // It may hang past the sheet's edge (it is flagged), but not lie
         // off it.
@@ -5994,7 +5978,7 @@ pub const Model = struct {
         p.id = m.newId();
         p.uid = CoreId.fresh();
         try m.setPlace(p.uid, origin);
-        p.name = try m.a().dupe(u8, panel.name);
+        try m.setName(p.uid, name);
         p.regions = .empty;
         p.art = .empty;
         // On a canvas, a panel given no space goes on the canvas.
@@ -6114,7 +6098,7 @@ pub const Model = struct {
     pub fn renamePanel(m: *Model, panel: usize, name: []const u8) Error!void {
         if (panel >= m.panels.items.len) return error.NoSuchItem;
         if (name.len == 0) return error.BadValue;
-        m.panels.items[panel].name = try m.a().dupe(u8, name);
+        try m.nameItem(&m.panels.items[panel], name);
         if (@hasField(Panel, "default_name")) m.panels.items[panel].default_name = false;
         m.revision += 1;
     }
@@ -6224,7 +6208,8 @@ pub const Model = struct {
 
     fn addBaseLayer(m: *Model, space: usize) Error!void {
         const id = m.newId();
-        try m.spaces.items[space].layers.append(m.a(), .{ .id = id, .name = "Layer1" });
+        try m.spaces.items[space].layers.append(m.a(), .{ .id = id });
+        try m.nameItem(&m.spaces.items[space].layers.items[m.spaces.items[space].layers.items.len - 1], "Layer1");
         m.spaces.items[space].base_layer = id;
     }
 
@@ -6232,7 +6217,8 @@ pub const Model = struct {
     pub fn addLayer(m: *Model, space: usize, name: []const u8) Error!usize {
         if (space >= m.spaces.items.len) return error.NoSuchItem;
         const list = &m.spaces.items[space].layers;
-        try list.append(m.a(), .{ .id = m.newId(), .name = try m.a().dupe(u8, name) });
+        try list.append(m.a(), .{ .id = m.newId() });
+        try m.nameItem(&list.items[list.items.len - 1], name);
         m.revision += 1;
         return list.items.len - 1;
     }
@@ -6278,7 +6264,7 @@ pub const Model = struct {
         const list = m.spaces.items[space].layers.items;
         if (index >= list.len) return error.NoSuchLayer;
         if (!(look.opacity >= 0 and look.opacity <= 1)) return error.BadSize;
-        if (!std.mem.eql(u8, name, list[index].name)) list[index].name = try m.a().dupe(u8, name);
+        if (!std.mem.eql(u8, name, m.nameOf(list[index]))) try m.nameItem(&list[index], name);
         _ = try m.giveUids();
         m.logic.looks.set(m.a(), list[index].uid, look) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
@@ -6386,10 +6372,10 @@ pub const Model = struct {
         const list = &m.spaces.items[space].images;
         const uid = CoreId.fresh();
         try m.setPlace(uid, .{ .x = box.x0, .y = box.y0 });
+        try m.setName(uid, name);
         try list.append(m.a(), .{
             .id = m.newId(),
             .uid = uid,
-            .name = try m.a().dupe(u8, name),
             .w = box.x1 - box.x0,
             .h = box.y1 - box.y0,
             .px_w = px_w,
@@ -6428,14 +6414,15 @@ pub const Model = struct {
         const name = while (true) : (n += 1) {
             const cand = std.fmt.bufPrint(&nb, "Guide{d}", .{n}) catch "Guide";
             const taken = for (list.items) |g| {
-                if (std.mem.eql(u8, g.name, cand)) break true;
+                if (std.mem.eql(u8, m.nameOf(g), cand)) break true;
             } else false;
             if (!taken) break cand;
         };
         var deg = @mod(angle, 180);
         if (deg < 0) deg += 180;
         const uid = CoreId.fresh();
-        try list.append(m.a(), .{ .id = m.newId(), .uid = uid, .name = try m.a().dupe(u8, name), .angle = deg });
+        try list.append(m.a(), .{ .id = m.newId(), .uid = uid, .angle = deg });
+        try m.nameItem(&list.items[list.items.len - 1], name);
         try m.setPlace(uid, at);
         m.revision += 1;
         return list.items.len - 1;
@@ -6482,10 +6469,10 @@ pub const Model = struct {
         const list = &m.spaces.items[space].figure_places;
         const uid = CoreId.fresh();
         try m.setPlace(uid, at);
+        try m.setName(uid, f.name);
         try list.append(m.a(), .{
             .id = m.newId(),
             .uid = uid,
-            .name = try m.a().dupe(u8, f.name),
             .figure = f.id,
             .w = w,
             .h = w * fb.height() / fb.width(),
@@ -6624,7 +6611,8 @@ pub const Model = struct {
         const sk = try m.sketchAt(index);
         if (m.homeOf(sk.id)) |si| return si;
         const sid = m.spaces.items.len;
-        try m.spaces.append(m.a(), .{ .id = m.newId(), .name = try m.a().dupe(u8, sk.name), .home = sk.id });
+        try m.spaces.append(m.a(), .{ .id = m.newId(), .home = sk.id });
+        try m.nameItem(&m.spaces.items[m.spaces.items.len - 1], sk.name);
         try m.addBaseLayer(sid);
         try m.spaces.items[sid].sketch_views.append(m.a(), .{ .id = m.newId(), .sketch = sk.id });
         m.revision += 1;
@@ -6832,7 +6820,8 @@ pub const Model = struct {
         var k: usize = 2;
         while (m.generatedByName(n) != null) : (k += 1) n = std.fmt.bufPrint(&buf, "{s} {d}", .{ name, k }) catch return error.BadValue;
         const id = m.newId();
-        try m.spaces.items[space].generated.append(al, .{ .id = id, .name = try al.dupe(u8, n), .extension = try al.dupe(u8, extension), .operation = try al.dupe(u8, operation), .args = try al.dupe(u8, args), .at = at });
+        try m.spaces.items[space].generated.append(al, .{ .id = id, .extension = try al.dupe(u8, extension), .operation = try al.dupe(u8, operation), .args = try al.dupe(u8, args), .at = at });
+        try m.nameItem(&m.spaces.items[space].generated.items[m.spaces.items[space].generated.items.len - 1], n);
         m.revision += 1;
         return id;
     }
@@ -6861,13 +6850,13 @@ pub const Model = struct {
         try checkProjection(p);
         const al = m.a();
         var buf: [128]u8 = undefined;
-        const base = if (p.name.len > 0) p.name else "Projection";
+        const base = if (m.nameOf(p).len > 0) m.nameOf(p) else "Projection";
         var n = base;
         var k: usize = 2;
         while (m.projectionByName(n) != null) : (k += 1) n = std.fmt.bufPrint(&buf, "{s} {d}", .{ base, k }) catch return error.BadValue;
         var q = p;
         q.id = m.newId();
-        q.name = try al.dupe(u8, n);
+        try m.nameItem(&q, n);
         q.targets = try al.dupe(ObjectId, p.targets);
         if (p.keep) |kc| q.keep = .{ .name = try al.dupe(u8, kc.name), .color = kc.color };
         try m.spaces.items[space].projections.append(al, q);
@@ -6883,7 +6872,7 @@ pub const Model = struct {
         const al = m.a();
         var q = p;
         q.id = at.id;
-        q.name = at.name;
+        try m.nameItem(&q, m.nameOf(at));
         q.targets = try al.dupe(ObjectId, p.targets);
         if (p.keep) |kc| q.keep = .{ .name = try al.dupe(u8, kc.name), .color = kc.color };
         at.* = q;
@@ -7028,7 +7017,7 @@ pub const Model = struct {
     }
 
     pub fn projectionByName(m: *const Model, name: []const u8) ?ObjectId {
-        for (m.spaces.items) |sp| for (sp.projections.items) |p| if (std.mem.eql(u8, p.name, name)) return p.id;
+        for (m.spaces.items) |sp| for (sp.projections.items) |p| if (std.mem.eql(u8, m.nameOf(p), name)) return p.id;
         return null;
     }
 
@@ -7059,7 +7048,8 @@ pub const Model = struct {
         const id = m.newId();
         const uid = CoreId.fresh();
         try m.setPlace(uid, at);
-        try m.spaces.items[space].models.append(al, .{ .id = id, .uid = uid, .name = try al.dupe(u8, n), .reference = reference, .turn = turn, .foot = foot });
+        try m.spaces.items[space].models.append(al, .{ .id = id, .uid = uid, .reference = reference, .turn = turn, .foot = foot });
+        try m.nameItem(&m.spaces.items[space].models.items[m.spaces.items[space].models.items.len - 1], n);
         m.revision += 1;
         return id;
     }
@@ -7077,12 +7067,12 @@ pub const Model = struct {
 
     /// Placed model `id` changed: where it stands, its turn, its name,
     /// its footprint (its reference stays; its layer: `setPlacedModelLayer`).
-    pub fn setPlacedModel(m: *Model, id: ObjectId, p: PlacedModel, at: geom.Point) Error!void {
+    pub fn setPlacedModel(m: *Model, id: ObjectId, p: PlacedModel, at: geom.Point, name: []const u8) Error!void {
         const cur = m.placedModelPtr(id) orelse return error.NoSuchObject;
-        if (p.name.len == 0 or !std.math.isFinite(at.x) or !std.math.isFinite(at.y) or !std.math.isFinite(p.turn)) return error.BadValue;
-        if (m.placedModelByName(p.name)) |o| if (o != id) return error.BadValue;
+        if (name.len == 0 or !std.math.isFinite(at.x) or !std.math.isFinite(at.y) or !std.math.isFinite(p.turn)) return error.BadValue;
+        if (m.placedModelByName(name)) |o| if (o != id) return error.BadValue;
         var c = cur.*;
-        c.name = try m.a().dupe(u8, p.name);
+        try m.nameItem(&c, name);
         c.turn = p.turn;
         c.foot = p.foot;
         cur.* = c;
@@ -7106,7 +7096,7 @@ pub const Model = struct {
     }
 
     pub fn placedModelByName(m: *const Model, name: []const u8) ?ObjectId {
-        for (m.spaces.items) |sp| for (sp.models.items) |g| if (std.mem.eql(u8, g.name, name)) return g.id;
+        for (m.spaces.items) |sp| for (sp.models.items) |g| if (std.mem.eql(u8, m.nameOf(g), name)) return g.id;
         return null;
     }
 
@@ -7125,7 +7115,7 @@ pub const Model = struct {
     }
 
     pub fn generatedByName(m: *const Model, name: []const u8) ?ObjectId {
-        for (m.spaces.items) |sp| for (sp.generated.items) |g| if (std.mem.eql(u8, g.name, name)) return g.id;
+        for (m.spaces.items) |sp| for (sp.generated.items) |g| if (std.mem.eql(u8, m.nameOf(g), name)) return g.id;
         return null;
     }
 
@@ -7201,7 +7191,7 @@ pub const Model = struct {
         m.figures.items[index].name = n;
         m.figures.items[index].default_name = false;
         for (m.spaces.items) |*sp| for (sp.figure_places.items) |*fp| {
-            if (fp.figure == id) fp.name = n;
+            if (fp.figure == id) try m.nameItem(&fp, n);
         };
         for (m.panels.items) |*p| for (p.art.items) |*x| {
             if (x.figure == id) x.name = n;
@@ -7408,7 +7398,6 @@ pub const Model = struct {
         const name = m.nextPanelName(&name_buf, m.spaces.items[space].id, "Panel");
         var p: Panel = .{
             .id = m.newId(),
-            .name = try m.a().dupe(u8, name),
             .default_name = true,
             .space = m.spaces.items[space].id,
             .w = 1,
@@ -7422,6 +7411,7 @@ pub const Model = struct {
         var edge_art = edge.art;
         edge_art.id = m.newId();
         p.uid = CoreId.fresh();
+        try m.setName(p.uid, name);
         try m.setPlace(p.uid, .{ .x = m.posOf(v).x + edge.min.x, .y = m.posOf(v).y + edge.min.y });
         p.w = edge.w;
         p.h = edge.h;
@@ -7862,7 +7852,7 @@ pub const Model = struct {
         }
         var name_buf: [32]u8 = undefined;
         const name = m.freshName(&name_buf, m.containerOf(parent), "Grid fill");
-        g.name = try m.a().dupe(u8, name);
+        try m.nameItem(&g, name);
     }
 
     /// Grid `gi`'s point (0, 0), mm in its parent's frame (an array's from
@@ -8021,10 +8011,10 @@ pub const Model = struct {
         const name = m.nextPanelName(&name_buf, m.spaces.items[space].id, label);
         const puid = CoreId.fresh();
         try m.setPlace(puid, .{ .x = b.x0, .y = b.y0 });
+        try m.setName(puid, name);
         try m.panels.append(m.a(), .{
             .id = m.newId(),
             .uid = puid,
-            .name = try m.a().dupe(u8, name),
             .default_name = true,
             .space = m.spaces.items[space].id,
             .w = b.width(),
@@ -8092,7 +8082,7 @@ pub const Model = struct {
         if (p.default_name) {
             var buf: [64]u8 = undefined;
             const name = m.nextPanelName(&buf, p.space, if (on) "Panel" else "Shape");
-            m.panels.items[panel].name = try m.a().dupe(u8, name);
+            try m.nameItem(&m.panels.items[panel], name);
         }
         // Back to a shape: no plan makes it.
         if (!on) {
@@ -8263,7 +8253,8 @@ pub const Model = struct {
         var name_buf: [32]u8 = undefined;
         const name = m.freshName(&name_buf, m.containerOf(parent), "Grid");
         const list = m.gridList(parent);
-        try list.append(m.a(), .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .default_name = true, .origin = origin, .shape = shape });
+        try list.append(m.a(), .{ .id = m.newId(), .default_name = true, .origin = origin, .shape = shape });
+        try m.nameItem(&list.items[list.items.len - 1], name);
         m.revision += 1;
         return list.items.len - 1;
     }
@@ -9883,7 +9874,7 @@ pub const Model = struct {
             for (m.gridsIn(pi)) |g| {
                 list.clearRetainingCapacity();
                 m.gridNumbers(al, g, &list) catch return null;
-                for (list.items) |x| if (x.tile == t) return .{ .container = g.id, .name = g.name, .n = x.n };
+                for (list.items) |x| if (x.tile == t) return .{ .container = g.id, .name = m.nameOf(g), .n = x.n };
             }
             list.clearRetainingCapacity();
             m.trackNumbers(al, pi, &list) catch return null;
@@ -12852,11 +12843,12 @@ pub const Model = struct {
         if (!(scale > 0)) return error.BadSize;
         if (m.viewWouldCycle(host, source)) return error.ViewCycle;
         var buf: [96]u8 = undefined;
-        const name = std.fmt.bufPrint(&buf, "View of {s}", .{m.spaces.items[source].name}) catch "View";
+        const name = std.fmt.bufPrint(&buf, "View of {s}", .{m.nameOf(m.spaces.items[source])}) catch "View";
         const list = &m.spaces.items[host].views;
         const uid = CoreId.fresh();
         try m.setPlace(uid, at);
-        try list.append(m.a(), .{ .id = m.newId(), .uid = uid, .name = try m.a().dupe(u8, name), .source = m.spaces.items[source].id, .scale = scale });
+        try list.append(m.a(), .{ .id = m.newId(), .uid = uid, .source = m.spaces.items[source].id, .scale = scale });
+        try m.nameItem(&list.items[list.items.len - 1], name);
         m.revision += 1;
         return list.items.len - 1;
     }
@@ -13484,7 +13476,8 @@ pub const Model = struct {
         if (!(w > 0 and h > 0)) return error.BadSize;
         if (m.canvasIndex() == null) return error.NoRoom;
         const sid = m.spaces.items.len;
-        try m.spaces.append(m.a(), .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .bound = .{ .x0 = 0, .y0 = 0, .x1 = w, .y1 = h }, .page_layout = .{ .w = w, .h = h } });
+        try m.spaces.append(m.a(), .{ .id = m.newId(), .bound = .{ .x0 = 0, .y0 = 0, .x1 = w, .y1 = h }, .page_layout = .{ .w = w, .h = h } });
+        try m.nameItem(&m.spaces.items[m.spaces.items.len - 1], name);
         try m.addBaseLayer(sid);
         m.revision += 1;
         return sid;
@@ -13734,7 +13727,8 @@ pub const Model = struct {
         const sid = m.spaces.items.len;
         var nb: [160]u8 = undefined;
         const name = std.fmt.bufPrint(&nb, "{s}, page {d}", .{ ar.name, number }) catch "Page";
-        try m.spaces.append(m.a(), .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .bound = lay.bound orelse .{ .x0 = 0, .y0 = 0, .x1 = pl.w, .y1 = pl.h }, .page = .{ .article = ar.id, .number = number } });
+        try m.spaces.append(m.a(), .{ .id = m.newId(), .bound = lay.bound orelse .{ .x0 = 0, .y0 = 0, .x1 = pl.w, .y1 = pl.h }, .page = .{ .article = ar.id, .number = number } });
+        try m.nameItem(&m.spaces.items[m.spaces.items.len - 1], name);
         try m.addBaseLayer(sid);
         const parent: Parent = .{ .space = sid };
         // The flow's tracks before this page's: its body tracks go after
@@ -13770,7 +13764,8 @@ pub const Model = struct {
             const sid = m.spaces.items.len;
             var nb: [160]u8 = undefined;
             const name = std.fmt.bufPrint(&nb, "{s}: pages", .{ar.name}) catch "Pages";
-            try m.spaces.append(m.a(), .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .pages_of = ar.id });
+            try m.spaces.append(m.a(), .{ .id = m.newId(), .pages_of = ar.id });
+            try m.nameItem(&m.spaces.items[m.spaces.items.len - 1], name);
             try m.addBaseLayer(sid);
             break :blk sid;
         };
@@ -13791,11 +13786,10 @@ pub const Model = struct {
                 break :blk spread * (2 * w + gap) + (if (left) 0 else w);
             } else (n - 1) * (w + gap);
             var nb: [64]u8 = undefined;
-            try m.spaces.items[si].views.append(m.a(), .{ .id = m.newId(), .name = try m.a().dupe(u8, std.fmt.bufPrint(&nb, "Page {d}", .{number}) catch "Page"), .uid = blk: {
-                const u = CoreId.fresh();
-                try m.setPlace(u, .{ .x = x, .y = 0 });
-                break :blk u;
-            }, .source = m.spaces.items[pi].id, .window = b });
+            const vuid = CoreId.fresh();
+            try m.setPlace(vuid, .{ .x = x, .y = 0 });
+            try m.setName(vuid, std.fmt.bufPrint(&nb, "Page {d}", .{number}) catch "Page");
+            try m.spaces.items[si].views.append(m.a(), .{ .id = m.newId(), .uid = vuid, .source = m.spaces.items[pi].id, .window = b });
         }
         m.revision += 1;
     }
@@ -13854,7 +13848,8 @@ pub const Model = struct {
         if (!(pitch > 0)) return error.BadSize;
         const f = m.flows.items[fi];
         const sid = m.spaces.items.len;
-        try m.spaces.append(m.a(), .{ .id = m.newId(), .name = try m.a().dupe(u8, f.name), .galley = id });
+        try m.spaces.append(m.a(), .{ .id = m.newId(), .galley = id });
+        try m.nameItem(&m.spaces.items[m.spaces.items.len - 1], f.name);
         // Content alone (the owner, 2026-12-05): none of the editor's
         // layers (grid, axes, checks, construction, flow marks).
         for (std.enums.values(Overlay)) |w| {
@@ -17500,10 +17495,10 @@ test "panels may hang off the sheet, flagged, but keep a grip on it; a smaller s
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     // A2 landscape is 594 wide: a 700 mm panel hangs off, but is placed.
-    const big = try m.placePanel(.{ .name = "big", .w = 700, .h = 100 }, .{ .x = 0, .y = 0 });
+    const big = try m.placePanel("big", .{ .w = 700, .h = 100 }, .{ .x = 0, .y = 0 });
     try std.testing.expect(!m.compliant(big));
-    try std.testing.expectError(error.OffSheet, m.placePanel(.{ .name = "away", .w = 50, .h = 50 }, .{ .x = 600, .y = 10 }));
-    const p = try m.placePanel(.{ .name = "P", .w = 150, .h = 100 }, .{ .x = 400, .y = 10 });
+    try std.testing.expectError(error.OffSheet, m.placePanel("away", .{ .w = 50, .h = 50 }, .{ .x = 600, .y = 10 }));
+    const p = try m.placePanel("P", .{ .w = 150, .h = 100 }, .{ .x = 400, .y = 10 });
     // Past the right edge: allowed, and flagged.
     try m.movePanel(p, .{ .x = 500, .y = 10 });
     try std.testing.expect(!m.compliant(p));
@@ -17525,12 +17520,12 @@ test "panels may hang off the sheet, flagged, but keep a grip on it; a smaller s
 test "removing a panel removes its tiles and frees their designators" {
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
-    _ = try m.placePanel(.{ .name = "A", .w = 50, .h = 50 }, .{ .x = 0, .y = 0 });
-    const b = try m.placePanel(.{ .name = "B", .w = 50, .h = 50 }, .{ .x = 100, .y = 0 });
+    _ = try m.placePanel("A", .{ .w = 50, .h = 50 }, .{ .x = 0, .y = 0 });
+    const b = try m.placePanel("B", .{ .w = 50, .h = 50 }, .{ .x = 100, .y = 0 });
     const r = try m.addRegion(.{ .panel = b }, "row", .{ .w = 2, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
     try m.place(.{ .panel = b }, r, null, .{ .what = .{ .tile = try m.addTile(.{ .designator = "K1" }) } });
     m.removePanel(0);
-    try std.testing.expectEqualStrings("B", m.panels.items[0].name);
+    try std.testing.expectEqualStrings("B", m.nameOf(m.panels.items[0]));
     m.removePanel(0);
     try std.testing.expectEqual(0, m.panels.items.len);
     try std.testing.expect(m.findTile("K1") == null);
@@ -17785,7 +17780,7 @@ test "a canvas: units chosen up front, no sheet; it holds containers, never cont
     try std.testing.expectEqual(Member{ .region = .{ .parent = c, .index = r } }, m.locate(m.regionsIn(c)[r].id).?);
     try std.testing.expectEqual(ci, m.spaceOfId(m.regionsIn(c)[r].id).?);
     // A panel too can go anywhere: there is no sheet to keep to.
-    const p = try m.placePanel(.{ .name = "Part", .w = 50, .h = 20 }, .{ .x = 5000, .y = -5000 });
+    const p = try m.placePanel("Part", .{ .w = 50, .h = 20 }, .{ .x = 5000, .y = -5000 });
     try std.testing.expect(m.compliant(p));
     m.setCanvasUnits(.mm);
     try std.testing.expectEqual(Units.mm, m.units);
@@ -17798,7 +17793,7 @@ test "frames are spaces: moving keeps coordinates and IDs, and arrives as one gr
     const c: Parent = .{ .space = try m.startCanvas(.mm) };
     // On the canvas: a panel holding line art, and a track set straight
     // on the canvas.
-    const p = try m.placePanel(.{ .name = "Front", .w = 50, .h = 30 }, .{ .x = 10, .y = 10 });
+    const p = try m.placePanel("Front", .{ .w = 50, .h = 30 }, .{ .x = 10, .y = 10 });
     _ = try testDot(&m, p, "Dot", .{ .x = 5, .y = 8 });
     const key = try m.addPrototype(.{ .name = "key", .unit = 10 });
     const r = try m.addTracks(c, .{ .name = "keys", .origin = .{ .x = 100, .y = 50 }, .prototype = key, .count = 1, .length = 3, .pitch = 10 });
@@ -17820,7 +17815,7 @@ test "frames are spaces: moving keeps coordinates and IDs, and arrives as one gr
     try std.testing.expectError(error.NoRoom, m.moveToSpace(&.{m.panels.items[p].art.items[0].id}, 0));
     // One group, named after where it came from; one move places all.
     const group = m.group(g).?;
-    try std.testing.expectEqualStrings("from Canvas", group.name);
+    try std.testing.expectEqualStrings("from Canvas", m.nameOf(group));
     try std.testing.expectEqual(2, group.members.items.len);
     try m.moveGroup(g, -10, 5);
     try std.testing.expectEqual(0, m.posOf(m.panels.items[p]).x);
@@ -17887,7 +17882,7 @@ test "releasing a panel sets its content layouts on its workspace; one holding l
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     const c: Parent = .{ .space = try m.startCanvas(.mm) };
-    const p = try m.placePanel(.{ .name = "Front", .w = 100, .h = 60 }, .{ .x = 10, .y = 10 });
+    const p = try m.placePanel("Front", .{ .w = 100, .h = 60 }, .{ .x = 10, .y = 10 });
     const key = try m.addPrototype(.{ .name = "key", .unit = 10 });
     _ = try m.addTracks(.{ .panel = p }, .{ .name = "keys", .origin = .{ .x = 30, .y = 40 }, .prototype = key, .count = 1, .length = 3, .pitch = 10 });
     const g = try m.makeGroup(&.{m.panels.items[p].id}, "g");
@@ -17898,7 +17893,7 @@ test "releasing a panel sets its content layouts on its workspace; one holding l
     try std.testing.expectEqual(1, m.regionsIn(c).len);
     try std.testing.expectEqual(40, m.posOf(m.regionsIn(c)[0]).x);
     try std.testing.expectEqual(null, m.group(g));
-    const q = try m.placePanel(.{ .name = "Back", .w = 100, .h = 60 }, .{ .x = 0, .y = 0 });
+    const q = try m.placePanel("Back", .{ .w = 100, .h = 60 }, .{ .x = 0, .y = 0 });
     _ = try testDot(&m, q, "Dot", .{ .x = 5, .y = 5 });
     try std.testing.expectError(error.NoRoom, m.releasePanel(q));
 }
@@ -17912,7 +17907,7 @@ test "a view shows another space live, at a scale, and views that would show the
     // A view of the front frame on the canvas, at half size.
     const v = try m.addView(0, f, .{ .x = 200, .y = 10 }, 0.5);
     const view = m.spaces.items[0].views.items[v];
-    try std.testing.expectEqualStrings("View of Front", view.name);
+    try std.testing.expectEqualStrings("View of Front", m.nameOf(view));
     try std.testing.expect(view.id != .none);
     // The frame's corner lands at the view's place; its far corner at half.
     const far = view.toHost(m.posOf(view), .{ .x = 0, .y = 0 }, .{ .x = 100, .y = 50 });
@@ -17945,7 +17940,7 @@ test "layers: a background image under a panel, and blending on an engrave layer
     // A background layer, moved under the base layer, half opaque.
     var buf: [32]u8 = undefined;
     const bg = try m.addLayer(0, m.nextLayerName(0, &buf));
-    try std.testing.expectEqualStrings("Layer2", m.spaces.items[0].layers.items[bg].name);
+    try std.testing.expectEqualStrings("Layer2", m.nameOf(m.spaces.items[0].layers.items[bg]));
     const at = try m.moveLayer(0, bg, false);
     try std.testing.expectEqual(0, at);
     var l = m.layerLook(0, 0);
@@ -17958,7 +17953,7 @@ test "layers: a background image under a panel, and blending on an engrave layer
     try std.testing.expectEqual(50, image.h);
     try std.testing.expectApproxEqAbs(101.6, image.dpi(), 1e-9);
     // A panel on the base layer, above it.
-    const p = try m.placePanel(.{ .name = "Front", .w = 60, .h = 30 }, .{ .x = 10, .y = 10 });
+    const p = try m.placePanel("Front", .{ .w = 60, .h = 30 }, .{ .x = 10, .y = 10 });
     try std.testing.expectEqual(1, m.spaces.items[0].layerIndex(m.panelLayer(p)).?);
     // The image prints under 150 dpi: flagged. Blending on a print layer
     // is not.
@@ -18219,7 +18214,7 @@ test "generated names: identifiers, numbered within their container" {
     // Another panel is another container.
     try std.testing.expectEqualStrings("Track1", m.freshName(&buf, .{ .panel = q }, "Track"));
     _ = try m.addGrid(.{ .panel = p }, .{ .x = 0, .y = 0 }, .{ .cols = 2, .rows = 2, .pitch_x = 10, .pitch_y = 10 });
-    try std.testing.expectEqualStrings("Grid1", m.panels.items[p].grids.items[0].name);
+    try std.testing.expectEqualStrings("Grid1", m.nameOf(m.panels.items[p].grids.items[0]));
     // A typed name made an identifier when it must be one: kept when free.
     try std.testing.expectEqualStrings("RoundedRectangle", m.freshOrSame(&buf, .{ .panel = p }, "Rounded rectangle", "Shape"));
     try std.testing.expectEqualStrings("Track11", m.freshOrSame(&buf, .{ .panel = p }, "Track1", "Shape"));
@@ -18690,10 +18685,10 @@ test "shaped containers: drawn on a canvas, sized by parameters, promoted; a pla
     // Promoted, its default name a panel's.
     try m.setPanelPromoted(c, true);
     try std.testing.expect(m.panels.items[c].promoted);
-    try std.testing.expectEqualStrings("Panel1", m.panels.items[c].name);
+    try std.testing.expectEqualStrings("Panel1", m.nameOf(m.panels.items[c]));
     // A plain w x h panel: a promoted rectangle, its box its outline (no
     // edge); its width a parameter, grown from its bottom-left corner.
-    const p = try m.placePanel(.{ .name = "Plate", .w = 60, .h = 30 }, .{ .x = 100, .y = 0 });
+    const p = try m.placePanel("Plate", .{ .w = 60, .h = 30 }, .{ .x = 100, .y = 0 });
     try std.testing.expect(m.panels.items[p].construction != null and m.panels.items[p].edge == null);
     try m.setPanelSize(p, 80, 30);
     try std.testing.expectEqual(@as(f64, 80), m.panels.items[p].w);
@@ -18714,8 +18709,8 @@ test "construction lines: added named, clipped to a box, set by their locks, rem
     const g0 = try m.addGuide(0, .{ .x = 0, .y = 0 }, 45);
     const g1 = try m.addGuide(0, .{ .x = 5, .y = 1 }, 0);
     const gs = m.spaces.items[0].guides.items;
-    try testing.expectEqualStrings("Guide1", gs[g0].name);
-    try testing.expectEqualStrings("Guide2", gs[g1].name);
+    try testing.expectEqualStrings("Guide1", m.nameOf(gs[g0]));
+    try testing.expectEqualStrings("Guide2", m.nameOf(gs[g1]));
     // The 45° line through the origin crosses a 10 mm box corner to corner.
     const seg = gs[g0].clip(m.posOf(gs[g0]), .{ .x0 = 0, .y0 = 0, .x1 = 10, .y1 = 10 }).?;
     try testing.expectApproxEqAbs(0, seg[0].x, 1e-9);
@@ -19535,7 +19530,7 @@ test "a parameter linked to a sheet's cell: applied, again when the cell changes
 test "line art turns about its centre, or a point chosen, its drawing kept when the pivot moves" {
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
-    const p = try m.placePanel(.{ .name = "A", .w = 50, .h = 50 }, .{ .x = 0, .y = 0 });
+    const p = try m.placePanel("A", .{ .w = 50, .h = 50 }, .{ .x = 0, .y = 0 });
     const i = try m.addArt(p, .{ .name = "art", .at = .{ .x = 10, .y = 5 }, .shapes = &.{} });
     try m.setArtTransform(p, i, .{ .rotate = 0.7, .skew_x = 0.2 });
     const q: geom.Point = .{ .x = 3, .y = -2 };
@@ -20399,8 +20394,8 @@ test "fallback extents: a reference plane seen from above, a group by its member
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     _ = try m.startCanvas(.mm);
-    const p = try m.placePanel(.{ .name = "A", .w = 30, .h = 40 }, .{ .x = 10, .y = 20 });
-    const q = try m.placePanel(.{ .name = "B", .w = 10, .h = 10 }, .{ .x = 50, .y = 0 });
+    const p = try m.placePanel("A", .{ .w = 30, .h = 40 }, .{ .x = 10, .y = 20 });
+    const q = try m.placePanel("B", .{ .w = 10, .h = 10 }, .{ .x = 50, .y = 0 });
     const g = try m.makeGroup(&.{ m.panels.items[p].id, m.panels.items[q].id }, "G");
     _ = try m.addRefPlane(0, .{ .origin = .{ 100, 100, 0 }, .size = 20 });
     _ = try m.giveUids();

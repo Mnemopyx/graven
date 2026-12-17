@@ -4829,7 +4829,7 @@ var threemf_name: [600]u8 = undefined;
 /// The panel's name as a .3mf file where exports go (`exportDir`).
 fn threeMfName() []const u8 {
     const pi = exportPart() orelse return "";
-    const name = doc.state.model.panels.items[pi].name;
+    const name = doc.state.model.nameOf(doc.state.model.panels.items[pi]);
     const dir = exportDir();
     return (if (dir.len > 0)
         std.fmt.bufPrint(&threemf_name, "{s}/{s}.3mf", .{ dir, name })
@@ -4861,7 +4861,7 @@ fn exportThreeMf(path: []const u8) void {
         const slabs = layout.fab.slabs(a, plan.steps) catch break :blk null;
         const parts = layout.threemf.parts(a, slabs, doc.state.model.exportTolerance(), .colours) catch break :blk null;
         const ps = layout.threemf.orient(a, parts, .bottom) catch break :blk null;
-        break :blk layout.threemf.package(a, doc.state.model.panels.items[pi].name, ps) catch null;
+        break :blk layout.threemf.package(a, doc.state.model.nameOf(doc.state.model.panels.items[pi]), ps) catch null;
     } orelse {
         tell("The 3MF could not be made. ");
         return;
@@ -4924,7 +4924,7 @@ fn exportMesh(path_in: []const u8) void {
                 const steps = mesh_jobs.planSteps(a, plan, pi) catch continue;
                 const slabs = layout.fab.slabs(a, steps) catch continue;
                 const o = panelOrigin(pi);
-                parts.append(a, .{ .name = m.panels.items[pi].name, .slabs = slabs, .offset = .{ o.x, o.y } }) catch return;
+                parts.append(a, .{ .name = doc.state.model.nameOf(m.panels.items[pi]), .slabs = slabs, .offset = .{ o.x, o.y } }) catch return;
             }
         },
         .space => |sid| {
@@ -4934,13 +4934,13 @@ fn exportMesh(path_in: []const u8) void {
                 const steps = layout.fab.depth(a, m, pi, placed, faceTable()) catch continue;
                 const slabs = layout.fab.slabs(a, steps) catch continue;
                 const o = panelOrigin(pi);
-                parts.append(a, .{ .name = pn.name, .slabs = slabs, .offset = .{ o.x, o.y }, .rounds = layout.fab.rounds(a, pn.fab) catch &.{} }) catch return;
+                parts.append(a, .{ .name = doc.state.model.nameOf(pn), .slabs = slabs, .offset = .{ o.x, o.y }, .rounds = layout.fab.rounds(a, pn.fab) catch &.{} }) catch return;
             }
             if (m.spaceIndex(sid)) |si| for (m.spaces.items[si].generated.items) |g| {
                 const gc = gen_objects.genCache(g) orelse continue;
                 const s = gc.solid orelse continue;
                 const cl = gc.colour.color;
-                solids.append(a, .{ .name = g.name, .solid = s, .at = .{ g.at.x, g.at.y }, .rgb = .{ @as(f64, @floatFromInt(cl.r)) / 255, @as(f64, @floatFromInt(cl.g)) / 255, @as(f64, @floatFromInt(cl.b)) / 255 } }) catch return;
+                solids.append(a, .{ .name = doc.state.model.nameOf(g), .solid = s, .at = .{ g.at.x, g.at.y }, .rgb = .{ @as(f64, @floatFromInt(cl.r)) / 255, @as(f64, @floatFromInt(cl.g)) / 255, @as(f64, @floatFromInt(cl.b)) / 255 } }) catch return;
             };
         },
     }
@@ -9063,7 +9063,7 @@ fn viewLabelOwn(buf: []u8, i: u8) []const u8 {
     }
     const space = viewSpace(i);
     var name: []const u8 = "Canvas";
-    if (space < doc.state.model.spaces.items.len) name = if (doc.state.model.isCanvas(space)) "Canvas" else doc.state.model.spaces.items[space].name;
+    if (space < doc.state.model.spaces.items.len) name = if (doc.state.model.isCanvas(space)) "Canvas" else doc.state.model.nameOf(doc.state.model.spaces.items[space]);
     // A sketch's own space: the sketch's name.
     if (space < doc.state.model.spaces.items.len) if (doc.state.model.sketchIndex(doc.state.model.spaces.items[space].home)) |ski| {
         return doc.state.model.sketches.items[ski].name;
@@ -9736,7 +9736,7 @@ fn viewContexts(out: []ViewContext) []ViewContext {
     } else for (spaces, 0..) |sp, i| {
         if (n == out.len) break;
         if (sp.own()) continue;
-        out[n] = .{ .view = .{ .target = @backingInt(sp.id) }, .space = i, .name = if (i == 0) "Canvas" else sp.name, .group = 0 };
+        out[n] = .{ .view = .{ .target = @backingInt(sp.id) }, .space = i, .name = if (i == 0) "Canvas" else doc.state.model.nameOf(sp), .group = 0 };
         n += 1;
     }
     for (doc.state.model.sheets.items) |sh| {
@@ -10113,7 +10113,7 @@ pub fn choiceRow(label: []const u8, names: []const []const u8, current: usize, n
 
 pub fn panelNameOf(id: ObjectId) []const u8 {
     const pi = doc.state.model.panelIndex(id) orelse return "(a panel no longer there)";
-    return doc.state.model.panels.items[pi].name;
+    return doc.state.model.nameOf(doc.state.model.panels.items[pi]);
 }
 
 /// What a warning says.
@@ -13871,7 +13871,7 @@ fn properties() !void {
         .table => |t| browser_pane.canvasTableProperties(t.parent, t.id),
         .panel => |pi| {
             const panel = doc.state.model.panels.items[pi];
-            if (textProp("Name", panel.name, 1)) |name| actM(mergeKey(.{ "panel name", pi }), .renamePanel, .{ pi, name }) catch {};
+            if (textProp("Name", doc.state.model.nameOf(panel), 1)) |name| actM(mergeKey(.{ "panel name", pi }), .renamePanel, .{ pi, name }) catch {};
             // Typed exactly: where it sits (bottom left, mm) and, for a
             // rectangle, how big it is.
             if (canvas_grids.numberProp("Origin across, mm", doc.state.model.posOf(panel).x, -100000, 100000, 2)) |v| actM(mergeKey(.{ "panel at", pi }), .movePanel, .{ pi, geom.Point{ .x = v, .y = doc.state.model.posOf(panel).y } }) catch {
@@ -14136,7 +14136,7 @@ fn tileProperties(id: TileId) !void {
     const on_panel = doc.state.model.panelTileOf(id);
     if (on_panel) |pt| {
         const at = doc.state.model.panels.items[pt.panel].tiles.items[pt.index].at;
-        propText("On panel", "{s}", .{doc.state.model.panels.items[pt.panel].name}, 11);
+        propText("On panel", "{s}", .{doc.state.model.nameOf(doc.state.model.panels.items[pt.panel])}, 11);
         if (canvas_grids.numberProp("X, mm", at.x, -100000, 100000, 12)) |v| actM(mergeKey(.{ "panel tile x", id }), .movePanelTile, .{ id, geom.Point{ .x = v, .y = at.y } }) catch {};
         if (canvas_grids.numberProp("Y, mm", at.y, -100000, 100000, 13)) |v| actM(mergeKey(.{ "panel tile y", id }), .movePanelTile, .{ id, geom.Point{ .x = at.x, .y = v } }) catch {};
         keyButton(@src(), "place-another", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
@@ -16086,7 +16086,7 @@ fn workAreaProblems(a: std.mem.Allocator, list: *std.ArrayList(Problem)) void {
                     break;
                 };
             }
-            const text = std.fmt.allocPrint(a, "Panel “{s}” reaches up to {d:.2} mm past work area “{s}”: {s}.", .{ pn.name, depth, sp.name, what.items }) catch continue;
+            const text = std.fmt.allocPrint(a, "Panel “{s}” reaches up to {d:.2} mm past work area “{s}”: {s}.", .{ doc.state.model.nameOf(pn), depth, doc.state.model.nameOf(sp), what.items }) catch continue;
             list.append(a, .{ .kind = .outside_work_area, .key = problemKey(.outside_work_area, &.{ @backingInt(pn.id), @backingInt(sp.id) }, ""), .level = .warning, .text = text, .parent = .{ .panel = pi }, .space = si, .areas = areas.items }) catch {};
         }
     }
@@ -16348,7 +16348,7 @@ pub fn refreshProblems() void {
                 var areas: std.ArrayList(ProblemArea) = .empty;
                 areas.append(a, .{ .parent = w.parent, .box = sheet_view.onSheet(w.parent, iss.box orelse panel.folds[fi].band(panel.w, panel.h)) }) catch {};
                 const what = if (iss.tile) |t| doc.state.model.tileConst(t).designator else "a text";
-                const text = std.fmt.allocPrint(a, "Text of {s} on panel “{s}” lies in a fold's hinge gap: on a folding board it falls on the crease.", .{ what, panel.name }) catch continue;
+                const text = std.fmt.allocPrint(a, "Text of {s} on panel “{s}” lies in a fold's hinge gap: on a folding board it falls on the crease.", .{ what, doc.state.model.nameOf(panel) }) catch continue;
                 const subject: u64 = if (iss.tile) |t| @backingInt(t) else (iss.region orelse 0) + (1 << 40);
                 list.append(a, .{ .kind = .fold_gap, .key = problemKey(.fold_gap, &.{ pk, subject, iss.slot orelse 0, fi }, ""), .level = .warning, .text = text, .parent = w.parent, .tile = iss.tile, .areas = areas.items }) catch {};
                 continue;
@@ -16377,7 +16377,7 @@ pub fn refreshProblems() void {
             const inst = g.instances.items[x.index];
             var areas: std.ArrayList(ProblemArea) = .empty;
             if (doc.state.model.instanceBox(x.parent, x.grid, x.index)) |b| areas.append(a, .{ .parent = x.parent, .box = sheet_view.onSheet(x.parent, b) }) catch {};
-            const text = std.fmt.allocPrint(a, "{s} of {s}: its corner is outside the fill now; it stays where the pattern puts it.", .{ doc.state.model.tileConst(inst.tile).designator, g.name }) catch continue;
+            const text = std.fmt.allocPrint(a, "{s} of {s}: its corner is outside the fill now; it stays where the pattern puts it.", .{ doc.state.model.tileConst(inst.tile).designator, doc.state.model.nameOf(g) }) catch continue;
             list.append(a, .{ .kind = .grid_point_gone, .key = problemKey(.grid_point_gone, &.{ @backingInt(inst.tile), inst.col, inst.row }, ""), .level = .warning, .text = text, .tile = inst.tile, .parent = x.parent, .grid = x.grid, .sketch = doc.state.model.sketchIndex(g.sketch), .areas = areas.items }) catch {};
         }
     }
@@ -16498,8 +16498,8 @@ fn lowContrastProblems(a: std.mem.Allocator, where: anytype, list: *std.ArrayLis
             .panel => |pi| pi + (1 << 32),
         };
         const pname = switch (w.parent) {
-            .space => |si| doc.state.model.spaces.items[si].name,
-            .panel => |pi| doc.state.model.panels.items[pi].name,
+            .space => |si| doc.state.model.nameOf(doc.state.model.spaces.items[si]),
+            .panel => |pi| doc.state.model.nameOf(doc.state.model.panels.items[pi]),
         };
         for (w.placed.issues) |iss| {
             if (iss.kind != .low_contrast) continue;
@@ -17007,7 +17007,7 @@ fn guideCheck(c: guides.Check) ?bool {
 
 /// The panel named `name`, by index.
 fn panelByName(name: []const u8) ?usize {
-    for (doc.state.model.panels.items, 0..) |p, k| if (std.mem.eql(u8, p.name, name)) return k;
+    for (doc.state.model.panels.items, 0..) |p, k| if (std.mem.eql(u8, doc.state.model.nameOf(p), name)) return k;
     return null;
 }
 
@@ -17076,7 +17076,7 @@ fn beatSeen(b: guides.Beat) bool {
     return switch (b.what) {
         .press => false,
         .pick => |name| switch (doc.state.context) {
-            .panel => |pi| pi < doc.state.model.panels.items.len and std.mem.eql(u8, doc.state.model.panels.items[pi].name, name),
+            .panel => |pi| pi < doc.state.model.panels.items.len and std.mem.eql(u8, doc.state.model.nameOf(doc.state.model.panels.items[pi]), name),
             else => false,
         },
         .draw => |d| if (panelByName(d.panel)) |pi| newestOpenTrack(pi) != null else false,

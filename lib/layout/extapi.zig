@@ -163,9 +163,9 @@ fn outline(m: *const Model, s: *std.json.Stringify) Writer.Error!void {
     try s.objectField("revision");
     try s.write(m.revision);
     try s.objectField("spaces");
-    try names(s, m.spaces.items);
+    try names(m, s, m.spaces.items);
     try s.objectField("panels");
-    try names(s, m.panels.items);
+    try names(m, s, m.panels.items);
     try s.objectField("collections");
     try s.beginArray();
     for (Model.collection_names) |cn| try s.write(cn[0]);
@@ -173,11 +173,13 @@ fn outline(m: *const Model, s: *std.json.Stringify) Writer.Error!void {
     try s.endObject();
 }
 
-fn names(s: *std.json.Stringify, items: anytype) Writer.Error!void {
+fn names(m: *const Model, s: *std.json.Stringify, items: anytype) Writer.Error!void {
     try s.beginArray();
     for (items) |it| {
         const T = @TypeOf(it);
-        if (@hasField(T, "name")) {
+        if (@hasField(T, "uid") and @hasField(T, "old_name")) {
+            try s.write(m.nameOf(it));
+        } else if (@hasField(T, "name")) {
             try s.write(it.name);
         } else if (@hasField(T, "id")) {
             try s.write(it.id);
@@ -222,7 +224,7 @@ fn readRef(m: *const Model, ref: Model.Ref, path: []const u8, s: *std.json.Strin
         .art => |x| try reflect(s, m.panels.items[x.panel].art.items[x.index], 0),
         .tile => |t| if (m.tileIndex(t)) |ti| try reflect(s, m.tiles.items[ti], 0) else try s.write(null),
         .collection => |c| switch (c) {
-            inline else => |tag| try names(s, @field(m, @tagName(tag)).items),
+            inline else => |tag| try names(m, s, @field(m, @tagName(tag)).items),
         },
         .style => |x| try reflectOpt(s, byId(m.styles.items, x)),
         .paragraph_style => |x| try reflectOpt(s, byId(m.paragraph_styles.items, x)),
@@ -322,7 +324,7 @@ test "extapi: an op by name, its arguments from JSON, read back by path" {
 
     try std.testing.expectEqual(Status.ok, op(&h, &m, 1, "startCanvas", "[\"mm\"]", arena.allocator(), &buf.writer));
     buf.clearRetainingCapacity();
-    try std.testing.expectEqual(Status.ok, op(&h, &m, 1, "placePanel", "[{\"name\": \"Probe\", \"w\": 80, \"h\": 40}, {\"x\": 10, \"y\": 10}]", arena.allocator(), &buf.writer));
+    try std.testing.expectEqual(Status.ok, op(&h, &m, 1, "placePanel", "[\"Probe\", {\"w\": 80, \"h\": 40}, {\"x\": 10, \"y\": 10}]", arena.allocator(), &buf.writer));
     try std.testing.expectEqualStrings("0", buf.written());
     buf.clearRetainingCapacity();
     try std.testing.expectEqual(Status.unknown, op(&h, &m, 1, "noSuchAction", "[]", arena.allocator(), &buf.writer));

@@ -819,7 +819,7 @@ fn saveAs(r: *Run, path: []const u8) !void {
 /// `face`; null when it has no layers.
 fn panel3mf(a: std.mem.Allocator, m: *layout.Model, name: []const u8, face: *layout.Face) !?[]u8 {
     const pi = for (m.panels.items, 0..) |p, i| {
-        if (std.mem.eql(u8, p.name, name)) break i;
+        if (std.mem.eql(u8, api.model().nameOf(p), name)) break i;
     } else return error.NoSuchPanel;
     if (m.panels.items[pi].fab.layers.len == 0) return null;
     const faces = [_]*layout.Face{face};
@@ -839,7 +839,7 @@ fn panel3mf(a: std.mem.Allocator, m: *layout.Model, name: []const u8, face: *lay
 /// Panel `name` of `m` as SVG, every legend in `face`.
 fn panelSvg(a: std.mem.Allocator, m: *layout.Model, name: []const u8, face: *layout.Face) ![]u8 {
     const pi = for (m.panels.items, 0..) |p, i| {
-        if (std.mem.eql(u8, p.name, name)) break i;
+        if (std.mem.eql(u8, api.model().nameOf(p), name)) break i;
     } else return error.NoSuchPanel;
     const faces = [_]*layout.Face{face};
     var labels: layout.Labels = .init(a, &faces);
@@ -1508,7 +1508,7 @@ test "a region's rows made into tracks, one a row: the panel the same; a track r
     try r.frames(3);
     const m = api.model();
     const pi = for (m.panels.items, 0..) |p, k| {
-        if (std.mem.eql(u8, p.name, "Panel1")) break k;
+        if (std.mem.eql(u8, api.model().nameOf(p), "Panel1")) break k;
     } else return error.TestUnexpectedResult;
     const regions = m.panels.items[pi].regions.items;
     try std.testing.expectEqual(2, regions.len);
@@ -2302,7 +2302,7 @@ test "the ribbon's Layers panel shows the view's layers, top first; an eye hides
     try r.frames(2);
     var ls = api.shownLayers();
     try std.testing.expectEqual(3, ls.len);
-    try std.testing.expectEqualStrings("Layer3", ls[2].name);
+    try std.testing.expectEqualStrings("Layer3", api.model().nameOf(ls[2]));
     // Its eye hides Layer2.
     try r.press("layers-palette.layer2.shown");
     try r.frames(2);
@@ -2318,14 +2318,14 @@ test "the ribbon's Layers panel shows the view's layers, top first; an eye hides
     try r.drag(.{ .x = grip_x, .y = top.y + top.h / 2 }, .{ .x = grip_x, .y = bottom.y + bottom.h * 1.2 });
     try r.frames(3);
     ls = api.shownLayers();
-    try std.testing.expectEqualStrings("Layer3", ls[0].name);
-    try std.testing.expectEqualStrings("Layer1", ls[1].name);
-    try std.testing.expectEqualStrings("Layer2", ls[2].name);
+    try std.testing.expectEqualStrings("Layer3", api.model().nameOf(ls[0]));
+    try std.testing.expectEqualStrings("Layer1", api.model().nameOf(ls[1]));
+    try std.testing.expectEqualStrings("Layer2", api.model().nameOf(ls[2]));
     // One undo step: undone at once.
     try r.run("edit.undo");
     try r.frames(2);
     ls = api.shownLayers();
-    try std.testing.expectEqualStrings("Layer3", ls[2].name);
+    try std.testing.expectEqualStrings("Layer3", api.model().nameOf(ls[2]));
 }
 
 test "the ribbon's Layers panel holds the view's own layers too: the grid hidden by its eye and shown again, then dragged from the back over the document's layer" {
@@ -2353,7 +2353,7 @@ test "the ribbon's Layers panel holds the view's own layers too: the grid hidden
     try r.frames(3);
     try std.testing.expectEqual(std.math.maxInt(u16), api.viewLayer("grid").?.below);
     // The document's layer is where it was.
-    try std.testing.expectEqualStrings("Layer1", api.shownLayers()[0].name);
+    try std.testing.expectEqualStrings("Layer1", api.model().nameOf(api.shownLayers()[0]));
 }
 
 test "the ribbon: the canvas tools there, each with its key: R and A pick their tools, Construction line its button" {
@@ -3176,7 +3176,7 @@ test "fab ink: a sketch panel's ink and solid fills are layers' sources, made in
     const pi = api.loadSketchFab() orelse return error.NoPanel;
     try r.frames(3);
     const m = api.model();
-    const name = m.panels.items[pi].name;
+    const name = api.model().nameOf(m.panels.items[pi]);
     var path_buf: [256]u8 = undefined;
     try r.select(try std.fmt.bufPrint(&path_buf, "\"{s}\"", .{name}));
     try r.frames(2);

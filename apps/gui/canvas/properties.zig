@@ -127,7 +127,7 @@ pub fn frameProperties(space: usize) !void {
     const saved_group = app.pushGroup("frame");
     defer app.popGroup(saved_group);
     const sp = doc.state.model.spaces.items[space];
-    app.propText("Name", "{s}", .{sp.name}, 1);
+    app.propText("Name", "{s}", .{doc.state.model.nameOf(sp)}, 1);
     if (sp.bound) |b| app.propText("Boundary", "{d:.1} × {d:.1} mm", .{ b.width(), b.height() }, 2) else app.propText("Boundary", "{s}", .{"none yet"}, 2);
     app.propText("Groups", "{d}", .{sp.groups.items.len}, 3);
     var panels: usize = 0;

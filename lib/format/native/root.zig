@@ -1128,7 +1128,7 @@ test "a model writes and reads back to the same bytes, with its content" {
     _ = try m.addImage(0, "photo.png", "\x89PNG...", .png, 40, 20, .{ .x0 = 0, .y0 = 0, .x1 = 10, .y1 = 5 }, .none);
     const gi = try m.addGuide(0, .{ .x = 3, .y = 4 }, 30);
     try m.setGuide(0, gi, .{ .x = 3, .y = 4 }, 30, .angle);
-    const p = try m.placePanel(.{ .name = "Panel 1", .w = 60, .h = 0.1 + 0.2 }, .{ .x = 5, .y = 5 });
+    const p = try m.placePanel("Panel 1", .{ .w = 60, .h = 0.1 + 0.2 }, .{ .x = 5, .y = 5 });
     const fig_segs = [_]@import("graven_geom").Segment{
         .{ .line = .{ .{ .x = 0, .y = 0 }, .{ .x = 4, .y = 0 } } },
         .{ .conic = .{ .p = .{ .{ .x = 4, .y = 0 }, .{ .x = 4, .y = 4 }, .{ .x = 0, .y = 4 } }, .w = 0.7071067811865476 } },
@@ -1324,7 +1324,7 @@ test "a layer's look is kept on core and reads back" {
     defer back.deinit();
     const look = back.layerLook(0, li);
     try testing.expectEqual(model.LayerLook{ .visible = false, .locked = true, .opacity = 0.25, .blend = .screen, .output = .none }, look);
-    try testing.expectEqualStrings("Guides", back.spaces.items[0].layers.items[li].name);
+    try testing.expectEqualStrings("Guides", m.nameOf(back.spaces.items[0].layers.items[li]));
 }
 
 test "a flow's content is a core sequence of its items' IDs, kept across a save" {

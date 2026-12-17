@@ -686,7 +686,7 @@ fn layersPanel() void {
         return;
     }
     const li = sp.layerIndex(canvas_layers.newObjectLayer()) orelse return;
-    dvui.labelNoFmt(@src(), sp.layers.items[li].name, .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 4 } });
+    dvui.labelNoFmt(@src(), doc.state.model.nameOf(sp.layers.items[li]), .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 4 } });
     canvas_layers.layerProperties(doc.shown_space, li) catch {};
 }
 

@@ -408,8 +408,8 @@ pub fn addPanelFromDrag(b: geom.Box) void {
     if (b.width() < 1 or b.height() < 1) return;
     var buf: [32]u8 = undefined;
     const name = doc.state.model.nextPanelName(&buf, doc.state.model.spaces.items[doc.shown_space].id, "Panel");
-    const pi = app.act(.placePanel, .{.{
-        .name = name,
+    const pi = app.act(.placePanel, .{name, .{
+        
         .default_name = true,
         .space = app.spaceId(doc.shown_space),
         .w = b.width(),

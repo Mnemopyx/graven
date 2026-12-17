@@ -178,7 +178,7 @@ pub fn dragTo(p: geom.Point) void {
     const at0 = current(pm.*);
     canvas_snap.snap_guide = .{};
     const sh = canvas_snap.snapMove(at0.bounds(d.at0), p.x - d.start.x, p.y - d.start.y, 0, 2, &.{});
-    _ = app.actM(d.key, .setPlacedModel, .{ d.id, pm.*, geom.Point{ .x = d.at0.x + sh.x, .y = d.at0.y + sh.y } }) catch {};
+    _ = app.actM(d.key, .setPlacedModel, .{ d.id, pm.*, geom.Point{ .x = d.at0.x + sh.x, .y = d.at0.y + sh.y }, doc.state.model.nameOf(pm.*) }) catch {};
 }
 
 /// Moves the chosen placed model the way an arrow points, by the nudge
@@ -198,7 +198,7 @@ pub fn moveKey(code: dvui.enums.Key) bool {
         else => return false,
     };
     const pat = doc.state.model.posOf(pm);
-    _ = app.actM(app.mergeKey(.{ "placedModelKey", @backingInt(id) }), .setPlacedModel, .{ id, pm.*, geom.Point{ .x = pat.x + d.x, .y = pat.y + d.y } }) catch return false;
+    _ = app.actM(app.mergeKey(.{ "placedModelKey", @backingInt(id) }), .setPlacedModel, .{ id, pm.*, geom.Point{ .x = pat.x + d.x, .y = pat.y + d.y }, doc.state.model.nameOf(pm.*) }) catch return false;
     return true;
 }
 
@@ -217,8 +217,9 @@ pub fn properties(id: ObjectId) void {
     var next = current(pm);
     var at = m.posOf(pm);
     var changed = false;
-    if (app.textProp("Name", pm.name, 1)) |v| {
-        next.name = v;
+    var new_name = doc.state.model.nameOf(pm);
+    if (app.textProp("Name", doc.state.model.nameOf(pm), 1)) |v| {
+        new_name = v;
         changed = true;
     }
     const ref = refOf(pm);
@@ -236,7 +237,7 @@ pub fn properties(id: ObjectId) void {
         next.turn = v;
         changed = true;
     }
-    if (changed) app.actM(key, .setPlacedModel, .{ id, next, at }) catch app.tell("That name is taken or that value cannot be used. ");
+    if (changed) app.actM(key, .setPlacedModel, .{ id, next, at, new_name }) catch app.tell("That name is taken or that value cannot be used. ");
     if (ref) |r| if (topOf(r)) |t| {
         app.propText("Footprint", "{d:.2} × {d:.2} mm", .{ t.size[0], t.size[1] }, 7);
         app.propText("Height", "{d:.2} mm", .{t.size[2]}, 8);

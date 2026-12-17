@@ -408,8 +408,9 @@ pub fn canvasTableProperties(parent: Parent, id: layout.model.ObjectId) void {
     var next = t;
     var origin = doc.state.model.posOf(t);
     var changed = false;
-    if (app.textProp("Name", t.name, 1)) |name| {
-        next.name = name;
+    var new_name = doc.state.model.nameOf(t);
+    if (app.textProp("Name", doc.state.model.nameOf(t), 1)) |name| {
+        new_name = name;
         changed = true;
     }
     if (canvas_grids.numberProp("Left, mm", doc.state.model.posOf(t).x, -100000, 100000, 2)) |v| {
@@ -439,7 +440,7 @@ pub fn canvasTableProperties(parent: Parent, id: layout.model.ObjectId) void {
         changed = true;
     }
     if (tableLayoutProps(&next.table, 11)) changed = true;
-    if (changed) app.actM(app.mergeKey(.{ "canvas table", id }), .setCanvasTable, .{ parent, id, next, origin }) catch app.tell("That table cannot be set so. ");
+    if (changed) app.actM(app.mergeKey(.{ "canvas table", id }), .setCanvasTable, .{ parent, id, next, origin, new_name }) catch app.tell("That table cannot be set so. ");
     app.keyButton(@src(), "remove-table", 0, .{ .id_extra = 30, .expand = .horizontal, .margin = .{ .y = 8 } });
 }
 
@@ -448,7 +449,7 @@ pub fn canvasTableProperties(parent: Parent, id: layout.model.ObjectId) void {
 pub fn trackPlaceLabel(buf: []u8, t: layout.model.TrackRef) []const u8 {
     const name = doc.state.model.nameOf(doc.state.model.regionsIn(t.parent)[t.region]);
     const pi = t.parent.panelIndex() orelse return name;
-    return std.fmt.bufPrint(buf, "{s} (on {s})", .{ name, doc.state.model.panels.items[pi].name }) catch name;
+    return std.fmt.bufPrint(buf, "{s} (on {s})", .{ name, doc.state.model.nameOf(doc.state.model.panels.items[pi]) }) catch name;
 }
 
 /// The worksheet's branch: its panels, their labels, regions, rows and
@@ -462,24 +463,24 @@ fn worksheetTree() void {
             // A sketch's own space is the sketch's, under Sketches; a
             // flow's, the flow's, under Flows.
             if (sp.own()) continue;
-            const title = if (doc.state.model.isCanvas(si)) std.fmt.bufPrint(&tb, "Canvas, {s}", .{doc.state.model.units.symbol()}) catch "Canvas" else sp.name;
+            const title = if (doc.state.model.isCanvas(si)) std.fmt.bufPrint(&tb, "Canvas, {s}", .{doc.state.model.units.symbol()}) catch "Canvas" else doc.state.model.nameOf(sp);
             if (!treeNode(.{ .space = si }, title, 2, true, sp.default_name)) continue;
             for (sp.groups.items) |g| {
                 if (doc.state.model.parentGroup(g.id) == null) groupTree(g.id, 3);
             }
-            for (sp.views.items, 0..) |sv, vi| _ = treeNode(.{ .view = .{ .space = si, .index = vi } }, sv.name, 3, false, false);
+            for (sp.views.items, 0..) |sv, vi| _ = treeNode(.{ .view = .{ .space = si, .index = vi } }, doc.state.model.nameOf(sv), 3, false, false);
             for (sp.images.items, 0..) |im, ii| {
                 var ib: [96]u8 = undefined;
-                _ = treeNode(.{ .image = .{ .space = si, .index = ii } }, std.fmt.bufPrint(&ib, "Image {s}", .{im.name}) catch im.name, 3, false, false);
+                _ = treeNode(.{ .image = .{ .space = si, .index = ii } }, std.fmt.bufPrint(&ib, "Image {s}", .{doc.state.model.nameOf(im)}) catch doc.state.model.nameOf(im), 3, false, false);
             }
             for (sp.figure_places.items, 0..) |fp, k| {
                 var fb: [96]u8 = undefined;
-                _ = treeNode(.{ .figure_place = .{ .space = si, .index = k } }, std.fmt.bufPrint(&fb, "Figure {s}", .{fp.name}) catch fp.name, 3, false, false);
+                _ = treeNode(.{ .figure_place = .{ .space = si, .index = k } }, std.fmt.bufPrint(&fb, "Figure {s}", .{doc.state.model.nameOf(fp)}) catch doc.state.model.nameOf(fp), 3, false, false);
             }
             parentChildren(.{ .space = si }, 3);
             for (doc.state.model.panels.items, 0..) |panel, pi| {
                 if (panel.space != sp.id) continue;
-                if (!treeNode(.{ .panel = pi }, panel.name, 3, hasChildren(panel), panel.default_name)) continue;
+                if (!treeNode(.{ .panel = pi }, doc.state.model.nameOf(panel), 3, hasChildren(panel), panel.default_name)) continue;
                 parentChildren(.{ .panel = pi }, 4);
             }
         }
@@ -488,7 +489,7 @@ fn worksheetTree() void {
     const sheet = doc.state.model.sheet;
     if (!treeNode(.worksheet, sheet.name, 2, doc.state.model.panels.items.len > 0, sheet.default_name)) return;
     for (doc.state.model.panels.items, 0..) |panel, pi| {
-        if (!treeNode(.{ .panel = pi }, panel.name, 3, hasChildren(panel), panel.default_name)) continue;
+        if (!treeNode(.{ .panel = pi }, doc.state.model.nameOf(panel), 3, hasChildren(panel), panel.default_name)) continue;
         parentChildren(.{ .panel = pi }, 4);
     }
 }
@@ -501,7 +502,7 @@ fn groupTree(id: layout.model.ObjectId, d: usize) void {
     for (g.members.items) |mb| {
         if (doc.state.model.group(mb) != null) nested = true;
     }
-    const text = std.fmt.bufPrint(&tb, "Group “{s}” ({d})", .{ g.name, g.members.items.len }) catch g.name;
+    const text = std.fmt.bufPrint(&tb, "Group “{s}” ({d})", .{ doc.state.model.nameOf(g), g.members.items.len }) catch doc.state.model.nameOf(g);
     if (!treeNode(.{ .group = id }, text, d, nested, false)) return;
     for (g.members.items) |mb| {
         if (doc.state.model.group(mb) != null) groupTree(mb, d + 1);
@@ -520,8 +521,8 @@ fn parentChildren(pi: Parent, d: usize) void {
         if (pi.panelIndex()) |pn| for (doc.state.model.panels.items[pn].art.items, 0..) |pa, ai| {
             _ = treeNode(.{ .art = .{ .panel = pn, .index = ai } }, pa.name, d, false, false);
         };
-        for (doc.state.model.gridsIn(pi), 0..) |g, gi| _ = treeNode(.{ .grid = .{ .parent = pi, .index = gi } }, g.name, d, false, g.default_name);
-        for (doc.state.model.tablesIn(pi)) |t| _ = treeNode(.{ .table = .{ .parent = pi, .id = t.id } }, t.name, d, false, false);
+        for (doc.state.model.gridsIn(pi), 0..) |g, gi| _ = treeNode(.{ .grid = .{ .parent = pi, .index = gi } }, doc.state.model.nameOf(g), d, false, g.default_name);
+        for (doc.state.model.tablesIn(pi)) |t| _ = treeNode(.{ .table = .{ .parent = pi, .id = t.id } }, doc.state.model.nameOf(t), d, false, false);
         for (doc.state.model.regionsIn(pi), 0..) |region, ri| {
             // The rows lying in it; in a thread, numbered through the
             // thread's flow, and named by their place in this track.

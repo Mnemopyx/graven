@@ -681,7 +681,7 @@ pub fn objectName(id: layout.model.ObjectId) []const u8 {
     const m = &doc.state.model;
     if (id == .none) return "the parent";
     for (m.spaces.items) |sp| {
-        if (sp.id == id) return sp.name;
+        if (sp.id == id) return doc.state.model.nameOf(sp);
         for (sp.regions.items) |r| {
             if (r.id == id) return doc.state.model.nameOf(r);
             for (r.path.items, 0..) |cp, k| if (cp.id == id)
@@ -689,7 +689,7 @@ pub fn objectName(id: layout.model.ObjectId) []const u8 {
         }
     }
     for (m.panels.items) |p| {
-        if (p.id == id) return p.name;
+        if (p.id == id) return doc.state.model.nameOf(p);
         for (p.regions.items) |r| {
             if (r.id == id) return doc.state.model.nameOf(r);
             for (r.path.items, 0..) |cp, k| if (cp.id == id)
@@ -698,9 +698,9 @@ pub fn objectName(id: layout.model.ObjectId) []const u8 {
         for (p.art.items) |x| if (x.id == id) return x.name;
     }
     for (m.spaces.items) |s| {
-        for (s.images.items) |im| if (im.id == id) return im.name;
-        for (s.guides.items, 0..) |g, k| if (g.id == id) return if (g.name.len > 0) g.name else std.fmt.allocPrint(dvui.currentWindow().arena(), "construction line {d}", .{k + 1}) catch "a construction line";
-        for (s.figure_places.items) |fp| if (fp.id == id) return fp.name;
+        for (s.images.items) |im| if (im.id == id) return doc.state.model.nameOf(im);
+        for (s.guides.items, 0..) |g, k| if (g.id == id) return if (doc.state.model.nameOf(g).len > 0) doc.state.model.nameOf(g) else std.fmt.allocPrint(dvui.currentWindow().arena(), "construction line {d}", .{k + 1}) catch "a construction line";
+        for (s.figure_places.items) |fp| if (fp.id == id) return doc.state.model.nameOf(fp);
     }
     return "(removed)";
 }

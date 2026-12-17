@@ -18,20 +18,15 @@ fn close(o: *Opened) void {
     o.history.deinit();
 }
 
-/// A part with its sheets' workbook (the examples' project file numbers
-/// them: hp15c-sheets 5, pc-keyboard-sheets 6) lent to it.
+/// An example with its sheets inside it (2026-12-16: no projects; the
+/// sheets came back into the examples' own files).
 const WithBook = struct {
     part: Opened,
-    book: Opened,
-    list: [1]layout.model.Workbook = undefined,
 
-    fn open(part: []const u8, book: []const u8, number: u32) !*WithBook {
+    fn open(part: []const u8) !*WithBook {
         const w = try testing.allocator.create(WithBook);
         errdefer testing.allocator.destroy(w);
         w.part = try layout.history.openFile(testing.allocator, part);
-        w.book = try layout.history.openFile(testing.allocator, book);
-        w.list = .{.{ .model = &w.book.model, .number = number, .name = "sheets" }};
-        w.part.model.workbooks = &w.list;
         try w.part.model.syncSheets();
         return w;
     }
@@ -39,14 +34,12 @@ const WithBook = struct {
     fn close(w: *WithBook) void {
         w.part.model.deinit();
         w.part.history.deinit();
-        w.book.model.deinit();
-        w.book.history.deinit();
         testing.allocator.destroy(w);
     }
 };
 
 fn panelNamed(m: *const layout.Model, name: []const u8) !usize {
-    for (m.panels.items, 0..) |p, i| if (std.mem.eql(u8, p.name, name)) return i;
+    for (m.panels.items, 0..) |p, i| if (std.mem.eql(u8, m.nameOf(p), name)) return i;
     return error.TestUnexpectedResult;
 }
 
@@ -80,7 +73,7 @@ test "the PC keyboard: 104 keys in 22.5 × 6.5 u, nothing overflowing, its legen
 }
 
 test "the HP-15C: 39 keys and holes at 11.43 mm, ENTER over two rows, gold legends and CLEAR, fabrication layers" {
-    const wb = try WithBook.open(@embedFile("hp15c.gnf"), @embedFile("hp15c-sheets.gnf"), 5);
+    const wb = try WithBook.open(@embedFile("hp15c.gnf"));
     defer wb.close();
     const m = &wb.part.model;
     const plate = try panelNamed(m, "HP-15C plate");
@@ -115,10 +108,9 @@ test "the HP-15C: 39 keys and holes at 11.43 mm, ENTER over two rows, gold legen
     // each tile reads it by its point's number (2026-12-12), so a key and
     // the gold legend above it on the plate share a row, and ENTER (on
     // row 3, over row 4) takes its first point's.
-    // The worksheet lives in the project's workbook (hp15c-sheets.gnf).
-    try testing.expectEqual(0, m.sheets.items.len);
-    try testing.expectEqual(1, wb.book.model.sheets.items.len);
-    try testing.expect(wb.book.model.sheets.items[0].data);
+    // The worksheet lives in the example itself.
+    try testing.expectEqual(1, m.sheets.items.len);
+    try testing.expect(m.sheets.items[0].data);
     const enter_t = kg.instances.items[m.instanceAt(.{ .panel = keys }, 0, caps, 5, 3).?].tile;
     try testing.expectEqual(@as(u32, 26), m.tileSequence(enter_t).?.n);
     for (pg.instances.items) |inst| {
@@ -359,7 +351,7 @@ test "an operation checked on its own: the plate waterjet cut, its outline and h
 
 test "the keyboard is six tracks, one a row, laid out in advance, each its own flow" {
     const gpa = testing.allocator;
-    const wb = try WithBook.open(@embedFile("pc-keyboard.gnf"), @embedFile("pc-keyboard-sheets.gnf"), 6);
+    const wb = try WithBook.open(@embedFile("pc-keyboard.gnf"));
     defer wb.close();
     const m = &wb.part.model;
     const p = try panelNamed(m, "PC keyboard (ANSI 104)");
@@ -368,7 +360,7 @@ test "the keyboard is six tracks, one a row, laid out in advance, each its own f
     for (regions, 1..) |r, k| {
         var nb: [8]u8 = undefined;
         try testing.expectEqual(layout.model.TileRegion.Kind.track, r.kind);
-        try testing.expectEqualStrings(try std.fmt.bufPrint(&nb, "Row{d}", .{k}), r.name);
+        try testing.expectEqualStrings(try std.fmt.bufPrint(&nb, "Row{d}", .{k}), m.nameOf(r));
         // A flow of its own: rows do not wrap into one another.
         for (regions[0 .. k - 1]) |q| try testing.expect(r.flow != q.flow);
         try testing.expectEqualStrings(try std.fmt.bufPrint(&nb, "row {d}", .{k}), m.trackFlow(.{ .panel = p }, k - 1).?.name);
@@ -379,9 +371,8 @@ test "the keyboard is six tracks, one a row, laid out in advance, each its own f
     // row 2) by number (2026-12-12).
     try testing.expect(m.resolve("\"PC keyboard (ANSI 104)\".Row6.K104") != null);
     try testing.expect(m.resolve("\"PC keyboard (ANSI 104)\".Row1.K1") != null);
-    try testing.expectEqual(0, m.sheets.items.len);
-    try testing.expectEqual(1, wb.book.model.sheets.items.len);
-    try testing.expect(wb.book.model.sheets.items[0].data);
+    try testing.expectEqual(1, m.sheets.items.len);
+    try testing.expect(m.sheets.items[0].data);
     for (1..105) |n| {
         var kb: [8]u8 = undefined;
         const t = m.findTile(try std.fmt.bufPrint(&kb, "K{d}", .{n})).?;
@@ -421,10 +412,10 @@ test "a track at an angle placement cannot set yet is flagged, and placed as the
     try testing.expect(flagged);
 }
 
-test "sheet edits in the examples' workbooks are undone by their inverse edits" {
+test "sheet edits in the examples' sheets are undone by their inverse edits" {
     const History = layout.history;
     const Edit = layout.model.sheet_block_.Edit;
-    for ([_][]const u8{ @embedFile("hp15c-sheets.gnf"), @embedFile("pc-keyboard-sheets.gnf") }) |bytes| {
+    for ([_][]const u8{ @embedFile("hp15c.gnf"), @embedFile("pc-keyboard.gnf") }) |bytes| {
         var o = try open(bytes);
         defer close(&o);
         const m = &o.model;

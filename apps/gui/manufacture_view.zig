@@ -233,7 +233,7 @@ pub fn planEditor(id: ObjectId) void {
         for (m.panels.items) |pn| {
             // Only panels are parts: a shape not promoted is never made.
             if (pn.id == .none or !pn.promoted or p.part(pn.id) != null) continue;
-            names.append(ar, pn.name) catch return;
+            names.append(ar, doc.state.model.nameOf(pn)) catch return;
             pids.append(ar, pn.id) catch return;
         }
         if (names.items.len > 1) if (app.choiceRow("Add a part", names.items, 0, 180)) |k| {
@@ -305,7 +305,7 @@ fn imposeEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
         var in = for (imp.panels) |pid| {
             if (pid == pn.id) break true;
         } else false;
-        const label = std.fmt.allocPrint(ar, "Whole: {s}", .{pn.name}) catch continue;
+        const label = std.fmt.allocPrint(ar, "Whole: {s}", .{doc.state.model.nameOf(pn)}) catch continue;
         if (app.tcheckbox(@src(), &in, label, .{ .id_extra = n0 + 3000 + j })) {
             var ids: std.ArrayList(ObjectId) = .empty;
             for (imp.panels) |pid| if (pid != pn.id) ids.append(ar, pid) catch {};
@@ -534,7 +534,7 @@ fn operationEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) !void
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n0 + 10 + j });
             defer row.deinit();
             var on = ti != null;
-            const label = try std.fmt.allocPrint(ar, "{s} · {s}", .{ pn.name, l.name });
+            const label = try std.fmt.allocPrint(ar, "{s} · {s}", .{ doc.state.model.nameOf(pn), l.name });
             if (app.tcheckbox(@src(), &on, label, .{ .id_extra = n0 + 10 + j })) {
                 const n = planCopy(p);
                 var ts: std.ArrayList(manufacture.Target) = .empty;
@@ -819,7 +819,7 @@ pub fn makeAsPcb(pi: usize, mask: []const u8) ?ObjectId {
     const house = for (m.processes.items) |dp| {
         if (dp.profile.params == .pcb) break dp.id;
     } else app.act(.addProcess, .{layout.model.process.builtin("Generic PCB service, 2-layer FR-4").?}) catch return null;
-    const name = std.fmt.allocPrint(al, "{s} as a PCB", .{m.panels.items[pi].name}) catch return null;
+    const name = std.fmt.allocPrint(al, "{s} as a PCB", .{doc.state.model.nameOf(m.panels.items[pi])}) catch return null;
     const p: Mf.Plan = .{
         .name = name,
         .parts = al.dupe(Mf.Part, &.{.{ .panel = pid, .material = mat }}) catch return null,
@@ -864,7 +864,7 @@ pub fn writePlanFiles(id: ObjectId) void {
         const panel = m.panelIndex(pt.panel) orelse continue;
         const placed = app.placedOf(.{ .panel = panel }) orelse continue;
         const out = layout.produce.part(a, m, plan, panel, placed, app.faceTable()) catch {
-            failed = m.panels.items[panel].name;
+            failed = doc.state.model.nameOf(m.panels.items[panel]);
             continue;
         };
         for (out.files) |f| {
@@ -878,7 +878,7 @@ pub fn writePlanFiles(id: ObjectId) void {
         }
         if (out.printed.len > 0) {
             const path = std.fmt.allocPrint(a, "{s}/{s}.step", .{ dir, out.print_stem }) catch continue;
-            occt3d.writeStep(doc.state.gpa, a, out.printed, m.panels.items[panel].name, path) catch {
+            occt3d.writeStep(doc.state.gpa, a, out.printed, doc.state.model.nameOf(m.panels.items[panel]), path) catch {
                 failed = std.fs.path.basename(path);
                 continue;
             };
@@ -1585,7 +1585,7 @@ pub fn processProperties(id: layout.model.ObjectId) void {
     app.heading("Used by", .{}, 50);
     var used: usize = 0;
     for (doc.state.model.panels.items, 0..) |pn, pi| if (pn.fab.process == id) {
-        app.keyButtonText(@src(), pn.name, @intCast(pi), .{ .expand = .horizontal, .id_extra = 51 + pi, .tag = app.listTag("process.panel", pn.name) });
+        app.keyButtonText(@src(), doc.state.model.nameOf(pn), @intCast(pi), .{ .expand = .horizontal, .id_extra = 51 + pi, .tag = app.listTag("process.panel", doc.state.model.nameOf(pn)) });
         used += 1;
     };
     if (used == 0) {

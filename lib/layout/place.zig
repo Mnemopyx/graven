@@ -3772,7 +3772,7 @@ test "a panel made from a rounded rectangle exports its outline with the cutouts
     const a = arena.allocator();
     const prim: art.Primitive = .{ .rounded = .{ .w = 80, .h = 50, .r = 5 } };
     const outline: model.PanelArt = .{ .name = "Outline", .at = .{ .x = 0, .y = 0 }, .shapes = try art.primitive(a, "Outline", prim, .{ .edge = .{ .r = 0, .g = 0, .b = 0 } }), .prim = prim };
-    const c = try m.placePanel(.{ .name = "Panel", .w = 80, .h = 50, .edge = outline }, .{ .x = 0, .y = 0 });
+    const c = try m.placePanel("Panel", .{ .w = 80, .h = 50, .edge = outline }, .{ .x = 0, .y = 0 });
     for ([_]f64{ 8, 66 }) |x| {
         const hole: art.Primitive = .{ .circle = 6 };
         const ai = try m.addArt(c, .{ .name = "Hole", .at = .{ .x = x, .y = 22 }, .shapes = try art.primitive(a, "Hole", hole, .{}), .prim = hole });
@@ -4008,7 +4008,7 @@ test "a grid stamp drawn from a ready-made sketch: each hole is the sketch solve
     var m: Model = .init(gpa);
     defer m.deinit();
     _ = try m.startCanvas(.mm);
-    const plate = try m.placePanel(.{ .name = "Plate", .space = m.spaces.items[0].id, .w = 60, .h = 30 }, .{ .x = 0, .y = 0 });
+    const plate = try m.placePanel("Plate", .{ .space = m.spaces.items[0].id, .w = 60, .h = 30 }, .{ .x = 0, .y = 0 });
     const key = try m.addPrototype(.{ .name = "Key" });
     const rr = try m.addShapeSketch(.rounded_rectangle);
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 15 }, .{ .cols = 3, .rows = 1, .pitch_x = 15, .pitch_y = 12 });
@@ -4065,7 +4065,7 @@ test "a hole's sketch solved inside out is flagged, with why; overlapping holes 
     var m: Model = .init(gpa);
     defer m.deinit();
     _ = try m.startCanvas(.mm);
-    const plate = try m.placePanel(.{ .name = "Plate", .space = m.spaces.items[0].id, .w = 60, .h = 30 }, .{ .x = 0, .y = 0 });
+    const plate = try m.placePanel("Plate", .{ .space = m.spaces.items[0].id, .w = 60, .h = 30 }, .{ .x = 0, .y = 0 });
     const key = try m.addPrototype(.{ .name = "Key" });
     const rr = try m.addShapeSketch(.rounded_rectangle);
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 15 }, .{ .cols = 3, .rows = 1, .pitch_x = 15, .pitch_y = 12 });
@@ -4395,7 +4395,7 @@ test "a canvas table mirrors a sheet range: a header of column names, rows growi
     to.source.first_col = 1;
     to.source.cols = 2;
     to.table.rules.frame = true;
-    try m.setCanvasTable(.{ .panel = pi }, t, to, m.posOf(to));
+    try m.setCanvasTable(.{ .panel = pi }, t, to, m.posOf(to), m.nameOf(to));
     var labels: Labels = .init(gpa, &faces);
     defer labels.deinit();
     const count = struct {

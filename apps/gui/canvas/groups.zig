@@ -123,9 +123,9 @@ pub fn groupProperties(id: layout.model.ObjectId) !void {
     const saved_group = app.pushGroup("group");
     defer app.popGroup(saved_group);
     const g = doc.state.model.group(id) orelse return;
-    app.propText("Name", "{s}", .{g.name}, 1);
+    app.propText("Name", "{s}", .{doc.state.model.nameOf(g)}, 1);
     app.propText("Members", "{d}", .{g.members.items.len}, 2);
-    if (doc.state.model.parentGroup(id)) |p| if (doc.state.model.group(p)) |pg| app.propText("In group", "{s}", .{pg.name}, 3);
+    if (doc.state.model.parentGroup(id)) |p| if (doc.state.model.group(p)) |pg| app.propText("In group", "{s}", .{doc.state.model.nameOf(pg)}, 3);
     app.propText("Moves", "{s}", .{"arrow keys, 1 mm, all together"}, 4);
     app.keyButton(@src(), "ungroup", 0, .{ .margin = .{ .y = 8 } });
     // On a panel: Make tile promotes it (its contents the prototype, its
@@ -191,7 +191,7 @@ pub fn selectionProperties() !void {
     for (doc.state.model.spaces.items, 0..) |sp, si| {
         if (si == doc.shown_space or sp.own()) continue;
         var buf: [96]u8 = undefined;
-        const text = if (doc.state.model.isCanvas(si)) ui_labels.get("selection.move-to-canvas") else ui_labels.fill(&buf, ui_labels.get("selection.move-to-frame"), .{sp.name});
+        const text = if (doc.state.model.isCanvas(si)) ui_labels.get("selection.move-to-canvas") else ui_labels.fill(&buf, ui_labels.get("selection.move-to-frame"), .{doc.state.model.nameOf(sp)});
         app.keyButtonText(@src(), text, @intCast(si), .{ .expand = .horizontal, .id_extra = si, .tag = app.uniqueTag(if (doc.state.model.isCanvas(si)) "selection.move-to-canvas" else "selection.move-to-frame") });
     }
 }
@@ -443,7 +443,7 @@ pub const handlers = [_]app.ButtonHandler{
                 else => return,
             };
             var nb: [64]u8 = undefined;
-            const gname = if (doc.state.model.group(g)) |gr| gr.name else "Part";
+            const gname = if (doc.state.model.group(g)) |gr| doc.state.model.nameOf(gr) else "Part";
             const name = doc.state.model.freshOrSame(&nb, .prototypes, gname, "Part");
             const t = app.act(.makeTileFromGroup, .{ g, name }) catch |e| {
                 app.tell(switch (e) {

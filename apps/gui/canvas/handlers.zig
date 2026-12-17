@@ -503,7 +503,7 @@ const handlers_styles = [_]app.ButtonHandler{
             if (li >= list.len) return;
             var look = doc.state.model.layerLook(doc.shown_space, li);
             look.visible = !look.visible;
-            app.act(.setLayer, .{ doc.shown_space, li, list[li].name, look }) catch {};
+            app.act(.setLayer, .{ doc.shown_space, li, doc.state.model.nameOf(list[li]), look }) catch {};
         }
     }.f),
     app.handler("layers-palette.*.choose", struct {

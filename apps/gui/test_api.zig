@@ -630,7 +630,7 @@ pub const testing_api = struct {
         return toScreen(canvas_select.onSheetPoint(p, doc.state.model.gridPoint(p, gi, @floatFromInt(col), @floatFromInt(row))));
     }
     pub fn panelNamed(name: []const u8) ?usize {
-        for (doc.state.model.panels.items, 0..) |p, i| if (std.mem.eql(u8, p.name, name)) return i;
+        for (doc.state.model.panels.items, 0..) |p, i| if (std.mem.eql(u8, doc.state.model.nameOf(p), name)) return i;
         return null;
     }
     /// The view centred on tile `designator`, at `ppm` px/mm.

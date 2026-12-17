@@ -86,7 +86,7 @@ pub fn generatedProperties(id: ObjectId) void {
         wasm_widgets.loadArgs(index, oi, g.args);
         gen_props_loaded = h;
     }
-    dvui.labelNoFmt(@src(), g.name, .{}, .{ .font = dvui.Font.theme(.heading) });
+    dvui.labelNoFmt(@src(), doc.state.model.nameOf(g), .{}, .{ .font = dvui.Font.theme(.heading) });
     {
         var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .margin = .{ .h = 6 } });
         tl.addText(op.description, .{ .color_text = .{ .color = muted } });
@@ -215,7 +215,7 @@ fn projectionRows(id: ObjectId, gc: *const GenCache) void {
         {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
             defer row.deinit();
-            dvui.labelNoFmt(@src(), p.name, .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.body).larger(-1), .min_size_content = .{ .w = 80 } });
+            dvui.labelNoFmt(@src(), doc.state.model.nameOf(p), .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.body).larger(-1), .min_size_content = .{ .w = 80 } });
             var sk: usize = std.mem.indexOfScalar(ObjectId, ids.items, p.sketch) orelse 0;
             if (dvui.dropdown(@src(), names.items, .{ .choice = &sk }, .{}, .{ .min_size_content = .{ .w = 100 }, .gravity_y = 0.5 })) next.sketch = ids.items[sk];
             if (dvui.button(@src(), "Remove", .{}, small.override(.{ .margin = .{ .x = 6 } }))) gone = true;
@@ -580,7 +580,7 @@ fn projectSpace(si: usize, key: u64) void {
             .follow => .follow,
         };
         const r = zparades_occt.project(a, @ptrCast(solids.items), chosen, .{ .o = p.origin, .x = p.x, .n = p.normal }, fs, mode, p.depth orelse std.math.inf(f64), p.raise) catch {
-            std.log.warn("projection {s} failed", .{p.name});
+            std.log.warn("projection {s} failed", .{doc.state.model.nameOf(p)});
             continue;
         };
         // Each result onto the heap (the old freed), the lists after.
@@ -632,12 +632,12 @@ fn extExport(g: layout.model.Generated, gc: *GenCache) void {
     };
     const folder = std.fmt.allocPrint(ar, "{s}{c}exports", .{ dir, std.fs.path.sep }) catch return;
     std.Io.Dir.cwd().createDirPath(dvui.io, folder) catch {};
-    const path = std.fmt.allocPrint(ar, "{s}{c}{s}.step", .{ folder, std.fs.path.sep, g.name }) catch return;
-    occt3d.writeSolidStep(ar, s, g.name, .{ 0xd9.0 / 255.0, 0x8a.0 / 255.0, 0x4e.0 / 255.0 }, path) catch {
+    const path = std.fmt.allocPrint(ar, "{s}{c}{s}.step", .{ folder, std.fs.path.sep, doc.state.model.nameOf(g) }) catch return;
+    occt3d.writeSolidStep(ar, s, doc.state.model.nameOf(g), .{ 0xd9.0 / 255.0, 0x8a.0 / 255.0, 0x4e.0 / 255.0 }, path) catch {
         app.tell("It could not be written as STEP. ");
         return;
     };
-    const msg = std.fmt.allocPrint(ar, "Written: exports/{s}.step. ", .{g.name}) catch return;
+    const msg = std.fmt.allocPrint(ar, "Written: exports/{s}.step. ", .{doc.state.model.nameOf(g)}) catch return;
     app.tell(msg);
 }
 

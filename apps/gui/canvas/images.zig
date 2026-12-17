@@ -132,7 +132,7 @@ pub fn imageProperties(space: usize, index: usize) !void {
     const saved_group = app.pushGroup("image");
     defer app.popGroup(saved_group);
     const im = imageAt(space, index) orelse return;
-    app.propText("Name", "{s}", .{im.name}, 1);
+    app.propText("Name", "{s}", .{doc.state.model.nameOf(im)}, 1);
     if (canvas_layers.layerChoice(space, doc.state.model.layerOf(space, im.uid), 2)) |l| try app.act(.setImage, .{ space, index, doc.state.model.posOf(im), im.w, l });
     app.propText("Place", "({d:.1}, {d:.1}) mm", .{ doc.state.model.posOf(im).x, doc.state.model.posOf(im).y }, 3);
     var buf: [32]u8 = undefined;
@@ -522,7 +522,7 @@ pub fn importImageFile(path: []const u8) ?usize {
 fn referenceLayer() ?layout.model.ObjectId {
     if (doc.shown_space >= doc.state.model.spaces.items.len) return null;
     for (doc.state.model.spaces.items[doc.shown_space].layers.items, 0..) |l, li| {
-        if (std.mem.eql(u8, l.name, "References") and doc.state.model.layerLook(doc.shown_space, li).output == .none) return l.id;
+        if (std.mem.eql(u8, doc.state.model.nameOf(l), "References") and doc.state.model.layerLook(doc.shown_space, li).output == .none) return l.id;
     }
     const li = app.act(.addLayer, .{ doc.shown_space, @as([]const u8, "References") }) catch return null;
     var look = doc.state.model.layerLook(doc.shown_space, li);
@@ -592,7 +592,7 @@ pub fn drawImages(area: dvui.Rect.Physical, space: usize, layer: layout.model.Ob
     for (sp.images.items, 0..) |im, ii| {
         if ((if (doc.state.model.layerOf(space, im.uid) == .none) sp.base_layer else doc.state.model.layerOf(space, im.uid)) != layer) continue;
         const r = doc.state.view.rect(area, im.box(doc.state.model.posOf(im)));
-        const src: dvui.ImageSource = .{ .imageFile = .{ .bytes = im.data, .name = im.name } };
+        const src: dvui.ImageSource = .{ .imageFile = .{ .bytes = im.data, .name = doc.state.model.nameOf(im) } };
         const tex = src.getTexture() catch {
             r.stroke(.square, .{ .thickness = px, .color = .{ .color = app.colors.overflow } });
             continue;

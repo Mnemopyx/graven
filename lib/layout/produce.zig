@@ -50,7 +50,7 @@ pub const cut_width = 0.01;
 pub fn part(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: usize, placed: *const place.Placed, faces: []const *font.Face) !PartOutput {
     const pn = m.panels.items[panel];
     if (mp.part(pn.id) == null) return .{ .files = &.{} };
-    const name = try safe(a, pn.name);
+    const name = try safe(a, m.nameOf(pn));
     var files: std.ArrayList(File) = .empty;
     const n = mp.operations.len;
     var printing = try a.alloc(bool, n);
@@ -65,7 +65,7 @@ pub fn part(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: us
         const steps = try fab.madeBy(a, m, mp, printing, panel, placed, faces);
         const slabs = try fab.slabs(a, steps);
         const ps = try threemf.orient(a, try threemf.parts(a, slabs, mp.tolerance, .colours), .bottom);
-        try files.append(a, .{ .name = try std.fmt.allocPrint(a, "{s}.3mf", .{name}), .data = try threemf.package(a, pn.name, ps) });
+        try files.append(a, .{ .name = try std.fmt.allocPrint(a, "{s}.3mf", .{name}), .data = try threemf.package(a, m.nameOf(pn), ps) });
         out.printed = slabs;
         out.print_stem = name;
     }
@@ -85,7 +85,7 @@ pub fn part(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: us
             const pr = m.profileById(op.process).?.params.pcb;
             const zip_name = try std.fmt.allocPrint(a, "{s} {d} {s} gerbers.zip", .{ name, k + 1, try safe(a, op.name) });
             const board = try pcbBoard(a, m, mp, k, panel, placed, faces, pr);
-            const fs = try gerber.files(a, try gerberStem(a, pn.name), board, @min(mp.tolerance, 0.005));
+            const fs = try gerber.files(a, try gerberStem(a, m.nameOf(pn)), board, @min(mp.tolerance, 0.005));
             try files.append(a, .{ .name = zip_name, .data = try gerber.zip(a, fs), .op = k });
             continue;
         }
@@ -164,7 +164,7 @@ test "a folding board's parts: four leaves less the hinges, the wrap round them 
     defer arena.deinit();
     const a = arena.allocator();
     const folds = try model.Fold.preset(a, .quad, 500, 500, 4);
-    const bp = try boardParts(a, .{ .name = "Board", .w = 500, .h = 500, .folds = folds }, 18);
+    const bp = try boardParts(a, .{ .w = 500, .h = 500, .folds = folds }, 18);
     try std.testing.expectEqual(4, bp.leaves.len);
     // The top-left leaf: 248 square, at the top left.
     try std.testing.expectApproxEqAbs(0, bp.leaves[0][0].x, 1e-9);
@@ -493,7 +493,7 @@ pub fn imposed(a: Allocator, m: *const model.Model, imp: manufacture.Imposition,
         };
         if (pi < panel_placeds.len) slot.* = panel_placeds[pi];
         const p = m.panels.items[pi];
-        try whole.append(a, .{ .w = p.w, .h = p.h, .leaves = try model.leavesOf(a, p.folds, p.w, p.h), .name = p.name });
+        try whole.append(a, .{ .w = p.w, .h = p.h, .leaves = try model.leavesOf(a, p.folds, p.w, p.h), .name = m.nameOf(p) });
     }
     const tiled = try impose.tilePanels(a, imp, whole.items);
     // An article as a booklet (plan 10): its pages' size from its first.

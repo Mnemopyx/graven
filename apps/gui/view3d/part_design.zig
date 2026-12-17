@@ -278,7 +278,7 @@ pub fn newSketchOnFace(pi: usize) void {
     // Framed on the face: its edges as the sketch has them.
     const b = app.panelBox(pi);
     doc.state.view.fit = .{ .x0 = 0, .y0 = 0, .x1 = b.width(), .y1 = b.height() };
-    app.sayFmt(.info, "{s} on {s}'s top face, its edges as construction: draw closed shapes, then D pockets them (Shift+D through all), E pads them. ", .{ m.sketches.items[idx].name, m.panels.items[pi].name });
+    app.sayFmt(.info, "{s} on {s}'s top face, its edges as construction: draw closed shapes, then D pockets them (Shift+D through all), E pads them. ", .{ m.sketches.items[idx].name, doc.state.model.nameOf(m.panels.items[pi]) });
 }
 
 /// A new sketch on panel `pi`'s face `face` (see `newSketchOnFace`), not

@@ -101,7 +101,7 @@ fn setLayerHidden(space: usize, li: usize, hidden: Tags) void {
     var l = doc.state.model.layerLook(space, li);
     if (l.hidden.eql(hidden)) return;
     l.hidden = hidden;
-    app.act(.setLayer, .{ space, li, doc.state.model.spaces.items[space].layers.items[li].name, l }) catch {};
+    app.act(.setLayer, .{ space, li, doc.state.model.nameOf(doc.state.model.spaces.items[space].layers.items[li]), l }) catch {};
 }
 
 /// The layer of the sketch being edited.

@@ -340,13 +340,13 @@ pub fn panelEditHeader() void {
         return;
     }
     const panel = doc.state.model.panels.items[p.panel];
-    app.headingAs("panel.editing", "Editing {s}", .{panel.name}, 7000);
+    app.headingAs("panel.editing", "Editing {s}", .{doc.state.model.nameOf(panel)}, 7000);
     const arena = dvui.currentWindow().arena();
     if (panel.grids.items.len == 0) {
         app.propText("Grids", "none yet: add one below", .{}, 7001);
     } else {
         var names: std.ArrayList([]const u8) = .empty;
-        for (panel.grids.items) |g| names.append(arena, g.name) catch {};
+        for (panel.grids.items) |g| names.append(arena, doc.state.model.nameOf(g)) catch {};
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 7002 });
         defer row.deinit();
         app.propName("Grid");

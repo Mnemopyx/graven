@@ -791,7 +791,7 @@ model.Look struct
 model.RefPlane struct
   id: id u32
   uid: id u128
-  name: bytes (read only: old_name)
+  name: bytes
   origin: [3]f64
   x: [3]f64
   y: [3]f64

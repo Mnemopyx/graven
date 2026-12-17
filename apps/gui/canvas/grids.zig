@@ -255,7 +255,7 @@ pub fn panelGrids(pi: usize) !void {
     const panel = doc.state.model.panels.items[pi];
     app.heading("Grids", .{}, 300);
     for (panel.grids.items, 0..) |g, gi| {
-        app.keyButtonText(@src(), g.name, @intCast(gi), .{ .expand = .horizontal, .id_extra = 301 + gi, .tag = app.listTag("panel.grids", g.name) });
+        app.keyButtonText(@src(), doc.state.model.nameOf(g), @intCast(gi), .{ .expand = .horizontal, .id_extra = 301 + gi, .tag = app.listTag("panel.grids", doc.state.model.nameOf(g)) });
     }
     app.keyButton(@src(), "add-grid", 0, .{ .expand = .horizontal, .id_extra = 299 });
 }
@@ -333,7 +333,7 @@ pub fn gridProperties(pi: Parent, gi: usize) !void {
     defer app.popGroup(saved_group);
     const g = doc.state.model.gridsIn(pi)[gi];
     var sh = doc.state.model.gridShape(pi, gi);
-    app.propValue("Name", g.default_name, "{s}", .{g.name}, 1);
+    app.propValue("Name", g.default_name, "{s}", .{doc.state.model.nameOf(g)}, 1);
     app.propText("On", "{s}", .{doc.state.model.parentName(pi)}, 2);
     // An array: its sketch, where its borders and captions are edited.
     if (g.sketch != .none) app.keyButton(@src(), "edit-its-sketch", 0, .{ .expand = .horizontal, .id_extra = 7 });
@@ -341,7 +341,7 @@ pub fn gridProperties(pi: Parent, gi: usize) !void {
     if (g.instances.items.len > 0) app.keyButton(@src(), "make-a-legend-sheet", 0, .{ .expand = .horizontal, .id_extra = 6 });
     if (doc.state.model.findGrid(g.link)) |src| {
         const sg = doc.state.model.gridsIn(src.parent)[src.index];
-        app.propText("Follows", "{s} on {s}", .{ sg.name, doc.state.model.parentName(src.parent) }, 3);
+        app.propText("Follows", "{s} on {s}", .{ doc.state.model.nameOf(sg), doc.state.model.parentName(src.parent) }, 3);
         app.keyButton(@src(), "show-the-grid-it-follows", 0, .{ .expand = .horizontal, .id_extra = 4 });
         app.propText("", "Changing its shape here stops it following.", .{}, 5);
     } else {
@@ -514,7 +514,7 @@ pub fn gridProperties(pi: Parent, gi: usize) !void {
         const arena = dvui.currentWindow().arena();
         for (doc.state.model.panels.items, 0..) |p, qi| {
             if (pi.eql(.{ .panel = qi })) continue;
-            others.append(arena, p.name) catch {};
+            others.append(arena, doc.state.model.nameOf(p)) catch {};
             which.append(arena, qi) catch {};
         }
         if (others.items.len > 0) {
@@ -546,7 +546,7 @@ pub fn instanceProperties(pi: Parent, gi: usize, ii: usize) !void {
     const sh = doc.state.model.gridShape(pi, gi);
     _ = sh;
     app.next_element = "instance.grid";
-    app.keyButtonText(@src(), g.name, 0, .{ .expand = .horizontal, .id_extra = 40 });
+    app.keyButtonText(@src(), doc.state.model.nameOf(g), 0, .{ .expand = .horizontal, .id_extra = 40 });
     if (doc.state.model.stampIndex(pi, gi, inst.stamp)) |si| app.propText("Stamp", "{s}", .{g.stamps.items[si].name}, 41);
     if (inst.loose) |c| {
         app.propText("Point", "none: left at ({d:.2}, {d:.2}) mm", .{ c.x, c.y }, 42);

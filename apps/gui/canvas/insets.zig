@@ -229,7 +229,7 @@ pub fn drawViews(area: dvui.Rect.Physical, host: usize, depth: usize, layer: lay
         if (depth > 0) continue;
         // Its name above its corner, with the scale.
         var buf: [128]u8 = undefined;
-        const text = std.fmt.bufPrint(&buf, "{s} · {s}", .{ sv.name, scaleText(sv.scale) }) catch sv.name;
+        const text = std.fmt.bufPrint(&buf, "{s} · {s}", .{ doc.state.model.nameOf(sv), scaleText(sv.scale) }) catch doc.state.model.nameOf(sv);
         const corner = doc.state.view.toPx(area, .{ .x = hb.x0, .y = hb.y1 });
         const font = dvui.Font.theme(.body).larger(-2);
         dvui.labelNoFmt(@src(), text, .{}, .{
@@ -274,10 +274,10 @@ pub fn insetProperties(host: usize, index: usize) !void {
     const saved_group = app.pushGroup("inset");
     defer app.popGroup(saved_group);
     const sv = insetAt(host, index) orelse return;
-    app.propText("Name", "{s}", .{sv.name}, 1);
+    app.propText("Name", "{s}", .{doc.state.model.nameOf(sv)}, 1);
     const src_i = doc.state.model.spaceIndex(sv.source) orelse return;
     const src = doc.state.model.spaces.items[src_i];
-    app.propText("Shows", "{s}", .{if (src_i == 0) "the canvas" else src.name}, 2);
+    app.propText("Shows", "{s}", .{if (src_i == 0) "the canvas" else doc.state.model.nameOf(src)}, 2);
     const hb = insetBox(sv);
     app.propText("Place", "({d:.1}, {d:.1}) mm", .{ hb.x0, hb.y0 }, 3);
     app.propText("Size", "{d:.1} × {d:.1} mm", .{ hb.width(), hb.height() }, 4);
@@ -307,7 +307,7 @@ pub fn placeInsetButtons(space: usize) void {
             any = true;
         }
         var buf: [96]u8 = undefined;
-        const text = if (host == 0) ui_labels.get("inset.place-in.canvas") else ui_labels.fill(&buf, ui_labels.get("inset.place-in.frame"), .{sp.name});
+        const text = if (host == 0) ui_labels.get("inset.place-in.canvas") else ui_labels.fill(&buf, ui_labels.get("inset.place-in.frame"), .{doc.state.model.nameOf(sp)});
         app.keyButtonText(@src(), text, @intCast(host), .{ .expand = .horizontal, .id_extra = host, .tag = app.uniqueTag(if (host == 0) "inset.place-in.canvas" else "inset.place-in.frame") });
     }
 }

@@ -531,12 +531,12 @@ pub fn ownerName(buf: []u8, o: Owner) []const u8 {
     const m = &doc.state.model;
     return switch (o) {
         .panel => |id| blk: {
-            for (m.panels.items) |pn| if (pn.id == id) break :blk std.fmt.bufPrint(buf, "Panel {s}", .{pn.name}) catch "Panel";
+            for (m.panels.items) |pn| if (pn.id == id) break :blk std.fmt.bufPrint(buf, "Panel {s}", .{doc.state.model.nameOf(pn)}) catch "Panel";
             break :blk "A panel no longer there";
         },
-        .generated => |id| if (m.generatedPtr(id)) |g| std.fmt.bufPrint(buf, "Generated object {s}", .{g.name}) catch "Generated object" else "A generated object no longer there",
+        .generated => |id| if (m.generatedPtr(id)) |g| std.fmt.bufPrint(buf, "Generated object {s}", .{doc.state.model.nameOf(g)}) catch "Generated object" else "A generated object no longer there",
         .reference => |r| if (m.reference3dIndex(r.reference)) |ri| std.fmt.bufPrint(buf, "3D reference {s}, on a tile", .{m.references3d.items[ri].name}) catch "3D reference" else "A 3D reference no longer there",
-        .model => |id| if (m.placedModelPtr(id)) |pm| std.fmt.bufPrint(buf, "Placed 3D model {s}", .{pm.name}) catch "Placed 3D model" else "A placed 3D model no longer there",
+        .model => |id| if (m.placedModelPtr(id)) |pm| std.fmt.bufPrint(buf, "Placed 3D model {s}", .{doc.state.model.nameOf(pm)}) catch "Placed 3D model" else "A placed 3D model no longer there",
         .plane => "The canvas's plane",
     };
 }

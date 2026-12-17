@@ -47,7 +47,7 @@ test "a sheet change that leaves a panel out of compliance is reported" {
     const gpa = std.testing.allocator;
     var m: model.Model = .init(gpa);
     defer m.deinit();
-    _ = try m.placePanel(.{ .name = "P", .w = 150, .h = 100 }, .{ .x = 400, .y = 10 });
+    _ = try m.placePanel("P", .{ .w = 150, .h = 100 }, .{ .x = 400, .y = 10 });
     const none = try panelIssues(gpa, &m);
     defer gpa.free(none);
     try std.testing.expectEqual(0, none.len);
@@ -64,12 +64,12 @@ test "a panel reaching only into the sheet's margins complies; its ink area ther
     var m: model.Model = .init(gpa);
     defer m.deinit();
     // Outline from x = 16 (inside the 20 mm margin), ink area from 21.
-    _ = try m.placePanel(.{ .name = "P", .w = 100, .h = 50 }, .{ .x = 16, .y = 50 });
+    _ = try m.placePanel("P", .{ .w = 100, .h = 50 }, .{ .x = 16, .y = 50 });
     const ok = try panelIssues(gpa, &m);
     defer gpa.free(ok);
     try std.testing.expectEqual(0, ok.len);
     try m.movePanel(0, .{ .x = 15, .y = 50 });
-    _ = try m.placePanel(.{ .name = "Q", .w = 100, .h = 50 }, .{ .x = 12, .y = 200 });
+    _ = try m.placePanel("Q", .{ .w = 100, .h = 50 }, .{ .x = 12, .y = 200 });
     const found = try panelIssues(gpa, &m);
     defer gpa.free(found);
     try std.testing.expectEqual(1, found.len);
@@ -136,7 +136,7 @@ test "ink past a margin is found; a panel in the margin alone is not" {
     defer m.deinit();
     const style = try m.addStyle("legend", .{ .cap_height = 3 });
     // A panel reaching 15 mm into the 20 mm left margin.
-    const p = try m.placePanel(.{ .name = "P", .w = 60, .h = 30 }, .{ .x = 5, .y = 100 });
+    const p = try m.placePanel("P", .{ .w = 60, .h = 30 }, .{ .x = 5, .y = 100 });
     // No panel margins: this test is about the sheet's.
     try m.setPanelMargins(p, .{});
     const r = try m.addRegion(.{ .panel = p }, "row", .{ .w = 3, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 30 });

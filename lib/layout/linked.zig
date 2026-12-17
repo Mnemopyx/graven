@@ -103,7 +103,7 @@ pub fn load(m: *Model, a: Allocator, io: std.Io, dir: []const u8) Allocator.Erro
         if (im.path.len == 0) continue;
         if (try check(a, io, dir, im.path, im.sha256)) |p| {
             im.data = &.{};
-            try problems.append(a, .{ .kind = .reference, .id = im.id, .name = im.name, .path = im.path, .state = p.state, .now = p.now });
+            try problems.append(a, .{ .kind = .reference, .id = im.id, .name = m.nameOf(im), .path = im.path, .state = p.state, .now = p.now });
         } else im.data = get(im.sha256) orelse &.{};
     };
     return problems.toOwnedSlice(a);
@@ -136,7 +136,7 @@ pub fn writeOut(m: *const Model, a: Allocator, io: std.Io, base_dir: []const u8,
     }
     for (m.spaces.items, 0..) |sp, s| for (sp.images.items, 0..) |im, i| {
         if (im.path.len > 0 or im.data.len == 0) continue;
-        const p = try writeOne(a, io, base_dir, images_dir, im.name, im.data);
+        const p = try writeOne(a, io, base_dir, images_dir, m.nameOf(im), im.data);
         try out.append(a, .{ .kind = .reference, .space = s, .index = i, .path = p.path, .sha256 = p.sha256 });
     };
     return out.toOwnedSlice(a);

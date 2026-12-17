@@ -426,7 +426,7 @@ pub fn guideProperties(space: usize, index: usize) void {
     if (space >= doc.state.model.spaces.items.len or index >= doc.state.model.spaces.items[space].guides.items.len) return;
     const g = doc.state.model.spaces.items[space].guides.items[index];
     const g_at = doc.state.model.placeOf(g.uid);
-    app.propText("Name", "{s}", .{g.name}, 1);
+    app.propText("Name", "{s}", .{doc.state.model.nameOf(g)}, 1);
     if (canvas_grids.numberProp("Through across, mm", g_at.x, -1e6, 1e6, 2)) |v| app.actM(app.mergeKey(.{ "guide", g.id }), .setGuide, .{ space, index, geom.Point{ .x = v, .y = g_at.y }, g.angle, g.lock }) catch {};
     if (canvas_grids.numberProp("Through up, mm", g_at.y, -1e6, 1e6, 3)) |v| app.actM(app.mergeKey(.{ "guide", g.id }), .setGuide, .{ space, index, geom.Point{ .x = g_at.x, .y = v }, g.angle, g.lock }) catch {};
     if (g.lock == .free) {

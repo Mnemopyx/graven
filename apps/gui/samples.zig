@@ -55,7 +55,7 @@ pub fn projectionSample(how: []const u8) void {
     const b = gen_objects.genBox3(gc);
     // For the tool the sketch is about its origin (where the click puts it).
     const mid = if (std.mem.eql(u8, how, "tool")) 0 else (b.lo[2] + b.hi[2]) / 2;
-    _ = app.act(.addGenerated, .{ si, g.name, g.extension, g.operation, g.args, geom.Point{ .x = g.at.x, .y = g.at.y + (b.hi[1] - b.lo[1]) + 8 } }) catch {};
+    _ = app.act(.addGenerated, .{ si, doc.state.model.nameOf(g), g.extension, g.operation, g.args, geom.Point{ .x = g.at.x, .y = g.at.y + (b.hi[1] - b.lo[1]) + 8 } }) catch {};
     const idx = app.act(.addSketchSpace, .{"Front cut"}) catch return;
     _ = app.act(.editSketch, .{ idx, layout.model.SketchEdit{ .circle = .{ .c = .{ .x = if (mid == 0) -6 else -9, .y = mid }, .r = 4.5 } } }) catch return;
     _ = app.act(.editSketch, .{ idx, layout.model.SketchEdit{ .slot = .{ .c0 = .{ .x = if (mid == 0) 2 else 4, .y = mid + 3 }, .c1 = .{ .x = if (mid == 0) 10 else 12, .y = mid - 3 }, .r = 2.5 } } }) catch return;
@@ -365,7 +365,7 @@ pub fn loadDeedsSample() void {
         t.source.cols = 7;
         t.table.columns = &.{ .{ .width = 40 }, .{}, .{}, .{}, .{}, .{}, .{} };
         t.table.rules = .{ .header = true, .rows = true, .frame = true };
-        _ = app.act(.setCanvasTable, .{ Parent{ .space = doc.shown_space }, list, t, doc.state.model.posOf(ct) }) catch {};
+        _ = app.act(.setCanvasTable, .{ Parent{ .space = doc.shown_space }, list, t, doc.state.model.posOf(ct), doc.state.model.nameOf(ct) }) catch {};
     }
     // A plan printing them on Letter (plan 5): nine to a sheet, cut on a
     // trimmer, backs on the reverse.
@@ -392,7 +392,7 @@ pub fn loadBoardSample() void {
     const style = app.labelStyle() catch return;
     app.starwardFace(style, "Medium");
     const space = doc.state.model.spaces.items[doc.shown_space].id;
-    const pi = app.act(.placePanel, .{layout.model.Panel{ .name = "Board", .space = space, .w = 500, .h = 500 }, .{ .x = 420, .y = -500 }}) catch return;
+    const pi = app.act(.placePanel, .{"Board", layout.model.Panel{ .space = space, .w = 500, .h = 500 }, .{ .x = 420, .y = -500 }}) catch return;
     const depth = 64.0;
     const band: []const layout.model.ColourSlot = &.{.{ .name = "band", .color = .{ .r = 0x9a, .g = 0xa5, .b = 0xb1 } }};
     const ink: layout.art.Color = .{ .r = 0x1d, .g = 0x1d, .b = 0x1b };
@@ -1052,7 +1052,7 @@ pub fn loadColumnsSampleWith(constrained: bool) !void {
     const m = &doc.state.model;
     const space = doc.shown_space;
     const style = try app.labelStyle();
-    const p = try m.placePanel(.{ .name = "Panel", .space = m.spaces.items[space].id, .w = 210, .h = 150 }, .{ .x = 30, .y = 20 });
+    const p = try m.placePanel("Panel", .{ .space = m.spaces.items[space].id, .w = 210, .h = 150 }, .{ .x = 30, .y = 20 });
     var ids: [3]layout.model.ObjectId = undefined;
     for ([_]f64{ 15, 80, 150 }, [_]f64{ 48, 60, 44 }, [_]f64{ 125, 118, 121 }, 0..) |x, w, top, k| {
         var nb: [16]u8 = undefined;
