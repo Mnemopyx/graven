@@ -599,7 +599,7 @@ test "redrawn from new insets, a keycap keeps its paint" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var proto: model.TilePrototype = .{ .name = "key", .body_inset = .all(0.5), .face_inset = .all(2) };
+    var proto: model.TilePrototype = .{ .body_inset = .all(0.5), .face_inset = .all(2) };
     proto.art = try redrawKeycap(a, proto, 19.05);
     try testing.expectEqual(Color.hex("#e4e2dc"), proto.art.?.layers[0].paint.fill.solid);
     var painted = proto.art.?;

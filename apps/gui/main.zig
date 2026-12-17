@@ -3856,7 +3856,7 @@ fn frame() !dvui.App.Result {
             samples.sample_keycap_tile = false;
             const index = r.sketch;
             sketch_session.finishSketch();
-            for (doc.state.model.prototypes.items) |pr| if (std.mem.eql(u8, pr.name, "key")) {
+            for (doc.state.model.prototypes.items) |pr| if (std.mem.eql(u8, doc.state.model.nameOf(pr), "key")) {
                 if (act(.applySketch, .{ pr.id, index, "", "", geom.Point{ .x = 0, .y = 0 } })) {
                     actV(.setPrototypeSketchCentred, .{ pr.id, true });
                     doc.state.context = .{ .prototype = pr.id };
@@ -5341,7 +5341,7 @@ fn install(opened: *history.Opened, path: []const u8) void {
     doc.shown_space = doc.state.model.canvasIndex() orelse 0;
     doc.state.context = if (doc.state.model.spaces.items.len > 0) .{ .space = doc.shown_space } else .worksheet;
     for (doc.state.model.styles.items) |st| {
-        if (std.mem.eql(u8, st.name, "Label")) doc.state.label_style = st.id;
+        if (std.mem.eql(u8, doc.state.model.nameOf(st), "Label")) doc.state.label_style = st.id;
     }
     doc.state.view = originView();
     loadViews(opened.views);
@@ -9066,7 +9066,7 @@ fn viewLabelOwn(buf: []u8, i: u8) []const u8 {
     if (space < doc.state.model.spaces.items.len) name = if (doc.state.model.isCanvas(space)) "Canvas" else doc.state.model.nameOf(doc.state.model.spaces.items[space]);
     // A sketch's own space: the sketch's name.
     if (space < doc.state.model.spaces.items.len) if (doc.state.model.sketchIndex(doc.state.model.spaces.items[space].home)) |ski| {
-        return doc.state.model.sketches.items[ski].name;
+        return doc.state.model.nameOf(doc.state.model.sketches.items[ski]);
     };
     if (doc.state.model.spaces.items.len == 0) name = "Worksheet";
     // Its number among the views of the same space.
@@ -9753,7 +9753,7 @@ fn viewContexts(out: []ViewContext) []ViewContext {
     for (spaces, 0..) |sp, i| {
         if (n == out.len) break;
         const ski = doc.state.model.sketchIndex(sp.home) orelse continue;
-        const name = std.fmt.allocPrint(dvui.currentWindow().arena(), "Sketch: {s}", .{doc.state.model.sketches.items[ski].name}) catch continue;
+        const name = std.fmt.allocPrint(dvui.currentWindow().arena(), "Sketch: {s}", .{doc.state.model.nameOf(doc.state.model.sketches.items[ski])}) catch continue;
         out[n] = .{ .view = .{ .target = @backingInt(sp.id) }, .space = i, .name = name, .group = 3 };
         n += 1;
     }
@@ -10093,7 +10093,7 @@ fn closedTrackProperties(parent: Parent, ri: usize, region: layout.model.TileReg
     }
     if (changed) actM(key, .setRing, .{ parent, ri, next }) catch tell("That ring cannot be used. ");
     propText(asElement("track.items"), "{d}", .{doc.state.model.flowItems(parent, ri).len}, 8);
-    if (region.prototype) |pid| if (doc.state.model.protoIndex(pid) != null) propText(asElement("track.prototype"), "{s}", .{doc.state.model.proto(pid).name}, 6);
+    if (region.prototype) |pid| if (doc.state.model.protoIndex(pid) != null) propText(asElement("track.prototype"), "{s}", .{doc.state.model.nameOf(doc.state.model.proto(pid))}, 6);
     if (placedOf(parent)) |pl| for (pl.issues) |i| {
         if (i.region != ri) continue;
         if (i.kind == .ring_uneven) propText(asElement("track.ring.issue"), "{d:.0} left over after sharing the sides evenly", .{i.amount}, 147);
@@ -12847,7 +12847,7 @@ const handlers_sketch = [_]ButtonHandler{
             const r = doc.sketch_edit orelse return;
             const it = doc.state.model.sketches.items[r.sketch];
             var nb: [96]u8 = undefined;
-            const base = std.fmt.bufPrint(&nb, "{s} drawing", .{it.name}) catch "Drawing";
+            const base = std.fmt.bufPrint(&nb, "{s} drawing", .{doc.state.model.nameOf(it)}) catch "Drawing";
             var buf: [112]u8 = undefined;
             const name = doc.state.model.freshName(&buf, .figures, base);
             _ = act(.addDrawing, .{ r.sketch, name }) catch {
@@ -13256,7 +13256,7 @@ pub fn fabEdit(edit: *const fn (layers: *std.ArrayList(layout.model.FabLayer), p
 pub fn addStampKind(name: []const u8, role: layout.model.GridRole, w: f64, h: f64, dy: f64) void {
     const g = contextGrid() orelse return;
     const sh = doc.state.model.gridShape(g.parent, g.index);
-    const proto_id = if (doc.state.model.prototypes.items.len == 0) (act(.addPrototype, .{layout.model.TilePrototype{ .name = "Key", .tracks = &.{.{ .name = "top", .alignment = .centre }} }}) catch return) else doc.state.model.prototypes.items[0].id;
+    const proto_id = if (doc.state.model.prototypes.items.len == 0) (act(.addPrototype, .{"Key", layout.model.TilePrototype{ .tracks = &.{.{ .name = "top", .alignment = .centre }} }}) catch return) else doc.state.model.prototypes.items[0].id;
     // A second stamp of a kind is numbered ("Legends 2"): each has a name
     // of its own in the grid, to be told apart where it is chosen.
     var nb: [64]u8 = undefined;
@@ -13979,8 +13979,8 @@ fn properties() !void {
             if (placedOf(r.parent)) |pl| for (pl.issues) |i| {
                 if (i.kind == .region_outside and i.region == r.region) propText(asElement("track.outside-issue"), "{d:.2} mm past the panel", .{i.amount}, 7);
             };
-            if (region.prototype) |pid| if (doc.state.model.protoIndex(pid) != null) propText(asElement("track.prototype"), "{s}", .{doc.state.model.proto(pid).name}, 6);
-            if (region.style) |sid| if (doc.state.model.styleIndex(sid) != null) propText(asElement("track.style"), "{s}, one line ({d:.2} mm)", .{ doc.state.model.textStyle(sid).name, region.pitch }, 9);
+            if (region.prototype) |pid| if (doc.state.model.protoIndex(pid) != null) propText(asElement("track.prototype"), "{s}", .{doc.state.model.nameOf(doc.state.model.proto(pid))}, 6);
+            if (region.style) |sid| if (doc.state.model.styleIndex(sid) != null) propText(asElement("track.style"), "{s}, one line ({d:.2} mm)", .{ doc.state.model.nameOf(doc.state.model.textStyle(sid)), region.pitch }, 9);
             // A region's rows (or columns) as tracks of their own, where
             // they are now, its flow running on through them.
             if (!is_track) {
@@ -14165,7 +14165,7 @@ fn tileProperties(id: TileId) !void {
         const lifo = dvui.currentWindow().lifo();
         const names = try lifo.alloc([]const u8, doc.state.model.prototypes.items.len);
         defer lifo.free(names);
-        for (doc.state.model.prototypes.items, names) |p, *nm| nm.* = p.name;
+        for (doc.state.model.prototypes.items, names) |p, *nm| nm.* = doc.state.model.nameOf(p);
         var choice: usize = protoPos(t.prototype);
         if (tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and doc.state.model.prototypes.items[choice].id != t.prototype) {
             try act(.setTilePrototype, .{ id, doc.state.model.prototypes.items[choice].id });
@@ -14224,9 +14224,9 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
     // Whole-prototype changes go through one copy, set once at the end.
     var next_proto = p;
     var proto_changed = false;
-    if (textProp("Name", p.name, 1)) |name| {
-        next_proto.name = name;
-        proto_changed = true;
+    if (textProp("Name", doc.state.model.nameOf(p), 1)) |name| {
+        _ = actM(mergeKey(.{ "prototype name", id }), .renameObject, .{ p.uid, name }) catch {};
+        return;
     }
     propText("Used by", "{d} tiles", .{doc.state.model.prototypeUses(id)}, 2);
     {
@@ -14605,7 +14605,7 @@ pub fn connectionProperties(ski: usize, ci: u32) void {
     const sid: ObjectId = @fromBackingInt(@intCast(c.style));
     if (m.connectorStyleIndex(sid) == null) return;
     var cs = m.connectorStyleOf(sid);
-    propText(asElement("connector.style"), "{s}", .{cs.name}, 961);
+    propText(asElement("connector.style"), "{s}", .{doc.state.model.nameOf(cs)}, 961);
     var changed = false;
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 967 });
@@ -14617,7 +14617,7 @@ pub fn connectionProperties(ski: usize, ci: u32) void {
         names[0] = "None: annotation";
         var choice: usize = 0;
         for (styles, names[1..], 1..) |st, *nm, k| {
-            nm.* = st.name;
+            nm.* = doc.state.model.nameOf(st);
             if (cs.stroke == st.id) choice = k;
         }
         if (tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 967 })) {
@@ -15393,7 +15393,6 @@ fn addPrototype() !void {
     var name_buf: [32]u8 = undefined;
     const name = doc.state.model.freshName(&name_buf, .prototypes, "Prototype");
     var p: layout.model.TilePrototype = .{
-        .name = name,
         .unit = 19.05,
         .body_inset = .all(0.5),
         .face_inset = .all(2),
@@ -15401,7 +15400,7 @@ fn addPrototype() !void {
         .tracks = &.{.{ .name = "top", .style = if (doc.state.model.styles.items.len > 0) doc.state.model.styles.items[0].id else try labelStyle(), .place = .{ .inset = .all(0.8) } }},
     };
     p.art = try layout.art.redrawKeycap(dvui.currentWindow().arena(), p, protoUnit(p));
-    const id = try act(.addPrototype, .{p});
+    const id = try act(.addPrototype, .{ name, p });
     doc.state.context = .{ .prototype = id };
 }
 
@@ -15409,7 +15408,7 @@ fn duplicatePrototype(id: layout.model.PrototypeId) !void {
     var name_buf: [64]u8 = undefined;
     var ib: [96]u8 = undefined;
     var cb: [100]u8 = undefined;
-    const stem = std.fmt.bufPrint(&cb, "{s}Copy", .{layout.names.identifier(&ib, doc.state.model.proto(id).name, "Prototype")}) catch "PrototypeCopy";
+    const stem = std.fmt.bufPrint(&cb, "{s}Copy", .{layout.names.identifier(&ib, doc.state.model.nameOf(doc.state.model.proto(id)), "Prototype")}) catch "PrototypeCopy";
     const name = doc.state.model.freshOrSame(&name_buf, .prototypes, stem, "PrototypeCopy");
     doc.state.context = .{ .prototype = try act(.duplicatePrototype, .{ id, name }) };
 }
@@ -16203,7 +16202,7 @@ fn tileSketch(parent: Parent, tile: TileId) struct { sketch: ?usize = null, grid
 fn sketchFaultText(a: std.mem.Allocator, fault: ?layout.place.SketchFault, sketch: ?usize, tile: TileId, box: geom.Box, stamp_params: []const layout.model.TileParam) []const u8 {
     const m = &doc.state.model;
     const sk: ?*const layout.model.SketchItem = if (sketch) |i| &m.sketches.items[i] else null;
-    const name = if (sk) |x| x.name else "?";
+    const name = if (sk) |x| doc.state.model.nameOf(x) else "?";
     const who = m.tileConst(tile).designator;
     const why: []const u8 = if (fault) |f| switch (f) {
         .turned_over => "it solves inside out: its sides cross, so the shape is not the one drawn (a corner radius over half a side, say)",
@@ -16251,7 +16250,7 @@ fn problemByKey(key: u64) ?*const Problem {
 
 fn styleName(id: layout.model.StyleId) []const u8 {
     const k = doc.state.model.styleIndex(id) orelse return "?";
-    return doc.state.model.styles.items[k].name;
+    return doc.state.model.nameOf(doc.state.model.styles.items[k]);
 }
 
 /// Every parent's placed content, with the parent.
@@ -16414,7 +16413,7 @@ pub fn refreshProblems() void {
             const want = if (nc != null and nr != null)
                 std.fmt.bufPrint(&wb, "{d} columns and {d} rings", .{ nc.?, nr.? }) catch ""
             else if (nc) |n| std.fmt.bufPrint(&wb, "{d} columns", .{n}) catch "" else if (nr) |n| std.fmt.bufPrint(&wb, "{d} rings", .{n}) catch "" else "more";
-            const text = std.fmt.allocPrint(a, "Sketch “{s}”: a {s} constraint is on a bind point its polar grid no longer has (it needs {s}): kept, holding nothing.", .{ item.name, @tagName(c.kind), want }) catch continue;
+            const text = std.fmt.allocPrint(a, "Sketch “{s}”: a {s} constraint is on a bind point its polar grid no longer has (it needs {s}): kept, holding nothing.", .{ doc.state.model.nameOf(item), @tagName(c.kind), want }) catch continue;
             list.append(a, .{ .kind = .bind_point_gone, .key = problemKey(.bind_point_gone, &.{ k, ci }, ""), .level = .warning, .text = text, .sketch = k, .constraint = ci, .object = obj, .need_columns = nc, .need_rings = nr, .areas = areas.items }) catch {};
         }
     }
@@ -16443,7 +16442,7 @@ pub fn refreshProblems() void {
                         }
                     }
                 }
-                const text = std.fmt.allocPrint(a, "Sketch “{s}”: a {s} constraint is on an object that is skewed or scaled unevenly, where it has no meaning: kept, not applied.", .{ item.name, @tagName(c.kind) }) catch continue;
+                const text = std.fmt.allocPrint(a, "Sketch “{s}”: a {s} constraint is on an object that is skewed or scaled unevenly, where it has no meaning: kept, not applied.", .{ doc.state.model.nameOf(item), @tagName(c.kind) }) catch continue;
                 list.append(a, .{ .kind = .skewed_constraint, .key = problemKey(.skewed_constraint, &.{ k, ci }, ""), .level = .warning, .text = text, .sketch = k, .constraint = @intCast(ci), .object = obj }) catch {};
             };
         }
@@ -16762,7 +16761,7 @@ fn loadNameplateStarter() void {
     const m = &doc.state.model;
     const index = act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
     m.sketches.items[index].shape = null;
-    m.sketches.items[index].name = "Nameplate";
+    m.nameItem(&m.sketches.items[index], "Nameplate") catch {};
     const W: f64 = 100;
     const H: f64 = 32;
     _ = act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "w", .expr = "100" } } }) catch {};

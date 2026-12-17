@@ -68,7 +68,7 @@ pub const actions = [_][:0]const u8{
     "mergeSheetCells", "unmergeSheetCells", "addWorksheet", "renameSheetColumn",
     "setSheetTitle", "addSheetCsv", "reloadSheetCsv",
     "applySheetBlock", "moveSheetCells", "addWorksheetGrid", "setWorkbookStyle",
-    "setMark",
+    "setMark",          "renameObject",
 };
 
 fn Fn(comptime name: []const u8) type {
@@ -695,7 +695,7 @@ test "a sketch is drawn and constrained through the history, and saves and reope
     var back = try native.decode(gpa, bytes);
     defer back.deinit();
     const bk = &back.sketches.items[0];
-    try testing.expectEqualStrings("Sketch 1", bk.name);
+    try testing.expectEqualStrings("Sketch 1", m.nameOf(bk));
     try testing.expectEqual(@as(f64, 10), back.posOf(back.spaces.items[0].sketch_views.items[0]).x);
     try testing.expectEqualStrings("len", bk.sketch.constraints.items[2].name);
     _ = try back.editSketch(0, .{ .value = .{ .c = 2, .value = 15 } });
@@ -840,21 +840,21 @@ test "a keypad grid: holes, legends and keys bound to its points, keys on a part
     try h.reset(&m);
     const plate = try h.do(&m, .placePanel, .{"Plate", model.Panel{ .space = m.spaces.items[0].id, .w = 140, .h = 60 }, .{ .x = 0, .y = 0 }});
     const keys = try h.do(&m, .placePanel, .{"Keys", model.Panel{ .space = m.spaces.items[0].id, .w = 140, .h = 60 }, .{ .x = 0, .y = 100 }});
-    const key_proto = try h.do(&m, .addPrototype, .{model.TilePrototype{ .name = "Key", .tracks = &.{.{ .name = "top", .alignment = .centre }} }});
-    const legend_proto = try h.do(&m, .addPrototype, .{model.TilePrototype{ .name = "Legend", .tracks = &.{.{ .name = "f", .alignment = .centre }} }});
+    const key_proto = try h.do(&m, .addPrototype, .{"Key", model.TilePrototype{ .tracks = &.{.{ .name = "top", .alignment = .centre }} }});
+    const legend_proto = try h.do(&m, .addPrototype, .{"Legend", model.TilePrototype{ .tracks = &.{.{ .name = "f", .alignment = .centre }} }});
     // 10 columns by 4 rows, 13 mm apart across and 12 down.
     const g = try h.do(&m, .addGrid, .{ .{ .panel = plate }, .{ .x = 10, .y = 50 }, model.GridShape{ .cols = 10, .rows = 4, .pitch_x = 13, .pitch_y = 12 } });
     const holes = try h.do(&m, .addStamp, .{ .{ .panel = plate }, g, model.Stamp{ .name = "Holes", .prototype = key_proto, .role = .hole, .w = 10, .h = 8 } });
     const legends = try h.do(&m, .addStamp, .{ .{ .panel = plate }, g, model.Stamp{ .name = "Legends", .prototype = legend_proto, .role = .legend, .w = 11, .h = 3, .offset = .{ .x = 0, .y = 6 } } });
     // A prototype a stamp uses stays, even with no instances made yet; the
     // stamp keeps naming it, not whatever comes to sit where it was.
-    const early = try h.do(&m, .addPrototype, .{model.TilePrototype{ .name = "Early" }});
-    const spare = try h.do(&m, .addPrototype, .{model.TilePrototype{ .name = "Spare" }});
+    const early = try h.do(&m, .addPrototype, .{"Early", model.TilePrototype{}});
+    const spare = try h.do(&m, .addPrototype, .{"Spare", model.TilePrototype{}});
     const empty = try h.do(&m, .addStamp, .{ .{ .panel = plate }, g, model.Stamp{ .name = "Empty", .prototype = spare, .w = 5, .h = 5 } });
     try testing.expectError(error.PrototypeInUse, m.removePrototype(spare));
     try h.do(&m, .removePrototype, .{early});
     try testing.expectEqual(spare, m.panels.items[plate].grids.items[g].stamps.items[empty].prototype);
-    try testing.expectEqualStrings("Spare", m.proto(spare).name);
+    try testing.expectEqualStrings("Spare", m.nameOf(m.proto(spare)));
     try h.do(&m, .removeStamp, .{ .{ .panel = plate }, g, empty });
     try testing.expectEqual(@as(usize, 40), try h.do(&m, .fillGrid, .{ .{ .panel = plate }, g, holes }));
     try testing.expectEqual(@as(usize, 40), try h.do(&m, .fillGrid, .{ .{ .panel = plate }, g, legends }));

@@ -34,7 +34,7 @@ test "move: a part's sheets become a workbook's, the part reading them there" {
     // Keys with a legend sheet, and a worksheet a parameter-free
     // expression reads.
     const plate = try m.addPanel("Plate", 60, 30);
-    const p = try m.addPrototype(.{ .name = "cap", .tracks = &.{.{ .name = "top" }} });
+    const p = try m.addPrototype("cap", .{ .tracks = &.{.{ .name = "top" }} });
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 10 }, .{ .cols = 2, .rows = 1, .pitch_x = 12, .pitch_y = 12 });
     const st = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Caps", .prototype = p, .w = 8, .h = 8 });
     const a = try m.addInstance(.{ .panel = plate }, g, st, 0, 0);

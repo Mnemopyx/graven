@@ -635,7 +635,7 @@ fn stylesPanel() void {
         const styles = doc.state.model.styles.items;
         const n = @max(styles.len, 1);
         for (0..n) |k| {
-            const name = if (styles.len == 0) "Label (default)" else styles[k].name;
+            const name = if (styles.len == 0) "Label (default)" else doc.state.model.nameOf(styles[k]);
             const arg: i32 = if (styles.len == 0) -1 else @intCast(k);
             const on = if (styles.len == 0) true else chosen != null and styles[k].id == chosen.?;
             var r = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .background = true, .color_fill = .{ .color = if (on) dvui.themeGet().color(.highlight, .fill) else dvui.themeGet().color(.window, .fill) }, .corners = .all(3), .margin = .{ .y = 1, .h = 1 }, .id_extra = k });
@@ -662,7 +662,7 @@ fn stylesPanel() void {
         return;
     };
     const si = doc.state.model.styleIndex(sid) orelse return;
-    dvui.labelNoFmt(@src(), doc.state.model.styles.items[si].name, .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 4 } });
+    dvui.labelNoFmt(@src(), doc.state.model.nameOf(doc.state.model.styles.items[si]), .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 4 } });
     style_props.styleProperties(sid) catch {};
 }
 

@@ -203,7 +203,7 @@ fn projectionRows(id: ObjectId, gc: *const GenCache) void {
     var names: std.ArrayList([]const u8) = .empty;
     var ids: std.ArrayList(ObjectId) = .empty;
     for (m.sketches.items) |*it| {
-        names.append(ar, it.name) catch return;
+        names.append(ar, doc.state.model.nameOf(it)) catch return;
         ids.append(ar, it.id) catch return;
     }
     const modes = [_][]const u8{ "First hit", "Through", "Single wall", "Follow surface" };

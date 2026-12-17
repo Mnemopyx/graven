@@ -785,7 +785,7 @@ test "style edits undo and redo, and survive saving and reopening" {
     defer o.model.deinit();
     defer o.history.deinit();
     const back = o.model.textStyle(style);
-    try testing.expectEqualStrings("Label", back.name);
+    try testing.expectEqualStrings("Label", m.nameOf(back));
     try testing.expectEqualStrings("Inter", back.face("text").?.family);
     try testing.expectEqual(.variable, back.rules.items[0].kind.?);
 }
@@ -795,7 +795,7 @@ test "a thread of tracks is kept in the file, and its join is a step undo takes 
     var m: Model = .init(gpa);
     defer m.deinit();
     const p = try m.addPanel("page", 200, 100);
-    const key = try m.addPrototype(.{ .name = "key" });
+    const key = try m.addPrototype("key", .{});
     const a = try m.addTracks(.{ .panel = p }, .{ .name = "A", .origin = .{ .x = 10, .y = 90 }, .prototype = key, .count = 1, .length = 3, .pitch = 10 });
     const b = try m.addTracks(.{ .panel = p }, .{ .name = "B", .origin = .{ .x = 60, .y = 90 }, .prototype = key, .count = 1, .length = 3, .pitch = 10 });
     var h: History = .init(gpa);
@@ -818,7 +818,7 @@ test "a sheet's edits are steps undo takes back, and the sheet is kept in the fi
     defer m.deinit();
     _ = try m.startCanvas(.mm);
     const p = try m.addPanel("Keys", 60, 30);
-    const key = try m.addPrototype(.{ .name = "key", .tracks = &.{.{ .name = "top" }} });
+    const key = try m.addPrototype("key", .{ .tracks = &.{.{ .name = "top" }} });
     const g = try m.addGrid(.{ .panel = p }, .{ .x = 10, .y = 20 }, .{ .cols = 1, .rows = 1, .pitch_x = 12, .pitch_y = 12 });
     const st = try m.addStamp(.{ .panel = p }, g, .{ .name = "Keys", .prototype = key, .w = 8, .h = 8 });
     const k = try m.addInstance(.{ .panel = p }, g, st, 0, 0);
@@ -975,7 +975,7 @@ test "the actions added for making the examples in the GUI save and reopen" {
     try h.do(&m, .setPanelSize, .{ p, 128, 62 });
     const st = try h.do(&m, .addStyle, .{ "s", model.StyleSize{} });
     try h.do(&m, .setLinePitch, .{ st, @as(?f64, 1.5) });
-    const key = try h.do(&m, .addPrototype, .{model.TilePrototype{ .name = "key", .unit = 19.05 }});
+    const key = try h.do(&m, .addPrototype, .{"key", model.TilePrototype{ .unit = 19.05 }});
     const r = try h.do(&m, .addTracks, .{ .{ .panel = p }, Model.Tracks{ .name = "Tracks 1", .origin = .{ .x = 5, .y = 25 }, .prototype = key, .count = 1, .length = 4, .pitch = 19.05 } });
     try h.do(&m, .renameRegion, .{ .{ .panel = p }, r, "keys" });
     try h.do(&m, .moveRegion, .{ .{ .panel = p }, r, .{ .x = 10, .y = 20 } });

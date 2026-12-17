@@ -71,7 +71,7 @@ pub fn figureProperties(index: usize) void {
     if (f.source.len > 0) app.propText("From", "{s}", .{f.source}, 2);
     // A drawing over a sketch: its ink follows the sketch, never a file.
     const over = doc.state.model.sketchIndex(f.sketch);
-    if (over) |ski| app.propText("Drawing over", "{s}", .{doc.state.model.sketches.items[ski].name}, 7);
+    if (over) |ski| app.propText("Drawing over", "{s}", .{doc.state.model.nameOf(doc.state.model.sketches.items[ski])}, 7);
     const ink = figureInk(index) orelse return;
     const b = layout.figure.inkBounds(ink);
     if (b.isEmpty()) app.propText("Size", "{s}", .{"no ink"}, 3) else app.propText("Size", "{d:.2} × {d:.2} mm", .{ b.width(), b.height() }, 3);

@@ -152,7 +152,6 @@ fn marksOf(l: rt.Look) glyphic.Marks {
 fn paragraphStyle(h: *history.History, m: *Model, key: u64, s: rt.Settings, track_pitch: f64, rep: *Report) !?ParaId {
     if (s.eql(.{})) return null;
     const want: model.ParagraphStyle = .{
-        .name = "",
         .alignment = switch (s.alignment) {
             .start => .start,
             .centre => .centre,
@@ -169,17 +168,15 @@ fn paragraphStyle(h: *history.History, m: *Model, key: u64, s: rt.Settings, trac
     };
     for (m.paragraph_styles.items) |p| {
         var q = p;
-        q.name = "";
         q.id = .none;
         q.uid = .none;
         q.old_name = model.no_old_name;
         if (std.meta.eql(q, want)) return p.id;
     }
     var buf: [32]u8 = undefined;
-    var named = want;
-    named.name = m.nextParagraphStyleName(&buf);
+    const name = m.nextParagraphStyleName(&buf);
     rep.paragraph_styles_made += 1;
-    return try h.doMerged(m, key, .addParagraphStyle, .{named});
+    return try h.doMerged(m, key, .addParagraphStyle, .{ name, want });
 }
 
 /// The style for text that looks like `look`: `base` when it names no
@@ -191,10 +188,10 @@ fn textStyle(gpa: Allocator, h: *history.History, m: *Model, key: u64, doc: rt.D
     const base_style = m.textStyle(base).*;
     var name_buf: [160]u8 = undefined;
     const name = if (look.size) |pt|
-        std.fmt.bufPrint(&name_buf, "{s} {d} pt", .{ family orelse base_style.name, pt }) catch "Imported"
+        std.fmt.bufPrint(&name_buf, "{s} {d} pt", .{ family orelse m.nameOf(base_style), pt }) catch "Imported"
     else
         std.fmt.bufPrint(&name_buf, "{s}", .{family.?}) catch "Imported";
-    for (m.styles.items) |st| if (std.mem.eql(u8, st.name, name)) return st.id;
+    for (m.styles.items) |st| if (std.mem.eql(u8, m.nameOf(st), name)) return st.id;
 
     // A size in points is the em, as the source meant it: the cap height
     // follows from the font once it is resolved.
@@ -478,7 +475,7 @@ test "an RTF document comes in as paragraphs, styles and runs, undone as one ste
     try testing.expect(items[5].what == .paragraph);
     try testing.expectEqualStrings("Second\u{2003}one.", items[6].what.run.content);
     const carlito = m.textStyle(items[6].what.run.style).*;
-    try testing.expectEqualStrings("Carlito 12 pt", carlito.name);
+    try testing.expectEqualStrings("Carlito 12 pt", m.nameOf(carlito));
     try testing.expectApproxEqAbs(12 * mm_per_pt, carlito.em_size.?, 1e-9);
     try testing.expectEqual(m.paragraph_styles.items[0].alignment, .justify);
     try testing.expectEqual(m.paragraphStyleAt(p, r, 0), m.paragraphStyleAt(p, r, 6));
@@ -568,7 +565,7 @@ test "a table fills a sheet: rows by name, new columns and rows, one undo step" 
     defer m.deinit();
     _ = try m.startCanvas(.mm);
     const p = try m.addPanel("Keys", 60, 30);
-    const key = try m.addPrototype(.{ .name = "key", .tracks = &.{ .{ .name = "top" }, .{ .name = "g" } } });
+    const key = try m.addPrototype("key", .{ .tracks = &.{ .{ .name = "top" }, .{ .name = "g" } } });
     const g = try m.addGrid(.{ .panel = p }, .{ .x = 10, .y = 20 }, .{ .cols = 2, .rows = 1, .pitch_x = 12, .pitch_y = 12 });
     const st = try m.addStamp(.{ .panel = p }, g, .{ .name = "Keys", .prototype = key, .w = 8, .h = 8 });
     const k1 = try m.addInstance(.{ .panel = p }, g, st, 0, 0);
@@ -605,7 +602,7 @@ test "a table makes a new sheet over a keypad" {
     defer m.deinit();
     _ = try m.startCanvas(.mm);
     const p = try m.addPanel("Keys", 60, 30);
-    const key = try m.addPrototype(.{ .name = "key", .tracks = &.{.{ .name = "top" }} });
+    const key = try m.addPrototype("key", .{ .tracks = &.{.{ .name = "top" }} });
     const g = try m.addGrid(.{ .panel = p }, .{ .x = 10, .y = 20 }, .{ .cols = 1, .rows = 1, .pitch_x = 12, .pitch_y = 12 });
     const st = try m.addStamp(.{ .panel = p }, g, .{ .name = "Keys", .prototype = key, .w = 8, .h = 8 });
     const k = try m.addInstance(.{ .panel = p }, g, st, 0, 0);
@@ -630,7 +627,7 @@ test "a sheet as CSV reads back as it was" {
     defer m.deinit();
     _ = try m.startCanvas(.mm);
     const p = try m.addPanel("Keys", 60, 30);
-    const key = try m.addPrototype(.{ .name = "key", .tracks = &.{ .{ .name = "top" }, .{ .name = "g" } } });
+    const key = try m.addPrototype("key", .{ .tracks = &.{ .{ .name = "top" }, .{ .name = "g" } } });
     const g = try m.addGrid(.{ .panel = p }, .{ .x = 10, .y = 20 }, .{ .cols = 1, .rows = 1, .pitch_x = 12, .pitch_y = 12 });
     const st = try m.addStamp(.{ .panel = p }, g, .{ .name = "Keys", .prototype = key, .w = 8, .h = 8 });
     _ = try m.addInstance(.{ .panel = p }, g, st, 0, 0);

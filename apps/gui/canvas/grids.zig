@@ -278,7 +278,7 @@ fn stampShape(pi: Parent, gi: usize, si: usize, st: layout.model.Stamp, n: usize
     try names.append(ar, "The prototype's");
     for (ready) |r| try names.append(ar, r);
     for (sketches, 0..) |item, i| if (item.shape == null) {
-        try names.append(ar, try std.fmt.allocPrint(ar, "Sketch: {s}", .{item.name}));
+        try names.append(ar, try std.fmt.allocPrint(ar, "Sketch: {s}", .{doc.state.model.nameOf(item)}));
         try others.append(ar, i);
     };
     var choice: usize = 0;
@@ -415,7 +415,7 @@ pub fn gridProperties(pi: Parent, gi: usize) !void {
     const lifo = dvui.currentWindow().lifo();
     const proto_names = try lifo.alloc([]const u8, doc.state.model.prototypes.items.len);
     defer lifo.free(proto_names);
-    for (doc.state.model.prototypes.items, proto_names) |p, *nm| nm.* = p.name;
+    for (doc.state.model.prototypes.items, proto_names) |p, *nm| nm.* = doc.state.model.nameOf(p);
     const stamps = doc.state.model.gridsIn(pi)[gi].stamps.items;
     for (stamps, 0..) |st, si| {
         const n = 100 + si * 20;

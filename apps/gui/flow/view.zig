@@ -61,7 +61,7 @@ const flow_editor_style_name = "Flow editor";
 fn flowEditorStyle() ?layout.model.StyleId {
     const m = &doc.state.model;
     const face: layout.model.FontName = .{ .family = flow_editor_face };
-    for (m.styles.items) |st| if (std.mem.eql(u8, st.name, flow_editor_style_name)) {
+    for (m.styles.items) |st| if (std.mem.eql(u8, doc.state.model.nameOf(st), flow_editor_style_name)) {
         const has = if (st.face("text")) |f| f.eql(face) else false;
         if (!has) _ = app.act(.setStyleFace, .{ st.id, "text", @as(?layout.model.FontName, face) }) catch {};
         if (st.em_size == null or @abs(st.em_size.? - flowEditorEm()) > 1e-9) _ = app.act(.setEmSize, .{ st.id, flowEditorEm() }) catch {};

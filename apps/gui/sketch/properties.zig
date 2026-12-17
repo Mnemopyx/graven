@@ -65,7 +65,7 @@ pub fn sketchInkProperties() void {
     if (m.stroke_styles.items.len > 0) {
         const ar = dvui.currentWindow().arena();
         const names = ar.alloc([]const u8, m.stroke_styles.items.len) catch return;
-        for (m.stroke_styles.items, 0..) |st, i| names[i] = st.name;
+        for (m.stroke_styles.items, 0..) |st, i| names[i] = doc.state.model.nameOf(st);
         const cur = m.currentStroke().?;
         var choice: usize = m.strokeStyleIndex(cur) orelse 0;
         {
@@ -89,13 +89,13 @@ pub fn strokeStyleFields(si: usize) void {
     if (canvas_grids.numberProp("Width, mm", st.stroke.width, 0.01, 100, 8197)) |w| {
         var next = st.stroke;
         next.width = w;
-        _ = app.actM(app.mergeKey(.{ "stroke-width", st.id }), .setStrokeStyle, .{ st.id, st.name, next }) catch {};
+        _ = app.actM(app.mergeKey(.{ "stroke-width", st.id }), .setStrokeStyle, .{ st.id, doc.state.model.nameOf(st), next }) catch {};
     }
     if (style_props.namedColourEntry("Color", st.stroke.color, st.colour, 8200)) |cp| switch (cp) {
         .value => |c| {
             var next = st.stroke;
             next.color = c;
-            app.actV(.setStrokeStyle, .{ st.id, st.name, next });
+            app.actV(.setStrokeStyle, .{ st.id, doc.state.model.nameOf(st), next });
         },
         .name => |nm| _ = app.act(.setStrokeColourByName, .{ st.id, nm }) catch app.tell(i18n.allocPrint(dvui.currentWindow().arena(), "No color is named \u{201c}{s}\u{201d}: try a CSS name (steelblue, gold) or #rrggbb. ", .{nm}) catch "No color of that name. "),
     };
@@ -116,7 +116,7 @@ pub fn strokeStyleFields(si: usize) void {
                 for (want, dash) |x, *o| o.* = x * next.width;
                 next.dash = dash;
             };
-            app.actV(.setStrokeStyle, .{ st.id, st.name, next });
+            app.actV(.setStrokeStyle, .{ st.id, doc.state.model.nameOf(st), next });
         }
     }
     {
@@ -128,7 +128,7 @@ pub fn strokeStyleFields(si: usize) void {
         if (app.tdropdown(@src(), &joins, .{ .choice = &join }, .{}, .{ .expand = .horizontal, .id_extra = 8202 })) {
             var next = st.stroke;
             next.join = @fromBackingInt(@intCast(join));
-            app.actV(.setStrokeStyle, .{ st.id, st.name, next });
+            app.actV(.setStrokeStyle, .{ st.id, doc.state.model.nameOf(st), next });
         }
     }
     strokeDashProps(st);
@@ -342,7 +342,7 @@ fn strokeDashProps(st: layout.model.StrokeStyle) void {
             for (want, dash) |x, *o| o.* = x * w;
             var next = st.stroke;
             next.dash = dash;
-            app.actV(.setStrokeStyle, .{ st.id, st.name, next });
+            app.actV(.setStrokeStyle, .{ st.id, doc.state.model.nameOf(st), next });
         };
     }
     var text: std.ArrayList(u8) = .empty;
@@ -361,7 +361,7 @@ fn strokeDashProps(st: layout.model.StrokeStyle) void {
         }
         var next = st.stroke;
         next.dash = dash.items;
-        app.actV(.setStrokeStyle, .{ st.id, st.name, next });
+        app.actV(.setStrokeStyle, .{ st.id, doc.state.model.nameOf(st), next });
     }
 }
 
@@ -392,7 +392,7 @@ pub fn sketchFillProperties() void {
     } else {
         const ar = dvui.currentWindow().arena();
         const names = ar.alloc([]const u8, m.fill_styles.items.len) catch return;
-        for (m.fill_styles.items, 0..) |st, i| names[i] = st.name;
+        for (m.fill_styles.items, 0..) |st, i| names[i] = doc.state.model.nameOf(st);
         var choice: usize = m.fillStyleIndex(m.currentFill().?) orelse 0;
         {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8182 });
@@ -833,7 +833,7 @@ pub fn sketchDefProperties(index: usize) void {
     const saved_group = app.pushGroup("sketch");
     defer app.popGroup(saved_group);
     const sk = doc.state.model.sketchAt(index) catch return;
-    app.propText("Name", "{s}", .{sk.name}, 1);
+    app.propText("Name", "{s}", .{doc.state.model.nameOf(sk)}, 1);
     var views: usize = 0;
     for (doc.state.model.spaces.items) |sp| for (sp.sketch_views.items) |v| {
         if (v.sketch == sk.id) views += 1;
@@ -865,7 +865,7 @@ pub fn sketchPanelProperties(pi: usize) void {
     defer app.popGroup(saved_group);
     const pn = doc.state.model.panels.items[pi];
     const si = doc.state.model.sketchIndex(pn.sketch) orelse return;
-    app.propText("Outline from", "{s}", .{doc.state.model.sketches.items[si].name}, 70);
+    app.propText("Outline from", "{s}", .{doc.state.model.nameOf(doc.state.model.sketches.items[si])}, 70);
     // Which of the sketch's drawings it carries.
     if (sketch_ribbon.several_drawings_ui) {
         const ar = dvui.currentWindow().arena();

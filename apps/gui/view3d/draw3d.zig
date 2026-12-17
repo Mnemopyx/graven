@@ -263,7 +263,7 @@ pub fn canvasDepth(v: u8) void {
         if (ref_planes.tool == v) {
             cap.addText("Reference plane: click a face, or the canvas's plane; the plane goes there, its normal the face's. Drag turns; 6 or Esc stops.", .{ .color_text = .{ .color = app.colors.guide } });
         } else if (project_tool.proj_tool == v) {
-            const name = if (project_tool.projSketch()) |k| doc.state.model.sketches.items[k].name else "";
+            const name = if (project_tool.projSketch()) |k| doc.state.model.nameOf(doc.state.model.sketches.items[k]) else "";
             cap.addText(std.fmt.bufPrint(&cb, "Project plane onto surface: click a face; {s} goes on the plane touching it there. Drag turns; 5 or Esc stops.", .{name}) catch "", .{ .color_text = .{ .color = app.colors.guide } });
         } else cap.addText(std.fmt.bufPrint(&cb, "In depth: {d} triangles, {d:.0} ms{s}. Drag turns, Shift-drag moves, wheel zooms; 3: the 2D view.", .{ ms.tris.len, slot.?.ms, if (mesh_jobs.meshBuilding(src)) " (updating)" else "" }) catch "", .{ .color_text = .{ .color = app.colors.guide } });
     } else if (mesh_jobs.mesh_job != null) {

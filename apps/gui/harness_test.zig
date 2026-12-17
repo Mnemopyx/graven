@@ -398,7 +398,7 @@ test "a text style made and set in the Browser and its properties" {
     try r.field("style.text-face-family", "Inter");
     try r.field("style.text-face-style", "Medium");
     const st = m.textStyle(sid);
-    try std.testing.expectEqualStrings("legend", st.name);
+    try std.testing.expectEqualStrings("legend", api.model().nameOf(st));
     try std.testing.expectApproxEqAbs(2.6, st.cap_height, 1e-9);
     try std.testing.expectEqualStrings("Inter", st.face("text").?.family);
     try std.testing.expectEqualStrings("Medium", st.face("text").?.style);
@@ -2759,7 +2759,7 @@ test "the Text style panel: a style added there; new rows still take their flow'
     const regs = m.spaces.items[0].regions.items;
     try std.testing.expectEqual(1, regs.len);
     const si = m.styleIndex(regs[0].style.?).?;
-    try std.testing.expectEqualStrings("Label", m.styles.items[si].name);
+    try std.testing.expectEqualStrings("Label", api.model().nameOf(m.styles.items[si]));
 }
 
 test "Select boundaries: a track's whole outline, all its rows, is its boundary; a row holding content is one within it, an empty row none" {
@@ -3154,7 +3154,7 @@ test "Delete sketch: a new drawing's sketch removed with its own space, its tab 
     try r.run("views.next");
     try r.frames(2);
     try std.testing.expectEqual(0, api.shownSpace());
-    try r.select(m.sketches.items[0].name);
+    try r.select(api.model().nameOf(m.sketches.items[0]));
     try r.press("sketch.delete-sketch");
     try r.frames(4);
     try std.testing.expectEqual(1, m.spaces.items.len);
@@ -3286,7 +3286,7 @@ test "a new text layout's flow starts from the template chosen in the Add tracks
     try r.key(.escape, .none);
     try r.run("tool.layout-single-track");
     try r.frames(2);
-    try r.choose("tool.add-tracks.template", saved.name);
+    try r.choose("tool.add-tracks.template", api.model().nameOf(saved));
     try r.drag(api.screenOf(20, 80).?, api.screenOf(140, 81).?);
     try r.frames(2);
     const fl = m.flows.items[m.flows.items.len - 1];

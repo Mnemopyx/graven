@@ -1157,7 +1157,7 @@ fn removePrompt(host: Host, allocator: Allocator, i: usize, area: dvui.Rect) voi
                 const other = for (records, 0..) |o, k| {
                     if (sameName(n, &o) and !std.mem.eql(u8, o.location, file)) break k;
                 } else null;
-                out.print("    {s}: {s} {s}, its {s} face; ", .{ st.name, n.family, n.style, sf.role }) catch {};
+                out.print("    {s}: {s} {s}, its {s} face; ", .{ host.model.nameOf(st), n.family, n.style, sf.role }) catch {};
                 if (other) |k| {
                     out.print("the {s} font of that name will be used instead\n", .{@tagName(records[k].scope)}) catch {};
                 } else out.writeAll("its text will fall back to another face, and the canvas will say so\n") catch {};
@@ -1547,7 +1547,7 @@ fn compose(host: Host) void {
     }
     const a = dvui.currentWindow().arena();
     const snames = a.alloc([]const u8, m.styles.items.len) catch return;
-    for (m.styles.items, snames) |st, *n| n.* = st.name;
+    for (m.styles.items, snames) |st, *n| n.* = m.nameOf(st);
     style_choice = @min(style_choice, snames.len - 1);
     _ = menus.dropdown(@src(), snames, &style_choice, .{ .expand = .horizontal });
     const st = m.styles.items[style_choice];
@@ -1556,7 +1556,7 @@ fn compose(host: Host) void {
     const sel_label: []const u8 = if (sel) |s| std.fmt.bufPrint(&sel_name, "{s} {s}", .{ records[s].family, records[s].style }) catch "the selected font" else "";
     if (st.base != .none) if (m.styleIndex(st.base)) |bi| {
         var buf: [160]u8 = undefined;
-        dvui.labelNoFmt(@src(), std.fmt.bufPrint(&buf, "Based on {s}: what it sets none of comes from there.", .{m.styles.items[bi].name}) catch "", .{}, .{ .font = dvui.Font.theme(.body).larger(-2), .margin = .{ .y = 4 } });
+        dvui.labelNoFmt(@src(), std.fmt.bufPrint(&buf, "Based on {s}: what it sets none of comes from there.", .{m.nameOf(m.styles.items[bi])}) catch "", .{}, .{ .font = dvui.Font.theme(.body).larger(-2), .margin = .{ .y = 4 } });
     };
     inline for (roles, 0..) |r, k| {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = k, .expand = .horizontal });

@@ -59,7 +59,7 @@ test "the PC keyboard: 104 keys in 22.5 × 6.5 u, nothing overflowing, its legen
     try testing.expectApproxEqAbs(6.5 * pitch, placed.bounds.height(), 1e-9);
     // Its legends' faces named, so it sets the same wherever it is opened.
     for (m.styles.items) |st| {
-        if (!std.mem.startsWith(u8, st.name, "legend")) continue;
+        if (!std.mem.startsWith(u8, m.nameOf(st), "legend")) continue;
         try testing.expectEqualStrings("Inter", st.face("text").?.family);
     }
     // A legend sheet made over the panel (each row is a flow of its own):

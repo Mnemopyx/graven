@@ -135,7 +135,7 @@ fn buildSheetProperties(id: layout.model.ObjectId, sh: layout.model.LegendSheet,
         for (m.prototypes.items) |p| {
             if (p.spacer) continue;
             if (p.id == b.prototype) choice = protos.items.len;
-            protos.append(a, p.name) catch return;
+            protos.append(a, doc.state.model.nameOf(p)) catch return;
             ids.append(a, p.id) catch return;
         }
         const was = choice;
@@ -338,7 +338,7 @@ pub fn sheetViewProperties() void {
             }
         } else if (links.sheetRowKey(si, dr)) |key| {
             const t = m.tileConst(key);
-            app.propText("Tile", "{s} ({s})", .{ t.designator, m.prototypeOf(key).name }, 9702);
+            app.propText("Tile", "{s} ({s})", .{ t.designator, doc.state.model.nameOf(m.prototypeOf(key)) }, 9702);
         } else app.propText("Tile", "none named {s} here", .{row_name}, 9702);
         if (!sh.texts and !sh.data and doc.sheet_sel.col > 0 and doc.sheet_sel.col <= sh.columnCount()) {
             const slot = sh.title(doc.sheet_sel.col - 1);

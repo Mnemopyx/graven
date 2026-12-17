@@ -194,8 +194,7 @@ pub fn loadInterfaceSample() void {
 pub fn loadDeckSample() void {
     const style = app.labelStyle() catch return;
     app.starwardFace(style, "Medium");
-    const card = app.act(.addPrototype, .{layout.model.TilePrototype{
-        .name = "Card",
+    const card = app.act(.addPrototype, .{"Card", layout.model.TilePrototype{
         .unit = 63,
         .expand = .{ .horizontal = true, .vertical = true },
         .widths = &.{1},
@@ -268,8 +267,7 @@ pub fn loadDeedsSample() void {
         .{ .name = "band", .color = .{ .r = 0x46, .g = 0x82, .b = 0xb4 } },
         .{ .name = "ink", .color = white },
     };
-    const deed = app.act(.addPrototype, .{layout.model.TilePrototype{
-        .name = "Deed",
+    const deed = app.act(.addPrototype, .{"Deed", layout.model.TilePrototype{
         .unit = 63,
         .expand = .{ .horizontal = true, .vertical = true },
         .widths = &.{1},
@@ -298,8 +296,7 @@ pub fn loadDeedsSample() void {
         t.rules = .{ .header = true, .rows = false, .frame = false };
         _ = app.act(.setPrototypeTable, .{ deed, rents, t }) catch {};
     }
-    const station = app.act(.addPrototype, .{layout.model.TilePrototype{
-        .name = "Station",
+    const station = app.act(.addPrototype, .{"Station", layout.model.TilePrototype{
         .unit = 63,
         .expand = .{ .horizontal = true, .vertical = true },
         .widths = &.{1},
@@ -396,8 +393,7 @@ pub fn loadBoardSample() void {
     const depth = 64.0;
     const band: []const layout.model.ColourSlot = &.{.{ .name = "band", .color = .{ .r = 0x9a, .g = 0xa5, .b = 0xb1 } }};
     const ink: layout.art.Color = .{ .r = 0x1d, .g = 0x1d, .b = 0x1b };
-    const lot = app.act(.addPrototype, .{layout.model.TilePrototype{
-        .name = "Board lot",
+    const lot = app.act(.addPrototype, .{"Board lot", layout.model.TilePrototype{
         .unit = depth,
         .expand = .{ .horizontal = true, .vertical = true },
         .widths = &.{52.0 / depth},
@@ -411,8 +407,7 @@ pub fn loadBoardSample() void {
         },
     }}) catch return;
     _ = app.act(.addColourArea, .{ lot, "band", layout.model.Sides{ .left = 0.5, .right = 0.5, .top = 0.5, .bottom = 48 } }) catch {};
-    const station = app.act(.addPrototype, .{layout.model.TilePrototype{
-        .name = "Board station",
+    const station = app.act(.addPrototype, .{"Board station", layout.model.TilePrototype{
         .unit = depth,
         .expand = .{ .horizontal = true, .vertical = true },
         .widths = &.{52.0 / depth},
@@ -426,8 +421,7 @@ pub fn loadBoardSample() void {
     }}) catch return;
     _ = app.act(.addColourArea, .{ station, "band", layout.model.Sides{ .left = 18, .right = 18, .top = 26, .bottom = 22 } }) catch {};
     const event_band: []const layout.model.ColourSlot = &.{.{ .name = "band", .color = .{ .r = 0x1f, .g = 0x8a, .b = 0x8a } }};
-    const event = app.act(.addPrototype, .{layout.model.TilePrototype{
-        .name = "Board event",
+    const event = app.act(.addPrototype, .{"Board event", layout.model.TilePrototype{
         .unit = depth,
         .expand = .{ .horizontal = true, .vertical = true },
         .widths = &.{52.0 / depth},
@@ -440,8 +434,7 @@ pub fn loadBoardSample() void {
     }}) catch return;
     _ = app.act(.addColourArea, .{ event, "band", layout.model.Sides{ .left = 3, .right = 3, .top = 16, .bottom = 16 } }) catch {};
     const corner_band: []const layout.model.ColourSlot = &.{.{ .name = "band", .color = .{ .r = 0xe8, .g = 0x6a, .b = 0x1c } }};
-    const corner = app.act(.addPrototype, .{layout.model.TilePrototype{
-        .name = "Board corner",
+    const corner = app.act(.addPrototype, .{"Board corner", layout.model.TilePrototype{
         .unit = depth,
         .expand = .{ .horizontal = true, .vertical = true },
         .widths = &.{1},
@@ -523,24 +516,21 @@ pub fn loadPiecesSample() void {
     const ri = app.act(.addReference3d, .{ "Starward rocket", path, layout.model.Up3d.z }) catch return;
     const rocket_ref = m.references3d.items[ri].id;
     const body: []const layout.model.ColourSlot = &.{.{ .name = "colour", .color = .{ .r = 0xee, .g = 0xec, .b = 0xe6 } }};
-    const rocket = app.act(.addPrototype, .{layout.model.TilePrototype{
-        .name = "Rocket",
+    const rocket = app.act(.addPrototype, .{"Rocket", layout.model.TilePrototype{
         .unit = 30,
         .widths = &.{1},
         .heights = &.{1},
         .colours = body,
         .solids = &.{.{ .reference = rocket_ref }},
     }}) catch return;
-    const dome = app.act(.addPrototype, .{layout.model.TilePrototype{
-        .name = "Dome",
+    const dome = app.act(.addPrototype, .{"Dome", layout.model.TilePrototype{
         .unit = 12,
         .widths = &.{1},
         .heights = &.{1},
         .colours = body,
         .depth = 7,
     }}) catch return;
-    const tower = app.act(.addPrototype, .{layout.model.TilePrototype{
-        .name = "Orbital tower",
+    const tower = app.act(.addPrototype, .{"Orbital tower", layout.model.TilePrototype{
         .unit = 12,
         .widths = &.{1},
         .heights = &.{2},
@@ -943,7 +933,7 @@ pub fn loadBezierSample() void {
     _ = sketch_session.skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = arch, .role = .end }, .{ .geom = base, .role = .end } } } } });
     const r = doc.sketch_edit.?;
     for ([_]u32{ s_curve, arch, base }) |g| _ = app.act(.setInk, .{ r.sketch, g, true }) catch {};
-    if (app.act(.addFillStyle, .{layout.model.FillStyle{ .name = "Blue", .color = .hex("#3a7fc0"), .pattern = .solid }})) |id| {
+    if (app.act(.addFillStyle, .{"Blue", layout.model.FillStyle{ .color = .hex("#3a7fc0"), .pattern = .solid }})) |id| {
         _ = app.act(.setCurrentFill, .{id}) catch {};
         _ = app.act(.setFill, .{ r.sketch, @as([]const u32, &.{ arch, base }), true, true }) catch {};
     } else |_| {}
@@ -1186,7 +1176,7 @@ pub fn loadArraySample() void {
 pub fn loadGridFillSample() void {
     const index = app.act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
     doc.state.model.sketches.items[index].shape = null;
-    doc.state.model.sketches.items[index].name = "Mesh";
+    doc.state.model.nameItem(&doc.state.model.sketches.items[index], "Mesh") catch {};
     _ = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "w", .expr = "80" } } }) catch {};
     _ = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "h", .expr = "50" } } }) catch {};
     {
@@ -1220,7 +1210,7 @@ pub fn loadGridFillSample() void {
     const gi = for (grids, 0..) |x, k| {
         if (x.fill) break k;
     } else return;
-    const proto = app.act(.addPrototype, .{layout.model.TilePrototype{ .name = "Cell" }}) catch return;
+    const proto = app.act(.addPrototype, .{"Cell", layout.model.TilePrototype{}}) catch return;
     const hex = app.act(.addShapeSketch, .{layout.model.ShapeSketch.hexagon}) catch return;
     const w = side - 1.2;
     _ = app.act(.addStamp, .{ layout.model.Parent{ .panel = pi }, gi, layout.model.Stamp{ .name = "Cells", .prototype = proto, .role = .hole, .w = w, .h = w * 2 / @sqrt(3.0), .sketch = doc.state.model.sketches.items[hex].id } }) catch return;
@@ -1252,7 +1242,7 @@ pub fn loadHexTilesSample() void {
     const m = &doc.state.model;
     const index = app.act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
     m.sketches.items[index].shape = null;
-    m.sketches.items[index].name = "Tile sheet";
+    m.nameItem(&m.sketches.items[index], "Tile sheet") catch {};
     // Five rows of hexagons 66 mm apart (63 mm across their flats, 3 mm of
     // web between), 3 mm clear of the sheet's edge.
     _ = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "w", .expr = "336" } } }) catch {};
@@ -1271,7 +1261,7 @@ pub fn loadHexTilesSample() void {
         const path = std.fmt.bufPrint(&pb, "examples/terrain/{s}.png", .{n}) catch continue;
         const ii = canvas_images.importImageFile(path) orelse continue;
         const im = m.image_files.items[ii];
-        styles[made] = app.act(.addFillStyle, .{layout.model.FillStyle{ .name = n, .color = im.tint, .pattern = .{ .image = .{ .image = im.id, .bleed = 1.5 } } }}) catch continue;
+        styles[made] = app.act(.addFillStyle, .{n, layout.model.FillStyle{ .color = im.tint, .pattern = .{ .image = .{ .image = im.id, .bleed = 1.5 } } }}) catch continue;
         made += 1;
     }
     if (made == 0) return app.tell("The sample's images (examples/terrain/) were not found: run it from the repository's root. ");
@@ -1349,7 +1339,7 @@ pub fn loadEurorackSample() void {
     const m = &doc.state.model;
     const index = app.act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
     m.sketches.items[index].shape = null;
-    m.sketches.items[index].name = "Eddy panel";
+    m.nameItem(&m.sketches.items[index], "Eddy panel") catch {};
     const hp: f64 = 6.0;
     const W = hp * 5.0; // 6 HP is 30.0 mm (Doepfer's table)
     const H: f64 = 128.5;
@@ -1396,7 +1386,7 @@ pub fn loadEurorackSample() void {
     // hatch.
     const pcb_mount = platform.env("GRAVEN_PCB") != null;
     if (pcb_mount) {
-        const mount = app.act(.addFillStyle, .{layout.model.FillStyle{ .name = "Mounting", .color = .{ .r = 0, .g = 0, .b = 0 }, .pattern = .{ .hatch = .{} }, .cutout = true, .finish = layout.model.manufacture.pcb_plated }}) catch null;
+        const mount = app.act(.addFillStyle, .{"Mounting", layout.model.FillStyle{ .color = .{ .r = 0, .g = 0, .b = 0 }, .pattern = .{ .hatch = .{} }, .cutout = true, .finish = layout.model.manufacture.pcb_plated }}) catch null;
         if (mount) |id| _ = app.act(.setCurrentFill, .{id}) catch {};
     }
     // Mounting slots: 3.2 mm wide, 5 mm long, their centres 7.5 mm in
@@ -1408,7 +1398,7 @@ pub fn loadEurorackSample() void {
         const c = Do.curves(index, g, &cs);
         if (c.len > 0) _ = app.act(.setFill, .{ index, c, true, true }) catch {};
     }
-    if (pcb_mount) if (app.act(.addFillStyle, .{layout.model.FillStyle{ .name = "Hatch 45°", .color = .{ .r = 0, .g = 0, .b = 0 }, .pattern = .{ .hatch = .{} }, .cutout = true }}) catch null) |h| {
+    if (pcb_mount) if (app.act(.addFillStyle, .{"Hatch 45°", layout.model.FillStyle{ .color = .{ .r = 0, .g = 0, .b = 0 }, .pattern = .{ .hatch = .{} }, .cutout = true }}) catch null) |h| {
         _ = app.act(.setCurrentFill, .{h}) catch {};
     };
     // The pot: a 7 mm hole for a 9 mm pot's bushing, a dial of 11 ticks
@@ -1446,7 +1436,7 @@ pub fn loadEurorackSample() void {
         if (pcb) {
             const hatch = m.currentFill();
             // The style says what the board makes there: exposed copper.
-            const gold = app.act(.addFillStyle, .{layout.model.FillStyle{ .name = "Pad", .color = .{ .r = 0xd4, .g = 0xaf, .b = 0x37 }, .pattern = .solid, .finish = layout.model.manufacture.pcb_exposed_copper }}) catch null;
+            const gold = app.act(.addFillStyle, .{"Pad", layout.model.FillStyle{ .color = .{ .r = 0xd4, .g = 0xaf, .b = 0x37 }, .pattern = .solid, .finish = layout.model.manufacture.pcb_exposed_copper }}) catch null;
             if (gold) |g| {
                 _ = app.act(.setCurrentFill, .{g}) catch {};
                 if (Do.circle(index, 7.5, jy, 4.4)) |c| _ = app.act(.setFill, .{ index, @as([]const u32, &.{c}), true, true }) catch {};
@@ -1638,7 +1628,7 @@ pub fn loadSketchPanelSample() void {
     _ = app.act(.setInk, .{ index, ring, true }) catch {};
     _ = app.act(.setFill, .{ index, @as([]const u32, &.{hole}), true, true }) catch {};
     // GRAVEN_SAMPLE=sketch-fab: the ring filled red round the hole.
-    if (sample_fab) if (app.act(.addFillStyle, .{layout.model.FillStyle{ .name = "Red", .color = .hex("#d03030"), .pattern = .solid }})) |id| {
+    if (sample_fab) if (app.act(.addFillStyle, .{"Red", layout.model.FillStyle{ .color = .hex("#d03030"), .pattern = .solid }})) |id| {
         _ = app.act(.setCurrentFill, .{id}) catch {};
         _ = app.act(.setFill, .{ index, @as([]const u32, &.{ring}), false, true }) catch {};
     } else |_| {};
@@ -1764,7 +1754,7 @@ pub fn loadTransformsSample() void {
 pub fn loadFaultsSample() void {
     const m = &doc.state.model;
     const pi = m.addPanel("Plate", 70, 40) catch return;
-    const key = m.addPrototype(.{ .name = "Hole" }) catch return;
+    const key = m.addPrototype("Hole", .{}) catch return;
     const rr = app.act(.addShapeSketch, .{layout.model.ShapeSketch.rounded_rectangle}) catch return;
     const sk = m.sketches.items[rr].id;
     const top = m.addGrid(.{ .panel = pi }, .{ .x = 14, .y = 28 }, .{ .cols = 4, .rows = 1, .pitch_x = 14, .pitch_y = 12 }) catch return;
@@ -1797,8 +1787,7 @@ pub fn loadSequenceSample() void {
     m.applySheetBlock(ws, &edits) catch return;
     const style = m.addStyle("Key label", .{ .cap_height = 3 }) catch .none;
     const small = m.addStyle("Key word", .{ .cap_height = 1.3 }) catch .none;
-    const p = m.addPrototype(.{
-        .name = "Button",
+    const p = m.addPrototype("Button", .{
         .body_inset = .{ .left = 0.5, .right = 0.5, .top = 0.5, .bottom = 0.5 },
         .face_inset = .{ .left = 1, .right = 1, .top = 1, .bottom = 1 },
         .tracks = &.{
@@ -1844,8 +1833,7 @@ pub fn loadMoneySample() void {
     app.starwardFace(big, "SemiBold");
     const white: layout.art.Color = .{ .r = 255, .g = 255, .b = 255 };
     const tint: []const layout.model.ColourSlot = &.{.{ .name = "tint", .color = .{ .r = 0x46, .g = 0x82, .b = 0xb4 } }};
-    const note = app.act(.addPrototype, .{layout.model.TilePrototype{
-        .name = "Note",
+    const note = app.act(.addPrototype, .{"Note", layout.model.TilePrototype{
         .unit = 60,
         .expand = .{ .horizontal = true, .vertical = true },
         .widths = &.{2},

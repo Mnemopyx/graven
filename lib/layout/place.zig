@@ -1023,7 +1023,7 @@ pub const Labels = struct {
         const g = &l.g.?;
         l.plain = null;
         if (l.faces.len > 0) {
-            const plain_st: model.TextStyle = .{ .name = "plain", .cap_height = 1 };
+            const plain_st: model.TextStyle = .{ .cap_height = 1 };
             const plain_roles: []const fonts.RoleFace = if (l.resolved) |r| r.plain.items else &.{};
             // Its words (\mathrm) in the math face too, as KaTeX sets them
             // in its own roman, else the default face.
@@ -3384,7 +3384,7 @@ test "legends render once per identical text and sit on their track's line" {
     const style = try m.addStyle("legend", .{ .cap_height = 3 });
     const p = try m.addPanel("board", 100, 50);
     const r = try m.addRegion(.{ .panel = p }, "row", .{ .w = 3, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
-    const key = try m.addPrototype(.{ .name = "key", .body_inset = .all(0.5), .face_inset = .all(2), .tracks = &.{.{ .name = "top", .style = style, .place = .{ .inset = .all(1) } }} });
+    const key = try m.addPrototype("key", .{ .body_inset = .all(0.5), .face_inset = .all(2), .tracks = &.{.{ .name = "top", .style = style, .place = .{ .inset = .all(1) } }} });
     for ([_][]const u8{ "K1", "K2" }) |d| {
         const t = try m.addTile(.{ .designator = d, .prototype = key });
         try m.setTrackText(t, "top", "H");
@@ -3452,7 +3452,7 @@ test "a legend with characters no face covers is reported on its tile" {
     const style = try m.addStyle("legend", .{ .cap_height = 3 });
     const p = try m.addPanel("board", 100, 50);
     const r = try m.addRegion(.{ .panel = p }, "row", .{ .w = 3, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
-    const key = try m.addPrototype(.{ .name = "key", .tracks = &.{.{ .name = "top", .style = style }} });
+    const key = try m.addPrototype("key", .{ .tracks = &.{.{ .name = "top", .style = style }} });
     const t = try m.addTile(.{ .designator = "K1", .prototype = key });
     try m.setTrackText(t, "top", "HQ");
     try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = t } });
@@ -3474,8 +3474,8 @@ test "changing a prototype changes every tile made from it" {
     defer m.deinit();
     const p = try m.addPanel("board", 100, 50);
     const r = try m.addRegion(.{ .panel = p }, "row", .{ .w = 4, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
-    const key = try m.addPrototype(.{ .name = "key", .body_inset = .all(0.5), .face_inset = .all(2) });
-    const flat = try m.addPrototype(.{ .name = "flat" });
+    const key = try m.addPrototype("key", .{ .body_inset = .all(0.5), .face_inset = .all(2) });
+    const flat = try m.addPrototype("flat", .{});
     for ([_][]const u8{ "K1", "K2", "K3" }) |d| try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = try m.addTile(.{ .designator = d, .prototype = key }) } });
     try m.setTilePrototype(m.findTile("K3").?, flat);
 
@@ -3487,7 +3487,7 @@ test "changing a prototype changes every tile made from it" {
     try testing.expectApproxEqAbs(@as(f64, 0), before.tiles[2].face.x0 - before.tiles[2].pitch_box.x0, 1e-9);
 
     // A wider face inset on the prototype: K1 and K2 follow, K3 does not.
-    try m.setPrototype(key, .{ .name = "key", .body_inset = .all(0.5), .face_inset = .all(3) });
+    try m.setPrototype(key, .{ .body_inset = .all(0.5), .face_inset = .all(3) });
     var after = try solve(gpa, &m, .{ .panel = p }, &labels);
     defer after.deinit();
     for (after.tiles[0..2]) |t| try testing.expectApproxEqAbs(@as(f64, 3.5), t.face.x0 - t.pitch_box.x0, 1e-9);
@@ -3505,7 +3505,7 @@ test "changing a prototype's track moves every tile's text in it" {
     const style = try m.addStyle("legend", .{ .cap_height = 3 });
     const p = try m.addPanel("board", 100, 50);
     const r = try m.addRegion(.{ .panel = p }, "row", .{ .w = 4, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
-    const key = try m.addPrototype(.{ .name = "key", .face_inset = .all(2), .tracks = &.{.{ .name = "top", .style = style, .place = .{ .inset = .all(1) } }} });
+    const key = try m.addPrototype("key", .{ .face_inset = .all(2), .tracks = &.{.{ .name = "top", .style = style, .place = .{ .inset = .all(1) } }} });
     for ([_][]const u8{ "K1", "K2", "K3" }) |d| {
         const t = try m.addTile(.{ .designator = d, .prototype = key });
         try m.setTrackText(t, "top", "H");
@@ -3533,7 +3533,7 @@ test "a tile's text wraps around art placed over its track" {
     defer m.deinit();
     const style = try m.addStyle("legend", .{ .cap_height = 8 });
     const p = try m.addPanel("board", 100, 100);
-    const key = try m.addPrototype(.{ .name = "key", .unit = 40, .tracks = &.{.{ .name = "top", .style = style, .place = .{ .inset = .all(1) } }} });
+    const key = try m.addPrototype("key", .{ .unit = 40, .tracks = &.{.{ .name = "top", .style = style, .place = .{ .inset = .all(1) } }} });
     const r = try m.addTracks(.{ .panel = p }, .{ .name = "keys", .origin = .{ .x = 10, .y = 90 }, .prototype = key, .count = 1, .length = 1, .pitch = 40 });
     const t = try m.insertTile(.{ .panel = p }, r, 0, key, 1);
     // "HH HH" is about 20 mm of ink: one line on the 38 mm face.
@@ -3676,8 +3676,8 @@ test "paragraphs: indents, a justified paragraph, a centred one, and space betwe
     const p = try m.addPanel("page", 200, 200);
     const body = try m.addStyle("Body", .{ .cap_height = 4 });
     const r = try m.addTracks(.{ .panel = p }, .{ .name = "text", .origin = .{ .x = 0, .y = 200 }, .style = body, .count = 12, .length = 6, .pitch = 10 });
-    const just = try m.addParagraphStyle(.{ .name = "Body", .alignment = .justify, .indent_start = 4, .first = 6, .indent_end = 2, .space_after = 5 });
-    const centred = try m.addParagraphStyle(.{ .name = "Centred", .alignment = .centre, .space_before = 3, .line_gap = 2 });
+    const just = try m.addParagraphStyle("Body", .{ .alignment = .justify, .indent_start = 4, .first = 6, .indent_end = 2, .space_after = 5 });
+    const centred = try m.addParagraphStyle("Centred", .{ .alignment = .centre, .space_before = 3, .line_gap = 2 });
     try m.setParagraphAt(.{ .panel = p }, r, 0, just);
     try m.insertRun(.{ .panel = p }, r, 0, .{ .style = body, .content = "HOD ADD HOD ADD HOD ADD HOD" });
     try m.insertParagraph(.{ .panel = p }, r, 1, centred);
@@ -3919,7 +3919,7 @@ test "tiles drawn from a prototype's sketch, solved for each size; a size that d
     _ = try sk.addConstraint(al, .{ .kind = .{ .radius = .{ .g = bump, .value = 1 } } });
     try sk.setPhysicalWhen(al, bump, "homing");
     _ = try sk.solve(gpa);
-    const key = try m.addPrototype(.{ .name = "key", .unit = 19.05 });
+    const key = try m.addPrototype("key", .{ .unit = 19.05 });
     // Not the parameters it has: refused.
     try testing.expectError(error.NoSuchParameter, m.applySketch(key, si, "width", "h", .{ .x = 0, .y = 0 }));
     try m.applySketch(key, si, "w", "h", .{ .x = 0, .y = 0 });
@@ -3966,7 +3966,7 @@ test "a tile's tracks: a row wraps between words in the face; a column sets lett
     const p = try m.addPanel("board", 100, 60);
     const r = try m.addRegion(.{ .panel = p }, "row", .{ .w = 3, .h = 2, .pitch = 19.05 }, .{ .x = 0, .y = 60 });
     // A tall key: a row track across its top, a column track below it.
-    const key = try m.addPrototype(.{ .name = "key", .unit = 19.05, .face_inset = .all(1), .tracks = &.{
+    const key = try m.addPrototype("key", .{ .unit = 19.05, .face_inset = .all(1), .tracks = &.{
         .{ .name = "words", .style = style, .place = .{ .inset = .{ .bottom = 30 } } },
         .{ .name = "down", .style = style, .major = .column, .alignment = .start, .place = .{ .inset = .{ .top = 8 } } },
     } });
@@ -4009,7 +4009,7 @@ test "a grid stamp drawn from a ready-made sketch: each hole is the sketch solve
     defer m.deinit();
     _ = try m.startCanvas(.mm);
     const plate = try m.placePanel("Plate", .{ .space = m.spaces.items[0].id, .w = 60, .h = 30 }, .{ .x = 0, .y = 0 });
-    const key = try m.addPrototype(.{ .name = "Key" });
+    const key = try m.addPrototype("Key", .{});
     const rr = try m.addShapeSketch(.rounded_rectangle);
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 15 }, .{ .cols = 3, .rows = 1, .pitch_x = 15, .pitch_y = 12 });
     _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Holes", .prototype = key, .role = .hole, .w = 9.5, .h = 8.5, .sketch = m.sketches.items[rr].id, .params = &.{.{ .name = "r", .value = 2 }} });
@@ -4066,7 +4066,7 @@ test "a hole's sketch solved inside out is flagged, with why; overlapping holes 
     defer m.deinit();
     _ = try m.startCanvas(.mm);
     const plate = try m.placePanel("Plate", .{ .space = m.spaces.items[0].id, .w = 60, .h = 30 }, .{ .x = 0, .y = 0 });
-    const key = try m.addPrototype(.{ .name = "Key" });
+    const key = try m.addPrototype("Key", .{});
     const rr = try m.addShapeSketch(.rounded_rectangle);
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 15 }, .{ .cols = 3, .rows = 1, .pitch_x = 15, .pitch_y = 12 });
     // A radius over half the height (8.5 / 2): the sides cross.
@@ -4205,7 +4205,7 @@ test "a picture slot: each piece shows its row's image, covering its window, hel
     const body = try m.addStyle("Body", .{ .cap_height = 2.5 });
     const rows = try m.addTracks(.{ .panel = p }, .{ .name = "Deck", .origin = .{ .x = 10, .y = 280 }, .style = body, .count = 1, .length = 3, .pitch = 88 });
     const deck = m.trackFlow(.{ .panel = p }, rows).?.id;
-    const card = try m.addPrototype(.{ .name = "Card", .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .body_inset = .all(1.5) });
+    const card = try m.addPrototype("Card", .{ .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .body_inset = .all(1.5) });
     const wide = try m.addImageFile("Wide", "x", .png, 400, 100, .{ .r = 1, .g = 2, .b = 3 }, "");
     const tall = try m.addImageFile("Tall", "x", .png, 100, 400, .{ .r = 1, .g = 2, .b = 3 }, "");
     try m.addPictureSlot(card, "art", m.image_files.items[wide].id, .{ .left = 5, .right = 5, .top = 22, .bottom = 22 }, .cover);
@@ -4251,7 +4251,7 @@ test "colour slots: each piece's text in its row's colour, by name, else the slo
     const body = try m.addStyle("Body", .{ .cap_height = 2.5 });
     const rows = try m.addTracks(.{ .panel = p }, .{ .name = "Deck", .origin = .{ .x = 10, .y = 280 }, .style = body, .count = 1, .length = 3, .pitch = 88 });
     const deck = m.trackFlow(.{ .panel = p }, rows).?.id;
-    const card = try m.addPrototype(.{ .name = "Card", .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .tracks = &.{.{ .name = "title", .style = body, .colour_slot = "band" }} });
+    const card = try m.addPrototype("Card", .{ .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .tracks = &.{.{ .name = "title", .style = body, .colour_slot = "band" }} });
     try m.setPrototypeColours(card, &.{.{ .name = "band", .color = .{ .r = 1, .g = 2, .b = 3 } }});
     // A band across its top in the slot's colour.
     try m.addColourArea(card, "band", .{ .left = 3, .right = 3, .top = 3, .bottom = 70 });
@@ -4308,7 +4308,7 @@ test "a prototype table: its cells take the piece's row by column name, rows as 
     const body = try m.addStyle("Body", .{ .cap_height = 2 });
     const rows = try m.addTracks(.{ .panel = p }, .{ .name = "Deck", .origin = .{ .x = 10, .y = 280 }, .style = body, .count = 1, .length = 2, .pitch = 88 });
     const deck = m.trackFlow(.{ .panel = p }, rows).?.id;
-    const card = try m.addPrototype(.{ .name = "Card", .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .tracks = &.{.{ .name = "title", .style = body }} });
+    const card = try m.addPrototype("Card", .{ .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .tracks = &.{.{ .name = "title", .style = body }} });
     const pen = try m.addStrokeStyle("Rule", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = 0.25 });
     const tid = try m.addPrototypeTable(card, "Rent", .{ .left = 4, .right = 4, .top = 20, .bottom = 4 }, &.{ .{}, .{ .width = 15 } }, 2, body, &.{ "", "", "label 2", "rent 2" }, pen);
     try testing.expectEqual(1, m.proto(card).tables.len);
@@ -4380,7 +4380,7 @@ test "a canvas table mirrors a sheet range: a header of column names, rows growi
     const body = try m.addStyle("Body", .{ .cap_height = 2 });
     const rows = try m.addTracks(.{ .panel = p }, .{ .name = "Deck", .origin = .{ .x = 10, .y = 280 }, .style = body, .count = 1, .length = 2, .pitch = 88 });
     const deck = m.trackFlow(.{ .panel = p }, rows).?.id;
-    const card = try m.addPrototype(.{ .name = "Card", .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .tracks = &.{ .{ .name = "title", .style = body }, .{ .name = "price", .style = body } } });
+    const card = try m.addPrototype("Card", .{ .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .tracks = &.{ .{ .name = "title", .style = body }, .{ .name = "price", .style = body } } });
     const id = try m.addBuildSheet("Deeds", card, deck);
     try m.addSheetRow(id, null, "Two");
     for (0..2) |r| {
@@ -4439,7 +4439,7 @@ test "a closed track: a corner on each turn, sides shared evenly, each piece tur
     _ = try m.startCanvas(.mm);
     const p = try m.addPanel("Board", 500, 500);
     const body = try m.addStyle("Body", .{ .cap_height = 4 });
-    const lot = try m.addPrototype(.{ .name = "Lot", .unit = 60, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{1}, .tracks = &.{.{ .name = "title", .style = body }} });
+    const lot = try m.addPrototype("Lot", .{ .unit = 60, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{1}, .tracks = &.{.{ .name = "title", .style = body }} });
     const ri = try m.addClosedTrack(.{ .panel = p }, "Ring", .{ .x = 0, .y = 500 }, 500, 500, lot, .{ .depth = 60 });
     const flow = m.trackFlow(.{ .panel = p }, ri).?.id;
     const id = try m.addBuildSheet("Board", lot, flow);
@@ -4591,7 +4591,7 @@ test "low contrast: grey text on a grey fill is flagged; black on it is not" {
     const body = try m.addStyle("Body", .{ .cap_height = 5 });
     const rows = try m.addTracks(.{ .panel = p }, .{ .name = "Deck", .origin = .{ .x = 10, .y = 280 }, .style = body, .count = 1, .length = 2, .pitch = 88 });
     const deck = m.trackFlow(.{ .panel = p }, rows).?.id;
-    const card = try m.addPrototype(.{ .name = "Card", .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .tracks = &.{.{ .name = "title", .style = body, .colour_slot = "ink" }} });
+    const card = try m.addPrototype("Card", .{ .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .tracks = &.{.{ .name = "title", .style = body, .colour_slot = "ink" }} });
     try m.setPrototypeColours(card, &.{ .{ .name = "ground", .color = .hex("#aaaaaa") }, .{ .name = "ink", .color = .hex("#999999") } });
     try m.addColourArea(card, "ground", .{ .left = 1, .right = 1, .top = 1, .bottom = 1 });
     const id = try m.addBuildSheet("Deeds", card, deck);

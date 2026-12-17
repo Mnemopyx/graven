@@ -440,8 +440,8 @@ test "a plate's stack: base, holes through, an inlaid legend; heights from its s
     _ = try m.startCanvas(.mm);
     const style = try m.addStyle("Legend", .{ .cap_height = 2 });
     const plate = try m.placePanel("Plate", .{ .space = m.spaces.items[0].id, .w = 40, .h = 20 }, .{ .x = 0, .y = 0 });
-    const key = try m.addPrototype(.{ .name = "Key" });
-    const legend = try m.addPrototype(.{ .name = "Legend", .tracks = &.{.{ .name = "f", .style = style, .alignment = .centre }} });
+    const key = try m.addPrototype("Key", .{});
+    const legend = try m.addPrototype("Legend", .{ .tracks = &.{.{ .name = "f", .style = style, .alignment = .centre }} });
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 8 }, .{ .cols = 2, .rows = 1, .pitch_x = 20, .pitch_y = 10 });
     _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Holes", .prototype = key, .role = .hole, .w = 6, .h = 5 });
     _ = try m.fillGrid(.{ .panel = plate }, g, 0);

@@ -665,7 +665,7 @@ test "an imposed deck: each piece's text moved onto its cell, backs behind front
     const body = try m.addStyle("Body", .{ .cap_height = 3 });
     const rows = try m.addTracks(.{ .panel = p }, .{ .name = "Deck", .origin = .{ .x = 10, .y = 380 }, .style = body, .count = 1, .length = 4, .pitch = 88 });
     const deck = m.trackFlow(.{ .panel = p }, rows).?.id;
-    const card = try m.addPrototype(.{ .name = "Card", .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .tracks = &.{.{ .name = "title", .style = body }} });
+    const card = try m.addPrototype("Card", .{ .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .tracks = &.{.{ .name = "title", .style = body }} });
     const back = try m.addBackFace(card);
     _ = try m.addPrototypeTrack(back, .{ .name = "back title", .style = body });
     const id = try m.addBuildSheet("Cards", card, deck);
@@ -833,7 +833,7 @@ pub fn bedOf(a: Allocator, m: *const model.Model, bl: manufacture.BedLayout, fdm
             break :blk colour_names.items.len - 1;
         });
         const title = sheet.dataCell(row, 0);
-        const name = try std.fmt.allocPrint(a, "{s} {s} {d}", .{ proto.name, title, made.copy + 1 });
+        const name = try std.fmt.allocPrint(a, "{s} {s} {d}", .{ m.nameOf(proto), title, made.copy + 1 });
         const parts = try a.dupe(threemf.Part, &.{.{ .name = name, .colour = cname, .color = color, .mesh = at.mesh }});
         try found.append(a, .{ .sheet = sk, .row = row, .copy = made.copy, .piece = .{ .tile = pt.id, .name = name, .parts = parts, .w = at.w, .h = at.h, .colours = try a.dupe(u32, &.{ci}) } });
     };

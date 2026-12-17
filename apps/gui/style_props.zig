@@ -114,7 +114,7 @@ pub fn paragraphFields(ps: *layout.model.ParagraphStyle, n: usize, ref: ?*const 
         names[0] = "The same";
         var choice: usize = 0;
         for (styles, names[1..], 1..) |st, *nm, k| {
-            nm.* = st.name;
+            nm.* = doc.state.model.nameOf(st);
             if (ps.next == st.id) choice = k;
         }
         if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 920 + n })) {
@@ -144,7 +144,7 @@ fn ruleFields(comptime label: []const u8, rule: *layout.model.ParagraphRule, n: 
         names[0] = "None";
         var choice: usize = 0;
         for (pens, names[1 .. pens.len + 1], 1..) |st, *nm, k| {
-            nm.* = st.name;
+            nm.* = doc.state.model.nameOf(st);
             if (rule.pen == st.id) choice = k;
         }
         names[pens.len + 1] = "New solid pen";
@@ -224,7 +224,7 @@ pub fn paragraphProperties(pi: Parent, ri: usize) !void {
         const names = try a.alloc([]const u8, m.paragraph_styles.items.len + 1);
         const flow_def = if (m.trackFlow(pi, ri)) |fl| fl.paragraph_default else null;
         names[0] = if (flow_def != null) "The flow style's" else "None (the track's alignment)";
-        for (m.paragraph_styles.items, names[1..]) |ps, *n| n.* = ps.name;
+        for (m.paragraph_styles.items, names[1..]) |ps, *n| n.* = doc.state.model.nameOf(ps);
         var choice: usize = if (current) |id| (if (m.paraIndex(id)) |x| x + 1 else 0) else 0;
         if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 901 })) {
             try app.act(.setParagraphAt, .{ pi, ri, at, if (choice == 0) null else m.paragraph_styles.items[choice - 1].id });
@@ -234,19 +234,17 @@ pub fn paragraphProperties(pi: Parent, ri: usize) !void {
     // (beside the dropdown it was pushed out of the pane).
     if (icons.button(@src(), .plus_circle, ui_labels.tip("paragraph.new-paragraph-style", false), .{ .id_extra = 902, .opts = .{ .gravity_x = 1, .tag = app.tagFor("new-paragraph-style") } })) {
         var buf: [32]u8 = undefined;
-        var base: layout.model.ParagraphStyle = if (current) |cid| (if (m.paraStyle(cid)) |ps| ps.* else .{ .name = "" }) else .{ .name = "" };
-        base.name = m.nextParagraphStyleName(&buf);
-        const nid = try app.act(.addParagraphStyle, .{base});
+        const base: layout.model.ParagraphStyle = if (current) |cid| (if (m.paraStyle(cid)) |ps| ps.* else .{}) else .{};
+        const nid = try app.act(.addParagraphStyle, .{ m.nextParagraphStyleName(&buf), base });
         _ = try doc.hist.join(m, .setParagraphAt, .{ pi, ri, at, nid });
     }
     // The settings show for any paragraph (the owner, 2026-11-23: space
     // before and after paragraphs are to be found here): one in no style
     // that is changed gets a style of its own, made with the change.
     const flow_default = if (m.trackFlow(pi, ri)) |fl| fl.paragraph_default else null;
-    var ps: layout.model.ParagraphStyle = if (current orelse flow_default) |cid| (if (m.paraStyle(cid)) |p| p.* else .{ .name = "" }) else .{ .name = "" };
-    if (current) |cid| if (app.textProp("Name", ps.name, 903)) |name| {
-        ps.name = name;
-        _ = try app.actM(app.mergeKey(.{ "paragraph style", cid }), .setParagraphStyle, .{ cid, ps });
+    var ps: layout.model.ParagraphStyle = if (current orelse flow_default) |cid| (if (m.paraStyle(cid)) |p| p.* else .{}) else .{};
+    if (current) |cid| if (app.textProp("Name", m.nameOf(ps), 903)) |name| {
+        _ = try app.actM(app.mergeKey(.{ "paragraph style", cid }), .renameObject, .{ ps.uid, name });
         return;
     };
     const changed = paragraphFields(&ps, 0, null);
@@ -255,8 +253,7 @@ pub fn paragraphProperties(pi: Parent, ri: usize) !void {
             _ = try app.actM(app.mergeKey(.{ "paragraph style", cid }), .setParagraphStyle, .{ cid, ps });
         } else {
             var buf: [32]u8 = undefined;
-            ps.name = m.nextParagraphStyleName(&buf);
-            const nid = try app.act(.addParagraphStyle, .{ps});
+            const nid = try app.act(.addParagraphStyle, .{ m.nextParagraphStyleName(&buf), ps });
             _ = try doc.hist.join(m, .setParagraphAt, .{ pi, ri, at, nid });
         }
     }
@@ -401,9 +398,9 @@ fn styleRuleProperties(sid: layout.model.StyleId) !void {
     const saved_group = app.pushGroup("expression.rule");
     defer app.popGroup(saved_group);
     const st = doc.state.model.textStyle(sid).*;
-    app.headingAs("expression.style", "Text style {s}", .{st.name}, 4500);
+    app.headingAs("expression.style", "Text style {s}", .{doc.state.model.nameOf(st)}, 4500);
     try flow_view.styleSizeProps(sid, false);
-    if (st.base != .none) if (doc.state.model.styleIndex(st.base)) |bi| app.propText("Based on", "{s}", .{doc.state.model.styles.items[bi].name}, 4501);
+    if (st.base != .none) if (doc.state.model.styleIndex(st.base)) |bi| app.propText("Based on", "{s}", .{doc.state.model.nameOf(doc.state.model.styles.items[bi])}, 4501);
     if (st.faces.items.len == 0) app.propValue("Faces", true, "{s}", .{if (st.base != .none) "its base's" else "the default face"}, 4502);
     for (st.faces.items, 0..) |f, k| app.propText(app.faceItem("expression.style.face", f.role), "{s} {s}", .{ f.font.family, f.font.style }, @as(usize, 4503) + @min(k, 30));
     {
@@ -515,7 +512,7 @@ pub fn followLeading() void {
 pub fn defaultTemplate() !layout.model.ObjectId {
     if (doc.state.model.templates.items.len > 0) return doc.state.model.templates.items[0].id;
     const text = try app.labelStyle();
-    const para = try doc.hist.join(&doc.state.model, .addParagraphStyle, .{layout.model.ParagraphStyle{ .name = "Default paragraph" }});
+    const para = try doc.hist.join(&doc.state.model, .addParagraphStyle, .{"Default paragraph", layout.model.ParagraphStyle{}});
     return try doc.hist.join(&doc.state.model, .addStyleTemplate, .{ "Default", text, @as(?layout.model.ParaId, para), @as(?layout.model.Leading, null) });
 }
 
@@ -535,8 +532,8 @@ pub fn styleChoice(own: ?layout.model.StyleId, inherited: ?layout.model.StyleId,
     var bufs: [32][64]u8 = undefined;
     var names: [32][]const u8 = undefined;
     const first: usize = if (inherited != null) 1 else 0;
-    if (inherited) |s| names[0] = std.fmt.bufPrint(&bufs[0], "Prototype's: {s}", .{if (doc.state.model.styleIndex(s)) |x| styles[x].name else "?"}) catch "Prototype's";
-    for (styles, 0..) |s, i| names[first + i] = std.fmt.bufPrint(&bufs[first + i], "{s}", .{s.name}) catch "?";
+    if (inherited) |s| names[0] = std.fmt.bufPrint(&bufs[0], "Prototype's: {s}", .{if (doc.state.model.styleIndex(s)) |x| doc.state.model.nameOf(styles[x]) else "?"}) catch "Prototype's";
+    for (styles, 0..) |s, i| names[first + i] = std.fmt.bufPrint(&bufs[first + i], "{s}", .{doc.state.model.nameOf(s)}) catch "?";
     var choice: usize = if (own) |s| first + (doc.state.model.styleIndex(s) orelse 0) else 0;
     const before = choice;
     if (!app.tdropdown(@src(), names[0 .. first + styles.len], .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = n }) or choice == before) return null;
@@ -569,7 +566,7 @@ pub fn stylesProperties() !void {
 }
 
 pub fn styleNamed(name: []const u8) ?layout.model.StyleId {
-    for (doc.state.model.styles.items) |st| if (std.mem.eql(u8, st.name, name)) return st.id;
+    for (doc.state.model.styles.items) |st| if (std.mem.eql(u8, doc.state.model.nameOf(st), name)) return st.id;
     return null;
 }
 
@@ -581,7 +578,7 @@ pub fn styleProperties(sid: layout.model.StyleId) !void {
     defer app.popGroup(saved_group);
     const si = doc.state.model.styleIndex(sid) orelse return;
     const st = doc.state.model.styles.items[si];
-    if (app.textProp("Name", st.name, 1)) |name| app.actM(app.mergeKey(.{ "style name", sid }), .renameStyle, .{ sid, name }) catch {};
+    if (app.textProp("Name", doc.state.model.nameOf(st), 1)) |name| app.actM(app.mergeKey(.{ "style name", sid }), .renameStyle, .{ sid, name }) catch {};
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 2 });
         defer row.deinit();
@@ -592,7 +589,7 @@ pub fn styleProperties(sid: layout.model.StyleId) !void {
         try names.append(ar, "nothing");
         try ids.append(ar, .none);
         for (doc.state.model.styles.items) |o| if (o.id != sid) {
-            try names.append(ar, o.name);
+            try names.append(ar, doc.state.model.nameOf(o));
             try ids.append(ar, o.id);
         };
         var choice: usize = std.mem.indexOfScalar(layout.model.StyleId, ids.items, st.base) orelse 0;
@@ -846,7 +843,7 @@ pub fn namedColourEntry(name: []const u8, colour: layout.art.Color, ref: layout.
     };
     var buf: [7]u8 = undefined;
     const dc: ?layout.model.DocColour = if (m.colourIndex(ref)) |i| m.colours.items[i] else null;
-    const text: []const u8 = if (dc) |c| c.name else colour.format(&buf);
+    const text: []const u8 = if (dc) |c| doc.state.model.nameOf(c) else colour.format(&buf);
     var te = dvui.textEntry(@src(), .{ .text_initial = text }, .{ .expand = .horizontal, .font = if (dc != null) null else .theme(.mono), .id_extra = title_bar.nameId(name, @intCast(n)) });
     const offered = accepted.accept(te, text);
     te.deinit();
@@ -976,11 +973,11 @@ fn colourPopup() void {
     // The document's colours.
     var any = false;
     for (m.colours.items) |c| {
-        if (!colourNameMatches(c.name, filter)) continue;
+        if (!colourNameMatches(doc.state.model.nameOf(c), filter)) continue;
         if (!any) colourHeading("This document", 9000);
         any = true;
-        if (first == null) first = c.name;
-        if (colourChoice(c.name, c.value, k)) chosen = c.name;
+        if (first == null) first = doc.state.model.nameOf(c);
+        if (colourChoice(doc.state.model.nameOf(c), c.value, k)) chosen = doc.state.model.nameOf(c);
         k += 1;
     }
     // The catalogues: the document's colour sheets, then the built-ins.

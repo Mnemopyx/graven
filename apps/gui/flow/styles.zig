@@ -66,7 +66,8 @@ fn flowOverrides(fl: *const layout.model.Flow) Overrides {
 fn paraSame(a: layout.model.ParagraphStyle, b: layout.model.ParagraphStyle) bool {
     var x = a;
     const y = b;
-    x.name = y.name;
+    x.uid = y.uid;
+    x.old_name = y.old_name;
     x.id = y.id;
     return std.meta.eql(x, y);
 }
@@ -82,7 +83,7 @@ fn flowOwnText(fid: layout.model.ObjectId) !layout.model.StyleId {
     const name = std.fmt.bufPrint(&nb, "{s} text", .{fl.name}) catch "Flow text";
     // One made for it before and since let go, else a new one.
     const own = blk: {
-        for (m.styles.items) |st| if (st.base == t.text and std.mem.eql(u8, st.name, name)) break :blk st.id;
+        for (m.styles.items) |st| if (st.base == t.text and std.mem.eql(u8, doc.state.model.nameOf(st), name)) break :blk st.id;
         break :blk try doc.hist.join(m, .deriveStyle, .{ t.text, name });
     };
     const f2 = m.flows.items[m.flowIndex(fid).?];
@@ -101,7 +102,7 @@ fn flowOwnParagraph(fid: layout.model.ObjectId) !?layout.model.ParaId {
     var nb: [128]u8 = undefined;
     const name = std.fmt.bufPrint(&nb, "{s} paragraph", .{fl.name}) catch "Flow paragraph";
     const own = blk: {
-        for (m.paragraph_styles.items) |ps| if (std.mem.eql(u8, ps.name, name)) break :blk ps.id;
+        for (m.paragraph_styles.items) |ps| if (std.mem.eql(u8, doc.state.model.nameOf(ps), name)) break :blk ps.id;
         break :blk try doc.hist.join(m, .copyParagraphStyle, .{ src, name });
     };
     const f2 = m.flows.items[m.flowIndex(fid).?];
@@ -115,8 +116,8 @@ fn flowOwnParagraph(fid: layout.model.ObjectId) !?layout.model.ParaId {
 pub fn templateProperties(id: layout.model.ObjectId) !void {
     const m = &doc.state.model;
     const t = (m.styleTemplate(id) orelse return).*;
-    if (app.textProp("Name", t.name, 1)) |name| _ = try app.act(.renameStyleTemplate, .{ id, name });
-    if (m.styleIndex(t.text)) |si| app.propText("Text style", "{s}", .{m.styles.items[si].name}, 2);
+    if (app.textProp("Name", doc.state.model.nameOf(t), 1)) |name| _ = try app.act(.renameStyleTemplate, .{ id, name });
+    if (m.styleIndex(t.text)) |si| app.propText("Text style", "{s}", .{doc.state.model.nameOf(m.styles.items[si])}, 2);
     if (m.styleIndex(t.text) != null) try styleSizeProps(t.text, false);
     {
         if (leadingProp("Leading", t.leading, style_props.styleEmMm(t.text), 4)) |edit| switch (edit) {
@@ -201,9 +202,8 @@ fn updateTemplate(fid: layout.model.ObjectId, t: layout.model.StyleTemplate) !vo
     }
     if (f.paragraph_default) |pid| if (t.paragraph) |tp| if (pid != tp) {
         if (m.paraStyle(pid)) |own| if (m.paraStyle(tp)) |shared| {
-            var ps = own.*;
-            ps.name = shared.name;
-            _ = try doc.hist.join(m, .setParagraphStyle, .{ tp, ps });
+            _ = shared;
+            _ = try doc.hist.join(m, .setParagraphStyle, .{ tp, own.* });
         };
     };
     if (f.leading) |l| _ = try doc.hist.join(m, .setTemplateLeading, .{ t.id, @as(?layout.model.Leading, l) });
@@ -261,7 +261,7 @@ pub fn flowStyleProperties(pi: Parent, ri: usize) !void {
         const names = try a.alloc([]const u8, m.templates.items.len);
         var choice: usize = 0;
         for (m.templates.items, names, 0..) |tt, *n, k| {
-            n.* = tt.name;
+            n.* = doc.state.model.nameOf(tt);
             if (tt.id == fl.template) choice = k;
         }
         if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 3001 })) {
@@ -311,7 +311,6 @@ pub fn flowStyleProperties(pi: Parent, ri: usize) !void {
         if (style_props.paragraphFields(&ps, 2000, ref)) {
             doc.hist.beginStep();
             const own = (try flowOwnParagraph(fid)) orelse return;
-            ps.name = (m.paraStyle(own) orelse return).name;
             _ = try doc.hist.join(m, .setParagraphStyle, .{ own, ps });
         }
     };

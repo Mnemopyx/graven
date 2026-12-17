@@ -163,9 +163,9 @@ pub fn tracksToolOptions() !void {
         const names = try lifo.alloc([]const u8, protos.len + n_styles);
         defer lifo.free(names);
         const arena = dvui.currentWindow().arena();
-        for (protos, 0..) |p, i| names[i] = try std.fmt.allocPrint(arena, "Tile: {s}", .{p.name});
+        for (protos, 0..) |p, i| names[i] = try std.fmt.allocPrint(arena, "Tile: {s}", .{doc.state.model.nameOf(p)});
         if (styles.len == 0) names[protos.len] = "Text: Label";
-        for (styles, 0..) |st, i| names[protos.len + i] = try std.fmt.allocPrint(arena, "Text: {s}", .{st.name});
+        for (styles, 0..) |st, i| names[protos.len + i] = try std.fmt.allocPrint(arena, "Text: {s}", .{doc.state.model.nameOf(st)});
         var choice: usize = switch (app.tracks_tool.size_to) {
             .prototype => |pid| app.protoPos(pid),
             .style => |sid| protos.len + (if (sid) |x| doc.state.model.styleIndex(x) orelse 0 else 0),
@@ -202,7 +202,7 @@ pub fn tracksToolOptions() !void {
         if (templates.len == 0) names[0] = "Default";
         var choice: usize = 0;
         for (templates, 0..) |t, k| {
-            names[k] = t.name;
+            names[k] = doc.state.model.nameOf(t);
             if (t.id == app.tracks_tool.template) choice = k;
         }
         if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and choice < templates.len) {
@@ -267,7 +267,6 @@ pub fn trackWord(major: layout.model.Major) []const u8 {
 fn ensurePrototype() !void {
     if (doc.state.model.prototypes.items.len > 0) return;
     var p: layout.model.TilePrototype = .{
-        .name = "Key",
         .unit = 19.05,
         .body_inset = .all(0.5),
         .face_inset = .all(2),
@@ -277,7 +276,7 @@ fn ensurePrototype() !void {
         .tracks = &.{.{ .name = "top", .style = if (doc.state.model.styles.items.len > 0) doc.state.model.styles.items[0].id else try app.labelStyle(), .place = .{ .inset = .all(0.8) } }},
     };
     p.art = try layout.art.redrawKeycap(dvui.currentWindow().arena(), p, 19.05);
-    _ = try app.act(.addPrototype, .{p});
+    _ = try app.act(.addPrototype, .{ "Key", p });
 }
 
 /// Tracks a drag from `start` to `at` (worksheet, mm) would make on the

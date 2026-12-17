@@ -103,7 +103,7 @@ pub fn caseQueryAdd(txt: []const u8) void {
 
 fn caseName(i: ?usize) []const u8 {
     const c = i orelse return "Text";
-    return if (caseAt(c)) |cs| cs.name else "";
+    return if (caseAt(c)) |cs| doc.state.model.nameOf(cs) else "";
 }
 
 /// How well `name` answers `q` (ASCII case ignored): 3 starts with it, 2
@@ -255,7 +255,7 @@ pub fn caseOverlay() void {
     defer fw.deinit();
     const small = ghost_pane.fieldFont().withSize(11);
     const big = ghost_pane.fieldFont().withSize(22);
-    dvui.labelNoFmt(@src(), std.fmt.allocPrint(a, "Case: {s}   (Ctrl+Space: another)", .{cs.name}) catch "", .{}, .{ .font = small, .color_text = .{ .color = dvui.Color.white }, .padding = .{ .x = 2, .y = 0, .w = 2, .h = 4 } });
+    dvui.labelNoFmt(@src(), std.fmt.allocPrint(a, "Case: {s}   (Ctrl+Space: another)", .{doc.state.model.nameOf(cs)}) catch "", .{}, .{ .font = small, .color_text = .{ .color = dvui.Color.white }, .padding = .{ .x = 2, .y = 0, .w = 2, .h = 4 } });
     for (rows, 0..) |r, ri| {
         var hb = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = ri, .margin = .{ .h = gap } });
         defer hb.deinit();
@@ -318,7 +318,7 @@ pub fn caseHint() void {
         if (rows.len == 0) lines.append(a, "   no case has that name") catch {};
     } else {
         const c = caseAt(active_case.?) orelse return;
-        lines.append(a, std.fmt.allocPrint(a, "Case: {s}", .{c.name}) catch "") catch {};
+        lines.append(a, std.fmt.allocPrint(a, "Case: {s}", .{doc.state.model.nameOf(c)}) catch "") catch {};
     }
     const line_h = font.textHeight() + 6;
     var w: f32 = 0;

@@ -804,7 +804,7 @@ pub fn makeAsPcb(pi: usize, mask: []const u8) ?ObjectId {
         const f = for (fin) |x| {
             if (std.mem.eql(u8, x.name, st.finish)) break x;
         } else continue;
-        Add.one(&layers, &targets, pid, .{ .name = al.dupe(u8, st.name) catch return null, .source = .{ .fills = al.dupe(u8, st.name) catch return null }, .depth = 0.035, .op = .{ .add = f } }, f) catch return null;
+        Add.one(&layers, &targets, pid, .{ .name = al.dupe(u8, doc.state.model.nameOf(st)) catch return null, .source = .{ .fills = al.dupe(u8, doc.state.model.nameOf(st)) catch return null }, .depth = 0.035, .op = .{ .add = f } }, f) catch return null;
     }
     Add.one(&layers, &targets, pid, .{ .name = "Ink", .source = .{ .ink = "" }, .depth = 0.03, .op = .{ .add = silk } }, silk) catch return null;
     Add.one(&layers, &targets, pid, .{ .name = "Text", .source = .{ .text = "" }, .depth = 0.03, .op = .{ .add = silk } }, silk) catch return null;

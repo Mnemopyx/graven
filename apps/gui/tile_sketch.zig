@@ -48,7 +48,7 @@ pub fn prototypeSketch(id: layout.model.PrototypeId) void {
     if (proto.sketch) |ps| {
         // Its copy: where it came from, and how it sits on its tiles.
         const from_ref: ?usize = doc.state.model.sketchIndex(ps.from);
-        const from_name: []const u8 = if (from_ref) |fi| doc.state.model.sketches.items[fi].name else "a sketch since removed";
+        const from_name: []const u8 = if (from_ref) |fi| doc.state.model.nameOf(doc.state.model.sketches.items[fi]) else "a sketch since removed";
         app.propText("Copy of", "{s}", .{from_name}, 8401);
         app.propText("Width from", "{s}", .{if (ps.width_param.len == 0) "none: one size" else ps.width_param}, 8402);
         app.propText("Height from", "{s}", .{if (ps.height_param.len == 0) "none: one size" else ps.height_param}, 8403);
@@ -80,7 +80,7 @@ pub fn prototypeSketch(id: layout.model.PrototypeId) void {
     }
     const arena = dvui.currentWindow().arena();
     const names = arena.alloc([]const u8, nsk) catch return;
-    for (doc.state.model.sketches.items, names) |sk_, *n| n.* = sk_.name;
+    for (doc.state.model.sketches.items, names) |sk_, *n| n.* = doc.state.model.nameOf(sk_);
     if (proto_sk_choice >= nsk) proto_sk_choice = 0;
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8411 });

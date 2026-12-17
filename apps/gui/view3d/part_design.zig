@@ -240,8 +240,8 @@ fn padOrPocket(si: usize, pocket: bool, through: bool) void {
     };
     if (!addFabLayer(pi, layer, name)) return;
     if (through) {
-        app.sayFmt(.info, "{s}: {s}'s profiles cut through all. ", .{ name, sk.name });
-    } else app.sayFmt(.info, "{s}: {s}'s profiles, {d} mm {s} (its depth, in the panel's Properties). ", .{ name, sk.name, depth.?, if (pocket) "deep" else "high" });
+        app.sayFmt(.info, "{s}: {s}'s profiles cut through all. ", .{ name, doc.state.model.nameOf(sk) });
+    } else app.sayFmt(.info, "{s}: {s}'s profiles, {d} mm {s} (its depth, in the panel's Properties). ", .{ name, doc.state.model.nameOf(sk), depth.?, if (pocket) "deep" else "high" });
     // Back on the canvas, the panel chosen, in depth.
     if (doc.sketch_edit != null) sketch_session.leaveSketch();
     if (m.spaceIndex(m.panels.items[pi].space)) |sp| for (0..docviews.max_views) |k| {
@@ -278,7 +278,7 @@ pub fn newSketchOnFace(pi: usize) void {
     // Framed on the face: its edges as the sketch has them.
     const b = app.panelBox(pi);
     doc.state.view.fit = .{ .x0 = 0, .y0 = 0, .x1 = b.width(), .y1 = b.height() };
-    app.sayFmt(.info, "{s} on {s}'s top face, its edges as construction: draw closed shapes, then D pockets them (Shift+D through all), E pads them. ", .{ m.sketches.items[idx].name, doc.state.model.nameOf(m.panels.items[pi]) });
+    app.sayFmt(.info, "{s} on {s}'s top face, its edges as construction: draw closed shapes, then D pockets them (Shift+D through all), E pads them. ", .{ doc.state.model.nameOf(m.sketches.items[idx]), doc.state.model.nameOf(m.panels.items[pi]) });
 }
 
 /// A new sketch on panel `pi`'s face `face` (see `newSketchOnFace`), not

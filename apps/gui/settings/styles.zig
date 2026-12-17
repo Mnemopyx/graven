@@ -66,10 +66,10 @@ fn count(k: Kind) usize {
 fn nameOf(k: Kind, i: usize) []const u8 {
     const m = &doc.state.model;
     return switch (k) {
-        .text => m.styles.items[i].name,
-        .paragraph => m.paragraph_styles.items[i].name,
-        .pen => m.stroke_styles.items[i].name,
-        .fill => m.fill_styles.items[i].name,
+        .text => doc.state.model.nameOf(m.styles.items[i]),
+        .paragraph => doc.state.model.nameOf(m.paragraph_styles.items[i]),
+        .pen => doc.state.model.nameOf(m.stroke_styles.items[i]),
+        .fill => doc.state.model.nameOf(m.fill_styles.items[i]),
     };
 }
 
@@ -195,9 +195,8 @@ fn editor(k: Kind, i: usize) void {
         .text => style_props.styleProperties(m.styles.items[i].id) catch {},
         .paragraph => {
             var ps = m.paragraph_styles.items[i];
-            if (app.textProp("Name", ps.name, 1)) |name| {
-                ps.name = name;
-                _ = app.actM(app.mergeKey(.{ "paragraph style name", ps.id }), .setParagraphStyle, .{ ps.id, ps }) catch {};
+            if (app.textProp("Name", doc.state.model.nameOf(ps), 1)) |name| {
+                _ = app.actM(app.mergeKey(.{ "paragraph style name", ps.id }), .renameObject, .{ ps.uid, name }) catch {};
                 return;
             }
             if (style_props.paragraphFields(&ps, 0, null)) _ = app.act(.setParagraphStyle, .{ ps.id, ps }) catch {
@@ -206,17 +205,16 @@ fn editor(k: Kind, i: usize) void {
         },
         .pen => {
             const st = m.stroke_styles.items[i];
-            if (app.textProp("Name", st.name, 1)) |name| {
+            if (app.textProp("Name", m.nameOf(st), 1)) |name| {
                 _ = app.actM(app.mergeKey(.{ "pen name", st.id }), .setStrokeStyle, .{ st.id, name, st.stroke }) catch {};
                 return;
             }
             sketch_properties.strokeStyleFields(i);
         },
         .fill => {
-            var st = m.fill_styles.items[i];
-            if (app.textProp("Name", st.name, 1)) |name| {
-                st.name = name;
-                _ = app.actM(app.mergeKey(.{ "fill name", st.id }), .setFillStyle, .{ st.id, st }) catch {};
+            const st = m.fill_styles.items[i];
+            if (app.textProp("Name", m.nameOf(st), 1)) |name| {
+                _ = app.actM(app.mergeKey(.{ "fill name", st.id }), .renameObject, .{ st.uid, name }) catch {};
                 return;
             }
             sketch_properties.fillStyleFields(i);
@@ -235,9 +233,8 @@ pub fn newStyle(k: Kind) void {
             _ = app.act(.addStyle, .{ name, layout.model.StyleSize{ .cap_height = 3 } }) catch return;
         },
         .paragraph => {
-            var ps: layout.model.ParagraphStyle = .{ .name = "" };
-            ps.name = m.nextParagraphStyleName(&buf);
-            _ = app.act(.addParagraphStyle, .{ps}) catch return;
+            const ps: layout.model.ParagraphStyle = .{};
+            _ = app.act(.addParagraphStyle, .{ m.nextParagraphStyleName(&buf), ps }) catch return;
         },
         .pen => sketch_ink.newStrokeStyle(),
         .fill => sketch_ink.newFillStyle(),
@@ -258,9 +255,7 @@ pub fn duplicate(k: Kind) void {
         .paragraph => _ = app.act(.copyParagraphStyle, .{ m.paragraph_styles.items[i].id, name }) catch return,
         .pen => _ = app.act(.addStrokeStyle, .{ name, m.stroke_styles.items[i].stroke }) catch return,
         .fill => {
-            var st = m.fill_styles.items[i];
-            st.name = name;
-            _ = app.act(.addFillStyle, .{st}) catch return;
+            _ = app.act(.addFillStyle, .{ name, m.fill_styles.items[i] }) catch return;
         },
     }
     chosen[@backingInt(k)] = count(k) -| 1;

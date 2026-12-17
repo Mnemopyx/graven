@@ -413,7 +413,7 @@ pub fn properties(id: ObjectId) void {
     }
     if (project_tool.projSketch()) |k| {
         var buf: [160]u8 = undefined;
-        const label = std.fmt.bufPrint(&buf, "Project {s} from it", .{doc.state.model.sketches.items[k].name}) catch "Project a sketch from it";
+        const label = std.fmt.bufPrint(&buf, "Project {s} from it", .{doc.state.model.nameOf(doc.state.model.sketches.items[k])}) catch "Project a sketch from it";
         if (dvui.button(@src(), label, .{}, .{ .margin = .{ .y = 4 } })) {
             const pr: layout.model.Projection = .{ .sketch = doc.state.model.sketches.items[k].id, .origin = p.origin, .x = p.x, .normal = n, .mode = .through };
             _ = app.act(.addProjection, .{ si, pr }) catch app.tell("It could not be projected from there. ");
@@ -439,7 +439,7 @@ fn trackSlots(id: ObjectId, rid: ObjectId) void {
         if (so.reference != rid) continue;
         any = true;
         var hb: [160]u8 = undefined;
-        const head = std.fmt.bufPrint(&hb, "{s}, {d} × {d} u", .{ pr.name, so.w, so.h }) catch pr.name;
+        const head = std.fmt.bufPrint(&hb, "{s}, {d} × {d} u", .{ doc.state.model.nameOf(pr), so.w, so.h }) catch doc.state.model.nameOf(pr);
         dvui.labelNoFmt(@src(), head, .{}, .{ .margin = .{ .y = 6 }, .id_extra = pk * 64 + sk });
         for (pr.tracks, 0..) |t, tk| {
             var on = false;

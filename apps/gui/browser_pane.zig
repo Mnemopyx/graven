@@ -247,7 +247,7 @@ fn partTree() void {
                 if (f.sketch == sk.id) drawings += 1;
             }
             const holds = in_home or drawings > 0;
-            if (treeNode(.{ .sketch_def = i }, sk.name, 2, holds, sk.default_name) and holds) {
+            if (treeNode(.{ .sketch_def = i }, doc.state.model.nameOf(sk), 2, holds, sk.default_name) and holds) {
                 for (m.figures.items, 0..) |f, fi| {
                     if (f.sketch != sk.id) continue;
                     // Salted: the same drawing also has a row under Figures.
@@ -294,15 +294,15 @@ fn definitionsTree() void {
     const m = &doc.state.model;
     if (!treeNode(.definitions, "Definitions", 1, true, false)) return;
     if (treeNode(.prototypes, "Tile prototypes", 2, m.prototypes.items.len > 0, false)) {
-        for (m.prototypes.items) |p| _ = treeNode(.{ .prototype = p.id }, p.name, 3, false, false);
+        for (m.prototypes.items) |p| _ = treeNode(.{ .prototype = p.id }, doc.state.model.nameOf(p), 3, false, false);
     }
     // Always listed: a document's styles are made here.
     if (treeNode(.styles, "Text styles", 2, m.styles.items.len > 0, false)) {
-        for (m.styles.items) |st| _ = treeNode(.{ .style = st.id }, st.name, 3, false, false);
+        for (m.styles.items) |st| _ = treeNode(.{ .style = st.id }, doc.state.model.nameOf(st), 3, false, false);
     }
     // What new flows' styles are copied from.
     if (m.templates.items.len > 0) if (treeNode(.templates, "Style templates", 2, true, false)) {
-        for (m.templates.items) |t| _ = treeNode(.{ .template = t.id }, t.name, 3, false, false);
+        for (m.templates.items) |t| _ = treeNode(.{ .template = t.id }, doc.state.model.nameOf(t), 3, false, false);
     };
     // Always listed: how panels are made is chosen here.
     if (treeNode(.processes, "Processes", 2, m.processes.items.len > 0, false)) {

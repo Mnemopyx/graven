@@ -214,13 +214,11 @@ pub const StrokeStyle = struct {
     /// Its name as files from before its kind's names were saved on
     /// core (2026-12-17) had it: read, never written (conversion).
     old_name: []const u8 = no_old_name,
-    name: []const u8 = "",
     stroke: figure_.Stroke,
     /// The document colour its colour is (`DocColour`), kept in its
     /// stroke's colour; `.none`: the stroke's own value.
     colour: ObjectId = .none,
 
-    pub const unsaved = .{"name"};
     pub const file_names = .{ .old_name = "name" };
 };
 
@@ -240,7 +238,6 @@ pub const DocColour = struct {
     /// Its name as files from before its kind's names were saved on
     /// core (2026-12-17) had it: read, never written (conversion).
     old_name: []const u8 = no_old_name,
-    name: []const u8 = "",
     /// Additive (sRGB) as a CSS name is in design; subtractive (Lab)
     /// colours come with the manufacturing view.
     value: colour_.Value,
@@ -253,7 +250,6 @@ pub const DocColour = struct {
         return c.sheet != .none;
     }
 
-    pub const unsaved = .{"name"};
     pub const file_names = .{ .old_name = "name" };
 };
 
@@ -270,7 +266,6 @@ pub const ConnectorStyle = struct {
     /// Its name as files from before its kind's names were saved on
     /// core (2026-12-17) had it: read, never written (conversion).
     old_name: []const u8 = no_old_name,
-    name: []const u8 = "",
     /// Its path's stroke style. With one, its connections are
     /// manufactured: drawn in the sketch's figure, so in panels and
     /// output. With none, they are annotation: seen only as the sketch's
@@ -286,7 +281,6 @@ pub const ConnectorStyle = struct {
     radius: f64 = 2,
     lead: f64 = 1,
 
-    pub const unsaved = .{"name"};
     pub const file_names = .{ .old_name = "name" };
 };
 
@@ -300,7 +294,6 @@ pub const FillStyle = struct {
     /// Its name as files from before its kind's names were saved on
     /// core (2026-12-17) had it: read, never written (conversion).
     old_name: []const u8 = no_old_name,
-    name: []const u8 = "",
     color: art_.Color,
     pattern: figure_.Pattern,
     cutout: bool = false,
@@ -318,7 +311,6 @@ pub const FillStyle = struct {
     /// on a panel are art of their own, named after the style.
     finish: []const u8 = "",
 
-    pub const unsaved = .{"name"};
     pub const file_names = .{ .old_name = "name" };
 };
 
@@ -457,6 +449,8 @@ pub const Case = struct {
     /// Its name as files from before its kind's names were saved on
     /// core (2026-12-17) had it: read, never written (conversion).
     old_name: []const u8 = no_old_name,
+    /// Kept as a field (a mirror of `logic.names`): Graven's own cases
+    /// (`builtin_cases`) are constants with no core ID.
     name: []const u8 = "",
     keys: []const CaseKey = &.{},
 
@@ -537,7 +531,6 @@ pub const ParagraphStyle = struct {
     /// Its name as files from before its kind's names were saved on
     /// core (2026-12-17) had it: read, never written (conversion).
     old_name: []const u8 = no_old_name,
-    name: []const u8 = "",
     alignment: ParagraphAlign = .start,
     indent_start: f64 = 0,
     indent_end: f64 = 0,
@@ -558,7 +551,6 @@ pub const ParagraphStyle = struct {
     rule_above: ParagraphRule = .{},
     rule_below: ParagraphRule = .{},
 
-    pub const unsaved = .{"name"};
     pub const file_names = .{ .old_name = "name" };
 };
 
@@ -748,7 +740,6 @@ pub const TilePrototype = struct {
     /// Its name as files from before its kind's names were saved on
     /// core (2026-12-17) had it: read, never written (conversion).
     old_name: []const u8 = no_old_name,
-    name: []const u8 = "",
     /// A tile's body: its pitch box less this inset, mm.
     body_inset: Sides = .{},
     /// Its labelling face: the body less this inset, mm.
@@ -858,7 +849,6 @@ pub const TilePrototype = struct {
         return false;
     }
 
-    pub const unsaved = .{"name"};
     pub const file_names = .{ .old_name = "name" };
 };
 
@@ -1380,14 +1370,12 @@ pub const StyleTemplate = struct {
     /// Its name as files from before its kind's names were saved on
     /// core (2026-12-17) had it: read, never written (conversion).
     old_name: []const u8 = no_old_name,
-    name: []const u8 = "",
     /// The text style and paragraph style it holds (the document's, kept
     /// for it), and its leading.
     text: StyleId = .none,
     paragraph: ?ParaId = null,
     leading: ?Leading = null,
 
-    pub const unsaved = .{"name"};
     pub const file_names = .{ .old_name = "name" };
 };
 
@@ -2214,7 +2202,6 @@ pub const SketchItem = struct {
     /// Its name as files from before its kind's names were saved on
     /// core (2026-12-17) had it: read, never written (conversion).
     old_name: []const u8 = no_old_name,
-    name: []const u8 = "",
     /// True while the name is one the app gave it (Sketch 1).
     default_name: bool = false,
     sketch: sketch_.Sketch,
@@ -2255,7 +2242,6 @@ pub const SketchItem = struct {
         return &it.sketch;
     }
 
-    pub const unsaved = .{"name"};
     pub const file_names = .{ .old_name = "name" };
 };
 
@@ -3610,7 +3596,6 @@ pub const TextStyle = struct {
     /// Its name as files from before its kind's names were saved on
     /// core (2026-12-17) had it: read, never written (conversion).
     old_name: []const u8 = no_old_name,
-    name: []const u8 = "",
     base: StyleId = .none,
     cap_height: f64,
     em_size: ?f64 = null,
@@ -3624,7 +3609,6 @@ pub const TextStyle = struct {
         return null;
     }
 
-    pub const unsaved = .{"name"};
     pub const file_names = .{ .old_name = "name" };
 };
 
@@ -4298,7 +4282,8 @@ pub const Model = struct {
     pub fn addStyle(m: *Model, name: []const u8, size: StyleSize) Error!StyleId {
         if (!(size.cap_height > 0)) return error.BadSize;
         const id = m.newId();
-        try m.styles.append(m.a(), .{ .id = id, .name = try m.a().dupe(u8, name), .cap_height = size.cap_height, .em_size = size.em_size, .line_pitch = size.line_pitch, .base = size.base });
+        try m.styles.append(m.a(), .{ .id = id, .cap_height = size.cap_height, .em_size = size.em_size, .line_pitch = size.line_pitch, .base = size.base });
+        try m.nameItem(&m.styles.items[m.styles.items.len - 1], try m.a().dupe(u8, name));
         m.revision += 1;
         return id;
     }
@@ -4339,7 +4324,7 @@ pub const Model = struct {
 
     /// Renames style `id`.
     pub fn renameStyle(m: *Model, id: StyleId, name: []const u8) Error!void {
-        (try m.styleMut(id)).name = try m.a().dupe(u8, name);
+        try m.nameItem(try m.styleMut(id), try m.a().dupe(u8, name));
         m.revision += 1;
     }
 
@@ -4665,6 +4650,12 @@ pub const Model = struct {
 
     /// Object `it`'s name (`logic.names`, by its core ID; "" for none).
     pub fn nameOf(m: *const Model, it: anytype) []const u8 {
+        const T = switch (@typeInfo(@TypeOf(it))) {
+            .pointer => |p| p.child,
+            else => @TypeOf(it),
+        };
+        // A kind whose name is still a field of its own.
+        if (comptime @hasField(T, "name")) return it.name;
         return m.logic.names.get(it.uid) orelse "";
     }
 
@@ -4674,6 +4665,14 @@ pub const Model = struct {
         if (comptime @typeInfo(@typeInfo(@TypeOf(it)).pointer.child) == .pointer) return m.nameItem(it.*, s);
         if (it.uid == .none) it.uid = CoreId.fresh();
         try m.setName(it.uid, s);
+    }
+
+    /// Renames object `uid` (a style, a sketch, a tile prototype …: any
+    /// object with a core ID) `name`: the action.
+    pub fn renameObject(m: *Model, uid: CoreId, name: []const u8) Error!void {
+        if (uid == .none) return error.BadValue;
+        try m.setName(uid, name);
+        m.revision += 1;
     }
 
     /// Names object `uid` `s` (`logic.names`). Within an action.
@@ -5394,18 +5393,18 @@ pub const Model = struct {
             .fab => |pi| if (pi < m.panels.items.len) {
                 for (m.panels.items[pi].fab.layers) |l| if (eq(u8, l.name, name)) return true;
             },
-            .styles => for (m.styles.items) |st| if (eq(u8, st.name, name)) return true,
-            .paragraph_styles => for (m.paragraph_styles.items) |ps| if (eq(u8, ps.name, name)) return true,
-            .prototypes => for (m.prototypes.items) |pr| if (eq(u8, pr.name, name)) return true,
+            .styles => for (m.styles.items) |st| if (eq(u8, m.nameOf(st), name)) return true,
+            .paragraph_styles => for (m.paragraph_styles.items) |ps| if (eq(u8, m.nameOf(ps), name)) return true,
+            .prototypes => for (m.prototypes.items) |pr| if (eq(u8, m.nameOf(pr), name)) return true,
             .flows => for (m.flows.items) |f| if (eq(u8, f.name, name)) return true,
             .sheets => for (m.sheets.items) |sh| if (eq(u8, sh.name, name)) return true,
-            .sketches => for (m.sketches.items) |sk| if (eq(u8, sk.name, name)) return true,
+            .sketches => for (m.sketches.items) |sk| if (eq(u8, m.nameOf(sk), name)) return true,
             .figures => for (m.figures.items) |f| if (eq(u8, f.name, name)) return true,
             .processes => for (m.processes.items) |pr| if (eq(u8, pr.profile.name, name)) return true,
             .materials => for (m.materials.items) |mt| if (eq(u8, mt.material.name, name)) return true,
             .plans => for (m.plans.items) |pl| if (eq(u8, pl.name, name)) return true,
-            .stroke_styles => for (m.stroke_styles.items) |st| if (eq(u8, st.name, name)) return true,
-            .fill_styles => for (m.fill_styles.items) |st| if (eq(u8, st.name, name)) return true,
+            .stroke_styles => for (m.stroke_styles.items) |st| if (eq(u8, m.nameOf(st), name)) return true,
+            .fill_styles => for (m.fill_styles.items) |st| if (eq(u8, m.nameOf(st), name)) return true,
             .prototype => |id| if (m.protoIndex(id)) |k| {
                 for (m.prototypes.items[k].tracks) |tt| if (eq(u8, tt.name, name)) return true;
             },
@@ -5544,12 +5543,12 @@ pub const Model = struct {
                 return m.keyInFlow(m.flows.items[fi].items.items, name);
             },
             .collection => |c| switch (c) {
-                .styles => for (m.styles.items) |st| if (eq(u8, st.name, name)) return .{ .style = st.id },
-                .paragraph_styles => for (m.paragraph_styles.items) |ps| if (eq(u8, ps.name, name)) return .{ .paragraph_style = ps.id },
-                .prototypes => for (m.prototypes.items) |pr| if (eq(u8, pr.name, name)) return .{ .prototype = pr.id },
+                .styles => for (m.styles.items) |st| if (eq(u8, m.nameOf(st), name)) return .{ .style = st.id },
+                .paragraph_styles => for (m.paragraph_styles.items) |ps| if (eq(u8, m.nameOf(ps), name)) return .{ .paragraph_style = ps.id },
+                .prototypes => for (m.prototypes.items) |pr| if (eq(u8, m.nameOf(pr), name)) return .{ .prototype = pr.id },
                 .flows => for (m.flows.items) |f| if (eq(u8, f.name, name)) return .{ .flow = f.id },
                 .sheets => for (m.sheets.items) |sh| if (eq(u8, sh.name, name)) return .{ .sheet = sh.id },
-                .sketches => for (m.sketches.items, 0..) |sk, i| if (eq(u8, sk.name, name)) return .{ .sketch = i },
+                .sketches => for (m.sketches.items, 0..) |sk, i| if (eq(u8, m.nameOf(sk), name)) return .{ .sketch = i },
                 .figures => for (m.figures.items, 0..) |f, i| if (eq(u8, f.name, name)) return .{ .figure = i },
                 .references3d => for (m.references3d.items, 0..) |r, i| if (eq(u8, r.name, name)) return .{ .reference3d = i },
                 .processes => for (m.processes.items) |pr| if (eq(u8, pr.profile.name, name)) return .{ .process = pr.id },
@@ -6675,9 +6674,9 @@ pub const Model = struct {
         const id = m.newId();
         try m.sketches.append(m.a(), .{
             .id = id,
-            .name = try m.a().dupe(u8, name),
             .sketch = try sketch_.Sketch.init(m.a()),
         });
+        try m.nameItem(&m.sketches.items[m.sketches.items.len - 1], name);
         const vuid = CoreId.fresh();
         try m.setPlace(vuid, at);
         try m.spaces.items[space].sketch_views.append(m.a(), .{ .id = m.newId(), .uid = vuid, .sketch = id });
@@ -6695,9 +6694,9 @@ pub const Model = struct {
         const id = m.newId();
         try m.sketches.append(m.a(), .{
             .id = id,
-            .name = try m.a().dupe(u8, name),
             .sketch = try sketch_.Sketch.init(m.a()),
         });
+        try m.nameItem(&m.sketches.items[m.sketches.items.len - 1], name);
         _ = try m.homeSpace(m.sketches.items.len - 1);
         return m.sketches.items.len - 1;
     }
@@ -6708,7 +6707,7 @@ pub const Model = struct {
         if (m.homeOf(sk.id)) |si| return si;
         const sid = m.spaces.items.len;
         try m.spaces.append(m.a(), .{ .id = m.newId(), .home = sk.id });
-        try m.nameItem(&m.spaces.items[m.spaces.items.len - 1], sk.name);
+        try m.nameItem(&m.spaces.items[m.spaces.items.len - 1], m.nameOf(sk));
         try m.addBaseLayer(sid);
         try m.spaces.items[sid].sketch_views.append(m.a(), .{ .id = m.newId(), .sketch = sk.id });
         m.revision += 1;
@@ -7438,7 +7437,7 @@ pub const Model = struct {
 
     pub fn renameSketch(m: *Model, index: usize, name: []const u8) Error!void {
         const sk = try m.sketchAt(index);
-        sk.name = try m.a().dupe(u8, name);
+        try m.nameItem(sk, try m.a().dupe(u8, name));
         sk.default_name = false;
         m.revision += 1;
     }
@@ -8894,10 +8893,10 @@ pub const Model = struct {
         const p = m.proto(id).*;
         if (p.back != .none and m.protoIndex(p.back) != null) return p.back;
         if (p.back_of != .none) return error.BadValue;
-        const name = try std.fmt.allocPrint(m.a(), "{s} back", .{p.name});
-        var b: TilePrototype = .{ .name = name, .unit = p.unit, .expand = p.expand, .widths = p.widths, .heights = p.heights, .body_inset = p.body_inset, .face_inset = p.face_inset, .back_of = id };
+        const name = try std.fmt.allocPrint(m.a(), "{s} back", .{m.nameOf(p)});
+        var b: TilePrototype = .{ .unit = p.unit, .expand = p.expand, .widths = p.widths, .heights = p.heights, .body_inset = p.body_inset, .face_inset = p.face_inset, .back_of = id };
         b.id = .none;
-        const bid = try m.addPrototype(b);
+        const bid = try m.addPrototype(name, b);
         m.proto(id).back = bid;
         m.revision += 1;
         return bid;
@@ -10120,23 +10119,23 @@ pub const Model = struct {
         var found: ?ObjectId = null;
         var n: usize = 0;
         const S = struct {
-            fn look(list: anytype, want: []const u8, f: *?ObjectId, count: *usize) void {
-                for (list) |x| if (std.mem.eql(u8, x.name, want)) {
+            fn look(mm: *const Model, list: anytype, want: []const u8, f: *?ObjectId, count: *usize) void {
+                for (list) |x| if (std.mem.eql(u8, mm.nameOf(x), want)) {
                     f.* = x.id;
                     count.* += 1;
                 };
             }
         };
         switch (kind) {
-            .image => S.look(m.image_files.items, t, &found, &n),
-            .figure => S.look(m.figures.items, t, &found, &n),
-            .sketch => S.look(m.sketches.items, t, &found, &n),
-            .prototype => S.look(m.prototypes.items, t, &found, &n),
-            .text_style => S.look(m.styles.items, t, &found, &n),
-            .fill_style => S.look(m.fill_styles.items, t, &found, &n),
-            .stroke_style => S.look(m.stroke_styles.items, t, &found, &n),
-            .reference3d => S.look(m.references3d.items, t, &found, &n),
-            .flow => S.look(m.flows.items, t, &found, &n),
+            .image => S.look(m, m.image_files.items, t, &found, &n),
+            .figure => S.look(m, m.figures.items, t, &found, &n),
+            .sketch => S.look(m, m.sketches.items, t, &found, &n),
+            .prototype => S.look(m, m.prototypes.items, t, &found, &n),
+            .text_style => S.look(m, m.styles.items, t, &found, &n),
+            .fill_style => S.look(m, m.fill_styles.items, t, &found, &n),
+            .stroke_style => S.look(m, m.stroke_styles.items, t, &found, &n),
+            .reference3d => S.look(m, m.references3d.items, t, &found, &n),
+            .flow => S.look(m, m.flows.items, t, &found, &n),
             .row => {
                 for (m.sheets.items, 0..) |sh, sj| {
                     if (sh.build == null or from == sj) continue;
@@ -10159,21 +10158,21 @@ pub const Model = struct {
     pub fn refName(m: *const Model, kind: RefKind, id: ObjectId) ?[]const u8 {
         if (id == .none) return null;
         const S = struct {
-            fn look(list: anytype, want: ObjectId) ?[]const u8 {
-                for (list) |x| if (x.id == want) return x.name;
+            fn look(mm: *const Model, list: anytype, want: ObjectId) ?[]const u8 {
+                for (list) |x| if (x.id == want) return mm.nameOf(x);
                 return null;
             }
         };
         return switch (kind) {
-            .image => S.look(m.image_files.items, id),
-            .figure => S.look(m.figures.items, id),
-            .sketch => S.look(m.sketches.items, id),
-            .prototype => S.look(m.prototypes.items, id),
-            .text_style => S.look(m.styles.items, id),
-            .fill_style => S.look(m.fill_styles.items, id),
-            .stroke_style => S.look(m.stroke_styles.items, id),
-            .reference3d => S.look(m.references3d.items, id),
-            .flow => S.look(m.flows.items, id),
+            .image => S.look(m, m.image_files.items, id),
+            .figure => S.look(m, m.figures.items, id),
+            .sketch => S.look(m, m.sketches.items, id),
+            .prototype => S.look(m, m.prototypes.items, id),
+            .text_style => S.look(m, m.styles.items, id),
+            .fill_style => S.look(m, m.fill_styles.items, id),
+            .stroke_style => S.look(m, m.stroke_styles.items, id),
+            .reference3d => S.look(m, m.references3d.items, id),
+            .flow => S.look(m, m.flows.items, id),
             .row => if (m.linkedRow(id)) |lr| lr.sheet.key(lr.ri) else for (m.sheets.items) |sh| {
                 for (sh.dataRows(), 0..) |r, ri| if (r.id == id) return sh.key(ri);
             } else null,
@@ -10290,7 +10289,7 @@ pub const Model = struct {
         const t = std.mem.trim(u8, text, " \t");
         if (t.len == 0) return null;
         if (colour_.parse(t)) |v| return v.toSrgb();
-        for (m.colours.items) |c| if (colour_.sameName(c.name, t)) return c.value.toSrgb();
+        for (m.colours.items) |c| if (colour_.sameName(m.nameOf(c), t)) return c.value.toSrgb();
         if (colour_.parseNamed(t)) |v| return v.toSrgb();
         return null;
     }
@@ -10688,7 +10687,7 @@ pub const Model = struct {
         sh.build = .{ .prototype = prototype, .flow = into, .quantity = "Quantity" };
         var ib: [96]u8 = undefined;
         var nb: [100]u8 = undefined;
-        const base = names.identifier(&ib, m.proto(prototype).name, "Piece");
+        const base = names.identifier(&ib, m.nameOf(m.proto(prototype)), "Piece");
         try sh.appendRow(m.a(), .{ .id = m.newId() }, &.{try m.a().dupe(u8, std.fmt.bufPrint(&nb, "{s}1", .{base}) catch "Piece1")});
         for (0..sh.columnCount()) |ci| if (std.mem.eql(u8, sh.title(ci), "Quantity")) {
             try sh.setDataCell(m.a(), 0, ci, "1");
@@ -12224,7 +12223,8 @@ pub const Model = struct {
         var sk = try sketch_.Sketch.init(m.a());
         try buildShape(m.a(), m.arena.child_allocator, &sk, kind);
         const id = m.newId();
-        try m.sketches.append(m.a(), .{ .id = id, .name = name, .sketch = sk, .shape = kind });
+        try m.sketches.append(m.a(), .{ .id = id, .sketch = sk, .shape = kind });
+        try m.nameItem(&m.sketches.items[m.sketches.items.len - 1], name);
         m.revision += 1;
         return m.sketches.items.len - 1;
     }
@@ -12511,7 +12511,7 @@ pub const Model = struct {
             if (region.wires.len == 0) continue;
             const shapes = try al.alloc(art_.Shape, 1);
             shapes[0] = .{ .name = "cutout", .outline = region, .paint = .{} };
-            try made.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, st.name), .at = at, .shapes = shapes, .cutout = true, .wrap = .ink, .clearance = clearance, .figure = f.id, .sketch_ink = true, .tile = for_tile });
+            try made.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, m.nameOf(st)), .at = at, .shapes = shapes, .cutout = true, .wrap = .ink, .clearance = clearance, .figure = f.id, .sketch_ink = true, .tile = for_tile });
         }
         for (m.fill_styles.items) |st| {
             var mine: std.ArrayList(figure_.Fill) = .empty;
@@ -12523,7 +12523,7 @@ pub const Model = struct {
             gf.paths = try m.figurePathsFrom(sk, gf);
             const fs = try figure_.ink(al, gf, figure_tolerance);
             if (fs.len == 0) continue;
-            try made.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, st.name), .at = at, .shapes = fs, .wrap = .ink, .clearance = clearance, .figure = f.id, .sketch_ink = true, .tile = for_tile });
+            try made.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, m.nameOf(st)), .at = at, .shapes = fs, .wrap = .ink, .clearance = clearance, .figure = f.id, .sketch_ink = true, .tile = for_tile });
         }
         var g = f;
         g.fills = kept.items;
@@ -14213,9 +14213,8 @@ pub const Model = struct {
         if (m.blank_prototype) |id| return id;
         // Tiles default to the first prototype: keep that a plain one, not
         // Blank.
-        if (m.prototypes.items.len == 0) _ = try m.addPrototype(.{ .name = "Plain" });
-        const id = try m.addPrototype(.{
-            .name = "Blank",
+        if (m.prototypes.items.len == 0) _ = try m.addPrototype("Plain", .{});
+        const id = try m.addPrototype("Blank", .{
             .expand = .{ .horizontal = true, .vertical = true },
             .spacer = true,
         });
@@ -14779,13 +14778,13 @@ pub const Model = struct {
     /// when there is none of that ID.
     pub fn connectorStyleOf(m: *const Model, id: ObjectId) ConnectorStyle {
         if (m.connectorStyleIndex(id)) |i| return m.connector_styles.items[i];
-        return .{ .name = "Leader" };
+        return .{};
     }
 
     /// The connector style leaders take: the one named "Leader", made
     /// (a solid pen, an arrow at the start) when there is none.
     fn leaderStyle(m: *Model) Error!ObjectId {
-        for (m.connector_styles.items) |st| if (std.mem.eql(u8, st.name, "Leader")) return st.id;
+        for (m.connector_styles.items) |st| if (std.mem.eql(u8, m.nameOf(st), "Leader")) return st.id;
         // A solid pen: the first undashed stroke style, else one made.
         var stroke: ObjectId = .none;
         for (m.stroke_styles.items) |st| if (st.stroke.dash.len == 0) {
@@ -14794,7 +14793,8 @@ pub const Model = struct {
         };
         if (stroke == .none) stroke = try m.addStrokeStyle("Leader", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = 0.25, .cap = .round, .join = .round });
         const id = m.newId();
-        try m.connector_styles.append(m.a(), .{ .id = id, .name = "Leader", .stroke = stroke });
+        try m.connector_styles.append(m.a(), .{ .id = id, .stroke = stroke });
+        try m.nameItem(&m.connector_styles.items[m.connector_styles.items.len - 1], "Leader");
         return id;
     }
 
@@ -14805,7 +14805,7 @@ pub const Model = struct {
         if (!(style.radius > 0) or !(style.lead >= 0) or !std.math.isFinite(style.radius) or !std.math.isFinite(style.lead)) return error.BadValue;
         if (style.stroke != .none and m.strokeStyleIndex(style.stroke) == null) return error.NoSuchStyle;
         var st = style;
-        st.name = try m.a().dupe(u8, style.name);
+        st.uid = m.connector_styles.items[i].uid;
         m.connector_styles.items[i] = st;
         try m.syncSketchFigures(.none);
         m.revision += 1;
@@ -15028,12 +15028,13 @@ pub const Model = struct {
     }
 
     /// Adds a fill style; returns its ID.
-    pub fn addFillStyle(m: *Model, style: FillStyle) Error!ObjectId {
+    pub fn addFillStyle(m: *Model, name: []const u8, style: FillStyle) Error!ObjectId {
         try checkFill(style);
         var st = style;
         st.id = m.newId();
-        st.name = try m.a().dupe(u8, style.name);
+        st.uid = .none;
         try m.fill_styles.append(m.a(), st);
+        try m.nameItem(&m.fill_styles.items[m.fill_styles.items.len - 1], name);
         m.revision += 1;
         return st.id;
     }
@@ -15044,7 +15045,7 @@ pub const Model = struct {
         try checkFill(style);
         var st = style;
         st.id = id;
-        st.name = try m.a().dupe(u8, style.name);
+        st.uid = m.fill_styles.items[i].uid;
         st.slot = try m.a().dupe(u8, style.slot);
         // A colour given as a value lets go of the named colour.
         if (!std.meta.eql(m.fill_styles.items[i].color, style.color)) st.colour = .none;
@@ -15055,7 +15056,7 @@ pub const Model = struct {
 
     /// The finish fill style `name` gives (empty: none, or no such style).
     pub fn fillFinish(m: *const Model, name: []const u8) []const u8 {
-        for (m.fill_styles.items) |st| if (std.mem.eql(u8, st.name, name)) return st.finish;
+        for (m.fill_styles.items) |st| if (std.mem.eql(u8, m.nameOf(st), name)) return st.finish;
         return "";
     }
 
@@ -15076,7 +15077,7 @@ pub const Model = struct {
     /// cutout) when the document has none.
     fn fillStyleForNew(m: *Model) Error!ObjectId {
         if (m.currentFill()) |id| return id;
-        const id = try m.addFillStyle(.{ .name = "Hatch 45°", .color = .{ .r = 0, .g = 0, .b = 0 }, .pattern = .{ .hatch = .{} }, .cutout = true });
+        const id = try m.addFillStyle("Hatch 45°", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .pattern = .{ .hatch = .{} }, .cutout = true });
         m.current_fill = id;
         return id;
     }
@@ -15185,7 +15186,7 @@ pub const Model = struct {
         if (m.sketchFigure(item.id)) |fi| return fi;
         if (!make) return null;
         var name_buf: [64]u8 = undefined;
-        const base = std.fmt.bufPrint(&name_buf, "{s} figure", .{item.name}) catch "Figure";
+        const base = std.fmt.bufPrint(&name_buf, "{s} figure", .{m.nameOf(item)}) catch "Figure";
         var buf2: [80]u8 = undefined;
         const name = m.freshName(&buf2, .figures, base);
         try m.figures.append(m.a(), .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .paths = &.{}, .sketch = item.id });
@@ -15418,7 +15419,8 @@ pub const Model = struct {
     pub fn addStrokeStyle(m: *Model, name: []const u8, stroke: figure_.Stroke) Error!ObjectId {
         try checkStroke(stroke);
         const id = m.newId();
-        try m.stroke_styles.append(m.a(), .{ .id = id, .name = try m.a().dupe(u8, name), .stroke = try m.ownStroke(stroke) });
+        try m.stroke_styles.append(m.a(), .{ .id = id, .stroke = try m.ownStroke(stroke) });
+        try m.nameItem(&m.stroke_styles.items[m.stroke_styles.items.len - 1], try m.a().dupe(u8, name));
         m.revision += 1;
         return id;
     }
@@ -15430,7 +15432,8 @@ pub const Model = struct {
         const was = m.stroke_styles.items[i];
         // A colour typed as a value lets go of the named colour.
         const keep = if (std.meta.eql(was.stroke.color, stroke.color)) was.colour else .none;
-        m.stroke_styles.items[i] = .{ .id = id, .name = try m.a().dupe(u8, name), .stroke = try m.ownStroke(stroke), .colour = keep };
+        m.stroke_styles.items[i] = .{ .id = id, .uid = was.uid, .stroke = try m.ownStroke(stroke), .colour = keep };
+        try m.setName(was.uid, name);
         try m.syncSketchFigures(.none);
         m.revision += 1;
     }
@@ -15458,7 +15461,7 @@ pub const Model = struct {
 
     /// The document colour named `name` (names matched loosely), or null.
     pub fn colourNamedHere(m: *const Model, name: []const u8) ?ObjectId {
-        for (m.colours.items) |c| if (colour_.sameName(c.name, name)) return c.id;
+        for (m.colours.items) |c| if (colour_.sameName(m.nameOf(c), name)) return c.id;
         return null;
     }
 
@@ -15468,7 +15471,8 @@ pub const Model = struct {
         const v = colour_.parse(text) orelse return error.BadValue;
         if (std.mem.trim(u8, name, " ").len == 0 or m.colourNamedHere(name) != null) return error.BadValue;
         const id = m.newId();
-        try m.colours.append(m.a(), .{ .id = id, .name = try m.a().dupe(u8, std.mem.trim(u8, name, " ")), .value = v });
+        try m.colours.append(m.a(), .{ .id = id, .value = v });
+        try m.nameItem(&m.colours.items[m.colours.items.len - 1], try m.a().dupe(u8, std.mem.trim(u8, name, " ")));
         m.revision += 1;
         return id;
     }
@@ -15492,7 +15496,8 @@ pub const Model = struct {
             return error.NoSuchObject;
         };
         const id = m.newId();
-        try m.colours.append(m.a(), .{ .id = id, .name = try m.a().dupe(u8, found.row), .value = found.value, .sheet = found.sheet, .row = try m.a().dupe(u8, found.row) });
+        try m.colours.append(m.a(), .{ .id = id, .value = found.value, .sheet = found.sheet, .row = try m.a().dupe(u8, found.row) });
+        try m.nameItem(&m.colours.items[m.colours.items.len - 1], try m.a().dupe(u8, found.row));
         m.revision += 1;
         return id;
     }
@@ -15588,12 +15593,13 @@ pub const Model = struct {
     }
 
     /// A new paragraph style. Returns its ID.
-    pub fn addParagraphStyle(m: *Model, style: ParagraphStyle) Error!ParaId {
+    pub fn addParagraphStyle(m: *Model, name: []const u8, style: ParagraphStyle) Error!ParaId {
         try checkParagraph(style);
         var s = style;
-        s.name = try m.a().dupe(u8, style.name);
+        s.uid = .none;
         s.id = m.newId();
         try m.paragraph_styles.append(m.a(), s);
+        try m.nameItem(&m.paragraph_styles.items[m.paragraph_styles.items.len - 1], name);
         m.revision += 1;
         return s.id;
     }
@@ -15604,7 +15610,7 @@ pub const Model = struct {
         const i = m.paraIndex(id) orelse return error.NoSuchStyle;
         try checkParagraph(style);
         var s = style;
-        s.name = try m.a().dupe(u8, style.name);
+        s.uid = m.paragraph_styles.items[i].uid;
         s.id = id;
         m.paragraph_styles.items[i] = s;
         m.revision += 1;
@@ -15658,19 +15664,19 @@ pub const Model = struct {
     pub fn copyStyle(m: *Model, id: StyleId, name: []const u8) Error!StyleId {
         const src = m.textStyle(id).*;
         const nid = m.newId();
-        var st: TextStyle = .{ .id = nid, .name = try m.a().dupe(u8, name), .base = src.base, .cap_height = src.cap_height, .em_size = src.em_size, .line_pitch = src.line_pitch };
+        var st: TextStyle = .{ .id = nid, .base = src.base, .cap_height = src.cap_height, .em_size = src.em_size, .line_pitch = src.line_pitch };
         try st.faces.appendSlice(m.a(), src.faces.items);
         try st.rules.appendSlice(m.a(), src.rules.items);
         try m.styles.append(m.a(), st);
+        try m.nameItem(&m.styles.items[m.styles.items.len - 1], name);
         m.revision += 1;
         return nid;
     }
 
     /// A copy of paragraph style `id` named `name`.
     pub fn copyParagraphStyle(m: *Model, id: ParaId, name: []const u8) Error!ParaId {
-        var ps = (m.paraStyle(id) orelse return error.NoSuchStyle).*;
-        ps.name = name;
-        return m.addParagraphStyle(ps);
+        const ps = (m.paraStyle(id) orelse return error.NoSuchStyle).*;
+        return m.addParagraphStyle(name, ps);
     }
 
     /// A new style template holding text style `text`, paragraph style
@@ -15679,7 +15685,8 @@ pub const Model = struct {
         if (m.styleIndex(text) == null) return error.NoSuchStyle;
         if (paragraph) |p| if (m.paraIndex(p) == null) return error.NoSuchStyle;
         const id = m.newId();
-        try m.templates.append(m.a(), .{ .id = id, .name = try m.a().dupe(u8, name), .text = text, .paragraph = paragraph, .leading = leading });
+        try m.templates.append(m.a(), .{ .id = id, .text = text, .paragraph = paragraph, .leading = leading });
+        try m.nameItem(&m.templates.items[m.templates.items.len - 1], try m.a().dupe(u8, name));
         m.revision += 1;
         return id;
     }
@@ -15689,7 +15696,8 @@ pub const Model = struct {
     pub fn deriveStyle(m: *Model, base: StyleId, name: []const u8) Error!StyleId {
         const src = m.textStyle(base).*;
         const nid = m.newId();
-        try m.styles.append(m.a(), .{ .id = nid, .name = try m.a().dupe(u8, name), .base = base, .cap_height = src.cap_height, .em_size = src.em_size, .line_pitch = src.line_pitch });
+        try m.styles.append(m.a(), .{ .id = nid, .base = base, .cap_height = src.cap_height, .em_size = src.em_size, .line_pitch = src.line_pitch });
+        try m.nameItem(&m.styles.items[m.styles.items.len - 1], try m.a().dupe(u8, name));
         m.revision += 1;
         return nid;
     }
@@ -15711,7 +15719,7 @@ pub const Model = struct {
     /// Renames style template `id`.
     pub fn renameStyleTemplate(m: *Model, id: ObjectId, name: []const u8) Error!void {
         const t = m.styleTemplate(id) orelse return error.NoSuchObject;
-        t.name = try m.a().dupe(u8, name);
+        try m.nameItem(t, try m.a().dupe(u8, name));
         m.revision += 1;
     }
 
@@ -16481,7 +16489,8 @@ pub const Model = struct {
     /// Adds an empty case named `name`; its ID.
     pub fn addCase(m: *Model, name: []const u8) Error!ObjectId {
         const id = m.newId();
-        try m.cases.append(m.a(), .{ .id = id, .name = try m.a().dupe(u8, name) });
+        try m.cases.append(m.a(), .{ .id = id });
+        try m.nameItem(&m.cases.items[m.cases.items.len - 1], try m.a().dupe(u8, name));
         m.revision += 1;
         return id;
     }
@@ -16755,7 +16764,7 @@ pub const Model = struct {
         if (!std.math.isFinite(at.x) or !std.math.isFinite(at.y)) return error.BadSize;
         var buf: [48]u8 = undefined;
         var pb: [48]u8 = undefined;
-        const prefix = designatorPrefix(&pb, m.proto(prototype).name);
+        const prefix = designatorPrefix(&pb, m.nameOf(m.proto(prototype)));
         const id = try m.addTile(.{ .designator = m.freeDesignator(prefix, &buf), .prototype = prototype });
         try m.panels.items[panel].tiles.append(m.a(), .{ .tile = id, .at = at });
         try m.syncSketchPanelInk(panel);
@@ -16886,7 +16895,8 @@ pub const Model = struct {
         const tsid = m.newId();
         var nb: [64]u8 = undefined;
         const sk_name = try al.dupe(u8, m.freshOrSame(&nb, .sketches, name, "Tile"));
-        try m.sketches.append(al, .{ .id = tsid, .name = sk_name, .sketch = tsk });
+        try m.sketches.append(al, .{ .id = tsid, .sketch = tsk });
+        try m.nameItem(&m.sketches.items[m.sketches.items.len - 1], sk_name);
         const tsi = m.sketches.items.len - 1;
         _ = try m.homeSpace(tsi);
         // Its drawing: the panel drawing's ink and fills on what was
@@ -16930,7 +16940,7 @@ pub const Model = struct {
         const got = try m.tracksOf(sa, parent, takes.items, area);
         var pnb: [64]u8 = undefined;
         const proto_name = try sa.dupe(u8, m.freshOrSame(&pnb, .prototypes, name, "Tile"));
-        const pid = try m.addPrototype(.{ .name = proto_name, .tracks = got.tracks, .on_panel = .{ .sketch = tsid, .box = box } });
+        const pid = try m.addPrototype(proto_name, .{ .tracks = got.tracks, .on_panel = .{ .sketch = tsid, .box = box } });
         var buf: [48]u8 = undefined;
         var pb: [48]u8 = undefined;
         var made: Tile = .{ .designator = m.freeDesignator(designatorPrefix(&pb, proto_name), &buf), .prototype = pid };
@@ -17024,7 +17034,7 @@ pub const Model = struct {
         const box: geom.Box = .{ .x0 = area.x0 - centre.x, .x1 = area.x1 - centre.x, .y0 = area.y0 - centre.y, .y1 = area.y1 - centre.y };
         var pnb: [64]u8 = undefined;
         const proto_name = try sa.dupe(u8, m.freshOrSame(&pnb, .prototypes, name, "Tile"));
-        const pid = try m.addPrototype(.{ .name = proto_name, .tracks = got.tracks, .on_panel = .{ .art = own, .box = box } });
+        const pid = try m.addPrototype(proto_name, .{ .tracks = got.tracks, .on_panel = .{ .art = own, .box = box } });
         var buf: [48]u8 = undefined;
         var pb: [48]u8 = undefined;
         var made: Tile = .{ .designator = m.freeDesignator(designatorPrefix(&pb, proto_name), &buf), .prototype = pid };
@@ -17119,7 +17129,7 @@ pub const Model = struct {
         if (members.items.len == 0) return error.NoSuchItem;
         var nb: [64]u8 = undefined;
         const space_id = m.panels.items[pi].space;
-        const gname = try sa.dupe(u8, m.freshName(&nb, .{ .space = space_id }, pt_proto.name));
+        const gname = try sa.dupe(u8, m.freshName(&nb, .{ .space = space_id }, m.nameOf(pt_proto)));
         return m.makeGroup(members.items, gname);
     }
 
@@ -17168,10 +17178,12 @@ pub const Model = struct {
         m.revision += 1;
     }
 
-    pub fn addPrototype(m: *Model, p: TilePrototype) Error!PrototypeId {
+    pub fn addPrototype(m: *Model, name: []const u8, p: TilePrototype) Error!PrototypeId {
         var copy = try m.dupePrototype(p);
         copy.id = m.newId();
+        copy.uid = .none;
         try m.prototypes.append(m.a(), copy);
+        try m.nameItem(&m.prototypes.items[m.prototypes.items.len - 1], name);
         m.revision += 1;
         return copy.id;
     }
@@ -17181,6 +17193,7 @@ pub const Model = struct {
         if (m.protoIndex(id) == null) return error.NoSuchPrototype;
         var copy = try m.dupePrototype(p);
         copy.id = id;
+        copy.uid = m.proto(id).uid;
         m.proto(id).* = copy;
         m.revision += 1;
     }
@@ -17214,13 +17227,13 @@ pub const Model = struct {
     /// A copy of prototype `id` named `name`, art and all; returns its id.
     pub fn duplicatePrototype(m: *Model, id: PrototypeId, name: []const u8) Error!PrototypeId {
         if (m.protoIndex(id) == null) return error.NoSuchPrototype;
-        var copy = m.proto(id).*;
-        copy.name = name;
+        const copy = m.proto(id).*;
         // Its tracks are its own: new IDs.
         const tracks = try m.a().dupe(TileTrack, copy.tracks);
         for (tracks) |*tt| tt.id = .none;
-        copy.tracks = tracks;
-        return m.addPrototype(copy);
+        var c = copy;
+        c.tracks = tracks;
+        return m.addPrototype(name, c);
     }
 
     /// Removes prototype `id`, which no tile or stamp may still use.
@@ -17336,7 +17349,7 @@ pub const Model = struct {
         const style = for (m.fill_styles.items) |st| {
             if (std.mem.eql(u8, st.slot, slot)) break st.id;
         } else blk: {
-            const sid = try m.addFillStyle(.{ .name = style_name, .color = default, .pattern = .solid });
+            const sid = try m.addFillStyle(style_name, .{ .color = default, .pattern = .solid });
             const k = m.fillStyleIndex(sid).?;
             m.fill_styles.items[k].slot = try al.dupe(u8, slot);
             break :blk sid;
@@ -17369,7 +17382,7 @@ pub const Model = struct {
         const made = pr.sketch == null;
         const si = if (pr.sketch) |ps| m.sketchIndex(ps.from) orelse return error.NoSuchItem else blk: {
             const b = pr.body_inset;
-            const si = try m.addSketchSpace(std.fmt.bufPrint(&nb, "{s} face", .{pr.name}) catch "Face");
+            const si = try m.addSketchSpace(std.fmt.bufPrint(&nb, "{s} face", .{m.nameOf(pr)}) catch "Face");
             const sk = &m.sketches.items[si].sketch;
             var vb: [32]u8 = undefined;
             try sk.setParam(al, "w", std.fmt.bufPrint(&vb, "{d}", .{pw}) catch "1");
@@ -17497,7 +17510,6 @@ pub const Model = struct {
 
     fn dupePrototype(m: *Model, p: TilePrototype) Allocator.Error!TilePrototype {
         var copy = p;
-        copy.name = try m.a().dupe(u8, p.name);
         // A copy of its sketch, with an ID of its own.
         if (p.sketch) |ps| copy.sketch = .{
             .id = m.newId(),
@@ -17545,7 +17557,7 @@ pub const Model = struct {
     pub fn addTile(m: *Model, t: Tile) Error!TileId {
         if (!(t.w > 0 and t.h > 0)) return error.BadSize;
         if (m.findTile(t.designator) != null) return error.DuplicateDesignator;
-        if (m.prototypes.items.len == 0 and t.prototype == .none) _ = try m.addPrototype(.{ .name = "Plain" });
+        if (m.prototypes.items.len == 0 and t.prototype == .none) _ = try m.addPrototype("Plain", .{});
         var copy = t;
         if (copy.prototype == .none) copy.prototype = m.prototypes.items[0].id;
         if (m.protoIndex(copy.prototype) == null) return error.NoSuchPrototype;
@@ -17654,7 +17666,7 @@ test "designators are unique and actions bump the revision" {
     defer m.deinit();
     const p = try m.addPanel("board", 100, 50);
     const r = try m.addRegion(.{ .panel = p }, "main", .{ .w = 5, .h = 2, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
-    const key = try m.addPrototype(.{ .name = "key", .tracks = &.{.{ .name = "top" }} });
+    const key = try m.addPrototype("key", .{ .tracks = &.{.{ .name = "top" }} });
     const q = try m.addTile(.{ .designator = "Q", .prototype = key });
     try std.testing.expectError(error.DuplicateDesignator, m.addTile(.{ .designator = "Q" }));
     try std.testing.expectError(error.NoSuchPrototype, m.addTile(.{ .designator = "R", .prototype = @fromBackingInt(@intCast(9999)) }));
@@ -17667,17 +17679,17 @@ test "designators are unique and actions bump the revision" {
 }
 
 test "a prototype's sizing rules: which ways a tile grows, and to what" {
-    const key: TilePrototype = .{ .name = "key", .widths = &.{ 1, 1.25, 2.25 }, .heights = &.{ 1, 2 } };
+    const key: TilePrototype = .{ .widths = &.{ 1, 1.25, 2.25 }, .heights = &.{ 1, 2 } };
     try std.testing.expect(key.allows(1, 1));
     try std.testing.expect(key.allows(2.25, 2));
     try std.testing.expect(!key.allows(1.3, 1));
     try std.testing.expect(!key.allows(1, 3));
     // Growing only wider: any width, but one track high.
-    const bar: TilePrototype = .{ .name = "bar", .expand = .{ .vertical = false } };
+    const bar: TilePrototype = .{ .expand = .{ .vertical = false } };
     try std.testing.expect(bar.allows(6.25, 1));
     try std.testing.expect(!bar.allows(1, 2));
     // Not growing at all: 1u × 1u only.
-    const button: TilePrototype = .{ .name = "button", .expand = .{ .horizontal = false, .vertical = false } };
+    const button: TilePrototype = .{ .expand = .{ .horizontal = false, .vertical = false } };
     try std.testing.expect(button.allows(1, 1));
     try std.testing.expect(!button.allows(1.25, 1));
 }
@@ -17695,28 +17707,28 @@ test "a layer's paint changes; its outline does not" {
         .edge = null,
         .face = .{ .solid = .hex("#eeeeee") },
     });
-    const key = try m.addPrototype(.{ .name = "key", .art = look });
+    const key = try m.addPrototype("key", .{ .art = look });
     const before = m.proto(key).art.?.layers[0].outline.wires.ptr;
     try m.setLayerPaint(key, 0, .{ .fill = .{ .solid = .hex("#202020") }, .edge = .hex("#000000") });
     const layer = m.proto(key).art.?.layers[0];
     try std.testing.expectEqual(art_.Color.hex("#202020"), layer.paint.fill.solid);
     try std.testing.expectEqual(before, layer.outline.wires.ptr);
     try std.testing.expectError(error.NoSuchLayer, m.setLayerPaint(key, 5, .{}));
-    const plain = try m.addPrototype(.{ .name = "plain" });
+    const plain = try m.addPrototype("plain", .{});
     try std.testing.expectError(error.NoSuchLayer, m.setLayerPaint(plain, 0, .{}));
 }
 
 test "prototypes are duplicated with tracks of their own; a renamed track keeps each tile's text; prototypes are removed when unused" {
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
-    const key = try m.addPrototype(.{ .name = "key", .face_inset = .all(2), .tracks = &.{ .{ .name = "top" }, .{ .name = "front" } } });
+    const key = try m.addPrototype("key", .{ .face_inset = .all(2), .tracks = &.{ .{ .name = "top" }, .{ .name = "front" } } });
     const k = try m.addTile(.{ .designator = "K1", .prototype = key });
     try m.setTrackText(k, "top", "A");
     const top = m.tileTrackNamed(k, "top").?;
 
     // A copy is independent of its original, its tracks its own.
     const wide = try m.duplicatePrototype(key, "wide key");
-    try std.testing.expectEqualStrings("wide key", m.proto(wide).name);
+    try std.testing.expectEqualStrings("wide key", m.nameOf(m.proto(wide)));
     try std.testing.expectEqual(2, m.proto(wide).tracks.len);
     try std.testing.expect(m.proto(wide).tracks[0].id != top);
     _ = try m.addPrototypeTrack(wide, .{ .name = "side" });
@@ -17736,23 +17748,23 @@ test "prototypes are duplicated with tracks of their own; a renamed track keeps 
     try std.testing.expect(m.tileFlow(k, top) != null);
 
     // Only an unused prototype goes; tiles of others keep theirs.
-    const spare = try m.addPrototype(.{ .name = "spare" });
+    const spare = try m.addPrototype("spare", .{});
     try m.setTilePrototype(k, spare);
     try std.testing.expectError(error.PrototypeInUse, m.removePrototype(spare));
     try m.removePrototype(key);
     try std.testing.expectEqual(spare, m.tileConst(k).prototype);
-    try std.testing.expectEqualStrings("spare", m.prototypeOf(k).name);
+    try std.testing.expectEqualStrings("spare", m.nameOf(m.prototypeOf(k)));
 }
 
 test "a prototype's smallest size and size step follow which way its tracks run" {
-    const key: TilePrototype = .{ .name = "key", .widths = &.{ 1, 1.25, 1.5, 2.25, 6.25 }, .heights = &.{ 1, 2 } };
+    const key: TilePrototype = .{ .widths = &.{ 1, 1.25, 1.5, 2.25, 6.25 }, .heights = &.{ 1, 2 } };
     try std.testing.expectEqual(1, key.smallest(.row, .along));
     try std.testing.expectApproxEqAbs(@as(f64, 0.25), key.step(.row, .along), 1e-9);
     try std.testing.expectEqual(1, key.step(.row, .across));
     // Columns run the other way: heights along, widths across.
     try std.testing.expectEqual(1, key.step(.column, .along));
     try std.testing.expectApproxEqAbs(@as(f64, 0.25), key.step(.column, .across), 1e-9);
-    const bar: TilePrototype = .{ .name = "bar", .widths = &.{ 2, 3 }, .expand = .{ .vertical = false } };
+    const bar: TilePrototype = .{ .widths = &.{ 2, 3 }, .expand = .{ .vertical = false } };
     try std.testing.expectEqual(2, bar.smallest(.row, .along));
     try std.testing.expectEqual(1, bar.step(.row, .along));
     try std.testing.expectEqual(1, bar.step(.row, .across));
@@ -17762,7 +17774,7 @@ test "tracks are added empty; a removed tile leaves them" {
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     const p = try m.addPanel("board", 200, 100);
-    const key = try m.addPrototype(.{ .name = "key", .widths = &.{ 1, 1.5 }, .tracks = &.{.{ .name = "top" }} });
+    const key = try m.addPrototype("key", .{ .widths = &.{ 1, 1.5 }, .tracks = &.{.{ .name = "top" }} });
     const r = try m.addTracks(.{ .panel = p }, .{ .name = "keys", .origin = .{ .x = 5, .y = 95 }, .prototype = key, .count = 2, .length = 4.5, .pitch = 19.05 });
     const region = m.panels.items[p].regions.items[r];
     try std.testing.expectEqual(4.5, region.w);
@@ -17791,7 +17803,7 @@ test "tiles, blanks, runs and breaks are inserted and removed in flow order" {
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     const p = try m.addPanel("board", 200, 100);
-    const key = try m.addPrototype(.{ .name = "key", .widths = &.{ 1, 1.25, 1.5 } });
+    const key = try m.addPrototype("key", .{ .widths = &.{ 1, 1.25, 1.5 } });
     const r = try m.addTracks(.{ .panel = p }, .{ .name = "keys", .origin = .{ .x = 5, .y = 95 }, .prototype = key, .count = 1, .length = 2, .pitch = 19.05 });
     _ = try m.insertTile(.{ .panel = p }, r, 0, key, 1);
     _ = try m.insertTile(.{ .panel = p }, r, 1, key, 1);
@@ -17871,7 +17883,7 @@ test "a canvas: units chosen up front, no sheet; it holds containers, never cont
     try std.testing.expectEqual(0, m.panels.items.len);
     // A content layout set straight on it, anywhere, even far from the
     // origin or at negative positions.
-    const key = try m.addPrototype(.{ .name = "key", .unit = 10 });
+    const key = try m.addPrototype("key", .{ .unit = 10 });
     const r = try m.addTracks(c, .{ .name = "keys", .origin = .{ .x = -500, .y = 1200 }, .prototype = key, .count = 1, .length = 3, .pitch = 10 });
     try std.testing.expectEqual(Member{ .region = .{ .parent = c, .index = r } }, m.locate(m.regionsIn(c)[r].id).?);
     try std.testing.expectEqual(ci, m.spaceOfId(m.regionsIn(c)[r].id).?);
@@ -17891,7 +17903,7 @@ test "frames are spaces: moving keeps coordinates and IDs, and arrives as one gr
     // on the canvas.
     const p = try m.placePanel("Front", .{ .w = 50, .h = 30 }, .{ .x = 10, .y = 10 });
     _ = try testDot(&m, p, "Dot", .{ .x = 5, .y = 8 });
-    const key = try m.addPrototype(.{ .name = "key", .unit = 10 });
+    const key = try m.addPrototype("key", .{ .unit = 10 });
     const r = try m.addTracks(c, .{ .name = "keys", .origin = .{ .x = 100, .y = 50 }, .prototype = key, .count = 1, .length = 3, .pitch = 10 });
     _ = try m.insertTile(c, r, 0, key, 1);
     const pid = m.panels.items[p].id;
@@ -17979,7 +17991,7 @@ test "releasing a panel sets its content layouts on its workspace; one holding l
     defer m.deinit();
     const c: Parent = .{ .space = try m.startCanvas(.mm) };
     const p = try m.placePanel("Front", .{ .w = 100, .h = 60 }, .{ .x = 10, .y = 10 });
-    const key = try m.addPrototype(.{ .name = "key", .unit = 10 });
+    const key = try m.addPrototype("key", .{ .unit = 10 });
     _ = try m.addTracks(.{ .panel = p }, .{ .name = "keys", .origin = .{ .x = 30, .y = 40 }, .prototype = key, .count = 1, .length = 3, .pitch = 10 });
     const g = try m.makeGroup(&.{m.panels.items[p].id}, "g");
     try std.testing.expectEqual(ObjectId.none, try m.releasePanel(p));
@@ -18247,9 +18259,9 @@ test "a tile's track text reads back as set; a stamp's new prototype leaves a ti
     defer m.deinit();
     _ = try m.startCanvas(.mm);
     const p = try m.addPanel("P", 50, 30);
-    const key = try m.addPrototype(.{ .name = "key", .tracks = &.{.{ .name = "top" }} });
-    const tall = try m.addPrototype(.{ .name = "tall", .tracks = &.{.{ .name = "top", .major = .column }} });
-    const other = try m.addPrototype(.{ .name = "other" });
+    const key = try m.addPrototype("key", .{ .tracks = &.{.{ .name = "top" }} });
+    const tall = try m.addPrototype("tall", .{ .tracks = &.{.{ .name = "top", .major = .column }} });
+    const other = try m.addPrototype("other", .{});
     const g = try m.addGrid(.{ .panel = p }, .{ .x = 10, .y = 20 }, .{ .cols = 2, .rows = 1, .pitch_x = 10, .pitch_y = 10 });
     const st = try m.addStamp(.{ .panel = p }, g, .{ .name = "Keys", .prototype = key, .w = 8, .h = 8 });
     const a = try m.addInstance(.{ .panel = p }, g, st, 0, 0);
@@ -18335,7 +18347,7 @@ test "name paths: a panel's track, a flow's key, a collection's member, quoted n
     try std.testing.expect(m.resolve("\"PC keyboard\".Row2") == null);
     try std.testing.expect(m.resolve("\"unclosed") == null);
     // Keys within their flow, from the flow or a track of it.
-    const proto = try m.addPrototype(.{ .name = "Key" });
+    const proto = try m.addPrototype("Key", .{});
     const t = try m.addTile(.{ .designator = "K1", .prototype = proto });
     try m.flow(.{ .panel = p }, r).append(m.a(), .{ .what = .{ .tile = t } });
     const flow_name = m.trackFlow(.{ .panel = p }, r).?.name;
@@ -18518,8 +18530,8 @@ const SheetFixture = struct {
         _ = try m.startCanvas(.mm);
         const plate = try m.addPanel("Plate", 60, 30);
         const keys = try m.addPanel("Keys", 60, 30);
-        const key = try m.addPrototype(.{ .name = "key", .tracks = &.{ .{ .name = "top" }, .{ .name = "g" } } });
-        const goldp = try m.addPrototype(.{ .name = "gold", .tracks = &.{.{ .name = "f" }} });
+        const key = try m.addPrototype("key", .{ .tracks = &.{ .{ .name = "top" }, .{ .name = "g" } } });
+        const goldp = try m.addPrototype("gold", .{ .tracks = &.{.{ .name = "f" }} });
         const pg = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 20 }, .{ .cols = 2, .rows = 1, .pitch_x = 12, .pitch_y = 12 });
         const golds = try m.addStamp(.{ .panel = plate }, pg, .{ .name = "Gold", .prototype = goldp, .w = 8, .h = 3 });
         const kg = try m.addLinkedGrid(.{ .panel = keys }, .{ .x = 10, .y = 20 }, m.panels.items[plate].grids.items[pg].id);
@@ -18641,7 +18653,7 @@ test "tiles are numbered by their place in a grid, and a slot reads its cell by 
         .{ .cell = .{ .row = 1, .col = 2, .text = "x" } },
         .{ .cell = .{ .row = 1, .col = 3, .text = "y" } },
     });
-    const p = try m.addPrototype(.{ .name = "cap", .tracks = &.{
+    const p = try m.addPrototype("cap", .{ .tracks = &.{
         .{ .name = "down", .sequence = .{ .sheet = ws, .row = 1, .col = 1 } },
         .{ .name = "across", .sequence = .{ .sheet = ws, .row = 1, .col = 2, .advance = .right } },
     } });
@@ -18725,7 +18737,7 @@ test "a panel's keys named in order across its tracks, one flow each, as one flo
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     const p = try m.addPanel("P", 200, 80);
-    const key = try m.addPrototype(.{ .name = "key", .unit = 19.05 });
+    const key = try m.addPrototype("key", .{ .unit = 19.05 });
     const r1 = try m.addTracks(.{ .panel = p }, .{ .name = "Row1", .origin = .{ .x = 5, .y = 60 }, .prototype = key, .count = 1, .length = 8, .pitch = 19.05 });
     const r2 = try m.addTracks(.{ .panel = p }, .{ .name = "Row2", .origin = .{ .x = 5, .y = 40 }, .prototype = key, .count = 1, .length = 8, .pitch = 19.05 });
     try std.testing.expect(m.trackFlow(.{ .panel = p }, r1).?.id != m.trackFlow(.{ .panel = p }, r2).?.id);
@@ -18741,7 +18753,7 @@ test "a track renamed, its keys named in order, a gap set before one" {
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     const p = try m.addPanel("P", 200, 50);
-    const key = try m.addPrototype(.{ .name = "key", .unit = 19.05 });
+    const key = try m.addPrototype("key", .{ .unit = 19.05 });
     const r = try m.addTracks(.{ .panel = p }, .{ .name = "Tracks 1", .origin = .{ .x = 5, .y = 40 }, .prototype = key, .count = 1, .length = 8, .pitch = 19.05 });
     for (0..3) |k| _ = try m.insertTile(.{ .panel = p }, r, k, key, 1);
     try m.renameRegion(.{ .panel = p }, r, "keys");
@@ -18831,7 +18843,7 @@ test "a sketch's area filled: a hatch inside a circle, an enclosed circle left o
     const outer = try m.editSketch(si, .{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 10, .construction = true } });
     _ = try m.editSketch(si, .{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 5, .construction = true } });
     // Solid, the inner circle a hole: the ring's area.
-    _ = try m.addFillStyle(.{ .name = "Solid", .color = .{ .r = 0, .g = 0, .b = 0 }, .pattern = .solid });
+    _ = try m.addFillStyle("Solid", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .pattern = .solid });
     try m.setFill(si, &.{outer}, false, true);
     const fi = m.sketchFigure(m.sketches.items[si].id).?;
     const area = struct {
@@ -18850,7 +18862,7 @@ test "a sketch's area filled: a hatch inside a circle, an enclosed circle left o
     try std.testing.expectEqual(@as(usize, 1), m.figures.items[fi].fills.len);
     try std.testing.expectApproxEqRel(std.math.pi * 100.0, area(m.figures.items[fi]), 1e-3);
     // A hatch (lines 0.25 of their spacing wide): about a quarter of it.
-    const h = try m.addFillStyle(.{ .name = "Hatch", .color = .{ .r = 0, .g = 0, .b = 0 }, .pattern = .{ .hatch = .{ .spacing = 1, .width = 0.25 } } });
+    const h = try m.addFillStyle("Hatch", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .pattern = .{ .hatch = .{ .spacing = 1, .width = 0.25 } } });
     try m.setCurrentFill(h);
     try m.setFill(si, &.{outer}, true, true);
     try std.testing.expectApproxEqRel(std.math.pi * 25.0, area(m.figures.items[fi]), 0.03);
@@ -19539,14 +19551,14 @@ test "named colours: a CSS name taken by a pen and a fill, linked, detached, sav
     defer m.deinit();
     _ = try m.startCanvas(.mm);
     const pen = try m.addStrokeStyle("Pen", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = 0.3 });
-    const hatch = try m.addFillStyle(.{ .name = "Fill", .color = .{ .r = 0, .g = 0, .b = 0 }, .pattern = .solid });
+    const hatch = try m.addFillStyle("Fill", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .pattern = .solid });
     // A loose name finds the CSS row; the catalogue is copied in once.
     try m.setStrokeColourByName(pen, "Steel Blue");
     try m.setFillColourByName(hatch, "steelblue");
     try std.testing.expectEqual(@as(usize, 1), m.colours.items.len);
     try std.testing.expectEqual(@as(usize, 1), m.sheets.items.len);
     const c = m.colours.items[0];
-    try std.testing.expectEqualStrings("steelblue", c.name);
+    try std.testing.expectEqualStrings("steelblue", m.nameOf(c));
     try std.testing.expect(c.linked() and c.value.additive());
     const sb = art_.Color{ .r = 0x46, .g = 0x82, .b = 0xb4 };
     try std.testing.expectEqual(sb, m.stroke_styles.items[0].stroke.color);
@@ -19679,7 +19691,7 @@ test "a part's generator makes pieces from a workbook's sheet" {
     const body = try m.addStyle("Body", .{ .cap_height = 2.5 });
     const rows = try m.addTracks(.{ .panel = p }, .{ .name = "Deck", .origin = .{ .x = 10, .y = 280 }, .style = body, .count = 3, .length = 3, .pitch = 88 });
     const deck = m.trackFlow(.{ .panel = p }, rows).?.id;
-    const card = try m.addPrototype(.{ .name = "Card", .unit = 88, .tracks = &.{ .{ .name = "title" }, .{ .name = "value" } } });
+    const card = try m.addPrototype("Card", .{ .unit = 88, .tracks = &.{ .{ .name = "title" }, .{ .name = "value" } } });
     _ = try m.addGenerator(workbookSheetId(3, ws), card, deck, "Quantity");
     var buf: [256]u8 = undefined;
     try std.testing.expectEqualStrings("SolarFlare Comet CometCopy2", flowNames(&m, deck, &buf));
@@ -19700,7 +19712,7 @@ test "a build sheet makes a piece per row and copy, in its order, and follows it
     const body = try m.addStyle("Body", .{ .cap_height = 2.5 });
     const rows = try m.addTracks(.{ .panel = p }, .{ .name = "Deck", .origin = .{ .x = 10, .y = 280 }, .style = body, .count = 3, .length = 3, .pitch = 88 });
     const deck = m.trackFlow(.{ .panel = p }, rows).?.id;
-    const card = try m.addPrototype(.{ .name = "Card", .unit = 88, .tracks = &.{ .{ .name = "title" }, .{ .name = "value" } } });
+    const card = try m.addPrototype("Card", .{ .unit = 88, .tracks = &.{ .{ .name = "title" }, .{ .name = "value" } } });
     const id = try m.addBuildSheet("Transmissions", card, deck);
     var buf: [256]u8 = undefined;
     // One row, one piece, at once.
@@ -19755,8 +19767,8 @@ test "a reference column: cells name objects of its kind, held by ID, following 
     const body = try m.addStyle("Body", .{ .cap_height = 2.5 });
     const rows = try m.addTracks(.{ .panel = p }, .{ .name = "Deck", .origin = .{ .x = 10, .y = 280 }, .style = body, .count = 3, .length = 3, .pitch = 88 });
     const deck = m.trackFlow(.{ .panel = p }, rows).?.id;
-    const card = try m.addPrototype(.{ .name = "Card", .unit = 88, .tracks = &.{.{ .name = "title" }} });
-    const rocket = try m.addPrototype(.{ .name = "Rocket" });
+    const card = try m.addPrototype("Card", .{ .unit = 88, .tracks = &.{.{ .name = "title" }} });
+    const rocket = try m.addPrototype("Rocket", .{});
     const id = try m.addBuildSheet("Cards", card, deck);
     try m.addSheetColumn(id, null, "template");
     const si = m.sheetIndex(id).?;
@@ -19768,7 +19780,7 @@ test "a reference column: cells name objects of its kind, held by ID, following 
     try std.testing.expectEqual(rocket, m.cellRef(si, 0, col).?);
     try std.testing.expect(!m.cellBroken(si, 0, col));
     // The object renamed: the cell follows it, still linked.
-    m.proto(rocket).name = "Saucer";
+    try m.setName(m.proto(rocket).uid, "Saucer");
     try m.syncSheets();
     try std.testing.expectEqualStrings("Saucer", m.sheets.items[si].dataCell(0, col));
     try std.testing.expectEqual(rocket, m.cellRef(si, 0, col).?);
@@ -19784,7 +19796,7 @@ test "a reference column: cells name objects of its kind, held by ID, following 
     try m.sheetProblems(std.testing.allocator, id, &bad_rows, &bad_cols);
     try std.testing.expect(std.mem.indexOfScalar(usize, bad_cols.items, col) != null);
     // Named later: linked then.
-    m.proto(rocket).name = "Comet";
+    try m.setName(m.proto(rocket).uid, "Comet");
     try m.syncSheets();
     try std.testing.expectEqual(rocket, m.cellRef(si, 0, col).?);
 }
@@ -19797,8 +19809,8 @@ test "a build sheet's prototype column: a row makes its piece of the prototype i
     const body = try m.addStyle("Body", .{ .cap_height = 2.5 });
     const rows = try m.addTracks(.{ .panel = p }, .{ .name = "Deck", .origin = .{ .x = 10, .y = 280 }, .style = body, .count = 3, .length = 3, .pitch = 88 });
     const deck = m.trackFlow(.{ .panel = p }, rows).?.id;
-    const deed = try m.addPrototype(.{ .name = "Deed", .unit = 88, .tracks = &.{.{ .name = "title" }} });
-    const station = try m.addPrototype(.{ .name = "Station", .unit = 88, .tracks = &.{.{ .name = "title" }} });
+    const deed = try m.addPrototype("Deed", .{ .unit = 88, .tracks = &.{.{ .name = "title" }} });
+    const station = try m.addPrototype("Station", .{ .unit = 88, .tracks = &.{.{ .name = "title" }} });
     const id = try m.addBuildSheet("Deeds", deed, deck);
     try m.addSheetRow(id, null, "Two");
     try m.addSheetColumn(id, null, "design");
@@ -20246,7 +20258,7 @@ test "a slot reads its cell by number from a workbook's sheet" {
     try std.testing.expectEqual(ws, m.lentSheet(lent).?.id);
     try std.testing.expect(m.lentSheet(workbookSheetId(4, ws)) == null);
     const plate = try m.addPanel("Plate", 60, 30);
-    const p = try m.addPrototype(.{ .name = "cap", .tracks = &.{
+    const p = try m.addPrototype("cap", .{ .tracks = &.{
         .{ .name = "down", .sequence = .{ .sheet = lent, .row = 1, .col = 1 } },
     } });
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 10 }, .{ .cols = 1, .rows = 2, .pitch_x = 12, .pitch_y = 12 });
@@ -20347,7 +20359,7 @@ test "a slot bound to an expression of its tile's number reads a workbook's cell
     const books = [_]Workbook{.{ .model = &wb, .number = 3, .name = "book-1" }};
     m.workbooks = &books;
     const plate = try m.addPanel("Plate", 60, 30);
-    const p = try m.addPrototype(.{ .name = "cap", .tracks = &.{ .{ .name = "down" }, .{ .name = "num" } } });
+    const p = try m.addPrototype("cap", .{ .tracks = &.{ .{ .name = "down" }, .{ .name = "num" } } });
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 10 }, .{ .cols = 1, .rows = 2, .pitch_x = 12, .pitch_y = 12 });
     const st = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Caps", .prototype = p, .w = 8, .h = 8 });
     const a = try m.addInstance(.{ .panel = plate }, g, st, 0, 0);
@@ -20393,7 +20405,7 @@ test "typing on a slot bound to one cell edits that cell" {
     });
     try m.syncSheets();
     const plate = try m.addPanel("Plate", 60, 30);
-    const p = try m.addPrototype(.{ .name = "cap", .tracks = &.{ .{ .name = "top" }, .{ .name = "num" } } });
+    const p = try m.addPrototype("cap", .{ .tracks = &.{ .{ .name = "top" }, .{ .name = "num" } } });
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 10 }, .{ .cols = 1, .rows = 2, .pitch_x = 12, .pitch_y = 12 });
     const st = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Caps", .prototype = p, .w = 8, .h = 8 });
     const a = try m.addInstance(.{ .panel = plate }, g, st, 0, 0);

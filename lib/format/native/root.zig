@@ -1163,7 +1163,7 @@ test "a model writes and reads back to the same bytes, with its content" {
     const style = try m.addStyle("Label", .{ .cap_height = 3 });
     try m.setStyleFace(style, "math", .{ .family = "Libertinus Math" });
     try m.setStyleRule(style, .variable, .scale, .{ .number = 1.2 });
-    const key = try m.addPrototype(.{ .name = "key", .unit = 19.05 });
+    const key = try m.addPrototype("key", .{ .unit = 19.05 });
     const r = try m.addTracks(c, .{ .name = "keys", .origin = .{ .x = 10, .y = 50 }, .prototype = key, .count = 2, .length = 4, .pitch = 19.05 });
     _ = try m.insertTile(c, r, 0, key, 1);
     try m.insertRun(c, r, 1, .{ .style = style, .content = "V = \\frac{1}{2}", .equation = true });
@@ -1378,7 +1378,7 @@ test "a flow's content is a core sequence of its items' IDs, kept across a save"
     defer m.deinit();
     const c: model.Parent = .{ .space = try m.startCanvas(.mm) };
     const style = try m.addStyle("Label", .{ .cap_height = 3 });
-    const key = try m.addPrototype(.{ .name = "key", .unit = 19.05 });
+    const key = try m.addPrototype("key", .{ .unit = 19.05 });
     const r = try m.addTracks(c, .{ .name = "keys", .origin = .{ .x = 10, .y = 50 }, .prototype = key, .count = 1, .length = 8, .pitch = 19.05 });
     _ = try m.insertTile(c, r, 0, key, 1);
     try m.insertRun(c, r, 1, .{ .style = style, .content = "x" });
@@ -1425,6 +1425,6 @@ test "names are kept on core (a core text store by ID), across a save" {
     // A style's name too (the document's own lists: styles, sketches …),
     // its field a mirror, made from the store on opening.
     const si = back.styles.items.len - 1;
-    try testing.expectEqualStrings("Label", back.styles.items[si].name);
+    try testing.expectEqualStrings("Label", m.nameOf(back.styles.items[si]));
     try testing.expectEqualStrings("Label", back.logic.names.get(back.styles.items[si].uid).?);
 }

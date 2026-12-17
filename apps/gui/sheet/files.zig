@@ -476,12 +476,12 @@ pub fn startBuildSheet(proto: layout.model.PrototypeId, rows: usize) ?layout.mod
     var nb: [64]u8 = undefined;
     var ib: [64]u8 = undefined;
     var pb: [72]u8 = undefined;
-    const base = layout.names.identifier(&ib, p.name, "Piece");
+    const base = layout.names.identifier(&ib, doc.state.model.nameOf(p), "Piece");
     const rname = m.freshName(&nb, m.containerOf(pi), std.fmt.bufPrint(&pb, "{s}s", .{base}) catch "Pieces");
     const ri = app.act(.addTracks, .{ pi, layout.Model.Tracks{ .name = rname, .origin = at, .prototype = proto, .count = rows, .length = 3 * w, .pitch = pitch } }) catch return null;
     const flow = m.trackFlow(pi, ri) orelse return null;
     var sb: [96]u8 = undefined;
-    const id = app.act(.addBuildSheet, .{ std.fmt.bufPrint(&sb, "{s} sheet", .{p.name}) catch "Build sheet", proto, flow.id }) catch return null;
+    const id = app.act(.addBuildSheet, .{ std.fmt.bufPrint(&sb, "{s} sheet", .{doc.state.model.nameOf(p)}) catch "Build sheet", proto, flow.id }) catch return null;
     doc.state.context = .{ .sheet = id };
     app.openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
     return id;

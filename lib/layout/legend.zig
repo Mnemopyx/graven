@@ -280,7 +280,7 @@ test "a legend set by glyphic: words, the spaces between them, and its source" {
     const faces = [_]*Face{face};
     var g = glyphic.Engine.init(gpa);
     defer g.deinit();
-    const st = (try contextOf(&g, &faces, .{ .name = "s", .cap_height = 3 }, &.{}, face, "s")).?;
+    const st = (try contextOf(&g, &faces, .{ .cap_height = 3 }, &.{}, face, "s")).?;
     try testing.expectApproxEqAbs(3, st.cap_height, 1e-9);
     var r = try render(gpa, &g, &faces, st, "HO DA", .legend);
     defer r.deinit();
@@ -314,7 +314,7 @@ test "an equation run is all math: its fraction is a fraction, not text" {
     const faces = [_]*Face{face};
     var g = glyphic.Engine.init(gpa);
     defer g.deinit();
-    const st = (try contextOf(&g, &faces, .{ .name = "s", .cap_height = 3 }, &.{}, face, "s")).?;
+    const st = (try contextOf(&g, &faces, .{ .cap_height = 3 }, &.{}, face, "s")).?;
     var math = try render(gpa, &g, &faces, st, "\\frac{H}{D}", .math);
     defer math.deinit();
     var text = try render(gpa, &g, &faces, st, "\\frac{H}{D}", .legend);
@@ -338,7 +338,7 @@ test "inside a structure, glyphs carry their own objects' sources; a rule its fr
     const faces = [_]*Face{face};
     var g = glyphic.Engine.init(gpa);
     defer g.deinit();
-    const st = (try contextOf(&g, &faces, .{ .name = "s", .cap_height = 3 }, &.{}, face, "s")).?;
+    const st = (try contextOf(&g, &faces, .{ .cap_height = 3 }, &.{}, face, "s")).?;
     // 0123456789012
     // H+\frac{H}{D}
     var r = try render(gpa, &g, &faces, st, "H+\\frac{H}{D}", .math);
@@ -364,7 +364,7 @@ test "a legend's boxes: each object's, nested in its structure's, kept with thei
     const faces = [_]*Face{face};
     var g = glyphic.Engine.init(gpa);
     defer g.deinit();
-    const st = (try contextOf(&g, &faces, .{ .name = "s", .cap_height = 3 }, &.{}, face, "s")).?;
+    const st = (try contextOf(&g, &faces, .{ .cap_height = 3 }, &.{}, face, "s")).?;
     var r = try render(gpa, &g, &faces, st, "HO $\\frac{D}{A}$", .legend);
     defer r.deinit();
     var leaves: usize = 0;
