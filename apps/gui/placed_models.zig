@@ -116,7 +116,7 @@ pub fn modelAt(p: geom.Point) ?ObjectId {
     var k = list.len;
     while (k > 0) {
         k -= 1;
-        if (!canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, list[k].uid))) continue;
+        if (!canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, list[k].id))) continue;
         if (onFoot(current(list[k]), p)) return list[k].id;
     }
     return null;
@@ -127,7 +127,7 @@ pub fn modelAt(p: geom.Point) ?ObjectId {
 pub fn drawModels(area: dvui.Rect.Physical, space: usize, layer: ObjectId) void {
     const sp = doc.state.model.spaces.items[space];
     for (sp.models.items) |pm| {
-        if (sp.layerIndex(doc.state.model.layerOf(space, pm.uid)) != sp.layerIndex(layer)) continue;
+        if (sp.layerIndex(doc.state.model.layerOf(space, pm.id)) != sp.layerIndex(layer)) continue;
         const ref = refOf(pm) orelse continue;
         const t = topOf(ref) orelse {
             // Its file could not be read: its box as saved.
@@ -224,7 +224,7 @@ pub fn properties(id: ObjectId) void {
     }
     const ref = refOf(pm);
     app.propText("Model", "{s}", .{if (ref) |r| r.name else "(gone)"}, 2);
-    if (canvas_layers.layerChoice(space, doc.state.model.layerOf(space, pm.uid), 3)) |l| app.act(.setPlacedModelLayer, .{ pm.id, l }) catch {};
+    if (canvas_layers.layerChoice(space, doc.state.model.layerOf(space, pm.id), 3)) |l| app.act(.setPlacedModelLayer, .{ pm.id, l }) catch {};
     if (canvas_grids.numberProp("X, mm", at.x, -1e6, 1e6, 4)) |v| {
         at.x = v;
         changed = true;

@@ -765,7 +765,7 @@ test "the PC keyboard, made in the GUI" {
     try std.testing.expectEqual(104, tiles);
     try std.testing.expectEqual(1, m.sheets.items.len);
     // No style left over that nothing uses.
-    for (m.styles.items) |st| try std.testing.expect(!std.mem.eql(u8, st.name, "Label"));
+    for (m.styles.items) |st| try std.testing.expect(!std.mem.eql(u8, m.nameOf(st), "Label"));
     // The legend sheet's view, opened beside the canvas by the import,
     // closed: the example opens on its canvas.
     try std.testing.expectEqual(.canvas, api.activeView().kind);
@@ -776,7 +776,7 @@ test "the PC keyboard, made in the GUI" {
         if (ref.up != .y) std.debug.print("{s}: up {s}\n", .{ ref.name, @tagName(ref.up) });
         try std.testing.expectEqual(.y, ref.up);
     }
-    for (m.prototypes.items) |p| if (std.mem.eql(u8, p.name, "key")) try std.testing.expectEqual(9, p.solids.len);
+    for (m.prototypes.items) |p| if (std.mem.eql(u8, m.nameOf(p), "key")) try std.testing.expectEqual(9, p.solids.len);
     try std.testing.expectEqual(1, m.plans.items.len);
     // Saved as made: the example document's source.
     try saveAs(&r, scratch ++ "/pc-keyboard.gnf");
@@ -819,7 +819,7 @@ fn saveAs(r: *Run, path: []const u8) !void {
 /// `face`; null when it has no layers.
 fn panel3mf(a: std.mem.Allocator, m: *layout.Model, name: []const u8, face: *layout.Face) !?[]u8 {
     const pi = for (m.panels.items, 0..) |p, i| {
-        if (std.mem.eql(u8, api.model().nameOf(p), name)) break i;
+        if (std.mem.eql(u8, m.nameOf(p), name)) break i;
     } else return error.NoSuchPanel;
     if (m.panels.items[pi].fab.layers.len == 0) return null;
     const faces = [_]*layout.Face{face};
@@ -839,7 +839,7 @@ fn panel3mf(a: std.mem.Allocator, m: *layout.Model, name: []const u8, face: *lay
 /// Panel `name` of `m` as SVG, every legend in `face`.
 fn panelSvg(a: std.mem.Allocator, m: *layout.Model, name: []const u8, face: *layout.Face) ![]u8 {
     const pi = for (m.panels.items, 0..) |p, i| {
-        if (std.mem.eql(u8, api.model().nameOf(p), name)) break i;
+        if (std.mem.eql(u8, m.nameOf(p), name)) break i;
     } else return error.NoSuchPanel;
     const faces = [_]*layout.Face{face};
     var labels: layout.Labels = .init(a, &faces);
@@ -1534,7 +1534,7 @@ test "a region's rows made into tracks, one a row: the panel the same; a track r
 // Fields: nothing changes while typed; accepted on leaving or Enter -----------
 
 fn panelNamed(name: []const u8) ?usize {
-    for (api.model().panels.items, 0..) |p, k| if (std.mem.eql(u8, p.name, name)) return k;
+    for (api.model().panels.items, 0..) |p, k| if (std.mem.eql(u8, api.model().nameOf(p), name)) return k;
     return null;
 }
 

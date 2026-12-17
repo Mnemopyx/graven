@@ -308,7 +308,7 @@ pub fn layersPalette() void {
             // Shown top first: row k is entry m-1-k.
             const e = entries[m - 1 - k];
             const id_extra: usize = switch (e) {
-                .doc => |li| @intCast(@backingInt(sp.layers.items[li].id)),
+                .doc => |li| @truncate(@backingInt(sp.layers.items[li].id)),
                 .view => |v| 0x7000_0000 + @as(usize, @backingInt(v)),
             };
             var item = reorder.reorderable(@src(), .{}, .{ .id_extra = id_extra, .expand = .horizontal });

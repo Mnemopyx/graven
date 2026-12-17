@@ -221,7 +221,7 @@ pub fn dragSnapper(moving: []const layout.model.ObjectId) *const geom.snap.Snapp
         if (doc.shown_space < doc.state.model.spaces.items.len) {
             const sp = doc.state.model.spaces.items[doc.shown_space];
             if (sp.bound) |b| s.addBox(a, b) catch {};
-            if (canvas_layers.ViewLayer.guides.shown()) for (sp.guides.items) |g| s.addLine(a, doc.state.model.placeOf(g.uid), g.dir()) catch {};
+            if (canvas_layers.ViewLayer.guides.shown()) for (sp.guides.items) |g| s.addLine(a, doc.state.model.placeOf(g.id), g.dir()) catch {};
             s.addCrossings(a) catch {};
         }
     }

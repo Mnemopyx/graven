@@ -277,7 +277,7 @@ fn shapeOf(m: *const Model, loc: Loc, vertical: bool) Shape {
         },
         // A construction line: its point, on each axis.
         .guide => blk: {
-            const at = m.placeOf(m.spaces.items[loc.holder].guides.items[loc.index].uid);
+            const at = m.placeOf(m.spaces.items[loc.holder].guides.items[loc.index].id);
             const v = if (vertical) at.y else at.x;
             break :blk .{ .lo = v, .hi = v, .f = 0, .resizable = false };
         },
@@ -316,7 +316,7 @@ fn place(m: *Model, loc: Loc, vertical: bool, o: f64, s: f64) void {
             const d = lo - now;
             if (@abs(lo - at) > 1e-9 and @abs(d) > 0) {
                 var qat = m.posOf(q);
-                defer m.setPlace(q.uid, qat) catch {};
+                defer m.setPlace(q.id, qat) catch {};
                 if (vertical) {
                     qat.y = lo;
                     q.sketch_at.y += d;
@@ -328,12 +328,12 @@ fn place(m: *Model, loc: Loc, vertical: bool, o: f64, s: f64) void {
         } else if (vertical) {
             var pat = m.posOf(p);
             pat.y = lo;
-            m.setPlace(p.uid, pat) catch {};
+            m.setPlace(p.id, pat) catch {};
             p.h = s;
         } else {
             var pat = m.posOf(p);
             pat.x = lo;
-            m.setPlace(p.uid, pat) catch {};
+            m.setPlace(p.id, pat) catch {};
             p.w = s;
         },
         .region => {
@@ -346,7 +346,7 @@ fn place(m: *Model, loc: Loc, vertical: bool, o: f64, s: f64) void {
                 rat.x = lo;
                 r.w = s / r.pitch;
             }
-            m.setPlace(r.uid, rat) catch {};
+            m.setPlace(r.id, rat) catch {};
         },
         .art => {
             const x = &p.art.items[loc.index];
@@ -384,7 +384,7 @@ fn place(m: *Model, loc: Loc, vertical: bool, o: f64, s: f64) void {
                 iat.x = lo;
                 im.w = s;
             }
-            m.setPlace(im.uid, iat) catch {};
+            m.setPlace(im.id, iat) catch {};
         },
         // Its boundary at `lo`, `s` long: the ink inside it at the
         // margin (a placement keeps its proportions: the editor's resize
@@ -392,7 +392,7 @@ fn place(m: *Model, loc: Loc, vertical: bool, o: f64, s: f64) void {
         .figure_place => {
             const fp = &m.spaces.items[loc.holder].figure_places.items[loc.index];
             var fat = m.posOf(fp);
-            defer m.setPlace(fp.uid, fat) catch {};
+            defer m.setPlace(fp.id, fat) catch {};
             // A wrap: its bounds scale with the ink's width.
             if (fp.border.fractions()) |fr| {
                 if (vertical) {
@@ -416,9 +416,9 @@ fn place(m: *Model, loc: Loc, vertical: bool, o: f64, s: f64) void {
         },
         .guide => {
             const g = &m.spaces.items[loc.holder].guides.items[loc.index];
-            var at = m.placeOf(g.uid);
+            var at = m.placeOf(g.id);
             if (vertical) at.y = o else at.x = o;
-            m.setPlace(g.uid, at) catch {};
+            m.setPlace(g.id, at) catch {};
         },
         // Placed by its sketch, never by a constraint.
         .sketch_point => {},

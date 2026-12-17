@@ -367,7 +367,7 @@ pub fn drawGuides(area: dvui.Rect.Physical) void {
     const ns = dvui.windowNaturalScale();
     const clip = guideClipBox(area, doc.shown_space);
     for (doc.state.model.spaces.items[doc.shown_space].guides.items, 0..) |g, gi| {
-        const seg = g.clip(doc.state.model.placeOf(g.uid), clip) orelse continue;
+        const seg = g.clip(doc.state.model.placeOf(g.id), clip) orelse continue;
         const chosen = switch (doc.state.context) {
             .guide => |c| c.space == doc.shown_space and c.index == gi,
             else => false,
@@ -408,8 +408,8 @@ fn guideNear(area: dvui.Rect.Physical, p: geom.Point) ?GuideHit {
     var best: ?GuideHit = null;
     var best_d = edgeMm();
     for (doc.state.model.spaces.items[doc.shown_space].guides.items, 0..) |g, gi| {
-        const seg = g.clip(doc.state.model.placeOf(g.uid), clip) orelse continue;
-        const d = g.distance(doc.state.model.placeOf(g.uid), p);
+        const seg = g.clip(doc.state.model.placeOf(g.id), clip) orelse continue;
+        const d = g.distance(doc.state.model.placeOf(g.id), p);
         if (d <= best_d) {
             best_d = d;
             best = .{ .index = gi, .seg = seg };
@@ -425,7 +425,7 @@ pub fn guideProperties(space: usize, index: usize) void {
     defer app.popGroup(saved_group);
     if (space >= doc.state.model.spaces.items.len or index >= doc.state.model.spaces.items[space].guides.items.len) return;
     const g = doc.state.model.spaces.items[space].guides.items[index];
-    const g_at = doc.state.model.placeOf(g.uid);
+    const g_at = doc.state.model.placeOf(g.id);
     app.propText("Name", "{s}", .{doc.state.model.nameOf(g)}, 1);
     if (canvas_grids.numberProp("Through across, mm", g_at.x, -1e6, 1e6, 2)) |v| app.actM(app.mergeKey(.{ "guide", g.id }), .setGuide, .{ space, index, geom.Point{ .x = v, .y = g_at.y }, g.angle, g.lock }) catch {};
     if (canvas_grids.numberProp("Through up, mm", g_at.y, -1e6, 1e6, 3)) |v| app.actM(app.mergeKey(.{ "guide", g.id }), .setGuide, .{ space, index, geom.Point{ .x = g_at.x, .y = v }, g.angle, g.lock }) catch {};
@@ -624,7 +624,7 @@ fn eachBoundary(k: anytype) void {
     }
     // Placed figures: their boundaries.
     if (doc.shown_space < doc.state.model.spaces.items.len) for (doc.state.model.spaces.items[doc.shown_space].figure_places.items, 0..) |fp, fk| {
-        if (!canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, fp.uid))) continue;
+        if (!canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, fp.id))) continue;
         const b = fp.box(doc.state.model.posOf(fp));
         const bd = (if (fp.border.fractions() != null)
             Boundary.outline(a, fp.border.outline(a, fp.inkBox(doc.state.model.posOf(fp)), fp.margin) catch continue, tol, .{ .x = 0, .y = 0 })
@@ -639,7 +639,7 @@ fn eachBoundary(k: anytype) void {
         const far = 1e5;
         const clip: geom.Box = if (doc.canvas_free) |cf| guideClipBox(cf.area, doc.shown_space) else .{ .x0 = -far, .x1 = far, .y0 = -far, .y1 = far };
         for (doc.state.model.spaces.items[doc.shown_space].guides.items, 0..) |g, gi| {
-            const seg = g.clip(doc.state.model.placeOf(g.uid), clip) orelse continue;
+            const seg = g.clip(doc.state.model.placeOf(g.id), clip) orelse continue;
             const bd = Boundary.segment(a, seg[0], seg[1]) catch continue;
             k.consider(.{ .guide = .{ .space = doc.shown_space, .index = gi, .seg = seg } }, bd, false);
         }
@@ -653,13 +653,13 @@ fn eachBoundary(k: anytype) void {
         const sp = doc.state.model.spaces.items[doc.shown_space];
         // Views of other spaces, by the window they show.
         for (sp.views.items, 0..) |sv, vi| {
-            if (!canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, sv.uid))) continue;
+            if (!canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, sv.id))) continue;
             const bd = Boundary.box(a, canvas_insets.insetBox(sv)) catch continue;
             k.consider(.{ .view = .{ .space = doc.shown_space, .index = vi } }, bd, false);
         }
         // Raster images, by their boxes (an image is its rectangle).
         for (sp.images.items, 0..) |im, ii| {
-            if (!canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, im.uid))) continue;
+            if (!canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, im.id))) continue;
             const bd = Boundary.box(a, im.box(doc.state.model.posOf(im))) catch continue;
             k.consider(.{ .image = .{ .space = doc.shown_space, .index = ii } }, bd, false);
         }
@@ -671,7 +671,7 @@ fn eachBoundary(k: anytype) void {
         }
         // Placed 3D models, by their footprints' boxes.
         for (sp.models.items) |pm| {
-            if (!canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, pm.uid))) continue;
+            if (!canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, pm.id))) continue;
             const bd = Boundary.box(a, placed_models.current(pm).bounds(doc.state.model.posOf(placed_models.current(pm)))) catch continue;
             k.consider(.{ .placed_model = pm.id }, bd, false);
         }

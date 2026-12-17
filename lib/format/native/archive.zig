@@ -232,10 +232,11 @@ pub fn read(gpa: Allocator, a: Allocator, bytes: []const u8) Error!Read {
     if (v.integer < version) return error.TooOld;
     const mv = doc.get("model_version") orelse return error.BadManifest;
     if (mv != .integer) return error.BadManifest;
-    // Model version 3 (2026-12-17): objects' `id` and `uid` apart, merged
-    // once read (`native.mergeUids`).
+    // Model version 4 (2026-12-17): objects' `uid` fields, equal to their
+    // IDs, dropped (`native.drop_uid`).
     if (mv.integer < native.model_version - 1) return error.TooOld;
-    const merge = mv.integer < native.model_version;
+    native.drop_uid = mv.integer < native.model_version;
+    defer native.drop_uid = false;
     // A newer Graven's file opens here unless it says this one can't
     // read it (`reads_from`, the oldest versions that can: raised only by
     // a change older readers would get wrong). What this one does not
@@ -261,8 +262,7 @@ pub fn read(gpa: Allocator, a: Allocator, bytes: []const u8) Error!Read {
         const got = hex(hashOf(data));
         if (!std.mem.eql(u8, want, &got)) return error.BadChecksum;
         if (std.mem.eql(u8, kind, "views")) {
-            // Views name objects by ID: a version 3 file's are dropped.
-            if (!merge) views = try a.dupe(u8, data);
+            views = try a.dupe(u8, data);
         } else if (std.mem.eql(u8, kind, "asset")) {
             try assets.put(s, try s.dupe(u8, got[0..]), data);
         } else {
@@ -276,10 +276,6 @@ pub fn read(gpa: Allocator, a: Allocator, bytes: []const u8) Error!Read {
         }
     }
     var m = try native.decodeParts(gpa, parts.items);
-    if (merge) native.mergeUids(&m) catch |e| {
-        m.deinit();
-        return e;
-    };
     {
         errdefer m.deinit();
         const ma = m.arena.allocator();
@@ -373,7 +369,7 @@ test "archive: what a newer Graven wrote and this one does not know is kept, sho
     // layer, an entry of an unknown kind, and a pending move on the panel.
     sp.unknown_fields = &.{.{ .hash = 0xdeadbeef, .bytes = "holograms!" }};
     const holo: model.CoreId = .fresh();
-    const base = sp.layers.items[sp.layerIndex(.none).?].uid;
+    const base = sp.layers.items[sp.layerIndex(.none).?].id;
     try m.logic.s.add(al, base, @intCast(m.logic.s.membersOf(base).?.len()), holo, .unhandled);
     try m.logic.fallback.put(al, holo, .{ .name = "hologram", .extent = .of(.{ .x0 = 1, .y0 = 2, .x1 = 3, .y1 = 4 }), .outline = &.{ .{ .x = 1, .y = 2 }, .{ .x = 3, .y = 4 } } });
     const holo_entry = try program.write(al, &.{.{ .name = program.nameHash("make.holograms"), .version = 1, .args = "data" }});
@@ -412,7 +408,7 @@ test "archive: what a newer Graven wrote and this one does not know is kept, sho
     // after that, as a newer file would carry it.)
     const parts = blk: {
         try native.freshLogic(back);
-        back.logic.fallback.getPtr(back.panels.items[pi].uid).?.moved = .{ .x = .ofMm(10), .y = .ofMm(-2) };
+        back.logic.fallback.getPtr(back.panels.items[pi].id).?.moved = .{ .x = .ofMm(10), .y = .ofMm(-2) };
         break :blk try native.encodeParts(arena.allocator(), back);
     };
     var ins: std.ArrayList(native.PartIn) = .empty;
@@ -420,7 +416,7 @@ test "archive: what a newer Graven wrote and this one does not know is kept, sho
     var again = try native.decodeParts(gpa, ins.items);
     defer again.deinit();
     try std.testing.expectEqual(x0 + 10, again.posOf(again.panels.items[pi]).x);
-    try std.testing.expect(again.logic.fallback.get(again.panels.items[pi].uid).?.moved.isZero());
+    try std.testing.expect(again.logic.fallback.get(again.panels.items[pi].id).?.moved.isZero());
     try std.testing.expectEqual(.cm, again.logic.fallback.get(holo).?.moved.x.unit);
     try std.testing.expectEqual(.unhandled, again.logic.s.kindOf(holo).?);
 }

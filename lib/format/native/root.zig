@@ -58,18 +58,16 @@ pub const magic = "GNF\r\n\x1a\n\x01";
 pub const model_block = "MODL".*;
 /// 2: text styles became glyphic contexts (2026-11-16); version 1 files
 /// are not read (no migration was wanted).
-pub const model_version: u16 = 4;
+pub const model_version: u16 = 5;
 /// The oldest model version a reader must have for this one's files:
 /// raised only by a change older readers would get wrong (they keep what
 /// they do not know and write it back).
-pub const reads_from_model_version: u16 = 4;
+pub const reads_from_model_version: u16 = 5;
 
-/// After reading a file of model version 3 (an object's `id` and core
-/// `uid` apart): the uid made its ID, references following
+/// While reading a file of model version 4 (2026-12-17): its objects'
+/// `uid` fields (equal to their IDs since version 4) skipped, not kept
 /// (conversion, goes once the examples are re-saved).
-pub fn mergeUids(m: *model.Model) Allocator.Error!void {
-    try model.id_users.mergeUids(model.Model, m, m.arena.child_allocator);
-}
+pub threadlocal var drop_uid: bool = false;
 
 pub const Error = Allocator.Error || error{ BadFile, BadChecksum, Truncated, UnknownTag, NoModel, TooNew, TooOld, BadProgram, UnknownAction };
 
@@ -479,7 +477,7 @@ const Reader = struct {
                     // A field this reader does not know: kept to be
                     // written back where the type keeps them (a newer
                     // Graven's), else skipped.
-                    if (!known and @hasField(T, "unknown_fields")) try kept.append(r.a, .{ .hash = h, .bytes = try r.a.dupe(u8, r.in[r.i..end]) });
+                    if (!known and @hasField(T, "unknown_fields") and !(drop_uid and h == comptime nameHash("uid"))) try kept.append(r.a, .{ .hash = h, .bytes = try r.a.dupe(u8, r.in[r.i..end]) });
                     r.i = end;
                 }
                 if (comptime @hasField(T, "unknown_fields")) out.unknown_fields = kept.items;
@@ -1372,8 +1370,8 @@ test "a flow's content is a core sequence of its items' IDs, kept across a save"
     const f = m.trackFlow(c, r).?;
     try testing.expectEqual(f.items.items.len, f.content.s.len());
     for (f.items.items, 0..) |it, k| {
-        try testing.expect(it.uid != .none);
-        try testing.expectEqual(it.uid, f.content.s.at(@intCast(k)));
+        try testing.expect(it.id != .none);
+        try testing.expectEqual(it.id, f.content.s.at(@intCast(k)));
     }
     const bytes = try encode(gpa, &m);
     defer gpa.free(bytes);
@@ -1381,7 +1379,7 @@ test "a flow's content is a core sequence of its items' IDs, kept across a save"
     defer back.deinit();
     const g = back.trackFlow(c, r).?;
     try testing.expectEqual(f.items.items.len, g.items.items.len);
-    for (f.items.items, g.items.items) |a, b| try testing.expectEqual(a.uid, b.uid);
+    for (f.items.items, g.items.items) |a, b| try testing.expectEqual(a.id, b.id);
     try testing.expect(!back.upgraded);
 }
 
@@ -1393,7 +1391,7 @@ test "names are kept on core (a core text store by ID), across a save" {
     const style = try m.addStyle("Label", .{ .cap_height = 3 });
     const r = try m.addTracks(c, .{ .name = "Caption", .origin = .{ .x = 10, .y = 50 }, .style = style, .count = 1, .length = 8, .pitch = 5 });
     try m.syncLogic();
-    const uid = m.regionsIn(c)[r].uid;
+    const uid = m.regionsIn(c)[r].id;
     try testing.expectEqualStrings("Caption", m.logic.names.get(uid).?);
     // Renamed: the store follows after the action.
     try m.renameRegion(c, r, "Title");
@@ -1411,5 +1409,5 @@ test "names are kept on core (a core text store by ID), across a save" {
     // its field a mirror, made from the store on opening.
     const si = back.styles.items.len - 1;
     try testing.expectEqualStrings("Label", m.nameOf(back.styles.items[si]));
-    try testing.expectEqualStrings("Label", back.logic.names.get(back.styles.items[si].uid).?);
+    try testing.expectEqualStrings("Label", back.logic.names.get(back.styles.items[si].id).?);
 }

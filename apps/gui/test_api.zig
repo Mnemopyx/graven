@@ -320,7 +320,7 @@ pub const testing_api = struct {
     }
     /// Construction line `i` of the shown space's position.
     pub fn guideAt(i: usize) geom.Point {
-        return doc.state.model.placeOf(guides()[i].uid);
+        return doc.state.model.placeOf(guides()[i].id);
     }
     pub fn boundaryMode() bool {
         return canvas_snap.boundary_mode;
@@ -331,7 +331,7 @@ pub const testing_api = struct {
     /// A point just inside panel `name`'s left edge, mid-height.
     pub fn panelEdge(name: []const u8) ?dvui.Point.Physical {
         const pi = panelNamed(name) orelse return null;
-        const b = doc.state.model.panels.items[pi].box();
+        const b = doc.state.model.panels.items[pi].box(doc.state.model.posOf(&doc.state.model.panels.items[pi]));
         return toScreen(.{ .x = b.x0 + 0.3 * canvas_tracks.edgeMm(), .y = (b.y0 + b.y1) / 2 });
     }
     pub fn handleCount() usize {

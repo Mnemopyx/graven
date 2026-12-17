@@ -726,21 +726,21 @@ test "core IDs: made once by the action that makes an object, the same after und
     _ = try h.do(&m, .addSketchSpace, .{"A"});
     _ = try h.do(&m, .addSketchSpace, .{"B"});
     const n = m.spaces.items.len;
-    const ua = m.spaces.items[n - 2].uid;
-    const ub = m.spaces.items[n - 1].uid;
+    const ua = m.spaces.items[n - 2].id;
+    const ub = m.spaces.items[n - 1].id;
     try testing.expect(ua != .none and ub != .none and ua != ub);
-    try testing.expect(m.spaces.items[n - 1].layers.items[0].uid != .none);
+    try testing.expect(m.spaces.items[n - 1].layers.items[0].id != .none);
     // Undone (the model replayed from the checkpoint) and redone: the
     // same IDs.
     try testing.expect(try h.undo(&m));
-    try testing.expectEqual(ua, m.spaces.items[n - 2].uid);
+    try testing.expectEqual(ua, m.spaces.items[n - 2].id);
     try testing.expect(try h.redoStep(&m));
-    try testing.expectEqual(ub, m.spaces.items[n - 1].uid);
+    try testing.expectEqual(ub, m.spaces.items[n - 1].id);
     // A copy sharing one gets its own.
     try m.spaces.append(m.arena.allocator(), m.spaces.items[n - 2]);
     try testing.expect(try m.giveUids());
-    try testing.expect(m.spaces.items[n].uid != ua);
-    try testing.expectEqual(ua, m.spaces.items[n - 2].uid);
+    try testing.expect(m.spaces.items[n].id != ua);
+    try testing.expectEqual(ua, m.spaces.items[n - 2].id);
 }
 
 test "the document's spaces on core Spaces: layers in order, every object on its layer" {
@@ -757,12 +757,12 @@ test "the document's spaces on core Spaces: layers in order, every object on its
     const top = m.spaces.items[ci].layers.items[li];
     try h.do(&m, .setPanelLayer, .{ c, top.id });
     const sp = &m.spaces.items[ci];
-    const layers = m.logic.s.layersOf(sp.uid).?;
+    const layers = m.logic.s.layersOf(sp.id).?;
     try testing.expectEqual(sp.layers.items.len, layers.len());
-    for (sp.layers.items, 0..) |l, i| try testing.expectEqual(l.uid, layers.at(@intCast(i)));
-    try testing.expectEqual(top.uid, m.logic.s.layerOf(m.panels.items[c].uid).?);
-    try testing.expectEqual(sp.uid, m.logic.s.spaceOf(m.panels.items[c].uid).?);
-    try testing.expectEqual(.panels, m.logic.s.kindOf(m.panels.items[c].uid).?);
+    for (sp.layers.items, 0..) |l, i| try testing.expectEqual(l.id, layers.at(@intCast(i)));
+    try testing.expectEqual(top.id, m.logic.s.layerOf(m.panels.items[c].id).?);
+    try testing.expectEqual(sp.id, m.logic.s.spaceOf(m.panels.items[c].id).?);
+    try testing.expectEqual(.panels, m.logic.s.kindOf(m.panels.items[c].id).?);
     try m.logic.s.verify();
     // Written and read back: the layer from the saved logical spaces (the
     // panel's own field is not written).
@@ -778,21 +778,21 @@ test "the document's spaces on core Spaces: layers in order, every object on its
     _ = try h.do(&m, .moveLayer, .{ ci, li, false });
     {
         const sp2 = &m.spaces.items[ci];
-        const ls = m.logic.s.layersOf(sp2.uid).?;
-        for (sp2.layers.items, 0..) |l, i| try testing.expectEqual(l.uid, ls.at(@intCast(i)));
-        try testing.expectEqual(top.uid, ls.at(@intCast(li - 1)));
+        const ls = m.logic.s.layersOf(sp2.id).?;
+        for (sp2.layers.items, 0..) |l, i| try testing.expectEqual(l.id, ls.at(@intCast(i)));
+        try testing.expectEqual(top.id, ls.at(@intCast(li - 1)));
     }
     _ = try h.undo(&m);
     // A panel removed leaves the store.
-    const gone_uid = m.panels.items[c].uid;
+    const gone_uid = m.panels.items[c].id;
     try h.do(&m, .removePanel, .{c});
     try testing.expect(m.logic.s.kindOf(gone_uid) == null);
     try m.logic.s.verify();
     _ = try h.undo(&m);
     // Undone: the panel back on the base layer.
     try testing.expect(try h.undo(&m));
-    const base = m.spaces.items[ci].layers.items[m.spaces.items[ci].layerIndex(.none).?].uid;
-    try testing.expectEqual(base, m.logic.s.layerOf(m.panels.items[c].uid).?);
+    const base = m.spaces.items[ci].layers.items[m.spaces.items[ci].layerIndex(.none).?].id;
+    try testing.expectEqual(base, m.logic.s.layerOf(m.panels.items[c].id).?);
 }
 
 test "ops with one merge key make one step; joined ops undo with their step; snapshots replay" {

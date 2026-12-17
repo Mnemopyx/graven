@@ -196,7 +196,7 @@ fn editor(k: Kind, i: usize) void {
         .paragraph => {
             var ps = m.paragraph_styles.items[i];
             if (app.textProp("Name", doc.state.model.nameOf(ps), 1)) |name| {
-                _ = app.actM(app.mergeKey(.{ "paragraph style name", ps.id }), .renameObject, .{ ps.uid, name }) catch {};
+                _ = app.actM(app.mergeKey(.{ "paragraph style name", ps.id }), .renameObject, .{ ps.id, name }) catch {};
                 return;
             }
             if (style_props.paragraphFields(&ps, 0, null)) _ = app.act(.setParagraphStyle, .{ ps.id, ps }) catch {
@@ -214,7 +214,7 @@ fn editor(k: Kind, i: usize) void {
         .fill => {
             const st = m.fill_styles.items[i];
             if (app.textProp("Name", m.nameOf(st), 1)) |name| {
-                _ = app.actM(app.mergeKey(.{ "fill name", st.id }), .renameObject, .{ st.uid, name }) catch {};
+                _ = app.actM(app.mergeKey(.{ "fill name", st.id }), .renameObject, .{ st.id, name }) catch {};
                 return;
             }
             sketch_properties.fillStyleFields(i);

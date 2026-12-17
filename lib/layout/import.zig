@@ -169,7 +169,6 @@ fn paragraphStyle(h: *history.History, m: *Model, key: u64, s: rt.Settings, trac
     for (m.paragraph_styles.items) |p| {
         var q = p;
         q.id = .none;
-        q.uid = .none;
         if (std.meta.eql(q, want)) return p.id;
     }
     var buf: [32]u8 = undefined;

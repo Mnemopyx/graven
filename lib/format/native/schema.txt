@@ -1,4 +1,4 @@
-model block version 4
+model block version 5
 
 model.Model struct
   sheet: model.Sheet
@@ -92,7 +92,6 @@ style.Target struct
 
 model.Space struct
   id: id u128
-  uid: id u128
   default_name: bool
   regions: []model.TileRegion
   tables: []model.CanvasTable
@@ -120,7 +119,6 @@ model.Space struct
 
 model.TileRegion struct
   id: id u128
-  uid: id u128
   w: f64
   h: f64
   pitch: f64
@@ -242,7 +240,7 @@ model.Align enum
   | end
 
 model.Item struct
-  uid: id u128
+  id: id u128
   gap: f64
   bind: bool
   what: union
@@ -269,7 +267,6 @@ expr.Marks struct
 
 model.CanvasTable struct
   id: id u128
-  uid: id u128
   width: f64
   table: model.TileTable
   source: model.SheetRange
@@ -310,7 +307,6 @@ model.SheetRange struct
 
 model.Grid struct
   id: id u128
-  uid: id u128
   default_name: bool
   origin: curve.Point
   shape: model.GridShape
@@ -724,12 +720,10 @@ curve.Box struct
 
 model.Group struct
   id: id u128
-  uid: id u128
   members: []id u128
 
 model.Generated struct
   id: id u128
-  uid: id u128
   extension: bytes
   operation: bytes
   args: bytes
@@ -737,14 +731,12 @@ model.Generated struct
 
 model.PlacedModel struct
   id: id u128
-  uid: id u128
   reference: id u128
   turn: f64
   foot: [2]f64
 
 model.Projection struct
   id: id u128
-  uid: id u128
   sketch: id u128
   origin: [3]f64
   x: [3]f64
@@ -778,7 +770,6 @@ model.Look struct
 
 model.RefPlane struct
   id: id u128
-  uid: id u128
   name: bytes
   origin: [3]f64
   x: [3]f64
@@ -787,18 +778,15 @@ model.RefPlane struct
 
 model.Inset struct
   id: id u128
-  uid: id u128
   source: id u128
   scale: f64
   window: ?curve.Box
 
 model.Layer struct
   id: id u128
-  uid: id u128
 
 model.Image struct
   id: id u128
-  uid: id u128
   w: f64
   h: f64
   holds: model.OriginPoint
@@ -821,7 +809,6 @@ root.Format enum
 
 model.FigurePlace struct
   id: id u128
-  uid: id u128
   figure: id u128
   w: f64
   h: f64
@@ -877,12 +864,10 @@ curve.FillRule enum
 
 model.SketchInset struct
   id: id u128
-  uid: id u128
   sketch: id u128
 
 model.Guide struct
   id: id u128
-  uid: id u128
   angle: f64
   lock: model.GuideLock
 
@@ -917,7 +902,6 @@ model.OverlayState struct
 
 model.Panel struct
   id: id u128
-  uid: id u128
   default_name: bool
   space: id u128
   w: f64
@@ -1099,7 +1083,6 @@ model.TileMade struct
 
 model.TilePrototype struct
   id: id u128
-  uid: id u128
   body_inset: model.Sides
   face_inset: model.Sides
   tracks: []model.TileTrack
@@ -1202,7 +1185,6 @@ model.OnPanel struct
 
 model.SketchItem struct
   id: id u128
-  uid: id u128
   default_name: bool
   sketch: root.Sketch
   version: u32
@@ -1250,7 +1232,6 @@ model.SketchSupport struct
 
 figure.Figure struct
   id: id u128
-  uid: id u128
   default_name: bool
   paths: []figure.Path
   source: bytes
@@ -1356,7 +1337,6 @@ model.Units3d enum
 
 model.TextStyle struct
   id: id u128
-  uid: id u128
   base: id u128
   cap_height: f64
   em_size: ?f64
@@ -1464,7 +1444,6 @@ param.Value union
 
 model.ParagraphStyle struct
   id: id u128
-  uid: id u128
   alignment: model.ParagraphAlign
   indent_start: f64
   indent_end: f64
@@ -1501,13 +1480,11 @@ model.RuleLength enum
 
 model.StrokeStyle struct
   id: id u128
-  uid: id u128
   stroke: figure.Stroke
   colour: id u128
 
 model.ConnectorStyle struct
   id: id u128
-  uid: id u128
   stroke: id u128
   start: model.ConnectorEnd
   end: model.ConnectorEnd
@@ -1523,7 +1500,6 @@ model.ConnectorEnd enum
 
 model.FillStyle struct
   id: id u128
-  uid: id u128
   color: root.Color
   pattern: figure.Pattern
   cutout: bool
@@ -1550,7 +1526,6 @@ figure.Pattern.Image struct
 
 model.DocColour struct
   id: id u128
-  uid: id u128
   value: root.Value
   sheet: id u128
   row: bytes
@@ -1566,14 +1541,12 @@ root.Lab struct
 
 model.StyleTemplate struct
   id: id u128
-  uid: id u128
   text: id u128
   paragraph: ?id u128
   leading: ?units.Quantity
 
 model.Case struct
   id: id u128
-  uid: id u128
   keys: []model.CaseKey
 
 model.CaseKey struct

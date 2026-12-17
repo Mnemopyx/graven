@@ -141,9 +141,6 @@ pub const Marks = struct {
 
 pub const Figure = struct {
     id: @import("model.zig").ObjectId = .none,
-    /// Its core ID (`core.Id`): random, made once by the action that
-    /// made it (`Model.giveUids`), what core models know it by.
-    uid: @import("model.zig").CoreId = .none,
     /// True while the name is one the app gave it (Figure 1).
     default_name: bool = false,
     /// Back to front.

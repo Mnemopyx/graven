@@ -11867,7 +11867,7 @@ fn holdGuide(lock: layout.model.GuideLock) void {
     if (cm.index >= list.len) return;
     const g = list[cm.index];
     const angle: f64 = if (lock == .horizontal) 0 else 90;
-    act(.setGuide, .{ cm.space, cm.index, doc.state.model.placeOf(g.uid), angle, lock }) catch return;
+    act(.setGuide, .{ cm.space, cm.index, doc.state.model.placeOf(g.id), angle, lock }) catch return;
     tell(if (lock == .horizontal) "Held horizontal. " else "Held vertical. ");
 }
 
@@ -11884,7 +11884,7 @@ fn guideFeature(space: usize, index: usize) ?canvas_select.FeatureHit {
     if (!horizontal and @abs(@cos(r)) >= 1e-9) return null;
     const far = 1e5;
     const clip: geom.Box = if (doc.canvas_free) |cf| canvas_tracks.guideClipBox(cf.area, space) else .{ .x0 = -far, .x1 = far, .y0 = -far, .y1 = far };
-    const seg = g.clip(doc.state.model.placeOf(g.uid), clip) orelse return null;
+    const seg = g.clip(doc.state.model.placeOf(g.id), clip) orelse return null;
     return .{ .end = .{ .object = g.id, .feature = if (horizontal) .origin_y else .origin_x }, .parent = .{ .space = space }, .p0 = seg[0], .p1 = seg[1] };
 }
 
@@ -14233,7 +14233,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
     var next_proto = p;
     var proto_changed = false;
     if (textProp("Name", doc.state.model.nameOf(p), 1)) |name| {
-        _ = actM(mergeKey(.{ "prototype name", id }), .renameObject, .{ p.uid, name }) catch {};
+        _ = actM(mergeKey(.{ "prototype name", id }), .renameObject, .{ p.id, name }) catch {};
         return;
     }
     propText("Used by", "{d} tiles", .{doc.state.model.prototypeUses(id)}, 2);

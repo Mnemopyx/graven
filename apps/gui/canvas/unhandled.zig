@@ -31,7 +31,7 @@ pub fn chosen(space: usize, id: CoreId) bool {
 pub fn layerOf(space: usize, id: CoreId) ?ObjectId {
     const m = &doc.state.model;
     const lu = m.logic.s.layerOf(id) orelse return null;
-    for (m.spaces.items[space].layers.items) |l| if (l.uid == lu) return l.id;
+    for (m.spaces.items[space].layers.items) |l| if (l.id == lu) return l.id;
     return null;
 }
 
@@ -82,7 +82,7 @@ pub fn under(at: geom.Point) ?app.Context {
         li -= 1;
         const l = sp.layers.items[li];
         if (!canvas_layers.layerOpen(space, l.id)) continue;
-        const ms = m.logic.s.membersOf(l.uid) orelse continue;
+        const ms = m.logic.s.membersOf(l.id) orelse continue;
         var i = ms.len();
         while (i > 0) {
             i -= 1;
@@ -141,12 +141,12 @@ fn lengthText(buf: []u8, l: layout.model.Length) []const u8 {
 pub fn extentHook(m: *const layout.model.Model, space: usize, uid: CoreId) ?geom.Box {
     if (m != &doc.state.model or space >= m.spaces.items.len) return null;
     const sp = m.spaces.items[space];
-    for (sp.views.items) |sv| if (sv.uid == uid) return canvas_insets.insetBox(sv);
-    for (sp.sketch_views.items) |v| if (v.uid == uid) {
+    for (sp.views.items) |sv| if (sv.id == uid) return canvas_insets.insetBox(sv);
+    for (sp.sketch_views.items) |v| if (v.id == uid) {
         const si = m.sketchIndex(v.sketch) orelse return null;
         return app.sketchUseBox(si, doc.state.model.posOf(v));
     };
-    for (sp.generated.items) |g| if (g.uid == uid) {
+    for (sp.generated.items) |g| if (g.id == uid) {
         const gc = gen_objects.gen_cache.getPtr(g.id) orelse return null;
         return gen_objects.genBox(g, gc);
     };

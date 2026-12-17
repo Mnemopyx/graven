@@ -80,15 +80,15 @@ Writes action arguments by reflection: integers and enums little-endian, a union
 
 | Kind | Identity | Container and order | Looks and place | On core? |
 |---|---|---|---|---|
-| Space (canvas, frame, sketch's own, galley, page) | ObjectId + core Id | Spaces store | `Space` fields | Containment and layers: yes |
-| Layer | ObjectId + core Id | Spaces store (order) | look: core facet; name: core text (`LogicStore.names`) | Yes |
-| Panel | ObjectId + core Id | Spaces store (its layer); `Model.panels` list | `Panel` fields | Membership: yes |
-| Space-held objects (the `LogicKind` lists) | ObjectId + core Id | Spaces store (its layer); the space's list | Their own fields | Membership: yes |
+| Space (canvas, frame, sketch's own, galley, page) | ID (core Id) | Spaces store | `Space` fields | Containment and layers: yes |
+| Layer | ID (core Id) | Spaces store (order) | look: core facet; name: core text (`LogicStore.names`) | Yes |
+| Panel | ID (core Id) | Spaces store (its layer); `Model.panels` list | `Panel` fields | Membership: yes |
+| Space-held objects (the `LogicKind` lists) | ID (core Id) | Spaces store (its layer); the space's list | Their own fields | Membership: yes |
 | Sheet | ObjectId (a workbook's sheets by their own ID) | project workbooks | sheet style | Cells, merges, ranges: Table |
-| Styles, colours, templates, sketches, figures, tile prototypes, cases | ObjectId + core Id | Graven lists | name: core text; the rest Graven fields | Names |
+| Styles, colours, templates, sketches, figures, tile prototypes, cases | ID (core Id) | Graven lists | name: core text; the rest Graven fields | Names |
 | Flow, tiles | ObjectId or index | Graven lists | Graven fields | Order (core Sequence) |
 
-ObjectId is a 128-bit random ID like a core Id (`ObjectId.fresh`, 2026-12-17; Mnemopyx chose "One swap to core IDs"): unique across a project, so a workbook's sheet and a lent sheet's row are named by their own IDs (no packed sheet keys). A manifest entry's `id` is 32 hex digits. Model version 3; a version 2 file (32-bit IDs) is read once with the old width, every ID made fresh consistently (`native.freshIds`, `id_users.remapAll`), its views dropped. Next: `id` and `uid` merged into one field.
+An object has one ID, `id` (ObjectId is the core `Id` itself, 2026-12-17; Mnemopyx chose "One swap to core IDs"): 128 random bits, made by the action that makes the object and recorded with it, what core stores (spaces, names, places, looks, fallbacks) and every reference know it by. Unique across a project, so a workbook's sheet and a lent sheet's row are named by their own IDs. A manifest entry's `id` is 32 hex digits. Model version 5; a version 4 file's `uid` fields (equal to the IDs) are skipped on reading (`native.drop_uid`). Formula references still key a sheet by the low 20 bits of its ID (`LegendSheet.refKey`): to be replaced by a per-book table.
 
 ## Feature coverage
 

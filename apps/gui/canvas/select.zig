@@ -187,7 +187,7 @@ pub fn featureHit(at: geom.Point) ?FeatureHit {
                 if (first) |fh| if (f.vertical() != fh.end.feature.vertical()) continue;
                 const end: ConstraintEnd = .{ .object = g.id, .feature = f };
                 if (first) |fh| if (std.meta.eql(fh.end, end)) continue;
-                const seg = g.clip(doc.state.model.placeOf(g.uid), clip) orelse continue;
+                const seg = g.clip(doc.state.model.placeOf(g.id), clip) orelse continue;
                 consider(.{ .end = end, .parent = parent, .p0 = seg[0], .p1 = seg[1] }, at, tol, 0, &best, &best_d);
             }
         }

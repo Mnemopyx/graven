@@ -66,7 +66,6 @@ fn flowOverrides(fl: *const layout.model.Flow) Overrides {
 fn paraSame(a: layout.model.ParagraphStyle, b: layout.model.ParagraphStyle) bool {
     var x = a;
     const y = b;
-    x.uid = y.uid;
     x.id = y.id;
     return std.meta.eql(x, y);
 }

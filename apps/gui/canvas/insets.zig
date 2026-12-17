@@ -202,7 +202,7 @@ pub fn drawViews(area: dvui.Rect.Physical, host: usize, depth: usize, layer: lay
     const px = dvui.windowNaturalScale();
     const base = doc.state.model.spaces.items[host].base_layer;
     for (doc.state.model.spaces.items[host].views.items, 0..) |sv, vi| {
-        if ((if (doc.state.model.layerOf(host, sv.uid) == .none) base else doc.state.model.layerOf(host, sv.uid)) != layer) continue;
+        if ((if (doc.state.model.layerOf(host, sv.id) == .none) base else doc.state.model.layerOf(host, sv.id)) != layer) continue;
         const hb = insetBox(sv);
         const r = doc.state.view.rect(area, hb);
         r.fill(.square, .{ .color = .{ .color = app.colors.paper.opacity(0.7) } });
@@ -263,7 +263,7 @@ pub fn viewUnder(at: geom.Point) ?app.Context {
     if (doc.shown_space >= doc.state.model.spaces.items.len) return null;
     var hit: ?app.Context = null;
     for (doc.state.model.spaces.items[doc.shown_space].views.items, 0..) |sv, vi| {
-        if (canvas_pick.contains(insetBox(sv), at) and canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, sv.uid))) hit = .{ .view = .{ .space = doc.shown_space, .index = vi } };
+        if (canvas_pick.contains(insetBox(sv), at) and canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, sv.id))) hit = .{ .view = .{ .space = doc.shown_space, .index = vi } };
     }
     return hit;
 }

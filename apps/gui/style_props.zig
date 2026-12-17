@@ -244,7 +244,7 @@ pub fn paragraphProperties(pi: Parent, ri: usize) !void {
     const flow_default = if (m.trackFlow(pi, ri)) |fl| fl.paragraph_default else null;
     var ps: layout.model.ParagraphStyle = if (current orelse flow_default) |cid| (if (m.paraStyle(cid)) |p| p.* else .{}) else .{};
     if (current) |cid| if (app.textProp("Name", m.nameOf(ps), 903)) |name| {
-        _ = try app.actM(app.mergeKey(.{ "paragraph style", cid }), .renameObject, .{ ps.uid, name });
+        _ = try app.actM(app.mergeKey(.{ "paragraph style", cid }), .renameObject, .{ ps.id, name });
         return;
     };
     const changed = paragraphFields(&ps, 0, null);

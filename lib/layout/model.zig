@@ -208,9 +208,6 @@ pub const ConstraintPlace = @import("zparades_constraint").dimension.Placement;
 /// Ink that takes it follows when it changes.
 pub const StrokeStyle = struct {
     id: ObjectId = .none,
-    /// Its core ID (`core.Id`): random, made once by the action that
-    /// made it (`Model.giveUids`), what core models know it by.
-    uid: CoreId = .none,
     stroke: figure_.Stroke,
     /// The document colour its colour is (`DocColour`), kept in its
     /// stroke's colour; `.none`: the stroke's own value.
@@ -229,9 +226,6 @@ pub const StrokeStyle = struct {
 /// detached.
 pub const DocColour = struct {
     id: ObjectId = .none,
-    /// Its core ID (`core.Id`): random, made once by the action that
-    /// made it (`Model.giveUids`), what core models know it by.
-    uid: CoreId = .none,
     /// Additive (sRGB) as a CSS name is in design; subtractive (Lab)
     /// colours come with the manufacturing view.
     value: colour_.Value,
@@ -254,9 +248,6 @@ pub const ConnectorEnd = enum { none, arrow, dot, bar };
 /// what marks each end. A connection names one by its ID.
 pub const ConnectorStyle = struct {
     id: ObjectId = .none,
-    /// Its core ID (`core.Id`): random, made once by the action that
-    /// made it (`Model.giveUids`), what core models know it by.
-    uid: CoreId = .none,
     /// Its path's stroke style. With one, its connections are
     /// manufactured: drawn in the sketch's figure, so in panels and
     /// output. With none, they are annotation: seen only as the sketch's
@@ -279,9 +270,6 @@ pub const ConnectorStyle = struct {
 /// says what it means for manufacture: the area is cut out.
 pub const FillStyle = struct {
     id: ObjectId = .none,
-    /// Its core ID (`core.Id`): random, made once by the action that
-    /// made it (`Model.giveUids`), what core models know it by.
-    uid: CoreId = .none,
     color: art_.Color,
     pattern: figure_.Pattern,
     cutout: bool = false,
@@ -431,9 +419,6 @@ pub const CaseKey = struct {
 /// `builtin_cases`.
 pub const Case = struct {
     id: ObjectId = .none,
-    /// Its core ID (`core.Id`): random, made once by the action that
-    /// made it (`Model.giveUids`), what core models know it by.
-    uid: CoreId = .none,
     /// Kept as a field (a mirror of `logic.names`): Graven's own cases
     /// (`builtin_cases`) are constants with no core ID.
     name: []const u8 = "",
@@ -510,9 +495,6 @@ const tiles_keys = blk: {
 
 pub const ParagraphStyle = struct {
     id: ObjectId = .none,
-    /// Its core ID (`core.Id`): random, made once by the action that
-    /// made it (`Model.giveUids`), what core models know it by.
-    uid: CoreId = .none,
     alignment: ParagraphAlign = .start,
     indent_start: f64 = 0,
     indent_end: f64 = 0,
@@ -654,9 +636,6 @@ pub const SheetRange = struct {
 /// as tall as its rows, its cells a sheet range's.
 pub const CanvasTable = struct {
     id: ObjectId = .none,
-    /// Its core ID (`core.Id`): random, made once by the action that
-    /// made it (`Model.giveUids`), what core models know it by.
-    uid: CoreId = .none,
     /// Fields a newer Graven wrote that this one does not know, kept as
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
@@ -713,9 +692,6 @@ pub const Expand = struct {
 /// change to it changes them all.
 pub const TilePrototype = struct {
     id: ObjectId = .none,
-    /// Its core ID (`core.Id`): random, made once by the action that
-    /// made it (`Model.giveUids`), what core models know it by.
-    uid: CoreId = .none,
     /// A tile's body: its pitch box less this inset, mm.
     body_inset: Sides = .{},
     /// Its labelling face: the body less this inset, mm.
@@ -1061,7 +1037,7 @@ pub const Item = struct {
     /// Its core ID: given when it first appears in a flow (`Model.syncFlowContent`),
     /// kept through moves and edits, what the flow's `content` order
     /// names. None in a prototype's tile flow.
-    uid: CoreId = .none,
+    id: CoreId = .none,
     gap: f64 = 0,
     /// No break between this item and the next: they belong to one group
     /// (the arrow cluster, a modifier with its key), which breaks as one
@@ -1204,10 +1180,10 @@ pub const Flow = struct {
     id: ObjectId = .none,
     name: []const u8 = "",
     /// The tracks it runs through, in order: a core sequence of their
-    /// core IDs (`TileRegion.uid`), the one record of the order, saved.
+    /// core IDs (`TileRegion.id`), the one record of the order, saved.
     order: IdOrder = .{},
     /// Its content's order: a core sequence of its items' core IDs
-    /// (`Item.uid`), the record of the order (a tile's sequence number is
+    /// (`Item.id`), the record of the order (a tile's sequence number is
     /// its place among the tiles in it). Made from `items` after every
     /// action (`Model.syncFlowContent`); on opening, `items` are put in
     /// its order (`Model.itemsInOrder`).
@@ -1323,9 +1299,6 @@ pub const Article = struct {
 /// does not override them.
 pub const StyleTemplate = struct {
     id: ObjectId = .none,
-    /// Its core ID (`core.Id`): random, made once by the action that
-    /// made it (`Model.giveUids`), what core models know it by.
-    uid: CoreId = .none,
     /// The text style and paragraph style it holds (the document's, kept
     /// for it), and its leading.
     text: StyleId = .none,
@@ -1398,9 +1371,6 @@ pub const Ring = struct {
 
 pub const TileRegion = struct {
     id: ObjectId = .none,
-    /// Its core ID (`core.Id`): random, made once by the action that
-    /// made it (`Model.giveUids`), what core models know it by.
-    uid: CoreId = .none,
     /// Fields a newer Graven wrote that this one does not know, kept as
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
@@ -1794,9 +1764,6 @@ pub const PanelArt = struct {
 /// groups, never loose content.
 pub const Space = struct {
     id: ObjectId = .none,
-    /// Its core ID (`core.Id`): random, made once by the action that
-    /// made it (`Model.giveUids`), what core models know it by.
-    uid: CoreId = .none,
     /// Fields a newer Graven wrote that this one does not know, kept as
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
@@ -1904,9 +1871,6 @@ pub const GuideLock = enum {
 /// containers.
 pub const Guide = struct {
     id: ObjectId = .none,
-    /// Its core ID (`core.Id`): random, made once by the action that
-    /// made it (`Model.giveUids`), what core models know it by.
-    uid: CoreId = .none,
     /// Fields a newer Graven wrote that this one does not know, kept as
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
@@ -2032,9 +1996,6 @@ pub const Overlays = struct {
 
 pub const Layer = struct {
     id: ObjectId = .none,
-    /// Its core ID (`core.Id`): random, made once by the action that
-    /// made it (`Model.giveUids`), what core models know it by.
-    uid: CoreId = .none,
     /// Fields a newer Graven wrote that this one does not know, kept as
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
@@ -2120,9 +2081,6 @@ pub const SketchDial = struct {
 
 pub const SketchItem = struct {
     id: ObjectId = .none,
-    /// Its core ID (`core.Id`): random, made once by the action that
-    /// made it (`Model.giveUids`), what core models know it by.
-    uid: CoreId = .none,
     /// True while the name is one the app gave it (Sketch 1).
     default_name: bool = false,
     sketch: sketch_.Sketch,
@@ -2179,9 +2137,6 @@ pub const ShapeSketch = enum { circle, rectangle, rounded_rectangle, slot, hexag
 /// on it keep their old names: `addSketchView` and the rest.)
 pub const SketchInset = struct {
     id: ObjectId = .none,
-    /// Its core ID (`core.Id`): random, made once by the action that
-    /// made it (`Model.giveUids`), what core models know it by.
-    uid: CoreId = .none,
     /// Fields a newer Graven wrote that this one does not know, kept as
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
@@ -2439,9 +2394,6 @@ pub const Up3d = enum { z, y, x };
 /// is edited directly.
 pub const Generated = struct {
     id: ObjectId = .none,
-    /// Its core ID (`core.Id`): random, made once by the action that
-    /// made it (`Model.giveUids`), what core models know it by.
-    uid: CoreId = .none,
     /// Fields a newer Graven wrote that this one does not know, kept as
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
@@ -2465,9 +2417,6 @@ pub const Generated = struct {
 /// and how far it is turned change.
 pub const PlacedModel = struct {
     id: ObjectId = .none,
-    /// Its core ID (`core.Id`): random, made once by the action that
-    /// made it (`Model.giveUids`), what core models know it by.
-    uid: CoreId = .none,
     /// Fields a newer Graven wrote that this one does not know, kept as
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
@@ -2507,9 +2456,6 @@ pub const PlacedModel = struct {
 /// then goes on as `mode` says.
 pub const Projection = struct {
     id: ObjectId = .none,
-    /// Its core ID (`core.Id`): random, made once by the action that
-    /// made it (`Model.giveUids`), what core models know it by.
-    uid: CoreId = .none,
     /// Fields a newer Graven wrote that this one does not know, kept as
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
@@ -2544,9 +2490,6 @@ pub const Projection = struct {
 /// directions (unit, square to each other); its normal is x × y.
 pub const RefPlane = struct {
     id: ObjectId = .none,
-    /// Its core ID (`core.Id`): random, made once by the action that
-    /// made it (`Model.giveUids`), what core models know it by.
-    uid: CoreId = .none,
     /// Fields a newer Graven wrote that this one does not know, kept as
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
@@ -2625,9 +2568,6 @@ pub const PlaneSlot = struct {
 
 pub const Image = struct {
     id: ObjectId = .none,
-    /// Its core ID (`core.Id`): random, made once by the action that
-    /// made it (`Model.giveUids`), what core models know it by.
-    uid: CoreId = .none,
     /// Fields a newer Graven wrote that this one does not know, kept as
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
@@ -2717,9 +2657,6 @@ pub const FigureBorder = struct {
 /// will keep clear of.
 pub const FigurePlace = struct {
     id: ObjectId = .none,
-    /// Its core ID (`core.Id`): random, made once by the action that
-    /// made it (`Model.giveUids`), what core models know it by.
-    uid: CoreId = .none,
     /// Fields a newer Graven wrote that this one does not know, kept as
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
@@ -2787,9 +2724,6 @@ pub const min_print_dpi = 150.0;
 /// A frame used this way many times is a symbol.
 pub const Inset = struct {
     id: ObjectId = .none,
-    /// Its core ID (`core.Id`): random, made once by the action that
-    /// made it (`Model.giveUids`), what core models know it by.
-    uid: CoreId = .none,
     /// Fields a newer Graven wrote that this one does not know, kept as
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
@@ -2830,8 +2764,6 @@ pub const Member = union(enum) {
 /// Groups nest: a member may be another group of the same space.
 pub const Group = struct {
     id: ObjectId,
-    /// Its core ID (`Model.giveUids`).
-    uid: CoreId = .none,
     /// Fields a newer Graven wrote that this one does not know, kept as
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
@@ -2967,9 +2899,6 @@ pub const GridShape = struct {
 /// step (keys over the holes they come through).
 pub const Grid = struct {
     id: ObjectId = .none,
-    /// Its core ID (`core.Id`): random, made once by the action that
-    /// made it (`Model.giveUids`), what core models know it by.
-    uid: CoreId = .none,
     /// Fields a newer Graven wrote that this one does not know, kept as
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
@@ -3069,9 +2998,6 @@ pub fn leavesOf(a: Allocator, folds: []const Fold, w: f64, h: f64) Allocator.Err
 
 pub const Panel = struct {
     id: ObjectId = .none,
-    /// Its core ID (`core.Id`): random, made once by the action that
-    /// made it (`Model.giveUids`), what core models know it by.
-    uid: CoreId = .none,
     /// Fields a newer Graven wrote that this one does not know, kept as
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
@@ -3464,9 +3390,6 @@ pub const StyleSize = struct {
 /// glyphic's defaults. Its size is the text's cap height.
 pub const TextStyle = struct {
     id: ObjectId = .none,
-    /// Its core ID (`core.Id`): random, made once by the action that
-    /// made it (`Model.giveUids`), what core models know it by.
-    uid: CoreId = .none,
     base: StyleId = .none,
     cap_height: f64,
     em_size: ?f64 = null,
@@ -4331,20 +4254,20 @@ pub const Model = struct {
         }.f;
         const gpa = m.arena.child_allocator;
         for (m.spaces.items) |*sp| {
-            try give(gpa, &seen, &sp.uid, &gave);
-            for (sp.layers.items) |*l| try give(gpa, &seen, &l.uid, &gave);
+            try give(gpa, &seen, &sp.id, &gave);
+            for (sp.layers.items) |*l| try give(gpa, &seen, &l.id, &gave);
             inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
-                if (comptime isItemList(ftype)) for (@field(sp, fname).items) |*it| try give(gpa, &seen, &it.uid, &gave);
+                if (comptime isItemList(ftype)) for (@field(sp, fname).items) |*it| try give(gpa, &seen, &it.id, &gave);
             }
         }
         for (m.panels.items) |*pn| {
-            try give(gpa, &seen, &pn.uid, &gave);
+            try give(gpa, &seen, &pn.id, &gave);
             // Tracks in panels: flows know them by it (`Flow.order`).
-            for (pn.regions.items) |*r| try give(gpa, &seen, &r.uid, &gave);
-            for (pn.tables.items) |*t| try give(gpa, &seen, &t.uid, &gave);
-            for (pn.grids.items) |*g| try give(gpa, &seen, &g.uid, &gave);
+            for (pn.regions.items) |*r| try give(gpa, &seen, &r.id, &gave);
+            for (pn.tables.items) |*t| try give(gpa, &seen, &t.id, &gave);
+            for (pn.grids.items) |*g| try give(gpa, &seen, &g.id, &gave);
         }
-        inline for (top_named) |fname| for (@field(m, fname).items) |*it| try give(gpa, &seen, &it.uid, &gave);
+        inline for (top_named) |fname| for (@field(m, fname).items) |*it| try give(gpa, &seen, &it.id, &gave);
         return gave;
     }
 
@@ -4363,30 +4286,30 @@ pub const Model = struct {
         defer present.deinit(gpa);
         const all: Logic.Kinds = .full;
         for (m.spaces.items) |*sp| {
-            if (sp.uid == .none) continue;
-            try present.put(gpa, sp.uid, {});
-            if (!lg.isSpace(sp.uid)) lg.createSpace(al, sp.uid, all) catch |e| return logicFailed(e);
+            if (sp.id == .none) continue;
+            try present.put(gpa, sp.id, {});
+            if (!lg.isSpace(sp.id)) lg.createSpace(al, sp.id, all) catch |e| return logicFailed(e);
             for (sp.layers.items, 0..) |l, i| {
-                try present.put(gpa, l.uid, {});
-                if (lg.spaceOfLayer(l.uid) == null) {
-                    const at = @min(i, lg.layersOf(sp.uid).?.len());
-                    lg.addLayer(al, sp.uid, @intCast(at), l.uid) catch |e| return logicFailed(e);
+                try present.put(gpa, l.id, {});
+                if (lg.spaceOfLayer(l.id) == null) {
+                    const at = @min(i, lg.layersOf(sp.id).?.len());
+                    lg.addLayer(al, sp.id, @intCast(at), l.id) catch |e| return logicFailed(e);
                 }
             }
             inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
                 if (comptime isItemList(ftype)) {
                     const kind = comptime @field(LogicKind, fname);
                     for (@field(sp, fname).items) |*it| {
-                        try present.put(gpa, it.uid, {});
-                        try m.placeInLogic(sp, it.uid, kind);
+                        try present.put(gpa, it.id, {});
+                        try m.placeInLogic(sp, it.id, kind);
                     }
                 }
             }
         }
         for (m.panels.items) |*pn| {
             const si = m.spaceIndex(pn.space) orelse continue;
-            try present.put(gpa, pn.uid, {});
-            try m.placeInLogic(&m.spaces.items[si], pn.uid, .panels);
+            try present.put(gpa, pn.id, {});
+            try m.placeInLogic(&m.spaces.items[si], pn.id, .panels);
         }
         // What the document no longer has: objects, then layers, then
         // spaces.
@@ -4429,21 +4352,21 @@ pub const Model = struct {
         var gave = false;
         for (m.flows.items) |*f| {
             for (f.items.items) |*it| {
-                if (it.uid == .none or seen.contains(it.uid)) {
-                    it.uid = CoreId.fresh();
+                if (it.id == .none or seen.contains(it.id)) {
+                    it.id = CoreId.fresh();
                     gave = true;
                 }
-                try seen.put(gpa, it.uid, {});
+                try seen.put(gpa, it.id, {});
             }
             const seq = &f.content.s;
             const same = seq.len() == f.items.items.len and for (f.items.items, 0..) |it, k| {
-                if (seq.at(@intCast(k)) != it.uid) break false;
+                if (seq.at(@intCast(k)) != it.id) break false;
             } else true;
             if (same) continue;
             seq.remove(m.a(), 0, seq.len()) catch {};
             const ids = try gpa.alloc(CoreId, f.items.items.len);
             defer gpa.free(ids);
-            for (f.items.items, ids) |it, *id| id.* = it.uid;
+            for (f.items.items, ids) |it, *id| id.* = it.id;
             seq.insert(m.a(), 0, ids) catch |e| switch (e) {
                 error.OutOfMemory => return error.OutOfMemory,
                 else => unreachable,
@@ -4462,7 +4385,7 @@ pub const Model = struct {
             var out: std.ArrayList(Item) = try .initCapacity(m.a(), f.items.items.len);
             var by: std.AutoHashMapUnmanaged(CoreId, usize) = .empty;
             defer by.deinit(gpa);
-            for (f.items.items, 0..) |it, k| if (it.uid != .none) try by.put(gpa, it.uid, k);
+            for (f.items.items, 0..) |it, k| if (it.id != .none) try by.put(gpa, it.id, k);
             const used = try gpa.alloc(bool, f.items.items.len);
             defer gpa.free(used);
             @memset(used, false);
@@ -4484,14 +4407,14 @@ pub const Model = struct {
                 if (comptime isItemList(ftype)) {
                     const T = @typeInfo(@FieldType(ftype, "items")).pointer.child;
                     if (comptime @hasDecl(T, "placed_on_core")) {
-                        for (@field(sp, fname).items) |*it| try f(ctx, it.uid);
+                        for (@field(sp, fname).items) |*it| try f(ctx, it.id);
                     }
                 }
             }
         }
         for (m.panels.items) |*pn| {
-            try f(ctx, pn.uid);
-            for (pn.regions.items) |*r| try f(ctx, r.uid);
+            try f(ctx, pn.id);
+            for (pn.regions.items) |*r| try f(ctx, r.id);
         }
     }
 
@@ -4504,7 +4427,7 @@ pub const Model = struct {
 
     /// Object `it`'s position (it has a `uid`).
     pub fn posOf(m: *const Model, it: anytype) geom.Point {
-        return m.placeOf(it.uid);
+        return m.placeOf(it.id);
     }
 
     /// Object `it`'s name (`logic.names`, by its core ID; "" for none).
@@ -4515,15 +4438,15 @@ pub const Model = struct {
         };
         // A kind whose name is still a field of its own.
         if (comptime @hasField(T, "name")) return it.name;
-        return m.logic.names.get(it.uid) orelse "";
+        return m.logic.names.get(it.id) orelse "";
     }
 
     /// Names object `it` (a pointer to it) `s`, giving it its core ID
     /// first when it has none yet (one just made). Within an action.
     pub fn nameItem(m: *Model, it: anytype, s: []const u8) Allocator.Error!void {
         if (comptime @typeInfo(@typeInfo(@TypeOf(it)).pointer.child) == .pointer) return m.nameItem(it.*, s);
-        if (it.uid == .none) it.uid = CoreId.fresh();
-        try m.setName(it.uid, s);
+        if (it.id == .none) it.id = CoreId.fresh();
+        try m.setName(it.id, s);
     }
 
     /// Renames object `uid` (a style, a sketch, a tile prototype …: any
@@ -4578,7 +4501,7 @@ pub const Model = struct {
         const one = struct {
             fn g(c: anytype, it: anytype) anyerror!void {
                 const T = @TypeOf(it.*);
-                if (comptime @hasDecl(T, "named_on_core") and @hasField(T, "uid")) try f(c, it.uid, if (comptime @hasField(T, "name")) &it.name else null);
+                if (comptime @hasDecl(T, "named_on_core") and @hasField(T, "id")) try f(c, it.id, if (comptime @hasField(T, "name")) &it.name else null);
             }
         }.g;
         for (m.spaces.items) |*sp| {
@@ -4641,8 +4564,8 @@ pub const Model = struct {
         if (uid == .none) return;
         const lg = &m.logic.s;
         if (lg.layerOf(uid)) |cur| {
-            if (lg.spaceOfLayer(cur) == sp.uid) return;
-            const to = (sp.layers.items[sp.layerIndex(.none) orelse return]).uid;
+            if (lg.spaceOfLayer(cur) == sp.id) return;
+            const to = (sp.layers.items[sp.layerIndex(.none) orelse return]).id;
             lg.move(m.a(), uid, to, @intCast(lg.membersOf(to).?.len())) catch |e| return logicFailed(e);
             return;
         }
@@ -4668,7 +4591,7 @@ pub const Model = struct {
     /// The layer panel `pi` is on (`.none`: the base layer).
     pub fn panelLayer(m: *const Model, pi: usize) ObjectId {
         const pn = m.panels.items[pi];
-        return m.layerOf(m.spaceIndex(pn.space) orelse return .none, pn.uid);
+        return m.layerOf(m.spaceIndex(pn.space) orelse return .none, pn.id);
     }
 
     /// Puts object `uid` of space `space` on layer `layer` (`.none`: the
@@ -4676,7 +4599,7 @@ pub const Model = struct {
     fn putOnLayer(m: *Model, space: usize, uid: CoreId, layer: ObjectId) Allocator.Error!void {
         const sp = &m.spaces.items[space];
         const li = sp.layerIndex(layer) orelse return;
-        const to = sp.layers.items[li].uid;
+        const to = sp.layers.items[li].id;
         const lg = &m.logic.s;
         const cur = lg.layerOf(uid) orelse return; // new: added from its field
         if (cur == to or lg.spaceOfLayer(to) == null) return;
@@ -4688,12 +4611,12 @@ pub const Model = struct {
     pub fn layersFromLogic(m: *Model) void {
         const lg = &m.logic.s;
         for (m.spaces.items) |*sp| {
-            const seq = lg.layersOf(sp.uid) orelse continue;
+            const seq = lg.layersOf(sp.id) orelse continue;
             // Its layers in the store's order; any it lacks stay above.
             var at: usize = 0;
             for (0..seq.len()) |i| {
                 const want = seq.at(@intCast(i));
-                for (sp.layers.items[at..], at..) |l, k| if (l.uid == want) {
+                for (sp.layers.items[at..], at..) |l, k| if (l.id == want) {
                     std.mem.swap(Layer, &sp.layers.items[at], &sp.layers.items[k]);
                     at += 1;
                     break;
@@ -4704,7 +4627,7 @@ pub const Model = struct {
 
     fn layerFor(sp: *const Space, uid: ?CoreId) ObjectId {
         const u = uid orelse return .none;
-        for (sp.layers.items) |l| if (l.uid == u) return if (l.id == sp.base_layer) .none else l.id;
+        for (sp.layers.items) |l| if (l.id == u) return if (l.id == sp.base_layer) .none else l.id;
         return .none;
     }
 
@@ -4716,11 +4639,11 @@ pub const Model = struct {
         for (m.spaces.items, 0..) |*sp, si| {
             inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
                 if (comptime isItemList(ftype)) {
-                    for (@field(sp, fname).items) |*it| try m.logic.fallback.put(al, it.uid, .{ .extent = m.extentIn(si, it) });
+                    for (@field(sp, fname).items) |*it| try m.logic.fallback.put(al, it.id, .{ .extent = m.extentIn(si, it) });
                 }
             }
         }
-        for (m.panels.items) |*pn| try m.logic.fallback.put(al, pn.uid, .{ .extent = m.extentIn(m.spaceIndex(pn.space) orelse 0, pn) });
+        for (m.panels.items) |*pn| try m.logic.fallback.put(al, pn.id, .{ .extent = m.extentIn(m.spaceIndex(pn.space) orelse 0, pn) });
     }
 
     /// Where an app that draws what the model alone cannot measure (an
@@ -4737,7 +4660,7 @@ pub const Model = struct {
     /// of those gives is `everywhere` (docs/data-model.md lists them).
     fn extentIn(m: *const Model, space: usize, it: anytype) Extent {
         const T = @TypeOf(it.*);
-        if (extent_hook) |h| if (h(m, space, it.uid)) |b| if (!b.isEmpty()) return .of(b);
+        if (extent_hook) |h| if (h(m, space, it.id)) |b| if (!b.isEmpty()) return .of(b);
         const inf = std.math.inf(f64);
         if (T == RefPlane) {
             var b: geom.Box = .empty;
@@ -4750,7 +4673,7 @@ pub const Model = struct {
         }
         if (T == Grid) {
             const gi = for (m.spaces.items[space].grids.items, 0..) |g, k| {
-                if (g.uid == it.uid) break k;
+                if (g.id == it.id) break k;
             } else return .everywhere;
             var b: geom.Box = .empty;
             for (0..it.instances.items.len) |ii| if (m.instanceBox(.{ .space = space }, gi, ii)) |ib| {
@@ -4772,7 +4695,7 @@ pub const Model = struct {
             .y1 = .{ .at = .ofMm(inf) },
         };
         if (T == Guide) {
-            const at = m.placeOf(it.uid);
+            const at = m.placeOf(it.id);
             const c = @cos(it.angle * std.math.pi / 180.0);
             const sn = @sin(it.angle * std.math.pi / 180.0);
             const flat = @abs(sn) < 1e-12;
@@ -4836,7 +4759,7 @@ pub const Model = struct {
     }
 
     fn applyPendingMove(m: *Model, it: anytype) bool {
-        const fb = m.logic.fallback.getPtr(it.uid) orelse return false;
+        const fb = m.logic.fallback.getPtr(it.id) orelse return false;
         if (fb.moved.isZero()) return false;
         const d = fb.moved.mm();
         const T = @TypeOf(it.*);
@@ -4844,8 +4767,8 @@ pub const Model = struct {
             it.at = .{ .x = it.at.x + d.x, .y = it.at.y + d.y };
         } else if (comptime @hasField(T, "origin") and @FieldType(T, "origin") == geom.Point) {
             it.origin = .{ .x = it.origin.x + d.x, .y = it.origin.y + d.y };
-        } else if (m.logic.places.get(it.uid)) |at| {
-            m.setPlace(it.uid, .{ .x = at.x + d.x, .y = at.y + d.y }) catch return false;
+        } else if (m.logic.places.get(it.id)) |at| {
+            m.setPlace(it.id, .{ .x = at.x + d.x, .y = at.y + d.y }) catch return false;
         } else return false; // no position of its own to move: kept
         fb.moved = .{};
         return true;
@@ -4853,7 +4776,7 @@ pub const Model = struct {
 
     fn addToLogic(m: *Model, al: Allocator, sp: *const Space, on: ObjectId, uid: CoreId, kind: LogicKind) Allocator.Error!void {
         const li = sp.layerIndex(on) orelse sp.layerIndex(.none) orelse return;
-        const layer = sp.layers.items[li].uid;
+        const layer = sp.layers.items[li].id;
         const n = (m.logic.s.membersOf(layer) orelse return).len();
         m.logic.s.add(al, layer, n, uid, kind) catch |e| return logicFailed(e);
     }
@@ -4870,7 +4793,7 @@ pub const Model = struct {
     fn isItemList(comptime T: type) bool {
         if (@typeInfo(T) != .@"struct" or !@hasField(T, "items") or !@hasField(T, "capacity")) return false;
         const It = @typeInfo(@FieldType(T, "items")).pointer.child;
-        return It != Layer and @typeInfo(It) == .@"struct" and @hasField(It, "uid");
+        return It != Layer and @typeInfo(It) == .@"struct" and @hasField(It, "id");
     }
 
     pub fn newId(m: *Model) ObjectId {
@@ -4914,12 +4837,11 @@ pub const Model = struct {
         if (m.sheetToRead(sheet) == null) return error.NoSuchObject;
         if (!(width > 0)) return error.BadSize;
         const id = m.newId();
-        const uid = CoreId.fresh();
+        const uid = id;
         try m.setPlace(uid, origin);
         try m.setName(uid, name);
         try m.tableList(parent).append(m.a(), .{
             .id = id,
-            .uid = uid,
             .width = width,
             .table = .{ .name = "", .pen = pen },
             .source = .{ .sheet = sheet },
@@ -4933,13 +4855,13 @@ pub const Model = struct {
     pub fn setCanvasTable(m: *Model, parent: Parent, id: ObjectId, to: CanvasTable, origin: geom.Point, name: []const u8) Error!void {
         const al = m.a();
         for (m.tableList(parent).items) |*t| if (t.id == id) {
-            const uid = t.uid;
+            const uid = t.id;
             t.* = to;
-            t.uid = uid;
-            if (t.uid == .none) _ = try m.giveUids();
-            try m.setPlace(t.uid, origin);
+            t.id = uid;
+            if (t.id == .none) _ = try m.giveUids();
+            try m.setPlace(t.id, origin);
             t.id = id;
-            try m.setName(t.uid, name);
+            try m.setName(t.id, name);
             t.table.columns = try al.dupe(TableColumn, to.table.columns);
             t.table.rows = try al.dupe(f64, to.table.rows);
             t.alignments = try al.dupe(Align, to.alignments);
@@ -5524,7 +5446,7 @@ pub const Model = struct {
             switch (loc) {
                 .panel => |pi| {
                     const o = m.posOf(m.panels.items[pi]);
-                    try m.setPlace(m.panels.items[pi].uid, .{ .x = o.x + dx, .y = o.y + dy });
+                    try m.setPlace(m.panels.items[pi].id, .{ .x = o.x + dx, .y = o.y + dy });
                 },
                 .art => |l| {
                     const at = &m.panels.items[l.panel].art.items[l.index].at;
@@ -5533,7 +5455,7 @@ pub const Model = struct {
                 .region => |l| {
                     const rg = m.regionsIn(l.parent)[l.index];
                     const o = m.posOf(rg);
-                    try m.setPlace(rg.uid, .{ .x = o.x + dx, .y = o.y + dy });
+                    try m.setPlace(rg.id, .{ .x = o.x + dx, .y = o.y + dy });
                 },
             }
         }
@@ -5759,20 +5681,19 @@ pub const Model = struct {
     /// new ID.
     fn copyRegion(m: *Model, r: TileRegion) Error!TileRegion {
         var c = r;
-        c.id = m.newId();
         // A copy has a flow of its own, with a copy of what the track's
         // flow holds when the track starts it (copies of a whole panel are
         // rejoined by `copyPanel`).
         const src = m.trackById(r.id);
         const own: []const Item = if (src) |t| m.ownItems(t.parent, t.region) else &.{};
         const src_flow: ?Flow = if (src) |t| (if (m.trackFlow(t.parent, t.region)) |f| f.* else null) else null;
-        // A core ID of its own (a copy is a new object), and a flow of its
+        // An ID of its own (a copy is a new object), and a flow of its
         // own running through it.
-        c.uid = CoreId.fresh();
-        try m.setPlace(c.uid, m.posOf(r));
-        try m.setName(c.uid, m.nameOf(r));
+        c.id = m.newId();
+        try m.setPlace(c.id, m.posOf(r));
+        try m.setName(c.id, m.nameOf(r));
         const fi = try m.newFlow(m.nameOf(r), .none);
-        try m.flowPutTrack(fi, 0, c.id, c.uid);
+        try m.flowPutTrack(fi, 0, c.id, c.id);
         c.flow = m.flows.items[fi].id;
         if (src_flow) |f| {
             m.flows.items[fi].indent = f.indent;
@@ -5826,7 +5747,7 @@ pub const Model = struct {
                 if (id == r.id) continue;
                 const n = m.regionIndex(.{ .panel = pi }, id) orelse continue;
                 const gone = c.regions.items[n].flow;
-                try m.flowPutTrack(into, m.flows.items[into].tracks.items.len, c.regions.items[n].id, c.regions.items[n].uid);
+                try m.flowPutTrack(into, m.flows.items[into].tracks.items.len, c.regions.items[n].id, c.regions.items[n].id);
                 c.regions.items[n].flow = m.flows.items[into].id;
                 if (m.flowIndex(gone)) |gi| _ = m.flows.orderedRemove(gi);
             }
@@ -5869,9 +5790,8 @@ pub const Model = struct {
         if (!m.gripsSheet(panel.box(origin))) return error.OffSheet;
         var p = panel;
         p.id = m.newId();
-        p.uid = CoreId.fresh();
-        try m.setPlace(p.uid, origin);
-        try m.setName(p.uid, name);
+        try m.setPlace(p.id, origin);
+        try m.setName(p.id, name);
         p.regions = .empty;
         p.art = .empty;
         // On a canvas, a panel given no space goes on the canvas.
@@ -5943,8 +5863,8 @@ pub const Model = struct {
         const p = m.panels.items[panel];
         if (!m.gripsSheet(p.box(origin))) return error.OffSheet;
         const was = m.posOf(p);
-        if (p.uid == .none) _ = try m.giveUids();
-        try m.setPlace(m.panels.items[panel].uid, origin);
+        if (p.id == .none) _ = try m.giveUids();
+        try m.setPlace(m.panels.items[panel].id, origin);
         const dx = origin.x - was.x;
         const dy = origin.y - was.y;
         // Its own construction goes with it, and the shapes drawn on it.
@@ -5962,7 +5882,7 @@ pub const Model = struct {
             if (g.sketch == .none) continue;
             for (m.spaces.items[space].sketch_views.items) |*v| if (v.sketch == g.sketch) {
                 const vat = m.posOf(v);
-                try m.setPlace(v.uid, .{ .x = vat.x + origin.x - was.x, .y = vat.y + origin.y - was.y });
+                try m.setPlace(v.id, .{ .x = vat.x + origin.x - was.x, .y = vat.y + origin.y - was.y });
             };
         };
         m.revision += 1;
@@ -6140,7 +6060,7 @@ pub const Model = struct {
     /// Layer `index` of space `space`'s look (`LogicStore.looks`).
     pub fn layerLook(m: *const Model, space: usize, index: usize) LayerLook {
         const l = m.spaces.items[space].layers.items[index];
-        return m.logic.looks.get(l.uid) orelse .{};
+        return m.logic.looks.get(l.id) orelse .{};
     }
 
     /// The look of the layer `id` names in space `space` (`.none`: its
@@ -6159,7 +6079,7 @@ pub const Model = struct {
         if (!(look.opacity >= 0 and look.opacity <= 1)) return error.BadSize;
         if (!std.mem.eql(u8, name, m.nameOf(list[index]))) try m.nameItem(&list[index], name);
         _ = try m.giveUids();
-        m.logic.looks.set(m.a(), list[index].uid, look) catch |e| switch (e) {
+        m.logic.looks.set(m.a(), list[index].id, look) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             else => return error.NoSuchLayer,
         };
@@ -6173,8 +6093,8 @@ pub const Model = struct {
         if (index >= list.len) return error.NoSuchLayer;
         const to = if (up) index + 1 else if (index == 0) return index else index - 1;
         if (to >= list.len) return index;
-        if (m.logic.s.spaceOfLayer(list[index].uid) != null)
-            m.logic.s.moveLayer(m.a(), list[index].uid, @intCast(to)) catch |e| return logicFailed(e);
+        if (m.logic.s.spaceOfLayer(list[index].id) != null)
+            m.logic.s.moveLayer(m.a(), list[index].id, @intCast(to)) catch |e| return logicFailed(e);
         std.mem.swap(Layer, &list[index], &list[to]);
         m.revision += 1;
         return to;
@@ -6190,7 +6110,7 @@ pub const Model = struct {
         if (base and (sp.regions.items.len > 0 or sp.grids.items.len > 0)) return true;
         // Anything the store has on it, of any kind (one this Graven does
         // not know too).
-        const ms = m.logic.s.membersOf(sp.layers.items[index].uid) orelse return false;
+        const ms = m.logic.s.membersOf(sp.layers.items[index].id) orelse return false;
         return ms.len() > 0;
     }
 
@@ -6211,7 +6131,7 @@ pub const Model = struct {
     pub fn setPanelLayer(m: *Model, panel: usize, layer: ObjectId) Error!void {
         const p = &m.panels.items[panel];
         if (m.spaces.items[m.spaceOf(panel)].layerIndex(layer) == null) return error.NoSuchLayer;
-        try m.putOnLayer(m.spaceOf(panel), p.uid, layer);
+        try m.putOnLayer(m.spaceOf(panel), p.id, layer);
         m.revision += 1;
     }
 
@@ -6249,8 +6169,7 @@ pub const Model = struct {
         try m.setPlace(uid, .{ .x = box.x0, .y = box.y0 });
         try m.setName(uid, name);
         try list.append(m.a(), .{
-            .id = m.newId(),
-            .uid = uid,
+            .id = uid,
             .w = box.x1 - box.x0,
             .h = box.y1 - box.y0,
             .px_w = px_w,
@@ -6258,7 +6177,7 @@ pub const Model = struct {
             .data = try m.a().dupe(u8, data),
             .format = format,
         });
-        try m.admit(space, &list.items[list.items.len - 1].uid, layer);
+        try m.admit(space, &list.items[list.items.len - 1].id, layer);
         m.revision += 1;
         return list.items.len - 1;
     }
@@ -6270,11 +6189,11 @@ pub const Model = struct {
         if (!(w > 0)) return error.BadSize;
         if (m.spaces.items[space].layerIndex(layer) == null) return error.NoSuchLayer;
         const im = &list[index];
-        if (im.uid == .none) _ = try m.giveUids();
-        try m.setPlace(im.uid, at);
+        if (im.id == .none) _ = try m.giveUids();
+        try m.setPlace(im.id, at);
         im.h = w * @as(f64, @floatFromInt(im.px_h)) / @as(f64, @floatFromInt(im.px_w));
         im.w = w;
-        try m.putOnLayer(space, im.uid, layer);
+        try m.putOnLayer(space, im.id, layer);
         m.revision += 1;
     }
 
@@ -6296,7 +6215,7 @@ pub const Model = struct {
         var deg = @mod(angle, 180);
         if (deg < 0) deg += 180;
         const uid = CoreId.fresh();
-        try list.append(m.a(), .{ .id = m.newId(), .uid = uid, .angle = deg });
+        try list.append(m.a(), .{ .id = uid, .angle = deg });
         try m.nameItem(&list.items[list.items.len - 1], name);
         try m.setPlace(uid, at);
         m.revision += 1;
@@ -6311,8 +6230,8 @@ pub const Model = struct {
         if (index >= list.len) return error.NoSuchItem;
         if (!std.math.isFinite(angle) or !std.math.isFinite(at.x) or !std.math.isFinite(at.y)) return error.BadSize;
         const g = &list[index];
-        if (g.uid == .none) _ = try m.giveUids();
-        try m.setPlace(g.uid, at);
+        if (g.id == .none) _ = try m.giveUids();
+        try m.setPlace(g.id, at);
         g.lock = lock;
         var deg = @mod(angle, 180);
         if (deg < 0) deg += 180;
@@ -6346,13 +6265,12 @@ pub const Model = struct {
         try m.setPlace(uid, at);
         try m.setName(uid, m.nameOf(f));
         try list.append(m.a(), .{
-            .id = m.newId(),
-            .uid = uid,
+            .id = uid,
             .figure = f.id,
             .w = w,
             .h = w * fb.height() / fb.width(),
         });
-        try m.admit(space, &list.items[list.items.len - 1].uid, layer);
+        try m.admit(space, &list.items[list.items.len - 1].id, layer);
         m.revision += 1;
         return list.items.len - 1;
     }
@@ -6368,11 +6286,11 @@ pub const Model = struct {
         const fp = &list[index];
         fp.h = if (fp.w > 0) w * fp.h / fp.w else fp.h;
         fp.w = w;
-        if (fp.uid == .none) _ = try m.giveUids();
-        try m.setPlace(fp.uid, at);
+        if (fp.id == .none) _ = try m.giveUids();
+        try m.setPlace(fp.id, at);
         const remake = fp.margin != margin;
         fp.margin = margin;
-        try m.putOnLayer(space, fp.uid, layer);
+        try m.putOnLayer(space, fp.id, layer);
         if (remake and fp.border.kind == .dubins) if (m.figureIndex(fp.figure)) |fi| {
             fp.border.path = try m.figureWrap(fi, fp.w, fp.margin, fp.border.radius);
             fp.border.made_w = fp.w;
@@ -6459,7 +6377,7 @@ pub const Model = struct {
         try m.nameItem(&m.sketches.items[m.sketches.items.len - 1], name);
         const vuid = CoreId.fresh();
         try m.setPlace(vuid, at);
-        try m.spaces.items[space].sketch_views.append(m.a(), .{ .id = m.newId(), .uid = vuid, .sketch = id });
+        try m.spaces.items[space].sketch_views.append(m.a(), .{ .id = vuid, .sketch = id });
         m.revision += 1;
         return m.sketches.items.len - 1;
     }
@@ -6515,15 +6433,15 @@ pub const Model = struct {
         const list = &m.spaces.items[space].sketch_views;
         const vuid = CoreId.fresh();
         try m.setPlace(vuid, at);
-        try list.append(m.a(), .{ .id = m.newId(), .uid = vuid, .sketch = sk.id });
+        try list.append(m.a(), .{ .id = vuid, .sketch = sk.id });
         m.revision += 1;
         return list.items.len - 1;
     }
 
     pub fn moveSketchView(m: *Model, space: usize, view: usize, at: geom.Point) Error!void {
         const v = try m.sketchView(space, view);
-        if (v.uid == .none) _ = try m.giveUids();
-        try m.setPlace(v.uid, at);
+        if (v.id == .none) _ = try m.giveUids();
+        try m.setPlace(v.id, at);
         m.revision += 1;
     }
 
@@ -6921,9 +6839,9 @@ pub const Model = struct {
         var k: usize = 2;
         while (m.placedModelByName(n) != null) : (k += 1) n = std.fmt.bufPrint(&buf, "{s} {d}", .{ name, k }) catch return error.BadValue;
         const id = m.newId();
-        const uid = CoreId.fresh();
+        const uid = id;
         try m.setPlace(uid, at);
-        try m.spaces.items[space].models.append(al, .{ .id = id, .uid = uid, .reference = reference, .turn = turn, .foot = foot });
+        try m.spaces.items[space].models.append(al, .{ .id = id, .reference = reference, .turn = turn, .foot = foot });
         try m.nameItem(&m.spaces.items[space].models.items[m.spaces.items[space].models.items.len - 1], n);
         m.revision += 1;
         return id;
@@ -6933,7 +6851,7 @@ pub const Model = struct {
     pub fn setPlacedModelLayer(m: *Model, id: ObjectId, layer: ObjectId) Error!void {
         for (m.spaces.items, 0..) |*sp, si| for (sp.models.items) |x| if (x.id == id) {
             if (sp.layerIndex(layer) == null) return error.NoSuchLayer;
-            try m.putOnLayer(si, x.uid, layer);
+            try m.putOnLayer(si, x.id, layer);
             m.revision += 1;
             return;
         };
@@ -6951,8 +6869,8 @@ pub const Model = struct {
         c.turn = p.turn;
         c.foot = p.foot;
         cur.* = c;
-        if (cur.uid == .none) _ = try m.giveUids();
-        try m.setPlace(m.placedModelPtr(id).?.uid, at);
+        if (cur.id == .none) _ = try m.giveUids();
+        try m.setPlace(m.placedModelPtr(id).?.id, at);
         m.revision += 1;
     }
 
@@ -7285,9 +7203,8 @@ pub const Model = struct {
         const edge = (try m.sketchEdge(m.sketches.items[si].used(), true, m.sketchFigure(v.sketch) != null)) orelse return error.NotEnclosed;
         var edge_art = edge.art;
         edge_art.id = m.newId();
-        p.uid = CoreId.fresh();
-        try m.setName(p.uid, name);
-        try m.setPlace(p.uid, .{ .x = m.posOf(v).x + edge.min.x, .y = m.posOf(v).y + edge.min.y });
+        try m.setName(p.id, name);
+        try m.setPlace(p.id, .{ .x = m.posOf(v).x + edge.min.x, .y = m.posOf(v).y + edge.min.y });
         p.w = edge.w;
         p.h = edge.h;
         p.edge = edge_art;
@@ -7313,7 +7230,7 @@ pub const Model = struct {
             if (!inside.box(outer, off, rg.bounds(m.posOf(rg)))) continue;
             const moved = src.regions.orderedRemove(i);
             const mo = m.posOf(moved);
-            try m.setPlace(moved.uid, .{ .x = mo.x + d.x, .y = mo.y + d.y });
+            try m.setPlace(moved.id, .{ .x = mo.x + d.x, .y = mo.y + d.y });
             try p.regions.insert(m.a(), 0, moved);
         }
         for (p.regions.items) |x| m.forget(x.id);
@@ -7326,10 +7243,10 @@ pub const Model = struct {
                 try p.grids.insert(m.a(), 0, src.grids.orderedRemove(gi));
             }
         }
-        const on = m.layerOf(space, v.uid);
+        const on = m.layerOf(space, v.id);
         _ = m.spaces.items[space].sketch_views.orderedRemove(view);
         try m.panels.append(m.a(), p);
-        try m.admit(space, &m.panels.items[m.panels.items.len - 1].uid, on);
+        try m.admit(space, &m.panels.items[m.panels.items.len - 1].id, on);
         try m.syncSketchPanelInk(m.panels.items.len - 1);
         m.revision += 1;
         return m.panels.items.len - 1;
@@ -7888,8 +7805,7 @@ pub const Model = struct {
         try m.setPlace(puid, .{ .x = b.x0, .y = b.y0 });
         try m.setName(puid, name);
         try m.panels.append(m.a(), .{
-            .id = m.newId(),
-            .uid = puid,
+            .id = puid,
             .default_name = true,
             .space = m.spaces.items[space].id,
             .w = b.width(),
@@ -9187,7 +9103,7 @@ pub const Model = struct {
         const owned = try m.a().dupe(u8, name);
         sc.name = owned;
         for (0..m.parentCount()) |k| for (m.regionsIn(m.parentAt(k))) |*r| {
-            if (r.caption == id) try m.setName(r.uid, owned);
+            if (r.caption == id) try m.setName(r.id, owned);
         };
         m.revision += 1;
     }
@@ -9267,7 +9183,7 @@ pub const Model = struct {
                     break :blk k;
                 };
                 const r = &m.regionsIn(parent)[ri];
-                if (m.posOf(r).x != origin.x or m.posOf(r).y != origin.y) try m.setPlace(r.uid, origin);
+                if (m.posOf(r).x != origin.x or m.posOf(r).y != origin.y) try m.setPlace(r.id, origin);
                 // Its text: the base track's (text and breaks; no tiles),
                 // unless edited here, which makes it its own; emptied, it
                 // follows the base again.
@@ -9464,7 +9380,7 @@ pub const Model = struct {
                     };
                     const r = &m.regionsIn(u.parent)[ri];
                     if (m.posOf(r).x != origin.x or m.posOf(r).y != origin.y or r.turn != spot.turn) {
-                        try m.setPlace(r.uid, origin);
+                        try m.setPlace(r.id, origin);
                         r.turn = spot.turn;
                         m.revision += 1;
                     }
@@ -12098,11 +12014,11 @@ pub const Model = struct {
         const d: geom.Point = .{ .x = m.posOf(p).x - origin.x, .y = m.posOf(p).y - origin.y };
         for (p.regions.items) |rg| {
             const ro = m.posOf(rg);
-            try m.setPlace(rg.uid, .{ .x = ro.x + d.x, .y = ro.y + d.y });
+            try m.setPlace(rg.id, .{ .x = ro.x + d.x, .y = ro.y + d.y });
         }
         for (p.art.items) |*pa| pa.at = .{ .x = pa.at.x + d.x, .y = pa.at.y + d.y };
         for (p.tiles.items) |*pt| pt.at = .{ .x = pt.at.x + d.x, .y = pt.at.y + d.y };
-        try m.setPlace(p.uid, origin);
+        try m.setPlace(p.id, origin);
         p.w = edge.w;
         p.h = edge.h;
         // A shape's sizes as typed, not as solved to the last bit (62, not
@@ -12110,7 +12026,7 @@ pub const Model = struct {
         if (p.construction != null) {
             p.w = cleanMm(p.w);
             p.h = cleanMm(p.h);
-        { const po = m.posOf(p.*); try m.setPlace(p.uid, .{ .x = cleanMm(po.x), .y = cleanMm(po.y) }); }
+        { const po = m.posOf(p.*); try m.setPlace(p.id, .{ .x = cleanMm(po.x), .y = cleanMm(po.y) }); }
         }
         // A shape that is its box (a rectangle, level) keeps no edge: its
         // box is its outline, as a plain panel's was.
@@ -12685,7 +12601,7 @@ pub const Model = struct {
                     try out.append(gpa, .{ .space = si, .layer = li, .kind = .blend_ignored });
             }
             for (sp.images.items, 0..) |im, ii| {
-                const li = sp.layerIndex(m.layerOf(si, im.uid)) orelse continue;
+                const li = sp.layerIndex(m.layerOf(si, im.id)) orelse continue;
                 if (m.layerLook(si, li).output == .print and im.dpi() < min_print_dpi)
                     try out.append(gpa, .{ .space = si, .layer = li, .kind = .low_resolution, .image = ii });
             }
@@ -12705,7 +12621,7 @@ pub const Model = struct {
         const list = &m.spaces.items[host].views;
         const uid = CoreId.fresh();
         try m.setPlace(uid, at);
-        try list.append(m.a(), .{ .id = m.newId(), .uid = uid, .source = m.spaces.items[source].id, .scale = scale });
+        try list.append(m.a(), .{ .id = uid, .source = m.spaces.items[source].id, .scale = scale });
         try m.nameItem(&list.items[list.items.len - 1], name);
         m.revision += 1;
         return list.items.len - 1;
@@ -12724,8 +12640,8 @@ pub const Model = struct {
     pub fn moveView(m: *Model, host: usize, index: usize, at: geom.Point) Error!void {
         const list = m.spaces.items[host].views.items;
         if (index >= list.len) return error.NoSuchItem;
-        if (list[index].uid == .none) _ = try m.giveUids();
-        try m.setPlace(list[index].uid, at);
+        if (list[index].id == .none) _ = try m.giveUids();
+        try m.setPlace(list[index].id, at);
         m.revision += 1;
     }
 
@@ -12786,15 +12702,15 @@ pub const Model = struct {
             took = m.newId();
             const on = m.panelLayer(panel);
             const views = &m.spaces.items[space].sketch_views;
-            const vuid = CoreId.fresh();
+            const vuid = took;
             try m.setPlace(vuid, p.sketch_at);
-            try views.append(m.a(), .{ .id = took, .uid = vuid, .sketch = p.sketch });
-            try m.admit(space, &views.items[views.items.len - 1].uid, on);
+            try views.append(m.a(), .{ .id = took, .sketch = p.sketch });
+            try m.admit(space, &views.items[views.items.len - 1].id, on);
         }
         const dst = &m.spaces.items[space];
         for (p.regions.items) |r| {
             const ro = m.posOf(r);
-            try m.setPlace(r.uid, .{ .x = ro.x + d.x, .y = ro.y + d.y });
+            try m.setPlace(r.id, .{ .x = ro.x + d.x, .y = ro.y + d.y });
             try dst.regions.append(m.a(), r);
         }
         if (took != .none) m.replaceMember(p.id, took) else m.forget(p.id);
@@ -12940,9 +12856,8 @@ pub const Model = struct {
         if (!(region.pitch > 0 and region.w > 0 and region.h > 0)) return error.BadSize;
         var r = region;
         r.id = m.newId();
-        r.uid = CoreId.fresh();
-        try m.setPlace(r.uid, origin);
-        try m.setName(r.uid, name);
+        try m.setPlace(r.id, origin);
+        try m.setName(r.id, name);
         r.path = .empty;
         // A track is one line: one thickness across.
         if (r.kind == .track) {
@@ -13098,14 +13013,14 @@ pub const Model = struct {
         // Its own name gives way, and numbers follow its stem (Rows1 →
         // Rows1, Rows2 …; keys → keys1, keys2 …).
         const stem = std.mem.trimEnd(u8, names.identifier(&ib, base, "Track"), "0123456789");
-        try m.setName(m.regionsIn(parent)[region].uid, "");
+        try m.setName(m.regionsIn(parent)[region].id, "");
         for (origins, 0..) |o, k| {
             const name = m.freshName(&name_buf, m.containerOf(parent), stem);
             if (k == 0) {
                 const r = &m.regionsIn(parent)[region];
                 r.kind = .track;
-                try m.setName(r.uid, name);
-                try m.setPlace(r.uid, o);
+                try m.setName(r.id, name);
+                try m.setPlace(r.id, o);
                 if (r.major() == .row) r.h = 1 else r.w = 1;
                 r.path = .empty;
                 continue;
@@ -13146,7 +13061,7 @@ pub const Model = struct {
         const uids = try m.a().alloc(CoreId, ids.len);
         for (ids, uids) |id, *u| {
             const t = m.trackById(id) orelse return error.NoSuchObject;
-            u.* = m.trackPtr(t).uid;
+            u.* = m.trackPtr(t).id;
         }
         f.order.s.insert(m.a(), @intCast(at), uids) catch |e| return switch (e) {
             error.OutOfMemory => error.OutOfMemory,
@@ -13179,7 +13094,7 @@ pub const Model = struct {
         var by_uid: std.AutoHashMapUnmanaged(CoreId, ObjectId) = .empty;
         defer by_uid.deinit(m.arena.child_allocator);
         for (0..m.parentCount()) |i| for (m.regionsIn(m.parentAt(i))) |r| {
-            if (r.uid != .none) try by_uid.put(m.arena.child_allocator, r.uid, r.id);
+            if (r.id != .none) try by_uid.put(m.arena.child_allocator, r.id, r.id);
         };
         for (m.flows.items) |*f| {
             f.tracks = .empty;
@@ -13633,7 +13548,7 @@ pub const Model = struct {
             const vuid = CoreId.fresh();
             try m.setPlace(vuid, .{ .x = x, .y = 0 });
             try m.setName(vuid, std.fmt.bufPrint(&nb, "Page {d}", .{number}) catch "Page");
-            try m.spaces.items[si].views.append(m.a(), .{ .id = m.newId(), .uid = vuid, .source = m.spaces.items[pi].id, .window = b });
+            try m.spaces.items[si].views.append(m.a(), .{ .id = vuid, .source = m.spaces.items[pi].id, .window = b });
         }
         m.revision += 1;
     }
@@ -14361,7 +14276,7 @@ pub const Model = struct {
             if (was.bounds.isEmpty() or !(was.bounds.width() > 0) or now.bounds.isEmpty()) continue;
             const k = fp.w / was.bounds.width();
             const fat = m.posOf(fp);
-            try m.setPlace(fp.uid, .{ .x = fat.x + (now.bounds.x0 - was.bounds.x0) * k, .y = fat.y + (now.bounds.y0 - was.bounds.y0) * k });
+            try m.setPlace(fp.id, .{ .x = fat.x + (now.bounds.x0 - was.bounds.x0) * k, .y = fat.y + (now.bounds.y0 - was.bounds.y0) * k });
             fp.w = @max(1e-6, now.bounds.width() * k);
             fp.h = now.bounds.height() * k;
             if (fp.border.kind == .dubins) {
@@ -14554,7 +14469,7 @@ pub const Model = struct {
         if (!(style.radius > 0) or !(style.lead >= 0) or !std.math.isFinite(style.radius) or !std.math.isFinite(style.lead)) return error.BadValue;
         if (style.stroke != .none and m.strokeStyleIndex(style.stroke) == null) return error.NoSuchStyle;
         var st = style;
-        st.uid = m.connector_styles.items[i].uid;
+        st.id = m.connector_styles.items[i].id;
         m.connector_styles.items[i] = st;
         try m.syncSketchFigures(.none);
         m.revision += 1;
@@ -14781,7 +14696,6 @@ pub const Model = struct {
         try checkFill(style);
         var st = style;
         st.id = m.newId();
-        st.uid = .none;
         try m.fill_styles.append(m.a(), st);
         try m.nameItem(&m.fill_styles.items[m.fill_styles.items.len - 1], name);
         m.revision += 1;
@@ -14794,7 +14708,6 @@ pub const Model = struct {
         try checkFill(style);
         var st = style;
         st.id = id;
-        st.uid = m.fill_styles.items[i].uid;
         st.slot = try m.a().dupe(u8, style.slot);
         // A colour given as a value lets go of the named colour.
         if (!std.meta.eql(m.fill_styles.items[i].color, style.color)) st.colour = .none;
@@ -15182,8 +15095,8 @@ pub const Model = struct {
         const was = m.stroke_styles.items[i];
         // A colour typed as a value lets go of the named colour.
         const keep = if (std.meta.eql(was.stroke.color, stroke.color)) was.colour else .none;
-        m.stroke_styles.items[i] = .{ .id = id, .uid = was.uid, .stroke = try m.ownStroke(stroke), .colour = keep };
-        try m.setName(was.uid, name);
+        m.stroke_styles.items[i] = .{ .id = id, .stroke = try m.ownStroke(stroke), .colour = keep };
+        try m.setName(was.id, name);
         try m.syncSketchFigures(.none);
         m.revision += 1;
     }
@@ -15346,7 +15259,6 @@ pub const Model = struct {
     pub fn addParagraphStyle(m: *Model, name: []const u8, style: ParagraphStyle) Error!ParaId {
         try checkParagraph(style);
         var s = style;
-        s.uid = .none;
         s.id = m.newId();
         try m.paragraph_styles.append(m.a(), s);
         try m.nameItem(&m.paragraph_styles.items[m.paragraph_styles.items.len - 1], name);
@@ -15360,7 +15272,6 @@ pub const Model = struct {
         const i = m.paraIndex(id) orelse return error.NoSuchStyle;
         try checkParagraph(style);
         var s = style;
-        s.uid = m.paragraph_styles.items[i].uid;
         s.id = id;
         m.paragraph_styles.items[i] = s;
         m.revision += 1;
@@ -15574,7 +15485,7 @@ pub const Model = struct {
         // A caption's track is the caption: renamed with it.
         const cap = m.regionsIn(parent)[region].caption;
         if (cap != .none and m.captionWithId(cap) != null) return m.renameCaption(cap, name);
-        try m.setName(m.regionsIn(parent)[region].uid, name);
+        try m.setName(m.regionsIn(parent)[region].id, name);
         m.revision += 1;
     }
 
@@ -16357,7 +16268,7 @@ pub const Model = struct {
     pub fn moveRegion(m: *Model, parent: Parent, region: usize, origin: geom.Point) Error!void {
         if (!m.hasParent(parent) or region >= m.regionsIn(parent).len) return error.NoSuchItem;
         // Its bends are along and across it: they move with it.
-        try m.setPlace(m.regionsIn(parent)[region].uid, origin);
+        try m.setPlace(m.regionsIn(parent)[region].id, origin);
         m.revision += 1;
     }
 
@@ -16932,7 +16843,6 @@ pub const Model = struct {
     pub fn addPrototype(m: *Model, name: []const u8, p: TilePrototype) Error!PrototypeId {
         var copy = try m.dupePrototype(p);
         copy.id = m.newId();
-        copy.uid = .none;
         try m.prototypes.append(m.a(), copy);
         try m.nameItem(&m.prototypes.items[m.prototypes.items.len - 1], name);
         m.revision += 1;
@@ -16944,7 +16854,6 @@ pub const Model = struct {
         if (m.protoIndex(id) == null) return error.NoSuchPrototype;
         var copy = try m.dupePrototype(p);
         copy.id = id;
-        copy.uid = m.proto(id).uid;
         m.proto(id).* = copy;
         m.revision += 1;
     }
@@ -19531,7 +19440,7 @@ test "a reference column: cells name objects of its kind, held by ID, following 
     try std.testing.expectEqual(rocket, m.cellRef(si, 0, col).?);
     try std.testing.expect(!m.cellBroken(si, 0, col));
     // The object renamed: the cell follows it, still linked.
-    try m.setName(m.proto(rocket).uid, "Saucer");
+    try m.setName(m.proto(rocket).id, "Saucer");
     try m.syncSheets();
     try std.testing.expectEqualStrings("Saucer", m.sheets.items[si].dataCell(0, col));
     try std.testing.expectEqual(rocket, m.cellRef(si, 0, col).?);
@@ -19547,7 +19456,7 @@ test "a reference column: cells name objects of its kind, held by ID, following 
     try m.sheetProblems(std.testing.allocator, id, &bad_rows, &bad_cols);
     try std.testing.expect(std.mem.indexOfScalar(usize, bad_cols.items, col) != null);
     // Named later: linked then.
-    try m.setName(m.proto(rocket).uid, "Comet");
+    try m.setName(m.proto(rocket).id, "Comet");
     try m.syncSheets();
     try std.testing.expectEqual(rocket, m.cellRef(si, 0, col).?);
 }
@@ -20260,9 +20169,9 @@ test "fallback extents: a reference plane seen from above, a group by its member
     try m.syncLogic();
     try m.makeFallbacks();
     const sp = m.spaces.items[0];
-    const gb = m.logic.fallback.get(sp.groups.items[0].uid).?.extent.resolve(null);
+    const gb = m.logic.fallback.get(sp.groups.items[0].id).?.extent.resolve(null);
     _ = g;
     try std.testing.expectEqual(geom.Box{ .x0 = 10, .y0 = 0, .x1 = 60, .y1 = 60 }, gb);
-    const rb = m.logic.fallback.get(sp.ref_planes.items[0].uid).?.extent.resolve(null);
+    const rb = m.logic.fallback.get(sp.ref_planes.items[0].id).?.extent.resolve(null);
     try std.testing.expectEqual(geom.Box{ .x0 = 90, .y0 = 90, .x1 = 110, .y1 = 110 }, rb);
 }

@@ -453,7 +453,7 @@ pub fn drawSpaceLayer(area: dvui.Rect.Physical, space: usize, depth: usize, li: 
 fn drawUnhandled(area: dvui.Rect.Physical, space: usize, li: usize) void {
     const m = &doc.state.model;
     const sp = m.spaces.items[space];
-    const ms = m.logic.s.membersOf(sp.layers.items[li].uid) orelse return;
+    const ms = m.logic.s.membersOf(sp.layers.items[li].id) orelse return;
     const px = dvui.windowNaturalScale();
     const colour = app.colors.overflow;
     const arena = dvui.currentWindow().arena();
