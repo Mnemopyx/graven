@@ -149,7 +149,7 @@ fn buildSheetProperties(id: layout.model.ObjectId, sh: layout.model.LegendSheet,
         const names = a.alloc([]const u8, m.flows.items.len) catch return;
         var choice: usize = 0;
         for (m.flows.items, names, 0..) |f, *n, k| {
-            n.* = if (f.tracks.items.len == 0) (std.fmt.allocPrint(a, "{s} · unplaced", .{f.name}) catch f.name) else f.name;
+            n.* = if (f.trackCount() == 0) (std.fmt.allocPrint(a, "{s} · unplaced", .{f.name}) catch f.name) else f.name;
             if (f.id == b.flow) choice = k;
         }
         const was = choice;

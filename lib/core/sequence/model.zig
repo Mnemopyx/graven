@@ -68,6 +68,25 @@ pub fn Sequence(comptime Summary: type) type {
             return s.ids.items[s.tree.at(i)];
         }
 
+        /// The members in order, one by one (O(n) for a whole pass).
+        /// The sequence must not change while it runs.
+        pub const Iterator = struct {
+            it: Tree.Iterator,
+            ids: []const Id,
+            /// How many it has given.
+            index: u32 = 0,
+
+            pub fn next(i: *Iterator) ?Id {
+                const h = i.it.next() orelse return null;
+                i.index += 1;
+                return i.ids[h];
+            }
+        };
+
+        pub fn iterator(s: *const Seq) Iterator {
+            return .{ .it = s.tree.iterator(), .ids = s.ids.items };
+        }
+
         /// The index of member `id` now; null if it is not a member.
         pub fn indexOf(s: *const Seq, id: Id) ?u32 {
             const h = s.handle_of.get(id) orelse return null;

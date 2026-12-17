@@ -52,7 +52,7 @@ pub fn threadProperties(pi: Parent, ri: usize) void {
         const names = a.alloc([]const u8, m.flows.items.len) catch return;
         var choice: usize = 0;
         for (m.flows.items, names, 0..) |f, *n, k| {
-            n.* = if (f.tracks.items.len == 0) (std.fmt.allocPrint(a, "{s} · unplaced", .{f.name}) catch f.name) else f.name;
+            n.* = if (f.trackCount() == 0) (std.fmt.allocPrint(a, "{s} · unplaced", .{f.name}) catch f.name) else f.name;
             if (f.id == cur.id) choice = k;
         }
         const was = choice;
@@ -68,10 +68,8 @@ pub fn threadProperties(pi: Parent, ri: usize) void {
             };
         }
         if (m.trackFlow(pi, ri)) |f| {
-            const k = for (f.tracks.items, 0..) |t, i| {
-                if (t == m.regionsIn(pi)[ri].id) break i;
-            } else 0;
-            app.propText(app.asElement("track.flow.position"), "track {d} of {d}", .{ k + 1, f.tracks.items.len }, 32);
+            const k = f.trackIndex(m.regionsIn(pi)[ri].id) orelse 0;
+            app.propText(app.asElement("track.flow.position"), "track {d} of {d}", .{ k + 1, f.trackCount() }, 32);
             app.actionButton(@src(), "track.flow.show", null, 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
         }
     }
@@ -79,7 +77,7 @@ pub fn threadProperties(pi: Parent, ri: usize) void {
     if (after) |n| app.propText(app.asElement("track.flow.after"), "{s}", .{canvas_select.trackLabel(&buf, n, pi)}, 31);
     app.actionButton(@src(), "track.flow.join-after", null, 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
     const f = m.trackFlow(pi, ri);
-    const detachable = f != null and (f.?.tracks.items.len > 1 or f.?.items.items.len > 0);
+    const detachable = f != null and (f.?.trackCount() > 1 or f.?.items.items.len > 0);
     if (detachable) app.actionButton(@src(), "track.flow.take-out", null, 0, .{ .expand = .horizontal });
 }
 
@@ -89,7 +87,7 @@ pub fn flowsProperties() void {
     defer app.popGroup(saved_group);
     var unplaced: usize = 0;
     for (doc.state.model.flows.items) |f| {
-        if (f.tracks.items.len == 0) unplaced += 1;
+        if (f.trackCount() == 0) unplaced += 1;
     }
     app.propText("Flows", "{d}", .{doc.state.model.flows.items.len}, 1);
     app.propText("Unplaced", "{d}", .{unplaced}, 2);
@@ -113,9 +111,10 @@ pub fn flowProperties(id: layout.model.ObjectId) void {
     // Its entry style, chosen when it was made: changing it would be a
     // translation (Mnemopyx, 15 Dec), so it is shown, not offered.
     app.propText(app.asElement("flow.markup"), "{s}", .{f.markup.label()}, 5);
-    if (f.tracks.items.len == 0) {
+    if (f.trackCount() == 0) {
         app.propText("Tracks", "{s}", .{"none: unplaced"}, 2);
-    } else for (f.tracks.items, 0..) |tid, k| {
+    } else for (0..f.trackCount()) |k| {
+        const tid = f.trackAt(k);
         var nb: [24]u8 = undefined;
         var tb: [160]u8 = undefined;
         const label = std.fmt.bufPrint(&nb, "Track {d}", .{k + 1}) catch "Track";

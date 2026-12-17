@@ -1193,10 +1193,6 @@ pub const Flow = struct {
     /// action (`Model.syncFlowContent`); on opening, `items` are put in
     /// its order (`Model.itemsInOrder`).
     content: IdOrder = .{},
-    /// The same tracks by ObjectId, kept in step with `order` by every
-    /// change (`Model.flowInsertTracks`, `flowRemoveTrack`) and made from
-    /// it on opening (`Model.flowTracksFromOrder`); never saved.
-    tracks: std.ArrayList(ObjectId) = .empty,
     /// The paragraph style of its first paragraph (each later one takes
     /// its separator's); null for none: segments set by their track's
     /// `alignment`.
@@ -1239,7 +1235,28 @@ pub const Flow = struct {
     /// chosen when it is made, kept with it, never converted between.
     markup: Markup = .latex,
 
-    pub const unsaved = .{"tracks"};
+    /// How many tracks it runs through.
+    pub fn trackCount(f: *const Flow) usize {
+        return f.order.s.len();
+    }
+
+    /// Its track `k` (below `trackCount()`), by ID.
+    pub fn trackAt(f: *const Flow, k: usize) ObjectId {
+        return f.order.s.at(@intCast(k));
+    }
+
+    /// Where track `id` stands among its tracks; null if not one of them.
+    pub fn trackIndex(f: *const Flow, id: ObjectId) ?usize {
+        return if (f.order.s.indexOf(id)) |k| k else null;
+    }
+
+    /// Its tracks in order, by ID (`next()`; `index` counts those given).
+    /// The order must not change while it runs.
+    pub fn trackIds(f: *const Flow) TrackIds {
+        return f.order.s.iterator();
+    }
+
+    pub const TrackIds = @import("graven_core").Sequence(void).Iterator;
 };
 
 /// An order of objects by core ID (a flow's tracks, a flow's content): a
@@ -5732,16 +5749,18 @@ pub const Model = struct {
         for (p.regions.items, 0..) |r, k| {
             const f = m.trackFlow(.{ .panel = pi }, k) orelse continue;
             // Only from the first of the flow's tracks on this panel.
-            const first = for (f.tracks.items) |id| {
+            var first_it = f.trackIds();
+            const first = while (first_it.next()) |id| {
                 if (m.regionIndex(.{ .panel = pi }, id) != null) break id;
             } else continue;
             if (first != r.id) continue;
             const into = m.flowIndex(c.regions.items[k].flow).?;
-            for (f.tracks.items) |id| {
+            var track_it1 = f.trackIds();
+            while (track_it1.next()) |id| {
                 if (id == r.id) continue;
                 const n = m.regionIndex(.{ .panel = pi }, id) orelse continue;
                 const gone = c.regions.items[n].flow;
-                try m.flowPutTrack(into, m.flows.items[into].tracks.items.len, c.regions.items[n].id, c.regions.items[n].id);
+                try m.flowPutTrack(into, m.flows.items[into].trackCount(), c.regions.items[n].id, c.regions.items[n].id);
                 c.regions.items[n].flow = m.flows.items[into].id;
                 if (m.flowIndex(gone)) |gi| _ = m.flows.orderedRemove(gi);
             }
@@ -10305,10 +10324,13 @@ pub const Model = struct {
     /// makes one. (x, y): width and height.
     fn pieceSize(m: *Model, prototype: PrototypeId, into: ObjectId) geom.Point {
         var major: Major = .row;
-        if (m.flowIndex(into)) |fi| for (m.flows.items[fi].tracks.items) |tid| if (m.trackById(tid)) |t| {
-            major = m.trackPtr(t).major();
-            break;
-        };
+        if (m.flowIndex(into)) |fi| {
+            var it = m.flows.items[fi].trackIds();
+            while (it.next()) |tid| if (m.trackById(tid)) |t| {
+                major = m.trackPtr(t).major();
+                break;
+            };
+        }
         const p = m.proto(prototype).*;
         const along = p.smallest(major, .along);
         const across = p.smallest(major, .across);
@@ -12752,7 +12774,7 @@ pub const Model = struct {
         next.rotation = rotation;
         const after = next.major();
         if (after != before) {
-            if (m.trackFlow(parent, region)) |f| if (f.tracks.items.len > 1) return error.BadJoin;
+            if (m.trackFlow(parent, region)) |f| if (f.trackCount() > 1) return error.BadJoin;
             std.mem.swap(f64, &r.w, &r.h);
             if (r.kind == .region) r.stack = TileRegion.oriented(after).stack;
         }
@@ -12799,7 +12821,7 @@ pub const Model = struct {
             const own = m.regionsIn(parent)[ri].flow;
             pos += 1;
             try m.assignTrack(parent, ri, into, pos);
-            if (m.flowIndex(own)) |fi| if (m.flows.items[fi].tracks.items.len == 0 and m.flows.items[fi].items.items.len == 0) {
+            if (m.flowIndex(own)) |fi| if (m.flows.items[fi].trackCount() == 0 and m.flows.items[fi].items.items.len == 0) {
                 _ = m.flows.orderedRemove(fi);
             };
         }
@@ -12835,7 +12857,6 @@ pub const Model = struct {
             error.OutOfMemory => error.OutOfMemory,
             else => error.BadJoin,
         };
-        try f.tracks.insertSlice(m.a(), at, ids);
     }
 
     /// Puts track `id` (core ID `uid`) into flow `fi` before its track
@@ -12846,32 +12867,26 @@ pub const Model = struct {
             error.OutOfMemory => error.OutOfMemory,
             else => error.BadJoin,
         };
-        try f.tracks.insert(m.a(), at, id);
+        _ = id;
     }
 
     /// Takes flow `fi`'s track `k` out of it.
     fn flowRemoveTrack(m: *Model, fi: usize, k: usize) void {
         const f = &m.flows.items[fi];
         f.order.s.remove(m.a(), @intCast(k), 1) catch {};
-        _ = f.tracks.orderedRemove(k);
     }
 
-    /// On opening: every flow's ObjectId list made from its core order
-    /// (tracks gone dropped from both). After `giveIds`.
+    /// On opening: tracks gone dropped from every flow's order.
     pub fn flowTracksFromOrder(m: *Model) Error!void {
-        var by_uid: std.AutoHashMapUnmanaged(CoreId, ObjectId) = .empty;
-        defer by_uid.deinit(m.arena.child_allocator);
+        var ids: std.AutoHashMapUnmanaged(CoreId, void) = .empty;
+        defer ids.deinit(m.arena.child_allocator);
         for (0..m.parentCount()) |i| for (m.regionsIn(m.parentAt(i))) |r| {
-            if (r.id != .none) try by_uid.put(m.arena.child_allocator, r.id, r.id);
+            if (r.id != .none) try ids.put(m.arena.child_allocator, r.id, {});
         };
         for (m.flows.items) |*f| {
-            f.tracks = .empty;
             var k: u32 = 0;
             while (k < f.order.s.len()) {
-                if (by_uid.get(f.order.s.at(k))) |id| {
-                    try f.tracks.append(m.a(), id);
-                    k += 1;
-                } else f.order.s.remove(m.a(), k, 1) catch {};
+                if (ids.contains(f.order.s.at(k))) k += 1 else f.order.s.remove(m.a(), k, 1) catch {};
             }
         }
     }
@@ -12890,7 +12905,7 @@ pub const Model = struct {
     /// one its content starts in (as a thread's first track held it).
     pub fn firstOfFlow(m: *const Model, parent: Parent, region: usize) bool {
         const f = m.trackFlow(parent, region) orelse return true;
-        return f.tracks.items.len == 0 or f.tracks.items[0] == m.regionsIn(parent)[region].id;
+        return f.trackCount() == 0 or f.trackAt(0) == m.regionsIn(parent)[region].id;
     }
 
     /// The content of track `region`'s flow, where that track starts it:
@@ -12961,14 +12976,14 @@ pub const Model = struct {
     fn tidyFlows(m: *Model) void {
         for (m.flows.items, 0..) |*f, fi| {
             var k: usize = 0;
-            while (k < f.tracks.items.len) {
-                if (m.trackById(f.tracks.items[k]) == null) m.flowRemoveTrack(fi, k) else k += 1;
+            while (k < f.trackCount()) {
+                if (m.trackById(f.trackAt(k)) == null) m.flowRemoveTrack(fi, k) else k += 1;
             }
         }
         var i: usize = 0;
         while (i < m.flows.items.len) {
             const f = &m.flows.items[i];
-            if (f.tracks.items.len > 0 or f.first_order) {
+            if (f.trackCount() > 0 or f.first_order) {
                 i += 1;
                 continue;
             }
@@ -13171,7 +13186,7 @@ pub const Model = struct {
                     };
                     try m.removeSpace(k);
                     for (own[0..n]) |fid| if (m.flowIndex(fid)) |fi| {
-                        if (m.flows.items[fi].tracks.items.len == 0) _ = m.flows.orderedRemove(fi);
+                        if (m.flows.items[fi].trackCount() == 0) _ = m.flows.orderedRemove(fi);
                     };
                     changed = true;
                 }
@@ -13262,9 +13277,10 @@ pub const Model = struct {
         // the last body track of an earlier page.
         const fi = m.flowIndex(ar.flow).?;
         var at: usize = 0;
-        for (m.flows.items[fi].tracks.items, 0..) |tid, n| if (m.trackById(tid)) |t| switch (t.parent) {
+        var tracks_it = m.flows.items[fi].trackIds();
+        while (tracks_it.next()) |tid| if (m.trackById(tid)) |t| switch (t.parent) {
             .space => |ps| if (m.spaces.items[ps].page) |pg| {
-                if (pg.article == ar.id and pg.number < number) at = n + 1;
+                if (pg.article == ar.id and pg.number < number) at = tracks_it.index;
             },
             else => {},
         };
@@ -13413,7 +13429,8 @@ pub const Model = struct {
         if (m.isReading(parent, region)) return error.BadJoin;
         const to = m.flowIndex(id) orelse return error.NoSuchObject;
         const r = m.regionsIn(parent)[region];
-        for (m.flows.items[to].tracks.items) |tid| if (tid != r.id) if (m.trackById(tid)) |t| {
+        var track_it2 = m.flows.items[to].trackIds();
+        while (track_it2.next()) |tid| if (tid != r.id) if (m.trackById(tid)) |t| {
             if (m.trackPtr(t).major() != r.major()) return error.BadJoin;
         };
         // Out of the flow it is in.
@@ -13421,8 +13438,8 @@ pub const Model = struct {
             const k = m.flowPosition(parent, region).?;
             m.flowRemoveTrack(from, k);
         }
-        const list = &m.flows.items[to].tracks;
-        const at = @min(position orelse list.items.len, list.items.len);
+        const count = m.flows.items[to].trackCount();
+        const at = @min(position orelse count, count);
         try m.flowInsertTracks(to, at, &.{r.id});
         m.regionsIn(parent)[region].flow = id;
         m.tidyFlows();
@@ -13436,7 +13453,7 @@ pub const Model = struct {
         if (!m.hasParent(parent) or region >= m.regionsIn(parent).len) return error.NoSuchRow;
         if (m.isReading(parent, region)) return error.BadJoin;
         const f = m.trackFlow(parent, region) orelse return error.BadJoin;
-        if (f.tracks.items.len <= 1 and f.items.items.len == 0) return error.BadJoin;
+        if (f.trackCount() <= 1 and f.items.items.len == 0) return error.BadJoin;
         const fi = m.trackFlowIndex(parent, region).?;
         m.flowRemoveTrack(fi, m.flowPosition(parent, region).?);
         const r = &m.regionsIn(parent)[region];
@@ -13455,7 +13472,8 @@ pub const Model = struct {
         for (gone.items.items) |item| if (item.tileOf()) |tid| {
             if (!m.tileInFlows(tid) and m.tileIndex(tid) != null) m.tile(tid).removed = true;
         };
-        for (gone.tracks.items) |tid| if (m.trackById(tid)) |t| {
+        var track_it3 = gone.trackIds();
+        while (track_it3.next()) |tid| if (m.trackById(tid)) |t| {
             const r = m.trackPtr(t);
             const ni = try m.newFlow(m.nameOf(r), r.id);
             m.flows.items[ni].indent = gone.indent;
@@ -13499,7 +13517,8 @@ pub const Model = struct {
         if (!(f.indent > 0)) return 1;
         // A blank as long as the indent, running the flow's way.
         var major: Major = .row;
-        for (f.tracks.items) |tid| if (m.trackById(tid)) |t| {
+        var track_it4 = f.trackIds();
+        while (track_it4.next()) |tid| if (m.trackById(tid)) |t| {
             major = m.trackPtr(t).major();
             break;
         };
@@ -13566,7 +13585,8 @@ pub const Model = struct {
     /// The pitch of flow `id`'s first track, if it has one, mm.
     pub fn flowPitch(m: *const Model, id: ObjectId) ?f64 {
         const fi = m.flowIndex(id) orelse return null;
-        for (m.flows.items[fi].tracks.items) |tid| if (m.trackById(tid)) |t| return m.regionsIn(t.parent)[t.region].pitch;
+        var track_it5 = m.flows.items[fi].trackIds();
+        while (track_it5.next()) |tid| if (m.trackById(tid)) |t| return m.regionsIn(t.parent)[t.region].pitch;
         return null;
     }
 
@@ -15280,7 +15300,8 @@ pub const Model = struct {
         };
         f.style = text;
         // Its tracks take it for new runs.
-        for (f.tracks.items) |tid| if (m.trackById(tid)) |tr| {
+        var track_it6 = f.trackIds();
+        while (track_it6.next()) |tid| if (m.trackById(tid)) |tr| {
             const rg = &m.regionsIn(tr.parent)[tr.region];
             if (rg.style != null) rg.style = text;
         };
@@ -15472,9 +15493,7 @@ pub const Model = struct {
     /// in it.
     fn flowPosition(m: *const Model, parent: Parent, region: usize) ?usize {
         const f = m.trackFlow(parent, region) orelse return null;
-        const id = m.regionsIn(parent)[region].id;
-        for (f.tracks.items, 0..) |t, k| if (t == id) return k;
-        return null;
+        return f.trackIndex(m.regionsIn(parent)[region].id);
     }
 
     /// The track before track `region` of `panel` in its flow (whose
@@ -15484,7 +15503,7 @@ pub const Model = struct {
         var k = m.flowPosition(parent, region) orelse return null;
         while (k > 0) {
             k -= 1;
-            if (m.trackById(f.tracks.items[k])) |t| return t;
+            if (m.trackById(f.trackAt(k))) |t| return t;
         }
         return null;
     }
@@ -15494,7 +15513,7 @@ pub const Model = struct {
     pub fn threadAfter(m: *const Model, parent: Parent, region: usize) ?TrackRef {
         const f = m.trackFlow(parent, region) orelse return null;
         const k = m.flowPosition(parent, region) orelse return null;
-        for (f.tracks.items[k + 1 ..]) |id| if (m.trackById(id)) |t| return t;
+        for (k + 1..f.trackCount()) |j| if (m.trackById(f.trackAt(j))) |t| return t;
         return null;
     }
 
@@ -15503,7 +15522,8 @@ pub const Model = struct {
     pub fn threadHead(m: *const Model, parent: Parent, region: usize) TrackRef {
         if (m.isReading(parent, region)) return .{ .parent = parent, .region = region };
         const f = m.trackFlow(parent, region) orelse return .{ .parent = parent, .region = region };
-        for (f.tracks.items) |id| if (m.trackById(id)) |t| return t;
+        var track_it7 = f.trackIds();
+        while (track_it7.next()) |id| if (m.trackById(id)) |t| return t;
         return .{ .parent = parent, .region = region };
     }
 
@@ -15515,7 +15535,8 @@ pub const Model = struct {
             return buf[0..1];
         };
         var n: usize = 0;
-        for (f.tracks.items) |id| {
+        var track_it8 = f.trackIds();
+        while (track_it8.next()) |id| {
             if (n >= buf.len) break;
             const t = m.trackById(id) orelse continue;
             buf[n] = t;
@@ -15556,8 +15577,9 @@ pub const Model = struct {
         const at = (m.flowPosition(from_parent, from) orelse return error.BadJoin) + 1;
         const g = m.flows.items[gi];
         // Out of `to`'s flow first: a sequence holds a track once.
-        const moving = try m.a().dupe(ObjectId, g.tracks.items);
-        while (m.flows.items[gi].tracks.items.len > 0) m.flowRemoveTrack(gi, 0);
+        const moving = try m.a().alloc(ObjectId, g.trackCount());
+        g.order.s.slice(0, moving);
+        while (m.flows.items[gi].trackCount() > 0) m.flowRemoveTrack(gi, 0);
         try m.flowInsertTracks(fi, at, moving);
         const into = &m.flows.items[fi];
         if (g.items.items.len > 0) {
@@ -16376,7 +16398,7 @@ pub const Model = struct {
         var takes: std.ArrayList(usize) = .empty;
         for (m.regionsIn(parent), 0..) |r, ri| {
             const b = plainTrackBox(r, m.posOf(r)) orelse continue;
-            if (m.trackFlow(parent, ri)) |f| if (f.tracks.items.len > 1) continue;
+            if (m.trackFlow(parent, ri)) |f| if (f.trackCount() > 1) continue;
             if (within(b, area)) try takes.append(sa, ri);
         }
         // The curves taken: every object (or lone curve) of the panel's
@@ -16562,7 +16584,7 @@ pub const Model = struct {
                 .region => |l| {
                     const r = m.regionsIn(l.parent)[l.index];
                     const b = plainTrackBox(r, m.posOf(r)) orelse return error.WrongKind;
-                    if (m.trackFlow(l.parent, l.index)) |f| if (f.tracks.items.len > 1) return error.BadJoin;
+                    if (m.trackFlow(l.parent, l.index)) |f| if (f.trackCount() > 1) return error.BadJoin;
                     try takes.append(sa, l.index);
                     area = area.join(b);
                 },
@@ -17957,7 +17979,7 @@ test "tracks: removed, the flow goes on in the rest; the last one's text kept un
     try std.testing.expectEqual(1, m.flowItems(.{ .panel = p }, 0).len);
     try m.removeRegion(.{ .panel = p }, 0);
     try std.testing.expectEqual(1, m.flows.items.len);
-    try std.testing.expectEqual(0, m.flows.items[0].tracks.items.len);
+    try std.testing.expectEqual(0, m.flows.items[0].trackCount());
 }
 
 test "tracks: turned to run down, a track keeps its length and stays one thick; not while it shares its flow" {
@@ -18012,7 +18034,7 @@ test "flows: a panel's copy gets copies of its flows; a panel removed leaves its
     m.removePanel(0);
     try std.testing.expectEqual(2, m.flows.items.len);
     for (m.flows.items) |f| {
-        try std.testing.expectEqual(0, f.tracks.items.len);
+        try std.testing.expectEqual(0, f.trackCount());
         try std.testing.expectEqual(1, f.items.items.len);
     }
 }
@@ -18040,7 +18062,7 @@ test "flows: tracks assigned, moved within, detached; flows added, renamed, remo
     try std.testing.expectEqual(0, m.ownItems(.{ .panel = p }, a).len);
     // An unplaced flow, and a track given to it: Story keeps its content.
     const notes = try m.addFlow("Notes");
-    try std.testing.expectEqual(0, m.flows.items[m.flowIndex(notes).?].tracks.items.len);
+    try std.testing.expectEqual(0, m.flows.items[m.flowIndex(notes).?].trackCount());
     try m.assignTrack(.{ .panel = p }, a, notes, null);
     try std.testing.expectEqualStrings("Notes", m.trackFlow(.{ .panel = p }, a).?.name);
     try std.testing.expectEqualStrings("Story", m.trackFlow(.{ .panel = p }, c).?.name);
@@ -18048,7 +18070,7 @@ test "flows: tracks assigned, moved within, detached; flows added, renamed, remo
     try m.detachTrack(.{ .panel = p }, c);
     try m.detachTrack(.{ .panel = p }, b);
     const si = m.flowIndex(story).?;
-    try std.testing.expectEqual(0, m.flows.items[si].tracks.items.len);
+    try std.testing.expectEqual(0, m.flows.items[si].trackCount());
     try std.testing.expectEqual(1, m.flows.items[si].items.items.len);
     // A track alone in an empty flow has nothing to detach from.
     try std.testing.expectError(error.BadJoin, m.detachTrack(.{ .panel = p }, b));
@@ -19373,8 +19395,8 @@ test "an article: pages made from its layout as many as it takes, its text throu
     for (pages) |p| try std.testing.expect(p != null);
     // The flow runs through the pages' body tracks in page order.
     const f = m.flows.items[m.flowIndex(flow).?];
-    try std.testing.expectEqual(3, f.tracks.items.len);
-    for (f.tracks.items, pages) |tid, p| try std.testing.expectEqual(Parent{ .space = p.? }, m.trackById(tid).?.parent);
+    try std.testing.expectEqual(3, f.trackCount());
+    for (pages, 0..) |p, k| try std.testing.expectEqual(Parent{ .space = p.? }, m.trackById(f.trackAt(k)).?.parent);
     // Page 2's folio.
     const p2: Parent = .{ .space = pages[1].? };
     const items = m.flowItems(p2, 1);
@@ -19387,7 +19409,7 @@ test "an article: pages made from its layout as many as it takes, its text throu
     defer std.testing.allocator.free(after);
     try std.testing.expectEqual(2, after.len);
     try std.testing.expectEqualStrings("1 of 2", m.flowItems(.{ .space = after[0].? }, 1)[0].what.run.content);
-    try std.testing.expectEqual(2, m.flows.items[m.flowIndex(flow).?].tracks.items.len);
+    try std.testing.expectEqual(2, m.flows.items[m.flowIndex(flow).?].trackCount());
     try std.testing.expect(m.flows.items.len < flows_before);
     // The overview: an inset a page.
     try std.testing.expectEqual(2, m.spaces.items[m.overviewOf(id).?].views.items.len);
