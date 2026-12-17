@@ -26,6 +26,37 @@ const wasm_widgets = @import("wasm_widgets.zig");
 
 const scratch = "/tmp/graven-gui-test";
 
+/// The tests `zig build gui-test` runs (a test runs when its name holds
+/// one of these): a few minutes' worth catching what breaks most, from
+/// start to menus, buttons, picking, fields, the Browser, tabs and
+/// sheets. `gui-test-all` runs every test; `-Dgui-filter=text` those
+/// whose names hold `text` (chosen when run, so the test program is not
+/// built again for each choice: Mnemopyx 2026-12-17, the suite too slow
+/// to be useful whole).
+const quick = [_][]const u8{
+    "the start screen's M makes a new part",
+    "every menu and submenu opens",
+    "every button in the registry",
+    "a text style made and set in the Browser",
+    "a click on a key makes the key the context",
+    "a field changes nothing while typed",
+    "construction lines: made by a drag",
+    "a window's tabs:",
+    "My 3D printing filaments",
+};
+
+/// Whether test `fn_name` (`test.<its name>`) runs: `GRAVEN_GUI_FILTER`
+/// (its text in the name; `*`: every test), else the quick set.
+fn chosen(fn_name: []const u8) bool {
+    const name = if (std.mem.startsWith(u8, fn_name, "test.")) fn_name[5..] else fn_name;
+    if (std.c.getenv("GRAVEN_GUI_FILTER")) |f| {
+        const want = std.mem.span(f);
+        return std.mem.eql(u8, want, "*") or std.mem.indexOf(u8, name, want) != null;
+    }
+    for (quick) |q| if (std.mem.indexOf(u8, name, q) != null) return true;
+    return false;
+}
+
 /// The panes pinned in, so clicks reach them without a hover bringing
 /// them in first; developer mode on, so unfinished features are tested
 /// too (maturity.zig).
@@ -51,7 +82,8 @@ var threaded: std.Io.Threaded = undefined;
 pub const Run = struct {
     t: dvui.testing,
 
-    pub fn start() !Run {
+    pub fn start(comptime src: std.builtin.SourceLocation) !Run {
+        if (!chosen(src.fn_name)) return error.SkipZigTest;
         const io = std.testing.io;
         std.Io.Dir.cwd().createDirPath(io, scratch ++ "/config") catch {};
         try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = scratch ++ "/config/local.toml", .data = config });
@@ -319,7 +351,7 @@ pub fn dumpTagsWith(part: []const u8) void {
 }
 
 test "the start screen's M makes a new part in millimetres; C starts it with a canvas" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -329,7 +361,7 @@ test "the start screen's M makes a new part in millimetres; C starts it with a c
 }
 
 test "every menu and submenu opens with no duplicate widget id (DVUI logs one as an error, which fails the test)" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     try r.key(.c, .none);
@@ -355,7 +387,7 @@ test "every menu and submenu opens with no duplicate widget id (DVUI logs one as
 }
 
 test "a text style made and set in the Browser and its properties" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -726,7 +758,7 @@ const dsa_caps = [_][2][]const u8{
 };
 
 test "the PC keyboard, made in the GUI" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try makeKeyboard(&r);
     const m = api.model();
@@ -1175,7 +1207,7 @@ const g15_inset = "5.125";
 const enter_g15_inset = "17.825";
 
 test "the HP-15C, made in the GUI" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try make15c(&r);
     const m = api.model();
@@ -1192,7 +1224,7 @@ test "the HP-15C, made in the GUI" {
 }
 
 test "a process profile added from the built-ins, edited, its limits overridden and given back" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -1233,7 +1265,7 @@ test "a process profile added from the built-ins, edited, its limits overridden 
 // Fabrication checks ---------------------------------------------------------------
 
 test "the checks run when asked (C), as result layers; a panel checked alone; cleared" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -1277,7 +1309,7 @@ test "the checks run when asked (C), as result layers; a panel checked alone; cl
 // Manufacturing plans ---------------------------------------------------------------
 
 test "a manufacturing plan made in the GUI: parts of materials, operations in order, warnings, its view" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -1400,7 +1432,7 @@ fn openExample(r: *Run, label: []const u8) !void {
 }
 
 test "a click on a key makes the key the context, its properties shown" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -1425,7 +1457,7 @@ test "a click on a key makes the key the context, its properties shown" {
 }
 
 test "after a Ctrl-click selection, Tab leaves the keyboard with the canvas" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -1448,7 +1480,7 @@ test "after a Ctrl-click selection, Tab leaves the keyboard with the canvas" {
 }
 
 test "a region's rows made into tracks, one a row: the panel the same; a track removed and put back" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -1521,7 +1553,7 @@ fn typeInto(r: *Run, tag: []const u8, text: []const u8) !void {
 }
 
 test "the log: what is said collects, a repeat counted; the checks' counts noted as they change; Clear empties it" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -1564,7 +1596,7 @@ test "the log: what is said collects, a repeat counted; the checks' counts noted
 }
 
 test "a style's font not installed is a problem: logged once, its fixes offered; the first opens the Fonts window on the style" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -1598,7 +1630,7 @@ test "a style's font not installed is a problem: logged once, its fixes offered;
 }
 
 test "a field changes nothing while typed; leaving it or Enter accepts, one undo step each" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -1628,7 +1660,7 @@ test "a field changes nothing while typed; leaving it or Enter accepts, one undo
 }
 
 test "a measurement keeps its own unit: typed with one, picked from its pop-up, the value converted; relative forms add to it" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -1663,7 +1695,7 @@ test "a measurement keeps its own unit: typed with one, picked from its pop-up, 
 }
 
 test "a field given what it cannot take, or left by Esc, goes back to how it was" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -1696,7 +1728,7 @@ test "a field given what it cannot take, or left by Esc, goes back to how it was
 }
 
 test "a click elsewhere accepts the field first, then does what it was for" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -1715,7 +1747,7 @@ test "a click elsewhere accepts the field first, then does what it was for" {
 }
 
 test "a button is a virtual key: its action runs from a press, and only a shown button can be pressed" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -1736,7 +1768,7 @@ test "a button is a virtual key: its action runs from a press, and only a shown 
 }
 
 test "the discovery path: a track's groups and elements, and which are shown now" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -1781,6 +1813,7 @@ test {
 }
 
 test "every button in the registry is an action with a handler" {
+    if (!chosen(@src().fn_name)) return error.SkipZigTest;
     var buf: [256][]const u8 = undefined;
     const missing = api.unhandledButtons(&buf);
     for (missing) |m| std.debug.print("no handler: {s}\n", .{m});
@@ -1788,7 +1821,7 @@ test "every button in the registry is an action with a handler" {
 }
 
 test "a slot edited on the canvas outlines its objects; a click chooses one, measured; the expression's section comes first, on a tile as in a run" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -1830,7 +1863,7 @@ test "a slot edited on the canvas outlines its objects; a click chooses one, mea
 }
 
 test "objects chosen and nudged on the canvas: Up chooses, Tab steps, arrows nudge from the neighbour and the baseline, o steps out, 0 clears, Esc types again" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -1891,7 +1924,7 @@ test "objects chosen and nudged on the canvas: Up chooses, Tab steps, arrows nud
 }
 
 test "Ctrl+< and Ctrl+> go a level out and in: a key's text, the key, its track, its panel, the canvas, and back the same way" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -1944,7 +1977,7 @@ test "Ctrl+< and Ctrl+> go a level out and in: a key's text, the key, its track,
 }
 
 test "pointing: by a key's outline the key, inside it a slot's text, the caret where pressed" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -1992,7 +2025,7 @@ test "pointing: by a key's outline the key, inside it a slot's text, the caret w
 }
 
 test "Select boundaries: a mode toggled by its button or B, kept through Esc; the nearest boundary; a click selects its container, its drag points shown" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -2046,7 +2079,7 @@ test "Select boundaries: a mode toggled by its button or B, kept through Esc; th
 }
 
 test "construction lines: made by a drag and by two clicks, chosen by a click near one, held vertical, removed by Delete" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -2082,7 +2115,7 @@ test "construction lines: made by a drag and by two clicks, chosen by a click ne
 }
 
 test "a click puts the caret anywhere inside an expression's braces: between a word's letters, after a script's last character" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -2110,7 +2143,7 @@ test "a click puts the caret anywhere inside an expression's braces: between a w
 }
 
 test "a window's tabs: + adds a context from its pop-up (by a click, or by typing and Enter), × takes a tab off, the split button splits" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // The new project's empty part's tab closed: the example's canvas the
@@ -2179,7 +2212,7 @@ test "a window's tabs: + adds a context from its pop-up (by a click, or by typin
 }
 
 test "preview tabs: a context opened from the Browser takes the window's preview tab; work in it or a double-click keeps it" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // The new project's empty part's tab closed: the example's canvas the
@@ -2222,7 +2255,7 @@ test "preview tabs: a context opened from the Browser takes the window's preview
 }
 
 test "tabs: a split's grip shows its options: swap sides, even out, stacked; a double-click on the divider evens it out" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -2260,7 +2293,7 @@ test "tabs: a split's grip shows its options: swap sides, even out, stacked; a d
 }
 
 test "the ribbon's Layers panel shows the view's layers, top first; an eye hides one; a drag by its grip moves it in the stack, one undo step" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -2303,7 +2336,7 @@ test "the ribbon's Layers panel shows the view's layers, top first; an eye hides
 }
 
 test "the ribbon's Layers panel holds the view's own layers too: the grid hidden by its eye and shown again, then dragged from the back over the document's layer" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -2331,7 +2364,7 @@ test "the ribbon's Layers panel holds the view's own layers too: the grid hidden
 }
 
 test "the ribbon: the canvas tools there, each with its key: R and A pick their tools, Construction line its button" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -2353,7 +2386,7 @@ test "the ribbon: the canvas tools there, each with its key: R and A pick their 
 }
 
 test "the ribbon's drops: Add shape on the canvas and in a panel, the ▾ after it opens its kinds, one chosen picks the tool; R held opens the tracks' kinds, tapped picks rows; Esc closes" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -2393,7 +2426,7 @@ test "the ribbon's drops: Add shape on the canvas and in a panel, the ▾ after 
 }
 
 test "reveal: a choice in the Browser brings it into view, moving only as much as it must" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -2442,7 +2475,7 @@ test "reveal: a choice in the Browser brings it into view, moving only as much a
 }
 
 test "browser: a choice on the canvas opens nothing; the closed row holding it is marked; Reveal opens down to it" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     try r.key(.c, .none);
@@ -2471,7 +2504,7 @@ test "browser: a choice on the canvas opens nothing; the closed row holding it i
 }
 
 test "browser: what was opened is kept with the file" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     try r.key(.c, .none);
@@ -2501,7 +2534,7 @@ test "browser: what was opened is kept with the file" {
 }
 
 test "reveal: a manufacturing view stays when the Browser chooses what it shows, and reveals it there" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -2531,7 +2564,7 @@ test "reveal: a manufacturing view stays when the Browser chooses what it shows,
 }
 
 test "reveal: a Browser choice brings up the view that shows it, forwarding the window's tab for it" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // The new project's empty part's tab closed: the example's canvas the
@@ -2556,7 +2589,7 @@ test "reveal: a Browser choice brings up the view that shows it, forwarding the 
 }
 
 test "reveal: stepping by keys brings what it steps to into view; pointing does not move it" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -2602,7 +2635,7 @@ test "reveal: stepping by keys brings what it steps to into view; pointing does 
 }
 
 test "flow marks are a view layer: in the Layers panel, hidden by its eye and shown again, and moved below the document's layer" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -2629,7 +2662,7 @@ test "flow marks are a view layer: in the Layers panel, hidden by its eye and sh
 }
 
 test "the grid is the canvas's: shown and its spacing are document steps, undone like any; its look is a preference" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -2657,7 +2690,7 @@ test "the grid is the canvas's: shown and its spacing are document steps, undone
 }
 
 test "rows on the canvas: R, then a drag, lays out a column of rows" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -2674,7 +2707,7 @@ test "rows on the canvas: R, then a drag, lays out a column of rows" {
 }
 
 test "a horizontal construction line chosen with Constrain and held a distance from the canvas's origin" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -2706,7 +2739,7 @@ test "a horizontal construction line chosen with Constrain and held a distance f
 }
 
 test "the Text style panel: a style added there; new rows still take their flow's template's style" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -2737,7 +2770,7 @@ test "the Text style panel: a style added there; new rows still take their flow'
 }
 
 test "Select boundaries: a track's whole outline, all its rows, is its boundary; a row holding content is one within it, an empty row none" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -2768,7 +2801,7 @@ test "Select boundaries: a track's whole outline, all its rows, is its boundary;
 }
 
 test "with Select boundaries on, a construction line near the pointer is a boundary: a click chooses it" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -2787,7 +2820,7 @@ test "with Select boundaries on, a construction line near the pointer is a bound
 }
 
 test "a construction line chosen, then K: H holds it horizontal; K, D and a click on the origin set its distance" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -2828,7 +2861,7 @@ test "a construction line chosen, then K: H holds it horizontal; K, D and a clic
 }
 
 test "a click on empty canvas or frame chooses it, Select boundaries on or off, and the ribbon has its tools" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -2880,7 +2913,7 @@ test "a click on empty canvas or frame chooses it, Select boundaries on or off, 
 }
 
 test "File, Import figure: an SVG's drawing a figure in the Browser's Figures, its properties shown; renamed, removed, the removal undone" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -2909,7 +2942,7 @@ test "File, Import figure: an SVG's drawing a figure in the Browser's Figures, i
 }
 
 test "columns chosen, then K: W equal widths, G gaps, T tops from a construction line" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -2965,7 +2998,7 @@ test "columns chosen, then K: W equal widths, G gaps, T tops from a construction
 }
 
 test "equal widths are peers: the first chosen sets the width, then whichever is changed leads" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -3004,7 +3037,7 @@ test "equal widths are peers: the first chosen sets the width, then whichever is
 }
 
 test "K, M on a column: a reference dimension that follows and moves nothing" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -3034,7 +3067,7 @@ test "K, M on a column: a reference dimension that follows and moves nothing" {
 }
 
 test "a removed column takes its constraints with it, in the same step; undo brings both back" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -3056,7 +3089,7 @@ test "a removed column takes its constraints with it, in the same step; undo bri
 }
 
 test "a click on a tile's text in a text flow edits that text, the caret where pressed (no Ctrl+> needed)" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -3116,7 +3149,7 @@ test "a click on a tile's text in a text flow edits that text, the caret where p
 }
 
 test "Delete sketch: a new drawing's sketch removed with its own space, its tab closed" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -3146,7 +3179,7 @@ test "Delete sketch: a new drawing's sketch removed with its own space, its tab 
 }
 
 test "fab ink: a sketch panel's ink and solid fills are layers' sources, made in 3MF; chosen in its Fabrication layers" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -3206,7 +3239,7 @@ test "fab ink: a sketch panel's ink and solid fills are layers' sources, made in
 }
 
 test "paragraph rules: a heading given a rule above and below in Properties, drawn as its pens' ink" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -3243,7 +3276,7 @@ test "paragraph rules: a heading given a rule above and below in Properties, dra
 }
 
 test "a new text layout's flow starts from the template chosen in the Add tracks options" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -3280,7 +3313,7 @@ test "a new text layout's flow starts from the template chosen in the Add tracks
 }
 
 test "Layout: single column: one upright column, its text stacked a character at a time down it" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     try r.key(.c, .none);
@@ -3306,7 +3339,7 @@ test "Layout: single column: one upright column, its text stacked a character at
 }
 
 test "My 3D printing filaments: the filaments extension's list as an editable sheet, opened" {
-    var r = try Run.start();
+    var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     try r.key(.c, .none);

@@ -48,8 +48,9 @@ $Z build fab                  # graven-fab (parts as solids, STEP), through OCCT
 $Z build fab gui-build -Dtarget=x86_64-windows-gnu   # the same for Windows
 $Z build gui-build -Docct=<prefix>   # an OCCT built with zparades' scripts/build-occt.sh instead of the prebuilt one
 $Z build --fork=../zparades gui-build   # against a local zparades checkout
-$Z build gui-test             # the GUI driven headless (apps/gui/harness_test.zig): both examples made in it, compared with their files
-$Z build gui-test -Dgui-filter=tabs   # only the GUI tests whose names hold "tabs"
+$Z build gui-test             # the GUI driven headless (apps/gui/harness_test.zig): a quick set (`quick` there), about 45 s
+$Z build gui-test -Dgui-filter=tabs   # only the GUI tests whose names hold "tabs" (chosen at run time: no rebuild)
+$Z build gui-test-all         # every GUI test, both examples made in it among them (slow: 40 min and more)
 ```
 
 The saved model's format is written by reflection over the model's types (`lib/format/native/root.zig`), so a renamed, retyped or moved field changes the file format. `lib/format/native/schema.txt` is that format as text, and a library test compares it. When a change to the saved types is meant, run `$Z build schema` and commit the new snapshot with it. File compatibility may break until 1.0 (the owner, 2026-12-07), but each break should show up as a diff there.
