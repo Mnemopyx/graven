@@ -317,6 +317,12 @@ pub const action_defs = [_]A{
     .{ .name = "text.style.strike" },
     .{ .name = "text.style.superscript" },
     .{ .name = "text.style.subscript" },
+    // What the paragraph at the cursor is (Mnemopyx, 2026-12-17): a
+    // heading of a level, or body text.
+    .{ .name = "text.paragraph.heading-1" },
+    .{ .name = "text.paragraph.heading-2" },
+    .{ .name = "text.paragraph.heading-3" },
+    .{ .name = "text.paragraph.body" },
     .{ .name = "canvas.flow.edit-equation" },
     // 0 forward, 1 back.
     .{ .name = "canvas.flow.tab", .repeat = true, .param = .int },
@@ -719,6 +725,11 @@ pub const binds = [_]B{
     .{ .mode = "canvas.flow", .chord = "primary+shift+x", .action = "text.style.strike" },
     .{ .mode = "canvas.flow", .chord = "primary+shift+p", .action = "text.style.superscript" },
     .{ .mode = "canvas.flow", .chord = "primary+shift+b", .action = "text.style.subscript" },
+    // Headings as word processors key them; again on a heading of that
+    // level: body text.
+    .{ .mode = "canvas.flow", .chord = "primary+alt+one", .action = "text.paragraph.heading-1" },
+    .{ .mode = "canvas.flow", .chord = "primary+alt+two", .action = "text.paragraph.heading-2" },
+    .{ .mode = "canvas.flow", .chord = "primary+alt+three", .action = "text.paragraph.heading-3" },
     .{ .mode = "canvas.flow", .chord = "bind:cut", .action = "text.edit.cut" },
     .{ .mode = "canvas.flow", .chord = "bind:paste", .action = "text.edit.paste" },
     .{ .mode = "canvas.flow", .chord = "primary+shift+v", .action = "text.edit.paste-plain" },

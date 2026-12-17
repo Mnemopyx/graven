@@ -1159,6 +1159,12 @@ ICONS = {
     "text-strike": polyline(arc(12, 4.5, 2.6, -0.35, -1.5 * math.pi, 12) + arc(12, 9.7, 2.6, -math.pi / 2, math.pi - 0.35, 12)) + line(5, 7.1, 19, 7.1),
     "text-superscript": line(4, 7, 10.5, 13.5) + line(10.5, 7, 4, 13.5) + polyline([(13.5, 3.3), (14.8, 2), (17.2, 2), (18.5, 3.2), (18.5, 4.3), (13.5, 8.5), (18.8, 8.5)]),
     "text-subscript": line(4, 2, 10.5, 8.5) + line(10.5, 2, 4, 8.5) + polyline([(13.5, 8.3), (14.8, 7), (17.2, 7), (18.5, 8.2), (18.5, 9.3), (13.5, 13.5), (18.8, 13.5)]),
+    # Paragraph kinds (the flow editor's ribbon): an H and its level; body
+    # text a pilcrow.
+    "heading-1": line(3, 2, 3, 14) + line(10, 2, 10, 14) + line(3, 8, 10, 8) + polyline([(13.5, 4.5), (16.5, 2), (16.5, 14)]) + line(13.5, 14, 19.5, 14),
+    "heading-2": line(3, 2, 3, 14) + line(10, 2, 10, 14) + line(3, 8, 10, 8) + polyline([(13.5, 4), (15, 2), (18, 2), (19.5, 3.5), (19.5, 5.5), (13.5, 14), (19.8, 14)]),
+    "heading-3": line(3, 2, 3, 14) + line(10, 2, 10, 14) + line(3, 8, 10, 8) + polyline([(13.5, 2), (19.5, 2), (16.2, 6.8)] + arc(16.2, 10.3, 3.5, -math.pi / 2, 0.8 * math.pi)),
+    "paragraph-body": polyline([(17.5, 2), (10.5, 2)] + arc(10.5, 5.5, 3.5, -math.pi / 2, -1.5 * math.pi) + [(13, 9)]) + line(13, 2, 13, 14) + line(16.5, 2, 16.5, 14),
     # Drawing tools (the click-point rule): the points clicked hot, the
     # construction thin and dashed, the result inked over a subtle cool fill.
     "tool-slot": tool_slot(),

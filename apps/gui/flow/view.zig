@@ -133,7 +133,27 @@ var galley_layout_key: u64 = 0;
 /// Where in the flow each byte shown is (item, offset into its markup).
 var galley_pos: std.ArrayList(layout.model.FlowPos) = .empty;
 
-const GalleySpan = struct { from: usize, to: usize, kind: enum { text, equation, tile }, italic: bool = false, bold: bool = false, marks: glyphic.Marks = .{} };
+const GalleySpan = struct {
+    from: usize,
+    to: usize,
+    kind: enum { text, equation, tile },
+    italic: bool = false,
+    bold: bool = false,
+    marks: glyphic.Marks = .{},
+    /// The heading level of its paragraph (0: body text).
+    level: u8 = 0,
+};
+
+/// A heading level's size in the galley, over the body's (as the heading
+/// styles a flow style is given are made: `Model.addHeadingStyles`).
+fn headingScale(level: u8) f32 {
+    return switch (level) {
+        1 => 1.6,
+        2 => 1.3,
+        3 => 1.12,
+        else => 1,
+    };
+}
 
 /// Text `t` shown at flow position `pos` (every byte of it), as a span.
 fn galleyPut(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), t: []const u8, pos: layout.model.FlowPos, kind: @FieldType(GalleySpan, "kind")) !void {
@@ -323,7 +343,17 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
     // breaks as lines. Each byte shown keeps where it is in the flow.
     var spans: std.ArrayList(GalleySpan) = .empty;
     defer spans.deinit(a);
+    var level: u8 = if (doc.state.model.trackFlow(g, 0)) |f| @intFromEnum(f.first_kind) else 0;
     for (items, 0..) |it, i| {
+        const spans_before = spans.items.len;
+        // Its spans take its paragraph's level; a separator's (shown as
+        // a line's end) is the paragraph it ends, the next takes its kind.
+        defer if (it.what == .paragraph) {
+            level = @intFromEnum(it.what.paragraph.kind);
+        };
+        defer for (spans.items[spans_before..]) |*sp| {
+            sp.level = level;
+        };
         if (it.gap > 0 and i > 0 and !items[i - 1].breaks()) {
             // The gap's space: at the end of what is before it.
             const before: u32 = if (items[i - 1].what == .run) @intCast(items[i - 1].what.run.content.len) else 0;
@@ -384,11 +414,21 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
         tl.sel_move = .{ .cursor_updown = .{ .count = galley_updown, .select = galley_updown_select } };
         galley_updown = 0;
     }
+    // Heading paragraphs: a tag in the left margin at their first line.
+    var tags: [64]struct { y: f32, level: u8 } = undefined;
+    var n_tags: usize = 0;
+    var line_start = true;
     for (spans.items) |sp| {
         const t = galley_text.items[sp.from..sp.to];
+        if (line_start and sp.level > 0 and n_tags < tags.len) {
+            tags[n_tags] = .{ .y = tl.insert_pt.y, .level = sp.level };
+            n_tags += 1;
+        }
+        if (t.len > 0) line_start = t[t.len - 1] == '\n';
         switch (sp.kind) {
             .text => {
                 var f = font;
+                if (sp.level > 0) f = f.withSize(font.size * headingScale(sp.level)).withWeight(.bold);
                 if (sp.italic) f = f.withStyle(.italic);
                 if (sp.bold) f = f.withWeight(.bold);
                 if (sp.marks.underline) f = f.withUnderline(.{ .thick = 0.07 });
@@ -402,6 +442,15 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
         }
     }
     tl.addTextDone(.{});
+    // The tags' places on screen, drawn once the layout (which clips to
+    // its own lines) is done.
+    const tag_font = dvui.themeGet().font_body.withSize(font.size * 0.62).withWeight(.bold);
+    var tag_rs: [tags.len]dvui.RectScale = undefined;
+    for (tags[0..n_tags], tag_rs[0..n_tags]) |tg, *rs| {
+        const sz = tag_font.textSize("H0");
+        const asc = font.size * headingScale(tg.level) * 0.95;
+        rs.* = tl.screenRectScale(.{ .x = -sz.w - 8, .y = tg.y + asc - sz.h * 0.6, .w = sz.w, .h = sz.h });
+    }
     // The cursor, as a text entry draws it.
     if (active and in_galley and galley_sel.empty()) {
         var cr = tl.cursor_rect.plus(.{ .x = -1 });
@@ -409,6 +458,11 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
         tl.screenRectScale(cr).r.fill(.{}, .{ .color = .{ .color = app.colors.select } });
     }
     tl.deinit();
+    for (tags[0..n_tags], tag_rs[0..n_tags]) |tg, rs| {
+        var buf: [4]u8 = undefined;
+        const label = std.fmt.bufPrint(&buf, "H{d}", .{tg.level}) catch continue;
+        dvui.renderText(.{ .font = tag_font, .text = label, .rs = rs, .color = app.colors.construction }) catch {};
+    }
     // The keyboard stays the canvas's (Graven's flow keys), whatever in
     // the galley a press gave it to.
     for (dvui.events()) |e| if (e.evt == .mouse and e.evt.mouse.action == .press and area.contains(e.evt.mouse.p)) {

@@ -14,6 +14,7 @@ const Parent = layout.model.Parent;
 const app = @import("main.zig");
 const doc = @import("doc.zig");
 const flow_view = @import("flow/root.zig");
+const flow_edit = flow_view.edit;
 const canvas_arrays = @import("canvas/arrays.zig");
 
 pub fn trackFlowProperties(pi: Parent, ri: usize) !void {
@@ -217,6 +218,18 @@ pub fn paragraphProperties(pi: Parent, ri: usize) !void {
     app.heading("Paragraph", .{}, 900);
     const current = m.paragraphStyleAt(pi, ri, at);
     const a = dvui.currentWindow().arena();
+    // What it is (body text or a heading of a level); its look comes
+    // from the style below, or the flow style's for its kind.
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 905 });
+        defer row.deinit();
+        app.propName("Kind");
+        const kinds = [_][]const u8{ "Body text", "Heading 1", "Heading 2", "Heading 3" };
+        var choice: usize = @intFromEnum(m.paraKindAt(pi, ri, at));
+        if (app.tdropdown(@src(), &kinds, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 905 })) {
+            flow_edit.setParaKind(@enumFromInt(choice), false);
+        }
+    }
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 901 });
         defer row.deinit();

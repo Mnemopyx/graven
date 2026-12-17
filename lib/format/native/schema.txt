@@ -246,7 +246,7 @@ model.Item struct
     | tile: id u128
     | run: model.Run
     | hard_break: void
-    | paragraph: ?id u128
+    | paragraph: model.ParaBreak
 
 model.Run struct
   style: id u128
@@ -263,6 +263,16 @@ expr.Marks struct
     | none
     | sup
     | sub
+
+model.ParaBreak struct
+  style: ?id u128
+  kind: model.ParaKind
+
+model.ParaKind enum
+  | body
+  | heading_1
+  | heading_2
+  | heading_3
 
 model.CanvasTable struct
   id: id u128
@@ -1543,6 +1553,9 @@ model.StyleTemplate struct
   text: id u128
   paragraph: ?id u128
   leading: ?units.Quantity
+  heading_1: id u128
+  heading_2: id u128
+  heading_3: id u128
 
 model.Case struct
   id: id u128
@@ -1589,6 +1602,7 @@ model.Flow struct
   order: model.IdOrder.File
   content: model.IdOrder.File
   paragraph: ?id u128
+  first_kind: model.ParaKind
   indent: f64
   items: []model.Item
   sources: []root.Source

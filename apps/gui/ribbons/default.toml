@@ -45,6 +45,8 @@ sheet = [
 # A flow's workspace (its galley): the flow's own verbs.
 flow = [
     "flows.new", "|",
+    "text.paragraph.heading-1", "text.paragraph.heading-2",
+    "text.paragraph.heading-3", "text.paragraph.body", "|",
     "text.style.bold", "text.style.italic", "text.style.underline",
     "text.style.strike", "text.style.superscript", "text.style.subscript", "|",
     "flow.export-rtf", "flow.make-independent", "|", "flow.remove"]
@@ -411,6 +413,18 @@ entypo = "erase"
 
 [tile."flows.new"]
 icon = "new_flow"
+
+[tile."text.paragraph.heading-1"]
+icon = "heading_1"
+
+[tile."text.paragraph.heading-2"]
+icon = "heading_2"
+
+[tile."text.paragraph.heading-3"]
+icon = "heading_3"
+
+[tile."text.paragraph.body"]
+icon = "paragraph_body"
 
 [tile."text.style.bold"]
 icon = "text_bold"

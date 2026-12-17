@@ -73,7 +73,7 @@ pub fn rich(gpa: Allocator, h: *history.History, m: *Model, key: u64, flow: mode
         if (pi == 0 and index == 0) {
             _ = try h.doMerged(m, key, .setParagraphAtIn, .{ flow, 0, ps });
         } else {
-            _ = try h.doMerged(m, key, .placeInFlow, .{ flow, index, .{ .what = .{ .paragraph = ps } } });
+            _ = try h.doMerged(m, key, .placeInFlow, .{ flow, index, .{ .what = .{ .paragraph = .{ .style = ps } } } });
             index += 1;
         }
         rep.paragraphs += 1;
@@ -535,7 +535,7 @@ test "plain text into a new, unplaced flow: Native, one undo step, its source ke
     try testing.expectEqualStrings("notes.txt", fl.sources.items[0].uri);
     // Paragraphs that set nothing take no paragraph style.
     try testing.expectEqual(0, m.paragraph_styles.items.len);
-    try testing.expect(fl.items.items[1].what.paragraph == null);
+    try testing.expect(fl.items.items[1].what.paragraph.style == null);
     _ = try h.undo(&m);
     try testing.expectEqual(0, m.flows.items.len);
 }
@@ -681,7 +681,7 @@ pub fn richOut(a: Allocator, m: *const Model, flow: model.ObjectId) !RichOut {
     for (f.items.items) |it| switch (it.what) {
         .paragraph => |ps| {
             try paras.append(a, .{ .settings = settings, .spans = try spans.toOwnedSlice(a) });
-            settings = settingsOf(m, ps orelse f.paragraph_default);
+            settings = settingsOf(m, ps.style orelse f.paragraph_default);
         },
         .hard_break => try spans.append(a, .{ .kind = .line_break }),
         .tile => lost.tiles += 1,
