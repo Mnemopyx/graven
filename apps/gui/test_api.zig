@@ -69,7 +69,7 @@ pub const testing_api = struct {
     }
     /// How many parts are open, and the current one's name.
     pub fn partCount() usize {
-        return doc.open_parts.items.len;
+        return @intFromBool(doc.part_open);
     }
     pub fn partName_() []const u8 {
         return doc.state.file_name;
@@ -111,7 +111,7 @@ pub const testing_api = struct {
     /// How many views show sheet `i`.
     pub fn sheetViews(i: usize) usize {
         var buf: [docviews.max_views]u8 = undefined;
-        return app.vl.viewsOf(doc.curPartId(), .sheet, @backingInt(doc.state.model.sheets.items[i].id), &buf).len;
+        return app.vl.viewsOf(.sheet, @backingInt(doc.state.model.sheets.items[i].id), &buf).len;
     }
     /// The split holding the active view's window: its direction (0 side
     /// by side, 1 stacked), share, and whether the active view's window is

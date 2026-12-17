@@ -81,7 +81,7 @@ pub fn styles() void {
         defer bar.deinit();
         ext_manager.chip("Project · stored with the file", true, 1);
     }
-    if (doc.open_parts.items.len == 0) {
+    if (!doc.part_open) {
         controls.para("Open or start a project to see its styles.", 2, true);
         return;
     }

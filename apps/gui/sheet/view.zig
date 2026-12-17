@@ -29,7 +29,7 @@ const canvas_paint = @import("../canvas/paint.zig");
 /// As `showSpaceViewport`, for sheet `id`.
 pub fn showSheetView(id: layout.model.ObjectId) void {
     var buf: [docviews.max_views]u8 = undefined;
-    const have = app.vl.viewsOf(doc.curPartId(), .sheet, @backingInt(id), &buf);
+    const have = app.vl.viewsOf(.sheet, @backingInt(id), &buf);
     if (have.len > 0) {
         app.activateView(have[0]);
         app.vl.toggleMaximize(have[0]);

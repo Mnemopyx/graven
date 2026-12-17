@@ -138,9 +138,6 @@ const canvas_figures = @import("figures.zig");
 /// always was (taking input when it is active); another with its own
 /// state swapped in for the drawing.
 pub fn canvasView(v: u8) void {
-    const was = doc.cur_part;
-    if (!doc.enterViewPart(v)) return;
-    defer doc.switchPart(was);
     if (doc.state.model.isEmptyPart()) return app.partStartChooser(v == app.vl.active);
     // In depth (3): the canvas's panels as solids on its plane.
     if (app.vl.views[v].solid) {

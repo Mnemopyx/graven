@@ -84,8 +84,8 @@ pub fn show(section: ?Section, another: bool) void {
         }
     };
     const target: u32 = @backingInt(section orelse .general);
-    if (doc.open_parts.items.len == 0 or app.vl.isEmpty()) {
-        if (doc.open_parts.items.len == 0) {
+    if (!doc.part_open or app.vl.isEmpty()) {
+        if (!doc.part_open) {
             app.resetViews();
             app.vl.views[0] = .{ .kind = .settings, .target = target };
             app.canvas_prompt = false;
@@ -93,7 +93,7 @@ pub fn show(section: ?Section, another: bool) void {
         }
     }
     const leaf = app.vl.leafOf(app.vl.active) orelse return;
-    const nv = app.vl.addTab(app.vl.currentOf(leaf), .{ .kind = .settings, .target = target, .part = doc.curPartId() }) orelse {
+    const nv = app.vl.addTab(app.vl.currentOf(leaf), .{ .kind = .settings, .target = target }) orelse {
         app.tell("No more viewports fit. ");
         return;
     };

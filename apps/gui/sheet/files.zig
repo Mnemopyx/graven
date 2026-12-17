@@ -228,7 +228,7 @@ fn showSheet(id: layout.model.ObjectId) void {
         while (j > 0) {
             j -= 1;
             const t = app.vl.nodes[leaf].tabList()[j];
-            if (t != nv and app.vl.views[t].kind == .canvas and app.vl.views[t].part == doc.curPartId()) app.closeView(t);
+            if (t != nv and app.vl.views[t].kind == .canvas) app.closeView(t);
         }
         return;
     }

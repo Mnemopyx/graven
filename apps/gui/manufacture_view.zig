@@ -72,7 +72,7 @@ pub fn planProperties(id: ObjectId) void {
 /// Opens (or shows) a manufacturing view of plan `id`, as a tab.
 pub fn showManufactureView(id: ObjectId) void {
     var buf: [docviews.max_views]u8 = undefined;
-    const have = app.vl.viewsOf(doc.curPartId(), .manufacture, @backingInt(id), &buf);
+    const have = app.vl.viewsOf(.manufacture, @backingInt(id), &buf);
     if (have.len > 0) {
         app.activateView(have[0]);
         return;

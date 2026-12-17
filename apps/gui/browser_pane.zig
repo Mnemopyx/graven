@@ -128,27 +128,17 @@ pub fn treeContent() void {
     }
     tree_rows.clearRetainingCapacity();
     tree_filter_next.clearRetainingCapacity();
-    // The open files, at the top (the owner, 2026-12-15): each its own
-    // tree, listed with its state swapped in; a project is only a folder
-    // the files are kept in, not a level above them. A choice in a part
-    // not current makes it current.
-    const was = doc.cur_part;
-    defer doc.switchPart(was);
-    for (0..doc.open_parts.items.len) |j| {
-        doc.switchPart(j);
-        tree_part_current = j == was;
-        if (tree_part_current) tree_sel_len = selPath(&tree_sel_path).len;
+    // The open file, at the top (the owner, 2026-12-15): its own tree.
+    if (doc.part_open) {
+        tree_part_current = true;
+        tree_sel_len = selPath(&tree_sel_path).len;
         @memset(&tree_chain, 0);
         @memset(&tree_vis_chain, 0);
-        // Each open file is a top-level node (the owner, 2026-12-15).
-        var pb = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .id_extra = doc.open_parts.items[j].id });
+        var pb = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal });
         defer pb.deinit();
-        const before = doc.state.context;
         partTree();
-        if (j != was and !doc.state.context.eql(before)) app.part_to_activate = doc.open_parts.items[j].id;
     }
-    // Graven's own, not the project's: after the parts, at the top level.
-    doc.switchPart(was);
+    // Graven's own, not the document's: after it, at the top level.
     tree_part_current = true;
     @memset(&tree_chain, 0);
     @memset(&tree_vis_chain, 0);

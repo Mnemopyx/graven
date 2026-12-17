@@ -119,7 +119,7 @@ pub fn otherViewport(focus: bool) bool {
         if (focus) app.activateView(j);
         return true;
     }
-    var view: docviews.View = .{ .kind = fv.kind, .target = if (fv.kind == .canvas) app.spaceTarget(space) else fv.target, .part = doc.curPartId(), .solid = want };
+    var view: docviews.View = .{ .kind = fv.kind, .target = if (fv.kind == .canvas) app.spaceTarget(space) else fv.target, .solid = want };
     view.page = fv.page;
     const look = doc.state.view;
     const nv = app.vl.split(from, .across, view) orelse {

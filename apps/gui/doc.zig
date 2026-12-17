@@ -43,22 +43,18 @@ pub var polygon_panel: usize = 0;
 
 pub var state: app.State = undefined;
 
-// Parts ------------------------------------------------------------------------
+// The document ------------------------------------------------------------------
 //
-// Graven holds several parts at once (the owner, 2026-11-28): each a design
-// of its own, from its own file, with its own object tree, undo history and
-// autosave. The part open in the active view is the one the code works on:
-// its state is in the globals below, as when Graven held one document; each
-// other part's is parked in its `Part`, and a part is swapped in to be drawn
-// in a view of its own, or for the Browser to list it. A file is one part;
-// assemblies of parts are to come.
+// One document is open at a time (Mnemopyx, 2026-12-15: one .gnf per
+// running Graven). Its state is in the globals below; `PartGlobals` names
+// them, so a new document starts them over (`freshPartGlobals`).
 
-/// The globals that are a part's own, by name (each field is the global
-/// of that name). Everything about one document: the model and its
+/// The globals that are the document's own, by name (each field is the
+/// global of that name). Everything about one document: the model and its
 /// history, its file, what is chosen and being edited in it, and the
 /// caches worked out from it. What is the app's (the fonts installed, the
 /// panes, the views' layout, the tools' settings) stays global.
-const Parked = struct {
+const PartGlobals = struct {
     state: @TypeOf(state),
     hist: @TypeOf(hist),
     doc_generation: @TypeOf(doc_generation),
@@ -68,115 +64,6 @@ const Parked = struct {
     shown_space: @TypeOf(shown_space),
     selection: @TypeOf(selection),
     canvas_owner: @TypeOf(canvas_owner),
-    canvas_rect: @TypeOf(canvas_rect),
-    canvas_free: @TypeOf(canvas_free),
-    canvas_px: @TypeOf(canvas_px),
-    file_path: @TypeOf(file_path),
-    fonts_from: @TypeOf(fonts_from),
-    autosave_paused: @TypeOf(autosave_paused),
-    log_base: @TypeOf(log_base),
-    log_fresh: @TypeOf(log_fresh),
-    logged: @TypeOf(logged),
-    log_name: @TypeOf(log_name),
-    resolved: @TypeOf(resolved),
-    resolved_rev: @TypeOf(resolved_rev),
-    resolved_gen: @TypeOf(resolved_gen),
-    resolved_hash: @TypeOf(resolved_hash),
-    doc_fonts: @TypeOf(doc_fonts),
-    doc_fonts_for: @TypeOf(doc_fonts_for),
-    doc_fonts_loaded: @TypeOf(doc_fonts_loaded),
-    atlas: @TypeOf(atlas),
-    label_store: @TypeOf(label_store),
-    preview_steps: @TypeOf(preview_steps),
-    // What is chosen, typed into or being edited.
-    track_cursor: @TypeOf(track_cursor),
-    flow_anchor: @TypeOf(flow_anchor),
-    sketch_edit: @TypeOf(sketch_edit),
-    panel_edit: @TypeOf(panel_edit),
-    pe_hover: @TypeOf(pe_hover),
-    pe_press: @TypeOf(pe_press),
-    canvas_eq: @TypeOf(canvas_eq),
-    equation_edit: @TypeOf(equation_edit),
-    expr_track: @TypeOf(expr_track),
-    active_layer: @TypeOf(active_layer),
-    insert_figure: @TypeOf(insert_figure),
-    join_from: @TypeOf(join_from),
-    polygon_pts: @TypeOf(polygon_pts),
-    polygon_panel: @TypeOf(polygon_panel),
-    hover_target: @TypeOf(hover_target),
-    sk_sel: @TypeOf(sk_sel),
-    sk_clicked: @TypeOf(sk_clicked),
-    sk_clicks: @TypeOf(sk_clicks),
-    sk_nclicks: @TypeOf(sk_nclicks),
-    sk_given: @TypeOf(sk_given),
-    sk_grid: @TypeOf(sk_grid),
-    sk_lock: @TypeOf(sk_lock),
-    sk_drag: @TypeOf(sk_drag),
-    sk_dim_drag: @TypeOf(sk_dim_drag),
-    sk_box: @TypeOf(sk_box),
-    sk_dim: @TypeOf(sk_dim),
-    sk_last_pick: @TypeOf(sk_last_pick),
-    sk_flash: @TypeOf(sk_flash),
-    sk_pw_for: @TypeOf(sk_pw_for),
-    path_selected: @TypeOf(path_selected),
-    picked_constraint: @TypeOf(picked_constraint),
-    hunt: @TypeOf(hunt),
-    sel_press: @TypeOf(sel_press),
-    resize_drag: @TypeOf(resize_drag),
-    dim_drag: @TypeOf(dim_drag),
-    path_drag: @TypeOf(path_drag),
-    engage_lock: @TypeOf(engage_lock),
-    engage_drag: @TypeOf(engage_drag),
-    engage_at: @TypeOf(engage_at),
-    engage_rev: @TypeOf(engage_rev),
-    constrain_first: @TypeOf(constrain_first),
-    constrain_hover: @TypeOf(constrain_hover),
-    constrain_prompt: @TypeOf(constrain_prompt),
-    constrain_batch: @TypeOf(constrain_batch),
-    last_click: @TypeOf(last_click),
-    sample_edit_home: @TypeOf(sample_edit_home),
-    close_home: @TypeOf(close_home),
-    delete_sketch: @TypeOf(delete_sketch),
-    remove_figure_armed: @TypeOf(remove_figure_armed),
-    text_style: @TypeOf(text_style),
-    chosen_view_layer: @TypeOf(chosen_view_layer),
-    open_texts_sheet: @TypeOf(open_texts_sheet),
-    sheet_sel: @TypeOf(sheet_sel),
-    border_pending: @TypeOf(border_pending),
-    lay_flash: @TypeOf(lay_flash),
-    level_trail: @TypeOf(level_trail),
-    level_trail_n: @TypeOf(level_trail_n),
-    level_back: @TypeOf(level_back),
-    reveal_pending: @TypeOf(reveal_pending),
-    guide_start: @TypeOf(guide_start),
-    segment_picks: @TypeOf(segment_picks),
-    op_hidden: @TypeOf(op_hidden),
-    // Worked out from the part (many keyed by its revision or by object
-    // IDs, which parts share).
-    sk_an: @TypeOf(sk_an),
-    sk_an_arena: @TypeOf(sk_an_arena),
-    sk_an_rev: @TypeOf(sk_an_rev),
-    free_cache: @TypeOf(free_cache),
-    movable_cache: @TypeOf(movable_cache),
-    problems: @TypeOf(problems),
-    problems_arena: @TypeOf(problems_arena),
-    problems_logged: @TypeOf(problems_logged),
-    last_checks: @TypeOf(last_checks),
-    checks: @TypeOf(checks),
-    checks_arena: @TypeOf(checks_arena),
-    checks_rev: @TypeOf(checks_rev),
-    checks_gen: @TypeOf(checks_gen),
-    checks_ms: @TypeOf(checks_ms),
-    check_cache: @TypeOf(check_cache),
-    check_cache_gen: @TypeOf(check_cache_gen),
-    mfg_arena: @TypeOf(mfg_arena),
-    mfg_parts: @TypeOf(mfg_parts),
-    mfg_rev: @TypeOf(mfg_rev),
-    mfg_gen: @TypeOf(mfg_gen),
-    mfg_plan: @TypeOf(mfg_plan),
-    plan_checks_arena: @TypeOf(plan_checks_arena),
-    plan_checks: @TypeOf(plan_checks),
-    plan_checks_plan: @TypeOf(plan_checks_plan),
     plan_checks_rev: @TypeOf(plan_checks_rev),
     plan_checks_gen: @TypeOf(plan_checks_gen),
     figure_tris: @TypeOf(figure_tris),
@@ -186,29 +73,12 @@ const Parked = struct {
     constraint_issues_rev: @TypeOf(constraint_issues_rev),
 };
 
-/// An open part: its number for the session (what views name it by) and,
-/// while it is not the current one, its state.
-pub const Part = struct {
-    id: u32,
-    parked: Parked,
-    /// Loaded into the project from elsewhere: Save project writes a copy
-    /// of it into the project's folder (a part referred to stays where it
-    /// is).
-    copy_in: bool = false,
-};
+/// A document is open (false: the start screen).
+pub var part_open = false;
 
-/// The open parts, in the order they were opened or made. Empty: the
-/// start screen.
-pub var open_parts: std.ArrayList(*Part) = .empty;
-
-/// The part whose state is in the globals.
-pub var cur_part: usize = 0;
-
-pub var next_part_id: u32 = 1;
-
-/// The part's own globals as they start, kept from before anything ran:
-/// what a new part's are set to.
-pub var fresh_globals: Parked = undefined;
+/// The document's own globals as they start, kept from before anything
+/// ran: what a new document's are set to.
+pub var fresh_globals: PartGlobals = undefined;
 
 var fresh_taken = false;
 
@@ -224,60 +94,15 @@ pub fn nextGeneration() u64 {
 pub fn takeFreshGlobals() void {
     if (fresh_taken) return;
     fresh_taken = true;
-    inline for (@typeInfo(Parked).@"struct".field_names) |name| {
+    inline for (@typeInfo(PartGlobals).@"struct".field_names) |name| {
         if (comptime std.mem.eql(u8, name, "state") or std.mem.eql(u8, name, "hist")) continue;
         @field(fresh_globals, name) = @field(@This(), name);
     }
 }
 
-/// Exchanges the globals with `p`.
-pub fn swapGlobals(p: *Parked) void {
-    inline for (@typeInfo(Parked).@"struct".field_names) |name| std.mem.swap(@TypeOf(@field(p, name)), &@field(p, name), &@field(@This(), name));
-}
-
-/// The current part's session number; 0 when none is open.
-pub fn curPartId() u32 {
-    if (cur_part >= open_parts.items.len) return 0;
-    return open_parts.items[cur_part].id;
-}
-
-pub fn partIndex(id: u32) ?usize {
-    for (open_parts.items, 0..) |p, i| if (p.id == id) return i;
-    return null;
-}
-
-/// Makes part `j` the current one: its state into the globals, the one
-/// before's parked. The fonts installed stay the app's.
-pub fn switchPart(j: usize) void {
-    if (j == cur_part or j >= open_parts.items.len) return;
-    const fonts = state.fonts;
-    if (cur_part < open_parts.items.len) swapGlobals(&open_parts.items[cur_part].parked);
-    swapGlobals(&open_parts.items[j].parked);
-    state.fonts = fonts;
-    cur_part = j;
-}
-
-/// The part view `v` shows made the current one (for drawing it), if it
-/// is open; whether it is.
-pub fn enterViewPart(v: u8) bool {
-    const j = partIndex(app.vl.views[v].part) orelse return false;
-    switchPart(j);
-    return true;
-}
-
-/// The active view's part current again, after drawing another's.
-pub fn backToActivePart() void {
-    if (partIndex(app.vl.views[app.vl.active].part)) |j| switchPart(j);
-}
-
-/// Whether view `v` is open and shows the current part.
-pub fn partView(v: usize) bool {
-    return app.vl.open[v] and app.vl.views[v].part == curPartId();
-}
-
 /// The globals set as a new part's: nothing in it, nothing chosen.
 pub fn freshPartGlobals(gpa: std.mem.Allocator, fonts: []app.Font, choice: usize) void {
-    inline for (@typeInfo(Parked).@"struct".field_names) |name| {
+    inline for (@typeInfo(PartGlobals).@"struct".field_names) |name| {
         if (comptime std.mem.eql(u8, name, "state") or std.mem.eql(u8, name, "hist")) continue;
         @field(@This(), name) = @field(fresh_globals, name);
     }
@@ -674,7 +499,7 @@ pub var sk_pw_for: ?skl.GeomId = null;
 /// so a second press removes it and its placements.
 pub var remove_figure_armed: layout.model.ObjectId = .none;
 
-// A part's own globals (in Parked), kept here.
+// The document's own globals (in PartGlobals), kept here.
 pub var track_cursor: ?flow_view.TrackCursor = null;
 
 /// Where a selection in the flow started (Shift with a movement key): it
@@ -686,3 +511,8 @@ pub var flow_anchor: ?struct { index: usize, offset: u32 } = null;
 pub var equation_edit: ?struct { parent: Parent, region: usize, item: usize, shown: bool = false } = null;
 
 pub var canvas_eq: ?eq_edit.CanvasEq = null;
+
+/// Whether view `v` is open.
+pub fn partView(v: usize) bool {
+    return app.vl.open[v];
+}

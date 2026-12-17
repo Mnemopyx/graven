@@ -693,33 +693,26 @@ pub fn namePartAs(what: []const u8) void {
     doc.state.file_name_set = false;
 }
 
-/// A new, empty part, made the current one, in a tab of its own (the
-/// active window's), or the first view when it is the only part. It has
-/// no canvas: what it starts with is chosen in its view (a canvas or a
+/// A new, empty document, made the open one (callers close the one open
+/// first: one .gnf per running Graven), in the first view. It has no
+/// canvas: what it starts with is chosen in its view (a canvas or a
 /// sketch).
 pub fn newPart(units: layout.model.Units) void {
     ensureProject();
-    const rec = doc.state.gpa.create(doc.Part) catch return;
-    if (doc.open_parts.items.len > 0) {
-        // The one before parked; the globals the new one's.
+    if (doc.part_open) {
+        // Not expected (one document at a time): the one open dropped.
         const gpa = doc.state.gpa;
         const fonts = doc.state.fonts;
         const choice = doc.state.font_choice;
-        doc.swapGlobals(&doc.open_parts.items[doc.cur_part].parked);
+        dropPartState();
         doc.freshPartGlobals(gpa, fonts, choice);
     } else {
-        // From the start screen: what the globals hold is no part's.
+        // From the start screen: what the globals hold is no document's.
         newCanvas();
         doc.canvas_owner = docviews.none;
         doc.doc_generation = doc.nextGeneration();
     }
-    rec.* = .{ .id = doc.next_part_id, .parked = doc.fresh_globals };
-    doc.next_part_id += 1;
-    doc.open_parts.append(doc.state.gpa, rec) catch {
-        doc.state.gpa.destroy(rec);
-        return;
-    };
-    doc.cur_part = doc.open_parts.items.len - 1;
+    doc.part_open = true;
     doc.state.model.has_sheet = false;
     doc.state.model.units = units;
     last_units = units;
@@ -727,28 +720,9 @@ pub fn newPart(units: layout.model.Units) void {
     canvas_prompt = false;
     namePart();
     doc.state.context = .file;
-    showPartView(doc.open_parts.items.len == 1);
-}
-
-/// The current part's first view: the only one (`only`: the views start
-/// over), else a tab in the active window.
-fn showPartView(only: bool) void {
-    const look: View = originView();
-    if (only) {
-        resetViews();
-        vl.views[0].part = doc.curPartId();
-        doc.canvas_owner = 0;
-        doc.state.view = look;
-        return;
-    }
-    const leaf = vl.leafOf(vl.active) orelse return;
-    const nv = vl.addTab(vl.currentOf(leaf), .{ .part = doc.curPartId() }) orelse {
-        tell("No more viewports fit. ");
-        return;
-    };
-    view_slots[nv] = .{ .view = look, .space = doc.shown_space };
-    view_preview[nv] = false;
-    activateView(nv);
+    resetViews();
+    doc.canvas_owner = 0;
+    doc.state.view = originView();
 }
 
 /// The current part's canvas, as what it starts with or added later.
@@ -767,50 +741,18 @@ fn startPartCanvas(units: layout.model.Units) void {
         return;
     };
     const leaf = vl.leafOf(vl.active) orelse return;
-    _ = openInWindow(leaf, .{ .target = spaceTarget(ci), .part = doc.curPartId() }, ci, false);
+    _ = openInWindow(leaf, .{ .target = spaceTarget(ci) }, ci, false);
     doc.state.context = .{ .space = ci };
 }
 
-/// Closes part `j`: its views, its state. The start screen when it was the
-/// last.
-fn closePart(j: usize) void {
-    if (j >= doc.open_parts.items.len) return;
-    doc.switchPart(j);
-    const id = doc.curPartId();
+/// Closes the document: its state; the start screen.
+fn closePart() void {
+    if (!doc.part_open) return;
     if (doc.sketch_edit != null) sketch_session.leaveSketch();
     dropPartState();
-    const rec = doc.open_parts.orderedRemove(j);
-    doc.state.gpa.destroy(rec);
-    if (doc.open_parts.items.len == 0) {
-        // The last part: the project closes with it.
-        doc.cur_part = 0;
-        newCanvas();
-        dropProject();
-        return;
-    }
-    // Its views go; another part's view is active.
-    var other: u8 = docviews.none;
-    for (0..docviews.max_views) |k| {
-        if (vl.open[k] and vl.views[k].part != id) {
-            other = @intCast(k);
-            break;
-        }
-    }
-    const to = doc.partIndex(vl.views[other].part) orelse 0;
-    // The globals (the closed part's, gone) take the next part's.
-    doc.cur_part = to;
-    doc.swapGlobals(&doc.open_parts.items[to].parked);
-    if (vl.views[vl.active].part == id) vl.select(other);
-    for (0..docviews.max_views) |k| {
-        const v: u8 = @intCast(k);
-        if (!vl.open[v] or vl.views[v].part != id) continue;
-        if (view_slots[v].flat) |*f| f.arena.deinit();
-        view_slots[v] = .{};
-        view_preview[v] = false;
-        _ = vl.close(v);
-    }
-    activateView(vl.active);
-    tell("The part is closed. ");
+    doc.part_open = false;
+    newCanvas();
+    dropProject();
 }
 
 /// Frees what the current part holds (it is being closed).
@@ -846,63 +788,6 @@ fn dropPartState() void {
     doc.selection.clearAndFree(doc.state.gpa);
     clearChecks();
     manufacture_view.clearPlanChecks();
-}
-
-/// Frees every part but the current one (Graven is closing).
-fn dropOtherParts() void {
-    var j = doc.open_parts.items.len;
-    while (j > 0) {
-        j -= 1;
-        if (j == doc.cur_part) continue;
-        var keep = doc.cur_part;
-        doc.switchPart(j);
-        dropPartState();
-        // The kept part back in the globals; the dropped one's record goes.
-        doc.swapGlobals(&doc.open_parts.items[keep].parked);
-        doc.state.gpa.destroy(doc.open_parts.orderedRemove(j));
-        if (j < keep) keep -= 1;
-        doc.cur_part = keep;
-    }
-}
-
-/// A part's name, as the Browser and tabs show it: its file's, else the
-/// name it was given.
-fn partName(j: usize) []const u8 {
-    if (j == doc.cur_part) return doc.state.file_name;
-    return doc.open_parts.items[j].parked.state.file_name;
-}
-
-/// What a click in a part not current asked for: that part made active
-/// at the frame's end (its view, or a new tab for it).
-pub var part_to_activate: ?u32 = null;
-
-fn activatePart(id: u32) void {
-    const j = doc.partIndex(id) orelse return;
-    // The view it was last seen in, else any of its, else a new tab.
-    var best: u8 = docviews.none;
-    for (0..docviews.max_views) |k| {
-        if (!vl.open[k] or vl.views[k].part != id) continue;
-        if (best == docviews.none) best = @intCast(k);
-        if (vl.leafOf(@intCast(k))) |leaf| if (vl.nodes[leaf].tabs[vl.nodes[leaf].current] == k) {
-            best = @intCast(k);
-            break;
-        };
-    }
-    if (best != docviews.none) {
-        activateView(best);
-        return;
-    }
-    doc.switchPart(j);
-    showPartView(false);
-}
-
-/// Part `id` shown in window `leaf`: its tab there if it has one, else a
-/// new tab of its canvas (or its first space; an empty part's start).
-fn showPartInWindow(leaf: u8, id: u32) void {
-    const j = doc.partIndex(id) orelse return;
-    doc.switchPart(j);
-    const space = doc.state.model.canvasIndex() orelse 0;
-    _ = openInWindow(leaf, .{ .target = spaceTarget(space), .part = id }, space, false);
 }
 
 /// An empty part's view: what to start it with. C a canvas (in the part's
@@ -2098,12 +1983,7 @@ pub fn protoPos(id: layout.model.PrototypeId) usize {
 }
 
 fn deinit(_: *dvui.Window) void {
-    // The other parts' state freed; the current one's below, as ever.
-    dropOtherParts();
-    for (doc.open_parts.items) |p| doc.state.gpa.destroy(p);
-    doc.open_parts.clearAndFree(doc.state.gpa);
-    doc.cur_part = 0;
-    doc.next_part_id = 1;
+    doc.part_open = false;
     dropProject();
     motd.deinit();
     if (ui_lang_ready) {
@@ -2731,14 +2611,6 @@ fn frame() !dvui.App.Result {
     }
     keymap.beginFrame();
     defer flow_view.noteTextFocus();
-    // The part a Browser click in another part asked for; then the active
-    // view's part the current one (a part drawn in another view, or listed
-    // in the Browser, was made current for that).
-    if (part_to_activate) |id| {
-        part_to_activate = null;
-        if (doc.open_parts.items.len > 0 and vl.views[vl.active].part != id) activatePart(id);
-    }
-    if (doc.open_parts.items.len > 0) doc.backToActivePart();
     // The screen's profile changed, or the window went to another screen.
     if (dvui.backend.kind == .sdl3) if (screen_profile.takeChanged()) {
         reloadScreenProfile();
@@ -3485,7 +3357,7 @@ var replace_path: ?[]u8 = null;
 /// Every open file closed (asked about already): one .gnf per running
 /// Graven, so new work or another file takes the place of the open one.
 fn closeAllFiles() void {
-    while (doc.open_parts.items.len > 0) closePart(doc.cur_part);
+    while (doc.part_open) closePart();
 }
 pub var leave_prompt: ?Pending = null;
 var after_save: ?Pending = null;
@@ -3557,12 +3429,12 @@ fn proceed(p: Pending) void {
         .open => {
             askForFile(.open);
         },
-        .close_part => closePart(doc.cur_part),
+        .close_part => closePart(),
         // Each part closed in turn, each with unsaved changes asked about.
-        .quit => if (doc.open_parts.items.len == 0) {
+        .quit => if (!doc.part_open) {
             quit_now = true;
         } else {
-            closePart(doc.cur_part);
+            closePart();
             leave(.quit);
         },
         .example => |path| {
@@ -4179,7 +4051,7 @@ fn openDocument(path: []const u8) void {
     // A file opens alone (Mnemopyx, 2026-12-15: no projects; the Browser
     // lists what is loaded, nothing beside it), in place of the one open:
     // one .gnf per running Graven.
-    if (doc.open_parts.items.len > 0) {
+    if (doc.part_open) {
         if (replace_path) |r| doc.state.gpa.free(r);
         replace_path = doc.state.gpa.dupe(u8, path) catch return;
         leave(.open_path);
@@ -4361,7 +4233,7 @@ fn embedLinkedImages() void {
 fn install(opened: *history.Opened, path: []const u8) void {
     // A part of its own; a new part still empty (nothing in it, nothing
     // done) gives way to it.
-    const reuse = doc.open_parts.items.len > 0 and doc.file_path == null and !doc.hist.isDirty() and doc.hist.stepCount() == 0;
+    const reuse = doc.part_open and doc.file_path == null and !doc.hist.isDirty() and doc.hist.stepCount() == 0;
     if (!reuse) newPart(last_units);
     doc.label_store.forget();
     forgetThreads();
@@ -5780,19 +5652,19 @@ pub fn extensionOpen() bool {
 /// Properties pane of the view of the part it is made in). One that draws
 /// its own widgets opens in an extension space's tab.
 pub fn showExtension(index: usize) void {
-    if (doc.open_parts.items.len == 0 or vl.isEmpty()) {
+    if (!doc.part_open or vl.isEmpty()) {
         tell("Open or make a part first. ");
         return;
     }
     if (wasm_widgets.makesGeometry(index)) return placeGenerated(index);
     var buf: [docviews.max_views]u8 = undefined;
     const target: u32 = @intCast(index);
-    for (vl.viewsOf(doc.curPartId(), .extension, target, &buf)) |v| {
+    for (vl.viewsOf(.extension, target, &buf)) |v| {
         vl.select(v);
         return;
     }
     const leaf = vl.leafOf(vl.active) orelse return;
-    const nv = vl.addTab(vl.currentOf(leaf), .{ .kind = .extension, .target = target, .part = doc.curPartId() }) orelse {
+    const nv = vl.addTab(vl.currentOf(leaf), .{ .kind = .extension, .target = target }) orelse {
         tell("No more viewports fit. ");
         return;
     };
@@ -5828,7 +5700,7 @@ fn placeGenerated(index: usize) void {
     };
     doc.state.context = .{ .generated = id };
     // The part's canvas brought forward, where it now stands.
-    for (0..docviews.max_views) |k| if (vl.open[k] and vl.views[k].kind == .canvas and !vl.views[k].solid and vl.views[k].part == doc.curPartId() and viewSpace(@intCast(k)) == ci) {
+    for (0..docviews.max_views) |k| if (vl.open[k] and vl.views[k].kind == .canvas and !vl.views[k].solid and viewSpace(@intCast(k)) == ci) {
         vl.select(@intCast(k));
         break;
     };
@@ -6339,7 +6211,7 @@ fn overlays() !void {
     if (export_prompt) exportPrompt();
     if (layout_prompt) layoutPrompt();
     if (new_flow_prompt) newFlowPrompt();
-    if (ext_open_pending and doc.open_parts.items.len > 0 and !doc.state.model.isEmptyPart()) {
+    if (ext_open_pending and doc.part_open and !doc.state.model.isEmptyPart()) {
         ext_open_pending = false;
         showExtension(wasm_widgets.chosen);
         // GRAVEN_PROJECT=1: a sketch projected into the placed object.
@@ -7747,8 +7619,6 @@ pub fn takeCanvas(to: u8) void {
 /// Makes view `to` the active one (a canvas view takes the canvas's
 /// state too).
 pub fn activateView(to: u8) void {
-    // Its part the current one.
-    _ = doc.enterViewPart(to);
     // A 3D view draws no flat canvas: the canvas's state stays with the
     // 2D view that has it (a 3D view looks at its space through its slot).
     if (vl.views[to].kind == .canvas and !vl.views[to].solid) {
@@ -7777,7 +7647,7 @@ pub fn resetViews() void {
         if (sl.flat) |*f| f.arena.deinit();
         sl.* = .{};
     }
-    vl = docviews.Layout.init(.{ .part = doc.curPartId() });
+    vl = docviews.Layout.init(.{});
     doc.canvas_owner = 0;
     view_to_activate = null;
     view_preview = @splat(false);
@@ -7830,7 +7700,6 @@ pub fn openInWindow(leaf: u8, view: docviews.View, space: usize, preview: bool) 
         tell("No more viewports fit. ");
         return null;
     };
-    vl.views[nv].part = doc.curPartId();
     vl.active = from;
     // A flow's galley opens on its first lines, its width across.
     const gw = layout.model.Model.galley_width;
@@ -7877,7 +7746,7 @@ fn syncViews() void {
         const i: u8 = @intCast(k);
         if (!doc.partView(i) or vl.views[i].kind != .canvas) continue;
         const v: View = if (i == doc.canvas_owner) doc.state.view else view_slots[i].view;
-        vl.views[i] = .{ .kind = .canvas, .target = spaceTarget(viewSpace(i)), .cx = v.cx, .cy = v.cy, .ppm = v.ppm, .part = doc.curPartId() };
+        vl.views[i] = .{ .kind = .canvas, .target = spaceTarget(viewSpace(i)), .cx = v.cx, .cy = v.cy, .ppm = v.ppm };
     }
 }
 
@@ -7914,7 +7783,7 @@ fn partLayout() docviews.Layout {
             _ = l.addTab(l.active, vl.views[k]);
         } else out = .init(vl.views[k]);
     }
-    return out orelse .init(.{ .target = spaceTarget(doc.shown_space), .part = doc.curPartId() });
+    return out orelse .init(.{ .target = spaceTarget(doc.shown_space) });
 }
 
 /// Whether a part other than the current one has a view open.
@@ -7956,7 +7825,6 @@ fn loadViews(bytes: []const u8) void {
     if (!got.valid()) return fitted();
     vl = got;
     // Its views are its own, whatever part they were before.
-    for (&vl.views) |*v| v.part = doc.curPartId();
     doc.canvas_owner = docviews.none;
     // The canvas's state goes to the active view if it is a canvas, else
     // the first canvas view.
@@ -7964,8 +7832,8 @@ fn loadViews(bytes: []const u8) void {
     for (0..docviews.max_views) |k| {
         const i: u8 = @intCast(k);
         if (!vl.open[i]) continue;
-        if (vl.views[i].kind == .sheet and doc.state.model.sheetIndex(@fromBackingInt(@intCast(vl.views[i].target))) == null) vl.views[i] = .{ .part = doc.curPartId() };
-        if (vl.views[i].kind == .manufacture and doc.state.model.planIndex(@fromBackingInt(@intCast(vl.views[i].target))) == null) vl.views[i] = .{ .part = doc.curPartId() };
+        if (vl.views[i].kind == .sheet and doc.state.model.sheetIndex(@fromBackingInt(@intCast(vl.views[i].target))) == null) vl.views[i] = .{};
+        if (vl.views[i].kind == .manufacture and doc.state.model.planIndex(@fromBackingInt(@intCast(vl.views[i].target))) == null) vl.views[i] = .{};
         if (vl.views[i].kind == .canvas and (owner == docviews.none or i == vl.active)) owner = i;
     }
     for (0..docviews.max_views) |k| {
@@ -7986,14 +7854,9 @@ fn loadViews(bytes: []const u8) void {
 /// A view's tab label: its space's or sheet's name (numbered when two
 /// show one).
 fn viewLabel(buf: []u8, i: u8) []const u8 {
-    const was = doc.cur_part;
-    _ = doc.enterViewPart(i);
-    defer doc.switchPart(was);
     var own: [96]u8 = undefined;
     const label = viewLabelOwn(&own, i);
-    // Several parts open: whose view it is.
-    if (doc.open_parts.items.len < 2 or vl.views[i].kind == .settings) return std.fmt.bufPrint(buf, "{s}", .{label}) catch label;
-    return std.fmt.bufPrint(buf, "{s} · {s}", .{ doc.state.file_name, label }) catch label;
+    return std.fmt.bufPrint(buf, "{s}", .{label}) catch label;
 }
 
 fn viewLabelOwn(buf: []u8, i: u8) []const u8 {
@@ -8458,9 +8321,6 @@ fn spaceIconName(v: u8) []const u8 {
         .sheet => "space-sheet",
         .manufacture => "space-manufacture",
         .canvas => blk: {
-            const was = doc.cur_part;
-            _ = doc.enterViewPart(v);
-            defer doc.switchPart(was);
             const space = viewSpace(v);
             const spaces = doc.state.model.spaces.items;
             if (space < spaces.len and doc.state.model.sketchIndex(spaces[space].home) != null) break :blk "space-sketch";
@@ -8582,9 +8442,6 @@ fn viewLeaf(leaf: u8, shown: u8) void {
         .extension => extensionView(shown),
         .settings => settings_view.view(shown),
         .sheet, .manufacture => {
-            const was = doc.cur_part;
-            if (!doc.enterViewPart(shown)) return;
-            defer doc.switchPart(was);
             if (vl.views[shown].kind == .sheet) sheet_view.sheetView(shown) else manufacture_view.manufactureView(shown);
         },
     }
@@ -8810,27 +8667,6 @@ fn tabAddPopup(leaf: u8) void {
         bw.deinit();
     }
     if (first == null) dvui.labelNoFmt(@src(), "Nothing by that name", .{}, .{ .margin = .{ .x = 4, .y = 4 } });
-    // The other open parts: one shown here, side by side with this one's
-    // views (the owner, 2026-11-28).
-    var other_parts = false;
-    for (doc.open_parts.items, 0..) |op, j| {
-        if (j == doc.cur_part or !filterMatches(partName(j), filter)) continue;
-        if (!other_parts) {
-            other_parts = true;
-            dvui.labelNoFmt(@src(), "Other parts", .{}, .{ .id_extra = 2003, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.6) }, .margin = .{ .x = 4, .y = 6 } });
-        }
-        const tag = listTag("views.parts", partName(j));
-        recordDrawn(tag, @intCast(op.id));
-        var bw: dvui.ButtonWidget = undefined;
-        bw.init(@src(), .{}, .{ .expand = .horizontal, .id_extra = 4000 + j, .tag = tag, .margin = .all(1), .padding = .{ .x = 6, .w = 6, .y = 3, .h = 4 } });
-        bw.processEvents();
-        bw.drawBackground();
-        var lb: [96]u8 = undefined;
-        dvui.labelNoFmt(@src(), std.fmt.bufPrint(&lb, "    {s}", .{partName(j)}) catch "", .{}, .{ .gravity_y = 0.5, .padding = .all(0), .margin = .all(0) });
-        if (bw.clicked()) pushButtonEvent(tag, @intCast(op.id));
-        bw.drawFocus();
-        bw.deinit();
-    }
     if (doc.state.model.spaces.items.len > 0) {
         const saved_group = pushGroup("views");
         defer popGroup(saved_group);
@@ -8857,7 +8693,7 @@ fn splitView(dir: docviews.Dir) void {
     const kind = vl.views[from].kind;
     const target = vl.views[from].target;
     // A sheet's: another view of the sheet; a canvas's: of its space.
-    const nv = vl.split(from, dir, if (kind == .sheet) .{ .kind = .sheet, .target = target, .part = doc.curPartId() } else .{ .target = spaceTarget(space), .part = doc.curPartId() }) orelse {
+    const nv = vl.split(from, dir, if (kind == .sheet) .{ .kind = .sheet, .target = target } else .{ .target = spaceTarget(space) }) orelse {
         tell("No more viewports fit. ");
         return;
     };
@@ -8873,7 +8709,7 @@ fn splitView(dir: docviews.Dir) void {
 /// active; or, when one already shows it, makes that one active.
 pub fn openBeside(view: docviews.View) void {
     var buf: [docviews.max_views]u8 = undefined;
-    const have = vl.viewsOf(doc.curPartId(), view.kind, view.target, &buf);
+    const have = vl.viewsOf(view.kind, view.target, &buf);
     if (have.len > 0) {
         activateView(have[0]);
         return;
@@ -8893,7 +8729,6 @@ pub fn openBeside(view: docviews.View) void {
         tell("No more viewports fit. ");
         return;
     };
-    vl.views[nv].part = doc.curPartId();
     vl.active = from;
     view_preview[nv] = true;
     doc.preview_steps = doc.hist.stepCount();
@@ -8901,8 +8736,6 @@ pub fn openBeside(view: docviews.View) void {
 }
 
 pub fn closeView(v: u8) void {
-    // In its part's terms: the canvas's state its part's.
-    _ = doc.enterViewPart(v);
     // The last may close too (the owner, 2026-12-05: content does not live
     // in views); the region then shows the empty state, the Browser held in.
     // The view taking its place where it was, else any other.
@@ -10937,14 +10770,6 @@ const handlers_shell = [_]ButtonHandler{
             const all = viewContexts(&buf);
             if (arg < 0 or arg >= all.len) return;
             addToWindow(leaf, all[@intCast(arg)]);
-        }
-    }.f),
-    handler("views.parts.*", struct {
-        fn f(arg: i32) void {
-            const leaf = tab_add_leaf orelse vl.leafOf(vl.active) orelse return;
-            tab_add_leaf = null;
-            if (arg <= 0) return;
-            showPartInWindow(leaf, @intCast(arg));
         }
     }.f),
     handler("views.close", struct {
@@ -15511,7 +15336,6 @@ var guide: ?usize = null;
 /// Its steps ticked off.
 var guide_done: [8]bool = @splat(false);
 /// The part the guide was opened with: another part shown hides it.
-var guide_part: usize = 0;
 fn openUseCase(k: usize) void {
     const uc = use_cases.all[k];
     // The board game is a guide: its own project, its chapters' parts.
@@ -15539,7 +15363,6 @@ fn openUseCase(k: usize) void {
     if (canvas_prompt) return;
     guide = k;
     guide_done = @splat(false);
-    guide_part = doc.cur_part;
 }
 
 /// The use-case cards, three to a row, in the start screen's middle.
@@ -15609,7 +15432,7 @@ fn useCaseCard(k: usize, w: f32, left: f32) bool {
 /// each a box to tick, and a × that puts it away.
 fn useCaseGuide() void {
     const k = guide orelse return;
-    if (canvas_prompt or doc.cur_part != guide_part) return;
+    if (canvas_prompt) return;
     const uc = use_cases.all[k];
     const w: f32 = 330;
     const S = struct {
@@ -15755,7 +15578,7 @@ fn toggleGuide() void {
         return;
     }
     guide_open = true;
-    if (doc.open_parts.items.len == 0 and !project_open) {
+    if (!doc.part_open and !project_open) {
         startGuideChapter(0);
         return;
     }
@@ -15769,23 +15592,22 @@ fn adoptGuide() void {
     guide_key = activeGuide().key;
 }
 
-/// The file stem of open part `j`.
-pub fn partStem(j: usize) ?[]const u8 {
-    const f = (if (j == doc.cur_part) doc.file_path else doc.open_parts.items[j].parked.file_path) orelse return null;
-    return std.fs.path.stem(f);
+/// The open document's file stem.
+fn partStem() ?[]const u8 {
+    return std.fs.path.stem(doc.file_path orelse return null);
 }
 
-/// The open part chapter `ci` made, if any.
-fn guidePartOpen(ci: usize) ?usize {
+/// Whether the open document is chapter `ci`'s.
+fn guidePartOpen(ci: usize) ?void {
     const key = activeGuide().chapters[ci].key;
-    for (doc.open_parts.items, 0..) |_, j| if (partStem(j)) |s| if (std.mem.eql(u8, s, key)) return j;
+    if (partStem()) |s| if (std.mem.eql(u8, s, key)) return {};
     return null;
 }
 
 /// The chapter whose part is shown, if it is one of the guide's.
 fn guideChapterShown() ?usize {
-    if (canvas_prompt or doc.open_parts.items.len == 0) return null;
-    const s = partStem(doc.cur_part) orelse return null;
+    if (canvas_prompt or !doc.part_open) return null;
+    const s = partStem() orelse return null;
     for (activeGuide().chapters, 0..) |c, i| if (std.mem.eql(u8, c.key, s)) return i;
     return null;
 }
@@ -15798,31 +15620,25 @@ fn startGuideChapter(ci: usize) void {
     if (ci >= g.chapters.len) return;
     guide_chapter = ci;
     guide_open = true;
-    if (doc.open_parts.items.len == 0 and !project_open) {
+    if (!doc.part_open and !project_open) {
         if (!createProject(g.project)) return;
     }
     adoptGuide();
-    if (guidePartOpen(ci)) |j| {
-        activatePart(doc.open_parts.items[j].id);
-        return;
+    if (guidePartOpen(ci) != null) return;
+    // One document at a time: the one open closed first (asked to be
+    // saved when it has changes).
+    if (doc.part_open) {
+        if (doc.hist.isDirty()) {
+            tell("Save or close the open document first: one document is open at a time. ");
+            return;
+        }
+        closePart();
+        ensureProject();
     }
-    // The board's lots name the deeds' rows: the deeds' part made first
-    // when the project has none, then the board's.
-    if (g.chapters[ci].starter == .board) if (guideChapterOf(.deeds)) |di| if (guidePartOpen(di) == null) {
-        guide_after = ci;
-        createCanvas(.mm);
-        if (canvas_prompt) return;
-        guide_starter = di;
-        return;
-    };
     createCanvas(.mm);
     if (canvas_prompt) return;
     guide_starter = ci;
 }
-
-/// A chapter to start once the part being made is kept (the board's,
-/// after the deeds' it needs).
-var guide_after: ?usize = null;
 
 fn guideChapterOf(st: guides.Starter) ?usize {
     for (activeGuide().chapters, 0..) |c, i| if (c.starter == st) return i;
@@ -15844,10 +15660,6 @@ fn makeGuideStarter(ci: usize) void {
         .rulebook => samples.loadRulebookSample(),
     }
     doc.hist.reset(&doc.state.model) catch {};
-    if (guide_after) |n| {
-        guide_after = null;
-        startGuideChapter(n);
-    }
 }
 
 /// Whether the document shows step check `c` done; null: no check.
