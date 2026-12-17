@@ -1366,14 +1366,14 @@ test "names are kept on core (a core text store by ID), across a save" {
     const uid = m.regionsIn(c)[r].uid;
     try testing.expectEqualStrings("Caption", m.logic.names.get(uid).?);
     // Renamed: the store follows after the action.
-    m.regionsIn(c)[r].name = "Title";
+    try m.renameRegion(c, r, "Title");
     try m.syncLogic();
     try testing.expectEqualStrings("Title", m.logic.names.get(uid).?);
     const bytes = try encode(gpa, &m);
     defer gpa.free(bytes);
     var back = try decode(gpa, bytes);
     defer back.deinit();
-    try testing.expectEqualStrings("Title", back.regionsIn(c)[r].name);
+    try testing.expectEqualStrings("Title", m.nameOf(back.regionsIn(c)[r]));
     try testing.expectEqualStrings("Title", back.logic.names.get(uid).?);
     try testing.expect(!back.upgraded);
 }

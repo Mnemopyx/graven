@@ -212,7 +212,7 @@ pub fn featureHit(at: geom.Point) ?FeatureHit {
 
 /// A track's name, with its panel's when that is not panel `here`.
 pub fn trackLabel(buf: []u8, t: layout.model.TrackRef, here: Parent) []const u8 {
-    const name = doc.state.model.regionsIn(t.parent)[t.region].name;
+    const name = doc.state.model.nameOf(doc.state.model.regionsIn(t.parent)[t.region]);
     if (t.parent.eql(here)) return name;
     return std.fmt.bufPrint(buf, "{s} (on {s})", .{ name, doc.state.model.parentName(t.parent) }) catch name;
 }

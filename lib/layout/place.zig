@@ -1817,7 +1817,6 @@ fn tileRegions(a: Allocator, m: *const Model, labels: *Labels, tiles: []const Pl
             try out_at.append(a, .{ .x = box.x0, .y = box.y1 });
             try out.append(a, .{
                 .id = tt.id,
-                .name = tt.name,
                 .w = if (tt.major == .row) along else across,
                 .h = if (tt.major == .row) across else along,
                 .pitch = pitch,
@@ -1835,14 +1834,13 @@ fn tileRegions(a: Allocator, m: *const Model, labels: *Labels, tiles: []const Pl
 }
 
 /// A table cell's content layout: one track (rows of text) in `box`.
-fn cellRegion(labels: *Labels, id: model.ObjectId, name: []const u8, box: Box, style: StyleId, alignment: model.Align) model.TileRegion {
+fn cellRegion(labels: *Labels, id: model.ObjectId, box: Box, style: StyleId, alignment: model.Align) model.TileRegion {
     const ctx = labels.context(style);
     const cap = if (ctx) |c| c.cap_height else 2;
     const pitch: f64 = if (ctx) |c| c.line_pitch else 1.4 * cap;
     const o = model.TileRegion.oriented(.row);
     return .{
         .id = id,
-        .name = name,
         .w = box.width() / pitch,
         .h = box.height() / pitch,
         .pitch = pitch,
@@ -1868,7 +1866,7 @@ fn canvasTableRegions(a: Allocator, m: *const Model, labels: *Labels, parent: mo
             if (!(box.width() > 0 and box.height() > 0)) continue;
             const alignment: model.Align = if (cell.col < t.alignments.len) t.alignments[cell.col] else if (cell.col == 0) .start else .end;
             try out_at.append(a, .{ .x = box.x0, .y = box.y1 });
-            try out.append(a, cellRegion(labels, t.id, t.name, box, cell.style, alignment));
+            try out.append(a, cellRegion(labels, t.id, box, cell.style, alignment));
             try contents.append(a, cell.items);
             try owner.append(a, null);
             try which.append(a, k);
@@ -3330,7 +3328,7 @@ test "segments pack by gaps, a hard break starts the next, and a tall tile close
     var m: Model = .init(testing.allocator);
     defer m.deinit();
     const p = try m.addPanel("board", 200, 100);
-    const r = try m.addRegion(.{ .panel = p }, .{ .name = "pad", .w = 5, .h = 2, .pitch = 10 }, .{ .x = 10, .y = 90 });
+    const r = try m.addRegion(.{ .panel = p }, "pad", .{ .w = 5, .h = 2, .pitch = 10 }, .{ .x = 10, .y = 90 });
     const one = try m.addTile(.{ .designator = "1" });
     const two = try m.addTile(.{ .designator = "2" });
     const tall = try m.addTile(.{ .designator = "T", .h = 2 });
@@ -3363,7 +3361,7 @@ test "a row too long wraps on into a new one, past the soft area, flagged" {
     var m: Model = .init(testing.allocator);
     defer m.deinit();
     const p = try m.addPanel("board", 200, 100);
-    const r = try m.addRegion(.{ .panel = p }, .{ .name = "row", .w = 2, .h = 1, .pitch = 10 }, .{ .x = 0, .y = 100 });
+    const r = try m.addRegion(.{ .panel = p }, "row", .{ .w = 2, .h = 1, .pitch = 10 }, .{ .x = 0, .y = 100 });
     for ([_][]const u8{ "A", "B", "C" }) |d| try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = try m.addTile(.{ .designator = d }) } });
     var labels: Labels = .init(testing.allocator, &.{});
     defer labels.deinit();
@@ -3385,7 +3383,7 @@ test "legends render once per identical text and sit on their track's line" {
     defer m.deinit();
     const style = try m.addStyle("legend", .{ .cap_height = 3 });
     const p = try m.addPanel("board", 100, 50);
-    const r = try m.addRegion(.{ .panel = p }, .{ .name = "row", .w = 3, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
+    const r = try m.addRegion(.{ .panel = p }, "row", .{ .w = 3, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
     const key = try m.addPrototype(.{ .name = "key", .body_inset = .all(0.5), .face_inset = .all(2), .tracks = &.{.{ .name = "top", .style = style, .place = .{ .inset = .all(1) } }} });
     for ([_][]const u8{ "K1", "K2" }) |d| {
         const t = try m.addTile(.{ .designator = d, .prototype = key });
@@ -3453,7 +3451,7 @@ test "a legend with characters no face covers is reported on its tile" {
     defer m.deinit();
     const style = try m.addStyle("legend", .{ .cap_height = 3 });
     const p = try m.addPanel("board", 100, 50);
-    const r = try m.addRegion(.{ .panel = p }, .{ .name = "row", .w = 3, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
+    const r = try m.addRegion(.{ .panel = p }, "row", .{ .w = 3, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
     const key = try m.addPrototype(.{ .name = "key", .tracks = &.{.{ .name = "top", .style = style }} });
     const t = try m.addTile(.{ .designator = "K1", .prototype = key });
     try m.setTrackText(t, "top", "HQ");
@@ -3475,7 +3473,7 @@ test "changing a prototype changes every tile made from it" {
     var m: Model = .init(gpa);
     defer m.deinit();
     const p = try m.addPanel("board", 100, 50);
-    const r = try m.addRegion(.{ .panel = p }, .{ .name = "row", .w = 4, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
+    const r = try m.addRegion(.{ .panel = p }, "row", .{ .w = 4, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
     const key = try m.addPrototype(.{ .name = "key", .body_inset = .all(0.5), .face_inset = .all(2) });
     const flat = try m.addPrototype(.{ .name = "flat" });
     for ([_][]const u8{ "K1", "K2", "K3" }) |d| try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = try m.addTile(.{ .designator = d, .prototype = key }) } });
@@ -3506,7 +3504,7 @@ test "changing a prototype's track moves every tile's text in it" {
     defer m.deinit();
     const style = try m.addStyle("legend", .{ .cap_height = 3 });
     const p = try m.addPanel("board", 100, 50);
-    const r = try m.addRegion(.{ .panel = p }, .{ .name = "row", .w = 4, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
+    const r = try m.addRegion(.{ .panel = p }, "row", .{ .w = 4, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
     const key = try m.addPrototype(.{ .name = "key", .face_inset = .all(2), .tracks = &.{.{ .name = "top", .style = style, .place = .{ .inset = .all(1) } }} });
     for ([_][]const u8{ "K1", "K2", "K3" }) |d| {
         const t = try m.addTile(.{ .designator = d, .prototype = key });
@@ -3966,7 +3964,7 @@ test "a tile's tracks: a row wraps between words in the face; a column sets lett
     defer m.deinit();
     const style = try m.addStyle("legend", .{ .cap_height = 2 });
     const p = try m.addPanel("board", 100, 60);
-    const r = try m.addRegion(.{ .panel = p }, .{ .name = "row", .w = 3, .h = 2, .pitch = 19.05 }, .{ .x = 0, .y = 60 });
+    const r = try m.addRegion(.{ .panel = p }, "row", .{ .w = 3, .h = 2, .pitch = 19.05 }, .{ .x = 0, .y = 60 });
     // A tall key: a row track across its top, a column track below it.
     const key = try m.addPrototype(.{ .name = "key", .unit = 19.05, .face_inset = .all(1), .tracks = &.{
         .{ .name = "words", .style = style, .place = .{ .inset = .{ .bottom = 30 } } },
@@ -4535,7 +4533,7 @@ test "a closed track round an ellipse: pieces evenly spaced, each turned to foll
     const gpa = testing.allocator;
     var a: std.heap.ArenaAllocator = .init(gpa);
     defer a.deinit();
-    const r: model.TileRegion = .{ .name = "Round", .w = 200, .h = 200, .pitch = 1, .ring = .{ .shape = .ellipse, .depth = 20 } };
+    const r: model.TileRegion = .{ .w = 200, .h = 200, .pitch = 1, .ring = .{ .shape = .ellipse, .depth = 20 } };
     const got = try ringSlots(a.allocator(), r, .{ .x = 0, .y = 200 }, 12);
     try testing.expectEqual(12, got.slots.len);
     for (got.slots) |sl| {

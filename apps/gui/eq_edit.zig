@@ -1033,7 +1033,7 @@ pub fn eqTargetName(buf: []u8, q: CanvasEq) []const u8 {
             } else "?";
             break :blk std.fmt.bufPrint(buf, "{s}, slot {s}", .{ if (t.designator.len > 0) t.designator else "a tile", slot }) catch "a tile's slot";
         },
-        .run => |r| std.fmt.bufPrint(buf, "{s} {d} in {s}", .{ if (q.math) "equation" else "text run", r.item + 1, doc.state.model.regionsIn(r.parent)[r.region].name }) catch "a run",
+        .run => |r| std.fmt.bufPrint(buf, "{s} {d} in {s}", .{ if (q.math) "equation" else "text run", r.item + 1, doc.state.model.nameOf(doc.state.model.regionsIn(r.parent)[r.region]) }) catch "a run",
     };
 }
 

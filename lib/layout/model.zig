@@ -1391,7 +1391,6 @@ pub const TileRegion = struct {
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
-    name: []const u8 = "",
     /// Its name as files from before names were saved on core
     /// (2026-12-17) had it: read, never written (conversion).
     old_name: []const u8 = no_old_name,
@@ -4418,6 +4417,10 @@ pub const Model = struct {
                     // original's.
                     if (was != .none) if (copy_from) |mm| {
                         if (mm.logic.places.get(was)) |p| mm.logic.places.set(mm.a(), uid.*, p) catch |e| if (e == error.OutOfMemory) return error.OutOfMemory;
+                        if (mm.logic.names.get(was)) |n| {
+                            const own = try mm.a().dupe(u8, n);
+                            mm.logic.names.set(mm.a(), uid.*, own) catch |e| if (e == error.OutOfMemory) return error.OutOfMemory;
+                        }
                     };
                 }
                 try set.put(gpa, uid.*, {});
@@ -4600,6 +4603,20 @@ pub const Model = struct {
         return m.placeOf(it.uid);
     }
 
+    /// Object `it`'s name (`logic.names`, by its core ID; "" for none).
+    pub fn nameOf(m: *const Model, it: anytype) []const u8 {
+        return m.logic.names.get(it.uid) orelse "";
+    }
+
+    /// Names object `uid` `s` (`logic.names`). Within an action.
+    pub fn setName(m: *Model, uid: CoreId, s: []const u8) Allocator.Error!void {
+        if (uid == .none) return;
+        m.logic.names.set(m.a(), uid, s) catch |e| return switch (e) {
+            error.OutOfMemory => error.OutOfMemory,
+            else => {},
+        };
+    }
+
     /// Sets object `uid`'s position (`logic.places`). Within an action.
     pub fn setPlace(m: *Model, uid: CoreId, at: geom.Point) Allocator.Error!void {
         if (uid == .none) return;
@@ -4658,7 +4675,7 @@ pub const Model = struct {
         const one = struct {
             fn g(c: anytype, it: anytype) anyerror!void {
                 const T = @TypeOf(it.*);
-                if (comptime @hasField(T, "name") and @hasField(T, "old_name") and @hasField(T, "uid")) try f(c, it.uid, &it.name, &it.old_name);
+                if (comptime @hasField(T, "old_name") and @hasField(T, "uid")) try f(c, it.uid, if (comptime @hasField(T, "name")) &it.name else null, &it.old_name);
             }
         }.g;
         for (m.spaces.items) |*sp| {
@@ -4681,10 +4698,12 @@ pub const Model = struct {
         var present: std.AutoHashMapUnmanaged(CoreId, void) = .empty;
         defer present.deinit(gpa);
         m.eachNamed(.{ m, &present }, struct {
-            fn f(c: struct { *Model, *std.AutoHashMapUnmanaged(CoreId, void) }, uid: CoreId, name: *[]const u8, _: *[]const u8) anyerror!void {
+            fn f(c: struct { *Model, *std.AutoHashMapUnmanaged(CoreId, void) }, uid: CoreId, name: ?*[]const u8, _: *[]const u8) anyerror!void {
                 if (uid == .none) return;
                 try c[1].put(c[0].arena.child_allocator, uid, {});
-                try c[0].logic.names.set(c[0].a(), uid, name.*);
+                // A kind with no name field of its own is named on core
+                // only (by its actions).
+                if (name) |n| try c[0].logic.names.set(c[0].a(), uid, n.*);
             }
         }.f) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else unreachable;
         var gone: std.ArrayList(CoreId) = .empty;
@@ -4702,11 +4721,11 @@ pub const Model = struct {
     pub fn namesToObjects(m: *Model) bool {
         var converted = false;
         m.eachNamed(.{ m, &converted }, struct {
-            fn f(c: struct { *Model, *bool }, uid: CoreId, name: *[]const u8, old: *[]const u8) anyerror!void {
+            fn f(c: struct { *Model, *bool }, uid: CoreId, name: ?*[]const u8, old: *[]const u8) anyerror!void {
                 if (c[0].logic.names.get(uid)) |n| {
-                    name.* = try c[0].a().dupe(u8, n);
+                    if (name) |p| p.* = try c[0].a().dupe(u8, n);
                 } else if (!std.mem.eql(u8, old.*, no_old_name)) {
-                    name.* = old.*;
+                    if (name) |p| p.* = old.*;
                     try c[0].logic.names.set(c[0].a(), uid, old.*);
                     c[1].* = true;
                 }
@@ -5283,7 +5302,7 @@ pub const Model = struct {
                 for (m.panels.items) |p| if (p.space == sid and eq(u8, p.name, name)) return true;
                 if (m.spaceIndex(sid)) |si| {
                     const sp = m.spaces.items[si];
-                    for (sp.regions.items) |r| if (eq(u8, r.name, name)) return true;
+                    for (sp.regions.items) |r| if (eq(u8, m.nameOf(r), name)) return true;
                     for (sp.grids.items) |g| if (eq(u8, g.name, name)) return true;
                     for (sp.layers.items) |l| if (eq(u8, l.name, name)) return true;
                     for (sp.groups.items) |g| if (eq(u8, g.name, name)) return true;
@@ -5292,7 +5311,7 @@ pub const Model = struct {
             },
             .panel => |pi| if (pi < m.panels.items.len) {
                 const p = m.panels.items[pi];
-                for (p.regions.items) |r| if (eq(u8, r.name, name)) return true;
+                for (p.regions.items) |r| if (eq(u8, m.nameOf(r), name)) return true;
                 for (p.grids.items) |g| if (eq(u8, g.name, name)) return true;
                 for (p.art.items) |a_| if (eq(u8, a_.name, name)) return true;
             },
@@ -5432,13 +5451,13 @@ pub const Model = struct {
             .space => |si| {
                 const sp = m.spaces.items[si];
                 for (m.panels.items, 0..) |p, i| if (p.space == sp.id and eq(u8, p.name, name)) return .{ .panel = i };
-                for (sp.regions.items, 0..) |r, i| if (eq(u8, r.name, name)) return .{ .region = .{ .parent = .{ .space = si }, .region = i } };
+                for (sp.regions.items, 0..) |r, i| if (eq(u8, m.nameOf(r), name)) return .{ .region = .{ .parent = .{ .space = si }, .region = i } };
                 for (sp.grids.items, 0..) |g, i| if (eq(u8, g.name, name)) return .{ .grid = .{ .parent = .{ .space = si }, .index = i } };
                 return null;
             },
             .panel => |pi| {
                 const p = m.panels.items[pi];
-                for (p.regions.items, 0..) |r, i| if (eq(u8, r.name, name)) return .{ .region = .{ .parent = .{ .panel = pi }, .region = i } };
+                for (p.regions.items, 0..) |r, i| if (eq(u8, m.nameOf(r), name)) return .{ .region = .{ .parent = .{ .panel = pi }, .region = i } };
                 for (p.grids.items, 0..) |g, i| if (eq(u8, g.name, name)) return .{ .grid = .{ .parent = .{ .panel = pi }, .index = i } };
                 for (p.art.items, 0..) |a_, i| if (eq(u8, a_.name, name)) return .{ .art = .{ .panel = pi, .index = i } };
                 return null;
@@ -5865,7 +5884,6 @@ pub const Model = struct {
     fn copyRegion(m: *Model, r: TileRegion) Error!TileRegion {
         var c = r;
         c.id = m.newId();
-        c.name = try m.a().dupe(u8, r.name);
         // A copy has a flow of its own, with a copy of what the track's
         // flow holds when the track starts it (copies of a whole panel are
         // rejoined by `copyPanel`).
@@ -5876,7 +5894,8 @@ pub const Model = struct {
         // own running through it.
         c.uid = CoreId.fresh();
         try m.setPlace(c.uid, m.posOf(r));
-        const fi = try m.newFlow(r.name, .none);
+        try m.setName(c.uid, m.nameOf(r));
+        const fi = try m.newFlow(m.nameOf(r), .none);
         try m.flowPutTrack(fi, 0, c.id, c.uid);
         c.flow = m.flows.items[fi].id;
         if (src_flow) |f| {
@@ -7926,7 +7945,7 @@ pub const Model = struct {
         // The caption is the sketch's: each use shows it.
         const cid = m.newId();
         region.caption = cid;
-        try m.sketches.items[ski].captions.append(m.a(), .{ .id = cid, .name = region.name, .end = lead.end, .right = lead.right, .style = style, .pitch = pitch, .length = length, .base = rid, .connector = @intCast(lead.connector) });
+        try m.sketches.items[ski].captions.append(m.a(), .{ .id = cid, .name = m.nameOf(region), .end = lead.end, .right = lead.right, .style = style, .pitch = pitch, .length = length, .base = rid, .connector = @intCast(lead.connector) });
         _ = try m.addConstraint(.{ .a = .{ .object = rid, .feature = if (lead.right) .left else .right }, .b = .{ .object = view, .feature = .origin_x, .point = lead.end } });
         _ = try m.addConstraint(.{ .a = .{ .object = rid, .feature = .centre_y }, .b = .{ .object = view, .feature = .origin_y, .point = lead.end } });
         m.revision += 1;
@@ -9287,7 +9306,7 @@ pub const Model = struct {
         if (id == .none) return null;
         if (m.tileIndex(id)) |i| return if (m.tiles.items[i].removed) null else m.tiles.items[i].designator;
         for (m.sketches.items) |it| for (it.captions.items) |sc| if (sc.id == id) return sc.name;
-        if (m.trackWithId(id)) |t| return m.regionsIn(t.parent)[t.region].name;
+        if (m.trackWithId(id)) |t| return m.nameOf(m.regionsIn(t.parent)[t.region]);
         return null;
     }
 
@@ -9307,7 +9326,7 @@ pub const Model = struct {
         const owned = try m.a().dupe(u8, name);
         sc.name = owned;
         for (0..m.parentCount()) |k| for (m.regionsIn(m.parentAt(k))) |*r| {
-            if (r.caption == id) r.name = owned;
+            if (r.caption == id) try m.setName(r.uid, owned);
         };
         m.revision += 1;
     }
@@ -9319,7 +9338,7 @@ pub const Model = struct {
         if (!sh.texts) return m.keyInScope(al, sh.scope, name);
         for (m.sketches.items) |it| for (it.captions.items) |sc| if (std.mem.eql(u8, sc.name, name)) return sc.id;
         for (0..m.parentCount()) |k| for (m.regionsIn(m.parentAt(k))) |r| {
-            if (r.caption == .none and std.mem.eql(u8, r.name, name)) return r.id;
+            if (r.caption == .none and std.mem.eql(u8, m.nameOf(r), name)) return r.id;
         };
         return null;
     }
@@ -13067,20 +13086,20 @@ pub const Model = struct {
         return m.freshName(buf, .{ .space = space }, prefix);
     }
 
-    pub fn addRegion(m: *Model, parent: Parent, region: TileRegion, origin: geom.Point) Error!usize {
+    pub fn addRegion(m: *Model, parent: Parent, name: []const u8, region: TileRegion, origin: geom.Point) Error!usize {
         if (!(region.pitch > 0 and region.w > 0 and region.h > 0)) return error.BadSize;
         var r = region;
         r.id = m.newId();
         r.uid = CoreId.fresh();
         try m.setPlace(r.uid, origin);
-        r.name = try m.a().dupe(u8, region.name);
+        try m.setName(r.uid, name);
         r.path = .empty;
         // A track is one line: one thickness across.
         if (r.kind == .track) {
             if (r.major() == .row) r.h = 1 else r.w = 1;
         }
         // A flow of its own, running through it once it is there.
-        const fi = try m.newFlow(r.name, .none);
+        const fi = try m.newFlow(name, .none);
         r.flow = m.flows.items[fi].id;
         const regions = m.regionList(parent);
         try regions.append(m.a(), r);
@@ -13095,7 +13114,7 @@ pub const Model = struct {
     /// Returns its index.
     pub fn addClosedTrack(m: *Model, parent: Parent, name: []const u8, origin: geom.Point, w: f64, h: f64, prototype: ?PrototypeId, ring: Ring) Error!usize {
         if (!(ring.depth > 0) or ring.depth * 2 >= @min(w, h) and ring.shape != .path) return error.BadSize;
-        const ri = try m.addRegion(parent, .{ .name = name, .w = w, .h = h, .pitch = 1, .kind = .track, .prototype = prototype }, origin);
+        const ri = try m.addRegion(parent, name, .{ .w = w, .h = h, .pitch = 1, .kind = .track, .prototype = prototype }, origin);
         const r = &m.regionsIn(parent)[ri];
         // addRegion makes a track one line thick; a ring keeps its area.
         r.w = w;
@@ -13156,8 +13175,8 @@ pub const Model = struct {
         } else return error.NoSuchPrototype;
         if (t.count == 0 or !(t.length > 0) or !(t.length >= along - 1e-9)) return error.BadSize;
         const thickness = @as(f64, @floatFromInt(t.count)) * across;
-        const r = try m.addRegion(parent, .{
-            .name = t.name,
+        const r = try m.addRegion(parent, t.name, .{
+            
             .w = if (t.major == .row) t.length else thickness,
             .h = if (t.major == .row) thickness else t.length,
             .pitch = t.pitch,
@@ -13221,7 +13240,7 @@ pub const Model = struct {
         if (origins.len == 0) return error.BadSize;
         const r0 = m.regionsIn(parent)[region];
         if (r0.kind != .region) return error.BadJoin;
-        const base = try m.a().dupe(u8, r0.name);
+        const base = try m.a().dupe(u8, m.nameOf(r0));
         const into = r0.flow;
         var pos = m.flowPosition(parent, region) orelse return error.BadJoin;
         var name_buf: [160]u8 = undefined;
@@ -13229,21 +13248,20 @@ pub const Model = struct {
         // Its own name gives way, and numbers follow its stem (Rows1 →
         // Rows1, Rows2 …; keys → keys1, keys2 …).
         const stem = std.mem.trimEnd(u8, names.identifier(&ib, base, "Track"), "0123456789");
-        m.regionsIn(parent)[region].name = "";
+        try m.setName(m.regionsIn(parent)[region].uid, "");
         for (origins, 0..) |o, k| {
             const name = m.freshName(&name_buf, m.containerOf(parent), stem);
             if (k == 0) {
                 const r = &m.regionsIn(parent)[region];
                 r.kind = .track;
-                r.name = try m.a().dupe(u8, name);
+                try m.setName(r.uid, name);
                 try m.setPlace(r.uid, o);
                 if (r.major() == .row) r.h = 1 else r.w = 1;
                 r.path = .empty;
                 continue;
             }
-            var t = m.regionsIn(parent)[region];
-            t.name = name;
-            const ri = try m.addRegion(parent, t, o);
+            const t = m.regionsIn(parent)[region];
+            const ri = try m.addRegion(parent, name, t, o);
             // Its own flow, made for it, gives way to the region's.
             const own = m.regionsIn(parent)[ri].flow;
             pos += 1;
@@ -13549,7 +13567,7 @@ pub const Model = struct {
             const sp = m.spaces.items[li];
             if (sp.bound) |b| h.update(std.mem.asBytes(&b));
             for (sp.regions.items) |r| {
-                h.update(r.name);
+                h.update(m.nameOf(r));
                 h.update(std.mem.asBytes(&m.posOf(r)));
                 h.update(std.mem.asBytes(&r.w));
                 h.update(std.mem.asBytes(&r.h));
@@ -13733,7 +13751,7 @@ pub const Model = struct {
         const regions = try al.dupe(TileRegion, m.spaces.items[li].regions.items);
         defer al.free(regions);
         for (regions) |r| {
-            const ri = try m.addRegion(parent, r, m.posOf(r));
+            const ri = try m.addRegion(parent, m.nameOf(r), r, m.posOf(r));
             if (r.body) {
                 try m.assignTrack(parent, ri, ar.flow, at);
                 at += 1;
@@ -13900,7 +13918,7 @@ pub const Model = struct {
         const fi = m.trackFlowIndex(parent, region).?;
         m.flowRemoveTrack(fi, m.flowPosition(parent, region).?);
         const r = &m.regionsIn(parent)[region];
-        const ni = try m.newFlow(r.name, r.id);
+        const ni = try m.newFlow(m.nameOf(r), r.id);
         m.flows.items[ni].indent = m.flows.items[fi].indent;
         m.regionsIn(parent)[region].flow = m.flows.items[ni].id;
         m.revision += 1;
@@ -13917,7 +13935,7 @@ pub const Model = struct {
         };
         for (gone.tracks.items) |tid| if (m.trackById(tid)) |t| {
             const r = m.trackPtr(t);
-            const ni = try m.newFlow(r.name, r.id);
+            const ni = try m.newFlow(m.nameOf(r), r.id);
             m.flows.items[ni].indent = gone.indent;
             m.trackPtr(t).flow = m.flows.items[ni].id;
         };
@@ -15707,7 +15725,7 @@ pub const Model = struct {
         // A caption's track is the caption: renamed with it.
         const cap = m.regionsIn(parent)[region].caption;
         if (cap != .none and m.captionWithId(cap) != null) return m.renameCaption(cap, name);
-        m.regionsIn(parent)[region].name = try m.a().dupe(u8, name);
+        try m.setName(m.regionsIn(parent)[region].uid, name);
         m.revision += 1;
     }
 
@@ -15919,7 +15937,7 @@ pub const Model = struct {
         m.flowRemoveTrack(fi, k);
         const indent = m.flows.items[fi].indent;
         const r = &m.regionsIn(parent)[region];
-        const ni = try m.newFlow(r.name, r.id);
+        const ni = try m.newFlow(m.nameOf(r), r.id);
         m.flows.items[ni].indent = indent;
         m.regionsIn(parent)[region].flow = m.flows.items[ni].id;
         m.revision += 1;
@@ -16942,11 +16960,11 @@ pub const Model = struct {
             const r = m.regionsIn(parent)[ri];
             const b = plainTrackBox(r, m.posOf(r)) orelse continue;
             var tb: [64]u8 = undefined;
-            var tname: []const u8 = r.name;
+            var tname: []const u8 = m.nameOf(r);
             var k: u32 = 2;
             while (for (tracks.items) |tt| {
                 if (std.mem.eql(u8, tt.name, tname)) break true;
-            } else false) : (k += 1) tname = std.fmt.bufPrint(&tb, "{s} {d}", .{ r.name, k }) catch r.name;
+            } else false) : (k += 1) tname = std.fmt.bufPrint(&tb, "{s} {d}", .{ m.nameOf(r), k }) catch m.nameOf(r);
             const tid = m.newId();
             try tracks.append(sa, .{
                 .id = tid,
@@ -17001,7 +17019,7 @@ pub const Model = struct {
             const b = tt.place.inset.inset(face);
             if (!(b.width() > 0 and b.height() > 0)) continue;
             const o = TileRegion.oriented(.row);
-            const ri = try m.addRegion(parent, .{ .name = tt.name, .w = 1, .h = 1, .pitch = b.height(), .direction = o.direction, .rotation = o.rotation, .stack = o.stack, .style = if (tt.style == .none) null else tt.style, .alignment = tt.alignment }, .{ .x = b.x0, .y = b.y1 });
+            const ri = try m.addRegion(parent, tt.name, .{ .w = 1, .h = 1, .pitch = b.height(), .direction = o.direction, .rotation = o.rotation, .stack = o.stack, .style = if (tt.style == .none) null else tt.style, .alignment = tt.alignment }, .{ .x = b.x0, .y = b.y1 });
             m.regionsIn(parent)[ri].w = b.width() / b.height();
             for (items) |it| try m.place(parent, ri, null, it);
             try members.append(sa, m.regionsIn(parent)[ri].id);
@@ -17509,7 +17527,7 @@ test "removing a panel removes its tiles and frees their designators" {
     defer m.deinit();
     _ = try m.placePanel(.{ .name = "A", .w = 50, .h = 50 }, .{ .x = 0, .y = 0 });
     const b = try m.placePanel(.{ .name = "B", .w = 50, .h = 50 }, .{ .x = 100, .y = 0 });
-    const r = try m.addRegion(.{ .panel = b }, .{ .name = "row", .w = 2, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
+    const r = try m.addRegion(.{ .panel = b }, "row", .{ .w = 2, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
     try m.place(.{ .panel = b }, r, null, .{ .what = .{ .tile = try m.addTile(.{ .designator = "K1" }) } });
     m.removePanel(0);
     try std.testing.expectEqualStrings("B", m.panels.items[0].name);
@@ -17544,7 +17562,7 @@ test "designators are unique and actions bump the revision" {
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     const p = try m.addPanel("board", 100, 50);
-    const r = try m.addRegion(.{ .panel = p }, .{ .name = "main", .w = 5, .h = 2, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
+    const r = try m.addRegion(.{ .panel = p }, "main", .{ .w = 5, .h = 2, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
     const key = try m.addPrototype(.{ .name = "key", .tracks = &.{.{ .name = "top" }} });
     const q = try m.addTile(.{ .designator = "Q", .prototype = key });
     try std.testing.expectError(error.DuplicateDesignator, m.addTile(.{ .designator = "Q" }));
@@ -18563,7 +18581,7 @@ test "tiles are numbered by their place in a grid, and a slot reads its cell by 
     defer std.testing.allocator.free(f);
     try std.testing.expectEqualStrings("3", f);
     // A track: in its content's order, a blank taking no number.
-    const ri = try m.addRegion(.{ .panel = plate }, .{ .name = "Row1", .w = 4, .h = 1, .pitch = 10, .kind = .track, .prototype = p }, .{ .x = 5, .y = 28 });
+    const ri = try m.addRegion(.{ .panel = plate }, "Row1", .{ .w = 4, .h = 1, .pitch = 10, .kind = .track, .prototype = p }, .{ .x = 5, .y = 28 });
     const t1 = try m.insertTile(.{ .panel = plate }, ri, 0, p, 1);
     _ = try m.insertTile(.{ .panel = plate }, ri, 1, try m.blankPrototype(), 1);
     const t2 = try m.insertTile(.{ .panel = plate }, ri, 2, p, 1);
@@ -18636,7 +18654,7 @@ test "a track renamed, its keys named in order, a gap set before one" {
     const r = try m.addTracks(.{ .panel = p }, .{ .name = "Tracks 1", .origin = .{ .x = 5, .y = 40 }, .prototype = key, .count = 1, .length = 8, .pitch = 19.05 });
     for (0..3) |k| _ = try m.insertTile(.{ .panel = p }, r, k, key, 1);
     try m.renameRegion(.{ .panel = p }, r, "keys");
-    try std.testing.expectEqualStrings("keys", m.panels.items[p].regions.items[r].name);
+    try std.testing.expectEqualStrings("keys", m.nameOf(m.panels.items[p].regions.items[r]));
     try std.testing.expectEqual(@as(usize, 3), try m.nameKeysInOrder(.{ .panel = p }, r, "K"));
     try std.testing.expectEqualStrings("K2", m.tileConst(m.flowItems(.{ .panel = p }, r)[1].tileOf().?).designator);
     try m.setItemGap(.{ .panel = p }, r, 2, 0.25);
@@ -19055,7 +19073,7 @@ test "a sheet's rows are linked by ID: renamed on the object or in the sheet, bo
     // Renamed in the sheet: the caption and its tracks follow.
     try m.setSheetCell(id, 0, 0, "Gain");
     try std.testing.expectEqualStrings("Gain", m.sketches.items[si].captions.items[0].name);
-    try std.testing.expectEqualStrings("Gain", m.regionsIn(cap.parent)[cap.region].name);
+    try std.testing.expectEqualStrings("Gain", m.nameOf(m.regionsIn(cap.parent)[cap.region]));
     // Still driven: German in the cell, shown.
     try m.setSheetCell(id, 0, 2, "Pegel");
     try m.setSheetShown(id, 1);

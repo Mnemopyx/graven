@@ -446,7 +446,7 @@ pub fn canvasTableProperties(parent: Parent, id: layout.model.ObjectId) void {
 /// A track's name with where it is: its panel's name, unless it lies on
 /// the canvas or a frame itself.
 pub fn trackPlaceLabel(buf: []u8, t: layout.model.TrackRef) []const u8 {
-    const name = doc.state.model.regionsIn(t.parent)[t.region].name;
+    const name = doc.state.model.nameOf(doc.state.model.regionsIn(t.parent)[t.region]);
     const pi = t.parent.panelIndex() orelse return name;
     return std.fmt.bufPrint(buf, "{s} (on {s})", .{ name, doc.state.model.panels.items[pi].name }) catch name;
 }
@@ -531,7 +531,7 @@ fn parentChildren(pi: Parent, d: usize) void {
             const has = if (one) for (here) |pt| {
                 if (segmentFilled(pi, pt)) break true;
             } else false else here.len > 0;
-            if (!treeNode(.{ .region = .{ .parent = pi, .region = ri } }, region.name, d, has, false)) continue;
+            if (!treeNode(.{ .region = .{ .parent = pi, .region = ri } }, doc.state.model.nameOf(region), d, has, false)) continue;
             for (here) |pt| {
                 const rowi = pt.track;
                 const flow_ri = pt.region;

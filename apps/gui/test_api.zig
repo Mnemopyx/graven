@@ -256,7 +256,7 @@ pub const testing_api = struct {
     }
     pub fn contextRegionName() ?[]const u8 {
         return switch (doc.state.context) {
-            .region => |r| doc.state.model.regionsIn(r.parent)[r.region].name,
+            .region => |r| doc.state.model.nameOf(doc.state.model.regionsIn(r.parent)[r.region]),
             else => null,
         };
     }

@@ -25,6 +25,8 @@ pub const Visit = struct {
     n_hits: usize = 0,
     list: []const u8 = "",
     name: []const u8 = "",
+    /// The model's names by core ID (objects named on core only).
+    names: ?*const @import("graven_core").Texts = null,
 
     fn found(v: *Visit) void {
         v.count += 1;
@@ -45,6 +47,7 @@ const skipped = [_][]const u8{ "arena", "revision", "linked", "workbooks", "work
 /// Walks model `m` (a `*Model`), field by field.
 pub fn walkModel(comptime M: type, m: *M, v: *Visit) void {
     @setEvalBranchQuota(1_000_000);
+    if (comptime @hasField(M, "logic")) v.names = &m.logic.names;
     const s = @typeInfo(M).@"struct";
     inline for (s.field_names, s.field_types) |fname, ftype| {
         const skip = comptime blk: {
@@ -100,6 +103,10 @@ fn walk(comptime T: type, p: *T, v: *Visit) void {
             defer v.name = saved;
             if (comptime @hasField(T, "name") and @FieldType(T, "name") == []const u8) {
                 if (p.name.len > 0) v.name = p.name;
+            } else if (comptime @hasField(T, "uid") and @FieldType(T, "uid") == @import("graven_core").Id) {
+                if (v.names) |ns| if (ns.get(p.uid)) |n| if (n.len > 0) {
+                    v.name = n;
+                };
             }
             inline for (s.field_names, s.field_types) |fname, ftype| walk(ftype, &@field(p, fname), v);
         },

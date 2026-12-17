@@ -13924,7 +13924,7 @@ fn properties() !void {
                 return;
             }
             const region = doc.state.model.regionsIn(r.parent)[r.region];
-            if (textProp(asElement("track.name"), region.name, 1)) |name| actM(mergeKey(.{ "track name", r.parent, r.region }), .renameRegion, .{ r.parent, r.region, name }) catch {};
+            if (textProp(asElement("track.name"), doc.state.model.nameOf(region), 1)) |name| actM(mergeKey(.{ "track name", r.parent, r.region }), .renameRegion, .{ r.parent, r.region, name }) catch {};
             if (region.ring) |g| {
                 closedTrackProperties(r.parent, r.region, region, g);
                 return;
@@ -14005,7 +14005,7 @@ fn properties() !void {
             // A track that no longer exists shows nothing.
             if (!doc.state.model.hasParent(on) or member >= doc.state.model.regionsIn(on).len) return;
             const region = doc.state.model.regionsIn(on)[member];
-            propText(canvas_arrays.trackWord(region.major()), "{d} of {d} in {s}", .{ (if (pt) |x| x.local else r.row) + 1, flow_view.tracksIn(on, member).len, region.name }, 1);
+            propText(canvas_arrays.trackWord(region.major()), "{d} of {d} in {s}", .{ (if (pt) |x| x.local else r.row) + 1, flow_view.tracksIn(on, member).len, doc.state.model.nameOf(region) }, 1);
             var where_buf: [96]u8 = undefined;
             propText("Placed", "{s}", .{canvas_tracks.trackWhere(&where_buf, r.parent, r.region, r.row)}, 2);
             var held: usize = 0;
@@ -16362,9 +16362,9 @@ pub fn refreshProblems() void {
                 areas.append(a, .{ .parent = w.parent, .box = sheet_view.onSheet(w.parent, tr.box) }) catch {};
             };
             const text = if (iss.kind == .ring_uneven)
-                std.fmt.allocPrint(a, "Closed track “{s}”: {d:.0} piece(s) left over after sharing its sides evenly; the first sides take one more.", .{ regs[ri].name, iss.amount }) catch continue
+                std.fmt.allocPrint(a, "Closed track “{s}”: {d:.0} piece(s) left over after sharing its sides evenly; the first sides take one more.", .{ doc.state.model.nameOf(regs[ri]), iss.amount }) catch continue
             else
-                std.fmt.allocPrint(a, "Closed track “{s}”: fewer pieces than corners, or a side too short for its pieces.", .{regs[ri].name}) catch continue;
+                std.fmt.allocPrint(a, "Closed track “{s}”: fewer pieces than corners, or a side too short for its pieces.", .{doc.state.model.nameOf(regs[ri])}) catch continue;
             list.append(a, .{ .kind = .ring_fit, .key = problemKey(.ring_fit, &.{ pk, ri }, @tagName(iss.kind)), .level = .warning, .text = text, .parent = w.parent, .region = ri, .areas = areas.items }) catch {};
         }
     }

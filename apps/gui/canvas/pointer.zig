@@ -683,17 +683,17 @@ pub fn objectName(id: layout.model.ObjectId) []const u8 {
     for (m.spaces.items) |sp| {
         if (sp.id == id) return sp.name;
         for (sp.regions.items) |r| {
-            if (r.id == id) return r.name;
+            if (r.id == id) return doc.state.model.nameOf(r);
             for (r.path.items, 0..) |cp, k| if (cp.id == id)
-                return std.fmt.allocPrint(dvui.currentWindow().arena(), "{s} path point {d}", .{ r.name, k + 1 }) catch r.name;
+                return std.fmt.allocPrint(dvui.currentWindow().arena(), "{s} path point {d}", .{ doc.state.model.nameOf(r), k + 1 }) catch doc.state.model.nameOf(r);
         }
     }
     for (m.panels.items) |p| {
         if (p.id == id) return p.name;
         for (p.regions.items) |r| {
-            if (r.id == id) return r.name;
+            if (r.id == id) return doc.state.model.nameOf(r);
             for (r.path.items, 0..) |cp, k| if (cp.id == id)
-                return std.fmt.allocPrint(dvui.currentWindow().arena(), "{s} path point {d}", .{ r.name, k + 1 }) catch r.name;
+                return std.fmt.allocPrint(dvui.currentWindow().arena(), "{s} path point {d}", .{ doc.state.model.nameOf(r), k + 1 }) catch doc.state.model.nameOf(r);
         }
         for (p.art.items) |x| if (x.id == id) return x.name;
     }

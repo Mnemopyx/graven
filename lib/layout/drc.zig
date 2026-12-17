@@ -139,7 +139,7 @@ test "ink past a margin is found; a panel in the margin alone is not" {
     const p = try m.placePanel(.{ .name = "P", .w = 60, .h = 30 }, .{ .x = 5, .y = 100 });
     // No panel margins: this test is about the sheet's.
     try m.setPanelMargins(p, .{});
-    const r = try m.addRegion(.{ .panel = p }, .{ .name = "row", .w = 3, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 30 });
+    const r = try m.addRegion(.{ .panel = p }, "row", .{ .w = 3, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 30 });
     const key = try m.addPrototype(.{ .name = "key", .face_inset = .all(2), .tracks = &.{.{ .name = "top", .style = style }} });
     for ([_][]const u8{ "K1", "K2" }) |d| {
         const t = try m.addTile(.{ .designator = d, .prototype = key });
