@@ -249,7 +249,7 @@ fn shapeOf(m: *const Model, loc: Loc, vertical: bool) Shape {
         .panel => pick(p.box(m.posOf(p)), p.holds, vertical, p.construction == null or model.Model.shapeSized(p.*)),
         .region => blk: {
             const r = m.regionsIn(loc.parent)[loc.index];
-            break :blk pick(r.softArea(), r.holds, vertical, true);
+            break :blk pick(r.softArea(m.posOf(r)), r.holds, vertical, true);
         },
         .art => blk: {
             const x = p.art.items[loc.index];
@@ -266,7 +266,7 @@ fn shapeOf(m: *const Model, loc: Loc, vertical: bool) Shape {
             break :blk pick(fp.box(m.posOf(fp)), fp.holds, vertical, true);
         },
         .control_point => blk: {
-            const at = controlPointAt(m.regionsIn(loc.parent)[loc.index], loc.sub);
+            const at = controlPointAt(m.regionsIn(loc.parent)[loc.index], m.posOf(m.regionsIn(loc.parent)[loc.index]), loc.sub);
             const v = if (vertical) at.y else at.x;
             break :blk .{ .lo = v, .hi = v, .f = 0, .resizable = false };
         },
@@ -286,12 +286,12 @@ fn shapeOf(m: *const Model, loc: Loc, vertical: bool) Shape {
 
 /// Where a track's control point is in its panel's frame: at the start of
 /// a row, half a row in (as the editor draws the path).
-pub fn controlPointAt(r: model.TileRegion, k: usize) geom.Point {
+pub fn controlPointAt(r: model.TileRegion, origin: geom.Point, k: usize) geom.Point {
     const cp = r.path.items[k];
     return if (r.major() == .row)
-        .{ .x = r.origin.x + cp.along * r.pitch, .y = r.origin.y - (cp.across + 0.5) * r.pitch }
+        .{ .x = origin.x + cp.along * r.pitch, .y = origin.y - (cp.across + 0.5) * r.pitch }
     else
-        .{ .x = r.origin.x + (cp.across + 0.5) * r.pitch, .y = r.origin.y - cp.along * r.pitch };
+        .{ .x = origin.x + (cp.across + 0.5) * r.pitch, .y = origin.y - cp.along * r.pitch };
 }
 
 /// Moves object `loc` on one axis so its origin is at `o` and its size
@@ -338,13 +338,15 @@ fn place(m: *Model, loc: Loc, vertical: bool, o: f64, s: f64) void {
         },
         .region => {
             const r = &m.regionsIn(loc.parent)[loc.index];
+            var rat = m.posOf(r);
             if (vertical) {
-                r.origin.y = lo + s;
+                rat.y = lo + s;
                 r.h = s / r.pitch;
             } else {
-                r.origin.x = lo;
+                rat.x = lo;
                 r.w = s / r.pitch;
             }
+            m.setPlace(r.uid, rat) catch {};
         },
         .art => {
             const x = &p.art.items[loc.index];
@@ -367,9 +369,9 @@ fn place(m: *Model, loc: Loc, vertical: bool, o: f64, s: f64) void {
             const cp = &r.path.items[loc.sub];
             // Back from the panel frame to u along and across.
             if (r.major() == .row) {
-                if (vertical) cp.across = @max(0, (r.origin.y - o) / r.pitch - 0.5) else cp.along = (o - r.origin.x) / r.pitch;
+                if (vertical) cp.across = @max(0, (m.posOf(r).y - o) / r.pitch - 0.5) else cp.along = (o - m.posOf(r).x) / r.pitch;
             } else {
-                if (vertical) cp.along = (r.origin.y - o) / r.pitch else cp.across = @max(0, (o - r.origin.x) / r.pitch - 0.5);
+                if (vertical) cp.along = (m.posOf(r).y - o) / r.pitch else cp.across = @max(0, (o - m.posOf(r).x) / r.pitch - 0.5);
             }
         },
         .image => {
@@ -1155,18 +1157,18 @@ test "sizes change about the origin, follow a resized parent, and conflicts are 
     // sized exactly, and following the panel when it is resized.
     _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = rid, .feature = .left }, .b = .{ .feature = .left }, .value = 10 }});
     _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = rid, .feature = .right }, .b = .{ .feature = .right }, .value = -10 }});
-    var area = m.panels.items[p].regions.items[r].softArea();
+    var area = m.panels.items[p].regions.items[r].softArea(m.posOf(m.panels.items[p].regions.items[r]));
     try testing.expectApproxEqAbs(@as(f64, 10), area.x0, 1e-9);
     try testing.expectApproxEqAbs(@as(f64, 110), area.x1, 1e-9);
     try h.do(&m, .setConstraintValue, .{ w, 150 });
-    area = m.panels.items[p].regions.items[r].softArea();
+    area = m.panels.items[p].regions.items[r].softArea(m.posOf(m.panels.items[p].regions.items[r]));
     try testing.expectApproxEqAbs(@as(f64, 140), area.x1, 1e-9);
     // Its top did not move: nothing held it, and it was not in the way.
     try testing.expectApproxEqAbs(@as(f64, 52), area.y1, 1e-9);
 
     // A third rule on the same edge, disagreeing: flagged, left out.
     const bad = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = rid, .feature = .left }, .b = .{ .feature = .left }, .value = 30 }});
-    try testing.expectApproxEqAbs(@as(f64, 10), m.panels.items[p].regions.items[r].softArea().x0, 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, 10), m.panels.items[p].regions.items[r].softArea(m.posOf(m.panels.items[p].regions.items[r])).x0, 1e-9);
     const issues = try check(&m, gpa);
     defer gpa.free(issues);
     try testing.expectEqual(1, issues.len);

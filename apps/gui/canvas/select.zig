@@ -228,7 +228,7 @@ pub fn trackUnder(at: geom.Point) ?struct { parent: Parent, region: usize } {
             const loc = flow_view.trackLocal(pi, t, at);
             if (canvas_pick.contains(loc.b, loc.at)) return .{ .parent = pi, .region = t.member };
         }
-        for (doc.state.model.regionsIn(pi), 0..) |r, k| if (canvas_pick.contains(sheet_view.onSheet(pi, r.bounds()), at)) return .{ .parent = pi, .region = k };
+        for (doc.state.model.regionsIn(pi), 0..) |r, k| if (canvas_pick.contains(sheet_view.onSheet(pi, r.bounds(doc.state.model.posOf(r))), at)) return .{ .parent = pi, .region = k };
     }
     return null;
 }
@@ -271,15 +271,15 @@ pub fn drawThreads(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.p
         // On another panel: drawn when both are in the shown space.
         if (m.spaceOfParent(nt.parent) != m.spaceOfParent(pi)) continue;
         // Leaving: its last segment the flow reached, else its first.
-        var from_box: geom.Box = r.boxAt(.{ .along = r.pathAt(0), .across = 0 });
-        var from_map: ?geom.Affine = r.matrix();
+        var from_box: geom.Box = r.boxAt(doc.state.model.posOf(r), .{ .along = r.pathAt(0), .across = 0 });
+        var from_map: ?geom.Affine = r.matrix(doc.state.model.posOf(r));
         for (placed.tracks) |t| if (t.member == ri) {
             from_box = t.unmapped();
             from_map = t.map;
         };
         const nr = m.regionsIn(nt.parent)[nt.region];
-        var to_box: geom.Box = nr.boxAt(.{ .along = nr.pathAt(0), .across = 0 });
-        var to_map: ?geom.Affine = nr.matrix();
+        var to_box: geom.Box = nr.boxAt(doc.state.model.posOf(nr), .{ .along = nr.pathAt(0), .across = 0 });
+        var to_map: ?geom.Affine = nr.matrix(doc.state.model.posOf(nr));
         if (app.placedOf(nt.parent)) |npl| for (npl.tracks) |t| if (t.member == nt.region and t.local == 0) {
             to_box = t.unmapped();
             to_map = t.map;

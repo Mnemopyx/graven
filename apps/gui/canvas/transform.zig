@@ -175,8 +175,8 @@ pub fn xfChoosePivot(at: geom.Point) void {
             const reg = doc.state.model.regionsIn(r.parent)[r.region];
             const po = app.parentOrigin(r.parent);
             var q: geom.Point = .{ .x = at.x - po.x, .y = at.y - po.y };
-            if (reg.matrix()) |mx| q = (mx.inverse() orelse return).apply(q);
-            app.act(.setRegionPivot, .{ r.parent, r.region, @as(?geom.Point, .{ .x = q.x - reg.origin.x, .y = q.y - reg.origin.y }) }) catch return;
+            if (reg.matrix(doc.state.model.posOf(reg))) |mx| q = (mx.inverse() orelse return).apply(q);
+            app.act(.setRegionPivot, .{ r.parent, r.region, @as(?geom.Point, .{ .x = q.x - doc.state.model.posOf(reg).x, .y = q.y - doc.state.model.posOf(reg).y }) }) catch return;
             app.tell("Turns about the point clicked (Pivot at center in Properties goes back). ");
         },
         else => {},
@@ -211,8 +211,8 @@ pub fn xfTarget() ?struct { xf: geom.Transform, pivot: geom.Point, local: geom.A
             if (r.region >= regs.len) return null;
             const reg = regs[r.region];
             const po = app.parentOrigin(r.parent);
-            const pv = reg.pivotAt();
-            const p = if (reg.matrix()) |mx| mx.apply(pv) else pv;
+            const pv = reg.pivotAt(doc.state.model.posOf(reg));
+            const p = if (reg.matrix(doc.state.model.posOf(reg))) |mx| mx.apply(pv) else pv;
             return .{ .xf = reg.xf, .pivot = .{ .x = p.x + po.x, .y = p.y + po.y }, .local = (geom.Transform{ .rotate = reg.xf.rotate + std.math.degreesToRadians(reg.turn) }).linear() };
         },
         else => return null,

@@ -1388,8 +1388,6 @@ pub const TileRegion = struct {
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
     name: []const u8,
-    /// The region's top-left corner in the panel frame, mm.
-    origin: geom.Point = .{ .x = 0, .y = 0 },
     /// Its size in u: a segment's length along, and the room across.
     w: f64,
     h: f64,
@@ -1479,8 +1477,7 @@ pub const TileRegion = struct {
     /// (2026-12-16) had it: read, never written (conversion).
     old_origin: geom.Point = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) },
 
-    pub const unsaved = .{"origin"};
-    pub const file_names = .{ .old_origin = "origin" };
+        pub const file_names = .{ .old_origin = "origin" };
     pub const Kind = enum { region, track };
     pub const Side = enum { right, left };
 
@@ -1569,14 +1566,14 @@ pub const TileRegion = struct {
     /// panel frame: a whole segment's length along, centred on `s` (the
     /// path binds each segment by its centre; its paragraph's alignment only
     /// arranges what is in it), one pitch across.
-    pub fn boxAt(r: TileRegion, s: Segment) geom.Box {
+    pub fn boxAt(r: TileRegion, origin: geom.Point, s: Segment) geom.Box {
         const across = s.across * r.pitch;
         const length = r.segmentLength() * r.pitch;
         const shift = (s.along - r.middle()) * r.pitch;
         return if (r.major() == .row)
-            .{ .x0 = r.origin.x + shift, .x1 = r.origin.x + shift + length, .y1 = r.origin.y - across, .y0 = r.origin.y - across - r.pitch }
+            .{ .x0 = origin.x + shift, .x1 = origin.x + shift + length, .y1 = origin.y - across, .y0 = origin.y - across - r.pitch }
         else
-            .{ .x0 = r.origin.x + across, .x1 = r.origin.x + across + r.pitch, .y1 = r.origin.y - shift, .y0 = r.origin.y - shift - length };
+            .{ .x0 = origin.x + across, .x1 = origin.x + across + r.pitch, .y1 = origin.y - shift, .y0 = origin.y - shift - length };
     }
 
     /// How far across its reserved space reaches, u: as many segments as
@@ -1597,7 +1594,7 @@ pub const TileRegion = struct {
 
     /// The box around the track's boundary, mm in the panel frame: its
     /// reserved space as the path shifts it along.
-    pub fn bounds(r: TileRegion) geom.Box {
+    pub fn bounds(r: TileRegion, origin: geom.Point) geom.Box {
         var lo: f64 = 0;
         var hi: f64 = r.segmentLength();
         const n: usize = 64;
@@ -1611,39 +1608,39 @@ pub const TileRegion = struct {
             lo = @min(lo, e[0]);
             hi = @max(hi, e[1]);
         }
-        var b = r.softArea();
+        var b = r.softArea(origin);
         if (r.major() == .row) {
-            b.x0 = r.origin.x + lo * r.pitch;
-            b.x1 = r.origin.x + hi * r.pitch;
+            b.x0 = origin.x + lo * r.pitch;
+            b.x1 = origin.x + hi * r.pitch;
         } else {
-            b.y1 = r.origin.y - lo * r.pitch;
-            b.y0 = r.origin.y - hi * r.pitch;
+            b.y1 = origin.y - lo * r.pitch;
+            b.y0 = origin.y - hi * r.pitch;
         }
         return b;
     }
 
     /// The space reserved for its segments as drawn out, mm in the panel
     /// frame: unshaped, the track's boundary; its frame for constraints.
-    pub fn softArea(r: TileRegion) geom.Box {
-        return .{ .x0 = r.origin.x, .x1 = r.origin.x + r.w * r.pitch, .y1 = r.origin.y, .y0 = r.origin.y - r.h * r.pitch };
+    pub fn softArea(r: TileRegion, origin: geom.Point) geom.Box {
+        return .{ .x0 = origin.x, .x1 = origin.x + r.w * r.pitch, .y1 = origin.y, .y0 = origin.y - r.h * r.pitch };
     }
 
     /// The point its transform turns about, mm in the panel frame as
     /// placed unturned.
-    pub fn pivotAt(r: TileRegion) geom.Point {
-        if (r.pivot) |p| return .{ .x = r.origin.x + p.x, .y = r.origin.y + p.y };
-        const b = r.softArea();
+    pub fn pivotAt(r: TileRegion, origin: geom.Point) geom.Point {
+        if (r.pivot) |p| return .{ .x = origin.x + p.x, .y = origin.y + p.y };
+        const b = r.softArea(origin);
         return .{ .x = (b.x0 + b.x1) / 2, .y = (b.y0 + b.y1) / 2 };
     }
 
     /// Its content as placed unturned to where it is drawn: its `turn`
     /// about its origin, then its transform about its pivot, then its
     /// shift. Null when it has none.
-    pub fn matrix(r: TileRegion) ?geom.Affine {
+    pub fn matrix(r: TileRegion, origin: geom.Point) ?geom.Affine {
         if (r.turn == 0 and r.xf.isIdentity() and r.shift.x == 0 and r.shift.y == 0) return null;
         var m: geom.Affine = .identity;
-        if (r.turn != 0) m = (geom.Transform{ .rotate = std.math.degreesToRadians(r.turn) }).about(r.origin);
-        if (!r.xf.isIdentity()) m = m.then(r.xf.about(m.apply(r.pivotAt())));
+        if (r.turn != 0) m = (geom.Transform{ .rotate = std.math.degreesToRadians(r.turn) }).about(origin);
+        if (!r.xf.isIdentity()) m = m.then(r.xf.about(m.apply(r.pivotAt(origin))));
         return m.then(geom.Affine.translate(r.shift.x, r.shift.y));
     }
 };
@@ -4743,7 +4740,7 @@ pub const Model = struct {
     fn boxOfId(m: *const Model, space: usize, id: ObjectId) ?geom.Box {
         for (m.panels.items) |p| if (p.id == id) return p.box(m.posOf(p));
         const sp = m.spaces.items[space];
-        for (sp.regions.items) |r| if (r.id == id) return r.bounds();
+        for (sp.regions.items) |r| if (r.id == id) return r.bounds(m.posOf(r));
         for (sp.images.items) |x| if (x.id == id) return x.box(m.posOf(x));
         for (sp.figure_places.items) |x| if (x.id == id) return x.box(m.posOf(x));
         for (sp.models.items) |x| if (x.id == id) return x.bounds(m.posOf(x));
@@ -5479,8 +5476,9 @@ pub const Model = struct {
                     at.* = .{ .x = at.x + dx, .y = at.y + dy };
                 },
                 .region => |l| {
-                    const o = &m.regionsIn(l.parent)[l.index].origin;
-                    o.* = .{ .x = o.x + dx, .y = o.y + dy };
+                    const rg = m.regionsIn(l.parent)[l.index];
+                    const o = m.posOf(rg);
+                    try m.setPlace(rg.uid, .{ .x = o.x + dx, .y = o.y + dy });
                 },
             }
         }
@@ -5715,6 +5713,7 @@ pub const Model = struct {
         // A core ID of its own (a copy is a new object), and a flow of its
         // own running through it.
         c.uid = CoreId.fresh();
+        try m.setPlace(c.uid, m.posOf(r));
         const fi = try m.newFlow(r.name, .none);
         try m.flowPutTrack(fi, 0, c.id, c.uid);
         c.flow = m.flows.items[fi].id;
@@ -7265,9 +7264,10 @@ pub const Model = struct {
         while (i > 0) {
             i -= 1;
             const rg = src.regions.items[i];
-            if (!inside.box(outer, off, rg.bounds())) continue;
-            var moved = src.regions.orderedRemove(i);
-            moved.origin = .{ .x = moved.origin.x + d.x, .y = moved.origin.y + d.y };
+            if (!inside.box(outer, off, rg.bounds(m.posOf(rg)))) continue;
+            const moved = src.regions.orderedRemove(i);
+            const mo = m.posOf(moved);
+            try m.setPlace(moved.uid, .{ .x = mo.x + d.x, .y = mo.y + d.y });
             try p.regions.insert(m.a(), 0, moved);
         }
         for (p.regions.items) |x| m.forget(x.id);
@@ -9225,7 +9225,7 @@ pub const Model = struct {
                     break :blk k;
                 };
                 const r = &m.regionsIn(parent)[ri];
-                if (r.origin.x != origin.x or r.origin.y != origin.y) r.origin = origin;
+                if (m.posOf(r).x != origin.x or m.posOf(r).y != origin.y) try m.setPlace(r.uid, origin);
                 // Its text: the base track's (text and breaks; no tiles),
                 // unless edited here, which makes it its own; emptied, it
                 // follows the base again.
@@ -9421,8 +9421,8 @@ pub const Model = struct {
                         break :blk x;
                     };
                     const r = &m.regionsIn(u.parent)[ri];
-                    if (r.origin.x != origin.x or r.origin.y != origin.y or r.turn != spot.turn) {
-                        r.origin = origin;
+                    if (m.posOf(r).x != origin.x or m.posOf(r).y != origin.y or r.turn != spot.turn) {
+                        try m.setPlace(r.uid, origin);
                         r.turn = spot.turn;
                         m.revision += 1;
                     }
@@ -12066,7 +12066,10 @@ pub const Model = struct {
         const edge = (try m.sketchEdge(sk, p.islands, drawn)) orelse return;
         const origin: geom.Point = .{ .x = p.sketch_at.x + edge.min.x, .y = p.sketch_at.y + edge.min.y };
         const d: geom.Point = .{ .x = m.posOf(p).x - origin.x, .y = m.posOf(p).y - origin.y };
-        for (p.regions.items) |*rg| rg.origin = .{ .x = rg.origin.x + d.x, .y = rg.origin.y + d.y };
+        for (p.regions.items) |rg| {
+            const ro = m.posOf(rg);
+            try m.setPlace(rg.uid, .{ .x = ro.x + d.x, .y = ro.y + d.y });
+        }
         for (p.art.items) |*pa| pa.at = .{ .x = pa.at.x + d.x, .y = pa.at.y + d.y };
         for (p.tiles.items) |*pt| pt.at = .{ .x = pt.at.x + d.x, .y = pt.at.y + d.y };
         try m.setPlace(p.uid, origin);
@@ -12759,9 +12762,9 @@ pub const Model = struct {
         }
         const dst = &m.spaces.items[space];
         for (p.regions.items) |r| {
-            var x = r;
-            x.origin = .{ .x = x.origin.x + d.x, .y = x.origin.y + d.y };
-            try dst.regions.append(m.a(), x);
+            const ro = m.posOf(r);
+            try m.setPlace(r.uid, .{ .x = ro.x + d.x, .y = ro.y + d.y });
+            try dst.regions.append(m.a(), r);
         }
         if (took != .none) m.replaceMember(p.id, took) else m.forget(p.id);
         _ = m.panels.orderedRemove(panel);
@@ -12902,10 +12905,12 @@ pub const Model = struct {
         return m.freshName(buf, .{ .space = space }, prefix);
     }
 
-    pub fn addRegion(m: *Model, parent: Parent, region: TileRegion) Error!usize {
+    pub fn addRegion(m: *Model, parent: Parent, region: TileRegion, origin: geom.Point) Error!usize {
         if (!(region.pitch > 0 and region.w > 0 and region.h > 0)) return error.BadSize;
         var r = region;
         r.id = m.newId();
+        r.uid = CoreId.fresh();
+        try m.setPlace(r.uid, origin);
         r.name = try m.a().dupe(u8, region.name);
         r.path = .empty;
         // A track is one line: one thickness across.
@@ -12928,7 +12933,7 @@ pub const Model = struct {
     /// Returns its index.
     pub fn addClosedTrack(m: *Model, parent: Parent, name: []const u8, origin: geom.Point, w: f64, h: f64, prototype: ?PrototypeId, ring: Ring) Error!usize {
         if (!(ring.depth > 0) or ring.depth * 2 >= @min(w, h) and ring.shape != .path) return error.BadSize;
-        const ri = try m.addRegion(parent, .{ .name = name, .origin = origin, .w = w, .h = h, .pitch = 1, .kind = .track, .prototype = prototype });
+        const ri = try m.addRegion(parent, .{ .name = name, .w = w, .h = h, .pitch = 1, .kind = .track, .prototype = prototype }, origin);
         const r = &m.regionsIn(parent)[ri];
         // addRegion makes a track one line thick; a ring keeps its area.
         r.w = w;
@@ -12991,7 +12996,6 @@ pub const Model = struct {
         const thickness = @as(f64, @floatFromInt(t.count)) * across;
         const r = try m.addRegion(parent, .{
             .name = t.name,
-            .origin = t.origin,
             .w = if (t.major == .row) t.length else thickness,
             .h = if (t.major == .row) thickness else t.length,
             .pitch = t.pitch,
@@ -13001,7 +13005,7 @@ pub const Model = struct {
             .kind = t.kind,
             .prototype = t.prototype,
             .style = t.style,
-        });
+        }, t.origin);
         // Segments come as the flow needs them, along its path, within the
         // soft area `count` segments thick.
         return r;
@@ -13070,15 +13074,14 @@ pub const Model = struct {
                 const r = &m.regionsIn(parent)[region];
                 r.kind = .track;
                 r.name = try m.a().dupe(u8, name);
-                r.origin = o;
+                try m.setPlace(r.uid, o);
                 if (r.major() == .row) r.h = 1 else r.w = 1;
                 r.path = .empty;
                 continue;
             }
             var t = m.regionsIn(parent)[region];
             t.name = name;
-            t.origin = o;
-            const ri = try m.addRegion(parent, t);
+            const ri = try m.addRegion(parent, t, o);
             // Its own flow, made for it, gives way to the region's.
             const own = m.regionsIn(parent)[ri].flow;
             pos += 1;
@@ -13385,7 +13388,7 @@ pub const Model = struct {
             if (sp.bound) |b| h.update(std.mem.asBytes(&b));
             for (sp.regions.items) |r| {
                 h.update(r.name);
-                h.update(std.mem.asBytes(&r.origin));
+                h.update(std.mem.asBytes(&m.posOf(r)));
                 h.update(std.mem.asBytes(&r.w));
                 h.update(std.mem.asBytes(&r.h));
                 h.update(std.mem.asBytes(&r.pitch));
@@ -13568,8 +13571,7 @@ pub const Model = struct {
         const regions = try al.dupe(TileRegion, m.spaces.items[li].regions.items);
         defer al.free(regions);
         for (regions) |r| {
-            const nr = r;
-            const ri = try m.addRegion(parent, nr);
+            const ri = try m.addRegion(parent, r, m.posOf(r));
             if (r.body) {
                 try m.assignTrack(parent, ri, ar.flow, at);
                 at += 1;
@@ -16325,7 +16327,7 @@ pub const Model = struct {
     pub fn moveRegion(m: *Model, parent: Parent, region: usize, origin: geom.Point) Error!void {
         if (!m.hasParent(parent) or region >= m.regionsIn(parent).len) return error.NoSuchItem;
         // Its bends are along and across it: they move with it.
-        m.regionsIn(parent)[region].origin = origin;
+        try m.setPlace(m.regionsIn(parent)[region].uid, origin);
         m.revision += 1;
     }
 
@@ -16350,9 +16352,9 @@ pub const Model = struct {
         const regs = m.regionsIn(parent);
         if (region >= regs.len) return error.NoSuchItem;
         const r = &regs[region];
-        const was = r.pivotAt();
+        const was = r.pivotAt(m.posOf(r));
         r.pivot = pivot;
-        const now = r.pivotAt();
+        const now = r.pivotAt(m.posOf(r));
         // In the frame the transform acts in: after the track's turn.
         const t = (geom.Transform{ .rotate = std.math.degreesToRadians(r.turn) }).linear();
         const d = t.apply(.{ .x = now.x - was.x, .y = now.y - was.y });
@@ -16541,7 +16543,7 @@ pub const Model = struct {
         // their flows.
         var takes: std.ArrayList(usize) = .empty;
         for (m.regionsIn(parent), 0..) |r, ri| {
-            const b = plainTrackBox(r) orelse continue;
+            const b = plainTrackBox(r, m.posOf(r)) orelse continue;
             if (m.trackFlow(parent, ri)) |f| if (f.tracks.items.len > 1) continue;
             if (within(b, area)) try takes.append(sa, ri);
         }
@@ -16682,9 +16684,9 @@ pub const Model = struct {
 
     /// A plain row track's box (panel frame), when `r` is one: unturned,
     /// not closed.
-    fn plainTrackBox(r: TileRegion) ?geom.Box {
+    fn plainTrackBox(r: TileRegion, origin: geom.Point) ?geom.Box {
         if (r.ring != null or r.direction != 0 or r.rotation != 0 or r.turn != 0 or !r.xf.isIdentity()) return null;
-        return .{ .x0 = r.origin.x, .x1 = r.origin.x + r.w * r.pitch, .y0 = r.origin.y - r.h * r.pitch, .y1 = r.origin.y };
+        return .{ .x0 = origin.x, .x1 = origin.x + r.w * r.pitch, .y0 = origin.y - r.h * r.pitch, .y1 = origin.y };
     }
 
     /// Make tile on a group (the owner, 2026-12-09: Make tile promotes a
@@ -16725,7 +16727,7 @@ pub const Model = struct {
                 },
                 .region => |l| {
                     const r = m.regionsIn(l.parent)[l.index];
-                    const b = plainTrackBox(r) orelse return error.WrongKind;
+                    const b = plainTrackBox(r, m.posOf(r)) orelse return error.WrongKind;
                     if (m.trackFlow(l.parent, l.index)) |f| if (f.tracks.items.len > 1) return error.BadJoin;
                     try takes.append(sa, l.index);
                     area = area.join(b);
@@ -16776,7 +16778,7 @@ pub const Model = struct {
         var flows: std.ArrayList(TileFlow) = .empty;
         for (takes) |ri| {
             const r = m.regionsIn(parent)[ri];
-            const b = plainTrackBox(r) orelse continue;
+            const b = plainTrackBox(r, m.posOf(r)) orelse continue;
             var tb: [64]u8 = undefined;
             var tname: []const u8 = r.name;
             var k: u32 = 2;
@@ -16837,7 +16839,7 @@ pub const Model = struct {
             const b = tt.place.inset.inset(face);
             if (!(b.width() > 0 and b.height() > 0)) continue;
             const o = TileRegion.oriented(.row);
-            const ri = try m.addRegion(parent, .{ .name = tt.name, .origin = .{ .x = b.x0, .y = b.y1 }, .w = 1, .h = 1, .pitch = b.height(), .direction = o.direction, .rotation = o.rotation, .stack = o.stack, .style = if (tt.style == .none) null else tt.style, .alignment = tt.alignment });
+            const ri = try m.addRegion(parent, .{ .name = tt.name, .w = 1, .h = 1, .pitch = b.height(), .direction = o.direction, .rotation = o.rotation, .stack = o.stack, .style = if (tt.style == .none) null else tt.style, .alignment = tt.alignment }, .{ .x = b.x0, .y = b.y1 });
             m.regionsIn(parent)[ri].w = b.width() / b.height();
             for (items) |it| try m.place(parent, ri, null, it);
             try members.append(sa, m.regionsIn(parent)[ri].id);
@@ -17345,7 +17347,7 @@ test "removing a panel removes its tiles and frees their designators" {
     defer m.deinit();
     _ = try m.placePanel(.{ .name = "A", .w = 50, .h = 50 }, .{ .x = 0, .y = 0 });
     const b = try m.placePanel(.{ .name = "B", .w = 50, .h = 50 }, .{ .x = 100, .y = 0 });
-    const r = try m.addRegion(.{ .panel = b }, .{ .name = "row", .origin = .{ .x = 0, .y = 50 }, .w = 2, .h = 1, .pitch = 19.05 });
+    const r = try m.addRegion(.{ .panel = b }, .{ .name = "row", .w = 2, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
     try m.place(.{ .panel = b }, r, null, .{ .what = .{ .tile = try m.addTile(.{ .designator = "K1" }) } });
     m.removePanel(0);
     try std.testing.expectEqualStrings("B", m.panels.items[0].name);
@@ -17380,7 +17382,7 @@ test "designators are unique and actions bump the revision" {
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     const p = try m.addPanel("board", 100, 50);
-    const r = try m.addRegion(.{ .panel = p }, .{ .name = "main", .origin = .{ .x = 0, .y = 50 }, .w = 5, .h = 2, .pitch = 19.05 });
+    const r = try m.addRegion(.{ .panel = p }, .{ .name = "main", .w = 5, .h = 2, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
     const key = try m.addPrototype(.{ .name = "key", .tracks = &.{.{ .name = "top" }} });
     const q = try m.addTile(.{ .designator = "Q", .prototype = key });
     try std.testing.expectError(error.DuplicateDesignator, m.addTile(.{ .designator = "Q" }));
@@ -17571,7 +17573,7 @@ test "tracks sized to a text style are one line pitch thick, and keep the style"
     try std.testing.expectEqual(null, region.prototype);
     try std.testing.expectEqual(20, region.w);
     try std.testing.expectEqual(3, region.h);
-    try std.testing.expectApproxEqAbs(@as(f64, 4.2), region.boxAt(.{ .across = 1 }).height(), 1e-9);
+    try std.testing.expectApproxEqAbs(@as(f64, 4.2), region.boxAt(m.posOf(region), .{ .across = 1 }).height(), 1e-9);
     try std.testing.expectError(error.NoSuchStyle, m.addTracks(.{ .panel = p }, .{ .name = "x", .origin = .{ .x = 0, .y = 0 }, .style = @fromBackingInt(@intCast(9999)), .count = 1, .length = 2, .pitch = 4 }));
     try std.testing.expectError(error.NoSuchPrototype, m.addTracks(.{ .panel = p }, .{ .name = "x", .origin = .{ .x = 0, .y = 0 }, .count = 1, .length = 2, .pitch = 4 }));
 }
@@ -17642,7 +17644,7 @@ test "frames are spaces: moving keeps coordinates and IDs, and arrives as one gr
     try std.testing.expectEqual(2, group.members.items.len);
     try m.moveGroup(g, -10, 5);
     try std.testing.expectEqual(0, m.posOf(m.panels.items[p]).x);
-    try std.testing.expectEqual(90, m.regionsIn(fp)[0].origin.x);
+    try std.testing.expectEqual(90, m.posOf(m.regionsIn(fp)[0]).x);
     // Copying leaves the original, and copies get new IDs (and tiles new
     // designators).
     const tiles_before = m.tiles.items.len;
@@ -17714,7 +17716,7 @@ test "releasing a panel sets its content layouts on its workspace; one holding l
     // Where it was, now in the canvas's coordinates; the group went with
     // its only member.
     try std.testing.expectEqual(1, m.regionsIn(c).len);
-    try std.testing.expectEqual(40, m.regionsIn(c)[0].origin.x);
+    try std.testing.expectEqual(40, m.posOf(m.regionsIn(c)[0]).x);
     try std.testing.expectEqual(null, m.group(g));
     const q = try m.placePanel(.{ .name = "Back", .w = 100, .h = 60 }, .{ .x = 0, .y = 0 });
     _ = try testDot(&m, q, "Dot", .{ .x = 5, .y = 5 });
@@ -17924,7 +17926,7 @@ test "a panel made from an enclosed sketch: cut by nesting, following its sketch
     try std.testing.expectApproxEqAbs(@as(f64, 40), edge.wires[0].bounds().width(), 1e-9);
     // The track inside came onto the panel, where it was.
     try std.testing.expectEqual(@as(usize, 1), p.regions.items.len);
-    try std.testing.expectApproxEqAbs(@as(f64, 12), m.posOf(p).x + p.regions.items[0].origin.x, 1e-9);
+    try std.testing.expectApproxEqAbs(@as(f64, 12), m.posOf(p).x + m.posOf(p.regions.items[0]).x, 1e-9);
     // Without islands: the outline and the hole only.
     try m.setPanelIslands(pi, false);
     try std.testing.expectEqual(@as(usize, 2), m.panels.items[pi].edge.?.shapes[0].outline.wires.len);
@@ -17933,7 +17935,7 @@ test "a panel made from an enclosed sketch: cut by nesting, following its sketch
     _ = try m.editSketch(si, .{ .drag = .{ .p = .{ .geom = bottom, .role = .start }, .to = P(-5, 0) } });
     const q = m.panels.items[pi];
     try std.testing.expectApproxEqAbs(@as(f64, 5), m.posOf(q).x, 1e-6);
-    try std.testing.expectApproxEqAbs(@as(f64, 12), m.posOf(q).x + q.regions.items[0].origin.x, 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f64, 12), m.posOf(q).x + m.posOf(q.regions.items[0]).x, 1e-6);
     // A sketch with two separate outlines does not make one panel.
     const two = try m.addSketch(0, "Two", .{ .x = 200, .y = 0 });
     const sk2 = &m.sketches.items[two].sketch;
@@ -18399,7 +18401,7 @@ test "tiles are numbered by their place in a grid, and a slot reads its cell by 
     defer std.testing.allocator.free(f);
     try std.testing.expectEqualStrings("3", f);
     // A track: in its content's order, a blank taking no number.
-    const ri = try m.addRegion(.{ .panel = plate }, .{ .name = "Row1", .origin = .{ .x = 5, .y = 28 }, .w = 4, .h = 1, .pitch = 10, .kind = .track, .prototype = p });
+    const ri = try m.addRegion(.{ .panel = plate }, .{ .name = "Row1", .w = 4, .h = 1, .pitch = 10, .kind = .track, .prototype = p }, .{ .x = 5, .y = 28 });
     const t1 = try m.insertTile(.{ .panel = plate }, ri, 0, p, 1);
     _ = try m.insertTile(.{ .panel = plate }, ri, 1, try m.blankPrototype(), 1);
     const t2 = try m.insertTile(.{ .panel = plate }, ri, 2, p, 1);
@@ -18443,7 +18445,7 @@ test "a panel sized and a track moved and sized by typing, each undoable" {
     try m.moveRegion(.{ .panel = p }, r, .{ .x = 10, .y = 133.83 });
     try m.setRegionSize(.{ .panel = p }, r, 22.5, 6.5);
     const reg = m.panels.items[p].regions.items[r];
-    try std.testing.expectEqual(10, reg.origin.x);
+    try std.testing.expectEqual(10, m.posOf(reg).x);
     try std.testing.expectEqual(22.5, reg.w);
     try std.testing.expectEqual(6.5, reg.h);
 }
@@ -18660,7 +18662,7 @@ test "a sketch's caption shows in its panel: at its leader's end, with the base 
     const r = m.panels.items[p].regions.items[k];
     // At the leader's end (the sketch's 0,0 at 50,50).
     const e = try m.sketches.items[si].sketch.point(sc.end);
-    try std.testing.expectApproxEqAbs(50 + e.x - m.posOf(m.panels.items[p]).x, r.origin.x, 1e-6);
+    try std.testing.expectApproxEqAbs(50 + e.x - m.posOf(m.panels.items[p]).x, m.posOf(r).x, 1e-6);
     // The base text.
     const f = m.trackFlow(.{ .panel = p }, k).?;
     try std.testing.expectEqual(1, f.items.items.len);
@@ -18713,12 +18715,12 @@ test "a caption's text and its leader's end are one system: either moved, the ot
     try std.testing.expect(fr.x and fr.y);
     // The text moved up and right: the leader's end is at its left side.
     var r = m.regionsIn(cap.parent)[cap.region];
-    try m.moveRegion(cap.parent, cap.region, .{ .x = r.origin.x + 6, .y = r.origin.y + 5 });
+    try m.moveRegion(cap.parent, cap.region, .{ .x = m.posOf(r).x + 6, .y = m.posOf(r).y + 5 });
     try constrain.solve(&m, std.testing.allocator, null);
     r = m.regionsIn(cap.parent)[cap.region];
     var e = try m.sketches.items[si].sketch.point(sc.end);
-    try std.testing.expectApproxEqAbs(r.softArea().x0, at.x + e.x, 1e-6);
-    try std.testing.expectApproxEqAbs((r.softArea().y0 + r.softArea().y1) / 2, at.y + e.y, 1e-6);
+    try std.testing.expectApproxEqAbs(r.softArea(m.posOf(r)).x0, at.x + e.x, 1e-6);
+    try std.testing.expectApproxEqAbs((r.softArea(m.posOf(r)).y0 + r.softArea(m.posOf(r)).y1) / 2, at.y + e.y, 1e-6);
     // The leader still starts on the circle.
     const c = m.sketches.items[si].sketch.connectors.items[sc.connector];
     const st = try m.sketches.items[si].sketch.point(.{ .geom = c.start });
@@ -18728,7 +18730,7 @@ test "a caption's text and its leader's end are one system: either moved, the ot
     try constrain.solve(&m, std.testing.allocator, null);
     e = try m.sketches.items[si].sketch.point(sc.end);
     r = m.regionsIn(cap.parent)[cap.region];
-    try std.testing.expectApproxEqAbs(r.softArea().x0, at.x + e.x, 1e-6);
+    try std.testing.expectApproxEqAbs(r.softArea(m.posOf(r)).x0, at.x + e.x, 1e-6);
 }
 
 test "a caption's leader is a connection: drawn in its style, an arrow at the start, converted to a Dubins path in place" {

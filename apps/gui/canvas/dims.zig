@@ -626,11 +626,11 @@ pub fn pathToMm(pi: Parent, ri: usize, along: f64, across: f64) geom.Point {
     const o = app.parentOrigin(pi);
     const r = doc.state.model.regionsIn(pi)[ri];
     var q: geom.Point = if (r.major() == .row)
-        .{ .x = r.origin.x + along * r.pitch, .y = r.origin.y - (across + 0.5) * r.pitch }
+        .{ .x = doc.state.model.posOf(r).x + along * r.pitch, .y = doc.state.model.posOf(r).y - (across + 0.5) * r.pitch }
     else
-        .{ .x = r.origin.x + (across + 0.5) * r.pitch, .y = r.origin.y - along * r.pitch };
+        .{ .x = doc.state.model.posOf(r).x + (across + 0.5) * r.pitch, .y = doc.state.model.posOf(r).y - along * r.pitch };
     // A turned track's: mapped as its content is.
-    if (r.matrix()) |mx| q = mx.apply(q);
+    if (r.matrix(doc.state.model.posOf(r))) |mx| q = mx.apply(q);
     return .{ .x = o.x + q.x, .y = o.y + q.y };
 }
 
@@ -638,13 +638,13 @@ fn pathFromMm(pi: Parent, ri: usize, p: geom.Point) struct { along: f64, across:
     const o = app.parentOrigin(pi);
     const r = doc.state.model.regionsIn(pi)[ri];
     var q: geom.Point = .{ .x = p.x - o.x, .y = p.y - o.y };
-    if (r.matrix()) |mx| if (mx.inverse()) |inv| {
+    if (r.matrix(doc.state.model.posOf(r))) |mx| if (mx.inverse()) |inv| {
         q = inv.apply(q);
     };
     return if (r.major() == .row)
-        .{ .along = (q.x - r.origin.x) / r.pitch, .across = (r.origin.y - q.y) / r.pitch - 0.5 }
+        .{ .along = (q.x - doc.state.model.posOf(r).x) / r.pitch, .across = (doc.state.model.posOf(r).y - q.y) / r.pitch - 0.5 }
     else
-        .{ .along = (r.origin.y - q.y) / r.pitch, .across = (q.x - r.origin.x) / r.pitch - 0.5 };
+        .{ .along = (doc.state.model.posOf(r).y - q.y) / r.pitch, .across = (q.x - doc.state.model.posOf(r).x) / r.pitch - 0.5 };
 }
 
 /// How far across the path is drawn: its soft area, its last point, or

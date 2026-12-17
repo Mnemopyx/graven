@@ -1796,7 +1796,7 @@ test "the discovery path: a track's groups and elements, and which are shown now
     // And acted on by its name.
     try r.field("track.origin.up", "134");
     const row1 = api.model().resolve("\"PC keyboard (ANSI 104)\".Row1").?.region;
-    try std.testing.expectEqual(134, api.model().regionsIn(row1.parent)[row1.region].origin.y);
+    try std.testing.expectEqual(134, api.model().posOf(api.model().regionsIn(row1.parent)[row1.region]).y);
 }
 
 test {

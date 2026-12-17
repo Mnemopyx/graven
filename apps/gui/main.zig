@@ -3174,9 +3174,9 @@ fn syncArticlePages() void {
         if (!used) for (pl.labels) |l| {
             // Text placed inside a body track's area.
             for (regions) |rg| if (rg.body) {
-                const top = rg.origin.y;
-                const bottom = rg.origin.y - rg.h * rg.pitch;
-                if (l.box.y1 <= top + 0.01 and l.box.y0 >= bottom - 0.01 and l.box.x0 >= rg.origin.x - 0.01 and l.box.x1 <= rg.origin.x + rg.w * rg.pitch + 0.01) used = true;
+                const top = doc.state.model.posOf(rg).y;
+                const bottom = doc.state.model.posOf(rg).y - rg.h * rg.pitch;
+                if (l.box.y1 <= top + 0.01 and l.box.y0 >= bottom - 0.01 and l.box.x0 >= doc.state.model.posOf(rg).x - 0.01 and l.box.x1 <= doc.state.model.posOf(rg).x + rg.w * rg.pitch + 0.01) used = true;
             };
         };
         if (over) {
@@ -10062,8 +10062,8 @@ pub fn opShown(plan: ObjectId, i: usize) bool {
 fn closedTrackProperties(parent: Parent, ri: usize, region: layout.model.TileRegion, g: layout.model.Ring) void {
     const key = mergeKey(.{ "closed track", parent, ri });
     propText(asElement("track.kind"), "{s}", .{"closed track: its pieces round its path"}, 130);
-    if (canvas_grids.numberProp(asElement("track.origin.across"), region.origin.x, -100000, 100000, 2)) |v| actM(mergeKey(.{ "track at", parent, ri }), .moveRegion, .{ parent, ri, geom.Point{ .x = v, .y = region.origin.y } }) catch {};
-    if (canvas_grids.numberProp(asElement("track.origin.up"), region.origin.y, -100000, 100000, 21)) |v| actM(mergeKey(.{ "track at", parent, ri }), .moveRegion, .{ parent, ri, geom.Point{ .x = region.origin.x, .y = v } }) catch {};
+    if (canvas_grids.numberProp(asElement("track.origin.across"), doc.state.model.posOf(region).x, -100000, 100000, 2)) |v| actM(mergeKey(.{ "track at", parent, ri }), .moveRegion, .{ parent, ri, geom.Point{ .x = v, .y = doc.state.model.posOf(region).y } }) catch {};
+    if (canvas_grids.numberProp(asElement("track.origin.up"), doc.state.model.posOf(region).y, -100000, 100000, 21)) |v| actM(mergeKey(.{ "track at", parent, ri }), .moveRegion, .{ parent, ri, geom.Point{ .x = doc.state.model.posOf(region).x, .y = v } }) catch {};
     if (canvas_grids.numberProp(asElement("track.ring.width"), region.w, 1, 100000, 140)) |v| actM(key, .setRegionSize, .{ parent, ri, v, region.h }) catch tell("Too small for its depth. ");
     if (canvas_grids.numberProp(asElement("track.ring.height"), region.h, 1, 100000, 141)) |v| actM(key, .setRegionSize, .{ parent, ri, region.w, v }) catch tell("Too small for its depth. ");
     var next = g;
@@ -13931,8 +13931,8 @@ fn properties() !void {
             }
             // Typed exactly: where it starts (panel mm) and its extent in
             // its pitch (u), along its tracks and across them.
-            if (canvas_grids.numberProp(asElement("track.origin.across"), region.origin.x, -100000, 100000, 2)) |v| actM(mergeKey(.{ "track at", r.parent, r.region }), .moveRegion, .{ r.parent, r.region, geom.Point{ .x = v, .y = region.origin.y } }) catch {};
-            if (canvas_grids.numberProp(asElement("track.origin.up"), region.origin.y, -100000, 100000, 21)) |v| actM(mergeKey(.{ "track at", r.parent, r.region }), .moveRegion, .{ r.parent, r.region, geom.Point{ .x = region.origin.x, .y = v } }) catch {};
+            if (canvas_grids.numberProp(asElement("track.origin.across"), doc.state.model.posOf(region).x, -100000, 100000, 2)) |v| actM(mergeKey(.{ "track at", r.parent, r.region }), .moveRegion, .{ r.parent, r.region, geom.Point{ .x = v, .y = doc.state.model.posOf(region).y } }) catch {};
+            if (canvas_grids.numberProp(asElement("track.origin.up"), doc.state.model.posOf(region).y, -100000, 100000, 21)) |v| actM(mergeKey(.{ "track at", r.parent, r.region }), .moveRegion, .{ r.parent, r.region, geom.Point{ .x = doc.state.model.posOf(region).x, .y = v } }) catch {};
             const is_track = region.kind == .track;
             propText(asElement("track.kind"), "{s}", .{if (is_track and region.major() == .column) "single column, laid out in advance" else if (is_track) "single track, laid out in advance" else if (region.major() == .row) "column of rows, added as content needs them" else "row of columns, added as content needs them"}, 130);
             // Which way its baselines run and how content stands on them:

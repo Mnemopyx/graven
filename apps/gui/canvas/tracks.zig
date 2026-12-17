@@ -1543,7 +1543,7 @@ pub fn drawTileTracks(area: dvui.Rect.Physical, pi: Parent, t: layout.place.Plac
 fn regionMatrix(pi: Parent, ri: usize) ?geom.Affine {
     const regs = doc.state.model.regionsIn(pi);
     if (ri >= regs.len) return null;
-    return regs[ri].matrix();
+    return regs[ri].matrix(doc.state.model.posOf(regs[ri]));
 }
 
 /// A closed outline through `pts` (sheet mm), thin, as construction

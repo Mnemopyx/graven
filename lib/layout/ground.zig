@@ -72,7 +72,9 @@ pub const TrackGround = struct {
             try keep.append(a, try place.KeepOut.of(a, pa));
         }
         g.keepouts = keep.items;
-        g.path = .{ .regions = regions, .thread = leg.items, .avoid = avoid.items, .more = more };
+        const regions_at = try a.alloc(@import("graven_geom").Point, regions.len);
+        for (regions, regions_at) |r, *o| o.* = m.posOf(r);
+        g.path = .{ .regions = regions, .at = regions_at, .thread = leg.items, .avoid = avoid.items, .more = more };
         // The flow's first paragraph, when the flow starts here.
         if (head.parent.eql(parent) and head.region == track) {
             if (m.ownParagraph(head.parent, head.region)) |id| if (m.paraStyle(id)) |ps| {

@@ -1788,7 +1788,7 @@ fn columnStep(labels: *Labels, style: StyleId, c: Cut) f64 {
 /// tile's face, one line (a row) or one character (a column) thick, with
 /// the tile's content. With them, the tile each is for and its index
 /// among its prototype's tracks.
-fn tileRegions(a: Allocator, m: *const Model, labels: *Labels, tiles: []const PlacedTile, out: *std.ArrayList(model.TileRegion), contents: *std.ArrayList([]const model.Item), owner: *std.ArrayList(?TileId), which: *std.ArrayList(usize)) Allocator.Error!void {
+fn tileRegions(a: Allocator, m: *const Model, labels: *Labels, tiles: []const PlacedTile, out: *std.ArrayList(model.TileRegion), out_at: *std.ArrayList(Point), contents: *std.ArrayList([]const model.Item), owner: *std.ArrayList(?TileId), which: *std.ArrayList(usize)) Allocator.Error!void {
     for (tiles) |pt| {
         // A hole shows nothing of its prototype's text.
         if (pt.spacer or pt.grid == .hole) continue;
@@ -1814,10 +1814,10 @@ fn tileRegions(a: Allocator, m: *const Model, labels: *Labels, tiles: []const Pl
             const pitch: f64 = if (tt.major == .row) (if (ctx) |c| c.line_pitch else 1.4 * cap) else 1.5 * cap;
             const along = (if (tt.major == .row) box.width() else box.height()) / pitch;
             const across = (if (tt.major == .row) box.height() else box.width()) / pitch;
+            try out_at.append(a, .{ .x = box.x0, .y = box.y1 });
             try out.append(a, .{
                 .id = tt.id,
                 .name = tt.name,
-                .origin = .{ .x = box.x0, .y = box.y1 },
                 .w = if (tt.major == .row) along else across,
                 .h = if (tt.major == .row) across else along,
                 .pitch = pitch,
@@ -1843,7 +1843,6 @@ fn cellRegion(labels: *Labels, id: model.ObjectId, name: []const u8, box: Box, s
     return .{
         .id = id,
         .name = name,
-        .origin = .{ .x = box.x0, .y = box.y1 },
         .w = box.width() / pitch,
         .h = box.height() / pitch,
         .pitch = pitch,
@@ -1857,7 +1856,7 @@ fn cellRegion(labels: *Labels, id: model.ObjectId, name: []const u8, box: Box, s
 
 /// The tracks of `parent`'s tables' cells (plan 4), their content their
 /// sheet ranges' cells, and their rules.
-fn canvasTableRegions(a: Allocator, m: *const Model, labels: *Labels, parent: model.Parent, out: *std.ArrayList(model.TileRegion), contents: *std.ArrayList([]const model.Item), owner: *std.ArrayList(?TileId), which: *std.ArrayList(usize), rules: *std.ArrayList(PlacedRule)) Allocator.Error!void {
+fn canvasTableRegions(a: Allocator, m: *const Model, labels: *Labels, parent: model.Parent, out: *std.ArrayList(model.TileRegion), out_at: *std.ArrayList(Point), contents: *std.ArrayList([]const model.Item), owner: *std.ArrayList(?TileId), which: *std.ArrayList(usize), rules: *std.ArrayList(PlacedRule)) Allocator.Error!void {
     for (m.tablesIn(parent)) |t| {
         const got = try canvasTableCells(a, m, t);
         if (got.cols == 0) continue;
@@ -1868,6 +1867,7 @@ fn canvasTableRegions(a: Allocator, m: *const Model, labels: *Labels, parent: mo
             const box: Box = .{ .x0 = g.xs[cell.col] + pad, .x1 = g.xs[cell.col + 1] - pad, .y0 = g.ys[cell.row + 1] + pad, .y1 = g.ys[cell.row] - pad };
             if (!(box.width() > 0 and box.height() > 0)) continue;
             const alignment: model.Align = if (cell.col < t.alignments.len) t.alignments[cell.col] else if (cell.col == 0) .start else .end;
+            try out_at.append(a, .{ .x = box.x0, .y = box.y1 });
             try out.append(a, cellRegion(labels, t.id, t.name, box, cell.style, alignment));
             try contents.append(a, cell.items);
             try owner.append(a, null);
@@ -1902,6 +1902,8 @@ pub const Path = struct {
     /// Whether the thread goes on past these tracks, on another panel.
     more: bool = false,
     avoid: []const PlacedTrack,
+    /// Where each of `regions` is (its origin), mm.
+    at: []const Point = &.{},
     origins: std.ArrayList(model.Segment) = .empty,
     boxes: std.ArrayList(Box) = .empty,
     reach: std.ArrayList(f64) = .empty,
@@ -1929,13 +1931,13 @@ pub const Path = struct {
             var o: model.Segment = .{ .along = r.pathAt(across), .across = across };
             if (!first_here) {
                 var tries: usize = 0;
-                while (tries < 400 and p.blocked(r.boxAt(o))) : (tries += 1) {
+                while (tries < 400 and p.blocked(r.boxAt(p.at[p.thread[at]], o))) : (tries += 1) {
                     across += 0.25;
                     o = .{ .along = r.pathAt(across), .across = across };
                 }
             }
             try p.origins.append(a, o);
-            try p.boxes.append(a, r.boxAt(o));
+            try p.boxes.append(a, r.boxAt(p.at[p.thread[at]], o));
             try p.reach.append(a, 0);
             try p.member.append(a, at);
         }
@@ -1949,7 +1951,7 @@ pub const Path = struct {
         const across = p.origins.items[k].across + by;
         const o: model.Segment = .{ .along = r.pathAt(across), .across = across };
         p.origins.items[k] = o;
-        p.boxes.items[k] = r.boxAt(o);
+        p.boxes.items[k] = r.boxAt(p.atOf(k), o);
     }
 
     /// Whether segment `n` (the next) would take the flow past the last of
@@ -1968,6 +1970,11 @@ pub const Path = struct {
         return &p.regions[p.thread[p.member.items[seg]]];
     }
 
+    /// Where segment `seg`'s track is (its origin), mm.
+    pub fn atOf(p: *const Path, seg: usize) Point {
+        return p.at[p.thread[p.member.items[seg]]];
+    }
+
     fn blocked(p: *const Path, b: Box) bool {
         for (p.avoid) |t| if (model.overlaps(b, t.box)) return true;
         for (p.boxes.items) |o| if (model.overlaps(b, o)) return true;
@@ -1984,9 +1991,9 @@ pub const RingSlot = struct { c: Point, w: f64, turn: f64, corner: bool };
 
 /// Closed track `r`'s middle line, mm in the panel frame, in the order its
 /// flow runs (its direction applied), from its first point.
-pub fn ringPath(a: Allocator, r: model.TileRegion) Allocator.Error![]Point {
+pub fn ringPath(a: Allocator, r: model.TileRegion, origin: Point) Allocator.Error![]Point {
     const g = r.ring orelse return &.{};
-    const b = r.softArea();
+    const b = r.softArea(origin);
     const h = g.depth / 2;
     var pts: std.ArrayList(Point) = .empty;
     switch (g.shape) {
@@ -2009,7 +2016,7 @@ pub fn ringPath(a: Allocator, r: model.TileRegion) Allocator.Error![]Point {
                 try pts.append(a, .{ .x = cx + rx * @cos(t), .y = cy + ry * @sin(t) });
             }
         },
-        .path => for (g.points) |p| try pts.append(a, .{ .x = r.origin.x + p.x, .y = r.origin.y + p.y }),
+        .path => for (g.points) |p| try pts.append(a, .{ .x = origin.x + p.x, .y = origin.y + p.y }),
     }
     // Which way round it is drawn (its signed area: negative clockwise).
     var area: f64 = 0;
@@ -2025,9 +2032,9 @@ pub fn ringPath(a: Allocator, r: model.TileRegion) Allocator.Error![]Point {
 /// Closed track `r`'s slots for `count` pieces (see `RingSlot`), and how
 /// many are left over after sharing its sides evenly (or short: fewer
 /// pieces than corners, or sides too short).
-pub fn ringSlots(a: Allocator, r: model.TileRegion, count: usize) Allocator.Error!struct { slots: []RingSlot, left: usize, short: bool } {
+pub fn ringSlots(a: Allocator, r: model.TileRegion, origin: Point, count: usize) Allocator.Error!struct { slots: []RingSlot, left: usize, short: bool } {
     const g = r.ring orelse return .{ .slots = &.{}, .left = 0, .short = false };
-    const pts = try ringPath(a, r);
+    const pts = try ringPath(a, r, origin);
     const n = pts.len;
     if (n < 3 or count == 0) return .{ .slots = &.{}, .left = 0, .short = n < 3 };
     // Its outer side: left of the way it runs when that is clockwise.
@@ -2387,6 +2394,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
     // segments, items, flows) is not the panel's, and its issues are the
     // tile's.
     var synth: std.ArrayList(model.TileRegion) = .empty;
+    var synth_at: std.ArrayList(Point) = .empty;
     var synth_items: std.ArrayList([]const model.Item) = .empty;
     var synth_owner: std.ArrayList(?TileId) = .empty;
     var synth_which: std.ArrayList(usize) = .empty;
@@ -2399,8 +2407,8 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
     for (0..2) |pass| {
         const own = pass == 0;
         if (!own) {
-            try tileRegions(a, m, labels, tiles.items, &synth, &synth_items, &synth_owner, &synth_which);
-            try canvasTableRegions(a, m, labels, parent, &synth, &synth_items, &synth_owner, &synth_which, &placed_rules);
+            try tileRegions(a, m, labels, tiles.items, &synth, &synth_at, &synth_items, &synth_owner, &synth_which);
+            try canvasTableRegions(a, m, labels, parent, &synth, &synth_at, &synth_items, &synth_owner, &synth_which, &placed_rules);
             // Back faces: each tile whose prototype has one, drawn as it
             // in the same box, its text set by the same pass.
             for (tiles.items) |pt| {
@@ -2422,10 +2430,18 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                 });
             }
             back_start = synth.items.len;
-            try tileRegions(a, m, labels, back_tiles.items, &synth, &synth_items, &synth_owner, &synth_which);
+            try tileRegions(a, m, labels, back_tiles.items, &synth, &synth_at, &synth_items, &synth_owner, &synth_which);
         }
         const regs: []const model.TileRegion = if (own) m.regionsIn(parent) else synth.items;
+        // Where each is: a track of the document's on core, one made here
+        // for a tile's slot or a table's cell beside it.
+        const regs_at: []const Point = if (own) ra: {
+            const got = try a.alloc(Point, regs.len);
+            for (regs, got) |r, *o| o.* = m.posOf(r);
+            break :ra got;
+        } else synth_at.items;
         for (regs, 0..) |region, ri| {
+            const region_at = regs_at[ri];
             const out_tracks = if (own) &tracks else &junk_tracks;
             const out_placed_items = if (own) &placed_items else &junk_items;
             const out_flows = if (own) &flows else &junk_flows;
@@ -2438,7 +2454,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                 const ring = region.ring.?;
                 var pieces: std.ArrayList(TileId) = .empty;
                 if (m.trackFlow(parent, ri)) |fl| for (fl.items.items) |it| if (it.tileOf()) |pid| try pieces.append(a, pid);
-                const got = try ringSlots(a, region, pieces.items.len);
+                const got = try ringSlots(a, region, region_at, pieces.items.len);
                 if (got.left > 0) try issues.append(a, .{ .kind = .ring_uneven, .region = ri, .amount = @floatFromInt(got.left) });
                 if (got.short) try issues.append(a, .{ .kind = .ring_short, .region = ri });
                 var all: Box = .empty;
@@ -2466,7 +2482,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                     };
                     try tiles.append(a, .{ .id = pid, .region = ri, .row = k, .pitch_box = pitch_box, .body = body, .face = face, .shapes = all_shapes, .xf = xf });
                 }
-                const soft = region.softArea();
+                const soft = region.softArea(region_at);
                 const band = if (all.isEmpty()) soft else all.join(soft);
                 bounds = bounds.join(band);
                 try tracks.append(a, .{ .region = ri, .track = 0, .flow_parent = parent, .parent = parent, .member = ri, .major = .row, .box = band });
@@ -2682,7 +2698,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                 // The paragraph being set.
                 var style_id: ?model.ParaId = if (entry) |e| e.paragraph else null;
                 var style: ?model.ParagraphStyle = if (style_id) |id| (if (m.paraStyle(id)) |ps| ps.* else null) else null;
-                path = .{ .regions = regs, .thread = thread, .avoid = if (own) tracks.items else &.{}, .more = more != null };
+                path = .{ .regions = regs, .at = regs_at, .thread = thread, .avoid = if (own) tracks.items else &.{}, .more = more != null };
                 var drop_first = if (entry) |e| e.soft else false;
                 // Set while a word longer than its line is cut to fit (a forced
                 // wrap): up to its last piece.
@@ -3036,7 +3052,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
             for (path.origins.items, path.boxes.items, 0..) |o, b, t| {
                 if (t > 0 and path.member.items[t] != path.member.items[t - 1]) local = 0;
                 const member = thread[path.member.items[t]];
-                const soft = path.regionOf(t).softArea();
+                const soft = path.regionOf(t).softArea(path.atOf(t));
                 try out_tracks.append(a, .{ .region = fri, .track = seg0 + t, .flow_parent = fpi, .parent = parent, .member = member, .local = local, .major = region.major(), .box = b, .origin = o });
                 local += 1;
                 all = all.join(b);
@@ -3077,7 +3093,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
         const mats = try a.alloc(?geom.Affine, regs_here.len);
         var any = false;
         for (regs_here, mats) |r, *mx| {
-            mx.* = r.matrix();
+            mx.* = r.matrix(m.posOf(r));
             if (mx.* != null) any = true;
         }
         for (tiles.items) |t| if (t.xf != null) {
@@ -3314,7 +3330,7 @@ test "segments pack by gaps, a hard break starts the next, and a tall tile close
     var m: Model = .init(testing.allocator);
     defer m.deinit();
     const p = try m.addPanel("board", 200, 100);
-    const r = try m.addRegion(.{ .panel = p }, .{ .name = "pad", .origin = .{ .x = 10, .y = 90 }, .w = 5, .h = 2, .pitch = 10 });
+    const r = try m.addRegion(.{ .panel = p }, .{ .name = "pad", .w = 5, .h = 2, .pitch = 10 }, .{ .x = 10, .y = 90 });
     const one = try m.addTile(.{ .designator = "1" });
     const two = try m.addTile(.{ .designator = "2" });
     const tall = try m.addTile(.{ .designator = "T", .h = 2 });
@@ -3347,7 +3363,7 @@ test "a row too long wraps on into a new one, past the soft area, flagged" {
     var m: Model = .init(testing.allocator);
     defer m.deinit();
     const p = try m.addPanel("board", 200, 100);
-    const r = try m.addRegion(.{ .panel = p }, .{ .name = "row", .origin = .{ .x = 0, .y = 100 }, .w = 2, .h = 1, .pitch = 10 });
+    const r = try m.addRegion(.{ .panel = p }, .{ .name = "row", .w = 2, .h = 1, .pitch = 10 }, .{ .x = 0, .y = 100 });
     for ([_][]const u8{ "A", "B", "C" }) |d| try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = try m.addTile(.{ .designator = d }) } });
     var labels: Labels = .init(testing.allocator, &.{});
     defer labels.deinit();
@@ -3369,7 +3385,7 @@ test "legends render once per identical text and sit on their track's line" {
     defer m.deinit();
     const style = try m.addStyle("legend", .{ .cap_height = 3 });
     const p = try m.addPanel("board", 100, 50);
-    const r = try m.addRegion(.{ .panel = p }, .{ .name = "row", .origin = .{ .x = 0, .y = 50 }, .w = 3, .h = 1, .pitch = 19.05 });
+    const r = try m.addRegion(.{ .panel = p }, .{ .name = "row", .w = 3, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
     const key = try m.addPrototype(.{ .name = "key", .body_inset = .all(0.5), .face_inset = .all(2), .tracks = &.{.{ .name = "top", .style = style, .place = .{ .inset = .all(1) } }} });
     for ([_][]const u8{ "K1", "K2" }) |d| {
         const t = try m.addTile(.{ .designator = d, .prototype = key });
@@ -3437,7 +3453,7 @@ test "a legend with characters no face covers is reported on its tile" {
     defer m.deinit();
     const style = try m.addStyle("legend", .{ .cap_height = 3 });
     const p = try m.addPanel("board", 100, 50);
-    const r = try m.addRegion(.{ .panel = p }, .{ .name = "row", .origin = .{ .x = 0, .y = 50 }, .w = 3, .h = 1, .pitch = 19.05 });
+    const r = try m.addRegion(.{ .panel = p }, .{ .name = "row", .w = 3, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
     const key = try m.addPrototype(.{ .name = "key", .tracks = &.{.{ .name = "top", .style = style }} });
     const t = try m.addTile(.{ .designator = "K1", .prototype = key });
     try m.setTrackText(t, "top", "HQ");
@@ -3459,7 +3475,7 @@ test "changing a prototype changes every tile made from it" {
     var m: Model = .init(gpa);
     defer m.deinit();
     const p = try m.addPanel("board", 100, 50);
-    const r = try m.addRegion(.{ .panel = p }, .{ .name = "row", .origin = .{ .x = 0, .y = 50 }, .w = 4, .h = 1, .pitch = 19.05 });
+    const r = try m.addRegion(.{ .panel = p }, .{ .name = "row", .w = 4, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
     const key = try m.addPrototype(.{ .name = "key", .body_inset = .all(0.5), .face_inset = .all(2) });
     const flat = try m.addPrototype(.{ .name = "flat" });
     for ([_][]const u8{ "K1", "K2", "K3" }) |d| try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = try m.addTile(.{ .designator = d, .prototype = key }) } });
@@ -3490,7 +3506,7 @@ test "changing a prototype's track moves every tile's text in it" {
     defer m.deinit();
     const style = try m.addStyle("legend", .{ .cap_height = 3 });
     const p = try m.addPanel("board", 100, 50);
-    const r = try m.addRegion(.{ .panel = p }, .{ .name = "row", .origin = .{ .x = 0, .y = 50 }, .w = 4, .h = 1, .pitch = 19.05 });
+    const r = try m.addRegion(.{ .panel = p }, .{ .name = "row", .w = 4, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
     const key = try m.addPrototype(.{ .name = "key", .face_inset = .all(2), .tracks = &.{.{ .name = "top", .style = style, .place = .{ .inset = .all(1) } }} });
     for ([_][]const u8{ "K1", "K2", "K3" }) |d| {
         const t = try m.addTile(.{ .designator = d, .prototype = key });
@@ -3950,7 +3966,7 @@ test "a tile's tracks: a row wraps between words in the face; a column sets lett
     defer m.deinit();
     const style = try m.addStyle("legend", .{ .cap_height = 2 });
     const p = try m.addPanel("board", 100, 60);
-    const r = try m.addRegion(.{ .panel = p }, .{ .name = "row", .origin = .{ .x = 0, .y = 60 }, .w = 3, .h = 2, .pitch = 19.05 });
+    const r = try m.addRegion(.{ .panel = p }, .{ .name = "row", .w = 3, .h = 2, .pitch = 19.05 }, .{ .x = 0, .y = 60 });
     // A tall key: a row track across its top, a column track below it.
     const key = try m.addPrototype(.{ .name = "key", .unit = 19.05, .face_inset = .all(1), .tracks = &.{
         .{ .name = "words", .style = style, .place = .{ .inset = .{ .bottom = 30 } } },
@@ -4519,8 +4535,8 @@ test "a closed track round an ellipse: pieces evenly spaced, each turned to foll
     const gpa = testing.allocator;
     var a: std.heap.ArenaAllocator = .init(gpa);
     defer a.deinit();
-    const r: model.TileRegion = .{ .name = "Round", .origin = .{ .x = 0, .y = 200 }, .w = 200, .h = 200, .pitch = 1, .ring = .{ .shape = .ellipse, .depth = 20 } };
-    const got = try ringSlots(a.allocator(), r, 12);
+    const r: model.TileRegion = .{ .name = "Round", .w = 200, .h = 200, .pitch = 1, .ring = .{ .shape = .ellipse, .depth = 20 } };
+    const got = try ringSlots(a.allocator(), r, .{ .x = 0, .y = 200 }, 12);
     try testing.expectEqual(12, got.slots.len);
     for (got.slots) |sl| {
         try testing.expect(!sl.corner);
