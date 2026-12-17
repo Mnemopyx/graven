@@ -680,7 +680,7 @@ fn sq(x: f64) f64 {
 
 /// Names a new part "Part n", the first n no open part is called.
 fn namePart() void {
-    namePartAs("Part");
+    namePartAs("Project");
 }
 
 /// Names a new document "<what> 1" ("Part 1", "Book 1"): one document is
@@ -689,7 +689,7 @@ pub fn namePartAs(what: []const u8) void {
     var nb: [32]u8 = undefined;
     const name = std.fmt.bufPrint(&nb, "{s} 1", .{what}) catch return;
     // Kept for the session, as a file's name is (a few bytes).
-    doc.state.file_name = std.heap.page_allocator.dupe(u8, name) catch "Part";
+    doc.state.file_name = std.heap.page_allocator.dupe(u8, name) catch "Project";
     doc.state.file_name_set = false;
 }
 
@@ -797,7 +797,7 @@ pub fn partStartChooser(active: bool) void {
     defer col.deinit();
     if (active) partStartKeys(col.data());
     var tb: [96]u8 = undefined;
-    dvui.labelNoFmt(@src(), std.fmt.bufPrint(&tb, "Start {s} with", .{doc.state.file_name}) catch "Start the part with", .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 8 } });
+    dvui.labelNoFmt(@src(), std.fmt.bufPrint(&tb, "Start {s} with", .{doc.state.file_name}) catch "Start with", .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 8 } });
     var ub: [64]u8 = undefined;
     const sub = std.fmt.bufPrint(&ub, "A workspace for panels and text, in {s}", .{doc.state.model.units.symbol()}) catch "";
     if (startRow(.file_plus, "Canvas", sub, "C", 101, false, "")) startPartCanvas(doc.state.model.units);
@@ -845,10 +845,11 @@ pub fn createProject(name_in: []const u8) bool {
     return true;
 }
 
-/// New work from the start screen: a document with its canvas in `units`.
+/// A new project from the start screen or File › New: an empty document
+/// (Mnemopyx, 2026-12-17: new projects start empty; nothing is made in it
+/// until the user adds it), its units `units` for what is added.
 fn newProjectWork(units: layout.model.Units) void {
-    ensureProject();
-    createCanvas(units);
+    newPart(units);
 }
 
 fn init(win: *dvui.Window) !void {
@@ -1716,7 +1717,7 @@ fn startEmpty(text: []const u8) void {
 fn startChoices() void {
     dvui.labelNoFmt(@src(), "Start", .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 8 } });
     // A project is one .gnf file (Mnemopyx, 2026-12-15).
-    if (startRow(.file_plus, "New project", "A canvas in millimeters (I: inches)", "M", 1, false, "A new project with a canvas in millimeters (I: in inches); nothing is written until you save it, and until then changes are kept in the recovery log")) newProjectWork(.mm);
+    if (startRow(.file_plus, "New project", "Empty: add what you need (I: inches)", "M", 1, false, "A new, empty project, in millimeters (I: in inches); nothing is in it until you add it, nothing is written until you save it, and until then changes are kept in the recovery log")) newProjectWork(.mm);
     if (startRow(.folder_open, "Open project…", "A .gnf file", "O", 3, false, "A project: one .gnf file, everything it needs inside it")) proceed(.open);
     // What is left of the pane: the recent files, then the examples, each
     // scrolling when it outgrows its share.
@@ -3419,11 +3420,10 @@ pub fn leave(p: Pending) void {
 
 fn proceed(p: Pending) void {
     switch (p) {
-        // A new part: in the open project, kept in its folder; with none,
-        // a new project.
+        // A new, empty project in place of the open one.
         .new_canvas => {
             closeAllFiles();
-            createCanvas(last_units);
+            newProjectWork(last_units);
         },
         .open_path => {
             const path = replace_path orelse return;
@@ -16370,7 +16370,11 @@ fn startWorkspace(k: usize) void {
             if (!project_open and !createProject("Untitled project")) return;
             sheet_view.newWorkbook();
         },
-        3 => newProjectWork(last_units),
+        // Layout: a canvas, the workspace chosen.
+        3 => {
+            ensureProject();
+            createCanvas(last_units);
+        },
         else => return,
     }
     dvui.refresh(null, @src(), null);
