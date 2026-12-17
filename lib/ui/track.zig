@@ -43,6 +43,8 @@ pub const Tile = struct {
     panel: ?[]const u8 = null,
     /// The action whose key it shows, when not its own's.
     key_action: ?[]const u8 = null,
+    /// The argument whose key `key_action` shows.
+    key_arg: i32 = 0,
     /// An element whose label is its tooltip (its own label in the `{}`).
     tip: ?[]const u8 = null,
     /// The query giving its state as the application runs (its name
@@ -183,6 +185,7 @@ const Reader = struct {
             .drop_arg = r.int(name, "drop-arg"),
             .panel = try r.str(name, "panel"),
             .key_action = try r.str(name, "key-action"),
+            .key_arg = r.int(name, "key-arg"),
             .tip = try r.str(name, "tip"),
             .state = try r.str(name, "state"),
             .variants = try variants.toOwnedSlice(r.a),

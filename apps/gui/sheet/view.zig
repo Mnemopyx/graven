@@ -22,6 +22,7 @@ const browser_pane = @import("../browser_pane.zig");
 const doc = @import("../doc.zig");
 const edit = @import("edit.zig");
 const formula_bar = @import("formula_bar.zig");
+const properties = @import("properties.zig");
 const links = @import("links.zig");
 const select = @import("select.zig");
 const canvas_paint = @import("../canvas/paint.zig");
@@ -175,7 +176,9 @@ fn numeric(ms: layout.model.ColumnMeasure, t: []const u8) bool {
 /// A column's width and a row's height when the sheet's style gives none
 /// (points, as `width` and `height` are written: Calc's defaults, 0.8 in
 /// by 0.18 in, about).
-const default_col_pt: f32 = 64;
+pub const default_col_pt: f32 = 64;
+/// Calc's default row height (0.45 cm).
+pub const default_row_pt: f32 = 12.8;
 /// Interface pixels to a point.
 const px_per_pt: f32 = 4.0 / 3.0;
 
@@ -1424,4 +1427,47 @@ pub fn runSheet(inv: keymap.Invocation) bool {
         select.sheetSelectAll();
     } else return false;
     return true;
+}
+
+/// What the status line says about the sheet shown: the block chosen,
+/// how many of its cells hold something and, of those holding numbers,
+/// their sum and average (as a spreadsheet's status bar); the sheet's
+/// size and whether it can be edited.
+pub const Status = struct {
+    block: []const u8 = "",
+    filled: usize = 0,
+    numbers: usize = 0,
+    sum: f64 = 0,
+    rows: usize = 0,
+    cols: usize = 0,
+    read_only: bool = false,
+    kind: []const u8 = "",
+};
+
+pub fn status(a: std.mem.Allocator) ?Status {
+    const m = &doc.state.model;
+    const si = m.sheetIndex(doc.sheet_sel.sheet) orelse return null;
+    const sh = &m.sheets.items[si];
+    var s: Status = .{ .read_only = sh.readOnly(), .kind = properties.sheetKindName(sh.id) };
+    // Its used extent: up to the last row and column holding anything.
+    for (0..sh.gridRows()) |r| for (0..sh.gridCols()) |c| {
+        if (std.mem.trim(u8, sh.gridCell(r, c), " ").len == 0) continue;
+        s.rows = @max(s.rows, r + 1);
+        s.cols = @max(s.cols, c + 1);
+    };
+    const g = select.sheetBlock(sh) orelse return s;
+    s.block = formula_bar.blockName(a, g);
+    const r1 = @min(g.row + g.rows, sh.gridRows());
+    const c1 = @min(g.col + g.cols, sh.gridCols());
+    var fb: [64]u8 = undefined;
+    for (g.row..r1) |r| for (g.col..c1) |c| {
+        const t = std.mem.trim(u8, sh.gridCell(r, c), " ");
+        if (t.len == 0) continue;
+        s.filled += 1;
+        const shown = if (t[0] == '=') formulaShown(si, r, c, &fb) orelse continue else t;
+        const v = std.fmt.parseFloat(f64, std.mem.trim(u8, shown, " ")) catch continue;
+        s.numbers += 1;
+        s.sum += v;
+    };
+    return s;
 }

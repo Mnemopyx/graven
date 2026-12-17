@@ -13,6 +13,9 @@ const select = @import("select.zig");
 const accepted = @import("../fields.zig");
 const schema_form = @import("../schema_form.zig");
 const formats = layout.sheet.formats;
+const style_props = @import("../style_props.zig");
+const view = @import("view.zig");
+const title_bar = @import("../title_bar.zig");
 
 /// A sheet from an extension's file: whether it still holds what that
 /// file makes, and the way back to it (Reload from extension).
@@ -39,7 +42,7 @@ fn sourceStatus(sh: *const layout.model.LegendSheet) void {
 pub fn sheetKindName(id: layout.model.ObjectId) []const u8 {
     const si = doc.state.model.sheetIndex(id) orelse return "Sheet";
     const sh = doc.state.model.sheets.items[si];
-    return if (sh.data) "Data sheet" else if (sh.texts) "Text sheet" else if (sh.build != null) "Build sheet" else "Legend sheet";
+    return if (sh.data) "Worksheet" else if (sh.texts) "Text sheet" else if (sh.build != null) "Build sheet" else "Legend sheet";
 }
 
 /// The sheets, in the Browser: always there, for the built-ins (on its
@@ -189,9 +192,10 @@ fn cellStyleProperties(sh: *const layout.model.LegendSheet) void {
     const t = select.styleTarget(sh) orelse return;
     const g: layout.model.CellMerge = .{ .row = t.row, .col = t.col, .rows = t.rows, .cols = t.cols };
     const st = &sh.style;
-    app.propText("Cell style", "{s}", .{if (g.rows * g.cols > 1) "of the block chosen" else "of the cell chosen"}, 9720);
-    if (app.textProp("Fill", st.get(g.row, g.col, "fill") orelse "", 9721)) |typed| edit.setStyle(sh.id, t, "fill", typed);
-    if (app.textProp("Ink", st.get(g.row, g.col, "ink") orelse "", 9722)) |typed| edit.setStyle(sh.id, t, "ink", typed);
+    app.heading("Cell style", .{}, 9720);
+    applyToRow();
+    if (colourProp("Fill", st.get(g.row, g.col, "fill") orelse "", 9721)) |typed| writeFormat(sh, t, "fill", typed);
+    if (colourProp("Ink", st.get(g.row, g.col, "ink") orelse "", 9722)) |typed| writeFormat(sh, t, "ink", typed);
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9723 });
         defer row.deinit();
@@ -199,7 +203,7 @@ fn cellStyleProperties(sh: *const layout.model.LegendSheet) void {
         const names = [_][]const u8{ "normal", "bold" };
         var choice: usize = if (st.bold(g.row, g.col)) 1 else 0;
         const was = choice;
-        if (app.tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 9723 })) if (choice != was) edit.setStyle(sh.id, t, "weight", names[choice]);
+        if (app.tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 9723 })) if (choice != was) writeFormat(sh, t, "weight", names[choice]);
     }
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9724 });
@@ -208,7 +212,7 @@ fn cellStyleProperties(sh: *const layout.model.LegendSheet) void {
         const names = [_][]const u8{ "as its column", "left", "centre", "right" };
         var choice: usize = if (st.alignment(g.row, g.col)) |a| @as(usize, @backingInt(a)) + 1 else 0;
         const was = choice;
-        if (app.tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 9724 })) if (choice != was) edit.setStyle(sh.id, t, "align", if (choice == 0) "none" else names[choice]);
+        if (app.tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 9724 })) if (choice != was) writeFormat(sh, t, "align", if (choice == 0) "" else names[choice]);
     }
     formatProperties(sh, t, g);
     // Properties Graven does not read: kept, saved, listed.
@@ -231,7 +235,70 @@ fn cellStyleProperties(sh: *const layout.model.LegendSheet) void {
         };
         const key = std.mem.trim(u8, typed[0..colon], " ");
         if (key.len == 0) return;
-        edit.setStyle(sh.id, t, key, typed[colon + 1 ..]);
+        writeFormat(sh, t, key, typed[colon + 1 ..]);
+    }
+}
+
+/// Where the cell style's fields write: the cells chosen, their rows or
+/// columns, the sheet, or the workbook. Before the values it governs.
+fn applyToRow() void {
+    const in_book = doc.state.model.workbook;
+    if (apply_to == .workbook and !in_book) apply_to = .sheet;
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9729 });
+    defer row.deinit();
+    app.propName("Apply to");
+    const all = [_][]const u8{ "cells", "rows", "columns", "sheet", "workbook" };
+    const names = if (in_book) all[0..] else all[0..4];
+    var choice: usize = @intFromEnum(apply_to);
+    if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 9729 })) apply_to = @enumFromInt(choice);
+}
+
+/// A colour typed as the style keeps it (a CSS name, #rrggbb, rgb()),
+/// its swatch beside it; empty clears it. The text once a colour (or
+/// nothing) is accepted.
+fn colourProp(name: []const u8, value: []const u8, n: usize) ?[]const u8 {
+    const id_extra = title_bar.nameId(name, @intCast(n));
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = id_extra });
+    defer row.deinit();
+    app.prop_plain = true;
+    app.propName(name);
+    const c = layout.colour.parseNamed(std.mem.trim(u8, value, " "));
+    var swatch = dvui.box(@src(), .{}, .{
+        .min_size_content = .{ .w = 16, .h = 16 },
+        .gravity_y = 0.5,
+        .margin = .{ .w = 6 },
+        .border = .all(1),
+        .background = c != null,
+        .color_fill = if (c) |v| .{ .color = style_props.screenColour(v) } else null,
+    });
+    swatch.deinit();
+    return accepted.textField(@src(), value, .{ .expand = .horizontal, .id_extra = id_extra }, .{}, isColour);
+}
+
+fn isColour(t: []const u8) bool {
+    const v = std.mem.trim(u8, t, " ");
+    return v.len == 0 or std.ascii.eqlIgnoreCase(v, "none") or layout.colour.parseNamed(v) != null;
+}
+
+/// The chosen cells' column width and row height, in points (the grid's
+/// edges dragged set the same; empty: the default).
+fn sizeRows(sh: *const layout.model.LegendSheet) void {
+    const t = select.styleTarget(sh) orelse return;
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
+        defer row.deinit();
+        app.propName("Column width, pt");
+        const w = sh.style.width(t.col) orelse view.default_col_pt;
+        if (accepted.numberField(@src(), f64, w, 4, 2000, .{ .expand = .horizontal })) |v|
+            edit.setStyleKeyed(sh.id, .{ .col = t.col, .cols = @max(t.cols, 1) }, "width", @floatCast(v), .{ "sheet width", @backingInt(sh.id), t.col });
+    }
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
+        defer row.deinit();
+        app.propName("Row height, pt");
+        const h = sh.style.height(t.row) orelse view.default_row_pt;
+        if (accepted.numberField(@src(), f64, h, 4, 2000, .{ .expand = .horizontal })) |v|
+            edit.setStyleKeyed(sh.id, .{ .row = t.row, .rows = @max(t.rows, 1) }, "height", @floatCast(v), .{ "sheet height", @backingInt(sh.id), t.row });
     }
 }
 
@@ -319,12 +386,7 @@ pub fn sheetViewProperties() void {
         if (sh.data) {
             // A data sheet (fastener sizes, a colour catalogue): its rows
             // stand on their own, named, linked to nothing.
-            app.propText("Name", "{s}", .{row_name}, 9702);
-            if (doc.sheet_sel.col > 0 and doc.sheet_sel.col <= sh.columnCount()) {
-                const ci = doc.sheet_sel.col - 1;
-                const text = sh.dataCell(dr, ci);
-                app.propText(sh.title(ci), "{s}", .{text}, 9703);
-            }
+            if (row_name.len > 0) app.propText("Name", "{s}", .{row_name}, 9702);
         } else if (sh.texts) {
             // A text holder: a caption or a track, held by its ID.
             const link = links.sheetRowLink(si, dr);
@@ -350,10 +412,10 @@ pub fn sheetViewProperties() void {
     // cleared, tiles named) are on its ribbon and the cell's pop-up
     // (Mnemopyx, 2026-12-15: Properties describes).
     if (sh.readOnly()) return;
-    {
-        spanRows(&sh);
-        cellStyleProperties(&sh);
-    }
+    app.heading("Size", .{}, 9719);
+    spanRows(&sh);
+    sizeRows(&sh);
+    cellStyleProperties(&sh);
 }
 
 /// The chosen cell's span, across and down, as numbers typed.
@@ -362,7 +424,7 @@ fn spanRows(sh: *const layout.model.LegendSheet) void {
     const cols: u32 = if (g) |m| m.cols else 1;
     const rows: u32 = if (g) |m| m.rows else 1;
     {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
         defer row.deinit();
         app.propName("Span across");
         if (accepted.numberField(@src(), f64, @floatFromInt(cols), 1, 1000, .{ .expand = .horizontal })) |v| edit.setSpan(@intFromFloat(@round(v)), rows);
@@ -427,17 +489,6 @@ fn writeFormat(sh: *const layout.model.LegendSheet, t: sheet_style.Target, key: 
 /// (`schema_form`), each saying where its value comes from.
 fn formatProperties(sh: *const layout.model.LegendSheet, t: sheet_style.Target, g: layout.model.CellMerge) void {
     const st = &sh.style;
-    const in_book = doc.state.model.workbook;
-    if (apply_to == .workbook and !in_book) apply_to = .sheet;
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9729 });
-        defer row.deinit();
-        app.propName("Apply to");
-        const all = [_][]const u8{ "cells", "rows", "columns", "sheet", "workbook" };
-        const names = if (in_book) all[0..] else all[0..4];
-        var choice: usize = @intFromEnum(apply_to);
-        if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 9729 })) apply_to = @enumFromInt(choice);
-    }
     const r = st.resolved(g.row, g.col);
     const defs = formats.defs();
     {

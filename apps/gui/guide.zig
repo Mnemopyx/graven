@@ -147,7 +147,7 @@ pub const board_game = Guide{
             .starter = .money,
             .steps = &.{
                 .{ .text = "Every note is one row of the Note sheet. Change a value's colour in its tint column: the note's band and value follow." },
-                .{ .text = "Make more of a value: its Quantity says how many copies are made. Add a row for a 1000 credit note.", .check = .{ .sheet_rows = .{ .sheet = "Note", .at_least = 8 } }, .element = "sheet.cell.add-a-row", .where = "Click a row of the Note sheet, open beside the canvas: Add a row is in Properties." },
+                .{ .text = "Make more of a value: its Quantity says how many copies are made. Add a row for a 1000 credit note.", .check = .{ .sheet_rows = .{ .sheet = "Note", .at_least = 8 } }, .element = "sheet.cell.insert-rows", .where = "Click a row of the Note sheet, open beside the canvas: Insert rows is on the ribbon (Ctrl++)." },
                 .{ .text = "Give the notes a back: choose the Note prototype (Browser, Prototypes) and Add a back face.", .check = .back_face, .element = "prototype.add-a-back-face", .where = "Choose the Note prototype in the Browser; the button is in Properties." },
                 .{ .text = "Add a plan that prints the notes on Letter or A4, laid out for a trimmer, their backs on the reverse.", .check = .lays_out_pieces, .element = "plans.add-a-plan", .where = "Plans are in the Browser, under Manufacturing." },
             },
@@ -160,7 +160,7 @@ pub const board_game = Guide{
             .steps = &.{
                 .{ .text = "Each card is a row of the Card sheet: its title, what it does, how many, and its picture by name." },
                 .{ .text = "\u{201c}Asteroid claim\u{201d} names a picture, Nebula, the project lacks: it is flagged. Name one it has, such as Forest." },
-                .{ .text = "Add a card of your own: a new row makes it.", .check = .{ .sheet_rows = .{ .sheet = "Card", .at_least = 8 } }, .element = "sheet.cell.add-a-row", .where = "Click a row of the Card sheet, open beside the canvas: Add a row is in Properties." },
+                .{ .text = "Add a card of your own: a new row makes it.", .check = .{ .sheet_rows = .{ .sheet = "Card", .at_least = 8 } }, .element = "sheet.cell.insert-rows", .where = "Click a row of the Card sheet, open beside the canvas: Insert rows is on the ribbon (Ctrl++)." },
                 .{ .text = "Give the cards a back: choose the Card prototype and Add a back face. Put the deck's name on it.", .check = .back_face, .element = "prototype.add-a-back-face", .where = "Choose the Card prototype in the Browser; the button is in Properties." },
             },
         },

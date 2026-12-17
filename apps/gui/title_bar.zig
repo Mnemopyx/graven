@@ -392,14 +392,23 @@ fn menu() ?dvui.App.Result {
         if (menuAction("menu.edit.redo", null, "global", kact("edit.redo"), 0, !doc.hist.canRedo())) {
             m.close();
         }
-        // Text in a track, at the flow cursor.
         _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 90 });
-        const no_sel = doc.track_cursor == null or flow_view.flowSelection() == null;
-        if (menuAction("menu.text.edit.cut", null, "canvas.flow", kact("text.edit.cut"), 0, no_sel)) m.close();
-        if (menuAction("menu.text.edit.copy", null, "canvas.flow", kact("text.edit.copy"), 0, no_sel)) m.close();
-        if (menuAction("menu.text.edit.paste", null, "canvas.flow", kact("text.edit.paste"), 0, doc.track_cursor == null)) m.close();
-        if (menuAction("menu.text.edit.paste-plain", null, "canvas.flow", kact("text.edit.paste-plain"), 0, doc.track_cursor == null)) m.close();
-        if (menuAction("menu.text.select.all", null, "canvas.flow", kact("text.select.all"), 0, doc.track_cursor == null)) m.close();
+        // A sheet shown: its cells (the block chosen).
+        if (app.activeKind() == .sheet) {
+            if (menuAction("menu.sheet.cut", null, "sheet", kact("sheet.cut"), 0, false)) m.close();
+            if (menuAction("menu.sheet.copy", null, "sheet", kact("sheet.copy"), 0, false)) m.close();
+            if (menuAction("menu.sheet.paste", null, "sheet", kact("sheet.paste"), 0, false)) m.close();
+            if (menuAction("menu.sheet.clear", null, "sheet", kact("sheet.clear"), 0, false)) m.close();
+            if (menuAction("menu.sheet.select-all", null, "sheet", kact("sheet.select-all"), 0, false)) m.close();
+        } else {
+            // Text in a track, at the flow cursor.
+            const no_sel = doc.track_cursor == null or flow_view.flowSelection() == null;
+            if (menuAction("menu.text.edit.cut", null, "canvas.flow", kact("text.edit.cut"), 0, no_sel)) m.close();
+            if (menuAction("menu.text.edit.copy", null, "canvas.flow", kact("text.edit.copy"), 0, no_sel)) m.close();
+            if (menuAction("menu.text.edit.paste", null, "canvas.flow", kact("text.edit.paste"), 0, doc.track_cursor == null)) m.close();
+            if (menuAction("menu.text.edit.paste-plain", null, "canvas.flow", kact("text.edit.paste-plain"), 0, doc.track_cursor == null)) m.close();
+            if (menuAction("menu.text.select.all", null, "canvas.flow", kact("text.select.all"), 0, doc.track_cursor == null)) m.close();
+        }
     }
     if (app.tmenuE(@src(), "menu.text", null, .{ .submenu = true }, .{})) |r| {
         var fw = menus.floatingMenu(@src(), .{ .from = r }, .{});

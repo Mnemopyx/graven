@@ -1171,6 +1171,24 @@ ICONS = {
     "table-add-column": polyline(closed(rounded(2, 2, 10, 12, 0.8))) + line(2, 6, 12, 6) + line(2, 10, 12, 10) + line(7, 2, 7, 14) + width(line(17, 6, 17, 10) + line(15, 8, 19, 8), 1.8),
     "table-remove-row": polyline(closed(rounded(3, 2, 18, 7, 0.8))) + line(3, 5.5, 21, 5.5) + line(9, 2, 9, 9) + line(15, 2, 15, 9) + width(line(10, 12.5, 14, 12.5), 1.8),
     "table-remove-column": polyline(closed(rounded(2, 2, 10, 12, 0.8))) + line(2, 6, 12, 6) + line(2, 10, 12, 10) + line(7, 2, 7, 14) + width(line(15, 8, 19, 8), 1.8),
+    # Sheets' cells: a block of cells merged (its inner rules gone, arrows
+    # meeting), each row merged on its own, split apart again; emptied;
+    # rows and columns frozen (the part that stays put filled, a heavier
+    # rule where scrolling starts).
+    "sheet-merge": rect(3, 3, 18, 11, "paper", 0.8) + construction([(12, 3), (12, 14)]) + arrow(4.5, 8.5, 10.5, 8.5, 2.4) + arrow(19.5, 8.5, 13.5, 8.5, 2.4),
+    "sheet-merge-across": rect(3, 2, 18, 14, "paper", 0.8) + line(3, 9, 21, 9) + construction([(12, 2), (12, 16)]) + arrow(5, 5.5, 10.5, 5.5, 2.0) + arrow(19, 5.5, 13.5, 5.5, 2.0) + arrow(5, 12.5, 10.5, 12.5, 2.0) + arrow(19, 12.5, 13.5, 12.5, 2.0),
+    "sheet-unmerge": rect(3, 3, 18, 11, "paper", 0.8) + line(12, 3, 12, 14) + arrow(10, 8.5, 4.5, 8.5, 2.4) + arrow(14, 8.5, 19.5, 8.5, 2.4),
+    "sheet-clear": rect(2.5, 2, 13, 9, "paper", 0.8) + line(9, 2, 9, 11) + line(2.5, 6.5, 15.5, 6.5) + polygon([(12, 14), (17, 9), (21.5, 13.5), (18.5, 16.5), (14.5, 16.5)], "focus") + line(14.5, 11.5, 19, 16),
+    "sheet-freeze": [("fill", [(3, 2), (21, 2), (21, 6), (8, 6), (8, 16), (3, 16)], "base")] + polyline(closed([(3, 2), (21, 2), (21, 16), (3, 16)])) + line(14.5, 6, 14.5, 16) + line(8, 11, 21, 11) + width(polyline([(21, 6), (8, 6), (8, 16)]), 2.0),
+    "sheet-freeze-row": [("fill", [(3, 2), (21, 2), (21, 6), (3, 6)], "base")] + polyline(closed([(3, 2), (21, 2), (21, 16), (3, 16)])) + line(9, 2, 9, 16) + line(15, 2, 15, 16) + line(3, 11, 21, 11) + width(line(3, 6, 21, 6), 2.0),
+    "sheet-freeze-column": [("fill", [(3, 2), (8, 2), (8, 16), (3, 16)], "base")] + polyline(closed([(3, 2), (21, 2), (21, 16), (3, 16)])) + line(14.5, 2, 14.5, 16) + line(3, 7, 21, 7) + line(3, 11.5, 21, 11.5) + width(line(8, 2, 8, 16), 2.0),
+    # Keys a sheet names: by their place in the grid (row and column
+    # marks over a key), by their first legend (a letter on it).
+    "sheet-name-by-position": rect(7, 5, 12, 11, "subject", 1.6) + note(line(3, 7, 5, 7) + line(3, 10.5, 5, 10.5) + line(3, 14, 5, 14) + line(9.5, 2, 9.5, 3.5) + line(13, 2, 13, 3.5) + line(16.5, 2, 16.5, 3.5)) + dot(13, 10.5, 1.4),
+    "sheet-name-by-legend": rect(5, 3, 14, 13, "subject", 1.6) + polyline([(8.5, 13), (12, 5.5), (15.5, 13)]) + line(9.8, 10.3, 14.2, 10.3),
+    # A sheet opened beside the canvas: two views side by side, cells in
+    # the right one.
+    "sheet-open-beside": rect(2, 2.5, 9, 13, "paper", 0.8) + rect(13, 2.5, 9, 13, "paper", 0.8) + line(13, 6.5, 22, 6.5) + line(13, 10.5, 22, 10.5) + line(17.5, 2.5, 17.5, 15.5) + curve([(4, 12), (6, 7), (9, 9)]),
     "paragraph-body": polyline([(17.5, 2), (10.5, 2)] + arc(10.5, 5.5, 3.5, -math.pi / 2, -1.5 * math.pi) + [(13, 9)]) + line(13, 2, 13, 14) + line(16.5, 2, 16.5, 14),
     # Drawing tools (the click-point rule): the points clicked hot, the
     # construction thin and dashed, the result inked over a subtle cool fill.

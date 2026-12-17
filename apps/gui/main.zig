@@ -4826,6 +4826,9 @@ pub fn runAction(inv: keymap.Invocation) bool {
     if (maturity.hidden(keymap.R.actionName(inv.action))) return false;
     guideHeard(keymap.R.actionName(inv.action));
     gen_objects.extHeard(keymap.R.actionName(inv.action));
+    // A sheet's actions (from a menu or a button), on the sheet shown.
+    if (std.mem.startsWith(u8, keymap.R.actionName(inv.action), "sheet.") and activeKind() == .sheet)
+        return sheet_view.view.runSheet(inv);
     switch (inv.action) {
         kact("tools.wasm-widgets") => {
             showExtension(wasm_widgets.chosen);
@@ -7429,7 +7432,7 @@ fn kernedFonts() []const dvui.Font.Source {
 fn kernCached(bytes: []const u8) ?[]const u8 {
     const gpa = std.heap.c_allocator;
     var nb: [48]u8 = undefined;
-    const name = std.fmt.bufPrint(&nb, "kerned/{x:0>16}-1.ttf", .{std.hash.Wyhash.hash(0, bytes)}) catch return null;
+    const name = std.fmt.bufPrint(&nb, "kerned/{x:0>16}-2.ttf", .{std.hash.Wyhash.hash(0, bytes)}) catch return null;
     const path = platform.appFile(gpa, .cache, name) catch null;
     defer if (path) |p| gpa.free(p);
     if (path) |p| if (std.Io.Dir.cwd().readFileAlloc(dvui.io, p, gpa, .limited(64 << 20))) |got| return got else |_| {};
@@ -10463,21 +10466,38 @@ pub fn elementTip(src: std.builtin.SourceLocation, r: dvui.Rect.Physical, compti
     if (hiddenButton(id)) return;
     const text = ui_labels.tip(id, alt);
     var kb: [48]u8 = undefined;
-    if (ribbon_pane.badgeText(&kb, id, 0)) |k| {
-        dvui.tooltip(src, .{ .active_rect = r }, "{s} ({s})", .{ text, k }, .{ .id_extra = id_extra });
-    } else dvui.tooltip(src, .{ .active_rect = r }, "{s}", .{text}, .{ .id_extra = id_extra });
+    showTip(src, r, text, ribbon_pane.badgeText(&kb, id, 0), id_extra);
+}
+
+/// A tooltip in two lines where its text has two parts: what the control
+/// is (and its key), then, below, what it does ("Merge cells: the block
+/// chosen shown as one cell" → "Merge cells (Ctrl+M)" over the rest),
+/// wrapped to a readable width rather than one long line clipped.
+pub fn showTip(src: std.builtin.SourceLocation, r: dvui.Rect.Physical, text: []const u8, key: ?[]const u8, id_extra: usize) void {
+    const o: dvui.Options = .{ .id_extra = id_extra, .max_size_content = .{ .w = 380, .h = dvui.max_float_safe } };
+    const colon = std.mem.indexOf(u8, text, ": ");
+    if (colon) |c| if (c <= 40) {
+        const head = text[0..c];
+        var rest = text[c + 2 ..];
+        if (rest.len > 0) rest = std.fmt.allocPrint(dvui.currentWindow().arena(), "{c}{s}", .{ std.ascii.toUpper(rest[0]), rest[1..] }) catch rest;
+        if (key) |k| {
+            dvui.tooltip(src, .{ .active_rect = r }, "{s} ({s})\n{s}", .{ head, k, rest }, o);
+        } else dvui.tooltip(src, .{ .active_rect = r }, "{s}\n{s}", .{ head, rest }, o);
+        return;
+    };
+    if (key) |k| {
+        dvui.tooltip(src, .{ .active_rect = r }, "{s} ({s})", .{ text, k }, o);
+    } else dvui.tooltip(src, .{ .active_rect = r }, "{s}", .{text}, o);
 }
 
 /// `elementTip` for an element known only at run time (a ribbon tile's,
 /// from its layout's data): `e` is the registry's, found when loaded.
-pub fn elementTipFor(src: std.builtin.SourceLocation, r: dvui.Rect.Physical, e: elements.Element, alt: bool, id_extra: usize) void {
+pub fn elementTipFor(src: std.builtin.SourceLocation, r: dvui.Rect.Physical, e: elements.Element, alt: bool, id_extra: usize, key: ?[]const u8) void {
     if (hiddenButton(e.id)) return;
     // No tip: its label.
     const text = if (e.tip.len > 0) ui_labels.tipOf(e, alt) else (ui_labels.of(e.id) orelse e.label);
     var kb: [48]u8 = undefined;
-    if (ribbon_pane.badgeText(&kb, e.id, 0)) |k| {
-        dvui.tooltip(src, .{ .active_rect = r }, "{s} ({s})", .{ text, k }, .{ .id_extra = id_extra });
-    } else dvui.tooltip(src, .{ .active_rect = r }, "{s}", .{text}, .{ .id_extra = id_extra });
+    showTip(src, r, text, key orelse ribbon_pane.badgeText(&kb, e.id, 0), id_extra);
 }
 
 /// An icon button as a virtual key (see `keyButton`): `name` its id's last
@@ -14291,6 +14311,8 @@ fn statusContent() void {
     // A flow's workspace has no pointer position, zoom, panels or glyph
     // checks to show: its own counts instead (Mnemopyx, 2026-12-17).
     if (flow_view.galleyShown()) return flowStatus();
+    // A sheet's: the block chosen and its sum, the sheet's size.
+    if (activeKind() == .sheet) return sheetStatus();
     var tiles: usize = 0;
     var labels: usize = 0;
     var missing: usize = 0;
@@ -14380,6 +14402,34 @@ fn statusContent() void {
     const font = if (doc.state.fonts.len > 0) doc.state.fonts[doc.state.font_choice].name else "-";
     const right = std.fmt.bufPrint(&right_buf, "{s} · {d:.1} px/mm · solve {d:.1} ms", .{ font, doc.state.view.ppm, doc.state.solve_ms }) catch "";
     dvui.labelNoFmt(@src(), right, .{}, field.override(muted));
+}
+
+/// The status line in a sheet: the block chosen, what its cells hold
+/// (their count; of numbers, the sum and average), any message, then
+/// the sheet's kind and size.
+fn sheetStatus() void {
+    const a = dvui.currentWindow().arena();
+    const st = sheet_view.view.status(a) orelse return;
+    const field: dvui.Options = .{ .gravity_y = 0.5, .padding = .{ .x = 8, .w = 8, .y = 2, .h = 2 } };
+    const muted: dvui.Options = .{ .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.65) } };
+    statusSegment(st.block, null, 21);
+    const counts = if (st.numbers > 0)
+        std.fmt.allocPrint(a, "{d} filled · sum {d} · average {d}", .{ st.filled, roundShown(st.sum), roundShown(st.sum / @as(f64, @floatFromInt(st.numbers))) }) catch ""
+    else
+        std.fmt.allocPrint(a, "{d} filled", .{st.filled}) catch "";
+    statusSegment(counts, null, 22);
+    dvui.labelNoFmt(@src(), i18n.text(doc.state.status), .{}, field.override(.{ .expand = .horizontal }).override(muted));
+    const right = std.fmt.allocPrint(a, "{s}{s} · {d} × {d} used", .{ st.kind, if (st.read_only) ", read-only" else "", st.rows, st.cols }) catch "";
+    dvui.labelNoFmt(@src(), right, .{}, field.override(muted));
+}
+
+/// A sum or average for the status line: at most ten significant digits,
+/// no trailing noise.
+fn roundShown(v: f64) f64 {
+    if (v == 0 or !std.math.isFinite(v)) return v;
+    const mag = @floor(std.math.log10(@abs(v)));
+    const k = std.math.pow(f64, 10, 9 - mag);
+    return @round(v * k) / k;
 }
 
 /// The status line in a flow's workspace: what the flow holds, its entry

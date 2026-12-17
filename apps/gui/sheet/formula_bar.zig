@@ -8,7 +8,7 @@ const select = @import("select.zig");
 const view = @import("view.zig");
 
 /// A block's address as the name box shows it: `B2`, or `A3:B4`.
-fn blockName(a: std.mem.Allocator, g: layout.model.CellMerge) []const u8 {
+pub fn blockName(a: std.mem.Allocator, g: layout.model.CellMerge) []const u8 {
     const c0 = layout.model.Model.columnLetters(a, g.col) catch "";
     if (g.rows == 1 and g.cols == 1) return std.fmt.allocPrint(a, "{s}{d}", .{ c0, g.row + 1 }) catch "";
     const c1 = layout.model.Model.columnLetters(a, @min(g.col + g.cols - 1, select.sheet_max_cols - 1)) catch "";
