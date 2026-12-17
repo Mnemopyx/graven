@@ -1608,6 +1608,141 @@ const Cut = struct {
     }
 };
 
+/// A run's pieces as a flow cuts it (see the pass's pieces), and the parts
+/// drawn for them, worked out once per render and kept in its arena
+/// (`Render.flow_memo`): an edit re-sets only what it changed.
+const FlowMemo = struct {
+    rows: bool,
+    /// The width over which a word in a row is cut between its letters
+    /// (see `piecesOf`), mm.
+    split_over: f64,
+    pieces: []const Piece,
+    /// Parts between two cuts (by the cuts' items and elements), and a
+    /// space's own part (by its break opportunity), as drawn.
+    parts: std.AutoHashMapUnmanaged([4]u32, *const rendering.Render) = .empty,
+
+    const Piece = struct { cut: Cut, src_off: u32, src_len: u32, bind: bool, gap: bool };
+    /// A last piece's length: to its run's end.
+    const last_piece = std.math.maxInt(u32);
+
+    fn alloc(r: *const rendering.Render) Allocator {
+        return @constCast(&r.arena).allocator();
+    }
+
+    /// `full`'s memo for a flow in rows (`rows`) or columns, made if it has
+    /// none (or one for the other direction).
+    /// `split_over`: a row's words wider than this are cut between their
+    /// letters, where a line needs it (a third of the track's length: a
+    /// word narrower fits any line but a very short one); a memo made for
+    /// another is made again, its parts kept.
+    fn of(full: *const rendering.Render, rows: bool, split_over: f64) Allocator.Error!*FlowMemo {
+        if (full.flow_memo) |p| {
+            const fm: *FlowMemo = @ptrCast(@alignCast(p));
+            if (fm.rows == rows and fm.split_over == split_over) return fm;
+            fm.* = .{ .rows = rows, .split_over = split_over, .pieces = try piecesOf(alloc(full), full, rows, split_over), .parts = fm.parts };
+            return fm;
+        }
+        const a = alloc(full);
+        const fm = try a.create(FlowMemo);
+        fm.* = .{ .rows = rows, .split_over = split_over, .pieces = try piecesOf(a, full, rows, split_over) };
+        @constCast(full).flow_memo = fm;
+        return fm;
+    }
+
+    /// Its cuts: each break opportunity (a space, \allowbreak, or a soft
+    /// hyphen) and, inside words, between glyphs (taken only for a word
+    /// longer than its line). The pieces between them inside a word are
+    /// bound, so the word breaks as one. Empty: the run stays whole.
+    fn piecesOf(a: Allocator, full: *const rendering.Render, rows: bool, split_over: f64) Allocator.Error![]const Piece {
+        const Bound = struct { cut: rendering.Render.Cut, end: @TypeOf(@as(Cut, undefined).end), opp: ?u32 };
+        var cut_at: std.ArrayList(Bound) = .empty;
+        defer cut_at.deinit(a);
+        for (full.opportunities, 0..) |o, k| try cut_at.append(a, .{ .cut = .at(full, @intCast(k)), .end = if (o.hyphen) .hyphen else .space, .opp = @intCast(k) });
+        // In a column, text is set a character at a time, upright: a cut
+        // between each two, any of them a place to go on.
+        // In a row, only a word wider than `split_over` can need cutting
+        // (one wider than its line): the others stay whole, a piece each.
+        const forced = try full.forcedCuts(a);
+        defer a.free(forced);
+        var oi: usize = 0;
+        for (forced) |c| {
+            if (rows) {
+                while (oi < full.opportunities.len and full.opportunities[oi].start < c.src0) oi += 1;
+                const x0 = if (oi > 0) full.opportunities[oi - 1].x1 else full.design.x0;
+                const x1 = if (oi < full.opportunities.len) full.opportunities[oi].x0 else full.design.x1;
+                if (!(x1 - x0 > split_over)) continue;
+            }
+            try cut_at.append(a, .{ .cut = c, .end = if (rows) .forced else .glyph, .opp = null });
+        }
+        if (cut_at.items.len == 0) return &.{};
+        std.mem.sort(Bound, cut_at.items, {}, struct {
+            fn lt(_: void, x: Bound, y: Bound) bool {
+                return x.cut.src0 < y.cut.src0;
+            }
+        }.lt);
+        var out: std.ArrayList(Piece) = .empty;
+        var prev: ?rendering.Render.Cut = null;
+        for (0..cut_at.items.len + 1) |k| {
+            const next: ?Bound = if (k < cut_at.items.len) cut_at.items[k] else null;
+            const from: u32 = if (prev) |p_| p_.src1 else 0;
+            const to: u32 = if (next) |n_| n_.cut.src0 else std.math.maxInt(u32);
+            const bound_on = if (next) |n_| n_.end == .forced else false;
+            // A run starting with a space (a Native run after a mark
+            // changed): no empty word before it, so a line that starts
+            // there drops the space as at any break.
+            const lead = k == 0 and to <= from and next != null and next.?.end == .space;
+            if (!lead) try out.append(a, .{
+                .cut = .{ .render = full, .from = prev, .to = if (next) |n_| n_.cut else null, .end = if (next) |n_| n_.end else .none },
+                .src_off = from,
+                .src_len = if (next == null) last_piece else to -| from,
+                .bind = bound_on,
+                .gap = k == 0,
+            });
+            if (next) |n_| if (n_.end == .space) {
+                const o = full.opportunities[n_.opp.?];
+                try out.append(a, .{ .cut = .{ .render = full, .space = n_.opp.?, .end = .space }, .src_off = o.start, .src_len = o.end - o.start, .bind = false, .gap = lead });
+            };
+            prev = if (next) |n_| n_.cut else null;
+        }
+        return out.toOwnedSlice(a);
+    }
+
+    /// `full`'s memo, whatever its pieces were cut for (for its parts).
+    fn ofAny(full: *const rendering.Render, rows: bool) Allocator.Error!*FlowMemo {
+        if (full.flow_memo) |p| return @ptrCast(@alignCast(p));
+        return of(full, rows, 0);
+    }
+
+    /// The part of `full` between cuts `from` and `to`, as drawn: made once.
+    fn between(full: *const rendering.Render, rows: bool, from: ?rendering.Render.Cut, to: ?rendering.Render.Cut) Allocator.Error!*const rendering.Render {
+        const none = std.math.maxInt(u32);
+        const key: [4]u32 = .{ if (from) |c| c.item1 else none, if (from) |c| c.elem1 else none, if (to) |c| c.item0 else none, if (to) |c| c.elem0 else none };
+        const fm = try ofAny(full, rows);
+        const a = alloc(full);
+        const got = try fm.parts.getOrPut(a, key);
+        if (!got.found_existing) {
+            const r = try a.create(rendering.Render);
+            r.* = try full.between(a, from, to);
+            got.value_ptr.* = r;
+        }
+        return got.value_ptr.*;
+    }
+
+    /// The space of break opportunity `k` alone, as drawn: made once.
+    fn space(full: *const rendering.Render, rows: bool, k: u32) Allocator.Error!*const rendering.Render {
+        const none = std.math.maxInt(u32) - 1;
+        const fm = try ofAny(full, rows);
+        const a = alloc(full);
+        const got = try fm.parts.getOrPut(a, .{ none, k, none, k });
+        if (!got.found_existing) {
+            const r = try a.create(rendering.Render);
+            r.* = try full.spacePiece(a, k);
+            got.value_ptr.* = r;
+        }
+        return got.value_ptr.*;
+    }
+};
+
 /// How far a line's text reaches above and below its baseline, mm: its
 /// ink (`asc`, `desc`, never less than its fonts' own) and its fonts' own
 /// ascender and descender (`fasc`, `fdesc`).
@@ -2217,6 +2352,16 @@ fn readingItems(a: Allocator, m: *const model.Model, parent: model.Parent, regio
     return out;
 }
 
+/// Time spent in the flow pass's stages, ns (pieces, sizes, setting,
+/// emitting), summed over solves since last cleared: for profiling.
+pub var stage_ns: [5]i128 = .{ 0, 0, 0, 0, 0 };
+
+fn nowNs() i128 {
+    var ts: std.posix.timespec = undefined;
+    _ = std.posix.system.clock_gettime(.MONOTONIC, &ts);
+    return @as(i128, ts.sec) * std.time.ns_per_s + ts.nsec;
+}
+
 /// A flow's items with its headings set in the styles its flow style
 /// assigns their level: a separator naming no paragraph style takes the
 /// assignment's, and a run in the flow's own text style takes the
@@ -2569,6 +2714,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
             // words, with a space piece between (dropped where a wrap leaves it
             // at a segment's start). A formula has no breaks and stays whole.
             // Each piece remembers its item, and its source bytes there.
+            var t_stage = nowNs();
             var pieces: std.ArrayList(model.Item) = .empty;
             var cuts: std.ArrayList(?Cut) = .empty;
             var item_of: std.ArrayList(usize) = .empty;
@@ -2596,58 +2742,33 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                     try whole(a, &pieces, &cuts, &item_of, &src_off, &src_len, item, mi);
                     continue;
                 };
-                // Its cuts: each break opportunity (a space, \allowbreak, or a
-                // soft hyphen) and, inside words, between glyphs (taken only
-                // for a word longer than its line). The pieces between them
-                // inside a word are bound, so the word breaks as one.
-                const Bound = struct { cut: rendering.Render.Cut, end: @TypeOf(@as(Cut, undefined).end), opp: ?u32 };
-                var cut_at: std.ArrayList(Bound) = .empty;
-                for (full.opportunities, 0..) |o, k| try cut_at.append(a, .{ .cut = .at(full, @intCast(k)), .end = if (o.hyphen) .hyphen else .space, .opp = @intCast(k) });
-                // In a column, text is set a character at a time, upright:
-                // a cut between each two, any of them a place to go on.
-                for (try full.forcedCuts(a)) |c| try cut_at.append(a, .{ .cut = c, .end = if (rows) .forced else .glyph, .opp = null });
-                if (cut_at.items.len == 0) {
+                // Its pieces (see `FlowMemo.piecesOf`), worked out once for
+                // its render.
+                const memo = try FlowMemo.of(full, rows, if (rows) length / 3 else 0);
+                if (memo.pieces.len == 0) {
                     try whole(a, &pieces, &cuts, &item_of, &src_off, &src_len, item, mi);
                     continue;
                 }
-                std.mem.sort(Bound, cut_at.items, {}, struct {
-                    fn lt(_: void, x: Bound, y: Bound) bool {
-                        return x.cut.src0 < y.cut.src0;
-                    }
-                }.lt);
                 const content_len: u32 = @intCast(run.?.content.len);
-                var prev: ?rendering.Render.Cut = null;
-                for (0..cut_at.items.len + 1) |k| {
-                    const next: ?Bound = if (k < cut_at.items.len) cut_at.items[k] else null;
-                    const from: u32 = if (prev) |p_| p_.src1 else 0;
-                    const to: u32 = if (next) |n_| n_.cut.src0 else content_len;
-                    const bound_on = if (next) |n_| n_.end == .forced else false;
-                    // A run starting with a space (a Native run after a mark
-                    // changed): no empty word before it, so a line that
-                    // starts there drops the space as at any break.
-                    const lead = k == 0 and to <= from and next != null and next.?.end == .space;
-                    if (!lead) {
-                        try pieces.append(a, .{ .gap = if (k == 0) item.gap else 0, .bind = bound_on, .what = .{ .run = run.? } });
-                        try cuts.append(a, .{ .render = full, .from = prev, .to = if (next) |n_| n_.cut else null, .end = if (next) |n_| n_.end else .none });
-                        try item_of.append(a, mi);
-                        try src_off.append(a, from);
-                        try src_len.append(a, @max(to, from) - from);
-                    }
-                    if (next) |n_| if (n_.end == .space) {
-                        const o = full.opportunities[n_.opp.?];
-                        try pieces.append(a, .{ .gap = if (lead) item.gap else 0, .what = .{ .run = run.? } });
-                        try cuts.append(a, .{ .render = full, .space = n_.opp.?, .end = .space });
-                        try item_of.append(a, mi);
-                        try src_off.append(a, o.start);
-                        try src_len.append(a, o.end - o.start);
-                    };
-                    prev = if (next) |n_| n_.cut else null;
+                try pieces.ensureUnusedCapacity(a, memo.pieces.len);
+                try cuts.ensureUnusedCapacity(a, memo.pieces.len);
+                try item_of.ensureUnusedCapacity(a, memo.pieces.len);
+                try src_off.ensureUnusedCapacity(a, memo.pieces.len);
+                try src_len.ensureUnusedCapacity(a, memo.pieces.len);
+                for (memo.pieces) |pt| {
+                    pieces.appendAssumeCapacity(.{ .gap = if (pt.gap) item.gap else 0, .bind = pt.bind, .what = .{ .run = run.? } });
+                    cuts.appendAssumeCapacity(pt.cut);
+                    item_of.appendAssumeCapacity(mi);
+                    src_off.appendAssumeCapacity(pt.src_off);
+                    src_len.appendAssumeCapacity(if (pt.src_len == FlowMemo.last_piece) content_len -| pt.src_off else pt.src_len);
                 }
                 // The item's own binding holds after its last piece.
                 pieces.items[pieces.items.len - 1].bind = item.bind;
             }
             const items = pieces.items;
 
+            stage_ns[0] += nowNs() - t_stage;
+            t_stage = nowNs();
             // First, every item's size along, and for a run its render.
             const sizes = try a.alloc(f64, items.len);
             const renders = try a.alloc(?*const rendering.Render, items.len);
@@ -2697,6 +2818,8 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
             const seg0: usize = if (entry) |e| e.segment else 0;
             // The pieces this leg places: from where the flow enters, to where
             // it leaves for the next panel (or its end). Waiting, none.
+            stage_ns[1] += nowNs() - t_stage;
+            t_stage = nowNs();
             const leg_lo: usize = if (entry) |e| @min(e.piece, items.len) else items.len;
             var leg_hi: usize = items.len;
             var exited = false;
@@ -2902,6 +3025,9 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
             try up_keep.appendSlice(a, around.found.items);
             }
 
+            stage_ns[2] += nowNs() - t_stage;
+            t_stage = nowNs();
+            defer stage_ns[3] += nowNs() - t_stage;
             // Last, each item where it landed. The pieces of a word that were
             // not wrapped between are set as one.
             // Each segment's text, from where it starts to where it ends
@@ -2978,18 +3104,17 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                     },
                     .run => |run| {
                         const render = if (cuts.items[index]) |c| blk: {
-                            const piece = try a.create(rendering.Render);
                             if (c.space) |k| {
                                 // A space is drawn only where a decoration
                                 // runs under it, never at a line's end.
                                 if (line_ends) continue;
-                                piece.* = try c.render.spacePiece(a, k);
-                                const drawn = for (piece.items) |it| {
+                                const drawn = for (c.render.items[c.render.opportunities[k].item0..c.render.opportunities[k].item1]) |it| {
                                     if (it == .path) break true;
                                 } else false;
                                 if (!drawn) continue;
-                            } else piece.* = try c.render.between(a, cuts.items[first].?.from, c.to);
-                            break :blk piece;
+                                break :blk try FlowMemo.space(c.render, rows, k);
+                            }
+                            break :blk try FlowMemo.between(c.render, rows, cuts.items[first].?.from, c.to);
                         } else renders[index] orelse continue;
                         if (render.syntax.len > 0) try out_issues.append(a, .{ .kind = .markup_error, .region = ri, .row = sg, .item = item_of.items[index], .syntax = render.syntax[0] });
                         const d = render.design;

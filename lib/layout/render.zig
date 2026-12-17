@@ -201,6 +201,10 @@ pub const Render = struct {
     /// Of a render on one line (no hard box, no hard break): where it may
     /// break, in order, so a flow can set it piece by piece (see `piece`).
     opportunities: []const Opportunity = &.{},
+    /// What a flow's setting worked out from it once and keeps while the
+    /// render is kept (`place.zig`: its pieces, and the parts drawn for
+    /// them), in its arena: nothing of an unchanged run is done again.
+    flow_memo: ?*anyopaque = null,
 
     /// Where a text cursor at source byte `offset` goes in the drawing: a
     /// vertical bar at `x`, from `y0` to `y1` (label frame, mm), sized to the
