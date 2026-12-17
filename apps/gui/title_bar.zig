@@ -423,6 +423,11 @@ fn menu() ?dvui.App.Result {
         if (menuAction("menu.text.style.strike", null, "canvas.flow", kact("text.style.strike"), 0, no_native)) m.close();
         if (menuAction("menu.text.style.superscript", null, "canvas.flow", kact("text.style.superscript"), 0, no_native)) m.close();
         if (menuAction("menu.text.style.subscript", null, "canvas.flow", kact("text.style.subscript"), 0, no_native)) m.close();
+        _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 93 });
+        if (menuAction("menu.text.paragraph.heading-1", null, "canvas.flow", kact("text.paragraph.heading-1"), 0, no_text)) m.close();
+        if (menuAction("menu.text.paragraph.heading-2", null, "canvas.flow", kact("text.paragraph.heading-2"), 0, no_text)) m.close();
+        if (menuAction("menu.text.paragraph.heading-3", null, "canvas.flow", kact("text.paragraph.heading-3"), 0, no_text)) m.close();
+        if (menuAction("menu.text.paragraph.body", null, "canvas.flow", kact("text.paragraph.body"), 0, no_text)) m.close();
         _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 92 });
         if (menuAction("menu.text.edit.case-upper", null, "canvas.flow", kact("text.edit.case-upper"), 0, no_sel)) m.close();
         if (menuAction("menu.text.edit.case-lower", null, "canvas.flow", kact("text.edit.case-lower"), 0, no_sel)) m.close();

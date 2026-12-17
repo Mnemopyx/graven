@@ -301,6 +301,29 @@ pub const ColourSlot = struct {
 /// A paragraph style's ID: its own object ID.
 pub const ParaId = ObjectId;
 
+/// What a paragraph is, semantically: body text or a heading of a level.
+/// A paragraph is each stretch of text that wraps as one; its kind says
+/// what it is, its style (or its flow style's assignment for the kind)
+/// how it looks.
+pub const ParaKind = enum {
+    body,
+    heading_1,
+    heading_2,
+    heading_3,
+
+    pub fn isHeading(k: ParaKind) bool {
+        return k != .body;
+    }
+};
+
+/// What a paragraph separator starts: the next paragraph's own style
+/// (null: its flow's, or its flow style's assignment for its kind) and
+/// its kind.
+pub const ParaBreak = struct {
+    style: ?ParaId = null,
+    kind: ParaKind = .body,
+};
+
 pub const Sides = struct {
     left: f64 = 0,
     right: f64 = 0,
@@ -1030,8 +1053,9 @@ pub const Item = struct {
         /// A line break: what follows starts the next segment.
         hard_break,
         /// A paragraph separator: ends a paragraph, and starts the next
-        /// in the paragraph style it names (null: the track's own).
-        paragraph: ?ParaId,
+        /// in the paragraph style it names (null: the track's own) and of
+        /// the kind it names.
+        paragraph: ParaBreak,
     },
 
     /// Whether this item and `next`, which follows it, are in one group.
@@ -1173,6 +1197,9 @@ pub const Flow = struct {
     /// its separator's); null for none: segments set by their track's
     /// `alignment`.
     paragraph: ?ParaId = null,
+    /// The kind of its first paragraph (each later one takes its
+    /// separator's).
+    first_kind: ParaKind = .body,
     /// The length of the blank put in after each hard break as it is
     /// entered, so a new paragraph starts indented, u; 0 for none. The
     /// blank is an ordinary item: it can be resized or removed.
@@ -1302,6 +1329,21 @@ pub const StyleTemplate = struct {
     text: StyleId = .none,
     paragraph: ?ParaId = null,
     leading: ?Leading = null,
+    /// The flow style each heading level of a flow made from it is set
+    /// in (another template: its text and paragraph styles); none: the
+    /// heading looks as body text does.
+    heading_1: ObjectId = .none,
+    heading_2: ObjectId = .none,
+    heading_3: ObjectId = .none,
+
+    pub fn heading(t: StyleTemplate, kind: ParaKind) ObjectId {
+        return switch (kind) {
+            .body => .none,
+            .heading_1 => t.heading_1,
+            .heading_2 => t.heading_2,
+            .heading_3 => t.heading_3,
+        };
+    }
 
     pub const named_on_core = true;
 };
@@ -13457,7 +13499,7 @@ pub const Model = struct {
     /// not it has tracks.
     pub fn placeInFlow(m: *Model, id: ObjectId, index: ?usize, item: Item) Error!void {
         if (item.what == .tile) return error.NoSuchItem;
-        if (item.what == .paragraph) if (item.what.paragraph) |ps| if (m.paraIndex(ps) == null) return error.NoSuchStyle;
+        if (item.what == .paragraph) if (item.what.paragraph.style) |ps| if (m.paraIndex(ps) == null) return error.NoSuchStyle;
         const f = try m.flowById(id);
         const at = index orelse f.items.items.len;
         if (at > f.items.items.len) return error.NoSuchItem;
@@ -13502,13 +13544,42 @@ pub const Model = struct {
         while (k > 0) {
             k -= 1;
             if (f.items.items[k].what == .paragraph) {
-                f.items.items[k].what = .{ .paragraph = style };
+                f.items.items[k].what.paragraph.style = style;
                 m.revision += 1;
                 return;
             }
         }
         f.paragraph = style;
         m.revision += 1;
+    }
+
+    /// As `setParaKindAt`, in flow `id`: the paragraph holding position
+    /// `index` made of kind `kind`.
+    pub fn setParaKindAtIn(m: *Model, id: ObjectId, index: usize, kind: ParaKind) Error!void {
+        const f = try m.flowById(id);
+        var k = @min(index, f.items.items.len);
+        while (k > 0) {
+            k -= 1;
+            if (f.items.items[k].what == .paragraph) {
+                f.items.items[k].what.paragraph.kind = kind;
+                m.revision += 1;
+                return;
+            }
+        }
+        f.first_kind = kind;
+        m.revision += 1;
+    }
+
+    /// The kind of the paragraph holding position `index` of flow `id`.
+    pub fn paraKindAtIn(m: *const Model, id: ObjectId, index: usize) ParaKind {
+        const fi = m.flowIndex(id) orelse return .body;
+        const f = m.flows.items[fi];
+        var k = @min(index, f.items.items.len);
+        while (k > 0) {
+            k -= 1;
+            if (f.items.items[k].what == .paragraph) return f.items.items[k].what.paragraph.kind;
+        }
+        return f.first_kind;
     }
 
     /// The pitch of flow `id`'s first track, if it has one, mm.
@@ -15116,6 +15187,82 @@ pub const Model = struct {
         m.revision += 1;
     }
 
+    /// Assigns style template `heading` (none: no assignment) to
+    /// paragraphs of kind `kind` in flows made from template `id`.
+    pub fn setHeadingStyle(m: *Model, id: ObjectId, kind: ParaKind, heading: ObjectId) Error!void {
+        if (heading != .none and m.styleTemplate(heading) == null) return error.NoSuchObject;
+        const t = m.styleTemplate(id) orelse return error.NoSuchObject;
+        switch (kind) {
+            .body => return error.NoSuchObject,
+            .heading_1 => t.heading_1 = heading,
+            .heading_2 => t.heading_2 = heading,
+            .heading_3 => t.heading_3 = heading,
+        }
+        m.revision += 1;
+    }
+
+    /// The style template a paragraph of kind `kind` in flow `f` is set
+    /// in, when its flow's template assigns one.
+    pub fn headingTemplate(m: *const Model, f: *const Flow, kind: ParaKind) ?*StyleTemplate {
+        if (kind == .body) return null;
+        const t = m.styleTemplate(f.template) orelse return null;
+        return m.styleTemplate(t.heading(kind));
+    }
+
+    /// Heading styles made for template `id`'s levels that have none: a
+    /// "Heading N" template each, its text style based on the template's
+    /// (larger, in the bold of its text face's family when it names one)
+    /// and a paragraph style with room above and below.
+    pub fn addHeadingStyles(m: *Model, id: ObjectId) Error!void {
+        const base = m.styleTemplate(id) orelse return error.NoSuchObject;
+        const text = base.text;
+        if (m.styleIndex(text) == null) return error.NoSuchStyle;
+        const base_para: ParagraphStyle = if (base.paragraph) |p| (if (m.paraStyle(p)) |ps| ps.* else .{}) else .{};
+        // The family its text is set in, through its bases.
+        var family: ?[]const u8 = null;
+        var sid = text;
+        var depth: usize = 0;
+        while (sid != .none and depth < 32 and m.styleIndex(sid) != null) : (depth += 1) {
+            const st = m.textStyle(sid);
+            if (st.face("text")) |f| {
+                family = f.family;
+                break;
+            }
+            sid = st.base;
+        }
+        const levels = [_]struct { kind: ParaKind, scale: f64, name: []const u8 }{
+            .{ .kind = .heading_1, .scale = 1.6, .name = "Heading 1" },
+            .{ .kind = .heading_2, .scale = 1.3, .name = "Heading 2" },
+            .{ .kind = .heading_3, .scale = 1.12, .name = "Heading 3" },
+        };
+        for (levels) |l| {
+            if ((m.styleTemplate(id) orelse return error.NoSuchObject).heading(l.kind) != .none) continue;
+            const st = try m.deriveStyle(text, l.name);
+            const cap = m.textStyle(text).cap_height * l.scale;
+            m.textStyle(st).cap_height = cap;
+            if (m.textStyle(text).em_size) |em| m.textStyle(st).em_size = em * l.scale;
+            if (family) |fam| try m.setStyleFace(st, "text", .{ .family = fam, .style = "Bold" });
+            var ps = base_para;
+            ps.id = .none;
+            ps.next = null;
+            ps.first = 0;
+            ps.space_before = cap * 1.2;
+            ps.space_after = cap * 0.5;
+            const pid = try m.addParagraphStyle(l.name, ps);
+            const tid = try m.addStyleTemplate(l.name, st, pid, null);
+            try m.setHeadingStyle(id, l.kind, tid);
+        }
+    }
+
+    /// Makes template `template` flow `id`'s, its styles left as they are
+    /// (a flow with none given one holding its own, for heading styles).
+    pub fn setFlowTemplate(m: *Model, id: ObjectId, template: ObjectId) Error!void {
+        if (template != .none and m.styleTemplate(template) == null) return error.NoSuchObject;
+        const f = try m.flowById(id);
+        f.template = template;
+        m.revision += 1;
+    }
+
     /// The leading flow `f` comes to: its own, else its template's.
     pub fn flowLeading(m: *const Model, f: *const Flow) ?Leading {
         if (f.leading) |l| return l;
@@ -15174,7 +15321,7 @@ pub const Model = struct {
     /// (null: the track's).
     pub fn insertParagraph(m: *Model, parent: Parent, region: usize, index: usize, style: ?ParaId) Error!void {
         if (style) |id| if (m.paraIndex(id) == null) return error.NoSuchStyle;
-        try m.place(parent, region, index, .{ .what = .{ .paragraph = style } });
+        try m.place(parent, region, index, .{ .what = .{ .paragraph = .{ .style = style } } });
     }
 
     /// Where the paragraph holding item `index` of a track takes its
@@ -15193,7 +15340,25 @@ pub const Model = struct {
     pub fn paragraphStyleAt(m: *const Model, parent: Parent, region: usize, index: usize) ?ParaId {
         const f = m.trackFlow(parent, region) orelse return null;
         const k = m.paragraphStart(parent, region, index) orelse return f.paragraph;
-        return f.items.items[k].what.paragraph;
+        return f.items.items[k].what.paragraph.style;
+    }
+
+    /// The kind of the paragraph holding item `index` of a track.
+    pub fn paraKindAt(m: *const Model, parent: Parent, region: usize, index: usize) ParaKind {
+        const f = m.trackFlow(parent, region) orelse return .body;
+        const k = m.paragraphStart(parent, region, index) orelse return f.first_kind;
+        return f.items.items[k].what.paragraph.kind;
+    }
+
+    /// Makes the paragraph holding item `index` of a track of kind
+    /// `kind` (a heading of a level, or body text), at its separator or,
+    /// for the first, on its flow.
+    pub fn setParaKindAt(m: *Model, parent: Parent, region: usize, index: usize, kind: ParaKind) Error!void {
+        const f = m.flowOf(parent, region);
+        if (m.paragraphStart(parent, region, index)) |k| {
+            f.items.items[k].what.paragraph.kind = kind;
+        } else f.first_kind = kind;
+        m.revision += 1;
     }
 
     /// Sets the paragraph style of the paragraph holding item `index`
@@ -15202,7 +15367,7 @@ pub const Model = struct {
         if (style) |id| if (m.paraIndex(id) == null) return error.NoSuchStyle;
         const f = m.flowOf(parent, region);
         if (m.paragraphStart(parent, region, index)) |k| {
-            f.items.items[k].what = .{ .paragraph = style };
+            f.items.items[k].what.paragraph.style = style;
         } else f.paragraph = style;
         m.revision += 1;
     }
@@ -15418,7 +15583,7 @@ pub const Model = struct {
         try m.flowInsertTracks(fi, at, moving);
         const into = &m.flows.items[fi];
         if (g.items.items.len > 0) {
-            if (into.items.items.len > 0) try into.items.append(m.a(), .{ .what = .{ .paragraph = g.paragraph } });
+            if (into.items.items.len > 0) try into.items.append(m.a(), .{ .what = .{ .paragraph = .{ .style = g.paragraph, .kind = g.first_kind } } });
             try into.items.appendSlice(m.a(), g.items.items);
         }
         const fid = into.id;

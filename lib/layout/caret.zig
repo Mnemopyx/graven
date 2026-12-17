@@ -424,7 +424,7 @@ test "motions over stops: words, lines, paragraphs, style edges" {
     // "ab cd¶ef" in two lines: run 0 "ab \textbf{cd}", ¶, run 2 "ef".
     const items = [_]Item{
         .{ .what = .{ .run = .{ .content = "ab \\textbf{cd}" } } },
-        .{ .what = .{ .paragraph = null } },
+        .{ .what = .{ .paragraph = .{} } },
         .{ .what = .{ .run = .{ .content = "ef" } } },
     };
     const sts = [_]Stop{

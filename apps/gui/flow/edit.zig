@@ -56,6 +56,11 @@ pub fn flowAction(inv: keymap.Invocation) bool {
             toggleMark(which);
             typing_seq += 1;
         },
+        kact("text.paragraph.heading-1"), kact("text.paragraph.heading-2"), kact("text.paragraph.heading-3"), kact("text.paragraph.body") => {
+            const kind: layout.model.ParaKind = if (inv.action == kact("text.paragraph.heading-1")) .heading_1 else if (inv.action == kact("text.paragraph.heading-2")) .heading_2 else if (inv.action == kact("text.paragraph.heading-3")) .heading_3 else .body;
+            setParaKind(kind, inv.action != kact("text.paragraph.body"));
+            typing_seq += 1;
+        },
         kact("text.select.all") => {
             const stops = caret.flowStops(c.parent, c.region);
             if (stops.len > 0) {
@@ -339,6 +344,54 @@ pub fn typingStyle(parent: Parent, region: usize) ?layout.model.StyleId {
         for (f.items.items) |it| if (it.what == .run) if (m.styleIndex(it.what.run.style) != null) return it.what.run.style;
     };
     return m.regionsIn(parent)[region].style orelse (app.labelStyle() catch null);
+}
+
+/// The paragraph at the flow cursor made of kind `kind` (a heading made
+/// body text again when it is one already and `toggle`). A flow style
+/// that assigns the level no style is given heading styles first, in the
+/// same step, so the heading shows as one on its tracks.
+pub fn setParaKind(kind: layout.model.ParaKind, toggle: bool) void {
+    const c = doc.track_cursor orelse return;
+    const m = &doc.state.model;
+    const now = m.paraKindAt(c.parent, c.region, c.index);
+    const to: layout.model.ParaKind = if (toggle and now == kind) .body else kind;
+    if (to == now) return;
+    const f = m.trackFlow(c.parent, c.region) orelse return;
+    const needs = to != .body and (if (m.styleTemplate(f.template)) |t| t.heading(to) == .none else true);
+    if (!needs) {
+        _ = app.act(.setParaKindAt, .{ c.parent, c.region, c.index, to }) catch return;
+        return;
+    }
+    headingStyled(c.parent, c.region, to) catch {
+        app.tell("The heading's style was not made. ");
+    };
+}
+
+/// The paragraph at the flow cursor made of heading kind `kind`, its
+/// flow style given heading styles first; a flow with no style template
+/// is given one holding its own styles, so its body text looks the same.
+fn headingStyled(parent: Parent, region: usize, kind: layout.model.ParaKind) !void {
+    const m = &doc.state.model;
+    const c = doc.track_cursor orelse return;
+    doc.hist.beginStep();
+    const f = m.trackFlow(parent, region) orelse return;
+    var template = f.template;
+    if (m.styleTemplate(template) == null) {
+        // Its body text's style: the flow's, else what its runs are set in.
+        const first_run: ?layout.model.StyleId = for (f.items.items) |it| {
+            if (it.what == .run and it.what.run.style != .none and m.styleIndex(it.what.run.style) != null) break it.what.run.style;
+        } else null;
+        const text = if (f.style != .none and m.styleIndex(f.style) != null) f.style else first_run orelse typingStyle(parent, region) orelse return error.NoSuchStyle;
+        var nb: [32]u8 = undefined;
+        const tname = m.freshName(&nb, .flows, "Template");
+        const fid = f.id;
+        const para = f.paragraph_default;
+        const lead = f.leading;
+        template = try doc.hist.join(m, .addStyleTemplate, .{ tname, text, para, lead });
+        try doc.hist.join(m, .setFlowTemplate, .{ fid, template });
+    }
+    try doc.hist.join(m, .addHeadingStyles, .{template});
+    try doc.hist.join(m, .setParaKindAt, .{ c.parent, c.region, c.index, kind });
 }
 
 /// Bold or italic on the selection: on, unless all of it has it already,
