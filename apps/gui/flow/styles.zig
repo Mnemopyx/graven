@@ -67,7 +67,6 @@ fn paraSame(a: layout.model.ParagraphStyle, b: layout.model.ParagraphStyle) bool
     var x = a;
     const y = b;
     x.uid = y.uid;
-    x.old_name = y.old_name;
     x.id = y.id;
     return std.meta.eql(x, y);
 }

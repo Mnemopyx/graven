@@ -211,15 +211,12 @@ pub const StrokeStyle = struct {
     /// Its core ID (`core.Id`): random, made once by the action that
     /// made it (`Model.giveUids`), what core models know it by.
     uid: CoreId = .none,
-    /// Its name as files from before its kind's names were saved on
-    /// core (2026-12-17) had it: read, never written (conversion).
-    old_name: []const u8 = no_old_name,
     stroke: figure_.Stroke,
     /// The document colour its colour is (`DocColour`), kept in its
     /// stroke's colour; `.none`: the stroke's own value.
     colour: ObjectId = .none,
 
-    pub const file_names = .{ .old_name = "name" };
+    pub const named_on_core = true;
 };
 
 /// A named colour of the document (blueprint "Named colours for ink and
@@ -235,9 +232,6 @@ pub const DocColour = struct {
     /// Its core ID (`core.Id`): random, made once by the action that
     /// made it (`Model.giveUids`), what core models know it by.
     uid: CoreId = .none,
-    /// Its name as files from before its kind's names were saved on
-    /// core (2026-12-17) had it: read, never written (conversion).
-    old_name: []const u8 = no_old_name,
     /// Additive (sRGB) as a CSS name is in design; subtractive (Lab)
     /// colours come with the manufacturing view.
     value: colour_.Value,
@@ -250,7 +244,7 @@ pub const DocColour = struct {
         return c.sheet != .none;
     }
 
-    pub const file_names = .{ .old_name = "name" };
+    pub const named_on_core = true;
 };
 
 /// What a connection's end is drawn with.
@@ -263,9 +257,6 @@ pub const ConnectorStyle = struct {
     /// Its core ID (`core.Id`): random, made once by the action that
     /// made it (`Model.giveUids`), what core models know it by.
     uid: CoreId = .none,
-    /// Its name as files from before its kind's names were saved on
-    /// core (2026-12-17) had it: read, never written (conversion).
-    old_name: []const u8 = no_old_name,
     /// Its path's stroke style. With one, its connections are
     /// manufactured: drawn in the sketch's figure, so in panels and
     /// output. With none, they are annotation: seen only as the sketch's
@@ -281,7 +272,7 @@ pub const ConnectorStyle = struct {
     radius: f64 = 2,
     lead: f64 = 1,
 
-    pub const file_names = .{ .old_name = "name" };
+    pub const named_on_core = true;
 };
 
 /// A named fill: a colour in a pattern (solid, or a hatch). `cutout`
@@ -291,9 +282,6 @@ pub const FillStyle = struct {
     /// Its core ID (`core.Id`): random, made once by the action that
     /// made it (`Model.giveUids`), what core models know it by.
     uid: CoreId = .none,
-    /// Its name as files from before its kind's names were saved on
-    /// core (2026-12-17) had it: read, never written (conversion).
-    old_name: []const u8 = no_old_name,
     color: art_.Color,
     pattern: figure_.Pattern,
     cutout: bool = false,
@@ -311,7 +299,7 @@ pub const FillStyle = struct {
     /// on a panel are art of their own, named after the style.
     finish: []const u8 = "",
 
-    pub const file_names = .{ .old_name = "name" };
+    pub const named_on_core = true;
 };
 
 /// A prototype's colour slot (plan 3, the owner 2026-12-05): a name
@@ -446,9 +434,6 @@ pub const Case = struct {
     /// Its core ID (`core.Id`): random, made once by the action that
     /// made it (`Model.giveUids`), what core models know it by.
     uid: CoreId = .none,
-    /// Its name as files from before its kind's names were saved on
-    /// core (2026-12-17) had it: read, never written (conversion).
-    old_name: []const u8 = no_old_name,
     /// Kept as a field (a mirror of `logic.names`): Graven's own cases
     /// (`builtin_cases`) are constants with no core ID.
     name: []const u8 = "",
@@ -464,7 +449,7 @@ pub const Case = struct {
     }
 
     pub const unsaved = .{"name"};
-    pub const file_names = .{ .old_name = "name" };
+    pub const named_on_core = true;
 };
 
 /// Graven's own cases. Tiles: the digit row's keys (E01 to E10, which type
@@ -528,9 +513,6 @@ pub const ParagraphStyle = struct {
     /// Its core ID (`core.Id`): random, made once by the action that
     /// made it (`Model.giveUids`), what core models know it by.
     uid: CoreId = .none,
-    /// Its name as files from before its kind's names were saved on
-    /// core (2026-12-17) had it: read, never written (conversion).
-    old_name: []const u8 = no_old_name,
     alignment: ParagraphAlign = .start,
     indent_start: f64 = 0,
     indent_end: f64 = 0,
@@ -551,7 +533,7 @@ pub const ParagraphStyle = struct {
     rule_above: ParagraphRule = .{},
     rule_below: ParagraphRule = .{},
 
-    pub const file_names = .{ .old_name = "name" };
+    pub const named_on_core = true;
 };
 
 /// Where a track lies on a tile's face.
@@ -679,9 +661,6 @@ pub const CanvasTable = struct {
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
-    /// Its name as files from before names were saved on core
-    /// (2026-12-17) had it: read, never written (conversion).
-    old_name: []const u8 = no_old_name,
     width: f64 = 100,
     /// Columns (missing ones share what is left), each row's height (0 or
     /// missing: as tall as its text), rules, pen and padding.
@@ -694,11 +673,8 @@ pub const CanvasTable = struct {
     /// rest end.
     alignments: []const Align = &.{},
 
-    /// Its place as files from before places were saved on core
-    /// (2026-12-16) had it: read, never written (conversion).
-    old_origin: geom.Point = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) },
 
-        pub const file_names = .{ .old_origin = "origin", .old_name = "name" };
+        pub const named_on_core = true;
     /// The sheet columns and rows it shows, clipped to the sheet.
     pub fn span(t: CanvasTable, sh: *const LegendSheet) struct { col0: usize, cols: usize, row0: usize, rows: usize } {
         const all_cols = sh.columnCount() + 1;
@@ -709,6 +685,9 @@ pub const CanvasTable = struct {
         const rows = if (t.source.rows == 0) all_rows - row0 else @min(t.source.rows, all_rows - row0);
         return .{ .col0 = col0, .cols = cols, .row0 = row0, .rows = rows };
     }
+
+    /// Its position is on core (`logic.places`, `Model.posOf`).
+    pub const placed_on_core = true;
 };
 
 /// A tile's content in one of its prototype's tracks: runs of text and
@@ -737,9 +716,6 @@ pub const TilePrototype = struct {
     /// Its core ID (`core.Id`): random, made once by the action that
     /// made it (`Model.giveUids`), what core models know it by.
     uid: CoreId = .none,
-    /// Its name as files from before its kind's names were saved on
-    /// core (2026-12-17) had it: read, never written (conversion).
-    old_name: []const u8 = no_old_name,
     /// A tile's body: its pitch box less this inset, mm.
     body_inset: Sides = .{},
     /// Its labelling face: the body less this inset, mm.
@@ -849,7 +825,7 @@ pub const TilePrototype = struct {
         return false;
     }
 
-    pub const file_names = .{ .old_name = "name" };
+    pub const named_on_core = true;
 };
 
 pub const Tile = struct {
@@ -1252,10 +1228,6 @@ pub const Flow = struct {
     /// change (`Model.flowInsertTracks`, `flowRemoveTrack`) and made from
     /// it on opening (`Model.flowTracksFromOrder`); never saved.
     tracks: std.ArrayList(ObjectId) = .empty,
-    /// The tracks as files from before `order` (2026-12-16) had them:
-    /// read, never written (conversion, goes when the move onto core is
-    /// done).
-    old_tracks: []const ObjectId = &.{},
     /// The paragraph style of its first paragraph (each later one takes
     /// its separator's); null for none: segments set by their track's
     /// `alignment`.
@@ -1296,7 +1268,6 @@ pub const Flow = struct {
     markup: Markup = .latex,
 
     pub const unsaved = .{"tracks"};
-    pub const file_names = .{ .old_tracks = "tracks" };
 };
 
 /// An order of objects by core ID (a flow's tracks, a flow's content): a
@@ -1367,16 +1338,13 @@ pub const StyleTemplate = struct {
     /// Its core ID (`core.Id`): random, made once by the action that
     /// made it (`Model.giveUids`), what core models know it by.
     uid: CoreId = .none,
-    /// Its name as files from before its kind's names were saved on
-    /// core (2026-12-17) had it: read, never written (conversion).
-    old_name: []const u8 = no_old_name,
     /// The text style and paragraph style it holds (the document's, kept
     /// for it), and its leading.
     text: StyleId = .none,
     paragraph: ?ParaId = null,
     leading: ?Leading = null,
 
-    pub const file_names = .{ .old_name = "name" };
+    pub const named_on_core = true;
 };
 
 /// Where imported text came from: the source's URI (relative to the
@@ -1449,9 +1417,6 @@ pub const TileRegion = struct {
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
-    /// Its name as files from before names were saved on core
-    /// (2026-12-17) had it: read, never written (conversion).
-    old_name: []const u8 = no_old_name,
     /// Its size in u: a segment's length along, and the room across.
     w: f64,
     h: f64,
@@ -1537,11 +1502,8 @@ pub const TileRegion = struct {
     /// change to the sheet. Null while no sheet drives it.
     sheet_copy: ?[]const u8 = null,
 
-    /// Its place as files from before places were saved on core
-    /// (2026-12-16) had it: read, never written (conversion).
-    old_origin: geom.Point = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) },
 
-    pub const file_names = .{ .old_origin = "origin", .old_name = "name" };
+    pub const named_on_core = true;
     pub const Kind = enum { region, track };
     pub const Side = enum { right, left };
 
@@ -1707,6 +1669,9 @@ pub const TileRegion = struct {
         if (!r.xf.isIdentity()) m = m.then(r.xf.about(m.apply(r.pivotAt(origin))));
         return m.then(geom.Affine.translate(r.shift.x, r.shift.y));
     }
+
+    /// Its position is on core (`logic.places`, `Model.posOf`).
+    pub const placed_on_core = true;
 };
 
 /// The length along a track, or across tracks.
@@ -1848,9 +1813,6 @@ pub const Space = struct {
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
-    /// Its name as files from before names were saved on core
-    /// (2026-12-17) had it: read, never written (conversion).
-    old_name: []const u8 = no_old_name,
     /// True while the name is one the app gave it (Frame 1).
     default_name: bool = false,
     /// Content layouts (tracks and regions) set straight on it, in its
@@ -1922,7 +1884,7 @@ pub const Space = struct {
     /// Whether it is an object's own space (a sketch's or a flow's), not
     /// the canvas or a frame.
 
-        pub const file_names = .{ .old_name = "name" };
+        pub const named_on_core = true;
     pub fn own(sp: Space) bool {
         return sp.home != .none or sp.galley != .none;
     }
@@ -1961,20 +1923,14 @@ pub const Guide = struct {
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
-    /// Its name as files from before names were saved on core
-    /// (2026-12-17) had it: read, never written (conversion).
-    old_name: []const u8 = no_old_name,
     /// A point it passes through, mm in the space, is its position
     /// (`Model.placeOf`).
     /// Its direction, degrees anticlockwise from the x axis, in [0, 180).
     angle: f64,
     lock: GuideLock = .free,
 
-    /// Its place as files from before places were saved on core
-    /// (2026-12-16) had it: read, never written (conversion).
-    old_at: geom.Point = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) },
 
-        pub const file_names = .{ .old_at = "at", .old_name = "name" };
+        pub const named_on_core = true;
     /// Its unit direction.
     pub fn dir(g: Guide) geom.Point {
         const r = g.angle * std.math.pi / 180;
@@ -1992,6 +1948,9 @@ pub const Guide = struct {
         const d = g.dir();
         return @abs((p.x - at.x) * d.y - (p.y - at.y) * d.x);
     }
+
+    /// Its position is on core (`logic.places`, `Model.posOf`).
+    pub const placed_on_core = true;
 };
 
 /// The angle in [0, 180) of the line through `a` and `b`, degrees.
@@ -2092,31 +2051,8 @@ pub const Layer = struct {
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
-    /// Its name as files from before names were saved on core
-    /// (2026-12-17) had it: read, never written (conversion).
-    old_name: []const u8 = no_old_name,
-    /// Its look before looks moved onto core (`LogicStore.looks`): read
-    /// from older files, never written (conversion, goes when the move
-    /// onto core is done).
-    old_visible: bool = true,
-    old_locked: bool = false,
-    old_opacity: f64 = 1,
-    old_blend: Blend = .normal,
-    old_output: Output = .print,
-    old_hidden: tags_.Tags = .{},
-        pub const file_names = .{
-        .old_visible = "visible",
-        .old_locked = "locked",
-        .old_opacity = "opacity",
-        .old_blend = "blend",
-        .old_output = "output",
-        .old_hidden = "hidden",
-        .old_name = "name",
-    };
+        pub const named_on_core = true;
 
-    pub fn oldLook(l: Layer) LayerLook {
-        return .{ .visible = l.old_visible, .locked = l.old_locked, .opacity = l.old_opacity, .blend = l.old_blend, .output = l.old_output, .hidden = l.old_hidden };
-    }
 };
 
 /// An object's position in its parent's frame, mm (units parked until
@@ -2199,9 +2135,6 @@ pub const SketchItem = struct {
     /// Its core ID (`core.Id`): random, made once by the action that
     /// made it (`Model.giveUids`), what core models know it by.
     uid: CoreId = .none,
-    /// Its name as files from before its kind's names were saved on
-    /// core (2026-12-17) had it: read, never written (conversion).
-    old_name: []const u8 = no_old_name,
     /// True while the name is one the app gave it (Sketch 1).
     default_name: bool = false,
     sketch: sketch_.Sketch,
@@ -2242,7 +2175,7 @@ pub const SketchItem = struct {
         return &it.sketch;
     }
 
-    pub const file_names = .{ .old_name = "name" };
+    pub const named_on_core = true;
 };
 
 /// The sketches Graven offers ready-made (see `Model.addShapeSketch`):
@@ -2267,16 +2200,11 @@ pub const SketchInset = struct {
     unknown_fields: []const KeptField = &.{},
     /// The sketch (its `SketchItem.id`).
     sketch: ObjectId,
-    /// (Its position, `Model.placeOf`:) Where the sketch's origin sits, mm in the space.
-    /// Its layer before the layers' members were saved on core
-    /// (`Model.logic`, 2026-12-16): read from older files, never written.
-    old_layer: ObjectId = .none,
 
-    /// Its place as files from before places were saved on core
-    /// (2026-12-16) had it: read, never written (conversion).
-    old_at: geom.Point = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) },
 
-    pub const file_names = .{ .old_layer = "layer", .old_at = "at" };
+
+    /// Its position is on core (`logic.places`, `Model.posOf`).
+    pub const placed_on_core = true;
 };
 
 /// One change to a sketch, as `editSketch` makes it (in the sketch's own
@@ -2530,9 +2458,6 @@ pub const Generated = struct {
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
-    /// Its name as files from before names were saved on core
-    /// (2026-12-17) had it: read, never written (conversion).
-    old_name: []const u8 = no_old_name,
     /// The extension that makes it (a built-in one's name, for now).
     extension: []const u8,
     /// The operation it ran, by its declared name.
@@ -2542,7 +2467,7 @@ pub const Generated = struct {
     /// Where its origin (the result's own origin) sits in the space, mm.
     at: geom.Point = .{ .x = 0, .y = 0 },
 
-        pub const file_names = .{ .old_name = "name" };
+        pub const named_on_core = true;
 };
 
 /// A 3D model (a `Reference3d`, read from its STEP file) placed in a
@@ -2559,12 +2484,6 @@ pub const PlacedModel = struct {
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
-    /// Its name as files from before names were saved on core
-    /// (2026-12-17) had it: read, never written (conversion).
-    old_name: []const u8 = no_old_name,
-    /// Its layer as files of 16 Dec wrote it, before the layers' members
-    /// alone said (read-only: conversion).
-    old_layer: ObjectId = .none,
     /// The 3D reference it shows.
     reference: ObjectId,
     /// (Its position, `Model.placeOf`:) Where the centre of its footprint (seen from above) stands, mm in
@@ -2576,9 +2495,6 @@ pub const PlacedModel = struct {
     /// know this kind draws; 0 before it was read.
     foot: [2]f64 = .{ 0, 0 },
 
-    /// Its place as files from before places were saved on core
-    /// (2026-12-16) had it: read, never written (conversion).
-    old_at: geom.Point = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) },
 
     /// Its footprint's box in the space, turned.
     pub fn bounds(p: PlacedModel, at: geom.Point) geom.Box {
@@ -2590,7 +2506,10 @@ pub const PlacedModel = struct {
         return .{ .x0 = at.x - hw, .y0 = at.y - hh, .x1 = at.x + hw, .y1 = at.y + hh };
     }
 
-        pub const file_names = .{ .old_layer = "layer", .old_at = "at", .old_name = "name" };
+        pub const named_on_core = true;
+
+    /// Its position is on core (`logic.places`, `Model.posOf`).
+    pub const placed_on_core = true;
 };
 
 /// A sketch's profiles (its faces, as `FabSource.sketch` takes them) on
@@ -2607,9 +2526,6 @@ pub const Projection = struct {
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
-    /// Its name as files from before names were saved on core
-    /// (2026-12-17) had it: read, never written (conversion).
-    old_name: []const u8 = no_old_name,
     sketch: ObjectId,
     /// The plane in the space: its origin, its x direction and its normal
     /// (mm; unit vectors, square to each other). The sketch's y is
@@ -2630,7 +2546,7 @@ pub const Projection = struct {
     /// colour or material; null: dropped.
     keep: ?FabColour = null,
 
-        pub const file_names = .{ .old_name = "name" };
+        pub const named_on_core = true;
 };
 
 /// A reference plane in a space's 3D (the owner, 2026-12-09: "These
@@ -2728,12 +2644,6 @@ pub const Image = struct {
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
-    /// Its name as files from before names were saved on core
-    /// (2026-12-17) had it: read, never written (conversion).
-    old_name: []const u8 = no_old_name,
-    /// Its layer before the layers' members were saved on core
-    /// (`Model.logic`, 2026-12-16): read from older files, never written.
-    old_layer: ObjectId = .none,
     /// (Its position, `Model.placeOf`:) Its bottom-left corner, mm in the space.
     /// Its size, mm.
     w: f64,
@@ -2751,9 +2661,6 @@ pub const Image = struct {
     path: []const u8 = "",
     sha256: []const u8 = "",
 
-    /// Its place as files from before places were saved on core
-    /// (2026-12-16) had it: read, never written (conversion).
-    old_at: geom.Point = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) },
 
     /// As written to a file: a linked image without its bytes.
     pub fn forSaving(i: Image) Image {
@@ -2772,7 +2679,10 @@ pub const Image = struct {
         return @as(f64, @floatFromInt(i.px_w)) / (i.w / 25.4);
     }
 
-        pub const file_names = .{ .old_layer = "layer", .old_at = "at", .old_name = "name" };
+        pub const named_on_core = true;
+
+    /// Its position is on core (`logic.places`, `Model.posOf`).
+    pub const placed_on_core = true;
 };
 
 /// How a figure's placement is bordered: a box round its ink at the
@@ -2826,12 +2736,6 @@ pub const FigurePlace = struct {
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
-    /// Its name as files from before names were saved on core
-    /// (2026-12-17) had it: read, never written (conversion).
-    old_name: []const u8 = no_old_name,
-    /// Its layer before the layers' members were saved on core
-    /// (`Model.logic`, 2026-12-16): read from older files, never written.
-    old_layer: ObjectId = .none,
     /// The figure's id.
     figure: ObjectId,
     /// (Its position, `Model.placeOf`:) Its ink's bottom-left corner, mm in the space.
@@ -2844,9 +2748,6 @@ pub const FigurePlace = struct {
     holds: OriginPoint = .{},
     border: FigureBorder = .{},
 
-    /// Its place as files from before places were saved on core
-    /// (2026-12-16) had it: read, never written (conversion).
-    old_at: geom.Point = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) },
 
     /// Its ink's box.
     pub fn inkBox(f: FigurePlace, at: geom.Point) geom.Box {
@@ -2860,7 +2761,10 @@ pub const FigurePlace = struct {
         return .{ .x0 = at.x - g, .y0 = at.y - g, .x1 = at.x + f.w + g, .y1 = at.y + f.h + g };
     }
 
-        pub const file_names = .{ .old_layer = "layer", .old_at = "at", .old_name = "name" };
+        pub const named_on_core = true;
+
+    /// Its position is on core (`logic.places`, `Model.posOf`).
+    pub const placed_on_core = true;
 };
 
 /// A new placement's margin, mm.
@@ -2902,9 +2806,6 @@ pub const Inset = struct {
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
-    /// Its name as files from before names were saved on core
-    /// (2026-12-17) had it: read, never written (conversion).
-    old_name: []const u8 = no_old_name,
     /// The space it shows (see `Model.spaceIndex`).
     source: ObjectId,
     /// (Its position, `Model.placeOf`:) Where the source point `look.x0, look.y0` (the window's corner)
@@ -2914,13 +2815,7 @@ pub const Inset = struct {
     /// The part of the source it shows, in the source's coordinates; null
     /// shows the source's boundary, or all its content when it has none.
     window: ?geom.Box = null,
-    /// Its layer before the layers' members were saved on core
-    /// (`Model.logic`, 2026-12-16): read from older files, never written.
-    old_layer: ObjectId = .none,
 
-    /// Its place as files from before places were saved on core
-    /// (2026-12-16) had it: read, never written (conversion).
-    old_at: geom.Point = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) },
 
     /// Where source point `q` lands in the host, given the window's corner
     /// `corner`, the inset at `at` (its position).
@@ -2928,7 +2823,10 @@ pub const Inset = struct {
         return .{ .x = at.x + (q.x - corner.x) * v.scale, .y = at.y + (q.y - corner.y) * v.scale };
     }
 
-        pub const file_names = .{ .old_layer = "layer", .old_at = "at", .old_name = "name" };
+        pub const named_on_core = true;
+
+    /// Its position is on core (`logic.places`, `Model.posOf`).
+    pub const placed_on_core = true;
 };
 
 /// Where an object is: a panel, or one of a panel's labels, tracks
@@ -2950,12 +2848,9 @@ pub const Group = struct {
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
-    /// Its name as files from before names were saved on core
-    /// (2026-12-17) had it: read, never written (conversion).
-    old_name: []const u8 = no_old_name,
     members: std.ArrayList(ObjectId) = .empty,
 
-        pub const file_names = .{ .old_name = "name" };
+        pub const named_on_core = true;
 };
 
 /// What a grid's instances are, as made: a part (a key, drawn as its
@@ -3091,9 +2986,6 @@ pub const Grid = struct {
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
-    /// Its name as files from before names were saved on core
-    /// (2026-12-17) had it: read, never written (conversion).
-    old_name: []const u8 = no_old_name,
     default_name: bool = false,
     /// Point (0, 0), the top-left one, mm in the panel frame.
     origin: geom.Point,
@@ -3124,7 +3016,7 @@ pub const Grid = struct {
     stamps: std.ArrayList(Stamp) = .empty,
     instances: std.ArrayList(GridInstance) = .empty,
 
-        pub const file_names = .{ .old_name = "name" };
+        pub const named_on_core = true;
 };
 
 /// A fold across a panel (plan 8): a straight line, upright at `at` mm
@@ -3196,9 +3088,6 @@ pub const Panel = struct {
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
-    /// Its name as files from before names were saved on core
-    /// (2026-12-17) had it: read, never written (conversion).
-    old_name: []const u8 = no_old_name,
     /// True while the name is one the app gave it (Panel 1), not the user.
     default_name: bool = false,
     /// The space (the canvas, or a frame) the panel lives in (see
@@ -3222,9 +3111,6 @@ pub const Panel = struct {
     /// The closed path its outline was made from (Make panel), in the
     /// panel frame, its box from (0, 0) to (w, h); none for a rectangle.
     edge: ?PanelArt = null,
-    /// Its layer before the layers' members were saved on core
-    /// (`Model.logic`, 2026-12-16): read from older files, never written.
-    old_layer: ObjectId = .none,
     /// The sketch whose outlines it is made from (see
     /// `Model.makeSketchPanel`), and where that sketch's origin sits in the
     /// space; `.none` for a panel of another kind. Its edge follows the
@@ -3272,9 +3158,6 @@ pub const Panel = struct {
     wrap: Wrap = .none,
     clearance: f64 = 1,
 
-    /// Its place as files from before places were saved on core
-    /// (2026-12-16) had it: read, never written (conversion).
-    old_origin: geom.Point = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) },
 
     /// The panel's outline on the worksheet.
     /// Its box, its frame's origin at `origin` (its position,
@@ -3288,7 +3171,10 @@ pub const Panel = struct {
         return p.margins.inset(p.box(origin));
     }
 
-        pub const file_names = .{ .old_layer = "layer", .old_origin = "origin", .old_name = "name" };
+        pub const named_on_core = true;
+
+    /// Its position is on core (`logic.places`, `Model.posOf`).
+    pub const placed_on_core = true;
 };
 
 /// A part as made: a base of some thickness and a stack of layer
@@ -3593,9 +3479,6 @@ pub const TextStyle = struct {
     /// Its core ID (`core.Id`): random, made once by the action that
     /// made it (`Model.giveUids`), what core models know it by.
     uid: CoreId = .none,
-    /// Its name as files from before its kind's names were saved on
-    /// core (2026-12-17) had it: read, never written (conversion).
-    old_name: []const u8 = no_old_name,
     base: StyleId = .none,
     cap_height: f64,
     em_size: ?f64 = null,
@@ -3609,7 +3492,7 @@ pub const TextStyle = struct {
         return null;
     }
 
-    pub const file_names = .{ .old_name = "name" };
+    pub const named_on_core = true;
 };
 
 /// Draws ready-made shape `kind` into the empty sketch `sk` (see
@@ -4029,7 +3912,6 @@ pub const LogicStore = struct {
             for (sp.layers, 0..) |l, i| {
                 try st.s.addLayer(a, sp.id, @intCast(i), l.id);
                 if (l.look) |look| try st.looks.set(a, l.id, look);
-                for (l.old_members, 0..) |mb, j| try st.s.add(a, l.id, @intCast(j), mb.id, mb.kind);
                 for (l.objects, 0..) |mb, j| {
                     // A kind this Graven does not know is kept, by name,
                     // with its look: never refused (docs/data-model.md).
@@ -4061,9 +3943,6 @@ fn kindNamed(name: []const u8) ?LogicKind {
 
 /// How `Model.logic` is written: each space's layers in order (bottom
 /// first), each with its members in order.
-/// `old_name` when the file had no `name` of the object's own (files
-/// since 2026-12-17 keep names in `LogicFile.names`).
-pub const no_old_name = "\x00";
 
 pub const LogicFile = struct {
     spaces: []const OfSpace = &.{},
@@ -4080,13 +3959,7 @@ pub const LogicFile = struct {
         look: ?LayerLook = null,
         /// Its objects in order (bottom first).
         objects: []const OfMember = &.{},
-        /// From files of 16 Dec before kinds were written by name: read,
-        /// never written (conversion, goes once the move onto core is
-        /// complete).
-        old_members: []const OldMember = &.{},
-        pub const file_names = .{ .old_members = "members" };
     };
-    pub const OldMember = struct { id: CoreId, kind: LogicKind };
     /// `kind` by name, never as an enum: a reader that does not know it
     /// keeps the object as unhandled and shows it by `bounds` or
     /// `outline`.
@@ -4617,22 +4490,20 @@ pub const Model = struct {
     /// Calls `f(ctx, uid, *point)` for every placed object: space-held
     /// objects with a position (`at` or `origin`), panels, and tracks in
     /// panels.
-    fn eachPlaced(m: *Model, ctx: anytype, comptime f: fn (@TypeOf(ctx), CoreId, ?*geom.Point, ?*geom.Point) anyerror!void) anyerror!void {
+    fn eachPlaced(m: *Model, ctx: anytype, comptime f: fn (@TypeOf(ctx), CoreId) anyerror!void) anyerror!void {
         for (m.spaces.items) |*sp| {
             inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
                 if (comptime isItemList(ftype)) {
                     const T = @typeInfo(@FieldType(ftype, "items")).pointer.child;
-                    if (comptime @hasField(T, "old_at")) {
-                        for (@field(sp, fname).items) |*it| try f(ctx, it.uid, if (comptime @hasField(T, "at")) &it.at else null, &it.old_at);
-                    } else if (comptime @hasField(T, "old_origin")) {
-                        for (@field(sp, fname).items) |*it| try f(ctx, it.uid, if (comptime @hasField(T, "origin")) &it.origin else null, &it.old_origin);
+                    if (comptime @hasDecl(T, "placed_on_core")) {
+                        for (@field(sp, fname).items) |*it| try f(ctx, it.uid);
                     }
                 }
             }
         }
         for (m.panels.items) |*pn| {
-            try f(ctx, pn.uid, if (comptime @hasField(Panel, "origin")) &pn.origin else null, &pn.old_origin);
-            for (pn.regions.items) |*r| try f(ctx, r.uid, if (comptime @hasField(TileRegion, "origin")) &r.origin else null, &r.old_origin);
+            try f(ctx, pn.uid);
+            for (pn.regions.items) |*r| try f(ctx, r.uid);
         }
     }
 
@@ -4701,10 +4572,9 @@ pub const Model = struct {
         var present: std.AutoHashMapUnmanaged(CoreId, void) = .empty;
         defer present.deinit(gpa);
         m.eachPlaced(.{ m, &present }, struct {
-            fn f(c: struct { *Model, *std.AutoHashMapUnmanaged(CoreId, void) }, uid: CoreId, at: ?*geom.Point, _: ?*geom.Point) anyerror!void {
+            fn f(c: struct { *Model, *std.AutoHashMapUnmanaged(CoreId, void) }, uid: CoreId) anyerror!void {
                 if (uid == .none) return;
                 try c[1].put(c[0].arena.child_allocator, uid, {});
-                if (at) |p| try c[0].setPlace(uid, p.*);
             }
         }.f) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else unreachable;
         var gone: std.ArrayList(CoreId) = .empty;
@@ -4714,35 +4584,13 @@ pub const Model = struct {
         for (gone.items) |id| m.logic.places.clear(id) catch {};
     }
 
-    /// On opening: positions kept as fields set from `logic.places`; in a
-    /// file from before they were saved there (2026-12-16), the record
-    /// made from the object's own old field (conversion, goes when the
-    /// move onto core is done). Whether any came from an old field. After
-    /// `giveUids`, before `syncLogic`.
-    pub fn placesToObjects(m: *Model) bool {
-        var converted = false;
-        m.eachPlaced(.{ m, &converted }, struct {
-            fn f(c: struct { *Model, *bool }, uid: CoreId, at: ?*geom.Point, old: ?*geom.Point) anyerror!void {
-                if (c[0].logic.places.get(uid)) |p| {
-                    if (at) |q| q.* = .{ .x = p.x, .y = p.y };
-                } else if (old) |o| if (!std.math.isNan(o.x)) {
-                    if (at) |q| q.* = o.*;
-                    try c[0].setPlace(uid, o.*);
-                    c[1].* = true;
-                };
-                if (old) |o| o.* = .{ .x = std.math.nan(f64), .y = std.math.nan(f64) };
-            }
-        }.f) catch {};
-        return converted;
-    }
-
-    /// Calls `f(ctx, uid, name, old_name)` for every object with a name
+    /// Calls `f(ctx, uid, name)` for every object with a name
     /// and a core ID: spaces, layers, panels, tracks and what spaces hold.
     fn eachNamed(m: *Model, ctx: anytype, comptime f: anytype) anyerror!void {
         const one = struct {
             fn g(c: anytype, it: anytype) anyerror!void {
                 const T = @TypeOf(it.*);
-                if (comptime @hasField(T, "old_name") and @hasField(T, "uid")) try f(c, it.uid, if (comptime @hasField(T, "name")) &it.name else null, &it.old_name);
+                if (comptime @hasDecl(T, "named_on_core") and @hasField(T, "uid")) try f(c, it.uid, if (comptime @hasField(T, "name")) &it.name else null);
             }
         }.g;
         for (m.spaces.items) |*sp| {
@@ -4772,7 +4620,7 @@ pub const Model = struct {
         var present: std.AutoHashMapUnmanaged(CoreId, void) = .empty;
         defer present.deinit(gpa);
         m.eachNamed(.{ m, &present }, struct {
-            fn f(c: struct { *Model, *std.AutoHashMapUnmanaged(CoreId, void) }, uid: CoreId, name: ?*[]const u8, _: *[]const u8) anyerror!void {
+            fn f(c: struct { *Model, *std.AutoHashMapUnmanaged(CoreId, void) }, uid: CoreId, name: ?*[]const u8) anyerror!void {
                 if (uid == .none) return;
                 try c[1].put(c[0].arena.child_allocator, uid, {});
                 // A kind with no name field of its own is named on core
@@ -4787,26 +4635,15 @@ pub const Model = struct {
         for (gone.items) |id| m.logic.names.clear(m.a(), id) catch {};
     }
 
-    /// On opening: names kept as fields set from `logic.names`; in a file
-    /// from before they were saved there (2026-12-17), the record made
-    /// from the object's own old field (conversion, goes when the move
-    /// onto core is done). Whether any came from an old field. After
-    /// `giveUids`, before `syncLogic`.
-    pub fn namesToObjects(m: *Model) bool {
-        var converted = false;
-        m.eachNamed(.{ m, &converted }, struct {
-            fn f(c: struct { *Model, *bool }, uid: CoreId, name: ?*[]const u8, old: *[]const u8) anyerror!void {
-                if (c[0].logic.names.get(uid)) |n| {
-                    if (name) |p| p.* = try c[0].a().dupe(u8, n);
-                } else if (!std.mem.eql(u8, old.*, no_old_name)) {
-                    if (name) |p| p.* = old.*;
-                    try c[0].logic.names.set(c[0].a(), uid, old.*);
-                    c[1].* = true;
-                }
-                old.* = no_old_name;
+    /// On opening: names kept as fields (cases') set from `logic.names`.
+    pub fn namesToObjects(m: *Model) void {
+        m.eachNamed(m, struct {
+            fn f(mm: *Model, uid: CoreId, name: ?*[]const u8) anyerror!void {
+                if (name) |p| if (mm.logic.names.get(uid)) |n| {
+                    p.* = try mm.a().dupe(u8, n);
+                };
             }
         }.f) catch {};
-        return converted;
     }
 
     /// An object of space `sp` in `logic`: added on the base layer if new
@@ -4881,33 +4718,6 @@ pub const Model = struct {
         const u = uid orelse return .none;
         for (sp.layers.items) |l| if (l.uid == u) return if (l.id == sp.base_layer) .none else l.id;
         return .none;
-    }
-
-    /// On opening a file from before `logic` was saved (2026-12-16): every
-    /// object put on the layer its own field named (after `syncLogic`).
-    /// Whether any had one. Conversion: goes when the move onto core is
-    /// done.
-    pub fn layersFromOld(m: *Model) Allocator.Error!bool {
-        var any = false;
-        for (m.spaces.items, 0..) |*sp, si| {
-            inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
-                if (comptime isItemList(ftype)) {
-                    if (@hasField(@typeInfo(@FieldType(ftype, "items")).pointer.child, "old_layer")) {
-                        for (@field(sp, fname).items) |*it| if (it.old_layer != .none) {
-                            try m.putOnLayer(si, it.uid, it.old_layer);
-                            it.old_layer = .none;
-                            any = true;
-                        };
-                    }
-                }
-            }
-        }
-        for (m.panels.items) |*pn| if (pn.old_layer != .none) {
-            if (m.spaceIndex(pn.space)) |si| try m.putOnLayer(si, pn.uid, pn.old_layer);
-            pn.old_layer = .none;
-            any = true;
-        };
-        return any;
     }
 
     /// Every object's look for a Graven that does not handle its kind
@@ -6366,24 +6176,6 @@ pub const Model = struct {
             else => return error.NoSuchLayer,
         };
         m.revision += 1;
-    }
-
-    /// On opening a file from before layers' looks moved onto core
-    /// (2026-12-16): each layer's look from its own old fields. Whether
-    /// any had one. Conversion: goes when the move onto core is done.
-    pub fn looksFromOld(m: *Model) Allocator.Error!bool {
-        var any = false;
-        for (m.spaces.items) |sp| for (sp.layers.items) |l| {
-            if (l.uid == .none or m.logic.looks.get(l.uid) != null) continue;
-            const look = l.oldLook();
-            if (std.meta.eql(look, LayerLook{})) continue;
-            m.logic.looks.set(m.a(), l.uid, look) catch |e| switch (e) {
-                error.OutOfMemory => return error.OutOfMemory,
-                else => continue,
-            };
-            any = true;
-        };
-        return any;
     }
 
     /// Moves a layer one place up (toward the top) or down the stack;
@@ -13412,28 +13204,15 @@ pub const Model = struct {
     }
 
     /// On opening: every flow's ObjectId list made from its core order
-    /// (tracks gone dropped from both), or, in a file from before the
-    /// order was saved (2026-12-16), the order made from its old list
-    /// (conversion). Whether any was converted. After `giveUids`.
-    pub fn flowTracksFromOrder(m: *Model) Error!bool {
+    /// (tracks gone dropped from both). After `giveUids`.
+    pub fn flowTracksFromOrder(m: *Model) Error!void {
         var by_uid: std.AutoHashMapUnmanaged(CoreId, ObjectId) = .empty;
         defer by_uid.deinit(m.arena.child_allocator);
         for (0..m.parentCount()) |i| for (m.regionsIn(m.parentAt(i))) |r| {
             if (r.uid != .none) try by_uid.put(m.arena.child_allocator, r.uid, r.id);
         };
-        var converted = false;
-        for (m.flows.items, 0..) |*f, fi| {
+        for (m.flows.items) |*f| {
             f.tracks = .empty;
-            if (f.order.s.len() == 0 and f.old_tracks.len > 0) {
-                const old = f.old_tracks;
-                f.old_tracks = &.{};
-                for (old) |id| if (m.trackById(id) != null) {
-                    if (std.mem.indexOfScalar(ObjectId, f.tracks.items, id) != null) continue;
-                    try m.flowInsertTracks(fi, f.tracks.items.len, &.{id});
-                };
-                converted = true;
-                continue;
-            }
             var k: u32 = 0;
             while (k < f.order.s.len()) {
                 if (by_uid.get(f.order.s.at(k))) |id| {
@@ -13442,7 +13221,6 @@ pub const Model = struct {
                 } else f.order.s.remove(m.a(), k, 1) catch {};
             }
         }
-        return converted;
     }
 
     /// The index of the flow track `region` of `panel` is assigned to.

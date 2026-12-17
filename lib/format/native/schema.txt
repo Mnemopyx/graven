@@ -93,7 +93,6 @@ style.Target struct
 model.Space struct
   id: id u32
   uid: id u128
-  name: bytes (read only: old_name)
   default_name: bool
   regions: []model.TileRegion
   tables: []model.CanvasTable
@@ -122,7 +121,6 @@ model.Space struct
 model.TileRegion struct
   id: id u32
   uid: id u128
-  name: bytes (read only: old_name)
   w: f64
   h: f64
   pitch: f64
@@ -150,7 +148,6 @@ model.TileRegion struct
   dial: id u32
   dial_tick: u32
   sheet_copy: ?bytes
-  origin: curve.Point (read only: old_origin)
 
 model.Ring struct
   shape: model.Ring.Shape
@@ -273,14 +270,12 @@ expr.Marks struct
 model.CanvasTable struct
   id: id u32
   uid: id u128
-  name: bytes (read only: old_name)
   width: f64
   table: model.TileTable
   source: model.SheetRange
   style: id u32
   header_style: id u32
   alignments: []model.Align
-  origin: curve.Point (read only: old_origin)
 
 model.TileTable struct
   id: id u32
@@ -316,7 +311,6 @@ model.SheetRange struct
 model.Grid struct
   id: id u32
   uid: id u128
-  name: bytes (read only: old_name)
   default_name: bool
   origin: curve.Point
   shape: model.GridShape
@@ -731,13 +725,11 @@ curve.Box struct
 model.Group struct
   id: id u32
   uid: id u128
-  name: bytes (read only: old_name)
   members: []id u32
 
 model.Generated struct
   id: id u32
   uid: id u128
-  name: bytes (read only: old_name)
   extension: bytes
   operation: bytes
   args: bytes
@@ -746,17 +738,13 @@ model.Generated struct
 model.PlacedModel struct
   id: id u32
   uid: id u128
-  name: bytes (read only: old_name)
-  layer: id u32 (read only: old_layer)
   reference: id u32
   turn: f64
   foot: [2]f64
-  at: curve.Point (read only: old_at)
 
 model.Projection struct
   id: id u32
   uid: id u128
-  name: bytes (read only: old_name)
   sketch: id u32
   origin: [3]f64
   x: [3]f64
@@ -800,44 +788,17 @@ model.RefPlane struct
 model.Inset struct
   id: id u32
   uid: id u128
-  name: bytes (read only: old_name)
   source: id u32
   scale: f64
   window: ?curve.Box
-  layer: id u32 (read only: old_layer)
-  at: curve.Point (read only: old_at)
 
 model.Layer struct
   id: id u32
   uid: id u128
-  name: bytes (read only: old_name)
-  visible: bool (read only: old_visible)
-  locked: bool (read only: old_locked)
-  opacity: f64 (read only: old_opacity)
-  blend: model.Blend (read only: old_blend)
-  output: model.Output (read only: old_output)
-  hidden: tags.Tags (read only: old_hidden)
-
-model.Blend enum
-  | normal
-  | multiply
-  | screen
-
-model.Output enum
-  | none
-  | print
-  | engrave
-  | cut
-  | mill
-
-tags.Tags struct
-  mask: u32
 
 model.Image struct
   id: id u32
   uid: id u128
-  name: bytes (read only: old_name)
-  layer: id u32 (read only: old_layer)
   w: f64
   h: f64
   holds: model.OriginPoint
@@ -847,7 +808,6 @@ model.Image struct
   format: root.Format
   path: bytes
   sha256: bytes
-  at: curve.Point (read only: old_at)
 
 root.Format enum
   | png
@@ -862,15 +822,12 @@ root.Format enum
 model.FigurePlace struct
   id: id u32
   uid: id u128
-  name: bytes (read only: old_name)
-  layer: id u32 (read only: old_layer)
   figure: id u32
   w: f64
   h: f64
   margin: f64
   holds: model.OriginPoint
   border: model.FigureBorder
-  at: curve.Point (read only: old_at)
 
 model.FigureBorder struct
   kind: model.BorderKind
@@ -922,16 +879,12 @@ model.SketchInset struct
   id: id u32
   uid: id u128
   sketch: id u32
-  layer: id u32 (read only: old_layer)
-  at: curve.Point (read only: old_at)
 
 model.Guide struct
   id: id u32
   uid: id u128
-  name: bytes (read only: old_name)
   angle: f64
   lock: model.GuideLock
-  at: curve.Point (read only: old_at)
 
 model.GuideLock enum
   | free
@@ -965,7 +918,6 @@ model.OverlayState struct
 model.Panel struct
   id: id u32
   uid: id u128
-  name: bytes (read only: old_name)
   default_name: bool
   space: id u32
   w: f64
@@ -977,7 +929,6 @@ model.Panel struct
   holds: model.OriginPoint
   default_margins: bool
   edge: ?model.PanelArt
-  layer: id u32 (read only: old_layer)
   sketch: id u32
   sketch_at: curve.Point
   drawing: id u32
@@ -992,7 +943,6 @@ model.Panel struct
   holder: id u32
   wrap: model.Wrap
   clearance: f64
-  origin: curve.Point (read only: old_origin)
 
 model.PanelArt struct
   id: id u32
@@ -1150,7 +1100,6 @@ model.TileMade struct
 model.TilePrototype struct
   id: id u32
   uid: id u128
-  name: bytes (read only: old_name)
   body_inset: model.Sides
   face_inset: model.Sides
   tracks: []model.TileTrack
@@ -1254,7 +1203,6 @@ model.OnPanel struct
 model.SketchItem struct
   id: id u32
   uid: id u128
-  name: bytes (read only: old_name)
   default_name: bool
   sketch: root.Sketch
   version: u32
@@ -1303,7 +1251,6 @@ model.SketchSupport struct
 figure.Figure struct
   id: id u32
   uid: id u128
-  name: bytes (read only: old_name)
   default_name: bool
   paths: []figure.Path
   source: bytes
@@ -1410,7 +1357,6 @@ model.Units3d enum
 model.TextStyle struct
   id: id u32
   uid: id u128
-  name: bytes (read only: old_name)
   base: id u32
   cap_height: f64
   em_size: ?f64
@@ -1519,7 +1465,6 @@ param.Value union
 model.ParagraphStyle struct
   id: id u32
   uid: id u128
-  name: bytes (read only: old_name)
   alignment: model.ParagraphAlign
   indent_start: f64
   indent_end: f64
@@ -1557,14 +1502,12 @@ model.RuleLength enum
 model.StrokeStyle struct
   id: id u32
   uid: id u128
-  name: bytes (read only: old_name)
   stroke: figure.Stroke
   colour: id u32
 
 model.ConnectorStyle struct
   id: id u32
   uid: id u128
-  name: bytes (read only: old_name)
   stroke: id u32
   start: model.ConnectorEnd
   end: model.ConnectorEnd
@@ -1581,7 +1524,6 @@ model.ConnectorEnd enum
 model.FillStyle struct
   id: id u32
   uid: id u128
-  name: bytes (read only: old_name)
   color: root.Color
   pattern: figure.Pattern
   cutout: bool
@@ -1609,7 +1551,6 @@ figure.Pattern.Image struct
 model.DocColour struct
   id: id u32
   uid: id u128
-  name: bytes (read only: old_name)
   value: root.Value
   sheet: id u32
   row: bytes
@@ -1626,7 +1567,6 @@ root.Lab struct
 model.StyleTemplate struct
   id: id u32
   uid: id u128
-  name: bytes (read only: old_name)
   text: id u32
   paragraph: ?id u32
   leading: ?units.Quantity
@@ -1634,7 +1574,6 @@ model.StyleTemplate struct
 model.Case struct
   id: id u32
   uid: id u128
-  name: bytes (read only: old_name)
   keys: []model.CaseKey
 
 model.CaseKey struct
@@ -1676,7 +1615,6 @@ model.Flow struct
   name: bytes
   order: model.IdOrder.File
   content: model.IdOrder.File
-  tracks: []id u32 (read only: old_tracks)
   paragraph: ?id u32
   indent: f64
   items: []model.Item
@@ -1729,43 +1667,11 @@ model.LegendSheet struct
   style: style.Style
   cells: model.CellsFile
   width: u32
-  col_ids: []id u128 (read only: old_col_ids)
-  tail_ids: []id u128 (read only: old_tail_ids)
-  merges: []model.CellMerge (read only: old_merges)
-  kept_ranges: []model.KeptRange (read only: old_kept_ranges)
   facets: []facet.node.Node
 
 model.SheetRow struct
   id: id u32
   target: id u32
-  cells: []model.Cell (read only: old_cells)
-  track_id: id u128 (read only: old_track)
-
-model.Cell struct
-  text: bytes
-  code: bytes
-  targets: []model.RefTarget
-  spans: []model.RefSpan
-  link: ?model.CellLink
-
-model.RefTarget struct
-  kind: enum
-    | cell
-    | range
-    | dead
-  sheet: u32
-  a: id u128
-  b: id u128
-
-model.RefSpan struct
-  at: u32
-  len: u32
-  target: u32
-  flags: u8
-
-model.CellLink struct
-  id: id u32
-  name: bytes
 
 model.ColumnMeasure struct
   kind: model.ColumnKind
@@ -1810,6 +1716,32 @@ model.Placed struct
   col: u32
   id: id u128
   cell: model.Cell
+
+model.Cell struct
+  text: bytes
+  code: bytes
+  targets: []model.RefTarget
+  spans: []model.RefSpan
+  link: ?model.CellLink
+
+model.RefTarget struct
+  kind: enum
+    | cell
+    | range
+    | dead
+  sheet: u32
+  a: id u128
+  b: id u128
+
+model.RefSpan struct
+  at: u32
+  len: u32
+  target: u32
+  flags: u8
+
+model.CellLink struct
+  id: id u32
+  name: bytes
 
 model.KeptRange struct
   id: id u128
@@ -2136,7 +2068,6 @@ model.LogicFile.OfLayer struct
   id: id u128
   look: ?model.LayerLook
   objects: []model.LogicFile.OfMember
-  members: []model.LogicFile.OldMember (read only: old_members)
 
 model.LayerLook struct
   visible: bool
@@ -2145,6 +2076,21 @@ model.LayerLook struct
   blend: model.Blend
   output: model.Output
   hidden: tags.Tags
+
+model.Blend enum
+  | normal
+  | multiply
+  | screen
+
+model.Output enum
+  | none
+  | print
+  | engrave
+  | cut
+  | mill
+
+tags.Tags struct
+  mask: u32
 
 model.LogicFile.OfMember struct
   id: id u128
@@ -2196,27 +2142,6 @@ model.Ray struct
 model.Offset struct
   x: model.Length
   y: model.Length
-
-model.LogicFile.OldMember struct
-  id: id u128
-  kind: model.LogicKind
-
-model.LogicKind enum
-  | regions
-  | tables
-  | grids
-  | groups
-  | generated
-  | projections
-  | ref_planes
-  | views
-  | images
-  | figure_places
-  | sketch_views
-  | guides
-  | panels
-  | models
-  | unhandled
 
 model.LogicFile.OfPlace struct
   id: id u128

@@ -97,13 +97,6 @@ pub const LegendSheet = struct {
     cells: Cells = .{},
     /// How many columns its grid has (column A, the names', first).
     width: u32 = 0,
-    /// Read only, from files before the cells' table.
-    old_col_ids: std.ArrayList(Id) = .empty,
-    old_tail_ids: std.ArrayList(Id) = .empty,
-    /// Read only, from files before merges and kept ranges moved into the
-    /// cells' table (2026-12-16): put there on opening (`upgradeSpans`).
-    old_merges: std.ArrayList(CellMerge) = .empty,
-    old_kept_ranges: std.ArrayList(KeptRange) = .empty,
     /// Structured facets (`core.facet.node`): what a file it came from
     /// holds that Graven does not yet handle (an .xlsx sheet's
     /// conditional formats, validations, links, comments …), kept for
@@ -115,7 +108,6 @@ pub const LegendSheet = struct {
     moves: u32 = 0,
 
     pub const unsaved = .{"moves"};
-    pub const file_names = .{ .old_col_ids = "col_ids", .old_tail_ids = "tail_ids", .old_merges = "merges", .old_kept_ranges = "kept_ranges" };
 
     /// Every grid row and column given its track in the table (rows
     /// added by a caller straight into `grid`). IDs come from
@@ -1171,12 +1163,7 @@ pub const SheetRow = struct {
     /// sheet): found by its name once, when the link is made, then held
     /// by its ID (the owner, 2026-11-26). `.none` until it names one.
     target: ObjectId = .none,
-    /// Read only, from files before the cells' table: its cells from
-    /// column A, and its ID.
-    old_cells: std.ArrayList(Cell) = .empty,
-    old_track: Id = .none,
 
-    pub const file_names = .{ .old_cells = "cells", .old_track = "track_id" };
 };
 
 /// A sheet as edits find it (`LegendSheet.snapshot`): plain data, so an
@@ -1327,64 +1314,6 @@ pub const CellsFile = struct {
 };
 
 pub const Placed = struct { row: u32, col: u32, id: Id, cell: Cell };
-
-/// A sheet read from a file from before merges and kept ranges moved into
-/// the cells' table (2026-12-16): them put there. Whether any was.
-pub fn upgradeSpans(sh: *LegendSheet, al: Allocator) Allocator.Error!bool {
-    const any = sh.old_merges.items.len + sh.old_kept_ranges.items.len > 0;
-    for (sh.old_merges.items) |g| try sh.addMerge(al, g);
-    for (sh.old_kept_ranges.items) |kr| try sh.keepRange(al, kr);
-    sh.old_merges = .empty;
-    sh.old_kept_ranges = .empty;
-    return any;
-}
-
-/// A sheet read from a file before the cells' table: its rows' cells put
-/// in the table (rows and columns keeping the IDs they had). Whether any
-/// was.
-pub fn upgradeCells(sh: *LegendSheet, al: Allocator) Allocator.Error!bool {
-    var any = false;
-    for (sh.grid.items) |r| any = any or r.old_cells.items.len > 0;
-    if (!any or sh.cells.table.rows.len() > 0) return false;
-    var cols: usize = 0;
-    for (sh.grid.items) |r| cols = @max(cols, r.old_cells.items.len);
-    cols = @max(cols, sh.old_col_ids.items.len);
-    sh.width = @intCast(sh.grid.items[0].old_cells.items.len);
-    const rows = try al.alloc(Id, sh.grid.items.len + sh.old_tail_ids.items.len);
-    for (sh.grid.items, rows[0..sh.grid.items.len]) |r, *x| x.* = if (r.old_track != .none) r.old_track else Id.fresh();
-    @memcpy(rows[sh.grid.items.len..], sh.old_tail_ids.items);
-    const col_ids = try al.alloc(Id, cols);
-    for (col_ids, 0..) |*x, i| x.* = if (i < sh.old_col_ids.items.len) sh.old_col_ids.items[i] else Id.fresh();
-    // A row copied before IDs were kept unique gets one of its own.
-    for (rows, 0..) |*x, i| for (rows[0..i]) |o| if (o == x.*) {
-        x.* = Id.fresh();
-        break;
-    };
-    var placed: std.ArrayList(Placed) = .empty;
-    for (sh.grid.items, 0..) |*r, ri| {
-        for (r.old_cells.items, 0..) |c, ci| {
-            if (c.text.len == 0 and c.code.len == 0 and c.link == null) continue;
-            try placed.append(al, .{ .row = @intCast(ri), .col = @intCast(ci), .id = Id.fresh(), .cell = c });
-        }
-        r.old_cells = .empty;
-        r.old_track = .none;
-    }
-    sh.cells = Cells.fromFile(.{ .rows = rows, .cols = col_ids, .placed = placed.items }, al) catch |e| switch (e) {
-        error.OutOfMemory => return error.OutOfMemory,
-        else => blk: {
-            // IDs that clash: all new.
-            for (rows) |*x| x.* = Id.fresh();
-            for (col_ids) |*x| x.* = Id.fresh();
-            break :blk Cells.fromFile(.{ .rows = rows, .cols = col_ids, .placed = placed.items }, al) catch |e2| switch (e2) {
-                error.OutOfMemory => return error.OutOfMemory,
-                else => unreachable,
-            };
-        },
-    };
-    sh.old_col_ids = .empty;
-    sh.old_tail_ids = .empty;
-    return true;
-}
 
 /// Whether `part` names `display` in a dotted name: the same, each
 /// character that cannot be in a name (a space, a bracket, a '.')

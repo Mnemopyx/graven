@@ -582,43 +582,21 @@ fn finishDecoded(m: *model.Model) Error!void {
         try it.sketch.rebuildGroups(m.arena.allocator());
         if (it.accepted) |*acc| try acc.rebuildGroups(m.arena.allocator());
     }
-    // A file from before core IDs for spaces, layers and their objects
-    // (2026-12-16): them given (the file is then written again).
-    const from_file = m.logic.s.spaces.count() > 0;
-    if (try m.giveUids()) m.upgraded = true;
-    // Positions from the core store (files from before it held them,
-    // 2026-12-16: from the objects' own fields).
-    if (m.placesToObjects()) m.upgraded = true;
-    if (m.namesToObjects()) m.upgraded = true;
-    // Flows' items in their core content order; items of files from
-    // before it (2026-12-16) get core IDs (the file is then written
-    // again).
+    // Names kept as fields (cases') from the core store.
+    m.namesToObjects();
+    // Flows' items in their core content order.
     try m.itemsInOrder();
-    if (m.flows.items.len > 0 and (try m.syncFlowContent())) m.upgraded = true;
     // Layer order and every object's layer from the file's logical
-    // spaces; a file from before them (2026-12-16) had each object's
-    // layer in a field of its own.
-    if (from_file) m.layersFromLogic();
+    // spaces.
+    m.layersFromLogic();
     try m.syncLogic();
-    if (!from_file and try m.layersFromOld()) m.upgraded = true;
-    // Layers' looks from their own fields, in files from before they
-    // moved onto core (2026-12-16).
-    if (try m.looksFromOld()) m.upgraded = true;
-    // Flows' ObjectId lists from their core track orders (files from
-    // before those, 2026-12-16: the orders from the lists).
-    if (m.flowTracksFromOrder() catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.BadFile) m.upgraded = true;
+    // Flows' ObjectId lists from their core track orders.
+    m.flowTracksFromOrder() catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.BadFile;
     // Moves an older Graven made to objects it did not handle.
     if (m.applyPendingMoves()) m.upgraded = true;
     // Sheets' formulas: their texts as saved are as printed from their
     // programs (`Cell.kept`).
     for (m.sheets.items) |*sh| {
-        // A file from before the cells' table (2026-12-13): its rows'
-        // cells put in the table. The file's checkpoint is then written
-        // again (`file.openFile`), so the IDs made here are made once.
-        if (try sheet_model_.upgradeCells(sh, m.arena.allocator())) m.upgraded = true;
-        // A file from before merges and kept ranges were the table's
-        // spans and ranges (2026-12-16): them put in the table.
-        if (try sheet_model_.upgradeSpans(sh, m.arena.allocator())) m.upgraded = true;
         var it = sh.cells.content.valueIterator();
         while (it.next()) |c| {
             if (c.code.len > 0) c.printed = c.text;

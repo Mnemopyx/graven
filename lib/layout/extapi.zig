@@ -177,7 +177,7 @@ fn names(m: *const Model, s: *std.json.Stringify, items: anytype) Writer.Error!v
     try s.beginArray();
     for (items) |it| {
         const T = @TypeOf(it);
-        if (@hasField(T, "uid") and @hasField(T, "old_name")) {
+        if (@hasField(T, "uid") and @hasDecl(T, "named_on_core")) {
             try s.write(m.nameOf(it));
         } else if (@hasField(T, "name")) {
             try s.write(it.name);
