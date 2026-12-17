@@ -2230,6 +2230,10 @@ pub const Path = struct {
     origins: std.ArrayList(model.Segment) = .empty,
     boxes: std.ArrayList(Box) = .empty,
     reach: std.ArrayList(f64) = .empty,
+    /// The bounds of each thread member's segments so far (never smaller
+    /// than they are): a box missing a member's bounds misses all its
+    /// segments, so only members it meets are searched.
+    bounds: std.ArrayList(Box) = .empty,
     /// Further space, mm, before the next segment made (a paragraph's
     /// space before and after, or its lines' gap).
     lead: f64 = 0,
@@ -2260,9 +2264,12 @@ pub const Path = struct {
                 }
             }
             try p.origins.append(a, o);
-            try p.boxes.append(a, r.boxAt(p.at[p.thread[at]], o));
+            const b = r.boxAt(p.at[p.thread[at]], o);
+            try p.boxes.append(a, b);
             try p.reach.append(a, 0);
             try p.member.append(a, at);
+            while (p.bounds.items.len <= at) try p.bounds.append(a, .empty);
+            p.bounds.items[at] = p.bounds.items[at].join(b);
         }
         p.lead = 0;
     }
@@ -2275,6 +2282,8 @@ pub const Path = struct {
         const o: model.Segment = .{ .along = r.pathAt(across), .across = across };
         p.origins.items[k] = o;
         p.boxes.items[k] = r.boxAt(p.atOf(k), o);
+        const at = p.member.items[k];
+        p.bounds.items[at] = p.bounds.items[at].join(p.boxes.items[k]);
     }
 
     /// Whether segment `n` (the next) would take the flow past the last of
@@ -2300,7 +2309,10 @@ pub const Path = struct {
 
     fn blocked(p: *const Path, b: Box) bool {
         for (p.avoid) |t| if (model.overlaps(b, t.box)) return true;
-        for (p.boxes.items) |o| if (model.overlaps(b, o)) return true;
+        for (p.bounds.items, 0..) |bound, at| {
+            if (!model.overlaps(b, bound)) continue;
+            for (p.boxes.items, p.member.items) |o, mem| if (mem == at and model.overlaps(b, o)) return true;
+        }
         return false;
     }
 };
@@ -3305,6 +3317,18 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
             // Where each piece's outputs start, for keeping paragraphs'.
             const Marks = struct { labels: usize, items: usize, wraps: usize, issues: usize };
             const marks = try a.alloc(Marks, if (plain) items.len + 1 else 0);
+            // Room for what kept paragraphs bring, made once (not grown
+            // and copied as they are laid).
+            {
+                var more_labels: usize = leg_hi - leg_lo;
+                var more_items: usize = leg_hi - leg_lo;
+                for (blocks[leg_lo..leg_hi]) |b| if (b) |pm| {
+                    more_labels += pm.labels.len;
+                    more_items += pm.items.len;
+                };
+                try placed_labels.ensureUnusedCapacity(a, more_labels);
+                try out_placed_items.ensureUnusedCapacity(a, more_items);
+            }
             for (items[leg_lo..leg_hi], leg_lo..) |item, index| {
                 if (plain) marks[index] = .{ .labels = placed_labels.items.len, .items = out_placed_items.items.len, .wraps = out_wraps.items.len, .issues = out_issues.items.len };
                 // A paragraph kept: what was placed on each of its lines,
@@ -4247,6 +4271,46 @@ test "paragraphs: indents, a justified paragraph, a centred one, and space betwe
     if (c + 1 < s.tracks.len) {
         const step_centred = s.tracks[c + 1].origin.across - s.tracks[c].origin.across;
         try testing.expectApproxEqAbs(step_in + 0.2, step_centred, 1e-9);
+    }
+}
+
+test "bench: a long flow edited (text from /tmp/graven-bench.txt)" {
+    const gpa = std.heap.c_allocator;
+    const text = std.Io.Dir.cwd().readFileAlloc(std.testing.io, "/tmp/graven-bench.txt", gpa, .unlimited) catch return error.SkipZigTest;
+    const face = try font.Face.init(gpa, testdata.truetype, 0);
+    const faces = [_]*font.Face{face};
+    var m: Model = .init(gpa);
+    const p = try m.addPanel("page", 200, 20000);
+    const body = try m.addStyle("Body", .{ .cap_height = 2 });
+    const r = try m.addTracks(.{ .panel = p }, .{ .name = "text", .origin = .{ .x = 0, .y = 20000 }, .style = body, .count = 4000, .length = 180, .pitch = 4.5 });
+    var n: usize = 0;
+    var it = std.mem.splitScalar(u8, text, '\n');
+    while (it.next()) |ln| {
+        if (ln.len == 0) continue;
+        if (n > 0) {
+            try m.insertParagraph(.{ .panel = p }, r, n, null);
+            n += 1;
+        }
+        try m.insertRun(.{ .panel = p }, r, n, .{ .style = body, .content = ln });
+        n += 1;
+    }
+    var labels: Labels = .init(gpa, &faces);
+    var s0 = try solve(gpa, &m, .{ .panel = p }, &labels);
+    s0.deinit();
+    const content = m.flowItems(.{ .panel = p }, r)[2].what.run.content;
+    var buf: std.ArrayList(u8) = .empty;
+    for (0..20) |k| {
+        buf.clearRetainingCapacity();
+        try buf.appendSlice(gpa, content);
+        try buf.appendNTimes(gpa, 'x', k + 1);
+        try m.setRunContent(.{ .panel = p }, r, 2, buf.items);
+        stage_ns = .{ 0, 0, 0, 0, 0 };
+        para_kept_hits = 0;
+        const t0 = nowNs();
+        var s1 = try solve(gpa, &m, .{ .panel = p }, &labels);
+        const t1 = nowNs();
+        std.debug.print("solve {d:.1} ms: pieces {d:.1} sizes {d:.1} setting {d:.1} emit {d:.1} {d} kept, {d} labels\n", .{ @as(f64, @floatFromInt(t1 - t0)) / 1e6, @as(f64, @floatFromInt(stage_ns[0])) / 1e6, @as(f64, @floatFromInt(stage_ns[1])) / 1e6, @as(f64, @floatFromInt(stage_ns[2])) / 1e6, @as(f64, @floatFromInt(stage_ns[3])) / 1e6, para_kept_hits, s1.labels.len });
+        s1.deinit();
     }
 }
 
