@@ -1302,6 +1302,12 @@ pub const Labels = struct {
         return l.get(.{ .style = style, .anchor = .start, .box = null, .markup = markup });
     }
 
+    /// `line` in a flow's markup language, all math when `math` (an
+    /// equation run's source, without dollars).
+    pub fn lineIn(l: *Labels, style: StyleId, markup: []const u8, syntax: model.Markup, math: bool) Allocator.Error!?*const rendering.Render {
+        return l.get(.{ .style = style, .anchor = .start, .box = null, .markup = markup, .math = math, .syntax = syntax });
+    }
+
     /// The render for a label, from the cache or made now; null when the
     /// style cannot be used.
     fn get(l: *Labels, k: Key) Allocator.Error!?*const rendering.Render {

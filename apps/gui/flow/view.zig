@@ -13,6 +13,7 @@ const style_props = @import("../style_props.zig");
 const browser_pane = @import("../browser_pane.zig");
 const doc = @import("../doc.zig");
 const canvas_select = @import("../canvas/select.zig");
+const canvas_paint = @import("../canvas/paint.zig");
 const canvas_grids = @import("../canvas/grids.zig");
 const canvas_arrays = @import("../canvas/arrays.zig");
 
@@ -137,7 +138,16 @@ var galley_pos: std.ArrayList(layout.model.FlowPos) = .empty;
 const GalleySpan = struct {
     from: usize,
     to: usize,
-    kind: enum { text, equation, tile, table },
+    kind: enum { text, equation, tile, table, math },
+    /// A `.math` span: its source in its item's run (bytes `mfrom` on,
+    /// `mlen` long; all math when `whole`, an equation run), its width
+    /// in the layout's units and the size of its first stand-in space
+    /// over the body's (tall math makes its line taller).
+    mfrom: u32 = 0,
+    mlen: u32 = 0,
+    whole: bool = false,
+    mwidth: f32 = 0,
+    mscale: f32 = 1,
     italic: bool = false,
     bold: bool = false,
     marks: glyphic.Marks = .{},
@@ -175,6 +185,77 @@ fn galleySyntax(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), index: 
     try galley_text.appendSlice(a, src[at .. at + len]);
     for (0..len) |k| try galley_pos.append(a, .{ .index = index, .offset = @intCast(at + k) });
     try spans.append(a, .{ .from = from, .to = galley_text.items.len, .kind = .text, .syntax = true });
+}
+
+/// The galley's body font while its spans are made (math is measured in
+/// it), and the flow's markup language.
+var galley_font: dvui.Font = undefined;
+var galley_syntax: layout.model.Markup = .latex;
+
+/// The render of math `src` (an equation run's whole source, or what is
+/// between a pair of dollars) as the canvas sets plain math, and its
+/// scale to the layout's units.
+fn mathRender(src: []const u8, whole: bool) ?struct { r: *const layout.Render, gs: f64 } {
+    const labels = if (doc.state.labels) |*l| l else return null;
+    const style = layout.Labels.plain_style;
+    const st = labels.context(style) orelse return null;
+    if (!(st.cap_height > 0)) return null;
+    const markup = if (whole) src else std.fmt.allocPrint(dvui.currentWindow().arena(), "${s}$", .{src}) catch return null;
+    const r = (labels.lineIn(style, markup, if (galley_syntax == .typst) .typst else .latex, whole) catch return null) orelse return null;
+    // The body's cap height (a DVUI font's size is its cap height).
+    return .{ .r = r, .gs = galley_font.size / st.cap_height };
+}
+
+const hair = "\u{200A}";
+/// Lines made taller by set math, last frame (physical pixels).
+var galley_tall: [32]dvui.Rect.Physical = undefined;
+var galley_n_tall: usize = 0;
+
+/// Math `src[from..from + len]` of item `index` typeset in place: hair
+/// spaces stand in for it in the text (as wide as it is set, the first
+/// as tall), drawn over once laid out. Its source as text when it does
+/// not set.
+fn galleyMath(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), index: usize, src: []const u8, from: usize, len: usize, whole: bool) !void {
+    const m = mathRender(src[from .. from + len], whole) orelse {
+        const start = galley_text.items.len;
+        try galley_text.appendSlice(a, src[from .. from + len]);
+        for (0..len) |k| try galley_pos.append(a, .{ .index = index, .offset = @intCast(from + k) });
+        try spans.append(a, .{ .from = start, .to = galley_text.items.len, .kind = .equation });
+        return;
+    };
+    const d = m.r.design;
+    const w: f32 = @floatCast((d.x1 - d.x0) * m.gs);
+    const above: f32 = @floatCast(@max(0, -d.y0) * m.gs);
+    const below: f32 = @floatCast(@max(0, d.y1) * m.gs);
+    var asc: f32 = 0;
+    const lh = galley_font.textSizeEx("Xg", .{ .ascent_out = &asc }).h;
+    const scale = @max(1, @max(above / @max(asc, 1), below / @max(lh - asc, 1)));
+    const hw = galley_font.textSize(hair).w;
+    const first_w = galley_font.withSize(galley_font.size * scale).textSize(hair).w;
+    const rest: usize = if (hw > 0) @intFromFloat(@max(0, @round((w - first_w) / hw))) else 0;
+    const start = galley_text.items.len;
+    // Its stand-ins all at the math's start (a click there puts the
+    // caret on its source).
+    const at: u32 = @intCast(if (whole) from else from -| 1);
+    for (0..rest + 1) |_| {
+        try galley_text.appendSlice(a, hair);
+        for (0..hair.len) |_| try galley_pos.append(a, .{ .index = index, .offset = at });
+    }
+    try spans.append(a, .{ .from = start, .to = galley_text.items.len, .kind = .math, .mfrom = @intCast(from), .mlen = @intCast(len), .whole = whole, .mwidth = w, .mscale = scale });
+}
+
+/// The closing dollar of math opening at `src[i]` (an unescaped `$`),
+/// or null when none closes it.
+fn mathClose(src: []const u8, i: usize) ?usize {
+    var j = i + 1;
+    while (j < src.len) : (j += 1) {
+        if (src[j] == '\\') {
+            j += 1;
+            continue;
+        }
+        if (src[j] == '$') return j;
+    }
+    return null;
 }
 
 /// A piece of markup in a run: a tag or delimiter opening or closing a
@@ -320,6 +401,16 @@ fn galleyDelimited(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), inde
                 continue;
             }
         }
+        if (markup == .typst and !math and c == '$') if (mathClose(src, i)) |j| {
+            const inside = if (cur) |cc| cc >= i and cc <= j + 1 else false;
+            if (!inside and j > i + 1) {
+                if (galley_text.items.len > span_from) try spans.append(a, .{ .from = span_from, .to = galley_text.items.len, .kind = .text, .italic = italic, .bold = bold });
+                try galleyMath(a, spans, index, src, i + 1, j - i - 1, false);
+                span_from = galley_text.items.len;
+                i = j + 1;
+                continue;
+            }
+        };
         if (c == '$') math = !math;
         if (!math and c == '\\' and i + 1 < src.len) {
             const raw = ek < show.len and show[ek];
@@ -351,6 +442,8 @@ fn galleyDelimited(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), inde
 /// rest of its markup as written; an equation as its source.
 fn galleyRun(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), index: usize, r: layout.model.Run, markup: layout.model.Markup, cur: ?u32) !void {
     const src = r.content;
+    // An equation typeset, unless the cursor is in it (then its source).
+    if (r.equation and cur == null and (markup == .latex or markup == .typst) and src.len > 0) return galleyMath(a, spans, index, src, 0, src.len, true);
     if (r.equation) {
         const from = galley_text.items.len;
         try galley_text.appendSlice(a, src);
@@ -421,6 +514,18 @@ fn galleyRun(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), index: usi
             }
             continue;
         }
+        // Math between dollars typeset, unless the cursor is in it
+        // (then its source, as written).
+        if (!math and src[i] == '$') if (mathClose(src, i)) |j| {
+            const inside = if (cur) |c| c >= i and c <= j + 1 else false;
+            if (!inside and j > i + 1) {
+                if (galley_text.items.len > span_from) try spans.append(a, .{ .from = span_from, .to = galley_text.items.len, .kind = .text, .italic = it_on, .bold = bf_on });
+                try galleyMath(a, spans, index, src, i + 1, j - i - 1, false);
+                span_from = galley_text.items.len;
+                i = j + 1;
+                continue;
+            }
+        };
         if (src[i] == '$') math = !math;
         // An escaped character (\%, \{): the character.
         if (!math and src[i] == '\\' and i + 1 < src.len and !std.ascii.isAlphabetic(src[i + 1])) {
@@ -522,6 +627,14 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
     var spans: std.ArrayList(GalleySpan) = .empty;
     defer spans.deinit(a);
     var level: u8 = if (doc.state.model.trackFlow(g, 0)) |f| @intFromEnum(f.first_kind) else 0;
+    galley_font = dvui.themeGet().font_body.withFamily(app.editor_face_family).withSize(galleyFontSize());
+    galley_syntax = doc.state.model.markupOf(g, 0);
+    // Math is flattened at the galley's scale (0.2 px), as the canvas
+    // flattens at its zoom; the shared cache starts over when it moves 2x.
+    if (doc.state.labels) |*l| if (l.context(layout.Labels.plain_style)) |st| if (st.cap_height > 0) {
+        const tol = 0.2 * st.cap_height / (galley_font.size * dvui.windowNaturalScale());
+        if (doc.state.flat.tol == 0 or tol < doc.state.flat.tol / 2 or tol > doc.state.flat.tol * 2) doc.state.flat.reset(tol);
+    };
     // Markup shows where the cursor is, only for the groups it is in
     // (a tag's opening to its closing, an escape it is at), the rest
     // formatted (Mnemopyx, 2026-12-17: as recent Joplin does).
@@ -616,6 +729,18 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
     const layout_key = h.final();
     const same_layout = layout_key == galley_layout_key;
     galley_layout_key = layout_key;
+    // DVUI hit-tests each piece of text in its own height from its line's
+    // top, so on a line made taller by set math a click low on the line
+    // misses the ordinary text: such a click is moved up into it.
+    for (dvui.events()) |*e| {
+        if (e.evt != .mouse) continue;
+        const mp = &e.evt.mouse.p;
+        for (galley_tall[0..galley_n_tall]) |band| if (mp.x >= band.x and mp.x <= band.x + band.w and mp.y >= band.y + band.h * 0.3 and mp.y <= band.y + band.h) {
+            mp.y = band.y + band.h * 0.3;
+            break;
+        };
+    }
+    galley_n_tall = 0;
     var tl = dvui.textLayout(@src(), .{ .selection = &galley_sel, .break_lines = true, .focused = active and in_galley and doc.table_cell == null, .cache_layout = same_layout }, .{
         .expand = .both,
         .margin = .{ .x = left, .y = m, .w = right, .h = m },
@@ -634,8 +759,19 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
     var line_start = true;
     var table_k: usize = 0;
     var table_rs: [32]dvui.RectScale = undefined;
+    // DVUI puts its cursor at the line's top, not on the baseline the
+    // text sits on: a line made taller (set math) left it floating above.
+    var caret_dy: f32 = 0;
     for (spans.items) |sp| {
         const t = galley_text.items[sp.from..sp.to];
+        const seen_before = tl.cursor_seen;
+        defer if (!seen_before and tl.cursor_seen) {
+            var f = font;
+            if (sp.level > 0) f = f.withSize(font.size * headingScale(sp.level));
+            var asc: f32 = 0;
+            _ = f.textSizeEx("x", .{ .ascent_out = &asc });
+            caret_dy = @max(0, @max(tl.current_line_ascent, tl.current_line_ascent_recorded) - asc);
+        };
         if (line_start and sp.level > 0 and n_tags < tags.len) {
             tags[n_tags] = .{ .y = tl.insert_pt.y, .level = sp.level };
             n_tags += 1;
@@ -657,6 +793,38 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
                     tl.addText(t, .{ .font = f });
                 } else galleyScript(tl, t, f, sp.marks.script == .sup, ink);
             },
+            .math => {
+                const run = items[galley_pos.items[sp.from].index].what.run;
+                const src = run.content[sp.mfrom .. sp.mfrom + sp.mlen];
+                var f0 = font;
+                if (sp.level > 0) f0 = f0.withSize(font.size * headingScale(sp.level));
+                const clear: dvui.Color = ink.opacity(0);
+                tl.addText(t[0..hair.len], .{ .font = f0.withSize(f0.size * sp.mscale), .color_text = .{ .color = clear } });
+                if (sp.mscale > 1 and galley_n_tall < galley_tall.len) {
+                    // The line's top to the bottom of ordinary text on it,
+                    // as a band a click is moved into (see above).
+                    const top = tl.screenRectScale(.{ .x = 0, .y = tl.insert_pt.y, .w = text_w, .h = f0.withSize(f0.size * sp.mscale).lineHeight() });
+                    galley_tall[galley_n_tall] = top.r;
+                    galley_n_tall += 1;
+                }
+                if (t.len > hair.len) tl.addText(t[hair.len..], .{ .font = f0, .color_text = .{ .color = clear } });
+                const mr = mathRender(src, sp.whole) orelse continue;
+                const base = tl.insert_pt.y + @max(tl.current_line_ascent, tl.current_line_ascent_recorded);
+                const w = f0.withSize(f0.size * sp.mscale).textSize(t[0..hair.len]).w + f0.textSize(t[hair.len..]).w;
+                const at = tl.screenRectScale(.{ .x = tl.insert_pt.x - w, .y = base, .w = w, .h = 1 });
+                const gs = mr.gs * at.s;
+                const fr: canvas_paint.PxFrame = .{ .ox = at.r.x - mr.r.design.x0 * gs, .oy = at.r.y, .s = gs };
+                const from_atlas = canvas_paint.drawRenderGlyphs(area, mr.r, fr, ink);
+                const flat = doc.state.flat.getWith(mr.r, app.faceTable(), from_atlas) catch &.{};
+                for (flat) |piece| {
+                    const color: dvui.Color = switch (piece.kind) {
+                        .ink => ink,
+                        .faint => ink.opacity(0.35),
+                        .placeholder => app.colors.select.opacity(0.7),
+                    };
+                    canvas_paint.fillRegionIn(piece.region, fr, .{ .flat = color });
+                }
+            },
             .equation => tl.addText(t, .{ .font = dvui.themeGet().font_mono.withSize(font.size * 1.2), .color_text = .{ .color = app.colors.construction } }),
             .tile => tl.addText(t, .{ .color_text = .{ .color = app.colors.construction } }),
             .table => {
@@ -668,6 +836,11 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
                 table_k += 1;
             },
         }
+    }
+    if (!tl.cursor_seen) {
+        var asc: f32 = 0;
+        _ = font.textSizeEx("x", .{ .ascent_out = &asc });
+        caret_dy = @max(0, @max(tl.current_line_ascent, tl.current_line_ascent_recorded) - asc);
     }
     tl.addTextDone(.{});
     // The tags' places on screen, drawn once the layout (which clips to
@@ -682,6 +855,7 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
     // The cursor, as a text entry draws it.
     if (active and in_galley and galley_sel.empty() and doc.table_cell == null) {
         var cr = tl.cursor_rect.plus(.{ .x = -1 });
+        cr.y += caret_dy;
         cr.w = 2;
         tl.screenRectScale(cr).r.fill(.{}, .{ .color = .{ .color = app.colors.select } });
     }
