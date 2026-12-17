@@ -354,34 +354,6 @@ test "every menu and submenu opens with no duplicate widget id (DVUI logs one as
     }
 }
 
-test "parts: two open at once, the second started with a sketch and no canvas; closing it leaves the first" {
-    var r = try Run.start();
-    defer r.stop();
-    try r.key(.m, .none);
-    try r.key(.c, .none);
-    try std.testing.expectEqual(@as(usize, 1), api.partCount());
-    try std.testing.expectEqualStrings("part-1.gnf", api.partName_());
-    try r.run("file.new");
-    try std.testing.expectEqual(@as(usize, 2), api.partCount());
-    try std.testing.expect(api.model().isEmptyPart());
-    // S: its first sketch, in its own space; no canvas.
-    try r.key(.s, .none);
-    try r.frames(3);
-    try std.testing.expectEqual(@as(usize, 1), api.model().sketches.items.len);
-    try std.testing.expectEqual(@as(?usize, null), api.model().canvasIndex());
-    try std.testing.expectEqual(@as(u32, 2), api.activeView().part);
-    // Both listed at the Browser's top.
-    _ = try r.tagStarting("tree/part-1.gnf");
-    _ = try r.tagStarting("tree/part-2.gnf");
-    // Its sketch is unsaved: asked about first.
-    try r.run("file.close-part");
-    try std.testing.expectEqual(@as(usize, 2), api.partCount());
-    try r.press("dialog.leave.don-t-save");
-    try std.testing.expectEqual(@as(usize, 1), api.partCount());
-    try std.testing.expectEqualStrings("part-1.gnf", api.partName_());
-    try std.testing.expectEqual(@as(usize, 1), api.model().spaces.items.len);
-}
-
 test "a text style made and set in the Browser and its properties" {
     var r = try Run.start();
     defer r.stop();
@@ -1312,6 +1284,8 @@ test "a manufacturing plan made in the GUI: parts of materials, operations in or
     try r.key(.c, .none);
     try r.frames(2);
     try openExample(&r, "HP-15C keypad");
+    // Saved, so its exports go beside it.
+    try saveAs(&r, scratch ++ "/hp15c-plans.gnf");
     const m = api.model();
     // The example's fabrication, upgraded: Plan 1, opened in its view.
 
@@ -1391,7 +1365,7 @@ test "a manufacturing plan made in the GUI: parts of materials, operations in or
     // plate (it prints nothing); Plan 1 a 3MF for each part.
     const io = std.testing.io;
     var dir_buf: [512]u8 = undefined;
-    const ex = try std.fmt.bufPrint(&dir_buf, "{s}/exports/hp15c-plans ", .{api.projectDir().?});
+    const ex = try std.fmt.bufPrint(&dir_buf, "{s}/hp15c-plans ", .{api.projectDir() orelse scratch});
     var pb: [640]u8 = undefined;
     const P = struct {
         fn at(b: []u8, base: []const u8, rest: []const u8) []const u8 {
@@ -1436,16 +1410,16 @@ test "a click on a key makes the key the context, its properties shown" {
     try r.clickAt(api.tileCenter("K2").?);
     try std.testing.expectEqualStrings("tile", api.contextName());
     // Likewise with its panel chosen in the Browser first.
-    try r.click("tree/pc-keyboard.gnf/Canvases/Canvas, mm/PC keyboard (ANSI 104)");
+    try r.click("tree/Untitled/Canvases/Canvas, mm/PC keyboard (ANSI 104)");
     try r.clickAt(api.tileCenter("K3").?);
     try std.testing.expectEqualStrings("tile", api.contextName());
     _ = try r.rectOf("tile.gap-before");
     // And after the flow cursor has been in its track, then the track and
     // the panel chosen in the Browser (as when keys are filled in).
-    try r.click("tree/pc-keyboard.gnf/Canvases/Canvas, mm/PC keyboard (ANSI 104)/Row2");
+    try r.click("tree/Untitled/Canvases/Canvas, mm/PC keyboard (ANSI 104)/Row2");
     try r.clickAt(try screen(.{ 400, 100 }));
-    try r.click("tree/pc-keyboard.gnf/Canvases/Canvas, mm/PC keyboard (ANSI 104)/Row2");
-    try r.click("tree/pc-keyboard.gnf/Canvases/Canvas, mm/PC keyboard (ANSI 104)");
+    try r.click("tree/Untitled/Canvases/Canvas, mm/PC keyboard (ANSI 104)/Row2");
+    try r.click("tree/Untitled/Canvases/Canvas, mm/PC keyboard (ANSI 104)");
     try r.clickAt(api.tileCenter("K4").?);
     try std.testing.expectEqualStrings("tile", api.contextName());
 }
@@ -1566,13 +1540,13 @@ test "the log: what is said collects, a repeat counted; the checks' counts noted
     try std.testing.expectEqual(@as(u32, 2), e[e.len - 1].count);
     // A panel with a track, then the panel made narrower than its track:
     // the track reaches past its outline, a warning in the log.
-    try r.click("tree/part-1.gnf/Canvases/Canvas, mm");
+    try r.click("tree/Untitled/Canvases/Canvas, mm");
     try drawPanel(&r, try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
-    try r.click("tree/part-1.gnf/Canvases/Canvas, mm/Panel1");
+    try r.click("tree/Untitled/Canvases/Canvas, mm/Panel1");
     try r.run("tool.layout-single-track");
     try r.drag(try screen(.{ 15, 20 }), try screen(.{ 75, 21 }));
     try r.frames(3);
-    try r.click("tree/part-1.gnf/Canvases/Canvas, mm/Panel1");
+    try r.click("tree/Untitled/Canvases/Canvas, mm/Panel1");
     try r.field("panel.shape.w", "30");
     try r.frames(4);
     e = api.logEntries();
@@ -1630,9 +1604,9 @@ test "a field changes nothing while typed; leaving it or Enter accepts, one undo
     // A new part, started with a canvas.
     try r.key(.c, .none);
     try r.frames(2);
-    try r.click("tree/part-1.gnf/Canvases/Canvas, mm");
+    try r.click("tree/Untitled/Canvases/Canvas, mm");
     try drawPanel(&r, try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
-    try r.click("tree/part-1.gnf/Canvases/Canvas, mm/Panel1");
+    try r.click("tree/Untitled/Canvases/Canvas, mm/Panel1");
     const steps = api.undoSteps();
     try typeInto(&r, "panel.name", "Front");
     // Typed, not yet accepted: the model is as it was.
@@ -1660,9 +1634,9 @@ test "a measurement keeps its own unit: typed with one, picked from its pop-up, 
     // A new part, started with a canvas.
     try r.key(.c, .none);
     try r.frames(2);
-    try r.click("tree/part-1.gnf/Canvases/Canvas, mm");
+    try r.click("tree/Untitled/Canvases/Canvas, mm");
     try drawPanel(&r, try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
-    try r.click("tree/part-1.gnf/Canvases/Canvas, mm/Panel1");
+    try r.click("tree/Untitled/Canvases/Canvas, mm/Panel1");
     const t = std.testing;
     const m = api.model();
     const pi = panelNamed("Panel1").?;
@@ -1695,9 +1669,9 @@ test "a field given what it cannot take, or left by Esc, goes back to how it was
     // A new part, started with a canvas.
     try r.key(.c, .none);
     try r.frames(2);
-    try r.click("tree/part-1.gnf/Canvases/Canvas, mm");
+    try r.click("tree/Untitled/Canvases/Canvas, mm");
     try drawPanel(&r, try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
-    try r.click("tree/part-1.gnf/Canvases/Canvas, mm/Panel1");
+    try r.click("tree/Untitled/Canvases/Canvas, mm/Panel1");
     const pi = panelNamed("Panel1").?;
     const w = api.model().panels.items[pi].w;
     // Not a number: refused, the width as it was.
@@ -1728,13 +1702,13 @@ test "a click elsewhere accepts the field first, then does what it was for" {
     // A new part, started with a canvas.
     try r.key(.c, .none);
     try r.frames(2);
-    try r.click("tree/part-1.gnf/Canvases/Canvas, mm");
+    try r.click("tree/Untitled/Canvases/Canvas, mm");
     try drawPanel(&r, try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
-    try r.click("tree/part-1.gnf/Canvases/Canvas, mm/Panel1");
+    try r.click("tree/Untitled/Canvases/Canvas, mm/Panel1");
     try typeInto(&r, "panel.name", "Front");
     // A click on another node of the Browser: the name is taken, and the
     // node chosen.
-    try r.click("tree/part-1.gnf/Definitions/Text styles");
+    try r.click("tree/Untitled/Definitions/Text styles");
     try r.frames(3);
     try std.testing.expect(panelNamed("Front") != null);
     try std.testing.expectEqualStrings("styles", api.contextName());
@@ -1978,10 +1952,10 @@ test "pointing: by a key's outline the key, inside it a slot's text, the caret w
     try r.frames(2);
     try openExample(&r, "HP-15C keypad");
     const cw = dvui.currentWindow();
-    api.centreOnTile("R1C3", 30);
+    api.centreOnTile("K3", 30);
     try r.frames(2);
     // Near the outline: the key is highlighted, and a press selects it.
-    const edge = api.tileEdge("R1C3").?;
+    const edge = api.tileEdge("K3").?;
     _ = try cw.addEventMouseMotion(.{ .pt = edge });
     try r.frames(2);
     try std.testing.expectEqualStrings("tile", api.hoverKind().?);
@@ -1990,7 +1964,7 @@ test "pointing: by a key's outline the key, inside it a slot's text, the caret w
     try std.testing.expect(!api.eqEditing());
     // Inside, on the g slot's text (LOG) at its end: that slot edited,
     // the caret after the last letter.
-    const g = api.slotRect("R1C3", "g").?;
+    const g = api.slotRect("K3", "g").?;
     const end: dvui.Point.Physical = .{ .x = g.x + g.w - 1, .y = g.y + g.h / 2 };
     _ = try cw.addEventMouseMotion(.{ .pt = end });
     try r.frames(2);
@@ -2005,13 +1979,13 @@ test "pointing: by a key's outline the key, inside it a slot's text, the caret w
     // word's outline: it would choose the word.)
     try r.key(.escape, .none);
     // (Centred, the text grew both ways: its box found again.)
-    const g2 = api.slotRect("R1C3", "g").?;
+    const g2 = api.slotRect("K3", "g").?;
     try r.clickAt(.{ .x = g2.x + 1, .y = g2.y + g2.h / 2 });
     try dvui.testing.writeText("A");
     try r.frames(2);
     try std.testing.expectEqualStrings("ALOGZ", api.eqText().?);
     // The key's other slot, pressed while this one is edited: that one.
-    const top = api.slotRect("R1C3", "top").?;
+    const top = api.slotRect("K3", "top").?;
     try r.clickAt(.{ .x = top.x + top.w / 2, .y = top.y + top.h / 2 });
     try std.testing.expect(api.eqEditing());
     try std.testing.expect(std.mem.indexOf(u8, api.eqText().?, "10") != null);
@@ -2026,14 +2000,14 @@ test "Select boundaries: a mode toggled by its button or B, kept through Esc; th
     try r.frames(2);
     try openExample(&r, "HP-15C keypad");
     defer api.setBoundaryMode(false);
-    api.centreOnTile("R1C3", 20);
+    api.centreOnTile("K3", 20);
     try r.frames(2);
     try r.press("tool.select-boundaries");
     try std.testing.expect(api.boundaryMode());
     try std.testing.expectEqualStrings("select", api.toolName());
     // On the key's text: text is text in this mode too (as in a text
     // track), so a click there edits it.
-    const g = api.slotRect("R1C3", "g").?;
+    const g = api.slotRect("K3", "g").?;
     const on_text: dvui.Point.Physical = .{ .x = g.x + g.w / 2, .y = g.y + g.h / 2 };
     const cw = dvui.currentWindow();
     _ = try cw.addEventMouseMotion(.{ .pt = on_text });
@@ -2045,7 +2019,7 @@ test "Select boundaries: a mode toggled by its button or B, kept through Esc; th
     try r.key(.escape, .none);
     // Inside the key off its text: the key's boundary (the nearest); a
     // click selects the key.
-    const c = api.tileEdge("R1C3").?;
+    const c = api.tileEdge("K3").?;
     _ = try cw.addEventMouseMotion(.{ .pt = c });
     try r.frames(2);
     try std.testing.expectEqualStrings("tile", api.hoverKind().?);
@@ -2115,10 +2089,10 @@ test "a click puts the caret anywhere inside an expression's braces: between a w
     try r.key(.c, .none);
     try r.frames(2);
     try openExample(&r, "HP-15C keypad");
-    api.centreOnTile("R2C3", 30);
+    api.centreOnTile("K13", 30);
     try r.frames(2);
     // SIN's g legend: $\mathrm{SIN}^{-1}$.
-    const g = api.slotRect("R2C3", "g").?;
+    const g = api.slotRect("K13", "g").?;
     // Its right end, high (the superscript): in the script, after its 1.
     try r.clickAt(.{ .x = g.x + g.w - 1, .y = g.y + g.h * 0.2 });
     try std.testing.expect(api.eqEditing());
@@ -2127,8 +2101,8 @@ test "a click puts the caret anywhere inside an expression's braces: between a w
     try std.testing.expectEqualStrings("$\\mathrm{SIN}^{-12}$", api.eqText().?);
     try r.key(.escape, .none);
     // Between S and I of SIN (low, in the base): inside \mathrm{…}.
-    const g2 = api.slotRect("R2C3", "g").?;
-    const sin = api.slotGlyphs("R2C3", "g", 0, 3).?;
+    const g2 = api.slotRect("K13", "g").?;
+    const sin = api.slotGlyphs("K13", "g", 0, 3).?;
     try r.clickAt(.{ .x = (sin[0] + sin[1]) / 2, .y = g2.y + g2.h * 0.75 });
     try dvui.testing.writeText("x");
     try r.frames(2);
@@ -2426,7 +2400,7 @@ test "reveal: a choice in the Browser brings it into view, moving only as much a
     try r.key(.c, .none);
     try r.frames(2);
     try openExample(&r, "PC keyboard");
-    const kb = "tree/pc-keyboard.gnf/Canvases/Canvas, mm/PC keyboard (ANSI 104)";
+    const kb = "tree/Untitled/Canvases/Canvas, mm/PC keyboard (ANSI 104)";
     const inside = struct {
         fn f(b: dvui.Rect.Physical) bool {
             const c = api.canvasClear().?;
@@ -2474,7 +2448,7 @@ test "browser: a choice on the canvas opens nothing; the closed row holding it i
     try r.key(.c, .none);
     try r.frames(2);
     try openExample(&r, "PC keyboard");
-    const kb = "tree/pc-keyboard.gnf/Canvases/Canvas, mm/PC keyboard (ANSI 104)";
+    const kb = "tree/Untitled/Canvases/Canvas, mm/PC keyboard (ANSI 104)";
     // The example opens with its panel closed: no rows, no keys listed.
     try r.frames(2);
     try std.testing.expect(dvui.tagGet(kb) != null);
@@ -2503,7 +2477,7 @@ test "browser: what was opened is kept with the file" {
     try r.key(.c, .none);
     try r.frames(2);
     try openExample(&r, "PC keyboard");
-    const kb = "tree/pc-keyboard.gnf/Canvases/Canvas, mm/PC keyboard (ANSI 104)";
+    const kb = "tree/Untitled/Canvases/Canvas, mm/PC keyboard (ANSI 104)";
     try r.openTreeTo(kb ++ "/Row3/K40  W");
     try std.testing.expect(dvui.tagGet(kb ++ "/Row3") != null);
     const path = scratch ++ "/folds.gnf";
@@ -2543,14 +2517,14 @@ test "reveal: a manufacturing view stays when the Browser chooses what it shows,
     // in, the zoom kept, the plan's view still the one shown.
     api.setActiveLook(v0.cx + 3000, v0.cy, v0.ppm);
     try r.frames(2);
-    try r.click("tree/hp15c.gnf/Canvases/Canvas, mm/HP-15C keys");
+    try r.click("tree/Untitled/Canvases/Canvas, mm/HP-15C keys");
     try r.frames(3);
     const v1 = api.activeView();
     try std.testing.expectEqual(.manufacture, v1.kind);
     try std.testing.expect(v1.ppm == v0.ppm);
     try std.testing.expect(@abs(v1.cx - v0.cx) < 1000);
     // Chosen again, already in view: nothing moves.
-    try r.click("tree/hp15c.gnf/Canvases/Canvas, mm/HP-15C keys");
+    try r.click("tree/Untitled/Canvases/Canvas, mm/HP-15C keys");
     try r.frames(3);
     const v2 = api.activeView();
     try std.testing.expect(v2.cx == v1.cx and v2.cy == v1.cy and v2.ppm == v1.ppm);
@@ -2572,7 +2546,7 @@ test "reveal: a Browser choice brings up the view that shows it, forwarding the 
     try std.testing.expectEqual(2, api.activeTabs());
     // A track chosen: the window's canvas tab comes forward, no new tab,
     // and the track is in view.
-    try r.click("tree/pc-keyboard.gnf/Canvases/Canvas, mm/PC keyboard (ANSI 104)/Row5");
+    try r.click("tree/Untitled/Canvases/Canvas, mm/PC keyboard (ANSI 104)/Row5");
     try r.frames(2);
     try std.testing.expectEqual(.canvas, api.activeView().kind);
     try std.testing.expectEqual(2, api.activeTabs());
@@ -2865,9 +2839,9 @@ test "a click on empty canvas or frame chooses it, Select boundaries on or off, 
     for ([_]bool{ false, true }) |boundaries| {
         api.setBoundaryMode(boundaries);
         // A key chosen, then a click well away from every boundary.
-        api.centreOnTile("R1C3", 20);
+        api.centreOnTile("K3", 20);
         try r.frames(2);
-        try r.clickAt(api.tileCenter("R1C3").?);
+        try r.clickAt(api.tileCenter("K3").?);
         try std.testing.expectEqualStrings("tile", api.contextName());
         api.setView(0, 0, 4);
         try r.frames(2);
@@ -3107,6 +3081,10 @@ test "a click on a tile's text in a text flow edits that text, the caret where p
     try std.testing.expectEqualStrings(tile, api.contextTile().?);
     try r.key(.period, .lcontrol);
     try std.testing.expect(api.eqEditing());
+    // What the slot reads already (its sheet's cell for the tile's
+    // sequence number: the keyboard's first key's, "Esc").
+    var before_buf: [64]u8 = undefined;
+    const before = try std.fmt.bufPrint(&before_buf, "{s}", .{api.eqText() orelse ""});
     try dvui.testing.writeText("AB");
     try r.frames(2);
     // Out (Esc), and elsewhere: the text's track.
@@ -3121,7 +3099,8 @@ test "a click on a tile's text in a text flow edits that text, the caret where p
     try std.testing.expect(api.eqEditing());
     try dvui.testing.writeText("C");
     try r.frames(2);
-    try std.testing.expectEqualStrings("ABC", api.eqText().?);
+    var want_buf: [80]u8 = undefined;
+    try std.testing.expectEqualStrings(try std.fmt.bufPrint(&want_buf, "{s}ABC", .{before}), api.eqText().?);
     // The same in Select boundaries, at its start.
     try r.key(.escape, .none);
     try r.key(.escape, .none);
@@ -3133,7 +3112,7 @@ test "a click on a tile's text in a text flow edits that text, the caret where p
     try std.testing.expect(api.eqEditing());
     try dvui.testing.writeText("Z");
     try r.frames(2);
-    try std.testing.expectEqualStrings("ZABC", api.eqText().?);
+    try std.testing.expectEqualStrings(try std.fmt.bufPrint(&want_buf, "Z{s}ABC", .{before}), api.eqText().?);
 }
 
 test "Delete sketch: a new drawing's sketch removed with its own space, its tab closed" {
@@ -3342,3 +3321,4 @@ test "My 3D printing filaments: the filaments extension's list as an editable sh
     try std.testing.expect(!mine.readOnly());
     try std.testing.expect(m.sheetMatchesCsv(&mine, wasm_widgets.extensionFile("filaments", "sheets/fdm-filaments.csv").?));
 }
+

@@ -11896,8 +11896,24 @@ pub fn handler(comptime name: []const u8, f: *const fn (arg: i32) void) ButtonHa
     return .{ .action = comptime kact(name), .run = f };
 }
 
+/// A button whose action is the app's own (its key's, in `runAction`).
+fn keyHandler(comptime name: []const u8) ButtonHandler {
+    return handler(name, struct {
+        fn f(arg: i32) void {
+            _ = runAction(.{ .action = comptime kact(name), .arg = arg });
+        }
+    }.f);
+}
+
 /// The window shell's buttons: views and tabs, the ribbon, dialogs, the project, tools.
 const handlers_shell = [_]ButtonHandler{
+    // Part Design's tools and the 3D view's planes: their keys' actions.
+    keyHandler("tool.pad"),
+    keyHandler("tool.pocket"),
+    keyHandler("tool.round-edges"),
+    keyHandler("view.cut-plane"),
+    keyHandler("view.reference-plane"),
+    keyHandler("view.project-plane"),
     handler("problem.fix", struct {
         fn f(arg: i32) void {
             const pm = problem_menu orelse return;
