@@ -167,38 +167,6 @@ fn readTrailer(version: u16, p: []const u8) ?Trailer {
     };
 }
 
-/// A file as this history last wrote or opened it, to append to it and to
-/// notice when someone else has.
-pub const FileState = struct {
-    len: u64,
-    /// Where its last trailer block starts, and that trailer's checksum.
-    trailer_at: u64 = 0,
-    trailer_crc: u32 = 0,
-    /// The log's length it holds.
-    entries: usize = 0,
-    /// False after folding (the checkpoint moved) or a damaged tail: the
-    /// next write is the whole file.
-    appendable: bool = true,
-    /// It holds steps after its last save (autosaved, or from a run that
-    /// never saved them).
-    unsaved: bool = false,
-};
-
-/// Bytes to write, from `History.prepareWrite`.
-pub const Write = struct {
-    bytes: []u8,
-    /// Append at this offset of the file as it is; null: write the whole
-    /// file afresh.
-    at: ?u64,
-    next: FileState,
-    save: bool,
-
-    pub fn deinit(w: *Write, gpa: Allocator) void {
-        gpa.free(w.bytes);
-        w.* = undefined;
-    }
-};
-
 pub const WriteKind = enum {
     /// The document as it is becomes the saved one.
     save,
@@ -208,12 +176,12 @@ pub const WriteKind = enum {
 };
 
 pub const WriteError = Error || error{
-    /// An autosave would have to write the whole file, and the saved state
-    /// is no longer in the history to write it: only a save can.
+    /// An autosave needs the saved state, and it is no longer in the
+    /// history to write it: only a save can.
     SavedStateLost,
 };
 
-fn appendSegment(gpa: Allocator, out: *std.ArrayList(u8), base: u64, previous: u32, who: Writer, now: i64, first: usize, entries: []const Entry, log_len: usize, saved: bool, views: []const u8, h: *const History) Allocator.Error!struct { at: u64, crc: u32 } {
+fn appendSegment(gpa: Allocator, out: *std.ArrayList(u8), previous: u32, who: Writer, now: i64, first: usize, entries: []const Entry, log_len: usize, saved: bool, views: []const u8, h: *const History) Allocator.Error!u32 {
     const at = out.items.len;
     const seg: Segment = .{ .writer = who.id, .device = who.device, .time = now, .tool = who.tool, .first = first, .entries = entries, .views = views, .read_only = h.read_only, .title = h.title, .description = h.description };
     const payload = try native.encodeValue(gpa, Segment, seg);
@@ -221,7 +189,7 @@ fn appendSegment(gpa: Allocator, out: *std.ArrayList(u8), base: u64, previous: u
     try native.appendBlock(gpa, out, segment_block, segment_version, payload);
     const block = out.items[at..];
     const t = trailerBytes(.{
-        .segment_at = base + at,
+        .segment_at = at,
         .segment_len = block.len,
         .segment_crc = native.checksum(block),
         .previous = previous,
@@ -229,110 +197,28 @@ fn appendSegment(gpa: Allocator, out: *std.ArrayList(u8), base: u64, previous: u
         .saved = saved,
         .writer = who.id,
     });
-    const t_at = out.items.len;
     try native.appendBlock(gpa, out, trailer_block, segment_version, &t);
-    return .{ .at = base + t_at, .crc = native.checksum(&t) };
+    return native.checksum(&t);
 }
 
-/// What to write to keep the file up to date: a segment to append when the
-/// file is as this history last left it, else the whole file. `fresh`
-/// asks for the whole file whatever the state (Save As, or a file someone
-/// else changed). Hand the result to `wrote` once it is written.
-pub fn prepareWrite(h: *const History, gpa: Allocator, who: Writer, now: i64, kind: WriteKind, fresh: bool) WriteError!Write {
-    const save = kind == .save;
+/// The document as a whole file of segments (the recovery log's form):
+/// the checkpoint, then the saved log, then (for an autosave) the unsaved
+/// steps after it. From `gpa`.
+pub fn prepareWrite(h: *const History, gpa: Allocator, who: Writer, now: i64, kind: WriteKind) WriteError![]u8 {
     const log = h.log.items;
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
-    if (!fresh) if (h.file) |f| if (f.appendable) {
-        const first = @min(h.stable, f.entries);
-        const t = try appendSegment(gpa, &out, f.len, f.trailer_crc, who, now, first, log[first..], log.len, save, h.views, h);
-        const len = f.len + out.items.len;
-        return .{
-            .bytes = try out.toOwnedSlice(gpa),
-            .at = f.len,
-            .next = .{ .len = len, .trailer_at = t.at, .trailer_crc = t.crc, .entries = log.len, .unsaved = !save },
-            .save = save,
-        };
-    };
-    // The whole file: the checkpoint, then the saved log, then (for an
-    // autosave) the unsaved steps after it.
-    const saved_len: usize = if (save) log.len else h.savedInLog() orelse return error.SavedStateLost;
+    const saved_len: usize = if (kind == .save) log.len else h.savedInLog() orelse return error.SavedStateLost;
     try out.appendSlice(gpa, h.checkpoint);
-    var t = try appendSegment(gpa, &out, 0, 0, who, now, 0, log[0..saved_len], saved_len, true, h.views, h);
-    if (saved_len < log.len) t = try appendSegment(gpa, &out, 0, t.crc, who, now, saved_len, log[saved_len..], log.len, false, h.views, h);
-    const len = out.items.len;
-    return .{
-        .bytes = try out.toOwnedSlice(gpa),
-        .at = null,
-        .next = .{ .len = len, .trailer_at = t.at, .trailer_crc = t.crc, .entries = log.len, .unsaved = saved_len < log.len },
-        .save = save,
-    };
-}
-
-/// What to write to drop the unsaved steps a file holds (the user chose
-/// not to save them): a segment putting the log back as saved, marked as
-/// the save. Null when the file holds none. The history itself is left as
-/// it is; hand the result to `wroteDiscard` once it is written.
-pub fn prepareDiscard(h: *const History, gpa: Allocator, who: Writer, now: i64) WriteError!?Write {
-    const f = h.file orelse return null;
-    if (!f.unsaved) return null;
-    const saved_len = h.savedInLog() orelse return error.SavedStateLost;
-    const log = h.log.items;
-    var out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(gpa);
-    var at: ?u64 = null;
-    var t: @TypeOf(try appendSegment(gpa, &out, 0, 0, who, now, 0, &.{}, 0, true, h.views, h)) = undefined;
-    if (f.appendable) {
-        const first = @min(h.stable, f.entries, saved_len);
-        t = try appendSegment(gpa, &out, f.len, f.trailer_crc, who, now, first, log[first..saved_len], saved_len, true, h.views, h);
-        at = f.len;
-    } else {
-        try out.appendSlice(gpa, h.checkpoint);
-        t = try appendSegment(gpa, &out, 0, 0, who, now, 0, log[0..saved_len], saved_len, true, h.views, h);
-    }
-    const len = (at orelse 0) + out.items.len;
-    return .{
-        .bytes = try out.toOwnedSlice(gpa),
-        .at = at,
-        .next = .{ .len = len, .trailer_at = t.at, .trailer_crc = t.crc, .entries = saved_len },
-        .save = false,
-    };
-}
-
-/// Records that `w`, from `prepareDiscard`, was written.
-pub fn wroteDiscard(h: *History, w: *const Write) void {
-    h.file = w.next;
-    h.stable = @min(h.stable, w.next.entries);
-}
-
-/// Whether the log has changed since the file was last written.
-pub fn changedSinceWrite(h: *const History) bool {
-    const f = h.file orelse return h.log.items.len > 0;
-    return h.stable != h.log.items.len or f.entries != h.log.items.len;
-}
-
-/// Records that `w` was written.
-pub fn wrote(h: *History, w: *const Write) void {
-    h.file = w.next;
-    h.stable = h.log.items.len;
-    if (w.save) h.markSaved();
-}
-
-/// Whether the file's bytes are as this history last wrote or opened them:
-/// false when another run (or anything else) has written to it since.
-pub fn fileIsAsLeft(h: *const History, bytes: []const u8) bool {
-    const f = h.file orelse return false;
-    if (bytes.len != f.len) return false;
-    if (f.trailer_at == 0) return true;
-    const b = native.readBlock(bytes, @intCast(f.trailer_at)) catch return false;
-    return std.mem.eql(u8, &b.kind, &trailer_block) and b.end == bytes.len and native.checksum(b.payload) == f.trailer_crc;
+    const crc = try appendSegment(gpa, &out, 0, who, now, 0, log[0..saved_len], saved_len, true, h.views, h);
+    if (saved_len < log.len) _ = try appendSegment(gpa, &out, crc, who, now, saved_len, log[saved_len..], log.len, false, h.views, h);
+    return out.toOwnedSlice(gpa);
 }
 
 /// The document as a whole file, saved: the checkpoint and the whole log.
 /// Allocated from `gpa`.
 pub fn fileBytes(h: *const History, gpa: Allocator, who: Writer, now: i64) WriteError![]u8 {
-    const w = try prepareWrite(h, gpa, who, now, .save, true);
-    return w.bytes;
+    return prepareWrite(h, gpa, who, now, .save);
 }
 
 /// Unsaved work found on opening: the segments after the last save.
@@ -372,8 +258,6 @@ pub const Opened = struct {
         h.redo.clearRetainingCapacity();
         try h.rebuild(&o.model);
         h.markSaved();
-        h.stable = 0;
-        if (h.file) |*f| f.appendable = false;
         o.unsaved = null;
     }
 };
@@ -398,7 +282,6 @@ pub fn openFile(gpa: Allocator, bytes: []const u8) Error!Opened {
     var pending: ?Segment = null;
     var pending_at: usize = 0;
     var previous: u32 = 0;
-    var file: FileState = .{ .len = i, .appendable = false };
     var saved_log: []const Entry = &.{};
     var unsaved: ?Unsaved = null;
     var views: []const u8 = &.{};
@@ -451,25 +334,20 @@ pub fn openFile(gpa: Allocator, bytes: []const u8) Error!Opened {
             } else {
                 unsaved = .{ .entries = n_entries, .writer = seg.writer, .device = seg.device, .time = seg.time };
             }
-            file = .{ .len = b.end, .trailer_at = i, .trailer_crc = previous, .appendable = true };
         }
         i = b.end;
     }
     // A segment with no trailer after it never finished being written.
     if (pending != null) damaged = true;
-    if (damaged) file.appendable = false;
-    file.entries = h.log.items.len;
-    file.unsaved = unsaved != null;
     var m = try native.decode(gpa, h.checkpoint);
     errdefer m.deinit();
     // An older kind of file brought up to date: its checkpoint written
     // again, so undo starts from it (what the upgrade made, IDs among it,
-    // is made once), and the file is written whole at the next save.
+    // is made once).
     if (m.upgraded) {
         gpa.free(h.checkpoint);
         h.checkpoint = try native.encode(gpa, &m);
         m.upgraded = false;
-        file.appendable = false;
     }
     var max_step: u32 = 0;
     for (h.log.items) |*e| {
@@ -479,8 +357,6 @@ pub fn openFile(gpa: Allocator, bytes: []const u8) Error!Opened {
     m.revision = 1;
     h.next_step = max_step + 1;
     h.saved = .{ .len = saved_log.len, .last = if (saved_log.len > 0) saved_log[saved_log.len - 1].step else 0 };
-    h.file = file;
-    h.stable = h.log.items.len;
     h.read_only = meta.read_only;
     try h.setMeta(meta.title, meta.description);
     return .{ .model = m, .history = h, .damaged = damaged, .unsaved = unsaved, .saved_log = saved_log, .views = views };
@@ -525,17 +401,6 @@ pub fn archiveBytes(h: *const History, m: *const Model, gpa: Allocator) Allocato
 const test_writer: Writer = .{ .id = @splat(7), .device = "test", .tool = "test" };
 const other_writer: Writer = .{ .id = @splat(9), .device = "elsewhere", .tool = "test" };
 
-/// Writes `w` into `file` as an app would: appended, or the whole file.
-fn testWrite(gpa: Allocator, file: *std.ArrayList(u8), w: *const Write) !void {
-    if (w.at) |at| {
-        try testing.expectEqual(file.items.len, at);
-        try file.appendSlice(gpa, w.bytes);
-    } else {
-        file.clearRetainingCapacity();
-        try file.appendSlice(gpa, w.bytes);
-    }
-}
-
 test "a saved document reopens with its history: undo reaches back past the save" {
     const gpa = testing.allocator;
     var m: Model = .init(gpa);
@@ -549,10 +414,9 @@ test "a saved document reopens with its history: undo reaches back past the save
     _ = try h.do(&m, .addArt, .{ c, .{ .name = "first", .at = .{ .x = 1, .y = 2 }, .shapes = &.{} } });
     try h.do(&m, .moveArt, .{ c, 0, .{ .x = 2, .y = 2 } });
     try testing.expect(h.isDirty());
-    var w = try prepareWrite(&h, gpa, test_writer, 1, .save, false);
-    defer w.deinit(gpa);
-    try testing.expectEqual(null, w.at);
-    wrote(&h, &w);
+    const w = try prepareWrite(&h, gpa, test_writer, 1, .save);
+    defer gpa.free(w);
+    h.markSaved();
     try testing.expect(!h.isDirty());
     // Undoing below the save point is unsaved; redoing back to it is not.
     _ = try h.undo(&m);
@@ -560,7 +424,7 @@ test "a saved document reopens with its history: undo reaches back past the save
     _ = try h.redoStep(&m);
     try testing.expect(!h.isDirty());
 
-    var o = try openFile(gpa, w.bytes);
+    var o = try openFile(gpa, w);
     defer o.model.deinit();
     defer o.history.deinit();
     try testing.expect(!o.damaged);
@@ -595,104 +459,12 @@ test "a torn end of the file is dropped, and the checkpoint still opens" {
     defer o.model.deinit();
     defer o.history.deinit();
     try testing.expect(o.damaged);
-    try testing.expect(!o.history.file.?.appendable);
     try testing.expectEqual(0, o.model.panels.items[c].art.items.len);
     // A damaged checkpoint cannot open at all.
     const bad = try gpa.dupe(u8, bytes);
     defer gpa.free(bad);
     bad[native.magic.len + 20] ^= 1;
     try testing.expectError(error.BadChecksum, openFile(gpa, bad));
-}
-
-test "autosaves append unsaved steps; undo then edit appends a segment that replaces the log's tail" {
-    const gpa = testing.allocator;
-    var m: Model = .init(gpa);
-    defer m.deinit();
-    _ = try m.startCanvas(.mm);
-    const c = try m.addPanel("Panel", 200, 200);
-    var h: History = .init(gpa);
-    defer h.deinit();
-    try h.reset(&m);
-    var file: std.ArrayList(u8) = .empty;
-    defer file.deinit(gpa);
-
-    _ = try h.do(&m, .addArt, .{ c, .{ .name = "a", .at = .{ .x = 1, .y = 2 }, .shapes = &.{} } });
-    {
-        var w = try prepareWrite(&h, gpa, test_writer, 1, .save, false);
-        defer w.deinit(gpa);
-        try testWrite(gpa, &file, &w);
-        wrote(&h, &w);
-    }
-    _ = try h.do(&m, .addArt, .{ c, .{ .name = "b", .at = .{ .x = 3, .y = 4 }, .shapes = &.{} } });
-    _ = try h.do(&m, .addArt, .{ c, .{ .name = "c", .at = .{ .x = 5, .y = 6 }, .shapes = &.{} } });
-    {
-        var w = try prepareWrite(&h, gpa, test_writer, 2, .autosave, false);
-        defer w.deinit(gpa);
-        try testing.expect(w.at != null);
-        try testWrite(gpa, &file, &w);
-        wrote(&h, &w);
-    }
-    try testing.expect(h.isDirty());
-    try testing.expect(fileIsAsLeft(&h, file.items));
-    // Undo "c" and add "d" instead: the next segment starts at "c".
-    _ = try h.undo(&m);
-    _ = try h.do(&m, .addArt, .{ c, .{ .name = "d", .at = .{ .x = 7, .y = 8 }, .shapes = &.{} } });
-    {
-        var w = try prepareWrite(&h, gpa, test_writer, 3, .autosave, false);
-        defer w.deinit(gpa);
-        try testing.expect(w.at != null);
-        try testWrite(gpa, &file, &w);
-        wrote(&h, &w);
-    }
-
-    // Opened elsewhere (a crash, say): the unsaved steps come back, and can
-    // be discarded back to the save.
-    var o = try openFile(gpa, file.items);
-    defer o.model.deinit();
-    defer o.history.deinit();
-    try testing.expect(!o.damaged);
-    const art = o.model.panels.items[c].art.items;
-    try testing.expectEqual(3, art.len);
-    try testing.expectEqualStrings("d", art[2].name);
-    try testing.expect(o.unsaved != null);
-    try testing.expectEqualStrings("test", o.unsaved.?.device);
-    try testing.expect(o.history.isDirty());
-    try o.discardUnsaved();
-    try testing.expectEqual(1, o.model.panels.items[c].art.items.len);
-    try testing.expect(!o.history.isDirty());
-    // The file still holds the discarded steps: the next write is whole.
-    var w = try prepareWrite(&o.history, gpa, other_writer, 4, .autosave, false);
-    defer w.deinit(gpa);
-    try testing.expectEqual(null, w.at);
-}
-
-test "another writer's append is noticed before writing" {
-    const gpa = testing.allocator;
-    var m: Model = .init(gpa);
-    defer m.deinit();
-    _ = try m.startCanvas(.mm);
-    const c = try m.addPanel("Panel", 200, 200);
-    var h: History = .init(gpa);
-    defer h.deinit();
-    try h.reset(&m);
-    var file: std.ArrayList(u8) = .empty;
-    defer file.deinit(gpa);
-    var w = try prepareWrite(&h, gpa, test_writer, 1, .save, false);
-    try testWrite(gpa, &file, &w);
-    wrote(&h, &w);
-    w.deinit(gpa);
-    try testing.expect(fileIsAsLeft(&h, file.items));
-
-    // The other run opens it, edits and saves.
-    var o = try openFile(gpa, file.items);
-    defer o.model.deinit();
-    defer o.history.deinit();
-    _ = try o.history.do(&o.model, .addArt, .{ c, .{ .name = "theirs", .at = .{ .x = 0, .y = 0 }, .shapes = &.{} } });
-    var w2 = try prepareWrite(&o.history, gpa, other_writer, 2, .save, false);
-    defer w2.deinit(gpa);
-    try testing.expect(w2.at != null);
-    try testWrite(gpa, &file, &w2);
-    try testing.expect(!fileIsAsLeft(&h, file.items));
 }
 
 test "past the limits the oldest steps fold into the checkpoint" {
@@ -729,41 +501,6 @@ test "past the limits the oldest steps fold into the checkpoint" {
     var back = try native.decode(gpa, h.checkpoint);
     defer back.deinit();
     try testing.expectEqual(9, back.panels.items[c].art.items[0].at.x);
-}
-
-test "not saving drops the autosaved steps from the file" {
-    const gpa = testing.allocator;
-    var m: Model = .init(gpa);
-    defer m.deinit();
-    _ = try m.startCanvas(.mm);
-    const c = try m.addPanel("Panel", 200, 200);
-    var h: History = .init(gpa);
-    defer h.deinit();
-    try h.reset(&m);
-    var file: std.ArrayList(u8) = .empty;
-    defer file.deinit(gpa);
-    _ = try h.do(&m, .addArt, .{ c, .{ .name = "kept", .at = .{ .x = 1, .y = 2 }, .shapes = &.{} } });
-    var w = try prepareWrite(&h, gpa, test_writer, 1, .save, false);
-    try testWrite(gpa, &file, &w);
-    wrote(&h, &w);
-    w.deinit(gpa);
-    try testing.expectEqual(null, try prepareDiscard(&h, gpa, test_writer, 2));
-    _ = try h.do(&m, .addArt, .{ c, .{ .name = "dropped", .at = .{ .x = 3, .y = 4 }, .shapes = &.{} } });
-    w = try prepareWrite(&h, gpa, test_writer, 2, .autosave, false);
-    try testWrite(gpa, &file, &w);
-    wrote(&h, &w);
-    w.deinit(gpa);
-    try testing.expect(!changedSinceWrite(&h));
-    var d = (try prepareDiscard(&h, gpa, test_writer, 3)).?;
-    defer d.deinit(gpa);
-    try testWrite(gpa, &file, &d);
-    wroteDiscard(&h, &d);
-    try testing.expect(fileIsAsLeft(&h, file.items));
-    var o = try openFile(gpa, file.items);
-    defer o.model.deinit();
-    defer o.history.deinit();
-    try testing.expectEqual(null, o.unsaved);
-    try testing.expectEqual(1, o.model.panels.items[c].art.items.len);
 }
 
 test "style edits undo and redo, and survive saving and reopening" {
@@ -895,24 +632,17 @@ test "the app's views go with each segment, and the last intact one's come back"
     try h.reset(&m);
     _ = try h.do(&m, .startCanvas, .{.mm});
     h.views = "first";
-    var w = try prepareWrite(&h, gpa, test_writer, 1, .save, true);
-    var file: std.ArrayList(u8) = .empty;
-    defer file.deinit(gpa);
-    try file.appendSlice(gpa, w.bytes);
-    wrote(&h, &w);
-    gpa.free(w.bytes);
-    // An append with other views: they are the ones read back.
+    h.markSaved();
+    // Unsaved steps with other views: they are the ones read back.
     _ = try h.do(&m, .setCanvasUnits, .{.inch});
     h.views = "second";
-    w = try prepareWrite(&h, gpa, test_writer, 2, .autosave, false);
-    try testing.expect(w.at != null);
-    try file.appendSlice(gpa, w.bytes);
-    wrote(&h, &w);
-    gpa.free(w.bytes);
-    var o = try openFile(gpa, file.items);
+    const w = try prepareWrite(&h, gpa, test_writer, 2, .autosave);
+    defer gpa.free(w);
+    var o = try openFile(gpa, w);
     defer o.model.deinit();
     defer o.history.deinit();
     try testing.expectEqualStrings("second", o.views);
+    try testing.expect(o.unsaved != null);
 }
 
 test "a read-only file says so when opened; a file with no flag is writable" {
@@ -923,18 +653,18 @@ test "a read-only file says so when opened; a file with no flag is writable" {
     defer h.deinit();
     try h.reset(&m);
     _ = try h.do(&m, .startCanvas, .{.mm});
-    var w = try prepareWrite(&h, gpa, test_writer, 1, .save, true);
+    var w = try prepareWrite(&h, gpa, test_writer, 1, .save);
     {
-        defer gpa.free(w.bytes);
-        var o = try openFile(gpa, w.bytes);
+        defer gpa.free(w);
+        var o = try openFile(gpa, w);
         defer o.model.deinit();
         defer o.history.deinit();
         try testing.expect(!o.history.read_only);
     }
     h.read_only = true;
-    w = try prepareWrite(&h, gpa, test_writer, 2, .save, true);
-    defer gpa.free(w.bytes);
-    var o = try openFile(gpa, w.bytes);
+    w = try prepareWrite(&h, gpa, test_writer, 2, .save);
+    defer gpa.free(w);
+    var o = try openFile(gpa, w);
     defer o.model.deinit();
     defer o.history.deinit();
     try testing.expect(o.history.read_only);
@@ -950,16 +680,16 @@ test "a file's title and description: written with its segments, read back, and 
     _ = try h.do(&m, .startCanvas, .{.mm});
     try h.setMeta("Eddy", "A 6 HP Eurorack panel");
     h.read_only = true;
-    const w = try prepareWrite(&h, gpa, test_writer, 1, .save, true);
-    defer gpa.free(w.bytes);
-    var o = try openFile(gpa, w.bytes);
+    const w = try prepareWrite(&h, gpa, test_writer, 1, .save);
+    defer gpa.free(w);
+    var o = try openFile(gpa, w);
     defer o.model.deinit();
     defer o.history.deinit();
     try testing.expectEqualStrings("Eddy", o.history.title);
     try testing.expectEqualStrings("A 6 HP Eurorack panel", o.history.description);
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
-    const meta = readMeta(arena.allocator(), w.bytes).?;
+    const meta = readMeta(arena.allocator(), w).?;
     try testing.expect(meta.read_only);
     try testing.expectEqualStrings("Eddy", meta.title);
     try testing.expectEqualStrings("A 6 HP Eurorack panel", meta.description);

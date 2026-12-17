@@ -60,6 +60,8 @@ The owner: a single file someone can use without unpacking is worth having, and 
 
 ## The `.gnf` format and undo (built)
 
+> 2026-12-17: superseded for documents, which are ZIP archives with no history (below). The segment form here survives only as the recovery log's content, always written whole (no appended segments).
+
 - A checkpoint (the document encoded at a point) followed by an operation log. Undo history is kept in the file, so undo still works after reopening.
 - A save normally **appends a segment** (the steps since the last write, then a trailer with checksums); it writes the whole file only when it has to (Save as, or a file changed elsewhere), beside it first and renamed over it, so there is never half a file.
 - Past a history limit the oldest steps are folded into the checkpoint and can no longer be undone. `graven compact` folds them on demand; `graven dump` shows the document (`--log` adds the segments and steps).
