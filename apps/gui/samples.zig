@@ -1818,10 +1818,6 @@ pub fn loadSequenceSample() void {
 
 pub var sample_nameplate = false;
 
-/// A starter made by the samples' step this frame: kept in the project's
-/// folder once it is made.
-pub var keep_part_after_samples = false;
-
 /// GRAVEN_SAMPLE=money: Starward Estates' credit notes (the guide's money
 /// chapter): a 120 × 60 mm note with its value large in the middle over a
 /// band in its colour (a colour slot, "tint"), and a note sheet of seven

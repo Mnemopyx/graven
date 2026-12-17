@@ -82,10 +82,6 @@ pub const testing_api = struct {
     pub fn view3dOn() bool {
         return app.vl.views[app.vl.active].solid;
     }
-    /// The open project's folder, if any.
-    pub fn projectDir() ?[]const u8 {
-        return app.project_dir;
-    }
     /// How many windows (splits) the view area has.
     pub fn windowCount() usize {
         var n: usize = 0;

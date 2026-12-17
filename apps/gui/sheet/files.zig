@@ -191,15 +191,14 @@ pub fn newWorksheet() void {
     addSheet();
 }
 
-/// A new workbook in the project, its first sheet chosen and open, kept in
-/// the project's folder as `book-n.gnf`.
+/// A new workbook (a document of sheets alone), its first sheet chosen and
+/// open.
 pub fn newWorkbook() void {
     app.newPart(.mm);
     doc.state.model.workbook = true;
     app.namePartAs("Book");
     doc.hist.reset(&doc.state.model) catch {};
     addSheet();
-    app.keepPartInProject(null);
 }
 
 fn addSheet() void {
@@ -405,22 +404,11 @@ pub fn importXlsx(path: []const u8) void {
         });
         return;
     };
-    const new_book = !doc.state.model.workbook and app.project_dir != null and !@import("builtin").is_test;
-    if (new_book) {
-        app.newPart(.mm);
-        doc.state.model.workbook = true;
-        app.namePartAs("Book");
-        doc.hist.reset(&doc.state.model) catch {};
-    }
-    const in = layout.xlsx_sheets.read(aa, &doc.state.model, bytes) catch return;
+        const in = layout.xlsx_sheets.read(aa, &doc.state.model, bytes) catch return;
     var first: ?layout.model.ObjectId = null;
     for (in.grids) |g| {
         const id = app.act(.addWorksheetGrid, .{ g.name, g.cols, g.texts, g.merges, g.props, g.facets }) catch continue;
         if (first == null) first = id;
-    }
-    if (new_book) {
-        doc.hist.reset(&doc.state.model) catch {};
-        app.keepPartInProject(std.fs.path.stem(path));
     }
     const id = first orelse {
         app.tell("That workbook has no worksheets. ");
@@ -430,7 +418,7 @@ pub fn importXlsx(path: []const u8) void {
     doc.sheet_sel = .{ .sheet = id, .row = 0, .col = 0 };
     showSheet(id);
     var notes: std.ArrayList(u8) = .empty;
-    notes.print(aa, "Imported {d} sheet{s}{s}. ", .{ in.grids.len, if (in.grids.len == 1) "" else "s", if (new_book) " as a new workbook" else "" }) catch {};
+    notes.print(aa, "Imported {d} sheet{s}. ", .{ in.grids.len, if (in.grids.len == 1) "" else "s" }) catch {};
     if (in.renamed > 0) notes.print(aa, "{d} renamed so formulas can name them. ", .{in.renamed}) catch {};
     if (in.hidden > 0) notes.print(aa, "{d} hidden there, shown here. ", .{in.hidden}) catch {};
     if (in.array_formulas > 0) notes.print(aa, "{d} array formula{s} kept as values. ", .{ in.array_formulas, if (in.array_formulas == 1) "" else "s" }) catch {};

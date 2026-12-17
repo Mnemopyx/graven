@@ -42,9 +42,6 @@ pub const unfinished = [_]Entry{
     // Path divisions.
     .{ .prefix = "sketch.divide", .what = "Path divisions" },
     .{ .prefix = "wire.divide-path", .what = "Path divisions" },
-    // The project page's linked files.
-    .{ .prefix = "project.add-link", .what = "Linked project files" },
-    .{ .prefix = "project.fetch-links", .what = "Linked project files" },
     // Developer tools: never for testers, whatever is finished.
     .{ .prefix = "tools.inspector", .what = "Developer tool: object inspector" },
     // Blade-cutter processes (stage 3 after the first release).

@@ -276,15 +276,6 @@ pub fn build(b: *std.Build) void {
         .imports = &.{.{ .name = "graven_format_toml", .module = format_mods.toml }},
     });
 
-    // Projects: the top level, a folder with its project file (metadata,
-    // parts, files shipped and links to files fetched).
-    const project = b.addModule("graven_project", .{
-        .root_source_file = b.path("lib/project/root.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{.{ .name = "graven_config", .module = config }},
-    });
-
     // The local font source (installed fonts and the index cache), shared
     // by graven-fonts and Graven.
     const fonts_local = b.createModule(.{
@@ -311,7 +302,6 @@ pub fn build(b: *std.Build) void {
             .{ .name = "graven_fontsearch", .module = fontsearch },
             .{ .name = "graven_platform", .module = platform },
             .{ .name = "graven_glyphic", .module = glyphic },
-            .{ .name = "graven_project", .module = project },
         },
     });
 
@@ -330,7 +320,6 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "graven_fonts_folders", .module = fonts_folders },
                 .{ .name = "graven_fonts_local", .module = fonts_local },
                 .{ .name = "graven_platform", .module = platform },
-                .{ .name = "graven_project", .module = project },
             },
         }),
     });
@@ -406,7 +395,6 @@ pub fn build(b: *std.Build) void {
                         .{ .name = "dvui", .module = dvui_dep.module("dvui_sdl3") },
                         .{ .name = "graven_layout", .module = layout },
                         .{ .name = "graven_config", .module = config },
-                        .{ .name = "graven_project", .module = project },
                         .{ .name = "graven_fontsearch", .module = fontsearch },
                         .{ .name = "graven_fonts_local", .module = fonts_local },
                         .{ .name = "graven_fonts_folders", .module = fonts_folders },
@@ -452,7 +440,6 @@ pub fn build(b: *std.Build) void {
                     .{ .name = "dvui", .module = dvui_dep.module("dvui_testing") },
                     .{ .name = "graven_layout", .module = layout },
                     .{ .name = "graven_config", .module = config },
-                    .{ .name = "graven_project", .module = project },
                     .{ .name = "graven_fontsearch", .module = fontsearch },
                     .{ .name = "graven_fonts_local", .module = fonts_local },
                     .{ .name = "graven_fonts_folders", .module = fonts_folders },
@@ -497,7 +484,7 @@ pub fn build(b: *std.Build) void {
     const test_filter = b.option([]const u8, "test-filter", "Run only the library tests whose names contain this");
     const filters: []const []const u8 = if (test_filter) |f| b.dupeStrings(&.{f}) else &.{};
     // (zparades' own tests are in its repository.)
-    for ([_]*std.Build.Module{ geom, font, core, colour, sheet, ui_mod, format, format_mods.csv, format_mods.rtf, format_mods.toml, format_mods.svg, format_mods.stl, format_mods.threemf, format_mods.gerber, format_mods.native, format_mods.zip, format_mods.xlsx, format_mods.image, layout, config, project, fontsearch, richtext, fonts_local, fonts_folders, glyphic, platform }) |mod| {
+    for ([_]*std.Build.Module{ geom, font, core, colour, sheet, ui_mod, format, format_mods.csv, format_mods.rtf, format_mods.toml, format_mods.svg, format_mods.stl, format_mods.threemf, format_mods.gerber, format_mods.native, format_mods.zip, format_mods.xlsx, format_mods.image, layout, config, fontsearch, richtext, fonts_local, fonts_folders, glyphic, platform }) |mod| {
         test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = mod })).step);
     }
     // The GUI's window-free logic (hot edges' timing).

@@ -189,17 +189,13 @@ pub fn titleBar() ?dvui.App.Result {
             dvui.labelNoFmt(@src(), "Graven", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
         } else if (app.activeKind() == .settings) {
             dvui.labelNoFmt(@src(), "Settings", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
-        } else if (app.activeKind() == .home) {
-            // The project's home page: the project.
-            dvui.labelNoFmt(@src(), app.projectName(), .{}, .{ .font = app.styled(.theme(.body), app.project_dir == null), .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
-            dvui.labelNoFmt(@src(), "  —  Project", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
         } else {
             dvui.labelNoFmt(@src(), if (doc.state.file_name_set) doc.state.file_name else "Untitled", .{}, .{ .font = app.styled(.theme(.body), !doc.state.file_name_set), .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
             // Kept in sight: nothing will be written to it.
             if (doc.hist.read_only) dvui.labelNoFmt(@src(), " (read-only)", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
         }
-        if (app.activeKind() != .home and app.activeKind() != .settings) dvui.labelNoFmt(@src(), "  —  ", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
-        if (app.activeKind() == .home or app.activeKind() == .settings) {} else if (app.activeKind() == .sheet and sheetShownName() != null) {
+        if (app.activeKind() != .settings) dvui.labelNoFmt(@src(), "  —  ", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
+        if (app.activeKind() == .settings) {} else if (app.activeKind() == .sheet and sheetShownName() != null) {
             dvui.labelNoFmt(@src(), sheetShownName().?, .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
         } else if (app.openCanvas()) {
             var tb: [64]u8 = undefined;

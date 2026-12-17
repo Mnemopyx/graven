@@ -49,7 +49,6 @@ const usage =
     \\         The examples: graven export examples/hp15c.gnf hp15c.3mf
     \\       graven export --plan <name> [--font <file>] <document> [<folder>]
     \\         Writes a manufacturing plan's files into the folder (else "<document> <plan>"
-    \\         in the project's exports/ folder, or beside a document in no project
     \\         beside the document): each part's print as 3MF (what its FDM operations
     \\         make, in the plan's colours), and an SVG for each operation that cuts or
     \\         engraves a part (cuts as red hairlines, engravings filled), registered on the
@@ -75,7 +74,7 @@ const usage =
     \\       graven link-images <document>
     \\         Links a document's embedded images instead: each written into an images/
     \\         folder beside it (a file with the same bytes there is used as it is) and
-    \\         kept by path and SHA-256, as a part in a project keeps them.
+    \\         kept by path and SHA-256.
     \\       graven read-only on|off <document>
     \\         Marks a document read-only, or writable again. Graven opens a read-only
     \\         document, says so and lets it be changed in memory, but never writes over
@@ -1057,7 +1056,7 @@ fn writePlan(init: std.process.Init, m: *layout.Model, doc_path: []const u8, out
         for (m.plans.items) |p| std.debug.print("  {s}\n", .{p.name});
         std.process.exit(1);
     };
-    const dir = if (out_dir.len > 0) out_dir else try layout.produce.folder(a, doc_path, folders.projectOf(a, init.io, doc_path), plan);
+    const dir = if (out_dir.len > 0) out_dir else try layout.produce.folder(a, doc_path, plan);
     try std.Io.Dir.cwd().createDirPath(init.io, dir);
     var n: usize = 0;
     for (plan.parts) |pt| {

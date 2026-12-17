@@ -626,10 +626,10 @@ fn projectSpace(si: usize, key: u64) void {
 fn extExport(g: layout.model.Generated, gc: *GenCache) void {
     const s = gc.solid orelse return;
     const ar = dvui.currentWindow().arena();
-    const dir = app.project_dir orelse {
-        app.tell("Open or make a project first: STEP files are written into its exports folder. ");
+    const dir = std.fs.path.dirname(doc.file_path orelse {
+        app.tell("Save the document first: STEP files are written into an exports folder beside it. ");
         return;
-    };
+    }) orelse ".";
     const folder = std.fmt.allocPrint(ar, "{s}{c}exports", .{ dir, std.fs.path.sep }) catch return;
     std.Io.Dir.cwd().createDirPath(dvui.io, folder) catch {};
     const path = std.fmt.allocPrint(ar, "{s}{c}{s}.step", .{ folder, std.fs.path.sep, doc.state.model.nameOf(g) }) catch return;

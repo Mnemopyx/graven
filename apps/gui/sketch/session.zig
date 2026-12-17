@@ -270,7 +270,6 @@ pub fn newDrawing() void {
     if (app.canvas_prompt) {
         if (!app.project_open and !builtin.is_test and !app.createProject("Untitled project")) return;
         app.newPart(app.last_units);
-        app.keepPartInProject(null);
     }
     new_drawing = true;
     dvui.refresh(null, @src(), null);

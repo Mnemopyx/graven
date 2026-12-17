@@ -167,17 +167,6 @@ pub const action_defs = [_]A{
     .{ .name = "file.open" },
     // The current part closed (asked about when unsaved).
     .{ .name = "file.close-part" },
-    // The project: opened (its folder), saved (each part, then its file).
-    .{ .name = "file.open-project" },
-    .{ .name = "file.save-project" },
-    // The project's home page's buttons.
-    .{ .name = "project.new-part" },
-    .{ .name = "project.load-part" },
-    .{ .name = "project.reference-part" },
-    .{ .name = "project.add-file" },
-    .{ .name = "project.add-link" },
-    .{ .name = "project.fetch-links" },
-    .{ .name = "project.save-project" },
     .{ .name = "file.save" },
     // Developer mode (maturity.zig): unfinished features shown, or not.
     .{ .name = "tools.developer-mode" },
@@ -1665,7 +1654,6 @@ pub fn keyName(k: dvui.enums.Key) []const u8 {
         .space => "Space",
         .delete => "Del",
         .backspace => "Backspace",
-        .home => "Home",
         .end => "End",
         .page_up => "PgUp",
         .page_down => "PgDn",

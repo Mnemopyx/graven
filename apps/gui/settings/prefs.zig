@@ -16,13 +16,6 @@ pub fn general() void {
         if (controls.choice(layout.model.Units, "Units for new parts", &app.last_units, &names, 2)) app.tell("New parts start in the units chosen. ");
         controls.note("A part keeps its own units; this is what a new one starts in.", 3);
     }
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 4, .margin = .{ .y = 3 } });
-        defer row.deinit();
-        controls.rowName("Projects folder");
-        dvui.labelNoFmt(@src(), app.projectsFolderShown(dvui.currentWindow().arena()), .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.mono).larger(-1) });
-    }
-    controls.note("Where a new project's folder is made (files.projects_folder in the shared settings).", 5);
     controls.heading("Saving", 6);
     {
         const steps = [_]u32{ 2, 10, 30, 60, 300, 0 };

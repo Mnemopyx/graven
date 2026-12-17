@@ -20,7 +20,7 @@ pub fn ribbonConfiguration() ?[]const u8 {
     return switch (app.activeKind()) {
         .sheet => "sheet",
         .manufacture => "plan",
-        .home, .extension, .settings => null,
+        .extension, .settings => null,
         .canvas => if (doc.sketch_edit != null) "sketch" else if (flow_view.view.galleyShown()) "flow" else "canvas",
     };
 }

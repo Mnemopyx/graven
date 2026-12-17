@@ -185,7 +185,7 @@ pub fn planEditor(id: ObjectId) void {
     // Its own output: its parts' prints and its cutting and engraving
     // drawings, into its folder.
     app.keyButton(@src(), "write-files-for-this-plan", 0, .{ .expand = .horizontal, .id_extra = 105 });
-    app.propText("Folder", "{s}", .{layout.produce.folder(ar, doc.file_path, app.project_dir, p) catch ""}, 106);
+    app.propText("Folder", "{s}", .{layout.produce.folder(ar, doc.file_path, p) catch ""}, 106);
     // The active plan: the one the canvas's colours and a plain 3MF
     // export follow.
     if (m.active_plan == id) {
@@ -851,7 +851,7 @@ pub fn writePlanFiles(id: ObjectId) void {
     var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     defer arena.deinit();
     const a = arena.allocator();
-    const dir = layout.produce.folder(a, doc.file_path, app.project_dir, plan) catch return;
+    const dir = layout.produce.folder(a, doc.file_path, plan) catch return;
     std.Io.Dir.cwd().createDirPath(dvui.io, dir) catch {
         doc.state.status = std.fmt.bufPrint(&plan_write_status, "The folder {s} could not be made. ", .{dir}) catch "The folder could not be made. ";
         return;

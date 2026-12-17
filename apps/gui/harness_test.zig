@@ -1394,7 +1394,7 @@ test "a manufacturing plan made in the GUI: parts of materials, operations in or
     // plate (it prints nothing); Plan 1 a 3MF for each part.
     const io = std.testing.io;
     var dir_buf: [512]u8 = undefined;
-    const ex = try std.fmt.bufPrint(&dir_buf, "{s}/hp15c-plans ", .{api.projectDir() orelse scratch});
+    const ex = try std.fmt.bufPrint(&dir_buf, "{s}/hp15c-plans ", .{scratch});
     var pb: [640]u8 = undefined;
     const P = struct {
         fn at(b: []u8, base: []const u8, rest: []const u8) []const u8 {

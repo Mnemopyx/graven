@@ -9,7 +9,6 @@ const text_sample = @import("../text_sample.zig");
 const desktop = @import("../desktop.zig");
 const ghost_pane = @import("../ghost.zig");
 const settings_file = @import("../settings.zig");
-const graven_project = @import("graven_project");
 const history = layout.history;
 const locale = @import("../locale.zig");
 const fontwin = @import("../fontwin.zig");
@@ -28,7 +27,6 @@ const iconfile = @import("../iconfile.zig");
 const motd = @import("../motd.zig");
 const use_cases = @import("../use_cases.zig");
 const guides = @import("../guide.zig");
-const links = @import("../links.zig");
 const display = @import("../display.zig");
 const gpu = @import("../gpu.zig");
 const screen_profile = @import("../screen_profile.zig");
@@ -287,85 +285,6 @@ pub fn pickImageFile() ?usize {
     return importImageFile(path);
 }
 
-/// Linked images (the owner, 2026-12-04): a part in a project with a folder
-/// links its images, by path and SHA-256; a part in no project keeps them.
-/// For image file `path` (its `bytes`): where it is linked from, relative
-/// to the part's folder, and its hash; a file outside the project's folder
-/// is copied into its images/ folder first and listed in the project's
-/// files. Null: not in a project, so kept in the part.
-fn linkTarget(path: []const u8, bytes: []const u8) ?struct { path: []const u8, sha256: [64]u8 } {
-    const dir = app.project_dir orelse return null;
-    const a = dvui.currentWindow().arena();
-    const base_dir = partDir() orelse dir;
-    const abs = platform.absolutePath(dvui.io, a, path) orelse path;
-    const inside = std.mem.startsWith(u8, abs, dir) and abs.len > dir.len and (abs[dir.len] == '/' or abs[dir.len] == '\\');
-    var full: []const u8 = abs;
-    if (!inside) {
-        const images = std.fs.path.join(a, &.{ dir, "images" }) catch return null;
-        const w = layout.linked.writeOne(a, dvui.io, images, images, std.fs.path.basename(path), bytes) catch {
-            app.tell("The image could not be copied into the project's images folder. ");
-            return null;
-        };
-        full = std.fs.path.join(a, &.{ images, w.path }) catch return null;
-    }
-    const sha = layout.linked.put(bytes);
-    const rel = layout.linked.relative(a, base_dir, full) catch return null;
-    noteProjectImage(full, &sha);
-    return .{ .path = rel, .sha256 = sha };
-}
-
-/// The folder the open part's file is in (its links are relative to it).
-pub fn partDir() ?[]const u8 {
-    const fp = doc.file_path orelse return null;
-    const a = dvui.currentWindow().arena();
-    const abs = platform.absolutePath(dvui.io, a, fp) orelse fp;
-    return std.fs.path.dirname(abs);
-}
-
-/// Lists image `full` in the project's files (role image, hash pinned),
-/// unless it is there already.
-fn noteProjectImage(full: []const u8, sha256: []const u8) void {
-    if (!app.project_open) return;
-    const a = dvui.currentWindow().arena();
-    const rel = app.projectRelative(a, full);
-    for (app.project.files.items) |*f| if (std.mem.eql(u8, f.path, rel)) {
-        f.sha256 = app.project.own(sha256) catch f.sha256;
-        if (app.project_dir != null) _ = app.writeProjectFile();
-        return;
-    };
-    var kb: [64]u8 = undefined;
-    const key = app.project.own(graven_project.keyFrom(&kb, std.fs.path.stem(full))) catch return;
-    app.project.files.append(app.project.arena.allocator(), .{ .key = key, .path = app.project.own(rel) catch return, .role = .image, .sha256 = app.project.own(sha256) catch "" }) catch return;
-    if (app.project_dir != null) _ = app.writeProjectFile();
-}
-
-/// The open part's embedded images written into `<project>/images/` and
-/// linked from there, relative to `base_dir` (the part's folder): a part
-/// saved into a project. Each a step of its own.
-pub fn linkPartImages(base_dir: []const u8) void {
-    const dir = app.project_dir orelse return;
-    const a = dvui.currentWindow().arena();
-    const images = std.fs.path.join(a, &.{ dir, "images" }) catch return;
-    const list = layout.linked.writeOut(&doc.state.model, a, dvui.io, base_dir, images) catch {
-        app.tell("The part's images could not be written into the project's images folder. ");
-        return;
-    };
-    for (list) |l| {
-        switch (l.kind) {
-            .image_file => {
-                const id = doc.state.model.image_files.items[l.index].id;
-                app.act(.linkImageFile, .{ id, l.path, @as([]const u8, &l.sha256) }) catch continue;
-            },
-            .reference => {
-                const id = doc.state.model.spaces.items[l.space].images.items[l.index].id;
-                app.act(.linkImage, .{ l.space, id, l.path, @as([]const u8, &l.sha256) }) catch continue;
-            },
-        }
-        const full = std.fs.path.join(a, &.{ base_dir, l.path }) catch continue;
-        noteProjectImage(full, &l.sha256);
-    }
-}
-
 /// Linked images that could not be used on opening (missing, or changed
 /// since they were linked), shown until answered. Owned.
 pub var image_problems: std.ArrayList(ImageProblem) = .empty;
@@ -464,7 +383,6 @@ pub fn acceptChangedImages() void {
                 };
             },
         }
-        noteProjectImage(full, &sha);
     }
     clearImageProblems();
     app.tell("The changed images are used as their files are now (unsaved). ");
@@ -500,15 +418,6 @@ pub fn importImageFile(path: []const u8) ?usize {
     const tint: layout.art.Color = .{ .r = @intCast(sum[0] / seen), .g = @intCast(sum[1] / seen), .b = @intCast(sum[2] / seen) };
     const base = std.fs.path.basename(path);
     const stem = base[0 .. base.len - std.fs.path.extension(base).len];
-    // In a project, linked (the owner, 2026-12-04); else kept in the part.
-    if (linkTarget(path, bytes)) |ln| {
-        const ii = app.act(.addLinkedImageFile, .{ stem, ln.path, @as([]const u8, &ln.sha256), formatOf(bytes), @as(u32, @intCast(pw)), @as(u32, @intCast(ph)), tint, base }) catch {
-            app.tell("The image could not be linked. ");
-            return null;
-        };
-        app.tell(std.fmt.bufPrint(&app.status_buf, "Image linked from the project ({s}): choose it in an image fill. ", .{ln.path}) catch "Image linked from the project. ");
-        return ii;
-    }
     const ii = app.act(.addImageFile, .{ stem, bytes, formatOf(bytes), @as(u32, @intCast(pw)), @as(u32, @intCast(ph)), tint, base }) catch {
         app.tell("The image could not be kept. ");
         return null;
@@ -558,13 +467,7 @@ pub fn placeImage(path: []const u8) void {
         app.tell("The References layer could not be made. ");
         return;
     };
-    const ii = if (linkTarget(path, bytes)) |ln|
-        app.act(.addLinkedImage, .{ doc.shown_space, std.fs.path.basename(path), ln.path, @as([]const u8, &ln.sha256), formatOf(bytes), @as(u32, @intCast(pw)), @as(u32, @intCast(ph)), box, layer }) catch {
-            app.tell("The image could not be placed. ");
-            return;
-        }
-    else
-        app.act(.addImage, .{ doc.shown_space, std.fs.path.basename(path), bytes, formatOf(bytes), @intCast(pw), @intCast(ph), box, layer }) catch {
+    const ii = app.act(.addImage, .{ doc.shown_space, std.fs.path.basename(path), bytes, formatOf(bytes), @intCast(pw), @intCast(ph), box, layer }) catch {
             app.tell("The image could not be placed. ");
             return;
         };

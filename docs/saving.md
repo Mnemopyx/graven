@@ -1,5 +1,7 @@
 # What gets saved where
 
+> **2026-12-17 (Mnemopyx: remove every unused path):** folder projects are gone: no `graven-project.toml`, no project page, project files or links, no projects folder. One `.gnf` per running Graven holds everything it needs (images and STEP embedded, or linked beside it); exports go beside the document. The sections on projects below are history.
+
 How Graven decides what is saved together, what is saved separately, and in which formats: what was decided, when and by whom, what is built, and what is still open. Written 2026-12-04 and updated the same day with the owner's answers, from `docs/status.md`, the project memory, the code on `ui-dev` (90a79b7) and the example projects. Decisions are the owner's unless marked as a proposal.
 
 ## Why this came up

@@ -37,7 +37,7 @@ zparades (`zparades`, `zparades_constraint`, `zparades_sketch`, `zparades_occt`)
 | `lib/glyphic` | graven_glyphic | the legend engine |
 | `lib/keys` | graven_keys | key positions, layouts |
 | `lib/layout` | graven_layout | for now the document too (`model.zig`, history); later text layout, placement, fabrication and output only, the document moving to `lib/doc` |
-| `lib/fontsearch`, `lib/project` | | as now |
+| `lib/fontsearch` | | as now |
 | `lib/brotli`, `lib/hb` | | C headers |
 
 ## lib/format/ (the owner, 2026-12-11)

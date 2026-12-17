@@ -18,9 +18,6 @@ pub const Kind = enum {
     sheet,
     /// A manufacturing plan: its parts as made, its operations as layers.
     manufacture,
-    /// The project's home page (the owner, 2026-11-28): its name and
-    /// information, its parts and files.
-    home,
     /// An extension space (the owner, 2026-12-06): the user
     /// parameterisation and query space for driving an extension, its
     /// target the built-in extension's index. A `solid` one is its result's
