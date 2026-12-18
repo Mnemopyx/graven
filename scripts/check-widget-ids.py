@@ -28,6 +28,12 @@ allowed = {
     "bedEditor", "imposeEditor", "operationEditor", "stampShape", "valueEditor", "statusSegment", "chip",
     # one per properties section, callers' numbers apart
     "borderProps", "layerChoice", "styleChoice",
+    # checked 2026-12-18: a list item's index (the start cards, Settings'
+    # style rows), one caller whose number comes from the element's name
+    # (a ribbon tile's tooltip), one caller per page (the work folder's rows)
+    "workspaceCard", "styleRow", "tooltip", "rows",
+    # a sheet view's index (one formula bar and context menu per view)
+    "formulaBar", "contextMenu",
 }
 found = []
 for p in sorted(glob.glob(os.path.join(root, "apps", "gui", "**", "*.zig"), recursive=True)):

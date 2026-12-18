@@ -6039,11 +6039,12 @@ fn statusHeight() f32 {
     return @round(default_status_height * bottom_pane.text_scale);
 }
 
-/// The expression line edits a tile's or a flow's markup: a sheet has its
-/// own input line (formula bar), so in a sheet the bottom area is the
-/// status line alone.
+/// The expression line edits a tile's or a flow's markup, which only a
+/// canvas view (a flow's galley among them) shows: a sheet has its own
+/// input line, Settings and the rest nothing to edit there, so the bottom
+/// area is the status line alone.
 fn expressionShown() bool {
-    return activeKind() != .sheet;
+    return !vl.isEmpty() and activeKind() == .canvas and !vl.views[vl.active].solid;
 }
 /// Space between the key palette and the panes beside it.
 const overlay_gap = 6;
@@ -7899,7 +7900,7 @@ fn loadViews(bytes: []const u8) void {
 
 /// A view's tab label: its space's or sheet's name (numbered when two
 /// show one).
-fn viewLabel(buf: []u8, i: u8) []const u8 {
+pub fn viewLabel(buf: []u8, i: u8) []const u8 {
     var own: [96]u8 = undefined;
     const label = viewLabelOwn(&own, i);
     return std.fmt.bufPrint(buf, "{s}", .{label}) catch label;
@@ -12297,9 +12298,21 @@ pub fn propValue(name: []const u8, default: bool, comptime fmt: []const u8, args
     defer row.deinit();
     next_kind = .value;
     tagParent(name);
-    dvui.labelNoFmt(@src(), i18n.text(name), .{}, .{ .min_size_content = .{ .w = label_width }, .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.65) } });
+    dvui.labelNoFmt(@src(), i18n.text(name), .{}, propLabelOpts());
     var vb: [1024]u8 = undefined;
-    dvui.labelNoFmt(@src(), i18n.format(&vb, fmt, args), .{}, .{ .expand = .horizontal, .font = styled(.theme(.body), default) });
+    dvui.labelNoFmt(@src(), i18n.format(&vb, fmt, args), .{}, propValueOpts().override(.{ .font = styled(.theme(.body), default) }));
+}
+
+/// A property row's name: one column, one ink, for fields and read-only
+/// values alike.
+pub fn propLabelOpts() dvui.Options {
+    return .{ .min_size_content = .{ .w = label_width }, .gravity_y = 0.5, .color_text = .{ .color = colors.chrome_ink.opacity(0.85) } };
+}
+
+/// A read-only value: its text where a field's text starts (a field's
+/// margin, border and padding), its row as tall as a field's, no box.
+pub fn propValueOpts() dvui.Options {
+    return .{ .expand = .horizontal, .gravity_y = 0.5, .margin = .{ .x = 5, .y = 5, .h = 5 }, .color_text = .{ .color = colors.chrome_ink.opacity(0.7) } };
 }
 
 /// The left-hand name of a property row.
@@ -12319,7 +12332,7 @@ pub fn propName(name: []const u8) void {
     const label = i18n.text(if (accepted.measure_id != null) std.mem.trim(u8, name[0 .. std.mem.lastIndexOfScalar(u8, name, ',') orelse name.len], " ") else name);
     const shown = if (marked) std.fmt.allocPrint(dvui.currentWindow().arena(), "{s} *", .{label}) catch label else label;
     const col = if (marked) colors.accent else colors.chrome_ink.opacity(0.85);
-    dvui.labelNoFmt(@src(), shown, .{}, .{ .min_size_content = .{ .w = label_width }, .gravity_y = 0.5, .color_text = .{ .color = col } });
+    dvui.labelNoFmt(@src(), shown, .{}, propLabelOpts().override(.{ .color_text = .{ .color = col } }));
 }
 
 /// The object whose properties are shown (its measurements' units are
@@ -12615,7 +12628,7 @@ fn shapedContainerProperties(pi: usize) void {
 pub fn propFont(name: []const u8, n: usize) !void {
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, @intCast(n)) });
     defer row.deinit();
-    dvui.labelNoFmt(@src(), name, .{}, .{ .min_size_content = .{ .w = label_width }, .gravity_y = 0.5, .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.65) } });
+    dvui.labelNoFmt(@src(), name, .{}, propLabelOpts());
     if (doc.state.fonts.len == 0) {
         dvui.labelNoFmt(@src(), "none found (fc-list)", .{}, .{});
         return;
@@ -14359,6 +14372,14 @@ fn statusContent() void {
     if (flow_view.galleyShown()) return flowStatus();
     // A sheet's: the block chosen and its sum, the sheet's size.
     if (activeKind() == .sheet) return sheetStatus();
+    // Settings: no document to count, only what was said.
+    if (activeKind() == .settings) {
+        dvui.labelNoFmt(@src(), i18n.text(doc.state.status), .{}, .{ .gravity_y = 0.5, .expand = .horizontal, .padding = .{ .x = 8, .w = 8, .y = 2, .h = 2 }, .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.65) } });
+        return;
+    }
+    // A 3D view has no pointer position on a plane, nor a zoom against
+    // actual size: the counts and checks alone.
+    const flat_view = vl.isEmpty() or !vl.views[vl.active].solid;
     var tiles: usize = 0;
     var labels: usize = 0;
     var missing: usize = 0;
@@ -14389,8 +14410,8 @@ fn statusContent() void {
             .mil => std.fmt.bufPrint(&pos_buf, "x {d:.0}   y {d:.0} mil", .{ m.x * k, m.y * k }),
         } catch "";
     } else std.fmt.bufPrint(&pos_buf, "x –   y – {s}", .{u.symbol()}) catch "";
-    dvui.labelNoFmt(@src(), pos, .{}, field.override(.{ .min_size_content = .{ .w = 190 }, .font = .theme(.mono) }));
-    {
+    if (flat_view) dvui.labelNoFmt(@src(), pos, .{}, field.override(.{ .min_size_content = .{ .w = 190 }, .font = .theme(.mono) }));
+    if (flat_view) {
         // The zoom against actual size; a click goes to actual size.
         var zb: [24]u8 = undefined;
         const pct = zoomPercent();
@@ -14402,11 +14423,12 @@ fn statusContent() void {
 
     // The counts as segments, each with a square dot for its state (the
     // owner, 2026-12-05): green all clear, amber to look at, the flags'
-    // hue for faults.
-    {
+    // hue for faults. A sketch being edited has no panels, tiles or text
+    // of its own: its readout (freedom left) says what matters there.
+    if (doc.sketch_edit == null) {
         var b1: [80]u8 = undefined;
         const out = doc.state.panel_issues.len;
-        statusSegment(std.fmt.bufPrint(&b1, "{d} panels{s}", .{ promotedPanels(), if (out > 0) std.fmt.bufPrint(b1[40..], " · {d} out of compliance", .{out}) catch "" else "" }) catch "", if (out > 0) status_amber else status_green, 1);
+        statusSegment(std.fmt.bufPrint(&b1, "{d} panel{s}{s}", .{ promotedPanels(), if (promotedPanels() == 1) "" else "s", if (out > 0) std.fmt.bufPrint(b1[40..], " · {d} out of compliance", .{out}) catch "" else "" }) catch "", if (out > 0) status_amber else status_green, 1);
         var b2: [64]u8 = undefined;
         statusSegment(std.fmt.bufPrint(&b2, "{d} tiles · {d} text pieces", .{ tiles, labels }) catch "", null, 2);
         var b3: [200]u8 = undefined;
@@ -14446,7 +14468,10 @@ fn statusContent() void {
 
     var right_buf: [160]u8 = undefined;
     const font = if (doc.state.fonts.len > 0) doc.state.fonts[doc.state.font_choice].name else "-";
-    const right = std.fmt.bufPrint(&right_buf, "{s} · {d:.1} px/mm · solve {d:.1} ms", .{ font, doc.state.view.ppm, doc.state.solve_ms }) catch "";
+    const right = if (flat_view)
+        std.fmt.bufPrint(&right_buf, "{s} · {d:.1} px/mm · solve {d:.1} ms", .{ font, doc.state.view.ppm, doc.state.solve_ms }) catch ""
+    else
+        std.fmt.bufPrint(&right_buf, "{s} · solve {d:.1} ms", .{ font, doc.state.solve_ms }) catch "";
     dvui.labelNoFmt(@src(), right, .{}, field.override(muted));
 }
 

@@ -169,8 +169,8 @@ pub fn fileProperties(data: []const u8, format: layout.model.ImageFormat, n: usi
     for (props.embedded, 0..) |p, k| {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n + 51 + k });
         defer row.deinit();
-        dvui.labelNoFmt(@src(), p.key, .{}, .{ .min_size_content = .{ .w = app.label_width }, .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.65) } });
-        dvui.labelNoFmt(@src(), p.value, .{}, .{ .expand = .horizontal });
+        dvui.labelNoFmt(@src(), p.key, .{}, app.propLabelOpts());
+        dvui.labelNoFmt(@src(), p.value, .{}, app.propValueOpts());
     }
 }
 

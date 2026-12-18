@@ -195,14 +195,13 @@ pub fn titleBar() ?dvui.App.Result {
             if (doc.hist.read_only) dvui.labelNoFmt(@src(), " (read-only)", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
         }
         if (app.activeKind() != .settings) dvui.labelNoFmt(@src(), "  —  ", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
-        if (app.activeKind() == .settings) {} else if (app.activeKind() == .sheet and sheetShownName() != null) {
-            dvui.labelNoFmt(@src(), sheetShownName().?, .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
-        } else if (app.openCanvas()) {
-            var tb: [64]u8 = undefined;
-            // A flow's workspace has no units to name (Mnemopyx, 2026-12-17).
-            const t = if (app.canvas_prompt or doc.state.model.isEmptyPart()) "Start" else if (flow_view.galleyShown()) doc.state.model.nameOf(doc.state.model.spaces.items[doc.shown_space]) else if (!doc.state.model.isCanvas(doc.shown_space) and doc.shown_space < doc.state.model.spaces.items.len) std.fmt.bufPrint(&tb, "{s}, {s}", .{ doc.state.model.nameOf(doc.state.model.spaces.items[doc.shown_space]), doc.state.model.units.symbol() }) catch "Frame" else std.fmt.bufPrint(&tb, "Canvas, {s}", .{doc.state.model.units.symbol()}) catch "Canvas";
+        // The active view's tab label, as its tab names it (one rule for
+        // every space; units are the status line's, not the title's).
+        if (app.activeKind() != .settings) {
+            var tb: [128]u8 = undefined;
+            const t = if (app.canvas_prompt or doc.state.model.isEmptyPart()) "Start" else if (app.vl.isEmpty()) "" else app.viewLabel(&tb, app.vl.active);
             dvui.labelNoFmt(@src(), t, .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
-        } else dvui.labelNoFmt(@src(), doc.state.model.sheet.name, .{}, .{ .font = app.styled(.theme(.body), doc.state.model.sheet.default_name), .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
+        }
     }
 
     // Room for the average frame time, drawn there at the frame's end.

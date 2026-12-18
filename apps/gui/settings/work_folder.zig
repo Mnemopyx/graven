@@ -100,7 +100,7 @@ pub fn rows(id: usize) void {
     const ar = dvui.currentWindow().arena();
     const now = path(ar);
     {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = id, .margin = .{ .y = 3 } });
+        var row = dvui.box(@src(), .{ .dir = controls.rowDir() }, .{ .expand = .horizontal, .id_extra = id, .margin = .{ .y = 3 } });
         defer row.deinit();
         controls.rowName("Work folder");
         var te = dvui.textEntry(@src(), .{ .text_initial = now }, .{ .expand = .horizontal, .font = dvui.Font.theme(.mono).larger(-1) });
@@ -115,7 +115,8 @@ pub fn rows(id: usize) void {
         } else if (!focused and !std.mem.eql(u8, typed, now)) te.textSet(now, false);
     }
     {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = id + 1, .margin = .{ .x = 170, .y = 2 } });
+        // Its buttons wrap where the page is narrow.
+        var row = dvui.flexbox(@src(), .{ .justify_content = .start }, .{ .expand = .horizontal, .id_extra = id + 1, .margin = .{ .x = controls.indent(), .y = 2 } });
         defer row.deinit();
         const ext = @import("ext_manager.zig");
         ext.iconButton(@src(), "settings.show-work-folder", .folder_open, 0, .{ .gravity_y = 0.5 });

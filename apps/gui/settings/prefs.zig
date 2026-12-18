@@ -24,10 +24,10 @@ pub fn general() void {
     {
         const saved = app.pushGroup("flow-editor");
         defer app.popGroup(saved);
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 11, .margin = .{ .y = 3 } });
+        var row = dvui.box(@src(), .{ .dir = controls.rowDir() }, .{ .expand = .horizontal, .id_extra = 11, .margin = .{ .y = 3 } });
         defer row.deinit();
         controls.rowName(app.asElement("flow-editor.markup"));
-        var box = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = 220 }, .gravity_y = 0.5 });
+        var box = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = 220 }, .gravity_y = controls.rowGravity() });
         defer box.deinit();
         if (flow_props.markupChoice(@src(), flow_view.flow_editor_markup, 11)) |k| flow_view.setFlowEditorMarkup(k);
     }
@@ -36,7 +36,7 @@ pub fn general() void {
     {
         const steps = [_]u32{ 2, 10, 30, 60, 300, 0 };
         const names = [_][]const u8{ "Every 2 seconds", "Every 10 seconds", "Every 30 seconds", "Every minute", "Every 5 minutes", "Never" };
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 7, .margin = .{ .y = 3 } });
+        var row = dvui.box(@src(), .{ .dir = controls.rowDir() }, .{ .expand = .horizontal, .id_extra = 7, .margin = .{ .y = 3 } });
         defer row.deinit();
         controls.rowName("Recovery log");
         var k: usize = 0;
@@ -78,10 +78,10 @@ pub fn appearance() void {
     {
         const saved = app.pushGroup("flow-editor");
         defer app.popGroup(saved);
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 10, .margin = .{ .y = 3 } });
+        var row = dvui.box(@src(), .{ .dir = controls.rowDir() }, .{ .expand = .horizontal, .id_extra = 10, .margin = .{ .y = 3 } });
         defer row.deinit();
         controls.rowName(app.asElement("flow-editor.text-size"));
-        var box = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = 220 }, .gravity_y = 0.5 });
+        var box = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = 220 }, .gravity_y = controls.rowGravity() });
         defer box.deinit();
         if (accepted.numberField(@src(), f64, flow_view.flow_editor_pt, 6, 48, .{ .expand = .horizontal, .id_extra = 10 })) |v| flow_view.setFlowEditorPt(@floatCast(v));
     }
@@ -100,7 +100,7 @@ pub fn appearance() void {
 pub fn developer() void {
     controls.heading("Unfinished features", 1);
     {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 2, .margin = .{ .y = 3 } });
+        var row = dvui.box(@src(), .{ .dir = controls.rowDir() }, .{ .expand = .horizontal, .id_extra = 2, .margin = .{ .y = 3 } });
         defer row.deinit();
         var on = maturity.on;
         if (app.tcheckbox(@src(), &on, "Developer mode", .{ .gravity_y = 0.5 })) browser_pane.setDeveloperMode(on);

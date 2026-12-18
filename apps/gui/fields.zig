@@ -282,6 +282,18 @@ pub fn formatValue(buf: []u8, v: f64) []const u8 {
     return t;
 }
 
+/// A measurement's field and its unit pop-up drawn as one control: the
+/// field's right side square and flush against the unit, a segment on
+/// the right with the field's border (the visual restyle, 2026-12-05).
+fn unitJoined(o: dvui.Options) dvui.Options {
+    var r = o;
+    const m = o.margin orelse dvui.TextEntryWidget.defaults.margin.?;
+    r.margin = .{ .x = m.x, .y = m.y, .w = 0, .h = m.h };
+    r.corners = .{ .tl = .default, .bl = .default };
+    return r;
+}
+const unit_segment_margin: dvui.Rect = .{ .x = 0, .y = 4, .w = 4, .h = 4 };
+
 /// A number field in `unit` (the unit its label names): the one path for
 /// measurements in Properties. Labelled by `propName` (`measure_id`), it
 /// shows its value in the measurement's own unit, with a pop-up of the
@@ -319,7 +331,8 @@ pub fn unitNumberField(src: std.builtin.SourceLocation, value: f64, min: f64, ma
     // Room for its pop-up beside it: narrower than a text entry's own
     // least width.
     var te_opts = opts;
-    if (mid != null and te_opts.min_size_content == null) te_opts = te_opts.min_sizeM(6, 1);
+    if (mid != null and te_opts.min_size_content == null) te_opts.min_size_content = dvui.TextEntryWidget.defaults.min_sizeM(6, 1).min_size_content;
+    if (mid != null) te_opts = unitJoined(te_opts);
     var te = dvui.textEntry(src, .{ .text_initial = shown }, te_opts);
     const typed = accept(te, shown);
     var out: ?f64 = null;
@@ -365,10 +378,15 @@ pub fn unitNumberField(src: std.builtin.SourceLocation, value: f64, min: f64, ma
         if (menus.dropdown(@src(), entries[0..n], &choice, .{
             .id_extra = opts.id_extra,
             .tag = tag_a,
-            .min_size_content = .{ .w = 50 },
-            .max_size_content = .{ .w = 50, .h = 1000 },
+            .min_size_content = .{ .w = 58 },
+            .max_size_content = .{ .w = 58, .h = 1000 },
             .gravity_y = 0.5,
-            .margin = .{ .x = 4 },
+            .margin = unit_segment_margin,
+            .corners = .{ .tr = .default, .br = .default },
+            .border = .{ .y = 1, .w = 1, .h = 1 },
+            // As tall as the field it ends (its arrow stands taller than
+            // the field's text).
+            .padding = .{ .x = 6, .y = 4, .w = 6, .h = 4 },
         })) {
             if (which[choice] != shown_unit) if (measure_unit_set) |set| set(id, which[choice]);
         }
@@ -409,7 +427,8 @@ pub fn quantityField(src: std.builtin.SourceLocation, q: ?units.Quantity, defaul
         break :blk std.fmt.bufPrint(&buf, "{s}{s}", .{ sign, formatValue(&vb, c.value) }) catch "?";
     } else "auto";
     var te_opts = opts;
-    if (mid != null and te_opts.min_size_content == null) te_opts = te_opts.min_sizeM(6, 1);
+    if (mid != null and te_opts.min_size_content == null) te_opts.min_size_content = dvui.TextEntryWidget.defaults.min_sizeM(6, 1).min_size_content;
+    if (mid != null) te_opts = unitJoined(te_opts);
     var te = dvui.textEntry(src, .{ .text_initial = shown }, te_opts);
     var out: ?QuantityEdit = null;
     if (accept(te, shown)) |text| blk: {
@@ -455,10 +474,15 @@ pub fn quantityField(src: std.builtin.SourceLocation, q: ?units.Quantity, defaul
         if (menus.dropdown(@src(), entries[0..n], &choice, .{
             .id_extra = opts.id_extra,
             .tag = tag_a,
-            .min_size_content = .{ .w = 50 },
-            .max_size_content = .{ .w = 50, .h = 1000 },
+            .min_size_content = .{ .w = 58 },
+            .max_size_content = .{ .w = 58, .h = 1000 },
             .gravity_y = 0.5,
-            .margin = .{ .x = 4 },
+            .margin = unit_segment_margin,
+            .corners = .{ .tr = .default, .br = .default },
+            .border = .{ .y = 1, .w = 1, .h = 1 },
+            // As tall as the field it ends (its arrow stands taller than
+            // the field's text).
+            .padding = .{ .x = 6, .y = 4, .w = 6, .h = 4 },
         })) picked = which[choice];
         if (picked) |u| if (cur) |c| if (u != c.unit and out == null) {
             if (convertQuantity(c, u, ctx)) |nq| {
