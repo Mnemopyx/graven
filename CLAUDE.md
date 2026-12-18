@@ -11,8 +11,9 @@ Graven composes control-panel and keycap legends, and tabletop game pieces (boar
 - **[docs/handoff.md](docs/handoff.md):** the state of every open thread at the last session's end, and what each next step is.
 - **README.md:** the project in brief.
 
-## Working with the owner
+## Working with Mnemopyx
 
+- **Always "Mnemopyx":** in artifacts, replies, code, comments, docs and commits (Mnemopyx, 2026-12-17); never by any other name or title.
 - Pick sensible defaults, say what they are, and build; do not ask question after question.
 - Flag problems rather than refuse.
 - Single keys with no modifiers are preferred for commands.
