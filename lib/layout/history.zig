@@ -988,7 +988,7 @@ test "a block is one step: its cells, style and merge undone together" {
     try testing.expectEqualStrings("6", m.sheetFormulaShown(m.sheetIndex(id).?, 3, 1, &buf).?);
     try testing.expect(sh.style.bold(3, 1));
     try testing.expectEqualStrings("kept, not read", sh.style.get(0, 3, "x-mine.note").?);
-    const c = m.sheet_calc.?;
+    const c = m.sheetCalc().?;
     try testing.expect(c.changed.items.len >= 3);
     _ = try h.undo(&m);
     const back = m.sheets.items[m.sheetIndex(id).?];

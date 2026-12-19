@@ -123,7 +123,7 @@ var shown_gen: u64 = 0;
 
 fn formulaShown(si: usize, r: usize, c: usize, buf: []u8) ?[]const u8 {
     const m = &doc.state.model;
-    const calc = m.sheet_calc orelse return m.sheetFormulaShown(si, r, c, buf);
+    const calc = m.sheetCalc() orelse return m.sheetFormulaShown(si, r, c, buf);
     if (calc.serial != shown_serial or calc.generation < shown_gen or calc.generation > shown_gen + 1) {
         shown_cache.clearRetainingCapacity();
     } else if (calc.generation == shown_gen + 1) {
@@ -474,6 +474,25 @@ fn ring(r: dvui.Rect.Physical, w: f32, color: dvui.Color) void {
     dvui.Path.stroke(.{ .points = &.{ .{ .x = x0, .y = y0 }, .{ .x = x1, .y = y0 }, .{ .x = x1, .y = y1 }, .{ .x = x0, .y = y1 } } }, .{ .thickness = w, .color = .{ .color = color }, .closed = true });
 }
 
+/// Each view's subscription to the sheet it shows (the reactive model:
+/// `sheet_react.zig`): a shown sheet is observed, so its step runs at the
+/// end of every transaction that changes what it reads.
+const Watch = struct { serial: u64, si: usize, sub: layout.model.sheet_react_.Sub };
+var watching: [256]?Watch = @splat(null);
+
+fn watchSheet(v: u8, si: usize) void {
+    const rt = doc.state.model.sheet_react orelse return;
+    if (watching[v]) |w| {
+        // Runtimes told apart by their calc's serial (unique in a run).
+        if (w.serial == rt.calc.serial and w.si == si) return;
+        // A runtime made again took its subscriptions with it.
+        if (w.serial == rt.calc.serial) rt.unsubscribe(w.sub);
+        watching[v] = null;
+    }
+    const sub = rt.subscribe(si) orelse return;
+    watching[v] = .{ .serial = rt.calc.serial, .si = si, .sub = sub };
+}
+
 pub fn sheetView(v: u8) void {
     const id: layout.model.ObjectId = @fromBackingInt(@intCast(app.vl.views[v].target));
     const si = doc.state.model.sheetIndex(id) orelse return;
@@ -492,6 +511,7 @@ pub fn sheetView(v: u8) void {
         if (e.evt == .mouse and e.evt.mouse.action == .press) app.view_to_activate = v;
     };
     const m = &doc.state.model;
+    watchSheet(v, si);
     const a = dvui.currentWindow().arena();
     // A key chosen elsewhere (on the canvas): its row.
     if (doc.state.context.key() != sheet_seen_ctx) {

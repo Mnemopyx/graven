@@ -237,7 +237,7 @@ fn skippedInFile(comptime T: type, comptime field: []const u8) bool {
     if (comptime std.mem.eql(u8, field, "unknown_fields")) return true;
     if (T == model.Model) {
         @setEvalBranchQuota(100_000);
-        inline for (.{ "arena", "revision", "sheet_calc", "sheet_hold", "upgraded", "kept_parts", "plans" }) |n| if (std.mem.eql(u8, field, n)) return true;
+        inline for (.{ "arena", "revision", "sheet_react", "sheet_hold", "upgraded", "kept_parts", "plans" }) |n| if (std.mem.eql(u8, field, n)) return true;
         return false;
     }
     if (@typeInfo(T) == .@"struct" and @hasDecl(T, "unsaved")) {

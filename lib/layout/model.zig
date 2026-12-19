@@ -1568,6 +1568,7 @@ pub const MeasureUnit = struct {
 const units_ = @import("zparades_constraint").units;
 const exprs_ = @import("zparades_constraint").exprs;
 pub const sheet_calc_ = @import("graven_sheet").calc;
+pub const sheet_react_ = @import("sheet_react.zig");
 const sheet_book_ = @import("graven_sheet").book;
 const datasheets_ = @import("graven_sheet").builtins;
 const colour_ = @import("graven_colour");
@@ -4229,9 +4230,11 @@ pub const Model = struct {
     measure_units: std.ArrayList(MeasureUnit) = .empty,
     /// Bumped by every action, so callers can tell when to re-solve.
     revision: u64 = 0,
-    /// The sheets' formulas as one program (`sheet_calc.zig`): derived,
-    /// never saved; made in `syncSheets`.
-    sheet_calc: ?*sheet_calc_.Calc = null,
+    /// The sheets on the reactive model (`sheet_react.zig`: gom4z's react
+    /// layer, a step per sheet applying its formulas), over the sheets'
+    /// formulas as one zliveval program (`calc.zig`): derived, never
+    /// saved; made in `syncSheets`.
+    sheet_react: ?*sheet_react_.Runtime = null,
     /// Above 0 while a sheet block's edits are applied
     /// (`applySheetBlock`): syncs wait for the block's end. Never saved.
     sheet_hold: u32 = 0,
@@ -10069,7 +10072,7 @@ pub const Model = struct {
     /// Slot binding `k`'s text for the tile numbered `n` (in `al`), as a
     /// cell shows a value; null without a calculation.
     fn boundText(m: *Model, al: Allocator, k: usize, n: ?u32) Allocator.Error!?[]const u8 {
-        const c = m.sheet_calc orelse return null;
+        const c = m.sheetCalc() orelse return null;
         // One cell alone, empty: nothing shown (a cell formula shows 0,
         // as Excel's; a label stays blank, ready to type into).
         if (m.boundCell(k)) |bc| if (m.sheetToRead(bc.sheet)) |sh| {
@@ -11347,7 +11350,7 @@ pub const Model = struct {
         const text = sh.dataCell(row, col);
         if (sheet_calc_.isFormula(text) and col < sh.columnCount()) {
             var buf: [64]u8 = undefined;
-            return switch (sheet_calc_.resultOf(m.sheets.items, m.sheet_calc, m.sheetIndex(id).?, row + 1, col + 1, &buf)) {
+            return switch (sheet_calc_.resultOf(m.sheets.items, m.sheetCalc(), m.sheetIndex(id).?, row + 1, col + 1, &buf)) {
                 .value => |v| switch (v) {
                     .num, .len, .ang => |x| if (std.math.isFinite(x)) x else null,
                     .bool => |t| if (t) 1 else 0,
@@ -11365,7 +11368,7 @@ pub const Model = struct {
     /// The value an array beside it spilled into an empty cell, as shown
     /// (null: none).
     pub fn sheetSpillShown(m: *const Model, sheet_index: usize, row: usize, col: usize, buf: []u8) ?[]const u8 {
-        const c = m.sheet_calc orelse return null;
+        const c = m.sheetCalc() orelse return null;
         const v = c.spilledAt(.{ .s = @intCast(sheet_index), .r = @intCast(row), .c = @intCast(col) }) orelse return null;
         return sheet_calc_.showValue(m.sheets.items, sheet_index, col, v, buf);
     }
@@ -11373,7 +11376,13 @@ pub const Model = struct {
     pub fn sheetFormulaShown(m: *const Model, sheet_index: usize, row: usize, col: usize, buf: []u8) ?[]const u8 {
         const sh = m.sheets.items[sheet_index];
         if (!sh.valueCell(row, col) or !sheet_calc_.isFormula(sh.gridCell(row, col))) return null;
-        return sheet_calc_.shown(m.sheets.items, m.sheet_calc, sheet_index, row, col, buf);
+        return sheet_calc_.shown(m.sheets.items, m.sheetCalc(), sheet_index, row, col, buf);
+    }
+
+    /// The sheets' formula program (null before the first sync).
+    pub fn sheetCalc(m: *const Model) ?*sheet_calc_.Calc {
+        const r = m.sheet_react orelse return null;
+        return r.calc;
     }
 
     /// Brings the sheets' formula program up to date: made again when
@@ -11386,14 +11395,16 @@ pub const Model = struct {
         // Made again when the shape changed, or when the model was moved
         // (undo's rebuild, opening a file): the calc's allocator points
         // into the model it was made in.
-        const stale = if (m.sheet_calc) |c| c.shape != shape or c.a.ptr != m.a().ptr else true;
-        if (stale) m.sheet_calc = try sheet_calc_.Calc.make(m.a(), m.sheets.items);
-        try m.sheet_calc.?.sync(m.sheets.items, m.a());
+        const stale = if (m.sheetCalc()) |c| c.shape != shape or c.a.ptr != m.a().ptr else true;
+        // The runtime goes with its calc: both made again.
+        if (stale) m.sheet_react = try sheet_react_.Runtime.make(m.a(), try sheet_calc_.Calc.make(m.a(), m.sheets.items));
+        // One transaction: each sheet's edits set, its step run if need be.
+        try m.sheet_react.?.sync(m.sheets.items, m.a());
         // Arrays spilling past a sheet's grid: grown for them, and
         // synced again (once: the calc made again for the new shape).
-        if (m.sheet_calc.?.grow.items.len > 0 and !spill_growing) {
-            for (m.sheet_calc.?.grow.items) |pl| try m.sheets.items[pl.s].growTo(m.a(), pl.r, pl.c);
-            m.sheet_calc.?.grow.clearRetainingCapacity();
+        if (m.sheetCalc().?.grow.items.len > 0 and !spill_growing) {
+            for (m.sheetCalc().?.grow.items) |pl| try m.sheets.items[pl.s].growTo(m.a(), pl.r, pl.c);
+            m.sheetCalc().?.grow.clearRetainingCapacity();
             spill_growing = true;
             defer spill_growing = false;
             return m.syncSheetCalc();
@@ -11402,7 +11413,7 @@ pub const Model = struct {
         const formulas = try al.alloc(*sheet_model_.Cell, m.bindings.items.len);
         defer al.free(formulas);
         for (m.bindings.items, formulas) |*b, *f| f.* = &b.formula;
-        try m.sheet_calc.?.bind(formulas, m.a());
+        try m.sheetCalc().?.bind(formulas, m.a());
     }
 
     // Bindings -----------------------------------------------------------
@@ -11535,7 +11546,7 @@ pub const Model = struct {
     /// Binding `k`'s value as last evaluated, base units (mm, degrees; a
     /// number as it is); null when it has none (a fault, text).
     pub fn bindingValue(m: *const Model, k: usize) ?f64 {
-        const c = m.sheet_calc orelse return null;
+        const c = m.sheetCalc() orelse return null;
         const v = c.boundValue(k) orelse return null;
         return v.number();
     }
@@ -11544,7 +11555,7 @@ pub const Model = struct {
     /// reference alone: its sheet and grid place (A1 = 0, 0).
     /// Typing on what it drives edits that cell (Mnemopyx, 2026-12-14).
     pub fn boundCell(m: *const Model, k: usize) ?BoundCell {
-        const c = m.sheet_calc orelse return null;
+        const c = m.sheetCalc() orelse return null;
         if (k >= m.bindings.items.len) return null;
         const pl = c.onlyCell(&m.bindings.items[k].formula) orelse return null;
         return .{ .sheet = m.sheets.items[pl.s].id, .row = pl.r, .col = pl.c };
@@ -11578,7 +11589,7 @@ pub const Model = struct {
 
     /// Binding `k`'s fault, if its expression cannot be read or run.
     pub fn bindingFault(m: *const Model, k: usize) ?[]const u8 {
-        const c = m.sheet_calc orelse return null;
+        const c = m.sheetCalc() orelse return null;
         if (k >= c.bound.items.len) return null;
         return c.bound.items[k].fault;
     }
@@ -19982,7 +19993,7 @@ test "sheet formulas: cells named as sketches name them, ranges, errors; an edit
     // only what reads it ran.
     try m.setSheetCell(sheet, m3, normal + 1, "3.5");
     // Its add and the copy into the cell: two instructions.
-    try std.testing.expectEqual(@as(u32, 2), m.sheet_calc.?.p.last_ran);
+    try std.testing.expectEqual(@as(u32, 2), m.sheetCalc().?.p.last_ran);
     try std.testing.expectApproxEqAbs(3.9, m.sheetValue(sheet, m3, loose).?, 1e-9);
     try std.testing.expectApproxEqAbs(7.8, try m.sketches.items[si].sketch.paramValue("slot"), 1e-9);
     // A range: the block between two cells.
@@ -20382,4 +20393,36 @@ test "fallback extents: a reference plane seen from above, a group by its member
     try std.testing.expectEqual(geom.Box{ .x0 = 10, .y0 = 0, .x1 = 60, .y1 = 60 }, gb);
     const rb = m.logic.fallback.get(sp.ref_planes.items[0].id).?.extent.resolve(null);
     try std.testing.expectEqual(geom.Box{ .x0 = 90, .y0 = 90, .x1 = 110, .y1 = 110 }, rb);
+}
+
+test "sheets on the reactive model: a step per sheet, sheets its formulas name as its sources, only what changed runs" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const in = try m.addWorksheet("In", 3, 3);
+    const out = try m.addWorksheet("Out", 3, 3);
+    const other = try m.addWorksheet("Other", 3, 3);
+    try m.setSheetCell(in, 0, 1, "4");
+    try m.setSheetCell(out, 0, 1, "=In.B2 * 2");
+    try std.testing.expectEqual(@as(?f64, 8), m.sheetValue(out, 0, 0));
+    const rt = m.sheet_react.?;
+    const S = space_list_.Sheet;
+    const part = struct {
+        fn f(mm: *Model, id: ObjectId) *S {
+            const obj = space_list_.objectOf(.sheet, mm.sheets.items[mm.sheetIndex(id).?]);
+            return space_list_.S.partAs(space_list_.registry(), S, obj).?;
+        }
+    }.f;
+    // Out's formula names In: In is its source.
+    try std.testing.expectEqual(@as(usize, 1), part(&m, out).sources.len);
+    try std.testing.expect(part(&m, out).sources[0].obj.? == space_list_.objectOf(.sheet, m.sheets.items[m.sheetIndex(in).?]));
+    try std.testing.expectEqual(@as(usize, 0), part(&m, in).sources.len);
+    // In edited: its step and Out's (through its source) run.
+    try m.setSheetCell(in, 0, 1, "5");
+    try std.testing.expectEqual(@as(?f64, 10), m.sheetValue(out, 0, 0));
+    try std.testing.expectEqual(@as(usize, 2), rt.ran);
+    // Other edited: only its step.
+    try m.setSheetCell(other, 0, 1, "1");
+    try std.testing.expectEqual(@as(usize, 1), rt.ran);
+    try std.testing.expectEqual(@as(?f64, 10), m.sheetValue(out, 0, 0));
 }

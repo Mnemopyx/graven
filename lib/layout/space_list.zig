@@ -50,10 +50,21 @@ pub const Sketch = struct {
     pub const _fields = .{ .sketch = .unsaved };
     sketch: model.SketchItem = undefined,
 };
+/// A sheet: its data, and its place in the reactive model (Mnemopyx,
+/// 2026-12-19: sheets on the reactive design; `sheet_react.zig`). `edits`
+/// is `$state`: what the sheet's cells are, as the calc last took them
+/// (`Calc.fingerprint`); the step `sheet.formulas` reads it and, through
+/// `sources` (the sheets its formulas name), their `values`, and writes
+/// `values`: bumped when any of its cells' text or value moved. Never
+/// saved: derived from the cells.
 pub const Sheet = struct {
     pub const _class = .{ .extends = Space };
-    pub const _fields = .{ .sheet = .unsaved };
+    pub const _fields = .{ .sheet = .unsaved, .edits = .unsaved, .values = .unsaved, .sources = .unsaved };
+    pub const _react = .{ .state = .{ "edits", "values" } };
     sheet: model.LegendSheet = undefined,
+    edits: u64 = 0,
+    values: u64 = 0,
+    sources: []typed.Ref(Sheet) = &.{},
 };
 pub const Flow = struct {
     pub const _class = .{ .extends = Space };

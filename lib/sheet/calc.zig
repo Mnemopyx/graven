@@ -97,6 +97,8 @@ pub const Calc = struct {
     /// them when the calc itself is another (made again).
     changed: std.ArrayList(Place) = .empty,
     generation: u64 = 0,
+    /// A cell moved in this round of `syncSheet`s (`changed` started).
+    round_moved: bool = false,
     /// Formulas outside the sheets: a document's bindings (Mnemopyx,
     /// 2026-12-13: any property may hold an expression), in the order
     /// last given to `bind`.
@@ -217,18 +219,71 @@ pub const Calc = struct {
         return m[pl.s].cellAt(pl.r, pl.c);
     }
 
-    /// Takes the cells as they are now: a formula typed is parsed and kept
-    /// as its program, a formula's program (loaded, or unchanged) taken as
-    /// it is, values given to what reads them; then runs what they reach
-    /// and prints every formula's text again with the addresses and names
-    /// its references have now. `al`: the sheets' allocator (programs and
-    /// printed texts are written into them).
+    /// Takes the cells as they are now and runs what they reach: every
+    /// sheet's, in order (`begin`, `syncSheet` each, `finish`). The
+    /// document runs these per sheet as reactive steps instead
+    /// (`sheet_react.zig`); this is the same done at once.
     pub fn sync(c: *Calc, m: []const *model.LegendSheet, al: Allocator) Allocator.Error!void {
+        c.begin(m);
+        for (0..m.len) |s| _ = try c.syncSheet(m, al, @intCast(s));
+        try c.finish(m, al);
+    }
+
+    /// Starts a round of per-sheet syncs (one transaction's).
+    pub fn begin(c: *Calc, m: []const *model.LegendSheet) void {
         c.books.setOwn(m);
+        c.round_moved = false;
+    }
+
+    /// Ends the round: every formula's text printed again with the
+    /// addresses and names its references have now.
+    pub fn finish(c: *Calc, m: []const *model.LegendSheet, al: Allocator) Allocator.Error!void {
+        try c.reprint(m, al);
+    }
+
+    /// What identifies sheet `s`'s content as the calc last saw it: its
+    /// cells' texts by identity (an edit always gives a cell new text),
+    /// and which calc this is. Equal: nothing in it to take.
+    pub fn fingerprint(c: *const Calc, m: []const *model.LegendSheet, s: usize) u64 {
+        var h = std.hash.Wyhash.init(c.serial);
+        const sh = m[s];
+        for (0..sh.gridRows()) |r| for (0..sh.gridCols()) |col| {
+            const t = sh.gridCell(r, col);
+            h.update(std.mem.asBytes(&@intFromPtr(t.ptr)));
+            h.update(std.mem.asBytes(&t.len));
+        };
+        return h.final();
+    }
+
+    /// The other sheets sheet `s`'s formulas name (by index), into `out`.
+    pub fn sourcesOf(c: *const Calc, m: []const *model.LegendSheet, s: usize, al: Allocator, out: *std.ArrayList(usize)) Allocator.Error!void {
+        out.clearRetainingCapacity();
+        for (c.cells.items) |cell| {
+            if (cell.place.s != s) continue;
+            const sc = cellAt(m, cell.place) orelse continue;
+            for (sc.targets) |tg| {
+                if (tg.kind == .dead) continue;
+                const id = @intFromEnum(tg.sheet_id);
+                for (m, 0..) |o, oi| if (oi != s and @intFromEnum(o.id) == id) {
+                    if (std.mem.indexOfScalar(usize, out.items, oi) == null) try out.append(al, oi);
+                };
+            }
+        }
+    }
+
+    /// Takes sheet `s`'s cells as they are now: a formula typed is parsed
+    /// and kept as its program, a formula's program (loaded, or
+    /// unchanged) taken as it is, values given to what reads them; then
+    /// runs what they reach (in any sheet: the program is one). Returns
+    /// whether anything of sheet `s` moved (a cell's text taken or value
+    /// changed, or a cell another sheet watches given again), the cells
+    /// added to `changed`. `al`: the sheets' allocator.
+    pub fn syncSheet(c: *Calc, m: []const *model.LegendSheet, al: Allocator, s: u32) Allocator.Error!bool {
         var changed: std.ArrayList(u32) = .empty;
         defer changed.deinit(c.a);
         var parsed = false;
         for (c.cells.items, 0..) |*cell, i| {
+            if (cell.place.s != s) continue;
             const t = cellText(m, cell.place);
             if (cell.text) |old| if (old.ptr == t.ptr and old.len == t.len) continue;
             cell.text = t;
@@ -252,7 +307,7 @@ pub const Calc = struct {
         }
         if (parsed) try c.books.keep(m, al);
         c.p.lower(&c.b) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
-        try c.giveWatched(m);
+        const watched = try c.giveWatched(m, s);
         for (changed.items) |i| {
             const cell = c.cells.items[i];
             if (cell.param != null) continue;
@@ -262,23 +317,27 @@ pub const Calc = struct {
         }
         c.p.run() catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
         if (try c.spill(m)) c.generation += 1;
-        try c.reprint(m, al);
-        // What changed: each cell whose text was taken, or whose value
-        // the run moved.
-        var moved = false;
+        // What changed: each cell of this sheet whose text was taken, or
+        // whose value the run moved.
+        var any = watched;
         for (c.cells.items, 0..) |*cell, i| {
+            if (cell.place.s != s) continue;
             const v = if (cell.param) |q| c.p.of(c.b.paramOf(q)) else null;
             const own = std.mem.indexOfScalar(u32, changed.items, @intCast(i)) != null;
             if (!own and same(cell.last, v)) continue;
-            if (!moved) c.changed.clearRetainingCapacity();
-            moved = true;
+            if (!c.round_moved) {
+                c.changed.clearRetainingCapacity();
+                c.round_moved = true;
+                c.generation += 1;
+            }
+            any = true;
             cell.last = if (v) |x| switch (x) {
                 .text => |t| .{ .text = try c.a.dupe(u8, t) },
                 else => x,
             } else null;
             try c.changed.append(c.a, cell.place);
         }
-        if (moved) c.generation += 1;
+        return any;
     }
 
     /// Arrays standing alone spread over the cells below and right of
@@ -423,17 +482,21 @@ pub const Calc = struct {
 
     /// The watched cells (`watched`) whose text changed given to the
     /// program again.
-    fn giveWatched(c: *Calc, m: []const *model.LegendSheet) Allocator.Error!void {
+    /// Only sheet `s`'s; whether any was given.
+    fn giveWatched(c: *Calc, m: []const *model.LegendSheet, s: u32) Allocator.Error!bool {
+        var any = false;
         var it = c.watched.iterator();
         while (it.next()) |w| {
             const pl = c.books.placeOf(w.key_ptr.*) orelse continue;
-            if (pl.s >= m.len) continue;
+            if (pl.s >= m.len or pl.s != s) continue;
             const t = cellText(m, pl);
             if (w.value_ptr.*) |old| if (old.ptr == t.ptr and old.len == t.len) continue;
             w.value_ptr.* = t;
+            any = true;
             const v = book.valueOf(m[pl.s], pl.r, pl.c, t);
             c.p.setRef(&c.b, w.key_ptr.*, v) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
         }
+        return any;
     }
 
     /// Takes formulas outside the sheets (`formulas`, a document's
