@@ -6,7 +6,7 @@
 //! grouping by type only when asked.
 //!
 //! Stage 1: each instance holds the base part (the space's ID) and an empty
-//! part of its class; the spaces' own data is still in the model's lists
+//! part of its class (each a tagged Zig struct); the spaces' own data is still in the model's lists
 //! of each kind, found by that ID. Later stages move each kind's data into
 //! its part.
 
@@ -21,24 +21,35 @@ pub const ObjectId = core.ObjectId;
 /// The classes extending Space, in the order the Browser groups them.
 pub const Kind = enum { canvas, sketch, sheet, flow, plan };
 
-/// Space's own part: what every space has.
+/// The base class: what every space has (tagged: a class of the Graven
+/// Object Model).
+pub const Space = struct {
+    pub const object = .{};
+    id: ObjectId,
+};
+
+/// Each kind's own part (empty until its data moves in).
+pub const Canvas = struct {
+    pub const object = .{ .extends = Space };
+};
+pub const Sketch = struct {
+    pub const object = .{ .extends = Space };
+};
+pub const Sheet = struct {
+    pub const object = .{ .extends = Space };
+};
+pub const Flow = struct {
+    pub const object = .{ .extends = Space };
+};
+pub const Plan = struct {
+    pub const object = .{ .name = "ManufacturingPlan", .extends = Space };
+};
+
+const kind_classes = .{ Canvas, Sketch, Sheet, Flow, Plan };
 const kind_names = @typeInfo(Kind).@"enum".field_names;
 
-pub const SpacePart = struct { id: ObjectId };
-
-/// Each class's own part (empty until its data moves in).
-pub fn Part(comptime k: Kind) type {
-    return switch (k) {
-        .canvas => struct {},
-        .sketch => struct {},
-        .sheet => struct {},
-        .flow => struct {},
-        .plan => struct {},
-    };
-}
-
 pub const SpaceList = struct {
-    types: typed.Types = .{},
+    types: typed.Registry = .{},
     space: TypeId = .none,
     kinds: [kind_names.len]TypeId = @splat(.none),
     /// In the project's order.
@@ -46,13 +57,12 @@ pub const SpaceList = struct {
 
     fn ensureTypes(l: *SpaceList, al: Allocator) Allocator.Error!void {
         if (l.space != .none) return;
-        l.space = l.types.defineStruct(al, "Space", .none, SpacePart) catch |e| return switch (e) {
+        l.space = l.types.class(al, Space) catch |e| return switch (e) {
             error.OutOfMemory => error.OutOfMemory,
             else => unreachable,
         };
-        inline for (kind_names, 0..) |name, i| {
-            const k = @field(Kind, name);
-            l.kinds[i] = l.types.defineStruct(al, name, l.space, Part(k)) catch |e| return switch (e) {
+        inline for (kind_classes, 0..) |C, i| {
+            l.kinds[i] = l.types.class(al, C) catch |e| return switch (e) {
                 error.OutOfMemory => error.OutOfMemory,
                 else => unreachable,
             };
@@ -72,7 +82,7 @@ pub const SpaceList = struct {
     }
 
     pub fn idOf(l: *const SpaceList, h: *Header) ObjectId {
-        return l.types.partAs(SpacePart, h, l.space).?.id;
+        return l.types.partAs(Space, h).?.id;
     }
 
     /// A new space of class `k` (the arena's: never freed on its own).
@@ -81,7 +91,7 @@ pub const SpaceList = struct {
             error.OutOfMemory => error.OutOfMemory,
             else => unreachable,
         };
-        l.types.partAs(SpacePart, h, l.space).?.* = .{ .id = id };
+        l.types.partAs(Space, h).?.* = .{ .id = id };
         return h;
     }
 
