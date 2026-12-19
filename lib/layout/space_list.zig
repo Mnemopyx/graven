@@ -22,6 +22,8 @@ const core = @import("graven_core");
 const typed = @import("gom4z");
 const manufacture = @import("manufacture.zig");
 const model = @import("model.zig");
+/// gom4z itself, for what reads the model through it (the inspector).
+pub const gom = typed;
 pub const Header = typed.Header;
 pub const TypeId = typed.TypeId;
 pub const ObjectId = core.ObjectId;
@@ -74,6 +76,14 @@ pub const S = typed.Static(kind_classes);
 /// escapes (they would outlast it in `live`).
 var registry_: typed.Registry = .{ .track = false };
 var registry_ready: bool = false;
+var model_type: TypeId = .none;
+
+/// The model's type in the registry (`registry()`): every type in it, so
+/// the model is read at run time by its type table.
+pub fn modelType() TypeId {
+    _ = registry();
+    return model_type;
+}
 var registry_lock: std.Io.Mutex = .init;
 
 /// The one registry every document's spaces are made in (its types only:
@@ -85,6 +95,9 @@ pub fn registry() *typed.Registry {
     defer registry_lock.unlock(io);
     if (!registry_ready) {
         S.register(&registry_, std.heap.page_allocator) catch @panic("out of memory making the space types");
+        // The whole model's types too: what inspection walks at run time
+        // (the developer tools' inspector).
+        model_type = registry_.zigType(std.heap.page_allocator, model.Model) catch @panic("out of memory making the model's types");
         @atomicStore(bool, &registry_ready, true, .release);
     }
     return &registry_;

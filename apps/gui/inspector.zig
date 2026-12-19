@@ -3,32 +3,45 @@
 //! objects as a web browser's element inspector is onto a page's (the
 //! owner, 2026-12-05: it belongs in the Browser).
 //!
-//! In the Browser, the document as a tree of what holds what: the model's
-//! lists and every object in them, each object's own lists and parts
-//! under it, and the objects that point at their holder by ID shown under
-//! it too (a canvas's panels, a sketch's drawings). Each row says its type
-//! and the heap memory it holds (its lists' capacity and its strings, all
-//! the way down). On the right, the chosen object: every field with its
-//! value and type, IDs as links to what they name, and every other object
-//! that names it ("Referenced by").
+//! It reads the document through the Graven Object Model (gom4z; Mnemopyx,
+//! 2026-12-19: developer mode inspects through the GOM): the model's type
+//! is in the space types' registry (`space_list.modelType`), and the tree,
+//! the fields, the values, the IDs and the sizes are all read at run time
+//! from that type table (field names, types and offsets; lists, slices,
+//! optionals, tagged unions through its access functions). Nothing here
+//! knows the model's types, and nothing is reflected at compile time: what
+//! the registry knows is what is shown, as a script or an extension would
+//! see it. The spaces are GOM objects: each shows its class chain (Space ›
+//! Canvas …), type ID, size and segment, its parts (the space list's
+//! objects open part by part), its identity (a gom4z `Identity` table of
+//! the spaces' IDs), and "Referenced by" both by ID and through the gom4z
+//! reverse index (`Uses`) of the objects' references.
 //!
-//! Nothing here knows the model's types: the tree, the fields, the IDs and
-//! the sizes are all read from the types themselves (Zig's reflection at
-//! compile time), so a field added to the model shows here with no code.
-//! Paths name objects as code does (`panels[2].regions[0].style`); the
-//! tree follows the editor's context while "Follow" is on.
+//! In the Browser, the document as a tree of what holds what: the model's
+//! lists and every object in them, each object's own lists and parts under
+//! it, and the objects that point at their holder by ID shown under it too
+//! (a canvas's panels, a sketch's drawings). Each row says its type and the
+//! heap memory it holds. On the right, the chosen object: every field with
+//! its value and type, IDs as links to what they name, and every other
+//! object that names it. Paths name objects as code does
+//! (`panels[2].regions[0].style`); the tree follows the editor's context
+//! while "Follow" is on.
 
 const title_bar = @import("title_bar.zig");
 const std = @import("std");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
-const icons = @import("icons.zig");
 const labels = @import("labels.zig");
 const treerow = @import("treerow.zig");
 
 const model = layout.model;
 const Model = layout.Model;
 const ObjectId = model.ObjectId;
+const space_list = layout.space_list;
+const gom = space_list.gom;
+const TypeId = gom.TypeId;
+const Header = gom.Header;
+const Registry = gom.Registry;
 
 /// The Browser shows the inspector (and Properties the chosen object's
 /// fields), not the document's tree.
@@ -70,6 +83,244 @@ fn choose(path: []const u8) void {
     chosen_len = n;
 }
 
+// The type table ---------------------------------------------------------------
+
+/// A value as the registry sees it: its type and where it is.
+const Val = struct {
+    t: TypeId,
+    p: *anyopaque,
+
+    fn at(v: Val, t: TypeId, offset: usize) Val {
+        const b: [*]u8 = @ptrCast(v.p);
+        return .{ .t = t, .p = @ptrCast(b + offset) };
+    }
+};
+
+var reg: *const Registry = undefined;
+/// Types the inspector treats specially, found in the table by their Zig
+/// type once (the only compile-time knowledge here: which table entries
+/// they are).
+var t_model: TypeId = .none;
+var t_id: TypeId = .none;
+var t_header: TypeId = .none;
+var t_alloc: TypeId = .none;
+var t_arena: TypeId = .none;
+/// The space kinds' data types: a pointer to one is its object's part.
+var t_data: [5]TypeId = @splat(.none);
+var types_ready = false;
+
+fn initTypes() void {
+    if (types_ready) return;
+    reg = space_list.registry();
+    t_model = space_list.modelType();
+    t_id = reg.idOf(ObjectId) orelse .none;
+    t_header = reg.idOf(Header) orelse .none;
+    t_alloc = reg.idOf(std.mem.Allocator) orelse .none;
+    t_arena = reg.idOf(std.heap.ArenaAllocator) orelse .none;
+    inline for (.{ model.Space, model.SketchItem, model.LegendSheet, model.Flow, model.manufacture.Plan }, 0..) |T, i| t_data[i] = reg.idOf(T) orelse .none;
+    types_ready = true;
+}
+
+fn info(t: TypeId) *const gom.Info {
+    return reg.get(t).?;
+}
+
+fn structOf(t: TypeId) ?[]const gom.Field {
+    return switch (info(t).type) {
+        .@"struct" => |s| s.fields,
+        else => null,
+    };
+}
+
+fn fieldNamed(t: TypeId, name: []const u8) ?gom.Field {
+    for (structOf(t) orelse return null) |f| if (std.mem.eql(u8, f.name, name)) return f;
+    return null;
+}
+
+/// A list's item type (`std.ArrayList(T)`, unmanaged: items and capacity,
+/// and in safe builds its pointer-stability lock).
+fn listItem(t: TypeId) ?TypeId {
+    _ = structOf(t) orelse return null;
+    const items_f = fieldNamed(t, "items") orelse return null;
+    _ = fieldNamed(t, "capacity") orelse return null;
+    return switch (info(items_f.type).type) {
+        .pointer => |p| if (p.size == .slice and p.child != .none) p.child else null,
+        else => null,
+    };
+}
+
+fn isByte(t: TypeId) bool {
+    return switch (info(t).type) {
+        .int => |i| i.bits == 8 and i.signedness == .unsigned,
+        else => false,
+    };
+}
+
+fn isString(t: TypeId) bool {
+    return switch (info(t).type) {
+        .pointer => |p| p.size == .slice and p.child != .none and isByte(p.child),
+        else => false,
+    };
+}
+
+/// A slice's item type (not a string's).
+fn sliceItem(t: TypeId) ?TypeId {
+    return switch (info(t).type) {
+        .pointer => |p| if (p.size == .slice and p.child != .none and !isByte(p.child)) p.child else null,
+        else => null,
+    };
+}
+
+/// Types not looked into: an allocator is the editor's, not the document's.
+fn skipped(t: TypeId) bool {
+    return t == t_alloc or t == t_arena;
+}
+
+const Deref = enum { none, data, object };
+
+/// A single pointer worth following: to a space kind's data (its object's
+/// part) or to a GOM object.
+fn derefKind(t: TypeId) Deref {
+    return switch (info(t).type) {
+        .pointer => |p| if (p.size != .one or p.child == .none) .none else if (p.child == t_header) .object else for (t_data) |d| {
+            if (d == p.child) break .data;
+        } else .none,
+        else => .none,
+    };
+}
+
+fn pointee(v: Val) *anyopaque {
+    return @as(*const *anyopaque, @ptrCast(@alignCast(v.p))).*;
+}
+
+/// `v`, through a pointer to a space's data.
+fn deref(v: Val) Val {
+    if (derefKind(v.t) != .data) return v;
+    return .{ .t = info(v.t).type.pointer.child, .p = pointee(v) };
+}
+
+fn objectAt(v: Val) ?*Header {
+    return switch (derefKind(v.t)) {
+        .object => @ptrCast(@alignCast(pointee(v))),
+        .data => objects.get(@intFromPtr(pointee(v))),
+        .none => objects.get(@intFromPtr(v.p)),
+    };
+}
+
+/// A list's or slice's items: where they start and how many.
+const Items = struct { item: TypeId, base: [*]u8, len: usize, capacity: ?usize = null };
+
+fn itemsOf(v: Val) ?Items {
+    if (listItem(v.t)) |it| {
+        const f = fieldNamed(v.t, "items").?;
+        const sl: *const []u8 = @ptrCast(@alignCast(v.at(f.type, f.offset).p));
+        const c = fieldNamed(v.t, "capacity").?;
+        const cap: *const usize = @ptrCast(@alignCast(v.at(c.type, c.offset).p));
+        return .{ .item = it, .base = sl.ptr, .len = sl.len, .capacity = cap.* };
+    }
+    if (sliceItem(v.t)) |it| {
+        const sl: *const []u8 = @ptrCast(@alignCast(v.p));
+        return .{ .item = it, .base = sl.ptr, .len = sl.len };
+    }
+    return null;
+}
+
+fn itemAt(its: Items, i: usize) Val {
+    return .{ .t = its.item, .p = @ptrCast(its.base + i * info(its.item).size) };
+}
+
+fn optionalPayload(v: Val) ?Val {
+    const o = info(v.t).type.optional;
+    const some = o.some orelse return null;
+    return .{ .t = o.child, .p = some(v.p) orelse return null };
+}
+
+/// A tagged union's active field: its name and payload.
+fn activeField(v: Val) ?struct { name: []const u8, v: Val } {
+    const u = info(v.t).type.@"union";
+    const acc = u.access orelse return null;
+    const f = u.fields[acc.active(v.p)];
+    return .{ .name = f.name, .v = .{ .t = f.type, .p = acc.payload(v.p) } };
+}
+
+var scalar_memo: std.AutoHashMapUnmanaged(TypeId, bool) = .empty;
+
+/// A value shown on one line: a number, a name, a string, an ID, a
+/// pointer, or a small struct of those (a point, a box, margins).
+fn isScalar(t: TypeId) bool {
+    if (scalar_memo.get(t)) |b| return b;
+    scalar_memo.put(gpa, t, true) catch {};
+    const b = scalarOf(t);
+    scalar_memo.put(gpa, t, b) catch {};
+    return b;
+}
+
+fn scalarOf(t: TypeId) bool {
+    if (t == t_id or isString(t)) return true;
+    if (listItem(t) != null or sliceItem(t) != null or derefKind(t) != .none) return false;
+    return switch (info(t).type) {
+        .void, .bool, .int, .float, .@"enum", .pointer, .@"opaque", .ref, .namespace => true,
+        .optional => |o| isScalar(o.child),
+        .array => |a| a.len <= 4 and isScalar(a.child) or isByte(a.child),
+        .@"struct" => |s| blk: {
+            if (s.fields.len > 6) break :blk false;
+            for (s.fields) |f| if (!isScalar(f.type)) break :blk false;
+            break :blk true;
+        },
+        .@"union" => |u| blk: {
+            if (u.tag == .none) break :blk true;
+            for (u.fields) |f| if (!isScalar(f.type)) break :blk false;
+            break :blk true;
+        },
+        .class => false,
+    };
+}
+
+/// A row in the tree: something that holds other things.
+fn isNode(t: TypeId) bool {
+    return !skipped(t) and !isScalar(t);
+}
+
+/// The type's name as shown.
+fn typeName(t: TypeId, buf: []u8) []const u8 {
+    if (isString(t)) return "string";
+    if (listItem(t) orelse sliceItem(t)) |it| return std.fmt.bufPrint(buf, "[]{s}", .{info(it).name}) catch "[]";
+    return switch (info(t).type) {
+        .optional => |o| std.fmt.bufPrint(buf, "?{s}", .{info(o.child).name}) catch "?",
+        .pointer => |p| switch (derefKind(t)) {
+            .object => "object",
+            .data => info(p.child).name,
+            .none => "pointer",
+        },
+        else => info(t).name,
+    };
+}
+
+fn readId(v: Val) u128 {
+    return @as(*align(1) const u128, @ptrCast(v.p)).*;
+}
+
+fn stringOf(v: Val) []const u8 {
+    return @as(*const []const u8, @ptrCast(@alignCast(v.p))).*;
+}
+
+/// An object's name, if it has one.
+fn nameOf(v_: Val) ?[]const u8 {
+    const v = deref(v_);
+    inline for (.{ "name", "designator" }) |n| if (fieldNamed(v.t, n)) |f| if (isString(f.type)) {
+        const s = stringOf(v.at(f.type, f.offset));
+        if (s.len > 0) return s;
+    };
+    return null;
+}
+
+fn idOf(v_: Val) u128 {
+    const v = deref(v_);
+    const f = fieldNamed(v.t, "id") orelse return 0;
+    if (f.type != t_id) return 0;
+    return readId(v.at(f.type, f.offset));
+}
+
 // The indexes, made again when the document changes ----------------------------
 
 var index_arena: ?std.heap.ArenaAllocator = null;
@@ -82,18 +333,45 @@ var ids: std.AutoHashMapUnmanaged(u128, Found) = .empty;
 var refs: std.AutoHashMapUnmanaged(u128, std.ArrayList([]const u8)) = .empty;
 /// Heap bytes per display key, for this revision.
 var sizes: std.AutoHashMapUnmanaged(u64, usize) = .empty;
+/// The GOM objects, by the address of their data part (a space's data, as
+/// the model's lists point at it) and by their own.
+var objects: std.AutoHashMapUnmanaged(usize, *Header) = .empty;
+/// Each object's identity (its space's ID), as a gom4z identity table.
+var identity: gom.Identity = .{};
+/// The objects' references to each other (gom4z's reverse index).
+var uses: gom.Uses = .{};
 
 fn reindex(m: *const Model) void {
+    initTypes();
     if (indexed_model == m and indexed_rev == m.revision) return;
     indexed_model = m;
     indexed_rev = m.revision;
     if (index_arena) |*a| a.deinit();
     index_arena = .init(gpa);
+    const a = index_arena.?.allocator();
     ids = .empty;
     refs = .empty;
+    objects = .empty;
+    identity = .{};
+    uses = .{};
     sizes.clearRetainingCapacity();
+    var all: std.ArrayList(*Header) = .empty;
+    inline for (.{ .{ "spaces", .canvas }, .{ "sketches", .sketch }, .{ "sheets", .sheet }, .{ "flows", .flow }, .{ "plans", .plan } }) |e| {
+        for (@field(m.*, e[0]).items) |d| {
+            const h = space_list.objectOf(e[1], d);
+            objects.put(a, @intFromPtr(d), h) catch {};
+            objects.put(a, @intFromPtr(h), h) catch {};
+            all.append(a, h) catch {};
+            if (d.id != .none) identity.assign(a, h, @enumFromInt(@backingInt(d.id))) catch {};
+        }
+    }
+    uses.rebuild(reg, a, all.items) catch {};
     var p: Path = .{};
-    walkIndex(Model, m, &p, "");
+    walkIndex(root(m), &p, "");
+}
+
+fn root(m: *const Model) Val {
+    return .{ .t = t_model, .p = @constCast(m) };
 }
 
 /// The path of the object with ID `id`, if there is one.
@@ -129,221 +407,111 @@ fn keyOf(parent: u64, step: []const u8) u64 {
     return std.hash.Wyhash.hash(parent, step);
 }
 
-// What a type is, read from the type -------------------------------------------
+// Walking ----------------------------------------------------------------------
 
-/// A list's item type (`std.ArrayList(T)`, unmanaged): items and capacity.
-fn listItem(comptime T: type) ?type {
-    if (@typeInfo(T) != .@"struct") return null;
-    if (!@hasField(T, "items") or !@hasField(T, "capacity")) return null;
-    const info = @typeInfo(@FieldType(T, "items"));
-    if (info != .pointer or info.pointer.size != .slice) return null;
-    return info.pointer.child;
-}
-
-fn isString(comptime T: type) bool {
-    const info = @typeInfo(T);
-    return info == .pointer and info.pointer.size == .slice and info.pointer.child == u8;
-}
-
-/// A slice's item type (not a string's).
-fn sliceItem(comptime T: type) ?type {
-    const info = @typeInfo(T);
-    if (info != .pointer or info.pointer.size != .slice or info.pointer.child == u8) return null;
-    return info.pointer.child;
-}
-
-/// Types not looked into: an allocator is the editor's, not the document's.
-fn skipped(comptime T: type) bool {
-    return T == std.mem.Allocator or T == std.heap.ArenaAllocator;
-}
-
-/// A value shown on one line: a number, a name, a string, an ID, a pointer,
-/// or a small struct of those (a point, a box, margins).
-fn isScalar(comptime T: type) bool {
-    @setEvalBranchQuota(1_000_000);
-    if (T == ObjectId or isString(T)) return true;
-    if (listItem(T) != null or sliceItem(T) != null) return false;
-    return switch (@typeInfo(T)) {
-        .bool, .int, .float, .comptime_int, .comptime_float, .@"enum", .void, .null, .pointer, .@"fn", .enum_literal, .error_set, .vector => true,
-        .optional => |o| isScalar(o.child),
-        .array => |a| a.len <= 4 and isScalar(a.child) or a.child == u8,
-        .@"struct" => |s| blk: {
-            if (s.field_names.len > 6) break :blk false;
-            for (s.field_types) |ft| if (!isScalar(ft)) break :blk false;
-            break :blk true;
-        },
-        .@"union" => |u| blk: {
-            if (u.tag_type == null) break :blk true;
-            for (u.field_types) |ft| if (!isScalar(ft)) break :blk false;
-            break :blk true;
-        },
+/// Whether a value of type `t` might hold an object ID (or be worth
+/// walking): numbers and strings never do. Shallow, so recursive types end.
+fn mayHold(t: TypeId) bool {
+    if (t == t_id) return true;
+    if (isString(t) or skipped(t)) return false;
+    if (listItem(t) != null or sliceItem(t) != null or derefKind(t) == .data) return true;
+    return switch (info(t).type) {
+        .void, .bool, .int, .float, .@"enum", .pointer, .@"opaque", .ref, .namespace => false,
         else => true,
     };
 }
 
-/// A row in the tree: something that holds other things.
-fn isNode(comptime T: type) bool {
-    return !skipped(T) and !isScalar(T);
-}
-
-/// The type's own name, without where it was declared.
-fn shortName(comptime T: type) []const u8 {
-    return comptime shortNameOf(T);
-}
-
-fn shortNameOf(comptime T: type) []const u8 {
-    @setEvalBranchQuota(100_000);
-    const full = @typeName(T);
-    // A list: "list of Item".
-    if (listItem(T)) |I| return "[]" ++ shortName(I);
-    if (sliceItem(T)) |I| return "[]" ++ shortName(I);
-    if (isString(T)) return "string";
-    if (@typeInfo(T) == .optional) return "?" ++ shortName(@typeInfo(T).optional.child);
-    // The last part of a dotted name, outside any parentheses.
-    var depth: usize = 0;
-    var start: usize = 0;
-    for (full, 0..) |c, i| switch (c) {
-        '(' => depth += 1,
-        ')' => depth -|= 1,
-        '.' => if (depth == 0) {
-            start = i + 1;
-        },
-        else => {},
-    };
-    return full[start..];
-}
-
-/// An object's name, if it has one.
-fn nameOf(comptime T: type, ptr: *const T) ?[]const u8 {
-    if (@typeInfo(T) != .@"struct") return null;
-    inline for (.{ "name", "designator" }) |n| {
-        if (@hasField(T, n) and comptime isString(@FieldType(T, n))) {
-            const s = @field(ptr.*, n);
-            if (s.len > 0) return s;
-        }
-    }
-    return null;
-}
-
-fn idOf(comptime T: type, ptr: *const T) ObjectId {
-    if (@typeInfo(T) != .@"struct") return .none;
-    if (@hasField(T, "id") and @FieldType(T, "id") == ObjectId) return ptr.id;
-    return .none;
-}
-
-// Walking ----------------------------------------------------------------------
-
-/// Notes every object's ID and every reference to one, below `ptr`.
-fn walkIndex(comptime T: type, ptr: *const T, p: *Path, field: []const u8) void {
-    @setEvalBranchQuota(1_000_000);
+/// Notes every object's ID and every reference to one, below `v`.
+fn walkIndex(v_: Val, p: *Path, field: []const u8) void {
     const a = index_arena.?.allocator();
-    if (comptime skipped(T)) return;
-    if (T == ObjectId) {
-        const v = @backingInt(ptr.*);
-        if (v == 0 or std.mem.eql(u8, field, "id")) return;
-        const e = refs.getOrPut(a, v) catch return;
+    if (skipped(v_.t)) return;
+    if (v_.t == t_id) {
+        const id = readId(v_);
+        if (id == 0 or std.mem.eql(u8, field, "id")) return;
+        const e = refs.getOrPut(a, id) catch return;
         if (!e.found_existing) e.value_ptr.* = .empty;
         e.value_ptr.append(a, a.dupe(u8, bare(p.get())) catch return) catch {};
         return;
     }
-    if (comptime listItem(T)) |I| {
-        for (ptr.items, 0..) |*it, i| {
+    const v = deref(v_);
+    if (itemsOf(v)) |its| {
+        if (!mayHold(its.item)) return;
+        for (0..its.len) |i| {
             const was = p.push("[{d}]", .{i});
             defer p.pop(was);
-            walkIndex(I, it, p, "");
+            walkIndex(itemAt(its, i), p, "");
         }
         return;
     }
-    if (comptime sliceItem(T)) |I| {
-        if (comptime !mayHold(I)) return;
-        for (ptr.*, 0..) |*it, i| {
-            const was = p.push("[{d}]", .{i});
-            defer p.pop(was);
-            walkIndex(I, it, p, "");
-        }
-        return;
-    }
-    switch (@typeInfo(T)) {
+    switch (info(v.t).type) {
         .@"struct" => |s| {
-            const id = idOf(T, ptr);
-            if (id != .none) ids.put(a, @backingInt(id), .{
+            const id = idOf(v);
+            if (id != 0) ids.put(a, id, .{
                 .path = a.dupe(u8, bare(p.get())) catch return,
-                .name = nameOf(T, ptr) orelse "",
+                .name = nameOf(v) orelse "",
             }) catch {};
-            inline for (s.field_names, s.field_types, s.field_attrs) |f_name, f_type, f_attr| {
-                if (f_attr.@"comptime") continue;
-                if (comptime !mayHold(f_type)) continue;
-                const was = p.push("." ++ f_name, .{});
+            for (s.fields) |f| {
+                if (!mayHold(f.type)) continue;
+                const was = p.push(".{s}", .{f.name});
                 defer p.pop(was);
-                walkIndex(f_type, &@field(ptr.*, f_name), p, f_name);
+                walkIndex(v.at(f.type, f.offset), p, f.name);
             }
         },
-        .optional => |o| if (ptr.*) |*v| walkIndex(o.child, v, p, field),
-        .@"union" => |u| if (u.tag_type != null) switch (ptr.*) {
-            inline else => |*v, tag| {
-                const was = p.push("." ++ @tagName(tag), .{});
-                defer p.pop(was);
-                walkIndex(@TypeOf(v.*), v, p, @tagName(tag));
-            },
+        .optional => if (optionalPayload(v)) |x| walkIndex(x, p, field),
+        .@"union" => if (activeField(v)) |af| {
+            const was = p.push(".{s}", .{af.name});
+            defer p.pop(was);
+            walkIndex(af.v, p, af.name);
         },
-        .array => |ar| if (comptime mayHold(ar.child)) for (ptr, 0..) |*it, i| {
+        .array => |ar| if (mayHold(ar.child)) for (0..ar.len) |i| {
             const was = p.push("[{d}]", .{i});
             defer p.pop(was);
-            walkIndex(ar.child, it, p, "");
+            walkIndex(v.at(ar.child, i * info(ar.child).size), p, "");
         },
         else => {},
     }
 }
 
-/// Whether a value of type T might hold an object ID (or be worth walking):
-/// numbers and strings never do. Shallow, so recursive types end.
-fn mayHold(comptime T: type) bool {
-    if (T == ObjectId) return true;
-    if (isString(T) or skipped(T)) return false;
-    return switch (@typeInfo(T)) {
-        .bool, .int, .float, .@"enum", .void, .pointer, .@"fn" => listItem(T) != null or sliceItem(T) != null,
+fn mayHoldHeap(t: TypeId) bool {
+    if (skipped(t)) return false;
+    if (isString(t) or listItem(t) != null or sliceItem(t) != null or derefKind(t) == .data) return true;
+    return switch (info(t).type) {
+        .void, .bool, .int, .float, .@"enum", .pointer, .@"opaque", .ref, .namespace => false,
         else => true,
     };
 }
 
-/// The heap memory below `ptr`: its lists' capacity and its slices, and
-/// what their items hold, all the way down. Single pointers are not
-/// followed (not owned, or shared).
-fn heapBytes(comptime T: type, ptr: *const T) usize {
-    @setEvalBranchQuota(1_000_000);
-    if (comptime skipped(T)) return 0;
-    if (comptime listItem(T)) |I| {
-        var n: usize = ptr.capacity * @sizeOf(I);
-        if (comptime mayHoldHeap(I)) for (ptr.items) |*it| {
-            n += heapBytes(I, it);
+/// The heap memory below `v`: its lists' capacity and its slices, and what
+/// their items hold, all the way down; a space's data, its whole object.
+/// Other single pointers are not followed (not owned, or shared).
+fn heapBytes(v: Val) usize {
+    if (skipped(v.t)) return 0;
+    if (derefKind(v.t) == .data) {
+        const obj = objectAt(v);
+        return (if (obj) |h| @as(usize, info(h.type).size) else 0) + heapBytes(deref(v));
+    }
+    if (isString(v.t)) return stringOf(v).len;
+    if (itemsOf(v)) |its| {
+        var n: usize = (its.capacity orelse its.len) * info(its.item).size;
+        if (mayHoldHeap(its.item)) for (0..its.len) |i| {
+            n += heapBytes(itemAt(its, i));
         };
         return n;
     }
-    if (comptime isString(T)) return ptr.len;
-    if (comptime sliceItem(T)) |I| {
-        var n: usize = ptr.len * @sizeOf(I);
-        if (comptime mayHoldHeap(I)) for (ptr.*) |*it| {
-            n += heapBytes(I, it);
-        };
-        return n;
-    }
-    return switch (@typeInfo(T)) {
+    return switch (info(v.t).type) {
         .@"struct" => |s| blk: {
             var n: usize = 0;
-            inline for (s.field_names, s.field_types, s.field_attrs) |f_name, f_type, f_attr| {
-                if (f_attr.@"comptime") continue;
-                if (comptime mayHoldHeap(f_type)) n += heapBytes(f_type, &@field(ptr.*, f_name));
-            }
+            for (s.fields) |f| if (mayHoldHeap(f.type)) {
+                n += heapBytes(v.at(f.type, f.offset));
+            };
             break :blk n;
         },
-        .optional => |o| if (ptr.*) |*v| heapBytes(o.child, v) else 0,
-        .@"union" => |u| if (u.tag_type == null) 0 else switch (ptr.*) {
-            inline else => |*v| heapBytes(@TypeOf(v.*), v),
-        },
+        .optional => if (optionalPayload(v)) |x| heapBytes(x) else 0,
+        .@"union" => if (activeField(v)) |af| heapBytes(af.v) else 0,
         .array => |ar| blk: {
             var n: usize = 0;
-            if (comptime mayHoldHeap(ar.child)) for (ptr) |*it| {
-                n += heapBytes(ar.child, it);
+            if (mayHoldHeap(ar.child)) for (0..ar.len) |i| {
+                n += heapBytes(v.at(ar.child, i * info(ar.child).size));
             };
             break :blk n;
         },
@@ -351,18 +519,9 @@ fn heapBytes(comptime T: type, ptr: *const T) usize {
     };
 }
 
-fn mayHoldHeap(comptime T: type) bool {
-    if (skipped(T)) return false;
-    if (isString(T) or listItem(T) != null or sliceItem(T) != null) return true;
-    return switch (@typeInfo(T)) {
-        .bool, .int, .float, .@"enum", .void, .pointer, .@"fn" => false,
-        else => true,
-    };
-}
-
-fn sizeCached(comptime T: type, ptr: *const T, key: u64) usize {
+fn sizeCached(v: Val, key: u64) usize {
     if (sizes.get(key)) |n| return n;
-    const n = heapBytes(T, ptr);
+    const n = heapBytes(v);
     sizes.put(gpa, key, n) catch {};
     return n;
 }
@@ -381,19 +540,39 @@ fn fmtBytes(buf: []u8, n: usize) []const u8 {
 
 /// Objects that name their holder by ID, listed under it in the tree as a
 /// browser lists an element's children: `list`'s items whose `field` is
-/// the holder's ID, under the holder (of type `holder`, in `holder_list`).
+/// the holder's ID, under the holder (an item of `holder_list`). By name,
+/// looked up in the type table.
 const Rel = struct {
-    holder: type,
     holder_list: []const u8,
     list: []const u8,
     field: []const u8,
     label: []const u8,
 };
 
-const rels = .{
-    Rel{ .holder = model.Space, .holder_list = "spaces", .list = "panels", .field = "space", .label = "panels in it" },
-    Rel{ .holder = model.SketchItem, .holder_list = "sketches", .list = "figures", .field = "sketch", .label = "its drawings" },
+const rels = [_]Rel{
+    .{ .holder_list = "spaces", .list = "panels", .field = "space", .label = "panels in it" },
+    .{ .holder_list = "sketches", .list = "figures", .field = "sketch", .label = "its drawings" },
 };
+
+/// The model's list `name`.
+fn modelList(m: *const Model, name: []const u8) ?Items {
+    const f = fieldNamed(t_model, name) orelse return null;
+    return itemsOf(root(m).at(f.type, f.offset));
+}
+
+/// The ID item `it` names in its field `name` (0 for none).
+fn idField(it_: Val, name: []const u8) u128 {
+    const it = deref(it_);
+    const f = fieldNamed(it.t, name) orelse return 0;
+    if (f.type != t_id) return 0;
+    return readId(it.at(f.type, f.offset));
+}
+
+/// The item type of the model's list `name`, through pointers.
+fn holderType(name: []const u8) TypeId {
+    const its = listItem((fieldNamed(t_model, name) orelse return .none).type) orelse return .none;
+    return if (derefKind(its) == .data) info(its).type.pointer.child else its;
+}
 
 // The Browser's inspector mode ------------------------------------------------------
 
@@ -422,7 +601,7 @@ pub fn tree(host: Host, allocator: std.mem.Allocator) void {
         defer top.deinit();
         var total: [32]u8 = undefined;
         const ink = dvui.themeGet().color(.window, .text);
-        dvui.label(@src(), "{d} objects, {s}", .{ ids.count(), fmtBytes(&total, sizeCached(Model, m, 0)) }, .{ .gravity_y = 0.5, .color_text = .{ .color = ink.opacity(0.6) } });
+        dvui.label(@src(), "{d} objects, {d} GOM objects, {s}", .{ ids.count(), identity.count(), fmtBytes(&total, sizeCached(root(m), 0)) }, .{ .gravity_y = 0.5, .color_text = .{ .color = ink.opacity(0.6) } });
         _ = dvui.checkbox(@src(), &follow, labels.get("inspector.follow"), .{ .gravity_x = 1, .gravity_y = 0.5, .tag = "inspector.follow" });
     }
     var scroll = dvui.scrollArea(@src(), .{ .vertical_bar = .hide, .horizontal_bar = .hide }, .{ .expand = .both, .background = false });
@@ -430,7 +609,7 @@ pub fn tree(host: Host, allocator: std.mem.Allocator) void {
     var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal });
     defer body.deinit();
     var p: Path = .{};
-    if (row(host, "Document", "Model", sizeCached(Model, m, 0), true, 0, 0, "")) children(host, Model, m, &p, 0, 1);
+    if (row(host, "Document", info(t_model).name, sizeCached(root(m), 0), true, 0, 0, "")) children(host, root(m), &p, 0, 1);
 }
 
 /// The chosen object, in the Properties pane: its fields, what names it.
@@ -441,7 +620,7 @@ pub fn details(host: Host, allocator: std.mem.Allocator) void {
     var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .padding = .all(8) });
     defer body.deinit();
     var p: Path = .{};
-    showAt(host, Model, host.model, chosen(), &p);
+    showAt(host, root(host.model), chosen(), &p);
 }
 
 /// Chooses `path` and opens every row down to it.
@@ -453,28 +632,29 @@ fn reveal(m: *const Model, path: []const u8) void {
     // its holder by reference starts there.
     var key: u64 = 0;
     var rest = path;
-    inline for (rels) |r| {
-        const lead = r.list ++ "[";
-        if (std.mem.startsWith(u8, path, lead)) if (parseIndex(path[r.list.len..])) |ix| {
-            const list = @field(m.*, r.list).items;
-            if (ix.i < list.len) {
-                const hid = @field(list[ix.i], r.field);
-                for (@field(m.*, r.holder_list).items, 0..) |h, hi| if (h.id == hid) {
-                    var buf: [64]u8 = undefined;
-                    key = keyOf(key, "." ++ r.holder_list);
-                    opened.put(gpa, key, {}) catch {};
-                    key = keyOf(key, std.fmt.bufPrint(&buf, "[{d}]", .{hi}) catch "");
-                    opened.put(gpa, key, {}) catch {};
-                    key = keyOf(key, "@" ++ r.list);
-                    opened.put(gpa, key, {}) catch {};
-                    const own = path[0 .. r.list.len + ix.len];
-                    key = keyOf(key, own);
-                    opened.put(gpa, key, {}) catch {};
-                    rest = path[own.len..];
-                    break;
-                };
-            }
+    for (rels) |r| {
+        if (path.len <= r.list.len or !std.mem.startsWith(u8, path, r.list) or path[r.list.len] != '[') continue;
+        const ix = parseIndex(path[r.list.len..]) orelse continue;
+        const list = modelList(m, r.list) orelse continue;
+        if (ix.i >= list.len) continue;
+        const hid = idField(itemAt(list, ix.i), r.field);
+        const holders = modelList(m, r.holder_list) orelse continue;
+        for (0..holders.len) |hi| if (idOf(itemAt(holders, hi)) == hid) {
+            var buf: [64]u8 = undefined;
+            var sb: [64]u8 = undefined;
+            key = keyOf(key, std.fmt.bufPrint(&sb, ".{s}", .{r.holder_list}) catch "");
+            opened.put(gpa, key, {}) catch {};
+            key = keyOf(key, std.fmt.bufPrint(&buf, "[{d}]", .{hi}) catch "");
+            opened.put(gpa, key, {}) catch {};
+            key = keyOf(key, std.fmt.bufPrint(&sb, "@{s}", .{r.list}) catch "");
+            opened.put(gpa, key, {}) catch {};
+            const own = path[0 .. r.list.len + ix.len];
+            key = keyOf(key, own);
+            opened.put(gpa, key, {}) catch {};
+            rest = path[own.len..];
+            break;
         };
+        break;
     }
     var i: usize = 0;
     while (i < rest.len) {
@@ -537,23 +717,20 @@ fn row(host: Host, text: []const u8, type_name: []const u8, bytes: usize, has_ch
 }
 
 /// Whether a value has anything below it to list in the tree.
-fn hasChildren(comptime T: type, ptr: *const T) bool {
-    if (comptime listItem(T) != null) return ptr.items.len > 0;
-    if (comptime sliceItem(T) != null) return ptr.len > 0;
-    return switch (@typeInfo(T)) {
-        .optional => |o| if (ptr.*) |*v| hasChildren(o.child, v) else false,
-        .@"union" => |u| if (u.tag_type == null) false else switch (ptr.*) {
-            inline else => |*v| comptime isNode(@TypeOf(v.*)),
-        },
+fn hasChildren(v_: Val) bool {
+    if (derefKind(v_.t) == .object) return true;
+    const v = deref(v_);
+    if (itemsOf(v)) |its| return its.len > 0;
+    return switch (info(v.t).type) {
+        .optional => if (optionalPayload(v)) |x| hasChildren(x) else false,
+        .@"union" => if (activeField(v)) |af| isNode(af.v.t) else false,
         .@"struct" => |s| blk: {
-            inline for (s.field_names, s.field_types, s.field_attrs) |f_name, f_type, f_attr| {
-                if (!f_attr.@"comptime" and comptime isNode(f_type)) {
-                    if (present(f_type, &@field(ptr.*, f_name))) break :blk true;
-                }
-            }
-            inline for (rels) |r| if (T == r.holder) {
+            for (s.fields) |f| if (isNode(f.type) and present(v.at(f.type, f.offset))) break :blk true;
+            for (rels) |r| if (v.t == holderType(r.holder_list)) {
                 const m = indexed_model orelse break :blk false;
-                for (@field(m.*, r.list).items) |it| if (@field(it, r.field) == ptr.id) break :blk true;
+                const list = modelList(m, r.list) orelse continue;
+                const id = idOf(v);
+                for (0..list.len) |i| if (idField(itemAt(list, i), r.field) == id) break :blk true;
             };
             break :blk false;
         },
@@ -563,11 +740,10 @@ fn hasChildren(comptime T: type, ptr: *const T) bool {
 
 /// Whether a field is worth a row of its own in the tree: an empty list or
 /// a missing part is shown only on the right.
-fn present(comptime T: type, ptr: *const T) bool {
-    if (comptime listItem(T) != null) return ptr.items.len > 0;
-    if (comptime sliceItem(T) != null) return ptr.len > 0;
-    return switch (@typeInfo(T)) {
-        .optional => |o| if (ptr.*) |*v| present(o.child, v) else false,
+fn present(v: Val) bool {
+    if (itemsOf(v)) |its| return its.len > 0;
+    return switch (info(v.t).type) {
+        .optional => if (optionalPayload(v)) |x| present(x) else false,
         else => true,
     };
 }
@@ -575,45 +751,59 @@ fn present(comptime T: type, ptr: *const T) bool {
 /// Most items listed under one row; the rest are counted.
 const max_items = 400;
 
-/// The rows below `ptr`.
-fn children(host: Host, comptime T: type, ptr: *const T, p: *Path, key: u64, depth: usize) void {
-    @setEvalBranchQuota(1_000_000);
-    if (comptime listItem(T)) |I| return items(host, I, ptr.items, p, key, depth);
-    if (comptime sliceItem(T)) |I| return items(host, I, ptr.*, p, key, depth);
-    switch (@typeInfo(T)) {
-        .optional => |o| if (ptr.*) |*v| children(host, o.child, v, p, key, depth),
-        .@"union" => |u| if (u.tag_type != null) switch (ptr.*) {
-            inline else => |*v, tag| {
-                const V = @TypeOf(v.*);
-                if (comptime isNode(V)) child(host, V, v, p, "." ++ @tagName(tag), @tagName(tag), key, depth);
-            },
+/// The rows below `v`.
+fn children(host: Host, v_: Val, p: *Path, key: u64, depth: usize) void {
+    if (derefKind(v_.t) == .object) return parts(host, @ptrCast(@alignCast(pointee(v_))), p, key, depth);
+    const v = deref(v_);
+    if (itemsOf(v)) |its| return items(host, its, p, key, depth);
+    switch (info(v.t).type) {
+        .optional => if (optionalPayload(v)) |x| children(host, x, p, key, depth),
+        .@"union" => if (activeField(v)) |af| if (isNode(af.v.t)) {
+            var sb: [64]u8 = undefined;
+            child(host, af.v, p, std.fmt.bufPrint(&sb, ".{s}", .{af.name}) catch "", af.name, key, depth);
         },
         .@"struct" => |s| {
-            inline for (s.field_names, s.field_types, s.field_attrs) |f_name, f_type, f_attr| {
-                if (f_attr.@"comptime") continue;
-                if (comptime !isNode(f_type)) continue;
-                const v = &@field(ptr.*, f_name);
-                if (present(f_type, v)) child(host, f_type, v, p, "." ++ f_name, f_name, key, depth);
+            for (s.fields) |f| {
+                if (!isNode(f.type)) continue;
+                const x = v.at(f.type, f.offset);
+                if (!present(x)) continue;
+                var sb: [96]u8 = undefined;
+                child(host, x, p, std.fmt.bufPrint(&sb, ".{s}", .{f.name}) catch "", f.name, key, depth);
             }
             // What names this object as its holder.
-            inline for (rels) |r| if (T == r.holder) related(host, r, ptr, key, depth);
+            for (rels) |r| if (v.t == holderType(r.holder_list)) related(host, r, v, key, depth);
         },
         else => {},
     }
 }
 
-fn items(host: Host, comptime I: type, list: []const I, p: *Path, key: u64, depth: usize) void {
-    for (list[0..@min(list.len, max_items)], 0..) |*it, i| {
+/// A GOM object's parts, root class first, each by its class's name.
+fn parts(host: Host, h: *Header, p: *Path, key: u64, depth: usize) void {
+    var buf: [16]TypeId = undefined;
+    for (reg.chain(h.type, &buf)) |lv| {
+        const c = info(lv).type.class;
+        const pv: Val = .{ .t = c.part, .p = @ptrCast(@as([*]u8, @ptrCast(h)) + c.part_offset) };
+        var sb: [96]u8 = undefined;
+        child(host, pv, p, std.fmt.bufPrint(&sb, ".{s}", .{info(lv).name}) catch "", info(lv).name, key, depth);
+    }
+}
+
+fn items(host: Host, its: Items, p: *Path, key: u64, depth: usize) void {
+    for (0..@min(its.len, max_items)) |i| {
+        const it = itemAt(its, i);
         var sb: [32]u8 = undefined;
         const step = std.fmt.bufPrint(&sb, "[{d}]", .{i}) catch "";
         var lb: [200]u8 = undefined;
-        const id = idOf(I, it);
-        const name = nameOf(I, it);
+        const id = idOf(it);
+        const name = nameOf(it);
+        const obj = objectAt(it);
+        var cb: [64]u8 = undefined;
+        const cls: []const u8 = if (obj) |h| (std.fmt.bufPrint(&cb, "  {s}", .{info(h.type).name}) catch "") else "";
         const text = if (name) |n|
-            (if (id != .none) std.fmt.bufPrint(&lb, "{s}  {s}  #{d}", .{ step, n, @backingInt(id) }) else std.fmt.bufPrint(&lb, "{s}  {s}", .{ step, n })) catch step
-        else if (id != .none) std.fmt.bufPrint(&lb, "{s}  #{d}", .{ step, @backingInt(id) }) catch step else step;
-        if (comptime isNode(I)) {
-            child(host, I, it, p, step, text, key, depth);
+            (if (id != 0) std.fmt.bufPrint(&lb, "{s}  {s}  #{d}{s}", .{ step, n, id, cls }) else std.fmt.bufPrint(&lb, "{s}  {s}{s}", .{ step, n, cls })) catch step
+        else if (id != 0) std.fmt.bufPrint(&lb, "{s}  #{d}{s}", .{ step, id, cls }) catch step else std.fmt.bufPrint(&lb, "{s}{s}", .{ step, cls }) catch step;
+        if (isNode(its.item)) {
+            child(host, it, p, step, text, key, depth);
         } else {
             // A list of values: each a row of its own, its value as its text.
             const was = p.push("{s}", .{step});
@@ -621,65 +811,64 @@ fn items(host: Host, comptime I: type, list: []const I, p: *Path, key: u64, dept
             var vb: [160]u8 = undefined;
             var w: std.Io.Writer = .fixed(&vb);
             w.print("{s}  ", .{step}) catch {};
-            value(I, it, &w);
-            _ = row(host, w.buffered(), shortName(I), heapBytes(I, it), false, keyOf(key, step), depth, p.get());
+            value(it, &w);
+            var tb: [96]u8 = undefined;
+            _ = row(host, w.buffered(), typeName(its.item, &tb), heapBytes(it), false, keyOf(key, step), depth, p.get());
         }
     }
-    if (list.len > max_items) dvui.label(@src(), "… {d} more", .{list.len - max_items}, .{ .margin = .{ .x = @floatFromInt(depth * 14 + 20) } });
+    if (its.len > max_items) dvui.label(@src(), "… {d} more", .{its.len - max_items}, .{ .margin = .{ .x = @floatFromInt(depth * 14 + 20) } });
 }
 
-fn child(host: Host, comptime T: type, ptr: *const T, p: *Path, step: []const u8, text: []const u8, key: u64, depth: usize) void {
+fn child(host: Host, v: Val, p: *Path, step: []const u8, text: []const u8, key: u64, depth: usize) void {
     const was = p.push("{s}", .{step});
     defer p.pop(was);
     const k = keyOf(key, step);
     var label_buf: [220]u8 = undefined;
-    const shown = if (comptime listItem(T) != null)
-        std.fmt.bufPrint(&label_buf, "{s} ({d})", .{ text, ptr.items.len }) catch text
-    else if (comptime sliceItem(T) != null)
-        std.fmt.bufPrint(&label_buf, "{s} ({d})", .{ text, ptr.len }) catch text
-    else
-        text;
-    if (row(host, shown, shortName(T), sizeCached(T, ptr, k), hasChildren(T, ptr), k, depth, p.get())) children(host, T, ptr, p, k, depth + 1);
+    const shown = if (itemsOf(v)) |its| std.fmt.bufPrint(&label_buf, "{s} ({d})", .{ text, its.len }) catch text else text;
+    var tb: [96]u8 = undefined;
+    if (row(host, shown, typeName(v.t, &tb), sizeCached(v, k), hasChildren(v), k, depth, p.get())) children(host, v, p, k, depth + 1);
 }
 
 /// The objects naming `holder` as theirs, under it.
-fn related(host: Host, comptime r: Rel, holder: *const r.holder, key: u64, depth: usize) void {
+fn related(host: Host, r: Rel, holder: Val, key: u64, depth: usize) void {
     const m = indexed_model orelse return;
-    const list = @field(m.*, r.list).items;
+    const list = modelList(m, r.list) orelse return;
+    const hid = idOf(holder);
     var n: usize = 0;
-    for (list) |it| {
-        if (@field(it, r.field) == holder.id) n += 1;
+    for (0..list.len) |i| {
+        if (idField(itemAt(list, i), r.field) == hid) n += 1;
     }
     if (n == 0) return;
-    const gk = keyOf(key, "@" ++ r.list);
+    var gb: [64]u8 = undefined;
+    const gk = keyOf(key, std.fmt.bufPrint(&gb, "@{s}", .{r.list}) catch "");
     var lb: [64]u8 = undefined;
-    const I = @TypeOf(list[0]);
     if (!row(host, std.fmt.bufPrint(&lb, "{s} ({d})", .{ r.label, n }) catch r.label, "by reference", 0, true, gk, depth, "@")) return;
-    for (list, 0..) |*it, i| {
-        if (@field(it.*, r.field) != holder.id) continue;
+    for (0..list.len) |i| {
+        const it = itemAt(list, i);
+        if (idField(it, r.field) != hid) continue;
         var p: Path = .{};
         _ = p.push("{s}[{d}]", .{ r.list, i });
         var tb: [200]u8 = undefined;
-        const text = std.fmt.bufPrint(&tb, "{s}  {s}  #{d}", .{ p.get(), nameOf(I, it) orelse "", @backingInt(it.id) }) catch p.get();
+        const text = std.fmt.bufPrint(&tb, "{s}  {s}  #{d}", .{ p.get(), nameOf(it) orelse "", idOf(it) }) catch p.get();
         const k = keyOf(gk, p.get());
-        if (row(host, text, shortName(I), sizeCached(I, it, k), true, k, depth + 1, p.get())) children(host, I, it, &p, k, depth + 2);
+        var nb: [96]u8 = undefined;
+        if (row(host, text, typeName(list.item, &nb), sizeCached(it, k), true, k, depth + 1, p.get())) children(host, it, &p, k, depth + 2);
     }
 }
 
 // Values -----------------------------------------------------------------------
 
-/// A value on one line.
-fn value(comptime T: type, ptr: *const T, w: *std.Io.Writer) void {
-    @setEvalBranchQuota(1_000_000);
-    if (T == ObjectId) {
-        const v = @backingInt(ptr.*);
-        if (v == 0) return w.writeAll("none") catch {};
-        w.print("#{d}", .{v}) catch {};
-        if (ids.get(v)) |fd| w.print(" {s}", .{if (fd.name.len > 0) fd.name else fd.path}) catch {} else w.writeAll(" (missing)") catch {};
+/// A value on one line, read through the type table.
+fn value(v: Val, w: *std.Io.Writer) void {
+    if (v.t == t_id) {
+        const id = readId(v);
+        if (id == 0) return w.writeAll("none") catch {};
+        w.print("#{d}", .{id}) catch {};
+        if (ids.get(id)) |fd| w.print(" {s}", .{if (fd.name.len > 0) fd.name else fd.path}) catch {} else w.writeAll(" (missing)") catch {};
         return;
     }
-    if (comptime isString(T)) {
-        const s = ptr.*;
+    if (isString(v.t)) {
+        const s = stringOf(v);
         w.writeByte('"') catch {};
         for (s[0..@min(s.len, 120)]) |c| switch (c) {
             '\n' => w.writeAll("\\n") catch {},
@@ -690,117 +879,125 @@ fn value(comptime T: type, ptr: *const T, w: *std.Io.Writer) void {
         if (s.len > 120) w.print("… ({d} bytes)", .{s.len}) catch {};
         return;
     }
-    if (comptime listItem(T) != null) return w.print("{d} items (capacity {d})", .{ ptr.items.len, ptr.capacity }) catch {};
-    if (comptime sliceItem(T) != null) return w.print("{d} items", .{ptr.len}) catch {};
-    switch (@typeInfo(T)) {
-        .bool => w.writeAll(if (ptr.*) "true" else "false") catch {},
-        .int, .comptime_int => w.print("{d}", .{ptr.*}) catch {},
-        .float => {
-            const f: f64 = @floatCast(ptr.*);
+    if (itemsOf(v)) |its| return (if (its.capacity) |c| w.print("{d} items (capacity {d})", .{ its.len, c }) else w.print("{d} items", .{its.len})) catch {};
+    switch (derefKind(v.t)) {
+        .object => {
+            const h: *Header = @ptrCast(@alignCast(pointee(v)));
+            var b: [128]u8 = undefined;
+            w.print("-> {s}", .{reg.qualifiedName(h.type, &b)}) catch {};
+            if (identity.idOf(h)) |id| w.print(" #{d}", .{@backingInt(id)}) catch {};
+            return;
+        },
+        .data => {
+            const d = deref(v);
+            w.print("{s} {s} #{d}", .{ info(d.t).name, nameOf(d) orelse "", idOf(d) }) catch {};
+            return;
+        },
+        .none => {},
+    }
+    switch (info(v.t).type) {
+        .float => |bits| {
+            const f: f64 = if (bits == 32) @as(*const f32, @ptrCast(@alignCast(v.p))).* else if (bits == 64) @as(*const f64, @ptrCast(@alignCast(v.p))).* else std.math.nan(f64);
             if (f == @trunc(f) and @abs(f) < 1e15) w.print("{d}", .{f}) catch {} else w.print("{d:.6}", .{f}) catch {};
         },
-        .@"enum" => |e| {
-            if (e.mode == .exhaustive) {
-                w.writeAll(@tagName(ptr.*)) catch {};
-            } else if (std.enums.tagName(T, ptr.*)) |n| {
-                w.writeAll(n) catch {};
-            } else w.print("{d}", .{@backingInt(ptr.*)}) catch {};
+        .@"enum" => {
+            const before = w.end;
+            _ = reg.format(.{ .name = "", .type = v.t, .ptr = v.p, .depth = 0 }, w) catch {};
+            // Its name without the leading dot, as code writes a tag.
+            if (w.end > before and w.buffer[before] == '.') {
+                std.mem.copyForwards(u8, w.buffer[before .. w.end - 1], w.buffer[before + 1 .. w.end]);
+                w.end -= 1;
+            }
         },
         .void => w.writeAll("—") catch {},
-        .optional => |o| if (ptr.*) |*v| value(o.child, v, w) else w.writeAll("null") catch {},
-        .pointer => |pt| w.writeAll(if (pt.size == .one and @typeInfo(pt.child) == .@"fn") "fn" else "pointer") catch {},
+        .optional => if (optionalPayload(v)) |x| value(x, w) else w.writeAll("null") catch {},
+        .pointer => w.writeAll("pointer") catch {},
         .array => |a| {
-            if (a.child == u8) {
-                const s: []const u8 = &ptr.*;
-                const end = std.mem.indexOfScalar(u8, s, 0) orelse s.len;
+            if (isByte(a.child)) {
+                const s: [*]const u8 = @ptrCast(v.p);
+                const end = std.mem.indexOfScalar(u8, s[0..a.len], 0) orelse a.len;
                 w.print("\"{s}\"", .{s[0..@min(end, 80)]}) catch {};
-            } else if (comptime isScalar(T)) {
+            } else if (isScalar(v.t)) {
                 w.writeByte('[') catch {};
-                for (ptr, 0..) |*it, i| {
+                for (0..a.len) |i| {
                     if (i > 0) w.writeAll(", ") catch {};
-                    value(a.child, it, w);
+                    value(v.at(a.child, i * info(a.child).size), w);
                 }
                 w.writeByte(']') catch {};
             } else w.print("{d} items", .{a.len}) catch {};
         },
         .@"struct" => |s| {
-            if (comptime !isScalar(T)) return w.print("{{{d} fields}}", .{s.field_names.len}) catch {};
-            inline for (s.field_names, s.field_types, s.field_attrs, 0..) |f_name, f_type, f_attr, i| {
-                if (f_attr.@"comptime") continue;
+            if (!isScalar(v.t)) return w.print("{{{d} fields}}", .{s.fields.len}) catch {};
+            for (s.fields, 0..) |f, i| {
                 if (i > 0) w.writeAll(", ") catch {};
-                w.print("{s} ", .{f_name}) catch {};
-                value(f_type, &@field(ptr.*, f_name), w);
+                w.print("{s} ", .{f.name}) catch {};
+                value(v.at(f.type, f.offset), w);
             }
-            if (s.field_names.len == 0) w.writeAll("{}") catch {};
+            if (s.fields.len == 0) w.writeAll("{}") catch {};
         },
         .@"union" => |u| {
-            if (u.tag_type == null) return w.writeAll("(untagged)") catch {};
-            switch (ptr.*) {
-                inline else => |*v, tag| {
-                    w.print(".{s}", .{@tagName(tag)}) catch {};
-                    const V = @TypeOf(v.*);
-                    if (V != void) {
-                        w.writeByte(' ') catch {};
-                        if (comptime isScalar(V)) value(V, v, w) else w.writeAll("{…}") catch {};
-                    }
-                },
+            if (u.tag == .none) return w.writeAll("(untagged)") catch {};
+            const af = activeField(v) orelse return;
+            w.print(".{s}", .{af.name}) catch {};
+            if (info(af.v.t).type != .void) {
+                w.writeByte(' ') catch {};
+                if (isScalar(af.v.t)) value(af.v, w) else w.writeAll("{…}") catch {};
             }
         },
-        else => w.writeAll("…") catch {},
+        .@"opaque" => w.writeAll("(opaque)") catch {},
+        else => _ = reg.format(.{ .name = "", .type = v.t, .ptr = v.p, .depth = 0 }, w) catch {},
     }
 }
 
 // The chosen object ----------------------------------------------------------------
 
-/// Walks `rest` of the chosen path down from `ptr` and shows what it ends at.
-fn showAt(host: Host, comptime T: type, ptr: *const T, rest: []const u8, p: *Path) void {
-    @setEvalBranchQuota(1_000_000);
-    if (rest.len == 0) return props(host, T, ptr, p);
+/// Walks `rest` of the chosen path down from `v` and shows what it ends at.
+fn showAt(host: Host, v_: Val, rest: []const u8, p: *Path) void {
+    if (rest.len == 0) return props(host, v_, p);
+    const v = deref(v_);
     // A step: "[i]" or ".name" (the first, at the root, has no dot).
     if (rest[0] == '[') {
         const ix = parseIndex(rest) orelse return missing(rest);
-        if (comptime listItem(T)) |I| {
-            if (ix.i >= ptr.items.len) return missing(rest);
-            const was = p.push("{s}", .{rest[0..ix.len]});
-            defer p.pop(was);
-            return showAt(host, I, &ptr.items[ix.i], rest[ix.len..], p);
-        }
-        if (comptime sliceItem(T)) |I| {
-            if (ix.i >= ptr.len) return missing(rest);
-            const was = p.push("{s}", .{rest[0..ix.len]});
-            defer p.pop(was);
-            return showAt(host, I, &ptr.*[ix.i], rest[ix.len..], p);
-        }
-        if (@typeInfo(T) == .array) {
-            if (ix.i >= ptr.len) return missing(rest);
-            const was = p.push("{s}", .{rest[0..ix.len]});
-            defer p.pop(was);
-            return showAt(host, @typeInfo(T).array.child, &ptr[ix.i], rest[ix.len..], p);
-        }
-        return missing(rest);
+        const next: Val = if (itemsOf(v)) |its| blk: {
+            if (ix.i >= its.len) return missing(rest);
+            break :blk itemAt(its, ix.i);
+        } else switch (info(v.t).type) {
+            .array => |a| blk: {
+                if (ix.i >= a.len) return missing(rest);
+                break :blk v.at(a.child, ix.i * info(a.child).size);
+            },
+            else => return missing(rest),
+        };
+        const was = p.push("{s}", .{rest[0..ix.len]});
+        defer p.pop(was);
+        return showAt(host, next, rest[ix.len..], p);
     }
     const from: usize = if (rest[0] == '.') 1 else 0;
     var end = from;
     while (end < rest.len and rest[end] != '.' and rest[end] != '[') end += 1;
     const name = rest[from..end];
-    switch (@typeInfo(T)) {
-        .optional => |o| return if (ptr.*) |*v| showAt(host, o.child, v, rest, p) else missing(rest),
-        .@"struct" => |s| {
-            if (comptime skipped(T)) return missing(rest);
-            inline for (s.field_names, s.field_types, s.field_attrs) |f_name, f_type, f_attr| {
-                if (!f_attr.@"comptime" and std.mem.eql(u8, f_name, name)) {
-                    const was = p.push("{s}{s}", .{ if (p.len > 0) "." else "", f_name });
-                    defer p.pop(was);
-                    return showAt(host, f_type, &@field(ptr.*, f_name), rest[end..], p);
-                }
-            }
+    if (derefKind(v.t) == .object) {
+        const h: *Header = @ptrCast(@alignCast(pointee(v)));
+        var buf: [16]TypeId = undefined;
+        for (reg.chain(h.type, &buf)) |lv| if (std.mem.eql(u8, info(lv).name, name)) {
+            const c = info(lv).type.class;
+            const was = p.push(".{s}", .{name});
+            defer p.pop(was);
+            return showAt(host, .{ .t = c.part, .p = @ptrCast(@as([*]u8, @ptrCast(h)) + c.part_offset) }, rest[end..], p);
+        };
+        return missing(rest);
+    }
+    switch (info(v.t).type) {
+        .optional => return if (optionalPayload(v)) |x| showAt(host, x, rest, p) else missing(rest),
+        .@"struct" => if (!skipped(v.t)) if (fieldNamed(v.t, name)) |f| {
+            const was = p.push("{s}{s}", .{ if (p.len > 0) "." else "", f.name });
+            defer p.pop(was);
+            return showAt(host, v.at(f.type, f.offset), rest[end..], p);
         },
-        .@"union" => |u| if (u.tag_type != null) switch (ptr.*) {
-            inline else => |*v, tag| if (std.mem.eql(u8, @tagName(tag), name)) {
-                const was = p.push(".{s}", .{@tagName(tag)});
-                defer p.pop(was);
-                return showAt(host, @TypeOf(v.*), v, rest[end..], p);
-            },
+        .@"union" => if (activeField(v)) |af| if (std.mem.eql(u8, af.name, name)) {
+            const was = p.push(".{s}", .{af.name});
+            defer p.pop(was);
+            return showAt(host, af.v, rest[end..], p);
         },
         else => {},
     }
@@ -812,9 +1009,10 @@ fn missing(rest: []const u8) void {
 }
 
 /// The chosen object: where it is, what it is, its fields, what names it.
-fn props(host: Host, comptime T: type, ptr: *const T, p: *Path) void {
-    @setEvalBranchQuota(1_000_000);
+fn props(host: Host, v_: Val, p: *Path) void {
     const ink = dvui.themeGet().color(.window, .text);
+    const obj = objectAt(v_);
+    const v = if (derefKind(v_.t) == .object) v_ else deref(v_);
     breadcrumbs(p.get());
     {
         // Its name, else the step it is reached by (its field or index).
@@ -822,36 +1020,75 @@ fn props(host: Host, comptime T: type, ptr: *const T, p: *Path) void {
         var k = path.len;
         while (k > 0 and path[k - 1] != '.' and path[k - 1] != '[') k -= 1;
         const last = if (k > 0 and path[k - 1] == '[') path[k - 1 ..] else path[k..];
-        const title = nameOf(T, ptr) orelse (if (p.len == 0) "Document" else last);
+        const title = nameOf(v) orelse (if (p.len == 0) "Document" else last);
         dvui.labelNoFmt(@src(), title, .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .y = 4 } });
         var b: [32]u8 = undefined;
         var b2: [32]u8 = undefined;
-        dvui.labelNoFmt(@src(), shortName(T), .{}, .{ .font = dvui.Font.theme(.mono), .color_text = .{ .color = ink.opacity(0.55) } });
-        dvui.label(@src(), "{s} inline, {s} on the heap", .{ fmtBytes(&b, @sizeOf(T)), fmtBytes(&b2, heapBytes(T, ptr)) }, .{ .font = dvui.Font.theme(.mono), .color_text = .{ .color = ink.opacity(0.55) }, .margin = .{ .h = 6 } });
+        var tb: [96]u8 = undefined;
+        dvui.label(@src(), "{s}  (type #{d} in the GOM type table)", .{ typeName(v.t, &tb), @intFromEnum(v.t) }, .{ .font = dvui.Font.theme(.mono), .color_text = .{ .color = ink.opacity(0.55) } });
+        dvui.label(@src(), "{s} inline, {s} on the heap", .{ fmtBytes(&b, info(v.t).size), fmtBytes(&b2, heapBytes(v)) }, .{ .font = dvui.Font.theme(.mono), .color_text = .{ .color = ink.opacity(0.55) }, .margin = .{ .h = 6 } });
     }
-    if (comptime listItem(T)) |I| return listProps(host, I, ptr.items, p);
-    if (comptime sliceItem(T)) |I| return listProps(host, I, ptr.*, p);
-    switch (@typeInfo(T)) {
+    if (obj) |h| objectProps(host, h);
+    if (derefKind(v.t) == .object) return;
+    if (itemsOf(v)) |its| return listProps(host, its, p);
+    switch (info(v.t).type) {
         .@"struct" => |s| {
             heading("Fields");
-            inline for (s.field_names, s.field_types, s.field_attrs, 0..) |f_name, f_type, f_attr, i| {
-                if (!f_attr.@"comptime") fieldRow(host, f_type, &@field(ptr.*, f_name), f_name, p, i);
-            }
-            const id = idOf(T, ptr);
-            if (id != .none) referencedBy(id);
+            for (s.fields, 0..) |f, i| fieldRow(host, v.at(f.type, f.offset), f.name, p, i);
+            const id = idOf(v);
+            if (id != 0) referencedBy(id);
         },
         .@"union" => |u| {
-            if (u.tag_type == null) return dvui.labelNoFmt(@src(), "(untagged union)", .{}, .{});
+            if (u.tag == .none) return dvui.labelNoFmt(@src(), "(untagged union)", .{}, .{});
             heading("Variant");
-            switch (ptr.*) {
-                inline else => |*v, tag| fieldRow(host, @TypeOf(v.*), v, @tagName(tag), p, 0),
-            }
+            if (activeField(v)) |af| fieldRow(host, af.v, af.name, p, 0);
         },
-        .optional => |o| if (ptr.*) |*v| props(host, o.child, v, p) else dvui.labelNoFmt(@src(), "null", .{}, .{}),
+        .optional => if (optionalPayload(v)) |x| props(host, x, p) else dvui.labelNoFmt(@src(), "null", .{}, .{}),
         else => {
             heading("Value");
-            fieldRow(host, T, ptr, "value", p, 0);
+            fieldRow(host, v, "value", p, 0);
         },
+    }
+}
+
+/// What the GOM says of an object: its class chain, type, size, segment,
+/// identity, and the objects referring to it (the reverse index).
+fn objectProps(host: Host, h: *Header) void {
+    _ = host;
+    heading("Object");
+    const ink = dvui.themeGet().color(.window, .text);
+    const mono = dvui.Font.theme(.mono);
+    var buf: [16]TypeId = undefined;
+    const chain = reg.chain(h.type, &buf);
+    var cb: [256]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&cb);
+    for (chain, 0..) |lv, i| w.print("{s}{s}", .{ if (i > 0) " › " else "", info(lv).name }) catch {};
+    const lines = [_]struct { []const u8, []const u8 }{
+        .{ "class", w.buffered() },
+    };
+    for (lines, 0..) |l, i| {
+        var r = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = i });
+        defer r.deinit();
+        dvui.labelNoFmt(@src(), l[0], .{}, .{ .min_size_content = .{ .w = 120 }, .font = mono, .color_text = .{ .color = ink.opacity(0.7) } });
+        dvui.labelNoFmt(@src(), l[1], .{}, .{ .font = mono });
+    }
+    var b1: [32]u8 = undefined;
+    dvui.label(@src(), "type #{d}, {s}, segment {s}", .{ @intFromEnum(h.type), fmtBytes(&b1, info(h.type).size), @tagName(gom.segmentOf(h)) }, .{ .font = mono, .color_text = .{ .color = ink.opacity(0.7) } });
+    for (chain, 0..) |lv, i| {
+        const c = info(lv).type.class;
+        var b2: [32]u8 = undefined;
+        dvui.label(@src(), "part {s} at +{d}, {s}", .{ info(lv).name, c.part_offset, fmtBytes(&b2, info(c.part).size) }, .{ .id_extra = i, .font = mono, .color_text = .{ .color = ink.opacity(0.7) } });
+    }
+    if (identity.idOf(h)) |id| {
+        dvui.label(@src(), "identity #{d} (found again: {s})", .{ @backingInt(id), if (identity.find(id) == h) "yes" else "no" }, .{ .font = mono, .color_text = .{ .color = ink.opacity(0.7) } });
+    } else dvui.labelNoFmt(@src(), "no identity", .{}, .{ .font = mono, .color_text = .{ .color = ink.opacity(0.7) } });
+    const users = uses.usersOf(h);
+    var hb: [64]u8 = undefined;
+    dvui.labelNoFmt(@src(), std.fmt.bufPrint(&hb, "GOM references to it: {d}", .{users.len}) catch "", .{}, .{ .font = mono, .color_text = .{ .color = ink.opacity(0.7) } });
+    for (users, 0..) |u, i| {
+        var nb: [128]u8 = undefined;
+        const id = if (identity.idOf(u.from)) |x| @backingInt(x) else 0;
+        dvui.label(@src(), "  from {s} #{d}", .{ reg.qualifiedName(u.from.type, &nb), id }, .{ .id_extra = i, .font = mono });
     }
 }
 
@@ -859,18 +1096,18 @@ fn heading(text: []const u8) void {
     dvui.labelNoFmt(@src(), text, .{}, .{ .id_extra = std.hash.Wyhash.hash(0, text), .font = dvui.Font.theme(.heading), .margin = .{ .y = 8, .h = 2 } });
 }
 
-fn listProps(host: Host, comptime I: type, list: []const I, p: *Path) void {
+fn listProps(host: Host, its: Items, p: *Path) void {
     var hb: [48]u8 = undefined;
-    heading(std.fmt.bufPrint(&hb, "Items ({d})", .{list.len}) catch "Items");
-    for (list[0..@min(list.len, max_items)], 0..) |*it, i| {
+    heading(std.fmt.bufPrint(&hb, "Items ({d})", .{its.len}) catch "Items");
+    for (0..@min(its.len, max_items)) |i| {
         var nb: [32]u8 = undefined;
-        fieldRow(host, I, it, std.fmt.bufPrint(&nb, "[{d}]", .{i}) catch "", p, i);
+        fieldRow(host, itemAt(its, i), std.fmt.bufPrint(&nb, "[{d}]", .{i}) catch "", p, i);
     }
-    if (list.len > max_items) dvui.label(@src(), "… {d} more", .{list.len - max_items}, .{});
+    if (its.len > max_items) dvui.label(@src(), "… {d} more", .{its.len - max_items}, .{});
 }
 
 /// One field: its name, its value (a link when it leads somewhere), its type.
-fn fieldRow(host: Host, comptime F: type, ptr: *const F, name: []const u8, p: *Path, i: usize) void {
+fn fieldRow(host: Host, v: Val, name: []const u8, p: *Path, i: usize) void {
     _ = host;
     const ink = dvui.themeGet().color(.window, .text);
     var r = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, @intCast(i)) });
@@ -878,13 +1115,13 @@ fn fieldRow(host: Host, comptime F: type, ptr: *const F, name: []const u8, p: *P
     dvui.labelNoFmt(@src(), name, .{}, .{ .min_size_content = .{ .w = 120 }, .font = dvui.Font.theme(.mono), .color_text = .{ .color = ink.opacity(0.7) }, .gravity_y = 0.5 });
     var vb: [400]u8 = undefined;
     var w: std.Io.Writer = .fixed(&vb);
-    const leads = (comptime isNode(F)) and present(F, ptr);
-    if (leads) {
-        if (nameOf(F, ptr)) |n| w.print("{s}  ", .{n}) catch {};
-        const id = idOf(F, ptr);
-        if (id != .none) w.print("#{d}  ", .{@backingInt(id)}) catch {};
+    const leads = isNode(v.t) and present(v);
+    if (leads and derefKind(v.t) == .none) {
+        if (nameOf(v)) |n| w.print("{s}  ", .{n}) catch {};
+        const id = idOf(v);
+        if (id != 0) w.print("#{d}  ", .{id}) catch {};
     }
-    value(F, ptr, &w);
+    value(v, &w);
     // Where a click goes: inside it, or the object an ID names.
     var target_buf: [512]u8 = undefined;
     const target: ?[]const u8 = if (leads)
@@ -893,25 +1130,25 @@ fn fieldRow(host: Host, comptime F: type, ptr: *const F, name: []const u8, p: *P
         else
             std.fmt.bufPrint(&target_buf, "{s}{s}{s}", .{ p.get(), if (p.len > 0) "." else "", name }) catch null)
     else
-        idTarget(F, ptr);
+        idTarget(v);
     const link = dvui.themeGet().focus;
     if (target) |t| {
         if (dvui.labelClick(@src(), "{s}", .{w.buffered()}, .{}, .{ .font = dvui.Font.theme(.mono), .color_text = .{ .color = link }, .gravity_y = 0.5, .expand = .horizontal })) {
-            const path = indexed_model orelse return;
-            reveal(path, t);
+            const m = indexed_model orelse return;
+            reveal(m, t);
         }
     } else dvui.labelNoFmt(@src(), w.buffered(), .{}, .{ .font = dvui.Font.theme(.mono), .gravity_y = 0.5, .expand = .horizontal });
 }
 
 /// Where an ID (or an optional one) leads.
-fn idTarget(comptime F: type, ptr: *const F) ?[]const u8 {
-    if (F == ObjectId) return pathOfId(ptr.*);
-    if (F == ?ObjectId) return if (ptr.*) |v| pathOfId(v) else null;
+fn idTarget(v: Val) ?[]const u8 {
+    if (v.t == t_id) return pathOfId(@enumFromInt(readId(v)));
+    if (info(v.t).type == .optional) if (optionalPayload(v)) |x| if (x.t == t_id) return pathOfId(@enumFromInt(readId(x)));
     return null;
 }
 
-fn referencedBy(id: ObjectId) void {
-    const list = refs.get(@backingInt(id)) orelse return;
+fn referencedBy(id: u128) void {
+    const list = refs.get(id) orelse return;
     var hb: [48]u8 = undefined;
     heading(std.fmt.bufPrint(&hb, "Referenced by ({d})", .{list.items.len}) catch "Referenced by");
     const link = dvui.themeGet().focus;
@@ -920,8 +1157,6 @@ fn referencedBy(id: ObjectId) void {
         const holder = holderOf(path);
         var lb: [600]u8 = undefined;
         const name = blk: {
-            const m = indexed_model orelse break :blk "";
-            _ = m;
             var it = ids.iterator();
             while (it.next()) |e| if (std.mem.eql(u8, e.value_ptr.path, holder)) break :blk e.value_ptr.name;
             break :blk "";
@@ -964,4 +1199,5 @@ pub fn deinit() void {
     index_arena = null;
     opened.deinit(gpa);
     sizes.deinit(gpa);
+    scalar_memo.deinit(gpa);
 }

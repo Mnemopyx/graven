@@ -29,8 +29,8 @@
         // single inheritance, std only. Pinned by commit; to build against
         // a local checkout: zig build --fork=../gom4z.
         .gom4z = .{
-            .url = "git+https://github.com/Mnemopyx/gom4z#824fcbc6328c1de20e5e791aeb8abf20304c3ac5",
-            .hash = "gom4z-0.1.0-EMBLUd5kAgBMFiyTCj4yx3gB1xUAOOceibh9Z4QRga7K",
+            .url = "git+https://github.com/Mnemopyx/gom4z#d1b36d1cc56dfa1da5b3747d07e94431e2c65642",
+            .hash = "gom4z-0.1.0-EMBLUaRmAgB3Njf_5Yi9o8yup9Js04nnMEY-uLl9Mt3b",
         },
         // Source Serif 4 4.005 (Adobe, SIL OFL), the flow editor's default
         // face, built into the GUI (the owner, 2026-12-05): fetched by the
