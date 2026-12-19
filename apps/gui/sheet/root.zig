@@ -31,6 +31,5 @@ pub const sheetToExport = files.sheetToExport;
 pub const sheetView = view.sheetView;
 pub const sheetViewProperties = properties.sheetViewProperties;
 pub const sheetsProperties = properties.sheetsProperties;
-pub const sheetsTree = properties.sheetsTree;
 pub const showSheetView = view.showSheetView;
 pub const startBuildSheet = files.startBuildSheet;

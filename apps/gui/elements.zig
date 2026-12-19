@@ -303,6 +303,7 @@ pub const all = [_]Element{
     .{ .id = "tree.close", .kind = .item, .label = "Close" },
     .{ .id = "tree.open", .kind = .item, .label = "Open" },
     .{ .id = "tree.filter", .kind = .field, .label = "Filter" },
+    .{ .id = "tree.group-by-type", .kind = .item, .label = "By type" },
     .{ .id = "tree.mode-document", .kind = .item, .label = "Document" },
     .{ .id = "tree.mode-inspector", .kind = .item, .label = "Inspector" },
     .{ .id = "layers-palette.shown", .kind = .item, .label = "Shown: click to hide" },

@@ -43,6 +43,7 @@ pub const TileId = ObjectId;
 /// moves, so references to it (groups, selections, later constraints) never
 /// go stale as other objects come and go. A copy gets a new one.
 pub const ObjectId = @import("graven_core").ObjectId;
+const space_list_ = @import("space_list.zig");
 pub const CoreId = @import("graven_core").Id;
 
 /// A tile prototype's ID: its own object ID.
@@ -4195,6 +4196,13 @@ pub const Model = struct {
     /// more panels (see `manufacture`); the active one is exported.
     plans: std.ArrayList(manufacture.Plan) = .empty,
     active_plan: ObjectId = .none,
+    /// The project's spaces in the order they are listed (Mnemopyx,
+    /// 2026-12-19: one list, grouping by type optional), by ID.
+    space_order: IdOrder = .{},
+    /// The same spaces as typed objects of the Graven Object Model
+    /// (`space_list.zig`), in that order; made again from the model, never
+    /// saved (`syncSpaceList`).
+    space_list: space_list_.SpaceList = .{},
     /// Parametric constraints on objects' features (see `constrain`).
     constraints: std.ArrayList(Constraint) = .empty,
     /// The unit each measurement is shown and typed in, where a person
@@ -4494,7 +4502,34 @@ pub const Model = struct {
     /// is added (an object on the layer its field names, none: the base
     /// layer; a layer at its place in the list), one gone is taken out.
     /// Run after every action, after `giveIds`, and before writing.
+    /// The project's spaces as one typed list in the project's order: new
+    /// ones after the rest, gone ones dropped (`space_list.zig`).
+    pub fn syncSpaceList(m: *Model) Allocator.Error!void {
+        const al = m.a();
+        var present: std.ArrayList(space_list_.Entry) = .empty;
+        for (m.spaces.items) |sp| if (!sp.own() and sp.id != .none) try present.append(al, .{ .id = sp.id, .kind = .canvas });
+        for (m.sketches.items) |sk| if (sk.id != .none) try present.append(al, .{ .id = sk.id, .kind = .sketch });
+        for (m.sheets.items) |sh| if (sh.id != .none) try present.append(al, .{ .id = sh.id, .kind = .sheet });
+        for (m.flows.items) |f| if (f.id != .none and (f.first_order or f.trackCount() == 0)) try present.append(al, .{ .id = f.id, .kind = .flow });
+        for (m.plans.items) |pl| if (pl.id != .none) try present.append(al, .{ .id = pl.id, .kind = .plan });
+        m.space_list.sync(al, present.items, &m.space_order.s) catch |e| return switch (e) {
+            error.OutOfMemory => error.OutOfMemory,
+            else => unreachable,
+        };
+    }
+
+    /// Moves the listed space at `from` to `to` in the project's order.
+    pub fn moveListedSpace(m: *Model, from: usize, to: usize) Allocator.Error!void {
+        const n = m.space_list.items.items.len;
+        if (from >= n or to >= n or from == to) return;
+        m.space_list.move(m.a(), from, to, &m.space_order.s) catch |e| return switch (e) {
+            error.OutOfMemory => error.OutOfMemory,
+            else => unreachable,
+        };
+    }
+
     pub fn syncLogic(m: *Model) Allocator.Error!void {
+        try m.syncSpaceList();
         const al = m.a();
         const lg = &m.logic.s;
         const gpa = m.arena.child_allocator;

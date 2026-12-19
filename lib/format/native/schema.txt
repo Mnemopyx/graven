@@ -36,6 +36,7 @@ model.Model struct
   materials: []manufacture.DocMaterial
   plans: []manufacture.Plan
   active_plan: id u128
+  space_order: model.IdOrder.File
   constraints: []model.Constraint
   measure_units: []model.MeasureUnit
   logic: model.LogicFile

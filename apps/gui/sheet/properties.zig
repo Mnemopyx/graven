@@ -47,11 +47,6 @@ pub fn sheetKindName(id: layout.model.ObjectId) []const u8 {
 
 /// The sheets, in the Browser: always there, for the built-ins (on its
 /// properties) even before the document has one.
-pub fn sheetsTree() void {
-    if (!browser_pane.treeNode(.sheets, "Sheets", 1, doc.state.model.sheets.items.len > 0, false)) return;
-    for (doc.state.model.sheets.items) |sh| _ = browser_pane.treeNode(.{ .sheet = sh.id }, sh.name, 2, false, false);
-}
-
 /// A legend sheet, for now in brief (its pane comes next): its name, what
 /// it covers, its columns, its rows, what is wrong, and its removal.
 pub fn sheetProperties(id: layout.model.ObjectId) void {

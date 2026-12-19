@@ -5209,6 +5209,7 @@ const Prefs = struct {
     snap_grid: bool,
     snap_objects: bool,
     rulers: bool,
+    group_by_type: bool,
     developer: bool,
     sk_auto: sketch_place.SkAuto,
     boundary_mode: bool,
@@ -5239,7 +5240,7 @@ var saved_prefs: ?Prefs = null;
 fn currentPrefs() Prefs {
     var name: [40]u8 = @splat(0);
     @memcpy(name[0..layout_name.len], layout_name);
-    return .{ .units = last_units, .show_construction = canvas_paint.show_construction, .grid = canvas_grids.grid_mode, .snap_grid = canvas_snap.snap_grid, .snap_objects = canvas_snap.snap_objects, .rulers = canvas_rulers.show_rulers, .developer = maturity.on, .sk_auto = sketch_place.sk_auto, .boundary_mode = canvas_snap.boundary_mode, .canvas_theme = canvas_theme.current, .construction = construction_style.style, .scroll = canvas_navigate.scroll_mode, .ribbon = ribbon_size, .display = display.get(), .profile = std.hash.Wyhash.hash(0, screen_profile.configValue()), .px_per_mm = display.measuredPxPerMm(), .layout_name = name, .layout_name_len = layout_name.len, .layout = currentLayout() };
+    return .{ .units = last_units, .show_construction = canvas_paint.show_construction, .grid = canvas_grids.grid_mode, .snap_grid = canvas_snap.snap_grid, .snap_objects = canvas_snap.snap_objects, .rulers = canvas_rulers.show_rulers, .group_by_type = browser_pane.group_by_type, .developer = maturity.on, .sk_auto = sketch_place.sk_auto, .boundary_mode = canvas_snap.boundary_mode, .canvas_theme = canvas_theme.current, .construction = construction_style.style, .scroll = canvas_navigate.scroll_mode, .ribbon = ribbon_size, .display = display.get(), .profile = std.hash.Wyhash.hash(0, screen_profile.configValue()), .px_per_mm = display.measuredPxPerMm(), .layout_name = name, .layout_name_len = layout_name.len, .layout = currentLayout() };
 }
 
 /// Reads the config files and applies what they set; what they leave out
@@ -5304,6 +5305,9 @@ fn loadPrefs() void {
     };
     if (!maturity.forced) if (ps.get("tools.developer_mode")) |v| if (v == .boolean) {
         maturity.on = v.boolean;
+    };
+    if (ps.get("browser.group_by_type")) |v| if (v == .boolean) {
+        browser_pane.group_by_type = v.boolean;
     };
     if (ps.get("sketch.auto_coincide")) |v| if (v == .boolean) {
         sketch_place.sk_auto.coincide = v.boolean;
@@ -5536,6 +5540,7 @@ fn savePrefsIfChanged() void {
     ps.put("view.snap_grid", .{ .boolean = now.snap_grid }, .shared);
     ps.put("view.snap_objects", .{ .boolean = now.snap_objects }, .shared);
     ps.put("view.rulers", .{ .boolean = now.rulers }, .shared);
+    ps.put("browser.group_by_type", .{ .boolean = now.group_by_type }, .shared);
     if (!maturity.forced) ps.put("tools.developer_mode", .{ .boolean = now.developer }, .shared);
     ps.put("sketch.auto_coincide", .{ .boolean = now.sk_auto.coincide }, .shared);
     ps.put("sketch.auto_on_curve", .{ .boolean = now.sk_auto.on_curve }, .shared);

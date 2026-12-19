@@ -6,6 +6,7 @@
 //! structure that can be dumped, diffed and tested.
 
 pub const model = @import("model.zig");
+pub const space_list = @import("space_list.zig");
 /// Sheets as model, view and controller: the model is `graven_sheet`
 /// (lib/sheet), its edits `edit.zig` there; the document applies blocks
 /// (`Model.applySheetBlock`) and syncs what sheets drive.

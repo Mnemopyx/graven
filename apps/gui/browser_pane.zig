@@ -161,10 +161,26 @@ fn sameKeys(a: *const std.AutoHashMapUnmanaged(u64, void), b: *const std.AutoHas
     return true;
 }
 
+/// Beside the filter: the project's spaces in one list, or grouped by type
+/// (dim when off, as the Browser's modes are).
+fn groupToggle() void {
+    const ink = dvui.themeGet().color(.window, .text);
+    if (dvui.labelClick(@src(), "{s}", .{ui_labels.get("tree.group-by-type")}, .{}, .{
+        .tag = "tree.group-by-type",
+        .gravity_y = 0.5,
+        .padding = .{ .x = 8, .w = 4, .y = 2, .h = 3 },
+        .color_text = .{ .color = if (group_by_type) ink else ink.opacity(0.55) },
+        .font = if (group_by_type) dvui.Font.theme(.heading) else dvui.Font.theme(.body),
+    }) or app.pressedByScript("tree.group-by-type")) group_by_type = !group_by_type;
+}
+
 /// The Browser's filter field: typing shows the rows whose names hold the
 /// words, with what they lie in; Escape (or emptying it) gives the tree
 /// back as it was left.
 fn treeFilterEntry() void {
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
+    defer row.deinit();
+    groupToggle();
     var te = dvui.textEntry(@src(), .{ .text_initial = treeFilter(), .placeholder = ui_labels.get("tree.filter") }, .{ .expand = .horizontal, .tag = "tree.filter", .margin = .{ .x = 4, .w = 4, .y = 2, .h = 4 } });
     defer te.deinit();
     const focused = dvui.focusedWidgetId() == te.data().id;
@@ -210,72 +226,119 @@ fn extensionsTree() void {
 /// starts open; another's closed).
 var tree_part_current = true;
 
-/// A part's tree (the owner, 2026-12-15): the file (its name, or
-/// Untitled) at the top; under it the kinds of space it can hold, each
-/// with its named spaces beneath; then what those spaces share and are
-/// made from, under Definitions.
+/// Whether the Browser groups the project's spaces under a heading per
+/// type (Mnemopyx, 2026-12-19: one list in the project's order; grouping
+/// by type allowed, not required). Saved as a preference.
+pub var group_by_type = false;
+
+/// A part's tree: the file (its name, or Untitled) at the top; under it
+/// its spaces in the project's order, one list (the Graven Object Model's
+/// first use, `layout.space_list`), or grouped under their types; then what
+/// those spaces share and are made from, under Definitions.
 fn partTree() void {
     const name = if (doc.state.file_name_set) doc.state.file_name else "Untitled";
     if (!treeNode(.file, name, 0, true, !doc.state.file_name_set)) return;
     const m = &doc.state.model;
-    // Canvases: the canvas and its frames (or an old part's worksheet).
-    const canvases = m.panels.items.len > 0 or for (m.spaces.items) |sp| {
-        if (!sp.own()) break true;
-    } else false;
-    if (treeNode(.canvases, "Canvases", 1, canvases, false) and canvases) worksheetTree();
-    if (treeNode(.sketches, "Sketches", 1, m.sketches.items.len > 0, false)) {
-        for (m.sketches.items, 0..) |sk, i| {
-            // What its own space holds (a caption's track) is listed
-            // under it: whatever is made can be chosen again.
-            const home = m.homeOf(sk.id);
-            const pi: Parent = .{ .space = home orelse 0 };
-            const in_home = home != null and (m.regionsIn(pi).len > 0 or m.gridsIn(pi).len > 0);
-            // Its drawings (figures over it) too: chosen here, they are
-            // what Insert figure places. Also listed under Figures.
-            var drawings: usize = 0;
-            for (m.figures.items) |f| {
-                if (f.sketch == sk.id) drawings += 1;
-            }
-            const holds = in_home or drawings > 0;
-            if (treeNode(.{ .sketch_def = i }, doc.state.model.nameOf(sk), 2, holds, sk.default_name) and holds) {
-                for (m.figures.items, 0..) |f, fi| {
-                    if (f.sketch != sk.id) continue;
-                    // Salted: the same drawing also has a row under Figures.
-                    _ = treeNodeSalted(.{ .figure_def = fi }, doc.state.model.nameOf(f), 3, false, f.default_name, 0x5f20);
-                }
-                if (in_home) parentChildren(pi, 3);
-            }
-        }
-    }
-    sheet_view.sheetsTree();
-    // The first-order flows (the owner, 2026-12-05): objects of their own,
-    // each with its tracks in order; one with none is unplaced. A track's
-    // own flow is its track's, not listed here (an unplaced one is: its
-    // track has gone). Always listed: where new flows are made.
-    var listed: usize = 0;
-    for (m.flows.items) |f| {
-        if (f.first_order or f.trackCount() == 0) listed += 1;
-    }
-    if (treeNode(.flows, "Flows", 1, listed > 0, false)) {
-        for (m.flows.items) |f| {
-            if (!(f.first_order or f.trackCount() == 0)) continue;
-            var lb: [96]u8 = undefined;
-            const label = if (f.trackCount() == 0) std.fmt.bufPrint(&lb, "{s} · unplaced", .{f.name}) catch f.name else f.name;
-            if (!treeNodeSalted(.{ .flow = f.id }, label, 2, f.trackCount() > 0, false, 0)) continue;
-            var track_it1 = f.trackIds();
-            while (track_it1.next()) |tid| if (m.trackById(tid)) |t| {
-                var tb: [160]u8 = undefined;
-                const tname = trackPlaceLabel(&tb, t);
-                // Salted: the same track also has a row on its panel.
-                _ = treeNodeSalted(.{ .region = .{ .parent = t.parent, .region = t.region } }, tname, 3, false, false, 0x5f10);
-            };
-        }
-    }
-    // Manufacturing views: each plan opens in one.
-    if (treeNode(.plans, "Manufacturing plans", 1, m.plans.items.len > 0, false)) {
-        for (m.plans.items) |pl| _ = treeNode(.{ .plan = pl.id }, pl.name, 2, false, false);
+    m.syncSpaceList() catch {};
+    if (group_by_type) groupedSpaces() else {
+        // An old part's worksheet: no spaces, its panels on the sheet.
+        if (m.spaces.items.len == 0 and m.panels.items.len > 0) worksheetTree(1);
+        for (m.space_list.items.items) |h| spaceRow(h, 1);
     }
     definitionsTree();
+}
+
+/// The spaces under a heading per type, each type's in the project's order.
+fn groupedSpaces() void {
+    const m = &doc.state.model;
+    const sl = &m.space_list;
+    // Canvases: the canvas and its frames (or an old part's worksheet).
+    const canvases = m.panels.items.len > 0 or count(.canvas) > 0;
+    if (treeNode(.canvases, "Canvases", 1, canvases, false) and canvases) {
+        if (m.spaces.items.len == 0) worksheetTree(2) else for (sl.items.items) |h| if (sl.kindOf(h) == .canvas) spaceRow(h, 2);
+    }
+    if (treeNode(.sketches, "Sketches", 1, count(.sketch) > 0, false)) kindRows(.sketch);
+    if (treeNode(.sheets, "Sheets", 1, count(.sheet) > 0, false)) kindRows(.sheet);
+    // Always listed: where new flows are made.
+    if (treeNode(.flows, "Flows", 1, count(.flow) > 0, false)) kindRows(.flow);
+    // Manufacturing views: each plan opens in one.
+    if (treeNode(.plans, "Manufacturing plans", 1, count(.plan) > 0, false)) kindRows(.plan);
+}
+
+fn count(k: layout.space_list.Kind) usize {
+    const sl = &doc.state.model.space_list;
+    var n: usize = 0;
+    for (sl.items.items) |h| {
+        if (sl.kindOf(h) == k) n += 1;
+    }
+    return n;
+}
+
+fn kindRows(k: layout.space_list.Kind) void {
+    const sl = &doc.state.model.space_list;
+    for (sl.items.items) |h| if (sl.kindOf(h) == k) spaceRow(h, 2);
+}
+
+/// One space's row, by its class, at `depth`, with what it holds below.
+fn spaceRow(h: *layout.space_list.Header, depth: usize) void {
+    const m = &doc.state.model;
+    const sl = &m.space_list;
+    const id = sl.idOf(h);
+    switch (sl.kindOf(h)) {
+        .canvas => if (m.spaceIndex(id)) |si| canvasRow(si, depth),
+        .sketch => if (m.sketchIndex(id)) |i| sketchRow(i, depth),
+        .sheet => if (m.sheetIndex(id)) |i| {
+            _ = treeNode(.{ .sheet = id }, m.sheets.items[i].name, depth, false, false);
+        },
+        .flow => if (m.flowIndex(id)) |i| flowRow(&m.flows.items[i], depth),
+        .plan => if (m.planIndex(id)) |i| {
+            _ = treeNode(.{ .plan = id }, m.plans.items[i].name, depth, false, false);
+        },
+    }
+}
+
+/// A sketch, with what its own space holds (a caption's track) and its
+/// drawings (figures over it) below.
+fn sketchRow(i: usize, depth: usize) void {
+    const m = &doc.state.model;
+    const sk = m.sketches.items[i];
+    // What its own space holds is listed under it: whatever is made can
+    // be chosen again.
+    const home = m.homeOf(sk.id);
+    const pi: Parent = .{ .space = home orelse 0 };
+    const in_home = home != null and (m.regionsIn(pi).len > 0 or m.gridsIn(pi).len > 0);
+    // Its drawings too: chosen here, they are what Insert figure places.
+    // Also listed under Figures.
+    var drawings: usize = 0;
+    for (m.figures.items) |f| {
+        if (f.sketch == sk.id) drawings += 1;
+    }
+    const holds = in_home or drawings > 0;
+    if (treeNode(.{ .sketch_def = i }, m.nameOf(sk), depth, holds, sk.default_name) and holds) {
+        for (m.figures.items, 0..) |f, fi| {
+            if (f.sketch != sk.id) continue;
+            // Salted: the same drawing also has a row under Figures.
+            _ = treeNodeSalted(.{ .figure_def = fi }, m.nameOf(f), depth + 1, false, f.default_name, 0x5f20);
+        }
+        if (in_home) parentChildren(pi, depth + 1);
+    }
+}
+
+/// A first-order flow (the owner, 2026-12-05), with its tracks in order;
+/// one with none is unplaced. A track's own flow is its track's, not
+/// listed (an unplaced one is: its track has gone).
+fn flowRow(f: *const layout.model.Flow, depth: usize) void {
+    const m = &doc.state.model;
+    var lb: [96]u8 = undefined;
+    const label = if (f.trackCount() == 0) std.fmt.bufPrint(&lb, "{s} · unplaced", .{f.name}) catch f.name else f.name;
+    if (!treeNodeSalted(.{ .flow = f.id }, label, depth, f.trackCount() > 0, false, 0)) return;
+    var track_it1 = f.trackIds();
+    while (track_it1.next()) |tid| if (m.trackById(tid)) |t| {
+        var tb: [160]u8 = undefined;
+        const tname = trackPlaceLabel(&tb, t);
+        // Salted: the same track also has a row on its panel.
+        _ = treeNodeSalted(.{ .region = .{ .parent = t.parent, .region = t.region } }, tname, depth + 1, false, false, 0x5f10);
+    };
 }
 
 /// What the file's spaces share and are made from: not spaces themselves,
@@ -445,43 +508,42 @@ pub fn trackPlaceLabel(buf: []u8, t: layout.model.TrackRef) []const u8 {
 
 /// The worksheet's branch: its panels, their labels, regions, rows and
 /// tiles.
-fn worksheetTree() void {
-    // A canvas: each space (the canvas, then its frames) with its groups,
-    // its loose objects and its panels.
-    if (doc.state.model.spaces.items.len > 0) {
-        var tb: [64]u8 = undefined;
-        for (doc.state.model.spaces.items, 0..) |sp, si| {
-            // A sketch's own space is the sketch's, under Sketches; a
-            // flow's, the flow's, under Flows.
-            if (sp.own()) continue;
-            const title = if (doc.state.model.isCanvas(si)) std.fmt.bufPrint(&tb, "Canvas, {s}", .{doc.state.model.units.symbol()}) catch "Canvas" else doc.state.model.nameOf(sp);
-            if (!treeNode(.{ .space = si }, title, 2, true, sp.default_name)) continue;
-            for (sp.groups.items) |g| {
-                if (doc.state.model.parentGroup(g.id) == null) groupTree(g.id, 3);
-            }
-            for (sp.views.items, 0..) |sv, vi| _ = treeNode(.{ .view = .{ .space = si, .index = vi } }, doc.state.model.nameOf(sv), 3, false, false);
-            for (sp.images.items, 0..) |im, ii| {
-                var ib: [96]u8 = undefined;
-                _ = treeNode(.{ .image = .{ .space = si, .index = ii } }, std.fmt.bufPrint(&ib, "Image {s}", .{doc.state.model.nameOf(im)}) catch doc.state.model.nameOf(im), 3, false, false);
-            }
-            for (sp.figure_places.items, 0..) |fp, k| {
-                var fb: [96]u8 = undefined;
-                _ = treeNode(.{ .figure_place = .{ .space = si, .index = k } }, std.fmt.bufPrint(&fb, "Figure {s}", .{doc.state.model.nameOf(fp)}) catch doc.state.model.nameOf(fp), 3, false, false);
-            }
-            parentChildren(.{ .space = si }, 3);
-            for (doc.state.model.panels.items, 0..) |panel, pi| {
-                if (panel.space != sp.id) continue;
-                if (!treeNode(.{ .panel = pi }, doc.state.model.nameOf(panel), 3, hasChildren(panel), panel.default_name)) continue;
-                parentChildren(.{ .panel = pi }, 4);
-            }
-        }
-        return;
+/// A canvas or frame, with its groups, insets, images, figures, loose
+/// objects and panels.
+fn canvasRow(si: usize, depth: usize) void {
+    const m = &doc.state.model;
+    const sp = m.spaces.items[si];
+    var tb: [64]u8 = undefined;
+    const title = if (m.isCanvas(si)) std.fmt.bufPrint(&tb, "Canvas, {s}", .{m.units.symbol()}) catch "Canvas" else m.nameOf(sp);
+    if (!treeNode(.{ .space = si }, title, depth, true, sp.default_name)) return;
+    const d = depth + 1;
+    for (sp.groups.items) |g| {
+        if (m.parentGroup(g.id) == null) groupTree(g.id, d);
     }
+    for (sp.views.items, 0..) |sv, vi| _ = treeNode(.{ .view = .{ .space = si, .index = vi } }, m.nameOf(sv), d, false, false);
+    for (sp.images.items, 0..) |im, ii| {
+        var ib: [96]u8 = undefined;
+        _ = treeNode(.{ .image = .{ .space = si, .index = ii } }, std.fmt.bufPrint(&ib, "Image {s}", .{m.nameOf(im)}) catch m.nameOf(im), d, false, false);
+    }
+    for (sp.figure_places.items, 0..) |fp, k| {
+        var fb: [96]u8 = undefined;
+        _ = treeNode(.{ .figure_place = .{ .space = si, .index = k } }, std.fmt.bufPrint(&fb, "Figure {s}", .{m.nameOf(fp)}) catch m.nameOf(fp), d, false, false);
+    }
+    parentChildren(.{ .space = si }, d);
+    for (m.panels.items, 0..) |panel, pi| {
+        if (panel.space != sp.id) continue;
+        if (!treeNode(.{ .panel = pi }, m.nameOf(panel), d, hasChildren(panel), panel.default_name)) continue;
+        parentChildren(.{ .panel = pi }, d + 1);
+    }
+}
+
+/// An old part's worksheet (no spaces): its panels.
+fn worksheetTree(depth: usize) void {
     const sheet = doc.state.model.sheet;
-    if (!treeNode(.worksheet, sheet.name, 2, doc.state.model.panels.items.len > 0, sheet.default_name)) return;
+    if (!treeNode(.worksheet, sheet.name, depth, doc.state.model.panels.items.len > 0, sheet.default_name)) return;
     for (doc.state.model.panels.items, 0..) |panel, pi| {
-        if (!treeNode(.{ .panel = pi }, doc.state.model.nameOf(panel), 3, hasChildren(panel), panel.default_name)) continue;
-        parentChildren(.{ .panel = pi }, 4);
+        if (!treeNode(.{ .panel = pi }, doc.state.model.nameOf(panel), depth + 1, hasChildren(panel), panel.default_name)) continue;
+        parentChildren(.{ .panel = pi }, depth + 2);
     }
 }
 
