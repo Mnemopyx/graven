@@ -23,25 +23,25 @@ pub const Kind = enum { canvas, sketch, sheet, flow, plan };
 /// The base class: what every space has (tagged: a class of the Graven
 /// Object Model).
 pub const Space = struct {
-    pub const class = .{};
+    pub const _class = .{};
     id: ObjectId,
 };
 
 /// Each kind's own part (empty until its data moves in).
 pub const Canvas = struct {
-    pub const class = .{ .extends = Space };
+    pub const _class = .{ .extends = Space };
 };
 pub const Sketch = struct {
-    pub const class = .{ .extends = Space };
+    pub const _class = .{ .extends = Space };
 };
 pub const Sheet = struct {
-    pub const class = .{ .extends = Space };
+    pub const _class = .{ .extends = Space };
 };
 pub const Flow = struct {
-    pub const class = .{ .extends = Space };
+    pub const _class = .{ .extends = Space };
 };
 pub const Plan = struct {
-    pub const class = .{ .name = "ManufacturingPlan", .extends = Space };
+    pub const _class = .{ .name = "ManufacturingPlan", .extends = Space };
 };
 
 const kind_classes = .{ Canvas, Sketch, Sheet, Flow, Plan };
