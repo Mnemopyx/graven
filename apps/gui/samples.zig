@@ -1934,7 +1934,7 @@ pub fn sineCubics(a: std.mem.Allocator, len: f64, amp: f64, periods: u32, per: u
 pub fn addUnhandledObjects() void {
     const m = &doc.state.model;
     const ci = m.canvasIndex() orelse return;
-    const sp = &m.spaces.items[ci];
+    const sp = m.spaces.items[ci];
     const base = sp.layers.items[sp.layerIndex(.none) orelse return].id;
     const al = m.arena.allocator();
     const add = struct {

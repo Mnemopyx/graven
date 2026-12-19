@@ -263,7 +263,7 @@ pub fn drawFigureTris(area: dvui.Rect.Physical, ft: FigureTris, ink: geom.Box, a
 /// The figures placed in space `space` on layer `layer`: their ink; the
 /// chosen one's boundary.
 pub fn drawFigurePlaces(area: dvui.Rect.Physical, space: usize, layer: layout.model.ObjectId) void {
-    const sp = doc.state.model.spaces.items[space];
+    const sp = doc.state.model.spaces.items[space].*;
     const px = dvui.windowNaturalScale();
     for (sp.figure_places.items, 0..) |fp, k| {
         if ((if (doc.state.model.layerOf(space, fp.id) == .none) sp.base_layer else doc.state.model.layerOf(space, fp.id)) != layer) continue;
@@ -290,7 +290,7 @@ pub fn drawFigurePlaces(area: dvui.Rect.Physical, space: usize, layer: layout.mo
 /// The top-most placed figure of the shown space whose boundary holds `at`.
 pub fn figurePlaceUnder(at: geom.Point) ?app.Context {
     if (doc.shown_space >= doc.state.model.spaces.items.len) return null;
-    const sp = doc.state.model.spaces.items[doc.shown_space];
+    const sp = doc.state.model.spaces.items[doc.shown_space].*;
     var hit: ?app.Context = null;
     var hit_layer: usize = 0;
     for (sp.figure_places.items, 0..) |fp, k| {

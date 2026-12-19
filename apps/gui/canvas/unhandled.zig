@@ -75,7 +75,7 @@ pub fn under(at: geom.Point) ?app.Context {
     const m = &doc.state.model;
     const space = doc.shown_space;
     if (space >= m.spaces.items.len) return null;
-    const sp = m.spaces.items[space];
+    const sp = m.spaces.items[space].*;
     const tol = if (doc.state.view.ppm > 0) 10 * dvui.windowNaturalScale() / doc.state.view.ppm else 1;
     var li = sp.layers.items.len;
     while (li > 0) {
@@ -140,7 +140,7 @@ fn lengthText(buf: []u8, l: layout.model.Length) []const u8 {
 /// own state).
 pub fn extentHook(m: *const layout.model.Model, space: usize, uid: CoreId) ?geom.Box {
     if (m != &doc.state.model or space >= m.spaces.items.len) return null;
-    const sp = m.spaces.items[space];
+    const sp = m.spaces.items[space].*;
     for (sp.views.items) |sv| if (sv.id == uid) return canvas_insets.insetBox(sv);
     for (sp.sketch_views.items) |v| if (v.id == uid) {
         const si = m.sketchIndex(v.sketch) orelse return null;

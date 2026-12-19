@@ -514,7 +514,7 @@ fn spaceKey(si: usize) u64 {
     const slot = &app.space_keys[si % app.space_keys.len];
     if (slot.si == si and slot.rev == rev) return slot.key;
     var h = std.hash.Wyhash.init(2);
-    const sp = doc.state.model.spaces.items[si];
+    const sp = doc.state.model.spaces.items[si].*;
     for (sp.generated.items) |g| {
         h.update(std.mem.asBytes(&g.id));
         h.update(g.args);
@@ -548,7 +548,7 @@ fn spaceKey(si: usize) u64 {
 /// cached under `key`. A projection that fails is passed over.
 fn projectSpace(si: usize, key: u64) void {
     const zparades_occt = wasm_widgets.wasm_geom.zparades_occt;
-    const sp = doc.state.model.spaces.items[si];
+    const sp = doc.state.model.spaces.items[si].*;
     var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     defer arena.deinit();
     const a = arena.allocator();

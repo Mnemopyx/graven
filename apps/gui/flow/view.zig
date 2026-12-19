@@ -89,7 +89,7 @@ const galley_margin: f32 = 28;
 /// the model, outside the history.
 fn fitGalley(area: dvui.Rect.Physical) void {
     const m = &doc.state.model;
-    const sp = &m.spaces.items[doc.shown_space];
+    const sp = m.spaces.items[doc.shown_space];
     if (sp.regions.items.len == 0) return;
     const ns = dvui.windowNaturalScale();
     // At actual size: its text the editor's points on the screen.

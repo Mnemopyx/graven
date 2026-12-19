@@ -8,10 +8,13 @@
 //! The classes are a static type table (gom4z `Static`): their IDs are
 //! fixed at compile time and one registry, shared by every document, holds
 //! them. Stage 2 (19 Dec): a manufacturing plan's data lives in its
-//! object's `ManufacturingPlan` part (`Model.plans` points into those
-//! parts), and the list is saved through gom4z's serialization (`File`:
-//! the objects as gom4z JSON, references by index). The other kinds' parts
-//! are still empty: their data is in the model's lists, found by ID.
+//! object's `ManufacturingPlan` part, and the list is saved through gom4z's
+//! serialization (`File`: the objects as gom4z JSON, references by index).
+//! Stage 3 (19 Dec): every kind's data lives in its object's part (canvas,
+//! sketch, sheet, flow, plan); the model's lists point into them
+//! (`Model.adopt`). A canvas, sketch, sheet or flow is still saved by the
+//! native writer, one entry each (`.unsaved` here); spaces the Browser does
+//! not list (own spaces, flows through tracks) have objects too.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -37,6 +40,8 @@ pub const Space = struct {
 /// the native writer, one entry per item, is `.unsaved` here.
 pub const Canvas = struct {
     pub const _class = .{ .extends = Space };
+    pub const _fields = .{ .space = .unsaved };
+    space: model.Space = undefined,
 };
 pub const Sketch = struct {
     pub const _class = .{ .extends = Space };

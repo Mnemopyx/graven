@@ -490,7 +490,7 @@ pub fn imageAt(space: usize, index: usize) ?layout.model.Image {
 /// The images of space `space` on layer `layer`, at their physical size,
 /// blended as the layer says.
 pub fn drawImages(area: dvui.Rect.Physical, space: usize, layer: layout.model.ObjectId, blend: layout.model.Blend) void {
-    const sp = doc.state.model.spaces.items[space];
+    const sp = doc.state.model.spaces.items[space].*;
     const px = dvui.windowNaturalScale();
     for (sp.images.items, 0..) |im, ii| {
         if ((if (doc.state.model.layerOf(space, im.id) == .none) sp.base_layer else doc.state.model.layerOf(space, im.id)) != layer) continue;
@@ -519,7 +519,7 @@ pub fn drawImages(area: dvui.Rect.Physical, space: usize, layer: layout.model.Ob
 /// The top-most image of the shown space under `at` on an open layer.
 pub fn imageUnder(at: geom.Point) ?app.Context {
     if (doc.shown_space >= doc.state.model.spaces.items.len) return null;
-    const sp = doc.state.model.spaces.items[doc.shown_space];
+    const sp = doc.state.model.spaces.items[doc.shown_space].*;
     var hit: ?app.Context = null;
     var hit_layer: usize = 0;
     for (sp.images.items, 0..) |im, ii| {

@@ -232,7 +232,7 @@ fn levelFirstChild(c: app.Context) ?app.Context {
             if (si >= doc.state.model.spaces.items.len) return null;
             for (0..doc.state.model.panels.items.len) |qi| if (doc.state.model.spaceOf(qi) == si) return .{ .panel = qi };
             // Content layouts straight on the workspace.
-            const sp = doc.state.model.spaces.items[si];
+            const sp = doc.state.model.spaces.items[si].*;
             if (sp.regions.items.len > 0) return .{ .region = .{ .parent = .{ .space = si }, .region = 0 } };
             if (sp.grids.items.len > 0) return .{ .grid = .{ .parent = .{ .space = si }, .index = 0 } };
             return null;

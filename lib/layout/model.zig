@@ -4148,7 +4148,8 @@ pub const Model = struct {
     /// are shown and typed outside a sheet. Lengths are stored in mm.
     units: Units = .mm,
     /// The canvas (space 0) and the frames, once the document is a canvas.
-    spaces: std.ArrayList(Space) = .empty,
+    /// Each lives in its object's part (`space_list.zig`); add with `adopt`.
+    spaces: std.ArrayList(*Space) = .empty,
     panels: std.ArrayList(Panel) = .empty,
     tiles: std.ArrayList(Tile) = .empty,
     prototypes: std.ArrayList(TilePrototype) = .empty,
@@ -4431,8 +4432,8 @@ pub const Model = struct {
         if (m.spaces.items.len == 0) m.units = units;
         m.has_sheet = false;
         const ci = m.spaces.items.len;
-        try m.spaces.append(m.a(), .{ .id = m.newId() });
-        try m.nameItem(&m.spaces.items[m.spaces.items.len - 1], "Canvas");
+        _ = try m.adopt("spaces", .{ .id = m.newId() });
+        try m.nameItem(m.spaces.items[m.spaces.items.len - 1], "Canvas");
         try m.addBaseLayer(ci);
         m.revision += 1;
         return ci;
@@ -4494,7 +4495,7 @@ pub const Model = struct {
             }
         }.f;
         const gpa = m.arena.child_allocator;
-        for (m.spaces.items) |*sp| {
+        for (m.spaces.items) |sp| {
             try give(gpa, &seen, &sp.id, &gave);
             for (sp.layers.items) |*l| try give(gpa, &seen, &l.id, &gave);
             inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
@@ -4525,7 +4526,7 @@ pub const Model = struct {
     pub fn syncSpaceList(m: *Model) Allocator.Error!void {
         const al = m.a();
         var present: std.ArrayList(space_list_.Entry) = .empty;
-        for (m.spaces.items) |sp| if (!sp.own() and sp.id != .none) try present.append(al, .{ .id = sp.id, .kind = .canvas });
+        for (m.spaces.items) |sp| if (!sp.own() and sp.id != .none) try present.append(al, .{ .id = sp.id, .kind = .canvas, .obj = space_list_.objectOf(.canvas, sp) });
         for (m.sketches.items) |sk| if (sk.id != .none) try present.append(al, .{ .id = sk.id, .kind = .sketch, .obj = space_list_.objectOf(.sketch, sk) });
         for (m.sheets.items) |sh| if (sh.id != .none) try present.append(al, .{ .id = sh.id, .kind = .sheet, .obj = space_list_.objectOf(.sheet, sh) });
         for (m.flows.items) |f| if (f.id != .none and (f.first_order or f.trackCount() == 0)) try present.append(al, .{ .id = f.id, .kind = .flow, .obj = space_list_.objectOf(.flow, f) });
@@ -4554,7 +4555,7 @@ pub const Model = struct {
         var present: std.AutoHashMapUnmanaged(CoreId, void) = .empty;
         defer present.deinit(gpa);
         const all: Logic.Kinds = .full;
-        for (m.spaces.items) |*sp| {
+        for (m.spaces.items) |sp| {
             if (sp.id == .none) continue;
             try present.put(gpa, sp.id, {});
             if (!lg.isSpace(sp.id)) lg.createSpace(al, sp.id, all) catch |e| return logicFailed(e);
@@ -4578,7 +4579,7 @@ pub const Model = struct {
         for (m.panels.items) |*pn| {
             const si = m.spaceIndex(pn.space) orelse continue;
             try present.put(gpa, pn.id, {});
-            try m.placeInLogic(&m.spaces.items[si], pn.id, .panels);
+            try m.placeInLogic(m.spaces.items[si], pn.id, .panels);
         }
         // What the document no longer has: objects, then layers, then
         // spaces.
@@ -4671,7 +4672,7 @@ pub const Model = struct {
     /// objects with a position (`at` or `origin`), panels, and tracks in
     /// panels.
     fn eachPlaced(m: *Model, ctx: anytype, comptime f: fn (@TypeOf(ctx), CoreId) anyerror!void) anyerror!void {
-        for (m.spaces.items) |*sp| {
+        for (m.spaces.items) |sp| {
             inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
                 if (comptime isItemList(ftype)) {
                     const T = @typeInfo(@FieldType(ftype, "items")).pointer.child;
@@ -4774,7 +4775,7 @@ pub const Model = struct {
                 if (comptime @hasDecl(T, "named_on_core") and @hasField(T, "id")) try f(c, it.id, if (comptime @hasField(T, "name")) &it.name else null);
             }
         }.g;
-        for (m.spaces.items) |*sp| {
+        for (m.spaces.items) |sp| {
             try one(ctx, sp);
             for (sp.layers.items) |*l| try one(ctx, l);
             inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
@@ -4844,7 +4845,7 @@ pub const Model = struct {
     /// layer), as `logic` has it.
     pub fn layerOf(m: *const Model, space: usize, uid: CoreId) ObjectId {
         if (space >= m.spaces.items.len) return .none;
-        return layerFor(&m.spaces.items[space], m.logic.s.layerOf(uid));
+        return layerFor(m.spaces.items[space], m.logic.s.layerOf(uid));
     }
 
     /// The layer panel `pi` is on (`.none`: the base layer).
@@ -4856,7 +4857,7 @@ pub const Model = struct {
     /// Puts object `uid` of space `space` on layer `layer` (`.none`: the
     /// base layer), in `logic`, at the top of the layer's members.
     fn putOnLayer(m: *Model, space: usize, uid: CoreId, layer: ObjectId) Allocator.Error!void {
-        const sp = &m.spaces.items[space];
+        const sp = m.spaces.items[space];
         const li = sp.layerIndex(layer) orelse return;
         const to = sp.layers.items[li].id;
         const lg = &m.logic.s;
@@ -4869,7 +4870,7 @@ pub const Model = struct {
     /// as `logic`, read from the file, has them.
     pub fn layersFromLogic(m: *Model) void {
         const lg = &m.logic.s;
-        for (m.spaces.items) |*sp| {
+        for (m.spaces.items) |sp| {
             const seq = lg.layersOf(sp.id) orelse continue;
             // Its layers in the store's order; any it lacks stay above.
             var at: usize = 0;
@@ -4895,7 +4896,7 @@ pub const Model = struct {
     /// kinds this one does not know.
     pub fn makeFallbacks(m: *Model) Allocator.Error!void {
         const al = m.a();
-        for (m.spaces.items, 0..) |*sp, si| {
+        for (m.spaces.items, 0..) |sp, si| {
             inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
                 if (comptime isItemList(ftype)) {
                     for (@field(sp, fname).items) |*it| try m.logic.fallback.put(al, it.id, .{ .extent = m.extentIn(si, it) });
@@ -5006,7 +5007,7 @@ pub const Model = struct {
     /// cleared. Whether any were.
     pub fn applyPendingMoves(m: *Model) bool {
         var any = false;
-        for (m.spaces.items) |*sp| {
+        for (m.spaces.items) |sp| {
             inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
                 if (comptime isItemList(ftype)) {
                     for (@field(sp, fname).items) |*it| any = m.applyPendingMove(it) or any;
@@ -5152,7 +5153,7 @@ pub const Model = struct {
     /// After reading a file: arrays' and panels' own construction has its
     /// groups' member lists made again (they are not written).
     pub fn rebuildConstructionGroups(m: *Model) Error!void {
-        for (m.spaces.items) |*sp| for (sp.grids.items) |*g| {
+        for (m.spaces.items) |sp| for (sp.grids.items) |*g| {
             if (g.construction) |*c| try c.rebuildGroups(m.a());
         };
         for (m.panels.items) |*p| {
@@ -5266,8 +5267,8 @@ pub const Model = struct {
         const sid = m.spaces.items.len;
         const id = m.newId();
         const owned = try m.a().dupe(u8, name);
-        try m.spaces.append(m.a(), .{ .id = id, .bound = edge });
-        try m.nameItem(&m.spaces.items[m.spaces.items.len - 1], owned);
+        _ = try m.adopt("spaces", .{ .id = id, .bound = edge });
+        try m.nameItem(m.spaces.items[m.spaces.items.len - 1], owned);
         try m.addBaseLayer(sid);
         m.revision += 1;
         return sid;
@@ -5354,7 +5355,7 @@ pub const Model = struct {
             .space => |sid| {
                 for (m.panels.items) |p| if (p.space == sid and eq(u8, m.nameOf(p), name)) return true;
                 if (m.spaceIndex(sid)) |si| {
-                    const sp = m.spaces.items[si];
+                    const sp = m.spaces.items[si].*;
                     for (sp.regions.items) |r| if (eq(u8, m.nameOf(r), name)) return true;
                     for (sp.grids.items) |g| if (eq(u8, m.nameOf(g), name)) return true;
                     for (sp.layers.items) |l| if (eq(u8, m.nameOf(l), name)) return true;
@@ -5502,7 +5503,7 @@ pub const Model = struct {
         const eq = std.mem.eql;
         switch (at) {
             .space => |si| {
-                const sp = m.spaces.items[si];
+                const sp = m.spaces.items[si].*;
                 for (m.panels.items, 0..) |p, i| if (p.space == sp.id and eq(u8, m.nameOf(p), name)) return .{ .panel = i };
                 for (sp.regions.items, 0..) |r, i| if (eq(u8, m.nameOf(r), name)) return .{ .region = .{ .parent = .{ .space = si }, .region = i } };
                 for (sp.grids.items, 0..) |g, i| if (eq(u8, m.nameOf(g), name)) return .{ .grid = .{ .parent = .{ .space = si }, .index = i } };
@@ -5654,7 +5655,7 @@ pub const Model = struct {
 
     /// Takes `id` out of whatever group holds it.
     fn dropMember(m: *Model, id: ObjectId) void {
-        for (m.spaces.items) |*sp| for (sp.groups.items) |*g| {
+        for (m.spaces.items) |sp| for (sp.groups.items) |*g| {
             var i: usize = 0;
             while (i < g.members.items.len) {
                 if (g.members.items[i] == id) _ = g.members.orderedRemove(i) else i += 1;
@@ -5680,7 +5681,7 @@ pub const Model = struct {
         var again = true;
         while (again) {
             again = false;
-            for (m.spaces.items) |*sp| {
+            for (m.spaces.items) |sp| {
                 var i: usize = 0;
                 while (i < sp.groups.items.len) {
                     if (sp.groups.items[i].members.items.len == 0) {
@@ -6377,7 +6378,7 @@ pub const Model = struct {
 
     /// Removes an empty layer that is not the base layer.
     pub fn removeLayer(m: *Model, space: usize, index: usize) Error!void {
-        const sp = &m.spaces.items[space];
+        const sp = m.spaces.items[space];
         if (index >= sp.layers.items.len) return error.NoSuchLayer;
         // What is on it as the store has it now (an edit outside the
         // history may not have brought the store up to date).
@@ -6665,8 +6666,8 @@ pub const Model = struct {
         const sk = try m.sketchAt(index);
         if (m.homeOf(sk.id)) |si| return si;
         const sid = m.spaces.items.len;
-        try m.spaces.append(m.a(), .{ .id = m.newId(), .home = sk.id });
-        try m.nameItem(&m.spaces.items[m.spaces.items.len - 1], m.nameOf(sk));
+        _ = try m.adopt("spaces", .{ .id = m.newId(), .home = sk.id });
+        try m.nameItem(m.spaces.items[m.spaces.items.len - 1], m.nameOf(sk));
         try m.addBaseLayer(sid);
         try m.spaces.items[sid].sketch_views.append(m.a(), .{ .id = m.newId(), .sketch = sk.id });
         m.revision += 1;
@@ -6727,7 +6728,7 @@ pub const Model = struct {
             if (m.figures.items[f].sketch == id) try m.removeFigure(f);
         }
         if (m.homeOf(id)) |hi| try m.removeSpace(hi);
-        for (m.spaces.items) |*sp| {
+        for (m.spaces.items) |sp| {
             var k = sp.sketch_views.items.len;
             while (k > 0) {
                 k -= 1;
@@ -6751,7 +6752,7 @@ pub const Model = struct {
         }
         for (m.spaces.items[index].regions.items) |r| m.forget(r.id);
         _ = m.spaces.orderedRemove(index);
-        for (m.spaces.items) |*sp| {
+        for (m.spaces.items) |sp| {
             var k = sp.views.items.len;
             while (k > 0) {
                 k -= 1;
@@ -7007,7 +7008,7 @@ pub const Model = struct {
     }
 
     pub fn removeRefPlane(m: *Model, id: ObjectId) Error!void {
-        for (m.spaces.items) |*sp| for (sp.ref_planes.items, 0..) |p, i| if (p.id == id) {
+        for (m.spaces.items) |sp| for (sp.ref_planes.items, 0..) |p, i| if (p.id == id) {
             _ = sp.ref_planes.orderedRemove(i);
             m.revision += 1;
             return;
@@ -7035,7 +7036,7 @@ pub const Model = struct {
     }
 
     pub fn refPlanePtr(m: *Model, id: ObjectId) ?*RefPlane {
-        for (m.spaces.items) |*sp| for (sp.ref_planes.items) |*p| if (p.id == id) return p;
+        for (m.spaces.items) |sp| for (sp.ref_planes.items) |*p| if (p.id == id) return p;
         // A reference's planes are the model's own copies (made in
         // `addReferencePlane`, `setReference3d`).
         for (m.references3d.items) |r| for (r.planes) |*p| if (p.id == id) return @constCast(p);
@@ -7057,7 +7058,7 @@ pub const Model = struct {
     }
 
     pub fn removeProjection(m: *Model, id: ObjectId) Error!void {
-        for (m.spaces.items) |*sp| for (sp.projections.items, 0..) |p, i| if (p.id == id) {
+        for (m.spaces.items) |sp| for (sp.projections.items, 0..) |p, i| if (p.id == id) {
             _ = sp.projections.orderedRemove(i);
             m.revision += 1;
             return;
@@ -7066,7 +7067,7 @@ pub const Model = struct {
     }
 
     pub fn projectionPtr(m: *Model, id: ObjectId) ?*Projection {
-        for (m.spaces.items) |*sp| for (sp.projections.items) |*p| if (p.id == id) return p;
+        for (m.spaces.items) |sp| for (sp.projections.items) |*p| if (p.id == id) return p;
         return null;
     }
 
@@ -7110,7 +7111,7 @@ pub const Model = struct {
 
     /// Puts placed model `id` on layer `layer` of its space.
     pub fn setPlacedModelLayer(m: *Model, id: ObjectId, layer: ObjectId) Error!void {
-        for (m.spaces.items, 0..) |*sp, si| for (sp.models.items) |x| if (x.id == id) {
+        for (m.spaces.items, 0..) |sp, si| for (sp.models.items) |x| if (x.id == id) {
             if (sp.layerIndex(layer) == null) return error.NoSuchLayer;
             try m.putOnLayer(si, x.id, layer);
             m.revision += 1;
@@ -7136,7 +7137,7 @@ pub const Model = struct {
     }
 
     pub fn removePlacedModel(m: *Model, id: ObjectId) Error!void {
-        for (m.spaces.items) |*sp| for (sp.models.items, 0..) |g, i| if (g.id == id) {
+        for (m.spaces.items) |sp| for (sp.models.items, 0..) |g, i| if (g.id == id) {
             _ = sp.models.orderedRemove(i);
             m.revision += 1;
             return;
@@ -7145,7 +7146,7 @@ pub const Model = struct {
     }
 
     pub fn placedModelPtr(m: *Model, id: ObjectId) ?*PlacedModel {
-        for (m.spaces.items) |*sp| for (sp.models.items) |*g| if (g.id == id) return g;
+        for (m.spaces.items) |sp| for (sp.models.items) |*g| if (g.id == id) return g;
         return null;
     }
 
@@ -7155,7 +7156,7 @@ pub const Model = struct {
     }
 
     pub fn removeGenerated(m: *Model, id: ObjectId) Error!void {
-        for (m.spaces.items) |*sp| for (sp.generated.items, 0..) |g, i| if (g.id == id) {
+        for (m.spaces.items) |sp| for (sp.generated.items, 0..) |g, i| if (g.id == id) {
             _ = sp.generated.orderedRemove(i);
             m.revision += 1;
             return;
@@ -7164,7 +7165,7 @@ pub const Model = struct {
     }
 
     pub fn generatedPtr(m: *Model, id: ObjectId) ?*Generated {
-        for (m.spaces.items) |*sp| for (sp.generated.items) |*g| if (g.id == id) return g;
+        for (m.spaces.items) |sp| for (sp.generated.items) |*g| if (g.id == id) return g;
         return null;
     }
 
@@ -7244,7 +7245,7 @@ pub const Model = struct {
         const n = try m.a().dupe(u8, name);
         try m.nameItem(&m.figures.items[index], n);
         m.figures.items[index].default_name = false;
-        for (m.spaces.items) |*sp| for (sp.figure_places.items) |*fp| {
+        for (m.spaces.items) |sp| for (sp.figure_places.items) |*fp| {
             if (fp.figure == id) try m.nameItem(&fp, n);
         };
         for (m.panels.items) |*p| for (p.art.items) |*x| {
@@ -7257,7 +7258,7 @@ pub const Model = struct {
     pub fn removeFigure(m: *Model, index: usize) Error!void {
         if (index >= m.figures.items.len) return error.NoSuchItem;
         const id = m.figures.items[index].id;
-        for (m.spaces.items) |*sp| {
+        for (m.spaces.items) |sp| {
             var k: usize = sp.figure_places.items.len;
             while (k > 0) {
                 k -= 1;
@@ -7374,7 +7375,7 @@ pub const Model = struct {
         f.paths = copy;
         f.source = try al.dupe(u8, source);
         const fb = f.bounds();
-        for (m.spaces.items) |*sp| for (sp.figure_places.items) |*fp| {
+        for (m.spaces.items) |sp| for (sp.figure_places.items) |*fp| {
             if (fp.figure != f.id) continue;
             if (fb.width() > 0) fp.h = fp.w * fb.height() / fb.width();
             if (fp.border.kind == .dubins) {
@@ -7482,7 +7483,7 @@ pub const Model = struct {
                     f(o, d, .{ .x = bx.x0, .y = bx.y1 }) and f(o, d, .{ .x = bx.x1, .y = bx.y1 });
             }
         };
-        const src = &m.spaces.items[space];
+        const src = m.spaces.items[space];
         const d: geom.Point = .{ .x = -off.x, .y = -off.y };
         var i = src.regions.items.len;
         while (i > 0) {
@@ -12159,7 +12160,7 @@ pub const Model = struct {
         for (m.image_files.items) |*f| if (f.path.len > 0 and f.data.len == 0) {
             f.data = linked_.get(f.sha256) orelse &.{};
         };
-        for (m.spaces.items) |*sp| for (sp.images.items) |*im| if (im.path.len > 0 and im.data.len == 0) {
+        for (m.spaces.items) |sp| for (sp.images.items) |*im| if (im.path.len > 0 and im.data.len == 0) {
             im.data = linked_.get(im.sha256) orelse &.{};
         };
         // Figures drawn over sketches: their paths (and a pending draft's),
@@ -12447,7 +12448,7 @@ pub const Model = struct {
                 // Its array grids take its counts.
                 const obj = sk.groups.get(e.object) catch return error.BadSize;
                 for (m.panels.items) |*pn| for (pn.grids.items) |*g| m.gridCounts(g, sid, e.object, obj);
-                for (m.spaces.items) |*sp| for (sp.grids.items) |*g| m.gridCounts(g, sid, e.object, obj);
+                for (m.spaces.items) |sp| for (sp.grids.items) |*g| m.gridCounts(g, sid, e.object, obj);
                             _ = try sk.solve(gpa);
                 m.revision += 1;
                 return 0;
@@ -12799,7 +12800,7 @@ pub const Model = struct {
             try views.append(m.a(), .{ .id = took, .sketch = p.sketch });
             try m.admit(space, &views.items[views.items.len - 1].id, on);
         }
-        const dst = &m.spaces.items[space];
+        const dst = m.spaces.items[space];
         for (p.regions.items) |r| {
             const ro = m.posOf(r);
             try m.setPlace(r.id, .{ .x = ro.x + d.x, .y = ro.y + d.y });
@@ -12813,7 +12814,7 @@ pub const Model = struct {
 
     /// Where `old` is a group's member, `new` takes its place.
     pub fn replaceMember(m: *Model, old: ObjectId, new: ObjectId) void {
-        for (m.spaces.items) |*sp| for (sp.groups.items) |*g| {
+        for (m.spaces.items) |sp| for (sp.groups.items) |*g| {
             for (g.members.items) |*mb| if (mb.* == old) {
                 mb.* = new;
             };
@@ -13320,8 +13321,8 @@ pub const Model = struct {
         if (!(w > 0 and h > 0)) return error.BadSize;
         if (m.canvasIndex() == null) return error.NoRoom;
         const sid = m.spaces.items.len;
-        try m.spaces.append(m.a(), .{ .id = m.newId(), .bound = .{ .x0 = 0, .y0 = 0, .x1 = w, .y1 = h }, .page_layout = .{ .w = w, .h = h } });
-        try m.nameItem(&m.spaces.items[m.spaces.items.len - 1], name);
+        _ = try m.adopt("spaces", .{ .id = m.newId(), .bound = .{ .x0 = 0, .y0 = 0, .x1 = w, .y1 = h }, .page_layout = .{ .w = w, .h = h } });
+        try m.nameItem(m.spaces.items[m.spaces.items.len - 1], name);
         try m.addBaseLayer(sid);
         m.revision += 1;
         return sid;
@@ -13401,7 +13402,7 @@ pub const Model = struct {
         h.update(std.mem.asBytes(&ar.flow));
         for ([_]ObjectId{ ar.layout, ar.layout_left }) |lid| {
             const li = m.spaceIndex(lid) orelse continue;
-            const sp = m.spaces.items[li];
+            const sp = m.spaces.items[li].*;
             if (sp.bound) |b| h.update(std.mem.asBytes(&b));
             for (sp.regions.items) |r| {
                 h.update(m.nameOf(r));
@@ -13567,13 +13568,13 @@ pub const Model = struct {
     /// Page `number` of article `ar` made from its layout.
     fn makePage(m: *Model, ar: Article, number: u32) Error!void {
         const li = m.layoutFor(ar, number) orelse return;
-        const lay = m.spaces.items[li];
+        const lay = m.spaces.items[li].*;
         const pl = lay.page_layout orelse PageLayout{};
         const sid = m.spaces.items.len;
         var nb: [160]u8 = undefined;
         const name = std.fmt.bufPrint(&nb, "{s}, page {d}", .{ ar.name, number }) catch "Page";
-        try m.spaces.append(m.a(), .{ .id = m.newId(), .bound = lay.bound orelse .{ .x0 = 0, .y0 = 0, .x1 = pl.w, .y1 = pl.h }, .page = .{ .article = ar.id, .number = number } });
-        try m.nameItem(&m.spaces.items[m.spaces.items.len - 1], name);
+        _ = try m.adopt("spaces", .{ .id = m.newId(), .bound = lay.bound orelse .{ .x0 = 0, .y0 = 0, .x1 = pl.w, .y1 = pl.h }, .page = .{ .article = ar.id, .number = number } });
+        try m.nameItem(m.spaces.items[m.spaces.items.len - 1], name);
         try m.addBaseLayer(sid);
         const parent: Parent = .{ .space = sid };
         // The flow's tracks before this page's: its body tracks go after
@@ -13610,8 +13611,8 @@ pub const Model = struct {
             const sid = m.spaces.items.len;
             var nb: [160]u8 = undefined;
             const name = std.fmt.bufPrint(&nb, "{s}: pages", .{ar.name}) catch "Pages";
-            try m.spaces.append(m.a(), .{ .id = m.newId(), .pages_of = ar.id });
-            try m.nameItem(&m.spaces.items[m.spaces.items.len - 1], name);
+            _ = try m.adopt("spaces", .{ .id = m.newId(), .pages_of = ar.id });
+            try m.nameItem(m.spaces.items[m.spaces.items.len - 1], name);
             try m.addBaseLayer(sid);
             break :blk sid;
         };
@@ -13694,8 +13695,8 @@ pub const Model = struct {
         if (!(pitch > 0)) return error.BadSize;
         const f = m.flows.items[fi];
         const sid = m.spaces.items.len;
-        try m.spaces.append(m.a(), .{ .id = m.newId(), .galley = id });
-        try m.nameItem(&m.spaces.items[m.spaces.items.len - 1], f.name);
+        _ = try m.adopt("spaces", .{ .id = m.newId(), .galley = id });
+        try m.nameItem(m.spaces.items[m.spaces.items.len - 1], f.name);
         // Content alone (the owner, 2026-12-05): none of the editor's
         // layers (grid, axes, checks, construction, flow marks).
         for (std.enums.values(Overlay)) |w| {
@@ -14367,7 +14368,7 @@ pub const Model = struct {
                 return;
             };
         }
-        for (m.spaces.items) |*s| for (s.images.items) |*im| if (im.id == id) {
+        for (m.spaces.items) |s| for (s.images.items) |*im| if (im.id == id) {
             im.holds = at;
             m.revision += 1;
             return;
@@ -14526,7 +14527,7 @@ pub const Model = struct {
             x.shapes = try m.figureShapes(fi, now.ink.width() * k);
             x.at = .{ .x = x.at.x + (now.ink.x0 - was.ink.x0) * k, .y = x.at.y + (now.ink.y0 - was.ink.y0) * k };
         };
-        for (m.spaces.items) |*sp| for (sp.figure_places.items) |*fp| {
+        for (m.spaces.items) |sp| for (sp.figure_places.items) |*fp| {
             if (fp.figure != f.id) continue;
             if (was.bounds.isEmpty() or !(was.bounds.width() > 0) or now.bounds.isEmpty()) continue;
             const k = fp.w / was.bounds.width();
@@ -18138,7 +18139,7 @@ test "layers: a background image under a panel, and blending on an engrave layer
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     _ = try m.startCanvas(.mm);
-    const sp = &m.spaces.items[0];
+    const sp = m.spaces.items[0];
     // Every space starts with one layer, its base.
     try std.testing.expectEqual(1, sp.layers.items.len);
     try std.testing.expectEqual(sp.base_layer, sp.layers.items[0].id);

@@ -650,7 +650,7 @@ fn eachBoundary(k: anytype) void {
         if (Boundary.box(a, fb)) |bd| k.consider(.{ .frame = doc.shown_space }, bd, true) else |_| {}
     };
     if (doc.shown_space < doc.state.model.spaces.items.len) {
-        const sp = doc.state.model.spaces.items[doc.shown_space];
+        const sp = doc.state.model.spaces.items[doc.shown_space].*;
         // Views of other spaces, by the window they show.
         for (sp.views.items, 0..) |sv, vi| {
             if (!canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, sv.id))) continue;

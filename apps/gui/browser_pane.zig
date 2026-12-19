@@ -878,7 +878,7 @@ fn insideCount(ctx: app.Context) ?usize {
         .extensions => wasm_widgets.loaded().len,
         .space => |si| blk: {
             if (si >= m.spaces.items.len) break :blk null;
-            const sp = &m.spaces.items[si];
+            const sp = m.spaces.items[si];
             var n: usize = sp.regions.items.len + sp.grids.items.len + sp.images.items.len + sp.figure_places.items.len + sp.sketch_views.items.len + sp.views.items.len;
             for (m.panels.items) |p| {
                 if (p.space == sp.id) n += 1;

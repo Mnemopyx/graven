@@ -125,7 +125,7 @@ pub fn modelAt(p: geom.Point) ?ObjectId {
 /// Space `space`'s placed models on layer `layer`, seen from above; the
 /// chosen one marked.
 pub fn drawModels(area: dvui.Rect.Physical, space: usize, layer: ObjectId) void {
-    const sp = doc.state.model.spaces.items[space];
+    const sp = doc.state.model.spaces.items[space].*;
     for (sp.models.items) |pm| {
         if (sp.layerIndex(doc.state.model.layerOf(space, pm.id)) != sp.layerIndex(layer)) continue;
         const ref = refOf(pm) orelse continue;

@@ -726,7 +726,7 @@ test "core IDs: made once by the action that makes an object, the same after und
     try testing.expect(try h.redoStep(&m));
     try testing.expectEqual(ub, m.spaces.items[n - 1].id);
     // A copy sharing one gets its own.
-    try m.spaces.append(m.arena.allocator(), m.spaces.items[n - 2]);
+    _ = try m.adopt("spaces", m.spaces.items[n - 2].*);
     try testing.expect(try m.giveIds());
     try testing.expect(m.spaces.items[n].id != ua);
     try testing.expectEqual(ua, m.spaces.items[n - 2].id);
@@ -745,7 +745,7 @@ test "the document's spaces on core Spaces: layers in order, every object on its
     const li = try h.do(&m, .addLayer, .{ ci, "Top" });
     const top = m.spaces.items[ci].layers.items[li];
     try h.do(&m, .setPanelLayer, .{ c, top.id });
-    const sp = &m.spaces.items[ci];
+    const sp = m.spaces.items[ci];
     const layers = m.logic.s.layersOf(sp.id).?;
     try testing.expectEqual(sp.layers.items.len, layers.len());
     for (sp.layers.items, 0..) |l, i| try testing.expectEqual(l.id, layers.at(@intCast(i)));
@@ -766,7 +766,7 @@ test "the document's spaces on core Spaces: layers in order, every object on its
     // A layer moved down: the store's order, and the list's from it.
     _ = try h.do(&m, .moveLayer, .{ ci, li, false });
     {
-        const sp2 = &m.spaces.items[ci];
+        const sp2 = m.spaces.items[ci];
         const ls = m.logic.s.layersOf(sp2.id).?;
         for (sp2.layers.items, 0..) |l, i| try testing.expectEqual(l.id, ls.at(@intCast(i)));
         try testing.expectEqual(top.id, ls.at(@intCast(li - 1)));

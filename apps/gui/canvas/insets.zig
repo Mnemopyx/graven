@@ -274,7 +274,7 @@ pub fn insetProperties(host: usize, index: usize) !void {
     const sv = insetAt(host, index) orelse return;
     app.propText("Name", "{s}", .{doc.state.model.nameOf(sv)}, 1);
     const src_i = doc.state.model.spaceIndex(sv.source) orelse return;
-    const src = doc.state.model.spaces.items[src_i];
+    const src = doc.state.model.spaces.items[src_i].*;
     app.propText("Shows", "{s}", .{if (src_i == 0) "the canvas" else doc.state.model.nameOf(src)}, 2);
     const hb = insetBox(sv);
     app.propText("Place", "({d:.1}, {d:.1}) mm", .{ hb.x0, hb.y0 }, 3);

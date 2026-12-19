@@ -81,7 +81,7 @@ const Tags = layout.tags.Tags;
 /// `at` is on: its view's, else the space's base layer.
 fn sketchLayer(space: usize, sketch: usize, at: geom.Point) ?usize {
     if (space >= doc.state.model.spaces.items.len) return null;
-    const sp = doc.state.model.spaces.items[space];
+    const sp = doc.state.model.spaces.items[space].*;
     for (sp.sketch_views.items) |v| {
         if (doc.state.model.sketchIndex(v.sketch) == sketch and doc.state.model.posOf(v).x == at.x and doc.state.model.posOf(v).y == at.y) return sp.layerIndex(doc.state.model.layerOf(space, v.id));
     }

@@ -345,7 +345,7 @@ pub fn drawDocument(area: dvui.Rect.Physical, active: bool) void {
 /// problem; annotations and construction never count).
 fn drawFrameBound(area: dvui.Rect.Physical) void {
     if (doc.state.model.isCanvas(doc.shown_space) or doc.shown_space >= doc.state.model.spaces.items.len) return;
-    const sp = doc.state.model.spaces.items[doc.shown_space];
+    const sp = doc.state.model.spaces.items[doc.shown_space].*;
     const b = sp.bound orelse return;
     const px = dvui.windowNaturalScale();
     const past = app.workAreaPast(doc.shown_space);
@@ -447,7 +447,7 @@ pub fn drawSpaceLayer(area: dvui.Rect.Physical, space: usize, depth: usize, li: 
 /// "unhandled" with their kind's name (Mnemopyx, 2026-12-16).
 fn drawUnhandled(area: dvui.Rect.Physical, space: usize, li: usize) void {
     const m = &doc.state.model;
-    const sp = m.spaces.items[space];
+    const sp = m.spaces.items[space].*;
     const ms = m.logic.s.membersOf(sp.layers.items[li].id) orelse return;
     const px = dvui.windowNaturalScale();
     const colour = app.colors.overflow;

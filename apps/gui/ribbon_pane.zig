@@ -684,7 +684,7 @@ fn layersPanel() void {
         canvas_layers.layersPalette();
     }
     if (doc.shown_space >= doc.state.model.spaces.items.len) return;
-    const sp = doc.state.model.spaces.items[doc.shown_space];
+    const sp = doc.state.model.spaces.items[doc.shown_space].*;
     var right = dvui.box(@src(), .{ .dir = .vertical }, .{ .min_size_content = .{ .w = 340 }, .max_size_content = .width(340), .padding = .{ .x = 16, .y = 6 } });
     defer right.deinit();
     if (doc.chosen_view_layer) |v| {

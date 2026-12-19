@@ -101,8 +101,14 @@ pub fn write(gpa: Allocator, m: *const model.Model, meta: Meta, views: []const u
     var mm = m.*;
     mm.image_files = try withoutBytes(model.ImageFile, a, m.image_files.items, &assets);
     mm.references3d = try withoutBytes(model.Reference3d, a, m.references3d.items, &assets);
-    const spaces = try a.dupe(model.Space, m.spaces.items);
-    for (spaces) |*sp| sp.images = try withoutBytes(model.Image, a, sp.images.items, &assets);
+    // Copies (the list points into the spaces' objects, left as they are).
+    const spaces = try a.alloc(*model.Space, m.spaces.items.len);
+    for (m.spaces.items, spaces) |src, *dst| {
+        const c = try a.create(model.Space);
+        c.* = src.*;
+        c.images = try withoutBytes(model.Image, a, src.images.items, &assets);
+        dst.* = c;
+    }
     mm.spaces = .fromOwnedSlice(spaces);
     const parts = try native.encodeParts(a, &mm);
     var man: toml.Doc = .init(a);
@@ -277,7 +283,7 @@ pub fn read(gpa: Allocator, a: Allocator, bytes: []const u8) Error!Read {
         const ma = m.arena.allocator();
         try withBytes(model.ImageFile, ma, m.image_files.items, &assets);
         try withBytes(model.Reference3d, ma, m.references3d.items, &assets);
-        for (m.spaces.items) |*sp| try withBytes(model.Image, ma, sp.images.items, &assets);
+        for (m.spaces.items) |sp| try withBytes(model.Image, ma, sp.images.items, &assets);
     }
     const meta = metaOf(&doc);
     return .{
@@ -359,7 +365,7 @@ test "archive: what a newer Graven wrote and this one does not know is kept, sho
     try m.syncLogic();
     const al = m.arena.allocator();
     const ci = m.canvasIndex().?;
-    const sp = &m.spaces.items[ci];
+    const sp = m.spaces.items[ci];
     // As a newer Graven would have written them: a field of the space's
     // this one does not know, an object of an unknown kind on the base
     // layer, an entry of an unknown kind, and a pending move on the panel.
@@ -378,7 +384,7 @@ test "archive: what a newer Graven wrote and this one does not know is kept, sho
     var r = try read(gpa, arena.allocator(), a1);
     defer r.model.deinit();
     const back = &r.model;
-    const bsp = &back.spaces.items[back.canvasIndex().?];
+    const bsp = back.spaces.items[back.canvasIndex().?];
     // The unknown field, the unknown object and the unknown entry kept.
     try std.testing.expectEqual(1, bsp.unknown_fields.len);
     try std.testing.expectEqualStrings("holograms!", bsp.unknown_fields[0].bytes);

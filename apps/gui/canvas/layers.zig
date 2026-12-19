@@ -138,7 +138,7 @@ pub fn layersList(space: usize) void {
     defer app.popGroup(saved_group);
     app.checkLayersList(space);
     app.heading("{s}", .{"Layers"}, 700);
-    const sp = doc.state.model.spaces.items[space];
+    const sp = doc.state.model.spaces.items[space].*;
     const n = sp.layers.items.len;
     for (0..n) |k| {
         const li = n - 1 - k;
@@ -169,7 +169,7 @@ pub fn layersList(space: usize) void {
 pub fn layerProperties(space: usize, li: usize) !void {
     const saved_group = app.pushGroup("layer");
     defer app.popGroup(saved_group);
-    const sp = doc.state.model.spaces.items[space];
+    const sp = doc.state.model.spaces.items[space].*;
     if (li >= sp.layers.items.len) return;
     const lay = sp.layers.items[li];
     var l = doc.state.model.layerLook(space, li);
@@ -263,7 +263,7 @@ pub fn layerProperties(space: usize, li: usize) !void {
 /// A dropdown of space `space`'s layers; returns the chosen layer when it
 /// changes.
 pub fn layerChoice(space: usize, current: layout.model.ObjectId, n: usize) ?layout.model.ObjectId {
-    const sp = doc.state.model.spaces.items[space];
+    const sp = doc.state.model.spaces.items[space].*;
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n });
     defer row.deinit();
     app.propName("Layer");
@@ -288,7 +288,7 @@ pub fn layersPalette() void {
     defer app.popGroup(saved_group);
     if (doc.shown_space >= doc.state.model.spaces.items.len) return;
     const space = doc.shown_space;
-    const sp = doc.state.model.spaces.items[space];
+    const sp = doc.state.model.spaces.items[space].*;
     var ebuf: [64]StackEntry = undefined;
     const entries = stackEntries(space, &ebuf);
     const m = entries.len;
@@ -487,7 +487,7 @@ pub const handlers = [_]app.ButtonHandler{
 /// layer).
 pub fn panelLayer(pi: usize) layout.model.ObjectId {
     if (doc.state.model.spaces.items.len == 0) return .none;
-    const sp = doc.state.model.spaces.items[doc.state.model.spaceOf(pi)];
+    const sp = doc.state.model.spaces.items[doc.state.model.spaceOf(pi)].*;
     return if (doc.state.model.panelLayer(pi) == .none) sp.base_layer else doc.state.model.panelLayer(pi);
 }
 
@@ -495,7 +495,7 @@ pub fn panelLayer(pi: usize) layout.model.ObjectId {
 /// is shown and not locked.
 pub fn layerOpen(space: usize, id: layout.model.ObjectId) bool {
     if (space >= doc.state.model.spaces.items.len) return true;
-    const sp = doc.state.model.spaces.items[space];
+    const sp = doc.state.model.spaces.items[space].*;
     const li = sp.layerIndex(id) orelse return true;
     const l = doc.state.model.layerLook(space, li);
     return l.visible and !l.locked;
@@ -504,7 +504,7 @@ pub fn layerOpen(space: usize, id: layout.model.ObjectId) bool {
 /// The layer new objects in the shown space go on.
 pub fn newObjectLayer() layout.model.ObjectId {
     if (doc.shown_space >= doc.state.model.spaces.items.len) return .none;
-    const sp = doc.state.model.spaces.items[doc.shown_space];
+    const sp = doc.state.model.spaces.items[doc.shown_space].*;
     return if (sp.layerIndex(doc.active_layer) != null and doc.active_layer != .none) doc.active_layer else sp.base_layer;
 }
 
@@ -639,7 +639,7 @@ fn drawViewLayer(area: dvui.Rect.Physical, space: usize, v: ViewLayer, active: b
 /// The flow marks of space `space`'s panels: those whose own layer is
 /// shown.
 fn drawFlowMarksLayer(area: dvui.Rect.Physical, space: usize) void {
-    const sp = doc.state.model.spaces.items[space];
+    const sp = doc.state.model.spaces.items[space].*;
     for (0..@min(doc.state.model.parentCount(), doc.state.solved.items.len)) |k| {
         const pi = doc.state.model.parentAt(k);
         if (doc.state.model.spaceOfParent(pi) != space) continue;
@@ -691,7 +691,7 @@ pub fn sdlBlend(b: layout.model.Blend) dvui.backend.c.SDL_BlendMode {
 pub fn layerFlags(space: usize, li: usize, n: usize) void {
     for (doc.state.layer_issues) |iss| {
         if (iss.space != space or iss.layer != li) continue;
-        const sp = doc.state.model.spaces.items[space];
+        const sp = doc.state.model.spaces.items[space].*;
         const l = doc.state.model.layerLook(space, li);
         var buf: [160]u8 = undefined;
         const text = switch (iss.kind) {

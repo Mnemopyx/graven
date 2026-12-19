@@ -99,7 +99,7 @@ pub fn load(m: *Model, a: Allocator, io: std.Io, dir: []const u8) Allocator.Erro
             try problems.append(a, .{ .kind = .image_file, .id = f.id, .name = f.name, .path = f.path, .state = p.state, .now = p.now });
         } else f.data = get(f.sha256) orelse &.{};
     }
-    for (m.spaces.items) |*sp| for (sp.images.items) |*im| {
+    for (m.spaces.items) |sp| for (sp.images.items) |*im| {
         if (im.path.len == 0) continue;
         if (try check(a, io, dir, im.path, im.sha256)) |p| {
             im.data = &.{};

@@ -4233,7 +4233,7 @@ fn exportSelfContained(path: []const u8) void {
         f.path = "";
         f.sha256 = "";
     };
-    for (m.spaces.items, doc.state.model.spaces.items) |*sp, live_sp| for (sp.images.items, live_sp.images.items) |*im, live| if (im.path.len > 0) {
+    for (m.spaces.items, doc.state.model.spaces.items) |sp, live_sp| for (sp.images.items, live_sp.images.items) |*im, live| if (im.path.len > 0) {
         im.data = if (live.data.len > 0) live.data else (layout.linked.get(im.sha256) orelse "");
         if (im.data.len == 0) missing += 1;
         im.path = "";
@@ -12390,7 +12390,7 @@ fn measureOwner() layout.model.ObjectId {
     };
 }
 
-fn itemId(spaces: []const layout.model.Space, si: usize, comptime list: []const u8, i: usize) layout.model.ObjectId {
+fn itemId(spaces: []const *layout.model.Space, si: usize, comptime list: []const u8, i: usize) layout.model.ObjectId {
     if (si >= spaces.len) return .none;
     return idAt(@field(spaces[si], list).items, i);
 }
