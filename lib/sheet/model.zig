@@ -1026,7 +1026,12 @@ pub const Cell = struct {
     /// held by ID); none in other cells.
     link: ?CellLink = null,
 
-    pub const _fields = .{ .printed = .unsaved };
+    /// Only what was written is saved (Mnemopyx, 2026-12-19: the source
+    /// is the formula's `$state`; its program and what its references
+    /// name are derived, toward compiled code). Saved after a sync, its
+    /// references printed with the addresses they have then, so parsing
+    /// it again on reading names the same cells.
+    pub const _fields = .{ .printed = .unsaved, .code = .unsaved, .targets = .unsaved, .spans = .unsaved };
 
     /// No longer a formula kept as code.
     pub fn forget(c: *Cell) void {

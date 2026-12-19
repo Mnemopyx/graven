@@ -1693,25 +1693,7 @@ model.BindTarget union
 
 model.Cell struct
   text: bytes
-  code: bytes
-  targets: []model.RefTarget
-  spans: []model.RefSpan
   link: ?model.CellLink
-
-model.RefTarget struct
-  kind: enum
-    | cell
-    | range
-    | dead
-  sheet_id: id u128
-  a: id u128
-  b: id u128
-
-model.RefSpan struct
-  at: u32
-  len: u32
-  target: u32
-  flags: u8
 
 model.CellLink struct
   id: id u128
