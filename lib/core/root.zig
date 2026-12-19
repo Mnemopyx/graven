@@ -30,6 +30,9 @@ pub const Table = table.Table;
 /// Spaces: objects by ID in layers, nested, admitted by kind.
 pub const space = @import("space/root.zig");
 pub const Spaces = space.Spaces;
+/// Typed objects: single inheritance, parts contiguous, sizes per type.
+pub const typed = @import("typed/root.zig");
+pub const Types = typed.Types;
 /// Model facets: values attached by ID (spatial, styling …).
 pub const facet = @import("facet/root.zig");
 pub const Facet = facet.Facet;
@@ -106,6 +109,7 @@ test {
     _ = sequence;
     _ = table;
     _ = space;
+    _ = typed;
     _ = facet;
     _ = text;
     _ = codec;

@@ -67,6 +67,10 @@ spaces: [ { id, layers: [ { id, members: [ { id, kind } ] } ] } ]
 
 Spaces are sorted by Id, layers bottom first, and members in order. `kind` is written as its tag name.
 
+### Typed objects (`lib/core/typed/`): new 2026-12-19, not yet used
+
+Single inheritance (Mnemopyx, 2026-12-19). An instance is one block: a `Header` with its `TypeId`, then one part per class from the root down, each at the offset its `TypeDef` records. Size, alignment and offsets are per type, never per instance. Types are defined at run time (`define`: a part's size and alignment, so an extension can extend a Graven class) or from a Zig struct (`defineStruct`); `isA`, `part` / `partAs` (a class's part, its ancestors' alike), `create` / `destroy`, `chain`. Planned first use: the project's spaces as one sequence of `*Header` (canvas/frame, sketch, sheet, flow, plan extending a Space base), the Browser listing them in order with grouping by type optional.
+
 ### Facet (`lib/core/facet/`)
 `Facet(T)` holds plain values (no pointers) attached by Id. `node.zig` is a structured facet: a flat tree of named nodes with typed attributes, which may name cells by row and column Ids. **Used by:** a sheet's imported extras (conditional formats, validations and the like, written back on export); layer looks (`Facet(LayerLook)`); positions (`Facet(Position)`, `LogicStore.places`).
 
