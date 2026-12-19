@@ -9047,14 +9047,6 @@ pub const Model = struct {
         return m.plans.items[i];
     }
 
-    /// Takes plan `p` as read (an older file's entry), its own object
-    /// made for it.
-    pub fn adoptPlan(m: *Model, p: manufacture.Plan) Allocator.Error!void {
-        const obj = try space_list_.makePlan(m.a(), p);
-        try m.plans.append(m.a(), space_list_.planOf(obj));
-        try m.space_list.items.append(m.a(), obj);
-    }
-
     /// Takes `v` as a new item of list `fname` (a kind of space): its own
     /// object made for it, the list pointing into the object's part.
     pub fn adopt(m: *Model, comptime fname: []const u8, v: AdoptItem(fname)) Allocator.Error!*AdoptItem(fname) {
@@ -9093,8 +9085,7 @@ pub const Model = struct {
 
     /// `plans` from the space list's plan objects (after reading a file).
     pub fn plansFromSpaces(m: *Model) Allocator.Error!void {
-        // An older file's plans were adopted one by one: already listed.
-        if (m.plans.items.len > 0) return;
+        m.plans.clearRetainingCapacity();
         for (m.space_list.items.items) |h| if (space_list_.kindOf(h) == .plan) try m.plans.append(m.a(), space_list_.planOf(h));
     }
 

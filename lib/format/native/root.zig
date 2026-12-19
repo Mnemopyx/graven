@@ -799,15 +799,6 @@ fn runAction(m: *model.Model, act: program.Action, made_document: *bool) Error!v
         return;
     }
     if (made_document.* and try runSheetAction(m, act)) return;
-    // Plans as files before 19 Dec 2026 wrote them, one entry each: now
-    // their data lives in their space objects (`space_list`).
-    if (act.name == program.nameHash("make.plans")) {
-        try program.checkVersion(act.version, make_version);
-        if (!made_document.*) return error.BadProgram;
-        const plan = try decodeValue(m.arena.allocator(), model.manufacture.Plan, act.args);
-        try m.adoptPlan(plan);
-        return;
-    }
     inline for (s.field_names) |fname| {
         if (comptime !topList(fname)) continue;
         if (comptime ListItem(fname) == sheet_model_.LegendSheet) continue;
