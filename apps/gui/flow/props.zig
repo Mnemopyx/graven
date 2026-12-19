@@ -23,7 +23,12 @@ pub fn threadProperties(pi: Parent, ri: usize) void {
     {
         const tr = m.regionsIn(pi)[ri];
         var sb: [200]u8 = undefined;
-        const from: []const u8 = for (m.sheets.items) |sh| {
+        const placed: ?[]const u8 = if (m.placementOf(tr.id)) |k| blk: {
+            const pl = m.flow_placements.items[k];
+            const name = if (m.flowIndex(pl.flow)) |fi| m.flows.items[fi].name else "a flow gone";
+            break :blk std.fmt.bufPrint(&sb, "{s}, placed{s}", .{ name, if (m.placementBroken(k)) " (its paragraphs are gone)" else "" }) catch name;
+        } else null;
+        const from: []const u8 = if (placed) |p| p else for (m.sheets.items) |sh| {
             if (!sh.texts) continue;
             const row = for (sh.dataRows(), 0..) |rw, k| {
                 if (rw.target == tr.id or (tr.caption != .none and rw.target == tr.caption)) break sh.key(k);

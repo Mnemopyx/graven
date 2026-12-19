@@ -3171,7 +3171,33 @@ fn frame() !dvui.App.Result {
             doc.state.context = .file;
             const before = doc.state.model.flows.items.len;
             importText(path);
-            if (doc.state.model.flows.items.len > before) if (doc.state.model.canvas()) |cv| if (doc.state.model.regionsIn(cv).len > 0) {
+            // GRAVEN_PLACE_FLOW=from,to: its paragraphs from..to (from 1)
+            // placed in the first column of rows on any panel instead.
+            if (platform.env("GRAVEN_PLACE_FLOW")) |pf| if (doc.state.model.flows.items.len > before) {
+                const m = &doc.state.model;
+                var it = std.mem.splitScalar(u8, pf, ',');
+                const p0 = std.fmt.parseInt(usize, it.next() orelse "1", 10) catch 1;
+                const p1 = std.fmt.parseInt(usize, it.next() orelse "1", 10) catch p0;
+                const f = m.flows.items[m.flows.items.len - 1];
+                var lo: usize = 0;
+                var hi: usize = 0;
+                var para: usize = 1;
+                for (f.items.items, 0..) |item, k| {
+                    if (para == p0 and lo == 0 and k > 0 and f.items.items[k - 1].what == .paragraph) lo = k;
+                    if (para <= p1) hi = k;
+                    if (item.what == .paragraph) para += 1;
+                }
+                const target = for (0..m.parentCount()) |i| {
+                    const pi = m.parentAt(i);
+                    const found = for (m.regionsIn(pi), 0..) |r, k| {
+                        if (r.kind == .region and !m.isReading(pi, k)) break r.id;
+                    } else null;
+                    if (found) |id| break id;
+                } else null;
+                if (target) |t| {
+                    _ = act(.placeFlowRange, .{ f.id, lo, hi, t }) catch tell("The paragraphs could not be placed. ");
+                } else tell("No column of rows to place the paragraphs in. ");
+            } else if (doc.state.model.flows.items.len > before) if (doc.state.model.canvas()) |cv| if (doc.state.model.regionsIn(cv).len > 0) {
                 const id = doc.state.model.flows.items[doc.state.model.flows.items.len - 1].id;
                 act(.assignTrack, .{ cv, 0, id, null }) catch tell("The imported flow could not run through the track. ");
             };

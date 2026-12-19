@@ -306,6 +306,7 @@ pub const action_defs = [_]A{
     .{ .name = "text.edit.cut" },
     .{ .name = "text.edit.paste" },
     .{ .name = "text.edit.paste-plain" },
+    .{ .name = "text.edit.paste-placed" },
     .{ .name = "text.edit.new-paragraph", .repeat = true },
     .{ .name = "text.edit.new-line", .repeat = true },
     .{ .name = "text.edit.transpose", .repeat = true },
@@ -774,6 +775,7 @@ pub const binds = [_]B{
     .{ .mode = "canvas.flow", .chord = "bind:cut", .action = "text.edit.cut" },
     .{ .mode = "canvas.flow", .chord = "bind:paste", .action = "text.edit.paste" },
     .{ .mode = "canvas.flow", .chord = "primary+shift+v", .action = "text.edit.paste-plain" },
+    .{ .mode = "canvas.flow", .chord = "primary+alt+v", .action = "text.edit.paste-placed" },
     // Ctrl+A is linenoise's line start in text (Travis, 2026-11-24): select
     // all is Cmd+A on a Mac, Ctrl+Shift+A elsewhere.
     .{ .mode = "canvas.flow", .chord = "bind:select_all", .action = "text.select.all", .os = .mac },

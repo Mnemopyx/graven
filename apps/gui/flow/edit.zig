@@ -40,6 +40,7 @@ pub fn flowAction(inv: keymap.Invocation) bool {
             } else if (text.len > 0) typeIntoFlow(text);
             typing_seq += 1;
         },
+        kact("text.edit.paste-placed") => pastePlaced(c),
         kact("text.edit.case-upper"), kact("text.edit.case-lower"), kact("text.edit.case-title") => {
             const sel = flowSelection() orelse return true;
             const how: layout.edit.Case = if (inv.action == kact("text.edit.case-upper")) .upper else if (inv.action == kact("text.edit.case-lower")) .lower else .title;
@@ -284,7 +285,15 @@ pub fn typeIntoFlow(text: []const u8) void {
 /// clipboard) and, when it lay within one run of text, as markup with its
 /// emphasis. Paste puts the markup in while the clipboard still holds that
 /// text; Paste plain never does.
-var flow_clip: struct { plain: []u8 = &.{}, markup: []u8 = &.{} } = .{};
+var flow_clip: struct {
+    plain: []u8 = &.{},
+    markup: []u8 = &.{},
+    /// The flow it came from and the items its ends lie in: what Paste as
+    /// placed paragraphs places (`Model.placeFlowRange`).
+    flow: layout.model.ObjectId = .none,
+    lo: usize = 0,
+    hi: usize = 0,
+} = .{};
 
 /// The selection's two ends in flow order.
 pub fn orderedSelection() ?[2]layout.model.FlowPos {
@@ -315,6 +324,12 @@ fn copyFlowSelection(cut: bool) void {
     flow_clip = .{};
     flow_clip.plain = doc.state.gpa.dupe(u8, text) catch &.{};
     const items = doc.state.model.flowItems(c.parent, c.region);
+    if (doc.state.model.trackFlow(c.parent, c.region)) |f| {
+        flow_clip.flow = f.id;
+        flow_clip.lo = sel[0].index;
+        // An end just past an item (offset 0) lies in the one before.
+        flow_clip.hi = if (sel[1].offset == 0 and sel[1].index > sel[0].index) sel[1].index - 1 else sel[1].index;
+    }
     const to_end = sel[1].index == sel[0].index + 1 and sel[1].offset == 0;
     if ((sel[1].index == sel[0].index or to_end) and sel[0].index < items.len and items[sel[0].index].what == .run and !items[sel[0].index].what.run.equation) {
         const content = items[sel[0].index].what.run.content;
@@ -553,3 +568,31 @@ pub const handlers = blk: {
     }.f);
     break :blk out;
 };
+
+/// Whether Paste as placed paragraphs has something to place here: text
+/// copied from a flow, still on the clipboard, and the cursor in a track
+/// of another flow.
+pub fn canPastePlaced() bool {
+    const c = doc.track_cursor orelse return false;
+    if (flow_clip.flow == .none or flow_clip.plain.len == 0) return false;
+    const f = doc.state.model.trackFlow(c.parent, c.region) orelse return false;
+    if (f.id == flow_clip.flow or doc.state.model.isReading(c.parent, c.region)) return false;
+    return std.mem.eql(u8, dvui.clipboardText(), flow_clip.plain);
+}
+
+/// Places the paragraphs last copied from a flow in the cursor's content
+/// layout (Mnemopyx, 2026-12-19): they reflow through its rows, and stay
+/// the flow's: edits there show here.
+fn pastePlaced(c: @import("root.zig").TrackCursor) void {
+    if (!canPastePlaced()) {
+        app.tell("Copy paragraphs from a flow first, then paste them into a track of another flow. ");
+        return;
+    }
+    const target = doc.state.model.regionsIn(c.parent)[c.region].id;
+    _ = app.act(.placeFlowRange, .{ flow_clip.flow, flow_clip.lo, flow_clip.hi, target }) catch {
+        app.tell("Those paragraphs could not be placed there. ");
+        return;
+    };
+    doc.flow_anchor = null;
+    app.tell("Placed: the paragraphs reflow through its rows and follow the flow's edits. ");
+}

@@ -353,6 +353,7 @@ pub const all = [_]Element{
     .{ .id = "menu.text.edit.copy", .kind = .item, .label = "Copy" },
     .{ .id = "menu.text.edit.paste", .kind = .item, .label = "Paste" },
     .{ .id = "menu.text.edit.paste-plain", .kind = .item, .label = "Paste plain" },
+    .{ .id = "menu.text.edit.paste-placed", .kind = .item, .label = "Paste as placed paragraphs", .tip = "Paragraphs copied from a flow, reflowed through this content layout's rows and following the flow's edits" },
     .{ .id = "menu.text.select.all", .kind = .item, .label = "Select all" },
     .{ .id = "menu.sheet.cut", .kind = .item, .label = "Cut" },
     .{ .id = "menu.sheet.copy", .kind = .item, .label = "Copy" },

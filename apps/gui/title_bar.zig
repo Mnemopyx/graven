@@ -406,6 +406,7 @@ fn menu() ?dvui.App.Result {
             if (menuAction("menu.text.edit.copy", null, "canvas.flow", kact("text.edit.copy"), 0, no_sel)) m.close();
             if (menuAction("menu.text.edit.paste", null, "canvas.flow", kact("text.edit.paste"), 0, doc.track_cursor == null)) m.close();
             if (menuAction("menu.text.edit.paste-plain", null, "canvas.flow", kact("text.edit.paste-plain"), 0, doc.track_cursor == null)) m.close();
+            if (menuAction("menu.text.edit.paste-placed", null, "canvas.flow", kact("text.edit.paste-placed"), 0, !flow_view.edit.canPastePlaced())) m.close();
             if (menuAction("menu.text.select.all", null, "canvas.flow", kact("text.select.all"), 0, doc.track_cursor == null)) m.close();
         }
     }

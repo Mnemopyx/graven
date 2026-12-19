@@ -1466,6 +1466,27 @@ pub const PageOf = struct {
     number: u32,
 };
 
+/// A range of a flow placed in a content layout (Mnemopyx, 2026-12-19):
+/// text imported and edited in a flow is the content's source, the
+/// layout (a column of rows on an object) its real presentation; the
+/// paragraphs reflow through its rows as an article's do through its
+/// pages. What the layout shows is made from the flow after every
+/// action (`syncFlowPlacements`), never edited there.
+pub const FlowPlacement = struct {
+    id: ObjectId = .none,
+    /// The flow its text comes from.
+    flow: ObjectId,
+    /// An item in its first paragraph and one in its last (core IDs, so
+    /// the range follows edits): the whole paragraphs from one to the
+    /// other are placed. Either gone: the placement keeps what it last
+    /// showed and is flagged (`broken`).
+    first: CoreId,
+    last: CoreId,
+    /// The content layout it reflows through (a column of rows, a row
+    /// of columns, or a single track).
+    target: ObjectId,
+};
+
 /// An article (plan 10): a flow set on pages made from a page layout, as
 /// many as its text takes (the app counts them as it lays the text out:
 /// `pages`, joined to the edit that changed it). Pages are made by
@@ -4155,6 +4176,9 @@ pub const Model = struct {
     flows: std.ArrayList(Flow) = .empty,
     /// Articles: flows set on pages (plan 10).
     articles: std.ArrayList(Article) = .empty,
+    /// Ranges of flows placed on tracks, one paragraph per track
+    /// (Mnemopyx, 2026-12-19; see `FlowPlacement`).
+    flow_placements: std.ArrayList(FlowPlacement) = .empty,
     /// Legend sheets: keypads' slot content as tables (see `LegendSheet`).
     sheets: std.ArrayList(LegendSheet) = .empty,
     /// Library objects' parameters taking their values from sheets' cells.
@@ -9750,6 +9774,7 @@ pub const Model = struct {
         try m.syncGridFills();
         try m.syncPrototypeSketches();
         try m.syncArticles();
+        try m.syncFlowPlacements();
         if (m.sheets.items.len == 0 and m.generators.items.len == 0) return m.syncSequenceSlots();
         const al = m.arena.child_allocator;
         var near: std.ArrayList(TileId) = .empty;
@@ -13633,6 +13658,140 @@ pub const Model = struct {
         m.flows.items[ni].indent = m.flows.items[fi].indent;
         m.regionsIn(parent)[region].flow = m.flows.items[ni].id;
         m.revision += 1;
+    }
+
+    /// Places the paragraphs of flow `from` from the one holding item
+    /// `lo` to the one holding item `hi` (indices) in content layout
+    /// `target` (Mnemopyx, 2026-12-19): the flow is the content's source,
+    /// the layout its presentation; the paragraphs reflow through its
+    /// rows (a single track: its one line) as an article's do through
+    /// its pages. The layout gets a flow of its own (out of any flow it
+    /// ran) and leaves any other placement. Returns the placement's ID.
+    pub fn placeFlowRange(m: *Model, from: ObjectId, lo: usize, hi: usize, target: ObjectId) Error!ObjectId {
+        const fi = m.flowIndex(from) orelse return error.NoSuchObject;
+        const items = m.flows.items[fi].items.items;
+        if (items.len == 0) return error.NoSuchItem;
+        const ia = @min(@min(lo, hi), items.len - 1);
+        const ib = @min(@max(lo, hi), items.len - 1);
+        const first = items[ia].id;
+        const last = items[ib].id;
+        if (first == .none or last == .none) return error.NoSuchItem;
+        _ = paraSpan(items, first, last) orelse return error.NoSuchItem;
+        const t = m.trackById(target) orelse return error.NoSuchTrack;
+        if (m.isReading(t.parent, t.region) or m.trackFlowIndex(t.parent, t.region) == fi) return error.BadJoin;
+        var k: usize = 0;
+        while (k < m.flow_placements.items.len) {
+            if (m.flow_placements.items[k].target == target) _ = m.flow_placements.orderedRemove(k) else k += 1;
+        }
+        if (m.trackFlow(t.parent, t.region)) |f| if (f.trackCount() > 1) try m.detachTrack(t.parent, t.region);
+        const id = m.newId();
+        try m.flow_placements.append(m.a(), .{ .id = id, .flow = from, .first = first, .last = last, .target = target });
+        m.revision += 1;
+        try m.syncFlowPlacements();
+        return id;
+    }
+
+    /// Takes placement `id` away; its tracks keep the text they show, as
+    /// their own.
+    pub fn removeFlowPlacement(m: *Model, id: ObjectId) Error!void {
+        for (m.flow_placements.items, 0..) |pl, k| if (pl.id == id) {
+            _ = m.flow_placements.orderedRemove(k);
+            m.revision += 1;
+            return;
+        };
+        return error.NoSuchObject;
+    }
+
+    /// The placement filling content layout `id`, if any.
+    pub fn placementOf(m: *const Model, id: ObjectId) ?usize {
+        for (m.flow_placements.items, 0..) |pl, k| if (pl.target == id) return k;
+        return null;
+    }
+
+    /// Whether placement `k` has lost its flow or an end of its range.
+    pub fn placementBroken(m: *const Model, k: usize) bool {
+        const pl = m.flow_placements.items[k];
+        const fi = m.flowIndex(pl.flow) orelse return true;
+        return paraSpan(m.flows.items[fi].items.items, pl.first, pl.last) == null;
+    }
+
+    /// The items `[lo, hi)` of the whole paragraphs from the one holding
+    /// item `first` to the one holding `last`; null if either is gone.
+    fn paraSpan(items: []const Item, first: CoreId, last: CoreId) ?struct { lo: usize, hi: usize } {
+        var fa: ?usize = null;
+        var fb: ?usize = null;
+        for (items, 0..) |it, k| {
+            if (it.id == first) fa = k;
+            if (it.id == last) fb = k;
+        }
+        var lo = @min(fa orelse return null, fb orelse return null);
+        var hi = @max(fa.?, fb.?);
+        // A separator chosen belongs to the paragraph it ends.
+        while (lo > 0 and items[lo - 1].what != .paragraph) lo -= 1;
+        while (hi < items.len and items[hi].what != .paragraph) hi += 1;
+        return .{ .lo = lo, .hi = hi };
+    }
+
+    /// Writes every placement's paragraphs into its content layout's
+    /// flow, as sheets write their cells into text holders: made from
+    /// the source flow, so undoing an edit there gives it back exactly.
+    /// Run after every action.
+    pub fn syncFlowPlacements(m: *Model) Error!void {
+        for (m.flow_placements.items) |pl| {
+            const fi = m.flowIndex(pl.flow) orelse continue;
+            const span = paraSpan(m.flows.items[fi].items.items, pl.first, pl.last) orelse continue;
+            try m.writePlaced(fi, pl.target, span.lo, span.hi);
+        }
+    }
+
+    /// Track `track`'s flow made items `[lo, hi)` of flow `fi` (tiles
+    /// left out: a tile is in one flow), in its entry style, starting in
+    /// the kind and paragraph style of the paragraph `lo` starts.
+    fn writePlaced(m: *Model, fi: usize, track: ObjectId, lo: usize, hi: usize) Error!void {
+        const t = m.trackById(track) orelse return;
+        const ti = m.trackFlowIndex(t.parent, t.region) orelse return;
+        if (ti == fi or m.flows.items[ti].trackCount() > 1) return;
+        const src = m.flows.items[fi].items.items[lo..hi];
+        const sf = &m.flows.items[fi];
+        const kind: ParaKind = if (lo > 0 and sf.items.items[lo - 1].what == .paragraph) sf.items.items[lo - 1].what.paragraph.kind else sf.first_kind;
+        const para: ?ParaId = if (lo > 0 and sf.items.items[lo - 1].what == .paragraph) sf.items.items[lo - 1].what.paragraph.style else sf.paragraph;
+        const markup = sf.markup;
+        const dst = &m.flows.items[ti];
+        same: {
+            if (dst.markup != markup or dst.first_kind != kind or !std.meta.eql(dst.paragraph, para)) break :same;
+            var n: usize = 0;
+            for (src) |it| {
+                if (it.what == .tile) continue;
+                if (n >= dst.items.items.len) break :same;
+                if (!placedEql(it, dst.items.items[n])) break :same;
+                n += 1;
+            }
+            if (n == dst.items.items.len) return;
+        }
+        var out: std.ArrayList(Item) = .empty;
+        for (src) |it| {
+            if (it.what == .tile) continue;
+            var c = it;
+            c.id = .none;
+            if (c.what == .run) c.what.run.content = try m.a().dupe(u8, it.what.run.content);
+            try out.append(m.a(), c);
+        }
+        dst.items = out;
+        dst.markup = markup;
+        dst.first_kind = kind;
+        dst.paragraph = para;
+        m.revision += 1;
+    }
+
+    fn placedEql(x: Item, b: Item) bool {
+        if (std.meta.activeTag(x.what) != std.meta.activeTag(b.what)) return false;
+        return switch (x.what) {
+            .run => |r| r.style == b.what.run.style and r.equation == b.what.run.equation and std.meta.eql(r.marks, b.what.run.marks) and std.mem.eql(u8, r.content, b.what.run.content),
+            .paragraph => |p| std.meta.eql(p, b.what.paragraph),
+            .table => |tb| std.meta.eql(tb.cells.ptr, b.what.table.cells.ptr) and tb.cells.len == b.what.table.cells.len,
+            .hard_break => true,
+            .tile => false,
+        };
     }
 
     /// Removes flow `id` and its content (its tiles too, unless in another

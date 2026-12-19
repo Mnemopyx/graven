@@ -27,6 +27,7 @@ model.Model struct
   cases: []model.Case
   flows: []model.Flow
   articles: []model.Article
+  flow_placements: []model.FlowPlacement
   sheets: []model.LegendSheet
   param_links: []model.ParamLink
   bindings: []model.Binding
@@ -1650,6 +1651,13 @@ model.Article struct
   facing: bool
   pages: u32
   made_from: u64
+
+model.FlowPlacement struct
+  id: id u128
+  flow: id u128
+  first: id u128
+  last: id u128
+  target: id u128
 
 model.LegendSheet struct
   id: id u128
