@@ -1050,7 +1050,7 @@ fn writePlan(init: std.process.Init, m: *layout.Model, doc_path: []const u8, out
     defer arena_state.deinit();
     const a = arena_state.allocator();
     const plan = for (m.plans.items) |p| {
-        if (std.mem.eql(u8, p.name, want)) break p;
+        if (std.mem.eql(u8, p.name, want)) break p.*;
     } else {
         std.debug.print("{s}: no plan named {s}; there are:\n", .{ doc_path, want });
         for (m.plans.items) |p| std.debug.print("  {s}\n", .{p.name});

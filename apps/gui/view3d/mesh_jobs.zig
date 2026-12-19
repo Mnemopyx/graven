@@ -525,7 +525,7 @@ fn startMeshJob(src: MeshSource, tolerance: f64) void {
     var instances: std.ArrayList(RefInstance) = .empty;
     switch (src) {
         .plan => |id| if (m.planIndex(id)) |pk| {
-            const plan = m.plans.items[pk];
+            const plan = m.plans.items[pk].*;
             for (plan.parts) |pt| {
                 const pi = m.panelIndex(pt.panel) orelse continue;
                 if (app.placedOf(.{ .panel = pi }) == null) continue;

@@ -4194,14 +4194,17 @@ pub const Model = struct {
     materials: std.ArrayList(manufacture.DocMaterial) = .empty,
     /// How its products are made: manufacturing plans, each over one or
     /// more panels (see `manufacture`); the active one is exported.
-    plans: std.ArrayList(manufacture.Plan) = .empty,
+    /// Each plan's data lives in its space object's part (Mnemopyx,
+    /// 2026-12-19: plans first onto the Graven Object Model); these point
+    /// there, in the order made. Saved with `space_list`, never here.
+    plans: std.ArrayList(*manufacture.Plan) = .empty,
     active_plan: ObjectId = .none,
     /// The project's spaces in the order they are listed (Mnemopyx,
     /// 2026-12-19: one list, grouping by type optional), by ID.
     space_order: IdOrder = .{},
     /// The same spaces as typed objects of the Graven Object Model
-    /// (`space_list.zig`), in that order; made again from the model, never
-    /// saved (`syncSpaceList`).
+    /// (`space_list.zig`), in that order (`syncSpaceList`). Saved through
+    /// gom4z's serialization: it holds the plans' data.
     space_list: space_list_.SpaceList = .{},
     /// Parametric constraints on objects' features (see `constrain`).
     constraints: std.ArrayList(Constraint) = .empty,
@@ -4511,7 +4514,7 @@ pub const Model = struct {
         for (m.sketches.items) |sk| if (sk.id != .none) try present.append(al, .{ .id = sk.id, .kind = .sketch });
         for (m.sheets.items) |sh| if (sh.id != .none) try present.append(al, .{ .id = sh.id, .kind = .sheet });
         for (m.flows.items) |f| if (f.id != .none and (f.first_order or f.trackCount() == 0)) try present.append(al, .{ .id = f.id, .kind = .flow });
-        for (m.plans.items) |pl| if (pl.id != .none) try present.append(al, .{ .id = pl.id, .kind = .plan });
+        for (m.plans.items) |pl| if (pl.id != .none) try present.append(al, .{ .id = pl.id, .kind = .plan, .obj = space_list_.planObject(pl) });
         m.space_list.sync(al, present.items, &m.space_order.s) catch |e| return switch (e) {
             error.OutOfMemory => error.OutOfMemory,
             else => unreachable,
@@ -8120,7 +8123,7 @@ pub const Model = struct {
         // Back to a shape: no plan makes it.
         if (!on) {
             const id = m.panels.items[panel].id;
-            for (m.plans.items) |*pl| {
+            for (m.plans.items) |pl| {
                 var kept: std.ArrayList(manufacture.Part) = .empty;
                 for (pl.parts) |pt| if (pt.panel != id) try kept.append(m.a(), pt);
                 if (kept.items.len != pl.parts.len) pl.parts = kept.items;
@@ -9024,7 +9027,22 @@ pub const Model = struct {
     /// The plan exported, if any.
     pub fn activePlan(m: *const Model) ?*const manufacture.Plan {
         const i = m.planIndex(m.active_plan) orelse return null;
-        return &m.plans.items[i];
+        return m.plans.items[i];
+    }
+
+    /// Takes plan `p` as read (an older file's entry), its own object
+    /// made for it.
+    pub fn adoptPlan(m: *Model, p: manufacture.Plan) Allocator.Error!void {
+        const obj = try space_list_.makePlan(m.a(), p);
+        try m.plans.append(m.a(), space_list_.planOf(obj));
+        try m.space_list.items.append(m.a(), obj);
+    }
+
+    /// `plans` from the space list's plan objects (after reading a file).
+    pub fn plansFromSpaces(m: *Model) Allocator.Error!void {
+        // An older file's plans were adopted one by one: already listed.
+        if (m.plans.items.len > 0) return;
+        for (m.space_list.items.items) |h| if (space_list_.kindOf(h) == .plan) try m.plans.append(m.a(), space_list_.planOf(h));
     }
 
     fn dupeFinish(m: *Model, f: manufacture.Finish) Allocator.Error!manufacture.Finish {
@@ -9106,7 +9124,8 @@ pub const Model = struct {
         const id = m.newId();
         var c = try m.dupePlan(x);
         c.id = id;
-        try m.plans.append(m.a(), c);
+        const obj = try space_list_.makePlan(m.a(), c);
+        try m.plans.append(m.a(), space_list_.planOf(obj));
         if (m.active_plan == .none) m.active_plan = id;
         m.revision += 1;
         return id;
@@ -9119,7 +9138,7 @@ pub const Model = struct {
         for (x.operations) |op| if (op.passes == 0) return error.BadValue;
         var c = try m.dupePlan(x);
         c.id = id;
-        m.plans.items[i] = c;
+        m.plans.items[i].* = c;
         m.revision += 1;
     }
 

@@ -234,7 +234,7 @@ fn skippedInFile(comptime T: type, comptime field: []const u8) bool {
     if (comptime std.mem.eql(u8, field, "unknown_fields")) return true;
     if (T == model.Model) {
         @setEvalBranchQuota(100_000);
-        inline for (.{ "arena", "revision", "sheet_calc", "sheet_hold", "upgraded", "kept_parts", "space_list" }) |n| if (std.mem.eql(u8, field, n)) return true;
+        inline for (.{ "arena", "revision", "sheet_calc", "sheet_hold", "upgraded", "kept_parts", "plans" }) |n| if (std.mem.eql(u8, field, n)) return true;
         return false;
     }
     if (@typeInfo(T) == .@"struct" and @hasDecl(T, "unsaved")) {
@@ -542,6 +542,8 @@ fn finishDecoded(m: *model.Model) Error!void {
     }
     // Flows' items in their core content order.
     try m.itemsInOrder();
+    // Plans from their space objects (their data lives in them).
+    try m.plansFromSpaces();
     // Layer order and every object's layer from the file's logical
     // spaces.
     m.layersFromLogic();
@@ -780,6 +782,15 @@ fn runAction(m: *model.Model, act: program.Action, made_document: *bool) Error!v
         return;
     }
     if (made_document.* and try runSheetAction(m, act)) return;
+    // Plans as files before 19 Dec 2026 wrote them, one entry each: now
+    // their data lives in their space objects (`space_list`).
+    if (act.name == program.nameHash("make.plans")) {
+        try program.checkVersion(act.version, make_version);
+        if (!made_document.*) return error.BadProgram;
+        const plan = try decodeValue(m.arena.allocator(), model.manufacture.Plan, act.args);
+        try m.adoptPlan(plan);
+        return;
+    }
     inline for (s.field_names) |fname| {
         if (comptime !topList(fname)) continue;
         if (comptime ListItem(fname) == sheet_model_.LegendSheet) continue;

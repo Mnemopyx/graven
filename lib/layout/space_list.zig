@@ -1,22 +1,26 @@
 //! The project's spaces as one list of typed objects (Mnemopyx,
-//! 2026-12-19: the first use of the Graven Object Model, gom4z). Space is the base class; canvas (and its frames), sketch,
-//! sheet, flow and manufacturing plan extend it. The list is in the
-//! project's order (`Model.space_order`, saved); the Browser lists it so,
-//! grouping by type only when asked.
+//! 2026-12-19: the first use of the Graven Object Model, gom4z). Space is
+//! the base class; canvas (and its frames), sketch, sheet, flow and
+//! manufacturing plan extend it. The list is in the project's order
+//! (`Model.space_order`); the Browser lists it so, grouping by type only
+//! when asked.
 //!
-//! Stage 1: each instance holds the base part (the space's ID) and an empty
-//! part of its class (each a tagged Zig struct); the spaces' own data is still in the model's lists
-//! of each kind, found by that ID. Later stages move each kind's data into
-//! its part.
+//! The classes are a static type table (gom4z `Static`): their IDs are
+//! fixed at compile time and one registry, shared by every document, holds
+//! them. Stage 2 (19 Dec): a manufacturing plan's data lives in its
+//! object's `ManufacturingPlan` part (`Model.plans` points into those
+//! parts), and the list is saved through gom4z's serialization (`File`:
+//! the objects as gom4z JSON, references by index). The other kinds' parts
+//! are still empty: their data is in the model's lists, found by ID.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const core = @import("graven_core");
 const typed = @import("gom4z");
+const manufacture = @import("manufacture.zig");
 pub const Header = typed.Header;
 pub const TypeId = typed.TypeId;
 pub const ObjectId = core.ObjectId;
-
 /// The classes extending Space, in the order the Browser groups them.
 pub const Kind = enum { canvas, sketch, sheet, flow, plan };
 
@@ -24,7 +28,7 @@ pub const Kind = enum { canvas, sketch, sheet, flow, plan };
 /// Object Model).
 pub const Space = struct {
     pub const _class = .{};
-    id: ObjectId,
+    id: ObjectId = .none,
 };
 
 /// Each kind's own part (empty until its data moves in).
@@ -40,90 +44,150 @@ pub const Sheet = struct {
 pub const Flow = struct {
     pub const _class = .{ .extends = Space };
 };
+/// A manufacturing plan: its data, moved into its part (stage 2).
 pub const Plan = struct {
     pub const _class = .{ .name = "ManufacturingPlan", .extends = Space };
+    plan: manufacture.Plan = .{ .name = "" },
 };
 
 const kind_classes = .{ Canvas, Sketch, Sheet, Flow, Plan };
 const kind_names = @typeInfo(Kind).@"enum".field_names;
 
+/// The space classes' static type table: IDs fixed at compile time.
+pub const S = typed.Static(kind_classes);
+
+/// Objects live in the model's arena, freed whole, so not tracked for
+/// escapes (they would outlast it in `live`).
+var registry_: typed.Registry = .{ .track = false };
+var registry_ready: bool = false;
+var registry_lock: std.Io.Mutex = .init;
+
+/// The one registry every document's spaces are made in (its types only:
+/// the objects are each document's).
+pub fn registry() *typed.Registry {
+    if (@atomicLoad(bool, &registry_ready, .acquire)) return &registry_;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    registry_lock.lockUncancelable(io);
+    defer registry_lock.unlock(io);
+    if (!registry_ready) {
+        S.register(&registry_, std.heap.page_allocator) catch @panic("out of memory making the space types");
+        @atomicStore(bool, &registry_ready, true, .release);
+    }
+    return &registry_;
+}
+
+pub fn typeOf(k: Kind) TypeId {
+    return switch (k) {
+        inline else => |x| comptime S.id(kind_classes[@intFromEnum(x)]),
+    };
+}
+
+/// What class a space is.
+pub fn kindOf(h: *const Header) Kind {
+    const r = registry();
+    inline for (kind_names, 0..) |name, i| {
+        if (r.isA(h.type, comptime S.id(kind_classes[i]))) return @field(Kind, name);
+    }
+    unreachable;
+}
+
+pub fn idOf(h: *Header) ObjectId {
+    return S.partAs(registry(), Space, h).?.id;
+}
+
+/// The plan a plan object holds (its part).
+pub fn planOf(h: *Header) *manufacture.Plan {
+    return &S.partAs(registry(), Plan, h).?.plan;
+}
+
+/// The object holding plan `p` (`planOf` back).
+pub fn planObject(p: *manufacture.Plan) *Header {
+    const L = comptime typed.layoutOf(Plan);
+    const part: *Plan = @fieldParentPtr("plan", p);
+    const bytes: [*]u8 = @ptrCast(part);
+    return @ptrCast(@alignCast(bytes - L.offsets[L.offsets.len - 1]));
+}
+
+/// A new space of class `k` (by `al`: a document's arena; never freed on
+/// its own).
+pub fn make(al: Allocator, k: Kind, id: ObjectId) Allocator.Error!*Header {
+    const h = registry().create(al, typeOf(k)) catch |e| return switch (e) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => unreachable,
+    };
+    S.partAs(registry(), Space, h).?.id = id;
+    return h;
+}
+
+/// A new plan object holding `p`.
+pub fn makePlan(al: Allocator, p: manufacture.Plan) Allocator.Error!*Header {
+    const h = try make(al, .plan, p.id);
+    planOf(h).* = p;
+    return h;
+}
+
 pub const SpaceList = struct {
-    types: typed.Registry = .{},
-    space: TypeId = .none,
-    kinds: [kind_names.len]TypeId = @splat(.none),
     /// In the project's order.
     items: std.ArrayList(*Header) = .empty,
 
-    fn ensureTypes(l: *SpaceList, al: Allocator) Allocator.Error!void {
-        if (l.space != .none) return;
-        l.space = l.types.class(al, Space) catch |e| return switch (e) {
-            error.OutOfMemory => error.OutOfMemory,
-            else => unreachable,
-        };
-        inline for (kind_classes, 0..) |C, i| {
-            l.kinds[i] = l.types.class(al, C) catch |e| return switch (e) {
-                error.OutOfMemory => error.OutOfMemory,
-                else => unreachable,
-            };
-        }
+    /// Saved as gom4z serialization: every space object in order (the
+    /// roots), each part's fields by name.
+    pub const File = []const u8;
+
+    pub fn toFile(l: SpaceList, a: Allocator) Allocator.Error!File {
+        var w: std.Io.Writer.Allocating = .init(a);
+        typed.serial.write(registry(), a, l.items.items, &w.writer) catch return error.OutOfMemory;
+        return w.written();
     }
 
-    pub fn typeOf(l: *const SpaceList, k: Kind) TypeId {
-        return l.kinds[@intFromEnum(k)];
+    pub fn fromFile(f: File, a: Allocator) !SpaceList {
+        if (f.len == 0) return .{};
+        const tree = try typed.serial.read(registry(), a, a, f);
+        var l: SpaceList = .{};
+        try l.items.appendSlice(a, tree.roots);
+        return l;
     }
 
     /// What class a space is.
     pub fn kindOf(l: *const SpaceList, h: *Header) Kind {
-        inline for (kind_names, 0..) |name, i| {
-            if (l.types.isA(h.type, l.kinds[i])) return @field(Kind, name);
-        }
-        unreachable;
+        _ = l;
+        return kindOf_(h);
     }
 
     pub fn idOf(l: *const SpaceList, h: *Header) ObjectId {
-        return l.types.partAs(Space, h).?.id;
-    }
-
-    /// A new space of class `k` (the arena's: never freed on its own).
-    fn make(l: *SpaceList, al: Allocator, k: Kind, id: ObjectId) Allocator.Error!*Header {
-        const h = l.types.create(al, l.typeOf(k)) catch |e| return switch (e) {
-            error.OutOfMemory => error.OutOfMemory,
-            else => unreachable,
-        };
-        l.types.partAs(Space, h).?.* = .{ .id = id };
-        return h;
+        _ = l;
+        return idOf_(h);
     }
 
     /// Makes the list hold exactly `present` (each space's ID and class,
-    /// grouped by class), in `order` first, the rest after in the order
-    /// given; then `order` is the list's. Spaces kept are the same
-    /// objects.
+    /// grouped by class; a plan's own object), in `order` first, the rest
+    /// after in the order given; then `order` is the list's. Spaces kept
+    /// are the same objects.
     pub fn sync(l: *SpaceList, al: Allocator, present: []const Entry, order: *core.Sequence(void)) !void {
-        try l.ensureTypes(al);
-        var by_id: std.AutoHashMapUnmanaged(ObjectId, Kind) = .empty;
+        var by_id: std.AutoHashMapUnmanaged(ObjectId, Entry) = .empty;
         defer by_id.deinit(al);
-        for (present) |e| try by_id.put(al, e.id, e.kind);
+        for (present) |e| try by_id.put(al, e.id, e);
         var old: std.AutoHashMapUnmanaged(ObjectId, *Header) = .empty;
         defer old.deinit(al);
-        for (l.items.items) |h| try old.put(al, l.idOf(h), h);
+        for (l.items.items) |h| try old.put(al, idOf_(h), h);
         var next: std.ArrayList(*Header) = .empty;
         var placed: std.AutoHashMapUnmanaged(ObjectId, void) = .empty;
         defer placed.deinit(al);
         var it = order.iterator();
         while (it.next()) |id| {
-            const k = by_id.get(id) orelse continue;
+            const e = by_id.get(id) orelse continue;
             if ((try placed.getOrPut(al, id)).found_existing) continue;
-            try next.append(al, try l.keepOrMake(al, &old, k, id));
+            try next.append(al, try keepOrMake(al, &old, e));
         }
         for (present) |e| {
             if ((try placed.getOrPut(al, e.id)).found_existing) continue;
-            try next.append(al, try l.keepOrMake(al, &old, e.kind, e.id));
+            try next.append(al, try keepOrMake(al, &old, e));
         }
         l.items = next;
         // The order is the list's: what has gone dropped, what is new added.
         var same = order.len() == next.items.len;
         if (same) for (next.items, 0..) |h, i| {
-            if (order.at(@intCast(i)) != l.idOf(h)) {
+            if (order.at(@intCast(i)) != idOf_(h)) {
                 same = false;
                 break;
             }
@@ -131,13 +195,14 @@ pub const SpaceList = struct {
         if (!same) {
             order.deinit(al);
             order.* = .empty;
-            for (next.items) |h| try order.insert(al, order.len(), &.{l.idOf(h)});
+            for (next.items) |h| try order.insert(al, order.len(), &.{idOf_(h)});
         }
     }
 
-    fn keepOrMake(l: *SpaceList, al: Allocator, old: *std.AutoHashMapUnmanaged(ObjectId, *Header), k: Kind, id: ObjectId) Allocator.Error!*Header {
-        if (old.get(id)) |h| if (l.types.isA(h.type, l.typeOf(k))) return h;
-        return l.make(al, k, id);
+    fn keepOrMake(al: Allocator, old: *std.AutoHashMapUnmanaged(ObjectId, *Header), e: Entry) Allocator.Error!*Header {
+        if (e.obj) |h| return h;
+        if (old.get(e.id)) |h| if (registry().isA(h.type, typeOf(e.kind))) return h;
+        return make(al, e.kind, e.id);
     }
 
     /// Moves the space at `from` to `to` (both list places).
@@ -146,11 +211,16 @@ pub const SpaceList = struct {
         try l.items.insert(al, to, h);
         order.deinit(al);
         order.* = .empty;
-        for (l.items.items) |x| try order.insert(al, order.len(), &.{l.idOf(x)});
+        for (l.items.items) |x| try order.insert(al, order.len(), &.{idOf_(x)});
     }
 };
 
-pub const Entry = struct { id: ObjectId, kind: Kind };
+const kindOf_ = kindOf;
+const idOf_ = idOf;
+
+/// A space present in the model: its ID and class, and, for one whose
+/// data lives in its object (a plan), that object.
+pub const Entry = struct { id: ObjectId, kind: Kind, obj: ?*Header = null };
 
 test "kept in order, new ones after, each its class" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);

@@ -34,9 +34,9 @@ model.Model struct
   generators: []model.Generator
   processes: []model.Process
   materials: []manufacture.DocMaterial
-  plans: []manufacture.Plan
   active_plan: id u128
   space_order: model.IdOrder.File
+  space_list: bytes
   constraints: []model.Constraint
   measure_units: []model.MeasureUnit
   logic: model.LogicFile
@@ -1952,83 +1952,6 @@ manufacture.Surface enum
   | coated
   | laminate
   | solder_mask
-
-manufacture.Plan struct
-  id: id u128
-  name: bytes
-  tolerance: f64
-  parts: []manufacture.Part
-  operations: []manufacture.Operation
-
-manufacture.Part struct
-  panel: id u128
-  material: id u128
-  leaves: bool
-  wrap: f64
-
-manufacture.Operation struct
-  name: bytes
-  process: id u128
-  targets: []manufacture.Target
-  passes: u32
-  tabs: manufacture.Tabs
-  impose: ?manufacture.Imposition
-  bed: ?manufacture.BedLayout
-
-manufacture.Target struct
-  panel: id u128
-  layer: bytes
-  colour: ?model.FabColour
-
-manufacture.Tabs struct
-  per_piece: u32
-  width: f64
-
-manufacture.Imposition struct
-  sheets: []id u128
-  media: manufacture.Media
-  landscape: bool
-  method: manufacture.CutMethod
-  bleed: f64
-  gutter: f64
-  turn: bool
-  backs: manufacture.BackFlip
-  back_offset: curve.Point
-  panels: []id u128
-  join: manufacture.Join
-  overlap: f64
-  article: id u128
-  binding: manufacture.Binding
-  paper: f64
-
-manufacture.Media struct
-  name: bytes
-  w: f64
-  h: f64
-  margin: f64
-
-manufacture.CutMethod enum
-  | guillotine
-  | scissors
-  | cutter
-
-manufacture.BackFlip enum
-  | none
-  | long_edge
-  | short_edge
-
-manufacture.Join enum
-  | overlap
-  | butt
-
-manufacture.Binding enum
-  | saddle_stitch
-  | cut_and_stack
-
-manufacture.BedLayout struct
-  sheets: []id u128
-  margin: f64
-  spacing: f64
 
 model.Constraint struct
   id: id u128

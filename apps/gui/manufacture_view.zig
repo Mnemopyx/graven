@@ -174,7 +174,7 @@ pub fn planEditor(id: ObjectId) void {
     defer app.popGroup(saved_group);
     const m = &doc.state.model;
     const pi = m.planIndex(id) orelse return;
-    const p = m.plans.items[pi];
+    const p = m.plans.items[pi].*;
     const ar = dvui.currentWindow().arena();
     app.heading("Plan", .{}, 100);
     if (app.textProp("Name", p.name, 101)) |v| {
@@ -434,7 +434,7 @@ fn imposeEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
 fn imposedOf(id: ObjectId, k: usize) ?layout.produce.Imposed {
     const m = &doc.state.model;
     const pi = m.planIndex(id) orelse return null;
-    const p = m.plans.items[pi];
+    const p = m.plans.items[pi].*;
     if (k >= p.operations.len) return null;
     const imp = p.operations[k].impose orelse return null;
     const ar = dvui.currentWindow().arena();
@@ -666,7 +666,7 @@ pub fn clearPlanChecks() void {
 pub fn runPlanChecks(id: ObjectId) void {
     const m = &doc.state.model;
     const pi = m.planIndex(id) orelse return;
-    const plan = m.plans.items[pi];
+    const plan = m.plans.items[pi].*;
     if (doc.state.placed_rev != m.revision) {
         app.tell("The panels are still being laid out: check again in a moment. ");
         return;
@@ -843,7 +843,7 @@ pub fn makeAsPcb(pi: usize, mask: []const u8) ?ObjectId {
 pub fn writePlanFiles(id: ObjectId) void {
     const m = &doc.state.model;
     const pi = m.planIndex(id) orelse return;
-    const plan = m.plans.items[pi];
+    const plan = m.plans.items[pi].*;
     if (doc.state.placed_rev != m.revision) {
         doc.state.status = "The panels are still being laid out: write again in a moment. ";
         return;
@@ -1012,7 +1012,7 @@ pub fn manufactureView(v: u8) void {
     const m = &doc.state.model;
     const id: ObjectId = @fromBackingInt(@intCast(app.vl.views[v].target));
     const pidx = m.planIndex(id) orelse return;
-    const plan = m.plans.items[pidx];
+    const plan = m.plans.items[pidx].*;
     const active = v == app.vl.active;
     const backdrop = app.colors.desk;
     var box = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .background = true, .color_fill = .{ .color = backdrop }, .id_extra = v });
@@ -1354,7 +1354,7 @@ pub fn contextPlan() ?struct { id: ObjectId, plan: manufacture.Plan } {
         else => return null,
     };
     const i = doc.state.model.planIndex(id) orelse return null;
-    return .{ .id = id, .plan = planCopy(doc.state.model.plans.items[i]) };
+    return .{ .id = id, .plan = planCopy(doc.state.model.plans.items[i].*) };
 }
 
 /// An operation of the context plan moved by `by` (-1 earlier, +1 later).

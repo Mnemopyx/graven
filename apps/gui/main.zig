@@ -3953,7 +3953,7 @@ fn exportMesh(path_in: []const u8) void {
     var solids: std.ArrayList(occt3d.PlacedSolid) = .empty;
     switch (meshExportSource()) {
         .plan => |id| if (m.planIndex(id)) |pk| {
-            const plan = m.plans.items[pk];
+            const plan = m.plans.items[pk].*;
             for (plan.parts) |pt| {
                 const pi = m.panelIndex(pt.panel) orelse continue;
                 if (placedOf(.{ .panel = pi }) == null) continue;
@@ -9027,7 +9027,7 @@ fn bedRefMeshes(ar: std.mem.Allocator, tol: f64) []const ?layout.threemf.Mesh {
 pub fn bedOfOp(id: ObjectId, k: usize) ?layout.produce.Bed {
     const m = &doc.state.model;
     const pi = m.planIndex(id) orelse return null;
-    const p = m.plans.items[pi];
+    const p = m.plans.items[pi].*;
     if (k >= p.operations.len) return null;
     const op = p.operations[k];
     const bl = op.bed orelse return null;
@@ -14911,7 +14911,7 @@ fn fixSetPasses(p: *const Problem) void {
     const k = p.operation orelse return;
     const need = p.need_passes orelse return;
     const pi = doc.state.model.planIndex(id) orelse return;
-    const plan = doc.state.model.plans.items[pi];
+    const plan = doc.state.model.plans.items[pi].*;
     if (k >= plan.operations.len) return;
     const n = manufacture_view.planCopy(plan);
     @constCast(n.operations)[k].passes = need;
@@ -15357,7 +15357,7 @@ pub fn refreshProblems() void {
     }
     // Plans' cutting operations with too few passes for the part.
     for (doc.state.model.plans.items) |plan| {
-        const ws = manufacture.warnings(a, &doc.state.model, plan) catch continue;
+        const ws = manufacture.warnings(a, &doc.state.model, plan.*) catch continue;
         for (ws) |w| {
             if (w.kind != .few_passes) continue;
             const k = w.operation orelse continue;

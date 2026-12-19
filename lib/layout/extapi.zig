@@ -175,7 +175,9 @@ fn outline(m: *const Model, s: *std.json.Stringify) Writer.Error!void {
 
 fn names(m: *const Model, s: *std.json.Stringify, items: anytype) Writer.Error!void {
     try s.beginArray();
-    for (items) |it| {
+    for (items) |item| {
+        // A list of pointers (plans: their data in their space objects).
+        const it = if (@typeInfo(@TypeOf(item)) == .pointer) item.* else item;
         const T = @TypeOf(it);
         if (@hasField(T, "id") and @hasDecl(T, "named_on_core")) {
             try s.write(m.nameOf(it));
@@ -233,7 +235,7 @@ fn readRef(m: *const Model, ref: Model.Ref, path: []const u8, s: *std.json.Strin
         .sheet => |x| try reflectOpt(s, byId(m.sheets.items, x)),
         .process => |x| try reflectOpt(s, byId(m.processes.items, x)),
         .material => |x| try reflectOpt(s, byId(m.materials.items, x)),
-        .plan => |x| try reflectOpt(s, byId(m.plans.items, x)),
+        .plan => |x| try reflectOpt(s, if (m.planIndex(x)) |k| m.plans.items[k] else null),
         .sketch => |k| try reflect(s, m.sketches.items[k], 0),
         .figure => |k| try reflect(s, m.figures.items[k], 0),
         .reference3d => |k| try reflect(s, m.references3d.items[k], 0),

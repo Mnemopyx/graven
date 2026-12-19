@@ -277,7 +277,7 @@ test "an aluminium plate waterjet cut, then engraved: unsuited and doubtful orde
             .{ .name = "Trim", .process = laser, .targets = &.{.{ .panel = plate_id, .layer = "Plate" }} },
         },
     });
-    const pl = m.plans.items[m.planIndex(id).?];
+    const pl = m.plans.items[m.planIndex(id).?].*;
     const w = try manufacture.warnings(a, m, pl);
     var after_cut = false;
     var unsuited = false;
