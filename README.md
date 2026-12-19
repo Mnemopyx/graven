@@ -131,4 +131,4 @@ When the zparades change is pushed, pin Graven to its commit: `zig fetch --save 
 
 ## Licence
 
-The libraries (`lib/`, `bridge/`) are under the GNU Lesser General Public License, version 3 or later; the applications (`apps/`) and everything else under the GNU Affero General Public License, version 3 or later. See [LICENSE](LICENSE) and the texts in `LICENSES/`. What you make with Graven is yours. Third-party packages and fonts keep their own licences.
+The libraries (`lib/`, `bridge/`) are under the GNU Lesser General Public License, version 3 or later, except the Graven Object Model (`lib/core/typed/`), which is MIT-licensed as Zig's runtime is; the applications (`apps/`) and everything else under the GNU Affero General Public License, version 3 or later. See [LICENSE](LICENSE) and the texts in `LICENSES/`. What you make with Graven is yours. Third-party packages and fonts keep their own licences.
