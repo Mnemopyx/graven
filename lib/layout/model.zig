@@ -9087,6 +9087,11 @@ pub const Model = struct {
     }
 
     /// `plans` from the space list's plan objects (after reading a file).
+    pub fn sheetsFromSpaces(m: *Model) Allocator.Error!void {
+        m.sheets.clearRetainingCapacity();
+        for (m.space_list.items.items) |h| if (space_list_.kindOf(h) == .sheet) try m.sheets.append(m.a(), space_list_.dataOf(.sheet, h));
+    }
+
     pub fn plansFromSpaces(m: *Model) Allocator.Error!void {
         m.plans.clearRetainingCapacity();
         for (m.space_list.items.items) |h| if (space_list_.kindOf(h) == .plan) try m.plans.append(m.a(), space_list_.planOf(h));

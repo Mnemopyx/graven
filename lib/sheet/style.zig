@@ -221,7 +221,7 @@ pub const Style = struct {
     /// each sync; not saved with the sheet).
     inherited: []const Prop = &.{},
 
-    pub const unsaved = .{"inherited"};
+    pub const _fields = .{ .inherited = .unsaved };
 
     /// Key `key`'s value on the cell at `row`, `col`: the most specific
     /// property of that key holding it (the last of a level), else the

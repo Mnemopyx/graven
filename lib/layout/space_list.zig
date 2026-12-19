@@ -55,11 +55,13 @@ pub const Sketch = struct {
 /// is `$state`: what the sheet's cells are, as the calc last took them
 /// (`Calc.fingerprint`); the step `sheet.formulas` reads it and, through
 /// `sources` (the sheets its formulas name), their `values`, and writes
-/// `values`: bumped when any of its cells' text or value moved. Never
-/// saved: derived from the cells.
+/// `values`: bumped when any of its cells' text or value moved. Those
+/// never saved: derived from the cells. The sheet's data (`sheet`) is
+/// saved with the list, through gom4z serialization (19 Dec, Mnemopyx:
+/// sheets' data structures in the GOM), no longer by the native writer.
 pub const Sheet = struct {
     pub const _class = .{ .extends = Space };
-    pub const _fields = .{ .sheet = .unsaved, .edits = .unsaved, .values = .unsaved, .sources = .unsaved };
+    pub const _fields = .{ .edits = .unsaved, .values = .unsaved, .sources = .unsaved };
     pub const _react = .{ .state = .{ "edits", "values" } };
     sheet: model.LegendSheet = undefined,
     edits: u64 = 0,

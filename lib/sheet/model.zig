@@ -107,7 +107,7 @@ pub const LegendSheet = struct {
     /// changed with no row or column added or removed. Never saved.
     moves: u32 = 0,
 
-    pub const unsaved = .{"moves"};
+    pub const _fields = .{ .moves = .unsaved };
 
     /// Every grid row and column given its track in the table (rows
     /// added by a caller straight into `grid`). IDs come from
@@ -1026,7 +1026,7 @@ pub const Cell = struct {
     /// held by ID); none in other cells.
     link: ?CellLink = null,
 
-    pub const unsaved = .{"printed"};
+    pub const _fields = .{ .printed = .unsaved };
 
     /// No longer a formula kept as code.
     pub fn forget(c: *Cell) void {

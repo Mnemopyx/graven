@@ -422,3 +422,46 @@ test "archive: what a newer Graven wrote and this one does not know is kept, sho
     try std.testing.expectEqual(.cm, again.logic.fallback.get(holo).?.moved.x.unit);
     try std.testing.expectEqual(.unhandled, again.logic.s.kindOf(holo).?);
 }
+
+test "archive: sheets saved through the Graven Object Model read back the same" {
+    const gpa = std.testing.allocator;
+    var m: model.Model = .init(gpa);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const csv = try m.addSheetCsv("Mine", "name,a,b\nx,1,2\ny,3,4\nz,5,6\n", "");
+    const ws = try m.addWorksheet("Costs", 3, 4);
+    try m.setSheetCell(ws, 0, 1, "2");
+    try m.setSheetCell(ws, 1, 1, "3");
+    try m.setSheetCell(ws, 3, 1, "=SUM(B2:B4) + Mine.B2");
+    try m.setSheetCell(ws, 2, 2, "text");
+    try m.mergeSheetCells(csv, 1, 1, 2, 2, false);
+    const sh = m.sheets.items[m.sheetIndex(csv).?];
+    const kr: @import("graven_sheet").model.KeptRange = .{ .id = .fresh(), .kind = .cells, .a = .{ sh.trackAt(.rows, 1), sh.trackAt(.cols, 1) }, .b = .{ sh.trackAt(.rows, 3), sh.trackAt(.cols, 2) } };
+    try sh.keepRange(m.arena.allocator(), kr);
+    _ = try m.giveIds();
+    const a1 = try write(gpa, &m, .{ .title = "Sheets" }, "");
+    defer gpa.free(a1);
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    var r = try read(gpa, arena.allocator(), a1);
+    defer r.model.deinit();
+    try std.testing.expectEqual(m.sheets.items.len, r.model.sheets.items.len);
+    for (m.sheets.items, r.model.sheets.items) |x, y| {
+        const ex = try native.encodeValue(gpa, @TypeOf(x.*), x.*);
+        defer gpa.free(ex);
+        const ey = try native.encodeValue(gpa, @TypeOf(y.*), y.*);
+        defer gpa.free(ey);
+        try std.testing.expectEqualSlices(u8, ex, ey);
+    }
+    var buf: [64]u8 = undefined;
+    const sx = r.model.sheetIndex(ws).?;
+    // Calculated as a document opened is (its first sync).
+    try r.model.syncSheets();
+    var buf0: [64]u8 = undefined;
+    try std.testing.expectEqualStrings(m.sheetFormulaShown(m.sheetIndex(ws).?, 4, 1, &buf0).?, r.model.sheetFormulaShown(sx, 4, 1, &buf).?);
+    try std.testing.expectEqualStrings("6", r.model.sheetFormulaShown(sx, 4, 1, &buf).?);
+    // Written again, the same bytes.
+    const a2 = try write(gpa, &r.model, .{ .title = "Sheets" }, "");
+    defer gpa.free(a2);
+    try std.testing.expectEqualSlices(u8, a1, a2);
+}

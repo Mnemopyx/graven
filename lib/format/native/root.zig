@@ -237,11 +237,17 @@ fn skippedInFile(comptime T: type, comptime field: []const u8) bool {
     if (comptime std.mem.eql(u8, field, "unknown_fields")) return true;
     if (T == model.Model) {
         @setEvalBranchQuota(100_000);
-        inline for (.{ "arena", "revision", "sheet_react", "sheet_hold", "upgraded", "kept_parts", "plans" }) |n| if (std.mem.eql(u8, field, n)) return true;
+        inline for (.{ "arena", "revision", "sheet_react", "sheet_hold", "upgraded", "kept_parts", "plans", "sheets" }) |n| if (std.mem.eql(u8, field, n)) return true;
         return false;
     }
     if (@typeInfo(T) == .@"struct" and @hasDecl(T, "unsaved")) {
         inline for (T.unsaved) |name| if (std.mem.eql(u8, name, field)) return true;
+    }
+    // A field the Graven Object Model's notes leave unsaved
+    // (`_fields = .{ .x = .unsaved }`).
+    if (@typeInfo(T) == .@"struct" and @hasDecl(T, "_fields") and @hasField(@TypeOf(T._fields), field)) {
+        const n = @field(T._fields, field);
+        if (@TypeOf(n) == @TypeOf(.enum_literal) and n == .unsaved) return true;
     }
     return false;
 }
@@ -551,8 +557,11 @@ fn finishDecoded(m: *model.Model) Error!void {
     }
     // Flows' items in their core content order.
     try m.itemsInOrder();
-    // Plans from their space objects (their data lives in them).
+    // Plans from their space objects (their data lives in them), and
+    // sheets (saved with them since 19 Dec; a file from before has its
+    // sheets as entries of their own, read already).
     try m.plansFromSpaces();
+    if (m.sheets.items.len == 0) try m.sheetsFromSpaces();
     // Layer order and every object's layer from the file's logical
     // spaces.
     m.layersFromLogic();

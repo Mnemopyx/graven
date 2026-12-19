@@ -28,7 +28,6 @@ model.Model struct
   flows: []model.Flow
   articles: []model.Article
   flow_placements: []model.FlowPlacement
-  sheets: []model.LegendSheet
   param_links: []model.ParamLink
   bindings: []model.Binding
   generators: []model.Generator
@@ -1660,140 +1659,6 @@ model.FlowPlacement struct
   last: id u128
   target: id u128
 
-model.LegendSheet struct
-  id: id u128
-  name: bytes
-  scope: id u128
-  grid: []model.SheetRow
-  formats: []model.ColumnMeasure
-  sources: []root.Source
-  texts: bool
-  shown: u64
-  data: bool
-  builtin: bytes
-  builtin_version: u32
-  build: ?model.SheetBuild
-  style: style.Style
-  cells: model.CellsFile
-  width: u32
-  facets: []facet.node.Node
-
-model.SheetRow struct
-  id: id u128
-  target: id u128
-
-model.ColumnMeasure struct
-  kind: model.ColumnKind
-  unit: units.Unit
-  of: model.RefKind
-
-model.ColumnKind enum
-  | markup
-  | length
-  | angle
-  | number
-  | colour
-  | reference
-  | general
-
-model.RefKind enum
-  | image
-  | figure
-  | sketch
-  | prototype
-  | text_style
-  | fill_style
-  | stroke_style
-  | reference3d
-  | flow
-  | row
-
-model.SheetBuild struct
-  prototype: id u128
-  flow: id u128
-  quantity: bytes
-
-model.CellsFile struct
-  rows: []id u128
-  cols: []id u128
-  placed: []model.Placed
-  ranges: []model.KeptRange
-  merges: []model.CellMerge
-
-model.Placed struct
-  row: u32
-  col: u32
-  id: id u128
-  cell: model.Cell
-
-model.Cell struct
-  text: bytes
-  code: bytes
-  targets: []model.RefTarget
-  spans: []model.RefSpan
-  link: ?model.CellLink
-
-model.RefTarget struct
-  kind: enum
-    | cell
-    | range
-    | dead
-  sheet_id: id u128
-  a: id u128
-  b: id u128
-
-model.RefSpan struct
-  at: u32
-  len: u32
-  target: u32
-  flags: u8
-
-model.CellLink struct
-  id: id u128
-  name: bytes
-
-model.KeptRange struct
-  id: id u128
-  kind: enum
-    | cells
-    | rows
-    | cols
-  a: [2]id u128
-  b: [2]id u128
-
-model.CellMerge struct
-  row: u32
-  col: u32
-  rows: u32
-  cols: u32
-
-facet.node.Node struct
-  depth: u16
-  name: bytes
-  attrs: []facet.node.Attr
-  text: bytes
-
-facet.node.Attr struct
-  name: bytes
-  value: facet.node.Value
-
-facet.node.Value union
-  | text: bytes
-  | number: f64
-  | flag: bool
-  | place: facet.node.Place
-  | area: facet.node.Area
-
-facet.node.Place struct
-  row: u32
-  col: u32
-  rows: u32
-  cols: u32
-
-facet.node.Area struct
-  a: [2]id u128
-  b: [2]id u128
-
 model.ParamLink struct
   id: id u128
   sketch: id u128
@@ -1826,10 +1691,41 @@ model.BindTarget union
     tile: id u128
     track: id u128
 
+model.Cell struct
+  text: bytes
+  code: bytes
+  targets: []model.RefTarget
+  spans: []model.RefSpan
+  link: ?model.CellLink
+
+model.RefTarget struct
+  kind: enum
+    | cell
+    | range
+    | dead
+  sheet_id: id u128
+  a: id u128
+  b: id u128
+
+model.RefSpan struct
+  at: u32
+  len: u32
+  target: u32
+  flags: u8
+
+model.CellLink struct
+  id: id u128
+  name: bytes
+
 model.Generator struct
   id: id u128
   sheet: id u128
   build: model.SheetBuild
+
+model.SheetBuild struct
+  prototype: id u128
+  flow: id u128
+  quantity: bytes
 
 model.Process struct
   id: id u128
