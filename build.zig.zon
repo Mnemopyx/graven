@@ -24,6 +24,14 @@
             .url = "git+https://github.com/Mnemopyx/zparades#500317775283b22411695430b216336b5229528b",
             .hash = "zparades-0.1.0-q78IvLadHgBae_PMudfyJ-9ZSCz5OhlOVo9BOS045cTK",
         },
+        // gom4z (the Graven Object Model, MIT, as Zig's runtime is; moved
+        // out of lib/core/typed 2026-12-19): run-time types for Zig,
+        // single inheritance, std only. Pinned by commit; to build against
+        // a local checkout: zig build --fork=../gom4z.
+        .gom4z = .{
+            .url = "git+https://github.com/Mnemopyx/gom4z#c5f1125dbb5493ad816e408453b1e1d28e2be4e6",
+            .hash = "gom4z-0.1.0-EMBLUYI7AQAssu3R401v-4T15Bm9YvoQ5SrJnM6Gl2kg",
+        },
         // Source Serif 4 4.005 (Adobe, SIL OFL), the flow editor's default
         // face, built into the GUI (the owner, 2026-12-05): fetched by the
         // GUI's build, never needed in a fonts folder.

@@ -1,6 +1,5 @@
 //! The project's spaces as one list of typed objects (Mnemopyx,
-//! 2026-12-19: the first use of the Graven Object Model, `graven_core`'s
-//! `typed`). Space is the base class; canvas (and its frames), sketch,
+//! 2026-12-19: the first use of the Graven Object Model, gom4z). Space is the base class; canvas (and its frames), sketch,
 //! sheet, flow and manufacturing plan extend it. The list is in the
 //! project's order (`Model.space_order`, saved); the Browser lists it so,
 //! grouping by type only when asked.
@@ -13,7 +12,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const core = @import("graven_core");
-const typed = core.typed;
+const typed = @import("gom4z");
 pub const Header = typed.Header;
 pub const TypeId = typed.TypeId;
 pub const ObjectId = core.ObjectId;

@@ -11,12 +11,6 @@ Graven is free software, under two licences by part:
                      its permissions to LICENSES/GPL-3.0-or-later.txt.
                      SPDX-License-Identifier: LGPL-3.0-or-later
 
-  lib/core/typed/    The exception: the Graven Object Model, a type
-                     system for Zig meant to become a library of its own,
-                     is MIT-licensed, as Zig's runtime is (Mnemopyx,
-                     2026-12-19): LICENSES/MIT.txt.
-                     SPDX-License-Identifier: MIT
-
   everything else    The applications (apps/: the editor, graven,
                      graven-fab, the font tool), scripts, tools, examples
                      and documentation. GNU Affero General Public License,

@@ -162,6 +162,11 @@ pub fn build(b: *std.Build) void {
         .imports = &.{.{ .name = "graven_core", .module = core }},
     });
 
+    // gom4z (the Graven Object Model, MIT; moved out of lib/core/typed
+    // 2026-12-19): run-time types, single inheritance. Pinned by commit in
+    // build.zig.zon; to build against a local checkout: --fork=../gom4z.
+    const gom = b.dependency("gom4z", .{ .target = target, .optimize = optimize }).module("gom4z");
+
     const layout = b.addModule("graven_layout", .{
         .root_source_file = b.path("lib/layout/root.zig"),
         .target = target,
@@ -179,6 +184,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "graven_core", .module = core },
             .{ .name = "graven_colour", .module = colour },
             .{ .name = "graven_sheet", .module = sheet },
+            .{ .name = "gom4z", .module = gom },
         },
     });
 
