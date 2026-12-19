@@ -301,7 +301,7 @@ fn spaceRow(h: *layout.space_list.Header, depth: usize) void {
 /// drawings (figures over it) below.
 fn sketchRow(i: usize, depth: usize) void {
     const m = &doc.state.model;
-    const sk = m.sketches.items[i];
+    const sk = m.sketches.items[i].*;
     // What its own space holds is listed under it: whatever is made can
     // be chosen again.
     const home = m.homeOf(sk.id);

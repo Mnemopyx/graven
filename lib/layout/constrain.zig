@@ -130,7 +130,7 @@ fn sketchPointAt(m: *const Model, loc: Loc) ?geom.Point {
 /// sketch's own space, as edited (what is drawn there, a caption's text
 /// following it live); elsewhere as last accepted.
 fn viewSketch(m: *const Model, space: usize, si: usize) *const model.sketch_.Sketch {
-    const it = &m.sketches.items[si];
+    const it = m.sketches.items[si];
     if (m.spaces.items[space].home == it.id) return &it.sketch;
     return it.usedConst();
 }
@@ -142,7 +142,7 @@ fn viewSketch(m: *const Model, space: usize, si: usize) *const model.sketch_.Ske
 /// holds the text to the end as ever. One constraint system, either side
 /// leading (the owner, 2026-12-01).
 fn followCaptions(m: *Model, gpa: Allocator) Allocator.Error!void {
-    for (m.sketches.items, 0..) |*it, si| for (it.captions.items) |*sc| {
+    for (m.sketches.items, 0..) |it, si| for (it.captions.items) |*sc| {
         var xs: ?model.Constraint = null;
         var ys: ?model.Constraint = null;
         for (m.constraints.items) |c| {

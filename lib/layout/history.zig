@@ -683,7 +683,7 @@ test "a sketch is drawn and constrained through the history, and saves and reope
     defer gpa.free(bytes);
     var back = try native.decode(gpa, bytes);
     defer back.deinit();
-    const bk = &back.sketches.items[0];
+    const bk = back.sketches.items[0];
     try testing.expectEqualStrings("Sketch 1", m.nameOf(bk));
     try testing.expectEqual(@as(f64, 10), back.posOf(back.spaces.items[0].sketch_views.items[0]).x);
     try testing.expectEqualStrings("len", bk.sketch.constraints.items[2].name);

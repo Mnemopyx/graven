@@ -202,7 +202,7 @@ fn projectionRows(id: ObjectId, gc: *const GenCache) void {
     const ar = dvui.currentWindow().arena();
     var names: std.ArrayList([]const u8) = .empty;
     var ids: std.ArrayList(ObjectId) = .empty;
-    for (m.sketches.items) |*it| {
+    for (m.sketches.items) |it| {
         names.append(ar, doc.state.model.nameOf(it)) catch return;
         ids.append(ar, it.id) catch return;
     }

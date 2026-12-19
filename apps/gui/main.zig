@@ -11678,7 +11678,7 @@ const handlers_sketch = [_]ButtonHandler{
     handler("ink.new-drawing", struct {
         fn f(_: i32) void {
             const r = doc.sketch_edit orelse return;
-            const it = doc.state.model.sketches.items[r.sketch];
+            const it = doc.state.model.sketches.items[r.sketch].*;
             var nb: [96]u8 = undefined;
             const base = std.fmt.bufPrint(&nb, "{s} drawing", .{doc.state.model.nameOf(it)}) catch "Drawing";
             var buf: [112]u8 = undefined;
@@ -12397,7 +12397,8 @@ fn itemId(spaces: []const layout.model.Space, si: usize, comptime list: []const 
 
 fn idAt(items: anytype, i: usize) layout.model.ObjectId {
     if (i >= items.len) return .none;
-    if (!@hasField(@TypeOf(items[0]), "id")) return .none;
+    const T = @TypeOf(items[0]);
+    if (!@hasField(if (@typeInfo(T) == .pointer) @typeInfo(T).pointer.child else T, "id")) return .none;
     return items[i].id;
 }
 
@@ -13418,7 +13419,7 @@ pub fn connectionProperties(ski: usize, ci: u32) void {
     const saved_group = pushGroup("connector");
     defer popGroup(saved_group);
     if (ski >= m.sketches.items.len) return;
-    const it = m.sketches.items[ski];
+    const it = m.sketches.items[ski].*;
     if (ci >= it.sketch.connectors.items.len) return;
     const c = it.sketch.connectors.items[ci];
     heading("{s}", .{"Connection"}, 959);
@@ -15109,7 +15110,7 @@ fn tileSketch(parent: Parent, tile: TileId) struct { sketch: ?usize = null, grid
 /// Why a sketch gives no shape, in words, with what it was solved for.
 fn sketchFaultText(a: std.mem.Allocator, fault: ?layout.place.SketchFault, sketch: ?usize, tile: TileId, box: geom.Box, stamp_params: []const layout.model.TileParam) []const u8 {
     const m = &doc.state.model;
-    const sk: ?*const layout.model.SketchItem = if (sketch) |i| &m.sketches.items[i] else null;
+    const sk: ?*const layout.model.SketchItem = if (sketch) |i| m.sketches.items[i] else null;
     const name = if (sk) |x| doc.state.model.nameOf(x) else "?";
     const who = m.tileConst(tile).designator;
     const why: []const u8 = if (fault) |f| switch (f) {
@@ -15289,7 +15290,7 @@ pub fn refreshProblems() void {
         }
     }
     // Constraints on bind points a macro object's counts took away.
-    for (doc.state.model.sketches.items, 0..) |*item, k| {
+    for (doc.state.model.sketches.items, 0..) |item, k| {
         const sk = &item.sketch;
         var lost: std.ArrayList(skl.ConstraintId) = .empty;
         skl.composite.abandoned(sk, a, &lost) catch continue;
@@ -15327,7 +15328,7 @@ pub fn refreshProblems() void {
     }
     // Constraints a transform leaves without meaning (a radius across a
     // skew): flagged, not applied.
-    for (doc.state.model.sketches.items, 0..) |*item, k| {
+    for (doc.state.model.sketches.items, 0..) |item, k| {
         const sk = &item.sketch;
         if (!sk.groups.transformed) continue;
         const st = sk.store();
@@ -15665,7 +15666,7 @@ fn loadNameplateStarter() void {
     const m = &doc.state.model;
     const index = act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
     m.sketches.items[index].shape = null;
-    m.nameItem(&m.sketches.items[index], "Nameplate") catch {};
+    m.nameItem(m.sketches.items[index], "Nameplate") catch {};
     const W: f64 = 100;
     const H: f64 = 32;
     _ = act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "w", .expr = "100" } } }) catch {};

@@ -41,7 +41,7 @@ fn faceSketch() ?usize {
     var k = m.sketches.items.len;
     while (k > 0) {
         k -= 1;
-        const sk = m.sketches.items[k];
+        const sk = m.sketches.items[k].*;
         if (sk.support.panel == .none) continue;
         if (want != .none and sk.support.panel != want) continue;
         const pi = m.panelIndex(sk.support.panel) orelse continue;
@@ -220,7 +220,7 @@ fn padOrPocket(si: usize, pocket: bool, through: bool) void {
     // The sketch's draft accepted (whether or not its editor is open): a
     // feature reads the sketch as accepted.
     if (m.sketches.items[si].accepted != null) _ = app.act(.acceptSketch, .{si}) catch {};
-    const sk = m.sketches.items[si];
+    const sk = m.sketches.items[si].*;
     const prof = sk.usedConst().profiles(dvui.currentWindow().arena()) catch return;
     if (prof.wires.len == 0) {
         app.tell(if (pocket) "Pocket: the sketch has no closed profile (construction is left out). " else "Pad: the sketch has no closed profile (construction is left out). ");

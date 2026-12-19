@@ -2310,6 +2310,17 @@ pub const SketchDial = struct {
     offset: f64 = 0,
 };
 
+/// A list item by pointer: `it` (a pointer to an item), or, for a list
+/// of pointers into space objects (`Model.adopt`), what it points to.
+pub fn itemOf(it: anytype) ItemOf(@TypeOf(it)) {
+    return if (comptime @typeInfo(@typeInfo(@TypeOf(it)).pointer.child) == .pointer) it.* else it;
+}
+
+pub fn ItemOf(comptime P: type) type {
+    const C = @typeInfo(P).pointer.child;
+    return if (@typeInfo(C) == .pointer) C else P;
+}
+
 pub const SketchItem = struct {
     id: ObjectId = .none,
     /// True while the name is one the app gave it (Sketch 1).
@@ -4142,7 +4153,8 @@ pub const Model = struct {
     tiles: std.ArrayList(Tile) = .empty,
     prototypes: std.ArrayList(TilePrototype) = .empty,
     /// The document's sketches; spaces hold views of them.
-    sketches: std.ArrayList(SketchItem) = .empty,
+    /// Each lives in its object's part (`space_list.zig`); add with `adopt`.
+    sketches: std.ArrayList(*SketchItem) = .empty,
     /// The document's figures: line art kept as prototypes, ink only
     /// (see `figure.zig`).
     figures: std.ArrayList(figure_.Figure) = .empty,
@@ -4496,7 +4508,7 @@ pub const Model = struct {
             for (pn.tables.items) |*t| try give(gpa, &seen, &t.id, &gave);
             for (pn.grids.items) |*g| try give(gpa, &seen, &g.id, &gave);
         }
-        inline for (top_named) |fname| for (@field(m, fname).items) |*it| try give(gpa, &seen, &it.id, &gave);
+        inline for (top_named) |fname| for (@field(m, fname).items) |*it| try give(gpa, &seen, &itemOf(it).id, &gave);
         for (m.cases.items) |*it| try give(gpa, &seen, &it.id, &gave);
         return gave;
     }
@@ -4514,8 +4526,8 @@ pub const Model = struct {
         const al = m.a();
         var present: std.ArrayList(space_list_.Entry) = .empty;
         for (m.spaces.items) |sp| if (!sp.own() and sp.id != .none) try present.append(al, .{ .id = sp.id, .kind = .canvas });
-        for (m.sketches.items) |sk| if (sk.id != .none) try present.append(al, .{ .id = sk.id, .kind = .sketch });
-        for (m.sheets.items) |sh| if (sh.id != .none) try present.append(al, .{ .id = sh.id, .kind = .sheet });
+        for (m.sketches.items) |sk| if (sk.id != .none) try present.append(al, .{ .id = sk.id, .kind = .sketch, .obj = space_list_.objectOf(.sketch, sk) });
+        for (m.sheets.items) |sh| if (sh.id != .none) try present.append(al, .{ .id = sh.id, .kind = .sheet, .obj = space_list_.objectOf(.sheet, sh) });
         for (m.flows.items) |f| if (f.id != .none and (f.first_order or f.trackCount() == 0)) try present.append(al, .{ .id = f.id, .kind = .flow, .obj = space_list_.objectOf(.flow, f) });
         for (m.plans.items) |pl| if (pl.id != .none) try present.append(al, .{ .id = pl.id, .kind = .plan, .obj = space_list_.planObject(pl) });
         m.space_list.sync(al, present.items, &m.space_order.s) catch |e| return switch (e) {
@@ -4756,7 +4768,8 @@ pub const Model = struct {
     /// and a core ID: spaces, layers, panels, tracks and what spaces hold.
     fn eachNamed(m: *Model, ctx: anytype, comptime f: anytype) anyerror!void {
         const one = struct {
-            fn g(c: anytype, it: anytype) anyerror!void {
+            fn g(c: anytype, it_: anytype) anyerror!void {
+                const it = itemOf(it_);
                 const T = @TypeOf(it.*);
                 if (comptime @hasDecl(T, "named_on_core") and @hasField(T, "id")) try f(c, it.id, if (comptime @hasField(T, "name")) &it.name else null);
             }
@@ -6618,11 +6631,11 @@ pub const Model = struct {
     pub fn addSketch(m: *Model, space: usize, name: []const u8, at: geom.Point) Error!usize {
         if (space >= m.spaces.items.len) return error.NoSuchItem;
         const id = m.newId();
-        try m.sketches.append(m.a(), .{
+        _ = try m.adopt("sketches", .{
             .id = id,
             .sketch = try sketch_.Sketch.init(m.a()),
         });
-        try m.nameItem(&m.sketches.items[m.sketches.items.len - 1], name);
+        try m.nameItem(m.sketches.items[m.sketches.items.len - 1], name);
         const vuid = CoreId.fresh();
         try m.setPlace(vuid, at);
         try m.spaces.items[space].sketch_views.append(m.a(), .{ .id = vuid, .sketch = id });
@@ -6638,11 +6651,11 @@ pub const Model = struct {
         // 2026-11-28), but not a worksheet document.
         if (m.has_sheet) return error.NoRoom;
         const id = m.newId();
-        try m.sketches.append(m.a(), .{
+        _ = try m.adopt("sketches", .{
             .id = id,
             .sketch = try sketch_.Sketch.init(m.a()),
         });
-        try m.nameItem(&m.sketches.items[m.sketches.items.len - 1], name);
+        try m.nameItem(m.sketches.items[m.sketches.items.len - 1], name);
         _ = try m.homeSpace(m.sketches.items.len - 1);
         return m.sketches.items.len - 1;
     }
@@ -7398,7 +7411,7 @@ pub const Model = struct {
 
     pub fn sketchAt(m: *Model, index: usize) Error!*SketchItem {
         if (index >= m.sketches.items.len) return error.NoSuchItem;
-        return &m.sketches.items[index];
+        return m.sketches.items[index];
     }
 
     /// The index of the sketch with ID `id`.
@@ -7750,7 +7763,7 @@ pub const Model = struct {
         const g = m.gridsIn(parent)[gi];
         const obj = g.object orelse return null;
         const si = m.sketchIndex(g.sketch) orelse return null;
-        const item = &m.sketches.items[si];
+        const item = m.sketches.items[si];
         const at: geom.Point = switch (parent) {
             .space => |sp| blk: {
                 if (sp >= m.spaces.items.len) return null;
@@ -9354,7 +9367,7 @@ pub const Model = struct {
     /// The caption whose ID is `id`.
     fn captionWithId(m: *Model, id: ObjectId) ?*SketchCaption {
         if (id == .none) return null;
-        for (m.sketches.items) |*it| for (it.captions.items) |*sc| if (sc.id == id) return sc;
+        for (m.sketches.items) |it| for (it.captions.items) |*sc| if (sc.id == id) return sc;
         return null;
     }
 
@@ -9450,7 +9463,7 @@ pub const Model = struct {
         for (m.panels.items, 0..) |*p, pi| {
             if (p.sketch == .none) continue;
             const si = m.sketchIndex(p.sketch) orelse continue;
-            const item = &m.sketches.items[si];
+            const item = m.sketches.items[si];
             if (item.captions.items.len == 0) continue;
             const sk = item.used();
             const parent: Parent = .{ .panel = pi };
@@ -9513,7 +9526,7 @@ pub const Model = struct {
         if (index >= m.sketches.items.len) return error.NoSuchItem;
         if (!(pitch > 0) or !(length > 0)) return error.BadSize;
         if (m.styleIndex(style) == null) return error.NoSuchStyle;
-        const item = &m.sketches.items[index];
+        const item = m.sketches.items[index];
         if (sketch_.composite.macroGeometry(&item.sketch, object) == null) return error.NoSuchItem;
         var column: []const u8 = "";
         if (sheet != .none) {
@@ -9596,7 +9609,7 @@ pub const Model = struct {
         const Use = struct { parent: Parent, off: geom.Point, sk: *const sketch_.Sketch, item: usize };
         var uses: std.ArrayList(Use) = .empty;
         defer uses.deinit(al);
-        for (m.sketches.items, 0..) |*item, ii| {
+        for (m.sketches.items, 0..) |item, ii| {
             if (item.dials.items.len == 0) continue;
             // Its own space, where it is defined and edited, at its origin.
             if (m.homeOf(item.id)) |hs| try uses.append(al, .{ .parent = .{ .space = hs }, .off = .{ .x = 0, .y = 0 }, .sk = &item.sketch, .item = ii });
@@ -11738,7 +11751,7 @@ pub const Model = struct {
     /// again, its panels and figures following. Run in `syncSheets`.
     fn syncSketchCells(m: *Model) Error!void {
         const gpa = m.arena.child_allocator;
-        for (m.sketches.items) |*it| {
+        for (m.sketches.items) |it| {
             const sk = &it.sketch;
             const used = try sk.outsideNames(gpa);
             defer gpa.free(used);
@@ -11982,8 +11995,8 @@ pub const Model = struct {
         var sk = try sketch_.Sketch.init(m.a());
         try buildShape(m.a(), m.arena.child_allocator, &sk, kind);
         const id = m.newId();
-        try m.sketches.append(m.a(), .{ .id = id, .sketch = sk, .shape = kind });
-        try m.nameItem(&m.sketches.items[m.sketches.items.len - 1], name);
+        _ = try m.adopt("sketches", .{ .id = id, .sketch = sk, .shape = kind });
+        try m.nameItem(m.sketches.items[m.sketches.items.len - 1], name);
         m.revision += 1;
         return m.sketches.items.len - 1;
     }
@@ -12154,7 +12167,7 @@ pub const Model = struct {
         for (m.figures.items) |*f| {
             if (f.sketch == .none) continue;
             const ski = m.sketchIndex(f.sketch) orelse continue;
-            const item = &m.sketches.items[ski];
+            const item = m.sketches.items[ski];
             f.paths = try m.figurePathsFrom(item.used(), f.*);
             if (item.accepted != null or f.pending != null) {
                 var d = f.*;
@@ -12359,7 +12372,7 @@ pub const Model = struct {
     /// fills, the pending ones while a draft is open): bindings on its
     /// geometry, as its constraints are. From `a`.
     pub fn heldPieces(m: *const Model, al: Allocator, index: usize) Allocator.Error![]figure_.Piece {
-        const it = &m.sketches.items[index];
+        const it = m.sketches.items[index];
         var out: std.ArrayList(figure_.Piece) = .empty;
         for (m.figures.items) |f| if (f.sketch == it.id) {
             const marks: figure_.Marks = if (it.accepted != null) (f.pending orelse .{ .inks = f.inks, .fills = f.fills }) else .{ .inks = f.inks, .fills = f.fills };
@@ -12377,7 +12390,7 @@ pub const Model = struct {
     }
 
     fn followRemap(m: *Model, index: usize, remap: *const sketch_.composite.Remap) Error!void {
-        const it = &m.sketches.items[index];
+        const it = m.sketches.items[index];
         const drafting = it.accepted != null;
         for (m.figures.items) |*f| if (f.sketch == it.id) {
             var marks: figure_.Marks = if (drafting) (f.pending orelse .{ .inks = f.inks, .fills = f.fills }) else .{ .inks = f.inks, .fills = f.fills };
@@ -14439,7 +14452,7 @@ pub const Model = struct {
         for (m.figures.items) |*f| {
             if (f.sketch == .none or (sketch != .none and f.sketch != sketch)) continue;
             const ski = m.sketchIndex(f.sketch) orelse continue;
-            const item = &m.sketches.items[ski];
+            const item = m.sketches.items[ski];
             // Its placements follow what is accepted, so not while a draft
             // is open (its paths stay as they are then).
             const follow = item.accepted == null and m.figurePlaced(f.id);
@@ -15135,7 +15148,7 @@ pub const Model = struct {
     /// it, held on both by constraints, in the sketch's draft.
     pub fn inkPiecesDraft(m: *Model, index: usize, found: []const sketch_.pieces.Found, on: bool) Error!void {
         const fi = try m.beginMarksDraft(index);
-        const it = &m.sketches.items[index];
+        const it = m.sketches.items[index];
         var made = false;
         var ps: std.ArrayList(figure_.Piece) = .empty;
         for (found) |f| {
@@ -15175,7 +15188,7 @@ pub const Model = struct {
     /// the pieces made lasting first, as `inkPiecesDraft` does.
     pub fn fillPiecesDraft(m: *Model, index: usize, found: []const sketch_.pieces.Found, enclosed: bool, on: bool) Error!void {
         const fi = try m.beginMarksDraft(index);
-        const it = &m.sketches.items[index];
+        const it = m.sketches.items[index];
         var made = false;
         var geoms: std.ArrayList(u32) = .empty;
         var ps: std.ArrayList(figure_.Piece) = .empty;
@@ -15203,7 +15216,7 @@ pub const Model = struct {
     /// it a hole); taken off when nothing is left.
     pub fn fillXorDraft(m: *Model, index: usize, k: usize, found: []const sketch_.pieces.Found) Error!void {
         const fi = try m.beginMarksDraft(index);
-        const it = &m.sketches.items[index];
+        const it = m.sketches.items[index];
         var made = false;
         var add: std.ArrayList(figure_.Piece) = .empty;
         for (found) |f| {
@@ -16980,8 +16993,8 @@ pub const Model = struct {
         const tsid = m.newId();
         var nb: [64]u8 = undefined;
         const sk_name = try al.dupe(u8, m.freshOrSame(&nb, .sketches, name, "Tile"));
-        try m.sketches.append(al, .{ .id = tsid, .sketch = tsk });
-        try m.nameItem(&m.sketches.items[m.sketches.items.len - 1], sk_name);
+        _ = try m.adopt("sketches", .{ .id = tsid, .sketch = tsk });
+        try m.nameItem(m.sketches.items[m.sketches.items.len - 1], sk_name);
         const tsi = m.sketches.items.len - 1;
         _ = try m.homeSpace(tsi);
         // Its drawing: the panel drawing's ink and fills on what was
@@ -17384,7 +17397,7 @@ pub const Model = struct {
         const lib = sketch_.library;
         const face = try m.prototypeFace(id);
         const al = m.a();
-        const it = &m.sketches.items[face.si];
+        const it = m.sketches.items[face.si];
         const sk = &it.sketch;
         const ii = m.imageFileIndex(image);
         const aspect: f64 = if (ii) |k| @as(f64, @floatFromInt(@max(m.image_files.items[k].px_w, 1))) / @as(f64, @floatFromInt(@max(m.image_files.items[k].px_h, 1))) else 1;
@@ -17481,7 +17494,7 @@ pub const Model = struct {
             try sk.setExpr(al, dh, std.fmt.bufPrint(&eb, "h - {d}", .{b.top + b.bottom}) catch "h");
             break :blk si;
         };
-        const it = &m.sketches.items[si];
+        const it = m.sketches.items[si];
         if (it.accepted != null) return error.NoRoom; // a draft pending: finish it first
         const sk = &it.sketch;
         const outline = for (sk.groups.list.items, 0..) |g, gi| {
@@ -17507,7 +17520,7 @@ pub const Model = struct {
 
     /// A face sketch edited: solved, and its prototype's copy taken again.
     fn prototypeFaceDone(m: *Model, id: PrototypeId, face: Face) Error!void {
-        const it = &m.sketches.items[face.si];
+        const it = m.sketches.items[face.si];
         _ = try it.sketch.solve(m.arena.child_allocator);
         it.version += 1;
         if (face.made) {
@@ -17527,7 +17540,7 @@ pub const Model = struct {
             const ps = &(pr.sketch orelse continue);
             if (ps.from == .none) continue;
             const ski = m.sketchIndex(ps.from) orelse continue;
-            const it = &m.sketches.items[ski];
+            const it = m.sketches.items[ski];
             if (it.version == ps.version) continue;
             ps.version = it.version;
             var scratch: std.heap.ArenaAllocator = .init(m.arena.child_allocator);

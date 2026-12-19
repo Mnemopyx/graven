@@ -65,7 +65,7 @@ pub const SkPlace = struct {
 
     pub fn of(index: usize, at: geom.Point) ?SkPlace {
         if (index >= doc.state.model.sketches.items.len) return null;
-        const it = &doc.state.model.sketches.items[index];
+        const it = doc.state.model.sketches.items[index];
         return .{ .item = it, .sketch = &it.sketch, .name = doc.state.model.nameOf(it), .at = at };
     }
 

@@ -40,6 +40,8 @@ pub const Canvas = struct {
 };
 pub const Sketch = struct {
     pub const _class = .{ .extends = Space };
+    pub const _fields = .{ .sketch = .unsaved };
+    sketch: model.SketchItem = undefined,
 };
 pub const Sheet = struct {
     pub const _class = .{ .extends = Space };

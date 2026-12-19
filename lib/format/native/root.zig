@@ -545,7 +545,7 @@ fn finishDecoded(m: *model.Model) Error!void {
     // What is not written (`forSaving`) made again: sketches', arrays'
     // and panels' groups' member lists, from their members; sketch
     // panels' ink.
-    for (m.sketches.items) |*it| {
+    for (m.sketches.items) |it| {
         try it.sketch.rebuildGroups(m.arena.allocator());
         if (it.accepted) |*acc| try acc.rebuildGroups(m.arena.allocator());
     }

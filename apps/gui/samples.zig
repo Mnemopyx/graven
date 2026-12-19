@@ -1176,7 +1176,7 @@ pub fn loadArraySample() void {
 pub fn loadGridFillSample() void {
     const index = app.act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
     doc.state.model.sketches.items[index].shape = null;
-    doc.state.model.nameItem(&doc.state.model.sketches.items[index], "Mesh") catch {};
+    doc.state.model.nameItem(doc.state.model.sketches.items[index], "Mesh") catch {};
     _ = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "w", .expr = "80" } } }) catch {};
     _ = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "h", .expr = "50" } } }) catch {};
     {
@@ -1242,7 +1242,7 @@ pub fn loadHexTilesSample() void {
     const m = &doc.state.model;
     const index = app.act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
     m.sketches.items[index].shape = null;
-    m.nameItem(&m.sketches.items[index], "Tile sheet") catch {};
+    m.nameItem(m.sketches.items[index], "Tile sheet") catch {};
     // Five rows of hexagons 66 mm apart (63 mm across their flats, 3 mm of
     // web between), 3 mm clear of the sheet's edge.
     _ = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "w", .expr = "336" } } }) catch {};
@@ -1339,7 +1339,7 @@ pub fn loadEurorackSample() void {
     const m = &doc.state.model;
     const index = app.act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
     m.sketches.items[index].shape = null;
-    m.nameItem(&m.sketches.items[index], "Eddy panel") catch {};
+    m.nameItem(m.sketches.items[index], "Eddy panel") catch {};
     const hp: f64 = 6.0;
     const W = hp * 5.0; // 6 HP is 30.0 mm (Doepfer's table)
     const H: f64 = 128.5;
