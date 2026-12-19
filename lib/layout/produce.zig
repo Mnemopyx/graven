@@ -791,7 +791,7 @@ pub fn bedOf(a: Allocator, m: *const model.Model, bl: manufacture.BedLayout, fdm
         const made = tile.made orelse continue;
         const sk = std.mem.indexOfScalar(model.ObjectId, bl.sheets, made.sheet) orelse continue;
         const si = m.sheetIndex(made.sheet) orelse continue;
-        const sheet = m.sheets.items[si];
+        const sheet = m.sheets.items[si].*;
         const row = for (sheet.dataRows(), 0..) |r, k| {
             if (r.id == made.row) break k;
         } else continue;

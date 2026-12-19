@@ -74,7 +74,7 @@ fn paraSame(a: layout.model.ParagraphStyle, b: layout.model.ParagraphStyle) bool
 /// the step under way) when it takes the template's.
 fn flowOwnText(fid: layout.model.ObjectId) !layout.model.StyleId {
     const m = &doc.state.model;
-    const fl = &m.flows.items[m.flowIndex(fid) orelse return error.NoSuchObject];
+    const fl = m.flows.items[m.flowIndex(fid) orelse return error.NoSuchObject];
     const t = flowTemplate(fl) orelse return fl.style;
     if (fl.style != t.text) return fl.style;
     var nb: [128]u8 = undefined;
@@ -93,7 +93,7 @@ fn flowOwnText(fid: layout.model.ObjectId) !layout.model.StyleId {
 /// (joined to the step under way) when it takes the template's.
 fn flowOwnParagraph(fid: layout.model.ObjectId) !?layout.model.ParaId {
     const m = &doc.state.model;
-    const fl = &m.flows.items[m.flowIndex(fid) orelse return error.NoSuchObject];
+    const fl = m.flows.items[m.flowIndex(fid) orelse return error.NoSuchObject];
     const t = flowTemplate(fl) orelse return fl.paragraph_default;
     if (fl.paragraph_default != t.paragraph) return fl.paragraph_default;
     const src = t.paragraph orelse return null;
@@ -133,7 +133,7 @@ pub fn templateProperties(id: layout.model.ObjectId) !void {
     };
     var n: usize = 0;
     var own: usize = 0;
-    for (m.flows.items) |*f| {
+    for (m.flows.items) |f| {
         if (f.template != id) continue;
         n += 1;
         if (flowOverrides(f).any()) own += 1;
@@ -222,7 +222,7 @@ pub fn flowStyleSaveTemplate() void {
 fn saveTemplate(fid: layout.model.ObjectId) !void {
     const m = &doc.state.model;
     const f = m.flows.items[m.flowIndex(fid) orelse return];
-    const lead = m.flowLeading(&f);
+    const lead = m.flowLeading(f);
     var nb: [32]u8 = undefined;
     const tname = m.freshName(&nb, .flows, "Template");
     var b1: [64]u8 = undefined;

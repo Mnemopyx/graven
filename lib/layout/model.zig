@@ -4174,14 +4174,17 @@ pub const Model = struct {
     /// `builtin_cases`).
     cases: std.ArrayList(Case) = .empty,
     /// The flows: content and the tracks it runs through (see `Flow`).
-    flows: std.ArrayList(Flow) = .empty,
+    /// Each lives in its object's part (`space_list.zig`, Mnemopyx
+    /// 2026-12-19); these point into them. Add one with `adopt`.
+    flows: std.ArrayList(*Flow) = .empty,
     /// Articles: flows set on pages (plan 10).
     articles: std.ArrayList(Article) = .empty,
     /// Ranges of flows placed on tracks, one paragraph per track
     /// (Mnemopyx, 2026-12-19; see `FlowPlacement`).
     flow_placements: std.ArrayList(FlowPlacement) = .empty,
     /// Legend sheets: keypads' slot content as tables (see `LegendSheet`).
-    sheets: std.ArrayList(LegendSheet) = .empty,
+    /// Each lives in its object's part (`space_list.zig`); add with `adopt`.
+    sheets: std.ArrayList(*LegendSheet) = .empty,
     /// Library objects' parameters taking their values from sheets' cells.
     param_links: std.ArrayList(ParamLink) = .empty,
     /// Properties holding expressions (`Binding`).
@@ -4513,7 +4516,7 @@ pub const Model = struct {
         for (m.spaces.items) |sp| if (!sp.own() and sp.id != .none) try present.append(al, .{ .id = sp.id, .kind = .canvas });
         for (m.sketches.items) |sk| if (sk.id != .none) try present.append(al, .{ .id = sk.id, .kind = .sketch });
         for (m.sheets.items) |sh| if (sh.id != .none) try present.append(al, .{ .id = sh.id, .kind = .sheet });
-        for (m.flows.items) |f| if (f.id != .none and (f.first_order or f.trackCount() == 0)) try present.append(al, .{ .id = f.id, .kind = .flow });
+        for (m.flows.items) |f| if (f.id != .none and (f.first_order or f.trackCount() == 0)) try present.append(al, .{ .id = f.id, .kind = .flow, .obj = space_list_.objectOf(.flow, f) });
         for (m.plans.items) |pl| if (pl.id != .none) try present.append(al, .{ .id = pl.id, .kind = .plan, .obj = space_list_.planObject(pl) });
         m.space_list.sync(al, present.items, &m.space_order.s) catch |e| return switch (e) {
             error.OutOfMemory => error.OutOfMemory,
@@ -4604,7 +4607,7 @@ pub const Model = struct {
         var seen: std.AutoHashMapUnmanaged(CoreId, void) = .empty;
         defer seen.deinit(gpa);
         var gave = false;
-        for (m.flows.items) |*f| {
+        for (m.flows.items) |f| {
             for (f.items.items) |*it| {
                 if (it.id == .none or seen.contains(it.id)) {
                     it.id = CoreId.fresh();
@@ -4633,7 +4636,7 @@ pub const Model = struct {
     /// (items it does not name, after them). Before `syncLogic`.
     pub fn itemsInOrder(m: *Model) Allocator.Error!void {
         const gpa = m.arena.child_allocator;
-        for (m.flows.items) |*f| {
+        for (m.flows.items) |f| {
             const seq = &f.content.s;
             if (seq.len() == 0 or f.items.items.len == 0) continue;
             var out: std.ArrayList(Item) = try .initCapacity(m.a(), f.items.items.len);
@@ -8698,7 +8701,7 @@ pub const Model = struct {
     fn addCellColumns(m: *Model, id: PrototypeId) Error!void {
         // A back face's cells go in its front's sheets.
         const front = if (m.proto(id).back_of != .none) m.proto(id).back_of else id;
-        for (m.sheets.items) |*sh| {
+        for (m.sheets.items) |sh| {
             const b = sh.build orelse continue;
             if (b.prototype != front) continue;
             for (m.proto(id).tracks) |tt| {
@@ -9038,6 +9041,42 @@ pub const Model = struct {
         try m.space_list.items.append(m.a(), obj);
     }
 
+    /// Takes `v` as a new item of list `fname` (a kind of space): its own
+    /// object made for it, the list pointing into the object's part.
+    pub fn adopt(m: *Model, comptime fname: []const u8, v: AdoptItem(fname)) Allocator.Error!*AdoptItem(fname) {
+        const k = comptime adoptKind(fname);
+        const obj = try space_list_.makeWith(k, m.a(), v);
+        const p = space_list_.dataOf(k, obj);
+        try @field(m, fname).append(m.a(), p);
+        return p;
+    }
+
+    /// The same, placed at `i` in its list.
+    pub fn adoptAt(m: *Model, comptime fname: []const u8, i: usize, v: AdoptItem(fname)) Allocator.Error!*AdoptItem(fname) {
+        const k = comptime adoptKind(fname);
+        const obj = try space_list_.makeWith(k, m.a(), v);
+        const p = space_list_.dataOf(k, obj);
+        try @field(m, fname).insert(m.a(), i, p);
+        return p;
+    }
+
+    /// The kind of space the items of list `fname` are.
+    pub fn adoptKind(comptime fname: []const u8) space_list_.Kind {
+        const map = .{ .{ "spaces", .canvas }, .{ "sketches", .sketch }, .{ "sheets", .sheet }, .{ "flows", .flow }, .{ "plans", .plan } };
+        inline for (map) |e| if (comptime std.mem.eql(u8, e[0], fname)) return e[1];
+        @compileError(fname ++ " is not a list of spaces");
+    }
+
+    pub fn AdoptItem(comptime fname: []const u8) type {
+        return space_list_.Data(adoptKind(fname));
+    }
+
+    /// Whether model list `fname` holds pointers into space objects.
+    pub fn adopted(comptime fname: []const u8) bool {
+        const I = @typeInfo(@FieldType(@FieldType(Model, fname), "items")).pointer.child;
+        return @typeInfo(I) == .pointer;
+    }
+
     /// `plans` from the space list's plan objects (after reading a file).
     pub fn plansFromSpaces(m: *Model) Allocator.Error!void {
         // An older file's plans were adopted one by one: already listed.
@@ -9174,11 +9213,11 @@ pub const Model = struct {
     /// Sheet `id`, read only.
     pub fn sheetToRead(m: *const Model, id: ObjectId) ?*const LegendSheet {
         const i = m.sheetIndex(id) orelse return null;
-        return &m.sheets.items[i];
+        return m.sheets.items[i];
     }
 
     pub fn sheetById(m: *Model, id: ObjectId) Error!*LegendSheet {
-        return &m.sheets.items[m.sheetIndex(id) orelse return error.NoSuchObject];
+        return m.sheets.items[m.sheetIndex(id) orelse return error.NoSuchObject];
     }
 
     /// Whether `id` names a grid, a track or a panel: something a sheet's
@@ -9280,7 +9319,7 @@ pub const Model = struct {
                 continue;
             }
             for (0..sh.dataRows().len) |ri| {
-                const key = (m.sheetRowLink(al, &sh, ri) catch return null) orelse continue;
+                const key = (m.sheetRowLink(al, sh, ri) catch return null) orelse continue;
                 if (m.tileIndex(key) == null) continue;
                 near.clearRetainingCapacity();
                 m.companions(al, key, &near) catch return null;
@@ -9387,7 +9426,7 @@ pub const Model = struct {
     /// its object's name, renamed since. Run first in `syncSheets`.
     fn linkSheetRows(m: *Model) Error!void {
         const al = m.arena.child_allocator;
-        for (m.sheets.items) |*sh| for (sh.dataRows(), 0..) |*row, ri| {
+        for (m.sheets.items) |sh| for (sh.dataRows(), 0..) |*row, ri| {
             if (sh.build != null) continue;
             if (m.linkedName(row.target)) |name| {
                 if (!std.mem.eql(u8, name, sh.key(ri))) {
@@ -9437,7 +9476,7 @@ pub const Model = struct {
                 // unless edited here, which makes it its own; emptied, it
                 // follows the base again.
                 const fi = m.flowIndex(m.regionsIn(parent)[ri].flow) orelse continue;
-                const f = &m.flows.items[fi];
+                const f = m.flows.items[fi];
                 if (r.caption_own) {
                     if (f.items.items.len > 0) continue;
                     r.caption_own = false;
@@ -9451,7 +9490,7 @@ pub const Model = struct {
                 const base = m.regionWithId(sc.base) orelse continue;
                 const bfi = m.flowIndex(base.flow) orelse continue;
                 if (bfi == fi) continue;
-                const bf = &m.flows.items[bfi];
+                const bf = m.flows.items[bfi];
                 f.style = bf.style;
                 f.paragraph_default = bf.paragraph_default;
                 f.leading = bf.leading;
@@ -9591,7 +9630,7 @@ pub const Model = struct {
                 // Its labels from an expression of their number, or a
                 // sheet's column (a workbook's is read only from here).
                 const by_expr = m.bindingOf(.{ .dial = .{ .sketch = m.sketches.items[u.item].id, .object = d.object } });
-                const own: ?*LegendSheet = for (m.sheets.items) |*x| {
+                const own: ?*LegendSheet = for (m.sheets.items) |x| {
                     if (x.id == d.sheet) break x;
                 } else null;
                 const sh: ?*const LegendSheet = if (own) |o| o else m.sheetToRead(d.sheet);
@@ -9634,7 +9673,7 @@ pub const Model = struct {
                         m.revision += 1;
                     }
                     const fi = m.flowIndex(r.flow) orelse continue;
-                    const f = &m.flows.items[fi];
+                    const f = m.flows.items[fi];
                     const now = try itemsText(al, f.items.items);
                     defer al.free(now);
                     if (by_expr) |bk| {
@@ -9681,7 +9720,7 @@ pub const Model = struct {
     /// text holders are one text, edited in either.
     pub fn syncTextSheets(m: *Model) Error!void {
         const al = m.arena.child_allocator;
-        for (m.sheets.items) |*sh| {
+        for (m.sheets.items) |sh| {
             if (!sh.texts) continue;
             for (sh.dataRows(), 0..) |*row, ri| {
                 // Its holder, by the ID it is linked to: a caption's base
@@ -9695,7 +9734,7 @@ pub const Model = struct {
                         // A dial's label is its dial's sheet column's.
                         if (r.dial != .none) continue;
                         const fi = m.flowIndex(r.flow) orelse continue;
-                        const f = &m.flows.items[fi];
+                        const f = m.flows.items[fi];
                         const now = try itemsText(al, f.items.items);
                         defer al.free(now);
                         const col = @min(sh.shown, sh.columnCount() -| 1);
@@ -9727,7 +9766,7 @@ pub const Model = struct {
             defer al.free(text);
             try sh.appendRow(m.a(), .{ .target = sc.id }, &.{ try m.a().dupe(u8, sc.name), try m.a().dupe(u8, text) });
         };
-        try m.sheets.append(m.a(), sh);
+        _ = try m.adopt("sheets", sh);
         m.revision += 1;
         try m.syncSheets();
         return sh.id;
@@ -9746,7 +9785,7 @@ pub const Model = struct {
         while (i + 1 < rows.len) : (i += 2) {
             try sh.appendRow(m.a(), .{}, &.{ try m.a().dupe(u8, rows[i]), try m.a().dupe(u8, rows[i + 1]) });
         }
-        try m.sheets.append(m.a(), sh);
+        _ = try m.adopt("sheets", sh);
         m.revision += 1;
         try m.syncSheets();
         return sh.id;
@@ -10129,14 +10168,14 @@ pub const Model = struct {
 
     /// The part's own sheet `si` as a source (its `build`, if any).
     pub fn ownSource(m: *const Model, si: usize) BuildSrc {
-        const sh = &m.sheets.items[si];
+        const sh = m.sheets.items[si];
         return .{ .sheet = sh, .id = sh.id, .own = si, .build = sh.build };
     }
 
     /// Every sheet the part makes pieces from: its own build sheets, then
     /// its generators' sheets (own or a workbook's), into `out`.
     pub fn buildSources(m: *const Model, al: Allocator, out: *std.ArrayList(BuildSrc)) Allocator.Error!void {
-        for (m.sheets.items, 0..) |*sh, si| if (sh.build != null) try out.append(al, m.ownSource(si));
+        for (m.sheets.items, 0..) |sh, si| if (sh.build != null) try out.append(al, m.ownSource(si));
         for (m.generators.items) |g| {
             const sh = m.sheetToRead(g.sheet) orelse continue;
             if (sh.build != null) continue;
@@ -10163,7 +10202,7 @@ pub const Model = struct {
             const cm = sh.measure(ci);
             if (cm.kind != .reference or cm.of != .row) continue;
             const id = m.srcCellRef(src, ri, ci) orelse return null;
-            for (m.sheets.items, 0..) |*other, sj| for (other.dataRows(), 0..) |r, rj| {
+            for (m.sheets.items, 0..) |other, sj| for (other.dataRows(), 0..) |r, rj| {
                 if (r.id == id and !(src.own != null and sj == src.own.? and rj == ri)) return .{ .sheet = other, .ri = rj };
             };
             return null;
@@ -10297,7 +10336,7 @@ pub const Model = struct {
     /// column's kind; null for an empty cell, an unresolved one, or a
     /// column that holds no references.
     pub fn cellRef(m: *const Model, si: usize, ri: usize, ci: usize) ?ObjectId {
-        const sh = &m.sheets.items[si];
+        const sh = m.sheets.items[si];
         const cm = sh.measure(ci);
         if (cm.kind != .reference or ri >= sh.dataRows().len) return null;
         if (sh.cellAt(ri + 1, ci + 1)) |c| if (c.link) |l| if (m.refName(cm.of, l.id) != null) return l.id;
@@ -10307,7 +10346,7 @@ pub const Model = struct {
     /// Whether that cell holds text that names nothing (or more than one
     /// thing) of its column's kind.
     pub fn cellBroken(m: *const Model, si: usize, ri: usize, ci: usize) bool {
-        const sh = &m.sheets.items[si];
+        const sh = m.sheets.items[si];
         if (sh.measure(ci).kind != .reference or ri >= sh.dataRows().len) return false;
         const text = std.mem.trim(u8, sh.dataCell(ri, ci), " ");
         return text.len > 0 and m.cellRef(si, ri, ci) == null;
@@ -10319,7 +10358,7 @@ pub const Model = struct {
     /// whose object is gone, is linked by its name when one object of its
     /// column's kind has it. Run in `syncSheets`, after every action.
     fn syncSheetRefs(m: *Model) Error!void {
-        for (m.sheets.items, 0..) |*sh, si| {
+        for (m.sheets.items, 0..) |sh, si| {
             for (0..sh.columnCount()) |ci| {
                 const cm = sh.measure(ci);
                 if (cm.kind != .reference) continue;
@@ -10419,7 +10458,7 @@ pub const Model = struct {
     pub fn syncBuildSheets(m: *Model) Error!void {
         const al = m.arena.child_allocator;
         // Rows are held by ID (a workbook's by `rowKey`).
-        for (m.sheets.items) |*sh| if (sh.build != null) for (sh.dataRows()) |*row| if (row.id == .none) {
+        for (m.sheets.items) |sh| if (sh.build != null) for (sh.dataRows()) |*row| if (row.id == .none) {
             row.id = m.newId();
             m.revision += 1;
         };
@@ -10478,7 +10517,7 @@ pub const Model = struct {
                     try old.put(al, .{ @backingInt(made.row), made.copy }, t.id);
                 }
                 // Out of the flow, then back in the sheet's order.
-                const f = &m.flows.items[fi];
+                const f = m.flows.items[fi];
                 var k: usize = 0;
                 while (k < f.items.items.len) {
                     const t = f.items.items[k].tileOf();
@@ -10618,7 +10657,7 @@ pub const Model = struct {
         for (0..sh.columnCount()) |ci| if (std.mem.eql(u8, sh.title(ci), "Quantity")) {
             try sh.setDataCell(m.a(), 0, ci, "1");
         };
-        try m.sheets.append(m.a(), sh);
+        _ = try m.adopt("sheets", sh);
         try m.syncSheets();
         m.revision += 1;
         return sh.id;
@@ -10667,7 +10706,7 @@ pub const Model = struct {
     /// each keeps what was done to it.
     fn lowerQuantity(m: *Model, made: TileMade) Error!void {
         const si = m.sheetIndex(made.sheet) orelse return;
-        const sh = &m.sheets.items[si];
+        const sh = m.sheets.items[si];
         if (sh.build == null) return;
         const ri = for (sh.dataRows(), 0..) |_, k| {
             if (rowKey(sh, k) == made.row) break k;
@@ -10698,7 +10737,7 @@ pub const Model = struct {
         if (!m.isScope(scope)) return error.NoSuchObject;
         var sh: LegendSheet = .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .scope = scope };
         for (columns) |c| try sh.addColumn(m.a(), try m.a().dupe(u8, c), .{});
-        try m.sheets.append(m.a(), sh);
+        _ = try m.adopt("sheets", sh);
         m.revision += 1;
         return sh.id;
     }
@@ -10728,7 +10767,7 @@ pub const Model = struct {
             };
         }
         const id = try m.addSheet(name, scope, cols.items);
-        const sh = &m.sheets.items[m.sheetIndex(id).?];
+        const sh = m.sheets.items[m.sheetIndex(id).?];
         for (keys.items) |k| {
             try sh.appendRow(m.a(), .{ .target = k }, &.{try m.a().dupe(u8, m.tileConst(k).designator)});
             const ri = sh.dataRows().len - 1;
@@ -10761,7 +10800,7 @@ pub const Model = struct {
         const si = m.sheetIndex(id) orelse return error.NoSuchObject;
         const al = m.arena.child_allocator;
         {
-            const sh = &m.sheets.items[si];
+            const sh = m.sheets.items[si];
             if (sh.texts or sh.data or sh.build != null or sh.builtin.len > 0) return 0;
         }
         var near: std.ArrayList(TileId) = .empty;
@@ -10769,7 +10808,7 @@ pub const Model = struct {
         var made: usize = 0;
         const rows = m.sheets.items[si].dataRows().len;
         for (0..rows) |ri| {
-            const sh = &m.sheets.items[si];
+            const sh = m.sheets.items[si];
             const key = sh.dataRows()[ri].target;
             if (m.tileIndex(key) == null or m.tileConst(key).removed) continue;
             near.clearRetainingCapacity();
@@ -10786,7 +10825,7 @@ pub const Model = struct {
                 }
             }
         }
-        const sh = &m.sheets.items[si];
+        const sh = m.sheets.items[si];
         sh.data = true;
         sh.scope = .none;
         for (sh.grid.items) |*r| r.target = .none;
@@ -10825,7 +10864,7 @@ pub const Model = struct {
         var made: usize = 0;
         const rows = m.sheets.items[si].dataRows().len;
         for (0..rows) |ri| {
-            const sh = &m.sheets.items[si];
+            const sh = m.sheets.items[si];
             const link = sh.dataRows()[ri].target;
             if (link == .none or m.linkedName(link) == null) continue;
             const found = m.textHolder(link) orelse continue;
@@ -10906,7 +10945,7 @@ pub const Model = struct {
     pub fn addSheetColumn(m: *Model, id: ObjectId, at: ?usize, slot: []const u8) Error!void {
         const si = m.sheetIndex(id) orelse return error.NoSuchObject;
         const al = m.arena.child_allocator;
-        const sh = &m.sheets.items[si];
+        const sh = m.sheets.items[si];
         if (sh.readOnly()) return error.Sealed;
         const k = @min(at orelse sh.columnCount(), sh.columnCount());
         try sh.insertColumn(m.a(), k, try m.a().dupe(u8, slot), .{});
@@ -10983,7 +11022,7 @@ pub const Model = struct {
         try sh.setGridCell(m.a(), 0, 0, "");
         sh.formats.items[0] = .{ .kind = .general };
         for (0..rows) |_| try sh.appendRow(m.a(), .{}, &.{});
-        try m.sheets.append(m.a(), sh);
+        _ = try m.adopt("sheets", sh);
         m.revision += 1;
         try m.syncSheets();
         return sh.id;
@@ -10996,7 +11035,7 @@ pub const Model = struct {
     /// style's properties. Every column general. Returns its ID.
     /// Every sheet's style made to inherit the workbook's.
     pub fn syncInherited(m: *Model) void {
-        for (m.sheets.items) |*sh| sh.style.inherited = m.workbook_style.props.items;
+        for (m.sheets.items) |sh| sh.style.inherited = m.workbook_style.props.items;
     }
 
     /// Sets `key: value` in the workbook's own style (an empty value
@@ -11045,7 +11084,7 @@ pub const Model = struct {
             } };
             try sh.facets.append(m.a(), .{ .depth = f.depth, .name = try m.a().dupe(u8, f.name), .attrs = attrs, .text = try m.a().dupe(u8, f.text) });
         }
-        try m.sheets.append(m.a(), sh);
+        _ = try m.adopt("sheets", sh);
         m.revision += 1;
         try m.syncSheets();
         return sh.id;
@@ -11176,7 +11215,7 @@ pub const Model = struct {
         };
         try m.fillSheet(&sh, &t);
         try sh.sources.append(m.a(), .{ .uri = try std.fmt.allocPrint(m.a(), "graven:sheets/{s}@{d}", .{ b.id, b.version }) });
-        try m.sheets.append(m.a(), sh);
+        _ = try m.adopt("sheets", sh);
         m.revision += 1;
         return sh.id;
     }
@@ -11199,7 +11238,7 @@ pub const Model = struct {
         var sh: LegendSheet = .{ .id = m.newId(), .name = unique, .scope = .none, .data = true };
         try m.fillSheet(&sh, &t);
         if (source.len > 0) try sh.sources.append(m.a(), .{ .uri = try m.a().dupe(u8, source) });
-        try m.sheets.append(m.a(), sh);
+        _ = try m.adopt("sheets", sh);
         m.revision += 1;
         try m.syncSheets();
         return sh.id;
@@ -11227,7 +11266,7 @@ pub const Model = struct {
         } else false) : (k += 1) unique = try std.fmt.allocPrint(m.a(), "{s}{d}", .{ base, k });
         var sh: LegendSheet = .{ .id = m.newId(), .name = unique, .scope = .none, .data = true };
         try m.fillSheet(&sh, &t);
-        try m.sheets.append(m.a(), sh);
+        _ = try m.adopt("sheets", sh);
         m.revision += 1;
         return sh.id;
     }
@@ -11236,7 +11275,7 @@ pub const Model = struct {
     /// and rows: an editable copy (of a built-in, or of any sheet).
     /// Returns its ID.
     pub fn copySheet(m: *Model, id: ObjectId, name: []const u8) Error!ObjectId {
-        const from = m.sheets.items[m.sheetIndex(id) orelse return error.NoSuchObject];
+        const from = m.sheets.items[m.sheetIndex(id) orelse return error.NoSuchObject].*;
         var sh: LegendSheet = .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .scope = from.scope, .texts = from.texts, .data = from.data, .shown = from.shown };
         // Whole cells: all they hold. Its rows, columns and contents get
         // new IDs: a copy is new.
@@ -11256,7 +11295,7 @@ pub const Model = struct {
         try sh.formats.appendSlice(m.a(), from.formats.items);
         for (from.sources.items) |src| try sh.sources.append(m.a(), src);
         try sh.style.props.appendSlice(m.a(), from.style.props.items);
-        try m.sheets.append(m.a(), sh);
+        _ = try m.adopt("sheets", sh);
         m.revision += 1;
         try m.syncSheets();
         return sh.id;
@@ -11297,7 +11336,7 @@ pub const Model = struct {
     /// it is); null for an empty cell, a markup column, or a cell that is
     /// not a measurement.
     pub fn sheetValue(m: *const Model, id: ObjectId, row: usize, col: usize) ?f64 {
-        const sh = &m.sheets.items[m.sheetIndex(id) orelse return null];
+        const sh = m.sheets.items[m.sheetIndex(id) orelse return null];
         if (row >= sh.dataRows().len) return null;
         if (sh.covered(row + 1, col + 1)) return null;
         const text = sh.dataCell(row, col);
@@ -11327,7 +11366,7 @@ pub const Model = struct {
     }
 
     pub fn sheetFormulaShown(m: *const Model, sheet_index: usize, row: usize, col: usize, buf: []u8) ?[]const u8 {
-        const sh = &m.sheets.items[sheet_index];
+        const sh = m.sheets.items[sheet_index];
         if (!sh.valueCell(row, col) or !sheet_calc_.isFormula(sh.gridCell(row, col))) return null;
         return sheet_calc_.shown(m.sheets.items, m.sheet_calc, sheet_index, row, col, buf);
     }
@@ -11337,7 +11376,7 @@ pub const Model = struct {
     /// what reads them run.
     fn syncSheetCalc(m: *Model) Error!void {
         try sheet_calc_.growForFormulas(m.sheets.items, m.a());
-        for (m.sheets.items) |*sh| try sh.ensureTracks(m.a());
+        for (m.sheets.items) |sh| try sh.ensureTracks(m.a());
         const shape = sheet_calc_.Calc.shapeOf(m.sheets.items);
         // Made again when the shape changed, or when the model was moved
         // (undo's rebuild, opening a file): the calc's allocator points
@@ -11575,7 +11614,7 @@ pub const Model = struct {
                     const al = m.arena.child_allocator;
                     if (m.flowIndex(r.flow)) |fi| if (try m.boundText(al, k + dropped, null)) |text| {
                         defer al.free(text);
-                        const f = &m.flows.items[fi];
+                        const f = m.flows.items[fi];
                         const now = try itemsText(al, f.items.items);
                         defer al.free(now);
                         // Typed in the track since it was written: into
@@ -11896,7 +11935,7 @@ pub const Model = struct {
             // A text sheet: rows naming no text holder; its columns are
             // languages, none unused.
             for (0..sh.dataRows().len) |ri| {
-                if (try m.sheetRowLink(al, &sh, ri) == null) try rows.append(al, ri);
+                if (try m.sheetRowLink(al, sh, ri) == null) try rows.append(al, ri);
             }
             return;
         }
@@ -11906,7 +11945,7 @@ pub const Model = struct {
         defer al.free(used);
         @memset(used, false);
         for (0..sh.dataRows().len) |ri| {
-            const key = (try m.sheetRowLink(al, &sh, ri)) orelse {
+            const key = (try m.sheetRowLink(al, sh, ri)) orelse {
                 try rows.append(al, ri);
                 continue;
             };
@@ -13097,7 +13136,7 @@ pub const Model = struct {
     /// count: at the end), in its core order and its ObjectId list alike.
     fn flowInsertTracks(m: *Model, fi: usize, at: usize, ids: []const ObjectId) Error!void {
         _ = try m.giveIds();
-        const f = &m.flows.items[fi];
+        const f = m.flows.items[fi];
         const uids = try m.a().alloc(CoreId, ids.len);
         for (ids, uids) |id, *u| {
             const t = m.trackById(id) orelse return error.NoSuchObject;
@@ -13112,7 +13151,7 @@ pub const Model = struct {
     /// Puts track `id` (core ID `uid`) into flow `fi` before its track
     /// `at`: for a track not yet in its parent's list.
     fn flowPutTrack(m: *Model, fi: usize, at: usize, id: ObjectId, uid: CoreId) Error!void {
-        const f = &m.flows.items[fi];
+        const f = m.flows.items[fi];
         f.order.s.insert(m.a(), @intCast(at), &.{uid}) catch |e| return switch (e) {
             error.OutOfMemory => error.OutOfMemory,
             else => error.BadJoin,
@@ -13122,7 +13161,7 @@ pub const Model = struct {
 
     /// Takes flow `fi`'s track `k` out of it.
     fn flowRemoveTrack(m: *Model, fi: usize, k: usize) void {
-        const f = &m.flows.items[fi];
+        const f = m.flows.items[fi];
         f.order.s.remove(m.a(), @intCast(k), 1) catch {};
     }
 
@@ -13133,7 +13172,7 @@ pub const Model = struct {
         for (0..m.parentCount()) |i| for (m.regionsIn(m.parentAt(i))) |r| {
             if (r.id != .none) try ids.put(m.arena.child_allocator, r.id, {});
         };
-        for (m.flows.items) |*f| {
+        for (m.flows.items) |f| {
             var k: u32 = 0;
             while (k < f.order.s.len()) {
                 if (ids.contains(f.order.s.at(k))) k += 1 else f.order.s.remove(m.a(), k, 1) catch {};
@@ -13148,7 +13187,7 @@ pub const Model = struct {
 
     /// The flow track `region` of `panel` is assigned to.
     pub fn trackFlow(m: *const Model, parent: Parent, region: usize) ?*const Flow {
-        return &m.flows.items[m.trackFlowIndex(parent, region) orelse return null];
+        return m.flows.items[m.trackFlowIndex(parent, region) orelse return null];
     }
 
     /// Whether track `region` of `panel` is the first of its flow's: the
@@ -13191,7 +13230,7 @@ pub const Model = struct {
     /// The flow track `region` of `panel` is assigned to, to change. Every
     /// track has one (`addRegion`, `copyRegion`).
     fn flowOf(m: *Model, parent: Parent, region: usize) *Flow {
-        return &m.flows.items[m.trackFlowIndex(parent, region).?];
+        return m.flows.items[m.trackFlowIndex(parent, region).?];
     }
 
     fn flow(m: *Model, parent: Parent, region: usize) *std.ArrayList(Item) {
@@ -13207,7 +13246,7 @@ pub const Model = struct {
         const id = names.identifier(&ib, name, "Flow");
         const unique = if (!m.nameTaken(.flows, id)) id else m.freshName(&nb, .flows, "Flow");
         const f: Flow = .{ .id = m.newId(), .name = try m.a().dupe(u8, unique) };
-        try m.flows.append(m.a(), f);
+        _ = try m.adopt("flows", f);
         const fi = m.flows.items.len - 1;
         if (track != .none) try m.flowInsertTracks(fi, 0, &.{track});
         return fi;
@@ -13224,7 +13263,7 @@ pub const Model = struct {
     /// its tiles (removed, unless placed in another flow); one left with
     /// nothing at all goes.
     fn tidyFlows(m: *Model) void {
-        for (m.flows.items, 0..) |*f, fi| {
+        for (m.flows.items, 0..) |f, fi| {
             var k: usize = 0;
             while (k < f.trackCount()) {
                 if (m.trackById(f.trackAt(k)) == null) m.flowRemoveTrack(fi, k) else k += 1;
@@ -13232,7 +13271,7 @@ pub const Model = struct {
         }
         var i: usize = 0;
         while (i < m.flows.items.len) {
-            const f = &m.flows.items[i];
+            const f = m.flows.items[i];
             if (f.trackCount() > 0 or f.first_order) {
                 i += 1;
                 continue;
@@ -13497,7 +13536,7 @@ pub const Model = struct {
         } else true;
         if (same) return;
         const sf = m.flows.items[src];
-        const d = &m.flows.items[dst];
+        const d = m.flows.items[dst];
         d.style = sf.style;
         d.paragraph = sf.paragraph;
         d.paragraph_default = sf.paragraph_default;
@@ -13806,11 +13845,11 @@ pub const Model = struct {
         const ti = m.trackFlowIndex(t.parent, t.region) orelse return;
         if (ti == fi or m.flows.items[ti].trackCount() > 1) return;
         const src = m.flows.items[fi].items.items[lo..hi];
-        const sf = &m.flows.items[fi];
+        const sf = m.flows.items[fi];
         const kind: ParaKind = if (lo > 0 and sf.items.items[lo - 1].what == .paragraph) sf.items.items[lo - 1].what.paragraph.kind else sf.first_kind;
         const para: ?ParaId = if (lo > 0 and sf.items.items[lo - 1].what == .paragraph) sf.items.items[lo - 1].what.paragraph.style else sf.paragraph;
         const markup = sf.markup;
-        const dst = &m.flows.items[ti];
+        const dst = m.flows.items[ti];
         same: {
             if (dst.markup != markup or dst.first_kind != kind or !std.meta.eql(dst.paragraph, para)) break :same;
             var n: usize = 0;
@@ -13869,7 +13908,7 @@ pub const Model = struct {
 
     /// Flow `id`, to change.
     pub fn flowById(m: *Model, id: ObjectId) Error!*Flow {
-        return &m.flows.items[m.flowIndex(id) orelse return error.NoSuchObject];
+        return m.flows.items[m.flowIndex(id) orelse return error.NoSuchObject];
     }
 
     /// Records that text was imported into flow `id` from `src`.
@@ -15676,7 +15715,7 @@ pub const Model = struct {
         const fi = m.flowIndex(id) orelse return error.NoSuchObject;
         if (m.styleIndex(text) == null) return error.NoSuchStyle;
         if (paragraph) |p| if (m.paraIndex(p) == null) return error.NoSuchStyle;
-        const f = &m.flows.items[fi];
+        const f = m.flows.items[fi];
         const old = f.style;
         if (old != .none and old != text) for (f.items.items) |*it| switch (it.what) {
             .run => |*r| if (r.style == old) {
@@ -15967,7 +16006,7 @@ pub const Model = struct {
         g.order.s.slice(0, moving);
         while (m.flows.items[gi].trackCount() > 0) m.flowRemoveTrack(gi, 0);
         try m.flowInsertTracks(fi, at, moving);
-        const into = &m.flows.items[fi];
+        const into = m.flows.items[fi];
         if (g.items.items.len > 0) {
             if (into.items.items.len > 0) try into.items.append(m.a(), .{ .what = .{ .paragraph = .{ .style = g.paragraph, .kind = g.first_kind } } });
             try into.items.appendSlice(m.a(), g.items.items);
@@ -17626,7 +17665,7 @@ pub const Model = struct {
 
     /// Takes `id` out of every track it is in, keeping the tile itself.
     pub fn unplace(m: *Model, id: TileId) void {
-        for (m.flows.items) |*f| {
+        for (m.flows.items) |f| {
             var i: usize = 0;
             while (i < f.items.items.len) {
                 const here = f.items.items[i].tileOf();
@@ -19553,7 +19592,7 @@ test "an extension's data sheet: values in base units; a read-only reference cop
     defer m.deinit();
     _ = try m.startCanvas(.mm);
     const id = try m.addSheetCsv("Unified inch", @import("graven_testdata").unified_inch_csv, "ext:fasteners@0.1.0/sheets/unified-inch.csv");
-    try std.testing.expect(m.sheetMatchesCsv(&m.sheets.items[0], @import("graven_testdata").unified_inch_csv));
+    try std.testing.expect(m.sheetMatchesCsv(m.sheets.items[0], @import("graven_testdata").unified_inch_csv));
     // Read-only only as a copy of a built-in (pretended here).
     m.sheets.items[0].builtin = "css-named-colours";
     try std.testing.expectEqual(@as(usize, 1), m.sheets.items.len);
@@ -19969,7 +20008,7 @@ test "merged cells: one cell shown, covered cells emptied (Excel) and read as em
     _ = try m.startCanvas(.mm);
     const sheet = try m.addSheetCsv("Mine", @import("graven_testdata").iso_metric_coarse_csv, "");
     const sx = m.sheetIndex(sheet).?;
-    const sh = &m.sheets.items[sx];
+    const sh = m.sheets.items[sx];
     const m2 = m.sheetRowNamed(sheet, "M2").?;
     const pitch = m.sheetColumnNamed(sheet, "Pitch").?;
     // M2 and M2.5's Pitch and Clearance close as one cell.
@@ -20008,7 +20047,7 @@ test "a new worksheet: general columns, column A and row 1 empty, formulas betwe
     defer m.deinit();
     _ = try m.startCanvas(.mm);
     const id = try m.addWorksheet("Costs", 3, 4);
-    const sh = &m.sheets.items[m.sheetIndex(id).?];
+    const sh = m.sheets.items[m.sheetIndex(id).?];
     try std.testing.expectEqualStrings("", sh.title(2));
     try std.testing.expectEqualStrings("", sh.key(3));
     try std.testing.expectEqualStrings("", sh.gridCell(0, 0));
@@ -20039,7 +20078,7 @@ test "a new worksheet: general columns, column A and row 1 empty, formulas betwe
     const sx = m.sheetIndex(id).?;
     try std.testing.expectEqualStrings("14", m.sheetFormulaShown(sx, 1, 0, &buf).?);
     try std.testing.expectEqualStrings("21", m.sheetFormulaShown(sx, 0, 5, &buf).?);
-    const grown = &m.sheets.items[sx];
+    const grown = m.sheets.items[sx];
     try std.testing.expectEqual(@as(usize, 10), grown.gridRows());
     try std.testing.expectEqual(@as(usize, 8), grown.gridCols());
     try std.testing.expectEqualStrings("far", grown.gridCell(9, 7));
@@ -20186,20 +20225,20 @@ test "the filament list added and copied to edit" {
     _ = try m.startCanvas(.mm);
     const csv = @import("graven_testdata").fdm_filaments_csv;
     const mine = try m.addSheetCsv("My filaments", csv, "ext:filaments@0.1.0/sheets/fdm-filaments.csv");
-    const sh = &m.sheets.items[m.sheetIndex(mine).?];
+    const sh = m.sheets.items[m.sheetIndex(mine).?];
     try std.testing.expect(sh.dataRows().len > 10);
     try std.testing.expect(!sh.readOnly());
     try m.setSheetCell(mine, 0, 0, "Mine");
-    try std.testing.expect(!m.sheetMatchesCsv(&m.sheets.items[m.sheetIndex(mine).?], csv));
+    try std.testing.expect(!m.sheetMatchesCsv(m.sheets.items[m.sheetIndex(mine).?], csv));
     try m.reloadSheetCsv(mine, csv, "ext:filaments@0.1.0/sheets/fdm-filaments.csv");
-    try std.testing.expect(m.sheetMatchesCsv(&m.sheets.items[m.sheetIndex(mine).?], csv));
+    try std.testing.expect(m.sheetMatchesCsv(m.sheets.items[m.sheetIndex(mine).?], csv));
 }
 
 test "a sheet from CSV: titles, units as formats, names, its source; editable" {
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     const id = try m.addSheetCsv("Screws", "Size,Diameter [mm],Note\nM3,3,coarse\nM4,4,\n", "ext:fasteners@0.1.0/sheets/x.csv");
-    const sh = &m.sheets.items[m.sheetIndex(id).?];
+    const sh = m.sheets.items[m.sheetIndex(id).?];
     try std.testing.expectEqualStrings("Size", sh.gridCell(0, 0));
     try std.testing.expectEqualStrings("Diameter (mm)", sh.title(0));
     try std.testing.expectEqual(ColumnKind.length, sh.measure(0).kind);

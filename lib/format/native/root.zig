@@ -44,6 +44,7 @@ pub const archive = @import("archive.zig");
 
 const std = @import("std");
 const model = @import("graven_layout").model;
+const space_list = @import("graven_layout").space_list;
 const sheet_model_ = @import("graven_sheet").model;
 const Allocator = std.mem.Allocator;
 
@@ -143,6 +144,8 @@ const Writer = struct {
             } else try w.int(u8, 0),
             .array => |arr| for (v) |x| try w.value(arr.child, x),
             .pointer => |p| {
+                // A space's data in its object (`Model.adopt`): written as it.
+                if (comptime p.size == .one and space_list.kindOfData(p.child) != null) return w.value(p.child, v.*);
                 if (p.size != .slice) @compileError("only slices are written: " ++ @typeName(T));
                 try w.int(u32, @intCast(v.len));
                 if (p.child == u8) try w.bytes(v) else for (v) |x| try w.value(p.child, x);
@@ -361,6 +364,12 @@ const Reader = struct {
                 return out;
             },
             .pointer => |p| {
+                // A space's data: read into a new object of its kind.
+                if (comptime p.size == .one and space_list.kindOfData(p.child) != null) {
+                    const k = comptime space_list.kindOfData(p.child).?;
+                    const v = try r.value(p.child);
+                    return space_list.dataOf(k, try space_list.makeWith(k, r.a, v));
+                }
                 if (p.size != .slice) @compileError("only slices are read: " ++ @typeName(T));
                 const n = try r.int(u32);
                 if (p.child == u8) {
@@ -554,7 +563,7 @@ fn finishDecoded(m: *model.Model) Error!void {
     if (m.applyPendingMoves()) m.upgraded = true;
     // Sheets' formulas: their texts as saved are as printed from their
     // programs (`Cell.kept`).
-    for (m.sheets.items) |*sh| {
+    for (m.sheets.items) |sh| {
         var it = sh.cells.content.valueIterator();
         while (it.next()) |c| {
             if (c.code.len > 0) c.printed = c.text;
@@ -589,8 +598,15 @@ fn topList(comptime fname: []const u8) bool {
     return comptime isList(@FieldType(model.Model, fname)) and !skipped(model.Model, fname) and !readOnly(model.Model, fname);
 }
 
+/// A list's item as written: a list of pointers into space objects
+/// (`Model.adopt`) is written as what they point to.
 fn ListItem(comptime fname: []const u8) type {
-    return @typeInfo(@FieldType(@FieldType(model.Model, fname), "items")).pointer.child;
+    const P = @typeInfo(@FieldType(@FieldType(model.Model, fname), "items")).pointer.child;
+    return if (@typeInfo(P) == .pointer) @typeInfo(P).pointer.child else P;
+}
+
+fn itemValue(comptime fname: []const u8, item: anytype) ListItem(fname) {
+    return if (comptime model.Model.adopted(fname)) item.* else item;
 }
 
 /// One part of a model: an entry's name ("document", or the list's field
@@ -628,7 +644,8 @@ pub fn encodeParts(a: Allocator, m: *const model.Model) Allocator.Error![]Part {
     inline for (s.field_names) |fname| {
         if (comptime !topList(fname)) continue;
         const Item = ListItem(fname);
-        for (@field(m.*, fname).items, 0..) |item, i| {
+        for (@field(m.*, fname).items, 0..) |item_, i| {
+            const item = itemValue(fname, item_);
             const id: ?u128 = if (comptime @hasField(Item, "id") and @typeInfo(@FieldType(Item, "id")) == .@"enum") @as(u128, @intFromEnum(item.id)) else null;
             const bytes = if (comptime Item == sheet_model_.LegendSheet) try sheetProgram(a, item) else blk: {
                 var iw: Writer = .{ .gpa = a };
@@ -701,7 +718,7 @@ fn runSheetAction(m: *model.Model, act: program.Action) Error!bool {
     const al = m.arena.allocator();
     if (act.name == program.nameHash("sheet.make")) {
         try program.checkVersion(act.version, sheet_version);
-        try m.sheets.append(al, try decodeValue(al, sheet_model_.LegendSheet, act.args));
+        _ = try m.adopt("sheets", try decodeValue(al, sheet_model_.LegendSheet, act.args));
     } else if (act.name == program.nameHash("sheet.table")) {
         try program.checkVersion(act.version, sheet_version);
         if (m.sheets.items.len == 0) return error.BadProgram;
@@ -711,7 +728,7 @@ fn runSheetAction(m: *model.Model, act: program.Action) Error!bool {
             error.BadRecord => return error.BadProgram,
         };
         if (!r.done()) return error.BadProgram;
-        const sh = &m.sheets.items[m.sheets.items.len - 1];
+        const sh = m.sheets.items[m.sheets.items.len - 1];
         SheetTableActions.apply(&sh.cells.table, al, t, al, null) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             else => return error.BadProgram,
@@ -723,7 +740,7 @@ fn runSheetAction(m: *model.Model, act: program.Action) Error!bool {
         const id = try r.value(core.Id);
         const cell = try r.value(sheet_model_.Cell);
         if (r.i != act.args.len) return error.BadProgram;
-        const sh = &m.sheets.items[m.sheets.items.len - 1];
+        const sh = m.sheets.items[m.sheets.items.len - 1];
         if (sh.cells.table.cellOf(id) == null) return error.BadProgram;
         try sh.cells.content.put(al, id, cell);
     } else return false;
@@ -798,7 +815,9 @@ fn runAction(m: *model.Model, act: program.Action, made_document: *bool) Error!v
             try program.checkVersion(act.version, make_version);
             if (!made_document.*) return error.BadProgram;
             const item = try decodeValue(m.arena.allocator(), ListItem(fname), act.args);
-            try @field(m.*, fname).append(m.arena.allocator(), item);
+            if (comptime model.Model.adopted(fname)) {
+                _ = try m.adopt(fname, item);
+            } else try @field(m.*, fname).append(m.arena.allocator(), item);
             return;
         }
     }
@@ -903,7 +922,7 @@ fn dumpValue(w: *std.Io.Writer, comptime T: type, v: T, indent: usize) std.Io.Wr
         .array => |arr| if (arr.child == u8) {
             for (v) |b| try w.print("{x:0>2}", .{b});
         } else try dumpList(w, arr.child, &v, indent),
-        .pointer => |p| if (p.child == u8) try dumpBytes(w, v) else try dumpList(w, p.child, v, indent),
+        .pointer => |p| if (p.size == .one) try dumpValue(w, p.child, v.*, indent) else if (p.child == u8) try dumpBytes(w, v) else try dumpList(w, p.child, v, indent),
         .@"union" => |u| {
             _ = u;
             switch (v) {

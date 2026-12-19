@@ -351,7 +351,7 @@ pub fn sheetFromTable(gpa: Allocator, h: *history.History, m: *Model, key: u64, 
             }
         };
         if (name.len == 0) continue;
-        const sh = &m.sheets.items[m.sheetIndex(id).?];
+        const sh = m.sheets.items[m.sheetIndex(id).?];
         cols[k] = for (0..sh.columnCount()) |ci| { const c = sh.titleCell(ci);
             if (std.mem.eql(u8, c.text, name)) break ci + 1;
         } else blk: {
@@ -368,7 +368,7 @@ pub fn sheetFromTable(gpa: Allocator, h: *history.History, m: *Model, key: u64, 
         const name = std.mem.trim(u8, row[0], " ");
         if (name.len == 0) continue;
         if ((try seen.getOrPut(gpa, name)).found_existing) rep.repeated += 1;
-        const sh = &m.sheets.items[m.sheetIndex(id).?];
+        const sh = m.sheets.items[m.sheetIndex(id).?];
         const r = for (0..sh.dataRows().len) |ri| {
             if (std.mem.eql(u8, sh.key(ri), name)) break ri;
         } else blk: {
@@ -396,7 +396,7 @@ pub fn sheetFromTable(gpa: Allocator, h: *history.History, m: *Model, key: u64, 
 /// mark. `parseTable` reads it back as it was. In `a`.
 pub fn sheetToCsv(a: Allocator, m: *const Model, id: model.ObjectId) Allocator.Error![]u8 {
     const si = m.sheetIndex(id) orelse return a.dupe(u8, "");
-    const sh = m.sheets.items[si];
+    const sh = m.sheets.items[si].*;
     var out: std.ArrayList(u8) = .empty;
     try csvField(a, &out, "name");
     for (0..sh.columnCount()) |_ci| { const c = sh.titleCell(_ci);
@@ -643,7 +643,7 @@ test "a sheet as CSV reads back as it was" {
     try testing.expect(std.mem.startsWith(u8, csv, "name,top,g\r\nK1,\"$x^2$, \"\"squared\"\"\",\"ON\nOFF\"\r\n"));
     const t = try parseTable(a, csv);
     try testing.expectEqual(3, t.rows.len);
-    const sh = m.sheets.items[0];
+    const sh = m.sheets.items[0].*;
     for (0..sh.dataRows().len, t.rows[1..]) |ri, got| {
         try testing.expectEqualStrings(sh.key(ri), got[0]);
         for (got[1..], 0..) |f, ci| try testing.expectEqualStrings(sh.dataCell(ri, ci), f);

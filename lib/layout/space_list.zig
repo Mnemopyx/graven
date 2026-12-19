@@ -18,6 +18,7 @@ const Allocator = std.mem.Allocator;
 const core = @import("graven_core");
 const typed = @import("gom4z");
 const manufacture = @import("manufacture.zig");
+const model = @import("model.zig");
 pub const Header = typed.Header;
 pub const TypeId = typed.TypeId;
 pub const ObjectId = core.ObjectId;
@@ -31,7 +32,9 @@ pub const Space = struct {
     id: ObjectId = .none,
 };
 
-/// Each kind's own part (empty until its data moves in).
+/// Each kind's own part: the kind's data (Mnemopyx, 2026-12-19: moved in
+/// kind by kind; the model's lists point into these parts). Data saved by
+/// the native writer, one entry per item, is `.unsaved` here.
 pub const Canvas = struct {
     pub const _class = .{ .extends = Space };
 };
@@ -40,11 +43,15 @@ pub const Sketch = struct {
 };
 pub const Sheet = struct {
     pub const _class = .{ .extends = Space };
+    pub const _fields = .{ .sheet = .unsaved };
+    sheet: model.LegendSheet = undefined,
 };
 pub const Flow = struct {
     pub const _class = .{ .extends = Space };
+    pub const _fields = .{ .flow = .unsaved };
+    flow: model.Flow = undefined,
 };
-/// A manufacturing plan: its data, moved into its part (stage 2).
+/// A manufacturing plan: its data, saved with the list (gom4z JSON).
 pub const Plan = struct {
     pub const _class = .{ .name = "ManufacturingPlan", .extends = Space };
     plan: manufacture.Plan = .{ .name = "" },
@@ -95,19 +102,6 @@ pub fn idOf(h: *Header) ObjectId {
     return S.partAs(registry(), Space, h).?.id;
 }
 
-/// The plan a plan object holds (its part).
-pub fn planOf(h: *Header) *manufacture.Plan {
-    return &S.partAs(registry(), Plan, h).?.plan;
-}
-
-/// The object holding plan `p` (`planOf` back).
-pub fn planObject(p: *manufacture.Plan) *Header {
-    const L = comptime typed.layoutOf(Plan);
-    const part: *Plan = @fieldParentPtr("plan", p);
-    const bytes: [*]u8 = @ptrCast(part);
-    return @ptrCast(@alignCast(bytes - L.offsets[L.offsets.len - 1]));
-}
-
 /// A new space of class `k` (by `al`: a document's arena; never freed on
 /// its own).
 pub fn make(al: Allocator, k: Kind, id: ObjectId) Allocator.Error!*Header {
@@ -119,11 +113,62 @@ pub fn make(al: Allocator, k: Kind, id: ObjectId) Allocator.Error!*Header {
     return h;
 }
 
-/// A new plan object holding `p`.
-pub fn makePlan(al: Allocator, p: manufacture.Plan) Allocator.Error!*Header {
-    const h = try make(al, .plan, p.id);
-    planOf(h).* = p;
+/// The part class of kind `k`, and the name of its data field (a kind
+/// whose data has moved in).
+fn PartOf(comptime k: Kind) type {
+    return kind_classes[@intFromEnum(k)];
+}
+fn dataField(comptime k: Kind) []const u8 {
+    return switch (k) {
+        .canvas => "space",
+        .sketch => "sketch",
+        .sheet => "sheet",
+        .flow => "flow",
+        .plan => "plan",
+    };
+}
+/// The type of kind `k`'s data.
+pub fn Data(comptime k: Kind) type {
+    if (!@hasField(PartOf(k), dataField(k))) return void;
+    return @FieldType(PartOf(k), dataField(k));
+}
+
+/// The data space `h` (of kind `k`) holds: its part's.
+pub fn dataOf(comptime k: Kind, h: *Header) *Data(k) {
+    return &@field(S.partAs(registry(), PartOf(k), h).?, dataField(k));
+}
+
+/// The object holding data `p` (`dataOf` back).
+pub fn objectOf(comptime k: Kind, p: *Data(k)) *Header {
+    const L = comptime typed.layoutOf(PartOf(k));
+    const part: *PartOf(k) = @fieldParentPtr(dataField(k), p);
+    const bytes: [*]u8 = @ptrCast(part);
+    return @ptrCast(@alignCast(bytes - L.offsets[L.offsets.len - 1]));
+}
+
+/// A new object of kind `k` holding `v` (by `al`, a document's arena).
+pub fn makeWith(comptime k: Kind, al: Allocator, v: Data(k)) Allocator.Error!*Header {
+    const h = try make(al, k, v.id);
+    dataOf(k, h).* = v;
     return h;
+}
+
+/// The kind whose data is of type `T`, if one's is.
+pub fn kindOfData(comptime T: type) ?Kind {
+    inline for (comptime std.enums.values(Kind)) |k| {
+        if (@hasField(PartOf(k), dataField(k)) and Data(k) == T) return k;
+    }
+    return null;
+}
+
+pub fn planOf(h: *Header) *manufacture.Plan {
+    return dataOf(.plan, h);
+}
+pub fn planObject(p: *manufacture.Plan) *Header {
+    return objectOf(.plan, p);
+}
+pub fn makePlan(al: Allocator, p: manufacture.Plan) Allocator.Error!*Header {
+    return makeWith(.plan, al, p);
 }
 
 pub const SpaceList = struct {

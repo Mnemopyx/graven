@@ -177,7 +177,7 @@ pub fn loadInterfaceSample() void {
         .{ "sheet.open-it-beside-the-canvas", "Neben der Leinwand öffnen" },
         .{ "sheet.remove-sheet", "Blatt entfernen" },
     };
-    const sh = doc.state.model.sheets.items[doc.state.model.sheets.items.len - 1];
+    const sh = doc.state.model.sheets.items[doc.state.model.sheets.items.len - 1].*;
     for (de) |pair| for (0..sh.dataRows().len) |ri| if (std.mem.eql(u8, sh.key(ri), pair[0])) {
         _ = app.act(.setSheetCell, .{ id, ri, 2, pair[1] }) catch {};
     };
@@ -223,7 +223,7 @@ pub fn loadDeckSample() void {
     if (doc.state.model.spaces.items.len > space_before) doc.state.context = .{ .space = 0 };
     const id = sheet_view.startBuildSheet(card, 4) orelse return;
     const si = doc.state.model.sheetIndex(id) orelse return;
-    const cols = &doc.state.model.sheets.items[si];
+    const cols = doc.state.model.sheets.items[si];
     const Col = struct {
         pub fn of(sh: *const layout.model.LegendSheet, name: []const u8) ?usize {
             for (0..sh.columnCount()) |k| if (std.mem.eql(u8, sh.title(k), name)) return k + 1; // cell 0 is the row's name

@@ -379,7 +379,7 @@ fn filaments() []const layout.model.FabColour {
                     return std.fmt.parseFloat(f64, std.mem.trim(u8, t orelse return null, " ")) catch null;
                 }
             }.f;
-            Row.add(a, &list, &names, sh.key(r), cell(&sh, r, col) orelse continue, num(cell(&sh, r, gloss)), num(cell(&sh, r, metal)));
+            Row.add(a, &list, &names, sh.key(r), cell(sh, r, col) orelse continue, num(cell(sh, r, gloss)), num(cell(sh, r, metal)));
         }
     }
     // (Graven carries no list of its own: the 3D printing filaments

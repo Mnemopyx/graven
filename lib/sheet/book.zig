@@ -73,12 +73,13 @@ pub const Books = struct {
     };
 
     /// Grids of `sheets` as they are (`ensureTracks` done), in `a`.
-    pub fn make(a: Allocator, own: []const Sheet) Allocator.Error!*Books {
+    pub fn make(a: Allocator, own: []const *const Sheet) Allocator.Error!*Books {
         const bs = try a.create(Books);
-        const sheets = try a.dupe(Sheet, own);
+        const sheets = try a.alloc(Sheet, own.len);
+        for (own, sheets) |p, *x| x.* = p.*;
         bs.* = .{ .a = a, .sheets = sheets, .book = undefined };
         bs.book = .init(a, .{ .ctx = bs, .value = value, .text = text, .same = same, .spell = spell });
-        for (sheets, 0..) |*sh, si| {
+        for (sheets, 0..) |sh, si| {
             var n: Numbers = .{};
             try n.ids.append(a, .none);
             const row_ids = try sh.rowTracks(a);
@@ -131,9 +132,9 @@ pub const Books = struct {
     }
 
     /// This document's own sheets as they are now (they may have moved).
-    pub fn setOwn(bs: *Books, own: []const Sheet) void {
+    pub fn setOwn(bs: *Books, own: []const *const Sheet) void {
         const n = @min(own.len, bs.sheets.len);
-        @memcpy(bs.sheets[0..n], own[0..n]);
+        for (own[0..n], bs.sheets[0..n]) |p, *x| x.* = p.*;
     }
 
     /// The reference, for this build, to what `t` names (`#REF!` when it
@@ -254,7 +255,7 @@ pub const Books = struct {
 
     /// The ranges formulas named for the first time, kept in their
     /// sheets (so a saved formula's target finds its range again).
-    pub fn keep(bs: *Books, sheets: []Sheet, al: Allocator) Allocator.Error!void {
+    pub fn keep(bs: *Books, sheets: []const *Sheet, al: Allocator) Allocator.Error!void {
         for (bs.new_ranges.items) |nr| if (nr.sheet < sheets.len) try sheets[nr.sheet].keepRange(al, nr.range);
         bs.new_ranges.clearRetainingCapacity();
     }
@@ -322,15 +323,15 @@ pub fn valueOf(sh: *const Sheet, r: u32, c: u32, raw: []const u8) live.Value {
 /// On one sheet a range moved whole moves with it; across sheets ranges
 /// stay on their sheet. The sheets' `moves` change, so the calculation is
 /// made again.
-pub fn moveAcross(al: Allocator, sheets: []Sheet, from: usize, row: usize, col: usize, rows: usize, cols: usize, to: usize, to_row: usize, to_col: usize) Allocator.Error!void {
+pub fn moveAcross(al: Allocator, sheets: []const *Sheet, from: usize, row: usize, col: usize, rows: usize, cols: usize, to: usize, to_row: usize, to_col: usize) Allocator.Error!void {
     if (rows == 0 or cols == 0) return;
     var moved: std.ArrayList(model.Moved) = .empty;
     var landed: std.ArrayList(RefTarget) = .empty;
     if (from == to) {
         try sheets[from].moveBlock(al, row, col, rows, cols, to_row, to_col, &moved, &landed);
     } else {
-        const a = &sheets[from];
-        const b = &sheets[to];
+        const a = sheets[from];
+        const b = sheets[to];
         try a.growTo(al, row + rows - 1, col + cols - 1);
         try b.growTo(al, to_row + rows - 1, to_col + cols - 1);
         try a.ensureTracks(al);

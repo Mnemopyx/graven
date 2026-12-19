@@ -23,7 +23,7 @@ const units_ = @import("zparades_constraint").units;
 const Allocator = std.mem.Allocator;
 /// The sheets a calc covers: a document's, in order (formulas name
 /// cells of any of them).
-const Sheets = []const model.LegendSheet;
+const Sheets = []const *const model.LegendSheet;
 const Expr = live.Expr;
 const Names = live.text.Names;
 const PError = live.text.Error;
@@ -207,13 +207,13 @@ pub const Calc = struct {
 
     /// A cell's text; a cell a merge covers, empty.
     fn cellText(m: Sheets, pl: Place) []const u8 {
-        const sh = &m[pl.s];
+        const sh = m[pl.s];
         if (sh.covered(pl.r, pl.c)) return "";
         return sh.gridCell(pl.r, pl.c);
     }
 
     /// The sheet cell at `pl`, if it was made.
-    fn cellAt(m: []model.LegendSheet, pl: Place) ?*model.Cell {
+    fn cellAt(m: []const *model.LegendSheet, pl: Place) ?*model.Cell {
         return m[pl.s].cellAt(pl.r, pl.c);
     }
 
@@ -223,7 +223,7 @@ pub const Calc = struct {
     /// and prints every formula's text again with the addresses and names
     /// its references have now. `al`: the sheets' allocator (programs and
     /// printed texts are written into them).
-    pub fn sync(c: *Calc, m: []model.LegendSheet, al: Allocator) Allocator.Error!void {
+    pub fn sync(c: *Calc, m: []const *model.LegendSheet, al: Allocator) Allocator.Error!void {
         c.books.setOwn(m);
         var changed: std.ArrayList(u32) = .empty;
         defer changed.deinit(c.a);
@@ -257,7 +257,7 @@ pub const Calc = struct {
             const cell = c.cells.items[i];
             if (cell.param != null) continue;
             const r = c.books.peekAt(cell.place) orelse continue;
-            const v = book.valueOf(&m[cell.place.s], cell.place.r, cell.place.c, cell.text.?);
+            const v = book.valueOf(m[cell.place.s], cell.place.r, cell.place.c, cell.text.?);
             c.p.setRef(&c.b, r, v) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
         }
         c.p.run() catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
@@ -286,7 +286,7 @@ pub const Calc = struct {
     /// `#SPILL!`); the cells whose spilled value changed given to the
     /// program, which runs again (a few rounds: a spill read by another).
     /// Returns whether any spilled cell changed (a view shows all again).
-    fn spill(c: *Calc, m: []model.LegendSheet) Allocator.Error!bool {
+    fn spill(c: *Calc, m: []const *model.LegendSheet) Allocator.Error!bool {
         var moved = false;
         var round: usize = 0;
         while (round < 4) : (round += 1) {
@@ -297,7 +297,7 @@ pub const Calc = struct {
                 const q = cell.param orelse continue;
                 const sp = c.p.spillOf(c.b.paramOf(q)) orelse continue;
                 const a = cell.place;
-                const sh = &m[a.s];
+                const sh = m[a.s];
                 var ok = true;
                 for (0..sp.rows) |r| for (0..sp.cols) |cc| {
                     if (r == 0 and cc == 0) continue;
@@ -336,7 +336,7 @@ pub const Calc = struct {
             moved = true;
             for (diff.items) |pl| {
                 const t = cellText(m, pl);
-                const v = vals.get(pl) orelse book.valueOf(&m[pl.s], pl.r, pl.c, t);
+                const v = vals.get(pl) orelse book.valueOf(m[pl.s], pl.r, pl.c, t);
                 try c.books.content(pl, vals.contains(pl) or std.mem.trim(u8, t, " ").len > 0);
                 const r = try c.books.refAt(pl);
                 c.p.setRef(&c.b, r, v) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
@@ -423,7 +423,7 @@ pub const Calc = struct {
 
     /// The watched cells (`watched`) whose text changed given to the
     /// program again.
-    fn giveWatched(c: *Calc, m: []model.LegendSheet) Allocator.Error!void {
+    fn giveWatched(c: *Calc, m: []const *model.LegendSheet) Allocator.Error!void {
         var it = c.watched.iterator();
         while (it.next()) |w| {
             const pl = c.books.placeOf(w.key_ptr.*) orelse continue;
@@ -431,7 +431,7 @@ pub const Calc = struct {
             const t = cellText(m, pl);
             if (w.value_ptr.*) |old| if (old.ptr == t.ptr and old.len == t.len) continue;
             w.value_ptr.* = t;
-            const v = book.valueOf(&m[pl.s], pl.r, pl.c, t);
+            const v = book.valueOf(m[pl.s], pl.r, pl.c, t);
             c.p.setRef(&c.b, w.key_ptr.*, v) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
         }
     }
@@ -516,7 +516,7 @@ pub const Calc = struct {
     /// addresses and names their cells have now (`#REF!` for one
     /// removed), the rest of the text as typed. A text that changes is
     /// written into its cell, and taken as printed.
-    fn reprint(c: *Calc, m: []model.LegendSheet, al: Allocator) Allocator.Error!void {
+    fn reprint(c: *Calc, m: []const *model.LegendSheet, al: Allocator) Allocator.Error!void {
         for (c.cells.items) |*cell| {
             const sc = cellAt(m, cell.place) orelse continue;
             c.books.setCurrent(cell.place.s);
@@ -643,11 +643,11 @@ pub const Calc = struct {
 /// a row added there later is that cell's (`LegendSheet.reach`). Formulas
 /// typed since the last sync only (kept programs name cells that have
 /// tracks).
-pub fn growForFormulas(m: []model.LegendSheet, al: Allocator) Allocator.Error!void {
+pub fn growForFormulas(m: []const *model.LegendSheet, al: Allocator) Allocator.Error!void {
     // The texts first: growing a sheet adds rows and columns.
     var texts: std.ArrayList(struct { usize, []const u8 }) = .empty;
     defer texts.deinit(al);
-    for (m, 0..) |*sh, si| {
+    for (m, 0..) |sh, si| {
         var it = sh.eachCell();
         while (it.next()) |e| {
             if (e.row >= sh.grid.items.len) continue;
@@ -658,7 +658,7 @@ pub fn growForFormulas(m: []model.LegendSheet, al: Allocator) Allocator.Error!vo
     for (texts.items) |x| try growFor(m, x[0], x[1], al);
 }
 
-fn growFor(m: []model.LegendSheet, own: usize, text: []const u8, al: Allocator) Allocator.Error!void {
+fn growFor(m: []const *model.LegendSheet, own: usize, text: []const u8, al: Allocator) Allocator.Error!void {
     var i: usize = 0;
     while (i < text.len) {
         const ch = text[i];
@@ -699,7 +699,7 @@ fn growFor(m: []model.LegendSheet, own: usize, text: []const u8, al: Allocator) 
 /// Whether `pl` is past its sheet's grid: an empty cell, as a
 /// spreadsheet's are everywhere (it reads as 0).
 fn pastGrid(m: Sheets, pl: Place) bool {
-    const sh = &m[pl.s];
+    const sh = m[pl.s];
     return pl.r >= sh.gridRows() or pl.c >= sh.gridCols();
 }
 
@@ -726,7 +726,7 @@ fn placeOf(m: Sheets, sheet: u32, name: []const u8) ?Place {
     const rp = it.next() orelse return null;
     const cp = it.next() orelse return null;
     if (it.next() != null) return null;
-    const sh = m[sheet];
+    const sh = m[sheet].*;
     const row = for (0..sh.dataRows().len) |i| {
         if (model.namePartIs(sh.key(i), rp)) break i;
     } else {
@@ -758,7 +758,7 @@ const Direct = struct {
 
     fn cell(x: *Direct, b: *live.Builder, pl: Place) PError!?Expr {
         if (pastGrid(x.m, pl)) return b.num(0);
-        const sh = x.m[pl.s];
+        const sh = x.m[pl.s].*;
         const ms = sh.gridFormat(pl.c);
         if (!calcCell(&sh, pl.r, pl.c)) return null;
         const t = std.mem.trim(u8, Calc.cellText(x.m, pl), " ");

@@ -983,7 +983,7 @@ test "a block is one step: its cells, style and merge undone together" {
     try b.setStyle(.sheet, "x-mine.note", "kept, not read");
     try h.do(&m, .applySheetBlock, .{ id, b.edits.items });
     try testing.expectEqual(before + 1, h.stepCount());
-    const sh = &m.sheets.items[m.sheetIndex(id).?];
+    const sh = m.sheets.items[m.sheetIndex(id).?];
     var buf: [64]u8 = undefined;
     try testing.expectEqualStrings("6", m.sheetFormulaShown(m.sheetIndex(id).?, 3, 1, &buf).?);
     try testing.expect(sh.style.bold(3, 1));
@@ -991,7 +991,7 @@ test "a block is one step: its cells, style and merge undone together" {
     const c = m.sheet_calc.?;
     try testing.expect(c.changed.items.len >= 3);
     _ = try h.undo(&m);
-    const back = &m.sheets.items[m.sheetIndex(id).?];
+    const back = m.sheets.items[m.sheetIndex(id).?];
     try testing.expectEqualStrings("", back.dataCell(2, 0));
     try testing.expect(back.style.props.items.len == 0);
     // Undone by its inverse edits, not by replaying.

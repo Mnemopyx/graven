@@ -122,7 +122,7 @@ pub const handlers_sheet = [_]app.ButtonHandler{
         fn f(_: i32) void {
             const m = &doc.state.model;
             const si = m.sheetIndex(doc.sheet_sel.sheet) orelse return;
-            const sh = m.sheets.items[si];
+            const sh = m.sheets.items[si].*;
             if (doc.sheet_sel.col == 0 or doc.sheet_sel.col > sh.columnCount() or doc.sheet_sel.row == 0 or doc.sheet_sel.row > sh.dataRows().len) return;
             const ci = doc.sheet_sel.col - 1;
             const cm = sh.measure(ci);
@@ -276,7 +276,7 @@ fn sideLine(sh: *const layout.model.LegendSheet, t: sheet_style.Target, side: Si
 
 pub fn outlineWidget() void {
     const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return;
-    const sh = &doc.state.model.sheets.items[si];
+    const sh = doc.state.model.sheets.items[si];
     const t = select.styleTarget(sh);
     const size: f32 = ribbon_pane.ribbonPitch() - 6;
     var box = dvui.box(@src(), .{ .dir = .horizontal }, .{ .min_size_content = .{ .w = size, .h = size }, .margin = .{ .x = 3, .w = 3, .y = 3, .h = 3 }, .gravity_y = 0.5 });
@@ -415,7 +415,7 @@ const State = ribbon_tiles.State;
 
 fn shown() ?*const layout.model.LegendSheet {
     const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return null;
-    return &doc.state.model.sheets.items[si];
+    return doc.state.model.sheets.items[si];
 }
 
 fn editable(_: *const ui.Tile) State {
@@ -425,7 +425,7 @@ fn editable(_: *const ui.Tile) State {
 
 fn namesKeys(_: *const ui.Tile) State {
     const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return .{ .shown = false };
-    const sh = &doc.state.model.sheets.items[si];
+    const sh = doc.state.model.sheets.items[si];
     if (!sh.data) return .{};
     // A worksheet whose rows name keys on a canvas (the HP-15C's legends).
     for (0..sh.dataRows().len) |r| if (links.sheetRowKey(si, r) != null) return .{};

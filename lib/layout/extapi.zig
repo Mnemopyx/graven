@@ -190,8 +190,17 @@ fn names(m: *const Model, s: *std.json.Stringify, items: anytype) Writer.Error!v
     try s.endArray();
 }
 
-fn byId(items: anytype, id: model.ObjectId) ?@TypeOf(&items[0]) {
-    for (items) |*it| if (it.id == id) return it;
+fn ByIdPtr(comptime Items: type) type {
+    const C = @typeInfo(Items).pointer.child;
+    return if (@typeInfo(C) == .pointer) C else @TypeOf(&@as(Items, undefined)[0]);
+}
+
+/// Item `id` of a model list (a list of pointers into space objects, too).
+fn byId(items: anytype, id: model.ObjectId) ?ByIdPtr(@TypeOf(items)) {
+    for (items) |*it| {
+        const p = if (comptime @typeInfo(@TypeOf(it.*)) == .pointer) it.* else it;
+        if (p.id == id) return p;
+    }
     return null;
 }
 

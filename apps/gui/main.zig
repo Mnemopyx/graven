@@ -9491,7 +9491,7 @@ pub fn labelSheetFind(_: *anyopaque, name: []const u8) ?u128 {
 
 fn labelSheetCell(_: *anyopaque, id: u128, row: []const u8, column: ?[]const u8) ?[]const u8 {
     const si = doc.state.model.sheetIndex(@fromBackingInt(id)) orelse return null;
-    const sh = &doc.state.model.sheets.items[si];
+    const sh = doc.state.model.sheets.items[si];
     const col: usize = if (column) |c| blk: {
         if (c.len == 0) break :blk 0;
         // A language as the column's name, or its first part ("de" for
@@ -12967,7 +12967,7 @@ fn tileProperties(id: TileId) !void {
         // A build sheet's piece: its sheet, row and copy.
         const sh = doc.state.model.sheets.items[si];
         for (sh.dataRows(), 0..) |r, ri| if (r.id == md.row) {
-            const n = layout.Model.buildQuantity(&sh, ri);
+            const n = layout.Model.buildQuantity(sh, ri);
             propText("Made from", "{s}, row {s} (copy {d} of {d})", .{ sh.name, sh.key(ri), md.copy + 1, n }, 2);
             keyButton(@src(), "show-the-row", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
             break;

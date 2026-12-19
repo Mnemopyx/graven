@@ -290,7 +290,7 @@ fn spaceRow(h: *layout.space_list.Header, depth: usize) void {
         .sheet => if (m.sheetIndex(id)) |i| {
             _ = treeNode(.{ .sheet = id }, m.sheets.items[i].name, depth, false, false);
         },
-        .flow => if (m.flowIndex(id)) |i| flowRow(&m.flows.items[i], depth),
+        .flow => if (m.flowIndex(id)) |i| flowRow(m.flows.items[i], depth),
         .plan => if (m.planIndex(id)) |i| {
             _ = treeNode(.{ .plan = id }, m.plans.items[i].name, depth, false, false);
         },

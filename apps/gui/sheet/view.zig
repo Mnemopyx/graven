@@ -281,7 +281,7 @@ fn doubleClick(what: u2, r: usize, c: usize) bool {
 /// Column `c` as wide as its widest content (a double click on its
 /// right edge, as in a spreadsheet).
 fn fitColumn(si: usize, id: layout.model.ObjectId, c: usize, font: dvui.Font) void {
-    const sh = &doc.state.model.sheets.items[si];
+    const sh = doc.state.model.sheets.items[si];
     var w: f32 = 0;
     for (0..sh.gridRows()) |r| {
         const t = sh.gridCell(r, c);
@@ -514,7 +514,7 @@ pub fn sheetView(v: u8) void {
         }
     }
     const cell_font = ghost_pane.fieldFont();
-    formula_bar.formulaBar(id, &m.sheets.items[si], cell_font, v);
+    formula_bar.formulaBar(id, m.sheets.items[si], cell_font, v);
     var grid = dvui.box(@src(), .{}, .{ .expand = .both, .background = true, .color_fill = .{ .color = cell_fill }, .id_extra = v });
     defer grid.deinit();
     // Its keys, while it, its cell's editor or the input line has the
@@ -564,7 +564,7 @@ pub fn sheetView(v: u8) void {
         dvui.refresh(null, @src(), grid.data().id);
     };
     // The sheet as it is after the keys' edits.
-    const sh = &m.sheets.items[si];
+    const sh = m.sheets.items[si];
     var bad_rows: std.ArrayList(usize) = .empty;
     var bad_cols: std.ArrayList(usize) = .empty;
     m.sheetProblems(a, id, &bad_rows, &bad_cols) catch {};
@@ -1447,7 +1447,7 @@ pub const Status = struct {
 pub fn status(a: std.mem.Allocator) ?Status {
     const m = &doc.state.model;
     const si = m.sheetIndex(doc.sheet_sel.sheet) orelse return null;
-    const sh = &m.sheets.items[si];
+    const sh = m.sheets.items[si];
     var s: Status = .{ .read_only = sh.readOnly(), .kind = properties.sheetKindName(sh.id) };
     // Its used extent: up to the last row and column holding anything.
     for (0..sh.gridRows()) |r| for (0..sh.gridCols()) |c| {

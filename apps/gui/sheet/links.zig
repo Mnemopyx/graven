@@ -41,7 +41,7 @@ pub fn sheetRowKey(si: usize, row: usize) ?TileId {
 /// What row `row` of sheet `si` is linked to (a key, a caption or a
 /// track), by its ID.
 pub fn sheetRowLink(si: usize, row: usize) ?layout.model.ObjectId {
-    const sh = &doc.state.model.sheets.items[si];
+    const sh = doc.state.model.sheets.items[si];
     if (row >= sh.dataRows().len) return null;
     return doc.state.model.sheetRowLink(dvui.currentWindow().arena(), sh, row) catch null;
 }
@@ -82,7 +82,7 @@ pub fn nameSheetKeys(si: usize, how: enum { position, legend }) void {
                 want = std.fmt.bufPrint(&nb, "R{d}C{d}", .{ inst.row + 1, inst.col + 1 }) catch continue;
             },
             .legend => {
-                const sh = &m.sheets.items[si];
+                const sh = m.sheets.items[si];
                 for (0..sh.columnCount()) |ci| {
                     const t = std.mem.trim(u8, sh.dataCell(r, ci), " ");
                     if (t.len == 0) continue;

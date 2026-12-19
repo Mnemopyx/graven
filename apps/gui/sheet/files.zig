@@ -48,7 +48,7 @@ pub fn exportSheet(path: []const u8) void {
         app.tell("That file could not be written. ");
         return;
     };
-    const sh = doc.state.model.sheets.items[doc.state.model.sheetIndex(id).?];
+    const sh = doc.state.model.sheets.items[doc.state.model.sheetIndex(id).?].*;
     app.tell(std.fmt.bufPrint(&app.import_status_buf, "Exported {d} row{s} and {d} column{s} to {s}. ", .{ sh.dataRows().len, if (sh.dataRows().len == 1) "" else "s", sh.columnCount() + 1, if (sh.columnCount() == 0) "" else "s", std.fs.path.basename(path) }) catch "Exported. ");
 }
 
@@ -240,7 +240,7 @@ fn showSheet(id: layout.model.ObjectId) void {
 pub fn addColumn() void {
     const id = doc.sheet_sel.sheet;
     const si = doc.state.model.sheetIndex(id) orelse return;
-    const sh = doc.state.model.sheets.items[si];
+    const sh = doc.state.model.sheets.items[si].*;
     const at = @min(doc.sheet_sel.col, sh.columnCount());
     const a = dvui.currentWindow().arena();
     var k: usize = sh.columnCount();
@@ -301,7 +301,7 @@ pub fn reloadFromExtension() void {
         else => doc.sheet_sel.sheet,
     };
     const si = doc.state.model.sheetIndex(id) orelse return;
-    const src = extSource(&doc.state.model.sheets.items[si]) orelse return;
+    const src = extSource(doc.state.model.sheets.items[si]) orelse return;
     const csv = wasm_widgets.extensionFile(src.id, src.path) orelse {
         app.tell("The extension it came from is not installed, or no longer has that file. ");
         return;

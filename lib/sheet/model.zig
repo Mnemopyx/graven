@@ -277,7 +277,7 @@ pub const LegendSheet = struct {
         var moved: std.ArrayList(Moved) = .empty;
         var landed: std.ArrayList(RefTarget) = .empty;
         try sh.moveBlock(al, row, col, rows, cols, to_row, to_col, &moved, &landed);
-        try followMoves(@as(*[1]LegendSheet, sh), al, moved.items, landed.items);
+        try followMoves(&[_]*LegendSheet{sh}, al, moved.items, landed.items);
     }
 
     /// `moveCells`' content and ranges, with which cell went where and
@@ -1100,9 +1100,9 @@ pub const Moved = struct { from: RefTarget, to: RefTarget };
 /// Every formula in `sheets` following cells moved (cut and paste, Excel):
 /// a target naming a cell in `moved` names where it went; one naming a
 /// cell in `landed` (and not itself moved) is gone (`#REF!`).
-pub fn followMoves(sheets: []LegendSheet, al: Allocator, moved: []const Moved, landed: []const RefTarget) Allocator.Error!void {
+pub fn followMoves(sheets: []const *LegendSheet, al: Allocator, moved: []const Moved, landed: []const RefTarget) Allocator.Error!void {
     if (moved.len == 0) return;
-    for (sheets) |*sh| {
+    for (sheets) |sh| {
         var it = sh.cells.content.valueIterator();
         while (it.next()) |c| try followIn(c, al, moved, landed);
     }
@@ -1312,7 +1312,7 @@ pub const CellName = struct { sheet: ObjectId, index: usize, row: usize, col: us
 
 /// The cell among `sheets` a dotted name `sheet.row.column` names (row
 /// by its name, column by its heading, see `namePartIs`), or null.
-pub fn cellNamed(sheets: []const LegendSheet, name: []const u8) ?CellName {
+pub fn cellNamed(sheets: []const *const LegendSheet, name: []const u8) ?CellName {
     var it = std.mem.splitScalar(u8, name, '.');
     const sp = it.next() orelse return null;
     const rp = it.next() orelse return null;

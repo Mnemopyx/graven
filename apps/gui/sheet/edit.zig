@@ -31,7 +31,7 @@ pub fn setCellText(id: layout.model.ObjectId, row: usize, col: usize, text: []co
 pub fn sheetClear() void {
     const id = doc.sheet_sel.sheet;
     const si = doc.state.model.sheetIndex(id) orelse return;
-    const sh = &doc.state.model.sheets.items[si];
+    const sh = doc.state.model.sheets.items[si];
     if (sh.readOnly()) {
         doc.state.status = "A built-in sheet is read-only: make an editable copy to clear its cells. ";
         return;
@@ -76,7 +76,7 @@ pub fn setStyleExact(id: layout.model.ObjectId, t: sheet_style.Target, key: []co
 pub fn sheetMerge(how: i32) void {
     const id = doc.sheet_sel.sheet;
     const si = doc.state.model.sheetIndex(id) orelse return;
-    const sh = &doc.state.model.sheets.items[si];
+    const sh = doc.state.model.sheets.items[si];
     if (sh.readOnly()) {
         doc.state.status = "A built-in sheet is read-only: make an editable copy to merge its cells. ";
         return;
@@ -106,7 +106,7 @@ pub fn sheetMerge(how: i32) void {
 pub fn setSpan(cols: u32, rows: u32) void {
     const id = doc.sheet_sel.sheet;
     const si = doc.state.model.sheetIndex(id) orelse return;
-    const sh = &doc.state.model.sheets.items[si];
+    const sh = doc.state.model.sheets.items[si];
     if (sh.readOnly()) return;
     const at = sh.mergeAt(doc.sheet_sel.row, doc.sheet_sel.col);
     const row: u32 = if (at) |g| g.row else @intCast(doc.sheet_sel.row);
@@ -247,7 +247,7 @@ pub fn startEdit(typed: ?[]const u8) void {
     }
     const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return;
     var d: Draft = .{ .sheet = doc.sheet_sel.sheet, .row = doc.sheet_sel.row, .col = doc.sheet_sel.col, .typed = typed != null };
-    d.set(typed orelse selText(&doc.state.model.sheets.items[si]));
+    d.set(typed orelse selText(doc.state.model.sheets.items[si]));
     draft = d;
     sheet_editing = true;
     view.sheet_focus_for = 0;
@@ -263,7 +263,7 @@ pub fn commitDraft() void {
     sheet_editing = false;
     view.sheet_focus_for = 0;
     const si = doc.state.model.sheetIndex(d.sheet) orelse return;
-    const sh = &doc.state.model.sheets.items[si];
+    const sh = doc.state.model.sheets.items[si];
     const t = d.text();
     if (std.mem.eql(u8, sh.gridCell(d.row, d.col), t)) return;
     // A row's name may be emptied only where it names nothing.
@@ -301,7 +301,7 @@ pub fn sheetEditWith(typed: []const u8) void {
 /// values shown on the clipboard, a row a line, cells split by tabs.
 pub fn sheetCopy() void {
     const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return;
-    const sh = &doc.state.model.sheets.items[si];
+    const sh = doc.state.model.sheets.items[si];
     const g = select.usedBlock(sh) orelse return;
     const al = doc.state.gpa;
     for (clip.cells.items) |t| al.free(t);
@@ -396,7 +396,7 @@ pub fn sheetPaste() void {
 pub fn sheetFill(how: i32) void {
     const id = doc.sheet_sel.sheet;
     const si = doc.state.model.sheetIndex(id) orelse return;
-    const sh = &doc.state.model.sheets.items[si];
+    const sh = doc.state.model.sheets.items[si];
     if (sh.readOnly()) return;
     commitDraft();
     var g = select.sheetBlock(sh) orelse return;
@@ -429,7 +429,7 @@ pub fn sheetFill(how: i32) void {
 pub fn fillTo(to: [2]usize) void {
     const id = doc.sheet_sel.sheet;
     const si = doc.state.model.sheetIndex(id) orelse return;
-    const sh = &doc.state.model.sheets.items[si];
+    const sh = doc.state.model.sheets.items[si];
     if (sh.readOnly()) return;
     const g = select.sheetBlock(sh) orelse return;
     const down = to[0] >= g.row + g.rows;
@@ -496,7 +496,7 @@ fn sheetReadOnly() bool {
 pub fn sheetInsert(cols_asked: bool) void {
     const id = doc.sheet_sel.sheet;
     const si = doc.state.model.sheetIndex(id) orelse return;
-    const sh = &doc.state.model.sheets.items[si];
+    const sh = doc.state.model.sheets.items[si];
     if (sh.readOnly()) return;
     const g = select.sheetBlock(sh) orelse return;
     commitDraft();
@@ -506,7 +506,7 @@ pub fn sheetInsert(cols_asked: bool) void {
         const at: usize = @max(g.col, 1) - 1;
         const a = dvui.currentWindow().arena();
         for (0..g.cols) |_| {
-            const cur = &doc.state.model.sheets.items[si];
+            const cur = doc.state.model.sheets.items[si];
             var k: usize = cur.columnCount();
             const name = while (true) : (k += 1) {
                 const n = layout.model.Model.columnLetters(a, k) catch return;
@@ -526,7 +526,7 @@ pub fn sheetInsert(cols_asked: bool) void {
         // naming keys gives each a name no row has.
         var n: usize = 1;
         for (0..g.rows) |_| {
-            const cur = &doc.state.model.sheets.items[si];
+            const cur = doc.state.model.sheets.items[si];
             var nb: [32]u8 = undefined;
             const name = if (cur.data) "" else while (true) : (n += 1) {
                 const t = std.fmt.bufPrint(&nb, "Row{d}", .{n}) catch return;
@@ -545,7 +545,7 @@ pub fn sheetInsert(cols_asked: bool) void {
 pub fn sheetDelete(cols_asked: bool) void {
     const id = doc.sheet_sel.sheet;
     const si = doc.state.model.sheetIndex(id) orelse return;
-    const sh = &doc.state.model.sheets.items[si];
+    const sh = doc.state.model.sheets.items[si];
     if (sh.readOnly()) return;
     const g = select.sheetBlock(sh) orelse return;
     commitDraft();
@@ -575,7 +575,7 @@ pub fn sheetDelete(cols_asked: bool) void {
 pub fn moveBlock(g: layout.model.CellMerge, dr: i64, dc: i64) void {
     const id = doc.sheet_sel.sheet;
     const si = doc.state.model.sheetIndex(id) orelse return;
-    const sh = &doc.state.model.sheets.items[si];
+    const sh = doc.state.model.sheets.items[si];
     if (sh.readOnly()) return;
     const r0 = @as(i64, g.row) + dr;
     const c0 = @as(i64, g.col) + dc;
@@ -595,7 +595,7 @@ pub fn moveBlock(g: layout.model.CellMerge, dr: i64, dc: i64) void {
 pub fn sheetFreeze(how: i32) void {
     const id = doc.sheet_sel.sheet;
     const si = doc.state.model.sheetIndex(id) orelse return;
-    const sh = &doc.state.model.sheets.items[si];
+    const sh = doc.state.model.sheets.items[si];
     const frozen = sh.style.freeze();
     const at: [2]usize = switch (how) {
         1 => .{ 1, 0 },

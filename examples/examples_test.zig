@@ -65,7 +65,7 @@ test "the PC keyboard: 104 keys in 22.5 × 6.5 u, nothing overflowing, its legen
     // A legend sheet made over the panel (each row is a flow of its own):
     // a column a slot.
     const id = try m.makeSheet("Keyboard legends", m.panels.items[p].id);
-    const sh = m.sheets.items[m.sheetIndex(id).?];
+    const sh = m.sheets.items[m.sheetIndex(id).?].*;
     try testing.expectEqual(104, sh.dataRows().len);
     try testing.expectEqualStrings("top", sh.title(0));
     try testing.expectEqualStrings("bottom", sh.title(1));
@@ -122,7 +122,7 @@ test "the HP-15C: 39 keys and holes at 11.43 mm, ENTER over two rows, gold legen
     }
     // A legend sheet made over the keys: a row a key, white, blue and gold.
     const id = try m.makeSheet("Legends", kg.id);
-    const sh = m.sheets.items[m.sheetIndex(id).?];
+    const sh = m.sheets.items[m.sheetIndex(id).?].*;
     try testing.expectEqual(39, sh.dataRows().len);
     try testing.expectEqualStrings("$\\sqrt{x}$", sh.dataCell(0, 0));
     try testing.expectEqualStrings("A", sh.dataCell(0, 2));

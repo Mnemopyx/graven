@@ -754,7 +754,7 @@ const Namer = struct {
             rp = parts[0];
             cp = parts[1];
         } else return null;
-        const sh = &sheets[si];
+        const sh = sheets[si];
         const row = for (0..sh.dataRows().len) |i| {
             if (sheet_.model.namePartIs(sh.key(i), rp)) break i;
         } else return null;
@@ -834,7 +834,7 @@ pub fn write(a: Allocator, m: *const Model) Allocator.Error!Written {
     // Each sheet under the name it came in with (`xlsx.sheet-name`), if
     // Graven's is still that made an identifier.
     const names = try a.alloc(xlsx.formula.SheetName, m.sheets.items.len);
-    for (m.sheets.items, names) |*sh, *n| {
+    for (m.sheets.items, names) |sh, *n| {
         n.* = .{ .file = sh.name, .graven = sh.name };
         if (sh.style.get(0, 0, "xlsx.sheet-name")) |was| if (std.mem.eql(u8, try identifier(a, was), sh.name)) {
             n.file = was;
@@ -845,7 +845,7 @@ pub fn write(a: Allocator, m: *const Model) Allocator.Error!Written {
     var styles: std.ArrayList(xlsx.Style) = .empty;
     try styles.append(a, .{});
     var namer: Namer = .{ .a = a, .m = m, .files = names };
-    for (m.sheets.items, sheets, 0..) |*sh, *out, si| {
+    for (m.sheets.items, sheets, 0..) |sh, *out, si| {
         var cells: std.ArrayList(xlsx.Cell) = .empty;
         for (0..sh.gridRows()) |r| for (0..sh.gridCols()) |c| {
             const t = sh.gridCell(r, c);
@@ -918,9 +918,9 @@ pub fn write(a: Allocator, m: *const Model) Allocator.Error!Written {
     }
     // Kept elements and names, after the names formulas made claimed
     // theirs.
-    for (m.sheets.items, sheets, 0..) |*sh, *out, si| out.kept = try keptOut(a, sh, si, names, &namer.names);
+    for (m.sheets.items, sheets, 0..) |sh, *out, si| out.kept = try keptOut(a, sh, si, names, &namer.names);
     var theme: []const u8 = "";
-    for (m.sheets.items) |*sh| for (sh.facets.items) |f| if (f.depth == 0 and std.mem.eql(u8, f.name, "xlsx.theme")) if (f.get("data")) |d| if (d == .text and theme.len == 0) {
+    for (m.sheets.items) |sh| for (sh.facets.items) |f| if (f.depth == 0 and std.mem.eql(u8, f.name, "xlsx.theme")) if (f.get("data")) |d| if (d == .text and theme.len == 0) {
         theme = d.text;
     };
     return .{ .bytes = try xlsx.write(a, .{ .sheets = sheets, .styles = styles.items, .names = namer.names.items, .theme = theme }), .sheets = sheets.len, .values_only = values_only, .names = namer.names.items.len };
@@ -1163,7 +1163,7 @@ test "xlsx sheets: kept elements follow rows inserted and removed" {
     defer m.deinit();
     const in = try read(a, &m, bytes);
     for (in.grids) |g| _ = try m.addWorksheetGrid(g.name, g.cols, g.texts, g.merges, g.props, g.facets);
-    const sh = &m.sheets.items[0];
+    const sh = m.sheets.items[0];
     try sh.insertRow(a, 0, .{}, &.{}); // above B2
     try sh.removeRow(a, 3); // grid row 5, B4 before: the range's last
     const w = try write(a, &m);

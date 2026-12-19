@@ -134,7 +134,7 @@ pub fn sheetMove(dir: i32) void {
     // Enter on a function's name being typed: the name completed.
     if (dir == 9 and edit.acceptCompletion()) return;
     edit.commitDraft();
-    const sh = &doc.state.model.sheets.items[si];
+    const sh = doc.state.model.sheets.items[si];
     doc.sheet_sel.anchor = null;
     const sel = &doc.sheet_sel;
     if (dir != 11 and dir != 12 and dir != 9) tab_col = null;
@@ -201,7 +201,7 @@ pub fn sheetExtend(dir: i32) void {
         1 => end[0] = @min(end[0] + 1, sheet_max_rows - 1),
         2 => end[1] = @min(end[1] + 1, sheet_max_cols - 1),
         3 => end[1] -|= 1,
-        4...7 => end = jumpFrom(&doc.state.model.sheets.items[si], end[0], end[1], dir - 4),
+        4...7 => end = jumpFrom(doc.state.model.sheets.items[si], end[0], end[1], dir - 4),
         8 => end[1] = 0,
         else => {},
     }

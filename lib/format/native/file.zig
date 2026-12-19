@@ -600,7 +600,7 @@ test "a sheet's rows and columns keep the IDs their edits made, through undo, re
         cols: [8]@import("graven_core").Id = @splat(.none),
         fn of(md: *const Model) @This() {
             var x: @This() = .{};
-            const sh = &md.sheets.items[md.sheets.items.len - 1];
+            const sh = md.sheets.items[md.sheets.items.len - 1];
             for (0..@min(8, sh.cells.table.rows.len())) |i| x.rows[i] = sh.trackAt(.rows, i);
             for (0..@min(8, sh.cells.table.cols.len())) |i| x.cols[i] = sh.trackAt(.cols, i);
             // And what the cells hold keeps its IDs too.

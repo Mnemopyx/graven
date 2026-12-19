@@ -41,7 +41,7 @@ fn sourceStatus(sh: *const layout.model.LegendSheet) void {
 /// What kind of sheet `id` is, for its properties' heading.
 pub fn sheetKindName(id: layout.model.ObjectId) []const u8 {
     const si = doc.state.model.sheetIndex(id) orelse return "Sheet";
-    const sh = doc.state.model.sheets.items[si];
+    const sh = doc.state.model.sheets.items[si].*;
     return if (sh.data) "Worksheet" else if (sh.texts) "Text sheet" else if (sh.build != null) "Build sheet" else "Legend sheet";
 }
 
@@ -54,7 +54,7 @@ pub fn sheetProperties(id: layout.model.ObjectId) void {
     defer app.popGroup(saved_group);
     const m = &doc.state.model;
     const si = m.sheetIndex(id) orelse return;
-    const sh = m.sheets.items[si];
+    const sh = m.sheets.items[si].*;
     app.propText("Name", "{s}", .{sh.name}, 1);
     var cb: [200]u8 = undefined;
     var n: usize = 0;
@@ -303,7 +303,7 @@ fn sizeRows(sh: *const layout.model.LegendSheet) void {
 /// offers to bring it in, linked.
 fn cellColumnProperties(si: usize, ri: usize, ci: usize) void {
     const m = &doc.state.model;
-    const sh = m.sheets.items[si];
+    const sh = m.sheets.items[si].*;
     const id = sh.id;
     const cm = sh.measure(ci);
     const kinds = std.enums.values(layout.model.RefKind);
@@ -369,7 +369,7 @@ pub fn sheetViewProperties() void {
     const id = doc.sheet_sel.sheet;
     const m = &doc.state.model;
     const si = m.sheetIndex(id) orelse return;
-    const sh = m.sheets.items[si];
+    const sh = m.sheets.items[si].*;
     app.headingAs("sheet.cell", "{s}", .{sh.name}, 9700);
     sourceStatus(&sh);
     app.heading("Cell", .{}, 9740);
