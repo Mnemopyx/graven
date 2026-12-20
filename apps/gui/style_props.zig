@@ -108,7 +108,7 @@ pub fn paragraphFields(ps: *layout.model.ParagraphStyle, n: usize, ref: ?*const 
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 920 + n });
         defer row.deinit();
-        app.prop_marked = if (ref) |r| r.next != ps.next else false;
+        app.prop_marked = if (ref) |r| r.next.obj != ps.next.obj else false;
         app.propName("Next paragraph");
         const styles = doc.state.model.paragraph_styles.items;
         const a = dvui.currentWindow().arena();
@@ -117,10 +117,10 @@ pub fn paragraphFields(ps: *layout.model.ParagraphStyle, n: usize, ref: ?*const 
         var choice: usize = 0;
         for (styles, names[1..], 1..) |st, *nm, k| {
             nm.* = doc.state.model.nameOf(st);
-            if (ps.next == st.id) choice = k;
+            if (layout.model.refId(ps.next) == st.id) choice = k;
         }
         if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 920 + n })) {
-            ps.next = if (choice == 0) null else styles[choice - 1].id;
+            ps.next = if (choice == 0) .{} else layout.space_list.refTo(layout.model.ParagraphStyle, styles[choice - 1]);
             changed = true;
         }
     }
@@ -255,7 +255,7 @@ pub fn paragraphProperties(pi: Parent, ri: usize) !void {
     // The settings show for any paragraph (the owner, 2026-11-23: space
     // before and after paragraphs are to be found here): one in no style
     // that is changed gets a style of its own, made with the change.
-    const flow_default = if (m.trackFlow(pi, ri)) |fl| fl.paragraph_default else null;
+    const flow_default = if (m.trackFlow(pi, ri)) |fl| layout.model.optId(fl.paragraph_default) else null;
     var ps: layout.model.ParagraphStyle = if (current orelse flow_default) |cid| (if (m.paraStyle(cid)) |p| p.* else .{}) else .{};
     if (current) |cid| if (app.textProp("Name", m.nameOf(ps), 903)) |name| {
         _ = try app.actM(app.mergeKey(.{ "paragraph style", cid }), .renameObject, .{ ps.id, name });

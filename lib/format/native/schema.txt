@@ -296,8 +296,13 @@ expr.Marks struct
     | sub
 
 model.ParaBreak struct
-  style: ?id u128
+  style: model.Ref(space_list.ItemClass(model.ParagraphStyle,"ParagraphStyle"[0..14]))
   kind: model.ParaKind
+
+model.Ref(space_list.ItemClass(model.ParagraphStyle,"ParagraphStyle"[0..14])) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
 
 model.ParaKind enum
   | body
@@ -1550,7 +1555,7 @@ model.ParagraphStyle struct
   space_after: f64
   line_gap: f64
   tall: model.TallContent
-  next: ?id u128
+  next: model.Ref(space_list.ItemClass(model.ParagraphStyle,"ParagraphStyle"[0..14]))
   rule_above: model.ParagraphRule
   rule_below: model.ParagraphRule
 
@@ -1650,7 +1655,7 @@ root.Lab struct
 model.StyleTemplate struct
   id: id u128
   text: model.Ref(space_list.ItemClass(model.TextStyle,"TextStyle"[0..9]))
-  paragraph: ?id u128
+  paragraph: model.Ref(space_list.ItemClass(model.ParagraphStyle,"ParagraphStyle"[0..14]))
   leading: ?units.Quantity
   heading_1: model.Ref(space_list.ItemClass(model.StyleTemplate,"StyleTemplate"[0..13]))
   heading_2: model.Ref(space_list.ItemClass(model.StyleTemplate,"StyleTemplate"[0..13]))
@@ -1705,13 +1710,13 @@ model.Flow struct
   name: bytes
   order: model.IdOrder.File
   content: model.IdOrder.File
-  paragraph: ?id u128
+  paragraph: model.Ref(space_list.ItemClass(model.ParagraphStyle,"ParagraphStyle"[0..14]))
   first_kind: model.ParaKind
   indent: f64
   items: []model.Item
   sources: []root.Source
   style: model.Ref(space_list.ItemClass(model.TextStyle,"TextStyle"[0..9]))
-  paragraph_default: ?id u128
+  paragraph_default: model.Ref(space_list.ItemClass(model.ParagraphStyle,"ParagraphStyle"[0..14]))
   leading: ?units.Quantity
   template: model.Ref(space_list.ItemClass(model.StyleTemplate,"StyleTemplate"[0..13]))
   first_order: bool

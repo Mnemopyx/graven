@@ -409,7 +409,7 @@ fn headingStyled(parent: Parent, region: usize, kind: layout.model.ParaKind) !vo
         const fid = f.id;
         const para = f.paragraph_default;
         const lead = f.leading;
-        template = try doc.hist.join(m, .addStyleTemplate, .{ tname, text, para, lead });
+        template = try doc.hist.join(m, .addStyleTemplate, .{ tname, text, refId(para), lead });
         try doc.hist.join(m, .setFlowTemplate, .{ fid, template });
     }
     try doc.hist.join(m, .addHeadingStyles, .{template});

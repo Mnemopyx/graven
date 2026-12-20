@@ -1986,7 +1986,7 @@ const ParaMemo = struct {
         if (style) |st| {
             var c = st;
             c.id = .none;
-            c.next = null;
+            c.next = .{};
             h.update(std.mem.asBytes(&c));
         } else h.update("none");
         h.update(std.mem.asBytes(&first));
@@ -2729,7 +2729,7 @@ fn headingItems(a: Allocator, m: *const model.Model, parent: model.Parent, regio
     for (out) |*it| switch (it.what) {
         .paragraph => |*pb| {
             h = m.headingTemplate(f, pb.kind);
-            if (pb.style == null) if (h) |ht| {
+            if (pb.style.obj == null) if (h) |ht| {
                 pb.style = ht.paragraph;
             };
         },
@@ -2743,9 +2743,9 @@ fn headingItems(a: Allocator, m: *const model.Model, parent: model.Parent, regio
 
 /// The paragraph style flow `f`'s first paragraph is set in.
 fn firstParagraph(m: *const model.Model, f: *const model.Flow) ?model.ParaId {
-    if (f.paragraph) |p| return p;
-    if (m.headingTemplate(f, f.first_kind)) |ht| if (ht.paragraph) |p| return p;
-    return f.paragraph_default;
+    if (model.optId(f.paragraph)) |p| return p;
+    if (m.headingTemplate(f, f.first_kind)) |ht| if (model.optId(ht.paragraph)) |p| return p;
+    return model.optId(f.paragraph_default);
 }
 
 /// Places every tile and label in one parent (a workspace's content
@@ -3049,7 +3049,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
             // paragraph settings (decided 2026-11-23: a flow's style).
             // The markup its runs are in (the flow's).
             const flow_syntax: model.Markup = if (own) (if (m.trackFlow(head.parent, head.region)) |fl| fl.markup else .latex) else .latex;
-            const flow_default: ?model.ParaId = if (own) (if (m.trackFlow(head.parent, head.region)) |fl| fl.paragraph_default else null) else null;
+            const flow_default: ?model.ParaId = if (own) (if (m.trackFlow(head.parent, head.region)) |fl| model.optId(fl.paragraph_default) else null) else null;
             const flow_para: ?model.ParaId = if (own) (if (m.trackFlow(head.parent, head.region)) |fl| firstParagraph(m, fl) else null) else null;
             const fri = head.region;
             const fpi = head.parent;
@@ -3091,7 +3091,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                         if (flow_items[end].what == .tile or flow_items[end].what == .table) break :para;
                     }
                     if (end == mi) break :para;
-                    const sid: ?model.ParaId = if (mi == 0) entry.?.paragraph else flow_items[mi - 1].what.paragraph.style orelse flow_default;
+                    const sid: ?model.ParaId = if (mi == 0) entry.?.paragraph else model.optId(flow_items[mi - 1].what.paragraph.style) orelse flow_default;
                     const pst: ?model.ParagraphStyle = if (sid) |id| (if (m.paraStyle(id)) |ps| ps.* else null) else null;
                     if (pst) |st| if (st.tall == .move) break :para;
                     const first = if (mi == 0) entry.?.first_line else true;
@@ -3377,7 +3377,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                             // the next paragraph, after both paragraphs' spacing.
                             var first_line = false;
                             if (item.what == .paragraph) {
-                                const next_id = item.what.paragraph.style orelse flow_default;
+                                const next_id = model.optId(item.what.paragraph.style) orelse flow_default;
                                 const next: ?model.ParagraphStyle = if (next_id) |id| (if (m.paraStyle(id)) |ps| ps.* else null) else null;
                                 path.lead = (if (style) |st| st.space_after else 0) + (if (next) |st| st.space_before else 0);
                                 style = next;
@@ -3803,7 +3803,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                         }
                     };
                     if (k < leg_hi) {
-                        ps_id = items[k].what.paragraph.style orelse flow_default;
+                        ps_id = model.optId(items[k].what.paragraph.style) orelse flow_default;
                         starts = true;
                         p_first = k + 1;
                     }

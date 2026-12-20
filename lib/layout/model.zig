@@ -323,7 +323,7 @@ pub const ParaKind = enum {
 /// (null: its flow's, or its flow style's assignment for its kind) and
 /// its kind.
 pub const ParaBreak = struct {
-    style: ?ParaId = null,
+    style: space_list_.RefOf(ParagraphStyle) = .{},
     kind: ParaKind = .body,
 };
 
@@ -549,7 +549,7 @@ pub const ParagraphStyle = struct {
     tall: TallContent = .around,
     /// The style a new paragraph takes when Enter ends one in this style
     /// (FrameMaker's Next ¶ Tag); null: this one.
-    next: ?ParaId = null,
+    next: space_list_.RefOf(ParagraphStyle) = .{},
     /// Rules over its first line and under its last (none by default).
     rule_above: ParagraphRule = .{},
     rule_below: ParagraphRule = .{},
@@ -1393,7 +1393,7 @@ pub const Flow = struct {
     /// The paragraph style of its first paragraph (each later one takes
     /// its separator's); null for none: segments set by their track's
     /// `alignment`.
-    paragraph: ?ParaId = null,
+    paragraph: space_list_.RefOf(ParagraphStyle) = .{},
     /// The kind of its first paragraph (each later one takes its
     /// separator's).
     first_kind: ParaKind = .body,
@@ -1417,7 +1417,7 @@ pub const Flow = struct {
     /// a copy of its paragraph style) and a leading of its own (null:
     /// the template's).
     style: space_list_.RefOf(TextStyle) = .{},
-    paragraph_default: ?ParaId = null,
+    paragraph_default: space_list_.RefOf(ParagraphStyle) = .{},
     leading: ?Leading = null,
     /// The template it was copied from.
     template: space_list_.RefOf(StyleTemplate) = .{},
@@ -1545,7 +1545,7 @@ pub const StyleTemplate = struct {
     /// The text style and paragraph style it holds (the document's, kept
     /// for it), and its leading.
     text: space_list_.RefOf(TextStyle) = .{},
-    paragraph: ?ParaId = null,
+    paragraph: space_list_.RefOf(ParagraphStyle) = .{},
     leading: ?Leading = null,
     /// The flow style each heading level of a flow made from it is set
     /// in (another template: its text and paragraph styles); none: the
@@ -13421,7 +13421,7 @@ pub const Model = struct {
     pub fn ownParagraph(m: *const Model, parent: Parent, region: usize) ?ParaId {
         if (!m.firstOfFlow(parent, region)) return null;
         const f = m.trackFlow(parent, region) orelse return null;
-        return f.paragraph;
+        return optId(f.paragraph);
     }
 
     /// The new-paragraph indent of track `region`'s flow, u.
@@ -14053,11 +14053,11 @@ pub const Model = struct {
         const src = m.flows.items[fi].items.items[lo..hi];
         const sf = m.flows.items[fi];
         const kind: ParaKind = if (lo > 0 and sf.items.items[lo - 1].what == .paragraph) sf.items.items[lo - 1].what.paragraph.kind else sf.first_kind;
-        const para: ?ParaId = if (lo > 0 and sf.items.items[lo - 1].what == .paragraph) sf.items.items[lo - 1].what.paragraph.style else sf.paragraph;
+        const para: ?ParaId = if (lo > 0 and sf.items.items[lo - 1].what == .paragraph) optId(sf.items.items[lo - 1].what.paragraph.style) else optId(sf.paragraph);
         const markup = sf.markup;
         const dst = m.flows.items[ti];
         same: {
-            if (dst.markup != markup or dst.first_kind != kind or !std.meta.eql(dst.paragraph, para)) break :same;
+            if (dst.markup != markup or dst.first_kind != kind or !std.meta.eql(optId(dst.paragraph), para)) break :same;
             var n: usize = 0;
             for (src) |it| {
                 if (it.what == .tile) continue;
@@ -14078,7 +14078,7 @@ pub const Model = struct {
         dst.items = out;
         dst.markup = markup;
         dst.first_kind = kind;
-        dst.paragraph = para;
+        dst.paragraph = m.refFor(ParagraphStyle, para orelse .none);
         m.revision += 1;
     }
 
@@ -14129,7 +14129,7 @@ pub const Model = struct {
     /// not it has tracks.
     pub fn placeInFlow(m: *Model, id: ObjectId, index: ?usize, item: Item) Error!void {
         if (item.what == .tile) return error.NoSuchItem;
-        if (item.what == .paragraph) if (item.what.paragraph.style) |ps| if (m.paraIndex(ps) == null) return error.NoSuchStyle;
+        if (item.what == .paragraph) if (optId(item.what.paragraph.style)) |ps| if (m.paraIndex(ps) == null) return error.NoSuchStyle;
         const f = try m.flowById(id);
         const at = index orelse f.items.items.len;
         if (at > f.items.items.len) return error.NoSuchItem;
@@ -14174,12 +14174,12 @@ pub const Model = struct {
         while (k > 0) {
             k -= 1;
             if (f.items.items[k].what == .paragraph) {
-                f.items.items[k].what.paragraph.style = style;
+                f.items.items[k].what.paragraph.style = m.refFor(ParagraphStyle, style orelse .none);
                 m.revision += 1;
                 return;
             }
         }
-        f.paragraph = style;
+        f.paragraph = m.refFor(ParagraphStyle, style orelse .none);
         m.revision += 1;
     }
 
@@ -15793,7 +15793,7 @@ pub const Model = struct {
         if (m.styleIndex(text) == null) return error.NoSuchStyle;
         if (paragraph) |p| if (m.paraIndex(p) == null) return error.NoSuchStyle;
         const id = m.newId();
-        _ = try m.adopt("templates", .{ .id = id, .text = m.refFor(TextStyle, text), .paragraph = paragraph, .leading = leading });
+        _ = try m.adopt("templates", .{ .id = id, .text = m.refFor(TextStyle, text), .paragraph = m.refFor(ParagraphStyle, paragraph orelse .none), .leading = leading });
         try m.nameItem(m.templates.items[m.templates.items.len - 1], try m.a().dupe(u8, name));
         m.revision += 1;
         return id;
@@ -15847,7 +15847,7 @@ pub const Model = struct {
         const base = m.styleTemplate(id) orelse return error.NoSuchObject;
         const text = refId(base.text);
         if (m.styleIndex(text) == null) return error.NoSuchStyle;
-        const base_para: ParagraphStyle = if (base.paragraph) |p| (if (m.paraStyle(p)) |ps| ps.* else .{}) else .{};
+        const base_para: ParagraphStyle = if (optId(base.paragraph)) |p| (if (m.paraStyle(p)) |ps| ps.* else .{}) else .{};
         // The family its text is set in, through its bases.
         var family: ?[]const u8 = null;
         var sid = text;
@@ -15874,7 +15874,7 @@ pub const Model = struct {
             if (family) |fam| try m.setStyleFace(st, "text", .{ .family = fam, .style = "Bold" });
             var ps = base_para;
             ps.id = .none;
-            ps.next = null;
+            ps.next = .{};
             ps.first = 0;
             ps.space_before = cap * 1.2;
             ps.space_after = cap * 0.5;
@@ -15935,7 +15935,7 @@ pub const Model = struct {
             const rg = &m.regionsIn(tr.parent)[tr.region];
             if (rg.style.obj != null) rg.style = m.refFor(TextStyle, text);
         };
-        f.paragraph_default = paragraph;
+        f.paragraph_default = m.refFor(ParagraphStyle, paragraph orelse .none);
         f.leading = leading;
         f.template = m.refFor(StyleTemplate, template);
         m.revision += 1;
@@ -15951,7 +15951,7 @@ pub const Model = struct {
     /// (null: the track's).
     pub fn insertParagraph(m: *Model, parent: Parent, region: usize, index: usize, style: ?ParaId) Error!void {
         if (style) |id| if (m.paraIndex(id) == null) return error.NoSuchStyle;
-        try m.place(parent, region, index, .{ .what = .{ .paragraph = .{ .style = style } } });
+        try m.place(parent, region, index, .{ .what = .{ .paragraph = .{ .style = m.refFor(ParagraphStyle, style orelse .none) } } });
     }
 
     /// Where the paragraph holding item `index` of a track takes its
@@ -15969,8 +15969,8 @@ pub const Model = struct {
     /// The paragraph style of the paragraph holding item `index`.
     pub fn paragraphStyleAt(m: *const Model, parent: Parent, region: usize, index: usize) ?ParaId {
         const f = m.trackFlow(parent, region) orelse return null;
-        const k = m.paragraphStart(parent, region, index) orelse return f.paragraph;
-        return f.items.items[k].what.paragraph.style;
+        const k = m.paragraphStart(parent, region, index) orelse return optId(f.paragraph);
+        return optId(f.items.items[k].what.paragraph.style);
     }
 
     /// The kind of the paragraph holding item `index` of a track.
@@ -15997,8 +15997,8 @@ pub const Model = struct {
         if (style) |id| if (m.paraIndex(id) == null) return error.NoSuchStyle;
         const f = m.flowOf(parent, region);
         if (m.paragraphStart(parent, region, index)) |k| {
-            f.items.items[k].what.paragraph.style = style;
-        } else f.paragraph = style;
+            f.items.items[k].what.paragraph.style = m.refFor(ParagraphStyle, style orelse .none);
+        } else f.paragraph = m.refFor(ParagraphStyle, style orelse .none);
         m.revision += 1;
     }
 
@@ -16725,9 +16725,9 @@ pub const Model = struct {
         const items = f.items.items;
         const at_end = index >= items.len or items[index].what == .paragraph;
         if (!at_end) return here;
-        const eff = here orelse f.paragraph_default orelse return here;
-        const next = (m.paraStyle(eff) orelse return here).next orelse return here;
-        return if (next == f.paragraph_default) null else next;
+        const eff = here orelse optId(f.paragraph_default) orelse return here;
+        const next = optId((m.paraStyle(eff) orelse return here).next) orelse return here;
+        return if (next == optId(f.paragraph_default)) null else next;
     }
 
     /// Adds an empty case named `name`; its ID.
