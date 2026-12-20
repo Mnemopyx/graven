@@ -299,11 +299,16 @@ pub fn kindOfData(comptime T: type) ?Kind {
 /// Object `h` (a space or a list's item) as a gom4z binary tree (it and the objects it refers to:
 /// a sheet's formulas), for its archive entry; its types' descriptors go
 /// into `types`, the archive's one table (`writeTypes`).
-pub fn writeObject(a: Allocator, h: *Header, types: *typed.serial.binary.TypeTable) Allocator.Error![]u8 {
+/// Objects saved in other entries (`outside`, each by its number among
+/// the archive's objects) are referred to by number, never written in.
+pub fn writeObject(a: Allocator, h: *Header, types: *typed.serial.binary.TypeTable, outside: ?*const Outside) Allocator.Error![]u8 {
     var w: std.Io.Writer.Allocating = .init(a);
-    typed.serial.writeWith(registry(), a, &.{h}, &w.writer, .{ .types = types }) catch return error.OutOfMemory;
+    typed.serial.writeWith(registry(), a, &.{h}, &w.writer, .{ .types = types, .outside = outside }) catch return error.OutOfMemory;
     return w.written();
 }
+
+pub const Outside = typed.serial.Outside;
+pub const Later = typed.serial.Later;
 
 /// The archive's type table, after its spaces are written.
 pub fn writeTypes(a: Allocator, types: *const typed.serial.binary.TypeTable) Allocator.Error![]u8 {
@@ -328,13 +333,13 @@ pub fn isObject(bytes: []const u8) bool {
 /// The object an entry holds, a space or an item (`writeObject` back), made by `a` (the
 /// document's arena).
 /// The document's object for `root`, written as a gom4z tree into `types`.
-pub fn writeDocument(a: Allocator, root: model.DocumentRoot, types: *typed.serial.binary.TypeTable) Allocator.Error![]u8 {
+pub fn writeDocument(a: Allocator, root: model.DocumentRoot, types: *typed.serial.binary.TypeTable, outside: ?*const Outside) Allocator.Error![]u8 {
     const h = registry().create(a, comptime S.id(Document)) catch |e| return switch (e) {
         error.OutOfMemory => error.OutOfMemory,
         else => unreachable,
     };
     registry().partAs(Document, h).?.data = root;
-    return writeObject(a, h, types);
+    return writeObject(a, h, types, outside);
 }
 
 /// The document's own fields in object `h`, if it is the document's.
@@ -343,8 +348,10 @@ pub fn documentOf(h: *Header) ?*model.DocumentRoot {
     return &p.data;
 }
 
-pub fn readObject(a: Allocator, bytes: []const u8, types: ?*const Types) !*Header {
-    const tree = try typed.serial.readWith(registry(), a, a, bytes, .{ .types = types });
+/// References to objects in other entries go into `later`, set once
+/// every entry is read (`Later.resolve`).
+pub fn readObject(a: Allocator, bytes: []const u8, types: ?*const Types, later: ?*Later) !*Header {
+    const tree = try typed.serial.readWith(registry(), a, a, bytes, .{ .types = types, .later = later, .later_al = a });
     if (tree.roots.len != 1) return error.BadFile;
     return tree.roots[0];
 }

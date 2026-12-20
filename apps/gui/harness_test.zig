@@ -3383,3 +3383,60 @@ test "My 3D printing filaments: the filaments extension's list as an editable sh
     try std.testing.expect(m.sheetMatchesCsv(mine, wasm_widgets.extensionFile("filaments", "sheets/fdm-filaments.csv").?));
 }
 
+
+test "extensions: what each one makes is kept through saving and reopening" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    // Sheets from the fasteners and filaments extensions' resources.
+    try std.testing.expect(sheet_view.importFromExtension("fasteners", "sheets/iso-metric-coarse.csv", "Bolts") != null);
+    try std.testing.expect(sheet_view.importFromExtension("filaments", "sheets/fdm-filaments.csv", "Filaments") != null);
+    try r.frames(3);
+    // Gridfinity's geometry, a generated object on the canvas; the colour
+    // mixer's widgets in a tab of their own.
+    const grid = wasm_widgets.indexOf("gridfinity") orelse return error.NoExtension;
+    gui.showExtension(grid);
+    try r.frames(3);
+    const mixer = wasm_widgets.indexOf("colour-mixer") orelse return error.NoExtension;
+    gui.showExtension(mixer);
+    try r.frames(3);
+    try std.testing.expect(gui.extensionOpen());
+    const m = api.model();
+    const ci = m.canvasIndex().?;
+    try std.testing.expectEqual(1, m.spaces.items[ci].generated.items.len);
+    const args = try std.testing.allocator.dupe(u8, m.spaces.items[ci].generated.items[0].args);
+    defer std.testing.allocator.free(args);
+    try saveAs(&r, scratch ++ "/extensions.gnf");
+    // Read back as a file: the sheets match their sources, the generated
+    // object keeps its extension, operation and arguments.
+    const a = std.heap.c_allocator;
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, scratch ++ "/extensions.gnf", a, .unlimited);
+    defer a.free(bytes);
+    var arena: std.heap.ArenaAllocator = .init(a);
+    defer arena.deinit();
+    var back = try layout.history.openFile(a, bytes);
+    defer {
+        back.model.deinit();
+        back.history.deinit();
+    }
+    const bm = &back.model;
+    var found: usize = 0;
+    for (bm.sheets.items) |sh| {
+        if (std.mem.eql(u8, sh.name, "Bolts")) {
+            try std.testing.expect(bm.sheetMatchesCsv(sh, wasm_widgets.extensionFile("fasteners", "sheets/iso-metric-coarse.csv").?));
+            found += 1;
+        }
+        if (std.mem.eql(u8, sh.name, "Filaments")) {
+            try std.testing.expect(bm.sheetMatchesCsv(sh, wasm_widgets.extensionFile("filaments", "sheets/fdm-filaments.csv").?));
+            found += 1;
+        }
+    }
+    try std.testing.expectEqual(2, found);
+    const bci = bm.canvasIndex().?;
+    try std.testing.expectEqual(1, bm.spaces.items[bci].generated.items.len);
+    const g = bm.spaces.items[bci].generated.items[0];
+    try std.testing.expectEqualStrings("gridfinity", g.extension);
+    try std.testing.expectEqualStrings(args, g.args);
+}
