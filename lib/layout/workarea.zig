@@ -8,6 +8,7 @@
 //! may be any enclosed outline, not only a box.
 
 const std = @import("std");
+const measure = @import("measure.zig");
 const font = @import("graven_font");
 const geom = @import("graven_geom");
 const model = @import("model.zig");
@@ -167,7 +168,7 @@ test "a panel past its work area: its outline and a hole past it" {
     const plate = try m.placePanel("Plate", .{ .space = m.spaceRef(0), .w = model.measure.mm(40), .h = model.measure.mm(20) }, .{ .x = 0, .y = 0 });
     const key = try m.addPrototype("Key", .{});
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 8 }, .{ .cols = 2, .rows = 1, .pitch_x = model.measure.mm(20), .pitch_y = model.measure.mm(10) });
-    _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Holes", .prototype = m.protoRef(key), .role = .hole, .w = 6, .h = 5 });
+    _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Holes", .prototype = m.protoRef(key), .role = .hole, .w = measure.mm(6), .h = measure.mm(5) });
     _ = try m.fillGrid(.{ .panel = plate }, g, 0);
     var labels: place.Labels = .init(gpa, &faces);
     defer labels.deinit();

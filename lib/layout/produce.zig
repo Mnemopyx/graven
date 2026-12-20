@@ -12,6 +12,7 @@
 //! A panel's content is already clipped to its outline in `fab`'s steps.
 
 const std = @import("std");
+const measure = @import("measure.zig");
 const font = @import("graven_font");
 const geom = @import("graven_geom");
 const model = @import("model.zig");
@@ -121,7 +122,7 @@ pub fn part(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: us
     // A folding board (plan 8): its leaves to cut from board stock, and
     // its wrap, printed and cut.
     if (mp.part(pn.id).?.leaves and pn.folds.len > 0) {
-        const bf = try boardParts(a, pn, mp.part(pn.id).?.wrap);
+        const bf = try boardParts(a, pn, measure.mmOf(mp.part(pn.id).?.wrap));
         try files.append(a, .{ .name = try std.fmt.allocPrint(a, "{s} leaves.svg", .{name}), .data = try output.cutSvg(a, bf.leaves, bf.leaves_closed, bf.page, &.{}, cut_stroke, cut_width) });
         try files.append(a, .{ .name = try std.fmt.allocPrint(a, "{s} wrap cut.svg", .{name}), .data = try output.cutSvg(a, &.{bf.wrap}, &.{true}, bf.page, &.{}, cut_stroke, cut_width) });
         try files.append(a, .{ .name = try std.fmt.allocPrint(a, "{s} wrap print.svg", .{name}), .data = try output.printSvg(a, placed, faces, bf.page, &.{}, m.image_files.items, "#1d1d1b") });
@@ -294,12 +295,12 @@ pub fn cutPaths(a: Allocator, pieces: []const geom.Region, tabs: manufacture.Tab
         if (pts.len < 2) continue;
         var cp: CutPath = .{ .pts = pts, .closed = true };
         const total = length(pts, true);
-        if (tabs.per_piece > 0 and tabs.width > 0 and total > 2 * tabs.width * @as(f64, @floatFromInt(tabs.per_piece))) {
+        if (tabs.per_piece > 0 and measure.mmOf(tabs.width) > 0 and total > 2 * measure.mmOf(tabs.width) * @as(f64, @floatFromInt(tabs.per_piece))) {
             const ts = try a.alloc(Tab, tabs.per_piece);
             const first = std.math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) / 2;
             for (ts, 0..) |*t, k| {
                 const along = @mod(first + @as(f64, @floatFromInt(k)) * total / @as(f64, @floatFromInt(tabs.per_piece)), total);
-                t.* = .{ .at = pointAlong(pts, total, along), .along = along, .width = tabs.width };
+                t.* = .{ .at = pointAlong(pts, total, along), .along = along, .width = measure.mmOf(tabs.width) };
             }
             std.mem.sort(Tab, ts, {}, struct {
                 fn lt(_: void, x: Tab, y: Tab) bool {
@@ -807,7 +808,7 @@ pub fn bedOf(a: Allocator, m: *const model.Model, bl: manufacture.BedLayout, fdm
             mesh = (if (ri < ref_meshes.len) ref_meshes[ri] else null) orelse continue;
             mesh = try turnedMesh(a, mesh, so.turn);
         } else if (proto.depth) |d| {
-            if (!(d > 0)) continue;
+            if (!(measure.mmOf(d) > 0)) continue;
             const b = pt.body;
             var best: ?art_.Shape = null;
             var best_area: f64 = -1;
@@ -822,7 +823,7 @@ pub fn bedOf(a: Allocator, m: *const model.Model, bl: manufacture.BedLayout, fdm
                 const r = try art_.primitive(a, "body", .{ .rect = .{ .w = b.width(), .h = b.height() } }, .{});
                 break :blk try r[0].outline.transformed(a, .{ .e = b.x0, .f = b.y0 });
             };
-            mesh = try threemf.prism(a, outline, 0, d, tol);
+            mesh = try threemf.prism(a, outline, 0, measure.mmOf(d), tol);
         } else continue;
         const at = try toOrigin(a, mesh);
         const color = try pieceColour(a, m, pt.id, ref);
@@ -868,7 +869,7 @@ pub fn bedOf(a: Allocator, m: *const model.Model, bl: manufacture.BedLayout, fdm
         p.* = pieces[o];
         it.* = items[o];
     }
-    const settings: bed_.Settings = .{ .w = model.measure.mmOf(fdm.build[0]), .d = model.measure.mmOf(fdm.build[1]), .margin = bl.margin, .spacing = bl.spacing, .slots = fdm.slots };
+    const settings: bed_.Settings = .{ .w = model.measure.mmOf(fdm.build[0]), .d = model.measure.mmOf(fdm.build[1]), .margin = measure.mmOf(bl.margin), .spacing = measure.mmOf(bl.spacing), .slots = fdm.slots };
     const got = try bed_.layout(a, settings, sorted_items);
     return .{ .settings = settings, .pieces = sorted_pieces, .plates = got.plates, .skipped = got.skipped, .colours = colour_names.items };
 }

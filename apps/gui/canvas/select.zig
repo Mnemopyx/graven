@@ -179,7 +179,7 @@ pub fn featureHit(at: geom.Point) ?FeatureHit {
             const far = 1e5;
             const clip: geom.Box = if (doc.canvas_free) |cf| canvas_tracks.guideClipBox(cf.area, doc.shown_space) else .{ .x0 = -far, .x1 = far, .y0 = -far, .y1 = far };
             for (m.spaces.items[doc.shown_space].guides.items) |g| {
-                const r = g.angle * std.math.pi / 180;
+                const r = layout.model.measure.degOf(g.angle) * std.math.pi / 180;
                 const horizontal = @abs(@sin(r)) < 1e-9;
                 const vertical_line = @abs(@cos(r)) < 1e-9;
                 if (!horizontal and !vertical_line) continue;

@@ -380,10 +380,10 @@ fn place(m: *Model, loc: Loc, vertical: bool, o: f64, s: f64) void {
             var iat = m.posOf(im);
             if (vertical) {
                 iat.y = lo;
-                im.h = s;
+                im.h = model.measure.mm(s);
             } else {
                 iat.x = lo;
-                im.w = s;
+                im.w = model.measure.mm(s);
             }
             m.setPlace(im.id, iat) catch {};
         },
@@ -397,22 +397,22 @@ fn place(m: *Model, loc: Loc, vertical: bool, o: f64, s: f64) void {
             // A wrap: its bounds scale with the ink's width.
             if (fp.border.fractions()) |fr| {
                 if (vertical) {
-                    fat.y = lo - fr.y0 * fp.w;
+                    fat.y = lo - fr.y0 * model.measure.mmOf(fp.w);
                 } else {
                     const w = @max(s / @max(fr.x1 - fr.x0, 1e-9), 1e-3);
-                    if (fp.w > 0) fp.h = w * fp.h / fp.w;
-                    fp.w = w;
+                    if (model.measure.mmOf(fp.w) > 0) fp.h = model.measure.mm(w * model.measure.mmOf(fp.h) / model.measure.mmOf(fp.w));
+                    fp.w = model.measure.mm(w);
                     fat.x = lo - fr.x0 * w;
                 }
                 return;
             }
-            const ink = @max(s - 2 * fp.margin, 1e-3);
+            const ink = @max(s - 2 * model.measure.mmOf(fp.margin), 1e-3);
             if (vertical) {
-                fat.y = lo + fp.margin;
-                fp.h = ink;
+                fat.y = lo + model.measure.mmOf(fp.margin);
+                fp.h = model.measure.mm(ink);
             } else {
-                fat.x = lo + fp.margin;
-                fp.w = ink;
+                fat.x = lo + model.measure.mmOf(fp.margin);
+                fp.w = model.measure.mm(ink);
             }
         },
         .guide => {

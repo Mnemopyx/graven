@@ -211,7 +211,7 @@ pub fn xfTarget() ?struct { xf: geom.Transform, pivot: geom.Point, local: geom.A
             const po = app.parentOrigin(r.parent);
             const pv = reg.pivotAt(doc.state.model.posOf(reg));
             const p = if (reg.matrix(doc.state.model.posOf(reg))) |mx| mx.apply(pv) else pv;
-            return .{ .xf = reg.xf, .pivot = .{ .x = p.x + po.x, .y = p.y + po.y }, .local = (geom.Transform{ .rotate = reg.xf.rotate + std.math.degreesToRadians(reg.turn) }).linear() };
+            return .{ .xf = reg.xf, .pivot = .{ .x = p.x + po.x, .y = p.y + po.y }, .local = (geom.Transform{ .rotate = reg.xf.rotate + std.math.degreesToRadians(layout.model.measure.degOf(reg.turn)) }).linear() };
         },
         else => return null,
     }

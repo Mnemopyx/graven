@@ -22,6 +22,7 @@
 //! library here when first used, so a file is whole on its own.
 
 const std = @import("std");
+const measure = @import("measure.zig");
 const model = @import("model.zig");
 const process = @import("process.zig");
 const art = @import("art.zig");
@@ -253,7 +254,7 @@ pub const Part = struct {
     /// between its folds, cut from board stock) and a printed wrap, the
     /// whole panel and `wrap` mm round it to fold over the edges.
     leaves: bool = false,
-    wrap: f64 = 18,
+    wrap: measure.Length = measure.mm(18),
 };
 
 /// What an operation works on: a panel's stackup layer (by name), and the
@@ -291,8 +292,8 @@ pub const Operation = struct {
 pub const BedLayout = struct {
     sheets: []const ObjectId = &.{},
     /// Kept clear round the bed's edge, and between copies, mm.
-    margin: f64 = 5,
-    spacing: f64 = 5,
+    margin: measure.Length = measure.mm(5),
+    spacing: measure.Length = measure.mm(5),
 };
 
 /// How a booklet's sheets are bound (plan 10, the owner 2026-12-06:
@@ -332,20 +333,20 @@ pub const Join = enum {
 /// each edge it can print.
 pub const Media = struct {
     name: []const u8 = "Letter",
-    w: f64 = 215.9,
-    h: f64 = 279.4,
-    margin: f64 = 5,
+    w: measure.Length = measure.mm(215.9),
+    h: measure.Length = measure.mm(279.4),
+    margin: measure.Length = measure.mm(5),
 };
 
 /// Media sizes offered (ISO, North American, the press's SRA3).
 pub const media_sizes = [_]Media{
-    .{ .name = "Letter", .w = 215.9, .h = 279.4 },
-    .{ .name = "Legal", .w = 215.9, .h = 355.6 },
-    .{ .name = "Tabloid", .w = 279.4, .h = 431.8 },
-    .{ .name = "A5", .w = 148, .h = 210 },
-    .{ .name = "A4", .w = 210, .h = 297 },
-    .{ .name = "A3", .w = 297, .h = 420 },
-    .{ .name = "SRA3", .w = 320, .h = 450 },
+    .{ .name = "Letter", .w = measure.mm(215.9), .h = measure.mm(279.4) },
+    .{ .name = "Legal", .w = measure.mm(215.9), .h = measure.mm(355.6) },
+    .{ .name = "Tabloid", .w = measure.mm(279.4), .h = measure.mm(431.8) },
+    .{ .name = "A5", .w = measure.mm(148), .h = measure.mm(210) },
+    .{ .name = "A4", .w = measure.mm(210), .h = measure.mm(297) },
+    .{ .name = "A3", .w = measure.mm(297), .h = measure.mm(420) },
+    .{ .name = "SRA3", .w = measure.mm(320), .h = measure.mm(450) },
 };
 
 /// How the pieces are cut from a printed sheet (plan 5, the owner
@@ -394,7 +395,7 @@ pub const Imposition = struct {
     landscape: bool = false,
     method: CutMethod = .scissors,
     /// Print past each piece's edge, mm.
-    bleed: f64 = 1.5,
+    bleed: measure.Length = measure.mm(1.5),
     /// Between pieces, mm; below 0: the method's (`gutterFor`).
     gutter: f64 = -1,
     /// Pieces may turn a quarter to fit more to a sheet.
@@ -410,14 +411,14 @@ pub const Imposition = struct {
     join: Join = .overlap,
     /// How far a tile reaches under its neighbour to the right and below,
     /// mm (`join` overlap).
-    overlap: f64 = 10,
+    overlap: measure.Length = measure.mm(10),
     /// An article printed as a booklet (plan 10): its pages two to a
     /// side, bound as `binding` says; `paper` its paper's thickness, mm,
     /// for a saddle-stitched booklet's creep (inner sheets' pages moved
     /// toward the fold so the fore edges trim even).
     article: @import("space_list.zig").RefOf(model.Article) = .{},
     binding: Binding = .saddle_stitch,
-    paper: f64 = 0.1,
+    paper: measure.Length = measure.mm(0.1),
 
     /// The gutter used: its own, else none for a guillotine (cuts shared),
     /// twice the bleed for a cutter, twice the bleed and a lane for crop
@@ -426,14 +427,14 @@ pub const Imposition = struct {
         if (i.gutter >= 0) return i.gutter;
         return switch (i.method) {
             .guillotine => 0,
-            .cutter => 2 * i.bleed,
-            .scissors => 2 * i.bleed + 3,
+            .cutter => 2 * measure.mmOf(i.bleed),
+            .scissors => 2 * measure.mmOf(i.bleed) + 3,
         };
     }
 
     /// The media's size as it is used.
     pub fn size(i: Imposition) geom.Point {
-        return if (i.landscape) .{ .x = i.media.h, .y = i.media.w } else .{ .x = i.media.w, .y = i.media.h };
+        return if (i.landscape) .{ .x = measure.mmOf(i.media.h), .y = measure.mmOf(i.media.w) } else .{ .x = measure.mmOf(i.media.w), .y = measure.mmOf(i.media.h) };
     }
 };
 
@@ -443,7 +444,7 @@ pub const Imposition = struct {
 /// where they are, as well as drawn as breaks in the cut's file.
 pub const Tabs = struct {
     per_piece: u32 = 0,
-    width: f64 = 0.5,
+    width: measure.Length = measure.mm(0.5),
 };
 
 /// How a sheet printed before it is cut is registered to the cutter: the

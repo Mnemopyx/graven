@@ -171,14 +171,14 @@ pub fn projectionOn(sketch: ObjectId, f: ProjectionFace, g: layout.model.Generat
         .x = pl.x,
         .normal = pl.n,
         .mode = mode,
-        .depth = if (mode == .follow or mode == .first_hit) 1 else null,
+        .depth = if (mode == .follow or mode == .first_hit) layout.model.measure.mm(1) else null,
         .targets = if (mode == .through) (dvui.currentWindow().arena().dupe(ObjectId, &.{g.id}) catch &.{}) else &.{},
     };
 }
 
 fn projectionEql(a: layout.model.Projection, b: layout.model.Projection) bool {
     return a.sketch.obj == b.sketch.obj and std.mem.eql(f64, &a.origin, &b.origin) and std.mem.eql(f64, &a.x, &b.x) and std.mem.eql(f64, &a.normal, &b.normal) and
-        a.mode == b.mode and app.optEql(a.depth, b.depth) and a.raise == b.raise and std.mem.eql(ObjectId, a.targets, b.targets) and (a.keep == null) == (b.keep == null);
+        a.mode == b.mode and std.meta.eql(a.depth, b.depth) and a.raise == b.raise and std.mem.eql(ObjectId, a.targets, b.targets) and (a.keep == null) == (b.keep == null);
 }
 
 /// What projections keep, unless they say otherwise.
@@ -228,16 +228,16 @@ fn projectionRows(id: ObjectId, gc: *const GenCache) void {
                 const on = @backingInt(p.mode) == k;
                 if (dvui.button(@src(), mname, .{}, small.override(.{ .id_extra = k, .style = if (on) .highlight else .control })) and !on) {
                     next.mode = @fromBackingInt(@intCast(k));
-                    if (next.mode == .follow and next.depth == null) next.depth = 1;
+                    if (next.mode == .follow and next.depth == null) next.depth = layout.model.measure.mm(1);
                 }
             }
         }
         if (p.mode == .first_hit or p.mode == .follow) {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 2 } });
             defer row.deinit();
-            var depth: f64 = p.depth orelse 0;
+            var depth: f64 = if (p.depth) |x| layout.model.measure.mmOf(x) else 0;
             const te = dvui.textEntryNumber(@src(), f64, .{ .value = &depth, .min = 0, .max = 10000 }, (dvui.Options{ .gravity_y = 0.5 }).min_sizeM(4, 1));
-            if (te.enter_pressed and te.value == .Valid) next.depth = if (depth > 0) depth else if (p.mode == .follow) p.depth else null;
+            if (te.enter_pressed and te.value == .Valid) next.depth = if (depth > 0) layout.model.measure.mm(depth) else if (p.mode == .follow) p.depth else null;
             dvui.labelNoFmt(@src(), switch (p.mode) {
                 .first_hit => if (p.depth == null) "mm (through the first piece)" else "mm deep from the first shell",
                 .follow => "mm along the surface",
@@ -526,7 +526,7 @@ fn spaceKey(si: usize) u64 {
     defer arena.deinit();
     for (sp.projections.items) |p| {
         for ([_][3]f64{ p.origin, p.x, p.normal }) |v| h.update(std.mem.asBytes(&v));
-        const d: f64 = p.depth orelse std.math.inf(f64);
+        const d: f64 = if (p.depth) |x| layout.model.measure.mmOf(x) else std.math.inf(f64);
         h.update(std.mem.asBytes(&d));
         h.update(&.{ @backingInt(p.mode), @intFromBool(p.raise), @intFromBool(p.keep != null) });
         if (p.keep) |kc| h.update(std.mem.asBytes(&kc.color));
@@ -580,7 +580,7 @@ fn projectSpace(si: usize, key: u64) void {
             .single_wall => .single_wall,
             .follow => .follow,
         };
-        const r = zparades_occt.project(a, @ptrCast(solids.items), chosen, .{ .o = p.origin, .x = p.x, .n = p.normal }, fs, mode, p.depth orelse std.math.inf(f64), p.raise) catch {
+        const r = zparades_occt.project(a, @ptrCast(solids.items), chosen, .{ .o = p.origin, .x = p.x, .n = p.normal }, fs, mode, if (p.depth) |x| layout.model.measure.mmOf(x) else std.math.inf(f64), p.raise) catch {
             std.log.warn("projection {s} failed", .{doc.state.model.nameOf(p)});
             continue;
         };

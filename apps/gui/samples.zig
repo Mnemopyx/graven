@@ -82,10 +82,10 @@ pub fn projectionSample(how: []const u8) void {
         p.mode = .single_wall;
     } else if (std.mem.eql(u8, how, "first-hit")) {
         p.mode = .first_hit;
-        p.depth = 1;
+        p.depth = layout.model.measure.mm(1);
     } else if (std.mem.eql(u8, how, "follow") or std.mem.eql(u8, how, "follow-out")) {
         p.mode = .follow;
-        p.depth = 1;
+        p.depth = layout.model.measure.mm(1);
         p.raise = std.mem.eql(u8, how, "follow-out");
     }
     if (p.mode != .through) p.targets = &.{};
@@ -528,14 +528,14 @@ pub fn loadPiecesSample() void {
         .widths = &.{1},
         .heights = &.{1},
         .colours = body,
-        .depth = 7,
+        .depth = layout.model.measure.mm(7),
     }}) catch return;
     const tower = app.act(.addPrototype, .{"Orbital tower", layout.model.PrototypeSpec{
         .unit = 12,
         .widths = &.{1},
         .heights = &.{2},
         .colours = body,
-        .depth = 10,
+        .depth = layout.model.measure.mm(10),
     }}) catch return;
     const Col = struct {
         pub fn of(sid: layout.model.ObjectId, name: []const u8) ?usize {
@@ -621,7 +621,7 @@ pub fn loadRulebookSample() void {
     if (app.act(.addProcess, .{layout.model.process.builtin("Generic office inkjet printer").?})) |printer| {
         if (!app.starter_unfinished) _ = app.act(.addPlan, .{manufacture.Plan{
             .name = "Print the rulebook",
-            .operations = &.{.{ .name = "Print", .process = doc.state.model.refFor(layout.model.Process, printer), .impose = .{ .article = doc.state.model.refFor(layout.model.Article, id), .media = .{ .name = "A4", .w = 210, .h = 297 }, .landscape = true, .backs = .short_edge } }},
+            .operations = &.{.{ .name = "Print", .process = doc.state.model.refFor(layout.model.Process, printer), .impose = .{ .article = doc.state.model.refFor(layout.model.Article, id), .media = .{ .name = "A4", .w = layout.model.measure.mm(210), .h = layout.model.measure.mm(297) }, .landscape = true, .backs = .short_edge } }},
         }}) catch {};
     } else |_| {}
     if (m.overviewOf(id)) |ov| {
@@ -1213,7 +1213,7 @@ pub fn loadGridFillSample() void {
     const proto = app.act(.addPrototype, .{"Cell", layout.model.PrototypeSpec{}}) catch return;
     const hex = app.act(.addShapeSketch, .{layout.model.ShapeSketch.hexagon}) catch return;
     const w = side - 1.2;
-    _ = app.act(.addStamp, .{ layout.model.Parent{ .panel = pi }, gi, layout.model.Stamp{ .name = "Cells", .prototype = doc.state.model.protoRef(proto), .role = .hole, .w = w, .h = w * 2 / @sqrt(3.0), .sketch = layout.space_list.refTo(layout.model.SketchItem, doc.state.model.sketches.items[hex]) } }) catch return;
+    _ = app.act(.addStamp, .{ layout.model.Parent{ .panel = pi }, gi, layout.model.Stamp{ .name = "Cells", .prototype = doc.state.model.protoRef(proto), .role = .hole, .w = layout.model.measure.mm(w), .h = layout.model.measure.mm(w * 2 / @sqrt(3.0)), .sketch = layout.space_list.refTo(layout.model.SketchItem, doc.state.model.sketches.items[hex]) } }) catch return;
     _ = app.act(.fillGrid, .{ layout.model.Parent{ .panel = pi }, gi, @as(usize, 0) }) catch {};
     doc.state.context = .{ .grid = .{ .parent = .{ .panel = pi }, .index = gi } };
     // GRAVEN_FILL_MARGIN=mm: the fill's margin changed after (corners
@@ -1310,7 +1310,7 @@ pub fn loadHexTilesSample() void {
         .parts = &.{.{ .panel = doc.state.model.refFor(layout.model.Panel, pid), .material = doc.state.model.refFor(layout.model.manufacture.DocMaterial, mat) }},
         .operations = &.{
             .{ .name = "Print", .process = doc.state.model.refFor(layout.model.Process, printer), .targets = &.{.{ .panel = doc.state.model.refFor(layout.model.Panel, pid), .layer = "Print" }} },
-            .{ .name = "Cut", .process = doc.state.model.refFor(layout.model.Process, cutter), .targets = &.{.{ .panel = doc.state.model.refFor(layout.model.Panel, pid), .layer = "Pieces" }}, .tabs = .{ .per_piece = 2, .width = 0.6 } },
+            .{ .name = "Cut", .process = doc.state.model.refFor(layout.model.Process, cutter), .targets = &.{.{ .panel = doc.state.model.refFor(layout.model.Panel, pid), .layer = "Pieces" }}, .tabs = .{ .per_piece = 2, .width = layout.model.measure.mm(0.6) } },
         },
     }}) catch {};
     doc.hist.snapshot(m) catch {};
@@ -1622,7 +1622,7 @@ pub fn loadSketchPanelSample() void {
         if (g.kind == .segment) _ = app.act(.setInk, .{ index, @as(u32, @intCast(gi)), true }) catch {};
     }
     // The ring in a dashed pen.
-    if (app.act(.addStrokeStyle, .{ "Dashed", layout.figure.Stroke{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = 0.4, .cap = .round, .join = .round, .dash = &.{ 1.2, 1.2 } } })) |id| {
+    if (app.act(.addStrokeStyle, .{ "Dashed", layout.figure.Stroke{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = layout.model.measure.mm(0.4), .cap = .round, .join = .round, .dash = &.{ 1.2, 1.2 } } })) |id| {
         _ = app.act(.setCurrentStroke, .{id}) catch {};
     } else |_| {}
     _ = app.act(.setInk, .{ index, ring, true }) catch {};
@@ -1758,10 +1758,10 @@ pub fn loadFaultsSample() void {
     const rr = app.act(.addShapeSketch, .{layout.model.ShapeSketch.rounded_rectangle}) catch return;
     const sk = m.sketches.items[rr].id;
     const top = m.addGrid(.{ .panel = pi }, .{ .x = 14, .y = 28 }, .{ .cols = 4, .rows = 1, .pitch_x = layout.model.measure.mm(14), .pitch_y = layout.model.measure.mm(12) }) catch return;
-    _ = m.addStamp(.{ .panel = pi }, top, .{ .name = "Holes", .prototype = m.protoRef(key), .role = .hole, .w = 9.5, .h = 8.5, .sketch = m.refFor(layout.model.SketchItem, sk), .params = &.{.{ .name = "r", .value = 4.5 }} }) catch return;
+    _ = m.addStamp(.{ .panel = pi }, top, .{ .name = "Holes", .prototype = m.protoRef(key), .role = .hole, .w = layout.model.measure.mm(9.5), .h = layout.model.measure.mm(8.5), .sketch = m.refFor(layout.model.SketchItem, sk), .params = &.{.{ .name = "r", .value = 4.5 }} }) catch return;
     _ = m.fillGrid(.{ .panel = pi }, top, 0) catch return;
     const low = m.addGrid(.{ .panel = pi }, .{ .x = 14, .y = 12 }, .{ .cols = 5, .rows = 1, .pitch_x = layout.model.measure.mm(9), .pitch_y = layout.model.measure.mm(12) }) catch return;
-    _ = m.addStamp(.{ .panel = pi }, low, .{ .name = "Holes", .prototype = m.protoRef(key), .role = .hole, .w = 9.5, .h = 8.5, .sketch = m.refFor(layout.model.SketchItem, sk), .params = &.{.{ .name = "r", .value = 2 }} }) catch return;
+    _ = m.addStamp(.{ .panel = pi }, low, .{ .name = "Holes", .prototype = m.protoRef(key), .role = .hole, .w = layout.model.measure.mm(9.5), .h = layout.model.measure.mm(8.5), .sketch = m.refFor(layout.model.SketchItem, sk), .params = &.{.{ .name = "r", .value = 2 }} }) catch return;
     _ = m.fillGrid(.{ .panel = pi }, low, 0) catch return;
     doc.hist.snapshot(m) catch {};
     doc.state.context = .{ .panel = pi };
@@ -1796,7 +1796,7 @@ pub fn loadSequenceSample() void {
         },
     }) catch return;
     const g = m.addGrid(.{ .panel = pi }, .{ .x = 15, .y = 50 }, .{ .cols = 3, .rows = 2, .pitch_x = layout.model.measure.mm(14), .pitch_y = layout.model.measure.mm(14) }) catch return;
-    _ = m.addStamp(.{ .panel = pi }, g, .{ .name = "Buttons", .prototype = m.protoRef(p), .w = 12, .h = 12 }) catch return;
+    _ = m.addStamp(.{ .panel = pi }, g, .{ .name = "Buttons", .prototype = m.protoRef(p), .w = layout.model.measure.mm(12), .h = layout.model.measure.mm(12) }) catch return;
     _ = m.fillGrid(.{ .panel = pi }, g, 0) catch return;
     // A track below: a blank after the first takes no number.
     const ri = m.addRegion(.{ .panel = pi }, "Row1", .{ .length = layout.model.measure.mm(5 * 12), .depth = layout.model.measure.mm(1 * 12), .u = layout.model.measure.mm(12), .kind = .track, .prototype = m.protoRef(p) }, .{ .x = 8, .y = 20 }) catch return;

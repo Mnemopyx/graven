@@ -11,6 +11,7 @@
 
 const fonts = @import("fonts.zig");
 const std = @import("std");
+const measure = @import("measure.zig");
 const font = @import("graven_font");
 const rendering = @import("render.zig");
 const glyphic = @import("graven_glyphic");
@@ -328,7 +329,7 @@ pub const PlacedRule = struct {
 fn ruleInk(a: Allocator, m: *const Model, rule: model.ParagraphRule, y: f64, x0: f64, x1: f64) Allocator.Error!?struct { box: Box, shapes: []const art.Shape } {
     const i = m.strokeStyleIndex(refId(rule.pen)) orelse return null;
     const pen = m.stroke_styles.items[i].stroke;
-    const width = if (rule.weight) |w| w.resolve(pen.width) orelse pen.width else pen.width;
+    const width = if (rule.weight) |w| w.resolve(measure.mmOf(pen.width)) orelse measure.mmOf(pen.width) else measure.mmOf(pen.width);
     if (!(x1 > x0) or !(width > 0)) return null;
     const pts = try a.dupe(Point, &.{ .{ .x = x0, .y = y }, .{ .x = x1, .y = y } });
     var lines: std.ArrayList(geom.stroke.Polyline) = .empty;
@@ -346,12 +347,12 @@ fn ruleInk(a: Allocator, m: *const Model, rule: model.ParagraphRule, y: f64, x0:
 fn penLine(a: Allocator, m: *const Model, pen_id: model.ObjectId, p0: Point, p1: Point) Allocator.Error!?art.Shape {
     const i = m.strokeStyleIndex(pen_id) orelse return null;
     const pen = m.stroke_styles.items[i].stroke;
-    if (!(pen.width > 0) or (p0.x == p1.x and p0.y == p1.y)) return null;
+    if (!(measure.mmOf(pen.width) > 0) or (p0.x == p1.x and p0.y == p1.y)) return null;
     const pts = try a.dupe(Point, &.{ p0, p1 });
     var lines: std.ArrayList(geom.stroke.Polyline) = .empty;
     const line: geom.stroke.Polyline = .{ .pts = pts, .closed = false };
     if (pen.dash.len == 0) try lines.append(a, line) else try geom.stroke.dashed(a, line, pen.dash, pen.dash_offset, &lines);
-    const o = try geom.stroke.stroke(a, lines.items, .{ .width = pen.width, .cap = pen.cap, .join = pen.join, .miter_limit = pen.miter_limit }, model.figure_tolerance);
+    const o = try geom.stroke.stroke(a, lines.items, .{ .width = measure.mmOf(pen.width), .cap = pen.cap, .join = pen.join, .miter_limit = pen.miter_limit }, model.figure_tolerance);
     if (o.wires.len == 0) return null;
     return .{ .name = "rule", .outline = o, .paint = .{ .fill = .{ .solid = pen.color }, .pen = true } };
 }
@@ -540,7 +541,7 @@ fn tileTableGrid(a: Allocator, m: *const Model, labels: *Labels, tile: TileId, p
         if (cell.table != t.id) continue;
         try cells.append(a, .{ .row = cell.row, .col = cell.col, .style = tt.style, .items = try trackItems(a, m, tile, tt.*) });
     }
-    return tableGrid(a, labels, t.columns, t.columns.len, t.rows, t.rows.len, t.padding, t.place.inset.inset(face), cells.items);
+    return tableGrid(a, labels, t.columns, t.columns.len, t.rows, t.rows.len, measure.mmOf(t.padding), t.place.inset.inset(face), cells.items);
 }
 
 /// Table rules over grid `g`, in `t`'s pen and as its rules say.
@@ -617,7 +618,7 @@ pub const FlowTableLaid = struct {
 pub fn layFlowTable(a: Allocator, labels: *Labels, t: model.FlowTable, style: StyleId, header_style: StyleId, syntax: model.Markup, x0: f64, x1: f64, top: f64) Allocator.Error!FlowTableLaid {
     const ncols: usize = t.cols;
     const nrows = t.rows();
-    const grid = try tableGrid(a, labels, t.columns, ncols, &.{}, 0, t.padding, .{ .x0 = x0, .x1 = x1, .y0 = top - 1e6, .y1 = top }, &.{});
+    const grid = try tableGrid(a, labels, t.columns, ncols, &.{}, 0, measure.mmOf(t.padding), .{ .x0 = x0, .x1 = x1, .y0 = top - 1e6, .y1 = top }, &.{});
     const xs = grid.xs;
     const ys = try a.alloc(f64, nrows + 1);
     ys[0] = top;
@@ -633,7 +634,7 @@ pub fn layFlowTable(a: Allocator, labels: *Labels, t: model.FlowTable, style: St
         const row_first = words.items.len;
         for (0..ncols) |c| {
             const text = t.cell(r, c);
-            const inner = @max(1e-3, xs[c + 1] - xs[c] - 2 * pad);
+            const inner = @max(1e-3, xs[c + 1] - xs[c] - 2 * measure.mmOf(pad));
             const cell_first = words.items.len;
             var line: usize = 0;
             var x: f64 = 0;
@@ -665,18 +666,18 @@ pub fn layFlowTable(a: Allocator, labels: *Labels, t: model.FlowTable, style: St
                     line_first = words.items.len;
                 }
                 if (x > 0) x += space;
-                try words.append(a, .{ .render = rd, .style = st, .cell = @intCast(r * ncols + c), .from = @intCast(from), .len = @intCast(word.len), .x = xs[c] + pad + x, .band = .{ .x0 = 0, .x1 = 0, .y0 = @floatFromInt(line), .y1 = 0 } });
+                try words.append(a, .{ .render = rd, .style = st, .cell = @intCast(r * ncols + c), .from = @intCast(from), .len = @intCast(word.len), .x = xs[c] + measure.mmOf(pad) + x, .band = .{ .x0 = 0, .x1 = 0, .y0 = @floatFromInt(line), .y1 = 0 } });
                 x += w;
             }
             CellLine.finish(words.items[line_first..], x, inner, alignment);
             if (words.items.len > cell_first) row_lines = @max(row_lines, line + 1);
         }
-        const h = @as(f64, @floatFromInt(row_lines)) * pitch + 2 * pad;
+        const h = @as(f64, @floatFromInt(row_lines)) * pitch + 2 * measure.mmOf(pad);
         ys[r + 1] = ys[r] - h;
         // Each word's line as a band of the pitch, from the row's top.
         for (words.items[row_first..]) |*w| {
             const ln: f64 = w.band.y0;
-            const y1 = ys[r] - pad - ln * pitch;
+            const y1 = ys[r] - measure.mmOf(pad) - ln * pitch;
             w.band = .{ .x0 = xs[0], .x1 = xs[ncols], .y0 = y1 - pitch, .y1 = y1 };
         }
     }
@@ -730,8 +731,8 @@ fn flowTableStyle(items: []const model.Item, index: usize, fallback: StyleId) St
 
 /// Canvas table `t`'s grid.
 fn canvasTableGrid(a: Allocator, labels: *Labels, t: model.CanvasTable, origin: geom.Point, cells: []const GridCell, cols: usize, rows: usize) Allocator.Error!TableGrid {
-    const box: Box = .{ .x0 = origin.x, .x1 = origin.x + t.width, .y0 = origin.y - 1e6, .y1 = origin.y };
-    return tableGrid(a, labels, t.table.columns, cols, t.table.rows, rows, t.table.padding, box, cells);
+    const box: Box = .{ .x0 = origin.x, .x1 = origin.x + measure.mmOf(t.width), .y0 = origin.y - 1e6, .y1 = origin.y };
+    return tableGrid(a, labels, t.table.columns, cols, t.table.rows, rows, measure.mmOf(t.table.padding), box, cells);
 }
 
 /// Tile `tile`'s tables' rules, in their pens.
@@ -2279,7 +2280,7 @@ fn tileRegions(a: Allocator, m: *const Model, labels: *Labels, tiles: []const Pl
                 const g = grids[ti];
                 if (cell.col + 1 >= g.xs.len or cell.row + 1 >= g.ys.len) continue;
                 const pad = proto.tables[ti].padding;
-                break :cb Box{ .x0 = g.xs[cell.col] + pad, .x1 = g.xs[cell.col + 1] - pad, .y0 = g.ys[cell.row + 1] + pad, .y1 = g.ys[cell.row] - pad };
+                break :cb Box{ .x0 = g.xs[cell.col] + measure.mmOf(pad), .x1 = g.xs[cell.col + 1] - measure.mmOf(pad), .y0 = g.ys[cell.row + 1] + measure.mmOf(pad), .y1 = g.ys[cell.row] - measure.mmOf(pad) };
             } else tt.place.inset.inset(pt.face);
             if (!(box.width() > 0 and box.height() > 0)) continue;
             const ctx = labels.context(refId(tt.style));
@@ -2335,7 +2336,7 @@ fn canvasTableRegions(a: Allocator, m: *const Model, labels: *Labels, parent: mo
         const pad = t.table.padding;
         for (got.cells, 0..) |cell, k| {
             if (cell.items.len == 0) continue;
-            const box: Box = .{ .x0 = g.xs[cell.col] + pad, .x1 = g.xs[cell.col + 1] - pad, .y0 = g.ys[cell.row + 1] + pad, .y1 = g.ys[cell.row] - pad };
+            const box: Box = .{ .x0 = g.xs[cell.col] + measure.mmOf(pad), .x1 = g.xs[cell.col + 1] - measure.mmOf(pad), .y0 = g.ys[cell.row + 1] + measure.mmOf(pad), .y1 = g.ys[cell.row] - measure.mmOf(pad) };
             if (!(box.width() > 0 and box.height() > 0)) continue;
             const alignment: model.Align = if (cell.col < t.alignments.len) t.alignments[cell.col] else if (cell.col == 0) .start else .end;
             try out_at.append(a, .{ .x = box.x0, .y = box.y1 });
@@ -4967,7 +4968,7 @@ test "a grid stamp drawn from a ready-made sketch: each hole is the sketch solve
     const key = try m.addPrototype("Key", .{});
     const rr = try m.addShapeSketch(.rounded_rectangle);
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 15 }, .{ .cols = 3, .rows = 1, .pitch_x = model.measure.mm(15), .pitch_y = model.measure.mm(12) });
-    _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Holes", .prototype = m.protoRef(key), .role = .hole, .w = 9.5, .h = 8.5, .sketch = @import("space_list.zig").refTo(model.SketchItem, m.sketches.items[rr]), .params = &.{.{ .name = "r", .value = 2 }} });
+    _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Holes", .prototype = m.protoRef(key), .role = .hole, .w = measure.mm(9.5), .h = measure.mm(8.5), .sketch = @import("space_list.zig").refTo(model.SketchItem, m.sketches.items[rr]), .params = &.{.{ .name = "r", .value = 2 }} });
     _ = try m.fillGrid(.{ .panel = plate }, g, 0);
     var labels: Labels = .init(gpa, &faces);
     defer labels.deinit();
@@ -5025,7 +5026,7 @@ test "a hole's sketch solved inside out is flagged, with why; overlapping holes 
     const rr = try m.addShapeSketch(.rounded_rectangle);
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 15 }, .{ .cols = 3, .rows = 1, .pitch_x = model.measure.mm(15), .pitch_y = model.measure.mm(12) });
     // A radius over half the height (8.5 / 2): the sides cross.
-    _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Holes", .prototype = m.protoRef(key), .role = .hole, .w = 9.5, .h = 8.5, .sketch = @import("space_list.zig").refTo(model.SketchItem, m.sketches.items[rr]), .params = &.{.{ .name = "r", .value = 4.5 }} });
+    _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Holes", .prototype = m.protoRef(key), .role = .hole, .w = measure.mm(9.5), .h = measure.mm(8.5), .sketch = @import("space_list.zig").refTo(model.SketchItem, m.sketches.items[rr]), .params = &.{.{ .name = "r", .value = 4.5 }} });
     _ = try m.fillGrid(.{ .panel = plate }, g, 0);
     var labels: Labels = .init(gpa, &faces);
     defer labels.deinit();
@@ -5264,7 +5265,7 @@ test "a prototype table: its cells take the piece's row by column name, rows as 
     const rows = try m.addTracks(.{ .panel = p }, .{ .name = "Deck", .origin = .{ .x = 10, .y = 280 }, .style = body, .count = 1, .length = 2, .pitch = 88 });
     const deck = m.trackFlow(.{ .panel = p }, rows).?.id;
     const card = try m.addPrototype("Card", .{ .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .tracks = &.{.{ .name = "title", .style = m.refFor(model.TextStyle, body) }} });
-    const pen = try m.addStrokeStyle("Rule", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = 0.25 });
+    const pen = try m.addStrokeStyle("Rule", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = measure.mm(0.25) });
     const tid = try m.addPrototypeTable(card, "Rent", .{ .left = model.measure.mm(4), .right = model.measure.mm(4), .top = model.measure.mm(20), .bottom = model.measure.mm(4) }, &.{ .{}, .{ .width = 15 } }, 2, body, &.{ "", "", "label 2", "rent 2" }, pen);
     try testing.expectEqual(1, m.proto(card).tables.len);
     try testing.expectEqual(5, m.proto(card).tracks.items.len);
@@ -5343,7 +5344,7 @@ test "a canvas table mirrors a sheet range: a header of column names, rows growi
         try m.setSheetCell(id, r, 2, "60");
     }
     try m.syncSheets();
-    const pen = try m.addStrokeStyle("Rule", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = 0.25 });
+    const pen = try m.addStrokeStyle("Rule", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = measure.mm(0.25) });
     const pi = p;
     const t = try m.addCanvasTable(.{ .panel = pi }, "Prices", .{ .x = 20, .y = 150 }, 80, id, body, pen);
     var to = m.tablesIn(.{ .panel = pi })[0].*;

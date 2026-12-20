@@ -5,6 +5,7 @@ const font = @import("graven_font");
 const place = @import("graven_layout").place;
 const art = @import("graven_layout").art;
 const figure = @import("graven_layout").figure;
+const measure = @import("graven_layout").model.measure;
 const model = @import("graven_layout").model;
 
 const geom = @import("graven_geom");
@@ -268,8 +269,8 @@ pub fn figureSvg(gpa: std.mem.Allocator, f: figure.Figure, opts: FigureSvgOption
             try w.writeAll("\"/>\n");
         }
         if (p.stroke) |st| {
-            if (!(st.width > 0)) continue;
-            try w.print("<path fill=\"none\" stroke=\"{s}\" stroke-width=\"{d}\" stroke-linecap=\"{s}\" stroke-linejoin=\"{s}\"", .{ try colour(&b0, st.color), st.width, @tagName(st.cap), @tagName(st.join) });
+            if (!(measure.mmOf(st.width) > 0)) continue;
+            try w.print("<path fill=\"none\" stroke=\"{s}\" stroke-width=\"{d}\" stroke-linecap=\"{s}\" stroke-linejoin=\"{s}\"", .{ try colour(&b0, st.color), measure.mmOf(st.width), @tagName(st.cap), @tagName(st.join) });
             if (st.join == .miter) try w.print(" stroke-miterlimit=\"{d}\"", .{st.miter_limit});
             if (st.dash.len > 0) {
                 try w.writeAll(" stroke-dasharray=\"");
@@ -582,7 +583,7 @@ test "figureSvg: centrelines carry the pen; outlined, the pen's area" {
     const testing = std.testing;
     const segs = [_]geom.Segment{.{ .line = .{ .{ .x = 0, .y = 0 }, .{ .x = 10, .y = 0 } } }};
     const subs = [_]figure.Subpath{.{ .segments = &segs }};
-    const paths = [_]figure.Path{.{ .subpaths = &subs, .stroke = .{ .color = .{ .r = 255, .g = 0, .b = 0 }, .width = 0.5, .cap = .round, .dash = &.{ 2, 1 } } }};
+    const paths = [_]figure.Path{.{ .subpaths = &subs, .stroke = .{ .color = .{ .r = 255, .g = 0, .b = 0 }, .width = measure.mm(0.5), .cap = .round, .dash = &.{ 2, 1 } } }};
     const f: figure.Figure = .{ .paths = &paths };
     const c = try figureSvg(testing.allocator, f, .{ .title = "a<b" });
     defer testing.allocator.free(c);

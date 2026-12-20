@@ -131,15 +131,15 @@ pub fn imageProperties(space: usize, index: usize) !void {
     defer app.popGroup(saved_group);
     const im = imageAt(space, index) orelse return;
     app.propText("Name", "{s}", .{doc.state.model.nameOf(im)}, 1);
-    if (canvas_layers.layerChoice(space, doc.state.model.layerOf(space, im.id), 2)) |l| try app.act(.setImage, .{ space, index, doc.state.model.posOf(im), im.w, l });
+    if (canvas_layers.layerChoice(space, doc.state.model.layerOf(space, im.id), 2)) |l| try app.act(.setImage, .{ space, index, doc.state.model.posOf(im), layout.model.measure.mmOf(im.w), l });
     app.propText("Place", "({d:.1}, {d:.1}) mm", .{ doc.state.model.posOf(im).x, doc.state.model.posOf(im).y }, 3);
     var buf: [32]u8 = undefined;
-    if (app.sizesProp("Width, mm", std.fmt.bufPrint(&buf, "{d:.2}", .{im.w}) catch "", 4)) |list| if (list.len == 1) {
+    if (app.sizesProp("Width, mm", std.fmt.bufPrint(&buf, "{d:.2}", .{layout.model.measure.mmOf(im.w)}) catch "", 4)) |list| if (list.len == 1) {
         app.act(.setImage, .{ space, index, doc.state.model.posOf(im), list[0], doc.state.model.layerOf(space, im.id) }) catch {
             app.tell("A width must be more than 0. ");
         };
     };
-    app.propText("Height", "{d:.2} mm (keeps its proportions)", .{im.h}, 5);
+    app.propText("Height", "{d:.2} mm (keeps its proportions)", .{layout.model.measure.mmOf(im.h)}, 5);
     app.propText("Resolution", "{d:.0} dpi at this size", .{im.dpi()}, 7);
     app.propText("Moves", "{s}", .{"arrow keys, 1 mm"}, 8);
     if (doc.state.model.spaces.items[space].layerIndex(doc.state.model.layerOf(space, im.id))) |li| canvas_layers.layerFlags(space, li, 9);
@@ -188,7 +188,7 @@ pub fn moveImageKey(code: dvui.enums.Key) bool {
         .right => .{ .x = canvas_events.nudge_mm, .y = 0 },
         else => return false,
     };
-    app.actM(app.mergeKey(.{ "moveImageKey", doc.state.context }), .setImage, .{ c.space, c.index, .{ .x = doc.state.model.posOf(im).x + d.x, .y = doc.state.model.posOf(im).y + d.y }, im.w, doc.state.model.layerOf(c.space, im.id) }) catch return false;
+    app.actM(app.mergeKey(.{ "moveImageKey", doc.state.context }), .setImage, .{ c.space, c.index, .{ .x = doc.state.model.posOf(im).x + d.x, .y = doc.state.model.posOf(im).y + d.y }, layout.model.measure.mmOf(im.w), doc.state.model.layerOf(c.space, im.id) }) catch return false;
     return true;
 }
 

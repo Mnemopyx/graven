@@ -387,7 +387,7 @@ pub fn drawConstructionPreview(area: dvui.Rect.Physical) void {
     const ns = dvui.windowNaturalScale();
     var angle = layout.model.lineAngle(p0, m);
     if (shiftHeld()) angle = @round(angle / 15) * 15;
-    const g: layout.model.Guide = .{ .angle = angle };
+    const g: layout.model.Guide = .{ .angle = layout.model.measure.deg(angle) };
     const seg = g.clip(p0, guideClipBox(area, doc.shown_space)) orelse return;
     construction_style.line(&.{ doc.state.view.toPx(area, seg[0]), doc.state.view.toPx(area, seg[1]) }, app.colors.construction, ns);
     construction_style.point(doc.state.view.toPx(area, p0), app.colors.construction, 5);
@@ -427,11 +427,11 @@ pub fn guideProperties(space: usize, index: usize) void {
     const g = doc.state.model.spaces.items[space].guides.items[index];
     const g_at = doc.state.model.placeOf(g.id);
     app.propText("Name", "{s}", .{doc.state.model.nameOf(g)}, 1);
-    if (canvas_grids.numberProp("Through across, mm", g_at.x, -1e6, 1e6, 2)) |v| app.actM(app.mergeKey(.{ "guide", g.id }), .setGuide, .{ space, index, geom.Point{ .x = v, .y = g_at.y }, g.angle, g.lock }) catch {};
-    if (canvas_grids.numberProp("Through up, mm", g_at.y, -1e6, 1e6, 3)) |v| app.actM(app.mergeKey(.{ "guide", g.id }), .setGuide, .{ space, index, geom.Point{ .x = g_at.x, .y = v }, g.angle, g.lock }) catch {};
+    if (canvas_grids.measureProp("Through across, mm", g_at.x, -1e6, 1e6, 2)) |v| app.actM(app.mergeKey(.{ "guide", g.id }), .setGuide, .{ space, index, geom.Point{ .x = v, .y = g_at.y }, layout.model.measure.degOf(g.angle), g.lock }) catch {};
+    if (canvas_grids.measureProp("Through up, mm", g_at.y, -1e6, 1e6, 3)) |v| app.actM(app.mergeKey(.{ "guide", g.id }), .setGuide, .{ space, index, geom.Point{ .x = g_at.x, .y = v }, layout.model.measure.degOf(g.angle), g.lock }) catch {};
     if (g.lock == .free) {
-        if (canvas_grids.numberProp("Angle, °", g.angle, -360, 360, 4)) |v| app.actM(app.mergeKey(.{ "guide", g.id }), .setGuide, .{ space, index, g_at, v, g.lock }) catch {};
-    } else app.propText("Angle, °", "{d:.2}", .{g.angle}, 4);
+        if (canvas_grids.measureProp("Angle, °", g.angle, -360, 360, 4)) |v| app.actM(app.mergeKey(.{ "guide", g.id }), .setGuide, .{ space, index, g_at, layout.model.measure.degOf(v), g.lock }) catch {};
+    } else app.propText("Angle, °", "{d:.2}", .{layout.model.measure.degOf(g.angle)}, 4);
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 5 });
         defer row.deinit();
@@ -439,7 +439,7 @@ pub fn guideProperties(space: usize, index: usize) void {
         const names = [_][]const u8{ "free", "its angle", "horizontal", "vertical" };
         var c: usize = @backingInt(g.lock);
         if (app.tdropdown(@src(), &names, .{ .choice = &c }, .{}, .{ .expand = .horizontal }) and c != @backingInt(g.lock)) {
-            app.actM(app.mergeKey(.{ "guide lock", g.id }), .setGuide, .{ space, index, g_at, g.angle, @as(layout.model.GuideLock, @fromBackingInt(@intCast(c))) }) catch {};
+            app.actM(app.mergeKey(.{ "guide lock", g.id }), .setGuide, .{ space, index, g_at, layout.model.measure.degOf(g.angle), @as(layout.model.GuideLock, @fromBackingInt(@intCast(c))) }) catch {};
         }
     }
     app.keyButton(@src(), "remove", 0, .{ .expand = .horizontal, .id_extra = 6, .margin = .{ .y = 6 }, .tag = "guide.remove" });
@@ -627,7 +627,7 @@ fn eachBoundary(k: anytype) void {
         if (!canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, fp.id))) continue;
         const b = fp.box(doc.state.model.posOf(fp));
         const bd = (if (fp.border.fractions() != null)
-            Boundary.outline(a, fp.border.outline(a, fp.inkBox(doc.state.model.posOf(fp)), fp.margin) catch continue, tol, .{ .x = 0, .y = 0 })
+            Boundary.outline(a, fp.border.outline(a, fp.inkBox(doc.state.model.posOf(fp)), layout.model.measure.mmOf(fp.margin)) catch continue, tol, .{ .x = 0, .y = 0 })
         else
             Boundary.box(a, b)) catch continue;
         k.consider(.{ .figure_place = .{ .space = doc.shown_space, .index = fk, .box = b } }, bd, false);

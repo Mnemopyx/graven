@@ -134,7 +134,7 @@ model.TileRegion struct
   kind: model.TileRegion.Kind
   direction: f64
   rotation: f64
-  turn: f64
+  turn: units.Quantity.File
   xf: curve.Transform
   pivot: ?curve.Point
   shift: curve.Point
@@ -330,7 +330,7 @@ model.FlowTable struct
   columns: []model.TableColumn
   rules: model.TableRules
   pen: model.Ref(space_list.ItemClass(model.StrokeStyle,"StrokeStyle"[0..11]))
-  padding: f64
+  padding: units.Quantity.File
   alignments: []model.Align
 
 model.TableColumn struct
@@ -355,7 +355,7 @@ model.Ref(space_list.ItemClass(model.SketchDial,"Dial"[0..4])) struct
 
 model.CanvasTable struct
   id: id u128
-  width: f64
+  width: units.Quantity.File
   table: model.TileTable
   source: model.SheetRange
   style: model.Ref(space_list.ItemClass(model.TextStyle,"TextStyle"[0..9]))
@@ -370,7 +370,7 @@ model.TileTable struct
   rows: []f64
   pen: model.Ref(space_list.ItemClass(model.StrokeStyle,"StrokeStyle"[0..11]))
   rules: model.TableRules
-  padding: f64
+  padding: units.Quantity.File
 
 model.FacePlace struct
   inset: model.Sides
@@ -779,8 +779,8 @@ model.Stamp struct
   name: bytes
   prototype: model.Ref(space_list.ItemClass(model.TilePrototype,"TilePrototype"[0..13]))
   role: model.GridRole
-  w: f64
-  h: f64
+  w: units.Quantity.File
+  h: units.Quantity.File
   offset: curve.Point
   sketch: model.Ref(space_list.Sketch)
   params: []model.TileParam
@@ -831,7 +831,7 @@ model.Generated struct
 model.PlacedModel struct
   id: id u128
   reference: model.Ref(space_list.ItemClass(model.Reference3d,"Reference3d"[0..11]))
-  turn: f64
+  turn: units.Quantity.File
   foot: [2]f64
 
 model.Ref(space_list.ItemClass(model.Reference3d,"Reference3d"[0..11])) struct
@@ -846,7 +846,7 @@ model.Projection struct
   x: [3]f64
   normal: [3]f64
   mode: model.ProjectionMode
-  depth: ?f64
+  depth: ?units.Quantity.File
   raise: bool
   targets: []id u128
   keep: ?model.FabColour
@@ -901,8 +901,8 @@ model.Ref(space_list.ItemClass(model.Layer,"Layer"[0..5])) struct
 
 model.Image struct
   id: id u128
-  w: f64
-  h: f64
+  w: units.Quantity.File
+  h: units.Quantity.File
   holds: model.OriginPoint
   px_w: u32
   px_h: u32
@@ -924,9 +924,9 @@ root.Format enum
 model.FigurePlace struct
   id: id u128
   figure: model.Ref(space_list.ItemClass(figure.Figure,"Figure"[0..6]))
-  w: f64
-  h: f64
-  margin: f64
+  w: units.Quantity.File
+  h: units.Quantity.File
+  margin: units.Quantity.File
   holds: model.OriginPoint
   border: model.FigureBorder
 
@@ -937,7 +937,7 @@ model.Ref(space_list.ItemClass(figure.Figure,"Figure"[0..6])) struct
 
 model.FigureBorder struct
   kind: model.BorderKind
-  radius: f64
+  radius: units.Quantity.File
   path: curve.Region
   made_w: f64
 
@@ -987,7 +987,7 @@ model.SketchInset struct
 
 model.Guide struct
   id: id u128
-  angle: f64
+  angle: units.Quantity.File
   lock: model.GuideLock
 
 model.GuideLock enum
@@ -1238,7 +1238,7 @@ model.TilePrototype struct
   back_of: model.Ref(space_list.ItemClass(model.TilePrototype,"TilePrototype"[0..13]))
   solids: []model.TileSolid
   on_panel: ?model.OnPanel
-  depth: ?f64
+  depth: ?units.Quantity.File
   at_soft_break: enum
     | keep
     | drop
@@ -1365,10 +1365,10 @@ model.SketchDial struct
   column: bytes
   col: u64
   style: model.Ref(space_list.ItemClass(model.TextStyle,"TextStyle"[0..9]))
-  pitch: f64
-  length: f64
+  pitch: units.Quantity.File
+  length: units.Quantity.File
   upright: bool
-  offset: f64
+  offset: units.Quantity.File
 
 model.SketchSupport struct
   panel: model.Ref(space_list.ItemClass(model.Panel,"Panel"[0..5]))
@@ -1404,7 +1404,7 @@ figure.FillRule enum
 
 figure.Stroke struct
   color: root.Color
-  width: f64
+  width: units.Quantity.File
   cap: stroke.Cap
   join: stroke.Join
   miter_limit: f64
@@ -1657,9 +1657,9 @@ model.ConnectorStyle struct
   stroke: model.Ref(space_list.ItemClass(model.StrokeStyle,"StrokeStyle"[0..11]))
   start: model.ConnectorEnd
   end: model.ConnectorEnd
-  size: f64
-  radius: f64
-  lead: f64
+  size: units.Quantity.File
+  radius: units.Quantity.File
+  lead: units.Quantity.File
 
 model.ConnectorEnd enum
   | none
@@ -1682,16 +1682,16 @@ figure.Pattern union
   | image: figure.Pattern.Image
 
 figure.Pattern.Hatch struct
-  angle: f64
-  spacing: f64
-  width: f64
+  angle: units.Quantity.File
+  spacing: units.Quantity.File
+  width: units.Quantity.File
 
 figure.Pattern.Image struct
   image: id u128
-  bleed: f64
+  bleed: units.Quantity.File
   scale: f64
   offset: curve.Point
-  turn: f64
+  turn: units.Quantity.File
 
 model.Ref(space_list.ItemClass(model.FillStyle,"FillStyle"[0..9])) struct
   obj: ?[]struct
@@ -2111,7 +2111,7 @@ manufacture.Part struct
   panel: model.Ref(space_list.ItemClass(model.Panel,"Panel"[0..5]))
   material: model.Ref(space_list.ItemClass(manufacture.DocMaterial,"Material"[0..8]))
   leaves: bool
-  wrap: f64
+  wrap: units.Quantity.File
 
 model.Ref(space_list.ItemClass(manufacture.DocMaterial,"Material"[0..8])) struct
   obj: ?[]struct
@@ -2134,30 +2134,30 @@ manufacture.Target struct
 
 manufacture.Tabs struct
   per_piece: u32
-  width: f64
+  width: units.Quantity.File
 
 manufacture.Imposition struct
   sheets: []id u128
   media: manufacture.Media
   landscape: bool
   method: manufacture.CutMethod
-  bleed: f64
+  bleed: units.Quantity.File
   gutter: f64
   turn: bool
   backs: manufacture.BackFlip
   back_offset: curve.Point
   panels: []id u128
   join: manufacture.Join
-  overlap: f64
+  overlap: units.Quantity.File
   article: model.Ref(space_list.ItemClass(model.Article,"Article"[0..7]))
   binding: manufacture.Binding
-  paper: f64
+  paper: units.Quantity.File
 
 manufacture.Media struct
   name: bytes
-  w: f64
-  h: f64
-  margin: f64
+  w: units.Quantity.File
+  h: units.Quantity.File
+  margin: units.Quantity.File
 
 manufacture.CutMethod enum
   | guillotine
@@ -2179,8 +2179,8 @@ manufacture.Binding enum
 
 manufacture.BedLayout struct
   sheets: []id u128
-  margin: f64
-  spacing: f64
+  margin: units.Quantity.File
+  spacing: units.Quantity.File
 
 model.Constraint struct
   id: id u128

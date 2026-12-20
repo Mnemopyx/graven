@@ -5,6 +5,7 @@
 //! solids, one per colour.
 
 const std = @import("std");
+const measure = @import("measure.zig");
 const font = @import("graven_font");
 const model = @import("model.zig");
 const refId = model.refId;
@@ -122,14 +123,14 @@ pub fn tileSteps(a: Allocator, m: *const model.Model, placed: *const place.Place
         const pk = m.protoIndex(tile.protoId()) orelse continue;
         const proto = m.prototypes.items[pk].*;
         const h = proto.depth orelse continue;
-        if (!(h > 0) or proto.solidFor(tile.w, tile.h) != null) continue;
+        if (!(measure.mmOf(h) > 0) or proto.solidFor(tile.w, tile.h) != null) continue;
         const b = pt.body;
         // Its drawing's outline; with no drawing, its body.
         const outline: geom.Region = if (largest(pt.shapes)) |sh| sh.outline else blk: {
             const r = try art.primitive(a, "body", .{ .rect = .{ .w = b.width(), .h = b.height() } }, .{});
             break :blk try r[0].outline.transformed(a, .{ .e = b.x0, .f = b.y0 });
         };
-        try out.append(a, .{ .layer = 0, .pieces = try a.dupe(geom.Region, &.{outline}), .z0 = top, .z1 = top + h, .op = .{ .add = stock_colour } });
+        try out.append(a, .{ .layer = 0, .pieces = try a.dupe(geom.Region, &.{outline}), .z0 = top, .z1 = top + measure.mmOf(h), .op = .{ .add = stock_colour } });
         var glyphs: std.ArrayList(geom.Region) = .empty;
         for (placed.labels) |l| {
             const lt = l.tile orelse continue;
@@ -139,7 +140,7 @@ pub fn tileSteps(a: Allocator, m: *const model.Model, placed: *const place.Place
                 try glyphs.append(a, try g.transformed(a, l.frame()));
             }
         }
-        if (glyphs.items.len > 0) try out.append(a, .{ .layer = 0, .pieces = glyphs.items, .z0 = top + h, .z1 = top + h + print_skin, .op = .{ .add = print_colour } });
+        if (glyphs.items.len > 0) try out.append(a, .{ .layer = 0, .pieces = glyphs.items, .z0 = top + measure.mmOf(h), .z1 = top + measure.mmOf(h) + print_skin, .op = .{ .add = print_colour } });
     }
     return out.items;
 }
@@ -445,9 +446,9 @@ test "a plate's stack: base, holes through, an inlaid legend; heights from its s
     const key = try m.addPrototype("Key", .{});
     const legend = try m.addPrototype("Legend", .{ .tracks = &.{.{ .name = "f", .style = m.refFor(model.TextStyle, style), .alignment = .centre }} });
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 8 }, .{ .cols = 2, .rows = 1, .pitch_x = model.measure.mm(20), .pitch_y = model.measure.mm(10) });
-    _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Holes", .prototype = m.protoRef(key), .role = .hole, .w = 6, .h = 5 });
+    _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Holes", .prototype = m.protoRef(key), .role = .hole, .w = measure.mm(6), .h = measure.mm(5) });
     _ = try m.fillGrid(.{ .panel = plate }, g, 0);
-    _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Legends", .prototype = m.protoRef(legend), .role = .legend, .w = 10, .h = 4, .offset = .{ .x = 0, .y = 6 } });
+    _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Legends", .prototype = m.protoRef(legend), .role = .legend, .w = measure.mm(10), .h = measure.mm(4), .offset = .{ .x = 0, .y = 6 } });
     const t = try m.placeInstance(.{ .panel = plate }, g, 1, 0, 0, 1, 1);
     try m.setTrackText(t, "f", "HOD");
     const gold: model.FabColour = .{ .name = "gold", .color = .hex("#d4a017") };
@@ -561,7 +562,7 @@ test "a drawing's ink is stroked, so it is ink and not fill" {
     const a = arena.allocator();
     const figure = @import("figure.zig");
     const segs = [_]geom.Segment{.{ .line = .{ .{ .x = 0, .y = 0 }, .{ .x = 10, .y = 0 } } }};
-    const f: figure.Figure = .{ .paths = &.{.{ .subpaths = &.{.{ .segments = &segs }}, .stroke = .{ .color = .hex("#000000"), .width = 1 } }} };
+    const f: figure.Figure = .{ .paths = &.{.{ .subpaths = &.{.{ .segments = &segs }}, .stroke = .{ .color = .hex("#000000"), .width = measure.mm(1) } }} };
     const shapes = try figure.ink(a, f, 1e-3);
     const ink = try art.inkRegions(a, shapes[0], 1e-3);
     try testing.expect(ink.fill == null and ink.edge == null);

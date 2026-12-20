@@ -19,6 +19,7 @@ const std = @import("std");
 const geom = @import("graven_geom");
 const art = @import("graven_layout").art;
 const figure = @import("graven_layout").figure;
+const measure = @import("graven_layout").model.measure;
 
 const Allocator = std.mem.Allocator;
 const Point = geom.Point;
@@ -164,7 +165,7 @@ pub fn parse(a: Allocator, src: []const u8) Error!Result {
                     .subpaths = sp,
                     .fill = fill_c,
                     .fill_rule = st.fill_rule,
-                    .stroke = if (stroke_c != null and sw > 0) .{ .color = stroke_c.?, .width = sw, .cap = st.cap, .join = st.join, .miter_limit = st.miter_limit } else null,
+                    .stroke = if (stroke_c != null and sw > 0) .{ .color = stroke_c.?, .width = measure.mm(sw), .cap = st.cap, .join = st.join, .miter_limit = st.miter_limit } else null,
                 });
             };
         }
@@ -894,7 +895,7 @@ test "path commands, relative and absolute, and a stroke with round caps from st
     try std.testing.expect(p.fill == null);
     try std.testing.expectEqual(geom.stroke.Cap.round, p.stroke.?.cap);
     try std.testing.expectEqual(geom.stroke.Join.bevel, p.stroke.?.join);
-    try std.testing.expectApproxEqAbs(2, p.stroke.?.width, 1e-12);
+    try std.testing.expectApproxEqAbs(2, measure.mmOf(p.stroke.?.width), 1e-12);
     const segs = p.subpaths[0].segments;
     try std.testing.expectEqual(4, segs.len);
     // The last point: (40 + 10, 100 - 30).
@@ -932,7 +933,7 @@ test "arcs in a path; px sized documents; nested styles; skipped text" {
     const st = r.paths[0].stroke.?;
     try std.testing.expectEqual(255, st.color.b);
     // 4 px is 4 × 25.4 / 96 mm.
-    try std.testing.expectApproxEqAbs(4 * 25.4 / 96.0, st.width, 1e-12);
+    try std.testing.expectApproxEqAbs(4 * 25.4 / 96.0, measure.mmOf(st.width), 1e-12);
     const shapes = try figure.ink(a, .{ .paths = r.paths }, 1e-4);
     // A ring 38 ± 2 px: π (40² − 36²) px².
     const s: f64 = 25.4 / 96.0;

@@ -87,7 +87,7 @@ pub fn strokeStyleFields(si: usize) void {
     const m = &doc.state.model;
     if (si >= m.stroke_styles.items.len) return;
     const st = m.stroke_styles.items[si].*;
-    if (canvas_grids.numberProp("Width, mm", st.stroke.width, 0.01, 100, 8197)) |w| {
+    if (canvas_grids.measureProp("Width, mm", st.stroke.width, 0.01, 100, 8197)) |w| {
         var next = st.stroke;
         next.width = w;
         _ = app.actM(app.mergeKey(.{ "stroke-width", st.id }), .setStrokeStyle, .{ st.id, doc.state.model.nameOf(st), next }) catch {};
@@ -114,7 +114,7 @@ pub fn strokeStyleFields(si: usize) void {
             if (dashPreset(st.stroke)) |d| if (d > 0) {
                 const want = if (next.cap != .butt) dash_presets[d].capped else dash_presets[d].butt;
                 const dash = dvui.currentWindow().arena().alloc(f64, want.len) catch return;
-                for (want, dash) |x, *o| o.* = x * next.width;
+                for (want, dash) |x, *o| o.* = x * layout.model.measure.mmOf(next.width);
                 next.dash = dash;
             };
             app.actV(.setStrokeStyle, .{ st.id, doc.state.model.nameOf(st), next });
@@ -314,7 +314,7 @@ fn dashPreset(stroke: layout.figure.Stroke) ?usize {
         const want = if (capped) d.capped else d.butt;
         if (want.len != stroke.dash.len) continue;
         var same = true;
-        for (want, stroke.dash) |x, y| if (@abs(x * stroke.width - y) > 1e-6) {
+        for (want, stroke.dash) |x, y| if (@abs(x * layout.model.measure.mmOf(stroke.width) - y) > 1e-6) {
             same = false;
         };
         if (same) return i;
@@ -340,7 +340,7 @@ fn strokeDashProps(st: layout.model.StrokeStyle) void {
         if (app.tdropdown(@src(), shown, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 8198 })) if (choice < dash_presets.len) {
             const want = if (capped) dash_presets[choice].capped else dash_presets[choice].butt;
             const dash = ar.alloc(f64, want.len) catch return;
-            for (want, dash) |x, *o| o.* = x * w;
+            for (want, dash) |x, *o| o.* = x * layout.model.measure.mmOf(w);
             var next = st.stroke;
             next.dash = dash;
             app.actV(.setStrokeStyle, .{ st.id, doc.state.model.nameOf(st), next });

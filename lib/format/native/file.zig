@@ -4,6 +4,7 @@
 //! (the owner, 2026-12-11).
 
 const std = @import("std");
+const measure = @import("graven_layout").model.measure;
 const layout = @import("graven_layout");
 const native = @import("root.zig");
 const archive = @import("archive.zig");
@@ -561,7 +562,7 @@ test "a sheet's edits are steps undo takes back, and the sheet is kept in the fi
     const p = try m.addPanel("Keys", 60, 30);
     const key = try m.addPrototype("key", .{ .tracks = &.{.{ .name = "top" }} });
     const g = try m.addGrid(.{ .panel = p }, .{ .x = 10, .y = 20 }, .{ .cols = 1, .rows = 1, .pitch_x = model.measure.mm(12), .pitch_y = model.measure.mm(12) });
-    const st = try m.addStamp(.{ .panel = p }, g, .{ .name = "Keys", .prototype = m.protoRef(key), .w = 8, .h = 8 });
+    const st = try m.addStamp(.{ .panel = p }, g, .{ .name = "Keys", .prototype = m.protoRef(key), .w = measure.mm(8), .h = measure.mm(8) });
     const k = try m.addInstance(.{ .panel = p }, g, st, 0, 0);
     var h: History = .init(gpa);
     defer h.deinit();
