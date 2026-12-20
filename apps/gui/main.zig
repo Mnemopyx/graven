@@ -12853,7 +12853,7 @@ fn properties() !void {
             const region = doc.state.model.regionsIn(r.parent)[r.region];
             if (textProp(asElement("track.name"), doc.state.model.nameOf(region), 1)) |name| actM(mergeKey(.{ "track name", r.parent, r.region }), .renameRegion, .{ r.parent, r.region, name }) catch {};
             if (region.ring) |g| {
-                closedTrackProperties(r.parent, r.region, region, g);
+                closedTrackProperties(r.parent, r.region, region.*, g);
                 return;
             }
             // Typed exactly: where it starts (panel mm) and its extent in

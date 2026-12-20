@@ -102,7 +102,7 @@ model.Space struct
   default_name: bool
   regions: []model.TileRegion
   tables: []model.CanvasTable
-  grids: []model.Ref(space_list.ItemClass(model.Grid,"Grid"[0..4]))
+  grids: []model.Grid
   bound: ?curve.Box
   groups: []model.Group
   generated: []model.Generated
@@ -377,389 +377,52 @@ model.Ref(space_list.Sheet) struct
     type: id u32
     segment: model.Segment
 
-model.Ref(space_list.ItemClass(model.Grid,"Grid"[0..4])) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
-
-curve.Box struct
-  x0: f64
-  y0: f64
-  x1: f64
-  y1: f64
-
-model.Group struct
+model.Grid struct
   id: id u128
-  members: []id u128
-
-model.Generated struct
-  id: id u128
-  extension: bytes
-  operation: bytes
-  args: bytes
-  at: curve.Point
-
-model.PlacedModel struct
-  id: id u128
-  reference: model.Ref(space_list.ItemClass(model.Reference3d,"Reference3d"[0..11]))
-  turn: f64
-  foot: [2]f64
-
-model.Ref(space_list.ItemClass(model.Reference3d,"Reference3d"[0..11])) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
-
-model.Projection struct
-  id: id u128
+  default_name: bool
+  origin: curve.Point
+  shape: model.GridShape
+  link: id u128
   sketch: model.Ref(space_list.Sketch)
-  origin: [3]f64
-  x: [3]f64
-  normal: [3]f64
-  mode: model.ProjectionMode
-  depth: ?f64
-  raise: bool
-  targets: []id u128
-  keep: ?model.FabColour
+  array: ?arrays.Refs
+  construction: ?root.Sketch
+  at: curve.Point
+  object: ?u32
+  fill: bool
+  stamps: []model.Stamp
+  instances: []model.GridInstance
+
+model.GridShape struct
+  cols: u32
+  rows: u32
+  pitch_x: units.Quantity.File
+  pitch_y: units.Quantity.File
+  stretch_x: f64
+  stretch_y: f64
+  polar: ?model.GridShape.Polar
+  fill: bool
+
+model.GridShape.Polar struct
+  radius: units.Quantity.File
+  start: units.Quantity.File
+  step: ?units.Quantity.File
 
 model.Ref(space_list.Sketch) struct
   obj: ?[]struct
     type: id u32
     segment: model.Segment
 
-model.ProjectionMode enum
-  | first_hit
-  | through
-  | single_wall
-  | follow
-
-model.FabColour struct
-  name: bytes
-  color: root.Color
-  look: model.Look
-
-root.Color struct
-  r: u8
-  g: u8
-  b: u8
-  a: u8
-
-model.Look struct
-  gloss: f32
-  metallic: f32
-
-model.RefPlane struct
-  id: id u128
-  name: bytes
-  origin: [3]f64
-  x: [3]f64
-  y: [3]f64
-  size: f64
-
-model.Inset struct
-  id: id u128
-  source: model.Ref(space_list.Canvas)
-  scale: f64
-  window: ?curve.Box
-
-model.Ref(space_list.Canvas) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
-
-model.Layer struct
-  id: id u128
-
-model.Image struct
-  id: id u128
-  w: f64
-  h: f64
-  holds: model.OriginPoint
-  px_w: u32
-  px_h: u32
-  data: bytes
-  format: root.Format
-  path: bytes
-  sha256: bytes
-
-root.Format enum
-  | png
-  | jpeg
-  | bmp
-  | gif
-  | tga
-  | psd
-  | pnm
-  | pic
-
-model.FigurePlace struct
-  id: id u128
-  figure: model.Ref(space_list.ItemClass(figure.Figure,"Figure"[0..6]))
-  w: f64
-  h: f64
-  margin: f64
-  holds: model.OriginPoint
-  border: model.FigureBorder
-
-model.Ref(space_list.ItemClass(figure.Figure,"Figure"[0..6])) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
-
-model.FigureBorder struct
-  kind: model.BorderKind
-  radius: f64
-  path: curve.Region
-  made_w: f64
-
-model.BorderKind enum
-  | box
-  | dubins
-
-curve.Region struct
-  wires: []wire.Wire
-  fill: curve.FillRule
-
-wire.Wire struct
-  segments: []curve.Segment
-  names: ?[]wire.Name
-
-curve.Segment union
-  | line: [2]curve.Point
-  | quad: [3]curve.Point
-  | cubic: [4]curve.Point
-  | conic: curve.Conic
-  | arc: curve.Arc
-
-curve.Conic struct
-  p: [3]curve.Point
-  w: f64
-
-curve.Arc struct
-  c: curve.Point
-  u: curve.Point
-  v: curve.Point
-  from: f64
-  sweep: f64
-  ends: [2]curve.Point
-
-wire.Name struct
-  key: u64
-  t0: f64
-  t1: f64
-
-curve.FillRule enum
-  | nonzero
-  | evenodd
-
-model.SketchInset struct
-  id: id u128
-  sketch: model.Ref(space_list.Sketch)
-
-model.Guide struct
-  id: id u128
-  angle: f64
-  lock: model.GuideLock
-
-model.GuideLock enum
-  | free
-  | angle
-  | horizontal
-  | vertical
-
-model.PageLayout struct
-  w: f64
-  h: f64
-
-model.PageOf struct
-  article: model.Ref(space_list.ItemClass(model.Article,"Article"[0..7]))
-  number: u32
-
-model.Ref(space_list.ItemClass(model.Article,"Article"[0..7])) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
-
-model.Overlays struct
-  grid: model.OverlayState
-  axes: model.OverlayState
-  check_strokes: model.OverlayState
-  check_gaps: model.OverlayState
-  check_other: model.OverlayState
-  simulation: model.OverlayState
-  guides: model.OverlayState
-  flow_marks: model.OverlayState
-  constraints: model.OverlayState
-
-model.OverlayState struct
-  shown: bool
-  below: u16
-
-model.Panel struct
-  id: id u128
-  default_name: bool
-  space: model.Ref(space_list.Canvas)
-  w: units.Quantity.File
-  h: units.Quantity.File
-  regions: []model.TileRegion
-  tables: []model.CanvasTable
-  art: []model.PanelArt
-  margins: model.Sides
-  holds: model.OriginPoint
-  default_margins: bool
-  edge: ?model.PanelArt
-  sketch: model.Ref(space_list.Sketch)
-  sketch_at: curve.Point
-  drawing: id u128
-  islands: bool
-  folds: []model.Fold
-  tiles: []model.PanelTile
-  grids: []model.Ref(space_list.ItemClass(model.Grid,"Grid"[0..4]))
-  fab: model.Fab
-  construction: ?root.Sketch
-  object: ?u32
-  promoted: bool
-  holder: model.Ref(space_list.ItemClass(model.Panel,"Panel"[0..5]))
-  wrap: model.Wrap
-  clearance: units.Quantity.File
-
-model.PanelArt struct
-  id: id u128
-  name: bytes
-  at: curve.Point
-  shapes: []art.Shape
-  wrap: model.Wrap
-  wrap_tracks: bool
-  clearance: f64
-  holds: model.OriginPoint
-  prim: art.Primitive
-  cutout: bool
-  figure: model.Ref(space_list.ItemClass(figure.Figure,"Figure"[0..6]))
-  border: model.FigureBorder
-  sketch_ink: bool
-  tile: model.Ref(space_list.ItemClass(model.Tile,"Tile"[0..4]))
-  ink_w: f64
-  xf: curve.Transform
-  pivot: ?curve.Point
-  shift: curve.Point
-
-art.Shape struct
-  name: bytes
-  outline: curve.Region
-  paint: art.Paint
-
-art.Paint struct
-  fill: art.Fill
-  edge: ?root.Color
-  edge_width: f64
-  pen: bool
-
-art.Fill union
-  | none: void
-  | solid: root.Color
-  | linear: art.Linear
-  | image: art.ImagePaint
-
-art.Linear struct
-  from: curve.Point
-  to: curve.Point
-  start: root.Color
-  end: root.Color
-
-art.ImagePaint struct
-  image: id u128
-  uv: curve.Affine
-  bleed: f64
-  tint: root.Color
-
-curve.Affine struct
-  a: f64
-  b: f64
-  c: f64
-  d: f64
-  e: f64
-  f: f64
-
-model.Wrap enum
-  | none
-  | bounds
-  | ink
-
-art.Primitive union
-  | free: void
-  | rect: art.Primitive.Size
-  | rounded: struct
-    w: f64
-    h: f64
-    r: f64
-  | circle: f64
-  | ellipse: art.Primitive.Size
-  | slot: art.Primitive.Size
-  | polygon: []curve.Point
-
-art.Primitive.Size struct
-  w: f64
-  h: f64
-
-model.Fold struct
-  at: f64
-  upright: bool
-  gap: f64
-
-model.PanelTile struct
-  tile: model.Ref(space_list.ItemClass(model.Tile,"Tile"[0..4]))
-  at: curve.Point
-
-model.Fab struct
-  thickness: units.Quantity.File
-  layers: []model.FabLayer
-  edges: []model.FabEdges
-  process: model.Ref(space_list.ItemClass(model.Process,"Process"[0..7]))
-
-model.FabLayer struct
-  name: bytes
-  source: model.FabSource
-  surface: enum
-    | base_bottom
-    | base_top
-  offset: units.Quantity.File
-  on: ?model.FabFace
-  dir: enum
-    | up
-    | down
-  depth: ?units.Quantity.File
-  op: model.FabOp
-
-model.FabSource union
-  | edge: void
-  | cutouts: void
-  | parts: void
-  | text: bytes
-  | ink: bytes
-  | fills: bytes
-  | sketch: model.Ref(space_list.Sketch)
-
-model.FabFace struct
-  layer: ?u32
-  top: bool
-
-model.FabOp union
-  | add: model.FabColour
-  | subtract: void
-  | inlay: model.FabColour
-
-model.FabEdges struct
-  name: bytes
-  face: model.FabFace
-  kind: enum
-    | fillet
-    | chamfer
-  size: f64
-
-model.Ref(space_list.ItemClass(model.Process,"Process"[0..7])) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
+arrays.Refs union
+  | polar: struct
+    centre: u32
+    first: u32
+    second: u32
+    outer: u32
+  | rect: struct
+    left: u32
+    right: u32
+    top: u32
+    bottom: u32
 
 root.Sketch struct
   vars: []f64
@@ -1095,6 +758,412 @@ root.Sketch.PictureLink struct
   name: bytes
   image: u128
 
+model.Stamp struct
+  id: id u128
+  name: bytes
+  prototype: model.Ref(space_list.ItemClass(model.TilePrototype,"TilePrototype"[0..13]))
+  role: model.GridRole
+  w: f64
+  h: f64
+  offset: curve.Point
+  sketch: model.Ref(space_list.Sketch)
+  params: []model.TileParam
+  xf: curve.Transform
+  pivot: curve.Point
+  turn: bool
+
+model.GridRole enum
+  | part
+  | hole
+  | legend
+
+model.TileParam struct
+  name: bytes
+  value: f64
+
+model.GridInstance struct
+  tile: model.Ref(space_list.ItemClass(model.Tile,"Tile"[0..4]))
+  stamp: id u128
+  col: u32
+  row: u32
+  cols: u32
+  rows: u32
+  loose: ?curve.Point
+
+curve.Box struct
+  x0: f64
+  y0: f64
+  x1: f64
+  y1: f64
+
+model.Group struct
+  id: id u128
+  members: []id u128
+
+model.Generated struct
+  id: id u128
+  extension: bytes
+  operation: bytes
+  args: bytes
+  at: curve.Point
+
+model.PlacedModel struct
+  id: id u128
+  reference: model.Ref(space_list.ItemClass(model.Reference3d,"Reference3d"[0..11]))
+  turn: f64
+  foot: [2]f64
+
+model.Ref(space_list.ItemClass(model.Reference3d,"Reference3d"[0..11])) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
+
+model.Projection struct
+  id: id u128
+  sketch: model.Ref(space_list.Sketch)
+  origin: [3]f64
+  x: [3]f64
+  normal: [3]f64
+  mode: model.ProjectionMode
+  depth: ?f64
+  raise: bool
+  targets: []id u128
+  keep: ?model.FabColour
+
+model.ProjectionMode enum
+  | first_hit
+  | through
+  | single_wall
+  | follow
+
+model.FabColour struct
+  name: bytes
+  color: root.Color
+  look: model.Look
+
+root.Color struct
+  r: u8
+  g: u8
+  b: u8
+  a: u8
+
+model.Look struct
+  gloss: f32
+  metallic: f32
+
+model.RefPlane struct
+  id: id u128
+  name: bytes
+  origin: [3]f64
+  x: [3]f64
+  y: [3]f64
+  size: f64
+
+model.Inset struct
+  id: id u128
+  source: model.Ref(space_list.Canvas)
+  scale: f64
+  window: ?curve.Box
+
+model.Ref(space_list.Canvas) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
+
+model.Layer struct
+  id: id u128
+
+model.Image struct
+  id: id u128
+  w: f64
+  h: f64
+  holds: model.OriginPoint
+  px_w: u32
+  px_h: u32
+  data: bytes
+  format: root.Format
+  path: bytes
+  sha256: bytes
+
+root.Format enum
+  | png
+  | jpeg
+  | bmp
+  | gif
+  | tga
+  | psd
+  | pnm
+  | pic
+
+model.FigurePlace struct
+  id: id u128
+  figure: model.Ref(space_list.ItemClass(figure.Figure,"Figure"[0..6]))
+  w: f64
+  h: f64
+  margin: f64
+  holds: model.OriginPoint
+  border: model.FigureBorder
+
+model.Ref(space_list.ItemClass(figure.Figure,"Figure"[0..6])) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
+
+model.FigureBorder struct
+  kind: model.BorderKind
+  radius: f64
+  path: curve.Region
+  made_w: f64
+
+model.BorderKind enum
+  | box
+  | dubins
+
+curve.Region struct
+  wires: []wire.Wire
+  fill: curve.FillRule
+
+wire.Wire struct
+  segments: []curve.Segment
+  names: ?[]wire.Name
+
+curve.Segment union
+  | line: [2]curve.Point
+  | quad: [3]curve.Point
+  | cubic: [4]curve.Point
+  | conic: curve.Conic
+  | arc: curve.Arc
+
+curve.Conic struct
+  p: [3]curve.Point
+  w: f64
+
+curve.Arc struct
+  c: curve.Point
+  u: curve.Point
+  v: curve.Point
+  from: f64
+  sweep: f64
+  ends: [2]curve.Point
+
+wire.Name struct
+  key: u64
+  t0: f64
+  t1: f64
+
+curve.FillRule enum
+  | nonzero
+  | evenodd
+
+model.SketchInset struct
+  id: id u128
+  sketch: model.Ref(space_list.Sketch)
+
+model.Guide struct
+  id: id u128
+  angle: f64
+  lock: model.GuideLock
+
+model.GuideLock enum
+  | free
+  | angle
+  | horizontal
+  | vertical
+
+model.PageLayout struct
+  w: f64
+  h: f64
+
+model.PageOf struct
+  article: model.Ref(space_list.ItemClass(model.Article,"Article"[0..7]))
+  number: u32
+
+model.Ref(space_list.ItemClass(model.Article,"Article"[0..7])) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
+
+model.Overlays struct
+  grid: model.OverlayState
+  axes: model.OverlayState
+  check_strokes: model.OverlayState
+  check_gaps: model.OverlayState
+  check_other: model.OverlayState
+  simulation: model.OverlayState
+  guides: model.OverlayState
+  flow_marks: model.OverlayState
+  constraints: model.OverlayState
+
+model.OverlayState struct
+  shown: bool
+  below: u16
+
+model.Panel struct
+  id: id u128
+  default_name: bool
+  space: model.Ref(space_list.Canvas)
+  w: units.Quantity.File
+  h: units.Quantity.File
+  regions: []model.TileRegion
+  tables: []model.CanvasTable
+  art: []model.PanelArt
+  margins: model.Sides
+  holds: model.OriginPoint
+  default_margins: bool
+  edge: ?model.PanelArt
+  sketch: model.Ref(space_list.Sketch)
+  sketch_at: curve.Point
+  drawing: id u128
+  islands: bool
+  folds: []model.Fold
+  tiles: []model.PanelTile
+  grids: []model.Grid
+  fab: model.Fab
+  construction: ?root.Sketch
+  object: ?u32
+  promoted: bool
+  holder: model.Ref(space_list.ItemClass(model.Panel,"Panel"[0..5]))
+  wrap: model.Wrap
+  clearance: units.Quantity.File
+
+model.PanelArt struct
+  id: id u128
+  name: bytes
+  at: curve.Point
+  shapes: []art.Shape
+  wrap: model.Wrap
+  wrap_tracks: bool
+  clearance: f64
+  holds: model.OriginPoint
+  prim: art.Primitive
+  cutout: bool
+  figure: model.Ref(space_list.ItemClass(figure.Figure,"Figure"[0..6]))
+  border: model.FigureBorder
+  sketch_ink: bool
+  tile: model.Ref(space_list.ItemClass(model.Tile,"Tile"[0..4]))
+  ink_w: f64
+  xf: curve.Transform
+  pivot: ?curve.Point
+  shift: curve.Point
+
+art.Shape struct
+  name: bytes
+  outline: curve.Region
+  paint: art.Paint
+
+art.Paint struct
+  fill: art.Fill
+  edge: ?root.Color
+  edge_width: f64
+  pen: bool
+
+art.Fill union
+  | none: void
+  | solid: root.Color
+  | linear: art.Linear
+  | image: art.ImagePaint
+
+art.Linear struct
+  from: curve.Point
+  to: curve.Point
+  start: root.Color
+  end: root.Color
+
+art.ImagePaint struct
+  image: id u128
+  uv: curve.Affine
+  bleed: f64
+  tint: root.Color
+
+curve.Affine struct
+  a: f64
+  b: f64
+  c: f64
+  d: f64
+  e: f64
+  f: f64
+
+model.Wrap enum
+  | none
+  | bounds
+  | ink
+
+art.Primitive union
+  | free: void
+  | rect: art.Primitive.Size
+  | rounded: struct
+    w: f64
+    h: f64
+    r: f64
+  | circle: f64
+  | ellipse: art.Primitive.Size
+  | slot: art.Primitive.Size
+  | polygon: []curve.Point
+
+art.Primitive.Size struct
+  w: f64
+  h: f64
+
+model.Fold struct
+  at: f64
+  upright: bool
+  gap: f64
+
+model.PanelTile struct
+  tile: model.Ref(space_list.ItemClass(model.Tile,"Tile"[0..4]))
+  at: curve.Point
+
+model.Fab struct
+  thickness: units.Quantity.File
+  layers: []model.FabLayer
+  edges: []model.FabEdges
+  process: model.Ref(space_list.ItemClass(model.Process,"Process"[0..7]))
+
+model.FabLayer struct
+  name: bytes
+  source: model.FabSource
+  surface: enum
+    | base_bottom
+    | base_top
+  offset: units.Quantity.File
+  on: ?model.FabFace
+  dir: enum
+    | up
+    | down
+  depth: ?units.Quantity.File
+  op: model.FabOp
+
+model.FabSource union
+  | edge: void
+  | cutouts: void
+  | parts: void
+  | text: bytes
+  | ink: bytes
+  | fills: bytes
+  | sketch: model.Ref(space_list.Sketch)
+
+model.FabFace struct
+  layer: ?u32
+  top: bool
+
+model.FabOp union
+  | add: model.FabColour
+  | subtract: void
+  | inlay: model.FabColour
+
+model.FabEdges struct
+  name: bytes
+  face: model.FabFace
+  kind: enum
+    | fillet
+    | chamfer
+  size: f64
+
+model.Ref(space_list.ItemClass(model.Process,"Process"[0..7])) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
+
 model.Ref(space_list.ItemClass(model.Panel,"Panel"[0..5])) struct
   obj: ?[]struct
     type: id u32
@@ -1110,10 +1179,6 @@ model.Tile struct
   params: []model.TileParam
   flows: []model.TileFlow
   made: ?model.TileMade
-
-model.TileParam struct
-  name: bytes
-  value: f64
 
 model.TileFlow struct
   track: id u128

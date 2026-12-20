@@ -267,7 +267,7 @@ fn shapeOf(m: *const Model, loc: Loc, vertical: bool) Shape {
             break :blk pick(fp.box(m.posOf(fp)), fp.holds, vertical, true);
         },
         .control_point => blk: {
-            const at = controlPointAt(m.regionsIn(loc.parent)[loc.index], m.posOf(m.regionsIn(loc.parent)[loc.index]), loc.sub);
+            const at = controlPointAt(m.regionsIn(loc.parent)[loc.index].*, m.posOf(m.regionsIn(loc.parent)[loc.index]), loc.sub);
             const v = if (vertical) at.y else at.x;
             break :blk .{ .lo = v, .hi = v, .f = 0, .resizable = false };
         },
@@ -338,7 +338,7 @@ fn place(m: *Model, loc: Loc, vertical: bool, o: f64, s: f64) void {
             p.w = model.measure.mm(s);
         },
         .region => {
-            const r = &m.regionsIn(loc.parent)[loc.index];
+            const r = m.regionsIn(loc.parent)[loc.index];
             var rat = m.posOf(r);
             if (vertical) {
                 rat.y = lo + s;
@@ -366,7 +366,7 @@ fn place(m: *Model, loc: Loc, vertical: bool, o: f64, s: f64) void {
             if (vertical) x.at.y += lo - now else x.at.x += lo - now;
         },
         .control_point => {
-            const r = &m.regionsIn(loc.parent)[loc.index];
+            const r = m.regionsIn(loc.parent)[loc.index];
             const cp = &r.path.items[loc.sub];
             // Back from the panel frame to u along and across.
             if (r.major() == .row) {
