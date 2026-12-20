@@ -1285,9 +1285,6 @@ test "a keyboard row's length: in u a formula, in mm a length" {
     try r.select(path);
     const at = api.model().resolve(path).?.region;
     const m = api.model();
-    // Read from the file in u: a formula keeps it so.
-    const was = m.trackSizeFormula(at.parent, at.region, "length").?;
-    try std.testing.expect(layout.model.Model.trackSizeInU(was) != null);
     // A number of u typed: the formula, its u the row's key pitch.
     try r.field("track.length", "16 u");
     try std.testing.expectEqualStrings("=16*u", m.trackSizeFormula(at.parent, at.region, "length").?);

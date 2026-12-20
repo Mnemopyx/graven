@@ -17163,7 +17163,7 @@ pub const Model = struct {
     /// field shows: u where a formula keeps it in u, else its unit.
     pub fn setTrackSize(m: *Model, parent: Parent, region: usize, name: []const u8, text: []const u8) Error!void {
         if (!m.hasParent(parent) or region >= m.regionsIn(parent).len) return error.NoSuchItem;
-        const r = &m.regionsIn(parent)[region];
+        const r = m.regionsIn(parent)[region];
         const field = r.sizeField(name) orelse return error.NoSuchItem;
         const target: BindTarget = .{ .field = .{ .object = r.id, .name = try m.a().dupe(u8, name) } };
         const t = std.mem.trim(u8, text, " ");

@@ -14329,7 +14329,7 @@ pub fn textProp(name: []const u8, value: []const u8, n: usize) ?[]const u8 {
 fn trackSizeProp(name: []const u8, parent: layout.model.Parent, region: usize, field: []const u8, n: usize) void {
     const m = &doc.state.model;
     var buf: [96]u8 = undefined;
-    var r = m.regionsIn(parent)[region];
+    const r = m.regionsIn(parent)[region];
     const shown = if (m.trackSizeFormula(parent, region, field)) |src|
         (if (layout.model.Model.trackSizeInU(src)) |k| std.fmt.bufPrint(&buf, "{d} u", .{k}) catch src else src)
     else
