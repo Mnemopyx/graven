@@ -590,7 +590,7 @@ pub fn styleProperties(sid: layout.model.StyleId) !void {
     const saved_group = app.pushGroup("style");
     defer app.popGroup(saved_group);
     const si = doc.state.model.styleIndex(sid) orelse return;
-    const st = doc.state.model.styles.items[si];
+    const st = doc.state.model.styles.items[si].*;
     if (app.textProp("Name", doc.state.model.nameOf(st), 1)) |name| app.actM(app.mergeKey(.{ "style name", sid }), .renameStyle, .{ sid, name }) catch {};
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 2 });
@@ -654,7 +654,7 @@ fn styleParam(sid: layout.model.StyleId, p: glyphic.Param) struct { value: glyph
     var at = sid;
     var depth: usize = 0;
     while (doc.state.model.styleIndex(at)) |i| : (depth += 1) {
-        const st = doc.state.model.styles.items[i];
+        const st = doc.state.model.styles.items[i].*;
         for (st.rules.items) |r| if (r.kind == null and r.param == p) return .{ .value = r.value, .own = at == sid };
         if (st.base == .none or depth > 32) break;
         at = st.base;
@@ -834,7 +834,7 @@ pub fn namedColourEntry(name: []const u8, colour: layout.art.Color, ref: layout.
     defer row.deinit();
     app.prop_plain = true;
     app.propName(name);
-    const dc_early: ?layout.model.DocColour = if (m.colourIndex(ref)) |i| m.colours.items[i] else null;
+    const dc_early: ?layout.model.DocColour = if (m.colourIndex(ref)) |i| m.colours.items[i].* else null;
     const shown: dvui.Color = if (dc_early) |c| screenColour(c.value) else display.fix(dvui.Color{ .r = colour.r, .g = colour.g, .b = colour.b });
     // The swatch: a click opens the colours to choose from.
     {
@@ -855,7 +855,7 @@ pub fn namedColourEntry(name: []const u8, colour: layout.art.Color, ref: layout.
         return .{ .name = colour_pop_name[0..p.len] };
     };
     var buf: [7]u8 = undefined;
-    const dc: ?layout.model.DocColour = if (m.colourIndex(ref)) |i| m.colours.items[i] else null;
+    const dc: ?layout.model.DocColour = if (m.colourIndex(ref)) |i| m.colours.items[i].* else null;
     const text: []const u8 = if (dc) |c| doc.state.model.nameOf(c) else colour.format(&buf);
     var te = dvui.textEntry(@src(), .{ .text_initial = text }, .{ .expand = .horizontal, .font = if (dc != null) null else .theme(.mono), .id_extra = title_bar.nameId(name, @intCast(n)) });
     const offered = accepted.accept(te, text);

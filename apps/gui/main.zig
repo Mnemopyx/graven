@@ -4743,7 +4743,7 @@ const Abandoned = struct {
 
     fn now() Abandoned {
         var r: Abandoned = .{};
-        for (doc.state.model.constraints.items) |c| if (r.n < r.ids.len and constrain.abandoned(&doc.state.model, c)) {
+        for (doc.state.model.constraints.items) |c| if (r.n < r.ids.len and constrain.abandoned(&doc.state.model, c.*)) {
             r.ids[r.n] = c.id;
             r.n += 1;
         };

@@ -118,7 +118,7 @@ pub fn dimTextPlace(area: dvui.Rect.Physical, g: DimGeom) strokefont.Place {
 }
 
 pub fn constraintById(id: layout.model.ObjectId) ?layout.model.Constraint {
-    for (doc.state.model.constraints.items) |c| if (c.id == id) return c;
+    for (doc.state.model.constraints.items) |c| if (c.id == id) return c.*;
     return null;
 }
 
@@ -267,7 +267,7 @@ pub fn constraintsProperties() void {
     defer app.popGroup(saved_group);
     const m = &doc.state.model;
     var gone: usize = 0;
-    for (m.constraints.items) |c| if (constrain.abandoned(m, c)) {
+    for (m.constraints.items) |c| if (constrain.abandoned(m, c.*)) {
         gone += 1;
     };
     app.propText("Constraints", "{d}", .{m.constraints.items.len}, 9650);
@@ -281,8 +281,8 @@ pub fn constraintsProperties() void {
             return;
         }
         var b: [300]u8 = undefined;
-        const flagged = constrain.abandoned(m, c) or canvas_select.constraintIssue(c.id) != null;
-        if (dvui.labelClick(@src(), "{s}", .{constraintText(&b, c)}, .{}, .{ .expand = .horizontal, .gravity_y = 0.5, .font = dvui.Font.theme(.body).larger(-2), .color_text = if (flagged) .{ .color = app.colors.overflow } else null, .id_extra = ci })) {
+        const flagged = constrain.abandoned(m, c.*) or canvas_select.constraintIssue(c.id) != null;
+        if (dvui.labelClick(@src(), "{s}", .{constraintText(&b, c.*)}, .{}, .{ .expand = .horizontal, .gravity_y = 0.5, .font = dvui.Font.theme(.body).larger(-2), .color_text = if (flagged) .{ .color = app.colors.overflow } else null, .id_extra = ci })) {
             doc.state.context = .{ .constraint = c.id };
             doc.picked_constraint = c.id;
         }
@@ -294,7 +294,7 @@ pub fn removeAbandoned() void {
     const m = &doc.state.model;
     var ids: std.ArrayList(layout.model.ObjectId) = .empty;
     defer ids.deinit(doc.state.gpa);
-    for (m.constraints.items) |c| if (constrain.abandoned(m, c)) ids.append(doc.state.gpa, c.id) catch return;
+    for (m.constraints.items) |c| if (constrain.abandoned(m, c.*)) ids.append(doc.state.gpa, c.id) catch return;
     doc.hist.beginStep();
     for (ids.items) |id| _ = doc.hist.join(m, .removeConstraint, .{id}) catch {};
     if (doc.picked_constraint) |p| if (constraintById(p) == null) {
@@ -333,7 +333,7 @@ pub fn drawConstraintsLayer(area: dvui.Rect.Physical, space: usize) void {
     const m = &doc.state.model;
     const px = dvui.windowNaturalScale();
     for (m.constraints.items) |c| {
-        const parent = constrain.constraintParent(m, c) orelse continue;
+        const parent = constrain.constraintParent(m, c.*) orelse continue;
         if (constrain.spaceOf(m, parent) != space) continue;
         const off = constrain.frameOffset(m, parent);
         const hot = (doc.picked_constraint != null and doc.picked_constraint.? == c.id) or (if (canvas_select.engageTarget()) |h| canvas_select.isDimKind(h.kind) and h.id == c.id else false) or (doc.dim_drag != null and doc.dim_drag.?.id == c.id);
@@ -345,7 +345,7 @@ pub fn drawConstraintsLayer(area: dvui.Rect.Physical, space: usize) void {
         _ = off;
         switch (c.kind) {
             .offset => {
-                const g = dimGeom(c) orelse continue;
+                const g = dimGeom(c.*) orelse continue;
                 if (g.aligned) {
                     // Aligned: a small double bar across the shared line.
                     const q0 = doc.state.view.toPx(area, g.d.ends[0]);
@@ -357,7 +357,7 @@ pub fn drawConstraintsLayer(area: dvui.Rect.Physical, space: usize) void {
                     continue;
                 }
                 var buf: [32]u8 = undefined;
-                sketch_annotate.drawDimension(area, .{ .x = 0, .y = 0 }, g.ms, c.place, dimText(&buf, c), colour, hot);
+                sketch_annotate.drawDimension(area, .{ .x = 0, .y = 0 }, g.ms, c.place, dimText(&buf, c.*), colour, hot);
             },
             .equal_size => {
                 // "=" on each object's extent (each member's, of a set).
@@ -495,13 +495,13 @@ pub fn constraintProperties() void {
         var b2: [120]u8 = undefined;
         var b3: [260]u8 = undefined;
         const what = if (c.isSet())
-            setText(&b3, c)
+            setText(&b3, c.*)
         else if (c.kind == .equal_size)
             std.fmt.bufPrint(&b3, "Equal size: {s} − {s}", .{ canvas_pointer.endText(&b1, c.a, id), canvas_pointer.endText(&b2, c.b, c.a.object) }) catch ""
         else
             std.fmt.bufPrint(&b3, "{s} from {s}", .{ canvas_pointer.endText(&b1, c.a, id), canvas_pointer.endText(&b2, c.b, c.a.object) }) catch "";
         const pad: dvui.Rect = .all(2);
-        app.keyIcon(@src(), "constraint", icons.gravenAny(layConstraintIcon(c)) orelse dvui.entypo.link, @intCast(ci), .{ .id_extra = 0, .gravity_y = 0.5, .padding = pad, .min_size_content = .{ .w = 22, .h = 22 }, .label = .{ .text = what } });
+        app.keyIcon(@src(), "constraint", icons.gravenAny(layConstraintIcon(c.*)) orelse dvui.entypo.link, @intCast(ci), .{ .id_extra = 0, .gravity_y = 0.5, .padding = pad, .min_size_content = .{ .w = 22, .h = 22 }, .label = .{ .text = what } });
         // A set: each member; else the two ends.
         const eb: [2]ConstraintEnd = .{ c.a, c.b };
         const n_ends = if (c.isSet()) @min(c.peers.items.len, 255) else 2;
@@ -534,7 +534,7 @@ pub fn constraintProperties() void {
         }
         if (!c.driving) {
             var vb: [32]u8 = undefined;
-            dvui.labelNoFmt(@src(), dimText(&vb, c), .{}, .{ .gravity_y = 0.5, .id_extra = ci });
+            dvui.labelNoFmt(@src(), dimText(&vb, c.*), .{}, .{ .gravity_y = 0.5, .id_extra = ci });
         } else {
             const v0 = @round(c.value * k * 1000) / 1000;
             accepted.label_unit = if (k == 1) .mm else .in;

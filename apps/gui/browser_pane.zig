@@ -381,7 +381,7 @@ fn definitionsTree() void {
     if (m.constraints.items.len > 0) if (treeNode(.constraints, "Constraints", 2, true, false)) {
         for (m.constraints.items) |c| {
             var b: [300]u8 = undefined;
-            _ = treeNode(.{ .constraint = c.id }, canvas_dims.constraintText(&b, c), 3, false, false);
+            _ = treeNode(.{ .constraint = c.id }, canvas_dims.constraintText(&b, c.*), 3, false, false);
         }
     };
 }

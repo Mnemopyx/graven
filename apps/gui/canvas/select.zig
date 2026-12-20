@@ -832,11 +832,11 @@ pub fn findEngagements(area: dvui.Rect.Physical, at: geom.Point) void {
     // Constraint dimensions: the value (a point) and the line (none while
     // the Constraints layer is hidden).
     if (canvas_layers.ViewLayer.constraints.shown()) for (doc.state.model.constraints.items) |c| {
-        const g = canvas_dims.dimGeom(c) orelse continue;
+        const g = canvas_dims.dimGeom(c.*) orelse continue;
         const lq = doc.state.view.toPx(area, g.d.text_at);
         const dl = @sqrt((lq.x - pp.x) * (lq.x - pp.x) + (lq.y - pp.y) * (lq.y - pp.y));
         var tb: [32]u8 = undefined;
-        if (strokefont.hit(canvas_dims.dimText(&tb, c), canvas_dims.dimTextPlace(area, g), .{ .x = pp.x, .y = pp.y }, 4 * ns)) {
+        if (strokefont.hit(canvas_dims.dimText(&tb, c.*), canvas_dims.dimTextPlace(area, g), .{ .x = pp.x, .y = pp.y }, 4 * ns)) {
             points.append(a, .{ .id = c.id, .kind = .dim_value, .edges = .{}, .at = g.d.text_at, .d = dl }) catch {};
             continue;
         }

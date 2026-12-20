@@ -149,7 +149,7 @@ fn followCaptions(m: *Model, gpa: Allocator) Allocator.Error!void {
             if (c.a.object != sc.base or c.b.point == null) continue;
             const r = c.b.point.?;
             if (r.geom != sc.end.geom or r.role != sc.end.role) continue;
-            if (c.b.feature == .origin_x) xs = c else if (c.b.feature == .origin_y) ys = c;
+            if (c.b.feature == .origin_x) xs = c.* else if (c.b.feature == .origin_y) ys = c.*;
         }
         const cx = xs orelse continue;
         const cy = ys orelse continue;
@@ -685,7 +685,7 @@ pub fn solve(m: *Model, gpa: Allocator, issues: ?*std.ArrayList(Issue)) Allocato
     defer arena.deinit();
     const a = arena.allocator();
     const ok = try a.alloc(bool, m.constraints.items.len);
-    for (m.constraints.items, ok) |c, *good| good.* = try usable(m, gpa, issues, c);
+    for (m.constraints.items, ok) |c, *good| good.* = try usable(m, gpa, issues, c.*);
     for ([_]bool{ true, false }) |spaces| try solvePass(m, gpa, a, issues, ok, spaces);
 }
 
@@ -824,7 +824,7 @@ fn solvePass(m: *Model, gpa: Allocator, a: Allocator, issues: ?*std.ArrayList(Is
     var cons: std.ArrayList(usize) = .empty;
     for (m.constraints.items, ok, 0..) |c, good, ci| {
         if (!good) continue;
-        if ((locate(m, anchorOf(m, c)).?.parent == .space) != spaces) continue;
+        if ((locate(m, anchorOf(m, c.*)).?.parent == .space) != spaces) continue;
         try cons.append(a, ci);
     }
     if (cons.items.len == 0) return;
@@ -837,9 +837,9 @@ fn solvePass(m: *Model, gpa: Allocator, a: Allocator, issues: ?*std.ArrayList(Is
     var vars: std.ArrayList(f64) = .empty;
     var fixed: std.ArrayList(bool) = .empty;
     var give: std.ArrayList(f64) = .empty;
-    for (cons.items) |ci| for (constrainedIds(&m.constraints.items[ci])) |cid| {
+    for (cons.items) |ci| for (constrainedIds(m.constraints.items[ci])) |cid| {
         if (cid == .none or locate(m, cid) == null) continue;
-        const c = m.constraints.items[ci];
+        const c = m.constraints.items[ci].*;
         const ax = @intFromBool(c.a.feature.vertical());
         const k = objIndex(objs.items, cid) orelse blk: {
             const loc = locate(m, cid).?;
@@ -875,7 +875,7 @@ fn solvePass(m: *Model, gpa: Allocator, a: Allocator, issues: ?*std.ArrayList(Is
     // exactly when the rest allow it, and else gives least.
     var leaders: std.ArrayList(u32) = .empty;
     for (cons.items) |ci| {
-        const c = m.constraints.items[ci];
+        const c = m.constraints.items[ci].*;
         if (!c.isSet()) continue;
         const ax = @intFromBool(c.a.feature.vertical());
         // A member only in sets is only referred to by anything else: it
@@ -911,7 +911,7 @@ fn solvePass(m: *Model, gpa: Allocator, a: Allocator, issues: ?*std.ArrayList(Is
     var owner: std.ArrayList(usize) = .empty;
     for (cons.items, 0..) |ci, own| {
         defer owner.appendNTimes(a, own, lc.items.len - owner.items.len) catch {};
-        const c = m.constraints.items[ci];
+        const c = m.constraints.items[ci].*;
         const v = c.a.feature.vertical();
         const parent = locate(m, anchorOf(m, c)).?.parent;
         switch (c.kind) {
@@ -991,7 +991,7 @@ fn solvePass(m: *Model, gpa: Allocator, a: Allocator, issues: ?*std.ArrayList(Is
     // Each set held: the size its members now share, so the next change
     // to one of them is seen.
     for (cons.items, 0..) |ci, own| {
-        const c = &m.constraints.items[ci];
+        const c = m.constraints.items[ci];
         if (!c.isSet()) continue;
         const held = for (lc.items, owner.items) |k, ow| {
             if (ow == own and !k.driving) break false;
@@ -1219,7 +1219,7 @@ test "peers: an equal set, led by whichever member changes" {
     // B removed: A and C stay equal, and still follow each other.
     m.removePanel(1);
     try h.reset(&m);
-    try testing.expect(!abandoned(&m, m.constraints.items[0]));
+    try testing.expect(!abandoned(&m, m.constraints.items[0].*));
     try h.do(&m, .setPanelSize, .{ 1, 33, 10 });
     try testing.expectApproxEqAbs(@as(f64, 33), width(&m, 0), 1e-9);
     // C taken out of the set: one left, the set goes.
@@ -1341,7 +1341,7 @@ test "moving into a frame takes the constraint group; copying copies its constra
     // copy; A's tie to C stays with the original.
     _ = try h.do(&m, .copyToSpace, .{ &[_]ObjectId{ids[0]}, frame });
     try testing.expectEqual(3, m.constraints.items.len);
-    const copied = m.constraints.items[2];
+    const copied = m.constraints.items[2].*;
     try testing.expect(copied.a.object != ids[1] and copied.b.object != ids[0]);
     try testing.expectEqual(@as(f64, 30), copied.value);
     try testing.expectEqual(frame, m.spaceOfId(copied.a.object).?);
@@ -1533,9 +1533,9 @@ test "a reference dimension follows what it measures and moves nothing; made dri
     // not held.
     const k = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = b, .feature = .left }, .b = .{ .object = a, .feature = .right }, .value = 5, .driving = false }});
     try testing.expectApproxEqAbs(@as(f64, 70), m.posOf(m.panels.items[q]).x, 1e-9);
-    try testing.expectApproxEqAbs(@as(f64, 20), shownValue(&m, m.constraints.items[0]), 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, 20), shownValue(&m, m.constraints.items[0].*), 1e-9);
     try h.do(&m, .placeObjects, .{ &[_]ObjectId{b}, &[_]geom.Box{.{ .x0 = 80, .x1 = 120, .y0 = 0, .y1 = 30 }} });
-    try testing.expectApproxEqAbs(@as(f64, 30), shownValue(&m, m.constraints.items[0]), 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, 30), shownValue(&m, m.constraints.items[0].*), 1e-9);
     const issues = try check(&m, gpa);
     defer gpa.free(issues);
     try testing.expectEqual(0, issues.len);

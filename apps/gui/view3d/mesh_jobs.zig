@@ -384,7 +384,7 @@ pub fn panelCarriesSolids(pi: usize) bool {
     const placed = app.placedOf(.{ .panel = pi }) orelse return false;
     for (placed.tiles) |pt| {
         const ti = m.tileIndex(pt.id) orelse continue;
-        const t = m.tiles.items[ti];
+        const t = m.tiles.items[ti].*;
         const pk = m.protoIndex(t.prototype) orelse continue;
         if (m.prototypes.items[pk].solidFor(t.w, t.h) != null) return true;
     }
@@ -400,7 +400,7 @@ fn tileInstances(a: std.mem.Allocator, pi: usize, z: f64, into: *std.ArrayList(R
     for (placed.tiles) |pt| {
         if (pt.spacer or pt.grid != null) continue;
         const ti = m.tileIndex(pt.id) orelse continue;
-        const tile = m.tiles.items[ti];
+        const tile = m.tiles.items[ti].*;
         if (tile.removed) continue;
         const pk = m.protoIndex(tile.prototype) orelse continue;
         const so = m.prototypes.items[pk].solidFor(tile.w, tile.h) orelse continue;

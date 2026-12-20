@@ -1550,7 +1550,7 @@ fn compose(host: Host) void {
     for (m.styles.items, snames) |st, *n| n.* = m.nameOf(st);
     style_choice = @min(style_choice, snames.len - 1);
     _ = menus.dropdown(@src(), snames, &style_choice, .{ .expand = .horizontal });
-    const st = m.styles.items[style_choice];
+    const st = m.styles.items[style_choice].*;
     const sel = selected;
     var sel_name: [128]u8 = undefined;
     const sel_label: []const u8 = if (sel) |s| std.fmt.bufPrint(&sel_name, "{s} {s}", .{ records[s].family, records[s].style }) catch "the selected font" else "";

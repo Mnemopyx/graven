@@ -453,7 +453,7 @@ fn lowContrast(a: Allocator, m: *const Model, labels: []const PlacedLabel, tiles
         const ground = groundAt(t.shapes, .{ .x = (box.x0 + box.x1) / 2, .y = (box.y0 + box.y1) / 2 }) orelse continue;
         const text = l.color orelse default_ink;
         const si = m.styleIndex(l.style) orelse continue;
-        const st = m.styles.items[si];
+        const st = m.styles.items[si].*;
         const em = st.em_size orelse st.cap_height / 0.7;
         const px = contrast.pxOfEm(em);
         const c = contrast.check(text, ground, px, false, .spot);
@@ -1190,7 +1190,7 @@ pub const Labels = struct {
             // No faces at all: nothing can be set.
             if (l.faces.len == 0) break;
             const name = std.fmt.bufPrint(&buf, "style{d}", .{i}) catch unreachable;
-            l.contexts.items[i].?.style = legend.contextOf(g, l.faces, st, l.roles(st.id), l.textFace(m, st.id), name) catch |err| switch (err) {
+            l.contexts.items[i].?.style = legend.contextOf(g, l.faces, st.*, l.roles(st.id), l.textFace(m, st.id), name) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
                 else => null,
             };
@@ -1235,7 +1235,7 @@ pub const Labels = struct {
     /// A hash of all that sets style `id`'s legends, its base's included.
     fn styleHash(l: *const Labels, m: *const Model, id: StyleId, depth: usize) u64 {
         const i = m.styleIndex(id) orelse return 0;
-        const st = m.styles.items[i];
+        const st = m.styles.items[i].*;
         var h: std.hash.Wyhash = .init(0x5713);
         h.update(std.mem.asBytes(&st.cap_height));
         h.update(std.mem.asBytes(&(st.em_size orelse @as(f64, -1))));

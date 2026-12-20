@@ -116,7 +116,7 @@ pub fn tileSteps(a: Allocator, m: *const model.Model, placed: *const place.Place
     for (placed.tiles) |pt| {
         if (pt.spacer or pt.grid != null) continue;
         const ti = m.tileIndex(pt.id) orelse continue;
-        const tile = m.tiles.items[ti];
+        const tile = m.tiles.items[ti].*;
         if (tile.removed) continue;
         const pk = m.protoIndex(tile.prototype) orelse continue;
         const proto = m.prototypes.items[pk].*;

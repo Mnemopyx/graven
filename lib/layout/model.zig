@@ -4172,7 +4172,7 @@ pub const Model = struct {
     /// Each lives in its object's part (`space_list.zig`); add with `adopt`.
     spaces: std.ArrayList(*Space) = .empty,
     panels: std.ArrayList(Panel) = .empty,
-    tiles: std.ArrayList(Tile) = .empty,
+    tiles: std.ArrayList(*Tile) = .empty,
     prototypes: std.ArrayList(*TilePrototype) = .empty,
     /// The document's sketches; spaces hold views of them.
     /// Each lives in its object's part (`space_list.zig`); add with `adopt`.
@@ -4186,7 +4186,7 @@ pub const Model = struct {
     references3d: std.ArrayList(*Reference3d) = .empty,
     /// The built-in Blank prototype, once a blank has been made.
     blank_prototype: ?PrototypeId = null,
-    styles: std.ArrayList(TextStyle) = .empty,
+    styles: std.ArrayList(*TextStyle) = .empty,
     /// Named paragraph settings, which paragraphs of flows take.
     paragraph_styles: std.ArrayList(*ParagraphStyle) = .empty,
     /// Named pens (see `StrokeStyle`): what inked line art is drawn with.
@@ -4197,7 +4197,7 @@ pub const Model = struct {
     /// The fill style new fills take.
     current_fill: ObjectId = .none,
     /// Named colours pens and fill styles take (`DocColour`).
-    colours: std.ArrayList(DocColour) = .empty,
+    colours: std.ArrayList(*DocColour) = .empty,
     /// The stroke style new ink takes (`.none`: the first, or a default
     /// made when first wanted).
     current_stroke: ObjectId = .none,
@@ -4251,7 +4251,7 @@ pub const Model = struct {
     /// plans' data in it): read, never written (`file_names`).
     old_space_list: space_list_.SpaceList = .{},
     /// Parametric constraints on objects' features (see `constrain`).
-    constraints: std.ArrayList(Constraint) = .empty,
+    constraints: std.ArrayList(*Constraint) = .empty,
     /// The unit each measurement is shown and typed in, where a person
     /// chose one (see `MeasureUnit`); others show their label's.
     measure_units: std.ArrayList(*MeasureUnit) = .empty,
@@ -4310,11 +4310,11 @@ pub const Model = struct {
 
     /// Tile `id`, which must be one of the document's.
     pub fn tile(m: *Model, id: TileId) *Tile {
-        return &m.tiles.items[m.tileIndex(id).?];
+        return m.tiles.items[m.tileIndex(id).?];
     }
 
     pub fn tileConst(m: *const Model, id: TileId) *const Tile {
-        return &m.tiles.items[m.tileIndex(id).?];
+        return m.tiles.items[m.tileIndex(id).?];
     }
 
     /// The index of prototype `id` in the list, if it is one.
@@ -4341,8 +4341,8 @@ pub const Model = struct {
     pub fn addStyle(m: *Model, name: []const u8, size: StyleSize) Error!StyleId {
         if (!(size.cap_height > 0)) return error.BadSize;
         const id = m.newId();
-        try m.styles.append(m.a(), .{ .id = id, .cap_height = size.cap_height, .em_size = size.em_size, .line_pitch = size.line_pitch, .base = size.base });
-        try m.nameItem(&m.styles.items[m.styles.items.len - 1], try m.a().dupe(u8, name));
+        _ = try m.adopt("styles", .{ .id = id, .cap_height = size.cap_height, .em_size = size.em_size, .line_pitch = size.line_pitch, .base = size.base });
+        try m.nameItem(m.styles.items[m.styles.items.len - 1], try m.a().dupe(u8, name));
         m.revision += 1;
         return id;
     }
@@ -4356,7 +4356,7 @@ pub const Model = struct {
 
     /// Text style `id`, which must be one of the document's.
     pub fn textStyle(m: *const Model, id: StyleId) *TextStyle {
-        return &m.styles.items[m.styleIndex(id).?];
+        return m.styles.items[m.styleIndex(id).?];
     }
 
     /// The index of paragraph style `id` in the list.
@@ -4378,7 +4378,7 @@ pub const Model = struct {
     }
 
     fn styleMut(m: *Model, id: StyleId) Error!*TextStyle {
-        return &m.styles.items[m.styleIndex(id) orelse return error.NoSuchStyle];
+        return m.styles.items[m.styleIndex(id) orelse return error.NoSuchStyle];
     }
 
     /// Renames style `id`.
@@ -5826,7 +5826,7 @@ pub const Model = struct {
             // one on something not copied stays with the original only.
             const n = m.constraints.items.len;
             for (0..n) |ci| {
-                const c = m.constraints.items[ci];
+                const c = m.constraints.items[ci].*;
                 // A set: its copied members, as a set of their own.
                 if (c.isSet()) {
                     var peers: std.ArrayList(ObjectId) = .empty;
@@ -5835,7 +5835,7 @@ pub const Model = struct {
                     var cc = c;
                     cc.id = m.newId();
                     cc.peers = peers;
-                    try m.constraints.append(m.a(), cc);
+                    _ = try m.adopt("constraints", cc);
                     continue;
                 }
                 const na = pairOf(pairs.items, c.a.object) orelse continue;
@@ -5844,14 +5844,14 @@ pub const Model = struct {
                 cc.id = m.newId();
                 cc.a.object = na;
                 cc.b.object = nb;
-                try m.constraints.append(m.a(), cc);
+                _ = try m.adopt("constraints", cc);
             }
         } else {
             // What moved keeps to nothing left behind: those constraints go
             // (undo brings them back), and the objects keep their places.
             var k: usize = 0;
             while (k < m.constraints.items.len) {
-                const c = m.constraints.items[k];
+                const c = m.constraints.items[k].*;
                 // A set: members left behind leave it (with fewer than two
                 // going, or staying, it holds nothing and goes).
                 if (c.isSet()) {
@@ -5867,7 +5867,7 @@ pub const Model = struct {
                         _ = m.constraints.orderedRemove(k);
                         continue;
                     }
-                    const set = &m.constraints.items[k];
+                    const set = m.constraints.items[k];
                     var w: usize = 0;
                     for (set.peers.items) |x| if (std.mem.indexOfScalar(ObjectId, going.items, x) != null) {
                         set.peers.items[w] = x;
@@ -8902,7 +8902,7 @@ pub const Model = struct {
 
     /// Tile `tile_id`'s content in track `track`, if it has any.
     pub fn tileFlow(m: *const Model, tile_id: TileId, track: ObjectId) ?*TileFlow {
-        const t = &m.tiles.items[m.tileIndex(tile_id) orelse return null];
+        const t = m.tiles.items[m.tileIndex(tile_id) orelse return null].*;
         for (t.flows.items) |*f| if (f.track == track) return f;
         return null;
     }
@@ -9808,7 +9808,7 @@ pub const Model = struct {
                 return @intFromEnum(x.track) < @intFromEnum(y.track);
             }
         }.f;
-        for (m.tiles.items) |*t| {
+        for (m.tiles.items) |t| {
             var k: usize = 0;
             while (k < t.flows.items.len) {
                 if (t.flows.items[k].items.items.len == 0) {
@@ -10218,7 +10218,7 @@ pub const Model = struct {
     /// colour column of that name and the cell reads as a colour.
     pub fn tileColours(m: *const Model, al: Allocator, tid: ObjectId) Allocator.Error![]const SlotColour {
         const ti = m.tileIndex(tid) orelse return &.{};
-        const t = m.tiles.items[ti];
+        const t = m.tiles.items[ti].*;
         const pi = m.protoIndex(t.prototype) orelse return &.{};
         const slots = m.prototypes.items[pi].colours;
         if (slots.len == 0) return &.{};
@@ -10263,7 +10263,7 @@ pub const Model = struct {
     /// there; any other its own (left to the solve).
     pub fn pictureImages(m: *const Model, al: Allocator, sk: sketch_.Sketch, tid: ObjectId) Allocator.Error![]const PictureImage {
         if (sk.picture_links.items.len == 0) return &.{};
-        const t = m.tiles.items[m.tileIndex(tid) orelse return &.{}];
+        const t = m.tiles.items[m.tileIndex(tid) orelse return &.{}].*;
         const made = t.made orelse return &.{};
         const src = m.buildSourceOf(made.sheet) orelse return &.{};
         const sh = src.sheet;
@@ -10693,7 +10693,7 @@ pub const Model = struct {
         _ = try m.sheetById(id);
         const g = m.generatorOf(id) orelse return;
         _ = m.generators.orderedRemove(std.mem.indexOfScalar(*Generator, m.generators.items, g).?);
-        for (m.tiles.items) |*t| if (t.made) |made| if (made.sheet == id) {
+        for (m.tiles.items) |t| if (t.made) |made| if (made.sheet == id) {
             t.made = null;
         };
         m.revision += 1;
@@ -10723,7 +10723,7 @@ pub const Model = struct {
         }
         var nb: [16]u8 = undefined;
         try sh.setDataCell(m.a(), ri, col.?, try m.a().dupe(u8, std.fmt.bufPrint(&nb, "{d}", .{if (n > 0) n - 1 else 0}) catch "0"));
-        for (m.tiles.items) |*t| if (t.made) |*tm| if (!t.removed and tm.sheet == made.sheet and tm.row == made.row and tm.copy > made.copy) {
+        for (m.tiles.items) |t| if (t.made) |*tm| if (!t.removed and tm.sheet == made.sheet and tm.row == made.row and tm.copy > made.copy) {
             tm.copy -= 1;
         };
         m.revision += 1;
@@ -14167,7 +14167,7 @@ pub const Model = struct {
             out.side = -out.side;
         }
         out.id = m.newId();
-        try m.constraints.append(m.a(), out);
+        _ = try m.adopt("constraints", out);
         m.revision += 1;
         return out.id;
     }
@@ -14191,7 +14191,7 @@ pub const Model = struct {
     pub fn setConstraintDriving(m: *Model, id: ObjectId, driving: bool, value: f64, side: f64) Error!void {
         if (!std.math.isFinite(value) or value < 0) return error.BadConstraint;
         const i = m.constraintIndex(id) orelse return error.NoSuchObject;
-        const c = &m.constraints.items[i];
+        const c = m.constraints.items[i];
         c.driving = driving;
         if (driving) {
             c.value = value;
@@ -14229,12 +14229,12 @@ pub const Model = struct {
         if (list.items.len < 2) return error.BadConstraint;
         const f: Feature = if (vertical) .bottom else .left;
         const id = m.newId();
-        try m.constraints.append(m.a(), .{ .id = id, .kind = .equal_size, .a = .{ .feature = f }, .b = .{ .feature = f }, .peers = list });
+        _ = try m.adopt("constraints", .{ .id = id, .kind = .equal_size, .a = .{ .feature = f }, .b = .{ .feature = f }, .peers = list });
         _ = try m.foldEqualSets();
         m.revision += 1;
         // The set it was folded into (the first among those it met): its
         // size set again by the first chosen.
-        for (m.constraints.items) |*c| if (c.isSet() and c.a.feature.vertical() == vertical and c.names(members[0])) {
+        for (m.constraints.items) |c| if (c.isSet() and c.a.feature.vertical() == vertical and c.names(members[0])) {
             const k = std.mem.indexOfScalar(ObjectId, c.peers.items, members[0]).?;
             std.mem.rotate(ObjectId, c.peers.items[0 .. k + 1], k);
             c.shared = -1;
@@ -14247,7 +14247,7 @@ pub const Model = struct {
     /// equal (with one left, the set goes).
     pub fn removeConstraintMember(m: *Model, id: ObjectId, object: ObjectId) Error!void {
         const i = m.constraintIndex(id) orelse return error.NoSuchObject;
-        const c = &m.constraints.items[i];
+        const c = m.constraints.items[i];
         if (!c.isSet()) return error.BadConstraint;
         const k = std.mem.indexOfScalar(ObjectId, c.peers.items, object) orelse return error.NoSuchObject;
         _ = c.peers.orderedRemove(k);
@@ -14279,12 +14279,12 @@ pub const Model = struct {
         }.f;
         var i: usize = 0;
         while (i < m.constraints.items.len) : (i += 1) {
-            if (!foldable(m.constraints.items[i])) continue;
+            if (!foldable(m.constraints.items[i].*)) continue;
             const v = m.constraints.items[i].a.feature.vertical();
             // Made a set: a pair's reference first, as it set the size.
             if (!m.constraints.items[i].isSet()) {
                 folded = true;
-                const c = &m.constraints.items[i];
+                const c = m.constraints.items[i];
                 try c.peers.append(m.a(), c.b.object);
                 try c.peers.append(m.a(), c.a.object);
                 const f: Feature = if (v) .bottom else .left;
@@ -14299,7 +14299,7 @@ pub const Model = struct {
                 grew = false;
                 var j: usize = i + 1;
                 while (j < m.constraints.items.len) {
-                    const o = m.constraints.items[j];
+                    const o = m.constraints.items[j].*;
                     if (!foldable(o) or o.a.feature.vertical() != v) {
                         j += 1;
                         continue;
@@ -14309,7 +14309,7 @@ pub const Model = struct {
                         buf = .{ o.b.object, o.a.object };
                         break :blk &buf;
                     };
-                    const set = &m.constraints.items[i];
+                    const set = m.constraints.items[i];
                     const meets = for (theirs) |x| {
                         if (std.mem.indexOfScalar(ObjectId, set.peers.items, x) != null) break true;
                     } else false;
@@ -15368,8 +15368,8 @@ pub const Model = struct {
         const v = colour_.parse(text) orelse return error.BadValue;
         if (std.mem.trim(u8, name, " ").len == 0 or m.colourNamedHere(name) != null) return error.BadValue;
         const id = m.newId();
-        try m.colours.append(m.a(), .{ .id = id, .value = v });
-        try m.nameItem(&m.colours.items[m.colours.items.len - 1], try m.a().dupe(u8, std.mem.trim(u8, name, " ")));
+        _ = try m.adopt("colours", .{ .id = id, .value = v });
+        try m.nameItem(m.colours.items[m.colours.items.len - 1], try m.a().dupe(u8, std.mem.trim(u8, name, " ")));
         m.revision += 1;
         return id;
     }
@@ -15393,8 +15393,8 @@ pub const Model = struct {
             return error.NoSuchObject;
         };
         const id = m.newId();
-        try m.colours.append(m.a(), .{ .id = id, .value = found.value, .sheet = found.sheet, .row = try m.a().dupe(u8, found.row) });
-        try m.nameItem(&m.colours.items[m.colours.items.len - 1], try m.a().dupe(u8, found.row));
+        _ = try m.adopt("colours", .{ .id = id, .value = found.value, .sheet = found.sheet, .row = try m.a().dupe(u8, found.row) });
+        try m.nameItem(m.colours.items[m.colours.items.len - 1], try m.a().dupe(u8, found.row));
         m.revision += 1;
         return id;
     }
@@ -15513,7 +15513,7 @@ pub const Model = struct {
     /// The record of style `id` (text, paragraph, pen or fill), for the
     /// walk to pass over: its own ID is no use of it.
     fn styleRecord(m: *Model, id: ObjectId) ?*const anyopaque {
-        if (m.styleIndex(id)) |i| return @ptrCast(&m.styles.items[i]);
+        if (m.styleIndex(id)) |i| return @ptrCast(m.styles.items[i]);
         if (m.paraIndex(id)) |i| return @ptrCast(m.paragraph_styles.items[i]);
         if (m.strokeStyleIndex(id)) |i| return @ptrCast(m.stroke_styles.items[i]);
         if (m.fillStyleIndex(id)) |i| return @ptrCast(m.fill_styles.items[i]);
@@ -15561,8 +15561,8 @@ pub const Model = struct {
         var st: TextStyle = .{ .id = nid, .base = src.base, .cap_height = src.cap_height, .em_size = src.em_size, .line_pitch = src.line_pitch };
         try st.faces.appendSlice(m.a(), src.faces.items);
         try st.rules.appendSlice(m.a(), src.rules.items);
-        try m.styles.append(m.a(), st);
-        try m.nameItem(&m.styles.items[m.styles.items.len - 1], name);
+        _ = try m.adopt("styles", st);
+        try m.nameItem(m.styles.items[m.styles.items.len - 1], name);
         m.revision += 1;
         return nid;
     }
@@ -15590,8 +15590,8 @@ pub const Model = struct {
     pub fn deriveStyle(m: *Model, base: StyleId, name: []const u8) Error!StyleId {
         const src = m.textStyle(base).*;
         const nid = m.newId();
-        try m.styles.append(m.a(), .{ .id = nid, .base = base, .cap_height = src.cap_height, .em_size = src.em_size, .line_pitch = src.line_pitch });
-        try m.nameItem(&m.styles.items[m.styles.items.len - 1], try m.a().dupe(u8, name));
+        _ = try m.adopt("styles", .{ .id = nid, .base = base, .cap_height = src.cap_height, .em_size = src.em_size, .line_pitch = src.line_pitch });
+        try m.nameItem(m.styles.items[m.styles.items.len - 1], try m.a().dupe(u8, name));
         m.revision += 1;
         return nid;
     }
@@ -17649,7 +17649,7 @@ pub const Model = struct {
             try copy.flows.append(m.a(), c);
         }
         copy.id = m.newId();
-        try m.tiles.append(m.a(), copy);
+        _ = try m.adopt("tiles", copy);
         m.revision += 1;
         return copy.id;
     }
@@ -19586,7 +19586,7 @@ test "named colours: a CSS name taken by a pen and a fill, linked, detached, sav
     try m.setFillColourByName(hatch, "steelblue");
     try std.testing.expectEqual(@as(usize, 1), m.colours.items.len);
     try std.testing.expectEqual(@as(usize, 1), m.sheets.items.len);
-    const c = m.colours.items[0];
+    const c = m.colours.items[0].*;
     try std.testing.expectEqualStrings("steelblue", m.nameOf(c));
     try std.testing.expect(c.linked() and c.value.additive());
     const sb = art_.Color{ .r = 0x46, .g = 0x82, .b = 0xb4 };
