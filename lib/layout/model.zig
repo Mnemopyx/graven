@@ -2526,7 +2526,7 @@ pub const SketchItem = struct {
     /// The drawing (a figure over it) the sketch editor inks and fills in:
     /// one of its ink contexts (the owner, 2026-11-25: several drawings
     /// over one sketch, often one per process). `.none`: its first.
-    drawing: ObjectId = .none,
+    drawing: space_list_.RefOf(figure_.Figure) = .{},
     /// Its captions (Add caption): every use of the sketch shows each as
     /// a track of its own (`syncCaptions`).
     captions: space_list_.Children(SketchCaption) = .empty,
@@ -2807,7 +2807,7 @@ pub const Reference3d = struct {
     /// Reference planes it carries (the owner, 2026-12-09), in its frame
     /// as placed: its footprint's centre at x = y = 0, its foot at z = 0,
     /// before a tile's turn. Every tile carrying it carries them.
-    planes: []const RefPlane = &.{},
+    planes: space_list_.Children(RefPlane) = .empty,
 };
 
 pub const Up3d = enum { z, y, x };
@@ -3015,13 +3015,13 @@ pub const TileSolid = struct {
 /// tile size's): its text laid out on the plane, then projected against
 /// the plane's normal onto the reference's surface.
 pub const PlaneSlot = struct {
-    /// The prototype's track (`TileTrack.id`).
-    track: ObjectId = .none,
+    /// The prototype's track.
+    track: space_list_.RefOf(TileTrack) = .{},
     /// A plane of the tile size's 3D reference (`Reference3d.planes`): the
     /// tile's face centre is at its origin (the owner, 2026-12-09: the
     /// plane's origin on the normal from the face's centre, the plane the
     /// reference), the track keeping its place on the face.
-    plane: ObjectId = .none,
+    plane: space_list_.RefOf(RefPlane) = .{},
     /// Its text centred on the plane's origin instead (the plane the
     /// reference: a front plane, where the face's layout does not reach).
     centred: bool = false,
@@ -3508,7 +3508,7 @@ pub const Panel = struct {
     sketch_at: geom.Point = .{ .x = 0, .y = 0 },
     /// Which of its sketch's drawings the panel carries (its ink, its
     /// cutouts); `.none`: the sketch's first.
-    drawing: ObjectId = .none,
+    drawing: space_list_.RefOf(figure_.Figure) = .{},
     /// Cuts by nesting, counting the outlines inward: between an odd and
     /// the even one inside it is cut, so inside a hole is an island, and so
     /// on. Without islands only the holes in the outermost outline are cut.
@@ -7412,22 +7412,19 @@ pub const Model = struct {
         var n: []const u8 = p.name;
         var k: usize = 1;
         if (p.name.len == 0) n = std.fmt.bufPrint(&buf, "Plane{d}", .{k}) catch return error.BadValue;
-        while (planeNamed(r.planes, n)) {
+        while (planeNamed(r.planes.items, n)) {
             k += 1;
             n = std.fmt.bufPrint(&buf, "{s}{d}", .{ if (p.name.len > 0) p.name else "Plane", k }) catch return error.BadValue;
         }
         var q = p;
         q.id = m.newId();
         q.name = try al.dupe(u8, n);
-        const list = try al.alloc(RefPlane, r.planes.len + 1);
-        @memcpy(list[0..r.planes.len], r.planes);
-        list[r.planes.len] = q;
-        r.planes = list;
+        try r.planes.append(al, q);
         m.revision += 1;
         return q.id;
     }
 
-    fn planeNamed(planes: []const RefPlane, name: []const u8) bool {
+    fn planeNamed(planes: []const *RefPlane, name: []const u8) bool {
         for (planes) |p| if (std.mem.eql(u8, p.name, name)) return true;
         return false;
     }
@@ -7435,7 +7432,7 @@ pub const Model = struct {
     /// The 3D reference carrying reference plane `id`, if one does (else
     /// it is a space's).
     pub fn refPlaneOwner(m: *const Model, id: ObjectId) ?ObjectId {
-        for (m.references3d.items) |r| for (r.planes) |p| if (p.id == id) return r.id;
+        for (m.references3d.items) |r| for (r.planes.items) |p| if (p.id == id) return r.id;
         return null;
     }
 
@@ -7455,17 +7452,14 @@ pub const Model = struct {
             m.revision += 1;
             return;
         };
-        for (m.references3d.items) |r| for (r.planes, 0..) |p, i| if (p.id == id) {
-            const list = try m.a().alloc(RefPlane, r.planes.len - 1);
-            @memcpy(list[0..i], r.planes[0..i]);
-            @memcpy(list[i..], r.planes[i + 1 ..]);
-            r.planes = list;
+        for (m.references3d.items) |r| for (r.planes.items, 0..) |p, i| if (p.id == id) {
+            _ = r.planes.orderedRemove(i);
             // Tracks set on it go back to the flat face.
-            for (m.prototypes.items) |pr| for (pr.solids) |so| for (so.slots) |sl| if (sl.plane == id) {
+            for (m.prototypes.items) |pr| for (pr.solids) |so| for (so.slots) |sl| if (refId(sl.plane) == id) {
                 const solids = try m.a().dupe(TileSolid, pr.solids);
                 for (solids) |*s2| {
                     var keep: std.ArrayList(PlaneSlot) = .empty;
-                    for (s2.slots) |x| if (x.plane != id) try keep.append(m.a(), x);
+                    for (s2.slots) |x| if (refId(x.plane) != id) try keep.append(m.a(), x);
                     s2.slots = keep.items;
                 }
                 pr.solids = solids;
@@ -7481,7 +7475,7 @@ pub const Model = struct {
         for (m.spaces.items) |sp| for (sp.ref_planes.items) |*p| if (p.id == id) return p;
         // A reference's planes are the model's own copies (made in
         // `addReferencePlane`, `setReference3d`).
-        for (m.references3d.items) |r| for (r.planes) |*p| if (p.id == id) return @constCast(p);
+        for (m.references3d.items) |r| for (r.planes.items) |p| if (p.id == id) return p;
         return null;
     }
 
@@ -7627,7 +7621,8 @@ pub const Model = struct {
         c.path = try m.a().dupe(u8, r.path);
         c.data = try m.a().dupe(u8, r.data);
         c.sha256 = try m.a().dupe(u8, r.sha256);
-        c.planes = try m.a().dupe(RefPlane, r.planes);
+        // Its planes stay (they change through their own actions).
+        c.planes = m.references3d.items[i].planes;
         m.references3d.items[i].* = c;
         m.revision += 1;
     }
@@ -7948,7 +7943,7 @@ pub const Model = struct {
             .sketch = v.sketch,
             .sketch_at = m.posOf(v),
             // The drawing being worked on now, kept when another is chosen.
-            .drawing = if (m.sketchFigure(refId(v.sketch))) |fi| m.figures.items[fi].id else .none,
+            .drawing = if (m.sketchFigure(refId(v.sketch))) |fi| space_list_.refTo(figure_.Figure, m.figures.items[fi]) else .{},
         };
         const edge = (try m.sketchEdge(m.sketches.items[si].used(), true, m.sketchFigure(refId(v.sketch)) != null)) orelse return error.NotEnclosed;
         var edge_art = edge.art;
@@ -9868,6 +9863,14 @@ pub const Model = struct {
     }
 
     /// The track (anywhere) whose ID is `id`.
+    /// A reference to the 3D reference plane whose ID is `id` (none if
+    /// there is none).
+    pub fn refPlaneRef(m: *const Model, id: ObjectId) space_list_.RefOf(RefPlane) {
+        if (id == .none) return .{};
+        for (m.references3d.items) |r| for (r.planes.items) |p| if (p.id == id) return space_list_.refTo(RefPlane, p);
+        return .{};
+    }
+
     /// A reference to the prototype track whose ID is `id` (none if there
     /// is none).
     pub fn protoTrackRef(m: *const Model, id: ObjectId) space_list_.RefOf(TileTrack) {
@@ -14958,7 +14961,7 @@ pub const Model = struct {
     pub fn sketchFigure(m: *const Model, sketch: ObjectId) ?usize {
         if (sketch == .none) return null;
         // The drawing the editor works in, when it names one still there.
-        if (m.sketchIndex(sketch)) |si| if (m.figureIndex(m.sketches.items[si].drawing)) |fi| {
+        if (m.sketchIndex(sketch)) |si| if (m.figureIndex(refId(m.sketches.items[si].drawing))) |fi| {
             if (refId(m.figures.items[fi].sketch) == sketch) return fi;
         };
         return m.firstDrawing(sketch);
@@ -14975,7 +14978,7 @@ pub const Model = struct {
     /// first.
     pub fn panelDrawing(m: *const Model, panel: usize) ?usize {
         const p = m.panels.items[panel].*;
-        if (m.figureIndex(p.drawing)) |fi| if (refId(m.figures.items[fi].sketch) == refId(p.sketch)) return fi;
+        if (m.figureIndex(refId(p.drawing))) |fi| if (refId(m.figures.items[fi].sketch) == refId(p.sketch)) return fi;
         return m.firstDrawing(refId(p.sketch));
     }
 
@@ -14986,7 +14989,7 @@ pub const Model = struct {
         const id = m.newId();
         _ = try m.adopt("figures", .{ .id = id, .paths = &.{}, .sketch = m.refFor(SketchItem, it.id) });
         try m.nameItem(m.figures.items[m.figures.items.len - 1], try m.a().dupe(u8, name));
-        it.drawing = id;
+        it.drawing = m.refFor(figure_.Figure, id);
         m.revision += 1;
         return m.figures.items.len - 1;
     }
@@ -14997,7 +15000,7 @@ pub const Model = struct {
         const it = try m.sketchAt(index);
         const fi = m.figureIndex(drawing) orelse return error.NoSuchItem;
         if (refId(m.figures.items[fi].sketch) != it.id) return error.NoSuchItem;
-        it.drawing = drawing;
+        it.drawing = m.refFor(figure_.Figure, drawing);
         m.revision += 1;
     }
 
@@ -15007,7 +15010,7 @@ pub const Model = struct {
         const p = m.panels.items[panel];
         const fi = m.figureIndex(drawing) orelse return error.NoSuchItem;
         if (refId(m.figures.items[fi].sketch) != refId(p.sketch)) return error.NoSuchItem;
-        p.drawing = drawing;
+        p.drawing = m.refFor(figure_.Figure, drawing);
         try m.syncSketchPanelInk(panel);
         m.revision += 1;
     }
@@ -15135,7 +15138,7 @@ pub const Model = struct {
             if (st.pattern == .image) if (m.imageFileIndex(st.pattern.image.image)) |ii| {
                 const im = m.image_files.items[ii].*;
                 path.fill = im.tint;
-                path.image = .{ .image = im.id, .uv = figure_.coverMap(region.bounds(), im.px_w, im.px_h, st.pattern.image), .bleed = @max(0, st.pattern.image.bleed), .tint = im.tint };
+                path.image = .{ .image = im.id, .uv = figure_.coverMap(region.bounds(), im.px_w, im.px_h, st.pattern.image), .bleed = @max(0, measure.mmOf(st.pattern.image.bleed)), .tint = im.tint };
             };
             try paths.append(al, path);
         }
@@ -15443,20 +15446,20 @@ pub const Model = struct {
         switch (pattern) {
             .solid, .image => {},
             .hatch => |h| {
-                if (!(h.spacing > 0) or !(h.width > 0)) return .blank;
+                if (!(measure.mmOf(h.spacing) > 0) or !(measure.mmOf(h.width) > 0)) return .blank;
                 // Strips across the box, at the angle, a spacing apart.
-                const th = h.angle * std.math.pi / 180;
+                const th = measure.degOf(h.angle) * std.math.pi / 180;
                 const d: geom.Point = .{ .x = @cos(th), .y = @sin(th) };
                 const n: geom.Point = .{ .x = -d.y, .y = d.x };
                 const c: geom.Point = .{ .x = (box.x0 + box.x1) / 2, .y = (box.y0 + box.y1) / 2 };
-                const half = std.math.hypot(box.x1 - box.x0, box.y1 - box.y0) / 2 + h.width;
-                const count: usize = @intFromFloat(@min(4000, @ceil(half / h.spacing)));
+                const half = std.math.hypot(box.x1 - box.x0, box.y1 - box.y0) / 2 + measure.mmOf(h.width);
+                const count: usize = @intFromFloat(@min(4000, @ceil(half / measure.mmOf(h.spacing))));
                 var strips: std.ArrayList(geom.Wire) = .empty;
                 var k: isize = -@as(isize, @intCast(count));
                 while (k <= @as(isize, @intCast(count))) : (k += 1) {
-                    const o = @as(f64, @floatFromInt(k)) * h.spacing;
-                    const lo = o - h.width / 2;
-                    const hi = o + h.width / 2;
+                    const o = @as(f64, @floatFromInt(k)) * measure.mmOf(h.spacing);
+                    const lo = o - measure.mmOf(h.width) / 2;
+                    const hi = o + measure.mmOf(h.width) / 2;
                     const P = struct {
                         fn p(cc: geom.Point, dd: geom.Point, nn: geom.Point, t: f64, s: f64) geom.Point {
                             return .{ .x = cc.x + dd.x * t + nn.x * s, .y = cc.y + dd.y * t + nn.y * s };
@@ -15509,8 +15512,8 @@ pub const Model = struct {
     fn checkFill(st: FillStyle) Error!void {
         switch (st.pattern) {
             .solid => {},
-            .hatch => |h| if (!(h.spacing > 0) or !(h.width > 0) or !std.math.isFinite(h.angle) or !(h.width < h.spacing) or !std.math.isFinite(h.spacing)) return error.BadValue,
-            .image => |im| if (!(im.bleed >= 0) or !(im.scale > 0) or !std.math.isFinite(im.turn) or !std.math.isFinite(im.offset.x) or !std.math.isFinite(im.offset.y)) return error.BadValue,
+            .hatch => |hm| if (true) { const h = measure.plain(hm); if (!(h.spacing > 0) or !(h.width > 0) or !std.math.isFinite(h.angle) or !(h.width < h.spacing) or !std.math.isFinite(h.spacing)) return error.BadValue; },
+            .image => |im| if (!(measure.mmOf(im.bleed) >= 0) or !(im.scale > 0) or !std.math.isFinite(measure.degOf(im.turn)) or !std.math.isFinite(im.offset.x) or !std.math.isFinite(im.offset.y)) return error.BadValue,
         }
     }
 
@@ -17642,7 +17645,7 @@ pub const Model = struct {
             const did = m.newId();
             _ = try m.adopt("figures", .{ .id = did, .paths = &.{}, .sketch = m.refFor(SketchItem, tsid), .inks = t_inks.items, .fills = t_fills.items });
             try m.nameItem(m.figures.items[m.figures.items.len - 1], m.nameOf(pf));
-            m.sketches.items[tsi].drawing = did;
+            m.sketches.items[tsi].drawing = m.refFor(figure_.Figure, did);
         };
 
         // The prototype: its face the area, its tracks those taken.
@@ -19565,7 +19568,7 @@ test "a sketch's area filled: a hatch inside a circle, an enclosed circle left o
     try std.testing.expectEqual(@as(usize, 1), m.figures.items[fi].fills.len);
     try std.testing.expectApproxEqRel(std.math.pi * 100.0, area(m.figures.items[fi].*), 1e-3);
     // A hatch (lines 0.25 of their spacing wide): about a quarter of it.
-    const h = try m.addFillStyle("Hatch", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .pattern = .{ .hatch = .{ .spacing = 1, .width = 0.25 } } });
+    const h = try m.addFillStyle("Hatch", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .pattern = .{ .hatch = .{ .spacing = measure.mm(1), .width = measure.mm(0.25) } } });
     try m.setCurrentFill(h);
     try m.setFill(si, &.{outer}, true, true);
     try std.testing.expectApproxEqRel(std.math.pi * 25.0, area(m.figures.items[fi].*), 0.03);

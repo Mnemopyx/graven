@@ -56,11 +56,11 @@ pub fn tileDecals(a: std.mem.Allocator, m: *const model.Model, placed: *const la
     const ref = m.references3d.items[ri].*;
     var out: std.ArrayList(Decal) = .empty;
     for (so.slots) |sl| {
-        const plane = for (ref.planes) |p| {
-            if (p.id == sl.plane) break p;
+        const plane = for (ref.planes.items) |p| {
+            if (p.id == layout.model.refId(sl.plane)) break p;
         } else continue;
         const track = for (proto.tracks.items, 0..) |t, k| {
-            if (t.id == sl.track) break k;
+            if (t.id == layout.model.refId(sl.track)) break k;
         } else continue;
         // The track's text as set on the face (panel frame).
         var regions: std.ArrayList(geom.Region) = .empty;
@@ -84,7 +84,7 @@ pub fn tileDecals(a: std.mem.Allocator, m: *const model.Model, placed: *const la
         var tris: std.ArrayList([3][2]f32) = .empty;
         for (regions.items) |r| try regionTris(a, r, centre, ct, st, &tris);
         const c = colour orelse layout.art.Color{ .r = 0x1c, .g = 0x1d, .b = 0x21 };
-        try out.append(a, .{ .plane = plane, .tris = tris.items, .colour = .{ .name = decal_name, .color = c, .look = .{ .gloss = 0.15 } } });
+        try out.append(a, .{ .plane = plane.*, .tris = tris.items, .colour = .{ .name = decal_name, .color = c, .look = .{ .gloss = 0.15 } } });
     }
     return out.items;
 }

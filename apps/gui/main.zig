@@ -13380,7 +13380,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
     for (p.tracks.items, 0..) |tt, k| {
         const n = 800 + k * 20;
         headingAs(scopeId("prototype.slot", tt.name), "Track {s}", .{tt.name}, n);
-        var next = tt;
+        var next = tt.*;
         var changed = false;
         if (textProp("Name", tt.name, n * 8 + 7)) |name| {
             next.name = name;
@@ -13531,7 +13531,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
                 return;
             }
         }
-        if (changed) actM(mergeKey(.{ "proto track", id, tt.id }), .setPrototypeTrack, .{ id, tt.id, next.* }) catch {
+        if (changed) actM(mergeKey(.{ "proto track", id, tt.id }), .setPrototypeTrack, .{ id, tt.id, next }) catch {
             tell("That track cannot be set so. ");
         };
         keyButton(@src(), "remove-track", @intCast(k), .{ .id_extra = n + 9, .gravity_x = 1 });
