@@ -172,6 +172,7 @@ pub fn titleBar() ?dvui.App.Result {
     }
 
     if (menu()) |r| return r;
+    app.command_search.field();
 
     // The title fills the middle and is part of the draggable bar.
     {
@@ -456,6 +457,7 @@ fn menu() ?dvui.App.Result {
         var fw = menus.floatingMenu(@src(), .{ .from = r }, .{});
         defer fw.deinit();
         if (menuAction("menu.tools.settings", false, "global", kact("settings.open"), 0, false)) m.close();
+        if (menuAction("menu.tools.command-search", null, "global", kact("tools.command-search"), 0, false)) m.close();
         _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 6 });
         if (menuAction("menu.tools.developer-mode", maturity.on, "global", kact("tools.developer-mode"), 0, false)) m.close();
         // Developer tools, below it: shown in developer mode only.
