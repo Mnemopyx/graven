@@ -379,7 +379,7 @@ pub fn setParaKind(kind: layout.model.ParaKind, toggle: bool) void {
     const to: layout.model.ParaKind = if (toggle and now == kind) .body else kind;
     if (to == now) return;
     const f = m.trackFlow(c.parent, c.region) orelse return;
-    const needs = to != .body and (if (m.styleTemplate(f.template)) |t| t.heading(to) == .none else true);
+    const needs = to != .body and (if (m.styleTemplate(refId(f.template))) |t| t.heading(to) == .none else true);
     if (!needs) {
         _ = app.act(.setParaKindAt, .{ c.parent, c.region, c.index, to }) catch return;
         return;
@@ -397,7 +397,7 @@ fn headingStyled(parent: Parent, region: usize, kind: layout.model.ParaKind) !vo
     const c = doc.track_cursor orelse return;
     doc.hist.beginStep();
     const f = m.trackFlow(parent, region) orelse return;
-    var template = f.template;
+    var template = refId(f.template);
     if (m.styleTemplate(template) == null) {
         // Its body text's style: the flow's, else what its runs are set in.
         const first_run: ?layout.model.StyleId = for (f.items.items) |it| {

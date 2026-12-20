@@ -454,7 +454,7 @@ test "a plate's stack: base, holes through, an inlaid legend; heights from its s
     // Made by FDM at 0.2 mm layers: a depth not a whole number of them is
     // flagged.
     const fdm = try m.addProcess(model.process.builtin("Generic FDM, 0.4 mm nozzle").?);
-    try m.setPanelFab(plate, .{ .thickness = model.lengthMm(2), .process = fdm, .layers = &.{
+    try m.setPanelFab(plate, .{ .thickness = model.lengthMm(2), .process = m.refFor(model.Process, fdm), .layers = &.{
         .{ .name = "Base", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = model.measure.mm(2), .op = .{ .add = .{ .name = "black", .color = .hex("#202020") } } },
         .{ .name = "Holes", .source = .cutouts, .op = .subtract },
         .{ .name = "Legends", .source = .{ .text = "f" }, .depth = model.measure.mm(0.5), .op = .{ .inlay = gold } },

@@ -1533,7 +1533,7 @@ pub const KeepOut = struct {
         const b = pa.box();
         // A figure's placement with a wrap: its tracks flow round the wrap,
         // which holds the clearance already.
-        if (pa.figure != .none and pa.wrap != .none) if (pa.border.fractions() != null) {
+        if (pa.figure.obj != null and pa.wrap != .none) if (pa.border.fractions() != null) {
             const o = try pa.borderOutline(a);
             var polys: std.ArrayList([]const Point) = .empty;
             var wb: Box = .empty;
@@ -2722,8 +2722,8 @@ fn nowNs() i128 {
 /// assignment's text style (one given a style of its own keeps it).
 fn headingItems(a: Allocator, m: *const model.Model, parent: model.Parent, region: usize, items: []const model.Item) Allocator.Error![]const model.Item {
     const f = m.trackFlow(parent, region) orelse return items;
-    const t = m.styleTemplate(f.template) orelse return items;
-    if (t.heading_1 == .none and t.heading_2 == .none and t.heading_3 == .none) return items;
+    const t = m.styleTemplate(refId(f.template)) orelse return items;
+    if (t.heading_1.obj == null and t.heading_2.obj == null and t.heading_3.obj == null) return items;
     const out = try a.dupe(model.Item, items);
     var h = m.headingTemplate(f, f.first_kind);
     for (out) |*it| switch (it.what) {
@@ -2812,8 +2812,8 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
             if (q.wrap == .none) continue;
             if (parent.panelIndex()) |pi| if (pi == qi) continue;
             const on_here = switch (parent) {
-                .space => q.space == here_id and q.holder == .none,
-                .panel => q.holder == here_id,
+                .space => q.space == here_id and q.holder.obj == null,
+                .panel => model.refId(q.holder) == here_id,
             };
             if (!on_here) continue;
             const d: Point = .{ .x = m.posOf(q).x - po.x, .y = m.posOf(q).y - po.y };

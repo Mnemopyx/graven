@@ -1436,7 +1436,7 @@ test "a manufacturing plan made in the GUI: parts of materials, operations in or
     try r.frames(2);
     try std.testing.expect(api.view3dOn());
     // Plan 1 stays the one exported.
-    try std.testing.expectEqual(m.plans.items[0].id, m.active_plan);
+    try std.testing.expectEqual(m.plans.items[0].id, layout.model.refId(m.active_plan));
     try saveAs(&r, scratch ++ "/hp15c-plans.gnf");
     // Each plan writes its own files into the project's exports/ folder
     // (the owner, 2026-12-04): Plan 2 a drawing for each operation on the
@@ -3348,14 +3348,14 @@ test "a new text layout's flow starts from the template chosen in the Add tracks
     try r.drag(api.screenOf(20, 80).?, api.screenOf(140, 81).?);
     try r.frames(2);
     const fl = m.flows.items[m.flows.items.len - 1];
-    try std.testing.expect(fl.template == saved.id);
+    try std.testing.expect(layout.model.refId(fl.template) == saved.id);
     try std.testing.expect(fl.style.obj == saved.text.obj);
     // And the tool remembers it for the next.
     try r.key(.escape, .none);
     try r.run("tool.layout-single-track");
     try r.drag(api.screenOf(20, 40).?, api.screenOf(140, 41).?);
     try r.frames(2);
-    try std.testing.expect(m.flows.items[m.flows.items.len - 1].template == saved.id);
+    try std.testing.expect(layout.model.refId(m.flows.items[m.flows.items.len - 1].template) == saved.id);
 }
 
 test "Layout: single column: one upright column, its text stacked a character at a time down it" {

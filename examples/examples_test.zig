@@ -288,7 +288,7 @@ test "an aluminium plate waterjet cut, then engraved: unsuited and doubtful orde
     try testing.expect(after_cut and unsuited);
     // The first plan stays the active one; a process or material in use
     // cannot be removed.
-    try testing.expect(m.active_plan != id);
+    try testing.expect(layout.model.refId(m.active_plan) != id);
     try testing.expectError(error.ProcessInUse, m.removeProcess(jet));
     try testing.expectError(error.MaterialInUse, m.removeMaterial(alu));
     try m.removePlan(id);
@@ -307,7 +307,8 @@ test "plans and materials are saved and read back as they were, not upgraded aga
     defer back.deinit();
     try testing.expectEqual(1, back.plans.items.len);
     try testing.expectEqual(1, back.materials.items.len);
-    try testing.expectEqual(m.active_plan, back.active_plan);
+    try testing.expectEqual(layout.model.refId(m.active_plan), layout.model.refId(back.active_plan));
+    try testing.expect(back.active_plan.obj != null);
     try testing.expectEqualStrings(m.plans.items[0].operations[0].targets[2].layer, back.plans.items[0].operations[0].targets[2].layer);
 }
 
@@ -361,7 +362,7 @@ test "the keyboard is six tracks, one a row, laid out in advance, each its own f
         try testing.expectEqual(layout.model.TileRegion.Kind.track, r.kind);
         try testing.expectEqualStrings(try std.fmt.bufPrint(&nb, "Row{d}", .{k}), m.nameOf(r));
         // A flow of its own: rows do not wrap into one another.
-        for (regions[0 .. k - 1]) |q| try testing.expect(r.flow != q.flow);
+        for (regions[0 .. k - 1]) |q| try testing.expect(r.flow.obj != q.flow.obj);
         try testing.expectEqualStrings(try std.fmt.bufPrint(&nb, "row {d}", .{k}), m.trackFlow(.{ .panel = p }, k - 1).?.name);
     }
     // Its keys by name, within their row, K1 to K104 across the panel;

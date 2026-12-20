@@ -792,7 +792,7 @@ pub const TilePrototype = struct {
 
     /// The 3D reference its tiles of size `w` × `h` u carry, if any.
     pub fn solidFor(p: TilePrototype, w: f64, h: f64) ?TileSolid {
-        for (p.solids) |so| if (@abs(so.w - w) < 1e-6 and @abs(so.h - h) < 1e-6 and so.reference != .none) return so;
+        for (p.solids) |so| if (@abs(so.w - w) < 1e-6 and @abs(so.h - h) < 1e-6 and so.reference.obj != null) return so;
         return null;
     }
 
@@ -1420,7 +1420,7 @@ pub const Flow = struct {
     paragraph_default: ?ParaId = null,
     leading: ?Leading = null,
     /// The template it was copied from.
-    template: ObjectId = .none,
+    template: space_list_.RefOf(StyleTemplate) = .{},
     /// A first-order flow (the owner, 2026-12-05): an object of its own,
     /// made in the Browser or its workspace, that tracks are assigned to;
     /// kept when it has no tracks and holds nothing. False for a track's
@@ -1490,7 +1490,7 @@ pub const PageLayout = struct {
 /// A page an article made (plan 10): which article, and its number
 /// from 1.
 pub const PageOf = struct {
-    article: ObjectId,
+    article: space_list_.RefOf(Article),
     number: u32,
 };
 
@@ -1503,7 +1503,7 @@ pub const PageOf = struct {
 pub const FlowPlacement = struct {
     id: ObjectId = .none,
     /// The flow its text comes from.
-    flow: ObjectId,
+    flow: space_list_.RefOf(Flow),
     /// An item in its first paragraph and one in its last (core IDs, so
     /// the range follows edits): the whole paragraphs from one to the
     /// other are placed. Either gone: the placement keeps what it last
@@ -1528,7 +1528,7 @@ pub const Article = struct {
     name: []const u8,
     layout: ObjectId,
     layout_left: ObjectId = .none,
-    flow: ObjectId,
+    flow: space_list_.RefOf(Flow),
     facing: bool = true,
     pages: u32 = 1,
     /// What the pages were last made from (`layoutSignature`): made
@@ -1550,16 +1550,16 @@ pub const StyleTemplate = struct {
     /// The flow style each heading level of a flow made from it is set
     /// in (another template: its text and paragraph styles); none: the
     /// heading looks as body text does.
-    heading_1: ObjectId = .none,
-    heading_2: ObjectId = .none,
-    heading_3: ObjectId = .none,
+    heading_1: space_list_.RefOf(StyleTemplate) = .{},
+    heading_2: space_list_.RefOf(StyleTemplate) = .{},
+    heading_3: space_list_.RefOf(StyleTemplate) = .{},
 
     pub fn heading(t: StyleTemplate, kind: ParaKind) ObjectId {
         return switch (kind) {
             .body => .none,
-            .heading_1 => t.heading_1,
-            .heading_2 => t.heading_2,
-            .heading_3 => t.heading_3,
+            .heading_1 => refId(t.heading_1),
+            .heading_2 => refId(t.heading_2),
+            .heading_3 => refId(t.heading_3),
         };
     }
 
@@ -1700,7 +1700,7 @@ pub const TileRegion = struct {
     /// only arranges what is in it.)
     alignment: Align = .start,
     /// The flow it is assigned to (see `Flow`): the content it holds.
-    flow: ObjectId = .none,
+    flow: space_list_.RefOf(Flow) = .{},
     /// On a page layout (plan 10): a body track, the article's text runs
     /// through its copy on each page; else furniture, its own text copied.
     body: bool = false,
@@ -1930,7 +1930,7 @@ pub const PanelArt = struct {
     /// The figure it is a placement of (its id), if any: its shapes are
     /// that figure's ink, its frame's origin at the ink's bottom left,
     /// made again when the figure changes or it is resized.
-    figure: ObjectId = .none,
+    figure: space_list_.RefOf(figure_.Figure) = .{},
     /// A figure's placement's border (its margin is the clearance).
     border: FigureBorder = .{},
     /// Made from its panel's sketch (`Panel.sketch`): the sketch's ink, or
@@ -1964,7 +1964,7 @@ pub const PanelArt = struct {
         var v = pa;
         if (v.sketch_ink) {
             v.shapes = &.{};
-        } else if (v.figure != .none and v.shapes.len > 0) {
+        } else if (v.figure.obj != null and v.shapes.len > 0) {
             v.ink_w = figure_.inkBounds(v.shapes).width();
             v.shapes = &.{};
         }
@@ -2709,7 +2709,7 @@ pub const PlacedModel = struct {
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
     /// The 3D reference it shows.
-    reference: ObjectId,
+    reference: space_list_.RefOf(Reference3d),
     /// (Its position, `Model.placeOf`:) Where the centre of its footprint (seen from above) stands, mm in
     /// the space; it stands on the space's plane.
     /// How far it is turned about the up axis, degrees counter-clockwise.
@@ -2833,7 +2833,7 @@ pub const TileSolid = struct {
     /// The tile size it is for, u.
     w: f64 = 1,
     h: f64 = 1,
-    reference: ObjectId = .none,
+    reference: space_list_.RefOf(Reference3d) = .{},
     turn: f64 = 0,
     /// Its tracks set on planes of the reference (the owner, 2026-12-09:
     /// a tile's 2D track slots need 3D ones, on reference planes on the
@@ -2953,7 +2953,7 @@ pub const FigurePlace = struct {
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
     /// The figure's id.
-    figure: ObjectId,
+    figure: space_list_.RefOf(figure_.Figure),
     /// (Its position, `Model.placeOf`:) Its ink's bottom-left corner, mm in the space.
     /// Its ink's size, mm.
     w: f64,
@@ -3356,7 +3356,7 @@ pub const Panel = struct {
     promoted: bool = true,
     /// The panel a shape was drawn on (`.none`: straight on its space).
     /// It moves with that panel, and that panel's tracks flow round it.
-    holder: ObjectId = .none,
+    holder: space_list_.RefOf(Panel) = .{},
     /// Keep-out (the owner, 2026-12-02: wrap is on the pushing object):
     /// how the text and tiles of the tracks around it, not in it, flow
     /// round it: not at all, round its bounds, or round its outline
@@ -3413,7 +3413,7 @@ pub const Fab = struct {
     /// The process profile it is made with (one of `Model.processes`),
     /// which the manufacture stage checks the design against; none until
     /// one is chosen. Layout does not limit by it.
-    process: ObjectId = .none,
+    process: space_list_.RefOf(Process) = .{},
 
     /// The base's thickness in mm, what geometry works in.
     pub fn thicknessMm(f: Fab) f64 {
@@ -3497,7 +3497,7 @@ pub const FabEdges = struct {
 /// owner, 2026-12-03): a face of a panel's solid. Its origin is the
 /// panel's (the panel's own frame), its plane the face's.
 pub const SketchSupport = struct {
-    panel: ObjectId = .none,
+    panel: space_list_.RefOf(Panel) = .{},
     face: FabFace = .{},
 };
 
@@ -4348,7 +4348,7 @@ pub const Model = struct {
     /// 2026-12-19: plans first onto the Graven Object Model); these point
     /// there, in the order made. Each saved as an archive entry.
     plans: std.ArrayList(*manufacture.Plan) = .empty,
-    active_plan: ObjectId = .none,
+    active_plan: space_list_.RefOf(manufacture.Plan) = .{},
     /// The project's spaces in the order they are listed (Mnemopyx,
     /// 2026-12-19: one list, grouping by type optional), by ID.
     space_order: IdOrder = .{},
@@ -4468,13 +4468,18 @@ pub const Model = struct {
     }
 
     fn jsonIdOf(ctx: *anyopaque, obj: *space_list_.Header) ?u128 {
+        _ = ctx;
+        return if (idOfObject(obj)) |id| @intFromEnum(id) else null;
+    }
+
+    /// The ID of a list's item or a space, from its object (null: neither).
+    pub fn idOfObject(obj: *space_list_.Header) ?ObjectId {
         @setEvalBranchQuota(100_000);
         inline for (@typeInfo(Model).@"struct".field_names) |f| {
             if (comptime RefList(f)) |T| {
-                if (space_list_.dataIfOf(T, obj)) |p| return @intFromEnum(p.id);
+                if (space_list_.dataIfOf(T, obj)) |p| return p.id;
             }
         }
-        _ = ctx;
         return null;
     }
 
@@ -6160,7 +6165,7 @@ pub const Model = struct {
         try m.setName(c.id, m.nameOf(r));
         const fi = try m.newFlow(m.nameOf(r), .none);
         try m.flowPutTrack(fi, 0, c.id, c.id);
-        c.flow = m.flows.items[fi].id;
+        c.flow = m.refFor(Flow, m.flows.items[fi].id);
         if (src_flow) |f| {
             m.flows.items[fi].indent = f.indent;
             if (own.len > 0 or m.firstOfFlow(src.?.parent, src.?.region)) m.flows.items[fi].paragraph = f.paragraph;
@@ -6210,15 +6215,15 @@ pub const Model = struct {
                 if (m.regionIndex(.{ .panel = pi }, id) != null) break id;
             } else continue;
             if (first != r.id) continue;
-            const into = m.flowIndex(c.regions.items[k].flow).?;
+            const into = m.flowIndex(refId(c.regions.items[k].flow)).?;
             var track_it1 = f.trackIds();
             while (track_it1.next()) |id| {
                 if (id == r.id) continue;
                 const n = m.regionIndex(.{ .panel = pi }, id) orelse continue;
                 const gone = c.regions.items[n].flow;
                 try m.flowPutTrack(into, m.flows.items[into].trackCount(), c.regions.items[n].id, c.regions.items[n].id);
-                c.regions.items[n].flow = m.flows.items[into].id;
-                if (m.flowIndex(gone)) |gi| _ = m.flows.orderedRemove(gi);
+                c.regions.items[n].flow = m.refFor(Flow, m.flows.items[into].id);
+                if (m.flowIndex(refId(gone))) |gi| _ = m.flows.orderedRemove(gi);
             }
         }
         for (p.art.items) |pa| {
@@ -6343,7 +6348,7 @@ pub const Model = struct {
             sa.* = .{ .x = sa.x + dx, .y = sa.y + dy };
         }
         const pid = m.panels.items[panel].id;
-        for (m.panels.items, 0..) |q, k| if (q.holder == pid and k != panel) {
+        for (m.panels.items, 0..) |q, k| if (refId(q.holder) == pid and k != panel) {
             m.movePanel(k, .{ .x = m.posOf(q).x + dx, .y = m.posOf(q).y + dy }) catch {};
         };
         // Its arrays' sketches move with it (their views are in the space).
@@ -6736,7 +6741,7 @@ pub const Model = struct {
         try m.setName(uid, m.nameOf(f));
         try list.append(m.a(), .{
             .id = uid,
-            .figure = f.id,
+            .figure = m.refFor(figure_.Figure, f.id),
             .w = w,
             .h = w * fb.height() / fb.width(),
         });
@@ -6761,7 +6766,7 @@ pub const Model = struct {
         const remake = fp.margin != margin;
         fp.margin = margin;
         try m.putOnLayer(space, fp.id, layer);
-        if (remake and fp.border.kind == .dubins) if (m.figureIndex(fp.figure)) |fi| {
+        if (remake and fp.border.kind == .dubins) if (m.figureIndex(refId(fp.figure))) |fi| {
             fp.border.path = try m.figureWrap(fi, fp.w, fp.margin, fp.border.radius);
             fp.border.made_w = fp.w;
         };
@@ -6792,7 +6797,7 @@ pub const Model = struct {
         fp.border.kind = kind;
         fp.border.radius = radius;
         if (kind == .dubins) {
-            const fi = m.figureIndex(fp.figure) orelse return error.NoSuchItem;
+            const fi = m.figureIndex(refId(fp.figure)) orelse return error.NoSuchItem;
             fp.border.path = try m.figureWrap(fi, fp.w, fp.margin, radius);
             fp.border.made_w = fp.w;
         }
@@ -6807,7 +6812,7 @@ pub const Model = struct {
         x.border.kind = kind;
         x.border.radius = radius;
         if (kind == .dubins) {
-            const fi = m.figureIndex(x.figure) orelse return error.NoSuchItem;
+            const fi = m.figureIndex(refId(x.figure)) orelse return error.NoSuchItem;
             const w = x.localBox().width();
             x.border.path = try m.figureWrap(fi, w, x.clearance, radius);
             x.border.made_w = w;
@@ -7311,7 +7316,7 @@ pub const Model = struct {
         const id = m.newId();
         const uid = id;
         try m.setPlace(uid, at);
-        try m.spaces.items[space].models.append(al, .{ .id = id, .reference = reference, .turn = turn, .foot = foot });
+        try m.spaces.items[space].models.append(al, .{ .id = id, .reference = m.refFor(Reference3d, reference), .turn = turn, .foot = foot });
         try m.nameItem(&m.spaces.items[space].models.items[m.spaces.items[space].models.items.len - 1], n);
         m.revision += 1;
         return id;
@@ -7401,8 +7406,8 @@ pub const Model = struct {
     /// Removes 3D reference `id`; refused while a prototype's tiles carry it.
     pub fn removeReference3d(m: *Model, id: ObjectId) Error!void {
         const i = m.reference3dIndex(id) orelse return error.NoSuchObject;
-        for (m.prototypes.items) |p| for (p.solids) |so| if (so.reference == id) return error.ReferenceInUse;
-        for (m.spaces.items) |sp| for (sp.models.items) |pm| if (pm.reference == id) return error.ReferenceInUse;
+        for (m.prototypes.items) |p| for (p.solids) |so| if (refId(so.reference) == id) return error.ReferenceInUse;
+        for (m.spaces.items) |sp| for (sp.models.items) |pm| if (refId(pm.reference) == id) return error.ReferenceInUse;
         _ = m.references3d.orderedRemove(i);
         m.revision += 1;
     }
@@ -7454,10 +7459,10 @@ pub const Model = struct {
         try m.nameItem(m.figures.items[index], n);
         m.figures.items[index].default_name = false;
         for (m.spaces.items) |sp| for (sp.figure_places.items) |*fp| {
-            if (fp.figure == id) try m.nameItem(&fp, n);
+            if (refId(fp.figure) == id) try m.nameItem(&fp, n);
         };
         for (m.panels.items) |p| for (p.art.items) |*x| {
-            if (x.figure == id) x.name = n;
+            if (refId(x.figure) == id) x.name = n;
         };
         m.revision += 1;
     }
@@ -7470,14 +7475,14 @@ pub const Model = struct {
             var k: usize = sp.figure_places.items.len;
             while (k > 0) {
                 k -= 1;
-                if (sp.figure_places.items[k].figure == id) _ = sp.figure_places.orderedRemove(k);
+                if (refId(sp.figure_places.items[k].figure) == id) _ = sp.figure_places.orderedRemove(k);
             }
         }
         for (m.panels.items) |p| {
             var k: usize = p.art.items.len;
             while (k > 0) {
                 k -= 1;
-                if (p.art.items[k].figure == id) _ = p.art.orderedRemove(k);
+                if (refId(p.art.items[k].figure) == id) _ = p.art.orderedRemove(k);
             }
         }
         _ = m.figures.orderedRemove(index);
@@ -7490,10 +7495,10 @@ pub const Model = struct {
         const id = m.figures.items[index].id;
         var n: usize = 0;
         for (m.spaces.items) |sp| for (sp.figure_places.items) |fp| {
-            if (fp.figure == id) n += 1;
+            if (refId(fp.figure) == id) n += 1;
         };
         for (m.panels.items) |p| for (p.art.items) |x| {
-            if (x.figure == id) n += 1;
+            if (refId(x.figure) == id) n += 1;
         };
         return n;
     }
@@ -7516,8 +7521,8 @@ pub const Model = struct {
     /// after, so strokes keep their weight (the owner, 2026-11-29). Null
     /// when `x` is not a transformed figure placement.
     pub fn figureInkMapped(m: *const Model, al: std.mem.Allocator, x: PanelArt) std.mem.Allocator.Error!?[]const art_.Shape {
-        if (x.figure == .none or x.xf.isIdentity()) return null;
-        const fi = m.figureIndex(x.figure) orelse return null;
+        if (x.figure.obj == null or x.xf.isIdentity()) return null;
+        const fi = m.figureIndex(refId(x.figure)) orelse return null;
         const f = m.figures.items[fi].*;
         const plain = try figure_.ink(al, f, figure_tolerance);
         const b = figure_.inkBounds(plain);
@@ -7550,7 +7555,7 @@ pub const Model = struct {
             .shapes = shapes,
             .wrap = .bounds,
             .clearance = default_figure_margin,
-            .figure = f.id,
+            .figure = m.refFor(figure_.Figure, f.id),
         });
         m.revision += 1;
         return list.items.len - 1;
@@ -7561,7 +7566,7 @@ pub const Model = struct {
     pub fn setFigureArtWidth(m: *Model, panel: usize, index: usize, w: f64) Error!void {
         if (panel >= m.panels.items.len or index >= m.panels.items[panel].art.items.len) return error.NoSuchItem;
         const x = &m.panels.items[panel].art.items[index];
-        const fi = m.figureIndex(x.figure) orelse return error.NoSuchItem;
+        const fi = m.figureIndex(refId(x.figure)) orelse return error.NoSuchItem;
         if (!(w > 0)) return error.BadSize;
         x.shapes = try m.figureShapes(fi, w);
         m.revision += 1;
@@ -7584,7 +7589,7 @@ pub const Model = struct {
         f.source = try al.dupe(u8, source);
         const fb = f.bounds();
         for (m.spaces.items) |sp| for (sp.figure_places.items) |*fp| {
-            if (fp.figure != f.id) continue;
+            if (refId(fp.figure) != f.id) continue;
             if (fb.width() > 0) fp.h = fp.w * fb.height() / fb.width();
             if (fp.border.kind == .dubins) {
                 fp.border.path = try m.figureWrap(index, fp.w, fp.margin, fp.border.radius);
@@ -7592,7 +7597,7 @@ pub const Model = struct {
             }
         };
         for (m.panels.items) |p| for (p.art.items) |*x| {
-            if (x.figure != f.id or x.sketch_ink) continue;
+            if (refId(x.figure) != f.id or x.sketch_ink) continue;
             const w = x.localBox().width();
             x.shapes = try m.figureShapes(index, if (w > 0) w else 10);
             if (x.border.kind == .dubins) {
@@ -7613,7 +7618,7 @@ pub const Model = struct {
     /// Puts sketch `index` on a face of a panel (or on none).
     pub fn setSketchSupport(m: *Model, index: usize, support: SketchSupport) Error!void {
         const sk = try m.sketchAt(index);
-        if (support.panel != .none and m.panelIndex(support.panel) == null) return error.NoSuchObject;
+        if (support.panel.obj != null and m.panelIndex(refId(support.panel)) == null) return error.NoSuchObject;
         sk.support = support;
         m.revision += 1;
     }
@@ -8285,7 +8290,7 @@ pub const Model = struct {
             .object = made.object,
             .sketch_at = .{ .x = b.x0, .y = b.y0 },
             .promoted = false,
-            .holder = on,
+            .holder = m.refFor(Panel, on),
             .wrap = .ink,
         });
         const pi = m.panels.items.len - 1;
@@ -9179,7 +9184,7 @@ pub const Model = struct {
 
     /// The profile panel `panel` is made with, if it has one.
     pub fn processOf(m: *const Model, panel: usize) ?*const process.Profile {
-        const i = m.processIndex(m.panels.items[panel].fab.process) orelse return null;
+        const i = m.processIndex(refId(m.panels.items[panel].fab.process)) orelse return null;
         return &m.processes.items[i].profile;
     }
 
@@ -9211,7 +9216,7 @@ pub const Model = struct {
     /// or a plan's operation uses it.
     pub fn removeProcess(m: *Model, id: ObjectId) Error!void {
         const i = m.processIndex(id) orelse return error.NoSuchObject;
-        for (m.panels.items) |p| if (p.fab.process == id) return error.ProcessInUse;
+        for (m.panels.items) |p| if (refId(p.fab.process) == id) return error.ProcessInUse;
         for (m.plans.items) |pl| for (pl.operations) |op| if (op.process == id) return error.ProcessInUse;
         _ = m.processes.orderedRemove(i);
         m.revision += 1;
@@ -9221,7 +9226,7 @@ pub const Model = struct {
     pub fn setPanelProcess(m: *Model, panel: usize, id: ObjectId) Error!void {
         if (panel >= m.panels.items.len) return error.NoSuchItem;
         if (id != .none and m.processIndex(id) == null) return error.NoSuchObject;
-        m.panels.items[panel].fab.process = id;
+        m.panels.items[panel].fab.process = m.refFor(Process, id);
         m.revision += 1;
     }
 
@@ -9252,7 +9257,7 @@ pub const Model = struct {
 
     /// The plan exported, if any.
     pub fn activePlan(m: *const Model) ?*const manufacture.Plan {
-        const i = m.planIndex(m.active_plan) orelse return null;
+        const i = m.planIndex(refId(m.active_plan)) orelse return null;
         return m.plans.items[i];
     }
 
@@ -9417,7 +9422,7 @@ pub const Model = struct {
         c.id = id;
         const obj = try space_list_.makePlan(m.a(), c);
         try m.plans.append(m.a(), space_list_.planOf(obj));
-        if (m.active_plan == .none) m.active_plan = id;
+        if (m.active_plan.obj == null) m.active_plan = m.refFor(manufacture.Plan, id);
         m.revision += 1;
         return id;
     }
@@ -9437,13 +9442,13 @@ pub const Model = struct {
     pub fn removePlan(m: *Model, id: ObjectId) Error!void {
         const i = m.planIndex(id) orelse return error.NoSuchObject;
         _ = m.plans.orderedRemove(i);
-        if (m.active_plan == id) m.active_plan = if (m.plans.items.len > 0) m.plans.items[0].id else .none;
+        if (refId(m.active_plan) == id) m.active_plan = if (m.plans.items.len > 0) m.refFor(manufacture.Plan, m.plans.items[0].id) else .{};
         m.revision += 1;
     }
 
     pub fn setActivePlan(m: *Model, id: ObjectId) Error!void {
         if (id != .none and m.planIndex(id) == null) return error.NoSuchObject;
-        m.active_plan = id;
+        m.active_plan = m.refFor(manufacture.Plan, id);
         m.revision += 1;
     }
 
@@ -9666,7 +9671,7 @@ pub const Model = struct {
                 // Its text: the base track's (text and breaks; no tiles),
                 // unless edited here, which makes it its own; emptied, it
                 // follows the base again.
-                const fi = m.flowIndex(m.regionsIn(parent)[ri].flow) orelse continue;
+                const fi = m.flowIndex(refId(m.regionsIn(parent)[ri].flow)) orelse continue;
                 const f = m.flows.items[fi];
                 if (r.caption_own) {
                     if (f.items.items.len > 0) continue;
@@ -9679,7 +9684,7 @@ pub const Model = struct {
                     continue;
                 }
                 const base = m.regionWithId(sc.base) orelse continue;
-                const bfi = m.flowIndex(base.flow) orelse continue;
+                const bfi = m.flowIndex(refId(base.flow)) orelse continue;
                 if (bfi == fi) continue;
                 const bf = m.flows.items[bfi];
                 f.style = bf.style;
@@ -9863,7 +9868,7 @@ pub const Model = struct {
                         r.turn = spot.turn;
                         m.revision += 1;
                     }
-                    const fi = m.flowIndex(r.flow) orelse continue;
+                    const fi = m.flowIndex(refId(r.flow)) orelse continue;
                     const f = m.flows.items[fi];
                     const now = try itemsText(al, f.items.items);
                     defer al.free(now);
@@ -9913,7 +9918,7 @@ pub const Model = struct {
         for (languages, 1..) |l, k| try sh.setTitle(m.a(), k, try m.a().dupe(u8, l));
         for (m.sketches.items) |it| for (it.captions.items) |sc| {
             const base = m.regionWithId(sc.base);
-            const text = if (base) |b| if (m.flowIndex(b.flow)) |fi| try itemsText(al, m.flows.items[fi].items.items) else try al.alloc(u8, 0) else try al.alloc(u8, 0);
+            const text = if (base) |b| if (m.flowIndex(refId(b.flow))) |fi| try itemsText(al, m.flows.items[fi].items.items) else try al.alloc(u8, 0) else try al.alloc(u8, 0);
             defer al.free(text);
             try sh.appendRow(m.a(), .{ .legacy_target = sc.id }, &.{ try m.a().dupe(u8, sc.name), try m.a().dupe(u8, text) });
         };
@@ -11818,7 +11823,7 @@ pub const Model = struct {
                     };
                     const r = &m.regionsIn(tr.parent)[tr.region];
                     const al = m.arena.child_allocator;
-                    if (m.flowIndex(r.flow)) |fi| if (try m.boundText(al, k + dropped, null)) |text| {
+                    if (m.flowIndex(refId(r.flow))) |fi| if (try m.boundText(al, k + dropped, null)) |text| {
                         defer al.free(text);
                         const f = m.flows.items[fi];
                         const now = try itemsText(al, f.items.items);
@@ -12172,7 +12177,7 @@ pub const Model = struct {
     pub fn setPanelFab(m: *Model, panel: usize, fab: Fab) Error!void {
         if (panel >= m.panels.items.len) return error.NoSuchItem;
         if (!(fab.thicknessMm() > 0)) return error.BadSize;
-        if (fab.process != .none and m.processIndex(fab.process) == null) return error.NoSuchObject;
+        if (fab.process.obj != null and m.processIndex(refId(fab.process)) == null) return error.NoSuchObject;
         const layers = try m.a().alloc(FabLayer, fab.layers.len);
         for (fab.layers, layers) |l, *o| {
             if (l.depth) |d| if (!(measure.mmOf(d) > 0)) return error.BadSize;
@@ -12347,8 +12352,8 @@ pub const Model = struct {
         }
         // Figures' placements on panels: their ink at the width written.
         for (m.panels.items) |pn| for (pn.art.items) |*art| {
-            if (art.sketch_ink or art.figure == .none or art.shapes.len > 0 or !(art.ink_w > 0)) continue;
-            const fi = m.figureIndex(art.figure) orelse continue;
+            if (art.sketch_ink or art.figure.obj == null or art.shapes.len > 0 or !(art.ink_w > 0)) continue;
+            const fi = m.figureIndex(refId(art.figure)) orelse continue;
             art.shapes = try m.figureShapes(fi, art.ink_w);
         };
         for (m.panels.items, 0..) |pn, pi| {
@@ -12363,7 +12368,7 @@ pub const Model = struct {
                 if (!art.sketch_ink) continue;
                 if (k < read.items.len) {
                     var old = read.items[k];
-                    if (old.figure == art.figure and old.cutout == art.cutout) {
+                    if (old.figure.obj == art.figure.obj and old.cutout == art.cutout) {
                         old.shapes = art.shapes;
                         art.* = old;
                     } else art.id = old.id;
@@ -12448,7 +12453,7 @@ pub const Model = struct {
             if (region.wires.len == 0) continue;
             const shapes = try al.alloc(art_.Shape, 1);
             shapes[0] = .{ .name = "cutout", .outline = region, .paint = .{} };
-            try made.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, m.nameOf(st)), .at = at, .shapes = shapes, .cutout = true, .wrap = .ink, .clearance = clearance, .figure = f.id, .sketch_ink = true, .tile = for_tile });
+            try made.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, m.nameOf(st)), .at = at, .shapes = shapes, .cutout = true, .wrap = .ink, .clearance = clearance, .figure = m.refFor(figure_.Figure, f.id), .sketch_ink = true, .tile = for_tile });
         }
         for (m.fill_styles.items) |st| {
             var mine: std.ArrayList(figure_.Fill) = .empty;
@@ -12460,14 +12465,14 @@ pub const Model = struct {
             gf.paths = try m.figurePathsFrom(sk, gf);
             const fs = try figure_.ink(al, gf, figure_tolerance);
             if (fs.len == 0) continue;
-            try made.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, m.nameOf(st)), .at = at, .shapes = fs, .wrap = .ink, .clearance = clearance, .figure = f.id, .sketch_ink = true, .tile = for_tile });
+            try made.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, m.nameOf(st)), .at = at, .shapes = fs, .wrap = .ink, .clearance = clearance, .figure = m.refFor(figure_.Figure, f.id), .sketch_ink = true, .tile = for_tile });
         }
         var g = f;
         g.fills = kept.items;
         g.paths = try m.figurePathsFrom(sk, g);
         const shapes = try figure_.ink(al, g, figure_tolerance);
         if (shapes.len == 0) return;
-        try made.insert(al, first, .{ .id = m.newId(), .name = try al.dupe(u8, m.nameOf(f)), .at = at, .shapes = shapes, .wrap = wrap, .clearance = clearance, .figure = f.id, .sketch_ink = true, .tile = for_tile });
+        try made.insert(al, first, .{ .id = m.newId(), .name = try al.dupe(u8, m.nameOf(f)), .at = at, .shapes = shapes, .wrap = wrap, .clearance = clearance, .figure = m.refFor(figure_.Figure, f.id), .sketch_ink = true, .tile = for_tile });
     }
 
     /// `editSketch` as a draft: the sketch as it stands is kept as the
@@ -13045,8 +13050,8 @@ pub const Model = struct {
         const p = m.panels.orderedRemove(panel);
         m.forget(p.id);
         // The shapes drawn on it stay, straight on its space.
-        for (m.panels.items) |q| if (q.holder == p.id) {
-            q.holder = .none;
+        for (m.panels.items) |q| if (refId(q.holder) == p.id) {
+            q.holder = .{};
         };
         for (p.regions.items) |r| m.forget(r.id);
         for (p.art.items) |pa| m.forget(pa.id);
@@ -13125,7 +13130,7 @@ pub const Model = struct {
         }
         // A flow of its own, running through it once it is there.
         const fi = try m.newFlow(name, .none);
-        r.flow = m.flows.items[fi].id;
+        r.flow = m.refFor(Flow, m.flows.items[fi].id);
         const regions = m.regionList(parent);
         try regions.append(m.a(), r);
         try m.flowInsertTracks(fi, 0, &.{r.id});
@@ -13290,8 +13295,8 @@ pub const Model = struct {
             // Its own flow, made for it, gives way to the region's.
             const own = m.regionsIn(parent)[ri].flow;
             pos += 1;
-            try m.assignTrack(parent, ri, into, pos);
-            if (m.flowIndex(own)) |fi| if (m.flows.items[fi].trackCount() == 0 and m.flows.items[fi].items.items.len == 0) {
+            try m.assignTrack(parent, ri, refId(into), pos);
+            if (m.flowIndex(refId(own))) |fi| if (m.flows.items[fi].trackCount() == 0 and m.flows.items[fi].items.items.len == 0) {
                 _ = m.flows.orderedRemove(fi);
             };
         }
@@ -13363,7 +13368,7 @@ pub const Model = struct {
 
     /// The index of the flow track `region` of `panel` is assigned to.
     pub fn trackFlowIndex(m: *const Model, parent: Parent, region: usize) ?usize {
-        return m.flowIndex(m.regionsIn(parent)[region].flow);
+        return m.flowIndex(refId(m.regionsIn(parent)[region].flow));
     }
 
     /// The flow track `region` of `panel` is assigned to.
@@ -13510,7 +13515,7 @@ pub const Model = struct {
         if (m.spaces.items[li].page_layout == null) return error.NoSuchItem;
         const fi = m.flowIndex(flow_id) orelse return error.NoSuchObject;
         m.flows.items[fi].first_order = true;
-        _ = try m.adopt("articles", .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .layout = layout, .flow = flow_id });
+        _ = try m.adopt("articles", .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .layout = layout, .flow = m.refFor(Flow, flow_id) });
         m.revision += 1;
         try m.syncArticles();
         return m.articles.items.len - 1;
@@ -13549,7 +13554,7 @@ pub const Model = struct {
         const out = try al.alloc(?usize, m.articles.items[k].pages);
         @memset(out, null);
         for (m.spaces.items, 0..) |sp, si| if (sp.page) |pg| {
-            if (pg.article == id and pg.number >= 1 and pg.number <= out.len) out[pg.number - 1] = si;
+            if (refId(pg.article) == id and pg.number >= 1 and pg.number <= out.len) out[pg.number - 1] = si;
         };
         return out;
     }
@@ -13584,7 +13589,7 @@ pub const Model = struct {
                 h.update(std.mem.asBytes(&st));
             }
                 if (r.body) continue;
-                const fi = m.flowIndex(r.flow) orelse continue;
+                const fi = m.flowIndex(refId(r.flow)) orelse continue;
                 const f = m.flows.items[fi];
                 h.update(std.mem.asBytes(&f.style));
                 for (f.items.items) |it| switch (it.what) {
@@ -13640,7 +13645,7 @@ pub const Model = struct {
     pub fn syncArticles(m: *Model) Error!void {
         for (0..m.articles.items.len) |ai| {
             const ar = m.articles.items[ai].*;
-            if (m.spaceIndex(ar.layout) == null or m.flowIndex(ar.flow) == null) continue;
+            if (m.spaceIndex(ar.layout) == null or m.flowIndex(refId(ar.flow)) == null) continue;
             const sig = m.layoutSignature(ar);
             var changed = false;
             // Pages past the count, or all when what they are made from
@@ -13649,13 +13654,13 @@ pub const Model = struct {
             while (k > 0) {
                 k -= 1;
                 const pg = m.spaces.items[k].page orelse continue;
-                if (pg.article != ar.id) continue;
+                if (refId(pg.article) != ar.id) continue;
                 if (sig != ar.made_from or pg.number > ar.pages) {
                     // Its furniture's own flows go with it.
                     var own: [64]ObjectId = undefined;
                     var n: usize = 0;
-                    for (m.spaces.items[k].regions.items) |r| if (r.flow != ar.flow and n < own.len) {
-                        own[n] = r.flow;
+                    for (m.spaces.items[k].regions.items) |r| if (r.flow.obj != ar.flow.obj and n < own.len) {
+                        own[n] = refId(r.flow);
                         n += 1;
                     };
                     try m.removeSpace(k);
@@ -13675,7 +13680,7 @@ pub const Model = struct {
                     const li = m.layoutFor(ar, @intCast(number)) orelse continue;
                     const lregs = m.spaces.items[li].regions.items;
                     const pregs = m.spaces.items[pi].regions.items;
-                    for (lregs, 0..) |lr, j| if (!lr.body and j < pregs.len) try m.fillFurniture(ar, @intCast(number), lr.flow, pregs[j].flow);
+                    for (lregs, 0..) |lr, j| if (!lr.body and j < pregs.len) try m.fillFurniture(ar, @intCast(number), refId(lr.flow), refId(pregs[j].flow));
                     continue;
                 }
                 try m.makePage(ar, @intCast(number));
@@ -13743,18 +13748,18 @@ pub const Model = struct {
         const sid = m.spaces.items.len;
         var nb: [160]u8 = undefined;
         const name = std.fmt.bufPrint(&nb, "{s}, page {d}", .{ ar.name, number }) catch "Page";
-        _ = try m.adopt("spaces", .{ .id = m.newId(), .bound = lay.bound orelse .{ .x0 = 0, .y0 = 0, .x1 = pl.w, .y1 = pl.h }, .page = .{ .article = ar.id, .number = number } });
+        _ = try m.adopt("spaces", .{ .id = m.newId(), .bound = lay.bound orelse .{ .x0 = 0, .y0 = 0, .x1 = pl.w, .y1 = pl.h }, .page = .{ .article = m.refFor(Article, ar.id), .number = number } });
         try m.nameItem(m.spaces.items[m.spaces.items.len - 1], name);
         try m.addBaseLayer(sid);
         const parent: Parent = .{ .space = sid };
         // The flow's tracks before this page's: its body tracks go after
         // the last body track of an earlier page.
-        const fi = m.flowIndex(ar.flow).?;
+        const fi = m.flowIndex(refId(ar.flow)).?;
         var at: usize = 0;
         var tracks_it = m.flows.items[fi].trackIds();
         while (tracks_it.next()) |tid| if (m.trackById(tid)) |t| switch (t.parent) {
             .space => |ps| if (m.spaces.items[ps].page) |pg| {
-                if (pg.article == ar.id and pg.number < number) at = tracks_it.index;
+                if (refId(pg.article) == ar.id and pg.number < number) at = tracks_it.index;
             },
             else => {},
         };
@@ -13764,12 +13769,12 @@ pub const Model = struct {
         for (regions) |r| {
             const ri = try m.addRegion(parent, m.nameOf(r), r, m.posOf(r));
             if (r.body) {
-                try m.assignTrack(parent, ri, ar.flow, at);
+                try m.assignTrack(parent, ri, refId(ar.flow), at);
                 at += 1;
                 continue;
             }
             // Furniture: the layout track's text, its fields filled.
-            try m.fillFurniture(ar, number, r.flow, m.regionsIn(parent)[ri].flow);
+            try m.fillFurniture(ar, number, refId(r.flow), refId(m.regionsIn(parent)[ri].flow));
         }
         m.revision += 1;
     }
@@ -13880,8 +13885,8 @@ pub const Model = struct {
         // Not a flow of its own: a reading of this one.
         const r = &m.spaces.items[sid].regions.items[ri];
         const made = r.flow;
-        r.flow = id;
-        if (m.flowIndex(made)) |mi| _ = m.flows.orderedRemove(mi);
+        r.flow = m.refFor(Flow, id);
+        if (m.flowIndex(refId(made))) |mi| _ = m.flows.orderedRemove(mi);
         m.revision += 1;
         return sid;
     }
@@ -13915,7 +13920,7 @@ pub const Model = struct {
         const count = m.flows.items[to].trackCount();
         const at = @min(position orelse count, count);
         try m.flowInsertTracks(to, at, &.{r.id});
-        m.regionsIn(parent)[region].flow = id;
+        m.regionsIn(parent)[region].flow = m.refFor(Flow, id);
         m.tidyFlows();
         m.revision += 1;
     }
@@ -13933,7 +13938,7 @@ pub const Model = struct {
         const r = &m.regionsIn(parent)[region];
         const ni = try m.newFlow(m.nameOf(r), r.id);
         m.flows.items[ni].indent = m.flows.items[fi].indent;
-        m.regionsIn(parent)[region].flow = m.flows.items[ni].id;
+        m.regionsIn(parent)[region].flow = m.refFor(Flow, m.flows.items[ni].id);
         m.revision += 1;
     }
 
@@ -13962,7 +13967,7 @@ pub const Model = struct {
         }
         if (m.trackFlow(t.parent, t.region)) |f| if (f.trackCount() > 1) try m.detachTrack(t.parent, t.region);
         const id = m.newId();
-        _ = try m.adopt("flow_placements", .{ .id = id, .flow = from, .first = first, .last = last, .target = target });
+        _ = try m.adopt("flow_placements", .{ .id = id, .flow = m.refFor(Flow, from), .first = first, .last = last, .target = target });
         m.revision += 1;
         try m.syncFlowPlacements();
         return id;
@@ -13988,7 +13993,7 @@ pub const Model = struct {
     /// Whether placement `k` has lost its flow or an end of its range.
     pub fn placementBroken(m: *const Model, k: usize) bool {
         const pl = m.flow_placements.items[k].*;
-        const fi = m.flowIndex(pl.flow) orelse return true;
+        const fi = m.flowIndex(refId(pl.flow)) orelse return true;
         return paraSpan(m.flows.items[fi].items.items, pl.first, pl.last) == null;
     }
 
@@ -14015,7 +14020,7 @@ pub const Model = struct {
     /// Run after every action.
     pub fn syncFlowPlacements(m: *Model) Error!void {
         for (m.flow_placements.items) |pl| {
-            const fi = m.flowIndex(pl.flow) orelse continue;
+            const fi = m.flowIndex(refId(pl.flow)) orelse continue;
             const span = paraSpan(m.flows.items[fi].items.items, pl.first, pl.last) orelse continue;
             try m.writePlaced(fi, pl.target, span.lo, span.hi);
         }
@@ -14085,7 +14090,7 @@ pub const Model = struct {
             const r = m.trackPtr(t);
             const ni = try m.newFlow(m.nameOf(r), r.id);
             m.flows.items[ni].indent = gone.indent;
-            m.trackPtr(t).flow = m.flows.items[ni].id;
+            m.trackPtr(t).flow = m.refFor(Flow, m.flows.items[ni].id);
         };
         m.revision += 1;
     }
@@ -14669,10 +14674,10 @@ pub const Model = struct {
     /// Whether figure `id` is placed anywhere (in a space or on a panel).
     fn figurePlaced(m: *const Model, id: ObjectId) bool {
         for (m.spaces.items) |sp| for (sp.figure_places.items) |fp| {
-            if (fp.figure == id) return true;
+            if (refId(fp.figure) == id) return true;
         };
         for (m.panels.items) |p| for (p.art.items) |x| {
-            if (x.figure == id) return true;
+            if (refId(x.figure) == id) return true;
         };
         return false;
     }
@@ -14685,7 +14690,7 @@ pub const Model = struct {
         const fi = m.figureIndex(f.id) orelse return;
         const now = try m.placedBounds(f);
         for (m.panels.items) |p| for (p.art.items) |*x| {
-            if (x.figure != f.id) continue;
+            if (refId(x.figure) != f.id) continue;
             if (was.ink.isEmpty() or !(was.ink.width() > 0)) continue;
             var ab: geom.Box = .empty;
             for (x.shapes) |sh| ab = ab.join(sh.outline.bounds());
@@ -14698,7 +14703,7 @@ pub const Model = struct {
             x.at = .{ .x = x.at.x + (now.ink.x0 - was.ink.x0) * k, .y = x.at.y + (now.ink.y0 - was.ink.y0) * k };
         };
         for (m.spaces.items) |sp| for (sp.figure_places.items) |*fp| {
-            if (fp.figure != f.id) continue;
+            if (refId(fp.figure) != f.id) continue;
             if (was.bounds.isEmpty() or !(was.bounds.width() > 0) or now.bounds.isEmpty()) continue;
             const k = fp.w / was.bounds.width();
             const fat = m.posOf(fp);
@@ -15802,9 +15807,9 @@ pub const Model = struct {
         const t = m.styleTemplate(id) orelse return error.NoSuchObject;
         switch (kind) {
             .body => return error.NoSuchObject,
-            .heading_1 => t.heading_1 = heading,
-            .heading_2 => t.heading_2 = heading,
-            .heading_3 => t.heading_3 = heading,
+            .heading_1 => t.heading_1 = m.refFor(StyleTemplate, heading),
+            .heading_2 => t.heading_2 = m.refFor(StyleTemplate, heading),
+            .heading_3 => t.heading_3 = m.refFor(StyleTemplate, heading),
         }
         m.revision += 1;
     }
@@ -15813,7 +15818,7 @@ pub const Model = struct {
     /// in, when its flow's template assigns one.
     pub fn headingTemplate(m: *const Model, f: *const Flow, kind: ParaKind) ?*StyleTemplate {
         if (kind == .body) return null;
-        const t = m.styleTemplate(f.template) orelse return null;
+        const t = m.styleTemplate(refId(f.template)) orelse return null;
         return m.styleTemplate(t.heading(kind));
     }
 
@@ -15867,14 +15872,14 @@ pub const Model = struct {
     pub fn setFlowTemplate(m: *Model, id: ObjectId, template: ObjectId) Error!void {
         if (template != .none and m.styleTemplate(template) == null) return error.NoSuchObject;
         const f = try m.flowById(id);
-        f.template = template;
+        f.template = m.refFor(StyleTemplate, template);
         m.revision += 1;
     }
 
     /// The leading flow `f` comes to: its own, else its template's.
     pub fn flowLeading(m: *const Model, f: *const Flow) ?Leading {
         if (f.leading) |l| return l;
-        if (m.styleTemplate(f.template)) |t| return t.leading;
+        if (m.styleTemplate(refId(f.template))) |t| return t.leading;
         return null;
     }
 
@@ -15915,7 +15920,7 @@ pub const Model = struct {
         };
         f.paragraph_default = paragraph;
         f.leading = leading;
-        f.template = template;
+        f.template = m.refFor(StyleTemplate, template);
         m.revision += 1;
     }
 
@@ -16196,7 +16201,7 @@ pub const Model = struct {
         }
         const fid = into.id;
         for (moving) |id| if (m.trackById(id)) |tr| {
-            m.trackPtr(tr).flow = fid;
+            m.trackPtr(tr).flow = m.refFor(Flow, fid);
         };
         _ = m.flows.orderedRemove(gi);
         m.revision += 1;
@@ -16220,7 +16225,7 @@ pub const Model = struct {
         const r = &m.regionsIn(parent)[region];
         const ni = try m.newFlow(m.nameOf(r), r.id);
         m.flows.items[ni].indent = indent;
-        m.regionsIn(parent)[region].flow = m.flows.items[ni].id;
+        m.regionsIn(parent)[region].flow = m.refFor(Flow, m.flows.items[ni].id);
         m.revision += 1;
     }
 
@@ -17372,7 +17377,7 @@ pub const Model = struct {
             var c = pa;
             c.tile = .none;
             c.sketch_ink = false;
-            c.figure = .none;
+            c.figure = .{};
             try copies.append(sa, c);
         };
         for (copies.items) |c| {
@@ -20450,7 +20455,7 @@ test "a dial's labels and a track's text bound to expressions" {
     const hs = m.homeOf(m.sketches.items[si].id).?;
     var got: usize = 0;
     for (m.regionsIn(.{ .space = hs })) |r| if (r.dial != .none) {
-        const fi = m.flowIndex(r.flow).?;
+        const fi = m.flowIndex(refId(r.flow)).?;
         const t = try Model.itemsText(std.testing.allocator, m.flows.items[fi].items.items);
         defer std.testing.allocator.free(t);
         var b: [8]u8 = undefined;
@@ -20464,7 +20469,7 @@ test "a dial's labels and a track's text bound to expressions" {
     const ri = try m.addTracks(.{ .space = hs }, .{ .name = "Title", .origin = .{ .x = 0, .y = 40 }, .kind = .track, .style = style, .count = 1, .length = 10, .pitch = 4 });
     const tid = m.regionsIn(.{ .space = hs })[ri].id;
     _ = try m.bindTrack(tid, "=2 * 21");
-    const fi = m.flowIndex(m.regionsIn(.{ .space = hs })[ri].flow).?;
+    const fi = m.flowIndex(refId(m.regionsIn(.{ .space = hs })[ri].flow)).?;
     const t = try Model.itemsText(std.testing.allocator, m.flows.items[fi].items.items);
     defer std.testing.allocator.free(t);
     try std.testing.expectEqualStrings("42", t);

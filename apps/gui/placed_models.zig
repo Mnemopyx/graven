@@ -83,7 +83,7 @@ pub fn topOf(ref: layout.model.Reference3d) ?*const Top {
 
 fn refOf(pm: PlacedModel) ?layout.model.Reference3d {
     const m = &doc.state.model;
-    const ri = m.reference3dIndex(pm.reference) orelse return null;
+    const ri = m.reference3dIndex(layout.model.refId(pm.reference)) orelse return null;
     return m.references3d.items[ri].*;
 }
 
@@ -251,7 +251,7 @@ pub fn properties(id: ObjectId) void {
 pub fn placements(id: ObjectId) usize {
     var n: usize = 0;
     for (doc.state.model.spaces.items) |sp| {
-        for (sp.models.items) |pm| if (pm.reference == id) {
+        for (sp.models.items) |pm| if (layout.model.refId(pm.reference) == id) {
             n += 1;
         };
     }

@@ -25,7 +25,7 @@ pub fn threadProperties(pi: Parent, ri: usize) void {
         var sb: [200]u8 = undefined;
         const placed: ?[]const u8 = if (m.placementOf(tr.id)) |k| blk: {
             const pl = m.flow_placements.items[k].*;
-            const name = if (m.flowIndex(pl.flow)) |fi| m.flows.items[fi].name else "a flow gone";
+            const name = if (m.flowIndex(layout.model.refId(pl.flow))) |fi| m.flows.items[fi].name else "a flow gone";
             break :blk std.fmt.bufPrint(&sb, "{s}, placed{s}", .{ name, if (m.placementBroken(k)) " (its paragraphs are gone)" else "" }) catch name;
         } else null;
         const from: []const u8 = if (placed) |p| p else if (m.isReading(pi, ri)) "the flow, read in its workspace" else if (m.trackFlow(pi, ri)) |f| (if (f.first_order) std.fmt.bufPrint(&sb, "flow {s}", .{f.name}) catch f.name else "its own flow") else "nothing";

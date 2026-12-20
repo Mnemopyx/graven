@@ -188,7 +188,7 @@ pub fn planEditor(id: ObjectId) void {
     app.propText("Folder", "{s}", .{layout.produce.folder(ar, doc.file_path, p) catch ""}, 106);
     // The active plan: the one the canvas's colours and a plain 3MF
     // export follow.
-    if (m.active_plan == id) {
+    if (layout.model.refId(m.active_plan) == id) {
         app.propText("Active", "{s}", .{"this plan"}, 102);
     } else app.keyButton(@src(), "make-this-plan-active", 0, .{ .expand = .horizontal, .id_extra = 102 });
 
@@ -1584,7 +1584,7 @@ pub fn processProperties(id: layout.model.ObjectId) void {
     }
     app.heading("Used by", .{}, 50);
     var used: usize = 0;
-    for (doc.state.model.panels.items, 0..) |pn, pi| if (pn.fab.process == id) {
+    for (doc.state.model.panels.items, 0..) |pn, pi| if (layout.model.refId(pn.fab.process) == id) {
         app.keyButtonText(@src(), doc.state.model.nameOf(pn), @intCast(pi), .{ .expand = .horizontal, .id_extra = 51 + pi, .tag = app.listTag("process.panel", doc.state.model.nameOf(pn)) });
         used += 1;
     };
@@ -1622,7 +1622,7 @@ pub fn panelProcessChoice(pi: usize) void {
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 398 });
     defer row.deinit();
     app.propName("Process");
-    const current = doc.state.model.panels.items[pi].fab.process;
+    const current = layout.model.refId(doc.state.model.panels.items[pi].fab.process);
     var choice: usize = 0;
     for (ids.items, 0..) |x, k| {
         if (x != null and x.? == current) choice = k;

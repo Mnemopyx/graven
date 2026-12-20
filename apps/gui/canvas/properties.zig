@@ -202,8 +202,8 @@ pub fn artProperties(pi: usize, index: usize) !void {
     const pa = doc.state.model.panels.items[pi].art.items[index];
     app.propText("Name", "{s}", .{pa.name}, 1);
     // A figure's placement: its figure, and its width (its height follows).
-    if (pa.figure != .none) {
-        const fname = if (doc.state.model.figureIndex(pa.figure)) |fi| doc.state.model.nameOf(doc.state.model.figures.items[fi]) else "(removed)";
+    if (pa.figure.obj != null) {
+        const fname = if (doc.state.model.figureIndex(layout.model.refId(pa.figure))) |fi| doc.state.model.nameOf(doc.state.model.figures.items[fi]) else "(removed)";
         app.propText("Figure", "{s}", .{fname}, 20);
         var wb: [32]u8 = undefined;
         if (app.sizesProp("Width, mm", std.fmt.bufPrint(&wb, "{d:.2}", .{pa.localBox().width()}) catch "", 21)) |list| if (list.len == 1) {

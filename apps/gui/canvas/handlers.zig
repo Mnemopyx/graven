@@ -735,7 +735,7 @@ const handlers_objects = [_]app.ButtonHandler{
                 else => return,
             };
             const pm = doc.state.model.placedModelPtr(id) orelse return;
-            if (doc.state.model.reference3dIndex(pm.reference)) |ri| doc.state.context = .{ .reference3d = ri };
+            if (doc.state.model.reference3dIndex(refId(pm.reference))) |ri| doc.state.context = .{ .reference3d = ri };
         }
     }.f),
     app.handler("placed-model.remove", struct {

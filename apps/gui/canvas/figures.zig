@@ -267,7 +267,7 @@ pub fn drawFigurePlaces(area: dvui.Rect.Physical, space: usize, layer: layout.mo
     const px = dvui.windowNaturalScale();
     for (sp.figure_places.items, 0..) |fp, k| {
         if ((if (doc.state.model.layerOf(space, fp.id) == .none) sp.base_layer else doc.state.model.layerOf(space, fp.id)) != layer) continue;
-        if (doc.state.model.figureIndex(fp.figure)) |fi| {
+        if (doc.state.model.figureIndex(layout.model.refId(fp.figure))) |fi| {
             drawFigureInk(area, fi, fp.inkBox(doc.state.model.posOf(fp)), 1);
         } else {
             // Its figure removed: where it was.
@@ -392,7 +392,7 @@ const Proportions = struct { aspect: f64, margin: f64 };
 
 pub fn figureProportions(id: layout.model.ObjectId) ?Proportions {
     if (figurePlaceOf(id)) |fp| return if (fp.h > 0) .{ .aspect = fp.w / fp.h, .margin = fp.margin } else null;
-    for (doc.state.model.panels.items) |p| for (p.art.items) |x| if (x.id == id and x.figure != .none) {
+    for (doc.state.model.panels.items) |p| for (p.art.items) |x| if (x.id == id and x.figure.obj != null) {
         const b = x.box();
         return if (b.height() > 0) .{ .aspect = b.width() / b.height(), .margin = 0 } else null;
     };
@@ -453,7 +453,7 @@ pub fn figurePlaceProperties(space: usize, index: usize) void {
     const saved_group = app.pushGroup("figure-place");
     defer app.popGroup(saved_group);
     const fp = figurePlaceAt(space, index) orelse return;
-    const fname = if (doc.state.model.figureIndex(fp.figure)) |fi| doc.state.model.nameOf(doc.state.model.figures.items[fi]) else "(removed)";
+    const fname = if (doc.state.model.figureIndex(layout.model.refId(fp.figure))) |fi| doc.state.model.nameOf(doc.state.model.figures.items[fi]) else "(removed)";
     app.propText("Figure", "{s}", .{fname}, 1);
     if (canvas_layers.layerChoice(space, doc.state.model.layerOf(space, fp.id), 2)) |l| app.act(.setFigurePlace, .{ space, index, doc.state.model.posOf(fp), fp.w, fp.margin, l }) catch {};
     app.propText("Place", "({d:.2}, {d:.2}) mm", .{ doc.state.model.posOf(fp).x, doc.state.model.posOf(fp).y }, 3);

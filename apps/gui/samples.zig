@@ -521,7 +521,7 @@ pub fn loadPiecesSample() void {
         .widths = &.{1},
         .heights = &.{1},
         .colours = body,
-        .solids = &.{.{ .reference = rocket_ref }},
+        .solids = &.{.{ .reference = doc.state.model.refFor(layout.model.Reference3d, rocket_ref) }},
     }}) catch return;
     const dome = app.act(.addPrototype, .{"Dome", layout.model.TilePrototype{
         .unit = 12,

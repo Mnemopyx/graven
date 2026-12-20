@@ -436,7 +436,7 @@ fn trackSlots(id: ObjectId, rid: ObjectId) void {
     const ar = dvui.currentWindow().arena();
     var any = false;
     for (m.prototypes.items, 0..) |pr, pk| for (pr.solids, 0..) |so, sk| {
-        if (so.reference != rid) continue;
+        if (layout.model.refId(so.reference) != rid) continue;
         any = true;
         var hb: [160]u8 = undefined;
         const head = std.fmt.bufPrint(&hb, "{s}, {d} × {d} u", .{ doc.state.model.nameOf(pr), so.w, so.h }) catch doc.state.model.nameOf(pr);
@@ -567,7 +567,7 @@ fn slotsSamplePoll() void {
             var changed = false;
             const ar = dvui.currentWindow().arena();
             const solids = ar.dupe(layout.model.TileSolid, pr.solids) catch continue;
-            for (solids) |*so| if (so.reference == rid) {
+            for (solids) |*so| if (layout.model.refId(so.reference) == rid) {
                 const slots = ar.alloc(layout.model.PlaneSlot, pr.tracks.len) catch continue;
                 for (pr.tracks, slots) |t, *sl| sl.* = .{ .track = t.id, .plane = id };
                 so.slots = slots;

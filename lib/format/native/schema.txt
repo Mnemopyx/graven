@@ -36,7 +36,7 @@ model.Model struct
   processes: []model.Process
   materials: []manufacture.DocMaterial
   plans: []manufacture.Plan
-  active_plan: id u128
+  active_plan: model.Ref(space_list.Plan)
   space_order: model.IdOrder.File
   space_list: bytes (read only: old_space_list)
   constraints: []model.Constraint
@@ -145,7 +145,7 @@ model.TileRegion struct
   gap: f64
   leading: ?units.Quantity
   alignment: model.Align
-  flow: id u128
+  flow: model.Ref(space_list.Flow)
   body: bool
   caption: id u128
   caption_copy: []model.Item
@@ -262,6 +262,11 @@ model.Align enum
   | start
   | centre
   | end
+
+model.Ref(space_list.Flow) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
 
 model.Item struct
   id: id u128
@@ -788,9 +793,14 @@ model.Generated struct
 
 model.PlacedModel struct
   id: id u128
-  reference: id u128
+  reference: model.Ref(space_list.ItemClass(model.Reference3d,"Reference3d"[0..11]))
   turn: f64
   foot: [2]f64
+
+model.Ref(space_list.ItemClass(model.Reference3d,"Reference3d"[0..11])) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
 
 model.Projection struct
   id: id u128
@@ -866,12 +876,17 @@ root.Format enum
 
 model.FigurePlace struct
   id: id u128
-  figure: id u128
+  figure: model.Ref(space_list.ItemClass(figure.Figure,"Figure"[0..6]))
   w: f64
   h: f64
   margin: f64
   holds: model.OriginPoint
   border: model.FigureBorder
+
+model.Ref(space_list.ItemClass(figure.Figure,"Figure"[0..6])) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
 
 model.FigureBorder struct
   kind: model.BorderKind
@@ -939,8 +954,13 @@ model.PageLayout struct
   h: f64
 
 model.PageOf struct
-  article: id u128
+  article: model.Ref(space_list.ItemClass(model.Article,"Article"[0..7]))
   number: u32
+
+model.Ref(space_list.ItemClass(model.Article,"Article"[0..7])) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
 
 model.Overlays struct
   grid: model.OverlayState
@@ -981,7 +1001,7 @@ model.Panel struct
   construction: ?root.Sketch
   object: ?u32
   promoted: bool
-  holder: id u128
+  holder: model.Ref(space_list.ItemClass(model.Panel,"Panel"[0..5]))
   wrap: model.Wrap
   clearance: units.Quantity.File
 
@@ -996,7 +1016,7 @@ model.PanelArt struct
   holds: model.OriginPoint
   prim: art.Primitive
   cutout: bool
-  figure: id u128
+  figure: model.Ref(space_list.ItemClass(figure.Figure,"Figure"[0..6]))
   border: model.FigureBorder
   sketch_ink: bool
   tile: id u128
@@ -1076,7 +1096,7 @@ model.Fab struct
   thickness: units.Quantity.File
   layers: []model.FabLayer
   edges: []model.FabEdges
-  process: id u128
+  process: model.Ref(space_list.ItemClass(model.Process,"Process"[0..7]))
 
 model.FabLayer struct
   name: bytes
@@ -1117,6 +1137,16 @@ model.FabEdges struct
     | fillet
     | chamfer
   size: f64
+
+model.Ref(space_list.ItemClass(model.Process,"Process"[0..7])) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
+
+model.Ref(space_list.ItemClass(model.Panel,"Panel"[0..5])) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
 
 model.Tile struct
   id: id u128
@@ -1226,7 +1256,7 @@ model.ColourSlot struct
 model.TileSolid struct
   w: f64
   h: f64
-  reference: id u128
+  reference: model.Ref(space_list.ItemClass(model.Reference3d,"Reference3d"[0..11]))
   turn: f64
   slots: []model.PlaneSlot
 
@@ -1284,7 +1314,7 @@ model.SketchDial struct
   offset: f64
 
 model.SketchSupport struct
-  panel: id u128
+  panel: model.Ref(space_list.ItemClass(model.Panel,"Panel"[0..5]))
   face: model.FabFace
 
 figure.Figure struct
@@ -1611,9 +1641,14 @@ model.StyleTemplate struct
   text: model.Ref(space_list.ItemClass(model.TextStyle,"TextStyle"[0..9]))
   paragraph: ?id u128
   leading: ?units.Quantity
-  heading_1: id u128
-  heading_2: id u128
-  heading_3: id u128
+  heading_1: model.Ref(space_list.ItemClass(model.StyleTemplate,"StyleTemplate"[0..13]))
+  heading_2: model.Ref(space_list.ItemClass(model.StyleTemplate,"StyleTemplate"[0..13]))
+  heading_3: model.Ref(space_list.ItemClass(model.StyleTemplate,"StyleTemplate"[0..13]))
+
+model.Ref(space_list.ItemClass(model.StyleTemplate,"StyleTemplate"[0..13])) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
 
 model.Case struct
   id: id u128
@@ -1667,7 +1702,7 @@ model.Flow struct
   style: model.Ref(space_list.ItemClass(model.TextStyle,"TextStyle"[0..9]))
   paragraph_default: ?id u128
   leading: ?units.Quantity
-  template: id u128
+  template: model.Ref(space_list.ItemClass(model.StyleTemplate,"StyleTemplate"[0..13]))
   first_order: bool
   markup: edit.Markup
 
@@ -1691,14 +1726,14 @@ model.Article struct
   name: bytes
   layout: id u128
   layout_left: id u128
-  flow: id u128
+  flow: model.Ref(space_list.Flow)
   facing: bool
   pages: u32
   made_from: u64
 
 model.FlowPlacement struct
   id: id u128
-  flow: id u128
+  flow: model.Ref(space_list.Flow)
   first: id u128
   last: id u128
   target: id u128
@@ -2061,6 +2096,11 @@ manufacture.BedLayout struct
   sheets: []id u128
   margin: f64
   spacing: f64
+
+model.Ref(space_list.Plan) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
 
 model.Constraint struct
   id: id u128

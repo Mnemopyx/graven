@@ -15,6 +15,7 @@ const std = @import("std");
 const font = @import("graven_font");
 const geom = @import("graven_geom");
 const model = @import("model.zig");
+const refId = model.refId;
 const place = @import("place.zig");
 const fab = @import("fab.zig");
 const threemf = @import("graven_format_threemf");
@@ -801,7 +802,7 @@ pub fn bedOf(a: Allocator, m: *const model.Model, bl: manufacture.BedLayout, fdm
         var mesh: threemf.Mesh = undefined;
         var ref: ?model.Reference3d = null;
         if (proto.solidFor(tile.w, tile.h)) |so| {
-            const ri = m.reference3dIndex(so.reference) orelse continue;
+            const ri = m.reference3dIndex(refId(so.reference)) orelse continue;
             ref = m.references3d.items[ri].*;
             mesh = (if (ri < ref_meshes.len) ref_meshes[ri] else null) orelse continue;
             mesh = try turnedMesh(a, mesh, so.turn);

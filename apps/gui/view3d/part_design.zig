@@ -37,15 +37,15 @@ fn faceSketch() ?usize {
         .sketch_def => |si| si,
         else => null,
     };
-    if (own) |si| if (si < m.sketches.items.len and m.sketches.items[si].support.panel != .none) return si;
+    if (own) |si| if (si < m.sketches.items.len and m.sketches.items[si].support.panel.obj != null) return si;
     const want: ObjectId = if (app.contextPanel()) |pi| m.panels.items[pi].id else .none;
     var k = m.sketches.items.len;
     while (k > 0) {
         k -= 1;
         const sk = m.sketches.items[k].*;
-        if (sk.support.panel == .none) continue;
-        if (want != .none and sk.support.panel != want) continue;
-        const pi = m.panelIndex(sk.support.panel) orelse continue;
+        if (sk.support.panel.obj == null) continue;
+        if (want != .none and layout.model.refId(sk.support.panel) != want) continue;
+        const pi = m.panelIndex(refId(sk.support.panel)) orelse continue;
         const used = for (m.panels.items[pi].fab.layers) |l| {
             if (l.source == .sketch and refId(l.source.sketch) == sk.id) break true;
         } else false;
@@ -214,7 +214,7 @@ fn padSketch(si: usize, pocket: bool) void {
 
 fn padOrPocket(si: usize, pocket: bool, through: bool) void {
     const m = &doc.state.model;
-    const pi = m.panelIndex(m.sketches.items[si].support.panel) orelse {
+    const pi = m.panelIndex(refId(m.sketches.items[si].support.panel)) orelse {
         app.tell("The sketch's panel is gone. ");
         return;
     };
@@ -307,7 +307,7 @@ fn faceSketchMade(pi: usize, face: layout.model.FabFace) ?usize {
     const name = m.freshName(&buf, .sketches, "Sketch");
     const idx = app.act(.addSketchSpace, .{name}) catch return null;
     m.sketches.items[idx].default_name = true;
-    _ = app.act(.setSketchSupport, .{ idx, layout.model.SketchSupport{ .panel = m.panels.items[pi].id, .face = face } }) catch {};
+    _ = app.act(.setSketchSupport, .{ idx, layout.model.SketchSupport{ .panel = layout.space_list.refTo(layout.model.Panel, m.panels.items[pi]), .face = face } }) catch {};
     if (curves.items.len > 0) _ = app.act(.editSketch, .{ idx, layout.model.SketchEdit{ .external = .{ .curves = curves.items, .construction = true } } }) catch {};
     return idx;
 }

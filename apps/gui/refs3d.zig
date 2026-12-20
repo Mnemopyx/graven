@@ -111,7 +111,7 @@ pub fn reference3dProperties(index: usize) void {
         if (t.removed) continue;
         const pk = m.protoIndex(t.protoId()) orelse continue;
         const so = m.prototypes.items[pk].solidFor(t.w, t.h) orelse continue;
-        if (so.reference == r.id) uses += 1;
+        if (layout.model.refId(so.reference) == r.id) uses += 1;
     }
     app.propText("Tiles carrying it", "{d}", .{uses}, 5);
     app.propText("Placed", "{d}", .{placed_models.placements(r.id)}, 7);
@@ -173,13 +173,13 @@ pub fn prototypeSolids(id: layout.model.PrototypeId, p: layout.model.TilePrototy
         const key = std.fmt.allocPrint(ar, "w{d} h{d}", .{ sz[0], sz[1] }) catch return;
         const cur = p.solidFor(sz[0], sz[1]);
         var choice: usize = 0;
-        if (cur) |so| if (m.reference3dIndex(so.reference)) |ri| {
+        if (cur) |so| if (m.reference3dIndex(layout.model.refId(so.reference))) |ri| {
             choice = ri + 1;
         };
         var next: ?layout.model.TileSolid = null;
         app.listItem("prototype.solid", key);
         if (app.choiceRow(label, names, choice, 1501 + 2 * k)) |c| {
-            next = .{ .w = sz[0], .h = sz[1], .reference = if (c == 0) .none else m.references3d.items[c - 1].id, .turn = if (cur) |so| so.turn else 0 };
+            next = .{ .w = sz[0], .h = sz[1], .reference = if (c == 0) .{} else doc.state.model.refFor(layout.model.Reference3d, m.references3d.items[c - 1].id), .turn = if (cur) |so| so.turn else 0 };
         }
         if (cur) |so| {
             app.listItem("prototype.solid-turn", key);
@@ -189,7 +189,7 @@ pub fn prototypeSolids(id: layout.model.PrototypeId, p: layout.model.TilePrototy
                 next = n;
             }
             // Its tracks on the reference's planes (track slots in 3D).
-            if (m.reference3dIndex(so.reference)) |ri| if (m.references3d.items[ri].planes.len > 0) {
+            if (m.reference3dIndex(layout.model.refId(so.reference))) |ri| if (m.references3d.items[ri].planes.len > 0) {
                 const planes = m.references3d.items[ri].planes;
                 const pnames = ar.alloc([]const u8, planes.len + 1) catch return;
                 pnames[0] = "none";
@@ -226,7 +226,7 @@ pub fn prototypeSolids(id: layout.model.PrototypeId, p: layout.model.TilePrototy
         const want = next orelse continue;
         var list: std.ArrayList(layout.model.TileSolid) = .empty;
         for (p.solids) |so| if (!(@abs(so.w - sz[0]) < 1e-6 and @abs(so.h - sz[1]) < 1e-6)) list.append(ar, so) catch return;
-        if (want.reference != .none) list.append(ar, want) catch return;
+        if (want.reference.obj != null) list.append(ar, want) catch return;
         var np = p;
         np.solids = list.items;
         app.actM(app.mergeKey(.{ "proto solid", id, k }), .setPrototype, .{ id, np }) catch {};

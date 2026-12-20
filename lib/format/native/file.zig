@@ -760,13 +760,13 @@ test "materials, plans and the active plan: saved with their steps, reopened, un
     defer o.history.deinit();
     try testing.expect(!o.damaged);
     try testing.expectEqual(2, o.model.plans.items.len);
-    try testing.expectEqual(second, o.model.active_plan);
+    try testing.expectEqual(second, model.refId(o.model.active_plan));
     const back = o.model.plans.items[o.model.planIndex(plan).?];
     try testing.expectEqualStrings("Engrave", back.operations[0].name);
     try testing.expectEqualStrings("bare aluminium", back.operations[0].targets[0].colour.?.name);
     // Undone: the first plan active again, then the second gone.
     _ = try o.history.undo(&o.model);
-    try testing.expectEqual(plan, o.model.active_plan);
+    try testing.expectEqual(plan, model.refId(o.model.active_plan));
     _ = try o.history.undo(&o.model);
     try testing.expectEqual(1, o.model.plans.items.len);
 }

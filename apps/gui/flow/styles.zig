@@ -38,7 +38,7 @@ pub fn flowStyled(pi: Parent, ri: usize) ?*const layout.model.Flow {
 
 /// The template flow `fl` takes its styles from, if it has one.
 fn flowTemplate(fl: *const layout.model.Flow) ?layout.model.StyleTemplate {
-    return if (doc.state.model.styleTemplate(fl.template)) |t| t.* else null;
+    return if (doc.state.model.styleTemplate(refId(fl.template))) |t| t.* else null;
 }
 
 /// What a flow overrides of its template.
@@ -86,7 +86,7 @@ fn flowOwnText(fid: layout.model.ObjectId) !layout.model.StyleId {
         break :blk try doc.hist.join(m, .deriveStyle, .{ refId(t.text), name });
     };
     const f2 = m.flows.items[m.flowIndex(fid).?];
-    _ = try doc.hist.join(m, .setFlowStyle, .{ fid, own, f2.paragraph_default, f2.leading, f2.template });
+    _ = try doc.hist.join(m, .setFlowStyle, .{ fid, own, f2.paragraph_default, f2.leading, refId(f2.template) });
     return own;
 }
 
@@ -105,7 +105,7 @@ fn flowOwnParagraph(fid: layout.model.ObjectId) !?layout.model.ParaId {
         break :blk try doc.hist.join(m, .copyParagraphStyle, .{ src, name });
     };
     const f2 = m.flows.items[m.flowIndex(fid).?];
-    _ = try doc.hist.join(m, .setFlowStyle, .{ fid, refId(f2.style), @as(?layout.model.ParaId, own), f2.leading, f2.template });
+    _ = try doc.hist.join(m, .setFlowStyle, .{ fid, refId(f2.style), @as(?layout.model.ParaId, own), f2.leading, refId(f2.template) });
     return own;
 }
 
@@ -135,7 +135,7 @@ pub fn templateProperties(id: layout.model.ObjectId) !void {
     var n: usize = 0;
     var own: usize = 0;
     for (m.flows.items) |f| {
-        if (f.template != id) continue;
+        if (layout.model.refId(f.template) != id) continue;
         n += 1;
         if (flowOverrides(f).any()) own += 1;
     }
@@ -261,7 +261,7 @@ pub fn flowStyleProperties(pi: Parent, ri: usize) !void {
         var choice: usize = 0;
         for (m.templates.items, names, 0..) |tt, *n, k| {
             n.* = doc.state.model.nameOf(tt);
-            if (tt.id == fl.template) choice = k;
+            if (tt.id == layout.model.refId(fl.template)) choice = k;
         }
         if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 3001 })) {
             const tt = m.templates.items[choice].*;
@@ -287,9 +287,9 @@ pub fn flowStyleProperties(pi: Parent, ri: usize) !void {
         app.prop_marked = o.leading;
         if (leadingProp(app.asElement("track.leading"), m.flowLeading(fl), em, 3004)) |edit| {
             switch (edit) {
-                .auto => _ = try app.act(.setFlowStyle, .{ fid, refId(fl.style), fl.paragraph_default, @as(?layout.model.Leading, null), fl.template }),
+                .auto => _ = try app.act(.setFlowStyle, .{ fid, refId(fl.style), fl.paragraph_default, @as(?layout.model.Leading, null), refId(fl.template) }),
                 .quantity => |l| if ((l.resolve(em) orelse 0) > 0.01) {
-                    _ = try app.act(.setFlowStyle, .{ fid, refId(fl.style), fl.paragraph_default, @as(?layout.model.Leading, l), fl.template });
+                    _ = try app.act(.setFlowStyle, .{ fid, refId(fl.style), fl.paragraph_default, @as(?layout.model.Leading, l), refId(fl.template) });
                 } else {
                     app.tell("That leading is too small: baselines must be apart. ");
                 },

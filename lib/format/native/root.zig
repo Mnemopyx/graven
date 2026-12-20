@@ -928,6 +928,9 @@ pub fn decodeParts(gpa: Allocator, parts: []const PartIn) Error!model.Model {
     var later: space_list.Later = .{};
     var numbered: std.ArrayList(?*space_list.Header) = .empty;
     defer numbered.deinit(gpa);
+    // The document's own fields as read: its references to entries' objects
+    // are set once all are read, then taken again.
+    var document_root: ?*model.DocumentRoot = null;
     for (parts) |p| {
         // The spaces' type table (20 Dec on).
         if (std.mem.eql(u8, p.kind, "types")) {
@@ -943,6 +946,7 @@ pub fn decodeParts(gpa: Allocator, parts: []const PartIn) Error!model.Model {
                 if (made_document) return error.BadFile;
                 const root_ = space_list.documentOf(h) orelse return error.BadFile;
                 m.setRootFields(root_.*);
+                document_root = root_;
                 made_document = true;
                 continue;
             }
@@ -972,23 +976,19 @@ pub fn decodeParts(gpa: Allocator, parts: []const PartIn) Error!model.Model {
     // Fields that held an ID in an older file and are references now: by
     // the class referred to and the ID, among the entries' objects.
     if (later.ids.items.len > 0) {
-        const Key = struct { t: space_list.TypeId, id: u128 };
-        var by_id: std.AutoHashMapUnmanaged(Key, *space_list.Header) = .empty;
+        // IDs are 128 random bits, unique in a project: by ID, then
+        // checked to be of the class referred to.
+        var by_id: std.AutoHashMapUnmanaged(u128, *space_list.Header) = .empty;
         defer by_id.deinit(gpa);
-        inline for (@typeInfo(model.Model).@"struct".field_names) |fname| {
-            if (comptime topList(fname) and model.Model.adopted(fname) and @hasField(ListItem(fname), "id")) {
-                for (@field(m, fname).items) |p| {
-                    const h = space_list.objectOfData(ListItem(fname), p);
-                    try by_id.put(gpa, .{ .t = h.type, .id = @intFromEnum(p.id) }, h);
-                }
-            }
-        }
+        for (numbered.items) |oh| if (oh) |h| if (model.Model.idOfObject(h)) |id| try by_id.put(gpa, @intFromEnum(id), h);
         later.resolveIds(&by_id, struct {
-            fn find(map: *const std.AutoHashMapUnmanaged(Key, *space_list.Header), t: space_list.TypeId, id: u128) ?*space_list.Header {
-                return map.get(.{ .t = t, .id = id });
+            fn find(map: *const std.AutoHashMapUnmanaged(u128, *space_list.Header), t: space_list.TypeId, id: u128) ?*space_list.Header {
+                const h = map.get(id) orelse return null;
+                return if (space_list.registry().isA(h.type, t)) h else null;
             }
         }.find);
     }
+    if (document_root) |r| m.setRootFields(r.*);
     try finishDecoded(&m);
     return m;
 }

@@ -3738,7 +3738,7 @@ fn importText(path: []const u8) void {
         .cursor => {
             const c = doc.track_cursor.?;
             const region = doc.state.model.regionsIn(c.parent)[c.region];
-            flow = region.flow;
+            flow = refId(region.flow);
             at = c.index;
             base = if (region.style.obj != null) layout.model.refId(region.style) else (labelStyleIn(key) catch return);
         },
@@ -4007,7 +4007,7 @@ fn drawingToExport() ?usize {
             m.sketchFigure(refId(m.spaces.items[sc.space].sketch_views.items[sc.index].sketch))
         else
             null,
-        .figure_place => |fc| if (canvas_figures.figurePlaceAt(fc.space, fc.index)) |fp| m.figureIndex(fp.figure) else null,
+        .figure_place => |fc| if (canvas_figures.figurePlaceAt(fc.space, fc.index)) |fp| m.figureIndex(refId(fp.figure)) else null,
         .panel => |pi| if (pi < m.panels.items.len and m.panels.items[pi].sketch.obj != null) m.panelDrawing(pi) else null,
         else => null,
     };
@@ -7046,7 +7046,7 @@ fn usesOf(a: std.mem.Allocator, ctx: Context) []Use {
         .figure_def => |fi| if (fi < m.figures.items.len) {
             const fid = m.figures.items[fi].id;
             for (m.spaces.items, 0..) |sp, s| for (sp.figure_places.items) |fp| {
-                if (fp.figure == fid) add(a, &list, s, fp.box(doc.state.model.posOf(fp)));
+                if (layout.model.refId(fp.figure) == fid) add(a, &list, s, fp.box(doc.state.model.posOf(fp)));
             };
             sketch = m.sketchIndex(m.figures.items[fi].sketch);
         },
@@ -11977,7 +11977,7 @@ const handlers_sketch = [_]ButtonHandler{
                 else => return,
             };
             const fp = canvas_figures.figurePlaceAt(c.space, c.index) orelse return;
-            figure_props.showFigure(fp.figure);
+            figure_props.showFigure(refId(fp.figure));
         }
     }.f),
     handler("figure-place.apply-border", struct {
@@ -12051,7 +12051,7 @@ const handlers_sketch = [_]ButtonHandler{
                 .art => |l| l,
                 else => return,
             };
-            figure_props.showFigure(doc.state.model.panels.items[l.panel].art.items[l.index].figure);
+            figure_props.showFigure(refId(doc.state.model.panels.items[l.panel].art.items[l.index].figure));
         }
     }.f),
     handler("figure.remove-figure", struct {

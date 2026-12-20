@@ -404,7 +404,7 @@ fn tileInstances(a: std.mem.Allocator, pi: usize, z: f64, into: *std.ArrayList(R
         if (tile.removed) continue;
         const pk = m.protoIndex(tile.protoId()) orelse continue;
         const so = m.prototypes.items[pk].solidFor(tile.w, tile.h) orelse continue;
-        const ri = m.reference3dIndex(so.reference) orelse continue;
+        const ri = m.reference3dIndex(layout.model.refId(so.reference)) orelse continue;
         const ref = m.references3d.items[ri].*;
         const b = pt.body;
         try into.append(a, .{
@@ -557,7 +557,7 @@ fn startMeshJob(src: MeshSource, tolerance: f64) void {
             job.extras = extras.items;
             // Its placed 3D models, standing on its plane.
             if (m.spaceIndex(sid)) |si| for (m.spaces.items[si].models.items) |pm| {
-                const ri = m.reference3dIndex(pm.reference) orelse continue;
+                const ri = m.reference3dIndex(layout.model.refId(pm.reference)) orelse continue;
                 const ref = m.references3d.items[ri].*;
                 instances.append(a, .{
                     .path = refFile(a, ref),

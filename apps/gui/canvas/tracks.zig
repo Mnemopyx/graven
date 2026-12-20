@@ -604,7 +604,7 @@ fn eachBoundary(k: anytype) void {
             // A figure's with a wrap: its border.
             {
                 const ma = doc.state.model.panels.items[ai].art.items[pa.index];
-                if (ma.figure != .none and ma.border.fractions() != null) {
+                if (ma.figure.obj != null and ma.border.fractions() != null) {
                     if (ma.borderOutline(a)) |ol| {
                         bd = Boundary.outline(a, ol, tol, o) catch bd;
                     } else |_| {}
