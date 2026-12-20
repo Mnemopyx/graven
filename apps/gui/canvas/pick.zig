@@ -379,8 +379,8 @@ pub fn pick(at: geom.Point) void {
         if (pi.panelIndex()) |i| for (pl.art) |pa| {
             if (contains(sheet_view.onSheet(pi, pa.box), at) and canvas_tracks.insideBoundary(.{ .art = .{ .panel = i, .index = pa.index } }, at)) {
                 // A panel tile's drawing picks its tile.
-                const owner = if (pa.index < doc.state.model.panels.items[i].art.items.len) doc.state.model.panels.items[i].art.items[pa.index].tile else .none;
-                doc.state.context = if (owner != .none) .{ .tile = owner } else .{ .art = .{ .panel = i, .index = pa.index } };
+                const owner = if (pa.index < doc.state.model.panels.items[i].art.items.len) doc.state.model.panels.items[i].art.items[pa.index].tile else layout.space_list.RefOf(layout.model.Tile){};
+                doc.state.context = if (owner.obj != null) .{ .tile = layout.model.refId(owner) } else .{ .art = .{ .panel = i, .index = pa.index } };
             }
         };
         for (pl.labels) |l| {

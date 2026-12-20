@@ -932,10 +932,10 @@ test "a keypad grid: holes, legends and keys bound to its points, keys on a part
     // Dragged over points: one instance spanning them, keeping the labels
     // of the first that lay there.
     const k00 = m.panels.items[keys].grids.items[kg].instances.items[0].tile;
-    try m.setTrackText(k00, "top", "ON");
+    try m.setTrackText(model.refId(k00), "top", "ON");
     const before = m.panels.items[keys].grids.items[kg].instances.items.len;
     const wide = try h.do(&m, .placeInstance, .{ .{ .panel = keys }, kg, caps, 0, 0, 2, 1 });
-    try testing.expectEqual(k00, wide);
+    try testing.expectEqual(model.refId(k00), wide);
     try testing.expectEqual(before - 1, m.panels.items[keys].grids.items[kg].instances.items.len);
     try testing.expect(try h.undo(&m));
     try testing.expectEqual(before, m.panels.items[keys].grids.items[kg].instances.items.len);
@@ -972,7 +972,7 @@ test "a keypad grid: holes, legends and keys bound to its points, keys on a part
     // Placed: the holes are cut through the plate's outline; legends have
     // no shapes; key labels sit on the keys.
     const key0 = m.panels.items[keys].grids.items[kg].instances.items[0].tile;
-    try m.setTrackText(key0, "top", "x");
+    try m.setTrackText(model.refId(key0), "top", "x");
     const place = @import("place.zig");
     var labels: place.Labels = .init(gpa, &.{});
     defer labels.deinit();

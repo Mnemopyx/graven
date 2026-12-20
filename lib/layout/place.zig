@@ -2834,7 +2834,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
     for (g.instances.items, 0..) |inst, ii| {
         const box = m.instanceBox(parent, gi, ii) orelse continue;
         const st = g.stamps.items[m.stampIndex(parent, gi, inst.stamp).?];
-        const t = m.tileConst(inst.tile);
+        const t = m.tileConst(model.refId(inst.tile));
         const proto = m.proto(t.protoId());
         const body = proto.body_inset.inset(box);
         const unit = proto.unitIn(box.height());
@@ -2855,14 +2855,14 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                     break :p both;
                 } else t.params.items;
                 const from_sketch: ?[]const art.Shape = if (stamp_sketch orelse proto.sketch) |ps| s: {
-                    const images = try m.pictureImages(a, ps.sketch, inst.tile);
+                    const images = try m.pictureImages(a, ps.sketch, model.refId(inst.tile));
                     const got = try labels.sketchShapes(a, ps, params, box, images);
-                    if (got == null) try issues.append(a, .{ .kind = .tile_sketch, .tile = inst.tile, .sketch_fault = labels.sketchFault(ps, params, box, images) });
+                    if (got == null) try issues.append(a, .{ .kind = .tile_sketch, .tile = model.refId(inst.tile), .sketch_fault = labels.sketchFault(ps, params, box, images) });
                     break :s got;
                 } else null;
                 const all = if (from_sketch) |fs| fs else if (proto.art) |pa| art.stretch(a, pa, unit, box) catch |err| switch (err) {
                     error.CurveCrossesCut => s: {
-                        try issues.append(a, .{ .kind = .tile_art, .tile = inst.tile });
+                        try issues.append(a, .{ .kind = .tile_art, .tile = model.refId(inst.tile) });
                         break :s try art.plainShapes(a, proto.*, unit, box);
                     },
                     else => |e| return e,
@@ -2891,7 +2891,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
         const turned = if (xm) |mx| try art.transformShapes(a, shapes, mx) else shapes;
         const kept = if (fill_clip) |fc| try clipShapes(a, turned, fc) else turned;
         if (fill_clip != null and kept.len == 0 and shapes.len > 0) continue;
-        try tiles.append(a, .{ .id = inst.tile, .region = 0, .row = 0, .pitch_box = box, .body = body, .face = proto.face_inset.inset(body), .shapes = kept, .grid = st.role });
+        try tiles.append(a, .{ .id = model.refId(inst.tile), .region = 0, .row = 0, .pitch_box = box, .body = body, .face = proto.face_inset.inset(body), .shapes = kept, .grid = st.role });
         if (st.role != .legend) bounds = bounds.join(if (xm) |mx| mappedBox(box, mx) else box);
     }
     }
@@ -2899,9 +2899,9 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
     // drawing is the panel's art (`PanelArt.tile`), so here only their
     // faces, for their tracks, as a legend's.
     if (parent.panelIndex()) |pi| for (m.panels.items[pi].tiles.items) |pt| {
-        const op = m.prototypeOf(pt.tile).on_panel orelse continue;
+        const op = m.prototypeOf(model.refId(pt.tile)).on_panel orelse continue;
         const box: Box = .{ .x0 = pt.at.x + op.box.x0, .x1 = pt.at.x + op.box.x1, .y0 = pt.at.y + op.box.y0, .y1 = pt.at.y + op.box.y1 };
-        try tiles.append(a, .{ .id = pt.tile, .region = 0, .row = 0, .pitch_box = box, .body = box, .face = box, .shapes = &.{}, .grid = .legend });
+        try tiles.append(a, .{ .id = model.refId(pt.tile), .region = 0, .row = 0, .pitch_box = box, .body = box, .face = box, .shapes = &.{}, .grid = .legend });
     };
     // Holes that overlap: the panel is cut by their union, seldom what was
     // meant. Each pair once, the first hole's tile named first.
@@ -3179,7 +3179,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                     // In its prototype's unit, so a key keeps its size in a
                     // track of another pitch.
                     .tile => |id| blk: {
-                        const t = m.tileConst(id);
+                        const t = m.tileConst(model.refId(id));
                         const unit = m.proto(t.protoId()).unitIn(flow_r.pitchMm());
                         break :blk (if (rows) t.w else t.h) * unit;
                     },
@@ -3610,19 +3610,19 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                 };
                 switch (item.what) {
                     .tile => |pid| {
-                        const t = m.tileConst(pid);
+                        const t = m.tileConst(model.refId(pid));
                         const unit = m.proto(t.protoId()).unitIn(region.pitchMm());
-                        const pitch_box = flow.tileBox(pid, band, start);
+                        const pitch_box = flow.tileBox(model.refId(pid), band, start);
                         const proto = m.proto(t.protoId());
                         const body = proto.body_inset.inset(pitch_box);
                         // A spacer is drawn by nothing and bounds nothing.
                         if (proto.spacer) {
-                            try tiles.append(a, .{ .id = pid, .region = ri, .row = sg, .pitch_box = pitch_box, .body = pitch_box, .face = pitch_box, .shapes = &.{}, .spacer = true });
+                            try tiles.append(a, .{ .id = model.refId(pid), .region = ri, .row = sg, .pitch_box = pitch_box, .body = pitch_box, .face = pitch_box, .shapes = &.{}, .spacer = true });
                             continue;
                         }
-                        const shapes = try faceShapes(a, m, labels, pid, proto, unit, pitch_box, out_issues, ri, sg);
+                        const shapes = try faceShapes(a, m, labels, model.refId(pid), proto, unit, pitch_box, out_issues, ri, sg);
                         const face = proto.face_inset.inset(body);
-                        const rules = try tileTableRules(a, m, labels, pid, proto.*, face);
+                        const rules = try tileTableRules(a, m, labels, model.refId(pid), proto.*, face);
                         const all_shapes = if (rules.len == 0) shapes else ab: {
                             const both = try a.alloc(art.Shape, shapes.len + rules.len);
                             @memcpy(both[0..shapes.len], shapes);
@@ -3630,7 +3630,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                             break :ab both;
                         };
                         try tiles.append(a, .{
-                            .id = pid,
+                            .id = model.refId(pid),
                             .region = ri,
                             .row = sg,
                             .pitch_box = pitch_box,
@@ -3638,7 +3638,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                             .face = face,
                             .shapes = all_shapes,
                         });
-                        if (!proto.allows(t.w, t.h)) try out_issues.append(a, .{ .kind = .tile_size, .tile = pid, .region = ri, .row = sg });
+                        if (!proto.allows(t.w, t.h)) try out_issues.append(a, .{ .kind = .tile_size, .tile = model.refId(pid), .region = ri, .row = sg });
                         bounds = bounds.join(pitch_box);
                     },
                     .run => |run| {
@@ -4104,15 +4104,15 @@ test "segments pack by gaps, a hard break starts the next, and a tall tile close
     const two = try m.addTile(.{ .designator = "2" });
     const tall = try m.addTile(.{ .designator = "T", .h = 2 });
     const wide = try m.addTile(.{ .designator = "0", .w = 2 });
-    try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = one } });
-    try m.place(.{ .panel = p }, r, null, .{ .gap = 0.5, .what = .{ .tile = two } });
-    try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = tall } });
+    try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = m.refFor(model.Tile, one) } });
+    try m.place(.{ .panel = p }, r, null, .{ .gap = 0.5, .what = .{ .tile = m.refFor(model.Tile, two) } });
+    try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = m.refFor(model.Tile, tall) } });
     try m.place(.{ .panel = p }, r, null, .{ .what = .hard_break });
-    try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = wide } });
+    try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = m.refFor(model.Tile, wide) } });
     // The tall key, listed once, closes 25..35 mm of the second row: this
     // key, which would land at 20..30, goes on past it.
     const three = try m.addTile(.{ .designator = "3" });
-    try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = three } });
+    try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = m.refFor(model.Tile, three) } });
 
     var labels: Labels = .init(testing.allocator, &.{});
     defer labels.deinit();
@@ -4133,7 +4133,7 @@ test "a row too long wraps on into a new one, past the soft area, flagged" {
     defer m.deinit();
     const p = try m.addPanel("board", 200, 100);
     const r = try m.addRegion(.{ .panel = p }, "row", .{ .length = model.measure.mm(2 * 10), .depth = model.measure.mm(1 * 10), .u = model.measure.mm(10) }, .{ .x = 0, .y = 100 });
-    for ([_][]const u8{ "A", "B", "C" }) |d| try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = try m.addTile(.{ .designator = d }) } });
+    for ([_][]const u8{ "A", "B", "C" }) |d| try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = m.refFor(model.Tile, try m.addTile(.{ .designator = d })) } });
     var labels: Labels = .init(testing.allocator, &.{});
     defer labels.deinit();
     var s = try solve(testing.allocator, &m, .{ .panel = p }, &labels);
@@ -4159,7 +4159,7 @@ test "legends render once per identical text and sit on their track's line" {
     for ([_][]const u8{ "K1", "K2" }) |d| {
         const t = try m.addTile(.{ .designator = d, .prototype = m.protoRef(key) });
         try m.setTrackText(t, "top", "H");
-        try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = t } });
+        try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = m.refFor(model.Tile, t) } });
     }
     var labels: Labels = .init(gpa, &faces);
     defer labels.deinit();
@@ -4226,7 +4226,7 @@ test "a legend with characters no face covers is reported on its tile" {
     const key = try m.addPrototype("key", .{ .tracks = &.{.{ .name = "top", .style = m.refFor(model.TextStyle, style) }} });
     const t = try m.addTile(.{ .designator = "K1", .prototype = m.protoRef(key) });
     try m.setTrackText(t, "top", "HQ");
-    try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = t } });
+    try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = m.refFor(model.Tile, t) } });
     var labels: Labels = .init(gpa, &faces);
     defer labels.deinit();
     var s = try solve(gpa, &m, .{ .panel = p }, &labels);
@@ -4247,7 +4247,7 @@ test "changing a prototype changes every tile made from it" {
     const r = try m.addRegion(.{ .panel = p }, "row", .{ .length = model.measure.mm(4 * 19.05), .depth = model.measure.mm(1 * 19.05), .u = model.measure.mm(19.05) }, .{ .x = 0, .y = 50 });
     const key = try m.addPrototype("key", .{ .body_inset = .all(0.5), .face_inset = .all(2) });
     const flat = try m.addPrototype("flat", .{});
-    for ([_][]const u8{ "K1", "K2", "K3" }) |d| try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = try m.addTile(.{ .designator = d, .prototype = m.protoRef(key) }) } });
+    for ([_][]const u8{ "K1", "K2", "K3" }) |d| try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = m.refFor(model.Tile, try m.addTile(.{ .designator = d, .prototype = m.protoRef(key) })) } });
     try m.setTilePrototype(m.findTile("K3").?, flat);
 
     var labels: Labels = .init(gpa, &faces);
@@ -4280,7 +4280,7 @@ test "changing a prototype's track moves every tile's text in it" {
     for ([_][]const u8{ "K1", "K2", "K3" }) |d| {
         const t = try m.addTile(.{ .designator = d, .prototype = m.protoRef(key) });
         try m.setTrackText(t, "top", "H");
-        try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = t } });
+        try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = m.refFor(model.Tile, t) } });
     }
     var labels: Labels = .init(gpa, &faces);
     defer labels.deinit();
@@ -4922,7 +4922,7 @@ test "a tile's tracks: a row wraps between words in the face; a column sets lett
         .{ .name = "down", .style = m.refFor(model.TextStyle, style), .major = .column, .alignment = .start, .place = .{ .inset = .{ .top = model.measure.mm(8) } } },
     } });
     const t = try m.addTile(.{ .designator = "K1", .prototype = m.protoRef(key), .h = 2 });
-    try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = t } });
+    try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = m.refFor(model.Tile, t) } });
     try m.setTileTrackText(t, m.tileTrackNamed(t, "words").?, "one two three four five");
     try m.setTileTrackText(t, m.tileTrackNamed(t, "down").?, "ENTER");
     try testing.expect(m.tileTrackNamed(t, "side") == null);

@@ -247,7 +247,7 @@ fn levelFirstChild(c: app.Context) ?app.Context {
         },
         .grid => |g| {
             if (!doc.state.model.hasParent(g.parent) or g.index >= doc.state.model.gridsIn(g.parent).len) return null;
-            for (doc.state.model.gridsIn(g.parent)[g.index].instances.items) |inst| return .{ .tile = inst.tile };
+            for (doc.state.model.gridsIn(g.parent)[g.index].instances.items) |inst| return .{ .tile = layout.model.refId(inst.tile) };
             return null;
         },
         else => return null,

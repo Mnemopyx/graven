@@ -1564,9 +1564,9 @@ pub fn loadEurorackSample() void {
     // made a tile again (Make tile on a group), chosen.
     if (platform.env("GRAVEN_PANEL_TILES")) |v| if (!std.mem.eql(u8, v, "1")) {
         const ts = m.panels.items[pi_panel].tiles.items;
-        if (ts.len > 0) doc.state.context = .{ .tile = ts[ts.len - 1].tile };
+        if (ts.len > 0) doc.state.context = .{ .tile = layout.model.refId(ts[ts.len - 1].tile) };
         if (ts.len > 0 and !std.mem.eql(u8, v, "chosen")) {
-            const g = app.act(.explodePanelTile, .{ts[ts.len - 1].tile}) catch return;
+            const g = app.act(.explodePanelTile, .{layout.model.refId(ts[ts.len - 1].tile)}) catch return;
             doc.state.context = .{ .group = g };
             if (std.mem.eql(u8, v, "again")) {
                 const t = app.act(.makeTileFromGroup, .{ g, @as([]const u8, "Drift jack") }) catch return;
@@ -1809,7 +1809,7 @@ pub fn loadSequenceSample() void {
     // The middle of the grid's second row chosen: its number shows.
     doc.state.context = .{ .panel = pi };
     for (m.panels.items[pi].grids.items[g].instances.items) |inst| if (inst.row == 1 and inst.col == 1) {
-        doc.state.context = .{ .tile = inst.tile };
+        doc.state.context = .{ .tile = layout.model.refId(inst.tile) };
     };
     // GRAVEN_SEQUENCE_PROTOTYPE: the prototype chosen instead (its tracks' sources).
     if (platform.env("GRAVEN_SEQUENCE_PROTOTYPE") != null) doc.state.context = .{ .prototype = p };
