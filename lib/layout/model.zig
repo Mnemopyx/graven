@@ -2137,7 +2137,7 @@ pub const Space = struct {
     /// coordinates.
     regions: space_list_.Children(TileRegion) = .empty,
     /// Tables set straight on it (plan 4).
-    tables: std.ArrayList(CanvasTable) = .empty,
+    tables: space_list_.Children(CanvasTable) = .empty,
     /// Grids set straight on it.
     grids: space_list_.Children(Grid) = .empty,
     /// The frame's boundary in its own coordinates, mm; null for the canvas,
@@ -3332,7 +3332,7 @@ pub const Grid = struct {
     /// (`Model.syncGridFills`).
     fill: bool = false,
     stamps: space_list_.Children(Stamp) = .empty,
-    instances: std.ArrayList(GridInstance) = .empty,
+    instances: space_list_.Children(GridInstance) = .empty,
 
         pub const named_on_core = true;
 };
@@ -3415,7 +3415,7 @@ pub const Panel = struct {
     h: measure.Length,
     regions: space_list_.Children(TileRegion) = .empty,
     /// Tables set straight on it (plan 4).
-    tables: std.ArrayList(CanvasTable) = .empty,
+    tables: space_list_.Children(CanvasTable) = .empty,
     /// Line art placed on the panel, drawn over its tracks.
     art: std.ArrayList(PanelArt) = .empty,
     /// Ink keep-out bands inside the panel's edges, mm: its ink area is the
@@ -4838,7 +4838,7 @@ pub const Model = struct {
             try give(gpa, &seen, &pn.id, &gave);
             // Tracks in panels: flows know them by it (`Flow.order`).
             for (pn.regions.items) |r| try give(gpa, &seen, &r.id, &gave);
-            for (pn.tables.items) |*t| try give(gpa, &seen, &t.id, &gave);
+            for (pn.tables.items) |t| try give(gpa, &seen, &t.id, &gave);
             for (pn.grids.items) |g| try give(gpa, &seen, &g.id, &gave);
         }
         inline for (top_named) |fname| for (@field(m, fname).items) |*it| try give(gpa, &seen, &itemOf(it).id, &gave);
@@ -5126,7 +5126,7 @@ pub const Model = struct {
         for (m.panels.items) |pn| {
             try one(ctx, pn);
             for (pn.regions.items) |r| try one(ctx, r);
-            for (pn.tables.items) |*t| try one(ctx, t);
+            for (pn.tables.items) |t| try one(ctx, t);
             for (pn.grids.items) |g| try one(ctx, g);
         }
         inline for (top_named) |fname| for (@field(m, fname).items) |*it| try one(ctx, it);
@@ -5434,14 +5434,14 @@ pub const Model = struct {
     }
 
     /// `parent`'s tables (plan 4).
-    pub fn tablesIn(m: *const Model, parent: Parent) []CanvasTable {
+    pub fn tablesIn(m: *const Model, parent: Parent) []*CanvasTable {
         return switch (parent) {
             .space => |i| m.spaces.items[i].tables.items,
             .panel => |i| m.panels.items[i].tables.items,
         };
     }
 
-    fn tableList(m: *Model, parent: Parent) *std.ArrayList(CanvasTable) {
+    fn tableList(m: *Model, parent: Parent) *space_list_.Children(CanvasTable) {
         return switch (parent) {
             .space => |i| &m.spaces.items[i].tables,
             .panel => |i| &m.panels.items[i].tables,
@@ -5472,7 +5472,7 @@ pub const Model = struct {
     /// Sets table `id` on `parent` to `to` (its ID kept).
     pub fn setCanvasTable(m: *Model, parent: Parent, id: ObjectId, to: CanvasTable, origin: geom.Point, name: []const u8) Error!void {
         const al = m.a();
-        for (m.tableList(parent).items) |*t| if (t.id == id) {
+        for (m.tableList(parent).items) |t| if (t.id == id) {
             const uid = t.id;
             t.* = to;
             t.id = uid;
@@ -8910,7 +8910,7 @@ pub const Model = struct {
                 _ = g.instances.orderedRemove(k);
             } else k += 1;
         }
-        for (g.instances.items) |*o| if (o.tile.obj == tile_id.obj) {
+        for (g.instances.items) |o| if (o.tile.obj == tile_id.obj) {
             o.cols = cols;
             o.rows = rows;
         };
@@ -8969,7 +8969,7 @@ pub const Model = struct {
         const sh = m.gridShape(parent, gi);
         const g = m.gridsIn(parent)[gi];
         if (ii >= g.instances.items.len) return error.NoSuchItem;
-        const inst = &g.instances.items[ii];
+        const inst = g.instances.items[ii];
         if (sh.fill) {
             if (!m.gridHas(parent, gi, col, row)) return error.BadSize;
         } else if (col + inst.cols > sh.cols or row + inst.rows > sh.rows) return error.BadSize;

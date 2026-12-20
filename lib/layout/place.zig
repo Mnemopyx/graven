@@ -2329,9 +2329,9 @@ fn cellRegion(labels: *Labels, id: model.ObjectId, box: Box, style: StyleRef, al
 /// sheet ranges' cells, and their rules.
 fn canvasTableRegions(a: Allocator, m: *const Model, labels: *Labels, parent: model.Parent, out: *std.ArrayList(model.TileRegion), out_at: *std.ArrayList(Point), contents: *std.ArrayList([]const model.Item), owner: *std.ArrayList(?TileId), which: *std.ArrayList(usize), rules: *std.ArrayList(PlacedRule)) Allocator.Error!void {
     for (m.tablesIn(parent)) |t| {
-        const got = try canvasTableCells(a, m, t);
+        const got = try canvasTableCells(a, m, t.*);
         if (got.cols == 0) continue;
-        const g = try canvasTableGrid(a, labels, t, m.posOf(t), got.cells, got.cols, got.rows);
+        const g = try canvasTableGrid(a, labels, t.*, m.posOf(t), got.cells, got.cols, got.rows);
         const pad = t.table.padding;
         for (got.cells, 0..) |cell, k| {
             if (cell.items.len == 0) continue;
@@ -5346,7 +5346,7 @@ test "a canvas table mirrors a sheet range: a header of column names, rows growi
     const pen = try m.addStrokeStyle("Rule", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = 0.25 });
     const pi = p;
     const t = try m.addCanvasTable(.{ .panel = pi }, "Prices", .{ .x = 20, .y = 150 }, 80, id, body, pen);
-    var to = m.tablesIn(.{ .panel = pi })[0];
+    var to = m.tablesIn(.{ .panel = pi })[0].*;
     to.source.first_col = 1;
     to.source.cols = 2;
     to.table.rules.frame = true;
