@@ -389,7 +389,7 @@ model.Grid struct
   at: curve.Point
   object: ?u32
   fill: bool
-  stamps: []model.Stamp
+  stamps: []model.Ref(space_list.ItemClass(model.Stamp,"Stamp"[0..5]))
   instances: []model.GridInstance
 
 model.GridShape struct
@@ -758,28 +758,10 @@ root.Sketch.PictureLink struct
   name: bytes
   image: u128
 
-model.Stamp struct
-  id: id u128
-  name: bytes
-  prototype: model.Ref(space_list.ItemClass(model.TilePrototype,"TilePrototype"[0..13]))
-  role: model.GridRole
-  w: f64
-  h: f64
-  offset: curve.Point
-  sketch: model.Ref(space_list.Sketch)
-  params: []model.TileParam
-  xf: curve.Transform
-  pivot: curve.Point
-  turn: bool
-
-model.GridRole enum
-  | part
-  | hole
-  | legend
-
-model.TileParam struct
-  name: bytes
-  value: f64
+model.Ref(space_list.ItemClass(model.Stamp,"Stamp"[0..5])) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
 
 model.GridInstance struct
   tile: model.Ref(space_list.ItemClass(model.Tile,"Tile"[0..4]))
@@ -1179,6 +1161,10 @@ model.Tile struct
   params: []model.TileParam
   flows: []model.TileFlow
   made: ?model.TileMade
+
+model.TileParam struct
+  name: bytes
+  value: f64
 
 model.TileFlow struct
   track: id u128

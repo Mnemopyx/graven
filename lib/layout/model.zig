@@ -3331,7 +3331,7 @@ pub const Grid = struct {
     /// tessellation `object` inside its area. Made and dropped with it
     /// (`Model.syncGridFills`).
     fill: bool = false,
-    stamps: std.ArrayList(Stamp) = .empty,
+    stamps: space_list_.Children(Stamp) = .empty,
     instances: std.ArrayList(GridInstance) = .empty,
 
         pub const named_on_core = true;
@@ -8773,7 +8773,7 @@ pub const Model = struct {
         // The tiles take the stamp's new prototype, but for those given
         // one of their own (an ENTER key among the keys).
         const was = refId(g.stamps.items[si].prototype);
-        g.stamps.items[si] = st;
+        g.stamps.items[si].* = st;
         for (g.instances.items) |inst| if (inst.stamp == st.id and m.tileConst(refId(inst.tile)).protoId() == was) {
             m.tile(refId(inst.tile)).prototype = st.prototype;
         };
@@ -18736,7 +18736,7 @@ test "a tile's track text reads back as set; a stamp's new prototype leaves a ti
     try std.testing.expectEqualStrings("ON\nOFF", text);
     try std.testing.expectEqual(@as(usize, 3), m.tileFlow(a, top).?.items.items.len);
     try m.setTilePrototype(b, tall);
-    var next = m.panels.items[p].grids.items[g].stamps.items[st];
+    var next = m.panels.items[p].grids.items[g].stamps.items[st].*;
     next.prototype = m.protoRef(other);
     try m.setStamp(.{ .panel = p }, g, st, next);
     try std.testing.expectEqual(other, m.tileConst(a).protoId());
