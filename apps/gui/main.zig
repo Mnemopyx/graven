@@ -10102,6 +10102,8 @@ var button_events_n: usize = 0;
 /// The action buttons drawn last frame and this one, by id, with their
 /// arguments: a script presses only what is shown.
 pub const DrawnButton = struct { id: []const u8, arg: i32 };
+/// A strip's option, drawn or not: its button's id, argument and name.
+pub const StripOption = struct { tag: []const u8, arg: i32, label: []const u8 };
 var drawn_buttons: std.ArrayList(DrawnButton) = .empty;
 var drawn_buttons_prev: std.ArrayList(DrawnButton) = .empty;
 
@@ -10465,7 +10467,7 @@ fn kebab(text: []const u8) []const u8 {
 
 /// A name as an id part, all of it (a list item: "Generic FDM, 0.4 mm
 /// nozzle": generic-fdm-0-4-mm-nozzle), unlike a label's unit.
-fn nameKey(name: []const u8) []const u8 {
+pub fn nameKey(name: []const u8) []const u8 {
     var out: std.ArrayList(u8) = .empty;
     const a = dvui.currentWindow().arena();
     var dash = false;
