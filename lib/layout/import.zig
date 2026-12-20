@@ -167,7 +167,7 @@ fn paragraphStyle(h: *history.History, m: *Model, key: u64, s: rt.Settings, trac
         .line_gap = if (s.line_pitch) |lp| @max(0, lp - track_pitch) else 0,
     };
     for (m.paragraph_styles.items) |p| {
-        var q = p;
+        var q = p.*;
         q.id = .none;
         if (std.meta.eql(q, want)) return p.id;
     }

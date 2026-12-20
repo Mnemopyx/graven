@@ -145,7 +145,7 @@ const Writer = struct {
             .array => |arr| for (v) |x| try w.value(arr.child, x),
             .pointer => |p| {
                 // A space's data in its object (`Model.adopt`): written as it.
-                if (comptime p.size == .one and space_list.kindOfData(p.child) != null) return w.value(p.child, v.*);
+                if (comptime p.size == .one and space_list.isObjectData(p.child)) return w.value(p.child, v.*);
                 if (p.size != .slice) @compileError("only slices are written: " ++ @typeName(T));
                 try w.int(u32, @intCast(v.len));
                 if (p.child == u8) try w.bytes(v) else for (v) |x| try w.value(p.child, x);
@@ -379,10 +379,9 @@ const Reader = struct {
             },
             .pointer => |p| {
                 // A space's data: read into a new object of its kind.
-                if (comptime p.size == .one and space_list.kindOfData(p.child) != null) {
-                    const k = comptime space_list.kindOfData(p.child).?;
+                if (comptime p.size == .one and space_list.isObjectData(p.child)) {
                     const v = try r.value(p.child);
-                    return space_list.dataOf(k, try space_list.makeWith(k, r.a, v));
+                    return space_list.newObjectData(p.child, r.a, v);
                 }
                 if (p.size != .slice) @compileError("only slices are read: " ++ @typeName(T));
                 const n = try r.int(u32);
@@ -590,7 +589,7 @@ fn finishDecoded(m: *model.Model) Error!void {
     for (m.sheets.items) |sh| if (sh.legacy_build) |b| {
         sh.legacy_build = null;
         if (m.generatorOf(sh.id) != null) continue;
-        try m.generators.append(m.arena.allocator(), .{ .id = m.newId(), .sheet = sh.id, .build = b });
+        _ = try m.adopt("generators", .{ .id = m.newId(), .sheet = sh.id, .build = b });
         m.upgraded = true;
     };
     // Legend and text sheets (before 20 Dec): their rows' links made
@@ -614,7 +613,7 @@ fn finishDecoded(m: *model.Model) Error!void {
             };
         }
     }
-    for (m.bindings.items) |*b| if (b.formula.code.len > 0) {
+    for (m.bindings.items) |b| if (b.formula.code.len > 0) {
         b.formula.printed = b.formula.source;
     };
     // Tiles' own content in one form (`Model.normalTileFlows`).
@@ -697,7 +696,7 @@ pub fn encodeParts(a: Allocator, m: *const model.Model) Allocator.Error![]Part {
             const item = itemValue(fname, item_);
             const id: ?u128 = if (comptime @hasField(Item, "id") and @typeInfo(@FieldType(Item, "id")) == .@"enum") @as(u128, @intFromEnum(item.id)) else null;
             // A space: its object as a gom4z tree (20 Dec).
-            const bytes = if (comptime model.Model.adopted(fname)) try space_list.writeObject(a, space_list.objectOf(comptime model.Model.adoptKind(fname), item_), &types) else blk: {
+            const bytes = if (comptime model.Model.adopted(fname)) try space_list.writeObject(a, space_list.objectOfData(ListItem(fname), item_), &types) else blk: {
                 var iw: Writer = .{ .gpa = a };
                 try iw.value(Item, item);
                 break :blk try makeProgram(a, "make." ++ fname, iw.out.items);

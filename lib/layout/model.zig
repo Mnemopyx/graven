@@ -4188,12 +4188,12 @@ pub const Model = struct {
     blank_prototype: ?PrototypeId = null,
     styles: std.ArrayList(TextStyle) = .empty,
     /// Named paragraph settings, which paragraphs of flows take.
-    paragraph_styles: std.ArrayList(ParagraphStyle) = .empty,
+    paragraph_styles: std.ArrayList(*ParagraphStyle) = .empty,
     /// Named pens (see `StrokeStyle`): what inked line art is drawn with.
-    stroke_styles: std.ArrayList(StrokeStyle) = .empty,
-    connector_styles: std.ArrayList(ConnectorStyle) = .empty,
+    stroke_styles: std.ArrayList(*StrokeStyle) = .empty,
+    connector_styles: std.ArrayList(*ConnectorStyle) = .empty,
     /// Named fills (see `FillStyle`): what sketch areas are filled with.
-    fill_styles: std.ArrayList(FillStyle) = .empty,
+    fill_styles: std.ArrayList(*FillStyle) = .empty,
     /// The fill style new fills take.
     current_fill: ObjectId = .none,
     /// Named colours pens and fill styles take (`DocColour`).
@@ -4203,36 +4203,36 @@ pub const Model = struct {
     current_stroke: ObjectId = .none,
     /// Style templates, which new flows' styles are copied from (see
     /// `StyleTemplate`); the first is the Default.
-    templates: std.ArrayList(StyleTemplate) = .empty,
+    templates: std.ArrayList(*StyleTemplate) = .empty,
     /// The document's cases of sorts (see `Case`; Graven's own are
     /// `builtin_cases`).
-    cases: std.ArrayList(Case) = .empty,
+    cases: std.ArrayList(*Case) = .empty,
     /// The flows: content and the tracks it runs through (see `Flow`).
     /// Each lives in its object's part (`space_list.zig`, Mnemopyx
     /// 2026-12-19); these point into them. Add one with `adopt`.
     flows: std.ArrayList(*Flow) = .empty,
     /// Articles: flows set on pages (plan 10).
-    articles: std.ArrayList(Article) = .empty,
+    articles: std.ArrayList(*Article) = .empty,
     /// Ranges of flows placed on tracks, one paragraph per track
     /// (Mnemopyx, 2026-12-19; see `FlowPlacement`).
-    flow_placements: std.ArrayList(FlowPlacement) = .empty,
+    flow_placements: std.ArrayList(*FlowPlacement) = .empty,
     /// Legend sheets: keypads' slot content as tables (see `LegendSheet`).
     /// Each lives in its object's part (`space_list.zig`); add with `adopt`.
     sheets: std.ArrayList(*LegendSheet) = .empty,
     /// Library objects' parameters taking their values from sheets' cells.
-    param_links: std.ArrayList(ParamLink) = .empty,
+    param_links: std.ArrayList(*ParamLink) = .empty,
     /// Properties holding expressions (`Binding`).
-    bindings: std.ArrayList(Binding) = .empty,
+    bindings: std.ArrayList(*Binding) = .empty,
     /// Pieces made from sheets' rows, the sheet named by ID (`Generator`).
-    generators: std.ArrayList(Generator) = .empty,
+    generators: std.ArrayList(*Generator) = .empty,
     /// The language texts bound to sheets show, by their column's title
     /// ("": each sheet's first, the default): `setSheetShown`, and the
     /// interface's labels where no column is named.
     texts_shown: []const u8 = "",
     /// The process profiles its panels are made with (see `process`).
-    processes: std.ArrayList(Process) = .empty,
+    processes: std.ArrayList(*Process) = .empty,
     /// The materials its plans make parts of (see `manufacture`).
-    materials: std.ArrayList(manufacture.DocMaterial) = .empty,
+    materials: std.ArrayList(*manufacture.DocMaterial) = .empty,
     /// How its products are made: manufacturing plans, each over one or
     /// more panels (see `manufacture`); the active one is exported.
     /// Each plan's data lives in its space object's part (Mnemopyx,
@@ -4254,7 +4254,7 @@ pub const Model = struct {
     constraints: std.ArrayList(Constraint) = .empty,
     /// The unit each measurement is shown and typed in, where a person
     /// chose one (see `MeasureUnit`); others show their label's.
-    measure_units: std.ArrayList(MeasureUnit) = .empty,
+    measure_units: std.ArrayList(*MeasureUnit) = .empty,
     /// Bumped by every action, so callers can tell when to re-solve.
     revision: u64 = 0,
     /// The sheets on the reactive model (`sheet_react.zig`: gom4z's react
@@ -4368,7 +4368,7 @@ pub const Model = struct {
 
     /// Paragraph style `id`, if it is one of the document's.
     pub fn paraStyle(m: *const Model, id: ParaId) ?*ParagraphStyle {
-        return &m.paragraph_styles.items[m.paraIndex(id) orelse return null];
+        return m.paragraph_styles.items[m.paraIndex(id) orelse return null];
     }
 
     // Text styles ------------------------------------------------------------
@@ -4543,7 +4543,7 @@ pub const Model = struct {
             for (pn.grids.items) |*g| try give(gpa, &seen, &g.id, &gave);
         }
         inline for (top_named) |fname| for (@field(m, fname).items) |*it| try give(gpa, &seen, &itemOf(it).id, &gave);
-        for (m.cases.items) |*it| try give(gpa, &seen, &it.id, &gave);
+        for (m.cases.items) |it| try give(gpa, &seen, &it.id, &gave);
         return gave;
     }
 
@@ -6194,12 +6194,12 @@ pub const Model = struct {
     /// is unchanged: only how it reads).
     pub fn setMeasureUnit(m: *Model, key: []const u8, unit: units_.Unit) Error!void {
         if (key.len == 0) return error.BadValue;
-        for (m.measure_units.items) |*mu| if (std.mem.eql(u8, mu.key, key)) {
+        for (m.measure_units.items) |mu| if (std.mem.eql(u8, mu.key, key)) {
             mu.unit = unit;
             m.revision += 1;
             return;
         };
-        try m.measure_units.append(m.a(), .{ .key = try m.a().dupe(u8, key), .unit = unit });
+        _ = try m.adopt("measure_units", .{ .key = try m.a().dupe(u8, key), .unit = unit });
         m.revision += 1;
     }
 
@@ -9017,7 +9017,7 @@ pub const Model = struct {
     pub fn addProcess(m: *Model, p: process.Profile) Error!ObjectId {
         if (!p.valid() or p.name.len == 0) return error.BadValue;
         const id = m.newId();
-        try m.processes.append(m.a(), .{ .id = id, .profile = try m.dupeProfile(p) });
+        _ = try m.adopt("processes", .{ .id = id, .profile = try m.dupeProfile(p) });
         m.revision += 1;
         return id;
     }
@@ -9083,16 +9083,21 @@ pub const Model = struct {
     /// Takes `v` as a new item of list `fname` (a kind of space): its own
     /// object made for it, the list pointing into the object's part.
     pub fn adopt(m: *Model, comptime fname: []const u8, v: AdoptItem(fname)) Allocator.Error!*AdoptItem(fname) {
-        const k = comptime adoptKind(fname);
-        const obj = try space_list_.makeWith(k, m.a(), v);
-        const p = space_list_.dataOf(k, obj);
+        const p = try space_list_.newObjectData(AdoptItem(fname), m.a(), v);
         try @field(m, fname).append(m.a(), p);
         return p;
     }
 
-    /// Space object `h` (read from a file) put at the end of its kind's
-    /// list.
+    /// Object `h` (read from a file: a space or a list's item) put at the
+    /// end of its list.
     pub fn adoptObject(m: *Model, h: *space_list_.Header) Allocator.Error!void {
+        const r = space_list_.registry();
+        inline for (space_list_.item_lists) |e| {
+            if (r.isA(h.type, comptime space_list_.S.id(e[1]))) {
+                try @field(m, e[0]).append(m.a(), &space_list_.S.partAs(r, e[1], h).?.data);
+                return;
+            }
+        }
         switch (space_list_.kindOf(h)) {
             inline else => |k| {
                 const fname = comptime switch (k) {
@@ -9109,9 +9114,7 @@ pub const Model = struct {
 
     /// The same, placed at `i` in its list.
     pub fn adoptAt(m: *Model, comptime fname: []const u8, i: usize, v: AdoptItem(fname)) Allocator.Error!*AdoptItem(fname) {
-        const k = comptime adoptKind(fname);
-        const obj = try space_list_.makeWith(k, m.a(), v);
-        const p = space_list_.dataOf(k, obj);
+        const p = try space_list_.newObjectData(AdoptItem(fname), m.a(), v);
         try @field(m, fname).insert(m.a(), i, p);
         return p;
     }
@@ -9124,10 +9127,11 @@ pub const Model = struct {
     }
 
     pub fn AdoptItem(comptime fname: []const u8) type {
+        if (comptime space_list_.isItemList(fname)) return space_list_.ItemOf(fname).Data;
         return space_list_.Data(adoptKind(fname));
     }
 
-    /// Whether model list `fname` holds pointers into space objects.
+    /// Whether model list `fname` holds pointers into objects.
     pub fn adopted(comptime fname: []const u8) bool {
         const I = @typeInfo(@FieldType(@FieldType(Model, fname), "items")).pointer.child;
         return @typeInfo(I) == .pointer;
@@ -9195,7 +9199,7 @@ pub const Model = struct {
     pub fn addMaterial(m: *Model, x: manufacture.Material) Error!ObjectId {
         if (!x.valid()) return error.BadValue;
         const id = m.newId();
-        try m.materials.append(m.a(), .{ .id = id, .material = try m.dupeMaterial(x) });
+        _ = try m.adopt("materials", .{ .id = id, .material = try m.dupeMaterial(x) });
         m.revision += 1;
         return id;
     }
@@ -9764,7 +9768,7 @@ pub const Model = struct {
         m.texts_shown = if (col == 0) "" else try m.a().dupe(u8, sh.title(col));
         // Its holders bound to its cells (`textsToBindings`): to the
         // column now shown.
-        for (m.bindings.items, 0..) |*b, k| {
+        for (m.bindings.items, 0..) |b, k| {
             if (b.target != .track) continue;
             const bc = m.boundCell(k) orelse continue;
             if (bc.sheet != id or bc.row == 0) continue;
@@ -10573,7 +10577,7 @@ pub const Model = struct {
     /// sequence builder.").
     pub fn generatorOf(m: *const Model, id: ObjectId) ?*Generator {
         if (id == .none) return null;
-        for (m.generators.items) |*g| if (g.sheet == id) return g;
+        for (m.generators.items) |g| if (g.sheet == id) return g;
         return null;
     }
 
@@ -10651,7 +10655,7 @@ pub const Model = struct {
         // Its tile sequence builder: an object of its own reading the
         // sheet (Mnemopyx, 2026-12-20: only sheets, referenced from
         // outside).
-        try m.generators.append(m.a(), .{ .id = m.newId(), .sheet = sh.id, .build = .{ .prototype = prototype, .flow = into, .quantity = "Quantity" } });
+        _ = try m.adopt("generators", .{ .id = m.newId(), .sheet = sh.id, .build = .{ .prototype = prototype, .flow = into, .quantity = "Quantity" } });
         try m.syncSheets();
         m.revision += 1;
         return sh.id;
@@ -10668,7 +10672,7 @@ pub const Model = struct {
         if (m.generatorOf(id)) |g| {
             g.build.prototype = prototype;
             g.build.flow = into;
-        } else try m.generators.append(m.a(), .{ .id = m.newId(), .sheet = id, .build = .{ .prototype = prototype, .flow = into } });
+        } else _ = try m.adopt("generators", .{ .id = m.newId(), .sheet = id, .build = .{ .prototype = prototype, .flow = into } });
         try m.syncSheets();
         m.revision += 1;
     }
@@ -10688,7 +10692,7 @@ pub const Model = struct {
     pub fn stopBuildSheet(m: *Model, id: ObjectId) Error!void {
         _ = try m.sheetById(id);
         const g = m.generatorOf(id) orelse return;
-        _ = m.generators.orderedRemove(g - m.generators.items.ptr);
+        _ = m.generators.orderedRemove(std.mem.indexOfScalar(*Generator, m.generators.items, g).?);
         for (m.tiles.items) |*t| if (t.made) |made| if (made.sheet == id) {
             t.made = null;
         };
@@ -10831,7 +10835,7 @@ pub const Model = struct {
                     const target: BindTarget = .{ .tile_slot = .{ .tile = t, .track = track } };
                     if (m.bindingOf(target) != null) continue;
                     const text = try m.cellFormula(sh.name, ri + 1, ci + 1);
-                    try m.bindings.append(m.a(), .{ .id = m.newId(), .target = target, .formula = .{ .source = text } });
+                    _ = try m.adopt("bindings", .{ .id = m.newId(), .target = target, .formula = .{ .source = text } });
                     made += 1;
                 }
             }
@@ -10887,7 +10891,7 @@ pub const Model = struct {
             const target: BindTarget = .{ .track = found };
             if (m.bindingOf(target) != null) continue;
             const text = try m.cellFormula(sh.name, ri + 1, textShownCol(sh, ri, col));
-            try m.bindings.append(m.a(), .{ .id = m.newId(), .target = target, .formula = .{ .source = text } });
+            _ = try m.adopt("bindings", .{ .id = m.newId(), .target = target, .formula = .{ .source = text } });
             made += 1;
         }
         for (m.sheets.items[si].grid.items) |*r| r.legacy_target = .none;
@@ -10933,7 +10937,7 @@ pub const Model = struct {
             // The name: parameters reading the row by it follow (a
             // builder's pieces take the new name as they sync).
             if (std.mem.eql(u8, sh.key(row), text)) return;
-            for (m.param_links.items) |*l| if (l.sheet == id and std.mem.eql(u8, l.row, sh.key(row))) {
+            for (m.param_links.items) |l| if (l.sheet == id and std.mem.eql(u8, l.row, sh.key(row))) {
                 l.row = try m.a().dupe(u8, text);
             };
             try m.sheets.items[m.sheetIndex(id).?].setKey(m.a(), row, try m.a().dupe(u8, text));
@@ -11410,7 +11414,7 @@ pub const Model = struct {
         const al = m.arena.child_allocator;
         const formulas = try al.alloc(*sheet_model_.Formula, m.bindings.items.len);
         defer al.free(formulas);
-        for (m.bindings.items, formulas) |*b, *f| f.* = &b.formula;
+        for (m.bindings.items, formulas) |b, *f| f.* = &b.formula;
         try m.sheetCalc().?.bind(formulas, m.a());
     }
 
@@ -11502,10 +11506,10 @@ pub const Model = struct {
         if (t.len == 0 or (t.len == 1 and t[0] == '=')) return error.BadValue;
         const full = if (t[0] == '=') try m.a().dupe(u8, t) else try std.fmt.allocPrint(m.a(), "={s}", .{t});
         const k = m.bindingOf(target) orelse blk: {
-            try m.bindings.append(m.a(), .{ .id = m.newId(), .target = target });
+            _ = try m.adopt("bindings", .{ .id = m.newId(), .target = target });
             break :blk m.bindings.items.len - 1;
         };
-        const was = m.bindings.items[k];
+        const was = m.bindings.items[k].*;
         m.bindings.items[k].formula = .{ .source = full };
         m.bindings.items[k].applied = null;
         m.revision += 1;
@@ -11518,7 +11522,7 @@ pub const Model = struct {
         if (bad) {
             // Put back as it was.
             const at = m.bindingOf(target).?;
-            if (was.formula.source.len > 0) m.bindings.items[at] = was else _ = m.bindings.orderedRemove(at);
+            if (was.formula.source.len > 0) m.bindings.items[at].* = was else _ = m.bindings.orderedRemove(at);
             try m.syncSheets();
             return error.BadValue;
         }
@@ -11600,7 +11604,7 @@ pub const Model = struct {
         // dropped (then at the next sync).
         var dropped: usize = 0;
         while (k < m.bindings.items.len) {
-            const b = m.bindings.items[k];
+            const b = m.bindings.items[k].*;
             switch (b.target) {
                 .param => |p| {
                     const si = m.sketchIndex(p.sketch);
@@ -11802,8 +11806,8 @@ pub const Model = struct {
             .applied = v,
         };
         if (m.paramLinkIndex(it.id, object, param)) |k| {
-            m.param_links.items[k] = link;
-        } else try m.param_links.append(m.a(), link);
+            m.param_links.items[k].* = link;
+        } else _ = try m.adopt("param_links", link);
         m.revision += 1;
         return link.id;
     }
@@ -11848,7 +11852,7 @@ pub const Model = struct {
     fn syncParamLinks(m: *Model) Error!void {
         var k: usize = 0;
         while (k < m.param_links.items.len) {
-            const l = m.param_links.items[k];
+            const l = m.param_links.items[k].*;
             const si = m.sketchIndex(l.sketch) orelse {
                 _ = m.param_links.orderedRemove(k);
                 m.revision += 1;
@@ -11873,7 +11877,7 @@ pub const Model = struct {
     pub fn removeSheet(m: *Model, id: ObjectId) Error!void {
         _ = m.sheets.orderedRemove(m.sheetIndex(id) orelse return error.NoSuchObject);
         // Its builder goes with it (what it made stays).
-        if (m.generatorOf(id)) |g| _ = m.generators.orderedRemove(g - m.generators.items.ptr);
+        if (m.generatorOf(id)) |g| _ = m.generators.orderedRemove(std.mem.indexOfScalar(*Generator, m.generators.items, g).?);
         try m.syncSheets();
         m.revision += 1;
     }
@@ -12243,7 +12247,7 @@ pub const Model = struct {
         var finished: std.ArrayList(figure_.Fill) = .empty;
         for (f.fills) |fill| {
             const fi = m.fillStyleIndex(fill.style) orelse continue;
-            const st = m.fill_styles.items[fi];
+            const st = m.fill_styles.items[fi].*;
             if (!st.cutout and st.finish.len > 0) {
                 try finished.append(al, fill);
                 continue;
@@ -13317,7 +13321,7 @@ pub const Model = struct {
         if (m.spaces.items[li].page_layout == null) return error.NoSuchItem;
         const fi = m.flowIndex(flow_id) orelse return error.NoSuchObject;
         m.flows.items[fi].first_order = true;
-        try m.articles.append(m.a(), .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .layout = layout, .flow = flow_id });
+        _ = try m.adopt("articles", .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .layout = layout, .flow = flow_id });
         m.revision += 1;
         try m.syncArticles();
         return m.articles.items.len - 1;
@@ -13337,7 +13341,7 @@ pub const Model = struct {
         n.id = id;
         n.name = try m.a().dupe(u8, next.name);
         n.made_from = m.articles.items[k].made_from;
-        m.articles.items[k] = n;
+        m.articles.items[k].* = n;
         m.revision += 1;
     }
 
@@ -13443,7 +13447,7 @@ pub const Model = struct {
     /// every action.
     pub fn syncArticles(m: *Model) Error!void {
         for (0..m.articles.items.len) |ai| {
-            const ar = m.articles.items[ai];
+            const ar = m.articles.items[ai].*;
             if (m.spaceIndex(ar.layout) == null or m.flowIndex(ar.flow) == null) continue;
             const sig = m.layoutSignature(ar);
             var changed = false;
@@ -13486,7 +13490,7 @@ pub const Model = struct {
                 changed = true;
             }
             m.articles.items[ai].made_from = sig;
-            if (changed) try m.makeOverview(m.articles.items[ai]);
+            if (changed) try m.makeOverview(m.articles.items[ai].*);
         }
     }
 
@@ -13766,7 +13770,7 @@ pub const Model = struct {
         }
         if (m.trackFlow(t.parent, t.region)) |f| if (f.trackCount() > 1) try m.detachTrack(t.parent, t.region);
         const id = m.newId();
-        try m.flow_placements.append(m.a(), .{ .id = id, .flow = from, .first = first, .last = last, .target = target });
+        _ = try m.adopt("flow_placements", .{ .id = id, .flow = from, .first = first, .last = last, .target = target });
         m.revision += 1;
         try m.syncFlowPlacements();
         return id;
@@ -13791,7 +13795,7 @@ pub const Model = struct {
 
     /// Whether placement `k` has lost its flow or an end of its range.
     pub fn placementBroken(m: *const Model, k: usize) bool {
-        const pl = m.flow_placements.items[k];
+        const pl = m.flow_placements.items[k].*;
         const fi = m.flowIndex(pl.flow) orelse return true;
         return paraSpan(m.flows.items[fi].items.items, pl.first, pl.last) == null;
     }
@@ -14529,7 +14533,7 @@ pub const Model = struct {
         var paths: std.ArrayList(figure_.Path) = .empty;
         for (f.fills) |fill| {
             const si = m.fillStyleIndex(fill.style) orelse continue;
-            const st = m.fill_styles.items[si];
+            const st = m.fill_styles.items[si].*;
             const region = try fillRegion(al, sk, fill, st.pattern);
             if (region.wires.len == 0) continue;
             const sub = try al.alloc(figure_.Subpath, region.wires.len);
@@ -14671,7 +14675,7 @@ pub const Model = struct {
     /// Connector style `id`, or the default (a plain arrow at the start)
     /// when there is none of that ID.
     pub fn connectorStyleOf(m: *const Model, id: ObjectId) ConnectorStyle {
-        if (m.connectorStyleIndex(id)) |i| return m.connector_styles.items[i];
+        if (m.connectorStyleIndex(id)) |i| return m.connector_styles.items[i].*;
         return .{};
     }
 
@@ -14687,8 +14691,8 @@ pub const Model = struct {
         };
         if (stroke == .none) stroke = try m.addStrokeStyle("Leader", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = 0.25, .cap = .round, .join = .round });
         const id = m.newId();
-        try m.connector_styles.append(m.a(), .{ .id = id, .stroke = stroke });
-        try m.nameItem(&m.connector_styles.items[m.connector_styles.items.len - 1], "Leader");
+        _ = try m.adopt("connector_styles", .{ .id = id, .stroke = stroke });
+        try m.nameItem(m.connector_styles.items[m.connector_styles.items.len - 1], "Leader");
         return id;
     }
 
@@ -14700,7 +14704,7 @@ pub const Model = struct {
         if (style.stroke != .none and m.strokeStyleIndex(style.stroke) == null) return error.NoSuchStyle;
         var st = style;
         st.id = m.connector_styles.items[i].id;
-        m.connector_styles.items[i] = st;
+        m.connector_styles.items[i].* = st;
         try m.syncSketchFigures(.none);
         m.revision += 1;
     }
@@ -14926,8 +14930,8 @@ pub const Model = struct {
         try checkFill(style);
         var st = style;
         st.id = m.newId();
-        try m.fill_styles.append(m.a(), st);
-        try m.nameItem(&m.fill_styles.items[m.fill_styles.items.len - 1], name);
+        _ = try m.adopt("fill_styles", st);
+        try m.nameItem(m.fill_styles.items[m.fill_styles.items.len - 1], name);
         m.revision += 1;
         return st.id;
     }
@@ -14941,7 +14945,7 @@ pub const Model = struct {
         st.slot = try m.a().dupe(u8, style.slot);
         // A colour given as a value lets go of the named colour.
         if (!std.meta.eql(m.fill_styles.items[i].color, style.color)) st.colour = .none;
-        m.fill_styles.items[i] = st;
+        m.fill_styles.items[i].* = st;
         try m.syncSketchFigures(.none);
         m.revision += 1;
     }
@@ -15312,8 +15316,8 @@ pub const Model = struct {
     pub fn addStrokeStyle(m: *Model, name: []const u8, stroke: figure_.Stroke) Error!ObjectId {
         try checkStroke(stroke);
         const id = m.newId();
-        try m.stroke_styles.append(m.a(), .{ .id = id, .stroke = try m.ownStroke(stroke) });
-        try m.nameItem(&m.stroke_styles.items[m.stroke_styles.items.len - 1], try m.a().dupe(u8, name));
+        _ = try m.adopt("stroke_styles", .{ .id = id, .stroke = try m.ownStroke(stroke) });
+        try m.nameItem(m.stroke_styles.items[m.stroke_styles.items.len - 1], try m.a().dupe(u8, name));
         m.revision += 1;
         return id;
     }
@@ -15322,10 +15326,10 @@ pub const Model = struct {
     pub fn setStrokeStyle(m: *Model, id: ObjectId, name: []const u8, stroke: figure_.Stroke) Error!void {
         const i = m.strokeStyleIndex(id) orelse return error.NoSuchStyle;
         try checkStroke(stroke);
-        const was = m.stroke_styles.items[i];
+        const was = m.stroke_styles.items[i].*;
         // A colour typed as a value lets go of the named colour.
         const keep = if (std.meta.eql(was.stroke.color, stroke.color)) was.colour else .none;
-        m.stroke_styles.items[i] = .{ .id = id, .stroke = try m.ownStroke(stroke), .colour = keep };
+        m.stroke_styles.items[i].* = .{ .id = id, .stroke = try m.ownStroke(stroke), .colour = keep };
         try m.setName(was.id, name);
         try m.syncSketchFigures(.none);
         m.revision += 1;
@@ -15469,10 +15473,10 @@ pub const Model = struct {
     /// take it (as sRGB, the space they draw in for now), and redraws
     /// their ink and fills.
     fn syncColours(m: *Model) Error!void {
-        for (m.stroke_styles.items) |*st| if (m.colourIndex(st.colour)) |ci| {
+        for (m.stroke_styles.items) |st| if (m.colourIndex(st.colour)) |ci| {
             st.stroke.color = withAlpha(m.colours.items[ci].value.toSrgb(), st.stroke.color.a);
         };
-        for (m.fill_styles.items) |*st| if (m.colourIndex(st.colour)) |ci| {
+        for (m.fill_styles.items) |st| if (m.colourIndex(st.colour)) |ci| {
             st.color = withAlpha(m.colours.items[ci].value.toSrgb(), st.color.a);
         };
         try m.syncSketchFigures(.none);
@@ -15489,8 +15493,8 @@ pub const Model = struct {
         try checkParagraph(style);
         var s = style;
         s.id = m.newId();
-        try m.paragraph_styles.append(m.a(), s);
-        try m.nameItem(&m.paragraph_styles.items[m.paragraph_styles.items.len - 1], name);
+        _ = try m.adopt("paragraph_styles", s);
+        try m.nameItem(m.paragraph_styles.items[m.paragraph_styles.items.len - 1], name);
         m.revision += 1;
         return s.id;
     }
@@ -15502,7 +15506,7 @@ pub const Model = struct {
         try checkParagraph(style);
         var s = style;
         s.id = id;
-        m.paragraph_styles.items[i] = s;
+        m.paragraph_styles.items[i].* = s;
         m.revision += 1;
     }
 
@@ -15510,9 +15514,9 @@ pub const Model = struct {
     /// walk to pass over: its own ID is no use of it.
     fn styleRecord(m: *Model, id: ObjectId) ?*const anyopaque {
         if (m.styleIndex(id)) |i| return @ptrCast(&m.styles.items[i]);
-        if (m.paraIndex(id)) |i| return @ptrCast(&m.paragraph_styles.items[i]);
-        if (m.strokeStyleIndex(id)) |i| return @ptrCast(&m.stroke_styles.items[i]);
-        if (m.fillStyleIndex(id)) |i| return @ptrCast(&m.fill_styles.items[i]);
+        if (m.paraIndex(id)) |i| return @ptrCast(m.paragraph_styles.items[i]);
+        if (m.strokeStyleIndex(id)) |i| return @ptrCast(m.stroke_styles.items[i]);
+        if (m.fillStyleIndex(id)) |i| return @ptrCast(m.fill_styles.items[i]);
         return null;
     }
 
@@ -15575,8 +15579,8 @@ pub const Model = struct {
         if (m.styleIndex(text) == null) return error.NoSuchStyle;
         if (paragraph) |p| if (m.paraIndex(p) == null) return error.NoSuchStyle;
         const id = m.newId();
-        try m.templates.append(m.a(), .{ .id = id, .text = text, .paragraph = paragraph, .leading = leading });
-        try m.nameItem(&m.templates.items[m.templates.items.len - 1], try m.a().dupe(u8, name));
+        _ = try m.adopt("templates", .{ .id = id, .text = text, .paragraph = paragraph, .leading = leading });
+        try m.nameItem(m.templates.items[m.templates.items.len - 1], try m.a().dupe(u8, name));
         m.revision += 1;
         return id;
     }
@@ -15691,7 +15695,7 @@ pub const Model = struct {
 
     /// Style template `id`, if it is one.
     pub fn styleTemplate(m: *const Model, id: ObjectId) ?*StyleTemplate {
-        for (m.templates.items) |*t| if (t.id == id) return t;
+        for (m.templates.items) |t| if (t.id == id) return t;
         return null;
     }
 
@@ -16515,8 +16519,8 @@ pub const Model = struct {
     /// Adds an empty case named `name`; its ID.
     pub fn addCase(m: *Model, name: []const u8) Error!ObjectId {
         const id = m.newId();
-        try m.cases.append(m.a(), .{ .id = id });
-        try m.nameItem(&m.cases.items[m.cases.items.len - 1], try m.a().dupe(u8, name));
+        _ = try m.adopt("cases", .{ .id = id });
+        try m.nameItem(m.cases.items[m.cases.items.len - 1], try m.a().dupe(u8, name));
         m.revision += 1;
         return id;
     }
@@ -16524,7 +16528,7 @@ pub const Model = struct {
     /// Puts `sort` (null: none) on key `key` of case `id`, its lower or
     /// upper case.
     pub fn setCaseKey(m: *Model, id: ObjectId, key: keyboard.Key, upper: bool, sort: ?Sort) Error!void {
-        const c = for (m.cases.items) |*c| {
+        const c = for (m.cases.items) |c| {
             if (c.id == id) break c;
         } else return error.NoSuchObject;
         var s = sort;
@@ -19113,7 +19117,7 @@ test "a caption's leader is a connection: drawn in its style, an arrow at the st
     try std.testing.expectApproxEqAbs(e0.x, e1.x, 1e-6);
     try std.testing.expectApproxEqAbs(e0.y, e1.y, 1e-6);
     // A dot at the end too.
-    var cs = m.connector_styles.items[0];
+    var cs = m.connector_styles.items[0].*;
     cs.end = .dot;
     try m.setConnectorStyle(cs);
     const both = Count.of(if (m.figures.items[fi].draft.len > 0) m.figures.items[fi].draft else m.figures.items[fi].paths);
@@ -19640,7 +19644,7 @@ test "a parameter linked to a sheet's cell: applied, again when the cell changes
     const sheet = try m.addSheetCsv("Mine", @import("graven_testdata").iso_metric_coarse_csv, "");
     _ = try m.linkParam(si, obj, r, sheet, "M3", "Clearance normal");
     try std.testing.expectApproxEqAbs(3.4, try sketch_.library.value(&m.sketches.items[si].sketch, obj, r), 1e-6);
-    try std.testing.expectEqual(ParamLinkState.holds, m.paramLinkState(m.param_links.items[0]));
+    try std.testing.expectEqual(ParamLinkState.holds, m.paramLinkState(m.param_links.items[0].*));
     // The cell changes: applied again.
     const row = m.sheetRowNamed(sheet, "M3").?;
     try m.setSheetCell(sheet, row, m.sheetColumnNamed(sheet, "Clearance normal").? + 1, "3.5");
@@ -19650,10 +19654,10 @@ test "a parameter linked to a sheet's cell: applied, again when the cell changes
     try std.testing.expectEqualStrings("M3 (mine)", m.param_links.items[0].row);
     // Resized by hand: free, and the link says it differs.
     _ = try m.editSketch(si, .{ .param_apply = .{ .object = obj, .param = r, .value = 4 } });
-    try std.testing.expectEqual(ParamLinkState.differs, m.paramLinkState(m.param_links.items[0]));
+    try std.testing.expectEqual(ParamLinkState.differs, m.paramLinkState(m.param_links.items[0].*));
     // The sheet gone: no value.
     try m.removeSheet(sheet);
-    try std.testing.expectEqual(ParamLinkState.no_value, m.paramLinkState(m.param_links.items[0]));
+    try std.testing.expectEqual(ParamLinkState.no_value, m.paramLinkState(m.param_links.items[0].*));
     // Exploded: the link goes with its parameter.
     _ = try m.editSketch(si, .{ .explode = obj });
     try m.syncSheets();

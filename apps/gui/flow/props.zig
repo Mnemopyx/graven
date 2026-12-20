@@ -24,7 +24,7 @@ pub fn threadProperties(pi: Parent, ri: usize) void {
         const tr = m.regionsIn(pi)[ri];
         var sb: [200]u8 = undefined;
         const placed: ?[]const u8 = if (m.placementOf(tr.id)) |k| blk: {
-            const pl = m.flow_placements.items[k];
+            const pl = m.flow_placements.items[k].*;
             const name = if (m.flowIndex(pl.flow)) |fi| m.flows.items[fi].name else "a flow gone";
             break :blk std.fmt.bufPrint(&sb, "{s}, placed{s}", .{ name, if (m.placementBroken(k)) " (its paragraphs are gone)" else "" }) catch name;
         } else null;

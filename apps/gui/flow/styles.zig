@@ -263,7 +263,7 @@ pub fn flowStyleProperties(pi: Parent, ri: usize) !void {
             if (tt.id == fl.template) choice = k;
         }
         if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 3001 })) {
-            const tt = m.templates.items[choice];
+            const tt = m.templates.items[choice].*;
             _ = try app.act(.setFlowStyle, .{ fid, tt.text, tt.paragraph, @as(?layout.model.Leading, null), tt.id });
             return;
         }

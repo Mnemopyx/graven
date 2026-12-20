@@ -194,7 +194,7 @@ fn editor(k: Kind, i: usize) void {
     switch (k) {
         .text => style_props.styleProperties(m.styles.items[i].id) catch {},
         .paragraph => {
-            var ps = m.paragraph_styles.items[i];
+            var ps = m.paragraph_styles.items[i].*;
             if (app.textProp("Name", doc.state.model.nameOf(ps), 1)) |name| {
                 _ = app.actM(app.mergeKey(.{ "paragraph style name", ps.id }), .renameObject, .{ ps.id, name }) catch {};
                 return;
@@ -204,7 +204,7 @@ fn editor(k: Kind, i: usize) void {
             };
         },
         .pen => {
-            const st = m.stroke_styles.items[i];
+            const st = m.stroke_styles.items[i].*;
             if (app.textProp("Name", m.nameOf(st), 1)) |name| {
                 _ = app.actM(app.mergeKey(.{ "pen name", st.id }), .setStrokeStyle, .{ st.id, name, st.stroke }) catch {};
                 return;
@@ -212,7 +212,7 @@ fn editor(k: Kind, i: usize) void {
             sketch_properties.strokeStyleFields(i);
         },
         .fill => {
-            const st = m.fill_styles.items[i];
+            const st = m.fill_styles.items[i].*;
             if (app.textProp("Name", m.nameOf(st), 1)) |name| {
                 _ = app.actM(app.mergeKey(.{ "fill name", st.id }), .renameObject, .{ st.id, name }) catch {};
                 return;
@@ -255,7 +255,7 @@ pub fn duplicate(k: Kind) void {
         .paragraph => _ = app.act(.copyParagraphStyle, .{ m.paragraph_styles.items[i].id, name }) catch return,
         .pen => _ = app.act(.addStrokeStyle, .{ name, m.stroke_styles.items[i].stroke }) catch return,
         .fill => {
-            _ = app.act(.addFillStyle, .{ name, m.fill_styles.items[i] }) catch return;
+            _ = app.act(.addFillStyle, .{ name, m.fill_styles.items[i].* }) catch return;
         },
     }
     chosen[@backingInt(k)] = count(k) -| 1;

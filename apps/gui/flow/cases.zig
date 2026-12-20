@@ -60,7 +60,7 @@ fn caseAt(i: usize) ?layout.model.Case {
     const b = layout.model.builtin_cases;
     if (i < b.len) return b[i];
     const d = doc.state.model.cases.items;
-    return if (i - b.len < d.len) d[i - b.len] else null;
+    return if (i - b.len < d.len) d[i - b.len].* else null;
 }
 
 fn caseCount() usize {

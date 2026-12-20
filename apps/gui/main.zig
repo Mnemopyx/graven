@@ -11738,7 +11738,7 @@ const handlers_sketch = [_]ButtonHandler{
             const ii = canvas_images.pickImageFile() orelse return;
             const m = &doc.state.model;
             const id = m.currentFill() orelse return;
-            var st = m.fill_styles.items[m.fillStyleIndex(id) orelse return];
+            var st = m.fill_styles.items[m.fillStyleIndex(id) orelse return].*;
             if (st.pattern == .image) {
                 st.pattern.image.image = m.image_files.items[ii].id;
                 _ = act(.setFillStyle, .{ id, st }) catch {};
@@ -13741,7 +13741,7 @@ fn paramLinks(it: sketch_session.SkPlace, obj: skl.GroupId, g: *const skl.group.
     }
     for (g.params.items, 0..) |p, k| {
         const li = m.paramLinkIndex(it.item.id, obj, p.id) orelse continue;
-        const l = m.param_links.items[li];
+        const l = m.param_links.items[li].*;
         const sheet_name = if (m.sheetToRead(l.sheet)) |sh| sh.name else "(sheet removed)";
         const how: []const u8 = switch (m.paramLinkState(l)) {
             .holds => "",

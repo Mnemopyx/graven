@@ -3290,7 +3290,7 @@ test "a new text layout's flow starts from the template chosen in the Add tracks
     try r.press("flow-style.save-as-template");
     try r.frames(2);
     try std.testing.expectEqual(2, m.templates.items.len);
-    const saved = m.templates.items[1];
+    const saved = m.templates.items[1].*;
     // The next one made from it, chosen in the tool's options.
     try r.key(.escape, .none);
     try r.run("tool.layout-single-track");

@@ -347,7 +347,7 @@ pub fn skSelEncloses(fs: []const skl.pieces.Found) bool {
 pub fn newFillStyle() void {
     const m = &doc.state.model;
     var st: layout.model.FillStyle = .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .pattern = .{ .hatch = .{} }, .cutout = true };
-    if (m.currentFill()) |id| st = m.fill_styles.items[m.fillStyleIndex(id).?];
+    if (m.currentFill()) |id| st = m.fill_styles.items[m.fillStyleIndex(id).?].*;
     var buf: [32]u8 = undefined;
     const name = std.fmt.bufPrint(&buf, "Fill {d}", .{m.fill_styles.items.len + 1}) catch "Fill";
     const key = app.mergeKey(.{ "new-fill", m.revision });

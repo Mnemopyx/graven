@@ -85,7 +85,7 @@ pub fn sketchInkProperties() void {
 pub fn strokeStyleFields(si: usize) void {
     const m = &doc.state.model;
     if (si >= m.stroke_styles.items.len) return;
-    const st = m.stroke_styles.items[si];
+    const st = m.stroke_styles.items[si].*;
     if (canvas_grids.numberProp("Width, mm", st.stroke.width, 0.01, 100, 8197)) |w| {
         var next = st.stroke;
         next.width = w;
@@ -141,7 +141,7 @@ pub fn fillStyleFields(fi: usize) void {
     const m = &doc.state.model;
     if (fi >= m.fill_styles.items.len) return;
     const ar = dvui.currentWindow().arena();
-    const st = m.fill_styles.items[fi];
+    const st = m.fill_styles.items[fi].*;
     var next = st;
     var changed = false;
     {

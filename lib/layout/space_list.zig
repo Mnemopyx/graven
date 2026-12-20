@@ -79,12 +79,97 @@ pub const Plan = struct {
 };
 
 const kind_classes = .{ Canvas, Sketch, Sheet, Flow, Plan };
+
+/// A model list's item as an object of the Graven Object Model
+/// (Mnemopyx, 2026-12-20: "everything in the GOM tree ... legit
+/// serializable GOM objects"): its class's one part holds the item's
+/// value; the model's list points at it (`Model.adopt`), and each is
+/// saved as an archive entry of its own (`writeObject`).
+pub fn ItemClass(comptime T: type, comptime name: []const u8) type {
+    return struct {
+        pub const _class = .{ .name = name };
+        data: T = undefined,
+        pub const Data = T;
+    };
+}
+
+/// The model's lists whose items are objects (beyond the spaces'), each
+/// with its class.
+pub const item_lists = .{
+    .{ "generators", ItemClass(model.Generator, "TileSequenceBuilder") },
+    .{ "measure_units", ItemClass(model.MeasureUnit, "MeasureUnit") },
+    .{ "cases", ItemClass(model.Case, "Case") },
+    .{ "flow_placements", ItemClass(model.FlowPlacement, "FlowPlacement") },
+    .{ "param_links", ItemClass(model.ParamLink, "ParamLink") },
+    .{ "connector_styles", ItemClass(model.ConnectorStyle, "ConnectorStyle") },
+    .{ "templates", ItemClass(model.StyleTemplate, "StyleTemplate") },
+    .{ "articles", ItemClass(model.Article, "Article") },
+    .{ "paragraph_styles", ItemClass(model.ParagraphStyle, "ParagraphStyle") },
+    .{ "fill_styles", ItemClass(model.FillStyle, "FillStyle") },
+    .{ "stroke_styles", ItemClass(model.StrokeStyle, "StrokeStyle") },
+    .{ "processes", ItemClass(model.Process, "Process") },
+    .{ "materials", ItemClass(manufacture.DocMaterial, "Material") },
+    .{ "bindings", ItemClass(model.Binding, "Binding") },
+};
+
+const item_classes = blk: {
+    var t: [item_lists.len]type = undefined;
+    for (item_lists, 0..) |e, i| t[i] = e[1];
+    break :blk t;
+};
+
+/// Whether model list `fname`'s items are item objects.
+pub fn isItemList(comptime fname: []const u8) bool {
+    inline for (item_lists) |e| if (comptime std.mem.eql(u8, e[0], fname)) return true;
+    return false;
+}
+
+/// The class of list `fname`'s items.
+pub fn ItemOf(comptime fname: []const u8) type {
+    inline for (item_lists) |e| if (comptime std.mem.eql(u8, e[0], fname)) return e[1];
+    @compileError(fname ++ " is not a list of item objects");
+}
+
+/// The item class whose data is `T`, if one's is.
+pub fn ItemClassOf(comptime T: type) ?type {
+    inline for (item_lists) |e| if (e[1].Data == T) return e[1];
+    return null;
+}
+
+/// Whether values of `T` live in objects (a space's or an item's data).
+pub fn isObjectData(comptime T: type) bool {
+    return kindOfData(T) != null or ItemClassOf(T) != null;
+}
+
+/// A new object holding `v` (a space's or an item's data), by `al` (a
+/// document's arena): its data.
+pub fn newObjectData(comptime T: type, al: Allocator, v: T) Allocator.Error!*T {
+    if (comptime kindOfData(T)) |k| return dataOf(k, try makeWith(k, al, v));
+    const C = comptime ItemClassOf(T).?;
+    const h = registry().create(al, comptime S.id(C)) catch |e| return switch (e) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => unreachable,
+    };
+    const p = &S.partAs(registry(), C, h).?.data;
+    p.* = v;
+    return p;
+}
+
+/// The object holding data `p` (a space's or an item's).
+pub fn objectOfData(comptime T: type, p: *T) *Header {
+    if (comptime kindOfData(T)) |k| return objectOf(k, p);
+    const C = comptime ItemClassOf(T).?;
+    const L = comptime typed.layoutOf(C);
+    const part: *C = @fieldParentPtr("data", p);
+    const bytes: [*]u8 = @ptrCast(part);
+    return @ptrCast(@alignCast(bytes - L.offsets[L.offsets.len - 1]));
+}
 const kind_names = @typeInfo(Kind).@"enum".field_names;
 
 /// The space classes' static type table: IDs fixed at compile time.
 /// The sheet model's classes (formulas) come first, as in the sheet
 /// model's own registry, so a formula's type is the same in both.
-pub const S = typed.Static(sheet_types ++ kind_classes ++ .{@import("sheet_react.zig").SlotLink});
+pub const S = typed.Static(sheet_types ++ kind_classes ++ .{@import("sheet_react.zig").SlotLink} ++ item_classes);
 const sheet_types = .{sheet_model.Formula};
 
 /// Objects live in the model's arena, freed whole, so not tracked for
@@ -198,7 +283,7 @@ pub fn kindOfData(comptime T: type) ?Kind {
     return null;
 }
 
-/// Space `h` as a gom4z binary tree (it and the objects it refers to:
+/// Object `h` (a space or a list's item) as a gom4z binary tree (it and the objects it refers to:
 /// a sheet's formulas), for its archive entry; its types' descriptors go
 /// into `types`, the archive's one table (`writeTypes`).
 pub fn writeObject(a: Allocator, h: *Header, types: *typed.serial.binary.TypeTable) Allocator.Error![]u8 {
@@ -227,14 +312,12 @@ pub fn isObject(bytes: []const u8) bool {
     return typed.serial.binary.isBinary(bytes);
 }
 
-/// The space an entry holds (`writeObject` back), made by `a` (the
+/// The object an entry holds, a space or an item (`writeObject` back), made by `a` (the
 /// document's arena).
 pub fn readObject(a: Allocator, bytes: []const u8, types: ?*const Types) !*Header {
     const tree = try typed.serial.readWith(registry(), a, a, bytes, .{ .types = types });
     if (tree.roots.len != 1) return error.BadFile;
-    const h = tree.roots[0];
-    if (!registry().isA(h.type, comptime S.id(Space))) return error.BadFile;
-    return h;
+    return tree.roots[0];
 }
 
 pub fn planOf(h: *Header) *manufacture.Plan {
