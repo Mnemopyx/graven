@@ -1725,7 +1725,7 @@ pub const TileRegion = struct {
     /// A use's track for a sketch's caption (`SketchCaption.id`): made
     /// and kept at its leader's end, its text the caption's base text,
     /// by `syncCaptions`. `.none` for every other track.
-    caption: ObjectId = .none,
+    caption: space_list_.RefOf(SketchCaption) = .{},
     /// A caption's track: the base text as last copied into it, to tell
     /// an edit made in it (which gives it text of its own: the owner,
     /// 2026-11-25) from a change to the base.
@@ -1735,7 +1735,7 @@ pub const TileRegion = struct {
     /// A use's track for a dial's label (`SketchDial.id`), and which:
     /// the label at its `dial_tick`th large tick. Made, kept and removed
     /// by `syncDials`.
-    dial: ObjectId = .none,
+    dial: space_list_.RefOf(SketchDial) = .{},
     dial_tick: u32 = 0,
     /// A track a text sheet drives: the text it last wrote there, to tell
     /// an edit made in the track (which goes into the cell shown) from a
@@ -2486,9 +2486,9 @@ pub const SketchItem = struct {
     drawing: ObjectId = .none,
     /// Its captions (Add caption): every use of the sketch shows each as
     /// a track of its own (`syncCaptions`).
-    captions: std.ArrayList(SketchCaption) = .empty,
+    captions: space_list_.Children(SketchCaption) = .empty,
     /// Its dials' labels (`SketchDial`).
-    dials: std.ArrayList(SketchDial) = .empty,
+    dials: space_list_.Children(SketchDial) = .empty,
     /// The face it is drawn on, where it is on one (`.panel` `.none`:
     /// none): a pad or pocket made from it starts there.
     support: SketchSupport = .{},
@@ -8432,8 +8432,8 @@ pub const Model = struct {
         const rid = region.id;
         // The caption is the sketch's: each use shows it.
         const cid = m.newId();
-        region.caption = cid;
         try m.sketches.items[ski].captions.append(m.a(), .{ .id = cid, .name = m.nameOf(region), .end = lead.end, .right = lead.right, .style = m.refFor(TextStyle, style), .pitch = pitch, .length = length, .base = space_list_.refTo(TileRegion, region), .connector = @intCast(lead.connector) });
+        region.caption = space_list_.refTo(SketchCaption, m.sketches.items[ski].captions.items[m.sketches.items[ski].captions.items.len - 1]);
         _ = try m.addConstraint(.{ .a = .{ .object = rid, .feature = if (lead.right) .left else .right }, .b = .{ .object = view, .feature = .origin_x, .point = lead.end } });
         _ = try m.addConstraint(.{ .a = .{ .object = rid, .feature = .centre_y }, .b = .{ .object = view, .feature = .origin_y, .point = lead.end } });
         m.revision += 1;
@@ -9834,7 +9834,7 @@ pub const Model = struct {
     /// The caption whose ID is `id`.
     fn captionWithId(m: *Model, id: ObjectId) ?*SketchCaption {
         if (id == .none) return null;
-        for (m.sketches.items) |it| for (it.captions.items) |*sc| if (sc.id == id) return sc;
+        for (m.sketches.items) |it| for (it.captions.items) |sc| if (sc.id == id) return sc;
         return null;
     }
 
@@ -9871,7 +9871,7 @@ pub const Model = struct {
         const owned = try m.a().dupe(u8, name);
         sc.name = owned;
         for (0..m.parentCount()) |k| for (m.regionsIn(m.parentAt(k))) |r| {
-            if (r.caption == id) try m.setName(r.id, owned);
+            if (refId(r.caption) == id) try m.setName(r.id, owned);
         };
         m.revision += 1;
     }
@@ -9893,14 +9893,14 @@ pub const Model = struct {
                 const at: geom.Point = .{ .x = p.sketch_at.x - m.posOf(p).x + e.x, .y = p.sketch_at.y - m.posOf(p).y + e.y };
                 const origin: geom.Point = .{ .x = if (sc.right) at.x else at.x - sc.length, .y = at.y + sc.pitch / 2 };
                 const ri = for (m.regionsIn(parent), 0..) |r, k| {
-                    if (r.caption == sc.id) break k;
+                    if (refId(r.caption) == sc.id) break k;
                 } else blk: {
                     if (m.styleIndex(refId(sc.style)) == null) continue;
                     var name_buf: [32]u8 = undefined;
                     const name = m.freshName(&name_buf, m.containerOf(parent), "Caption");
                     const k = try m.addTracks(parent, .{ .name = name, .origin = origin, .kind = .track, .style = refId(sc.style), .count = 1, .length = sc.length / sc.pitch, .pitch = sc.pitch });
                     const r = m.regionsIn(parent)[k];
-                    r.caption = sc.id;
+                    r.caption = space_list_.refTo(SketchCaption, sc);
                     r.alignment = if (sc.right) .start else .end;
                     break :blk k;
                 };
@@ -9957,7 +9957,7 @@ pub const Model = struct {
         }
         const d = m.dialOf(index, object) orelse blk: {
             try item.dials.append(m.a(), .{ .id = m.newId(), .object = object, .style = m.refFor(TextStyle, style), .pitch = pitch, .length = length });
-            break :blk &item.dials.items[item.dials.items.len - 1];
+            break :blk item.dials.items[item.dials.items.len - 1];
         };
         d.sheet = m.refFor(LegendSheet, sheet);
         d.col = col;
@@ -9984,7 +9984,7 @@ pub const Model = struct {
     /// Dial `object` of sketch `index`'s labels, if it has any set.
     pub fn dialOf(m: *Model, index: usize, object: u32) ?*SketchDial {
         if (index >= m.sketches.items.len) return null;
-        for (m.sketches.items[index].dials.items) |*d| if (d.object == object) return d;
+        for (m.sketches.items[index].dials.items) |d| if (d.object == object) return d;
         return null;
     }
 
@@ -10048,13 +10048,13 @@ pub const Model = struct {
             while (ri > 0) {
                 ri -= 1;
                 const r = m.regionsIn(parent)[ri];
-                if (r.dial == .none) continue;
+                if (r.dial.obj == null) continue;
                 const keep = for (uses.items) |u| {
                     if (!u.parent.eql(parent)) continue;
                     const d = for (m.sketches.items[u.item].dials.items) |x| {
-                        if (x.id == r.dial) break x;
+                        if (x.id == refId(r.dial)) break x;
                     } else continue;
-                    break m.dialHasLabels(m.sketches.items[u.item].id, d) and r.dial_tick < dialLabelCount(u.sk, d);
+                    break m.dialHasLabels(m.sketches.items[u.item].id, d.*) and r.dial_tick < dialLabelCount(u.sk, d.*);
                 } else false;
                 if (!keep) try m.removeRegion(parent, ri);
             }
@@ -10076,10 +10076,10 @@ pub const Model = struct {
                         col = ci;
                     };
                 };
-                const n = dialLabelCount(u.sk, d);
+                const n = dialLabelCount(u.sk, d.*);
                 for (0..n) |kk| {
                     const k: u32 = @intCast(kk);
-                    const spot = dialLabelAt(u.sk, d, k) orelse continue;
+                    const spot = dialLabelAt(u.sk, d.*, k) orelse continue;
                     const c: geom.Point = .{ .x = u.off.x + spot.at.x, .y = u.off.y + spot.at.y };
                     const t = std.math.degreesToRadians(spot.turn);
                     // Its origin, so that its band's centre, turned about
@@ -10088,14 +10088,14 @@ pub const Model = struct {
                     const hy = -d.pitch / 2;
                     const origin: geom.Point = .{ .x = c.x - (@cos(t) * hx - @sin(t) * hy), .y = c.y - (@sin(t) * hx + @cos(t) * hy) };
                     const ri = for (m.regionsIn(u.parent), 0..) |r, x| {
-                        if (r.dial == d.id and r.dial_tick == k) break x;
+                        if (refId(r.dial) == d.id and r.dial_tick == k) break x;
                     } else blk: {
                         if (m.styleIndex(refId(d.style)) == null) break;
                         var name_buf: [32]u8 = undefined;
                         const name = m.freshName(&name_buf, m.containerOf(u.parent), "Label");
                         const x = try m.addTracks(u.parent, .{ .name = name, .origin = origin, .kind = .track, .style = refId(d.style), .count = 1, .length = d.length / d.pitch, .pitch = d.pitch });
                         const r = m.regionsIn(u.parent)[x];
-                        r.dial = d.id;
+                        r.dial = space_list_.refTo(SketchDial, d);
                         r.dial_tick = k;
                         r.alignment = .centre;
                         break :blk x;
@@ -10139,9 +10139,9 @@ pub const Model = struct {
     /// Whether track `r` is a use's copy of a caption (which follows its
     /// base, not a sheet).
     fn isCaptionCopy(m: *const Model, r: *const TileRegion) bool {
-        if (r.caption == .none) return false;
+        if (r.caption.obj == null) return false;
         for (m.sketches.items) |it| for (it.captions.items) |sc| {
-            if (sc.id == r.caption) return refId(sc.base) != r.id;
+            if (sc.id == refId(r.caption)) return refId(sc.base) != r.id;
         };
         return false;
     }
@@ -11348,8 +11348,8 @@ pub const Model = struct {
     /// or the base of the caption `link` (not one of its copies).
     fn textHolder(m: *Model, link: ObjectId) ?ObjectId {
         for (0..m.parentCount()) |k| for (m.regionsIn(m.parentAt(k))) |r| {
-            if (r.dial != .none) continue;
-            if (r.id == link or (r.caption == link and !m.isCaptionCopy(r))) return r.id;
+            if (r.dial.obj != null) continue;
+            if (r.id == link or (refId(r.caption) == link and !m.isCaptionCopy(r))) return r.id;
         };
         return null;
     }
@@ -16339,7 +16339,7 @@ pub const Model = struct {
         if (!m.hasParent(parent) or region >= m.regionsIn(parent).len) return error.NoSuchItem;
         if (name.len == 0) return error.BadValue;
         // A caption's track is the caption: renamed with it.
-        const cap = m.regionsIn(parent)[region].caption;
+        const cap = refId(m.regionsIn(parent)[region].caption);
         if (cap != .none and m.captionWithId(cap) != null) return m.renameCaption(cap, name);
         try m.setName(m.regionsIn(parent)[region].id, name);
         m.revision += 1;
@@ -19575,7 +19575,7 @@ test "a sketch's caption shows in its panel: at its leader's end, with the base 
     const sc = m.sketches.items[si].captions.items[0];
     var found: ?usize = null;
     for (m.panels.items[p].regions.items, 0..) |r, k| {
-        if (r.caption == sc.id) found = k;
+        if (refId(r.caption) == sc.id) found = k;
     }
     const k = found orelse return error.TestUnexpectedResult;
     const r = m.panels.items[p].regions.items[k];
@@ -19609,7 +19609,7 @@ test "a sketch's caption shows in its panel: at its leader's end, with the base 
     try std.testing.expectEqual(1, blk: {
         var n: usize = 0;
         for (m.panels.items[p].regions.items) |x| {
-            if (x.caption == sc.id) n += 1;
+            if (refId(x.caption) == sc.id) n += 1;
         }
         break :blk n;
     });
@@ -19731,7 +19731,7 @@ test "a text sheet: a caption's text by its name, default and a language, edited
     try std.testing.expectEqualStrings("Lautstärke", base_text);
     var k: usize = 0;
     for (m.panels.items[p].regions.items, 0..) |r, ri| {
-        if (r.caption != .none) k = ri;
+        if (r.caption.obj != null) k = ri;
     }
     const copy_text = try Model.itemsText(al, m.trackFlow(.{ .panel = p }, k).?.items.items);
     defer al.free(copy_text);
@@ -19772,7 +19772,7 @@ test "a text sheet made bindings: the column shown binds, typing edits its cell"
     try std.testing.expectEqualStrings("Lautstärke", de);
     var k: usize = 0;
     for (m.panels.items[p].regions.items, 0..) |r, ri| {
-        if (r.caption != .none) k = ri;
+        if (r.caption.obj != null) k = ri;
     }
     const copy_text = try Model.itemsText(al, m.trackFlow(.{ .panel = p }, k).?.items.items);
     defer al.free(copy_text);
@@ -20829,7 +20829,7 @@ test "a dial's labels and a track's text bound to expressions" {
     _ = try m.bindDial(si, obj, "=(n - 1) * 10", style, 4, 12);
     const hs = m.homeOf(m.sketches.items[si].id).?;
     var got: usize = 0;
-    for (m.regionsIn(.{ .space = hs })) |r| if (r.dial != .none) {
+    for (m.regionsIn(.{ .space = hs })) |r| if (r.dial.obj != null) {
         const fi = m.flowIndex(refId(r.flow)).?;
         const t = try Model.itemsText(std.testing.allocator, m.flows.items[fi].items.items);
         defer std.testing.allocator.free(t);
@@ -20839,7 +20839,7 @@ test "a dial's labels and a track's text bound to expressions" {
     };
     try std.testing.expectEqual(@as(usize, 11), got);
     try m.unbind(.{ .dial = .{ .sketch = m.sketches.items[si].id, .object = obj } });
-    for (m.regionsIn(.{ .space = hs })) |r| try std.testing.expect(r.dial == .none);
+    for (m.regionsIn(.{ .space = hs })) |r| try std.testing.expect(r.dial.obj == null);
     // A track's text.
     const ri = try m.addTracks(.{ .space = hs }, .{ .name = "Title", .origin = .{ .x = 0, .y = 40 }, .kind = .track, .style = style, .count = 1, .length = 10, .pitch = 4 });
     const tid = m.regionsIn(.{ .space = hs })[ri].id;

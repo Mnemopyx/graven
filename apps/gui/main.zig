@@ -12960,7 +12960,7 @@ fn properties() !void {
             }
             actionButton(@src(), "track.remove", "Remove content layout", 0, .{ .expand = .horizontal, .id_extra = 135, .margin = .{ .y = 6 } });
             try style_props.trackFlowProperties(r.parent, r.region);
-            if (region.caption != .none) captionConnectorProperties(region.caption);
+            if (region.caption.obj != null) captionConnectorProperties(refId(region.caption));
             try flow_view.flowStyleProperties(head.parent, head.region);
             // The flow's paragraphs are its thread's.
             try style_props.paragraphProperties(head.parent, head.region);

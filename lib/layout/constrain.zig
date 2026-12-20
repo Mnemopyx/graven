@@ -143,7 +143,7 @@ fn viewSketch(m: *const Model, space: usize, si: usize) *const model.sketch_.Ske
 /// holds the text to the end as ever. One constraint system, either side
 /// leading (the owner, 2026-12-01).
 fn followCaptions(m: *Model, gpa: Allocator) Allocator.Error!void {
-    for (m.sketches.items, 0..) |it, si| for (it.captions.items) |*sc| {
+    for (m.sketches.items, 0..) |it, si| for (it.captions.items) |sc| {
         var xs: ?model.Constraint = null;
         var ys: ?model.Constraint = null;
         for (m.constraints.items) |c| {

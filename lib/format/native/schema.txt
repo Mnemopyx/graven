@@ -148,10 +148,10 @@ model.TileRegion struct
   alignment: model.Align
   flow: model.Ref(space_list.Flow)
   body: bool
-  caption: id u128
+  caption: model.Ref(space_list.ItemClass(model.SketchCaption,"Caption"[0..7]))
   caption_copy: []model.Item
   caption_own: bool
-  dial: id u128
+  dial: model.Ref(space_list.ItemClass(model.SketchDial,"Dial"[0..4]))
   dial_tick: u32
   sheet_copy: ?bytes
 
@@ -269,6 +269,11 @@ model.Ref(space_list.Flow) struct
     type: id u32
     segment: model.Segment
 
+model.Ref(space_list.ItemClass(model.SketchCaption,"Caption"[0..7])) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
+
 model.Item struct
   id: id u128
   gap: f64
@@ -339,6 +344,11 @@ model.TableRules struct
   columns: bool
 
 model.Ref(space_list.ItemClass(model.StrokeStyle,"StrokeStyle"[0..11])) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
+
+model.Ref(space_list.ItemClass(model.SketchDial,"Dial"[0..4])) struct
   obj: ?[]struct
     type: id u32
     segment: model.Segment

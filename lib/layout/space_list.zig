@@ -156,6 +156,8 @@ pub const child_classes = .{
     ItemClass(model.CanvasTable, "Table"),
     ItemClass(model.GridInstance, "GridInstance"),
     ItemClass(model.Layer, "Layer"),
+    ItemClass(model.SketchCaption, "Caption"),
+    ItemClass(model.SketchDial, "Dial"),
 };
 
 /// The child class whose data is `T`, if one's is.

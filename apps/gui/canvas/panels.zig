@@ -233,7 +233,7 @@ pub fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pla
     for (placed.tracks) |t| {
         if (quiet or galley) break;
         // A dial's labels are its own, not scaffolding to fill.
-        if (t.parent.eql(pi) and t.member < doc.state.model.regionsIn(pi).len and doc.state.model.regionsIn(pi)[t.member].dial != .none) continue;
+        if (t.parent.eql(pi) and t.member < doc.state.model.regionsIn(pi).len and doc.state.model.regionsIn(pi)[t.member].dial.obj != null) continue;
         // Past the panel's edge: in the warning colour.
         const outside = for (placed.issues) |i| {
             if (i.kind == .region_outside and i.region == t.region) break true;
@@ -258,7 +258,7 @@ pub fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pla
     for (0..doc.state.model.regionsIn(pi).len) |ri| {
         if (galley) break;
         const on = soft_region != null and soft_region.? == ri;
-        if (!on and doc.state.model.regionsIn(pi)[ri].dial != .none) continue;
+        if (!on and doc.state.model.regionsIn(pi)[ri].dial.obj != null) continue;
         if (quiet) {
             canvas_tracks.contentBand(area, pi, ri, on);
             continue;
