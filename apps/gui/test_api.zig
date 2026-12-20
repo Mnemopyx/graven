@@ -435,7 +435,7 @@ pub const testing_api = struct {
         return doc.constrain_prompt != null;
     }
     pub fn constraintAt(i: usize) layout.model.Constraint {
-        return doc.state.model.constraints.items[i];
+        return doc.state.model.constraints.items[i].*;
     }
     pub fn constraintCount() usize {
         return doc.state.model.constraints.items.len;

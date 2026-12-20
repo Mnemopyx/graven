@@ -16,6 +16,7 @@ const std = @import("std");
 const dvui = @import("dvui");
 const menus = @import("menus.zig");
 const units = @import("graven_layout").units;
+const gunits = @import("graven_layout").gom_units;
 
 /// Called when a field offers its text, before the caller takes it: the
 /// app starts a new undo step for it.
@@ -390,6 +391,92 @@ pub fn unitNumberField(src: std.builtin.SourceLocation, value: f64, min: f64, ma
         })) {
             if (which[choice] != shown_unit) if (measure_unit_set) |set| set(id, which[choice]);
         }
+    }
+    return out;
+}
+
+/// A length stored in the unit it was given (gom4z's `Length`, Mnemopyx
+/// 2026-12-20): the number in the field, its unit in a pop-up beside it.
+/// Typed with a unit ("0.1in", "1.6 mm", "60 mil") it takes that unit; a
+/// bare number is in its current unit. Picking a unit converts the value
+/// into it (the same length). `min_mm` and `max_mm` bound it. The pop-up's
+/// id is `measure_id`'s with `:unit`.
+pub fn lengthField(src: std.builtin.SourceLocation, value: gunits.Length, min_mm: f64, max_mm: f64, opts: dvui.Options) ?gunits.Length {
+    const mid = measure_id;
+    measure_id = null;
+    label_unit = null;
+    var buf: [64]u8 = undefined;
+    const shown = formatValue(&buf, value.v);
+    var te_opts = opts;
+    if (mid != null and te_opts.min_size_content == null) te_opts.min_size_content = dvui.TextEntryWidget.defaults.min_sizeM(6, 1).min_size_content;
+    if (mid != null) te_opts = unitJoined(te_opts);
+    var te = dvui.textEntry(src, .{ .text_initial = shown }, te_opts);
+    var out: ?gunits.Length = null;
+    if (accept(te, shown)) |text| blk: {
+        const nl = gunits.Length.parse(text, value.unit) catch {
+            reject(te);
+            break :blk;
+        };
+        const v = nl.in(gunits.mm) catch {
+            reject(te);
+            break :blk;
+        };
+        if (!(v >= min_mm and v <= max_mm)) {
+            reject(te);
+            break :blk;
+        }
+        if (nl.v != value.v or nl.unit != value.unit) out = nl;
+    }
+    te.deinit();
+    if (mid) |id| {
+        const offered = [_]gunits.Unit{ gunits.mm, gunits.cm, gunits.m, gunits.um, gunits.inch, gunits.ft, gunits.mil, gunits.pt, gunits.pc };
+        var entries: [offered.len + 1][]const u8 = undefined;
+        var which: [offered.len + 1]gunits.Unit = undefined;
+        var n: usize = 0;
+        var choice: usize = 0;
+        for (offered) |x| {
+            entries[n] = x.symbol();
+            which[n] = x;
+            n += 1;
+        }
+        // A unit it holds that the list lacks (one typed: "1 yd", "2 hh").
+        for (which[0..n], 0..) |x, k| {
+            if (x == value.unit) {
+                choice = k;
+                break;
+            }
+        } else {
+            entries[n] = value.unit.symbol();
+            which[n] = value.unit;
+            choice = n;
+            n += 1;
+        }
+        // A script's pick, as if from the pop-up.
+        var picked: ?gunits.Unit = null;
+        if (script_unit) |sc| if (std.mem.eql(u8, sc.id, id)) {
+            script_unit = null;
+            picked = gunits.bySymbol(sc.unit.symbol()) catch null;
+        };
+        var tag_buf: [200]u8 = undefined;
+        const tag = std.fmt.bufPrint(&tag_buf, "{s}:unit", .{id}) catch id;
+        const tag_a = dvui.currentWindow().arena().dupe(u8, tag) catch tag;
+        if (menus.dropdown(@src(), entries[0..n], &choice, .{
+            .id_extra = opts.id_extra,
+            .tag = tag_a,
+            .min_size_content = .{ .w = 58 },
+            .max_size_content = .{ .w = 58, .h = 1000 },
+            .gravity_y = 0.5,
+            .margin = unit_segment_margin,
+            .corners = .{ .tr = .default, .br = .default },
+            .border = .{ .y = 1, .w = 1, .h = 1 },
+            .padding = .{ .x = 6, .y = 4, .w = 6, .h = 4 },
+        })) picked = which[choice];
+        if (picked) |x| if (x != value.unit and out == null) {
+            if (value.quantity().convert(x)) |q| {
+                // Rounded off where the conversion leaves dust.
+                out = .{ .v = @round(q.v * 1e9) / 1e9, .unit = x };
+            } else |_| {}
+        };
     }
     return out;
 }

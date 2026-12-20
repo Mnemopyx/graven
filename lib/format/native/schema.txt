@@ -1042,10 +1042,14 @@ model.PanelTile struct
   at: curve.Point
 
 model.Fab struct
-  thickness: f64
+  thickness: units.Quantity.File
   layers: []model.FabLayer
   edges: []model.FabEdges
   process: id u128
+
+units.Quantity.File struct
+  v: f64
+  unit: bytes
 
 model.FabLayer struct
   name: bytes

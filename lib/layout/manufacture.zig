@@ -579,9 +579,9 @@ pub fn warnings(a: Allocator, m: *const model.Model, p: Plan) Allocator.Error![]
                 .blade_cut => |b| @min(b.max_thickness, b.depth_per_pass * @as(f64, @floatFromInt(b.max_passes))),
                 else => null,
             };
-            if (thickest) |th| if (fab.thickness > th + 1e-9) try out.append(a, .{ .kind = .too_thick, .operation = oi, .panel = t.panel });
-            if (prof.params == .blade_cut and !(fab.thickness > thickest.? + 1e-9)) {
-                const need = prof.params.blade_cut.passes(fab.thickness);
+            if (thickest) |th| if (fab.thicknessMm() > th + 1e-9) try out.append(a, .{ .kind = .too_thick, .operation = oi, .panel = t.panel });
+            if (prof.params == .blade_cut and !(fab.thicknessMm() > thickest.? + 1e-9)) {
+                const need = prof.params.blade_cut.passes(fab.thicknessMm());
                 // Once for the operation and part, whatever layers it takes.
                 const said = for (out.items) |w| {
                     if (w.kind == .few_passes and w.operation == oi and w.panel == t.panel) break true;

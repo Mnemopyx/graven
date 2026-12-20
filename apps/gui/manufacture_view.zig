@@ -810,7 +810,7 @@ pub fn makeAsPcb(pi: usize, mask: []const u8) ?ObjectId {
     Add.one(&layers, &targets, pid, .{ .name = "Text", .source = .{ .text = "" }, .depth = 0.03, .op = .{ .add = silk } }, silk) catch return null;
     // Last, so the holes go through the pads and the ink too.
     Add.one(&layers, &targets, pid, .{ .name = "Holes", .source = .cutouts, .op = .subtract }, null) catch return null;
-    app.act(.setPanelFab, .{ pi, layout.model.Fab{ .thickness = 1.6, .layers = layers.items } }) catch return null;
+    app.act(.setPanelFab, .{ pi, layout.model.Fab{ .thickness = layout.model.lengthMm(1.6), .layers = layers.items } }) catch return null;
     // The library's material and the house, reused when the document
     // has them.
     const mat = for (m.materials.items) |dm| {

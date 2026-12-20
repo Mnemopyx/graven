@@ -335,7 +335,7 @@ pub fn pcbBoard(a: Allocator, m: *const model.Model, mp: manufacture.Plan, k: us
         .max_drill = pr.max_drill,
         .copper_clearance = pr.copper_clearance,
         .mask_expansion = pr.mask_expansion,
-        .thickness = pn.fab.thickness,
+        .thickness = pn.fab.thicknessMm(),
     };
     var cutouts: std.ArrayList(geom.Region) = .empty;
     var silk: [2]std.ArrayList(geom.Region) = .{ .empty, .empty };

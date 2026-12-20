@@ -1261,6 +1261,37 @@ test "a process profile added from the built-ins, edited, its limits overridden 
 
 // Fabrication checks ---------------------------------------------------------------
 
+test "a panel's thickness keeps the unit it was typed in" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    try openExample(&r, "HP-15C keypad");
+    try r.select("\"HP-15C plate\"");
+    const pi = api.panelNamed("HP-15C plate").?;
+    const gu = layout.gom_units;
+    // Typed in inches: kept in inches, read in mm by geometry.
+    try r.field("panel.fab.thickness", "0.1in");
+    var fab = api.model().panels.items[pi].fab;
+    try std.testing.expectEqual(gu.inch, fab.thickness.unit);
+    try std.testing.expectEqual(@as(f64, 0.1), fab.thickness.v);
+    try std.testing.expectApproxEqAbs(@as(f64, 2.54), fab.thicknessMm(), 1e-12);
+    // A bare number is in its unit now.
+    try r.field("panel.fab.thickness", "0.125");
+    fab = api.model().panels.items[pi].fab;
+    try std.testing.expectEqual(gu.inch, fab.thickness.unit);
+    try std.testing.expectApproxEqAbs(@as(f64, 3.175), fab.thicknessMm(), 1e-12);
+    // The pop-up converts: the same thickness, in mm.
+    try r.choose("panel.fab.thickness:unit", "mm");
+    fab = api.model().panels.items[pi].fab;
+    try std.testing.expectEqual(gu.mm, fab.thickness.unit);
+    try std.testing.expectEqual(@as(f64, 3.175), fab.thickness.v);
+    // Another kind is refused.
+    try std.testing.expectError(error.Refused, r.field("panel.fab.thickness", "30deg"));
+    try std.testing.expectEqual(gu.mm, api.model().panels.items[pi].fab.thickness.unit);
+}
+
 test "the checks run when asked (C), as result layers; a panel checked alone; cleared" {
     var r = try Run.start(@src());
     defer r.stop();
@@ -3260,7 +3291,7 @@ test "paragraph rules: a heading given a rule above and below in Properties, dra
     const m = api.model();
     var ruled: ?layout.model.ParagraphStyle = null;
     for (m.paragraph_styles.items) |ps| if (ps.rule_above.on()) {
-        ruled = ps;
+        ruled = ps.*;
     };
     const ps = ruled orelse return error.NoRuledStyle;
     try std.testing.expect(ps.rule_below.on());

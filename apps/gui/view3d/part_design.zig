@@ -58,7 +58,7 @@ fn faceSketch() ?usize {
 fn topFace(pi: usize) layout.model.FabFace {
     const fab = doc.state.model.panels.items[pi].fab;
     var best: layout.model.FabFace = .{};
-    var z = fab.thickness;
+    var z = fab.thicknessMm();
     for (fab.layers, 0..) |l, li| {
         if (l.op == .subtract or l.depth == null) continue;
         const f: layout.model.FabFace = .{ .layer = @intCast(li) };
@@ -158,7 +158,7 @@ pub fn partPad() void {
     const ar = dvui.currentWindow().arena();
     var n = pn.fab;
     n.layers = ar.dupe(layout.model.FabLayer, &.{
-        .{ .name = "Pad", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = pn.fab.thickness, .op = .{ .add = pad_colour } },
+        .{ .name = "Pad", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = pn.fab.thicknessMm(), .op = .{ .add = pad_colour } },
         .{ .name = "Holes", .source = .cutouts, .op = .subtract },
         // What is printed on it stays printed on its top.
         .{ .name = "Text", .source = .{ .text = "" }, .dir = .up, .depth = layout.fab.print_skin, .op = .{ .add = layout.fab.print_colour } },
@@ -169,7 +169,7 @@ pub fn partPad() void {
         app.tell("The panel was not padded. ");
         return;
     };
-    app.sayFmt(.info, "Padded {d} mm (its Pad layer's depth, in Properties). N: a sketch on its top face. ", .{pn.fab.thickness});
+    app.sayFmt(.info, "Padded {d} mm (its Pad layer's depth, in Properties). N: a sketch on its top face. ", .{pn.fab.thicknessMm()});
     showDepth();
 }
 
