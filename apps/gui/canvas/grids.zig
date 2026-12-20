@@ -439,7 +439,7 @@ pub fn gridProperties(pi: Parent, gi: usize) !void {
         var st_changed = false;
         var used: usize = 0;
         for (g.instances.items) |inst| {
-            if (inst.stamp == st.id) used += 1;
+            if (layout.model.refId(inst.stamp) == st.id) used += 1;
         }
         app.propText("Instances", "{d}", .{used}, n + 1);
         {
@@ -562,7 +562,7 @@ pub fn instanceProperties(pi: Parent, gi: usize, ii: usize) !void {
     _ = sh;
     app.next_element = "instance.grid";
     app.keyButtonText(@src(), doc.state.model.nameOf(g), 0, .{ .expand = .horizontal, .id_extra = 40 });
-    if (doc.state.model.stampIndex(pi, gi, inst.stamp)) |si| app.propText("Stamp", "{s}", .{g.stamps.items[si].name}, 41);
+    if (doc.state.model.stampIndex(pi, gi, layout.model.refId(inst.stamp))) |si| app.propText("Stamp", "{s}", .{g.stamps.items[si].name}, 41);
     if (inst.loose) |c| {
         app.propText("Point", "none: left at ({d:.2}, {d:.2}) mm", .{ c.x, c.y }, 42);
         app.keyButton(@src(), "bind-to-the-nearest-point", 0, .{ .expand = .horizontal, .id_extra = 43 });

@@ -3231,7 +3231,7 @@ pub const PanelTile = struct {
 /// place (`loose`) and is no longer bound.
 pub const GridInstance = struct {
     tile: space_list_.RefOf(Tile) = .{},
-    stamp: ObjectId,
+    stamp: space_list_.RefOf(Stamp) = .{},
     col: u32,
     row: u32,
     cols: u32 = 1,
@@ -4593,6 +4593,12 @@ pub const Model = struct {
         inline for (@typeInfo(Model).@"struct".field_names) |f| {
             if (comptime RefList(f)) |T| {
                 if (space_list_.dataIfOf(T, obj)) |p| return p.id;
+            }
+        }
+        // Nested elements (stamps, tracks, layers …) with an ID of their own.
+        inline for (space_list_.child_classes) |C| {
+            if (comptime @hasField(C.Data, "id") and @FieldType(C.Data, "id") == ObjectId) {
+                if (space_list_.dataIfOf(C.Data, obj)) |p| return p.id;
             }
         }
         return null;
@@ -8609,7 +8615,7 @@ pub const Model = struct {
     pub fn instanceBox(m: *const Model, parent: Parent, gi: usize, ii: usize) ?geom.Box {
         const g = m.gridsIn(parent)[gi];
         const inst = g.instances.items[ii];
-        const st = g.stamps.items[m.stampIndex(parent, gi, inst.stamp) orelse return null];
+        const st = g.stamps.items[m.stampIndex(parent, gi, refId(inst.stamp)) orelse return null];
         const sh = m.gridShape(parent, gi);
         // A polar grid's spans do not grow the box (its steps are an angle
         // and a ring): the stamp's size, at the spanned points' middle.
@@ -8640,7 +8646,7 @@ pub const Model = struct {
     pub fn instanceMatrix(m: *const Model, parent: Parent, gi: usize, ii: usize) ?geom.Affine {
         const g = m.gridsIn(parent)[gi];
         const inst = g.instances.items[ii];
-        const st = g.stamps.items[m.stampIndex(parent, gi, inst.stamp) orelse return null];
+        const st = g.stamps.items[m.stampIndex(parent, gi, refId(inst.stamp)) orelse return null];
         const turn = if (st.turn and inst.loose == null) m.gridTurn(parent, gi, @as(f64, @floatFromInt(inst.col)) + @as(f64, @floatFromInt(inst.cols - 1)) / 2) else 0;
         if (st.xf.isIdentity() and turn == 0) return null;
         const box = m.instanceBox(parent, gi, ii) orelse return null;
@@ -8806,7 +8812,7 @@ pub const Model = struct {
         // one of their own (an ENTER key among the keys).
         const was = refId(g.stamps.items[si].prototype);
         g.stamps.items[si].* = st;
-        for (g.instances.items) |inst| if (inst.stamp == st.id and m.tileConst(refId(inst.tile)).protoId() == was) {
+        for (g.instances.items) |inst| if (refId(inst.stamp) == st.id and m.tileConst(refId(inst.tile)).protoId() == was) {
             m.tile(refId(inst.tile)).prototype = st.prototype;
         };
         m.revision += 1;
@@ -8820,7 +8826,7 @@ pub const Model = struct {
         const st = g.stamps.orderedRemove(si);
         var ii: usize = 0;
         while (ii < g.instances.items.len) {
-            if (g.instances.items[ii].stamp == st.id) {
+            if (refId(g.instances.items[ii].stamp) == st.id) {
                 m.tile(refId(g.instances.items[ii].tile)).removed = true;
                 _ = g.instances.orderedRemove(ii);
             } else ii += 1;
@@ -8837,7 +8843,7 @@ pub const Model = struct {
     /// by index (one spanning it counts).
     pub fn instanceAt(m: *const Model, parent: Parent, gi: usize, stamp: ObjectId, col: u32, row: u32) ?usize {
         for (m.gridsIn(parent)[gi].instances.items, 0..) |inst, ii| {
-            if (inst.stamp != stamp or inst.loose != null) continue;
+            if (refId(inst.stamp) != stamp or inst.loose != null) continue;
             if (col >= inst.col and col < inst.col + inst.cols and row >= inst.row and row < inst.row + inst.rows) return ii;
         }
         return null;
@@ -8862,7 +8868,7 @@ pub const Model = struct {
             .legend => "L",
         };
         const id = try m.addTile(.{ .designator = m.freeDesignator(prefix, &buf), .prototype = m.protoRef(refId(st.prototype)) });
-        try m.gridsIn(parent)[gi].instances.append(m.a(), .{ .tile = m.refFor(Tile, id), .stamp = st.id, .col = col, .row = row });
+        try m.gridsIn(parent)[gi].instances.append(m.a(), .{ .tile = m.refFor(Tile, id), .stamp = space_list_.refTo(Stamp, st), .col = col, .row = row });
         m.revision += 1;
         return id;
     }
@@ -8903,7 +8909,7 @@ pub const Model = struct {
         var k: usize = 0;
         while (k < g.instances.items.len) {
             const o = g.instances.items[k];
-            const covered = o.tile.obj != tile_id.obj and o.stamp == inst.stamp and o.loose == null and
+            const covered = o.tile.obj != tile_id.obj and o.stamp.obj == inst.stamp.obj and o.loose == null and
                 o.col >= inst.col and o.col < inst.col + cols and o.row >= inst.row and o.row < inst.row + rows;
             if (covered) {
                 m.tile(refId(o.tile)).removed = true;
@@ -8935,7 +8941,7 @@ pub const Model = struct {
         var k: usize = 0;
         while (k < g.instances.items.len) {
             const o = g.instances.items[k];
-            const meets = o.stamp == sid and o.loose == null and o.col < col + cols and col < o.col + o.cols and o.row < row + rows and row < o.row + o.rows;
+            const meets = refId(o.stamp) == sid and o.loose == null and o.col < col + cols and col < o.col + o.cols and o.row < row + rows and row < o.row + o.rows;
             if (!meets) {
                 k += 1;
                 continue;
@@ -9683,7 +9689,7 @@ pub const Model = struct {
             if (hroot != root) continue;
             for (h.instances.items) |hi| if (hi.col == inst.col and hi.row == inst.row and m.tileIndex(refId(hi.tile)) != null and !m.tileConst(refId(hi.tile)).removed) {
                 const hole = for (h.stamps.items) |st| {
-                    if (st.id == hi.stamp) break st.role == .hole;
+                    if (st.id == refId(hi.stamp)) break st.role == .hole;
                 } else false;
                 if (!hole) try out.append(al, refId(hi.tile));
             };
@@ -10288,7 +10294,7 @@ pub const Model = struct {
             if (m.prototypeOf(refId(inst.tile)).spacer) continue;
             // Holes show no text: numbered, but given none.
             const hole = for (g.stamps.items) |st| {
-                if (st.id == inst.stamp) break st.role == .hole;
+                if (st.id == refId(inst.stamp)) break st.role == .hole;
             } else false;
             if (hole) continue;
             try out.append(al, .{ .tile = refId(inst.tile), .n = inst.row * g.shape.cols + inst.col + 1 });

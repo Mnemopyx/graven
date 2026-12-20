@@ -942,6 +942,8 @@ pub fn decodeParts(gpa: Allocator, parts: []const PartIn) Error!model.Model {
     var later: space_list.Later = .{};
     var numbered: std.ArrayList(?*space_list.Header) = .empty;
     defer numbered.deinit(gpa);
+    var inner: std.ArrayList(*space_list.Header) = .empty;
+    defer inner.deinit(gpa);
     // The document's own fields as read: its references to entries' objects
     // are set once all are read, then taken again.
     var document_root: ?*model.DocumentRoot = null;
@@ -954,7 +956,11 @@ pub fn decodeParts(gpa: Allocator, parts: []const PartIn) Error!model.Model {
         }
         // A space as a gom4z tree (20 Dec on).
         if (space_list.isObject(p.bytes)) {
-            const h = space_list.readObject(m.arena.allocator(), p.bytes, if (types) |*t| t else null, &later) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.BadFile;
+            const tree = space_list.readObject(m.arena.allocator(), p.bytes, if (types) |*t| t else null, &later) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.BadFile;
+            const h = tree.roots[0];
+            // Its nested objects (stamps, tracks, layers …): found by ID
+            // too, for an older file's IDs.
+            for (tree.objects) |o| if (o != h) try inner.append(gpa, o);
             // The document's own fields (20 Dec on).
             if (std.mem.eql(u8, p.kind, "document")) {
                 if (made_document) return error.BadFile;
@@ -995,6 +1001,7 @@ pub fn decodeParts(gpa: Allocator, parts: []const PartIn) Error!model.Model {
         var by_id: std.AutoHashMapUnmanaged(u128, *space_list.Header) = .empty;
         defer by_id.deinit(gpa);
         for (numbered.items) |oh| if (oh) |h| if (model.Model.idOfObject(h)) |id| try by_id.put(gpa, @intFromEnum(id), h);
+        for (inner.items) |h| if (model.Model.idOfObject(h)) |id| try by_id.put(gpa, @intFromEnum(id), h);
         later.resolveIds(&by_id, struct {
             fn find(map: *const std.AutoHashMapUnmanaged(u128, *space_list.Header), t: space_list.TypeId, id: u128) ?*space_list.Header {
                 const h = map.get(id) orelse return null;

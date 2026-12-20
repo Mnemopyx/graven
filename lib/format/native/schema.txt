@@ -783,12 +783,17 @@ model.TileParam struct
 
 model.GridInstance struct
   tile: model.Ref(space_list.ItemClass(model.Tile,"Tile"[0..4]))
-  stamp: id u128
+  stamp: model.Ref(space_list.ItemClass(model.Stamp,"Stamp"[0..5]))
   col: u32
   row: u32
   cols: u32
   rows: u32
   loose: ?curve.Point
+
+model.Ref(space_list.ItemClass(model.Stamp,"Stamp"[0..5])) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
 
 curve.Box struct
   x0: f64

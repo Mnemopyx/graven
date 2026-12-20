@@ -2833,7 +2833,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
     const fill_clip: ?geom.Region = if (m.fillFrame(parent, gi)) |ff| try ff.clip(a) else null;
     for (g.instances.items, 0..) |inst, ii| {
         const box = m.instanceBox(parent, gi, ii) orelse continue;
-        const st = g.stamps.items[m.stampIndex(parent, gi, inst.stamp).?];
+        const st = g.stamps.items[m.stampIndex(parent, gi, refId(inst.stamp)).?];
         const t = m.tileConst(model.refId(inst.tile));
         const proto = m.proto(t.protoId());
         const body = proto.body_inset.inset(box);
