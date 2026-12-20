@@ -5,9 +5,12 @@
 //!     manifest.toml          format, versions, the file's metadata
 //!                            (read-only, title, description), then
 //!                            [entry.N]: name, kind, id, sha256, in order
-//!     model/document         the model's own fields (`root.encodeParts`)
+//!     model/types            every object's gom4z type descriptors, once
+//!     model/document         the model's own fields, its `Document`
+//!                            object (`root.encodeParts`)
 //!     model/<list>/<nnnn>    each item of each of its lists: spaces,
-//!                            panels, sketches, sheets, flows, styles …
+//!                            panels, sketches, sheets, flows, styles …,
+//!                            each its object as a gom4z binary tree
 //!     views                  the app's views when saved (its encoding)
 //!
 //! The archive holds the model as saved, never its history: what was done

@@ -691,22 +691,7 @@ pub fn encodeParts(a: Allocator, m: *const model.Model) Allocator.Error![]Part {
     comptime std.debug.assert(!@hasDecl(model.Model, "_saved") and !hasFile(model.Model));
     var out: std.ArrayList(Part) = .empty;
     const s = @typeInfo(model.Model).@"struct";
-    var w: Writer = .{ .gpa = a };
-    var n: u32 = 0;
-    inline for (s.field_names) |fname| {
-        if (comptime !skipped(model.Model, fname) and !readOnly(model.Model, fname) and !topList(fname)) n += 1;
-    }
-    try w.int(u32, n + @as(u32, @intCast(m.unknown_fields.len)));
-    inline for (s.field_names, s.field_types) |fname, ftype| {
-        if (comptime skipped(model.Model, fname) or readOnly(model.Model, fname) or topList(fname)) continue;
-        try w.int(u32, comptime nameHash(fname));
-        const at = try w.beginLength();
-        try w.value(ftype, @field(m.*, fname));
-        w.endLength(at);
-    }
-    try w.keptFields(m.unknown_fields);
-    try out.append(a, .{ .name = try a.dupe(u8, "document"), .kind = "document", .bytes = try makeProgram(a, "make.document", w.out.items) });
-    // The spaces' type descriptors, one table for every entry (second,
+    // Every object's type descriptors, one table for every entry (first,
     // so read before them; filled as they are written).
     var types: space_list.gom.serial.binary.TypeTable = .{};
     defer types.deinit(a);
@@ -730,7 +715,9 @@ pub fn encodeParts(a: Allocator, m: *const model.Model) Allocator.Error![]Part {
             });
         }
     }
-    if (types.list.items.len > 0) try out.insert(a, 1, .{ .name = try a.dupe(u8, "model/types"), .kind = "types", .bytes = try space_list.writeTypes(a, &types) });
+    // The document's own fields as its object (20 Dec), then the table.
+    try out.insert(a, 0, .{ .name = try a.dupe(u8, "document"), .kind = "document", .bytes = try space_list.writeDocument(a, m.rootFields(), &types) });
+    try out.insert(a, 0, .{ .name = try a.dupe(u8, "types"), .kind = "types", .bytes = try space_list.writeTypes(a, &types) });
     // Entries of kinds this Graven does not know (a newer one's), as read.
     for (m.kept_parts, 0..) |k, i| try out.append(a, .{
         .name = try std.fmt.allocPrint(a, "kept/{d:0>4}", .{i + 1}),
@@ -825,7 +812,11 @@ pub const PartIn = struct { kind: []const u8, id: ?u128 = null, bytes: []const u
 /// in a new model's arena. A part of a kind this reader does not know is
 /// skipped.
 pub fn decodeParts(gpa: Allocator, parts: []const PartIn) Error!model.Model {
-    if (parts.len == 0 or !std.mem.eql(u8, parts[0].kind, "document")) return error.NoModel;
+    // The document's entry first, after the type table (20 Dec on).
+    const doc_part = for (parts) |p| {
+        if (!std.mem.eql(u8, p.kind, "types")) break p;
+    } else return error.NoModel;
+    if (!std.mem.eql(u8, doc_part.kind, "document")) return error.NoModel;
     var m: model.Model = .init(gpa);
     errdefer m.deinit();
     var made_document = false;
@@ -842,8 +833,16 @@ pub fn decodeParts(gpa: Allocator, parts: []const PartIn) Error!model.Model {
         }
         // A space as a gom4z tree (20 Dec on).
         if (space_list.isObject(p.bytes)) {
-            if (!made_document) return error.NoModel;
             const h = space_list.readObject(m.arena.allocator(), p.bytes, if (types) |*t| t else null) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.BadFile;
+            // The document's own fields (20 Dec on).
+            if (std.mem.eql(u8, p.kind, "document")) {
+                if (made_document) return error.BadFile;
+                const root_ = space_list.documentOf(h) orelse return error.BadFile;
+                m.setRootFields(root_.*);
+                made_document = true;
+                continue;
+            }
+            if (!made_document) return error.NoModel;
             try m.adoptObject(h);
             continue;
         }
