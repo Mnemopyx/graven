@@ -52,7 +52,7 @@ pub fn sheetRowLink(si: usize, row: usize) ?layout.model.ObjectId {
             .tile_slot => |ts| return ts.tile,
             .track => |id| {
                 // A caption's base: the caption.
-                for (m.sketches.items) |it| for (it.captions.items) |sc| if (sc.base == id) return sc.id;
+                for (m.sketches.items) |it| for (it.captions.items) |sc| if (layout.model.refId(sc.base) == id) return sc.id;
                 return id;
             },
             else => {},
