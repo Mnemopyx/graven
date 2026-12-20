@@ -2812,7 +2812,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
             if (q.wrap == .none) continue;
             if (parent.panelIndex()) |pi| if (pi == qi) continue;
             const on_here = switch (parent) {
-                .space => q.space == here_id and q.holder.obj == null,
+                .space => model.refId(q.space) == here_id and q.holder.obj == null,
                 .panel => model.refId(q.holder) == here_id,
             };
             if (!on_here) continue;
@@ -4959,11 +4959,11 @@ test "a grid stamp drawn from a ready-made sketch: each hole is the sketch solve
     var m: Model = .init(gpa);
     defer m.deinit();
     _ = try m.startCanvas(.mm);
-    const plate = try m.placePanel("Plate", .{ .space = m.spaces.items[0].id, .w = model.measure.mm(60), .h = model.measure.mm(30) }, .{ .x = 0, .y = 0 });
+    const plate = try m.placePanel("Plate", .{ .space = m.spaceRef(0), .w = model.measure.mm(60), .h = model.measure.mm(30) }, .{ .x = 0, .y = 0 });
     const key = try m.addPrototype("Key", .{});
     const rr = try m.addShapeSketch(.rounded_rectangle);
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 15 }, .{ .cols = 3, .rows = 1, .pitch_x = model.measure.mm(15), .pitch_y = model.measure.mm(12) });
-    _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Holes", .prototype = m.protoRef(key), .role = .hole, .w = 9.5, .h = 8.5, .sketch = m.refFor(model.SketchItem, m.sketches.items[rr].id), .params = &.{.{ .name = "r", .value = 2 }} });
+    _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Holes", .prototype = m.protoRef(key), .role = .hole, .w = 9.5, .h = 8.5, .sketch = @import("space_list.zig").refTo(model.SketchItem, m.sketches.items[rr]), .params = &.{.{ .name = "r", .value = 2 }} });
     _ = try m.fillGrid(.{ .panel = plate }, g, 0);
     var labels: Labels = .init(gpa, &faces);
     defer labels.deinit();
@@ -5016,12 +5016,12 @@ test "a hole's sketch solved inside out is flagged, with why; overlapping holes 
     var m: Model = .init(gpa);
     defer m.deinit();
     _ = try m.startCanvas(.mm);
-    const plate = try m.placePanel("Plate", .{ .space = m.spaces.items[0].id, .w = model.measure.mm(60), .h = model.measure.mm(30) }, .{ .x = 0, .y = 0 });
+    const plate = try m.placePanel("Plate", .{ .space = m.spaceRef(0), .w = model.measure.mm(60), .h = model.measure.mm(30) }, .{ .x = 0, .y = 0 });
     const key = try m.addPrototype("Key", .{});
     const rr = try m.addShapeSketch(.rounded_rectangle);
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 15 }, .{ .cols = 3, .rows = 1, .pitch_x = model.measure.mm(15), .pitch_y = model.measure.mm(12) });
     // A radius over half the height (8.5 / 2): the sides cross.
-    _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Holes", .prototype = m.protoRef(key), .role = .hole, .w = 9.5, .h = 8.5, .sketch = m.refFor(model.SketchItem, m.sketches.items[rr].id), .params = &.{.{ .name = "r", .value = 4.5 }} });
+    _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Holes", .prototype = m.protoRef(key), .role = .hole, .w = 9.5, .h = 8.5, .sketch = @import("space_list.zig").refTo(model.SketchItem, m.sketches.items[rr]), .params = &.{.{ .name = "r", .value = 4.5 }} });
     _ = try m.fillGrid(.{ .panel = plate }, g, 0);
     var labels: Labels = .init(gpa, &faces);
     defer labels.deinit();

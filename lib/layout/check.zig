@@ -256,7 +256,7 @@ pub fn run(a: Allocator, m: *const model.Model, panel: usize, placed: *const pla
 fn inScope(m: *const model.Model, scope: Scope, panel: usize, name: []const u8) struct { yes: bool, colour: ?model.FabColour = null } {
     const ts = scope.targets orelse return .{ .yes = true };
     const id = m.panels.items[panel].id;
-    for (ts) |t| if (t.panel == id and std.mem.eql(u8, t.layer, name)) return .{ .yes = true, .colour = t.colour };
+    for (ts) |t| if (model.refId(t.panel) == id and std.mem.eql(u8, t.layer, name)) return .{ .yes = true, .colour = t.colour };
     return .{ .yes = false };
 }
 

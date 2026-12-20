@@ -163,7 +163,7 @@ pub fn withNameRoom(b: geom.Box) geom.Box {
 pub fn extentsOf(space: usize, depth: usize) geom.Box {
     var b: geom.Box = .empty;
     for (doc.state.model.panels.items, 0..) |p, pi| {
-        if (doc.state.model.spaces.items.len > 0 and p.space != app.spaceId(space)) continue;
+        if (doc.state.model.spaces.items.len > 0 and layout.model.refId(p.space) != app.spaceId(space)) continue;
         if (app.placedOf(.{ .panel = pi })) |pl| if (!pl.bounds.isEmpty()) {
             b = b.join(sheet_view.onSheet(.{ .panel = pi }, pl.bounds));
         };

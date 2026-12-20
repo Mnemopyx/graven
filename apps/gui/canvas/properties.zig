@@ -130,7 +130,7 @@ pub fn frameProperties(space: usize) !void {
     app.propText("Groups", "{d}", .{sp.groups.items.len}, 3);
     var panels: usize = 0;
     for (doc.state.model.panels.items) |p| {
-        if (p.space == app.spaceId(space)) panels += 1;
+        if (layout.model.refId(p.space) == app.spaceId(space)) panels += 1;
     }
     app.propText("Panels", "{d}", .{panels}, 4);
     app.keyButton(@src(), "fit-frame-to-its-contents", 0, .{ .margin = .{ .y = 8 } });
@@ -155,7 +155,7 @@ pub fn canvasProperties() !void {
     app.propText("Tracks", "{d}", .{sp.regions.items.len}, 3);
     var on_canvas: usize = 0;
     for (doc.state.model.panels.items) |p| {
-        if (p.space == app.spaceId(0)) on_canvas += 1;
+        if (layout.model.refId(p.space) == app.spaceId(0)) on_canvas += 1;
     }
     app.propText("Panels", "{d}", .{on_canvas}, 5);
     {

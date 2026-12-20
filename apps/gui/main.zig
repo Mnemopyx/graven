@@ -3817,7 +3817,7 @@ pub fn contextFlow() ?ObjectId {
     return switch (doc.state.context) {
         .flow => |id| id,
         .region => |r| if (doc.state.model.trackFlow(r.parent, r.region)) |f| f.id else null,
-        else => if (flow_view.view.galleyShown()) doc.state.model.spaces.items[doc.shown_space].galley else null,
+        else => if (flow_view.view.galleyShown()) refId(doc.state.model.spaces.items[doc.shown_space].galley) else null,
     };
 }
 
@@ -3956,7 +3956,7 @@ fn exportMesh(path_in: []const u8) void {
         .plan => |id| if (m.planIndex(id)) |pk| {
             const plan = m.plans.items[pk].*;
             for (plan.parts) |pt| {
-                const pi = m.panelIndex(pt.panel) orelse continue;
+                const pi = m.panelIndex(refId(pt.panel)) orelse continue;
                 if (placedOf(.{ .panel = pi }) == null) continue;
                 const steps = mesh_jobs.planSteps(a, plan, pi) catch continue;
                 const slabs = layout.fab.slabs(a, steps) catch continue;
@@ -3966,7 +3966,7 @@ fn exportMesh(path_in: []const u8) void {
         },
         .space => |sid| {
             for (m.panels.items, 0..) |pn, pi| {
-                if (pn.space != sid or !pn.promoted) continue;
+                if (layout.model.refId(pn.space) != sid or !pn.promoted) continue;
                 const placed = placedOf(.{ .panel = pi }) orelse continue;
                 const steps = layout.fab.depth(a, m, pi, placed, faceTable()) catch continue;
                 const slabs = layout.fab.slabs(a, steps) catch continue;
@@ -4052,7 +4052,7 @@ fn exportDrawingSvg(path: []const u8, outlined: bool) void {
     };
     // While the sketch has changes not yet accepted, what is written is
     // what its uses see: the accepted drawing.
-    const pending = f.pending != null or (if (doc.state.model.sketchIndex(f.sketch)) |si| doc.state.model.sketches.items[si].accepted != null else false);
+    const pending = f.pending != null or (if (doc.state.model.sketchIndex(refId(f.sketch))) |si| doc.state.model.sketches.items[si].accepted != null else false);
     doc.state.status = std.fmt.bufPrint(&import_status_buf, "Exported {s} as SVG, strokes {s} ({d} KB){s}. ", .{
         std.fs.path.basename(path),
         if (outlined) "outlined" else i18n.text("as centerlines"),
@@ -7048,7 +7048,7 @@ fn usesOf(a: std.mem.Allocator, ctx: Context) []Use {
             for (m.spaces.items, 0..) |sp, s| for (sp.figure_places.items) |fp| {
                 if (layout.model.refId(fp.figure) == fid) add(a, &list, s, fp.box(doc.state.model.posOf(fp)));
             };
-            sketch = m.sketchIndex(m.figures.items[fi].sketch);
+            sketch = m.sketchIndex(refId(m.figures.items[fi].sketch));
         },
         .prototype => {
             for (doc.state.solved.items, 0..) |*p, k| for (p.tiles) |t| {
@@ -7333,7 +7333,7 @@ fn bringUpUse(leaf: u8, ctx: Context) bool {
     const m = &doc.state.model;
     const sketch: ?usize = switch (ctx) {
         .sketch_def => |si| si,
-        .figure_def => |fi| if (fi < m.figures.items.len) m.sketchIndex(m.figures.items[fi].sketch) else null,
+        .figure_def => |fi| if (fi < m.figures.items.len) m.sketchIndex(refId(m.figures.items[fi].sketch)) else null,
         else => null,
     };
     const home: ?usize = if (sketch) |si| if (si < m.sketches.items.len) m.homeOf(m.sketches.items[si].id) else null else null;
@@ -7783,7 +7783,7 @@ pub fn openInWindow(leaf: u8, view: docviews.View, space: usize, preview: bool) 
     // A flow's galley opens on its first lines, its width across.
     const gw = layout.model.Model.galley_width;
     const galley_fit: geom.Box = .{ .x0 = -8, .y0 = -gw * 0.62, .x1 = gw + 8, .y1 = 8 };
-    const galley = space < doc.state.model.spaces.items.len and doc.state.model.spaces.items[space].galley != .none;
+    const galley = space < doc.state.model.spaces.items.len and doc.state.model.spaces.items[space].galley.obj != null;
     // A canvas or a sketch's own space opens on its origin at actual size
     // (the owner, 2026-12-07; from 2026-12-05 it opened with what it held
     // fitted); a galley on its first lines; any other space (a frame, a
@@ -7959,7 +7959,7 @@ fn viewLabelOwn(buf: []u8, i: u8) []const u8 {
     var name: []const u8 = "Canvas";
     if (space < doc.state.model.spaces.items.len) name = if (doc.state.model.isCanvas(space)) "Canvas" else doc.state.model.nameOf(doc.state.model.spaces.items[space]);
     // A sketch's own space: the sketch's name.
-    if (space < doc.state.model.spaces.items.len) if (doc.state.model.sketchIndex(doc.state.model.spaces.items[space].home)) |ski| {
+    if (space < doc.state.model.spaces.items.len) if (doc.state.model.sketchIndex(refId(doc.state.model.spaces.items[space].home))) |ski| {
         return doc.state.model.nameOf(doc.state.model.sketches.items[ski]);
     };
     if (doc.state.model.spaces.items.len == 0) name = "Worksheet";
@@ -8408,9 +8408,9 @@ fn spaceIconName(v: u8) []const u8 {
         .canvas => blk: {
             const space = viewSpace(v);
             const spaces = doc.state.model.spaces.items;
-            if (space < spaces.len and doc.state.model.sketchIndex(spaces[space].home) != null) break :blk "space-sketch";
+            if (space < spaces.len and doc.state.model.sketchIndex(refId(spaces[space].home)) != null) break :blk "space-sketch";
             // A flow's workspace (its galley).
-            if (space < spaces.len and spaces[space].galley != .none) break :blk "space-flow";
+            if (space < spaces.len and spaces[space].galley.obj != null) break :blk "space-flow";
             break :blk "space-canvas";
         },
     };
@@ -8646,7 +8646,7 @@ fn viewContexts(out: []ViewContext) []ViewContext {
     // Sketches' own spaces (`Space.home`).
     for (spaces, 0..) |sp, i| {
         if (n == out.len) break;
-        const ski = doc.state.model.sketchIndex(sp.home) orelse continue;
+        const ski = doc.state.model.sketchIndex(refId(sp.home)) orelse continue;
         const name = std.fmt.allocPrint(dvui.currentWindow().arena(), "Sketch: {s}", .{doc.state.model.nameOf(doc.state.model.sketches.items[ski])}) catch continue;
         out[n] = .{ .view = .{ .target = @backingInt(sp.id) }, .space = i, .name = name, .group = 3 };
         n += 1;
@@ -9032,7 +9032,7 @@ pub fn bedOfOp(id: ObjectId, k: usize) ?layout.produce.Bed {
     if (k >= p.operations.len) return null;
     const op = p.operations[k];
     const bl = op.bed orelse return null;
-    const pr = m.profileById(op.process) orelse return null;
+    const pr = m.profileById(refId(op.process)) orelse return null;
     const fdm = switch (pr.params) {
         .fdm => |f| f,
         else => return null,
@@ -9108,7 +9108,7 @@ pub fn mfgGeometry(plan: manufacture.Plan) []const MfgPart {
     const a = doc.mfg_arena.?.allocator();
     var parts: std.ArrayList(MfgPart) = .empty;
     for (plan.parts) |pt| {
-        const pi = m.panelIndex(pt.panel) orelse continue;
+        const pi = m.panelIndex(refId(pt.panel)) orelse continue;
         const fp = layout.fab.plan(a, m, pi, placedOf(.{ .panel = pi }) orelse continue, faceTable()) catch continue;
         var layers: std.ArrayList(MfgLayer) = .empty;
         for (fp.steps) |st| {
@@ -14617,7 +14617,7 @@ fn flowStatus() void {
     var words: usize = 0;
     var paragraphs: usize = 1;
     var markup: []const u8 = "";
-    if (m.flowIndex(fid)) |fi| {
+    if (m.flowIndex(refId(fid))) |fi| {
         const f = m.flows.items[fi];
         markup = f.markup.label();
         for (f.items.items) |item| switch (item.what) {
@@ -15034,7 +15034,7 @@ fn workAreaProblems(a: std.mem.Allocator, list: *std.ArrayList(Problem)) void {
         if (m.isCanvas(si)) continue;
         const b = sp.bound orelse continue;
         for (m.panels.items, 0..) |pn, pi| {
-            if (pn.space != sp.id) continue;
+            if (layout.model.refId(pn.space) != sp.id) continue;
             const placed = placedOf(.{ .panel = pi }) orelse continue;
             const o = doc.state.model.posOf(pn);
             const bound = layout.workarea.boxOutline(a, .{ .x0 = b.x0 - o.x, .y0 = b.y0 - o.y, .x1 = b.x1 - o.x, .y1 = b.y1 - o.y }) catch continue;
@@ -15959,7 +15959,7 @@ fn guideCheck(c: guides.Check) ?bool {
         }.f),
         .booklet => Plans.any(m, struct {
             fn f(op: manufacture.Operation) bool {
-                return if (op.impose) |imp| imp.article != .none else false;
+                return if (op.impose) |imp| imp.article.obj != null else false;
             }
         }.f),
         .back_face => for (m.prototypes.items) |p| {
@@ -16125,7 +16125,7 @@ pub fn guideSpaceDraw(area: dvui.Rect.Physical, space: usize) void {
     };
     const pi = panelByName(panel_name) orelse return;
     const pn = doc.state.model.panels.items[pi].*;
-    if (doc.state.model.spaceIndex(pn.space) != space) return;
+    if (doc.state.model.spaceIndex(refId(pn.space)) != space) return;
     const o = doc.state.model.posOf(pn);
     const phase: f32 = @floatCast(@as(f64, @floatFromInt(@mod(dvui.frameTimeNS(), 2 * std.time.ns_per_s))) / @as(f64, std.time.ns_per_s));
     const beat_pulse = 0.65 + 0.35 * @sin(phase * std.math.pi);

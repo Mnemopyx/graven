@@ -1526,8 +1526,8 @@ pub const FlowPlacement = struct {
 pub const Article = struct {
     id: ObjectId = .none,
     name: []const u8,
-    layout: ObjectId,
-    layout_left: ObjectId = .none,
+    layout: space_list_.RefOf(Space) = .{},
+    layout_left: space_list_.RefOf(Space) = .{},
     flow: space_list_.RefOf(Flow),
     facing: bool = true,
     pages: u32 = 1,
@@ -2078,20 +2078,20 @@ pub const Space = struct {
     /// holds that sketch's one view, at its origin, and nothing else; it is
     /// not a frame (never listed with them, never output, never a place to
     /// move to). Removed with the sketch.
-    home: ObjectId = .none,
+    home: space_list_.RefOf(SketchItem) = .{},
     /// A flow's own space, its workspace (the owner, 2026-12-05): the
     /// flow's ID. It holds one galley, a reading placement of the whole
     /// flow (`Model.isReading`), and nothing else; like a sketch's own
     /// space it is never listed with the frames nor output. Removed with
     /// the flow.
-    galley: ObjectId = .none,
+    galley: space_list_.RefOf(Flow) = .{},
     /// A page layout (plan 10): its trim is its boundary.
     page_layout: ?PageLayout = null,
     /// A page an article made (plan 10).
     page: ?PageOf = null,
     /// An article's overview (plan 10): the article's ID. Insets of its
     /// pages, made with them.
-    pages_of: ObjectId = .none,
+    pages_of: space_list_.RefOf(Article) = .{},
     /// The layers the editor draws besides the document's (the grid, the
     /// axes, the check results, the construction lines, the flow marks):
     /// in the space's stack, so the document's (the owner, 2026-11-22):
@@ -2107,7 +2107,7 @@ pub const Space = struct {
 
         pub const named_on_core = true;
     pub fn own(sp: Space) bool {
-        return sp.home != .none or sp.galley != .none;
+        return sp.home.obj != null or sp.galley.obj != null;
     }
 
     /// The index of layer `id` (`.none` meaning the base layer).
@@ -3311,7 +3311,7 @@ pub const Panel = struct {
     /// The space (the canvas, or a frame) the panel lives in (see
     /// `Model.spaceOf`); its origin is in that space's coordinates.
     /// `.none` for a panel of a worksheet, which has no spaces.
-    space: ObjectId = .none,
+    space: space_list_.RefOf(Space) = .{},
     /// Outline size, each kept in the unit it was given (`wMm`, `hMm`
     /// read them in mm); the frame's origin is the bottom-left corner.
     w: measure.Length,
@@ -4447,6 +4447,11 @@ pub const Model = struct {
     }
 
     /// Prototype `id`, which must be one of the document's.
+    /// A reference to space `index` (a canvas or a frame: `Model.spaces`).
+    pub fn spaceRef(m: *const Model, index: usize) space_list_.RefOf(Space) {
+        return space_list_.refTo(Space, m.spaces.items[index]);
+    }
+
     /// A reference to the `T` (a list's item or a space's data) with ID
     /// `id` (none: none, or no such one).
     pub fn refFor(m: *const Model, comptime T: type, id: ObjectId) space_list_.RefOf(T) {
@@ -4802,7 +4807,7 @@ pub const Model = struct {
             }
         }
         for (m.panels.items) |pn| {
-            const si = m.spaceIndex(pn.space) orelse continue;
+            const si = m.spaceIndex(refId(pn.space)) orelse continue;
             try present.put(gpa, pn.id, {});
             try m.placeInLogic(m.spaces.items[si], pn.id, .panels);
         }
@@ -5076,7 +5081,7 @@ pub const Model = struct {
     /// The layer panel `pi` is on (`.none`: the base layer).
     pub fn panelLayer(m: *const Model, pi: usize) ObjectId {
         const pn = m.panels.items[pi].*;
-        return m.layerOf(m.spaceIndex(pn.space) orelse return .none, pn.id);
+        return m.layerOf(m.spaceIndex(refId(pn.space)) orelse return .none, pn.id);
     }
 
     /// Puts object `uid` of space `space` on layer `layer` (`.none`: the
@@ -5128,7 +5133,7 @@ pub const Model = struct {
                 }
             }
         }
-        for (m.panels.items) |pn| try m.logic.fallback.put(al, pn.id, .{ .extent = m.extentIn(m.spaceIndex(pn.space) orelse 0, pn) });
+        for (m.panels.items) |pn| try m.logic.fallback.put(al, pn.id, .{ .extent = m.extentIn(m.spaceIndex(refId(pn.space)) orelse 0, pn) });
     }
 
     /// Where an app that draws what the model alone cannot measure (an
@@ -5518,7 +5523,7 @@ pub const Model = struct {
     /// The index of the space a panel lives in (0 for a worksheet's
     /// panel, which has none).
     pub fn spaceOf(m: *const Model, panel: usize) usize {
-        return m.spaceIndex(m.panels.items[panel].space) orelse 0;
+        return m.spaceIndex(refId(m.panels.items[panel].space)) orelse 0;
     }
 
     /// The index of space `id`.
@@ -5537,7 +5542,7 @@ pub const Model = struct {
 
     /// Whether panel `panel` lives in space `space` (by index).
     pub fn inSpace(m: *const Model, panel: usize, space: usize) bool {
-        return space < m.spaces.items.len and m.panels.items[panel].space == m.spaces.items[space].id;
+        return space < m.spaces.items.len and refId(m.panels.items[panel].space) == m.spaces.items[space].id;
     }
 
     /// Where a name must be unique (see `names`): the objects of one
@@ -5578,7 +5583,7 @@ pub const Model = struct {
         switch (c) {
             .spaces => for (m.spaces.items) |sp| if (eq(u8, m.nameOf(sp), name)) return true,
             .space => |sid| {
-                for (m.panels.items) |p| if (p.space == sid and eq(u8, m.nameOf(p), name)) return true;
+                for (m.panels.items) |p| if (refId(p.space) == sid and eq(u8, m.nameOf(p), name)) return true;
                 if (m.spaceIndex(sid)) |si| {
                     const sp = m.spaces.items[si].*;
                     for (sp.regions.items) |r| if (eq(u8, m.nameOf(r), name)) return true;
@@ -5729,7 +5734,7 @@ pub const Model = struct {
         switch (at) {
             .space => |si| {
                 const sp = m.spaces.items[si].*;
-                for (m.panels.items, 0..) |p, i| if (p.space == sp.id and eq(u8, m.nameOf(p), name)) return .{ .panel = i };
+                for (m.panels.items, 0..) |p, i| if (refId(p.space) == sp.id and eq(u8, m.nameOf(p), name)) return .{ .panel = i };
                 for (sp.regions.items, 0..) |r, i| if (eq(u8, m.nameOf(r), name)) return .{ .region = .{ .parent = .{ .space = si }, .region = i } };
                 for (sp.grids.items, 0..) |g, i| if (eq(u8, m.nameOf(g), name)) return .{ .grid = .{ .parent = .{ .space = si }, .index = i } };
                 return null;
@@ -6139,7 +6144,7 @@ pub const Model = struct {
             },
             .panel => |pi| {
                 const target = if (copy) try m.copyPanel(pi) else pi;
-                m.panels.items[target].space = m.spaces.items[dest].id;
+                m.panels.items[target].space = space_list_.refTo(Space, m.spaces.items[dest]);
                 // A copy's contents are in the same order as the original's.
                 const orig = m.panels.items[pi].*;
                 const got = m.panels.items[target].*;
@@ -6178,7 +6183,7 @@ pub const Model = struct {
         try m.setName(c.id, m.nameOf(r));
         const fi = try m.newFlow(m.nameOf(r), .none);
         try m.flowPutTrack(fi, 0, c.id, c.id);
-        c.flow = m.refFor(Flow, m.flows.items[fi].id);
+        c.flow = space_list_.refTo(Flow, m.flows.items[fi]);
         if (src_flow) |f| {
             m.flows.items[fi].indent = f.indent;
             if (own.len > 0 or m.firstOfFlow(src.?.parent, src.?.region)) m.flows.items[fi].paragraph = f.paragraph;
@@ -6235,7 +6240,7 @@ pub const Model = struct {
                 const n = m.regionIndex(.{ .panel = pi }, id) orelse continue;
                 const gone = c.regions.items[n].flow;
                 try m.flowPutTrack(into, m.flows.items[into].trackCount(), c.regions.items[n].id, c.regions.items[n].id);
-                c.regions.items[n].flow = m.refFor(Flow, m.flows.items[into].id);
+                c.regions.items[n].flow = space_list_.refTo(Flow, m.flows.items[into]);
                 if (m.flowIndex(refId(gone))) |gi| _ = m.flows.orderedRemove(gi);
             }
         }
@@ -6282,10 +6287,10 @@ pub const Model = struct {
         p.regions = .empty;
         p.art = .empty;
         // On a canvas, a panel given no space goes on the canvas.
-        if (p.space == .none) if (m.canvasIndex()) |ci| {
-            p.space = m.spaces.items[ci].id;
+        if (p.space.obj == null) if (m.canvasIndex()) |ci| {
+            p.space = space_list_.refTo(Space, m.spaces.items[ci]);
         };
-        if (p.space != .none and m.spaceIndex(p.space) == null) return error.NoSuchItem;
+        if (p.space.obj != null and m.spaceIndex(refId(p.space)) == null) return error.NoSuchItem;
         // A plain w × h panel is a promoted rectangle (the owner,
         // 2026-12-02), its construction its own.
         try m.ownRectOutline(&p);
@@ -6892,10 +6897,10 @@ pub const Model = struct {
         const sk = try m.sketchAt(index);
         if (m.homeOf(sk.id)) |si| return si;
         const sid = m.spaces.items.len;
-        _ = try m.adopt("spaces", .{ .id = m.newId(), .home = sk.id });
+        _ = try m.adopt("spaces", .{ .id = m.newId(), .home = space_list_.refTo(SketchItem, sk) });
         try m.nameItem(m.spaces.items[m.spaces.items.len - 1], m.nameOf(sk));
         try m.addBaseLayer(sid);
-        try m.spaces.items[sid].sketch_views.append(m.a(), .{ .id = m.newId(), .sketch = m.refFor(SketchItem, sk.id) });
+        try m.spaces.items[sid].sketch_views.append(m.a(), .{ .id = m.newId(), .sketch = space_list_.refTo(SketchItem, sk) });
         m.revision += 1;
         return sid;
     }
@@ -6903,14 +6908,14 @@ pub const Model = struct {
     /// The own space of the sketch with ID `sketch`, if it has one.
     pub fn homeOf(m: *const Model, sketch: ObjectId) ?usize {
         if (sketch == .none) return null;
-        for (m.spaces.items, 0..) |sp, i| if (sp.home == sketch) return i;
+        for (m.spaces.items, 0..) |sp, i| if (refId(sp.home) == sketch) return i;
         return null;
     }
 
     /// Whether space `space` is a sketch's own space (not the canvas or a
     /// frame).
     pub fn isHome(m: *const Model, space: usize) bool {
-        return space < m.spaces.items.len and m.spaces.items[space].home != .none;
+        return space < m.spaces.items.len and m.spaces.items[space].home.obj != null;
     }
 
     /// Places another view of sketch `index` in space `space`. Returns the
@@ -6921,7 +6926,7 @@ pub const Model = struct {
         const list = &m.spaces.items[space].sketch_views;
         const vuid = CoreId.fresh();
         try m.setPlace(vuid, at);
-        try list.append(m.a(), .{ .id = vuid, .sketch = m.refFor(SketchItem, sk.id) });
+        try list.append(m.a(), .{ .id = vuid, .sketch = space_list_.refTo(SketchItem, sk) });
         m.revision += 1;
         return list.items.len - 1;
     }
@@ -6951,7 +6956,7 @@ pub const Model = struct {
         var f = m.figures.items.len;
         while (f > 0) {
             f -= 1;
-            if (m.figures.items[f].sketch == id) try m.removeFigure(f);
+            if (refId(m.figures.items[f].sketch) == id) try m.removeFigure(f);
         }
         if (m.homeOf(id)) |hi| try m.removeSpace(hi);
         for (m.spaces.items) |sp| {
@@ -6974,7 +6979,7 @@ pub const Model = struct {
         var p = m.panels.items.len;
         while (p > 0) {
             p -= 1;
-            if (m.panels.items[p].space == sid) m.removePanel(p);
+            if (refId(m.panels.items[p].space) == sid) m.removePanel(p);
         }
         for (m.spaces.items[index].regions.items) |r| m.forget(r.id);
         _ = m.spaces.orderedRemove(index);
@@ -7680,7 +7685,7 @@ pub const Model = struct {
         var p: Panel = .{
             .id = m.newId(),
             .default_name = true,
-            .space = m.spaces.items[space].id,
+            .space = space_list_.refTo(Space, m.spaces.items[space]),
             .w = measure.mm(1),
             .h = measure.mm(1),
             .sketch = v.sketch,
@@ -8007,7 +8012,7 @@ pub const Model = struct {
         };
         // Its own space shows the sketch as edited; elsewhere as accepted.
         const home = switch (parent) {
-            .space => |sp| m.spaces.items[sp].home == refId(g.sketch),
+            .space => |sp| refId(m.spaces.items[sp].home) == refId(g.sketch),
             .panel => false,
         };
         const sk: *const sketch_.Sketch = if (home) &item.sketch else item.usedConst();
@@ -8294,7 +8299,7 @@ pub const Model = struct {
         _ = try m.adopt("panels", .{
             .id = puid,
             .default_name = true,
-            .space = m.spaces.items[space].id,
+            .space = space_list_.refTo(Space, m.spaces.items[space]),
             .w = measure.mm(b.width()),
             .h = measure.mm(b.height()),
             .margins = .all(2),
@@ -8359,7 +8364,7 @@ pub const Model = struct {
         // A panel's default name says what it is now.
         if (p.default_name) {
             var buf: [64]u8 = undefined;
-            const name = m.nextPanelName(&buf, p.space, if (on) "Panel" else "Shape");
+            const name = m.nextPanelName(&buf, refId(p.space), if (on) "Panel" else "Shape");
             try m.nameItem(m.panels.items[panel], name);
         }
         // Back to a shape: no plan makes it.
@@ -8367,7 +8372,7 @@ pub const Model = struct {
             const id = m.panels.items[panel].id;
             for (m.plans.items) |pl| {
                 var kept: std.ArrayList(manufacture.Part) = .empty;
-                for (pl.parts) |pt| if (pt.panel != id) try kept.append(m.a(), pt);
+                for (pl.parts) |pt| if (refId(pt.panel) != id) try kept.append(m.a(), pt);
                 if (kept.items.len != pl.parts.len) pl.parts = kept.items;
             }
         }
@@ -8389,7 +8394,7 @@ pub const Model = struct {
     /// 2026-12-02: plain panels are promoted rectangles). The box is kept
     /// as it was, so nothing it holds moves.
     fn ownRectOutline(m: *Model, p: *Panel) Error!void {
-        if (p.sketch.obj != null or p.edge != null or p.construction != null or p.space == .none) return;
+        if (p.sketch.obj != null or p.edge != null or p.construction != null or p.space.obj == null) return;
         if (!(p.wMm() > 0 and p.hMm() > 0)) return;
         const made = try m.shapeConstruction(.rect, .{ .x0 = 0, .y0 = 0, .x1 = p.wMm(), .y1 = p.hMm() }, 4);
         p.construction = made.sketch;
@@ -9229,7 +9234,7 @@ pub const Model = struct {
     pub fn removeProcess(m: *Model, id: ObjectId) Error!void {
         const i = m.processIndex(id) orelse return error.NoSuchObject;
         for (m.panels.items) |p| if (refId(p.fab.process) == id) return error.ProcessInUse;
-        for (m.plans.items) |pl| for (pl.operations) |op| if (op.process == id) return error.ProcessInUse;
+        for (m.plans.items) |pl| for (pl.operations) |op| if (refId(op.process) == id) return error.ProcessInUse;
         _ = m.processes.orderedRemove(i);
         m.revision += 1;
     }
@@ -9419,7 +9424,7 @@ pub const Model = struct {
     /// Removes material `id`; refused while a plan's part is made of it.
     pub fn removeMaterial(m: *Model, id: ObjectId) Error!void {
         const i = m.materialIndex(id) orelse return error.NoSuchObject;
-        for (m.plans.items) |pl| for (pl.parts) |pt| if (pt.material == id) return error.MaterialInUse;
+        for (m.plans.items) |pl| for (pl.parts) |pt| if (refId(pt.material) == id) return error.MaterialInUse;
         _ = m.materials.orderedRemove(i);
         m.revision += 1;
     }
@@ -9454,7 +9459,7 @@ pub const Model = struct {
     pub fn removePlan(m: *Model, id: ObjectId) Error!void {
         const i = m.planIndex(id) orelse return error.NoSuchObject;
         _ = m.plans.orderedRemove(i);
-        if (refId(m.active_plan) == id) m.active_plan = if (m.plans.items.len > 0) m.refFor(manufacture.Plan, m.plans.items[0].id) else .{};
+        if (refId(m.active_plan) == id) m.active_plan = if (m.plans.items.len > 0) space_list_.refTo(manufacture.Plan, m.plans.items[0]) else .{};
         m.revision += 1;
     }
 
@@ -12349,8 +12354,8 @@ pub const Model = struct {
         // Figures drawn over sketches: their paths (and a pending draft's),
         // placements left as they were read.
         for (m.figures.items) |f| {
-            if (f.sketch == .none) continue;
-            const ski = m.sketchIndex(f.sketch) orelse continue;
+            if (f.sketch.obj == null) continue;
+            const ski = m.sketchIndex(refId(f.sketch)) orelse continue;
             const item = m.sketches.items[ski];
             f.paths = try m.figurePathsFrom(item.used(), f.*);
             if (item.accepted != null or f.pending != null) {
@@ -12504,7 +12509,7 @@ pub const Model = struct {
         it.accepted = null;
         it.version +%= 1;
         const sid = it.id;
-        for (m.figures.items) |f| if (f.sketch == sid) if (f.pending) |p| {
+        for (m.figures.items) |f| if (refId(f.sketch) == sid) if (f.pending) |p| {
             f.inks = p.inks;
             f.fills = p.fills;
             f.pending = null;
@@ -12520,7 +12525,7 @@ pub const Model = struct {
         it.sketch = back;
         it.accepted = null;
         it.version +%= 1;
-        for (m.figures.items) |f| if (f.sketch == it.id) {
+        for (m.figures.items) |f| if (refId(f.sketch) == it.id) {
             f.pending = null;
         };
         try m.syncSketchFigures(it.id);
@@ -12558,7 +12563,7 @@ pub const Model = struct {
     pub fn heldPieces(m: *const Model, al: Allocator, index: usize) Allocator.Error![]figure_.Piece {
         const it = m.sketches.items[index];
         var out: std.ArrayList(figure_.Piece) = .empty;
-        for (m.figures.items) |f| if (f.sketch == it.id) {
+        for (m.figures.items) |f| if (refId(f.sketch) == it.id) {
             const marks: figure_.Marks = if (it.accepted != null) (f.pending orelse .{ .inks = f.inks, .fills = f.fills }) else .{ .inks = f.inks, .fills = f.fills };
             for (marks.inks) |k| try out.append(al, k.piece());
             for (marks.fills) |fl| try out.appendSlice(al, fl.pieces);
@@ -12576,7 +12581,7 @@ pub const Model = struct {
     fn followRemap(m: *Model, index: usize, remap: *const sketch_.composite.Remap) Error!void {
         const it = m.sketches.items[index];
         const drafting = it.accepted != null;
-        for (m.figures.items) |f| if (f.sketch == it.id) {
+        for (m.figures.items) |f| if (refId(f.sketch) == it.id) {
             var marks: figure_.Marks = if (drafting) (f.pending orelse .{ .inks = f.inks, .fills = f.fills }) else .{ .inks = f.inks, .fills = f.fills };
             var inks: std.ArrayList(figure_.Ink) = .empty;
             for (marks.inks) |ink| if (remapPiece(remap, ink.piece())) |p| try inks.append(m.a(), .{ .geom = p.geom, .part = p.part, .from = p.from, .to = p.to, .style = ink.style });
@@ -13142,7 +13147,7 @@ pub const Model = struct {
         }
         // A flow of its own, running through it once it is there.
         const fi = try m.newFlow(name, .none);
-        r.flow = m.refFor(Flow, m.flows.items[fi].id);
+        r.flow = space_list_.refTo(Flow, m.flows.items[fi]);
         const regions = m.regionList(parent);
         try regions.append(m.a(), r);
         try m.flowInsertTracks(fi, 0, &.{r.id});
@@ -13527,7 +13532,7 @@ pub const Model = struct {
         if (m.spaces.items[li].page_layout == null) return error.NoSuchItem;
         const fi = m.flowIndex(flow_id) orelse return error.NoSuchObject;
         m.flows.items[fi].first_order = true;
-        _ = try m.adopt("articles", .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .layout = layout, .flow = m.refFor(Flow, flow_id) });
+        _ = try m.adopt("articles", .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .layout = m.refFor(Space, layout), .flow = m.refFor(Flow, flow_id) });
         m.revision += 1;
         try m.syncArticles();
         return m.articles.items.len - 1;
@@ -13573,8 +13578,8 @@ pub const Model = struct {
 
     /// The layout article `a` sets page `number` on.
     fn layoutFor(m: *const Model, ar: Article, number: u32) ?usize {
-        if (ar.facing and number % 2 == 0) if (m.spaceIndex(ar.layout_left)) |l| return l;
-        return m.spaceIndex(ar.layout);
+        if (ar.facing and number % 2 == 0) if (m.spaceIndex(refId(ar.layout_left))) |l| return l;
+        return m.spaceIndex(refId(ar.layout));
     }
 
     /// What an article's pages are made from: its layouts' trims, tracks
@@ -13584,7 +13589,7 @@ pub const Model = struct {
         h.update(ar.name);
         h.update(std.mem.asBytes(&ar.facing));
         h.update(std.mem.asBytes(&ar.flow));
-        for ([_]ObjectId{ ar.layout, ar.layout_left }) |lid| {
+        for ([_]ObjectId{ refId(ar.layout), refId(ar.layout_left) }) |lid| {
             const li = m.spaceIndex(lid) orelse continue;
             const sp = m.spaces.items[li].*;
             if (sp.bound) |b| h.update(std.mem.asBytes(&b));
@@ -13657,7 +13662,7 @@ pub const Model = struct {
     pub fn syncArticles(m: *Model) Error!void {
         for (0..m.articles.items.len) |ai| {
             const ar = m.articles.items[ai].*;
-            if (m.spaceIndex(ar.layout) == null or m.flowIndex(refId(ar.flow)) == null) continue;
+            if (m.spaceIndex(refId(ar.layout)) == null or m.flowIndex(refId(ar.flow)) == null) continue;
             const sig = m.layoutSignature(ar);
             var changed = false;
             // Pages past the count, or all when what they are made from
@@ -13705,7 +13710,7 @@ pub const Model = struct {
 
     /// The space of article `id`'s overview.
     pub fn overviewOf(m: *const Model, id: ObjectId) ?usize {
-        for (m.spaces.items, 0..) |sp, i| if (sp.pages_of == id) return i;
+        for (m.spaces.items, 0..) |sp, i| if (refId(sp.pages_of) == id) return i;
         return null;
     }
 
@@ -13798,7 +13803,7 @@ pub const Model = struct {
             const sid = m.spaces.items.len;
             var nb: [160]u8 = undefined;
             const name = std.fmt.bufPrint(&nb, "{s}: pages", .{ar.name}) catch "Pages";
-            _ = try m.adopt("spaces", .{ .id = m.newId(), .pages_of = ar.id });
+            _ = try m.adopt("spaces", .{ .id = m.newId(), .pages_of = m.refFor(Article, ar.id) });
             try m.nameItem(m.spaces.items[m.spaces.items.len - 1], name);
             try m.addBaseLayer(sid);
             break :blk sid;
@@ -13863,7 +13868,7 @@ pub const Model = struct {
     /// The own space (workspace) of flow `id`, if it has one.
     pub fn galleyOf(m: *const Model, id: ObjectId) ?usize {
         if (id == .none) return null;
-        for (m.spaces.items, 0..) |sp, i| if (sp.galley == id) return i;
+        for (m.spaces.items, 0..) |sp, i| if (refId(sp.galley) == id) return i;
         return null;
     }
 
@@ -13882,7 +13887,7 @@ pub const Model = struct {
         if (!(pitch > 0)) return error.BadSize;
         const f = m.flows.items[fi];
         const sid = m.spaces.items.len;
-        _ = try m.adopt("spaces", .{ .id = m.newId(), .galley = id });
+        _ = try m.adopt("spaces", .{ .id = m.newId(), .galley = m.refFor(Flow, id) });
         try m.nameItem(m.spaces.items[m.spaces.items.len - 1], f.name);
         // Content alone (the owner, 2026-12-05): none of the editor's
         // layers (grid, axes, checks, construction, flow marks).
@@ -13950,7 +13955,7 @@ pub const Model = struct {
         const r = &m.regionsIn(parent)[region];
         const ni = try m.newFlow(m.nameOf(r), r.id);
         m.flows.items[ni].indent = m.flows.items[fi].indent;
-        m.regionsIn(parent)[region].flow = m.refFor(Flow, m.flows.items[ni].id);
+        m.regionsIn(parent)[region].flow = space_list_.refTo(Flow, m.flows.items[ni]);
         m.revision += 1;
     }
 
@@ -14102,7 +14107,7 @@ pub const Model = struct {
             const r = m.trackPtr(t);
             const ni = try m.newFlow(m.nameOf(r), r.id);
             m.flows.items[ni].indent = gone.indent;
-            m.trackPtr(t).flow = m.refFor(Flow, m.flows.items[ni].id);
+            m.trackPtr(t).flow = space_list_.refTo(Flow, m.flows.items[ni]);
         };
         m.revision += 1;
     }
@@ -14579,7 +14584,7 @@ pub const Model = struct {
         if (sketch == .none) return null;
         // The drawing the editor works in, when it names one still there.
         if (m.sketchIndex(sketch)) |si| if (m.figureIndex(m.sketches.items[si].drawing)) |fi| {
-            if (m.figures.items[fi].sketch == sketch) return fi;
+            if (refId(m.figures.items[fi].sketch) == sketch) return fi;
         };
         return m.firstDrawing(sketch);
     }
@@ -14587,7 +14592,7 @@ pub const Model = struct {
     /// Sketch `sketch`'s first drawing (the one made first), if any.
     pub fn firstDrawing(m: *const Model, sketch: ObjectId) ?usize {
         if (sketch == .none) return null;
-        for (m.figures.items, 0..) |f, i| if (f.sketch == sketch) return i;
+        for (m.figures.items, 0..) |f, i| if (refId(f.sketch) == sketch) return i;
         return null;
     }
 
@@ -14595,7 +14600,7 @@ pub const Model = struct {
     /// first.
     pub fn panelDrawing(m: *const Model, panel: usize) ?usize {
         const p = m.panels.items[panel].*;
-        if (m.figureIndex(p.drawing)) |fi| if (m.figures.items[fi].sketch == refId(p.sketch)) return fi;
+        if (m.figureIndex(p.drawing)) |fi| if (refId(m.figures.items[fi].sketch) == refId(p.sketch)) return fi;
         return m.firstDrawing(refId(p.sketch));
     }
 
@@ -14604,7 +14609,7 @@ pub const Model = struct {
     pub fn addDrawing(m: *Model, index: usize, name: []const u8) Error!usize {
         const it = try m.sketchAt(index);
         const id = m.newId();
-        _ = try m.adopt("figures", .{ .id = id, .paths = &.{}, .sketch = it.id });
+        _ = try m.adopt("figures", .{ .id = id, .paths = &.{}, .sketch = m.refFor(SketchItem, it.id) });
         try m.nameItem(m.figures.items[m.figures.items.len - 1], try m.a().dupe(u8, name));
         it.drawing = id;
         m.revision += 1;
@@ -14616,7 +14621,7 @@ pub const Model = struct {
     pub fn setSketchDrawing(m: *Model, index: usize, drawing: ObjectId) Error!void {
         const it = try m.sketchAt(index);
         const fi = m.figureIndex(drawing) orelse return error.NoSuchItem;
-        if (m.figures.items[fi].sketch != it.id) return error.NoSuchItem;
+        if (refId(m.figures.items[fi].sketch) != it.id) return error.NoSuchItem;
         it.drawing = drawing;
         m.revision += 1;
     }
@@ -14626,7 +14631,7 @@ pub const Model = struct {
         if (panel >= m.panels.items.len) return error.NoSuchItem;
         const p = m.panels.items[panel];
         const fi = m.figureIndex(drawing) orelse return error.NoSuchItem;
-        if (m.figures.items[fi].sketch != refId(p.sketch)) return error.NoSuchItem;
+        if (refId(m.figures.items[fi].sketch) != refId(p.sketch)) return error.NoSuchItem;
         p.drawing = drawing;
         try m.syncSketchPanelInk(panel);
         m.revision += 1;
@@ -14638,8 +14643,8 @@ pub const Model = struct {
     /// style is gone is left out.
     pub fn syncSketchFigures(m: *Model, sketch: ObjectId) Error!void {
         for (m.figures.items) |f| {
-            if (f.sketch == .none or (sketch != .none and f.sketch != sketch)) continue;
-            const ski = m.sketchIndex(f.sketch) orelse continue;
+            if (f.sketch.obj == null or (sketch != .none and refId(f.sketch) != sketch)) continue;
+            const ski = m.sketchIndex(refId(f.sketch)) orelse continue;
             const item = m.sketches.items[ski];
             // Its placements follow what is accepted, so not while a draft
             // is open (its paths stay as they are then).
@@ -15294,7 +15299,7 @@ pub const Model = struct {
         const base = std.fmt.bufPrint(&name_buf, "{s} figure", .{m.nameOf(item)}) catch "Figure";
         var buf2: [80]u8 = undefined;
         const name = m.freshName(&buf2, .figures, base);
-        _ = try m.adopt("figures", .{ .id = m.newId(), .paths = &.{}, .sketch = item.id });
+        _ = try m.adopt("figures", .{ .id = m.newId(), .paths = &.{}, .sketch = m.refFor(SketchItem, item.id) });
         try m.nameItem(m.figures.items[m.figures.items.len - 1], try m.a().dupe(u8, name));
         return m.figures.items.len - 1;
     }
@@ -16237,7 +16242,7 @@ pub const Model = struct {
         const r = &m.regionsIn(parent)[region];
         const ni = try m.newFlow(m.nameOf(r), r.id);
         m.flows.items[ni].indent = indent;
-        m.regionsIn(parent)[region].flow = m.refFor(Flow, m.flows.items[ni].id);
+        m.regionsIn(parent)[region].flow = space_list_.refTo(Flow, m.flows.items[ni]);
         m.revision += 1;
     }
 
@@ -17216,7 +17221,7 @@ pub const Model = struct {
             m.figures.items[pfi].inks = p_inks.items;
             m.figures.items[pfi].fills = p_fills.items;
             const did = m.newId();
-            _ = try m.adopt("figures", .{ .id = did, .paths = &.{}, .sketch = tsid, .inks = t_inks.items, .fills = t_fills.items });
+            _ = try m.adopt("figures", .{ .id = did, .paths = &.{}, .sketch = m.refFor(SketchItem, tsid), .inks = t_inks.items, .fills = t_fills.items });
             try m.nameItem(m.figures.items[m.figures.items.len - 1], m.nameOf(pf));
             m.sketches.items[tsi].drawing = did;
         };
@@ -17414,7 +17419,7 @@ pub const Model = struct {
         m.removeTile(id);
         if (members.items.len == 0) return error.NoSuchItem;
         var nb: [64]u8 = undefined;
-        const space_id = m.panels.items[pi].space;
+        const space_id = refId(m.panels.items[pi].space);
         const gname = try sa.dupe(u8, m.freshName(&nb, .{ .space = space_id }, m.nameOf(pt_proto)));
         return m.makeGroup(members.items, gname);
     }
@@ -18522,7 +18527,7 @@ test "spaces, prototypes, styles and tiles are connected by ID; a panel given no
     _ = try m.startCanvas(.mm);
     const p = try m.addPanel("P", 50, 30);
     const f = try m.addFrame("Frame 1", null);
-    try std.testing.expectEqual(m.spaces.items[0].id, m.panels.items[p].space);
+    try std.testing.expectEqual(m.spaces.items[0].id, refId(m.panels.items[p].space));
     try std.testing.expect(m.inSpace(p, 0));
     try std.testing.expect(!m.inSpace(p, f));
     // A workspace stands for itself: no panel stands in for it.
@@ -19190,7 +19195,7 @@ test "a sketch in its own space: made there, then inserted on the canvas as a pa
     try std.testing.expectEqual(2, m.spaces.items.len);
     _ = try m.editSketch(si, .{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 10 } });
     const p = try m.insertSketchPanel(0, si, .{ .x = 50, .y = 50 });
-    try std.testing.expectEqual(m.spaces.items[0].id, m.panels.items[p].space);
+    try std.testing.expectEqual(m.spaces.items[0].id, refId(m.panels.items[p].space));
     try std.testing.expectApproxEqAbs(20, m.panels.items[p].wMm(), 1e-6);
     // Its own space keeps its view.
     try std.testing.expectEqual(1, m.spaces.items[home].sketch_views.items.len);

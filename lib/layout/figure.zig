@@ -151,7 +151,7 @@ pub const Figure = struct {
     /// whose geometry its `inks` stroke. Its `paths` are made from them
     /// (`Model.syncSketchFigures`), in the sketch's own frame, and follow
     /// the sketch; it is drawn where the sketch's views are.
-    sketch: @import("model.zig").ObjectId = .none,
+    sketch: @import("space_list.zig").RefOf(@import("model.zig").SketchItem) = .{},
     inks: []const Ink = &.{},
     /// Areas of the sketch filled (drawn under its ink).
     fills: []const Fill = &.{},
@@ -169,7 +169,7 @@ pub const Figure = struct {
     /// (`Model.restoreDerived`); a draft's paths are never kept.
     pub fn _saved(f: Figure) Figure {
         var v = f;
-        if (v.sketch != .none) v.paths = &.{};
+        if (v.sketch.obj != null) v.paths = &.{};
         v.draft = &.{};
         return v;
     }

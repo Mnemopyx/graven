@@ -312,7 +312,7 @@ pub fn openHome(home: usize) void {
     _ = app.openInWindow(leaf, .{ .target = app.spaceTarget(home) }, home, false);
     // The context the sketch: the shown space follows the context, and
     // the canvas's would take it back.
-    if (doc.state.model.sketchIndex(doc.state.model.spaces.items[home].home)) |ski| doc.state.context = .{ .sketch_def = ski };
+    if (doc.state.model.sketchIndex(refId(doc.state.model.spaces.items[home].home))) |ski| doc.state.context = .{ .sketch_def = ski };
 }
 
 /// A sketch's own space is only for editing it: shown (in the active
@@ -324,7 +324,7 @@ pub fn followHome() void {
         if (doc.sketch_edit != null) leaveSketch();
         // Its caption's text being typed: the sketch waits.
         if (doc.state.context == .region) return;
-        const ski = doc.state.model.sketchIndex(doc.state.model.spaces.items[doc.shown_space].home) orelse return;
+        const ski = doc.state.model.sketchIndex(refId(doc.state.model.spaces.items[doc.shown_space].home)) orelse return;
         enterSketchAt(ski, doc.shown_space, .{ .x = 0, .y = 0 });
         app.tell("The sketch in its own space: draw from the ribbon; U updates its uses. ");
     } else if (doc.sketch_edit) |r| if (doc.state.model.isHome(r.space)) leaveSketch();

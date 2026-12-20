@@ -527,7 +527,7 @@ fn startMeshJob(src: MeshSource, tolerance: f64) void {
         .plan => |id| if (m.planIndex(id)) |pk| {
             const plan = m.plans.items[pk].*;
             for (plan.parts) |pt| {
-                const pi = m.panelIndex(pt.panel) orelse continue;
+                const pi = m.panelIndex(layout.model.refId(pt.panel)) orelse continue;
                 if (app.placedOf(.{ .panel = pi }) == null) continue;
                 const steps = planSteps(a, plan, pi) catch continue;
                 const exact = layout.fab.slabs(a, steps) catch continue;
@@ -539,7 +539,7 @@ fn startMeshJob(src: MeshSource, tolerance: f64) void {
             // container only: it has no depth), and the plane under them.
             var b = geom.Box.empty;
             for (m.panels.items, 0..) |pn, pi| {
-                if (pn.space != sid) continue;
+                if (layout.model.refId(pn.space) != sid) continue;
                 b = b.join(app.panelBox(pi));
                 if (!pn.promoted) continue;
                 const placed = app.placedOf(.{ .panel = pi }) orelse continue;

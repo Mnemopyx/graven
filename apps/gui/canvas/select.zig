@@ -73,7 +73,7 @@ pub fn constrainables(a: std.mem.Allocator) []layout.model.ObjectId {
         for (r.path.items) |cp| list.append(a, cp.id) catch {};
     };
     for (m.panels.items) |p| {
-        if (p.space != app.spaceId(doc.shown_space)) continue;
+        if (layout.model.refId(p.space) != app.spaceId(doc.shown_space)) continue;
         list.append(a, p.id) catch {};
         for (p.regions.items) |r| {
             list.append(a, r.id) catch {};

@@ -239,7 +239,7 @@ pub fn canvasDepth(v: u8) void {
             }
             camera3d.fitCam(cam, area, ms);
             var b = geom.Box.empty;
-            for (doc.state.model.panels.items, 0..) |pn, pi| if (pn.space == sid) {
+            for (doc.state.model.panels.items, 0..) |pn, pi| if (layout.model.refId(pn.space) == sid) {
                 b = b.join(app.panelBox(pi));
             };
             if (!b.isEmpty() and platform.env("GRAVEN_CAM3D") == null) {

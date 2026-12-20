@@ -116,11 +116,11 @@ model.Space struct
   figure_places: []model.FigurePlace
   sketch_views: []model.SketchInset
   guides: []model.Guide
-  home: id u128
-  galley: id u128
+  home: model.Ref(space_list.Sketch)
+  galley: model.Ref(space_list.Flow)
   page_layout: ?model.PageLayout
   page: ?model.PageOf
-  pages_of: id u128
+  pages_of: model.Ref(space_list.ItemClass(model.Article,"Article"[0..7]))
   overlays: model.Overlays
   grid_spacing: f64
 
@@ -986,7 +986,7 @@ model.OverlayState struct
 model.Panel struct
   id: id u128
   default_name: bool
-  space: id u128
+  space: model.Ref(space_list.Canvas)
   w: units.Quantity.File
   h: units.Quantity.File
   regions: []model.TileRegion
@@ -1010,6 +1010,11 @@ model.Panel struct
   holder: model.Ref(space_list.ItemClass(model.Panel,"Panel"[0..5]))
   wrap: model.Wrap
   clearance: units.Quantity.File
+
+model.Ref(space_list.Canvas) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
 
 model.PanelArt struct
   id: id u128
@@ -1328,7 +1333,7 @@ figure.Figure struct
   default_name: bool
   paths: []figure.Path
   source: bytes
-  sketch: id u128
+  sketch: model.Ref(space_list.Sketch)
   inks: []figure.Ink
   fills: []figure.Fill
   draft: []figure.Path
@@ -1730,8 +1735,8 @@ edit.Markup enum
 model.Article struct
   id: id u128
   name: bytes
-  layout: id u128
-  layout_left: id u128
+  layout: model.Ref(space_list.Canvas)
+  layout_left: model.Ref(space_list.Canvas)
   flow: model.Ref(space_list.Flow)
   facing: bool
   pages: u32
@@ -2034,14 +2039,19 @@ manufacture.Plan struct
   operations: []manufacture.Operation
 
 manufacture.Part struct
-  panel: id u128
-  material: id u128
+  panel: model.Ref(space_list.ItemClass(model.Panel,"Panel"[0..5]))
+  material: model.Ref(space_list.ItemClass(manufacture.DocMaterial,"Material"[0..8]))
   leaves: bool
   wrap: f64
 
+model.Ref(space_list.ItemClass(manufacture.DocMaterial,"Material"[0..8])) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
+
 manufacture.Operation struct
   name: bytes
-  process: id u128
+  process: model.Ref(space_list.ItemClass(model.Process,"Process"[0..7]))
   targets: []manufacture.Target
   passes: u32
   tabs: manufacture.Tabs
@@ -2049,7 +2059,7 @@ manufacture.Operation struct
   bed: ?manufacture.BedLayout
 
 manufacture.Target struct
-  panel: id u128
+  panel: model.Ref(space_list.ItemClass(model.Panel,"Panel"[0..5]))
   layer: bytes
   colour: ?model.FabColour
 
@@ -2070,7 +2080,7 @@ manufacture.Imposition struct
   panels: []id u128
   join: manufacture.Join
   overlap: f64
-  article: id u128
+  article: model.Ref(space_list.ItemClass(model.Article,"Article"[0..7]))
   binding: manufacture.Binding
   paper: f64
 

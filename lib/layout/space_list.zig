@@ -153,6 +153,9 @@ pub fn RefOf(comptime T: type) type {
     // Items first: a space's data may hold references to items, and
     // looking among the kinds would need its own layout.
     if (comptime ItemClassOf(T)) |C| return typed.Ref(C);
+    // A space's data named directly (a space's own data may refer to
+    // another space: asking each kind's layout would need its own).
+    if (comptime kindNamed(T)) |k| return typed.Ref(PartOf(k));
     return typed.Ref(PartOf(kindOfData(T) orelse @compileError(@typeName(T) ++ " is not a list's item or a space's data")));
 }
 
@@ -337,7 +340,19 @@ pub fn makeWith(comptime k: Kind, al: Allocator, v: Data(k)) Allocator.Error!*He
 }
 
 /// The kind whose data is of type `T`, if one's is.
+/// The kind whose data is `T`, by name, without looking at any kind's
+/// layout (the types in the kinds' parts).
+fn kindNamed(comptime T: type) ?Kind {
+    if (T == model.Space) return .canvas;
+    if (T == model.SketchItem) return .sketch;
+    if (T == model.LegendSheet) return .sheet;
+    if (T == model.Flow) return .flow;
+    if (T == model.manufacture.Plan) return .plan;
+    return null;
+}
+
 pub fn kindOfData(comptime T: type) ?Kind {
+    if (comptime kindNamed(T)) |k| return k;
     inline for (comptime std.enums.values(Kind)) |k| {
         if (@hasField(PartOf(k), dataField(k)) and Data(k) == T) return k;
     }

@@ -409,7 +409,7 @@ pub fn addPanelFromDrag(b: geom.Box) void {
     const pi = app.act(.placePanel, .{name, .{
         
         .default_name = true,
-        .space = app.spaceId(doc.shown_space),
+        .space = doc.state.model.refFor(layout.model.Space, app.spaceId(doc.shown_space)),
         .w = layout.model.measure.mm(b.width()),
         .h = layout.model.measure.mm(b.height()),
     }, geom.Point{ .x = b.x0, .y = b.y0 } }) catch |err| {

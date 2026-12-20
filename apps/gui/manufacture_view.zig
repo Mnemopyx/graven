@@ -43,7 +43,7 @@ pub fn planShows(v: u8, ctx: app.Context) ?geom.Box {
     const b = app.revealBox() orelse return null;
     const sp = app.spaceOfContext(ctx);
     for (m.plans.items[pidx].parts) |pt| {
-        const pi = m.panelIndex(pt.panel) orelse continue;
+        const pi = m.panelIndex(layout.model.refId(pt.panel)) orelse continue;
         if (!std.meta.eql(app.spaceOfContext(.{ .panel = pi }), sp)) continue;
         const pb = app.panelBox(pi);
         if (b.x0 < pb.x1 and b.x1 > pb.x0 and b.y0 < pb.y1 and b.y1 > pb.y0) return b;
@@ -203,14 +203,14 @@ pub fn planEditor(id: ObjectId) void {
     app.heading("Parts", .{}, 110);
     for (p.parts, 0..) |pt, k| {
         const key = app.mergeKey(.{ "part material", id, k, m.materials.items.len });
-        app.listItem("plan.part", app.panelNameOf(pt.panel));
-        if (materialChoice(app.panelNameOf(pt.panel), pt.material, key, 111 + k)) |mid| {
+        app.listItem("plan.part", app.panelNameOf(layout.model.refId(pt.panel)));
+        if (materialChoice(app.panelNameOf(layout.model.refId(pt.panel)), layout.model.refId(pt.material), key, 111 + k)) |mid| {
             const n = planCopy(p);
-            @constCast(n.parts)[k].material = mid;
+            @constCast(n.parts)[k].material = doc.state.model.refFor(layout.model.manufacture.DocMaterial, mid);
             app.actM(key, .setPlan, .{ id, n }) catch {};
         }
         // A panel that folds: made as a folding board (plan 8).
-        const folds = if (m.panelIndex(pt.panel)) |pn| m.panels.items[pn].folds.len > 0 else false;
+        const folds = if (m.panelIndex(layout.model.refId(pt.panel))) |pn| m.panels.items[pn].folds.len > 0 else false;
         if (folds) {
             var on = pt.leaves;
             if (app.tcheckbox(@src(), &on, "Folding board: leaves and a wrap", .{ .id_extra = 2111 + k })) {
@@ -240,7 +240,7 @@ pub fn planEditor(id: ObjectId) void {
             var n = planCopy(p);
             var parts: std.ArrayList(manufacture.Part) = .empty;
             parts.appendSlice(ar, n.parts) catch return;
-            parts.append(ar, .{ .panel = pids.items[k] }) catch return;
+            parts.append(ar, .{ .panel = doc.state.model.refFor(layout.model.Panel, pids.items[k]) }) catch return;
             n.parts = parts.items;
             app.act(.setPlan, .{ id, n }) catch {};
         };
@@ -321,13 +321,13 @@ fn imposeEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
         var current: usize = 0;
         for (m.articles.items, 1..) |article, j| {
             names.append(ar, article.name) catch {};
-            if (article.id == imp.article) current = j;
+            if (article.id == layout.model.refId(imp.article)) current = j;
         }
         if (app.choiceRow("Booklet", names.items, current, n0 + 80)) |c| {
-            next.article = if (c == 0) .none else m.articles.items[c - 1].id;
+            next.article = if (c == 0) .{} else layout.space_list.refTo(layout.model.Article, m.articles.items[c - 1]);
             changed = true;
         }
-        if (imp.article != .none) {
+        if (imp.article.obj != null) {
             const binds = [_][]const u8{ manufacture.Binding.saddle_stitch.label(), manufacture.Binding.cut_and_stack.label() };
             if (app.choiceRow("Binding", &binds, @backingInt(imp.binding), n0 + 81)) |c| {
                 next.binding = @fromBackingInt(@intCast(c));
@@ -447,8 +447,8 @@ fn imposedOf(id: ObjectId, k: usize) ?layout.produce.Imposed {
     }
     // An article's pages (plan 10), by page.
     var pages: []?*const layout.place.Placed = &.{};
-    if (imp.article != .none) {
-        const spaces = m.articlePages(ar, imp.article) catch &.{};
+    if (imp.article.obj != null) {
+        const spaces = m.articlePages(ar, layout.model.refId(imp.article)) catch &.{};
         pages = ar.alloc(?*const layout.place.Placed, spaces.len) catch &.{};
         for (spaces, pages) |sp, *pp| pp.* = if (sp) |si| app.placedOf(.{ .space = si }) else null;
     }
@@ -481,9 +481,9 @@ fn operationEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) !void
         app.actM(app.mergeKey(.{ "operation name", id, k }), .setPlan, .{ id, n }) catch {};
     }
     const pkey = app.mergeKey(.{ "operation process", id, k, m.processes.items.len });
-    if (processChoiceRow(op.process, pkey, n0 + 5)) |pid| {
+    if (processChoiceRow(layout.model.refId(op.process), pkey, n0 + 5)) |pid| {
         const n = planCopy(p);
-        @constCast(n.operations)[k].process = pid;
+        @constCast(n.operations)[k].process = doc.state.model.refFor(layout.model.Process, pid);
         app.actM(pkey, .setPlan, .{ id, n }) catch {};
     }
     if (canvas_grids.numberProp("Passes", @floatFromInt(op.passes), 1, 100, n0 + 6)) |v| {
@@ -491,8 +491,8 @@ fn operationEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) !void
         @constCast(n.operations)[k].passes = @intFromFloat(@round(v));
         app.actM(app.mergeKey(.{ "operation passes", id, k }), .setPlan, .{ id, n }) catch {};
     }
-    if (m.profileById(op.process)) |pr| if (pr.kind() == .print) imposeEditor(id, p, k, n0 + 200);
-    if (m.profileById(op.process)) |pr| if (pr.kind() == .fdm) app.bedEditor(id, p, k, n0 + 200);
+    if (m.profileById(layout.model.refId(op.process))) |pr| if (pr.kind() == .print) imposeEditor(id, p, k, n0 + 200);
+    if (m.profileById(layout.model.refId(op.process))) |pr| if (pr.kind() == .fdm) app.bedEditor(id, p, k, n0 + 200);
     if (opCheckCounts(id, k)) |cc| {
         app.propText("Checked", "{d} failing, {d} marginal · {d} paths", .{ cc.fails, cc.marginal, cc.paths }, n0 + 7);
         // Check by check, those with findings: what they found.
@@ -518,18 +518,18 @@ fn operationEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) !void
                 app.propText(kind.label(), "{d} failing, {d} marginal", .{ fl, mg }, n0 + 80 + ki);
         }
     }
-    const prof = m.profileById(op.process);
+    const prof = m.profileById(layout.model.refId(op.process));
     // Each part's stackup layers: made by it or not, and in what colour.
     var j: usize = 0;
     for (p.parts) |pt| {
-        const pidx = m.panelIndex(pt.panel) orelse continue;
+        const pidx = m.panelIndex(layout.model.refId(pt.panel)) orelse continue;
         const pn = m.panels.items[pidx].*;
-        const mat: ?manufacture.Material = if (m.materialIndex(pt.material)) |mi| m.materials.items[mi].material else null;
+        const mat: ?manufacture.Material = if (m.materialIndex(layout.model.refId(pt.material))) |mi| m.materials.items[mi].material else null;
         const palette: []const manufacture.Finish = if (prof != null and mat != null) try manufacture.results(ar, prof.?.kind(), mat.?) else &.{};
         for (pn.fab.layers) |l| {
             defer j += 1;
             const ti: ?usize = for (op.targets, 0..) |t, x| {
-                if (t.panel == pt.panel and std.mem.eql(u8, t.layer, l.name)) break x;
+                if (t.panel.obj == pt.panel.obj and std.mem.eql(u8, t.layer, l.name)) break x;
             } else null;
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n0 + 10 + j });
             defer row.deinit();
@@ -538,7 +538,7 @@ fn operationEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) !void
             if (app.tcheckbox(@src(), &on, label, .{ .id_extra = n0 + 10 + j })) {
                 const n = planCopy(p);
                 var ts: std.ArrayList(manufacture.Target) = .empty;
-                for (op.targets) |t| if (!(t.panel == pt.panel and std.mem.eql(u8, t.layer, l.name))) try ts.append(ar, t);
+                for (op.targets) |t| if (!(t.panel.obj == pt.panel.obj and std.mem.eql(u8, t.layer, l.name))) try ts.append(ar, t);
                 if (on) {
                     // Its own colour, where the process can give it.
                     const own: ?manufacture.Finish = switch (l.op) {
@@ -625,9 +625,9 @@ pub fn materialProperties(id: ObjectId) void {
     }
     app.heading("Used by", .{}, 20);
     var used: usize = 0;
-    for (m.plans.items, 0..) |pl, k| for (pl.parts) |pt| if (pt.material == id) {
+    for (m.plans.items, 0..) |pl, k| for (pl.parts) |pt| if (layout.model.refId(pt.material) == id) {
         var lb: [160]u8 = undefined;
-        const text = std.fmt.bufPrint(&lb, "{s}: {s}", .{ pl.name, app.panelNameOf(pt.panel) }) catch pl.name;
+        const text = std.fmt.bufPrint(&lb, "{s}: {s}", .{ pl.name, app.panelNameOf(layout.model.refId(pt.panel)) }) catch pl.name;
         app.keyButtonText(@src(), text, app.idArg(pl.id), .{ .expand = .horizontal, .id_extra = 21 + 50 * k + used, .tag = app.listTag("material.plan", text) });
         used += 1;
     };
@@ -687,12 +687,12 @@ pub fn runPlanChecks(id: ObjectId) void {
     var fails: usize = 0;
     var marginal: usize = 0;
     for (plan.operations, 0..) |op, k| {
-        const prof = m.profileById(op.process) orelse continue;
+        const prof = m.profileById(layout.model.refId(op.process)) orelse continue;
         for (plan.parts) |pt| {
-            const panel = m.panelIndex(pt.panel) orelse continue;
+            const panel = m.panelIndex(layout.model.refId(pt.panel)) orelse continue;
             const placed = app.placedOf(.{ .panel = panel }) orelse continue;
             const any = for (op.targets) |t| {
-                if (t.panel == pt.panel) break true;
+                if (t.panel.obj == pt.panel.obj) break true;
             } else false;
             if (!any) continue;
             var report = layout.check.runWith(a, m, panel, placed, app.faceTable(), &doc.check_cache.?, .{ .profile = prof.*, .targets = op.targets, .tolerance = plan.tolerance }) catch continue;
@@ -793,7 +793,7 @@ pub fn makeAsPcb(pi: usize, mask: []const u8) ?ObjectId {
     const Add = struct {
         fn one(ls: *std.ArrayList(layout.model.FabLayer), ts: *std.ArrayList(Mf.Target), panel: ObjectId, l: layout.model.FabLayer, colour: ?Mf.Finish) !void {
             try ls.append(std.heap.smp_allocator, l);
-            try ts.append(std.heap.smp_allocator, .{ .panel = panel, .layer = l.name, .colour = colour });
+            try ts.append(std.heap.smp_allocator, .{ .panel = doc.state.model.refFor(layout.model.Panel, panel), .layer = l.name, .colour = colour });
         }
     };
     Add.one(&layers, &targets, pid, .{ .name = "Board", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = layout.model.measure.mm(1.6), .op = .{ .add = mat_lib.finishes[0] } }, null) catch return null;
@@ -822,8 +822,8 @@ pub fn makeAsPcb(pi: usize, mask: []const u8) ?ObjectId {
     const name = std.fmt.allocPrint(al, "{s} as a PCB", .{doc.state.model.nameOf(m.panels.items[pi])}) catch return null;
     const p: Mf.Plan = .{
         .name = name,
-        .parts = al.dupe(Mf.Part, &.{.{ .panel = pid, .material = mat }}) catch return null,
-        .operations = al.dupe(Mf.Operation, &.{.{ .name = "Board house", .process = house, .targets = targets.items }}) catch return null,
+        .parts = al.dupe(Mf.Part, &.{.{ .panel = doc.state.model.refFor(layout.model.Panel, pid), .material = doc.state.model.refFor(layout.model.manufacture.DocMaterial, mat) }}) catch return null,
+        .operations = al.dupe(Mf.Operation, &.{.{ .name = "Board house", .process = doc.state.model.refFor(layout.model.Process, house), .targets = targets.items }}) catch return null,
     };
     const existing = for (m.plans.items) |x| {
         if (std.mem.eql(u8, x.name, name)) break x.id;
@@ -861,7 +861,7 @@ pub fn writePlanFiles(id: ObjectId) void {
     var steps: usize = 0;
     var failed: ?[]const u8 = null;
     for (plan.parts) |pt| {
-        const panel = m.panelIndex(pt.panel) orelse continue;
+        const panel = m.panelIndex(layout.model.refId(pt.panel)) orelse continue;
         const placed = app.placedOf(.{ .panel = panel }) orelse continue;
         const out = layout.produce.part(a, m, plan, panel, placed, app.faceTable()) catch {
             failed = doc.state.model.nameOf(m.panels.items[panel]);
@@ -1131,18 +1131,18 @@ pub fn manufactureView(v: u8) void {
     for (parts) |pt| {
         const at = app.panelOrigin(pt.panel);
         const part = plan.part(m.panels.items[pt.panel].id) orelse continue;
-        const mat: ?manufacture.Material = if (m.materialIndex(part.material)) |mi| m.materials.items[mi].material else null;
+        const mat: ?manufacture.Material = if (m.materialIndex(layout.model.refId(part.material))) |mi| m.materials.items[mi].material else null;
         const mat_colour: ?layout.model.FabColour = if (mat) |x| (if (x.finishes.len > 0) x.finishes[0] else null) else null;
         // Cutting first, whenever it comes: it shapes the stock without
         // changing its surface; then the rest in the plan's order.
         for ([_]bool{ true, false }) |cutting| for (plan.operations, 0..) |op, k| {
             if (!app.opShown(plan.id, k)) continue;
-            const cuts = if (m.profileById(op.process)) |pr| pr.kind().cuts() else false;
+            const cuts = if (m.profileById(layout.model.refId(op.process))) |pr| pr.kind().cuts() else false;
             if (cuts != cutting) continue;
             // Within an operation, what it cuts away last: holes go
             // through what it adds (a board's pads and silkscreen).
             for ([_]bool{ false, true }) |cut_pass| for (op.targets) |t| {
-                if (t.panel != m.panels.items[pt.panel].id) continue;
+                if (layout.model.refId(t.panel) != m.panels.items[pt.panel].id) continue;
                 for (pt.layers) |l| {
                     if (!std.mem.eql(u8, l.name, t.layer) or l.cut != cut_pass) continue;
                     if (l.cut) {
@@ -1663,7 +1663,7 @@ pub const handlers_manufacture = [_]app.ButtonHandler{
             ops.appendSlice(ar, c.plan.operations) catch return;
             var ob: [32]u8 = undefined;
             const op_name = ar.dupe(u8, doc.state.model.freshName(&ob, .{ .plan = c.id }, "Operation")) catch return;
-            ops.append(ar, .{ .name = op_name, .process = .none }) catch return;
+            ops.append(ar, .{ .name = op_name, .process = .{} }) catch return;
             c.plan.operations = ops.items;
             app.act(.setPlan, .{ c.id, c.plan }) catch {};
         }
@@ -1785,7 +1785,7 @@ pub const handlers_manufacture = [_]app.ButtonHandler{
             const ar = dvui.currentWindow().arena();
             var parts: std.ArrayList(manufacture.Part) = .empty;
             for (m.panels.items, 0..) |pn, pi| if ((pn.fab.layers.len > 0 or mesh_jobs.panelCarriesSolids(pi)) and pn.id != .none and pn.promoted) {
-                parts.append(ar, .{ .panel = pn.id }) catch return;
+                parts.append(ar, .{ .panel = doc.state.model.refFor(layout.model.Panel, pn.id) }) catch return;
             };
             var pb: [32]u8 = undefined;
             const name = m.freshName(&pb, .plans, "Plan");

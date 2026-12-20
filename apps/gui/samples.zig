@@ -369,7 +369,7 @@ pub fn loadDeedsSample() void {
     if (app.act(.addProcess, .{layout.model.process.builtin("Generic office inkjet printer").?})) |printer| {
         if (!app.starter_unfinished) _ = app.act(.addPlan, .{manufacture.Plan{
             .name = "Print the deeds",
-            .operations = &.{.{ .name = "Print", .process = printer, .impose = .{ .sheets = &.{id}, .method = .guillotine, .backs = .long_edge } }},
+            .operations = &.{.{ .name = "Print", .process = doc.state.model.refFor(layout.model.Process, printer), .impose = .{ .sheets = &.{id}, .method = .guillotine, .backs = .long_edge } }},
         }}) catch {};
     } else |_| {}
     doc.state.context = .{ .sheet = id };
@@ -389,7 +389,7 @@ pub fn loadBoardSample() void {
     const style = app.labelStyle() catch return;
     app.starwardFace(style, "Medium");
     const space = doc.state.model.spaces.items[doc.shown_space].id;
-    const pi = app.act(.placePanel, .{"Board", layout.model.Panel{ .space = space, .w = layout.model.measure.mm(500), .h = layout.model.measure.mm(500) }, .{ .x = 420, .y = -500 }}) catch return;
+    const pi = app.act(.placePanel, .{"Board", layout.model.Panel{ .space = doc.state.model.refFor(layout.model.Space, space), .w = layout.model.measure.mm(500), .h = layout.model.measure.mm(500) }, .{ .x = 420, .y = -500 }}) catch return;
     const depth = 64.0;
     const band: []const layout.model.ColourSlot = &.{.{ .name = "band", .color = .{ .r = 0x9a, .g = 0xa5, .b = 0xb1 } }};
     const ink: layout.art.Color = .{ .r = 0x1d, .g = 0x1d, .b = 0x1b };
@@ -490,8 +490,8 @@ pub fn loadBoardSample() void {
     } else null) |printer| {
         if (!app.starter_unfinished) _ = app.act(.addPlan, .{manufacture.Plan{
             .name = "Make the board",
-            .parts = &.{.{ .panel = board_id, .leaves = true }},
-            .operations = &.{.{ .name = "Print", .process = printer, .impose = .{ .panels = &.{board_id}, .join = .overlap } }},
+            .parts = &.{.{ .panel = doc.state.model.refFor(layout.model.Panel, board_id), .leaves = true }},
+            .operations = &.{.{ .name = "Print", .process = doc.state.model.refFor(layout.model.Process, printer), .impose = .{ .panels = &.{board_id}, .join = .overlap } }},
         }}) catch {};
     }
     app.openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
@@ -572,7 +572,7 @@ pub fn loadPiecesSample() void {
     if (app.act(.addProcess, .{layout.model.process.builtin("Generic FDM, 0.4 mm nozzle").?})) |printer| {
         if (!app.starter_unfinished) _ = app.act(.addPlan, .{manufacture.Plan{
             .name = "Print the pieces",
-            .operations = &.{.{ .name = "Print", .process = printer, .bed = .{ .sheets = &ids } }},
+            .operations = &.{.{ .name = "Print", .process = doc.state.model.refFor(layout.model.Process, printer), .bed = .{ .sheets = &ids } }},
         }}) catch {};
     } else |_| {}
     doc.state.context = .{ .sheet = ids[0] };
@@ -621,7 +621,7 @@ pub fn loadRulebookSample() void {
     if (app.act(.addProcess, .{layout.model.process.builtin("Generic office inkjet printer").?})) |printer| {
         if (!app.starter_unfinished) _ = app.act(.addPlan, .{manufacture.Plan{
             .name = "Print the rulebook",
-            .operations = &.{.{ .name = "Print", .process = printer, .impose = .{ .article = id, .media = .{ .name = "A4", .w = 210, .h = 297 }, .landscape = true, .backs = .short_edge } }},
+            .operations = &.{.{ .name = "Print", .process = doc.state.model.refFor(layout.model.Process, printer), .impose = .{ .article = doc.state.model.refFor(layout.model.Article, id), .media = .{ .name = "A4", .w = 210, .h = 297 }, .landscape = true, .backs = .short_edge } }},
         }}) catch {};
     } else |_| {}
     if (m.overviewOf(id)) |ov| {
@@ -1018,7 +1018,7 @@ pub fn sampleWorkArea(v: []const u8) void {
     const f = app.act(.addFrame, .{ @as([]const u8, "Work area"), @as(?geom.Box, .{ .x0 = c[0], .y0 = c[1], .x1 = c[2], .y1 = c[3] }) }) catch return;
     var ids: std.ArrayList(ObjectId) = .empty;
     const cv = doc.state.model.canvasIndex() orelse return;
-    for (doc.state.model.panels.items) |pn| if (pn.space == app.spaceId(cv)) ids.append(doc.state.gpa, pn.id) catch {};
+    for (doc.state.model.panels.items) |pn| if (layout.model.refId(pn.space) == app.spaceId(cv)) ids.append(doc.state.gpa, pn.id) catch {};
     if (ids.items.len > 0) _ = app.act(.moveToSpace, .{ @as([]const ObjectId, ids.items), f }) catch {};
     doc.shown_space = f;
     doc.state.context = .{ .space = f };
@@ -1042,7 +1042,7 @@ pub fn loadColumnsSampleWith(constrained: bool) !void {
     const m = &doc.state.model;
     const space = doc.shown_space;
     const style = try app.labelStyle();
-    const p = try m.placePanel("Panel", .{ .space = m.spaces.items[space].id, .w = layout.model.measure.mm(210), .h = layout.model.measure.mm(150) }, .{ .x = 30, .y = 20 });
+    const p = try m.placePanel("Panel", .{ .space = layout.space_list.refTo(layout.model.Space, m.spaces.items[space]), .w = layout.model.measure.mm(210), .h = layout.model.measure.mm(150) }, .{ .x = 30, .y = 20 });
     var ids: [3]layout.model.ObjectId = undefined;
     for ([_]f64{ 15, 80, 150 }, [_]f64{ 48, 60, 44 }, [_]f64{ 125, 118, 121 }, 0..) |x, w, top, k| {
         var nb: [16]u8 = undefined;
@@ -1213,7 +1213,7 @@ pub fn loadGridFillSample() void {
     const proto = app.act(.addPrototype, .{"Cell", layout.model.TilePrototype{}}) catch return;
     const hex = app.act(.addShapeSketch, .{layout.model.ShapeSketch.hexagon}) catch return;
     const w = side - 1.2;
-    _ = app.act(.addStamp, .{ layout.model.Parent{ .panel = pi }, gi, layout.model.Stamp{ .name = "Cells", .prototype = doc.state.model.protoRef(proto), .role = .hole, .w = w, .h = w * 2 / @sqrt(3.0), .sketch = doc.state.model.refFor(layout.model.SketchItem, doc.state.model.sketches.items[hex].id) } }) catch return;
+    _ = app.act(.addStamp, .{ layout.model.Parent{ .panel = pi }, gi, layout.model.Stamp{ .name = "Cells", .prototype = doc.state.model.protoRef(proto), .role = .hole, .w = w, .h = w * 2 / @sqrt(3.0), .sketch = layout.space_list.refTo(layout.model.SketchItem, doc.state.model.sketches.items[hex]) } }) catch return;
     _ = app.act(.fillGrid, .{ layout.model.Parent{ .panel = pi }, gi, @as(usize, 0) }) catch {};
     doc.state.context = .{ .grid = .{ .parent = .{ .panel = pi }, .index = gi } };
     // GRAVEN_FILL_MARGIN=mm: the fill's margin changed after (corners
@@ -1307,10 +1307,10 @@ pub fn loadHexTilesSample() void {
     const pid = m.panels.items[pi].id;
     _ = app.act(.addPlan, .{Mf.Plan{
         .name = "Print and cut",
-        .parts = &.{.{ .panel = pid, .material = mat }},
+        .parts = &.{.{ .panel = doc.state.model.refFor(layout.model.Panel, pid), .material = doc.state.model.refFor(layout.model.manufacture.DocMaterial, mat) }},
         .operations = &.{
-            .{ .name = "Print", .process = printer, .targets = &.{.{ .panel = pid, .layer = "Print" }} },
-            .{ .name = "Cut", .process = cutter, .targets = &.{.{ .panel = pid, .layer = "Pieces" }}, .tabs = .{ .per_piece = 2, .width = 0.6 } },
+            .{ .name = "Print", .process = doc.state.model.refFor(layout.model.Process, printer), .targets = &.{.{ .panel = doc.state.model.refFor(layout.model.Panel, pid), .layer = "Print" }} },
+            .{ .name = "Cut", .process = doc.state.model.refFor(layout.model.Process, cutter), .targets = &.{.{ .panel = doc.state.model.refFor(layout.model.Panel, pid), .layer = "Pieces" }}, .tabs = .{ .per_piece = 2, .width = 0.6 } },
         },
     }}) catch {};
     doc.hist.snapshot(m) catch {};
@@ -1550,9 +1550,9 @@ pub fn loadEurorackSample() void {
         const pid = m.panels.items[pi_panel].id;
         const plan = app.act(.addPlan, .{Mf.Plan{
             .name = "Cut from card",
-            .parts = &.{.{ .panel = pid, .material = mat }},
+            .parts = &.{.{ .panel = doc.state.model.refFor(layout.model.Panel, pid), .material = doc.state.model.refFor(layout.model.manufacture.DocMaterial, mat) }},
             .operations = &.{
-                .{ .name = "Cut", .process = cutter, .targets = &.{ .{ .panel = pid, .layer = "Plate" }, .{ .panel = pid, .layer = "Holes" } } },
+                .{ .name = "Cut", .process = doc.state.model.refFor(layout.model.Process, cutter), .targets = &.{ .{ .panel = doc.state.model.refFor(layout.model.Panel, pid), .layer = "Plate" }, .{ .panel = doc.state.model.refFor(layout.model.Panel, pid), .layer = "Holes" } } },
             },
         }}) catch return;
         _ = plan;
@@ -1877,7 +1877,7 @@ pub fn loadMoneySample() void {
     if (app.act(.addProcess, .{layout.model.process.builtin("Generic office inkjet printer").?})) |printer| {
         if (!app.starter_unfinished) _ = app.act(.addPlan, .{manufacture.Plan{
             .name = "Print the money",
-            .operations = &.{.{ .name = "Print", .process = printer, .impose = .{ .sheets = &.{id}, .method = .guillotine } }},
+            .operations = &.{.{ .name = "Print", .process = doc.state.model.refFor(layout.model.Process, printer), .impose = .{ .sheets = &.{id}, .method = .guillotine } }},
         }}) catch {};
     } else |_| {}
     doc.state.context = .{ .sheet = id };
