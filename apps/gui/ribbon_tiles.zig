@@ -307,11 +307,21 @@ fn drawKey(tile: *const ui.Tile, r: *const Resolved, st: State) dvui.Rect.Physic
 /// A tile's tooltip: its template's, its variant after its label, or its
 /// element's (its label when it has none), its key after it.
 fn tooltip(r: *const Resolved, e: elements.Element, st: State, rect: dvui.Rect.Physical, id_extra: usize, key: ?[]const u8) void {
-    if (r.tip) |t| {
+    const label = ui_labels.of(e.id) orelse e.label;
+    // The element's own tip first; a template's (a constraint's "{}:
+    // constrain the selection") only where it has none.
+    if (e.tip.len == 0) if (r.tip) |t| {
         var tb: [160]u8 = undefined;
-        const text = ui_labels.fill(&tb, ui_labels.of(t.id) orelse t.label, .{ui_labels.of(e.id) orelse e.label});
-        dvui.tooltip(@src(), .{ .active_rect = rect }, "{s}", .{text}, .{ .id_extra = id_extra });
-    } else if (st.detail) |v| {
-        dvui.tooltip(@src(), .{ .active_rect = rect }, "{s}: {s}", .{ ui_labels.of(e.id) orelse e.label, v }, .{ .id_extra = id_extra });
-    } else app.elementTipFor(@src(), rect, e, st.alt_tip, id_extra, key);
+        const text = ui_labels.fill(&tb, ui_labels.of(t.id) orelse t.label, .{label});
+        const parts = app.tipParts(text, label);
+        return app.richTip(@src(), rect, parts.name, key, parts.what, null, id_extra);
+    };
+    if (st.detail) |v| {
+        // A key with variants: what it does, then the one it places now.
+        const parts = app.tipParts(if (e.tip.len > 0) ui_labels.tipOf(e, st.alt_tip) else label, label);
+        var nb: [160]u8 = undefined;
+        const note = std.fmt.bufPrint(&nb, "Now: {s}", .{v}) catch v;
+        return app.richTip(@src(), rect, parts.name, key, parts.what, note, id_extra);
+    }
+    app.elementTipFor(@src(), rect, e, st.alt_tip, id_extra, key);
 }
