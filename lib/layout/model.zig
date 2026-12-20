@@ -830,7 +830,6 @@ pub const TilePrototype = struct {
 };
 
 pub const Tile = struct {
-    pub const _fields = .{ .legacy_prototype = .unsaved };
     id: ObjectId = .none,
     /// The visible name, unique within its panel (K23, ENTER).
     designator: []const u8,
@@ -850,14 +849,6 @@ pub const Tile = struct {
     /// The build sheet row it was made from, if a build sheet made it
     /// (see `SheetBuild`): kept in step with that row by `syncBuildSheets`.
     made: ?TileMade = null,
-
-    /// A file from before 20 Dec: its prototype's ID, made a reference
-    /// once every entry is read (`Model.refsFromLegacy`).
-    legacy_prototype: PrototypeId = .none,
-
-    pub fn _upgrade(t: *Tile, old: *const space_list_.gom.serial.Old) !void {
-        t.legacy_prototype = sheet_model_.LegendSheet.legacyId(old.get("prototype"));
-    }
 
     /// Its prototype's ID (none: the document's first, see `addTile`).
     pub fn protoId(t: Tile) PrototypeId {
@@ -4204,6 +4195,14 @@ pub fn isRootField(comptime fname: []const u8) bool {
 /// (20 Dec); its lists' items are objects of their own.
 pub const DocumentRoot = RootOf(Model);
 
+/// The ID of what item or space reference `r` refers to (none for none):
+/// for code still working by ID (step 3, 20 Dec).
+pub fn refId(r: anytype) ObjectId {
+    const T = space_list_.DataOfRef(@TypeOf(r));
+    const p = space_list_.deref(T, r) orelse return .none;
+    return p.id;
+}
+
 fn RootOf(comptime M: type) type {
     @setEvalBranchQuota(100_000);
     const s = @typeInfo(M).@"struct";
@@ -4403,6 +4402,20 @@ pub const Model = struct {
     }
 
     /// Prototype `id`, which must be one of the document's.
+    /// A reference to the `T` (a list's item or a space's data) with ID
+    /// `id` (none: none, or no such one).
+    pub fn refFor(m: *const Model, comptime T: type, id: ObjectId) space_list_.RefOf(T) {
+        if (id == .none) return .{};
+        inline for (@typeInfo(Model).@"struct".field_names) |f| {
+            const F = @FieldType(Model, f);
+            if (comptime @typeInfo(F) == .@"struct" and @hasField(F, "items") and @typeInfo(@FieldType(F, "items")).pointer.child == *T) {
+                for (@field(m.*, f).items) |p| if (p.id == id) return space_list_.refTo(T, p);
+                return .{};
+            }
+        }
+        @compileError("no model list of " ++ @typeName(T));
+    }
+
     /// A reference to prototype `id` (none: none, or no such one).
     pub fn protoRef(m: *const Model, id: PrototypeId) space_list_.RefOf(TilePrototype) {
         if (id == .none) return .{};
@@ -9218,15 +9231,6 @@ pub const Model = struct {
 
     /// Whether model list `fname` holds pointers into objects.
     /// The document's own saved fields (`DocumentRoot`).
-    /// References a file from before them held as IDs, made references
-    /// (after reading every entry).
-    pub fn refsFromLegacy(m: *Model) void {
-        for (m.tiles.items) |t| if (t.prototype.obj == null and t.legacy_prototype != .none) {
-            t.prototype = m.protoRef(t.legacy_prototype);
-            t.legacy_prototype = .none;
-        };
-    }
-
     pub fn rootFields(m: *const Model) DocumentRoot {
         var r: DocumentRoot = undefined;
         inline for (@typeInfo(DocumentRoot).@"struct".field_names) |f| @field(r, f) = @field(m.*, f);

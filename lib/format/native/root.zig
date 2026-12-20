@@ -620,7 +620,6 @@ pub fn decodeModelBlock(gpa: Allocator, b: Block) Error!model.Model {
 /// hold made again, older files' tables brought up to date.
 fn finishDecoded(m: *model.Model) Error!void {
     m.revision = 0;
-    m.refsFromLegacy();
     // What is not written (`_saved`) made again: sketches', arrays'
     // and panels' groups' member lists, from their members; sketch
     // panels' ink.
@@ -918,6 +917,26 @@ pub fn decodeParts(gpa: Allocator, parts: []const PartIn) Error!model.Model {
     m.kept_parts = kept.items;
     if (!made_document) return error.NoModel;
     try later.resolve(numbered.items);
+    // Fields that held an ID in an older file and are references now: by
+    // the class referred to and the ID, among the entries' objects.
+    if (later.ids.items.len > 0) {
+        const Key = struct { t: space_list.TypeId, id: u128 };
+        var by_id: std.AutoHashMapUnmanaged(Key, *space_list.Header) = .empty;
+        defer by_id.deinit(gpa);
+        inline for (@typeInfo(model.Model).@"struct".field_names) |fname| {
+            if (comptime topList(fname) and model.Model.adopted(fname) and @hasField(ListItem(fname), "id")) {
+                for (@field(m, fname).items) |p| {
+                    const h = space_list.objectOfData(ListItem(fname), p);
+                    try by_id.put(gpa, .{ .t = h.type, .id = @intFromEnum(p.id) }, h);
+                }
+            }
+        }
+        later.resolveIds(&by_id, struct {
+            fn find(map: *const std.AutoHashMapUnmanaged(Key, *space_list.Header), t: space_list.TypeId, id: u128) ?*space_list.Header {
+                return map.get(.{ .t = t, .id = id });
+            }
+        }.find);
+    }
     try finishDecoded(&m);
     return m;
 }
