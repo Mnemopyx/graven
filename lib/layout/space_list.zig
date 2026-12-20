@@ -154,6 +154,7 @@ pub const child_classes = .{
     ItemClass(model.TileRegion, "Track"),
     ItemClass(model.CanvasTable, "Table"),
     ItemClass(model.GridInstance, "GridInstance"),
+    ItemClass(model.Layer, "Layer"),
 };
 
 /// The child class whose data is `T`, if one's is.

@@ -126,7 +126,7 @@ pub const testing_api = struct {
         return app.divider_menu != null;
     }
     /// The shown space's layers, bottom first.
-    pub fn shownLayers() []const layout.model.Layer {
+    pub fn shownLayers() []const *layout.model.Layer {
         if (doc.shown_space >= doc.state.model.spaces.items.len) return &.{};
         return doc.state.model.spaces.items[doc.shown_space].layers.items;
     }

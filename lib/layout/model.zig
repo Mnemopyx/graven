@@ -2156,7 +2156,7 @@ pub const Space = struct {
     /// `views`, the name the file and the op log know.)
     views: std.ArrayList(Inset) = .empty,
     /// Its layers, bottom first. There is always one at least.
-    layers: std.ArrayList(Layer) = .empty,
+    layers: space_list_.Children(Layer) = .empty,
     /// The layer an object with no layer of its own (`.none`) is on; the
     /// space's loose objects are on it.
     base_layer: ObjectId = .none,
@@ -4824,7 +4824,7 @@ pub const Model = struct {
         const gpa = m.arena.child_allocator;
         for (m.spaces.items) |sp| {
             try give(gpa, &seen, &sp.id, &gave);
-            for (sp.layers.items) |*l| try give(gpa, &seen, &l.id, &gave);
+            for (sp.layers.items) |l| try give(gpa, &seen, &l.id, &gave);
             inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
                 if (comptime isItemList(ftype)) {
                     for (@field(sp, fname).items) |*it_| {
@@ -5113,7 +5113,7 @@ pub const Model = struct {
         }.g;
         for (m.spaces.items) |sp| {
             try one(ctx, sp);
-            for (sp.layers.items) |*l| try one(ctx, l);
+            for (sp.layers.items) |l| try one(ctx, l);
             inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
                 if (comptime isItemList(ftype)) {
                     for (@field(sp, fname).items) |*it_| {
@@ -5218,7 +5218,7 @@ pub const Model = struct {
             for (0..seq.len()) |i| {
                 const want = seq.at(@intCast(i));
                 for (sp.layers.items[at..], at..) |l, k| if (l.id == want) {
-                    std.mem.swap(Layer, &sp.layers.items[at], &sp.layers.items[k]);
+                    std.mem.swap(*Layer, &sp.layers.items[at], &sp.layers.items[k]);
                     at += 1;
                     break;
                 };
@@ -6644,7 +6644,7 @@ pub const Model = struct {
     fn addBaseLayer(m: *Model, space: usize) Error!void {
         const id = m.newId();
         try m.spaces.items[space].layers.append(m.a(), .{ .id = id });
-        try m.nameItem(&m.spaces.items[space].layers.items[m.spaces.items[space].layers.items.len - 1], "Layer1");
+        try m.nameItem(m.spaces.items[space].layers.items[m.spaces.items[space].layers.items.len - 1], "Layer1");
         m.spaces.items[space].base_layer = id;
     }
 
@@ -6717,7 +6717,7 @@ pub const Model = struct {
         if (to >= list.len) return index;
         if (m.logic.s.spaceOfLayer(list[index].id) != null)
             m.logic.s.moveLayer(m.a(), list[index].id, @intCast(to)) catch |e| return logicFailed(e);
-        std.mem.swap(Layer, &list[index], &list[to]);
+        std.mem.swap(*Layer, &list[index], &list[to]);
         m.revision += 1;
         return to;
     }
