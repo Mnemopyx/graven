@@ -87,16 +87,30 @@ const Look = struct {
     format: ?layout.sheet.formats.Resolved = null,
 };
 
-fn cellLook(sh: *const layout.model.LegendSheet, r: usize, c: usize) Look {
+fn cellLook(si: usize, sh: *const layout.model.LegendSheet, r: usize, c: usize) Look {
     const st = &sh.style;
     if (st.props.items.len == 0 and st.inherited.len == 0) return .{};
-    return .{
+    var look: Look = .{
         .fill = if (st.colour(r, c, "fill")) |v| style_props.screenColour(v) else null,
         .ink = if (st.colour(r, c, "ink")) |v| style_props.screenColour(v) else null,
         .bold = st.bold(r, c),
         .al = st.alignment(r, c),
         .format = if (st.formatted(r, c)) st.resolved(r, c) else null,
     };
+    // The Colour format (Mnemopyx, 2026-12-20): the colour the value
+    // names (a CSS name or a code, a formula's result too) is the cell's
+    // background, its ink black or white, whichever reads.
+    if (look.format) |f| if (f.format == .colour) {
+        var fb: [64]u8 = undefined;
+        const v = formulaShown(si, r, c, &fb) orelse sh.gridCell(r, c);
+        if (layout.colour.parseNamed(v)) |cv| {
+            look.fill = style_props.screenColour(cv);
+            const rgb = cv.toSrgb();
+            const lum = 0.2126 * @as(f64, @floatFromInt(rgb.r)) + 0.7152 * @as(f64, @floatFromInt(rgb.g)) + 0.0722 * @as(f64, @floatFromInt(rgb.b));
+            look.ink = if (lum > 140) .{ .r = 0, .g = 0, .b = 0 } else .{ .r = 0xff, .g = 0xff, .b = 0xff };
+        }
+    };
+    return look;
 }
 
 /// A label's place across its cell: the style's, else `default`.
@@ -907,7 +921,7 @@ pub fn sheetView(v: u8) void {
         defer dvui.clipSet(prev);
         for (pn.r0..pn.r1 + 1) |r| for (pn.c0..pn.c1 + 1) |c| {
             const cr = cellRect(&geo, pn.sc, ox, oy, s, r, c, 1, 1);
-            const look = cellLook(sh, r, c);
+            const look = cellLook(si, sh, r, c);
             const is_shown = if (shown_col) |sc| c == sc else false;
             const fill = if (is_shown) cell_fill.lerp(focus, if (r == 0) 0.3 else 0.06) else look.fill orelse cell_fill;
             cr.fill(.{}, .{ .color = .{ .color = fill } });
@@ -927,13 +941,13 @@ pub fn sheetView(v: u8) void {
                     var sb: [64]u8 = undefined;
                     const t = doc.state.model.sheetSpillShown(si, r, c, &sb) orelse continue;
                     const cr = cellRect(&geo, pn.sc, ox, oy, s, r, c, 1, 1);
-                    const look = cellLook(sh, r, c);
+                    const look = cellLook(si, sh, r, c);
                     const right = numeric(sh.gridFormat(c), t);
                     drawText(cell_font, t, cr, s, gx(look.al, if (right) 1 else 0), cr, look.ink orelse cell_ink);
                     continue;
                 }
                 const cr = cellRect(&geo, pn.sc, ox, oy, s, r, c, 1, 1);
-                const look = cellLook(sh, r, c);
+                const look = cellLook(si, sh, r, c);
                 const font = if (look.bold) cell_font.withWeight(.bold) else cell_font;
                 const unused = r == 0 and c > 0 and std.mem.indexOfScalar(usize, bad_cols.items, c - 1) != null;
                 const ink: dvui.Color = if ((c == 0 and missing) or unused) app.colors.overflow else look.ink orelse cell_ink;
@@ -946,7 +960,7 @@ pub fn sheetView(v: u8) void {
         while (mi.next()) |g| {
             if (g.row > pn.r1 or g.row + g.rows <= pn.r0 or g.col > pn.c1 or g.col + g.cols <= pn.c0) continue;
             const rr = cellRect(&geo, pn.sc, ox, oy, s, g.row, g.col, g.rows, g.cols);
-            const look = cellLook(sh, g.row, g.col);
+            const look = cellLook(si, sh, g.row, g.col);
             rr.fill(.{}, .{ .color = .{ .color = look.fill orelse cell_fill } });
             line(rr.x + rr.w, rr.y, rr.x + rr.w, rr.y + rr.h, s, cell_rule);
             line(rr.x, rr.y + rr.h, rr.x + rr.w, rr.y + rr.h, s, cell_rule);
@@ -1126,6 +1140,7 @@ fn cellContent(si: usize, sh: *const layout.model.LegendSheet, r: usize, c: usiz
                 return;
             }
         }
+        if (look.format) |f| if (f.format == .colour and !f.label) return;
         var fb: [64]u8 = undefined;
         const shown = if (ms.kind == .reference or ms.kind == .colour) null else formulaShown(si, r, c, &fb);
         const fault = if (shown) |f| f.len > 0 and f[0] == '#' else false;
@@ -1133,7 +1148,7 @@ fn cellContent(si: usize, sh: *const layout.model.LegendSheet, r: usize, c: usiz
         const raw = shown orelse text;
         const right = numeric(ms, raw);
         // In its number format (a number shown so; Text shows as typed).
-        const fmt_ = if (look.format) |f| (if (f.format == .general or f.format == .text) null else f) else null;
+        const fmt_ = if (look.format) |f| (if (f.format == .general or f.format == .text or f.format == .colour) null else f) else null;
         const t = if (fmt_) |f| (if (std.fmt.parseFloat(f64, std.mem.trim(u8, raw, " "))) |x| layout.sheet.numfmt.show(&db, x, f) else |_| raw) else raw;
         if (!right and geo != null) return spill(font, t, cr, s, look, if (ok and !fault) ink else app.colors.overflow, sh, r, c, geo.?, scroll, ox, oy, c_last);
         drawText(font, t, cr, s, gx(look.al, if (right) 1 else 0), cr, if (ok and !fault) ink else app.colors.overflow);

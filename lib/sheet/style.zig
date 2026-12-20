@@ -126,7 +126,7 @@ pub const known = [_]Known{
     .{ .key = "ink", .kind = .colour, .about = "the cell's text" },
     .{ .key = "weight", .kind = .weight, .about = "the text's weight" },
     .{ .key = "align", .kind = .alignment, .about = "the text's place across the cell" },
-    .{ .key = "format", .kind = .format, .about = "how a value shows: general, number, currency, percent, scientific, date or text (formats.json); its settings are keys of their own, format.decimals …" },
+    .{ .key = "format", .kind = .format, .about = "how a value shows: general, number, currency, percent, scientific, date, text or colour (formats.json); its settings are keys of their own, format.decimals …" },
     .{ .key = "width", .kind = .size, .about = "a column's width, in points" },
     .{ .key = "height", .kind = .size, .about = "a row's height, in points" },
     .{ .key = "outline.h", .kind = .line, .about = "the horizontal lines between cells: on row n, the line above grid row n (each line once, shared by the cells either side); on a column, every such line across it" },

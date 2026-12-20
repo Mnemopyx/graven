@@ -11,7 +11,7 @@ const Resolved = formats.Resolved;
 /// `x` shown in format `r` (its settings resolved).
 pub fn show(buf: []u8, x: f64, r: Resolved) []const u8 {
     return switch (r.format) {
-        .general, .text => std.fmt.bufPrint(buf, "{d}", .{x}) catch "",
+        .general, .text, .colour => std.fmt.bufPrint(buf, "{d}", .{x}) catch "",
         .number => signed(buf, x, "", r.decimals, "", r.thousands, r.negatives),
         .currency => if (r.symbol_after and r.symbol.len > 0) blk: {
             var pb: [16]u8 = undefined;

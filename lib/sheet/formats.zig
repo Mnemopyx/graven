@@ -15,7 +15,7 @@ pub const schema_json = @embedFile("formats.json");
 
 /// The built-in formats (an extension's later: unknown names read as
 /// general).
-pub const Format = enum { general, number, currency, percent, scientific, date, text };
+pub const Format = enum { general, number, currency, percent, scientific, date, text, colour };
 
 pub const Setting = struct { key: []const u8, default: []const u8 };
 
@@ -87,6 +87,8 @@ pub const Resolved = struct {
     /// The currency's sign after the amount (1.234,50 €), not before.
     symbol_after: bool = false,
     pattern: DatePattern = .iso,
+    /// Colour: the value written over the colour it names.
+    label: bool = true,
 };
 
 /// Format `f` with its settings read by `get` (a setting's value as the
@@ -110,6 +112,7 @@ pub fn resolve(f: Format, ctx: anytype, comptime get: fn (@TypeOf(ctx), []const 
     r.symbol = if (std.mem.eql(u8, sym, "none")) "" else sym;
     r.symbol_after = std.mem.eql(u8, S.val(d, ctx, "placement"), "after");
     const p = S.val(d, ctx, "pattern");
+    r.label = !isNo(S.val(d, ctx, "label"));
     r.pattern = if (std.mem.eql(u8, p, "m/d/yyyy")) .us else if (std.mem.eql(u8, p, "d/m/yyyy")) .eu else if (std.mem.eql(u8, p, "d mmm yyyy")) .long else .iso;
     return r;
 }
@@ -121,6 +124,7 @@ pub fn settingText(r: Resolved, key: []const u8, buf: []u8) []const u8 {
     if (std.mem.eql(u8, key, "negatives")) return if (r.negatives == .parentheses) "(1)" else "-1";
     if (std.mem.eql(u8, key, "symbol")) return if (r.symbol.len == 0) "none" else r.symbol;
     if (std.mem.eql(u8, key, "placement")) return if (r.symbol_after) "after" else "before";
+    if (std.mem.eql(u8, key, "label")) return writeFlag(r.label);
     if (std.mem.eql(u8, key, "pattern")) return switch (r.pattern) {
         .iso => "yyyy-mm-dd",
         .us => "m/d/yyyy",
@@ -140,7 +144,8 @@ pub fn writeFlag(on: bool) []const u8 {
 }
 
 test "formats: declared once, settings with defaults" {
-    try std.testing.expect(defs().len >= 7);
+    try std.testing.expect(defs().len >= 8);
+    try std.testing.expectEqual(Format.colour, byName("colour").?);
     const n = def(.number);
     try std.testing.expectEqualStrings("Number", n.title);
     const none = struct {
