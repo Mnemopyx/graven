@@ -337,7 +337,7 @@ pub fn panelEditHeader() void {
         leavePanelEdit();
         return;
     }
-    const panel = doc.state.model.panels.items[p.panel];
+    const panel = doc.state.model.panels.items[p.panel].*;
     app.headingAs("panel.editing", "Editing {s}", .{doc.state.model.nameOf(panel)}, 7000);
     const arena = dvui.currentWindow().arena();
     if (panel.grids.items.len == 0) {

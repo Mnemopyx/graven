@@ -145,7 +145,7 @@ pub fn partPad() void {
         app.tell("Pad: choose a panel (its outline is padded) or a sketch on a face. ");
         return;
     };
-    const pn = m.panels.items[pi];
+    const pn = m.panels.items[pi].*;
     if (!pn.promoted) {
         app.tell("Pad: only a panel has depth: promote the shape first (P). ");
         return;
@@ -183,7 +183,7 @@ pub fn partRoundEdges(chamfer: bool) void {
         app.tell(if (chamfer) "Chamfer: choose a panel: the edges round its top face are bevelled. " else "Fillet: choose a panel: the edges round its top face are rounded. ");
         return;
     };
-    const pn = m.panels.items[pi];
+    const pn = m.panels.items[pi].*;
     if (!pn.promoted) {
         app.tell("Only a panel has depth: promote the shape first (P), then pad it (E). ");
         return;

@@ -2519,7 +2519,7 @@ pub fn panelOrigin(pi: usize) geom.Point {
     if (doc.state.moving) |mv| if (mv.panel == pi) {
         // Its origin on the grid when snapping; else wherever it is taken.
         // Or its edges and centre on another object's or a line.
-        const p = doc.state.model.panels.items[pi];
+        const p = doc.state.model.panels.items[pi].*;
         const sh = canvas_snap.snapMove(.{ .x0 = o.x, .y0 = o.y, .x1 = o.x + p.w, .y1 = o.y + p.h }, mv.at.x - mv.start.x, mv.at.y - mv.start.y, 0, 0, &.{p.id});
         const sx = sh.x;
         const sy = sh.y;
@@ -2529,7 +2529,7 @@ pub fn panelOrigin(pi: usize) geom.Point {
 }
 
 pub fn panelBox(pi: usize) geom.Box {
-    const p = doc.state.model.panels.items[pi];
+    const p = doc.state.model.panels.items[pi].*;
     const o = panelOrigin(pi);
     return .{ .x0 = o.x, .y0 = o.y, .x1 = o.x + p.w, .y1 = o.y + p.h };
 }
@@ -9199,7 +9199,7 @@ pub fn checkTarget() ?usize {
         else => return null,
     };
     if (pi >= doc.state.model.panels.items.len) return null;
-    const p = doc.state.model.panels.items[pi];
+    const p = doc.state.model.panels.items[pi].*;
     if (doc.state.model.processOf(pi) == null or p.fab.layers.len == 0) return null;
     return pi;
 }
@@ -12094,7 +12094,7 @@ const handlers_sketch = [_]ButtonHandler{
     handler("sketch-panel.edit-its-sketch", struct {
         fn f(_: i32) void {
             const pi = contextPanel() orelse return;
-            const pn = doc.state.model.panels.items[pi];
+            const pn = doc.state.model.panels.items[pi].*;
             const si = doc.state.model.sketchIndex(pn.sketch) orelse return;
             sketch_session.enterSketchAt(si, doc.state.model.spaceOf(pi), pn.sketch_at);
             doc.state.context = .{ .panel = pi };
@@ -12627,7 +12627,7 @@ fn worksheetProperties() !void {
 fn panelMargins(pi: usize) !void {
     const saved_group = pushGroup("panel.margins");
     defer popGroup(saved_group);
-    const panel = doc.state.model.panels.items[pi];
+    const panel = doc.state.model.panels.items[pi].*;
     heading("Margins", .{}, 10);
     var m = panel.margins;
     var changed = false;
@@ -12693,7 +12693,7 @@ const wrap_names = [_][]const u8{ "Not at all", "Round its bounds", "Round its o
 fn shapedContainerProperties(pi: usize) void {
     const saved_group = pushGroup("panel.shape");
     defer popGroup(saved_group);
-    const panel = doc.state.model.panels.items[pi];
+    const panel = doc.state.model.panels.items[pi].*;
     const sk = if (panel.construction) |*c| c else return;
     const obj = panel.object orelse return;
     const g = sk.groups.get(obj) catch return;
@@ -12796,7 +12796,7 @@ fn properties() !void {
         },
         .table => |t| browser_pane.canvasTableProperties(t.parent, t.id),
         .panel => |pi| {
-            const panel = doc.state.model.panels.items[pi];
+            const panel = doc.state.model.panels.items[pi].*;
             if (textProp("Name", doc.state.model.nameOf(panel), 1)) |name| actM(mergeKey(.{ "panel name", pi }), .renamePanel, .{ pi, name }) catch {};
             // Typed exactly: where it sits (bottom left, mm) and, for a
             // rectangle, how big it is.
@@ -15323,7 +15323,7 @@ pub fn refreshProblems() void {
                     .panel => |q| q,
                     .space => continue,
                 };
-                const panel = doc.state.model.panels.items[pn];
+                const panel = doc.state.model.panels.items[pn].*;
                 const fi: usize = @intFromFloat(iss.amount);
                 if (fi >= panel.folds.len) continue;
                 var areas: std.ArrayList(ProblemArea) = .empty;
@@ -16123,7 +16123,7 @@ pub fn guideSpaceDraw(area: dvui.Rect.Physical, space: usize) void {
         .press => return,
     };
     const pi = panelByName(panel_name) orelse return;
-    const pn = doc.state.model.panels.items[pi];
+    const pn = doc.state.model.panels.items[pi].*;
     if (doc.state.model.spaceIndex(pn.space) != space) return;
     const o = doc.state.model.posOf(pn);
     const phase: f32 = @floatCast(@as(f64, @floatFromInt(@mod(dvui.frameTimeNS(), 2 * std.time.ns_per_s))) / @as(f64, std.time.ns_per_s));

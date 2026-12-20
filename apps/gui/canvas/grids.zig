@@ -250,7 +250,7 @@ pub fn numberProp(name: []const u8, value: f64, min: f64, max: f64, n: usize) ?f
 pub fn panelGrids(pi: usize) !void {
     const saved_group = app.pushGroup("panel.grids");
     defer app.popGroup(saved_group);
-    const panel = doc.state.model.panels.items[pi];
+    const panel = doc.state.model.panels.items[pi].*;
     app.heading("Grids", .{}, 300);
     for (panel.grids.items, 0..) |g, gi| {
         app.keyButtonText(@src(), doc.state.model.nameOf(g), @intCast(gi), .{ .expand = .horizontal, .id_extra = 301 + gi, .tag = app.listTag("panel.grids", doc.state.model.nameOf(g)) });
@@ -711,7 +711,7 @@ pub const handlers = [_]app.ButtonHandler{
     app.handler("panel.grids.add-grid", struct {
         fn f(_: i32) void {
             const pi = app.contextPanel() orelse return;
-            const panel = doc.state.model.panels.items[pi];
+            const panel = doc.state.model.panels.items[pi].*;
             // Points 13 mm apart filling the ink area, from its top-left.
             const step: f64 = 13.0;
             const inner_w = panel.w - panel.margins.left - panel.margins.right;

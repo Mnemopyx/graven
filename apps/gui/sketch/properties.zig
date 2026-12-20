@@ -863,7 +863,7 @@ pub fn sketchDefProperties(index: usize) void {
 pub fn sketchPanelProperties(pi: usize) void {
     const saved_group = app.pushGroup("sketch-panel");
     defer app.popGroup(saved_group);
-    const pn = doc.state.model.panels.items[pi];
+    const pn = doc.state.model.panels.items[pi].*;
     const si = doc.state.model.sketchIndex(pn.sketch) orelse return;
     app.propText("Outline from", "{s}", .{doc.state.model.nameOf(doc.state.model.sketches.items[si])}, 70);
     // Which of the sketch's drawings it carries.

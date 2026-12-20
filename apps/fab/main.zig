@@ -101,7 +101,7 @@ fn document(init: std.process.Init, doc_path: []const u8, out_path: []const u8, 
         var failed = false;
         for (mp.parts) |pt| {
             const pi = m.panelIndex(pt.panel) orelse continue;
-            if (only) |w| if (!std.mem.eql(u8, m.nameOf(&m.panels.items[pi]), w)) continue;
+            if (only) |w| if (!std.mem.eql(u8, m.nameOf(m.panels.items[pi]), w)) continue;
             if (!try onePart(gpa, m, pi, out_path, &labels, faces, mp)) failed = true;
         }
         if (failed) std.process.exit(1);
@@ -121,7 +121,7 @@ fn document(init: std.process.Init, doc_path: []const u8, out_path: []const u8, 
     const stem = out_path[0 .. out_path.len - ext.len];
     var failed = false;
     for (chosen.items) |pi| {
-        const path = if (chosen.items.len == 1) out_path else try std.fmt.allocPrint(arena, "{s}-{s}{s}", .{ stem, m.nameOf(&m.panels.items[pi]), if (ext.len > 0) ext else ".step" });
+        const path = if (chosen.items.len == 1) out_path else try std.fmt.allocPrint(arena, "{s}-{s}{s}", .{ stem, m.nameOf(m.panels.items[pi]), if (ext.len > 0) ext else ".step" });
         if (!try onePart(gpa, m, pi, path, &labels, faces, null)) failed = true;
     }
     if (failed) std.process.exit(1);
@@ -143,7 +143,7 @@ fn onePart(gpa: std.mem.Allocator, m: *layout.Model, panel: usize, path_or_dir: 
     var clock = fab.Clock.start();
     var total = fab.Clock.start();
 
-    const name = m.nameOf(&m.panels.items[panel]);
+    const name = m.nameOf(m.panels.items[panel]);
     std.debug.print("{s}: {d} layers, {d} steps\n", .{ name, stack.layers.len, p.steps.len });
     const layer_h: f64 = if (m.processOf(panel)) |pr| pr.limits().layer orelse 0 else 0;
     for (p.off_layers) |li| std.debug.print("  flag: {s}: depth not a whole number of {d} mm layers\n", .{ names[li], layer_h });

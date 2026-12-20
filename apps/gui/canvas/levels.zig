@@ -239,7 +239,7 @@ fn levelFirstChild(c: app.Context) ?app.Context {
         },
         .panel => |pi| {
             if (pi >= doc.state.model.panels.items.len) return null;
-            const p = doc.state.model.panels.items[pi];
+            const p = doc.state.model.panels.items[pi].*;
             if (p.regions.items.len > 0) return .{ .region = .{ .parent = .{ .panel = pi }, .region = 0 } };
             if (p.grids.items.len > 0) return .{ .grid = .{ .parent = .{ .panel = pi }, .index = 0 } };
             if (p.art.items.len > 0) return .{ .art = .{ .panel = pi, .index = 0 } };

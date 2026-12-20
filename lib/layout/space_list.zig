@@ -97,6 +97,7 @@ pub fn ItemClass(comptime T: type, comptime name: []const u8) type {
 /// with its class.
 pub const item_lists = .{
     .{ "generators", ItemClass(model.Generator, "TileSequenceBuilder") },
+    .{ "panels", ItemClass(model.Panel, "Panel") },
     .{ "tiles", ItemClass(model.Tile, "Tile") },
     .{ "styles", ItemClass(model.TextStyle, "TextStyle") },
     .{ "colours", ItemClass(model.DocColour, "Colour") },

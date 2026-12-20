@@ -280,6 +280,8 @@ pub fn reflect(s: *std.json.Stringify, v: anytype, depth: u32) Writer.Error!void
         .array => try slice(s, &v, depth),
         .pointer => |p| switch (p.size) {
             .slice => if (p.child == u8) try s.write(v) else try slice(s, v, depth),
+            // A model list's item, held in its GOM object: the item, by value.
+            .one => if (comptime @import("space_list.zig").isObjectData(p.child)) try reflect(s, v.*, depth) else try s.write(null),
             else => try s.write(null),
         },
         .@"struct" => |st| {

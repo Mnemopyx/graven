@@ -243,7 +243,7 @@ fn shapeOf(m: *const Model, loc: Loc, vertical: bool) Shape {
     }.f;
     // A panel, or the panel holding line art (nothing else is found by
     // `holder` in the panels).
-    const p: *model.Panel = if (loc.kind == .panel or loc.kind == .art) &m.panels.items[loc.holder] else undefined;
+    const p: *model.Panel = if (loc.kind == .panel or loc.kind == .art) m.panels.items[loc.holder] else undefined;
     return switch (loc.kind) {
         // A shape is resized only where its parameters size it.
         .panel => pick(p.box(m.posOf(p)), p.holds, vertical, p.construction == null or model.Model.shapeSized(p.*)),
@@ -301,7 +301,7 @@ fn place(m: *Model, loc: Loc, vertical: bool, o: f64, s: f64) void {
     const lo = o - sh.f * s;
     // A panel, or the panel holding line art (nothing else is found by
     // `holder` in the panels).
-    const p: *model.Panel = if (loc.kind == .panel or loc.kind == .art) &m.panels.items[loc.holder] else undefined;
+    const p: *model.Panel = if (loc.kind == .panel or loc.kind == .art) m.panels.items[loc.holder] else undefined;
     switch (loc.kind) {
         // A shape (its outline its own construction's): moved with it,
         // and sized by its parameters; what is solved to within a
@@ -311,7 +311,7 @@ fn place(m: *Model, loc: Loc, vertical: bool, o: f64, s: f64) void {
             const at = if (vertical) m.posOf(p).y else m.posOf(p).x;
             const size = if (vertical) p.h else p.w;
             if (@abs(s - size) > 1e-9) m.setShapeParam(pi, if (vertical) "h" else "w", s) catch {};
-            const q = &m.panels.items[pi];
+            const q = m.panels.items[pi];
             const now = if (vertical) m.posOf(q).y else m.posOf(q).x;
             const d = lo - now;
             if (@abs(lo - at) > 1e-9 and @abs(d) > 0) {
@@ -438,7 +438,7 @@ fn parentFeature(m: *const Model, parent: Parent, f: Feature) ?f64 {
     switch (parent) {
         .space => |si| bound = space_bound(m, si),
         .panel => |pi| {
-            const p = m.panels.items[pi];
+            const p = m.panels.items[pi].*;
             bound = .{ .x0 = 0, .y0 = 0, .x1 = p.w, .y1 = p.h };
             holds = p.holds;
         },
@@ -1276,7 +1276,7 @@ test "peers: an equal pair made is a set, the first chosen setting the size" {
     _ = try h.do(&m, .addConstraint, .{.{ .kind = .equal_size, .a = .{ .object = b, .feature = .left }, .b = .{ .object = a, .feature = .left } }});
     _ = try h.do(&m, .addConstraint, .{.{ .kind = .equal_size, .a = .{ .object = b, .feature = .bottom }, .b = .{ .object = a, .feature = .bottom } }});
     _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = b, .feature = .bottom }, .b = .{ .object = a, .feature = .bottom } }});
-    const pb = m.panels.items[p2];
+    const pb = m.panels.items[p2].*;
     try testing.expectApproxEqAbs(@as(f64, 50), pb.w, 1e-6);
     try testing.expectApproxEqAbs(@as(f64, 30), pb.h, 1e-6);
     try testing.expectApproxEqAbs(@as(f64, 0), m.posOf(pb).y, 1e-6);
@@ -1301,7 +1301,7 @@ test "side-by-side text columns share their first baseline" {
     const left = try m.addTracks(.{ .panel = p }, .{ .name = "left", .origin = .{ .x = 10, .y = 90 }, .style = body, .count = 5, .length = 10, .pitch = 6 });
     const right = try m.addTracks(.{ .panel = p }, .{ .name = "right", .origin = .{ .x = 110, .y = 83.7 }, .style = big, .count = 5, .length = 8, .pitch = 9 });
     try h.reset(&m);
-    const pp = &m.panels.items[p];
+    const pp = m.panels.items[p].*;
     const lid = pp.regions.items[left].id;
     const rid = pp.regions.items[right].id;
     _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = rid, .feature = .baseline }, .b = .{ .object = lid, .feature = .baseline } }});

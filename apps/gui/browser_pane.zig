@@ -532,7 +532,7 @@ fn canvasRow(si: usize, depth: usize) void {
     parentChildren(.{ .space = si }, d);
     for (m.panels.items, 0..) |panel, pi| {
         if (panel.space != sp.id) continue;
-        if (!treeNode(.{ .panel = pi }, m.nameOf(panel), d, hasChildren(panel), panel.default_name)) continue;
+        if (!treeNode(.{ .panel = pi }, m.nameOf(panel), d, hasChildren(panel.*), panel.default_name)) continue;
         parentChildren(.{ .panel = pi }, d + 1);
     }
 }
@@ -542,7 +542,7 @@ fn worksheetTree(depth: usize) void {
     const sheet = doc.state.model.sheet;
     if (!treeNode(.worksheet, sheet.name, depth, doc.state.model.panels.items.len > 0, sheet.default_name)) return;
     for (doc.state.model.panels.items, 0..) |panel, pi| {
-        if (!treeNode(.{ .panel = pi }, doc.state.model.nameOf(panel), depth + 1, hasChildren(panel), panel.default_name)) continue;
+        if (!treeNode(.{ .panel = pi }, doc.state.model.nameOf(panel), depth + 1, hasChildren(panel.*), panel.default_name)) continue;
         parentChildren(.{ .panel = pi }, depth + 2);
     }
 }

@@ -523,7 +523,7 @@ fn operationEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) !void
     var j: usize = 0;
     for (p.parts) |pt| {
         const pidx = m.panelIndex(pt.panel) orelse continue;
-        const pn = m.panels.items[pidx];
+        const pn = m.panels.items[pidx].*;
         const mat: ?manufacture.Material = if (m.materialIndex(pt.material)) |mi| m.materials.items[mi].material else null;
         const palette: []const manufacture.Finish = if (prof != null and mat != null) try manufacture.results(ar, prof.?.kind(), mat.?) else &.{};
         for (pn.fab.layers) |l| {

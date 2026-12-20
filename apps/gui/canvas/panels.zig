@@ -151,7 +151,7 @@ pub fn panelIssue(pi: usize) ?layout.drc.PanelIssue {
 /// its ink area's boundary as a thin line.
 pub fn drawPanelMargins(area: dvui.Rect.Physical, pi: usize) void {
     const px = dvui.windowNaturalScale();
-    const p = doc.state.model.panels.items[pi];
+    const p = doc.state.model.panels.items[pi].*;
     const b = app.panelBox(pi);
     const ink = p.margins.inset(b);
     const band: dvui.ColorOrGradient = .{ .color = app.colors.guide.opacity(0.07) };
@@ -169,7 +169,7 @@ pub fn drawPanelMargins(area: dvui.Rect.Physical, pi: usize) void {
 /// Panel `pi`'s folds in its Properties (plan 8): none, a bifold either
 /// way or a quad-fold, and the hinges' gap.
 pub fn panelFoldProps(pi: usize) void {
-    const p = doc.state.model.panels.items[pi];
+    const p = doc.state.model.panels.items[pi].*;
     const F = layout.model.Fold;
     const presets = [_]F.Preset{ .none, .bifold_upright, .bifold_level, .quad };
     const names = [_][]const u8{ "None", "Bifold, upright", "Bifold, level", "Quad-fold", "Custom" };
@@ -197,7 +197,7 @@ pub fn panelFoldProps(pi: usize) void {
 /// Panel `pi`'s folds (plan 8): each hinge's gap a faint band, its line
 /// in the construction style; never printed.
 pub fn drawPanelFolds(area: dvui.Rect.Physical, pi: usize) void {
-    const p = doc.state.model.panels.items[pi];
+    const p = doc.state.model.panels.items[pi].*;
     if (p.folds.len == 0) return;
     const px = dvui.windowNaturalScale();
     const o = app.panelOrigin(pi);

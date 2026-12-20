@@ -215,7 +215,7 @@ const handlers_prototype = [_]app.ButtonHandler{
                 .panel => |pi| pi,
                 else => return,
             };
-            const panel = doc.state.model.panels.items[pi];
+            const panel = doc.state.model.panels.items[pi].*;
             // Round the panel, 5 mm in, an eighth of its smaller side
             // deep; its pieces the document's first prototype.
             const inset = 5.0;

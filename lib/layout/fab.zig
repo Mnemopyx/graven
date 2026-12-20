@@ -44,7 +44,7 @@ pub fn plan(a: Allocator, m: *const model.Model, panel: usize, placed: *const pl
 /// material's first finish, else the layer's own. Every plan's output
 /// (`produce.zig`) and its views are made from these.
 pub fn madeBy(a: Allocator, m: *const model.Model, mp: manufacture.Plan, ops: ?[]const bool, panel: usize, placed: *const place.Placed, faces: []const *font.Face) ![]const Step {
-    const pn = m.panels.items[panel];
+    const pn = m.panels.items[panel].*;
     const part = mp.part(pn.id) orelse return &.{};
     const mat_colour: ?model.FabColour = if (m.materialIndex(part.material)) |mi| (if (m.materials.items[mi].material.finishes.len > 0) m.materials.items[mi].material.finishes[0] else null) else null;
     const own = try planWith(a, m, panel, placed, faces, null);
@@ -333,7 +333,7 @@ fn extentIn(fab: model.Fab, l: model.FabLayer, lo: f64, hi: f64, nest: u32) [2]f
 /// The panel's outline: its edge as placed, else its rectangle.
 pub fn edgeOf(a: Allocator, m: *const model.Model, panel: usize, placed: *const place.Placed) !geom.Region {
     if (placed.edge) |e| return e;
-    const p = m.panels.items[panel];
+    const p = m.panels.items[panel].*;
     const shapes = try art.primitive(a, "edge", .{ .rect = .{ .w = p.w, .h = p.h } }, .{});
     return shapes[0].outline;
 }

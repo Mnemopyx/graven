@@ -3943,7 +3943,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
     // Text in a fold's hinge gap (plan 8): on the crease of a folding
     // board. Each label once, for the first fold it meets.
     if (parent.panelIndex()) |pi| {
-        const pn = m.panels.items[pi];
+        const pn = m.panels.items[pi].*;
         for (placed_labels.items) |l| for (pn.folds, 0..) |f, fi| {
             if (!(f.gap > 0)) continue;
             const band = f.band(pn.w, pn.h);
@@ -3967,7 +3967,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
     // A panel's edge; a workspace has none, nor anything to cut through.
     var edge: ?geom.Region = null;
     if (parent.panelIndex()) |pi| {
-        const this = m.panels.items[pi];
+        const this = m.panels.items[pi].*;
         const has_cutout = for (this.art.items) |pa| {
             if (pa.cutout) break true;
         } else for (tiles.items) |t| {

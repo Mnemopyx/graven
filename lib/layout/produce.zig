@@ -48,7 +48,7 @@ pub const cut_width = 0.01;
 /// Part `panel` of plan `mp` as `placed` lays it out (`faces`: the faces
 /// its labels were set in): its files. Allocated from `a` (an arena).
 pub fn part(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: usize, placed: *const place.Placed, faces: []const *font.Face) !PartOutput {
-    const pn = m.panels.items[panel];
+    const pn = m.panels.items[panel].*;
     if (mp.part(pn.id) == null) return .{ .files = &.{} };
     const name = try safe(a, m.nameOf(pn));
     var files: std.ArrayList(File) = .empty;
@@ -329,7 +329,7 @@ fn gerberStem(a: Allocator, s: []const u8) ![]const u8 {
 /// it (silkscreen, exposed copper, bare board, copper under mask), on the
 /// side the layer starts from (the base's bottom: the back).
 pub fn pcbBoard(a: Allocator, m: *const model.Model, mp: manufacture.Plan, k: usize, panel: usize, placed: *const place.Placed, faces: []const *font.Face, pr: @import("process.zig").Pcb) !gerber.Board {
-    const pn = m.panels.items[panel];
+    const pn = m.panels.items[panel].*;
     var b: gerber.Board = .{
         .outline = try fab.edgeOf(a, m, panel, placed),
         .max_drill = pr.max_drill,
@@ -491,7 +491,7 @@ pub fn imposed(a: Allocator, m: *const model.Model, imp: manufacture.Imposition,
             continue;
         };
         if (pi < panel_placeds.len) slot.* = panel_placeds[pi];
-        const p = m.panels.items[pi];
+        const p = m.panels.items[pi].*;
         try whole.append(a, .{ .w = p.w, .h = p.h, .leaves = try model.leavesOf(a, p.folds, p.w, p.h), .name = m.nameOf(p) });
     }
     const tiled = try impose.tilePanels(a, imp, whole.items);
@@ -938,7 +938,7 @@ pub const board_skin = 0.035;
 /// with a ring on both faces (`Pcb.plated_ring`). Other parts' steps are
 /// returned as they are. The files are made from the steps themselves.
 pub fn pcbLook(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: usize, placed: *const place.Placed, steps: []const fab.Step) ![]const fab.Step {
-    const pn = m.panels.items[panel];
+    const pn = m.panels.items[panel].*;
     const pt = mp.part(pn.id) orelse return steps;
     const mi = m.materialIndex(pt.material) orelse return steps;
     const mat = m.materials.items[mi].material;
