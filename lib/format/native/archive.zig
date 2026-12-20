@@ -106,6 +106,7 @@ pub fn write(gpa: Allocator, m: *const model.Model, meta: Meta, views: []const u
     var aliases: std.ArrayList(native.Alias) = .empty;
     mm.image_files = try objectsWithoutBytes(model.ImageFile, a, m.image_files.items, &assets, &aliases);
     mm.references3d = try objectsWithoutBytes(model.Reference3d, a, m.references3d.items, &assets, &aliases);
+    mm.machine_programs = try objectsWithoutBytes(model.MachineProgram, a, m.machine_programs.items, &assets, &aliases);
     // Copies, as objects of their own (the list points into the spaces'
     // objects, left as they are; each is written as its object).
     const spaces = try a.alloc(*model.Space, m.spaces.items.len);
@@ -305,6 +306,7 @@ pub fn read(gpa: Allocator, a: Allocator, bytes: []const u8) Error!Read {
         const ma = m.arena.allocator();
         try withBytes(model.ImageFile, ma, m.image_files.items, &assets);
         try withBytes(model.Reference3d, ma, m.references3d.items, &assets);
+        try withBytes(model.MachineProgram, ma, m.machine_programs.items, &assets);
         for (m.spaces.items) |sp| try withBytes(model.Image, ma, sp.images.items, &assets);
     }
     const meta = metaOf(&doc);

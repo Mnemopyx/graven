@@ -15,6 +15,7 @@
 //! Every change goes through an action function here, so the GUI, the CLI
 //! and scripts make the same edits.
 
+const gcode_ = @import("graven_format_gcode");
 const std = @import("std");
 const names = @import("names.zig");
 
@@ -2666,6 +2667,30 @@ pub const Reference3d = struct {
 
 pub const Up3d = enum { z, y, x };
 
+/// A machine program (G-code) imported into a manufacturing plan to
+/// simulate (Mnemopyx, 2026-12-20, "G-code import and simulated
+/// manufacturing"): what a slicer made of Graven's 3MF, or what a laser's
+/// software made of its SVG, played back over the plan's parts. Only the
+/// source is kept; its moves and their times are derived (read again on
+/// opening), as a formula keeps only its source.
+pub const MachineProgram = struct {
+    id: ObjectId = .none,
+    name: []const u8,
+    /// The file it was read from, as given (for Reload; the bytes below
+    /// are what is used).
+    path: []const u8 = "",
+    /// The program's bytes (an archive asset, by SHA-256 hex).
+    data: []const u8 = "",
+    sha256: []const u8 = "",
+    /// Whose commands it is written in (detected on import).
+    dialect: gcode_.Dialect = .marlin,
+    /// The plan it is simulated in.
+    plan: space_list_.RefOf(manufacture.Plan) = .{},
+    /// Where the machine's origin sits in the plan's frame, mm (a
+    /// printer's bed corner is not where Graven laid the parts out).
+    at: [3]f64 = .{ 0, 0, 0 },
+};
+
 /// A generated object (the owner, 2026-12-06; blueprint "Extension
 /// operations, generated UI and MCP"): what an extension's operation made,
 /// placed in a space. It stays a parameterised object, a level of its own
@@ -4306,6 +4331,8 @@ pub const Model = struct {
     image_files: std.ArrayList(*ImageFile) = .empty,
     /// 3D parts read for reference, by file (see `Reference3d`).
     references3d: std.ArrayList(*Reference3d) = .empty,
+    /// Machine programs (G-code) simulated in plans (see `MachineProgram`).
+    machine_programs: std.ArrayList(*MachineProgram) = .empty,
     /// The built-in Blank prototype, once a blank has been made.
     blank_prototype: space_list_.RefOf(TilePrototype) = .{},
     styles: std.ArrayList(*TextStyle) = .empty,
@@ -7428,6 +7455,52 @@ pub const Model = struct {
         for (m.spaces.items) |sp| for (sp.models.items) |pm| if (refId(pm.reference) == id) return error.ReferenceInUse;
         _ = m.references3d.orderedRemove(i);
         m.revision += 1;
+    }
+
+    /// Adds machine program `name` (made unique among them), its bytes
+    /// `data` read from `path`, written in `dialect`, to plan `plan`;
+    /// its index.
+    pub fn addMachineProgram(m: *Model, name: []const u8, path: []const u8, data: []const u8, dialect: gcode_.Dialect, plan: ObjectId) Error!usize {
+        if (data.len == 0 or m.planIndex(plan) == null) return error.BadValue;
+        const al = m.a();
+        var buf: [128]u8 = undefined;
+        var n = name;
+        var k: usize = 2;
+        while (m.machineProgramByName(n) != null) : (k += 1) n = std.fmt.bufPrint(&buf, "{s}{d}", .{ name, k }) catch return error.BadValue;
+        _ = try m.adopt("machine_programs", .{ .id = m.newId(), .name = try al.dupe(u8, n), .path = try al.dupe(u8, path), .data = try al.dupe(u8, data), .dialect = dialect, .plan = m.refFor(manufacture.Plan, plan) });
+        m.revision += 1;
+        return m.machine_programs.items.len - 1;
+    }
+
+    /// Changes machine program `id` (its name, dialect, plan or origin).
+    pub fn setMachineProgram(m: *Model, id: ObjectId, x: MachineProgram) Error!void {
+        const i = m.machineProgramIndex(id) orelse return error.NoSuchObject;
+        if (x.name.len == 0 or x.data.len == 0) return error.BadValue;
+        if (m.machineProgramByName(x.name)) |j| if (j != i) return error.BadValue;
+        var c = x;
+        c.id = id;
+        c.name = try m.a().dupe(u8, x.name);
+        c.path = try m.a().dupe(u8, x.path);
+        c.data = try m.a().dupe(u8, x.data);
+        c.sha256 = try m.a().dupe(u8, x.sha256);
+        m.machine_programs.items[i].* = c;
+        m.revision += 1;
+    }
+
+    pub fn removeMachineProgram(m: *Model, id: ObjectId) Error!void {
+        const i = m.machineProgramIndex(id) orelse return error.NoSuchObject;
+        _ = m.machine_programs.orderedRemove(i);
+        m.revision += 1;
+    }
+
+    pub fn machineProgramIndex(m: *const Model, id: ObjectId) ?usize {
+        for (m.machine_programs.items, 0..) |r, i| if (r.id == id) return i;
+        return null;
+    }
+
+    pub fn machineProgramByName(m: *const Model, name: []const u8) ?usize {
+        for (m.machine_programs.items, 0..) |r, i| if (std.mem.eql(u8, r.name, name)) return i;
+        return null;
     }
 
     pub fn reference3dIndex(m: *const Model, id: ObjectId) ?usize {

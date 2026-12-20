@@ -28,6 +28,10 @@ const usage =
     \\         field's time and its drawn area against the outline's.
     \\       graven parse <legend>
     \\         Parses a legend (text, math between dollars) and prints its objects.
+    \\       graven gcode <file.gcode | file.gcode.3mf>
+    \\         Reads a machine program (Marlin, Klipper or GRBL G-code) as File, Import
+    \\         machine program does: its dialect, moves, layers, bounds, and the time
+    \\         Graven plans for it beside the slicer's own estimate.
     \\       graven rtf <file.rtf>
     \\         Reads an RTF file as an import would: each paragraph's settings and its
     \\         text as Graven markup, then what was left out.
@@ -179,6 +183,9 @@ pub fn main(init: std.process.Init) !void {
             if (change.title == null and change.description == null) return printMeta(init, args[k]);
             return setMeta(init, args[k], change);
         }
+    }
+    if (args.len == 3 and std.mem.eql(u8, args[1], "gcode")) {
+        return gcodeShow(init, args[2]);
     }
     if (args.len == 3 and std.mem.eql(u8, args[1], "rtf")) {
         return rtfShow(init, args[2]);
@@ -516,6 +523,46 @@ fn label(init: std.process.Init, args: []const [:0]const u8, flags: LabelFlags) 
     for (set.missing) |m| std.debug.print("warning: U+{X:0>4} is in no face\n", .{m.cp});
     if (set.overflow) std.debug.print("warning: wider than {d} mm\n", .{flags.width orelse 0});
     std.debug.print("{s}: {d} lines, {d} items\n", .{ out_path, set.lines.len, set.items.len });
+}
+
+/// `graven gcode`: a machine program read and timed as the GUI does.
+fn gcodeShow(init: std.process.Init, path: []const u8) !void {
+    const gcode = layout.gcode;
+    var arena: std.heap.ArenaAllocator = .init(init.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(init.io, path, a, .limited(1 << 30));
+    var diag: gcode.Diag = .{};
+    var mbuf: [256]u8 = undefined;
+    const t0 = std.Io.Clock.awake.now(init.io);
+    const text = gcode.source(a, bytes, &diag) catch {
+        std.debug.print("{s}: {s}\n", .{ path, diag.message(&mbuf) });
+        std.process.exit(1);
+    };
+    const p = gcode.read(a, text, .{}, &diag) catch {
+        std.debug.print("{s}: {s}\n", .{ path, diag.message(&mbuf) });
+        std.process.exit(1);
+    };
+    const t1 = std.Io.Clock.awake.now(init.io);
+    const ends = try gcode.plan.times(a, p);
+    const t2 = std.Io.Clock.awake.now(init.io);
+    var buf: [4096]u8 = undefined;
+    var out = std.Io.File.stdout().writerStreaming(init.io, &buf);
+    const w = &out.interface;
+    var counts: [std.enums.values(gcode.Kind).len]usize = @splat(0);
+    for (p.kind) |k| counts[@intFromEnum(k)] += 1;
+    const b = p.bounds();
+    try w.print("{s}: {s}, {d} lines, {d} moves", .{ path, p.dialect.label(), p.lines, p.count() });
+    if (p.producer.len > 0) try w.print(", from {s}", .{p.producer});
+    try w.print("\n", .{});
+    for (std.enums.values(gcode.Kind), 0..) |k, i| try w.print("  {s}: {d}\n", .{ @tagName(k), counts[i] });
+    try w.print("  layers: {d}; tools used: {b}\n", .{ p.layers.len, p.tools_used });
+    try w.print("  made within x {d:.2}..{d:.2}, y {d:.2}..{d:.2}, z {d:.2}..{d:.2} mm\n", .{ b[0][0], b[1][0], b[0][1], b[1][1], b[0][2], b[1][2] });
+    const secs = if (ends.len > 0) ends[ends.len - 1] else 0;
+    try w.print("  Graven's time: {d:.0} s ({d}h {d}m)", .{ secs, @as(u64, @intFromFloat(secs / 3600)), @as(u64, @intFromFloat(@mod(secs, 3600) / 60)) });
+    if (p.slicer_seconds) |s| try w.print("; the slicer's: {d:.0} s ({d:.1} %)", .{ s, 100 * (secs - s) / s });
+    try w.print("\n  read in {d} ms, timed in {d} ms\n", .{ @divTrunc(t0.durationTo(t1).nanoseconds, std.time.ns_per_ms), @divTrunc(t1.durationTo(t2).nanoseconds, std.time.ns_per_ms) });
+    try w.flush();
 }
 
 fn rtfShow(init: std.process.Init, path: []const u8) !void {

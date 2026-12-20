@@ -107,6 +107,7 @@ Writes action arguments by reflection: integers and enums little-endian, a union
 | Sheet | ObjectId | the document | sheet style | Cells, merges, ranges: Table |
 | Styles, colours, templates, sketches, figures, tile prototypes, cases | ID (core Id) | Graven lists | name: core text; the rest Graven fields | Names |
 | Flow, tiles | ObjectId or index | Graven lists | Graven fields | Order (core Sequence) |
+| Machine program (G-code) | ID (core Id) | `Model.machine_programs`, `plan` a `Ref` to its plan | source bytes saved as an asset (`assets/<sha256>`), dialect, origin `at`; moves and times derived, never saved | No |
 
 An object has one ID, `id` (ObjectId is the core `Id` itself, 2026-12-17; Mnemopyx chose "One swap to core IDs"): 128 random bits, made by the action that makes the object and recorded with it, what core stores (spaces, names, places, looks, fallbacks) and every reference know it by. A manifest entry's `id` is 32 hex digits. A formula's saved reference names its sheet by ID (`RefTarget.sheet_id`); in memory zliveval's 64-bit references carry a small per-process key for it (`refs.keyOf`, never saved). Model version 7: files of earlier versions are not read (the conversions were removed, 2026-12-17; a document holds every sheet it reads, no workbooks lent from other files).
 

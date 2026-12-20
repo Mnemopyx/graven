@@ -106,6 +106,7 @@ pub const item_lists = .{
     .{ "figures", ItemClass(@import("figure.zig").Figure, "Figure") },
     .{ "image_files", ItemClass(model.ImageFile, "ImageFile") },
     .{ "references3d", ItemClass(model.Reference3d, "Reference3d") },
+    .{ "machine_programs", ItemClass(model.MachineProgram, "MachineProgram") },
     .{ "measure_units", ItemClass(model.MeasureUnit, "MeasureUnit") },
     .{ "cases", ItemClass(model.Case, "Case") },
     .{ "flow_placements", ItemClass(model.FlowPlacement, "FlowPlacement") },
