@@ -1215,7 +1215,7 @@ test "the HP-15C, made in the GUI" {
     try std.testing.expectEqual(@as(usize, 1), m.processes.items.len);
     for ([_][]const u8{ "HP-15C plate", "HP-15C keys" }) |name| {
         const pr = m.processOf(api.panelNamed(name).?).?;
-        try std.testing.expectEqual(0.2, pr.params.fdm.nozzle);
+        try std.testing.expectEqual(0.2, pr.params.fdm.nozzle.v);
         try std.testing.expectEqual(@as(?f64, 0.1), pr.limits().layer);
     }
 }
