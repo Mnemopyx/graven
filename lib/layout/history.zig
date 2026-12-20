@@ -991,7 +991,7 @@ test "a keypad grid: holes, legends and keys bound to its points, keys on a part
     defer gpa.free(bytes);
     var back = try native.decode(gpa, bytes);
     defer back.deinit();
-    try testing.expectEqual(plate_grid, back.panels.items[keys].grids.items[kg].link);
+    try testing.expectEqual(plate_grid, model.refId(back.panels.items[keys].grids.items[kg].link));
     const back_enter = back.instanceAt(.{ .panel = plate }, g, back.panels.items[plate].grids.items[g].stamps.items[holes].id, 5, 3).?;
     try testing.expectEqual(@as(u32, 2), back.panels.items[plate].grids.items[g].instances.items[back_enter].rows);
     try testing.expectEqual(model.GridRole.legend, back.panels.items[plate].grids.items[g].stamps.items[legends].role);

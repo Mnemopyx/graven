@@ -383,7 +383,7 @@ model.Grid struct
   default_name: bool
   origin: curve.Point
   shape: model.GridShape
-  link: id u128
+  link: model.Ref(space_list.ItemClass(model.Grid,"Grid"[0..4]))
   sketch: model.Ref(space_list.Sketch)
   array: ?arrays.Refs
   construction: ?root.Sketch
@@ -407,6 +407,11 @@ model.GridShape.Polar struct
   radius: units.Quantity.File
   start: units.Quantity.File
   step: ?units.Quantity.File
+
+model.Ref(space_list.ItemClass(model.Grid,"Grid"[0..4])) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
 
 model.Ref(space_list.Sketch) struct
   obj: ?[]struct
