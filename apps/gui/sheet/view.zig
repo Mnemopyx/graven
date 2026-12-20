@@ -1236,7 +1236,7 @@ fn sheetCellStyle(si: usize, row: usize, col: usize) layout.model.StyleId {
     var near: std.ArrayList(TileId) = .empty;
     m.companions(dvui.currentWindow().arena(), link, &near) catch return .none;
     for (near.items) |t| if (m.tileTrackNamed(t, slot)) |track| {
-        for (m.prototypeOf(t).tracks) |tt| if (tt.id == track) return refId(tt.style);
+        for (m.prototypeOf(t).tracks.items) |tt| if (tt.id == track) return refId(tt.style);
     };
     return .none;
 }

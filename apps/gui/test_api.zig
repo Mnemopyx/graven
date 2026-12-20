@@ -297,7 +297,7 @@ pub const testing_api = struct {
     /// The screen box of tile `designator`'s slot `slot`'s text.
     pub fn slotRect(designator: []const u8, slot: []const u8) ?dvui.Rect.Physical {
         const id = doc.state.model.findTile(designator) orelse return null;
-        const tracks = doc.state.model.prototypeOf(id).tracks;
+        const tracks = doc.state.model.prototypeOf(id).tracks.items;
         const k = for (tracks, 0..) |t, i| {
             if (std.mem.eql(u8, t.name, slot)) break i;
         } else return null;
@@ -341,7 +341,7 @@ pub const testing_api = struct {
     /// counting from 0 in drawing order) of tile `designator`'s slot `slot`.
     pub fn slotGlyphs(designator: []const u8, slot: []const u8, from: usize, to: usize) ?[3]f32 {
         const id = doc.state.model.findTile(designator) orelse return null;
-        const tracks = doc.state.model.prototypeOf(id).tracks;
+        const tracks = doc.state.model.prototypeOf(id).tracks.items;
         const k = for (tracks, 0..) |t, i| {
             if (std.mem.eql(u8, t.name, slot)) break i;
         } else return null;

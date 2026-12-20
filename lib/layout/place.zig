@@ -535,10 +535,10 @@ fn tableGrid(a: Allocator, labels: *Labels, columns: []const model.TableColumn, 
 /// Table `t` of tile `tile` (prototype `proto`, face `face`) laid out.
 fn tileTableGrid(a: Allocator, m: *const Model, labels: *Labels, tile: TileId, proto: model.TilePrototype, t: model.TileTable, face: Box) Allocator.Error!TableGrid {
     var cells: std.ArrayList(GridCell) = .empty;
-    for (proto.tracks) |tt| {
+    for (proto.tracks.items) |tt| {
         const cell = tt.cell orelse continue;
         if (cell.table != t.id) continue;
-        try cells.append(a, .{ .row = cell.row, .col = cell.col, .style = tt.style, .items = try trackItems(a, m, tile, tt) });
+        try cells.append(a, .{ .row = cell.row, .col = cell.col, .style = tt.style, .items = try trackItems(a, m, tile, tt.*) });
     }
     return tableGrid(a, labels, t.columns, t.columns.len, t.rows, t.rows.len, t.padding, t.place.inset.inset(face), cells.items);
 }
@@ -2269,8 +2269,8 @@ fn tileRegions(a: Allocator, m: *const Model, labels: *Labels, tiles: []const Pl
         // Its tables' grids, for their cells' boxes.
         const grids = try a.alloc(TableGrid, proto.tables.len);
         for (proto.tables, grids) |t, *g| g.* = try tileTableGrid(a, m, labels, pt.id, proto.*, t, pt.face);
-        for (proto.tracks, 0..) |tt, k| {
-            const items = try trackItems(a, m, pt.id, tt);
+        for (proto.tracks.items, 0..) |tt, k| {
+            const items = try trackItems(a, m, pt.id, tt.*);
             if (items.len == 0) continue;
             const box = if (tt.cell) |cell| cb: {
                 const ti = for (proto.tables, 0..) |t, i| {
@@ -4290,7 +4290,7 @@ test "changing a prototype's track moves every tile's text in it" {
     defer labels.deinit();
     var before = try solve(gpa, &m, .{ .panel = p }, &labels);
     defer before.deinit();
-    var moved = m.proto(key).tracks[0];
+    var moved = m.proto(key).tracks.items[0].*;
     moved.place.inset = .{ .left = model.measure.mm(3), .right = model.measure.mm(1), .top = model.measure.mm(1), .bottom = model.measure.mm(1) };
     try m.setPrototypeTrack(key, moved.id, moved);
     var after = try solve(gpa, &m, .{ .panel = p }, &labels);
@@ -5267,8 +5267,8 @@ test "a prototype table: its cells take the piece's row by column name, rows as 
     const pen = try m.addStrokeStyle("Rule", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = 0.25 });
     const tid = try m.addPrototypeTable(card, "Rent", .{ .left = model.measure.mm(4), .right = model.measure.mm(4), .top = model.measure.mm(20), .bottom = model.measure.mm(4) }, &.{ .{}, .{ .width = 15 } }, 2, body, &.{ "", "", "label 2", "rent 2" }, pen);
     try testing.expectEqual(1, m.proto(card).tables.len);
-    try testing.expectEqual(5, m.proto(card).tracks.len);
-    try testing.expectEqualStrings("Rent 1.1", m.proto(card).tracks[1].name);
+    try testing.expectEqual(5, m.proto(card).tracks.items.len);
+    try testing.expectEqualStrings("Rent 1.1", m.proto(card).tracks.items[1].name);
     const id = try m.addBuildSheet("Deeds", card, deck);
     try m.addSheetRow(id, null, "Two");
     const si = m.sheetIndex(id).?;

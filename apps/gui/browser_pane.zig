@@ -609,7 +609,7 @@ fn parentChildren(pi: Parent, d: usize) void {
                     const id = (flow_view.modelItem(pi, it) orelse continue).tileOf() orelse continue;
                     if (doc.state.model.proto(doc.state.model.tileConst(id).protoId()).spacer) continue;
                     const t = doc.state.model.tileConst(id);
-                    const tracks = doc.state.model.prototypeOf(id).tracks;
+                    const tracks = doc.state.model.prototypeOf(id).tracks.items;
                     const empty: []u8 = &.{};
                     const legend: []u8 = if (tracks.len > 0) (doc.state.model.tileTrackText(dvui.currentWindow().arena(), id, tracks[0].id) catch empty) else empty;
                     // One line in the tree.

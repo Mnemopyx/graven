@@ -412,7 +412,7 @@ pub fn takes(m: *const model.Model, track: []const u8, l: place.PlacedLabel) boo
     if (track.len == 0) return true;
     const tile = l.tile orelse return false;
     const proto = m.proto(m.tileConst(tile).protoId());
-    return l.slot < proto.tracks.len and std.mem.eql(u8, proto.tracks[l.slot].name, track);
+    return l.slot < proto.tracks.items.len and std.mem.eql(u8, proto.tracks.items[l.slot].name, track);
 }
 
 /// The shape with the largest box: a part's outline.

@@ -24,6 +24,7 @@ const settings_file = @import("settings.zig");
 const history = layout.history;
 const locale = @import("locale.zig");
 const fontwin = @import("fontwin.zig");
+pub const command_search = @import("command_search.zig");
 const inspector = @import("inspector.zig");
 const treerow = @import("treerow.zig");
 const folders = @import("graven_fonts_folders");
@@ -2778,10 +2779,10 @@ fn frame() !dvui.App.Result {
             // (`mm!`: its 3D references dropped, so the height shows).
             if (platform.env("GRAVEN_TILE_DEPTH")) |t| if (std.fmt.parseFloat(f64, std.mem.trimEnd(u8, t, "!")) catch null) |h| {
                 for (doc.state.model.prototypes.items) |pr| {
-                    var np = pr;
+                    var np = pr.spec(dvui.currentWindow().arena()) catch continue;
                     np.depth = h;
                     if (std.mem.endsWith(u8, t, "!")) np.solids = &.{};
-                    _ = act(.setPrototype, .{ pr.id, np.* }) catch {};
+                    _ = act(.setPrototype, .{ pr.id, np }) catch {};
                 }
             };
             vl.views[vl.active].solid = true;
@@ -4925,6 +4926,11 @@ pub fn runAction(inv: keymap.Invocation) bool {
             browser_pane.setDeveloperMode(!maturity.on);
             return true;
         },
+        kact("tools.command-search") => {
+            command_search.focus_wanted = true;
+            dvui.refresh(null, @src(), null);
+            return true;
+        },
         kact("tools.inspector") => {
             inspector.open = !inspector.open;
             return true;
@@ -4993,6 +4999,88 @@ pub fn runAction(inv: keymap.Invocation) bool {
                 kact("edit.undo") => undo(),
                 else => redo(),
             }
+        },
+        kact("file.import-text"), kact("file.import-figure"), kact("file.import-model"), kact("file.import-program"), kact("file.import-legend-sheet"), kact("file.export-mesh") => {
+            if (canvas_prompt) return false;
+            askForFile(switch (inv.action) {
+                kact("file.import-text") => .import_text,
+                kact("file.import-figure") => .import_figure,
+                kact("file.import-model") => .import_model,
+                kact("file.import-program") => .import_program,
+                // Into the sheet or over the keys chosen; else a worksheet of its own.
+                kact("file.import-legend-sheet") => .import_sheet,
+                else => .export_mesh,
+            });
+            return true;
+        },
+        kact("file.export-legend-sheet") => {
+            if (canvas_prompt) return false;
+            if (sheet_view.sheetToExport() == null) {
+                tell("Show or choose a legend sheet first: it is what is exported. ");
+            } else askForFile(.export_sheet);
+            return true;
+        },
+        kact("file.export-3mf") => {
+            if (canvas_prompt) return false;
+            if (exportPart()) |pi| {
+                if (doc.state.model.panels.items[pi].fab.layers.len == 0) {
+                    tell("This panel has no fabrication layers yet (its properties, Fabrication): there is nothing to make. ");
+                } else askForFile(.export_3mf);
+            } else tell("Choose a panel first: it is what is exported. ");
+            return true;
+        },
+        kact("file.export-drawing-svg"), kact("file.export-drawing-svg-outlined") => {
+            if (canvas_prompt) return false;
+            askForDrawingSvg(inv.action == kact("file.export-drawing-svg-outlined"));
+            return true;
+        },
+        kact("file.export-svg") => {
+            exportSvg();
+            return true;
+        },
+        kact("file.place-image") => {
+            if (!canvas_prompt and openCanvas()) {
+                canvas_images.image_prompt = true;
+                canvas_images.image_prompt_new = true;
+                canvas_images.image_prompt_system = systemFileDialog();
+            }
+            return true;
+        },
+        // The example documents (examples/, from where Graven was started),
+        // each opened as an untitled copy.
+        kact("file.example-pc-keyboard") => leave(.{ .example = "examples/pc-keyboard.gnf" }),
+        kact("file.example-hp15c") => leave(.{ .example = "examples/hp15c.gnf" }),
+        kact("file.quit") => leave(.quit),
+        kact("text.fonts") => {
+            fontwin.open = true;
+            return true;
+        },
+        kact("view.grid") => {
+            canvas_layers.ViewLayer.grid.toggle();
+            return true;
+        },
+        kact("view.show-text-construction") => {
+            canvas_paint.show_construction = !canvas_paint.show_construction;
+            return true;
+        },
+        kact("view.display-correction") => {
+            display_window = true;
+            return true;
+        },
+        kact("view.calibrate-screen-size") => {
+            openSizeWindow();
+            return true;
+        },
+        kact("panes.use-layout") => {
+            const names = layoutNames();
+            if (inv.arg < 0 or inv.arg >= names.len) return false;
+            useLayout(names[@intCast(inv.arg)]);
+            return true;
+        },
+        kact("panes.pin") => {
+            if (inv.arg < 0 or inv.arg >= all_panes.len) return false;
+            applyTab(all_panes[@intCast(inv.arg)], .toggle);
+            return true;
         },
         kact("fab.check") => {
             if (canvas_prompt) return false;
@@ -5294,6 +5382,9 @@ fn loadPrefs() void {
     loadLocale(&ps);
     // How often unsaved work goes to the file, in minutes (0: never).
     if (ps.get("files.work_folder")) |v| if (v == .string) settings_work_folder.load(v.string);
+    if (ps.get("ui.dwell_ms")) |v| if (v == .integer) {
+        ribbon_pane.dwell_ms = std.math.clamp(v.integer, 100, 3000);
+    };
     if (ps.get("files.recovery_seconds")) |v| if (v == .integer) {
         recovery_log.every_seconds = @intCast(std.math.clamp(v.integer, 0, 600));
     };
@@ -6431,7 +6522,7 @@ pub fn exprTarget() ?ExprTarget {
 }
 
 pub fn exprTrackOf(id: TileId) ?layout.model.ObjectId {
-    const tracks = doc.state.model.prototypeOf(id).tracks;
+    const tracks = doc.state.model.prototypeOf(id).tracks.items;
     if (tracks.len == 0) return null;
     for (tracks) |tt| if (tt.id == doc.expr_track) return tt.id;
     for (tracks) |tt| if (doc.state.model.tileFlow(id, tt.id)) |f| if (f.items.items.len > 0) return tt.id;
@@ -10010,9 +10101,15 @@ var button_events_n: usize = 0;
 
 /// The action buttons drawn last frame and this one, by id, with their
 /// arguments: a script presses only what is shown.
-const DrawnButton = struct { id: []const u8, arg: i32 };
+pub const DrawnButton = struct { id: []const u8, arg: i32 };
 var drawn_buttons: std.ArrayList(DrawnButton) = .empty;
 var drawn_buttons_prev: std.ArrayList(DrawnButton) = .empty;
+
+/// The buttons the last whole frame drew, each with its argument (what
+/// command search offers besides the actions every place has).
+pub fn drawnLastFrame() []const DrawnButton {
+    return drawn_buttons_prev.items;
+}
 var drawn_frame: i128 = -1;
 
 pub fn pushButtonEvent(id: []const u8, arg: i32) void {
@@ -10638,8 +10735,12 @@ pub fn richTip(src: std.builtin.SourceLocation, r: dvui.Rect.Physical, name: []c
     const prev_a = dvui.alpha(1);
     dvui.alphaSet(1);
     defer dvui.alphaSet(prev_a);
+    // A drop open from this control (its options, opened by dwelling or
+    // its ▾): the tip stands beside the two together, never over the
+    // options (the UI style guide's dwell rule).
+    const at = if (ribbon_pane.drop_open != null and ribbon_pane.drop_rect.w > 0 and ribbon_pane.droppedFrom(r)) r.unionWith(ribbon_pane.drop_rect) else r;
     var tt: dvui.FloatingTooltipWidget = undefined;
-    tt.init(src, .{ .active_rect = r }, .{
+    tt.init(src, .{ .active_rect = at }, .{
         .role = .tooltip,
         .id_extra = id_extra,
         .background = true,
@@ -12210,7 +12311,7 @@ pub fn fabEdit(edit: *const fn (layers: *std.ArrayList(layout.model.FabLayer), p
 pub fn addStampKind(name: []const u8, role: layout.model.GridRole, w: f64, h: f64, dy: f64) void {
     const g = contextGrid() orelse return;
     const sh = doc.state.model.gridShape(g.parent, g.index);
-    const proto_id = if (doc.state.model.prototypes.items.len == 0) (act(.addPrototype, .{"Key", layout.model.TilePrototype{ .tracks = &.{.{ .name = "top", .alignment = .centre }} }}) catch return) else doc.state.model.prototypes.items[0].id;
+    const proto_id = if (doc.state.model.prototypes.items.len == 0) (act(.addPrototype, .{"Key", layout.model.PrototypeSpec{ .tracks = &.{.{ .name = "top", .alignment = .centre }} }}) catch return) else doc.state.model.prototypes.items[0].id;
     // A second stamp of a kind is numbered ("Legends2"): each has a name
     // of its own in the grid, to be told apart where it is chosen.
     var nb: [64]u8 = undefined;
@@ -13142,7 +13243,7 @@ fn tileProperties(id: TileId) !void {
         }
     }
 
-    for (doc.state.model.prototypeOf(id).tracks, 0..) |tt, k| {
+    for (doc.state.model.prototypeOf(id).tracks.items, 0..) |tt, k| {
         const n = 3000 + k * 10;
         headingAs(scopeId("tile.slot", tt.name), "Track {s}", .{tt.name}, n);
         const arena = dvui.currentWindow().arena();
@@ -13192,7 +13293,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
     defer popGroup(saved_group);
     const p = doc.state.model.proto(id).*;
     // Whole-prototype changes go through one copy, set once at the end.
-    var next_proto = p;
+    var next_proto = try p.spec(dvui.currentWindow().arena());
     var proto_changed = false;
     if (textProp("Name", doc.state.model.nameOf(p), 1)) |name| {
         _ = actM(mergeKey(.{ "prototype name", id }), .renameObject, .{ p.id, name }) catch {};
@@ -13274,7 +13375,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
         return;
     }
 
-    for (p.tracks, 0..) |tt, k| {
+    for (p.tracks.items, 0..) |tt, k| {
         const n = 800 + k * 20;
         headingAs(scopeId("prototype.slot", tt.name), "Track {s}", .{tt.name}, n);
         var next = tt;
@@ -13428,7 +13529,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
                 return;
             }
         }
-        if (changed) actM(mergeKey(.{ "proto track", id, tt.id }), .setPrototypeTrack, .{ id, tt.id, next }) catch {
+        if (changed) actM(mergeKey(.{ "proto track", id, tt.id }), .setPrototypeTrack, .{ id, tt.id, next.* }) catch {
             tell("That track cannot be set so. ");
         };
         keyButton(@src(), "remove-track", @intCast(k), .{ .id_extra = n + 9, .gravity_x = 1 });
@@ -13514,7 +13615,7 @@ fn isKeycap(art: ?layout.art.Art) bool {
 
 /// A prototype's unit, mm per u, which its art is drawn for: 19.05 mm (a
 /// keyboard's u) when it follows its tracks' pitch.
-fn protoUnit(p: layout.model.TilePrototype) f64 {
+fn protoUnit(p: anytype) f64 {
     return p.unit orelse 19.05;
 }
 
@@ -14343,7 +14444,7 @@ pub fn skConnect() void {
 fn addPrototype() !void {
     var name_buf: [32]u8 = undefined;
     const name = doc.state.model.freshName(&name_buf, .prototypes, "Prototype");
-    var p: layout.model.TilePrototype = .{
+    var p: layout.model.PrototypeSpec = .{
         .unit = 19.05,
         .body_inset = .all(0.5),
         .face_inset = .all(2),

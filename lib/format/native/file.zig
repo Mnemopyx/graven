@@ -709,7 +709,7 @@ test "the actions added for making the examples in the GUI save and reopen" {
     try h.do(&m, .setPanelSize, .{ p, 128, 62 });
     const st = try h.do(&m, .addStyle, .{ "s", model.StyleSize{} });
     try h.do(&m, .setLinePitch, .{ st, @as(?f64, 1.5) });
-    const key = try h.do(&m, .addPrototype, .{"key", model.TilePrototype{ .unit = 19.05 }});
+    const key = try h.do(&m, .addPrototype, .{"key", model.PrototypeSpec{ .unit = 19.05 }});
     const r = try h.do(&m, .addTracks, .{ .{ .panel = p }, Model.Tracks{ .name = "Tracks 1", .origin = .{ .x = 5, .y = 25 }, .prototype = key, .count = 1, .length = 4, .pitch = 19.05 } });
     try h.do(&m, .renameRegion, .{ .{ .panel = p }, r, "keys" });
     try h.do(&m, .moveRegion, .{ .{ .panel = p }, r, .{ .x = 10, .y = 20 } });

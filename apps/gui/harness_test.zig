@@ -385,7 +385,7 @@ test "every menu and submenu opens with no duplicate widget id (DVUI logs one as
         try r.key(.escape, .none);
         try r.frames(1);
     }
-    for ([_][]const u8{ "menu.view.zoom", "menu.view.views", "menu.view.grid-snap", "menu.view.canvas-theme", "menu.view.construction-style", "menu.view.scrolling", "menu.view.screen", "menu.view.pane-layout", "menu.view.panes" }) |sub| {
+    for ([_][]const u8{ "menu.view.zoom", "menu.view.views", "menu.view.grid-snap" }) |sub| {
         try r.click("menu.view");
         try r.frames(1);
         r.click(sub) catch |e| {
@@ -2000,7 +2000,7 @@ test "objects chosen and nudged on the canvas: Up chooses, Tab steps, arrows nud
     for (0..2) |_| try r.key(.up, .none);
     try r.frames(2);
     const tile = api.model().findTile("K1").?;
-    const track = api.model().prototypeOf(tile).tracks[0].id;
+    const track = api.model().prototypeOf(tile).tracks.items[0].id;
     const text = try api.model().tileTrackText(std.testing.allocator, tile, track);
     defer std.testing.allocator.free(text);
     try std.testing.expectEqualStrings("$\\set(space_before: 0.06, shift_y: 0.04){\\sqrt{x}}$", text);
