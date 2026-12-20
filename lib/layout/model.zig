@@ -1520,7 +1520,7 @@ pub const FlowPlacement = struct {
     last: CoreId,
     /// The content layout it reflows through (a column of rows, a row
     /// of columns, or a single track).
-    target: ObjectId,
+    target: space_list_.RefOf(TileRegion) = .{},
 };
 
 /// An article (plan 10): a flow set on pages made from a page layout, as
@@ -2419,7 +2419,7 @@ pub const SketchCaption = struct {
     pitch: f64,
     length: f64,
     /// The track it was made with.
-    base: ObjectId,
+    base: space_list_.RefOf(TileRegion) = .{},
     /// Its leader: a connection in the sketch (`Sketch.connectors`).
     connector: u32 = 0,
     /// Where the leader's end was (in the sketch) when it and the text
@@ -8454,7 +8454,7 @@ pub const Model = struct {
         // The caption is the sketch's: each use shows it.
         const cid = m.newId();
         region.caption = cid;
-        try m.sketches.items[ski].captions.append(m.a(), .{ .id = cid, .name = m.nameOf(region), .end = lead.end, .right = lead.right, .style = m.refFor(TextStyle, style), .pitch = pitch, .length = length, .base = rid, .connector = @intCast(lead.connector) });
+        try m.sketches.items[ski].captions.append(m.a(), .{ .id = cid, .name = m.nameOf(region), .end = lead.end, .right = lead.right, .style = m.refFor(TextStyle, style), .pitch = pitch, .length = length, .base = space_list_.refTo(TileRegion, region), .connector = @intCast(lead.connector) });
         _ = try m.addConstraint(.{ .a = .{ .object = rid, .feature = if (lead.right) .left else .right }, .b = .{ .object = view, .feature = .origin_x, .point = lead.end } });
         _ = try m.addConstraint(.{ .a = .{ .object = rid, .feature = .centre_y }, .b = .{ .object = view, .feature = .origin_y, .point = lead.end } });
         m.revision += 1;
@@ -9830,6 +9830,13 @@ pub const Model = struct {
     }
 
     /// The track (anywhere) whose ID is `id`.
+    /// A reference to the track whose ID is `id` (none if there is none).
+    pub fn trackRef(m: *const Model, id: ObjectId) space_list_.RefOf(TileRegion) {
+        if (id == .none) return .{};
+        for (0..m.parentCount()) |k| for (m.regionsIn(m.parentAt(k))) |r| if (r.id == id) return space_list_.refTo(TileRegion, r);
+        return .{};
+    }
+
     fn regionWithId(m: *Model, id: ObjectId) ?*TileRegion {
         for (0..m.parentCount()) |k| for (m.regionsIn(m.parentAt(k))) |r| if (r.id == id) return r;
         return null;
@@ -9935,7 +9942,7 @@ pub const Model = struct {
                     m.revision += 1;
                     continue;
                 }
-                const base = m.regionWithId(sc.base) orelse continue;
+                const base = m.regionWithId(refId(sc.base)) orelse continue;
                 const bfi = m.flowIndex(refId(base.flow)) orelse continue;
                 if (bfi == fi) continue;
                 const bf = m.flows.items[bfi];
@@ -10155,7 +10162,7 @@ pub const Model = struct {
     fn isCaptionCopy(m: *const Model, r: *const TileRegion) bool {
         if (r.caption == .none) return false;
         for (m.sketches.items) |it| for (it.captions.items) |sc| {
-            if (sc.id == r.caption) return sc.base != r.id;
+            if (sc.id == r.caption) return refId(sc.base) != r.id;
         };
         return false;
     }
@@ -10169,7 +10176,7 @@ pub const Model = struct {
         try sh.setTitle(m.a(), 0, "Default");
         for (languages, 1..) |l, k| try sh.setTitle(m.a(), k, try m.a().dupe(u8, l));
         for (m.sketches.items) |it| for (it.captions.items) |sc| {
-            const base = m.regionWithId(sc.base);
+            const base = m.regionWithId(refId(sc.base));
             const text = if (base) |b| if (m.flowIndex(refId(b.flow))) |fi| try itemsText(al, m.flows.items[fi].items.items) else try al.alloc(u8, 0) else try al.alloc(u8, 0);
             defer al.free(text);
             try sh.appendRow(m.a(), .{ .legacy_target = sc.id }, &.{ try m.a().dupe(u8, sc.name), try m.a().dupe(u8, text) });
@@ -14308,11 +14315,11 @@ pub const Model = struct {
         if (m.isReading(t.parent, t.region) or m.trackFlowIndex(t.parent, t.region) == fi) return error.BadJoin;
         var k: usize = 0;
         while (k < m.flow_placements.items.len) {
-            if (m.flow_placements.items[k].target == target) _ = m.flow_placements.orderedRemove(k) else k += 1;
+            if (refId(m.flow_placements.items[k].target) == target) _ = m.flow_placements.orderedRemove(k) else k += 1;
         }
         if (m.trackFlow(t.parent, t.region)) |f| if (f.trackCount() > 1) try m.detachTrack(t.parent, t.region);
         const id = m.newId();
-        _ = try m.adopt("flow_placements", .{ .id = id, .flow = m.refFor(Flow, from), .first = first, .last = last, .target = target });
+        _ = try m.adopt("flow_placements", .{ .id = id, .flow = m.refFor(Flow, from), .first = first, .last = last, .target = m.trackRef(target) });
         m.revision += 1;
         try m.syncFlowPlacements();
         return id;
@@ -14331,7 +14338,7 @@ pub const Model = struct {
 
     /// The placement filling content layout `id`, if any.
     pub fn placementOf(m: *const Model, id: ObjectId) ?usize {
-        for (m.flow_placements.items, 0..) |pl, k| if (pl.target == id) return k;
+        for (m.flow_placements.items, 0..) |pl, k| if (refId(pl.target) == id) return k;
         return null;
     }
 
@@ -14367,7 +14374,7 @@ pub const Model = struct {
         for (m.flow_placements.items) |pl| {
             const fi = m.flowIndex(refId(pl.flow)) orelse continue;
             const span = paraSpan(m.flows.items[fi].items.items, pl.first, pl.last) orelse continue;
-            try m.writePlaced(fi, pl.target, span.lo, span.hi);
+            try m.writePlaced(fi, refId(pl.target), span.lo, span.hi);
         }
     }
 

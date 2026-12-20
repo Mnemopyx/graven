@@ -1334,9 +1334,14 @@ model.SketchCaption struct
   style: model.Ref(space_list.ItemClass(model.TextStyle,"TextStyle"[0..9]))
   pitch: f64
   length: f64
-  base: id u128
+  base: model.Ref(space_list.ItemClass(model.TileRegion,"Track"[0..5]))
   connector: u32
   held: ?curve.Point
+
+model.Ref(space_list.ItemClass(model.TileRegion,"Track"[0..5])) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
 
 model.SketchDial struct
   id: id u128
@@ -1793,7 +1798,7 @@ model.FlowPlacement struct
   flow: model.Ref(space_list.Flow)
   first: id u128
   last: id u128
-  target: id u128
+  target: model.Ref(space_list.ItemClass(model.TileRegion,"Track"[0..5]))
 
 model.LegendSheet struct
   id: id u128

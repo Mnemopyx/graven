@@ -147,7 +147,7 @@ fn followCaptions(m: *Model, gpa: Allocator) Allocator.Error!void {
         var xs: ?model.Constraint = null;
         var ys: ?model.Constraint = null;
         for (m.constraints.items) |c| {
-            if (c.a.object != sc.base or c.b.point == null) continue;
+            if (c.a.object != model.refId(sc.base) or c.b.point == null) continue;
             const r = c.b.point.?;
             if (r.geom != sc.end.geom or r.role != sc.end.role) continue;
             if (c.b.feature == .origin_x) xs = c.* else if (c.b.feature == .origin_y) ys = c.*;
@@ -159,7 +159,7 @@ fn followCaptions(m: *Model, gpa: Allocator) Allocator.Error!void {
         const v = m.spaces.items[vloc.holder].sketch_views.items[vloc.index];
         const shown = viewSketch(m, vloc.holder, si);
         const e = shown.point(sc.end) catch continue;
-        const pa = parentOf(m, sc.base) orelse continue;
+        const pa = parentOf(m, model.refId(sc.base)) orelse continue;
         const tx = featureInSpace(m, pa, cx.a) orelse continue;
         const ty = featureInSpace(m, pa, cy.a) orelse continue;
         const target: geom.Point = .{ .x = tx - m.posOf(v).x, .y = ty - m.posOf(v).y };
