@@ -145,6 +145,24 @@ pub fn ItemClassOf(comptime T: type) ?type {
     return null;
 }
 
+/// A reference to a list item of type `T` (its object, `ItemClass`):
+/// what a model field naming another item holds, in place of its ID
+/// (20 Dec, step 3: saved as a GOM reference, by number between entries).
+pub fn RefOf(comptime T: type) type {
+    return typed.Ref(ItemClassOf(T) orelse @compileError(@typeName(T) ++ " is not a list's item"));
+}
+
+/// A reference to item `p` (null: none).
+pub fn refTo(comptime T: type, p: ?*T) RefOf(T) {
+    return .{ .obj = if (p) |x| objectOfData(T, x) else null };
+}
+
+/// The item `r` refers to (null for none).
+pub fn deref(comptime T: type, r: RefOf(T)) ?*T {
+    const part = r.get(registry()) orelse return null;
+    return &part.data;
+}
+
 /// Whether values of `T` live in objects (a space's or an item's data).
 pub fn isObjectData(comptime T: type) bool {
     return kindOfData(T) != null or ItemClassOf(T) != null;

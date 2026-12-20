@@ -118,7 +118,7 @@ pub fn tileSteps(a: Allocator, m: *const model.Model, placed: *const place.Place
         const ti = m.tileIndex(pt.id) orelse continue;
         const tile = m.tiles.items[ti].*;
         if (tile.removed) continue;
-        const pk = m.protoIndex(tile.prototype) orelse continue;
+        const pk = m.protoIndex(tile.protoId()) orelse continue;
         const proto = m.prototypes.items[pk].*;
         const h = proto.depth orelse continue;
         if (!(h > 0) or proto.solidFor(tile.w, tile.h) != null) continue;
@@ -410,7 +410,7 @@ fn source(a: Allocator, m: *const model.Model, panel: usize, placed: *const plac
 pub fn takes(m: *const model.Model, track: []const u8, l: place.PlacedLabel) bool {
     if (track.len == 0) return true;
     const tile = l.tile orelse return false;
-    const proto = m.proto(m.tileConst(tile).prototype);
+    const proto = m.proto(m.tileConst(tile).protoId());
     return l.slot < proto.tracks.len and std.mem.eql(u8, proto.tracks[l.slot].name, track);
 }
 

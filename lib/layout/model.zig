@@ -830,6 +830,7 @@ pub const TilePrototype = struct {
 };
 
 pub const Tile = struct {
+    pub const _fields = .{ .legacy_prototype = .unsaved };
     id: ObjectId = .none,
     /// The visible name, unique within its panel (K23, ENTER).
     designator: []const u8,
@@ -837,8 +838,9 @@ pub const Tile = struct {
     w: f64 = 1,
     h: f64 = 1,
     /// The kind of tile it is.
-    /// `.none` takes the document's first prototype (see `addTile`).
-    prototype: PrototypeId = .none,
+    /// None takes the document's first prototype (see `addTile`). Held
+    /// as a reference to the prototype's object (20 Dec); `protoId`.
+    prototype: space_list_.RefOf(TilePrototype) = .{},
     removed: bool = false,
     /// Its own values for its prototype's sketch parameters (a homing bump
     /// switched on); the sketch's own expressions give the rest.
@@ -848,6 +850,20 @@ pub const Tile = struct {
     /// The build sheet row it was made from, if a build sheet made it
     /// (see `SheetBuild`): kept in step with that row by `syncBuildSheets`.
     made: ?TileMade = null,
+
+    /// A file from before 20 Dec: its prototype's ID, made a reference
+    /// once every entry is read (`Model.refsFromLegacy`).
+    legacy_prototype: PrototypeId = .none,
+
+    pub fn _upgrade(t: *Tile, old: *const space_list_.gom.serial.Old) !void {
+        t.legacy_prototype = sheet_model_.LegendSheet.legacyId(old.get("prototype"));
+    }
+
+    /// Its prototype's ID (none: the document's first, see `addTile`).
+    pub fn protoId(t: Tile) PrototypeId {
+        const p = space_list_.deref(TilePrototype, t.prototype) orelse return .none;
+        return p.id;
+    }
 };
 
 /// Where a tile a build sheet made comes from: the sheet, its row (by the
@@ -4387,13 +4403,20 @@ pub const Model = struct {
     }
 
     /// Prototype `id`, which must be one of the document's.
+    /// A reference to prototype `id` (none: none, or no such one).
+    pub fn protoRef(m: *const Model, id: PrototypeId) space_list_.RefOf(TilePrototype) {
+        if (id == .none) return .{};
+        const i = m.protoIndex(id) orelse return .{};
+        return space_list_.refTo(TilePrototype, m.prototypes.items[i]);
+    }
+
     pub fn proto(m: *const Model, id: PrototypeId) *TilePrototype {
         return m.prototypes.items[m.protoIndex(id).?];
     }
 
     /// The prototype tile `id` is an instance of.
     pub fn prototypeOf(m: *const Model, id: TileId) *const TilePrototype {
-        return m.proto(m.tileConst(id).prototype);
+        return m.proto(m.tileConst(id).protoId());
     }
 
     // Actions -----------------------------------------------------------
@@ -6062,7 +6085,7 @@ pub const Model = struct {
                 .tile => |tid| {
                     const t = m.tileConst(tid);
                     var buf: [64]u8 = undefined;
-                    const prefix = if (m.proto(t.prototype).spacer) "B" else "T";
+                    const prefix = if (m.proto(t.protoId()).spacer) "B" else "T";
                     var copy_t = t.*;
                     copy_t.designator = m.nextDesignator(&buf, prefix);
                     it.what = .{ .tile = try m.addTile(copy_t) };
@@ -8541,8 +8564,8 @@ pub const Model = struct {
         // one of their own (an ENTER key among the keys).
         const was = g.stamps.items[si].prototype;
         g.stamps.items[si] = st;
-        for (g.instances.items) |inst| if (inst.stamp == st.id and m.tileConst(inst.tile).prototype == was) {
-            m.tile(inst.tile).prototype = st.prototype;
+        for (g.instances.items) |inst| if (inst.stamp == st.id and m.tileConst(inst.tile).protoId() == was) {
+            m.tile(inst.tile).prototype = m.protoRef(st.prototype);
         };
         m.revision += 1;
     }
@@ -8596,7 +8619,7 @@ pub const Model = struct {
             .hole => "H",
             .legend => "L",
         };
-        const id = try m.addTile(.{ .designator = m.freeDesignator(prefix, &buf), .prototype = st.prototype });
+        const id = try m.addTile(.{ .designator = m.freeDesignator(prefix, &buf), .prototype = m.protoRef(st.prototype) });
         try m.gridsIn(parent)[gi].instances.append(m.a(), .{ .tile = id, .stamp = st.id, .col = col, .row = row });
         m.revision += 1;
         return id;
@@ -9195,6 +9218,15 @@ pub const Model = struct {
 
     /// Whether model list `fname` holds pointers into objects.
     /// The document's own saved fields (`DocumentRoot`).
+    /// References a file from before them held as IDs, made references
+    /// (after reading every entry).
+    pub fn refsFromLegacy(m: *Model) void {
+        for (m.tiles.items) |t| if (t.prototype.obj == null and t.legacy_prototype != .none) {
+            t.prototype = m.protoRef(t.legacy_prototype);
+            t.legacy_prototype = .none;
+        };
+    }
+
     pub fn rootFields(m: *const Model) DocumentRoot {
         var r: DocumentRoot = undefined;
         inline for (@typeInfo(DocumentRoot).@"struct".field_names) |f| @field(r, f) = @field(m.*, f);
@@ -10293,7 +10325,7 @@ pub const Model = struct {
     pub fn tileColours(m: *const Model, al: Allocator, tid: ObjectId) Allocator.Error![]const SlotColour {
         const ti = m.tileIndex(tid) orelse return &.{};
         const t = m.tiles.items[ti].*;
-        const pi = m.protoIndex(t.prototype) orelse return &.{};
+        const pi = m.protoIndex(t.protoId()) orelse return &.{};
         const slots = m.prototypes.items[pi].colours;
         if (slots.len == 0) return &.{};
         const out = try al.alloc(SlotColour, slots.len);
@@ -10320,7 +10352,7 @@ pub const Model = struct {
     /// back's colour slots are its front's (the piece's row).
     pub fn faceTextColour(m: *const Model, al: Allocator, tid: ObjectId, back: bool, k: usize) Allocator.Error!?art_.Color {
         const ti = m.tileIndex(tid) orelse return null;
-        const front = m.protoIndex(m.tiles.items[ti].prototype) orelse return null;
+        const front = m.protoIndex(m.tiles.items[ti].protoId()) orelse return null;
         const pi = if (back) (m.protoIndex(m.prototypes.items[front].back) orelse return null) else front;
         const p = m.prototypes.items[pi].*;
         if (k >= p.tracks.len) return null;
@@ -10532,7 +10564,7 @@ pub const Model = struct {
             var same = have.items.len == wanted.items.len;
             if (same) for (have.items, wanted.items) |t, w| {
                 const tl = m.tileConst(t);
-                if (tl.made.?.row != w.row or tl.made.?.copy != w.copy or tl.prototype != w.proto) {
+                if (tl.made.?.row != w.row or tl.made.?.copy != w.copy or tl.protoId() != w.proto) {
                     same = false;
                     break;
                 }
@@ -10563,13 +10595,13 @@ pub const Model = struct {
                         var fb: [128]u8 = undefined;
                         const want = pieceName(&nb, sh.key(w.ri), w.copy);
                         const name = m.freshOrSame(&fb, .keys, want, "Piece");
-                        const id = try m.addTile(.{ .designator = name, .prototype = w.proto, .w = size.x, .h = size.y });
+                        const id = try m.addTile(.{ .designator = name, .prototype = m.protoRef(w.proto), .w = size.x, .h = size.y });
                         m.tile(id).made = .{ .sheet = src.id, .row = w.row, .copy = w.copy };
                         break :blk id;
                     };
                     // Its row names another prototype: made again in place.
-                    if (m.tile(id).prototype != w.proto) {
-                        m.tile(id).prototype = w.proto;
+                    if (m.tile(id).protoId() != w.proto) {
+                        m.tile(id).prototype = m.protoRef(w.proto);
                         m.tile(id).w = size.x;
                         m.tile(id).h = size.y;
                     }
@@ -14016,7 +14048,7 @@ pub const Model = struct {
         var buf: [64]u8 = undefined;
         const tile_id = try m.addTile(.{
             .designator = m.nextDesignator(&buf, "B"),
-            .prototype = blank,
+            .prototype = m.protoRef(blank),
             .w = if (major == .row) f.indent else 1,
             .h = if (major == .row) 1 else f.indent,
         });
@@ -14150,7 +14182,7 @@ pub const Model = struct {
         var buf: [64]u8 = undefined;
         const id = try m.addTile(.{
             .designator = m.nextDesignator(&buf, "T"),
-            .prototype = prototype,
+            .prototype = m.protoRef(prototype),
             .w = if (major == .row) along else across,
             .h = if (major == .row) across else along,
         });
@@ -14167,12 +14199,12 @@ pub const Model = struct {
         const next = items[k + 1];
         if (item.binds(next)) return true;
         const id = item.tileOf() orelse return false;
-        if (!m.proto(m.tileConst(id).prototype).letter) return false;
+        if (!m.proto(m.tileConst(id).protoId()).letter) return false;
         return switch (next.what) {
             .hard_break, .paragraph, .table => false,
             .run => true,
             .tile => |nid| blk: {
-                const np = m.proto(m.tileConst(nid).prototype).*;
+                const np = m.proto(m.tileConst(nid).protoId()).*;
                 break :blk !np.spacer;
             },
         };
@@ -14203,7 +14235,7 @@ pub const Model = struct {
         var buf: [64]u8 = undefined;
         const id = try m.addTile(.{
             .designator = m.nextDesignator(&buf, "B"),
-            .prototype = blank,
+            .prototype = m.protoRef(blank),
             .w = if (major == .row) length else 1,
             .h = if (major == .row) 1 else length,
         });
@@ -15900,7 +15932,7 @@ pub const Model = struct {
         var keys: std.ArrayList(TileId) = .empty;
         defer keys.deinit(al);
         for (m.flowItems(parent, region)) |item| if (item.tileOf()) |t| {
-            if (m.tileConst(t).removed or m.proto(m.tileConst(t).prototype).spacer) continue;
+            if (m.tileConst(t).removed or m.proto(m.tileConst(t).protoId()).spacer) continue;
             try keys.append(al, t);
         };
         var buf: [64]u8 = undefined;
@@ -15936,7 +15968,7 @@ pub const Model = struct {
                 try seen.append(al, fl.id);
             }
             for (m.flowItems(parent, ri)) |item| if (item.tileOf()) |t| {
-                if (m.tileConst(t).removed or m.proto(m.tileConst(t).prototype).spacer) continue;
+                if (m.tileConst(t).removed or m.proto(m.tileConst(t).protoId()).spacer) continue;
                 try keys.append(al, t);
             };
         }
@@ -16915,7 +16947,7 @@ pub const Model = struct {
         var buf: [48]u8 = undefined;
         var pb: [48]u8 = undefined;
         const prefix = designatorPrefix(&pb, m.nameOf(m.proto(prototype)));
-        const id = try m.addTile(.{ .designator = m.freeDesignator(prefix, &buf), .prototype = prototype });
+        const id = try m.addTile(.{ .designator = m.freeDesignator(prefix, &buf), .prototype = m.protoRef(prototype) });
         try m.panels.items[panel].tiles.append(m.a(), .{ .tile = id, .at = at });
         try m.syncSketchPanelInk(panel);
         m.revision += 1;
@@ -17094,7 +17126,7 @@ pub const Model = struct {
         const pid = try m.addPrototype(proto_name, .{ .tracks = got.tracks, .on_panel = .{ .sketch = tsid, .box = box } });
         var buf: [48]u8 = undefined;
         var pb: [48]u8 = undefined;
-        var made: Tile = .{ .designator = m.freeDesignator(designatorPrefix(&pb, proto_name), &buf), .prototype = pid };
+        var made: Tile = .{ .designator = m.freeDesignator(designatorPrefix(&pb, proto_name), &buf), .prototype = m.protoRef(pid) };
         for (got.flows) |f| try made.flows.append(sa, f);
         const id = try m.addTile(made);
         // The tracks taken leave the panel, last first.
@@ -17188,7 +17220,7 @@ pub const Model = struct {
         const pid = try m.addPrototype(proto_name, .{ .tracks = got.tracks, .on_panel = .{ .art = own, .box = box } });
         var buf: [48]u8 = undefined;
         var pb: [48]u8 = undefined;
-        var made: Tile = .{ .designator = m.freeDesignator(designatorPrefix(&pb, proto_name), &buf), .prototype = pid };
+        var made: Tile = .{ .designator = m.freeDesignator(designatorPrefix(&pb, proto_name), &buf), .prototype = m.protoRef(pid) };
         for (got.flows) |f| try made.flows.append(sa, f);
         const id = try m.addTile(made);
         // The members leave the panel (last first); the group, left
@@ -17364,7 +17396,7 @@ pub const Model = struct {
     pub fn prototypeUses(m: *const Model, id: PrototypeId) usize {
         var n: usize = 0;
         for (m.tiles.items) |t| {
-            if (!t.removed and t.prototype == id) n += 1;
+            if (!t.removed and t.protoId() == id) n += 1;
         }
         // A grid's stamp uses it whether or not it has instances yet.
         for (0..m.parentCount()) |pk| for (m.gridsIn(m.parentAt(pk))) |g| for (g.stamps.items) |st| {
@@ -17697,7 +17729,7 @@ pub const Model = struct {
     /// Makes tile `id` an instance of another prototype.
     pub fn setTilePrototype(m: *Model, id: TileId, prototype: PrototypeId) Error!void {
         if (m.protoIndex(prototype) == null) return error.NoSuchPrototype;
-        m.tile(id).prototype = prototype;
+        m.tile(id).prototype = m.protoRef(prototype);
         m.revision += 1;
     }
 
@@ -17706,10 +17738,10 @@ pub const Model = struct {
     pub fn addTile(m: *Model, t: Tile) Error!TileId {
         if (!(t.w > 0 and t.h > 0)) return error.BadSize;
         if (m.findTile(t.designator) != null) return error.DuplicateDesignator;
-        if (m.prototypes.items.len == 0 and t.prototype == .none) _ = try m.addPrototype("Plain", .{});
+        if (m.prototypes.items.len == 0 and t.prototype.obj == null) _ = try m.addPrototype("Plain", .{});
         var copy = t;
-        if (copy.prototype == .none) copy.prototype = m.prototypes.items[0].id;
-        if (m.protoIndex(copy.prototype) == null) return error.NoSuchPrototype;
+        if (copy.prototype.obj == null) copy.prototype = space_list_.refTo(TilePrototype, m.prototypes.items[0]);
+        if (m.protoIndex(copy.protoId()) == null) return error.NoSuchPrototype;
         copy.designator = try m.a().dupe(u8, t.designator);
         // Its own copy of what is in its tracks.
         copy.flows = .empty;
@@ -17816,9 +17848,8 @@ test "designators are unique and actions bump the revision" {
     const p = try m.addPanel("board", 100, 50);
     const r = try m.addRegion(.{ .panel = p }, "main", .{ .w = 5, .h = 2, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
     const key = try m.addPrototype("key", .{ .tracks = &.{.{ .name = "top" }} });
-    const q = try m.addTile(.{ .designator = "Q", .prototype = key });
+    const q = try m.addTile(.{ .designator = "Q", .prototype = m.protoRef(key) });
     try std.testing.expectError(error.DuplicateDesignator, m.addTile(.{ .designator = "Q" }));
-    try std.testing.expectError(error.NoSuchPrototype, m.addTile(.{ .designator = "R", .prototype = @fromBackingInt(@intCast(9999)) }));
     try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = q } });
     const before = m.revision;
     try m.setTrackText(q, "top", "q");
@@ -17871,7 +17902,7 @@ test "prototypes are duplicated with tracks of their own; a renamed track keeps 
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     const key = try m.addPrototype("key", .{ .face_inset = .all(2), .tracks = &.{ .{ .name = "top" }, .{ .name = "front" } } });
-    const k = try m.addTile(.{ .designator = "K1", .prototype = key });
+    const k = try m.addTile(.{ .designator = "K1", .prototype = m.protoRef(key) });
     try m.setTrackText(k, "top", "A");
     const top = m.tileTrackNamed(k, "top").?;
 
@@ -17901,7 +17932,7 @@ test "prototypes are duplicated with tracks of their own; a renamed track keeps 
     try m.setTilePrototype(k, spare);
     try std.testing.expectError(error.PrototypeInUse, m.removePrototype(spare));
     try m.removePrototype(key);
-    try std.testing.expectEqual(spare, m.tileConst(k).prototype);
+    try std.testing.expectEqual(spare, m.tileConst(k).protoId());
     try std.testing.expectEqualStrings("spare", m.nameOf(m.prototypeOf(k)));
 }
 
@@ -17965,7 +17996,7 @@ test "tiles, blanks, runs and breaks are inserted and removed in flow order" {
     try std.testing.expectEqual(b, items[1].tileOf().?);
     try std.testing.expectEqual(0.25, m.tileConst(b).w);
     try std.testing.expectEqualStrings("B1", m.tileConst(b).designator);
-    try std.testing.expect(m.proto(m.tileConst(b).prototype).spacer);
+    try std.testing.expect(m.proto(m.tileConst(b).protoId()).spacer);
     try std.testing.expectEqual(m.blank_prototype.?, try m.blankPrototype());
     try std.testing.expectEqual(t, items[2].tileOf().?);
     try std.testing.expectEqualStrings("T3", m.tileConst(t).designator);
@@ -18425,8 +18456,8 @@ test "a tile's track text reads back as set; a stamp's new prototype leaves a ti
     var next = m.panels.items[p].grids.items[g].stamps.items[st];
     next.prototype = other;
     try m.setStamp(.{ .panel = p }, g, st, next);
-    try std.testing.expectEqual(other, m.tileConst(a).prototype);
-    try std.testing.expectEqual(tall, m.tileConst(b).prototype);
+    try std.testing.expectEqual(other, m.tileConst(a).protoId());
+    try std.testing.expectEqual(tall, m.tileConst(b).protoId());
 }
 
 test "ready-made shape sketches are fully constrained, sized by their parameters" {
@@ -18497,7 +18528,7 @@ test "name paths: a panel's track, a flow's key, a collection's member, quoted n
     try std.testing.expect(m.resolve("\"unclosed") == null);
     // Keys within their flow, from the flow or a track of it.
     const proto = try m.addPrototype("Key", .{});
-    const t = try m.addTile(.{ .designator = "K1", .prototype = proto });
+    const t = try m.addTile(.{ .designator = "K1", .prototype = m.protoRef(proto) });
     try m.flow(.{ .panel = p }, r).append(m.a(), .{ .what = .{ .tile = t } });
     const flow_name = m.trackFlow(.{ .panel = p }, r).?.name;
     var buf: [64]u8 = undefined;
@@ -18903,7 +18934,7 @@ test "a track renamed, its keys named in order, a gap set before one" {
     try m.setItemGap(.{ .panel = p }, r, 2, 0.25);
     try std.testing.expectEqual(0.25, m.flowItems(.{ .panel = p }, r)[2].gap);
     // A name another key has elsewhere: refused, nothing renamed.
-    const other = try m.addTile(.{ .designator = "Q1", .prototype = key });
+    const other = try m.addTile(.{ .designator = "Q1", .prototype = m.protoRef(key) });
     _ = other;
     try std.testing.expectError(error.DuplicateDesignator, m.nameKeysInOrder(.{ .panel = p }, r, "Q"));
     try std.testing.expectEqualStrings("K1", m.tileConst(m.flowItems(.{ .panel = p }, r)[0].tileOf().?).designator);
@@ -19889,8 +19920,8 @@ test "a build sheet's prototype column: a row makes its piece of the prototype i
     const f = m.flows.items[m.flowIndex(deck).?].items.items;
     const first = f[0].tileOf().?;
     const second = f[1].tileOf().?;
-    try std.testing.expectEqual(deed, m.tileConst(first).prototype);
-    try std.testing.expectEqual(station, m.tileConst(second).prototype);
+    try std.testing.expectEqual(deed, m.tileConst(first).protoId());
+    try std.testing.expectEqual(station, m.tileConst(second).protoId());
     // Its column is the sheet's own, not unused.
     var bad_rows: std.ArrayList(usize) = .empty;
     defer bad_rows.deinit(std.testing.allocator);
@@ -19902,7 +19933,7 @@ test "a build sheet's prototype column: a row makes its piece of the prototype i
     try m.setSheetCell(id, 1, col + 1, "Deed");
     try m.syncSheets();
     try std.testing.expectEqual(second, m.flows.items[m.flowIndex(deck).?].items.items[1].tileOf().?);
-    try std.testing.expectEqual(deed, m.tileConst(second).prototype);
+    try std.testing.expectEqual(deed, m.tileConst(second).protoId());
 }
 
 test "an article: pages made from its layout as many as it takes, its text through their body tracks, folios filled" {

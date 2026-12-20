@@ -1096,11 +1096,23 @@ model.Tile struct
   designator: bytes
   w: f64
   h: f64
-  prototype: id u128
+  prototype: model.Ref(space_list.ItemClass(model.TilePrototype,"TilePrototype"[0..13]))
   removed: bool
   params: []model.TileParam
   flows: []model.TileFlow
   made: ?model.TileMade
+
+model.Ref(space_list.ItemClass(model.TilePrototype,"TilePrototype"[0..13])) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
+
+model.Segment enum
+  | unknown
+  | static
+  | stack
+  | heap
+  | gone
 
 model.TileFlow struct
   track: id u128
@@ -1734,13 +1746,6 @@ model.Ref(model.Formula) struct
   obj: ?[]struct
     type: id u32
     segment: model.Segment
-
-model.Segment enum
-  | unknown
-  | static
-  | stack
-  | heap
-  | gone
 
 model.CellLink struct
   id: id u128

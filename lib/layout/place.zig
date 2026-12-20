@@ -1367,7 +1367,7 @@ const Flow = struct {
     /// a row, set on its baseline when its prototype has one.
     fn tileBox(f: Flow, id: TileId, band: Box, start: f64) Box {
         const t = f.m.tileConst(id);
-        const proto = f.m.proto(t.prototype).*;
+        const proto = f.m.proto(t.protoId()).*;
         const unit = proto.unitIn(f.region.pitch);
         const w = t.w * unit;
         const h = t.h * unit;
@@ -2830,7 +2830,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
         const box = m.instanceBox(parent, gi, ii) orelse continue;
         const st = g.stamps.items[m.stampIndex(parent, gi, inst.stamp).?];
         const t = m.tileConst(inst.tile);
-        const proto = m.proto(t.prototype);
+        const proto = m.proto(t.protoId());
         const body = proto.body_inset.inset(box);
         const unit = proto.unitIn(box.height());
         const shapes: []const art.Shape = switch (st.role) {
@@ -2984,7 +2984,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                 var all: Box = .empty;
                 for (got.slots, pieces.items[0..got.slots.len], 0..) |sl, pid, k| {
                     const t = m.tileConst(pid);
-                    const proto = m.proto(t.prototype);
+                    const proto = m.proto(t.protoId());
                     const pitch_box: Box = .{ .x0 = sl.c.x - sl.w / 2, .x1 = sl.c.x + sl.w / 2, .y0 = sl.c.y - ring.depth / 2, .y1 = sl.c.y + ring.depth / 2 };
                     const xf: ?geom.Affine = if (sl.turn == 0) null else (geom.Transform{ .rotate = std.math.degreesToRadians(sl.turn) }).about(sl.c);
                     const shown = if (xf) |mx| mappedBox(pitch_box, mx) else pitch_box;
@@ -3175,7 +3175,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                     // track of another pitch.
                     .tile => |id| blk: {
                         const t = m.tileConst(id);
-                        const unit = m.proto(t.prototype).unitIn(flow_r.pitch);
+                        const unit = m.proto(t.protoId()).unitIn(flow_r.pitch);
                         break :blk (if (rows) t.w else t.h) * unit;
                     },
                     .run => |run| blk: {
@@ -3279,7 +3279,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                     // line's start is dropped here too.
                     if (drop_first) {
                         drop_first = false;
-                        const drops = if (item.tileOf()) |id| m.proto(m.tileConst(id).prototype).at_soft_break == .drop else isSpace(cuts.items, index);
+                        const drops = if (item.tileOf()) |id| m.proto(m.tileConst(id).protoId()).at_soft_break == .drop else isSpace(cuts.items, index);
                         if (drops) {
                             segs_of[index] = seg;
                             spans[index] = .{ pos, pos };
@@ -3459,7 +3459,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                         start = Flow.clear(closed.items, pos + gap, if (in_group) size else need);
                         // Landing at the start after a soft break, a tile whose
                         // prototype says so, or a space between words, is dropped.
-                        const drops = if (item.tileOf()) |id| m.proto(m.tileConst(id).prototype).at_soft_break == .drop else isSpace(cuts.items, index);
+                        const drops = if (item.tileOf()) |id| m.proto(m.tileConst(id).protoId()).at_soft_break == .drop else isSpace(cuts.items, index);
                         if (drops) {
                             para -= gap + size;
                             segs_of[index] = seg;
@@ -3606,9 +3606,9 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                 switch (item.what) {
                     .tile => |pid| {
                         const t = m.tileConst(pid);
-                        const unit = m.proto(t.prototype).unitIn(region.pitch);
+                        const unit = m.proto(t.protoId()).unitIn(region.pitch);
                         const pitch_box = flow.tileBox(pid, band, start);
-                        const proto = m.proto(t.prototype);
+                        const proto = m.proto(t.protoId());
                         const body = proto.body_inset.inset(pitch_box);
                         // A spacer is drawn by nothing and bounds nothing.
                         if (proto.spacer) {
@@ -4152,7 +4152,7 @@ test "legends render once per identical text and sit on their track's line" {
     const r = try m.addRegion(.{ .panel = p }, "row", .{ .w = 3, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
     const key = try m.addPrototype("key", .{ .body_inset = .all(0.5), .face_inset = .all(2), .tracks = &.{.{ .name = "top", .style = style, .place = .{ .inset = .all(1) } }} });
     for ([_][]const u8{ "K1", "K2" }) |d| {
-        const t = try m.addTile(.{ .designator = d, .prototype = key });
+        const t = try m.addTile(.{ .designator = d, .prototype = m.protoRef(key) });
         try m.setTrackText(t, "top", "H");
         try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = t } });
     }
@@ -4219,7 +4219,7 @@ test "a legend with characters no face covers is reported on its tile" {
     const p = try m.addPanel("board", 100, 50);
     const r = try m.addRegion(.{ .panel = p }, "row", .{ .w = 3, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
     const key = try m.addPrototype("key", .{ .tracks = &.{.{ .name = "top", .style = style }} });
-    const t = try m.addTile(.{ .designator = "K1", .prototype = key });
+    const t = try m.addTile(.{ .designator = "K1", .prototype = m.protoRef(key) });
     try m.setTrackText(t, "top", "HQ");
     try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = t } });
     var labels: Labels = .init(gpa, &faces);
@@ -4242,7 +4242,7 @@ test "changing a prototype changes every tile made from it" {
     const r = try m.addRegion(.{ .panel = p }, "row", .{ .w = 4, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
     const key = try m.addPrototype("key", .{ .body_inset = .all(0.5), .face_inset = .all(2) });
     const flat = try m.addPrototype("flat", .{});
-    for ([_][]const u8{ "K1", "K2", "K3" }) |d| try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = try m.addTile(.{ .designator = d, .prototype = key }) } });
+    for ([_][]const u8{ "K1", "K2", "K3" }) |d| try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = try m.addTile(.{ .designator = d, .prototype = m.protoRef(key) }) } });
     try m.setTilePrototype(m.findTile("K3").?, flat);
 
     var labels: Labels = .init(gpa, &faces);
@@ -4273,7 +4273,7 @@ test "changing a prototype's track moves every tile's text in it" {
     const r = try m.addRegion(.{ .panel = p }, "row", .{ .w = 4, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
     const key = try m.addPrototype("key", .{ .face_inset = .all(2), .tracks = &.{.{ .name = "top", .style = style, .place = .{ .inset = .all(1) } }} });
     for ([_][]const u8{ "K1", "K2", "K3" }) |d| {
-        const t = try m.addTile(.{ .designator = d, .prototype = key });
+        const t = try m.addTile(.{ .designator = d, .prototype = m.protoRef(key) });
         try m.setTrackText(t, "top", "H");
         try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = t } });
     }
@@ -4916,7 +4916,7 @@ test "a tile's tracks: a row wraps between words in the face; a column sets lett
         .{ .name = "words", .style = style, .place = .{ .inset = .{ .bottom = 30 } } },
         .{ .name = "down", .style = style, .major = .column, .alignment = .start, .place = .{ .inset = .{ .top = 8 } } },
     } });
-    const t = try m.addTile(.{ .designator = "K1", .prototype = key, .h = 2 });
+    const t = try m.addTile(.{ .designator = "K1", .prototype = m.protoRef(key), .h = 2 });
     try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = t } });
     try m.setTileTrackText(t, m.tileTrackNamed(t, "words").?, "one two three four five");
     try m.setTileTrackText(t, m.tileTrackNamed(t, "down").?, "ENTER");

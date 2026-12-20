@@ -173,7 +173,7 @@ pub fn tileSketchParams(id: TileId) void {
     const saved_group = app.pushGroup("tile.sketch");
     defer app.popGroup(saved_group);
     const t = doc.state.model.tileConst(id);
-    const ps = doc.state.model.proto(t.prototype).sketch orelse return;
+    const ps = doc.state.model.proto(t.protoId()).sketch orelse return;
     var seen: [16][]const u8 = undefined;
     var n: usize = 0;
     for (ps.sketch.geometry.items) |g| {

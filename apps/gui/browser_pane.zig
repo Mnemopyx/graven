@@ -598,7 +598,7 @@ fn parentChildren(pi: Parent, d: usize) void {
                     if (!it.flow_parent.eql(pt.flow_parent) or it.region != flow_ri or it.segment != rowi) continue;
                     // Blanks, runs and breaks are not things to select here.
                     const id = (flow_view.modelItem(pi, it) orelse continue).tileOf() orelse continue;
-                    if (doc.state.model.proto(doc.state.model.tileConst(id).prototype).spacer) continue;
+                    if (doc.state.model.proto(doc.state.model.tileConst(id).protoId()).spacer) continue;
                     const t = doc.state.model.tileConst(id);
                     const tracks = doc.state.model.prototypeOf(id).tracks;
                     const empty: []u8 = &.{};

@@ -166,6 +166,9 @@ const Writer = struct {
                 // value (a copy of its own when read).
                 if (comptime @hasDecl(T, "gom_ref_target")) {
                     const C = T.gom_ref_target;
+                    // A reference to a list's item is never written by
+                    // value (a copy): it goes through gom4z, by number.
+                    if (comptime @hasDecl(C, "Data") and space_list.ItemClassOf(C.Data) != null) @compileError("a reference to a list item (" ++ @typeName(C.Data) ++ ") reached the native writer");
                     const part: ?C = if (v.get(space_list.registry())) |p| p.* else null;
                     return w.value(?C, part);
                 }
@@ -617,6 +620,7 @@ pub fn decodeModelBlock(gpa: Allocator, b: Block) Error!model.Model {
 /// hold made again, older files' tables brought up to date.
 fn finishDecoded(m: *model.Model) Error!void {
     m.revision = 0;
+    m.refsFromLegacy();
     // What is not written (`_saved`) made again: sketches', arrays'
     // and panels' groups' member lists, from their members; sketch
     // panels' ink.
