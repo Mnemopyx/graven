@@ -103,8 +103,9 @@ pub fn write(gpa: Allocator, m: *const model.Model, meta: Meta, views: []const u
     // Before the copy below, which shares its arenas.
     try native.freshLogic(m);
     var mm = m.*;
-    mm.image_files = try objectsWithoutBytes(model.ImageFile, a, m.image_files.items, &assets);
-    mm.references3d = try objectsWithoutBytes(model.Reference3d, a, m.references3d.items, &assets);
+    var aliases: std.ArrayList(native.Alias) = .empty;
+    mm.image_files = try objectsWithoutBytes(model.ImageFile, a, m.image_files.items, &assets, &aliases);
+    mm.references3d = try objectsWithoutBytes(model.Reference3d, a, m.references3d.items, &assets, &aliases);
     // Copies, as objects of their own (the list points into the spaces'
     // objects, left as they are; each is written as its object).
     const spaces = try a.alloc(*model.Space, m.spaces.items.len);
@@ -112,9 +113,11 @@ pub fn write(gpa: Allocator, m: *const model.Model, meta: Meta, views: []const u
         var c = src.*;
         c.images = try withoutBytes(model.Image, a, src.images.items, &assets);
         dst.* = space_list.dataOf(.canvas, try space_list.makeWith(.canvas, a, c));
+        try aliases.append(a, .{ .original = space_list.objectOfData(model.Space, src), .copy = space_list.objectOfData(model.Space, dst.*) });
     }
     mm.spaces = .fromOwnedSlice(spaces);
-    const parts = try native.encodeParts(a, &mm);
+    // References to the originals are written as to the copies.
+    const parts = try native.encodePartsAliased(a, &mm, aliases.items);
     var man: toml.Doc = .init(a);
     try man.set("format", .{ .string = format_name });
     try man.set("version", .{ .integer = version });
@@ -169,12 +172,15 @@ fn withoutBytes(comptime T: type, a: Allocator, items: []const T, assets: *std.S
 }
 
 /// The same for a list of objects: copies of them, as objects of their own.
-fn objectsWithoutBytes(comptime T: type, a: Allocator, items: []const *T, assets: *std.StringArrayHashMapUnmanaged([]const u8)) Allocator.Error!std.ArrayList(*T) {
+fn objectsWithoutBytes(comptime T: type, a: Allocator, items: []const *T, assets: *std.StringArrayHashMapUnmanaged([]const u8), aliases: *std.ArrayList(native.Alias)) Allocator.Error!std.ArrayList(*T) {
     const vals = try a.alloc(T, items.len);
     for (items, vals) |src, *v| v.* = src.*;
     var plain = try withoutBytes(T, a, vals, assets);
     const out = try a.alloc(*T, items.len);
-    for (plain.items, out) |v, *dst| dst.* = try space_list.newObjectData(T, a, v);
+    for (plain.items, out, items) |v, *dst, src| {
+        dst.* = try space_list.newObjectData(T, a, v);
+        try aliases.append(a, .{ .original = space_list.objectOfData(T, src), .copy = space_list.objectOfData(T, dst.*) });
+    }
     plain = .empty;
     return .fromOwnedSlice(out);
 }

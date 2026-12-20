@@ -247,8 +247,8 @@ pub fn results(a: Allocator, kind: process.Kind, m: Material) Allocator.Error![]
 
 /// A part of a plan: a panel, and what it is made of.
 pub const Part = struct {
-    panel: ObjectId,
-    material: ObjectId = .none,
+    panel: @import("space_list.zig").RefOf(model.Panel) = .{},
+    material: @import("space_list.zig").RefOf(DocMaterial) = .{},
     /// A folding board (plan 8): made as its leaves (the panel's areas
     /// between its folds, cut from board stock) and a printed wrap, the
     /// whole panel and `wrap` mm round it to fold over the edges.
@@ -259,7 +259,7 @@ pub const Part = struct {
 /// What an operation works on: a panel's stackup layer (by name), and the
 /// colour it gives there, where it gives one.
 pub const Target = struct {
-    panel: ObjectId,
+    panel: @import("space_list.zig").RefOf(model.Panel) = .{},
     layer: []const u8,
     colour: ?Finish = null,
 };
@@ -267,7 +267,7 @@ pub const Target = struct {
 pub const Operation = struct {
     name: []const u8,
     /// A process profile of the document's.
-    process: ObjectId,
+    process: @import("space_list.zig").RefOf(model.Process) = .{},
     targets: []const Target = &.{},
     /// Repeats over the same path (engraving deeper, cutting thicker).
     passes: u32 = 1,
@@ -415,7 +415,7 @@ pub const Imposition = struct {
     /// side, bound as `binding` says; `paper` its paper's thickness, mm,
     /// for a saddle-stitched booklet's creep (inner sheets' pages moved
     /// toward the fold so the fore edges trim even).
-    article: ObjectId = .none,
+    article: @import("space_list.zig").RefOf(model.Article) = .{},
     binding: Binding = .saddle_stitch,
     paper: f64 = 0.1,
 
@@ -471,7 +471,7 @@ pub const Plan = struct {
     operations: []const Operation = &.{},
 
     pub fn part(p: Plan, panel: ObjectId) ?Part {
-        for (p.parts) |pt| if (pt.panel == panel) return pt;
+        for (p.parts) |pt| if (model.refId(pt.panel) == panel) return pt;
         return null;
     }
 
@@ -484,7 +484,7 @@ pub const Plan = struct {
         for (p.operations, 0..) |op, k| {
             if (ops) |mask| if (k >= mask.len or !mask[k]) continue;
             for (op.targets) |t| {
-                if (t.panel != panel or !std.mem.eql(u8, t.layer, layer)) continue;
+                if (model.refId(t.panel) != panel or !std.mem.eql(u8, t.layer, layer)) continue;
                 made = true;
                 if (t.colour) |c| colour = c;
             }
@@ -494,7 +494,7 @@ pub const Plan = struct {
 
     /// Whether operation `k` works on panel `panel` at all.
     pub fn touches(p: Plan, k: usize, panel: ObjectId) bool {
-        for (p.operations[k].targets) |t| if (t.panel == panel) return true;
+        for (p.operations[k].targets) |t| if (model.refId(t.panel) == panel) return true;
         return false;
     }
 };
@@ -540,38 +540,38 @@ pub const Warning = struct {
 pub fn warnings(a: Allocator, m: *const model.Model, p: Plan) Allocator.Error![]const Warning {
     var out: std.ArrayList(Warning) = .empty;
     for (p.parts) |pt| {
-        if (m.materialIndex(pt.material) == null) try out.append(a, .{ .kind = .no_material, .panel = pt.panel });
+        if (m.materialIndex(model.refId(pt.material)) == null) try out.append(a, .{ .kind = .no_material, .panel = model.refId(pt.panel) });
     }
     for (p.operations, 0..) |op, oi| {
-        const prof = m.profileById(op.process) orelse {
+        const prof = m.profileById(model.refId(op.process)) orelse {
             try out.append(a, .{ .kind = .no_process, .operation = oi });
             continue;
         };
         const kind = prof.kind();
         for (op.targets) |t| {
-            const pt = p.part(t.panel) orelse {
-                try out.append(a, .{ .kind = .no_such_target, .operation = oi, .panel = t.panel });
+            const pt = p.part(model.refId(t.panel)) orelse {
+                try out.append(a, .{ .kind = .no_such_target, .operation = oi, .panel = model.refId(t.panel) });
                 continue;
             };
-            const pi = m.panelIndex(t.panel) orelse {
-                try out.append(a, .{ .kind = .no_such_target, .operation = oi, .panel = t.panel });
+            const pi = m.panelIndex(model.refId(t.panel)) orelse {
+                try out.append(a, .{ .kind = .no_such_target, .operation = oi, .panel = model.refId(t.panel) });
                 continue;
             };
             const fab = m.panels.items[pi].fab;
             const has_layer = for (fab.layers) |l| {
                 if (std.mem.eql(u8, l.name, t.layer)) break true;
             } else false;
-            if (!has_layer) try out.append(a, .{ .kind = .no_such_target, .operation = oi, .panel = t.panel, .layer = t.layer });
-            const mi = m.materialIndex(pt.material) orelse continue;
+            if (!has_layer) try out.append(a, .{ .kind = .no_such_target, .operation = oi, .panel = model.refId(t.panel), .layer = t.layer });
+            const mi = m.materialIndex(model.refId(pt.material)) orelse continue;
             const mat = m.materials.items[mi].material;
             const f = fit(kind, mat);
-            if (f.fit != .good) try out.append(a, .{ .kind = .unsuited, .operation = oi, .panel = t.panel, .layer = t.layer, .why = f.why });
+            if (f.fit != .good) try out.append(a, .{ .kind = .unsuited, .operation = oi, .panel = model.refId(t.panel), .layer = t.layer, .why = f.why });
             if (t.colour) |col| {
                 const can = try results(a, kind, mat);
                 const ok = for (can) |c| {
                     if (std.mem.eql(u8, c.name, col.name)) break true;
                 } else false;
-                if (!ok) try out.append(a, .{ .kind = .colour_unavailable, .operation = oi, .panel = t.panel, .layer = t.layer });
+                if (!ok) try out.append(a, .{ .kind = .colour_unavailable, .operation = oi, .panel = model.refId(t.panel), .layer = t.layer });
             }
             const thickest: ?f64 = switch (prof.params) {
                 .laser_cut => |l| model.measure.mmOf(l.max_thickness),
@@ -582,24 +582,24 @@ pub fn warnings(a: Allocator, m: *const model.Model, p: Plan) Allocator.Error![]
                 },
                 else => null,
             };
-            if (thickest) |th| if (fab.thicknessMm() > th + 1e-9) try out.append(a, .{ .kind = .too_thick, .operation = oi, .panel = t.panel });
+            if (thickest) |th| if (fab.thicknessMm() > th + 1e-9) try out.append(a, .{ .kind = .too_thick, .operation = oi, .panel = model.refId(t.panel) });
             if (prof.params == .blade_cut and !(fab.thicknessMm() > thickest.? + 1e-9)) {
                 const need = prof.params.blade_cut.passes(fab.thicknessMm());
                 // Once for the operation and part, whatever layers it takes.
                 const said = for (out.items) |w| {
-                    if (w.kind == .few_passes and w.operation == oi and w.panel == t.panel) break true;
+                    if (w.kind == .few_passes and w.operation == oi and w.panel == model.refId(t.panel)) break true;
                 } else false;
-                if (op.passes < need and !said) try out.append(a, .{ .kind = .few_passes, .operation = oi, .panel = t.panel, .passes = need });
+                if (op.passes < need and !said) try out.append(a, .{ .kind = .few_passes, .operation = oi, .panel = model.refId(t.panel), .passes = need });
             }
             // Marked after this part was cut free by an earlier operation.
             if (!kind.cuts()) for (p.operations[0..oi]) |earlier| {
-                const ep = m.profileById(earlier.process) orelse continue;
+                const ep = m.profileById(model.refId(earlier.process)) orelse continue;
                 if (!ep.kind().cuts()) continue;
                 const same = for (earlier.targets) |et| {
-                    if (et.panel == t.panel) break true;
+                    if (et.panel.obj == t.panel.obj) break true;
                 } else false;
                 if (same) {
-                    try out.append(a, .{ .kind = .mark_after_cut, .operation = oi, .panel = t.panel, .layer = t.layer });
+                    try out.append(a, .{ .kind = .mark_after_cut, .operation = oi, .panel = model.refId(t.panel), .layer = t.layer });
                     break;
                 }
             };
@@ -607,15 +607,15 @@ pub fn warnings(a: Allocator, m: *const model.Model, p: Plan) Allocator.Error![]
     }
     // Every part's stackup layers made by some operation.
     for (p.parts) |pt| {
-        const pi = m.panelIndex(pt.panel) orelse continue;
+        const pi = m.panelIndex(model.refId(pt.panel)) orelse continue;
         for (m.panels.items[pi].fab.layers) |l| {
             const made = made: {
                 for (p.operations) |op| for (op.targets) |t| {
-                    if (t.panel == pt.panel and std.mem.eql(u8, t.layer, l.name)) break :made true;
+                    if (t.panel.obj == pt.panel.obj and std.mem.eql(u8, t.layer, l.name)) break :made true;
                 };
                 break :made false;
             };
-            if (!made) try out.append(a, .{ .kind = .unmade_layer, .panel = pt.panel, .layer = l.name });
+            if (!made) try out.append(a, .{ .kind = .unmade_layer, .panel = model.refId(pt.panel), .layer = l.name });
         }
     }
     return out.items;

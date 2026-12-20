@@ -311,12 +311,12 @@ fn sketchRow(i: usize, depth: usize) void {
     // Also listed under Figures.
     var drawings: usize = 0;
     for (m.figures.items) |f| {
-        if (f.sketch == sk.id) drawings += 1;
+        if (layout.model.refId(f.sketch) == sk.id) drawings += 1;
     }
     const holds = in_home or drawings > 0;
     if (treeNode(.{ .sketch_def = i }, m.nameOf(sk), depth, holds, sk.default_name) and holds) {
         for (m.figures.items, 0..) |f, fi| {
-            if (f.sketch != sk.id) continue;
+            if (layout.model.refId(f.sketch) != sk.id) continue;
             // Salted: the same drawing also has a row under Figures.
             _ = treeNodeSalted(.{ .figure_def = fi }, m.nameOf(f), depth + 1, false, f.default_name, 0x5f20);
         }
@@ -531,7 +531,7 @@ fn canvasRow(si: usize, depth: usize) void {
     }
     parentChildren(.{ .space = si }, d);
     for (m.panels.items, 0..) |panel, pi| {
-        if (panel.space != sp.id) continue;
+        if (layout.model.refId(panel.space) != sp.id) continue;
         if (!treeNode(.{ .panel = pi }, m.nameOf(panel), d, hasChildren(panel.*), panel.default_name)) continue;
         parentChildren(.{ .panel = pi }, d + 1);
     }
@@ -881,7 +881,7 @@ fn insideCount(ctx: app.Context) ?usize {
             const sp = m.spaces.items[si];
             var n: usize = sp.regions.items.len + sp.grids.items.len + sp.images.items.len + sp.figure_places.items.len + sp.sketch_views.items.len + sp.views.items.len;
             for (m.panels.items) |p| {
-                if (p.space == sp.id) n += 1;
+                if (layout.model.refId(p.space) == sp.id) n += 1;
             }
             break :blk n;
         },
@@ -890,7 +890,7 @@ fn insideCount(ctx: app.Context) ?usize {
             if (i >= m.sketches.items.len) break :blk null;
             var n: usize = 0;
             for (m.figures.items) |f| {
-                if (f.sketch == m.sketches.items[i].id) n += 1;
+                if (layout.model.refId(f.sketch) == m.sketches.items[i].id) n += 1;
             }
             break :blk if (n > 0) n else null;
         },
@@ -1046,7 +1046,7 @@ fn selPath(buf: []u64) []u64 {
             switch (p) {
                 .space => |si| add(b, len, .{ .space = si }),
                 .panel => |pi| {
-                    if (mm.spaceIndex(mm.panels.items[pi].space)) |si| add(b, len, .{ .space = si });
+                    if (mm.spaceIndex(layout.model.refId(mm.panels.items[pi].space))) |si| add(b, len, .{ .space = si });
                     add(b, len, .{ .panel = pi });
                 },
             }
@@ -1066,7 +1066,7 @@ fn selPath(buf: []u64) []u64 {
         .grid => |g| ParentPath.of(buf, &n, g.parent),
         .panel => |pi| if (pi < m.panels.items.len) {
             add(buf, &n, .canvases);
-            if (m.spaceIndex(m.panels.items[pi].space)) |si| add(buf, &n, .{ .space = si });
+            if (m.spaceIndex(layout.model.refId(m.panels.items[pi].space))) |si| add(buf, &n, .{ .space = si });
         },
         .art => |a| ParentPath.of(buf, &n, .{ .panel = a.panel }),
         .view => |s| for ([_]app.Context{ .canvases, .{ .space = s.space } }) |c| add(buf, &n, c),

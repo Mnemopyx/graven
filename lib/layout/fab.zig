@@ -47,7 +47,7 @@ pub fn plan(a: Allocator, m: *const model.Model, panel: usize, placed: *const pl
 pub fn madeBy(a: Allocator, m: *const model.Model, mp: manufacture.Plan, ops: ?[]const bool, panel: usize, placed: *const place.Placed, faces: []const *font.Face) ![]const Step {
     const pn = m.panels.items[panel].*;
     const part = mp.part(pn.id) orelse return &.{};
-    const mat_colour: ?model.FabColour = if (m.materialIndex(part.material)) |mi| (if (m.materials.items[mi].material.finishes.len > 0) m.materials.items[mi].material.finishes[0] else null) else null;
+    const mat_colour: ?model.FabColour = if (m.materialIndex(refId(part.material))) |mi| (if (m.materials.items[mi].material.finishes.len > 0) m.materials.items[mi].material.finishes[0] else null) else null;
     const own = try planWith(a, m, panel, placed, faces, null);
     var out: std.ArrayList(Step) = .empty;
     for (own.steps) |st| {
@@ -441,7 +441,7 @@ test "a plate's stack: base, holes through, an inlaid legend; heights from its s
     defer m.deinit();
     _ = try m.startCanvas(.mm);
     const style = try m.addStyle("Legend", .{ .cap_height = 2 });
-    const plate = try m.placePanel("Plate", .{ .space = m.spaces.items[0].id, .w = model.measure.mm(40), .h = model.measure.mm(20) }, .{ .x = 0, .y = 0 });
+    const plate = try m.placePanel("Plate", .{ .space = m.spaceRef(0), .w = model.measure.mm(40), .h = model.measure.mm(20) }, .{ .x = 0, .y = 0 });
     const key = try m.addPrototype("Key", .{});
     const legend = try m.addPrototype("Legend", .{ .tracks = &.{.{ .name = "f", .style = m.refFor(model.TextStyle, style), .alignment = .centre }} });
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 8 }, .{ .cols = 2, .rows = 1, .pitch_x = 20, .pitch_y = 10 });
@@ -513,7 +513,7 @@ test "line art's ink and fills are sources: edges stroked exactly, fills as fill
     var m: model.Model = .init(gpa);
     defer m.deinit();
     _ = try m.startCanvas(.mm);
-    const plate = try m.placePanel("Plate", .{ .space = m.spaces.items[0].id, .w = model.measure.mm(40), .h = model.measure.mm(20) }, .{ .x = 0, .y = 0 });
+    const plate = try m.placePanel("Plate", .{ .space = m.spaceRef(0), .w = model.measure.mm(40), .h = model.measure.mm(20) }, .{ .x = 0, .y = 0 });
     var shape_arena: std.heap.ArenaAllocator = .init(gpa);
     defer shape_arena.deinit();
     const square = try art.primitive(shape_arena.allocator(), "square", .{ .rect = .{ .w = 10, .h = 10 } }, .{});

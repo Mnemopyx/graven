@@ -70,7 +70,7 @@ pub fn figureProperties(index: usize) void {
     if (app.textProp("Name", doc.state.model.nameOf(f), 1)) |v| app.act(.renameFigure, .{ index, v }) catch {};
     if (f.source.len > 0) app.propText("From", "{s}", .{f.source}, 2);
     // A drawing over a sketch: its ink follows the sketch, never a file.
-    const over = doc.state.model.sketchIndex(f.sketch);
+    const over = doc.state.model.sketchIndex(layout.model.refId(f.sketch));
     if (over) |ski| app.propText("Drawing over", "{s}", .{doc.state.model.nameOf(doc.state.model.sketches.items[ski])}, 7);
     const ink = figureInk(index) orelse return;
     const b = layout.figure.inkBounds(ink);

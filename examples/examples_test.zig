@@ -195,7 +195,7 @@ test "the HP-15C opens with its fabrication as a plan: both panels, of PLA, one 
     try testing.expectEqual(2, plan.parts.len);
     try testing.expectEqual(1, plan.operations.len);
     try testing.expectEqual(6, plan.operations[0].targets.len);
-    const mat = m.materials.items[m.materialIndex(plan.parts[0].material).?].material;
+    const mat = m.materials.items[m.materialIndex(layout.model.refId(plan.parts[0].material)).?].material;
     try testing.expectEqualStrings("PLA", mat.name);
     const plate = try panelNamed(m, "HP-15C plate");
     try testing.expectEqualStrings("gold", m.planColour(plate, "Gold legends").?.name);
@@ -269,11 +269,11 @@ test "an aluminium plate waterjet cut, then engraved: unsuited and doubtful orde
     const bare: manufacture.Finish = .{ .name = "bare aluminium", .color = .{ .r = 0xc8, .g = 0xcc, .b = 0xd0 } };
     const id = try m.addPlan(.{
         .name = "Production",
-        .parts = &.{.{ .panel = plate_id, .material = alu }},
+        .parts = &.{.{ .panel = m.refFor(layout.model.Panel, plate_id), .material = m.refFor(layout.model.manufacture.DocMaterial, alu) }},
         .operations = &.{
-            .{ .name = "Cut", .process = jet, .targets = &.{ .{ .panel = plate_id, .layer = "Plate" }, .{ .panel = plate_id, .layer = "Key holes" } } },
-            .{ .name = "Engrave", .process = engraver, .targets = &.{.{ .panel = plate_id, .layer = "Gold legends", .colour = bare }} },
-            .{ .name = "Trim", .process = laser, .targets = &.{.{ .panel = plate_id, .layer = "Plate" }} },
+            .{ .name = "Cut", .process = m.refFor(layout.model.Process, jet), .targets = &.{ .{ .panel = m.refFor(layout.model.Panel, plate_id), .layer = "Plate" }, .{ .panel = m.refFor(layout.model.Panel, plate_id), .layer = "Key holes" } } },
+            .{ .name = "Engrave", .process = m.refFor(layout.model.Process, engraver), .targets = &.{.{ .panel = m.refFor(layout.model.Panel, plate_id), .layer = "Gold legends", .colour = bare }} },
+            .{ .name = "Trim", .process = m.refFor(layout.model.Process, laser), .targets = &.{.{ .panel = m.refFor(layout.model.Panel, plate_id), .layer = "Plate" }} },
         },
     });
     const pl = m.plans.items[m.planIndex(id).?].*;
@@ -328,7 +328,7 @@ test "an operation checked on its own: the plate waterjet cut, its outline and h
     const jet = layout.model.process.builtin("Generic waterjet").?;
     const r = try layout.check.runWith(a, m, plate, &placed, &.{}, null, .{
         .profile = jet,
-        .targets = &.{ .{ .panel = id, .layer = "Plate" }, .{ .panel = id, .layer = "Key holes" } },
+        .targets = &.{ .{ .panel = m.refFor(layout.model.Panel, id), .layer = "Plate" }, .{ .panel = m.refFor(layout.model.Panel, id), .layer = "Key holes" } },
     });
     // One cut round the plate, one inside each of its 39 holes, a kerf wide.
     try testing.expectEqual(40, r.paths.len);

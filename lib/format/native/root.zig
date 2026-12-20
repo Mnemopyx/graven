@@ -773,6 +773,17 @@ pub const Part = struct {
 /// (an arena suits).
 /// The caller makes `m.logic` fresh first (`freshLogic`).
 pub fn encodeParts(a: Allocator, m: *const model.Model) Allocator.Error![]Part {
+    return encodePartsAliased(a, m, &.{});
+}
+
+/// An object written in another's place: `copy` (in `m`'s lists) stands
+/// for `original`, which references may still name (the archive writes
+/// copies of spaces and assets' records without their bytes).
+pub const Alias = struct { original: *space_list.Header, copy: *space_list.Header };
+
+/// `encodeParts`, references to each alias's original written as to its
+/// copy.
+pub fn encodePartsAliased(a: Allocator, m: *const model.Model, aliases: []const Alias) Allocator.Error![]Part {
     comptime std.debug.assert(!@hasDecl(model.Model, "_saved") and !hasFile(model.Model));
     var out: std.ArrayList(Part) = .empty;
     const s = @typeInfo(model.Model).@"struct";
@@ -793,6 +804,7 @@ pub fn encodeParts(a: Allocator, m: *const model.Model) Allocator.Error![]Part {
                 n += 1;
             }
         }
+        for (aliases) |al| if (outside.at.get(al.copy)) |k| try outside.put(a, al.original, k);
     }
     inline for (s.field_names) |fname| {
         if (comptime !topList(fname)) continue;

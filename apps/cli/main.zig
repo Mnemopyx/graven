@@ -1060,7 +1060,7 @@ fn writePlan(init: std.process.Init, m: *layout.Model, doc_path: []const u8, out
     try std.Io.Dir.cwd().createDirPath(init.io, dir);
     var n: usize = 0;
     for (plan.parts) |pt| {
-        const pi = m.panelIndex(pt.panel) orelse continue;
+        const pi = m.panelIndex(layout.model.refId(pt.panel)) orelse continue;
         var placed = try layout.solve(init.gpa, m, .{ .panel = pi }, labels);
         defer placed.deinit();
         const out = try layout.produce.part(a, m, plan, pi, &placed, faces);

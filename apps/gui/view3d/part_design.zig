@@ -245,7 +245,7 @@ fn padOrPocket(si: usize, pocket: bool, through: bool) void {
     } else app.sayFmt(.info, "{s}: {s}'s profiles, {d} mm {s} (its depth, in the panel's Properties). ", .{ name, doc.state.model.nameOf(sk), layout.model.measure.mmOf(depth.?), if (pocket) "deep" else "high" });
     // Back on the canvas, the panel chosen, in depth.
     if (doc.sketch_edit != null) sketch_session.leaveSketch();
-    if (m.spaceIndex(m.panels.items[pi].space)) |sp| for (0..docviews.max_views) |k| {
+    if (m.spaceIndex(refId(m.panels.items[pi].space))) |sp| for (0..docviews.max_views) |k| {
         const j: u8 = @intCast(k);
         if (doc.partView(j) and app.vl.views[j].kind == .canvas and !app.vl.views[j].solid and app.viewSpace(j) == sp) {
             app.activateView(j);
@@ -320,7 +320,7 @@ pub fn partDemo() void {
     const m = &doc.state.model;
     const sid = if (doc.shown_space < m.spaces.items.len) m.spaces.items[doc.shown_space].id else ObjectId.none;
     const pi = for (m.panels.items, 0..) |pn, k| {
-        if (pn.space == sid and pn.promoted) break k;
+        if (layout.model.refId(pn.space) == sid and pn.promoted) break k;
     } else return;
     doc.state.context = .{ .panel = pi };
     if (m.panels.items[pi].fab.layers.len == 0) partPad();

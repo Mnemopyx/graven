@@ -57,7 +57,7 @@ pub fn part(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: us
     var printing = try a.alloc(bool, n);
     var any_print = false;
     for (mp.operations, 0..) |op, k| {
-        const kind = if (m.profileById(op.process)) |pr| pr.kind() else null;
+        const kind = if (m.profileById(refId(op.process))) |pr| pr.kind() else null;
         printing[k] = kind == .fdm and mp.touches(k, pn.id);
         if (printing[k]) any_print = true;
     }
@@ -80,10 +80,10 @@ pub fn part(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: us
     const only = try a.alloc(bool, n);
     for (mp.operations, 0..) |op, k| {
         if (printing[k] or !mp.touches(k, pn.id)) continue;
-        const kind = (m.profileById(op.process) orelse continue).kind();
+        const kind = (m.profileById(refId(op.process)) orelse continue).kind();
         const file_name = try std.fmt.allocPrint(a, "{s} {d} {s}.svg", .{ name, k + 1, try safe(a, op.name) });
         if (kind == .pcb) {
-            const pr = m.profileById(op.process).?.params.pcb;
+            const pr = m.profileById(refId(op.process)).?.params.pcb;
             const zip_name = try std.fmt.allocPrint(a, "{s} {d} {s} gerbers.zip", .{ name, k + 1, try safe(a, op.name) });
             const board = try pcbBoard(a, m, mp, k, panel, placed, faces, pr);
             const fs = try gerber.files(a, try gerberStem(a, m.nameOf(pn)), board, @min(mp.tolerance, 0.005));
@@ -184,7 +184,7 @@ pub fn marksFor(m: *const model.Model, mp: manufacture.Plan, panel: model.Object
     var cuts = false;
     for (mp.operations, 0..) |op, k| {
         if (!mp.touches(k, panel)) continue;
-        const kind = (m.profileById(op.process) orelse continue).kind();
+        const kind = (m.profileById(refId(op.process)) orelse continue).kind();
         if (kind == .print) prints = true;
         if (kind.cuts()) cuts = true;
     }
@@ -500,9 +500,9 @@ pub fn imposed(a: Allocator, m: *const model.Model, imp: manufacture.Imposition,
     // An article as a booklet (plan 10): its pages' size from its first.
     var book: []const impose.Sheet = &.{};
     var too_big = false;
-    if (imp.article != .none and page_placeds.len > 0) {
-        const ai = m.articleIndex(imp.article);
-        const li = if (ai) |k| m.spaceIndex(m.articles.items[k].layout) else null;
+    if (imp.article.obj != null and page_placeds.len > 0) {
+        const ai = m.articleIndex(refId(imp.article));
+        const li = if (ai) |k| m.spaceIndex(refId(m.articles.items[k].layout)) else null;
         if (li) |l| if (m.spaces.items[l].bound) |b| {
             if (try impose.booklet(a, imp, b.width(), b.height(), page_placeds.len)) |sheets| book = sheets else too_big = true;
         };
@@ -942,13 +942,13 @@ pub const board_skin = 0.035;
 pub fn pcbLook(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: usize, placed: *const place.Placed, steps: []const fab.Step) ![]const fab.Step {
     const pn = m.panels.items[panel].*;
     const pt = mp.part(pn.id) orelse return steps;
-    const mi = m.materialIndex(pt.material) orelse return steps;
+    const mi = m.materialIndex(refId(pt.material)) orelse return steps;
     const mat = m.materials.items[mi].material;
     if (mat.surface != .solder_mask or mat.finishes.len == 0) return steps;
     const mask = mat.finishes[0];
     const core = mat.core orelse return steps;
     var ring: f64 = 1.0;
-    for (mp.operations) |op| if (m.profileById(op.process)) |pf| if (pf.params == .pcb) {
+    for (mp.operations) |op| if (m.profileById(refId(op.process))) |pf| if (pf.params == .pcb) {
         ring = model.measure.mmOf(pf.params.pcb.plated_ring);
     };
     const copper = (try manufacture.results(a, .pcb, mat))[1];

@@ -892,8 +892,8 @@ test "a keypad grid: holes, legends and keys bound to its points, keys on a part
     var h: History = .init(gpa);
     defer h.deinit();
     try h.reset(&m);
-    const plate = try h.do(&m, .placePanel, .{"Plate", model.Panel{ .space = m.spaces.items[0].id, .w = model.measure.mm(140), .h = model.measure.mm(60) }, .{ .x = 0, .y = 0 }});
-    const keys = try h.do(&m, .placePanel, .{"Keys", model.Panel{ .space = m.spaces.items[0].id, .w = model.measure.mm(140), .h = model.measure.mm(60) }, .{ .x = 0, .y = 100 }});
+    const plate = try h.do(&m, .placePanel, .{"Plate", model.Panel{ .space = m.spaceRef(0), .w = model.measure.mm(140), .h = model.measure.mm(60) }, .{ .x = 0, .y = 0 }});
+    const keys = try h.do(&m, .placePanel, .{"Keys", model.Panel{ .space = m.spaceRef(0), .w = model.measure.mm(140), .h = model.measure.mm(60) }, .{ .x = 0, .y = 100 }});
     const key_proto = try h.do(&m, .addPrototype, .{"Key", model.TilePrototype{ .tracks = &.{.{ .name = "top", .alignment = .centre }} }});
     const legend_proto = try h.do(&m, .addPrototype, .{"Legend", model.TilePrototype{ .tracks = &.{.{ .name = "f", .alignment = .centre }} }});
     // 10 columns by 4 rows, 13 mm apart across and 12 down.
