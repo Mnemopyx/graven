@@ -5297,6 +5297,15 @@ fn loadPrefs() void {
     if (ps.get("files.recovery_seconds")) |v| if (v == .integer) {
         recovery_log.every_seconds = @intCast(std.math.clamp(v.integer, 0, 600));
     };
+    if (ps.get("units.lengths")) |v| if (v == .array) {
+        var names: [32][]const u8 = undefined;
+        var n: usize = 0;
+        for (v.array) |x| if (x == .string and n < names.len) {
+            names[n] = x.string;
+            n += 1;
+        };
+        accepted.setLengthChoices(names[0..n]);
+    };
     if (ps.get("canvas.units")) |v| if (v == .string) if (std.meta.stringToEnum(layout.model.Units, v.string)) |u| {
         last_units = u;
     };
