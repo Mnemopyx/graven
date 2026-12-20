@@ -1336,6 +1336,40 @@ test "a panel's thickness keeps the unit it was typed in" {
     try std.testing.expectApproxEqAbs(@as(f64, 25.4), mg.mm().left, 1e-12);
 }
 
+test "an angle typed as π/2 is held in π radians, shown so, and converts" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    try openExample(&r, "HP-15C keypad");
+    try r.select("\"HP-15C plate\"");
+    try r.press("tool.add-array");
+    try r.press("ribbon.array.polar-array");
+    try r.field("array.around", "8");
+    try r.field("array.rings", "1");
+    try r.press("array.apply");
+    try r.drag(try screen(.{ 40, 40 }), try screen(.{ 60, 40 }));
+    const gu = layout.gom_units;
+    try r.field("grid.start-angle", "π/2");
+    const polarStart = struct {
+        fn f() ?layout.gom_units.Angle {
+            const m = api.model();
+            for (0..m.parentCount()) |k| {
+                const pa = m.parentAt(k);
+                for (0..m.gridsIn(pa).len) |gi| if (m.gridShape(pa, gi).polar) |p| return p.start;
+            }
+            return null;
+        }
+    }.f;
+    try std.testing.expectEqual(gu.pirad, polarStart().?.unit);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.5), polarStart().?.v, 1e-12);
+    // The pop-up converts: π/2 is 90°.
+    try r.choose("grid.start-angle:unit", "°");
+    try std.testing.expectEqual(gu.deg, polarStart().?.unit);
+    try std.testing.expectApproxEqAbs(@as(f64, 90), polarStart().?.v, 1e-12);
+}
+
 test "the checks run when asked (C), as result layers; a panel checked alone; cleared" {
     var r = try Run.start(@src());
     defer r.stop();

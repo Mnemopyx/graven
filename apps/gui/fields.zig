@@ -403,13 +403,19 @@ pub fn unitNumberField(src: std.builtin.SourceLocation, value: f64, min: f64, ma
 /// converts the value into it (the same size). `min` and `max` bound it
 /// in Graven's working unit (mm, degrees). The pop-up's id is
 /// `measure_id`'s with `:unit`.
+/// A unit as a measure's pop-up names it: its symbol, π radians spaced.
+fn measureLabel(x: gunits.Unit) []const u8 {
+    return if (x == gunits.pirad) "π rad" else x.symbol();
+}
+
 pub fn measureField(src: std.builtin.SourceLocation, comptime M: type, value: M, min: f64, max: f64, opts: dvui.Options) ?M {
     const mid = measure_id;
     measure_id = null;
     label_unit = null;
     const work = gunits.bareUnit(M.interface);
     var buf: [64]u8 = undefined;
-    const shown = formatValue(&buf, value.v);
+    // π radians are shown as π/2, 3π/4 (typed so too).
+    const shown = if (value.unit == gunits.pirad) value.quantity().format(&buf) else formatValue(&buf, value.v);
     var te_opts = opts;
     if (mid != null and te_opts.min_size_content == null) te_opts.min_size_content = dvui.TextEntryWidget.defaults.min_sizeM(6, 1).min_size_content;
     if (mid != null) te_opts = unitJoined(te_opts);
@@ -434,7 +440,7 @@ pub fn measureField(src: std.builtin.SourceLocation, comptime M: type, value: M,
     if (mid) |id| {
         // The units of its kind a pop-up offers, then one it holds that
         // the list lacks (typed: "1 yd", "2 hh").
-        const angle_units = [_]gunits.Unit{ gunits.deg, gunits.rad, gunits.mrad };
+        const angle_units = [_]gunits.Unit{ gunits.deg, gunits.rad, gunits.pirad, gunits.mrad };
         var listed: [16]gunits.Unit = undefined;
         const offered: []const gunits.Unit = switch (M.interface) {
             .length => lengthsOffered(&listed),
@@ -446,7 +452,7 @@ pub fn measureField(src: std.builtin.SourceLocation, comptime M: type, value: M,
         var n: usize = 0;
         var choice: usize = 0;
         for (offered[0..@min(offered.len, 16)]) |x| {
-            entries[n] = x.symbol();
+            entries[n] = measureLabel(x);
             which[n] = x;
             n += 1;
         }
@@ -456,7 +462,7 @@ pub fn measureField(src: std.builtin.SourceLocation, comptime M: type, value: M,
                 break;
             }
         } else {
-            entries[n] = value.unit.symbol();
+            entries[n] = measureLabel(value.unit);
             which[n] = value.unit;
             choice = n;
             n += 1;
