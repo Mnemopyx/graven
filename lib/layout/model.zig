@@ -8061,6 +8061,12 @@ pub const Model = struct {
             break :blk .{ .polar = .{ .c = o, .r = rows * py, .first = std.math.degreesToRadians(start) + step / 2 } };
         } else .{ .rect = .{ .x0 = o.x - px / 2, .x1 = o.x - px / 2 + cols * px, .y0 = o.y + py / 2 - rows * py, .y1 = o.y + py / 2 } };
         try m.arrayEdit(parent, gi, fr.sketch, fr.own, .{ .object_place = .{ .object = fr.object, .to = to } });
+        // The units it was given, kept for showing it (the sketch holds mm
+        // and radians).
+        const held = &m.gridsIn(parent)[gi].shape;
+        held.pitch_x = shape.pitch_x;
+        held.pitch_y = shape.pitch_y;
+        if (shape.polar) |pol| held.polar = pol;
     }
 
     /// An edit to array grid `gi`'s geometry: its own construction's, or
@@ -8132,17 +8138,32 @@ pub const Model = struct {
         sh.stretch_y = 1;
         switch (cells) {
             .polar => |p| {
-                sh.pitch_y = measure.mm(p.r / rows);
-                sh.polar = .{ .radius = measure.mm(p.r / rows / 2), .start = measure.deg(std.math.radiansToDegrees(p.first - p.step / 2)), .step = measure.deg(std.math.radiansToDegrees(p.step)) };
+                // From the sketch in mm and degrees, shown in the units the
+                // grid was last given (π/2 stays π/2).
+                const held = g.shape.polar;
+                sh.pitch_y = heldUnit(measure.mm(p.r / rows), g.shape.pitch_y);
+                sh.polar = .{
+                    .radius = heldUnit(measure.mm(p.r / rows / 2), if (held) |h| h.radius else null),
+                    .start = heldUnit(measure.deg(std.math.radiansToDegrees(p.first - p.step / 2)), if (held) |h| h.start else null),
+                    .step = heldUnit(measure.deg(std.math.radiansToDegrees(p.step)), if (held) |h| h.step else null),
+                };
                 return .{ .shape = sh, .origin = .{ .x = o.x + p.c.x, .y = o.y + p.c.y } };
             },
             .rect => |b| {
-                sh.pitch_x = measure.mm((b.x1 - b.x0) / cols);
-                sh.pitch_y = measure.mm((b.y1 - b.y0) / rows);
+                sh.pitch_x = heldUnit(measure.mm((b.x1 - b.x0) / cols), g.shape.pitch_x);
+                sh.pitch_y = heldUnit(measure.mm((b.y1 - b.y0) / rows), g.shape.pitch_y);
                 sh.polar = null;
                 return .{ .shape = sh, .origin = .{ .x = o.x + b.x0 + (b.x1 - b.x0) / cols / 2, .y = o.y + b.y1 - (b.y1 - b.y0) / rows / 2 } };
             },
         }
+    }
+
+    /// `x` in the unit of `held` (an array's shape read back from its
+    /// sketch), when it has one of the same kind.
+    fn heldUnit(x: anytype, held: ?@TypeOf(x)) @TypeOf(x) {
+        const h = held orelse return x;
+        if (h.unit == x.unit) return x;
+        return .{ .v = x.in(h.unit) catch return x, .unit = h.unit };
     }
 
     /// A grid fill's source (the owner, 2026-11-29): the tessellation
