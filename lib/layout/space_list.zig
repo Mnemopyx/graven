@@ -86,7 +86,7 @@ const kind_names = @typeInfo(Kind).@"enum".field_names;
 /// The space classes' static type table: IDs fixed at compile time.
 /// The sheet model's classes (formulas) come first, as in the sheet
 /// model's own registry, so a formula's type is the same in both.
-pub const S = typed.Static(sheet_types ++ kind_classes);
+pub const S = typed.Static(sheet_types ++ kind_classes ++ .{@import("sheet_react.zig").SlotLink});
 const sheet_types = .{sheet_model.Formula};
 
 /// Objects live in the model's arena, freed whole, so not tracked for

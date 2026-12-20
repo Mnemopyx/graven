@@ -9881,8 +9881,16 @@ pub const Model = struct {
         try m.syncPrototypeSketches();
         try m.syncArticles();
         try m.syncFlowPlacements();
-        if (m.sheets.items.len == 0 and m.generators.items.len == 0) return m.syncSequenceSlots();
         const al = m.arena.child_allocator;
+        // Slots reading cells: references to them on the reactive model,
+        // gathered here (legend rows, then sequence numbers), written
+        // where the cells' text changed (`linkSlots`).
+        var wants: std.ArrayList(sheet_react_.SlotWant) = .empty;
+        defer wants.deinit(al);
+        if (m.sheets.items.len == 0 and m.generators.items.len == 0) {
+            try m.syncSequenceSlots(&wants);
+            return m.linkSlots(wants.items);
+        }
         var near: std.ArrayList(TileId) = .empty;
         defer near.deinit(al);
         var done: std.AutoHashMapUnmanaged([2]u128, void) = .empty;
@@ -9911,7 +9919,7 @@ pub const Model = struct {
                 };
             };
         }
-        for (m.sheets.items) |sh| {
+        for (m.sheets.items, 0..) |sh, si| {
             if (sh.texts or sh.data or sh.build != null) continue;
             for (sh.dataRows(), 0..) |row, ri| {
                 // Its key, by the ID it is linked to.
@@ -9920,20 +9928,37 @@ pub const Model = struct {
                 near.clearRetainingCapacity();
                 try m.companions(al, key, &near);
                 for (0..sh.columnCount()) |ci| { const col = sh.titleCell(ci);
-                    const text = sh.dataCell(ri, ci);
                     for (near.items) |t| {
                         const track = m.tileTrackNamed(t, col.text()) orelse continue;
                         if (m.tileTrackOf(t, track).?.sequence != null) continue;
                         const gop = try done.getOrPut(al, .{ @backingInt(t), @backingInt(track) });
                         if (gop.found_existing) continue;
-                        const now = try m.tileTrackText(al, t, track);
-                        defer al.free(now);
-                        if (!std.mem.eql(u8, now, text)) try m.writeDrivenSlot(t, track, text);
+                        try wants.append(al, .{ .tile = @backingInt(t), .track = @backingInt(track), .sheet = si, .row = @intCast(ri + 1), .col = @intCast(ci + 1) });
                     }
                 }
             }
         }
-        try m.syncSequenceSlots();
+        try m.syncSequenceSlots(&wants);
+        try m.linkSlots(wants.items);
+    }
+
+    /// The slots reading cells (`wants`) brought up to date through their
+    /// references on the reactive model: only those whose cell's text
+    /// changed (or new) are written.
+    fn linkSlots(m: *Model, wants: []const sheet_react_.SlotWant) Error!void {
+        const r = m.sheet_react orelse return;
+        try r.syncSlots(wants);
+        const al = m.arena.child_allocator;
+        for (r.links_changed.items) |obj| {
+            const l = r.linkOf(obj);
+            const t: TileId = @enumFromInt(l.tile);
+            const track: ObjectId = @enumFromInt(l.track);
+            if (m.tileIndex(t) == null) continue;
+            const now = try m.tileTrackText(al, t, track);
+            defer al.free(now);
+            if (!std.mem.eql(u8, now, l.text)) try m.writeDrivenSlot(t, track, l.text);
+        }
+        r.slotsWritten();
     }
 
     // Sequence numbers ---------------------------------------------------
@@ -10006,14 +10031,6 @@ pub const Model = struct {
         };
     }
 
-    /// The text grid cell `row`, `col` of sheet `si` shows: a formula's
-    /// result, else its text.
-    fn sheetCellShown(m: *const Model, al: Allocator, si: usize, row: usize, col: usize) Allocator.Error![]const u8 {
-        var buf: [256]u8 = undefined;
-        if (m.sheetFormulaShown(si, row, col, &buf)) |s| return al.dupe(u8, s);
-        return al.dupe(u8, m.sheets.items[si].gridCell(row, col));
-    }
-
     /// The sheet cell that drives slot `track` of tile `t` by its sequence
     /// number, if the slot takes its text so.
     pub fn sequenceCellOf(m: *const Model, t: TileId, track: ObjectId) ?struct { sheet: ObjectId, row: u32, col: u32 } {
@@ -10028,7 +10045,7 @@ pub const Model = struct {
     /// Writes every slot that takes its text by sequence number: each
     /// numbered tile's in every track and grid, from the cell its number
     /// reads (past the sheet: empty).
-    fn syncSequenceSlots(m: *Model) Error!void {
+    fn syncSequenceSlots(m: *Model, wants: *std.ArrayList(sheet_react_.SlotWant)) Error!void {
         const al = m.arena.child_allocator;
         var list: std.ArrayList(Numbered) = .empty;
         defer list.deinit(al);
@@ -10037,15 +10054,15 @@ pub const Model = struct {
             for (m.gridsIn(pi)) |g| {
                 list.clearRetainingCapacity();
                 try m.gridNumbers(al, g, &list);
-                try m.writeSequenceSlots(al, list.items);
+                try m.writeSequenceSlots(al, list.items, wants);
             }
             list.clearRetainingCapacity();
             try m.trackNumbers(al, pi, &list);
-            try m.writeSequenceSlots(al, list.items);
+            try m.writeSequenceSlots(al, list.items, wants);
         }
     }
 
-    fn writeSequenceSlots(m: *Model, al: Allocator, tiles: []const Numbered) Error!void {
+    fn writeSequenceSlots(m: *Model, al: Allocator, tiles: []const Numbered, wants: *std.ArrayList(sheet_react_.SlotWant)) Error!void {
         for (tiles) |x| {
             const t = x.tile;
             const back_tracks: []const TileTrack = if (m.backOf(t)) |bp| bp.tracks else &.{};
@@ -10062,14 +10079,8 @@ pub const Model = struct {
                 }
                 const sc = tt.sequence orelse continue;
                 const c = sc.cellFor(x.n);
-                const text = if (m.sheetIndex(sc.sheet)) |si|
-                    try m.sheetCellShown(al, si, c.row, c.col)
-                else
-                    continue;
-                defer al.free(text);
-                const now = try m.tileTrackText(al, t, tt.id);
-                defer al.free(now);
-                if (!std.mem.eql(u8, now, text)) try m.writeDrivenSlot(t, tt.id, text);
+                const si = m.sheetIndex(sc.sheet) orelse continue;
+                try wants.append(al, .{ .tile = @backingInt(t), .track = @backingInt(tt.id), .sheet = si, .row = c.row, .col = c.col });
             };
         }
     }
@@ -18786,6 +18797,22 @@ test "tiles are numbered by their place in a grid, and a slot reads its cell by 
     const f = try slotText(&m, c, "down");
     defer std.testing.allocator.free(f);
     try std.testing.expectEqualStrings("3", f);
+    // Each slot is a reactive reference to its cell (Mnemopyx,
+    // 2026-12-20): a cell a formula reads changed, only the slot showing
+    // that formula is read again; a sync with nothing changed reads none.
+    try m.applySheetBlock(ws, &.{
+        .{ .cell = .{ .row = 3, .col = 2, .text = "5" } },
+        .{ .cell = .{ .row = 3, .col = 1, .text = "=C4*2" } },
+    });
+    const rt = m.sheet_react.?;
+    try m.syncSheets();
+    try std.testing.expectEqual(@as(usize, 0), rt.links_ran);
+    const before = rt.links_ran_all;
+    try m.applySheetBlock(ws, &.{.{ .cell = .{ .row = 3, .col = 2, .text = "7" } }});
+    try std.testing.expectEqual(@as(usize, 1), rt.links_ran_all - before);
+    const f14 = try slotText(&m, c, "down");
+    defer std.testing.allocator.free(f14);
+    try std.testing.expectEqualStrings("14", f14);
     // A track: in its content's order, a blank taking no number.
     const ri = try m.addRegion(.{ .panel = plate }, "Row1", .{ .w = 4, .h = 1, .pitch = 10, .kind = .track, .prototype = p }, .{ .x = 5, .y = 28 });
     const t1 = try m.insertTile(.{ .panel = plate }, ri, 0, p, 1);

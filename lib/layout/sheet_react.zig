@@ -27,6 +27,42 @@ const sheet_model = @import("graven_sheet").model;
 const Formula = sheet_model.Formula;
 const FormulaRef = sheet_model.FormulaRef;
 
+/// A tile's slot reading a sheet cell, as a reactive reference to it
+/// (Mnemopyx, 2026-12-20: "Grid/tile text slots that pull from legends in
+/// sheets should use reactive references to sheet cells"): the sheet it
+/// reads (`sheet`), the formula in
+/// that cell if there is one (`formula`, whose `result` moves when its
+/// value does), and the cell itself (`at`, `$state`: its place and its
+/// content, moved when the tile's number changes, the slot reads another
+/// cell, or the cell's text is replaced; cells are not objects of their
+/// own). Its step `slot.text` reads
+/// the cell as it shows and moves `shown` when that text changed; the
+/// model then writes those slots alone. Derived: never saved, made again
+/// with the runtime.
+pub const SlotLink = struct {
+    pub const _class = .{};
+    pub const _fields = .{ .sheet = .unsaved, .formula = .unsaved, .tile = .unsaved, .track = .unsaved, .row = .unsaved, .col = .unsaved, .at = .unsaved, .text = .unsaved, .shown = .unsaved, .fresh = .unsaved };
+    pub const _react = .{ .state = .{ "at", "shown" } };
+    sheet: gom.Ref(SheetObj) = .{},
+    formula: ?FormulaRef = null,
+    /// The slot: its tile and its track (their IDs' bits).
+    tile: u128 = 0,
+    track: u128 = 0,
+    row: u32 = 0,
+    col: u32 = 0,
+    at: u64 = 0,
+    /// The cell's text as it shows (a formula's value), as last read.
+    text: []const u8 = "",
+    shown: u64 = 0,
+    /// Not read yet: written once whatever its text (the slot may hold
+    /// another's).
+    fresh: bool = true,
+};
+
+/// A slot to read a cell: tile `tile`'s track `track` from sheet index
+/// `sheet`'s grid cell `row`, `col`.
+pub const SlotWant = struct { tile: u128, track: u128, sheet: usize, row: u32, col: u32 };
+
 pub const Runtime = struct {
     txns: gom.Txns,
     rt: gom.React,
@@ -51,6 +87,15 @@ pub const Runtime = struct {
     formulas_ran: usize = 0,
     /// Formulas on a loop of reads (found at each sync): no value.
     on_loop: std.AutoHashMapUnmanaged(*Header, void) = .empty,
+    /// Every slot reading a cell, by its tile and track, with the
+    /// document's subscription to it.
+    links: std.AutoArrayHashMapUnmanaged([2]u128, struct { obj: *Header, sub: Sub }) = .empty,
+    /// Links whose text changed in the last `syncSlots` (their slots to
+    /// write).
+    links_changed: std.ArrayList(*Header) = .empty,
+    /// Links whose step ran in the last `syncSlots`, and in all.
+    links_ran: usize = 0,
+    links_ran_all: usize = 0,
 
     /// A runtime over `calc` (made in `al`, the model's arena; it must not
     /// move afterwards).
@@ -80,7 +125,123 @@ pub const Runtime = struct {
             .writes = .{"result"},
             .run = formulaStep,
         }) catch |e| return oom(e);
+        r.rt.register(SlotLink) catch |e| return oom(e);
+        _ = r.rt.step(.{
+            .name = "slot.text",
+            .on = SlotLink,
+            .reads = .{"at"},
+            .via = .{.{ "formula", Formula, "result" }},
+            .writes = .{"shown"},
+            .run = slotStep,
+        }) catch |e| return oom(e);
         return r;
+    }
+
+    /// The slots reading cells as the model's tiles want them now (after
+    /// `sync`, in the same sync), one transaction: a link made for each
+    /// slot new to it, its references and its place set where they moved,
+    /// links no longer wanted let go. Its end runs the links' steps that
+    /// must; `links_changed` then holds the links whose text changed
+    /// since it was last emptied (`slotsWritten`): a formula's step,
+    /// earlier in the same sync, may already have run a link.
+    pub fn syncSlots(r: *Runtime, wants: []const SlotWant) Allocator.Error!void {
+        const reg = space_list.registry();
+        var seen: std.AutoHashMapUnmanaged([2]u128, void) = .empty;
+        defer seen.deinit(r.al);
+        r.txns.begin();
+        for (wants) |w| {
+            if (w.sheet >= r.objects.items.len or w.sheet >= r.sheets.len) continue;
+            const key: [2]u128 = .{ w.tile, w.track };
+            const seen_gop = try seen.getOrPut(r.al, key);
+            if (seen_gop.found_existing) continue;
+            const gop = try r.links.getOrPut(r.al, key);
+            if (!gop.found_existing) {
+                const obj = r.txns.createAs(SlotLink) catch |e| return oom(e);
+                const l = space_list.S.partAs(reg, SlotLink, obj).?;
+                l.* = .{ .tile = w.tile, .track = w.track };
+                try r.rt.track(obj);
+                gop.value_ptr.* = .{ .obj = obj, .sub = r.rt.subscribe(obj, SlotLink, "shown") catch |e| return oom(e) };
+            }
+            const obj = gop.value_ptr.obj;
+            const l = space_list.S.partAs(reg, SlotLink, obj).?;
+            const so = r.objects.items[w.sheet];
+            const f: ?FormulaRef = if (r.sheets[w.sheet].cellAt(w.row, w.col)) |cell| switch (cell.content) {
+                .formula => |x| x,
+                else => null,
+            } else null;
+            const f_obj: ?*Header = if (f) |x| x.obj else null;
+            const l_f: ?*Header = if (l.formula) |x| x.obj else null;
+            if (l.sheet.obj != so or l_f != f_obj) {
+                l.sheet = .{ .obj = so };
+                l.formula = f;
+                try r.txns.rewired(obj);
+            }
+            var h = std.hash.Wyhash.init(0x51);
+            h.update(std.mem.asBytes(&@intFromPtr(so)));
+            h.update(std.mem.asBytes(&w.row));
+            h.update(std.mem.asBytes(&w.col));
+            // The cell's content as it is (a new text is a new slice): a
+            // plain cell's edit reaches its slot by this alone.
+            const t = r.sheets[w.sheet].gridCell(w.row, w.col);
+            h.update(std.mem.asBytes(&@intFromPtr(t.ptr)));
+            h.update(std.mem.asBytes(&t.len));
+            const at = h.final() | 1;
+            if (at != l.at) {
+                l.row = w.row;
+                l.col = w.col;
+                r.rt.set(obj, SlotLink, "at", at) catch |e| return oom(e);
+            }
+        }
+        // Slots no longer reading a cell: let go (their text stays).
+        var k: usize = 0;
+        while (k < r.links.count()) {
+            if (seen.contains(r.links.keys()[k])) {
+                k += 1;
+                continue;
+            }
+            const v = r.links.values()[k];
+            r.rt.unsubscribe(v.sub);
+            r.links.swapRemoveAt(k);
+            if (std.mem.indexOfScalar(*Header, r.links_changed.items, v.obj)) |i| _ = r.links_changed.swapRemove(i);
+            try r.txns.destroy(v.obj);
+        }
+        r.txns.end();
+    }
+
+    /// The step `slot.text`: the cell read as it shows; `shown` moved,
+    /// and the link noted, when that text changed.
+    fn slotStep(c: *gom.react.Ctx, l: *SlotLink) anyerror!void {
+        const r: *Runtime = @fieldParentPtr("rt", c.rt);
+        _ = try c.get(c.self(), SlotLink, "at");
+        const so = l.sheet.obj orelse return;
+        if (l.formula) |f| if (f.obj) |o| {
+            _ = c.get(o, Formula, "result") catch |err| if (err != error.Cycle) return err;
+        };
+        r.links_ran += 1;
+        r.links_ran_all += 1;
+        const si = r.indexOf(so);
+        const sh = r.sheets[si];
+        var buf: [256]u8 = undefined;
+        const t = if (l.formula != null and sh.valueCell(l.row, l.col))
+            calc_.shown(r.sheets, r.calc, si, l.row, l.col, &buf)
+        else
+            sh.gridCell(l.row, l.col);
+        if (!l.fresh and std.mem.eql(u8, t, l.text)) return;
+        l.fresh = false;
+        l.text = try r.al.dupe(u8, t);
+        try r.links_changed.append(r.al, c.self());
+        try c.set(SlotLink, "shown", l.shown +% 1);
+    }
+
+    /// The changed links taken (their slots written).
+    pub fn slotsWritten(r: *Runtime) void {
+        r.links_changed.clearRetainingCapacity();
+        r.links_ran = 0;
+    }
+
+    /// A link's slot and text (for the model to write).
+    pub fn linkOf(_: *const Runtime, obj: *Header) *const SlotLink {
+        return space_list.S.partAs(space_list.registry(), SlotLink, obj).?;
     }
 
     fn oom(e: anyerror) Allocator.Error {
