@@ -523,7 +523,12 @@ fn styleProps(a: Allocator, props: *std.ArrayList(Prop), t: Target, st: xlsx.Sty
     if (b.bottom != .none) try props.append(a, .{ .target = .{ .row = t.row + 1, .rows = 1, .col = t.col, .cols = t.cols }, .key = "outline.h", .value = @tagName(b.bottom) });
     if (b.left != .none) try props.append(a, .{ .target = .{ .row = t.row, .rows = 1, .col = t.col, .cols = t.cols }, .key = "outline.v", .value = @tagName(b.left) });
     if (b.right != .none) try props.append(a, .{ .target = .{ .row = t.row, .rows = 1, .col = t.col + 1, .cols = t.cols }, .key = "outline.v", .value = @tagName(b.right) });
-    if (st.fill) |c| try props.append(a, .{ .target = t, .key = "fill", .value = try std.fmt.allocPrint(a, "#{x:0>6}", .{c}) });
+    // Graven's Colour format (the named cell style "Colour"): its fill is
+    // the value's colour, made again from the value; ";;;" hides the value.
+    if (st.colour) {
+        try props.append(a, .{ .target = t, .key = "format", .value = "colour" });
+        if (std.mem.eql(u8, st.format, ";;;")) try props.append(a, .{ .target = t, .key = "format.label", .value = "no" });
+    } else if (st.fill) |c| try props.append(a, .{ .target = t, .key = "fill", .value = try std.fmt.allocPrint(a, "#{x:0>6}", .{c}) });
     if (st.ink) |c| if (c != 0) try props.append(a, .{ .target = t, .key = "ink", .value = try std.fmt.allocPrint(a, "#{x:0>6}", .{c}) });
     if (st.bold) try props.append(a, .{ .target = t, .key = "weight", .value = "bold" });
     if (st.alignment != .general) try props.append(a, .{ .target = t, .key = "align", .value = switch (st.alignment) {
@@ -532,8 +537,10 @@ fn styleProps(a: Allocator, props: *std.ArrayList(Prop), t: Target, st: xlsx.Sty
         .right => "right",
         .general => unreachable,
     } });
-    if (formatOf(st.format)) |r| try formatProps(a, props, t, r);
-    try keepCode(a, props, t, st.format);
+    if (!st.colour) {
+        if (formatOf(st.format)) |r| try formatProps(a, props, t, r);
+        try keepCode(a, props, t, st.format);
+    }
     // What Graven does not show, kept as `xlsx.<key>` (Mnemopyx,
     // 2026-12-14: import then export gives back what came in).
     for (st.kept) |k| try props.append(a, .{ .target = t, .key = try std.fmt.allocPrint(a, "xlsx.{s}", .{k.key}), .value = k.value });
@@ -680,7 +687,10 @@ pub fn codeOf(a: Allocator, r: formats.Resolved) Allocator.Error![]const u8 {
     const zeros = if (d == 0) "" else std.fmt.bufPrint(&tail, ".{s}", .{"000000000000"[0..d]}) catch "";
     const body = if (r.thousands) "#,##0" else "0";
     return switch (r.format) {
+        // A colour is written as typed; its fill and the named cell
+        // style "Colour" carry the rest (`cellStyle`).
         .general => "General",
+        .colour => if (r.label) "General" else ";;;",
         .text => "@",
         .number => if (r.negatives == .parentheses)
             try std.fmt.allocPrint(a, "{s}{s};({s}{s})", .{ body, zeros, body, zeros })
@@ -939,6 +949,12 @@ fn cellStyle(a: Allocator, sh: *const model.LegendSheet, r: usize, c: usize) All
         .right => .right,
     };
     st.format = try codeOf(a, s.resolved(r, c));
+    if (s.resolved(r, c).format == .colour) {
+        st.colour = true;
+        // The colour the value names as the fill Excel shows (a formula's
+        // result is not known here: no fill).
+        st.fill = if (@import("graven_colour").parseNamed(sh.gridCell(r, c))) |v| rgb(v) else null;
+    }
     if (s.get(r, c, "xlsx.numfmt")) |code| if (std.mem.eql(u8, try codeOf(a, formatOf(code) orelse .{}), st.format)) {
         st.format = code;
     };

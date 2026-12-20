@@ -71,6 +71,17 @@
       "title": "Text",
       "description": "Shown exactly as typed, numbers too.",
       "inputSchema": { "type": "object", "properties": {} }
+    },
+    {
+      "name": "colour",
+      "title": "Colour",
+      "description": "A colour's name or code (tomato, #ff6347, rgb(255 99 71)) sets the cell's background to it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label": { "type": "boolean", "title": "Show the value", "description": "Write the name or code over the colour", "default": true }
+        }
+      }
     }
   ]
 }

@@ -58,9 +58,12 @@ pub const Style = struct {
     /// What Graven's sheets do not have, kept so a file goes out as it
     /// came in (Mnemopyx, 2026-12-14): `kept_keys`' keys, in that order.
     kept: []const Kept = &.{},
+    /// In the named cell style "Colour": Graven's Colour format (the
+    /// value names the fill; `fill` is that colour, for Excel to show).
+    colour: bool = false,
 
     pub fn eql(s: Style, o: Style) bool {
-        return s.fill == o.fill and s.ink == o.ink and s.bold == o.bold and s.alignment == o.alignment and std.mem.eql(u8, s.format, o.format) and s.border.eql(o.border) and keptEql(s.kept, o.kept);
+        return s.colour == o.colour and s.fill == o.fill and s.ink == o.ink and s.bold == o.bold and s.alignment == o.alignment and std.mem.eql(u8, s.format, o.format) and s.border.eql(o.border) and keptEql(s.kept, o.kept);
     }
 };
 
@@ -287,6 +290,10 @@ pub fn read(a: Allocator, styles: []const u8, theme: *const [12]u24) Allocator.E
     var kept: std.ArrayList(Kept) = .empty;
     var xf: ?Style = null;
     var xf_kept: std.ArrayList(Kept) = .empty;
+    // Each cell format's named cell style (`xfId`), and the one named
+    // "Colour" (Graven's Colour format), read after them.
+    var xf_ids: std.ArrayList(u32) = .empty;
+    var colour_xf: ?u32 = null;
     while (r.next()) |t| switch (t) {
         .start => |st| {
             const n = xml.local(st.name);
@@ -359,7 +366,10 @@ pub fn read(a: Allocator, styles: []const u8, theme: *const [12]u24) Allocator.E
                 fill.?.pattern = try a.dupe(u8, xml.attr(st.attrs, "patternType") orelse "none");
             } else if (fill != null and std.mem.eql(u8, n, "fgColor")) {
                 fill.?.colour = colourOf(st.attrs, theme);
+            } else if (std.mem.eql(u8, n, "cellStyle")) {
+                if (std.mem.eql(u8, xml.attr(st.attrs, "name") orelse "", colour_style)) colour_xf = std.fmt.parseInt(u32, xml.attr(st.attrs, "xfId") orelse "", 10) catch null;
             } else if (section == .cell_xfs and std.mem.eql(u8, n, "xf")) {
+                try xf_ids.append(a, std.fmt.parseInt(u32, xml.attr(st.attrs, "xfId") orelse "0", 10) catch 0);
                 var sx: Style = .{};
                 xf_kept = .empty;
                 const id = std.fmt.parseInt(u32, xml.attr(st.attrs, "numFmtId") orelse "0", 10) catch 0;
@@ -435,9 +445,15 @@ pub fn read(a: Allocator, styles: []const u8, theme: *const [12]u24) Allocator.E
         },
         .text => {},
     };
+    if (colour_xf) |cx| if (cx != 0) for (xfs.items, 0..) |*sx, k| {
+        if (k < xf_ids.items.len and xf_ids.items[k] == cx) sx.colour = true;
+    };
     if (xfs.items.len == 0) try xfs.append(a, .{});
     return xfs.items;
 }
+
+/// The named cell style marking Graven's Colour format.
+pub const colour_style = "Colour";
 
 /// `xl/styles.xml` holding `styles` (index 0 should be the default), in
 /// `a`.
@@ -571,10 +587,14 @@ pub fn write(a: Allocator, styles: []const Style, dxfs: []const []const u8) Allo
             try out.appendSlice(a, "</diagonal></border>");
         } else try out.appendSlice(a, "<diagonal/></border>");
     }
-    try out.appendSlice(a, "</borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>");
+    const any_colour = for (styles) |sx| {
+        if (sx.colour) break true;
+    } else false;
+    try out.appendSlice(a, "</borders>");
+    try out.appendSlice(a, if (any_colour) "<cellStyleXfs count=\"2\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>" else "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>");
     try out.print(a, "<cellXfs count=\"{d}\">", .{styles.len});
     for (styles, fmt_ids, font_ids, fill_ids, border_ids) |sx, fm, fo, fi, bo| {
-        try out.print(a, "<xf numFmtId=\"{d}\" fontId=\"{d}\" fillId=\"{d}\" borderId=\"{d}\" xfId=\"0\"", .{ fm, fo, fi, bo });
+        try out.print(a, "<xf numFmtId=\"{d}\" fontId=\"{d}\" fillId=\"{d}\" borderId=\"{d}\" xfId=\"{d}\"", .{ fm, fo, fi, bo, @intFromBool(sx.colour) });
         if (fm != 0) try out.appendSlice(a, " applyNumberFormat=\"1\"");
         if (fo != 0) try out.appendSlice(a, " applyFont=\"1\"");
         if (fi != 0) try out.appendSlice(a, " applyFill=\"1\"");
@@ -612,7 +632,7 @@ pub fn write(a: Allocator, styles: []const Style, dxfs: []const []const u8) Allo
         if (unlocked or hidden) try out.print(a, "<protection locked=\"{s}\" hidden=\"{s}\"/>", .{ if (unlocked) "0" else "1", if (hidden) "1" else "0" });
         try out.appendSlice(a, "</xf>");
     }
-    try out.appendSlice(a, "</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>");
+    try out.appendSlice(a, if (any_colour) "</cellXfs><cellStyles count=\"2\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/><cellStyle name=\"" ++ colour_style ++ "\" xfId=\"1\"/></cellStyles>" else "</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>");
     if (dxfs.len > 0) {
         try out.print(a, "<dxfs count=\"{d}\">", .{dxfs.len});
         for (dxfs) |d| try out.appendSlice(a, d);
@@ -636,6 +656,9 @@ test "xlsx styles: written and read back; theme tints" {
         .{ .border = .{ .right = .thick }, .bold = true },
         .{ .kept = &.{ .{ .key = "font.italic", .value = "yes" }, .{ .key = "font.name", .value = "Arial" }, .{ .key = "font.size", .value = "14" }, .{ .key = "fill.pattern", .value = "lightUp" }, .{ .key = "fill.colour", .value = "#0070C0" }, .{ .key = "align.vertical", .value = "top" }, .{ .key = "align.wrap", .value = "yes" }, .{ .key = "protection.locked", .value = "no" } } },
         .{ .border = .{ .left = .thin }, .kept = &.{ .{ .key = "border.left-colour", .value = "#FF0000" }, .{ .key = "border.diagonal", .value = "thin" }, .{ .key = "border.diagonal-dir", .value = "down" } } },
+        // Graven's Colour format: the named cell style "Colour".
+        .{ .colour = true, .fill = 0xFF6347 },
+        .{ .colour = true, .fill = 0x40E0D0, .format = ";;;" },
     };
     const x = try write(a, &want, &.{});
     const theme = themeColours("");
