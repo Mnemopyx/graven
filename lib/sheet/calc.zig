@@ -770,7 +770,7 @@ pub const Calc = struct {
         if (k >= c.bound.items.len) return null;
         const s = c.boundSnippet(k) orelse return null;
         if (scope.n) |n| s.p.setValue(s.b.number(seq_name), .{ .num = n }) catch return null;
-        s.p.setValue(s.b.length(u_name), .{ .len = scope.u orelse std.math.nan(f64) }) catch return null;
+        s.p.setValue(s.b.length(u_name), .{ .len = scope.u orelse std.math.nan(f64) }) catch {};
         return s.run() catch null;
     }
 
