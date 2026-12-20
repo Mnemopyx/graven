@@ -298,7 +298,7 @@ pub fn reflect(s: *std.json.Stringify, v: anytype, depth: u32) Writer.Error!void
             // item or a space by its ID (as an op's arguments name it),
             // another object by value.
             if (comptime @hasDecl(T, "gom_ref_target")) {
-                const obj = v.obj orelse return s.write(null);
+                const obj = v.obj() orelse return s.write(null);
                 if (gom.model.json_refs) |h| if (h.idOf(h.ctx, obj)) |id| return s.write(id);
                 const p = v.get(@import("space_list.zig").registry()) orelse return s.write(null);
                 return reflect(s, p.*, depth + 1);

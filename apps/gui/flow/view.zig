@@ -76,7 +76,7 @@ fn flowEditorStyle() ?layout.model.StyleId {
 
 /// Whether the shown space is a flow's workspace.
 pub fn galleyShown() bool {
-    return doc.shown_space < doc.state.model.spaces.items.len and doc.state.model.spaces.items[doc.shown_space].galley.obj != null;
+    return doc.shown_space < doc.state.model.spaces.items.len and doc.state.model.spaces.items[doc.shown_space].galley.obj() != null;
 }
 
 /// The flow workspace's margin round its content, natural pixels.

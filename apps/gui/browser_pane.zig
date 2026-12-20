@@ -280,7 +280,7 @@ fn kindRows(k: layout.space_list.Kind) void {
 }
 
 /// One space's row, by its class, at `depth`, with what it holds below.
-fn spaceRow(h: *layout.space_list.Header, depth: usize) void {
+fn spaceRow(h: layout.space_list.Obj, depth: usize) void {
     const m = &doc.state.model;
     const sl = &m.space_list;
     const id = sl.idOf(h);
@@ -448,7 +448,7 @@ pub fn tableLayoutProps(t: *layout.model.TileTable, n: usize) bool {
             changed = true;
         }
     }
-    if (changed and t.pen.obj == null) t.pen = doc.state.model.refFor(layout.model.StrokeStyle, tablePen());
+    if (changed and t.pen.obj() == null) t.pen = doc.state.model.refFor(layout.model.StrokeStyle, tablePen());
     return changed;
 }
 

@@ -1206,7 +1206,7 @@ pub const Formula = struct {
             error.OutOfMemory => return error.OutOfMemory,
             else => unreachable,
         };
-        const ref: FormulaRef = .{ .obj = h };
+        const ref: FormulaRef = .of(h);
         ref.get(registry()).?.source = t;
         return ref;
     }

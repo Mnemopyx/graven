@@ -177,7 +177,7 @@ pub fn projectionOn(sketch: ObjectId, f: ProjectionFace, g: layout.model.Generat
 }
 
 fn projectionEql(a: layout.model.Projection, b: layout.model.Projection) bool {
-    return a.sketch.obj == b.sketch.obj and std.mem.eql(f64, &a.origin, &b.origin) and std.mem.eql(f64, &a.x, &b.x) and std.mem.eql(f64, &a.normal, &b.normal) and
+    return a.sketch.eql(b.sketch) and std.mem.eql(f64, &a.origin, &b.origin) and std.mem.eql(f64, &a.x, &b.x) and std.mem.eql(f64, &a.normal, &b.normal) and
         a.mode == b.mode and std.meta.eql(a.depth, b.depth) and a.raise == b.raise and std.mem.eql(ObjectId, a.targets, b.targets) and (a.keep == null) == (b.keep == null);
 }
 

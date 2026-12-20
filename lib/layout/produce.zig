@@ -501,7 +501,7 @@ pub fn imposed(a: Allocator, m: *const model.Model, imp: manufacture.Imposition,
     // An article as a booklet (plan 10): its pages' size from its first.
     var book: []const impose.Sheet = &.{};
     var too_big = false;
-    if (imp.article.obj != null and page_placeds.len > 0) {
+    if (imp.article.obj() != null and page_placeds.len > 0) {
         const ai = m.articleIndex(refId(imp.article));
         const li = if (ai) |k| m.spaceIndex(refId(m.articles.items[k].layout)) else null;
         if (li) |l| if (m.spaces.items[l].bound) |b| {

@@ -546,7 +546,7 @@ fn tileTableGrid(a: Allocator, m: *const Model, labels: *Labels, tile: TileId, p
 
 /// Table rules over grid `g`, in `t`'s pen and as its rules say.
 fn gridRules(a: Allocator, m: *const Model, t: model.TileTable, g: TableGrid, out: *std.ArrayList(art.Shape)) Allocator.Error!void {
-    if (t.pen.obj == null or g.xs.len < 2 or g.ys.len < 2) return;
+    if (t.pen.obj() == null or g.xs.len < 2 or g.ys.len < 2) return;
     const x0 = g.xs[0];
     const x1 = g.xs[g.xs.len - 1];
     const y0 = g.ys[g.ys.len - 1];
@@ -577,7 +577,7 @@ fn canvasTableCells(a: Allocator, m: *const Model, t: model.CanvasTable) Allocat
     if (head == 1) for (0..sp.cols) |c| {
         const vc = sp.col0 + c;
         const text = if (vc == 0) (if (sh.grid.items.len > 0) sh.gridCell(0, 0) else "Name") else sh.title(vc - 1);
-        const st = if (t.header_style.obj != null) t.header_style else t.style;
+        const st = if (t.header_style.obj() != null) t.header_style else t.style;
         try cells.append(a, .{ .row = 0, .col = c, .style = st, .items = try run(a, st, text) });
     };
     for (0..sp.rows) |r| {
@@ -719,13 +719,13 @@ fn flowTableRules(a: Allocator, m: *const Model, t: model.FlowTable, g: FlowTabl
 /// the nearest run's before it (after it, for one first), else `fallback`.
 fn flowTableStyle(items: []const model.Item, index: usize, fallback: StyleId) StyleId {
     const t = items[index].what.table;
-    if (t.style.obj != null) return refId(t.style);
+    if (t.style.obj() != null) return refId(t.style);
     var k = index;
     while (k > 0) {
         k -= 1;
-        if (items[k].what == .run and items[k].what.run.style.obj != null) return refId(items[k].what.run.style);
+        if (items[k].what == .run and items[k].what.run.style.obj() != null) return refId(items[k].what.run.style);
     }
-    for (items[index..]) |it| if (it.what == .run and it.what.run.style.obj != null) return refId(it.what.run.style);
+    for (items[index..]) |it| if (it.what == .run and it.what.run.style.obj() != null) return refId(it.what.run.style);
     return fallback;
 }
 
@@ -739,7 +739,7 @@ fn canvasTableGrid(a: Allocator, labels: *Labels, t: model.CanvasTable, origin: 
 fn tileTableRules(a: Allocator, m: *const Model, labels: *Labels, tile: TileId, proto: model.TilePrototype, face: Box) Allocator.Error![]const art.Shape {
     var out: std.ArrayList(art.Shape) = .empty;
     for (proto.tables) |t| {
-        if (t.pen.obj == null) continue;
+        if (t.pen.obj() == null) continue;
         try gridRules(a, m, t, try tileTableGrid(a, m, labels, tile, proto, t, face), &out);
     }
     return out.items;
@@ -1202,7 +1202,7 @@ pub const Labels = struct {
         for (m.styles.items, 0..) |st, i| {
             const own = l.contexts.items[i].?.style orelse continue;
             const bi = m.styleIndex(refId(st.base)) orelse continue;
-            if (st.base.obj == null) continue;
+            if (st.base.obj() == null) continue;
             if (l.contexts.items[bi].?.style) |b| g.style(own.id).base = b.id;
         }
     }
@@ -1257,7 +1257,7 @@ pub const Labels = struct {
             h.update(rf.role);
             h.update(std.mem.asBytes(&rf.face));
         }
-        if (st.base.obj != null and depth < 16) {
+        if (st.base.obj() != null and depth < 16) {
             const bh = l.styleHash(m, refId(st.base), depth + 1);
             h.update(std.mem.asBytes(&bh));
         }
@@ -1534,7 +1534,7 @@ pub const KeepOut = struct {
         const b = pa.box();
         // A figure's placement with a wrap: its tracks flow round the wrap,
         // which holds the clearance already.
-        if (pa.figure.obj != null and pa.wrap != .none) if (pa.border.fractions() != null) {
+        if (pa.figure.obj() != null and pa.wrap != .none) if (pa.border.fractions() != null) {
             const o = try pa.borderOutline(a);
             var polys: std.ArrayList([]const Point) = .empty;
             var wb: Box = .empty;
@@ -1718,7 +1718,7 @@ pub fn segLength(path: *const Path, rows: bool, seg: usize) f64 {
 /// The cap height of `region`'s style: as its context resolves it (a
 /// style sized by its em gets its font's), else as the model gives it.
 pub fn trackCap(m: *const Model, labels: *const Labels, region: model.TileRegion) f64 {
-    if (region.style.obj == null) return 0;
+    if (region.style.obj() == null) return 0;
     const sid = refId(region.style);
     if (labels.context(sid)) |ctx| return ctx.cap_height;
     return if (m.styleIndex(sid) != null) m.textStyle(sid).cap_height else 0;
@@ -2695,7 +2695,7 @@ fn readingItems(a: Allocator, m: *const model.Model, parent: model.Parent, regio
     const items = m.flowItems(parent, region);
     if (!m.isReading(parent, region)) return headingItems(a, m, parent, region, items);
     const style_ref = m.regionsIn(parent)[region].style;
-    if (style_ref.obj == null) return items;
+    if (style_ref.obj() == null) return items;
     const style = refId(style_ref);
     const out = try a.dupe(model.Item, items);
     for (out) |*it| switch (it.what) {
@@ -2724,17 +2724,17 @@ fn nowNs() i128 {
 fn headingItems(a: Allocator, m: *const model.Model, parent: model.Parent, region: usize, items: []const model.Item) Allocator.Error![]const model.Item {
     const f = m.trackFlow(parent, region) orelse return items;
     const t = m.styleTemplate(refId(f.template)) orelse return items;
-    if (t.heading_1.obj == null and t.heading_2.obj == null and t.heading_3.obj == null) return items;
+    if (t.heading_1.obj() == null and t.heading_2.obj() == null and t.heading_3.obj() == null) return items;
     const out = try a.dupe(model.Item, items);
     var h = m.headingTemplate(f, f.first_kind);
     for (out) |*it| switch (it.what) {
         .paragraph => |*pb| {
             h = m.headingTemplate(f, pb.kind);
-            if (pb.style.obj == null) if (h) |ht| {
+            if (pb.style.obj() == null) if (h) |ht| {
                 pb.style = ht.paragraph;
             };
         },
-        .run => |*r| if (h) |ht| if (r.style.obj == null or r.style.obj == f.style.obj or r.style.obj == t.text.obj) {
+        .run => |*r| if (h) |ht| if (r.style.obj() == null or r.style.eql(f.style) or r.style.eql(t.text)) {
             r.style = ht.text;
         },
         else => {},
@@ -2813,7 +2813,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
             if (q.wrap == .none) continue;
             if (parent.panelIndex()) |pi| if (pi == qi) continue;
             const on_here = switch (parent) {
-                .space => model.refId(q.space) == here_id and q.holder.obj == null,
+                .space => model.refId(q.space) == here_id and q.holder.obj() == null,
                 .panel => model.refId(q.holder) == here_id,
             };
             if (!on_here) continue;
@@ -2845,7 +2845,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                 // The stamp's sketch, live: solved for the instance's box,
                 // centred on it, with the stamp's parameters and then the
                 // tile's.
-                const stamp_sketch: ?model.PrototypeSketch = if (st.sketch.obj != null) if (m.sketchIndex(refId(st.sketch))) |ski| s: {
+                const stamp_sketch: ?model.PrototypeSketch = if (st.sketch.obj() != null) if (m.sketchIndex(refId(st.sketch))) |ski| s: {
                     const item = m.sketches.items[ski].*;
                     break :s .{ .id = item.id, .from = item.id, .sketch = item.accepted orelse item.sketch, .width_param = "w", .height_param = "h", .offset = .{ .x = box.width() / 2, .y = box.height() / 2 }, .version = item.version };
                 } else null else null;

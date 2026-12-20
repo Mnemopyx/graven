@@ -93,7 +93,7 @@ pub fn flowAction(inv: keymap.Invocation) bool {
             _ = deleteFlowSelection();
             const cc = doc.track_cursor.?;
             const line = inv.action == kact("text.edit.new-line");
-            const pos = app.act(.breakAt, .{ cc.parent, cc.region, flowPos(cc), !(line or region.style.obj == null) }) catch return true;
+            const pos = app.act(.breakAt, .{ cc.parent, cc.region, flowPos(cc), !(line or region.style.obj() == null) }) catch return true;
             setFlowPos(pos);
             typing_seq += 1;
         },
@@ -365,7 +365,7 @@ pub fn typingStyle(parent: Parent, region: usize) ?layout.model.StyleId {
         for (f.items.items) |it| if (it.what == .run) if (m.styleIndex(refId(it.what.run.style)) != null) return refId(it.what.run.style);
     };
     const rs = m.regionsIn(parent)[region].style;
-    return if (rs.obj != null) refId(rs) else (app.labelStyle() catch null);
+    return if (rs.obj() != null) refId(rs) else (app.labelStyle() catch null);
 }
 
 /// The paragraph at the flow cursor made of kind `kind` (a heading made
@@ -401,9 +401,9 @@ fn headingStyled(parent: Parent, region: usize, kind: layout.model.ParaKind) !vo
     if (m.styleTemplate(template) == null) {
         // Its body text's style: the flow's, else what its runs are set in.
         const first_run: ?layout.model.StyleId = for (f.items.items) |it| {
-            if (it.what == .run and it.what.run.style.obj != null and m.styleIndex(refId(it.what.run.style)) != null) break refId(it.what.run.style);
+            if (it.what == .run and it.what.run.style.obj() != null and m.styleIndex(refId(it.what.run.style)) != null) break refId(it.what.run.style);
         } else null;
-        const text = if (f.style.obj != null and m.styleIndex(refId(f.style)) != null) refId(f.style) else first_run orelse typingStyle(parent, region) orelse return error.NoSuchStyle;
+        const text = if (f.style.obj() != null and m.styleIndex(refId(f.style)) != null) refId(f.style) else first_run orelse typingStyle(parent, region) orelse return error.NoSuchStyle;
         var nb: [32]u8 = undefined;
         const tname = m.freshName(&nb, .flows, "Template");
         const fid = f.id;

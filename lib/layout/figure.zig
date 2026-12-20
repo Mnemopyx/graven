@@ -169,7 +169,7 @@ pub const Figure = struct {
     /// (`Model.restoreDerived`); a draft's paths are never kept.
     pub fn _saved(f: Figure) Figure {
         var v = f;
-        if (v.sketch.obj != null) v.paths = &.{};
+        if (v.sketch.obj() != null) v.paths = &.{};
         v.draft = &.{};
         return v;
     }

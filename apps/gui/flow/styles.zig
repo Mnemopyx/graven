@@ -33,7 +33,7 @@ pub fn styleNewFlow(pi: Parent, ri: usize) !void {
 pub fn flowStyled(pi: Parent, ri: usize) ?*const layout.model.Flow {
     const head = doc.state.model.threadHead(pi, ri);
     const fl = doc.state.model.trackFlow(head.parent, head.region) orelse return null;
-    if (fl.style.obj == null or doc.state.model.styleIndex(refId(fl.style)) == null) return null;
+    if (fl.style.obj() == null or doc.state.model.styleIndex(refId(fl.style)) == null) return null;
     return fl;
 }
 
@@ -56,9 +56,9 @@ const Overrides = struct {
 fn flowOverrides(fl: *const layout.model.Flow) Overrides {
     const m = &doc.state.model;
     const t = flowTemplate(fl) orelse return .{};
-    const para = if (fl.paragraph_default.obj == t.paragraph.obj) false else if (layout.model.optId(fl.paragraph_default)) |own| (if (layout.model.optId(t.paragraph)) |tp| (if (m.paraStyle(own)) |a| (if (m.paraStyle(tp)) |b| !paraSame(a.*, b.*) else true) else false) else true) else true;
+    const para = if (fl.paragraph_default.eql(t.paragraph)) false else if (layout.model.optId(fl.paragraph_default)) |own| (if (layout.model.optId(t.paragraph)) |tp| (if (m.paraStyle(own)) |a| (if (m.paraStyle(tp)) |b| !paraSame(a.*, b.*) else true) else false) else true) else true;
     return .{
-        .size = fl.style.obj != t.text.obj and t.text.obj != null and @abs(style_props.styleEmMm(refId(fl.style)) - style_props.styleEmMm(refId(t.text))) > 1e-6,
+        .size = !fl.style.eql(t.text) and t.text.obj() != null and @abs(style_props.styleEmMm(refId(fl.style)) - style_props.styleEmMm(refId(t.text))) > 1e-6,
         .paragraph = para,
         .leading = fl.leading != null,
     };
@@ -78,12 +78,12 @@ fn flowOwnText(fid: layout.model.ObjectId) !layout.model.StyleId {
     const m = &doc.state.model;
     const fl = m.flows.items[m.flowIndex(fid) orelse return error.NoSuchObject];
     const t = flowTemplate(fl) orelse return refId(fl.style);
-    if (fl.style.obj != t.text.obj) return refId(fl.style);
+    if (!fl.style.eql(t.text)) return refId(fl.style);
     var nb: [128]u8 = undefined;
     const name = std.fmt.bufPrint(&nb, "{s} text", .{fl.name}) catch "Flow text";
     // One made for it before and since let go, else a new one.
     const own = blk: {
-        for (m.styles.items) |st| if (st.base.obj == t.text.obj and std.mem.eql(u8, doc.state.model.nameOf(st), name)) break :blk st.id;
+        for (m.styles.items) |st| if (st.base.eql(t.text) and std.mem.eql(u8, doc.state.model.nameOf(st), name)) break :blk st.id;
         break :blk try doc.hist.join(m, .deriveStyle, .{ refId(t.text), name });
     };
     const f2 = m.flows.items[m.flowIndex(fid).?];
@@ -97,7 +97,7 @@ fn flowOwnParagraph(fid: layout.model.ObjectId) !?layout.model.ParaId {
     const m = &doc.state.model;
     const fl = m.flows.items[m.flowIndex(fid) orelse return error.NoSuchObject];
     const t = flowTemplate(fl) orelse return optId(fl.paragraph_default);
-    if (fl.paragraph_default.obj != t.paragraph.obj) return optId(fl.paragraph_default);
+    if (!fl.paragraph_default.eql(t.paragraph)) return optId(fl.paragraph_default);
     const src = layout.model.optId(t.paragraph) orelse return null;
     var nb: [128]u8 = undefined;
     const name = std.fmt.bufPrint(&nb, "{s} paragraph", .{fl.name}) catch "Flow paragraph";
@@ -161,7 +161,7 @@ pub fn flowStyleClear() void {
         app.tell("This flow has no template: Save as template makes one. ");
         return;
     };
-    if (!flowOverrides(fl).any() and fl.style.obj == t.text.obj and fl.paragraph_default.obj == t.paragraph.obj) {
+    if (!flowOverrides(fl).any() and fl.style.eql(t.text) and fl.paragraph_default.eql(t.paragraph)) {
         app.tell("This flow overrides nothing of its template. ");
         return;
     }
@@ -196,7 +196,7 @@ fn updateTemplate(fid: layout.model.ObjectId, t: layout.model.StyleTemplate) !vo
     const m = &doc.state.model;
     const f = m.flows.items[m.flowIndex(fid) orelse return];
     doc.hist.beginStep();
-    if (f.style.obj != t.text.obj) {
+    if (!f.style.eql(t.text)) {
         const own = m.textStyle(refId(f.style)).*;
         if (own.em_size) |em| try doc.hist.join(m, .setEmSize, .{ refId(t.text), em }) else try doc.hist.join(m, .setCapHeight, .{ refId(t.text), own.cap_height });
     }

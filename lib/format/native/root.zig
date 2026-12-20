@@ -496,7 +496,7 @@ const Reader = struct {
                         if (id == .none) return .{};
                         const mm = ref_model orelse return .{}; // decoded again against a model (`history.applyEntry`)
                         const ref = mm.refFor(space_list.DataOfRef(T), id);
-                        return if (ref.obj == null) error.BadFile else ref;
+                        return if (ref.obj() == null) error.BadFile else ref;
                     }
                     const part = try r.value(?C) orelse return .{};
                     const reg = space_list.registry();
@@ -505,7 +505,7 @@ const Reader = struct {
                         else => return error.BadFile,
                     };
                     reg.partAs(C, h).?.* = part;
-                    return .{ .obj = h };
+                    return .of(h);
                 }
                 if (comptime hasFile(T)) return T.fromFile(try r.value(T.File), r.a) catch |e| switch (e) {
                     error.OutOfMemory => return error.OutOfMemory,
@@ -753,7 +753,7 @@ fn topList(comptime fname: []const u8) bool {
 
 /// An object nested in a list item (a `space_list.Children` element, at
 /// any depth) and the item's own object, the entry it is saved in.
-pub const Nested = struct { obj: *space_list.Header, root: *space_list.Header };
+pub const Nested = struct { obj: space_list.Obj, root: space_list.Obj };
 
 /// Every list item's nested objects, item by item in the lists' order,
 /// each depth first in field order: numbered after the items themselves,
@@ -770,7 +770,7 @@ pub fn nestedObjects(a: Allocator, m: *const model.Model, out: *std.ArrayList(Ne
     }
 }
 
-fn nestedIn(comptime T: type, a: Allocator, v: *const T, root: *space_list.Header, out: *std.ArrayList(Nested)) Allocator.Error!void {
+fn nestedIn(comptime T: type, a: Allocator, v: *const T, root: space_list.Obj, out: *std.ArrayList(Nested)) Allocator.Error!void {
     if (comptime @typeInfo(T) != .@"struct") return;
     const st = @typeInfo(T).@"struct";
     inline for (st.field_names, st.field_types) |fname, F| {
@@ -814,7 +814,7 @@ pub fn encodeParts(a: Allocator, m: *const model.Model) Allocator.Error![]Part {
 /// An object written in another's place: `copy` (in `m`'s lists) stands
 /// for `original`, which references may still name (the archive writes
 /// copies of spaces and assets' records without their bytes).
-pub const Alias = struct { original: *space_list.Header, copy: *space_list.Header };
+pub const Alias = struct { original: space_list.Obj, copy: space_list.Obj };
 
 /// `encodeParts`, references to each alias's original written as to its
 /// copy.
@@ -981,9 +981,9 @@ pub fn decodeParts(gpa: Allocator, parts: []const PartIn) Error!model.Model {
     // References between entries, set once all are read; the entries'
     // objects in order, as numbered when written.
     var later: space_list.Later = .{};
-    var numbered: std.ArrayList(?*space_list.Header) = .empty;
+    var numbered: std.ArrayList(?space_list.Obj) = .empty;
     defer numbered.deinit(gpa);
-    var inner: std.ArrayList(*space_list.Header) = .empty;
+    var inner: std.ArrayList(space_list.Obj) = .empty;
     defer inner.deinit(gpa);
     // The document's own fields as read: its references to entries' objects
     // are set once all are read, then taken again.
@@ -1001,7 +1001,7 @@ pub fn decodeParts(gpa: Allocator, parts: []const PartIn) Error!model.Model {
             const h = tree.roots[0];
             // Its nested objects (stamps, tracks, layers …): found by ID
             // too, for an older file's IDs.
-            for (tree.objects) |o| if (o != h) try inner.append(gpa, o);
+            for (tree.objects) |o| if (!o.eql(h)) try inner.append(gpa, o);
             // The document's own fields (20 Dec on).
             if (std.mem.eql(u8, p.kind, "document")) {
                 if (made_document) return error.BadFile;
@@ -1046,12 +1046,12 @@ pub fn decodeParts(gpa: Allocator, parts: []const PartIn) Error!model.Model {
     if (later.ids.items.len > 0) {
         // IDs are 128 random bits, unique in a project: by ID, then
         // checked to be of the class referred to.
-        var by_id: std.AutoHashMapUnmanaged(u128, *space_list.Header) = .empty;
+        var by_id: std.AutoHashMapUnmanaged(u128, space_list.Obj) = .empty;
         defer by_id.deinit(gpa);
         for (numbered.items) |oh| if (oh) |h| if (model.Model.idOfObject(h)) |id| try by_id.put(gpa, @intFromEnum(id), h);
         for (inner.items) |h| if (model.Model.idOfObject(h)) |id| try by_id.put(gpa, @intFromEnum(id), h);
         later.resolveIds(&by_id, struct {
-            fn find(map: *const std.AutoHashMapUnmanaged(u128, *space_list.Header), t: space_list.TypeId, id: u128) ?*space_list.Header {
+            fn find(map: *const std.AutoHashMapUnmanaged(u128, space_list.Obj), t: space_list.TypeId, id: u128) ?space_list.Obj {
                 const h = map.get(id) orelse return null;
                 return if (space_list.registry().isA(h.type, t)) h else null;
             }
@@ -1218,6 +1218,9 @@ fn dumpValue(w: *std.Io.Writer, comptime T: type, v: T, indent: usize) std.Io.Wr
         },
         .@"struct" => |st| {
             if (comptime isList(T)) return dumpList(w, @typeInfo(@TypeOf(v.items)).pointer.child, v.items, indent);
+            // A reference: what class it refers to (its object is dumped
+            // where it is held).
+            if (comptime @hasDecl(T, "gom_ref_target")) return if (v.ptr == null) w.writeAll(" none") else w.print(" -> type {d}", .{@intFromEnum(v.type)});
             if (comptime hasFile(T)) {
                 var scratch: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
                 defer scratch.deinit();

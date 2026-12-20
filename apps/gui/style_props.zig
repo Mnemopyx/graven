@@ -108,7 +108,7 @@ pub fn paragraphFields(ps: *layout.model.ParagraphStyle, n: usize, ref: ?*const 
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 920 + n });
         defer row.deinit();
-        app.prop_marked = if (ref) |r| r.next.obj != ps.next.obj else false;
+        app.prop_marked = if (ref) |r| !r.next.eql(ps.next) else false;
         app.propName("Next paragraph");
         const styles = doc.state.model.paragraph_styles.items;
         const a = dvui.currentWindow().arena();
@@ -139,7 +139,7 @@ fn ruleFields(comptime label: []const u8, rule: *layout.model.ParagraphRule, n: 
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = base + n });
         defer row.deinit();
-        app.prop_marked = if (ref) |r| r.pen.obj != rule.pen.obj else false;
+        app.prop_marked = if (ref) |r| !r.pen.eql(rule.pen) else false;
         app.propName(label);
         const pens = m.stroke_styles.items;
         const names = a.alloc([]const u8, pens.len + 3) catch return false;
@@ -414,8 +414,8 @@ fn styleRuleProperties(sid: layout.model.StyleId) !void {
     const st = doc.state.model.textStyle(sid).*;
     app.headingAs("expression.style", "Text style {s}", .{doc.state.model.nameOf(st)}, 4500);
     try flow_view.styleSizeProps(sid, false);
-    if (st.base.obj != null) if (doc.state.model.styleIndex(refId(st.base))) |bi| app.propText("Based on", "{s}", .{doc.state.model.nameOf(doc.state.model.styles.items[bi])}, 4501);
-    if (st.faces.items.len == 0) app.propValue("Faces", true, "{s}", .{if (st.base.obj != null) "its base's" else "the default face"}, 4502);
+    if (st.base.obj() != null) if (doc.state.model.styleIndex(refId(st.base))) |bi| app.propText("Based on", "{s}", .{doc.state.model.nameOf(doc.state.model.styles.items[bi])}, 4501);
+    if (st.faces.items.len == 0) app.propValue("Faces", true, "{s}", .{if (st.base.obj() != null) "its base's" else "the default face"}, 4502);
     for (st.faces.items, 0..) |f, k| app.propText(app.faceItem("expression.style.face", f.role), "{s} {s}", .{ f.font.family, f.font.style }, @as(usize, 4503) + @min(k, 30));
     {
         var box = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .id_extra = 4540 });
@@ -490,11 +490,11 @@ pub fn followLeading() void {
     if (doc.state.labels == null) return;
     for (0..doc.state.model.parentCount()) |k| for (doc.state.model.regionsIn(doc.state.model.parentAt(k)), 0..) |rg, ri| {
         const pi = doc.state.model.parentAt(k);
-        if (rg.style.obj == null) continue;
+        if (rg.style.obj() == null) continue;
         const sid = layout.model.refId(rg.style);
         if (doc.state.model.styleIndex(sid) == null) continue;
         const fl = doc.state.model.trackFlow(pi, ri);
-        const flow_styled = if (fl) |f| f.style.obj != null else false;
+        const flow_styled = if (fl) |f| f.style.obj() != null else false;
         const flow_lead = if (fl) |f| doc.state.model.flowLeading(f) else null;
         if (flow_styled and flow_lead == null) {
             // The flow style's leading is its font's own: auto.
@@ -658,7 +658,7 @@ fn styleParam(sid: layout.model.StyleId, p: glyphic.Param) struct { value: glyph
     while (doc.state.model.styleIndex(at)) |i| : (depth += 1) {
         const st = doc.state.model.styles.items[i].*;
         for (st.rules.items) |r| if (r.kind == null and r.param == p) return .{ .value = r.value, .own = at == sid };
-        if (st.base.obj == null or depth > 32) break;
+        if (st.base.obj() == null or depth > 32) break;
         at = layout.model.refId(st.base);
     }
     return .{ .value = glyphic.param.def(p).default, .own = false };

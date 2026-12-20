@@ -597,7 +597,7 @@ pub fn warnings(a: Allocator, m: *const model.Model, p: Plan) Allocator.Error![]
                 const ep = m.profileById(model.refId(earlier.process)) orelse continue;
                 if (!ep.kind().cuts()) continue;
                 const same = for (earlier.targets) |et| {
-                    if (et.panel.obj == t.panel.obj) break true;
+                    if (et.panel.eql(t.panel)) break true;
                 } else false;
                 if (same) {
                     try out.append(a, .{ .kind = .mark_after_cut, .operation = oi, .panel = model.refId(t.panel), .layer = t.layer });
@@ -612,7 +612,7 @@ pub fn warnings(a: Allocator, m: *const model.Model, p: Plan) Allocator.Error![]
         for (m.panels.items[pi].fab.layers) |l| {
             const made = made: {
                 for (p.operations) |op| for (op.targets) |t| {
-                    if (t.panel.obj == pt.panel.obj and std.mem.eql(u8, t.layer, l.name)) break :made true;
+                    if (t.panel.eql(pt.panel) and std.mem.eql(u8, t.layer, l.name)) break :made true;
                 };
                 break :made false;
             };

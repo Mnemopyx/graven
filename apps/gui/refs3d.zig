@@ -226,7 +226,7 @@ pub fn prototypeSolids(id: layout.model.PrototypeId, p: layout.model.TilePrototy
         const want = next orelse continue;
         var list: std.ArrayList(layout.model.TileSolid) = .empty;
         for (p.solids) |so| if (!(@abs(so.w - sz[0]) < 1e-6 and @abs(so.h - sz[1]) < 1e-6)) list.append(ar, so) catch return;
-        if (want.reference.obj != null) list.append(ar, want) catch return;
+        if (want.reference.obj() != null) list.append(ar, want) catch return;
         var np = p.spec(dvui.currentWindow().arena()) catch return;
         np.solids = list.items;
         app.actM(app.mergeKey(.{ "proto solid", id, k }), .setPrototype, .{ id, np }) catch {};

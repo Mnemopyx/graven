@@ -392,7 +392,7 @@ const Proportions = struct { aspect: f64, margin: f64 };
 
 pub fn figureProportions(id: layout.model.ObjectId) ?Proportions {
     if (figurePlaceOf(id)) |fp| return if (layout.model.measure.mmOf(fp.h) > 0) .{ .aspect = layout.model.measure.mmOf(fp.w) / layout.model.measure.mmOf(fp.h), .margin = layout.model.measure.mmOf(fp.margin) } else null;
-    for (doc.state.model.panels.items) |p| for (p.art.items) |x| if (x.id == id and x.figure.obj != null) {
+    for (doc.state.model.panels.items) |p| for (p.art.items) |x| if (x.id == id and x.figure.obj() != null) {
         const b = x.box();
         return if (b.height() > 0) .{ .aspect = b.width() / b.height(), .margin = 0 } else null;
     };

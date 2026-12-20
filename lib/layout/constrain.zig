@@ -256,7 +256,7 @@ fn shapeOf(m: *const Model, loc: Loc, vertical: bool) Shape {
             const x = p.art.items[loc.index];
             var b = x.box();
             if (b.isEmpty()) b = .{ .x0 = x.at.x, .y0 = x.at.y, .x1 = x.at.x, .y1 = x.at.y };
-            break :blk pick(b, x.holds, vertical, x.figure.obj != null);
+            break :blk pick(b, x.holds, vertical, x.figure.obj() != null);
         },
         .image => blk: {
             const im = m.spaces.items[loc.holder].images.items[loc.index];
@@ -355,7 +355,7 @@ fn place(m: *Model, loc: Loc, vertical: bool, o: f64, s: f64) void {
             // height follows, its proportions kept). A turned or skewed
             // placement's bounds scale with its ink, so the ink is made at
             // its own width times the change, then the whole is moved.
-            if (!vertical and x.figure.obj != null and @abs(s - (sh.hi - sh.lo)) > 1e-9 and sh.hi - sh.lo > 1e-12) {
+            if (!vertical and x.figure.obj() != null and @abs(s - (sh.hi - sh.lo)) > 1e-9 and sh.hi - sh.lo > 1e-12) {
                 const lw = x.localBox().width() * s / (sh.hi - sh.lo);
                 if (m.figureIndex(refId(x.figure))) |fi| if (m.figureShapes(fi, lw)) |shapes| {
                     if (shapes.len > 0) x.shapes = shapes;
@@ -579,7 +579,7 @@ fn featureTerm(m: *const Model, loc: Loc, f: Feature, at: f64) ?Term {
         .region => {
             const r = m.regionsIn(loc.parent)[loc.index];
             if (r.major() != .row) return null;
-            if (r.style.obj == null) return null;
+            if (r.style.obj() == null) return null;
             const sid = refId(r.style);
             if (m.styleIndex(sid) == null) return null;
             const cap = m.textStyle(sid).cap_height;

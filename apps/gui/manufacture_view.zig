@@ -328,7 +328,7 @@ fn imposeEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
             next.article = if (c == 0) .{} else layout.space_list.refTo(layout.model.Article, m.articles.items[c - 1]);
             changed = true;
         }
-        if (imp.article.obj != null) {
+        if (imp.article.obj() != null) {
             const binds = [_][]const u8{ manufacture.Binding.saddle_stitch.label(), manufacture.Binding.cut_and_stack.label() };
             if (app.choiceRow("Binding", &binds, @backingInt(imp.binding), n0 + 81)) |c| {
                 next.binding = @fromBackingInt(@intCast(c));
@@ -448,7 +448,7 @@ fn imposedOf(id: ObjectId, k: usize) ?layout.produce.Imposed {
     }
     // An article's pages (plan 10), by page.
     var pages: []?*const layout.place.Placed = &.{};
-    if (imp.article.obj != null) {
+    if (imp.article.obj() != null) {
         const spaces = m.articlePages(ar, layout.model.refId(imp.article)) catch &.{};
         pages = ar.alloc(?*const layout.place.Placed, spaces.len) catch &.{};
         for (spaces, pages) |sp, *pp| pp.* = if (sp) |si| app.placedOf(.{ .space = si }) else null;
@@ -530,7 +530,7 @@ fn operationEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) !void
         for (pn.fab.layers) |l| {
             defer j += 1;
             const ti: ?usize = for (op.targets, 0..) |t, x| {
-                if (t.panel.obj == pt.panel.obj and std.mem.eql(u8, t.layer, l.name)) break x;
+                if (t.panel.eql(pt.panel) and std.mem.eql(u8, t.layer, l.name)) break x;
             } else null;
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n0 + 10 + j });
             defer row.deinit();
@@ -539,7 +539,7 @@ fn operationEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) !void
             if (app.tcheckbox(@src(), &on, label, .{ .id_extra = n0 + 10 + j })) {
                 const n = planCopy(p);
                 var ts: std.ArrayList(manufacture.Target) = .empty;
-                for (op.targets) |t| if (!(t.panel.obj == pt.panel.obj and std.mem.eql(u8, t.layer, l.name))) try ts.append(ar, t);
+                for (op.targets) |t| if (!(t.panel.eql(pt.panel) and std.mem.eql(u8, t.layer, l.name))) try ts.append(ar, t);
                 if (on) {
                     // Its own colour, where the process can give it.
                     const own: ?manufacture.Finish = switch (l.op) {
@@ -693,7 +693,7 @@ pub fn runPlanChecks(id: ObjectId) void {
             const panel = m.panelIndex(layout.model.refId(pt.panel)) orelse continue;
             const placed = app.placedOf(.{ .panel = panel }) orelse continue;
             const any = for (op.targets) |t| {
-                if (t.panel.obj == pt.panel.obj) break true;
+                if (t.panel.eql(pt.panel)) break true;
             } else false;
             if (!any) continue;
             var report = layout.check.runWith(a, m, panel, placed, app.faceTable(), &doc.check_cache.?, .{ .profile = prof.*, .targets = op.targets, .tolerance = plan.tolerance }) catch continue;

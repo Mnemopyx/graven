@@ -268,7 +268,7 @@ pub fn resolveWith(gpa: Allocator, m: *const model.Model, catalog: Catalog, defa
         const has_math = for (st.faces.items) |f| {
             if (std.mem.eql(u8, f.role, "math")) break true;
         } else false;
-        if (text == null and st.base.obj == null) text = default_name;
+        if (text == null and st.base.obj() == null) text = default_name;
         if (text) |tf| for ([_]glyphic.fontspec.Treatment{ .bold, .italic, .bold_italic }) |t| {
             if (has_math and t != .bold) continue;
             const named = for (st.faces.items) |f| {

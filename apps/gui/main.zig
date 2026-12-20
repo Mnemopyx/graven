@@ -3772,7 +3772,7 @@ fn importText(path: []const u8) void {
             const region = doc.state.model.regionsIn(c.parent)[c.region];
             flow = refId(region.flow);
             at = c.index;
-            base = if (region.style.obj != null) layout.model.refId(region.style) else (labelStyleIn(key) catch return);
+            base = if (region.style.obj() != null) layout.model.refId(region.style) else (labelStyleIn(key) catch return);
         },
         .flow_end => |id| {
             flow = id;
@@ -4040,7 +4040,7 @@ fn drawingToExport() ?usize {
         else
             null,
         .figure_place => |fc| if (canvas_figures.figurePlaceAt(fc.space, fc.index)) |fp| m.figureIndex(refId(fp.figure)) else null,
-        .panel => |pi| if (pi < m.panels.items.len and m.panels.items[pi].sketch.obj != null) m.panelDrawing(pi) else null,
+        .panel => |pi| if (pi < m.panels.items.len and m.panels.items[pi].sketch.obj() != null) m.panelDrawing(pi) else null,
         else => null,
     };
 }
@@ -7918,7 +7918,7 @@ pub fn openInWindow(leaf: u8, view: docviews.View, space: usize, preview: bool) 
     // A flow's galley opens on its first lines, its width across.
     const gw = layout.model.Model.galley_width;
     const galley_fit: geom.Box = .{ .x0 = -8, .y0 = -gw * 0.62, .x1 = gw + 8, .y1 = 8 };
-    const galley = space < doc.state.model.spaces.items.len and doc.state.model.spaces.items[space].galley.obj != null;
+    const galley = space < doc.state.model.spaces.items.len and doc.state.model.spaces.items[space].galley.obj() != null;
     // A canvas or a sketch's own space opens on its origin at actual size
     // (the owner, 2026-12-07; from 2026-12-05 it opened with what it held
     // fitted); a galley on its first lines; any other space (a frame, a
@@ -8545,7 +8545,7 @@ fn spaceIconName(v: u8) []const u8 {
             const spaces = doc.state.model.spaces.items;
             if (space < spaces.len and doc.state.model.sketchIndex(refId(spaces[space].home)) != null) break :blk "space-sketch";
             // A flow's workspace (its galley).
-            if (space < spaces.len and spaces[space].galley.obj != null) break :blk "space-flow";
+            if (space < spaces.len and spaces[space].galley.obj() != null) break :blk "space-flow";
             break :blk "space-canvas";
         },
     };
@@ -9098,7 +9098,7 @@ fn closedTrackProperties(parent: Parent, ri: usize, region: layout.model.TileReg
     }
     if (changed) actM(key, .setRing, .{ parent, ri, next }) catch tell("That ring cannot be used. ");
     propText(asElement("track.items"), "{d}", .{doc.state.model.flowItems(parent, ri).len}, 8);
-    if (region.prototype.obj != null) propText(asElement("track.prototype"), "{s}", .{doc.state.model.nameOf(doc.state.model.proto(layout.model.refId(region.prototype)))}, 6);
+    if (region.prototype.obj() != null) propText(asElement("track.prototype"), "{s}", .{doc.state.model.nameOf(doc.state.model.proto(layout.model.refId(region.prototype)))}, 6);
     if (placedOf(parent)) |pl| for (pl.issues) |i| {
         if (i.region != ri) continue;
         if (i.kind == .ring_uneven) propText(asElement("track.ring.issue"), "{d:.0} left over after sharing the sides evenly", .{i.amount}, 147);
@@ -12916,7 +12916,7 @@ fn properties() !void {
                 tell("The panel cannot go there. ");
             };
             // A shape's size is its parameters' (below).
-            if (panel.edge == null and panel.sketch.obj == null and panel.construction == null) {
+            if (panel.edge == null and panel.sketch.obj() == null and panel.construction == null) {
                 if (canvas_grids.measureProp(asElement("panel.width"), panel.w, 0.01, 100000, 3)) |v| actM(mergeKey(.{ "panel size", pi }), .setPanelSize, .{ pi, v, panel.h }) catch {};
                 if (canvas_grids.measureProp(asElement("panel.height"), panel.h, 0.01, 100000, 12)) |v| actM(mergeKey(.{ "panel size", pi }), .setPanelSize, .{ pi, panel.w, v }) catch {};
             } else if (panel.construction == null) propText("Size", "{d:.2} × {d:.2} mm", .{ panel.wMm(), panel.hMm() }, 3);
@@ -12934,7 +12934,7 @@ fn properties() !void {
             }
             actionButton(@src(), "panel.add-closed-track", null, 0, .{ .expand = .horizontal, .id_extra = 32 });
             canvas_panels.panelFoldProps(pi);
-            if (panel.sketch.obj != null) sketch_properties.sketchPanelProperties(pi) else if (panel.construction != null) shapedContainerProperties(pi) else propText("Outline", "{s}", .{if (panel.edge) |e| e.prim.label() else "Rectangle"}, 8);
+            if (panel.sketch.obj() != null) sketch_properties.sketchPanelProperties(pi) else if (panel.construction != null) shapedContainerProperties(pi) else propText("Outline", "{s}", .{if (panel.edge) |e| e.prim.label() else "Rectangle"}, 8);
             if (doc.state.model.spaces.items.len > 0) if (canvas_layers.layerChoice(doc.state.model.spaceOf(pi), canvas_layers.panelLayer(pi), 10)) |l| try act(.setPanelLayer, .{ pi, l });
             var cutouts: usize = 0;
             for (panel.art.items) |pa| {
@@ -12987,16 +12987,16 @@ fn properties() !void {
                 const rows = region.major() == .row;
                 trackSizeProp(asElement("track.length"), r.parent, r.region, if (rows) "length" else "depth", 3);
                 if (!is_track) trackSizeProp(asElement("track.depth"), r.parent, r.region, if (rows) "depth" else "length", 22);
-                if (region.style.obj != null) propText(asElement("track.size"), "{d:.1} × {d:.1} mm", .{ layout.model.measure.mmOf(region.length), layout.model.measure.mmOf(region.depth) }, 23);
+                if (region.style.obj() != null) propText(asElement("track.size"), "{d:.1} × {d:.1} mm", .{ layout.model.measure.mmOf(region.length), layout.model.measure.mmOf(region.depth) }, 23);
             }
-            if (region.style.obj != null) {
+            if (region.style.obj() != null) {
                 if (flow_view.flowStyled(r.parent, r.region) == null) flow_view.leadingProps(r.parent, r.region);
             } else propText(asElement("track.pitch"), "{d:.2} mm", .{region.pitchMm()}, 4);
             if (!is_track) propText(elementLabel("track.rows", if (region.major() == .row) null else "Columns"), "{d}", .{flow_view.tracksIn(r.parent, r.region).len}, 5);
             const head = doc.state.model.threadHead(r.parent, r.region);
             const is_head = head.parent.eql(r.parent) and head.region == r.region;
             propText(asElement("track.items"), "{d}{s}", .{ doc.state.model.flowItems(head.parent, head.region).len, if (!is_head) " in its flow" else "" }, 8);
-            if (region.style.obj == null) {
+            if (region.style.obj() == null) {
                 // Its keys named in flow order: the prefix, then 1, 2 …
                 const prefix = key_name_prefix[0..key_name_prefix_len];
                 if (textProp(asElement("track.key-prefix"), prefix, 24)) |v| {
@@ -13009,7 +13009,7 @@ fn properties() !void {
             if (placedOf(r.parent)) |pl| for (pl.issues) |i| {
                 if (i.kind == .region_outside and i.region == r.region) propText(asElement("track.outside-issue"), "{d:.2} mm past the panel", .{i.amount}, 7);
             };
-            if (region.prototype.obj != null) propText(asElement("track.prototype"), "{s}", .{doc.state.model.nameOf(doc.state.model.proto(layout.model.refId(region.prototype)))}, 6);
+            if (region.prototype.obj() != null) propText(asElement("track.prototype"), "{s}", .{doc.state.model.nameOf(doc.state.model.proto(layout.model.refId(region.prototype)))}, 6);
             if (layout.model.optId(region.style)) |sid| if (doc.state.model.styleIndex(sid) != null) propText(asElement("track.style"), "{s}, one line ({d:.2} mm)", .{ doc.state.model.nameOf(doc.state.model.textStyle(sid)), region.pitchMm() }, 9);
             // A region's rows (or columns) as tracks of their own, where
             // they are now, its flow running on through them.
@@ -13021,7 +13021,7 @@ fn properties() !void {
             }
             actionButton(@src(), "track.remove", "Remove content layout", 0, .{ .expand = .horizontal, .id_extra = 135, .margin = .{ .y = 6 } });
             try style_props.trackFlowProperties(r.parent, r.region);
-            if (region.caption.obj != null) captionConnectorProperties(refId(region.caption));
+            if (region.caption.obj() != null) captionConnectorProperties(refId(region.caption));
             try flow_view.flowStyleProperties(head.parent, head.region);
             // The flow's paragraphs are its thread's.
             try style_props.paragraphProperties(head.parent, head.region);
@@ -13542,7 +13542,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
     keyButton(@src(), "add-colour-area", 0, .{ .id_extra = 795, .expand = .horizontal, .margin = .{ .y = 8 } });
     keyButton(@src(), "add-picture-slot", 0, .{ .id_extra = 797, .expand = .horizontal, .margin = .{ .y = 8 } });
     keyButton(@src(), "make-pieces-from-a-sheet", 0, .{ .id_extra = 798, .expand = .horizontal, .margin = .{ .y = 8 } });
-    if (p.back.obj == null and p.back_of.obj == null) keyButton(@src(), "add-a-back-face", 0, .{ .id_extra = 799, .expand = .horizontal, .margin = .{ .y = 8 } });
+    if (p.back.obj() == null and p.back_of.obj() == null) keyButton(@src(), "add-a-back-face", 0, .{ .id_extra = 799, .expand = .horizontal, .margin = .{ .y = 8 } });
 
     refs3d.prototypeSolids(id, p);
 
@@ -14331,7 +14331,7 @@ fn dialProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
         }
     }
     const now = doc.state.model.dialOf(index, obj) orelse return;
-    if (now.sheet.obj == null) return;
+    if (now.sheet.obj() == null) return;
     const stands = [_][]const u8{ "Upright", "Along its tangent" };
     next_element = "object.labels";
     if (choiceRow(comptime elements.get("object.labels").label, &stands, if (now.upright) 0 else 1, 9745)) |k| {
@@ -15294,7 +15294,7 @@ fn tileSketch(parent: Parent, tile: TileId) struct { sketch: ?usize = null, grid
     for (m.gridsIn(parent), 0..) |g, gi| for (g.instances.items) |inst| {
         if (layout.model.refId(inst.tile) != tile) continue;
         const st = g.stamps.items[m.stampIndex(parent, gi, refId(inst.stamp)) orelse continue];
-        if (st.sketch.obj != null) return .{ .sketch = m.sketchIndex(refId(st.sketch)), .grid = gi, .params = st.params };
+        if (st.sketch.obj() != null) return .{ .sketch = m.sketchIndex(refId(st.sketch)), .grid = gi, .params = st.params };
         const proto = m.proto(m.tileConst(tile).protoId());
         return .{ .sketch = if (proto.sketch) |ps| m.sketchIndex(ps.from) else null, .grid = gi };
     };
@@ -16080,11 +16080,11 @@ fn guideCheck(c: guides.Check) ?bool {
         }.f),
         .booklet => Plans.any(m, struct {
             fn f(op: manufacture.Operation) bool {
-                return if (op.impose) |imp| imp.article.obj != null else false;
+                return if (op.impose) |imp| imp.article.obj() != null else false;
             }
         }.f),
         .back_face => for (m.prototypes.items) |p| {
-            if (p.back.obj != null) break true;
+            if (p.back.obj() != null) break true;
         } else false,
         .sheet_rows => |s| for (m.sheets.items) |sh| {
             if (m.buildOf(sh.id) != null and std.mem.startsWith(u8, sh.name, s.sheet) and sh.dataRows().len >= s.at_least) break true;
@@ -16222,7 +16222,7 @@ fn ghostFor(p: Parent, region: usize) ?[]const u8 {
 pub fn guideAcceptGhost(c: flow_view.TrackCursor) bool {
     const text = ghostFor(c.parent, c.region) orelse return false;
     const r = doc.state.model.regionsIn(c.parent)[c.region];
-    const style = if (r.style.obj != null) layout.model.refId(r.style) else (labelStyle() catch return false);
+    const style = if (r.style.obj() != null) layout.model.refId(r.style) else (labelStyle() catch return false);
     _ = act(.insertRun, .{ c.parent, c.region, @as(usize, 0), layout.model.Run{ .style = doc.state.model.refFor(layout.model.TextStyle, style), .content = text } }) catch return false;
     doc.track_cursor.?.index = 0;
     doc.track_cursor.?.offset = @intCast(text.len);

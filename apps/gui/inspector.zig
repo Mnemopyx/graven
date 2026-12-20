@@ -40,7 +40,7 @@ const ObjectId = model.ObjectId;
 const space_list = layout.space_list;
 const gom = space_list.gom;
 const TypeId = gom.TypeId;
-const Header = gom.Header;
+const Obj = gom.Obj;
 const Registry = gom.Registry;
 
 /// The Browser shows the inspector (and Properties the chosen object's
@@ -102,7 +102,7 @@ var reg: *const Registry = undefined;
 /// they are).
 var t_model: TypeId = .none;
 var t_id: TypeId = .none;
-var t_header: TypeId = .none;
+var t_obj: TypeId = .none;
 var t_alloc: TypeId = .none;
 var t_arena: TypeId = .none;
 /// The space kinds' data types: a pointer to one is its object's part.
@@ -114,7 +114,7 @@ fn initTypes() void {
     reg = space_list.registry();
     t_model = space_list.modelType();
     t_id = reg.idOf(ObjectId) orelse .none;
-    t_header = reg.idOf(Header) orelse .none;
+    t_obj = reg.idOf(Obj) orelse .none;
     t_alloc = reg.idOf(std.mem.Allocator) orelse .none;
     t_arena = reg.idOf(std.heap.ArenaAllocator) orelse .none;
     inline for (.{ model.Space, model.SketchItem, model.LegendSheet, model.Flow, model.manufacture.Plan }, 0..) |T, i| t_data[i] = reg.idOf(T) orelse .none;
@@ -181,12 +181,21 @@ const Deref = enum { none, data, object };
 /// A single pointer worth following: to a space kind's data (its object's
 /// part) or to a GOM object.
 fn derefKind(t: TypeId) Deref {
+    // An object as the model holds it (address and type), or a reference.
+    if (t == t_obj) return .object;
     return switch (info(t).type) {
-        .pointer => |p| if (p.size != .one or p.child == .none) .none else if (p.child == t_header) .object else for (t_data) |d| {
+        .ref => .object,
+        .pointer => |p| if (p.size != .one or p.child == .none) .none else for (t_data) |d| {
             if (d == p.child) break .data;
         } else .none,
         else => .none,
     };
+}
+
+/// The object `v` (an `Obj` or a reference) names; null for none.
+fn objOf(v: Val) ?Obj {
+    if (v.t == t_obj) return @as(*const Obj, @ptrCast(@alignCast(v.p))).*;
+    return @as(*const gom.RefSlot, @ptrCast(@alignCast(v.p))).get();
 }
 
 fn pointee(v: Val) *anyopaque {
@@ -199,9 +208,9 @@ fn deref(v: Val) Val {
     return .{ .t = info(v.t).type.pointer.child, .p = pointee(v) };
 }
 
-fn objectAt(v: Val) ?*Header {
+fn objectAt(v: Val) ?Obj {
     return switch (derefKind(v.t)) {
-        .object => @ptrCast(@alignCast(pointee(v))),
+        .object => objOf(v),
         .data => objects.get(@intFromPtr(pointee(v))),
         .none => objects.get(@intFromPtr(v.p)),
     };
@@ -335,7 +344,7 @@ var refs: std.AutoHashMapUnmanaged(u128, std.ArrayList([]const u8)) = .empty;
 var sizes: std.AutoHashMapUnmanaged(u64, usize) = .empty;
 /// The GOM objects, by the address of their data part (a space's data, as
 /// the model's lists point at it) and by their own.
-var objects: std.AutoHashMapUnmanaged(usize, *Header) = .empty;
+var objects: std.AutoHashMapUnmanaged(usize, Obj) = .empty;
 /// Each object's identity (its space's ID), as a gom4z identity table.
 var identity: gom.Identity = .{};
 /// The objects' references to each other (gom4z's reverse index).
@@ -355,12 +364,12 @@ fn reindex(m: *const Model) void {
     identity = .{};
     uses = .{};
     sizes.clearRetainingCapacity();
-    var all: std.ArrayList(*Header) = .empty;
+    var all: std.ArrayList(Obj) = .empty;
     inline for (.{ .{ "spaces", .canvas }, .{ "sketches", .sketch }, .{ "sheets", .sheet }, .{ "flows", .flow }, .{ "plans", .plan } }) |e| {
         for (@field(m.*, e[0]).items) |d| {
             const h = space_list.objectOf(e[1], d);
             objects.put(a, @intFromPtr(d), h) catch {};
-            objects.put(a, @intFromPtr(h), h) catch {};
+            objects.put(a, h.addr(), h) catch {};
             all.append(a, h) catch {};
             if (d.id != .none) identity.assign(a, h, @enumFromInt(@backingInt(d.id))) catch {};
         }
@@ -753,7 +762,7 @@ const max_items = 400;
 
 /// The rows below `v`.
 fn children(host: Host, v_: Val, p: *Path, key: u64, depth: usize) void {
-    if (derefKind(v_.t) == .object) return parts(host, @ptrCast(@alignCast(pointee(v_))), p, key, depth);
+    if (derefKind(v_.t) == .object) return if (objOf(v_)) |o| parts(host, o, p, key, depth);
     const v = deref(v_);
     if (itemsOf(v)) |its| return items(host, its, p, key, depth);
     switch (info(v.t).type) {
@@ -778,11 +787,11 @@ fn children(host: Host, v_: Val, p: *Path, key: u64, depth: usize) void {
 }
 
 /// A GOM object's parts, root class first, each by its class's name.
-fn parts(host: Host, h: *Header, p: *Path, key: u64, depth: usize) void {
+fn parts(host: Host, h: Obj, p: *Path, key: u64, depth: usize) void {
     var buf: [16]TypeId = undefined;
     for (reg.chain(h.type, &buf)) |lv| {
         const c = info(lv).type.class;
-        const pv: Val = .{ .t = c.part, .p = @ptrCast(@as([*]u8, @ptrCast(h)) + c.part_offset) };
+        const pv: Val = .{ .t = c.part, .p = @ptrCast(h.bytes() + c.part_offset) };
         var sb: [96]u8 = undefined;
         child(host, pv, p, std.fmt.bufPrint(&sb, ".{s}", .{info(lv).name}) catch "", info(lv).name, key, depth);
     }
@@ -882,7 +891,7 @@ fn value(v: Val, w: *std.Io.Writer) void {
     if (itemsOf(v)) |its| return (if (its.capacity) |c| w.print("{d} items (capacity {d})", .{ its.len, c }) else w.print("{d} items", .{its.len})) catch {};
     switch (derefKind(v.t)) {
         .object => {
-            const h: *Header = @ptrCast(@alignCast(pointee(v)));
+            const h = objOf(v) orelse return w.writeAll("null") catch {};
             var b: [128]u8 = undefined;
             w.print("-> {s}", .{reg.qualifiedName(h.type, &b)}) catch {};
             if (identity.idOf(h)) |id| w.print(" #{d}", .{@backingInt(id)}) catch {};
@@ -977,13 +986,13 @@ fn showAt(host: Host, v_: Val, rest: []const u8, p: *Path) void {
     while (end < rest.len and rest[end] != '.' and rest[end] != '[') end += 1;
     const name = rest[from..end];
     if (derefKind(v.t) == .object) {
-        const h: *Header = @ptrCast(@alignCast(pointee(v)));
+        const h = objOf(v) orelse return missing(rest);
         var buf: [16]TypeId = undefined;
         for (reg.chain(h.type, &buf)) |lv| if (std.mem.eql(u8, info(lv).name, name)) {
             const c = info(lv).type.class;
             const was = p.push(".{s}", .{name});
             defer p.pop(was);
-            return showAt(host, .{ .t = c.part, .p = @ptrCast(@as([*]u8, @ptrCast(h)) + c.part_offset) }, rest[end..], p);
+            return showAt(host, .{ .t = c.part, .p = @ptrCast(h.bytes() + c.part_offset) }, rest[end..], p);
         };
         return missing(rest);
     }
@@ -1053,7 +1062,7 @@ fn props(host: Host, v_: Val, p: *Path) void {
 
 /// What the GOM says of an object: its class chain, type, size, segment,
 /// identity, and the objects referring to it (the reverse index).
-fn objectProps(host: Host, h: *Header) void {
+fn objectProps(host: Host, h: Obj) void {
     _ = host;
     heading("Object");
     const ink = dvui.themeGet().color(.window, .text);
@@ -1073,14 +1082,14 @@ fn objectProps(host: Host, h: *Header) void {
         dvui.labelNoFmt(@src(), l[1], .{}, .{ .font = mono });
     }
     var b1: [32]u8 = undefined;
-    dvui.label(@src(), "type #{d}, {s}, segment {s}", .{ @intFromEnum(h.type), fmtBytes(&b1, info(h.type).size), @tagName(gom.segmentOf(h)) }, .{ .font = mono, .color_text = .{ .color = ink.opacity(0.7) } });
+    dvui.label(@src(), "type #{d}, {s}, segment {s}", .{ @intFromEnum(h.type), fmtBytes(&b1, info(h.type).size), @tagName(reg.segmentOf(h)) }, .{ .font = mono, .color_text = .{ .color = ink.opacity(0.7) } });
     for (chain, 0..) |lv, i| {
         const c = info(lv).type.class;
         var b2: [32]u8 = undefined;
         dvui.label(@src(), "part {s} at +{d}, {s}", .{ info(lv).name, c.part_offset, fmtBytes(&b2, info(c.part).size) }, .{ .id_extra = i, .font = mono, .color_text = .{ .color = ink.opacity(0.7) } });
     }
     if (identity.idOf(h)) |id| {
-        dvui.label(@src(), "identity #{d} (found again: {s})", .{ @backingInt(id), if (identity.find(id) == h) "yes" else "no" }, .{ .font = mono, .color_text = .{ .color = ink.opacity(0.7) } });
+        dvui.label(@src(), "identity #{d} (found again: {s})", .{ @backingInt(id), if (if (identity.find(id)) |f| f.eql(h) else false) "yes" else "no" }, .{ .font = mono, .color_text = .{ .color = ink.opacity(0.7) } });
     } else dvui.labelNoFmt(@src(), "no identity", .{}, .{ .font = mono, .color_text = .{ .color = ink.opacity(0.7) } });
     const users = uses.usersOf(h);
     var hb: [64]u8 = undefined;

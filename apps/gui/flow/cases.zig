@@ -25,7 +25,7 @@ pub fn paletteFor(panel: Parent, region: usize) ?InsertPalette {
     if (doc.state.model.prototypes.items.len == 0) return null;
     const r = doc.state.model.regionsIn(panel)[region];
     // The track's own prototype.
-    const id = if (r.prototype.obj != null) layout.model.refId(r.prototype) else doc.state.model.prototypes.items[0].id;
+    const id = if (r.prototype.obj() != null) layout.model.refId(r.prototype) else doc.state.model.prototypes.items[0].id;
     const p = doc.state.model.proto(id).*;
     var out: InsertPalette = .{ .prototype = id };
     const sizes = if (r.major() == .row) p.widths else p.heights;

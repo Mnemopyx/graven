@@ -25,7 +25,7 @@ const model = @import("model.zig");
 const sheet_model = @import("graven_sheet").model;
 /// gom4z itself, for what reads the model through it (the inspector).
 pub const gom = typed;
-pub const Header = typed.Header;
+pub const Obj = typed.Obj;
 pub const TypeId = typed.TypeId;
 pub const ObjectId = core.ObjectId;
 /// The classes extending Space, in the order the Browser groups them.
@@ -174,7 +174,7 @@ pub const retired_classes = .{
 };
 
 /// Whether object `h` is of a retired class.
-pub fn isRetired(h: *Header) bool {
+pub fn isRetired(h: Obj) bool {
     const r = registry();
     inline for (retired_classes) |C| if (r.isA(h.type, comptime S.id(C))) return true;
     return false;
@@ -360,23 +360,23 @@ pub fn RefOf(comptime T: type) type {
 }
 
 /// Item or space data `T` of object `h`, if `h` is one of its class.
-pub fn dataIfOf(comptime T: type, h: *Header) ?*T {
+pub fn dataIfOf(comptime T: type, h: Obj) ?*T {
     if (comptime kindOfData(T)) |k| {
         const part = S.partAs(registry(), PartOf(k), h) orelse return null;
         return &@field(part, dataField(k));
     }
-    const part = (RefOf(T){ .obj = h }).get(registry()) orelse return null;
+    const part = RefOf(T).of(h).get(registry()) orelse return null;
     return &part.data;
 }
 
 /// A reference to item or space data `p` (null: none).
 pub fn refTo(comptime T: type, p: ?*T) RefOf(T) {
-    return .{ .obj = if (p) |x| objectOfData(T, x) else null };
+    return .of(if (p) |x| objectOfData(T, x) else null);
 }
 
 /// The item or space data `r` refers to (null for none).
 pub fn deref(comptime T: type, r: RefOf(T)) ?*T {
-    const h = r.obj orelse return null;
+    const h = r.obj() orelse return null;
     if (comptime kindOfData(T)) |k| return dataOf(k, h);
     const part = r.get(registry()) orelse return null;
     return &part.data;
@@ -416,13 +416,15 @@ pub fn newObjectData(comptime T: type, al: Allocator, v: T) Allocator.Error!*T {
 }
 
 /// The object holding data `p` (a space's or an item's).
-pub fn objectOfData(comptime T: type, p: *T) *Header {
+pub fn objectOfData(comptime T: type, p: *T) Obj {
     if (comptime kindOfData(T)) |k| return objectOf(k, p);
     const C = comptime ObjClassOf(T).?;
     const L = comptime typed.layoutOf(C);
     const part: *C = @fieldParentPtr("data", p);
     const bytes: [*]u8 = @ptrCast(part);
-    return @ptrCast(@alignCast(bytes - L.offsets[L.offsets.len - 1]));
+    // Graven's classes are leaves: data of `C` is in an object of class
+    // `C` exactly (objects carry no type; this knows it).
+    return .{ .ptr = @ptrCast(bytes - L.offsets[L.offsets.len - 1]), .type = comptime S.id(C) };
 }
 const kind_names = @typeInfo(Kind).@"enum".field_names;
 
@@ -476,7 +478,7 @@ pub fn typeOf(k: Kind) TypeId {
 }
 
 /// What class a space is.
-pub fn kindOf(h: *const Header) Kind {
+pub fn kindOf(h: Obj) Kind {
     const r = registry();
     inline for (kind_names, 0..) |name, i| {
         if (r.isA(h.type, comptime S.id(kind_classes[i]))) return @field(Kind, name);
@@ -484,13 +486,13 @@ pub fn kindOf(h: *const Header) Kind {
     unreachable;
 }
 
-pub fn idOf(h: *Header) ObjectId {
+pub fn idOf(h: Obj) ObjectId {
     return S.partAs(registry(), Space, h).?.id;
 }
 
 /// A new space of class `k` (by `al`: a document's arena; never freed on
 /// its own).
-pub fn make(al: Allocator, k: Kind, id: ObjectId) Allocator.Error!*Header {
+pub fn make(al: Allocator, k: Kind, id: ObjectId) Allocator.Error!Obj {
     const h = registry().create(al, typeOf(k)) catch |e| return switch (e) {
         error.OutOfMemory => error.OutOfMemory,
         else => unreachable,
@@ -520,20 +522,20 @@ pub fn Data(comptime k: Kind) type {
 }
 
 /// The data space `h` (of kind `k`) holds: its part's.
-pub fn dataOf(comptime k: Kind, h: *Header) *Data(k) {
+pub fn dataOf(comptime k: Kind, h: Obj) *Data(k) {
     return &@field(S.partAs(registry(), PartOf(k), h).?, dataField(k));
 }
 
 /// The object holding data `p` (`dataOf` back).
-pub fn objectOf(comptime k: Kind, p: *Data(k)) *Header {
+pub fn objectOf(comptime k: Kind, p: *Data(k)) Obj {
     const L = comptime typed.layoutOf(PartOf(k));
     const part: *PartOf(k) = @fieldParentPtr(dataField(k), p);
     const bytes: [*]u8 = @ptrCast(part);
-    return @ptrCast(@alignCast(bytes - L.offsets[L.offsets.len - 1]));
+    return .{ .ptr = @ptrCast(bytes - L.offsets[L.offsets.len - 1]), .type = typeOf(k) };
 }
 
 /// A new object of kind `k` holding `v` (by `al`, a document's arena).
-pub fn makeWith(comptime k: Kind, al: Allocator, v: Data(k)) Allocator.Error!*Header {
+pub fn makeWith(comptime k: Kind, al: Allocator, v: Data(k)) Allocator.Error!Obj {
     const h = try make(al, k, v.id);
     dataOf(k, h).* = v;
     return h;
@@ -564,7 +566,7 @@ pub fn kindOfData(comptime T: type) ?Kind {
 /// into `types`, the archive's one table (`writeTypes`).
 /// Objects saved in other entries (`outside`, each by its number among
 /// the archive's objects) are referred to by number, never written in.
-pub fn writeObject(a: Allocator, h: *Header, types: *typed.serial.binary.TypeTable, outside: ?*const Outside) Allocator.Error![]u8 {
+pub fn writeObject(a: Allocator, h: Obj, types: *typed.serial.binary.TypeTable, outside: ?*const Outside) Allocator.Error![]u8 {
     var w: std.Io.Writer.Allocating = .init(a);
     typed.serial.writeWith(registry(), a, &.{h}, &w.writer, .{ .types = types, .outside = outside }) catch return error.OutOfMemory;
     return w.written();
@@ -606,7 +608,7 @@ pub fn writeDocument(a: Allocator, root: model.DocumentRoot, types: *typed.seria
 }
 
 /// The document's own fields in object `h`, if it is the document's.
-pub fn documentOf(h: *Header) ?*model.DocumentRoot {
+pub fn documentOf(h: Obj) ?*model.DocumentRoot {
     const p = registry().partAs(Document, h) orelse return null;
     return &p.data;
 }
@@ -619,19 +621,19 @@ pub fn readObject(a: Allocator, bytes: []const u8, types: ?*const Types, later: 
     return tree;
 }
 
-pub fn planOf(h: *Header) *manufacture.Plan {
+pub fn planOf(h: Obj) *manufacture.Plan {
     return dataOf(.plan, h);
 }
-pub fn planObject(p: *manufacture.Plan) *Header {
+pub fn planObject(p: *manufacture.Plan) Obj {
     return objectOf(.plan, p);
 }
-pub fn makePlan(al: Allocator, p: manufacture.Plan) Allocator.Error!*Header {
+pub fn makePlan(al: Allocator, p: manufacture.Plan) Allocator.Error!Obj {
     return makeWith(.plan, al, p);
 }
 
 pub const SpaceList = struct {
     /// In the project's order.
-    items: std.ArrayList(*Header) = .empty,
+    items: std.ArrayList(Obj) = .empty,
 
     /// Saved as gom4z serialization: every space object in order (the
     /// roots), each part's fields by name.
@@ -652,12 +654,12 @@ pub const SpaceList = struct {
     }
 
     /// What class a space is.
-    pub fn kindOf(l: *const SpaceList, h: *Header) Kind {
+    pub fn kindOf(l: *const SpaceList, h: Obj) Kind {
         _ = l;
         return kindOf_(h);
     }
 
-    pub fn idOf(l: *const SpaceList, h: *Header) ObjectId {
+    pub fn idOf(l: *const SpaceList, h: Obj) ObjectId {
         _ = l;
         return idOf_(h);
     }
@@ -670,10 +672,10 @@ pub const SpaceList = struct {
         var by_id: std.AutoHashMapUnmanaged(ObjectId, Entry) = .empty;
         defer by_id.deinit(al);
         for (present) |e| try by_id.put(al, e.id, e);
-        var old: std.AutoHashMapUnmanaged(ObjectId, *Header) = .empty;
+        var old: std.AutoHashMapUnmanaged(ObjectId, Obj) = .empty;
         defer old.deinit(al);
         for (l.items.items) |h| try old.put(al, idOf_(h), h);
-        var next: std.ArrayList(*Header) = .empty;
+        var next: std.ArrayList(Obj) = .empty;
         var placed: std.AutoHashMapUnmanaged(ObjectId, void) = .empty;
         defer placed.deinit(al);
         var it = order.iterator();
@@ -702,7 +704,7 @@ pub const SpaceList = struct {
         }
     }
 
-    fn keepOrMake(al: Allocator, old: *std.AutoHashMapUnmanaged(ObjectId, *Header), e: Entry) Allocator.Error!*Header {
+    fn keepOrMake(al: Allocator, old: *std.AutoHashMapUnmanaged(ObjectId, Obj), e: Entry) Allocator.Error!Obj {
         if (e.obj) |h| return h;
         if (old.get(e.id)) |h| if (registry().isA(h.type, typeOf(e.kind))) return h;
         return make(al, e.kind, e.id);
@@ -723,7 +725,7 @@ const idOf_ = idOf;
 
 /// A space present in the model: its ID and class, and, for one whose
 /// data lives in its object (a plan), that object.
-pub const Entry = struct { id: ObjectId, kind: Kind, obj: ?*Header = null };
+pub const Entry = struct { id: ObjectId, kind: Kind, obj: ?Obj = null };
 
 test "kept in order, new ones after, each its class" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);

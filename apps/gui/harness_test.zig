@@ -3406,7 +3406,7 @@ test "a new text layout's flow starts from the template chosen in the Add tracks
     try r.frames(2);
     const fl = m.flows.items[m.flows.items.len - 1];
     try std.testing.expect(layout.model.refId(fl.template) == saved.id);
-    try std.testing.expect(fl.style.obj == saved.text.obj);
+    try std.testing.expect(fl.style.eql(saved.text));
     // And the tool remembers it for the next.
     try r.key(.escape, .none);
     try r.run("tool.layout-single-track");

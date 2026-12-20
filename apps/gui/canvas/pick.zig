@@ -145,12 +145,12 @@ const canvas_figures = @import("figures.zig");
 pub fn editGridSketch() bool {
     const cg = app.contextGrid() orelse return false;
     const g = doc.state.model.gridsIn(cg.parent)[cg.index];
-    if (g.sketch.obj == null) return false;
+    if (g.sketch.obj() == null) return false;
     const space = switch (cg.parent) {
         .space => |si| si,
         .panel => |pi| doc.state.model.spaceOf(pi),
     };
-    for (doc.state.model.spaces.items[space].sketch_views.items, 0..) |v, k| if (v.sketch.obj == g.sketch.obj) {
+    for (doc.state.model.spaces.items[space].sketch_views.items, 0..) |v, k| if (v.sketch.eql(g.sketch)) {
         sketch_session.enterSketch(.{ .space = space, .index = k });
         return true;
     };
@@ -380,7 +380,7 @@ pub fn pick(at: geom.Point) void {
             if (contains(sheet_view.onSheet(pi, pa.box), at) and canvas_tracks.insideBoundary(.{ .art = .{ .panel = i, .index = pa.index } }, at)) {
                 // A panel tile's drawing picks its tile.
                 const owner = if (pa.index < doc.state.model.panels.items[i].art.items.len) doc.state.model.panels.items[i].art.items[pa.index].tile else layout.space_list.RefOf(layout.model.Tile){};
-                doc.state.context = if (owner.obj != null) .{ .tile = layout.model.refId(owner) } else .{ .art = .{ .panel = i, .index = pa.index } };
+                doc.state.context = if (owner.obj() != null) .{ .tile = layout.model.refId(owner) } else .{ .art = .{ .panel = i, .index = pa.index } };
             }
         };
         for (pl.labels) |l| {

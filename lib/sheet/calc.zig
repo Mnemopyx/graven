@@ -680,7 +680,7 @@ pub const Calc = struct {
                 };
                 if (g.get(model.registry()) == f) continue;
                 for (out.items) |o| {
-                    if (o.obj == g.obj) break;
+                    if (o.eql(g)) break;
                 } else try out.append(gpa, g);
             }
         }

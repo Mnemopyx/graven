@@ -716,7 +716,7 @@ pub fn richOut(a: Allocator, m: *const Model, flow: model.ObjectId) !RichOut {
                 .sub => .sub,
             } };
             // The style's family (its own, else its base's) and size.
-            var sid = refId(if (r.style.obj != null) r.style else f.style);
+            var sid = refId(if (r.style.obj() != null) r.style else f.style);
             var depth: usize = 0;
             while (m.styleIndex(sid) != null and depth < 16) : (depth += 1) {
                 const st = m.textStyle(sid);
@@ -732,7 +732,7 @@ pub fn richOut(a: Allocator, m: *const Model, flow: model.ObjectId) !RichOut {
                     };
                     look.font = @intCast(k);
                 };
-                if (st.base.obj == null or refId(st.base) == sid) break;
+                if (st.base.obj() == null or refId(st.base) == sid) break;
                 sid = refId(st.base);
             }
             if (look.size == null) if (m.styleIndex(refId(r.style)) != null) {

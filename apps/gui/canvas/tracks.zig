@@ -604,7 +604,7 @@ fn eachBoundary(k: anytype) void {
             // A figure's with a wrap: its border.
             {
                 const ma = doc.state.model.panels.items[ai].art.items[pa.index];
-                if (ma.figure.obj != null and ma.border.fractions() != null) {
+                if (ma.figure.obj() != null and ma.border.fractions() != null) {
                     if (ma.borderOutline(a)) |ol| {
                         bd = Boundary.outline(a, ol, tol, o) catch bd;
                     } else |_| {}
@@ -1741,7 +1741,7 @@ pub fn drawFlowMarks(area: dvui.Rect.Physical, pi: Parent, placed: *const layout
 pub fn moveStep(panel: Parent, region: usize) f64 {
     const r = doc.state.model.regionsIn(panel)[region];
     if (doc.state.model.prototypes.items.len == 0) return 0.25;
-    const p = doc.state.model.proto(if (r.prototype.obj != null) layout.model.refId(r.prototype) else doc.state.model.prototypes.items[0].id).*;
+    const p = doc.state.model.proto(if (r.prototype.obj() != null) layout.model.refId(r.prototype) else doc.state.model.prototypes.items[0].id).*;
     return @min(p.step(r.major(), .along), p.step(r.major(), .across));
 }
 

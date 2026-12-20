@@ -20,7 +20,7 @@ const model = @import("model.zig");
 const calc_ = @import("graven_sheet").calc;
 const live = @import("zparades").zliveval;
 
-pub const Header = gom.Header;
+pub const Obj = gom.Obj;
 pub const Sub = gom.react.Sub;
 const SheetObj = space_list.Sheet;
 const sheet_model = @import("graven_sheet").model;
@@ -71,7 +71,7 @@ pub const Runtime = struct {
     /// The sheets as the last sync gave them (`step` reads them).
     sheets: []const *model.LegendSheet = &.{},
     /// Every sheet's object, by sheet index, as last tracked.
-    objects: std.ArrayList(*Header) = .empty,
+    objects: std.ArrayList(Obj) = .empty,
     /// The document's subscriptions (one per sheet): what drives the
     /// document's content reads every sheet.
     subs: std.ArrayList(gom.react.Sub) = .empty,
@@ -79,20 +79,20 @@ pub const Runtime = struct {
     ran: usize = 0,
     /// Every formula object taken in, with the document's subscription
     /// to its result.
-    formulas: std.AutoArrayHashMapUnmanaged(*Header, Sub) = .empty,
+    formulas: std.AutoArrayHashMapUnmanaged(Obj, Sub) = .empty,
     /// Each formula's bytecode set up to run on its own, made from its
     /// code as it was then (made again when that changes).
-    snippets: std.AutoHashMapUnmanaged(*Header, struct { code: []const u8, s: *calc_.Snippet }) = .empty,
+    snippets: std.AutoHashMapUnmanaged(Obj, struct { code: []const u8, s: *calc_.Snippet }) = .empty,
     /// Formulas whose step ran in the last sync.
     formulas_ran: usize = 0,
     /// Formulas on a loop of reads (found at each sync): no value.
-    on_loop: std.AutoHashMapUnmanaged(*Header, void) = .empty,
+    on_loop: std.AutoHashMapUnmanaged(Obj, void) = .empty,
     /// Every slot reading a cell, by its tile and track, with the
     /// document's subscription to it.
-    links: std.AutoArrayHashMapUnmanaged([2]u128, struct { obj: *Header, sub: Sub }) = .empty,
+    links: std.AutoArrayHashMapUnmanaged([2]u128, struct { obj: Obj, sub: Sub }) = .empty,
     /// Links whose text changed in the last `syncSlots` (their slots to
     /// write).
-    links_changed: std.ArrayList(*Header) = .empty,
+    links_changed: std.ArrayList(Obj) = .empty,
     /// Links whose step ran in the last `syncSlots`, and in all.
     links_ran: usize = 0,
     links_ran_all: usize = 0,
@@ -169,15 +169,15 @@ pub const Runtime = struct {
                 .formula => |x| x,
                 else => null,
             } else null;
-            const f_obj: ?*Header = if (f) |x| x.obj else null;
-            const l_f: ?*Header = if (l.formula) |x| x.obj else null;
-            if (l.sheet.obj != so or l_f != f_obj) {
-                l.sheet = .{ .obj = so };
+            const f_obj: ?Obj = if (f) |x| x.obj() else null;
+            const l_f: ?Obj = if (l.formula) |x| x.obj() else null;
+            if (!l.sheet.eql(.of(so)) or !sameObj(l_f, f_obj)) {
+                l.sheet = .of(so);
                 l.formula = f;
                 try r.txns.rewired(obj);
             }
             var h = std.hash.Wyhash.init(0x51);
-            h.update(std.mem.asBytes(&@intFromPtr(so)));
+            h.update(std.mem.asBytes(&so.addr()));
             h.update(std.mem.asBytes(&w.row));
             h.update(std.mem.asBytes(&w.col));
             // The cell's content as it is (a new text is a new slice): a
@@ -202,7 +202,7 @@ pub const Runtime = struct {
             const v = r.links.values()[k];
             r.rt.unsubscribe(v.sub);
             r.links.swapRemoveAt(k);
-            if (std.mem.indexOfScalar(*Header, r.links_changed.items, v.obj)) |i| _ = r.links_changed.swapRemove(i);
+            if (v.obj.indexIn(r.links_changed.items)) |i| _ = r.links_changed.swapRemove(i);
             try r.txns.destroy(v.obj);
         }
         r.txns.end();
@@ -213,8 +213,8 @@ pub const Runtime = struct {
     fn slotStep(c: *gom.react.Ctx, l: *SlotLink) anyerror!void {
         const r: *Runtime = @fieldParentPtr("rt", c.rt);
         _ = try c.get(c.self(), SlotLink, "at");
-        const so = l.sheet.obj orelse return;
-        if (l.formula) |f| if (f.obj) |o| {
+        const so = l.sheet.obj() orelse return;
+        if (l.formula) |f| if (f.obj()) |o| {
             _ = c.get(o, Formula, "result") catch |err| if (err != error.Cycle) return err;
         };
         r.links_ran += 1;
@@ -240,7 +240,7 @@ pub const Runtime = struct {
     }
 
     /// A link's slot and text (for the model to write).
-    pub fn linkOf(_: *const Runtime, obj: *Header) *const SlotLink {
+    pub fn linkOf(_: *const Runtime, obj: Obj) *const SlotLink {
         return space_list.S.partAs(space_list.registry(), SlotLink, obj).?;
     }
 
@@ -286,7 +286,7 @@ pub const Runtime = struct {
             if (!rewired) r.txns.begin();
             rewired = true;
             const refs = try r.al.alloc(gom.Ref(SheetObj), src.items.len);
-            for (src.items, refs) |i, *x| x.* = .{ .obj = r.objects.items[i] };
+            for (src.items, refs) |i, *x| x.* = .of(r.objects.items[i]);
             part.sources = refs;
             try r.txns.rewired(obj);
         }
@@ -310,7 +310,7 @@ pub const Runtime = struct {
         const reg = sheet_model.registry();
         r.formulas_ran = 0;
         r.txns.begin();
-        var seen: std.AutoHashMapUnmanaged(*Header, void) = .empty;
+        var seen: std.AutoHashMapUnmanaged(Obj, void) = .empty;
         defer seen.deinit(r.al);
         var up: std.ArrayList(FormulaRef) = .empty;
         defer up.deinit(r.al);
@@ -321,7 +321,7 @@ pub const Runtime = struct {
                     .formula => |x| x,
                     else => continue,
                 };
-                const obj = ref.obj orelse continue;
+                const obj = ref.obj() orelse continue;
                 const f = ref.get(reg) orelse continue;
                 try seen.put(r.al, obj, {});
                 if (!r.formulas.contains(obj)) {
@@ -389,7 +389,7 @@ pub const Runtime = struct {
 
     fn sameRefs(have: []const FormulaRef, want: []const FormulaRef) bool {
         if (have.len != want.len) return false;
-        for (have, want) |h, w| if (h.obj != w.obj) return false;
+        for (have, want) |h, w| if (!h.eql(w)) return false;
         return true;
     }
 
@@ -408,7 +408,7 @@ pub const Runtime = struct {
             }
             return;
         }
-        for (f.reads) |x| if (x.obj) |o| {
+        for (f.reads) |x| if (x.obj()) |o| {
             // Round a loop: no value (Excel: a circular reference).
             _ = c.get(o, Formula, "result") catch |err| {
                 if (err != error.Cycle) return err;
@@ -474,7 +474,7 @@ pub const Runtime = struct {
                 const v = top.v;
                 const reads = reg.partAs(Formula, keys[v]).?.reads;
                 if (top.e < reads.len) {
-                    const o = reads[top.e].obj;
+                    const o = reads[top.e].obj();
                     top.e += 1;
                     const w = (r.formulas.getIndex(o orelse continue)) orelse continue;
                     if (index[w] < 0) {
@@ -497,7 +497,7 @@ pub const Runtime = struct {
                 const start = std.mem.lastIndexOfScalar(u32, stack.items, v).?;
                 const comp = stack.items[start..];
                 const self_loop = comp.len == 1 and for (reads) |x| {
-                    if (x.obj == keys[v]) break true;
+                    if (x.obj().?.eql(keys[v])) break true;
                 } else false;
                 if (comp.len > 1 or self_loop) for (comp) |w| try r.on_loop.put(al, keys[w], {});
                 for (comp) |w| on[w] = false;
@@ -512,7 +512,7 @@ pub const Runtime = struct {
         }
     }
 
-    fn snippetOf(r: *Runtime, obj: *Header, f: *const Formula) Allocator.Error!?*calc_.Snippet {
+    fn snippetOf(r: *Runtime, obj: Obj, f: *const Formula) Allocator.Error!?*calc_.Snippet {
         if (r.snippets.get(obj)) |x| {
             if (x.code.ptr == f.code.ptr and x.code.len == f.code.len) return x.s;
             x.s.deinit();
@@ -551,13 +551,18 @@ pub const Runtime = struct {
         };
     }
 
-    fn indexOf(r: *const Runtime, obj: *Header) usize {
-        return std.mem.indexOfScalar(*Header, r.objects.items, obj).?;
+    fn indexOf(r: *const Runtime, obj: Obj) usize {
+        return obj.indexIn(r.objects.items).?;
     }
 
-    fn sameSources(have: []const gom.Ref(SheetObj), want: []const usize, objs: []const *Header) bool {
+    fn sameObj(a: ?Obj, b: ?Obj) bool {
+        if (a == null or b == null) return a == null and b == null;
+        return a.?.eql(b.?);
+    }
+
+    fn sameSources(have: []const gom.Ref(SheetObj), want: []const usize, objs: []const Obj) bool {
         if (have.len != want.len) return false;
-        for (have, want) |h, i| if (h.obj != objs[i]) return false;
+        for (have, want) |h, i| if (!h.eql(.of(objs[i]))) return false;
         return true;
     }
 
@@ -567,7 +572,7 @@ pub const Runtime = struct {
         const r: *Runtime = @fieldParentPtr("rt", c.rt);
         // Read what it depends on (declared; read for the record).
         _ = try c.get(c.self(), SheetObj, "edits");
-        for (part.sources) |x| if (x.obj) |o| {
+        for (part.sources) |x| if (x.obj()) |o| {
             _ = try c.get(o, SheetObj, "values");
         };
         const s = r.indexOf(c.self());

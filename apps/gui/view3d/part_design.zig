@@ -37,13 +37,13 @@ fn faceSketch() ?usize {
         .sketch_def => |si| si,
         else => null,
     };
-    if (own) |si| if (si < m.sketches.items.len and m.sketches.items[si].support.panel.obj != null) return si;
+    if (own) |si| if (si < m.sketches.items.len and m.sketches.items[si].support.panel.obj() != null) return si;
     const want: ObjectId = if (app.contextPanel()) |pi| m.panels.items[pi].id else .none;
     var k = m.sketches.items.len;
     while (k > 0) {
         k -= 1;
         const sk = m.sketches.items[k].*;
-        if (sk.support.panel.obj == null) continue;
+        if (sk.support.panel.obj() == null) continue;
         if (want != .none and layout.model.refId(sk.support.panel) != want) continue;
         const pi = m.panelIndex(refId(sk.support.panel)) orelse continue;
         const used = for (m.panels.items[pi].fab.layers) |l| {
