@@ -292,7 +292,16 @@ fn spaceRow(h: *layout.space_list.Header, depth: usize) void {
         },
         .flow => if (m.flowIndex(id)) |i| flowRow(m.flows.items[i], depth),
         .plan => if (m.planIndex(id)) |i| {
-            _ = treeNode(.{ .plan = id }, m.plans.items[i].name, depth, false, false);
+            // Its machine programs (G-code) under it.
+            var n: usize = 0;
+            for (m.machine_programs.items) |mp| {
+                if (layout.model.refId(mp.plan) == id) n += 1;
+            }
+            if (treeNode(.{ .plan = id }, m.plans.items[i].name, depth, n > 0, false)) {
+                for (m.machine_programs.items, 0..) |mp, k| if (layout.model.refId(mp.plan) == id) {
+                    _ = treeNode(.{ .machine_program = k }, mp.name, depth + 1, false, false);
+                };
+            }
         },
     }
 }

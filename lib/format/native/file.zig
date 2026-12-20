@@ -850,3 +850,22 @@ test "an array grid shaped by typing replays the same" {
     try h.rebuild(&m);
     try testing.expectApproxEqAbs(11.43, model.measure.mmOf(m.gridShape(.{ .panel = c }, gi).pitch_x), 1e-9);
 }
+
+test "a tile track's size in u is a formula, kept in the file" {
+    const gpa = testing.allocator;
+    var m: Model = .init(gpa);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const c = try m.addPanel("Panel", 200, 200);
+    const ri = try m.addRegion(.{ .panel = c }, "Row1", .{ .length = model.measure.mm(4 * 19.05), .depth = model.measure.mm(19.05), .u = model.measure.mm(19.05), .kind = .track }, .{ .x = 0, .y = 50 });
+    try testing.expectEqualStrings("=4*u", m.trackSizeFormula(.{ .panel = c }, ri, "length").?);
+    var h: History = .init(gpa);
+    defer h.deinit();
+    try h.reset(&m);
+    const w = try prepareWrite(&h, gpa, test_writer, 1, .save);
+    defer gpa.free(w);
+    var o = try openFile(gpa, w);
+    defer o.model.deinit();
+    defer o.history.deinit();
+    try testing.expectEqualStrings("=4*u", o.model.trackSizeFormula(.{ .panel = c }, ri, "length").?);
+}

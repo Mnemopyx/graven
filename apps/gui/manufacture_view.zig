@@ -7,6 +7,7 @@ const docviews = @import("views.zig");
 const i18n = @import("i18n.zig");
 const camera3d = @import("view3d/camera3d.zig");
 const draw3d = @import("view3d/draw3d.zig");
+const programs = @import("programs.zig");
 const mesh_jobs = @import("view3d/mesh_jobs.zig");
 const sheet_view = @import("sheet/root.zig");
 const geom = layout.geom;
@@ -1114,6 +1115,20 @@ pub fn manufactureView(v: u8) void {
             if (camera3d.cam_moves[v] != null) camera3d.stepCamMove(v, cam);
             draw3d.drawMesh(v, area, cam.*, ms, slot.?.owners);
         }
+        // Its machine programs played back over the parts (G-code,
+        // programs.zig); with no parts, fitted to what they make.
+        if (programs.programOfPlan(plan.id) != null) {
+            if (!cam.set or (got != null and got.?.tris.len == 0 and !programs.fitted[v])) if (programs.bounds(plan.id)) |pb| {
+                programs.fitted[v] = true;
+                const corners = [_][3]f32{ .{ @floatCast(pb[0][0]), @floatCast(pb[0][1]), @floatCast(pb[0][2]) }, .{ @floatCast(pb[1][0]), @floatCast(pb[1][1]), @floatCast(pb[1][2]) } };
+                camera3d.fitCam(cam, area, .{ .pos = &corners });
+            };
+            programs.draw3d(v, area, cam.*, plan.id, if (got) |ms| ms.tris.len == 0 else true);
+            if (got == null) {
+                programs.timeline(v, plan.id);
+                return;
+            }
+        }
         var cap3 = dvui.textLayout(@src(), .{}, .{ .background = true, .color_fill = .{ .color = backdrop.opacity(0.85) }, .gravity_x = 0, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v + 100 });
         var cb3: [200]u8 = undefined;
         if (got) |ms| {
@@ -1122,6 +1137,7 @@ pub fn manufactureView(v: u8) void {
             cap3.addText(std.fmt.bufPrint(&cb3, "{s}: building it through OCCT…", .{plan.name}) catch "", .{ .color_text = .{ .color = app.colors.guide } });
         } else cap3.addText(std.fmt.bufPrint(&cb3, "{s}: no 3D view: {s}.", .{ plan.name, (if (slot) |sl| sl.failed else null) orelse "the panels are still being laid out" }) catch "", .{ .color_text = .{ .color = app.colors.overflow } });
         cap3.deinit();
+        programs.timeline(v, plan.id);
         return;
     }
     const saved = doc.state.view;

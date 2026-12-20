@@ -115,6 +115,7 @@ Screen points for clicks are device pixels (twice the layout's). Under Xvfb ther
 | `GRAVEN_IMPORT_TEXT=file.rtf` (or plain text) | that file imported at start as a new flow (Native), run through the canvas's first track when there is one (with `GRAVEN_SAMPLE=text`: in place of the sample's own text) |
 | `GRAVEN_IMAGE=file.png` | that PNG or JPEG placed as a reference image at start (File, Place reference image: on the References layer, never made), made the context |
 | `GRAVEN_DEV=1` (or `graven-gui --dev`) | developer mode for the run: unfinished features (`apps/gui/maturity.zig`'s table) shown in menus, ribbons and keys; otherwise Tools › Developer mode, a saved preference, off by default; the GUI tests run with it on |
+| `GRAVEN_PROGRAM=file.gcode` | that G-code imported at start into the active plan (File › Import machine program), its 3D view shown; `GRAVEN_PLAY=seconds` or `layer:n` puts the playhead there; `GRAVEN_PROGRAM_LOG=1` prints where it was centred |
 | `GRAVEN_LANGUAGE=tag` | the interface language for the run (`en-US`, `en-GB`, `en-AU`, `en-CA`, …: `apps/gui/i18n.zig`), over the choice in Properties and the system's |
 
 `graven-gui file.gnf` opens a document. `scripts/xclick.py x,y [x,y …]` clicks at screen points (XTest), to drive it.

@@ -1274,6 +1274,32 @@ test "a process profile added from the built-ins, edited, its limits overridden 
 
 // Fabrication checks ---------------------------------------------------------------
 
+test "a keyboard row's length: in u a formula, in mm a length" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    try openExample(&r, "PC keyboard");
+    const path = "\"PC keyboard (ANSI 104)\".Row1";
+    try r.select(path);
+    const at = api.model().resolve(path).?.region;
+    const m = api.model();
+    // Read from the file in u: a formula keeps it so.
+    try std.testing.expect(layout.model.Model.trackSizeInU(m.trackSizeFormula(at.parent, at.region, "length").?) != null);
+    // A number of u typed: the formula, its u the row's key pitch.
+    try r.field("track.length", "16 u");
+    try std.testing.expectEqualStrings("=16*u", m.trackSizeFormula(at.parent, at.region, "length").?);
+    const row = m.regionsIn(at.parent)[at.region];
+    try std.testing.expectApproxEqAbs(16 * row.pitchMm(), layout.model.measure.mmOf(row.length), 1e-9);
+    // A length typed: kept as typed, the formula gone.
+    try r.field("track.length", "12in");
+    try std.testing.expect(m.trackSizeFormula(at.parent, at.region, "length") == null);
+    const now = m.regionsIn(at.parent)[at.region].length;
+    try std.testing.expectEqual(layout.gom_units.inch, now.unit);
+    try std.testing.expectEqual(@as(f64, 12), now.v);
+}
+
 test "a panel's thickness keeps the unit it was typed in" {
     var r = try Run.start(@src());
     defer r.stop();

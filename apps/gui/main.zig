@@ -104,6 +104,7 @@ const sketch_draw = @import("sketch/draw.zig");
 const sketch_tools = @import("sketch/tools.zig");
 const part_design = @import("view3d/part_design.zig");
 const refs3d = @import("refs3d.zig");
+pub const programs = @import("programs.zig");
 const figure_props = @import("figure_props.zig");
 const tile_sketch = @import("tile_sketch.zig");
 const sketch_pick = @import("sketch/pick.zig");
@@ -357,6 +358,8 @@ pub const Context = union(enum) {
     /// The document's 3D references (parts read from STEP files), and one.
     references3d,
     reference3d: usize,
+    /// A machine program (G-code) in a plan, by index.
+    machine_program: usize,
     /// A generated object on a space (an extension's result, kept as its
     /// operation and arguments): its properties are its parameters.
     generated: ObjectId,
@@ -447,6 +450,7 @@ pub const Context = union(enum) {
             .image_file => "Image file",
             .references3d => "3D models",
             .reference3d => "3D reference",
+            .machine_program => "Machine program",
             .grid => "Grid",
             .table => "Table",
             .prototypes => "Tile prototypes",
@@ -2737,6 +2741,33 @@ fn frame() !dvui.App.Result {
             }
         }
     }
+    // GRAVEN_PROGRAM=file.gcode: that machine program imported at start
+    // (File › Import machine program), shown in its plan's 3D view;
+    // GRAVEN_PLAY=seconds: its playhead there (`GRAVEN_PLAY=layer:n`: at
+    // the end of layer n).
+    if (!env_program_done and env_sheet_frames >= 8) {
+        env_program_done = true;
+        if (platform.env("GRAVEN_PROGRAM")) |path| {
+            programs.importProgram(path);
+            env_play_pending = platform.env("GRAVEN_PLAY") != null;
+        }
+    }
+    if (env_play_pending) if (platform.env("GRAVEN_PLAY")) |spec| {
+        if (programs.derived(0)) |r| {
+            env_play_pending = false;
+            if (r.program) |p| {
+                const t: f64 = if (std.mem.startsWith(u8, spec, "layer:")) blk: {
+                    const n = std.fmt.parseInt(u32, spec[6..], 10) catch 1;
+                    var last: usize = 0;
+                    for (p.layer, 0..) |l, k| if (l + 1 <= n) {
+                        last = k;
+                    };
+                    break :blk r.ends[last];
+                } else std.fmt.parseFloat(f64, spec) catch 0;
+                programs.plays[vl.active].t = t;
+            }
+        } else dvui.refresh(null, @src(), null);
+    };
     // GRAVEN_DEPTH=1: the canvas shown in depth (a few frames in, its
     // panels laid out).
     if (!env_depth_done) {
@@ -3392,7 +3423,7 @@ pub const all_panes = [_]*ghost_pane.Pane{ &tree_pane, &tools_pane, &props_pane,
 // over it, so a failed save never leaves half a file. New, Open and Quit
 // with unsaved changes first ask whether to save them.
 
-const FilePromptKind = enum { install_extension, export_part, open, save_as, import_text, import_sheet, import_figure, import_model, replace_figure, export_sheet, export_3mf, export_mesh, export_drawing, export_drawing_outlined, open_profile, import_colours };
+const FilePromptKind = enum { install_extension, export_part, open, save_as, import_text, import_sheet, import_figure, import_model, import_program, replace_figure, export_sheet, export_3mf, export_mesh, export_drawing, export_drawing_outlined, open_profile, import_colours };
 /// A file name is being asked for.
 var file_prompt: ?FilePromptKind = null;
 var file_prompt_new = false;
@@ -4523,6 +4554,7 @@ fn systemFileChoice(a: std.mem.Allocator, kind: FilePromptKind) ?[:0]const u8 {
         .import_colours => dvui.dialogNativeFileOpen(a, .{ .title = i18n.text("Import colors"), .filters = &.{ "*.ase", "*.gpl", "*.csv", "*.txt" }, .filter_description = "Palettes (Adobe swatch exchange, GIMP, CSV)" }) catch null,
         .import_figure => dvui.dialogNativeFileOpen(a, .{ .title = "Import a figure", .filters = &.{"*.svg"}, .filter_description = "SVG drawings" }) catch null,
         .import_model => dvui.dialogNativeFileOpen(a, .{ .title = "Import a 3D model", .filters = &.{ "*.step", "*.stp", "*.stl", "*.3mf" }, .filter_description = "STEP (or STL, 3MF) files" }) catch null,
+        .import_program => dvui.dialogNativeFileOpen(a, .{ .title = "Import a machine program", .filters = &.{ "*.gcode", "*.gco", "*.g", "*.nc", "*.gc", "*.3mf" }, .filter_description = "G-code (Marlin, Klipper, GRBL), or a Bambu .gcode.3mf" }) catch null,
         .replace_figure => dvui.dialogNativeFileOpen(a, .{ .title = "Replace the figure's drawing", .filters = &.{"*.svg"}, .filter_description = "SVG drawings" }) catch null,
         .open_profile => dvui.dialogNativeFileOpen(a, .{ .title = i18n.text("The screen's color profile"), .filters = &.{ "*.icc", "*.icm" }, .filter_description = "ICC profiles" }) catch null,
         .save_as => dvui.dialogNativeFileSave(a, .{ .title = "Save the document as", .path = saveAsName(), .filters = &.{"*" ++ doc_ext}, .filter_description = "Graven documents" }) catch null,
@@ -4546,6 +4578,7 @@ fn fileChosen(kind: FilePromptKind, path: []const u8) void {
         .import_colours => importColours(path),
         .import_figure => figure_props.importFigure(path),
         .import_model => refs3d.addReference3d(path),
+        .import_program => programs.importProgram(path),
         .replace_figure => figure_props.replaceFigureFrom(path),
         .open_profile => {
             screen_profile.set(.file, path);
@@ -4621,6 +4654,7 @@ fn filePrompt(kind: FilePromptKind) void {
         .import_colours => i18n.text("Import colors: a palette (Adobe .ase, GIMP .gpl, or a CSV of names and colors)"),
         .import_figure => "Import a figure from an SVG file",
         .import_model => "Import a 3D model from a STEP file",
+        .import_program => "Import a machine program (G-code) to simulate",
         .replace_figure => "Replace the figure's drawing from an SVG file",
         .open_profile => i18n.text("The screen's color profile (an ICC file)"),
         .export_sheet => "Export the sheet as CSV, or every sheet as Excel (.xlsx)",
@@ -4672,7 +4706,7 @@ fn filePrompt(kind: FilePromptKind) void {
         keyButton(@src(), switch (kind) {
             .open => "open",
             .save_as => "save",
-            .import_text, .import_sheet, .import_figure, .import_model, .replace_figure, .import_colours => "import",
+            .import_text, .import_sheet, .import_figure, .import_model, .import_program, .replace_figure, .import_colours => "import",
             .open_profile, .install_extension => "use",
             .export_sheet, .export_3mf, .export_mesh, .export_drawing, .export_drawing_outlined, .export_part => "export",
         }, 0, .{});
@@ -5158,6 +5192,7 @@ fn contextValid(c: Context) bool {
         .image_file => |i| i < m.image_files.items.len,
         .references3d => true,
         .reference3d => |i| i < m.references3d.items.len,
+        .machine_program => |i| i < m.machine_programs.items.len,
         .generated => |id| m.generatedPtr(id) != null,
         .placed_model => |id| m.placedModelPtr(id) != null,
         .face => |f| switch (f.owner) {
@@ -6719,7 +6754,7 @@ fn inContextOf(ctx: Context, pi: Parent, t: layout.place.PlacedTile) bool {
         .flow => |id| if (doc.state.model.trackFlow(pi, t.region)) |f| f.id == id else false,
         // A sheet's keys: those of its rows.
         .sheet => |id| sheet_view.sheetCovers(id, t.id),
-        .file, .worksheet, .space, .panel, .art, .group, .selection, .view, .layer, .image, .unhandled, .guide, .sketch, .sketches, .sketch_def, .prototypes, .flows, .sheets, .styles, .style, .templates, .template, .processes, .process, .plans, .plan, .materials, .material, .figures, .figure_def, .image_files, .image_file, .references3d, .reference3d, .generated, .placed_model, .face, .ref_plane, .figure_place, .constraints, .constraint, .table, .extensions, .extension, .canvases, .definitions => false,
+        .file, .worksheet, .space, .panel, .art, .group, .selection, .view, .layer, .image, .unhandled, .guide, .sketch, .sketches, .sketch_def, .prototypes, .flows, .sheets, .styles, .style, .templates, .template, .processes, .process, .plans, .plan, .materials, .material, .figures, .figure_def, .image_files, .image_file, .references3d, .reference3d, .machine_program, .generated, .placed_model, .face, .ref_plane, .figure_place, .constraints, .constraint, .table, .extensions, .extension, .canvases, .definitions => false,
     };
 }
 
@@ -9147,6 +9182,8 @@ pub fn isGenerated(c: layout.model.FabColour) bool {
 }
 var env_depth_done = false;
 var env_part_done = false;
+var env_program_done = false;
+var env_play_pending = false;
 var env_view3d_done = false;
 var env_press_done = false;
 var env_plan_write_done = false;
@@ -9885,6 +9922,7 @@ fn lowerKind() []const u8 {
         .image_file => "image file",
         .references3d => "3D models",
         .reference3d => "3D reference",
+        .machine_program => "machine program",
         .figure_place => "placed figure",
     };
 }
@@ -12115,7 +12153,7 @@ const handlers_sketch = [_]ButtonHandler{
 };
 
 /// The buttons' effects (an unknown action fails the build), by area.
-const button_handlers = handlers_shell ++ flow_view.edit.handlers ++ handlers_sketch ++ canvas_handlers.handlers_canvas ++ sheet_view.handlers_sheet ++ manufacture_view.handlers_manufacture ++ settings_view.handlers;
+const button_handlers = handlers_shell ++ flow_view.edit.handlers ++ handlers_sketch ++ canvas_handlers.handlers_canvas ++ sheet_view.handlers_sheet ++ manufacture_view.handlers_manufacture ++ programs.handlers ++ settings_view.handlers;
 
 /// The context panel (a grid's or an instance's too), if any.
 pub fn contextPanel() ?usize {
@@ -12873,17 +12911,12 @@ fn properties() !void {
                 tell("That transform cannot be used. ");
             };
             {
+                // Typed as a length in any unit, a number of u (`4 u`: the
+                // formula `=4*u`, its u the track's) or a formula
+                // (Mnemopyx 2026-12-20).
                 const rows = region.major() == .row;
-                const along = if (rows) region.wU() else region.hU();
-                const across = if (rows) region.hU() else region.wU();
-                // Text is measured in mm (the owner, 2026-11-23: text
-                // first); tiles in their unit.
-                if (region.style.obj != null) {
-                    if (canvas_grids.numberProp(elementLabel("track.length", "Length, mm"), @round(along * region.pitchMm() * 1000) / 1000, 0.01, 100000, 3)) |v| actM(mergeKey(.{ "track size", r.parent, r.region }), .setRegionSize, .{ r.parent, r.region, v / region.pitchMm(), across }) catch {};
-                } else if (canvas_grids.numberProp(asElement("track.length"), along, 0.01, 100000, 3)) |v| actM(mergeKey(.{ "track size", r.parent, r.region }), .setRegionSize, .{ r.parent, r.region, v, across }) catch {};
-                if (!is_track) if (region.style.obj != null) {
-                    if (canvas_grids.numberProp(elementLabel("track.depth", "Depth, mm"), @round(across * region.pitchMm() * 1000) / 1000, 0.01, 100000, 22)) |v| actM(mergeKey(.{ "track size", r.parent, r.region }), .setRegionSize, .{ r.parent, r.region, along, v / region.pitchMm() }) catch {};
-                } else if (canvas_grids.numberProp(elementLabel("track.depth", if (rows) null else "Depth, columns"), across, 0.01, 100000, 22)) |v| actM(mergeKey(.{ "track size", r.parent, r.region }), .setRegionSize, .{ r.parent, r.region, along, v }) catch {};
+                trackSizeProp(asElement("track.length"), r.parent, r.region, if (rows) "length" else "depth", 3);
+                if (!is_track) trackSizeProp(asElement("track.depth"), r.parent, r.region, if (rows) "depth" else "length", 22);
                 if (region.style.obj != null) propText(asElement("track.size"), "{d:.1} × {d:.1} mm", .{ layout.model.measure.mmOf(region.length), layout.model.measure.mmOf(region.depth) }, 23);
             }
             if (region.style.obj != null) {
@@ -12964,6 +12997,7 @@ fn properties() !void {
         .image_file => |i| figure_props.imageFileProperties(i),
         .references3d => refs3d.references3dProperties(),
         .reference3d => |i| refs3d.reference3dProperties(i),
+        .machine_program => |i| programs.properties(i),
         .generated => |id| gen_objects.generatedProperties(id),
         .placed_model => |id| placed_models.properties(id),
         .face => |f| faces3d.faceProperties(f),
@@ -14326,6 +14360,23 @@ pub fn textProp(name: []const u8, value: []const u8, n: usize) ?[]const u8 {
     defer row.deinit();
     propName(name);
     return accepted.textField(@src(), value, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, @intCast(n)) }, .{}, accepted.nonEmpty);
+}
+
+/// A track's size `field` (`length`, `depth`, `spacing`): shown as its
+/// formula (`4 u` for `=4*u`) or its length, typed as `setTrackSize`
+/// reads it.
+fn trackSizeProp(name: []const u8, parent: layout.model.Parent, region: usize, field: []const u8, n: usize) void {
+    const m = &doc.state.model;
+    var buf: [96]u8 = undefined;
+    const r = m.regionsIn(parent)[region];
+    const shown = if (m.trackSizeFormula(parent, region, field)) |src|
+        (if (layout.model.Model.trackSizeInU(src)) |k| std.fmt.bufPrint(&buf, "{d} u", .{k}) catch src else src)
+    else
+        r.sizeField(field).?.format(&buf);
+    if (textProp(name, shown, n)) |typed| {
+        const t = doc.state.model.arena.allocator().dupe(u8, typed) catch return;
+        act(.setTrackSize, .{ parent, region, field, t }) catch tell("That size cannot be used: a length (40 mm), a number of u (4 u) or a formula (=4*u). ");
+    }
 }
 
 /// A list of sizes typed as "1, 1.25, 2"; empty allows any. Returns the new
