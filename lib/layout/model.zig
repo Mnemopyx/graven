@@ -15095,7 +15095,7 @@ pub const Model = struct {
             if (st.pattern == .image) if (m.imageFileIndex(st.pattern.image.image)) |ii| {
                 const im = m.image_files.items[ii].*;
                 path.fill = im.tint;
-                path.image = .{ .image = im.id, .uv = figure_.coverMap(region.bounds(), im.px_w, im.px_h, st.pattern.image), .bleed = @max(0, st.pattern.image.bleed), .tint = im.tint };
+                path.image = .{ .image = im.id, .uv = figure_.coverMap(region.bounds(), im.px_w, im.px_h, st.pattern.image), .bleed = @max(0, measure.mmOf(st.pattern.image.bleed)), .tint = im.tint };
             };
             try paths.append(al, path);
         }
@@ -15403,20 +15403,20 @@ pub const Model = struct {
         switch (pattern) {
             .solid, .image => {},
             .hatch => |h| {
-                if (!(h.spacing > 0) or !(h.width > 0)) return .blank;
+                if (!(measure.mmOf(h.spacing) > 0) or !(measure.mmOf(h.width) > 0)) return .blank;
                 // Strips across the box, at the angle, a spacing apart.
-                const th = h.angle * std.math.pi / 180;
+                const th = measure.degOf(h.angle) * std.math.pi / 180;
                 const d: geom.Point = .{ .x = @cos(th), .y = @sin(th) };
                 const n: geom.Point = .{ .x = -d.y, .y = d.x };
                 const c: geom.Point = .{ .x = (box.x0 + box.x1) / 2, .y = (box.y0 + box.y1) / 2 };
-                const half = std.math.hypot(box.x1 - box.x0, box.y1 - box.y0) / 2 + h.width;
-                const count: usize = @intFromFloat(@min(4000, @ceil(half / h.spacing)));
+                const half = std.math.hypot(box.x1 - box.x0, box.y1 - box.y0) / 2 + measure.mmOf(h.width);
+                const count: usize = @intFromFloat(@min(4000, @ceil(half / measure.mmOf(h.spacing))));
                 var strips: std.ArrayList(geom.Wire) = .empty;
                 var k: isize = -@as(isize, @intCast(count));
                 while (k <= @as(isize, @intCast(count))) : (k += 1) {
-                    const o = @as(f64, @floatFromInt(k)) * h.spacing;
-                    const lo = o - h.width / 2;
-                    const hi = o + h.width / 2;
+                    const o = @as(f64, @floatFromInt(k)) * measure.mmOf(h.spacing);
+                    const lo = o - measure.mmOf(h.width) / 2;
+                    const hi = o + measure.mmOf(h.width) / 2;
                     const P = struct {
                         fn p(cc: geom.Point, dd: geom.Point, nn: geom.Point, t: f64, s: f64) geom.Point {
                             return .{ .x = cc.x + dd.x * t + nn.x * s, .y = cc.y + dd.y * t + nn.y * s };
@@ -15469,8 +15469,8 @@ pub const Model = struct {
     fn checkFill(st: FillStyle) Error!void {
         switch (st.pattern) {
             .solid => {},
-            .hatch => |h| if (!(h.spacing > 0) or !(h.width > 0) or !std.math.isFinite(h.angle) or !(h.width < h.spacing) or !std.math.isFinite(h.spacing)) return error.BadValue,
-            .image => |im| if (!(im.bleed >= 0) or !(im.scale > 0) or !std.math.isFinite(im.turn) or !std.math.isFinite(im.offset.x) or !std.math.isFinite(im.offset.y)) return error.BadValue,
+            .hatch => |hm| if (true) { const h = measure.plain(hm); if (!(h.spacing > 0) or !(h.width > 0) or !std.math.isFinite(h.angle) or !(h.width < h.spacing) or !std.math.isFinite(h.spacing)) return error.BadValue; },
+            .image => |im| if (!(measure.mmOf(im.bleed) >= 0) or !(im.scale > 0) or !std.math.isFinite(measure.degOf(im.turn)) or !std.math.isFinite(im.offset.x) or !std.math.isFinite(im.offset.y)) return error.BadValue,
         }
     }
 

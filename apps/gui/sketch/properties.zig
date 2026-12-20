@@ -180,15 +180,15 @@ pub fn fillStyleFields(fi: usize) void {
         .solid => {},
         .hatch => |h| {
             var nh = h;
-            if (canvas_grids.numberProp("Angle, °", h.angle, -360, 360, 8184)) |v| {
+            if (canvas_grids.measureProp("Angle, °", h.angle, -360, 360, 8184)) |v| {
                 nh.angle = v;
                 changed = true;
             }
-            if (canvas_grids.numberProp("Spacing, mm", h.spacing, 0.05, 100, 8185)) |v| {
+            if (canvas_grids.measureProp("Spacing, mm", h.spacing, 0.05, 100, 8185)) |v| {
                 nh.spacing = v;
                 changed = true;
             }
-            if (canvas_grids.numberProp("Line width, mm", h.width, 0.01, 100, 8186)) |v| {
+            if (canvas_grids.measureProp("Line width, mm", h.width, 0.01, 100, 8186)) |v| {
                 nh.width = v;
                 changed = true;
             }
@@ -208,7 +208,7 @@ pub fn fillStyleFields(fi: usize) void {
                     changed = true;
                 }
             }
-            if (canvas_grids.numberProp("Bleed, mm", im.bleed, 0, 50, 8191)) |v| {
+            if (canvas_grids.measureProp("Bleed, mm", im.bleed, 0, 50, 8191)) |v| {
                 ni.bleed = v;
                 changed = true;
             }
@@ -216,7 +216,7 @@ pub fn fillStyleFields(fi: usize) void {
                 ni.scale = v;
                 changed = true;
             }
-            if (canvas_grids.numberProp("Turn, °", im.turn, -360, 360, 8193)) |v| {
+            if (canvas_grids.measureProp("Turn, °", im.turn, -360, 360, 8193)) |v| {
                 ni.turn = v;
                 changed = true;
             }

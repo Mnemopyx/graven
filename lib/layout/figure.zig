@@ -13,6 +13,7 @@
 const std = @import("std");
 const geom = @import("graven_geom");
 const art = @import("art.zig");
+const measure = @import("measure.zig");
 
 const Allocator = std.mem.Allocator;
 const Point = geom.Point;
@@ -73,22 +74,22 @@ pub const Pattern = union(enum) {
         image: @import("model.zig").ObjectId,
         /// How far past the area's edge it is printed, mm, so that it
         /// reaches the cut edge however the cut and the print register.
-        bleed: f64 = 2,
+        bleed: measure.Length = measure.mm(2),
         /// 1: just covers the area and its bleed; more enlarges it.
         scale: f64 = 1,
         /// Its centre moved from the area's, mm.
         offset: Point = .{ .x = 0, .y = 0 },
-        /// Degrees, anticlockwise.
-        turn: f64 = 0,
+        /// Anticlockwise.
+        turn: measure.Angle = measure.deg(0),
     };
 
     pub const Hatch = struct {
-        /// Degrees, anticlockwise from the x axis.
-        angle: f64 = 45,
-        /// mm, line to line (centres).
-        spacing: f64 = 1,
-        /// mm, each line's width.
-        width: f64 = 0.15,
+        /// Anticlockwise from the x axis.
+        angle: measure.Angle = measure.deg(45),
+        /// Line to line (centres).
+        spacing: measure.Length = measure.mm(1),
+        /// Each line's width.
+        width: measure.Length = measure.mm(0.15),
     };
 };
 
@@ -298,8 +299,8 @@ pub fn mapped(a: Allocator, f: Figure, m: geom.Affine) Allocator.Error!Figure {
 /// bleed all round (times its scale), its proportions kept.
 pub fn coverMap(area: Box, px_w: u32, px_h: u32, pat: Pattern.Image) geom.Affine {
     const r = @as(f64, @floatFromInt(@max(px_w, 1))) / @as(f64, @floatFromInt(@max(px_h, 1)));
-    const b = @max(0, pat.bleed);
-    const th = pat.turn * std.math.pi / 180;
+    const b = @max(0, measure.mmOf(pat.bleed));
+    const th = measure.degOf(pat.turn) * std.math.pi / 180;
     const c: Point = .{ .x = (area.x0 + area.x1) / 2 + pat.offset.x, .y = (area.y0 + area.y1) / 2 + pat.offset.y };
     // The area's box turned into the image's frame, so a turned image
     // still covers it.
