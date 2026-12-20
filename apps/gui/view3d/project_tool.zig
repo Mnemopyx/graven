@@ -70,7 +70,7 @@ pub fn projEvent(e: *dvui.Event, wd: *dvui.WidgetData, area: dvui.Rect.Physical,
             const k = projSketch() orelse return false;
             const pl = faces.planeAt(h.p, h.n);
             const targets = dvui.currentWindow().arena().dupe(ObjectId, &.{gen}) catch return false;
-            const p: layout.model.Projection = .{ .sketch = doc.state.model.sketches.items[k].id, .origin = pl.o, .x = pl.x, .normal = pl.n, .mode = .through, .targets = targets };
+            const p: layout.model.Projection = .{ .sketch = doc.state.model.refFor(layout.model.SketchItem, doc.state.model.sketches.items[k].id), .origin = pl.o, .x = pl.x, .normal = pl.n, .mode = .through, .targets = targets };
             if (dvui.captured(wd.id)) dvui.captureMouse(null, e.num);
             e.handle(@src(), wd);
             _ = app.act(.addProjection, .{ si, p }) catch {

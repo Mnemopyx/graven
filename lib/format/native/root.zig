@@ -166,9 +166,10 @@ const Writer = struct {
                 // value (a copy of its own when read).
                 if (comptime @hasDecl(T, "gom_ref_target")) {
                     const C = T.gom_ref_target;
-                    // A reference to a list's item is never written by
-                    // value (a copy): it goes through gom4z, by number.
-                    if (comptime @hasDecl(C, "Data") and space_list.ItemClassOf(C.Data) != null) @compileError("a reference to a list item (" ++ @typeName(C.Data) ++ ") reached the native writer");
+                    // A reference to a list's item or a space: by the
+                    // ID of what it refers to (none: 0), made a
+                    // reference again on reading (`ref_model`).
+                    if (comptime isItemRef(T)) return w.int(u128, @intFromEnum(model.refId(v)));
                     const part: ?C = if (v.get(space_list.registry())) |p| p.* else null;
                     return w.value(?C, part);
                 }
@@ -337,6 +338,50 @@ fn decodePartsBlock(gpa: Allocator, b: Block) Error!model.Model {
     return decodeParts(gpa, parts);
 }
 
+/// The model references to list items and spaces are made in when read
+/// (they are written by ID: an op's arguments, a copied value); set by
+/// whoever reads such a value (`history`). None: read as none (an op
+/// decoded again later against its model).
+pub threadlocal var ref_model: ?*const model.Model = null;
+
+/// Whether `T` is a reference to a list's item or a space (written by ID).
+fn isItemRef(comptime T: type) bool {
+    if (!@hasDecl(T, "gom_ref_target")) return false;
+    const C = T.gom_ref_target;
+    if (@hasDecl(C, "Data")) return space_list.ItemClassOf(C.Data) != null;
+    return space_list.isKindClass(C);
+}
+
+/// Whether a value of `T` holds such a reference anywhere.
+pub fn holdsItemRefs(comptime T: type) bool {
+    return comptime holdsAt(T, 0);
+}
+
+fn holdsAt(comptime T: type, comptime d: u32) bool {
+    @setEvalBranchQuota(10_000_000);
+    if (d > 12) return false;
+    return switch (@typeInfo(T)) {
+        .optional => |o| holdsAt(o.child, d + 1),
+        .array => |x| holdsAt(x.child, d + 1),
+        .pointer => |p| p.size == .slice and holdsAt(p.child, d + 1),
+        .@"struct" => |st| blk: {
+            if (isItemRef(T)) break :blk true;
+            if (@hasDecl(T, "gom_ref_target")) break :blk false;
+            if (hasFile(T)) break :blk holdsAt(T.File, d + 1);
+            for (st.field_types, st.field_attrs) |ft, at| {
+                if (at.@"comptime") continue;
+                if (holdsAt(ft, d + 1)) break :blk true;
+            }
+            break :blk false;
+        },
+        .@"union" => |u| blk: {
+            for (u.field_types) |ft| if (holdsAt(ft, d + 1)) break :blk true;
+            break :blk false;
+        },
+        else => false,
+    };
+}
+
 /// Any value the codec writes (a model, an op's arguments), as bytes in
 /// the same encoding, allocated from `gpa`.
 pub fn encodeValue(gpa: Allocator, comptime T: type, v: T) Allocator.Error![]u8 {
@@ -445,6 +490,13 @@ const Reader = struct {
             .@"struct" => |s| {
                 if (comptime @hasDecl(T, "gom_ref_target")) {
                     const C = T.gom_ref_target;
+                    if (comptime isItemRef(T)) {
+                        const id: model.ObjectId = @enumFromInt(try r.int(u128));
+                        if (id == .none) return .{};
+                        const mm = ref_model orelse return .{}; // decoded again against a model (`history.applyEntry`)
+                        const ref = mm.refFor(space_list.DataOfRef(T), id);
+                        return if (ref.obj == null) error.BadFile else ref;
+                    }
                     const part = try r.value(?C) orelse return .{};
                     const reg = space_list.registry();
                     const h = reg.create(r.a, reg.idOf(C) orelse return error.BadFile) catch |e| switch (e) {

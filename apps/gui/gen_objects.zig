@@ -1,6 +1,7 @@
 const std = @import("std");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const refId = layout.model.refId;
 const icons = @import("icons.zig");
 const ext_icon = @import("ext_icon.zig");
 const wasm_widgets = @import("wasm_widgets.zig");
@@ -165,7 +166,7 @@ pub fn projectionOn(sketch: ObjectId, f: ProjectionFace, g: layout.model.Generat
     const b = genBox3(gc);
     const pl = f.plane(b.lo, b.hi);
     return .{
-        .sketch = sketch,
+        .sketch = doc.state.model.refFor(layout.model.SketchItem, sketch),
         .origin = .{ pl.o[0] + g.at.x, pl.o[1] + g.at.y, pl.o[2] },
         .x = pl.x,
         .normal = pl.n,
@@ -176,7 +177,7 @@ pub fn projectionOn(sketch: ObjectId, f: ProjectionFace, g: layout.model.Generat
 }
 
 fn projectionEql(a: layout.model.Projection, b: layout.model.Projection) bool {
-    return a.sketch == b.sketch and std.mem.eql(f64, &a.origin, &b.origin) and std.mem.eql(f64, &a.x, &b.x) and std.mem.eql(f64, &a.normal, &b.normal) and
+    return a.sketch.obj == b.sketch.obj and std.mem.eql(f64, &a.origin, &b.origin) and std.mem.eql(f64, &a.x, &b.x) and std.mem.eql(f64, &a.normal, &b.normal) and
         a.mode == b.mode and app.optEql(a.depth, b.depth) and a.raise == b.raise and std.mem.eql(ObjectId, a.targets, b.targets) and (a.keep == null) == (b.keep == null);
 }
 
@@ -216,8 +217,8 @@ fn projectionRows(id: ObjectId, gc: *const GenCache) void {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
             defer row.deinit();
             dvui.labelNoFmt(@src(), doc.state.model.nameOf(p), .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.body).larger(-1), .min_size_content = .{ .w = 80 } });
-            var sk: usize = std.mem.indexOfScalar(ObjectId, ids.items, p.sketch) orelse 0;
-            if (dvui.dropdown(@src(), names.items, .{ .choice = &sk }, .{}, .{ .min_size_content = .{ .w = 100 }, .gravity_y = 0.5 })) next.sketch = ids.items[sk];
+            var sk: usize = std.mem.indexOfScalar(ObjectId, ids.items, refId(p.sketch)) orelse 0;
+            if (dvui.dropdown(@src(), names.items, .{ .choice = &sk }, .{}, .{ .min_size_content = .{ .w = 100 }, .gravity_y = 0.5 })) next.sketch = m.refFor(layout.model.SketchItem, ids.items[sk]);
             if (dvui.button(@src(), "Remove", .{}, small.override(.{ .margin = .{ .x = 6 } }))) gone = true;
         }
         {
@@ -271,7 +272,7 @@ fn projectionRows(id: ObjectId, gc: *const GenCache) void {
             dvui.labelNoFmt(@src(), "From this object's", .{}, .{ .gravity_y = 0.5, .color_text = .{ .color = muted }, .margin = .{ .w = 4 } });
             for (ProjectionFace.names, 0..) |fname, k| {
                 const f: ProjectionFace = @fromBackingInt(@intCast(k));
-                const want = projectionOn(p.sketch, f, g, gc, p.mode);
+                const want = projectionOn(refId(p.sketch), f, g, gc, p.mode);
                 const on = std.mem.eql(f64, &want.origin, &p.origin) and std.mem.eql(f64, &want.normal, &p.normal);
                 if (dvui.button(@src(), fname, .{}, small.override(.{ .id_extra = k, .style = if (on) .highlight else .control })) and !on) {
                     next.origin = want.origin;
@@ -530,7 +531,7 @@ fn spaceKey(si: usize) u64 {
         h.update(&.{ @backingInt(p.mode), @intFromBool(p.raise), @intFromBool(p.keep != null) });
         if (p.keep) |kc| h.update(std.mem.asBytes(&kc.color));
         h.update(std.mem.sliceAsBytes(p.targets));
-        const ski = doc.state.model.sketchIndex(p.sketch) orelse continue;
+        const ski = doc.state.model.sketchIndex(refId(p.sketch)) orelse continue;
         const es = doc.state.model.sketches.items[ski].usedConst().edges(arena.allocator()) catch continue;
         for (es) |e| for ([_]f64{ 0, 0.25, 0.5, 1 }) |t| {
             const q = e.curve.at(t);
@@ -565,7 +566,7 @@ fn projectSpace(si: usize, key: u64) void {
     const kept = a.alloc(std.ArrayList(app.KeptPiece), solids.items.len) catch return;
     @memset(kept, .empty);
     for (sp.projections.items) |p| {
-        const ski = doc.state.model.sketchIndex(p.sketch) orelse continue;
+        const ski = doc.state.model.sketchIndex(refId(p.sketch)) orelse continue;
         const fs = doc.state.model.sketches.items[ski].usedConst().faces(a) catch continue;
         if (fs.len == 0 or solids.items.len == 0) continue;
         const chosen: ?[]bool = if (p.targets.len == 0) null else blk: {

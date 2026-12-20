@@ -28,6 +28,7 @@
 const std = @import("std");
 const geom = @import("graven_geom");
 const model = @import("model.zig");
+const refId = model.refId;
 const native = @import("graven_format_native");
 const gc = @import("zparades_constraint");
 
@@ -121,7 +122,7 @@ fn locateEnd(m: *const Model, end: model.ConstraintEnd) ?Loc {
 fn sketchPointAt(m: *const Model, loc: Loc) ?geom.Point {
     const v = m.spaces.items[loc.holder].sketch_views.items[loc.index];
     const r = loc.point orelse return m.posOf(v);
-    const si = m.sketchIndex(v.sketch) orelse return null;
+    const si = m.sketchIndex(refId(v.sketch)) orelse return null;
     const p = viewSketch(m, loc.holder, si).point(r) catch return null;
     return .{ .x = m.posOf(v).x + p.x, .y = m.posOf(v).y + p.y };
 }
@@ -172,7 +173,7 @@ fn followCaptions(m: *Model, gpa: Allocator) Allocator.Error!void {
             if (it.accepted) |*acc| _ = model.sketch_.connector.moveEndTo(acc, gpa, sc.connector, target) catch false;
             it.version +%= 1;
             m.syncSketchFigures(it.id) catch {};
-            for (m.panels.items, 0..) |pn, pi| if (pn.sketch == it.id) {
+            for (m.panels.items, 0..) |pn, pi| if (refId(pn.sketch) == it.id) {
                 m.syncSketchPanel(pi) catch {};
             };
         }

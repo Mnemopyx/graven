@@ -292,7 +292,7 @@ fn stampShape(pi: Parent, gi: usize, si: usize, st: layout.model.Stamp, n: usize
         try others.append(ar, i);
     };
     var choice: usize = 0;
-    const cur = if (st.sketch != .none) doc.state.model.sketchIndex(st.sketch) else null;
+    const cur = if (st.sketch.obj != null) doc.state.model.sketchIndex(layout.model.refId(st.sketch)) else null;
     if (cur) |ci| {
         if (sketches[ci].shape) |k| choice = 1 + @backingInt(k) else for (others.items, 0..) |o, k| {
             if (o == ci) choice = 1 + ready.len + k;
@@ -304,10 +304,10 @@ fn stampShape(pi: Parent, gi: usize, si: usize, st: layout.model.Stamp, n: usize
         app.propName("Shape");
         if (app.tdropdown(@src(), names.items, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = n })) {
             var next = st;
-            next.sketch = if (choice == 0) .none else if (choice <= ready.len)
-                doc.state.model.sketches.items[try app.act(.addShapeSketch, .{kinds[choice - 1]})].id
+            next.sketch = if (choice == 0) .{} else if (choice <= ready.len)
+                layout.space_list.refTo(layout.model.SketchItem, doc.state.model.sketches.items[try app.act(.addShapeSketch, .{kinds[choice - 1]})])
             else
-                sketches[others.items[choice - 1 - ready.len]].id;
+                layout.space_list.refTo(layout.model.SketchItem, sketches[others.items[choice - 1 - ready.len]]);
             app.act(.setStamp, .{ pi, gi, si, next }) catch {
                 app.tell("That shape cannot be used. ");
             };
@@ -346,7 +346,7 @@ pub fn gridProperties(pi: Parent, gi: usize) !void {
     app.propValue("Name", g.default_name, "{s}", .{doc.state.model.nameOf(g)}, 1);
     app.propText("On", "{s}", .{doc.state.model.parentName(pi)}, 2);
     // An array: its sketch, where its borders and captions are edited.
-    if (g.sketch != .none) app.keyButton(@src(), "edit-its-sketch", 0, .{ .expand = .horizontal, .id_extra = 7 });
+    if (g.sketch.obj != null) app.keyButton(@src(), "edit-its-sketch", 0, .{ .expand = .horizontal, .id_extra = 7 });
     // Its keys' legends as a sheet (theirs and those beside them).
     if (g.instances.items.len > 0) app.keyButton(@src(), "make-a-legend-sheet", 0, .{ .expand = .horizontal, .id_extra = 6 });
     if (doc.state.model.findGrid(g.link)) |src| {

@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const refId = layout.model.refId;
 const skl = layout.model.sketch_;
 const glyphic = @import("graven_glyphic");
 const text_sample = @import("../text_sample.zig");
@@ -180,7 +181,7 @@ pub fn extentsOf(space: usize, depth: usize) geom.Box {
     // Sketches drawn in the space (a sketch's own space holds its sketch
     // this way): what they draw.
     if (space < doc.state.model.spaces.items.len) for (doc.state.model.spaces.items[space].sketch_views.items) |v| {
-        const si = doc.state.model.sketchIndex(v.sketch) orelse continue;
+        const si = doc.state.model.sketchIndex(refId(v.sketch)) orelse continue;
         b = b.join(app.sketchUseBox(si, doc.state.model.posOf(v)));
     };
     if (depth < app.view_depth and space < doc.state.model.spaces.items.len) for (doc.state.model.spaces.items[space].views.items) |sv| {

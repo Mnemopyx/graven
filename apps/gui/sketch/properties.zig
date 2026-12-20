@@ -2,6 +2,7 @@ const std = @import("std");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const refId = layout.model.refId;
 const skl = layout.model.sketch_;
 const construction_style = @import("../canvas/construction.zig");
 const keymap = @import("../keymap.zig");
@@ -836,11 +837,11 @@ pub fn sketchDefProperties(index: usize) void {
     app.propText("Name", "{s}", .{doc.state.model.nameOf(sk)}, 1);
     var views: usize = 0;
     for (doc.state.model.spaces.items) |sp| for (sp.sketch_views.items) |v| {
-        if (v.sketch == sk.id) views += 1;
+        if (refId(v.sketch) == sk.id) views += 1;
     };
     var panels: usize = 0;
     for (doc.state.model.panels.items) |pn| {
-        if (pn.sketch == sk.id) panels += 1;
+        if (refId(pn.sketch) == sk.id) panels += 1;
     }
     app.propText("Insets", "{d}", .{views}, 2);
     app.propText("Panels", "{d}", .{panels}, 3);
@@ -864,7 +865,7 @@ pub fn sketchPanelProperties(pi: usize) void {
     const saved_group = app.pushGroup("sketch-panel");
     defer app.popGroup(saved_group);
     const pn = doc.state.model.panels.items[pi].*;
-    const si = doc.state.model.sketchIndex(pn.sketch) orelse return;
+    const si = doc.state.model.sketchIndex(refId(pn.sketch)) orelse return;
     app.propText("Outline from", "{s}", .{doc.state.model.nameOf(doc.state.model.sketches.items[si])}, 70);
     // Which of the sketch's drawings it carries.
     if (sketch_ribbon.several_drawings_ui) {

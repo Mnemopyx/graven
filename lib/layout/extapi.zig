@@ -20,6 +20,7 @@
 //! short.
 
 const std = @import("std");
+const gom = @import("gom4z");
 const model = @import("model.zig");
 const history = @import("history.zig");
 const constrain = @import("constrain.zig");
@@ -79,6 +80,10 @@ fn jsonableAt(comptime T: type, comptime d: u32) bool {
 /// reason it failed) is written to `out` as JSON. Scratch from `a`.
 pub fn op(h: *history.History, m: *Model, key: u64, name: []const u8, args_json: []const u8, a: Allocator, out: *Writer) Status {
     @setEvalBranchQuota(1_000_000);
+    // References in the arguments and the result: by ID.
+    const before = gom.model.json_refs;
+    gom.model.json_refs = m.jsonRefs();
+    defer gom.model.json_refs = before;
     inline for (history.actions) |an| {
         if (std.mem.eql(u8, an, name)) return opNamed(an, h, m, key, args_json, a, out);
     }
@@ -149,6 +154,9 @@ const max_depth = 8;
 /// `{"kind", "path", "id"?, "box"?, "object"}`. The empty path is the
 /// document's outline: its spaces, panels, collections and revision.
 pub fn read(m: *const Model, path: []const u8, out: *Writer) Status {
+    const before = gom.model.json_refs;
+    gom.model.json_refs = m.jsonRefs();
+    defer gom.model.json_refs = before;
     var s: std.json.Stringify = .{ .writer = out };
     if (path.len == 0) {
         outline(m, &s) catch {};
@@ -286,14 +294,17 @@ pub fn reflect(s: *std.json.Stringify, v: anytype, depth: u32) Writer.Error!void
         },
         .@"struct" => |st| {
             if (comptime isList(T)) return slice(s, v.items, depth);
-            // A type that says how it is written (a measure: `{v, unit}`).
-            if (comptime @hasDecl(T, "jsonStringify")) return s.write(v);
-            // A reference to an object of the Graven Object Model: the
-            // object, by value.
+            // A reference to an object of the Graven Object Model: a list's
+            // item or a space by its ID (as an op's arguments name it),
+            // another object by value.
             if (comptime @hasDecl(T, "gom_ref_target")) {
+                const obj = v.obj orelse return s.write(null);
+                if (gom.model.json_refs) |h| if (h.idOf(h.ctx, obj)) |id| return s.write(id);
                 const p = v.get(@import("space_list.zig").registry()) orelse return s.write(null);
                 return reflect(s, p.*, depth + 1);
             }
+            // A type that says how it is written (a measure: `{v, unit}`).
+            if (comptime @hasDecl(T, "jsonStringify")) return s.write(v);
             if (comptime !jsonable(T) and st.field_names.len > 0 and std.mem.indexOf(u8, @typeName(T), "HashMap") != null) return s.write(null);
             try s.beginObject();
             inline for (st.field_names, st.field_types, st.field_attrs) |fname, _, at| {

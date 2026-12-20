@@ -154,6 +154,16 @@ pub fn RefOf(comptime T: type) type {
     return typed.Ref(ItemClassOf(T) orelse @compileError(@typeName(T) ++ " is not a list's item or a space's data"));
 }
 
+/// Item or space data `T` of object `h`, if `h` is one of its class.
+pub fn dataIfOf(comptime T: type, h: *Header) ?*T {
+    if (comptime kindOfData(T)) |k| {
+        const part = S.partAs(registry(), PartOf(k), h) orelse return null;
+        return &@field(part, dataField(k));
+    }
+    const part = (RefOf(T){ .obj = h }).get(registry()) orelse return null;
+    return &part.data;
+}
+
 /// A reference to item or space data `p` (null: none).
 pub fn refTo(comptime T: type, p: ?*T) RefOf(T) {
     return .{ .obj = if (p) |x| objectOfData(T, x) else null };
@@ -165,6 +175,12 @@ pub fn deref(comptime T: type, r: RefOf(T)) ?*T {
     if (comptime kindOfData(T)) |k| return dataOf(k, h);
     const part = r.get(registry()) orelse return null;
     return &part.data;
+}
+
+/// Whether `C` is a space kind's class (Canvas, Sketch …).
+pub fn isKindClass(comptime C: type) bool {
+    inline for (kind_classes) |k| if (k == C) return true;
+    return false;
 }
 
 /// What a reference `RefOf(T)` refers to: `T`.

@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const refId = layout.model.refId;
 const icons = @import("../icons.zig");
 const docviews = @import("../views.zig");
 const i18n = @import("../i18n.zig");
@@ -83,7 +84,7 @@ fn sketchLayer(space: usize, sketch: usize, at: geom.Point) ?usize {
     if (space >= doc.state.model.spaces.items.len) return null;
     const sp = doc.state.model.spaces.items[space].*;
     for (sp.sketch_views.items) |v| {
-        if (doc.state.model.sketchIndex(v.sketch) == sketch and doc.state.model.posOf(v).x == at.x and doc.state.model.posOf(v).y == at.y) return sp.layerIndex(doc.state.model.layerOf(space, v.id));
+        if (doc.state.model.sketchIndex(refId(v.sketch)) == sketch and doc.state.model.posOf(v).x == at.x and doc.state.model.posOf(v).y == at.y) return sp.layerIndex(doc.state.model.layerOf(space, v.id));
     }
     return sp.layerIndex(.none);
 }
@@ -123,7 +124,7 @@ pub fn skToggleInkOnly() void {
 /// A sketch view's sketch, placed.
 pub fn viewPlace(space: usize, view: usize) ?SkPlace {
     const v = doc.state.model.sketchView(space, view) catch return null;
-    var p = SkPlace.of(doc.state.model.sketchIndex(v.sketch) orelse return null, doc.state.model.posOf(v)) orelse return null;
+    var p = SkPlace.of(doc.state.model.sketchIndex(refId(v.sketch)) orelse return null, doc.state.model.posOf(v)) orelse return null;
     // A view is a use: it shows the sketch as last accepted.
     p.sketch = p.item.used();
     p.hidden = layerHidden(space, doc.state.model.spaces.items[space].layerIndex(doc.state.model.layerOf(space, v.id)));
@@ -160,13 +161,13 @@ pub fn skAnalysis() ?skl.solver.Analysis {
 /// view there shows one).
 pub fn editInOwnSpace(ref: SketchRef) void {
     const v = doc.state.model.sketchView(ref.space, ref.index) catch return;
-    app.open_sketch_pending = doc.state.model.sketchIndex(v.sketch) orelse return;
+    app.open_sketch_pending = doc.state.model.sketchIndex(refId(v.sketch)) orelse return;
     dvui.refresh(null, @src(), null);
 }
 
 pub fn enterSketch(ref: SketchRef) void {
     const v = doc.state.model.sketchView(ref.space, ref.index) catch return;
-    enterSketchAt(doc.state.model.sketchIndex(v.sketch) orelse return, ref.space, doc.state.model.posOf(v));
+    enterSketchAt(doc.state.model.sketchIndex(refId(v.sketch)) orelse return, ref.space, doc.state.model.posOf(v));
     doc.state.context = .{ .sketch = .{ .space = ref.space, .index = ref.index } };
 }
 

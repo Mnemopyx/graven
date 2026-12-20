@@ -341,7 +341,7 @@ model.Grid struct
   origin: curve.Point
   shape: model.GridShape
   link: id u128
-  sketch: id u128
+  sketch: model.Ref(space_list.Sketch)
   array: ?arrays.Refs
   construction: ?root.Sketch
   at: curve.Point
@@ -363,6 +363,18 @@ model.GridShape struct
 model.GridShape.Polar struct
   radius: f64
   start: f64
+
+model.Ref(space_list.Sketch) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
+
+model.Segment enum
+  | unknown
+  | static
+  | stack
+  | heap
+  | gone
 
 arrays.Refs union
   | polar: struct
@@ -718,7 +730,7 @@ model.Stamp struct
   w: f64
   h: f64
   offset: curve.Point
-  sketch: id u128
+  sketch: model.Ref(space_list.Sketch)
   params: []model.TileParam
   xf: curve.Transform
   pivot: curve.Point
@@ -767,7 +779,7 @@ model.PlacedModel struct
 
 model.Projection struct
   id: id u128
-  sketch: id u128
+  sketch: model.Ref(space_list.Sketch)
   origin: [3]f64
   x: [3]f64
   normal: [3]f64
@@ -894,7 +906,7 @@ curve.FillRule enum
 
 model.SketchInset struct
   id: id u128
-  sketch: id u128
+  sketch: model.Ref(space_list.Sketch)
 
 model.Guide struct
   id: id u128
@@ -943,7 +955,7 @@ model.Panel struct
   holds: model.OriginPoint
   default_margins: bool
   edge: ?model.PanelArt
-  sketch: id u128
+  sketch: model.Ref(space_list.Sketch)
   sketch_at: curve.Point
   drawing: id u128
   islands: bool
@@ -1072,7 +1084,7 @@ model.FabSource union
   | text: bytes
   | ink: bytes
   | fills: bytes
-  | sketch: id u128
+  | sketch: model.Ref(space_list.Sketch)
 
 model.FabFace struct
   layer: ?u32
@@ -1106,13 +1118,6 @@ model.Ref(space_list.ItemClass(model.TilePrototype,"TilePrototype"[0..13])) stru
   obj: ?[]struct
     type: id u32
     segment: model.Segment
-
-model.Segment enum
-  | unknown
-  | static
-  | stack
-  | heap
-  | gone
 
 model.TileFlow struct
   track: id u128
@@ -1221,7 +1226,7 @@ model.PlaneSlot struct
   centred: bool
 
 model.OnPanel struct
-  sketch: id u128
+  sketch: model.Ref(space_list.Sketch)
   art: []model.PanelArt
   box: curve.Box
 
@@ -1795,7 +1800,7 @@ facet.node.Area struct
 
 model.ParamLink struct
   id: id u128
-  sketch: id u128
+  sketch: model.Ref(space_list.Sketch)
   object: u32
   param: u32
   sheet: id u128

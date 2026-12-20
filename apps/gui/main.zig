@@ -14,6 +14,7 @@ const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const refId = layout.model.refId;
 const skl = layout.model.sketch_;
 const glyphic = @import("graven_glyphic");
 const text_sample = @import("text_sample.zig");
@@ -4003,11 +4004,11 @@ fn drawingToExport() ?usize {
         .figure_def => |fi| if (fi < m.figures.items.len) fi else null,
         .sketch_def => |si| if (si < m.sketches.items.len) m.sketchFigure(m.sketches.items[si].id) else null,
         .sketch => |sc| if (sc.space < m.spaces.items.len and sc.index < m.spaces.items[sc.space].sketch_views.items.len)
-            m.sketchFigure(m.spaces.items[sc.space].sketch_views.items[sc.index].sketch)
+            m.sketchFigure(refId(m.spaces.items[sc.space].sketch_views.items[sc.index].sketch))
         else
             null,
         .figure_place => |fc| if (canvas_figures.figurePlaceAt(fc.space, fc.index)) |fp| m.figureIndex(fp.figure) else null,
-        .panel => |pi| if (pi < m.panels.items.len and m.panels.items[pi].sketch != .none) m.panelDrawing(pi) else null,
+        .panel => |pi| if (pi < m.panels.items.len and m.panels.items[pi].sketch.obj != null) m.panelDrawing(pi) else null,
         else => null,
     };
 }
@@ -6984,7 +6985,7 @@ pub fn revealBox() ?geom.Box {
             const views = doc.state.model.spaces.items[sv.space].sketch_views.items;
             if (sv.index >= views.len) return null;
             const v = views[sv.index];
-            const si = doc.state.model.sketchIndex(v.sketch) orelse return null;
+            const si = doc.state.model.sketchIndex(refId(v.sketch)) orelse return null;
             return sketchUseBox(si, doc.state.model.posOf(v));
         },
         .group => |g| {
@@ -7061,20 +7062,20 @@ fn usesOf(a: std.mem.Allocator, ctx: Context) []Use {
     if (sketch) |si| if (si < m.sketches.items.len) {
         const id = m.sketches.items[si].id;
         for (m.spaces.items, 0..) |sp, s| for (sp.sketch_views.items) |v| {
-            if (v.sketch == id) add(a, &list, s, sketchUseBox(si, doc.state.model.posOf(v)));
+            if (refId(v.sketch) == id) add(a, &list, s, sketchUseBox(si, doc.state.model.posOf(v)));
         };
         // Panels made from it.
-        for (m.panels.items, 0..) |p, pi| if (p.sketch == id) add(a, &list, m.spaceOf(pi), p.box(doc.state.model.posOf(p)));
+        for (m.panels.items, 0..) |p, pi| if (refId(p.sketch) == id) add(a, &list, m.spaceOf(pi), p.box(doc.state.model.posOf(p)));
         // Grid instances drawn from it (a stamp's shape), or every
         // instance of a grid whose points it gives.
         for (doc.state.solved.items, 0..) |*placed, k| {
             const pi = m.parentAt(k);
             if (!m.hasParent(pi)) continue;
             for (m.gridsIn(pi)) |g| {
-                const whole = g.sketch == id;
+                const whole = refId(g.sketch) == id;
                 for (g.instances.items) |inst| {
                     const drawn = for (g.stamps.items) |st| {
-                        if (st.id == inst.stamp) break st.sketch == id;
+                        if (st.id == inst.stamp) break refId(st.sketch) == id;
                     } else false;
                     if (!whole and !drawn) continue;
                     for (placed.tiles) |t| if (t.id == inst.tile) {
@@ -12082,7 +12083,7 @@ const handlers_sketch = [_]ButtonHandler{
             };
             if (index >= doc.state.model.sketches.items.len) return;
             const id = doc.state.model.sketches.items[index].id;
-            for (doc.state.model.panels.items) |pn| if (pn.sketch == id) {
+            for (doc.state.model.panels.items) |pn| if (refId(pn.sketch) == id) {
                 tell("A panel is made from this sketch: release it first. ");
                 return;
             };
@@ -12095,7 +12096,7 @@ const handlers_sketch = [_]ButtonHandler{
         fn f(_: i32) void {
             const pi = contextPanel() orelse return;
             const pn = doc.state.model.panels.items[pi].*;
-            const si = doc.state.model.sketchIndex(pn.sketch) orelse return;
+            const si = doc.state.model.sketchIndex(refId(pn.sketch)) orelse return;
             sketch_session.enterSketchAt(si, doc.state.model.spaceOf(pi), pn.sketch_at);
             doc.state.context = .{ .panel = pi };
         }
@@ -12807,7 +12808,7 @@ fn properties() !void {
                 tell("The panel cannot go there. ");
             };
             // A shape's size is its parameters' (below).
-            if (panel.edge == null and panel.sketch == .none and panel.construction == null) {
+            if (panel.edge == null and panel.sketch.obj == null and panel.construction == null) {
                 if (canvas_grids.numberProp("Width, mm", panel.wMm(), 0.01, 100000, 3)) |v| actM(mergeKey(.{ "panel size", pi }), .setPanelSize, .{ pi, v, panel.hMm() }) catch {};
                 if (canvas_grids.numberProp("Height, mm", panel.hMm(), 0.01, 100000, 12)) |v| actM(mergeKey(.{ "panel size", pi }), .setPanelSize, .{ pi, panel.wMm(), v }) catch {};
             } else if (panel.construction == null) propText("Size", "{d:.2} × {d:.2} mm", .{ panel.wMm(), panel.hMm() }, 3);
@@ -12825,7 +12826,7 @@ fn properties() !void {
             }
             actionButton(@src(), "panel.add-closed-track", null, 0, .{ .expand = .horizontal, .id_extra = 32 });
             canvas_panels.panelFoldProps(pi);
-            if (panel.sketch != .none) sketch_properties.sketchPanelProperties(pi) else if (panel.construction != null) shapedContainerProperties(pi) else propText("Outline", "{s}", .{if (panel.edge) |e| e.prim.label() else "Rectangle"}, 8);
+            if (panel.sketch.obj != null) sketch_properties.sketchPanelProperties(pi) else if (panel.construction != null) shapedContainerProperties(pi) else propText("Outline", "{s}", .{if (panel.edge) |e| e.prim.label() else "Rectangle"}, 8);
             if (doc.state.model.spaces.items.len > 0) if (canvas_layers.layerChoice(doc.state.model.spaceOf(pi), canvas_layers.panelLayer(pi), 10)) |l| try act(.setPanelLayer, .{ pi, l });
             var cutouts: usize = 0;
             for (panel.art.items) |pa| {
@@ -15172,7 +15173,7 @@ fn tileSketch(parent: Parent, tile: TileId) struct { sketch: ?usize = null, grid
     for (m.gridsIn(parent), 0..) |g, gi| for (g.instances.items) |inst| {
         if (inst.tile != tile) continue;
         const st = g.stamps.items[m.stampIndex(parent, gi, inst.stamp) orelse continue];
-        if (st.sketch != .none) return .{ .sketch = m.sketchIndex(st.sketch), .grid = gi, .params = st.params };
+        if (st.sketch.obj != null) return .{ .sketch = m.sketchIndex(refId(st.sketch)), .grid = gi, .params = st.params };
         const proto = m.proto(m.tileConst(tile).protoId());
         return .{ .sketch = if (proto.sketch) |ps| m.sketchIndex(ps.from) else null, .grid = gi };
     };
@@ -15359,7 +15360,7 @@ pub fn refreshProblems() void {
             var areas: std.ArrayList(ProblemArea) = .empty;
             if (doc.state.model.instanceBox(x.parent, x.grid, x.index)) |b| areas.append(a, .{ .parent = x.parent, .box = sheet_view.onSheet(x.parent, b) }) catch {};
             const text = std.fmt.allocPrint(a, "{s} of {s}: its corner is outside the fill now; it stays where the pattern puts it.", .{ doc.state.model.tileConst(inst.tile).designator, doc.state.model.nameOf(g) }) catch continue;
-            list.append(a, .{ .kind = .grid_point_gone, .key = problemKey(.grid_point_gone, &.{ @backingInt(inst.tile), inst.col, inst.row }, ""), .level = .warning, .text = text, .tile = inst.tile, .parent = x.parent, .grid = x.grid, .sketch = doc.state.model.sketchIndex(g.sketch), .areas = areas.items }) catch {};
+            list.append(a, .{ .kind = .grid_point_gone, .key = problemKey(.grid_point_gone, &.{ @backingInt(inst.tile), inst.col, inst.row }, ""), .level = .warning, .text = text, .tile = inst.tile, .parent = x.parent, .grid = x.grid, .sketch = doc.state.model.sketchIndex(refId(g.sketch)), .areas = areas.items }) catch {};
         }
     }
     // Constraints on bind points a macro object's counts took away.
@@ -15386,7 +15387,7 @@ pub fn refreshProblems() void {
             var gb: geom.Box = .empty;
             for (segs.items) |sg| gb = gb.join(sg.bounds());
             if (!gb.isEmpty()) for (doc.state.model.spaces.items, 0..) |sp, si| for (sp.sketch_views.items) |v| {
-                if (doc.state.model.sketchIndex(v.sketch) != k) continue;
+                if (doc.state.model.sketchIndex(refId(v.sketch)) != k) continue;
                 areas.append(a, .{ .parent = .{ .space = si }, .box = sheet_view.onSheet(.{ .space = si }, .{ .x0 = gb.x0 + doc.state.model.posOf(v).x, .y0 = gb.y0 + doc.state.model.posOf(v).y, .x1 = gb.x1 + doc.state.model.posOf(v).x, .y1 = gb.y1 + doc.state.model.posOf(v).y }) }) catch {};
             };
             const nc = skl.composite.countNeeded(sk, c, "columns");

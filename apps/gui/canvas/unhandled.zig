@@ -8,6 +8,7 @@
 const std = @import("std");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const refId = layout.model.refId;
 const geom = layout.geom;
 const doc = @import("../doc.zig");
 const app = @import("../main.zig");
@@ -143,7 +144,7 @@ pub fn extentHook(m: *const layout.model.Model, space: usize, uid: CoreId) ?geom
     const sp = m.spaces.items[space].*;
     for (sp.views.items) |sv| if (sv.id == uid) return canvas_insets.insetBox(sv);
     for (sp.sketch_views.items) |v| if (v.id == uid) {
-        const si = m.sketchIndex(v.sketch) orelse return null;
+        const si = m.sketchIndex(refId(v.sketch)) orelse return null;
         return app.sketchUseBox(si, doc.state.model.posOf(v));
     };
     for (sp.generated.items) |g| if (g.id == uid) {

@@ -16,6 +16,7 @@ const rendering = @import("render.zig");
 const glyphic = @import("graven_glyphic");
 const legend = @import("legend.zig");
 const model = @import("model.zig");
+const refId = model.refId;
 const art = @import("art.zig");
 
 const Allocator = std.mem.Allocator;
@@ -2839,7 +2840,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                 // The stamp's sketch, live: solved for the instance's box,
                 // centred on it, with the stamp's parameters and then the
                 // tile's.
-                const stamp_sketch: ?model.PrototypeSketch = if (st.sketch != .none) if (m.sketchIndex(st.sketch)) |ski| s: {
+                const stamp_sketch: ?model.PrototypeSketch = if (st.sketch.obj != null) if (m.sketchIndex(refId(st.sketch))) |ski| s: {
                     const item = m.sketches.items[ski].*;
                     break :s .{ .id = item.id, .from = item.id, .sketch = item.accepted orelse item.sketch, .width_param = "w", .height_param = "h", .offset = .{ .x = box.width() / 2, .y = box.height() / 2 }, .version = item.version };
                 } else null else null;
@@ -4958,7 +4959,7 @@ test "a grid stamp drawn from a ready-made sketch: each hole is the sketch solve
     const key = try m.addPrototype("Key", .{});
     const rr = try m.addShapeSketch(.rounded_rectangle);
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 15 }, .{ .cols = 3, .rows = 1, .pitch_x = 15, .pitch_y = 12 });
-    _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Holes", .prototype = key, .role = .hole, .w = 9.5, .h = 8.5, .sketch = m.sketches.items[rr].id, .params = &.{.{ .name = "r", .value = 2 }} });
+    _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Holes", .prototype = key, .role = .hole, .w = 9.5, .h = 8.5, .sketch = m.refFor(model.SketchItem, m.sketches.items[rr].id), .params = &.{.{ .name = "r", .value = 2 }} });
     _ = try m.fillGrid(.{ .panel = plate }, g, 0);
     var labels: Labels = .init(gpa, &faces);
     defer labels.deinit();
@@ -5016,7 +5017,7 @@ test "a hole's sketch solved inside out is flagged, with why; overlapping holes 
     const rr = try m.addShapeSketch(.rounded_rectangle);
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 15 }, .{ .cols = 3, .rows = 1, .pitch_x = 15, .pitch_y = 12 });
     // A radius over half the height (8.5 / 2): the sides cross.
-    _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Holes", .prototype = key, .role = .hole, .w = 9.5, .h = 8.5, .sketch = m.sketches.items[rr].id, .params = &.{.{ .name = "r", .value = 4.5 }} });
+    _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Holes", .prototype = key, .role = .hole, .w = 9.5, .h = 8.5, .sketch = m.refFor(model.SketchItem, m.sketches.items[rr].id), .params = &.{.{ .name = "r", .value = 4.5 }} });
     _ = try m.fillGrid(.{ .panel = plate }, g, 0);
     var labels: Labels = .init(gpa, &faces);
     defer labels.deinit();

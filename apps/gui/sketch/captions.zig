@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const refId = layout.model.refId;
 const icons = @import("../icons.zig");
 const docviews = @import("../views.zig");
 const i18n = @import("../i18n.zig");
@@ -55,7 +56,7 @@ fn skViewId() ?layout.model.ObjectId {
     if (r.space >= doc.state.model.spaces.items.len) return null;
     const sid = doc.state.model.sketches.items[r.sketch].id;
     for (doc.state.model.spaces.items[r.space].sketch_views.items) |v| {
-        if (v.sketch == sid and doc.state.model.posOf(v).x == r.at.x and doc.state.model.posOf(v).y == r.at.y) return v.id;
+        if (refId(v.sketch) == sid and doc.state.model.posOf(v).x == r.at.x and doc.state.model.posOf(v).y == r.at.y) return v.id;
     }
     return null;
 }

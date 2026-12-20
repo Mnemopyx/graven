@@ -145,12 +145,12 @@ const canvas_figures = @import("figures.zig");
 pub fn editGridSketch() bool {
     const cg = app.contextGrid() orelse return false;
     const g = doc.state.model.gridsIn(cg.parent)[cg.index];
-    if (g.sketch == .none) return false;
+    if (g.sketch.obj == null) return false;
     const space = switch (cg.parent) {
         .space => |si| si,
         .panel => |pi| doc.state.model.spaceOf(pi),
     };
-    for (doc.state.model.spaces.items[space].sketch_views.items, 0..) |v, k| if (v.sketch == g.sketch) {
+    for (doc.state.model.spaces.items[space].sketch_views.items, 0..) |v, k| if (v.sketch.obj == g.sketch.obj) {
         sketch_session.enterSketch(.{ .space = space, .index = k });
         return true;
     };

@@ -1213,7 +1213,7 @@ pub fn loadGridFillSample() void {
     const proto = app.act(.addPrototype, .{"Cell", layout.model.TilePrototype{}}) catch return;
     const hex = app.act(.addShapeSketch, .{layout.model.ShapeSketch.hexagon}) catch return;
     const w = side - 1.2;
-    _ = app.act(.addStamp, .{ layout.model.Parent{ .panel = pi }, gi, layout.model.Stamp{ .name = "Cells", .prototype = proto, .role = .hole, .w = w, .h = w * 2 / @sqrt(3.0), .sketch = doc.state.model.sketches.items[hex].id } }) catch return;
+    _ = app.act(.addStamp, .{ layout.model.Parent{ .panel = pi }, gi, layout.model.Stamp{ .name = "Cells", .prototype = proto, .role = .hole, .w = w, .h = w * 2 / @sqrt(3.0), .sketch = doc.state.model.refFor(layout.model.SketchItem, doc.state.model.sketches.items[hex].id) } }) catch return;
     _ = app.act(.fillGrid, .{ layout.model.Parent{ .panel = pi }, gi, @as(usize, 0) }) catch {};
     doc.state.context = .{ .grid = .{ .parent = .{ .panel = pi }, .index = gi } };
     // GRAVEN_FILL_MARGIN=mm: the fill's margin changed after (corners
@@ -1758,10 +1758,10 @@ pub fn loadFaultsSample() void {
     const rr = app.act(.addShapeSketch, .{layout.model.ShapeSketch.rounded_rectangle}) catch return;
     const sk = m.sketches.items[rr].id;
     const top = m.addGrid(.{ .panel = pi }, .{ .x = 14, .y = 28 }, .{ .cols = 4, .rows = 1, .pitch_x = 14, .pitch_y = 12 }) catch return;
-    _ = m.addStamp(.{ .panel = pi }, top, .{ .name = "Holes", .prototype = key, .role = .hole, .w = 9.5, .h = 8.5, .sketch = sk, .params = &.{.{ .name = "r", .value = 4.5 }} }) catch return;
+    _ = m.addStamp(.{ .panel = pi }, top, .{ .name = "Holes", .prototype = key, .role = .hole, .w = 9.5, .h = 8.5, .sketch = m.refFor(layout.model.SketchItem, sk), .params = &.{.{ .name = "r", .value = 4.5 }} }) catch return;
     _ = m.fillGrid(.{ .panel = pi }, top, 0) catch return;
     const low = m.addGrid(.{ .panel = pi }, .{ .x = 14, .y = 12 }, .{ .cols = 5, .rows = 1, .pitch_x = 9, .pitch_y = 12 }) catch return;
-    _ = m.addStamp(.{ .panel = pi }, low, .{ .name = "Holes", .prototype = key, .role = .hole, .w = 9.5, .h = 8.5, .sketch = sk, .params = &.{.{ .name = "r", .value = 2 }} }) catch return;
+    _ = m.addStamp(.{ .panel = pi }, low, .{ .name = "Holes", .prototype = key, .role = .hole, .w = 9.5, .h = 8.5, .sketch = m.refFor(layout.model.SketchItem, sk), .params = &.{.{ .name = "r", .value = 2 }} }) catch return;
     _ = m.fillGrid(.{ .panel = pi }, low, 0) catch return;
     doc.hist.snapshot(m) catch {};
     doc.state.context = .{ .panel = pi };

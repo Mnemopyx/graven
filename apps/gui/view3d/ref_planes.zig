@@ -415,7 +415,7 @@ pub fn properties(id: ObjectId) void {
         var buf: [160]u8 = undefined;
         const label = std.fmt.bufPrint(&buf, "Project {s} from it", .{doc.state.model.nameOf(doc.state.model.sketches.items[k])}) catch "Project a sketch from it";
         if (dvui.button(@src(), label, .{}, .{ .margin = .{ .y = 4 } })) {
-            const pr: layout.model.Projection = .{ .sketch = doc.state.model.sketches.items[k].id, .origin = p.origin, .x = p.x, .normal = n, .mode = .through };
+            const pr: layout.model.Projection = .{ .sketch = doc.state.model.refFor(layout.model.SketchItem, doc.state.model.sketches.items[k].id), .origin = p.origin, .x = p.x, .normal = n, .mode = .through };
             _ = app.act(.addProjection, .{ si, pr }) catch app.tell("It could not be projected from there. ");
         }
     } else dvui.labelNoFmt(@src(), "Draw a sketch to project one from it.", .{}, .{ .color_text = .{ .color = muted } });

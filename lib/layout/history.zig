@@ -23,6 +23,7 @@
 
 const std = @import("std");
 const model = @import("model.zig");
+const space_list = @import("space_list.zig");
 const native = @import("graven_format_native");
 const constrain = @import("constrain.zig");
 const core_id = @import("graven_core").id;
@@ -158,8 +159,36 @@ pub fn copyOp(a: Allocator, op: Op) Error!Op {
     return native.decodeValue(a, Op, bytes);
 }
 
+/// Whether `op`'s arguments hold references to list items or spaces:
+/// pointers into one model, which a rebuild frees.
+pub fn opHoldsRefs(op: Op) bool {
+    return switch (op) {
+        inline else => |_, tag| comptime native.holdsItemRefs(@FieldType(Op, @tagName(tag))),
+    };
+}
+
+/// `op` encoded, its references by ID.
+fn encodeOp(a: Allocator, op: Op) Error![]const u8 {
+    return native.encodeValue(a, Op, op);
+}
+
+/// `args` decoded, its references made in `m` (none when null: the entry
+/// is decoded again against the model it is applied to).
+fn decodeOp(a: Allocator, args: []const u8, m: ?*const Model) Error!Op {
+    const before = native.ref_model;
+    native.ref_model = m;
+    defer native.ref_model = before;
+    return native.decodeValue(a, Op, args);
+}
+
 pub const Entry = struct {
+    /// When `args` is set, valid only for the model it was last applied to
+    /// (`applyEntry` decodes it again).
     op: Op,
+    /// `op` encoded, its references by ID, when it holds references to
+    /// list items or spaces (`opHoldsRefs`): what the entry is, across
+    /// models.
+    args: []const u8 = &.{},
     /// Ops of one step share it.
     step: u32,
     /// The op's encoded size: what it costs to keep, for the limits.
@@ -172,6 +201,29 @@ pub const Entry = struct {
     /// and a hash of the model before it, which undo must reach again
     /// (else it replays). Only sheet blocks have one yet.
     undo: ?SheetUndo = null,
+
+    /// Written with its op encoded (`args`): an op holding references
+    /// writes them by ID, and reads them in the model it is applied to.
+    pub const File = struct {
+        args: []const u8,
+        step: u32,
+        size: u32 = 0,
+        ids: []const core_id.Id = &.{},
+        undo: ?SheetUndo = null,
+    };
+
+    pub fn toFile(e: Entry, a: Allocator) Allocator.Error!File {
+        const args = if (e.args.len > 0) e.args else encodeOp(a, e.op) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => unreachable,
+        };
+        return .{ .args = args, .step = e.step, .size = e.size, .ids = e.ids, .undo = e.undo };
+    }
+
+    pub fn fromFile(f: File, a: Allocator) Error!Entry {
+        const op = try decodeOp(a, f.args, null);
+        return .{ .op = op, .args = if (opHoldsRefs(op)) f.args else &.{}, .step = f.step, .size = f.size, .ids = f.ids, .undo = f.undo };
+    }
 };
 
 pub const SheetUndo = struct {
@@ -198,7 +250,10 @@ fn copyEdits(a: Allocator, edits: []const SheetEdit) Error![]const SheetEdit {
 }
 
 fn copyEntry(a: Allocator, e: *Entry) Error!void {
-    e.op = try copyOp(a, e.op);
+    if (e.args.len > 0) {
+        e.args = try a.dupe(u8, e.args);
+        e.op = try decodeOp(a, e.args, null);
+    } else e.op = try copyOp(a, e.op);
     e.ids = try a.dupe(core_id.Id, e.ids);
     if (e.undo) |*u| u.edits = try copyEdits(a, u.edits);
 }
@@ -213,6 +268,7 @@ pub fn applyEntry(m: *Model, e: *Entry, a: Allocator) Error!void {
     const before = core_id.active;
     core_id.active = &src;
     defer core_id.active = before;
+    if (e.args.len > 0) e.op = try decodeOp(a, e.args, m);
     try apply(m, e.op);
     if (src.made.items.len > 0) e.ids = try src.used(a);
 }
@@ -413,7 +469,12 @@ pub const History = struct {
         // The arguments, copied: what the caller passed may not outlive it.
         const bytes = try native.encodeValue(h.gpa, Args(@tagName(tag)), args);
         defer h.gpa.free(bytes);
-        const copy = try native.decodeValue(h.arena.allocator(), Args(@tagName(tag)), bytes);
+        const copy = blk: {
+            const rm = native.ref_model;
+            native.ref_model = m;
+            defer native.ref_model = rm;
+            break :blk try native.decodeValue(h.arena.allocator(), Args(@tagName(tag)), bytes);
+        };
         try h.record(@unionInit(Op, @tagName(tag), copy), @intCast(bytes.len), mode);
         const last = &h.log.items[h.log.items.len - 1];
         if (src.made.items.len > 0) last.ids = try h.arena.allocator().dupe(core_id.Id, src.made.items);
@@ -432,6 +493,10 @@ pub const History = struct {
         try h.record(.{ .snapshot = bytes }, @intCast(bytes.len), .new);
     }
 
+    fn argsOf(h: *History, op: Op) Error![]const u8 {
+        return if (opHoldsRefs(op)) encodeOp(h.arena.allocator(), op) else &.{};
+    }
+
     pub fn record(h: *History, op: Op, size: u32, mode_in: Mode) Error!void {
         const mode: Mode = if (h.fresh) .new else mode_in;
         h.fresh = false;
@@ -439,7 +504,7 @@ pub const History = struct {
             // Nothing to join: it becomes part of the checkpoint, which the
             // caller's model already shows. (Rebuilt lazily by the caller's
             // next reset; replay applies it again from the log otherwise.)
-            try h.log.append(h.gpa, .{ .op = op, .step = 0, .size = size });
+            try h.log.append(h.gpa, .{ .op = op, .args = try h.argsOf(op), .step = 0, .size = size });
             return;
         }
         const step = switch (mode) {
@@ -451,7 +516,7 @@ pub const History = struct {
             h.redo.clearRetainingCapacity();
             h.merge_key = if (mode == .merge) mode.merge else null;
         }
-        try h.log.append(h.gpa, .{ .op = op, .step = step, .size = size });
+        try h.log.append(h.gpa, .{ .op = op, .args = try h.argsOf(op), .step = step, .size = size });
         if (mode != .join) try h.keepToLimits();
     }
 
@@ -930,6 +995,39 @@ test "a keypad grid: holes, legends and keys bound to its points, keys on a part
     const back_enter = back.instanceAt(.{ .panel = plate }, g, back.panels.items[plate].grids.items[g].stamps.items[holes].id, 5, 3).?;
     try testing.expectEqual(@as(u32, 2), back.panels.items[plate].grids.items[g].instances.items[back_enter].rows);
     try testing.expectEqual(model.GridRole.legend, back.panels.items[plate].grids.items[g].stamps.items[legends].role);
+}
+
+test "an op naming a sketch by reference: undo and redo rebuild the model, the reference follows" {
+    const gpa = testing.allocator;
+    var m: Model = .init(gpa);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    var h: History = .init(gpa);
+    defer h.deinit();
+    try h.reset(&m);
+    const si = try h.do(&m, .addSketch, .{ 0, "Sketch 1", .{ .x = 10, .y = 20 } });
+    const id = m.sketches.items[si].id;
+    var p: model.Panel = .{ .w = model.measure.mm(30), .h = model.measure.mm(20) };
+    p.sketch = space_list.refTo(model.SketchItem, m.sketches.items[si]);
+    const pi = try h.do(&m, .placePanel, .{ "Holes", p, .{ .x = 0, .y = 0 } });
+    try testing.expect(h.log.items[h.log.items.len - 1].args.len > 0);
+    try testing.expectEqual(id, model.refId(m.panels.items[pi].sketch));
+    try testing.expect(try h.undo(&m));
+    try testing.expect(try h.redoStep(&m));
+    // The model was made again: the reference is to its sketch.
+    try testing.expect(space_list.deref(model.SketchItem, m.panels.items[pi].sketch).? == m.sketches.items[si]);
+    try testing.expect(try h.undo(&m));
+    try testing.expect(try h.undo(&m));
+    try testing.expect(try h.redoStep(&m));
+    try testing.expect(try h.redoStep(&m));
+    try testing.expect(space_list.deref(model.SketchItem, m.panels.items[pi].sketch).? == m.sketches.items[si]);
+    try testing.expectEqual(id, model.refId(m.panels.items[pi].sketch));
+    // Written as a file's log would hold it, and read back: by ID.
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const f = try h.log.items[h.log.items.len - 1].toFile(arena.allocator());
+    const e = try Entry.fromFile(f, arena.allocator());
+    try testing.expectEqualSlices(u8, f.args, e.args);
 }
 
 test "every op encodes and decodes, as the file's log will hold them" {

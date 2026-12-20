@@ -7,6 +7,7 @@
 const std = @import("std");
 const font = @import("graven_font");
 const model = @import("model.zig");
+const refId = model.refId;
 const place = @import("place.zig");
 const art = @import("art.zig");
 const manufacture = model.manufacture;
@@ -360,7 +361,7 @@ fn source(a: Allocator, m: *const model.Model, panel: usize, placed: *const plac
         .edge => try out.append(a, try edgeOf(a, m, panel, placed)),
         // Its profiles as faces (named edges, outers counter-clockwise),
         // one outline filled even-odd.
-        .sketch => |id| if (m.sketchIndex(id)) |ski| {
+        .sketch => |r| if (m.sketchIndex(refId(r))) |ski| {
             const fs = m.sketches.items[ski].usedConst().faces(a) catch |e| switch (e) {
                 error.OutOfMemory => return error.OutOfMemory,
                 else => &.{},

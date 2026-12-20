@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const refId = layout.model.refId;
 const icons = @import("../icons.zig");
 const docviews = @import("../views.zig");
 const i18n = @import("../i18n.zig");
@@ -46,7 +47,7 @@ fn faceSketch() ?usize {
         if (want != .none and sk.support.panel != want) continue;
         const pi = m.panelIndex(sk.support.panel) orelse continue;
         const used = for (m.panels.items[pi].fab.layers) |l| {
-            if (l.source == .sketch and l.source.sketch == sk.id) break true;
+            if (l.source == .sketch and refId(l.source.sketch) == sk.id) break true;
         } else false;
         if (!used) return k;
     }
@@ -232,7 +233,7 @@ fn padOrPocket(si: usize, pocket: bool, through: bool) void {
     const depth: ?layout.model.measure.Length = if (through) null else layout.model.measure.mm(if (pocket) 1 else 2);
     const layer: layout.model.FabLayer = .{
         .name = name,
-        .source = .{ .sketch = sk.id },
+        .source = .{ .sketch = m.refFor(layout.model.SketchItem, sk.id) },
         .on = sk.support.face,
         .dir = if (pocket) .down else .up,
         .depth = depth,
