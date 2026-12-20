@@ -99,8 +99,8 @@ pub const testing_api = struct {
     pub fn makeSheetLikeFirst(name: []const u8) bool {
         if (doc.state.model.sheets.items.len == 0) return false;
         const m = &doc.state.model;
-        // Its keys: the first sheet's scope, else (a sheet not scoped) the first panel.
-        const scope = if (m.sheets.items[0].scope != .none) m.sheets.items[0].scope else if (m.panels.items.len > 0) m.panels.items[0].id else return false;
+        // Its keys: the first panel's.
+        const scope = if (m.panels.items.len > 0) m.panels.items[0].id else return false;
         _ = app.act(.makeSheet, .{ name, scope }) catch return false;
         return true;
     }

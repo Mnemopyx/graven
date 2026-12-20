@@ -28,14 +28,7 @@ pub fn threadProperties(pi: Parent, ri: usize) void {
             const name = if (m.flowIndex(pl.flow)) |fi| m.flows.items[fi].name else "a flow gone";
             break :blk std.fmt.bufPrint(&sb, "{s}, placed{s}", .{ name, if (m.placementBroken(k)) " (its paragraphs are gone)" else "" }) catch name;
         } else null;
-        const from: []const u8 = if (placed) |p| p else for (m.sheets.items) |sh| {
-            if (!sh.texts) continue;
-            const row = for (sh.dataRows(), 0..) |rw, k| {
-                if (rw.target == tr.id or (tr.caption != .none and rw.target == tr.caption)) break sh.key(k);
-            } else continue;
-            const col = if (sh.columnCount() > 0) sh.title(@min(sh.shown, sh.columnCount() - 1)) else "default";
-            break std.fmt.bufPrint(&sb, "sheet {s}, row {s}, {s}", .{ sh.name, row, col }) catch sh.name;
-        } else if (m.isReading(pi, ri)) "the flow, read in its workspace" else if (m.trackFlow(pi, ri)) |f| (if (f.first_order) std.fmt.bufPrint(&sb, "flow {s}", .{f.name}) catch f.name else "its own flow") else "nothing";
+        const from: []const u8 = if (placed) |p| p else if (m.isReading(pi, ri)) "the flow, read in its workspace" else if (m.trackFlow(pi, ri)) |f| (if (f.first_order) std.fmt.bufPrint(&sb, "flow {s}", .{f.name}) catch f.name else "its own flow") else "nothing";
         const bi = m.bindingOf(.{ .track = tr.id });
         app.propText(app.asElement("track.text-from"), "{s}", .{if (bi != null) "its expression" else from}, 31);
         // Its text as an expression (a binding): `=Texts.B2`, `=2 * 21`.

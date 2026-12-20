@@ -38,17 +38,19 @@ fn sourceStatus(sh: *const layout.model.LegendSheet) void {
     if (csv != null and !matches) app.keyButton(@src(), "reload-from-extension", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
 }
 
-/// What kind of sheet `id` is, for its properties' heading.
+/// The heading of sheet `id`'s properties: a sheet is a sheet (Mnemopyx,
+/// 2026-12-20: no build, legend or text sheets; what reads it is its
+/// own object).
 pub fn sheetKindName(id: layout.model.ObjectId) []const u8 {
-    const si = doc.state.model.sheetIndex(id) orelse return "Sheet";
-    const sh = doc.state.model.sheets.items[si].*;
-    return if (sh.data) "Worksheet" else if (sh.texts) "Text sheet" else if (doc.state.model.buildOf(id) != null) "Build sheet" else "Legend sheet";
+    _ = id;
+    return "Sheet";
 }
 
 /// The sheets, in the Browser: always there, for the built-ins (on its
 /// properties) even before the document has one.
-/// A legend sheet, for now in brief (its pane comes next): its name, what
-/// it covers, its columns, its rows, what is wrong, and its removal.
+/// A sheet's properties: its name, columns and rows, where it came from,
+/// what is wrong, what reads it (each with its own settings), and its
+/// removal.
 pub fn sheetProperties(id: layout.model.ObjectId) void {
     const saved_group = app.pushGroup("sheet");
     defer app.popGroup(saved_group);
@@ -65,53 +67,38 @@ pub fn sheetProperties(id: layout.model.ObjectId) void {
     app.propText("Columns", "name, {s}", .{cb[0..n]}, 2);
     app.propText("Rows", "{d}", .{sh.dataRows().len}, 3);
     app.keyButton(@src(), "place-as-a-table", 0, .{ .id_extra = 40, .expand = .horizontal, .margin = .{ .y = 8 } });
-    if (sh.data) {
-        // A data sheet: its rows stand alone, named, for parameters to
-        // read; a built-in's copy is read-only.
-        if (layout.datasheets.builtin(sh.builtin)) |b| {
-            app.propText("Standards", "{s}", .{b.standards}, 8);
-            app.propText("Read-only", "a copy of Graven's built-in sheet (version {d})", .{sh.builtin_version}, 9);
-        }
-        sourceStatus(&sh);
-        const a = dvui.currentWindow().arena();
-        var rows: std.ArrayList(usize) = .empty;
-        var cols: std.ArrayList(usize) = .empty;
-        m.sheetProblems(a, id, &rows, &cols) catch {};
-        if (cols.items.len > 0) app.propText("Not values", "{d} column{s} hold cells that are not measurements", .{ cols.items.len, if (cols.items.len == 1) "" else "s" }, 5);
-        app.propText("", "Each row is named; a measurement column's unit is in its heading. Holes and other objects read a row by its name.", .{}, 6);
-        app.keyButton(@src(), "open-it-beside-the-canvas", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-        if (sh.readOnly()) app.keyButton(@src(), "make-an-editable-copy", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-        app.keyButton(@src(), "remove-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-        return;
+    if (layout.datasheets.builtin(sh.builtin)) |b| {
+        app.propText("Standards", "{s}", .{b.standards}, 8);
+        app.propText("Read-only", "a copy of Graven's built-in sheet (version {d})", .{sh.builtin_version}, 9);
     }
-    if (sh.texts) {
-        // A text sheet: which column its text holders show.
-        {
-            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 7 });
-            defer row.deinit();
-            app.propName("Shown");
-            var choice: usize = sh.shown;
-            const names = dvui.currentWindow().arena().alloc([]const u8, sh.columnCount()) catch return;
-            for (names, 0..) |*nm, k| nm.* = sh.title(k);
-            if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 7 })) app.actV(.setSheetShown, .{ id, choice });
-        }
-        app.propText("", "Each row names a text holder (a caption, or a track of that name). They show the column chosen; an empty cell shows the default. Editing the text edits its cell.", .{}, 6);
-        app.keyButton(@src(), "open-it-beside-the-canvas", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-        app.keyButton(@src(), "remove-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-        return;
-    }
-    if (m.buildOf(id)) |b| {
-        buildSheetProperties(id, sh, b);
-        return;
-    }
+    sourceStatus(&sh);
     const a = dvui.currentWindow().arena();
     var rows: std.ArrayList(usize) = .empty;
     var cols: std.ArrayList(usize) = .empty;
     m.sheetProblems(a, id, &rows, &cols) catch {};
-    if (rows.items.len > 0) app.propText("Not found", "{d} row{s} name no key", .{ rows.items.len, if (rows.items.len == 1) "" else "s" }, 4);
-    if (cols.items.len > 0) app.propText("Unused", "{d} column{s} match no slot", .{ cols.items.len, if (cols.items.len == 1) "" else "s" }, 5);
-    app.propText("", "Its keys' legends come from it; editing one on its key edits its cell.", .{}, 6);
+    if (cols.items.len > 0) app.propText("Not values", "{d} column{s} hold cells that are not measurements", .{ cols.items.len, if (cols.items.len == 1) "" else "s" }, 5);
+    // What reads it: each its own object.
+    const rd = m.readersOf(id);
+    var rb: [160]u8 = undefined;
+    var rn: usize = 0;
+    if (rd.bindings > 0) rn += (std.fmt.bufPrint(rb[rn..], "{d} binding{s}", .{ rd.bindings, if (rd.bindings == 1) "" else "s" }) catch @as([]const u8, "")).len;
+    if (rd.texts > 0) rn += (std.fmt.bufPrint(rb[rn..], "{s}{d} text{s}", .{ if (rn > 0) ", " else "", rd.texts, if (rd.texts == 1) "" else "s" }) catch @as([]const u8, "")).len;
+    if (rd.slots > 0) rn += (std.fmt.bufPrint(rb[rn..], "{s}{d} slot{s} by tile number", .{ if (rn > 0) ", " else "", rd.slots, if (rd.slots == 1) "" else "s" }) catch @as([]const u8, "")).len;
+    if (rd.builder) rn += (std.fmt.bufPrint(rb[rn..], "{s}a tile sequence builder", .{if (rn > 0) ", " else ""}) catch @as([]const u8, "")).len;
+    app.propText("Read by", "{s}", .{if (rn > 0) rb[0..rn] else "nothing yet"}, 4);
+    if (rd.texts > 0) {
+        // The language texts show: the document's, by column title.
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 7 });
+        defer row.deinit();
+        app.propName("Shown");
+        var choice: usize = m.shownColumn(&sh);
+        const names = a.alloc([]const u8, sh.columnCount()) catch return;
+        for (names, 0..) |*nm, k| nm.* = sh.title(k);
+        if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 7 })) app.actV(.setSheetShown, .{ id, choice });
+    }
+    if (m.buildOf(id)) |b| buildSheetProperties(id, sh, b);
     app.keyButton(@src(), "open-it-beside-the-canvas", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+    if (sh.readOnly()) app.keyButton(@src(), "make-an-editable-copy", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
     app.keyButton(@src(), "remove-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
 }
 
@@ -379,28 +366,13 @@ pub fn sheetViewProperties() void {
     if (doc.sheet_sel.row > 0 and dr < sh.dataRows().len) {
         const row_name = sh.key(dr);
         app.propText("Row", "{d}", .{doc.sheet_sel.row + 1}, 9701);
-        if (sh.data) {
-            // A data sheet (fastener sizes, a colour catalogue): its rows
-            // stand on their own, named, linked to nothing.
-            if (row_name.len > 0) app.propText("Name", "{s}", .{row_name}, 9702);
-        } else if (sh.texts) {
-            // A text holder: a caption or a track, held by its ID.
-            const link = links.sheetRowLink(si, dr);
-            if (link) |l| {
-                const what = if (m.trackWithId(l) != null) "track" else "caption";
-                app.propText("Linked to", "{s} {s}", .{ what, m.linkedName(l) orelse row_name }, 9702);
-            } else app.propText("Linked to", "nothing named {s}", .{row_name}, 9702);
-            if (doc.sheet_sel.col > 0 and doc.sheet_sel.col <= sh.columnCount()) {
-                const shown = doc.sheet_sel.col - 1 == @min(sh.shown, sh.columnCount() -| 1);
-                app.propText("Language", "{s}{s}", .{ sh.title(doc.sheet_sel.col - 1), if (shown) " (shown)" else "" }, 9703);
-            }
-        } else if (links.sheetRowKey(si, dr)) |key| {
-            const t = m.tileConst(key);
-            app.propText("Tile", "{s} ({s})", .{ t.designator, doc.state.model.nameOf(m.prototypeOf(key)) }, 9702);
-        } else app.propText("Tile", "none named {s} here", .{row_name}, 9702);
-        if (!sh.texts and !sh.data and doc.sheet_sel.col > 0 and doc.sheet_sel.col <= sh.columnCount()) {
-            const slot = sh.title(doc.sheet_sel.col - 1);
-            app.propText("Slot", "{s}{s}", .{ slot, if (links.sheetCellTarget() == null) " (not on this key)" else "" }, 9703);
+        if (row_name.len > 0) app.propText("Name", "{s}", .{row_name}, 9702);
+        // What reads the row (a binding's key, caption or track).
+        if (links.sheetRowLink(si, dr)) |l| {
+            if (m.tileIndex(l) != null) {
+                const t = m.tileConst(l);
+                app.propText("Read by", "{s} ({s})", .{ t.designator, m.nameOf(m.prototypeOf(l)) }, 9703);
+            } else app.propText("Read by", "{s} {s}", .{ if (m.trackWithId(l) != null) "track" else "caption", m.linkedName(l) orelse "" }, 9703);
         }
     }
     if (doc.sheet_sel.col > 0 and doc.sheet_sel.col <= sh.columnCount() and doc.sheet_sel.row <= sh.dataRows().len) cellColumnProperties(si, if (doc.sheet_sel.row == 0) std.math.maxInt(usize) else dr, doc.sheet_sel.col - 1);

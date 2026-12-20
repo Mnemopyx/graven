@@ -9485,7 +9485,7 @@ fn updateModeStack() void {
 const label_sheets: ui_labels.Sheets = .{ .ctx = undefined, .find = labelSheetFind, .cell = labelSheetCell };
 
 pub fn labelSheetFind(_: *anyopaque, name: []const u8) ?u128 {
-    for (doc.state.model.sheets.items) |sh| if (sh.texts and std.mem.eql(u8, sh.name, name)) return @backingInt(sh.id);
+    for (doc.state.model.sheets.items) |sh| if (std.mem.eql(u8, sh.name, name)) return @backingInt(sh.id);
     return null;
 }
 
@@ -9500,7 +9500,7 @@ fn labelSheetCell(_: *anyopaque, id: u128, row: []const u8, column: ?[]const u8)
         const lang = c[0 .. std.mem.indexOfAny(u8, c, "-_") orelse c.len];
         for (0..sh.columnCount()) |k| if (std.ascii.eqlIgnoreCase(sh.title(k), lang)) break :blk k;
         return null;
-    } else sh.shown;
+    } else doc.state.model.shownColumn(sh);
     for (0..sh.dataRows().len) |ri| if (std.mem.eql(u8, sh.key(ri), row)) return sh.dataCell(ri, col);
     return null;
 }
@@ -13692,11 +13692,11 @@ pub var plink: struct { sketch: usize = 0, object: u32 = 0, param: usize = 0, sh
 /// gets each one's sheet ID (`.none` for a built-in, `builtin` its id).
 fn plinkSheets(ar: std.mem.Allocator, names: *std.ArrayList([]const u8), ids: *std.ArrayList(layout.model.ObjectId), builtins: *std.ArrayList([]const u8)) void {
     const m = &doc.state.model;
-    for (m.sheets.items) |sh| if (sh.data) {
+    for (m.sheets.items) |sh| {
         names.append(ar, sh.name) catch return;
         ids.append(ar, sh.id) catch return;
         builtins.append(ar, "") catch return;
-    };
+    }
     for (layout.datasheets.builtins) |b| {
         if (b.colours) continue;
         const there = for (m.sheets.items) |sh| {
@@ -13778,10 +13778,10 @@ fn paramLinks(it: sketch_session.SkPlace, obj: skl.GroupId, g: *const skl.group.
             if (sids.items[plink.sheet] == .none) {
                 const id = act(.addBuiltinSheet, .{sbuilt.items[plink.sheet]}) catch return;
                 var k: usize = 0;
-                for (m.sheets.items) |sh| if (sh.data) {
+                for (m.sheets.items) |sh| {
                     if (sh.id == id) plink.sheet = k;
                     k += 1;
-                };
+                }
             }
             plink.row = 0;
             plink.column = 0;

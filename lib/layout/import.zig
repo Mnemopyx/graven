@@ -330,7 +330,7 @@ pub fn sheetFromTable(gpa: Allocator, h: *history.History, m: *Model, key: u64, 
     const header = table.rows[0];
     const id = switch (target) {
         .into => |id| id,
-        .new => |n| try h.doMerged(m, key, .addSheet, .{ n.name, n.scope, &[_][]const u8{} }),
+        .new => |n| try h.doMerged(m, key, .addSheet, .{ n.name, &[_][]const u8{} }),
     };
     rep.sheet = id;
     if (m.sheetIndex(id) == null) return error.NoSuchObject;
@@ -385,6 +385,14 @@ pub fn sheetFromTable(gpa: Allocator, h: *history.History, m: *Model, key: u64, 
         }
     }
     rep.rows_matched = seen.count() - rep.rows_added;
+    // A new sheet over keys: the keys its rows name bound to its cells
+    // (the sheet drives nothing itself).
+    switch (target) {
+        .new => |n| if (n.scope != .none) {
+            _ = try h.doMerged(m, key, .bindSheetRows, .{ id, n.scope });
+        },
+        .into => {},
+    }
     return rep;
 }
 
@@ -629,7 +637,7 @@ test "a sheet as CSV reads back as it was" {
     const g = try m.addGrid(.{ .panel = p }, .{ .x = 10, .y = 20 }, .{ .cols = 1, .rows = 1, .pitch_x = 12, .pitch_y = 12 });
     const st = try m.addStamp(.{ .panel = p }, g, .{ .name = "Keys", .prototype = key, .w = 8, .h = 8 });
     _ = try m.addInstance(.{ .panel = p }, g, st, 0, 0);
-    const id = try m.addSheet("Legends", m.panels.items[p].grids.items[g].id, &.{ "top", "g" });
+    const id = try m.addSheet("Legends", &.{ "top", "g" });
     try m.addSheetRow(id, null, "K1");
     try m.addSheetRow(id, null, "R2C3");
     try m.setSheetCell(id, 0, 1, "$x^2$, \"squared\"");

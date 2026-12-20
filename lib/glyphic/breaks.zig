@@ -50,6 +50,7 @@ pub fn candidates(gpa: Allocator, r: *const Resolver) Allocator.Error![]Candidat
     var out: std.ArrayList(Candidate) = .empty;
     errdefer out.deinit(gpa);
     const items = r.e.node(r.e.root).items.items;
+    if (items.len < 2) return out.toOwnedSlice(gpa);
     for (1..items.len) |k| {
         const left = items[k - 1];
         const right = items[k];

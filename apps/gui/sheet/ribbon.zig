@@ -426,7 +426,6 @@ fn editable(_: *const ui.Tile) State {
 fn namesKeys(_: *const ui.Tile) State {
     const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return .{ .shown = false };
     const sh = doc.state.model.sheets.items[si];
-    if (!sh.data) return .{};
     // A worksheet whose rows name keys on a canvas (the HP-15C's legends).
     for (0..sh.dataRows().len) |r| if (links.sheetRowKey(si, r) != null) return .{};
     return .{ .shown = false };

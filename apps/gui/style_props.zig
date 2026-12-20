@@ -996,7 +996,6 @@ fn colourPopup() void {
     // The catalogues: the document's colour sheets, then the built-ins.
     const ar = dvui.currentWindow().arena();
     for (m.sheets.items, 0..) |sh, si| {
-        if (!sh.data) continue;
         const col = for (0..sh.columnCount()) |ci| {
             if (sh.measure(ci).kind == .colour) break ci;
         } else continue;

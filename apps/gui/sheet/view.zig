@@ -290,14 +290,14 @@ fn fitColumn(si: usize, id: layout.model.ObjectId, c: usize, font: dvui.Font) vo
         const shown = if (t[0] == '=') formulaShown(si, r, c, &fb) orelse t else t;
         // Markup as set (one line), else the text as shown.
         var mw: f32 = 0;
-        if (r > 0 and sh.data and t[0] != '=' and (hasMath(t) or hasCommand(t)) and
+        if (r > 0 and t[0] != '=' and (hasMath(t) or hasCommand(t)) and
             drawCellMixed(font, .{ .w = 10_000, .h = font.lineHeight() }, 1, font.lineHeight() * 0.55, layout.Labels.plain_style, t, .black, &mw))
         {
             w = @max(w, mw);
             continue;
         }
         var ub: [256]u8 = undefined;
-        w = @max(w, font.textSize(if (r > 0 and sh.data and t[0] != '=') unescaped(&ub, shown) else shown).w);
+        w = @max(w, font.textSize(if (r > 0 and t[0] != '=') unescaped(&ub, shown) else shown).w);
     }
     if (w == 0) return;
     edit.setStyleKeyed(id, .{ .col = @intCast(c), .cols = 1 }, "width", @max(16, (w + 10) / px_per_pt), .{ "sheet width", @backingInt(id), c });
@@ -701,7 +701,7 @@ pub fn sheetView(v: u8) void {
     }.f;
     const block = select.sheetBlock(sh);
     const many = if (block) |b| b.rows * b.cols > 1 and !(if (sh.mergeAt(b.row, b.col)) |g| std.meta.eql(g, b) else false) else false;
-    const shown_col: ?usize = if (sh.texts and sh.columnCount() > 0) @min(sh.shown, sh.columnCount() - 1) + 1 else null;
+    const shown_col: ?usize = if (doc.state.model.texts_shown.len > 0) doc.state.model.shownColumn(sh) + 1 else null;
     const focus = dvui.themeGet().focus;
 
     // The pointer: choosing, dragging the fill handle, sizing columns and
@@ -1103,7 +1103,7 @@ fn cellContent(si: usize, sh: *const layout.model.LegendSheet, r: usize, c: usiz
     // the markup. A command outside math (\textbf{…}) is set as markup
     // too; an escaped character (\%, \$) is shown without its backslash
     // (`unescaped`, below), the input line and the editor keeping it.
-    if (r > 0 and sh.data and text_in[0] != '=' and (hasMath(text_in) or hasCommand(text_in))) {
+    if (r > 0 and text_in[0] != '=' and (hasMath(text_in) or hasCommand(text_in))) {
         const inner: dvui.Rect.Physical = .{ .x = cr.x + 4 * s, .y = cr.y, .w = @max(0, cr.w - 8 * s), .h = cr.h };
         const prev = dvui.clip(cr);
         defer dvui.clipSet(prev);
@@ -1112,7 +1112,7 @@ fn cellContent(si: usize, sh: *const layout.model.LegendSheet, r: usize, c: usiz
         if (drawCellMixed(font, inner, s, cell_font.lineHeight() * 0.55 * s, layout.Labels.plain_style, text_in, ink, null)) return;
     }
     var ub: [256]u8 = undefined;
-    const text = if (r > 0 and sh.data and text_in[0] != '=') unescaped(&ub, text_in) else text_in;
+    const text = if (r > 0 and text_in[0] != '=') unescaped(&ub, text_in) else text_in;
     if (sh.valueCell(r, c)) {
         const ms = sh.gridFormat(c);
         const ok = if (ms.kind == .reference) (c == 0 or r == 0 or !doc.state.model.cellBroken(si, r - 1, c - 1)) else ms.accepts(text);
@@ -1139,16 +1139,15 @@ fn cellContent(si: usize, sh: *const layout.model.LegendSheet, r: usize, c: usiz
         drawText(font, t, cr, s, gx(look.al, if (right) 1 else 0), cr, if (ok and !fault) ink else app.colors.overflow);
         return;
     }
-    // A legend's markup, set as the canvas sets it (not a title, a name or
-    // a data sheet's text).
-    if (r > 0 and c > 0 and !sh.data) {
+    // A markup cell, set as the canvas sets it (not a title or a name).
+    if (r > 0 and c > 0) {
         const inner: dvui.Rect.Physical = .{ .x = cr.x + 4 * s, .y = cr.y, .w = @max(0, cr.w - 8 * s), .h = cr.h };
         const prev = dvui.clip(cr);
         defer dvui.clipSet(prev);
         if (drawCellMarkup(inner, 0, cell_font.lineHeight() * 0.55 * s, sheetCellStyle(si, r - 1, c), text, ink)) return;
     }
     var hb: [96]u8 = undefined;
-    const is_shown = r == 0 and sh.texts and sh.columnCount() > 0 and c == @min(sh.shown, sh.columnCount() - 1) + 1;
+    const is_shown = r == 0 and doc.state.model.texts_shown.len > 0 and sh.columnCount() > 0 and c == doc.state.model.shownColumn(sh) + 1 and c > 1;
     const label = if (is_shown) std.fmt.bufPrint(&hb, "{s} \u{2022} shown", .{text}) catch text else text;
     if (geo) |g| return spill(font, label, cr, s, look, ink, sh, r, c, g, scroll, ox, oy, c_last);
     drawText(font, label, cr, s, gx(look.al, 0), cr, ink);
@@ -1210,7 +1209,7 @@ fn sheetCellStyle(si: usize, row: usize, col: usize) layout.model.StyleId {
     const m = &doc.state.model;
     const sh = m.sheets.items[si];
     const link = links.sheetRowLink(si, row) orelse return .none;
-    if (sh.texts) {
+    if (m.tileIndex(link) == null) {
         for (m.sketches.items) |it| for (it.captions.items) |sc| if (sc.id == link) return sc.style;
         if (m.trackWithId(link)) |t| return m.regionsIn(t.parent)[t.region].style orelse .none;
         return .none;

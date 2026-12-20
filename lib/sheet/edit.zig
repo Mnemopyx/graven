@@ -172,7 +172,7 @@ test "sheet edits: random edits undone by their inverses, back through each stat
     var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena_state.deinit();
     const al = arena_state.allocator();
-    var sh: Sheet = .{ .id = @enumFromInt(1), .name = "Data", .scope = .none, .data = true };
+    var sh: Sheet = .{ .id = @enumFromInt(1), .name = "Data" };
     try sh.growTo(al, 4, 3);
     var prng = std.Random.DefaultPrng.init(42);
     const rnd = prng.random();

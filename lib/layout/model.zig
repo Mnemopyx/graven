@@ -4205,6 +4205,10 @@ pub const Model = struct {
     bindings: std.ArrayList(Binding) = .empty,
     /// Pieces made from sheets' rows, the sheet named by ID (`Generator`).
     generators: std.ArrayList(Generator) = .empty,
+    /// The language texts bound to sheets show, by their column's title
+    /// ("": each sheet's first, the default): `setSheetShown`, and the
+    /// interface's labels where no column is named.
+    texts_shown: []const u8 = "",
     /// The process profiles its panels are made with (see `process`).
     processes: std.ArrayList(Process) = .empty,
     /// The materials its plans make parts of (see `manufacture`).
@@ -9313,32 +9317,17 @@ pub const Model = struct {
     /// first sheet's whose row's key is `t`, or has `t` beside it, with a
     /// column of that name.
     pub fn sheetCellOf(m: *const Model, t: TileId, slot: []const u8) ?struct { sheet: usize, row: usize, col: usize } {
-        const al = m.arena.child_allocator;
-        var near: std.ArrayList(TileId) = .empty;
-        defer near.deinit(al);
-        for (m.sheets.items, 0..) |sh, si| {
-            if (sh.texts or sh.data) continue;
-            const col = for (0..sh.columnCount()) |k| { const c = sh.titleCell(k);
-                if (LegendSheet.titleIs(c.text(), slot)) break k;
-            } else continue;
-            if (m.buildOf(sh.id) != null) {
-                // A piece it made: its row's cell.
-                const made = m.tileConst(t).made orelse continue;
-                if (made.sheet != sh.id) continue;
-                for (sh.dataRows(), 0..) |row, ri| if (row.id == made.row) {
-                    if (col >= sh.columnCount()) return null;
-                    return .{ .sheet = si, .row = ri, .col = col };
-                };
-                continue;
-            }
-            for (0..sh.dataRows().len) |ri| {
-                const key = (m.sheetRowLink(al, sh, ri) catch return null) orelse continue;
-                if (m.tileIndex(key) == null) continue;
-                near.clearRetainingCapacity();
-                m.companions(al, key, &near) catch return null;
-                if (std.mem.indexOfScalar(TileId, near.items, t) != null) return .{ .sheet = si, .row = ri, .col = col };
-            }
-        }
+        // A piece a builder made: its row's cell in the column of that
+        // name (Mnemopyx, 2026-12-20: sheets drive nothing themselves;
+        // what reads them does).
+        const made = m.tileConst(t).made orelse return null;
+        if (m.generatorOf(made.sheet) == null) return null;
+        const si = m.sheetIndex(made.sheet) orelse return null;
+        const sh = m.sheets.items[si];
+        const col = for (0..sh.columnCount()) |k| {
+            if (LegendSheet.titleIs(sh.titleCell(k).text(), slot)) break k;
+        } else return null;
+        for (sh.dataRows(), 0..) |row, ri| if (row.id == made.row) return .{ .sheet = si, .row = ri, .col = col };
         return null;
     }
 
@@ -9407,52 +9396,6 @@ pub const Model = struct {
             if (r.caption == id) try m.setName(r.id, owned);
         };
         m.revision += 1;
-    }
-
-    /// The object a sheet's row names, looked up by `name`: a key in its
-    /// scope; for a text sheet, a caption, else a track, of that name.
-    fn sheetLookup(m: *const Model, al: Allocator, sh: *const LegendSheet, name: []const u8) Allocator.Error!?ObjectId {
-        if (sh.data or m.buildOf(sh.id) != null) return null;
-        if (!sh.texts) return m.keyInScope(al, sh.scope, name);
-        for (m.sketches.items) |it| for (it.captions.items) |sc| if (std.mem.eql(u8, sc.name, name)) return sc.id;
-        for (0..m.parentCount()) |k| for (m.regionsIn(m.parentAt(k))) |r| {
-            if (r.caption == .none and std.mem.eql(u8, m.nameOf(r), name)) return r.id;
-        };
-        return null;
-    }
-
-    /// What row `row` of sheet `sh` is linked to: its held ID while that
-    /// object is there, else what its name finds (the link being made).
-    pub fn sheetRowLink(m: *const Model, al: Allocator, sh: *const LegendSheet, ri: usize) Allocator.Error!?ObjectId {
-        const row = &sh.dataRows()[ri];
-        if (m.buildOf(sh.id) != null) {
-            // A build sheet's row: the first piece it made.
-            for (m.tiles.items) |t| if (!t.removed) if (t.made) |made| if (made.sheet == sh.id and made.row == row.id and made.copy == 0) return t.id;
-            return null;
-        }
-        if (m.linkedName(row.target) != null) return row.target;
-        return m.sheetLookup(al, sh, sh.key(ri));
-    }
-
-    /// Makes and keeps every sheet row's link: a row not yet linked (or
-    /// whose object is gone) is linked by its name; a linked row takes
-    /// its object's name, renamed since. Run first in `syncSheets`.
-    fn linkSheetRows(m: *Model) Error!void {
-        const al = m.arena.child_allocator;
-        for (m.sheets.items) |sh| for (sh.dataRows(), 0..) |*row, ri| {
-            if (m.buildOf(sh.id) != null) continue;
-            if (m.linkedName(row.target)) |name| {
-                if (!std.mem.eql(u8, name, sh.key(ri))) {
-                    try sh.setKey(m.a(), ri, try m.a().dupe(u8, name));
-                    m.revision += 1;
-                }
-                continue;
-            }
-            if (try m.sheetLookup(al, sh, sh.key(ri))) |id| if (id != row.target) {
-                row.target = id;
-                m.revision += 1;
-            };
-        };
     }
 
     /// Shows every sketch's captions in its sketch panels: in each, a
@@ -9725,61 +9668,25 @@ pub const Model = struct {
         return false;
     }
 
-    /// Writes each text sheet's cells into its text holders: for each
-    /// row, the track it is linked to (a caption's base, for a caption)
-    /// gets the cell of the column shown, or the default when that
-    /// is empty. A holder edited since (its text not what was last
-    /// written) puts its text into that cell first: the sheet and the
-    /// text holders are one text, edited in either.
-    pub fn syncTextSheets(m: *Model) Error!void {
-        const al = m.arena.child_allocator;
-        for (m.sheets.items) |sh| {
-            if (!sh.texts) continue;
-            for (sh.dataRows(), 0..) |*row, ri| {
-                // Its holder, by the ID it is linked to: a caption's base
-                // (its uses follow it), or a track.
-                const link = row.target;
-                if (m.linkedName(link) == null) continue;
-                for (0..m.parentCount()) |k| {
-                    const pi = m.parentAt(k);
-                    for (m.regionsIn(pi)) |*r| {
-                        if (!(r.id == link or (r.caption == link and !m.isCaptionCopy(r)))) continue;
-                        // A dial's label is its dial's sheet column's.
-                        if (r.dial != .none) continue;
-                        const fi = m.flowIndex(r.flow) orelse continue;
-                        const f = m.flows.items[fi];
-                        const now = try itemsText(al, f.items.items);
-                        defer al.free(now);
-                        const col = @min(sh.shown, sh.columnCount() -| 1);
-                        if (r.sheet_copy) |last| if (!std.mem.eql(u8, now, last)) {
-                            // Edited in the track: into the cell shown.
-                            try sh.setDataCell(m.a(), ri, col, try m.a().dupe(u8, now));
-                        };
-                        const cell = sh.dataCell(ri, col);
-                        const text = if (cell.len == 0) sh.dataCell(ri, 0) else cell;
-                        if (!std.mem.eql(u8, now, text)) try m.setItemsText(&f.items, if (r.style) |st| st else f.style, text);
-                        if (r.sheet_copy == null or !std.mem.eql(u8, r.sheet_copy.?, text)) r.sheet_copy = try m.a().dupe(u8, text);
-                    }
-                }
-            }
-        }
-    }
-
     /// A text sheet named `name`: a row for each caption (by its name),
     /// its default text what the caption's base shows now, and a column
     /// for each of `languages` after the default. Returns its ID.
     pub fn makeTextSheet(m: *Model, name: []const u8, languages: []const []const u8) Error!ObjectId {
         const al = m.arena.child_allocator;
-        var sh: LegendSheet = .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .scope = .none, .texts = true };
+        var sh: LegendSheet = .{ .id = m.newId(), .name = try m.a().dupe(u8, name) };
         try sh.setTitle(m.a(), 0, "Default");
         for (languages, 1..) |l, k| try sh.setTitle(m.a(), k, try m.a().dupe(u8, l));
         for (m.sketches.items) |it| for (it.captions.items) |sc| {
             const base = m.regionWithId(sc.base);
             const text = if (base) |b| if (m.flowIndex(b.flow)) |fi| try itemsText(al, m.flows.items[fi].items.items) else try al.alloc(u8, 0) else try al.alloc(u8, 0);
             defer al.free(text);
-            try sh.appendRow(m.a(), .{ .target = sc.id }, &.{ try m.a().dupe(u8, sc.name), try m.a().dupe(u8, text) });
+            try sh.appendRow(m.a(), .{ .legacy_target = sc.id }, &.{ try m.a().dupe(u8, sc.name), try m.a().dupe(u8, text) });
         };
         _ = try m.adopt("sheets", sh);
+        try m.syncSheets();
+        // Each caption bound to its row (the sheet itself drives
+        // nothing: Mnemopyx, 2026-12-20).
+        _ = try m.bindTextRows(sh.id, m.shownColumn(m.sheets.items[m.sheetIndex(sh.id).?]));
         m.revision += 1;
         try m.syncSheets();
         return sh.id;
@@ -9791,7 +9698,7 @@ pub const Model = struct {
     /// the document stand on their own: the interface's labels are such
     /// rows, named by element ids (the GUI's `labels.zig`). Returns its ID.
     pub fn makeRowsSheet(m: *Model, name: []const u8, languages: []const []const u8, rows: []const []const u8) Error!ObjectId {
-        var sh: LegendSheet = .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .scope = .none, .texts = true };
+        var sh: LegendSheet = .{ .id = m.newId(), .name = try m.a().dupe(u8, name) };
         try sh.setTitle(m.a(), 0, "Default");
         for (languages, 1..) |l, k| try sh.setTitle(m.a(), k, try m.a().dupe(u8, l));
         var i: usize = 0;
@@ -9808,8 +9715,10 @@ pub const Model = struct {
     /// default).
     pub fn setSheetShown(m: *Model, id: ObjectId, col: usize) Error!void {
         const sh = try m.sheetById(id);
-        if (!sh.texts or col >= sh.columnCount()) return error.NoSuchItem;
-        sh.shown = col;
+        if (col >= sh.columnCount()) return error.NoSuchItem;
+        // The language shown is the document's, by its column's title
+        // ("" for the default).
+        m.texts_shown = if (col == 0) "" else try m.a().dupe(u8, sh.title(col));
         // Its holders bound to its cells (`textsToBindings`): to the
         // column now shown.
         for (m.bindings.items, 0..) |*b, k| {
@@ -9818,7 +9727,7 @@ pub const Model = struct {
             if (bc.sheet != id or bc.row == 0) continue;
             const ri = bc.row - 1;
             if (ri >= sh.dataRows().len) continue;
-            const want = textShownCol(sh, ri);
+            const want = textShownCol(sh, ri, col);
             if (bc.col == want) continue;
             b.formula = .{ .source = try m.cellFormula(sh.name, bc.row, want) };
             b.applied = null;
@@ -9868,13 +9777,11 @@ pub const Model = struct {
         // Text sheets' cells in their text holders (a caption's base
         // among them), then a sketch's captions in its uses: content
         // driven from elsewhere, as a sheet's cells drive slots.
-        try m.linkSheetRows();
         try m.syncSheetRefs();
         try m.syncBuildSheets();
         try m.syncParamLinks();
         try m.syncBindings();
         try m.syncSketchCells();
-        try m.syncTextSheets();
         try m.syncCaptions();
         try m.syncDials();
         try m.syncGridFills();
@@ -9918,25 +9825,6 @@ pub const Model = struct {
                     if (!std.mem.eql(u8, now, cell.text)) try m.writeDrivenSlot(t.id, tt.id, cell.text);
                 };
             };
-        }
-        for (m.sheets.items, 0..) |sh, si| {
-            if (sh.texts or sh.data or m.buildOf(sh.id) != null) continue;
-            for (sh.dataRows(), 0..) |row, ri| {
-                // Its key, by the ID it is linked to.
-                const key = row.target;
-                if (m.tileIndex(key) == null or m.linkedName(key) == null) continue;
-                near.clearRetainingCapacity();
-                try m.companions(al, key, &near);
-                for (0..sh.columnCount()) |ci| { const col = sh.titleCell(ci);
-                    for (near.items) |t| {
-                        const track = m.tileTrackNamed(t, col.text()) orelse continue;
-                        if (m.tileTrackOf(t, track).?.sequence != null) continue;
-                        const gop = try done.getOrPut(al, .{ @backingInt(t), @backingInt(track) });
-                        if (gop.found_existing) continue;
-                        try wants.append(al, .{ .tile = @backingInt(t), .track = @backingInt(track), .sheet = si, .row = @intCast(ri + 1), .col = @intCast(ci + 1) });
-                    }
-                }
-            }
         }
         try m.syncSequenceSlots(&wants);
         try m.linkSlots(wants.items);
@@ -10612,6 +10500,28 @@ pub const Model = struct {
         return @enumFromInt(t);
     }
 
+    /// What reads sheet `id` (Mnemopyx, 2026-12-20: a sheet drives
+    /// nothing itself; cells and ranges are referenced from outside):
+    /// bindings (slots and parameters; texts: tracks and captions), slots
+    /// reading a cell by their tile's number, and a tile sequence builder.
+    pub const SheetReaders = struct { bindings: usize = 0, texts: usize = 0, slots: usize = 0, builder: bool = false };
+
+    pub fn readersOf(m: *const Model, id: ObjectId) SheetReaders {
+        var r: SheetReaders = .{ .builder = m.generatorOf(id) != null };
+        if (m.sheetCalc()) |c| for (c.bound.items, 0..) |bd, k| {
+            if (k >= m.bindings.items.len) break;
+            const f = bd.formula orelse continue;
+            for (f.targets) |tg| if (tg.kind != .dead and tg.sheet_id == id) {
+                if (m.bindings.items[k].target == .track) r.texts += 1 else r.bindings += 1;
+                break;
+            };
+        };
+        for (m.prototypes.items) |p| for (p.tracks) |tt| if (tt.sequence) |sq| {
+            if (sq.sheet == id) r.slots += 1;
+        };
+        return r;
+    }
+
     /// The tile sequence builder reading sheet `id` (the part's own, or a
     /// workbook's by its own ID), if one does: tiles made from its rows
     /// (Mnemopyx, 2026-12-20: "there are no build sheets or legend sheets,
@@ -10671,7 +10581,7 @@ pub const Model = struct {
     pub fn addBuildSheet(m: *Model, name: []const u8, prototype: PrototypeId, into: ObjectId) Error!ObjectId {
         if (m.protoIndex(prototype) == null) return error.NoSuchPrototype;
         if (m.flowIndex(into) == null) return error.NoSuchObject;
-        var sh: LegendSheet = .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .scope = .none };
+        var sh: LegendSheet = .{ .id = m.newId(), .name = try m.a().dupe(u8, name) };
         const back_tracks: []const TileTrack = if (m.proto(prototype).back != .none and m.protoIndex(m.proto(prototype).back) != null) m.proto(m.proto(prototype).back).tracks else &.{};
         for ([_][]const TileTrack{ m.proto(prototype).tracks, back_tracks }) |list| for (list) |tt| {
             if (tt.text.len > 0) continue;
@@ -10708,7 +10618,7 @@ pub const Model = struct {
     /// `flow` (both `.none`: it stops, see `stopBuildSheet`).
     pub fn setSheetBuild(m: *Model, id: ObjectId, prototype: PrototypeId, into: ObjectId) Error!void {
         const sh = try m.sheetById(id);
-        if (sh.readOnly() or sh.texts or sh.data) return error.Sealed;
+        if (sh.readOnly()) return error.Sealed;
         if (prototype == .none and into == .none) return m.stopBuildSheet(id);
         if (m.protoIndex(prototype) == null) return error.NoSuchPrototype;
         if (m.flowIndex(into) == null) return error.NoSuchObject;
@@ -10716,7 +10626,6 @@ pub const Model = struct {
             g.build.prototype = prototype;
             g.build.flow = into;
         } else try m.generators.append(m.a(), .{ .id = m.newId(), .sheet = id, .build = .{ .prototype = prototype, .flow = into } });
-        sh.scope = .none;
         try m.syncSheets();
         m.revision += 1;
     }
@@ -10773,23 +10682,21 @@ pub const Model = struct {
         m.revision += 1;
     }
 
-    /// A new legend sheet named `name` over scope `scope` (a grid's, a
-    /// track's or a panel's ID), with columns for the slots `columns` and
-    /// no rows. Returns its ID.
-    pub fn addSheet(m: *Model, name: []const u8, scope: ObjectId, columns: []const []const u8) Error!ObjectId {
-        if (!m.isScope(scope)) return error.NoSuchObject;
-        var sh: LegendSheet = .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .scope = scope };
+    /// A new sheet named `name` with columns titled `columns` and no rows.
+    /// Returns its ID.
+    pub fn addSheet(m: *Model, name: []const u8, columns: []const []const u8) Error!ObjectId {
+        var sh: LegendSheet = .{ .id = m.newId(), .name = try m.a().dupe(u8, name) };
         for (columns) |c| try sh.addColumn(m.a(), try m.a().dupe(u8, c), .{});
         _ = try m.adopt("sheets", sh);
         m.revision += 1;
         return sh.id;
     }
 
-    /// A legend sheet for the keys in scope `scope`, holding what their
-    /// slots hold now (nothing changes on them): a row for each key, by
-    /// its name, and a column for each slot name its keys and the tiles
-    /// beside them have, in their prototypes' order. Named `name`.
-    /// Returns its ID.
+    /// A sheet of the legends of the keys in scope `scope`, holding what
+    /// their slots hold now (nothing changes on them): a row for each
+    /// key, by its name, and a column for each slot name its keys and the
+    /// tiles beside them have, in their prototypes' order, each slot then
+    /// bound to its cell. Named `name`. Returns its ID.
     pub fn makeSheet(m: *Model, name: []const u8, scope: ObjectId) Error!ObjectId {
         if (!m.isScope(scope)) return error.NoSuchObject;
         const al = m.arena.child_allocator;
@@ -10809,10 +10716,10 @@ pub const Model = struct {
                 } else try cols.append(al, tt.name);
             };
         }
-        const id = try m.addSheet(name, scope, cols.items);
+        const id = try m.addSheet(name, cols.items);
         const sh = m.sheets.items[m.sheetIndex(id).?];
         for (keys.items) |k| {
-            try sh.appendRow(m.a(), .{ .target = k }, &.{try m.a().dupe(u8, m.tileConst(k).designator)});
+            try sh.appendRow(m.a(), .{ .legacy_target = k }, &.{try m.a().dupe(u8, m.tileConst(k).designator)});
             const ri = sh.dataRows().len - 1;
             near.clearRetainingCapacity();
             try m.companions(al, k, &near);
@@ -10828,31 +10735,49 @@ pub const Model = struct {
                 try sh.setDataCell(m.a(), ri, _ci, text);
             }
         }
+        // Each key's slots (and those beside it) bound to its row's cells:
+        // the sheet drives nothing itself (Mnemopyx, 2026-12-20).
+        _ = try m.bindKeyRows(id);
         try m.syncSheets();
         return id;
     }
 
-    /// Legend sheet `id` made a plain sheet whose cells keys' slots are
-    /// bound to (the FreeCAD way, Mnemopyx 2026-12-13): each row's key,
-    /// and the tiles beside it, hold `=Sheet.C4` on each slot a column
-    /// names (a binding per tile, `BindTarget.tile_slot`), so the cell
-    /// still drives the slot and typing on the slot edits the cell. The
-    /// sheet then drives nothing itself (`data`, no scope, rows linked to
-    /// nothing). Returns how many bindings it made.
-    pub fn legendToBindings(m: *Model, id: ObjectId) Error!usize {
+    /// Binds the slots of the keys in scope `scope` whose names sheet
+    /// `id`'s rows hold (and the tiles beside each) to those rows' cells,
+    /// column by slot name (see `bindKeyRows`): what a legend sheet's rows
+    /// did, made bindings (Mnemopyx, 2026-12-20: sheets drive nothing
+    /// themselves). Returns how many it made.
+    pub fn bindSheetRows(m: *Model, id: ObjectId, scope: ObjectId) Error!usize {
+        if (!m.isScope(scope)) return error.NoSuchObject;
         const si = m.sheetIndex(id) orelse return error.NoSuchObject;
         const al = m.arena.child_allocator;
-        {
-            const sh = m.sheets.items[si];
-            if (sh.texts or sh.data or m.buildOf(sh.id) != null or sh.builtin.len > 0) return 0;
+        const sh = m.sheets.items[si];
+        for (sh.grid.items[1..], 0..) |*r, ri| {
+            if (try m.keyInScope(al, scope, sh.key(ri))) |k| r.legacy_target = k;
         }
+        const made = try m.bindKeyRows(id);
+        try m.syncSheets();
+        return made;
+    }
+
+    /// Each row of sheet `id` linked to a key (`SheetRow.legacy_target`:
+    /// set as a sheet of legends is made, or read from a file from before
+    /// 20 Dec): the key's slots, and those of the tiles beside it, bound
+    /// to the row's cells in the column of their name (the FreeCAD way,
+    /// Mnemopyx 2026-12-13): a binding per tile (`BindTarget.tile_slot`)
+    /// holding `=Sheet.C4`, so the cell drives the slot and typing on the
+    /// slot edits the cell. The links are then let go. Returns how many
+    /// bindings it made. No sync.
+    fn bindKeyRows(m: *Model, id: ObjectId) Error!usize {
+        const si = m.sheetIndex(id) orelse return error.NoSuchObject;
+        const al = m.arena.child_allocator;
         var near: std.ArrayList(TileId) = .empty;
         defer near.deinit(al);
         var made: usize = 0;
         const rows = m.sheets.items[si].dataRows().len;
         for (0..rows) |ri| {
             const sh = m.sheets.items[si];
-            const key = sh.dataRows()[ri].target;
+            const key = sh.dataRows()[ri].legacy_target;
             if (m.tileIndex(key) == null or m.tileConst(key).removed) continue;
             near.clearRetainingCapacity();
             try m.companions(al, key, &near);
@@ -10868,12 +10793,8 @@ pub const Model = struct {
                 }
             }
         }
-        const sh = m.sheets.items[si];
-        sh.data = true;
-        sh.scope = .none;
-        for (sh.grid.items) |*r| r.target = .none;
+        for (m.sheets.items[si].grid.items) |*r| r.legacy_target = .none;
         m.revision += 1;
-        try m.syncSheets();
         return made;
     }
 
@@ -10889,38 +10810,60 @@ pub const Model = struct {
         return text.items;
     }
 
-    /// The grid column a text sheet's row `ri` shows: its shown column's
-    /// cell, or the default's where that is empty.
-    fn textShownCol(sh: *const LegendSheet, ri: usize) usize {
-        const col = @min(sh.shown, sh.columnCount() -| 1);
+    /// The grid column text row `ri` of `sh` shows: column `col`'s cell
+    /// (0: the default), or the default's where that is empty.
+    fn textShownCol(sh: *const LegendSheet, ri: usize, col_in: usize) usize {
+        const col = @min(col_in, sh.columnCount() -| 1);
         return 1 + (if (sh.dataCell(ri, col).len == 0) 0 else col);
     }
 
-    /// Text sheet `id` made bindings: each row's holder (a track, or a
-    /// caption's base, whose uses follow it) holds `=Texts.C4`, its row's
-    /// cell in the column shown (the default's where that is empty); the
-    /// rows then link to nothing. Choosing another column
-    /// (`setSheetShown`) binds them again. Returns how many it made.
-    pub fn textsToBindings(m: *Model, id: ObjectId) Error!usize {
+    /// The column of sheet `sh` whose title is the language the document
+    /// shows (`texts_shown`), else 0 (the default).
+    pub fn shownColumn(m: *const Model, sh: *const LegendSheet) usize {
+        if (m.texts_shown.len == 0) return 0;
+        for (0..sh.columnCount()) |k| if (std.ascii.eqlIgnoreCase(sh.title(k), m.texts_shown)) return k;
+        return 0;
+    }
+
+    /// Each row of sheet `id` linked to a text holder (a track, or a
+    /// caption, whose base its uses follow: `SheetRow.legacy_target`, set
+    /// as a text sheet is made or read from a file from before 20 Dec)
+    /// made a binding: the holder holds `=Texts.C4`, its row's cell in
+    /// column `col` (the default's where that is empty). Choosing another
+    /// column (`setSheetShown`) binds them again. The links are then let
+    /// go. Returns how many it made. No sync.
+    fn bindTextRows(m: *Model, id: ObjectId, col: usize) Error!usize {
         const si = m.sheetIndex(id) orelse return error.NoSuchObject;
-        if (!m.sheets.items[si].texts) return 0;
         var made: usize = 0;
         const rows = m.sheets.items[si].dataRows().len;
         for (0..rows) |ri| {
             const sh = m.sheets.items[si];
-            const link = sh.dataRows()[ri].target;
+            const link = sh.dataRows()[ri].legacy_target;
             if (link == .none or m.linkedName(link) == null) continue;
             const found = m.textHolder(link) orelse continue;
             const target: BindTarget = .{ .track = found };
             if (m.bindingOf(target) != null) continue;
-            const text = try m.cellFormula(sh.name, ri + 1, textShownCol(sh, ri));
+            const text = try m.cellFormula(sh.name, ri + 1, textShownCol(sh, ri, col));
             try m.bindings.append(m.a(), .{ .id = m.newId(), .target = target, .formula = .{ .source = text } });
             made += 1;
         }
-        for (m.sheets.items[si].grid.items) |*r| r.target = .none;
+        for (m.sheets.items[si].grid.items) |*r| r.legacy_target = .none;
         m.revision += 1;
-        try m.syncSheets();
         return made;
+    }
+
+    /// What a file from before 20 Dec held of its sheets as legend and
+    /// text sheets (`LegendSheet.legacy`, `SheetRow.legacy_target`) made
+    /// bindings, as reading the file ends.
+    pub fn upgradeSheetLinks(m: *Model) Error!void {
+        for (m.sheets.items) |sh| {
+            const lg = sh.legacy;
+            sh.legacy = .{};
+            if (lg.texts) {
+                if (lg.shown > 0 and lg.shown < sh.columnCount() and m.texts_shown.len == 0) m.texts_shown = try m.a().dupe(u8, sh.title(lg.shown));
+                if (try m.bindTextRows(sh.id, lg.shown) > 0) m.upgraded = true;
+            } else if (try m.bindKeyRows(sh.id) > 0) m.upgraded = true;
+        }
     }
 
     /// The track a text sheet's row linked to `link` writes: that track,
@@ -10944,12 +10887,9 @@ pub const Model = struct {
         if (sh.readOnly()) return error.Sealed;
         if (row >= sh.dataRows().len or col > sh.columnCount()) return error.NoSuchItem;
         if (col == 0) {
-            // The name: the object it is linked to is renamed with it
-            // (a row not yet linked looks its new name up).
+            // The name: parameters reading the row by it follow (a
+            // builder's pieces take the new name as they sync).
             if (std.mem.eql(u8, sh.key(row), text)) return;
-            const al = m.arena.child_allocator;
-            // A build sheet's pieces take the new name as they sync.
-            if (m.buildOf(sh.id) == null) if (try m.sheetRowLink(al, sh, row)) |t| try m.renameLinked(t, text);
             for (m.param_links.items) |*l| if (l.sheet == id and std.mem.eql(u8, l.row, sh.key(row))) {
                 l.row = try m.a().dupe(u8, text);
             };
@@ -10983,32 +10923,14 @@ pub const Model = struct {
         m.revision += 1;
     }
 
-    /// Adds a column for slot `slot` to sheet `id` at `at` (null: last),
-    /// each row's cell holding what its key's slot holds now.
-    pub fn addSheetColumn(m: *Model, id: ObjectId, at: ?usize, slot: []const u8) Error!void {
+    /// Adds a column titled `title` to sheet `id` at `at` (null: last),
+    /// its cells empty.
+    pub fn addSheetColumn(m: *Model, id: ObjectId, at: ?usize, title: []const u8) Error!void {
         const si = m.sheetIndex(id) orelse return error.NoSuchObject;
-        const al = m.arena.child_allocator;
         const sh = m.sheets.items[si];
         if (sh.readOnly()) return error.Sealed;
         const k = @min(at orelse sh.columnCount(), sh.columnCount());
-        try sh.insertColumn(m.a(), k, try m.a().dupe(u8, slot), .{});
-        var near: std.ArrayList(TileId) = .empty;
-        defer near.deinit(al);
-        for (0..sh.dataRows().len) |ri| {
-            var text: []const u8 = "";
-            if (try m.keyInScope(al, sh.scope, sh.key(ri))) |key| {
-                near.clearRetainingCapacity();
-                try m.companions(al, key, &near);
-                for (near.items) |t| if (m.tileTrackNamed(t, slot)) |track| {
-                    const got = try m.tileTrackText(m.a(), t, track);
-                    if (got.len > 0) {
-                        text = got;
-                        break;
-                    }
-                };
-            }
-            try sh.setDataCell(m.a(), ri, k, text);
-        }
+        try sh.insertColumn(m.a(), k, try m.a().dupe(u8, title), .{});
         try m.syncSheets();
         m.revision += 1;
     }
@@ -11054,7 +10976,7 @@ pub const Model = struct {
     /// names (column A) and titles (row 1) too: a formula names a cell by
     /// its address (`B2`) until they are filled in (`R1.Qty`).
     pub fn addWorksheet(m: *Model, name: []const u8, cols: usize, rows: usize) Error!ObjectId {
-        var sh: LegendSheet = .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .scope = .none, .data = true };
+        var sh: LegendSheet = .{ .id = m.newId(), .name = try m.a().dupe(u8, name) };
         // Column A (the names) and row 1 (the titles) start empty, like
         // every other cell, and every column general: a spreadsheet's
         // (the owner, 2026-12-11).
@@ -11098,7 +11020,7 @@ pub const Model = struct {
         while (for (m.sheets.items) |o| {
             if (std.mem.eql(u8, o.name, unique)) break true;
         } else false) : (k += 1) unique = try std.fmt.allocPrint(m.a(), "{s}{d}", .{ base, k });
-        var sh: LegendSheet = .{ .id = m.newId(), .name = unique, .scope = .none, .data = true };
+        var sh: LegendSheet = .{ .id = m.newId(), .name = unique };
         for (0..@max(cols, 2) - 1) |_| try sh.addColumn(m.a(), "", .{ .kind = .general });
         try sh.ensureTitles(m.a());
         try sh.setGridCell(m.a(), 0, 0, "");
@@ -11251,8 +11173,6 @@ pub const Model = struct {
         var sh: LegendSheet = .{
             .id = m.newId(),
             .name = try m.a().dupe(u8, b.name),
-            .scope = .none,
-            .data = true,
             .builtin = try m.a().dupe(u8, b.id),
             .builtin_version = b.version,
         };
@@ -11278,7 +11198,7 @@ pub const Model = struct {
         while (for (m.sheets.items) |o| {
             if (std.mem.eql(u8, o.name, unique)) break true;
         } else false) : (k += 1) unique = try std.fmt.allocPrint(m.a(), "{s}{d}", .{ base, k });
-        var sh: LegendSheet = .{ .id = m.newId(), .name = unique, .scope = .none, .data = true };
+        var sh: LegendSheet = .{ .id = m.newId(), .name = unique };
         try m.fillSheet(&sh, &t);
         if (source.len > 0) try sh.sources.append(m.a(), .{ .uri = try m.a().dupe(u8, source) });
         _ = try m.adopt("sheets", sh);
@@ -11307,7 +11227,7 @@ pub const Model = struct {
         while (for (m.sheets.items) |o| {
             if (std.mem.eql(u8, o.name, unique)) break true;
         } else false) : (k += 1) unique = try std.fmt.allocPrint(m.a(), "{s}{d}", .{ base, k });
-        var sh: LegendSheet = .{ .id = m.newId(), .name = unique, .scope = .none, .data = true };
+        var sh: LegendSheet = .{ .id = m.newId(), .name = unique };
         try m.fillSheet(&sh, &t);
         _ = try m.adopt("sheets", sh);
         m.revision += 1;
@@ -11319,7 +11239,7 @@ pub const Model = struct {
     /// Returns its ID.
     pub fn copySheet(m: *Model, id: ObjectId, name: []const u8) Error!ObjectId {
         const from = m.sheets.items[m.sheetIndex(id) orelse return error.NoSuchObject].*;
-        var sh: LegendSheet = .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .scope = from.scope, .texts = from.texts, .data = from.data, .shown = from.shown };
+        var sh: LegendSheet = .{ .id = m.newId(), .name = try m.a().dupe(u8, name) };
         // Whole cells: all they hold. Its rows, columns and contents get
         // new IDs: a copy is new.
         for (from.grid.items) |_| try sh.grid.append(m.a(), .{});
@@ -11968,47 +11888,19 @@ pub const Model = struct {
             }
             return;
         }
-        if (sh.data) {
-            // A data sheet: columns of measurements whose cells do not
-            // read as one; its rows stand on their own.
-            for (0..sh.columnCount()) |ci| {
-                const cm = sh.measure(ci);
-                if (cm.kind == .markup) continue;
-                for (0..sh.dataRows().len) |ri| {
-                    const text = sh.dataCell(ri, ci);
-                    if (!cm.accepts(text)) {
-                        try cols.append(al, ci);
-                        break;
-                    }
+        // Columns of measurements whose cells do not read as one.
+        for (0..sh.columnCount()) |ci| {
+            const cm = sh.measure(ci);
+            if (cm.kind == .markup) continue;
+            for (0..sh.dataRows().len) |ri| {
+                const text = sh.dataCell(ri, ci);
+                if (!cm.accepts(text)) {
+                    try cols.append(al, ci);
+                    break;
                 }
             }
-            return;
         }
-        if (sh.texts) {
-            // A text sheet: rows naming no text holder; its columns are
-            // languages, none unused.
-            for (0..sh.dataRows().len) |ri| {
-                if (try m.sheetRowLink(al, sh, ri) == null) try rows.append(al, ri);
-            }
-            return;
-        }
-        var near: std.ArrayList(TileId) = .empty;
-        defer near.deinit(al);
-        var used = try al.alloc(bool, sh.columnCount());
-        defer al.free(used);
-        @memset(used, false);
-        for (0..sh.dataRows().len) |ri| {
-            const key = (try m.sheetRowLink(al, sh, ri)) orelse {
-                try rows.append(al, ri);
-                continue;
-            };
-            near.clearRetainingCapacity();
-            try m.companions(al, key, &near);
-            for (0..sh.columnCount()) |ci| for (near.items) |t| if (m.tileTrackNamed(t, sh.title(ci)) != null) {
-                used[ci] = true;
-            };
-        }
-        for (used, 0..) |u, ci| if (!u) try cols.append(al, ci);
+        _ = rows;
     }
 
     fn dupeParams(m: *Model, params: []const TileParam) Allocator.Error![]const TileParam {
@@ -15466,7 +15358,6 @@ pub const Model = struct {
     /// sheet with a colour column), the first found.
     fn catalogueRow(m: *const Model, name: []const u8) ?CatalogueRow {
         for (m.sheets.items) |sh| {
-            if (!sh.data) continue;
             const col = for (0..sh.columnCount()) |ci| {
                 if (sh.measure(ci).kind == .colour) break ci;
             } else continue;
@@ -18713,9 +18604,8 @@ test "a legend sheet made bindings: its cells still drive the keys, typing edits
     const id = try m.makeSheet("Legends", fx.keys_grid);
     // top and g on each key; f on the gold legend beside COS (and none
     // beside SIN).
-    try std.testing.expectEqual(@as(usize, 5), try m.legendToBindings(id));
+    try std.testing.expectEqual(@as(usize, 5), m.bindings.items.len);
     const si = m.sheetIndex(id).?;
-    try std.testing.expect(m.sheets.items[si].data);
     try std.testing.expectEqualStrings("=Legends.D3", m.bindings.items[m.bindingOf(.{ .tile_slot = .{ .tile = fx.gold, .track = m.tileTrackNamed(fx.gold, "f").? } }).?].formula.source);
     const t0 = try slotText(&m, fx.gold, "f");
     defer std.testing.allocator.free(t0);
@@ -18755,22 +18645,20 @@ test "the sheet drives the slots: a cell sets them, an edit on the key sets the 
     const t3 = try slotText(&m, fx.a, "g");
     defer std.testing.allocator.free(t3);
     try std.testing.expectEqualStrings("ASIN", t3);
-    // The name column renames the key.
-    try m.setSheetCell(id, 0, 0, "sin");
-    try std.testing.expectEqualStrings("sin", m.tileConst(fx.a).designator);
-    try std.testing.expectError(error.DuplicateDesignator, m.setSheetCell(id, 0, 0, "COS"));
-    // Renamed on the key: the row follows it, held by its ID, and still
-    // drives it.
+    // Renamed, the key is still bound to its cells (the sheet's names
+    // are its own: Mnemopyx, 2026-12-20).
     try m.renameTile(fx.a, "SINE");
     try m.syncSheets();
-    try std.testing.expectEqualStrings("SINE", m.sheets.items[si].key(0));
     try m.setSheetCell(id, 0, 1, "asin");
     const t4 = try slotText(&m, fx.a, "top");
     defer std.testing.allocator.free(t4);
     try std.testing.expectEqualStrings("asin", t4);
-    // A column removed: its slots keep what they show, no longer driven.
+    // A column removed: the slots bound to its cells read nothing there
+    // (a reference to a removed cell, as in a spreadsheet).
     try m.removeSheetColumn(id, 0);
-    try m.setTileTrackText(fx.b, m.tileTrackNamed(fx.b, "top").?, "own");
+    const t5 = try slotText(&m, fx.b, "top");
+    defer std.testing.allocator.free(t5);
+    try std.testing.expectEqualStrings("#REF!", t5);
     try std.testing.expectEqualStrings("ASIN", m.sheets.items[si].dataCell(0, 0));
 }
 
@@ -18845,26 +18733,6 @@ test "tiles are numbered by their place in a grid, and a slot reads its cell by 
     const r2 = try slotText(&m, t2, "down");
     defer std.testing.allocator.free(r2);
     try std.testing.expectEqualStrings("TWO", r2);
-}
-
-test "a sheet's problems: rows naming no key, columns no key has" {
-    var m: Model = .init(std.testing.allocator);
-    defer m.deinit();
-    const fx = try SheetFixture.make(&m);
-    const id = try m.addSheet("Legends", fx.keys_grid, &.{ "top", "nothing" });
-    try m.addSheetRow(id, null, "SIN");
-    try m.addSheetRow(id, null, "TAN");
-    var rows: std.ArrayList(usize) = .empty;
-    defer rows.deinit(std.testing.allocator);
-    var cols: std.ArrayList(usize) = .empty;
-    defer cols.deinit(std.testing.allocator);
-    try m.sheetProblems(std.testing.allocator, id, &rows, &cols);
-    try std.testing.expectEqualSlices(usize, &.{1}, rows.items);
-    try std.testing.expectEqualSlices(usize, &.{1}, cols.items);
-    // A row for a key the sheet drives: its empty cell empties the slot.
-    const t = try slotText(&m, fx.a, "top");
-    defer std.testing.allocator.free(t);
-    try std.testing.expectEqualStrings("", t);
 }
 
 test "a panel sized and a track moved and sized by typing, each undoable" {
@@ -19256,11 +19124,11 @@ test "a text sheet: a caption's text by its name, default and a language, edited
     const fr = try Model.itemsText(al, m.trackFlow(cap.parent, cap.region).?.items.items);
     defer al.free(fr);
     try std.testing.expectEqualStrings("Volume", fr);
-    // Typed in the caption: into the cell shown.
+    // Typed in the caption: into the cell it shows (the default's, as
+    // French is empty).
     _ = try m.insertText(cap.parent, cap.region, .{ .index = 0 }, "Le ", style);
     try m.syncSheets();
-    try std.testing.expectEqualStrings("Le Volume", m.sheets.items[m.sheetIndex(id).?].dataCell(0, 2));
-    try std.testing.expectEqualStrings("Volume", m.sheets.items[m.sheetIndex(id).?].dataCell(0, 0));
+    try std.testing.expectEqualStrings("Le Volume", m.sheets.items[m.sheetIndex(id).?].dataCell(0, 0));
 }
 
 test "a text sheet made bindings: the column shown binds, typing edits its cell" {
@@ -19277,7 +19145,7 @@ test "a text sheet made bindings: the column shown binds, typing edits its cell"
     const p = try m.insertSketchPanel(0, si, .{ .x = 50, .y = 50 });
     const id = try m.makeTextSheet("Texts", &.{ "de", "fr" });
     try m.setSheetCell(id, 0, 2, "Lautstärke");
-    try std.testing.expectEqual(@as(usize, 1), try m.textsToBindings(id));
+    try std.testing.expectEqual(@as(usize, 1), m.bindings.items.len);
     try std.testing.expectEqualStrings("=Texts.B2", m.bindings.items[0].formula.source);
     const al = std.testing.allocator;
     try m.setSheetShown(id, 1);
@@ -19302,43 +19170,6 @@ test "a text sheet made bindings: the column shown binds, typing edits its cell"
     const now = try Model.itemsText(al, m.trackFlow(cap.parent, cap.region).?.items.items);
     defer al.free(now);
     try std.testing.expectEqualStrings("Le Volume", now);
-}
-
-test "a sheet's rows are linked by ID: renamed on the object or in the sheet, both follow" {
-    var m: Model = .init(std.testing.allocator);
-    defer m.deinit();
-    _ = try m.startCanvas(.mm);
-    const si = try m.addSketchSpace("Dial");
-    const home = m.homeOf(m.sketches.items[si].id).?;
-    const g = try m.editSketch(si, .{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 10 } });
-    const style = try m.addStyle("Label", .{ .cap_height = 3 });
-    const view = m.spaces.items[home].sketch_views.items[0].id;
-    const cap = try m.addCaption(view, .{ .curve = g }, style, 4, 30);
-    _ = try m.insertText(cap.parent, cap.region, .{ .index = 0 }, "Volume", style);
-    _ = try m.insertSketchPanel(0, si, .{ .x = 50, .y = 50 });
-    const id = try m.makeTextSheet("Texts", &.{"de"});
-    const cid = m.sketches.items[si].captions.items[0].id;
-    try std.testing.expectEqual(cid, m.sheets.items[0].dataRows()[0].target);
-    // Renamed on the object (its track): the sheet's row follows.
-    try m.renameRegion(cap.parent, cap.region, "Knob");
-    try m.syncSheets();
-    try std.testing.expectEqualStrings("Knob", m.sheets.items[0].key(0));
-    try std.testing.expectEqualStrings("Knob", m.sketches.items[si].captions.items[0].name);
-    // Renamed in the sheet: the caption and its tracks follow.
-    try m.setSheetCell(id, 0, 0, "Gain");
-    try std.testing.expectEqualStrings("Gain", m.sketches.items[si].captions.items[0].name);
-    try std.testing.expectEqualStrings("Gain", m.nameOf(m.regionsIn(cap.parent)[cap.region]));
-    // Still driven: German in the cell, shown.
-    try m.setSheetCell(id, 0, 2, "Pegel");
-    try m.setSheetShown(id, 1);
-    const al = std.testing.allocator;
-    const text = try Model.itemsText(al, m.trackFlow(cap.parent, cap.region).?.items.items);
-    defer al.free(text);
-    try std.testing.expectEqualStrings("Pegel", text);
-    // A track of the old name made later does not take the link.
-    _ = try m.addTracks(.{ .panel = 0 }, .{ .name = "Knob", .origin = .{ .x = 0, .y = 0 }, .kind = .track, .style = style, .count = 1, .length = 5, .pitch = 4 });
-    try m.syncSheets();
-    try std.testing.expectEqual(cid, m.sheets.items[0].dataRows()[0].target);
 }
 
 test "ink and fills changed in the editor wait for the sketch's update; discarded, they go" {

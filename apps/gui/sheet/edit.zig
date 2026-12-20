@@ -272,7 +272,7 @@ pub fn commitDraft() void {
     // A value typed with its format (12%, $1,234.50, 2026-12-12) in a
     // worksheet's cell: the value kept, the format given to the cell, as
     // a spreadsheet reads it.
-    if (sh.data and d.row > 0 and d.col > 0 and sh.valueCell(d.row, d.col) and sh.gridFormat(d.col).kind == .general) if (layout.sheet.numfmt.recognise(t)) |got| {
+    if (d.row > 0 and d.col > 0 and sh.valueCell(d.row, d.col) and sh.gridFormat(d.col).kind == .general) if (layout.sheet.numfmt.recognise(t)) |got| {
         var b: SheetBlock = .init(a);
         b.setCell(d.row, d.col, std.fmt.allocPrint(a, "{d}", .{got.value}) catch return) catch return;
         if (sh.style.format(d.row, d.col) != got.format) b.setStyle(.cell(@intCast(d.row), @intCast(d.col)), "format", @tagName(got.format)) catch return;
@@ -515,25 +515,16 @@ pub fn sheetInsert(cols_asked: bool) void {
                 } else break n;
             };
             _ = app.actM(key, .addSheetColumn, .{ id, @min(at, cur.columnCount()), name }) catch return;
-            if (cur.data) _ = app.actM(key, .setSheetColumnMeasure, .{ id, @min(at, cur.columnCount() - 1), layout.model.ColumnMeasure{ .kind = .general } }) catch {};
+            _ = app.actM(key, .setSheetColumnMeasure, .{ id, @min(at, cur.columnCount() - 1), layout.model.ColumnMeasure{ .kind = .general } }) catch {};
         }
     } else {
         if (g.row == 0) {
             app.tell("Row 1 holds the columns' titles: choose a row below it to insert above. ");
             return;
         }
-        // A worksheet's new rows are empty, as a spreadsheet's; a sheet
-        // naming keys gives each a name no row has.
-        var n: usize = 1;
+        // New rows are empty, as a spreadsheet's.
         for (0..g.rows) |_| {
-            const cur = doc.state.model.sheets.items[si];
-            var nb: [32]u8 = undefined;
-            const name = if (cur.data) "" else while (true) : (n += 1) {
-                const t = std.fmt.bufPrint(&nb, "Row{d}", .{n}) catch return;
-                for (0..cur.dataRows().len) |ri| {
-                    if (std.mem.eql(u8, cur.key(ri), t)) break;
-                } else break t;
-            };
+            const name = "";
             _ = app.actM(key, .addSheetRow, .{ id, @as(?usize, g.row - 1), name }) catch return;
         }
     }

@@ -305,6 +305,18 @@ pub const Calc = struct {
                 }
             }
         }
+        // Cells no formula can be (text columns, titles, names): whether
+        // they hold anything, as formulas reading them see it (a cell
+        // typed there since the calc was made is read, not taken as
+        // blank).
+        {
+            const sh = m[s];
+            for (0..sh.gridRows()) |ri| for (0..sh.gridCols()) |ci| {
+                const pl: Place = .{ .s = s, .r = @intCast(ri), .c = @intCast(ci) };
+                if (c.at.contains(pl)) continue;
+                try c.books.content(pl, std.mem.trim(u8, sh.gridCell(ri, ci), " ").len > 0);
+            };
+        }
         if (parsed) try c.books.keep(m, al);
         c.p.lower(&c.b) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
         // Values are the formulas' own (each its node on the reactive

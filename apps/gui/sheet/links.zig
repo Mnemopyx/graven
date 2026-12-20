@@ -38,12 +38,27 @@ pub fn sheetRowKey(si: usize, row: usize) ?TileId {
     return if (doc.state.model.tileIndex(id) != null) id else null;
 }
 
-/// What row `row` of sheet `si` is linked to (a key, a caption or a
-/// track), by its ID.
+/// What reads row `row` of sheet `si` (a key, a caption or a track),
+/// by its ID: the first binding whose one cell is in that row (a sheet
+/// links to nothing itself, Mnemopyx 2026-12-20; what reads it does).
 pub fn sheetRowLink(si: usize, row: usize) ?layout.model.ObjectId {
-    const sh = doc.state.model.sheets.items[si];
+    const m = &doc.state.model;
+    const sh = m.sheets.items[si];
     if (row >= sh.dataRows().len) return null;
-    return doc.state.model.sheetRowLink(dvui.currentWindow().arena(), sh, row) catch null;
+    for (m.bindings.items, 0..) |b, k| {
+        const bc = m.boundCell(k) orelse continue;
+        if (bc.sheet != sh.id or bc.row != row + 1) continue;
+        switch (b.target) {
+            .tile_slot => |ts| return ts.tile,
+            .track => |id| {
+                // A caption's base: the caption.
+                for (m.sketches.items) |it| for (it.captions.items) |sc| if (sc.base == id) return sc.id;
+                return id;
+            },
+            else => {},
+        }
+    }
+    return null;
 }
 
 /// The tile and slot the selected cell drives (its key, or a legend

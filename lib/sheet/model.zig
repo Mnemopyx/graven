@@ -36,6 +36,10 @@ pub const SheetBuild = struct {
 };
 
 
+/// What a file from before 20 Dec held of a sheet as a legend sheet or a
+/// text sheet (`LegendSheet.legacy`).
+pub const LegacyKind = struct { scope: ObjectId = .none, texts: bool = false, shown: usize = 0 };
+
 /// A legend sheet: the content of a keypad's keys' slots, as a table, as
 /// in a spreadsheet. Each row is a key, found by its name (its tile's
 /// designator) among the keys in the sheet's scope; each column a slot,
@@ -46,9 +50,6 @@ pub const SheetBuild = struct {
 pub const LegendSheet = struct {
     id: ObjectId = .none,
     name: []const u8,
-    /// The keys it covers: those of a grid, of a track's flow, or of a
-    /// panel (its grids' and tracks'), by the ID of that object.
-    scope: ObjectId,
     /// The sheet: a plain grid of cells (the owner, 2026-12-11). Its first
     /// row holds the columns' titles (A1 the names' title), its first
     /// column the rows' names; both are ordinary cells. What the model
@@ -64,18 +65,6 @@ pub const LegendSheet = struct {
     formats: std.ArrayList(ColumnMeasure) = .empty,
     /// Where it was imported from, if it was.
     sources: std.ArrayList(FlowSource) = .empty,
-    /// A text sheet (the owner, 2026-11-25): each row a named text holder
-    /// (a caption, or any track, by name), its first column the default
-    /// text, each other column a language. Its scope is `.none`.
-    texts: bool = false,
-    /// A text sheet's column shown in its text holders (0: the default);
-    /// an empty cell shows the default.
-    shown: usize = 0,
-    /// A data sheet (the owner, 2026-11-28: fastener sizes): its rows
-    /// stand on their own, named, for parameters to read by name and then
-    /// hold by ID (`sheetValue`); its scope is `.none` and it drives no
-    /// slot.
-    data: bool = false,
     /// The built-in sheet it is a copy of (`datasheets.builtins`, its id),
     /// and that built-in's version. A copy of a built-in is read-only
     /// (its cells are a standard's); `copySheet` makes an editable one.
@@ -86,6 +75,11 @@ pub const LegendSheet = struct {
     /// rows is a builder of the part's reading it (Mnemopyx, 2026-12-20),
     /// made from this on reading. Never saved.
     legacy_build: ?SheetBuild = null,
+    /// Likewise what such a file held of the sheet as a legend sheet (the
+    /// keys it covered, `scope`) or a text sheet (`texts`, the column
+    /// `shown`): bindings of the part's on reading (the sheet itself
+    /// drives nothing). Never saved.
+    legacy: LegacyKind = .{},
     /// Blocks of cells shown as one (`CellMerge`; the owner, 2026-12-11).
     /// Its one style: properties by contract (`style.zig`), not typed
     /// fields; what the view shows its cells in.
@@ -110,28 +104,34 @@ pub const LegendSheet = struct {
     /// changed with no row or column added or removed. Never saved.
     moves: u32 = 0,
 
-    pub const _fields = .{ .moves = .unsaved, .legacy_build = .unsaved };
+    pub const _fields = .{ .moves = .unsaved, .legacy_build = .unsaved, .legacy = .unsaved };
 
     /// A sheet as files before 20 Dec held it: its `build` kept aside
     /// (`legacy_build`) for the part to make a builder of.
     pub fn _upgrade(sh: *LegendSheet, old: *const gom.serial.Old) !void {
+        sh.legacy.scope = legacyId(old.get("scope"));
+        if (old.get("texts")) |t| sh.legacy.texts = t == .bool and t.bool;
+        if (old.get("shown")) |t| if (t == .integer) {
+            sh.legacy.shown = @intCast(@max(0, t.integer));
+        };
         const v = old.get("build") orelse return;
         if (v != .object) return;
         const o = &v.object;
-        const S = struct {
-            fn id(x: ?std.json.Value) ObjectId {
-                const j = x orelse return .none;
-                const n: u128 = switch (j) {
-                    .integer => |i| @intCast(i),
-                    .number_string, .string => |t| std.fmt.parseInt(u128, t, 10) catch return .none,
-                    else => return .none,
-                };
-                return @enumFromInt(n);
-            }
-        };
         const q = if (o.get("quantity")) |x| (if (x == .string) try old.data.dupe(u8, x.string) else "") else "";
-        sh.legacy_build = .{ .prototype = S.id(o.get("prototype")), .flow = S.id(o.get("flow")), .quantity = q };
+        sh.legacy_build = .{ .prototype = legacyId(o.get("prototype")), .flow = legacyId(o.get("flow")), .quantity = q };
     }
+
+    /// An ID as an older file's JSON held it.
+    pub fn legacyId(x: ?std.json.Value) ObjectId {
+        const j = x orelse return .none;
+        const n: u128 = switch (j) {
+            .integer => |i| @intCast(@max(0, i)),
+            .number_string, .string => |t| std.fmt.parseInt(u128, t, 10) catch return .none,
+            else => return .none,
+        };
+        return @enumFromInt(n);
+    }
+
 
     /// Every grid row and column given its track in the table (rows
     /// added by a caller straight into `grid`). IDs come from
@@ -1327,11 +1327,16 @@ pub const SheetRow = struct {
     /// Its own ID (a build sheet's rows: the pieces it makes hold it);
     /// `.none` until it needs one.
     id: ObjectId = .none,
-    /// What it is linked to (a key; a caption or a track for a text
-    /// sheet): found by its name once, when the link is made, then held
-    /// by its ID (the owner, 2026-11-26). `.none` until it names one.
-    target: ObjectId = .none,
+    /// What a file from before 20 Dec held as the row's link (a key; a
+    /// caption or a track for a text sheet): made a binding on reading.
+    /// Never saved.
+    legacy_target: ObjectId = .none,
 
+    pub const _fields = .{ .legacy_target = .unsaved };
+
+    pub fn _upgrade(r: *SheetRow, old: *const gom.serial.Old) !void {
+        r.legacy_target = LegendSheet.legacyId(old.get("target"));
+    }
 };
 
 /// A sheet as edits find it (`LegendSheet.snapshot`): plain data, so an

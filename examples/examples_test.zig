@@ -110,7 +110,6 @@ test "the HP-15C: 39 keys and holes at 11.43 mm, ENTER over two rows, gold legen
     // row 3, over row 4) takes its first point's.
     // The worksheet lives in the example itself.
     try testing.expectEqual(1, m.sheets.items.len);
-    try testing.expect(m.sheets.items[0].data);
     const enter_t = kg.instances.items[m.instanceAt(.{ .panel = keys }, 0, caps, 5, 3).?].tile;
     try testing.expectEqual(@as(u32, 26), m.tileSequence(enter_t).?.n);
     for (pg.instances.items) |inst| {
@@ -372,7 +371,6 @@ test "the keyboard is six tracks, one a row, laid out in advance, each its own f
     try testing.expect(m.resolve("\"PC keyboard (ANSI 104)\".Row6.K104") != null);
     try testing.expect(m.resolve("\"PC keyboard (ANSI 104)\".Row1.K1") != null);
     try testing.expectEqual(1, m.sheets.items.len);
-    try testing.expect(m.sheets.items[0].data);
     for (1..105) |n| {
         var kb: [8]u8 = undefined;
         const t = m.findTile(try std.fmt.bufPrint(&kb, "K{d}", .{n})).?;
@@ -421,9 +419,7 @@ test "sheet edits in the examples' sheets are undone by their inverse edits" {
         const m = &o.model;
         const h = &o.history;
         // The sheet the keys read their legends from.
-        const sh = for (m.sheets.items) |s| {
-            if (s.data) break s.id;
-        } else return error.TestUnexpectedResult;
+        const sh = m.sheets.items[0].id;
         const blocks = [_][]const Edit{
             &.{.{ .cell = .{ .row = 1, .col = 1, .text = "Q" } }},
             &.{.{ .insert_row = .{ .at = 1, .name = "" } }},
