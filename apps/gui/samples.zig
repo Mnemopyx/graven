@@ -1288,7 +1288,7 @@ pub fn loadHexTilesSample() void {
     // Made from 2 mm greyboard: printed (the images, their bleed into the
     // web), then each hexagon laser cut free but for two tabs.
     const Mf = layout.model.manufacture;
-    _ = app.act(.setPanelFab, .{ pi, layout.model.Fab{ .thickness = 2, .layers = &.{
+    _ = app.act(.setPanelFab, .{ pi, layout.model.Fab{ .thickness = layout.model.lengthMm(2), .layers = &.{
         .{ .name = "Board", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = 2, .op = .{ .add = .{ .name = "greyboard", .color = .hex("#9a968e") } } },
         .{ .name = "Print", .source = .{ .fills = "" }, .surface = .base_top, .dir = .up, .depth = 0.02, .op = .{ .add = .{ .name = "print", .color = .hex("#b0a070") } } },
         .{ .name = "Pieces", .source = .{ .fills = "" }, .op = .subtract },
@@ -1513,7 +1513,7 @@ pub fn loadEurorackSample() void {
     Label.put(P, "Out", small, 1.8, cx + 7.5, yy - 56, 11, "OUT");
     // Made as a 2 mm aluminium plate: the holes cut through, the ink and
     // the text printed on its face.
-    _ = app.act(.setPanelFab, .{ pi_panel, layout.model.Fab{ .thickness = 2, .layers = &.{
+    _ = app.act(.setPanelFab, .{ pi_panel, layout.model.Fab{ .thickness = layout.model.lengthMm(2), .layers = &.{
         .{ .name = "Plate", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = 2, .op = .{ .add = .{ .name = "aluminium", .color = .hex("#c9ccd0") } } },
         .{ .name = "Holes", .source = .cutouts, .op = .subtract },
         .{ .name = "Ink", .source = .{ .ink = "" }, .depth = 0.05, .op = .{ .inlay = .{ .name = "black", .color = .hex("#1e1e1e") } } },
@@ -1537,7 +1537,7 @@ pub fn loadEurorackSample() void {
     if (platform.env("GRAVEN_CUTTER")) |b| {
         const Mf = layout.model.manufacture;
         var f = m.panels.items[pi_panel].fab;
-        f.thickness = 1.5;
+        f.thickness = layout.model.lengthMm(1.5);
         const ls = std.heap.smp_allocator.dupe(layout.model.FabLayer, f.layers) catch return;
         for (ls) |*l| if (l.depth != null and std.mem.eql(u8, l.name, "Plate")) {
             l.depth = 1.5;
@@ -1668,7 +1668,7 @@ pub fn loadSketchPanelSample() void {
     // GRAVEN_SAMPLE=sketch-fab: made as a plate, its fills and then its
     // ink (over them, as drawn) inlaid in their colours, its hole cut
     // through.
-    if (sample_fab) _ = app.act(.setPanelFab, .{ pi, layout.model.Fab{ .thickness = 2, .layers = &.{
+    if (sample_fab) _ = app.act(.setPanelFab, .{ pi, layout.model.Fab{ .thickness = layout.model.lengthMm(2), .layers = &.{
         .{ .name = "Plate", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = 2, .op = .{ .add = .{ .name = "white", .color = .hex("#f2f2f2") } } },
         .{ .name = "Hole", .source = .cutouts, .op = .subtract },
         .{ .name = "Fills", .source = .{ .fills = "" }, .depth = 0.4, .op = .{ .inlay = .{ .name = "red", .color = .hex("#d03030") } } },

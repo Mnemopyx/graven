@@ -89,7 +89,7 @@ pub fn depth(a: Allocator, m: *const model.Model, panel: usize, placed: *const p
     if (own.layers.len > 0) return tileSteps(a, m, placed, faces, (try planOf(a, m, panel, placed, faces, own, null)).steps);
     const base = stock_colour;
     const layers = [_]model.FabLayer{
-        .{ .name = "Stock", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = own.thickness, .op = .{ .add = base } },
+        .{ .name = "Stock", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = own.thicknessMm(), .op = .{ .add = base } },
         .{ .name = "Holes", .source = .cutouts, .op = .subtract },
         .{ .name = "Text", .source = .{ .text = "" }, .dir = .up, .depth = print_skin, .op = .{ .add = print_colour } },
         .{ .name = "Ink", .source = .{ .ink = "" }, .dir = .up, .depth = print_skin, .op = .{ .add = print_colour } },
@@ -148,9 +148,9 @@ fn planOf(a: Allocator, m: *const model.Model, panel: usize, placed: *const plac
     // The extent of everything but the through layers, for those to cut
     // clean through.
     var lo: f64 = 0;
-    var hi: f64 = fab.thickness;
+    var hi: f64 = fab.thicknessMm();
     for (fab.layers) |l| if (l.depth != null) {
-        const z = extent(fab, l, 0, fab.thickness);
+        const z = extent(fab, l, 0, fab.thicknessMm());
         lo = @min(lo, z[0]);
         hi = @max(hi, z[1]);
     };
@@ -309,12 +309,12 @@ pub fn faceZ(fab: model.Fab, f: model.FabFace) f64 {
 }
 
 fn faceZIn(fab: model.Fab, f: model.FabFace, nest: u32) f64 {
-    const base: f64 = if (f.top) fab.thickness else 0;
+    const base: f64 = if (f.top) fab.thicknessMm() else 0;
     const li = f.layer orelse return base;
     // A face of a layer that is not there, or a chain of faces too long
     // (a layer on its own face): the base's.
     if (li >= fab.layers.len or nest > 16) return base;
-    const z = extentIn(fab, fab.layers[li], 0, fab.thickness, nest + 1);
+    const z = extentIn(fab, fab.layers[li], 0, fab.thicknessMm(), nest + 1);
     return if (f.top) z[1] else z[0];
 }
 
@@ -322,7 +322,7 @@ fn extentIn(fab: model.Fab, l: model.FabLayer, lo: f64, hi: f64, nest: u32) [2]f
     const d = l.depth orelse return .{ lo, hi };
     const plane = l.offset + if (l.on) |f| faceZIn(fab, f, nest) else switch (l.surface) {
         .base_bottom => @as(f64, 0),
-        .base_top => fab.thickness,
+        .base_top => fab.thicknessMm(),
     };
     return switch (l.dir) {
         .up => .{ plane, plane + d },
@@ -452,7 +452,7 @@ test "a plate's stack: base, holes through, an inlaid legend; heights from its s
     // Made by FDM at 0.2 mm layers: a depth not a whole number of them is
     // flagged.
     const fdm = try m.addProcess(model.process.builtin("Generic FDM, 0.4 mm nozzle").?);
-    try m.setPanelFab(plate, .{ .thickness = 2, .process = fdm, .layers = &.{
+    try m.setPanelFab(plate, .{ .thickness = model.lengthMm(2), .process = fdm, .layers = &.{
         .{ .name = "Base", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = 2, .op = .{ .add = .{ .name = "black", .color = .hex("#202020") } } },
         .{ .name = "Holes", .source = .cutouts, .op = .subtract },
         .{ .name = "Legends", .source = .{ .text = "f" }, .depth = 0.5, .op = .{ .inlay = gold } },
@@ -523,7 +523,7 @@ test "line art's ink and fills are sources: edges stroked exactly, fills as fill
     };
     _ = try m.addArt(plate, .{ .name = "Drawing", .at = .{ .x = 5, .y = 5 }, .shapes = &shapes, .wrap = .none });
     const red: model.FabColour = .{ .name = "red", .color = .hex("#ff0000") };
-    try m.setPanelFab(plate, .{ .thickness = 2, .layers = &.{
+    try m.setPanelFab(plate, .{ .thickness = model.lengthMm(2), .layers = &.{
         .{ .name = "Base", .source = .edge, .op = .{ .add = .{ .name = "white", .color = .hex("#ffffff") } } },
         .{ .name = "Ink", .source = .{ .ink = "" }, .depth = 0.4, .op = .{ .inlay = .{ .name = "black", .color = .hex("#000000") } } },
         .{ .name = "Fills", .source = .{ .fills = "Drawing" }, .depth = 0.4, .op = .{ .inlay = red } },

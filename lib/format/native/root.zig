@@ -45,6 +45,7 @@ pub const archive = @import("archive.zig");
 const std = @import("std");
 const model = @import("graven_layout").model;
 const space_list = @import("graven_layout").space_list;
+const gom_units = @import("graven_layout").gom_units;
 const sheet_model_ = @import("graven_sheet").model;
 const Allocator = std.mem.Allocator;
 
@@ -447,6 +448,14 @@ const Reader = struct {
                     var known = false;
                     inline for (s.field_names, s.field_types) |fname, ftype| {
                         if (comptime !skipped(T, fname)) if (h == (comptime nameHash(fileName(T, fname)))) {
+                            // A length or angle written before it kept its
+                            // unit (a bare f64, 8 bytes): millimetres or
+                            // degrees, what Graven stored then (gom4z's
+                            // units, Mnemopyx 2026-12-20).
+                            const bare = comptime bareMeasure(ftype);
+                            if (bare != null and len == 8) {
+                                if (comptime bare) |unit| @field(out, fname) = .{ .v = try r.value(f64), .unit = unit };
+                            } else
                             // A tag a newer Graven added (a unit, say):
                             // the field keeps its default where the type
                             // says how to stand in for it.
@@ -474,6 +483,18 @@ const Reader = struct {
         }
     }
 };
+
+/// The unit a measure field (gom4z's `units.Measure`) written as a bare
+/// number was in: lengths in mm, angles in degrees; null for any other
+/// type.
+fn bareMeasure(comptime T: type) ?gom_units.Unit {
+    if (@typeInfo(T) != .@"struct" or !@hasDecl(T, "interface") or @TypeOf(T.interface) != gom_units.Iface) return null;
+    return switch (T.interface) {
+        .length => gom_units.mm,
+        .angle => gom_units.deg,
+        else => null,
+    };
+}
 
 /// What a field the file lacks takes: its default, else zero, false, the
 /// first tag, null or empty.

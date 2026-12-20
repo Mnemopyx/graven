@@ -55,8 +55,12 @@ pub const State = struct {
     variant: usize = 0,
     /// Its tooltip's other text (`Element.tip_alt`).
     alt_tip: bool = false,
-    /// Said after its label in its tooltip (the variant it places next).
+    /// Said after its label in its tooltip (the variant it places next),
+    /// or, with `tip_of`, its tooltip's note (the other variants).
     detail: ?[]const u8 = null,
+    /// The element whose tip its tooltip shows now (a Geometry key's
+    /// variant, named as it places: Onshape's "Center point circle").
+    tip_of: ?[]const u8 = null,
     /// No drop now (a tool with a single variant).
     no_drop: bool = false,
     /// The argument its action runs with now, and its drop's, over the
@@ -315,6 +319,11 @@ fn tooltip(r: *const Resolved, e: elements.Element, st: State, rect: dvui.Rect.P
         const text = ui_labels.fill(&tb, ui_labels.of(t.id) orelse t.label, .{label});
         const parts = app.tipParts(text, label);
         return app.richTip(@src(), rect, parts.name, key, parts.what, null, id_extra);
+    };
+    if (st.tip_of) |id| if (elements.find(id)) |ve| {
+        const vl = ui_labels.of(ve.id) orelse ve.label;
+        const parts = app.tipParts(if (ve.tip.len > 0) ui_labels.tipOf(ve, false) else vl, vl);
+        return app.richTip(@src(), rect, parts.name, key, parts.what, st.detail, id_extra);
     };
     if (st.detail) |v| {
         // A key with variants: what it does, then the one it places now.

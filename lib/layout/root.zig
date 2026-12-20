@@ -23,6 +23,8 @@ pub const sheet = struct {
 pub const tags = @import("tags.zig");
 pub const keys = @import("graven_keys");
 pub const units = @import("zparades_constraint").units;
+/// gom4z's units (unit types, interfaces), replacing `units` field by field.
+pub const gom_units = @import("gom4z").units;
 pub const names = @import("names.zig");
 pub const place = @import("place.zig");
 pub const art = @import("art.zig");

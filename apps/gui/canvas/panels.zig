@@ -479,13 +479,16 @@ pub fn panelFab(pi: usize) !void {
     app.panelChecks(pi);
     // The whole stack, a material, a board house and a plan at once.
     app.keyButton(@src(), "make-as-a-pcb", 0, .{ .expand = .horizontal, .id_extra = 399, .margin = .{ .y = 2 } });
-    inline for (.{
-        .{ "Thickness, mm", "thickness", 0.01, 1000.0 },
-    }, 0..) |f, k| {
-        if (canvas_grids.numberProp(f[0], @field(fab, f[1]), f[2], f[3], 401 + k)) |v| {
-            @field(next, f[1]) = v;
+    // The thickness keeps the unit it was given (gom4z's units, the first
+    // field on them).
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = title_bar.nameId("Thickness, mm", 401) });
+        defer row.deinit();
+        app.propName("Thickness, mm");
+        if (accepted.lengthField(@src(), fab.thickness, 0.01, 1000.0, .{ .expand = .horizontal, .id_extra = title_bar.nameId("Thickness, mm", 401) })) |v| {
+            next.thickness = v;
             changed = true;
-            key = app.mergeKey(.{ "fab", pi, f[1] });
+            key = app.mergeKey(.{ "fab", pi, "thickness" });
         }
     }
     // The slots text may come from: every prototype's track names.
@@ -650,7 +653,7 @@ pub fn panelFab(pi: usize) !void {
         {
             var through = l.depth == null;
             if (app.tcheckbox(@src(), &through, "Through the whole part", .{ .id_extra = n + 10 })) {
-                l.depth = if (through) null else @min(fab.thickness, 0.6);
+                l.depth = if (through) null else @min(fab.thicknessMm(), 0.6);
                 changed = true;
             }
         }

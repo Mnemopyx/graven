@@ -1567,6 +1567,9 @@ pub const MeasureUnit = struct {
     key: []const u8,
     unit: units_.Unit,
 };
+/// gom4z's units: unit types, interfaces over dimension exponents (Mnemopyx,
+/// 2026-12-20); `units_` (zparades') goes as fields move onto these.
+pub const gom_units = @import("gom4z").units;
 const units_ = @import("zparades_constraint").units;
 const exprs_ = @import("zparades_constraint").exprs;
 pub const sheet_calc_ = @import("graven_sheet").calc;
@@ -3361,9 +3364,10 @@ pub const Panel = struct {
 /// colours, so the result is one solid per colour, none overlapping: what a
 /// multi-colour slicer wants.
 pub const Fab = struct {
-    /// The base's thickness, mm: the base's top is this far above its
-    /// bottom (z = 0).
-    thickness: f64 = 2,
+    /// The base's thickness, in the unit it was given (the first field on
+    /// gom4z's units, Mnemopyx 2026-12-20): the base's top is this far
+    /// above its bottom (z = 0). Read in mm with `thicknessMm`.
+    thickness: gom_units.Length = .{ .v = 2, .unit = gom_units.mm },
     layers: []const FabLayer = &.{},
     /// Edges rounded or bevelled once its layers are made (Part Design's
     /// fillet and chamfer, 2026-12-07): every edge round a face of its
@@ -3374,7 +3378,17 @@ pub const Fab = struct {
     /// which the manufacture stage checks the design against; none until
     /// one is chosen. Layout does not limit by it.
     process: ObjectId = .none,
+
+    /// The base's thickness in mm, what geometry works in.
+    pub fn thicknessMm(f: Fab) f64 {
+        return f.thickness.in(gom_units.mm) catch f.thickness.v;
+    }
 };
+
+/// `v` millimetres, as a length field holds it.
+pub fn lengthMm(v: f64) gom_units.Length {
+    return .{ .v = v, .unit = gom_units.mm };
+}
 
 /// A process profile the document keeps: its ID, and the profile.
 pub const Process = struct {
@@ -11983,7 +11997,7 @@ pub const Model = struct {
     /// Sets how panel `panel` is made (see `Fab`); a copy is kept.
     pub fn setPanelFab(m: *Model, panel: usize, fab: Fab) Error!void {
         if (panel >= m.panels.items.len) return error.NoSuchItem;
-        if (!(fab.thickness > 0)) return error.BadSize;
+        if (!(fab.thicknessMm() > 0)) return error.BadSize;
         if (fab.process != .none and m.processIndex(fab.process) == null) return error.NoSuchObject;
         const layers = try m.a().alloc(FabLayer, fab.layers.len);
         for (fab.layers, layers) |l, *o| {

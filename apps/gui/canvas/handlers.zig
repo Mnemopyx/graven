@@ -184,7 +184,7 @@ const handlers_fab = [_]app.ButtonHandler{
                     // The first: the base itself, solid from the bottom up.
                     // After it: every label inlaid, 0.6 mm from the top down.
                     const layer: layout.model.FabLayer = if (l.items.len == 0)
-                        .{ .name = "Base", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = doc.state.model.panels.items[pi].fab.thickness, .op = .{ .add = .{ .name = "black", .color = .hex("#1e1e1e") } } }
+                        .{ .name = "Base", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = doc.state.model.panels.items[pi].fab.thicknessMm(), .op = .{ .add = .{ .name = "black", .color = .hex("#1e1e1e") } } }
                     else
                         .{ .name = ar.dupe(u8, doc.state.model.freshName(&nb, .{ .fab = pi }, "Layer")) catch return false, .source = .{ .text = "" }, .surface = .base_top, .dir = .down, .depth = 0.6, .op = .{ .inlay = .{ .name = "white", .color = .hex("#f2f2f2") } } };
                     l.append(ar, layer) catch return false;

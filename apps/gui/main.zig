@@ -15777,7 +15777,7 @@ fn loadNameplateStarter() void {
     const r = act(.addTracks, .{ P, .{ .name = "Name", .origin = .{ .x = W / 2 - tw / 2, .y = base + cap * 1.35 }, .style = style, .count = 1, .length = tw / pitch, .pitch = pitch } }) catch return;
     _ = act(.setTrackFlow, .{ P, r, layout.model.Align.centre, @as(f64, 0), @as(f64, 0) }) catch {};
     _ = act(.insertRun, .{ P, r, @as(usize, 0), layout.model.Run{ .style = style, .content = "YOUR NAME" } }) catch {};
-    _ = act(.setPanelFab, .{ pi_panel, layout.model.Fab{ .thickness = 3, .layers = &.{
+    _ = act(.setPanelFab, .{ pi_panel, layout.model.Fab{ .thickness = layout.model.lengthMm(3), .layers = &.{
         .{ .name = "Plate", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = 3, .op = .{ .add = .{ .name = "brass", .color = .hex("#c8a24a") } } },
         .{ .name = "Holes", .source = .cutouts, .op = .subtract },
         .{ .name = "Border", .source = .{ .ink = "" }, .depth = 0.3, .op = .subtract },

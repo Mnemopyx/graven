@@ -718,7 +718,7 @@ test "the actions added for making the examples in the GUI save and reopen" {
     _ = try h.do(&m, .insertTile, .{ .{ .panel = p }, r, 1, key, 1 });
     try h.do(&m, .setItemGap, .{ .{ .panel = p }, r, 1, 0.25 });
     _ = try h.do(&m, .nameKeysInOrder, .{ .{ .panel = p }, r, "K" });
-    try h.do(&m, .setPanelFab, .{ p, model.Fab{ .thickness = 2, .layers = &.{.{ .name = "Base", .source = .edge, .op = .{ .add = .{ .name = "black", .color = .hex("#1e1e1e") } } }} } });
+    try h.do(&m, .setPanelFab, .{ p, model.Fab{ .thickness = model.lengthMm(2), .layers = &.{.{ .name = "Base", .source = .edge, .op = .{ .add = .{ .name = "black", .color = .hex("#1e1e1e") } } }} } });
     const bytes = try fileBytes(&h, gpa, test_writer, 1);
     defer gpa.free(bytes);
     var o = try openFile(gpa, bytes);
@@ -739,7 +739,7 @@ test "materials, plans and the active plan: saved with their steps, reopened, un
     try h.reset(&m);
     const p = try h.do(&m, .placePanel, .{"Plate", .{ .space = m.spaces.items[0].id, .w = 50, .h = 30 }, @import("graven_geom").Point{ .x = 0, .y = 0 } });
     const pid = m.panels.items[p].id;
-    try h.do(&m, .setPanelFab, .{ p, model.Fab{ .thickness = 2, .layers = &.{ .{ .name = "Plate", .source = .edge, .op = .{ .add = .{ .name = "black", .color = .hex("#1e1e1e") } } }, .{ .name = "Legends", .source = .{ .text = "" }, .depth = 0.1, .op = .subtract } } } });
+    try h.do(&m, .setPanelFab, .{ p, model.Fab{ .thickness = model.lengthMm(2), .layers = &.{ .{ .name = "Plate", .source = .edge, .op = .{ .add = .{ .name = "black", .color = .hex("#1e1e1e") } } }, .{ .name = "Legends", .source = .{ .text = "" }, .depth = 0.1, .op = .subtract } } } });
     const mat = try h.do(&m, .addMaterial, .{model.manufacture.libraryMaterial("Aluminium 5052, black anodised").?});
     const jet = try h.do(&m, .addProcess, .{model.process.builtin("Generic waterjet").?});
     const eng = try h.do(&m, .addProcess, .{model.process.builtin("Generic laser engraver").?});

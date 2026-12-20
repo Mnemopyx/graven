@@ -76,7 +76,8 @@ pub const states = std.StaticStringMap(ribbon_tiles.StateFn).initComptime(.{
                 .arg = @intCast(gi),
                 .drop_arg = @intCast(gi),
                 .no_drop = !several,
-                .detail = if (several) sketch_tools.skToolName(sketch_tools.sk_geo_last[gi]) else null,
+                .tip_of = toolElementId(sketch_tools.sk_geo_last[gi]),
+                .detail = if (several) otherWays(gi, sketch_tools.sk_geo_last[gi]) else null,
             };
         }
     }.f },
@@ -164,7 +165,7 @@ pub var drop_sk_group: usize = 0;
 
 /// One key of a variant strip: its element tag, icon, tip and the
 /// argument its action takes.
-pub const StripItem = struct { tag: []const u8, icon: []const u8, tip: []const u8, arg: i32, on: bool, allowed: bool = true };
+pub const StripItem = struct { tag: []const u8, icon: []const u8, tip: []const u8, arg: i32, on: bool, allowed: bool = true, note: ?[]const u8 = null };
 
 /// A tool's variants as a strip of keys (the owner, 2026-11-29): each its
 /// icon, its number (1, 2, … chooses it while the strip has the keyboard)
@@ -206,8 +207,44 @@ pub fn variantStrip(items: []const StripItem) void {
         ribbon_pane.ribbon_next_badge = std.fmt.bufPrint(&nb, "{d}", .{i + 1}) catch null;
         var wd: dvui.WidgetData = undefined;
         app.keyIcon(@src(), it.tag, it.icon, it.arg, .{ .tag = it.tag, .data_out = &wd, .id_extra = i, .color_fill = if (it.on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null });
-        dvui.tooltip(@src(), .{ .active_rect = wd.borderRectScale().r }, "{s} ({d})", .{ it.tip, i + 1 }, .{ .id_extra = i });
+        const parts = app.tipParts(it.tip, null);
+        app.richTip(@src(), wd.borderRectScale().r, parts.name, std.fmt.bufPrint(&nb, "{d}", .{i + 1}) catch null, parts.what, it.note, i);
     }
+}
+
+/// Sketch tool `t`'s tooltip text ("3 point circle: click three
+/// points on the circle").
+fn variantTip(t: sketch_tools.SkTool) []const u8 {
+    const id = toolElementId(t) orelse return sketch_tools.skToolName(t);
+    const e = elements.find(id) orelse return sketch_tools.skToolName(t);
+    return if (e.tip.len > 0) ui_labels.tipOf(e, false) else (ui_labels.of(e.id) orelse e.label);
+}
+
+/// Sketch tool `t`'s element id (`sketch.tool.circle-3pt`).
+fn toolElementId(t: sketch_tools.SkTool) ?[]const u8 {
+    return std.fmt.allocPrint(dvui.currentWindow().arena(), "sketch.tool.{s}", .{sketch_tools.skToolId(t)}) catch null;
+}
+
+/// Tool `t`'s name as its tooltip gives it ("3 point circle").
+fn toolTipName(t: sketch_tools.SkTool) []const u8 {
+    const id = toolElementId(t) orelse return sketch_tools.skToolName(t);
+    const e = elements.find(id) orelse return sketch_tools.skToolName(t);
+    const label = ui_labels.of(e.id) orelse e.label;
+    return app.tipParts(if (e.tip.len > 0) ui_labels.tipOf(e, false) else label, label).name;
+}
+
+/// A Geometry key's tooltip note: its group's other variants, under ▾.
+fn otherWays(gi: usize, now: sketch_tools.SkTool) ?[]const u8 {
+    var w: std.Io.Writer.Allocating = .init(dvui.currentWindow().arena());
+    w.writer.writeAll("Also under \u{25BE}: ") catch return null;
+    var first = true;
+    for (sketch_tools.sk_geo_tools[gi]) |t| {
+        if (t == now) continue;
+        if (!first) w.writer.writeAll(", ") catch return null;
+        first = false;
+        w.writer.writeAll(toolTipName(t)) catch return null;
+    }
+    return w.written();
 }
 
 /// A sketch tool's variants (`variantStrip`).
@@ -215,10 +252,6 @@ pub fn skVariantStrip() void {
     const g = drop_sk_group;
     if (g >= sketch_tools.sk_geo_tools.len) return;
     const tools = sketch_tools.sk_geo_tools[g];
-    const tool_name = switch (g) {
-        inline 0...sk_palette_ids.len - 1 => |k| ui_labels.get(sk_palette_ids[k]),
-        else => "",
-    };
     const ar = dvui.currentWindow().arena();
     var items: [8]StripItem = undefined;
     for (tools, 0..) |t, i| {
@@ -228,7 +261,8 @@ pub fn skVariantStrip() void {
         items[i] = .{
             .tag = app.uniqueTag(id),
             .icon = icons.gravenAny(sketch_tools.skToolIcon(t)) orelse dvui.entypo.dot_single,
-            .tip = std.fmt.allocPrint(ar, "{s}: {s}{s}", .{ tool_name, sketch_tools.skToolName(t), if (allowed) "" else " (construction only: G N first)" }) catch "",
+            .tip = variantTip(t),
+            .note = if (allowed) null else "Construction only: G N first",
             .arg = @backingInt(t),
             .on = sketch_tools.sk_tool == t,
             .allowed = allowed,
