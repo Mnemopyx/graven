@@ -601,6 +601,27 @@ pub fn build(b: *std.Build) void {
     const fab_mods: FabModules = .{ .layout = layout, .folders = fonts_folders, .platform = platform, .topo = topo };
     const occt_test_step = b.step("occt-test", "Build and run zparades' OCCT test against the OCCT Graven links");
     occt_test_step.dependOn(&zp.builder.top_level_steps.get("occt-test").?.step);
+    // Call timing (Mnemopyx, 2026-12-20): Zig and Wasm calls each way, a
+    // zliveval formula, a rendezvous; always ReleaseFast.
+    {
+        const bench_step = b.step("call-bench", "Time calls between Zig and Wasm (WAMR), a zliveval formula and a rendezvous (ReleaseFast)");
+        if (wamrModule(b, target, .ReleaseFast, .ReleaseFast)) |wamr| {
+            const wasm = b.addExecutable(.{ .name = "call_wasm", .root_module = b.createModule(.{
+                .root_source_file = b.path("bench/call_wasm.zig"),
+                .target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding }),
+                .optimize = .ReleaseFast,
+            }) });
+            wasm.entry = .disabled;
+            wasm.rdynamic = true;
+            const zpf = b.dependency("zparades", .{ .target = target, .optimize = .ReleaseFast });
+            const bm = b.createModule(.{ .root_source_file = b.path("bench/call_bench.zig"), .target = target, .optimize = .ReleaseFast, .link_libc = true });
+            bm.addImport("wamr", wamr);
+            bm.addImport("zliveval", zpf.module("zliveval"));
+            bm.addAnonymousImport("call_wasm", .{ .root_source_file = wasm.getEmittedBin() });
+            const exe = b.addExecutable(.{ .name = "call-bench", .root_module = bm });
+            bench_step.dependOn(&b.addRunArtifact(exe).step);
+        }
+    }
     const fab_step = b.step("fab", "Build graven-fab (parts as solids, through OCCT)");
     if (zparades_occt) |o| addOcctBridge(b, target, optimize, o, fab_mods, fab_step) else fab_step.dependOn(occt_missing);
 }
