@@ -1,6 +1,7 @@
 const std = @import("std");
 const ribbon_pane = @import("../ribbon_pane.zig");
 const dvui = @import("dvui");
+const i18n = @import("../i18n.zig");
 const app = @import("../main.zig");
 const maturity = @import("../maturity.zig");
 const canvas_theme = @import("../canvas/theme.zig");
@@ -13,6 +14,8 @@ const accepted = @import("../fields.zig");
 const flow_view = @import("../flow/view.zig");
 const flow_props = @import("../flow/props.zig");
 const settings_file = @import("../settings.zig");
+const canvas_grids = @import("../canvas/grids.zig");
+const construction_style = @import("../canvas/construction.zig");
 
 pub fn general() void {
     controls.heading("New work", 1);
@@ -124,6 +127,41 @@ pub fn appearance() void {
         _ = controls.choice(canvas_navigate.ScrollMode, "Scrolling", &canvas_navigate.scroll_mode, &names, 4);
         controls.note("What the mouse wheel does on the canvas. Automatic tells a mouse from a touchpad.", 5);
     }
+    // How grids are drawn, and the construction style: everything drawn
+    // to help drawing, in one colour, line pattern and point mark (from
+    // the View menu, Mnemopyx, 2026-12-20: preferences live here).
+    {
+        const names = [_][]const u8{ "Lines", "Dots", "Pluses" };
+        var g = canvas_grids.gridLook();
+        if (controls.choice(@TypeOf(g), "Grids drawn as", &g, &names, 20)) canvas_grids.grid_mode = g;
+        controls.note("How a canvas's or a frame's grid is drawn. Whether it has one is the View menu's Grid.", 21);
+    }
+    controls.heading("Construction", 22);
+    {
+        const cs = &construction_style.style;
+        var names: [construction_style.hues.len][]const u8 = undefined;
+        for (construction_style.hues, &names) |h, *n| n.* = h.label;
+        var row = dvui.box(@src(), .{ .dir = controls.rowDir() }, .{ .expand = .horizontal, .id_extra = 23, .margin = .{ .y = 3 } });
+        defer row.deinit();
+        controls.rowName("Construction color");
+        var k: usize = construction_style.hueIndex() orelse 0;
+        if (app.tdropdown(@src(), &names, .{ .choice = &k }, .{}, .{ .min_size_content = .{ .w = 220 }, .id_extra = 24 }) and k < names.len) {
+            cs.rgb = construction_style.hues[k].rgb;
+            app.setPalette();
+        }
+    }
+    {
+        const cs = &construction_style.style;
+        const pv = comptime std.enums.values(construction_style.Pattern);
+        var pn: [pv.len][]const u8 = undefined;
+        for (pv, &pn) |x, *n| n.* = x.label();
+        _ = controls.choice(construction_style.Pattern, "Construction lines", &cs.pattern, &pn, 25);
+        const mv = comptime std.enums.values(construction_style.Mark);
+        var mn: [mv.len][]const u8 = undefined;
+        for (mv, &mn) |x, *n| n.* = x.label();
+        _ = controls.choice(construction_style.Mark, "Construction points", &cs.mark, &mn, 26);
+        controls.note("Construction lines and points, snapping marks and every other drawing assist, in sketches and on the canvas.", 27);
+    }
     controls.heading("Flow editor", 9);
     {
         const saved = app.pushGroup("flow-editor");
@@ -143,6 +181,53 @@ pub fn appearance() void {
         _ = controls.choice(app.RibbonSize, "Key size", &app.ribbon_size, &names, 7);
         controls.note("This machine's: it follows the screen.", 8);
     }
+}
+
+// Display ---------------------------------------------------------------------
+
+pub fn displaySection() void {
+    controls.heading("This screen", 1);
+    buttonRow("Color", "settings.display-correction", 2);
+    controls.note("Gamma and white point for this screen, and its color profile.", 3);
+    buttonRow("Size", "settings.calibrate-screen-size", 4);
+    controls.note("Measure a line on the screen with a ruler, so 1:1 on the canvas is true size. This computer's setting only.", 5);
+}
+
+fn buttonRow(name: []const u8, id: []const u8, n: usize) void {
+    var row = dvui.box(@src(), .{ .dir = controls.rowDir() }, .{ .expand = .horizontal, .id_extra = n, .margin = .{ .y = 3 } });
+    defer row.deinit();
+    dvui.labelNoFmt(@src(), i18n.text(name), .{}, .{ .min_size_content = .{ .w = 170 }, .gravity_y = 0.5, .color_text = .{ .color = app.colors.chrome_ink.opacity(0.85) } });
+    app.keyButton(@src(), id, 0, .{ .tag = id, .gravity_y = 0.5 });
+}
+
+// Panes -----------------------------------------------------------------------
+
+pub fn panes() void {
+    controls.heading("Layout", 1);
+    {
+        const names = app.layoutNames();
+        var row = dvui.box(@src(), .{ .dir = controls.rowDir() }, .{ .expand = .horizontal, .id_extra = 2, .margin = .{ .y = 3 } });
+        defer row.deinit();
+        controls.rowName("Pane layout");
+        var k: usize = 0;
+        for (names, 0..) |n, j| if (std.mem.eql(u8, n, app.layout_name)) {
+            k = j;
+        };
+        if (app.tdropdown(@src(), names, .{ .choice = &k }, .{}, .{ .min_size_content = .{ .w = 220 }, .id_extra = 3 }) and k < names.len) app.useLayout(names[k]);
+    }
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = 4, .margin = .{ .x = controls.indent(), .y = 3 } });
+        defer row.deinit();
+        app.keyButton(@src(), "settings.save-pane-layout", 0, .{ .tag = "settings.save-pane-layout", .gravity_y = 0.5 });
+        app.keyButton(@src(), "settings.reset-pane-layout", 0, .{ .tag = "settings.reset-pane-layout", .gravity_y = 0.5, .margin = .{ .x = 12, .y = 4, .w = 4, .h = 4 } });
+    }
+    controls.note("Where the panes sit and how wide they are, saved under a name. The View menu's Next pane layout steps through them.", 5);
+    controls.heading("Pinned in", 6);
+    for (app.all_panes, 0..) |pane, i| {
+        var on = pane.pinned;
+        if (app.tcheckbox(@src(), &on, pane.name, .{ .id_extra = 10 + i, .tag = app.uniqueTag("settings.pane-pinned"), .margin = .{ .x = 4, .y = 2 } })) app.applyTab(pane, .toggle);
+    }
+    controls.note("A pinned pane stays shown and narrows the views beside it; one not pinned slides out when the pointer reaches its tab, over the views. A click on a pane's tab sets it too.", 30);
 }
 
 // Developer -------------------------------------------------------------------

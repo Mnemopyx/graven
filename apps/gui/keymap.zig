@@ -183,6 +183,35 @@ pub const action_defs = [_]A{
     // The Guide pane (plan 11): open or put away.
     .{ .name = "help.guide" },
     .{ .name = "file.save-as" },
+    // The menu bar's items, each an action (Mnemopyx, 2026-12-20: every
+    // command one action, so the menu bar can go; plan phase 1).
+    .{ .name = "file.import-text" },
+    .{ .name = "file.import-figure" },
+    .{ .name = "file.import-model" },
+    .{ .name = "file.import-program" },
+    .{ .name = "file.import-legend-sheet" },
+    .{ .name = "file.export-legend-sheet" },
+    .{ .name = "file.export-3mf" },
+    .{ .name = "file.export-mesh" },
+    .{ .name = "file.export-drawing-svg" },
+    .{ .name = "file.export-drawing-svg-outlined" },
+    .{ .name = "file.export-svg" },
+    .{ .name = "file.place-image" },
+    .{ .name = "file.example-pc-keyboard" },
+    .{ .name = "file.example-hp15c" },
+    .{ .name = "file.quit" },
+    // The Fonts window.
+    .{ .name = "text.fonts" },
+    // The canvas's grid shown or not; text construction shown or not.
+    .{ .name = "view.grid" },
+    .{ .name = "view.show-text-construction" },
+    // The display windows: correction, and the screen's size measured.
+    .{ .name = "view.display-correction" },
+    .{ .name = "view.calibrate-screen-size" },
+    // Pane layout `arg` (its index in the list) put in use; pane `arg`
+    // pinned in or auto-hiding.
+    .{ .name = "panes.use-layout", .param = .int },
+    .{ .name = "panes.pin", .param = .int },
     .{ .name = "edit.undo", .repeat = true },
     .{ .name = "edit.redo", .repeat = true },
 

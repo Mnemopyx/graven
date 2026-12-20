@@ -385,7 +385,7 @@ test "every menu and submenu opens with no duplicate widget id (DVUI logs one as
         try r.key(.escape, .none);
         try r.frames(1);
     }
-    for ([_][]const u8{ "menu.view.zoom", "menu.view.views", "menu.view.grid-snap", "menu.view.canvas-theme", "menu.view.construction-style", "menu.view.scrolling", "menu.view.screen", "menu.view.pane-layout", "menu.view.panes" }) |sub| {
+    for ([_][]const u8{ "menu.view.zoom", "menu.view.views", "menu.view.grid-snap" }) |sub| {
         try r.click("menu.view");
         try r.frames(1);
         r.click(sub) catch |e| {
