@@ -178,7 +178,11 @@ const kind_names = @typeInfo(Kind).@"enum".field_names;
 /// The space classes' static type table: IDs fixed at compile time.
 /// The sheet model's classes (formulas) come first, as in the sheet
 /// model's own registry, so a formula's type is the same in both.
-pub const S = typed.Static(sheet_types ++ kind_classes ++ .{@import("sheet_react.zig").SlotLink} ++ item_classes);
+/// The document's own saved fields, as an object: its archive's
+/// document entry (20 Dec).
+pub const Document = ItemClass(model.DocumentRoot, "Document");
+
+pub const S = typed.Static(sheet_types ++ kind_classes ++ .{@import("sheet_react.zig").SlotLink} ++ item_classes ++ .{Document});
 const sheet_types = .{sheet_model.Formula};
 
 /// Objects live in the model's arena, freed whole, so not tracked for
@@ -323,6 +327,22 @@ pub fn isObject(bytes: []const u8) bool {
 
 /// The object an entry holds, a space or an item (`writeObject` back), made by `a` (the
 /// document's arena).
+/// The document's object for `root`, written as a gom4z tree into `types`.
+pub fn writeDocument(a: Allocator, root: model.DocumentRoot, types: *typed.serial.binary.TypeTable) Allocator.Error![]u8 {
+    const h = registry().create(a, comptime S.id(Document)) catch |e| return switch (e) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => unreachable,
+    };
+    registry().partAs(Document, h).?.data = root;
+    return writeObject(a, h, types);
+}
+
+/// The document's own fields in object `h`, if it is the document's.
+pub fn documentOf(h: *Header) ?*model.DocumentRoot {
+    const p = registry().partAs(Document, h) orelse return null;
+    return &p.data;
+}
+
 pub fn readObject(a: Allocator, bytes: []const u8, types: ?*const Types) !*Header {
     const tree = try typed.serial.readWith(registry(), a, a, bytes, .{ .types = types });
     if (tree.roots.len != 1) return error.BadFile;

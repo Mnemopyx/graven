@@ -4166,6 +4166,52 @@ pub const LogicFile = struct {
     };
 };
 
+/// Model fields never written: run-time state, and what is kept as read
+/// from a newer Graven (written back as it was).
+pub const unsaved_model_fields = .{ "arena", "revision", "sheet_react", "sheet_hold", "upgraded", "kept_parts", "space_list", "unknown_fields" };
+
+/// Whether Model field `fname` is one of the document's own saved fields
+/// (not a list, whose items are objects of their own; not run-time state;
+/// not a field only read from older files).
+pub fn isRootField(comptime fname: []const u8) bool {
+    @setEvalBranchQuota(100_000);
+    const T = @FieldType(Model, fname);
+    if (@typeInfo(T) == .@"struct" and @hasField(T, "items") and @hasField(T, "capacity")) return false;
+    inline for (unsaved_model_fields) |n| if (std.mem.eql(u8, fname, n)) return false;
+    if (@hasField(@TypeOf(Model.file_names), fname)) return false;
+    return true;
+}
+
+/// The document's own saved fields, as one value: Model's fields that
+/// `isRootField` keeps, with their types and defaults. Saved as the
+/// document's object (class `Document`), first after the type table
+/// (20 Dec); its lists' items are objects of their own.
+pub const DocumentRoot = RootOf(Model);
+
+fn RootOf(comptime M: type) type {
+    @setEvalBranchQuota(100_000);
+    const s = @typeInfo(M).@"struct";
+    var n = 0;
+    for (s.field_names) |f| {
+        if (isRootField(f)) n += 1;
+    }
+    var fnames: [n][:0]const u8 = undefined;
+    var types: [n]type = undefined;
+    var attrs: [n]@TypeOf(s.field_attrs[0]) = undefined;
+    var k = 0;
+    for (s.field_names, s.field_types, s.field_attrs) |f, t, at| {
+        if (!isRootField(f)) continue;
+        fnames[k] = f;
+        types[k] = t;
+        attrs[k] = .{ .default_value_ptr = at.default_value_ptr };
+        k += 1;
+    }
+    const final_names = fnames;
+    const final_types = types;
+    const final_attrs = attrs;
+    return @Struct(.auto, null, &final_names, &final_types, &final_attrs);
+}
+
 pub const Model = struct {
     /// Owns every string and list in the model.
     arena: std.heap.ArenaAllocator,
@@ -9148,6 +9194,18 @@ pub const Model = struct {
     }
 
     /// Whether model list `fname` holds pointers into objects.
+    /// The document's own saved fields (`DocumentRoot`).
+    pub fn rootFields(m: *const Model) DocumentRoot {
+        var r: DocumentRoot = undefined;
+        inline for (@typeInfo(DocumentRoot).@"struct".field_names) |f| @field(r, f) = @field(m.*, f);
+        return r;
+    }
+
+    /// Sets the document's own saved fields from `r`.
+    pub fn setRootFields(m: *Model, r: DocumentRoot) void {
+        inline for (@typeInfo(DocumentRoot).@"struct".field_names) |f| @field(m.*, f) = @field(r, f);
+    }
+
     pub fn adopted(comptime fname: []const u8) bool {
         const I = @typeInfo(@FieldType(@FieldType(Model, fname), "items")).pointer.child;
         return @typeInfo(I) == .pointer;
