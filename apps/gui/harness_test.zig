@@ -262,6 +262,19 @@ pub const Run = struct {
         try r.frames(2);
     }
 
+    /// Whether the field with id `id` refuses `text` (said nowhere: the
+    /// test runner counts what a test prints as a failure).
+    pub fn refuses(r: *Run, id: []const u8, text: []const u8) !bool {
+        api.setField(id, text);
+        for (0..10) |_| {
+            try r.frames(1);
+            if (!api.fieldPending()) break;
+        } else return error.NoSuchElement;
+        const refused = api.fieldRefused();
+        try r.frames(2);
+        return refused;
+    }
+
     /// The field with id `id` given `text`, as typed and accepted.
     pub fn field(r: *Run, id: []const u8, text: []const u8) !void {
         api.setField(id, text);
@@ -1288,8 +1301,13 @@ test "a panel's thickness keeps the unit it was typed in" {
     try std.testing.expectEqual(gu.mm, fab.thickness.unit);
     try std.testing.expectEqual(@as(f64, 3.175), fab.thickness.v);
     // Another kind is refused.
-    try std.testing.expectError(error.Refused, r.field("panel.fab.thickness", "30deg"));
+    try std.testing.expect(try r.refuses("panel.fab.thickness", "30deg"));
     try std.testing.expectEqual(gu.mm, api.model().panels.items[pi].fab.thickness.unit);
+    // A margin too: typed in inches, kept so, the ink area 25.4 mm in.
+    try r.field("panel.margins.left", "1in");
+    const mg = api.model().panels.items[pi].margins;
+    try std.testing.expectEqual(gu.inch, mg.left.unit);
+    try std.testing.expectApproxEqAbs(@as(f64, 25.4), mg.mm().left, 1e-12);
 }
 
 test "the checks run when asked (C), as result layers; a panel checked alone; cleared" {
