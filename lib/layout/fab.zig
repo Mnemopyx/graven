@@ -445,9 +445,9 @@ test "a plate's stack: base, holes through, an inlaid legend; heights from its s
     const key = try m.addPrototype("Key", .{});
     const legend = try m.addPrototype("Legend", .{ .tracks = &.{.{ .name = "f", .style = style, .alignment = .centre }} });
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 8 }, .{ .cols = 2, .rows = 1, .pitch_x = 20, .pitch_y = 10 });
-    _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Holes", .prototype = key, .role = .hole, .w = 6, .h = 5 });
+    _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Holes", .prototype = m.protoRef(key), .role = .hole, .w = 6, .h = 5 });
     _ = try m.fillGrid(.{ .panel = plate }, g, 0);
-    _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Legends", .prototype = legend, .role = .legend, .w = 10, .h = 4, .offset = .{ .x = 0, .y = 6 } });
+    _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Legends", .prototype = m.protoRef(legend), .role = .legend, .w = 10, .h = 4, .offset = .{ .x = 0, .y = 6 } });
     const t = try m.placeInstance(.{ .panel = plate }, g, 1, 0, 0, 1, 1);
     try m.setTrackText(t, "f", "HOD");
     const gold: model.FabColour = .{ .name = "gold", .color = .hex("#d4a017") };

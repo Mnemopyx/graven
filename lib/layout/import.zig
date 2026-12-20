@@ -573,7 +573,7 @@ test "a table fills a sheet: rows by name, new columns and rows, one undo step" 
     const p = try m.addPanel("Keys", 60, 30);
     const key = try m.addPrototype("key", .{ .tracks = &.{ .{ .name = "top" }, .{ .name = "g" } } });
     const g = try m.addGrid(.{ .panel = p }, .{ .x = 10, .y = 20 }, .{ .cols = 2, .rows = 1, .pitch_x = 12, .pitch_y = 12 });
-    const st = try m.addStamp(.{ .panel = p }, g, .{ .name = "Keys", .prototype = key, .w = 8, .h = 8 });
+    const st = try m.addStamp(.{ .panel = p }, g, .{ .name = "Keys", .prototype = m.protoRef(key), .w = 8, .h = 8 });
     const k1 = try m.addInstance(.{ .panel = p }, g, st, 0, 0);
     _ = try m.addInstance(.{ .panel = p }, g, st, 1, 0);
     var h: history.History = .init(gpa);
@@ -610,7 +610,7 @@ test "a table makes a new sheet over a keypad" {
     const p = try m.addPanel("Keys", 60, 30);
     const key = try m.addPrototype("key", .{ .tracks = &.{.{ .name = "top" }} });
     const g = try m.addGrid(.{ .panel = p }, .{ .x = 10, .y = 20 }, .{ .cols = 1, .rows = 1, .pitch_x = 12, .pitch_y = 12 });
-    const st = try m.addStamp(.{ .panel = p }, g, .{ .name = "Keys", .prototype = key, .w = 8, .h = 8 });
+    const st = try m.addStamp(.{ .panel = p }, g, .{ .name = "Keys", .prototype = m.protoRef(key), .w = 8, .h = 8 });
     const k = try m.addInstance(.{ .panel = p }, g, st, 0, 0);
     try m.renameTile(k, "ENTER");
     var h: history.History = .init(gpa);
@@ -635,7 +635,7 @@ test "a sheet as CSV reads back as it was" {
     const p = try m.addPanel("Keys", 60, 30);
     const key = try m.addPrototype("key", .{ .tracks = &.{ .{ .name = "top" }, .{ .name = "g" } } });
     const g = try m.addGrid(.{ .panel = p }, .{ .x = 10, .y = 20 }, .{ .cols = 1, .rows = 1, .pitch_x = 12, .pitch_y = 12 });
-    const st = try m.addStamp(.{ .panel = p }, g, .{ .name = "Keys", .prototype = key, .w = 8, .h = 8 });
+    const st = try m.addStamp(.{ .panel = p }, g, .{ .name = "Keys", .prototype = m.protoRef(key), .w = 8, .h = 8 });
     _ = try m.addInstance(.{ .panel = p }, g, st, 0, 0);
     const id = try m.addSheet("Legends", &.{ "top", "g" });
     try m.addSheetRow(id, null, "K1");

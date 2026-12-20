@@ -452,9 +452,9 @@ pub fn gridProperties(pi: Parent, gi: usize) !void {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n + 3 });
             defer row.deinit();
             app.propName("Prototype");
-            var choice: usize = app.protoPos(st.prototype);
+            var choice: usize = app.protoPos(layout.model.refId(st.prototype));
             if (app.tdropdown(@src(), proto_names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = n + 3 })) {
-                next.prototype = doc.state.model.prototypes.items[choice].id;
+                next.prototype = layout.space_list.refTo(layout.model.TilePrototype, doc.state.model.prototypes.items[choice]);
                 st_changed = true;
             }
         }

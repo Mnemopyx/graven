@@ -14,7 +14,7 @@ model.Model struct
   figures: []figure.Figure
   image_files: []model.ImageFile
   references3d: []model.Reference3d
-  blank_prototype: ?id u128
+  blank_prototype: model.Ref(space_list.ItemClass(model.TilePrototype,"TilePrototype"[0..13]))
   styles: []model.TextStyle
   paragraph_styles: []model.ParagraphStyle
   stroke_styles: []model.StrokeStyle
@@ -139,7 +139,7 @@ model.TileRegion struct
   shift: curve.Point
   stack: model.TileRegion.Side
   holds: model.OriginPoint
-  prototype: ?id u128
+  prototype: model.Ref(space_list.ItemClass(model.TilePrototype,"TilePrototype"[0..13]))
   style: ?id u128
   path: []model.ControlPoint
   gap: f64
@@ -198,6 +198,18 @@ model.Third enum
   | low
   | mid
   | high
+
+model.Ref(space_list.ItemClass(model.TilePrototype,"TilePrototype"[0..13])) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
+
+model.Segment enum
+  | unknown
+  | static
+  | stack
+  | heap
+  | gone
 
 model.ControlPoint struct
   id: id u128
@@ -368,13 +380,6 @@ model.Ref(space_list.Sketch) struct
   obj: ?[]struct
     type: id u32
     segment: model.Segment
-
-model.Segment enum
-  | unknown
-  | static
-  | stack
-  | heap
-  | gone
 
 arrays.Refs union
   | polar: struct
@@ -725,7 +730,7 @@ root.Sketch.PictureLink struct
 model.Stamp struct
   id: id u128
   name: bytes
-  prototype: id u128
+  prototype: model.Ref(space_list.ItemClass(model.TilePrototype,"TilePrototype"[0..13]))
   role: model.GridRole
   w: f64
   h: f64
@@ -1114,11 +1119,6 @@ model.Tile struct
   flows: []model.TileFlow
   made: ?model.TileMade
 
-model.Ref(space_list.ItemClass(model.TilePrototype,"TilePrototype"[0..13])) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
-
 model.TileFlow struct
   track: id u128
   items: []model.Item
@@ -1142,8 +1142,8 @@ model.TilePrototype struct
   sketch: ?model.PrototypeSketch
   colours: []model.ColourSlot
   tables: []model.TileTable
-  back: id u128
-  back_of: id u128
+  back: model.Ref(space_list.ItemClass(model.TilePrototype,"TilePrototype"[0..13]))
+  back_of: model.Ref(space_list.ItemClass(model.TilePrototype,"TilePrototype"[0..13]))
   solids: []model.TileSolid
   on_panel: ?model.OnPanel
   depth: ?f64

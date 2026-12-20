@@ -764,9 +764,9 @@ pub const TilePrototype = struct {
     /// Its back face (plan 5, the owner 2026-12-05): a prototype of its
     /// own (its sketch, art and tracks) drawn on the piece's reverse, its
     /// tracks filled from the piece's build sheet row as the front's are.
-    back: PrototypeId = .none,
+    back: space_list_.RefOf(TilePrototype) = .{},
     /// For a back face: the prototype it is the back of.
-    back_of: PrototypeId = .none,
+    back_of: space_list_.RefOf(TilePrototype) = .{},
     /// The 3D references its tiles carry, by tile size (see `TileSolid`).
     solids: []const TileSolid = &.{},
     /// Its tiles are placed on a panel by themselves (panel tiles, the
@@ -1680,7 +1680,7 @@ pub const TileRegion = struct {
     /// where `origin` is.
     holds: OriginPoint = .{ .y = .high },
     /// The kind of tile it was made for: what new tiles in it are.
-    prototype: ?PrototypeId = null,
+    prototype: space_list_.RefOf(TilePrototype) = .{},
     /// The text style it was sized to, if any: its segments are one line
     /// pitch thick (the pitch is the style's baseline-to-baseline distance
     /// when the region was made), and new runs in it take the style.
@@ -3076,7 +3076,7 @@ pub const GridRole = enum { part, hole, legend };
 pub const Stamp = struct {
     id: ObjectId = .none,
     name: []const u8,
-    prototype: PrototypeId,
+    prototype: space_list_.RefOf(TilePrototype),
     role: GridRole = .part,
     /// The box an instance on one point takes, mm. An instance spanning
     /// more points grows by the pitch for each point more.
@@ -4289,7 +4289,7 @@ pub const Model = struct {
     /// 3D parts read for reference, by file (see `Reference3d`).
     references3d: std.ArrayList(*Reference3d) = .empty,
     /// The built-in Blank prototype, once a blank has been made.
-    blank_prototype: ?PrototypeId = null,
+    blank_prototype: space_list_.RefOf(TilePrototype) = .{},
     styles: std.ArrayList(*TextStyle) = .empty,
     /// Named paragraph settings, which paragraphs of flows take.
     paragraph_styles: std.ArrayList(*ParagraphStyle) = .empty,
@@ -8620,7 +8620,7 @@ pub const Model = struct {
     /// Adds a stamp to grid `gi`; returns its index.
     pub fn addStamp(m: *Model, parent: Parent, gi: usize, stamp: Stamp) Error!usize {
         if (!m.hasParent(parent) or gi >= m.gridsIn(parent).len) return error.NoSuchItem;
-        if (m.protoIndex(stamp.prototype) == null) return error.NoSuchPrototype;
+        if (m.protoIndex(refId(stamp.prototype)) == null) return error.NoSuchPrototype;
         if (!(stamp.w > 0 and stamp.h > 0)) return error.BadSize;
         if (stamp.sketch.obj != null and m.sketchIndex(refId(stamp.sketch)) == null) return error.NoSuchItem;
         var st = stamp;
@@ -8639,7 +8639,7 @@ pub const Model = struct {
         if (!m.hasParent(parent) or gi >= m.gridsIn(parent).len) return error.NoSuchItem;
         const g = &m.gridsIn(parent)[gi];
         if (si >= g.stamps.items.len) return error.NoSuchItem;
-        if (m.protoIndex(stamp.prototype) == null) return error.NoSuchPrototype;
+        if (m.protoIndex(refId(stamp.prototype)) == null) return error.NoSuchPrototype;
         if (!(stamp.w > 0 and stamp.h > 0)) return error.BadSize;
         if (stamp.sketch.obj != null and m.sketchIndex(refId(stamp.sketch)) == null) return error.NoSuchItem;
         var st = stamp;
@@ -8648,10 +8648,10 @@ pub const Model = struct {
         st.params = try m.dupeParams(stamp.params);
         // The tiles take the stamp's new prototype, but for those given
         // one of their own (an ENTER key among the keys).
-        const was = g.stamps.items[si].prototype;
+        const was = refId(g.stamps.items[si].prototype);
         g.stamps.items[si] = st;
         for (g.instances.items) |inst| if (inst.stamp == st.id and m.tileConst(inst.tile).protoId() == was) {
-            m.tile(inst.tile).prototype = m.protoRef(st.prototype);
+            m.tile(inst.tile).prototype = st.prototype;
         };
         m.revision += 1;
     }
@@ -8705,7 +8705,7 @@ pub const Model = struct {
             .hole => "H",
             .legend => "L",
         };
-        const id = try m.addTile(.{ .designator = m.freeDesignator(prefix, &buf), .prototype = m.protoRef(st.prototype) });
+        const id = try m.addTile(.{ .designator = m.freeDesignator(prefix, &buf), .prototype = m.protoRef(refId(st.prototype)) });
         try m.gridsIn(parent)[gi].instances.append(m.a(), .{ .tile = id, .stamp = st.id, .col = col, .row = row });
         m.revision += 1;
         return id;
@@ -8918,7 +8918,7 @@ pub const Model = struct {
     /// that has none (and no text of its own).
     fn addCellColumns(m: *Model, id: PrototypeId) Error!void {
         // A back face's cells go in its front's sheets.
-        const front = if (m.proto(id).back_of != .none) m.proto(id).back_of else id;
+        const front = if (m.proto(id).back_of.obj != null) refId(m.proto(id).back_of) else id;
         for (m.sheets.items) |sh| {
             const b = m.buildOf(sh.id) orelse continue;
             if (b.prototype != front) continue;
@@ -9035,7 +9035,7 @@ pub const Model = struct {
 
     /// Tile `tile_id`'s back face's prototype, if its prototype has one.
     pub fn backOf(m: *const Model, tile_id: TileId) ?*const TilePrototype {
-        const b = m.prototypeOf(tile_id).back;
+        const b = refId(m.prototypeOf(tile_id).back);
         if (b == .none or m.protoIndex(b) == null) return null;
         return m.proto(b);
     }
@@ -9053,13 +9053,13 @@ pub const Model = struct {
     pub fn addBackFace(m: *Model, id: PrototypeId) Error!PrototypeId {
         if (m.protoIndex(id) == null) return error.NoSuchPrototype;
         const p = m.proto(id).*;
-        if (p.back != .none and m.protoIndex(p.back) != null) return p.back;
-        if (p.back_of != .none) return error.BadValue;
+        if (p.back.obj != null) return refId(p.back);
+        if (p.back_of.obj != null) return error.BadValue;
         const name = try std.fmt.allocPrint(m.a(), "{s} back", .{m.nameOf(p)});
-        var b: TilePrototype = .{ .unit = p.unit, .expand = p.expand, .widths = p.widths, .heights = p.heights, .body_inset = p.body_inset, .face_inset = p.face_inset, .back_of = id };
+        var b: TilePrototype = .{ .unit = p.unit, .expand = p.expand, .widths = p.widths, .heights = p.heights, .body_inset = p.body_inset, .face_inset = p.face_inset, .back_of = m.protoRef(id) };
         b.id = .none;
         const bid = try m.addPrototype(name, b);
-        m.proto(id).back = bid;
+        m.proto(id).back = m.protoRef(bid);
         m.revision += 1;
         return bid;
     }
@@ -10430,7 +10430,7 @@ pub const Model = struct {
     pub fn faceTextColour(m: *const Model, al: Allocator, tid: ObjectId, back: bool, k: usize) Allocator.Error!?art_.Color {
         const ti = m.tileIndex(tid) orelse return null;
         const front = m.protoIndex(m.tiles.items[ti].protoId()) orelse return null;
-        const pi = if (back) (m.protoIndex(m.prototypes.items[front].back) orelse return null) else front;
+        const pi = if (back) (m.protoIndex(refId(m.prototypes.items[front].back)) orelse return null) else front;
         const p = m.prototypes.items[pi].*;
         if (k >= p.tracks.len) return null;
         const tt = p.tracks[k];
@@ -10812,7 +10812,7 @@ pub const Model = struct {
         if (m.protoIndex(prototype) == null) return error.NoSuchPrototype;
         if (m.flowIndex(into) == null) return error.NoSuchObject;
         var sh: LegendSheet = .{ .id = m.newId(), .name = try m.a().dupe(u8, name) };
-        const back_tracks: []const TileTrack = if (m.proto(prototype).back != .none and m.protoIndex(m.proto(prototype).back) != null) m.proto(m.proto(prototype).back).tracks else &.{};
+        const back_tracks: []const TileTrack = if (m.proto(prototype).back.obj != null) m.proto(refId(m.proto(prototype).back)).tracks else &.{};
         for ([_][]const TileTrack{ m.proto(prototype).tracks, back_tracks }) |list| for (list) |tt| {
             if (tt.text.len > 0) continue;
             try sh.addColumn(m.a(), try m.a().dupe(u8, tt.name), .{});
@@ -13134,7 +13134,7 @@ pub const Model = struct {
     /// Returns its index.
     pub fn addClosedTrack(m: *Model, parent: Parent, name: []const u8, origin: geom.Point, w: f64, h: f64, prototype: ?PrototypeId, ring: Ring) Error!usize {
         if (!(ring.depth > 0) or ring.depth * 2 >= @min(w, h) and ring.shape != .path) return error.BadSize;
-        const ri = try m.addRegion(parent, name, .{ .w = w, .h = h, .pitch = 1, .kind = .track, .prototype = prototype }, origin);
+        const ri = try m.addRegion(parent, name, .{ .w = w, .h = h, .pitch = 1, .kind = .track, .prototype = if (prototype) |id| m.protoRef(id) else .{} }, origin);
         const r = &m.regionsIn(parent)[ri];
         // addRegion makes a track one line thick; a ring keeps its area.
         r.w = w;
@@ -13204,7 +13204,7 @@ pub const Model = struct {
             .rotation = TileRegion.oriented(t.major).rotation,
             .stack = TileRegion.oriented(t.major).stack,
             .kind = t.kind,
-            .prototype = t.prototype,
+            .prototype = if (t.prototype) |id| m.protoRef(id) else .{},
             .style = t.style,
         }, t.origin);
         // Segments come as the flow needs them, along its path, within the
@@ -14291,7 +14291,7 @@ pub const Model = struct {
     /// The built-in Blank prototype, made the first time it is asked for:
     /// a spacer of any size, kept at soft breaks, in its track's unit.
     pub fn blankPrototype(m: *Model) Error!PrototypeId {
-        if (m.blank_prototype) |id| return id;
+        if (m.blank_prototype.obj != null) return refId(m.blank_prototype);
         // Tiles default to the first prototype: keep that a plain one, not
         // Blank.
         if (m.prototypes.items.len == 0) _ = try m.addPrototype("Plain", .{});
@@ -14299,7 +14299,7 @@ pub const Model = struct {
             .expand = .{ .horizontal = true, .vertical = true },
             .spacer = true,
         });
-        m.blank_prototype = id;
+        m.blank_prototype = m.protoRef(id);
         return id;
     }
 
@@ -17478,7 +17478,7 @@ pub const Model = struct {
         }
         // A grid's stamp uses it whether or not it has instances yet.
         for (0..m.parentCount()) |pk| for (m.gridsIn(m.parentAt(pk))) |g| for (g.stamps.items) |st| {
-            if (st.prototype == id) n += 1;
+            if (refId(st.prototype) == id) n += 1;
         };
         return n;
     }
@@ -17501,12 +17501,11 @@ pub const Model = struct {
         const i = m.protoIndex(id) orelse return error.NoSuchPrototype;
         if (m.prototypeUses(id) > 0) return error.PrototypeInUse;
         _ = m.prototypes.orderedRemove(i);
-        for (m.panels.items) |panel| for (panel.regions.items) |*r| if (r.prototype) |rp| {
-            if (rp == id) r.prototype = null;
+        for (m.panels.items) |panel| for (panel.regions.items) |*r| if (r.prototype.obj != null) {
+            const rp = refId(r.prototype);
+            if (rp == id) r.prototype = .{};
         };
-        if (m.blank_prototype) |b| if (b == id) {
-            m.blank_prototype = null;
-        };
+        if (refId(m.blank_prototype) == id) m.blank_prototype = .{};
         m.revision += 1;
     }
 
@@ -18075,7 +18074,7 @@ test "tiles, blanks, runs and breaks are inserted and removed in flow order" {
     try std.testing.expectEqual(0.25, m.tileConst(b).w);
     try std.testing.expectEqualStrings("B1", m.tileConst(b).designator);
     try std.testing.expect(m.proto(m.tileConst(b).protoId()).spacer);
-    try std.testing.expectEqual(m.blank_prototype.?, try m.blankPrototype());
+    try std.testing.expectEqual(refId(m.blank_prototype), try m.blankPrototype());
     try std.testing.expectEqual(t, items[2].tileOf().?);
     try std.testing.expectEqualStrings("T3", m.tileConst(t).designator);
     try std.testing.expectEqual(1.5, m.tileConst(t).w);
@@ -18111,7 +18110,7 @@ test "tracks sized to a text style are one line pitch thick, and keep the style"
     const r = try m.addTracks(.{ .panel = p }, .{ .name = "text", .origin = .{ .x = 5, .y = 95 }, .style = body, .count = 3, .length = 20, .pitch = 4.2 });
     const region = m.panels.items[p].regions.items[r];
     try std.testing.expectEqual(body, region.style.?);
-    try std.testing.expectEqual(null, region.prototype);
+    try std.testing.expect(region.prototype.obj == null);
     try std.testing.expectEqual(20, region.w);
     try std.testing.expectEqual(3, region.h);
     try std.testing.expectApproxEqAbs(@as(f64, 4.2), region.boxAt(m.posOf(region), .{ .across = 1 }).height(), 1e-9);
@@ -18521,7 +18520,7 @@ test "a tile's track text reads back as set; a stamp's new prototype leaves a ti
     const tall = try m.addPrototype("tall", .{ .tracks = &.{.{ .name = "top", .major = .column }} });
     const other = try m.addPrototype("other", .{});
     const g = try m.addGrid(.{ .panel = p }, .{ .x = 10, .y = 20 }, .{ .cols = 2, .rows = 1, .pitch_x = 10, .pitch_y = 10 });
-    const st = try m.addStamp(.{ .panel = p }, g, .{ .name = "Keys", .prototype = key, .w = 8, .h = 8 });
+    const st = try m.addStamp(.{ .panel = p }, g, .{ .name = "Keys", .prototype = m.protoRef(key), .w = 8, .h = 8 });
     const a = try m.addInstance(.{ .panel = p }, g, st, 0, 0);
     const b = try m.addInstance(.{ .panel = p }, g, st, 1, 0);
     const top = m.tileTrackNamed(a, "top").?;
@@ -18532,7 +18531,7 @@ test "a tile's track text reads back as set; a stamp's new prototype leaves a ti
     try std.testing.expectEqual(@as(usize, 3), m.tileFlow(a, top).?.items.items.len);
     try m.setTilePrototype(b, tall);
     var next = m.panels.items[p].grids.items[g].stamps.items[st];
-    next.prototype = other;
+    next.prototype = m.protoRef(other);
     try m.setStamp(.{ .panel = p }, g, st, next);
     try std.testing.expectEqual(other, m.tileConst(a).protoId());
     try std.testing.expectEqual(tall, m.tileConst(b).protoId());
@@ -18791,9 +18790,9 @@ const SheetFixture = struct {
         const key = try m.addPrototype("key", .{ .tracks = &.{ .{ .name = "top" }, .{ .name = "g" } } });
         const goldp = try m.addPrototype("gold", .{ .tracks = &.{.{ .name = "f" }} });
         const pg = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 20 }, .{ .cols = 2, .rows = 1, .pitch_x = 12, .pitch_y = 12 });
-        const golds = try m.addStamp(.{ .panel = plate }, pg, .{ .name = "Gold", .prototype = goldp, .w = 8, .h = 3 });
+        const golds = try m.addStamp(.{ .panel = plate }, pg, .{ .name = "Gold", .prototype = m.protoRef(goldp), .w = 8, .h = 3 });
         const kg = try m.addLinkedGrid(.{ .panel = keys }, .{ .x = 10, .y = 20 }, m.panels.items[plate].grids.items[pg].id);
-        const caps = try m.addStamp(.{ .panel = keys }, kg, .{ .name = "Keys", .prototype = key, .w = 8, .h = 8 });
+        const caps = try m.addStamp(.{ .panel = keys }, kg, .{ .name = "Keys", .prototype = m.protoRef(key), .w = 8, .h = 8 });
         const a = try m.addInstance(.{ .panel = keys }, kg, caps, 0, 0);
         const b = try m.addInstance(.{ .panel = keys }, kg, caps, 1, 0);
         const gold = try m.addInstance(.{ .panel = plate }, pg, golds, 1, 0);
@@ -18911,7 +18910,7 @@ test "tiles are numbered by their place in a grid, and a slot reads its cell by 
         .{ .name = "across", .sequence = .{ .sheet = ws, .row = 1, .col = 2, .advance = .right } },
     } });
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 10 }, .{ .cols = 2, .rows = 2, .pitch_x = 12, .pitch_y = 12 });
-    const st = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Caps", .prototype = p, .w = 8, .h = 8 });
+    const st = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Caps", .prototype = m.protoRef(p), .w = 8, .h = 8 });
     // Placed out of order: numbered by place (rows, then columns).
     const c = try m.addInstance(.{ .panel = plate }, g, st, 0, 1);
     const a = try m.addInstance(.{ .panel = plate }, g, st, 0, 0);
@@ -18953,7 +18952,7 @@ test "tiles are numbered by their place in a grid, and a slot reads its cell by 
     defer std.testing.allocator.free(f14);
     try std.testing.expectEqualStrings("14", f14);
     // A track: in its content's order, a blank taking no number.
-    const ri = try m.addRegion(.{ .panel = plate }, "Row1", .{ .w = 4, .h = 1, .pitch = 10, .kind = .track, .prototype = p }, .{ .x = 5, .y = 28 });
+    const ri = try m.addRegion(.{ .panel = plate }, "Row1", .{ .w = 4, .h = 1, .pitch = 10, .kind = .track, .prototype = m.protoRef(p) }, .{ .x = 5, .y = 28 });
     const t1 = try m.insertTile(.{ .panel = plate }, ri, 0, p, 1);
     _ = try m.insertTile(.{ .panel = plate }, ri, 1, try m.blankPrototype(), 1);
     const t2 = try m.insertTile(.{ .panel = plate }, ri, 2, p, 1);
@@ -20399,7 +20398,7 @@ test "typing on a slot bound to one cell edits that cell" {
     const plate = try m.addPanel("Plate", 60, 30);
     const p = try m.addPrototype("cap", .{ .tracks = &.{ .{ .name = "top" }, .{ .name = "num" } } });
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 10 }, .{ .cols = 1, .rows = 2, .pitch_x = 12, .pitch_y = 12 });
-    const st = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Caps", .prototype = p, .w = 8, .h = 8 });
+    const st = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Caps", .prototype = m.protoRef(p), .w = 8, .h = 8 });
     const a = try m.addInstance(.{ .panel = plate }, g, st, 0, 0);
     const b = try m.addInstance(.{ .panel = plate }, g, st, 0, 1);
     const top = m.tileTrackNamed(a, "top").?;

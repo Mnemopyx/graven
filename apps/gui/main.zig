@@ -8963,7 +8963,7 @@ fn closedTrackProperties(parent: Parent, ri: usize, region: layout.model.TileReg
     }
     if (changed) actM(key, .setRing, .{ parent, ri, next }) catch tell("That ring cannot be used. ");
     propText(asElement("track.items"), "{d}", .{doc.state.model.flowItems(parent, ri).len}, 8);
-    if (region.prototype) |pid| if (doc.state.model.protoIndex(pid) != null) propText(asElement("track.prototype"), "{s}", .{doc.state.model.nameOf(doc.state.model.proto(pid))}, 6);
+    if (region.prototype.obj != null) propText(asElement("track.prototype"), "{s}", .{doc.state.model.nameOf(doc.state.model.proto(layout.model.refId(region.prototype)))}, 6);
     if (placedOf(parent)) |pl| for (pl.issues) |i| {
         if (i.region != ri) continue;
         if (i.kind == .ring_uneven) propText(asElement("track.ring.issue"), "{d:.0} left over after sharing the sides evenly", .{i.amount}, 147);
@@ -12172,7 +12172,7 @@ pub fn addStampKind(name: []const u8, role: layout.model.GridRole, w: f64, h: f6
     while (for (doc.state.model.gridsIn(g.parent)[g.index].stamps.items) |st| {
         if (std.mem.eql(u8, st.name, free)) break true;
     } else false) : (k += 1) free = std.fmt.bufPrint(&nb, "{s}{d}", .{ name, k }) catch return;
-    _ = act(.addStamp, .{ g.parent, g.index, layout.model.Stamp{ .name = free, .prototype = proto_id, .role = role, .w = sh.stepX() * w, .h = sh.stepY() * h, .offset = .{ .x = 0, .y = sh.stepY() * dy } } }) catch {
+    _ = act(.addStamp, .{ g.parent, g.index, layout.model.Stamp{ .name = free, .prototype = doc.state.model.protoRef(proto_id), .role = role, .w = sh.stepX() * w, .h = sh.stepY() * h, .offset = .{ .x = 0, .y = sh.stepY() * dy } } }) catch {
         tell("The stamp could not be added. ");
     };
 }
@@ -12906,7 +12906,7 @@ fn properties() !void {
             if (placedOf(r.parent)) |pl| for (pl.issues) |i| {
                 if (i.kind == .region_outside and i.region == r.region) propText(asElement("track.outside-issue"), "{d:.2} mm past the panel", .{i.amount}, 7);
             };
-            if (region.prototype) |pid| if (doc.state.model.protoIndex(pid) != null) propText(asElement("track.prototype"), "{s}", .{doc.state.model.nameOf(doc.state.model.proto(pid))}, 6);
+            if (region.prototype.obj != null) propText(asElement("track.prototype"), "{s}", .{doc.state.model.nameOf(doc.state.model.proto(layout.model.refId(region.prototype)))}, 6);
             if (region.style) |sid| if (doc.state.model.styleIndex(sid) != null) propText(asElement("track.style"), "{s}, one line ({d:.2} mm)", .{ doc.state.model.nameOf(doc.state.model.textStyle(sid)), region.pitch }, 9);
             // A region's rows (or columns) as tracks of their own, where
             // they are now, its flow running on through them.
@@ -13438,7 +13438,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
     keyButton(@src(), "add-colour-area", 0, .{ .id_extra = 795, .expand = .horizontal, .margin = .{ .y = 8 } });
     keyButton(@src(), "add-picture-slot", 0, .{ .id_extra = 797, .expand = .horizontal, .margin = .{ .y = 8 } });
     keyButton(@src(), "make-pieces-from-a-sheet", 0, .{ .id_extra = 798, .expand = .horizontal, .margin = .{ .y = 8 } });
-    if (p.back == .none and p.back_of == .none) keyButton(@src(), "add-a-back-face", 0, .{ .id_extra = 799, .expand = .horizontal, .margin = .{ .y = 8 } });
+    if (p.back.obj == null and p.back_of.obj == null) keyButton(@src(), "add-a-back-face", 0, .{ .id_extra = 799, .expand = .horizontal, .margin = .{ .y = 8 } });
 
     refs3d.prototypeSolids(id, p);
 
@@ -15963,7 +15963,7 @@ fn guideCheck(c: guides.Check) ?bool {
             }
         }.f),
         .back_face => for (m.prototypes.items) |p| {
-            if (p.back != .none) break true;
+            if (p.back.obj != null) break true;
         } else false,
         .sheet_rows => |s| for (m.sheets.items) |sh| {
             if (m.buildOf(sh.id) != null and std.mem.startsWith(u8, sh.name, s.sheet) and sh.dataRows().len >= s.at_least) break true;

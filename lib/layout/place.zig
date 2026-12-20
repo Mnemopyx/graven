@@ -2950,7 +2950,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                     .body = body,
                     .face = b.face_inset.inset(body),
                     .shapes = try faceShapes(a, m, labels, pt.id, b, unit, pt.pitch_box, &junk_issues, pt.region, pt.row),
-                    .face_of = front.back,
+                    .face_of = refId(front.back),
                     .xf = pt.xf,
                 });
             }
@@ -4959,7 +4959,7 @@ test "a grid stamp drawn from a ready-made sketch: each hole is the sketch solve
     const key = try m.addPrototype("Key", .{});
     const rr = try m.addShapeSketch(.rounded_rectangle);
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 15 }, .{ .cols = 3, .rows = 1, .pitch_x = 15, .pitch_y = 12 });
-    _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Holes", .prototype = key, .role = .hole, .w = 9.5, .h = 8.5, .sketch = m.refFor(model.SketchItem, m.sketches.items[rr].id), .params = &.{.{ .name = "r", .value = 2 }} });
+    _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Holes", .prototype = m.protoRef(key), .role = .hole, .w = 9.5, .h = 8.5, .sketch = m.refFor(model.SketchItem, m.sketches.items[rr].id), .params = &.{.{ .name = "r", .value = 2 }} });
     _ = try m.fillGrid(.{ .panel = plate }, g, 0);
     var labels: Labels = .init(gpa, &faces);
     defer labels.deinit();
@@ -5017,7 +5017,7 @@ test "a hole's sketch solved inside out is flagged, with why; overlapping holes 
     const rr = try m.addShapeSketch(.rounded_rectangle);
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 15 }, .{ .cols = 3, .rows = 1, .pitch_x = 15, .pitch_y = 12 });
     // A radius over half the height (8.5 / 2): the sides cross.
-    _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Holes", .prototype = key, .role = .hole, .w = 9.5, .h = 8.5, .sketch = m.refFor(model.SketchItem, m.sketches.items[rr].id), .params = &.{.{ .name = "r", .value = 4.5 }} });
+    _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Holes", .prototype = m.protoRef(key), .role = .hole, .w = 9.5, .h = 8.5, .sketch = m.refFor(model.SketchItem, m.sketches.items[rr].id), .params = &.{.{ .name = "r", .value = 4.5 }} });
     _ = try m.fillGrid(.{ .panel = plate }, g, 0);
     var labels: Labels = .init(gpa, &faces);
     defer labels.deinit();
