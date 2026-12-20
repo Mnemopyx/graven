@@ -246,6 +246,18 @@ pub fn numberProp(name: []const u8, value: f64, min: f64, max: f64, n: usize) ?f
     return accepted.numberField(@src(), f64, value, min, max, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, @intCast(n)) });
 }
 
+/// A labelled field for `value`: a measurement kept with its unit
+/// (`fields.measureField`: its number and a unit pop-up; `min` and `max`
+/// in mm or degrees), or a plain number (`numberProp`).
+pub fn measureProp(name: []const u8, value: anytype, min: f64, max: f64, n: usize) ?@TypeOf(value) {
+    const T = @TypeOf(value);
+    if (comptime !accepted.isMeasure(T)) return numberProp(name, value, min, max, n);
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, @intCast(n)) });
+    defer row.deinit();
+    app.propName(name);
+    return accepted.measureField(@src(), T, value, min, max, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, @intCast(n)) });
+}
+
 /// A panel's grids, each opened by its name, and Add grid.
 pub fn panelGrids(pi: usize) !void {
     const saved_group = app.pushGroup("panel.grids");

@@ -102,7 +102,7 @@ test "the HP-15C: 39 keys and holes at 11.43 mm, ENTER over two rows, gold legen
     for ([_]usize{ plate, keys }) |p| {
         const pr = m.processOf(p).?;
         try testing.expectEqualStrings("Generic FDM, 0.2 mm nozzle", pr.name);
-        try testing.expectEqual(0.2, pr.params.fdm.nozzle);
+        try testing.expectEqual(0.2, layout.model.measure.mmOf(pr.params.fdm.nozzle));
     }
     // Its legends from a worksheet, a row a grid point (K1 to K40):
     // each tile reads it by its point's number (2026-12-12), so a key and

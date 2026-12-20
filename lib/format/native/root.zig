@@ -480,8 +480,11 @@ const Reader = struct {
                             // degrees, what Graven stored then (gom4z's
                             // units, Mnemopyx 2026-12-20).
                             const bare = comptime bareMeasure(ftype);
+                            const bare_opt = comptime if (@typeInfo(ftype) == .optional) bareMeasure(@typeInfo(ftype).optional.child) else null;
                             if (bare != null and len == 8) {
                                 if (comptime bare) |unit| @field(out, fname) = .{ .v = try r.value(f64), .unit = unit };
+                            } else if (bare_opt != null and len == 9) {
+                                if (comptime bare_opt) |unit| @field(out, fname) = if ((try r.int(u8)) != 0) .{ .v = try r.value(f64), .unit = unit } else null;
                             } else
                             // A tag a newer Graven added (a unit, say):
                             // the field keeps its default where the type

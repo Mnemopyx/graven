@@ -192,7 +192,7 @@ pub fn planEditor(id: ObjectId) void {
         app.propText("Active", "{s}", .{"this plan"}, 102);
     } else app.keyButton(@src(), "make-this-plan-active", 0, .{ .expand = .horizontal, .id_extra = 102 });
 
-    if (canvas_grids.numberProp("Max error, mm", p.tolerance, 0.001, 1, 104)) |v| {
+    if (canvas_grids.measureProp("Max error, mm", p.tolerance, 0.001, 1, 104)) |v| {
         var n = planCopy(p);
         n.tolerance = v;
         app.actM(app.mergeKey(.{ "plan tolerance", id }), .setPlan, .{ id, n }) catch {};
@@ -218,7 +218,7 @@ pub fn planEditor(id: ObjectId) void {
                 @constCast(n.parts)[k].leaves = on;
                 app.act(.setPlan, .{ id, n }) catch {};
             }
-            if (pt.leaves) if (canvas_grids.numberProp("Wrap round the edge, mm", pt.wrap, 5, 100, 2211 + k)) |v| {
+            if (pt.leaves) if (canvas_grids.measureProp("Wrap round the edge, mm", pt.wrap, 5, 100, 2211 + k)) |v| {
                 const n = planCopy(p);
                 @constCast(n.parts)[k].wrap = v;
                 app.actM(app.mergeKey(.{ "part wrap", id, k }), .setPlan, .{ id, n }) catch {};
@@ -333,7 +333,7 @@ fn imposeEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
                 next.binding = @fromBackingInt(@intCast(c));
                 changed = true;
             }
-            if (imp.binding == .saddle_stitch) if (canvas_grids.numberProp("Paper thickness, mm", imp.paper, 0, 2, n0 + 82)) |v| {
+            if (imp.binding == .saddle_stitch) if (canvas_grids.measureProp("Paper thickness, mm", imp.paper, 0, 2, n0 + 82)) |v| {
                 next.paper = v;
                 changed = true;
             };
@@ -345,7 +345,7 @@ fn imposeEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
             next.join = @fromBackingInt(@intCast(c));
             changed = true;
         }
-        if (imp.join == .overlap) if (canvas_grids.numberProp("Overlap, mm", imp.overlap, 1, 50, n0 + 76)) |v| {
+        if (imp.join == .overlap) if (canvas_grids.measureProp("Overlap, mm", imp.overlap, 1, 50, n0 + 76)) |v| {
             next.overlap = v;
             changed = true;
         };
@@ -363,12 +363,12 @@ fn imposeEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
         changed = true;
     };
     if (current == manufacture.media_sizes.len) {
-        if (canvas_grids.numberProp("Media width, mm", imp.media.w, 10, 5000, n0 + 61)) |v| {
+        if (canvas_grids.measureProp("Media width, mm", imp.media.w, 10, 5000, n0 + 61)) |v| {
             next.media.w = v;
             next.media.name = "Custom";
             changed = true;
         }
-        if (canvas_grids.numberProp("Media height, mm", imp.media.h, 10, 5000, n0 + 62)) |v| {
+        if (canvas_grids.measureProp("Media height, mm", imp.media.h, 10, 5000, n0 + 62)) |v| {
             next.media.h = v;
             next.media.name = "Custom";
             changed = true;
@@ -379,7 +379,7 @@ fn imposeEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
         next.landscape = land;
         changed = true;
     }
-    if (canvas_grids.numberProp("Printer margin, mm", imp.media.margin, 0, 100, n0 + 64)) |v| {
+    if (canvas_grids.measureProp("Printer margin, mm", imp.media.margin, 0, 100, n0 + 64)) |v| {
         next.media.margin = v;
         changed = true;
     }
@@ -388,11 +388,11 @@ fn imposeEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
         next.method = @fromBackingInt(@intCast(c));
         changed = true;
     }
-    if (canvas_grids.numberProp("Bleed, mm", imp.bleed, 0, 20, n0 + 66)) |v| {
+    if (canvas_grids.measureProp("Bleed, mm", imp.bleed, 0, 20, n0 + 66)) |v| {
         next.bleed = v;
         changed = true;
     }
-    if (canvas_grids.numberProp("Gutter, mm", imp.gutterFor(), 0, 100, n0 + 67)) |v| {
+    if (canvas_grids.measureProp("Gutter, mm", imp.gutterFor(), 0, 100, n0 + 67)) |v| {
         next.gutter = v;
         changed = true;
     }
@@ -407,11 +407,11 @@ fn imposeEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
         changed = true;
     }
     if (imp.backs != .none) {
-        if (canvas_grids.numberProp("Back offset across, mm", imp.back_offset.x, -50, 50, n0 + 70)) |v| {
+        if (canvas_grids.measureProp("Back offset across, mm", imp.back_offset.x, -50, 50, n0 + 70)) |v| {
             next.back_offset.x = v;
             changed = true;
         }
-        if (canvas_grids.numberProp("Back offset up, mm", imp.back_offset.y, -50, 50, n0 + 71)) |v| {
+        if (canvas_grids.measureProp("Back offset up, mm", imp.back_offset.y, -50, 50, n0 + 71)) |v| {
             next.back_offset.y = v;
             changed = true;
         }
@@ -701,7 +701,7 @@ pub fn runPlanChecks(id: ObjectId) void {
             if (prof.params == .pcb) pcb: {
                 const pr = prof.params.pcb;
                 const board = layout.produce.pcbBoard(a, m, plan, k, panel, placed, app.faceTable(), pr) catch break :pcb;
-                const probs = layout.gerber.check(a, board, .{ .min_drill = pr.min_drill, .min_mask_web = pr.min_mask_web }, @min(plan.tolerance, 0.01)) catch break :pcb;
+                const probs = layout.gerber.check(a, board, .{ .min_drill = layout.model.measure.mmOf(pr.min_drill), .min_mask_web = layout.model.measure.mmOf(pr.min_mask_web) }, @min(plan.tolerance, 0.01)) catch break :pcb;
                 var all: std.ArrayList(layout.check.Finding) = .empty;
                 all.appendSlice(a, report.findings) catch break :pcb;
                 for (probs) |pb| {
@@ -796,18 +796,18 @@ pub fn makeAsPcb(pi: usize, mask: []const u8) ?ObjectId {
             try ts.append(std.heap.smp_allocator, .{ .panel = panel, .layer = l.name, .colour = colour });
         }
     };
-    Add.one(&layers, &targets, pid, .{ .name = "Board", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = 1.6, .op = .{ .add = mat_lib.finishes[0] } }, null) catch return null;
-    Add.one(&layers, &targets, pid, .{ .name = "Fills", .source = .{ .fills = "" }, .depth = 0.03, .op = .{ .add = silk } }, silk) catch return null;
+    Add.one(&layers, &targets, pid, .{ .name = "Board", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = layout.model.measure.mm(1.6), .op = .{ .add = mat_lib.finishes[0] } }, null) catch return null;
+    Add.one(&layers, &targets, pid, .{ .name = "Fills", .source = .{ .fills = "" }, .depth = layout.model.measure.mm(0.03), .op = .{ .add = silk } }, silk) catch return null;
     // Each fill style giving a finish: its fills, in that finish.
     for (m.fill_styles.items) |st| {
         if (st.cutout or st.finish.len == 0) continue;
         const f = for (fin) |x| {
             if (std.mem.eql(u8, x.name, st.finish)) break x;
         } else continue;
-        Add.one(&layers, &targets, pid, .{ .name = al.dupe(u8, doc.state.model.nameOf(st)) catch return null, .source = .{ .fills = al.dupe(u8, doc.state.model.nameOf(st)) catch return null }, .depth = 0.035, .op = .{ .add = f } }, f) catch return null;
+        Add.one(&layers, &targets, pid, .{ .name = al.dupe(u8, doc.state.model.nameOf(st)) catch return null, .source = .{ .fills = al.dupe(u8, doc.state.model.nameOf(st)) catch return null }, .depth = layout.model.measure.mm(0.035), .op = .{ .add = f } }, f) catch return null;
     }
-    Add.one(&layers, &targets, pid, .{ .name = "Ink", .source = .{ .ink = "" }, .depth = 0.03, .op = .{ .add = silk } }, silk) catch return null;
-    Add.one(&layers, &targets, pid, .{ .name = "Text", .source = .{ .text = "" }, .depth = 0.03, .op = .{ .add = silk } }, silk) catch return null;
+    Add.one(&layers, &targets, pid, .{ .name = "Ink", .source = .{ .ink = "" }, .depth = layout.model.measure.mm(0.03), .op = .{ .add = silk } }, silk) catch return null;
+    Add.one(&layers, &targets, pid, .{ .name = "Text", .source = .{ .text = "" }, .depth = layout.model.measure.mm(0.03), .op = .{ .add = silk } }, silk) catch return null;
     // Last, so the holes go through the pads and the ink too.
     Add.one(&layers, &targets, pid, .{ .name = "Holes", .source = .cutouts, .op = .subtract }, null) catch return null;
     app.act(.setPanelFab, .{ pi, layout.model.Fab{ .thickness = layout.model.lengthMm(1.6), .layers = layers.items } }) catch return null;
@@ -1423,7 +1423,7 @@ pub fn processProperties(id: layout.model.ObjectId) void {
                 .{ "Layer height, mm", "layer_height", 0.01, 2.0 },
                 .{ "First layer, mm", "first_layer", 0.01, 2.0 },
             }, 0..) |fld, k| {
-                if (canvas_grids.numberProp(fld[0], @field(f, fld[1]), fld[2], fld[3], 11 + k)) |v| {
+                if (canvas_grids.measureProp(fld[0], @field(f, fld[1]), fld[2], fld[3], 11 + k)) |v| {
                     @field(fdm, fld[1]) = v;
                     changed = true;
                     key = app.mergeKey(.{ "process", id, fld[1] });
@@ -1435,7 +1435,7 @@ pub fn processProperties(id: layout.model.ObjectId) void {
                 key = app.mergeKey(.{ "process", id, "slots" });
             }
             inline for (.{ "across", "deep", "high" }, 0..) |axis, k| {
-                if (canvas_grids.numberProp("Build volume " ++ axis ++ ", mm", f.build[k], 1, 10000, 17 + k)) |v| {
+                if (canvas_grids.measureProp("Build volume " ++ axis ++ ", mm", f.build[k], 1, 10000, 17 + k)) |v| {
                     fdm.build[k] = v;
                     changed = true;
                     key = app.mergeKey(.{ "process", id, "build", k });
@@ -1454,14 +1454,14 @@ pub fn processProperties(id: layout.model.ObjectId) void {
                 else => unreachable,
             };
             inline for (fields, 0..) |fld, k| {
-                if (canvas_grids.numberProp(fld[0], @field(x, fld[1]), 0.001, 1000, 11 + k)) |v| {
+                if (canvas_grids.measureProp(fld[0], @field(x, fld[1]), 0.001, 1000, 11 + k)) |v| {
                     @field(nx, fld[1]) = v;
                     changed = true;
                     key = app.mergeKey(.{ "process", id, fld[1] });
                 }
             }
             inline for (.{ "across", "deep" }, 0..) |axis, k| {
-                if (canvas_grids.numberProp("Bed " ++ axis ++ ", mm", x.bed[k], 1, 10000, 17 + k)) |v| {
+                if (canvas_grids.measureProp("Bed " ++ axis ++ ", mm", x.bed[k], 1, 10000, 17 + k)) |v| {
                     nx.bed[k] = v;
                     changed = true;
                     key = app.mergeKey(.{ "process", id, "bed", k });
@@ -1500,7 +1500,7 @@ pub fn processProperties(id: layout.model.ObjectId) void {
                 .{ "Thickest sheet, mm", "max_thickness", 0.01, 50.0 },
                 .{ "Registration, mm", "registration", 0.0, 10.0 },
             }, 0..) |fld, k| {
-                if (canvas_grids.numberProp(fld[0], @field(b, fld[1]), fld[2], fld[3], 13 + k)) |v| {
+                if (canvas_grids.measureProp(fld[0], @field(b, fld[1]), fld[2], fld[3], 13 + k)) |v| {
                     @field(nb, fld[1]) = v;
                     changed = true;
                     key = app.mergeKey(.{ "process", id, fld[1] });
@@ -1513,7 +1513,7 @@ pub fn processProperties(id: layout.model.ObjectId) void {
             }
             inline for (.{ .{ "Mat", "mat" }, .{ "Print area", "printable" } }, 0..) |area, j| {
                 inline for (.{ "across", "deep" }, 0..) |axis, k| {
-                    if (canvas_grids.numberProp(area[0] ++ " " ++ axis ++ ", mm", @field(b, area[1])[k], 1, 10000, 20 + 2 * j + k)) |v| {
+                    if (canvas_grids.measureProp(area[0] ++ " " ++ axis ++ ", mm", @field(b, area[1])[k], 1, 10000, 20 + 2 * j + k)) |v| {
                         @field(nb, area[1])[k] = v;
                         changed = true;
                         key = app.mergeKey(.{ "process", id, area[1], k });
@@ -1535,14 +1535,14 @@ pub fn processProperties(id: layout.model.ObjectId) void {
                 .{ "Narrowest mask web, mm", "min_mask_web", 0.0, 1.0 },
                 .{ "Plated hole ring, mm", "plated_ring", 0.0, 10.0 },
             }, 0..) |fld, k| {
-                if (canvas_grids.numberProp(fld[0], @field(c, fld[1]), fld[2], fld[3], 11 + k)) |v| {
+                if (canvas_grids.measureProp(fld[0], @field(c, fld[1]), fld[2], fld[3], 11 + k)) |v| {
                     @field(nc, fld[1]) = v;
                     changed = true;
                     key = app.mergeKey(.{ "process", id, fld[1] });
                 }
             }
             inline for (.{ "across", "deep" }, 0..) |axis, k| {
-                if (canvas_grids.numberProp("Largest board " ++ axis ++ ", mm", c.max_board[k], 1, 10000, 20 + k)) |v| {
+                if (canvas_grids.measureProp("Largest board " ++ axis ++ ", mm", c.max_board[k], 1, 10000, 20 + k)) |v| {
                     nc.max_board[k] = v;
                     changed = true;
                     key = app.mergeKey(.{ "process", id, "max_board", k });

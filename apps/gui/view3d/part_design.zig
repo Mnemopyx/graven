@@ -158,12 +158,12 @@ pub fn partPad() void {
     const ar = dvui.currentWindow().arena();
     var n = pn.fab;
     n.layers = ar.dupe(layout.model.FabLayer, &.{
-        .{ .name = "Pad", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = pn.fab.thicknessMm(), .op = .{ .add = pad_colour } },
+        .{ .name = "Pad", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = pn.fab.thickness, .op = .{ .add = pad_colour } },
         .{ .name = "Holes", .source = .cutouts, .op = .subtract },
         // What is printed on it stays printed on its top.
-        .{ .name = "Text", .source = .{ .text = "" }, .dir = .up, .depth = layout.fab.print_skin, .op = .{ .add = layout.fab.print_colour } },
-        .{ .name = "Ink", .source = .{ .ink = "" }, .dir = .up, .depth = layout.fab.print_skin, .op = .{ .add = layout.fab.print_colour } },
-        .{ .name = "Fills", .source = .{ .fills = "" }, .dir = .up, .depth = layout.fab.print_skin, .op = .{ .add = layout.fab.print_colour } },
+        .{ .name = "Text", .source = .{ .text = "" }, .dir = .up, .depth = layout.model.measure.mm(layout.fab.print_skin), .op = .{ .add = layout.fab.print_colour } },
+        .{ .name = "Ink", .source = .{ .ink = "" }, .dir = .up, .depth = layout.model.measure.mm(layout.fab.print_skin), .op = .{ .add = layout.fab.print_colour } },
+        .{ .name = "Fills", .source = .{ .fills = "" }, .dir = .up, .depth = layout.model.measure.mm(layout.fab.print_skin), .op = .{ .add = layout.fab.print_colour } },
     }) catch return;
     app.act(.setPanelFab, .{ pi, n }) catch {
         app.tell("The panel was not padded. ");
@@ -229,7 +229,7 @@ fn padOrPocket(si: usize, pocket: bool, through: bool) void {
     var nb: [32]u8 = undefined;
     const ar = dvui.currentWindow().arena();
     const name = ar.dupe(u8, m.freshName(&nb, .{ .fab = pi }, if (pocket) "Pocket" else "Pad")) catch return;
-    const depth: ?f64 = if (through) null else if (pocket) 1 else 2;
+    const depth: ?layout.model.measure.Length = if (through) null else layout.model.measure.mm(if (pocket) 1 else 2);
     const layer: layout.model.FabLayer = .{
         .name = name,
         .source = .{ .sketch = sk.id },
@@ -241,7 +241,7 @@ fn padOrPocket(si: usize, pocket: bool, through: bool) void {
     if (!addFabLayer(pi, layer, name)) return;
     if (through) {
         app.sayFmt(.info, "{s}: {s}'s profiles cut through all. ", .{ name, doc.state.model.nameOf(sk) });
-    } else app.sayFmt(.info, "{s}: {s}'s profiles, {d} mm {s} (its depth, in the panel's Properties). ", .{ name, doc.state.model.nameOf(sk), depth.?, if (pocket) "deep" else "high" });
+    } else app.sayFmt(.info, "{s}: {s}'s profiles, {d} mm {s} (its depth, in the panel's Properties). ", .{ name, doc.state.model.nameOf(sk), layout.model.measure.mmOf(depth.?), if (pocket) "deep" else "high" });
     // Back on the canvas, the panel chosen, in depth.
     if (doc.sketch_edit != null) sketch_session.leaveSketch();
     if (m.spaceIndex(m.panels.items[pi].space)) |sp| for (0..docviews.max_views) |k| {

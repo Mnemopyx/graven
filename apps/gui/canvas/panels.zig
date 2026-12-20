@@ -634,7 +634,7 @@ pub fn panelFab(pi: usize) !void {
                 changed = true;
             }
         }
-        if (canvas_grids.numberProp("Offset, mm", l.offset, -1000, 1000, n + 8)) |v| {
+        if (canvas_grids.measureProp("Offset, mm", l.offset, -1000, 1000, n + 8)) |v| {
             l.offset = v;
             changed = true;
             key = app.mergeKey(.{ "fab", pi, li, "offset" });
@@ -653,11 +653,11 @@ pub fn panelFab(pi: usize) !void {
         {
             var through = l.depth == null;
             if (app.tcheckbox(@src(), &through, "Through the whole part", .{ .id_extra = n + 10 })) {
-                l.depth = if (through) null else @min(fab.thicknessMm(), 0.6);
+                l.depth = if (through) null else layout.model.measure.mm(@min(fab.thicknessMm(), 0.6));
                 changed = true;
             }
         }
-        if (l.depth) |d| if (canvas_grids.numberProp("Depth, mm", d, 0.001, 1000, n + 11)) |v| {
+        if (l.depth) |d| if (canvas_grids.measureProp("Depth, mm", d, 0.001, 1000, n + 11)) |v| {
             l.depth = v;
             changed = true;
             key = app.mergeKey(.{ "fab", pi, li, "depth" });

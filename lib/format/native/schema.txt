@@ -1057,12 +1057,12 @@ model.FabLayer struct
   surface: enum
     | base_bottom
     | base_top
-  offset: f64
+  offset: units.Quantity.File
   on: ?model.FabFace
   dir: enum
     | up
     | down
-  depth: ?f64
+  depth: ?units.Quantity.File
   op: model.FabOp
 
 model.FabSource union
@@ -1854,47 +1854,47 @@ process.Params union
   | pcb: process.Pcb
 
 process.Fdm struct
-  nozzle: f64
-  line_width: f64
-  layer_height: f64
-  first_layer: f64
+  nozzle: units.Quantity.File
+  line_width: units.Quantity.File
+  layer_height: units.Quantity.File
+  first_layer: units.Quantity.File
   slots: u32
-  build: [3]f64
+  build: [3]units.Quantity.File
 
 process.LaserCut struct
-  kerf: f64
-  spot: f64
-  max_thickness: f64
-  bed: [2]f64
+  kerf: units.Quantity.File
+  spot: units.Quantity.File
+  max_thickness: units.Quantity.File
+  bed: [2]units.Quantity.File
 
 process.LaserEngrave struct
-  spot: f64
-  depth_per_pass: f64
-  bed: [2]f64
+  spot: units.Quantity.File
+  depth_per_pass: units.Quantity.File
+  bed: [2]units.Quantity.File
 
 process.Waterjet struct
-  kerf: f64
-  max_thickness: f64
-  bed: [2]f64
+  kerf: units.Quantity.File
+  max_thickness: units.Quantity.File
+  bed: [2]units.Quantity.File
 
 process.Print struct
   dpi: f64
-  min_line: f64
-  registration: f64
-  bed: [2]f64
+  min_line: units.Quantity.File
+  registration: units.Quantity.File
+  bed: [2]units.Quantity.File
 
 process.BladeCut struct
   blade: process.Blade
-  tip_offset: f64
+  tip_offset: units.Quantity.File
   corner: process.Corner
-  corner_angle: f64
-  overcut: f64
-  depth_per_pass: f64
+  corner_angle: units.Quantity.File
+  overcut: units.Quantity.File
+  depth_per_pass: units.Quantity.File
   max_passes: u32
-  max_thickness: f64
-  mat: [2]f64
-  printable: [2]f64
-  registration: f64
+  max_thickness: units.Quantity.File
+  mat: [2]units.Quantity.File
+  printable: [2]units.Quantity.File
+  registration: units.Quantity.File
 
 process.Blade enum
   | drag
@@ -1908,15 +1908,15 @@ process.Corner enum
   | lift
 
 process.Pcb struct
-  min_silk_line: f64
-  min_silk_text: f64
-  min_drill: f64
-  max_drill: f64
-  copper_clearance: f64
-  mask_expansion: f64
-  min_mask_web: f64
-  plated_ring: f64
-  max_board: [2]f64
+  min_silk_line: units.Quantity.File
+  min_silk_text: units.Quantity.File
+  min_drill: units.Quantity.File
+  max_drill: units.Quantity.File
+  copper_clearance: units.Quantity.File
+  mask_expansion: units.Quantity.File
+  min_mask_web: units.Quantity.File
+  plated_ring: units.Quantity.File
+  max_board: [2]units.Quantity.File
 
 process.Band struct
   pass: f64

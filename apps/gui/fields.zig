@@ -395,33 +395,36 @@ pub fn unitNumberField(src: std.builtin.SourceLocation, value: f64, min: f64, ma
     return out;
 }
 
-/// A length stored in the unit it was given (gom4z's `Length`, Mnemopyx
-/// 2026-12-20): the number in the field, its unit in a pop-up beside it.
-/// Typed with a unit ("0.1in", "1.6 mm", "60 mil") it takes that unit; a
-/// bare number is in its current unit. Picking a unit converts the value
-/// into it (the same length). `min_mm` and `max_mm` bound it. The pop-up's
-/// id is `measure_id`'s with `:unit`.
-pub fn lengthField(src: std.builtin.SourceLocation, value: gunits.Length, min_mm: f64, max_mm: f64, opts: dvui.Options) ?gunits.Length {
+/// A measurement stored in the unit it was given (gom4z's `Measure`:
+/// `Length`, `Angle` …, Mnemopyx 2026-12-20): the number in the field,
+/// its unit in a pop-up beside it. Typed with a unit ("0.1in", "1.6 mm",
+/// "60 mil", "0.5 rad") it takes that unit; a bare number is in its
+/// current unit; a unit of another kind is refused. Picking a unit
+/// converts the value into it (the same size). `min` and `max` bound it
+/// in Graven's working unit (mm, degrees). The pop-up's id is
+/// `measure_id`'s with `:unit`.
+pub fn measureField(src: std.builtin.SourceLocation, comptime M: type, value: M, min: f64, max: f64, opts: dvui.Options) ?M {
     const mid = measure_id;
     measure_id = null;
     label_unit = null;
+    const work = gunits.bareUnit(M.interface);
     var buf: [64]u8 = undefined;
     const shown = formatValue(&buf, value.v);
     var te_opts = opts;
     if (mid != null and te_opts.min_size_content == null) te_opts.min_size_content = dvui.TextEntryWidget.defaults.min_sizeM(6, 1).min_size_content;
     if (mid != null) te_opts = unitJoined(te_opts);
     var te = dvui.textEntry(src, .{ .text_initial = shown }, te_opts);
-    var out: ?gunits.Length = null;
+    var out: ?M = null;
     if (accept(te, shown)) |text| blk: {
-        const nl = gunits.Length.parse(text, value.unit) catch {
+        const nl = M.parse(text, value.unit) catch {
             reject(te);
             break :blk;
         };
-        const v = nl.in(gunits.mm) catch {
+        const v = nl.in(work) catch {
             reject(te);
             break :blk;
         };
-        if (!(v >= min_mm and v <= max_mm)) {
+        if (!(v >= min and v <= max)) {
             reject(te);
             break :blk;
         }
@@ -429,17 +432,25 @@ pub fn lengthField(src: std.builtin.SourceLocation, value: gunits.Length, min_mm
     }
     te.deinit();
     if (mid) |id| {
-        const offered = [_]gunits.Unit{ gunits.mm, gunits.cm, gunits.m, gunits.um, gunits.inch, gunits.ft, gunits.mil, gunits.pt, gunits.pc };
-        var entries: [offered.len + 1][]const u8 = undefined;
-        var which: [offered.len + 1]gunits.Unit = undefined;
+        // The units of its kind a pop-up offers, then one it holds that
+        // the list lacks (typed: "1 yd", "2 hh").
+        const length_units = [_]gunits.Unit{ gunits.mm, gunits.cm, gunits.m, gunits.um, gunits.inch, gunits.ft, gunits.mil, gunits.pt, gunits.pc };
+        const angle_units = [_]gunits.Unit{ gunits.deg, gunits.rad, gunits.mrad };
+        var listed: [16]gunits.Unit = undefined;
+        const offered: []const gunits.Unit = switch (M.interface) {
+            .length => &length_units,
+            .angle => &angle_units,
+            else => gunits.unitsOf(M.interface, &listed),
+        };
+        var entries: [17][]const u8 = undefined;
+        var which: [17]gunits.Unit = undefined;
         var n: usize = 0;
         var choice: usize = 0;
-        for (offered) |x| {
+        for (offered[0..@min(offered.len, 16)]) |x| {
             entries[n] = x.symbol();
             which[n] = x;
             n += 1;
         }
-        // A unit it holds that the list lacks (one typed: "1 yd", "2 hh").
         for (which[0..n], 0..) |x, k| {
             if (x == value.unit) {
                 choice = k;
@@ -479,6 +490,16 @@ pub fn lengthField(src: std.builtin.SourceLocation, value: gunits.Length, min_mm
         };
     }
     return out;
+}
+
+/// A length's field (`measureField` for `Length`).
+pub fn lengthField(src: std.builtin.SourceLocation, value: gunits.Length, min_mm: f64, max_mm: f64, opts: dvui.Options) ?gunits.Length {
+    return measureField(src, gunits.Length, value, min_mm, max_mm, opts);
+}
+
+/// Whether `T` is a measurement kept with its unit.
+pub fn isMeasure(comptime T: type) bool {
+    return @typeInfo(T) == .@"struct" and @hasDecl(T, "interface") and @TypeOf(T.interface) == gunits.Iface;
 }
 
 /// What a stored quantity's field gives: its quantity, or "auto" (none
