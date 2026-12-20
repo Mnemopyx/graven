@@ -1381,7 +1381,7 @@ pub fn deepEql(x: anytype, y: @TypeOf(x)) bool {
         },
         .@"struct" => |st| {
             if (T == FormulaRef) {
-                const fx = x.get(registry()) orelse return y.obj == null;
+                const fx = x.get(registry()) orelse return y.obj() == null;
                 const fy = y.get(registry()) orelse return false;
                 return std.mem.eql(u8, fx.source, fy.source);
             }

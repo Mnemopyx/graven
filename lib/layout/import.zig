@@ -544,7 +544,7 @@ test "plain text into a new, unplaced flow: Native, one undo step, its source ke
     try testing.expectEqualStrings("notes.txt", fl.sources.items[0].uri);
     // Paragraphs that set nothing take no paragraph style.
     try testing.expectEqual(0, m.paragraph_styles.items.len);
-    try testing.expect(fl.items.items[1].what.paragraph.style.obj == null);
+    try testing.expect(fl.items.items[1].what.paragraph.style.obj() == null);
     _ = try h.undo(&m);
     try testing.expectEqual(0, m.flows.items.len);
 }

@@ -200,21 +200,12 @@ model.Third enum
   | high
 
 model.Ref(space_list.ItemClass(model.TilePrototype,"TilePrototype"[0..13])) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
-
-model.Segment enum
-  | unknown
-  | static
-  | stack
-  | heap
-  | gone
+  ptr: ?[]anyopaque
+  type: id u32
 
 model.Ref(space_list.ItemClass(model.TextStyle,"TextStyle"[0..9])) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
+  ptr: ?[]anyopaque
+  type: id u32
 
 model.ControlPoint struct
   id: id u128
@@ -232,14 +223,12 @@ model.Align enum
   | end
 
 model.Ref(space_list.Flow) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
+  ptr: ?[]anyopaque
+  type: id u32
 
 model.Ref(space_list.ItemClass(model.SketchCaption,"Caption"[0..7])) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
+  ptr: ?[]anyopaque
+  type: id u32
 
 model.Item struct
   id: id u128
@@ -253,9 +242,8 @@ model.Item struct
     | table: model.FlowTable
 
 model.Ref(space_list.ItemClass(model.Tile,"Tile"[0..4])) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
+  ptr: ?[]anyopaque
+  type: id u32
 
 model.Run struct
   style: model.Ref(space_list.ItemClass(model.TextStyle,"TextStyle"[0..9]))
@@ -278,9 +266,8 @@ model.ParaBreak struct
   kind: model.ParaKind
 
 model.Ref(space_list.ItemClass(model.ParagraphStyle,"ParagraphStyle"[0..14])) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
+  ptr: ?[]anyopaque
+  type: id u32
 
 model.ParaKind enum
   | body
@@ -311,14 +298,12 @@ model.TableRules struct
   columns: bool
 
 model.Ref(space_list.ItemClass(model.StrokeStyle,"StrokeStyle"[0..11])) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
+  ptr: ?[]anyopaque
+  type: id u32
 
 model.Ref(space_list.ItemClass(model.SketchDial,"Dial"[0..4])) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
+  ptr: ?[]anyopaque
+  type: id u32
 
 model.CanvasTable struct
   id: id u128
@@ -351,9 +336,8 @@ model.SheetRange struct
   header: bool
 
 model.Ref(space_list.Sheet) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
+  ptr: ?[]anyopaque
+  type: id u32
 
 model.Grid struct
   id: id u128
@@ -386,14 +370,12 @@ model.GridShape.Polar struct
   step: ?units.Quantity.File
 
 model.Ref(space_list.ItemClass(model.Grid,"Grid"[0..4])) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
+  ptr: ?[]anyopaque
+  type: id u32
 
 model.Ref(space_list.Sketch) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
+  ptr: ?[]anyopaque
+  type: id u32
 
 arrays.Refs union
   | polar: struct
@@ -806,9 +788,8 @@ model.GridInstance struct
   loose: ?curve.Point
 
 model.Ref(space_list.ItemClass(model.Stamp,"Stamp"[0..5])) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
+  ptr: ?[]anyopaque
+  type: id u32
 
 curve.Box struct
   x0: f64
@@ -834,9 +815,8 @@ model.PlacedModel struct
   foot: [2]f64
 
 model.Ref(space_list.ItemClass(model.Reference3d,"Reference3d"[0..11])) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
+  ptr: ?[]anyopaque
+  type: id u32
 
 model.Projection struct
   id: id u128
@@ -886,17 +866,15 @@ model.Inset struct
   window: ?curve.Box
 
 model.Ref(space_list.Canvas) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
+  ptr: ?[]anyopaque
+  type: id u32
 
 model.Layer struct
   id: id u128
 
 model.Ref(space_list.ItemClass(model.Layer,"Layer"[0..5])) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
+  ptr: ?[]anyopaque
+  type: id u32
 
 model.Image struct
   id: id u128
@@ -930,9 +908,8 @@ model.FigurePlace struct
   border: model.FigureBorder
 
 model.Ref(space_list.ItemClass(figure.Figure,"Figure"[0..6])) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
+  ptr: ?[]anyopaque
+  type: id u32
 
 model.FigureBorder struct
   kind: model.BorderKind
@@ -1004,9 +981,8 @@ model.PageOf struct
   number: u32
 
 model.Ref(space_list.ItemClass(model.Article,"Article"[0..7])) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
+  ptr: ?[]anyopaque
+  type: id u32
 
 model.Overlays struct
   grid: model.OverlayState
@@ -1185,14 +1161,12 @@ model.FabEdges struct
   size: f64
 
 model.Ref(space_list.ItemClass(model.Process,"Process"[0..7])) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
+  ptr: ?[]anyopaque
+  type: id u32
 
 model.Ref(space_list.ItemClass(model.Panel,"Panel"[0..5])) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
+  ptr: ?[]anyopaque
+  type: id u32
 
 model.Tile struct
   id: id u128
@@ -1210,9 +1184,8 @@ model.TileFlow struct
   items: []model.Item
 
 model.Ref(space_list.ItemClass(model.TileTrack,"PrototypeTrack"[0..14])) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
+  ptr: ?[]anyopaque
+  type: id u32
 
 model.TileMade struct
   sheet: model.Ref(space_list.Sheet)
@@ -1317,9 +1290,8 @@ model.PlaneSlot struct
   centred: bool
 
 model.Ref(space_list.ItemClass(model.RefPlane,"ReferencePlane"[0..14])) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
+  ptr: ?[]anyopaque
+  type: id u32
 
 model.OnPanel struct
   sketch: model.Ref(space_list.Sketch)
@@ -1358,9 +1330,8 @@ model.SketchCaption struct
   held: ?curve.Point
 
 model.Ref(space_list.ItemClass(model.TileRegion,"Track"[0..5])) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
+  ptr: ?[]anyopaque
+  type: id u32
 
 model.SketchDial struct
   id: id u128
@@ -1499,9 +1470,8 @@ root.Dialect enum
   | grbl
 
 model.Ref(space_list.Plan) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
+  ptr: ?[]anyopaque
+  type: id u32
 
 model.TextStyle struct
   id: id u128
@@ -1652,9 +1622,8 @@ model.StrokeStyle struct
   colour: model.Ref(space_list.ItemClass(model.DocColour,"Colour"[0..6]))
 
 model.Ref(space_list.ItemClass(model.DocColour,"Colour"[0..6])) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
+  ptr: ?[]anyopaque
+  type: id u32
 
 model.ConnectorStyle struct
   id: id u128
@@ -1698,9 +1667,8 @@ figure.Pattern.Image struct
   turn: units.Quantity.File
 
 model.Ref(space_list.ItemClass(model.FillStyle,"FillStyle"[0..9])) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
+  ptr: ?[]anyopaque
+  type: id u32
 
 model.DocColour struct
   id: id u128
@@ -1727,9 +1695,8 @@ model.StyleTemplate struct
   heading_3: model.Ref(space_list.ItemClass(model.StyleTemplate,"StyleTemplate"[0..13]))
 
 model.Ref(space_list.ItemClass(model.StyleTemplate,"StyleTemplate"[0..13])) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
+  ptr: ?[]anyopaque
+  type: id u32
 
 model.Case struct
   id: id u128
@@ -1884,9 +1851,8 @@ model.Cell.Content union
   | formula: model.Ref(model.Formula)
 
 model.Ref(model.Formula) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
+  ptr: ?[]anyopaque
+  type: id u32
 
 model.CellLink struct
   id: id u128
@@ -2118,9 +2084,8 @@ manufacture.Part struct
   wrap: units.Quantity.File
 
 model.Ref(space_list.ItemClass(manufacture.DocMaterial,"Material"[0..8])) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
+  ptr: ?[]anyopaque
+  type: id u32
 
 manufacture.Operation struct
   name: bytes

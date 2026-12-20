@@ -18558,7 +18558,7 @@ test "tracks sized to a text style are one line pitch thick, and keep the style"
     const r = try m.addTracks(.{ .panel = p }, .{ .name = "text", .origin = .{ .x = 5, .y = 95 }, .style = body, .count = 3, .length = 20, .pitch = 4.2 });
     const region = m.panels.items[p].regions.items[r];
     try std.testing.expectEqual(body, refId(region.style));
-    try std.testing.expect(region.prototype.obj == null);
+    try std.testing.expect(region.prototype.obj() == null);
     try std.testing.expectEqual(20, region.wU());
     try std.testing.expectEqual(3, region.hU());
     try std.testing.expectApproxEqAbs(@as(f64, 4.2), region.boxAt(m.posOf(region), .{ .across = 1 }).height(), 1e-9);
@@ -19791,7 +19791,7 @@ test "a text sheet: a caption's text by its name, default and a language, edited
     try std.testing.expectEqualStrings("Lautstärke", base_text);
     var k: usize = 0;
     for (m.panels.items[p].regions.items, 0..) |r, ri| {
-        if (r.caption.obj != null) k = ri;
+        if (r.caption.obj() != null) k = ri;
     }
     const copy_text = try Model.itemsText(al, m.trackFlow(.{ .panel = p }, k).?.items.items);
     defer al.free(copy_text);
@@ -19832,7 +19832,7 @@ test "a text sheet made bindings: the column shown binds, typing edits its cell"
     try std.testing.expectEqualStrings("Lautstärke", de);
     var k: usize = 0;
     for (m.panels.items[p].regions.items, 0..) |r, ri| {
-        if (r.caption.obj != null) k = ri;
+        if (r.caption.obj() != null) k = ri;
     }
     const copy_text = try Model.itemsText(al, m.trackFlow(.{ .panel = p }, k).?.items.items);
     defer al.free(copy_text);
@@ -20232,7 +20232,7 @@ test "named colours: a CSS name taken by a pen and a fill, linked, detached, sav
     var st = m.stroke_styles.items[0].stroke;
     st.color = .{ .r = 1, .g = 2, .b = 3 };
     try m.setStrokeStyle(pen, "Pen", st);
-    try std.testing.expect(m.stroke_styles.items[0].colour.obj == null);
+    try std.testing.expect(m.stroke_styles.items[0].colour.obj() == null);
     try std.testing.expectEqual(c.id, refId(m.fill_styles.items[0].colour));
     // Own colours: named once.
     _ = try m.addColour("Gold leaf", "#c8961e");
@@ -20889,7 +20889,7 @@ test "a dial's labels and a track's text bound to expressions" {
     _ = try m.bindDial(si, obj, "=(n - 1) * 10", style, 4, 12);
     const hs = m.homeOf(m.sketches.items[si].id).?;
     var got: usize = 0;
-    for (m.regionsIn(.{ .space = hs })) |r| if (r.dial.obj != null) {
+    for (m.regionsIn(.{ .space = hs })) |r| if (r.dial.obj() != null) {
         const fi = m.flowIndex(refId(r.flow)).?;
         const t = try Model.itemsText(std.testing.allocator, m.flows.items[fi].items.items);
         defer std.testing.allocator.free(t);
@@ -20899,7 +20899,7 @@ test "a dial's labels and a track's text bound to expressions" {
     };
     try std.testing.expectEqual(@as(usize, 11), got);
     try m.unbind(.{ .dial = .{ .sketch = m.sketches.items[si].id, .object = obj } });
-    for (m.regionsIn(.{ .space = hs })) |r| try std.testing.expect(r.dial.obj == null);
+    for (m.regionsIn(.{ .space = hs })) |r| try std.testing.expect(r.dial.obj() == null);
     // A track's text.
     const ri = try m.addTracks(.{ .space = hs }, .{ .name = "Title", .origin = .{ .x = 0, .y = 40 }, .kind = .track, .style = style, .count = 1, .length = 10, .pitch = 4 });
     const tid = m.regionsIn(.{ .space = hs })[ri].id;
@@ -20976,7 +20976,7 @@ test "sheets on the reactive model: a step per sheet, sheets its formulas name a
     }.f;
     // Out's formula names In: In is its source.
     try std.testing.expectEqual(@as(usize, 1), part(&m, out).sources.len);
-    try std.testing.expect(part(&m, out).sources[0].obj.? == space_list_.objectOf(.sheet, m.sheets.items[m.sheetIndex(in).?]));
+    try std.testing.expect(part(&m, out).sources[0].obj().?.eql(space_list_.objectOf(.sheet, m.sheets.items[m.sheetIndex(in).?])));
     try std.testing.expectEqual(@as(usize, 0), part(&m, in).sources.len);
     // In edited: its step and Out's (through its source) run.
     try m.setSheetCell(in, 0, 1, "5");
