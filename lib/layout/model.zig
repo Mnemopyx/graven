@@ -13280,8 +13280,9 @@ pub const Model = struct {
         const regions = m.regionList(parent);
         try regions.append(m.a(), r);
         try m.flowInsertTracks(fi, 0, &.{r.id});
-        // Sized in u: kept so by formulas (a ring is sized in mm).
-        if (r.ring == null) try m.bindTrackInU(r.id, sizes);
+        // Tiles' tracks are sized in u: kept so by formulas. Text's are
+        // in mm (the owner, 2026-11-23: text first), as is a ring.
+        if (r.ring == null and r.style.obj == null) try m.bindTrackInU(r.id, sizes);
         m.revision += 1;
         return regions.items.len - 1;
     }
@@ -13305,6 +13306,19 @@ pub const Model = struct {
         m.revision += 1;
     }
 
+    /// Track `r`'s formulas in u (`=k*u`) written again for its sizes as
+    /// they are at its `u` now (its `u` changed, its sizes kept).
+    pub fn rebaseTrackFormulas(m: *Model, r: *TileRegion) Error!void {
+        for (m.bindings.items) |b| if (b.target == .field and b.target.field.object == r.id) {
+            if (trackSizeInU(b.formula.source) == null) continue;
+            const f = r.sizeField(b.target.field.name) orelse continue;
+            const now = measure.mmOf(f.*);
+            b.formula = .{ .source = try std.fmt.allocPrint(m.a(), "={d}*u", .{now / r.pitchMm()}) };
+            b.applied = now;
+        };
+        m.revision += 1;
+    }
+
     /// Takes the formulas off track `r`'s sizes (they keep their values).
     pub fn unbindTrackSizes(m: *Model, r: *TileRegion) void {
         var k: usize = 0;
@@ -13323,7 +13337,7 @@ pub const Model = struct {
             const parent = m.parentAt(i);
             for (m.regionsIn(parent)) |*r| if (r.upgrade_u) |sizes| {
                 r.upgrade_u = null;
-                if (r.ring != null) continue;
+                if (r.ring != null or r.style.obj != null) continue;
                 try m.bindTrackInU(r.id, sizes);
             };
         }
@@ -17110,6 +17124,52 @@ pub const Model = struct {
         m.revision += 1;
     }
 
+    /// Sets track `region`'s size `name` (`length`, `depth`, `spacing`)
+    /// as typed (Mnemopyx 2026-12-20): a formula (`=…`, its `u` the
+    /// track's), a number of u (`4 u`: the formula `=4*u`), or a length in
+    /// any unit, which takes any formula off. A bare number is in what the
+    /// field shows: u where a formula keeps it in u, else its unit.
+    pub fn setTrackSize(m: *Model, parent: Parent, region: usize, name: []const u8, text: []const u8) Error!void {
+        if (!m.hasParent(parent) or region >= m.regionsIn(parent).len) return error.NoSuchItem;
+        const r = &m.regionsIn(parent)[region];
+        const field = r.sizeField(name) orelse return error.NoSuchItem;
+        const target: BindTarget = .{ .field = .{ .object = r.id, .name = try m.a().dupe(u8, name) } };
+        const t = std.mem.trim(u8, text, " ");
+        if (t.len == 0) return error.BadValue;
+        if (t[0] == '=') {
+            _ = try m.bindTo(target, t);
+            return;
+        }
+        const in_u = if (m.bindingOf(target)) |k| trackSizeInU(m.bindings.items[k].formula.source) != null else false;
+        const num = std.fmt.parseFloat(f64, t) catch null;
+        const u_text: ?[]const u8 = if (t[t.len - 1] == 'u') std.mem.trim(u8, t[0 .. t.len - 1], " ") else if (num != null and in_u) t else null;
+        if (u_text) |ut| {
+            const k = std.fmt.parseFloat(f64, ut) catch return error.BadValue;
+            if (!(k > 0) and !std.mem.eql(u8, name, "spacing")) return error.BadSize;
+            _ = try m.bindTo(target, try std.fmt.allocPrint(m.a(), "={d}*u", .{k}));
+            return;
+        }
+        const q = measure.Length.parse(t, field.unit) catch return error.BadValue;
+        if (!(measure.mmOf(q) > 0) and !std.mem.eql(u8, name, "spacing")) return error.BadSize;
+        if (m.bindingOf(target)) |k| _ = m.bindings.orderedRemove(k);
+        r.markBound(name, false);
+        field.* = q;
+        m.revision += 1;
+    }
+
+    /// `k` when formula `source` is `=k*u`, a size kept in u.
+    pub fn trackSizeInU(source: []const u8) ?f64 {
+        if (!std.mem.startsWith(u8, source, "=") or !std.mem.endsWith(u8, source, "*u")) return null;
+        return std.fmt.parseFloat(f64, source[1 .. source.len - 2]) catch null;
+    }
+
+    /// The formula driving track `region`'s size `name`, if any.
+    pub fn trackSizeFormula(m: *const Model, parent: Parent, region: usize, name: []const u8) ?[]const u8 {
+        const r = m.regionsIn(parent)[region];
+        const k = m.bindingOf(.{ .field = .{ .object = r.id, .name = name } }) orelse return null;
+        return m.bindings.items[k].formula.source;
+    }
+
     pub fn setRegionSize(m: *Model, parent: Parent, region: usize, along: f64, across: f64) Error!void {
         if (!m.hasParent(parent) or region >= m.regionsIn(parent).len) return error.NoSuchItem;
         if (!(along > 0) or !(across > 0)) return error.BadSize;
@@ -17131,11 +17191,9 @@ pub const Model = struct {
         if (!m.hasParent(parent) or region >= m.regionsIn(parent).len) return error.NoSuchItem;
         if (!(pitch > 0.01) or !std.math.isFinite(pitch)) return error.BadSize;
         const r = &m.regionsIn(parent)[region];
-        const k = r.pitchMm() / pitch;
-        r.setWU(r.wU() * (k));
-        r.setHU(r.hU() * (k));
-        r.setGapU(r.gapU() * (k));
-        r.setPitchMm(pitch);
+        // Its sizes stay in mm: their formulas in u written for the new u.
+        r.u = measure.mm(pitch);
+        try m.rebaseTrackFormulas(r);
         r.leading = leading;
         m.revision += 1;
     }

@@ -12873,17 +12873,12 @@ fn properties() !void {
                 tell("That transform cannot be used. ");
             };
             {
+                // Typed as a length in any unit, a number of u (`4 u`: the
+                // formula `=4*u`, its u the track's) or a formula
+                // (Mnemopyx 2026-12-20).
                 const rows = region.major() == .row;
-                const along = if (rows) region.wU() else region.hU();
-                const across = if (rows) region.hU() else region.wU();
-                // Text is measured in mm (the owner, 2026-11-23: text
-                // first); tiles in their unit.
-                if (region.style.obj != null) {
-                    if (canvas_grids.numberProp(elementLabel("track.length", "Length, mm"), @round(along * region.pitchMm() * 1000) / 1000, 0.01, 100000, 3)) |v| actM(mergeKey(.{ "track size", r.parent, r.region }), .setRegionSize, .{ r.parent, r.region, v / region.pitchMm(), across }) catch {};
-                } else if (canvas_grids.numberProp(asElement("track.length"), along, 0.01, 100000, 3)) |v| actM(mergeKey(.{ "track size", r.parent, r.region }), .setRegionSize, .{ r.parent, r.region, v, across }) catch {};
-                if (!is_track) if (region.style.obj != null) {
-                    if (canvas_grids.numberProp(elementLabel("track.depth", "Depth, mm"), @round(across * region.pitchMm() * 1000) / 1000, 0.01, 100000, 22)) |v| actM(mergeKey(.{ "track size", r.parent, r.region }), .setRegionSize, .{ r.parent, r.region, along, v / region.pitchMm() }) catch {};
-                } else if (canvas_grids.numberProp(elementLabel("track.depth", if (rows) null else "Depth, columns"), across, 0.01, 100000, 22)) |v| actM(mergeKey(.{ "track size", r.parent, r.region }), .setRegionSize, .{ r.parent, r.region, along, v }) catch {};
+                trackSizeProp(asElement("track.length"), r.parent, r.region, if (rows) "length" else "depth", 3);
+                if (!is_track) trackSizeProp(asElement("track.depth"), r.parent, r.region, if (rows) "depth" else "length", 22);
                 if (region.style.obj != null) propText(asElement("track.size"), "{d:.1} × {d:.1} mm", .{ layout.model.measure.mmOf(region.length), layout.model.measure.mmOf(region.depth) }, 23);
             }
             if (region.style.obj != null) {
@@ -14326,6 +14321,23 @@ pub fn textProp(name: []const u8, value: []const u8, n: usize) ?[]const u8 {
     defer row.deinit();
     propName(name);
     return accepted.textField(@src(), value, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, @intCast(n)) }, .{}, accepted.nonEmpty);
+}
+
+/// A track's size `field` (`length`, `depth`, `spacing`): shown as its
+/// formula (`4 u` for `=4*u`) or its length, typed as `setTrackSize`
+/// reads it.
+fn trackSizeProp(name: []const u8, parent: layout.model.Parent, region: usize, field: []const u8, n: usize) void {
+    const m = &doc.state.model;
+    var buf: [96]u8 = undefined;
+    var r = m.regionsIn(parent)[region];
+    const shown = if (m.trackSizeFormula(parent, region, field)) |src|
+        (if (layout.model.Model.trackSizeInU(src)) |k| std.fmt.bufPrint(&buf, "{d} u", .{k}) catch src else src)
+    else
+        r.sizeField(field).?.format(&buf);
+    if (textProp(name, shown, n)) |typed| {
+        const t = doc.state.model.arena.allocator().dupe(u8, typed) catch return;
+        act(.setTrackSize, .{ parent, region, field, t }) catch tell("That size cannot be used: a length (40 mm), a number of u (4 u) or a formula (=4*u). ");
+    }
 }
 
 /// A list of sizes typed as "1, 1.25, 2"; empty allows any. Returns the new
