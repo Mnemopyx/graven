@@ -701,6 +701,8 @@ fn finishDecoded(m: *model.Model) Error!void {
     // Legend and text sheets (before 20 Dec): their rows' links made
     // bindings; a sheet drives nothing itself.
     m.upgradeSheetLinks() catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.BadFile;
+    // Tracks sized in u (before 20 Dec): formulas keep them so.
+    m.upgradeTracks() catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.BadFile;
     // Layer order and every object's layer from the file's logical
     // spaces.
     m.layersFromLogic();

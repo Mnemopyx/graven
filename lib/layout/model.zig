@@ -975,10 +975,17 @@ pub const BindTarget = union(enum) {
     /// One tile's slot (a legend sheet's cell for that key), over its
     /// prototype's (`slot`).
     tile_slot: struct { tile: TileId, track: ObjectId },
+    /// A field of an object, by the object's ID and the field's name
+    /// (Mnemopyx 2026-12-20: a value in u is a formula, as a cell's is):
+    /// a track's `length`, `depth` or `spacing`, its formula's `u` the
+    /// track's (`=4*u`). The field keeps the value written; the formula
+    /// writes it again when what it reads changes.
+    field: struct { object: ObjectId, name: []const u8 },
 
     pub fn eql(a: BindTarget, b: BindTarget) bool {
         if (std.meta.activeTag(a) != std.meta.activeTag(b)) return false;
         return switch (a) {
+            .field => |x| x.object == b.field.object and std.mem.eql(u8, x.name, b.field.name),
             .track => |x| x == b.track,
             .tile_slot => |x| x.tile == b.tile_slot.tile and x.track == b.tile_slot.track,
             .dial => |x| x.sketch == b.dial.sketch and x.object == b.dial.object,
@@ -1633,7 +1640,7 @@ pub const Ring = struct {
 
 pub const TileRegion = struct {
     /// Fields a newer Graven wrote are kept by the native writer only.
-    pub const _fields = .{ .unknown_fields = .unsaved, .upgrade_u = .unsaved };
+    pub const _fields = .{ .unknown_fields = .unsaved, .upgrade_u = .unsaved, .bound = .unsaved };
     id: ObjectId = .none,
     /// Fields a newer Graven wrote that this one does not know, kept as
     /// they were read and written back (docs/data-model.md,
@@ -1642,6 +1649,8 @@ pub const TileRegion = struct {
     /// An older file's sizes in u (length, depth, spacing), until the
     /// formulas that keep them so are made (`Model.upgradeTracks`).
     upgrade_u: ?[3]f64 = null,
+    /// Which sizes a formula drives (see `Bound`).
+    bound: Bound = .{},
     /// Its size: a segment's length along, and the room across (Lengths
     /// in the unit given; Mnemopyx 2026-12-20). Sized in u, it has a
     /// formula bound (`=4*u`, a `.field` binding) that keeps it so.
@@ -1775,16 +1784,35 @@ pub const TileRegion = struct {
     pub fn setGapU(r: *TileRegion, v: f64) void {
         r.spacing = measure.mm(v * r.pitchMm());
     }
-    /// Sets its `u` to `v` mm, its sizes in u kept (as a formula `=k*u`
-    /// bound to them would).
+    /// Sets its `u` to `v` mm: a size a formula keeps in u (`bound`) goes
+    /// with it at once, as the formula will make it; one given in a unit
+    /// of its own stays.
     pub fn setPitchMm(r: *TileRegion, v: f64) void {
         const w = r.wU();
         const h = r.hU();
         const g = r.gapU();
         r.u = measure.mm(v);
-        r.setWU(w);
-        r.setHU(h);
-        r.setGapU(g);
+        if (r.bound.length) r.setWU(w);
+        if (r.bound.depth) r.setHU(h);
+        if (r.bound.spacing) r.setGapU(g);
+    }
+
+    /// Which of its sizes a formula drives (a `.field` binding), kept by
+    /// `Model.syncBindings`: derived, never saved.
+    pub const Bound = packed struct { length: bool = false, depth: bool = false, spacing: bool = false };
+
+    /// Its size field named `name`, if it has one.
+    pub fn sizeField(r: *TileRegion, name: []const u8) ?*measure.Length {
+        if (std.mem.eql(u8, name, "length")) return &r.length;
+        if (std.mem.eql(u8, name, "depth")) return &r.depth;
+        if (std.mem.eql(u8, name, "spacing")) return &r.spacing;
+        return null;
+    }
+
+    fn markBound(r: *TileRegion, name: []const u8, on: bool) void {
+        if (std.mem.eql(u8, name, "length")) r.bound.length = on;
+        if (std.mem.eql(u8, name, "depth")) r.bound.depth = on;
+        if (std.mem.eql(u8, name, "spacing")) r.bound.spacing = on;
     }
 
     /// Reads an older file's track: its sizes were in u (`w`, `h`, `gap`),
@@ -11910,6 +11938,7 @@ pub const Model = struct {
     /// Applies each binding's value where it changed; one whose object
     /// or parameter is gone is dropped. Run in `syncSheets`.
     fn syncBindings(m: *Model) Error!void {
+        try m.upgradeTracks();
         var k: usize = 0;
         // The calc's place for each: in step with `bindings` until one is
         // dropped (then at the next sync).
@@ -11917,6 +11946,36 @@ pub const Model = struct {
         while (k < m.bindings.items.len) {
             const b = m.bindings.items[k].*;
             switch (b.target) {
+                .field => |fl| {
+                    const tr = m.trackById(fl.object);
+                    const r: ?*TileRegion = if (tr) |t| m.regionsIn(t.parent)[t.region] else null;
+                    const field = if (r) |x| x.sizeField(fl.name) else null;
+                    if (field == null) {
+                        _ = m.bindings.orderedRemove(k);
+                        m.revision += 1;
+                        dropped += 1;
+                        continue;
+                    }
+                    r.?.markBound(fl.name, true);
+                    // Changed since the formula wrote it (resized, grown
+                    // round its content): the change wins, kept in u.
+                    const now = measure.mmOf(field.?.*);
+                    if (b.applied) |was| if (@abs(now - was) > 1e-9) {
+                        m.bindings.items[k].formula = .{ .source = try std.fmt.allocPrint(m.a(), "={d}*u", .{now / r.?.pitchMm()}) };
+                        m.bindings.items[k].applied = now;
+                        m.revision += 1;
+                        k += 1;
+                        continue;
+                    };
+                    if (m.sheetCalc()) |c| if (c.boundIn(k + dropped, .{ .u = r.?.pitchMm() })) |v| switch (v) {
+                        .len, .num => |x| if (std.math.isFinite(x) and (b.applied == null or b.applied.? != x)) {
+                            m.bindings.items[k].applied = x;
+                            field.?.* = measure.mm(x);
+                            m.revision += 1;
+                        },
+                        else => {},
+                    };
+                },
                 .param => |p| {
                     const si = m.sketchIndex(p.sketch);
                     const gone = if (si) |i| (if (m.sketches.items[i].sketch.groups.get(p.object)) |g| g.param(p.param) == null else |_| true) else true;
@@ -13249,11 +13308,57 @@ pub const Model = struct {
         // A flow of its own, running through it once it is there.
         const fi = try m.newFlow(name, .none);
         r.flow = space_list_.refTo(Flow, m.flows.items[fi]);
+        const sizes: [3]f64 = .{ r.wU(), r.hU(), r.gapU() };
         const regions = m.regionList(parent);
         try regions.append(m.a(), r);
         try m.flowInsertTracks(fi, 0, &.{r.id});
+        // Sized in u: kept so by formulas (a ring is sized in mm).
+        if (r.ring == null) try m.bindTrackInU(r.id, sizes);
         m.revision += 1;
         return regions.items.len - 1;
+    }
+
+    /// Binds track `id`'s sizes to formulas in u (`=k*u`) for the sizes
+    /// given in u (`sizes`: length, depth, spacing; 0 makes none), so they
+    /// go with its `u` (Mnemopyx 2026-12-20).
+    pub fn bindTrackInU(m: *Model, id: ObjectId, sizes: [3]f64) Error!void {
+        const fields = [3][]const u8{ "length", "depth", "spacing" };
+        for (fields, sizes) |name, v| {
+            if (!(v > 0) or !std.math.isFinite(v)) continue;
+            const target: BindTarget = .{ .field = .{ .object = id, .name = name } };
+            if (m.bindingOf(target) != null) continue;
+            const text = try std.fmt.allocPrint(m.a(), "={d}*u", .{v});
+            const t = m.trackById(id) orelse continue;
+            const r = m.regionsIn(t.parent)[t.region];
+            r.markBound(name, true);
+            // As it is now: a change to it before the formula runs wins.
+            _ = try m.adopt("bindings", .{ .id = m.newId(), .target = target, .formula = .{ .source = text }, .applied = measure.mmOf(r.sizeField(name).?.*) });
+        }
+        m.revision += 1;
+    }
+
+    /// Takes the formulas off track `r`'s sizes (they keep their values).
+    pub fn unbindTrackSizes(m: *Model, r: *TileRegion) void {
+        var k: usize = 0;
+        while (k < m.bindings.items.len) {
+            const t = m.bindings.items[k].target;
+            if (t == .field and t.field.object == r.id) _ = m.bindings.orderedRemove(k) else k += 1;
+        }
+        r.bound = .{};
+        m.revision += 1;
+    }
+
+    /// An older file's tracks, read with their sizes in u (`upgrade_u`),
+    /// given the formulas that keep them so.
+    pub fn upgradeTracks(m: *Model) Error!void {
+        for (0..m.parentCount()) |i| {
+            const parent = m.parentAt(i);
+            for (m.regionsIn(parent)) |r| if (r.upgrade_u) |sizes| {
+                r.upgrade_u = null;
+                if (r.ring != null) continue;
+                try m.bindTrackInU(r.id, sizes);
+            };
+        }
     }
 
     /// Adds a closed track (plan 7) whose soft area is `w` × `h` mm with
@@ -13264,6 +13369,8 @@ pub const Model = struct {
         if (!(ring.depth > 0) or ring.depth * 2 >= @min(w, h) and ring.shape != .path) return error.BadSize;
         const ri = try m.addRegion(parent, name, .{ .length = measure.mm(w), .depth = measure.mm(h), .u = measure.mm(1), .kind = .track, .prototype = if (prototype) |id| m.protoRef(id) else .{} }, origin);
         const r = m.regionsIn(parent)[ri];
+        // Sized in mm: no formulas in u.
+        m.unbindTrackSizes(r);
         // addRegion makes a track one line thick; a ring keeps its area.
         r.setWU(w);
         r.setHU(h);
@@ -18964,7 +19071,7 @@ test "a legend sheet made bindings: its cells still drive the keys, typing edits
     const id = try m.makeSheet("Legends", fx.keys_grid);
     // top and g on each key; f on the gold legend beside COS (and none
     // beside SIN).
-    try std.testing.expectEqual(@as(usize, 5), m.bindings.items.len);
+    try std.testing.expectEqual(@as(usize, 5), testBindingsBut(&m, .field));
     const si = m.sheetIndex(id).?;
     try std.testing.expectEqualStrings("=Legends.D3", m.bindings.items[m.bindingOf(.{ .tile_slot = .{ .tile = fx.gold, .track = m.tileTrackNamed(fx.gold, "f").? } }).?].formula.source);
     const t0 = try slotText(&m, fx.gold, "f");
@@ -19505,11 +19612,11 @@ test "a text sheet made bindings: the column shown binds, typing edits its cell"
     const p = try m.insertSketchPanel(0, si, .{ .x = 50, .y = 50 });
     const id = try m.makeTextSheet("Texts", &.{ "de", "fr" });
     try m.setSheetCell(id, 0, 2, "Lautstärke");
-    try std.testing.expectEqual(@as(usize, 1), m.bindings.items.len);
-    try std.testing.expectEqualStrings("=Texts.B2", m.bindings.items[0].formula.source);
+    try std.testing.expectEqual(@as(usize, 1), testBindingsBut(&m, .field));
+    try std.testing.expectEqualStrings("=Texts.B2", testFirstBut(&m, .field).formula.source);
     const al = std.testing.allocator;
     try m.setSheetShown(id, 1);
-    try std.testing.expectEqualStrings("=Texts.C2", m.bindings.items[0].formula.source);
+    try std.testing.expectEqualStrings("=Texts.C2", testFirstBut(&m, .field).formula.source);
     const de = try Model.itemsText(al, m.trackFlow(cap.parent, cap.region).?.items.items);
     defer al.free(de);
     try std.testing.expectEqualStrings("Lautstärke", de);
@@ -19522,7 +19629,7 @@ test "a text sheet made bindings: the column shown binds, typing edits its cell"
     try std.testing.expectEqualStrings("Lautstärke", copy_text);
     // French empty: the default's cell.
     try m.setSheetShown(id, 2);
-    try std.testing.expectEqualStrings("=Texts.B2", m.bindings.items[0].formula.source);
+    try std.testing.expectEqualStrings("=Texts.B2", testFirstBut(&m, .field).formula.source);
     // Typed in the caption: into the cell bound.
     _ = try m.insertText(cap.parent, cap.region, .{ .index = 0 }, "Le ", style);
     try m.syncSheets();
@@ -20712,4 +20819,20 @@ test "a formula's bytecode run on its own (a snippet) gives what the sheets' pro
     const sn = (try c.snippet(gpa, m.sheets.items, .{ .s = @intCast(so), .r = 1, .c = 1 })).?;
     defer sn.deinit();
     try std.testing.expectEqual(@as(f64, 20), (try sn.run()).?.number().?);
+}
+
+/// How many of `m`'s bindings are not of kind `except` (tests: a track's
+/// sizes in u have formulas of their own).
+fn testBindingsBut(m: *const Model, except: std.meta.Tag(BindTarget)) usize {
+    var n: usize = 0;
+    for (m.bindings.items) |b| if (b.target != except) {
+        n += 1;
+    };
+    return n;
+}
+
+/// The first of `m`'s bindings not of kind `except`.
+fn testFirstBut(m: *const Model, except: std.meta.Tag(BindTarget)) *Binding {
+    for (m.bindings.items) |b| if (b.target != except) return b;
+    unreachable;
 }

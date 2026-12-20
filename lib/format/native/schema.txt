@@ -1905,6 +1905,9 @@ model.BindTarget union
   | tile_slot: struct
     tile: id u128
     track: id u128
+  | field: struct
+    object: id u128
+    name: bytes
 
 model.Formula struct
   source: bytes
