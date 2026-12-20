@@ -718,7 +718,7 @@ pub const CanvasTable = struct {
 /// drives is dropped when emptied and made again, the same content.
 pub const TileFlow = struct {
     /// The prototype track it fills.
-    track: ObjectId,
+    track: space_list_.RefOf(TileTrack) = .{},
     items: std.ArrayList(Item) = .empty,
 };
 
@@ -9374,7 +9374,7 @@ pub const Model = struct {
     /// Tile `tile_id`'s content in track `track`, if it has any.
     pub fn tileFlow(m: *const Model, tile_id: TileId, track: ObjectId) ?*TileFlow {
         const t = m.tiles.items[m.tileIndex(tile_id) orelse return null].*;
-        for (t.flows.items) |*f| if (f.track == track) return f;
+        for (t.flows.items) |*f| if (refId(f.track) == track) return f;
         return null;
     }
 
@@ -9448,7 +9448,7 @@ pub const Model = struct {
     fn writeDrivenSlot(m: *Model, tile_id: TileId, track: ObjectId, text: []const u8) Error!void {
         if (text.len > 0) return m.writeSlot(tile_id, track, text);
         const t = m.tile(tile_id);
-        for (t.flows.items, 0..) |f, i| if (f.track == track) {
+        for (t.flows.items, 0..) |f, i| if (refId(f.track) == track) {
             _ = t.flows.orderedRemove(i);
             return;
         };
@@ -9458,7 +9458,7 @@ pub const Model = struct {
         const tt = m.tileTrackOf(tile_id, track) orelse return error.NoSuchTrack;
         const f = m.tileFlow(tile_id, track) orelse blk: {
             const t = m.tile(tile_id);
-            try t.flows.append(m.a(), .{ .track = track });
+            try t.flows.append(m.a(), .{ .track = m.protoTrackRef(track) });
             break :blk &t.flows.items[t.flows.items.len - 1];
         };
         try m.setItemsText(&f.items, refId(tt.style), text);
@@ -9868,6 +9868,14 @@ pub const Model = struct {
     }
 
     /// The track (anywhere) whose ID is `id`.
+    /// A reference to the prototype track whose ID is `id` (none if there
+    /// is none).
+    pub fn protoTrackRef(m: *const Model, id: ObjectId) space_list_.RefOf(TileTrack) {
+        if (id == .none) return .{};
+        for (m.prototypes.items) |p| for (p.tracks.items) |t| if (t.id == id) return space_list_.refTo(TileTrack, t);
+        return .{};
+    }
+
     /// A reference to the track whose ID is `id` (none if there is none).
     pub fn trackRef(m: *const Model, id: ObjectId) space_list_.RefOf(TileRegion) {
         if (id == .none) return .{};
@@ -10295,7 +10303,7 @@ pub const Model = struct {
     pub fn normalTileFlows(m: *Model) void {
         const lessThan = struct {
             fn f(_: void, x: TileFlow, y: TileFlow) bool {
-                return @intFromEnum(x.track) < @intFromEnum(y.track);
+                return @intFromEnum(refId(x.track)) < @intFromEnum(refId(y.track));
             }
         }.f;
         for (m.tiles.items) |t| {
@@ -17646,7 +17654,7 @@ pub const Model = struct {
         var buf: [48]u8 = undefined;
         var pb: [48]u8 = undefined;
         var made: Tile = .{ .designator = m.freeDesignator(designatorPrefix(&pb, proto_name), &buf), .prototype = m.protoRef(pid) };
-        for (got.flows) |f| try made.flows.append(sa, f);
+        for (got.flows, got.tracks) |f, tt| try made.flows.append(sa, .{ .track = m.protoTrackRef(tt.id), .items = f.items });
         const id = try m.addTile(made);
         // The tracks taken leave the panel, last first.
         var j = takes.items.len;
@@ -17740,7 +17748,7 @@ pub const Model = struct {
         var buf: [48]u8 = undefined;
         var pb: [48]u8 = undefined;
         var made: Tile = .{ .designator = m.freeDesignator(designatorPrefix(&pb, proto_name), &buf), .prototype = m.protoRef(pid) };
-        for (got.flows) |f| try made.flows.append(sa, f);
+        for (got.flows, got.tracks) |f, tt| try made.flows.append(sa, .{ .track = m.protoTrackRef(tt.id), .items = f.items });
         const id = try m.addTile(made);
         // The members leave the panel (last first); the group, left
         // empty, goes with them.
@@ -17776,7 +17784,8 @@ pub const Model = struct {
                 .style = r.style,
                 .alignment = r.alignment,
             });
-            var fl: TileFlow = .{ .track = tid };
+            // Its track: set once the prototype is made.
+            var fl: TileFlow = .{};
             for (m.flowItems(parent, ri)) |it| try fl.items.append(sa, it);
             try flows.append(sa, fl);
         }

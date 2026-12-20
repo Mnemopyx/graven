@@ -1207,8 +1207,13 @@ model.Tile struct
   made: ?model.TileMade
 
 model.TileFlow struct
-  track: id u128
+  track: model.Ref(space_list.ItemClass(model.TileTrack,"PrototypeTrack"[0..14]))
   items: []model.Item
+
+model.Ref(space_list.ItemClass(model.TileTrack,"PrototypeTrack"[0..14])) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
 
 model.TileMade struct
   sheet: model.Ref(space_list.Sheet)
