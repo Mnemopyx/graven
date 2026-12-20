@@ -1578,16 +1578,15 @@ test {
 }
 
 test "a length in a unit a newer Graven added reads as its size in mm" {
-    const Newer = struct { mm: f64, value: f64, unit: enum { mm, furlong } };
-    const bytes = try encodeValue(std.testing.allocator, Newer, .{ .mm = 201168, .value = 1, .unit = .furlong });
+    const bytes = try encodeValue(std.testing.allocator, model.Length.File, .{ .mm = 201168, .value = 1, .unit = "furlong" });
     defer std.testing.allocator.free(bytes);
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const l = try decodeValue(arena.allocator(), model.Length, bytes);
     try std.testing.expectEqual(model.Length.ofMm(201168), l);
-    const known = try encodeValue(std.testing.allocator, model.Length, .{ .mm = 25.4, .value = 1, .unit = .in });
+    const known = try encodeValue(std.testing.allocator, model.Length, .{ .mm = 25.4, .value = 1, .unit = model.typed_units.inch });
     defer std.testing.allocator.free(known);
-    try std.testing.expectEqual(model.Length{ .mm = 25.4, .value = 1, .unit = .in }, try decodeValue(arena.allocator(), model.Length, known));
+    try std.testing.expectEqual(model.Length{ .mm = 25.4, .value = 1, .unit = model.typed_units.inch }, try decodeValue(arena.allocator(), model.Length, known));
 }
 
 test "a layer's look is kept on core and reads back" {

@@ -309,7 +309,7 @@ pub fn transformProps(xf: geom.Transform, n: usize, which: i32, pivot_chosen: bo
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n + k });
         defer row.deinit();
         app.propName(f.label);
-        if (accepted.unitNumberField(@src(), f.v.* * deg, -f.lim, f.lim, .deg, .{ .expand = .horizontal, .id_extra = n + k })) |v| {
+        if (accepted.unitNumberField(@src(), f.v.* * deg, -f.lim, f.lim, layout.units.deg, .{ .expand = .horizontal, .id_extra = n + k })) |v| {
             f.v.* = v / deg;
             changed = true;
         }

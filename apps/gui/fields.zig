@@ -26,6 +26,8 @@ pub var on_accept: ?*const fn () void = null;
 /// label, taken by the next number field): every field so labelled reads
 /// typed units through `units`, the same way.
 pub var label_unit: ?units.Unit = null;
+/// The field drawn next counts in its owner's `u` (its label ends ", u").
+pub var label_u: bool = false;
 
 /// The id of the field about to be drawn (the app sets it with the
 /// field's row; see main.zig, "Element ids").
@@ -206,10 +208,12 @@ pub fn reject(te: *dvui.TextEntryWidget) void {
 pub fn numberField(src: std.builtin.SourceLocation, comptime T: type, value: T, min: T, max: T, opts: dvui.Options) ?T {
     // Labelled with a unit: any unit of its kind, through `units`.
     const lu = label_unit;
+    const in_u = label_u;
     label_unit = null;
-    if (lu == null) measure_id = null;
-    if (lu) |u| {
-        const v = unitNumberField(src, @floatCast(value), @floatCast(min), @floatCast(max), u, opts) orelse return null;
+    label_u = false;
+    if (lu == null and !in_u) measure_id = null;
+    if (lu != null or in_u) {
+        const v = unitNumberField(src, @floatCast(value), @floatCast(min), @floatCast(max), lu, opts) orelse return null;
         return @floatCast(v);
     }
     var buf: [64]u8 = undefined;
@@ -242,7 +246,7 @@ pub var part_length: ?*const fn () units.Unit = null;
 pub var set_part_length: ?*const fn (units.Unit) void = null;
 
 /// The units the part's Units offers: those a plain length's pop-up lists.
-const part_lengths = [_]units.Unit{ .mm, .in, .mil };
+const part_lengths = [_]units.Unit{ units.mm, units.inch, units.mil };
 
 /// The id of the measurement about to be drawn (set with its label, by
 /// `propName`, taken by the next number field): it gets a unit pop-up.
@@ -260,7 +264,7 @@ var script_unit_id: [160]u8 = undefined;
 /// false when no unit is written so.
 pub fn setScriptedUnit(id: []const u8, symbol: []const u8) bool {
     const u = units.bySymbol(symbol) orelse return false;
-    if (u == .percent) return false;
+    if (u == units.percent) return false;
     const k = @min(id.len, script_unit_id.len);
     @memcpy(script_unit_id[0..k], id[0..k]);
     script_unit = .{ .id = script_unit_id[0..k], .unit = u };
@@ -269,10 +273,7 @@ pub fn setScriptedUnit(id: []const u8, symbol: []const u8) bool {
 
 /// How a unit reads in its pop-up.
 pub fn unitLabel(u: units.Unit) []const u8 {
-    return switch (u) {
-        .deg => "°",
-        else => u.symbol(),
-    };
+    return measureLabel(u);
 }
 
 /// A value as a field shows it: six significant digits (at most nine
@@ -302,6 +303,22 @@ fn unitJoined(o: dvui.Options) dvui.Options {
 }
 const unit_segment_margin: dvui.Rect = .{ .x = 0, .y = 4, .w = 4, .h = 4 };
 
+/// What `text` typed in a field holding `value` (`base_value` in working
+/// units, one of its unit `own_base`) makes it, in the field's unit: a
+/// number in `shown` (null: in u), another unit typed after it, "+2pt"
+/// added, "120%" a share of it. Null: not one of these.
+fn typedValue(text: []const u8, value: f64, base_value: f64, own_base: f64, shown: ?units.Unit, own: units.Unit, in_u: bool) ?f64 {
+    const t = std.mem.trim(u8, text, " \t");
+    if (t.len == 0) return null;
+    const bare = std.ascii.isDigit(t[t.len - 1]) or t[t.len - 1] == '.';
+    const q = units.Quantity.parse(t, shown orelse own) orelse return null;
+    // A bare number in u: counted in u.
+    if (shown == null and bare) return if (q.relative) value + q.value else q.value;
+    if (in_u and u_mm == null and units.dimensionOf(q.unit) != null) return null;
+    const b = q.resolve(base_value) orelse return null;
+    return b / own_base;
+}
+
 /// A number field in `unit` (the unit its label names): the one path for
 /// measurements in Properties. Labelled by `propName` (`measure_id`), it
 /// shows its value in the measurement's own unit, with a pop-up of the
@@ -312,18 +329,20 @@ const unit_segment_margin: dvui.Rect = .{ .x = 0, .y = 4, .w = 4, .h = 4 };
 /// share of it. A bare number is in its unit. `u` (a layout's unit) is
 /// offered where `u_mm` is known. Returns the new value in `unit`, within
 /// `min` and `max`.
-pub fn unitNumberField(src: std.builtin.SourceLocation, value: f64, min: f64, max: f64, unit: units.Unit, opts: dvui.Options) ?f64 {
+pub fn unitNumberField(src: std.builtin.SourceLocation, value: f64, min: f64, max: f64, unit: ?units.Unit, opts: dvui.Options) ?f64 {
     const mid = measure_id;
     measure_id = null;
-    const dim = unit.def().dimension orelse .length;
-    // The field's own unit in base units (a u field without a u size
-    // counts in u alone).
-    const own_base = units.baseIn(unit, .{ .u = u_mm }) orelse 1;
-    const ctx: units.Context = .{ .u = if (unit == .u and u_mm == null) 1 else u_mm, .reference = value * own_base };
+    // A field in u (unit null) counts lengths in its owner's u.
+    const in_u = unit == null;
+    const own = unit orelse units.mm;
+    // One of the field's own unit in working units (mm, degrees); a u
+    // field with no u size counts in u alone.
+    const own_base: f64 = if (in_u) (u_mm orelse 1) else units.base(own);
+    const base_value = value * own_base;
     // The unit it is shown in: a plain length (in mm) in the part's
-    // units; anything else in its label's.
-    const plain_length = dim == .length and unit == .mm;
-    var shown_unit = unit;
+    // units; anything else in its label's (null: in u).
+    const plain_length = !in_u and own == units.mm;
+    var shown_unit: ?units.Unit = unit;
     if (plain_length) if (part_length) |get| {
         shown_unit = get();
     };
@@ -335,7 +354,7 @@ pub fn unitNumberField(src: std.builtin.SourceLocation, value: f64, min: f64, ma
             shown_unit = sc.unit;
         }
     };
-    const shown_value = units.fromBaseIn(value * own_base, shown_unit, ctx) orelse value;
+    const shown_value = if (shown_unit) |su| base_value / units.base(su) else value;
     var buf: [64]u8 = undefined;
     const shown = formatValue(&buf, shown_value);
     // Room for its pop-up beside it: narrower than a text entry's own
@@ -347,15 +366,7 @@ pub fn unitNumberField(src: std.builtin.SourceLocation, value: f64, min: f64, ma
     const typed = accept(te, shown);
     var out: ?f64 = null;
     if (typed) |text| blk: {
-        const q = units.Quantity.parse(text, shown_unit) orelse {
-            reject(te);
-            break :blk;
-        };
-        const base = q.resolveIn(ctx) orelse {
-            reject(te);
-            break :blk;
-        };
-        const v = units.fromBaseIn(base, unit, ctx) orelse {
+        const v = typedValue(text, value, base_value, own_base, shown_unit, own, in_u) orelse {
             reject(te);
             break :blk;
         };
@@ -366,19 +377,23 @@ pub fn unitNumberField(src: std.builtin.SourceLocation, value: f64, min: f64, ma
         if (v != value) out = v;
     }
     te.deinit();
-    // The pop-up: the units of its kind (u only where there is one).
+    // The pop-up: the part's lengths for a plain length; else its unit
+    // (u for a field in u).
     if (mid) |id| {
         var entries: [8][]const u8 = undefined;
-        var which: [8]units.Unit = undefined;
+        var which: [8]?units.Unit = undefined;
         var n: usize = 0;
         var choice: usize = 0;
-        const listed: []const units.Unit = if (plain_length) &part_lengths else if (unit == .u) units.ofDimension(dim) else &.{unit};
+        const listed: []const units.Unit = if (plain_length) &part_lengths else if (in_u) &.{} else &.{own};
         for (listed) |u| {
-            if (u == .u and u_mm == null and unit != .u) continue;
-            if (n == entries.len) break;
             if (u == shown_unit) choice = n;
             entries[n] = unitLabel(u);
             which[n] = u;
+            n += 1;
+        }
+        if (in_u) {
+            entries[n] = "u";
+            which[n] = null;
             n += 1;
         }
         var tag_buf: [200]u8 = undefined;
@@ -397,7 +412,7 @@ pub fn unitNumberField(src: std.builtin.SourceLocation, value: f64, min: f64, ma
             // the field's text).
             .padding = .{ .x = 6, .y = 4, .w = 6, .h = 4 },
         })) {
-            if (which[choice] != shown_unit and plain_length) if (set_part_length) |set| set(which[choice]);
+            if (which[choice]) |u| if (u != shown_unit and plain_length) if (set_part_length) |set| set(u);
         }
     }
     return out;
@@ -598,7 +613,7 @@ pub fn quantityField(src: std.builtin.SourceLocation, q: ?units.Quantity, defaul
     const mid = measure_id;
     measure_id = null;
     label_unit = null;
-    const ctx: units.Context = .{ .reference = reference, .u = u_mm };
+    label_u = false;
     var cur = q;
     // A script's pick, as if from the pop-up.
     var picked: ?units.Unit = null;
@@ -627,7 +642,7 @@ pub fn quantityField(src: std.builtin.SourceLocation, q: ?units.Quantity, defaul
             reject(te);
             break :blk;
         };
-        if (nq.resolveIn(ctx) == null) {
+        if (nq.resolve(reference) == null) {
             reject(te);
             break :blk;
         }
@@ -635,23 +650,24 @@ pub fn quantityField(src: std.builtin.SourceLocation, q: ?units.Quantity, defaul
     }
     te.deinit();
     if (mid) |id| {
-        const list = units.ofDimension(default.def().dimension orelse .length);
-        var entries: [10][]const u8 = undefined;
-        var which: [10]units.Unit = undefined;
+        var listed: [16]gunits.Unit = undefined;
+        const angle_units = [_]gunits.Unit{ gunits.deg, gunits.rad, gunits.pirad, gunits.mrad };
+        const list: []const units.Unit = if (units.dimensionOf(default) == .angle) &angle_units else lengthsOffered(&listed);
+        var entries: [18][]const u8 = undefined;
+        var which: [18]units.Unit = undefined;
         var n: usize = 0;
         var choice: usize = 0;
         const now = if (cur) |c| c.unit else default;
-        for (list) |u| {
-            if (u == .u and u_mm == null) continue;
+        for (list[0..@min(list.len, 16)]) |u| {
             if (u == now) choice = n;
             entries[n] = unitLabel(u);
             which[n] = u;
             n += 1;
         }
         if (reference != null) {
-            if (now == .percent) choice = n;
+            if (now == units.percent) choice = n;
             entries[n] = "%";
-            which[n] = .percent;
+            which[n] = units.percent;
             n += 1;
         }
         var tag_buf: [200]u8 = undefined;
@@ -671,7 +687,7 @@ pub fn quantityField(src: std.builtin.SourceLocation, q: ?units.Quantity, defaul
             .padding = .{ .x = 6, .y = 4, .w = 6, .h = 4 },
         })) picked = which[choice];
         if (picked) |u| if (cur) |c| if (u != c.unit and out == null) {
-            if (convertQuantity(c, u, ctx)) |nq| {
+            if (convertQuantity(c, u, reference)) |nq| {
                 cur = nq;
                 out = .{ .quantity = nq };
             }
@@ -682,10 +698,10 @@ pub fn quantityField(src: std.builtin.SourceLocation, q: ?units.Quantity, defaul
 
 /// `q` in unit `to`, the same size (relative stays relative): through
 /// base units, a share through its reference.
-pub fn convertQuantity(q: units.Quantity, to: units.Unit, ctx: units.Context) ?units.Quantity {
-    // Its amount (what is added, or all of it) in base units.
-    const amount = if (q.unit == .percent) (ctx.reference orelse return null) * q.value / 100 else q.value * (units.baseIn(q.unit, ctx) orelse return null);
-    const v = if (to == .percent) amount / (ctx.reference orelse return null) * 100 else units.fromBaseIn(amount, to, ctx) orelse return null;
+pub fn convertQuantity(q: units.Quantity, to: units.Unit, reference: ?f64) ?units.Quantity {
+    // Its amount (what is added, or all of it) in working units.
+    const amount = if (q.unit == units.percent) (reference orelse return null) * q.value / 100 else q.value * units.base(q.unit);
+    const v = if (to == units.percent) amount / (reference orelse return null) * 100 else amount / units.base(to);
     // Rounded off where the conversion leaves dust (12 pt is 12, not
     // 11.999999999998).
     const r = @round(v * 1e9) / 1e9;

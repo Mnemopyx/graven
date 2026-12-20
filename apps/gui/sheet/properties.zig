@@ -319,8 +319,8 @@ fn cellColumnProperties(si: usize, ri: usize, ci: usize) void {
         if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 9710 })) if (choice != was) {
             const next: layout.model.ColumnMeasure = switch (choice) {
                 0 => .{},
-                1 => .{ .kind = .length, .unit = .mm },
-                2 => .{ .kind = .angle, .unit = .deg },
+                1 => .{ .kind = .length, .unit = layout.units.mm },
+                2 => .{ .kind = .angle, .unit = layout.units.deg },
                 3 => .{ .kind = .number },
                 4 => .{ .kind = .colour },
                 5 => .{ .kind = .general },

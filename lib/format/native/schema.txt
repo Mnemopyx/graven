@@ -143,7 +143,7 @@ model.TileRegion struct
   style: model.Ref(space_list.ItemClass(model.TextStyle,"TextStyle"[0..9]))
   path: []model.ControlPoint
   spacing: units.Quantity.File
-  leading: ?units.Quantity
+  leading: ?typed_units.Quantity.File
   alignment: model.Align
   flow: model.Ref(space_list.Flow)
   body: bool
@@ -221,42 +221,10 @@ model.ControlPoint struct
   along: f64
   across: f64
 
-units.Quantity struct
+typed_units.Quantity.File struct
   value: f64
-  unit: units.Unit
+  unit: bytes
   relative: bool
-
-units.Unit enum
-  | mm
-  | cm
-  | in
-  | pt
-  | pc
-  | mil
-  | u
-  | percent
-  | deg
-  | m
-  | km
-  | hm
-  | dam
-  | dm
-  | um
-  | nm
-  | pm
-  | fm
-  | am
-  | Mm
-  | Gm
-  | Tm
-  | Pm
-  | Em
-  | ft
-  | mi
-  | uin
-  | rad
-  | mrad
-  | urad
 
 model.Align enum
   | start
@@ -746,6 +714,38 @@ group.Param struct
 units.Dimension enum
   | length
   | angle
+
+units.Unit enum
+  | mm
+  | cm
+  | in
+  | pt
+  | pc
+  | mil
+  | u
+  | percent
+  | deg
+  | m
+  | km
+  | hm
+  | dam
+  | dm
+  | um
+  | nm
+  | pm
+  | fm
+  | am
+  | Mm
+  | Gm
+  | Tm
+  | Pm
+  | Em
+  | ft
+  | mi
+  | uin
+  | rad
+  | mrad
+  | urad
 
 group.Frame struct
   x: f64
@@ -1637,8 +1637,8 @@ model.TallContent enum
 
 model.ParagraphRule struct
   pen: model.Ref(space_list.ItemClass(model.StrokeStyle,"StrokeStyle"[0..11]))
-  weight: ?units.Quantity
-  offset: units.Quantity
+  weight: ?typed_units.Quantity.File
+  offset: typed_units.Quantity.File
   length: model.RuleLength
 
 model.RuleLength enum
@@ -1721,7 +1721,7 @@ model.StyleTemplate struct
   id: id u128
   text: model.Ref(space_list.ItemClass(model.TextStyle,"TextStyle"[0..9]))
   paragraph: model.Ref(space_list.ItemClass(model.ParagraphStyle,"ParagraphStyle"[0..14]))
-  leading: ?units.Quantity
+  leading: ?typed_units.Quantity.File
   heading_1: model.Ref(space_list.ItemClass(model.StyleTemplate,"StyleTemplate"[0..13]))
   heading_2: model.Ref(space_list.ItemClass(model.StyleTemplate,"StyleTemplate"[0..13]))
   heading_3: model.Ref(space_list.ItemClass(model.StyleTemplate,"StyleTemplate"[0..13]))
@@ -1782,7 +1782,7 @@ model.Flow struct
   sources: []root.Source
   style: model.Ref(space_list.ItemClass(model.TextStyle,"TextStyle"[0..9]))
   paragraph_default: model.Ref(space_list.ItemClass(model.ParagraphStyle,"ParagraphStyle"[0..14]))
-  leading: ?units.Quantity
+  leading: ?typed_units.Quantity.File
   template: model.Ref(space_list.ItemClass(model.StyleTemplate,"StyleTemplate"[0..13]))
   first_order: bool
   markup: edit.Markup
@@ -1823,7 +1823,7 @@ model.LegendSheet struct
   id: id u128
   name: bytes
   grid: []model.SheetRow
-  formats: []model.ColumnMeasure
+  formats: []model.ColumnMeasure.File
   sources: []root.Source
   builtin: bytes
   builtin_version: u32
@@ -1835,9 +1835,9 @@ model.LegendSheet struct
 model.SheetRow struct
   id: id u128
 
-model.ColumnMeasure struct
+model.ColumnMeasure.File struct
   kind: model.ColumnKind
-  unit: units.Unit
+  unit: bytes
   of: model.RefKind
 
 model.ColumnKind enum
@@ -2270,13 +2270,13 @@ model.Extent struct
   y1: model.Edge
 
 model.Edge union
-  | at: model.Length
-  | inset: model.Length
+  | at: model.Length.File
+  | inset: model.Length.File
 
-model.Length struct
+model.Length.File struct
   mm: f64
   value: f64
-  unit: units.Unit
+  unit: bytes
 
 model.DrawnPath struct
   pieces: []model.DrawnPiece
@@ -2301,8 +2301,8 @@ model.Ray struct
   both: bool
 
 model.Offset struct
-  x: model.Length
-  y: model.Length
+  x: model.Length.File
+  y: model.Length.File
 
 model.LogicFile.OfPlace struct
   id: id u128

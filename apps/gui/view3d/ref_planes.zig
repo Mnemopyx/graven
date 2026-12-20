@@ -350,7 +350,7 @@ pub fn properties(id: ObjectId) void {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = k });
             defer row.deinit();
             app.propName(label);
-            if (accepted.unitNumberField(@src(), p.origin[k], -1e6, 1e6, .mm, .{ .expand = .horizontal, .id_extra = k })) |v| next.origin[k] = v;
+            if (accepted.unitNumberField(@src(), p.origin[k], -1e6, 1e6, layout.units.mm, .{ .expand = .horizontal, .id_extra = k })) |v| next.origin[k] = v;
         }
         const ang = anglesOf(p);
         var turned = ang;
@@ -361,7 +361,7 @@ pub fn properties(id: ObjectId) void {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 3 + k });
             defer row.deinit();
             app.propName(label);
-            if (accepted.unitNumberField(@src(), clean(ang[k] * deg), -lims[k], lims[k], .deg, .{ .expand = .horizontal, .id_extra = 3 + k })) |v| turned[k] = v / deg;
+            if (accepted.unitNumberField(@src(), clean(ang[k] * deg), -lims[k], lims[k], layout.units.deg, .{ .expand = .horizontal, .id_extra = 3 + k })) |v| turned[k] = v / deg;
         }
         if (!std.meta.eql(turned, ang)) {
             const ax = axesOf(turned);

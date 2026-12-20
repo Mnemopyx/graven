@@ -204,7 +204,7 @@ pub fn pickedConstraintProperties() bool {
             dvui.labelNoFmt(@src(), "Equal: whichever member changes, the others follow", .{}, .{ .gravity_y = 0.5, .id_extra = 9585 });
         } else if (c.driving) {
             const v0 = @round(c.value * k * 1000) / 1000;
-            accepted.label_unit = if (k == 1) .mm else .in;
+            accepted.label_unit = if (k == 1) layout.units.mm else layout.units.inch;
             if (accepted.numberField(@src(), f64, v0, -100000, 100000, .{ .min_size_content = .{ .w = 60 }, .max_size_content = .{ .w = 70, .h = 100 }, .gravity_y = 0.5, .id_extra = 9582 })) |v| setConstraintValue(c.id, v / k);
         } else {
             var vb: [32]u8 = undefined;
@@ -537,7 +537,7 @@ pub fn constraintProperties() void {
             dvui.labelNoFmt(@src(), dimText(&vb, c.*), .{}, .{ .gravity_y = 0.5, .id_extra = ci });
         } else {
             const v0 = @round(c.value * k * 1000) / 1000;
-            accepted.label_unit = if (k == 1) .mm else .in;
+            accepted.label_unit = if (k == 1) layout.units.mm else layout.units.inch;
             if (accepted.numberField(@src(), f64, v0, -100000, 100000, .{ .min_size_content = .{ .w = 60 }, .max_size_content = .{ .w = 70, .h = 100 }, .gravity_y = 0.5, .id_extra = ci })) |v| setConstraintValue(c.id, v / k);
         }
         if (icons.button(@src(), .trash, ui_labels.get("constraints.remove-constraint"), .{ .id_extra = ci, .size = 14, .opts = .{ .gravity_y = 0.5 } })) {

@@ -11,7 +11,7 @@ const datasheets_ = @import("builtins.zig");
 const colour_ = @import("graven_colour");
 const sheet_calc_ = @import("calc.zig");
 const gom = @import("gom4z");
-const units_ = @import("zparades_constraint").units;
+const gu = @import("gom4z").units;
 pub const Style = @import("style.zig").Style;
 
 const Allocator = std.mem.Allocator;
@@ -954,9 +954,24 @@ pub const CellLink = struct {
 
 pub const ColumnMeasure = struct {
     kind: ColumnKind = .markup,
-    unit: units_.Unit = .mm,
+    unit: gu.Unit = gu.mm,
     /// A reference column's: what its cells name.
     of: RefKind = .image,
+
+    /// Saved with its unit's symbol (gom4z's units; older files' unit
+    /// names, zparades' enum, read as symbols).
+    pub const File = struct { kind: ColumnKind = .markup, unit: []const u8 = "mm", of: RefKind = .image };
+    pub fn toFile(cm: ColumnMeasure, _: std.mem.Allocator) std.mem.Allocator.Error!File {
+        return .{ .kind = cm.kind, .unit = cm.unit.symbol(), .of = cm.of };
+    }
+    pub fn fromFile(f: File, _: std.mem.Allocator) error{}!ColumnMeasure {
+        return .{ .kind = f.kind, .unit = gu.bySymbol(f.unit) catch gu.mm, .of = f.of };
+    }
+
+    /// One of its unit in working units (mm, degrees).
+    pub fn base(cm: ColumnMeasure) f64 {
+        return gu.Quantity.of(1, cm.unit).in(if (cm.kind == .angle) gu.deg else gu.mm) catch 1;
+    }
 
     /// How the column's unit is written in a header: "mm", "in", "deg";
     /// "#" for a plain number; "" for markup.
@@ -966,7 +981,7 @@ pub const ColumnMeasure = struct {
             .number => "#",
             .colour => "colour",
             .reference => cm.of.symbol(),
-            .length, .angle => cm.unit.symbol(),
+            .length, .angle => if (cm.unit == gu.deg) "deg" else cm.unit.symbol(),
         };
     }
 
@@ -976,9 +991,10 @@ pub const ColumnMeasure = struct {
         if (std.mem.eql(u8, sym, "#")) return .{ .kind = .number };
         if (std.mem.eql(u8, sym, "colour") or std.mem.eql(u8, sym, "color")) return .{ .kind = .colour };
         if (RefKind.ofSymbol(sym)) |k| return .{ .kind = .reference, .of = k };
-        const u = units_.bySymbol(sym) orelse return null;
-        const d = u.def().dimension orelse return null;
-        return .{ .kind = if (d == .angle) .angle else .length, .unit = u };
+        const u = gu.bySymbol(sym) catch return null;
+        if (u.implements(.angle)) return .{ .kind = .angle, .unit = u };
+        if (u.implements(.length)) return .{ .kind = .length, .unit = u };
+        return null;
     }
 
     /// A cell's value in base units (mm, degrees; a number as it is), or
@@ -990,9 +1006,8 @@ pub const ColumnMeasure = struct {
             .markup, .colour, .reference => return null,
             .number, .general => return std.fmt.parseFloat(f64, t) catch null,
             .length, .angle => {
-                const q = units_.Quantity.parse(t, cm.unit) orelse return null;
-                if (q.needsReference()) return null;
-                return q.resolve(null);
+                const q = gu.Quantity.parse(t, cm.unit) catch return null;
+                return q.in(if (cm.kind == .angle) gu.deg else gu.mm) catch null;
             },
         }
     }

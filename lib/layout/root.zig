@@ -22,7 +22,7 @@ pub const sheet = struct {
 };
 pub const tags = @import("tags.zig");
 pub const keys = @import("graven_keys");
-pub const units = @import("zparades_constraint").units;
+pub const units = @import("typed_units.zig");
 /// gom4z's units (unit types, interfaces), replacing `units` field by field.
 pub const gom_units = @import("gom4z").units;
 pub const names = @import("names.zig");

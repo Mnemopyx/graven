@@ -18,7 +18,6 @@ const live = @import("zparades").zliveval;
 const model = @import("model.zig");
 const book = @import("book.zig");
 const core = @import("graven_core");
-const units_ = @import("zparades_constraint").units;
 
 const Allocator = std.mem.Allocator;
 /// The sheets a calc covers: a document's, in order (formulas name
@@ -1053,7 +1052,7 @@ pub fn showValue(m: Sheets, sheet: usize, col: usize, v: live.Value, buf: []u8) 
         .bool => |t| if (t) "TRUE" else "FALSE",
         .text => |s| std.fmt.bufPrint(buf, "{s}", .{s}) catch s,
         .num, .len, .ang => |x| blk: {
-            const shownv = if (ms.kind == .number or ms.kind == .general) x else units_.fromBase(x, ms.unit);
+            const shownv = if (ms.kind == .number or ms.kind == .general) x else x / ms.base();
             break :blk std.fmt.bufPrint(buf, "{d}", .{@round(shownv * 1e9) / 1e9}) catch "";
         },
     };

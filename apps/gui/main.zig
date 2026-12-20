@@ -12577,8 +12577,9 @@ pub fn propName(name: []const u8) void {
     // unit of that kind (see `units`, the one path for typed units), and
     // is a measurement with its own unit, shown in a pop-up beside it.
     accepted.label_unit = if (prop_plain) null else layout.units.ofLabel(name);
+    accepted.label_u = !prop_plain and layout.units.labelInU(name);
     prop_plain = false;
-    accepted.measure_id = if (accepted.label_unit != null) accepted.current_id else null;
+    accepted.measure_id = if (accepted.label_unit != null or accepted.label_u) accepted.current_id else null;
     // Marked as an override (FrameMaker's asterisk): its value differs
     // from the style it overrides.
     const marked = prop_marked;
@@ -12593,18 +12594,14 @@ pub fn propName(name: []const u8) void {
 /// The part's length unit, which plain length fields show and take.
 fn partLength() layout.units.Unit {
     return switch (doc.state.model.units) {
-        .mm => .mm,
-        .inch => .in,
-        .mil => .mil,
+        .mm => layout.units.mm,
+        .inch => layout.units.inch,
+        .mil => layout.units.mil,
     };
 }
 
 fn setPartLength(u: layout.units.Unit) void {
-    const to: layout.model.Units = switch (u) {
-        .in => .inch,
-        .mil => .mil,
-        else => .mm,
-    };
+    const to: layout.model.Units = if (u == layout.units.inch) .inch else if (u == layout.units.mil) .mil else .mm;
     if (to != doc.state.model.units) actV(.setUnits, .{to});
 }
 

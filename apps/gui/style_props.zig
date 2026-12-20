@@ -176,7 +176,7 @@ fn ruleFields(comptime label: []const u8, rule: *layout.model.ParagraphRule, n: 
             if (std.ascii.eqlIgnoreCase(t, "pen") or std.ascii.eqlIgnoreCase(t, "auto")) {
                 rule.weight = null;
                 changed = true;
-            } else if (layout.units.Quantity.parse(t, .pt)) |q| {
+            } else if (layout.units.Quantity.parse(t, layout.units.pt)) |q| {
                 if (q.needsReference() or q.value > 0) {
                     rule.weight = q;
                     changed = true;
@@ -187,7 +187,7 @@ fn ruleFields(comptime label: []const u8, rule: *layout.model.ParagraphRule, n: 
     {
         app.prop_marked = if (ref) |r| !std.meta.eql(r.offset, rule.offset) else false;
         if (app.textProp(label ++ " offset", rule.offset.format(&buf), base + 2 + n)) |typed| {
-            if (layout.units.Quantity.parse(typed, .pt)) |q| {
+            if (layout.units.Quantity.parse(typed, layout.units.pt)) |q| {
                 rule.offset = q;
                 changed = true;
             } else app.tell("Offset reads as 2pt, 1mm, -1pt or 50% (of the line pitch). ");

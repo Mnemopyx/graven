@@ -391,7 +391,7 @@ pub const ParagraphRule = struct {
     /// The gap between the rule's middle and its line's band (above the
     /// first line's top, below the last line's bottom), as typed; relative
     /// forms to the line pitch.
-    offset: units_.Quantity = .{ .value = 2, .unit = .pt },
+    offset: units_.Quantity = .{ .value = 2, .unit = units_.pt },
     length: RuleLength = .indents,
 
     pub fn on(r: ParagraphRule) bool {
@@ -1643,12 +1643,13 @@ pub const Leading = units_.Quantity;
 /// property's id alone for one that belongs to no object.
 pub const MeasureUnit = struct {
     key: []const u8,
-    unit: units_.Unit,
+    unit: []const u8 = "",
 };
 /// gom4z's units: unit types, interfaces over dimension exponents (Mnemopyx,
 /// 2026-12-20); `units_` (zparades') goes as fields move onto these.
 pub const gom_units = @import("gom4z").units;
-const units_ = @import("zparades_constraint").units;
+const units_ = @import("typed_units.zig");
+pub const typed_units = units_;
 const exprs_ = @import("zparades_constraint").exprs;
 pub const sheet_calc_ = @import("graven_sheet").calc;
 pub const sheet_react_ = @import("sheet_react.zig");
@@ -4052,9 +4053,20 @@ pub const KeptPart = struct { kind: []const u8, id: ?u128 = null, bytes: []const
 /// with, so one that meets a unit name it does not know still can: it
 /// reads the length as mm (`onUnknownTag`).
 pub const Length = struct {
-    mm: f64,
-    value: f64,
-    unit: units_.Unit = .mm,
+    mm: f64 = 0,
+    value: f64 = 0,
+    unit: units_.Unit = units_.mm,
+
+    /// Saved with its unit's symbol (older files: zparades' unit name,
+    /// read as one); a unit this Graven cannot read: its size in mm.
+    pub const File = struct { mm: f64 = 0, value: f64 = 0, unit: []const u8 = "" };
+    pub fn toFile(l: Length, _: Allocator) Allocator.Error!File {
+        return .{ .mm = l.mm, .value = l.value, .unit = l.unit.symbol() };
+    }
+    pub fn fromFile(f: File, _: Allocator) error{}!Length {
+        const u = units_.bySymbol(f.unit) orelse return ofMm(f.mm);
+        return .{ .mm = f.mm, .value = f.value, .unit = u };
+    }
 
     pub fn ofMm(v: f64) Length {
         return .{ .mm = v, .value = v };
@@ -4070,14 +4082,8 @@ pub const Length = struct {
     /// Moved by `d` mm, in its own unit where it has a fixed size (a
     /// length unit), else in mm from then on.
     pub fn plus(l: Length, d: f64) Length {
-        const u = l.unit.def();
-        if (u.dimension == .length and u.base > 0) return .{ .mm = l.mm + d, .value = l.value + d / u.base, .unit = l.unit };
+        if (units_.dimensionOf(l.unit) == .length) return .{ .mm = l.mm + d, .value = l.value + d / units_.base(l.unit), .unit = l.unit };
         return ofMm(l.mm + d);
-    }
-
-    /// Read from a file whose unit this Graven does not know: its size in mm.
-    pub fn onUnknownTag(l: *Length) void {
-        l.* = ofMm(l.mm);
     }
 };
 
@@ -20914,7 +20920,7 @@ test "LogicKind names are the saved ones" {
 
 test "Extent: edges at a coordinate, infinite, or inset within the parent" {
     const inf = std.math.inf(f64);
-    const e: Extent = .{ .x0 = .{ .inset = .ofMm(5) }, .y0 = .{ .at = .ofMm(-inf) }, .x1 = .{ .inset = .ofMm(5) }, .y1 = .{ .at = .{ .mm = 20, .value = 20.0 / 25.4, .unit = .in } } };
+    const e: Extent = .{ .x0 = .{ .inset = .ofMm(5) }, .y0 = .{ .at = .ofMm(-inf) }, .x1 = .{ .inset = .ofMm(5) }, .y1 = .{ .at = .{ .mm = 20, .value = 20.0 / 25.4, .unit = units_.inch } } };
     const b = e.resolve(.{ .x0 = 0, .y0 = 0, .x1 = 100, .y1 = 50 });
     try std.testing.expectEqual(5, b.x0);
     try std.testing.expectEqual(95, b.x1);
@@ -20926,7 +20932,7 @@ test "Extent: edges at a coordinate, infinite, or inset within the parent" {
     const mv = e.moved(.{ .x = .ofMm(3), .y = .ofMm(25.4) });
     try std.testing.expectEqual(5, mv.x0.inset.mm);
     // Kept in the unit it was given in.
-    try std.testing.expectEqual(.in, mv.y1.at.unit);
+    try std.testing.expectEqual(units_.inch, mv.y1.at.unit);
     try std.testing.expectApproxEqAbs(20.0 / 25.4 + 1.0, mv.y1.at.value, 1e-12);
     try std.testing.expectApproxEqAbs(45.4, mv.y1.at.mm, 1e-12);
 }

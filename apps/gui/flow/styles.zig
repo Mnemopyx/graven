@@ -404,5 +404,5 @@ fn leadingProp(name: []const u8, lead: ?layout.model.Leading, em: ?f64, n: usize
     defer row.deinit();
     app.propName(name);
     accepted.measure_id = accepted.current_id;
-    return accepted.quantityField(@src(), lead, .pt, em, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, @intCast(n)) });
+    return accepted.quantityField(@src(), lead, layout.units.pt, em, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, @intCast(n)) });
 }
