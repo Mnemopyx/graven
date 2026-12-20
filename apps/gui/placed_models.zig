@@ -117,7 +117,7 @@ pub fn modelAt(p: geom.Point) ?ObjectId {
     while (k > 0) {
         k -= 1;
         if (!canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, list[k].id))) continue;
-        if (onFoot(current(list[k]), p)) return list[k].id;
+        if (onFoot(current(list[k].*), p)) return list[k].id;
     }
     return null;
 }
@@ -128,7 +128,7 @@ pub fn drawModels(area: dvui.Rect.Physical, space: usize, layer: ObjectId) void 
     const sp = doc.state.model.spaces.items[space].*;
     for (sp.models.items) |pm| {
         if (sp.layerIndex(doc.state.model.layerOf(space, pm.id)) != sp.layerIndex(layer)) continue;
-        const ref = refOf(pm) orelse continue;
+        const ref = refOf(pm.*) orelse continue;
         const t = topOf(ref) orelse {
             // Its file could not be read: its box as saved.
             if (pm.foot[0] > 0) canvas_tracks.marchingBox(area, pm.bounds(doc.state.model.posOf(pm)), app.colors.select.opacity(0.5), dvui.windowNaturalScale());
@@ -139,7 +139,7 @@ pub fn drawModels(area: dvui.Rect.Physical, space: usize, layer: ObjectId) void 
             .placed_model => |id| id == pm.id,
             else => false,
         };
-        if (sel) canvas_tracks.marchingBox(area, current(pm).bounds(doc.state.model.posOf(current(pm))), app.colors.select, 2 * dvui.windowNaturalScale());
+        if (sel) canvas_tracks.marchingBox(area, current(pm.*).bounds(doc.state.model.posOf(current(pm.*))), app.colors.select, 2 * dvui.windowNaturalScale());
     }
 }
 

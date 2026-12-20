@@ -204,7 +204,7 @@ pub const PlaneHit = struct { id: ObjectId, t: f64 };
 pub fn pick(si: usize, area: dvui.Rect.Physical, cam: camera3d.Cam3d, sp: dvui.Point.Physical) ?PlaneHit {
     if (si >= doc.state.model.spaces.items.len) return null;
     var best: ?PlaneHit = null;
-    for (doc.state.model.spaces.items[si].ref_planes.items) |p| if (rayHit(p, area, cam, sp)) |t| {
+    for (doc.state.model.spaces.items[si].ref_planes.items) |p| if (rayHit(p.*, area, cam, sp)) |t| {
         if (best == null or t < best.?.t) best = .{ .id = p.id, .t = t };
     };
     for (tilePlanes(si)) |p| if (rayHit(p, area, cam, sp)) |t| {
@@ -285,7 +285,7 @@ pub fn draw(v: u8, si: usize, area: dvui.Rect.Physical, cam: camera3d.Cam3d) voi
             dvui.renderText(.{ .font = font, .text = p.name, .rs = .{ .r = r, .s = sc }, .color = edge }) catch {};
         }
     };
-    for (doc.state.model.spaces.items[si].ref_planes.items) |p| frame.one(ax, cam, cx, cy, p, chosen != null and chosen.? == p.id, false, s, ar);
+    for (doc.state.model.spaces.items[si].ref_planes.items) |p| frame.one(ax, cam, cx, cy, p.*, chosen != null and chosen.? == p.id, false, s, ar);
     for (tilePlanes(si)) |p| frame.one(ax, cam, cx, cy, p, chosen != null and chosen.? == p.id, false, s, ar);
     if (tool == v) if (tool_hit) |h| {
         const pl = faces.planeAt(h.p, h.n);

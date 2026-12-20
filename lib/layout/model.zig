@@ -2193,11 +2193,11 @@ pub const Space = struct {
     /// Generated objects placed in it (see `Generated`).
     generated: std.ArrayList(Generated) = .empty,
     /// 3D models placed in it (see `PlacedModel`).
-    models: std.ArrayList(PlacedModel) = .empty,
+    models: space_list_.Children(PlacedModel) = .empty,
     /// Sketches projected into its 3D objects, in order (see `Projection`).
-    projections: std.ArrayList(Projection) = .empty,
+    projections: space_list_.Children(Projection) = .empty,
     /// Its reference planes, in 3D (see `RefPlane`).
-    ref_planes: std.ArrayList(RefPlane) = .empty,
+    ref_planes: space_list_.Children(RefPlane) = .empty,
     /// Insets: views of other spaces placed in this one. (Saved as
     /// `views`, the name the file and the op log know.)
     views: std.ArrayList(Inset) = .empty,
@@ -2209,14 +2209,14 @@ pub const Space = struct {
     /// Raster images placed in it.
     images: std.ArrayList(Image) = .empty,
     /// Figures placed in it, each with its own boundary.
-    figure_places: std.ArrayList(FigurePlace) = .empty,
+    figure_places: space_list_.Children(FigurePlace) = .empty,
     /// Insets of the document's sketches placed in it: what is drawn in it
     /// with a sketch. (Saved as `sketch_views`.)
-    sketch_views: std.ArrayList(SketchInset) = .empty,
+    sketch_views: space_list_.Children(SketchInset) = .empty,
     /// Construction lines: infinite lines, guides for alignment and
     /// attachment, never drawn as output (a canvas or a frame holds no
     /// drawing of its own).
-    guides: std.ArrayList(Guide) = .empty,
+    guides: space_list_.Children(Guide) = .empty,
     /// A sketch's own space (the owner, 2026-11-25): the sketch's ID. It
     /// holds that sketch's one view, at its origin, and nothing else; it is
     /// not a frame (never listed with them, never output, never a place to
@@ -6583,7 +6583,7 @@ pub const Model = struct {
         const space = m.spaceOf(panel);
         if (space < m.spaces.items.len) for (m.panels.items[panel].grids.items) |g| {
             if (g.sketch.obj == null) continue;
-            for (m.spaces.items[space].sketch_views.items) |*v| if (refId(v.sketch) == refId(g.sketch)) {
+            for (m.spaces.items[space].sketch_views.items) |v| if (refId(v.sketch) == refId(g.sketch)) {
                 const vat = m.posOf(v);
                 try m.setPlace(v.id, .{ .x = vat.x + origin.x - was.x, .y = vat.y + origin.y - was.y });
             };
@@ -6916,7 +6916,7 @@ pub const Model = struct {
         const list = m.spaces.items[space].guides.items;
         if (index >= list.len) return error.NoSuchItem;
         if (!std.math.isFinite(angle) or !std.math.isFinite(at.x) or !std.math.isFinite(at.y)) return error.BadSize;
-        const g = &list[index];
+        const g = list[index];
         if (g.id == .none) _ = try m.giveIds();
         try m.setPlace(g.id, at);
         g.lock = lock;
@@ -6970,7 +6970,7 @@ pub const Model = struct {
         if (index >= list.len) return error.NoSuchItem;
         if (!(w > 0) or !(margin >= 0)) return error.BadSize;
         if (m.spaces.items[space].layerIndex(layer) == null) return error.NoSuchLayer;
-        const fp = &list[index];
+        const fp = list[index];
         fp.h = if (measure.mmOf(fp.w) > 0) measure.mm(w * measure.mmOf(fp.h) / measure.mmOf(fp.w)) else fp.h;
         fp.w = measure.mm(w);
         if (fp.id == .none) _ = try m.giveIds();
@@ -7005,7 +7005,7 @@ pub const Model = struct {
         const list = m.spaces.items[space].figure_places.items;
         if (index >= list.len) return error.NoSuchItem;
         if (!(radius >= 0)) return error.BadSize;
-        const fp = &list[index];
+        const fp = list[index];
         fp.border.kind = kind;
         fp.border.radius = measure.mm(radius);
         if (kind == .dubins) {
@@ -7455,7 +7455,7 @@ pub const Model = struct {
     }
 
     pub fn refPlanePtr(m: *Model, id: ObjectId) ?*RefPlane {
-        for (m.spaces.items) |sp| for (sp.ref_planes.items) |*p| if (p.id == id) return p;
+        for (m.spaces.items) |sp| for (sp.ref_planes.items) |p| if (p.id == id) return p;
         // A reference's planes are the model's own copies (made in
         // `addReferencePlane`, `setReference3d`).
         for (m.references3d.items) |r| for (r.planes.items) |p| if (p.id == id) return p;
@@ -7486,7 +7486,7 @@ pub const Model = struct {
     }
 
     pub fn projectionPtr(m: *Model, id: ObjectId) ?*Projection {
-        for (m.spaces.items) |sp| for (sp.projections.items) |*p| if (p.id == id) return p;
+        for (m.spaces.items) |sp| for (sp.projections.items) |p| if (p.id == id) return p;
         return null;
     }
 
@@ -7523,7 +7523,7 @@ pub const Model = struct {
         const uid = id;
         try m.setPlace(uid, at);
         try m.spaces.items[space].models.append(al, .{ .id = id, .reference = m.refFor(Reference3d, reference), .turn = measure.deg(turn), .foot = foot });
-        try m.nameItem(&m.spaces.items[space].models.items[m.spaces.items[space].models.items.len - 1], n);
+        try m.nameItem(m.spaces.items[space].models.items[m.spaces.items[space].models.items.len - 1], n);
         m.revision += 1;
         return id;
     }
@@ -7565,7 +7565,7 @@ pub const Model = struct {
     }
 
     pub fn placedModelPtr(m: *Model, id: ObjectId) ?*PlacedModel {
-        for (m.spaces.items) |sp| for (sp.models.items) |*g| if (g.id == id) return g;
+        for (m.spaces.items) |sp| for (sp.models.items) |g| if (g.id == id) return g;
         return null;
     }
 
@@ -7711,7 +7711,7 @@ pub const Model = struct {
         const n = try m.a().dupe(u8, name);
         try m.nameItem(m.figures.items[index], n);
         m.figures.items[index].default_name = false;
-        for (m.spaces.items) |sp| for (sp.figure_places.items) |*fp| {
+        for (m.spaces.items) |sp| for (sp.figure_places.items) |fp| {
             if (refId(fp.figure) == id) try m.nameItem(&fp, n);
         };
         for (m.panels.items) |p| for (p.art.items) |*x| {
@@ -7841,7 +7841,7 @@ pub const Model = struct {
         f.paths = copy;
         f.source = try al.dupe(u8, source);
         const fb = f.bounds();
-        for (m.spaces.items) |sp| for (sp.figure_places.items) |*fp| {
+        for (m.spaces.items) |sp| for (sp.figure_places.items) |fp| {
             if (refId(fp.figure) != f.id) continue;
             if (fb.width() > 0) fp.h = measure.mm(measure.mmOf(fp.w) * fb.height() / fb.width());
             if (fp.border.kind == .dubins) {
@@ -7889,7 +7889,7 @@ pub const Model = struct {
 
     pub fn sketchView(m: *Model, space: usize, view: usize) Error!*SketchInset {
         if (space >= m.spaces.items.len or view >= m.spaces.items[space].sketch_views.items.len) return error.NoSuchItem;
-        return &m.spaces.items[space].sketch_views.items[view];
+        return m.spaces.items[space].sketch_views.items[view];
     }
 
     /// Makes a panel of the view `view` of an enclosed sketch, in space
@@ -8427,7 +8427,7 @@ pub const Model = struct {
         for (m.spaces.items, 0..) |sp, si| for (sp.sketch_views.items) |x| {
             if (x.id == view) {
                 space = si;
-                v = x;
+                v = x.*;
             }
         };
         const si = space orelse return error.NoSuchItem;
@@ -15081,7 +15081,7 @@ pub const Model = struct {
             x.shapes = try m.figureShapes(fi, now.ink.width() * k);
             x.at = .{ .x = x.at.x + (now.ink.x0 - was.ink.x0) * k, .y = x.at.y + (now.ink.y0 - was.ink.y0) * k };
         };
-        for (m.spaces.items) |sp| for (sp.figure_places.items) |*fp| {
+        for (m.spaces.items) |sp| for (sp.figure_places.items) |fp| {
             if (refId(fp.figure) != f.id) continue;
             if (was.bounds.isEmpty() or !(was.bounds.width() > 0) or now.bounds.isEmpty()) continue;
             const k = measure.mmOf(fp.w) / was.bounds.width();

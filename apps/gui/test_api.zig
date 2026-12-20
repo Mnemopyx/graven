@@ -313,7 +313,7 @@ pub const testing_api = struct {
     pub fn screenOf(x: f64, y: f64) ?dvui.Point.Physical {
         return toScreen(.{ .x = x, .y = y });
     }
-    pub fn guides() []const layout.model.Guide {
+    pub fn guides() []const *layout.model.Guide {
         if (doc.shown_space >= doc.state.model.spaces.items.len) return &.{};
         return doc.state.model.spaces.items[doc.shown_space].guides.items;
     }

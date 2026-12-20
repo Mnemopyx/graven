@@ -159,6 +159,11 @@ pub const child_classes = .{
     ItemClass(model.SketchDial, "Dial"),
     ItemClass(model.TileTrack, "PrototypeTrack"),
     ItemClass(model.RefPlane, "ReferencePlane"),
+    ItemClass(model.PlacedModel, "PlacedModel"),
+    ItemClass(model.Projection, "Projection"),
+    ItemClass(model.FigurePlace, "FigurePlace"),
+    ItemClass(model.SketchInset, "SketchInset"),
+    ItemClass(model.Guide, "Guide"),
 };
 
 /// Classes older files hold that the model no longer keeps: read, then

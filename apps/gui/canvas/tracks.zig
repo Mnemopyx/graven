@@ -672,7 +672,7 @@ fn eachBoundary(k: anytype) void {
         // Placed 3D models, by their footprints' boxes.
         for (sp.models.items) |pm| {
             if (!canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, pm.id))) continue;
-            const bd = Boundary.box(a, placed_models.current(pm).bounds(doc.state.model.posOf(placed_models.current(pm)))) catch continue;
+            const bd = Boundary.box(a, placed_models.current(pm.*).bounds(doc.state.model.posOf(placed_models.current(pm.*)))) catch continue;
             k.consider(.{ .placed_model = pm.id }, bd, false);
         }
         // Sketches' views, by their curves: a sketch has no box round it

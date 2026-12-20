@@ -125,12 +125,12 @@ const canvas_pick = @import("pick.zig");
 pub fn figurePlaceAt(space: usize, index: usize) ?layout.model.FigurePlace {
     if (space >= doc.state.model.spaces.items.len) return null;
     const list = doc.state.model.spaces.items[space].figure_places.items;
-    return if (index < list.len) list[index] else null;
+    return if (index < list.len) list[index].* else null;
 }
 
 /// The placement with id `id`, if it is one.
 fn figurePlaceOf(id: layout.model.ObjectId) ?layout.model.FigurePlace {
-    for (doc.state.model.spaces.items) |sp| for (sp.figure_places.items) |fp| if (fp.id == id) return fp;
+    for (doc.state.model.spaces.items) |sp| for (sp.figure_places.items) |fp| if (fp.id == id) return fp.*;
     return null;
 }
 
