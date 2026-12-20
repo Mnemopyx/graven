@@ -308,85 +308,25 @@ fn menu() ?dvui.App.Result {
             if (menuAction("menu.file.save", null, "global", kact("file.save"), 0, false)) m.close();
             if (menuAction("menu.file.save-as", null, "global", kact("file.save-as"), 0, false)) m.close();
         }
-        if (!app.canvas_prompt) if (app.tmenuE(@src(), "menu.file.import-text", null, .{}, .{ .expand = .horizontal }) != null) {
-            m.close();
-            app.askForFile(.import_text);
-        };
-        if (!app.canvas_prompt) if (app.tmenuE(@src(), "menu.file.import-figure", null, .{}, .{ .expand = .horizontal }) != null) {
-            m.close();
-            app.askForFile(.import_figure);
-        };
-        if (!app.canvas_prompt) if (app.tmenuE(@src(), "menu.file.import-model", null, .{}, .{ .expand = .horizontal }) != null) {
-            m.close();
-            app.askForFile(.import_model);
-        };
-        if (!app.canvas_prompt) if (app.tmenuE(@src(), "menu.file.import-program", null, .{}, .{ .expand = .horizontal }) != null) {
-            m.close();
-            app.askForFile(.import_program);
-        };
-        if (!app.canvas_prompt) if (app.tmenuE(@src(), "menu.file.export-legend-sheet", null, .{}, .{ .expand = .horizontal }) != null) {
-            m.close();
-            if (sheet_view.sheetToExport() == null) {
-                app.tell("Show or choose a legend sheet first: it is what is exported. ");
-            } else {
-                app.askForFile(.export_sheet);
-            }
-        };
-        if (!app.canvas_prompt) if (app.tmenuE(@src(), "menu.file.export-3mf", null, .{}, .{ .expand = .horizontal }) != null) {
-            m.close();
-            if (app.exportPart()) |pi| {
-                if (doc.state.model.panels.items[pi].fab.layers.len == 0) {
-                    app.tell("This panel has no fabrication layers yet (its properties, Fabrication): there is nothing to make. ");
-                } else {
-                    app.askForFile(.export_3mf);
-                }
-            } else app.tell("Choose a panel first: it is what is exported. ");
-        };
-        if (!app.canvas_prompt) if (app.tmenuE(@src(), "menu.file.export-mesh", null, .{}, .{ .expand = .horizontal }) != null) {
-            m.close();
-            app.askForFile(.export_mesh);
-        };
-        if (!app.canvas_prompt) if (app.tmenuE(@src(), "menu.file.export-drawing-svg", null, .{}, .{ .expand = .horizontal }) != null) {
-            m.close();
-            app.askForDrawingSvg(false);
-        };
-        if (!app.canvas_prompt) if (app.tmenuE(@src(), "menu.file.export-drawing-svg-outlined", null, .{}, .{ .expand = .horizontal }) != null) {
-            m.close();
-            app.askForDrawingSvg(true);
-        };
-        if (!app.canvas_prompt) if (menuAction("menu.fab.check", null, "view", kact("fab.check"), 0, false)) {
-            m.close();
-            app.runChecks(app.checkTarget());
-        };
-        if (!app.canvas_prompt) if (app.tmenuE(@src(), "menu.file.import-legend-sheet", null, .{}, .{ .expand = .horizontal }) != null) {
-            m.close();
-            // Into the sheet or over the keys chosen; else a worksheet of its own.
-            app.askForFile(.import_sheet);
-        };
-        if (app.tmenuE(@src(), "menu.file.place-image", null, .{}, .{ .expand = .horizontal }) != null) {
-            m.close();
-            if (!app.canvas_prompt and app.openCanvas()) {
-                canvas_images.image_prompt = true;
-                canvas_images.image_prompt_new = true;
-                canvas_images.image_prompt_system = app.systemFileDialog();
-            }
-        }
-        if (app.tmenuE(@src(), "menu.file.export-svg", null, .{}, .{ .expand = .horizontal }) != null) {
-            m.close();
-            app.exportSvg();
-        }
-        // The example documents (examples/, from where Graven was started),
-        // each opened as an untitled copy.
-        inline for (.{ .{ "menu.file.example-pc-keyboard", "examples/pc-keyboard.gnf" }, .{ "menu.file.example-hp15c", "examples/hp15c.gnf" } }, 0..) |ex, k| {
-            if (app.tmenuE(@src(), ex[0], null, .{}, .{ .expand = .horizontal, .id_extra = k }) != null) {
-                app.leave(.{ .example = ex[1] });
-                m.close();
-            }
-        }
-        if (app.tmenuE(@src(), "menu.file.quit", null, .{}, .{ .expand = .horizontal }) != null) {
-            app.leave(.quit);
-            m.close();
-        }
+        const cp = app.canvas_prompt;
+        if (menuAction("menu.file.import-text", null, "global", kact("file.import-text"), 0, cp)) m.close();
+        if (menuAction("menu.file.import-figure", null, "global", kact("file.import-figure"), 0, cp)) m.close();
+        if (menuAction("menu.file.import-model", null, "global", kact("file.import-model"), 0, cp)) m.close();
+        if (menuAction("menu.file.import-program", null, "global", kact("file.import-program"), 0, cp)) m.close();
+        if (menuAction("menu.file.import-legend-sheet", null, "global", kact("file.import-legend-sheet"), 0, cp)) m.close();
+        if (menuAction("menu.file.place-image", null, "global", kact("file.place-image"), 0, cp)) m.close();
+        _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 80 });
+        if (menuAction("menu.file.export-legend-sheet", null, "global", kact("file.export-legend-sheet"), 0, cp)) m.close();
+        if (menuAction("menu.file.export-3mf", null, "global", kact("file.export-3mf"), 0, cp)) m.close();
+        if (menuAction("menu.file.export-mesh", null, "global", kact("file.export-mesh"), 0, cp)) m.close();
+        if (menuAction("menu.file.export-drawing-svg", null, "global", kact("file.export-drawing-svg"), 0, cp)) m.close();
+        if (menuAction("menu.file.export-drawing-svg-outlined", null, "global", kact("file.export-drawing-svg-outlined"), 0, cp)) m.close();
+        if (menuAction("menu.file.export-svg", null, "global", kact("file.export-svg"), 0, false)) m.close();
+        if (menuAction("menu.fab.check", null, "view", kact("fab.check"), 0, cp)) m.close();
+        _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 81 });
+        if (menuAction("menu.file.example-pc-keyboard", null, "global", kact("file.example-pc-keyboard"), 0, false)) m.close();
+        if (menuAction("menu.file.example-hp15c", null, "global", kact("file.example-hp15c"), 0, false)) m.close();
+        if (menuAction("menu.file.quit", null, "global", kact("file.quit"), 0, false)) m.close();
     }
     if (app.tmenuE(@src(), "menu.edit", null, .{ .submenu = true }, .{})) |r| {
         var fw = menus.floatingMenu(@src(), .{ .from = r }, .{});
@@ -417,10 +357,7 @@ fn menu() ?dvui.App.Result {
     if (app.tmenuE(@src(), "menu.text", null, .{ .submenu = true }, .{})) |r| {
         var fw = menus.floatingMenu(@src(), .{ .from = r }, .{});
         defer fw.deinit();
-        if (app.tmenuE(@src(), "menu.text.fonts", null, .{}, .{ .expand = .horizontal }) != null) {
-            fontwin.open = true;
-            m.close();
-        }
+        if (menuAction("menu.text.fonts", null, "global", kact("text.fonts"), 0, false)) m.close();
         // A new first-order flow, opened in its workspace to be written.
         if (menuAction("menu.flows.new", null, "global", kact("flows.new"), 0, app.canvas_prompt)) m.close();
         // At the flow cursor: bold and italic, and letter case.
@@ -498,17 +435,7 @@ fn menu() ?dvui.App.Result {
         if (app.tmenuE(@src(), "menu.view.grid-snap", false, .{ .submenu = true }, .{ .expand = .horizontal })) |gr| {
             var gm_ = menus.floatingMenu(@src(), .{ .from = gr }, .{});
             defer gm_.deinit();
-            const on = canvas_layers.ViewLayer.grid.shown();
-            if (app.tmenuE(@src(), "menu.view.grid", on, .{}, .{ .expand = .horizontal, .id_extra = 3 }) != null) {
-                canvas_layers.ViewLayer.grid.toggle();
-                m.close();
-            }
-            inline for (.{ bg_grid.Mode.lines, bg_grid.Mode.dots, bg_grid.Mode.pluses }, 0..) |gm, gi| {
-                if (app.tmenuE(@src(), "menu.view.grids-as." ++ @tagName(gm), canvas_grids.gridLook() == gm, .{}, .{ .expand = .horizontal, .id_extra = gi }) != null) {
-                    canvas_grids.grid_mode = gm;
-                    m.close();
-                }
-            }
+            if (menuAction("menu.view.grid", canvas_layers.ViewLayer.grid.shown(), "view", kact("view.grid"), 0, false)) m.close();
             _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 94 });
             if (menuAction("menu.view.snap-grid", canvas_snap.snap_grid, "view", kact("view.snap-grid"), 0, false)) m.close();
             if (menuAction("menu.view.snap-objects", canvas_snap.snap_objects, "view", kact("view.snap-objects"), 0, false)) m.close();
@@ -516,96 +443,13 @@ fn menu() ?dvui.App.Result {
         if (menuAction("menu.view.rulers", canvas_rulers.show_rulers, "view", kact("view.rulers"), -1, false)) m.close();
         if (menuAction("menu.view.depth", false, "view", kact("view.depth"), 0, false)) m.close();
         if (menuAction("menu.view.depth-beside", false, "view", kact("view.depth-beside"), 0, false)) m.close();
-        if (app.tmenuE(@src(), "menu.view.canvas-theme", false, .{ .submenu = true }, .{ .expand = .horizontal })) |tr| {
-            var tm = menus.floatingMenu(@src(), .{ .from = tr }, .{});
-            defer tm.deinit();
-            inline for (canvas_theme.all) |t| {
-                if (menuAction("menu.view.theme." ++ comptime kebabName(@tagName(t)), canvas_theme.current == t, "view", kact("view.canvas-theme"), @backingInt(t), false)) m.close();
-            }
-        }
-        // The construction style: everything drawn to help drawing, in
-        // one colour, line pattern and point mark.
-        if (app.tmenuE(@src(), "menu.view.construction-style", false, .{ .submenu = true }, .{ .expand = .horizontal })) |cr| {
-            var cm = menus.floatingMenu(@src(), .{ .from = cr }, .{});
-            defer cm.deinit();
-            const cs = &construction_style.style;
-            inline for (construction_style.hues, 0..) |h, hi| {
-                if (app.tmenuE(@src(), "menu.view.construction.color." ++ h.name, construction_style.hueIndex() == hi, .{}, .{ .expand = .horizontal, .id_extra = hi }) != null) {
-                    cs.rgb = h.rgb;
-                    app.setPalette();
-                    m.close();
-                }
-            }
-            _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 95 });
-            inline for (comptime std.enums.values(construction_style.Pattern), 0..) |x, xi| {
-                if (app.tmenuE(@src(), "menu.view.construction.pattern." ++ comptime kebabName(@tagName(x)), cs.pattern == x, .{}, .{ .expand = .horizontal, .id_extra = 20 + xi }) != null) {
-                    cs.pattern = x;
-                    m.close();
-                }
-            }
-            _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 96 });
-            inline for (comptime std.enums.values(construction_style.Mark), 0..) |x, xi| {
-                if (app.tmenuE(@src(), "menu.view.construction.points." ++ @tagName(x), cs.mark == x, .{}, .{ .expand = .horizontal, .id_extra = 40 + xi }) != null) {
-                    cs.mark = x;
-                    m.close();
-                }
-            }
-        }
-        if (app.tmenuE(@src(), "menu.view.show-text-construction", canvas_paint.show_construction, .{}, .{ .expand = .horizontal }) != null) {
-            canvas_paint.show_construction = !canvas_paint.show_construction;
-            m.close();
-        }
+        if (menuAction("menu.view.show-text-construction", canvas_paint.show_construction, "view", kact("view.show-text-construction"), 0, false)) m.close();
         _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 93 });
-        if (app.tmenuE(@src(), "menu.view.scrolling", false, .{ .submenu = true }, .{ .expand = .horizontal })) |sr| {
-            var sm = menus.floatingMenu(@src(), .{ .from = sr }, .{});
-            defer sm.deinit();
-            if (menuAction("menu.view.scrolling-auto", canvas_navigate.scroll_mode == .auto, "view", kact("view.scrolling"), 0, false)) m.close();
-            if (menuAction("menu.view.scrolling-zoom", canvas_navigate.scroll_mode == .zoom, "view", kact("view.scrolling"), 1, false)) m.close();
-            if (menuAction("menu.view.scrolling-pan", canvas_navigate.scroll_mode == .pan, "view", kact("view.scrolling"), 2, false)) m.close();
-        }
-        if (app.tmenuE(@src(), "menu.view.screen", false, .{ .submenu = true }, .{ .expand = .horizontal })) |dr| {
-            var dm = menus.floatingMenu(@src(), .{ .from = dr }, .{});
-            defer dm.deinit();
-            if (app.tmenuE(@src(), "menu.view.display-correction", false, .{}, .{ .expand = .horizontal }) != null) {
-                app.display_window = true;
-                m.close();
-            }
-            if (app.tmenuE(@src(), "menu.view.calibrate-screen-size", false, .{}, .{ .expand = .horizontal }) != null) {
-                app.openSizeWindow();
-                m.close();
-            }
-        }
-        _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 90 });
-        // Pane layouts: which is in use, and saving or resetting it.
-        if (app.tmenuE(@src(), "menu.view.pane-layout", false, .{ .submenu = true }, .{ .expand = .horizontal })) |lr| {
-            var lm = menus.floatingMenu(@src(), .{ .from = lr }, .{});
-            defer lm.deinit();
-            for (app.layoutNames(), 0..) |n, li| {
-                const on = std.mem.eql(u8, n, app.layout_name);
-                if (app.tmenu(@src(), menuText(n, on), .{}, .{ .expand = .horizontal, .id_extra = li }) != null) {
-                    app.useLayout(n);
-                    m.close();
-                }
-            }
-            _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 92 });
-            if (menuAction("menu.panes.layout-next", false, "global", kact("panes.layout-next"), 0, false)) m.close();
-            if (menuAction("menu.panes.layout-save-as", false, "global", kact("panes.layout-save-as"), 0, false)) m.close();
-            if (menuAction("menu.panes.layout-reset", false, "global", kact("panes.layout-reset"), 0, false)) m.close();
-        }
-        // Each pane pinned in or auto-hide, as a click on its tab sets it.
-        if (app.tmenuE(@src(), "menu.view.panes", false, .{ .submenu = true }, .{ .expand = .horizontal })) |pr| {
-            var pm = menus.floatingMenu(@src(), .{ .from = pr }, .{});
-            defer pm.deinit();
-            if (menuAction("menu.panes.toggle-auto", false, "global", kact("panes.toggle-auto"), 0, false)) m.close();
-            _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 9 });
-            for (app.all_panes, 0..) |pane, pi| {
-                var buf: [96]u8 = undefined;
-                if (app.tmenuNamed(@src(), "menu.view.pane-pinned", menuText(ui_labels.fill(&buf, ui_labels.get("menu.view.pane-pinned"), .{pane.name}), pane.pinned), .{}, .{ .expand = .horizontal, .id_extra = 40 + pi }) != null) {
-                    app.applyTab(pane, .toggle);
-                    m.close();
-                }
-            }
-        }
+        // Panes: auto-hide for all, the next layout. How the canvas looks,
+        // scrolling, the screen, pane layouts and pins are preferences:
+        // Settings (Mnemopyx, 2026-12-20, plan phase 2).
+        if (menuAction("menu.panes.toggle-auto", false, "global", kact("panes.toggle-auto"), 0, false)) m.close();
+        if (menuAction("menu.panes.layout-next", false, "global", kact("panes.layout-next"), 0, false)) m.close();
     }
     // Tools: developer mode (unfinished features shown).
     if (app.tmenuE(@src(), "menu.tools", null, .{ .submenu = true }, .{})) |r| {

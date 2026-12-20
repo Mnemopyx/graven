@@ -4994,6 +4994,88 @@ pub fn runAction(inv: keymap.Invocation) bool {
                 else => redo(),
             }
         },
+        kact("file.import-text"), kact("file.import-figure"), kact("file.import-model"), kact("file.import-program"), kact("file.import-legend-sheet"), kact("file.export-mesh") => {
+            if (canvas_prompt) return false;
+            askForFile(switch (inv.action) {
+                kact("file.import-text") => .import_text,
+                kact("file.import-figure") => .import_figure,
+                kact("file.import-model") => .import_model,
+                kact("file.import-program") => .import_program,
+                // Into the sheet or over the keys chosen; else a worksheet of its own.
+                kact("file.import-legend-sheet") => .import_sheet,
+                else => .export_mesh,
+            });
+            return true;
+        },
+        kact("file.export-legend-sheet") => {
+            if (canvas_prompt) return false;
+            if (sheet_view.sheetToExport() == null) {
+                tell("Show or choose a legend sheet first: it is what is exported. ");
+            } else askForFile(.export_sheet);
+            return true;
+        },
+        kact("file.export-3mf") => {
+            if (canvas_prompt) return false;
+            if (exportPart()) |pi| {
+                if (doc.state.model.panels.items[pi].fab.layers.len == 0) {
+                    tell("This panel has no fabrication layers yet (its properties, Fabrication): there is nothing to make. ");
+                } else askForFile(.export_3mf);
+            } else tell("Choose a panel first: it is what is exported. ");
+            return true;
+        },
+        kact("file.export-drawing-svg"), kact("file.export-drawing-svg-outlined") => {
+            if (canvas_prompt) return false;
+            askForDrawingSvg(inv.action == kact("file.export-drawing-svg-outlined"));
+            return true;
+        },
+        kact("file.export-svg") => {
+            exportSvg();
+            return true;
+        },
+        kact("file.place-image") => {
+            if (!canvas_prompt and openCanvas()) {
+                canvas_images.image_prompt = true;
+                canvas_images.image_prompt_new = true;
+                canvas_images.image_prompt_system = systemFileDialog();
+            }
+            return true;
+        },
+        // The example documents (examples/, from where Graven was started),
+        // each opened as an untitled copy.
+        kact("file.example-pc-keyboard") => leave(.{ .example = "examples/pc-keyboard.gnf" }),
+        kact("file.example-hp15c") => leave(.{ .example = "examples/hp15c.gnf" }),
+        kact("file.quit") => leave(.quit),
+        kact("text.fonts") => {
+            fontwin.open = true;
+            return true;
+        },
+        kact("view.grid") => {
+            canvas_layers.ViewLayer.grid.toggle();
+            return true;
+        },
+        kact("view.show-text-construction") => {
+            canvas_paint.show_construction = !canvas_paint.show_construction;
+            return true;
+        },
+        kact("view.display-correction") => {
+            display_window = true;
+            return true;
+        },
+        kact("view.calibrate-screen-size") => {
+            openSizeWindow();
+            return true;
+        },
+        kact("panes.use-layout") => {
+            const names = layoutNames();
+            if (inv.arg < 0 or inv.arg >= names.len) return false;
+            useLayout(names[@intCast(inv.arg)]);
+            return true;
+        },
+        kact("panes.pin") => {
+            if (inv.arg < 0 or inv.arg >= all_panes.len) return false;
+            applyTab(all_panes[@intCast(inv.arg)], .toggle);
+            return true;
+        },
         kact("fab.check") => {
             if (canvas_prompt) return false;
             // In a manufacturing view: its plan's operations.
@@ -5294,6 +5376,9 @@ fn loadPrefs() void {
     loadLocale(&ps);
     // How often unsaved work goes to the file, in minutes (0: never).
     if (ps.get("files.work_folder")) |v| if (v == .string) settings_work_folder.load(v.string);
+    if (ps.get("ui.dwell_ms")) |v| if (v == .integer) {
+        ribbon_pane.dwell_ms = std.math.clamp(v.integer, 100, 3000);
+    };
     if (ps.get("files.recovery_seconds")) |v| if (v == .integer) {
         recovery_log.every_seconds = @intCast(std.math.clamp(v.integer, 0, 600));
     };
@@ -10638,8 +10723,12 @@ pub fn richTip(src: std.builtin.SourceLocation, r: dvui.Rect.Physical, name: []c
     const prev_a = dvui.alpha(1);
     dvui.alphaSet(1);
     defer dvui.alphaSet(prev_a);
+    // A drop open from this control (its options, opened by dwelling or
+    // its ▾): the tip stands beside the two together, never over the
+    // options (the UI style guide's dwell rule).
+    const at = if (ribbon_pane.drop_open != null and ribbon_pane.drop_rect.w > 0 and ribbon_pane.droppedFrom(r)) r.unionWith(ribbon_pane.drop_rect) else r;
     var tt: dvui.FloatingTooltipWidget = undefined;
-    tt.init(src, .{ .active_rect = r }, .{
+    tt.init(src, .{ .active_rect = at }, .{
         .role = .tooltip,
         .id_extra = id_extra,
         .background = true,

@@ -34,11 +34,14 @@ const controls = @import("controls.zig");
 const ext_manager = @import("ext_manager.zig");
 const work_folder = @import("work_folder.zig");
 const prefs = @import("prefs.zig");
+const keymap = @import("../keymap.zig");
 const styles_section = @import("styles.zig");
 
 pub const Section = enum(u8) {
     general,
     appearance,
+    display,
+    panes,
     styles,
     developer,
     extensions,
@@ -47,6 +50,8 @@ pub const Section = enum(u8) {
         return switch (s) {
             .general => "General",
             .appearance => "Appearance",
+            .display => "Display",
+            .panes => "Panes",
             .styles => "Styles",
             .developer => "Developer",
             .extensions => "Extensions",
@@ -56,7 +61,9 @@ pub const Section = enum(u8) {
     fn about(s: Section) []const u8 {
         return switch (s) {
             .general => "Units and entry styles for new work, saving, and this computer's work folder.",
-            .appearance => "How the canvas, the flow editor and the chrome around them look.",
+            .appearance => "How the canvas, its grids and construction, the flow editor and the chrome around them look.",
+            .display => "This screen's color and size, so what is drawn looks and measures true.",
+            .panes => "Where the panes sit, and which stay pinned in.",
             .styles => "This project's styles: made, copied, renamed and edited here, stored with the file. Choosing a style for something stays in its Properties.",
             .developer => "Features still being designed or built, and the tools for building Graven.",
             .extensions => "Extensions add operations and widgets to Graven. Every one Graven knows is listed here; the Browser lists those loaded.",
@@ -119,6 +126,8 @@ pub fn view(v: u8) void {
     switch (section) {
         .general => prefs.general(),
         .appearance => prefs.appearance(),
+        .display => prefs.displaySection(),
+        .panes => prefs.panes(),
         .styles => styles_section.styles(),
         .developer => prefs.developer(),
         .extensions => ext_manager.extensions(),
@@ -175,6 +184,8 @@ fn sectionIcon(s: Section, i: usize) void {
     switch (s) {
         .general => icons.image(@src(), .sliders_horizontal, side, i, app.colors.accent.opacity(0.4)),
         .appearance => icons.image(@src(), .palette, side, i, app.colors.accent.opacity(0.4)),
+        .display => icons.image(@src(), .monitor, side, i, app.colors.accent.opacity(0.4)),
+        .panes => icons.image(@src(), .sliders_horizontal, side, i, app.colors.accent.opacity(0.4)),
         .styles => icons.image(@src(), .text_aa, side, i, app.colors.accent.opacity(0.4)),
         .developer => icons.image(@src(), .code, side, i, app.colors.accent.opacity(0.4)),
         .extensions => {
@@ -220,6 +231,26 @@ pub const handlers = [_]app.ButtonHandler{
     app.handler("settings.extensions.install", struct {
         fn f(_: i32) void {
             app.askForFile(.install_extension);
+        }
+    }.f),
+    app.handler("settings.display-correction", struct {
+        fn f(_: i32) void {
+            _ = app.runAction(.{ .action = keymap.act("view.display-correction"), .arg = 0 });
+        }
+    }.f),
+    app.handler("settings.calibrate-screen-size", struct {
+        fn f(_: i32) void {
+            _ = app.runAction(.{ .action = keymap.act("view.calibrate-screen-size"), .arg = 0 });
+        }
+    }.f),
+    app.handler("settings.save-pane-layout", struct {
+        fn f(_: i32) void {
+            _ = app.runAction(.{ .action = keymap.act("panes.layout-save-as"), .arg = 0 });
+        }
+    }.f),
+    app.handler("settings.reset-pane-layout", struct {
+        fn f(_: i32) void {
+            _ = app.runAction(.{ .action = keymap.act("panes.layout-reset"), .arg = 0 });
         }
     }.f),
     app.handler("settings.show-work-folder", struct {

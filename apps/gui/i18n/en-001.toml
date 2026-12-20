@@ -35,13 +35,6 @@
 "sketch.tool.round-rect-centre" = "Rounded, centre"
 "transform.pivot-centre" = "Pivot at centre"
 "transform.pivot-centre:tip" = "Turn about its centre again (a click of the Transform tool chooses another point)"
-"menu.view.construction.color" = "The construction colour"
-"menu.view.construction.color.theme" = "Colour: the canvas theme's"
-"menu.view.construction.color.violet" = "Colour: violet"
-"menu.view.construction.color.blue" = "Colour: blue"
-"menu.view.construction.color.cyan" = "Colour: cyan"
-"menu.view.construction.color.orange" = "Colour: orange"
-"menu.view.construction.color.gray" = "Colour: grey"
 
 [texts]
 " Color not kept ({d} span{s})." = " Colour not kept ({d} span{s})."
@@ -95,3 +88,6 @@
 "{d:.1} × {d:.1} × {d:.1} mm, {d} color{s}" = "{d:.1} × {d:.1} × {d:.1} mm, {d} colour{s}"
 "{s}: its primaries cannot be inverted; colors are sent as they are." = "{s}: its primaries cannot be inverted; colours are sent as they are."
 "{s}: {s}; colors are sent as they are." = "{s}: {s}; colours are sent as they are."
+"Construction color" = "Construction colour"
+"Gamma and white point for this screen, and its color profile." = "Gamma and white point for this screen, and its colour profile."
+"This screen's color and size, so what is drawn looks and measures true." = "This screen's colour and size, so what is drawn looks and measures true."
