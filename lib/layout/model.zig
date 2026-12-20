@@ -1242,7 +1242,7 @@ pub const Item = struct {
     /// while its items stay their own. A hard break is never bound.
     bind: bool = false,
     what: union(enum) {
-        tile: TileId,
+        tile: space_list_.RefOf(Tile),
         run: Run,
         /// A line break: what follows starts the next segment.
         hard_break,
@@ -1268,7 +1268,7 @@ pub const Item = struct {
 
     pub fn tileOf(item: Item) ?TileId {
         return switch (item.what) {
-            .tile => |id| id,
+            .tile => |id| refId(id),
             else => null,
         };
     }
@@ -1940,7 +1940,7 @@ pub const PanelArt = struct {
     /// Made from panel tile `tile`'s drawing (its prototype's `OnPanel`
     /// sketch), with the panel's sketch ink (`sketch_ink` is set too):
     /// made again whenever that is; never edited by hand.
-    tile: TileId = .none,
+    tile: space_list_.RefOf(Tile) = .{},
     /// A figure placement's ink width as written in a file, in place of
     /// its shapes (made again from the figure on reading at this width;
     /// `_saved`). Not kept up to date in memory.
@@ -3123,7 +3123,7 @@ pub const OnPanel = struct {
 
 /// A tile placed on a panel by itself (see `OnPanel`).
 pub const PanelTile = struct {
-    tile: TileId,
+    tile: space_list_.RefOf(Tile) = .{},
     /// Where its prototype's sketch origin sits, mm in the panel frame.
     at: geom.Point,
 };
@@ -3133,7 +3133,7 @@ pub const PanelTile = struct {
 /// their middle. Left behind when its grid lost the point, it keeps its
 /// place (`loose`) and is no longer bound.
 pub const GridInstance = struct {
-    tile: TileId,
+    tile: space_list_.RefOf(Tile) = .{},
     stamp: ObjectId,
     col: u32,
     row: u32,
@@ -6195,12 +6195,12 @@ pub const Model = struct {
             var it = item;
             switch (item.what) {
                 .tile => |tid| {
-                    const t = m.tileConst(tid);
+                    const t = m.tileConst(refId(tid));
                     var buf: [64]u8 = undefined;
                     const prefix = if (m.proto(t.protoId()).spacer) "B" else "T";
                     var copy_t = t.*;
                     copy_t.designator = m.nextDesignator(&buf, prefix);
-                    it.what = .{ .tile = try m.addTile(copy_t) };
+                    it.what = .{ .tile = m.refFor(Tile, try m.addTile(copy_t)) };
                 },
                 .run => |run| it.what.run.content = try m.a().dupe(u8, run.content),
                 .table => |t| it.what.table = try t.dupe(m.a()),
@@ -8524,7 +8524,7 @@ pub const Model = struct {
     /// The grid and instance tile `id` is bound to, if any.
     pub fn gridInstanceOf(m: *const Model, id: TileId) ?struct { parent: Parent, grid: usize, index: usize } {
         for (0..m.parentCount()) |k| for (m.gridsIn(m.parentAt(k)), 0..) |g, gi| for (g.instances.items, 0..) |inst, ii| {
-            if (inst.tile == id) return .{ .parent = m.parentAt(k), .grid = gi, .index = ii };
+            if (refId(inst.tile) == id) return .{ .parent = m.parentAt(k), .grid = gi, .index = ii };
         };
         return null;
     }
@@ -8585,7 +8585,7 @@ pub const Model = struct {
                         ii += 1;
                     },
                     .remove => {
-                        m.tile(inst.tile).removed = true;
+                        m.tile(refId(inst.tile)).removed = true;
                         _ = g.instances.orderedRemove(ii);
                     },
                 }
@@ -8640,7 +8640,7 @@ pub const Model = struct {
             g.link = .none;
         };
         const g = m.gridList(parent).orderedRemove(gi);
-        for (g.instances.items) |inst| m.tile(inst.tile).removed = true;
+        for (g.instances.items) |inst| m.tile(refId(inst.tile)).removed = true;
         m.revision += 1;
     }
 
@@ -8677,8 +8677,8 @@ pub const Model = struct {
         // one of their own (an ENTER key among the keys).
         const was = refId(g.stamps.items[si].prototype);
         g.stamps.items[si] = st;
-        for (g.instances.items) |inst| if (inst.stamp == st.id and m.tileConst(inst.tile).protoId() == was) {
-            m.tile(inst.tile).prototype = st.prototype;
+        for (g.instances.items) |inst| if (inst.stamp == st.id and m.tileConst(refId(inst.tile)).protoId() == was) {
+            m.tile(refId(inst.tile)).prototype = st.prototype;
         };
         m.revision += 1;
     }
@@ -8692,7 +8692,7 @@ pub const Model = struct {
         var ii: usize = 0;
         while (ii < g.instances.items.len) {
             if (g.instances.items[ii].stamp == st.id) {
-                m.tile(g.instances.items[ii].tile).removed = true;
+                m.tile(refId(g.instances.items[ii].tile)).removed = true;
                 _ = g.instances.orderedRemove(ii);
             } else ii += 1;
         }
@@ -8733,7 +8733,7 @@ pub const Model = struct {
             .legend => "L",
         };
         const id = try m.addTile(.{ .designator = m.freeDesignator(prefix, &buf), .prototype = m.protoRef(refId(st.prototype)) });
-        try m.gridsIn(parent)[gi].instances.append(m.a(), .{ .tile = id, .stamp = st.id, .col = col, .row = row });
+        try m.gridsIn(parent)[gi].instances.append(m.a(), .{ .tile = m.refFor(Tile, id), .stamp = st.id, .col = col, .row = row });
         m.revision += 1;
         return id;
     }
@@ -8774,14 +8774,14 @@ pub const Model = struct {
         var k: usize = 0;
         while (k < g.instances.items.len) {
             const o = g.instances.items[k];
-            const covered = o.tile != tile_id and o.stamp == inst.stamp and o.loose == null and
+            const covered = o.tile.obj != tile_id.obj and o.stamp == inst.stamp and o.loose == null and
                 o.col >= inst.col and o.col < inst.col + cols and o.row >= inst.row and o.row < inst.row + rows;
             if (covered) {
-                m.tile(o.tile).removed = true;
+                m.tile(refId(o.tile)).removed = true;
                 _ = g.instances.orderedRemove(k);
             } else k += 1;
         }
-        for (g.instances.items) |*o| if (o.tile == tile_id) {
+        for (g.instances.items) |*o| if (o.tile.obj == tile_id.obj) {
             o.cols = cols;
             o.rows = rows;
         };
@@ -8812,14 +8812,14 @@ pub const Model = struct {
                 continue;
             }
             if (kept == null) {
-                kept = o.tile;
+                kept = refId(o.tile);
                 g.instances.items[k].col = col;
                 g.instances.items[k].row = row;
                 g.instances.items[k].cols = cols;
                 g.instances.items[k].rows = rows;
                 k += 1;
             } else {
-                m.tile(o.tile).removed = true;
+                m.tile(refId(o.tile)).removed = true;
                 _ = g.instances.orderedRemove(k);
             }
         }
@@ -8865,7 +8865,7 @@ pub const Model = struct {
         const g = &m.gridsIn(parent)[gi];
         if (ii >= g.instances.items.len) return error.NoSuchItem;
         const inst = g.instances.orderedRemove(ii);
-        m.tile(inst.tile).removed = true;
+        m.tile(refId(inst.tile)).removed = true;
         m.revision += 1;
     }
 
@@ -9522,12 +9522,12 @@ pub const Model = struct {
 
     fn gridTiles(m: *const Model, al: Allocator, g: Grid, out: *std.ArrayList(TileId)) Allocator.Error!void {
         const start = out.items.len;
-        for (g.instances.items) |inst| if (m.tileIndex(inst.tile) != null and !m.tileConst(inst.tile).removed) try out.append(al, inst.tile);
+        for (g.instances.items) |inst| if (m.tileIndex(refId(inst.tile)) != null and !m.tileConst(refId(inst.tile)).removed) try out.append(al, refId(inst.tile));
         // In rows, then columns.
         const Ctx = struct {
             g: Grid,
             fn at(c: @This(), t: TileId) [2]u32 {
-                for (c.g.instances.items) |inst| if (inst.tile == t) return .{ inst.row, inst.col };
+                for (c.g.instances.items) |inst| if (refId(inst.tile) == t) return .{ inst.row, inst.col };
                 return .{ 0, 0 };
             }
             fn lt(c: @This(), a_: TileId, b_: TileId) bool {
@@ -9552,11 +9552,11 @@ pub const Model = struct {
             if (h.id == g.id) continue;
             const hroot = if (h.link != .none) h.link else h.id;
             if (hroot != root) continue;
-            for (h.instances.items) |hi| if (hi.col == inst.col and hi.row == inst.row and m.tileIndex(hi.tile) != null and !m.tileConst(hi.tile).removed) {
+            for (h.instances.items) |hi| if (hi.col == inst.col and hi.row == inst.row and m.tileIndex(refId(hi.tile)) != null and !m.tileConst(refId(hi.tile)).removed) {
                 const hole = for (h.stamps.items) |st| {
                     if (st.id == hi.stamp) break st.role == .hole;
                 } else false;
-                if (!hole) try out.append(al, hi.tile);
+                if (!hole) try out.append(al, refId(hi.tile));
             };
         };
     }
@@ -10155,14 +10155,14 @@ pub const Model = struct {
             return;
         }
         for (g.instances.items) |inst| {
-            if (m.tileIndex(inst.tile) == null or m.tileConst(inst.tile).removed or inst.loose != null) continue;
-            if (m.prototypeOf(inst.tile).spacer) continue;
+            if (m.tileIndex(refId(inst.tile)) == null or m.tileConst(refId(inst.tile)).removed or inst.loose != null) continue;
+            if (m.prototypeOf(refId(inst.tile)).spacer) continue;
             // Holes show no text: numbered, but given none.
             const hole = for (g.stamps.items) |st| {
                 if (st.id == inst.stamp) break st.role == .hole;
             } else false;
             if (hole) continue;
-            try out.append(al, .{ .tile = inst.tile, .n = inst.row * g.shape.cols + inst.col + 1 });
+            try out.append(al, .{ .tile = refId(inst.tile), .n = inst.row * g.shape.cols + inst.col + 1 });
         }
     }
 
@@ -10709,7 +10709,7 @@ pub const Model = struct {
                         m.tile(id).w = size.x;
                         m.tile(id).h = size.y;
                     }
-                    try m.flows.items[fi].items.insert(m.a(), at, .{ .what = .{ .tile = id } });
+                    try m.flows.items[fi].items.insert(m.a(), at, .{ .what = .{ .tile = m.refFor(Tile, id) } });
                     at += 1;
                 }
                 var it = old.valueIterator();
@@ -12412,7 +12412,7 @@ pub const Model = struct {
             i -= 1;
             if (!p.art.items[i].sketch_ink) continue;
             const old = p.art.orderedRemove(i);
-            if (!old.cutout and old.tile == .none) {
+            if (!old.cutout and old.tile.obj == null) {
                 wrap = old.wrap;
                 clearance = old.clearance;
             }
@@ -12426,9 +12426,9 @@ pub const Model = struct {
         // Its panel tiles' drawings, each where its tile is: its
         // prototype's sketch's, then its own art.
         for (p.tiles.items) |pt| {
-            const op = m.prototypeOf(pt.tile).on_panel orelse continue;
+            const op = m.prototypeOf(refId(pt.tile)).on_panel orelse continue;
             if (m.sketchIndex(refId(op.sketch))) |si| if (m.sketchFigure(refId(op.sketch))) |fi|
-                try m.sketchArt(&made, m.sketches.items[si].used(), m.figures.items[fi].*, pt.at, wrap, clearance, pt.tile);
+                try m.sketchArt(&made, m.sketches.items[si].used(), m.figures.items[fi].*, pt.at, wrap, clearance, refId(pt.tile));
             for (op.art) |pa| {
                 var c = pa;
                 c.id = m.newId();
@@ -12470,7 +12470,7 @@ pub const Model = struct {
             if (region.wires.len == 0) continue;
             const shapes = try al.alloc(art_.Shape, 1);
             shapes[0] = .{ .name = "cutout", .outline = region, .paint = .{} };
-            try made.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, m.nameOf(st)), .at = at, .shapes = shapes, .cutout = true, .wrap = .ink, .clearance = clearance, .figure = m.refFor(figure_.Figure, f.id), .sketch_ink = true, .tile = for_tile });
+            try made.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, m.nameOf(st)), .at = at, .shapes = shapes, .cutout = true, .wrap = .ink, .clearance = clearance, .figure = m.refFor(figure_.Figure, f.id), .sketch_ink = true, .tile = m.refFor(Tile, for_tile) });
         }
         for (m.fill_styles.items) |st| {
             var mine: std.ArrayList(figure_.Fill) = .empty;
@@ -12482,14 +12482,14 @@ pub const Model = struct {
             gf.paths = try m.figurePathsFrom(sk, gf);
             const fs = try figure_.ink(al, gf, figure_tolerance);
             if (fs.len == 0) continue;
-            try made.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, m.nameOf(st)), .at = at, .shapes = fs, .wrap = .ink, .clearance = clearance, .figure = m.refFor(figure_.Figure, f.id), .sketch_ink = true, .tile = for_tile });
+            try made.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, m.nameOf(st)), .at = at, .shapes = fs, .wrap = .ink, .clearance = clearance, .figure = m.refFor(figure_.Figure, f.id), .sketch_ink = true, .tile = m.refFor(Tile, for_tile) });
         }
         var g = f;
         g.fills = kept.items;
         g.paths = try m.figurePathsFrom(sk, g);
         const shapes = try figure_.ink(al, g, figure_tolerance);
         if (shapes.len == 0) return;
-        try made.insert(al, first, .{ .id = m.newId(), .name = try al.dupe(u8, m.nameOf(f)), .at = at, .shapes = shapes, .wrap = wrap, .clearance = clearance, .figure = m.refFor(figure_.Figure, f.id), .sketch_ink = true, .tile = for_tile });
+        try made.insert(al, first, .{ .id = m.newId(), .name = try al.dupe(u8, m.nameOf(f)), .at = at, .shapes = shapes, .wrap = wrap, .clearance = clearance, .figure = m.refFor(figure_.Figure, f.id), .sketch_ink = true, .tile = m.refFor(Tile, for_tile) });
     }
 
     /// `editSketch` as a draft: the sketch as it stands is kept as the
@@ -13076,9 +13076,9 @@ pub const Model = struct {
         // text, unplaced, and lets go of its tiles.
         m.tidyFlows();
         for (p.grids.items) |g| for (g.instances.items) |inst| {
-            m.tile(inst.tile).removed = true;
+            m.tile(refId(inst.tile)).removed = true;
         };
-        for (p.tiles.items) |pt| m.tile(pt.tile).removed = true;
+        for (p.tiles.items) |pt| m.tile(refId(pt.tile)).removed = true;
         // Grids elsewhere following one of its own keep its shape.
         for (p.grids.items) |gone| for (m.panels.items) |q| for (q.grids.items) |*g| if (g.link == gone.id) {
             g.shape = gone.shape;
@@ -14161,7 +14161,7 @@ pub const Model = struct {
             .h = if (major == .row) 1 else f.indent,
         });
         const g = try m.flowById(id);
-        try g.items.insert(m.a(), index + 1, .{ .what = .{ .tile = tile_id } });
+        try g.items.insert(m.a(), index + 1, .{ .what = .{ .tile = m.refFor(Tile, tile_id) } });
         m.revision += 1;
         return 2;
     }
@@ -14294,7 +14294,7 @@ pub const Model = struct {
             .w = if (major == .row) along else across,
             .h = if (major == .row) across else along,
         });
-        try m.place(parent, region, index, .{ .what = .{ .tile = id } });
+        try m.place(parent, region, index, .{ .what = .{ .tile = m.refFor(Tile, id) } });
         return id;
     }
 
@@ -14312,7 +14312,7 @@ pub const Model = struct {
             .hard_break, .paragraph, .table => false,
             .run => true,
             .tile => |nid| blk: {
-                const np = m.proto(m.tileConst(nid).protoId()).*;
+                const np = m.proto(m.tileConst(refId(nid)).protoId()).*;
                 break :blk !np.spacer;
             },
         };
@@ -14347,7 +14347,7 @@ pub const Model = struct {
             .w = if (major == .row) length else 1,
             .h = if (major == .row) 1 else length,
         });
-        try m.place(parent, region, index, .{ .what = .{ .tile = id } });
+        try m.place(parent, region, index, .{ .what = .{ .tile = m.refFor(Tile, id) } });
         return id;
     }
 
@@ -14675,7 +14675,7 @@ pub const Model = struct {
     /// (any sketch, when `.none`).
     fn panelTilesDrawFrom(m: *const Model, panel: usize, sketch: ObjectId) bool {
         for (m.panels.items[panel].tiles.items) |pt| {
-            const op = m.prototypeOf(pt.tile).on_panel orelse continue;
+            const op = m.prototypeOf(refId(pt.tile)).on_panel orelse continue;
             if (sketch == .none or refId(op.sketch) == sketch) return true;
         }
         return false;
@@ -17039,7 +17039,7 @@ pub const Model = struct {
     /// The panel and place in its `tiles` of panel tile `id`, if it is one.
     pub fn panelTileOf(m: *const Model, id: TileId) ?struct { panel: usize, index: usize } {
         for (m.panels.items, 0..) |p, pi| for (p.tiles.items, 0..) |pt, k| {
-            if (pt.tile == id) return .{ .panel = pi, .index = k };
+            if (refId(pt.tile) == id) return .{ .panel = pi, .index = k };
         };
         return null;
     }
@@ -17056,7 +17056,7 @@ pub const Model = struct {
         var pb: [48]u8 = undefined;
         const prefix = designatorPrefix(&pb, m.nameOf(m.proto(prototype)));
         const id = try m.addTile(.{ .designator = m.freeDesignator(prefix, &buf), .prototype = m.protoRef(prototype) });
-        try m.panels.items[panel].tiles.append(m.a(), .{ .tile = id, .at = at });
+        try m.panels.items[panel].tiles.append(m.a(), .{ .tile = m.refFor(Tile, id), .at = at });
         try m.syncSketchPanelInk(panel);
         m.revision += 1;
         return id;
@@ -17243,7 +17243,7 @@ pub const Model = struct {
             j -= 1;
             try m.removeRegion(parent, takes.items[j]);
         }
-        try m.panels.items[panel].tiles.append(al, .{ .tile = id, .at = centre });
+        try m.panels.items[panel].tiles.append(al, .{ .tile = m.refFor(Tile, id), .at = centre });
         try m.syncSketchFigures(tsid);
         if (psi) |si| {
             try m.syncSketchFigures(m.sketches.items[si].id);
@@ -17337,7 +17337,7 @@ pub const Model = struct {
         for (takes.items) |ri| try m.removeRegion(parent, ri);
         std.mem.sort(usize, arts.items, {}, std.sort.desc(usize));
         for (arts.items) |ai| m.removeArt(pi, ai);
-        try m.panels.items[pi].tiles.append(al, .{ .tile = id, .at = centre });
+        try m.panels.items[pi].tiles.append(al, .{ .tile = m.refFor(Tile, id), .at = centre });
         try m.syncSketchPanelInk(pi);
         m.revision += 1;
         return id;
@@ -17390,9 +17390,9 @@ pub const Model = struct {
         var members: std.ArrayList(ObjectId) = .empty;
         // Its art as drawn, its own now.
         var copies: std.ArrayList(PanelArt) = .empty;
-        for (m.panels.items[pi].art.items) |pa| if (pa.tile == id) {
+        for (m.panels.items[pi].art.items) |pa| if (refId(pa.tile) == id) {
             var c = pa;
-            c.tile = .none;
+            c.tile = .{};
             c.sketch_ink = false;
             c.figure = .{};
             try copies.append(sa, c);
@@ -17457,7 +17457,7 @@ pub const Model = struct {
         for (m.panels.items) |p| for (p.grids.items) |*g| {
             var ii: usize = 0;
             while (ii < g.instances.items.len) {
-                if (g.instances.items[ii].tile == id) _ = g.instances.orderedRemove(ii) else ii += 1;
+                if (refId(g.instances.items[ii].tile) == id) _ = g.instances.orderedRemove(ii) else ii += 1;
             }
         };
         // A panel tile: off its panel, its drawing with it.
@@ -17919,7 +17919,7 @@ test "removing a panel removes its tiles and frees their designators" {
     _ = try m.placePanel("A", .{ .w = measure.mm(50), .h = measure.mm(50) }, .{ .x = 0, .y = 0 });
     const b = try m.placePanel("B", .{ .w = measure.mm(50), .h = measure.mm(50) }, .{ .x = 100, .y = 0 });
     const r = try m.addRegion(.{ .panel = b }, "row", .{ .w = 2, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
-    try m.place(.{ .panel = b }, r, null, .{ .what = .{ .tile = try m.addTile(.{ .designator = "K1" }) } });
+    try m.place(.{ .panel = b }, r, null, .{ .what = .{ .tile = m.refFor(Tile, try m.addTile(.{ .designator = "K1" })) } });
     m.removePanel(0);
     try std.testing.expectEqualStrings("B", m.nameOf(m.panels.items[0]));
     m.removePanel(0);
@@ -17957,7 +17957,7 @@ test "designators are unique and actions bump the revision" {
     const key = try m.addPrototype("key", .{ .tracks = &.{.{ .name = "top" }} });
     const q = try m.addTile(.{ .designator = "Q", .prototype = m.protoRef(key) });
     try std.testing.expectError(error.DuplicateDesignator, m.addTile(.{ .designator = "Q" }));
-    try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = q } });
+    try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = m.refFor(Tile, q) } });
     const before = m.revision;
     try m.setTrackText(q, "top", "q");
     try std.testing.expect(m.revision > before);
@@ -18636,7 +18636,7 @@ test "name paths: a panel's track, a flow's key, a collection's member, quoted n
     // Keys within their flow, from the flow or a track of it.
     const proto = try m.addPrototype("Key", .{});
     const t = try m.addTile(.{ .designator = "K1", .prototype = m.protoRef(proto) });
-    try m.flow(.{ .panel = p }, r).append(m.a(), .{ .what = .{ .tile = t } });
+    try m.flow(.{ .panel = p }, r).append(m.a(), .{ .what = .{ .tile = m.refFor(Tile, t) } });
     const flow_name = m.trackFlow(.{ .panel = p }, r).?.name;
     var buf: [64]u8 = undefined;
     try std.testing.expectEqual(Model.Ref{ .tile = t }, m.resolve(std.fmt.bufPrint(&buf, "{s}.K1", .{flow_name}) catch unreachable).?);

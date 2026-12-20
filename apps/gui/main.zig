@@ -7078,7 +7078,7 @@ fn usesOf(a: std.mem.Allocator, ctx: Context) []Use {
                         if (st.id == inst.stamp) break refId(st.sketch) == id;
                     } else false;
                     if (!whole and !drawn) continue;
-                    for (placed.tiles) |t| if (t.id == inst.tile) {
+                    for (placed.tiles) |t| if (t.id == layout.model.refId(inst.tile)) {
                         add(a, &list, if (m.spaces.items.len > 0) m.spaceOfParent(pi) else 0, sheet_view.onSheet(pi, t.pitch_box));
                     };
                 }
@@ -15171,7 +15171,7 @@ fn fixEditSketch(p: *const Problem) void {
 fn tileSketch(parent: Parent, tile: TileId) struct { sketch: ?usize = null, grid: ?usize = null, params: []const layout.model.TileParam = &.{} } {
     const m = &doc.state.model;
     for (m.gridsIn(parent), 0..) |g, gi| for (g.instances.items) |inst| {
-        if (inst.tile != tile) continue;
+        if (layout.model.refId(inst.tile) != tile) continue;
         const st = g.stamps.items[m.stampIndex(parent, gi, inst.stamp) orelse continue];
         if (st.sketch.obj != null) return .{ .sketch = m.sketchIndex(refId(st.sketch)), .grid = gi, .params = st.params };
         const proto = m.proto(m.tileConst(tile).protoId());
@@ -15359,8 +15359,8 @@ pub fn refreshProblems() void {
             const inst = g.instances.items[x.index];
             var areas: std.ArrayList(ProblemArea) = .empty;
             if (doc.state.model.instanceBox(x.parent, x.grid, x.index)) |b| areas.append(a, .{ .parent = x.parent, .box = sheet_view.onSheet(x.parent, b) }) catch {};
-            const text = std.fmt.allocPrint(a, "{s} of {s}: its corner is outside the fill now; it stays where the pattern puts it.", .{ doc.state.model.tileConst(inst.tile).designator, doc.state.model.nameOf(g) }) catch continue;
-            list.append(a, .{ .kind = .grid_point_gone, .key = problemKey(.grid_point_gone, &.{ @backingInt(inst.tile), inst.col, inst.row }, ""), .level = .warning, .text = text, .tile = inst.tile, .parent = x.parent, .grid = x.grid, .sketch = doc.state.model.sketchIndex(refId(g.sketch)), .areas = areas.items }) catch {};
+            const text = std.fmt.allocPrint(a, "{s} of {s}: its corner is outside the fill now; it stays where the pattern puts it.", .{ doc.state.model.tileConst(refId(inst.tile)).designator, doc.state.model.nameOf(g) }) catch continue;
+            list.append(a, .{ .kind = .grid_point_gone, .key = problemKey(.grid_point_gone, &.{ @backingInt(refId(inst.tile)), inst.col, inst.row }, ""), .level = .warning, .text = text, .tile = refId(inst.tile), .parent = x.parent, .grid = x.grid, .sketch = doc.state.model.sketchIndex(refId(g.sketch)), .areas = areas.items }) catch {};
         }
     }
     // Constraints on bind points a macro object's counts took away.

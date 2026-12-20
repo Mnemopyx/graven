@@ -273,11 +273,16 @@ model.Item struct
   gap: f64
   bind: bool
   what: union
-    | tile: id u128
+    | tile: model.Ref(space_list.ItemClass(model.Tile,"Tile"[0..4]))
     | run: model.Run
     | hard_break: void
     | paragraph: model.ParaBreak
     | table: model.FlowTable
+
+model.Ref(space_list.ItemClass(model.Tile,"Tile"[0..4])) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
 
 model.Run struct
   style: model.Ref(space_list.ItemClass(model.TextStyle,"TextStyle"[0..9]))
@@ -777,7 +782,7 @@ model.TileParam struct
   value: f64
 
 model.GridInstance struct
-  tile: id u128
+  tile: model.Ref(space_list.ItemClass(model.Tile,"Tile"[0..4]))
   stamp: id u128
   col: u32
   row: u32
@@ -1035,7 +1040,7 @@ model.PanelArt struct
   figure: model.Ref(space_list.ItemClass(figure.Figure,"Figure"[0..6]))
   border: model.FigureBorder
   sketch_ink: bool
-  tile: id u128
+  tile: model.Ref(space_list.ItemClass(model.Tile,"Tile"[0..4]))
   ink_w: f64
   xf: curve.Transform
   pivot: ?curve.Point
@@ -1105,7 +1110,7 @@ model.Fold struct
   gap: f64
 
 model.PanelTile struct
-  tile: id u128
+  tile: model.Ref(space_list.ItemClass(model.Tile,"Tile"[0..4]))
   at: curve.Point
 
 model.Fab struct

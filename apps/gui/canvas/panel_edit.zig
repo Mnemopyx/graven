@@ -313,7 +313,7 @@ fn peRelease(from: GridAt, to: GridAt) void {
     const sid = doc.state.model.gridsIn(t.parent)[t.grid].stamps.items[t.stamp].id;
     if (from.col == to.col and from.row == to.row) {
         if (doc.state.model.instanceAt(t.parent, t.grid, sid, from.col, from.row)) |ii| {
-            doc.state.context = .{ .tile = doc.state.model.gridsIn(t.parent)[t.grid].instances.items[ii].tile };
+            doc.state.context = .{ .tile = layout.model.refId(doc.state.model.gridsIn(t.parent)[t.grid].instances.items[ii].tile) };
             return;
         }
     }

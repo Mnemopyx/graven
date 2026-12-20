@@ -144,7 +144,7 @@ test "ink past a margin is found; a panel in the margin alone is not" {
     for ([_][]const u8{ "K1", "K2" }) |d| {
         const t = try m.addTile(.{ .designator = d, .prototype = m.protoRef(key) });
         try m.setTrackText(t, "top", "H");
-        try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = t } });
+        try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = m.refFor(model.Tile, t) } });
     }
     var labels: place.Labels = .init(gpa, &faces);
     defer labels.deinit();
