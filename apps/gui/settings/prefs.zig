@@ -27,8 +27,14 @@ pub fn general() void {
         const saved = app.pushGroup("settings.length-units");
         defer app.popGroup(saved);
         var changed = false;
-        for (&accepted.length_choices, 0..) |*c, k| {
-            if (app.tcheckbox(@src(), &c.on, c.label, .{ .id_extra = 31 + k, .margin = .{ .x = controls.indent(), .y = 2 } })) changed = true;
+        {
+            // A list of its own, about five rows tall, scrolling inside
+            // (Mnemopyx, 2026-12-20): the page does not grow with it.
+            var list = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{ .id_extra = 30, .min_size_content = .{ .w = 300, .h = 168 }, .max_size_content = .{ .w = 300, .h = 168 }, .margin = .{ .x = controls.indent(), .y = 4 }, .border = dvui.Rect.all(1) });
+            defer list.deinit();
+            for (&accepted.length_choices, 0..) |*c, k| {
+                if (app.tcheckbox(@src(), &c.on, c.label, .{ .id_extra = 31 + k, .margin = .{ .x = 8, .y = 2 } })) changed = true;
+            }
         }
         if (changed) if (app.prefs_store) |*ps| {
             const a = dvui.currentWindow().arena();
