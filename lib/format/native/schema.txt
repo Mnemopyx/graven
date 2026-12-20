@@ -1039,7 +1039,7 @@ model.Panel struct
   edge: ?model.PanelArt
   sketch: model.Ref(space_list.Sketch)
   sketch_at: curve.Point
-  drawing: id u128
+  drawing: model.Ref(space_list.ItemClass(figure.Figure,"Figure"[0..6]))
   islands: bool
   folds: []model.Fold
   tiles: []model.PanelTile
@@ -1334,7 +1334,7 @@ model.SketchItem struct
   version: u32
   shape: ?model.ShapeSketch
   accepted: ?root.Sketch
-  drawing: id u128
+  drawing: model.Ref(space_list.ItemClass(figure.Figure,"Figure"[0..6]))
   captions: []model.SketchCaption
   dials: []model.SketchDial
   support: model.SketchSupport
@@ -1687,16 +1687,16 @@ figure.Pattern union
   | image: figure.Pattern.Image
 
 figure.Pattern.Hatch struct
-  angle: f64
-  spacing: f64
-  width: f64
+  angle: units.Quantity.File
+  spacing: units.Quantity.File
+  width: units.Quantity.File
 
 figure.Pattern.Image struct
   image: id u128
-  bleed: f64
+  bleed: units.Quantity.File
   scale: f64
   offset: curve.Point
-  turn: f64
+  turn: units.Quantity.File
 
 model.Ref(space_list.ItemClass(model.FillStyle,"FillStyle"[0..9])) struct
   obj: ?[]struct

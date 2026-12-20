@@ -401,7 +401,7 @@ pub const all = [_]Element{
     .{ .id = "menu.view.rulers", .kind = .item, .label = "Rulers" },
     .{ .id = "menu.tools.command-search", .kind = .item, .label = "Search commands", .tip = "Find any command by its name and run it; its key is shown beside it" },
     .{ .id = "command-search.field", .kind = .field, .label = "Search commands" },
-    .{ .id = "command-search.result", .kind = .button, .label = "Command" },
+    .{ .id = "command-search.result", .kind = .item, .label = "Command" },
     .{ .id = "menu.tools.inspector", .kind = .item, .label = "Inspector", .tip = "The object inspector: the document's objects as a tree, every field of the chosen one, what names it, the memory each holds" },
     .{ .id = "menu.tools.wasm-widgets", .kind = .item, .label = "Wasm widgets", .tip = "Wasm widgets (prototype): a sample WebAssembly module drawing a widget through WAMR" },
     .{ .id = "menu.help.guide", .kind = .item, .label = "Guide: Make a board game", .tip = "The Guide pane: make Starward Estates, a board game, chapter by chapter" },

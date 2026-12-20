@@ -2526,7 +2526,7 @@ pub const SketchItem = struct {
     /// The drawing (a figure over it) the sketch editor inks and fills in:
     /// one of its ink contexts (the owner, 2026-11-25: several drawings
     /// over one sketch, often one per process). `.none`: its first.
-    drawing: ObjectId = .none,
+    drawing: space_list_.RefOf(figure_.Figure) = .{},
     /// Its captions (Add caption): every use of the sketch shows each as
     /// a track of its own (`syncCaptions`).
     captions: space_list_.Children(SketchCaption) = .empty,
@@ -3508,7 +3508,7 @@ pub const Panel = struct {
     sketch_at: geom.Point = .{ .x = 0, .y = 0 },
     /// Which of its sketch's drawings the panel carries (its ink, its
     /// cutouts); `.none`: the sketch's first.
-    drawing: ObjectId = .none,
+    drawing: space_list_.RefOf(figure_.Figure) = .{},
     /// Cuts by nesting, counting the outlines inward: between an odd and
     /// the even one inside it is cut, so inside a hole is an island, and so
     /// on. Without islands only the holes in the outermost outline are cut.
@@ -7943,7 +7943,7 @@ pub const Model = struct {
             .sketch = v.sketch,
             .sketch_at = m.posOf(v),
             // The drawing being worked on now, kept when another is chosen.
-            .drawing = if (m.sketchFigure(refId(v.sketch))) |fi| m.figures.items[fi].id else .none,
+            .drawing = if (m.sketchFigure(refId(v.sketch))) |fi| space_list_.refTo(figure_.Figure, m.figures.items[fi]) else .{},
         };
         const edge = (try m.sketchEdge(m.sketches.items[si].used(), true, m.sketchFigure(refId(v.sketch)) != null)) orelse return error.NotEnclosed;
         var edge_art = edge.art;
@@ -14961,7 +14961,7 @@ pub const Model = struct {
     pub fn sketchFigure(m: *const Model, sketch: ObjectId) ?usize {
         if (sketch == .none) return null;
         // The drawing the editor works in, when it names one still there.
-        if (m.sketchIndex(sketch)) |si| if (m.figureIndex(m.sketches.items[si].drawing)) |fi| {
+        if (m.sketchIndex(sketch)) |si| if (m.figureIndex(refId(m.sketches.items[si].drawing))) |fi| {
             if (refId(m.figures.items[fi].sketch) == sketch) return fi;
         };
         return m.firstDrawing(sketch);
@@ -14978,7 +14978,7 @@ pub const Model = struct {
     /// first.
     pub fn panelDrawing(m: *const Model, panel: usize) ?usize {
         const p = m.panels.items[panel].*;
-        if (m.figureIndex(p.drawing)) |fi| if (refId(m.figures.items[fi].sketch) == refId(p.sketch)) return fi;
+        if (m.figureIndex(refId(p.drawing))) |fi| if (refId(m.figures.items[fi].sketch) == refId(p.sketch)) return fi;
         return m.firstDrawing(refId(p.sketch));
     }
 
@@ -14989,7 +14989,7 @@ pub const Model = struct {
         const id = m.newId();
         _ = try m.adopt("figures", .{ .id = id, .paths = &.{}, .sketch = m.refFor(SketchItem, it.id) });
         try m.nameItem(m.figures.items[m.figures.items.len - 1], try m.a().dupe(u8, name));
-        it.drawing = id;
+        it.drawing = m.refFor(figure_.Figure, id);
         m.revision += 1;
         return m.figures.items.len - 1;
     }
@@ -15000,7 +15000,7 @@ pub const Model = struct {
         const it = try m.sketchAt(index);
         const fi = m.figureIndex(drawing) orelse return error.NoSuchItem;
         if (refId(m.figures.items[fi].sketch) != it.id) return error.NoSuchItem;
-        it.drawing = drawing;
+        it.drawing = m.refFor(figure_.Figure, drawing);
         m.revision += 1;
     }
 
@@ -15010,7 +15010,7 @@ pub const Model = struct {
         const p = m.panels.items[panel];
         const fi = m.figureIndex(drawing) orelse return error.NoSuchItem;
         if (refId(m.figures.items[fi].sketch) != refId(p.sketch)) return error.NoSuchItem;
-        p.drawing = drawing;
+        p.drawing = m.refFor(figure_.Figure, drawing);
         try m.syncSketchPanelInk(panel);
         m.revision += 1;
     }
@@ -17645,7 +17645,7 @@ pub const Model = struct {
             const did = m.newId();
             _ = try m.adopt("figures", .{ .id = did, .paths = &.{}, .sketch = m.refFor(SketchItem, tsid), .inks = t_inks.items, .fills = t_fills.items });
             try m.nameItem(m.figures.items[m.figures.items.len - 1], m.nameOf(pf));
-            m.sketches.items[tsi].drawing = did;
+            m.sketches.items[tsi].drawing = m.refFor(figure_.Figure, did);
         };
 
         // The prototype: its face the area, its tracks those taken.
@@ -19568,7 +19568,7 @@ test "a sketch's area filled: a hatch inside a circle, an enclosed circle left o
     try std.testing.expectEqual(@as(usize, 1), m.figures.items[fi].fills.len);
     try std.testing.expectApproxEqRel(std.math.pi * 100.0, area(m.figures.items[fi].*), 1e-3);
     // A hatch (lines 0.25 of their spacing wide): about a quarter of it.
-    const h = try m.addFillStyle("Hatch", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .pattern = .{ .hatch = .{ .spacing = 1, .width = 0.25 } } });
+    const h = try m.addFillStyle("Hatch", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .pattern = .{ .hatch = .{ .spacing = measure.mm(1), .width = measure.mm(0.25) } } });
     try m.setCurrentFill(h);
     try m.setFill(si, &.{outer}, true, true);
     try std.testing.expectApproxEqRel(std.math.pi * 25.0, area(m.figures.items[fi].*), 0.03);
