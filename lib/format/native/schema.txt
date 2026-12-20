@@ -385,16 +385,17 @@ model.Grid struct
 model.GridShape struct
   cols: u32
   rows: u32
-  pitch_x: f64
-  pitch_y: f64
+  pitch_x: units.Quantity.File
+  pitch_y: units.Quantity.File
   stretch_x: f64
   stretch_y: f64
   polar: ?model.GridShape.Polar
   fill: bool
 
 model.GridShape.Polar struct
-  radius: f64
-  start: f64
+  radius: units.Quantity.File
+  start: units.Quantity.File
+  step: ?units.Quantity.File
 
 model.Ref(space_list.Sketch) struct
   obj: ?[]struct

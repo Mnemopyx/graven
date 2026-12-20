@@ -897,7 +897,7 @@ test "a keypad grid: holes, legends and keys bound to its points, keys on a part
     const key_proto = try h.do(&m, .addPrototype, .{"Key", model.TilePrototype{ .tracks = &.{.{ .name = "top", .alignment = .centre }} }});
     const legend_proto = try h.do(&m, .addPrototype, .{"Legend", model.TilePrototype{ .tracks = &.{.{ .name = "f", .alignment = .centre }} }});
     // 10 columns by 4 rows, 13 mm apart across and 12 down.
-    const g = try h.do(&m, .addGrid, .{ .{ .panel = plate }, .{ .x = 10, .y = 50 }, model.GridShape{ .cols = 10, .rows = 4, .pitch_x = 13, .pitch_y = 12 } });
+    const g = try h.do(&m, .addGrid, .{ .{ .panel = plate }, .{ .x = 10, .y = 50 }, model.GridShape{ .cols = 10, .rows = 4, .pitch_x = model.measure.mm(13), .pitch_y = model.measure.mm(12) } });
     const holes = try h.do(&m, .addStamp, .{ .{ .panel = plate }, g, model.Stamp{ .name = "Holes", .prototype = m.protoRef(key_proto), .role = .hole, .w = 10, .h = 8 } });
     const legends = try h.do(&m, .addStamp, .{ .{ .panel = plate }, g, model.Stamp{ .name = "Legends", .prototype = m.protoRef(legend_proto), .role = .legend, .w = 11, .h = 3, .offset = .{ .x = 0, .y = 6 } } });
     // A prototype a stamp uses stays, even with no instances made yet; the
@@ -942,7 +942,7 @@ test "a keypad grid: holes, legends and keys bound to its points, keys on a part
 
     // Stretching the plate's grid moves the holes, the legends and the
     // keys on the other part together.
-    try h.do(&m, .setGridShape, .{ .{ .panel = plate }, g, model.GridShape{ .cols = 10, .rows = 4, .pitch_x = 13, .pitch_y = 12, .stretch_x = 1.1 }, .leave });
+    try h.do(&m, .setGridShape, .{ .{ .panel = plate }, g, model.GridShape{ .cols = 10, .rows = 4, .pitch_x = model.measure.mm(13), .pitch_y = model.measure.mm(12), .stretch_x = 1.1 }, .leave });
     const hole9 = m.instanceAt(.{ .panel = plate }, g, m.panels.items[plate].grids.items[g].stamps.items[holes].id, 9, 0).?;
     const key9 = m.instanceAt(.{ .panel = keys }, kg, m.panels.items[keys].grids.items[kg].stamps.items[caps].id, 9, 0).?;
     const hb = m.instanceBox(.{ .panel = plate }, g, hole9).?;
@@ -956,7 +956,7 @@ test "a keypad grid: holes, legends and keys bound to its points, keys on a part
 
     // One column fewer: left in place, the last column's holes keep their
     // places, unbound; the keys' grid follows and its keys are left too.
-    try h.do(&m, .setGridShape, .{ .{ .panel = plate }, g, model.GridShape{ .cols = 9, .rows = 4, .pitch_x = 13, .pitch_y = 12, .stretch_x = 1.1 }, .leave });
+    try h.do(&m, .setGridShape, .{ .{ .panel = plate }, g, model.GridShape{ .cols = 9, .rows = 4, .pitch_x = model.measure.mm(13), .pitch_y = model.measure.mm(12), .stretch_x = 1.1 }, .leave });
     const left = m.panels.items[plate].grids.items[g].instances.items[hole9];
     try testing.expect(left.loose != null);
     try testing.expectApproxEqAbs((hb.x0 + hb.x1) / 2, left.loose.?.x, 1e-9);
@@ -965,7 +965,7 @@ test "a keypad grid: holes, legends and keys bound to its points, keys on a part
     // Undone, and done again removing them instead.
     try testing.expect(try h.undo(&m));
     try testing.expectEqual(@as(u32, 10), m.gridShape(.{ .panel = keys }, kg).cols);
-    try h.do(&m, .setGridShape, .{ .{ .panel = plate }, g, model.GridShape{ .cols = 9, .rows = 4, .pitch_x = 13, .pitch_y = 12, .stretch_x = 1.1 }, .remove });
+    try h.do(&m, .setGridShape, .{ .{ .panel = plate }, g, model.GridShape{ .cols = 9, .rows = 4, .pitch_x = model.measure.mm(13), .pitch_y = model.measure.mm(12), .stretch_x = 1.1 }, .remove });
     try testing.expectEqual(@as(usize, 79 - 8), m.panels.items[plate].grids.items[g].instances.items.len);
     try testing.expectEqual(@as(usize, 39 - 4), m.panels.items[keys].grids.items[kg].instances.items.len);
 

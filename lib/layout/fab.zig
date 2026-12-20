@@ -444,7 +444,7 @@ test "a plate's stack: base, holes through, an inlaid legend; heights from its s
     const plate = try m.placePanel("Plate", .{ .space = m.spaceRef(0), .w = model.measure.mm(40), .h = model.measure.mm(20) }, .{ .x = 0, .y = 0 });
     const key = try m.addPrototype("Key", .{});
     const legend = try m.addPrototype("Legend", .{ .tracks = &.{.{ .name = "f", .style = m.refFor(model.TextStyle, style), .alignment = .centre }} });
-    const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 8 }, .{ .cols = 2, .rows = 1, .pitch_x = 20, .pitch_y = 10 });
+    const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 8 }, .{ .cols = 2, .rows = 1, .pitch_x = model.measure.mm(20), .pitch_y = model.measure.mm(10) });
     _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Holes", .prototype = m.protoRef(key), .role = .hole, .w = 6, .h = 5 });
     _ = try m.fillGrid(.{ .panel = plate }, g, 0);
     _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Legends", .prototype = m.protoRef(legend), .role = .legend, .w = 10, .h = 4, .offset = .{ .x = 0, .y = 6 } });
