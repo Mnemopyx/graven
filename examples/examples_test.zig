@@ -83,7 +83,7 @@ test "the HP-15C: 39 keys and holes at 11.43 mm, ENTER over two rows, gold legen
     try testing.expectEqual(39, kg.instances.items.len);
     var holes: usize = 0;
     for (pg.instances.items) |inst| {
-        if (inst.stamp == pg.stamps.items[0].id) holes += 1;
+        if (layout.model.refId(inst.stamp) == pg.stamps.items[0].id) holes += 1;
     }
     try testing.expectEqual(39, holes);
     const caps = kg.stamps.items[0].id;
@@ -113,7 +113,7 @@ test "the HP-15C: 39 keys and holes at 11.43 mm, ENTER over two rows, gold legen
     const enter_t = kg.instances.items[m.instanceAt(.{ .panel = keys }, 0, caps, 5, 3).?].tile;
     try testing.expectEqual(@as(u32, 26), m.tileSequence(layout.model.refId(enter_t)).?.n);
     for (pg.instances.items) |inst| {
-        if (inst.stamp != pg.stamps.items[1].id) continue;
+        if (layout.model.refId(inst.stamp) != pg.stamps.items[1].id) continue;
         const key_t = kg.instances.items[m.instanceAt(.{ .panel = keys }, 0, caps, inst.col, inst.row).?].tile;
         try testing.expectEqual(m.tileSequence(layout.model.refId(key_t)).?.n, m.tileSequence(layout.model.refId(inst.tile)).?.n);
         const c = m.sequenceCellOf(layout.model.refId(inst.tile), m.tileTrackNamed(layout.model.refId(inst.tile), "f").?).?;

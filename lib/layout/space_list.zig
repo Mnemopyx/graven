@@ -567,10 +567,10 @@ pub fn documentOf(h: *Header) ?*model.DocumentRoot {
 
 /// References to objects in other entries go into `later`, set once
 /// every entry is read (`Later.resolve`).
-pub fn readObject(a: Allocator, bytes: []const u8, types: ?*const Types, later: ?*Later) !*Header {
+pub fn readObject(a: Allocator, bytes: []const u8, types: ?*const Types, later: ?*Later) !typed.serial.Tree {
     const tree = try typed.serial.readWith(registry(), a, a, bytes, .{ .types = types, .later = later, .later_al = a });
     if (tree.roots.len != 1) return error.BadFile;
-    return tree.roots[0];
+    return tree;
 }
 
 pub fn planOf(h: *Header) *manufacture.Plan {

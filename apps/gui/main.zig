@@ -7119,7 +7119,7 @@ fn usesOf(a: std.mem.Allocator, ctx: Context) []Use {
                 const whole = refId(g.sketch) == id;
                 for (g.instances.items) |inst| {
                     const drawn = for (g.stamps.items) |st| {
-                        if (st.id == inst.stamp) break refId(st.sketch) == id;
+                        if (st.id == refId(inst.stamp)) break refId(st.sketch) == id;
                     } else false;
                     if (!whole and !drawn) continue;
                     for (placed.tiles) |t| if (t.id == layout.model.refId(inst.tile)) {
@@ -15232,7 +15232,7 @@ fn tileSketch(parent: Parent, tile: TileId) struct { sketch: ?usize = null, grid
     const m = &doc.state.model;
     for (m.gridsIn(parent), 0..) |g, gi| for (g.instances.items) |inst| {
         if (layout.model.refId(inst.tile) != tile) continue;
-        const st = g.stamps.items[m.stampIndex(parent, gi, inst.stamp) orelse continue];
+        const st = g.stamps.items[m.stampIndex(parent, gi, refId(inst.stamp)) orelse continue];
         if (st.sketch.obj != null) return .{ .sketch = m.sketchIndex(refId(st.sketch)), .grid = gi, .params = st.params };
         const proto = m.proto(m.tileConst(tile).protoId());
         return .{ .sketch = if (proto.sketch) |ps| m.sketchIndex(ps.from) else null, .grid = gi };
