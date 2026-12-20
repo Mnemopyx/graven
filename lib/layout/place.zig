@@ -326,7 +326,7 @@ pub const PlacedRule = struct {
 /// A rule's ink: a line from `x0` to `x1` at height `y`, drawn with its
 /// pen (made exact by `geom.stroke`); null with no pen or no length.
 fn ruleInk(a: Allocator, m: *const Model, rule: model.ParagraphRule, y: f64, x0: f64, x1: f64) Allocator.Error!?struct { box: Box, shapes: []const art.Shape } {
-    const i = m.strokeStyleIndex(rule.pen) orelse return null;
+    const i = m.strokeStyleIndex(refId(rule.pen)) orelse return null;
     const pen = m.stroke_styles.items[i].stroke;
     const width = if (rule.weight) |w| w.resolve(pen.width) orelse pen.width else pen.width;
     if (!(x1 > x0) or !(width > 0)) return null;
@@ -545,7 +545,7 @@ fn tileTableGrid(a: Allocator, m: *const Model, labels: *Labels, tile: TileId, p
 
 /// Table rules over grid `g`, in `t`'s pen and as its rules say.
 fn gridRules(a: Allocator, m: *const Model, t: model.TileTable, g: TableGrid, out: *std.ArrayList(art.Shape)) Allocator.Error!void {
-    if (t.pen == .none or g.xs.len < 2 or g.ys.len < 2) return;
+    if (t.pen.obj == null or g.xs.len < 2 or g.ys.len < 2) return;
     const x0 = g.xs[0];
     const x1 = g.xs[g.xs.len - 1];
     const y0 = g.ys[g.ys.len - 1];
@@ -556,12 +556,12 @@ fn gridRules(a: Allocator, m: *const Model, t: model.TileTable, g: TableGrid, ou
         }
     }.p;
     for (g.ys[1 .. g.ys.len - 1], 1..) |y, k| {
-        if ((k == 1 and t.rules.header) or (k > 1 and t.rules.rows)) if (try penLine(a, m, t.pen, P(x0, y), P(x1, y))) |sh| try out.append(a, sh);
+        if ((k == 1 and t.rules.header) or (k > 1 and t.rules.rows)) if (try penLine(a, m, refId(t.pen), P(x0, y), P(x1, y))) |sh| try out.append(a, sh);
     }
-    if (t.rules.columns) for (g.xs[1 .. g.xs.len - 1]) |x| if (try penLine(a, m, t.pen, P(x, y0), P(x, y1))) |sh| try out.append(a, sh);
+    if (t.rules.columns) for (g.xs[1 .. g.xs.len - 1]) |x| if (try penLine(a, m, refId(t.pen), P(x, y0), P(x, y1))) |sh| try out.append(a, sh);
     if (t.rules.frame) {
         const corners = [_]Point{ P(x0, y0), P(x1, y0), P(x1, y1), P(x0, y1) };
-        for (0..4) |k| if (try penLine(a, m, t.pen, corners[k], corners[(k + 1) % 4])) |sh| try out.append(a, sh);
+        for (0..4) |k| if (try penLine(a, m, refId(t.pen), corners[k], corners[(k + 1) % 4])) |sh| try out.append(a, sh);
     }
 }
 
@@ -704,12 +704,12 @@ fn flowTableRules(a: Allocator, m: *const Model, t: model.FlowTable, g: FlowTabl
         }
     }.add;
     for (g.ys[1 .. g.ys.len - 1], 1..) |y, k| {
-        if ((k == 1 and t.header and t.rules.header) or ((k > 1 or !t.header) and t.rules.rows)) try RuleLine(a, m, t.pen, &out, .{ .x = x0, .y = y }, .{ .x = x1, .y = y });
+        if ((k == 1 and t.header and t.rules.header) or ((k > 1 or !t.header) and t.rules.rows)) try RuleLine(a, m, refId(t.pen), &out, .{ .x = x0, .y = y }, .{ .x = x1, .y = y });
     }
-    if (t.rules.columns) for (g.xs[1 .. g.xs.len - 1]) |x| try RuleLine(a, m, t.pen, &out, .{ .x = x, .y = y0 }, .{ .x = x, .y = y1 });
+    if (t.rules.columns) for (g.xs[1 .. g.xs.len - 1]) |x| try RuleLine(a, m, refId(t.pen), &out, .{ .x = x, .y = y0 }, .{ .x = x, .y = y1 });
     if (t.rules.frame) {
         const cs = [_]Point{ .{ .x = x0, .y = y0 }, .{ .x = x1, .y = y0 }, .{ .x = x1, .y = y1 }, .{ .x = x0, .y = y1 } };
-        for (0..4) |k| try RuleLine(a, m, t.pen, &out, cs[k], cs[(k + 1) % 4]);
+        for (0..4) |k| try RuleLine(a, m, refId(t.pen), &out, cs[k], cs[(k + 1) % 4]);
     }
     return out.items;
 }
@@ -738,7 +738,7 @@ fn canvasTableGrid(a: Allocator, labels: *Labels, t: model.CanvasTable, origin: 
 fn tileTableRules(a: Allocator, m: *const Model, labels: *Labels, tile: TileId, proto: model.TilePrototype, face: Box) Allocator.Error![]const art.Shape {
     var out: std.ArrayList(art.Shape) = .empty;
     for (proto.tables) |t| {
-        if (t.pen == .none) continue;
+        if (t.pen.obj == null) continue;
         try gridRules(a, m, t, try tileTableGrid(a, m, labels, tile, proto, t, face), &out);
     }
     return out.items;

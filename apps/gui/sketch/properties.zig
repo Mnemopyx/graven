@@ -92,7 +92,7 @@ pub fn strokeStyleFields(si: usize) void {
         next.width = w;
         _ = app.actM(app.mergeKey(.{ "stroke-width", st.id }), .setStrokeStyle, .{ st.id, doc.state.model.nameOf(st), next }) catch {};
     }
-    if (style_props.namedColourEntry("Color", st.stroke.color, st.colour, 8200)) |cp| switch (cp) {
+    if (style_props.namedColourEntry("Color", st.stroke.color, refId(st.colour), 8200)) |cp| switch (cp) {
         .value => |c| {
             var next = st.stroke;
             next.color = c;
@@ -169,7 +169,7 @@ pub fn fillStyleFields(fi: usize) void {
             }
         }
     }
-    if (style_props.namedColourEntry("Color", st.color, st.colour, 8188)) |cp| switch (cp) {
+    if (style_props.namedColourEntry("Color", st.color, refId(st.colour), 8188)) |cp| switch (cp) {
         .value => |c| {
             next.color = c;
             changed = true;

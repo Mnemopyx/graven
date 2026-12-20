@@ -214,7 +214,7 @@ pub const StrokeStyle = struct {
     stroke: figure_.Stroke,
     /// The document colour its colour is (`DocColour`), kept in its
     /// stroke's colour; `.none`: the stroke's own value.
-    colour: ObjectId = .none,
+    colour: space_list_.RefOf(DocColour) = .{},
 
     pub const named_on_core = true;
 };
@@ -255,7 +255,7 @@ pub const ConnectorStyle = struct {
     /// manufactured: drawn in the sketch's figure, so in panels and
     /// output. With none, they are annotation: seen only as the sketch's
     /// construction (the owner, 2026-11-25).
-    stroke: ObjectId = .none,
+    stroke: space_list_.RefOf(StrokeStyle) = .{},
     /// At the attachment point, and at the end.
     start: ConnectorEnd = .arrow,
     end: ConnectorEnd = .none,
@@ -278,7 +278,7 @@ pub const FillStyle = struct {
     cutout: bool = false,
     /// The document colour its colour is (`DocColour`), kept in `color`;
     /// `.none`: `color`'s own value.
-    colour: ObjectId = .none,
+    colour: space_list_.RefOf(DocColour) = .{},
     /// On a piece: its colour from the prototype's colour slot of this
     /// name (plan 3, the owner 2026-12-05), each piece's from its sheet
     /// row; empty, or anywhere else: its own.
@@ -383,7 +383,7 @@ pub const RuleLength = enum { column, indents, text };
 /// that takes it follows when it changes). Sizes keep the units typed.
 pub const ParagraphRule = struct {
     /// Its pen; none: no rule.
-    pen: ObjectId = .none,
+    pen: space_list_.RefOf(StrokeStyle) = .{},
     /// Its weight, as typed (relative forms to the pen's width); null:
     /// the pen's own width.
     weight: ?units_.Quantity = null,
@@ -394,7 +394,7 @@ pub const ParagraphRule = struct {
     length: RuleLength = .indents,
 
     pub fn on(r: ParagraphRule) bool {
-        return r.pen != .none;
+        return r.pen.obj != null;
     }
 };
 
@@ -650,7 +650,7 @@ pub const TileTable = struct {
     /// Each row's height, mm; 0: as tall as its tallest cell needs.
     rows: []const f64 = &.{},
     /// Its rules' pen (a stroke style); none: no rules.
-    pen: ObjectId = .none,
+    pen: space_list_.RefOf(StrokeStyle) = .{},
     rules: TableRules = .{},
     /// Between a cell's edge and its text, mm.
     padding: f64 = 0.8,
@@ -1077,7 +1077,7 @@ pub const FlowTable = struct {
     /// (none: a hairline in the ink) and the padding round each cell's text.
     columns: []const TableColumn = &.{},
     rules: TableRules = .{ .frame = true, .header = true, .rows = true, .columns = true },
-    pen: ObjectId = .none,
+    pen: space_list_.RefOf(StrokeStyle) = .{},
     padding: f64 = 1,
     /// Its columns' alignments in turn; missing: start.
     alignments: []const Align = &.{},
@@ -4304,12 +4304,12 @@ pub const Model = struct {
     /// Named fills (see `FillStyle`): what sketch areas are filled with.
     fill_styles: std.ArrayList(*FillStyle) = .empty,
     /// The fill style new fills take.
-    current_fill: ObjectId = .none,
+    current_fill: space_list_.RefOf(FillStyle) = .{},
     /// Named colours pens and fill styles take (`DocColour`).
     colours: std.ArrayList(*DocColour) = .empty,
     /// The stroke style new ink takes (`.none`: the first, or a default
     /// made when first wanted).
-    current_stroke: ObjectId = .none,
+    current_stroke: space_list_.RefOf(StrokeStyle) = .{},
     /// Style templates, which new flows' styles are copied from (see
     /// `StyleTemplate`); the first is the Default.
     templates: std.ArrayList(*StyleTemplate) = .empty,
@@ -5309,7 +5309,7 @@ pub const Model = struct {
         try m.tableList(parent).append(m.a(), .{
             .id = id,
             .width = width,
-            .table = .{ .name = "", .pen = pen },
+            .table = .{ .name = "", .pen = m.refFor(StrokeStyle, pen) },
             .source = .{ .sheet = sheet },
             .style = m.refFor(TextStyle, style),
         });
@@ -8901,7 +8901,7 @@ pub const Model = struct {
         @memset(heights, 0);
         const tables = try al.alloc(TileTable, p.tables.len + 1);
         @memcpy(tables[0..p.tables.len], p.tables);
-        tables[p.tables.len] = .{ .id = tid, .name = try al.dupe(u8, name), .place = .{ .inset = inset }, .columns = try al.dupe(TableColumn, columns), .rows = heights, .pen = pen };
+        tables[p.tables.len] = .{ .id = tid, .name = try al.dupe(u8, name), .place = .{ .inset = inset }, .columns = try al.dupe(TableColumn, columns), .rows = heights, .pen = m.refFor(StrokeStyle, pen) };
         var tracks: std.ArrayList(TileTrack) = .empty;
         try tracks.appendSlice(al, p.tracks);
         for (0..rows) |r| for (0..columns.len) |c| {
@@ -14783,12 +14783,12 @@ pub const Model = struct {
     fn connectorPaths(m: *const Model, al: Allocator, sk: *const sketch_.Sketch, paths: *std.ArrayList(figure_.Path)) Error!void {
         for (sk.connectors.items, 0..) |c, ci| {
             var segs: std.ArrayList(geom.Segment) = .empty;
-            if (m.strokeStyleIndex(m.connectorStyleOf(@enumFromInt(c.style)).stroke) == null) continue;
+            if (m.strokeStyleIndex(refId(m.connectorStyleOf(@enumFromInt(c.style)).stroke)) == null) continue;
             const dirs = sketch_.connector.segments(sk, al, ci, &segs) catch continue;
             if (segs.items.len == 0) continue;
             const cs = m.connectorStyleOf(@enumFromInt(c.style));
             // Annotation (no stroke): not drawn.
-            const stroke: figure_.Stroke = if (m.strokeStyleIndex(cs.stroke)) |i| m.stroke_styles.items[i].stroke else continue;
+            const stroke: figure_.Stroke = if (m.strokeStyleIndex(refId(cs.stroke))) |i| m.stroke_styles.items[i].stroke else continue;
             // The line stops where each end's mark begins, so the two do
             // not overlap (a pen's cap poking past an arrow's tip).
             var line: std.ArrayList(geom.Segment) = .empty;
@@ -14883,7 +14883,7 @@ pub const Model = struct {
         };
         if (stroke == .none) stroke = try m.addStrokeStyle("Leader", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = 0.25, .cap = .round, .join = .round });
         const id = m.newId();
-        _ = try m.adopt("connector_styles", .{ .id = id, .stroke = stroke });
+        _ = try m.adopt("connector_styles", .{ .id = id, .stroke = m.refFor(StrokeStyle, stroke) });
         try m.nameItem(m.connector_styles.items[m.connector_styles.items.len - 1], "Leader");
         return id;
     }
@@ -14893,7 +14893,7 @@ pub const Model = struct {
         const i = m.connectorStyleIndex(style.id) orelse return error.NoSuchStyle;
         if (!(style.size > 0) or !std.math.isFinite(style.size)) return error.BadValue;
         if (!(style.radius > 0) or !(style.lead >= 0) or !std.math.isFinite(style.radius) or !std.math.isFinite(style.lead)) return error.BadValue;
-        if (style.stroke != .none and m.strokeStyleIndex(style.stroke) == null) return error.NoSuchStyle;
+        if (style.stroke.obj != null and m.strokeStyleIndex(refId(style.stroke)) == null) return error.NoSuchStyle;
         var st = style;
         st.id = m.connector_styles.items[i].id;
         m.connector_styles.items[i].* = st;
@@ -15136,7 +15136,7 @@ pub const Model = struct {
         st.id = id;
         st.slot = try m.a().dupe(u8, style.slot);
         // A colour given as a value lets go of the named colour.
-        if (!std.meta.eql(m.fill_styles.items[i].color, style.color)) st.colour = .none;
+        if (!std.meta.eql(m.fill_styles.items[i].color, style.color)) st.colour = .{};
         m.fill_styles.items[i].* = st;
         try m.syncSketchFigures(.none);
         m.revision += 1;
@@ -15151,13 +15151,13 @@ pub const Model = struct {
     /// Makes fill style `id` the one new fills take.
     pub fn setCurrentFill(m: *Model, id: ObjectId) Error!void {
         if (m.fillStyleIndex(id) == null) return error.NoSuchStyle;
-        m.current_fill = id;
+        m.current_fill = m.refFor(FillStyle, id);
         m.revision += 1;
     }
 
     /// The fill style new fills take: the current one, else the first.
     pub fn currentFill(m: *const Model) ?ObjectId {
-        if (m.fillStyleIndex(m.current_fill) != null) return m.current_fill;
+        if (m.fillStyleIndex(refId(m.current_fill)) != null) return refId(m.current_fill);
         return if (m.fill_styles.items.len > 0) m.fill_styles.items[0].id else null;
     }
 
@@ -15166,7 +15166,7 @@ pub const Model = struct {
     fn fillStyleForNew(m: *Model) Error!ObjectId {
         if (m.currentFill()) |id| return id;
         const id = try m.addFillStyle("Hatch 45°", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .pattern = .{ .hatch = .{} }, .cutout = true });
-        m.current_fill = id;
+        m.current_fill = m.refFor(FillStyle, id);
         return id;
     }
 
@@ -15287,7 +15287,7 @@ pub const Model = struct {
     fn inkStyle(m: *Model) Error!ObjectId {
         if (m.currentStroke()) |id| return id;
         const id = try m.addStrokeStyle("Pen", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = 0.3, .cap = .round, .join = .round });
-        m.current_stroke = id;
+        m.current_stroke = m.refFor(StrokeStyle, id);
         return id;
     }
 
@@ -15520,7 +15520,7 @@ pub const Model = struct {
         try checkStroke(stroke);
         const was = m.stroke_styles.items[i].*;
         // A colour typed as a value lets go of the named colour.
-        const keep = if (std.meta.eql(was.stroke.color, stroke.color)) was.colour else .none;
+        const keep: space_list_.RefOf(DocColour) = if (std.meta.eql(was.stroke.color, stroke.color)) was.colour else .{};
         m.stroke_styles.items[i].* = .{ .id = id, .stroke = try m.ownStroke(stroke), .colour = keep };
         try m.setName(was.id, name);
         try m.syncSketchFigures(.none);
@@ -15530,14 +15530,14 @@ pub const Model = struct {
     /// Makes stroke style `id` the one new ink takes.
     pub fn setCurrentStroke(m: *Model, id: ObjectId) Error!void {
         if (m.strokeStyleIndex(id) == null) return error.NoSuchStyle;
-        m.current_stroke = id;
+        m.current_stroke = m.refFor(StrokeStyle, id);
         m.revision += 1;
     }
 
     /// The stroke style new ink takes: the current one, else the first;
     /// null when there is none.
     pub fn currentStroke(m: *const Model) ?ObjectId {
-        if (m.strokeStyleIndex(m.current_stroke) != null) return m.current_stroke;
+        if (m.strokeStyleIndex(refId(m.current_stroke)) != null) return refId(m.current_stroke);
         return if (m.stroke_styles.items.len > 0) m.stroke_styles.items[0].id else null;
     }
 
@@ -15633,7 +15633,7 @@ pub const Model = struct {
     pub fn setStrokeColour(m: *Model, style: ObjectId, colour: ObjectId) Error!void {
         const i = m.strokeStyleIndex(style) orelse return error.NoSuchStyle;
         if (colour != .none and m.colourIndex(colour) == null) return error.NoSuchObject;
-        m.stroke_styles.items[i].colour = colour;
+        m.stroke_styles.items[i].colour = m.refFor(DocColour, colour);
         try m.syncColours();
         m.revision += 1;
     }
@@ -15643,7 +15643,7 @@ pub const Model = struct {
     pub fn setFillColour(m: *Model, style: ObjectId, colour: ObjectId) Error!void {
         const i = m.fillStyleIndex(style) orelse return error.NoSuchStyle;
         if (colour != .none and m.colourIndex(colour) == null) return error.NoSuchObject;
-        m.fill_styles.items[i].colour = colour;
+        m.fill_styles.items[i].colour = m.refFor(DocColour, colour);
         try m.syncColours();
         m.revision += 1;
     }
@@ -15665,10 +15665,10 @@ pub const Model = struct {
     /// take it (as sRGB, the space they draw in for now), and redraws
     /// their ink and fills.
     fn syncColours(m: *Model) Error!void {
-        for (m.stroke_styles.items) |st| if (m.colourIndex(st.colour)) |ci| {
+        for (m.stroke_styles.items) |st| if (m.colourIndex(refId(st.colour))) |ci| {
             st.stroke.color = withAlpha(m.colours.items[ci].value.toSrgb(), st.stroke.color.a);
         };
-        for (m.fill_styles.items) |st| if (m.colourIndex(st.colour)) |ci| {
+        for (m.fill_styles.items) |st| if (m.colourIndex(refId(st.colour))) |ci| {
             st.color = withAlpha(m.colours.items[ci].value.toSrgb(), st.color.a);
         };
         try m.syncSketchFigures(.none);
@@ -17622,7 +17622,7 @@ pub const Model = struct {
         };
         if (m.sketchFigure(m.sketches.items[face.si].id) == null) _ = try m.addDrawing(face.si, "Face");
         const was = m.current_fill;
-        m.current_fill = style;
+        m.current_fill = m.refFor(FillStyle, style);
         defer m.current_fill = was;
         const sides = [4]u32{ r0, r0 + 1, r0 + 2, r0 + 3 };
         try m.setFill(face.si, &sides, false, true);
@@ -19313,7 +19313,7 @@ test "a caption's leader is a connection: drawn in its style, an arrow at the st
     const both = Count.of(if (m.figures.items[fi].draft.len > 0) m.figures.items[fi].draft else m.figures.items[fi].paths);
     try std.testing.expectEqual(2, both[0]);
     // No stroke style: annotation, not drawn.
-    cs.stroke = .none;
+    cs.stroke = .{};
     try m.setConnectorStyle(cs);
     const none = Count.of(if (m.figures.items[fi].draft.len > 0) m.figures.items[fi].draft else m.figures.items[fi].paths);
     try std.testing.expectEqual(0, none[0] + none[1]);
@@ -19792,8 +19792,8 @@ test "named colours: a CSS name taken by a pen and a fill, linked, detached, sav
     var st = m.stroke_styles.items[0].stroke;
     st.color = .{ .r = 1, .g = 2, .b = 3 };
     try m.setStrokeStyle(pen, "Pen", st);
-    try std.testing.expectEqual(ObjectId.none, m.stroke_styles.items[0].colour);
-    try std.testing.expectEqual(c.id, m.fill_styles.items[0].colour);
+    try std.testing.expect(m.stroke_styles.items[0].colour.obj == null);
+    try std.testing.expectEqual(c.id, refId(m.fill_styles.items[0].colour));
     // Own colours: named once.
     _ = try m.addColour("Gold leaf", "#c8961e");
     try std.testing.expectError(error.BadValue, m.addColour("gold-leaf", "#000000"));
@@ -19803,7 +19803,7 @@ test "named colours: a CSS name taken by a pen and a fill, linked, detached, sav
     var back = try native.decode(std.testing.allocator, bytes);
     defer back.deinit();
     try std.testing.expectEqual(@as(usize, 2), back.colours.items.len);
-    try std.testing.expectEqual(c.id, back.fill_styles.items[0].colour);
+    try std.testing.expectEqual(c.id, refId(back.fill_styles.items[0].colour));
     try std.testing.expectEqual(@as(u8, 0xc8), back.colours.items[1].value.srgb.r);
 }
 

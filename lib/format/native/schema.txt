@@ -20,9 +20,9 @@ model.Model struct
   stroke_styles: []model.StrokeStyle
   connector_styles: []model.ConnectorStyle
   fill_styles: []model.FillStyle
-  current_fill: id u128
+  current_fill: model.Ref(space_list.ItemClass(model.FillStyle,"FillStyle"[0..9]))
   colours: []model.DocColour
-  current_stroke: id u128
+  current_stroke: model.Ref(space_list.ItemClass(model.StrokeStyle,"StrokeStyle"[0..11]))
   templates: []model.StyleTemplate
   cases: []model.Case
   flows: []model.Flow
@@ -308,7 +308,7 @@ model.FlowTable struct
   header_style: model.Ref(space_list.ItemClass(model.TextStyle,"TextStyle"[0..9]))
   columns: []model.TableColumn
   rules: model.TableRules
-  pen: id u128
+  pen: model.Ref(space_list.ItemClass(model.StrokeStyle,"StrokeStyle"[0..11]))
   padding: f64
   alignments: []model.Align
 
@@ -321,6 +321,11 @@ model.TableRules struct
   header: bool
   rows: bool
   columns: bool
+
+model.Ref(space_list.ItemClass(model.StrokeStyle,"StrokeStyle"[0..11])) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
 
 model.CanvasTable struct
   id: id u128
@@ -337,7 +342,7 @@ model.TileTable struct
   place: model.FacePlace
   columns: []model.TableColumn
   rows: []f64
-  pen: id u128
+  pen: model.Ref(space_list.ItemClass(model.StrokeStyle,"StrokeStyle"[0..11]))
   rules: model.TableRules
   padding: f64
 
@@ -1520,7 +1525,7 @@ model.TallContent enum
   | fixed
 
 model.ParagraphRule struct
-  pen: id u128
+  pen: model.Ref(space_list.ItemClass(model.StrokeStyle,"StrokeStyle"[0..11]))
   weight: ?units.Quantity
   offset: units.Quantity
   length: model.RuleLength
@@ -1533,11 +1538,16 @@ model.RuleLength enum
 model.StrokeStyle struct
   id: id u128
   stroke: figure.Stroke
-  colour: id u128
+  colour: model.Ref(space_list.ItemClass(model.DocColour,"Colour"[0..6]))
+
+model.Ref(space_list.ItemClass(model.DocColour,"Colour"[0..6])) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
 
 model.ConnectorStyle struct
   id: id u128
-  stroke: id u128
+  stroke: model.Ref(space_list.ItemClass(model.StrokeStyle,"StrokeStyle"[0..11]))
   start: model.ConnectorEnd
   end: model.ConnectorEnd
   size: f64
@@ -1555,7 +1565,7 @@ model.FillStyle struct
   color: root.Color
   pattern: figure.Pattern
   cutout: bool
-  colour: id u128
+  colour: model.Ref(space_list.ItemClass(model.DocColour,"Colour"[0..6]))
   slot: bytes
   finish: bytes
 
@@ -1575,6 +1585,11 @@ figure.Pattern.Image struct
   scale: f64
   offset: curve.Point
   turn: f64
+
+model.Ref(space_list.ItemClass(model.FillStyle,"FillStyle"[0..9])) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
 
 model.DocColour struct
   id: id u128

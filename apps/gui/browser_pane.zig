@@ -439,7 +439,7 @@ pub fn tableLayoutProps(t: *layout.model.TileTable, n: usize) bool {
             changed = true;
         }
     }
-    if (changed and t.pen == .none) t.pen = tablePen();
+    if (changed and t.pen.obj == null) t.pen = doc.state.model.refFor(layout.model.StrokeStyle, tablePen());
     return changed;
 }
 

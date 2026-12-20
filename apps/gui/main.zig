@@ -13540,10 +13540,10 @@ pub fn connectionProperties(ski: usize, ci: u32) void {
         var choice: usize = 0;
         for (styles, names[1..], 1..) |st, *nm, k| {
             nm.* = doc.state.model.nameOf(st);
-            if (cs.stroke == st.id) choice = k;
+            if (layout.model.refId(cs.stroke) == st.id) choice = k;
         }
         if (tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 967 })) {
-            cs.stroke = if (choice == 0) .none else styles[choice - 1].id;
+            cs.stroke = if (choice == 0) .{} else doc.state.model.refFor(layout.model.StrokeStyle, styles[choice - 1].id);
             changed = true;
         }
     }

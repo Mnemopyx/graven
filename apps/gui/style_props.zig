@@ -139,7 +139,7 @@ fn ruleFields(comptime label: []const u8, rule: *layout.model.ParagraphRule, n: 
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = base + n });
         defer row.deinit();
-        app.prop_marked = if (ref) |r| r.pen != rule.pen else false;
+        app.prop_marked = if (ref) |r| r.pen.obj != rule.pen.obj else false;
         app.propName(label);
         const pens = m.stroke_styles.items;
         const names = a.alloc([]const u8, pens.len + 3) catch return false;
@@ -147,7 +147,7 @@ fn ruleFields(comptime label: []const u8, rule: *layout.model.ParagraphRule, n: 
         var choice: usize = 0;
         for (pens, names[1 .. pens.len + 1], 1..) |st, *nm, k| {
             nm.* = doc.state.model.nameOf(st);
-            if (rule.pen == st.id) choice = k;
+            if (layout.model.refId(rule.pen) == st.id) choice = k;
         }
         names[pens.len + 1] = "New solid pen";
         names[pens.len + 2] = "New dashed pen";
@@ -155,13 +155,13 @@ fn ruleFields(comptime label: []const u8, rule: *layout.model.ParagraphRule, n: 
             const black: layout.art.Color = .{ .r = 0, .g = 0, .b = 0 };
             const pt = layout.units.mm_per_pt;
             if (choice == 0) {
-                rule.pen = .none;
+                rule.pen = .{};
             } else if (choice <= pens.len) {
-                rule.pen = pens[choice - 1].id;
+                rule.pen = doc.state.model.refFor(layout.model.StrokeStyle, pens[choice - 1].id);
             } else if (choice == pens.len + 1) {
-                rule.pen = app.act(.addStrokeStyle, .{ "Rule", layout.figure.Stroke{ .color = black, .width = 0.5 * pt } }) catch return false;
+                rule.pen = doc.state.model.refFor(layout.model.StrokeStyle, app.act(.addStrokeStyle, .{ "Rule", layout.figure.Stroke{ .color = black, .width = 0.5 * pt } }) catch return false);
             } else {
-                rule.pen = app.act(.addStrokeStyle, .{ "Dashed rule", layout.figure.Stroke{ .color = black, .width = 0.5 * pt, .dash = &.{ 2, 1 } } }) catch return false;
+                rule.pen = doc.state.model.refFor(layout.model.StrokeStyle, app.act(.addStrokeStyle, .{ "Dashed rule", layout.figure.Stroke{ .color = black, .width = 0.5 * pt, .dash = &.{ 2, 1 } } }) catch return false);
             }
             changed = true;
         }
