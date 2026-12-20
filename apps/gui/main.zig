@@ -5294,6 +5294,9 @@ fn loadPrefs() void {
     loadLocale(&ps);
     // How often unsaved work goes to the file, in minutes (0: never).
     if (ps.get("files.work_folder")) |v| if (v == .string) settings_work_folder.load(v.string);
+    if (ps.get("ui.dwell_ms")) |v| if (v == .integer) {
+        ribbon_pane.dwell_ms = std.math.clamp(v.integer, 100, 3000);
+    };
     if (ps.get("files.recovery_seconds")) |v| if (v == .integer) {
         recovery_log.every_seconds = @intCast(std.math.clamp(v.integer, 0, 600));
     };
@@ -10638,8 +10641,12 @@ pub fn richTip(src: std.builtin.SourceLocation, r: dvui.Rect.Physical, name: []c
     const prev_a = dvui.alpha(1);
     dvui.alphaSet(1);
     defer dvui.alphaSet(prev_a);
+    // A drop open from this control (its options, opened by dwelling or
+    // its ▾): the tip stands beside the two together, never over the
+    // options (the UI style guide's dwell rule).
+    const at = if (ribbon_pane.drop_open != null and ribbon_pane.drop_rect.w > 0 and ribbon_pane.droppedFrom(r)) r.unionWith(ribbon_pane.drop_rect) else r;
     var tt: dvui.FloatingTooltipWidget = undefined;
-    tt.init(src, .{ .active_rect = r }, .{
+    tt.init(src, .{ .active_rect = at }, .{
         .role = .tooltip,
         .id_extra = id_extra,
         .background = true,

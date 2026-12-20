@@ -163,6 +163,9 @@ pub fn ribbonKey(src: std.builtin.SourceLocation, name: []const u8, tvg: []const
         dvui.icon(@src(), name, tvg, if (own) .{ .fill_color = null, .stroke_color = null } else .{ .fill_color = .{ .color = ink }, .stroke_color = .{ .color = ink } }, .{ .expand = .both, .role = .none, .padding = .{ .x = side, .w = side, .y = 1, .h = 2 * side - 1 } });
     }
     if (drop) |d| dropCorner(d, corner.?, r, o.id_extra orelse 0);
+    // Dwell (the UI style guide): the pointer or a pen resting on the key,
+    // or the keyboard's focus, opens its drop.
+    if (drop) |d| dwellOn(bw.data(), d, drop_arg, bw.hovered(), dvui.focusedWidgetId() == bw.data().id);
     const clicked = bw.clicked();
     bw.drawFocus();
     wd.* = bw.data().*;
@@ -284,7 +287,62 @@ pub var drop_anchor: std.EnumArray(Drop, dvui.Rect.Natural) = .initFill(.{});
 /// it runs its action).
 pub var key_hold: ?struct { inv: keymap.Invocation, t0: i64, opened: bool = false } = null;
 
-const hold_ms = 300;
+/// The dwell time (Mnemopyx, 2026-12-20, UI style guide): attention
+/// resting on a key with sub-options this long (the pointer or a pen over
+/// it, its key held, the keyboard's focus on it) opens its drop, as its
+/// ▾ does. A setting (`ui.dwell_ms`, this computer's), 500 ms at first.
+pub var dwell_ms: i64 = 500;
+
+/// The key attention rests on, since when, and whether its drop has
+/// opened from it.
+var dwell: ?struct { id: dvui.Id, t0: i64, done: bool = false } = null;
+
+/// The drop about to open was opened by the pointer dwelling (so it goes
+/// again when the pointer leaves, even if it never went in); and since
+/// when the pointer has been away from it.
+var dwell_pending_hover = false;
+var drop_by_hover = false;
+var away_since: ?i64 = null;
+
+/// How long the pointer may be away from a drop the pointer's dwell
+/// opened (between the key and the drop) before it goes.
+const away_grace_ms = 350;
+
+/// Whether the drop open hangs from the control at `r` (physical).
+pub fn droppedFrom(r: dvui.Rect.Physical) bool {
+    return std.meta.eql(drop_from, r.toNatural()) or std.meta.eql(drop_anchor.get(drop_open orelse return false), r.toNatural());
+}
+
+fn nowMs() i64 {
+    return std.Io.Clock.awake.now(dvui.io).toMilliseconds();
+}
+
+/// Key `kd` with drop `d`: attention resting on it (`hovered`, `focused`)
+/// for the dwell time opens its drop, as its ▾ would (with `arg`).
+fn dwellOn(kd: *const dvui.WidgetData, d: Drop, arg: i32, hovered: bool, focused: bool) void {
+    const id = kd.id;
+    if (!hovered and !focused) {
+        if (dwell) |w| if (w.id == id) {
+            dwell = null;
+        };
+        return;
+    }
+    const now = nowMs();
+    if (dwell == null or dwell.?.id != id) dwell = .{ .id = id, .t0 = now };
+    const w = &dwell.?;
+    if (w.done) return;
+    if (now - w.t0 < dwell_ms) {
+        dvui.timer(kd.id, @intCast((dwell_ms - (now - w.t0)) * 1000));
+        return;
+    }
+    w.done = true;
+    // Already open from this key: nothing to do.
+    const r = kd.borderRectScale().r.toNatural();
+    if (drop_open == d and (d != .sketch_tool or std.meta.eql(drop_anchor.get(.sketch_tool), r))) return;
+    dwell_pending_hover = hovered;
+    app.pushButtonEvent(app.uniqueTag(d.id()), arg);
+    dvui.refresh(null, @src(), null);
+}
 
 pub fn openDrop(d: ?Drop) void {
     if (d != null and drop_open == d) {
@@ -296,7 +354,12 @@ pub fn openDrop(d: ?Drop) void {
     if (drop_open == null) drop_focus_back = .{ .widget = dvui.focusedWidgetId(), .sub = dvui.focusedSubwindowId() };
     drop_open = d;
     drop_frame = dvui.frameTimeNS();
-    drop_focus = true;
+    // Opened by the pointer resting on its key: no keyboard taken, and it
+    // goes once the pointer is away from key and drop.
+    drop_by_hover = dwell_pending_hover;
+    dwell_pending_hover = false;
+    away_since = null;
+    drop_focus = !drop_by_hover;
     drop_entered = false;
     if (d) |x| drop_from = drop_anchor.get(x);
     dvui.refresh(null, @src(), null);
@@ -351,10 +414,10 @@ fn dropCorner_() f32 {
 pub fn ribbonDrops() void {
     if (key_hold) |*h| if (!h.opened) {
         const now = std.Io.Clock.awake.now(dvui.io).toMilliseconds();
-        if (now - h.t0 >= hold_ms) {
+        if (now - h.t0 >= dwell_ms) {
             h.opened = true;
             if (Drop.heldBy(h.inv.action)) |d| if (drop_open != d) openDrop(d);
-        } else dvui.timer(dvui.currentWindow().data().id, @intCast((hold_ms - (now - h.t0)) * 1000));
+        } else dvui.timer(dvui.currentWindow().data().id, @intCast((dwell_ms - (now - h.t0)) * 1000));
     };
     if (drop_open != null and app.activeKind() != .canvas) drop_open = null;
     const d = drop_open orelse {
@@ -500,6 +563,24 @@ fn dropLeave(r: dvui.Rect.Physical) void {
     const anchor = drop_from.scale(s, dvui.Rect.Physical).outset(.all(6 * s));
     if (near.contains(m)) {
         drop_entered = true;
+        away_since = null;
+        return;
+    }
+    // Opened by dwelling: away from both key and drop for a moment, it
+    // goes (a slant from the key to an option keeps it).
+    if (drop_by_hover and key_hold == null) {
+        if (anchor.contains(m)) {
+            away_since = null;
+            return;
+        }
+        const now = nowMs();
+        const t0 = away_since orelse now;
+        away_since = t0;
+        if (now - t0 >= away_grace_ms) {
+            drop_open = null;
+            drop_by_hover = false;
+            dvui.refresh(null, @src(), null);
+        } else dvui.timer(dvui.currentWindow().data().id, @intCast((away_grace_ms - (now - t0)) * 1000));
         return;
     }
     if (drop_entered and !anchor.contains(m) and key_hold == null) {

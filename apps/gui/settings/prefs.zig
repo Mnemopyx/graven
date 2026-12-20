@@ -1,4 +1,5 @@
 const std = @import("std");
+const ribbon_pane = @import("../ribbon_pane.zig");
 const dvui = @import("dvui");
 const app = @import("../main.zig");
 const maturity = @import("../maturity.zig");
@@ -60,6 +61,27 @@ pub fn general() void {
         if (flow_props.markupChoice(@src(), flow_view.flow_editor_markup, 11)) |k| flow_view.setFlowEditorMarkup(k);
     }
     controls.note("New flow offers this one first. A flow keeps the entry style it was made with.", 12);
+    // The dwell time (Mnemopyx, 2026-12-20, UI style guide).
+    controls.heading("Pointer and keys", 60);
+    {
+        const steps = [_]i64{ 300, 400, 500, 700, 1000 };
+        const names = [_][]const u8{ "0.3 seconds", "0.4 seconds", "0.5 seconds", "0.7 seconds", "1 second" };
+        var row = dvui.box(@src(), .{ .dir = controls.rowDir() }, .{ .expand = .horizontal, .id_extra = 61, .margin = .{ .y = 3 } });
+        defer row.deinit();
+        controls.rowName("Dwell time");
+        var k: usize = 2;
+        for (steps, 0..) |m, j| if (m == ribbon_pane.dwell_ms) {
+            k = j;
+        };
+        if (app.tdropdown(@src(), &names, .{ .choice = &k }, .{}, .{ .min_size_content = .{ .w = 220 }, .id_extra = 62 })) {
+            ribbon_pane.dwell_ms = steps[k];
+            if (app.prefs_store) |*ps| {
+                ps.put("ui.dwell_ms", .{ .integer = steps[k] }, .local);
+                if (ps.save(dvui.io)) |msg| app.tell(msg);
+            }
+        }
+    }
+    controls.note("How long the pointer, a pen, a held key or the keyboard's focus rests on a button before its options open, beside its tooltip. A tap or click still runs the button. This computer's setting only.", 63);
     controls.heading("Saving", 6);
     {
         const steps = [_]u32{ 2, 10, 30, 60, 300, 0 };
