@@ -211,7 +211,7 @@ fn projectionRows(id: ObjectId, gc: *const GenCache) void {
     for (m.spaces.items[si].projections.items, 0..) |p, i| {
         var item = dvui.box(@src(), .{ .dir = .vertical }, .{ .id_extra = i, .expand = .horizontal, .margin = .{ .y = 6 } });
         defer item.deinit();
-        var next = p;
+        var next = p.*;
         var gone = false;
         {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
@@ -285,7 +285,7 @@ fn projectionRows(id: ObjectId, gc: *const GenCache) void {
             _ = app.act(.removeProjection, .{p.id}) catch app.tell("It could not be removed. ");
             return;
         }
-        if (!projectionEql(next, p)) {
+        if (!projectionEql(next, p.*)) {
             _ = app.act(.setProjection, .{ p.id, next }) catch app.tell("It could not be changed. ");
             return;
         }

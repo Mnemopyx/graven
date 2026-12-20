@@ -391,7 +391,7 @@ fn place(m: *Model, loc: Loc, vertical: bool, o: f64, s: f64) void {
         // margin (a placement keeps its proportions: the editor's resize
         // keeps them; here each axis is as given).
         .figure_place => {
-            const fp = &m.spaces.items[loc.holder].figure_places.items[loc.index];
+            const fp = m.spaces.items[loc.holder].figure_places.items[loc.index];
             var fat = m.posOf(fp);
             defer m.setPlace(fp.id, fat) catch {};
             // A wrap: its bounds scale with the ink's width.
@@ -416,7 +416,7 @@ fn place(m: *Model, loc: Loc, vertical: bool, o: f64, s: f64) void {
             }
         },
         .guide => {
-            const g = &m.spaces.items[loc.holder].guides.items[loc.index];
+            const g = m.spaces.items[loc.holder].guides.items[loc.index];
             var at = m.placeOf(g.id);
             if (vertical) at.y = o else at.x = o;
             m.setPlace(g.id, at) catch {};
