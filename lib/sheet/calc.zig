@@ -119,6 +119,10 @@ pub const Calc = struct {
     /// Formulas (`cells` index) whose array found a cell in its way
     /// (`#SPILL!`).
     blocked: std.AutoHashMapUnmanaged(u32, void) = .empty,
+    /// Each spilled cell's formula's cell; the spilled cells changed by
+    /// the last `spillNodes`.
+    spill_from: std.AutoHashMapUnmanaged(Place, Place) = .empty,
+    spill_diff: std.ArrayList(Place) = .empty,
     /// Far corners of spills past their sheet's grid, for the document to
     /// grow it (`reach`) and sync again.
     grow: std.ArrayList(Place) = .empty,
@@ -128,6 +132,11 @@ pub const Calc = struct {
         text: ?[]const u8 = null,
         param: ?live.ParamId = null,
         fault: ?[]const u8 = null,
+        /// The formula (the document's binding's), and its bytecode set up
+        /// to run on its own, made from its code as it was then.
+        formula: ?*const model.Formula = null,
+        snip: ?*Snippet = null,
+        snip_code: []const u8 = "",
     };
 
     const Cell = struct {
@@ -220,16 +229,6 @@ pub const Calc = struct {
         return (m[pl.s].cellAt(pl.r, pl.c) orelse return null).formula();
     }
 
-    /// Takes the cells as they are now and runs what they reach: every
-    /// sheet's, in order (`begin`, `syncSheet` each, `finish`). The
-    /// document runs these per sheet as reactive steps instead
-    /// (`sheet_react.zig`); this is the same done at once.
-    pub fn sync(c: *Calc, m: []const *model.LegendSheet, al: Allocator) Allocator.Error!void {
-        c.begin(m);
-        for (0..m.len) |s| _ = try c.syncSheet(m, al, @intCast(s));
-        try c.finish(m, al);
-    }
-
     /// Starts a round of per-sheet syncs (one transaction's).
     pub fn begin(c: *Calc, m: []const *model.LegendSheet) void {
         c.books.setOwn(m);
@@ -308,102 +307,71 @@ pub const Calc = struct {
         }
         if (parsed) try c.books.keep(m, al);
         c.p.lower(&c.b) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
-        const watched = try c.giveWatched(m, s);
-        for (changed.items) |i| {
-            const cell = c.cells.items[i];
-            if (cell.param != null) continue;
-            const r = c.books.peekAt(cell.place) orelse continue;
-            const v = book.valueOf(m[cell.place.s], cell.place.r, cell.place.c, cell.text.?);
-            c.p.setRef(&c.b, r, v) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+        // Values are the formulas' own (each its node on the reactive
+        // model, `Snippet`): nothing is run here.
+        if (changed.items.len > 0 and !c.round_moved) {
+            c.changed.clearRetainingCapacity();
+            c.round_moved = true;
+            c.generation += 1;
         }
-        c.p.run() catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
-        if (try c.spill(m)) c.generation += 1;
-        // What changed: each cell of this sheet whose text was taken, or
-        // whose value the run moved.
-        var any = watched;
-        for (c.cells.items, 0..) |*cell, i| {
-            if (cell.place.s != s) continue;
-            const v = if (cell.param) |q| c.p.of(c.b.paramOf(q)) else null;
-            const own = std.mem.indexOfScalar(u32, changed.items, @intCast(i)) != null;
-            if (!own and same(cell.last, v)) continue;
-            if (!c.round_moved) {
-                c.changed.clearRetainingCapacity();
-                c.round_moved = true;
-                c.generation += 1;
-            }
-            any = true;
-            cell.last = if (v) |x| switch (x) {
-                .text => |t| .{ .text = try c.a.dupe(u8, t) },
-                else => x,
-            } else null;
-            try c.changed.append(c.a, cell.place);
-        }
-        return any;
+        for (changed.items) |i| try c.changed.append(c.a, c.cells.items[i].place);
+        return changed.items.len > 0;
     }
 
-    /// Arrays standing alone spread over the cells below and right of
-    /// their formula's (blocked by a cell with something in it:
-    /// `#SPILL!`); the cells whose spilled value changed given to the
-    /// program, which runs again (a few rounds: a spill read by another).
-    /// Returns whether any spilled cell changed (a view shows all again).
-    fn spill(c: *Calc, m: []const *model.LegendSheet) Allocator.Error!bool {
-        var moved = false;
-        var round: usize = 0;
-        while (round < 4) : (round += 1) {
-            var vals: std.AutoHashMapUnmanaged(Place, live.Value) = .empty;
-            c.blocked.clearRetainingCapacity();
-            c.grow.clearRetainingCapacity();
-            for (c.cells.items, 0..) |cell, i| {
-                const q = cell.param orelse continue;
-                const sp = c.p.spillOf(c.b.paramOf(q)) orelse continue;
-                const a = cell.place;
-                const sh = m[a.s];
-                var ok = true;
-                for (0..sp.rows) |r| for (0..sp.cols) |cc| {
-                    if (r == 0 and cc == 0) continue;
-                    const pl: Place = .{ .s = a.s, .r = @intCast(a.r + r), .c = @intCast(a.c + cc) };
-                    // Past the grid: grown for it (`grow`), then shown.
-                    if (pl.r >= sh.gridRows() or pl.c >= sh.gridCols()) {
-                        try c.grow.append(c.a, pl);
-                        continue;
-                    }
-                    if (std.mem.trim(u8, cellText(m, pl), " ").len > 0 or vals.contains(pl)) ok = false;
-                };
-                if (!ok) {
-                    try c.blocked.put(c.a, @intCast(i), {});
+    /// Arrays standing alone (formulas' `spill`, from their nodes) spread
+    /// over the cells below and right of their formula's (blocked by a
+    /// cell with something in it: `#SPILL!`). Returns whether any spilled
+    /// cell changed (`spill_diff`: the formulas reading them run again).
+    pub fn spillNodes(c: *Calc, m: []const *model.LegendSheet) Allocator.Error!bool {
+        var vals: std.AutoHashMapUnmanaged(Place, live.Value) = .empty;
+        c.blocked.clearRetainingCapacity();
+        c.grow.clearRetainingCapacity();
+        c.spill_from.clearRetainingCapacity();
+        for (c.cells.items, 0..) |cell, i| {
+            const f = formulaAt(m, cell.place) orelse continue;
+            const sp = f.spill orelse continue;
+            const a = cell.place;
+            const sh = m[a.s];
+            var ok = true;
+            for (0..sp.rows) |r| for (0..sp.cols) |cc| {
+                if (r == 0 and cc == 0) continue;
+                const pl: Place = .{ .s = a.s, .r = @intCast(a.r + r), .c = @intCast(a.c + cc) };
+                // Past the grid: grown for it (`grow`), then shown.
+                if (pl.r >= sh.gridRows() or pl.c >= sh.gridCols()) {
+                    try c.grow.append(c.a, pl);
                     continue;
                 }
-                for (0..sp.rows) |r| for (0..sp.cols) |cc| {
-                    if (r == 0 and cc == 0) continue;
-                    const pl: Place = .{ .s = a.s, .r = @intCast(a.r + r), .c = @intCast(a.c + cc) };
-                    if (pl.r >= sh.gridRows() or pl.c >= sh.gridCols()) continue;
-                    const v = sp.at(r, cc).?;
-                    try vals.put(c.a, pl, if (v == .text) .{ .text = try c.a.dupe(u8, v.text) } else v);
-                };
+                if (std.mem.trim(u8, cellText(m, pl), " ").len > 0 or vals.contains(pl)) ok = false;
+            };
+            if (!ok) {
+                try c.blocked.put(c.a, @intCast(i), {});
+                continue;
             }
-            // What changed: cells spilled over now or no longer.
-            var diff: std.ArrayList(Place) = .empty;
-            defer diff.deinit(c.a);
-            var it = vals.iterator();
-            while (it.next()) |e| {
-                const old = c.spill_vals.get(e.key_ptr.*);
-                if (old == null or !same(old, e.value_ptr.*)) try diff.append(c.a, e.key_ptr.*);
-            }
-            var ot = c.spill_vals.keyIterator();
-            while (ot.next()) |k| if (!vals.contains(k.*)) try diff.append(c.a, k.*);
-            c.spill_vals = vals;
-            if (diff.items.len == 0) break;
-            moved = true;
-            for (diff.items) |pl| {
-                const t = cellText(m, pl);
-                const v = vals.get(pl) orelse book.valueOf(m[pl.s], pl.r, pl.c, t);
-                try c.books.content(pl, vals.contains(pl) or std.mem.trim(u8, t, " ").len > 0);
-                const r = try c.books.refAt(pl);
-                c.p.setRef(&c.b, r, v) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
-            }
-            c.p.run() catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+            for (0..sp.rows) |r| for (0..sp.cols) |cc| {
+                if (r == 0 and cc == 0) continue;
+                const pl: Place = .{ .s = a.s, .r = @intCast(a.r + r), .c = @intCast(a.c + cc) };
+                if (pl.r >= sh.gridRows() or pl.c >= sh.gridCols()) continue;
+                const v = sp.at(r, cc).?;
+                try vals.put(c.a, pl, if (v == .text) .{ .text = try c.a.dupe(u8, v.text) } else v);
+                try c.spill_from.put(c.a, pl, a);
+            };
         }
-        return moved;
+        // What changed: cells spilled over now or no longer.
+        c.spill_diff.clearRetainingCapacity();
+        var it = vals.iterator();
+        while (it.next()) |e| {
+            const old = c.spill_vals.get(e.key_ptr.*);
+            if (old == null or !same(old, e.value_ptr.*)) try c.spill_diff.append(c.a, e.key_ptr.*);
+        }
+        var ot = c.spill_vals.keyIterator();
+        while (ot.next()) |k| if (!vals.contains(k.*)) try c.spill_diff.append(c.a, k.*);
+        c.spill_vals = vals;
+        for (c.spill_diff.items) |pl| {
+            const t = cellText(m, pl);
+            try c.books.content(pl, vals.contains(pl) or std.mem.trim(u8, t, " ").len > 0);
+        }
+        if (c.spill_diff.items.len > 0) c.generation += 1;
+        return c.spill_diff.items.len > 0;
     }
 
     /// The rows and columns the array formula at `pl` spills over (null:
@@ -411,8 +379,8 @@ pub const Calc = struct {
     pub fn spillSize(c: *Calc, pl: Place) ?[2]u32 {
         const i = c.at.get(pl) orelse return null;
         if (c.blocked.contains(i)) return null;
-        const q = c.cells.items[i].param orelse return null;
-        const sp = c.p.spillOf(c.b.paramOf(q)) orelse return null;
+        const f = (c.books.sheets[pl.s].cellAt(pl.r, pl.c) orelse return null).formula() orelse return null;
+        const sp = f.spill orelse return null;
         return .{ sp.rows, sp.cols };
     }
 
@@ -515,6 +483,7 @@ pub const Calc = struct {
         }
         var any = false;
         var parsed = false;
+        for (formulas, c.bound.items) |f, *bd| bd.formula = f;
         for (formulas, c.bound.items) |f, *bd| {
             const t = f.source;
             if (bd.text) |old| if (old.ptr == t.ptr and old.len == t.len) continue;
@@ -568,12 +537,31 @@ pub const Calc = struct {
         return c.books.placeOf(r);
     }
 
-    /// Binding `k`'s result as last run (null: none, or a fault).
+    /// Binding `k`'s result now (null: none, or a fault): its bytecode run
+    /// on its own (`Snippet`), reading the cells and formulas' values as
+    /// they are.
     pub fn boundValue(c: *const Calc, k: usize) ?live.Value {
+        const s = @constCast(c).boundSnippet(k) orelse return null;
+        return s.run() catch null;
+    }
+
+    /// Binding `k`'s bytecode set up to run on its own (made again when
+    /// its code changed); null for none, or a fault.
+    fn boundSnippet(c: *const Calc, k: usize) ?*Snippet {
         if (k >= c.bound.items.len) return null;
-        const bd = c.bound.items[k];
+        const cm = @constCast(c);
+        const bd = &cm.bound.items[k];
         if (bd.fault != null) return null;
-        return c.p.of(@constCast(&c.b).paramOf(bd.param orelse return null));
+        const f = bd.formula orelse return null;
+        if (bd.snip) |s| if (bd.snip_code.ptr != f.code.ptr or bd.snip_code.len != f.code.len) {
+            s.deinit();
+            bd.snip = null;
+        };
+        if (bd.snip == null) {
+            bd.snip = (cm.snippetFor(c.a, f) catch return null) orelse return null;
+            bd.snip_code = f.code;
+        }
+        return bd.snip.?;
     }
 
     /// Every formula's references printed again in its text: the
@@ -668,8 +656,10 @@ pub const Calc = struct {
             cells.clearRetainingCapacity();
             if (pv.isRange(h)) try pv.items(h, &cells, gpa) else try cells.append(gpa, h);
             for (cells.items) |x| {
-                const pl = c.books.placeOf(x) orelse continue;
+                var pl = c.books.placeOf(x) orelse continue;
                 if (pl.s >= m.len) continue;
+                // A spilled cell: its array's formula.
+                if (c.spill_from.get(pl)) |anchor| pl = anchor;
                 const cell = m[pl.s].cellAt(pl.r, pl.c) orelse continue;
                 const g = switch (cell.content) {
                     .formula => |g| g,
@@ -749,19 +739,33 @@ pub const Calc = struct {
     /// number): run again for that value (only what reads `n`).
     pub fn boundFor(c: *Calc, k: usize, n: f64) ?live.Value {
         if (k >= c.bound.items.len) return null;
-        const bd = c.bound.items[k];
-        if (bd.fault != null) return null;
-        c.p.setValue(c.b.number(seq_name), .{ .num = n }) catch return null;
-        c.p.run() catch return null;
-        return c.p.of(c.b.paramOf(bd.param orelse return null));
+        const s = c.boundSnippet(k) orelse return null;
+        s.p.setValue(s.b.number(seq_name), .{ .num = n }) catch return null;
+        return s.run() catch null;
     }
 
-    /// What the cell at `pl` reads as, if this calc took its text `text`.
+    /// What the cell at `pl` reads as, if this calc took its text `text`:
+    /// its formula's own value (the formula's node on the reactive model,
+    /// `Formula.value`), else the one program's.
     fn result(c: *Calc, pl: Place, text: []const u8) ?Result {
         const i = c.at.get(pl) orelse return null;
         const cell = c.cells.items[i];
         const t = cell.text orelse return null;
         if (t.ptr != text.ptr or t.len != text.len) return null;
+        if (cell.fault) |f| return .{ .fault = f };
+        if (c.blocked.contains(i)) return .{ .fault = "#SPILL!" };
+        if (pl.s < c.books.sheets.len) if (c.books.sheets[pl.s].cellAt(pl.r, pl.c)) |sc| if (sc.formula()) |f| {
+            if (f.fault) |x| return .{ .fault = x };
+            if (f.value) |v| return .{ .value = v };
+        };
+        return c.programResult(pl);
+    }
+
+    /// What the one program gives the cell at `pl` (as `result`, without
+    /// the formula's own value).
+    pub fn programResult(c: *Calc, pl: Place) ?Result {
+        const i = c.at.get(pl) orelse return null;
+        const cell = c.cells.items[i];
         if (cell.fault) |f| return .{ .fault = f };
         if (c.blocked.contains(i)) return .{ .fault = "#SPILL!" };
         const q = cell.param orelse return null;
@@ -811,6 +815,11 @@ pub const Snippet = struct {
             else => return null,
         };
         return s.p.of(s.b.paramOf(s.prm));
+    }
+
+    /// Its array as last run, if it stands alone (spills).
+    pub fn spill(s: *const Snippet) ?live.Spilled {
+        return s.p.spillOf(@constCast(&s.b).paramOf(s.prm));
     }
 };
 

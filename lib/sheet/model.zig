@@ -1064,6 +1064,20 @@ pub const Cell = struct {
         if (try old.string("text")) |t| try c.setText(old.data, t);
     }
 
+    /// As JSON (an extension's or an MCP client's op arguments): what was
+    /// typed, and its link; a formula made an object of its own.
+    pub fn jsonParse(a: Allocator, source: anytype, options: std.json.ParseOptions) !Cell {
+        const J = struct { text: []const u8 = "", link: ?CellLink = null };
+        const j = try std.json.innerParse(J, a, source, options);
+        var c: Cell = .{ .link = j.link };
+        try c.setText(a, j.text);
+        return c;
+    }
+
+    pub fn jsonStringify(c: Cell, w: anytype) !void {
+        try w.write(.{ .text = c.text(), .link = c.link });
+    }
+
     /// Holding nothing (no text, formula or link).
     pub fn isEmpty(c: Cell) bool {
         return c.content == .empty and c.link == null;
@@ -1082,6 +1096,18 @@ pub const Cell = struct {
     }
 };
 
+/// A formula's array result: `rows` × `cols` values, by rows.
+pub const Spill = struct {
+    rows: u32 = 0,
+    cols: u32 = 0,
+    vals: []const @import("zparades").zliveval.Value = &.{},
+
+    pub fn at(s: Spill, r: usize, c: usize) ?@import("zparades").zliveval.Value {
+        if (r >= s.rows or c >= s.cols) return null;
+        return s.vals[r * s.cols + c];
+    }
+};
+
 /// A reference to a formula object.
 pub const FormulaRef = gom.Ref(Formula);
 
@@ -1094,7 +1120,7 @@ pub const FormulaRef = gom.Ref(Formula);
 /// reading names the same cells.
 pub const Formula = struct {
     pub const _class = .{};
-    pub const _fields = .{ .code = .unsaved, .targets = .unsaved, .spans = .unsaved, .printed = .unsaved, .value = .unsaved, .fault = .unsaved, .inputs = .unsaved, .result = .unsaved, .reads = .unsaved };
+    pub const _fields = .{ .code = .unsaved, .targets = .unsaved, .spans = .unsaved, .printed = .unsaved, .value = .unsaved, .fault = .unsaved, .spill = .unsaved, .inputs = .unsaved, .result = .unsaved, .reads = .unsaved };
     /// On the reactive model (the document's `sheet_react`): `inputs`
     /// changes when what it reads outside formulas may have (its code, the
     /// cells of the sheets it names); `result` when its value does. Its
@@ -1127,6 +1153,9 @@ pub const Formula = struct {
     value: ?@import("zparades").zliveval.Value = null,
     /// Why it has no value, where it cannot run ("#CYCLE!": on a loop).
     fault: ?[]const u8 = null,
+    /// An array standing alone (Excel's dynamic arrays): spread over the
+    /// cells below and right of its own (`calc.Calc.spillNodes`).
+    spill: ?Spill = null,
     inputs: u64 = 0,
     result: u64 = 0,
     /// The formulas whose cells it reads (directly or in a range).

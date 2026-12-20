@@ -673,7 +673,7 @@ test "an imposed deck: each piece's text moved onto its cell, backs behind front
     try m.setSheetCell(id, 1, 1, "Two");
     const si = m.sheetIndex(id).?;
     const bc = for (0..m.sheets.items[si].columnCount()) |k| { const c = m.sheets.items[si].titleCell(k);
-        if (std.mem.eql(u8, c.text, "back title")) break k;
+        if (std.mem.eql(u8, c.text(), "back title")) break k;
     } else return error.TestUnexpectedResult;
     try m.setSheetCell(id, 0, bc + 1, "Starward");
     try m.setSheetCell(id, 1, bc + 1, "Starward");

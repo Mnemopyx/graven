@@ -18,6 +18,7 @@ const gom = @import("gom4z");
 const space_list = @import("space_list.zig");
 const model = @import("model.zig");
 const calc_ = @import("graven_sheet").calc;
+const live = @import("zparades").zliveval;
 
 pub const Header = gom.Header;
 pub const Sub = gom.react.Sub;
@@ -201,20 +202,28 @@ pub const Runtime = struct {
             try r.txns.destroy(obj);
         }
         r.txns.end();
-        // Under test: every formula's own node gives what the one program
-        // gives (until that program goes).
-        if (@import("builtin").is_test) for (sheets, 0..) |sh, si| {
-            var it = sh.eachCell();
-            while (it.next()) |e| {
-                const f = e.cell.formula() orelse continue;
-                if (sh.covered(e.row, e.col) or !f.kept() or f.fault != null) continue;
-                var b1: [128]u8 = undefined;
-                var b2: [128]u8 = undefined;
-                const whole = calc_.shown(sheets, r.calc, si, e.row, e.col, &b1);
-                const alone = if (f.value) |v| calc_.showValue(sheets, si, e.col, v, &b2) else "(none)";
-                if (!std.mem.eql(u8, whole, alone)) std.log.warn("formula node differs: {s}!{d},{d} {s}: {s} alone, {s} in the program", .{ sh.name, e.row, e.col, f.source, alone, whole });
+        // Arrays standing alone spread over the cells beside them; the
+        // formulas reading cells whose spilled value changed run again (a
+        // few rounds: a spill read by another).
+        var round: usize = 0;
+        while (round < 4 and try r.calc.spillNodes(sheets)) : (round += 1) {
+            r.txns.begin();
+            for (r.formulas.keys()) |obj| {
+                const f = reg.partAs(Formula, obj).?;
+                var reads_spill = false;
+                for (f.targets) |tg| for (r.calc.spill_diff.items) |pl| {
+                    if (sheets[pl.s].id == tg.sheet_id) reads_spill = true;
+                };
+                if (!reads_spill) continue;
+                try r.calc.upstream(sheets, f, r.al, &up);
+                if (!sameRefs(f.reads, up.items)) {
+                    f.reads = try r.al.dupe(FormulaRef, up.items);
+                    try r.txns.rewired(obj);
+                }
+                r.rt.set(obj, Formula, "inputs", f.inputs +% 1) catch |err| return oom(err);
             }
-        };
+            r.txns.end();
+        }
     }
 
     fn sameRefs(have: []const FormulaRef, want: []const FormulaRef) bool {
@@ -253,10 +262,13 @@ pub const Runtime = struct {
         f.fault = null;
         const sn = try r.snippetOf(c.self(), f);
         const v: ?calc_.Value = if (sn) |s| try s.run() else null;
-        if (sameValue(f.value, v)) return;
-        f.value = if (v) |x| switch (x) {
-            .text => |t| .{ .text = try r.al.dupe(u8, t) },
-            else => x,
+        const sp: ?live.Spilled = if (sn) |s| s.spill() else null;
+        if (sameValue(f.value, v) and sameSpill(f.spill, sp)) return;
+        f.value = try r.keep(v);
+        f.spill = if (sp) |x| blk: {
+            const vals = try r.al.alloc(calc_.Value, x.v.len);
+            for (x.v, vals) |a, *b| b.* = (try r.keep(a)).?;
+            break :blk .{ .rows = x.rows, .cols = x.cols, .vals = vals };
         } else null;
         try c.set(Formula, "result", f.result +% 1);
     }
@@ -348,6 +360,22 @@ pub const Runtime = struct {
         const s = try r.calc.snippetFor(r.al, f) orelse return null;
         try r.snippets.put(r.al, obj, .{ .code = f.code, .s = s });
         return s;
+    }
+
+    fn keep(r: *Runtime, v: ?calc_.Value) Allocator.Error!?calc_.Value {
+        const x = v orelse return null;
+        return switch (x) {
+            .text => |t| .{ .text = try r.al.dupe(u8, t) },
+            else => x,
+        };
+    }
+
+    fn sameSpill(a: ?sheet_model.Spill, b: ?live.Spilled) bool {
+        const x = a orelse return b == null;
+        const y = b orelse return false;
+        if (x.rows != y.rows or x.cols != y.cols) return false;
+        for (x.vals, y.v) |p, q| if (!sameValue(p, q)) return false;
+        return true;
     }
 
     fn sameValue(a: ?calc_.Value, b: ?calc_.Value) bool {

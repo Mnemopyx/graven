@@ -5161,7 +5161,7 @@ test "a picture slot: each piece shows its row's image, covering its window, hel
     // The sheet has a column of images for the picture, by its name.
     const si = m.sheetIndex(id).?;
     const col = for (0..m.sheets.items[si].columnCount()) |k| { const c = m.sheets.items[si].titleCell(k);
-        if (std.mem.eql(u8, c.text, "art")) break k;
+        if (std.mem.eql(u8, c.text(), "art")) break k;
     } else return error.TestUnexpectedResult;
     try testing.expectEqual(model.ColumnKind.reference, m.sheets.items[si].measure(col).kind);
     try m.setSheetCell(id, 0, col + 1, "Wide");
@@ -5207,7 +5207,7 @@ test "colour slots: each piece's text in its row's colour, by name, else the slo
     try m.addSheetRow(id, null, "Three");
     const si = m.sheetIndex(id).?;
     const col = for (0..m.sheets.items[si].columnCount()) |k| { const c = m.sheets.items[si].titleCell(k);
-        if (std.mem.eql(u8, c.text, "band")) break k;
+        if (std.mem.eql(u8, c.text(), "band")) break k;
     } else return error.TestUnexpectedResult;
     try testing.expectEqual(model.ColumnKind.colour, m.sheets.items[si].measure(col).kind);
     for (0..3) |r| try m.setSheetCell(id, r, 1, "Lot");
@@ -5545,7 +5545,7 @@ test "low contrast: grey text on a grey fill is flagged; black on it is not" {
     try m.addSheetRow(id, null, "Two");
     const si = m.sheetIndex(id).?;
     const col = for (0..m.sheets.items[si].columnCount()) |k| {
-        if (std.mem.eql(u8, m.sheets.items[si].titleCell(k).text, "ink")) break k;
+        if (std.mem.eql(u8, m.sheets.items[si].titleCell(k).text(), "ink")) break k;
     } else return error.TestUnexpectedResult;
     for (0..2) |r| try m.setSheetCell(id, r, 1, "Lot");
     try m.setSheetCell(id, 1, col + 1, "black");

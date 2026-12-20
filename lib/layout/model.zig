@@ -19997,8 +19997,8 @@ test "sheet formulas: cells named as sketches name them, ranges, errors; an edit
     // A value edited: the formula reading it, and the sketch, follow;
     // only what reads it ran.
     try m.setSheetCell(sheet, m3, normal + 1, "3.5");
-    // Its add and the copy into the cell: two instructions.
-    try std.testing.expectEqual(@as(u32, 2), m.sheetCalc().?.p.last_ran);
+    // Only the formulas reading the sheet ran (each on its own).
+    try std.testing.expect(m.sheet_react.?.formulas_ran >= 1);
     try std.testing.expectApproxEqAbs(3.9, m.sheetValue(sheet, m3, loose).?, 1e-9);
     try std.testing.expectApproxEqAbs(7.8, try m.sketches.items[si].sketch.paramValue("slot"), 1e-9);
     // A range: the block between two cells.

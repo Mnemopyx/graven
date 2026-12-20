@@ -56,7 +56,8 @@ fn jsonableAt(comptime T: type, comptime d: u32) bool {
         .optional => |o| jsonableAt(o.child, d + 1),
         .array => |ar| jsonableAt(ar.child, d + 1),
         .pointer => |p| p.size == .slice and jsonableAt(p.child, d + 1),
-        .@"struct" => |s| blk: {
+        // A type saying how it is read from JSON (a sheet cell).
+        .@"struct" => |s| if (@hasDecl(T, "jsonParse")) true else blk: {
             for (s.field_types, s.field_attrs) |ft, at| {
                 if (at.@"comptime") continue;
                 if (!jsonableAt(ft, d + 1)) break :blk false;
@@ -283,6 +284,12 @@ pub fn reflect(s: *std.json.Stringify, v: anytype, depth: u32) Writer.Error!void
         },
         .@"struct" => |st| {
             if (comptime isList(T)) return slice(s, v.items, depth);
+            // A reference to an object of the Graven Object Model: the
+            // object, by value.
+            if (comptime @hasDecl(T, "gom_ref_target")) {
+                const p = v.get(@import("space_list.zig").registry()) orelse return s.write(null);
+                return reflect(s, p.*, depth + 1);
+            }
             if (comptime !jsonable(T) and st.field_names.len > 0 and std.mem.indexOf(u8, @typeName(T), "HashMap") != null) return s.write(null);
             try s.beginObject();
             inline for (st.field_names, st.field_types, st.field_attrs) |fname, _, at| {
@@ -367,7 +374,7 @@ fn blockerAt(comptime T: type, comptime d: u32) ?[]const u8 {
         .optional => |o| blockerAt(o.child, d + 1),
         .array => |ar| if (blockerAt(ar.child, d + 1)) |b| "[]" ++ b else null,
         .pointer => |p| if (p.size != .slice) ": " ++ @typeName(T) else if (blockerAt(p.child, d + 1)) |b| "[]" ++ b else null,
-        .@"struct" => |s| blk: {
+        .@"struct" => |s| if (@hasDecl(T, "jsonParse")) null else blk: {
             for (s.field_names, s.field_types, s.field_attrs) |fname, ft, at| {
                 if (at.@"comptime") continue;
                 if (blockerAt(ft, d + 1)) |b| break :blk "." ++ fname ++ b;
