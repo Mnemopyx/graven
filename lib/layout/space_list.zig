@@ -150,6 +150,7 @@ pub fn ItemClassOf(comptime T: type) ?type {
 /// `Children(T)` list, saved in their owner's entry.
 pub const child_classes = .{
     ItemClass(model.Stamp, "Stamp"),
+    ItemClass(model.Grid, "Grid"),
 };
 
 /// The child class whose data is `T`, if one's is.
