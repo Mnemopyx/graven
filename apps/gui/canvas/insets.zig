@@ -199,7 +199,7 @@ pub fn extentsOf(space: usize, depth: usize) geom.Box {
 pub fn drawViews(area: dvui.Rect.Physical, host: usize, depth: usize, layer: layout.model.ObjectId) void {
     if (depth >= app.view_depth or host >= doc.state.model.spaces.items.len) return;
     const px = dvui.windowNaturalScale();
-    const base = doc.state.model.spaces.items[host].base_layer;
+    const base = doc.state.model.spaces.items[host].baseLayer();
     for (doc.state.model.spaces.items[host].views.items, 0..) |sv, vi| {
         if ((if (doc.state.model.layerOf(host, sv.id) == .none) base else doc.state.model.layerOf(host, sv.id)) != layer) continue;
         const hb = insetBox(sv);

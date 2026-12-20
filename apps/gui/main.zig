@@ -972,7 +972,7 @@ pub fn workspaceContext() Context {
 pub fn parentLayerOpen(p: Parent) bool {
     if (doc.state.model.spaces.items.len == 0) return true;
     return switch (p) {
-        .space => |si| si < doc.state.model.spaces.items.len and canvas_layers.layerOpen(si, doc.state.model.spaces.items[si].base_layer),
+        .space => |si| si < doc.state.model.spaces.items.len and canvas_layers.layerOpen(si, doc.state.model.spaces.items[si].baseLayer()),
         .panel => |pi| canvas_layers.layerOpen(doc.state.model.spaceOf(pi), canvas_layers.panelLayer(pi)),
     };
 }

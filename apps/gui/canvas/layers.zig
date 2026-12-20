@@ -488,7 +488,7 @@ pub const handlers = [_]app.ButtonHandler{
 pub fn panelLayer(pi: usize) layout.model.ObjectId {
     if (doc.state.model.spaces.items.len == 0) return .none;
     const sp = doc.state.model.spaces.items[doc.state.model.spaceOf(pi)].*;
-    return if (doc.state.model.panelLayer(pi) == .none) sp.base_layer else doc.state.model.panelLayer(pi);
+    return if (doc.state.model.panelLayer(pi) == .none) sp.baseLayer() else doc.state.model.panelLayer(pi);
 }
 
 /// Whether what is on layer `id` of space `space` can be picked: the layer
@@ -505,7 +505,7 @@ pub fn layerOpen(space: usize, id: layout.model.ObjectId) bool {
 pub fn newObjectLayer() layout.model.ObjectId {
     if (doc.shown_space >= doc.state.model.spaces.items.len) return .none;
     const sp = doc.state.model.spaces.items[doc.shown_space].*;
-    return if (sp.layerIndex(doc.active_layer) != null and doc.active_layer != .none) doc.active_layer else sp.base_layer;
+    return if (sp.layerIndex(doc.active_layer) != null and doc.active_layer != .none) doc.active_layer else sp.baseLayer();
 }
 
 // The view's own layers --------------------------------------------------------
@@ -643,7 +643,7 @@ fn drawFlowMarksLayer(area: dvui.Rect.Physical, space: usize) void {
     for (0..@min(doc.state.model.parentCount(), doc.state.solved.items.len)) |k| {
         const pi = doc.state.model.parentAt(k);
         if (doc.state.model.spaceOfParent(pi) != space) continue;
-        const lid = if (pi.panelIndex()) |i| panelLayer(i) else sp.base_layer;
+        const lid = if (pi.panelIndex()) |i| panelLayer(i) else sp.baseLayer();
         const visible = for (sp.layers.items, 0..) |l, li| {
             if (l.id == lid) break doc.state.model.layerLook(space, li).visible;
         } else true;

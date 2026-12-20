@@ -750,6 +750,38 @@ fn topList(comptime fname: []const u8) bool {
     return comptime isList(@FieldType(model.Model, fname)) and !skipped(model.Model, fname) and !readOnly(model.Model, fname);
 }
 
+/// An object nested in a list item (a `space_list.Children` element, at
+/// any depth) and the item's own object, the entry it is saved in.
+pub const Nested = struct { obj: *space_list.Header, root: *space_list.Header };
+
+/// Every list item's nested objects, item by item in the lists' order,
+/// each depth first in field order: numbered after the items themselves,
+/// the same way when written and read, so an entry refers to another's
+/// nested object by number.
+pub fn nestedObjects(a: Allocator, m: *const model.Model, out: *std.ArrayList(Nested)) Allocator.Error!void {
+    const s = @typeInfo(model.Model).@"struct";
+    inline for (s.field_names) |fname| {
+        if (comptime !topList(fname) or !model.Model.adopted(fname)) continue;
+        for (@field(m.*, fname).items) |item| {
+            const root = space_list.objectOfData(ListItem(fname), item);
+            try nestedIn(ListItem(fname), a, item, root, out);
+        }
+    }
+}
+
+fn nestedIn(comptime T: type, a: Allocator, v: *const T, root: *space_list.Header, out: *std.ArrayList(Nested)) Allocator.Error!void {
+    if (comptime @typeInfo(T) != .@"struct") return;
+    const st = @typeInfo(T).@"struct";
+    inline for (st.field_names, st.field_types) |fname, F| {
+        if (comptime @typeInfo(F) == .@"struct" and @hasDecl(F, "Elem") and F == space_list.Children(F.Elem)) {
+            for (@field(v.*, fname).items) |p| {
+                try out.append(a, .{ .obj = space_list.objectOfData(F.Elem, p), .root = root });
+                try nestedIn(F.Elem, a, p, root, out);
+            }
+        }
+    }
+}
+
 /// A list's item as written: a list of pointers into space objects
 /// (`Model.adopt`) is written as what they point to.
 fn ListItem(comptime fname: []const u8) type {
@@ -805,6 +837,14 @@ pub fn encodePartsAliased(a: Allocator, m: *const model.Model, aliases: []const 
                 try outside.put(a, space_list.objectOfData(ListItem(fname), item_), n);
                 n += 1;
             }
+        }
+        // Then their nested objects, each saved in its item's entry.
+        var nested: std.ArrayList(Nested) = .empty;
+        defer nested.deinit(a);
+        try nestedObjects(a, m, &nested);
+        for (nested.items) |x| {
+            try outside.putWithin(a, x.obj, n, x.root);
+            n += 1;
         }
         for (aliases) |al| if (outside.at.get(al.copy)) |k| try outside.put(a, al.original, k);
     }
@@ -992,6 +1032,13 @@ pub fn decodeParts(gpa: Allocator, parts: []const PartIn) Error!model.Model {
     }
     m.kept_parts = kept.items;
     if (!made_document) return error.NoModel;
+    // Then the items' nested objects, numbered as when written.
+    {
+        var nested: std.ArrayList(Nested) = .empty;
+        defer nested.deinit(gpa);
+        try nestedObjects(gpa, &m, &nested);
+        for (nested.items) |x| try numbered.append(gpa, x.obj);
+    }
     try later.resolve(numbered.items);
     // Fields that held an ID in an older file and are references now: by
     // the class referred to and the ID, among the entries' objects.

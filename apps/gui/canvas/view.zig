@@ -373,7 +373,7 @@ pub fn drawSpacePanels(area: dvui.Rect.Physical, space: ?usize, layer: ?layout.m
     const px = dvui.windowNaturalScale();
     // The workspace's own content layouts and grids, on its base layer.
     if (space orelse if (app.shownParent()) |_| doc.shown_space else null) |si| if (si < doc.state.model.spaces.items.len) {
-        const on_base = if (layer) |l| l == doc.state.model.spaces.items[si].base_layer else true;
+        const on_base = if (layer) |l| l == doc.state.model.spaces.items[si].baseLayer() else true;
         if (on_base) if (app.placedOf(.{ .space = si })) |pl| canvas_panels.drawPanel(area, .{ .space = si }, pl);
     };
     for (0..doc.state.model.panels.items.len) |pi| {

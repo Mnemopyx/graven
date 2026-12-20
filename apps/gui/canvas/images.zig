@@ -493,7 +493,7 @@ pub fn drawImages(area: dvui.Rect.Physical, space: usize, layer: layout.model.Ob
     const sp = doc.state.model.spaces.items[space].*;
     const px = dvui.windowNaturalScale();
     for (sp.images.items, 0..) |im, ii| {
-        if ((if (doc.state.model.layerOf(space, im.id) == .none) sp.base_layer else doc.state.model.layerOf(space, im.id)) != layer) continue;
+        if ((if (doc.state.model.layerOf(space, im.id) == .none) sp.baseLayer() else doc.state.model.layerOf(space, im.id)) != layer) continue;
         const r = doc.state.view.rect(area, im.box(doc.state.model.posOf(im)));
         const src: dvui.ImageSource = .{ .imageFile = .{ .bytes = im.data, .name = doc.state.model.nameOf(im) } };
         const tex = src.getTexture() catch {

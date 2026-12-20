@@ -182,6 +182,8 @@ pub fn Children(comptime T: type) type {
         capacity: usize = 0,
 
         pub const empty: Self = .{};
+        /// What it holds (marks a `Children` list).
+        pub const Elem = T;
         pub const Slice = []*T;
         pub const File = []const RefOf(T);
 

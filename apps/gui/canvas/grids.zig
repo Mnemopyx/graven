@@ -349,7 +349,7 @@ pub fn gridProperties(pi: Parent, gi: usize) !void {
     if (g.sketch.obj != null) app.keyButton(@src(), "edit-its-sketch", 0, .{ .expand = .horizontal, .id_extra = 7 });
     // Its keys' legends as a sheet (theirs and those beside them).
     if (g.instances.items.len > 0) app.keyButton(@src(), "make-a-legend-sheet", 0, .{ .expand = .horizontal, .id_extra = 6 });
-    if (doc.state.model.findGrid(g.link)) |src| {
+    if (doc.state.model.findGrid(layout.model.refId(g.link))) |src| {
         const sg = doc.state.model.gridsIn(src.parent)[src.index];
         app.propText("Follows", "{s} on {s}", .{ doc.state.model.nameOf(sg), doc.state.model.parentName(src.parent) }, 3);
         app.keyButton(@src(), "show-the-grid-it-follows", 0, .{ .expand = .horizontal, .id_extra = 4 });
@@ -357,7 +357,7 @@ pub fn gridProperties(pi: Parent, gi: usize) !void {
     } else {
         var followers: usize = 0;
         for (0..doc.state.model.parentCount()) |k| for (doc.state.model.gridsIn(doc.state.model.parentAt(k))) |o| {
-            if (o.link == g.id) followers += 1;
+            if (layout.model.refId(o.link) == g.id) followers += 1;
         };
         if (followers > 0) app.propText("Followed by", "{d} grids", .{followers}, 3);
     }
@@ -759,7 +759,7 @@ pub const handlers = [_]app.ButtonHandler{
     app.handler("grid.show-the-grid-it-follows", struct {
         fn f(_: i32) void {
             const g = app.contextGrid() orelse return;
-            const link = doc.state.model.gridsIn(g.parent)[g.index].link;
+            const link = layout.model.refId(doc.state.model.gridsIn(g.parent)[g.index].link);
             if (doc.state.model.findGrid(link)) |src| doc.state.context = .{ .grid = .{ .parent = src.parent, .index = src.index } };
         }
     }.f),

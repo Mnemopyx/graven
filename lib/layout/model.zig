@@ -2160,7 +2160,7 @@ pub const Space = struct {
     layers: space_list_.Children(Layer) = .empty,
     /// The layer an object with no layer of its own (`.none`) is on; the
     /// space's loose objects are on it.
-    base_layer: ObjectId = .none,
+    base_layer: space_list_.RefOf(Layer) = .{},
     /// Raster images placed in it.
     images: std.ArrayList(Image) = .empty,
     /// Figures placed in it, each with its own boundary.
@@ -2208,9 +2208,14 @@ pub const Space = struct {
         return sp.home.obj != null or sp.galley.obj != null;
     }
 
+    /// The base layer's ID.
+    pub fn baseLayer(sp: Space) ObjectId {
+        return refId(sp.base_layer);
+    }
+
     /// The index of layer `id` (`.none` meaning the base layer).
     pub fn layerIndex(sp: Space, id: ObjectId) ?usize {
-        const want = if (id == .none) sp.base_layer else id;
+        const want = if (id == .none) sp.baseLayer() else id;
         for (sp.layers.items, 0..) |l, i| if (l.id == want) return i;
         return null;
     }
@@ -3334,7 +3339,7 @@ pub const Grid = struct {
     origin: geom.Point,
     shape: GridShape,
     /// The grid whose shape it takes, if any.
-    link: ObjectId = .none,
+    link: space_list_.RefOf(Grid) = .{},
     /// An array: the sketch whose geometry gives its points (the middles of
     /// its cells), and that geometry's parts by ID. Its origin and spacing
     /// come from that sketch as solved, where its first view in the space
@@ -5261,7 +5266,7 @@ pub const Model = struct {
 
     fn layerFor(sp: *const Space, uid: ?CoreId) ObjectId {
         const u = uid orelse return .none;
-        for (sp.layers.items) |l| if (l.id == u) return if (l.id == sp.base_layer) .none else l.id;
+        for (sp.layers.items) |l| if (l.id == u) return if (l.id == sp.baseLayer()) .none else l.id;
         return .none;
     }
 
@@ -6678,7 +6683,8 @@ pub const Model = struct {
         const id = m.newId();
         try m.spaces.items[space].layers.append(m.a(), .{ .id = id });
         try m.nameItem(m.spaces.items[space].layers.items[m.spaces.items[space].layers.items.len - 1], "Layer1");
-        m.spaces.items[space].base_layer = id;
+        const ls = m.spaces.items[space].layers.items;
+        m.spaces.items[space].base_layer = space_list_.refTo(Layer, ls[ls.len - 1]);
     }
 
     /// Adds a layer at the top of space `space`'s stack; returns its index.
@@ -6722,7 +6728,7 @@ pub const Model = struct {
     /// base layer).
     pub fn layerLookOf(m: *const Model, space: usize, id: ObjectId) LayerLook {
         const sp = m.spaces.items[space];
-        const want = if (id == .none) sp.base_layer else id;
+        const want = if (id == .none) sp.baseLayer() else id;
         const i = sp.layerIndex(want) orelse return .{};
         return m.layerLook(space, i);
     }
@@ -6759,7 +6765,7 @@ pub const Model = struct {
     pub fn layerUsed(m: *const Model, space: usize, index: usize) bool {
         const sp = m.spaces.items[space];
         const id = sp.layers.items[index].id;
-        const base = id == sp.base_layer;
+        const base = id == sp.baseLayer();
         // Content layouts and grids set on the workspace are on its base
         // layer.
         if (base and (sp.regions.items.len > 0 or sp.grids.items.len > 0)) return true;
@@ -6777,7 +6783,7 @@ pub const Model = struct {
         // history may not have brought the store up to date).
         _ = try m.giveIds();
         try m.syncLogic();
-        if (sp.layers.items[index].id == sp.base_layer or m.layerUsed(space, index)) return error.NoRoom;
+        if (sp.layers.items[index].id == sp.baseLayer() or m.layerUsed(space, index)) return error.NoRoom;
         _ = sp.layers.orderedRemove(index);
         m.revision += 1;
     }
@@ -7978,8 +7984,8 @@ pub const Model = struct {
         }
         if (m.arrayLayout(parent, gi)) |al| return al.shape;
         const g = m.gridsIn(parent)[gi];
-        if (g.link != .none and hops < 16) {
-            if (m.findGrid(g.link)) |at| return m.gridShapeFrom(at.parent, at.index, hops + 1);
+        if (g.link.obj != null and hops < 16) {
+            if (m.findGrid(refId(g.link))) |at| return m.gridShapeFrom(at.parent, at.index, hops + 1);
         }
         return g.shape;
     }
@@ -8777,7 +8783,7 @@ pub const Model = struct {
     pub fn addLinkedGrid(m: *Model, parent: Parent, origin: geom.Point, source: ObjectId) Error!usize {
         const at = m.findGrid(source) orelse return error.NoSuchObject;
         const gi = try m.addGrid(parent, origin, m.gridShape(at.parent, at.index));
-        m.gridsIn(parent)[gi].link = source;
+        m.gridsIn(parent)[gi].link = space_list_.refTo(Grid, m.gridsIn(at.parent)[at.index]);
         return gi;
     }
 
@@ -8828,18 +8834,18 @@ pub const Model = struct {
         }
         const g = m.gridsIn(parent)[gi];
         g.shape = shape;
-        g.link = .none;
+        g.link = .{};
         m.revision += 1;
     }
 
     /// Whether grid `g` follows grid `id`, directly or through others.
     fn follows(m: *const Model, g: Grid, id: ObjectId) bool {
-        var link = g.link;
+        var link = refId(g.link);
         var hops: usize = 0;
         while (link != .none and hops < 16) : (hops += 1) {
             if (link == id) return true;
             const at = m.findGrid(link) orelse return false;
-            link = m.gridsIn(at.parent)[at.index].link;
+            link = refId(m.gridsIn(at.parent)[at.index].link);
         }
         return false;
     }
@@ -8864,9 +8870,9 @@ pub const Model = struct {
         if (!m.hasParent(parent) or gi >= m.gridsIn(parent).len) return error.NoSuchItem;
         const id = m.gridsIn(parent)[gi].id;
         const shape = m.gridShape(parent, gi);
-        for (m.panels.items) |p| for (p.grids.items) |g| if (g.link == id) {
+        for (m.panels.items) |p| for (p.grids.items) |g| if (refId(g.link) == id) {
             g.shape = shape;
-            g.link = .none;
+            g.link = .{};
         };
         const g = m.gridList(parent).orderedRemove(gi);
         for (g.instances.items) |inst| m.tile(refId(inst.tile)).removed = true;
@@ -9776,10 +9782,10 @@ pub const Model = struct {
         const at = m.gridInstanceOf(t) orelse return;
         const g = m.gridsIn(at.parent)[at.grid];
         const inst = g.instances.items[at.index];
-        const root = if (g.link != .none) g.link else g.id;
+        const root = if (g.link.obj != null) refId(g.link) else g.id;
         for (0..m.parentCount()) |pk| for (m.gridsIn(m.parentAt(pk))) |h| {
             if (h.id == g.id) continue;
-            const hroot = if (h.link != .none) h.link else h.id;
+            const hroot = if (h.link.obj != null) refId(h.link) else h.id;
             if (hroot != root) continue;
             for (h.instances.items) |hi| if (hi.col == inst.col and hi.row == inst.row and m.tileIndex(refId(hi.tile)) != null and !m.tileConst(refId(hi.tile)).removed) {
                 const hole = for (h.stamps.items) |st| {
@@ -13340,9 +13346,9 @@ pub const Model = struct {
         };
         for (p.tiles.items) |pt| m.tile(refId(pt.tile)).removed = true;
         // Grids elsewhere following one of its own keep its shape.
-        for (p.grids.items) |gone| for (m.panels.items) |q| for (q.grids.items) |g| if (g.link == gone.id) {
+        for (p.grids.items) |gone| for (m.panels.items) |q| for (q.grids.items) |g| if (refId(g.link) == gone.id) {
             g.shape = gone.shape;
-            g.link = .none;
+            g.link = .{};
         };
         m.revision += 1;
     }
@@ -18697,7 +18703,7 @@ test "layers: a background image under a panel, and blending on an engrave layer
     const sp = m.spaces.items[0];
     // Every space starts with one layer, its base.
     try std.testing.expectEqual(1, sp.layers.items.len);
-    try std.testing.expectEqual(sp.base_layer, sp.layers.items[0].id);
+    try std.testing.expectEqual(sp.baseLayer(), sp.layers.items[0].id);
     // A background layer, moved under the base layer, half opaque.
     var buf: [32]u8 = undefined;
     const bg = try m.addLayer(0, m.nextLayerName(0, &buf));

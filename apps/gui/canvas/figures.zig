@@ -266,7 +266,7 @@ pub fn drawFigurePlaces(area: dvui.Rect.Physical, space: usize, layer: layout.mo
     const sp = doc.state.model.spaces.items[space].*;
     const px = dvui.windowNaturalScale();
     for (sp.figure_places.items, 0..) |fp, k| {
-        if ((if (doc.state.model.layerOf(space, fp.id) == .none) sp.base_layer else doc.state.model.layerOf(space, fp.id)) != layer) continue;
+        if ((if (doc.state.model.layerOf(space, fp.id) == .none) sp.baseLayer() else doc.state.model.layerOf(space, fp.id)) != layer) continue;
         if (doc.state.model.figureIndex(layout.model.refId(fp.figure))) |fi| {
             drawFigureInk(area, fi, fp.inkBox(doc.state.model.posOf(fp)), 1);
         } else {
