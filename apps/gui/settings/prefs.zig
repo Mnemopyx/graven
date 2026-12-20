@@ -11,6 +11,7 @@ const canvas_navigate = @import("../canvas/navigate.zig");
 const accepted = @import("../fields.zig");
 const flow_view = @import("../flow/view.zig");
 const flow_props = @import("../flow/props.zig");
+const settings_file = @import("../settings.zig");
 
 pub fn general() void {
     controls.heading("New work", 1);
@@ -18,6 +19,27 @@ pub fn general() void {
         const names = [_][]const u8{ "Millimetres", "Inches", "Mils (thousandths of an inch)" };
         if (controls.choice(layout.model.Units, "Units for new parts", &app.last_units, &names, 2)) app.tell("New parts start in the units chosen. ");
         controls.note("A part keeps its own units; this is what a new one starts in.", 3);
+    }
+    // The length units the unit pop-ups offer (Mnemopyx, 2026-12-20). A
+    // unit typed in a field is kept whether or not it is listed.
+    {
+        controls.heading("Length units offered", 30);
+        const saved = app.pushGroup("settings.length-units");
+        defer app.popGroup(saved);
+        var changed = false;
+        for (&accepted.length_choices, 0..) |*c, k| {
+            if (app.tcheckbox(@src(), &c.on, c.label, .{ .id_extra = 31 + k, .margin = .{ .x = controls.indent(), .y = 2 } })) changed = true;
+        }
+        if (changed) if (app.prefs_store) |*ps| {
+            const a = dvui.currentWindow().arena();
+            const names = accepted.lengthChoiceNames(a) catch &.{};
+            if (a.alloc(settings_file.Value, names.len)) |vals| {
+                for (names, 0..) |nm, i| vals[i] = .{ .string = nm };
+                ps.put("units.lengths", .{ .array = vals }, .shared);
+                if (ps.save(dvui.io)) |msg| app.tell(msg);
+            } else |_| {}
+        };
+        controls.note("The units each length's pop-up offers. Any unit can still be typed, and a value keeps the unit it was given.", 50);
     }
     // The flow editor's preferences (Mnemopyx, 2026-12-17: preferences
     // live in Settings, not in a flow's Properties).

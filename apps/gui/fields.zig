@@ -434,11 +434,10 @@ pub fn measureField(src: std.builtin.SourceLocation, comptime M: type, value: M,
     if (mid) |id| {
         // The units of its kind a pop-up offers, then one it holds that
         // the list lacks (typed: "1 yd", "2 hh").
-        const length_units = [_]gunits.Unit{ gunits.mm, gunits.cm, gunits.m, gunits.um, gunits.inch, gunits.ft, gunits.mil, gunits.pt, gunits.pc };
         const angle_units = [_]gunits.Unit{ gunits.deg, gunits.rad, gunits.mrad };
         var listed: [16]gunits.Unit = undefined;
         const offered: []const gunits.Unit = switch (M.interface) {
-            .length => &length_units,
+            .length => lengthsOffered(&listed),
             .angle => &angle_units,
             else => gunits.unitsOf(M.interface, &listed),
         };
@@ -493,6 +492,54 @@ pub fn measureField(src: std.builtin.SourceLocation, comptime M: type, value: M,
 }
 
 /// A length's field (`measureField` for `Length`).
+/// A length unit the unit pop-ups may offer, and whether they do
+/// (Mnemopyx 2026-12-20: chosen in Settings, General, by checkboxes;
+/// preference `units.lengths`, the units' names).
+pub const LengthChoice = struct { unit: gunits.Unit, label: []const u8, on: bool };
+
+pub var length_choices = [_]LengthChoice{
+    .{ .unit = gunits.mm, .label = "Millimetres, mm", .on = true },
+    .{ .unit = gunits.cm, .label = "Centimetres, cm", .on = true },
+    .{ .unit = gunits.m, .label = "Metres, m", .on = true },
+    .{ .unit = gunits.km, .label = "Kilometres, km", .on = false },
+    .{ .unit = gunits.um, .label = "Micrometres, µm", .on = true },
+    .{ .unit = gunits.inch, .label = "Inches, in", .on = true },
+    .{ .unit = gunits.ft, .label = "Feet, ft", .on = true },
+    .{ .unit = gunits.yd, .label = "Yards, yd", .on = false },
+    .{ .unit = gunits.mi, .label = "Miles, mi", .on = false },
+    .{ .unit = gunits.mil, .label = "Mils, mil", .on = true },
+    .{ .unit = gunits.uin, .label = "Microinches, µin", .on = false },
+    .{ .unit = gunits.pt, .label = "Points, pt", .on = true },
+    .{ .unit = gunits.pc, .label = "Picas, pc", .on = true },
+};
+
+/// The length units the pop-ups offer, in the order above.
+fn lengthsOffered(buf: []gunits.Unit) []const gunits.Unit {
+    var n: usize = 0;
+    for (length_choices) |c| if (c.on and n < buf.len) {
+        buf[n] = c.unit;
+        n += 1;
+    };
+    return buf[0..n];
+}
+
+/// The choices as their units' names (the preference's value).
+pub fn lengthChoiceNames(a: std.mem.Allocator) ![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    for (length_choices) |c| if (c.on) try out.append(a, c.unit.def().name);
+    return out.items;
+}
+
+/// Sets the choices from the units' names (the preference read).
+pub fn setLengthChoices(names: []const []const u8) void {
+    for (&length_choices) |*c| {
+        c.on = false;
+        for (names) |nm| if (std.mem.eql(u8, nm, c.unit.def().name)) {
+            c.on = true;
+        };
+    }
+}
+
 pub fn lengthField(src: std.builtin.SourceLocation, value: gunits.Length, min_mm: f64, max_mm: f64, opts: dvui.Options) ?gunits.Length {
     return measureField(src, gunits.Length, value, min_mm, max_mm, opts);
 }
