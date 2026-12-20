@@ -320,6 +320,10 @@ fn menu() ?dvui.App.Result {
             m.close();
             app.askForFile(.import_model);
         };
+        if (!app.canvas_prompt) if (app.tmenuE(@src(), "menu.file.import-program", null, .{}, .{ .expand = .horizontal }) != null) {
+            m.close();
+            app.askForFile(.import_program);
+        };
         if (!app.canvas_prompt) if (app.tmenuE(@src(), "menu.file.export-legend-sheet", null, .{}, .{ .expand = .horizontal }) != null) {
             m.close();
             if (sheet_view.sheetToExport() == null) {
