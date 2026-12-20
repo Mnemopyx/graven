@@ -151,6 +151,7 @@ pub fn ItemClassOf(comptime T: type) ?type {
 pub const child_classes = .{
     ItemClass(model.Stamp, "Stamp"),
     ItemClass(model.Grid, "Grid"),
+    ItemClass(model.TileRegion, "Track"),
 };
 
 /// The child class whose data is `T`, if one's is.
@@ -177,6 +178,7 @@ pub fn Children(comptime T: type) type {
         capacity: usize = 0,
 
         pub const empty: Self = .{};
+        pub const Slice = []*T;
         pub const File = []const RefOf(T);
 
         fn list(self: Self) std.ArrayList(*T) {
@@ -246,6 +248,12 @@ pub fn Children(comptime T: type) type {
             var l = self.list();
             l.deinit(al);
             self.* = .{};
+        }
+        /// Its items' values, copied into a slice from `al`.
+        pub fn values(self: Self, al: Allocator) Allocator.Error![]T {
+            const out = try al.alloc(T, self.items.len);
+            for (self.items, out) |p, *v| v.* = p.*;
+            return out;
         }
         /// A copy: new objects holding the same values.
         pub fn clone(self: Self, al: Allocator) Allocator.Error!Self {

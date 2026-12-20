@@ -2135,7 +2135,7 @@ pub const Space = struct {
     default_name: bool = false,
     /// Content layouts (tracks and regions) set straight on it, in its
     /// coordinates.
-    regions: std.ArrayList(TileRegion) = .empty,
+    regions: space_list_.Children(TileRegion) = .empty,
     /// Tables set straight on it (plan 4).
     tables: std.ArrayList(CanvasTable) = .empty,
     /// Grids set straight on it.
@@ -3413,7 +3413,7 @@ pub const Panel = struct {
     /// read them in mm); the frame's origin is the bottom-left corner.
     w: measure.Length,
     h: measure.Length,
-    regions: std.ArrayList(TileRegion) = .empty,
+    regions: space_list_.Children(TileRegion) = .empty,
     /// Tables set straight on it (plan 4).
     tables: std.ArrayList(CanvasTable) = .empty,
     /// Line art placed on the panel, drawn over its tracks.
@@ -4826,13 +4826,18 @@ pub const Model = struct {
             try give(gpa, &seen, &sp.id, &gave);
             for (sp.layers.items) |*l| try give(gpa, &seen, &l.id, &gave);
             inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
-                if (comptime isItemList(ftype)) for (@field(sp, fname).items) |*it| try give(gpa, &seen, &it.id, &gave);
+                if (comptime isItemList(ftype)) {
+                    for (@field(sp, fname).items) |*it_| {
+                    const it = elemPtr(it_);
+                    try give(gpa, &seen, &it.id, &gave);
+                }
+                }
             }
         }
         for (m.panels.items) |pn| {
             try give(gpa, &seen, &pn.id, &gave);
             // Tracks in panels: flows know them by it (`Flow.order`).
-            for (pn.regions.items) |*r| try give(gpa, &seen, &r.id, &gave);
+            for (pn.regions.items) |r| try give(gpa, &seen, &r.id, &gave);
             for (pn.tables.items) |*t| try give(gpa, &seen, &t.id, &gave);
             for (pn.grids.items) |g| try give(gpa, &seen, &g.id, &gave);
         }
@@ -4896,7 +4901,8 @@ pub const Model = struct {
             inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
                 if (comptime isItemList(ftype)) {
                     const kind = comptime @field(LogicKind, fname);
-                    for (@field(sp, fname).items) |*it| {
+                    for (@field(sp, fname).items) |*it_| {
+                        const it = elemPtr(it_);
                         try present.put(gpa, it.id, {});
                         try m.placeInLogic(sp, it.id, kind);
                     }
@@ -5002,16 +5008,19 @@ pub const Model = struct {
         for (m.spaces.items) |sp| {
             inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
                 if (comptime isItemList(ftype)) {
-                    const T = @typeInfo(@FieldType(ftype, "items")).pointer.child;
+                    const T = ElemOf(@typeInfo(@FieldType(ftype, "items")).pointer.child);
                     if (comptime @hasDecl(T, "placed_on_core")) {
-                        for (@field(sp, fname).items) |*it| try f(ctx, it.id);
+                        for (@field(sp, fname).items) |*it_| {
+                    const it = elemPtr(it_);
+                    try f(ctx, it.id);
+                }
                     }
                 }
             }
         }
         for (m.panels.items) |pn| {
             try f(ctx, pn.id);
-            for (pn.regions.items) |*r| try f(ctx, r.id);
+            for (pn.regions.items) |r| try f(ctx, r.id);
         }
     }
 
@@ -5106,12 +5115,17 @@ pub const Model = struct {
             try one(ctx, sp);
             for (sp.layers.items) |*l| try one(ctx, l);
             inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
-                if (comptime isItemList(ftype)) for (@field(sp, fname).items) |*it| try one(ctx, it);
+                if (comptime isItemList(ftype)) {
+                    for (@field(sp, fname).items) |*it_| {
+                    const it = elemPtr(it_);
+                    try one(ctx, it);
+                }
+                }
             }
         }
         for (m.panels.items) |pn| {
             try one(ctx, pn);
-            for (pn.regions.items) |*r| try one(ctx, r);
+            for (pn.regions.items) |r| try one(ctx, r);
             for (pn.tables.items) |*t| try one(ctx, t);
             for (pn.grids.items) |g| try one(ctx, g);
         }
@@ -5226,7 +5240,10 @@ pub const Model = struct {
         for (m.spaces.items, 0..) |sp, si| {
             inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
                 if (comptime isItemList(ftype)) {
-                    for (@field(sp, fname).items) |*it| try m.logic.fallback.put(al, it.id, .{ .extent = m.extentIn(si, it) });
+                    for (@field(sp, fname).items) |*it_| {
+                    const it = elemPtr(it_);
+                    try m.logic.fallback.put(al, it.id, .{ .extent = m.extentIn(si, it) });
+                }
                 }
             }
         }
@@ -5337,7 +5354,10 @@ pub const Model = struct {
         for (m.spaces.items) |sp| {
             inline for (@typeInfo(Space).@"struct".field_names, @typeInfo(Space).@"struct".field_types) |fname, ftype| {
                 if (comptime isItemList(ftype)) {
-                    for (@field(sp, fname).items) |*it| any = m.applyPendingMove(it) or any;
+                    for (@field(sp, fname).items) |*it_| {
+                    const it = elemPtr(it_);
+                    any = m.applyPendingMove(it) or any;
+                }
                 }
             }
         }
@@ -5379,8 +5399,20 @@ pub const Model = struct {
 
     fn isItemList(comptime T: type) bool {
         if (@typeInfo(T) != .@"struct" or !@hasField(T, "items") or !@hasField(T, "capacity")) return false;
-        const It = @typeInfo(@FieldType(T, "items")).pointer.child;
+        const It = ElemOf(@typeInfo(@FieldType(T, "items")).pointer.child);
         return It != Layer and @typeInfo(It) == .@"struct" and @hasField(It, "id");
+    }
+
+    /// A list's element type: `T` for an `ArrayList(T)`, and for a
+    /// `Children(T)` (whose items are `*T`) too.
+    fn ElemOf(comptime I: type) type {
+        return if (@typeInfo(I) == .pointer and @typeInfo(I).pointer.size == .one) @typeInfo(I).pointer.child else I;
+    }
+
+    /// A pointer to the element `slot` (a list's item slot) holds, or is.
+    fn elemPtr(slot: anytype) *ElemOf(@typeInfo(@TypeOf(slot)).pointer.child) {
+        const I = @typeInfo(@TypeOf(slot)).pointer.child;
+        return if (comptime @typeInfo(I) == .pointer and @typeInfo(I).pointer.size == .one) slot.* else slot;
     }
 
     pub fn newId(m: *Model) ObjectId {
@@ -5394,7 +5426,7 @@ pub const Model = struct {
     }
 
     /// The content layouts (tracks and regions) in `parent`.
-    pub fn regionsIn(m: *const Model, parent: Parent) []TileRegion {
+    pub fn regionsIn(m: *const Model, parent: Parent) []*TileRegion {
         return switch (parent) {
             .space => |i| m.spaces.items[i].regions.items,
             .panel => |i| m.panels.items[i].regions.items,
@@ -5469,7 +5501,7 @@ pub const Model = struct {
     }
 
     /// The list of `parent`'s content layouts, to add to or take from.
-    pub fn regionList(m: *Model, parent: Parent) *std.ArrayList(TileRegion) {
+    pub fn regionList(m: *Model, parent: Parent) *space_list_.Children(TileRegion) {
         return switch (parent) {
             .space => |i| &m.spaces.items[i].regions,
             .panel => |i| &m.panels.items[i].regions,
@@ -6234,7 +6266,7 @@ pub const Model = struct {
             .art => return error.NoRoom,
             .region => |l| {
                 const src = m.regionList(l.parent);
-                const item = if (copy) try m.copyRegion(src.items[l.index]) else src.orderedRemove(l.index);
+                const item = if (copy) try m.copyRegion(src.items[l.index].*) else src.orderedRemove(l.index);
                 try m.spaces.items[dest].regions.append(m.a(), item);
                 try pairs.append(m.a(), .{ id, item.id });
                 return item.id;
@@ -6319,7 +6351,7 @@ pub const Model = struct {
         // the copy its own and copies them over.
         c.regions = .empty;
         c.art = .empty;
-        for (p.regions.items) |r| try c.regions.append(m.a(), try m.copyRegion(r));
+        for (p.regions.items) |r| try c.regions.append(m.a(), try m.copyRegion(r.*));
         // Its flows, among the copies: the copies of a flow's tracks on
         // the panel run through the flow of the first of them, in order.
         for (p.regions.items, 0..) |r, k| {
@@ -8310,7 +8342,7 @@ pub const Model = struct {
             .length = length / pitch,
             .pitch = pitch,
         });
-        const region = &m.regionsIn(parent)[r];
+        const region = m.regionsIn(parent)[r];
         region.alignment = if (lead.right) .start else .end;
         const rid = region.id;
         // The caption is the sketch's: each use shows it.
@@ -9693,7 +9725,7 @@ pub const Model = struct {
 
     /// The track (anywhere) whose ID is `id`.
     fn regionWithId(m: *Model, id: ObjectId) ?*TileRegion {
-        for (0..m.parentCount()) |k| for (m.regionsIn(m.parentAt(k))) |*r| if (r.id == id) return r;
+        for (0..m.parentCount()) |k| for (m.regionsIn(m.parentAt(k))) |r| if (r.id == id) return r;
         return null;
     }
 
@@ -9746,7 +9778,7 @@ pub const Model = struct {
         const sc = m.captionWithId(id) orelse return error.NoSuchObject;
         const owned = try m.a().dupe(u8, name);
         sc.name = owned;
-        for (0..m.parentCount()) |k| for (m.regionsIn(m.parentAt(k))) |*r| {
+        for (0..m.parentCount()) |k| for (m.regionsIn(m.parentAt(k))) |r| {
             if (r.caption == id) try m.setName(r.id, owned);
         };
         m.revision += 1;
@@ -9775,12 +9807,12 @@ pub const Model = struct {
                     var name_buf: [32]u8 = undefined;
                     const name = m.freshName(&name_buf, m.containerOf(parent), "Caption");
                     const k = try m.addTracks(parent, .{ .name = name, .origin = origin, .kind = .track, .style = refId(sc.style), .count = 1, .length = sc.length / sc.pitch, .pitch = sc.pitch });
-                    const r = &m.regionsIn(parent)[k];
+                    const r = m.regionsIn(parent)[k];
                     r.caption = sc.id;
                     r.alignment = if (sc.right) .start else .end;
                     break :blk k;
                 };
-                const r = &m.regionsIn(parent)[ri];
+                const r = m.regionsIn(parent)[ri];
                 if (m.posOf(r).x != origin.x or m.posOf(r).y != origin.y) try m.setPlace(r.id, origin);
                 // Its text: the base track's (text and breaks; no tiles),
                 // unless edited here, which makes it its own; emptied, it
@@ -9970,13 +10002,13 @@ pub const Model = struct {
                         var name_buf: [32]u8 = undefined;
                         const name = m.freshName(&name_buf, m.containerOf(u.parent), "Label");
                         const x = try m.addTracks(u.parent, .{ .name = name, .origin = origin, .kind = .track, .style = refId(d.style), .count = 1, .length = d.length / d.pitch, .pitch = d.pitch });
-                        const r = &m.regionsIn(u.parent)[x];
+                        const r = m.regionsIn(u.parent)[x];
                         r.dial = d.id;
                         r.dial_tick = k;
                         r.alignment = .centre;
                         break :blk x;
                     };
-                    const r = &m.regionsIn(u.parent)[ri];
+                    const r = m.regionsIn(u.parent)[ri];
                     if (m.posOf(r).x != origin.x or m.posOf(r).y != origin.y or r.turn != spot.turn) {
                         try m.setPlace(r.id, origin);
                         r.turn = spot.turn;
@@ -11223,7 +11255,7 @@ pub const Model = struct {
     /// The track a text sheet's row linked to `link` writes: that track,
     /// or the base of the caption `link` (not one of its copies).
     fn textHolder(m: *Model, link: ObjectId) ?ObjectId {
-        for (0..m.parentCount()) |k| for (m.regionsIn(m.parentAt(k))) |*r| {
+        for (0..m.parentCount()) |k| for (m.regionsIn(m.parentAt(k))) |r| {
             if (r.dial != .none) continue;
             if (r.id == link or (r.caption == link and !m.isCaptionCopy(r))) return r.id;
         };
@@ -11916,7 +11948,7 @@ pub const Model = struct {
             switch (b.target) {
                 .field => |fl| {
                     const tr = m.trackById(fl.object);
-                    const r: ?*TileRegion = if (tr) |t| &m.regionsIn(t.parent)[t.region] else null;
+                    const r: ?*TileRegion = if (tr) |t| m.regionsIn(t.parent)[t.region] else null;
                     const field = if (r) |x| x.sizeField(fl.name) else null;
                     if (field == null) {
                         _ = m.bindings.orderedRemove(k);
@@ -11966,7 +11998,7 @@ pub const Model = struct {
                         dropped += 1;
                         continue;
                     };
-                    const r = &m.regionsIn(tr.parent)[tr.region];
+                    const r = m.regionsIn(tr.parent)[tr.region];
                     const al = m.arena.child_allocator;
                     if (m.flowIndex(refId(r.flow))) |fi| if (try m.boundText(al, k + dropped, null)) |text| {
                         defer al.free(text);
@@ -13120,7 +13152,7 @@ pub const Model = struct {
         for (p.regions.items) |r| {
             const ro = m.posOf(r);
             try m.setPlace(r.id, .{ .x = ro.x + d.x, .y = ro.y + d.y });
-            try dst.regions.append(m.a(), r);
+            try dst.regions.append(m.a(), r.*);
         }
         if (took != .none) m.replaceMember(p.id, took) else m.forget(p.id);
         _ = m.panels.orderedRemove(panel);
@@ -13298,7 +13330,7 @@ pub const Model = struct {
             if (m.bindingOf(target) != null) continue;
             const text = try std.fmt.allocPrint(m.a(), "={d}*u", .{v});
             const t = m.trackById(id) orelse continue;
-            const r = &m.regionsIn(t.parent)[t.region];
+            const r = m.regionsIn(t.parent)[t.region];
             r.markBound(name, true);
             // As it is now: a change to it before the formula runs wins.
             _ = try m.adopt("bindings", .{ .id = m.newId(), .target = target, .formula = .{ .source = text }, .applied = measure.mmOf(r.sizeField(name).?.*) });
@@ -13335,7 +13367,7 @@ pub const Model = struct {
     pub fn upgradeTracks(m: *Model) Error!void {
         for (0..m.parentCount()) |i| {
             const parent = m.parentAt(i);
-            for (m.regionsIn(parent)) |*r| if (r.upgrade_u) |sizes| {
+            for (m.regionsIn(parent)) |r| if (r.upgrade_u) |sizes| {
                 r.upgrade_u = null;
                 if (r.ring != null or r.style.obj != null) continue;
                 try m.bindTrackInU(r.id, sizes);
@@ -13350,7 +13382,7 @@ pub const Model = struct {
     pub fn addClosedTrack(m: *Model, parent: Parent, name: []const u8, origin: geom.Point, w: f64, h: f64, prototype: ?PrototypeId, ring: Ring) Error!usize {
         if (!(ring.depth > 0) or ring.depth * 2 >= @min(w, h) and ring.shape != .path) return error.BadSize;
         const ri = try m.addRegion(parent, name, .{ .length = measure.mm(w), .depth = measure.mm(h), .u = measure.mm(1), .kind = .track, .prototype = if (prototype) |id| m.protoRef(id) else .{} }, origin);
-        const r = &m.regionsIn(parent)[ri];
+        const r = m.regionsIn(parent)[ri];
         // Sized in mm: no formulas in u.
         m.unbindTrackSizes(r);
         // addRegion makes a track one line thick; a ring keeps its area.
@@ -13449,7 +13481,7 @@ pub const Model = struct {
     pub fn setOrientation(m: *Model, parent: Parent, region: usize, direction: f64, rotation: f64) Error!void {
         if (!m.hasParent(parent) or region >= m.regionsIn(parent).len) return error.NoSuchRow;
         if (!std.math.isFinite(direction) or !std.math.isFinite(rotation)) return error.BadSize;
-        const r = &m.regionsIn(parent)[region];
+        const r = m.regionsIn(parent)[region];
         const before = r.major();
         var next = r.*;
         next.direction = direction;
@@ -13489,7 +13521,7 @@ pub const Model = struct {
         for (origins, 0..) |o, k| {
             const name = m.freshName(&name_buf, m.containerOf(parent), stem);
             if (k == 0) {
-                const r = &m.regionsIn(parent)[region];
+                const r = m.regionsIn(parent)[region];
                 r.kind = .track;
                 try m.setName(r.id, name);
                 try m.setPlace(r.id, o);
@@ -13498,7 +13530,7 @@ pub const Model = struct {
                 continue;
             }
             const t = m.regionsIn(parent)[region];
-            const ri = try m.addRegion(parent, name, t, o);
+            const ri = try m.addRegion(parent, name, t.*, o);
             // Its own flow, made for it, gives way to the region's.
             const own = m.regionsIn(parent)[ri].flow;
             pos += 1;
@@ -13971,7 +14003,7 @@ pub const Model = struct {
             else => {},
         };
         const al = m.arena.child_allocator;
-        const regions = try al.dupe(TileRegion, m.spaces.items[li].regions.items);
+        const regions = try m.spaces.items[li].regions.values(al);
         defer al.free(regions);
         for (regions) |r| {
             const ri = try m.addRegion(parent, m.nameOf(r), r, m.posOf(r));
@@ -14090,7 +14122,7 @@ pub const Model = struct {
         try m.addBaseLayer(sid);
         const ri = try m.addTracks(.{ .space = sid }, .{ .name = "Galley", .origin = .{ .x = 0, .y = 0 }, .kind = .region, .style = style, .count = 400, .length = galley_width / pitch, .pitch = pitch });
         // Not a flow of its own: a reading of this one.
-        const r = &m.spaces.items[sid].regions.items[ri];
+        const r = m.spaces.items[sid].regions.items[ri];
         const made = r.flow;
         r.flow = m.refFor(Flow, id);
         if (m.flowIndex(refId(made))) |mi| _ = m.flows.orderedRemove(mi);
@@ -14142,7 +14174,7 @@ pub const Model = struct {
         if (f.trackCount() <= 1 and f.items.items.len == 0) return error.BadJoin;
         const fi = m.trackFlowIndex(parent, region).?;
         m.flowRemoveTrack(fi, m.flowPosition(parent, region).?);
-        const r = &m.regionsIn(parent)[region];
+        const r = m.regionsIn(parent)[region];
         const ni = try m.newFlow(m.nameOf(r), r.id);
         m.flows.items[ni].indent = m.flows.items[fi].indent;
         m.regionsIn(parent)[region].flow = space_list_.refTo(Flow, m.flows.items[ni]);
@@ -14739,7 +14771,7 @@ pub const Model = struct {
                 m.revision += 1;
                 return;
             }
-            for (p.regions.items) |*r| if (r.id == id) {
+            for (p.regions.items) |r| if (r.id == id) {
                 r.holds = at;
                 m.revision += 1;
                 return;
@@ -16122,7 +16154,7 @@ pub const Model = struct {
         // Its tracks take it for new runs.
         var track_it6 = f.trackIds();
         while (track_it6.next()) |tid| if (m.trackById(tid)) |tr| {
-            const rg = &m.regionsIn(tr.parent)[tr.region];
+            const rg = m.regionsIn(tr.parent)[tr.region];
             if (rg.style.obj != null) rg.style = m.refFor(TextStyle, text);
         };
         f.paragraph_default = m.refFor(ParagraphStyle, paragraph orelse .none);
@@ -16366,7 +16398,7 @@ pub const Model = struct {
     }
 
     fn trackPtr(m: *Model, t: TrackRef) *TileRegion {
-        return &m.regionsIn(t.parent)[t.region];
+        return m.regionsIn(t.parent)[t.region];
     }
 
     /// Joins track `to` after track `from`, on one panel (see
@@ -16429,7 +16461,7 @@ pub const Model = struct {
         const k = m.flowPosition(parent, region).?;
         m.flowRemoveTrack(fi, k);
         const indent = m.flows.items[fi].indent;
-        const r = &m.regionsIn(parent)[region];
+        const r = m.regionsIn(parent)[region];
         const ni = try m.newFlow(m.nameOf(r), r.id);
         m.flows.items[ni].indent = indent;
         m.regionsIn(parent)[region].flow = space_list_.refTo(Flow, m.flows.items[ni]);
@@ -16441,7 +16473,7 @@ pub const Model = struct {
     /// continues to (u).
     pub fn setTrackFlow(m: *Model, parent: Parent, region: usize, alignment: Align, indent: f64, gap: f64) Error!void {
         if (!(indent >= 0) or !(gap >= 0)) return error.BadSize;
-        const r = &m.regionsIn(parent)[region];
+        const r = m.regionsIn(parent)[region];
         r.alignment = alignment;
         r.setGapU(gap);
         m.flowOf(parent, region).indent = indent;
@@ -17111,8 +17143,8 @@ pub const Model = struct {
         if (!m.hasParent(parent)) return error.NoSuchItem;
         const regs = m.regionsIn(parent);
         if (region >= regs.len) return error.NoSuchItem;
-        const r = &regs[region];
-        const was = r.pivotAt(m.posOf(r));
+        const r = regs[region];
+        const was = r.pivotAt(m.posOf(r.*));
         r.pivot = pivot;
         const now = r.pivotAt(m.posOf(r));
         // In the frame the transform acts in: after the track's turn.
@@ -17173,7 +17205,7 @@ pub const Model = struct {
     pub fn setRegionSize(m: *Model, parent: Parent, region: usize, along: f64, across: f64) Error!void {
         if (!m.hasParent(parent) or region >= m.regionsIn(parent).len) return error.NoSuchItem;
         if (!(along > 0) or !(across > 0)) return error.BadSize;
-        const r = &m.regionsIn(parent)[region];
+        const r = m.regionsIn(parent)[region];
         if (r.major() == .row) {
             r.setWU(along);
             r.setHU(across);
@@ -17190,7 +17222,7 @@ pub const Model = struct {
     pub fn setLeading(m: *Model, parent: Parent, region: usize, leading: ?Leading, pitch: f64) Error!void {
         if (!m.hasParent(parent) or region >= m.regionsIn(parent).len) return error.NoSuchItem;
         if (!(pitch > 0.01) or !std.math.isFinite(pitch)) return error.BadSize;
-        const r = &m.regionsIn(parent)[region];
+        const r = m.regionsIn(parent)[region];
         // Its sizes stay in mm: their formulas in u written for the new u.
         r.u = measure.mm(pitch);
         try m.rebaseTrackFormulas(r);
@@ -17200,7 +17232,7 @@ pub const Model = struct {
 
     pub fn setSegmentLength(m: *Model, parent: Parent, region: usize, length: f64) Error!void {
         if (!(length > 0)) return error.BadSize;
-        const r = &m.regionsIn(parent)[region];
+        const r = m.regionsIn(parent)[region];
         if (r.major() == .row) r.setWU(length) else r.setHU(length);
         m.revision += 1;
     }
@@ -17226,7 +17258,7 @@ pub const Model = struct {
     /// from its region's origin. Returns its ID.
     pub fn addControlPoint(m: *Model, parent: Parent, region: usize, along: f64, across: f64) Error!ObjectId {
         if (!std.math.isFinite(along) or !std.math.isFinite(across) or across < 0) return error.BadSize;
-        const r = &m.regionsIn(parent)[region];
+        const r = m.regionsIn(parent)[region];
         const id = m.newId();
         try r.path.append(m.a(), .{ .id = id, .along = along, .across = across });
         m.revision += 1;
@@ -17238,7 +17270,7 @@ pub const Model = struct {
     /// made there and moved. The segments after it follow the new shape.
     pub fn bendPath(m: *Model, parent: Parent, region: usize, at_across: f64, along: f64, across: f64) Error!ObjectId {
         if (!std.math.isFinite(along) or !std.math.isFinite(across) or across < 0) return error.BadSize;
-        const r = &m.regionsIn(parent)[region];
+        const r = m.regionsIn(parent)[region];
         for (r.path.items) |*cp| if (@abs(cp.across - at_across) < 1e-6) {
             cp.along = along;
             cp.across = across;
@@ -17249,7 +17281,7 @@ pub const Model = struct {
     }
 
     fn controlPoint(m: *Model, id: ObjectId) ?*ControlPoint {
-        for (m.panels.items) |p| for (p.regions.items) |*r| for (r.path.items) |*cp| if (cp.id == id) return cp;
+        for (m.panels.items) |p| for (p.regions.items) |r| for (r.path.items) |*cp| if (cp.id == id) return cp;
         return null;
     }
 
@@ -17262,7 +17294,7 @@ pub const Model = struct {
     }
 
     pub fn removeControlPoint(m: *Model, id: ObjectId) Error!void {
-        for (m.panels.items) |p| for (p.regions.items) |*r| for (r.path.items, 0..) |cp, k| if (cp.id == id) {
+        for (m.panels.items) |p| for (p.regions.items) |r| for (r.path.items, 0..) |cp, k| if (cp.id == id) {
             _ = r.path.orderedRemove(k);
             m.revision += 1;
             return;
@@ -17347,7 +17379,7 @@ pub const Model = struct {
         // their flows.
         var takes: std.ArrayList(usize) = .empty;
         for (m.regionsIn(parent), 0..) |r, ri| {
-            const b = plainTrackBox(r, m.posOf(r)) orelse continue;
+            const b = plainTrackBox(r.*, m.posOf(r)) orelse continue;
             if (m.trackFlow(parent, ri)) |f| if (f.trackCount() > 1) continue;
             if (within(b, area)) try takes.append(sa, ri);
         }
@@ -17533,7 +17565,7 @@ pub const Model = struct {
                 },
                 .region => |l| {
                     const r = m.regionsIn(l.parent)[l.index];
-                    const b = plainTrackBox(r, m.posOf(r)) orelse return error.WrongKind;
+                    const b = plainTrackBox(r.*, m.posOf(r)) orelse return error.WrongKind;
                     if (m.trackFlow(l.parent, l.index)) |f| if (f.trackCount() > 1) return error.BadJoin;
                     try takes.append(sa, l.index);
                     area = area.join(b);
@@ -17584,7 +17616,7 @@ pub const Model = struct {
         var flows: std.ArrayList(TileFlow) = .empty;
         for (takes) |ri| {
             const r = m.regionsIn(parent)[ri];
-            const b = plainTrackBox(r, m.posOf(r)) orelse continue;
+            const b = plainTrackBox(r.*, m.posOf(r)) orelse continue;
             var tb: [64]u8 = undefined;
             var tname: []const u8 = m.nameOf(r);
             var k: u32 = 2;
@@ -17765,7 +17797,7 @@ pub const Model = struct {
         const i = m.protoIndex(id) orelse return error.NoSuchPrototype;
         if (m.prototypeUses(id) > 0) return error.PrototypeInUse;
         _ = m.prototypes.orderedRemove(i);
-        for (m.panels.items) |panel| for (panel.regions.items) |*r| if (r.prototype.obj != null) {
+        for (m.panels.items) |panel| for (panel.regions.items) |r| if (r.prototype.obj != null) {
             const rp = refId(r.prototype);
             if (rp == id) r.prototype = .{};
         };

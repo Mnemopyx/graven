@@ -2366,7 +2366,7 @@ const max_segments = 4096;
 pub const Path = struct {
     /// The panel's tracks, and the thread's, in order: the flow goes on
     /// into the next once one is full across.
-    regions: []const model.TileRegion,
+    regions: []const *const model.TileRegion,
     thread: []const usize,
     /// Each segment's place in the thread.
     member: std.ArrayList(usize) = .empty,
@@ -2390,7 +2390,7 @@ pub const Path = struct {
         while (p.origins.items.len <= k) {
             const n = p.origins.items.len;
             var at: usize = if (n == 0) 0 else p.member.items[n - 1];
-            var r = &p.regions[p.thread[at]];
+            var r = p.regions[p.thread[at]];
             // One thickness (and the gap, and any paragraph spacing) on
             // across from the one before; along, wherever the path is
             // there. Past a place already taken, on across.
@@ -2399,7 +2399,7 @@ pub const Path = struct {
             // start (a paragraph's spacing does not carry over).
             if (n > 0 and across + 1 > r.crossLength() + 1e-9 and at + 1 < p.thread.len) {
                 at += 1;
-                r = &p.regions[p.thread[at]];
+                r = p.regions[p.thread[at]];
                 across = 0;
             }
             const first_here = n == 0 or at != p.member.items[n - 1];
@@ -2440,14 +2440,14 @@ pub const Path = struct {
         if (!p.more or n == 0 or n < p.origins.items.len) return false;
         const at = p.member.items[n - 1];
         if (at + 1 < p.thread.len) return false;
-        const r = &p.regions[p.thread[at]];
+        const r = p.regions[p.thread[at]];
         const across = p.origins.items[n - 1].across + 1 + r.gapU() + p.lead / r.pitchMm();
         return across + 1 > r.crossLength() + 1e-9;
     }
 
     /// The track segment `seg` lies in.
     pub fn regionOf(p: *const Path, seg: usize) *const model.TileRegion {
-        return &p.regions[p.thread[p.member.items[seg]]];
+        return p.regions[p.thread[p.member.items[seg]]];
     }
 
     /// Where segment `seg`'s track is (its origin), mm.
@@ -2961,7 +2961,11 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
             back_start = synth.items.len;
             try tileRegions(a, m, labels, back_tiles.items, &synth, &synth_at, &synth_items, &synth_owner, &synth_which);
         }
-        const regs: []const model.TileRegion = if (own) m.regionsIn(parent) else synth.items;
+        const regs: []const *const model.TileRegion = if (own) m.regionsIn(parent) else blk: {
+            const ps = try a.alloc(*const model.TileRegion, synth.items.len);
+            for (synth.items, ps) |*x, *p| p.* = x;
+            break :blk ps;
+        };
         // Where each is: a track of the document's on core, one made here
         // for a tile's slot or a table's cell beside it.
         const regs_at: []const Point = if (own) ra: {
@@ -2983,7 +2987,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                 const ring = region.ring.?;
                 var pieces: std.ArrayList(TileId) = .empty;
                 if (m.trackFlow(parent, ri)) |fl| for (fl.items.items) |it| if (it.tileOf()) |pid| try pieces.append(a, pid);
-                const got = try ringSlots(a, region, region_at, pieces.items.len);
+                const got = try ringSlots(a, region.*, region_at, pieces.items.len);
                 if (got.left > 0) try issues.append(a, .{ .kind = .ring_uneven, .region = ri, .amount = @floatFromInt(got.left) });
                 if (got.short) try issues.append(a, .{ .kind = .ring_short, .region = ri });
                 var all: Box = .empty;
@@ -3041,7 +3045,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
             const more: ?model.TrackRef = if (at_k < thread_all.len) thread_all[at_k] else null;
             // The flow is the thread's first track's; where it enters this
             // leg is the start, or what the panel before handed on.
-            const flow_r = if (own) &m.regionsIn(head.parent)[head.region] else &regs[ri];
+            const flow_r: *const model.TileRegion = if (own) m.regionsIn(head.parent)[head.region] else regs[ri];
             // Its content and first paragraph's style: the flow's (a tile's
             // face track: the tile's content there).
             const flow_items: []const model.Item = if (own) try readingItems(a, m, head.parent, head.region) else synth_items.items[ri];
@@ -3074,7 +3078,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
             // (`ParaMemo`), each a block piece laid line by line.
             const plain = own and rows and thread.len == 1 and more == null and keepouts.items.len == 0 and entry != null and !entry.?.soft and entry.?.segment == 0 and entry.?.piece == 0;
             if (plain) ParaMemo.begin(labels);
-            const leg_cap = trackCap(m, labels, region);
+            const leg_cap = trackCap(m, labels, region.*);
             var block_at: std.ArrayList(struct { piece: usize, pm: *ParaMemo }) = .empty;
             var paras: std.ArrayList(ParaStart) = .empty;
             var skip_to: usize = 0;
@@ -3215,7 +3219,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
             const stretch = try a.alloc(bool, items.len);
             for (stretch, 0..) |*st, k| st.* = isSpace(cuts.items, k);
             const extra = try a.alloc(f64, items.len);
-            const flow: Flow = .{ .m = m, .region = flow_r, .rows = rows, .length = length, .ri = ri, .items = items, .segs_of = segs_of, .spans = spans, .dropped = dropped, .dup = dup, .keepouts = if (own) keepouts.items else label_keepouts.items, .stretch = stretch, .extra = extra, .cap = trackCap(m, labels, region) };
+            const flow: Flow = .{ .m = m, .region = flow_r, .rows = rows, .length = length, .ri = ri, .items = items, .segs_of = segs_of, .spans = spans, .dropped = dropped, .dup = dup, .keepouts = if (own) keepouts.items else label_keepouts.items, .stretch = stretch, .extra = extra, .cap = trackCap(m, labels, region.*) };
             const seg0: usize = if (entry) |e| e.segment else 0;
             // The pieces this leg places: from where the flow enters, to where
             // it leaves for the next panel (or its end). Waiting, none.

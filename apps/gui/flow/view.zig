@@ -101,7 +101,7 @@ fn fitGalley(area: dvui.Rect.Physical) void {
     const clear = if (doc.canvas_free) |cf| cf.free else area;
     const margin: f64 = galley_margin * ns / ppm;
     const avail: f64 = @max(10, clear.w / ppm - 2 * margin);
-    const r = &sp.regions.items[0];
+    const r = sp.regions.items[0];
     // Its line pitch: the editor style's, should its size have changed.
     if (r.style) |st| if (canvas_arrays.styleLinePitch(st)) |p| if (@abs(r.pitch - p) > 1e-9) {
         r.h = r.h * r.pitch / p;
