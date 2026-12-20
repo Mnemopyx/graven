@@ -123,7 +123,9 @@ Mnemopyx, 2026-12-20. Agreed:
 - **Group** (approved): membership and a name. "Operations on a group actually iterate over group members"; "properties and actions are likely not applied to a group, rather to each member" (Properties shows shared fields, mixed where they differ).
 - What layers and groups hold: a union (`Geometry`, "I would simply have a Geometry union") of element, composite, container, instance and group.
 
-Proposed, under consideration: transforms on composites, containers and instances (not elements, groups or constraints) with a shared base `Placed` (transform, pivot, name, position, layer); composites holding containers (captions, dials); enclosure as a property of faces found from the geometry; a track's region as the band round its path; live derived composites (booleans, offsets) frozen in a Graven without their routine; edits that would open a container's outline refused.
+Agreed later the same day: composites may hold containers (captions, dials); enclosure is a property of faces found from the geometry; every track has a bounding shape (official); live 2D booleans on face outlines. On container outlines Mnemopyx: some are "bounding outlines created automatically or by following certain rules … reactively changed and some types edited. It doesn't make sense to explode them. Whereas I might draw a hexagon simply to explode it and remove one side". Proposed: an outline is rule-made (owned by the container, edited through its rule, never exploded or opened) or drawn and promoted (held closed while it is the outline; an edit opening it asks to demote first); exploding is for composites only.
+
+Proposed, under consideration: transforms on composites, containers and instances (not elements, groups or constraints) with a shared base `Placed` (transform, pivot, name, position, layer); live derived composites frozen in a Graven without their routine.
 
 ## Feature coverage
 
