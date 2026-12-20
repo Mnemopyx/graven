@@ -23,6 +23,8 @@ const camera3d = @import("view3d/camera3d.zig");
 const canvas_grids = @import("canvas/grids.zig");
 const manufacture_view = @import("manufacture_view.zig");
 const mesh_jobs = @import("view3d/mesh_jobs.zig");
+const ribbon_tiles = @import("ribbon_tiles.zig");
+const ui = @import("graven_ui");
 const gcode = layout.gcode;
 const geom = layout.geom;
 const ObjectId = layout.model.ObjectId;
@@ -561,14 +563,6 @@ pub fn timeline(v: u8, plan_id: ObjectId) void {
     {
         var bar = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .background = true, .color_fill = .{ .color = app.colors.desk.opacity(0.92) }, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v });
         defer bar.deinit();
-        const arg: i32 = v;
-        app.keyButton(@src(), "to-start", arg, .{ .gravity_y = 0.5 });
-        app.keyButton(@src(), "layer-back", arg, .{ .gravity_y = 0.5 });
-        app.keyButtonText(@src(), if (play.playing) "Pause" else "Play", arg, .{ .gravity_y = 0.5, .tag = "program.play", .min_size_content = .{ .w = 48 } });
-        app.keyButton(@src(), "layer-on", arg, .{ .gravity_y = 0.5 });
-        app.keyButton(@src(), "to-end", arg, .{ .gravity_y = 0.5 });
-        var sb: [24]u8 = undefined;
-        app.keyButtonText(@src(), std.fmt.bufPrint(&sb, "{d}×", .{speeds[play.speed]}) catch "", arg, .{ .gravity_y = 0.5, .tag = "program.speed", .min_size_content = .{ .w = 48 } });
         var frac: f32 = if (total > 0) @floatCast(t / total) else 1;
         if (dvui.slider(@src(), .{ .fraction = &frac }, .{ .expand = .horizontal, .gravity_y = 0.5, .min_size_content = .{ .w = 200, .h = 18 }, .tag = "program.timeline", .id_extra = v })) {
             play.t = @as(f64, frac) * total;
@@ -686,12 +680,63 @@ fn contextProgram() ?usize {
 
 /// The program view `v` plays (by the button's `arg`).
 fn viewRead(arg: i32) ?struct { play: *Play, read: *const Read, program: gcode.Program } {
-    if (arg < 0 or arg >= docviews.max_views) return null;
-    const v: u8 = @intCast(arg);
+    const v = viewOf(arg) orelse return null;
     const id: ObjectId = @fromBackingInt(@intCast(app.vl.views[v].target));
     const i = programOfPlan(id) orelse return null;
     const r = derived(i) orelse return null;
     return .{ .play = &plays[v], .read = r, .program = r.program orelse return null };
+}
+
+/// The view a playback key acts in: its own (`arg`), or the active one
+/// (-1, the ribbon's keys).
+fn viewOf(arg: i32) ?u8 {
+    if (arg < 0) return app.vl.active;
+    if (arg >= docviews.max_views) return null;
+    return @intCast(arg);
+}
+
+/// The playback tiles' states (ribbon_tiles.zig): shown while the active
+/// view's plan holds a program; Play lit and a pause sign while playing;
+/// Speed says the speed now.
+pub const states = std.StaticStringMap(ribbon_tiles.StateFn).initComptime(.{
+    .{ "program.to-start", shownWithProgram },
+    .{ "program.layer-back", layered },
+    .{ "program.layer-on", layered },
+    .{ "program.to-end", shownWithProgram },
+    .{ "program.play", struct {
+        fn f(_: *const ui.Tile) ribbon_tiles.State {
+            const x = viewRead(-1) orelse return .{ .shown = programOfPlan(activePlan() orelse return .{ .shown = false }) != null, .applies = false };
+            return if (x.play.playing) .{ .on = true, .icon = dvui.entypo.controller_pause } else .{};
+        }
+    }.f },
+    .{ "program.speed", struct {
+        fn f(_: *const ui.Tile) ribbon_tiles.State {
+            var st = shownWithProgram(undefined);
+            if (!st.shown) return st;
+            const static = struct {
+                var buf: [24]u8 = undefined;
+            };
+            st.detail = std.fmt.bufPrint(&static.buf, "Now: {d}×", .{speeds[plays[app.vl.active].speed]}) catch null;
+            return st;
+        }
+    }.f },
+});
+
+fn activePlan() ?ObjectId {
+    if (app.activeKind() != .manufacture) return null;
+    return @fromBackingInt(@intCast(app.vl.views[app.vl.active].target));
+}
+
+fn shownWithProgram(_: *const ui.Tile) ribbon_tiles.State {
+    const id = activePlan() orelse return .{ .shown = false };
+    if (programOfPlan(id) == null) return .{ .shown = false };
+    return .{ .applies = viewRead(-1) != null };
+}
+
+fn layered(t: *const ui.Tile) ribbon_tiles.State {
+    var st = shownWithProgram(t);
+    if (st.shown and st.applies) st.applies = viewRead(-1).?.program.layers.len > 0;
+    return st;
 }
 
 pub const handlers = [_]app.ButtonHandler{
@@ -760,8 +805,7 @@ pub const handlers = [_]app.ButtonHandler{
     }.f),
     app.handler("program.speed", struct {
         fn f(arg: i32) void {
-            if (arg < 0 or arg >= docviews.max_views) return;
-            const pl = &plays[@intCast(arg)];
+            const pl = &plays[viewOf(arg) orelse return];
             pl.speed = @intCast((pl.speed + 1) % speeds.len);
         }
     }.f),
