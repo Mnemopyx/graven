@@ -560,7 +560,7 @@ test "a sheet's edits are steps undo takes back, and the sheet is kept in the fi
     _ = try m.startCanvas(.mm);
     const p = try m.addPanel("Keys", 60, 30);
     const key = try m.addPrototype("key", .{ .tracks = &.{.{ .name = "top" }} });
-    const g = try m.addGrid(.{ .panel = p }, .{ .x = 10, .y = 20 }, .{ .cols = 1, .rows = 1, .pitch_x = 12, .pitch_y = 12 });
+    const g = try m.addGrid(.{ .panel = p }, .{ .x = 10, .y = 20 }, .{ .cols = 1, .rows = 1, .pitch_x = model.measure.mm(12), .pitch_y = model.measure.mm(12) });
     const st = try m.addStamp(.{ .panel = p }, g, .{ .name = "Keys", .prototype = m.protoRef(key), .w = 8, .h = 8 });
     const k = try m.addInstance(.{ .panel = p }, g, st, 0, 0);
     var h: History = .init(gpa);
@@ -844,9 +844,9 @@ test "an array grid shaped by typing replays the same" {
     const P = model.Parent;
     const gi = try h.do(&m, .addArray, .{ P{ .panel = c }, @import("graven_geom").Point{ .x = 15, .y = 55 }, false, @as(u32, 10), @as(u32, 4), @import("graven_geom").Point{ .x = 100, .y = 40 }, @as(f64, 0) });
     var sh = m.gridShape(.{ .panel = c }, gi);
-    sh.pitch_x = 11.43;
+    sh.pitch_x = model.measure.mm(11.43);
     try h.do(&m, .setGridShape, .{ P{ .panel = c }, gi, sh, .remove });
-    try testing.expectApproxEqAbs(11.43, m.gridShape(.{ .panel = c }, gi).pitch_x, 1e-9);
+    try testing.expectApproxEqAbs(11.43, model.measure.mmOf(m.gridShape(.{ .panel = c }, gi).pitch_x), 1e-9);
     try h.rebuild(&m);
-    try testing.expectApproxEqAbs(11.43, m.gridShape(.{ .panel = c }, gi).pitch_x, 1e-9);
+    try testing.expectApproxEqAbs(11.43, model.measure.mmOf(m.gridShape(.{ .panel = c }, gi).pitch_x), 1e-9);
 }

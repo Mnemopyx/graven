@@ -4962,7 +4962,7 @@ test "a grid stamp drawn from a ready-made sketch: each hole is the sketch solve
     const plate = try m.placePanel("Plate", .{ .space = m.spaces.items[0].id, .w = model.measure.mm(60), .h = model.measure.mm(30) }, .{ .x = 0, .y = 0 });
     const key = try m.addPrototype("Key", .{});
     const rr = try m.addShapeSketch(.rounded_rectangle);
-    const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 15 }, .{ .cols = 3, .rows = 1, .pitch_x = 15, .pitch_y = 12 });
+    const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 15 }, .{ .cols = 3, .rows = 1, .pitch_x = model.measure.mm(15), .pitch_y = model.measure.mm(12) });
     _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Holes", .prototype = m.protoRef(key), .role = .hole, .w = 9.5, .h = 8.5, .sketch = m.refFor(model.SketchItem, m.sketches.items[rr].id), .params = &.{.{ .name = "r", .value = 2 }} });
     _ = try m.fillGrid(.{ .panel = plate }, g, 0);
     var labels: Labels = .init(gpa, &faces);
@@ -5019,7 +5019,7 @@ test "a hole's sketch solved inside out is flagged, with why; overlapping holes 
     const plate = try m.placePanel("Plate", .{ .space = m.spaces.items[0].id, .w = model.measure.mm(60), .h = model.measure.mm(30) }, .{ .x = 0, .y = 0 });
     const key = try m.addPrototype("Key", .{});
     const rr = try m.addShapeSketch(.rounded_rectangle);
-    const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 15 }, .{ .cols = 3, .rows = 1, .pitch_x = 15, .pitch_y = 12 });
+    const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 15 }, .{ .cols = 3, .rows = 1, .pitch_x = model.measure.mm(15), .pitch_y = model.measure.mm(12) });
     // A radius over half the height (8.5 / 2): the sides cross.
     _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Holes", .prototype = m.protoRef(key), .role = .hole, .w = 9.5, .h = 8.5, .sketch = m.refFor(model.SketchItem, m.sketches.items[rr].id), .params = &.{.{ .name = "r", .value = 4.5 }} });
     _ = try m.fillGrid(.{ .panel = plate }, g, 0);
@@ -5037,7 +5037,7 @@ test "a hole's sketch solved inside out is flagged, with why; overlapping holes 
     }
     // A radius that fits; then the pitch closed up below the holes' width.
     m.panels.items[plate].grids.items[g].stamps.items[0].params = &.{.{ .name = "r", .value = 2 }};
-    m.panels.items[plate].grids.items[g].shape.pitch_x = 8;
+    m.panels.items[plate].grids.items[g].shape.pitch_x = model.measure.mm(8);
     m.revision += 1;
     {
         var placed = try solve(gpa, &m, .{ .panel = plate }, &labels);

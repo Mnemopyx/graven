@@ -166,7 +166,7 @@ test "a panel past its work area: its outline and a hole past it" {
     _ = try m.startCanvas(.mm);
     const plate = try m.placePanel("Plate", .{ .space = m.spaces.items[0].id, .w = model.measure.mm(40), .h = model.measure.mm(20) }, .{ .x = 0, .y = 0 });
     const key = try m.addPrototype("Key", .{});
-    const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 8 }, .{ .cols = 2, .rows = 1, .pitch_x = 20, .pitch_y = 10 });
+    const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 8 }, .{ .cols = 2, .rows = 1, .pitch_x = model.measure.mm(20), .pitch_y = model.measure.mm(10) });
     _ = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Holes", .prototype = m.protoRef(key), .role = .hole, .w = 6, .h = 5 });
     _ = try m.fillGrid(.{ .panel = plate }, g, 0);
     var labels: place.Labels = .init(gpa, &faces);

@@ -379,20 +379,25 @@ pub fn gridProperties(pi: Parent, gi: usize) !void {
             sh.rows = @intFromFloat(@round(v));
             changed = true;
         }
-        if (numberProp(if (polar) "Angle between, °" else "Spacing across, mm", sh.pitch_x, 0.1, 1000, 13)) |v| {
+        if (sh.polar) |*pol| {
+            if (measureProp("Angle between, °", pol.step orelse layout.model.measure.deg(sh.pitch_x.v), 0.1, 1000, 13)) |v| {
+                pol.step = v;
+                changed = true;
+            }
+        } else if (measureProp("Spacing across, mm", sh.pitch_x, 0.1, 1000, 13)) |v| {
             sh.pitch_x = v;
             changed = true;
         }
-        if (numberProp(if (polar) "Ring spacing, mm" else "Spacing down, mm", sh.pitch_y, 0.1, 1000, 14)) |v| {
+        if (measureProp(if (polar) "Ring spacing, mm" else "Spacing down, mm", sh.pitch_y, 0.1, 1000, 14)) |v| {
             sh.pitch_y = v;
             changed = true;
         }
         if (sh.polar) |*pol| {
-            if (numberProp("First ring radius, mm", pol.radius, 0, 10000, 31)) |v| {
+            if (measureProp("First ring radius, mm", pol.radius, 0, 10000, 31)) |v| {
                 pol.radius = v;
                 changed = true;
             }
-            if (numberProp("Start angle, °", pol.start, -360, 360, 32)) |v| {
+            if (measureProp("Start angle, °", pol.start, -360, 360, 32)) |v| {
                 pol.start = v;
                 changed = true;
             }
@@ -731,7 +736,7 @@ pub const handlers = [_]app.ButtonHandler{
             const cols: u32 = @intFromFloat(@max(1, @floor(inner_w / step)));
             const rows: u32 = @intFromFloat(@max(1, @floor(inner_h / step)));
             const origin: geom.Point = .{ .x = panel.margins.mm().left + step / 2, .y = panel.hMm() - panel.margins.mm().top - step / 2 };
-            const gi = app.act(.addGrid, .{ Parent{ .panel = pi }, origin, layout.model.GridShape{ .cols = cols, .rows = rows, .pitch_x = step, .pitch_y = step } }) catch {
+            const gi = app.act(.addGrid, .{ Parent{ .panel = pi }, origin, layout.model.GridShape{ .cols = cols, .rows = rows, .pitch_x = layout.model.measure.mm(step), .pitch_y = layout.model.measure.mm(step) } }) catch {
                 app.tell("The grid could not be added. ");
                 return;
             };

@@ -3147,17 +3147,19 @@ pub const GridInstance = struct {
 pub const GridShape = struct {
     cols: u32,
     rows: u32,
-    /// Between points, mm, before stretching.
-    pitch_x: f64,
-    pitch_y: f64,
+    /// Between points, before stretching: a Cartesian grid's across and
+    /// down; a polar grid's distance between rings (`pitch_y`; its angle
+    /// between columns is `Polar.step`).
+    pitch_x: measure.Length,
+    pitch_y: measure.Length,
     /// Scales the spacing, so the whole grid stretches.
     stretch_x: f64 = 1,
     stretch_y: f64 = 1,
     /// A polar grid (a polar array): its columns run round a centre (the
     /// grid's origin) and its rows are rings out from it. Then the step
-    /// across (`stepX`) is the angle between columns, degrees, clockwise,
-    /// and the step down (`stepY`) the distance between rings, mm. Null: a
-    /// Cartesian grid.
+    /// across (`stepX`) is the angle between columns (`Polar.step`),
+    /// degrees, clockwise, and the step down (`stepY`) the distance between
+    /// rings, mm. Null: a Cartesian grid.
     polar: ?Polar = null,
     /// A grid fill's (see `Model.fillFrame`): its points are a
     /// tessellation's corners inside its area, named by the pattern (an
@@ -3167,18 +3169,29 @@ pub const GridShape = struct {
     fill: bool = false,
 
     pub const Polar = struct {
-        /// The first ring's radius (row 0), mm.
-        radius: f64,
-        /// Column 0's direction, degrees (90: straight up).
-        start: f64 = 90,
+        /// The first ring's radius (row 0).
+        radius: measure.Length,
+        /// Column 0's direction (90°: straight up).
+        start: measure.Angle = measure.deg(90),
+        /// The angle between columns (Mnemopyx 2026-12-20: its own field,
+        /// one interface a field). Null in a file from before it, whose
+        /// angle was held in `pitch_x` as a bare number of degrees.
+        step: ?measure.Angle = null,
     };
 
+    /// A polar grid's angle between columns, degrees (see `Polar.step`).
+    pub fn stepAngle(g: GridShape) f64 {
+        const p = g.polar orelse return 0;
+        return if (p.step) |a| measure.degOf(a) else g.pitch_x.v;
+    }
+
     pub fn stepX(g: GridShape) f64 {
-        return g.pitch_x * g.stretch_x;
+        if (g.polar != null) return g.stepAngle() * g.stretch_x;
+        return measure.mmOf(g.pitch_x) * g.stretch_x;
     }
 
     pub fn stepY(g: GridShape) f64 {
-        return g.pitch_y * g.stretch_y;
+        return measure.mmOf(g.pitch_y) * g.stretch_y;
     }
 };
 
@@ -7742,8 +7755,8 @@ pub const Model = struct {
         if (m.fillFrame(parent, gi)) |ff| {
             var sh = m.gridsIn(parent)[gi].shape;
             const side = ff.side();
-            sh.pitch_x = side;
-            sh.pitch_y = side;
+            sh.pitch_x = measure.mm(side);
+            sh.pitch_y = measure.mm(side);
             sh.stretch_x = 1;
             sh.stretch_y = 1;
             sh.polar = null;
@@ -7773,8 +7786,8 @@ pub const Model = struct {
         const go = m.gridOrigin(parent, gi);
         const sh = m.gridShape(parent, gi);
         if (sh.polar) |pol| {
-            const ang = std.math.degreesToRadians(pol.start - col * sh.stepX());
-            const r = @max(0, pol.radius + row * sh.stepY());
+            const ang = std.math.degreesToRadians(measure.degOf(pol.start) - col * sh.stepX());
+            const r = @max(0, measure.mmOf(pol.radius) + row * sh.stepY());
             return .{ .x = go.x + r * @cos(ang), .y = go.y + r * @sin(ang) };
         }
         return .{ .x = go.x + col * sh.stepX(), .y = go.y - row * sh.stepY() };
@@ -7819,8 +7832,8 @@ pub const Model = struct {
         const old = m.gridsIn(parent)[gi].shape;
         if (shape.cols != old.cols) try m.arrayEdit(parent, gi, fr.sketch, fr.own, .{ .object_prop = .{ .object = fr.object, .name = "columns", .value = @floatFromInt(shape.cols) } });
         if (shape.rows != old.rows) try m.arrayEdit(parent, gi, fr.sketch, fr.own, .{ .object_prop = .{ .object = fr.object, .name = if (polar) "rings" else "rows", .value = @floatFromInt(shape.rows) } });
-        const px = shape.pitch_x * shape.stretch_x;
-        const py = shape.pitch_y * shape.stretch_y;
+        const px = shape.stepX();
+        const py = shape.stepY();
         const cols: f64 = @floatFromInt(shape.cols);
         const rows: f64 = @floatFromInt(shape.rows);
         const o: geom.Point = .{ .x = origin.x - fr.at.x, .y = origin.y - fr.at.y };
@@ -7831,7 +7844,7 @@ pub const Model = struct {
                 step = std.math.degreesToRadians(px);
                 try m.arrayEdit(parent, gi, fr.sketch, fr.own, .{ .object_prop = .{ .object = fr.object, .name = "sweep", .value = @min(2 * std.math.pi, step * cols) } });
             }
-            const start = if (shape.polar) |pol| pol.start else 90;
+            const start = if (shape.polar) |pol| measure.degOf(pol.start) else 90;
             break :blk .{ .polar = .{ .c = o, .r = rows * py, .first = std.math.degreesToRadians(start) + step / 2 } };
         } else .{ .rect = .{ .x0 = o.x - px / 2, .x1 = o.x - px / 2 + cols * px, .y0 = o.y + py / 2 - rows * py, .y1 = o.y + py / 2 } };
         try m.arrayEdit(parent, gi, fr.sketch, fr.own, .{ .object_place = .{ .object = fr.object, .to = to } });
@@ -7906,16 +7919,15 @@ pub const Model = struct {
         sh.stretch_y = 1;
         switch (cells) {
             .polar => |p| {
-                sh.pitch_x = std.math.radiansToDegrees(p.step);
-                sh.pitch_y = p.r / rows;
-                sh.polar = .{ .radius = sh.pitch_y / 2, .start = std.math.radiansToDegrees(p.first - p.step / 2) };
+                sh.pitch_y = measure.mm(p.r / rows);
+                sh.polar = .{ .radius = measure.mm(p.r / rows / 2), .start = measure.deg(std.math.radiansToDegrees(p.first - p.step / 2)), .step = measure.deg(std.math.radiansToDegrees(p.step)) };
                 return .{ .shape = sh, .origin = .{ .x = o.x + p.c.x, .y = o.y + p.c.y } };
             },
             .rect => |b| {
-                sh.pitch_x = (b.x1 - b.x0) / cols;
-                sh.pitch_y = (b.y1 - b.y0) / rows;
+                sh.pitch_x = measure.mm((b.x1 - b.x0) / cols);
+                sh.pitch_y = measure.mm((b.y1 - b.y0) / rows);
                 sh.polar = null;
-                return .{ .shape = sh, .origin = .{ .x = o.x + b.x0 + sh.pitch_x / 2, .y = o.y + b.y1 - sh.pitch_y / 2 } };
+                return .{ .shape = sh, .origin = .{ .x = o.x + b.x0 + (b.x1 - b.x0) / cols / 2, .y = o.y + b.y1 - (b.y1 - b.y0) / rows / 2 } };
             },
         }
     }
@@ -8108,7 +8120,7 @@ pub const Model = struct {
 
     fn ensureFillGrid(m: *Model, parent: Parent, sketch: ObjectId, obj: sketch_.GroupId) Error!void {
         for (m.gridsIn(parent)) |g| if (g.fill and refId(g.sketch) == sketch and g.object != null and g.object.? == obj) return;
-        const gi = try m.addGrid(parent, .{ .x = 0, .y = 0 }, .{ .cols = 1, .rows = 1, .pitch_x = 1, .pitch_y = 1 });
+        const gi = try m.addGrid(parent, .{ .x = 0, .y = 0 }, .{ .cols = 1, .rows = 1, .pitch_x = measure.mm(1), .pitch_y = measure.mm(1) });
         const g = &m.gridsIn(parent)[gi];
         g.sketch = m.refFor(SketchItem, sketch);
         g.object = obj;
@@ -8218,7 +8230,7 @@ pub const Model = struct {
         else
             sketch_.composite.addRect(&sk, m.a(), .{ .x0 = 0, .y0 = -size.y, .x1 = size.x, .y1 = 0 }, cols, rows)) catch return error.BadSize;
         _ = try sk.solve(m.arena.child_allocator);
-        const gi = try m.addGrid(parent, .{ .x = 0, .y = 0 }, .{ .cols = cols, .rows = rows, .pitch_x = 1, .pitch_y = 1 });
+        const gi = try m.addGrid(parent, .{ .x = 0, .y = 0 }, .{ .cols = cols, .rows = rows, .pitch_x = measure.mm(1), .pitch_y = measure.mm(1) });
         const g = &m.gridsIn(parent)[gi];
         // Its own construction, in no sketch (the owner, 2026-12-01).
         g.construction = sk;
@@ -8443,7 +8455,7 @@ pub const Model = struct {
         const go = m.gridOrigin(parent, gi);
         const sh = m.gridShape(parent, gi);
         if (sh.polar) |pol| {
-            const r = @max(0, pol.radius + (@as(f64, @floatFromInt(sh.rows)) - 0.5) * sh.stepY());
+            const r = @max(0, measure.mmOf(pol.radius) + (@as(f64, @floatFromInt(sh.rows)) - 0.5) * sh.stepY());
             return .{ .x0 = go.x - r, .x1 = go.x + r, .y0 = go.y - r, .y1 = go.y + r };
         }
         const w = @as(f64, @floatFromInt(sh.cols)) * sh.stepX();
@@ -8516,7 +8528,7 @@ pub const Model = struct {
     /// index.
     pub fn addGrid(m: *Model, parent: Parent, origin: geom.Point, shape: GridShape) Error!usize {
         if (!m.hasParent(parent)) return error.NoSuchItem;
-        if (shape.cols == 0 or shape.rows == 0 or !(shape.pitch_x > 0 and shape.pitch_y > 0) or !(shape.stretch_x > 0 and shape.stretch_y > 0)) return error.BadSize;
+        if (shape.cols == 0 or shape.rows == 0 or !(shape.stepX() > 0 and shape.stepY() > 0) or !(shape.stretch_x > 0 and shape.stretch_y > 0)) return error.BadSize;
         var name_buf: [32]u8 = undefined;
         const name = m.freshName(&name_buf, m.containerOf(parent), "Grid");
         const list = m.gridList(parent);
@@ -8544,7 +8556,7 @@ pub const Model = struct {
     /// place, unbound, as `dropped` says.
     pub fn setGridShape(m: *Model, parent: Parent, gi: usize, shape: GridShape, dropped: Dropped) Error!void {
         if (!m.hasParent(parent) or gi >= m.gridsIn(parent).len) return error.NoSuchItem;
-        if (shape.cols == 0 or shape.rows == 0 or !(shape.pitch_x > 0 and shape.pitch_y > 0) or !(shape.stretch_x > 0 and shape.stretch_y > 0)) return error.BadSize;
+        if (shape.cols == 0 or shape.rows == 0 or !(shape.stepX() > 0 and shape.stepY() > 0) or !(shape.stretch_x > 0 and shape.stretch_y > 0)) return error.BadSize;
         // A grid fill's points are its tessellation's: set there.
         if (m.fillFrame(parent, gi) != null) return error.BadSize;
         const id = m.gridsIn(parent)[gi].id;
@@ -18532,7 +18544,7 @@ test "a tile's track text reads back as set; a stamp's new prototype leaves a ti
     const key = try m.addPrototype("key", .{ .tracks = &.{.{ .name = "top" }} });
     const tall = try m.addPrototype("tall", .{ .tracks = &.{.{ .name = "top", .major = .column }} });
     const other = try m.addPrototype("other", .{});
-    const g = try m.addGrid(.{ .panel = p }, .{ .x = 10, .y = 20 }, .{ .cols = 2, .rows = 1, .pitch_x = 10, .pitch_y = 10 });
+    const g = try m.addGrid(.{ .panel = p }, .{ .x = 10, .y = 20 }, .{ .cols = 2, .rows = 1, .pitch_x = measure.mm(10), .pitch_y = measure.mm(10) });
     const st = try m.addStamp(.{ .panel = p }, g, .{ .name = "Keys", .prototype = m.protoRef(key), .w = 8, .h = 8 });
     const a = try m.addInstance(.{ .panel = p }, g, st, 0, 0);
     const b = try m.addInstance(.{ .panel = p }, g, st, 1, 0);
@@ -18591,7 +18603,7 @@ test "generated names: identifiers, numbered within their container" {
     try std.testing.expectEqualStrings("Track2", m.freshName(&buf, .{ .panel = p }, "Track"));
     // Another panel is another container.
     try std.testing.expectEqualStrings("Track1", m.freshName(&buf, .{ .panel = q }, "Track"));
-    _ = try m.addGrid(.{ .panel = p }, .{ .x = 0, .y = 0 }, .{ .cols = 2, .rows = 2, .pitch_x = 10, .pitch_y = 10 });
+    _ = try m.addGrid(.{ .panel = p }, .{ .x = 0, .y = 0 }, .{ .cols = 2, .rows = 2, .pitch_x = measure.mm(10), .pitch_y = measure.mm(10) });
     try std.testing.expectEqualStrings("Grid1", m.nameOf(m.panels.items[p].grids.items[0]));
     // A typed name made an identifier when it must be one: kept when free.
     try std.testing.expectEqualStrings("RoundedRectangle", m.freshOrSame(&buf, .{ .panel = p }, "Rounded rectangle", "Shape"));
@@ -18802,7 +18814,7 @@ const SheetFixture = struct {
         const keys = try m.addPanel("Keys", 60, 30);
         const key = try m.addPrototype("key", .{ .tracks = &.{ .{ .name = "top" }, .{ .name = "g" } } });
         const goldp = try m.addPrototype("gold", .{ .tracks = &.{.{ .name = "f" }} });
-        const pg = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 20 }, .{ .cols = 2, .rows = 1, .pitch_x = 12, .pitch_y = 12 });
+        const pg = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 20 }, .{ .cols = 2, .rows = 1, .pitch_x = measure.mm(12), .pitch_y = measure.mm(12) });
         const golds = try m.addStamp(.{ .panel = plate }, pg, .{ .name = "Gold", .prototype = m.protoRef(goldp), .w = 8, .h = 3 });
         const kg = try m.addLinkedGrid(.{ .panel = keys }, .{ .x = 10, .y = 20 }, m.panels.items[plate].grids.items[pg].id);
         const caps = try m.addStamp(.{ .panel = keys }, kg, .{ .name = "Keys", .prototype = m.protoRef(key), .w = 8, .h = 8 });
@@ -18922,7 +18934,7 @@ test "tiles are numbered by their place in a grid, and a slot reads its cell by 
         .{ .name = "down", .sequence = .{ .sheet = m.refFor(LegendSheet, ws), .row = 1, .col = 1 } },
         .{ .name = "across", .sequence = .{ .sheet = m.refFor(LegendSheet, ws), .row = 1, .col = 2, .advance = .right } },
     } });
-    const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 10 }, .{ .cols = 2, .rows = 2, .pitch_x = 12, .pitch_y = 12 });
+    const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 10 }, .{ .cols = 2, .rows = 2, .pitch_x = measure.mm(12), .pitch_y = measure.mm(12) });
     const st = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Caps", .prototype = m.protoRef(p), .w = 8, .h = 8 });
     // Placed out of order: numbered by place (rows, then columns).
     const c = try m.addInstance(.{ .panel = plate }, g, st, 0, 1);
@@ -19702,25 +19714,25 @@ test "an array grid's spacing and first point, typed, move its object; a grid fo
     try m.movePanel(keys, .{ .x = 143, .y = 0 });
     const gi = try m.addArray(.{ .panel = plate }, .{ .x = 10, .y = 50 }, false, 4, 3, .{ .x = 40, .y = 30 }, 0);
     var sh = m.gridShape(.{ .panel = plate }, gi);
-    try std.testing.expectApproxEqAbs(10, sh.pitch_x, 1e-9);
+    try std.testing.expectApproxEqAbs(10, measure.mmOf(sh.pitch_x), 1e-9);
     sh.cols = 10;
     sh.rows = 4;
-    sh.pitch_x = 11.43;
-    sh.pitch_y = 12.7;
+    sh.pitch_x = measure.mm(11.43);
+    sh.pitch_y = measure.mm(12.7);
     try m.setGridShape(.{ .panel = plate }, gi, sh, .remove);
     try m.moveGrid(.{ .panel = plate }, gi, .{ .x = 12.565, .y = 50 });
     const got = m.gridShape(.{ .panel = plate }, gi);
     try std.testing.expectEqual(@as(u32, 10), got.cols);
     try std.testing.expectEqual(@as(u32, 4), got.rows);
-    try std.testing.expectApproxEqAbs(11.43, got.pitch_x, 1e-9);
-    try std.testing.expectApproxEqAbs(12.7, got.pitch_y, 1e-9);
+    try std.testing.expectApproxEqAbs(11.43, measure.mmOf(got.pitch_x), 1e-9);
+    try std.testing.expectApproxEqAbs(12.7, measure.mmOf(got.pitch_y), 1e-9);
     const p = m.gridPoint(.{ .panel = plate }, gi, 9, 3);
     try std.testing.expectApproxEqAbs(12.565 + 9 * 11.43, p.x, 1e-9);
     try std.testing.expectApproxEqAbs(50 - 3 * 12.7, p.y, 1e-9);
     // The keys' grid follows it.
     const kg = try m.addLinkedGrid(.{ .panel = keys }, m.gridOrigin(.{ .panel = plate }, gi), m.panels.items[plate].grids.items[gi].id);
     const ks = m.gridShape(.{ .panel = keys }, kg);
-    try std.testing.expectApproxEqAbs(11.43, ks.pitch_x, 1e-9);
+    try std.testing.expectApproxEqAbs(11.43, measure.mmOf(ks.pitch_x), 1e-9);
     try std.testing.expectEqual(@as(u32, 10), ks.cols);
     try std.testing.expectApproxEqAbs(12.565, m.gridOrigin(.{ .panel = keys }, kg).x, 1e-9);
     // The plate moved: its array with it.
@@ -20410,7 +20422,7 @@ test "typing on a slot bound to one cell edits that cell" {
     try m.syncSheets();
     const plate = try m.addPanel("Plate", 60, 30);
     const p = try m.addPrototype("cap", .{ .tracks = &.{ .{ .name = "top" }, .{ .name = "num" } } });
-    const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 10 }, .{ .cols = 1, .rows = 2, .pitch_x = 12, .pitch_y = 12 });
+    const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 10 }, .{ .cols = 1, .rows = 2, .pitch_x = measure.mm(12), .pitch_y = measure.mm(12) });
     const st = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Caps", .prototype = m.protoRef(p), .w = 8, .h = 8 });
     const a = try m.addInstance(.{ .panel = plate }, g, st, 0, 0);
     const b = try m.addInstance(.{ .panel = plate }, g, st, 0, 1);

@@ -1757,10 +1757,10 @@ pub fn loadFaultsSample() void {
     const key = m.addPrototype("Hole", .{}) catch return;
     const rr = app.act(.addShapeSketch, .{layout.model.ShapeSketch.rounded_rectangle}) catch return;
     const sk = m.sketches.items[rr].id;
-    const top = m.addGrid(.{ .panel = pi }, .{ .x = 14, .y = 28 }, .{ .cols = 4, .rows = 1, .pitch_x = 14, .pitch_y = 12 }) catch return;
+    const top = m.addGrid(.{ .panel = pi }, .{ .x = 14, .y = 28 }, .{ .cols = 4, .rows = 1, .pitch_x = layout.model.measure.mm(14), .pitch_y = layout.model.measure.mm(12) }) catch return;
     _ = m.addStamp(.{ .panel = pi }, top, .{ .name = "Holes", .prototype = m.protoRef(key), .role = .hole, .w = 9.5, .h = 8.5, .sketch = m.refFor(layout.model.SketchItem, sk), .params = &.{.{ .name = "r", .value = 4.5 }} }) catch return;
     _ = m.fillGrid(.{ .panel = pi }, top, 0) catch return;
-    const low = m.addGrid(.{ .panel = pi }, .{ .x = 14, .y = 12 }, .{ .cols = 5, .rows = 1, .pitch_x = 9, .pitch_y = 12 }) catch return;
+    const low = m.addGrid(.{ .panel = pi }, .{ .x = 14, .y = 12 }, .{ .cols = 5, .rows = 1, .pitch_x = layout.model.measure.mm(9), .pitch_y = layout.model.measure.mm(12) }) catch return;
     _ = m.addStamp(.{ .panel = pi }, low, .{ .name = "Holes", .prototype = m.protoRef(key), .role = .hole, .w = 9.5, .h = 8.5, .sketch = m.refFor(layout.model.SketchItem, sk), .params = &.{.{ .name = "r", .value = 2 }} }) catch return;
     _ = m.fillGrid(.{ .panel = pi }, low, 0) catch return;
     doc.hist.snapshot(m) catch {};
@@ -1795,7 +1795,7 @@ pub fn loadSequenceSample() void {
             .{ .name = "word", .style = m.refFor(layout.model.TextStyle, small), .alignment = .centre, .place = .{ .inset = .{ .top = layout.model.measure.mm(7) } }, .sequence = .{ .sheet = doc.state.model.refFor(layout.model.LegendSheet, ws), .row = 1, .col = 2 } },
         },
     }) catch return;
-    const g = m.addGrid(.{ .panel = pi }, .{ .x = 15, .y = 50 }, .{ .cols = 3, .rows = 2, .pitch_x = 14, .pitch_y = 14 }) catch return;
+    const g = m.addGrid(.{ .panel = pi }, .{ .x = 15, .y = 50 }, .{ .cols = 3, .rows = 2, .pitch_x = layout.model.measure.mm(14), .pitch_y = layout.model.measure.mm(14) }) catch return;
     _ = m.addStamp(.{ .panel = pi }, g, .{ .name = "Buttons", .prototype = m.protoRef(p), .w = 12, .h = 12 }) catch return;
     _ = m.fillGrid(.{ .panel = pi }, g, 0) catch return;
     // A track below: a blank after the first takes no number.
