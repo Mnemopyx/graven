@@ -272,7 +272,7 @@ pub fn openFile(gpa: Allocator, bytes: []const u8) Error!Opened {
     while (true) {
         const b = try native.readBlock(bytes, i);
         i = b.end;
-        if (std.mem.eql(u8, &b.kind, &native.model_block)) break;
+        if (std.mem.eql(u8, &b.kind, &native.model_block) or std.mem.eql(u8, &b.kind, &native.parts_block)) break;
     }
     var h: History = .init(gpa);
     errdefer h.deinit();

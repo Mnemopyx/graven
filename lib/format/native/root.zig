@@ -295,16 +295,43 @@ fn block(w: *Writer, kind: [4]u8, version: u16, payload: []const u8) Allocator.E
 }
 
 /// The model as a native file's bytes, allocated from `gpa`.
+/// Since 20 Dec, its archive's entries (`encodeParts`: every object a
+/// gom4z tree) in one block, `parts_block`; a model block from before
+/// still reads.
 pub fn encode(gpa: Allocator, m: *const model.Model) Allocator.Error![]u8 {
     try freshLogic(m);
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const parts = try encodeParts(arena.allocator(), m);
     var body: Writer = .{ .gpa = gpa };
     defer body.out.deinit(gpa);
-    try body.value(model.Model, m.*);
+    try body.int(u32, @intCast(parts.len));
+    for (parts) |p| {
+        try body.value([]const u8, p.kind);
+        try body.value(?u128, p.id);
+        try body.value([]const u8, p.bytes);
+    }
     var w: Writer = .{ .gpa = gpa };
     errdefer w.out.deinit(gpa);
     try w.bytes(magic);
-    try block(&w, model_block, model_version, body.out.items);
+    try block(&w, parts_block, model_version, body.out.items);
     return w.out.toOwnedSlice(gpa);
+}
+
+/// A block of a model's archive entries (`encode`).
+pub const parts_block = "PRTS".*;
+
+fn decodePartsBlock(gpa: Allocator, b: Block) Error!model.Model {
+    if (b.version > model_version) return error.TooNew;
+    if (b.version < model_version) return error.TooOld;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    var r: Reader = .{ .in = b.payload, .a = arena.allocator() };
+    const n = try r.value(u32);
+    const parts = try arena.allocator().alloc(PartIn, n);
+    for (parts) |*p| p.* = .{ .kind = try r.value([]const u8), .id = try r.value(?u128), .bytes = try r.value([]const u8) };
+    if (r.i != b.payload.len) return error.BadFile;
+    return decodeParts(gpa, parts);
 }
 
 /// Any value the codec writes (a model, an op's arguments), as bytes in
@@ -698,6 +725,20 @@ pub fn encodeParts(a: Allocator, m: *const model.Model) Allocator.Error![]Part {
     // so read before them; filled as they are written).
     var types: space_list.gom.serial.binary.TypeTable = .{};
     defer types.deinit(a);
+    // Every list item's object numbered first, in entry order: an entry
+    // refers to another's object by that number (20 Dec).
+    var outside: space_list.Outside = .{};
+    defer outside.deinit(a);
+    {
+        var n: u32 = 0;
+        inline for (s.field_names) |fname| {
+            if (comptime !topList(fname) or !model.Model.adopted(fname)) continue;
+            for (@field(m.*, fname).items) |item_| {
+                try outside.put(a, space_list.objectOfData(ListItem(fname), item_), n);
+                n += 1;
+            }
+        }
+    }
     inline for (s.field_names) |fname| {
         if (comptime !topList(fname)) continue;
         const Item = ListItem(fname);
@@ -705,7 +746,7 @@ pub fn encodeParts(a: Allocator, m: *const model.Model) Allocator.Error![]Part {
             const item = itemValue(fname, item_);
             const id: ?u128 = if (comptime @hasField(Item, "id") and @typeInfo(@FieldType(Item, "id")) == .@"enum") @as(u128, @intFromEnum(item.id)) else null;
             // A space: its object as a gom4z tree (20 Dec).
-            const bytes = if (comptime model.Model.adopted(fname)) try space_list.writeObject(a, space_list.objectOfData(ListItem(fname), item_), &types) else blk: {
+            const bytes = if (comptime model.Model.adopted(fname)) try space_list.writeObject(a, space_list.objectOfData(ListItem(fname), item_), &types, &outside) else blk: {
                 var iw: Writer = .{ .gpa = a };
                 try iw.value(Item, item);
                 break :blk try makeProgram(a, "make." ++ fname, iw.out.items);
@@ -719,7 +760,7 @@ pub fn encodeParts(a: Allocator, m: *const model.Model) Allocator.Error![]Part {
         }
     }
     // The document's own fields as its object (20 Dec), then the table.
-    try out.insert(a, 0, .{ .name = try a.dupe(u8, "document"), .kind = "document", .bytes = try space_list.writeDocument(a, m.rootFields(), &types) });
+    try out.insert(a, 0, .{ .name = try a.dupe(u8, "document"), .kind = "document", .bytes = try space_list.writeDocument(a, m.rootFields(), &types, &outside) });
     try out.insert(a, 0, .{ .name = try a.dupe(u8, "types"), .kind = "types", .bytes = try space_list.writeTypes(a, &types) });
     // Entries of kinds this Graven does not know (a newer one's), as read.
     for (m.kept_parts, 0..) |k, i| try out.append(a, .{
@@ -827,6 +868,11 @@ pub fn decodeParts(gpa: Allocator, parts: []const PartIn) Error!model.Model {
     var kept: std.ArrayList(model.KeptPart) = .empty;
     var types: ?space_list.Types = null;
     defer if (types) |*t| t.deinit();
+    // References between entries, set once all are read; the entries'
+    // objects in order, as numbered when written.
+    var later: space_list.Later = .{};
+    var numbered: std.ArrayList(?*space_list.Header) = .empty;
+    defer numbered.deinit(gpa);
     for (parts) |p| {
         // The spaces' type table (20 Dec on).
         if (std.mem.eql(u8, p.kind, "types")) {
@@ -836,7 +882,7 @@ pub fn decodeParts(gpa: Allocator, parts: []const PartIn) Error!model.Model {
         }
         // A space as a gom4z tree (20 Dec on).
         if (space_list.isObject(p.bytes)) {
-            const h = space_list.readObject(m.arena.allocator(), p.bytes, if (types) |*t| t else null) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.BadFile;
+            const h = space_list.readObject(m.arena.allocator(), p.bytes, if (types) |*t| t else null, &later) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.BadFile;
             // The document's own fields (20 Dec on).
             if (std.mem.eql(u8, p.kind, "document")) {
                 if (made_document) return error.BadFile;
@@ -847,6 +893,7 @@ pub fn decodeParts(gpa: Allocator, parts: []const PartIn) Error!model.Model {
             }
             if (!made_document) return error.NoModel;
             try m.adoptObject(h);
+            try numbered.append(gpa, h);
             continue;
         }
         var it = try program.iterate(p.bytes);
@@ -866,6 +913,7 @@ pub fn decodeParts(gpa: Allocator, parts: []const PartIn) Error!model.Model {
     }
     m.kept_parts = kept.items;
     if (!made_document) return error.NoModel;
+    try later.resolve(numbered.items);
     try finishDecoded(&m);
     return m;
 }
@@ -911,6 +959,7 @@ pub fn decode(gpa: Allocator, bytes: []const u8) Error!model.Model {
     while (i < bytes.len) {
         const b = try readBlock(bytes, i);
         i = b.end;
+        if (std.mem.eql(u8, &b.kind, &parts_block)) return decodePartsBlock(gpa, b);
         if (std.mem.eql(u8, &b.kind, &model_block)) return decodeModelBlock(gpa, b);
     }
     return error.NoModel;
