@@ -22,7 +22,7 @@ pub fn trackFlowProperties(pi: Parent, ri: usize) !void {
     const region = doc.state.model.regionsIn(pi)[ri];
     var alignment = region.alignment;
     var indent = doc.state.model.trackIndent(pi, ri);
-    var gap = region.gap;
+    var gap = region.gapU();
     var changed = false;
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 20 });
@@ -498,14 +498,14 @@ pub fn followLeading() void {
         const flow_lead = if (fl) |f| doc.state.model.flowLeading(f) else null;
         if (flow_styled and flow_lead == null) {
             // The flow style's leading is its font's own: auto.
-            if (canvas_arrays.styleLinePitch(sid)) |lp| if (rg.leading != null or @abs(lp - rg.pitch) > 1e-6) {
+            if (canvas_arrays.styleLinePitch(sid)) |lp| if (rg.leading != null or @abs(lp - rg.pitchMm()) > 1e-6) {
                 _ = doc.hist.join(&doc.state.model, .setLeading, .{ pi, ri, null, lp }) catch {};
             };
             continue;
         }
         const lead = if (flow_styled) flow_lead else rg.leading;
         const want = if (lead) |l| (l.resolve(styleEmMm(sid)) orelse continue) else continue;
-        if (!(want > 0.01) or @abs(want - rg.pitch) < 1e-9) continue;
+        if (!(want > 0.01) or @abs(want - rg.pitchMm()) < 1e-9) continue;
         _ = doc.hist.join(&doc.state.model, .setLeading, .{ pi, ri, lead, want }) catch {};
     };
 }

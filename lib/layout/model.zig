@@ -1633,17 +1633,25 @@ pub const Ring = struct {
 
 pub const TileRegion = struct {
     /// Fields a newer Graven wrote are kept by the native writer only.
-    pub const _fields = .{ .unknown_fields = .unsaved };
+    pub const _fields = .{ .unknown_fields = .unsaved, .upgrade_u = .unsaved };
     id: ObjectId = .none,
     /// Fields a newer Graven wrote that this one does not know, kept as
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
-    /// Its size in u: a segment's length along, and the room across.
-    w: f64,
-    h: f64,
+    /// An older file's sizes in u (length, depth, spacing), until the
+    /// formulas that keep them so are made (`Model.upgradeTracks`).
+    upgrade_u: ?[3]f64 = null,
+    /// Its size: a segment's length along, and the room across (Lengths
+    /// in the unit given; Mnemopyx 2026-12-20). Sized in u, it has a
+    /// formula bound (`=4*u`, a `.field` binding) that keeps it so.
+    length: measure.Length,
+    depth: measure.Length,
+    /// What its formulas name `u` (Mnemopyx 2026-12-20: "u is not a unit
+    /// type, but a reference to a unitized value in the track"): a
+    /// keyboard row's key pitch, a text region's line pitch. Was `pitch`,
     /// mm per u.
-    pitch: f64,
+    u: measure.Length,
     /// A closed track's ring (see `Ring`); null for an open track.
     ring: ?Ring = null,
     /// A region (a reserved space that makes tracks as its content needs
@@ -1690,8 +1698,8 @@ pub const TileRegion = struct {
     /// past it are flagged. Control points stay when content no longer
     /// reaches them, so the path keeps its shape.
     path: std.ArrayList(ControlPoint) = .empty,
-    /// Space between segments the path continues to, u.
-    gap: f64 = 0,
+    /// Space between segments the path continues to.
+    spacing: measure.Length = measure.mm(0),
     /// Its leading, as typed: what sets `pitch` (baseline to baseline) for
     /// a region of text; null for its style's own line spacing.
     leading: ?Leading = null,
@@ -1741,6 +1749,67 @@ pub const TileRegion = struct {
 
     /// Rows or columns: the axis case its orientation is nearest (columns
     /// when its baselines run down, else rows).
+    /// Its length along in u (its length over its `u`).
+    pub fn wU(r: TileRegion) f64 {
+        return measure.mmOf(r.length) / r.pitchMm();
+    }
+    /// Its room across in u.
+    pub fn hU(r: TileRegion) f64 {
+        return measure.mmOf(r.depth) / r.pitchMm();
+    }
+    /// The space between its segments in u.
+    pub fn gapU(r: TileRegion) f64 {
+        return measure.mmOf(r.spacing) / r.pitchMm();
+    }
+    /// Its `u` in mm.
+    pub fn pitchMm(r: TileRegion) f64 {
+        return measure.mmOf(r.u);
+    }
+    /// Sets its length along to `v` u (as mm, at its `u` now).
+    pub fn setWU(r: *TileRegion, v: f64) void {
+        r.length = measure.mm(v * r.pitchMm());
+    }
+    pub fn setHU(r: *TileRegion, v: f64) void {
+        r.depth = measure.mm(v * r.pitchMm());
+    }
+    pub fn setGapU(r: *TileRegion, v: f64) void {
+        r.spacing = measure.mm(v * r.pitchMm());
+    }
+    /// Sets its `u` to `v` mm, its sizes in u kept (as a formula `=k*u`
+    /// bound to them would).
+    pub fn setPitchMm(r: *TileRegion, v: f64) void {
+        const w = r.wU();
+        const h = r.hU();
+        const g = r.gapU();
+        r.u = measure.mm(v);
+        r.setWU(w);
+        r.setHU(h);
+        r.setGapU(g);
+    }
+
+    /// Reads an older file's track: its sizes were in u (`w`, `h`, `gap`),
+    /// its `u` was `pitch` (mm per u). Kept in u by formulas made when the
+    /// model is read (`upgrade_u`).
+    pub fn _upgrade(r: *TileRegion, old: *const @import("gom4z").serial.Old) !void {
+        const pitch = oldNumber(old.get("pitch")) orelse return;
+        r.u = measure.mm(pitch);
+        const w = oldNumber(old.get("w")) orelse 0;
+        const h = oldNumber(old.get("h")) orelse 0;
+        const g = oldNumber(old.get("gap")) orelse 0;
+        r.setWU(w);
+        r.setHU(h);
+        r.setGapU(g);
+        r.upgrade_u = .{ w, h, g };
+    }
+
+    fn oldNumber(x: ?std.json.Value) ?f64 {
+        return switch (x orelse return null) {
+            .integer => |i| @floatFromInt(i),
+            .float => |f| f,
+            else => null,
+        };
+    }
+
     pub fn major(r: TileRegion) Major {
         const d = @mod(r.direction + 360, 360);
         return if (@abs(d - 270) < 45) .column else .row;
@@ -1807,7 +1876,7 @@ pub const TileRegion = struct {
 
     /// A segment's length, u.
     pub fn segmentLength(r: TileRegion) f64 {
-        return if (r.major() == .row) r.w else r.h;
+        return if (r.major() == .row) r.wU() else r.hU();
     }
 
     /// The band of a segment attached to the path at `s`, mm in the
@@ -1815,20 +1884,20 @@ pub const TileRegion = struct {
     /// path binds each segment by its centre; its paragraph's alignment only
     /// arranges what is in it), one pitch across.
     pub fn boxAt(r: TileRegion, origin: geom.Point, s: Segment) geom.Box {
-        const across = s.across * r.pitch;
-        const length = r.segmentLength() * r.pitch;
-        const shift = (s.along - r.middle()) * r.pitch;
+        const across = s.across * r.pitchMm();
+        const length = r.segmentLength() * r.pitchMm();
+        const shift = (s.along - r.middle()) * r.pitchMm();
         return if (r.major() == .row)
-            .{ .x0 = origin.x + shift, .x1 = origin.x + shift + length, .y1 = origin.y - across, .y0 = origin.y - across - r.pitch }
+            .{ .x0 = origin.x + shift, .x1 = origin.x + shift + length, .y1 = origin.y - across, .y0 = origin.y - across - r.pitchMm() }
         else
-            .{ .x0 = origin.x + across, .x1 = origin.x + across + r.pitch, .y1 = origin.y - shift, .y0 = origin.y - shift - length };
+            .{ .x0 = origin.x + across, .x1 = origin.x + across + r.pitchMm(), .y1 = origin.y - shift, .y0 = origin.y - shift - length };
     }
 
     /// How far across its reserved space reaches, u: as many segments as
     /// it was drawn out for.
     pub fn crossLength(r: TileRegion) f64 {
         if (r.kind == .track) return 1;
-        return if (r.major() == .row) r.h else r.w;
+        return if (r.major() == .row) r.hU() else r.wU();
     }
 
     /// Where the track's boundary is along at `across`, u from its origin:
@@ -1858,11 +1927,11 @@ pub const TileRegion = struct {
         }
         var b = r.softArea(origin);
         if (r.major() == .row) {
-            b.x0 = origin.x + lo * r.pitch;
-            b.x1 = origin.x + hi * r.pitch;
+            b.x0 = origin.x + lo * r.pitchMm();
+            b.x1 = origin.x + hi * r.pitchMm();
         } else {
-            b.y1 = origin.y - lo * r.pitch;
-            b.y0 = origin.y - hi * r.pitch;
+            b.y1 = origin.y - lo * r.pitchMm();
+            b.y0 = origin.y - hi * r.pitchMm();
         }
         return b;
     }
@@ -1870,7 +1939,7 @@ pub const TileRegion = struct {
     /// The space reserved for its segments as drawn out, mm in the panel
     /// frame: unshaped, the track's boundary; its frame for constraints.
     pub fn softArea(r: TileRegion, origin: geom.Point) geom.Box {
-        return .{ .x0 = origin.x, .x1 = origin.x + r.w * r.pitch, .y1 = origin.y, .y0 = origin.y - r.h * r.pitch };
+        return .{ .x0 = origin.x, .x1 = origin.x + r.wU() * r.pitchMm(), .y1 = origin.y, .y0 = origin.y - r.hU() * r.pitchMm() };
     }
 
     /// The point its transform turns about, mm in the panel frame as
@@ -13135,7 +13204,7 @@ pub const Model = struct {
     }
 
     pub fn addRegion(m: *Model, parent: Parent, name: []const u8, region: TileRegion, origin: geom.Point) Error!usize {
-        if (!(region.pitch > 0 and region.w > 0 and region.h > 0)) return error.BadSize;
+        if (!(region.pitchMm() > 0 and region.wU() > 0 and region.hU() > 0)) return error.BadSize;
         var r = region;
         r.id = m.newId();
         try m.setPlace(r.id, origin);
@@ -13143,7 +13212,7 @@ pub const Model = struct {
         r.path = .empty;
         // A track is one line: one thickness across.
         if (r.kind == .track) {
-            if (r.major() == .row) r.h = 1 else r.w = 1;
+            if (r.major() == .row) r.setHU(1) else r.setWU(1);
         }
         // A flow of its own, running through it once it is there.
         const fi = try m.newFlow(name, .none);
@@ -13161,11 +13230,11 @@ pub const Model = struct {
     /// Returns its index.
     pub fn addClosedTrack(m: *Model, parent: Parent, name: []const u8, origin: geom.Point, w: f64, h: f64, prototype: ?PrototypeId, ring: Ring) Error!usize {
         if (!(ring.depth > 0) or ring.depth * 2 >= @min(w, h) and ring.shape != .path) return error.BadSize;
-        const ri = try m.addRegion(parent, name, .{ .w = w, .h = h, .pitch = 1, .kind = .track, .prototype = if (prototype) |id| m.protoRef(id) else .{} }, origin);
+        const ri = try m.addRegion(parent, name, .{ .length = measure.mm(w), .depth = measure.mm(h), .u = measure.mm(1), .kind = .track, .prototype = if (prototype) |id| m.protoRef(id) else .{} }, origin);
         const r = &m.regionsIn(parent)[ri];
         // addRegion makes a track one line thick; a ring keeps its area.
-        r.w = w;
-        r.h = h;
+        r.setWU(w);
+        r.setHU(h);
         try m.setRing(parent, ri, ring);
         return ri;
     }
@@ -13224,9 +13293,9 @@ pub const Model = struct {
         const thickness = @as(f64, @floatFromInt(t.count)) * across;
         const r = try m.addRegion(parent, t.name, .{
             
-            .w = if (t.major == .row) t.length else thickness,
-            .h = if (t.major == .row) thickness else t.length,
-            .pitch = t.pitch,
+            .length = measure.mm((if (t.major == .row) t.length else thickness) * t.pitch),
+            .depth = measure.mm((if (t.major == .row) thickness else t.length) * t.pitch),
+            .u = measure.mm(t.pitch),
             .direction = TileRegion.oriented(t.major).direction,
             .rotation = TileRegion.oriented(t.major).rotation,
             .stack = TileRegion.oriented(t.major).stack,
@@ -13267,7 +13336,7 @@ pub const Model = struct {
         const after = next.major();
         if (after != before) {
             if (m.trackFlow(parent, region)) |f| if (f.trackCount() > 1) return error.BadJoin;
-            std.mem.swap(f64, &r.w, &r.h);
+            std.mem.swap(measure.Length, &r.length, &r.depth);
             if (r.kind == .region) r.stack = TileRegion.oriented(after).stack;
         }
         r.direction = direction;
@@ -13303,7 +13372,7 @@ pub const Model = struct {
                 r.kind = .track;
                 try m.setName(r.id, name);
                 try m.setPlace(r.id, o);
-                if (r.major() == .row) r.h = 1 else r.w = 1;
+                if (r.major() == .row) r.setHU(1) else r.setWU(1);
                 r.path = .empty;
                 continue;
             }
@@ -13596,9 +13665,9 @@ pub const Model = struct {
             for (sp.regions.items) |r| {
                 h.update(m.nameOf(r));
                 h.update(std.mem.asBytes(&m.posOf(r)));
-                h.update(std.mem.asBytes(&r.w));
-                h.update(std.mem.asBytes(&r.h));
-                h.update(std.mem.asBytes(&r.pitch));
+                h.update(std.mem.asBytes(&r.wU()));
+                h.update(std.mem.asBytes(&r.hU()));
+                h.update(std.mem.asBytes(&r.pitchMm()));
                 h.update(std.mem.asBytes(&r.body));
                 h.update(std.mem.asBytes(&r.alignment));
                 {
@@ -14216,7 +14285,7 @@ pub const Model = struct {
     pub fn flowPitch(m: *const Model, id: ObjectId) ?f64 {
         const fi = m.flowIndex(id) orelse return null;
         var track_it5 = m.flows.items[fi].trackIds();
-        while (track_it5.next()) |tid| if (m.trackById(tid)) |t| return m.regionsIn(t.parent)[t.region].pitch;
+        while (track_it5.next()) |tid| if (m.trackById(tid)) |t| return m.regionsIn(t.parent)[t.region].pitchMm();
         return null;
     }
 
@@ -16253,7 +16322,7 @@ pub const Model = struct {
         if (!(indent >= 0) or !(gap >= 0)) return error.BadSize;
         const r = &m.regionsIn(parent)[region];
         r.alignment = alignment;
-        r.gap = gap;
+        r.setGapU(gap);
         m.flowOf(parent, region).indent = indent;
         m.revision += 1;
     }
@@ -16939,11 +17008,11 @@ pub const Model = struct {
         if (!(along > 0) or !(across > 0)) return error.BadSize;
         const r = &m.regionsIn(parent)[region];
         if (r.major() == .row) {
-            r.w = along;
-            r.h = across;
+            r.setWU(along);
+            r.setHU(across);
         } else {
-            r.w = across;
-            r.h = along;
+            r.setWU(across);
+            r.setHU(along);
         }
         m.revision += 1;
     }
@@ -16955,11 +17024,11 @@ pub const Model = struct {
         if (!m.hasParent(parent) or region >= m.regionsIn(parent).len) return error.NoSuchItem;
         if (!(pitch > 0.01) or !std.math.isFinite(pitch)) return error.BadSize;
         const r = &m.regionsIn(parent)[region];
-        const k = r.pitch / pitch;
-        r.w *= k;
-        r.h *= k;
-        r.gap *= k;
-        r.pitch = pitch;
+        const k = r.pitchMm() / pitch;
+        r.setWU(r.wU() * (k));
+        r.setHU(r.hU() * (k));
+        r.setGapU(r.gapU() * (k));
+        r.setPitchMm(pitch);
         r.leading = leading;
         m.revision += 1;
     }
@@ -16967,7 +17036,7 @@ pub const Model = struct {
     pub fn setSegmentLength(m: *Model, parent: Parent, region: usize, length: f64) Error!void {
         if (!(length > 0)) return error.BadSize;
         const r = &m.regionsIn(parent)[region];
-        if (r.major() == .row) r.w = length else r.h = length;
+        if (r.major() == .row) r.setWU(length) else r.setHU(length);
         m.revision += 1;
     }
 
@@ -17258,7 +17327,7 @@ pub const Model = struct {
     /// not closed.
     fn plainTrackBox(r: TileRegion, origin: geom.Point) ?geom.Box {
         if (r.ring != null or r.direction != 0 or r.rotation != 0 or r.turn != 0 or !r.xf.isIdentity()) return null;
-        return .{ .x0 = origin.x, .x1 = origin.x + r.w * r.pitch, .y0 = origin.y - r.h * r.pitch, .y1 = origin.y };
+        return .{ .x0 = origin.x, .x1 = origin.x + r.wU() * r.pitchMm(), .y0 = origin.y - r.hU() * r.pitchMm(), .y1 = origin.y };
     }
 
     /// Make tile on a group (the owner, 2026-12-09: Make tile promotes a
@@ -17411,8 +17480,8 @@ pub const Model = struct {
             const b = tt.place.inset.inset(face);
             if (!(b.width() > 0 and b.height() > 0)) continue;
             const o = TileRegion.oriented(.row);
-            const ri = try m.addRegion(parent, tt.name, .{ .w = 1, .h = 1, .pitch = b.height(), .direction = o.direction, .rotation = o.rotation, .stack = o.stack, .style = tt.style, .alignment = tt.alignment }, .{ .x = b.x0, .y = b.y1 });
-            m.regionsIn(parent)[ri].w = b.width() / b.height();
+            const ri = try m.addRegion(parent, tt.name, .{ .length = measure.mm(b.height()), .depth = measure.mm(b.height()), .u = measure.mm(b.height()), .direction = o.direction, .rotation = o.rotation, .stack = o.stack, .style = tt.style, .alignment = tt.alignment }, .{ .x = b.x0, .y = b.y1 });
+            m.regionsIn(parent)[ri].setWU(b.width() / b.height());
             for (items) |it| try m.place(parent, ri, null, it);
             try members.append(sa, m.regionsIn(parent)[ri].id);
         }
@@ -17918,7 +17987,7 @@ test "removing a panel removes its tiles and frees their designators" {
     defer m.deinit();
     _ = try m.placePanel("A", .{ .w = measure.mm(50), .h = measure.mm(50) }, .{ .x = 0, .y = 0 });
     const b = try m.placePanel("B", .{ .w = measure.mm(50), .h = measure.mm(50) }, .{ .x = 100, .y = 0 });
-    const r = try m.addRegion(.{ .panel = b }, "row", .{ .w = 2, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
+    const r = try m.addRegion(.{ .panel = b }, "row", .{ .length = measure.mm(2 * 19.05), .depth = measure.mm(1 * 19.05), .u = measure.mm(19.05) }, .{ .x = 0, .y = 50 });
     try m.place(.{ .panel = b }, r, null, .{ .what = .{ .tile = try m.addTile(.{ .designator = "K1" }) } });
     m.removePanel(0);
     try std.testing.expectEqualStrings("B", m.nameOf(m.panels.items[0]));
@@ -17953,7 +18022,7 @@ test "designators are unique and actions bump the revision" {
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     const p = try m.addPanel("board", 100, 50);
-    const r = try m.addRegion(.{ .panel = p }, "main", .{ .w = 5, .h = 2, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
+    const r = try m.addRegion(.{ .panel = p }, "main", .{ .length = measure.mm(5 * 19.05), .depth = measure.mm(2 * 19.05), .u = measure.mm(19.05) }, .{ .x = 0, .y = 50 });
     const key = try m.addPrototype("key", .{ .tracks = &.{.{ .name = "top" }} });
     const q = try m.addTile(.{ .designator = "Q", .prototype = m.protoRef(key) });
     try std.testing.expectError(error.DuplicateDesignator, m.addTile(.{ .designator = "Q" }));
@@ -18064,8 +18133,8 @@ test "tracks are added empty; a removed tile leaves them" {
     const key = try m.addPrototype("key", .{ .widths = &.{ 1, 1.5 }, .tracks = &.{.{ .name = "top" }} });
     const r = try m.addTracks(.{ .panel = p }, .{ .name = "keys", .origin = .{ .x = 5, .y = 95 }, .prototype = key, .count = 2, .length = 4.5, .pitch = 19.05 });
     const region = m.panels.items[p].regions.items[r];
-    try std.testing.expectEqual(4.5, region.w);
-    try std.testing.expectEqual(2, region.h);
+    try std.testing.expectEqual(4.5, region.wU());
+    try std.testing.expectEqual(2, region.hU());
     // No segments stored: they come as the flow needs them, along a path
     // that is straight until it is given control points.
     try std.testing.expectEqual(0, region.path.items.len);
@@ -18075,8 +18144,8 @@ test "tracks are added empty; a removed tile leaves them" {
     // Columns: as thick as the smallest width, as long as asked.
     const c = try m.addTracks(.{ .panel = p }, .{ .name = "side", .origin = .{ .x = 120, .y = 95 }, .major = .column, .prototype = key, .count = 3, .length = 2, .pitch = 19.05 });
     const side = m.panels.items[p].regions.items[c];
-    try std.testing.expectEqual(3, side.w);
-    try std.testing.expectEqual(2, side.h);
+    try std.testing.expectEqual(3, side.wU());
+    try std.testing.expectEqual(2, side.hU());
     try std.testing.expectError(error.BadSize, m.addTracks(.{ .panel = p }, .{ .name = "x", .origin = .{ .x = 0, .y = 0 }, .prototype = key, .count = 1, .length = 0.5, .pitch = 19.05 }));
 
     for (0..4) |i| _ = try m.insertTile(.{ .panel = p }, r, i, key, 1);
@@ -18141,8 +18210,8 @@ test "tracks sized to a text style are one line pitch thick, and keep the style"
     const region = m.panels.items[p].regions.items[r];
     try std.testing.expectEqual(body, refId(region.style));
     try std.testing.expect(region.prototype.obj == null);
-    try std.testing.expectEqual(20, region.w);
-    try std.testing.expectEqual(3, region.h);
+    try std.testing.expectEqual(20, region.wU());
+    try std.testing.expectEqual(3, region.hU());
     try std.testing.expectApproxEqAbs(@as(f64, 4.2), region.boxAt(m.posOf(region), .{ .across = 1 }).height(), 1e-9);
     try std.testing.expectError(error.NoSuchStyle, m.addTracks(.{ .panel = p }, .{ .name = "x", .origin = .{ .x = 0, .y = 0 }, .style = @fromBackingInt(@intCast(9999)), .count = 1, .length = 2, .pitch = 4 }));
     try std.testing.expectError(error.NoSuchPrototype, m.addTracks(.{ .panel = p }, .{ .name = "x", .origin = .{ .x = 0, .y = 0 }, .count = 1, .length = 2, .pitch = 4 }));
@@ -18682,7 +18751,7 @@ test "tracks: removed, the flow goes on in the rest; the last one's text kept un
     const body = try m.addStyle("Body", .{ .cap_height = 2.5 });
     const a = try m.addTracks(.{ .panel = p }, .{ .name = "A", .origin = .{ .x = 0, .y = 90 }, .style = body, .kind = .track, .count = 1, .length = 40, .pitch = 6 });
     const b = try m.addTracks(.{ .panel = p }, .{ .name = "B", .origin = .{ .x = 0, .y = 80 }, .style = body, .kind = .track, .count = 1, .length = 40, .pitch = 6 });
-    try std.testing.expectEqual(1, m.panels.items[p].regions.items[a].h);
+    try std.testing.expectEqual(1, m.panels.items[p].regions.items[a].hU());
     _ = try m.insertText(.{ .panel = p }, a, .{ .index = 0 }, "words", body);
     const flow = m.trackFlow(.{ .panel = p }, a).?.id;
     try m.assignTrack(.{ .panel = p }, b, flow, null);
@@ -18705,8 +18774,8 @@ test "tracks: turned to run down, a track keeps its length and stays one thick; 
     try m.setOrientation(.{ .panel = p }, a, -90, 90);
     const r = m.panels.items[p].regions.items[a];
     try std.testing.expectEqual(Major.column, r.major());
-    try std.testing.expectEqual(1, r.w);
-    try std.testing.expectEqual(40, r.h);
+    try std.testing.expectEqual(1, r.wU());
+    try std.testing.expectEqual(40, r.hU());
     try std.testing.expect(r.supported());
     // At an angle: kept, not supported yet.
     try m.setOrientation(.{ .panel = p }, a, -80, 90);
@@ -18982,7 +19051,7 @@ test "tiles are numbered by their place in a grid, and a slot reads its cell by 
     defer std.testing.allocator.free(f14);
     try std.testing.expectEqualStrings("14", f14);
     // A track: in its content's order, a blank taking no number.
-    const ri = try m.addRegion(.{ .panel = plate }, "Row1", .{ .w = 4, .h = 1, .pitch = 10, .kind = .track, .prototype = m.protoRef(p) }, .{ .x = 5, .y = 28 });
+    const ri = try m.addRegion(.{ .panel = plate }, "Row1", .{ .length = measure.mm(4 * 10), .depth = measure.mm(1 * 10), .u = measure.mm(10), .kind = .track, .prototype = m.protoRef(p) }, .{ .x = 5, .y = 28 });
     const t1 = try m.insertTile(.{ .panel = plate }, ri, 0, p, 1);
     _ = try m.insertTile(.{ .panel = plate }, ri, 1, try m.blankPrototype(), 1);
     const t2 = try m.insertTile(.{ .panel = plate }, ri, 2, p, 1);
@@ -19007,8 +19076,8 @@ test "a panel sized and a track moved and sized by typing, each undoable" {
     try m.setRegionSize(.{ .panel = p }, r, 22.5, 6.5);
     const reg = m.panels.items[p].regions.items[r];
     try std.testing.expectEqual(10, m.posOf(reg).x);
-    try std.testing.expectEqual(22.5, reg.w);
-    try std.testing.expectEqual(6.5, reg.h);
+    try std.testing.expectEqual(22.5, reg.wU());
+    try std.testing.expectEqual(6.5, reg.hU());
 }
 
 test "a panel's keys named in order across its tracks, one flow each, as one flow would be" {

@@ -298,10 +298,10 @@ pub fn flowStyleProperties(pi: Parent, ri: usize) !void {
             return;
         }
         const region = m.regionsIn(pi)[ri];
-        const pt = region.pitch / layout.model.mm_per_pt;
+        const pt = region.pitchMm() / layout.model.mm_per_pt;
         const em_pt = em / layout.model.mm_per_pt;
         const extra = pt - em_pt;
-        app.propText(app.asElement("track.baselines"), "{d:.2} mm ({d:.1} pt; size {d:.1} pt {s} {d:.1})", .{ region.pitch, pt, em_pt, if (extra >= 0) "+" else "−", @abs(extra) }, 3005);
+        app.propText(app.asElement("track.baselines"), "{d:.2} mm ({d:.1} pt; size {d:.1} pt {s} {d:.1})", .{ region.pitchMm(), pt, em_pt, if (extra >= 0) "+" else "−", @abs(extra) }, 3005);
     }
     // The paragraph settings its paragraphs take (each may have its own
     // style instead: Paragraph, below); an override makes them a copy.
@@ -330,10 +330,10 @@ pub fn leadingProps(pi: Parent, ri: usize) void {
             app.tell("That leading is too small: baselines must be apart. ");
         },
     };
-    const pt = region.pitch / layout.model.mm_per_pt;
+    const pt = region.pitchMm() / layout.model.mm_per_pt;
     const em_pt = em / layout.model.mm_per_pt;
     const extra = pt - em_pt;
-    app.propText(app.asElement("track.baselines"), "{d:.2} mm ({d:.1} pt; size {d:.1} pt {s} {d:.1})", .{ region.pitch, pt, em_pt, if (extra >= 0) "+" else "−", @abs(extra) }, 4000);
+    app.propText(app.asElement("track.baselines"), "{d:.2} mm ({d:.1} pt; size {d:.1} pt {s} {d:.1})", .{ region.pitchMm(), pt, em_pt, if (extra >= 0) "+" else "−", @abs(extra) }, 4000);
 }
 
 /// A style's size, two ways: as a point size (its em, as other software

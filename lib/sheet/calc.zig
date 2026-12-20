@@ -171,8 +171,10 @@ pub const Calc = struct {
         c.* = .{ .a = a, .b = .init(a), .p = .init(a), .books = try book.Books.make(a, m), .shape = shapeOf(m), .serial = made };
         c.b.provider = c.books.provider();
         c.books.spill = &c.spill_vals;
-        // A binding's `n`: the tile's sequence number, set per tile.
+        // A binding's `n`: the tile's sequence number, set per tile; its
+        // `u`: the length its owner names so (a track's pitch).
         _ = c.b.number(seq_name);
+        _ = c.b.length(u_name);
         for (m, 0..) |sh, si| {
             for (0..sh.gridCols()) |ci| {
                 if (!computed(sh.gridFormat(ci))) continue;
@@ -740,19 +742,35 @@ pub const Calc = struct {
     /// function can have).
     const seq_name = "#n";
 
+    /// The parameter a binding's `u` reads.
+    const u_name = "#u";
+
     /// A binding's names: `n`, the sequence number of the tile it is
-    /// evaluated for (`boundFor`).
+    /// evaluated for (`boundFor`); `u`, the length its owner names so
+    /// (Mnemopyx 2026-12-20: u is not a unit but a reference to a value in
+    /// the track; scaling it is a formula's work), `boundIn`.
     fn seqName(_: *anyopaque, b: *live.Builder, name: []const u8) PError!?Expr {
         if (std.mem.eql(u8, name, "n")) return b.number(seq_name).value();
+        if (std.mem.eql(u8, name, "u")) return b.length(u_name).value();
         return null;
     }
+
+    /// The names a binding is evaluated with (see `seqName`): null, not
+    /// given (a formula reading it gets #NUM!).
+    pub const Scope = struct { n: ?f64 = null, u: ?f64 = null };
 
     /// Binding `k`'s result with its `n` set to `n` (a tile's sequence
     /// number): run again for that value (only what reads `n`).
     pub fn boundFor(c: *Calc, k: usize, n: f64) ?live.Value {
+        return c.boundIn(k, .{ .n = n });
+    }
+
+    /// Binding `k`'s result with its names set as `scope` says.
+    pub fn boundIn(c: *Calc, k: usize, scope: Scope) ?live.Value {
         if (k >= c.bound.items.len) return null;
         const s = c.boundSnippet(k) orelse return null;
-        s.p.setValue(s.b.number(seq_name), .{ .num = n }) catch return null;
+        if (scope.n) |n| s.p.setValue(s.b.number(seq_name), .{ .num = n }) catch return null;
+        s.p.setValue(s.b.length(u_name), .{ .len = scope.u orelse std.math.nan(f64) }) catch return null;
         return s.run() catch null;
     }
 
