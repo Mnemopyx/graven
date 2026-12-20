@@ -13,9 +13,9 @@ pub fn build(m: *Model, parent: layout.model.Parent, style: StyleId, origin: lay
     const panel = parent;
     const pitch = 6;
     const r = try m.addTracks(panel, .{ .name = "Text", .origin = origin, .style = style, .count = 3, .length = 60.0 / pitch, .pitch = pitch });
-    try m.insertRun(panel, r, 0, .{ .style = style, .content = "A circle of diameter $d$ has area " });
-    try m.insertRun(panel, r, 1, .{ .style = style, .content = "A = \\frac{\\pi d^2}{4}", .equation = true });
-    try m.insertRun(panel, r, 2, .{ .style = style, .content = " in $\\mathrm{mm}^2$." });
+    try m.insertRun(panel, r, 0, .{ .style = m.refFor(layout.model.TextStyle, style), .content = "A circle of diameter $d$ has area " });
+    try m.insertRun(panel, r, 1, .{ .style = m.refFor(layout.model.TextStyle, style), .content = "A = \\frac{\\pi d^2}{4}", .equation = true });
+    try m.insertRun(panel, r, 2, .{ .style = m.refFor(layout.model.TextStyle, style), .content = " in $\\mathrm{mm}^2$." });
     return r;
 }
 
@@ -32,7 +32,7 @@ pub fn buildTypography(m: *Model, parent: layout.model.Parent, origin: layout.ge
         if (on) try m.setStyleRule(st, null, .ligatures, .{ .flag = true });
         const at: layout.geom.Point = .{ .x = origin.x, .y = origin.y + @as(f64, @floatFromInt(k)) * 16 };
         const r = try m.addTracks(parent, .{ .name = if (on) "Ligatures on" else "Ligatures off", .origin = at, .style = st, .count = 1, .length = 140.0 / 8.0, .pitch = 8 });
-        try m.insertRun(parent, r, 0, .{ .style = st, .content = words });
+        try m.insertRun(parent, r, 0, .{ .style = m.refFor(layout.model.TextStyle, st), .content = words });
         out[k] = r;
     }
     return out;

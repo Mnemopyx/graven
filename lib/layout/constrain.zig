@@ -579,7 +579,8 @@ fn featureTerm(m: *const Model, loc: Loc, f: Feature, at: f64) ?Term {
         .region => {
             const r = m.regionsIn(loc.parent)[loc.index];
             if (r.major() != .row) return null;
-            const sid = r.style orelse return null;
+            if (r.style.obj == null) return null;
+            const sid = refId(r.style);
             if (m.styleIndex(sid) == null) return null;
             const cap = m.textStyle(sid).cap_height;
             // The first row is at the region's top.

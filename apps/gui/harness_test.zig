@@ -2811,7 +2811,7 @@ test "the Text style panel: a style added there; new rows still take their flow'
     // tool's options (the Default: Label), not the panel's style.
     const regs = m.spaces.items[0].regions.items;
     try std.testing.expectEqual(1, regs.len);
-    const si = m.styleIndex(regs[0].style.?).?;
+    const si = m.styleIndex(layout.model.refId(regs[0].style)).?;
     try std.testing.expectEqualStrings("Label", api.model().nameOf(m.styles.items[si]));
 }
 
@@ -3349,7 +3349,7 @@ test "a new text layout's flow starts from the template chosen in the Add tracks
     try r.frames(2);
     const fl = m.flows.items[m.flows.items.len - 1];
     try std.testing.expect(fl.template == saved.id);
-    try std.testing.expect(fl.style == saved.text);
+    try std.testing.expect(fl.style.obj == saved.text.obj);
     // And the tool remembers it for the next.
     try r.key(.escape, .none);
     try r.run("tool.layout-single-track");

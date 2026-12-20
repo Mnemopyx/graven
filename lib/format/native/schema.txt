@@ -140,7 +140,7 @@ model.TileRegion struct
   stack: model.TileRegion.Side
   holds: model.OriginPoint
   prototype: model.Ref(space_list.ItemClass(model.TilePrototype,"TilePrototype"[0..13]))
-  style: ?id u128
+  style: model.Ref(space_list.ItemClass(model.TextStyle,"TextStyle"[0..9]))
   path: []model.ControlPoint
   gap: f64
   leading: ?units.Quantity
@@ -211,6 +211,11 @@ model.Segment enum
   | heap
   | gone
 
+model.Ref(space_list.ItemClass(model.TextStyle,"TextStyle"[0..9])) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
+
 model.ControlPoint struct
   id: id u128
   along: f64
@@ -270,7 +275,7 @@ model.Item struct
     | table: model.FlowTable
 
 model.Run struct
-  style: id u128
+  style: model.Ref(space_list.ItemClass(model.TextStyle,"TextStyle"[0..9]))
   content: bytes
   equation: bool
   marks: expr.Marks
@@ -299,8 +304,8 @@ model.FlowTable struct
   cols: u32
   cells: []bytes
   header: bool
-  style: id u128
-  header_style: id u128
+  style: model.Ref(space_list.ItemClass(model.TextStyle,"TextStyle"[0..9]))
+  header_style: model.Ref(space_list.ItemClass(model.TextStyle,"TextStyle"[0..9]))
   columns: []model.TableColumn
   rules: model.TableRules
   pen: id u128
@@ -322,8 +327,8 @@ model.CanvasTable struct
   width: f64
   table: model.TileTable
   source: model.SheetRange
-  style: id u128
-  header_style: id u128
+  style: model.Ref(space_list.ItemClass(model.TextStyle,"TextStyle"[0..9]))
+  header_style: model.Ref(space_list.ItemClass(model.TextStyle,"TextStyle"[0..9]))
   alignments: []model.Align
 
 model.TileTable struct
@@ -1158,7 +1163,7 @@ model.TileTrack struct
   name: bytes
   place: model.FacePlace
   major: model.Major
-  style: id u128
+  style: model.Ref(space_list.ItemClass(model.TextStyle,"TextStyle"[0..9]))
   alignment: model.Align
   colour_slot: bytes
   colour: ?root.Color
@@ -1254,7 +1259,7 @@ model.SketchCaption struct
   name: bytes
   end: geometry.PointRef
   right: bool
-  style: id u128
+  style: model.Ref(space_list.ItemClass(model.TextStyle,"TextStyle"[0..9]))
   pitch: f64
   length: f64
   base: id u128
@@ -1267,7 +1272,7 @@ model.SketchDial struct
   sheet: id u128
   column: bytes
   col: u64
-  style: id u128
+  style: model.Ref(space_list.ItemClass(model.TextStyle,"TextStyle"[0..9]))
   pitch: f64
   length: f64
   upright: bool
@@ -1384,7 +1389,7 @@ model.Units3d enum
 
 model.TextStyle struct
   id: id u128
-  base: id u128
+  base: model.Ref(space_list.ItemClass(model.TextStyle,"TextStyle"[0..9]))
   cap_height: f64
   em_size: ?f64
   line_pitch: ?f64
@@ -1588,7 +1593,7 @@ root.Lab struct
 
 model.StyleTemplate struct
   id: id u128
-  text: id u128
+  text: model.Ref(space_list.ItemClass(model.TextStyle,"TextStyle"[0..9]))
   paragraph: ?id u128
   leading: ?units.Quantity
   heading_1: id u128
@@ -1644,7 +1649,7 @@ model.Flow struct
   indent: f64
   items: []model.Item
   sources: []root.Source
-  style: id u128
+  style: model.Ref(space_list.ItemClass(model.TextStyle,"TextStyle"[0..9]))
   paragraph_default: ?id u128
   leading: ?units.Quantity
   template: id u128

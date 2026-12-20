@@ -1333,7 +1333,7 @@ test "a model writes and reads back to the same bytes, with its content" {
     const key = try m.addPrototype("key", .{ .unit = 19.05 });
     const r = try m.addTracks(c, .{ .name = "keys", .origin = .{ .x = 10, .y = 50 }, .prototype = key, .count = 2, .length = 4, .pitch = 19.05 });
     _ = try m.insertTile(c, r, 0, key, 1);
-    try m.insertRun(c, r, 1, .{ .style = style, .content = "V = \\frac{1}{2}", .equation = true });
+    try m.insertRun(c, r, 1, .{ .style = m.refFor(model.TextStyle, style), .content = "V = \\frac{1}{2}", .equation = true });
     const f = try m.addFrame("Front", .{ .x0 = 0, .y0 = 0, .x1 = 100, .y1 = 50 });
     _ = try m.addView(0, f, .{ .x = 200, .y = 0 }, 0.5);
     _ = try m.addLayer(0, "Background");
@@ -1401,7 +1401,7 @@ test "a model writes and reads back to the same bytes, with its content" {
     try testing.expectEqualSlices(u32, members.items, gb.geometry.items);
     try testing.expectEqual(inside, gb.constraints.items.len);
     // It goes on being edited like any model.
-    try back.insertRun(c, r, 0, .{ .style = style, .content = "more" });
+    try back.insertRun(c, r, 0, .{ .style = back.refFor(model.TextStyle, style), .content = "more" });
 }
 
 test "a damaged file is refused, and unknown blocks are skipped" {
@@ -1454,7 +1454,7 @@ test "a model dumps as text, a field a line" {
     const c: model.Parent = .{ .space = try m.startCanvas(.mm) };
     const style = try m.addStyle("Body", .{ .cap_height = 3 });
     const r = try m.addTracks(c, .{ .name = "text", .origin = .{ .x = 1.5, .y = 2 }, .style = style, .count = 1, .length = 40, .pitch = 5 });
-    try m.insertRun(c, r, 0, .{ .style = style, .content = "Hello \"you\"" });
+    try m.insertRun(c, r, 0, .{ .style = m.refFor(model.TextStyle, style), .content = "Hello \"you\"" });
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
     try dump(&out.writer, model.Model, m);
@@ -1546,7 +1546,7 @@ test "a flow's content is a core sequence of its items' IDs, kept across a save"
     const key = try m.addPrototype("key", .{ .unit = 19.05 });
     const r = try m.addTracks(c, .{ .name = "keys", .origin = .{ .x = 10, .y = 50 }, .prototype = key, .count = 1, .length = 8, .pitch = 19.05 });
     _ = try m.insertTile(c, r, 0, key, 1);
-    try m.insertRun(c, r, 1, .{ .style = style, .content = "x" });
+    try m.insertRun(c, r, 1, .{ .style = m.refFor(model.TextStyle, style), .content = "x" });
     _ = try m.insertTile(c, r, 2, key, 1);
     try m.syncLogic();
     const f = m.trackFlow(c, r).?;

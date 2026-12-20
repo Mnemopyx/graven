@@ -53,7 +53,7 @@ pub fn contextOf(g: *glyphic.Engine, faces: []const *Face, st: model.TextStyle, 
     const has_text = for (roles) |rf| {
         if (std.mem.eql(u8, rf.role, "text")) break true;
     } else false;
-    if (st.base == .none and !has_text) try g.setFace(id, "text", text);
+    if (st.base.obj == null and !has_text) try g.setFace(id, "text", text);
     for (st.rules.items) |r| {
         if (r.kind) |k| try g.setFor(id, .{ .kind = k }, r.param, r.value) else try g.set(id, r.param, r.value);
     }

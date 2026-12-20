@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const refId = layout.model.refId;
 const skl = layout.model.sketch_;
 const glyphic = @import("graven_glyphic");
 const text_sample = @import("../text_sample.zig");
@@ -250,7 +251,7 @@ const handlers_prototype = [_]app.ButtonHandler{
             const ph = (p.unit orelse 19.05) * p.smallest(.row, .across);
             const top = b.top + fi.top + ph / 2;
             const inset: layout.model.Sides = .ofMm(b.left + fi.left + 2, b.right + fi.right + 2, top, b.bottom + fi.bottom + 2);
-            const style = if (p.tracks.len > 0) p.tracks[0].style else if (doc.state.model.styles.items.len > 0) doc.state.model.styles.items[0].id else layout.model.StyleId.none;
+            const style = if (p.tracks.len > 0) refId(p.tracks[0].style) else if (doc.state.model.styles.items.len > 0) doc.state.model.styles.items[0].id else layout.model.StyleId.none;
             _ = app.act(.addPrototypeTable, .{ id, name, inset, @as([]const layout.model.TableColumn, &.{ .{}, .{ .width = 15 } }), @as(u32, 3), style, @as([]const []const u8, &.{}), browser_pane.tablePen() }) catch {
                 app.tell("A table cannot be added here. ");
                 return;
@@ -394,8 +395,8 @@ const handlers_prototype = [_]app.ButtonHandler{
             const p = doc.state.model.proto(id).*;
             var name_buf: [32]u8 = undefined;
             const name = doc.state.model.freshName(&name_buf, .{ .prototype = id }, "track");
-            const style: layout.model.StyleId = if (p.tracks.len > 0) p.tracks[0].style else .none;
-            _ = app.act(.addPrototypeTrack, .{ id, layout.model.TileTrack{ .name = name, .style = style, .alignment = .centre, .place = .{ .inset = .all(0.8) } } }) catch {};
+            const style: layout.model.StyleId = if (p.tracks.len > 0) refId(p.tracks[0].style) else .none;
+            _ = app.act(.addPrototypeTrack, .{ id, layout.model.TileTrack{ .name = name, .style = doc.state.model.refFor(layout.model.TextStyle, style), .alignment = .centre, .place = .{ .inset = .all(0.8) } } }) catch {};
         }
     }.f),
     app.handler("prototype.add-keycap-art", struct {

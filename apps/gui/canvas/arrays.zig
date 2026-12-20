@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const refId = layout.model.refId;
 const skl = layout.model.sketch_;
 const glyphic = @import("graven_glyphic");
 const text_sample = @import("../text_sample.zig");
@@ -206,7 +207,7 @@ pub fn tracksToolOptions() !void {
         if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and choice < templates.len) {
             const t = templates[choice];
             app.tracks_tool.template = t.id;
-            if (doc.state.model.styleIndex(t.text) != null) app.tracks_tool.size_to = .{ .style = t.text };
+            if (doc.state.model.styleIndex(refId(t.text)) != null) app.tracks_tool.size_to = .{ .style = refId(t.text) };
         }
     }
     var buf: [96]u8 = undefined;

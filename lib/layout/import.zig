@@ -18,6 +18,7 @@ const history = @import("history.zig");
 
 const Allocator = std.mem.Allocator;
 const Model = model.Model;
+const refId = model.refId;
 const StyleId = model.StyleId;
 const ParaId = model.ParaId;
 
@@ -108,7 +109,7 @@ pub fn rich(gpa: Allocator, h: *history.History, m: *Model, key: u64, flow: mode
                     if (t.len == 0) continue;
                     const mk = marksOf(sp.look);
                     if (marks != null and !marks.?.eql(mk)) {
-                        _ = try h.doMerged(m, key, .placeInFlow, .{ flow, index, .{ .what = .{ .run = .{ .style = style, .content = text.items, .marks = marks.? } } } });
+                        _ = try h.doMerged(m, key, .placeInFlow, .{ flow, index, .{ .what = .{ .run = .{ .style = m.refFor(model.TextStyle, style), .content = text.items, .marks = marks.? } } } });
                         index += 1;
                         rep.runs += 1;
                         text = .empty;
@@ -117,7 +118,7 @@ pub fn rich(gpa: Allocator, h: *history.History, m: *Model, key: u64, flow: mode
                     try text.appendSlice(a, t);
                 }
                 if (marks) |mk| {
-                    _ = try h.doMerged(m, key, .placeInFlow, .{ flow, index, .{ .what = .{ .run = .{ .style = style, .content = text.items, .marks = mk } } } });
+                    _ = try h.doMerged(m, key, .placeInFlow, .{ flow, index, .{ .what = .{ .run = .{ .style = m.refFor(model.TextStyle, style), .content = text.items, .marks = mk } } } });
                     index += 1;
                     rep.runs += 1;
                 }
@@ -128,7 +129,7 @@ pub fn rich(gpa: Allocator, h: *history.History, m: *Model, key: u64, flow: mode
             try out.writer.writeAll("\\textnormal{");
             try rt.writeMarkup(&out.writer, spans[k..end]);
             try out.writer.writeAll("}");
-            _ = try h.doMerged(m, key, .placeInFlow, .{ flow, index, .{ .what = .{ .run = .{ .style = style, .content = out.written() } } } });
+            _ = try h.doMerged(m, key, .placeInFlow, .{ flow, index, .{ .what = .{ .run = .{ .style = m.refFor(model.TextStyle, style), .content = out.written() } } } });
             index += 1;
             rep.runs += 1;
             k = end;
@@ -193,7 +194,7 @@ fn textStyle(gpa: Allocator, h: *history.History, m: *Model, key: u64, doc: rt.D
 
     // A size in points is the em, as the source meant it: the cap height
     // follows from the font once it is resolved.
-    var size: model.StyleSize = .{ .cap_height = base_style.cap_height, .em_size = base_style.em_size, .line_pitch = base_style.line_pitch, .base = base };
+    var size: model.StyleSize = .{ .cap_height = base_style.cap_height, .em_size = base_style.em_size, .line_pitch = base_style.line_pitch, .base = m.refFor(model.TextStyle, base) };
     if (look.size) |pt| {
         size.em_size = pt * mm_per_pt;
         size.cap_height = pt * mm_per_pt * model.cap_per_em;
@@ -480,7 +481,7 @@ test "an RTF document comes in as paragraphs, styles and runs, undone as one ste
     try testing.expect(items[3].what == .hard_break);
     try testing.expect(items[5].what == .paragraph);
     try testing.expectEqualStrings("Second\u{2003}one.", items[6].what.run.content);
-    const carlito = m.textStyle(items[6].what.run.style).*;
+    const carlito = m.textStyle(refId(items[6].what.run.style)).*;
     try testing.expectEqualStrings("Carlito 12 pt", m.nameOf(carlito));
     try testing.expectApproxEqAbs(12 * mm_per_pt, carlito.em_size.?, 1e-9);
     try testing.expectEqual(m.paragraph_styles.items[0].alignment, .justify);
@@ -715,7 +716,7 @@ pub fn richOut(a: Allocator, m: *const Model, flow: model.ObjectId) !RichOut {
                 .sub => .sub,
             } };
             // The style's family (its own, else its base's) and size.
-            var sid = if (r.style != .none) r.style else f.style;
+            var sid = refId(if (r.style.obj != null) r.style else f.style);
             var depth: usize = 0;
             while (m.styleIndex(sid) != null and depth < 16) : (depth += 1) {
                 const st = m.textStyle(sid);
@@ -731,12 +732,12 @@ pub fn richOut(a: Allocator, m: *const Model, flow: model.ObjectId) !RichOut {
                     };
                     look.font = @intCast(k);
                 };
-                if (st.base == .none or st.base == sid) break;
-                sid = st.base;
+                if (st.base.obj == null or refId(st.base) == sid) break;
+                sid = refId(st.base);
             }
-            if (look.size == null) if (m.styleIndex(r.style) != null) {
+            if (look.size == null) if (m.styleIndex(refId(r.style)) != null) {
                 // A cap height alone: the usual cap-to-em, about 0.7.
-                look.size = @round(m.textStyle(r.style).cap_height / 0.7 / mm_per_pt * 2) / 2;
+                look.size = @round(m.textStyle(refId(r.style)).cap_height / 0.7 / mm_per_pt * 2) / 2;
             };
             try spans.append(a, .{ .text = r.content, .look = look });
         },

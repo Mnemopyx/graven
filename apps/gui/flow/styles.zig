@@ -2,6 +2,7 @@ const std = @import("std");
 const title_bar = @import("../title_bar.zig");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const refId = layout.model.refId;
 const accepted = @import("../fields.zig");
 const Parent = layout.model.Parent;
 const app = @import("../main.zig");
@@ -17,7 +18,7 @@ fn styleFlowFrom(pi: Parent, ri: usize, tid: ?layout.model.ObjectId) !void {
     const fid = (m.trackFlow(pi, ri) orelse return).id;
     const id = tid orelse try style_props.defaultTemplate();
     const t = (m.styleTemplate(id) orelse return).*;
-    _ = try doc.hist.join(m, .setFlowStyle, .{ fid, t.text, t.paragraph, @as(?layout.model.Leading, null), id });
+    _ = try doc.hist.join(m, .setFlowStyle, .{ fid, refId(t.text), t.paragraph, @as(?layout.model.Leading, null), id });
 }
 
 /// A new text layout's flow: the styles of the template chosen in the
@@ -31,7 +32,7 @@ pub fn styleNewFlow(pi: Parent, ri: usize) !void {
 pub fn flowStyled(pi: Parent, ri: usize) ?*const layout.model.Flow {
     const head = doc.state.model.threadHead(pi, ri);
     const fl = doc.state.model.trackFlow(head.parent, head.region) orelse return null;
-    if (fl.style == .none or doc.state.model.styleIndex(fl.style) == null) return null;
+    if (fl.style.obj == null or doc.state.model.styleIndex(refId(fl.style)) == null) return null;
     return fl;
 }
 
@@ -56,7 +57,7 @@ fn flowOverrides(fl: *const layout.model.Flow) Overrides {
     const t = flowTemplate(fl) orelse return .{};
     const para = if (fl.paragraph_default == t.paragraph) false else if (fl.paragraph_default) |own| (if (t.paragraph) |tp| (if (m.paraStyle(own)) |a| (if (m.paraStyle(tp)) |b| !paraSame(a.*, b.*) else true) else false) else true) else true;
     return .{
-        .size = fl.style != t.text and m.styleIndex(t.text) != null and @abs(style_props.styleEmMm(fl.style) - style_props.styleEmMm(t.text)) > 1e-6,
+        .size = fl.style.obj != t.text.obj and t.text.obj != null and @abs(style_props.styleEmMm(refId(fl.style)) - style_props.styleEmMm(refId(t.text))) > 1e-6,
         .paragraph = para,
         .leading = fl.leading != null,
     };
@@ -75,14 +76,14 @@ fn paraSame(a: layout.model.ParagraphStyle, b: layout.model.ParagraphStyle) bool
 fn flowOwnText(fid: layout.model.ObjectId) !layout.model.StyleId {
     const m = &doc.state.model;
     const fl = m.flows.items[m.flowIndex(fid) orelse return error.NoSuchObject];
-    const t = flowTemplate(fl) orelse return fl.style;
-    if (fl.style != t.text) return fl.style;
+    const t = flowTemplate(fl) orelse return refId(fl.style);
+    if (fl.style.obj != t.text.obj) return refId(fl.style);
     var nb: [128]u8 = undefined;
     const name = std.fmt.bufPrint(&nb, "{s} text", .{fl.name}) catch "Flow text";
     // One made for it before and since let go, else a new one.
     const own = blk: {
-        for (m.styles.items) |st| if (st.base == t.text and std.mem.eql(u8, doc.state.model.nameOf(st), name)) break :blk st.id;
-        break :blk try doc.hist.join(m, .deriveStyle, .{ t.text, name });
+        for (m.styles.items) |st| if (st.base.obj == t.text.obj and std.mem.eql(u8, doc.state.model.nameOf(st), name)) break :blk st.id;
+        break :blk try doc.hist.join(m, .deriveStyle, .{ refId(t.text), name });
     };
     const f2 = m.flows.items[m.flowIndex(fid).?];
     _ = try doc.hist.join(m, .setFlowStyle, .{ fid, own, f2.paragraph_default, f2.leading, f2.template });
@@ -104,7 +105,7 @@ fn flowOwnParagraph(fid: layout.model.ObjectId) !?layout.model.ParaId {
         break :blk try doc.hist.join(m, .copyParagraphStyle, .{ src, name });
     };
     const f2 = m.flows.items[m.flowIndex(fid).?];
-    _ = try doc.hist.join(m, .setFlowStyle, .{ fid, f2.style, @as(?layout.model.ParaId, own), f2.leading, f2.template });
+    _ = try doc.hist.join(m, .setFlowStyle, .{ fid, refId(f2.style), @as(?layout.model.ParaId, own), f2.leading, f2.template });
     return own;
 }
 
@@ -115,12 +116,12 @@ pub fn templateProperties(id: layout.model.ObjectId) !void {
     const m = &doc.state.model;
     const t = (m.styleTemplate(id) orelse return).*;
     if (app.textProp("Name", doc.state.model.nameOf(t), 1)) |name| _ = try app.act(.renameStyleTemplate, .{ id, name });
-    if (m.styleIndex(t.text)) |si| app.propText("Text style", "{s}", .{doc.state.model.nameOf(m.styles.items[si])}, 2);
-    if (m.styleIndex(t.text) != null) try styleSizeProps(t.text, false);
+    if (m.styleIndex(refId(t.text))) |si| app.propText("Text style", "{s}", .{doc.state.model.nameOf(m.styles.items[si])}, 2);
+    if (m.styleIndex(refId(t.text)) != null) try styleSizeProps(refId(t.text), false);
     {
-        if (leadingProp("Leading", t.leading, style_props.styleEmMm(t.text), 4)) |edit| switch (edit) {
+        if (leadingProp("Leading", t.leading, style_props.styleEmMm(refId(t.text)), 4)) |edit| switch (edit) {
             .auto => _ = try app.act(.setTemplateLeading, .{ id, @as(?layout.model.Leading, null) }),
-            .quantity => |l| if ((l.resolve(style_props.styleEmMm(t.text)) orelse 0) > 0.01) {
+            .quantity => |l| if ((l.resolve(style_props.styleEmMm(refId(t.text))) orelse 0) > 0.01) {
                 _ = try app.act(.setTemplateLeading, .{ id, @as(?layout.model.Leading, l) });
             } else {
                 app.tell("That leading is too small: baselines must be apart. ");
@@ -159,11 +160,11 @@ pub fn flowStyleClear() void {
         app.tell("This flow has no template: Save as template makes one. ");
         return;
     };
-    if (!flowOverrides(fl).any() and fl.style == t.text and fl.paragraph_default == t.paragraph) {
+    if (!flowOverrides(fl).any() and fl.style.obj == t.text.obj and fl.paragraph_default == t.paragraph) {
         app.tell("This flow overrides nothing of its template. ");
         return;
     }
-    app.act(.setFlowStyle, .{ fl.id, t.text, t.paragraph, @as(?layout.model.Leading, null), t.id }) catch {
+    app.act(.setFlowStyle, .{ fl.id, refId(t.text), t.paragraph, @as(?layout.model.Leading, null), t.id }) catch {
         app.tell("The overrides were not cleared. ");
         return;
     };
@@ -194,9 +195,9 @@ fn updateTemplate(fid: layout.model.ObjectId, t: layout.model.StyleTemplate) !vo
     const m = &doc.state.model;
     const f = m.flows.items[m.flowIndex(fid) orelse return];
     doc.hist.beginStep();
-    if (f.style != t.text) {
-        const own = m.textStyle(f.style).*;
-        if (own.em_size) |em| try doc.hist.join(m, .setEmSize, .{ t.text, em }) else try doc.hist.join(m, .setCapHeight, .{ t.text, own.cap_height });
+    if (f.style.obj != t.text.obj) {
+        const own = m.textStyle(refId(f.style)).*;
+        if (own.em_size) |em| try doc.hist.join(m, .setEmSize, .{ refId(t.text), em }) else try doc.hist.join(m, .setCapHeight, .{ refId(t.text), own.cap_height });
     }
     if (f.paragraph_default) |pid| if (t.paragraph) |tp| if (pid != tp) {
         if (m.paraStyle(pid)) |own| if (m.paraStyle(tp)) |shared| {
@@ -205,7 +206,7 @@ fn updateTemplate(fid: layout.model.ObjectId, t: layout.model.StyleTemplate) !vo
         };
     };
     if (f.leading) |l| _ = try doc.hist.join(m, .setTemplateLeading, .{ t.id, @as(?layout.model.Leading, l) });
-    _ = try doc.hist.join(m, .setFlowStyle, .{ fid, t.text, t.paragraph, @as(?layout.model.Leading, null), t.id });
+    _ = try doc.hist.join(m, .setFlowStyle, .{ fid, refId(t.text), t.paragraph, @as(?layout.model.Leading, null), t.id });
 }
 
 /// A new style template from the flow's style; the flow then takes it.
@@ -226,7 +227,7 @@ fn saveTemplate(fid: layout.model.ObjectId) !void {
     var nb: [32]u8 = undefined;
     const tname = m.freshName(&nb, .flows, "Template");
     var b1: [64]u8 = undefined;
-    const text = try app.act(.copyStyle, .{ f.style, std.fmt.bufPrint(&b1, "{s} text", .{tname}) catch "Template text" });
+    const text = try app.act(.copyStyle, .{ refId(f.style), std.fmt.bufPrint(&b1, "{s} text", .{tname}) catch "Template text" });
     var b2: [64]u8 = undefined;
     const para: ?layout.model.ParaId = if (f.paragraph_default) |p| try doc.hist.join(m, .copyParagraphStyle, .{ p, std.fmt.bufPrint(&b2, "{s} paragraph", .{tname}) catch "Template paragraph" }) else null;
     const tid = try doc.hist.join(m, .addStyleTemplate, .{ tname, text, para, lead });
@@ -264,7 +265,7 @@ pub fn flowStyleProperties(pi: Parent, ri: usize) !void {
         }
         if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 3001 })) {
             const tt = m.templates.items[choice].*;
-            _ = try app.act(.setFlowStyle, .{ fid, tt.text, tt.paragraph, @as(?layout.model.Leading, null), tt.id });
+            _ = try app.act(.setFlowStyle, .{ fid, refId(tt.text), tt.paragraph, @as(?layout.model.Leading, null), tt.id });
             return;
         }
     }
@@ -274,7 +275,7 @@ pub fn flowStyleProperties(pi: Parent, ri: usize) !void {
     }
     app.actionButton(@src(), "flow-style.save-as-template", null, 0, .{ .expand = .horizontal, .id_extra = 3006 });
     // Its text size: an override makes it a text style of its own.
-    if (styleSizeFields(fl.style, false, o.size)) |e| {
+    if (styleSizeFields(refId(fl.style), false, o.size)) |e| {
         doc.hist.beginStep();
         const own = try flowOwnText(fid);
         try joinSize(own, e);
@@ -282,13 +283,13 @@ pub fn flowStyleProperties(pi: Parent, ri: usize) !void {
     }
     // Its leading, kept as typed; "auto" takes the template's.
     {
-        const em = style_props.styleEmMm(fl.style);
+        const em = style_props.styleEmMm(refId(fl.style));
         app.prop_marked = o.leading;
         if (leadingProp(app.asElement("track.leading"), m.flowLeading(fl), em, 3004)) |edit| {
             switch (edit) {
-                .auto => _ = try app.act(.setFlowStyle, .{ fid, fl.style, fl.paragraph_default, @as(?layout.model.Leading, null), fl.template }),
+                .auto => _ = try app.act(.setFlowStyle, .{ fid, refId(fl.style), fl.paragraph_default, @as(?layout.model.Leading, null), fl.template }),
                 .quantity => |l| if ((l.resolve(em) orelse 0) > 0.01) {
-                    _ = try app.act(.setFlowStyle, .{ fid, fl.style, fl.paragraph_default, @as(?layout.model.Leading, l), fl.template });
+                    _ = try app.act(.setFlowStyle, .{ fid, refId(fl.style), fl.paragraph_default, @as(?layout.model.Leading, l), fl.template });
                 } else {
                     app.tell("That leading is too small: baselines must be apart. ");
                 },
@@ -319,7 +320,7 @@ pub fn flowStyleProperties(pi: Parent, ri: usize) !void {
 /// style's own line spacing. Below it, what it comes to.
 pub fn leadingProps(pi: Parent, ri: usize) void {
     const region = doc.state.model.regionsIn(pi)[ri];
-    const sid = region.style orelse return;
+    const sid = layout.model.optId(region.style) orelse return;
     if (doc.state.model.styleIndex(sid) == null) return;
     const em = style_props.styleEmMm(sid);
     if (leadingProp(app.asElement("track.leading"), region.leading, em, 4)) |edit| switch (edit) {

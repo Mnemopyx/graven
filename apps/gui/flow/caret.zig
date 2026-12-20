@@ -180,7 +180,7 @@ fn textSegmentAt(at_sheet: geom.Point) ?struct { parent: Parent, region: usize }
         const pl = app.placedOf(pi) orelse continue;
         const regions = doc.state.model.regionsIn(pi);
         for (pl.tracks) |t| {
-            if (t.member >= regions.len or regions[t.member].style == null) continue;
+            if (t.member >= regions.len or regions[t.member].style.obj == null) continue;
             const tl = trackLocal(pi, t, at_sheet);
             const b = tl.b;
             const at = tl.at;

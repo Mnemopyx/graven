@@ -25,6 +25,7 @@ const labels = @import("labels.zig");
 
 const geom = layout.geom;
 const model = layout.model;
+const refId = model.refId;
 const Allocator = std.mem.Allocator;
 const ObjectId = model.ObjectId;
 
@@ -1554,7 +1555,7 @@ fn compose(host: Host) void {
     const sel = selected;
     var sel_name: [128]u8 = undefined;
     const sel_label: []const u8 = if (sel) |s| std.fmt.bufPrint(&sel_name, "{s} {s}", .{ records[s].family, records[s].style }) catch "the selected font" else "";
-    if (st.base != .none) if (m.styleIndex(st.base)) |bi| {
+    if (st.base.obj != null) if (m.styleIndex(refId(st.base))) |bi| {
         var buf: [160]u8 = undefined;
         dvui.labelNoFmt(@src(), std.fmt.bufPrint(&buf, "Based on {s}: what it sets none of comes from there.", .{m.nameOf(m.styles.items[bi])}) catch "", .{}, .{ .font = dvui.Font.theme(.body).larger(-2), .margin = .{ .y = 4 } });
     };

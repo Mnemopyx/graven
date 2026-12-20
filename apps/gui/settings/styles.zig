@@ -12,6 +12,7 @@
 const std = @import("std");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const refId = layout.model.refId;
 const app = @import("../main.zig");
 const doc = @import("../doc.zig");
 const i18n = @import("../i18n.zig");
@@ -278,7 +279,7 @@ fn idOf(k: Kind, i: usize) layout.model.ObjectId {
 pub fn defaultFor(k: Kind, id: layout.model.ObjectId) ?layout.model.ObjectId {
     const m = &doc.state.model;
     const preferred: ?layout.model.ObjectId = switch (k) {
-        .text => if (m.templates.items.len > 0) m.templates.items[0].text else null,
+        .text => if (m.templates.items.len > 0) refId(m.templates.items[0].text) else null,
         .paragraph => if (m.templates.items.len > 0) m.templates.items[0].paragraph else null,
         .pen => m.currentStroke(),
         .fill => m.currentFill(),

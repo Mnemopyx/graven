@@ -25,6 +25,7 @@ const spring = geom.spring;
 const Box = geom.Box;
 const Point = geom.Point;
 const Model = model.Model;
+const StyleRef = @import("space_list.zig").RefOf(model.TextStyle);
 const TileId = model.TileId;
 const StyleId = model.StyleId;
 
@@ -368,7 +369,7 @@ fn trackItems(a: Allocator, m: *const Model, tile: TileId, tt: model.TileTrack) 
 }
 
 /// Text as a flow's items: runs in `style`, a hard break at each newline.
-fn textItems(al: Allocator, style: StyleId, text: []const u8) Allocator.Error![]const model.Item {
+fn textItems(al: Allocator, style: StyleRef, text: []const u8) Allocator.Error![]const model.Item {
     var out: std.ArrayList(model.Item) = .empty;
     var lines = std.mem.splitScalar(u8, text, '\n');
     var first = true;
@@ -464,7 +465,7 @@ fn lowContrast(a: Allocator, m: *const Model, labels: []const PlacedLabel, tiles
 }
 
 /// A table cell's content, for laying out its grid.
-const GridCell = struct { row: usize, col: usize, style: StyleId, items: []const model.Item };
+const GridCell = struct { row: usize, col: usize, style: StyleRef, items: []const model.Item };
 
 /// A table's grid in `box` (its top edge the table's; it may run past the
 /// bottom): `ncols` columns, fixed ones (`columns`) their widths, the rest
@@ -493,7 +494,7 @@ fn tableGrid(a: Allocator, labels: *Labels, columns: []const model.TableColumn, 
             h = 0;
             for (cells) |cell| {
                 if (cell.row != r or cell.col >= ncols) continue;
-                const ctx = labels.context(cell.style);
+                const ctx = labels.context(refId(cell.style));
                 const cap = if (ctx) |c| c.cap_height else 2;
                 const pitch: f64 = if (ctx) |c| c.line_pitch else 1.4 * cap;
                 const inner = @max(1e-3, xs[cell.col + 1] - xs[cell.col] - 2 * padding);
@@ -503,12 +504,12 @@ fn tableGrid(a: Allocator, labels: *Labels, columns: []const model.TableColumn, 
                 for (cell.items) |item| switch (item.what) {
                     .run => |run| {
                         if (run.equation) {
-                            if (try labels.get(.{ .style = run.style, .anchor = .start, .box = null, .markup = run.content, .math = true })) |rd| x += rd.design.width();
+                            if (try labels.get(.{ .style = refId(run.style), .anchor = .start, .box = null, .markup = run.content, .math = true })) |rd| x += rd.design.width();
                             continue;
                         }
                         var words = std.mem.tokenizeScalar(u8, run.content, ' ');
                         while (words.next()) |word| {
-                            const rd = try labels.get(.{ .style = run.style, .anchor = .start, .box = null, .markup = word, .math = false }) orelse continue;
+                            const rd = try labels.get(.{ .style = refId(run.style), .anchor = .start, .box = null, .markup = word, .math = false }) orelse continue;
                             const w = rd.design.width();
                             if (x > 0 and x + space + w > inner) {
                                 lines += 1;
@@ -575,7 +576,7 @@ fn canvasTableCells(a: Allocator, m: *const Model, t: model.CanvasTable) Allocat
     if (head == 1) for (0..sp.cols) |c| {
         const vc = sp.col0 + c;
         const text = if (vc == 0) (if (sh.grid.items.len > 0) sh.gridCell(0, 0) else "Name") else sh.title(vc - 1);
-        const st = if (t.header_style != .none) t.header_style else t.style;
+        const st = if (t.header_style.obj != null) t.header_style else t.style;
         try cells.append(a, .{ .row = 0, .col = c, .style = st, .items = try run(a, st, text) });
     };
     for (0..sp.rows) |r| {
@@ -717,13 +718,13 @@ fn flowTableRules(a: Allocator, m: *const Model, t: model.FlowTable, g: FlowTabl
 /// the nearest run's before it (after it, for one first), else `fallback`.
 fn flowTableStyle(items: []const model.Item, index: usize, fallback: StyleId) StyleId {
     const t = items[index].what.table;
-    if (t.style != .none) return t.style;
+    if (t.style.obj != null) return refId(t.style);
     var k = index;
     while (k > 0) {
         k -= 1;
-        if (items[k].what == .run and items[k].what.run.style != .none) return items[k].what.run.style;
+        if (items[k].what == .run and items[k].what.run.style.obj != null) return refId(items[k].what.run.style);
     }
-    for (items[index..]) |it| if (it.what == .run and it.what.run.style != .none) return it.what.run.style;
+    for (items[index..]) |it| if (it.what == .run and it.what.run.style.obj != null) return refId(it.what.run.style);
     return fallback;
 }
 
@@ -1199,8 +1200,8 @@ pub const Labels = struct {
         // Bases, now every style has its context.
         for (m.styles.items, 0..) |st, i| {
             const own = l.contexts.items[i].?.style orelse continue;
-            const bi = m.styleIndex(st.base) orelse continue;
-            if (st.base == .none) continue;
+            const bi = m.styleIndex(refId(st.base)) orelse continue;
+            if (st.base.obj == null) continue;
             if (l.contexts.items[bi].?.style) |b| g.style(own.id).base = b.id;
         }
     }
@@ -1228,7 +1229,7 @@ pub const Labels = struct {
         var n: usize = 0;
         while (at != .none and n <= m.styles.items.len) : (n += 1) {
             for (l.roles(at)) |rf| if (std.mem.eql(u8, rf.role, "text") and rf.face < l.faces.len) return l.faces[rf.face];
-            at = if (m.styleIndex(at)) |i| m.styles.items[i].base else .none;
+            at = if (m.styleIndex(at)) |i| refId(m.styles.items[i].base) else .none;
         }
         return l.faces[0];
     }
@@ -1255,8 +1256,8 @@ pub const Labels = struct {
             h.update(rf.role);
             h.update(std.mem.asBytes(&rf.face));
         }
-        if (st.base != .none and depth < 16) {
-            const bh = l.styleHash(m, st.base, depth + 1);
+        if (st.base.obj != null and depth < 16) {
+            const bh = l.styleHash(m, refId(st.base), depth + 1);
             h.update(std.mem.asBytes(&bh));
         }
         return h.final();
@@ -1716,7 +1717,8 @@ pub fn segLength(path: *const Path, rows: bool, seg: usize) f64 {
 /// The cap height of `region`'s style: as its context resolves it (a
 /// style sized by its em gets its font's), else as the model gives it.
 pub fn trackCap(m: *const Model, labels: *const Labels, region: model.TileRegion) f64 {
-    const sid = region.style orelse return 0;
+    if (region.style.obj == null) return 0;
+    const sid = refId(region.style);
     if (labels.context(sid)) |ctx| return ctx.cap_height;
     return if (m.styleIndex(sid) != null) m.textStyle(sid).cap_height else 0;
 }
@@ -2095,7 +2097,7 @@ fn lineInk(a: Allocator, labels: *Labels, items: []const model.Item, cuts: []con
             .run => |r| r,
             else => continue,
         };
-        const ctx = labels.context(run.style) orelse continue;
+        const ctx = labels.context(refId(run.style)) orelse continue;
         const ext = ctx.text.extents();
         const ku = ctx.cap_height / legend.capUnits(ctx.text);
         const fa = ext.ascender * ku;
@@ -2169,7 +2171,7 @@ const Around = struct {
                 .run => |rn| rn,
                 else => continue,
             };
-            const ctx = labels.context(run.style) orelse continue;
+            const ctx = labels.context(refId(run.style)) orelse continue;
             const ext = ctx.text.extents();
             const ku = ctx.cap_height / legend.capUnits(ctx.text);
             const fa = ext.ascender * ku;
@@ -2280,7 +2282,7 @@ fn tileRegions(a: Allocator, m: *const Model, labels: *Labels, tiles: []const Pl
                 break :cb Box{ .x0 = g.xs[cell.col] + pad, .x1 = g.xs[cell.col + 1] - pad, .y0 = g.ys[cell.row + 1] + pad, .y1 = g.ys[cell.row] - pad };
             } else tt.place.inset.inset(pt.face);
             if (!(box.width() > 0 and box.height() > 0)) continue;
-            const ctx = labels.context(tt.style);
+            const ctx = labels.context(refId(tt.style));
             const cap = if (ctx) |c| c.cap_height else 2;
             const pitch: f64 = if (tt.major == .row) (if (ctx) |c| c.line_pitch else 1.4 * cap) else 1.5 * cap;
             const along = (if (tt.major == .row) box.width() else box.height()) / pitch;
@@ -2305,8 +2307,8 @@ fn tileRegions(a: Allocator, m: *const Model, labels: *Labels, tiles: []const Pl
 }
 
 /// A table cell's content layout: one track (rows of text) in `box`.
-fn cellRegion(labels: *Labels, id: model.ObjectId, box: Box, style: StyleId, alignment: model.Align) model.TileRegion {
-    const ctx = labels.context(style);
+fn cellRegion(labels: *Labels, id: model.ObjectId, box: Box, style: StyleRef, alignment: model.Align) model.TileRegion {
+    const ctx = labels.context(refId(style));
     const cap = if (ctx) |c| c.cap_height else 2;
     const pitch: f64 = if (ctx) |c| c.line_pitch else 1.4 * cap;
     const o = model.TileRegion.oriented(.row);
@@ -2691,10 +2693,12 @@ pub fn solve(gpa: Allocator, m: *const Model, parent: model.Parent, labels: *Lab
 fn readingItems(a: Allocator, m: *const model.Model, parent: model.Parent, region: usize) Allocator.Error![]const model.Item {
     const items = m.flowItems(parent, region);
     if (!m.isReading(parent, region)) return headingItems(a, m, parent, region, items);
-    const style = m.regionsIn(parent)[region].style orelse return items;
+    const style_ref = m.regionsIn(parent)[region].style;
+    if (style_ref.obj == null) return items;
+    const style = refId(style_ref);
     const out = try a.dupe(model.Item, items);
     for (out) |*it| switch (it.what) {
-        .run => |*r| r.style = style,
+        .run => |*r| r.style = m.refFor(model.TextStyle, style),
         else => {},
     };
     return out;
@@ -2729,7 +2733,7 @@ fn headingItems(a: Allocator, m: *const model.Model, parent: model.Parent, regio
                 pb.style = ht.paragraph;
             };
         },
-        .run => |*r| if (h) |ht| if (r.style == .none or r.style == f.style or r.style == t.text) {
+        .run => |*r| if (h) |ht| if (r.style.obj == null or r.style.obj == f.style.obj or r.style.obj == t.text.obj) {
             r.style = ht.text;
         },
         else => {},
@@ -3118,11 +3122,11 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                     .run => |run| run,
                     else => null,
                 };
-                if (run == null or run.?.content.len == 0 or labels.context(run.?.style) == null) {
+                if (run == null or run.?.content.len == 0 or labels.context(refId(run.?.style)) == null) {
                     try whole(a, &pieces, &cuts, &item_of, &src_off, &src_len, item, mi);
                     continue;
                 }
-                const full = (try labels.get(.{ .style = run.?.style, .anchor = .start, .box = null, .markup = run.?.content, .math = run.?.equation, .syntax = flow_syntax, .marks = run.?.marks })) orelse {
+                const full = (try labels.get(.{ .style = refId(run.?.style), .anchor = .start, .box = null, .markup = run.?.content, .math = run.?.equation, .syntax = flow_syntax, .marks = run.?.marks })) orelse {
                     try whole(a, &pieces, &cuts, &item_of, &src_off, &src_len, item, mi);
                     continue;
                 };
@@ -3180,13 +3184,13 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                         break :blk (if (rows) t.w else t.h) * unit;
                     },
                     .run => |run| blk: {
-                        if (cuts.items[index]) |c| break :blk if (rows) c.size() else columnStep(labels, run.style, c);
+                        if (cuts.items[index]) |c| break :blk if (rows) c.size() else columnStep(labels, refId(run.style), c);
                         if (run.content.len == 0) break :blk 0.5 * region.pitch;
-                        _ = labels.context(run.style) orelse {
+                        _ = labels.context(refId(run.style)) orelse {
                             try out_issues.append(a, .{ .kind = .style_error, .region = ri, .item = item_of.items[index] });
                             break :blk 0.5 * region.pitch;
                         };
-                        const render = (try labels.get(.{ .style = run.style, .anchor = .start, .box = null, .markup = run.content, .math = run.equation, .syntax = flow_syntax, .marks = run.marks })) orelse break :blk 0.5 * region.pitch;
+                        const render = (try labels.get(.{ .style = refId(run.style), .anchor = .start, .box = null, .markup = run.content, .math = run.equation, .syntax = flow_syntax, .marks = run.marks })) orelse break :blk 0.5 * region.pitch;
                         rr.* = render;
                         const d = render.design;
                         break :blk if (d.isEmpty()) 0 else if (rows) d.x1 - d.x0 else d.y1 - d.y0;
@@ -3327,8 +3331,8 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                         }
                         const t = item.what.table;
                         const band = path.boxes.items[seg];
-                        const st = flowTableStyle(items, index, region.style orelse .none);
-                        const laid = try layFlowTable(a, labels, t, st, t.header_style, flow_syntax, band.x0 + line.lo, band.x0 + line.hi, band.y1);
+                        const st = flowTableStyle(items, index, refId(region.style));
+                        const laid = try layFlowTable(a, labels, t, st, refId(t.header_style), flow_syntax, band.x0 + line.lo, band.x0 + line.hi, band.y1);
                         tables_laid[index] = laid;
                         const height = laid.ys[0] - laid.ys[laid.ys.len - 1];
                         const gap_mm = if (style) |ps| ps.line_gap else 0;
@@ -3424,7 +3428,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                             var rest = need;
                             var k = group_end;
                             while (k + 1 < items.len and item_of.items[k + 1] == item_of.items[k] and (endsIn(cuts.items, k, .hyphen) or endsIn(cuts.items, k, .forced))) : (k += 1) rest += sizes[k + 1];
-                            if (start + rest > line.hi + tol) need += hyphenSize(labels, items[index].what.run.style);
+                            if (start + rest > line.hi + tol) need += hyphenSize(labels, refId(items[index].what.run.style));
                         }
                     }
                     if (forcing) |f| if (index > f) {
@@ -3591,8 +3595,8 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                 // drawn; at a cut, the wrap is recorded.
                 const line_ends = (index + 1 < leg_hi and segs_of[index + 1] != sg) or (index + 1 == leg_hi and exited);
                 if (line_ends and endsIn(cuts.items, index, .forced)) try out_wraps.append(a, .{ .region = fri, .flow_parent = fpi, .segment = seg0 + sg, .along = end });
-                if (line_ends and endsIn(cuts.items, index, .hyphen)) if (try labels.get(.{ .style = item.what.run.style, .anchor = .start, .box = null, .markup = hyphen_markup })) |hr| {
-                    const cap = labels.context(item.what.run.style).?.cap_height;
+                if (line_ends and endsIn(cuts.items, index, .hyphen)) if (try labels.get(.{ .style = refId(item.what.run.style), .anchor = .start, .box = null, .markup = hyphen_markup })) |hr| {
+                    const cap = labels.context(refId(item.what.run.style)).?.cap_height;
                     const hd = hr.design;
                     try (if (!own and ri >= back_start) &back_labels else &placed_labels).append(a, .{
                         .member = if (own) thread[path.member.items[sg]] else null,
@@ -3600,7 +3604,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                         .slot = if (own) item_of.items[index] else synth_which.items[ri],
                         .box = .{ .x0 = band.x0 + end, .x1 = band.x0 + end + (hd.x1 - hd.x0), .y0 = band.y0, .y1 = band.y1 },
                         .origin = .{ .x = band.x0 + end - hd.x0, .y = (band.y0 + band.y1 - cap) / 2 },
-                        .style = item.what.run.style,
+                        .style = refId(item.what.run.style),
                         .render = hr,
                     });
                 };
@@ -3653,7 +3657,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                         } else renders[index] orelse continue;
                         if (render.syntax.len > 0) try out_issues.append(a, .{ .kind = .markup_error, .region = ri, .row = sg, .item = item_of.items[index], .syntax = render.syntax[0] });
                         const d = render.design;
-                        const cap = labels.context(run.style).?.cap_height;
+                        const cap = labels.context(refId(run.style)).?.cap_height;
                         // On a baseline that centres its capitals across a
                         // row; centred across a column, one line below another.
                         // In a column, a character's capitals sit a quarter cap
@@ -3676,7 +3680,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                             .slot = if (own) item_of.items[index] else synth_which.items[ri],
                             .box = box,
                             .origin = origin,
-                            .style = run.style,
+                            .style = refId(run.style),
                             .render = render,
                         });
                         for (render.diagnostics) |dg| if (dg.kind == .missing_glyph) {
@@ -4151,7 +4155,7 @@ test "legends render once per identical text and sit on their track's line" {
     const style = try m.addStyle("legend", .{ .cap_height = 3 });
     const p = try m.addPanel("board", 100, 50);
     const r = try m.addRegion(.{ .panel = p }, "row", .{ .w = 3, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
-    const key = try m.addPrototype("key", .{ .body_inset = .all(0.5), .face_inset = .all(2), .tracks = &.{.{ .name = "top", .style = style, .place = .{ .inset = .all(1) } }} });
+    const key = try m.addPrototype("key", .{ .body_inset = .all(0.5), .face_inset = .all(2), .tracks = &.{.{ .name = "top", .style = m.refFor(model.TextStyle, style), .place = .{ .inset = .all(1) } }} });
     for ([_][]const u8{ "K1", "K2" }) |d| {
         const t = try m.addTile(.{ .designator = d, .prototype = m.protoRef(key) });
         try m.setTrackText(t, "top", "H");
@@ -4188,7 +4192,7 @@ test "a run being typed is stored as typed, flagged, and still drawn" {
     const style = try m.addStyle("label", .{ .cap_height = 3 });
     const p = try m.addPanel("board", 100, 50);
     const r = try m.addTracks(.{ .panel = p }, .{ .name = "text", .origin = .{ .x = 10, .y = 40 }, .style = style, .count = 1, .length = 10, .pitch = 5 });
-    try m.insertRun(.{ .panel = p }, r, 0, .{ .style = style, .content = "$H^" });
+    try m.insertRun(.{ .panel = p }, r, 0, .{ .style = m.refFor(model.TextStyle, style), .content = "$H^" });
     var labels: Labels = .init(gpa, &faces);
     defer labels.deinit();
     var s = try solve(gpa, &m, .{ .panel = p }, &labels);
@@ -4219,7 +4223,7 @@ test "a legend with characters no face covers is reported on its tile" {
     const style = try m.addStyle("legend", .{ .cap_height = 3 });
     const p = try m.addPanel("board", 100, 50);
     const r = try m.addRegion(.{ .panel = p }, "row", .{ .w = 3, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
-    const key = try m.addPrototype("key", .{ .tracks = &.{.{ .name = "top", .style = style }} });
+    const key = try m.addPrototype("key", .{ .tracks = &.{.{ .name = "top", .style = m.refFor(model.TextStyle, style) }} });
     const t = try m.addTile(.{ .designator = "K1", .prototype = m.protoRef(key) });
     try m.setTrackText(t, "top", "HQ");
     try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = t } });
@@ -4272,7 +4276,7 @@ test "changing a prototype's track moves every tile's text in it" {
     const style = try m.addStyle("legend", .{ .cap_height = 3 });
     const p = try m.addPanel("board", 100, 50);
     const r = try m.addRegion(.{ .panel = p }, "row", .{ .w = 4, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
-    const key = try m.addPrototype("key", .{ .face_inset = .all(2), .tracks = &.{.{ .name = "top", .style = style, .place = .{ .inset = .all(1) } }} });
+    const key = try m.addPrototype("key", .{ .face_inset = .all(2), .tracks = &.{.{ .name = "top", .style = m.refFor(model.TextStyle, style), .place = .{ .inset = .all(1) } }} });
     for ([_][]const u8{ "K1", "K2", "K3" }) |d| {
         const t = try m.addTile(.{ .designator = d, .prototype = m.protoRef(key) });
         try m.setTrackText(t, "top", "H");
@@ -4300,7 +4304,7 @@ test "a tile's text wraps around art placed over its track" {
     defer m.deinit();
     const style = try m.addStyle("legend", .{ .cap_height = 8 });
     const p = try m.addPanel("board", 100, 100);
-    const key = try m.addPrototype("key", .{ .unit = 40, .tracks = &.{.{ .name = "top", .style = style, .place = .{ .inset = .all(1) } }} });
+    const key = try m.addPrototype("key", .{ .unit = 40, .tracks = &.{.{ .name = "top", .style = m.refFor(model.TextStyle, style), .place = .{ .inset = .all(1) } }} });
     const r = try m.addTracks(.{ .panel = p }, .{ .name = "keys", .origin = .{ .x = 10, .y = 90 }, .prototype = key, .count = 1, .length = 1, .pitch = 40 });
     const t = try m.insertTile(.{ .panel = p }, r, 0, key, 1);
     // "HH HH" is about 20 mm of ink: one line on the 38 mm face.
@@ -4343,9 +4347,9 @@ test "a run of text breaks between its words; a space a wrap leaves at a row's s
     const body = try m.addStyle("Body", .{ .cap_height = 4 });
     const r = try m.addTracks(.{ .panel = p }, .{ .name = "text", .origin = .{ .x = 0, .y = 100 }, .style = body, .count = 3, .length = 3, .pitch = 10 });
     // Three words in one run; 30 mm rows hold two.
-    try m.insertRun(.{ .panel = p }, r, 0, .{ .style = body, .content = "HOD ADD HOD" });
+    try m.insertRun(.{ .panel = p }, r, 0, .{ .style = m.refFor(model.TextStyle, body), .content = "HOD ADD HOD" });
     // An equation stays whole, spaces and all.
-    try m.insertRun(.{ .panel = p }, r, 1, .{ .style = body, .content = "A = \\frac{H}{D}", .equation = true });
+    try m.insertRun(.{ .panel = p }, r, 1, .{ .style = m.refFor(model.TextStyle, body), .content = "A = \\frac{H}{D}", .equation = true });
     var labels: Labels = .init(gpa, &faces);
     defer labels.deinit();
     var s = try solve(gpa, &m, .{ .panel = p }, &labels);
@@ -4391,7 +4395,7 @@ test "a run with markup breaks between words, inside a bold group too, keeping i
     const body = try m.addStyle("Body", .{ .cap_height = 4 });
     const r = try m.addTracks(.{ .panel = p }, .{ .name = "text", .origin = .{ .x = 0, .y = 100 }, .style = body, .count = 3, .length = 3, .pitch = 10 });
     const src = "HOD \\textbf{ADD HOD} HOD";
-    try m.insertRun(.{ .panel = p }, r, 0, .{ .style = body, .content = src });
+    try m.insertRun(.{ .panel = p }, r, 0, .{ .style = m.refFor(model.TextStyle, body), .content = src });
     // Its fonts as resolving them would give: the bold face second.
     var resolved: fonts.Resolved = .{ .gpa = gpa };
     defer resolved.deinit();
@@ -4446,9 +4450,9 @@ test "paragraphs: indents, a justified paragraph, a centred one, and space betwe
     const just = try m.addParagraphStyle("Body", .{ .alignment = .justify, .indent_start = 4, .first = 6, .indent_end = 2, .space_after = 5 });
     const centred = try m.addParagraphStyle("Centred", .{ .alignment = .centre, .space_before = 3, .line_gap = 2 });
     try m.setParagraphAt(.{ .panel = p }, r, 0, just);
-    try m.insertRun(.{ .panel = p }, r, 0, .{ .style = body, .content = "HOD ADD HOD ADD HOD ADD HOD" });
+    try m.insertRun(.{ .panel = p }, r, 0, .{ .style = m.refFor(model.TextStyle, body), .content = "HOD ADD HOD ADD HOD ADD HOD" });
     try m.insertParagraph(.{ .panel = p }, r, 1, centred);
-    try m.insertRun(.{ .panel = p }, r, 2, .{ .style = body, .content = "HOD ADD HOD ADD HOD ADD" });
+    try m.insertRun(.{ .panel = p }, r, 2, .{ .style = m.refFor(model.TextStyle, body), .content = "HOD ADD HOD ADD HOD ADD" });
     try testing.expectEqual(just, m.paragraphStyleAt(.{ .panel = p }, r, 0));
     try testing.expectEqual(centred, m.paragraphStyleAt(.{ .panel = p }, r, 2));
 
@@ -4507,9 +4511,9 @@ test "a table in a flow is set across its track as whole lines, its cells' words
     const p = try m.addPanel("page", 200, 400);
     const body = try m.addStyle("Body", .{ .cap_height = 4 });
     const r = try m.addTracks(.{ .panel = p }, .{ .name = "text", .origin = .{ .x = 0, .y = 400 }, .style = body, .count = 40, .length = 12, .pitch = 8 });
-    try m.insertRun(.{ .panel = p }, r, 0, .{ .style = body, .content = "HOD ADD" });
+    try m.insertRun(.{ .panel = p }, r, 0, .{ .style = m.refFor(model.TextStyle, body), .content = "HOD ADD" });
     try m.insertParagraph(.{ .panel = p }, r, 1, null);
-    try m.insertRun(.{ .panel = p }, r, 2, .{ .style = body, .content = "ADD" });
+    try m.insertRun(.{ .panel = p }, r, 2, .{ .style = m.refFor(model.TextStyle, body), .content = "ADD" });
     var labels: Labels = .init(gpa, &faces);
     defer labels.deinit();
     var s0 = try solve(gpa, &m, .{ .panel = p }, &labels);
@@ -4588,7 +4592,7 @@ test "bench: a long flow edited (text from /tmp/graven-bench.txt)" {
             try m.insertParagraph(.{ .panel = p }, r, n, null);
             n += 1;
         }
-        try m.insertRun(.{ .panel = p }, r, n, .{ .style = body, .content = ln });
+        try m.insertRun(.{ .panel = p }, r, n, .{ .style = m.refFor(model.TextStyle, body), .content = ln });
         n += 1;
     }
     var labels: Labels = .init(gpa, &faces);
@@ -4624,13 +4628,13 @@ test "a paragraph edited is set again; those kept are laid on as before, as a fu
     const just = try m.addParagraphStyle("Body", .{ .alignment = .justify, .indent_start = 4, .first = 6, .space_after = 5 });
     const centred = try m.addParagraphStyle("Centred", .{ .alignment = .centre, .space_before = 3, .line_gap = 2 });
     try m.setParagraphAt(.{ .panel = p }, r, 0, just);
-    try m.insertRun(.{ .panel = p }, r, 0, .{ .style = body, .content = "HOD ADD HOD ADD HOD ADD HOD" });
+    try m.insertRun(.{ .panel = p }, r, 0, .{ .style = m.refFor(model.TextStyle, body), .content = "HOD ADD HOD ADD HOD ADD HOD" });
     try m.insertParagraph(.{ .panel = p }, r, 1, centred);
-    try m.insertRun(.{ .panel = p }, r, 2, .{ .style = body, .content = "HOD ADD HOD ADD HOD ADD" });
+    try m.insertRun(.{ .panel = p }, r, 2, .{ .style = m.refFor(model.TextStyle, body), .content = "HOD ADD HOD ADD HOD ADD" });
     try m.insertParagraph(.{ .panel = p }, r, 3, just);
-    try m.insertRun(.{ .panel = p }, r, 4, .{ .style = body, .content = "ADD HOD ADD HOD ADD" });
+    try m.insertRun(.{ .panel = p }, r, 4, .{ .style = m.refFor(model.TextStyle, body), .content = "ADD HOD ADD HOD ADD" });
     try m.insertParagraph(.{ .panel = p }, r, 5, null);
-    try m.insertRun(.{ .panel = p }, r, 6, .{ .style = body, .content = "HOD HOD HOD HOD HOD HOD HOD HOD" });
+    try m.insertRun(.{ .panel = p }, r, 6, .{ .style = m.refFor(model.TextStyle, body), .content = "HOD HOD HOD HOD HOD HOD HOD HOD" });
 
     var labels: Labels = .init(gpa, &faces);
     defer labels.deinit();
@@ -4689,7 +4693,7 @@ test "text on a canvas, with no sheet or panel, solves and exports" {
     // A track far from the origin, below and left of it: the canvas has
     // no edge.
     const r = try m.addTracks(c, .{ .name = "text", .origin = .{ .x = -40, .y = -20 }, .style = style, .count = 1, .length = 20, .pitch = 5 });
-    try m.insertRun(c, r, 0, .{ .style = style, .content = "HOD" });
+    try m.insertRun(c, r, 0, .{ .style = m.refFor(model.TextStyle, style), .content = "HOD" });
     var labels: Labels = .init(gpa, &faces);
     defer labels.deinit();
     var s = try solve(gpa, &m, c, &labels);
@@ -4727,7 +4731,7 @@ test "a panel made from a rounded rectangle exports its outline with the cutouts
     }
     const style = try m.addStyle("Label", .{ .cap_height = 3 });
     const r = try m.addTracks(.{ .panel = c }, .{ .name = "text", .origin = .{ .x = 30, .y = 30 }, .style = style, .count = 1, .length = 6, .pitch = 5 });
-    try m.insertRun(.{ .panel = c }, r, 0, .{ .style = style, .content = "HOD" });
+    try m.insertRun(.{ .panel = c }, r, 0, .{ .style = m.refFor(model.TextStyle, style), .content = "HOD" });
     var labels: Labels = .init(gpa, &faces);
     defer labels.deinit();
     var s = try solve(gpa, &m, .{ .panel = c }, &labels);
@@ -4762,7 +4766,7 @@ test "a word longer than its line is cut to wrap, and the wrap recorded, not fla
     // Rows a little over a third of the word long: it takes three, after
     // a short word that fits the first.
     const r = try m.addTracks(.{ .panel = p }, .{ .name = "text", .origin = .{ .x = 0, .y = 100 }, .style = body, .count = 6, .length = w * 0.4 / 10, .pitch = 10 });
-    try m.insertRun(.{ .panel = p }, r, 0, .{ .style = body, .content = "H " ++ word });
+    try m.insertRun(.{ .panel = p }, r, 0, .{ .style = m.refFor(model.TextStyle, body), .content = "H " ++ word });
     var s = try solve(gpa, &m, .{ .panel = p }, &labels);
     defer s.deinit();
     for (s.issues) |i| try testing.expect(i.kind != .row_overflow);
@@ -4796,7 +4800,7 @@ test "a line breaks at a soft hyphen, with a hyphen drawn, only when the word do
     const w = half.x1 - half.x0;
     // Rows that hold "HODDA-" but not the whole word.
     const r = try m.addTracks(.{ .panel = p }, .{ .name = "text", .origin = .{ .x = 0, .y = 100 }, .style = body, .count = 3, .length = w * 1.5 / 10, .pitch = 10 });
-    try m.insertRun(.{ .panel = p }, r, 0, .{ .style = body, .content = "HODDA\\-HODDA" });
+    try m.insertRun(.{ .panel = p }, r, 0, .{ .style = m.refFor(model.TextStyle, body), .content = "HODDA\\-HODDA" });
     {
         var s = try solve(gpa, &m, .{ .panel = p }, &labels);
         defer s.deinit();
@@ -4914,8 +4918,8 @@ test "a tile's tracks: a row wraps between words in the face; a column sets lett
     const r = try m.addRegion(.{ .panel = p }, "row", .{ .w = 3, .h = 2, .pitch = 19.05 }, .{ .x = 0, .y = 60 });
     // A tall key: a row track across its top, a column track below it.
     const key = try m.addPrototype("key", .{ .unit = 19.05, .face_inset = .all(1), .tracks = &.{
-        .{ .name = "words", .style = style, .place = .{ .inset = .{ .bottom = model.measure.mm(30) } } },
-        .{ .name = "down", .style = style, .major = .column, .alignment = .start, .place = .{ .inset = .{ .top = model.measure.mm(8) } } },
+        .{ .name = "words", .style = m.refFor(model.TextStyle, style), .place = .{ .inset = .{ .bottom = model.measure.mm(30) } } },
+        .{ .name = "down", .style = m.refFor(model.TextStyle, style), .major = .column, .alignment = .start, .place = .{ .inset = .{ .top = model.measure.mm(8) } } },
     } });
     const t = try m.addTile(.{ .designator = "K1", .prototype = m.protoRef(key), .h = 2 });
     try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = t } });
@@ -5069,7 +5073,7 @@ test "text on a sketch's panel flows round the sketch's ink" {
     try m.setFill(si, &.{hole}, true, true);
     const p = try m.insertSketchPanel(c, si, .{ .x = 0, .y = 0 });
     const r = try m.addTracks(.{ .panel = p }, .{ .name = "text", .origin = .{ .x = 4, .y = 25 }, .style = style, .count = 3, .length = 62.0 / 6.0, .pitch = 6 });
-    try m.insertRun(.{ .panel = p }, r, 0, .{ .style = style, .content = "Power, gain and level: text on a panel cut from a sketch, flowing round its ink." });
+    try m.insertRun(.{ .panel = p }, r, 0, .{ .style = m.refFor(model.TextStyle, style), .content = "Power, gain and level: text on a panel cut from a sketch, flowing round its ink." });
     var labels: Labels = .init(gpa, &faces);
     defer labels.deinit();
     var s = try solve(gpa, &m, .{ .panel = p }, &labels);
@@ -5108,7 +5112,7 @@ test "a flow from a turned track into an unturned one: each track maps only its 
     const b = try m.addTracks(.{ .panel = p }, .{ .name = "b", .origin = .{ .x = 110, .y = 90 }, .style = body, .count = 1, .length = 3, .pitch = 10 });
     try m.joinTracks(.{ .panel = p }, a, b);
     // Three words; 30 mm rows hold two, so the third goes on into b.
-    try m.insertRun(.{ .panel = p }, a, 0, .{ .style = body, .content = "HOD ADD HOD" });
+    try m.insertRun(.{ .panel = p }, a, 0, .{ .style = m.refFor(model.TextStyle, body), .content = "HOD ADD HOD" });
     try m.setRegionTransform(.{ .panel = p }, a, .{ .rotate = std.math.pi / 2.0 });
     var labels: Labels = .init(gpa, &faces);
     defer labels.deinit();
@@ -5198,7 +5202,7 @@ test "colour slots: each piece's text in its row's colour, by name, else the slo
     const body = try m.addStyle("Body", .{ .cap_height = 2.5 });
     const rows = try m.addTracks(.{ .panel = p }, .{ .name = "Deck", .origin = .{ .x = 10, .y = 280 }, .style = body, .count = 1, .length = 3, .pitch = 88 });
     const deck = m.trackFlow(.{ .panel = p }, rows).?.id;
-    const card = try m.addPrototype("Card", .{ .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .tracks = &.{.{ .name = "title", .style = body, .colour_slot = "band" }} });
+    const card = try m.addPrototype("Card", .{ .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .tracks = &.{.{ .name = "title", .style = m.refFor(model.TextStyle, body), .colour_slot = "band" }} });
     try m.setPrototypeColours(card, &.{.{ .name = "band", .color = .{ .r = 1, .g = 2, .b = 3 } }});
     // A band across its top in the slot's colour.
     try m.addColourArea(card, "band", .{ .left = model.measure.mm(3), .right = model.measure.mm(3), .top = model.measure.mm(3), .bottom = model.measure.mm(70) });
@@ -5255,7 +5259,7 @@ test "a prototype table: its cells take the piece's row by column name, rows as 
     const body = try m.addStyle("Body", .{ .cap_height = 2 });
     const rows = try m.addTracks(.{ .panel = p }, .{ .name = "Deck", .origin = .{ .x = 10, .y = 280 }, .style = body, .count = 1, .length = 2, .pitch = 88 });
     const deck = m.trackFlow(.{ .panel = p }, rows).?.id;
-    const card = try m.addPrototype("Card", .{ .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .tracks = &.{.{ .name = "title", .style = body }} });
+    const card = try m.addPrototype("Card", .{ .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .tracks = &.{.{ .name = "title", .style = m.refFor(model.TextStyle, body) }} });
     const pen = try m.addStrokeStyle("Rule", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = 0.25 });
     const tid = try m.addPrototypeTable(card, "Rent", .{ .left = model.measure.mm(4), .right = model.measure.mm(4), .top = model.measure.mm(20), .bottom = model.measure.mm(4) }, &.{ .{}, .{ .width = 15 } }, 2, body, &.{ "", "", "label 2", "rent 2" }, pen);
     try testing.expectEqual(1, m.proto(card).tables.len);
@@ -5327,7 +5331,7 @@ test "a canvas table mirrors a sheet range: a header of column names, rows growi
     const body = try m.addStyle("Body", .{ .cap_height = 2 });
     const rows = try m.addTracks(.{ .panel = p }, .{ .name = "Deck", .origin = .{ .x = 10, .y = 280 }, .style = body, .count = 1, .length = 2, .pitch = 88 });
     const deck = m.trackFlow(.{ .panel = p }, rows).?.id;
-    const card = try m.addPrototype("Card", .{ .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .tracks = &.{ .{ .name = "title", .style = body }, .{ .name = "price", .style = body } } });
+    const card = try m.addPrototype("Card", .{ .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .tracks = &.{ .{ .name = "title", .style = m.refFor(model.TextStyle, body) }, .{ .name = "price", .style = m.refFor(model.TextStyle, body) } } });
     const id = try m.addBuildSheet("Deeds", card, deck);
     try m.addSheetRow(id, null, "Two");
     for (0..2) |r| {
@@ -5386,7 +5390,7 @@ test "a closed track: a corner on each turn, sides shared evenly, each piece tur
     _ = try m.startCanvas(.mm);
     const p = try m.addPanel("Board", 500, 500);
     const body = try m.addStyle("Body", .{ .cap_height = 4 });
-    const lot = try m.addPrototype("Lot", .{ .unit = 60, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{1}, .tracks = &.{.{ .name = "title", .style = body }} });
+    const lot = try m.addPrototype("Lot", .{ .unit = 60, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{1}, .tracks = &.{.{ .name = "title", .style = m.refFor(model.TextStyle, body) }} });
     const ri = try m.addClosedTrack(.{ .panel = p }, "Ring", .{ .x = 0, .y = 500 }, 500, 500, lot, .{ .depth = 60 });
     const flow = m.trackFlow(.{ .panel = p }, ri).?.id;
     const id = try m.addBuildSheet("Board", lot, flow);
@@ -5507,7 +5511,7 @@ test "text in a fold's hinge gap is flagged; text clear of it is not" {
     const p = try m.addPanel("Board", 200, 200);
     const body = try m.addStyle("Body", .{ .cap_height = 8 });
     const r = try m.addTracks(.{ .panel = p }, .{ .name = "Title", .origin = .{ .x = 20, .y = 110 }, .style = body, .count = 1, .length = 160.0 / 12.0, .pitch = 12 });
-    try m.insertRun(.{ .panel = p }, r, 0, .{ .style = body, .content = "STARWARD ESTATES" });
+    try m.insertRun(.{ .panel = p }, r, 0, .{ .style = m.refFor(model.TextStyle, body), .content = "STARWARD ESTATES" });
     var labels: Labels = .init(gpa, &faces);
     defer labels.deinit();
     // A level fold well below the text: nothing.
@@ -5538,7 +5542,7 @@ test "low contrast: grey text on a grey fill is flagged; black on it is not" {
     const body = try m.addStyle("Body", .{ .cap_height = 5 });
     const rows = try m.addTracks(.{ .panel = p }, .{ .name = "Deck", .origin = .{ .x = 10, .y = 280 }, .style = body, .count = 1, .length = 2, .pitch = 88 });
     const deck = m.trackFlow(.{ .panel = p }, rows).?.id;
-    const card = try m.addPrototype("Card", .{ .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .tracks = &.{.{ .name = "title", .style = body, .colour_slot = "ink" }} });
+    const card = try m.addPrototype("Card", .{ .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .tracks = &.{.{ .name = "title", .style = m.refFor(model.TextStyle, body), .colour_slot = "ink" }} });
     try m.setPrototypeColours(card, &.{ .{ .name = "ground", .color = .hex("#aaaaaa") }, .{ .name = "ink", .color = .hex("#999999") } });
     try m.addColourArea(card, "ground", .{ .left = model.measure.mm(1), .right = model.measure.mm(1), .top = model.measure.mm(1), .bottom = model.measure.mm(1) });
     const id = try m.addBuildSheet("Deeds", card, deck);

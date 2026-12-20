@@ -4,6 +4,7 @@ const title_bar = @import("../title_bar.zig");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const refId = layout.model.refId;
 const ghost_pane = @import("../ghost.zig");
 const docviews = @import("../views.zig");
 const keymap = @import("../keymap.zig");
@@ -1225,8 +1226,8 @@ fn sheetCellStyle(si: usize, row: usize, col: usize) layout.model.StyleId {
     const sh = m.sheets.items[si];
     const link = links.sheetRowLink(si, row) orelse return .none;
     if (m.tileIndex(link) == null) {
-        for (m.sketches.items) |it| for (it.captions.items) |sc| if (sc.id == link) return sc.style;
-        if (m.trackWithId(link)) |t| return m.regionsIn(t.parent)[t.region].style orelse .none;
+        for (m.sketches.items) |it| for (it.captions.items) |sc| if (sc.id == link) return refId(sc.style);
+        if (m.trackWithId(link)) |t| return refId(m.regionsIn(t.parent)[t.region].style);
         return .none;
     }
     if (col == 0 or col > sh.columnCount()) return .none;
@@ -1235,7 +1236,7 @@ fn sheetCellStyle(si: usize, row: usize, col: usize) layout.model.StyleId {
     var near: std.ArrayList(TileId) = .empty;
     m.companions(dvui.currentWindow().arena(), link, &near) catch return .none;
     for (near.items) |t| if (m.tileTrackNamed(t, slot)) |track| {
-        for (m.prototypeOf(t).tracks) |tt| if (tt.id == track) return tt.style;
+        for (m.prototypeOf(t).tracks) |tt| if (tt.id == track) return refId(tt.style);
     };
     return .none;
 }

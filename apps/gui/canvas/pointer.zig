@@ -390,7 +390,7 @@ pub fn textTrackAt(at: geom.Point) ?struct { parent: Parent, region: usize } {
         const pl = app.placedOf(pi) orelse continue;
         const regions = doc.state.model.regionsIn(pi);
         for (pl.tracks) |t| {
-            if (t.member >= regions.len or regions[t.member].style == null) continue;
+            if (t.member >= regions.len or regions[t.member].style.obj == null) continue;
             const loc = flow_view.trackLocal(pi, t, at);
             if (canvas_pick.contains(loc.b, loc.at)) return .{ .parent = pi, .region = t.member };
         }

@@ -2,6 +2,7 @@ const std = @import("std");
 const title_bar = @import("title_bar.zig");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const refId = layout.model.refId;
 const glyphic = @import("graven_glyphic");
 const icons = @import("icons.zig");
 const menus = @import("menus.zig");
@@ -336,9 +337,9 @@ fn valueEditor(p: glyphic.Param, v: *glyphic.Value, default: bool, n: usize) boo
 /// The text style the expression line's target is set in.
 fn exprStyle(target: app.ExprTarget) ?layout.model.StyleId {
     return switch (target) {
-        .run => |r| doc.state.model.flowItems(r.parent, r.region)[r.item].what.run.style,
+        .run => |r| refId(doc.state.model.flowItems(r.parent, r.region)[r.item].what.run.style),
         .tile_track => |tt| for (doc.state.model.prototypeOf(tt.tile).tracks) |t| {
-            if (t.id == tt.track) break t.style;
+            if (t.id == tt.track) break refId(t.style);
         } else null,
     };
 }
@@ -413,8 +414,8 @@ fn styleRuleProperties(sid: layout.model.StyleId) !void {
     const st = doc.state.model.textStyle(sid).*;
     app.headingAs("expression.style", "Text style {s}", .{doc.state.model.nameOf(st)}, 4500);
     try flow_view.styleSizeProps(sid, false);
-    if (st.base != .none) if (doc.state.model.styleIndex(st.base)) |bi| app.propText("Based on", "{s}", .{doc.state.model.nameOf(doc.state.model.styles.items[bi])}, 4501);
-    if (st.faces.items.len == 0) app.propValue("Faces", true, "{s}", .{if (st.base != .none) "its base's" else "the default face"}, 4502);
+    if (st.base.obj != null) if (doc.state.model.styleIndex(refId(st.base))) |bi| app.propText("Based on", "{s}", .{doc.state.model.nameOf(doc.state.model.styles.items[bi])}, 4501);
+    if (st.faces.items.len == 0) app.propValue("Faces", true, "{s}", .{if (st.base.obj != null) "its base's" else "the default face"}, 4502);
     for (st.faces.items, 0..) |f, k| app.propText(app.faceItem("expression.style.face", f.role), "{s} {s}", .{ f.font.family, f.font.style }, @as(usize, 4503) + @min(k, 30));
     {
         var box = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .id_extra = 4540 });
@@ -489,10 +490,11 @@ pub fn followLeading() void {
     if (doc.state.labels == null) return;
     for (0..doc.state.model.parentCount()) |k| for (doc.state.model.regionsIn(doc.state.model.parentAt(k)), 0..) |rg, ri| {
         const pi = doc.state.model.parentAt(k);
-        const sid = rg.style orelse continue;
+        if (rg.style.obj == null) continue;
+        const sid = layout.model.refId(rg.style);
         if (doc.state.model.styleIndex(sid) == null) continue;
         const fl = doc.state.model.trackFlow(pi, ri);
-        const flow_styled = if (fl) |f| f.style != .none else false;
+        const flow_styled = if (fl) |f| f.style.obj != null else false;
         const flow_lead = if (fl) |f| doc.state.model.flowLeading(f) else null;
         if (flow_styled and flow_lead == null) {
             // The flow style's leading is its font's own: auto.
@@ -605,8 +607,8 @@ pub fn styleProperties(sid: layout.model.StyleId) !void {
             try names.append(ar, doc.state.model.nameOf(o));
             try ids.append(ar, o.id);
         };
-        var choice: usize = std.mem.indexOfScalar(layout.model.StyleId, ids.items, st.base) orelse 0;
-        if (app.tdropdown(@src(), names.items, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and ids.items[choice] != st.base) {
+        var choice: usize = std.mem.indexOfScalar(layout.model.StyleId, ids.items, refId(st.base)) orelse 0;
+        if (app.tdropdown(@src(), names.items, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and ids.items[choice] != refId(st.base)) {
             app.act(.setStyleBase, .{ sid, ids.items[choice] }) catch {
                 app.tell("That would base the style on itself. ");
             };
@@ -656,8 +658,8 @@ fn styleParam(sid: layout.model.StyleId, p: glyphic.Param) struct { value: glyph
     while (doc.state.model.styleIndex(at)) |i| : (depth += 1) {
         const st = doc.state.model.styles.items[i].*;
         for (st.rules.items) |r| if (r.kind == null and r.param == p) return .{ .value = r.value, .own = at == sid };
-        if (st.base == .none or depth > 32) break;
-        at = st.base;
+        if (st.base.obj == null or depth > 32) break;
+        at = layout.model.refId(st.base);
     }
     return .{ .value = glyphic.param.def(p).default, .own = false };
 }

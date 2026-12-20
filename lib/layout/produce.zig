@@ -665,9 +665,9 @@ test "an imposed deck: each piece's text moved onto its cell, backs behind front
     const body = try m.addStyle("Body", .{ .cap_height = 3 });
     const rows = try m.addTracks(.{ .panel = p }, .{ .name = "Deck", .origin = .{ .x = 10, .y = 380 }, .style = body, .count = 1, .length = 4, .pitch = 88 });
     const deck = m.trackFlow(.{ .panel = p }, rows).?.id;
-    const card = try m.addPrototype("Card", .{ .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .tracks = &.{.{ .name = "title", .style = body }} });
+    const card = try m.addPrototype("Card", .{ .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .tracks = &.{.{ .name = "title", .style = m.refFor(model.TextStyle, body) }} });
     const back = try m.addBackFace(card);
-    _ = try m.addPrototypeTrack(back, .{ .name = "back title", .style = body });
+    _ = try m.addPrototypeTrack(back, .{ .name = "back title", .style = m.refFor(model.TextStyle, body) });
     const id = try m.addBuildSheet("Cards", card, deck);
     try m.addSheetRow(id, null, "Two");
     try m.setSheetCell(id, 0, 1, "One");

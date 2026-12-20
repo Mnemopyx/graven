@@ -150,8 +150,10 @@ pub fn ItemClassOf(comptime T: type) ?type {
 /// (20 Dec, step 3: saved as a GOM reference, by number between entries).
 /// A space's data too (a sheet, a flow …: its kind's class).
 pub fn RefOf(comptime T: type) type {
-    if (comptime kindOfData(T)) |k| return typed.Ref(PartOf(k));
-    return typed.Ref(ItemClassOf(T) orelse @compileError(@typeName(T) ++ " is not a list's item or a space's data"));
+    // Items first: a space's data may hold references to items, and
+    // looking among the kinds would need its own layout.
+    if (comptime ItemClassOf(T)) |C| return typed.Ref(C);
+    return typed.Ref(PartOf(kindOfData(T) orelse @compileError(@typeName(T) ++ " is not a list's item or a space's data")));
 }
 
 /// Item or space data `T` of object `h`, if `h` is one of its class.

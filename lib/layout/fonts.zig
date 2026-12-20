@@ -268,7 +268,7 @@ pub fn resolveWith(gpa: Allocator, m: *const model.Model, catalog: Catalog, defa
         const has_math = for (st.faces.items) |f| {
             if (std.mem.eql(u8, f.role, "math")) break true;
         } else false;
-        if (text == null and st.base == .none) text = default_name;
+        if (text == null and st.base.obj == null) text = default_name;
         if (text) |tf| for ([_]glyphic.fontspec.Treatment{ .bold, .italic, .bold_italic }) |t| {
             if (has_math and t != .bold) continue;
             const named = for (st.faces.items) |f| {
@@ -518,12 +518,12 @@ test "a package sets a style's faces and rules; styles take it as their base" {
     var m: model.Model = .init(testing.allocator);
     defer m.deinit();
     const base = try addPackage(&m, package("libertinus").?, "Libertinus");
-    const key = try m.addStyle("Key", .{ .cap_height = 1.9, .base = base });
+    const key = try m.addStyle("Key", .{ .cap_height = 1.9, .base = m.refFor(model.TextStyle, base) });
     const st = m.textStyle(base);
     try testing.expectEqualStrings("Geist", st.face("text").?.family);
     try testing.expectEqualStrings("Libertinus Math", st.face("math").?.family);
     try testing.expectEqual(3, st.rules.items.len);
-    try testing.expectEqual(base, m.textStyle(key).base);
+    try testing.expectEqual(base, model.refId(m.textStyle(key).base));
     try testing.expectEqual(null, m.textStyle(key).face("text"));
     try testing.expectEqual(&stix_two, package("stix-two").?);
     try testing.expectError(error.StyleLoop, m.setStyleBase(base, key));

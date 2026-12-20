@@ -575,7 +575,7 @@ pub const TileTrack = struct {
     /// Its box on the face.
     place: FacePlace = .{},
     major: Major = .row,
-    style: StyleId = .none,
+    style: space_list_.RefOf(TextStyle) = .{},
     /// How each line (row) or column is set along: from its start, about
     /// its centre, or back from its end.
     alignment: Align = .start,
@@ -686,9 +686,9 @@ pub const CanvasTable = struct {
     /// missing: as tall as its text), rules, pen and padding.
     table: TileTable,
     source: SheetRange = .{},
-    style: StyleId = .none,
+    style: space_list_.RefOf(TextStyle) = .{},
     /// The header row's style; none: the table's.
-    header_style: StyleId = .none,
+    header_style: space_list_.RefOf(TextStyle) = .{},
     /// Its columns' alignments in turn; missing: the first start, the
     /// rest end.
     alignments: []const Align = &.{},
@@ -1046,7 +1046,7 @@ pub const PrototypeSketch = struct {
 pub const Markup = edit_.Markup;
 
 pub const Run = struct {
-    style: StyleId = .none,
+    style: space_list_.RefOf(TextStyle) = .{},
     content: []const u8,
     /// An equation, built in equation mode: its own item, which text typed
     /// in the flow beside it does not join, and which no run is joined to.
@@ -1071,8 +1071,8 @@ pub const FlowTable = struct {
     header: bool = true,
     /// Its cells' text style (none: the run style before it), and its
     /// header's (none: the cells' style, bold where the face has it).
-    style: StyleId = .none,
-    header_style: StyleId = .none,
+    style: space_list_.RefOf(TextStyle) = .{},
+    header_style: space_list_.RefOf(TextStyle) = .{},
     /// Column widths (missing ones share what is left), rules, their pen
     /// (none: a hairline in the ink) and the padding round each cell's text.
     columns: []const TableColumn = &.{},
@@ -1416,7 +1416,7 @@ pub const Flow = struct {
     /// them with styles of its own (a text style based on the template's,
     /// a copy of its paragraph style) and a leading of its own (null:
     /// the template's).
-    style: StyleId = .none,
+    style: space_list_.RefOf(TextStyle) = .{},
     paragraph_default: ?ParaId = null,
     leading: ?Leading = null,
     /// The template it was copied from.
@@ -1544,7 +1544,7 @@ pub const StyleTemplate = struct {
     id: ObjectId = .none,
     /// The text style and paragraph style it holds (the document's, kept
     /// for it), and its leading.
-    text: StyleId = .none,
+    text: space_list_.RefOf(TextStyle) = .{},
     paragraph: ?ParaId = null,
     leading: ?Leading = null,
     /// The flow style each heading level of a flow made from it is set
@@ -1684,7 +1684,7 @@ pub const TileRegion = struct {
     /// The text style it was sized to, if any: its segments are one line
     /// pitch thick (the pitch is the style's baseline-to-baseline distance
     /// when the region was made), and new runs in it take the style.
-    style: ?StyleId = null,
+    style: space_list_.RefOf(TextStyle) = .{},
     /// Its path's control points, in any order (see `ControlPoint`). The
     /// region's `w` × `h` is the soft area segments are made in; segments
     /// past it are flagged. Control points stay when content no longer
@@ -2311,7 +2311,7 @@ pub const SketchCaption = struct {
     end: sketch_.PointRef,
     /// The leader runs right (the text's left edge on its end), else left.
     right: bool,
-    style: StyleId,
+    style: space_list_.RefOf(TextStyle),
     /// Its track's line pitch and length, mm.
     pitch: f64,
     length: f64,
@@ -2339,7 +2339,7 @@ pub const SketchDial = struct {
     sheet: ObjectId = .none,
     column: []const u8 = "",
     col: usize = 0,
-    style: StyleId,
+    style: space_list_.RefOf(TextStyle),
     /// Each label's track: its line pitch and length, mm.
     pitch: f64,
     length: f64,
@@ -3694,7 +3694,7 @@ pub const StyleSize = struct {
     /// Baseline to baseline, in cap heights; null for its text face's
     /// ascender to descender.
     line_pitch: ?f64 = null,
-    base: StyleId = .none,
+    base: space_list_.RefOf(TextStyle) = .{},
 };
 
 /// A text style: a glyphic style context the document keeps (decided
@@ -3703,7 +3703,7 @@ pub const StyleSize = struct {
 /// glyphic's defaults. Its size is the text's cap height.
 pub const TextStyle = struct {
     id: ObjectId = .none,
-    base: StyleId = .none,
+    base: space_list_.RefOf(TextStyle) = .{},
     cap_height: f64,
     em_size: ?f64 = null,
     line_pitch: ?f64 = null,
@@ -4224,6 +4224,11 @@ pub const DocumentRoot = RootOf(Model);
 
 /// The ID of what item or space reference `r` refers to (none for none):
 /// for code still working by ID (step 3, 20 Dec).
+/// `r`'s ID, null for none (where an optional ID was).
+pub fn optId(r: anytype) ?ObjectId {
+    return if (r.obj == null) null else refId(r);
+}
+
 pub fn refId(r: anytype) ObjectId {
     const T = space_list_.DataOfRef(@TypeOf(r));
     const p = space_list_.deref(T, r) orelse return .none;
@@ -4573,10 +4578,10 @@ pub const Model = struct {
             var n: usize = 0;
             while (at != .none) : (n += 1) {
                 if (at == id or n > m.styles.items.len) return error.StyleLoop;
-                at = m.textStyle(at).base;
+                at = refId(m.textStyle(at).base);
             }
         }
-        (try m.styleMut(id)).base = base;
+        (try m.styleMut(id)).base = m.refFor(TextStyle, base);
         m.revision += 1;
     }
 
@@ -5306,7 +5311,7 @@ pub const Model = struct {
             .width = width,
             .table = .{ .name = "", .pen = pen },
             .source = .{ .sheet = sheet },
-            .style = style,
+            .style = m.refFor(TextStyle, style),
         });
         m.revision += 1;
         return id;
@@ -8192,7 +8197,7 @@ pub const Model = struct {
         // The caption is the sketch's: each use shows it.
         const cid = m.newId();
         region.caption = cid;
-        try m.sketches.items[ski].captions.append(m.a(), .{ .id = cid, .name = m.nameOf(region), .end = lead.end, .right = lead.right, .style = style, .pitch = pitch, .length = length, .base = rid, .connector = @intCast(lead.connector) });
+        try m.sketches.items[ski].captions.append(m.a(), .{ .id = cid, .name = m.nameOf(region), .end = lead.end, .right = lead.right, .style = m.refFor(TextStyle, style), .pitch = pitch, .length = length, .base = rid, .connector = @intCast(lead.connector) });
         _ = try m.addConstraint(.{ .a = .{ .object = rid, .feature = if (lead.right) .left else .right }, .b = .{ .object = view, .feature = .origin_x, .point = lead.end } });
         _ = try m.addConstraint(.{ .a = .{ .object = rid, .feature = .centre_y }, .b = .{ .object = view, .feature = .origin_y, .point = lead.end } });
         m.revision += 1;
@@ -8903,7 +8908,7 @@ pub const Model = struct {
             const k = r * columns.len + c;
             const given = if (k < cell_names.len) std.mem.trim(u8, cell_names[k], " ") else "";
             const nm = if (given.len > 0) try al.dupe(u8, given) else try std.fmt.allocPrint(al, "{s} {d}.{d}", .{ name, r + 1, c + 1 });
-            try tracks.append(al, .{ .id = m.newId(), .name = nm, .style = style, .alignment = if (c == 0) .start else .end, .cell = .{ .table = tid, .row = @intCast(r), .col = @intCast(c) } });
+            try tracks.append(al, .{ .id = m.newId(), .name = nm, .style = m.refFor(TextStyle, style), .alignment = if (c == 0) .start else .end, .cell = .{ .table = tid, .row = @intCast(r), .col = @intCast(c) } });
         };
         p.tables = tables;
         p.tracks = tracks.items;
@@ -8957,7 +8962,7 @@ pub const Model = struct {
                 var tracks: std.ArrayList(TileTrack) = .empty;
                 for (p.tracks) |tt| {
                     if (tt.cell) |c| if (c.table == table) {
-                        if (style == .none) style = tt.style;
+                        if (style == .none) style = refId(tt.style);
                         if (c.row >= to.rows.len or c.col >= to.columns.len) continue;
                     };
                     try tracks.append(al, tt);
@@ -8965,7 +8970,7 @@ pub const Model = struct {
                 for (0..to.rows.len) |r| for (0..to.columns.len) |c| {
                     if (r < old_rows and c < old_cols) continue;
                     const nm = try std.fmt.allocPrint(al, "{s} {d}.{d}", .{ t.name, r + 1, c + 1 });
-                    try tracks.append(al, .{ .id = m.newId(), .name = nm, .style = style, .alignment = if (c == 0) .start else .end, .cell = .{ .table = table, .row = @intCast(r), .col = @intCast(c) } });
+                    try tracks.append(al, .{ .id = m.newId(), .name = nm, .style = m.refFor(TextStyle, style), .alignment = if (c == 0) .start else .end, .cell = .{ .table = table, .row = @intCast(r), .col = @intCast(c) } });
                 };
                 p.tracks = tracks.items;
                 try m.addCellColumns(id);
@@ -9115,7 +9120,7 @@ pub const Model = struct {
         while (lines.next()) |line| {
             if (!first) try items.append(m.a(), .{ .what = .hard_break });
             first = false;
-            if (line.len > 0) try items.append(m.a(), .{ .what = .{ .run = .{ .style = style, .content = try m.a().dupe(u8, line) } } });
+            if (line.len > 0) try items.append(m.a(), .{ .what = .{ .run = .{ .style = m.refFor(TextStyle, style), .content = try m.a().dupe(u8, line) } } });
         }
         m.revision += 1;
     }
@@ -9161,7 +9166,7 @@ pub const Model = struct {
             try t.flows.append(m.a(), .{ .track = track });
             break :blk &t.flows.items[t.flows.items.len - 1];
         };
-        try m.setItemsText(&f.items, tt.style, text);
+        try m.setItemsText(&f.items, refId(tt.style), text);
     }
 
     // Process profiles ---------------------------------------------------
@@ -9647,10 +9652,10 @@ pub const Model = struct {
                 const ri = for (m.regionsIn(parent), 0..) |r, k| {
                     if (r.caption == sc.id) break k;
                 } else blk: {
-                    if (m.styleIndex(sc.style) == null) continue;
+                    if (m.styleIndex(refId(sc.style)) == null) continue;
                     var name_buf: [32]u8 = undefined;
                     const name = m.freshName(&name_buf, m.containerOf(parent), "Caption");
-                    const k = try m.addTracks(parent, .{ .name = name, .origin = origin, .kind = .track, .style = sc.style, .count = 1, .length = sc.length / sc.pitch, .pitch = sc.pitch });
+                    const k = try m.addTracks(parent, .{ .name = name, .origin = origin, .kind = .track, .style = refId(sc.style), .count = 1, .length = sc.length / sc.pitch, .pitch = sc.pitch });
                     const r = &m.regionsIn(parent)[k];
                     r.caption = sc.id;
                     r.alignment = if (sc.right) .start else .end;
@@ -9708,13 +9713,13 @@ pub const Model = struct {
             column = try m.a().dupe(u8, sh.title(col));
         }
         const d = m.dialOf(index, object) orelse blk: {
-            try item.dials.append(m.a(), .{ .id = m.newId(), .object = object, .style = style, .pitch = pitch, .length = length });
+            try item.dials.append(m.a(), .{ .id = m.newId(), .object = object, .style = m.refFor(TextStyle, style), .pitch = pitch, .length = length });
             break :blk &item.dials.items[item.dials.items.len - 1];
         };
         d.sheet = sheet;
         d.col = col;
         d.column = column;
-        d.style = style;
+        d.style = m.refFor(TextStyle, style);
         d.pitch = pitch;
         d.length = length;
         m.revision += 1;
@@ -9842,10 +9847,10 @@ pub const Model = struct {
                     const ri = for (m.regionsIn(u.parent), 0..) |r, x| {
                         if (r.dial == d.id and r.dial_tick == k) break x;
                     } else blk: {
-                        if (m.styleIndex(d.style) == null) break;
+                        if (m.styleIndex(refId(d.style)) == null) break;
                         var name_buf: [32]u8 = undefined;
                         const name = m.freshName(&name_buf, m.containerOf(u.parent), "Label");
-                        const x = try m.addTracks(u.parent, .{ .name = name, .origin = origin, .kind = .track, .style = d.style, .count = 1, .length = d.length / d.pitch, .pitch = d.pitch });
+                        const x = try m.addTracks(u.parent, .{ .name = name, .origin = origin, .kind = .track, .style = refId(d.style), .count = 1, .length = d.length / d.pitch, .pitch = d.pitch });
                         const r = &m.regionsIn(u.parent)[x];
                         r.dial = d.id;
                         r.dial_tick = k;
@@ -9866,7 +9871,7 @@ pub const Model = struct {
                         const text = try m.boundText(al, bk, k + 1) orelse continue;
                         defer al.free(text);
                         if (!std.mem.eql(u8, now, text)) {
-                            try m.setItemsText(&f.items, d.style, text);
+                            try m.setItemsText(&f.items, refId(d.style), text);
                             m.revision += 1;
                         }
                         continue;
@@ -9879,7 +9884,7 @@ pub const Model = struct {
                     };
                     const text = shc.dataCell(k, col);
                     if (!std.mem.eql(u8, now, text)) {
-                        try m.setItemsText(&f.items, d.style, text);
+                        try m.setItemsText(&f.items, refId(d.style), text);
                         m.revision += 1;
                     }
                     if (r.sheet_copy == null or !std.mem.eql(u8, r.sheet_copy.?, text)) r.sheet_copy = try m.a().dupe(u8, text);
@@ -11831,7 +11836,7 @@ pub const Model = struct {
                             };
                         };
                         if (!std.mem.eql(u8, now, text)) {
-                            try m.setItemsText(&f.items, if (r.style) |st| st else f.style, text);
+                            try m.setItemsText(&f.items, if (r.style.obj != null) refId(r.style) else refId(f.style), text);
                             m.revision += 1;
                         }
                         if (r.sheet_copy == null or !std.mem.eql(u8, r.sheet_copy.?, text)) r.sheet_copy = try m.a().dupe(u8, text);
@@ -13205,7 +13210,7 @@ pub const Model = struct {
             .stack = TileRegion.oriented(t.major).stack,
             .kind = t.kind,
             .prototype = if (t.prototype) |id| m.protoRef(id) else .{},
-            .style = t.style,
+            .style = if (t.style) |id| m.refFor(TextStyle, id) else .{},
         }, t.origin);
         // Segments come as the flow needs them, along its path, within the
         // soft area `count` segments thick.
@@ -13574,7 +13579,10 @@ pub const Model = struct {
                 h.update(std.mem.asBytes(&r.pitch));
                 h.update(std.mem.asBytes(&r.body));
                 h.update(std.mem.asBytes(&r.alignment));
-                if (r.style) |st| h.update(std.mem.asBytes(&st));
+                {
+                const st = refId(r.style);
+                h.update(std.mem.asBytes(&st));
+            }
                 if (r.body) continue;
                 const fi = m.flowIndex(r.flow) orelse continue;
                 const f = m.flows.items[fi];
@@ -14055,7 +14063,7 @@ pub const Model = struct {
     fn placedEql(x: Item, b: Item) bool {
         if (std.meta.activeTag(x.what) != std.meta.activeTag(b.what)) return false;
         return switch (x.what) {
-            .run => |r| r.style == b.what.run.style and r.equation == b.what.run.equation and std.meta.eql(r.marks, b.what.run.marks) and std.mem.eql(u8, r.content, b.what.run.content),
+            .run => |r| r.style.obj == b.what.run.style.obj and r.equation == b.what.run.equation and std.meta.eql(r.marks, b.what.run.marks) and std.mem.eql(u8, r.content, b.what.run.content),
             .paragraph => |p| std.meta.eql(p, b.what.paragraph),
             .table => |tb| std.meta.eql(tb.cells.ptr, b.what.table.cells.ptr) and tb.cells.len == b.what.table.cells.len,
             .hard_break => true,
@@ -15763,7 +15771,7 @@ pub const Model = struct {
         if (m.styleIndex(text) == null) return error.NoSuchStyle;
         if (paragraph) |p| if (m.paraIndex(p) == null) return error.NoSuchStyle;
         const id = m.newId();
-        _ = try m.adopt("templates", .{ .id = id, .text = text, .paragraph = paragraph, .leading = leading });
+        _ = try m.adopt("templates", .{ .id = id, .text = m.refFor(TextStyle, text), .paragraph = paragraph, .leading = leading });
         try m.nameItem(m.templates.items[m.templates.items.len - 1], try m.a().dupe(u8, name));
         m.revision += 1;
         return id;
@@ -15774,7 +15782,7 @@ pub const Model = struct {
     pub fn deriveStyle(m: *Model, base: StyleId, name: []const u8) Error!StyleId {
         const src = m.textStyle(base).*;
         const nid = m.newId();
-        _ = try m.adopt("styles", .{ .id = nid, .base = base, .cap_height = src.cap_height, .em_size = src.em_size, .line_pitch = src.line_pitch });
+        _ = try m.adopt("styles", .{ .id = nid, .base = m.refFor(TextStyle, base), .cap_height = src.cap_height, .em_size = src.em_size, .line_pitch = src.line_pitch });
         try m.nameItem(m.styles.items[m.styles.items.len - 1], try m.a().dupe(u8, name));
         m.revision += 1;
         return nid;
@@ -15815,7 +15823,7 @@ pub const Model = struct {
     /// and a paragraph style with room above and below.
     pub fn addHeadingStyles(m: *Model, id: ObjectId) Error!void {
         const base = m.styleTemplate(id) orelse return error.NoSuchObject;
-        const text = base.text;
+        const text = refId(base.text);
         if (m.styleIndex(text) == null) return error.NoSuchStyle;
         const base_para: ParagraphStyle = if (base.paragraph) |p| (if (m.paraStyle(p)) |ps| ps.* else .{}) else .{};
         // The family its text is set in, through its bases.
@@ -15828,7 +15836,7 @@ pub const Model = struct {
                 family = f.family;
                 break;
             }
-            sid = st.base;
+            sid = refId(st.base);
         }
         const levels = [_]struct { kind: ParaKind, scale: f64, name: []const u8 }{
             .{ .kind = .heading_1, .scale = 1.6, .name = "Heading 1" },
@@ -15891,19 +15899,19 @@ pub const Model = struct {
         if (m.styleIndex(text) == null) return error.NoSuchStyle;
         if (paragraph) |p| if (m.paraIndex(p) == null) return error.NoSuchStyle;
         const f = m.flows.items[fi];
-        const old = f.style;
+        const old = refId(f.style);
         if (old != .none and old != text) for (f.items.items) |*it| switch (it.what) {
-            .run => |*r| if (r.style == old) {
-                r.style = text;
+            .run => |*r| if (refId(r.style) == old) {
+                r.style = m.refFor(TextStyle, text);
             },
             else => {},
         };
-        f.style = text;
+        f.style = m.refFor(TextStyle, text);
         // Its tracks take it for new runs.
         var track_it6 = f.trackIds();
         while (track_it6.next()) |tid| if (m.trackById(tid)) |tr| {
             const rg = &m.regionsIn(tr.parent)[tr.region];
-            if (rg.style != null) rg.style = text;
+            if (rg.style.obj != null) rg.style = m.refFor(TextStyle, text);
         };
         f.paragraph_default = paragraph;
         f.leading = leading;
@@ -16339,7 +16347,7 @@ pub const Model = struct {
                 const r = before.?;
                 r.content = try std.mem.concat(m.a(), u8, &.{ r.content, esc });
             } else {
-                try m.place(parent, region, pos.index, .{ .what = .{ .run = .{ .style = style, .content = try m.a().dupe(u8, esc) } } });
+                try m.place(parent, region, pos.index, .{ .what = .{ .run = .{ .style = m.refFor(TextStyle, style), .content = try m.a().dupe(u8, esc) } } });
                 pos = .{ .index = pos.index + 1 };
             }
             // At the end of a run: the place before what follows it.
@@ -16394,7 +16402,7 @@ pub const Model = struct {
         var result: FlowPos = if (f.offset > 0) f else .{ .index = keep };
         // Runs left side by side, in one style: one run.
         if (keep > 0) if (m.runAt(parent, region, keep - 1)) |a_run| if (m.runAt(parent, region, keep)) |b_run| {
-            if (a_run.style == b_run.style and a_run.marks.eql(b_run.marks) and !a_run.equation and !b_run.equation) {
+            if (a_run.style.obj == b_run.style.obj and a_run.marks.eql(b_run.marks) and !a_run.equation and !b_run.equation) {
                 const joined_at: u32 = @intCast(a_run.content.len);
                 a_run.content = try std.mem.concat(m.a(), u8, &.{ a_run.content, b_run.content });
                 try m.removeAt(parent, region, keep);
@@ -16441,7 +16449,7 @@ pub const Model = struct {
                 if (at.offset == 0 and before != null and !before.?.equation) {
                     at = .{ .index = at.index - 1, .offset = @intCast(before.?.content.len) };
                 } else {
-                    try m.place(parent, region, at.index, .{ .what = .{ .run = .{ .style = style, .content = "" } } });
+                    try m.place(parent, region, at.index, .{ .what = .{ .run = .{ .style = m.refFor(TextStyle, style), .content = "" } } });
                     at.offset = 0;
                 }
             }
@@ -16543,7 +16551,7 @@ pub const Model = struct {
             const near = m.runAt(parent, region, f.index) orelse if (f.index > 0) m.runAt(parent, region, f.index - 1) else null;
             const marks = withMark(if (near) |r| r.marks else glyphic.Marks{}, flag, on);
             const at = try m.splitRunAt(parent, region, f);
-            try m.place(parent, region, at, .{ .what = .{ .run = .{ .style = if (near) |r| r.style else style, .content = "", .marks = marks } } });
+            try m.place(parent, region, at, .{ .what = .{ .run = .{ .style = if (near) |r| r.style else m.refFor(TextStyle, style), .content = "", .marks = marks } } });
             m.revision += 1;
             const p: FlowPos = .{ .index = at };
             return .{ p, p };
@@ -16677,7 +16685,7 @@ pub const Model = struct {
                 }
             }
         };
-        try m.place(parent, region, index, .{ .what = .{ .run = .{ .style = style, .content = "", .equation = true } } });
+        try m.place(parent, region, index, .{ .what = .{ .run = .{ .style = m.refFor(TextStyle, style), .content = "", .equation = true } } });
         m.revision += 1;
         return index;
     }
@@ -17332,7 +17340,7 @@ pub const Model = struct {
                 .id = tid,
                 .name = try sa.dupe(u8, tname),
                 .place = .{ .inset = .{ .left = measure.mm(b.x0 - area.x0), .right = measure.mm(area.x1 - b.x1), .bottom = measure.mm(b.y0 - area.y0), .top = measure.mm(area.y1 - b.y1) } },
-                .style = r.style orelse .none,
+                .style = r.style,
                 .alignment = r.alignment,
             });
             var fl: TileFlow = .{ .track = tid };
@@ -17381,7 +17389,7 @@ pub const Model = struct {
             const b = tt.place.inset.inset(face);
             if (!(b.width() > 0 and b.height() > 0)) continue;
             const o = TileRegion.oriented(.row);
-            const ri = try m.addRegion(parent, tt.name, .{ .w = 1, .h = 1, .pitch = b.height(), .direction = o.direction, .rotation = o.rotation, .stack = o.stack, .style = if (tt.style == .none) null else tt.style, .alignment = tt.alignment }, .{ .x = b.x0, .y = b.y1 });
+            const ri = try m.addRegion(parent, tt.name, .{ .w = 1, .h = 1, .pitch = b.height(), .direction = o.direction, .rotation = o.rotation, .stack = o.stack, .style = tt.style, .alignment = tt.alignment }, .{ .x = b.x0, .y = b.y1 });
             m.regionsIn(parent)[ri].w = b.width() / b.height();
             for (items) |it| try m.place(parent, ri, null, it);
             try members.append(sa, m.regionsIn(parent)[ri].id);
@@ -18109,7 +18117,7 @@ test "tracks sized to a text style are one line pitch thick, and keep the style"
     // A 4.2 mm line pitch (the caller measures it from the style's font).
     const r = try m.addTracks(.{ .panel = p }, .{ .name = "text", .origin = .{ .x = 5, .y = 95 }, .style = body, .count = 3, .length = 20, .pitch = 4.2 });
     const region = m.panels.items[p].regions.items[r];
-    try std.testing.expectEqual(body, region.style.?);
+    try std.testing.expectEqual(body, refId(region.style));
     try std.testing.expect(region.prototype.obj == null);
     try std.testing.expectEqual(20, region.w);
     try std.testing.expectEqual(3, region.h);

@@ -202,8 +202,8 @@ pub fn loadDeckSample() void {
         .body_inset = .all(1.5),
         .face_inset = .all(4),
         .tracks = &.{
-            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .bottom = layout.model.measure.mm(66) } } },
-            .{ .name = "value", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = layout.model.measure.mm(66) } } },
+            .{ .name = "title", .style = doc.state.model.refFor(layout.model.TextStyle, style), .alignment = .centre, .place = .{ .inset = .{ .bottom = layout.model.measure.mm(66) } } },
+            .{ .name = "value", .style = doc.state.model.refFor(layout.model.TextStyle, style), .alignment = .centre, .place = .{ .inset = .{ .top = layout.model.measure.mm(66) } } },
         },
     }}) catch return;
     // Their art (the placeholder terrains): a picture slot named "art" on
@@ -276,7 +276,7 @@ pub fn loadDeedsSample() void {
         .face_inset = .all(4),
         .colours = band,
         .tracks = &.{
-            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .bottom = layout.model.measure.mm(66) } }, .colour_slot = "ink" },
+            .{ .name = "title", .style = doc.state.model.refFor(layout.model.TextStyle, style), .alignment = .centre, .place = .{ .inset = .{ .bottom = layout.model.measure.mm(66) } }, .colour_slot = "ink" },
         },
     }}) catch return;
     // Its rents as a table (plan 4): a label on every deed, each value
@@ -305,8 +305,8 @@ pub fn loadDeedsSample() void {
         .face_inset = .all(4),
         .colours = band,
         .tracks = &.{
-            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = layout.model.measure.mm(66) } }, .colour_slot = "ink" },
-            .{ .name = "rent", .style = style, .alignment = .centre, .place = .{ .inset = .{ .bottom = layout.model.measure.mm(18) } }, .colour_slot = "band" },
+            .{ .name = "title", .style = doc.state.model.refFor(layout.model.TextStyle, style), .alignment = .centre, .place = .{ .inset = .{ .top = layout.model.measure.mm(66) } }, .colour_slot = "ink" },
+            .{ .name = "rent", .style = doc.state.model.refFor(layout.model.TextStyle, style), .alignment = .centre, .place = .{ .inset = .{ .bottom = layout.model.measure.mm(18) } }, .colour_slot = "band" },
         },
     }}) catch return;
     const spaces = doc.state.model.spaces.items.len;
@@ -316,8 +316,8 @@ pub fn loadDeedsSample() void {
         const back = app.act(.addBackFace, .{front}) catch continue;
         _ = app.act(.setPrototypeColours, .{ back, band }) catch {};
         _ = app.act(.addColourArea, .{ back, "band", layout.model.Sides{ .left = layout.model.measure.mm(5.5), .right = layout.model.measure.mm(5.5), .top = layout.model.measure.mm(5.5), .bottom = layout.model.measure.mm(5.5) } }) catch {};
-        _ = app.act(.addPrototypeTrack, .{ back, layout.model.TileTrack{ .name = "back name", .style = style, .alignment = .centre, .place = .{ .inset = .{ .left = layout.model.measure.mm(4), .right = layout.model.measure.mm(4), .top = layout.model.measure.mm(30), .bottom = layout.model.measure.mm(30) } }, .colour_slot = "ink", .text = "STARWARD ESTATES" } }) catch {};
-        _ = app.act(.addPrototypeTrack, .{ back, layout.model.TileTrack{ .name = "back kind", .style = style, .alignment = .centre, .place = .{ .inset = .{ .left = layout.model.measure.mm(4), .right = layout.model.measure.mm(4), .top = layout.model.measure.mm(42), .bottom = layout.model.measure.mm(20) } }, .colour_slot = "ink", .text = kind } }) catch {};
+        _ = app.act(.addPrototypeTrack, .{ back, layout.model.TileTrack{ .name = "back name", .style = doc.state.model.refFor(layout.model.TextStyle, style), .alignment = .centre, .place = .{ .inset = .{ .left = layout.model.measure.mm(4), .right = layout.model.measure.mm(4), .top = layout.model.measure.mm(30), .bottom = layout.model.measure.mm(30) } }, .colour_slot = "ink", .text = "STARWARD ESTATES" } }) catch {};
+        _ = app.act(.addPrototypeTrack, .{ back, layout.model.TileTrack{ .name = "back kind", .style = doc.state.model.refFor(layout.model.TextStyle, style), .alignment = .centre, .place = .{ .inset = .{ .left = layout.model.measure.mm(4), .right = layout.model.measure.mm(4), .top = layout.model.measure.mm(42), .bottom = layout.model.measure.mm(20) } }, .colour_slot = "ink", .text = kind } }) catch {};
     }
     _ = app.act(.addColourArea, .{ deed, "band", layout.model.Sides{ .left = layout.model.measure.mm(5.5), .right = layout.model.measure.mm(5.5), .top = layout.model.measure.mm(5.5), .bottom = layout.model.measure.mm(68.5) } }) catch {};
     _ = app.act(.addColourArea, .{ station, "band", layout.model.Sides{ .left = layout.model.measure.mm(5.5), .right = layout.model.measure.mm(5.5), .top = layout.model.measure.mm(68.5), .bottom = layout.model.measure.mm(5.5) } }) catch {};
@@ -402,8 +402,8 @@ pub fn loadBoardSample() void {
         .face_inset = .all(2),
         .colours = band,
         .tracks = &.{
-            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = layout.model.measure.mm(18), .bottom = layout.model.measure.mm(30) } }, .colour = ink },
-            .{ .name = "price", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = layout.model.measure.mm(46), .bottom = layout.model.measure.mm(4) } }, .colour = ink },
+            .{ .name = "title", .style = doc.state.model.refFor(layout.model.TextStyle, style), .alignment = .centre, .place = .{ .inset = .{ .top = layout.model.measure.mm(18), .bottom = layout.model.measure.mm(30) } }, .colour = ink },
+            .{ .name = "price", .style = doc.state.model.refFor(layout.model.TextStyle, style), .alignment = .centre, .place = .{ .inset = .{ .top = layout.model.measure.mm(46), .bottom = layout.model.measure.mm(4) } }, .colour = ink },
         },
     }}) catch return;
     _ = app.act(.addColourArea, .{ lot, "band", layout.model.Sides{ .left = layout.model.measure.mm(0.5), .right = layout.model.measure.mm(0.5), .top = layout.model.measure.mm(0.5), .bottom = layout.model.measure.mm(48) } }) catch {};
@@ -415,8 +415,8 @@ pub fn loadBoardSample() void {
         .face_inset = .all(2),
         .colours = band,
         .tracks = &.{
-            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = layout.model.measure.mm(8), .bottom = layout.model.measure.mm(40) } }, .colour = ink },
-            .{ .name = "price", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = layout.model.measure.mm(46), .bottom = layout.model.measure.mm(4) } }, .colour = ink },
+            .{ .name = "title", .style = doc.state.model.refFor(layout.model.TextStyle, style), .alignment = .centre, .place = .{ .inset = .{ .top = layout.model.measure.mm(8), .bottom = layout.model.measure.mm(40) } }, .colour = ink },
+            .{ .name = "price", .style = doc.state.model.refFor(layout.model.TextStyle, style), .alignment = .centre, .place = .{ .inset = .{ .top = layout.model.measure.mm(46), .bottom = layout.model.measure.mm(4) } }, .colour = ink },
         },
     }}) catch return;
     _ = app.act(.addColourArea, .{ station, "band", layout.model.Sides{ .left = layout.model.measure.mm(18), .right = layout.model.measure.mm(18), .top = layout.model.measure.mm(26), .bottom = layout.model.measure.mm(22) } }) catch {};
@@ -429,7 +429,7 @@ pub fn loadBoardSample() void {
         .face_inset = .all(2),
         .colours = event_band,
         .tracks = &.{
-            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = layout.model.measure.mm(22), .bottom = layout.model.measure.mm(22) } }, .colour = .{ .r = 255, .g = 255, .b = 255 } },
+            .{ .name = "title", .style = doc.state.model.refFor(layout.model.TextStyle, style), .alignment = .centre, .place = .{ .inset = .{ .top = layout.model.measure.mm(22), .bottom = layout.model.measure.mm(22) } }, .colour = .{ .r = 255, .g = 255, .b = 255 } },
         },
     }}) catch return;
     _ = app.act(.addColourArea, .{ event, "band", layout.model.Sides{ .left = layout.model.measure.mm(3), .right = layout.model.measure.mm(3), .top = layout.model.measure.mm(16), .bottom = layout.model.measure.mm(16) } }) catch {};
@@ -442,7 +442,7 @@ pub fn loadBoardSample() void {
         .face_inset = .all(3),
         .colours = corner_band,
         .tracks = &.{
-            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = layout.model.measure.mm(20), .bottom = layout.model.measure.mm(20) } }, .colour = .{ .r = 255, .g = 255, .b = 255 } },
+            .{ .name = "title", .style = doc.state.model.refFor(layout.model.TextStyle, style), .alignment = .centre, .place = .{ .inset = .{ .top = layout.model.measure.mm(20), .bottom = layout.model.measure.mm(20) } }, .colour = .{ .r = 255, .g = 255, .b = 255 } },
         },
     }}) catch return;
     _ = app.act(.addColourArea, .{ corner, "band", layout.model.Sides{ .left = layout.model.measure.mm(1), .right = layout.model.measure.mm(1), .top = layout.model.measure.mm(1), .bottom = layout.model.measure.mm(1) } }) catch {};
@@ -476,7 +476,7 @@ pub fn loadBoardSample() void {
         const pitch = 24.0;
         const r = doc.state.model.addTracks(panel, .{ .name = "Title", .origin = .{ .x = 80, .y = 270 }, .style = big, .count = 1, .length = 340.0 / pitch, .pitch = pitch }) catch return;
         doc.state.model.regionsIn(panel)[r].alignment = .centre;
-        doc.state.model.insertRun(panel, r, 0, .{ .style = big, .content = "STARWARD ESTATES" }) catch {};
+        doc.state.model.insertRun(panel, r, 0, .{ .style = doc.state.model.refFor(layout.model.TextStyle, big), .content = "STARWARD ESTATES" }) catch {};
     }
     // Folded in four (plan 8), 4 mm hinges; a plan printing it whole on
     // Letter, tiled, and making it a folding board.
@@ -1098,11 +1098,11 @@ pub fn loadShapesSample() !void {
     // A circle, its text inside it.
     const circle = try m.addShape(space, .none, .circle, .{ .x0 = 0, .y0 = 0, .x1 = 80, .y1 = 80 }, 0);
     _ = try m.addTracks(.{ .panel = circle }, .{ .name = "Inside", .origin = .{ .x = 0, .y = 80 }, .style = style, .count = 16, .length = 80.0 / 5.0, .pitch = 5 });
-    try m.insertRun(.{ .panel = circle }, 0, 0, .{ .style = style, .content = buf[0 .. words.len * 2] });
+    try m.insertRun(.{ .panel = circle }, 0, 0, .{ .style = m.refFor(layout.model.TextStyle, style), .content = buf[0 .. words.len * 2] });
     // An ellipse the canvas's text flows round.
     _ = try m.addShape(space, .none, .ellipse, .{ .x0 = 135, .y0 = 25, .x1 = 175, .y1 = 55 }, 0);
     const r = try m.addTracks(.{ .space = space }, .{ .name = "Around", .origin = .{ .x = 100, .y = 80 }, .style = style, .count = 16, .length = 110.0 / 5.0, .pitch = 5 });
-    try m.insertRun(.{ .space = space }, r, 0, .{ .style = style, .content = &buf });
+    try m.insertRun(.{ .space = space }, r, 0, .{ .style = m.refFor(layout.model.TextStyle, style), .content = &buf });
     // A round-rect promoted to a panel, a hexagon on it.
     const rr = try m.addShape(space, .none, .round_rect, .{ .x0 = 0, .y0 = -90, .x1 = 210, .y1 = -15 }, 0);
     try m.setShapeParam(rr, "r", 12);
@@ -1112,7 +1112,7 @@ pub fn loadShapesSample() !void {
     _ = try m.addShape(space, pid, .polygon, .{ .x0 = 80, .y0 = -75, .x1 = 130, .y1 = -30 }, 6);
     const po = m.posOf(m.panels.items[rr]);
     _ = try m.addTracks(.{ .panel = rr }, .{ .name = "Text", .origin = .{ .x = 0, .y = -15 - po.y }, .style = style, .count = 16, .length = 210.0 / 5.0, .pitch = 5 });
-    try m.insertRun(.{ .panel = rr }, 0, 0, .{ .style = style, .content = buf[0 .. words.len * 2] });
+    try m.insertRun(.{ .panel = rr }, 0, 0, .{ .style = m.refFor(layout.model.TextStyle, style), .content = buf[0 .. words.len * 2] });
     try doc.hist.snapshot(m);
     doc.state.view.fit = .{ .x0 = -10, .y0 = -100, .x1 = 220, .y1 = 90 };
 }
@@ -1487,7 +1487,7 @@ pub fn loadEurorackSample() void {
             // it saves opens again (GRAVEN_SAVE).
             const r = app.act(.addTracks, .{ p, .{ .name = name, .origin = .{ .x = cx - w / 2, .y = base + cap * 1.35 }, .style = style, .count = 1, .length = w / pitch, .pitch = pitch } }) catch return;
             _ = app.act(.setTrackFlow, .{ p, r, layout.model.Align.centre, @as(f64, 0), @as(f64, 0) }) catch {};
-            _ = app.act(.insertRun, .{ p, r, @as(usize, 0), layout.model.Run{ .style = style, .content = text } }) catch {};
+            _ = app.act(.insertRun, .{ p, r, @as(usize, 0), layout.model.Run{ .style = m.refFor(layout.model.TextStyle, style), .content = text } }) catch {};
         }
     };
     const cx = W / 2;
@@ -1663,7 +1663,7 @@ pub fn loadSketchPanelSample() void {
     // Text across the panel, flowing round the ring.
     const pitch = 6.0;
     const r = doc.state.model.addTracks(.{ .panel = pi }, .{ .name = "Text", .origin = .{ .x = 4, .y = 25 }, .style = style, .count = 3, .length = 62.0 / pitch, .pitch = pitch }) catch return;
-    doc.state.model.insertRun(.{ .panel = pi }, r, 0, .{ .style = style, .content = "Text on a panel cut from a sketch flows round its ink." }) catch {};
+    doc.state.model.insertRun(.{ .panel = pi }, r, 0, .{ .style = doc.state.model.refFor(layout.model.TextStyle, style), .content = "Text on a panel cut from a sketch flows round its ink." }) catch {};
     doc.state.context = .{ .panel = pi };
     // GRAVEN_SAMPLE=sketch-fab: made as a plate, its fills and then its
     // ink (over them, as drawn) inlaid in their colours, its hole cut
@@ -1705,7 +1705,7 @@ pub fn loadDrawingPanelSample() void {
     const style = app.labelStyle() catch return;
     const pitch = 6.0;
     const r = doc.state.model.addTracks(.{ .panel = pi }, .{ .name = "Text", .origin = .{ .x = 4, .y = 44 }, .style = style, .count = 6, .length = 82.0 / pitch, .pitch = pitch }) catch return;
-    doc.state.model.insertRun(.{ .panel = pi }, r, 0, .{ .style = style, .content = "A drawing from a sketch, placed on a plain panel as its art: the text flows round it, and it follows the sketch when the sketch's changes are accepted." }) catch {};
+    doc.state.model.insertRun(.{ .panel = pi }, r, 0, .{ .style = doc.state.model.refFor(layout.model.TextStyle, style), .content = "A drawing from a sketch, placed on a plain panel as its art: the text flows round it, and it follows the sketch when the sketch's changes are accepted." }) catch {};
     if (doc.state.model.sketchFigure(doc.state.model.sketches.items[index].id)) |fi| {
         doc.insert_figure = doc.state.model.figures.items[fi].id;
         doc.state.tool = .insert_figure;
@@ -1791,8 +1791,8 @@ pub fn loadSequenceSample() void {
         .body_inset = .{ .left = layout.model.measure.mm(0.5), .right = layout.model.measure.mm(0.5), .top = layout.model.measure.mm(0.5), .bottom = layout.model.measure.mm(0.5) },
         .face_inset = .{ .left = layout.model.measure.mm(1), .right = layout.model.measure.mm(1), .top = layout.model.measure.mm(1), .bottom = layout.model.measure.mm(1) },
         .tracks = &.{
-            .{ .name = "label", .style = style, .alignment = .centre, .place = .{ .inset = .{ .bottom = layout.model.measure.mm(4) } }, .sequence = .{ .sheet = ws, .row = 1, .col = 1 } },
-            .{ .name = "word", .style = small, .alignment = .centre, .place = .{ .inset = .{ .top = layout.model.measure.mm(7) } }, .sequence = .{ .sheet = ws, .row = 1, .col = 2 } },
+            .{ .name = "label", .style = m.refFor(layout.model.TextStyle, style), .alignment = .centre, .place = .{ .inset = .{ .bottom = layout.model.measure.mm(4) } }, .sequence = .{ .sheet = ws, .row = 1, .col = 1 } },
+            .{ .name = "word", .style = m.refFor(layout.model.TextStyle, small), .alignment = .centre, .place = .{ .inset = .{ .top = layout.model.measure.mm(7) } }, .sequence = .{ .sheet = ws, .row = 1, .col = 2 } },
         },
     }) catch return;
     const g = m.addGrid(.{ .panel = pi }, .{ .x = 15, .y = 50 }, .{ .cols = 3, .rows = 2, .pitch_x = 14, .pitch_y = 14 }) catch return;
@@ -1838,9 +1838,9 @@ pub fn loadMoneySample() void {
         .face_inset = .all(4),
         .colours = tint,
         .tracks = &.{
-            .{ .name = "bank", .style = style, .alignment = .centre, .place = .{ .inset = .{ .left = layout.model.measure.mm(4), .right = layout.model.measure.mm(4), .bottom = layout.model.measure.mm(44) } }, .colour_slot = "tint" },
-            .{ .name = "value", .style = big, .alignment = .centre, .place = .{ .inset = .{ .left = layout.model.measure.mm(20), .right = layout.model.measure.mm(20), .top = layout.model.measure.mm(13), .bottom = layout.model.measure.mm(13) } }, .colour = white },
-            .{ .name = "word", .style = style, .alignment = .centre, .place = .{ .inset = .{ .left = layout.model.measure.mm(4), .right = layout.model.measure.mm(4), .top = layout.model.measure.mm(44) } }, .colour_slot = "tint" },
+            .{ .name = "bank", .style = doc.state.model.refFor(layout.model.TextStyle, style), .alignment = .centre, .place = .{ .inset = .{ .left = layout.model.measure.mm(4), .right = layout.model.measure.mm(4), .bottom = layout.model.measure.mm(44) } }, .colour_slot = "tint" },
+            .{ .name = "value", .style = doc.state.model.refFor(layout.model.TextStyle, big), .alignment = .centre, .place = .{ .inset = .{ .left = layout.model.measure.mm(20), .right = layout.model.measure.mm(20), .top = layout.model.measure.mm(13), .bottom = layout.model.measure.mm(13) } }, .colour = white },
+            .{ .name = "word", .style = doc.state.model.refFor(layout.model.TextStyle, style), .alignment = .centre, .place = .{ .inset = .{ .left = layout.model.measure.mm(4), .right = layout.model.measure.mm(4), .top = layout.model.measure.mm(44) } }, .colour_slot = "tint" },
         },
     }}) catch return;
     const spaces = doc.state.model.spaces.items.len;
@@ -1895,7 +1895,7 @@ pub fn loadFlowTurned() !void {
     const words = "The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs. How vexingly quick daft zebras jump. Sphinx of black quartz, judge my vow. ";
     var buf: [words.len * 8]u8 = undefined;
     for (0..8) |k| @memcpy(buf[k * words.len ..][0..words.len], words);
-    try m.insertRun(p, 0, 0, .{ .style = try app.labelStyle(), .content = &buf });
+    try m.insertRun(p, 0, 0, .{ .style = m.refFor(layout.model.TextStyle, try app.labelStyle()), .content = &buf });
     try doc.hist.snapshot(m);
     try app.act(.setRegionTransform, .{ p, 0, geom.Transform{ .rotate = std.math.degreesToRadians(15.0) } });
 }

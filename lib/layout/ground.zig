@@ -188,7 +188,7 @@ test "a row track's pieces are v1's segments: same bands, baselines where v1 set
     const p = try m.addPanel("board", 100, 60);
     const r = try m.addTracks(.{ .panel = p }, .{ .name = "text", .origin = .{ .x = 10, .y = 50 }, .style = style, .count = 3, .length = 5, .pitch = 6 });
     // Enough words for several 30 mm rows.
-    try m.insertRun(.{ .panel = p }, r, 0, .{ .style = style, .content = "HOH HOH HOH HOH HOH HOH HOH HOH HOH" });
+    try m.insertRun(.{ .panel = p }, r, 0, .{ .style = m.refFor(model.TextStyle, style), .content = "HOH HOH HOH HOH HOH HOH HOH HOH HOH" });
     var labels: place.Labels = .init(gpa, &faces);
     defer labels.deinit();
     var s = try place.solve(gpa, &m, .{ .panel = p }, &labels);

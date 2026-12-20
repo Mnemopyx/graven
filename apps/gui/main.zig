@@ -3740,7 +3740,7 @@ fn importText(path: []const u8) void {
             const region = doc.state.model.regionsIn(c.parent)[c.region];
             flow = region.flow;
             at = c.index;
-            base = region.style orelse (labelStyleIn(key) catch return);
+            base = if (region.style.obj != null) layout.model.refId(region.style) else (labelStyleIn(key) catch return);
         },
         .flow_end => |id| {
             flow = id;
@@ -12878,22 +12878,22 @@ fn properties() !void {
                 const across = if (rows) region.h else region.w;
                 // Text is measured in mm (the owner, 2026-11-23: text
                 // first); tiles in their unit.
-                if (region.style != null) {
+                if (region.style.obj != null) {
                     if (canvas_grids.numberProp(elementLabel("track.length", "Length, mm"), @round(along * region.pitch * 1000) / 1000, 0.01, 100000, 3)) |v| actM(mergeKey(.{ "track size", r.parent, r.region }), .setRegionSize, .{ r.parent, r.region, v / region.pitch, across }) catch {};
                 } else if (canvas_grids.numberProp(asElement("track.length"), along, 0.01, 100000, 3)) |v| actM(mergeKey(.{ "track size", r.parent, r.region }), .setRegionSize, .{ r.parent, r.region, v, across }) catch {};
-                if (!is_track) if (region.style != null) {
+                if (!is_track) if (region.style.obj != null) {
                     if (canvas_grids.numberProp(elementLabel("track.depth", "Depth, mm"), @round(across * region.pitch * 1000) / 1000, 0.01, 100000, 22)) |v| actM(mergeKey(.{ "track size", r.parent, r.region }), .setRegionSize, .{ r.parent, r.region, along, v / region.pitch }) catch {};
                 } else if (canvas_grids.numberProp(elementLabel("track.depth", if (rows) null else "Depth, columns"), across, 0.01, 100000, 22)) |v| actM(mergeKey(.{ "track size", r.parent, r.region }), .setRegionSize, .{ r.parent, r.region, along, v }) catch {};
-                if (region.style != null) propText(asElement("track.size"), "{d:.1} × {d:.1} mm", .{ region.w * region.pitch, region.h * region.pitch }, 23);
+                if (region.style.obj != null) propText(asElement("track.size"), "{d:.1} × {d:.1} mm", .{ region.w * region.pitch, region.h * region.pitch }, 23);
             }
-            if (region.style != null) {
+            if (region.style.obj != null) {
                 if (flow_view.flowStyled(r.parent, r.region) == null) flow_view.leadingProps(r.parent, r.region);
             } else propText(asElement("track.pitch"), "{d:.2} mm", .{region.pitch}, 4);
             if (!is_track) propText(elementLabel("track.rows", if (region.major() == .row) null else "Columns"), "{d}", .{flow_view.tracksIn(r.parent, r.region).len}, 5);
             const head = doc.state.model.threadHead(r.parent, r.region);
             const is_head = head.parent.eql(r.parent) and head.region == r.region;
             propText(asElement("track.items"), "{d}{s}", .{ doc.state.model.flowItems(head.parent, head.region).len, if (!is_head) " in its flow" else "" }, 8);
-            if (region.style == null) {
+            if (region.style.obj == null) {
                 // Its keys named in flow order: the prefix, then 1, 2 …
                 const prefix = key_name_prefix[0..key_name_prefix_len];
                 if (textProp(asElement("track.key-prefix"), prefix, 24)) |v| {
@@ -12907,7 +12907,7 @@ fn properties() !void {
                 if (i.kind == .region_outside and i.region == r.region) propText(asElement("track.outside-issue"), "{d:.2} mm past the panel", .{i.amount}, 7);
             };
             if (region.prototype.obj != null) propText(asElement("track.prototype"), "{s}", .{doc.state.model.nameOf(doc.state.model.proto(layout.model.refId(region.prototype)))}, 6);
-            if (region.style) |sid| if (doc.state.model.styleIndex(sid) != null) propText(asElement("track.style"), "{s}, one line ({d:.2} mm)", .{ doc.state.model.nameOf(doc.state.model.textStyle(sid)), region.pitch }, 9);
+            if (layout.model.optId(region.style)) |sid| if (doc.state.model.styleIndex(sid) != null) propText(asElement("track.style"), "{s}, one line ({d:.2} mm)", .{ doc.state.model.nameOf(doc.state.model.textStyle(sid)), region.pitch }, 9);
             // A region's rows (or columns) as tracks of their own, where
             // they are now, its flow running on through them.
             if (!is_track) {
@@ -13266,8 +13266,8 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
                 changed = true;
             }
         }
-        if (style_props.styleChoice(tt.style, null, n + 3)) |c| {
-            next.style = c.?;
+        if (style_props.styleChoice(refId(tt.style), null, n + 3)) |c| {
+            next.style = doc.state.model.refFor(layout.model.TextStyle, c.?);
             changed = true;
         }
         // Its text's colour: the ink, a colour slot's (each piece's), or its own.
@@ -14197,7 +14197,7 @@ fn dialProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
     next_element = "object.labels-from";
     if (choiceRow(comptime elements.get("object.labels-from").label, names.items, cur, 9744)) |k| {
         const key = mergeKey(.{ "dial labels", index, obj, k });
-        const style = if (d) |x| x.style else labelStyleIn(key) catch return;
+        const style = if (d) |x| refId(x.style) else labelStyleIn(key) catch return;
         const pitch = if (d) |x| x.pitch else canvas_arrays.styleLinePitch(style) orelse canvas_arrays.styleLinePitch(null) orelse 4;
         const sheet = which.items[k].sheet;
         _ = actM(key, .setDialLabels, .{ index, obj, sheet, which.items[k].col, style, pitch, if (d) |x| x.length else 3 * pitch }) catch {
@@ -14218,7 +14218,7 @@ fn dialProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
                 if (bi != null) act(.unbind, .{target}) catch {};
             } else {
                 const key = mergeKey(.{ "dial expr", index, obj });
-                const style = if (d) |x| x.style else labelStyleIn(key) catch return;
+                const style = if (d) |x| layout.model.refId(x.style) else labelStyleIn(key) catch return;
                 const pitch = if (d) |x| x.pitch else canvas_arrays.styleLinePitch(style) orelse canvas_arrays.styleLinePitch(null) orelse 4;
                 _ = act(.bindDial, .{ index, obj, t, style, pitch, if (d) |x| x.length else 3 * pitch }) catch {
                     tell("That expression cannot be read: n is each label's number from 1 (=(n - 1) * 10). ");
@@ -14241,7 +14241,7 @@ fn dialProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
     }
     next_element = "object.label-size";
     if (canvas_grids.numberProp(comptime elements.get("object.label-size").label, now.pitch, 0.5, 200, 9747)) |v| {
-        if (v != now.pitch) _ = actM(mergeKey(.{ "dial size", index, obj }), .setDialLabels, .{ index, obj, now.sheet, now.col, now.style, v, 3 * v }) catch {};
+        if (v != now.pitch) _ = actM(mergeKey(.{ "dial size", index, obj }), .setDialLabels, .{ index, obj, now.sheet, now.col, layout.model.refId(now.style), v, 3 * v }) catch {};
     }
 }
 
@@ -14305,7 +14305,7 @@ fn addPrototype() !void {
         .body_inset = .all(0.5),
         .face_inset = .all(2),
         // In the document's first style, as `ensurePrototype` makes one.
-        .tracks = &.{.{ .name = "top", .style = if (doc.state.model.styles.items.len > 0) doc.state.model.styles.items[0].id else try labelStyle(), .place = .{ .inset = .all(0.8) } }},
+        .tracks = &.{.{ .name = "top", .style = doc.state.model.refFor(layout.model.TextStyle, if (doc.state.model.styles.items.len > 0) doc.state.model.styles.items[0].id else try labelStyle()), .place = .{ .inset = .all(0.8) } }},
     };
     p.art = try layout.art.redrawKeycap(dvui.currentWindow().arena(), p, protoUnit(p));
     const id = try act(.addPrototype, .{ name, p });
@@ -15777,7 +15777,7 @@ fn loadNameplateStarter() void {
     const base = H / 2 - cap / 2;
     const r = act(.addTracks, .{ P, .{ .name = "Name", .origin = .{ .x = W / 2 - tw / 2, .y = base + cap * 1.35 }, .style = style, .count = 1, .length = tw / pitch, .pitch = pitch } }) catch return;
     _ = act(.setTrackFlow, .{ P, r, layout.model.Align.centre, @as(f64, 0), @as(f64, 0) }) catch {};
-    _ = act(.insertRun, .{ P, r, @as(usize, 0), layout.model.Run{ .style = style, .content = "YOUR NAME" } }) catch {};
+    _ = act(.insertRun, .{ P, r, @as(usize, 0), layout.model.Run{ .style = m.refFor(layout.model.TextStyle, style), .content = "YOUR NAME" } }) catch {};
     _ = act(.setPanelFab, .{ pi_panel, layout.model.Fab{ .thickness = layout.model.lengthMm(3), .layers = &.{
         .{ .name = "Plate", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = layout.model.measure.mm(3), .op = .{ .add = .{ .name = "brass", .color = .hex("#c8a24a") } } },
         .{ .name = "Holes", .source = .cutouts, .op = .subtract },
@@ -16101,8 +16101,8 @@ fn ghostFor(p: Parent, region: usize) ?[]const u8 {
 pub fn guideAcceptGhost(c: flow_view.TrackCursor) bool {
     const text = ghostFor(c.parent, c.region) orelse return false;
     const r = doc.state.model.regionsIn(c.parent)[c.region];
-    const style = r.style orelse (labelStyle() catch return false);
-    _ = act(.insertRun, .{ c.parent, c.region, @as(usize, 0), layout.model.Run{ .style = style, .content = text } }) catch return false;
+    const style = if (r.style.obj != null) layout.model.refId(r.style) else (labelStyle() catch return false);
+    _ = act(.insertRun, .{ c.parent, c.region, @as(usize, 0), layout.model.Run{ .style = doc.state.model.refFor(layout.model.TextStyle, style), .content = text } }) catch return false;
     doc.track_cursor.?.index = 0;
     doc.track_cursor.?.offset = @intCast(text.len);
     return true;
