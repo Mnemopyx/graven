@@ -166,6 +166,9 @@ const Writer = struct {
                 // value (a copy of its own when read).
                 if (comptime @hasDecl(T, "gom_ref_target")) {
                     const C = T.gom_ref_target;
+                    // A reference to a list's item is never written by
+                    // value (a copy): it goes through gom4z, by number.
+                    if (comptime @hasDecl(C, "Data") and space_list.ItemClassOf(C.Data) != null) @compileError("a reference to a list item (" ++ @typeName(C.Data) ++ ") reached the native writer");
                     const part: ?C = if (v.get(space_list.registry())) |p| p.* else null;
                     return w.value(?C, part);
                 }
@@ -914,6 +917,26 @@ pub fn decodeParts(gpa: Allocator, parts: []const PartIn) Error!model.Model {
     m.kept_parts = kept.items;
     if (!made_document) return error.NoModel;
     try later.resolve(numbered.items);
+    // Fields that held an ID in an older file and are references now: by
+    // the class referred to and the ID, among the entries' objects.
+    if (later.ids.items.len > 0) {
+        const Key = struct { t: space_list.TypeId, id: u128 };
+        var by_id: std.AutoHashMapUnmanaged(Key, *space_list.Header) = .empty;
+        defer by_id.deinit(gpa);
+        inline for (@typeInfo(model.Model).@"struct".field_names) |fname| {
+            if (comptime topList(fname) and model.Model.adopted(fname) and @hasField(ListItem(fname), "id")) {
+                for (@field(m, fname).items) |p| {
+                    const h = space_list.objectOfData(ListItem(fname), p);
+                    try by_id.put(gpa, .{ .t = h.type, .id = @intFromEnum(p.id) }, h);
+                }
+            }
+        }
+        later.resolveIds(&by_id, struct {
+            fn find(map: *const std.AutoHashMapUnmanaged(Key, *space_list.Header), t: space_list.TypeId, id: u128) ?*space_list.Header {
+                return map.get(.{ .t = t, .id = id });
+            }
+        }.find);
+    }
     try finishDecoded(&m);
     return m;
 }

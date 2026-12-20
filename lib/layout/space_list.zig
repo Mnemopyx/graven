@@ -145,6 +145,36 @@ pub fn ItemClassOf(comptime T: type) ?type {
     return null;
 }
 
+/// A reference to a list item of type `T` (its object, `ItemClass`):
+/// what a model field naming another item holds, in place of its ID
+/// (20 Dec, step 3: saved as a GOM reference, by number between entries).
+/// A space's data too (a sheet, a flow …: its kind's class).
+pub fn RefOf(comptime T: type) type {
+    if (comptime kindOfData(T)) |k| return typed.Ref(PartOf(k));
+    return typed.Ref(ItemClassOf(T) orelse @compileError(@typeName(T) ++ " is not a list's item or a space's data"));
+}
+
+/// A reference to item or space data `p` (null: none).
+pub fn refTo(comptime T: type, p: ?*T) RefOf(T) {
+    return .{ .obj = if (p) |x| objectOfData(T, x) else null };
+}
+
+/// The item or space data `r` refers to (null for none).
+pub fn deref(comptime T: type, r: RefOf(T)) ?*T {
+    const h = r.obj orelse return null;
+    if (comptime kindOfData(T)) |k| return dataOf(k, h);
+    const part = r.get(registry()) orelse return null;
+    return &part.data;
+}
+
+/// What a reference `RefOf(T)` refers to: `T`.
+pub fn DataOfRef(comptime R: type) type {
+    const C = R.Target;
+    if (@hasDecl(C, "Data")) return C.Data;
+    inline for (comptime std.enums.values(Kind)) |k| if (PartOf(k) == C) return Data(k);
+    @compileError("not a reference to an item or a space");
+}
+
 /// Whether values of `T` live in objects (a space's or an item's data).
 pub fn isObjectData(comptime T: type) bool {
     return kindOfData(T) != null or ItemClassOf(T) != null;

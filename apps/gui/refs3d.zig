@@ -109,7 +109,7 @@ pub fn reference3dProperties(index: usize) void {
     var uses: usize = 0;
     for (m.tiles.items) |t| {
         if (t.removed) continue;
-        const pk = m.protoIndex(t.prototype) orelse continue;
+        const pk = m.protoIndex(t.protoId()) orelse continue;
         const so = m.prototypes.items[pk].solidFor(t.w, t.h) orelse continue;
         if (so.reference == r.id) uses += 1;
     }
@@ -155,7 +155,7 @@ pub fn prototypeSolids(id: layout.model.PrototypeId, p: layout.model.TilePrototy
         }
     }.f;
     for (m.tiles.items) |t| {
-        if (t.removed or t.prototype != id or has(sizes.items, t.w, t.h)) continue;
+        if (t.removed or t.protoId() != id or has(sizes.items, t.w, t.h)) continue;
         sizes.append(ar, .{ t.w, t.h }) catch return;
     }
     for (p.solids) |so| if (!has(sizes.items, so.w, so.h)) sizes.append(ar, .{ so.w, so.h }) catch return;

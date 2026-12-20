@@ -142,7 +142,7 @@ test "ink past a margin is found; a panel in the margin alone is not" {
     const r = try m.addRegion(.{ .panel = p }, "row", .{ .w = 3, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 30 });
     const key = try m.addPrototype("key", .{ .face_inset = .all(2), .tracks = &.{.{ .name = "top", .style = style }} });
     for ([_][]const u8{ "K1", "K2" }) |d| {
-        const t = try m.addTile(.{ .designator = d, .prototype = key });
+        const t = try m.addTile(.{ .designator = d, .prototype = m.protoRef(key) });
         try m.setTrackText(t, "top", "H");
         try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = t } });
     }

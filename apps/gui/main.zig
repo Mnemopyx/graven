@@ -6711,7 +6711,7 @@ fn inContextOf(ctx: Context, pi: Parent, t: layout.place.PlacedTile) bool {
         .row => |r| r.parent.eql(pi) and t.region == r.region and t.row == r.row,
         .region => |r| r.parent.eql(pi) and t.region == r.region,
         // Every tile made from the prototype.
-        .prototype => |p| doc.state.model.tileConst(t.id).prototype == p,
+        .prototype => |p| doc.state.model.tileConst(t.id).protoId() == p,
         // Every instance bound to the grid.
         .grid => |g| g.parent.eql(pi) and t.grid != null and if (doc.state.model.gridInstanceOf(t.id)) |at| at.grid == g.index else false,
         // A flow's tiles: those in its tracks.
@@ -13049,7 +13049,7 @@ fn tileProperties(id: TileId) !void {
     };
     // Its u, for its measurements in u: its prototype's, in its track.
     accepted.u_mm = blk: {
-        const pidx = doc.state.model.protoIndex(t.prototype) orelse break :blk null;
+        const pidx = doc.state.model.protoIndex(t.protoId()) orelse break :blk null;
         const at = flowPosOf(id) orelse break :blk doc.state.model.prototypes.items[pidx].unit;
         const rs = doc.state.model.regionsIn(at.parent);
         if (at.region >= rs.len) break :blk null;
@@ -13092,8 +13092,8 @@ fn tileProperties(id: TileId) !void {
         const names = try lifo.alloc([]const u8, doc.state.model.prototypes.items.len);
         defer lifo.free(names);
         for (doc.state.model.prototypes.items, names) |p, *nm| nm.* = doc.state.model.nameOf(p);
-        var choice: usize = protoPos(t.prototype);
-        if (tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and doc.state.model.prototypes.items[choice].id != t.prototype) {
+        var choice: usize = protoPos(t.protoId());
+        if (tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and doc.state.model.prototypes.items[choice].id != t.protoId()) {
             try act(.setTilePrototype, .{ id, doc.state.model.prototypes.items[choice].id });
         }
     }
@@ -15173,10 +15173,10 @@ fn tileSketch(parent: Parent, tile: TileId) struct { sketch: ?usize = null, grid
         if (inst.tile != tile) continue;
         const st = g.stamps.items[m.stampIndex(parent, gi, inst.stamp) orelse continue];
         if (st.sketch != .none) return .{ .sketch = m.sketchIndex(st.sketch), .grid = gi, .params = st.params };
-        const proto = m.proto(m.tileConst(tile).prototype);
+        const proto = m.proto(m.tileConst(tile).protoId());
         return .{ .sketch = if (proto.sketch) |ps| m.sketchIndex(ps.from) else null, .grid = gi };
     };
-    const proto = m.proto(m.tileConst(tile).prototype);
+    const proto = m.proto(m.tileConst(tile).protoId());
     return .{ .sketch = if (proto.sketch) |ps| m.sketchIndex(ps.from) else null };
 }
 

@@ -796,7 +796,7 @@ pub fn bedOf(a: Allocator, m: *const model.Model, bl: manufacture.BedLayout, fdm
         const row = for (sheet.dataRows(), 0..) |r, k| {
             if (r.id == made.row) break k;
         } else continue;
-        const pk = m.protoIndex(tile.prototype) orelse continue;
+        const pk = m.protoIndex(tile.protoId()) orelse continue;
         const proto = m.prototypes.items[pk].*;
         var mesh: threemf.Mesh = undefined;
         var ref: ?model.Reference3d = null;

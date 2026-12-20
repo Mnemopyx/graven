@@ -1595,7 +1595,7 @@ fn panelTiles(pi: usize, cx: f64, yy: f64, ys: []const f64, ins: []const []const
             std.log.warn("make tile: {s}", .{@errorName(e)});
             return;
         };
-        protos[side] = m.tileConst(t).prototype;
+        protos[side] = m.tileConst(t).protoId();
         // The others: a tile of the same prototype in each place.
         const labels = if (side == 0) ins else outs;
         for (ys[1..], labels[1..]) |jy, text| {
