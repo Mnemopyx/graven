@@ -2216,8 +2216,8 @@ fn syncArticlePages() void {
             // Text placed inside a body track's area.
             for (regions) |rg| if (rg.body) {
                 const top = doc.state.model.posOf(rg).y;
-                const bottom = doc.state.model.posOf(rg).y - rg.h * rg.pitch;
-                if (l.box.y1 <= top + 0.01 and l.box.y0 >= bottom - 0.01 and l.box.x0 >= doc.state.model.posOf(rg).x - 0.01 and l.box.x1 <= doc.state.model.posOf(rg).x + rg.w * rg.pitch + 0.01) used = true;
+                const bottom = doc.state.model.posOf(rg).y - rg.hU() * rg.pitchMm();
+                if (l.box.y1 <= top + 0.01 and l.box.y0 >= bottom - 0.01 and l.box.x0 >= doc.state.model.posOf(rg).x - 0.01 and l.box.x1 <= doc.state.model.posOf(rg).x + rg.wU() * rg.pitchMm() + 0.01) used = true;
             };
         };
         if (over) {
@@ -8969,8 +8969,8 @@ fn closedTrackProperties(parent: Parent, ri: usize, region: layout.model.TileReg
     propText(asElement("track.kind"), "{s}", .{"closed track: its pieces round its path"}, 130);
     if (canvas_grids.numberProp(asElement("track.origin.across"), doc.state.model.posOf(region).x, -100000, 100000, 2)) |v| actM(mergeKey(.{ "track at", parent, ri }), .moveRegion, .{ parent, ri, geom.Point{ .x = v, .y = doc.state.model.posOf(region).y } }) catch {};
     if (canvas_grids.numberProp(asElement("track.origin.up"), doc.state.model.posOf(region).y, -100000, 100000, 21)) |v| actM(mergeKey(.{ "track at", parent, ri }), .moveRegion, .{ parent, ri, geom.Point{ .x = doc.state.model.posOf(region).x, .y = v } }) catch {};
-    if (canvas_grids.numberProp(asElement("track.ring.width"), region.w, 1, 100000, 140)) |v| actM(key, .setRegionSize, .{ parent, ri, v, region.h }) catch tell("Too small for its depth. ");
-    if (canvas_grids.numberProp(asElement("track.ring.height"), region.h, 1, 100000, 141)) |v| actM(key, .setRegionSize, .{ parent, ri, region.w, v }) catch tell("Too small for its depth. ");
+    if (canvas_grids.numberProp(asElement("track.ring.width"), region.wU(), 1, 100000, 140)) |v| actM(key, .setRegionSize, .{ parent, ri, v, region.hU() }) catch tell("Too small for its depth. ");
+    if (canvas_grids.numberProp(asElement("track.ring.height"), region.hU(), 1, 100000, 141)) |v| actM(key, .setRegionSize, .{ parent, ri, region.wU(), v }) catch tell("Too small for its depth. ");
     var next = g;
     var changed = false;
     const shapes = [_][]const u8{ "Rectangle", "Ellipse", "Path (its points)" };
@@ -12053,7 +12053,7 @@ const handlers_sketch = [_]ButtonHandler{
                     const stamps = doc.state.model.gridsIn(g.parent)[g.index].stamps.items;
                     const si: usize = @intCast(@max(0, arg));
                     if (si >= stamps.len) return;
-                    var next = stamps[si];
+                    var next = stamps[si].*;
                     next.pivot = .{ .x = 0, .y = 0 };
                     act(.setStamp, .{ g.parent, g.index, si, next }) catch {};
                 },
@@ -12075,7 +12075,7 @@ const handlers_sketch = [_]ButtonHandler{
                     const stamps = doc.state.model.gridsIn(g.parent)[g.index].stamps.items;
                     const si: usize = @intCast(@max(0, arg));
                     if (si >= stamps.len) return;
-                    var next = stamps[si];
+                    var next = stamps[si].*;
                     next.xf = .identity;
                     act(.setStamp, .{ g.parent, g.index, si, next }) catch {};
                 },
@@ -12891,7 +12891,7 @@ fn properties() !void {
             const region = doc.state.model.regionsIn(r.parent)[r.region];
             if (textProp(asElement("track.name"), doc.state.model.nameOf(region), 1)) |name| actM(mergeKey(.{ "track name", r.parent, r.region }), .renameRegion, .{ r.parent, r.region, name }) catch {};
             if (region.ring) |g| {
-                closedTrackProperties(r.parent, r.region, region, g);
+                closedTrackProperties(r.parent, r.region, region.*, g);
                 return;
             }
             // Typed exactly: where it starts (panel mm) and its extent in
@@ -12912,21 +12912,21 @@ fn properties() !void {
             };
             {
                 const rows = region.major() == .row;
-                const along = if (rows) region.w else region.h;
-                const across = if (rows) region.h else region.w;
+                const along = if (rows) region.wU() else region.hU();
+                const across = if (rows) region.hU() else region.wU();
                 // Text is measured in mm (the owner, 2026-11-23: text
                 // first); tiles in their unit.
                 if (region.style.obj != null) {
-                    if (canvas_grids.numberProp(elementLabel("track.length", "Length, mm"), @round(along * region.pitch * 1000) / 1000, 0.01, 100000, 3)) |v| actM(mergeKey(.{ "track size", r.parent, r.region }), .setRegionSize, .{ r.parent, r.region, v / region.pitch, across }) catch {};
+                    if (canvas_grids.numberProp(elementLabel("track.length", "Length, mm"), @round(along * region.pitchMm() * 1000) / 1000, 0.01, 100000, 3)) |v| actM(mergeKey(.{ "track size", r.parent, r.region }), .setRegionSize, .{ r.parent, r.region, v / region.pitchMm(), across }) catch {};
                 } else if (canvas_grids.numberProp(asElement("track.length"), along, 0.01, 100000, 3)) |v| actM(mergeKey(.{ "track size", r.parent, r.region }), .setRegionSize, .{ r.parent, r.region, v, across }) catch {};
                 if (!is_track) if (region.style.obj != null) {
-                    if (canvas_grids.numberProp(elementLabel("track.depth", "Depth, mm"), @round(across * region.pitch * 1000) / 1000, 0.01, 100000, 22)) |v| actM(mergeKey(.{ "track size", r.parent, r.region }), .setRegionSize, .{ r.parent, r.region, along, v / region.pitch }) catch {};
+                    if (canvas_grids.numberProp(elementLabel("track.depth", "Depth, mm"), @round(across * region.pitchMm() * 1000) / 1000, 0.01, 100000, 22)) |v| actM(mergeKey(.{ "track size", r.parent, r.region }), .setRegionSize, .{ r.parent, r.region, along, v / region.pitchMm() }) catch {};
                 } else if (canvas_grids.numberProp(elementLabel("track.depth", if (rows) null else "Depth, columns"), across, 0.01, 100000, 22)) |v| actM(mergeKey(.{ "track size", r.parent, r.region }), .setRegionSize, .{ r.parent, r.region, along, v }) catch {};
-                if (region.style.obj != null) propText(asElement("track.size"), "{d:.1} × {d:.1} mm", .{ region.w * region.pitch, region.h * region.pitch }, 23);
+                if (region.style.obj != null) propText(asElement("track.size"), "{d:.1} × {d:.1} mm", .{ layout.model.measure.mmOf(region.length), layout.model.measure.mmOf(region.depth) }, 23);
             }
             if (region.style.obj != null) {
                 if (flow_view.flowStyled(r.parent, r.region) == null) flow_view.leadingProps(r.parent, r.region);
-            } else propText(asElement("track.pitch"), "{d:.2} mm", .{region.pitch}, 4);
+            } else propText(asElement("track.pitch"), "{d:.2} mm", .{region.pitchMm()}, 4);
             if (!is_track) propText(elementLabel("track.rows", if (region.major() == .row) null else "Columns"), "{d}", .{flow_view.tracksIn(r.parent, r.region).len}, 5);
             const head = doc.state.model.threadHead(r.parent, r.region);
             const is_head = head.parent.eql(r.parent) and head.region == r.region;
@@ -12945,7 +12945,7 @@ fn properties() !void {
                 if (i.kind == .region_outside and i.region == r.region) propText(asElement("track.outside-issue"), "{d:.2} mm past the panel", .{i.amount}, 7);
             };
             if (region.prototype.obj != null) propText(asElement("track.prototype"), "{s}", .{doc.state.model.nameOf(doc.state.model.proto(layout.model.refId(region.prototype)))}, 6);
-            if (layout.model.optId(region.style)) |sid| if (doc.state.model.styleIndex(sid) != null) propText(asElement("track.style"), "{s}, one line ({d:.2} mm)", .{ doc.state.model.nameOf(doc.state.model.textStyle(sid)), region.pitch }, 9);
+            if (layout.model.optId(region.style)) |sid| if (doc.state.model.styleIndex(sid) != null) propText(asElement("track.style"), "{s}, one line ({d:.2} mm)", .{ doc.state.model.nameOf(doc.state.model.textStyle(sid)), region.pitchMm() }, 9);
             // A region's rows (or columns) as tracks of their own, where
             // they are now, its flow running on through them.
             if (!is_track) {
@@ -13093,7 +13093,7 @@ fn tileProperties(id: TileId) !void {
         const at = flowPosOf(id) orelse break :blk doc.state.model.prototypes.items[pidx].unit;
         const rs = doc.state.model.regionsIn(at.parent);
         if (at.region >= rs.len) break :blk null;
-        break :blk doc.state.model.prototypes.items[pidx].unitIn(rs[at.region].pitch);
+        break :blk doc.state.model.prototypes.items[pidx].unitIn(rs[at.region].pitchMm());
     };
     defer accepted.u_mm = null;
     const on_grid = doc.state.model.gridInstanceOf(id);

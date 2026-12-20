@@ -435,7 +435,7 @@ pub fn gridProperties(pi: Parent, gi: usize) !void {
     for (stamps, 0..) |st, si| {
         const n = 100 + si * 20;
         app.headingAs(app.scopeId("grid.stamp", st.name), "Stamp: {s}", .{st.name}, n);
-        var next = st;
+        var next = st.*;
         var st_changed = false;
         var used: usize = 0;
         for (g.instances.items) |inst| {
@@ -463,7 +463,7 @@ pub fn gridProperties(pi: Parent, gi: usize) !void {
                 st_changed = true;
             }
         }
-        if (st.role != .legend) try stampShape(pi, gi, si, st, n + 10);
+        if (st.role != .legend) try stampShape(pi, gi, si, st.*, n + 10);
         if (numberProp("Width, mm", st.w, 0.1, 1000, n + 4)) |v| {
             next.w = v;
             st_changed = true;

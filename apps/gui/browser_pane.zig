@@ -503,7 +503,7 @@ pub fn canvasTableProperties(parent: Parent, id: layout.model.ObjectId) void {
         changed = true;
     }
     if (tableLayoutProps(&next.table, 11)) changed = true;
-    if (changed) app.actM(app.mergeKey(.{ "canvas table", id }), .setCanvasTable, .{ parent, id, next, origin, new_name }) catch app.tell("That table cannot be set so. ");
+    if (changed) app.actM(app.mergeKey(.{ "canvas table", id }), .setCanvasTable, .{ parent, id, next.*, origin, new_name }) catch app.tell("That table cannot be set so. ");
     app.keyButton(@src(), "remove-table", 0, .{ .id_extra = 30, .expand = .horizontal, .margin = .{ .y = 8 } });
 }
 

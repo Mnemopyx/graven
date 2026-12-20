@@ -1585,7 +1585,7 @@ pub fn contentBand(area: dvui.Rect.Physical, pi: Parent, ri: usize, on: bool) vo
         b.y1 = @max(b.y1, q.y);
     }
     const r = doc.state.model.regionsIn(pi)[ri];
-    const w = std.math.clamp(0.5 * r.pitch, 1, 4);
+    const w = std.math.clamp(0.5 * r.pitchMm(), 1, 4);
     const tint: dvui.Color = app.colors.construction.opacity(if (on) 0.16 else 0.09);
     const sides = [_]geom.Box{
         .{ .x0 = b.x0 - w, .x1 = b.x1 + w, .y0 = b.y1, .y1 = b.y1 + w },
@@ -1627,7 +1627,7 @@ pub fn drawFlowMarks(area: dvui.Rect.Physical, pi: Parent, placed: *const layout
         // In the track's own frame, mapped after (a turned track).
         const band = sheet_view.onSheet(pi, ft.unmapped());
         const tm = sheet_view.sheetMap(pi, ft);
-        const u = r.pitch * 0.32;
+        const u = r.pitchMm() * 0.32;
         const x0 = band.x0 + w.along + u * 0.25;
         const mid = (band.y0 + band.y1) / 2 + u * 0.35;
         const right = x0 + u * 0.8;
@@ -1662,7 +1662,7 @@ pub fn drawFlowMarks(area: dvui.Rect.Physical, pi: Parent, placed: *const layout
         const tm = sheet_view.sheetMap(pi, ft);
         const a_mid = (it.span[0] + it.span[1]) / 2;
         const b_mid = (nx.span[0] + nx.span[1]) / 2;
-        const inset = r.pitch * 0.08;
+        const inset = r.pitchMm() * 0.08;
         const p0: geom.Point = if (r.major() == .row) .{ .x = band.x0 + a_mid, .y = band.y0 + inset } else .{ .x = band.x1 - inset, .y = band.y1 - a_mid };
         const p1: geom.Point = if (r.major() == .row) .{ .x = band.x0 + b_mid, .y = band.y0 + inset } else .{ .x = band.x1 - inset, .y = band.y1 - b_mid };
         dvui.Path.stroke(.{ .points = &.{ mapPx(area, tm, p0), mapPx(area, tm, p1) } }, .{ .thickness = 2 * px, .color = .{ .color = app.colors.select.opacity(0.7) } });
@@ -1680,16 +1680,16 @@ pub fn drawFlowMarks(area: dvui.Rect.Physical, pi: Parent, placed: *const layout
         const rows = r.major() == .row;
         if (what == .run) {
             const box: geom.Box = if (rows)
-                .{ .x0 = band.x0 + it.span[0], .x1 = band.x0 + it.span[1], .y0 = band.y0 + r.pitch * 0.2, .y1 = band.y1 - r.pitch * 0.2 }
+                .{ .x0 = band.x0 + it.span[0], .x1 = band.x0 + it.span[1], .y0 = band.y0 + r.pitchMm() * 0.2, .y1 = band.y1 - r.pitchMm() * 0.2 }
             else
-                .{ .x0 = band.x0 + r.pitch * 0.2, .x1 = band.x1 - r.pitch * 0.2, .y1 = band.y1 - it.span[0], .y0 = band.y1 - it.span[1] };
+                .{ .x0 = band.x0 + r.pitchMm() * 0.2, .x1 = band.x1 - r.pitchMm() * 0.2, .y1 = band.y1 - it.span[0], .y0 = band.y1 - it.span[1] };
             const corners = [_]geom.Point{ .{ .x = box.x0, .y = box.y0 }, .{ .x = box.x1, .y = box.y0 }, .{ .x = box.x1, .y = box.y1 }, .{ .x = box.x0, .y = box.y1 }, .{ .x = box.x0, .y = box.y0 } };
             var cp: [5]dvui.Point.Physical = undefined;
             for (corners, &cp) |q, *o| o.* = mapPx(area, tm, q);
             dvui.Path.stroke(.{ .points = &cp }, .{ .thickness = px, .color = .{ .color = ghost } });
             continue;
         }
-        const u = r.pitch * 0.32;
+        const u = r.pitchMm() * 0.32;
         if (what == .paragraph) {
             // A pilcrow just past the content: its bowl and two stems.
             const x0 = if (rows) band.x0 + it.span[0] + u * 0.4 else (band.x0 + band.x1) / 2 - u / 2;

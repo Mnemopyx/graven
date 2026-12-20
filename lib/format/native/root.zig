@@ -173,7 +173,7 @@ const Writer = struct {
                     const part: ?C = if (v.get(space_list.registry())) |p| p.* else null;
                     return w.value(?C, part);
                 }
-                if (comptime isList(T)) return w.value(@TypeOf(v.items), v.items);
+                if (comptime isList(T) and !hasFile(T)) return w.value(@TypeOf(v.items), v.items);
                 // A type whose memory is not plain data (a tree, a map)
                 // says what it is written as (`File`), made by `toFile`.
                 if (comptime hasFile(T)) {
@@ -701,6 +701,8 @@ fn finishDecoded(m: *model.Model) Error!void {
     // Legend and text sheets (before 20 Dec): their rows' links made
     // bindings; a sheet drives nothing itself.
     m.upgradeSheetLinks() catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.BadFile;
+    // Tracks sized in u (before 20 Dec): formulas keep them so.
+    m.upgradeTracks() catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.BadFile;
     // Layer order and every object's layer from the file's logical
     // spaces.
     m.layersFromLogic();

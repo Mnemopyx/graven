@@ -187,8 +187,8 @@ pub fn insertSort(sort: layout.model.Sort) void {
                 .step => |k| if (k < pal.blanks.len) pal.blanks[k] else return,
             };
             const r = doc.state.model.regionsIn(c.parent)[c.region];
-            const unit = doc.state.model.proto(pal.prototype).unitIn(r.pitch);
-            _ = app.act(.insertBlank, .{ c.parent, c.region, index, size * unit / r.pitch }) catch return;
+            const unit = doc.state.model.proto(pal.prototype).unitIn(r.pitchMm());
+            _ = app.act(.insertBlank, .{ c.parent, c.region, index, size * unit / r.pitchMm() }) catch return;
         },
     }
     flow_edit.setFlowPos(.{ .index = index + 1 });

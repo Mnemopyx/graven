@@ -92,6 +92,13 @@ fn walk(comptime T: type, p: *T, v: *Visit) void {
         .@"struct" => |s| {
             if (comptime isList(T)) {
                 const Item = @typeInfo(@FieldType(T, "items")).pointer.child;
+                // A list of objects (`Children`): the objects' values.
+                if (comptime @typeInfo(Item) == .pointer and @typeInfo(Item).pointer.size == .one) {
+                    const E = @typeInfo(Item).pointer.child;
+                    if (comptime !mayHold(E)) return;
+                    for (p.items) |x| walk(E, x, v);
+                    return;
+                }
                 if (comptime !mayHold(Item)) return;
                 for (p.items) |*x| walk(Item, x, v);
                 return;
@@ -133,7 +140,11 @@ fn holds(comptime T: type, comptime depth: usize) bool {
             break :blk false;
         },
         .@"struct" => |s| blk: {
-            if (isList(T)) break :blk holds(@typeInfo(@FieldType(T, "items")).pointer.child, depth + 1);
+            if (isList(T)) {
+                const Item = @typeInfo(@FieldType(T, "items")).pointer.child;
+                const E = if (@typeInfo(Item) == .pointer and @typeInfo(Item).pointer.size == .one) @typeInfo(Item).pointer.child else Item;
+                break :blk holds(E, depth + 1);
+            }
             if (@hasDecl(T, "File")) break :blk false;
             for (s.field_types) |ft| if (holds(ft, depth + 1)) break :blk true;
             break :blk false;

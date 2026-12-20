@@ -626,9 +626,9 @@ pub fn pathToMm(pi: Parent, ri: usize, along: f64, across: f64) geom.Point {
     const o = app.parentOrigin(pi);
     const r = doc.state.model.regionsIn(pi)[ri];
     var q: geom.Point = if (r.major() == .row)
-        .{ .x = doc.state.model.posOf(r).x + along * r.pitch, .y = doc.state.model.posOf(r).y - (across + 0.5) * r.pitch }
+        .{ .x = doc.state.model.posOf(r).x + along * r.pitchMm(), .y = doc.state.model.posOf(r).y - (across + 0.5) * r.pitchMm() }
     else
-        .{ .x = doc.state.model.posOf(r).x + (across + 0.5) * r.pitch, .y = doc.state.model.posOf(r).y - along * r.pitch };
+        .{ .x = doc.state.model.posOf(r).x + (across + 0.5) * r.pitchMm(), .y = doc.state.model.posOf(r).y - along * r.pitchMm() };
     // A turned track's: mapped as its content is.
     if (r.matrix(doc.state.model.posOf(r))) |mx| q = mx.apply(q);
     return .{ .x = o.x + q.x, .y = o.y + q.y };
@@ -642,17 +642,17 @@ fn pathFromMm(pi: Parent, ri: usize, p: geom.Point) struct { along: f64, across:
         q = inv.apply(q);
     };
     return if (r.major() == .row)
-        .{ .along = (q.x - doc.state.model.posOf(r).x) / r.pitch, .across = (doc.state.model.posOf(r).y - q.y) / r.pitch - 0.5 }
+        .{ .along = (q.x - doc.state.model.posOf(r).x) / r.pitchMm(), .across = (doc.state.model.posOf(r).y - q.y) / r.pitchMm() - 0.5 }
     else
-        .{ .along = (doc.state.model.posOf(r).y - q.y) / r.pitch, .across = (q.x - doc.state.model.posOf(r).x) / r.pitch - 0.5 };
+        .{ .along = (doc.state.model.posOf(r).y - q.y) / r.pitchMm(), .across = (q.x - doc.state.model.posOf(r).x) / r.pitchMm() - 0.5 };
 }
 
 /// How far across the path is drawn: its soft area, its last point, or
 /// its last row, whichever is furthest.
 fn pathReach(pi: Parent, ri: usize) f64 {
     const r = doc.state.model.regionsIn(pi)[ri];
-    var reach = r.h;
-    if (r.major() == .column) reach = r.w;
+    var reach = r.hU();
+    if (r.major() == .column) reach = r.wU();
     for (r.path.items) |cp| reach = @max(reach, cp.across + 1);
     if (flow_view.segmentOrigin(pi, ri, flow_view.segmentCount(pi, ri) -| 1)) |o| reach = @max(reach, o.across + 1);
     return reach;
@@ -671,7 +671,7 @@ pub fn pathHit(at: geom.Point) ?struct { id: ?layout.model.ObjectId, across: f64
     const u = pathFromMm(t.parent, t.region, at);
     if (u.across < -0.5 or u.across > pathReach(t.parent, t.region)) return null;
     const across = @max(0, u.across);
-    if (@abs(u.along - r.pathAt(across)) * r.pitch > tol) return null;
+    if (@abs(u.along - r.pathAt(across)) * r.pitchMm() > tol) return null;
     return .{ .id = null, .across = across };
 }
 

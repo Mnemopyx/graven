@@ -362,7 +362,7 @@ pub fn loadDeedsSample() void {
         t.source.cols = 7;
         t.table.columns = &.{ .{ .width = 40 }, .{}, .{}, .{}, .{}, .{}, .{} };
         t.table.rules = .{ .header = true, .rows = true, .frame = true };
-        _ = app.act(.setCanvasTable, .{ Parent{ .space = doc.shown_space }, list, t, doc.state.model.posOf(ct), doc.state.model.nameOf(ct) }) catch {};
+        _ = app.act(.setCanvasTable, .{ Parent{ .space = doc.shown_space }, list, t.*, doc.state.model.posOf(ct), doc.state.model.nameOf(ct) }) catch {};
     }
     // A plan printing them on Letter (plan 5): nine to a sheet, cut on a
     // trimmer, backs on the reverse.
@@ -1223,7 +1223,7 @@ pub fn loadGridFillSample() void {
     // with it (GRAVEN_STAMP_TURN=0: they keep upright).
     if (platform.env("GRAVEN_FILL_ANGLE")) |v| Set.f(index, obj, "angle", std.math.degreesToRadians(std.fmt.parseFloat(f64, v) catch 0));
     if (platform.env("GRAVEN_STAMP_TURN")) |v| if (std.mem.eql(u8, v, "0")) {
-        var st = doc.state.model.gridsIn(.{ .panel = pi })[gi].stamps.items[0];
+        var st = doc.state.model.gridsIn(.{ .panel = pi })[gi].stamps.items[0].*;
         st.turn = false;
         _ = app.act(.setStamp, .{ layout.model.Parent{ .panel = pi }, gi, @as(usize, 0), st }) catch {};
     };
@@ -1799,7 +1799,7 @@ pub fn loadSequenceSample() void {
     _ = m.addStamp(.{ .panel = pi }, g, .{ .name = "Buttons", .prototype = m.protoRef(p), .w = 12, .h = 12 }) catch return;
     _ = m.fillGrid(.{ .panel = pi }, g, 0) catch return;
     // A track below: a blank after the first takes no number.
-    const ri = m.addRegion(.{ .panel = pi }, "Row1", .{ .w = 5, .h = 1, .pitch = 12, .kind = .track, .prototype = m.protoRef(p) }, .{ .x = 8, .y = 20 }) catch return;
+    const ri = m.addRegion(.{ .panel = pi }, "Row1", .{ .length = layout.model.measure.mm(5 * 12), .depth = layout.model.measure.mm(1 * 12), .u = layout.model.measure.mm(12), .kind = .track, .prototype = m.protoRef(p) }, .{ .x = 8, .y = 20 }) catch return;
     _ = m.insertTile(.{ .panel = pi }, ri, 0, p, 1) catch return;
     _ = m.insertTile(.{ .panel = pi }, ri, 1, m.blankPrototype() catch return, 1) catch return;
     _ = m.insertTile(.{ .panel = pi }, ri, 2, p, 1) catch return;

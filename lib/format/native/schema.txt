@@ -127,9 +127,9 @@ model.Space struct
 
 model.TileRegion struct
   id: id u128
-  w: f64
-  h: f64
-  pitch: f64
+  length: units.Quantity.File
+  depth: units.Quantity.File
+  u: units.Quantity.File
   ring: ?model.Ring
   kind: model.TileRegion.Kind
   direction: f64
@@ -143,7 +143,7 @@ model.TileRegion struct
   prototype: model.Ref(space_list.ItemClass(model.TilePrototype,"TilePrototype"[0..13]))
   style: model.Ref(space_list.ItemClass(model.TextStyle,"TextStyle"[0..9]))
   path: []model.ControlPoint
-  gap: f64
+  spacing: units.Quantity.File
   leading: ?units.Quantity
   alignment: model.Align
   flow: model.Ref(space_list.Flow)
@@ -1926,6 +1926,9 @@ model.BindTarget union
   | tile_slot: struct
     tile: id u128
     track: id u128
+  | field: struct
+    object: id u128
+    name: bytes
 
 model.Formula struct
   source: bytes
