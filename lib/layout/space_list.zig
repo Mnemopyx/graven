@@ -145,6 +145,147 @@ pub fn ItemClassOf(comptime T: type) ?type {
     return null;
 }
 
+/// Elements nested in an object's data, each an object of its own (20 Dec,
+/// Mnemopyx: everything in the GOM tree a GOM object): held in a
+/// `Children(T)` list, saved in their owner's entry.
+pub const child_classes = .{
+    ItemClass(model.Stamp, "Stamp"),
+};
+
+/// The child class whose data is `T`, if one's is.
+pub fn ChildClassOf(comptime T: type) ?type {
+    inline for (child_classes) |C| if (C.Data == T) return C;
+    return null;
+}
+
+/// The class (an item's or a child's) whose data is `T`.
+fn ObjClassOf(comptime T: type) ?type {
+    return ItemClassOf(T) orelse ChildClassOf(T);
+}
+
+/// A list of child objects of data `T` (`child_classes`), owned by the
+/// object whose data holds it: what an `std.ArrayList(T)` of nested
+/// elements was, each element now an object (its pointer stays put while
+/// the list changes). Saved as references to them (`File`), written into
+/// their owner's entry. `append`/`insert` make the objects (in the
+/// document's arena, `al`); a removed one is left there.
+pub fn Children(comptime T: type) type {
+    return struct {
+        const Self = @This();
+        items: []*T = &.{},
+        capacity: usize = 0,
+
+        pub const empty: Self = .{};
+        pub const File = []const RefOf(T);
+
+        fn list(self: Self) std.ArrayList(*T) {
+            var l: std.ArrayList(*T) = .empty;
+            l.items = self.items;
+            l.capacity = self.capacity;
+            return l;
+        }
+        fn set(self: *Self, l: std.ArrayList(*T)) void {
+            self.items = l.items;
+            self.capacity = l.capacity;
+        }
+
+        /// A new object holding `v`, at the end.
+        pub fn append(self: *Self, al: Allocator, v: T) Allocator.Error!void {
+            _ = try self.add(al, v);
+        }
+        /// The same, giving the new object's data.
+        pub fn add(self: *Self, al: Allocator, v: T) Allocator.Error!*T {
+            const p = try newObjectData(T, al, v);
+            try self.appendObject(al, p);
+            return p;
+        }
+        /// Object data `p` (made by `newObjectData`) at the end.
+        pub fn appendObject(self: *Self, al: Allocator, p: *T) Allocator.Error!void {
+            var l = self.list();
+            try l.append(al, p);
+            self.set(l);
+        }
+        pub fn appendSlice(self: *Self, al: Allocator, vs: []const T) Allocator.Error!void {
+            for (vs) |v| try self.append(al, v);
+        }
+        /// A new object holding `v`, at `i`.
+        pub fn insert(self: *Self, al: Allocator, i: usize, v: T) Allocator.Error!void {
+            const p = try newObjectData(T, al, v);
+            var l = self.list();
+            try l.insert(al, i, p);
+            self.set(l);
+        }
+        /// Takes item `i` out, giving its value (its object stays in the
+        /// arena: references to it still read it).
+        pub fn orderedRemove(self: *Self, i: usize) T {
+            var l = self.list();
+            const p = l.orderedRemove(i);
+            self.set(l);
+            return p.*;
+        }
+        pub fn swapRemove(self: *Self, i: usize) T {
+            var l = self.list();
+            const p = l.swapRemove(i);
+            self.set(l);
+            return p.*;
+        }
+        pub fn pop(self: *Self) ?T {
+            var l = self.list();
+            const p = l.pop() orelse return null;
+            self.set(l);
+            return p.*;
+        }
+        pub fn clearRetainingCapacity(self: *Self) void {
+            self.items.len = 0;
+        }
+        pub fn shrinkRetainingCapacity(self: *Self, n: usize) void {
+            self.items.len = n;
+        }
+        pub fn deinit(self: *Self, al: Allocator) void {
+            var l = self.list();
+            l.deinit(al);
+            self.* = .{};
+        }
+        /// A copy: new objects holding the same values.
+        pub fn clone(self: Self, al: Allocator) Allocator.Error!Self {
+            var out: Self = .{};
+            for (self.items) |p| try out.append(al, p.*);
+            return out;
+        }
+
+        /// In JSON (an extension's arguments and results): its items'
+        /// values, in order.
+        pub fn jsonStringify(v: Self, w: anytype) !void {
+            try w.beginArray();
+            for (v.items) |p| try w.write(p.*);
+            try w.endArray();
+        }
+        pub fn jsonParse(a: Allocator, source: anytype, options: std.json.ParseOptions) !Self {
+            const vs = try std.json.innerParse([]const T, a, source, options);
+            var out: Self = .{};
+            for (vs) |x| try out.append(a, x);
+            return out;
+        }
+        pub fn jsonParseFromValue(a: Allocator, source: std.json.Value, options: std.json.ParseOptions) !Self {
+            const vs = try std.json.innerParseFromValue([]const T, a, source, options);
+            var out: Self = .{};
+            for (vs) |x| try out.append(a, x);
+            return out;
+        }
+
+        pub fn toFile(v: Self, a: Allocator) Allocator.Error!File {
+            const out = try a.alloc(RefOf(T), v.items.len);
+            for (v.items, out) |p, *r| r.* = refTo(T, p);
+            return out;
+        }
+        pub fn fromFile(f: File, a: Allocator) !Self {
+            var l: std.ArrayList(*T) = try .initCapacity(a, f.len);
+            for (f) |r| l.appendAssumeCapacity(deref(T, r) orelse return error.BadFile);
+            return .{ .items = l.items, .capacity = l.capacity };
+        }
+    };
+}
+
 /// A reference to a list item of type `T` (its object, `ItemClass`):
 /// what a model field naming another item holds, in place of its ID
 /// (20 Dec, step 3: saved as a GOM reference, by number between entries).
@@ -152,7 +293,7 @@ pub fn ItemClassOf(comptime T: type) ?type {
 pub fn RefOf(comptime T: type) type {
     // Items first: a space's data may hold references to items, and
     // looking among the kinds would need its own layout.
-    if (comptime ItemClassOf(T)) |C| return typed.Ref(C);
+    if (comptime ObjClassOf(T)) |C| return typed.Ref(C);
     // A space's data named directly (a space's own data may refer to
     // another space: asking each kind's layout would need its own).
     if (comptime kindNamed(T)) |k| return typed.Ref(PartOf(k));
@@ -205,7 +346,7 @@ pub fn isObjectData(comptime T: type) bool {
 /// document's arena): its data.
 pub fn newObjectData(comptime T: type, al: Allocator, v: T) Allocator.Error!*T {
     if (comptime kindOfData(T)) |k| return dataOf(k, try makeWith(k, al, v));
-    const C = comptime ItemClassOf(T).?;
+    const C = comptime ObjClassOf(T).?;
     const h = registry().create(al, comptime S.id(C)) catch |e| return switch (e) {
         error.OutOfMemory => error.OutOfMemory,
         else => unreachable,
@@ -218,7 +359,7 @@ pub fn newObjectData(comptime T: type, al: Allocator, v: T) Allocator.Error!*T {
 /// The object holding data `p` (a space's or an item's).
 pub fn objectOfData(comptime T: type, p: *T) *Header {
     if (comptime kindOfData(T)) |k| return objectOf(k, p);
-    const C = comptime ItemClassOf(T).?;
+    const C = comptime ObjClassOf(T).?;
     const L = comptime typed.layoutOf(C);
     const part: *C = @fieldParentPtr("data", p);
     const bytes: [*]u8 = @ptrCast(part);
@@ -233,7 +374,7 @@ const kind_names = @typeInfo(Kind).@"enum".field_names;
 /// document entry (20 Dec).
 pub const Document = ItemClass(model.DocumentRoot, "Document");
 
-pub const S = typed.Static(sheet_types ++ kind_classes ++ .{@import("sheet_react.zig").SlotLink} ++ item_classes ++ .{Document});
+pub const S = typed.Static(sheet_types ++ kind_classes ++ .{@import("sheet_react.zig").SlotLink} ++ item_classes ++ .{Document} ++ child_classes);
 const sheet_types = .{sheet_model.Formula};
 
 /// Objects live in the model's arena, freed whole, so not tracked for

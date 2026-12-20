@@ -1223,7 +1223,7 @@ pub fn loadGridFillSample() void {
     // with it (GRAVEN_STAMP_TURN=0: they keep upright).
     if (platform.env("GRAVEN_FILL_ANGLE")) |v| Set.f(index, obj, "angle", std.math.degreesToRadians(std.fmt.parseFloat(f64, v) catch 0));
     if (platform.env("GRAVEN_STAMP_TURN")) |v| if (std.mem.eql(u8, v, "0")) {
-        var st = doc.state.model.gridsIn(.{ .panel = pi })[gi].stamps.items[0];
+        var st = doc.state.model.gridsIn(.{ .panel = pi })[gi].stamps.items[0].*;
         st.turn = false;
         _ = app.act(.setStamp, .{ layout.model.Parent{ .panel = pi }, gi, @as(usize, 0), st }) catch {};
     };

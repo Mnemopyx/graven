@@ -12015,7 +12015,7 @@ const handlers_sketch = [_]ButtonHandler{
                     const stamps = doc.state.model.gridsIn(g.parent)[g.index].stamps.items;
                     const si: usize = @intCast(@max(0, arg));
                     if (si >= stamps.len) return;
-                    var next = stamps[si];
+                    var next = stamps[si].*;
                     next.pivot = .{ .x = 0, .y = 0 };
                     act(.setStamp, .{ g.parent, g.index, si, next }) catch {};
                 },
@@ -12037,7 +12037,7 @@ const handlers_sketch = [_]ButtonHandler{
                     const stamps = doc.state.model.gridsIn(g.parent)[g.index].stamps.items;
                     const si: usize = @intCast(@max(0, arg));
                     if (si >= stamps.len) return;
-                    var next = stamps[si];
+                    var next = stamps[si].*;
                     next.xf = .identity;
                     act(.setStamp, .{ g.parent, g.index, si, next }) catch {};
                 },
