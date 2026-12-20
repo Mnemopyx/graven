@@ -9054,7 +9054,7 @@ pub fn bedEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
         const n = manufacture_view.planCopy(p);
         @constCast(n.operations)[k].bed = if (on) bl: {
             var ids: std.ArrayList(ObjectId) = .empty;
-            for (m.sheets.items) |sh| if (sh.build != null) ids.append(ar, sh.id) catch {};
+            for (m.sheets.items) |sh| if (m.buildOf(sh.id) != null) ids.append(ar, sh.id) catch {};
             break :bl manufacture.BedLayout{ .sheets = ids.items };
         } else null;
         act(.setPlan, .{ id, n }) catch {};
@@ -9064,7 +9064,7 @@ pub fn bedEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
     var next = bl;
     var changed = false;
     for (m.sheets.items, 0..) |sh, j| {
-        if (sh.build == null) continue;
+        if (m.buildOf(sh.id) == null) continue;
         var in = std.mem.indexOfScalar(ObjectId, bl.sheets, sh.id) != null;
         if (tcheckbox(@src(), &in, sh.name, .{ .id_extra = n0 + 1 + j })) {
             var ids: std.ArrayList(ObjectId) = .empty;
@@ -12968,7 +12968,7 @@ fn tileProperties(id: TileId) !void {
         // A build sheet's piece: its sheet, row and copy.
         const sh = doc.state.model.sheets.items[si];
         for (sh.dataRows(), 0..) |r, ri| if (r.id == md.row) {
-            const n = layout.Model.buildQuantity(sh, ri);
+            const n = doc.state.model.buildQuantity(sh, ri);
             propText("Made from", "{s}, row {s} (copy {d} of {d})", .{ sh.name, sh.key(ri), md.copy + 1, n }, 2);
             keyButton(@src(), "show-the-row", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
             break;
@@ -15892,7 +15892,7 @@ fn guideCheck(c: guides.Check) ?bool {
             if (p.back != .none) break true;
         } else false,
         .sheet_rows => |s| for (m.sheets.items) |sh| {
-            if (sh.build != null and std.mem.startsWith(u8, sh.name, s.sheet) and sh.dataRows().len >= s.at_least) break true;
+            if (m.buildOf(sh.id) != null and std.mem.startsWith(u8, sh.name, s.sheet) and sh.dataRows().len >= s.at_least) break true;
         } else false,
         .pages => |n| for (m.articles.items) |ar| {
             if (ar.pages >= n) break true;

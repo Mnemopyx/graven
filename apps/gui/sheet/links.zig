@@ -18,7 +18,7 @@ pub fn onSheet(pi: Parent, b: geom.Box) geom.Box {
 pub fn sheetCovers(id: layout.model.ObjectId, t: layout.model.TileId) bool {
     const m = &doc.state.model;
     const si = m.sheetIndex(id) orelse return false;
-    if (m.sheets.items[si].build != null) {
+    if (m.buildOf(id) != null) {
         const made = m.tileConst(t).made orelse return false;
         return made.sheet == id;
     }

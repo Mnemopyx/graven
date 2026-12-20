@@ -81,9 +81,11 @@ pub const LegendSheet = struct {
     /// (its cells are a standard's); `copySheet` makes an editable one.
     builtin: []const u8 = "",
     builtin_version: u32 = 0,
-    /// A build sheet: it makes pieces from its rows (see `SheetBuild`).
-    /// Its scope is `.none`; its rows name the pieces they make.
-    build: ?SheetBuild = null,
+    /// What a file from before 20 Dec held as the sheet's own build (see
+    /// `SheetBuild`): a sheet is a sheet, and what makes pieces from its
+    /// rows is a builder of the part's reading it (Mnemopyx, 2026-12-20),
+    /// made from this on reading. Never saved.
+    legacy_build: ?SheetBuild = null,
     /// Blocks of cells shown as one (`CellMerge`; the owner, 2026-12-11).
     /// Its one style: properties by contract (`style.zig`), not typed
     /// fields; what the view shows its cells in.
@@ -108,7 +110,28 @@ pub const LegendSheet = struct {
     /// changed with no row or column added or removed. Never saved.
     moves: u32 = 0,
 
-    pub const _fields = .{ .moves = .unsaved };
+    pub const _fields = .{ .moves = .unsaved, .legacy_build = .unsaved };
+
+    /// A sheet as files before 20 Dec held it: its `build` kept aside
+    /// (`legacy_build`) for the part to make a builder of.
+    pub fn _upgrade(sh: *LegendSheet, old: *const gom.serial.Old) !void {
+        const v = old.get("build") orelse return;
+        if (v != .object) return;
+        const o = &v.object;
+        const S = struct {
+            fn id(x: ?std.json.Value) ObjectId {
+                const j = x orelse return .none;
+                const n: u128 = switch (j) {
+                    .integer => |i| @intCast(i),
+                    .number_string, .string => |t| std.fmt.parseInt(u128, t, 10) catch return .none,
+                    else => return .none,
+                };
+                return @enumFromInt(n);
+            }
+        };
+        const q = if (o.get("quantity")) |x| (if (x == .string) try old.data.dupe(u8, x.string) else "") else "";
+        sh.legacy_build = .{ .prototype = S.id(o.get("prototype")), .flow = S.id(o.get("flow")), .quantity = q };
+    }
 
     /// Every grid row and column given its track in the table (rows
     /// added by a caller straight into `grid`). IDs come from

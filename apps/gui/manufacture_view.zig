@@ -276,7 +276,7 @@ fn imposeEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
         @constCast(n.operations)[k].impose = if (on) imp: {
             // Every build sheet to start with.
             var ids: std.ArrayList(ObjectId) = .empty;
-            for (m.sheets.items) |sh| if (sh.build != null) ids.append(ar, sh.id) catch {};
+            for (m.sheets.items) |sh| if (m.buildOf(sh.id) != null) ids.append(ar, sh.id) catch {};
             break :imp manufacture.Imposition{ .sheets = ids.items };
         } else null;
         app.act(.setPlan, .{ id, n }) catch {};
@@ -287,7 +287,7 @@ fn imposeEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
     var changed = false;
     // Its build sheets, each on or off.
     for (m.sheets.items, 0..) |sh, j| {
-        if (sh.build == null) continue;
+        if (m.buildOf(sh.id) == null) continue;
         var in = for (imp.sheets) |sid| {
             if (sid == sh.id) break true;
         } else false;

@@ -581,6 +581,14 @@ fn finishDecoded(m: *model.Model) Error!void {
     // sheets as entries of their own, read already).
     try m.plansFromSpaces();
     if (m.sheets.items.len == 0) try m.sheetsFromSpaces();
+    // A sheet that made pieces itself (before 20 Dec): a builder of the
+    // part's reading it now.
+    for (m.sheets.items) |sh| if (sh.legacy_build) |b| {
+        sh.legacy_build = null;
+        if (m.generatorOf(sh.id) != null) continue;
+        try m.generators.append(m.arena.allocator(), .{ .id = m.newId(), .sheet = sh.id, .build = b });
+        m.upgraded = true;
+    };
     // Layer order and every object's layer from the file's logical
     // spaces.
     m.layersFromLogic();

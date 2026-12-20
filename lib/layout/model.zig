@@ -8719,7 +8719,7 @@ pub const Model = struct {
         // A back face's cells go in its front's sheets.
         const front = if (m.proto(id).back_of != .none) m.proto(id).back_of else id;
         for (m.sheets.items) |sh| {
-            const b = sh.build orelse continue;
+            const b = m.buildOf(sh.id) orelse continue;
             if (b.prototype != front) continue;
             for (m.proto(id).tracks) |tt| {
                 if (tt.cell == null or tt.text.len > 0) continue;
@@ -9321,7 +9321,7 @@ pub const Model = struct {
             const col = for (0..sh.columnCount()) |k| { const c = sh.titleCell(k);
                 if (LegendSheet.titleIs(c.text(), slot)) break k;
             } else continue;
-            if (sh.build != null) {
+            if (m.buildOf(sh.id) != null) {
                 // A piece it made: its row's cell.
                 const made = m.tileConst(t).made orelse continue;
                 if (made.sheet != sh.id) continue;
@@ -9412,7 +9412,7 @@ pub const Model = struct {
     /// The object a sheet's row names, looked up by `name`: a key in its
     /// scope; for a text sheet, a caption, else a track, of that name.
     fn sheetLookup(m: *const Model, al: Allocator, sh: *const LegendSheet, name: []const u8) Allocator.Error!?ObjectId {
-        if (sh.data or sh.build != null) return null;
+        if (sh.data or m.buildOf(sh.id) != null) return null;
         if (!sh.texts) return m.keyInScope(al, sh.scope, name);
         for (m.sketches.items) |it| for (it.captions.items) |sc| if (std.mem.eql(u8, sc.name, name)) return sc.id;
         for (0..m.parentCount()) |k| for (m.regionsIn(m.parentAt(k))) |r| {
@@ -9425,7 +9425,7 @@ pub const Model = struct {
     /// object is there, else what its name finds (the link being made).
     pub fn sheetRowLink(m: *const Model, al: Allocator, sh: *const LegendSheet, ri: usize) Allocator.Error!?ObjectId {
         const row = &sh.dataRows()[ri];
-        if (sh.build != null) {
+        if (m.buildOf(sh.id) != null) {
             // A build sheet's row: the first piece it made.
             for (m.tiles.items) |t| if (!t.removed) if (t.made) |made| if (made.sheet == sh.id and made.row == row.id and made.copy == 0) return t.id;
             return null;
@@ -9440,7 +9440,7 @@ pub const Model = struct {
     fn linkSheetRows(m: *Model) Error!void {
         const al = m.arena.child_allocator;
         for (m.sheets.items) |sh| for (sh.dataRows(), 0..) |*row, ri| {
-            if (sh.build != null) continue;
+            if (m.buildOf(sh.id) != null) continue;
             if (m.linkedName(row.target)) |name| {
                 if (!std.mem.eql(u8, name, sh.key(ri))) {
                     try sh.setKey(m.a(), ri, try m.a().dupe(u8, name));
@@ -9920,7 +9920,7 @@ pub const Model = struct {
             };
         }
         for (m.sheets.items, 0..) |sh, si| {
-            if (sh.texts or sh.data or sh.build != null) continue;
+            if (sh.texts or sh.data or m.buildOf(sh.id) != null) continue;
             for (sh.dataRows(), 0..) |row, ri| {
                 // Its key, by the ID it is linked to.
                 const key = row.target;
@@ -10140,7 +10140,7 @@ pub const Model = struct {
             .flow => S.look(m, m.flows.items, t, &found, &n),
             .row => {
                 for (m.sheets.items, 0..) |sh, sj| {
-                    if (sh.build == null or from == sj) continue;
+                    if (m.buildOf(sh.id) == null or from == sj) continue;
                     for (sh.dataRows(), 0..) |r, ri| if (r.id != .none and std.mem.eql(u8, sh.key(ri), t)) {
                         found = r.id;
                         n += 1;
@@ -10193,16 +10193,14 @@ pub const Model = struct {
     /// The part's own sheet `si` as a source (its `build`, if any).
     pub fn ownSource(m: *const Model, si: usize) BuildSrc {
         const sh = m.sheets.items[si];
-        return .{ .sheet = sh, .id = sh.id, .own = si, .build = sh.build };
+        return .{ .sheet = sh, .id = sh.id, .own = si, .build = m.buildOf(sh.id) };
     }
 
     /// Every sheet the part makes pieces from: its own build sheets, then
     /// its generators' sheets (own or a workbook's), into `out`.
     pub fn buildSources(m: *const Model, al: Allocator, out: *std.ArrayList(BuildSrc)) Allocator.Error!void {
-        for (m.sheets.items, 0..) |sh, si| if (sh.build != null) try out.append(al, m.ownSource(si));
         for (m.generators.items) |g| {
             const sh = m.sheetToRead(g.sheet) orelse continue;
-            if (sh.build != null) continue;
             try out.append(al, .{ .sheet = sh, .id = g.sheet, .own = m.sheetIndex(g.sheet), .build = g.build });
         }
     }
@@ -10210,7 +10208,6 @@ pub const Model = struct {
     /// The source of the pieces made from sheet `id` (as the part names
     /// it), if pieces are made from it.
     pub fn buildSourceOf(m: *const Model, id: ObjectId) ?BuildSrc {
-        if (m.sheetIndex(id)) |si| if (m.sheets.items[si].build != null) return m.ownSource(si);
         for (m.generators.items) |g| if (g.sheet == id) {
             const sh = m.sheetToRead(g.sheet) orelse return null;
             return .{ .sheet = sh, .id = g.sheet, .own = m.sheetIndex(g.sheet), .build = g.build };
@@ -10418,8 +10415,8 @@ pub const Model = struct {
 
     /// How many pieces row `row` of build sheet `sh` makes: its quantity
     /// cell as a whole number (empty, missing or not a number: 1).
-    pub fn buildQuantity(sh: *const LegendSheet, ri: usize) u32 {
-        const b = sh.build orelse return 0;
+    pub fn buildQuantity(m: *const Model, sh: *const LegendSheet, ri: usize) u32 {
+        const b = m.buildOf(sh.id) orelse return 0;
         return quantityOf(sh, b.quantity, ri);
     }
 
@@ -10482,7 +10479,7 @@ pub const Model = struct {
     pub fn syncBuildSheets(m: *Model) Error!void {
         const al = m.arena.child_allocator;
         // Rows are held by ID (a workbook's by `rowKey`).
-        for (m.sheets.items) |sh| if (sh.build != null) for (sh.dataRows()) |*row| if (row.id == .none) {
+        for (m.sheets.items) |sh| if (m.buildOf(sh.id) != null) for (sh.dataRows()) |*row| if (row.id == .none) {
             row.id = m.newId();
             m.revision += 1;
         };
@@ -10615,6 +10612,24 @@ pub const Model = struct {
         return @enumFromInt(t);
     }
 
+    /// The tile sequence builder reading sheet `id` (the part's own, or a
+    /// workbook's by its own ID), if one does: tiles made from its rows
+    /// (Mnemopyx, 2026-12-20: "there are no build sheets or legend sheets,
+    /// only sheets. Content of sheet cells or cell ranges may be
+    /// externally referenced. One such referencer would be the tile
+    /// sequence builder.").
+    pub fn generatorOf(m: *const Model, id: ObjectId) ?*Generator {
+        if (id == .none) return null;
+        for (m.generators.items) |*g| if (g.sheet == id) return g;
+        return null;
+    }
+
+    /// What the builder reading sheet `id` makes, if one does.
+    pub fn buildOf(m: *const Model, id: ObjectId) ?SheetBuild {
+        const g = m.generatorOf(id) orelse return null;
+        return g.build;
+    }
+
     /// Pieces of `prototype` made in flow `into` from the rows of sheet
     /// `sheet` (the part's own, or a workbook's by its own ID),
     /// `quantity` the column giving each row's count ("" for one each):
@@ -10622,8 +10637,7 @@ pub const Model = struct {
     pub fn addGenerator(m: *Model, sheet: ObjectId, prototype: PrototypeId, into: ObjectId, quantity: []const u8) Error!ObjectId {
         if (m.protoIndex(prototype) == null) return error.NoSuchPrototype;
         if (m.flowIndex(into) == null) return error.NoSuchObject;
-        const sh = m.sheetToRead(sheet) orelse return error.NoSuchObject;
-        if (sh.build != null) return error.Conflict;
+        _ = m.sheetToRead(sheet) orelse return error.NoSuchObject;
         for (m.generators.items) |g| if (g.sheet == sheet) return error.Conflict;
         const id = m.newId();
         try m.generators.append(m.a(), .{ .id = id, .sheet = sheet, .build = .{ .prototype = prototype, .flow = into, .quantity = try m.a().dupe(u8, quantity) } });
@@ -10673,7 +10687,6 @@ pub const Model = struct {
             if (l.name.len == 0) continue;
             try sh.addColumn(m.a(), try m.a().dupe(u8, l.name), .{ .kind = .reference, .of = .image });
         };
-        sh.build = .{ .prototype = prototype, .flow = into, .quantity = "Quantity" };
         var ib: [96]u8 = undefined;
         var nb: [100]u8 = undefined;
         const base = names.identifier(&ib, m.nameOf(m.proto(prototype)), "Piece");
@@ -10682,6 +10695,10 @@ pub const Model = struct {
             try sh.setDataCell(m.a(), 0, ci, "1");
         };
         _ = try m.adopt("sheets", sh);
+        // Its tile sequence builder: an object of its own reading the
+        // sheet (Mnemopyx, 2026-12-20: only sheets, referenced from
+        // outside).
+        try m.generators.append(m.a(), .{ .id = m.newId(), .sheet = sh.id, .build = .{ .prototype = prototype, .flow = into, .quantity = "Quantity" } });
         try m.syncSheets();
         m.revision += 1;
         return sh.id;
@@ -10695,8 +10712,10 @@ pub const Model = struct {
         if (prototype == .none and into == .none) return m.stopBuildSheet(id);
         if (m.protoIndex(prototype) == null) return error.NoSuchPrototype;
         if (m.flowIndex(into) == null) return error.NoSuchObject;
-        const quantity = if (sh.build) |b| b.quantity else "";
-        sh.build = .{ .prototype = prototype, .flow = into, .quantity = quantity };
+        if (m.generatorOf(id)) |g| {
+            g.build.prototype = prototype;
+            g.build.flow = into;
+        } else try m.generators.append(m.a(), .{ .id = m.newId(), .sheet = id, .build = .{ .prototype = prototype, .flow = into } });
         sh.scope = .none;
         try m.syncSheets();
         m.revision += 1;
@@ -10705,9 +10724,9 @@ pub const Model = struct {
     /// Sets the column build sheet `id` reads its rows' quantities from,
     /// by name ("" for none: one piece a row).
     pub fn setSheetQuantity(m: *Model, id: ObjectId, column: []const u8) Error!void {
-        const sh = try m.sheetById(id);
-        if (sh.build == null) return error.NoSuchObject;
-        sh.build.?.quantity = try m.a().dupe(u8, column);
+        _ = try m.sheetById(id);
+        const g = m.generatorOf(id) orelse return error.NoSuchObject;
+        g.build.quantity = try m.a().dupe(u8, column);
         try m.syncSheets();
         m.revision += 1;
     }
@@ -10715,9 +10734,9 @@ pub const Model = struct {
     /// Stops build sheet `id` making pieces: those it made stay, as
     /// ordinary tiles holding what they show.
     pub fn stopBuildSheet(m: *Model, id: ObjectId) Error!void {
-        const sh = try m.sheetById(id);
-        if (sh.build == null) return;
-        sh.build = null;
+        _ = try m.sheetById(id);
+        const g = m.generatorOf(id) orelse return;
+        _ = m.generators.orderedRemove(g - m.generators.items.ptr);
         for (m.tiles.items) |*t| if (t.made) |made| if (made.sheet == id) {
             t.made = null;
         };
@@ -10731,19 +10750,19 @@ pub const Model = struct {
     fn lowerQuantity(m: *Model, made: TileMade) Error!void {
         const si = m.sheetIndex(made.sheet) orelse return;
         const sh = m.sheets.items[si];
-        if (sh.build == null) return;
+        const g = m.generatorOf(sh.id) orelse return;
         const ri = for (sh.dataRows(), 0..) |_, k| {
             if (rowKey(sh, k) == made.row) break k;
         } else return;
-        const n = buildQuantity(sh, ri);
+        const n = m.buildQuantity(sh, ri);
         var col = for (0..sh.columnCount()) |k| { const c = sh.titleCell(k);
-            if (sh.build.?.quantity.len > 0 and LegendSheet.titleIs(c.text(), sh.build.?.quantity)) break k;
+            if (g.build.quantity.len > 0 and LegendSheet.titleIs(c.text(), g.build.quantity)) break k;
         } else null;
         if (col == null) {
             const k = sh.columnCount();
             try sh.addColumn(m.a(), "Quantity", .{ .kind = .number });
             for (0..sh.dataRows().len) |r| try sh.setDataCell(m.a(), r, k, "1");
-            sh.build.?.quantity = "Quantity";
+            g.build.quantity = "Quantity";
             col = k;
         }
         var nb: [16]u8 = undefined;
@@ -10825,7 +10844,7 @@ pub const Model = struct {
         const al = m.arena.child_allocator;
         {
             const sh = m.sheets.items[si];
-            if (sh.texts or sh.data or sh.build != null or sh.builtin.len > 0) return 0;
+            if (sh.texts or sh.data or m.buildOf(sh.id) != null or sh.builtin.len > 0) return 0;
         }
         var near: std.ArrayList(TileId) = .empty;
         defer near.deinit(al);
@@ -10930,7 +10949,7 @@ pub const Model = struct {
             if (std.mem.eql(u8, sh.key(row), text)) return;
             const al = m.arena.child_allocator;
             // A build sheet's pieces take the new name as they sync.
-            if (sh.build == null) if (try m.sheetRowLink(al, sh, row)) |t| try m.renameLinked(t, text);
+            if (m.buildOf(sh.id) == null) if (try m.sheetRowLink(al, sh, row)) |t| try m.renameLinked(t, text);
             for (m.param_links.items) |*l| if (l.sheet == id and std.mem.eql(u8, l.row, sh.key(row))) {
                 l.row = try m.a().dupe(u8, text);
             };
@@ -11890,6 +11909,8 @@ pub const Model = struct {
     /// Removes sheet `id`: the slots it drove keep what they hold.
     pub fn removeSheet(m: *Model, id: ObjectId) Error!void {
         _ = m.sheets.orderedRemove(m.sheetIndex(id) orelse return error.NoSuchObject);
+        // Its builder goes with it (what it made stays).
+        if (m.generatorOf(id)) |g| _ = m.generators.orderedRemove(g - m.generators.items.ptr);
         try m.syncSheets();
         m.revision += 1;
     }
@@ -11924,7 +11945,7 @@ pub const Model = struct {
                 break;
             };
         }
-        if (sh.build) |b| {
+        if (m.buildOf(sh.id)) |b| {
             // A build sheet: columns that are neither its quantity, its
             // prototype column, nor a slot (track, colour slot, picture) of
             // any prototype its rows make; its rows name their own pieces.

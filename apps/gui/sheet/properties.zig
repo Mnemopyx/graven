@@ -42,7 +42,7 @@ fn sourceStatus(sh: *const layout.model.LegendSheet) void {
 pub fn sheetKindName(id: layout.model.ObjectId) []const u8 {
     const si = doc.state.model.sheetIndex(id) orelse return "Sheet";
     const sh = doc.state.model.sheets.items[si].*;
-    return if (sh.data) "Worksheet" else if (sh.texts) "Text sheet" else if (sh.build != null) "Build sheet" else "Legend sheet";
+    return if (sh.data) "Worksheet" else if (sh.texts) "Text sheet" else if (doc.state.model.buildOf(id) != null) "Build sheet" else "Legend sheet";
 }
 
 /// The sheets, in the Browser: always there, for the built-ins (on its
@@ -100,7 +100,7 @@ pub fn sheetProperties(id: layout.model.ObjectId) void {
         app.keyButton(@src(), "remove-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
         return;
     }
-    if (sh.build) |b| {
+    if (m.buildOf(id)) |b| {
         buildSheetProperties(id, sh, b);
         return;
     }
