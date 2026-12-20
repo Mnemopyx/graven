@@ -2160,7 +2160,7 @@ pub const Space = struct {
     layers: space_list_.Children(Layer) = .empty,
     /// The layer an object with no layer of its own (`.none`) is on; the
     /// space's loose objects are on it.
-    base_layer: ObjectId = .none,
+    base_layer: space_list_.RefOf(Layer) = .{},
     /// Raster images placed in it.
     images: std.ArrayList(Image) = .empty,
     /// Figures placed in it, each with its own boundary.
@@ -2208,9 +2208,14 @@ pub const Space = struct {
         return sp.home.obj != null or sp.galley.obj != null;
     }
 
+    /// The base layer's ID.
+    pub fn baseLayer(sp: Space) ObjectId {
+        return refId(sp.base_layer);
+    }
+
     /// The index of layer `id` (`.none` meaning the base layer).
     pub fn layerIndex(sp: Space, id: ObjectId) ?usize {
-        const want = if (id == .none) sp.base_layer else id;
+        const want = if (id == .none) sp.baseLayer() else id;
         for (sp.layers.items, 0..) |l, i| if (l.id == want) return i;
         return null;
     }
@@ -5261,7 +5266,7 @@ pub const Model = struct {
 
     fn layerFor(sp: *const Space, uid: ?CoreId) ObjectId {
         const u = uid orelse return .none;
-        for (sp.layers.items) |l| if (l.id == u) return if (l.id == sp.base_layer) .none else l.id;
+        for (sp.layers.items) |l| if (l.id == u) return if (l.id == sp.baseLayer()) .none else l.id;
         return .none;
     }
 
@@ -6678,7 +6683,8 @@ pub const Model = struct {
         const id = m.newId();
         try m.spaces.items[space].layers.append(m.a(), .{ .id = id });
         try m.nameItem(m.spaces.items[space].layers.items[m.spaces.items[space].layers.items.len - 1], "Layer1");
-        m.spaces.items[space].base_layer = id;
+        const ls = m.spaces.items[space].layers.items;
+        m.spaces.items[space].base_layer = space_list_.refTo(Layer, ls[ls.len - 1]);
     }
 
     /// Adds a layer at the top of space `space`'s stack; returns its index.
@@ -6722,7 +6728,7 @@ pub const Model = struct {
     /// base layer).
     pub fn layerLookOf(m: *const Model, space: usize, id: ObjectId) LayerLook {
         const sp = m.spaces.items[space];
-        const want = if (id == .none) sp.base_layer else id;
+        const want = if (id == .none) sp.baseLayer() else id;
         const i = sp.layerIndex(want) orelse return .{};
         return m.layerLook(space, i);
     }
@@ -6759,7 +6765,7 @@ pub const Model = struct {
     pub fn layerUsed(m: *const Model, space: usize, index: usize) bool {
         const sp = m.spaces.items[space];
         const id = sp.layers.items[index].id;
-        const base = id == sp.base_layer;
+        const base = id == sp.baseLayer();
         // Content layouts and grids set on the workspace are on its base
         // layer.
         if (base and (sp.regions.items.len > 0 or sp.grids.items.len > 0)) return true;
@@ -6777,7 +6783,7 @@ pub const Model = struct {
         // history may not have brought the store up to date).
         _ = try m.giveIds();
         try m.syncLogic();
-        if (sp.layers.items[index].id == sp.base_layer or m.layerUsed(space, index)) return error.NoRoom;
+        if (sp.layers.items[index].id == sp.baseLayer() or m.layerUsed(space, index)) return error.NoRoom;
         _ = sp.layers.orderedRemove(index);
         m.revision += 1;
     }
@@ -18676,7 +18682,7 @@ test "layers: a background image under a panel, and blending on an engrave layer
     const sp = m.spaces.items[0];
     // Every space starts with one layer, its base.
     try std.testing.expectEqual(1, sp.layers.items.len);
-    try std.testing.expectEqual(sp.base_layer, sp.layers.items[0].id);
+    try std.testing.expectEqual(sp.baseLayer(), sp.layers.items[0].id);
     // A background layer, moved under the base layer, half opaque.
     var buf: [32]u8 = undefined;
     const bg = try m.addLayer(0, m.nextLayerName(0, &buf));

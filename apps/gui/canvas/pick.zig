@@ -368,7 +368,7 @@ pub fn pick(at: geom.Point) void {
             // edge's shape, not its bounding box.
             const b = doc.state.model.panels.items[i].box(doc.state.model.posOf(doc.state.model.panels.items[i]));
             if (at.x >= b.x0 and at.x <= b.x1 and at.y >= b.y0 and at.y <= b.y1 and canvas_tracks.insideBoundary(.{ .panel = i }, at)) doc.state.context = .{ .panel = i };
-        } else if (!canvas_layers.layerOpen(doc.shown_space, doc.state.model.spaces.items[doc.shown_space].base_layer)) continue;
+        } else if (!canvas_layers.layerOpen(doc.shown_space, doc.state.model.spaces.items[doc.shown_space].baseLayer())) continue;
         const pl = app.placedOf(pi) orelse continue;
         for (pl.tiles) |t| {
             const body = sheet_view.onSheet(pi, t.body);
