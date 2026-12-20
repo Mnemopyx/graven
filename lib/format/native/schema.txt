@@ -1672,7 +1672,7 @@ model.ParamLink struct
 model.Binding struct
   id: id u128
   target: model.BindTarget
-  formula: model.Cell
+  formula: model.Formula
   applied: ?f64
 
 model.BindTarget union
@@ -1691,13 +1691,8 @@ model.BindTarget union
     tile: id u128
     track: id u128
 
-model.Cell struct
-  text: bytes
-  link: ?model.CellLink
-
-model.CellLink struct
-  id: id u128
-  name: bytes
+model.Formula struct
+  source: bytes
 
 model.Generator struct
   id: id u128

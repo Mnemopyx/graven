@@ -10,6 +10,7 @@ const core = @import("graven_core");
 const datasheets_ = @import("builtins.zig");
 const colour_ = @import("graven_colour");
 const sheet_calc_ = @import("calc.zig");
+const gom = @import("gom4z");
 const units_ = @import("zparades_constraint").units;
 pub const Style = @import("style.zig").Style;
 
@@ -386,7 +387,7 @@ pub const LegendSheet = struct {
     pub fn setGridCell(sh: *LegendSheet, al: Allocator, row: usize, col: usize, text: []const u8) Allocator.Error!void {
         if (text.len == 0 and sh.cellAt(row, col) == null and !(row == 0 and col >= sh.width)) return;
         const c = try sh.cellMut(al, row, col);
-        c.text = text;
+        try c.setText(al, text);
         sh.dropIfEmpty(row, col);
     }
 
@@ -428,7 +429,7 @@ pub const LegendSheet = struct {
     /// nothing).
     pub fn dropIfEmpty(sh: *LegendSheet, row: usize, col: usize) void {
         const c = sh.cellAt(row, col) orelse return;
-        if (c.text.len == 0 and c.code.len == 0 and c.link == null) sh.clearCell(row, col);
+        if (c.isEmpty()) sh.clearCell(row, col);
     }
 
     /// Row `row`'s name (from 0, after the titles): its cell in column A.
@@ -653,8 +654,9 @@ pub const LegendSheet = struct {
         // parsed has its addresses moved here.
         var it = sh.cells.content.valueIterator();
         while (it.next()) |c| {
-            if (c.kept()) continue;
-            c.text = try sheet_calc_.adjustRefs(al, c.text, col, at, by);
+            const f = c.formula() orelse continue;
+            if (f.kept()) continue;
+            f.source = try sheet_calc_.adjustRefs(al, f.source, col, at, by);
         }
     }
 
@@ -666,7 +668,7 @@ pub const LegendSheet = struct {
             .formats = try al.dupe(ColumnMeasure, sh.formats.items),
             .style = try al.dupe(@import("style.zig").Prop, sh.style.props.items),
             .facets = try al.dupe(FacetNode, sh.facets.items),
-            .cells = try sh.cells.toFile(al),
+            .cells = try sh.cells.toFileCloned(al),
             .width = sh.width,
         };
     }
@@ -681,7 +683,13 @@ pub const LegendSheet = struct {
         try sh.style.props.appendSlice(al, x.style);
         sh.facets = .empty;
         try sh.facets.appendSlice(al, x.facets);
-        sh.cells = Cells.fromFile(x.cells, al) catch |e| switch (e) {
+        // Its formulas copies of their own: the snapshot stays as taken
+        // whatever edits come after (undo, redo, undo).
+        var cells = x.cells;
+        const placed = try al.dupe(Placed, cells.placed);
+        for (placed) |*p| p.cell = try p.cell.cloned(al);
+        cells.placed = placed;
+        sh.cells = Cells.fromFile(cells, al) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             else => unreachable,
         };
@@ -720,7 +728,7 @@ pub const LegendSheet = struct {
     /// the grid.
     pub fn gridCell(sh: *const LegendSheet, row: usize, col: usize) []const u8 {
         const c = sh.cellAt(row, col) orelse return "";
-        return c.text;
+        return c.text();
     }
 
     /// Grid column `col`'s format (A = 0, the names'); a column past the
@@ -1001,51 +1009,164 @@ pub fn unitTitled(t: []const u8, f: ColumnMeasure) ?[]const u8 {
 /// row or column inserted, removed or moved takes all of it, whatever it
 /// holds (the owner, 2026-12-12: "it moves the wrapper"). What a cell
 /// comes to hold later goes here, never in a list beside the cells.
+///
+/// A struct of the Graven Object Model with a content union (Mnemopyx,
+/// 2026-12-19: "Cells are structs with a sub-union that should exist
+/// within the GOM. Formula cell is the advanced case."): nothing, what
+/// was typed (markup, a value), or a formula, an object of its own
+/// (`Formula`).
 pub const Cell = struct {
-    /// What was typed: markup, a value, a formula. A formula's text keeps
-    /// what was typed, but its references (`refs`) are printed again with
-    /// the addresses and names their cells have now (Excel keeps a
-    /// formula's spacing too).
-    text: []const u8 = "",
-    /// A formula as zliveval bytecode (Mnemopyx, 2026-12-12: "stored as
-    /// execution bytecode with references by ID"); empty for any other
-    /// cell. Made from the text when it is typed (`calc.zig`). Each of
-    /// its references is an index into `targets`.
-    code: []const u8 = "",
-    /// What a formula's references name: a cell by its sheet, row and
-    /// column, or a kept range (Mnemopyx, 2026-12-13: cells have no ID).
-    /// Moving cells rewrites these, not the code.
-    targets: []const RefTarget = &.{},
-    /// A formula's references, where they stand in `text` (byte offset
-    /// and length) and which target each is.
-    spans: []const RefSpan = &.{},
-    /// The text last printed from `code` (by identity): text that is
-    /// another was typed since, and is parsed again. Never saved.
-    printed: []const u8 = "",
+    content: Content = .empty,
     /// A reference cell's link (what it names, found by name once, then
     /// held by ID); none in other cells.
     link: ?CellLink = null,
 
-    /// Only what was written is saved (Mnemopyx, 2026-12-19: the source
-    /// is the formula's `$state`; its program and what its references
-    /// name are derived, toward compiled code). Saved after a sync, its
-    /// references printed with the addresses they have then, so parsing
-    /// it again on reading names the same cells.
-    pub const _fields = .{ .printed = .unsaved, .code = .unsaved, .targets = .unsaved, .spans = .unsaved };
+    pub const Content = union(enum) {
+        empty,
+        /// What was typed: markup or a value.
+        text: []const u8,
+        /// A formula: its source, and what is made of it (`Formula`).
+        formula: FormulaRef,
+    };
 
-    /// No longer a formula kept as code.
-    pub fn forget(c: *Cell) void {
-        c.code = "";
-        c.targets = &.{};
-        c.spans = &.{};
+    /// What it shows when edited: what was typed, or a formula's source.
+    pub fn text(c: Cell) []const u8 {
+        return switch (c.content) {
+            .empty => "",
+            .text => |t| t,
+            .formula => |f| (f.get(registry()) orelse return "").source,
+        };
     }
 
-    /// Whether it is a formula kept as its program, its text as printed
-    /// from it (nothing typed since).
-    pub fn kept(c: Cell) bool {
-        return c.code.len > 0 and c.printed.ptr == c.text.ptr and c.printed.len == c.text.len;
+    /// Its formula, if it holds one.
+    pub fn formula(c: Cell) ?*Formula {
+        return switch (c.content) {
+            .formula => |f| f.get(registry()),
+            else => null,
+        };
+    }
+
+    /// Holding `t` (kept as given): a formula (`=…`) made an object of
+    /// its own, unless it is the one it holds already (the same text).
+    pub fn setText(c: *Cell, al: Allocator, t: []const u8) Allocator.Error!void {
+        if (t.len == 0) {
+            c.content = .empty;
+        } else if (sheet_calc_.isFormula(t)) {
+            if (c.formula()) |f| if (f.source.ptr == t.ptr and f.source.len == t.len) return;
+            c.content = .{ .formula = try Formula.make(al, t) };
+        } else c.content = .{ .text = t };
+    }
+
+    /// A cell as files before its content union held it (19 Dec: what
+    /// was typed in `text`): brought over on reading.
+    pub fn _upgrade(c: *Cell, old: *const gom.serial.Old) !void {
+        if (c.content != .empty) return;
+        if (try old.string("text")) |t| try c.setText(old.data, t);
+    }
+
+    /// Holding nothing (no text, formula or link).
+    pub fn isEmpty(c: Cell) bool {
+        return c.content == .empty and c.link == null;
+    }
+
+    /// The same, a formula a new object (its source and what was made of
+    /// it copied): a copy that the original's edits leave alone.
+    pub fn cloned(c: Cell, al: Allocator) Allocator.Error!Cell {
+        var out = c;
+        if (c.formula()) |f| {
+            const ref = try Formula.make(al, f.source);
+            ref.get(registry()).?.* = f.*;
+            out.content = .{ .formula = ref };
+        }
+        return out;
     }
 };
+
+/// A reference to a formula object.
+pub const FormulaRef = gom.Ref(Formula);
+
+/// A formula: an object of the Graven Object Model (Mnemopyx,
+/// 2026-12-19/20: its source is what is written; zliveval bytecode is
+/// made of it and run to give its cell's value, tied into the reactive
+/// model; toward source, AST, Wasm). Its program and what its references
+/// name are derived, never saved; saved after a sync, its references
+/// printed with the addresses they have then, so parsing it again on
+/// reading names the same cells.
+pub const Formula = struct {
+    pub const _class = .{};
+    pub const _fields = .{ .code = .unsaved, .targets = .unsaved, .spans = .unsaved, .printed = .unsaved };
+
+    /// What was typed. Its references (`spans`) are printed again with
+    /// the addresses and names their cells have now (Excel keeps a
+    /// formula's spacing too).
+    source: []const u8 = "",
+    /// The formula as zliveval bytecode (Mnemopyx, 2026-12-12: "stored as
+    /// execution bytecode with references by ID"). Made from the source
+    /// when it is typed (`calc.zig`). Each of its references is an index
+    /// into `targets`.
+    code: []const u8 = "",
+    /// What its references name: a cell by its sheet, row and column, or
+    /// a kept range (Mnemopyx, 2026-12-13: cells have no ID). Moving
+    /// cells rewrites these, not the code.
+    targets: []const RefTarget = &.{},
+    /// Its references, where they stand in `source` (byte offset and
+    /// length) and which target each is.
+    spans: []const RefSpan = &.{},
+    /// The source last printed from `code` (by identity): a source that
+    /// is another was typed since, and is parsed again.
+    printed: []const u8 = "",
+
+    /// A new formula object, made by `al` (the sheets' allocator), its
+    /// source `t`.
+    pub fn make(al: Allocator, t: []const u8) Allocator.Error!FormulaRef {
+        const h = Types.create(registry(), al, Formula) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => unreachable,
+        };
+        const ref: FormulaRef = .{ .obj = h };
+        ref.get(registry()).?.source = t;
+        return ref;
+    }
+
+    /// No longer kept as code.
+    pub fn forget(f: *Formula) void {
+        f.code = "";
+        f.targets = &.{};
+        f.spans = &.{};
+    }
+
+    /// Whether it is kept as its program, its source as printed from it
+    /// (nothing typed since).
+    pub fn kept(f: Formula) bool {
+        return f.code.len > 0 and f.printed.ptr == f.source.ptr and f.printed.len == f.source.len;
+    }
+};
+
+/// The sheet model's classes (formulas): first in any registry they are
+/// made in, so a formula's type is the same in the document's
+/// (`gom_registry`) and in the sheet model's own.
+pub const Types = gom.Static(.{Formula});
+
+/// The registry formulas are made in: the document's (set by it before
+/// it makes any, the sheet model's classes first in it), else the sheet
+/// model's own (its tests).
+pub var gom_registry: ?*gom.Registry = null;
+var own_registry: gom.Registry = .{ .track = false };
+var own_ready: bool = false;
+var own_lock: std.Io.Mutex = .init;
+
+pub fn registry() *gom.Registry {
+    if (gom_registry) |r| return r;
+    if (@atomicLoad(bool, &own_ready, .acquire)) return &own_registry;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    own_lock.lockUncancelable(io);
+    defer own_lock.unlock(io);
+    if (!own_ready) {
+        Types.register(&own_registry, std.heap.page_allocator) catch @panic("out of memory making the sheet model's types");
+        @atomicStore(bool, &own_ready, true, .release);
+    }
+    return &own_registry;
+}
 
 /// A formula's reference in its text (`Cell.spans`): byte offset, length,
 /// its index in `Cell.targets`, how it was written (zliveval's
@@ -1109,11 +1230,11 @@ pub fn followMoves(sheets: []const *LegendSheet, al: Allocator, moved: []const M
     if (moved.len == 0) return;
     for (sheets) |sh| {
         var it = sh.cells.content.valueIterator();
-        while (it.next()) |c| try followIn(c, al, moved, landed);
+        while (it.next()) |c| if (c.formula()) |f| try followIn(f, al, moved, landed);
     }
 }
 
-fn followIn(c: *Cell, al: Allocator, moved: []const Moved, landed: []const RefTarget) Allocator.Error!void {
+fn followIn(c: *Formula, al: Allocator, moved: []const Moved, landed: []const RefTarget) Allocator.Error!void {
     {
         if (c.targets.len == 0) return;
         var copy: ?[]RefTarget = null;
@@ -1171,6 +1292,11 @@ pub fn deepEql(x: anytype, y: @TypeOf(x)) bool {
             return deepEql(x.?, y.?);
         },
         .@"struct" => |st| {
+            if (T == FormulaRef) {
+                const fx = x.get(registry()) orelse return y.obj == null;
+                const fy = y.get(registry()) orelse return false;
+                return std.mem.eql(u8, fx.source, fy.source);
+            }
             if (@hasField(T, "items") and @hasField(T, "capacity")) return deepEql(x.items, y.items);
             inline for (st.field_names) |f| if (!deepEql(@field(x, f), @field(y, f))) return false;
             return true;
@@ -1259,9 +1385,17 @@ pub const Cells = struct {
         return c;
     }
 
+    /// As `toFile`, each formula a copy of its own (a snapshot that the
+    /// cells' later edits leave alone).
+    pub fn toFileCloned(c: Cells, a: Allocator) Allocator.Error!CellsFile {
+        const f = try c.toFile(a);
+        for (@constCast(f.placed)) |*p| p.cell = try p.cell.cloned(a);
+        return f;
+    }
+
     /// A copy with IDs of its own (rows, columns, contents), in `a`.
     pub fn copy(c: Cells, a: Allocator) !Cells {
-        const f = try c.toFile(a);
+        const f = try c.toFileCloned(a);
         const rows = try a.dupe(Id, f.rows);
         for (rows) |*x| x.* = Id.fresh();
         const cols = try a.dupe(Id, f.cols);

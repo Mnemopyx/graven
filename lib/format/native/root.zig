@@ -160,6 +160,14 @@ const Writer = struct {
                 w.endLength(at);
             },
             .@"struct" => |s| {
+                // A reference to an object of the Graven Object Model (a
+                // cell's formula): the object written in its place, by
+                // value (a copy of its own when read).
+                if (comptime @hasDecl(T, "gom_ref_target")) {
+                    const C = T.gom_ref_target;
+                    const part: ?C = if (v.get(space_list.registry())) |p| p.* else null;
+                    return w.value(?C, part);
+                }
                 if (comptime isList(T)) return w.value(@TypeOf(v.items), v.items);
                 // A type whose memory is not plain data (a tree, a map)
                 // says what it is written as (`File`), made by `toFile`.
@@ -405,6 +413,17 @@ const Reader = struct {
                 return error.UnknownTag;
             },
             .@"struct" => |s| {
+                if (comptime @hasDecl(T, "gom_ref_target")) {
+                    const C = T.gom_ref_target;
+                    const part = try r.value(?C) orelse return .{};
+                    const reg = space_list.registry();
+                    const h = reg.create(r.a, reg.idOf(C) orelse return error.BadFile) catch |e| switch (e) {
+                        error.OutOfMemory => return error.OutOfMemory,
+                        else => return error.BadFile,
+                    };
+                    reg.partAs(C, h).?.* = part;
+                    return .{ .obj = h };
+                }
                 if (comptime hasFile(T)) return T.fromFile(try r.value(T.File), r.a) catch |e| switch (e) {
                     error.OutOfMemory => return error.OutOfMemory,
                     else => return error.BadFile,
@@ -575,11 +594,13 @@ fn finishDecoded(m: *model.Model) Error!void {
     for (m.sheets.items) |sh| {
         var it = sh.cells.content.valueIterator();
         while (it.next()) |c| {
-            if (c.code.len > 0) c.printed = c.text;
+            if (c.formula()) |f| if (f.code.len > 0) {
+                f.printed = f.source;
+            };
         }
     }
     for (m.bindings.items) |*b| if (b.formula.code.len > 0) {
-        b.formula.printed = b.formula.text;
+        b.formula.printed = b.formula.source;
     };
     // Tiles' own content in one form (`Model.normalTileFlows`).
     m.normalTileFlows();

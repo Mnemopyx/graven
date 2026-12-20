@@ -360,7 +360,7 @@ fn filaments() []const layout.model.FabColour {
         var gloss: ?usize = null;
         var metal: ?usize = null;
         for (0..sh.columnCount()) |ci| { const cn_full = sh.titleCell(ci);
-            const cn = layout.model.LegendSheet.stripUnit(cn_full.text);
+            const cn = layout.model.LegendSheet.stripUnit(cn_full.text());
             if (std.ascii.eqlIgnoreCase(cn, "Finish")) finish = ci;
             if (std.ascii.eqlIgnoreCase(cn, "Gloss")) gloss = ci;
             if (std.ascii.eqlIgnoreCase(cn, "Metallic")) metal = ci;

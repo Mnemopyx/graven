@@ -13297,7 +13297,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
         {
             const m = &doc.state.model;
             const bi = m.bindingOf(.{ .slot = .{ .prototype = id, .track = tt.id } });
-            const shown = if (bi) |b| m.bindings.items[b].formula.text else "";
+            const shown = if (bi) |b| m.bindings.items[b].formula.source else "";
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n + 13 });
             defer row.deinit();
             propName("Expression");
@@ -13722,7 +13722,7 @@ fn paramLinks(it: sketch_session.SkPlace, obj: skl.GroupId, g: *const skl.group.
     // (`=Dims.B2 / 2`, `=Mine.M3.Pitch`); emptied, the parameter is free.
     for (g.params.items, 0..) |p, k| {
         const bi = m.bindingOf(.{ .param = .{ .sketch = it.item.id, .object = obj, .param = p.id } });
-        const shown = if (bi) |b| m.bindings.items[b].formula.text else "";
+        const shown = if (bi) |b| m.bindings.items[b].formula.source else "";
         listItem("object.expression", p.name);
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9760 + k });
         defer row.deinit();
@@ -14113,7 +14113,7 @@ fn dialProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
     for (doc.state.model.sheets.items) |sh| for (0..sh.columnCount()) |ci| {
         const col = sh.titleCell(ci);
         const id = sh.id;
-        const label = std.fmt.allocPrint(ar, "{s}: {s}", .{ sh.name, col.text }) catch continue;
+        const label = std.fmt.allocPrint(ar, "{s}: {s}", .{ sh.name, col.text() }) catch continue;
         if (d) |x| if (x.sheet == id and x.col == ci) {
             cur = names.items.len;
         };
@@ -14134,7 +14134,7 @@ fn dialProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
     {
         const target: layout.model.BindTarget = .{ .dial = .{ .sketch = doc.state.model.sketches.items[index].id, .object = obj } };
         const bi = doc.state.model.bindingOf(target);
-        const shown = if (bi) |b| doc.state.model.bindings.items[b].formula.text else "";
+        const shown = if (bi) |b| doc.state.model.bindings.items[b].formula.source else "";
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9745 });
         defer row.deinit();
         propName(asElement("object.labels-expression"));

@@ -103,7 +103,7 @@ pub const Books = struct {
             var it = sh.eachCell();
             while (it.next()) |e| {
                 if (e.row >= sh.grid.items.len) continue;
-                if (std.mem.trim(u8, e.cell.text, " ").len == 0) continue;
+                if (std.mem.trim(u8, e.cell.text(), " ").len == 0) continue;
                 try bs.placeAt(@intCast(si), @intCast(e.row), @intCast(e.col));
             }
         }

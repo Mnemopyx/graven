@@ -511,7 +511,7 @@ pub fn sheetInsert(cols_asked: bool) void {
             const name = while (true) : (k += 1) {
                 const n = layout.model.Model.columnLetters(a, k) catch return;
                 for (0..cur.columnCount()) |_ci| { const c = cur.titleCell(_ci);
-                    if (std.mem.eql(u8, c.text, n)) break;
+                    if (std.mem.eql(u8, c.text(), n)) break;
                 } else break n;
             };
             _ = app.actM(key, .addSheetColumn, .{ id, @min(at, cur.columnCount()), name }) catch return;

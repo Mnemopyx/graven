@@ -68,7 +68,7 @@ pub fn lastUsed(sh: *const layout.model.LegendSheet) [2]usize {
     var r: usize = 0;
     var c: usize = 0;
     var it = sh.eachCell();
-    while (it.next()) |e| if (e.cell.text.len > 0) {
+    while (it.next()) |e| if (e.cell.text().len > 0) {
         r = @max(r, e.row);
         c = @max(c, e.col);
     };

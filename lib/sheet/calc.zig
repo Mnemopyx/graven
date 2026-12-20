@@ -214,9 +214,9 @@ pub const Calc = struct {
         return sh.gridCell(pl.r, pl.c);
     }
 
-    /// The sheet cell at `pl`, if it was made.
-    fn cellAt(m: []const *model.LegendSheet, pl: Place) ?*model.Cell {
-        return m[pl.s].cellAt(pl.r, pl.c);
+    /// The formula of the sheet cell at `pl`, if it holds one.
+    fn formulaAt(m: []const *model.LegendSheet, pl: Place) ?*model.Formula {
+        return (m[pl.s].cellAt(pl.r, pl.c) orelse return null).formula();
     }
 
     /// Takes the cells as they are now and runs what they reach: every
@@ -260,7 +260,7 @@ pub const Calc = struct {
         out.clearRetainingCapacity();
         for (c.cells.items) |cell| {
             if (cell.place.s != s) continue;
-            const sc = cellAt(m, cell.place) orelse continue;
+            const sc = formulaAt(m, cell.place) orelse continue;
             for (sc.targets) |tg| {
                 if (tg.kind == .dead) continue;
                 const id = @intFromEnum(tg.sheet_id);
@@ -290,7 +290,7 @@ pub const Calc = struct {
             cell.fault = null;
             try c.books.content(cell.place, std.mem.trim(u8, t, " ").len > 0);
             try changed.append(c.a, @intCast(i));
-            const sc = cellAt(m, cell.place);
+            const sc = formulaAt(m, cell.place);
             const kept = if (sc) |x| x.kept() else false;
             if (kept or isFormula(t)) {
                 c.books.setCurrent(cell.place.s);
@@ -425,7 +425,7 @@ pub const Calc = struct {
     /// and its references' targets and places in the text. Returns
     /// whether one was parsed (ranges named may need keeping); a fault
     /// goes in `fault`, `prm` then unassigned.
-    fn compile(c: *Calc, prm: live.Param, sc: ?*model.Cell, t: []const u8, kept: bool, al: Allocator, fault: *?[]const u8, find: Find) Allocator.Error!bool {
+    fn compile(c: *Calc, prm: live.Param, sc: ?*model.Formula, t: []const u8, kept: bool, al: Allocator, fault: *?[]const u8, find: Find) Allocator.Error!bool {
         var parsed = false;
         var noted: std.ArrayList(@import("cells/root.zig").refs.Noted) = .empty;
         if (!kept) {
@@ -462,7 +462,7 @@ pub const Calc = struct {
             x.code = out.items;
             x.targets = targets;
             x.spans = spans;
-            x.printed = x.text;
+            x.printed = x.source;
             parsed = true;
         };
         prm.reassign(e) catch |err| {
@@ -506,7 +506,7 @@ pub const Calc = struct {
     /// what they reach. They name no sheet of their own: an address must
     /// name its sheet (`Dims.B2`), or a cell be named (`Mine.M3.Pitch`).
     /// Their results: `boundValue`, faults `bound.items[k].fault`.
-    pub fn bind(c: *Calc, formulas: []const *model.Cell, al: Allocator) Allocator.Error!void {
+    pub fn bind(c: *Calc, formulas: []const *model.Formula, al: Allocator) Allocator.Error!void {
         if (c.bound.items.len != formulas.len) {
             for (c.bound.items) |bd| if (bd.param) |q| try oom(c.b.paramOf(q).unassign());
             c.bound.clearRetainingCapacity();
@@ -515,7 +515,7 @@ pub const Calc = struct {
         var any = false;
         var parsed = false;
         for (formulas, c.bound.items) |f, *bd| {
-            const t = f.text;
+            const t = f.source;
             if (bd.text) |old| if (old.ptr == t.ptr and old.len == t.len) continue;
             bd.text = t;
             bd.fault = null;
@@ -553,12 +553,12 @@ pub const Calc = struct {
     /// Where the one cell formula `f` names is now, when the formula is
     /// that reference alone (`=Legends.K30.Top`, `= Dims.B2`): a typed
     /// value can go into it. Null for anything else.
-    pub fn onlyCell(c: *Calc, f: *const model.Cell) ?Place {
+    pub fn onlyCell(c: *Calc, f: *const model.Formula) ?Place {
         if (!f.kept() or f.targets.len != 1 or f.spans.len != 1) return null;
         const t = f.targets[0];
         if (t.kind != .cell) return null;
         const sp = f.spans[0];
-        const text = f.text;
+        const text = f.source;
         if (sp.at + sp.len > text.len) return null;
         const before = std.mem.trim(u8, text[0..sp.at], " ");
         const after = std.mem.trim(u8, text[sp.at + sp.len ..], " ");
@@ -581,7 +581,7 @@ pub const Calc = struct {
     /// written into its cell, and taken as printed.
     fn reprint(c: *Calc, m: []const *model.LegendSheet, al: Allocator) Allocator.Error!void {
         for (c.cells.items) |*cell| {
-            const sc = cellAt(m, cell.place) orelse continue;
+            const sc = formulaAt(m, cell.place) orelse continue;
             c.books.setCurrent(cell.place.s);
             if (try c.reprintOne(sc, al)) |t| cell.text = t;
         }
@@ -589,7 +589,7 @@ pub const Calc = struct {
 
     /// Kept formula `sc`'s references printed again (see `reprint`): its
     /// new text, or null where it is unchanged (or not kept).
-    fn reprintOne(c: *Calc, sc: *model.Cell, al: Allocator) Allocator.Error!?[]const u8 {
+    fn reprintOne(c: *Calc, sc: *model.Formula, al: Allocator) Allocator.Error!?[]const u8 {
         if (!sc.kept() or sc.spans.len == 0) return null;
         var out: std.ArrayList(u8) = .empty;
         defer out.deinit(c.a);
@@ -597,25 +597,25 @@ pub const Calc = struct {
         defer spans.deinit(c.a);
         var from: usize = 0;
         for (sc.spans) |sp| {
-            if (sp.at < from or sp.at + sp.len > sc.text.len or sp.target >= sc.targets.len) break;
-            try out.appendSlice(c.a, sc.text[from..sp.at]);
+            if (sp.at < from or sp.at + sp.len > sc.source.len or sp.target >= sc.targets.len) break;
+            try out.appendSlice(c.a, sc.source[from..sp.at]);
             const at = out.items.len;
             try c.books.book.printRef(try c.books.handleOf(sc.targets[sp.target]), @bitCast(sp.flags), &out, c.a);
             try spans.append(c.a, .{ .at = @intCast(at), .len = @intCast(out.items.len - at), .target = sp.target, .flags = sp.flags });
             from = sp.at + sp.len;
         }
         if (spans.items.len != sc.spans.len) return null;
-        try out.appendSlice(c.a, sc.text[from..]);
-        if (std.mem.eql(u8, out.items, sc.text)) return null;
-        sc.text = try al.dupe(u8, out.items);
+        try out.appendSlice(c.a, sc.source[from..]);
+        if (std.mem.eql(u8, out.items, sc.source)) return null;
+        sc.source = try al.dupe(u8, out.items);
         sc.spans = try al.dupe(model.RefSpan, spans.items);
-        sc.printed = sc.text;
-        return sc.text;
+        sc.printed = sc.source;
+        return sc.source;
     }
 
     /// A kept formula's code with its references, kept as target
     /// indices, turned into this build's references (in `c.a`).
-    fn withHandles(c: *Calc, sc: *const model.Cell) Allocator.Error![]const u8 {
+    fn withHandles(c: *Calc, sc: *const model.Formula) Allocator.Error![]const u8 {
         const bytes = try c.a.dupe(u8, sc.code);
         const Ctx = struct {
             c: *Calc,
@@ -714,8 +714,9 @@ pub fn growForFormulas(m: []const *model.LegendSheet, al: Allocator) Allocator.E
         var it = sh.eachCell();
         while (it.next()) |e| {
             if (e.row >= sh.grid.items.len) continue;
-            if (!isFormula(e.cell.text) or e.cell.kept()) continue;
-            try texts.append(al, .{ si, e.cell.text });
+            const f = e.cell.formula() orelse continue;
+            if (f.kept()) continue;
+            try texts.append(al, .{ si, f.source });
         }
     }
     for (texts.items) |x| try growFor(m, x[0], x[1], al);
@@ -798,7 +799,7 @@ fn placeOf(m: Sheets, sheet: u32, name: []const u8) ?Place {
         return null;
     };
     const col = for (0..sh.columnCount()) |i| { const cn = sh.titleCell(i);
-        if (model.titlePartIs(cn.text, cp)) break i;
+        if (model.titlePartIs(cn.text(), cp)) break i;
     } else return null;
     return .{ .s = sheet, .r = @intCast(row + 1), .c = @intCast(col + 1) };
 }

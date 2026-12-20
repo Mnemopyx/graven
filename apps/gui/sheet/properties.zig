@@ -59,7 +59,7 @@ pub fn sheetProperties(id: layout.model.ObjectId) void {
     var cb: [200]u8 = undefined;
     var n: usize = 0;
     for (0..sh.columnCount()) |k| { const c = sh.titleCell(k);
-        const piece = std.fmt.bufPrint(cb[n..], "{s}{s}", .{ if (k > 0) ", " else "", c.text }) catch break;
+        const piece = std.fmt.bufPrint(cb[n..], "{s}{s}", .{ if (k > 0) ", " else "", c.text() }) catch break;
         n += piece.len;
     }
     app.propText("Columns", "name, {s}", .{cb[0..n]}, 2);
@@ -162,8 +162,8 @@ fn buildSheetProperties(id: layout.model.ObjectId, sh: layout.model.LegendSheet,
         names[0] = "one each";
         var choice: usize = 0;
         for (0..sh.columnCount()) |k| { const c = sh.titleCell(k);
-            names[k + 1] = c.text;
-            if (b.quantity.len > 0 and std.mem.eql(u8, c.text, b.quantity)) choice = k + 1;
+            names[k + 1] = c.text();
+            if (b.quantity.len > 0 and std.mem.eql(u8, c.text(), b.quantity)) choice = k + 1;
         }
         const was = choice;
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 12 });

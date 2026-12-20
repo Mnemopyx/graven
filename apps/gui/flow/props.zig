@@ -42,7 +42,7 @@ pub fn threadProperties(pi: Parent, ri: usize) void {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 32 });
         defer row.deinit();
         app.propName(app.asElement("track.expression"));
-        const shown = if (bi) |b| m.bindings.items[b].formula.text else "";
+        const shown = if (bi) |b| m.bindings.items[b].formula.source else "";
         if (accepted.textField(@src(), shown, .{ .expand = .horizontal, .id_extra = 32 }, .{}, accepted.anyText)) |typed| {
             const t = std.mem.trim(u8, typed, " ");
             if (t.len == 0 or (t.len == 1 and t[0] == '=')) {

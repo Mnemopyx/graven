@@ -916,7 +916,7 @@ pub const ParamLink = struct {
 pub const Binding = struct {
     id: ObjectId = .none,
     target: BindTarget,
-    formula: sheet_model_.Cell = .{},
+    formula: sheet_model_.Formula = .{},
     /// The value last applied, base units; null until one is.
     applied: ?f64 = null,
 };
@@ -8724,7 +8724,7 @@ pub const Model = struct {
             for (m.proto(id).tracks) |tt| {
                 if (tt.cell == null or tt.text.len > 0) continue;
                 const has = for (0..sh.columnCount()) |_ci| { const c = sh.titleCell(_ci);
-                    if (LegendSheet.titleIs(c.text, tt.name)) break true;
+                    if (LegendSheet.titleIs(c.text(), tt.name)) break true;
                 } else false;
                 if (has) continue;
                 try m.addSheetColumn(sh.id, null, tt.name);
@@ -9319,7 +9319,7 @@ pub const Model = struct {
         for (m.sheets.items, 0..) |sh, si| {
             if (sh.texts or sh.data) continue;
             const col = for (0..sh.columnCount()) |k| { const c = sh.titleCell(k);
-                if (LegendSheet.titleIs(c.text, slot)) break k;
+                if (LegendSheet.titleIs(c.text(), slot)) break k;
             } else continue;
             if (sh.build != null) {
                 // A piece it made: its row's cell.
@@ -9820,7 +9820,7 @@ pub const Model = struct {
             if (ri >= sh.dataRows().len) continue;
             const want = textShownCol(sh, ri);
             if (bc.col == want) continue;
-            b.formula = .{ .text = try m.cellFormula(sh.name, bc.row, want) };
+            b.formula = .{ .source = try m.cellFormula(sh.name, bc.row, want) };
             b.applied = null;
         }
         m.revision += 1;
@@ -9922,7 +9922,7 @@ pub const Model = struct {
                 for (0..sh.columnCount()) |ci| { const col = sh.titleCell(ci);
                     const text = sh.dataCell(ri, ci);
                     for (near.items) |t| {
-                        const track = m.tileTrackNamed(t, col.text) orelse continue;
+                        const track = m.tileTrackNamed(t, col.text()) orelse continue;
                         if (m.tileTrackOf(t, track).?.sequence != null) continue;
                         const gop = try done.getOrPut(al, .{ @backingInt(t), @backingInt(track) });
                         if (gop.found_existing) continue;
@@ -10331,7 +10331,7 @@ pub const Model = struct {
         for (sk.picture_links.items) |l| {
             if (l.name.len == 0) continue;
             for (0..sh.columnCount()) |ci| { const c = sh.titleCell(ci);
-                if (!LegendSheet.titleIs(c.text, l.name)) continue;
+                if (!LegendSheet.titleIs(c.text(), l.name)) continue;
                 const cm = sh.measure(ci);
                 if (cm.kind != .reference or cm.of != .image) continue;
                 const id = m.srcCellRef(src, ri, ci) orelse break;
@@ -10379,13 +10379,13 @@ pub const Model = struct {
                     const cell = try sh.cellMut(m.a(), ri + 1, ci + 1);
                     if (cell.link == null) cell.link = .{};
                     const link = &cell.link.?;
-                    const text = cell.text;
+                    const text = cell.text();
                     if (m.refName(cm.of, link.id)) |now| {
                         if (std.mem.eql(u8, text, link.name)) {
                             // The object renamed: the cell follows it.
                             if (!std.mem.eql(u8, now, link.name)) {
                                 const name = try m.a().dupe(u8, now);
-                                cell.text = name;
+                                try cell.setText(m.a(), name);
                                 link.name = name;
                                 m.revision += 1;
                             }
@@ -10418,7 +10418,7 @@ pub const Model = struct {
         const b: struct { quantity: []const u8 } = .{ .quantity = quantity };
         if (b.quantity.len == 0) return 1;
         const col = for (0..sh.columnCount()) |k| { const c = sh.titleCell(k);
-            if (LegendSheet.titleIs(c.text, b.quantity)) break k;
+            if (LegendSheet.titleIs(c.text(), b.quantity)) break k;
         } else return 1;
         const text = std.mem.trim(u8, sh.dataCell(ri, col), " ");
         if (text.len == 0) return 1;
@@ -10726,7 +10726,7 @@ pub const Model = struct {
         } else return;
         const n = buildQuantity(sh, ri);
         var col = for (0..sh.columnCount()) |k| { const c = sh.titleCell(k);
-            if (sh.build.?.quantity.len > 0 and LegendSheet.titleIs(c.text, sh.build.?.quantity)) break k;
+            if (sh.build.?.quantity.len > 0 and LegendSheet.titleIs(c.text(), sh.build.?.quantity)) break k;
         } else null;
         if (col == null) {
             const k = sh.columnCount();
@@ -10788,7 +10788,7 @@ pub const Model = struct {
             try m.companions(al, k, &near);
             for (0..sh.columnCount()) |_ci| { const c = sh.titleCell(_ci);
                 var text: []const u8 = "";
-                for (near.items) |t| if (m.tileTrackNamed(t, c.text)) |track| {
+                for (near.items) |t| if (m.tileTrackNamed(t, c.text())) |track| {
                     const got = try m.tileTrackText(m.a(), t, track);
                     if (got.len > 0) {
                         text = got;
@@ -10827,13 +10827,13 @@ pub const Model = struct {
             near.clearRetainingCapacity();
             try m.companions(al, key, &near);
             for (0..sh.columnCount()) |ci| {
-                const title = sh.titleCell(ci).text;
+                const title = sh.titleCell(ci).text();
                 for (near.items) |t| {
                     const track = m.tileTrackNamed(t, title) orelse continue;
                     const target: BindTarget = .{ .tile_slot = .{ .tile = t, .track = track } };
                     if (m.bindingOf(target) != null) continue;
                     const text = try m.cellFormula(sh.name, ri + 1, ci + 1);
-                    try m.bindings.append(m.a(), .{ .id = m.newId(), .target = target, .formula = .{ .text = text } });
+                    try m.bindings.append(m.a(), .{ .id = m.newId(), .target = target, .formula = .{ .source = text } });
                     made += 1;
                 }
             }
@@ -10884,7 +10884,7 @@ pub const Model = struct {
             const target: BindTarget = .{ .track = found };
             if (m.bindingOf(target) != null) continue;
             const text = try m.cellFormula(sh.name, ri + 1, textShownCol(sh, ri));
-            try m.bindings.append(m.a(), .{ .id = m.newId(), .target = target, .formula = .{ .text = text } });
+            try m.bindings.append(m.a(), .{ .id = m.newId(), .target = target, .formula = .{ .source = text } });
             made += 1;
         }
         for (m.sheets.items[si].grid.items) |*r| r.target = .none;
@@ -11301,10 +11301,10 @@ pub const Model = struct {
         // Formulas parsed again from their text in the copy: what they
         // name on their own sheet is then the copy's (Excel).
         var it = sh.cells.content.valueIterator();
-        while (it.next()) |c| {
-            c.forget();
-            c.printed = "";
-        }
+        while (it.next()) |c| if (c.formula()) |f| {
+            f.forget();
+            f.printed = "";
+        };
         try sh.formats.appendSlice(m.a(), from.formats.items);
         for (from.sources.items) |src| try sh.sources.append(m.a(), src);
         try sh.style.props.appendSlice(m.a(), from.style.props.items);
@@ -11415,7 +11415,7 @@ pub const Model = struct {
             return m.syncSheetCalc();
         }
         const al = m.arena.child_allocator;
-        const formulas = try al.alloc(*sheet_model_.Cell, m.bindings.items.len);
+        const formulas = try al.alloc(*sheet_model_.Formula, m.bindings.items.len);
         defer al.free(formulas);
         for (m.bindings.items, formulas) |*b, *f| f.* = &b.formula;
         try m.sheetCalc().?.bind(formulas, m.a());
@@ -11513,7 +11513,7 @@ pub const Model = struct {
             break :blk m.bindings.items.len - 1;
         };
         const was = m.bindings.items[k];
-        m.bindings.items[k].formula = .{ .text = full };
+        m.bindings.items[k].formula = .{ .source = full };
         m.bindings.items[k].applied = null;
         m.revision += 1;
         try m.syncSheets();
@@ -11525,7 +11525,7 @@ pub const Model = struct {
         if (bad) {
             // Put back as it was.
             const at = m.bindingOf(target).?;
-            if (was.formula.text.len > 0) m.bindings.items[at] = was else _ = m.bindings.orderedRemove(at);
+            if (was.formula.source.len > 0) m.bindings.items[at] = was else _ = m.bindings.orderedRemove(at);
             try m.syncSheets();
             return error.BadValue;
         }
@@ -11926,11 +11926,11 @@ pub const Model = struct {
                 if (std.mem.indexOfScalar(PrototypeId, protos.items, pr) == null) try protos.append(al, pr);
             }
             for (0..sh.columnCount()) |ci| { const c = sh.titleCell(ci);
-                if (std.mem.eql(u8, c.text, b.quantity)) continue;
+                if (std.mem.eql(u8, c.text(), b.quantity)) continue;
                 const cm = sh.measure(ci);
                 if (cm.kind == .reference and cm.of == .prototype) continue;
                 const used = for (protos.items) |pid| {
-                    if (protoUses(m.proto(pid).*, c.text)) break true;
+                    if (protoUses(m.proto(pid).*, c.text())) break true;
                 } else false;
                 if (!used) try cols.append(al, ci);
             }
@@ -14076,7 +14076,7 @@ pub const Model = struct {
         }
         // Nothing past the CSV's columns.
         var it = sh.eachCell();
-        while (it.next()) |e| if (e.row > 0 and e.row <= t.rows.len and e.col > t.columns.len and e.cell.text.len > 0) return false;
+        while (it.next()) |e| if (e.row > 0 and e.row <= t.rows.len and e.col > t.columns.len and e.cell.text().len > 0) return false;
         return true;
     }
 
@@ -18684,7 +18684,7 @@ test "a legend sheet made bindings: its cells still drive the keys, typing edits
     try std.testing.expectEqual(@as(usize, 5), try m.legendToBindings(id));
     const si = m.sheetIndex(id).?;
     try std.testing.expect(m.sheets.items[si].data);
-    try std.testing.expectEqualStrings("=Legends.D3", m.bindings.items[m.bindingOf(.{ .tile_slot = .{ .tile = fx.gold, .track = m.tileTrackNamed(fx.gold, "f").? } }).?].formula.text);
+    try std.testing.expectEqualStrings("=Legends.D3", m.bindings.items[m.bindingOf(.{ .tile_slot = .{ .tile = fx.gold, .track = m.tileTrackNamed(fx.gold, "f").? } }).?].formula.source);
     const t0 = try slotText(&m, fx.gold, "f");
     defer std.testing.allocator.free(t0);
     try std.testing.expectEqualStrings("ACOS", t0);
@@ -18699,7 +18699,7 @@ test "a legend sheet made bindings: its cells still drive the keys, typing edits
     const t2 = try slotText(&m, fx.a, "g");
     defer std.testing.allocator.free(t2);
     try std.testing.expectEqualStrings("ASIN", t2);
-    try std.testing.expectEqualStrings("=Legends.C3", m.bindings.items[m.bindingOf(.{ .tile_slot = .{ .tile = fx.a, .track = m.tileTrackNamed(fx.a, "g").? } }).?].formula.text);
+    try std.testing.expectEqualStrings("=Legends.C3", m.bindings.items[m.bindingOf(.{ .tile_slot = .{ .tile = fx.a, .track = m.tileTrackNamed(fx.a, "g").? } }).?].formula.source);
 }
 
 test "the sheet drives the slots: a cell sets them, an edit on the key sets the cell" {
@@ -19230,10 +19230,10 @@ test "a text sheet made bindings: the column shown binds, typing edits its cell"
     const id = try m.makeTextSheet("Texts", &.{ "de", "fr" });
     try m.setSheetCell(id, 0, 2, "Lautstärke");
     try std.testing.expectEqual(@as(usize, 1), try m.textsToBindings(id));
-    try std.testing.expectEqualStrings("=Texts.B2", m.bindings.items[0].formula.text);
+    try std.testing.expectEqualStrings("=Texts.B2", m.bindings.items[0].formula.source);
     const al = std.testing.allocator;
     try m.setSheetShown(id, 1);
-    try std.testing.expectEqualStrings("=Texts.C2", m.bindings.items[0].formula.text);
+    try std.testing.expectEqualStrings("=Texts.C2", m.bindings.items[0].formula.source);
     const de = try Model.itemsText(al, m.trackFlow(cap.parent, cap.region).?.items.items);
     defer al.free(de);
     try std.testing.expectEqualStrings("Lautstärke", de);
@@ -19246,7 +19246,7 @@ test "a text sheet made bindings: the column shown binds, typing edits its cell"
     try std.testing.expectEqualStrings("Lautstärke", copy_text);
     // French empty: the default's cell.
     try m.setSheetShown(id, 2);
-    try std.testing.expectEqualStrings("=Texts.B2", m.bindings.items[0].formula.text);
+    try std.testing.expectEqualStrings("=Texts.B2", m.bindings.items[0].formula.source);
     // Typed in the caption: into the cell bound.
     _ = try m.insertText(cap.parent, cap.region, .{ .index = 0 }, "Le ", style);
     try m.syncSheets();

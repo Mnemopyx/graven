@@ -353,7 +353,7 @@ pub fn sheetFromTable(gpa: Allocator, h: *history.History, m: *Model, key: u64, 
         if (name.len == 0) continue;
         const sh = m.sheets.items[m.sheetIndex(id).?];
         cols[k] = for (0..sh.columnCount()) |ci| { const c = sh.titleCell(ci);
-            if (std.mem.eql(u8, c.text, name)) break ci + 1;
+            if (std.mem.eql(u8, c.text(), name)) break ci + 1;
         } else blk: {
             _ = try h.doMerged(m, key, .addSheetColumn, .{ id, null, name });
             rep.columns_added += 1;
@@ -401,7 +401,7 @@ pub fn sheetToCsv(a: Allocator, m: *const Model, id: model.ObjectId) Allocator.E
     try csvField(a, &out, "name");
     for (0..sh.columnCount()) |_ci| { const c = sh.titleCell(_ci);
         try out.append(a, ',');
-        try csvField(a, &out, c.text);
+        try csvField(a, &out, c.text());
     }
     try out.appendSlice(a, "\r\n");
     for (0..sh.dataRows().len) |ri| {

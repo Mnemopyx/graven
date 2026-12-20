@@ -22,6 +22,7 @@ const core = @import("graven_core");
 const typed = @import("gom4z");
 const manufacture = @import("manufacture.zig");
 const model = @import("model.zig");
+const sheet_model = @import("graven_sheet").model;
 /// gom4z itself, for what reads the model through it (the inspector).
 pub const gom = typed;
 pub const Header = typed.Header;
@@ -83,7 +84,10 @@ const kind_classes = .{ Canvas, Sketch, Sheet, Flow, Plan };
 const kind_names = @typeInfo(Kind).@"enum".field_names;
 
 /// The space classes' static type table: IDs fixed at compile time.
-pub const S = typed.Static(kind_classes);
+/// The sheet model's classes (formulas) come first, as in the sheet
+/// model's own registry, so a formula's type is the same in both.
+pub const S = typed.Static(sheet_types ++ kind_classes);
+const sheet_types = .{sheet_model.Formula};
 
 /// Objects live in the model's arena, freed whole, so not tracked for
 /// escapes (they would outlast it in `live`).
@@ -108,6 +112,8 @@ pub fn registry() *typed.Registry {
     defer registry_lock.unlock(io);
     if (!registry_ready) {
         S.register(&registry_, std.heap.page_allocator) catch @panic("out of memory making the space types");
+        // Formulas are made in this registry from now on.
+        sheet_model.gom_registry = &registry_;
         // The whole model's types too: what inspection walks at run time
         // (the developer tools' inspector).
         model_type = registry_.zigType(std.heap.page_allocator, model.Model) catch @panic("out of memory making the model's types");
