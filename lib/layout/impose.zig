@@ -9,6 +9,7 @@
 //! and what is drawn in them is the caller's.
 
 const std = @import("std");
+const measure = @import("measure.zig");
 const geom = @import("graven_geom");
 const manufacture = @import("manufacture.zig");
 const model = @import("model.zig");
@@ -76,7 +77,7 @@ pub fn booklet(a: Allocator, imp: Imposition, w: f64, h: f64, count: usize) Allo
     const size = imp.size();
     // Pages print to their trim (no bleed): inside the printer's margin.
     const mg = imp.media.margin;
-    if (2 * w > size.x - 2 * mg + 1e-9 or h > size.y - 2 * mg + 1e-9) return null;
+    if (2 * w > size.x - 2 * measure.mmOf(mg) + 1e-9 or h > size.y - 2 * measure.mmOf(mg) + 1e-9) return null;
     const n = (count + 3) / 4 * 4;
     const sheets_n = n / 4;
     const x0 = (size.x - 2 * w) / 2;
@@ -96,7 +97,7 @@ pub fn booklet(a: Allocator, imp: Imposition, w: f64, h: f64, count: usize) Allo
                 fr = 2 * s + 1;
                 bl = 2 * s + 2;
                 br = n - 2 * s - 1;
-                shift = @as(f64, @floatFromInt(s)) * imp.paper;
+                shift = @as(f64, @floatFromInt(s)) * measure.mmOf(imp.paper);
             },
             .cut_and_stack => {
                 const half = 2 * sheets_n;
@@ -196,10 +197,10 @@ pub fn tilePanels(a: Allocator, imp: Imposition, panels: []const PanelPiece) All
     for (panels, 0..) |pp, pk| {
         const leaves = if (pp.leaves.len > 0) pp.leaves else &[_]Box{.{ .x0 = 0, .y0 = 0, .x1 = pp.w, .y1 = pp.h }};
         for (leaves, 0..) |lf, li| {
-            const up_c = tileCount(lf.width(), aw, ov, imp.join);
-            const up_r = tileCount(lf.height(), ah, ov, imp.join);
-            const tn_c = tileCount(lf.width(), ah, ov, imp.join);
-            const tn_r = tileCount(lf.height(), aw, ov, imp.join);
+            const up_c = tileCount(lf.width(), aw, measure.mmOf(ov), imp.join);
+            const up_r = tileCount(lf.height(), ah, measure.mmOf(ov), imp.join);
+            const tn_c = tileCount(lf.width(), ah, measure.mmOf(ov), imp.join);
+            const tn_r = tileCount(lf.height(), aw, measure.mmOf(ov), imp.join);
             const up_n = up_c * up_r;
             const tn_n = tn_c * tn_r;
             if (up_n == 0 and tn_n == 0) {
@@ -221,8 +222,8 @@ pub fn tilePanels(a: Allocator, imp: Imposition, panels: []const PanelPiece) All
                 var pr = src;
                 const right = imp.join == .overlap and c + 1 < cols;
                 const below = imp.join == .overlap and r + 1 < rows;
-                if (right) pr.x1 += ov;
-                if (below) pr.y0 -= ov;
+                if (right) pr.x1 += measure.mmOf(ov);
+                if (below) pr.y0 -= measure.mmOf(ov);
                 const w = if (turn) pr.height() else pr.width();
                 const h = if (turn) pr.width() else pr.height();
                 const cx = (area.x0 + area.x1) / 2;
@@ -281,7 +282,7 @@ fn tileLines(a: Allocator, imp: Imposition, t: PanelTile, name: []const u8, righ
     var lb: [160]u8 = undefined;
     const label = std.fmt.bufPrint(&lb, "{s}{s}{s}", .{ name, if (name.len > 0) ": " else "", t.name(&nb) }) catch "";
     const size = 2.5;
-    const y = @min(t.at.y1 + d1 + 1.5, imp.size().y - imp.media.margin - size);
+    const y = @min(t.at.y1 + d1 + 1.5, imp.size().y - measure.mmOf(imp.media.margin) - size);
     const Ctx = struct { o: *std.ArrayList(Line), al: Allocator, failed: bool = false };
     var ctx: Ctx = .{ .o = &out, .al = a };
     geom.strokefont.strokes(label, .{ .at = .{ .x = t.at.x0, .y = y }, .size = size }, &ctx, struct {
@@ -308,8 +309,8 @@ fn fits(area_w: f64, area_h: f64, w: f64, h: f64, g: f64) struct { cols: usize, 
 /// the bleed round the outside, and for a cutter room for its marks.
 pub fn usable(imp: Imposition) Box {
     const size = imp.size();
-    var inset = imp.media.margin + imp.bleed;
-    if (imp.method == .cutter) inset = @max(inset, imp.media.margin + mark_clear + mark_size);
+    var inset = measure.mmOf(imp.media.margin) + measure.mmOf(imp.bleed);
+    if (imp.method == .cutter) inset = @max(inset, measure.mmOf(imp.media.margin) + mark_clear + mark_size);
     return .{ .x0 = inset, .y0 = inset, .x1 = size.x - inset, .y1 = size.y - inset };
 }
 
@@ -362,7 +363,7 @@ pub fn layout(a: Allocator, imp: Imposition, pieces: []const Piece) Allocator.Er
                 .cells = cells,
                 .backs = try backs(a, imp, cells),
                 .lines = try lines(a, imp, cells, grid),
-                .marks = if (imp.method == .cutter) try regMarks(a, grid, imp.bleed) else &.{},
+                .marks = if (imp.method == .cutter) try regMarks(a, grid, measure.mmOf(imp.bleed)) else &.{},
                 .grid = grid,
             });
             k += n;
@@ -419,36 +420,36 @@ fn lines(a: Allocator, imp: Imposition, cells: []const Cell, grid: Box) Allocato
                 try addUnique(a, &ys, c.box.y0);
                 try addUnique(a, &ys, c.box.y1);
             }
-            const lo_y = grid.y0 - imp.bleed - gap;
-            const hi_y = grid.y1 + imp.bleed + gap;
+            const lo_y = grid.y0 - measure.mmOf(imp.bleed) - gap;
+            const hi_y = grid.y1 + measure.mmOf(imp.bleed) + gap;
             for (xs.items) |x| {
-                if (lo_y > m) try out.append(a, .{ .p0 = .{ .x = x, .y = m }, .p1 = .{ .x = x, .y = lo_y } });
-                if (hi_y < size.y - m) try out.append(a, .{ .p0 = .{ .x = x, .y = hi_y }, .p1 = .{ .x = x, .y = size.y - m } });
+                if (lo_y > measure.mmOf(m)) try out.append(a, .{ .p0 = .{ .x = x, .y = measure.mmOf(m) }, .p1 = .{ .x = x, .y = lo_y } });
+                if (hi_y < size.y - measure.mmOf(m)) try out.append(a, .{ .p0 = .{ .x = x, .y = hi_y }, .p1 = .{ .x = x, .y = size.y - measure.mmOf(m) } });
             }
-            const lo_x = grid.x0 - imp.bleed - gap;
-            const hi_x = grid.x1 + imp.bleed + gap;
+            const lo_x = grid.x0 - measure.mmOf(imp.bleed) - gap;
+            const hi_x = grid.x1 + measure.mmOf(imp.bleed) + gap;
             for (ys.items) |y| {
-                if (lo_x > m) try out.append(a, .{ .p0 = .{ .x = m, .y = y }, .p1 = .{ .x = lo_x, .y = y } });
-                if (hi_x < size.x - m) try out.append(a, .{ .p0 = .{ .x = hi_x, .y = y }, .p1 = .{ .x = size.x - m, .y = y } });
+                if (lo_x > measure.mmOf(m)) try out.append(a, .{ .p0 = .{ .x = measure.mmOf(m), .y = y }, .p1 = .{ .x = lo_x, .y = y } });
+                if (hi_x < size.x - measure.mmOf(m)) try out.append(a, .{ .p0 = .{ .x = hi_x, .y = y }, .p1 = .{ .x = size.x - measure.mmOf(m), .y = y } });
             }
         },
         .scissors => {
             // At each corner, each edge's line carried out past the bleed
             // across the lane to the next piece's bleed (or 5 mm out past
             // the grid, within the printable area).
-            const lane_end = imp.gutterFor() - imp.bleed - gap;
+            const lane_end = imp.gutterFor() - measure.mmOf(imp.bleed) - gap;
             for (cells) |c| {
                 const b = c.box;
-                const d0 = imp.bleed + gap;
+                const d0 = measure.mmOf(imp.bleed) + gap;
                 inline for (.{ b.x0, b.x1 }) |x| {
-                    const up_len = if (b.y1 >= grid.y1 - 1e-9) @min(5, size.y - m - b.y1) else lane_end;
-                    const dn_len = if (b.y0 <= grid.y0 + 1e-9) @min(5, b.y0 - m) else lane_end;
+                    const up_len = if (b.y1 >= grid.y1 - 1e-9) @min(5, size.y - measure.mmOf(m) - b.y1) else lane_end;
+                    const dn_len = if (b.y0 <= grid.y0 + 1e-9) @min(5, b.y0 - measure.mmOf(m)) else lane_end;
                     if (up_len > d0) try out.append(a, .{ .p0 = .{ .x = x, .y = b.y1 + d0 }, .p1 = .{ .x = x, .y = b.y1 + up_len } });
                     if (dn_len > d0) try out.append(a, .{ .p0 = .{ .x = x, .y = b.y0 - d0 }, .p1 = .{ .x = x, .y = b.y0 - dn_len } });
                 }
                 inline for (.{ b.y0, b.y1 }) |y| {
-                    const rt_len = if (b.x1 >= grid.x1 - 1e-9) @min(5, size.x - m - b.x1) else lane_end;
-                    const lf_len = if (b.x0 <= grid.x0 + 1e-9) @min(5, b.x0 - m) else lane_end;
+                    const rt_len = if (b.x1 >= grid.x1 - 1e-9) @min(5, size.x - measure.mmOf(m) - b.x1) else lane_end;
+                    const lf_len = if (b.x0 <= grid.x0 + 1e-9) @min(5, b.x0 - measure.mmOf(m)) else lane_end;
                     if (rt_len > d0) try out.append(a, .{ .p0 = .{ .x = b.x1 + d0, .y = y }, .p1 = .{ .x = b.x1 + rt_len, .y = y } });
                     if (lf_len > d0) try out.append(a, .{ .p0 = .{ .x = b.x0 - d0, .y = y }, .p1 = .{ .x = b.x0 - lf_len, .y = y } });
                 }
@@ -585,7 +586,7 @@ test "imposition: a 500 mm board tiled on Letter, split at its folds first" {
     const a = arena.allocator();
     // Whole: 3 across, 2 down (205.9 less 10 overlap: 195.9 a step
     // across; 269.4 less 10 down).
-    const whole = try tilePanels(a, .{ .bleed = 0, .turn = false }, &.{.{ .w = 500, .h = 500, .leaves = &.{} }});
+    const whole = try tilePanels(a, .{ .bleed = measure.mm(0), .turn = false }, &.{.{ .w = 500, .h = 500, .leaves = &.{} }});
     try testing.expectEqual(6, whole.sheets.len);
     const t0 = whole.sheets[0].tile.?;
     try testing.expectEqual(3, t0.cols);
@@ -595,17 +596,17 @@ test "imposition: a 500 mm board tiled on Letter, split at its folds first" {
     try testing.expectApproxEqAbs(500.0 / 3.0, t8.print.width(), 1e-9);
     try testing.expectApproxEqAbs(0, t8.print.y0, 1e-9);
     // Every tile inside the usable area.
-    const area = usable(.{ .bleed = 0 });
+    const area = usable(.{ .bleed = measure.mm(0) });
     for (whole.sheets) |sh| try testing.expect(sh.tile.?.at.x0 >= area.x0 - 1e-9 and sh.tile.?.at.x1 <= area.x1 + 1e-9 and sh.tile.?.at.y0 >= area.y0 - 1e-9 and sh.tile.?.at.y1 <= area.y1 + 1e-9);
     // Quad-folded with a 4 mm gap: four leaves of 248, each 2 x 1 or
     // 1 x 2: two tiles a leaf, eight in all.
     const leaves = try model.leavesOf(a, try model.Fold.preset(a, .quad, 500, 500, 4), 500, 500);
     try testing.expectEqual(4, leaves.len);
     try testing.expectApproxEqAbs(248, leaves[0].width(), 1e-9);
-    const quad = try tilePanels(a, .{ .bleed = 0 }, &.{.{ .w = 500, .h = 500, .leaves = leaves }});
+    const quad = try tilePanels(a, .{ .bleed = measure.mm(0) }, &.{.{ .w = 500, .h = 500, .leaves = leaves }});
     try testing.expectEqual(8, quad.sheets.len);
     // A butt join: no overlap, the same count or fewer.
-    const butt = try tilePanels(a, .{ .bleed = 0, .join = .butt, .turn = false }, &.{.{ .w = 500, .h = 500, .leaves = &.{} }});
+    const butt = try tilePanels(a, .{ .bleed = measure.mm(0), .join = .butt, .turn = false }, &.{.{ .w = 500, .h = 500, .leaves = &.{} }});
     try testing.expectEqual(6, butt.sheets.len);
     try testing.expectApproxEqAbs(500.0 / 3.0, butt.sheets[0].tile.?.print.width(), 1e-9);
 }
@@ -614,7 +615,7 @@ test "a booklet: saddle-stitched pages paired for the fold, padded, creep toward
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var imp: Imposition = .{ .media = .{ .name = "A4", .w = 210, .h = 297, .margin = 0 }, .landscape = true, .paper = 0.1 };
+    var imp: Imposition = .{ .media = .{ .name = "A4", .w = measure.mm(210), .h = measure.mm(297), .margin = measure.mm(0) }, .landscape = true, .paper = measure.mm(0.1) };
     // Ten A5 pages: twelve with two blanks, three sheets.
     const sheets = (try booklet(a, imp, 148, 210, 10)).?;
     try std.testing.expectEqual(3, sheets.len);

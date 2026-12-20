@@ -159,9 +159,9 @@ fn ruleFields(comptime label: []const u8, rule: *layout.model.ParagraphRule, n: 
             } else if (choice <= pens.len) {
                 rule.pen = doc.state.model.refFor(layout.model.StrokeStyle, pens[choice - 1].id);
             } else if (choice == pens.len + 1) {
-                rule.pen = doc.state.model.refFor(layout.model.StrokeStyle, app.act(.addStrokeStyle, .{ "Rule", layout.figure.Stroke{ .color = black, .width = 0.5 * pt } }) catch return false);
+                rule.pen = doc.state.model.refFor(layout.model.StrokeStyle, app.act(.addStrokeStyle, .{ "Rule", layout.figure.Stroke{ .color = black, .width = layout.model.measure.mm(0.5 * pt) } }) catch return false);
             } else {
-                rule.pen = doc.state.model.refFor(layout.model.StrokeStyle, app.act(.addStrokeStyle, .{ "Dashed rule", layout.figure.Stroke{ .color = black, .width = 0.5 * pt, .dash = &.{ 2, 1 } } }) catch return false);
+                rule.pen = doc.state.model.refFor(layout.model.StrokeStyle, app.act(.addStrokeStyle, .{ "Dashed rule", layout.figure.Stroke{ .color = black, .width = layout.model.measure.mm(0.5 * pt), .dash = &.{ 2, 1 } } }) catch return false);
             }
             changed = true;
         }

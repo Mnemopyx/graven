@@ -139,9 +139,9 @@ pub fn prototypeSolids(id: layout.model.PrototypeId, p: layout.model.TilePrototy
     const m = &doc.state.model;
     // In 3D, a tile with no 3D reference stands this high (0: flat).
     app.heading("In 3D", .{}, 1498);
-    if (canvas_grids.numberProp("Height in 3D, mm", p.depth orelse 0, 0, 1000, 1499)) |v| {
+    if (canvas_grids.measureProp("Height in 3D, mm", p.depth orelse layout.model.measure.mm(0), 0, 1000, 1499)) |v| {
         var np = p.spec(dvui.currentWindow().arena()) catch return;
-        np.depth = if (v > 0) v else null;
+        np.depth = if (layout.model.measure.mmOf(v) > 0) v else null;
         app.actM(app.mergeKey(.{ "proto depth", id }), .setPrototype, .{ id, np }) catch {};
     }
     app.endSection();

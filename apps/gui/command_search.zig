@@ -112,6 +112,12 @@ fn onScreen() []const Command {
         if (std.mem.indexOfScalar(u8, label, '{') != null) continue;
         out.append(a, .{ .action = act, .label = label, .tag = b.id, .arg = b.arg }) catch break;
     }
+    // The options of the strips whose keys are on screen, closed or open.
+    for (ribbon_pane.stripOptions(a)) |o| {
+        const e = elements.find(o.tag) orelse continue;
+        const act = keymap.R.actionByName(e.action orelse e.id) orelse continue;
+        out.append(a, .{ .action = act, .label = o.label, .tag = o.tag, .arg = o.arg }) catch break;
+    }
     return out.items;
 }
 

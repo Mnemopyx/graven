@@ -55,10 +55,18 @@ flow = [
 plan = [
     "plan.add-an-operation", "|",
     "plan.checks.check-this-plan", "plan.checks.clear-results", "|",
-    "plan.write-files-for-this-plan",
+    "plan.write-files-for-this-plan", "|",
+    "+playback",
 ]
 
 [ribbon]
+# A plan's machine program played back in its 3D view (Mnemopyx,
+# 2026-12-20: time sequence controls on the ribbon); shown while the
+# plan holds a program. arg -1: the active view's playhead.
+playback = [
+    "program.to-start", "program.layer-back", "program.play",
+    "program.layer-on", "program.to-end", "program.speed",
+]
 # A canvas's tools.
 canvas = [
     "tool.zoom-to-context", "tool.constrain",
@@ -490,3 +498,27 @@ icon = "delete_prototype"
 
 [tile."plan.write-files-for-this-plan"]
 entypo = "save"
+
+[tile."program.to-start"]
+entypo = "controller_jump_to_start"
+arg = -1
+
+[tile."program.layer-back"]
+entypo = "controller_fast_backward"
+arg = -1
+
+[tile."program.play"]
+entypo = "controller_play"
+arg = -1
+
+[tile."program.layer-on"]
+entypo = "controller_fast_forward"
+arg = -1
+
+[tile."program.to-end"]
+entypo = "controller_next"
+arg = -1
+
+[tile."program.speed"]
+entypo = "gauge"
+arg = -1

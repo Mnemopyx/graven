@@ -31,8 +31,7 @@ pub const FillRule = enum { nonzero, evenodd };
 
 pub const Stroke = struct {
     color: art.Color,
-    /// mm.
-    width: f64,
+    width: measure.Length,
     cap: geom.stroke.Cap = .butt,
     join: geom.stroke.Join = .miter,
     miter_limit: f64 = 4,
@@ -186,7 +185,7 @@ pub const Figure = struct {
             };
             if (pb.isEmpty()) continue;
             if (p.stroke) |st| {
-                const h = st.width / 2;
+                const h = measure.mmOf(st.width) / 2;
                 pb = .{ .x0 = pb.x0 - h, .y0 = pb.y0 - h, .x1 = pb.x1 + h, .y1 = pb.y1 + h };
             }
             b = b.join(pb);
@@ -240,7 +239,7 @@ pub fn ink(a: Allocator, f: Figure, tol: f64) Allocator.Error![]const art.Shape 
                 const path: geom.stroke.Path = .{ .segments = sp.segments, .closed = sp.closed };
                 if (st.dash.len == 0) try paths.append(a, path) else try geom.stroke.dashedPath(a, path, st.dash, st.dash_offset, &paths);
             }
-            const o = try geom.stroke.strokePaths(a, paths.items, .{ .width = st.width, .cap = st.cap, .join = st.join, .miter_limit = st.miter_limit }, tol);
+            const o = try geom.stroke.strokePaths(a, paths.items, .{ .width = measure.mmOf(st.width), .cap = st.cap, .join = st.join, .miter_limit = st.miter_limit }, tol);
             if (o.wires.len > 0) try out.append(a, .{ .name = "stroke", .outline = o, .paint = .{ .fill = .{ .solid = st.color }, .pen = true } });
         }
     }
@@ -331,7 +330,7 @@ test "a stroked open line's ink is its stroke; a filled one closes" {
     const f: Figure = .{ .paths = &.{.{
         .subpaths = &.{.{ .segments = &segs }},
         .fill = art.Color.hex("#cccccc"),
-        .stroke = .{ .color = art.Color.hex("#000000"), .width = 2, .cap = .square },
+        .stroke = .{ .color = art.Color.hex("#000000"), .width = measure.mm(2), .cap = .square },
     }} };
     const shapes = try ink(a, f, 1e-3);
     try std.testing.expectEqual(2, shapes.len);

@@ -207,8 +207,8 @@ pub fn drawPanelEdit(area: dvui.Rect.Physical) void {
     const st = doc.state.model.gridsIn(t.parent)[t.grid].stamps.items[t.stamp];
     const sh = doc.state.model.gridShape(t.parent, t.grid);
     if (sh.fill and (cols != 1 or rows != 1)) return;
-    const w = st.w + @as(f64, @floatFromInt(cols - 1)) * sh.stepX();
-    const h = st.h + @as(f64, @floatFromInt(rows - 1)) * sh.stepY();
+    const w = layout.model.measure.mmOf(st.w) + @as(f64, @floatFromInt(cols - 1)) * sh.stepX();
+    const h = layout.model.measure.mmOf(st.h) + @as(f64, @floatFromInt(rows - 1)) * sh.stepY();
     const p = doc.state.model.gridPoint(t.parent, t.grid, @as(f64, @floatFromInt(c0)) + @as(f64, @floatFromInt(cols - 1)) / 2, @as(f64, @floatFromInt(r0)) + @as(f64, @floatFromInt(rows - 1)) / 2);
     const cx = p.x + st.offset.x;
     const cy = p.y + st.offset.y;

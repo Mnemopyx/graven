@@ -99,7 +99,7 @@ pub fn current(pm: PlacedModel) PlacedModel {
 
 /// Whether worksheet point `p` is on placed model `pm`'s footprint.
 fn onFoot(pm: PlacedModel, p: geom.Point) bool {
-    const r = -pm.turn * std.math.pi / 180.0;
+    const r = -layout.model.measure.degOf(pm.turn) * std.math.pi / 180.0;
     const dx = p.x - doc.state.model.posOf(pm).x;
     const dy = p.y - doc.state.model.posOf(pm).y;
     const lx = dx * @cos(r) - dy * @sin(r);
@@ -134,7 +134,7 @@ pub fn drawModels(area: dvui.Rect.Physical, space: usize, layer: ObjectId) void 
             if (pm.foot[0] > 0) canvas_tracks.marchingBox(area, pm.bounds(doc.state.model.posOf(pm)), app.colors.select.opacity(0.5), dvui.windowNaturalScale());
             continue;
         };
-        manufacture_view.drawMeshTop(area, t.mesh, doc.state.model.posOf(pm), pm.turn, ref.colour);
+        manufacture_view.drawMeshTop(area, t.mesh, doc.state.model.posOf(pm), layout.model.measure.degOf(pm.turn), ref.colour);
         const sel = switch (doc.state.context) {
             .placed_model => |id| id == pm.id,
             else => false,
@@ -233,7 +233,7 @@ pub fn properties(id: ObjectId) void {
         at.y = v;
         changed = true;
     }
-    if (canvas_grids.numberProp("Turn, °", pm.turn, -360, 360, 6)) |v| {
+    if (canvas_grids.measureProp("Turn, °", pm.turn, -360, 360, 6)) |v| {
         next.turn = v;
         changed = true;
     }

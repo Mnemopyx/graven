@@ -293,7 +293,7 @@ pub fn skStrokeAt(s: *const skl.Sketch) void {
 /// current.
 pub fn newStrokeStyle() void {
     const m = &doc.state.model;
-    var stroke: layout.figure.Stroke = .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = 0.3, .cap = .round, .join = .round };
+    var stroke: layout.figure.Stroke = .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = layout.model.measure.mm(0.3), .cap = .round, .join = .round };
     if (m.currentStroke()) |id| stroke = m.stroke_styles.items[m.strokeStyleIndex(id).?].stroke;
     var buf: [32]u8 = undefined;
     const name = std.fmt.bufPrint(&buf, "Pen {d}", .{m.stroke_styles.items.len + 1}) catch "Pen";

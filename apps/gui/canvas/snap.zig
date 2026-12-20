@@ -300,7 +300,7 @@ pub fn drawSnapGuides(area: dvui.Rect.Physical) void {
     switch (snap_guide.extra) {
         .none => {},
         .line => |l| {
-            const g: layout.model.Guide = .{ .angle = std.math.atan2(l.dir.y, l.dir.x) * 180 / std.math.pi };
+            const g: layout.model.Guide = .{ .angle = layout.model.measure.deg(std.math.atan2(l.dir.y, l.dir.x) * 180 / std.math.pi) };
             if (g.clip(l.at, canvas_tracks.guideClipBox(area, doc.shown_space))) |seg| construction_style.line(&.{ doc.state.view.toPx(area, seg[0]), doc.state.view.toPx(area, seg[1]) }, ink, 1.5 * t);
         },
         .point => |p| construction_style.point(doc.state.view.toPx(area, p), ink, 5),

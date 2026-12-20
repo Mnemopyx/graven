@@ -1217,7 +1217,7 @@ fn drawContactSheets(area: dvui.Rect.Physical, plan: manufacture.Plan, parts: an
                 drawSheetSide(area, &side, .{ .x = x, .y = y });
                 // The printable area, faintly.
                 const mg = im.imp.media.margin;
-                canvas_tracks.guideBox(area, .{ .x0 = x + mg, .y0 = y + mg, .x1 = x + size.x - mg, .y1 = y + size.y - mg }, app.colors.construction.opacity(0.35), px);
+                canvas_tracks.guideBox(area, .{ .x0 = x + layout.model.measure.mmOf(mg), .y0 = y + layout.model.measure.mmOf(mg), .x1 = x + size.x - layout.model.measure.mmOf(mg), .y1 = y + size.y - layout.model.measure.mmOf(mg) }, app.colors.construction.opacity(0.35), px);
                 for (im.sheets[si].marks) |mk| {
                     const c = doc.state.view.toPx(area, .{ .x = x + mk.x, .y = y + mk.y });
                     const rad: f32 = @floatCast(layout.impose.mark_size / 2 * doc.state.view.ppm);

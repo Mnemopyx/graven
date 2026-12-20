@@ -139,6 +139,103 @@ const Worker = struct {
     }
 };
 
+
+// A generated module: `chain(x)` applies `n` transforms in turn, each
+// x*k+1, every `host_every`-th one a call of the host's transform.
+// Encoded here at run time, as a formula's chain would be.
+fn leb(out: *std.ArrayList(u8), a: std.mem.Allocator, v: u32) !void {
+    var x = v;
+    while (true) {
+        const byte: u8 = @truncate(x & 0x7f);
+        x >>= 7;
+        if (x == 0) {
+            try out.append(a, byte);
+            return;
+        }
+        try out.append(a, byte | 0x80);
+    }
+}
+
+fn section(out: *std.ArrayList(u8), a: std.mem.Allocator, id: u8, body: []const u8) !void {
+    try out.append(a, id);
+    try leb(out, a, @intCast(body.len));
+    try out.appendSlice(a, body);
+}
+
+fn genChain(a: std.mem.Allocator, n: u32, host_every: u32) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    try out.appendSlice(a, &.{ 0, 'a', 's', 'm', 1, 0, 0, 0 });
+    // Type 0: (f64) -> f64.
+    try section(&out, a, 1, &.{ 1, 0x60, 1, 0x7c, 1, 0x7c });
+    // Import bench.host: type 0.
+    try section(&out, a, 2, &.{ 1, 5, 'b', 'e', 'n', 'c', 'h', 4, 'h', 'o', 's', 't', 0, 0 });
+    // One function, type 0.
+    try section(&out, a, 3, &.{ 1, 0 });
+    // Export "chain" = function 1.
+    try section(&out, a, 7, &.{ 1, 5, 'c', 'h', 'a', 'i', 'n', 0, 1 });
+    // Its body.
+    var body: std.ArrayList(u8) = .empty;
+    try body.append(a, 0); // no locals
+    try body.appendSlice(a, &.{ 0x20, 0 }); // local.get 0
+    for (0..n) |i| {
+        const k: f64 = 1.0 + @as(f64, @floatFromInt(i % 7)) * 0.001;
+        try body.append(a, 0x44); // f64.const
+        try body.appendSlice(a, std.mem.asBytes(&k));
+        try body.append(a, 0xa2); // f64.mul
+        const one: f64 = 1;
+        try body.append(a, 0x44);
+        try body.appendSlice(a, std.mem.asBytes(&one));
+        try body.append(a, 0xa0); // f64.add
+        if (host_every != 0 and i % host_every == 0) try body.appendSlice(a, &.{ 0x10, 0 }); // call host
+    }
+    try body.append(a, 0x0b);
+    var code: std.ArrayList(u8) = .empty;
+    try code.append(a, 1);
+    try leb(&code, a, @intCast(body.items.len));
+    try code.appendSlice(a, body.items);
+    try section(&out, a, 10, code.items);
+    return out.items;
+}
+
+/// Build `chain` of `n` transforms, load, instantiate, first call (the
+/// JIT compiles then); then the steady per-call time. Microseconds.
+fn chainTimes(mode: c.RunningMode, n: u32, host_every: u32) !struct { gen: f64, load: f64, inst: f64, first: f64, call_ns: f64 } {
+    const a = std.heap.page_allocator;
+    var err: [256]u8 = undefined;
+    const t0 = now();
+    const bytes = try genChain(a, n, host_every);
+    const t1 = now();
+    const module = c.wasm_runtime_load(bytes.ptr, @intCast(bytes.len), &err, err.len) orelse {
+        std.debug.print("load: {s}\n", .{std.mem.sliceTo(&err, 0)});
+        return error.Load;
+    };
+    const inst = c.wasm_runtime_instantiate(module, 16 * 1024, 0, &err, err.len) orelse return error.Load;
+    if (!c.wasm_runtime_set_running_mode(inst, mode)) return error.Mode;
+    const env = c.wasm_runtime_create_exec_env(inst, 16 * 1024) orelse return error.Wamr;
+    const f = c.wasm_runtime_lookup_function(inst, "chain") orelse return error.Missing;
+    const t2 = now();
+    var argv: [2]u32 = @bitCast(@as(f64, 1));
+    if (!c.wasm_runtime_call_wasm(env, f, 2, &argv)) @panic("trap");
+    const t3 = now();
+    const W = struct { env: c.wasm_exec_env_t, f: c.wasm_function_inst_t };
+    const calls: usize = if (n >= 1000) 20_000 else 200_000;
+    const steady = best(calls, W{ .env = env, .f = f }, struct {
+        fn g(w: W, i: usize) void {
+            var av: [2]u32 = @bitCast(@as(f64, @floatFromInt(i)));
+            if (!c.wasm_runtime_call_wasm(w.env, w.f, 2, &av)) @panic("trap");
+            sink += @as(f64, @bitCast(av));
+        }
+    }.g);
+    const ta = now();
+    c.wasm_runtime_destroy_exec_env(env);
+    c.wasm_runtime_deinstantiate(inst);
+    c.wasm_runtime_unload(module);
+    _ = ta;
+    const us = 1000.0;
+    // Load and instantiate measured together (t1..t2).
+    return .{ .gen = @as(f64, @floatFromInt(t1 - t0)) / us, .load = @as(f64, @floatFromInt(t2 - t1)) / us, .inst = 0, .first = @as(f64, @floatFromInt(t3 - t2)) / us, .call_ns = steady };
+}
+
 pub fn main() !void {
     var args = std.mem.zeroes(c.RuntimeInitArgs);
     args.mem_alloc_type = c.Alloc_With_System_Allocator;
@@ -226,6 +323,21 @@ pub fn main() !void {
         fwake(&k.req, 1);
         th.join();
         std.debug.print("  rendezvous, {s}: post, Wasm on another thread, host delivers   {d:8.1}\n", .{ if (spin) "spinning" else "parked", tr });
+        }
+    }
+    std.debug.print("\nA generated chain of n transforms (x*k+1, every 10th a host call): build it, load and instantiate, first call (JIT), then per call\n", .{});
+    for ([_]c.RunningMode{ c.Mode_Interp, c.Mode_Fast_JIT }) |mode| {
+        if (mode == c.Mode_Fast_JIT and !jit) continue;
+        std.debug.print("  {s}\n", .{if (mode == c.Mode_Fast_JIT) "Fast JIT" else "interpreter"});
+        for ([_]u32{ 1, 10, 100, 1000 }) |len| {
+            var bt: @TypeOf(try chainTimes(mode, len, 10)) = undefined;
+            var first = true;
+            for (0..5) |_| {
+                const t = try chainTimes(mode, len, 10);
+                if (first or t.gen + t.load + t.first < bt.gen + bt.load + bt.first) bt = t;
+                first = false;
+            }
+            std.debug.print("    n {d:5}: build {d:7.1} us, load+instantiate {d:7.1} us, first call {d:8.1} us, then {d:9.1} ns a call\n", .{ len, bt.gen, bt.load, bt.first, bt.call_ns });
         }
     }
     std.debug.print("\n(sink {d})\n", .{sink});

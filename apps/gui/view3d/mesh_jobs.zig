@@ -569,7 +569,7 @@ fn startMeshJob(src: MeshSource, tolerance: f64) void {
                     .x = doc.state.model.posOf(pm).x,
                     .y = doc.state.model.posOf(pm).y,
                     .z = 0,
-                    .turn = pm.turn,
+                    .turn = layout.model.measure.degOf(pm.turn),
                 }) catch continue;
                 const cur = placed_models.current(pm.*);
                 if (cur.foot[0] > 0) b = b.join(cur.bounds(doc.state.model.posOf(cur)));

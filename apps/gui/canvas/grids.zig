@@ -464,11 +464,11 @@ pub fn gridProperties(pi: Parent, gi: usize) !void {
             }
         }
         if (st.role != .legend) try stampShape(pi, gi, si, st.*, n + 10);
-        if (numberProp("Width, mm", st.w, 0.1, 1000, n + 4)) |v| {
+        if (measureProp("Width, mm", st.w, 0.1, 1000, n + 4)) |v| {
             next.w = v;
             st_changed = true;
         }
-        if (numberProp("Height, mm", st.h, 0.1, 1000, n + 5)) |v| {
+        if (measureProp("Height, mm", st.h, 0.1, 1000, n + 5)) |v| {
             next.h = v;
             st_changed = true;
         }

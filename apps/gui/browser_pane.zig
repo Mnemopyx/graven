@@ -437,7 +437,7 @@ pub fn tableLayoutProps(t: *layout.model.TileTable, n: usize) bool {
             changed = true;
         } else app.tell("Columns: widths in mm, or auto (or 2* for two shares of what is left), separated by commas. ");
     }
-    if (canvas_grids.numberProp("Padding, mm", t.padding, 0, 100, n + 1)) |v| {
+    if (canvas_grids.measureProp("Padding, mm", t.padding, 0, 100, n + 1)) |v| {
         t.padding = v;
         changed = true;
     }
@@ -456,7 +456,7 @@ pub fn tableLayoutProps(t: *layout.model.TileTable, n: usize) bool {
 /// else a new hairline one.
 pub fn tablePen() layout.model.ObjectId {
     if (doc.state.model.stroke_styles.items.len > 0) return doc.state.model.stroke_styles.items[0].id;
-    return app.act(.addStrokeStyle, .{ "Table rule", layout.figure.Stroke{ .color = .{ .r = 0x1d, .g = 0x1d, .b = 0x1b }, .width = 0.25 } }) catch .none;
+    return app.act(.addStrokeStyle, .{ "Table rule", layout.figure.Stroke{ .color = .{ .r = 0x1d, .g = 0x1d, .b = 0x1b }, .width = layout.model.measure.mm(0.25) } }) catch .none;
 }
 
 /// A table on a workspace or panel (plan 4): where it sits, its sheet
@@ -484,7 +484,7 @@ pub fn canvasTableProperties(parent: Parent, id: layout.model.ObjectId) void {
         origin.y = v;
         changed = true;
     }
-    if (canvas_grids.numberProp("Width, mm", t.width, 1, 100000, 4)) |v| {
+    if (canvas_grids.measureProp("Width, mm", t.width, 1, 100000, 4)) |v| {
         next.width = v;
         changed = true;
     }

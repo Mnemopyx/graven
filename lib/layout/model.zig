@@ -261,11 +261,11 @@ pub const ConnectorStyle = struct {
     start: ConnectorEnd = .arrow,
     end: ConnectorEnd = .none,
     /// The marks' length (an arrow's), mm.
-    size: f64 = 1.2,
+    size: measure.Length = measure.mm(1.2),
     /// A Dubins path's bend radius and straight leads, mm: where a new
     /// connection starts; each may then change its own.
-    radius: f64 = 2,
-    lead: f64 = 1,
+    radius: measure.Length = measure.mm(2),
+    lead: measure.Length = measure.mm(1),
 
     pub const named_on_core = true;
 };
@@ -654,7 +654,7 @@ pub const TileTable = struct {
     pen: space_list_.RefOf(StrokeStyle) = .{},
     rules: TableRules = .{},
     /// Between a cell's edge and its text, mm.
-    padding: f64 = 0.8,
+    padding: measure.Length = measure.mm(0.8),
 };
 
 /// The cells of a sheet a canvas table mirrors (plan 4): visible columns
@@ -682,7 +682,7 @@ pub const CanvasTable = struct {
     /// they were read and written back (docs/data-model.md,
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
-    width: f64 = 100,
+    width: measure.Length = measure.mm(100),
     /// Columns (missing ones share what is left), each row's height (0 or
     /// missing: as tall as its text), rules, pen and padding.
     table: TileTable,
@@ -819,7 +819,7 @@ pub const TilePrototype = struct {
     /// Its tiles' height in 3D views where they carry no 3D reference, mm:
     /// each tile's outline extruded that far up from its panel, its text on
     /// top (the owner, 2026-12-03). Null: drawn flat on the panel.
-    depth: ?f64 = null,
+    depth: ?measure.Length = null,
     /// What happens to one of its tiles that lands at the start of a
     /// segment after a soft break: kept (blanks, like a keyboard's gaps), or
     /// dropped (a space between words).
@@ -1129,7 +1129,7 @@ pub const FlowTable = struct {
     columns: []const TableColumn = &.{},
     rules: TableRules = .{ .frame = true, .header = true, .rows = true, .columns = true },
     pen: space_list_.RefOf(StrokeStyle) = .{},
-    padding: f64 = 1,
+    padding: measure.Length = measure.mm(1),
     /// Its columns' alignments in turn; missing: start.
     alignments: []const Align = &.{},
 
@@ -1726,7 +1726,7 @@ pub const TileRegion = struct {
     /// is placed as it would be unturned, then turned whole, its baseline
     /// and what stands on it (a dial's label along its tangent). 0 for a
     /// region, whose tracks run `direction`'s way.
-    turn: f64 = 0,
+    turn: measure.Angle = measure.deg(0),
     /// Its transform (the owner, 2026-11-29: track rotation): rotate, skew,
     /// scale about its pivot, after it is placed as made (and after
     /// `turn`); its content is set as unturned, then mapped whole.
@@ -2026,9 +2026,9 @@ pub const TileRegion = struct {
     /// about its origin, then its transform about its pivot, then its
     /// shift. Null when it has none.
     pub fn matrix(r: TileRegion, origin: geom.Point) ?geom.Affine {
-        if (r.turn == 0 and r.xf.isIdentity() and r.shift.x == 0 and r.shift.y == 0) return null;
+        if (measure.degOf(r.turn) == 0 and r.xf.isIdentity() and r.shift.x == 0 and r.shift.y == 0) return null;
         var m: geom.Affine = .identity;
-        if (r.turn != 0) m = (geom.Transform{ .rotate = std.math.degreesToRadians(r.turn) }).about(origin);
+        if (measure.degOf(r.turn) != 0) m = (geom.Transform{ .rotate = std.math.degreesToRadians(measure.degOf(r.turn)) }).about(origin);
         if (!r.xf.isIdentity()) m = m.then(r.xf.about(m.apply(r.pivotAt(origin))));
         return m.then(geom.Affine.translate(r.shift.x, r.shift.y));
     }
@@ -2292,14 +2292,14 @@ pub const Guide = struct {
     /// A point it passes through, mm in the space, is its position
     /// (`Model.placeOf`).
     /// Its direction, degrees anticlockwise from the x axis, in [0, 180).
-    angle: f64,
+    angle: measure.Angle,
     lock: GuideLock = .free,
 
 
         pub const named_on_core = true;
     /// Its unit direction.
     pub fn dir(g: Guide) geom.Point {
-        const r = g.angle * std.math.pi / 180;
+        const r = measure.degOf(g.angle) * std.math.pi / 180;
         return .{ .x = @cos(r), .y = @sin(r) };
     }
 
@@ -2487,12 +2487,12 @@ pub const SketchDial = struct {
     col: usize = 0,
     style: space_list_.RefOf(TextStyle),
     /// Each label's track: its line pitch and length, mm.
-    pitch: f64,
-    length: f64,
+    pitch: measure.Length,
+    length: measure.Length,
     /// Upright (every label's baseline level), else along the dial's
     /// tangent, tops outward, turned on by `offset` degrees.
     upright: bool = true,
-    offset: f64 = 0,
+    offset: measure.Angle = measure.deg(0),
 };
 
 /// A list item by pointer: `it` (a pointer to an item), or, for a list
@@ -2883,7 +2883,7 @@ pub const PlacedModel = struct {
     /// (Its position, `Model.placeOf`:) Where the centre of its footprint (seen from above) stands, mm in
     /// the space; it stands on the space's plane.
     /// How far it is turned about the up axis, degrees counter-clockwise.
-    turn: f64 = 0,
+    turn: measure.Angle = measure.deg(0),
     /// Its footprint's size unturned (x, y), mm, as its file was last
     /// read: only for its extent (`bounds`), which a Graven that does not
     /// know this kind draws; 0 before it was read.
@@ -2892,7 +2892,7 @@ pub const PlacedModel = struct {
 
     /// Its footprint's box in the space, turned.
     pub fn bounds(p: PlacedModel, at: geom.Point) geom.Box {
-        const r = p.turn * std.math.pi / 180.0;
+        const r = measure.degOf(p.turn) * std.math.pi / 180.0;
         const c = @abs(@cos(r));
         const s = @abs(@sin(r));
         const hw = (p.foot[0] * c + p.foot[1] * s) / 2;
@@ -2930,7 +2930,7 @@ pub const Projection = struct {
     /// first_hit: the pocket's depth from where it meets the first shell
     /// (null: through that first piece); follow: how far from the contact
     /// patch along the surface's normal (needed).
-    depth: ?f64 = null,
+    depth: ?measure.Length = null,
     /// follow: built out from the surface instead of pocketed.
     raise: bool = false,
     /// through: the objects it passes through (empty: every one).
@@ -3035,8 +3035,8 @@ pub const Image = struct {
     unknown_fields: []const KeptField = &.{},
     /// (Its position, `Model.placeOf`:) Its bottom-left corner, mm in the space.
     /// Its size, mm.
-    w: f64,
-    h: f64,
+    w: measure.Length,
+    h: measure.Length,
     /// Its object origin on its box.
     holds: OriginPoint = .{},
     /// Its pixels.
@@ -3060,12 +3060,12 @@ pub const Image = struct {
 
     /// Its box, at `at` (its position).
     pub fn box(i: Image, at: geom.Point) geom.Box {
-        return .{ .x0 = at.x, .y0 = at.y, .x1 = at.x + i.w, .y1 = at.y + i.h };
+        return .{ .x0 = at.x, .y0 = at.y, .x1 = at.x + measure.mmOf(i.w), .y1 = at.y + measure.mmOf(i.h) };
     }
 
     /// Its effective resolution, pixels per inch across.
     pub fn dpi(i: Image) f64 {
-        return @as(f64, @floatFromInt(i.px_w)) / (i.w / 25.4);
+        return @as(f64, @floatFromInt(i.px_w)) / (measure.mmOf(i.w) / 25.4);
     }
 
         pub const named_on_core = true;
@@ -3082,7 +3082,7 @@ pub const Image = struct {
 pub const BorderKind = enum { box, dubins };
 pub const FigureBorder = struct {
     kind: BorderKind = .box,
-    radius: f64 = 3,
+    radius: measure.Length = measure.mm(3),
     path: geom.Region = .{ .wires = &.{} },
     made_w: f64 = 0,
 
@@ -3126,10 +3126,10 @@ pub const FigurePlace = struct {
     figure: space_list_.RefOf(figure_.Figure),
     /// (Its position, `Model.placeOf`:) Its ink's bottom-left corner, mm in the space.
     /// Its ink's size, mm.
-    w: f64,
-    h: f64,
+    w: measure.Length,
+    h: measure.Length,
     /// The boundary's distance outside the ink, mm.
-    margin: f64 = default_figure_margin,
+    margin: measure.Length = measure.mm(default_figure_margin),
     /// Its object origin on its boundary.
     holds: OriginPoint = .{},
     border: FigureBorder = .{},
@@ -3137,14 +3137,14 @@ pub const FigurePlace = struct {
 
     /// Its ink's box.
     pub fn inkBox(f: FigurePlace, at: geom.Point) geom.Box {
-        return .{ .x0 = at.x, .y0 = at.y, .x1 = at.x + f.w, .y1 = at.y + f.h };
+        return .{ .x0 = at.x, .y0 = at.y, .x1 = at.x + measure.mmOf(f.w), .y1 = at.y + measure.mmOf(f.h) };
     }
     /// Its boundary's box: the ink's box grown by the margin, or its
     /// wrap's bounds.
     pub fn box(f: FigurePlace, at: geom.Point) geom.Box {
-        if (f.border.fractions()) |fr| return .{ .x0 = at.x + fr.x0 * f.w, .y0 = at.y + fr.y0 * f.w, .x1 = at.x + fr.x1 * f.w, .y1 = at.y + fr.y1 * f.w };
+        if (f.border.fractions()) |fr| return .{ .x0 = at.x + fr.x0 * measure.mmOf(f.w), .y0 = at.y + fr.y0 * measure.mmOf(f.w), .x1 = at.x + fr.x1 * measure.mmOf(f.w), .y1 = at.y + fr.y1 * measure.mmOf(f.w) };
         const g = f.margin;
-        return .{ .x0 = at.x - g, .y0 = at.y - g, .x1 = at.x + f.w + g, .y1 = at.y + f.h + g };
+        return .{ .x0 = at.x - measure.mmOf(g), .y0 = at.y - measure.mmOf(g), .x1 = at.x + measure.mmOf(f.w) + measure.mmOf(g), .y1 = at.y + measure.mmOf(f.h) + measure.mmOf(g) };
     }
 
         pub const named_on_core = true;
@@ -3250,8 +3250,8 @@ pub const Stamp = struct {
     role: GridRole = .part,
     /// The box an instance on one point takes, mm. An instance spanning
     /// more points grows by the pitch for each point more.
-    w: f64,
-    h: f64,
+    w: measure.Length,
+    h: measure.Length,
     /// From the point (or the middle of the points spanned) to the box's
     /// centre, mm.
     offset: geom.Point = .{ .x = 0, .y = 0 },
@@ -5375,14 +5375,14 @@ pub const Model = struct {
         }
         if (T == CanvasTable) return .{
             .x0 = .{ .at = .ofMm(m.posOf(it).x) },
-            .x1 = .{ .at = .ofMm(m.posOf(it).x + it.width) },
+            .x1 = .{ .at = .ofMm(m.posOf(it).x + measure.mmOf(it.width)) },
             .y0 = .{ .at = .ofMm(-inf) },
             .y1 = .{ .at = .ofMm(inf) },
         };
         if (T == Guide) {
             const at = m.placeOf(it.id);
-            const c = @cos(it.angle * std.math.pi / 180.0);
-            const sn = @sin(it.angle * std.math.pi / 180.0);
+            const c = @cos(measure.degOf(it.angle) * std.math.pi / 180.0);
+            const sn = @sin(measure.degOf(it.angle) * std.math.pi / 180.0);
             const flat = @abs(sn) < 1e-12;
             const upright = @abs(c) < 1e-12;
             return .{
@@ -5541,7 +5541,7 @@ pub const Model = struct {
         try m.setName(uid, name);
         try m.tableList(parent).append(m.a(), .{
             .id = id,
-            .width = width,
+            .width = measure.mm(width),
             .table = .{ .name = "", .pen = m.refFor(StrokeStyle, pen) },
             .source = .{ .sheet = m.refFor(LegendSheet, sheet) },
             .style = m.refFor(TextStyle, style),
@@ -6874,8 +6874,8 @@ pub const Model = struct {
         try m.setName(uid, name);
         try list.append(m.a(), .{
             .id = uid,
-            .w = box.x1 - box.x0,
-            .h = box.y1 - box.y0,
+            .w = measure.mm(box.x1 - box.x0),
+            .h = measure.mm(box.y1 - box.y0),
             .px_w = px_w,
             .px_h = px_h,
             .data = try m.a().dupe(u8, data),
@@ -6895,8 +6895,8 @@ pub const Model = struct {
         const im = &list[index];
         if (im.id == .none) _ = try m.giveIds();
         try m.setPlace(im.id, at);
-        im.h = w * @as(f64, @floatFromInt(im.px_h)) / @as(f64, @floatFromInt(im.px_w));
-        im.w = w;
+        im.h = measure.mm(w * @as(f64, @floatFromInt(im.px_h)) / @as(f64, @floatFromInt(im.px_w)));
+        im.w = measure.mm(w);
         try m.putOnLayer(space, im.id, layer);
         m.revision += 1;
     }
@@ -6919,7 +6919,7 @@ pub const Model = struct {
         var deg = @mod(angle, 180);
         if (deg < 0) deg += 180;
         const uid = CoreId.fresh();
-        try list.append(m.a(), .{ .id = uid, .angle = deg });
+        try list.append(m.a(), .{ .id = uid, .angle = measure.deg(deg) });
         try m.nameItem(&list.items[list.items.len - 1], name);
         try m.setPlace(uid, at);
         m.revision += 1;
@@ -6940,9 +6940,9 @@ pub const Model = struct {
         var deg = @mod(angle, 180);
         if (deg < 0) deg += 180;
         g.angle = switch (lock) {
-            .horizontal => 0,
-            .vertical => 90,
-            else => deg,
+            .horizontal => measure.deg(0),
+            .vertical => measure.deg(90),
+            else => measure.deg(deg),
         };
         m.revision += 1;
     }
@@ -6971,8 +6971,8 @@ pub const Model = struct {
         try list.append(m.a(), .{
             .id = uid,
             .figure = m.refFor(figure_.Figure, f.id),
-            .w = w,
-            .h = w * fb.height() / fb.width(),
+            .w = measure.mm(w),
+            .h = measure.mm(w * fb.height() / fb.width()),
         });
         try m.admit(space, &list.items[list.items.len - 1].id, layer);
         m.revision += 1;
@@ -6988,16 +6988,16 @@ pub const Model = struct {
         if (!(w > 0) or !(margin >= 0)) return error.BadSize;
         if (m.spaces.items[space].layerIndex(layer) == null) return error.NoSuchLayer;
         const fp = list[index];
-        fp.h = if (fp.w > 0) w * fp.h / fp.w else fp.h;
-        fp.w = w;
+        fp.h = if (measure.mmOf(fp.w) > 0) measure.mm(w * measure.mmOf(fp.h) / measure.mmOf(fp.w)) else fp.h;
+        fp.w = measure.mm(w);
         if (fp.id == .none) _ = try m.giveIds();
         try m.setPlace(fp.id, at);
-        const remake = fp.margin != margin;
-        fp.margin = margin;
+        const remake = measure.mmOf(fp.margin) != margin;
+        fp.margin = measure.mm(margin);
         try m.putOnLayer(space, fp.id, layer);
         if (remake and fp.border.kind == .dubins) if (m.figureIndex(refId(fp.figure))) |fi| {
-            fp.border.path = try m.figureWrap(fi, fp.w, fp.margin, fp.border.radius);
-            fp.border.made_w = fp.w;
+            fp.border.path = try m.figureWrap(fi, measure.mmOf(fp.w), measure.mmOf(fp.margin), measure.mmOf(fp.border.radius));
+            fp.border.made_w = measure.mmOf(fp.w);
         };
         m.revision += 1;
     }
@@ -7024,11 +7024,11 @@ pub const Model = struct {
         if (!(radius >= 0)) return error.BadSize;
         const fp = list[index];
         fp.border.kind = kind;
-        fp.border.radius = radius;
+        fp.border.radius = measure.mm(radius);
         if (kind == .dubins) {
             const fi = m.figureIndex(refId(fp.figure)) orelse return error.NoSuchItem;
-            fp.border.path = try m.figureWrap(fi, fp.w, fp.margin, radius);
-            fp.border.made_w = fp.w;
+            fp.border.path = try m.figureWrap(fi, measure.mmOf(fp.w), measure.mmOf(fp.margin), radius);
+            fp.border.made_w = measure.mmOf(fp.w);
         }
         m.revision += 1;
     }
@@ -7039,7 +7039,7 @@ pub const Model = struct {
         if (!(radius >= 0)) return error.BadSize;
         const x = &m.panels.items[panel].art.items[index];
         x.border.kind = kind;
-        x.border.radius = radius;
+        x.border.radius = measure.mm(radius);
         if (kind == .dubins) {
             const fi = m.figureIndex(refId(x.figure)) orelse return error.NoSuchItem;
             const w = x.localBox().width();
@@ -7517,7 +7517,7 @@ pub const Model = struct {
         const lx = @sqrt(p.x[0] * p.x[0] + p.x[1] * p.x[1] + p.x[2] * p.x[2]);
         const ln = @sqrt(p.normal[0] * p.normal[0] + p.normal[1] * p.normal[1] + p.normal[2] * p.normal[2]);
         if (!(@abs(lx - 1) < 1e-6 and @abs(ln - 1) < 1e-6 and @abs(dot) < 1e-6)) return error.BadValue;
-        if (p.depth) |d| if (!(d > 0 and std.math.isFinite(d))) return error.BadValue;
+        if (p.depth) |d| if (!(measure.mmOf(d) > 0 and std.math.isFinite(measure.mmOf(d)))) return error.BadValue;
         if (p.mode == .follow and p.depth == null) return error.BadValue;
         for (p.origin) |v| if (!std.math.isFinite(v)) return error.BadValue;
     }
@@ -7539,7 +7539,7 @@ pub const Model = struct {
         const id = m.newId();
         const uid = id;
         try m.setPlace(uid, at);
-        try m.spaces.items[space].models.append(al, .{ .id = id, .reference = m.refFor(Reference3d, reference), .turn = turn, .foot = foot });
+        try m.spaces.items[space].models.append(al, .{ .id = id, .reference = m.refFor(Reference3d, reference), .turn = measure.deg(turn), .foot = foot });
         try m.nameItem(m.spaces.items[space].models.items[m.spaces.items[space].models.items.len - 1], n);
         m.revision += 1;
         return id;
@@ -7560,7 +7560,7 @@ pub const Model = struct {
     /// its footprint (its reference stays; its layer: `setPlacedModelLayer`).
     pub fn setPlacedModel(m: *Model, id: ObjectId, p: PlacedModel, at: geom.Point, name: []const u8) Error!void {
         const cur = m.placedModelPtr(id) orelse return error.NoSuchObject;
-        if (name.len == 0 or !std.math.isFinite(at.x) or !std.math.isFinite(at.y) or !std.math.isFinite(p.turn)) return error.BadValue;
+        if (name.len == 0 or !std.math.isFinite(at.x) or !std.math.isFinite(at.y) or !std.math.isFinite(measure.degOf(p.turn))) return error.BadValue;
         if (m.placedModelByName(name)) |o| if (o != id) return error.BadValue;
         var c = cur.*;
         try m.nameItem(&c, name);
@@ -7860,10 +7860,10 @@ pub const Model = struct {
         const fb = f.bounds();
         for (m.spaces.items) |sp| for (sp.figure_places.items) |fp| {
             if (refId(fp.figure) != f.id) continue;
-            if (fb.width() > 0) fp.h = fp.w * fb.height() / fb.width();
+            if (fb.width() > 0) fp.h = measure.mm(measure.mmOf(fp.w) * fb.height() / fb.width());
             if (fp.border.kind == .dubins) {
-                fp.border.path = try m.figureWrap(index, fp.w, fp.margin, fp.border.radius);
-                fp.border.made_w = fp.w;
+                fp.border.path = try m.figureWrap(index, measure.mmOf(fp.w), measure.mmOf(fp.margin), measure.mmOf(fp.border.radius));
+                fp.border.made_w = measure.mmOf(fp.w);
             }
         };
         for (m.panels.items) |p| for (p.art.items) |*x| {
@@ -7871,7 +7871,7 @@ pub const Model = struct {
             const w = x.localBox().width();
             x.shapes = try m.figureShapes(index, if (w > 0) w else 10);
             if (x.border.kind == .dubins) {
-                x.border.path = try m.figureWrap(index, x.localBox().width(), x.clearance, x.border.radius);
+                x.border.path = try m.figureWrap(index, x.localBox().width(), x.clearance, measure.mmOf(x.border.radius));
                 x.border.made_w = x.localBox().width();
             }
         };
@@ -8758,8 +8758,8 @@ pub const Model = struct {
         // A polar grid's spans do not grow the box (its steps are an angle
         // and a ring): the stamp's size, at the spanned points' middle.
         const polar = sh.polar != null or sh.fill;
-        const w = if (polar) st.w else st.w + @as(f64, @floatFromInt(inst.cols - 1)) * sh.stepX();
-        const h = if (polar) st.h else st.h + @as(f64, @floatFromInt(inst.rows - 1)) * sh.stepY();
+        const w = if (polar) measure.mmOf(st.w) else measure.mmOf(st.w) + @as(f64, @floatFromInt(inst.cols - 1)) * sh.stepX();
+        const h = if (polar) measure.mmOf(st.h) else measure.mmOf(st.h) + @as(f64, @floatFromInt(inst.rows - 1)) * sh.stepY();
         const c: geom.Point = inst.loose orelse blk: {
             const p = m.gridPoint(parent, gi, @as(f64, @floatFromInt(inst.col)) + @as(f64, @floatFromInt(inst.cols - 1)) / 2, @as(f64, @floatFromInt(inst.row)) + @as(f64, @floatFromInt(inst.rows - 1)) / 2);
             break :blk .{ .x = p.x + st.offset.x, .y = p.y + st.offset.y };
@@ -8921,7 +8921,7 @@ pub const Model = struct {
     pub fn addStamp(m: *Model, parent: Parent, gi: usize, stamp: Stamp) Error!usize {
         if (!m.hasParent(parent) or gi >= m.gridsIn(parent).len) return error.NoSuchItem;
         if (m.protoIndex(refId(stamp.prototype)) == null) return error.NoSuchPrototype;
-        if (!(stamp.w > 0 and stamp.h > 0)) return error.BadSize;
+        if (!(measure.mmOf(stamp.w) > 0 and measure.mmOf(stamp.h) > 0)) return error.BadSize;
         if (stamp.sketch.obj != null and m.sketchIndex(refId(stamp.sketch)) == null) return error.NoSuchItem;
         var st = stamp;
         st.id = m.newId();
@@ -8940,7 +8940,7 @@ pub const Model = struct {
         const g = m.gridsIn(parent)[gi];
         if (si >= g.stamps.items.len) return error.NoSuchItem;
         if (m.protoIndex(refId(stamp.prototype)) == null) return error.NoSuchPrototype;
-        if (!(stamp.w > 0 and stamp.h > 0)) return error.BadSize;
+        if (!(measure.mmOf(stamp.w) > 0 and measure.mmOf(stamp.h) > 0)) return error.BadSize;
         if (stamp.sketch.obj != null and m.sketchIndex(refId(stamp.sketch)) == null) return error.NoSuchItem;
         var st = stamp;
         st.id = g.stamps.items[si].id;
@@ -10026,15 +10026,15 @@ pub const Model = struct {
             column = try m.a().dupe(u8, sh.title(col));
         }
         const d = m.dialOf(index, object) orelse blk: {
-            try item.dials.append(m.a(), .{ .id = m.newId(), .object = object, .style = m.refFor(TextStyle, style), .pitch = pitch, .length = length });
+            try item.dials.append(m.a(), .{ .id = m.newId(), .object = object, .style = m.refFor(TextStyle, style), .pitch = measure.mm(pitch), .length = measure.mm(length) });
             break :blk item.dials.items[item.dials.items.len - 1];
         };
         d.sheet = m.refFor(LegendSheet, sheet);
         d.col = col;
         d.column = column;
         d.style = m.refFor(TextStyle, style);
-        d.pitch = pitch;
-        d.length = length;
+        d.pitch = measure.mm(pitch);
+        d.length = measure.mm(length);
         m.revision += 1;
         try m.syncDials();
         return d.id;
@@ -10046,7 +10046,7 @@ pub const Model = struct {
         if (!std.math.isFinite(offset)) return error.BadSize;
         const d = m.dialOf(index, object) orelse return error.NoSuchItem;
         d.upright = upright;
-        d.offset = offset;
+        d.offset = measure.deg(offset);
         m.revision += 1;
         try m.syncDials();
     }
@@ -10072,7 +10072,7 @@ pub const Model = struct {
         const i = k * (dl.per + 1);
         const at = sk.point(.{ .geom = mg, .role = .node, .i = i, .j = 3 }) catch return null;
         const theta = std.math.radiansToDegrees(pg.angle(sk.vars.items, i));
-        return .{ .at = at, .turn = if (d.upright) 0 else theta - 90 + d.offset };
+        return .{ .at = at, .turn = if (d.upright) 0 else theta - 90 + measure.degOf(d.offset) };
     }
 
     /// How many labels a dial has: one at each large tick (the last is
@@ -10154,8 +10154,8 @@ pub const Model = struct {
                     const t = std.math.degreesToRadians(spot.turn);
                     // Its origin, so that its band's centre, turned about
                     // it, is on the label's place.
-                    const hx = d.length / 2;
-                    const hy = -d.pitch / 2;
+                    const hx = measure.mmOf(d.length) / 2;
+                    const hy = -measure.mmOf(d.pitch) / 2;
                     const origin: geom.Point = .{ .x = c.x - (@cos(t) * hx - @sin(t) * hy), .y = c.y - (@sin(t) * hx + @cos(t) * hy) };
                     const ri = for (m.regionsIn(u.parent), 0..) |r, x| {
                         if (refId(r.dial) == d.id and r.dial_tick == k) break x;
@@ -10163,7 +10163,7 @@ pub const Model = struct {
                         if (m.styleIndex(refId(d.style)) == null) break;
                         var name_buf: [32]u8 = undefined;
                         const name = m.freshName(&name_buf, m.containerOf(u.parent), "Label");
-                        const x = try m.addTracks(u.parent, .{ .name = name, .origin = origin, .kind = .track, .style = refId(d.style), .count = 1, .length = d.length / d.pitch, .pitch = d.pitch });
+                        const x = try m.addTracks(u.parent, .{ .name = name, .origin = origin, .kind = .track, .style = refId(d.style), .count = 1, .length = measure.mmOf(d.length) / measure.mmOf(d.pitch), .pitch = measure.mmOf(d.pitch) });
                         const r = m.regionsIn(u.parent)[x];
                         r.dial = space_list_.refTo(SketchDial, d);
                         r.dial_tick = k;
@@ -10171,9 +10171,9 @@ pub const Model = struct {
                         break :blk x;
                     };
                     const r = m.regionsIn(u.parent)[ri];
-                    if (m.posOf(r).x != origin.x or m.posOf(r).y != origin.y or r.turn != spot.turn) {
+                    if (m.posOf(r).x != origin.x or m.posOf(r).y != origin.y or measure.degOf(r.turn) != spot.turn) {
                         try m.setPlace(r.id, origin);
-                        r.turn = spot.turn;
+                        r.turn = measure.deg(spot.turn);
                         m.revision += 1;
                     }
                     const fi = m.flowIndex(refId(r.flow)) orelse continue;
@@ -15100,14 +15100,14 @@ pub const Model = struct {
         for (m.spaces.items) |sp| for (sp.figure_places.items) |fp| {
             if (refId(fp.figure) != f.id) continue;
             if (was.bounds.isEmpty() or !(was.bounds.width() > 0) or now.bounds.isEmpty()) continue;
-            const k = fp.w / was.bounds.width();
+            const k = measure.mmOf(fp.w) / was.bounds.width();
             const fat = m.posOf(fp);
             try m.setPlace(fp.id, .{ .x = fat.x + (now.bounds.x0 - was.bounds.x0) * k, .y = fat.y + (now.bounds.y0 - was.bounds.y0) * k });
-            fp.w = @max(1e-6, now.bounds.width() * k);
-            fp.h = now.bounds.height() * k;
+            fp.w = measure.mm(@max(1e-6, now.bounds.width() * k));
+            fp.h = measure.mm(now.bounds.height() * k);
             if (fp.border.kind == .dubins) {
-                fp.border.path = try m.figureWrap(fi, fp.w, fp.margin, fp.border.radius);
-                fp.border.made_w = fp.w;
+                fp.border.path = try m.figureWrap(fi, measure.mmOf(fp.w), measure.mmOf(fp.margin), measure.mmOf(fp.border.radius));
+                fp.border.made_w = measure.mmOf(fp.w);
             }
         };
         m.revision += 1;
@@ -15192,7 +15192,7 @@ pub const Model = struct {
             // The line stops where each end's mark begins, so the two do
             // not overlap (a pen's cap poking past an arrow's tip).
             var line: std.ArrayList(geom.Segment) = .empty;
-            try geom.trim.trimmed(al, segs.items, connectorMarkDepth(cs.start, cs.size, stroke), connectorMarkDepth(cs.end, cs.size, stroke), &line);
+            try geom.trim.trimmed(al, segs.items, connectorMarkDepth(cs.start, measure.mmOf(cs.size), stroke), connectorMarkDepth(cs.end, measure.mmOf(cs.size), stroke), &line);
             if (line.items.len > 0) {
                 const runs = try sketch_.Sketch.runs(al, line.items);
                 const sub = try al.alloc(figure_.Subpath, runs.len);
@@ -15207,7 +15207,7 @@ pub const Model = struct {
             };
             for (ends) |e| {
                 if (e.mark == .none) continue;
-                if (try connectorMark(al, e.mark, e.p, e.th, cs.size, stroke)) |path| try paths.append(al, path);
+                if (try connectorMark(al, e.mark, e.p, e.th, measure.mmOf(cs.size), stroke)) |path| try paths.append(al, path);
             }
         }
     }
@@ -15217,7 +15217,7 @@ pub const Model = struct {
     /// pen so the line's end is under the mark (whatever its cap); half
     /// the pen for a bar, so a round or square cap stays within it.
     fn connectorMarkDepth(mark: ConnectorEnd, size: f64, stroke: figure_.Stroke) f64 {
-        const half = stroke.width / 2;
+        const half = measure.mmOf(stroke.width) / 2;
         return switch (mark) {
             .none => 0,
             .arrow => size - @min(half, size / 4),
@@ -15281,7 +15281,7 @@ pub const Model = struct {
             stroke = st.id;
             break;
         };
-        if (stroke == .none) stroke = try m.addStrokeStyle("Leader", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = 0.25, .cap = .round, .join = .round });
+        if (stroke == .none) stroke = try m.addStrokeStyle("Leader", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = measure.mm(0.25), .cap = .round, .join = .round });
         const id = m.newId();
         _ = try m.adopt("connector_styles", .{ .id = id, .stroke = m.refFor(StrokeStyle, stroke) });
         try m.nameItem(m.connector_styles.items[m.connector_styles.items.len - 1], "Leader");
@@ -15291,8 +15291,8 @@ pub const Model = struct {
     /// Changes connector style `style.id`: the connections in it follow.
     pub fn setConnectorStyle(m: *Model, style: ConnectorStyle) Error!void {
         const i = m.connectorStyleIndex(style.id) orelse return error.NoSuchStyle;
-        if (!(style.size > 0) or !std.math.isFinite(style.size)) return error.BadValue;
-        if (!(style.radius > 0) or !(style.lead >= 0) or !std.math.isFinite(style.radius) or !std.math.isFinite(style.lead)) return error.BadValue;
+        if (!(measure.mmOf(style.size) > 0) or !std.math.isFinite(measure.mmOf(style.size))) return error.BadValue;
+        if (!(measure.mmOf(style.radius) > 0) or !(measure.mmOf(style.lead) >= 0) or !std.math.isFinite(measure.mmOf(style.radius)) or !std.math.isFinite(measure.mmOf(style.lead))) return error.BadValue;
         if (style.stroke.obj != null and m.strokeStyleIndex(refId(style.stroke)) == null) return error.NoSuchStyle;
         var st = style;
         st.id = m.connector_styles.items[i].id;
@@ -15307,8 +15307,8 @@ pub const Model = struct {
         const cs = m.connectorStyleOf(id);
         const c = &sk.connectors.items[ci];
         c.style = @intFromEnum(id);
-        c.radius = cs.radius;
-        c.lead = cs.lead;
+        c.radius = measure.mmOf(cs.radius);
+        c.lead = measure.mmOf(cs.lead);
     }
 
     /// Adds a connection to sketch `sketch` from `from` (a point, a side or
@@ -15686,7 +15686,7 @@ pub const Model = struct {
     /// document has none.
     fn inkStyle(m: *Model) Error!ObjectId {
         if (m.currentStroke()) |id| return id;
-        const id = try m.addStrokeStyle("Pen", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = 0.3, .cap = .round, .join = .round });
+        const id = try m.addStrokeStyle("Pen", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = measure.mm(0.3), .cap = .round, .join = .round });
         m.current_stroke = m.refFor(StrokeStyle, id);
         return id;
     }
@@ -15892,7 +15892,7 @@ pub const Model = struct {
     }
 
     fn checkStroke(st: figure_.Stroke) Error!void {
-        if (!(st.width > 0) or !std.math.isFinite(st.width) or !(st.miter_limit >= 1)) return error.BadValue;
+        if (!(measure.mmOf(st.width) > 0) or !std.math.isFinite(measure.mmOf(st.width)) or !(st.miter_limit >= 1)) return error.BadValue;
         for (st.dash) |d| if (!(d >= 0) or !std.math.isFinite(d)) return error.BadValue;
         if (!std.math.isFinite(st.dash_offset)) return error.BadValue;
     }
@@ -17304,7 +17304,7 @@ pub const Model = struct {
         r.pivot = pivot;
         const now = r.pivotAt(m.posOf(r));
         // In the frame the transform acts in: after the track's turn.
-        const t = (geom.Transform{ .rotate = std.math.degreesToRadians(r.turn) }).linear();
+        const t = (geom.Transform{ .rotate = std.math.degreesToRadians(measure.degOf(r.turn)) }).linear();
         const d = t.apply(.{ .x = now.x - was.x, .y = now.y - was.y });
         const ld = r.xf.linear().apply(d);
         r.shift.x += ld.x - d.x;
@@ -17679,7 +17679,7 @@ pub const Model = struct {
     /// A plain row track's box (panel frame), when `r` is one: unturned,
     /// not closed.
     fn plainTrackBox(r: TileRegion, origin: geom.Point) ?geom.Box {
-        if (r.ring != null or r.direction != 0 or r.rotation != 0 or r.turn != 0 or !r.xf.isIdentity()) return null;
+        if (r.ring != null or r.direction != 0 or r.rotation != 0 or measure.degOf(r.turn) != 0 or !r.xf.isIdentity()) return null;
         return .{ .x0 = origin.x, .x1 = origin.x + r.wU() * r.pitchMm(), .y0 = origin.y - r.hU() * r.pitchMm(), .y1 = origin.y };
     }
 
@@ -18773,7 +18773,7 @@ test "layers: a background image under a panel, and blending on an engrave layer
     // An image 400 × 200 px placed 100 mm wide: 50 mm tall, 101.6 dpi.
     const im = try m.addImage(0, "photo.png", "not decoded here", .png, 400, 200, .{ .x0 = 0, .y0 = 0, .x1 = 100, .y1 = 50 }, bg_id);
     const image = m.spaces.items[0].images.items[im];
-    try std.testing.expectEqual(50, image.h);
+    try std.testing.expectEqual(50, measure.mmOf(image.h));
     try std.testing.expectApproxEqAbs(101.6, image.dpi(), 1e-9);
     // A panel on the base layer, above it.
     const p = try m.placePanel("Front", .{ .w = measure.mm(60), .h = measure.mm(30) }, .{ .x = 10, .y = 10 });
@@ -18978,7 +18978,7 @@ test "a tile's track text reads back as set; a stamp's new prototype leaves a ti
     const tall = try m.addPrototype("tall", .{ .tracks = &.{.{ .name = "top", .major = .column }} });
     const other = try m.addPrototype("other", .{});
     const g = try m.addGrid(.{ .panel = p }, .{ .x = 10, .y = 20 }, .{ .cols = 2, .rows = 1, .pitch_x = measure.mm(10), .pitch_y = measure.mm(10) });
-    const st = try m.addStamp(.{ .panel = p }, g, .{ .name = "Keys", .prototype = m.protoRef(key), .w = 8, .h = 8 });
+    const st = try m.addStamp(.{ .panel = p }, g, .{ .name = "Keys", .prototype = m.protoRef(key), .w = measure.mm(8), .h = measure.mm(8) });
     const a = try m.addInstance(.{ .panel = p }, g, st, 0, 0);
     const b = try m.addInstance(.{ .panel = p }, g, st, 1, 0);
     const top = m.tileTrackNamed(a, "top").?;
@@ -19248,9 +19248,9 @@ const SheetFixture = struct {
         const key = try m.addPrototype("key", .{ .tracks = &.{ .{ .name = "top" }, .{ .name = "g" } } });
         const goldp = try m.addPrototype("gold", .{ .tracks = &.{.{ .name = "f" }} });
         const pg = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 20 }, .{ .cols = 2, .rows = 1, .pitch_x = measure.mm(12), .pitch_y = measure.mm(12) });
-        const golds = try m.addStamp(.{ .panel = plate }, pg, .{ .name = "Gold", .prototype = m.protoRef(goldp), .w = 8, .h = 3 });
+        const golds = try m.addStamp(.{ .panel = plate }, pg, .{ .name = "Gold", .prototype = m.protoRef(goldp), .w = measure.mm(8), .h = measure.mm(3) });
         const kg = try m.addLinkedGrid(.{ .panel = keys }, .{ .x = 10, .y = 20 }, m.panels.items[plate].grids.items[pg].id);
-        const caps = try m.addStamp(.{ .panel = keys }, kg, .{ .name = "Keys", .prototype = m.protoRef(key), .w = 8, .h = 8 });
+        const caps = try m.addStamp(.{ .panel = keys }, kg, .{ .name = "Keys", .prototype = m.protoRef(key), .w = measure.mm(8), .h = measure.mm(8) });
         const a = try m.addInstance(.{ .panel = keys }, kg, caps, 0, 0);
         const b = try m.addInstance(.{ .panel = keys }, kg, caps, 1, 0);
         const gold = try m.addInstance(.{ .panel = plate }, pg, golds, 1, 0);
@@ -19368,7 +19368,7 @@ test "tiles are numbered by their place in a grid, and a slot reads its cell by 
         .{ .name = "across", .sequence = .{ .sheet = m.refFor(LegendSheet, ws), .row = 1, .col = 2, .advance = .right } },
     } });
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 10 }, .{ .cols = 2, .rows = 2, .pitch_x = measure.mm(12), .pitch_y = measure.mm(12) });
-    const st = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Caps", .prototype = m.protoRef(p), .w = 8, .h = 8 });
+    const st = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Caps", .prototype = m.protoRef(p), .w = measure.mm(8), .h = measure.mm(8) });
     // Placed out of order: numbered by place (rows, then columns).
     const c = try m.addInstance(.{ .panel = plate }, g, st, 0, 1);
     const a = try m.addInstance(.{ .panel = plate }, g, st, 0, 0);
@@ -19534,7 +19534,7 @@ test "construction lines: added named, clipped to a box, set by their locks, rem
     try testing.expectApproxEqAbs(1, gs[g1].distance(m.posOf(gs[g1]), .{ .x = 100, .y = 2 }), 1e-9);
     // Locked vertical: its angle is 90 whatever is given.
     try m.setGuide(0, g1, .{ .x = 5, .y = 1 }, 30, .vertical);
-    try testing.expectEqual(@as(f64, 90), m.spaces.items[0].guides.items[g1].angle);
+    try testing.expectEqual(@as(f64, 90), measure.degOf(m.spaces.items[0].guides.items[g1].angle));
     try testing.expectApproxEqAbs(135, lineAngle(.{ .x = 0, .y = 0 }, .{ .x = -1, .y = 1 }), 1e-9);
     try m.removeGuide(0, g0);
     try testing.expectEqual(1, m.spaces.items[0].guides.items.len);
@@ -20219,7 +20219,7 @@ test "named colours: a CSS name taken by a pen and a fill, linked, detached, sav
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     _ = try m.startCanvas(.mm);
-    const pen = try m.addStrokeStyle("Pen", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = 0.3 });
+    const pen = try m.addStrokeStyle("Pen", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = measure.mm(0.3) });
     const hatch = try m.addFillStyle("Fill", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .pattern = .solid });
     // A loose name finds the CSS row; the catalogue is copied in once.
     try m.setStrokeColourByName(pen, "Steel Blue");
@@ -20261,7 +20261,7 @@ test "a palette of the user's as a colour sheet: its names found before the buil
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     _ = try m.startCanvas(.mm);
-    const pen = try m.addStrokeStyle("Pen", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = 0.3 });
+    const pen = try m.addStrokeStyle("Pen", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = measure.mm(0.3) });
     const sh = try m.addColourSheet("Filaments", "Name,Colour [colour]\n\"Galaxy Black\",#1b1b1f\n\"Gold\",#c8961e\n");
     try std.testing.expect(!m.sheets.items[m.sheetIndex(sh).?].readOnly());
     // "gold" is a CSS name too: the user's catalogue comes first.
@@ -20856,7 +20856,7 @@ test "typing on a slot bound to one cell edits that cell" {
     const plate = try m.addPanel("Plate", 60, 30);
     const p = try m.addPrototype("cap", .{ .tracks = &.{ .{ .name = "top" }, .{ .name = "num" } } });
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 10 }, .{ .cols = 1, .rows = 2, .pitch_x = measure.mm(12), .pitch_y = measure.mm(12) });
-    const st = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Caps", .prototype = m.protoRef(p), .w = 8, .h = 8 });
+    const st = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Caps", .prototype = m.protoRef(p), .w = measure.mm(8), .h = measure.mm(8) });
     const a = try m.addInstance(.{ .panel = plate }, g, st, 0, 0);
     const b = try m.addInstance(.{ .panel = plate }, g, st, 0, 1);
     const top = m.tileTrackNamed(a, "top").?;

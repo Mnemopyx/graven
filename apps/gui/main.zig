@@ -2780,7 +2780,7 @@ fn frame() !dvui.App.Result {
             if (platform.env("GRAVEN_TILE_DEPTH")) |t| if (std.fmt.parseFloat(f64, std.mem.trimEnd(u8, t, "!")) catch null) |h| {
                 for (doc.state.model.prototypes.items) |pr| {
                     var np = pr.spec(dvui.currentWindow().arena()) catch continue;
-                    np.depth = h;
+                    np.depth = layout.model.measure.mm(h);
                     if (std.mem.endsWith(u8, t, "!")) np.solids = &.{};
                     _ = act(.setPrototype, .{ pr.id, np }) catch {};
                 }
@@ -9210,11 +9210,11 @@ pub fn bedEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
             changed = true;
         }
     }
-    if (canvas_grids.numberProp("Edge margin, mm", bl.margin, 0, 50, n0 + 60)) |v| {
+    if (canvas_grids.measureProp("Edge margin, mm", bl.margin, 0, 50, n0 + 60)) |v| {
         next.margin = v;
         changed = true;
     }
-    if (canvas_grids.numberProp("Between copies, mm", bl.spacing, 0, 50, n0 + 61)) |v| {
+    if (canvas_grids.measureProp("Between copies, mm", bl.spacing, 0, 50, n0 + 61)) |v| {
         next.spacing = v;
         changed = true;
     }
@@ -10102,6 +10102,8 @@ var button_events_n: usize = 0;
 /// The action buttons drawn last frame and this one, by id, with their
 /// arguments: a script presses only what is shown.
 pub const DrawnButton = struct { id: []const u8, arg: i32 };
+/// A strip's option, drawn or not: its button's id, argument and name.
+pub const StripOption = struct { tag: []const u8, arg: i32, label: []const u8 };
 var drawn_buttons: std.ArrayList(DrawnButton) = .empty;
 var drawn_buttons_prev: std.ArrayList(DrawnButton) = .empty;
 
@@ -10465,7 +10467,7 @@ fn kebab(text: []const u8) []const u8 {
 
 /// A name as an id part, all of it (a list item: "Generic FDM, 0.4 mm
 /// nozzle": generic-fdm-0-4-mm-nozzle), unlike a label's unit.
-fn nameKey(name: []const u8) []const u8 {
+pub fn nameKey(name: []const u8) []const u8 {
     var out: std.ArrayList(u8) = .empty;
     const a = dvui.currentWindow().arena();
     var dash = false;
@@ -10987,7 +10989,7 @@ fn guideFeature(space: usize, index: usize) ?canvas_select.FeatureHit {
     const list = doc.state.model.spaces.items[space].guides.items;
     if (index >= list.len) return null;
     const g = list[index];
-    const r = g.angle * std.math.pi / 180;
+    const r = layout.model.measure.degOf(g.angle) * std.math.pi / 180;
     const horizontal = @abs(@sin(r)) < 1e-9;
     if (!horizontal and @abs(@cos(r)) >= 1e-9) return null;
     const far = 1e5;
@@ -12320,7 +12322,7 @@ pub fn addStampKind(name: []const u8, role: layout.model.GridRole, w: f64, h: f6
     while (for (doc.state.model.gridsIn(g.parent)[g.index].stamps.items) |st| {
         if (std.mem.eql(u8, st.name, free)) break true;
     } else false) : (k += 1) free = std.fmt.bufPrint(&nb, "{s}{d}", .{ name, k }) catch return;
-    _ = act(.addStamp, .{ g.parent, g.index, layout.model.Stamp{ .name = free, .prototype = doc.state.model.protoRef(proto_id), .role = role, .w = sh.stepX() * w, .h = sh.stepY() * h, .offset = .{ .x = 0, .y = sh.stepY() * dy } } }) catch {
+    _ = act(.addStamp, .{ g.parent, g.index, layout.model.Stamp{ .name = free, .prototype = doc.state.model.protoRef(proto_id), .role = role, .w = layout.model.measure.mm(sh.stepX() * w), .h = layout.model.measure.mm(sh.stepY() * h), .offset = .{ .x = 0, .y = sh.stepY() * dy } } }) catch {
         tell("The stamp could not be added. ");
     };
 }
@@ -13702,7 +13704,7 @@ pub fn connectionProperties(ski: usize, ci: u32) void {
             changed = true;
         }
     }
-    if (canvas_grids.numberProp(asElement("connector.size"), cs.size, 0.05, 50, 964)) |v| {
+    if (canvas_grids.measureProp(asElement("connector.size"), cs.size, 0.05, 50, 964)) |v| {
         cs.size = v;
         changed = true;
     }
@@ -14342,9 +14344,9 @@ fn dialProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
     if (choiceRow(comptime elements.get("object.labels-from").label, names.items, cur, 9744)) |k| {
         const key = mergeKey(.{ "dial labels", index, obj, k });
         const style = if (d) |x| refId(x.style) else labelStyleIn(key) catch return;
-        const pitch = if (d) |x| x.pitch else canvas_arrays.styleLinePitch(style) orelse canvas_arrays.styleLinePitch(null) orelse 4;
+        const pitch = if (d) |x| layout.model.measure.mmOf(x.pitch) else canvas_arrays.styleLinePitch(style) orelse canvas_arrays.styleLinePitch(null) orelse 4;
         const sheet = which.items[k].sheet;
-        _ = actM(key, .setDialLabels, .{ index, obj, sheet, which.items[k].col, style, pitch, if (d) |x| x.length else 3 * pitch }) catch {
+        _ = actM(key, .setDialLabels, .{ index, obj, sheet, which.items[k].col, style, pitch, if (d) |x| layout.model.measure.mmOf(x.length) else 3 * pitch }) catch {
             tell("The dial's labels could not be set. ");
         };
     }
@@ -14363,8 +14365,8 @@ fn dialProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
             } else {
                 const key = mergeKey(.{ "dial expr", index, obj });
                 const style = if (d) |x| layout.model.refId(x.style) else labelStyleIn(key) catch return;
-                const pitch = if (d) |x| x.pitch else canvas_arrays.styleLinePitch(style) orelse canvas_arrays.styleLinePitch(null) orelse 4;
-                _ = act(.bindDial, .{ index, obj, t, style, pitch, if (d) |x| x.length else 3 * pitch }) catch {
+                const pitch = if (d) |x| layout.model.measure.mmOf(x.pitch) else canvas_arrays.styleLinePitch(style) orelse canvas_arrays.styleLinePitch(null) orelse 4;
+                _ = act(.bindDial, .{ index, obj, t, style, pitch, if (d) |x| layout.model.measure.mmOf(x.length) else 3 * pitch }) catch {
                     tell("That expression cannot be read: n is each label's number from 1 (=(n - 1) * 10). ");
                 };
             }
@@ -14375,17 +14377,17 @@ fn dialProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
     const stands = [_][]const u8{ "Upright", "Along its tangent" };
     next_element = "object.labels";
     if (choiceRow(comptime elements.get("object.labels").label, &stands, if (now.upright) 0 else 1, 9745)) |k| {
-        _ = act(.setDialOrientation, .{ index, obj, k == 0, now.offset }) catch {};
+        _ = act(.setDialOrientation, .{ index, obj, k == 0, layout.model.measure.degOf(now.offset) }) catch {};
     }
     if (!now.upright) {
         next_element = "object.label-turn";
-        if (canvas_grids.numberProp(comptime elements.get("object.label-turn").label, now.offset, -360, 360, 9746)) |v| {
-            if (v != now.offset) _ = actM(mergeKey(.{ "dial turn", index, obj }), .setDialOrientation, .{ index, obj, false, v }) catch {};
+        if (canvas_grids.measureProp(comptime elements.get("object.label-turn").label, now.offset, -360, 360, 9746)) |v| {
+            if (!std.meta.eql(v, now.offset)) _ = actM(mergeKey(.{ "dial turn", index, obj }), .setDialOrientation, .{ index, obj, false, layout.model.measure.degOf(v) }) catch {};
         }
     }
     next_element = "object.label-size";
-    if (canvas_grids.numberProp(comptime elements.get("object.label-size").label, now.pitch, 0.5, 200, 9747)) |v| {
-        if (v != now.pitch) _ = actM(mergeKey(.{ "dial size", index, obj }), .setDialLabels, .{ index, obj, refId(now.sheet), now.col, layout.model.refId(now.style), v, 3 * v }) catch {};
+    if (canvas_grids.measureProp(comptime elements.get("object.label-size").label, now.pitch, 0.5, 200, 9747)) |v| {
+        if (!std.meta.eql(v, now.pitch)) _ = actM(mergeKey(.{ "dial size", index, obj }), .setDialLabels, .{ index, obj, refId(now.sheet), now.col, layout.model.refId(now.style), layout.model.measure.mmOf(v), 3 * layout.model.measure.mmOf(v) }) catch {};
     }
 }
 

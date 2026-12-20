@@ -280,7 +280,7 @@ pub fn drawFigurePlaces(area: dvui.Rect.Physical, space: usize, layer: layout.mo
         if (!sel) continue;
         if (fp.border.fractions() != null) {
             const a = dvui.currentWindow().arena();
-            const ol = fp.border.outline(a, fp.inkBox(doc.state.model.posOf(fp)), fp.margin) catch continue;
+            const ol = fp.border.outline(a, fp.inkBox(doc.state.model.posOf(fp)), layout.model.measure.mmOf(fp.margin)) catch continue;
             const bd = Boundary.outline(a, ol, 0.1 / doc.state.view.ppm, .{ .x = 0, .y = 0 }) catch continue;
             canvas_tracks.haloBoundary(area, bd, app.colors.select);
         } else canvas_tracks.marchingBox(area, fp.box(doc.state.model.posOf(fp)), app.colors.select, 2 * px);
@@ -391,7 +391,7 @@ fn panelUnderForFigure(at: geom.Point) ?usize {
 const Proportions = struct { aspect: f64, margin: f64 };
 
 pub fn figureProportions(id: layout.model.ObjectId) ?Proportions {
-    if (figurePlaceOf(id)) |fp| return if (fp.h > 0) .{ .aspect = fp.w / fp.h, .margin = fp.margin } else null;
+    if (figurePlaceOf(id)) |fp| return if (layout.model.measure.mmOf(fp.h) > 0) .{ .aspect = layout.model.measure.mmOf(fp.w) / layout.model.measure.mmOf(fp.h), .margin = layout.model.measure.mmOf(fp.margin) } else null;
     for (doc.state.model.panels.items) |p| for (p.art.items) |x| if (x.id == id and x.figure.obj != null) {
         const b = x.box();
         return if (b.height() > 0) .{ .aspect = b.width() / b.height(), .margin = 0 } else null;
@@ -431,7 +431,7 @@ pub fn keepFigureProportions(pr: Proportions, was: geom.Box, b: geom.Box, edges:
 /// Border (Box or Dubins), its least radius, and Apply, for the
 /// placement `obj` bordered by `b`, in the current group.
 pub fn borderProps(obj: layout.model.ObjectId, b: layout.model.FigureBorder, n: usize) void {
-    if (doc.border_pending.obj != obj) doc.border_pending = .{ .obj = obj, .kind = b.kind, .radius = b.radius };
+    if (doc.border_pending.obj != obj) doc.border_pending = .{ .obj = obj, .kind = b.kind, .radius = layout.model.measure.mmOf(b.radius) };
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n });
         defer row.deinit();
@@ -455,19 +455,19 @@ pub fn figurePlaceProperties(space: usize, index: usize) void {
     const fp = figurePlaceAt(space, index) orelse return;
     const fname = if (doc.state.model.figureIndex(layout.model.refId(fp.figure))) |fi| doc.state.model.nameOf(doc.state.model.figures.items[fi]) else "(removed)";
     app.propText("Figure", "{s}", .{fname}, 1);
-    if (canvas_layers.layerChoice(space, doc.state.model.layerOf(space, fp.id), 2)) |l| app.act(.setFigurePlace, .{ space, index, doc.state.model.posOf(fp), fp.w, fp.margin, l }) catch {};
+    if (canvas_layers.layerChoice(space, doc.state.model.layerOf(space, fp.id), 2)) |l| app.act(.setFigurePlace, .{ space, index, doc.state.model.posOf(fp), layout.model.measure.mmOf(fp.w), layout.model.measure.mmOf(fp.margin), l }) catch {};
     app.propText("Place", "({d:.2}, {d:.2}) mm", .{ doc.state.model.posOf(fp).x, doc.state.model.posOf(fp).y }, 3);
     var buf: [32]u8 = undefined;
-    if (app.sizesProp("Width, mm", std.fmt.bufPrint(&buf, "{d:.2}", .{fp.w}) catch "", 4)) |list| if (list.len == 1) {
-        app.act(.setFigurePlace, .{ space, index, doc.state.model.posOf(fp), list[0], fp.margin, doc.state.model.layerOf(space, fp.id) }) catch {
+    if (app.sizesProp("Width, mm", std.fmt.bufPrint(&buf, "{d:.2}", .{layout.model.measure.mmOf(fp.w)}) catch "", 4)) |list| if (list.len == 1) {
+        app.act(.setFigurePlace, .{ space, index, doc.state.model.posOf(fp), list[0], layout.model.measure.mmOf(fp.margin), doc.state.model.layerOf(space, fp.id) }) catch {
             app.tell("A width must be more than 0. ");
         };
     };
-    app.propText("Height", "{d:.2} mm (keeps its proportions)", .{fp.h}, 5);
+    app.propText("Height", "{d:.2} mm (keeps its proportions)", .{layout.model.measure.mmOf(fp.h)}, 5);
     app.keyButton(@src(), "show-figure", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
     var mb: [32]u8 = undefined;
-    if (app.sizesProp("Margin, mm", std.fmt.bufPrint(&mb, "{d:.2}", .{fp.margin}) catch "", 6)) |list| if (list.len == 1) {
-        app.act(.setFigurePlace, .{ space, index, doc.state.model.posOf(fp), fp.w, list[0], doc.state.model.layerOf(space, fp.id) }) catch {
+    if (app.sizesProp("Margin, mm", std.fmt.bufPrint(&mb, "{d:.2}", .{layout.model.measure.mmOf(fp.margin)}) catch "", 6)) |list| if (list.len == 1) {
+        app.act(.setFigurePlace, .{ space, index, doc.state.model.posOf(fp), layout.model.measure.mmOf(fp.w), list[0], doc.state.model.layerOf(space, fp.id) }) catch {
             app.tell("A margin cannot be negative. ");
         };
     };

@@ -43,6 +43,7 @@ pub const file = @import("file.zig");
 pub const archive = @import("archive.zig");
 
 const std = @import("std");
+const measure = @import("graven_layout").model.measure;
 const model = @import("graven_layout").model;
 const space_list = @import("graven_layout").space_list;
 const gom_units = @import("graven_layout").gom_units;
@@ -1416,7 +1417,7 @@ test "a model writes and reads back to the same bytes, with its content" {
     const fi = try m.addFigure("Logo", &.{.{
         .subpaths = &.{.{ .segments = &fig_segs, .closed = false }},
         .fill = .{ .r = 10, .g = 20, .b = 30 },
-        .stroke = .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = 0.3, .cap = .round, .join = .bevel },
+        .stroke = .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = measure.mm(0.3), .cap = .round, .join = .bevel },
     }}, "logo.svg");
     // A sketch dimension placed off its geometry (its placement is saved).
     const ski = try m.addShapeSketch(.rectangle);
@@ -1451,7 +1452,7 @@ test "a model writes and reads back to the same bytes, with its content" {
     try testing.expectEqual(2, back.spaces.items.len);
     try testing.expectEqual(1, back.spaces.items[0].views.items.len);
     try testing.expectEqualStrings("\x89PNG...", back.spaces.items[0].images.items[0].data);
-    try testing.expectEqual(30, back.spaces.items[0].guides.items[0].angle);
+    try testing.expectEqual(30, measure.degOf(back.spaces.items[0].guides.items[0].angle));
     try testing.expectEqual(model.GuideLock.angle, back.spaces.items[0].guides.items[0].lock);
     const fb = back.figures.items[fi].*;
     try testing.expectEqualStrings("Logo", m.nameOf(fb));
