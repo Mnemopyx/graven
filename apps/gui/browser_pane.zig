@@ -479,7 +479,7 @@ pub fn canvasTableProperties(parent: Parent, id: layout.model.ObjectId) void {
         next.width = v;
         changed = true;
     }
-    if (m.sheetIndex(t.source.sheet)) |si| app.propText("Sheet", "{s}", .{m.sheets.items[si].name}, 5) else app.propText("Sheet", "none (removed)", .{}, 5);
+    if (m.sheetIndex(layout.model.refId(t.source.sheet))) |si| app.propText("Sheet", "{s}", .{m.sheets.items[si].name}, 5) else app.propText("Sheet", "none (removed)", .{}, 5);
     inline for (.{ .{ "First row", "first_row" }, .{ "First column", "first_col" }, .{ "Rows shown", "rows" }, .{ "Columns shown", "cols" } }, 0..) |f, i| {
         const shown: f64 = @floatFromInt(@field(t.source, f[1]) + @as(u32, if (i < 2) 1 else 0));
         if (canvas_grids.numberProp(f[0], shown, if (i < 2) 1 else 0, 100000, 6 + i)) |v| {

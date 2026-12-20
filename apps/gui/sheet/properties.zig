@@ -108,7 +108,7 @@ fn buildSheetProperties(id: layout.model.ObjectId, sh: layout.model.LegendSheet,
     const m = &doc.state.model;
     const a = dvui.currentWindow().arena();
     var made: usize = 0;
-    for (m.tiles.items) |t| if (!t.removed) if (t.made) |md| if (md.sheet == id) {
+    for (m.tiles.items) |t| if (!t.removed) if (t.made) |md| if (layout.model.refId(md.sheet) == id) {
         made += 1;
     };
     app.propText("Pieces", "{d} made from {d} row{s}", .{ made, sh.dataRows().len, if (sh.dataRows().len == 1) "" else "s" }, 3);

@@ -458,9 +458,9 @@ pub fn imposed(a: Allocator, m: *const model.Model, imp: manufacture.Imposition,
         if (pt.spacer or pt.grid != null) continue;
         const made = m.tileConst(pt.id).made orelse continue;
         const sk = for (imp.sheets, 0..) |sid, k| {
-            if (sid == made.sheet) break k;
+            if (sid == model.refId(made.sheet)) break k;
         } else continue;
-        const si = m.sheetIndex(made.sheet) orelse continue;
+        const si = m.sheetIndex(refId(made.sheet)) orelse continue;
         const row = for (m.sheets.items[si].dataRows(), 0..) |r, k| {
             if (r.id == made.row) break k;
         } else continue;
@@ -791,8 +791,8 @@ pub fn bedOf(a: Allocator, m: *const model.Model, bl: manufacture.BedLayout, fdm
         const tile = m.tileConst(pt.id);
         if (tile.removed) continue;
         const made = tile.made orelse continue;
-        const sk = std.mem.indexOfScalar(model.ObjectId, bl.sheets, made.sheet) orelse continue;
-        const si = m.sheetIndex(made.sheet) orelse continue;
+        const sk = std.mem.indexOfScalar(model.ObjectId, bl.sheets, refId(made.sheet)) orelse continue;
+        const si = m.sheetIndex(refId(made.sheet)) orelse continue;
         const sheet = m.sheets.items[si].*;
         const row = for (sheet.dataRows(), 0..) |r, k| {
             if (r.id == made.row) break k;

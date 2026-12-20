@@ -695,7 +695,7 @@ fn finishDecoded(m: *model.Model) Error!void {
     for (m.sheets.items) |sh| if (sh.legacy_build) |b| {
         sh.legacy_build = null;
         if (m.generatorOf(sh.id) != null) continue;
-        _ = try m.adopt("generators", .{ .id = m.newId(), .sheet = sh.id, .build = b });
+        _ = try m.adopt("generators", .{ .id = m.newId(), .sheet = m.refFor(model.LegendSheet, sh.id), .build = b });
         m.upgraded = true;
     };
     // Legend and text sheets (before 20 Dec): their rows' links made

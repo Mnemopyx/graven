@@ -355,12 +355,17 @@ model.FacePlace struct
   inset: model.Sides
 
 model.SheetRange struct
-  sheet: id u128
+  sheet: model.Ref(space_list.Sheet)
   first_row: u32
   first_col: u32
   rows: u32
   cols: u32
   header: bool
+
+model.Ref(space_list.Sheet) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
 
 model.Grid struct
   id: id u128
@@ -1164,7 +1169,7 @@ model.TileFlow struct
   items: []model.Item
 
 model.TileMade struct
-  sheet: id u128
+  sheet: model.Ref(space_list.Sheet)
   row: id u128
   copy: u32
 
@@ -1216,7 +1221,7 @@ model.TableCell struct
   col: u32
 
 model.SequenceCell struct
-  sheet: id u128
+  sheet: model.Ref(space_list.Sheet)
   row: u32
   col: u32
   advance: model.SequenceCell.Advance
@@ -1304,7 +1309,7 @@ model.SketchCaption struct
 model.SketchDial struct
   id: id u128
   object: u32
-  sheet: id u128
+  sheet: model.Ref(space_list.Sheet)
   column: bytes
   col: u64
   style: model.Ref(space_list.ItemClass(model.TextStyle,"TextStyle"[0..9]))
@@ -1624,7 +1629,7 @@ model.Ref(space_list.ItemClass(model.FillStyle,"FillStyle"[0..9])) struct
 model.DocColour struct
   id: id u128
   value: root.Value
-  sheet: id u128
+  sheet: model.Ref(space_list.Sheet)
   row: bytes
 
 root.Value union
@@ -1858,7 +1863,7 @@ model.ParamLink struct
   sketch: model.Ref(space_list.Sketch)
   object: u32
   param: u32
-  sheet: id u128
+  sheet: model.Ref(space_list.Sheet)
   row: bytes
   column: bytes
   applied: ?f64
@@ -1890,7 +1895,7 @@ model.Formula struct
 
 model.Generator struct
   id: id u128
-  sheet: id u128
+  sheet: model.Ref(space_list.Sheet)
   build: model.SheetBuild
 
 model.SheetBuild struct

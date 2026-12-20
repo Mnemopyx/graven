@@ -863,7 +863,7 @@ pub fn namedColourEntry(name: []const u8, colour: layout.art.Color, ref: layout.
     const offered = accepted.accept(te, text);
     te.deinit();
     if (dc) |c| if (c.linked()) {
-        const from = if (m.sheetIndex(c.sheet)) |si| m.sheets.items[si].name else "a removed sheet";
+        const from = if (m.sheetIndex(refId(c.sheet))) |si| m.sheets.items[si].name else "a removed sheet";
         dvui.labelNoFmt(@src(), from, .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.body).larger(-3), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.55) }, .margin = .{ .x = 6 }, .id_extra = title_bar.nameId(name, @intCast(n)) });
     };
     const typed = std.mem.trim(u8, offered orelse return null, " ");

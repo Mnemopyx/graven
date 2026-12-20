@@ -1791,8 +1791,8 @@ pub fn loadSequenceSample() void {
         .body_inset = .{ .left = layout.model.measure.mm(0.5), .right = layout.model.measure.mm(0.5), .top = layout.model.measure.mm(0.5), .bottom = layout.model.measure.mm(0.5) },
         .face_inset = .{ .left = layout.model.measure.mm(1), .right = layout.model.measure.mm(1), .top = layout.model.measure.mm(1), .bottom = layout.model.measure.mm(1) },
         .tracks = &.{
-            .{ .name = "label", .style = m.refFor(layout.model.TextStyle, style), .alignment = .centre, .place = .{ .inset = .{ .bottom = layout.model.measure.mm(4) } }, .sequence = .{ .sheet = ws, .row = 1, .col = 1 } },
-            .{ .name = "word", .style = m.refFor(layout.model.TextStyle, small), .alignment = .centre, .place = .{ .inset = .{ .top = layout.model.measure.mm(7) } }, .sequence = .{ .sheet = ws, .row = 1, .col = 2 } },
+            .{ .name = "label", .style = m.refFor(layout.model.TextStyle, style), .alignment = .centre, .place = .{ .inset = .{ .bottom = layout.model.measure.mm(4) } }, .sequence = .{ .sheet = doc.state.model.refFor(layout.model.LegendSheet, ws), .row = 1, .col = 1 } },
+            .{ .name = "word", .style = m.refFor(layout.model.TextStyle, small), .alignment = .centre, .place = .{ .inset = .{ .top = layout.model.measure.mm(7) } }, .sequence = .{ .sheet = doc.state.model.refFor(layout.model.LegendSheet, ws), .row = 1, .col = 2 } },
         },
     }) catch return;
     const g = m.addGrid(.{ .panel = pi }, .{ .x = 15, .y = 50 }, .{ .cols = 3, .rows = 2, .pitch_x = 14, .pitch_y = 14 }) catch return;

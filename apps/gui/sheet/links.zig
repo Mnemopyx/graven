@@ -20,7 +20,7 @@ pub fn sheetCovers(id: layout.model.ObjectId, t: layout.model.TileId) bool {
     const si = m.sheetIndex(id) orelse return false;
     if (m.buildOf(id) != null) {
         const made = m.tileConst(t).made orelse return false;
-        return made.sheet == id;
+        return layout.model.refId(made.sheet) == id;
     }
     const a = dvui.currentWindow().arena();
     for (0..m.sheets.items[si].dataRows().len) |r| {

@@ -233,12 +233,12 @@ pub const DocColour = struct {
     /// colours come with the manufacturing view.
     value: colour_.Value,
     /// The catalogue sheet it is linked to; `.none`: its own value.
-    sheet: ObjectId = .none,
+    sheet: space_list_.RefOf(LegendSheet) = .{},
     /// The catalogue row it is linked to, by its name.
     row: []const u8 = "",
 
     pub fn linked(c: DocColour) bool {
-        return c.sheet != .none;
+        return c.sheet.obj != null;
     }
 
     pub const named_on_core = true;
@@ -601,7 +601,7 @@ pub const TileTrack = struct {
 /// A1 = 0, 0) in the direction `advance`. No column of cell addresses is
 /// needed in the sheet.
 pub const SequenceCell = struct {
-    sheet: ObjectId = .none,
+    sheet: space_list_.RefOf(LegendSheet) = .{},
     row: u32 = 0,
     col: u32 = 0,
     advance: Advance = .down,
@@ -661,7 +661,7 @@ pub const TileTable = struct {
 /// first, `cols` and `rows` of them (0: all the rest, so the table grows
 /// and shrinks with the sheet).
 pub const SheetRange = struct {
-    sheet: ObjectId = .none,
+    sheet: space_list_.RefOf(LegendSheet) = .{},
     first_row: u32 = 0,
     first_col: u32 = 0,
     rows: u32 = 0,
@@ -876,7 +876,7 @@ pub const Tile = struct {
 /// Where a tile a build sheet made comes from: the sheet, its row (by the
 /// row's ID) and which of that row's copies it is, from 0.
 pub const TileMade = struct {
-    sheet: ObjectId,
+    sheet: space_list_.RefOf(LegendSheet) = .{},
     row: ObjectId,
     copy: u32 = 0,
 };
@@ -925,7 +925,7 @@ pub const ParamLink = struct {
     sketch: space_list_.RefOf(SketchItem),
     object: u32,
     param: u32,
-    sheet: ObjectId,
+    sheet: space_list_.RefOf(LegendSheet) = .{},
     row: []const u8,
     column: []const u8,
     /// The value last applied, base units; null until one is.
@@ -953,7 +953,7 @@ pub const Binding = struct {
 /// part's own ID, or a workbook's by its own ID) and what it makes.
 pub const Generator = struct {
     id: ObjectId = .none,
-    sheet: ObjectId,
+    sheet: space_list_.RefOf(LegendSheet) = .{},
     build: sheet_model_.SheetBuild,
 };
 
@@ -2336,7 +2336,7 @@ pub const SketchDial = struct {
     id: ObjectId = .none,
     /// The dial: an object (group) of the sketch.
     object: u32,
-    sheet: ObjectId = .none,
+    sheet: space_list_.RefOf(LegendSheet) = .{},
     column: []const u8 = "",
     col: usize = 0,
     style: space_list_.RefOf(TextStyle),
@@ -5315,7 +5315,7 @@ pub const Model = struct {
             .id = id,
             .width = width,
             .table = .{ .name = "", .pen = m.refFor(StrokeStyle, pen) },
-            .source = .{ .sheet = sheet },
+            .source = .{ .sheet = m.refFor(LegendSheet, sheet) },
             .style = m.refFor(TextStyle, style),
         });
         m.revision += 1;
@@ -9561,8 +9561,8 @@ pub const Model = struct {
         // name (Mnemopyx, 2026-12-20: sheets drive nothing themselves;
         // what reads them does).
         const made = m.tileConst(t).made orelse return null;
-        if (m.generatorOf(made.sheet) == null) return null;
-        const si = m.sheetIndex(made.sheet) orelse return null;
+        if (m.generatorOf(refId(made.sheet)) == null) return null;
+        const si = m.sheetIndex(refId(made.sheet)) orelse return null;
         const sh = m.sheets.items[si];
         const col = for (0..sh.columnCount()) |k| {
             if (LegendSheet.titleIs(sh.titleCell(k).text(), slot)) break k;
@@ -9721,7 +9721,7 @@ pub const Model = struct {
             try item.dials.append(m.a(), .{ .id = m.newId(), .object = object, .style = m.refFor(TextStyle, style), .pitch = pitch, .length = length });
             break :blk &item.dials.items[item.dials.items.len - 1];
         };
-        d.sheet = sheet;
+        d.sheet = m.refFor(LegendSheet, sheet);
         d.col = col;
         d.column = column;
         d.style = m.refFor(TextStyle, style);
@@ -9827,9 +9827,9 @@ pub const Model = struct {
                 // sheet's column (a workbook's is read only from here).
                 const by_expr = m.bindingOf(.{ .dial = .{ .sketch = m.sketches.items[u.item].id, .object = d.object } });
                 const own: ?*LegendSheet = for (m.sheets.items) |x| {
-                    if (x.id == d.sheet) break x;
+                    if (x.id == refId(d.sheet)) break x;
                 } else null;
-                const sh: ?*const LegendSheet = if (own) |o| o else m.sheetToRead(d.sheet);
+                const sh: ?*const LegendSheet = if (own) |o| o else m.sheetToRead(refId(d.sheet));
                 if (sh == null and by_expr == null) continue;
                 // Its column found again by name should it have moved.
                 var col = d.col;
@@ -10050,7 +10050,7 @@ pub const Model = struct {
             for (srcs.items) |src| for (m.tiles.items) |t| {
                 if (t.removed) continue;
                 const made = t.made orelse continue;
-                if (made.sheet != src.id) continue;
+                if (refId(made.sheet) != src.id) continue;
                 const ri = for (src.sheet.dataRows(), 0..) |_, k| {
                     if (rowKey(src.sheet, k) == made.row) break k;
                 } else continue;
@@ -10164,10 +10164,10 @@ pub const Model = struct {
     pub fn sequenceCellOf(m: *const Model, t: TileId, track: ObjectId) ?struct { sheet: ObjectId, row: u32, col: u32 } {
         const tt = m.tileTrackOf(t, track) orelse return null;
         const sc = tt.sequence orelse return null;
-        if (m.sheetIndex(sc.sheet) == null) return null;
+        if (m.sheetIndex(refId(sc.sheet)) == null) return null;
         const seq = m.tileSequence(t) orelse return null;
         const c = sc.cellFor(seq.n);
-        return .{ .sheet = sc.sheet, .row = c.row, .col = c.col };
+        return .{ .sheet = refId(sc.sheet), .row = c.row, .col = c.col };
     }
 
     /// Writes every slot that takes its text by sequence number: each
@@ -10207,7 +10207,7 @@ pub const Model = struct {
                 }
                 const sc = tt.sequence orelse continue;
                 const c = sc.cellFor(x.n);
-                const si = m.sheetIndex(sc.sheet) orelse continue;
+                const si = m.sheetIndex(refId(sc.sheet)) orelse continue;
                 try wants.append(al, .{ .tile = @backingInt(t), .track = @backingInt(tt.id), .sheet = si, .row = c.row, .col = c.col });
             };
         }
@@ -10328,17 +10328,17 @@ pub const Model = struct {
     /// its generators' sheets (own or a workbook's), into `out`.
     pub fn buildSources(m: *const Model, al: Allocator, out: *std.ArrayList(BuildSrc)) Allocator.Error!void {
         for (m.generators.items) |g| {
-            const sh = m.sheetToRead(g.sheet) orelse continue;
-            try out.append(al, .{ .sheet = sh, .id = g.sheet, .own = m.sheetIndex(g.sheet), .build = g.build });
+            const sh = m.sheetToRead(refId(g.sheet)) orelse continue;
+            try out.append(al, .{ .sheet = sh, .id = refId(g.sheet), .own = m.sheetIndex(refId(g.sheet)), .build = g.build });
         }
     }
 
     /// The source of the pieces made from sheet `id` (as the part names
     /// it), if pieces are made from it.
     pub fn buildSourceOf(m: *const Model, id: ObjectId) ?BuildSrc {
-        for (m.generators.items) |g| if (g.sheet == id) {
-            const sh = m.sheetToRead(g.sheet) orelse return null;
-            return .{ .sheet = sh, .id = g.sheet, .own = m.sheetIndex(g.sheet), .build = g.build };
+        for (m.generators.items) |g| if (refId(g.sheet) == id) {
+            const sh = m.sheetToRead(refId(g.sheet)) orelse return null;
+            return .{ .sheet = sh, .id = refId(g.sheet), .own = m.sheetIndex(refId(g.sheet)), .build = g.build };
         };
         return null;
     }
@@ -10418,7 +10418,7 @@ pub const Model = struct {
         const out = try al.alloc(SlotColour, slots.len);
         for (slots, out) |sl, *o| o.* = .{ .name = sl.name, .color = sl.color };
         const made = t.made orelse return out;
-        const src = m.buildSourceOf(made.sheet) orelse return out;
+        const src = m.buildSourceOf(refId(made.sheet)) orelse return out;
         const ri = for (src.sheet.dataRows(), 0..) |_, i| {
             if (rowKey(src.sheet, i) == made.row) break i;
         } else return out;
@@ -10458,7 +10458,7 @@ pub const Model = struct {
         if (sk.picture_links.items.len == 0) return &.{};
         const t = m.tiles.items[m.tileIndex(tid) orelse return &.{}].*;
         const made = t.made orelse return &.{};
-        const src = m.buildSourceOf(made.sheet) orelse return &.{};
+        const src = m.buildSourceOf(refId(made.sheet)) orelse return &.{};
         const sh = src.sheet;
         const ri = for (sh.dataRows(), 0..) |_, i| {
             if (rowKey(sh, i) == made.row) break i;
@@ -10642,7 +10642,7 @@ pub const Model = struct {
             for (m.flows.items[fi].items.items, 0..) |item, k| {
                 const t = item.tileOf() orelse continue;
                 const made = m.tileConst(t).made orelse continue;
-                if (made.sheet != src.id) continue;
+                if (refId(made.sheet) != src.id) continue;
                 if (first == null) first = k;
                 try have.append(al, t);
             }
@@ -10662,7 +10662,7 @@ pub const Model = struct {
                 for (m.tiles.items) |t| {
                     if (t.removed) continue;
                     const made = t.made orelse continue;
-                    if (made.sheet != src.id) continue;
+                    if (refId(made.sheet) != src.id) continue;
                     try old.put(al, .{ @backingInt(made.row), made.copy }, t.id);
                 }
                 // Out of the flow, then back in the sheet's order.
@@ -10670,7 +10670,7 @@ pub const Model = struct {
                 var k: usize = 0;
                 while (k < f.items.items.len) {
                     const t = f.items.items[k].tileOf();
-                    if (t != null and m.tileConst(t.?).made != null and m.tileConst(t.?).made.?.sheet == src.id) {
+                    if (t != null and m.tileConst(t.?).made != null and refId(m.tileConst(t.?).made.?.sheet) == src.id) {
                         _ = f.items.orderedRemove(k);
                     } else k += 1;
                 }
@@ -10683,7 +10683,7 @@ pub const Model = struct {
                         const want = pieceName(&nb, sh.key(w.ri), w.copy);
                         const name = m.freshOrSame(&fb, .keys, want, "Piece");
                         const id = try m.addTile(.{ .designator = name, .prototype = m.protoRef(w.proto), .w = size.x, .h = size.y });
-                        m.tile(id).made = .{ .sheet = src.id, .row = w.row, .copy = w.copy };
+                        m.tile(id).made = .{ .sheet = m.refFor(LegendSheet, src.id), .row = w.row, .copy = w.copy };
                         break :blk id;
                     };
                     // Its row names another prototype: made again in place.
@@ -10706,7 +10706,7 @@ pub const Model = struct {
             for (m.flows.items[fi].items.items) |item| {
                 const t = item.tileOf() orelse continue;
                 const made = m.tileConst(t).made orelse continue;
-                if (made.sheet != src.id) continue;
+                if (refId(made.sheet) != src.id) continue;
                 const ri = for (sh.dataRows(), 0..) |_, k| {
                     if (rowKey(sh, k) == made.row) break k;
                 } else continue;
@@ -10757,7 +10757,7 @@ pub const Model = struct {
             };
         };
         for (m.prototypes.items) |p| for (p.tracks) |tt| if (tt.sequence) |sq| {
-            if (sq.sheet == id) r.slots += 1;
+            if (refId(sq.sheet) == id) r.slots += 1;
         };
         return r;
     }
@@ -10770,7 +10770,7 @@ pub const Model = struct {
     /// sequence builder.").
     pub fn generatorOf(m: *const Model, id: ObjectId) ?*Generator {
         if (id == .none) return null;
-        for (m.generators.items) |g| if (g.sheet == id) return g;
+        for (m.generators.items) |g| if (refId(g.sheet) == id) return g;
         return null;
     }
 
@@ -10848,7 +10848,7 @@ pub const Model = struct {
         // Its tile sequence builder: an object of its own reading the
         // sheet (Mnemopyx, 2026-12-20: only sheets, referenced from
         // outside).
-        _ = try m.adopt("generators", .{ .id = m.newId(), .sheet = sh.id, .build = .{ .prototype = prototype, .flow = into, .quantity = "Quantity" } });
+        _ = try m.adopt("generators", .{ .id = m.newId(), .sheet = m.refFor(LegendSheet, sh.id), .build = .{ .prototype = prototype, .flow = into, .quantity = "Quantity" } });
         try m.syncSheets();
         m.revision += 1;
         return sh.id;
@@ -10865,7 +10865,7 @@ pub const Model = struct {
         if (m.generatorOf(id)) |g| {
             g.build.prototype = prototype;
             g.build.flow = into;
-        } else _ = try m.adopt("generators", .{ .id = m.newId(), .sheet = id, .build = .{ .prototype = prototype, .flow = into } });
+        } else _ = try m.adopt("generators", .{ .id = m.newId(), .sheet = m.refFor(LegendSheet, id), .build = .{ .prototype = prototype, .flow = into } });
         try m.syncSheets();
         m.revision += 1;
     }
@@ -10886,7 +10886,7 @@ pub const Model = struct {
         _ = try m.sheetById(id);
         const g = m.generatorOf(id) orelse return;
         _ = m.generators.orderedRemove(std.mem.indexOfScalar(*Generator, m.generators.items, g).?);
-        for (m.tiles.items) |t| if (t.made) |made| if (made.sheet == id) {
+        for (m.tiles.items) |t| if (t.made) |made| if (refId(made.sheet) == id) {
             t.made = null;
         };
         m.revision += 1;
@@ -10897,7 +10897,7 @@ pub const Model = struct {
     /// when the sheet had none), and its later copies move down one, so
     /// each keeps what was done to it.
     fn lowerQuantity(m: *Model, made: TileMade) Error!void {
-        const si = m.sheetIndex(made.sheet) orelse return;
+        const si = m.sheetIndex(refId(made.sheet)) orelse return;
         const sh = m.sheets.items[si];
         const g = m.generatorOf(sh.id) orelse return;
         const ri = for (sh.dataRows(), 0..) |_, k| {
@@ -10916,7 +10916,7 @@ pub const Model = struct {
         }
         var nb: [16]u8 = undefined;
         try sh.setDataCell(m.a(), ri, col.?, try m.a().dupe(u8, std.fmt.bufPrint(&nb, "{d}", .{if (n > 0) n - 1 else 0}) catch "0"));
-        for (m.tiles.items) |t| if (t.made) |*tm| if (!t.removed and tm.sheet == made.sheet and tm.row == made.row and tm.copy > made.copy) {
+        for (m.tiles.items) |t| if (t.made) |*tm| if (!t.removed and tm.sheet.obj == made.sheet.obj and tm.row == made.row and tm.copy > made.copy) {
             tm.copy -= 1;
         };
         m.revision += 1;
@@ -11130,7 +11130,7 @@ pub const Model = struct {
             // The name: parameters reading the row by it follow (a
             // builder's pieces take the new name as they sync).
             if (std.mem.eql(u8, sh.key(row), text)) return;
-            for (m.param_links.items) |l| if (l.sheet == id and std.mem.eql(u8, l.row, sh.key(row))) {
+            for (m.param_links.items) |l| if (refId(l.sheet) == id and std.mem.eql(u8, l.row, sh.key(row))) {
                 l.row = try m.a().dupe(u8, text);
             };
             try m.sheets.items[m.sheetIndex(id).?].setKey(m.a(), row, try m.a().dupe(u8, text));
@@ -11646,7 +11646,7 @@ pub const Model = struct {
     /// Whether dial `d` of the sketch with ID `sketch` has labels: from a
     /// sheet's column or an expression.
     pub fn dialHasLabels(m: *const Model, sketch: ObjectId, d: SketchDial) bool {
-        return d.sheet != .none or m.bindingOf(.{ .dial = .{ .sketch = sketch, .object = d.object } }) != null;
+        return d.sheet.obj != null or m.bindingOf(.{ .dial = .{ .sketch = sketch, .object = d.object } }) != null;
     }
 
     /// Dial `object` of sketch `index` labelled by expression `text`, per
@@ -11993,7 +11993,7 @@ pub const Model = struct {
             .sketch = m.refFor(SketchItem, it.id),
             .object = object,
             .param = param,
-            .sheet = sheet,
+            .sheet = m.refFor(LegendSheet, sheet),
             .row = try m.a().dupe(u8, row),
             .column = try m.a().dupe(u8, column),
             .applied = v,
@@ -12024,9 +12024,9 @@ pub const Model = struct {
     /// The value link `l`'s cell holds now, base units; null when its
     /// sheet, row or column is gone or the cell is not a value.
     pub fn paramLinkValue(m: *const Model, l: ParamLink) ?f64 {
-        const r = m.sheetRowNamed(l.sheet, l.row) orelse return null;
-        const c = m.sheetColumnNamed(l.sheet, l.column) orelse return null;
-        return m.sheetValue(l.sheet, r, c);
+        const r = m.sheetRowNamed(refId(l.sheet), l.row) orelse return null;
+        const c = m.sheetColumnNamed(refId(l.sheet), l.column) orelse return null;
+        return m.sheetValue(refId(l.sheet), r, c);
     }
 
     /// How link `l` stands: its parameter measuring its cell's value, off
@@ -15590,7 +15590,7 @@ pub const Model = struct {
             return error.NoSuchObject;
         };
         const id = m.newId();
-        _ = try m.adopt("colours", .{ .id = id, .value = found.value, .sheet = found.sheet, .row = try m.a().dupe(u8, found.row) });
+        _ = try m.adopt("colours", .{ .id = id, .value = found.value, .sheet = m.refFor(LegendSheet, found.sheet), .row = try m.a().dupe(u8, found.row) });
         try m.nameItem(m.colours.items[m.colours.items.len - 1], try m.a().dupe(u8, found.row));
         m.revision += 1;
         return id;
@@ -15628,7 +15628,7 @@ pub const Model = struct {
     /// own.
     pub fn detachColour(m: *Model, id: ObjectId) Error!void {
         const i = m.colourIndex(id) orelse return error.NoSuchObject;
-        m.colours.items[i].sheet = .none;
+        m.colours.items[i].sheet = .{};
         m.colours.items[i].row = "";
         m.revision += 1;
     }
@@ -18919,8 +18919,8 @@ test "tiles are numbered by their place in a grid, and a slot reads its cell by 
         .{ .cell = .{ .row = 1, .col = 3, .text = "y" } },
     });
     const p = try m.addPrototype("cap", .{ .tracks = &.{
-        .{ .name = "down", .sequence = .{ .sheet = ws, .row = 1, .col = 1 } },
-        .{ .name = "across", .sequence = .{ .sheet = ws, .row = 1, .col = 2, .advance = .right } },
+        .{ .name = "down", .sequence = .{ .sheet = m.refFor(LegendSheet, ws), .row = 1, .col = 1 } },
+        .{ .name = "across", .sequence = .{ .sheet = m.refFor(LegendSheet, ws), .row = 1, .col = 2, .advance = .right } },
     } });
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 10 }, .{ .cols = 2, .rows = 2, .pitch_x = 12, .pitch_y = 12 });
     const st = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Caps", .prototype = m.protoRef(p), .w = 8, .h = 8 });
@@ -19822,7 +19822,7 @@ test "a palette of the user's as a colour sheet: its names found before the buil
     // "gold" is a CSS name too: the user's catalogue comes first.
     try m.setStrokeColourByName(pen, "gold");
     try std.testing.expectEqual(art_.Color{ .r = 0xc8, .g = 0x96, .b = 0x1e }, m.stroke_styles.items[0].stroke.color);
-    try std.testing.expectEqual(sh, m.colours.items[0].sheet);
+    try std.testing.expectEqual(sh, refId(m.colours.items[0].sheet));
     try std.testing.expectEqual(@as(usize, 1), m.sheets.items.len);
     try std.testing.expectError(error.BadValue, m.addColourSheet("x", "Name,Size [mm]\nA,3\n"));
 }

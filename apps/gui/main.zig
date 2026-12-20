@@ -13038,7 +13038,7 @@ fn tileProperties(id: TileId) !void {
     propText("Designator", "{s}", .{t.designator}, 1);
     // Its sequence number: its place in its track or grid (2026-12-12).
     if (doc.state.model.tileSequence(id)) |seq| propText("Number", "{d} in {s}", .{ seq.n, seq.name }, 3);
-    if (t.made) |md| if (doc.state.model.sheetIndex(md.sheet)) |si| {
+    if (t.made) |md| if (doc.state.model.sheetIndex(refId(md.sheet))) |si| {
         // A build sheet's piece: its sheet, row and copy.
         const sh = doc.state.model.sheets.items[si];
         for (sh.dataRows(), 0..) |r, ri| if (r.id == md.row) {
@@ -13325,7 +13325,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
             }
             var choice: usize = 0;
             if (tt.sequence) |sc| for (ids.items, 0..) |x, xi| {
-                if (x == sc.sheet and x != .none) choice = xi;
+                if (x == layout.model.refId(sc.sheet) and x != .none) choice = xi;
             };
             const was = choice;
             {
@@ -13334,7 +13334,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
                 propName("Text from");
                 if (tdropdown(@src(), names.items, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = n + 11 })) if (choice != was) {
                     next.sequence = if (choice == 0) null else .{
-                        .sheet = ids.items[choice],
+                        .sheet = doc.state.model.refFor(layout.model.LegendSheet, ids.items[choice]),
                         .row = if (tt.sequence) |sc| sc.row else 1,
                         .col = if (tt.sequence) |sc| sc.col else 1,
                         .advance = if (tt.sequence) |sc| sc.advance else .down,
@@ -13816,7 +13816,7 @@ fn paramLinks(it: sketch_session.SkPlace, obj: skl.GroupId, g: *const skl.group.
     for (g.params.items, 0..) |p, k| {
         const li = m.paramLinkIndex(it.item.id, obj, p.id) orelse continue;
         const l = m.param_links.items[li].*;
-        const sheet_name = if (m.sheetToRead(l.sheet)) |sh| sh.name else "(sheet removed)";
+        const sheet_name = if (m.sheetToRead(refId(l.sheet))) |sh| sh.name else "(sheet removed)";
         const how: []const u8 = switch (m.paramLinkState(l)) {
             .holds => "",
             .differs => " \u{2022} differs: moved since",
@@ -14188,7 +14188,7 @@ fn dialProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
         const col = sh.titleCell(ci);
         const id = sh.id;
         const label = std.fmt.allocPrint(ar, "{s}: {s}", .{ sh.name, col.text() }) catch continue;
-        if (d) |x| if (x.sheet == id and x.col == ci) {
+        if (d) |x| if (layout.model.refId(x.sheet) == id and x.col == ci) {
             cur = names.items.len;
         };
         names.append(ar, label) catch continue;
@@ -14227,7 +14227,7 @@ fn dialProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
         }
     }
     const now = doc.state.model.dialOf(index, obj) orelse return;
-    if (now.sheet == .none) return;
+    if (now.sheet.obj == null) return;
     const stands = [_][]const u8{ "Upright", "Along its tangent" };
     next_element = "object.labels";
     if (choiceRow(comptime elements.get("object.labels").label, &stands, if (now.upright) 0 else 1, 9745)) |k| {
@@ -14241,7 +14241,7 @@ fn dialProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
     }
     next_element = "object.label-size";
     if (canvas_grids.numberProp(comptime elements.get("object.label-size").label, now.pitch, 0.5, 200, 9747)) |v| {
-        if (v != now.pitch) _ = actM(mergeKey(.{ "dial size", index, obj }), .setDialLabels, .{ index, obj, now.sheet, now.col, layout.model.refId(now.style), v, 3 * v }) catch {};
+        if (v != now.pitch) _ = actM(mergeKey(.{ "dial size", index, obj }), .setDialLabels, .{ index, obj, refId(now.sheet), now.col, layout.model.refId(now.style), v, 3 * v }) catch {};
     }
 }
 
