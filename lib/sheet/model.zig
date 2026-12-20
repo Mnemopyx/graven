@@ -1094,7 +1094,14 @@ pub const FormulaRef = gom.Ref(Formula);
 /// reading names the same cells.
 pub const Formula = struct {
     pub const _class = .{};
-    pub const _fields = .{ .code = .unsaved, .targets = .unsaved, .spans = .unsaved, .printed = .unsaved, .value = .unsaved };
+    pub const _fields = .{ .code = .unsaved, .targets = .unsaved, .spans = .unsaved, .printed = .unsaved, .value = .unsaved, .fault = .unsaved, .inputs = .unsaved, .result = .unsaved, .reads = .unsaved };
+    /// On the reactive model (the document's `sheet_react`): `inputs`
+    /// changes when what it reads outside formulas may have (its code, the
+    /// cells of the sheets it names); `result` when its value does. Its
+    /// step reads its `inputs` and the `result` of the formulas it reads
+    /// (`reads`), runs its bytecode on its own (`calc.Snippet`) and sets
+    /// `value`.
+    pub const _react = .{ .state = .{ "inputs", "result" } };
 
     /// What was typed. Its references (`spans`) are printed again with
     /// the addresses and names their cells have now (Excel keeps a
@@ -1118,6 +1125,12 @@ pub const Formula = struct {
     /// Its result as last run (null: none yet, or it cannot run): what a
     /// formula reading its cell reads (a snippet of its own, `calc.Snippet`).
     value: ?@import("zparades").zliveval.Value = null,
+    /// Why it has no value, where it cannot run ("#CYCLE!": on a loop).
+    fault: ?[]const u8 = null,
+    inputs: u64 = 0,
+    result: u64 = 0,
+    /// The formulas whose cells it reads (directly or in a range).
+    reads: []FormulaRef = &.{},
 
     /// A new formula object, made by `al` (the sheets' allocator), its
     /// source `t`.

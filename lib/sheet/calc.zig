@@ -58,6 +58,7 @@ fn calcCell(sh: *const model.LegendSheet, r: usize, c: usize) bool {
 /// A cell by place: sheet index, grid row, grid column (A1 = 0, 0; Mnemopyx,
 /// 2026-12-11: column A and row 1 are cells like any other).
 pub const Place = book.Place;
+pub const Value = live.Value;
 
 /// What a formula reads as: its value, or the label of why it has none.
 pub const Result = union(enum) {
@@ -335,9 +336,6 @@ pub const Calc = struct {
                 .text => |t| .{ .text = try c.a.dupe(u8, t) },
                 else => x,
             } else null;
-            // Kept with the formula: what a formula run on its own
-            // (`Snippet`) reads of this cell.
-            if (formulaAt(m, cell.place)) |f| f.value = cell.last;
             try c.changed.append(c.a, cell.place);
         }
         return any;
@@ -620,9 +618,12 @@ pub const Calc = struct {
     /// own (`Snippet`), its references this calc's; null where the cell
     /// holds no kept formula, or its code cannot be loaded.
     pub fn snippet(c: *Calc, gpa: Allocator, m: []const *model.LegendSheet, pl: Place) Allocator.Error!?*Snippet {
-        const f = formulaAt(m, pl) orelse return null;
+        return c.snippetFor(gpa, formulaAt(m, pl) orelse return null);
+    }
+
+    /// `snippet` for formula `f`.
+    pub fn snippetFor(c: *Calc, gpa: Allocator, f: *const model.Formula) Allocator.Error!?*Snippet {
         if (!f.kept()) return null;
-        c.books.setCurrent(pl.s);
         const code = try c.withHandles(f);
         const s = try gpa.create(Snippet);
         errdefer gpa.destroy(s);
@@ -652,6 +653,34 @@ pub const Calc = struct {
         };
         s.p.lower(&s.b) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
         return s;
+    }
+
+    /// The formulas whose cells formula `f` reads: a cell it names, or
+    /// one in a range it names (into `out`, each once).
+    pub fn upstream(c: *Calc, m: []const *model.LegendSheet, f: *const model.Formula, gpa: Allocator, out: *std.ArrayList(model.FormulaRef)) Allocator.Error!void {
+        out.clearRetainingCapacity();
+        const pv = c.books.provider();
+        var cells: std.ArrayList(live.Ref) = .empty;
+        defer cells.deinit(gpa);
+        for (f.targets) |tg| {
+            if (tg.kind == .dead) continue;
+            const h = try c.books.handleOf(tg);
+            cells.clearRetainingCapacity();
+            if (pv.isRange(h)) try pv.items(h, &cells, gpa) else try cells.append(gpa, h);
+            for (cells.items) |x| {
+                const pl = c.books.placeOf(x) orelse continue;
+                if (pl.s >= m.len) continue;
+                const cell = m[pl.s].cellAt(pl.r, pl.c) orelse continue;
+                const g = switch (cell.content) {
+                    .formula => |g| g,
+                    else => continue,
+                };
+                if (g.get(model.registry()) == f) continue;
+                for (out.items) |o| {
+                    if (o.obj == g.obj) break;
+                } else try out.append(gpa, g);
+            }
+        }
     }
 
     /// A kept formula's code with its references, kept as target

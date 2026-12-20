@@ -20458,7 +20458,16 @@ test "a formula's bytecode run on its own (a snippet) gives what the sheets' pro
         const alone = @import("graven_sheet").calc.showValue(m.sheets.items, so, 1, v, &b1);
         const whole = @import("graven_sheet").calc.shown(m.sheets.items, c, so, r + 1, 1, &b2);
         try std.testing.expectEqualStrings(whole, alone);
+        // The formula's own node gave the same.
+        const f = m.sheets.items[so].cellAt(r + 1, 1).?.formula().?;
+        var b3: [64]u8 = undefined;
+        try std.testing.expectEqualStrings(whole, @import("graven_sheet").calc.showValue(m.sheets.items, so, 1, f.value.?, &b3));
     }
+    // An input edited: the formulas reading its sheet run again; the one
+    // reading nothing (=1/0) does not.
+    try m.setSheetCell(in, 1, 1, "7");
+    try std.testing.expectEqual(@as(usize, 3), m.sheet_react.?.formulas_ran);
+    try std.testing.expectEqual(@as(f64, 19), m.sheets.items[so].cellAt(2, 1).?.formula().?.value.?.number().?);
     // An input changed: the snippet reads it again.
     try m.setSheetCell(in, 0, 1, "10");
     const sn = (try c.snippet(gpa, m.sheets.items, .{ .s = @intCast(so), .r = 1, .c = 1 })).?;

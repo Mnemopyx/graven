@@ -22,6 +22,9 @@ const calc_ = @import("graven_sheet").calc;
 pub const Header = gom.Header;
 pub const Sub = gom.react.Sub;
 const SheetObj = space_list.Sheet;
+const sheet_model = @import("graven_sheet").model;
+const Formula = sheet_model.Formula;
+const FormulaRef = sheet_model.FormulaRef;
 
 pub const Runtime = struct {
     txns: gom.Txns,
@@ -37,6 +40,16 @@ pub const Runtime = struct {
     subs: std.ArrayList(gom.react.Sub) = .empty,
     /// Sheets whose step ran in the last sync (for the trace).
     ran: usize = 0,
+    /// Every formula object taken in, with the document's subscription
+    /// to its result.
+    formulas: std.AutoArrayHashMapUnmanaged(*Header, Sub) = .empty,
+    /// Each formula's bytecode set up to run on its own, made from its
+    /// code as it was then (made again when that changes).
+    snippets: std.AutoHashMapUnmanaged(*Header, struct { code: []const u8, s: *calc_.Snippet }) = .empty,
+    /// Formulas whose step ran in the last sync.
+    formulas_ran: usize = 0,
+    /// Formulas on a loop of reads (found at each sync): no value.
+    on_loop: std.AutoHashMapUnmanaged(*Header, void) = .empty,
 
     /// A runtime over `calc` (made in `al`, the model's arena; it must not
     /// move afterwards).
@@ -53,6 +66,18 @@ pub const Runtime = struct {
             .via = .{.{ "sources", SheetObj, "values" }},
             .writes = .{"values"},
             .run = step,
+        }) catch |e| return oom(e);
+        // One node per formula (Mnemopyx, 2026-12-20: snippets of zliveval
+        // bytecode, one per formula, in a lightweight context, tied into
+        // the reactive system).
+        r.rt.register(Formula) catch |e| return oom(e);
+        _ = r.rt.step(.{
+            .name = "formula.value",
+            .on = Formula,
+            .reads = .{"inputs"},
+            .via = .{.{ "reads", Formula, "result" }},
+            .writes = .{"result"},
+            .run = formulaStep,
         }) catch |e| return oom(e);
         return r;
     }
@@ -111,6 +136,230 @@ pub const Runtime = struct {
             const part = space_list.S.partAs(space_list.registry(), SheetObj, obj).?;
             part.edits = r.calc.fingerprint(sheets, indexOf(r, obj));
         }
+        try r.syncFormulas(sheets);
+    }
+
+    /// The formulas as the sheets hold them now, one transaction: each
+    /// taken in once, its `inputs` set from its code and the sheets it
+    /// names, its `reads` from the formulas it reads; formulas no longer
+    /// in any cell let go. Its end runs the formulas' steps that must, in
+    /// the order their reads give.
+    fn syncFormulas(r: *Runtime, sheets: []const *model.LegendSheet) Allocator.Error!void {
+        const reg = sheet_model.registry();
+        r.formulas_ran = 0;
+        r.txns.begin();
+        var seen: std.AutoHashMapUnmanaged(*Header, void) = .empty;
+        defer seen.deinit(r.al);
+        var up: std.ArrayList(FormulaRef) = .empty;
+        defer up.deinit(r.al);
+        for (sheets) |sh| {
+            var it = sh.eachCell();
+            while (it.next()) |e| {
+                const ref = switch (e.cell.content) {
+                    .formula => |x| x,
+                    else => continue,
+                };
+                const obj = ref.obj orelse continue;
+                const f = ref.get(reg) orelse continue;
+                try seen.put(r.al, obj, {});
+                if (!r.formulas.contains(obj)) {
+                    try r.rt.track(obj);
+                    const sub = r.rt.subscribe(obj, Formula, "result") catch |err| return oom(err);
+                    try r.formulas.put(r.al, obj, sub);
+                }
+                // What it reads outside formulas: its code and the cells
+                // of the sheets it names (their fingerprints).
+                var h = std.hash.Wyhash.init(0xf0);
+                h.update(std.mem.asBytes(&@intFromPtr(f.code.ptr)));
+                for (f.targets) |tg| {
+                    for (sheets, 0..) |o, oi| if (o.id == tg.sheet_id) {
+                        const op = space_list.S.partAs(space_list.registry(), SheetObj, r.objects.items[oi]).?;
+                        h.update(std.mem.asBytes(&op.edits));
+                    };
+                }
+                const inputs = h.final();
+                if (inputs != f.inputs) r.rt.set(obj, Formula, "inputs", inputs) catch |err| return oom(err);
+                try r.calc.upstream(sheets, f, r.al, &up);
+                if (!sameRefs(f.reads, up.items)) {
+                    f.reads = try r.al.dupe(FormulaRef, up.items);
+                    try r.txns.rewired(obj);
+                }
+            }
+        }
+        try r.findLoops();
+        // Formulas gone from the sheets (edited, cleared): let go.
+        var k: usize = 0;
+        while (k < r.formulas.count()) {
+            const obj = r.formulas.keys()[k];
+            if (seen.contains(obj)) {
+                k += 1;
+                continue;
+            }
+            r.rt.unsubscribe(r.formulas.values()[k]);
+            r.formulas.swapRemoveAt(k);
+            if (r.snippets.fetchRemove(obj)) |kv| kv.value.s.deinit();
+            try r.txns.destroy(obj);
+        }
+        r.txns.end();
+        // Under test: every formula's own node gives what the one program
+        // gives (until that program goes).
+        if (@import("builtin").is_test) for (sheets, 0..) |sh, si| {
+            var it = sh.eachCell();
+            while (it.next()) |e| {
+                const f = e.cell.formula() orelse continue;
+                if (sh.covered(e.row, e.col) or !f.kept() or f.fault != null) continue;
+                var b1: [128]u8 = undefined;
+                var b2: [128]u8 = undefined;
+                const whole = calc_.shown(sheets, r.calc, si, e.row, e.col, &b1);
+                const alone = if (f.value) |v| calc_.showValue(sheets, si, e.col, v, &b2) else "(none)";
+                if (!std.mem.eql(u8, whole, alone)) std.log.warn("formula node differs: {s}!{d},{d} {s}: {s} alone, {s} in the program", .{ sh.name, e.row, e.col, f.source, alone, whole });
+            }
+        };
+    }
+
+    fn sameRefs(have: []const FormulaRef, want: []const FormulaRef) bool {
+        if (have.len != want.len) return false;
+        for (have, want) |h, w| if (h.obj != w.obj) return false;
+        return true;
+    }
+
+    /// The step `formula.value`: the formula's bytecode run on its own,
+    /// reading what it references now; `result` bumped when its value
+    /// changed.
+    fn formulaStep(c: *gom.react.Ctx, f: *Formula) anyerror!void {
+        const r: *Runtime = @fieldParentPtr("rt", c.rt);
+        _ = try c.get(c.self(), Formula, "inputs");
+        r.formulas_ran += 1;
+        if (r.on_loop.contains(c.self())) {
+            if (f.fault == null) {
+                f.fault = cycle;
+                f.value = null;
+                try c.set(Formula, "result", f.result +% 1);
+            }
+            return;
+        }
+        for (f.reads) |x| if (x.obj) |o| {
+            // Round a loop: no value (Excel: a circular reference).
+            _ = c.get(o, Formula, "result") catch |err| {
+                if (err != error.Cycle) return err;
+                if (f.fault == null) {
+                    f.fault = cycle;
+                    f.value = null;
+                    try c.set(Formula, "result", f.result +% 1);
+                }
+                return;
+            };
+        };
+        f.fault = null;
+        const sn = try r.snippetOf(c.self(), f);
+        const v: ?calc_.Value = if (sn) |s| try s.run() else null;
+        if (sameValue(f.value, v)) return;
+        f.value = if (v) |x| switch (x) {
+            .text => |t| .{ .text = try r.al.dupe(u8, t) },
+            else => x,
+        } else null;
+        try c.set(Formula, "result", f.result +% 1);
+    }
+
+    const cycle = "#CYCLE!";
+
+    /// Every formula on a loop of reads (a strongly connected component
+    /// of more than one, or one reading itself), into `on_loop`; a
+    /// formula whose loop changed gets its `inputs` moved so it runs.
+    /// Tarjan's algorithm, iterative.
+    fn findLoops(r: *Runtime) Allocator.Error!void {
+        const reg = sheet_model.registry();
+        const keys = r.formulas.keys();
+        const n = keys.len;
+        const al = r.al;
+        var was = r.on_loop;
+        defer was.deinit(al);
+        r.on_loop = .empty;
+        const index = try al.alloc(i32, n);
+        defer al.free(index);
+        const low = try al.alloc(i32, n);
+        defer al.free(low);
+        const on = try al.alloc(bool, n);
+        defer al.free(on);
+        @memset(index, -1);
+        @memset(on, false);
+        var stack: std.ArrayList(u32) = .empty;
+        defer stack.deinit(al);
+        var work: std.ArrayList(struct { v: u32, e: u32 }) = .empty;
+        defer work.deinit(al);
+        var next: i32 = 0;
+        for (0..n) |root| {
+            if (index[root] >= 0) continue;
+            try work.append(al, .{ .v = @intCast(root), .e = 0 });
+            index[root] = next;
+            low[root] = next;
+            next += 1;
+            try stack.append(al, @intCast(root));
+            on[root] = true;
+            while (work.items.len > 0) {
+                const top = &work.items[work.items.len - 1];
+                const v = top.v;
+                const reads = reg.partAs(Formula, keys[v]).?.reads;
+                if (top.e < reads.len) {
+                    const o = reads[top.e].obj;
+                    top.e += 1;
+                    const w = (r.formulas.getIndex(o orelse continue)) orelse continue;
+                    if (index[w] < 0) {
+                        index[w] = next;
+                        low[w] = next;
+                        next += 1;
+                        try stack.append(al, @intCast(w));
+                        on[w] = true;
+                        try work.append(al, .{ .v = @intCast(w), .e = 0 });
+                    } else if (on[w]) low[v] = @min(low[v], index[w]);
+                    continue;
+                }
+                _ = work.pop();
+                if (work.items.len > 0) {
+                    const u = work.items[work.items.len - 1].v;
+                    low[u] = @min(low[u], low[v]);
+                }
+                if (low[v] != index[v]) continue;
+                // A component: popped to v.
+                const start = std.mem.lastIndexOfScalar(u32, stack.items, v).?;
+                const comp = stack.items[start..];
+                const self_loop = comp.len == 1 and for (reads) |x| {
+                    if (x.obj == keys[v]) break true;
+                } else false;
+                if (comp.len > 1 or self_loop) for (comp) |w| try r.on_loop.put(al, keys[w], {});
+                for (comp) |w| on[w] = false;
+                stack.shrinkRetainingCapacity(start);
+            }
+        }
+        // In or out of a loop since: run again.
+        for (keys) |obj| {
+            if (r.on_loop.contains(obj) == was.contains(obj)) continue;
+            const f = reg.partAs(Formula, obj).?;
+            r.rt.set(obj, Formula, "inputs", f.inputs +% 1) catch |err| return oom(err);
+        }
+    }
+
+    fn snippetOf(r: *Runtime, obj: *Header, f: *const Formula) Allocator.Error!?*calc_.Snippet {
+        if (r.snippets.get(obj)) |x| {
+            if (x.code.ptr == f.code.ptr and x.code.len == f.code.len) return x.s;
+            x.s.deinit();
+            _ = r.snippets.remove(obj);
+        }
+        const s = try r.calc.snippetFor(r.al, f) orelse return null;
+        try r.snippets.put(r.al, obj, .{ .code = f.code, .s = s });
+        return s;
+    }
+
+    fn sameValue(a: ?calc_.Value, b: ?calc_.Value) bool {
+        const x = a orelse return b == null;
+        const y = b orelse return false;
+        if (std.meta.activeTag(x) != std.meta.activeTag(y)) return false;
+        return switch (x) {
+            .text => |t| std.mem.eql(u8, t, y.text),
+            .err => |e| e == y.err,
+            .bool => |v| v == y.bool,
+            else => x.number().? == y.number().?,
+        };
     }
 
     fn indexOf(r: *const Runtime, obj: *Header) usize {
