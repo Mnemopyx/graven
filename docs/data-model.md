@@ -111,6 +111,20 @@ Writes action arguments by reflection: integers and enums little-endian, a union
 
 An object has one ID, `id` (ObjectId is the core `Id` itself, 2026-12-17; Mnemopyx chose "One swap to core IDs"): 128 random bits, made by the action that makes the object and recorded with it, what core stores (spaces, names, places, looks, fallbacks) and every reference know it by. A manifest entry's `id` is 32 hex digits. A formula's saved reference names its sheet by ID (`RefTarget.sheet_id`); in memory zliveval's 64-bit references carry a small per-process key for it (`refs.keyOf`, never saved). Model version 7: files of earlier versions are not read (the conversions were removed, 2026-12-17; a document holds every sheet it reads, no workbooks lent from other files).
 
+## The geometry model: elements, composites, containers (agreed 2026-12-20, not built)
+
+Mnemopyx, 2026-12-20. Agreed:
+
+- **Element**: the indivisible unit of geometry (point, line, arc, circle, ellipse, curve). "A box is not an element. It's a composite."
+- **Constraint**: "an application between elements": its own class, its ends `Ref(Element)` with a feature (an end, the centre).
+- **Composite**: elements, the constraints between them and parameter formulas, made by a build routine (box, polygon, slot), each composite type a class extending `Composite`. "All composite types are unknown except to their build routine": everything else works through the base class and the type schema the file carries, so a newer type loads in an older Graven (gom4z defines a class it lacks from the file's types). Members are saved; their lengths and angles are formulas over the parameters, so changing a parameter works anywhere; "adding and removing elements of unknown composites is not currently supported". Composites need not be enclosed.
+- **Container**: panels, tracks, figure places ("Figure might be somewhat like a sub-panel"). "Containers are enclosed"; some operations are only permitted on enclosed geometry.
+- **Instance** (approved): a prototype plus a transform and overrides (tiles, sketch views, symbols, large arrays).
+- **Group** (approved): membership and a name. "Operations on a group actually iterate over group members"; "properties and actions are likely not applied to a group, rather to each member" (Properties shows shared fields, mixed where they differ).
+- What layers and groups hold: a union (`Geometry`, "I would simply have a Geometry union") of element, composite, container, instance and group.
+
+Proposed, under consideration: transforms on composites, containers and instances (not elements, groups or constraints) with a shared base `Placed` (transform, pivot, name, position, layer); composites holding containers (captions, dials); enclosure as a property of faces found from the geometry; a track's region as the band round its path; live derived composites (booleans, offsets) frozen in a Graven without their routine; edits that would open a container's outline refused.
+
 ## Feature coverage
 
 | Feature | Rests on | State |
