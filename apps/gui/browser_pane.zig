@@ -468,7 +468,7 @@ pub fn canvasTableProperties(parent: Parent, id: layout.model.ObjectId) void {
     const t = for (m.tablesIn(parent)) |ct| {
         if (ct.id == id) break ct;
     } else return;
-    var next = t;
+    var next = t.*;
     var origin = doc.state.model.posOf(t);
     var changed = false;
     var new_name = doc.state.model.nameOf(t);
@@ -503,7 +503,7 @@ pub fn canvasTableProperties(parent: Parent, id: layout.model.ObjectId) void {
         changed = true;
     }
     if (tableLayoutProps(&next.table, 11)) changed = true;
-    if (changed) app.actM(app.mergeKey(.{ "canvas table", id }), .setCanvasTable, .{ parent, id, next.*, origin, new_name }) catch app.tell("That table cannot be set so. ");
+    if (changed) app.actM(app.mergeKey(.{ "canvas table", id }), .setCanvasTable, .{ parent, id, next, origin, new_name }) catch app.tell("That table cannot be set so. ");
     app.keyButton(@src(), "remove-table", 0, .{ .id_extra = 30, .expand = .horizontal, .margin = .{ .y = 8 } });
 }
 

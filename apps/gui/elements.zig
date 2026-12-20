@@ -1155,6 +1155,7 @@ pub const all = [_]Element{
     .{ .id = "sheet.cell.other-properties", .kind = .value, .label = "Other properties" },
     .{ .id = "sheet.cell.add-a-property", .kind = .field, .label = "Add a property" },
     .{ .id = "sheet.cell.names", .kind = .value, .label = "Names" },
+    .{ .id = "sheet.read-by", .kind = .value, .label = "Read by" },
     .{ .id = "sheet.cell.bring-in-the-file", .kind = .button, .label = "Bring in the file", .tip = "The file the cell names, brought into the document (an image linked to it in a project), and the cell then names it" },
     .{ .id = "sheet.cell.key", .kind = .value, .label = "Key" },
     .{ .id = "sheet.cell.name-tiles-by-grid-position-r1c1", .kind = .button, .label = "Name tiles by grid position (R1C1…)", .tip = "Name tiles by grid position: name the tiles this sheet's rows feed by their row and column in the grid (R1C1, R1C2, …)" },

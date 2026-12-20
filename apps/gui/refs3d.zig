@@ -119,7 +119,7 @@ pub fn reference3dProperties(index: usize) void {
     // Reference planes on its faces (the owner, 2026-12-09: tracks of the
     // tiles carrying it set on them, projected onto it).
     app.heading("Reference planes", .{}, 6);
-    for (r.planes) |pl| dvui.labelNoFmt(@src(), pl.name, .{}, .{ .id_extra = @truncate(@backingInt(pl.id)) });
+    for (r.planes.items) |pl| dvui.labelNoFmt(@src(), pl.name, .{}, .{ .id_extra = @truncate(@backingInt(pl.id)) });
     {
         var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .margin = .{ .h = 4 } });
         tl.addText("Add a plane on the face facing:", .{});
@@ -189,15 +189,15 @@ pub fn prototypeSolids(id: layout.model.PrototypeId, p: layout.model.TilePrototy
                 next = n;
             }
             // Its tracks on the reference's planes (track slots in 3D).
-            if (m.reference3dIndex(layout.model.refId(so.reference))) |ri| if (m.references3d.items[ri].planes.len > 0) {
-                const planes = m.references3d.items[ri].planes;
+            if (m.reference3dIndex(layout.model.refId(so.reference))) |ri| if (m.references3d.items[ri].planes.items.len > 0) {
+                const planes = m.references3d.items[ri].planes.items;
                 const pnames = ar.alloc([]const u8, planes.len + 1) catch return;
                 pnames[0] = "none";
                 for (planes, 1..) |pl, j| pnames[j] = pl.name;
                 for (p.tracks.items, 0..) |t, tk| {
                     var on: usize = 0;
                     var centred = false;
-                    for (so.slots) |sl| if (sl.track == t.id) for (planes, 1..) |pl, j| if (pl.id == sl.plane) {
+                    for (so.slots) |sl| if (layout.model.refId(sl.track) == t.id) for (planes, 1..) |pl, j| if (pl.id == layout.model.refId(sl.plane)) {
                         on = j;
                         centred = sl.centred;
                     };
@@ -215,8 +215,8 @@ pub fn prototypeSolids(id: layout.model.PrototypeId, p: layout.model.TilePrototy
                     }
                     if (want_plane == on and want_centred == centred) continue;
                     var slots: std.ArrayList(layout.model.PlaneSlot) = .empty;
-                    for (so.slots) |sl| if (sl.track != t.id) slots.append(ar, sl) catch return;
-                    if (want_plane != 0) slots.append(ar, .{ .track = t.id, .plane = planes[want_plane - 1].id, .centred = want_centred }) catch return;
+                    for (so.slots) |sl| if (layout.model.refId(sl.track) != t.id) slots.append(ar, sl) catch return;
+                    if (want_plane != 0) slots.append(ar, .{ .track = m.protoTrackRef(t.id), .plane = m.refPlaneRef(planes[want_plane - 1].id), .centred = want_centred }) catch return;
                     var n = so;
                     n.slots = slots.items;
                     next = n;

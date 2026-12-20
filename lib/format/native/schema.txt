@@ -1313,9 +1313,14 @@ model.TileSolid struct
   slots: []model.PlaneSlot
 
 model.PlaneSlot struct
-  track: id u128
-  plane: id u128
+  track: model.Ref(space_list.ItemClass(model.TileTrack,"PrototypeTrack"[0..14]))
+  plane: model.Ref(space_list.ItemClass(model.RefPlane,"ReferencePlane"[0..14]))
   centred: bool
+
+model.Ref(space_list.ItemClass(model.RefPlane,"ReferencePlane"[0..14])) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
 
 model.OnPanel struct
   sketch: model.Ref(space_list.Sketch)

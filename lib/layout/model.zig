@@ -2807,7 +2807,7 @@ pub const Reference3d = struct {
     /// Reference planes it carries (the owner, 2026-12-09), in its frame
     /// as placed: its footprint's centre at x = y = 0, its foot at z = 0,
     /// before a tile's turn. Every tile carrying it carries them.
-    planes: []const RefPlane = &.{},
+    planes: space_list_.Children(RefPlane) = .empty,
 };
 
 pub const Up3d = enum { z, y, x };
@@ -3015,13 +3015,13 @@ pub const TileSolid = struct {
 /// tile size's): its text laid out on the plane, then projected against
 /// the plane's normal onto the reference's surface.
 pub const PlaneSlot = struct {
-    /// The prototype's track (`TileTrack.id`).
-    track: ObjectId = .none,
+    /// The prototype's track.
+    track: space_list_.RefOf(TileTrack) = .{},
     /// A plane of the tile size's 3D reference (`Reference3d.planes`): the
     /// tile's face centre is at its origin (the owner, 2026-12-09: the
     /// plane's origin on the normal from the face's centre, the plane the
     /// reference), the track keeping its place on the face.
-    plane: ObjectId = .none,
+    plane: space_list_.RefOf(RefPlane) = .{},
     /// Its text centred on the plane's origin instead (the plane the
     /// reference: a front plane, where the face's layout does not reach).
     centred: bool = false,
@@ -7412,22 +7412,19 @@ pub const Model = struct {
         var n: []const u8 = p.name;
         var k: usize = 1;
         if (p.name.len == 0) n = std.fmt.bufPrint(&buf, "Plane{d}", .{k}) catch return error.BadValue;
-        while (planeNamed(r.planes, n)) {
+        while (planeNamed(r.planes.items, n)) {
             k += 1;
             n = std.fmt.bufPrint(&buf, "{s}{d}", .{ if (p.name.len > 0) p.name else "Plane", k }) catch return error.BadValue;
         }
         var q = p;
         q.id = m.newId();
         q.name = try al.dupe(u8, n);
-        const list = try al.alloc(RefPlane, r.planes.len + 1);
-        @memcpy(list[0..r.planes.len], r.planes);
-        list[r.planes.len] = q;
-        r.planes = list;
+        try r.planes.append(al, q);
         m.revision += 1;
         return q.id;
     }
 
-    fn planeNamed(planes: []const RefPlane, name: []const u8) bool {
+    fn planeNamed(planes: []const *RefPlane, name: []const u8) bool {
         for (planes) |p| if (std.mem.eql(u8, p.name, name)) return true;
         return false;
     }
@@ -7435,7 +7432,7 @@ pub const Model = struct {
     /// The 3D reference carrying reference plane `id`, if one does (else
     /// it is a space's).
     pub fn refPlaneOwner(m: *const Model, id: ObjectId) ?ObjectId {
-        for (m.references3d.items) |r| for (r.planes) |p| if (p.id == id) return r.id;
+        for (m.references3d.items) |r| for (r.planes.items) |p| if (p.id == id) return r.id;
         return null;
     }
 
@@ -7455,17 +7452,14 @@ pub const Model = struct {
             m.revision += 1;
             return;
         };
-        for (m.references3d.items) |r| for (r.planes, 0..) |p, i| if (p.id == id) {
-            const list = try m.a().alloc(RefPlane, r.planes.len - 1);
-            @memcpy(list[0..i], r.planes[0..i]);
-            @memcpy(list[i..], r.planes[i + 1 ..]);
-            r.planes = list;
+        for (m.references3d.items) |r| for (r.planes.items, 0..) |p, i| if (p.id == id) {
+            _ = r.planes.orderedRemove(i);
             // Tracks set on it go back to the flat face.
-            for (m.prototypes.items) |pr| for (pr.solids) |so| for (so.slots) |sl| if (sl.plane == id) {
+            for (m.prototypes.items) |pr| for (pr.solids) |so| for (so.slots) |sl| if (refId(sl.plane) == id) {
                 const solids = try m.a().dupe(TileSolid, pr.solids);
                 for (solids) |*s2| {
                     var keep: std.ArrayList(PlaneSlot) = .empty;
-                    for (s2.slots) |x| if (x.plane != id) try keep.append(m.a(), x);
+                    for (s2.slots) |x| if (refId(x.plane) != id) try keep.append(m.a(), x);
                     s2.slots = keep.items;
                 }
                 pr.solids = solids;
@@ -7481,7 +7475,7 @@ pub const Model = struct {
         for (m.spaces.items) |sp| for (sp.ref_planes.items) |*p| if (p.id == id) return p;
         // A reference's planes are the model's own copies (made in
         // `addReferencePlane`, `setReference3d`).
-        for (m.references3d.items) |r| for (r.planes) |*p| if (p.id == id) return @constCast(p);
+        for (m.references3d.items) |r| for (r.planes.items) |p| if (p.id == id) return p;
         return null;
     }
 
@@ -7627,7 +7621,8 @@ pub const Model = struct {
         c.path = try m.a().dupe(u8, r.path);
         c.data = try m.a().dupe(u8, r.data);
         c.sha256 = try m.a().dupe(u8, r.sha256);
-        c.planes = try m.a().dupe(RefPlane, r.planes);
+        // Its planes stay (they change through their own actions).
+        c.planes = m.references3d.items[i].planes;
         m.references3d.items[i].* = c;
         m.revision += 1;
     }
@@ -9868,6 +9863,14 @@ pub const Model = struct {
     }
 
     /// The track (anywhere) whose ID is `id`.
+    /// A reference to the 3D reference plane whose ID is `id` (none if
+    /// there is none).
+    pub fn refPlaneRef(m: *const Model, id: ObjectId) space_list_.RefOf(RefPlane) {
+        if (id == .none) return .{};
+        for (m.references3d.items) |r| for (r.planes.items) |p| if (p.id == id) return space_list_.refTo(RefPlane, p);
+        return .{};
+    }
+
     /// A reference to the prototype track whose ID is `id` (none if there
     /// is none).
     pub fn protoTrackRef(m: *const Model, id: ObjectId) space_list_.RefOf(TileTrack) {
