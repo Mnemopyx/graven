@@ -10544,28 +10544,99 @@ pub fn elementTip(src: std.builtin.SourceLocation, r: dvui.Rect.Physical, compti
     if (hiddenButton(id)) return;
     const text = ui_labels.tip(id, alt);
     var kb: [48]u8 = undefined;
-    showTip(src, r, text, ribbon_pane.badgeText(&kb, id, 0), id_extra);
+    const parts = tipParts(text, ui_labels.of(id));
+    richTip(src, r, parts.name, ribbon_pane.badgeText(&kb, id, 0), parts.what, null, id_extra);
 }
 
-/// A tooltip in two lines where its text has two parts: what the control
-/// is (and its key), then, below, what it does ("Merge cells: the block
-/// chosen shown as one cell" → "Merge cells (Ctrl+M)" over the rest),
-/// wrapped to a readable width rather than one long line clipped.
+/// A tooltip from a tip's text: "Name: what it does" (or just a name)
+/// shown as `richTip`, its key in a chip after the name.
 pub fn showTip(src: std.builtin.SourceLocation, r: dvui.Rect.Physical, text: []const u8, key: ?[]const u8, id_extra: usize) void {
-    const o: dvui.Options = .{ .id_extra = id_extra, .max_size_content = .{ .w = 380, .h = dvui.max_float_safe } };
+    const parts = tipParts(text, null);
+    richTip(src, r, parts.name, key, parts.what, null, id_extra);
+}
+
+/// A tip's text split into its name and what it does: "Merge cells: the
+/// block chosen shown as one cell" → "Merge cells" and "The block chosen
+/// shown as one cell". A tip with no name in front (a sentence alone)
+/// takes `label` as its name, the whole of it as what it does.
+pub const TipParts = struct { name: []const u8, what: ?[]const u8 };
+pub fn tipParts(text: []const u8, label: ?[]const u8) TipParts {
     const colon = std.mem.indexOf(u8, text, ": ");
     if (colon) |c| if (c <= 40) {
-        const head = text[0..c];
-        var rest = text[c + 2 ..];
-        if (rest.len > 0) rest = std.fmt.allocPrint(dvui.currentWindow().arena(), "{c}{s}", .{ std.ascii.toUpper(rest[0]), rest[1..] }) catch rest;
-        if (key) |k| {
-            dvui.tooltip(src, .{ .active_rect = r }, "{s} ({s})\n{s}", .{ head, k, rest }, o);
-        } else dvui.tooltip(src, .{ .active_rect = r }, "{s}\n{s}", .{ head, rest }, o);
-        return;
+        const rest = text[c + 2 ..];
+        return .{ .name = text[0..c], .what = if (rest.len > 0) capitalised(rest) else null };
     };
-    if (key) |k| {
-        dvui.tooltip(src, .{ .active_rect = r }, "{s} ({s})", .{ text, k }, o);
-    } else dvui.tooltip(src, .{ .active_rect = r }, "{s}", .{text}, o);
+    if (label) |l| if (!std.mem.eql(u8, l, text)) return .{ .name = l, .what = capitalised(text) };
+    return .{ .name = text, .what = null };
+}
+
+fn capitalised(s: []const u8) []const u8 {
+    if (s.len == 0 or !std.ascii.isLower(s[0])) return s;
+    return std.fmt.allocPrint(dvui.currentWindow().arena(), "{c}{s}", .{ std.ascii.toUpper(s[0]), s[1..] }) catch s;
+}
+
+/// A rich tooltip (Mnemopyx, 2026-12-20, after Onshape's): a dark card
+/// over the control, its name in bold with its key in a chip beside it,
+/// then a line or two on what it does, then `note` (the variant a key
+/// places next, a hint) smaller and fainter. In the dark scheme the
+/// card is a step lighter than the panes, so it still stands off them.
+pub fn richTip(src: std.builtin.SourceLocation, r: dvui.Rect.Physical, name: []const u8, key: ?[]const u8, what: ?[]const u8, note: ?[]const u8, id_extra: usize) void {
+    const dark = dvui.themeGet().dark;
+    const c = chrome.scheme(dark);
+    const card: dvui.Color = if (dark) .{ .r = 0x3a, .g = 0x41, .b = 0x4a } else c.ink;
+    const fg: dvui.Color = if (dark) c.ink else c.surface;
+    const edge: dvui.Color = if (dark) .{ .r = 0x4c, .g = 0x55, .b = 0x60 } else c.ink;
+    // Opaque over a faint key (one the selection does not suit).
+    const prev_a = dvui.alpha(1);
+    dvui.alphaSet(1);
+    defer dvui.alphaSet(prev_a);
+    var tt: dvui.FloatingTooltipWidget = undefined;
+    tt.init(src, .{ .active_rect = r }, .{
+        .role = .tooltip,
+        .id_extra = id_extra,
+        .background = true,
+        .color_fill = .{ .color = card },
+        .color_border = .{ .color = edge },
+        .border = .all(1),
+        .corners = .all(6),
+        .padding = .{ .x = 11, .y = 8, .w = 11, .h = 9 },
+        .max_size_content = .{ .w = 340, .h = dvui.max_float_safe },
+        .box_shadow = .{ .color = .black, .offset = .{ .x = 0, .y = 2 }, .fade = 6, .alpha = 0.25 },
+    });
+    defer tt.deinit();
+    if (!tt.shown()) return;
+    const body = dvui.Font.theme(.body);
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
+        defer row.deinit();
+        dvui.labelNoFmt(@src(), name, .{}, .{ .font = body.withWeight(.bold), .color_text = .{ .color = fg }, .padding = .{}, .gravity_y = 0.5 });
+        if (key) |k| dvui.labelNoFmt(@src(), k, .{}, .{
+            .font = body.larger(-1),
+            .color_text = .{ .color = fg },
+            .background = true,
+            .color_fill = .{ .color = card.lighten(if (dark) 6 else 10) },
+            .color_border = .{ .color = fg.opacity(0.45) },
+            .border = .all(1),
+            .corners = .all(3),
+            .padding = .{ .x = 5, .y = 0, .w = 5, .h = 0 },
+            .margin = .{ .x = 8 },
+            .gravity_y = 0.5,
+        });
+    }
+    if (what) |w| {
+        var tl = dvui.textLayout(@src(), .{}, .{ .background = false, .color_text = .{ .color = fg.opacity(0.86) }, .padding = .{}, .margin = .{ .y = 4 }, .expand = .horizontal });
+        tl.addText(w, .{});
+        tl.deinit();
+    }
+    if (note) |n| {
+        var tl = dvui.textLayout(@src(), .{}, .{ .background = false, .color_text = .{ .color = fg.opacity(0.62) }, .font = body.larger(-1.5), .padding = .{}, .margin = .{ .y = 6 }, .expand = .horizontal });
+        tl.addText(n, .{});
+        tl.deinit();
+    }
+    if (tt.data().accesskit_node()) |ak| {
+        const label = std.fmt.allocPrintSentinel(dvui.currentWindow().arena(), "{s}{s}{s}{s}{s}", .{ name, if (key != null) ", key " else "", key orelse "", if (what != null) ". " else "", what orelse "" }, 0) catch "";
+        dvui.AccessKit.nodeSetLabel(ak, label);
+    }
 }
 
 /// `elementTip` for an element known only at run time (a ribbon tile's,
@@ -10573,9 +10644,11 @@ pub fn showTip(src: std.builtin.SourceLocation, r: dvui.Rect.Physical, text: []c
 pub fn elementTipFor(src: std.builtin.SourceLocation, r: dvui.Rect.Physical, e: elements.Element, alt: bool, id_extra: usize, key: ?[]const u8) void {
     if (hiddenButton(e.id)) return;
     // No tip: its label.
-    const text = if (e.tip.len > 0) ui_labels.tipOf(e, alt) else (ui_labels.of(e.id) orelse e.label);
+    const label = ui_labels.of(e.id) orelse e.label;
+    const text = if (e.tip.len > 0) ui_labels.tipOf(e, alt) else label;
     var kb: [48]u8 = undefined;
-    showTip(src, r, text, key orelse ribbon_pane.badgeText(&kb, e.id, 0), id_extra);
+    const parts = tipParts(text, label);
+    richTip(src, r, parts.name, key orelse ribbon_pane.badgeText(&kb, e.id, 0), parts.what, null, id_extra);
 }
 
 /// An icon button as a virtual key (see `keyButton`): `name` its id's last
