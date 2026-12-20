@@ -850,9 +850,14 @@ model.RefPlane struct
 
 model.Inset struct
   id: id u128
-  source: id u128
+  source: model.Ref(space_list.Canvas)
   scale: f64
   window: ?curve.Box
+
+model.Ref(space_list.Canvas) struct
+  obj: ?[]struct
+    type: id u32
+    segment: model.Segment
 
 model.Layer struct
   id: id u128
@@ -1009,11 +1014,6 @@ model.Panel struct
   holder: model.Ref(space_list.ItemClass(model.Panel,"Panel"[0..5]))
   wrap: model.Wrap
   clearance: units.Quantity.File
-
-model.Ref(space_list.Canvas) struct
-  obj: ?[]struct
-    type: id u32
-    segment: model.Segment
 
 model.PanelArt struct
   id: id u128

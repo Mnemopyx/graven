@@ -3020,7 +3020,7 @@ pub const Inset = struct {
     /// Compatibility).
     unknown_fields: []const KeptField = &.{},
     /// The space it shows (see `Model.spaceIndex`).
-    source: ObjectId,
+    source: space_list_.RefOf(Space) = .{},
     /// (Its position, `Model.placeOf`:) Where the source point `look.x0, look.y0` (the window's corner)
     /// lands in this space, mm.
     /// Host mm per source mm.
@@ -6974,7 +6974,7 @@ pub const Model = struct {
             var k = sp.views.items.len;
             while (k > 0) {
                 k -= 1;
-                if (sp.views.items[k].source == sid) _ = sp.views.orderedRemove(k);
+                if (refId(sp.views.items[k].source) == sid) _ = sp.views.orderedRemove(k);
             }
         }
         m.tidyFlows();
@@ -12890,7 +12890,7 @@ pub const Model = struct {
         const list = &m.spaces.items[host].views;
         const uid = CoreId.fresh();
         try m.setPlace(uid, at);
-        try list.append(m.a(), .{ .id = uid, .source = m.spaces.items[source].id, .scale = scale });
+        try list.append(m.a(), .{ .id = uid, .source = m.spaceRef(source), .scale = scale });
         try m.nameItem(&list.items[list.items.len - 1], name);
         m.revision += 1;
         return list.items.len - 1;
@@ -12901,7 +12901,7 @@ pub const Model = struct {
     pub fn viewWouldCycle(m: *const Model, host: usize, source: usize) bool {
         if (host == source) return true;
         for (m.spaces.items[source].views.items) |v| {
-            if (m.viewWouldCycle(host, m.spaceIndex(v.source) orelse continue)) return true;
+            if (m.viewWouldCycle(host, m.spaceIndex(refId(v.source)) orelse continue)) return true;
         }
         return false;
     }
@@ -13816,7 +13816,7 @@ pub const Model = struct {
             const vuid = CoreId.fresh();
             try m.setPlace(vuid, .{ .x = x, .y = 0 });
             try m.setName(vuid, std.fmt.bufPrint(&nb, "Page {d}", .{number}) catch "Page");
-            try m.spaces.items[si].views.append(m.a(), .{ .id = vuid, .source = m.spaces.items[pi].id, .window = b });
+            try m.spaces.items[si].views.append(m.a(), .{ .id = vuid, .source = m.spaceRef(pi), .window = b });
         }
         m.revision += 1;
     }

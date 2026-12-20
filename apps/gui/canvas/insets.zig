@@ -137,8 +137,8 @@ pub fn insetAt(space: usize, index: usize) ?layout.model.Inset {
 /// source frame's boundary, else all the source holds.
 fn insetWindow(sv: layout.model.Inset) geom.Box {
     if (sv.window) |w| return w;
-    if (doc.state.model.spaceIndex(sv.source)) |src| if (doc.state.model.spaces.items[src].bound) |b| return b;
-    return extentsOf(doc.state.model.spaceIndex(sv.source) orelse return .empty, 1);
+    if (doc.state.model.spaceIndex(refId(sv.source))) |src| if (doc.state.model.spaces.items[src].bound) |b| return b;
+    return extentsOf(doc.state.model.spaceIndex(refId(sv.source)) orelse return .empty, 1);
 }
 
 /// Where a view lies in its host, mm.
@@ -185,7 +185,7 @@ pub fn extentsOf(space: usize, depth: usize) geom.Box {
         b = b.join(app.sketchUseBox(si, doc.state.model.posOf(v)));
     };
     if (depth < app.view_depth and space < doc.state.model.spaces.items.len) for (doc.state.model.spaces.items[space].views.items) |sv| {
-        const src = doc.state.model.spaceIndex(sv.source) orelse continue;
+        const src = doc.state.model.spaceIndex(refId(sv.source)) orelse continue;
         if (sv.window == null and doc.state.model.spaces.items[src].bound == null and extentsOf(src, depth + 1).isEmpty()) continue;
         b = b.join(withNameRoom(insetBox(sv)));
     };
@@ -212,7 +212,7 @@ pub fn drawViews(area: dvui.Rect.Physical, host: usize, depth: usize, layer: lay
             doc.state.view.ppm = prev.ppm * sv.scale;
             doc.state.view.cx = w.x0 + (prev.cx - doc.state.model.posOf(sv).x) / sv.scale;
             doc.state.view.cy = w.y0 + (prev.cy - doc.state.model.posOf(sv).y) / sv.scale;
-            if (doc.state.model.spaceIndex(sv.source)) |src| canvas_view.drawSpace(area, src, depth + 1);
+            if (doc.state.model.spaceIndex(refId(sv.source))) |src| canvas_view.drawSpace(area, src, depth + 1);
             doc.state.view = prev;
             dvui.clipSet(prev_clip);
         }
@@ -274,7 +274,7 @@ pub fn insetProperties(host: usize, index: usize) !void {
     defer app.popGroup(saved_group);
     const sv = insetAt(host, index) orelse return;
     app.propText("Name", "{s}", .{doc.state.model.nameOf(sv)}, 1);
-    const src_i = doc.state.model.spaceIndex(sv.source) orelse return;
+    const src_i = doc.state.model.spaceIndex(refId(sv.source)) orelse return;
     const src = doc.state.model.spaces.items[src_i].*;
     app.propText("Shows", "{s}", .{if (src_i == 0) "the canvas" else doc.state.model.nameOf(src)}, 2);
     const hb = insetBox(sv);
@@ -354,7 +354,7 @@ pub const handlers = [_]app.ButtonHandler{
                 else => return,
             };
             const sv = insetAt(v.space, v.index) orelse return;
-            const src_i = doc.state.model.spaceIndex(sv.source) orelse return;
+            const src_i = doc.state.model.spaceIndex(refId(sv.source)) orelse return;
             doc.shown_space = src_i;
             doc.state.context = .{ .space = src_i };
             doc.state.view.fit = app.contentExtents();
