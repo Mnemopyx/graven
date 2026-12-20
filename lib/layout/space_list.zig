@@ -159,6 +159,7 @@ pub const child_classes = .{
     ItemClass(model.SketchCaption, "Caption"),
     ItemClass(model.SketchDial, "Dial"),
     ItemClass(model.TileTrack, "PrototypeTrack"),
+    ItemClass(model.RefPlane, "ReferencePlane"),
 };
 
 /// The child class whose data is `T`, if one's is.

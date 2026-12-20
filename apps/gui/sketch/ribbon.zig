@@ -271,6 +271,18 @@ pub fn skVariantStrip() void {
     variantStrip(items[0..tools.len]);
 }
 
+/// Every variant of Geometry key `g` (its strip's options, open or not),
+/// for command search (Mnemopyx, 2026-12-20: options in closed strips
+/// must be findable): each its element id, argument and name.
+pub fn variantOptions(g: usize, out: *std.ArrayList(app.StripOption), a: std.mem.Allocator) void {
+    if (g >= sketch_tools.sk_geo_tools.len) return;
+    for (sketch_tools.sk_geo_tools[g]) |t| {
+        if (!sketch_tools.skToolAllowed(t)) continue;
+        const id = std.fmt.allocPrint(a, "sketch.tool.{s}", .{sketch_tools.skToolId(t)}) catch return;
+        out.append(a, .{ .tag = id, .arg = @backingInt(t), .label = app.tipParts(variantTip(t), null).name }) catch return;
+    }
+}
+
 /// The Geometry keys' element ids, by tool.
 pub const sk_palette_ids = [_][]const u8{ "sketch.palette.point", "sketch.palette.line", "sketch.palette.polyline", "sketch.palette.arc", "sketch.palette.circle", "sketch.palette.polygon", "sketch.palette.array", "sketch.palette.tessellate", "sketch.palette.dial", "sketch.palette.round-rect", "sketch.palette.slot", "sketch.palette.fillet" };
 

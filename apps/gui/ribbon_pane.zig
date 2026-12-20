@@ -603,6 +603,37 @@ fn dropItem(comptime list: []const u8, name: []const u8, arg: i32, on: bool, id_
     bw.deinit();
 }
 
+/// The options of every strip whose key was drawn last frame, open or
+/// closed, for command search (Mnemopyx, 2026-12-20: selectable options
+/// in closed strips must be findable). Each is run as a press of it.
+pub fn stripOptions(a: std.mem.Allocator) []const app.StripOption {
+    var out: std.ArrayList(app.StripOption) = .empty;
+    var shape = false;
+    var tracks = false;
+    var array = false;
+    var geo: [sketch_ribbon.sk_palette_ids.len]bool = @splat(false);
+    for (app.drawnLastFrame()) |b| {
+        const base = if (std.mem.indexOfScalar(u8, b.id, '#')) |k| b.id[0..k] else b.id;
+        if (std.mem.eql(u8, base, "tool.add-shape")) shape = true;
+        if (std.mem.startsWith(u8, base, "tool.layout-")) tracks = true;
+        if (std.mem.eql(u8, base, "tool.add-array")) array = true;
+        for (sketch_ribbon.sk_palette_ids, 0..) |pid, g| if (std.mem.eql(u8, base, pid)) {
+            geo[g] = true;
+        };
+    }
+    if (shape) for (shape_names, 0..) |n, i| {
+        out.append(a, .{ .tag = std.fmt.allocPrint(a, "ribbon.shape.{s}", .{app.nameKey(n)}) catch continue, .arg = @intCast(i), .label = std.fmt.allocPrint(a, "Add shape: {s}", .{n}) catch n }) catch {};
+    };
+    if (tracks) for (track_names, 0..) |n, i| {
+        out.append(a, .{ .tag = std.fmt.allocPrint(a, "ribbon.tracks.{s}", .{app.nameKey(n)}) catch continue, .arg = @intCast(i), .label = n }) catch {};
+    };
+    if (array) for (array_names, 0..) |n, i| {
+        out.append(a, .{ .tag = std.fmt.allocPrint(a, "ribbon.array.{s}", .{app.nameKey(n)}) catch continue, .arg = @intCast(i), .label = n }) catch {};
+    };
+    for (geo, 0..) |on, g| if (on) sketch_ribbon.variantOptions(g, &out, a);
+    return out.items;
+}
+
 pub const shape_names = [_][]const u8{ "Rectangle", "Rounded rectangle", "Circle", "Ellipse", "Polygon" };
 
 fn shapeMenu() void {

@@ -287,9 +287,9 @@ pub fn loadDeedsSample() void {
     for (doc.state.model.proto(deed).tracks.items) |tt| {
         const cell = tt.cell orelse continue;
         if (cell.table != rents or cell.col != 0) continue;
-        var next = tt;
+        var next = tt.*;
         next.text = rent_labels[cell.row];
-        _ = app.act(.setPrototypeTrack, .{ deed, tt.id, next.* }) catch {};
+        _ = app.act(.setPrototypeTrack, .{ deed, tt.id, next }) catch {};
     }
     {
         var t = doc.state.model.proto(deed).tables[0];

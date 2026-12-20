@@ -220,8 +220,8 @@ fn tilePlanes(si: usize) []const RefPlane {
     const m = &doc.state.model;
     const ri = m.reference3dIndex(tf.reference) orelse return &.{};
     const ar = dvui.currentWindow().arena();
-    const out = ar.alloc(RefPlane, m.references3d.items[ri].planes.len) catch return &.{};
-    for (m.references3d.items[ri].planes, out) |p, *o| o.* = tf.frame.planeToView(p);
+    const out = ar.alloc(RefPlane, m.references3d.items[ri].planes.items.len) catch return &.{};
+    for (m.references3d.items[ri].planes.items, out) |p, *o| o.* = tf.frame.planeToView(p.*);
     return out;
 }
 
@@ -443,7 +443,7 @@ fn trackSlots(id: ObjectId, rid: ObjectId) void {
         dvui.labelNoFmt(@src(), head, .{}, .{ .margin = .{ .y = 6 }, .id_extra = pk * 64 + sk });
         for (pr.tracks.items, 0..) |t, tk| {
             var on = false;
-            for (so.slots) |sl| if (sl.track == t.id and sl.plane == id) {
+            for (so.slots) |sl| if (layout.model.refId(sl.track) == t.id and layout.model.refId(sl.plane) == id) {
                 on = true;
             };
             const was = on;
@@ -451,8 +451,8 @@ fn trackSlots(id: ObjectId, rid: ObjectId) void {
             if (on == was) continue;
             var slots: std.ArrayList(layout.model.PlaneSlot) = .empty;
             // A track lies on one plane of a size at most.
-            for (so.slots) |sl| if (sl.track != t.id) slots.append(ar, sl) catch return;
-            if (on) slots.append(ar, .{ .track = t.id, .plane = id }) catch return;
+            for (so.slots) |sl| if (layout.model.refId(sl.track) != t.id) slots.append(ar, sl) catch return;
+            if (on) slots.append(ar, .{ .track = m.protoTrackRef(t.id), .plane = m.refPlaneRef(id) }) catch return;
             const solids = ar.dupe(layout.model.TileSolid, pr.solids) catch return;
             solids[sk].slots = slots.items;
             var np = pr.spec(ar) catch return;
@@ -569,7 +569,7 @@ fn slotsSamplePoll() void {
             const solids = ar.dupe(layout.model.TileSolid, pr.solids) catch continue;
             for (solids) |*so| if (layout.model.refId(so.reference) == rid) {
                 const slots = ar.alloc(layout.model.PlaneSlot, pr.tracks.items.len) catch continue;
-                for (pr.tracks.items, slots) |t, *sl| sl.* = .{ .track = t.id, .plane = id };
+                for (pr.tracks.items, slots) |t, *sl| sl.* = .{ .track = m.protoTrackRef(t.id), .plane = m.refPlaneRef(id) };
                 so.slots = slots;
                 changed = true;
             };
