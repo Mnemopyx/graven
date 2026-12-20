@@ -1094,7 +1094,7 @@ pub const FormulaRef = gom.Ref(Formula);
 /// reading names the same cells.
 pub const Formula = struct {
     pub const _class = .{};
-    pub const _fields = .{ .code = .unsaved, .targets = .unsaved, .spans = .unsaved, .printed = .unsaved };
+    pub const _fields = .{ .code = .unsaved, .targets = .unsaved, .spans = .unsaved, .printed = .unsaved, .value = .unsaved };
 
     /// What was typed. Its references (`spans`) are printed again with
     /// the addresses and names their cells have now (Excel keeps a
@@ -1115,6 +1115,9 @@ pub const Formula = struct {
     /// The source last printed from `code` (by identity): a source that
     /// is another was typed since, and is parsed again.
     printed: []const u8 = "",
+    /// Its result as last run (null: none yet, or it cannot run): what a
+    /// formula reading its cell reads (a snippet of its own, `calc.Snippet`).
+    value: ?@import("zparades").zliveval.Value = null,
 
     /// A new formula object, made by `al` (the sheets' allocator), its
     /// source `t`.

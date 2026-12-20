@@ -20431,3 +20431,37 @@ test "sheets on the reactive model: a step per sheet, sheets its formulas name a
     try std.testing.expectEqual(@as(usize, 1), rt.ran);
     try std.testing.expectEqual(@as(?f64, 10), m.sheetValue(out, 0, 0));
 }
+
+test "a formula's bytecode run on its own (a snippet) gives what the sheets' program gives" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const in = try m.addWorksheet("In", 5, 5);
+    const out = try m.addWorksheet("Out", 5, 5);
+    try m.setSheetCell(in, 0, 1, "4");
+    try m.setSheetCell(in, 1, 1, "6");
+    try m.setSheetCell(in, 2, 1, "hello");
+    try m.setSheetCell(out, 0, 1, "=In.B2 * 2");
+    try m.setSheetCell(out, 1, 1, "=SUM(In.B2:B3) + B2");
+    try m.setSheetCell(out, 2, 1, "=IF(B3 > 15, In.B4, \"no\")");
+    try m.setSheetCell(out, 3, 1, "=1/0");
+    const c = m.sheetCalc().?;
+    const so = m.sheetIndex(out).?;
+    const gpa = std.testing.allocator;
+    for (0..4) |r| {
+        const pl: @import("graven_sheet").calc.Place = .{ .s = @intCast(so), .r = @intCast(r + 1), .c = 1 };
+        const sn = (try c.snippet(gpa, m.sheets.items, pl)).?;
+        defer sn.deinit();
+        const v = (try sn.run()).?;
+        var b1: [64]u8 = undefined;
+        var b2: [64]u8 = undefined;
+        const alone = @import("graven_sheet").calc.showValue(m.sheets.items, so, 1, v, &b1);
+        const whole = @import("graven_sheet").calc.shown(m.sheets.items, c, so, r + 1, 1, &b2);
+        try std.testing.expectEqualStrings(whole, alone);
+    }
+    // An input changed: the snippet reads it again.
+    try m.setSheetCell(in, 0, 1, "10");
+    const sn = (try c.snippet(gpa, m.sheets.items, .{ .s = @intCast(so), .r = 1, .c = 1 })).?;
+    defer sn.deinit();
+    try std.testing.expectEqual(@as(f64, 20), (try sn.run()).?.number().?);
+}

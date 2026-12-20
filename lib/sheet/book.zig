@@ -283,6 +283,10 @@ pub const Books = struct {
         const bs = of(ctx);
         const pl = bs.spots.items[content_];
         if (bs.spill) |sp| if (sp.get(pl)) |v| return v;
+        // A formula's cell: its result as last run.
+        if (!bs.sheets[pl.s].covered(pl.r, pl.c)) if (bs.sheets[pl.s].cellAt(pl.r, pl.c)) |cell| if (cell.formula()) |f| {
+            return f.value orelse .{ .err = .value };
+        };
         return valueOf(&bs.sheets[pl.s], pl.r, pl.c, bs.cellText(content_));
     }
 

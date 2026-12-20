@@ -335,6 +335,9 @@ pub const Calc = struct {
                 .text => |t| .{ .text = try c.a.dupe(u8, t) },
                 else => x,
             } else null;
+            // Kept with the formula: what a formula run on its own
+            // (`Snippet`) reads of this cell.
+            if (formulaAt(m, cell.place)) |f| f.value = cell.last;
             try c.changed.append(c.a, cell.place);
         }
         return any;
@@ -613,6 +616,44 @@ pub const Calc = struct {
         return sc.source;
     }
 
+    /// The formula at `pl`, kept as its program, set up to run on its
+    /// own (`Snippet`), its references this calc's; null where the cell
+    /// holds no kept formula, or its code cannot be loaded.
+    pub fn snippet(c: *Calc, gpa: Allocator, m: []const *model.LegendSheet, pl: Place) Allocator.Error!?*Snippet {
+        const f = formulaAt(m, pl) orelse return null;
+        if (!f.kept()) return null;
+        c.books.setCurrent(pl.s);
+        const code = try c.withHandles(f);
+        const s = try gpa.create(Snippet);
+        errdefer gpa.destroy(s);
+        s.* = .{ .gpa = gpa, .arena = .init(gpa), .b = undefined, .p = undefined, .pv = c.books.provider() };
+        errdefer s.arena.deinit();
+        const al = s.arena.allocator();
+        s.b = .init(al);
+        s.b.provider = s.pv;
+        s.p = .init(al);
+        const e = s.b.spilled(s.b.loadExpr(code) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => {
+                s.arena.deinit();
+                gpa.destroy(s);
+                return null;
+            },
+        });
+        const prm = s.b.param("formula");
+        s.prm = prm.id;
+        prm.reassign(e) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => {
+                s.arena.deinit();
+                gpa.destroy(s);
+                return null;
+            },
+        };
+        s.p.lower(&s.b) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+        return s;
+    }
+
     /// A kept formula's code with its references, kept as target
     /// indices, turned into this build's references (in `c.a`).
     fn withHandles(c: *Calc, sc: *const model.Formula) Allocator.Error![]const u8 {
@@ -697,6 +738,50 @@ pub const Calc = struct {
         const q = cell.param orelse return null;
         const v = c.p.of(c.b.paramOf(q)) orelse return null;
         return .{ .value = v };
+    }
+};
+
+/// One formula's zliveval bytecode run in a context of its own (Mnemopyx,
+/// 2026-12-20: "snippets of liveval bytecode representing formulas to run
+/// in a lightweight context to calculate cell values ... tie it into the
+/// reactive system"): a builder and a program holding that formula alone.
+/// What it references is read through the provider each run: a cell's
+/// value as its sheet holds it, a formula's result as last given. The
+/// reactive model runs one per formula (a step), reading upstream cells.
+pub const Snippet = struct {
+    gpa: Allocator,
+    arena: std.heap.ArenaAllocator,
+    b: live.Builder,
+    p: live.Program,
+    pv: live.Provider,
+    prm: live.ParamId = undefined,
+
+    pub fn deinit(s: *Snippet) void {
+        const gpa = s.gpa;
+        s.arena.deinit();
+        gpa.destroy(s);
+    }
+
+    /// The cells it reads directly, into `out` (ranges are read whole as
+    /// it runs).
+    pub fn reads(s: *const Snippet, gpa: Allocator, out: *std.ArrayList(live.Ref)) Allocator.Error!void {
+        var it = s.b.ref_params.keyIterator();
+        while (it.next()) |r| try out.append(gpa, r.*);
+    }
+
+    /// Runs it with what its references hold now: its value (null: it
+    /// cannot run, a cycle).
+    pub fn run(s: *Snippet) Allocator.Error!?live.Value {
+        var it = s.b.ref_params.keyIterator();
+        while (it.next()) |r| s.p.setRef(&s.b, r.*, s.pv.read(r.*)) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return null,
+        };
+        s.p.runAll() catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return null,
+        };
+        return s.p.of(s.b.paramOf(s.prm));
     }
 };
 
