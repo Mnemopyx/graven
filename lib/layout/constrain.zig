@@ -1210,19 +1210,19 @@ test "peers: an equal set, led by whichever member changes" {
     // Heights are not touched.
     try testing.expectApproxEqAbs(@as(f64, 30), m.panels.items[0].hMm(), 1e-9);
     // C made 70 wide: C holds, and the others follow it, origins kept.
-    try h.do(&m, .setPanelSize, .{ 2, 70, 10 });
+    try h.do(&m, .setPanelSize, .{ 2, model.measure.mm(70), model.measure.mm(10) });
     for (0..3) |i| try testing.expectApproxEqAbs(@as(f64, 70), width(&m, i), 1e-9);
     try testing.expectApproxEqAbs(@as(f64, 70), m.posOf(m.panels.items[1]).x, 1e-9);
     // Then A, the middle one chosen, 25: all follow it.
-    try h.do(&m, .setPanelSize, .{ 0, 25, 30 });
+    try h.do(&m, .setPanelSize, .{ 0, model.measure.mm(25), model.measure.mm(30) });
     for (0..3) |i| try testing.expectApproxEqAbs(@as(f64, 25), width(&m, i), 1e-9);
     // Choosing A and another again joins the set, A's width leading.
-    try h.do(&m, .setPanelSize, .{ 0, 25, 30 });
+    try h.do(&m, .setPanelSize, .{ 0, model.measure.mm(25), model.measure.mm(30) });
     // B removed: A and C stay equal, and still follow each other.
     m.removePanel(1);
     try h.reset(&m);
     try testing.expect(!abandoned(&m, m.constraints.items[0].*));
-    try h.do(&m, .setPanelSize, .{ 1, 33, 10 });
+    try h.do(&m, .setPanelSize, .{ 1, model.measure.mm(33), model.measure.mm(10) });
     try testing.expectApproxEqAbs(@as(f64, 33), width(&m, 0), 1e-9);
     // C taken out of the set: one left, the set goes.
     try h.do(&m, .removeConstraintMember, .{ set, ids[2] });
@@ -1255,7 +1255,7 @@ test "peers: a set held by a typed width refuses a drag; sets meeting merge" {
     // another is then held back.
     _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = ids[0], .feature = .right }, .b = .{ .object = ids[0], .feature = .left }, .value = 30 }});
     for (0..4) |i| try testing.expectApproxEqAbs(@as(f64, 30), m.panels.items[i].wMm(), 1e-9);
-    try h.do(&m, .setPanelSize, .{ 3, 45, 10 });
+    try h.do(&m, .setPanelSize, .{ 3, model.measure.mm(45), model.measure.mm(10) });
     for (0..4) |i| try testing.expectApproxEqAbs(@as(f64, 30), m.panels.items[i].wMm(), 1e-9);
     const issues = try check(&m, gpa);
     defer gpa.free(issues);

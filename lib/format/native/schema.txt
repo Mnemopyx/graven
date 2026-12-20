@@ -41,7 +41,6 @@ model.Model struct
   space_order: model.IdOrder.File
   space_list: bytes (read only: old_space_list)
   constraints: []model.Constraint
-  measure_units: []model.MeasureUnit
   logic: model.LogicFile
 
 model.Sheet struct
@@ -2216,10 +2215,6 @@ model.Feature enum
   | top
   | origin_y
   | baseline
-
-model.MeasureUnit struct
-  key: bytes
-  unit: units.Unit
 
 model.LogicFile struct
   spaces: []model.LogicFile.OfSpace

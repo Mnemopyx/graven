@@ -107,7 +107,6 @@ pub const item_lists = .{
     .{ "image_files", ItemClass(model.ImageFile, "ImageFile") },
     .{ "references3d", ItemClass(model.Reference3d, "Reference3d") },
     .{ "machine_programs", ItemClass(model.MachineProgram, "MachineProgram") },
-    .{ "measure_units", ItemClass(model.MeasureUnit, "MeasureUnit") },
     .{ "cases", ItemClass(model.Case, "Case") },
     .{ "flow_placements", ItemClass(model.FlowPlacement, "FlowPlacement") },
     .{ "param_links", ItemClass(model.ParamLink, "ParamLink") },
@@ -161,6 +160,20 @@ pub const child_classes = .{
     ItemClass(model.TileTrack, "PrototypeTrack"),
     ItemClass(model.RefPlane, "ReferencePlane"),
 };
+
+/// Classes older files hold that the model no longer keeps: read, then
+/// dropped (`Model.adoptObject`). `MeasureUnit`: a measurement's display
+/// unit by key, retired 20 Dec when measures came to carry their own unit.
+pub const retired_classes = .{
+    ItemClass(model.MeasureUnit, "MeasureUnit"),
+};
+
+/// Whether object `h` is of a retired class.
+pub fn isRetired(h: *Header) bool {
+    const r = registry();
+    inline for (retired_classes) |C| if (r.isA(h.type, comptime S.id(C))) return true;
+    return false;
+}
 
 /// The child class whose data is `T`, if one's is.
 pub fn ChildClassOf(comptime T: type) ?type {
@@ -415,7 +428,7 @@ const kind_names = @typeInfo(Kind).@"enum".field_names;
 /// document entry (20 Dec).
 pub const Document = ItemClass(model.DocumentRoot, "Document");
 
-pub const S = typed.Static(sheet_types ++ kind_classes ++ .{@import("sheet_react.zig").SlotLink} ++ item_classes ++ .{Document} ++ child_classes);
+pub const S = typed.Static(sheet_types ++ kind_classes ++ .{@import("sheet_react.zig").SlotLink} ++ item_classes ++ .{Document} ++ child_classes ++ retired_classes);
 const sheet_types = .{sheet_model.Formula};
 
 /// Objects live in the model's arena, freed whole, so not tracked for

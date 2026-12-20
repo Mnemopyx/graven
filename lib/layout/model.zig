@@ -1632,7 +1632,9 @@ pub const FlowSource = @import("graven_core").Source;
 /// "+3mm", "+10%", "120%").
 pub const Leading = units_.Quantity;
 
-/// The unit a measurement is shown and typed in (the owner, 2026-11-26:
+/// RETIRED 20 Dec (measures carry their own unit, gom4z units): read from
+/// older files and dropped (`space_list.retired_classes`).
+/// The unit a measurement was shown and typed in (the owner, 2026-11-26:
 /// every measurement carries its unit; Properties shows it as a pop-up
 /// beside the value, and picking another converts the value). The value
 /// itself stays in base units (mm, degrees, or the property's own), so
@@ -4546,9 +4548,7 @@ pub const Model = struct {
     old_space_list: space_list_.SpaceList = .{},
     /// Parametric constraints on objects' features (see `constrain`).
     constraints: std.ArrayList(*Constraint) = .empty,
-    /// The unit each measurement is shown and typed in, where a person
-    /// chose one (see `MeasureUnit`); others show their label's.
-    measure_units: std.ArrayList(*MeasureUnit) = .empty,
+
     /// Bumped by every action, so callers can tell when to re-solve.
     revision: u64 = 0,
     /// The sheets on the reactive model (`sheet_react.zig`: gom4z's react
@@ -6592,25 +6592,6 @@ pub const Model = struct {
     }
 
     /// Renames panel `panel`.
-    /// The unit measurement `key` was given (see `MeasureUnit`), if any.
-    pub fn measureUnit(m: *const Model, key: []const u8) ?units_.Unit {
-        for (m.measure_units.items) |mu| if (std.mem.eql(u8, mu.key, key)) return mu.unit;
-        return null;
-    }
-
-    /// Shows and takes measurement `key` in `unit` from now on (its value
-    /// is unchanged: only how it reads).
-    pub fn setMeasureUnit(m: *Model, key: []const u8, unit: units_.Unit) Error!void {
-        if (key.len == 0) return error.BadValue;
-        for (m.measure_units.items) |mu| if (std.mem.eql(u8, mu.key, key)) {
-            mu.unit = unit;
-            m.revision += 1;
-            return;
-        };
-        _ = try m.adopt("measure_units", .{ .key = try m.a().dupe(u8, key), .unit = unit });
-        m.revision += 1;
-    }
-
     pub fn renamePanel(m: *Model, panel: usize, name: []const u8) Error!void {
         if (panel >= m.panels.items.len) return error.NoSuchItem;
         if (name.len == 0) return error.BadValue;
@@ -6622,8 +6603,10 @@ pub const Model = struct {
     /// Sets a rectangular panel's size, mm (its origin, bottom left, stays
     /// put). A panel whose outline is drawn (an edge or a sketch) is sized
     /// by that, so it refuses.
-    pub fn setPanelSize(m: *Model, panel: usize, w: f64, h: f64) Error!void {
+    pub fn setPanelSize(m: *Model, panel: usize, wl: measure.Length, hl: measure.Length) Error!void {
         if (panel >= m.panels.items.len) return error.NoSuchItem;
+        const w = measure.mmOf(wl);
+        const h = measure.mmOf(hl);
         if (!(w > 0) or !(h > 0)) return error.BadSize;
         const p = m.panels.items[panel];
         // A shape sized by its parameters: its width and height applied.
@@ -6633,8 +6616,8 @@ pub const Model = struct {
             return;
         }
         if (p.edge != null or p.sketch.obj != null or p.construction != null) return error.BadSize;
-        p.w = measure.mm(w);
-        p.h = measure.mm(h);
+        p.w = wl;
+        p.h = hl;
         m.revision += 1;
     }
 
@@ -9558,6 +9541,7 @@ pub const Model = struct {
     /// end of its list.
     pub fn adoptObject(m: *Model, h: *space_list_.Header) Allocator.Error!void {
         const r = space_list_.registry();
+        if (space_list_.isRetired(h)) return;
         inline for (space_list_.item_lists) |e| {
             if (r.isA(h.type, comptime space_list_.S.id(e[1]))) {
                 try @field(m, e[0]).append(m.a(), &space_list_.S.partAs(r, e[1], h).?.data);
@@ -19426,9 +19410,9 @@ test "a panel sized and a track moved and sized by typing, each undoable" {
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     const p = try m.addPanel("P", 100, 50);
-    try m.setPanelSize(p, 448.63, 143.83);
+    try m.setPanelSize(p, measure.mm(448.63), measure.mm(143.83));
     try std.testing.expectEqual(448.63, m.panels.items[p].wMm());
-    try std.testing.expectError(error.BadSize, m.setPanelSize(p, 0, 10));
+    try std.testing.expectError(error.BadSize, m.setPanelSize(p, measure.mm(0), measure.mm(10)));
     const st = try m.addStyle("s", .{});
     const r = try m.addTracks(.{ .panel = p }, .{ .name = "keys", .origin = .{ .x = 3, .y = 4 }, .style = st, .count = 2, .length = 10, .pitch = 5 });
     try m.moveRegion(.{ .panel = p }, r, .{ .x = 10, .y = 133.83 });
@@ -19504,7 +19488,7 @@ test "shaped containers: drawn on a canvas, sized by parameters, promoted; a pla
     // edge); its width a parameter, grown from its bottom-left corner.
     const p = try m.placePanel("Plate", .{ .w = measure.mm(60), .h = measure.mm(30) }, .{ .x = 100, .y = 0 });
     try std.testing.expect(m.panels.items[p].construction != null and m.panels.items[p].edge == null);
-    try m.setPanelSize(p, 80, 30);
+    try m.setPanelSize(p, measure.mm(80), measure.mm(30));
     try std.testing.expectEqual(@as(f64, 80), m.panels.items[p].wMm());
     try std.testing.expectEqual(@as(f64, 100), m.posOf(m.panels.items[p]).x);
     try std.testing.expect(m.panels.items[p].edge == null);

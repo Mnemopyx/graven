@@ -2662,8 +2662,8 @@ fn frame() !dvui.App.Result {
     base_group = "";
     // A press away from a field being edited ends the edit first.
     accepted.on_accept = newFieldStep;
-    accepted.measure_unit_get = measureUnitGet;
-    accepted.measure_unit_set = measureUnitSet;
+    accepted.part_length = partLength;
+    accepted.set_part_length = setPartLength;
     accepted.beginFrame();
     if (leave_field) {
         leave_field = false;
@@ -12590,61 +12590,22 @@ pub fn propName(name: []const u8) void {
     dvui.labelNoFmt(@src(), shown, .{}, propLabelOpts().override(.{ .color_text = .{ .color = col } }));
 }
 
-/// The object whose properties are shown (its measurements' units are
-/// kept by its ID); `.none` for what has none.
-fn measureOwner() layout.model.ObjectId {
-    const m = &doc.state.model;
-    const sp = m.spaces.items;
-    return switch (doc.state.context) {
-        .panel => |pi| if (pi < m.panels.items.len) m.panels.items[pi].id else .none,
-        .region => |r| if (m.hasParent(r.parent) and r.region < m.regionsIn(r.parent).len) m.regionsIn(r.parent)[r.region].id else .none,
-        .grid => |g| if (m.hasParent(g.parent) and g.index < m.gridsIn(g.parent).len) m.gridsIn(g.parent)[g.index].id else .none,
-        .tile, .group, .prototype, .flow, .sheet, .style, .template, .process, .plan, .material, .constraint => |id| id,
-        .space => |si| if (si < sp.len) sp[si].id else .none,
-        .view => |v| itemId(sp, v.space, "views", v.index),
-        .layer => |v| itemId(sp, v.space, "layers", v.index),
-        .image => |v| itemId(sp, v.space, "images", v.index),
-        .figure_place => |v| itemId(sp, v.space, "figure_places", v.index),
-        .guide => |v| itemId(sp, v.space, "guides", v.index),
-        .sketch => |v| itemId(sp, v.space, "sketch_views", v.index),
-        .art => |l| if (l.panel < m.panels.items.len) idAt(m.panels.items[l.panel].art.items, l.index) else .none,
-        .sketch_def => |i| idAt(m.sketches.items, i),
-        .figure_def => |i| idAt(m.figures.items, i),
-        else => .none,
+/// The part's length unit, which plain length fields show and take.
+fn partLength() layout.units.Unit {
+    return switch (doc.state.model.units) {
+        .mm => .mm,
+        .inch => .in,
+        .mil => .mil,
     };
 }
 
-fn itemId(spaces: []const *layout.model.Space, si: usize, comptime list: []const u8, i: usize) layout.model.ObjectId {
-    if (si >= spaces.len) return .none;
-    return idAt(@field(spaces[si], list).items, i);
-}
-
-fn idAt(items: anytype, i: usize) layout.model.ObjectId {
-    if (i >= items.len) return .none;
-    const T = @TypeOf(items[0]);
-    if (!@hasField(if (@typeInfo(T) == .pointer) @typeInfo(T).pointer.child else T, "id")) return .none;
-    return items[i].id;
-}
-
-/// The document's key for measurement `id` (an element id) of the object
-/// shown: "<object ID>/<id>", or `id` alone for what has no ID.
-fn measureKey(buf: []u8, id: []const u8) []const u8 {
-    // A repeat's "#n" is the same measurement.
-    const base = if (std.mem.indexOfScalar(u8, id, '#')) |k| id[0..k] else id;
-    const owner = measureOwner();
-    if (owner == .none) return base;
-    return std.fmt.bufPrint(buf, "{d}/{s}", .{ @backingInt(owner), base }) catch base;
-}
-
-fn measureUnitGet(id: []const u8) ?layout.units.Unit {
-    var buf: [256]u8 = undefined;
-    return doc.state.model.measureUnit(measureKey(&buf, id));
-}
-
-/// A measurement's unit picked or typed: one undo step of its own.
-fn measureUnitSet(id: []const u8, unit: layout.units.Unit) void {
-    var buf: [256]u8 = undefined;
-    act(.setMeasureUnit, .{ measureKey(&buf, id), unit }) catch {};
+fn setPartLength(u: layout.units.Unit) void {
+    const to: layout.model.Units = switch (u) {
+        .in => .inch,
+        .mil => .mil,
+        else => .mm,
+    };
+    if (to != doc.state.model.units) actV(.setUnits, .{to});
 }
 
 /// The next `propName` is a plain label, whatever unit it names: what
@@ -12959,8 +12920,8 @@ fn properties() !void {
             };
             // A shape's size is its parameters' (below).
             if (panel.edge == null and panel.sketch.obj == null and panel.construction == null) {
-                if (canvas_grids.numberProp("Width, mm", panel.wMm(), 0.01, 100000, 3)) |v| actM(mergeKey(.{ "panel size", pi }), .setPanelSize, .{ pi, v, panel.hMm() }) catch {};
-                if (canvas_grids.numberProp("Height, mm", panel.hMm(), 0.01, 100000, 12)) |v| actM(mergeKey(.{ "panel size", pi }), .setPanelSize, .{ pi, panel.wMm(), v }) catch {};
+                if (canvas_grids.measureProp(asElement("panel.width"), panel.w, 0.01, 100000, 3)) |v| actM(mergeKey(.{ "panel size", pi }), .setPanelSize, .{ pi, v, panel.h }) catch {};
+                if (canvas_grids.measureProp(asElement("panel.height"), panel.h, 0.01, 100000, 12)) |v| actM(mergeKey(.{ "panel size", pi }), .setPanelSize, .{ pi, panel.w, v }) catch {};
             } else if (panel.construction == null) propText("Size", "{d:.2} × {d:.2} mm", .{ panel.wMm(), panel.hMm() }, 3);
             propText("Content layouts", "{d}", .{panel.regions.items.len}, 4);
             if (panel.regions.items.len > 0) {

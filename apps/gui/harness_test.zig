@@ -1769,35 +1769,32 @@ test "a measurement keeps its own unit: typed with one, picked from its pop-up, 
     var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
-    // A new part, started with a canvas.
     try r.key(.c, .none);
     try r.frames(2);
-    try r.click("tree/Untitled/Canvas, mm");
-    try drawPanel(&r, try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
-    try r.click("tree/Untitled/Canvas, mm/Panel1");
+    try openExample(&r, "HP-15C keypad");
+    try r.select("\"HP-15C plate\"");
     const t = std.testing;
     const m = api.model();
-    const pi = panelNamed("Panel1").?;
-    var buf: [64]u8 = undefined;
-    const key = try std.fmt.bufPrint(&buf, "{d}/panel.shape.w", .{@backingInt(m.panels.items[pi].id)});
-    // Typed in inches: the value converted, inches its unit now.
-    try r.field("panel.shape.w", "2in");
-    try t.expectApproxEqAbs(50.8, m.panels.items[pi].wMm(), 1e-9);
-    try t.expectEqual(layout.units.Unit.in, m.measureUnit(key).?);
+    const pi = api.panelNamed("HP-15C plate").?;
+    const gu = layout.gom_units;
+    const mmOf = layout.model.measure.mmOf;
+    // Typed in inches: held in inches, its unit now.
+    try r.field("panel.margins.left", "0.5in");
+    try t.expectApproxEqAbs(12.7, mmOf(m.panels.items[pi].margins.left), 1e-9);
+    try t.expectEqual(gu.inch, m.panels.items[pi].margins.left.unit);
     // A bare number is in its unit.
-    try r.field("panel.shape.w", "3");
-    try t.expectApproxEqAbs(76.2, m.panels.items[pi].wMm(), 1e-9);
-    // Picked from the pop-up: shown in points, the value unchanged.
-    try r.choose("panel.shape.w:unit", "pt");
-    try t.expectEqual(layout.units.Unit.pt, m.measureUnit(key).?);
-    try t.expectApproxEqAbs(76.2, m.panels.items[pi].wMm(), 1e-9);
-    try r.field("panel.shape.w", "+36");
-    try t.expectApproxEqAbs(76.2 + 12.7, m.panels.items[pi].wMm(), 1e-9);
-    try r.field("panel.shape.w", "50%");
-    try t.expectApproxEqAbs((76.2 + 12.7) / 2.0, m.panels.items[pi].wMm(), 1e-9);
-    // Its height keeps the label's unit.
-    var hb: [64]u8 = undefined;
-    try t.expect(m.measureUnit(try std.fmt.bufPrint(&hb, "{d}/panel.shape.h", .{@backingInt(m.panels.items[pi].id)})) == null);
+    try r.field("panel.margins.left", "1");
+    try t.expectApproxEqAbs(25.4, mmOf(m.panels.items[pi].margins.left), 1e-9);
+    // Picked from the pop-up: converted to points, the length the same.
+    try r.choose("panel.margins.left:unit", "pt");
+    try t.expectEqual(gu.pt, m.panels.items[pi].margins.left.unit);
+    try t.expectApproxEqAbs(25.4, mmOf(m.panels.items[pi].margins.left), 1e-9);
+    try r.field("panel.margins.left", "+36");
+    try t.expectApproxEqAbs(25.4 + 12.7, mmOf(m.panels.items[pi].margins.left), 1e-9);
+    try r.field("panel.margins.left", "50%");
+    try t.expectApproxEqAbs((25.4 + 12.7) / 2.0, mmOf(m.panels.items[pi].margins.left), 1e-9);
+    // The right margin keeps its own unit.
+    try t.expectEqual(gu.mm, m.panels.items[pi].margins.right.unit);
 }
 
 test "a field given what it cannot take, or left by Esc, goes back to how it was" {

@@ -61,7 +61,6 @@ pub const actions = [_][:0]const u8{
     "addGuide", "setGuide", "removeGuide",
     "nameKeysInPanel", "setOverlay", "setGridSpacing",
     "addFigure", "addImageFile", "addLinkedImageFile", "linkImageFile", "addLinkedImage", "linkImage", "placeFigure", "placeFigureOnPanel", "setFigureArtWidth", "replaceFigure", "setPlaceBorder", "setArtBorder", "setFigurePlace", "removeFigurePlace", "renameFigure", "removeFigure",
-    "setMeasureUnit",
     "addReference3d", "setReference3d", "removeReference3d", "addMachineProgram", "setMachineProgram", "removeMachineProgram", "addPlacedModel", "setPlacedModel", "removePlacedModel",
     "addColour", "addColourSheet", "colourByName", "setColourValue", "detachColour", "setStrokeColour", "setFillColour", "setStrokeColourByName", "setFillColourByName",
     "makeRowsSheet",

@@ -234,8 +234,15 @@ pub fn numberField(src: std.builtin.SourceLocation, comptime T: type, value: T, 
 /// another converts the value). The app keeps them in the document: `get`
 /// says which unit measurement `id` is shown in (null: its label's), `set`
 /// keeps one picked from the pop-up or typed after a number.
-pub var measure_unit_get: ?*const fn (id: []const u8) ?units.Unit = null;
-pub var measure_unit_set: ?*const fn (id: []const u8, unit: units.Unit) void = null;
+/// The part's length unit (its Units: mm, in or mil), which a length
+/// stored as a plain number (a position, an origin) is shown in, and
+/// setting it from such a field's pop-up (Mnemopyx 2026-12-20: what was
+/// kept per field went; a stored measurement keeps its own unit).
+pub var part_length: ?*const fn () units.Unit = null;
+pub var set_part_length: ?*const fn (units.Unit) void = null;
+
+/// The units the part's Units offers: those a plain length's pop-up lists.
+const part_lengths = [_]units.Unit{ .mm, .in, .mil };
 
 /// The id of the measurement about to be drawn (set with its label, by
 /// `propName`, taken by the next number field): it gets a unit pop-up.
@@ -313,16 +320,18 @@ pub fn unitNumberField(src: std.builtin.SourceLocation, value: f64, min: f64, ma
     // counts in u alone).
     const own_base = units.baseIn(unit, .{ .u = u_mm }) orelse 1;
     const ctx: units.Context = .{ .u = if (unit == .u and u_mm == null) 1 else u_mm, .reference = value * own_base };
-    // The unit it is shown in: the measurement's own, else its label's.
+    // The unit it is shown in: a plain length (in mm) in the part's
+    // units; anything else in its label's.
+    const plain_length = dim == .length and unit == .mm;
     var shown_unit = unit;
-    if (mid) |id| if (measure_unit_get) |get| if (get(id)) |mu| {
-        if (mu.def().dimension == dim and units.baseIn(mu, ctx) != null) shown_unit = mu;
+    if (plain_length) if (part_length) |get| {
+        shown_unit = get();
     };
     // A script's pick, as if from the pop-up.
     if (mid) |id| if (script_unit) |sc| if (std.mem.eql(u8, sc.id, id)) {
         script_unit = null;
-        if (sc.unit.def().dimension == dim and units.baseIn(sc.unit, ctx) != null) {
-            if (measure_unit_set) |set| set(id, sc.unit);
+        if (plain_length and std.mem.indexOfScalar(units.Unit, &part_lengths, sc.unit) != null) {
+            if (set_part_length) |set| set(sc.unit);
             shown_unit = sc.unit;
         }
     };
@@ -354,8 +363,6 @@ pub fn unitNumberField(src: std.builtin.SourceLocation, value: f64, min: f64, ma
             reject(te);
             break :blk;
         }
-        // Typed with a unit of its kind: that is its unit now.
-        if (q.unit != .percent and q.unit != shown_unit) if (mid) |id| if (measure_unit_set) |set| set(id, q.unit);
         if (v != value) out = v;
     }
     te.deinit();
@@ -365,7 +372,8 @@ pub fn unitNumberField(src: std.builtin.SourceLocation, value: f64, min: f64, ma
         var which: [8]units.Unit = undefined;
         var n: usize = 0;
         var choice: usize = 0;
-        for (units.ofDimension(dim)) |u| {
+        const listed: []const units.Unit = if (plain_length) &part_lengths else if (unit == .u) units.ofDimension(dim) else &.{unit};
+        for (listed) |u| {
             if (u == .u and u_mm == null and unit != .u) continue;
             if (n == entries.len) break;
             if (u == shown_unit) choice = n;
@@ -389,7 +397,7 @@ pub fn unitNumberField(src: std.builtin.SourceLocation, value: f64, min: f64, ma
             // the field's text).
             .padding = .{ .x = 6, .y = 4, .w = 6, .h = 4 },
         })) {
-            if (which[choice] != shown_unit) if (measure_unit_set) |set| set(id, which[choice]);
+            if (which[choice] != shown_unit and plain_length) if (set_part_length) |set| set(which[choice]);
         }
     }
     return out;
@@ -403,6 +411,23 @@ pub fn unitNumberField(src: std.builtin.SourceLocation, value: f64, min: f64, ma
 /// converts the value into it (the same size). `min` and `max` bound it
 /// in Graven's working unit (mm, degrees). The pop-up's id is
 /// `measure_id`'s with `:unit`.
+/// What `text` typed in a measurement holding `value` makes it: "2in"
+/// (that unit), "3" (its unit), "+2pt" (added: the result in its unit),
+/// "50%" (that share of it). Null: not one of these.
+fn measureText(comptime M: type, text: []const u8, value: M) ?M {
+    const t = std.mem.trim(u8, text, " \t");
+    if (t.len > 1 and t[t.len - 1] == '%') {
+        const k = std.fmt.parseFloat(f64, std.mem.trim(u8, t[0 .. t.len - 1], " ")) catch return null;
+        return .{ .v = value.v * k / 100, .unit = value.unit };
+    }
+    if (t.len > 1 and t[0] == '+') {
+        const d = M.parse(t[1..], value.unit) catch return null;
+        const dv = d.in(value.unit) catch return null;
+        return .{ .v = value.v + dv, .unit = value.unit };
+    }
+    return M.parse(t, value.unit) catch null;
+}
+
 /// A unit as a measure's pop-up names it: its symbol, π radians spaced.
 fn measureLabel(x: gunits.Unit) []const u8 {
     return if (x == gunits.pirad) "π rad" else x.symbol();
@@ -422,7 +447,7 @@ pub fn measureField(src: std.builtin.SourceLocation, comptime M: type, value: M,
     var te = dvui.textEntry(src, .{ .text_initial = shown }, te_opts);
     var out: ?M = null;
     if (accept(te, shown)) |text| blk: {
-        const nl = M.parse(text, value.unit) catch {
+        const nl = measureText(M, text, value) orelse {
             reject(te);
             break :blk;
         };

@@ -707,7 +707,7 @@ test "the actions added for making the examples in the GUI save and reopen" {
     try h.reset(&m);
     const p = try h.do(&m, .placePanel, .{"Panel 1", .{ .space = m.spaceRef(0), .w = model.measure.mm(50), .h = model.measure.mm(30) }, @import("graven_geom").Point{ .x = 0, .y = 0 } });
     try h.do(&m, .renamePanel, .{ p, "Plate" });
-    try h.do(&m, .setPanelSize, .{ p, 128, 62 });
+    try h.do(&m, .setPanelSize, .{ p, model.measure.mm(128), model.measure.mm(62) });
     const st = try h.do(&m, .addStyle, .{ "s", model.StyleSize{} });
     try h.do(&m, .setLinePitch, .{ st, @as(?f64, 1.5) });
     const key = try h.do(&m, .addPrototype, .{"key", model.PrototypeSpec{ .unit = 19.05 }});
