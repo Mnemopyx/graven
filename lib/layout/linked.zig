@@ -92,7 +92,7 @@ pub fn resolve(a: Allocator, dir: []const u8, path: []const u8) Allocator.Error!
 /// (names and paths from `m`) are allocated from `a`.
 pub fn load(m: *Model, a: Allocator, io: std.Io, dir: []const u8) Allocator.Error![]Problem {
     var problems: std.ArrayList(Problem) = .empty;
-    for (m.image_files.items) |*f| {
+    for (m.image_files.items) |f| {
         if (f.path.len == 0) continue;
         if (try check(a, io, dir, f.path, f.sha256)) |p| {
             f.data = &.{};

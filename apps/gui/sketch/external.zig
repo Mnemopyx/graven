@@ -47,7 +47,7 @@ fn upToZ(up: layout.model.Up3d, p: [3]f64) [3]f64 {
 pub fn refFaces(ri: usize) ?[]const occt3d.Face {
     const m = &doc.state.model;
     if (ri >= m.references3d.items.len) return null;
-    const ref = m.references3d.items[ri];
+    const ref = m.references3d.items[ri].*;
     const a = ref_faces_arena.allocator();
     const path = mesh_jobs.refFile(dvui.currentWindow().arena(), ref);
     var kb: [1100]u8 = undefined;

@@ -776,7 +776,7 @@ fn embedFiles(init: std.process.Init, path: []const u8) !void {
     const a = m.arena.allocator();
     const dir = std.fs.path.dirname(path) orelse ".";
     var n: usize = 0;
-    for (m.references3d.items) |*r| {
+    for (m.references3d.items) |r| {
         if (r.data.len > 0 or r.path.len == 0) continue;
         const full = try layout.linked.resolve(a, dir, r.path);
         r.data = std.Io.Dir.cwd().readFileAlloc(io, full, a, .limited(256 << 20)) catch {
@@ -787,7 +787,7 @@ fn embedFiles(init: std.process.Init, path: []const u8) !void {
         r.path = std.fs.path.basename(r.path);
         n += 1;
     }
-    for (m.image_files.items) |*f| {
+    for (m.image_files.items) |f| {
         if (f.path.len == 0) continue;
         const full = try layout.linked.resolve(a, dir, f.path);
         f.data = std.Io.Dir.cwd().readFileAlloc(io, full, a, .limited(256 << 20)) catch {
@@ -1095,7 +1095,7 @@ fn exportDrawing(init: std.process.Init, doc_path: []const u8, out_path: []const
         for (m.figures.items) |f| std.debug.print("  {s}\n", .{m.nameOf(f)});
         std.process.exit(1);
     };
-    const data = try layout.output.figureSvg(init.gpa, f, .{ .title = m.nameOf(f), .outline_strokes = opts.outline_strokes });
+    const data = try layout.output.figureSvg(init.gpa, f.*, .{ .title = m.nameOf(f), .outline_strokes = opts.outline_strokes });
     defer init.gpa.free(data);
     try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = out_path, .data = data });
     std.debug.print("{s}: {s}, {d} paths, strokes as {s}, {d} bytes\n", .{ out_path, m.nameOf(f), f.paths.len, if (opts.outline_strokes) "outlines" else "centrelines", data.len });

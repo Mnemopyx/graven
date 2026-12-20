@@ -332,7 +332,7 @@ pub fn followHome() void {
 /// Figure `fi`'s marks as the sketch editor shows them: pending, else
 /// its own.
 pub fn skMarks(fi: usize) layout.figure.Marks {
-    const f = doc.state.model.figures.items[fi];
+    const f = doc.state.model.figures.items[fi].*;
     return f.pending orelse .{ .inks = f.inks, .fills = f.fills };
 }
 

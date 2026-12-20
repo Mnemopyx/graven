@@ -1260,7 +1260,7 @@ pub fn loadHexTilesSample() void {
         var pb: [96]u8 = undefined;
         const path = std.fmt.bufPrint(&pb, "examples/terrain/{s}.png", .{n}) catch continue;
         const ii = canvas_images.importImageFile(path) orelse continue;
-        const im = m.image_files.items[ii];
+        const im = m.image_files.items[ii].*;
         styles[made] = app.act(.addFillStyle, .{n, layout.model.FillStyle{ .color = im.tint, .pattern = .{ .image = .{ .image = im.id, .bleed = 1.5 } } }}) catch continue;
         made += 1;
     }

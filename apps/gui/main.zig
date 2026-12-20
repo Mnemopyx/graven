@@ -2749,7 +2749,7 @@ fn frame() !dvui.App.Result {
                     var np = pr;
                     np.depth = h;
                     if (std.mem.endsWith(u8, t, "!")) np.solids = &.{};
-                    _ = act(.setPrototype, .{ pr.id, np }) catch {};
+                    _ = act(.setPrototype, .{ pr.id, np.* }) catch {};
                 }
             };
             vl.views[vl.active].solid = true;
@@ -3224,11 +3224,11 @@ fn frame() !dvui.App.Result {
                 };
                 // GRAVEN_MODEL_UP=y (or x): the files' up axis.
                 if (platform.env("GRAVEN_MODEL_UP")) |u| if (std.meta.stringToEnum(layout.model.Up3d, u)) |up| {
-                    var r = doc.state.model.references3d.items[ri];
+                    var r = doc.state.model.references3d.items[ri].*;
                     r.up = up;
                     act(.setReference3d, .{ r.id, r }) catch {};
                 };
-                const t = placed_models.topOf(doc.state.model.references3d.items[ri]) orelse continue;
+                const t = placed_models.topOf(doc.state.model.references3d.items[ri].*) orelse continue;
                 const cx = doc.state.view.cx;
                 doc.state.view.cx = x + t.size[0] / 2;
                 placed_models.placeOnCanvas(ri);
@@ -4039,7 +4039,7 @@ fn drawingSvgName() []const u8 {
 /// as centrelines with their attributes or, `outlined`, as outlines.
 fn exportDrawingSvg(path: []const u8, outlined: bool) void {
     const fi = drawingToExport() orelse return;
-    const f = doc.state.model.figures.items[fi];
+    const f = doc.state.model.figures.items[fi].*;
     const data = layout.output.figureSvg(doc.state.gpa, f, .{ .title = doc.state.model.nameOf(f), .outline_strokes = outlined }) catch {
         tell("The SVG could not be made. ");
         return;
@@ -4227,7 +4227,7 @@ fn exportSelfContained(path: []const u8) void {
     defer m.deinit();
     var missing: usize = 0;
     // Images: their bytes in it (read when the part was opened).
-    for (m.image_files.items, doc.state.model.image_files.items) |*f, live| if (f.path.len > 0) {
+    for (m.image_files.items, doc.state.model.image_files.items) |f, live| if (f.path.len > 0) {
         f.data = if (live.data.len > 0) live.data else (layout.linked.get(f.sha256) orelse "");
         if (f.data.len == 0) missing += 1;
         f.path = "";
@@ -4240,7 +4240,7 @@ fn exportSelfContained(path: []const u8) void {
         im.sha256 = "";
     };
     // 3D references: their STEP files in it.
-    for (m.references3d.items) |*r| if (r.data.len == 0) {
+    for (m.references3d.items) |r| if (r.data.len == 0) {
         const file = mesh_jobs.refPath(a, r.path);
         const data = std.Io.Dir.cwd().readFileAlloc(dvui.io, file, a, .limited(1 << 30)) catch {
             missing += 1;
@@ -9009,7 +9009,7 @@ fn bedRefMeshes(ar: std.mem.Allocator, tol: f64) []const ?layout.threemf.Mesh {
     const out = ar.alloc(?layout.threemf.Mesh, m.references3d.items.len) catch return &.{};
     for (m.references3d.items, out) |r, *o| {
         o.* = null;
-        const path = mesh_jobs.refFile(ar, r);
+        const path = mesh_jobs.refFile(ar, r.*);
         while (!mesh_jobs.ref_lock.tryLock()) std.atomic.spinLoopHint();
         const rm = mesh_jobs.refMesh(path, r.up, r.units.mm_per(), tol);
         mesh_jobs.ref_lock.unlock();
@@ -13663,7 +13663,7 @@ fn pictureProperties(it: sketch_session.SkPlace, obj: skl.GroupId, g: *const skl
         defer row.deinit();
         propName("Image");
         if (tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 9751 })) if (choice != was) {
-            const f: ?layout.model.ImageFile = if (choice == 0) null else m.image_files.items[choice - 1];
+            const f: ?layout.model.ImageFile = if (choice == 0) null else m.image_files.items[choice - 1].*;
             const aspect: f64 = if (f) |x| @as(f64, @floatFromInt(@max(x.px_w, 1))) / @as(f64, @floatFromInt(@max(x.px_h, 1))) else 1;
             _ = sketch_session.skEdit(.{ .picture_link = .{ .object = obj, .name = name, .image = if (f) |x| x.id else .none, .aspect = aspect } });
         };

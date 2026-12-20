@@ -97,6 +97,10 @@ pub fn ItemClass(comptime T: type, comptime name: []const u8) type {
 /// with its class.
 pub const item_lists = .{
     .{ "generators", ItemClass(model.Generator, "TileSequenceBuilder") },
+    .{ "prototypes", ItemClass(model.TilePrototype, "TilePrototype") },
+    .{ "figures", ItemClass(@import("figure.zig").Figure, "Figure") },
+    .{ "image_files", ItemClass(model.ImageFile, "ImageFile") },
+    .{ "references3d", ItemClass(model.Reference3d, "Reference3d") },
     .{ "measure_units", ItemClass(model.MeasureUnit, "MeasureUnit") },
     .{ "cases", ItemClass(model.Case, "Case") },
     .{ "flow_placements", ItemClass(model.FlowPlacement, "FlowPlacement") },

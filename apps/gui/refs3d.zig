@@ -68,7 +68,7 @@ pub fn reference3dProperties(index: usize) void {
     defer app.popGroup(saved_group);
     const m = &doc.state.model;
     if (index >= m.references3d.items.len) return;
-    const r = m.references3d.items[index];
+    const r = m.references3d.items[index].*;
     var next = r;
     var changed = false;
     if (app.textProp("Name", r.name, 1)) |v| {

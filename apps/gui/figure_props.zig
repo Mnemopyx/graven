@@ -41,7 +41,7 @@ pub fn imageFileProperties(index: usize) void {
     const saved_group = app.pushGroup("image-file");
     defer app.popGroup(saved_group);
     if (index >= doc.state.model.image_files.items.len) return;
-    const f = doc.state.model.image_files.items[index];
+    const f = doc.state.model.image_files.items[index].*;
     app.propText("Name", "{s}", .{f.name}, 1);
     if (f.source.len > 0) app.propText("From", "{s}", .{f.source}, 2);
     app.propText("Pixels", "{d} × {d}", .{ f.px_w, f.px_h }, 3);
@@ -66,7 +66,7 @@ pub fn figureProperties(index: usize) void {
     const saved_group = app.pushGroup("figure");
     defer app.popGroup(saved_group);
     if (index >= doc.state.model.figures.items.len) return;
-    const f = doc.state.model.figures.items[index];
+    const f = doc.state.model.figures.items[index].*;
     if (app.textProp("Name", doc.state.model.nameOf(f), 1)) |v| app.act(.renameFigure, .{ index, v }) catch {};
     if (f.source.len > 0) app.propText("From", "{s}", .{f.source}, 2);
     // A drawing over a sketch: its ink follows the sketch, never a file.
@@ -139,7 +139,7 @@ fn figureInk(index: usize) ?[]const layout.art.Shape {
     const a = fi.arena.?.allocator();
     fi.index = index;
     fi.revision = doc.state.model.revision;
-    fi.shapes = layout.figure.ink(a, doc.state.model.figures.items[index], figure_tol) catch &.{};
+    fi.shapes = layout.figure.ink(a, doc.state.model.figures.items[index].*, figure_tol) catch &.{};
     const regions = a.alloc(geom.fill.Region, fi.shapes.len) catch return fi.shapes;
     for (fi.shapes, regions) |sh, *r| {
         const lines = a.alloc([]const geom.Point, sh.outline.wires.len) catch return fi.shapes;

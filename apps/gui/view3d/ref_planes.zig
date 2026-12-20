@@ -457,7 +457,7 @@ fn trackSlots(id: ObjectId, rid: ObjectId) void {
             solids[sk].slots = slots.items;
             var np = pr;
             np.solids = solids;
-            app.act(.setPrototype, .{ pr.id, np }) catch app.tell("It could not be changed. ");
+            app.act(.setPrototype, .{ pr.id, np.* }) catch app.tell("It could not be changed. ");
             return;
         }
     };
@@ -576,7 +576,7 @@ fn slotsSamplePoll() void {
             if (!changed) continue;
             var np = pr;
             np.solids = solids;
-            app.act(.setPrototype, .{ pr.id, np }) catch {};
+            app.act(.setPrototype, .{ pr.id, np.* }) catch {};
         }
     }
     if (first) |id| doc.state.context = .{ .ref_plane = id };
@@ -593,7 +593,7 @@ pub const Facing = enum { top, front, back, left, right, bottom };
 pub fn addFacing(index: usize, f: Facing) void {
     const m = &doc.state.model;
     if (index >= m.references3d.items.len) return;
-    const ref = m.references3d.items[index];
+    const ref = m.references3d.items[index].*;
     const ar = dvui.currentWindow().arena();
     while (!mesh_jobs.ref_lock.tryLock()) std.atomic.spinLoopHint();
     const got = mesh_jobs.refMesh(mesh_jobs.refFile(ar, ref), ref.up, ref.units.mm_per(), mesh_jobs.depth_tolerance);

@@ -53,7 +53,7 @@ const stand_off = 0.03;
 pub fn tileDecals(a: std.mem.Allocator, m: *const model.Model, placed: *const layout.place.Placed, pt: layout.place.PlacedTile, proto: model.TilePrototype, so: model.TileSolid, faces: anytype) ![]const Decal {
     if (so.slots.len == 0) return &.{};
     const ri = m.reference3dIndex(so.reference) orelse return &.{};
-    const ref = m.references3d.items[ri];
+    const ref = m.references3d.items[ri].*;
     var out: std.ArrayList(Decal) = .empty;
     for (so.slots) |sl| {
         const plane = for (ref.planes) |p| {

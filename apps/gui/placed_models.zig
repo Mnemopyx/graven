@@ -84,7 +84,7 @@ pub fn topOf(ref: layout.model.Reference3d) ?*const Top {
 fn refOf(pm: PlacedModel) ?layout.model.Reference3d {
     const m = &doc.state.model;
     const ri = m.reference3dIndex(pm.reference) orelse return null;
-    return m.references3d.items[ri];
+    return m.references3d.items[ri].*;
 }
 
 /// Placed model `pm` as it stands: its footprint's size from its file as
@@ -152,7 +152,7 @@ pub fn placeOnCanvas(ri: usize) void {
         app.tell("Show a canvas first: the model is placed on it. ");
         return;
     }
-    const ref = m.references3d.items[ri];
+    const ref = m.references3d.items[ri].*;
     const t = topOf(ref) orelse {
         app.tell("That 3D model's file could not be read. ");
         return;

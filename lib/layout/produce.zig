@@ -796,12 +796,12 @@ pub fn bedOf(a: Allocator, m: *const model.Model, bl: manufacture.BedLayout, fdm
             if (r.id == made.row) break k;
         } else continue;
         const pk = m.protoIndex(tile.prototype) orelse continue;
-        const proto = m.prototypes.items[pk];
+        const proto = m.prototypes.items[pk].*;
         var mesh: threemf.Mesh = undefined;
         var ref: ?model.Reference3d = null;
         if (proto.solidFor(tile.w, tile.h)) |so| {
             const ri = m.reference3dIndex(so.reference) orelse continue;
-            ref = m.references3d.items[ri];
+            ref = m.references3d.items[ri].*;
             mesh = (if (ri < ref_meshes.len) ref_meshes[ri] else null) orelse continue;
             mesh = try turnedMesh(a, mesh, so.turn);
         } else if (proto.depth) |d| {

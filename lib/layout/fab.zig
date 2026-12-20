@@ -119,7 +119,7 @@ pub fn tileSteps(a: Allocator, m: *const model.Model, placed: *const place.Place
         const tile = m.tiles.items[ti];
         if (tile.removed) continue;
         const pk = m.protoIndex(tile.prototype) orelse continue;
-        const proto = m.prototypes.items[pk];
+        const proto = m.prototypes.items[pk].*;
         const h = proto.depth orelse continue;
         if (!(h > 0) or proto.solidFor(tile.w, tile.h) != null) continue;
         const b = pt.body;

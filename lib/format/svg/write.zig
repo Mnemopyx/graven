@@ -77,7 +77,7 @@ pub const PanelSvgOptions = struct {
     extra: []const geom.Region = &.{},
     /// The document's image files, for image fills (none: drawn in their
     /// tints).
-    images: []const model.ImageFile = &.{},
+    images: []const *model.ImageFile = &.{},
 };
 
 /// A placed panel for display: each tile drawn from its prototype's art as
@@ -374,7 +374,7 @@ pub fn cutSvg(gpa: std.mem.Allocator, runs: []const []const geom.Point, closed: 
 /// bleed first and then each cut exactly to its own area over them all,
 /// so a bleed only shows where no other image is (into the web of waste
 /// between pieces, or none where pieces share a cut).
-pub fn printSvg(gpa: std.mem.Allocator, placed: *const place.Placed, faces: []const *font.Face, page: geom.Box, marks: []const Mark, images: []const model.ImageFile, ink: []const u8) ![]u8 {
+pub fn printSvg(gpa: std.mem.Allocator, placed: *const place.Placed, faces: []const *font.Face, page: geom.Box, marks: []const Mark, images: []const *model.ImageFile, ink: []const u8) ![]u8 {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
@@ -444,7 +444,7 @@ pub fn printSvg(gpa: std.mem.Allocator, placed: *const place.Placed, faces: []co
 /// Images written into an SVG: each file once, in a `defs` of its own
 /// (base64), then used wherever it paints, each use clipped to its area.
 pub const Pictures = struct {
-    images: []const model.ImageFile,
+    images: []const *model.ImageFile,
     /// Which files are written (by index), and the clips made so far.
     written: [64]bool = @splat(false),
     clips: usize = 0,

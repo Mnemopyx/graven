@@ -4173,17 +4173,17 @@ pub const Model = struct {
     spaces: std.ArrayList(*Space) = .empty,
     panels: std.ArrayList(Panel) = .empty,
     tiles: std.ArrayList(Tile) = .empty,
-    prototypes: std.ArrayList(TilePrototype) = .empty,
+    prototypes: std.ArrayList(*TilePrototype) = .empty,
     /// The document's sketches; spaces hold views of them.
     /// Each lives in its object's part (`space_list.zig`); add with `adopt`.
     sketches: std.ArrayList(*SketchItem) = .empty,
     /// The document's figures: line art kept as prototypes, ink only
     /// (see `figure.zig`).
-    figures: std.ArrayList(figure_.Figure) = .empty,
+    figures: std.ArrayList(*figure_.Figure) = .empty,
     /// Image files kept in the document, which image fills paint with.
-    image_files: std.ArrayList(ImageFile) = .empty,
+    image_files: std.ArrayList(*ImageFile) = .empty,
     /// 3D parts read for reference, by file (see `Reference3d`).
-    references3d: std.ArrayList(Reference3d) = .empty,
+    references3d: std.ArrayList(*Reference3d) = .empty,
     /// The built-in Blank prototype, once a blank has been made.
     blank_prototype: ?PrototypeId = null,
     styles: std.ArrayList(TextStyle) = .empty,
@@ -4326,7 +4326,7 @@ pub const Model = struct {
 
     /// Prototype `id`, which must be one of the document's.
     pub fn proto(m: *const Model, id: PrototypeId) *TilePrototype {
-        return &m.prototypes.items[m.protoIndex(id).?];
+        return m.prototypes.items[m.protoIndex(id).?];
     }
 
     /// The prototype tile `id` is an instance of.
@@ -6552,7 +6552,7 @@ pub const Model = struct {
         if (space >= m.spaces.items.len or figure >= m.figures.items.len) return error.NoSuchItem;
         if (!(w > 0)) return error.BadSize;
         if (m.spaces.items[space].layerIndex(layer) == null) return error.NoSuchLayer;
-        const f = m.figures.items[figure];
+        const f = m.figures.items[figure].*;
         const fb = f.bounds();
         if (fb.isEmpty() or !(fb.width() > 0)) return error.BadSize;
         const list = &m.spaces.items[space].figure_places;
@@ -6808,7 +6808,7 @@ pub const Model = struct {
         var n = name;
         var k: usize = 2;
         while (m.imageFileByName(n) != null) : (k += 1) n = std.fmt.bufPrint(&buf, "{s}{d}", .{ name, k }) catch return error.BadValue;
-        try m.image_files.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, n), .px_w = px_w, .px_h = px_h, .data = try al.dupe(u8, data), .format = format, .source = try al.dupe(u8, source), .tint = tint });
+        _ = try m.adopt("image_files", .{ .id = m.newId(), .name = try al.dupe(u8, n), .px_w = px_w, .px_h = px_h, .data = try al.dupe(u8, data), .format = format, .source = try al.dupe(u8, source), .tint = tint });
         m.revision += 1;
         return m.image_files.items.len - 1;
     }
@@ -6824,7 +6824,7 @@ pub const Model = struct {
         var n = name;
         var k: usize = 2;
         while (m.imageFileByName(n) != null) : (k += 1) n = std.fmt.bufPrint(&buf, "{s}{d}", .{ name, k }) catch return error.BadValue;
-        try m.image_files.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, n), .px_w = px_w, .px_h = px_h, .data = linked_.get(sha256) orelse &.{}, .format = format, .source = try al.dupe(u8, source), .tint = tint, .path = try al.dupe(u8, path), .sha256 = try al.dupe(u8, sha256) });
+        _ = try m.adopt("image_files", .{ .id = m.newId(), .name = try al.dupe(u8, n), .px_w = px_w, .px_h = px_h, .data = linked_.get(sha256) orelse &.{}, .format = format, .source = try al.dupe(u8, source), .tint = tint, .path = try al.dupe(u8, path), .sha256 = try al.dupe(u8, sha256) });
         m.revision += 1;
         return m.image_files.items.len - 1;
     }
@@ -6834,7 +6834,7 @@ pub const Model = struct {
     /// bytes become those kept by that hash, when this run has them.
     pub fn linkImageFile(m: *Model, id: ObjectId, path: []const u8, sha256: []const u8) Error!void {
         const i = m.imageFileIndex(id) orelse return error.NoSuchItem;
-        const f = &m.image_files.items[i];
+        const f = m.image_files.items[i];
         if (path.len == 0) {
             if (f.data.len == 0) return error.BadValue;
             f.path = "";
@@ -6891,7 +6891,7 @@ pub const Model = struct {
         var n = name;
         var k: usize = 2;
         while (m.reference3dByName(n) != null) : (k += 1) n = std.fmt.bufPrint(&buf, "{s}{d}", .{ name, k }) catch return error.BadValue;
-        try m.references3d.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, n), .path = try al.dupe(u8, path), .up = up });
+        _ = try m.adopt("references3d", .{ .id = m.newId(), .name = try al.dupe(u8, n), .path = try al.dupe(u8, path), .up = up });
         m.revision += 1;
         return m.references3d.items.len - 1;
     }
@@ -6999,7 +6999,7 @@ pub const Model = struct {
         try checkRefPlane(p);
         const al = m.a();
         var buf: [128]u8 = undefined;
-        const r = &m.references3d.items[ri];
+        const r = m.references3d.items[ri];
         var n: []const u8 = p.name;
         var k: usize = 1;
         if (p.name.len == 0) n = std.fmt.bufPrint(&buf, "Plane{d}", .{k}) catch return error.BadValue;
@@ -7046,13 +7046,13 @@ pub const Model = struct {
             m.revision += 1;
             return;
         };
-        for (m.references3d.items) |*r| for (r.planes, 0..) |p, i| if (p.id == id) {
+        for (m.references3d.items) |r| for (r.planes, 0..) |p, i| if (p.id == id) {
             const list = try m.a().alloc(RefPlane, r.planes.len - 1);
             @memcpy(list[0..i], r.planes[0..i]);
             @memcpy(list[i..], r.planes[i + 1 ..]);
             r.planes = list;
             // Tracks set on it go back to the flat face.
-            for (m.prototypes.items) |*pr| for (pr.solids) |so| for (so.slots) |sl| if (sl.plane == id) {
+            for (m.prototypes.items) |pr| for (pr.solids) |so| for (so.slots) |sl| if (sl.plane == id) {
                 const solids = try m.a().dupe(TileSolid, pr.solids);
                 for (solids) |*s2| {
                     var keep: std.ArrayList(PlaneSlot) = .empty;
@@ -7219,7 +7219,7 @@ pub const Model = struct {
         c.data = try m.a().dupe(u8, r.data);
         c.sha256 = try m.a().dupe(u8, r.sha256);
         c.planes = try m.a().dupe(RefPlane, r.planes);
-        m.references3d.items[i] = c;
+        m.references3d.items[i].* = c;
         m.revision += 1;
     }
 
@@ -7261,12 +7261,12 @@ pub const Model = struct {
             for (p.subpaths, subs) |sp, *o| o.* = .{ .segments = try al.dupe(geom.Segment, sp.segments), .closed = sp.closed };
             c.subpaths = subs;
         }
-        try m.figures.append(al, .{
+        _ = try m.adopt("figures", .{
             .id = m.newId(),
             .paths = copy,
             .source = try al.dupe(u8, source),
         });
-        try m.nameItem(&m.figures.items[m.figures.items.len - 1], name);
+        try m.nameItem(m.figures.items[m.figures.items.len - 1], name);
         m.revision += 1;
         return m.figures.items.len - 1;
     }
@@ -7276,7 +7276,7 @@ pub const Model = struct {
         if (index >= m.figures.items.len) return error.NoSuchItem;
         const id = m.figures.items[index].id;
         const n = try m.a().dupe(u8, name);
-        try m.nameItem(&m.figures.items[index], n);
+        try m.nameItem(m.figures.items[index], n);
         m.figures.items[index].default_name = false;
         for (m.spaces.items) |sp| for (sp.figure_places.items) |*fp| {
             if (fp.figure == id) try m.nameItem(&fp, n);
@@ -7327,7 +7327,7 @@ pub const Model = struct {
     /// bottom left at the origin; empty when it has no ink.
     pub fn figureShapes(m: *Model, index: usize, w: f64) Error![]const art_.Shape {
         const al = m.a();
-        const ink = try figure_.ink(al, m.figures.items[index], figure_tolerance);
+        const ink = try figure_.ink(al, m.figures.items[index].*, figure_tolerance);
         const b = figure_.inkBounds(ink);
         if (b.isEmpty() or !(b.width() > 0) or !(w > 0)) return &.{};
         const k = w / b.width();
@@ -7343,7 +7343,7 @@ pub const Model = struct {
     pub fn figureInkMapped(m: *const Model, al: std.mem.Allocator, x: PanelArt) std.mem.Allocator.Error!?[]const art_.Shape {
         if (x.figure == .none or x.xf.isIdentity()) return null;
         const fi = m.figureIndex(x.figure) orelse return null;
-        const f = m.figures.items[fi];
+        const f = m.figures.items[fi].*;
         const plain = try figure_.ink(al, f, figure_tolerance);
         const b = figure_.inkBounds(plain);
         const lb = x.localBox();
@@ -7366,7 +7366,7 @@ pub const Model = struct {
         if (!(w > 0)) return error.BadSize;
         const shapes = try m.figureShapes(figure, w);
         if (shapes.len == 0) return error.BadSize;
-        const f = m.figures.items[figure];
+        const f = m.figures.items[figure].*;
         const list = &m.panels.items[panel].art;
         try list.append(m.a(), .{
             .id = m.newId(),
@@ -7404,7 +7404,7 @@ pub const Model = struct {
             for (p.subpaths, subs) |sp, *o| o.* = .{ .segments = try al.dupe(geom.Segment, sp.segments), .closed = sp.closed };
             c.subpaths = subs;
         }
-        const f = &m.figures.items[index];
+        const f = m.figures.items[index];
         f.paths = copy;
         f.source = try al.dupe(u8, source);
         const fb = f.bounds();
@@ -10248,7 +10248,7 @@ pub const Model = struct {
         const ti = m.tileIndex(tid) orelse return null;
         const front = m.protoIndex(m.tiles.items[ti].prototype) orelse return null;
         const pi = if (back) (m.protoIndex(m.prototypes.items[front].back) orelse return null) else front;
-        const p = m.prototypes.items[pi];
+        const p = m.prototypes.items[pi].*;
         if (k >= p.tracks.len) return null;
         const tt = p.tracks[k];
         if (tt.colour_slot.len > 0) {
@@ -10279,7 +10279,7 @@ pub const Model = struct {
                 if (cm.kind != .reference or cm.of != .image) continue;
                 const id = m.srcCellRef(src, ri, ci) orelse break;
                 const ii = m.imageFileIndex(id) orelse break;
-                const f = m.image_files.items[ii];
+                const f = m.image_files.items[ii].*;
                 try out.append(al, .{ .name = l.name, .image = id, .aspect = @as(f64, @floatFromInt(@max(f.px_w, 1))) / @as(f64, @floatFromInt(@max(f.px_h, 1))), .tint = f.tint });
                 break;
             }
@@ -12135,7 +12135,7 @@ pub const Model = struct {
     /// no ID is taken, so an op log replays after it with the IDs it had.
     pub fn restoreDerived(m: *Model) Error!void {
         // Linked images: their bytes as this run read them (`linked.zig`).
-        for (m.image_files.items) |*f| if (f.path.len > 0 and f.data.len == 0) {
+        for (m.image_files.items) |f| if (f.path.len > 0 and f.data.len == 0) {
             f.data = linked_.get(f.sha256) orelse &.{};
         };
         for (m.spaces.items) |sp| for (sp.images.items) |*im| if (im.path.len > 0 and im.data.len == 0) {
@@ -12143,7 +12143,7 @@ pub const Model = struct {
         };
         // Figures drawn over sketches: their paths (and a pending draft's),
         // placements left as they were read.
-        for (m.figures.items) |*f| {
+        for (m.figures.items) |f| {
             if (f.sketch == .none) continue;
             const ski = m.sketchIndex(f.sketch) orelse continue;
             const item = m.sketches.items[ski];
@@ -12211,14 +12211,14 @@ pub const Model = struct {
         var made: std.ArrayList(PanelArt) = .empty;
         if (p.sketch != .none) if (m.sketchIndex(p.sketch)) |si| {
             const at: geom.Point = .{ .x = p.sketch_at.x - m.posOf(p).x, .y = p.sketch_at.y - m.posOf(p).y };
-            if (m.panelDrawing(panel)) |fi| try m.sketchArt(&made, m.sketches.items[si].used(), m.figures.items[fi], at, wrap, clearance, .none);
+            if (m.panelDrawing(panel)) |fi| try m.sketchArt(&made, m.sketches.items[si].used(), m.figures.items[fi].*, at, wrap, clearance, .none);
         };
         // Its panel tiles' drawings, each where its tile is: its
         // prototype's sketch's, then its own art.
         for (p.tiles.items) |pt| {
             const op = m.prototypeOf(pt.tile).on_panel orelse continue;
             if (m.sketchIndex(op.sketch)) |si| if (m.sketchFigure(op.sketch)) |fi|
-                try m.sketchArt(&made, m.sketches.items[si].used(), m.figures.items[fi], pt.at, wrap, clearance, pt.tile);
+                try m.sketchArt(&made, m.sketches.items[si].used(), m.figures.items[fi].*, pt.at, wrap, clearance, pt.tile);
             for (op.art) |pa| {
                 var c = pa;
                 c.id = m.newId();
@@ -12299,7 +12299,7 @@ pub const Model = struct {
         it.accepted = null;
         it.version +%= 1;
         const sid = it.id;
-        for (m.figures.items) |*f| if (f.sketch == sid) if (f.pending) |p| {
+        for (m.figures.items) |f| if (f.sketch == sid) if (f.pending) |p| {
             f.inks = p.inks;
             f.fills = p.fills;
             f.pending = null;
@@ -12315,7 +12315,7 @@ pub const Model = struct {
         it.sketch = back;
         it.accepted = null;
         it.version +%= 1;
-        for (m.figures.items) |*f| if (f.sketch == it.id) {
+        for (m.figures.items) |f| if (f.sketch == it.id) {
             f.pending = null;
         };
         try m.syncSketchFigures(it.id);
@@ -12371,7 +12371,7 @@ pub const Model = struct {
     fn followRemap(m: *Model, index: usize, remap: *const sketch_.composite.Remap) Error!void {
         const it = m.sketches.items[index];
         const drafting = it.accepted != null;
-        for (m.figures.items) |*f| if (f.sketch == it.id) {
+        for (m.figures.items) |f| if (f.sketch == it.id) {
             var marks: figure_.Marks = if (drafting) (f.pending orelse .{ .inks = f.inks, .fills = f.fills }) else .{ .inks = f.inks, .fills = f.fills };
             var inks: std.ArrayList(figure_.Ink) = .empty;
             for (marks.inks) |ink| if (remapPiece(remap, ink.piece())) |p| try inks.append(m.a(), .{ .geom = p.geom, .part = p.part, .from = p.from, .to = p.to, .style = ink.style });
@@ -14395,8 +14395,8 @@ pub const Model = struct {
     pub fn addDrawing(m: *Model, index: usize, name: []const u8) Error!usize {
         const it = try m.sketchAt(index);
         const id = m.newId();
-        try m.figures.append(m.a(), .{ .id = id, .paths = &.{}, .sketch = it.id });
-        try m.nameItem(&m.figures.items[m.figures.items.len - 1], try m.a().dupe(u8, name));
+        _ = try m.adopt("figures", .{ .id = id, .paths = &.{}, .sketch = it.id });
+        try m.nameItem(m.figures.items[m.figures.items.len - 1], try m.a().dupe(u8, name));
         it.drawing = id;
         m.revision += 1;
         return m.figures.items.len - 1;
@@ -14428,7 +14428,7 @@ pub const Model = struct {
     /// geometry one path, stroked in its style. Ink whose geometry or
     /// style is gone is left out.
     pub fn syncSketchFigures(m: *Model, sketch: ObjectId) Error!void {
-        for (m.figures.items) |*f| {
+        for (m.figures.items) |f| {
             if (f.sketch == .none or (sketch != .none and f.sketch != sketch)) continue;
             const ski = m.sketchIndex(f.sketch) orelse continue;
             const item = m.sketches.items[ski];
@@ -14544,7 +14544,7 @@ pub const Model = struct {
             var path: figure_.Path = .{ .subpaths = sub, .fill = fill_colour, .fill_rule = .evenodd };
             if (st.cutout) path.cutout = if (st.pattern == .solid) region.wires else (try fillRegion(al, sk, fill, .solid)).wires;
             if (st.pattern == .image) if (m.imageFileIndex(st.pattern.image.image)) |ii| {
-                const im = m.image_files.items[ii];
+                const im = m.image_files.items[ii].*;
                 path.fill = im.tint;
                 path.image = .{ .image = im.id, .uv = figure_.coverMap(region.bounds(), im.px_w, im.px_h, st.pattern.image), .bleed = @max(0, st.pattern.image.bleed), .tint = im.tint };
             };
@@ -14581,7 +14581,7 @@ pub const Model = struct {
     /// has no drawing.
     pub fn tileFigureShapes(m: *const Model, al: Allocator, sk: *const sketch_.Sketch, sketch: ObjectId, slots: []const SlotColour) Error!?[]const art_.Shape {
         const fi = m.sketchFigure(sketch) orelse return null;
-        var f = m.figures.items[fi];
+        var f = m.figures.items[fi].*;
         f.paths = try m.figurePathsIn(al, sk, f, slots);
         return try figure_.ink(al, f, 0.01);
     }
@@ -15008,7 +15008,7 @@ pub const Model = struct {
         const it = try m.sketchAt(index);
         if (it.accepted == null) it.accepted = try it.sketch.clone(m.a());
         const fi = (try m.sketchFigureFor(index, true)).?;
-        const f = &m.figures.items[fi];
+        const f = m.figures.items[fi];
         if (f.pending == null) f.pending = .{ .inks = f.inks, .fills = f.fills };
         return fi;
     }
@@ -15016,7 +15016,7 @@ pub const Model = struct {
     /// Puts figure `fi`'s pending marks in its own place, for the plain
     /// edit to work on; returns the marks it had (to put back).
     fn swapMarks(m: *Model, fi: usize) figure_.Marks {
-        const f = &m.figures.items[fi];
+        const f = m.figures.items[fi];
         const own: figure_.Marks = .{ .inks = f.inks, .fills = f.fills };
         const p = f.pending orelse return own;
         f.inks = p.inks;
@@ -15027,7 +15027,7 @@ pub const Model = struct {
 
     /// After the plain edit: its result pending, the figure's own marks back.
     fn endMarksDraft(m: *Model, fi: usize, kept: figure_.Marks) void {
-        const f = &m.figures.items[fi];
+        const f = m.figures.items[fi];
         f.pending = .{ .inks = f.inks, .fills = f.fills };
         f.inks = kept.inks;
         f.fills = kept.fills;
@@ -15058,7 +15058,7 @@ pub const Model = struct {
             if (on and (ch.wires.len == 0 or ch.open > 0)) return error.NotEnclosed;
         }
         const fi = try m.sketchFigureFor(index, on) orelse return;
-        const f = &m.figures.items[fi];
+        const f = m.figures.items[fi];
         var fills: std.ArrayList(figure_.Fill) = .empty;
         var replaced = false;
         for (f.fills) |k| {
@@ -15085,8 +15085,8 @@ pub const Model = struct {
         const base = std.fmt.bufPrint(&name_buf, "{s} figure", .{m.nameOf(item)}) catch "Figure";
         var buf2: [80]u8 = undefined;
         const name = m.freshName(&buf2, .figures, base);
-        try m.figures.append(m.a(), .{ .id = m.newId(), .paths = &.{}, .sketch = item.id });
-        try m.nameItem(&m.figures.items[m.figures.items.len - 1], try m.a().dupe(u8, name));
+        _ = try m.adopt("figures", .{ .id = m.newId(), .paths = &.{}, .sketch = item.id });
+        try m.nameItem(m.figures.items[m.figures.items.len - 1], try m.a().dupe(u8, name));
         return m.figures.items.len - 1;
     }
 
@@ -15111,7 +15111,7 @@ pub const Model = struct {
         const item = try m.sketchAt(index);
         if (p.geom >= item.sketch.geometry.items.len or item.sketch.geometry.items[p.geom].removed) return error.NoSuchItem;
         const fi = try m.sketchFigureFor(index, on) orelse return;
-        const f = &m.figures.items[fi];
+        const f = m.figures.items[fi];
         var inks: std.ArrayList(figure_.Ink) = .empty;
         for (f.inks) |k| if (!k.piece().eql(p)) try inks.append(m.a(), k);
         if (on) try inks.append(m.a(), .{ .geom = p.geom, .part = p.part, .from = p.from, .to = p.to, .style = try m.inkStyle() });
@@ -15156,7 +15156,7 @@ pub const Model = struct {
         const fi = m.sketchFigure(it.id) orelse return false;
         const cur = m.currentStroke() orelse return false;
         const p = (sketch_.pieces.attach(&it.sketch, m.a(), f, false) catch return false) orelse return false;
-        const fig = m.figures.items[fi];
+        const fig = m.figures.items[fi].*;
         const inks = if (fig.pending) |pd| pd.inks else fig.inks;
         for (inks) |k| if (k.style == cur and k.piece().eql(p)) return true;
         return false;
@@ -15210,7 +15210,7 @@ pub const Model = struct {
         }
         const kept = m.swapMarks(fi);
         errdefer _ = m.swapMarks(fi);
-        const f = &m.figures.items[fi];
+        const f = m.figures.items[fi];
         if (k >= f.fills.len) return error.NoSuchItem;
         const old = f.fills[k];
         var all: std.ArrayList(figure_.Piece) = .empty;
@@ -15251,7 +15251,7 @@ pub const Model = struct {
             const p = (sketch_.pieces.attach(&it.sketch, m.a(), f, false) catch return null) orelse return null;
             if (p.whole() and p.part.isWhole()) geoms.append(m.a(), p.geom) catch return null else ps.append(m.a(), p) catch return null;
         }
-        const fig = m.figures.items[fi];
+        const fig = m.figures.items[fi].*;
         const fills = if (fig.pending) |pd| pd.fills else fig.fills;
         for (fills, 0..) |fl, i| if (sameBoundary(fl, geoms.items, ps.items)) return i;
         return null;
@@ -15268,7 +15268,7 @@ pub const Model = struct {
         if (cell.geom >= item.sketch.geometry.items.len or item.sketch.geometry.items[cell.geom].kind != .tessellation) return error.NoSuchItem;
         const fi = if (draft) try m.beginMarksDraft(index) else (try m.sketchFigureFor(index, true)).?;
         const kept = if (draft) m.swapMarks(fi) else undefined;
-        const f = &m.figures.items[fi];
+        const f = m.figures.items[fi];
         var fills: std.ArrayList(figure_.Fill) = .empty;
         for (f.fills) |k| {
             if (k.cell) |c| if (std.meta.eql(c, cell)) continue;
@@ -16978,7 +16978,7 @@ pub const Model = struct {
         // Its drawing: the panel drawing's ink and fills on what was
         // taken; the panel's keeps the rest.
         if (psi != null) if (m.panelDrawing(panel)) |pfi| {
-            const pf = m.figures.items[pfi];
+            const pf = m.figures.items[pfi].*;
             var t_inks: std.ArrayList(figure_.Ink) = .empty;
             var p_inks: std.ArrayList(figure_.Ink) = .empty;
             for (pf.inks) |k| try (if (hasGeom(chosen.items, k.geom)) &t_inks else &p_inks).append(al, k);
@@ -17007,8 +17007,8 @@ pub const Model = struct {
             m.figures.items[pfi].inks = p_inks.items;
             m.figures.items[pfi].fills = p_fills.items;
             const did = m.newId();
-            try m.figures.append(al, .{ .id = did, .paths = &.{}, .sketch = tsid, .inks = t_inks.items, .fills = t_fills.items });
-            try m.nameItem(&m.figures.items[m.figures.items.len - 1], m.nameOf(pf));
+            _ = try m.adopt("figures", .{ .id = did, .paths = &.{}, .sketch = tsid, .inks = t_inks.items, .fills = t_fills.items });
+            try m.nameItem(m.figures.items[m.figures.items.len - 1], m.nameOf(pf));
             m.sketches.items[tsi].drawing = did;
         };
 
@@ -17258,8 +17258,8 @@ pub const Model = struct {
     pub fn addPrototype(m: *Model, name: []const u8, p: TilePrototype) Error!PrototypeId {
         var copy = try m.dupePrototype(p);
         copy.id = m.newId();
-        try m.prototypes.append(m.a(), copy);
-        try m.nameItem(&m.prototypes.items[m.prototypes.items.len - 1], name);
+        _ = try m.adopt("prototypes", copy);
+        try m.nameItem(m.prototypes.items[m.prototypes.items.len - 1], name);
         m.revision += 1;
         return copy.id;
     }
@@ -17514,7 +17514,7 @@ pub const Model = struct {
     /// accepted. A source that no longer fits (not fully constrained, or a
     /// size parameter gone) leaves the copy as it was.
     pub fn syncPrototypeSketches(m: *Model) Error!void {
-        for (m.prototypes.items) |*pr| {
+        for (m.prototypes.items) |pr| {
             const ps = &(pr.sketch orelse continue);
             if (ps.from == .none) continue;
             const ski = m.sketchIndex(ps.from) orelse continue;
@@ -18922,16 +18922,16 @@ test "a sketch's area filled: a hatch inside a circle, an enclosed circle left o
         }
     }.f;
     const ring = std.math.pi * (100.0 - 25.0);
-    try std.testing.expectApproxEqRel(ring, area(m.figures.items[fi]), 1e-3);
+    try std.testing.expectApproxEqRel(ring, area(m.figures.items[fi].*), 1e-3);
     // Enclosed paths filled: the whole disc.
     try m.setFill(si, &.{outer}, true, true);
     try std.testing.expectEqual(@as(usize, 1), m.figures.items[fi].fills.len);
-    try std.testing.expectApproxEqRel(std.math.pi * 100.0, area(m.figures.items[fi]), 1e-3);
+    try std.testing.expectApproxEqRel(std.math.pi * 100.0, area(m.figures.items[fi].*), 1e-3);
     // A hatch (lines 0.25 of their spacing wide): about a quarter of it.
     const h = try m.addFillStyle("Hatch", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .pattern = .{ .hatch = .{ .spacing = 1, .width = 0.25 } } });
     try m.setCurrentFill(h);
     try m.setFill(si, &.{outer}, true, true);
-    try std.testing.expectApproxEqRel(std.math.pi * 25.0, area(m.figures.items[fi]), 0.03);
+    try std.testing.expectApproxEqRel(std.math.pi * 25.0, area(m.figures.items[fi].*), 0.03);
     // An open boundary is refused.
     const seg = try m.editSketch(si, .{ .segment = .{ .a = .{ .x = 20, .y = 0 }, .b = .{ .x = 30, .y = 0 } } });
     try std.testing.expectError(error.NotEnclosed, m.setFill(si, &.{seg}, false, true));

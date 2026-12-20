@@ -507,7 +507,7 @@ pub fn uvOf(m: geom.Affine, q: geom.Point) @Vector(2, f32) {
 /// bytes, and kept by DVUI); null when it is gone or cannot be read.
 pub fn imageFileTexture(id: layout.model.ObjectId) ?dvui.Texture {
     const i = doc.state.model.imageFileIndex(id) orelse return null;
-    const f = doc.state.model.image_files.items[i];
+    const f = doc.state.model.image_files.items[i].*;
     const src: dvui.ImageSource = .{ .imageFile = .{ .bytes = f.data, .name = f.name } };
     return src.getTexture() catch null;
 }

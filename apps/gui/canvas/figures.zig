@@ -147,7 +147,7 @@ pub const FigureTris = struct {
 };
 
 pub fn figureTris(fi: usize) ?FigureTris {
-    const f = doc.state.model.figures.items[fi];
+    const f = doc.state.model.figures.items[fi].*;
     if (doc.figure_tris.get(f.id)) |t| if (t.paths == f.paths.ptr) return t;
     const out = trisOfFigure(f) orelse return null;
     doc.figure_tris.put(doc.state.gpa, f.id, out) catch {};
@@ -155,7 +155,7 @@ pub fn figureTris(fi: usize) ?FigureTris {
 }
 
 pub fn figureDraftTris(fi: usize) ?FigureTris {
-    var f = doc.state.model.figures.items[fi];
+    var f = doc.state.model.figures.items[fi].*;
     if (doc.figure_draft_tris.get(f.id)) |t| if (t.paths == f.draft.ptr) return t;
     f.paths = f.draft;
     const out = trisOfFigure(f) orelse return null;

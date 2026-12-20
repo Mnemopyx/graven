@@ -1238,7 +1238,7 @@ test "a model writes and reads back to the same bytes, with its content" {
     try testing.expectEqualStrings("\x89PNG...", back.spaces.items[0].images.items[0].data);
     try testing.expectEqual(30, back.spaces.items[0].guides.items[0].angle);
     try testing.expectEqual(model.GuideLock.angle, back.spaces.items[0].guides.items[0].lock);
-    const fb = back.figures.items[fi];
+    const fb = back.figures.items[fi].*;
     try testing.expectEqualStrings("Logo", m.nameOf(fb));
     try testing.expectEqual(0.7071067811865476, fb.paths[0].subpaths[0].segments[1].conic.w);
     try testing.expectEqual(.round, fb.paths[0].stroke.?.cap);
