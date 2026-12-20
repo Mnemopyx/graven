@@ -3817,7 +3817,7 @@ pub fn contextFlow() ?ObjectId {
     return switch (doc.state.context) {
         .flow => |id| id,
         .region => |r| if (doc.state.model.trackFlow(r.parent, r.region)) |f| f.id else null,
-        else => if (flow_view.view.galleyShown()) doc.state.model.spaces.items[doc.shown_space].galley else null,
+        else => if (flow_view.view.galleyShown()) refId(doc.state.model.spaces.items[doc.shown_space].galley) else null,
     };
 }
 
@@ -7783,7 +7783,7 @@ pub fn openInWindow(leaf: u8, view: docviews.View, space: usize, preview: bool) 
     // A flow's galley opens on its first lines, its width across.
     const gw = layout.model.Model.galley_width;
     const galley_fit: geom.Box = .{ .x0 = -8, .y0 = -gw * 0.62, .x1 = gw + 8, .y1 = 8 };
-    const galley = space < doc.state.model.spaces.items.len and doc.state.model.spaces.items[space].galley != .none;
+    const galley = space < doc.state.model.spaces.items.len and doc.state.model.spaces.items[space].galley.obj != null;
     // A canvas or a sketch's own space opens on its origin at actual size
     // (the owner, 2026-12-07; from 2026-12-05 it opened with what it held
     // fitted); a galley on its first lines; any other space (a frame, a
@@ -7959,7 +7959,7 @@ fn viewLabelOwn(buf: []u8, i: u8) []const u8 {
     var name: []const u8 = "Canvas";
     if (space < doc.state.model.spaces.items.len) name = if (doc.state.model.isCanvas(space)) "Canvas" else doc.state.model.nameOf(doc.state.model.spaces.items[space]);
     // A sketch's own space: the sketch's name.
-    if (space < doc.state.model.spaces.items.len) if (doc.state.model.sketchIndex(doc.state.model.spaces.items[space].home)) |ski| {
+    if (space < doc.state.model.spaces.items.len) if (doc.state.model.sketchIndex(refId(doc.state.model.spaces.items[space].home))) |ski| {
         return doc.state.model.nameOf(doc.state.model.sketches.items[ski]);
     };
     if (doc.state.model.spaces.items.len == 0) name = "Worksheet";
@@ -8408,9 +8408,9 @@ fn spaceIconName(v: u8) []const u8 {
         .canvas => blk: {
             const space = viewSpace(v);
             const spaces = doc.state.model.spaces.items;
-            if (space < spaces.len and doc.state.model.sketchIndex(spaces[space].home) != null) break :blk "space-sketch";
+            if (space < spaces.len and doc.state.model.sketchIndex(refId(spaces[space].home)) != null) break :blk "space-sketch";
             // A flow's workspace (its galley).
-            if (space < spaces.len and spaces[space].galley != .none) break :blk "space-flow";
+            if (space < spaces.len and spaces[space].galley.obj != null) break :blk "space-flow";
             break :blk "space-canvas";
         },
     };
@@ -8646,7 +8646,7 @@ fn viewContexts(out: []ViewContext) []ViewContext {
     // Sketches' own spaces (`Space.home`).
     for (spaces, 0..) |sp, i| {
         if (n == out.len) break;
-        const ski = doc.state.model.sketchIndex(sp.home) orelse continue;
+        const ski = doc.state.model.sketchIndex(refId(sp.home)) orelse continue;
         const name = std.fmt.allocPrint(dvui.currentWindow().arena(), "Sketch: {s}", .{doc.state.model.nameOf(doc.state.model.sketches.items[ski])}) catch continue;
         out[n] = .{ .view = .{ .target = @backingInt(sp.id) }, .space = i, .name = name, .group = 3 };
         n += 1;
@@ -14617,7 +14617,7 @@ fn flowStatus() void {
     var words: usize = 0;
     var paragraphs: usize = 1;
     var markup: []const u8 = "";
-    if (m.flowIndex(fid)) |fi| {
+    if (m.flowIndex(refId(fid))) |fi| {
         const f = m.flows.items[fi];
         markup = f.markup.label();
         for (f.items.items) |item| switch (item.what) {

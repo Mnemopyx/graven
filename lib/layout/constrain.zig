@@ -132,7 +132,7 @@ fn sketchPointAt(m: *const Model, loc: Loc) ?geom.Point {
 /// following it live); elsewhere as last accepted.
 fn viewSketch(m: *const Model, space: usize, si: usize) *const model.sketch_.Sketch {
     const it = m.sketches.items[si];
-    if (m.spaces.items[space].home == it.id) return &it.sketch;
+    if (model.refId(m.spaces.items[space].home) == it.id) return &it.sketch;
     return it.usedConst();
 }
 

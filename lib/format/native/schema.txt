@@ -116,11 +116,11 @@ model.Space struct
   figure_places: []model.FigurePlace
   sketch_views: []model.SketchInset
   guides: []model.Guide
-  home: id u128
-  galley: id u128
+  home: model.Ref(space_list.Sketch)
+  galley: model.Ref(space_list.Flow)
   page_layout: ?model.PageLayout
   page: ?model.PageOf
-  pages_of: id u128
+  pages_of: model.Ref(space_list.ItemClass(model.Article,"Article"[0..7]))
   overlays: model.Overlays
   grid_spacing: f64
 

@@ -2078,20 +2078,20 @@ pub const Space = struct {
     /// holds that sketch's one view, at its origin, and nothing else; it is
     /// not a frame (never listed with them, never output, never a place to
     /// move to). Removed with the sketch.
-    home: ObjectId = .none,
+    home: space_list_.RefOf(SketchItem) = .{},
     /// A flow's own space, its workspace (the owner, 2026-12-05): the
     /// flow's ID. It holds one galley, a reading placement of the whole
     /// flow (`Model.isReading`), and nothing else; like a sketch's own
     /// space it is never listed with the frames nor output. Removed with
     /// the flow.
-    galley: ObjectId = .none,
+    galley: space_list_.RefOf(Flow) = .{},
     /// A page layout (plan 10): its trim is its boundary.
     page_layout: ?PageLayout = null,
     /// A page an article made (plan 10).
     page: ?PageOf = null,
     /// An article's overview (plan 10): the article's ID. Insets of its
     /// pages, made with them.
-    pages_of: ObjectId = .none,
+    pages_of: space_list_.RefOf(Article) = .{},
     /// The layers the editor draws besides the document's (the grid, the
     /// axes, the check results, the construction lines, the flow marks):
     /// in the space's stack, so the document's (the owner, 2026-11-22):
@@ -2107,7 +2107,7 @@ pub const Space = struct {
 
         pub const named_on_core = true;
     pub fn own(sp: Space) bool {
-        return sp.home != .none or sp.galley != .none;
+        return sp.home.obj != null or sp.galley.obj != null;
     }
 
     /// The index of layer `id` (`.none` meaning the base layer).
@@ -6884,10 +6884,10 @@ pub const Model = struct {
         const sk = try m.sketchAt(index);
         if (m.homeOf(sk.id)) |si| return si;
         const sid = m.spaces.items.len;
-        _ = try m.adopt("spaces", .{ .id = m.newId(), .home = sk.id });
+        _ = try m.adopt("spaces", .{ .id = m.newId(), .home = space_list_.refTo(SketchItem, sk) });
         try m.nameItem(m.spaces.items[m.spaces.items.len - 1], m.nameOf(sk));
         try m.addBaseLayer(sid);
-        try m.spaces.items[sid].sketch_views.append(m.a(), .{ .id = m.newId(), .sketch = m.refFor(SketchItem, sk.id) });
+        try m.spaces.items[sid].sketch_views.append(m.a(), .{ .id = m.newId(), .sketch = space_list_.refTo(SketchItem, sk) });
         m.revision += 1;
         return sid;
     }
@@ -6895,14 +6895,14 @@ pub const Model = struct {
     /// The own space of the sketch with ID `sketch`, if it has one.
     pub fn homeOf(m: *const Model, sketch: ObjectId) ?usize {
         if (sketch == .none) return null;
-        for (m.spaces.items, 0..) |sp, i| if (sp.home == sketch) return i;
+        for (m.spaces.items, 0..) |sp, i| if (refId(sp.home) == sketch) return i;
         return null;
     }
 
     /// Whether space `space` is a sketch's own space (not the canvas or a
     /// frame).
     pub fn isHome(m: *const Model, space: usize) bool {
-        return space < m.spaces.items.len and m.spaces.items[space].home != .none;
+        return space < m.spaces.items.len and m.spaces.items[space].home.obj != null;
     }
 
     /// Places another view of sketch `index` in space `space`. Returns the
@@ -6913,7 +6913,7 @@ pub const Model = struct {
         const list = &m.spaces.items[space].sketch_views;
         const vuid = CoreId.fresh();
         try m.setPlace(vuid, at);
-        try list.append(m.a(), .{ .id = vuid, .sketch = m.refFor(SketchItem, sk.id) });
+        try list.append(m.a(), .{ .id = vuid, .sketch = space_list_.refTo(SketchItem, sk) });
         m.revision += 1;
         return list.items.len - 1;
     }
@@ -8000,7 +8000,7 @@ pub const Model = struct {
         };
         // Its own space shows the sketch as edited; elsewhere as accepted.
         const home = switch (parent) {
-            .space => |sp| m.spaces.items[sp].home == refId(g.sketch),
+            .space => |sp| refId(m.spaces.items[sp].home) == refId(g.sketch),
             .panel => false,
         };
         const sk: *const sketch_.Sketch = if (home) &item.sketch else item.usedConst();
@@ -13698,7 +13698,7 @@ pub const Model = struct {
 
     /// The space of article `id`'s overview.
     pub fn overviewOf(m: *const Model, id: ObjectId) ?usize {
-        for (m.spaces.items, 0..) |sp, i| if (sp.pages_of == id) return i;
+        for (m.spaces.items, 0..) |sp, i| if (refId(sp.pages_of) == id) return i;
         return null;
     }
 
@@ -13791,7 +13791,7 @@ pub const Model = struct {
             const sid = m.spaces.items.len;
             var nb: [160]u8 = undefined;
             const name = std.fmt.bufPrint(&nb, "{s}: pages", .{ar.name}) catch "Pages";
-            _ = try m.adopt("spaces", .{ .id = m.newId(), .pages_of = ar.id });
+            _ = try m.adopt("spaces", .{ .id = m.newId(), .pages_of = m.refFor(Article, ar.id) });
             try m.nameItem(m.spaces.items[m.spaces.items.len - 1], name);
             try m.addBaseLayer(sid);
             break :blk sid;
@@ -13856,7 +13856,7 @@ pub const Model = struct {
     /// The own space (workspace) of flow `id`, if it has one.
     pub fn galleyOf(m: *const Model, id: ObjectId) ?usize {
         if (id == .none) return null;
-        for (m.spaces.items, 0..) |sp, i| if (sp.galley == id) return i;
+        for (m.spaces.items, 0..) |sp, i| if (refId(sp.galley) == id) return i;
         return null;
     }
 
@@ -13875,7 +13875,7 @@ pub const Model = struct {
         if (!(pitch > 0)) return error.BadSize;
         const f = m.flows.items[fi];
         const sid = m.spaces.items.len;
-        _ = try m.adopt("spaces", .{ .id = m.newId(), .galley = id });
+        _ = try m.adopt("spaces", .{ .id = m.newId(), .galley = m.refFor(Flow, id) });
         try m.nameItem(m.spaces.items[m.spaces.items.len - 1], f.name);
         // Content alone (the owner, 2026-12-05): none of the editor's
         // layers (grid, axes, checks, construction, flow marks).
