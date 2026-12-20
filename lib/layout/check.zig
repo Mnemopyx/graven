@@ -344,7 +344,7 @@ pub fn runWith(a: Allocator, m: *const model.Model, panel: usize, placed: *const
     // Depths in whole layers.
     if (lim.layer) |lh| for (pf.layers, 0..) |l, li| {
         if (!inScope(m, scope, panel, l.name).yes) continue;
-        const d = l.depth orelse continue;
+        const d = model.measure.mmOf(l.depth orelse continue);
         const n = d / lh;
         const whole_layers = @round(n);
         const v: Verdict = if (whole_layers < 1) .fail else if (@abs(n - whole_layers) > 1e-6 or whole_layers < @as(f64, @floatFromInt(lim.min_layers))) .marginal else .pass;
@@ -459,15 +459,15 @@ pub fn runWith(a: Allocator, m: *const model.Model, panel: usize, placed: *const
 
     // The process simulated: what it lays or cuts, path by path.
     const sim: struct { w: f64, kind: process.Kind } = switch (profile.params) {
-        .fdm => |f| .{ .w = f.line_width, .kind = .fdm },
-        .laser_cut => |l| .{ .w = l.kerf, .kind = .laser_cut },
-        .waterjet => |w| .{ .w = w.kerf, .kind = .waterjet },
-        .laser_engrave => |l| .{ .w = l.spot, .kind = .laser_engrave },
-        .print => |p| .{ .w = p.min_line, .kind = .print },
+        .fdm => |f| .{ .w = model.measure.mmOf(f.line_width), .kind = .fdm },
+        .laser_cut => |l| .{ .w = model.measure.mmOf(l.kerf), .kind = .laser_cut },
+        .waterjet => |w| .{ .w = model.measure.mmOf(w.kerf), .kind = .waterjet },
+        .laser_engrave => |l| .{ .w = model.measure.mmOf(l.spot), .kind = .laser_engrave },
+        .print => |p| .{ .w = model.measure.mmOf(p.min_line), .kind = .print },
         // A blade takes nothing out: its path drawn as a fine line.
         .blade_cut => .{ .w = 0.05, .kind = .blade_cut },
         // A board's silkscreen printed at its finest line.
-        .pcb => |pc| .{ .w = pc.min_silk_line, .kind = .pcb },
+        .pcb => |pc| .{ .w = model.measure.mmOf(pc.min_silk_line), .kind = .pcb },
     };
     {
         var paths: std.ArrayList(Path) = .empty;

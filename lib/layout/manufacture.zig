@@ -574,9 +574,12 @@ pub fn warnings(a: Allocator, m: *const model.Model, p: Plan) Allocator.Error![]
                 if (!ok) try out.append(a, .{ .kind = .colour_unavailable, .operation = oi, .panel = t.panel, .layer = t.layer });
             }
             const thickest: ?f64 = switch (prof.params) {
-                .laser_cut => |l| l.max_thickness,
-                .waterjet => |w| w.max_thickness,
-                .blade_cut => |b| @min(b.max_thickness, b.depth_per_pass * @as(f64, @floatFromInt(b.max_passes))),
+                .laser_cut => |l| model.measure.mmOf(l.max_thickness),
+                .waterjet => |w| model.measure.mmOf(w.max_thickness),
+                .blade_cut => |b_| blk: {
+                    const b = model.measure.plain(b_);
+                    break :blk @min(b.max_thickness, b.depth_per_pass * @as(f64, @floatFromInt(b.max_passes)));
+                },
                 else => null,
             };
             if (thickest) |th| if (fab.thicknessMm() > th + 1e-9) try out.append(a, .{ .kind = .too_thick, .operation = oi, .panel = t.panel });

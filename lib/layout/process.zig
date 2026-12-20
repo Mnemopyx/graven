@@ -12,6 +12,9 @@
 //! A document keeps the profiles its panels are made with, so a file is
 //! whole on its own; the built-ins here are where they start.
 
+const measure = @import("measure.zig");
+const Length = measure.Length;
+const Angle = measure.Angle;
 const std = @import("std");
 
 pub const Class = enum {
@@ -92,43 +95,43 @@ pub const Kind = enum {
 /// FDM's settings: the machine's, and the print's.
 pub const Fdm = struct {
     /// Nozzle diameter, mm.
-    nozzle: f64 = 0.4,
+    nozzle: Length = measure.mm(0.4),
     /// Extrusion line width, mm: what one wall is.
-    line_width: f64 = 0.42,
+    line_width: Length = measure.mm(0.42),
     /// Layer height, mm, and the first layer's.
-    layer_height: f64 = 0.2,
-    first_layer: f64 = 0.2,
+    layer_height: Length = measure.mm(0.2),
+    first_layer: Length = measure.mm(0.2),
     /// How many filaments (colours) one print can use: an AMS's four.
     slots: u32 = 4,
     /// The build volume, mm: across, deep, high.
-    build: [3]f64 = .{ 256, 256, 256 },
+    build: [3]Length = .{ measure.mm(256), measure.mm(256), measure.mm(256) },
 };
 
 /// A laser cutter's settings.
 pub const LaserCut = struct {
     /// The width the beam takes out, mm.
-    kerf: f64 = 0.15,
+    kerf: Length = measure.mm(0.15),
     /// The beam's spot, mm: the finest detail it draws.
-    spot: f64 = 0.1,
+    spot: Length = measure.mm(0.1),
     /// The thickest sheet it cuts through, mm.
-    max_thickness: f64 = 6,
+    max_thickness: Length = measure.mm(6),
     /// Its bed, mm: across, deep.
-    bed: [2]f64 = .{ 600, 400 },
+    bed: [2]Length = .{ measure.mm(600), measure.mm(400) },
 };
 
 /// A laser engraver's (or marker's) settings.
 pub const LaserEngrave = struct {
-    spot: f64 = 0.1,
+    spot: Length = measure.mm(0.1),
     /// How deep one pass takes it, mm, in a typical material.
-    depth_per_pass: f64 = 0.1,
-    bed: [2]f64 = .{ 600, 400 },
+    depth_per_pass: Length = measure.mm(0.1),
+    bed: [2]Length = .{ measure.mm(600), measure.mm(400) },
 };
 
 /// A waterjet's settings.
 pub const Waterjet = struct {
-    kerf: f64 = 0.9,
-    max_thickness: f64 = 100,
-    bed: [2]f64 = .{ 1500, 3000 },
+    kerf: Length = measure.mm(0.9),
+    max_thickness: Length = measure.mm(100),
+    bed: [2]Length = .{ measure.mm(1500), measure.mm(3000) },
 };
 
 /// A flatbed printer's settings.
@@ -136,11 +139,11 @@ pub const Print = struct {
     /// Dots per inch it prints at.
     dpi: f64 = 600,
     /// The finest line it holds, mm.
-    min_line: f64 = 0.1,
+    min_line: Length = measure.mm(0.1),
     /// How far its print may land from where it was meant, mm: what a
     /// bleed must cover.
-    registration: f64 = 0.5,
-    bed: [2]f64 = .{ 600, 900 },
+    registration: Length = measure.mm(0.5),
+    bed: [2]Length = .{ measure.mm(600), measure.mm(900) },
 };
 
 /// How a blade cutter's blade is turned (design 2026-11-30, "Blade
@@ -193,31 +196,31 @@ pub const BladeCut = struct {
     blade: Blade = .drag,
     /// How far a drag knife's tip trails its swivel axis, mm (0 for a
     /// blade the machine turns).
-    tip_offset: f64 = 0.25,
+    tip_offset: Length = measure.mm(0.25),
     corner: Corner = .swing,
     /// Turns sharper than this, degrees, get the corner handling.
-    corner_angle: f64 = 10,
+    corner_angle: Angle = measure.deg(10),
     /// How far a closed loop runs past its start, and an overcut corner
     /// past its point, mm.
-    overcut: f64 = 0.5,
+    overcut: Length = measure.mm(0.5),
     /// What one pass cuts through, mm.
-    depth_per_pass: f64 = 0.5,
+    depth_per_pass: Length = measure.mm(0.5),
     /// The most passes it makes.
     max_passes: u32 = 4,
     /// The thickest material it takes, mm.
-    max_thickness: f64 = 1.0,
+    max_thickness: Length = measure.mm(1.0),
     /// Its mat's cut area, mm: 305 × 305 (12 × 12 in), or 305 × 610.
-    mat: [2]f64 = .{ 305, 305 },
+    mat: [2]Length = .{ measure.mm(305), measure.mm(305) },
     /// The largest area its mark reader accepts for print then cut, mm
     /// (inside the marks, on a Letter page).
-    printable: [2]f64 = .{ 171.5, 235 },
+    printable: [2]Length = .{ measure.mm(171.5), measure.mm(235) },
     /// How far a cut may land from the printed artwork, mm.
-    registration: f64 = 0.5,
+    registration: Length = measure.mm(0.5),
 
     /// The passes material `thickness` mm thick takes.
     pub fn passes(b: BladeCut, thickness: f64) u32 {
         if (!(thickness > 0)) return 1;
-        return @max(1, @as(u32, @intFromFloat(@ceil(thickness / b.depth_per_pass - 1e-9))));
+        return @max(1, @as(u32, @intFromFloat(@ceil(thickness / measure.mmOf(b.depth_per_pass) - 1e-9))));
     }
 };
 
@@ -226,22 +229,22 @@ pub const BladeCut = struct {
 pub const Pcb = struct {
     /// The thinnest silkscreen line and the shortest silkscreen text
     /// (cap height) it prints legibly.
-    min_silk_line: f64 = 0.15,
-    min_silk_text: f64 = 1.0,
+    min_silk_line: Length = measure.mm(0.15),
+    min_silk_text: Length = measure.mm(1.0),
     /// The smallest and the largest hole it drills; larger round holes
     /// are milled with the outline.
-    min_drill: f64 = 0.3,
-    max_drill: f64 = 6.35,
+    min_drill: Length = measure.mm(0.3),
+    max_drill: Length = measure.mm(6.35),
     /// How far copper keeps from the board's edge and from holes.
-    copper_clearance: f64 = 0.3,
+    copper_clearance: Length = measure.mm(0.3),
     /// How far the mask opens round a hole or an exposed area.
-    mask_expansion: f64 = 0.05,
+    mask_expansion: Length = measure.mm(0.05),
     /// The narrowest web of mask it leaves between two openings.
-    min_mask_web: f64 = 0.1,
+    min_mask_web: Length = measure.mm(0.1),
     /// The copper ring round a plated hole, both sides, mm wide.
-    plated_ring: f64 = 1.0,
+    plated_ring: Length = measure.mm(1.0),
     /// The largest board it makes, mm.
-    max_board: [2]f64 = .{ 500, 500 },
+    max_board: [2]Length = .{ measure.mm(500), measure.mm(500) },
 };
 
 pub const Params = union(Kind) {
@@ -335,34 +338,41 @@ pub const Profile = struct {
     /// order.
     pub fn valid(p: Profile) bool {
         switch (p.params) {
-            .fdm => |f| {
+            .fdm => |f_| {
+                const f = measure.plain(f_);
                 if (!(f.nozzle > 0) or !(f.line_width > 0) or !(f.layer_height > 0) or !(f.first_layer > 0)) return false;
                 if (f.slots == 0) return false;
                 for (f.build) |b| if (!(b > 0)) return false;
             },
-            .laser_cut => |l| {
+            .laser_cut => |l_| {
+                const l = measure.plain(l_);
                 if (!(l.kerf > 0) or !(l.spot > 0) or !(l.max_thickness > 0)) return false;
                 for (l.bed) |b| if (!(b > 0)) return false;
             },
-            .laser_engrave => |l| {
+            .laser_engrave => |l_| {
+                const l = measure.plain(l_);
                 if (!(l.spot > 0) or !(l.depth_per_pass > 0)) return false;
                 for (l.bed) |b| if (!(b > 0)) return false;
             },
-            .waterjet => |w| {
+            .waterjet => |w_| {
+                const w = measure.plain(w_);
                 if (!(w.kerf > 0) or !(w.max_thickness > 0)) return false;
                 for (w.bed) |b| if (!(b > 0)) return false;
             },
-            .print => |pr| {
+            .print => |pr_| {
+                const pr = measure.plain(pr_);
                 if (!(pr.dpi > 0) or !(pr.min_line > 0) or !(pr.registration >= 0)) return false;
                 for (pr.bed) |b| if (!(b > 0)) return false;
             },
-            .blade_cut => |b| {
+            .blade_cut => |b_| {
+                const b = measure.plain(b_);
                 if (!(b.tip_offset >= 0) or !(b.overcut >= 0) or !(b.depth_per_pass > 0) or !(b.max_thickness > 0)) return false;
                 if (!(b.corner_angle >= 0 and b.corner_angle < 180) or !(b.registration >= 0) or b.max_passes == 0) return false;
                 for (b.mat) |x| if (!(x > 0)) return false;
                 for (b.printable) |x| if (!(x > 0)) return false;
             },
-            .pcb => |c| {
+            .pcb => |c_| {
+                const c = measure.plain(c_);
                 if (!(c.min_silk_line > 0) or !(c.min_silk_text > 0) or !(c.min_drill > 0) or !(c.max_drill >= c.min_drill)) return false;
                 if (!(c.copper_clearance >= 0) or !(c.mask_expansion >= 0) or !(c.min_mask_web >= 0)) return false;
                 for (c.max_board) |x| if (!(x > 0)) return false;
@@ -402,7 +412,9 @@ pub fn derived(params: Params) Limits {
 /// As `derived`, for material `thickness` mm thick.
 pub fn derivedAt(params: Params, thickness: ?f64) Limits {
     return switch (params) {
-        .fdm => |f| .{
+        .fdm => |f_| blk: {
+            const f = measure.plain(f_);
+            break :blk .{
             .stroke = .{ .pass = f.line_width, .fail = f.nozzle * 0.5 },
             .gap = .{ .pass = f.nozzle, .fail = f.nozzle * 0.5 },
             .cap = .{ .pass = f.nozzle * 3.75, .fail = f.nozzle * 2.5 },
@@ -410,8 +422,10 @@ pub fn derivedAt(params: Params, thickness: ?f64) Limits {
             .min_layers = 2,
             .colours = f.slots,
             .build = f.build,
+            };
         },
-        .laser_cut => |l| blk: {
+        .laser_cut => |l_| blk: {
+            const l = measure.plain(l_);
             // A hole narrower than the sheet is thick chars and tapers;
             // pieces smaller than 4 mm² fall through the bed.
             const t = thickness orelse 0;
@@ -420,14 +434,17 @@ pub fn derivedAt(params: Params, thickness: ?f64) Limits {
             c.piece = .{ .pass = 4, .fail = 0 };
             break :blk c;
         },
-        .waterjet => |w| blk: {
+        .waterjet => |w_| blk: {
+            const w = measure.plain(w_);
             const t = thickness orelse 0;
             var c = cutting(w.kerf, w.bed, w.max_thickness);
             c.hole = .{ .pass = @max(3 * w.kerf, t), .fail = 1.5 * w.kerf };
             c.piece = .{ .pass = 25, .fail = 0 };
             break :blk c;
         },
-        .laser_engrave => |l| .{
+        .laser_engrave => |l_| blk: {
+            const l = measure.plain(l_);
+            break :blk .{
             .stroke = .{ .pass = 2 * l.spot, .fail = l.spot },
             .gap = .{ .pass = 2 * l.spot, .fail = l.spot },
             .cap = .{ .pass = 10 * l.spot, .fail = 5 * l.spot },
@@ -435,10 +452,13 @@ pub fn derivedAt(params: Params, thickness: ?f64) Limits {
             .min_layers = 0,
             .colours = 1,
             .build = .{ l.bed[0], l.bed[1], 50 },
+            };
         },
         // A print: a line passes at twice the finest it holds; colours as
         // many as it mixes (shown as one: full colour).
-        .print => |p| .{
+        .print => |p_| blk: {
+            const p = measure.plain(p_);
+            break :blk .{
             .stroke = .{ .pass = 2 * p.min_line, .fail = p.min_line },
             .gap = .{ .pass = 2 * p.min_line, .fail = p.min_line },
             .cap = .{ .pass = 15 * p.min_line, .fail = 8 * p.min_line },
@@ -446,11 +466,14 @@ pub fn derivedAt(params: Params, thickness: ?f64) Limits {
             .min_layers = 0,
             .colours = 1 << 24,
             .build = .{ p.bed[0], p.bed[1], 50 },
+            };
         },
         // A board house: silkscreen lines and text pass at its minimums
         // and fail below two thirds of them; holes from its smallest
         // drill.
-        .pcb => |c| .{
+        .pcb => |c_| blk: {
+            const c = measure.plain(c_);
+            break :blk .{
             .stroke = .{ .pass = c.min_silk_line, .fail = c.min_silk_line * 2.0 / 3.0 },
             .gap = .{ .pass = c.min_silk_line, .fail = c.min_silk_line * 2.0 / 3.0 },
             .cap = .{ .pass = c.min_silk_text, .fail = c.min_silk_text * 0.8 },
@@ -459,8 +482,10 @@ pub fn derivedAt(params: Params, thickness: ?f64) Limits {
             .colours = 4,
             .build = .{ c.max_board[0], c.max_board[1], 3.2 },
             .hole = .{ .pass = c.min_drill, .fail = c.min_drill * 0.8 },
+            };
         },
-        .blade_cut => |b| blk: {
+        .blade_cut => |b_| blk: {
+            const b = measure.plain(b_);
             const t = thickness orelse @min(b.depth_per_pass, b.max_thickness);
             break :blk .{
                 .stroke = .{ .pass = @max(1.0, 2 * t), .fail = @max(0.5, t) },
@@ -504,20 +529,20 @@ fn cutting(kerf: f64, bed: [2]f64, thickest: f64) Limits {
 /// cutting, engraving and marking, and waterjet cutting, at their usual
 /// kerfs and spots.
 pub const builtins = [_]Profile{
-    .{ .name = "Generic FDM, 0.2 mm nozzle", .params = .{ .fdm = .{ .nozzle = 0.2, .line_width = 0.22, .layer_height = 0.1, .first_layer = 0.1 } } },
+    .{ .name = "Generic FDM, 0.2 mm nozzle", .params = .{ .fdm = .{ .nozzle = measure.mm(0.2), .line_width = measure.mm(0.22), .layer_height = measure.mm(0.1), .first_layer = measure.mm(0.1) } } },
     .{ .name = "Generic FDM, 0.4 mm nozzle", .params = .{ .fdm = .{} } },
-    .{ .name = "Generic FDM, 0.6 mm nozzle", .params = .{ .fdm = .{ .nozzle = 0.6, .line_width = 0.62, .layer_height = 0.3, .first_layer = 0.3 } } },
-    .{ .name = "Generic FDM, 0.8 mm nozzle", .params = .{ .fdm = .{ .nozzle = 0.8, .line_width = 0.82, .layer_height = 0.4, .first_layer = 0.4 } } },
+    .{ .name = "Generic FDM, 0.6 mm nozzle", .params = .{ .fdm = .{ .nozzle = measure.mm(0.6), .line_width = measure.mm(0.62), .layer_height = measure.mm(0.3), .first_layer = measure.mm(0.3) } } },
+    .{ .name = "Generic FDM, 0.8 mm nozzle", .params = .{ .fdm = .{ .nozzle = measure.mm(0.8), .line_width = measure.mm(0.82), .layer_height = measure.mm(0.4), .first_layer = measure.mm(0.4) } } },
     .{ .name = "Generic CO2 laser cutter", .params = .{ .laser_cut = .{} } },
     .{ .name = "Generic laser engraver", .params = .{ .laser_engrave = .{} } },
-    .{ .name = "Generic fibre laser marker", .params = .{ .laser_engrave = .{ .spot = 0.03, .depth_per_pass = 0.01, .bed = .{ 200, 200 } } } },
+    .{ .name = "Generic fibre laser marker", .params = .{ .laser_engrave = .{ .spot = measure.mm(0.03), .depth_per_pass = measure.mm(0.01), .bed = .{ measure.mm(200), measure.mm(200) } } } },
     .{ .name = "Generic waterjet", .params = .{ .waterjet = .{} } },
     .{ .name = "Generic flatbed UV print, 600 dpi", .params = .{ .print = .{} } },
     .{ .name = "Generic office inkjet printer", .params = .{ .print = .{} } },
     .{ .name = "Generic drag-knife cutter", .params = .{ .blade_cut = .{} } },
-    .{ .name = "Generic steered-knife cutter", .params = .{ .blade_cut = .{ .blade = .steered, .tip_offset = 0, .corner = .lift, .corner_angle = 25, .overcut = 1.0, .depth_per_pass = 0.2, .max_passes = 20, .max_thickness = 2.4 } } },
+    .{ .name = "Generic steered-knife cutter", .params = .{ .blade_cut = .{ .blade = .steered, .tip_offset = measure.mm(0), .corner = .lift, .corner_angle = measure.deg(25), .overcut = measure.mm(1.0), .depth_per_pass = measure.mm(0.2), .max_passes = 20, .max_thickness = measure.mm(2.4) } } },
     .{ .name = "Generic PCB service, 2-layer FR-4", .params = .{ .pcb = .{} } },
-    .{ .name = "Generic rotary-blade cutter", .params = .{ .blade_cut = .{ .blade = .rotary, .tip_offset = 0, .corner = .lift, .corner_angle = 25, .overcut = 0.5, .depth_per_pass = 2.0, .max_passes = 1, .max_thickness = 2.0 } } },
+    .{ .name = "Generic rotary-blade cutter", .params = .{ .blade_cut = .{ .blade = .rotary, .tip_offset = measure.mm(0), .corner = .lift, .corner_angle = measure.deg(25), .overcut = measure.mm(0.5), .depth_per_pass = measure.mm(2.0), .max_passes = 1, .max_thickness = measure.mm(2.0) } } },
 };
 
 /// The built-in named `name`, or null.

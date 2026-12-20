@@ -1289,8 +1289,8 @@ pub fn loadHexTilesSample() void {
     // web), then each hexagon laser cut free but for two tabs.
     const Mf = layout.model.manufacture;
     _ = app.act(.setPanelFab, .{ pi, layout.model.Fab{ .thickness = layout.model.lengthMm(2), .layers = &.{
-        .{ .name = "Board", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = 2, .op = .{ .add = .{ .name = "greyboard", .color = .hex("#9a968e") } } },
-        .{ .name = "Print", .source = .{ .fills = "" }, .surface = .base_top, .dir = .up, .depth = 0.02, .op = .{ .add = .{ .name = "print", .color = .hex("#b0a070") } } },
+        .{ .name = "Board", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = layout.model.measure.mm(2), .op = .{ .add = .{ .name = "greyboard", .color = .hex("#9a968e") } } },
+        .{ .name = "Print", .source = .{ .fills = "" }, .surface = .base_top, .dir = .up, .depth = layout.model.measure.mm(0.02), .op = .{ .add = .{ .name = "print", .color = .hex("#b0a070") } } },
         .{ .name = "Pieces", .source = .{ .fills = "" }, .op = .subtract },
     } } }) catch {};
     const mat = app.act(.addMaterial, .{Mf.libraryMaterial("Greyboard, game board").?}) catch return;
@@ -1514,10 +1514,10 @@ pub fn loadEurorackSample() void {
     // Made as a 2 mm aluminium plate: the holes cut through, the ink and
     // the text printed on its face.
     _ = app.act(.setPanelFab, .{ pi_panel, layout.model.Fab{ .thickness = layout.model.lengthMm(2), .layers = &.{
-        .{ .name = "Plate", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = 2, .op = .{ .add = .{ .name = "aluminium", .color = .hex("#c9ccd0") } } },
+        .{ .name = "Plate", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = layout.model.measure.mm(2), .op = .{ .add = .{ .name = "aluminium", .color = .hex("#c9ccd0") } } },
         .{ .name = "Holes", .source = .cutouts, .op = .subtract },
-        .{ .name = "Ink", .source = .{ .ink = "" }, .depth = 0.05, .op = .{ .inlay = .{ .name = "black", .color = .hex("#1e1e1e") } } },
-        .{ .name = "Text", .source = .{ .text = "" }, .depth = 0.05, .op = .{ .inlay = .{ .name = "black", .color = .hex("#1e1e1e") } } },
+        .{ .name = "Ink", .source = .{ .ink = "" }, .depth = layout.model.measure.mm(0.05), .op = .{ .inlay = .{ .name = "black", .color = .hex("#1e1e1e") } } },
+        .{ .name = "Text", .source = .{ .text = "" }, .depth = layout.model.measure.mm(0.05), .op = .{ .inlay = .{ .name = "black", .color = .hex("#1e1e1e") } } },
     } } }) catch {};
     // GRAVEN_PCB=1 (the owner, 2026-12-09: a panel made as a PCB): a
     // 1.6 mm board in black solder mask, its ink and text silkscreen,
@@ -1540,7 +1540,7 @@ pub fn loadEurorackSample() void {
         f.thickness = layout.model.lengthMm(1.5);
         const ls = std.heap.smp_allocator.dupe(layout.model.FabLayer, f.layers) catch return;
         for (ls) |*l| if (l.depth != null and std.mem.eql(u8, l.name, "Plate")) {
-            l.depth = 1.5;
+            l.depth = layout.model.measure.mm(1.5);
         };
         f.layers = ls;
         _ = app.act(.setPanelFab, .{ pi_panel, f }) catch {};
@@ -1669,11 +1669,11 @@ pub fn loadSketchPanelSample() void {
     // ink (over them, as drawn) inlaid in their colours, its hole cut
     // through.
     if (sample_fab) _ = app.act(.setPanelFab, .{ pi, layout.model.Fab{ .thickness = layout.model.lengthMm(2), .layers = &.{
-        .{ .name = "Plate", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = 2, .op = .{ .add = .{ .name = "white", .color = .hex("#f2f2f2") } } },
+        .{ .name = "Plate", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = layout.model.measure.mm(2), .op = .{ .add = .{ .name = "white", .color = .hex("#f2f2f2") } } },
         .{ .name = "Hole", .source = .cutouts, .op = .subtract },
-        .{ .name = "Fills", .source = .{ .fills = "" }, .depth = 0.4, .op = .{ .inlay = .{ .name = "red", .color = .hex("#d03030") } } },
-        .{ .name = "Ink", .source = .{ .ink = "" }, .depth = 0.4, .op = .{ .inlay = .{ .name = "black", .color = .hex("#1e1e1e") } } },
-        .{ .name = "Text", .source = .{ .text = "" }, .depth = 0.4, .op = .{ .inlay = .{ .name = "black", .color = .hex("#1e1e1e") } } },
+        .{ .name = "Fills", .source = .{ .fills = "" }, .depth = layout.model.measure.mm(0.4), .op = .{ .inlay = .{ .name = "red", .color = .hex("#d03030") } } },
+        .{ .name = "Ink", .source = .{ .ink = "" }, .depth = layout.model.measure.mm(0.4), .op = .{ .inlay = .{ .name = "black", .color = .hex("#1e1e1e") } } },
+        .{ .name = "Text", .source = .{ .text = "" }, .depth = layout.model.measure.mm(0.4), .op = .{ .inlay = .{ .name = "black", .color = .hex("#1e1e1e") } } },
     } } }) catch {};
     // GRAVEN_SAMPLE=sketch-texts: its caption's text from a text sheet,
     // German shown, the sheet open beside the canvas.

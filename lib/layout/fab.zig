@@ -89,11 +89,11 @@ pub fn depth(a: Allocator, m: *const model.Model, panel: usize, placed: *const p
     if (own.layers.len > 0) return tileSteps(a, m, placed, faces, (try planOf(a, m, panel, placed, faces, own, null)).steps);
     const base = stock_colour;
     const layers = [_]model.FabLayer{
-        .{ .name = "Stock", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = own.thicknessMm(), .op = .{ .add = base } },
+        .{ .name = "Stock", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = own.thickness, .op = .{ .add = base } },
         .{ .name = "Holes", .source = .cutouts, .op = .subtract },
-        .{ .name = "Text", .source = .{ .text = "" }, .dir = .up, .depth = print_skin, .op = .{ .add = print_colour } },
-        .{ .name = "Ink", .source = .{ .ink = "" }, .dir = .up, .depth = print_skin, .op = .{ .add = print_colour } },
-        .{ .name = "Fills", .source = .{ .fills = "" }, .dir = .up, .depth = print_skin, .op = .{ .add = print_colour } },
+        .{ .name = "Text", .source = .{ .text = "" }, .dir = .up, .depth = model.measure.mm(print_skin), .op = .{ .add = print_colour } },
+        .{ .name = "Ink", .source = .{ .ink = "" }, .dir = .up, .depth = model.measure.mm(print_skin), .op = .{ .add = print_colour } },
+        .{ .name = "Fills", .source = .{ .fills = "" }, .dir = .up, .depth = model.measure.mm(print_skin), .op = .{ .add = print_colour } },
     };
     var fab = own;
     fab.layers = &layers;
@@ -158,7 +158,8 @@ fn planOf(a: Allocator, m: *const model.Model, panel: usize, placed: *const plac
     var off: std.ArrayList(usize) = .empty;
     for (fab.layers, 0..) |l, li| {
         // Depths in whole layers, where its process lays layers.
-        if (l.depth) |d| if (m.processOf(panel)) |pr| if (pr.limits().layer) |lh| {
+        if (l.depth) |dl| if (m.processOf(panel)) |pr| if (pr.limits().layer) |lh| {
+            const d = model.measure.mmOf(dl);
             const n = d / lh;
             if (@abs(n - @round(n)) > 1e-6) try off.append(a, li);
         };
@@ -319,8 +320,8 @@ fn faceZIn(fab: model.Fab, f: model.FabFace, nest: u32) f64 {
 }
 
 fn extentIn(fab: model.Fab, l: model.FabLayer, lo: f64, hi: f64, nest: u32) [2]f64 {
-    const d = l.depth orelse return .{ lo, hi };
-    const plane = l.offset + if (l.on) |f| faceZIn(fab, f, nest) else switch (l.surface) {
+    const d = model.measure.mmOf(l.depth orelse return .{ lo, hi });
+    const plane = model.measure.mmOf(l.offset) + if (l.on) |f| faceZIn(fab, f, nest) else switch (l.surface) {
         .base_bottom => @as(f64, 0),
         .base_top => fab.thicknessMm(),
     };
@@ -453,9 +454,9 @@ test "a plate's stack: base, holes through, an inlaid legend; heights from its s
     // flagged.
     const fdm = try m.addProcess(model.process.builtin("Generic FDM, 0.4 mm nozzle").?);
     try m.setPanelFab(plate, .{ .thickness = model.lengthMm(2), .process = fdm, .layers = &.{
-        .{ .name = "Base", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = 2, .op = .{ .add = .{ .name = "black", .color = .hex("#202020") } } },
+        .{ .name = "Base", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = model.measure.mm(2), .op = .{ .add = .{ .name = "black", .color = .hex("#202020") } } },
         .{ .name = "Holes", .source = .cutouts, .op = .subtract },
-        .{ .name = "Legends", .source = .{ .text = "f" }, .depth = 0.5, .op = .{ .inlay = gold } },
+        .{ .name = "Legends", .source = .{ .text = "f" }, .depth = model.measure.mm(0.5), .op = .{ .inlay = gold } },
     } });
 
     var labels: place.Labels = .init(gpa, &faces);
@@ -525,9 +526,9 @@ test "line art's ink and fills are sources: edges stroked exactly, fills as fill
     const red: model.FabColour = .{ .name = "red", .color = .hex("#ff0000") };
     try m.setPanelFab(plate, .{ .thickness = model.lengthMm(2), .layers = &.{
         .{ .name = "Base", .source = .edge, .op = .{ .add = .{ .name = "white", .color = .hex("#ffffff") } } },
-        .{ .name = "Ink", .source = .{ .ink = "" }, .depth = 0.4, .op = .{ .inlay = .{ .name = "black", .color = .hex("#000000") } } },
-        .{ .name = "Fills", .source = .{ .fills = "Drawing" }, .depth = 0.4, .op = .{ .inlay = red } },
-        .{ .name = "None", .source = .{ .fills = "Other" }, .depth = 0.4, .op = .{ .inlay = red } },
+        .{ .name = "Ink", .source = .{ .ink = "" }, .depth = model.measure.mm(0.4), .op = .{ .inlay = .{ .name = "black", .color = .hex("#000000") } } },
+        .{ .name = "Fills", .source = .{ .fills = "Drawing" }, .depth = model.measure.mm(0.4), .op = .{ .inlay = red } },
+        .{ .name = "None", .source = .{ .fills = "Other" }, .depth = model.measure.mm(0.4), .op = .{ .inlay = red } },
     } });
     var labels: place.Labels = .init(gpa, &.{});
     defer labels.deinit();

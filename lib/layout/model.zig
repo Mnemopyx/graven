@@ -27,6 +27,8 @@ const art_ = @import("art.zig");
 const figure_ = @import("figure.zig");
 const linked_ = @import("linked.zig");
 pub const process = @import("process.zig");
+/// Measurements kept in the unit they were given (mm/deg shorthands).
+pub const measure = @import("measure.zig");
 pub const manufacture = @import("manufacture.zig");
 pub const sketch_ = @import("zparades_sketch");
 pub const topo_ = @import("zparades");
@@ -3401,14 +3403,14 @@ pub const FabLayer = struct {
     source: FabSource,
     /// The plane it starts from: a surface of the base, plus `offset` mm.
     surface: enum { base_bottom, base_top } = .base_top,
-    offset: f64 = 0,
+    offset: measure.Length = measure.mm(0),
     /// The face it starts from instead, where it is set (a pad or pocket
     /// from a sketch on a face: Part Design's workflow, the owner,
     /// 2026-12-03), plus `offset` mm.
     on: ?FabFace = null,
     dir: enum { up, down } = .down,
     /// How far it reaches from its plane, mm; null: through the whole part.
-    depth: ?f64 = null,
+    depth: ?measure.Length = null,
     op: FabOp,
 };
 
@@ -11328,15 +11330,15 @@ pub const Model = struct {
     /// Sets what column `col` (from 0) of sheet `id` holds: markup, or a
     /// measurement in a unit. The cells stay as written; a bare number in
     /// one is read in the new unit.
-    pub fn setSheetColumnMeasure(m: *Model, id: ObjectId, col: usize, measure: ColumnMeasure) Error!void {
+    pub fn setSheetColumnMeasure(m: *Model, id: ObjectId, col: usize, col_measure: ColumnMeasure) Error!void {
         const sh = try m.sheetById(id);
         if (sh.readOnly()) return error.Sealed;
         if (col >= sh.columnCount()) return error.NoSuchItem;
         // A title naming the old unit ("Pitch (mm)") names the new one.
         const old = sh.measure(col);
         const t = sh.title(col);
-        if (unitTitled(t, old)) |base| try sh.setTitle(m.a(), col, try titleWithUnit(m.a(), base, measure));
-        try sh.setFormat(m.a(), col, measure);
+        if (unitTitled(t, old)) |base| try sh.setTitle(m.a(), col, try titleWithUnit(m.a(), base, col_measure));
+        try sh.setFormat(m.a(), col, col_measure);
         m.revision += 1;
     }
 
@@ -12001,7 +12003,7 @@ pub const Model = struct {
         if (fab.process != .none and m.processIndex(fab.process) == null) return error.NoSuchObject;
         const layers = try m.a().alloc(FabLayer, fab.layers.len);
         for (fab.layers, layers) |l, *o| {
-            if (l.depth) |d| if (!(d > 0)) return error.BadSize;
+            if (l.depth) |d| if (!(measure.mmOf(d) > 0)) return error.BadSize;
             o.* = l;
             o.name = try m.a().dupe(u8, l.name);
             o.source = switch (l.source) {

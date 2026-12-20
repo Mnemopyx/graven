@@ -15778,10 +15778,10 @@ fn loadNameplateStarter() void {
     _ = act(.setTrackFlow, .{ P, r, layout.model.Align.centre, @as(f64, 0), @as(f64, 0) }) catch {};
     _ = act(.insertRun, .{ P, r, @as(usize, 0), layout.model.Run{ .style = style, .content = "YOUR NAME" } }) catch {};
     _ = act(.setPanelFab, .{ pi_panel, layout.model.Fab{ .thickness = layout.model.lengthMm(3), .layers = &.{
-        .{ .name = "Plate", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = 3, .op = .{ .add = .{ .name = "brass", .color = .hex("#c8a24a") } } },
+        .{ .name = "Plate", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = layout.model.measure.mm(3), .op = .{ .add = .{ .name = "brass", .color = .hex("#c8a24a") } } },
         .{ .name = "Holes", .source = .cutouts, .op = .subtract },
-        .{ .name = "Border", .source = .{ .ink = "" }, .depth = 0.3, .op = .subtract },
-        .{ .name = "Name", .source = .{ .text = "" }, .depth = 0.3, .op = .subtract },
+        .{ .name = "Border", .source = .{ .ink = "" }, .depth = layout.model.measure.mm(0.3), .op = .subtract },
+        .{ .name = "Name", .source = .{ .text = "" }, .depth = layout.model.measure.mm(0.3), .op = .subtract },
     } } }) catch {};
     doc.hist.snapshot(m) catch {};
     doc.state.context = .{ .panel = pi_panel };

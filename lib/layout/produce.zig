@@ -328,7 +328,8 @@ fn gerberStem(a: Allocator, s: []const u8) ![]const u8 {
 /// holes and cutouts; every other layer by the finish the operation gives
 /// it (silkscreen, exposed copper, bare board, copper under mask), on the
 /// side the layer starts from (the base's bottom: the back).
-pub fn pcbBoard(a: Allocator, m: *const model.Model, mp: manufacture.Plan, k: usize, panel: usize, placed: *const place.Placed, faces: []const *font.Face, pr: @import("process.zig").Pcb) !gerber.Board {
+pub fn pcbBoard(a: Allocator, m: *const model.Model, mp: manufacture.Plan, k: usize, panel: usize, placed: *const place.Placed, faces: []const *font.Face, pr_: @import("process.zig").Pcb) !gerber.Board {
+    const pr = model.measure.plain(pr_);
     const pn = m.panels.items[panel].*;
     var b: gerber.Board = .{
         .outline = try fab.edgeOf(a, m, panel, placed),
@@ -866,7 +867,7 @@ pub fn bedOf(a: Allocator, m: *const model.Model, bl: manufacture.BedLayout, fdm
         p.* = pieces[o];
         it.* = items[o];
     }
-    const settings: bed_.Settings = .{ .w = fdm.build[0], .d = fdm.build[1], .margin = bl.margin, .spacing = bl.spacing, .slots = fdm.slots };
+    const settings: bed_.Settings = .{ .w = model.measure.mmOf(fdm.build[0]), .d = model.measure.mmOf(fdm.build[1]), .margin = bl.margin, .spacing = bl.spacing, .slots = fdm.slots };
     const got = try bed_.layout(a, settings, sorted_items);
     return .{ .settings = settings, .pieces = sorted_pieces, .plates = got.plates, .skipped = got.skipped, .colours = colour_names.items };
 }
@@ -947,7 +948,7 @@ pub fn pcbLook(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel:
     const core = mat.core orelse return steps;
     var ring: f64 = 1.0;
     for (mp.operations) |op| if (m.profileById(op.process)) |pf| if (pf.params == .pcb) {
-        ring = pf.params.pcb.plated_ring;
+        ring = model.measure.mmOf(pf.params.pcb.plated_ring);
     };
     const copper = (try manufacture.results(a, .pcb, mat))[1];
     var out: std.ArrayList(fab.Step) = .empty;
