@@ -2111,7 +2111,7 @@ pub const Space = struct {
     /// Tables set straight on it (plan 4).
     tables: std.ArrayList(CanvasTable) = .empty,
     /// Grids set straight on it.
-    grids: std.ArrayList(Grid) = .empty,
+    grids: space_list_.Children(Grid) = .empty,
     /// The frame's boundary in its own coordinates, mm; null for the canvas,
     /// which has none. Content past it is flagged, not refused.
     bound: ?geom.Box = null,
@@ -3420,7 +3420,7 @@ pub const Panel = struct {
     /// 2026-12-09), each at a point of its own: see `PanelTile`.
     tiles: std.ArrayList(PanelTile) = .empty,
     /// Its grids, whose instances are tiles bound to their points.
-    grids: std.ArrayList(Grid) = .empty,
+    grids: space_list_.Children(Grid) = .empty,
     /// How it is made: its stack of layer operations (see `Fab`).
     fab: Fab = .{},
     /// A shaped container's own construction (the owner, 2026-12-02): an
@@ -4806,7 +4806,7 @@ pub const Model = struct {
             // Tracks in panels: flows know them by it (`Flow.order`).
             for (pn.regions.items) |*r| try give(gpa, &seen, &r.id, &gave);
             for (pn.tables.items) |*t| try give(gpa, &seen, &t.id, &gave);
-            for (pn.grids.items) |*g| try give(gpa, &seen, &g.id, &gave);
+            for (pn.grids.items) |g| try give(gpa, &seen, &g.id, &gave);
         }
         inline for (top_named) |fname| for (@field(m, fname).items) |*it| try give(gpa, &seen, &itemOf(it).id, &gave);
         for (m.cases.items) |it| try give(gpa, &seen, &it.id, &gave);
@@ -5085,7 +5085,7 @@ pub const Model = struct {
             try one(ctx, pn);
             for (pn.regions.items) |*r| try one(ctx, r);
             for (pn.tables.items) |*t| try one(ctx, t);
-            for (pn.grids.items) |*g| try one(ctx, g);
+            for (pn.grids.items) |g| try one(ctx, g);
         }
         inline for (top_named) |fname| for (@field(m, fname).items) |*it| try one(ctx, it);
     }
@@ -5452,23 +5452,23 @@ pub const Model = struct {
     /// After reading a file: arrays' and panels' own construction has its
     /// groups' member lists made again (they are not written).
     pub fn rebuildConstructionGroups(m: *Model) Error!void {
-        for (m.spaces.items) |sp| for (sp.grids.items) |*g| {
+        for (m.spaces.items) |sp| for (sp.grids.items) |g| {
             if (g.construction) |*c| try c.rebuildGroups(m.a());
         };
         for (m.panels.items) |p| {
-            for (p.grids.items) |*g| if (g.construction) |*c| try c.rebuildGroups(m.a());
+            for (p.grids.items) |g| if (g.construction) |*c| try c.rebuildGroups(m.a());
             if (p.construction) |*c| try c.rebuildGroups(m.a());
         }
     }
 
-    pub fn gridsIn(m: *const Model, parent: Parent) []Grid {
+    pub fn gridsIn(m: *const Model, parent: Parent) []*Grid {
         return switch (parent) {
             .space => |i| m.spaces.items[i].grids.items,
             .panel => |i| m.panels.items[i].grids.items,
         };
     }
 
-    pub fn gridList(m: *Model, parent: Parent) *std.ArrayList(Grid) {
+    pub fn gridList(m: *Model, parent: Parent) *space_list_.Children(Grid) {
         return switch (parent) {
             .space => |i| &m.spaces.items[i].grids,
             .panel => |i| &m.panels.items[i].grids,
@@ -7931,7 +7931,7 @@ pub const Model = struct {
             _ = try m.editSketch(si, edit);
             return;
         }
-        const g = &m.gridsIn(parent)[gi];
+        const g = m.gridsIn(parent)[gi];
         const sk = &g.construction.?;
         const gpa = m.arena.child_allocator;
         switch (edit) {
@@ -7958,7 +7958,7 @@ pub const Model = struct {
     /// sketch as solved; null for a grid of another kind, or one whose
     /// sketch or view is gone.
     pub fn arrayLayout(m: *const Model, parent: Parent, gi: usize) ?struct { shape: GridShape, origin: geom.Point } {
-        const g = &m.gridsIn(parent)[gi];
+        const g = m.gridsIn(parent)[gi];
         var sk: *const sketch_.Sketch = undefined;
         var o: geom.Point = undefined;
         if (g.construction) |*own| {
@@ -8195,7 +8195,7 @@ pub const Model = struct {
     fn ensureFillGrid(m: *Model, parent: Parent, sketch: ObjectId, obj: sketch_.GroupId) Error!void {
         for (m.gridsIn(parent)) |g| if (g.fill and refId(g.sketch) == sketch and g.object != null and g.object.? == obj) return;
         const gi = try m.addGrid(parent, .{ .x = 0, .y = 0 }, .{ .cols = 1, .rows = 1, .pitch_x = measure.mm(1), .pitch_y = measure.mm(1) });
-        const g = &m.gridsIn(parent)[gi];
+        const g = m.gridsIn(parent)[gi];
         g.sketch = m.refFor(SketchItem, sketch);
         g.object = obj;
         g.fill = true;
@@ -8305,7 +8305,7 @@ pub const Model = struct {
             sketch_.composite.addRect(&sk, m.a(), .{ .x0 = 0, .y0 = -size.y, .x1 = size.x, .y1 = 0 }, cols, rows)) catch return error.BadSize;
         _ = try sk.solve(m.arena.child_allocator);
         const gi = try m.addGrid(parent, .{ .x = 0, .y = 0 }, .{ .cols = cols, .rows = rows, .pitch_x = measure.mm(1), .pitch_y = measure.mm(1) });
-        const g = &m.gridsIn(parent)[gi];
+        const g = m.gridsIn(parent)[gi];
         // Its own construction, in no sketch (the owner, 2026-12-01).
         g.construction = sk;
         g.object = obj;
@@ -8636,7 +8636,7 @@ pub const Model = struct {
         const id = m.gridsIn(parent)[gi].id;
         // Settle the ones about to lose their points first, at their places
         // under the old shape.
-        for (0..m.parentCount()) |pk| for (m.gridsIn(m.parentAt(pk)), 0..) |*g, gj| {
+        for (0..m.parentCount()) |pk| for (m.gridsIn(m.parentAt(pk)), 0..) |g, gj| {
             const pi = m.parentAt(pk);
             if (!(pi.eql(parent) and gj == gi) and !m.follows(g.*, id)) continue;
             var ii: usize = 0;
@@ -8666,7 +8666,7 @@ pub const Model = struct {
             m.revision += 1;
             return;
         }
-        const g = &m.gridsIn(parent)[gi];
+        const g = m.gridsIn(parent)[gi];
         g.shape = shape;
         g.link = .none;
         m.revision += 1;
@@ -8704,7 +8704,7 @@ pub const Model = struct {
         if (!m.hasParent(parent) or gi >= m.gridsIn(parent).len) return error.NoSuchItem;
         const id = m.gridsIn(parent)[gi].id;
         const shape = m.gridShape(parent, gi);
-        for (m.panels.items) |p| for (p.grids.items) |*g| if (g.link == id) {
+        for (m.panels.items) |p| for (p.grids.items) |g| if (g.link == id) {
             g.shape = shape;
             g.link = .none;
         };
@@ -8723,7 +8723,7 @@ pub const Model = struct {
         st.id = m.newId();
         st.name = try m.a().dupe(u8, stamp.name);
         st.params = try m.dupeParams(stamp.params);
-        const g = &m.gridsIn(parent)[gi];
+        const g = m.gridsIn(parent)[gi];
         try g.stamps.append(m.a(), st);
         m.revision += 1;
         return g.stamps.items.len - 1;
@@ -8733,7 +8733,7 @@ pub const Model = struct {
     /// or name), and with it every instance of it.
     pub fn setStamp(m: *Model, parent: Parent, gi: usize, si: usize, stamp: Stamp) Error!void {
         if (!m.hasParent(parent) or gi >= m.gridsIn(parent).len) return error.NoSuchItem;
-        const g = &m.gridsIn(parent)[gi];
+        const g = m.gridsIn(parent)[gi];
         if (si >= g.stamps.items.len) return error.NoSuchItem;
         if (m.protoIndex(refId(stamp.prototype)) == null) return error.NoSuchPrototype;
         if (!(stamp.w > 0 and stamp.h > 0)) return error.BadSize;
@@ -8755,7 +8755,7 @@ pub const Model = struct {
     /// Removes stamp `si` of grid `gi` and its instances.
     pub fn removeStamp(m: *Model, parent: Parent, gi: usize, si: usize) Error!void {
         if (!m.hasParent(parent) or gi >= m.gridsIn(parent).len) return error.NoSuchItem;
-        const g = &m.gridsIn(parent)[gi];
+        const g = m.gridsIn(parent)[gi];
         if (si >= g.stamps.items.len) return error.NoSuchItem;
         const st = g.stamps.orderedRemove(si);
         var ii: usize = 0;
@@ -8833,7 +8833,7 @@ pub const Model = struct {
     pub fn setInstanceSpan(m: *Model, parent: Parent, gi: usize, ii: usize, cols: u32, rows: u32) Error!void {
         if (!m.hasParent(parent) or gi >= m.gridsIn(parent).len) return error.NoSuchItem;
         const sh = m.gridShape(parent, gi);
-        var g = &m.gridsIn(parent)[gi];
+        const g = m.gridsIn(parent)[gi];
         if (ii >= g.instances.items.len) return error.NoSuchItem;
         const inst = g.instances.items[ii];
         // A grid fill's corners are no columns and rows: no spans.
@@ -8868,7 +8868,7 @@ pub const Model = struct {
         if (sh.fill) {
             if (cols != 1 or rows != 1 or !m.gridHas(parent, gi, col, row)) return error.BadSize;
         } else if (cols == 0 or rows == 0 or col + cols > sh.cols or row + rows > sh.rows) return error.BadSize;
-        const g = &m.gridsIn(parent)[gi];
+        const g = m.gridsIn(parent)[gi];
         if (si >= g.stamps.items.len) return error.NoSuchItem;
         const sid = g.stamps.items[si].id;
         var kept: ?TileId = null;
@@ -8897,7 +8897,7 @@ pub const Model = struct {
             return t;
         }
         const id = try m.addInstance(parent, gi, si, col, row);
-        const gg = &m.gridsIn(parent)[gi];
+        const gg = m.gridsIn(parent)[gi];
         gg.instances.items[gg.instances.items.len - 1].cols = cols;
         gg.instances.items[gg.instances.items.len - 1].rows = rows;
         return id;
@@ -8907,7 +8907,7 @@ pub const Model = struct {
     pub fn bindInstance(m: *Model, parent: Parent, gi: usize, ii: usize, col: u32, row: u32) Error!void {
         if (!m.hasParent(parent) or gi >= m.gridsIn(parent).len) return error.NoSuchItem;
         const sh = m.gridShape(parent, gi);
-        const g = &m.gridsIn(parent)[gi];
+        const g = m.gridsIn(parent)[gi];
         if (ii >= g.instances.items.len) return error.NoSuchItem;
         const inst = &g.instances.items[ii];
         if (sh.fill) {
@@ -8931,7 +8931,7 @@ pub const Model = struct {
     /// Removes instance `ii` of grid `gi` and its tile.
     pub fn removeInstance(m: *Model, parent: Parent, gi: usize, ii: usize) Error!void {
         if (!m.hasParent(parent) or gi >= m.gridsIn(parent).len) return error.NoSuchItem;
-        const g = &m.gridsIn(parent)[gi];
+        const g = m.gridsIn(parent)[gi];
         if (ii >= g.instances.items.len) return error.NoSuchItem;
         const inst = g.instances.orderedRemove(ii);
         m.tile(refId(inst.tile)).removed = true;
@@ -9589,7 +9589,7 @@ pub const Model = struct {
         }
     }
 
-    fn gridTiles(m: *const Model, al: Allocator, g: Grid, out: *std.ArrayList(TileId)) Allocator.Error!void {
+    fn gridTiles(m: *const Model, al: Allocator, g: *const Grid, out: *std.ArrayList(TileId)) Allocator.Error!void {
         const start = out.items.len;
         for (g.instances.items) |inst| if (m.tileIndex(refId(inst.tile)) != null and !m.tileConst(refId(inst.tile)).removed) try out.append(al, refId(inst.tile));
         // In rows, then columns.
@@ -9605,7 +9605,7 @@ pub const Model = struct {
                 return x[0] < y[0] or (x[0] == y[0] and x[1] < y[1]);
             }
         };
-        std.mem.sort(TileId, out.items[start..], Ctx{ .g = g }, Ctx.lt);
+        std.mem.sort(TileId, out.items[start..], Ctx{ .g = g.* }, Ctx.lt);
     }
 
     /// Tile `t` and the tiles at its grid place in grids linked with its
@@ -10211,7 +10211,7 @@ pub const Model = struct {
     }
 
     /// Grid `g`'s tiles with their numbers, into `out`.
-    fn gridNumbers(m: *const Model, al: Allocator, g: Grid, out: *std.ArrayList(Numbered)) Allocator.Error!void {
+    fn gridNumbers(m: *const Model, al: Allocator, g: *const Grid, out: *std.ArrayList(Numbered)) Allocator.Error!void {
         if (g.fill) {
             var ids: std.ArrayList(TileId) = .empty;
             defer ids.deinit(al);
@@ -12704,8 +12704,8 @@ pub const Model = struct {
                 try m.followRemap(index, &remap);
                 // Its array grids take its counts.
                 const obj = sk.groups.get(e.object) catch return error.BadSize;
-                for (m.panels.items) |pn| for (pn.grids.items) |*g| m.gridCounts(g, sid, e.object, obj);
-                for (m.spaces.items) |sp| for (sp.grids.items) |*g| m.gridCounts(g, sid, e.object, obj);
+                for (m.panels.items) |pn| for (pn.grids.items) |g| m.gridCounts(g, sid, e.object, obj);
+                for (m.spaces.items) |sp| for (sp.grids.items) |g| m.gridCounts(g, sid, e.object, obj);
                             _ = try sk.solve(gpa);
                 m.revision += 1;
                 return 0;
@@ -13149,7 +13149,7 @@ pub const Model = struct {
         };
         for (p.tiles.items) |pt| m.tile(refId(pt.tile)).removed = true;
         // Grids elsewhere following one of its own keep its shape.
-        for (p.grids.items) |gone| for (m.panels.items) |q| for (q.grids.items) |*g| if (g.link == gone.id) {
+        for (p.grids.items) |gone| for (m.panels.items) |q| for (q.grids.items) |g| if (g.link == gone.id) {
             g.shape = gone.shape;
             g.link = .none;
         };
@@ -17523,7 +17523,7 @@ pub const Model = struct {
         if (m.tileConst(id).made) |made| if (!m.tileConst(id).removed) m.lowerQuantity(made) catch {};
         m.tile(id).made = null;
         m.unplace(id);
-        for (m.panels.items) |p| for (p.grids.items) |*g| {
+        for (m.panels.items) |p| for (p.grids.items) |g| {
             var ii: usize = 0;
             while (ii < g.instances.items.len) {
                 if (refId(g.instances.items[ii].tile) == id) _ = g.instances.orderedRemove(ii) else ii += 1;
