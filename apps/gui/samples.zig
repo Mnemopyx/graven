@@ -362,7 +362,7 @@ pub fn loadDeedsSample() void {
         t.source.cols = 7;
         t.table.columns = &.{ .{ .width = 40 }, .{}, .{}, .{}, .{}, .{}, .{} };
         t.table.rules = .{ .header = true, .rows = true, .frame = true };
-        _ = app.act(.setCanvasTable, .{ Parent{ .space = doc.shown_space }, list, t, doc.state.model.posOf(ct), doc.state.model.nameOf(ct) }) catch {};
+        _ = app.act(.setCanvasTable, .{ Parent{ .space = doc.shown_space }, list, t.*, doc.state.model.posOf(ct), doc.state.model.nameOf(ct) }) catch {};
     }
     // A plan printing them on Letter (plan 5): nine to a sheet, cut on a
     // trimmer, backs on the reverse.
