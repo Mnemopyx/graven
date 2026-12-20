@@ -852,9 +852,6 @@ test "an array grid shaped by typing replays the same" {
 }
 
 test "a tile track's size in u is a formula, kept in the file" {
-    // gom4z loses a class embedded by value (Binding.formula) on writing:
-    // reported to the object model's thread; on again once fixed.
-    if (true) return error.SkipZigTest;
     const gpa = testing.allocator;
     var m: Model = .init(gpa);
     defer m.deinit();
