@@ -656,6 +656,8 @@ pub const SheetRange = struct {
 /// `origin` (its top-left corner, mm in the parent's frame) `width` wide,
 /// as tall as its rows, its cells a sheet range's.
 pub const CanvasTable = struct {
+    /// Fields a newer Graven wrote are kept by the native writer only.
+    pub const _fields = .{ .unknown_fields = .unsaved };
     id: ObjectId = .none,
     /// Fields a newer Graven wrote that this one does not know, kept as
     /// they were read and written back (docs/data-model.md,
@@ -1602,6 +1604,8 @@ pub const Ring = struct {
 };
 
 pub const TileRegion = struct {
+    /// Fields a newer Graven wrote are kept by the native writer only.
+    pub const _fields = .{ .unknown_fields = .unsaved };
     id: ObjectId = .none,
     /// Fields a newer Graven wrote that this one does not know, kept as
     /// they were read and written back (docs/data-model.md,
@@ -1911,7 +1915,7 @@ pub const PanelArt = struct {
     tile: TileId = .none,
     /// A figure placement's ink width as written in a file, in place of
     /// its shapes (made again from the figure on reading at this width;
-    /// `forSaving`). Not kept up to date in memory.
+    /// `_saved`). Not kept up to date in memory.
     ink_w: f64 = 0,
     /// Its transform (rotate, skew, scale) about its pivot, over its
     /// shapes as made (the owner, 2026-11-29).
@@ -1928,7 +1932,7 @@ pub const PanelArt = struct {
     /// made again from the sketch on reading (`Model.restoreDerived`).
     /// A figure's placement keeps only its ink's width, its shapes made
     /// again from the figure at that width.
-    pub fn forSaving(pa: PanelArt) PanelArt {
+    pub fn _saved(pa: PanelArt) PanelArt {
         var v = pa;
         if (v.sketch_ink) {
             v.shapes = &.{};
@@ -1995,6 +1999,8 @@ pub const PanelArt = struct {
 /// placements and images), its construction lines and its selection
 /// groups, never loose content.
 pub const Space = struct {
+    /// Fields a newer Graven wrote are kept by the native writer only.
+    pub const _fields = .{ .unknown_fields = .unsaved };
     id: ObjectId = .none,
     /// Fields a newer Graven wrote that this one does not know, kept as
     /// they were read and written back (docs/data-model.md,
@@ -2102,6 +2108,8 @@ pub const GuideLock = enum {
 /// boundary. Never output: an alignment guide and an attachment for
 /// containers.
 pub const Guide = struct {
+    /// Fields a newer Graven wrote are kept by the native writer only.
+    pub const _fields = .{ .unknown_fields = .unsaved };
     id: ObjectId = .none,
     /// Fields a newer Graven wrote that this one does not know, kept as
     /// they were read and written back (docs/data-model.md,
@@ -2227,6 +2235,8 @@ pub const Overlays = struct {
 };
 
 pub const Layer = struct {
+    /// Fields a newer Graven wrote are kept by the native writer only.
+    pub const _fields = .{ .unknown_fields = .unsaved };
     id: ObjectId = .none,
     /// Fields a newer Graven wrote that this one does not know, kept as
     /// they were read and written back (docs/data-model.md,
@@ -2379,6 +2389,8 @@ pub const ShapeSketch = enum { circle, rectangle, rounded_rectangle, slot, hexag
 /// canvas or in a frame places an inset of it there. (The op log's actions
 /// on it keep their old names: `addSketchView` and the rest.)
 pub const SketchInset = struct {
+    /// Fields a newer Graven wrote are kept by the native writer only.
+    pub const _fields = .{ .unknown_fields = .unsaved };
     id: ObjectId = .none,
     /// Fields a newer Graven wrote that this one does not know, kept as
     /// they were read and written back (docs/data-model.md,
@@ -2584,7 +2596,7 @@ pub const ImageFile = struct {
     sha256: []const u8 = "",
 
     /// As written to a file: a linked image without its bytes.
-    pub fn forSaving(f: ImageFile) ImageFile {
+    pub fn _saved(f: ImageFile) ImageFile {
         var v = f;
         if (v.path.len > 0) v.data = &.{};
         return v;
@@ -2636,6 +2648,8 @@ pub const Up3d = enum { z, y, x };
 /// the space's 3D viewport shows the solid. Explode is how its geometry
 /// is edited directly.
 pub const Generated = struct {
+    /// Fields a newer Graven wrote are kept by the native writer only.
+    pub const _fields = .{ .unknown_fields = .unsaved };
     id: ObjectId = .none,
     /// Fields a newer Graven wrote that this one does not know, kept as
     /// they were read and written back (docs/data-model.md,
@@ -2659,6 +2673,8 @@ pub const Generated = struct {
 /// from above in 2D, as its mesh in 3D. Read-only: only where it stands
 /// and how far it is turned change.
 pub const PlacedModel = struct {
+    /// Fields a newer Graven wrote are kept by the native writer only.
+    pub const _fields = .{ .unknown_fields = .unsaved };
     id: ObjectId = .none,
     /// Fields a newer Graven wrote that this one does not know, kept as
     /// they were read and written back (docs/data-model.md,
@@ -2698,6 +2714,8 @@ pub const PlacedModel = struct {
 /// through the sketch from its front) until it meets an object's shell,
 /// then goes on as `mode` says.
 pub const Projection = struct {
+    /// Fields a newer Graven wrote are kept by the native writer only.
+    pub const _fields = .{ .unknown_fields = .unsaved };
     id: ObjectId = .none,
     /// Fields a newer Graven wrote that this one does not know, kept as
     /// they were read and written back (docs/data-model.md,
@@ -2732,6 +2750,8 @@ pub const Projection = struct {
 /// sketches, other uses later"): its origin (mm) and its x and y
 /// directions (unit, square to each other); its normal is x × y.
 pub const RefPlane = struct {
+    /// Fields a newer Graven wrote are kept by the native writer only.
+    pub const _fields = .{ .unknown_fields = .unsaved };
     id: ObjectId = .none,
     /// Fields a newer Graven wrote that this one does not know, kept as
     /// they were read and written back (docs/data-model.md,
@@ -2834,7 +2854,7 @@ pub const Image = struct {
 
 
     /// As written to a file: a linked image without its bytes.
-    pub fn forSaving(i: Image) Image {
+    pub fn _saved(i: Image) Image {
         var v = i;
         if (v.path.len > 0) v.data = &.{};
         return v;
@@ -4217,16 +4237,19 @@ pub const Model = struct {
     /// more panels (see `manufacture`); the active one is exported.
     /// Each plan's data lives in its space object's part (Mnemopyx,
     /// 2026-12-19: plans first onto the Graven Object Model); these point
-    /// there, in the order made. Saved with `space_list`, never here.
+    /// there, in the order made. Each saved as an archive entry.
     plans: std.ArrayList(*manufacture.Plan) = .empty,
     active_plan: ObjectId = .none,
     /// The project's spaces in the order they are listed (Mnemopyx,
     /// 2026-12-19: one list, grouping by type optional), by ID.
     space_order: IdOrder = .{},
     /// The same spaces as typed objects of the Graven Object Model
-    /// (`space_list.zig`), in that order (`syncSpaceList`). Saved through
-    /// gom4z's serialization: it holds the plans' data.
+    /// (`space_list.zig`), in that order (`syncSpaceList`). Never saved:
+    /// each space is an archive entry of its own (20 Dec).
     space_list: space_list_.SpaceList = .{},
+    /// The space list as files from 19 Dec held it (their sheets' and
+    /// plans' data in it): read, never written (`file_names`).
+    old_space_list: space_list_.SpaceList = .{},
     /// Parametric constraints on objects' features (see `constrain`).
     constraints: std.ArrayList(Constraint) = .empty,
     /// The unit each measurement is shown and typed in, where a person
@@ -4259,6 +4282,9 @@ pub const Model = struct {
     /// Archive entries of kinds this Graven does not know (a newer one's),
     /// written back as read. Never in the model block.
     kept_parts: []const KeptPart = &.{},
+
+    /// Fields read under another name, never written (the native format).
+    pub const file_names = .{ .old_space_list = "space_list" };
 
     pub const Error = Allocator.Error || error{ NoRoom, DuplicateDesignator, NoSuchPrototype, NoSuchTile, NoSuchTrack, NoSuchLayer, DuplicateTrack, PrototypeInUse, NoSuchRow, NoSuchItem, NoSuchStyle, BadSize, OffSheet, NotCompliant, ViewCycle, StyleLoop, BadValue, NoSuchObject, BadConstraint, BadJoin, NotFullyConstrained, NotEnclosed, SketchInUse, ReferenceInUse, ProcessInUse, MaterialInUse, NotOnACurve, Sealed, Conflict, FlowHasText } || sketch_.Error;
 
@@ -9064,6 +9090,23 @@ pub const Model = struct {
         return p;
     }
 
+    /// Space object `h` (read from a file) put at the end of its kind's
+    /// list.
+    pub fn adoptObject(m: *Model, h: *space_list_.Header) Allocator.Error!void {
+        switch (space_list_.kindOf(h)) {
+            inline else => |k| {
+                const fname = comptime switch (k) {
+                    .canvas => "spaces",
+                    .sketch => "sketches",
+                    .sheet => "sheets",
+                    .flow => "flows",
+                    .plan => "plans",
+                };
+                try @field(m, fname).append(m.a(), space_list_.dataOf(k, h));
+            },
+        }
+    }
+
     /// The same, placed at `i` in its list.
     pub fn adoptAt(m: *Model, comptime fname: []const u8, i: usize, v: AdoptItem(fname)) Allocator.Error!*AdoptItem(fname) {
         const k = comptime adoptKind(fname);
@@ -12082,7 +12125,7 @@ pub const Model = struct {
         return true;
     }
 
-    /// Makes again what a file does not hold (`forSaving`): each sketch
+    /// Makes again what a file does not hold (`_saved`): each sketch
     /// panel's ink, from its sketch. The art read keeps its IDs and every
     /// setting (wrap, clearance, transform…); only its shapes are made, and
     /// no ID is taken, so an op log replays after it with the IDs it had.

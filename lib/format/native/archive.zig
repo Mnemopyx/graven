@@ -20,6 +20,7 @@ const zip = @import("graven_format_zip");
 const toml = @import("graven_format_toml");
 const native = @import("root.zig");
 const model = @import("graven_layout").model;
+const space_list = @import("graven_layout").space_list;
 const Allocator = std.mem.Allocator;
 const Sha256 = std.crypto.hash.sha2.Sha256;
 
@@ -101,13 +102,13 @@ pub fn write(gpa: Allocator, m: *const model.Model, meta: Meta, views: []const u
     var mm = m.*;
     mm.image_files = try withoutBytes(model.ImageFile, a, m.image_files.items, &assets);
     mm.references3d = try withoutBytes(model.Reference3d, a, m.references3d.items, &assets);
-    // Copies (the list points into the spaces' objects, left as they are).
+    // Copies, as objects of their own (the list points into the spaces'
+    // objects, left as they are; each is written as its object).
     const spaces = try a.alloc(*model.Space, m.spaces.items.len);
     for (m.spaces.items, spaces) |src, *dst| {
-        const c = try a.create(model.Space);
-        c.* = src.*;
+        var c = src.*;
         c.images = try withoutBytes(model.Image, a, src.images.items, &assets);
-        dst.* = c;
+        dst.* = space_list.dataOf(.canvas, try space_list.makeWith(.canvas, a, c));
     }
     mm.spaces = .fromOwnedSlice(spaces);
     const parts = try native.encodeParts(a, &mm);
@@ -366,10 +367,10 @@ test "archive: what a newer Graven wrote and this one does not know is kept, sho
     const al = m.arena.allocator();
     const ci = m.canvasIndex().?;
     const sp = m.spaces.items[ci];
-    // As a newer Graven would have written them: a field of the space's
-    // this one does not know, an object of an unknown kind on the base
-    // layer, an entry of an unknown kind, and a pending move on the panel.
-    sp.unknown_fields = &.{.{ .hash = 0xdeadbeef, .bytes = "holograms!" }};
+    // As a newer Graven would have written them: an object of an unknown
+    // kind on the base layer, an entry of an unknown kind, and a pending
+    // move on the panel. (A space's fields a newer Graven wrote: not kept
+    // since spaces are gom4z trees, 20 Dec, until gom4z keeps them.)
     const holo: model.CoreId = .fresh();
     const base = sp.layers.items[sp.layerIndex(.none).?].id;
     try m.logic.s.add(al, base, @intCast(m.logic.s.membersOf(base).?.len()), holo, .unhandled);
@@ -385,9 +386,8 @@ test "archive: what a newer Graven wrote and this one does not know is kept, sho
     defer r.model.deinit();
     const back = &r.model;
     const bsp = back.spaces.items[back.canvasIndex().?];
-    // The unknown field, the unknown object and the unknown entry kept.
-    try std.testing.expectEqual(1, bsp.unknown_fields.len);
-    try std.testing.expectEqualStrings("holograms!", bsp.unknown_fields[0].bytes);
+    // The unknown object and the unknown entry kept.
+    _ = bsp;
     try std.testing.expectEqual(.unhandled, back.logic.s.kindOf(holo).?);
     const fb = back.logic.fallback.get(holo).?;
     try std.testing.expectEqualStrings("hologram", fb.name);

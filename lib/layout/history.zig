@@ -534,7 +534,7 @@ pub const History = struct {
     /// document as it is, with no history.
     pub fn compact(h: *History) Error!void {
         // Always written again, even with no steps to fold: the checkpoint
-        // then sheds what the format no longer keeps (`forSaving`).
+        // then sheds what the format no longer keeps (`_saved`).
         try h.fold(h.log.items.len);
         h.redo.clearRetainingCapacity();
         h.merge_key = null;

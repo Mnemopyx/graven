@@ -178,9 +178,9 @@ const Writer = struct {
                 }
                 // A type whose values carry what is made again on reading
                 // (a cache, derived geometry) says what of it is written:
-                // `forSaving` (the owner, 2026-12-04: no cache in files).
-                if (comptime @hasDecl(T, "forSaving")) {
-                    const kept: T = v.forSaving();
+                // `_saved` (the owner, 2026-12-04: no cache in files).
+                if (comptime @hasDecl(T, "_saved")) {
+                    const kept: T = v._saved();
                     return w.valueFields(T, s, kept);
                 }
                 return w.valueFields(T, s, v);
@@ -245,7 +245,7 @@ fn skippedInFile(comptime T: type, comptime field: []const u8) bool {
     if (comptime std.mem.eql(u8, field, "unknown_fields")) return true;
     if (T == model.Model) {
         @setEvalBranchQuota(100_000);
-        inline for (.{ "arena", "revision", "sheet_react", "sheet_hold", "upgraded", "kept_parts", "plans", "sheets" }) |n| if (std.mem.eql(u8, field, n)) return true;
+        inline for (.{ "arena", "revision", "sheet_react", "sheet_hold", "upgraded", "kept_parts", "space_list" }) |n| if (std.mem.eql(u8, field, n)) return true;
         return false;
     }
     if (@typeInfo(T) == .@"struct" and @hasDecl(T, "unsaved")) {
@@ -567,7 +567,7 @@ pub fn decodeModelBlock(gpa: Allocator, b: Block) Error!model.Model {
 /// hold made again, older files' tables brought up to date.
 fn finishDecoded(m: *model.Model) Error!void {
     m.revision = 0;
-    // What is not written (`forSaving`) made again: sketches', arrays'
+    // What is not written (`_saved`) made again: sketches', arrays'
     // and panels' groups' member lists, from their members; sketch
     // panels' ink.
     for (m.sketches.items) |it| {
@@ -579,8 +579,12 @@ fn finishDecoded(m: *model.Model) Error!void {
     // Plans from their space objects (their data lives in them), and
     // sheets (saved with them since 19 Dec; a file from before has its
     // sheets as entries of their own, read already).
-    try m.plansFromSpaces();
-    if (m.sheets.items.len == 0) try m.sheetsFromSpaces();
+    if (m.old_space_list.items.items.len > 0) {
+        m.space_list = m.old_space_list;
+        m.old_space_list = .{};
+        try m.plansFromSpaces();
+        if (m.sheets.items.len == 0) try m.sheetsFromSpaces();
+    }
     // A sheet that made pieces itself (before 20 Dec): a builder of the
     // part's reading it now.
     for (m.sheets.items) |sh| if (sh.legacy_build) |b| {
@@ -664,7 +668,7 @@ pub const Part = struct {
 /// (an arena suits).
 /// The caller makes `m.logic` fresh first (`freshLogic`).
 pub fn encodeParts(a: Allocator, m: *const model.Model) Allocator.Error![]Part {
-    comptime std.debug.assert(!@hasDecl(model.Model, "forSaving") and !hasFile(model.Model));
+    comptime std.debug.assert(!@hasDecl(model.Model, "_saved") and !hasFile(model.Model));
     var out: std.ArrayList(Part) = .empty;
     const s = @typeInfo(model.Model).@"struct";
     var w: Writer = .{ .gpa = a };
@@ -682,13 +686,18 @@ pub fn encodeParts(a: Allocator, m: *const model.Model) Allocator.Error![]Part {
     }
     try w.keptFields(m.unknown_fields);
     try out.append(a, .{ .name = try a.dupe(u8, "document"), .kind = "document", .bytes = try makeProgram(a, "make.document", w.out.items) });
+    // The spaces' type descriptors, one table for every entry (second,
+    // so read before them; filled as they are written).
+    var types: space_list.gom.serial.binary.TypeTable = .{};
+    defer types.deinit(a);
     inline for (s.field_names) |fname| {
         if (comptime !topList(fname)) continue;
         const Item = ListItem(fname);
         for (@field(m.*, fname).items, 0..) |item_, i| {
             const item = itemValue(fname, item_);
             const id: ?u128 = if (comptime @hasField(Item, "id") and @typeInfo(@FieldType(Item, "id")) == .@"enum") @as(u128, @intFromEnum(item.id)) else null;
-            const bytes = if (comptime Item == sheet_model_.LegendSheet) try sheetProgram(a, item) else blk: {
+            // A space: its object as a gom4z tree (20 Dec).
+            const bytes = if (comptime model.Model.adopted(fname)) try space_list.writeObject(a, space_list.objectOf(comptime model.Model.adoptKind(fname), item_), &types) else blk: {
                 var iw: Writer = .{ .gpa = a };
                 try iw.value(Item, item);
                 break :blk try makeProgram(a, "make." ++ fname, iw.out.items);
@@ -701,6 +710,7 @@ pub fn encodeParts(a: Allocator, m: *const model.Model) Allocator.Error![]Part {
             });
         }
     }
+    if (types.list.items.len > 0) try out.insert(a, 1, .{ .name = try a.dupe(u8, "model/types"), .kind = "types", .bytes = try space_list.writeTypes(a, &types) });
     // Entries of kinds this Graven does not know (a newer one's), as read.
     for (m.kept_parts, 0..) |k, i| try out.append(a, .{
         .name = try std.fmt.allocPrint(a, "kept/{d:0>4}", .{i + 1}),
@@ -801,7 +811,22 @@ pub fn decodeParts(gpa: Allocator, parts: []const PartIn) Error!model.Model {
     var made_document = false;
     // Every entry's program run in order: the document's first.
     var kept: std.ArrayList(model.KeptPart) = .empty;
+    var types: ?space_list.Types = null;
+    defer if (types) |*t| t.deinit();
     for (parts) |p| {
+        // The spaces' type table (20 Dec on).
+        if (std.mem.eql(u8, p.kind, "types")) {
+            if (types != null) return error.BadFile;
+            types = space_list.readTypes(gpa, p.bytes) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.BadFile;
+            continue;
+        }
+        // A space as a gom4z tree (20 Dec on).
+        if (space_list.isObject(p.bytes)) {
+            if (!made_document) return error.NoModel;
+            const h = space_list.readObject(m.arena.allocator(), p.bytes, if (types) |*t| t else null) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.BadFile;
+            try m.adoptObject(h);
+            continue;
+        }
         var it = try program.iterate(p.bytes);
         var first = true;
         while (try it.next()) |act| : (first = false) {

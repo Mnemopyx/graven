@@ -39,16 +39,15 @@ pub const Space = struct {
 };
 
 /// Each kind's own part: the kind's data (Mnemopyx, 2026-12-19: moved in
-/// kind by kind; the model's lists point into these parts). Data saved by
-/// the native writer, one entry per item, is `.unsaved` here.
+/// kind by kind; the model's lists point into these parts). Each space is
+/// saved as its own archive entry, a gom4z binary tree (`writeObject`;
+/// Mnemopyx, 2026-12-20: everything in the GOM tree serializable).
 pub const Canvas = struct {
     pub const _class = .{ .extends = Space };
-    pub const _fields = .{ .space = .unsaved };
     space: model.Space = undefined,
 };
 pub const Sketch = struct {
     pub const _class = .{ .extends = Space };
-    pub const _fields = .{ .sketch = .unsaved };
     sketch: model.SketchItem = undefined,
 };
 /// A sheet: its data, and its place in the reactive model (Mnemopyx,
@@ -71,7 +70,6 @@ pub const Sheet = struct {
 };
 pub const Flow = struct {
     pub const _class = .{ .extends = Space };
-    pub const _fields = .{ .flow = .unsaved };
     flow: model.Flow = undefined,
 };
 /// A manufacturing plan: its data, saved with the list (gom4z JSON).
@@ -198,6 +196,45 @@ pub fn kindOfData(comptime T: type) ?Kind {
         if (@hasField(PartOf(k), dataField(k)) and Data(k) == T) return k;
     }
     return null;
+}
+
+/// Space `h` as a gom4z binary tree (it and the objects it refers to:
+/// a sheet's formulas), for its archive entry; its types' descriptors go
+/// into `types`, the archive's one table (`writeTypes`).
+pub fn writeObject(a: Allocator, h: *Header, types: *typed.serial.binary.TypeTable) Allocator.Error![]u8 {
+    var w: std.Io.Writer.Allocating = .init(a);
+    typed.serial.writeWith(registry(), a, &.{h}, &w.writer, .{ .types = types }) catch return error.OutOfMemory;
+    return w.written();
+}
+
+/// The archive's type table, after its spaces are written.
+pub fn writeTypes(a: Allocator, types: *const typed.serial.binary.TypeTable) Allocator.Error![]u8 {
+    var w: std.Io.Writer.Allocating = .init(a);
+    types.write(registry(), a, &w.writer) catch return error.OutOfMemory;
+    return w.written();
+}
+
+pub const Types = typed.serial.binary.Types;
+
+/// An archive's type table read (`writeTypes` back); its strings in
+/// `bytes`.
+pub fn readTypes(al: Allocator, bytes: []const u8) !Types {
+    return typed.serial.binary.readTypes(al, bytes);
+}
+
+/// Whether an entry's bytes are a gom4z tree (`writeObject`'s).
+pub fn isObject(bytes: []const u8) bool {
+    return typed.serial.binary.isBinary(bytes);
+}
+
+/// The space an entry holds (`writeObject` back), made by `a` (the
+/// document's arena).
+pub fn readObject(a: Allocator, bytes: []const u8, types: ?*const Types) !*Header {
+    const tree = try typed.serial.readWith(registry(), a, a, bytes, .{ .types = types });
+    if (tree.roots.len != 1) return error.BadFile;
+    const h = tree.roots[0];
+    if (!registry().isA(h.type, comptime S.id(Space))) return error.BadFile;
+    return h;
 }
 
 pub fn planOf(h: *Header) *manufacture.Plan {

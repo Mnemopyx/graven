@@ -167,7 +167,7 @@ pub const Figure = struct {
     /// As written to a file: a figure drawn over a sketch keeps no paths
     /// there, being made again from its sketch on reading
     /// (`Model.restoreDerived`); a draft's paths are never kept.
-    pub fn forSaving(f: Figure) Figure {
+    pub fn _saved(f: Figure) Figure {
         var v = f;
         if (v.sketch != .none) v.paths = &.{};
         v.draft = &.{};
