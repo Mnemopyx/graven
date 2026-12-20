@@ -1799,7 +1799,7 @@ pub fn loadSequenceSample() void {
     _ = m.addStamp(.{ .panel = pi }, g, .{ .name = "Buttons", .prototype = m.protoRef(p), .w = 12, .h = 12 }) catch return;
     _ = m.fillGrid(.{ .panel = pi }, g, 0) catch return;
     // A track below: a blank after the first takes no number.
-    const ri = m.addRegion(.{ .panel = pi }, "Row1", .{ .w = 5, .h = 1, .pitch = 12, .kind = .track, .prototype = m.protoRef(p) }, .{ .x = 8, .y = 20 }) catch return;
+    const ri = m.addRegion(.{ .panel = pi }, "Row1", .{ .length = layout.model.measure.mm(5 * 12), .depth = layout.model.measure.mm(1 * 12), .u = layout.model.measure.mm(12), .kind = .track, .prototype = m.protoRef(p) }, .{ .x = 8, .y = 20 }) catch return;
     _ = m.insertTile(.{ .panel = pi }, ri, 0, p, 1) catch return;
     _ = m.insertTile(.{ .panel = pi }, ri, 1, m.blankPrototype() catch return, 1) catch return;
     _ = m.insertTile(.{ .panel = pi }, ri, 2, p, 1) catch return;

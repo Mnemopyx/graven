@@ -1370,7 +1370,7 @@ const Flow = struct {
     fn tileBox(f: Flow, id: TileId, band: Box, start: f64) Box {
         const t = f.m.tileConst(id);
         const proto = f.m.proto(t.protoId()).*;
-        const unit = proto.unitIn(f.region.pitch);
+        const unit = proto.unitIn(f.region.pitchMm());
         const w = t.w * unit;
         const h = t.h * unit;
         if (!f.rows) {
@@ -2137,10 +2137,10 @@ const Grow = struct {
         const pv = g.prev orelse return;
         if (ink.asc == 0 or pv.desc == 0) return;
         const r = path.regionOf(seg);
-        const dist = (path.origins.items[seg].across - path.origins.items[seg - 1].across) * r.pitch;
+        const dist = (path.origins.items[seg].across - path.origins.items[seg - 1].across) * r.pitchMm();
         const allowed = @max(dist, ink.fasc + pv.fdesc);
         const deficit = ink.asc + pv.desc - allowed;
-        if (deficit > 1e-6) path.shift(seg, deficit / r.pitch);
+        if (deficit > 1e-6) path.shift(seg, deficit / r.pitchMm());
     }
 };
 
@@ -2163,7 +2163,7 @@ const Around = struct {
         const r = path.regionOf(seg);
         // Its baseline, and where a line's text reaches from one: the
         // band's half less half a cap above and below it.
-        const half = (r.pitch + f.cap) / 2;
+        const half = (r.pitchMm() + f.cap) / 2;
         const base = band.y1 - half;
         for (first..stop) |k| {
             if (f.dropped[k] or f.dup[k] or f.segs_of[k] != seg) continue;
@@ -2290,9 +2290,9 @@ fn tileRegions(a: Allocator, m: *const Model, labels: *Labels, tiles: []const Pl
             try out_at.append(a, .{ .x = box.x0, .y = box.y1 });
             try out.append(a, .{
                 .id = tt.id,
-                .w = if (tt.major == .row) along else across,
-                .h = if (tt.major == .row) across else along,
-                .pitch = pitch,
+                .length = model.measure.mm((if (tt.major == .row) along else across) * pitch),
+                .depth = model.measure.mm((if (tt.major == .row) across else along) * pitch),
+                .u = model.measure.mm(pitch),
                 .direction = model.TileRegion.oriented(tt.major).direction,
                 .rotation = model.TileRegion.oriented(tt.major).rotation,
                 .stack = model.TileRegion.oriented(tt.major).stack,
@@ -2314,9 +2314,9 @@ fn cellRegion(labels: *Labels, id: model.ObjectId, box: Box, style: StyleRef, al
     const o = model.TileRegion.oriented(.row);
     return .{
         .id = id,
-        .w = box.width() / pitch,
-        .h = box.height() / pitch,
-        .pitch = pitch,
+        .length = model.measure.mm(box.width()),
+        .depth = model.measure.mm(box.height()),
+        .u = model.measure.mm(pitch),
         .direction = o.direction,
         .rotation = o.rotation,
         .stack = o.stack,
@@ -2394,7 +2394,7 @@ pub const Path = struct {
             // One thickness (and the gap, and any paragraph spacing) on
             // across from the one before; along, wherever the path is
             // there. Past a place already taken, on across.
-            var across: f64 = if (n == 0) 0 else p.origins.items[n - 1].across + 1 + r.gap + p.lead / r.pitch;
+            var across: f64 = if (n == 0) 0 else p.origins.items[n - 1].across + 1 + r.gapU() + p.lead / r.pitchMm();
             // Full across: on into the next track of the thread, at its
             // start (a paragraph's spacing does not carry over).
             if (n > 0 and across + 1 > r.crossLength() + 1e-9 and at + 1 < p.thread.len) {
@@ -2441,7 +2441,7 @@ pub const Path = struct {
         const at = p.member.items[n - 1];
         if (at + 1 < p.thread.len) return false;
         const r = &p.regions[p.thread[at]];
-        const across = p.origins.items[n - 1].across + 1 + r.gap + p.lead / r.pitch;
+        const across = p.origins.items[n - 1].across + 1 + r.gapU() + p.lead / r.pitchMm();
         return across + 1 > r.crossLength() + 1e-9;
     }
 
@@ -3060,7 +3060,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
             // right. An item's size along is its width in a row and its height
             // in a column.
             const rows = region.major() == .row;
-            const length = region.segmentLength() * region.pitch;
+            const length = region.segmentLength() * region.pitchMm();
             const tol = 1e-9;
             // The flow as the pass sees it. A run in a row is set once on one
             // line, then cut where it may break (between words, see
@@ -3095,7 +3095,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                     const pst: ?model.ParagraphStyle = if (sid) |id| (if (m.paraStyle(id)) |ps| ps.* else null) else null;
                     if (pst) |st| if (st.tall == .move) break :para;
                     const first = if (mi == 0) entry.?.first_line else true;
-                    const key = ParaMemo.keyOf(flow_items[mi..end], pst, first, length, region.pitch, region.alignment, leg_cap, flow_syntax);
+                    const key = ParaMemo.keyOf(flow_items[mi..end], pst, first, length, region.pitchMm(), region.alignment, leg_cap, flow_syntax);
                     if (ParaMemo.get(key)) |pm| {
                         _ = @atomicRmw(usize, &para_kept_hits, .Add, 1, .monotonic);
                         try block_at.append(a, .{ .piece = pieces.items.len, .pm = pm });
@@ -3180,17 +3180,17 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                     // track of another pitch.
                     .tile => |id| blk: {
                         const t = m.tileConst(model.refId(id));
-                        const unit = m.proto(t.protoId()).unitIn(flow_r.pitch);
+                        const unit = m.proto(t.protoId()).unitIn(flow_r.pitchMm());
                         break :blk (if (rows) t.w else t.h) * unit;
                     },
                     .run => |run| blk: {
                         if (cuts.items[index]) |c| break :blk if (rows) c.size() else columnStep(labels, refId(run.style), c);
-                        if (run.content.len == 0) break :blk 0.5 * region.pitch;
+                        if (run.content.len == 0) break :blk 0.5 * region.pitchMm();
                         _ = labels.context(refId(run.style)) orelse {
                             try out_issues.append(a, .{ .kind = .style_error, .region = ri, .item = item_of.items[index] });
-                            break :blk 0.5 * region.pitch;
+                            break :blk 0.5 * region.pitchMm();
                         };
-                        const render = (try labels.get(.{ .style = refId(run.style), .anchor = .start, .box = null, .markup = run.content, .math = run.equation, .syntax = flow_syntax, .marks = run.marks })) orelse break :blk 0.5 * region.pitch;
+                        const render = (try labels.get(.{ .style = refId(run.style), .anchor = .start, .box = null, .markup = run.content, .math = run.equation, .syntax = flow_syntax, .marks = run.marks })) orelse break :blk 0.5 * region.pitchMm();
                         rr.* = render;
                         const d = render.design;
                         break :blk if (d.isEmpty()) 0 else if (rows) d.x1 - d.x0 else d.y1 - d.y0;
@@ -3408,7 +3408,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                         }
                         try seen.put(a, id, {});
                     }
-                    const gap = item.gap * region.pitch;
+                    const gap = item.gap * region.pitchMm();
                     const size = sizes[index];
                     // Inside a group (bound to the item before), no break.
                     const in_group = index > 0 and m.bound(items, index - 1);
@@ -3418,7 +3418,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                     var need = size;
                     var group_end = index;
                     if (!in_group) {
-                        while (group_end + 1 < items.len and m.bound(items, group_end)) : (group_end += 1) need += items[group_end + 1].gap * region.pitch + sizes[group_end + 1];
+                        while (group_end + 1 < items.len and m.bound(items, group_end)) : (group_end += 1) need += items[group_end + 1].gap * region.pitchMm() + sizes[group_end + 1];
                         // A word set in pieces goes where the whole of it is
                         // clear of what closes the line, not just its first.
                         if (need > size) start = Flow.clear(closed.items, pos + gap, need);
@@ -3611,7 +3611,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                 switch (item.what) {
                     .tile => |pid| {
                         const t = m.tileConst(model.refId(pid));
-                        const unit = m.proto(t.protoId()).unitIn(region.pitch);
+                        const unit = m.proto(t.protoId()).unitIn(region.pitchMm());
                         const pitch_box = flow.tileBox(model.refId(pid), band, start);
                         const proto = m.proto(t.protoId());
                         const body = proto.body_inset.inset(pitch_box);
@@ -3753,7 +3753,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                         .natural = blk: {
                             var n: f64 = 0;
                             for (pa..pb) |k| if (!dropped[k]) {
-                                n += items[k].gap * region.pitch + sizes[k];
+                                n += items[k].gap * region.pitchMm() + sizes[k];
                             };
                             break :blk n;
                         },
@@ -3794,7 +3794,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                                 .indents => .{ band.x0 + ps.indent_start, band.x1 - ps.indent_end },
                                 .text => if (text_span[w[2]][0] <= text_span[w[2]][1]) .{ band.x0 + text_span[w[2]][0], band.x0 + text_span[w[2]][1] } else .{ band.x0 + ps.indent_start, band.x1 - ps.indent_end },
                             };
-                            const off = w[0].offset.resolve(region.pitch) orelse 0;
+                            const off = w[0].offset.resolve(region.pitchMm()) orelse 0;
                             const y = if (side == 0) band.y1 + off else band.y0 - off;
                             if (try ruleInk(a, m, w[0], y, along[0], along[1])) |r| {
                                 try placed_rules.append(a, .{ .region = fri, .flow_parent = fpi, .item = item_of.items[@min(p_first, items.len - 1)], .above = side == 0, .box = r.box, .shapes = r.shapes });
@@ -3809,7 +3809,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                     }
                 }
             }
-            try out_flows.append(a, .{ .region = fri, .flow_parent = fpi, .natural = natural / region.pitch, .segments = seg0 + path.origins.items.len, .waiting = entry == null });
+            try out_flows.append(a, .{ .region = fri, .flow_parent = fpi, .natural = natural / region.pitchMm(), .segments = seg0 + path.origins.items.len, .waiting = entry == null });
             for (path.reach.items, 0..) |r_, t| {
                 const len_t = segLength(&path, rows, t);
                 if (r_ > len_t + tol) try out_issues.append(a, .{ .kind = .row_overflow, .region = ri, .row = t, .amount = r_ - len_t });
@@ -4099,7 +4099,7 @@ test "segments pack by gaps, a hard break starts the next, and a tall tile close
     var m: Model = .init(testing.allocator);
     defer m.deinit();
     const p = try m.addPanel("board", 200, 100);
-    const r = try m.addRegion(.{ .panel = p }, "pad", .{ .w = 5, .h = 2, .pitch = 10 }, .{ .x = 10, .y = 90 });
+    const r = try m.addRegion(.{ .panel = p }, "pad", .{ .length = model.measure.mm(5 * 10), .depth = model.measure.mm(2 * 10), .u = model.measure.mm(10) }, .{ .x = 10, .y = 90 });
     const one = try m.addTile(.{ .designator = "1" });
     const two = try m.addTile(.{ .designator = "2" });
     const tall = try m.addTile(.{ .designator = "T", .h = 2 });
@@ -4132,7 +4132,7 @@ test "a row too long wraps on into a new one, past the soft area, flagged" {
     var m: Model = .init(testing.allocator);
     defer m.deinit();
     const p = try m.addPanel("board", 200, 100);
-    const r = try m.addRegion(.{ .panel = p }, "row", .{ .w = 2, .h = 1, .pitch = 10 }, .{ .x = 0, .y = 100 });
+    const r = try m.addRegion(.{ .panel = p }, "row", .{ .length = model.measure.mm(2 * 10), .depth = model.measure.mm(1 * 10), .u = model.measure.mm(10) }, .{ .x = 0, .y = 100 });
     for ([_][]const u8{ "A", "B", "C" }) |d| try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = m.refFor(model.Tile, try m.addTile(.{ .designator = d })) } });
     var labels: Labels = .init(testing.allocator, &.{});
     defer labels.deinit();
@@ -4154,7 +4154,7 @@ test "legends render once per identical text and sit on their track's line" {
     defer m.deinit();
     const style = try m.addStyle("legend", .{ .cap_height = 3 });
     const p = try m.addPanel("board", 100, 50);
-    const r = try m.addRegion(.{ .panel = p }, "row", .{ .w = 3, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
+    const r = try m.addRegion(.{ .panel = p }, "row", .{ .length = model.measure.mm(3 * 19.05), .depth = model.measure.mm(1 * 19.05), .u = model.measure.mm(19.05) }, .{ .x = 0, .y = 50 });
     const key = try m.addPrototype("key", .{ .body_inset = .all(0.5), .face_inset = .all(2), .tracks = &.{.{ .name = "top", .style = m.refFor(model.TextStyle, style), .place = .{ .inset = .all(1) } }} });
     for ([_][]const u8{ "K1", "K2" }) |d| {
         const t = try m.addTile(.{ .designator = d, .prototype = m.protoRef(key) });
@@ -4222,7 +4222,7 @@ test "a legend with characters no face covers is reported on its tile" {
     defer m.deinit();
     const style = try m.addStyle("legend", .{ .cap_height = 3 });
     const p = try m.addPanel("board", 100, 50);
-    const r = try m.addRegion(.{ .panel = p }, "row", .{ .w = 3, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
+    const r = try m.addRegion(.{ .panel = p }, "row", .{ .length = model.measure.mm(3 * 19.05), .depth = model.measure.mm(1 * 19.05), .u = model.measure.mm(19.05) }, .{ .x = 0, .y = 50 });
     const key = try m.addPrototype("key", .{ .tracks = &.{.{ .name = "top", .style = m.refFor(model.TextStyle, style) }} });
     const t = try m.addTile(.{ .designator = "K1", .prototype = m.protoRef(key) });
     try m.setTrackText(t, "top", "HQ");
@@ -4244,7 +4244,7 @@ test "changing a prototype changes every tile made from it" {
     var m: Model = .init(gpa);
     defer m.deinit();
     const p = try m.addPanel("board", 100, 50);
-    const r = try m.addRegion(.{ .panel = p }, "row", .{ .w = 4, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
+    const r = try m.addRegion(.{ .panel = p }, "row", .{ .length = model.measure.mm(4 * 19.05), .depth = model.measure.mm(1 * 19.05), .u = model.measure.mm(19.05) }, .{ .x = 0, .y = 50 });
     const key = try m.addPrototype("key", .{ .body_inset = .all(0.5), .face_inset = .all(2) });
     const flat = try m.addPrototype("flat", .{});
     for ([_][]const u8{ "K1", "K2", "K3" }) |d| try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = m.refFor(model.Tile, try m.addTile(.{ .designator = d, .prototype = m.protoRef(key) })) } });
@@ -4275,7 +4275,7 @@ test "changing a prototype's track moves every tile's text in it" {
     defer m.deinit();
     const style = try m.addStyle("legend", .{ .cap_height = 3 });
     const p = try m.addPanel("board", 100, 50);
-    const r = try m.addRegion(.{ .panel = p }, "row", .{ .w = 4, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
+    const r = try m.addRegion(.{ .panel = p }, "row", .{ .length = model.measure.mm(4 * 19.05), .depth = model.measure.mm(1 * 19.05), .u = model.measure.mm(19.05) }, .{ .x = 0, .y = 50 });
     const key = try m.addPrototype("key", .{ .face_inset = .all(2), .tracks = &.{.{ .name = "top", .style = m.refFor(model.TextStyle, style), .place = .{ .inset = .all(1) } }} });
     for ([_][]const u8{ "K1", "K2", "K3" }) |d| {
         const t = try m.addTile(.{ .designator = d, .prototype = m.protoRef(key) });
@@ -4815,7 +4815,7 @@ test "a line breaks at a soft hyphen, with a hyphen drawn, only when the word do
         for (s.issues) |i| try testing.expect(i.kind != .row_overflow);
     }
     // Rows long enough for the whole word: no break, no hyphen.
-    m.panels.items[p].regions.items[r].w = w * 3 / 10;
+    m.panels.items[p].regions.items[r].setWU(w * 3 / 10);
     var s = try solve(gpa, &m, .{ .panel = p }, &labels);
     defer s.deinit();
     for (s.labels) |l| try testing.expect(l.run != null);
@@ -4915,7 +4915,7 @@ test "a tile's tracks: a row wraps between words in the face; a column sets lett
     defer m.deinit();
     const style = try m.addStyle("legend", .{ .cap_height = 2 });
     const p = try m.addPanel("board", 100, 60);
-    const r = try m.addRegion(.{ .panel = p }, "row", .{ .w = 3, .h = 2, .pitch = 19.05 }, .{ .x = 0, .y = 60 });
+    const r = try m.addRegion(.{ .panel = p }, "row", .{ .length = model.measure.mm(3 * 19.05), .depth = model.measure.mm(2 * 19.05), .u = model.measure.mm(19.05) }, .{ .x = 0, .y = 60 });
     // A tall key: a row track across its top, a column track below it.
     const key = try m.addPrototype("key", .{ .unit = 19.05, .face_inset = .all(1), .tracks = &.{
         .{ .name = "words", .style = m.refFor(model.TextStyle, style), .place = .{ .inset = .{ .bottom = model.measure.mm(30) } } },
@@ -5484,7 +5484,7 @@ test "a closed track round an ellipse: pieces evenly spaced, each turned to foll
     const gpa = testing.allocator;
     var a: std.heap.ArenaAllocator = .init(gpa);
     defer a.deinit();
-    const r: model.TileRegion = .{ .w = 200, .h = 200, .pitch = 1, .ring = .{ .shape = .ellipse, .depth = 20 } };
+    const r: model.TileRegion = .{ .length = model.measure.mm(200 * 1), .depth = model.measure.mm(200 * 1), .u = model.measure.mm(1), .ring = .{ .shape = .ellipse, .depth = 20 } };
     const got = try ringSlots(a.allocator(), r, .{ .x = 0, .y = 200 }, 12);
     try testing.expectEqual(12, got.slots.len);
     for (got.slots) |sl| {

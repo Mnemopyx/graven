@@ -505,7 +505,7 @@ var nudge_status: [64]u8 = undefined;
 fn selectionStep(major: bool) f64 {
     if (doc.selection.items.len == 1) {
         for (0..doc.state.model.parentCount()) |k| for (doc.state.model.regionsIn(doc.state.model.parentAt(k)), 0..) |r, ri| {
-            if (r.id == doc.selection.items[0]) return if (major) r.pitch else canvas_tracks.moveStep(doc.state.model.parentAt(k), ri) * r.pitch;
+            if (r.id == doc.selection.items[0]) return if (major) r.pitchMm() else canvas_tracks.moveStep(doc.state.model.parentAt(k), ri) * r.pitchMm();
         };
     }
     return canvas_events.nudgeStep(major);
