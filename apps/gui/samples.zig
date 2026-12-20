@@ -1261,7 +1261,7 @@ pub fn loadHexTilesSample() void {
         const path = std.fmt.bufPrint(&pb, "examples/terrain/{s}.png", .{n}) catch continue;
         const ii = canvas_images.importImageFile(path) orelse continue;
         const im = m.image_files.items[ii].*;
-        styles[made] = app.act(.addFillStyle, .{n, layout.model.FillStyle{ .color = im.tint, .pattern = .{ .image = .{ .image = im.id, .bleed = 1.5 } } }}) catch continue;
+        styles[made] = app.act(.addFillStyle, .{n, layout.model.FillStyle{ .color = im.tint, .pattern = .{ .image = .{ .image = im.id, .bleed = layout.model.measure.mm(1.5) } } }}) catch continue;
         made += 1;
     }
     if (made == 0) return app.tell("The sample's images (examples/terrain/) were not found: run it from the repository's root. ");

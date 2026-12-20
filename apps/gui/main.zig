@@ -24,6 +24,7 @@ const settings_file = @import("settings.zig");
 const history = layout.history;
 const locale = @import("locale.zig");
 const fontwin = @import("fontwin.zig");
+pub const command_search = @import("command_search.zig");
 const inspector = @import("inspector.zig");
 const treerow = @import("treerow.zig");
 const folders = @import("graven_fonts_folders");
@@ -4923,6 +4924,11 @@ pub fn runAction(inv: keymap.Invocation) bool {
         },
         kact("tools.developer-mode") => {
             browser_pane.setDeveloperMode(!maturity.on);
+            return true;
+        },
+        kact("tools.command-search") => {
+            command_search.focus_wanted = true;
+            dvui.refresh(null, @src(), null);
             return true;
         },
         kact("tools.inspector") => {
@@ -10095,9 +10101,15 @@ var button_events_n: usize = 0;
 
 /// The action buttons drawn last frame and this one, by id, with their
 /// arguments: a script presses only what is shown.
-const DrawnButton = struct { id: []const u8, arg: i32 };
+pub const DrawnButton = struct { id: []const u8, arg: i32 };
 var drawn_buttons: std.ArrayList(DrawnButton) = .empty;
 var drawn_buttons_prev: std.ArrayList(DrawnButton) = .empty;
+
+/// The buttons the last whole frame drew, each with its argument (what
+/// command search offers besides the actions every place has).
+pub fn drawnLastFrame() []const DrawnButton {
+    return drawn_buttons_prev.items;
+}
 var drawn_frame: i128 = -1;
 
 pub fn pushButtonEvent(id: []const u8, arg: i32) void {

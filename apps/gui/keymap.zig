@@ -175,6 +175,8 @@ pub const action_defs = [_]A{
     // The Settings space (settings/): its tab brought forward, or
     // a second one opened.
     .{ .name = "settings.open" },
+    // Command search: the title bar's field focused (Mnemopyx, 2026-12-20).
+    .{ .name = "tools.command-search" },
     .{ .name = "settings.open-another" },
     // The object inspector (a developer tool: shown in developer mode).
     .{ .name = "tools.inspector" },
@@ -627,6 +629,7 @@ pub const binds = [_]B{
     .{ .mode = "global", .chord = "primary+s", .action = "file.save" },
     .{ .mode = "global", .chord = "f12", .action = "tools.inspector" },
     .{ .mode = "global", .chord = "f1", .action = "help.guide" },
+    .{ .mode = "global", .chord = "f3", .action = "tools.command-search" },
     .{ .mode = "global", .chord = "primary+shift+s", .action = "file.save-as" },
     .{ .mode = "global", .chord = "primary+z", .action = "edit.undo" },
     .{ .mode = "global", .chord = "primary+shift+z", .action = "edit.redo" },
