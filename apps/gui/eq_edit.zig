@@ -1028,7 +1028,7 @@ pub fn eqTargetName(buf: []u8, q: CanvasEq) []const u8 {
     return switch (q.target) {
         .tile_track => |tt| blk: {
             const t = doc.state.model.tileConst(tt.tile);
-            const slot = for (doc.state.model.prototypeOf(tt.tile).tracks) |tr| {
+            const slot = for (doc.state.model.prototypeOf(tt.tile).tracks.items) |tr| {
                 if (tr.id == tt.track) break tr.name;
             } else "?";
             break :blk std.fmt.bufPrint(buf, "{s}, slot {s}", .{ if (t.designator.len > 0) t.designator else "a tile", slot }) catch "a tile's slot";

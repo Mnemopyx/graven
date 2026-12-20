@@ -158,6 +158,7 @@ pub const child_classes = .{
     ItemClass(model.Layer, "Layer"),
     ItemClass(model.SketchCaption, "Caption"),
     ItemClass(model.SketchDial, "Dial"),
+    ItemClass(model.TileTrack, "PrototypeTrack"),
 };
 
 /// The child class whose data is `T`, if one's is.
@@ -262,6 +263,28 @@ pub fn Children(comptime T: type) type {
             const out = try al.alloc(T, self.items.len);
             for (self.items, out) |p, *v| v.* = p.*;
             return out;
+        }
+        /// New objects holding `vs`, in order.
+        pub fn from(al: Allocator, vs: []const T) Allocator.Error!Self {
+            var out: Self = .{};
+            for (vs) |v| try out.append(al, v);
+            return out;
+        }
+        /// Its items become `vs`, in order: an object whose ID one of `vs`
+        /// has (a `T` with an `id`) is kept and given that value, so
+        /// references to it hold; the rest are new objects.
+        pub fn setValues(self: *Self, al: Allocator, vs: []const T) Allocator.Error!void {
+            var l: std.ArrayList(*T) = try .initCapacity(al, vs.len);
+            for (vs) |v| {
+                const kept: ?*T = if (comptime @hasField(T, "id")) for (self.items) |p| {
+                    if (@intFromEnum(p.id) != 0 and p.id == v.id) break p;
+                } else null else null;
+                if (kept) |p| {
+                    p.* = v;
+                    l.appendAssumeCapacity(p);
+                } else l.appendAssumeCapacity(try newObjectData(T, al, v));
+            }
+            self.set(l);
         }
         /// A copy: new objects holding the same values.
         pub fn clone(self: Self, al: Allocator) Allocator.Error!Self {

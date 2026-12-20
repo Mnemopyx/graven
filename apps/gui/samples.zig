@@ -194,7 +194,7 @@ pub fn loadInterfaceSample() void {
 pub fn loadDeckSample() void {
     const style = app.labelStyle() catch return;
     app.starwardFace(style, "Medium");
-    const card = app.act(.addPrototype, .{"Card", layout.model.TilePrototype{
+    const card = app.act(.addPrototype, .{"Card", layout.model.PrototypeSpec{
         .unit = 63,
         .expand = .{ .horizontal = true, .vertical = true },
         .widths = &.{1},
@@ -267,7 +267,7 @@ pub fn loadDeedsSample() void {
         .{ .name = "band", .color = .{ .r = 0x46, .g = 0x82, .b = 0xb4 } },
         .{ .name = "ink", .color = white },
     };
-    const deed = app.act(.addPrototype, .{"Deed", layout.model.TilePrototype{
+    const deed = app.act(.addPrototype, .{"Deed", layout.model.PrototypeSpec{
         .unit = 63,
         .expand = .{ .horizontal = true, .vertical = true },
         .widths = &.{1},
@@ -284,19 +284,19 @@ pub fn loadDeedsSample() void {
     const rent_names = [_][]const u8{ "", "rent", "", "1 dome", "", "2 domes", "", "3 domes", "", "4 domes", "", "tower" };
     const rent_labels = [_][]const u8{ "Rent", "With 1 dome", "With 2 domes", "With 3 domes", "With 4 domes", "With a tower" };
     const rents = app.act(.addPrototypeTable, .{ deed, "Rents", layout.model.Sides{ .left = layout.model.measure.mm(2), .right = layout.model.measure.mm(2), .top = layout.model.measure.mm(18), .bottom = layout.model.measure.mm(4) }, @as([]const layout.model.TableColumn, &.{ .{}, .{ .width = 14 } }), @as(u32, 6), style, @as([]const []const u8, &rent_names), browser_pane.tablePen() }) catch return;
-    for (doc.state.model.proto(deed).tracks) |tt| {
+    for (doc.state.model.proto(deed).tracks.items) |tt| {
         const cell = tt.cell orelse continue;
         if (cell.table != rents or cell.col != 0) continue;
         var next = tt;
         next.text = rent_labels[cell.row];
-        _ = app.act(.setPrototypeTrack, .{ deed, tt.id, next }) catch {};
+        _ = app.act(.setPrototypeTrack, .{ deed, tt.id, next.* }) catch {};
     }
     {
         var t = doc.state.model.proto(deed).tables[0];
         t.rules = .{ .header = true, .rows = false, .frame = false };
         _ = app.act(.setPrototypeTable, .{ deed, rents, t }) catch {};
     }
-    const station = app.act(.addPrototype, .{"Station", layout.model.TilePrototype{
+    const station = app.act(.addPrototype, .{"Station", layout.model.PrototypeSpec{
         .unit = 63,
         .expand = .{ .horizontal = true, .vertical = true },
         .widths = &.{1},
@@ -393,7 +393,7 @@ pub fn loadBoardSample() void {
     const depth = 64.0;
     const band: []const layout.model.ColourSlot = &.{.{ .name = "band", .color = .{ .r = 0x9a, .g = 0xa5, .b = 0xb1 } }};
     const ink: layout.art.Color = .{ .r = 0x1d, .g = 0x1d, .b = 0x1b };
-    const lot = app.act(.addPrototype, .{"Board lot", layout.model.TilePrototype{
+    const lot = app.act(.addPrototype, .{"Board lot", layout.model.PrototypeSpec{
         .unit = depth,
         .expand = .{ .horizontal = true, .vertical = true },
         .widths = &.{52.0 / depth},
@@ -407,7 +407,7 @@ pub fn loadBoardSample() void {
         },
     }}) catch return;
     _ = app.act(.addColourArea, .{ lot, "band", layout.model.Sides{ .left = layout.model.measure.mm(0.5), .right = layout.model.measure.mm(0.5), .top = layout.model.measure.mm(0.5), .bottom = layout.model.measure.mm(48) } }) catch {};
-    const station = app.act(.addPrototype, .{"Board station", layout.model.TilePrototype{
+    const station = app.act(.addPrototype, .{"Board station", layout.model.PrototypeSpec{
         .unit = depth,
         .expand = .{ .horizontal = true, .vertical = true },
         .widths = &.{52.0 / depth},
@@ -421,7 +421,7 @@ pub fn loadBoardSample() void {
     }}) catch return;
     _ = app.act(.addColourArea, .{ station, "band", layout.model.Sides{ .left = layout.model.measure.mm(18), .right = layout.model.measure.mm(18), .top = layout.model.measure.mm(26), .bottom = layout.model.measure.mm(22) } }) catch {};
     const event_band: []const layout.model.ColourSlot = &.{.{ .name = "band", .color = .{ .r = 0x1f, .g = 0x8a, .b = 0x8a } }};
-    const event = app.act(.addPrototype, .{"Board event", layout.model.TilePrototype{
+    const event = app.act(.addPrototype, .{"Board event", layout.model.PrototypeSpec{
         .unit = depth,
         .expand = .{ .horizontal = true, .vertical = true },
         .widths = &.{52.0 / depth},
@@ -434,7 +434,7 @@ pub fn loadBoardSample() void {
     }}) catch return;
     _ = app.act(.addColourArea, .{ event, "band", layout.model.Sides{ .left = layout.model.measure.mm(3), .right = layout.model.measure.mm(3), .top = layout.model.measure.mm(16), .bottom = layout.model.measure.mm(16) } }) catch {};
     const corner_band: []const layout.model.ColourSlot = &.{.{ .name = "band", .color = .{ .r = 0xe8, .g = 0x6a, .b = 0x1c } }};
-    const corner = app.act(.addPrototype, .{"Board corner", layout.model.TilePrototype{
+    const corner = app.act(.addPrototype, .{"Board corner", layout.model.PrototypeSpec{
         .unit = depth,
         .expand = .{ .horizontal = true, .vertical = true },
         .widths = &.{1},
@@ -516,21 +516,21 @@ pub fn loadPiecesSample() void {
     const ri = app.act(.addReference3d, .{ "Starward rocket", path, layout.model.Up3d.z }) catch return;
     const rocket_ref = m.references3d.items[ri].id;
     const body: []const layout.model.ColourSlot = &.{.{ .name = "colour", .color = .{ .r = 0xee, .g = 0xec, .b = 0xe6 } }};
-    const rocket = app.act(.addPrototype, .{"Rocket", layout.model.TilePrototype{
+    const rocket = app.act(.addPrototype, .{"Rocket", layout.model.PrototypeSpec{
         .unit = 30,
         .widths = &.{1},
         .heights = &.{1},
         .colours = body,
         .solids = &.{.{ .reference = doc.state.model.refFor(layout.model.Reference3d, rocket_ref) }},
     }}) catch return;
-    const dome = app.act(.addPrototype, .{"Dome", layout.model.TilePrototype{
+    const dome = app.act(.addPrototype, .{"Dome", layout.model.PrototypeSpec{
         .unit = 12,
         .widths = &.{1},
         .heights = &.{1},
         .colours = body,
         .depth = 7,
     }}) catch return;
-    const tower = app.act(.addPrototype, .{"Orbital tower", layout.model.TilePrototype{
+    const tower = app.act(.addPrototype, .{"Orbital tower", layout.model.PrototypeSpec{
         .unit = 12,
         .widths = &.{1},
         .heights = &.{2},
@@ -1210,7 +1210,7 @@ pub fn loadGridFillSample() void {
     const gi = for (grids, 0..) |x, k| {
         if (x.fill) break k;
     } else return;
-    const proto = app.act(.addPrototype, .{"Cell", layout.model.TilePrototype{}}) catch return;
+    const proto = app.act(.addPrototype, .{"Cell", layout.model.PrototypeSpec{}}) catch return;
     const hex = app.act(.addShapeSketch, .{layout.model.ShapeSketch.hexagon}) catch return;
     const w = side - 1.2;
     _ = app.act(.addStamp, .{ layout.model.Parent{ .panel = pi }, gi, layout.model.Stamp{ .name = "Cells", .prototype = doc.state.model.protoRef(proto), .role = .hole, .w = w, .h = w * 2 / @sqrt(3.0), .sketch = layout.space_list.refTo(layout.model.SketchItem, doc.state.model.sketches.items[hex]) } }) catch return;
@@ -1604,7 +1604,7 @@ fn panelTiles(pi: usize, cx: f64, yy: f64, ys: []const f64, ins: []const []const
             const at: geom.Point = .{ .x = cx + dx, .y = yy + jy + (area.y0 + area.y1) / 2 - c.y };
             const n = app.act(.placePanelTile, .{ pi, protos[side], at }) catch continue;
             const proto = m.proto(protos[side]);
-            if (proto.tracks.len > 0) _ = app.act(.setTrackText, .{ n, proto.tracks[0].name, text }) catch {};
+            if (proto.tracks.items.len > 0) _ = app.act(.setTrackText, .{ n, proto.tracks.items[0].name, text }) catch {};
         }
     }
 }
@@ -1829,7 +1829,7 @@ pub fn loadMoneySample() void {
     app.starwardFace(big, "SemiBold");
     const white: layout.art.Color = .{ .r = 255, .g = 255, .b = 255 };
     const tint: []const layout.model.ColourSlot = &.{.{ .name = "tint", .color = .{ .r = 0x46, .g = 0x82, .b = 0xb4 } }};
-    const note = app.act(.addPrototype, .{"Note", layout.model.TilePrototype{
+    const note = app.act(.addPrototype, .{"Note", layout.model.PrototypeSpec{
         .unit = 60,
         .expand = .{ .horizontal = true, .vertical = true },
         .widths = &.{2},

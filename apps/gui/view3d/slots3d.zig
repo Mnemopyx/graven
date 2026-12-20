@@ -59,7 +59,7 @@ pub fn tileDecals(a: std.mem.Allocator, m: *const model.Model, placed: *const la
         const plane = for (ref.planes) |p| {
             if (p.id == sl.plane) break p;
         } else continue;
-        const track = for (proto.tracks, 0..) |t, k| {
+        const track = for (proto.tracks.items, 0..) |t, k| {
             if (t.id == sl.track) break k;
         } else continue;
         // The track's text as set on the face (panel frame).

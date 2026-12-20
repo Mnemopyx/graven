@@ -494,7 +494,7 @@ pub fn panelFab(pi: usize) !void {
     // The slots text may come from: every prototype's track names.
     var slots: std.ArrayList([]const u8) = .empty;
     try slots.append(ar, "every label");
-    for (doc.state.model.prototypes.items) |pr| for (pr.tracks) |tt| {
+    for (doc.state.model.prototypes.items) |pr| for (pr.tracks.items) |tt| {
         for (slots.items[1..]) |sn| {
             if (std.mem.eql(u8, sn, tt.name)) break;
         } else try slots.append(ar, tt.name);

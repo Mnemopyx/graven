@@ -344,7 +344,7 @@ pub fn plain(a: Allocator, proto: model.TilePrototype, pitch: f64) Allocator.Err
 /// art's pitch (or `pitch` without art), keeping the paint of its body and
 /// face layers when it has them. Outlines are never edited by hand: this is
 /// how a prototype's shape follows its insets.
-pub fn redrawKeycap(a: Allocator, proto: model.TilePrototype, pitch: f64) Allocator.Error!Art {
+pub fn redrawKeycap(a: Allocator, proto: anytype, pitch: f64) Allocator.Error!Art {
     var body: Paint = .{ .fill = .{ .solid = .hex("#e4e2dc") }, .edge = .hex("#9a978f") };
     var face: Paint = .{ .fill = .{ .solid = .hex("#f6f5f1") } };
     if (proto.art) |old| for (old.layers) |l| {

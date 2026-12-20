@@ -441,7 +441,7 @@ fn trackSlots(id: ObjectId, rid: ObjectId) void {
         var hb: [160]u8 = undefined;
         const head = std.fmt.bufPrint(&hb, "{s}, {d} × {d} u", .{ doc.state.model.nameOf(pr), so.w, so.h }) catch doc.state.model.nameOf(pr);
         dvui.labelNoFmt(@src(), head, .{}, .{ .margin = .{ .y = 6 }, .id_extra = pk * 64 + sk });
-        for (pr.tracks, 0..) |t, tk| {
+        for (pr.tracks.items, 0..) |t, tk| {
             var on = false;
             for (so.slots) |sl| if (sl.track == t.id and sl.plane == id) {
                 on = true;
@@ -455,9 +455,9 @@ fn trackSlots(id: ObjectId, rid: ObjectId) void {
             if (on) slots.append(ar, .{ .track = t.id, .plane = id }) catch return;
             const solids = ar.dupe(layout.model.TileSolid, pr.solids) catch return;
             solids[sk].slots = slots.items;
-            var np = pr;
+            var np = pr.spec(ar) catch return;
             np.solids = solids;
-            app.act(.setPrototype, .{ pr.id, np.* }) catch app.tell("It could not be changed. ");
+            app.act(.setPrototype, .{ pr.id, np }) catch app.tell("It could not be changed. ");
             return;
         }
     };
@@ -568,15 +568,15 @@ fn slotsSamplePoll() void {
             const ar = dvui.currentWindow().arena();
             const solids = ar.dupe(layout.model.TileSolid, pr.solids) catch continue;
             for (solids) |*so| if (layout.model.refId(so.reference) == rid) {
-                const slots = ar.alloc(layout.model.PlaneSlot, pr.tracks.len) catch continue;
-                for (pr.tracks, slots) |t, *sl| sl.* = .{ .track = t.id, .plane = id };
+                const slots = ar.alloc(layout.model.PlaneSlot, pr.tracks.items.len) catch continue;
+                for (pr.tracks.items, slots) |t, *sl| sl.* = .{ .track = t.id, .plane = id };
                 so.slots = slots;
                 changed = true;
             };
             if (!changed) continue;
-            var np = pr;
+            var np = pr.spec(ar) catch continue;
             np.solids = solids;
-            app.act(.setPrototype, .{ pr.id, np.* }) catch {};
+            app.act(.setPrototype, .{ pr.id, np }) catch {};
         }
     }
     if (first) |id| doc.state.context = .{ .ref_plane = id };

@@ -1216,7 +1216,7 @@ const SlotHit = @FieldType(HoverTarget, "slot");
 pub fn slotPress(x: SlotHit) bool {
     const l = (app.placedOf(x.parent) orelse return false).labels[x.label];
     const k = l.slot;
-    const tracks = doc.state.model.prototypeOf(x.tile).tracks;
+    const tracks = doc.state.model.prototypeOf(x.tile).tracks.items;
     if (k >= tracks.len) return false;
     if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
     doc.track_cursor = null;
@@ -1526,7 +1526,7 @@ pub fn drawTileTracks(area: dvui.Rect.Physical, pi: Parent, t: layout.place.Plac
     // laid out on its upright face, then turned with it, as its text is.
     const mx: ?geom.Affine = if (t.face_upright != null) t.xf orelse regionMatrix(pi, t.region) else null;
     const face = if (mx != null) t.face_upright.? else t.face;
-    for (doc.state.model.prototypeOf(t.id).tracks) |tt| {
+    for (doc.state.model.prototypeOf(t.id).tracks.items) |tt| {
         const b = tt.place.inset.inset(face);
         if (!(b.width() > 0 and b.height() > 0)) continue;
         const strong = edited != null and edited.? == tt.id;

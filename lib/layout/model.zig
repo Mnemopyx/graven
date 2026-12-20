@@ -732,14 +732,57 @@ pub const Expand = struct {
 /// A kind of tile (a keyboard key, a calculator key): what every tile made
 /// from it shares. Tiles refer to their prototype, never copy it, so a
 /// change to it changes them all.
+/// A prototype as a value (what `addPrototype` and `setPrototype` take):
+/// its nested objects' lists (`tracks`) as plain slices of their values.
+pub const PrototypeSpec = SpecOf(TilePrototype);
+
+/// `P` with each `space_list.Children(X)` field a `[]const X`.
+fn SpecOf(comptime P: type) type {
+    @setEvalBranchQuota(100_000);
+    const s = @typeInfo(P).@"struct";
+    const n = s.field_names.len;
+    var fnames: [n][:0]const u8 = undefined;
+    var types: [n]type = undefined;
+    var attrs: [n]@TypeOf(s.field_attrs[0]) = undefined;
+    for (s.field_names, s.field_types, s.field_attrs, 0..) |f, t, at, k| {
+        fnames[k] = f;
+        if (isChildren(t)) {
+            types[k] = []const t.Elem;
+            attrs[k] = .{ .default_value_ptr = @ptrCast(&@as([]const t.Elem, &.{})) };
+        } else {
+            types[k] = t;
+            attrs[k] = .{ .default_value_ptr = at.default_value_ptr };
+        }
+    }
+    const final_names = fnames;
+    const final_types = types;
+    const final_attrs = attrs;
+    return @Struct(.auto, null, &final_names, &final_types, &final_attrs);
+}
+
+fn isChildren(comptime t: type) bool {
+    return @typeInfo(t) == .@"struct" and @hasDecl(t, "Elem") and t == space_list_.Children(t.Elem);
+}
+
 pub const TilePrototype = struct {
+    /// Its value, nested objects' lists as slices (into `al`).
+    pub fn spec(p: TilePrototype, al: Allocator) Allocator.Error!PrototypeSpec {
+        var out: PrototypeSpec = undefined;
+        inline for (@typeInfo(TilePrototype).@"struct".field_names) |f| {
+            if (comptime isChildren(@FieldType(TilePrototype, f))) {
+                @field(out, f) = try @field(p, f).values(al);
+            } else @field(out, f) = @field(p, f);
+        }
+        return out;
+    }
+
     id: ObjectId = .none,
     /// A tile's body: its pitch box less this inset, mm.
     body_inset: Sides = .{},
     /// Its labelling face: the body less this inset, mm.
     face_inset: Sides = .{},
     /// The tracks on the face, in order (see `TileTrack`).
-    tracks: []const TileTrack = &.{},
+    tracks: space_list_.Children(TileTrack) = .empty,
     /// Which ways its tiles may grow from 1u × 1u.
     expand: Expand = .{},
     /// The widths and heights its tiles may take where they may grow, u;
@@ -5782,7 +5825,7 @@ pub const Model = struct {
             .stroke_styles => for (m.stroke_styles.items) |st| if (eq(u8, m.nameOf(st), name)) return true,
             .fill_styles => for (m.fill_styles.items) |st| if (eq(u8, m.nameOf(st), name)) return true,
             .prototype => |id| if (m.protoIndex(id)) |k| {
-                for (m.prototypes.items[k].tracks) |tt| if (eq(u8, tt.name, name)) return true;
+                for (m.prototypes.items[k].tracks.items) |tt| if (eq(u8, tt.name, name)) return true;
             },
             .plan => |id| for (m.plans.items) |pl| if (pl.id == id) {
                 for (pl.operations) |op| if (eq(u8, op.name, name)) return true;
@@ -9111,14 +9154,11 @@ pub const Model = struct {
     pub fn addPrototypeTrack(m: *Model, id: PrototypeId, track: TileTrack) Error!ObjectId {
         if (m.protoIndex(id) == null) return error.NoSuchPrototype;
         const p = m.proto(id);
-        for (p.tracks) |tt| if (std.mem.eql(u8, tt.name, track.name)) return error.DuplicateTrack;
-        const list = try m.a().alloc(TileTrack, p.tracks.len + 1);
-        @memcpy(list[0..p.tracks.len], p.tracks);
+        for (p.tracks.items) |tt| if (std.mem.eql(u8, tt.name, track.name)) return error.DuplicateTrack;
         var t = track;
         t.id = m.newId();
         t.name = try m.a().dupe(u8, track.name);
-        list[p.tracks.len] = t;
-        p.tracks = list;
+        try p.tracks.append(m.a(), t);
         m.revision += 1;
         return t.id;
     }
@@ -9128,14 +9168,12 @@ pub const Model = struct {
     pub fn setPrototypeTrack(m: *Model, id: PrototypeId, track: ObjectId, to: TileTrack) Error!void {
         if (m.protoIndex(id) == null) return error.NoSuchPrototype;
         const p = m.proto(id);
-        const list = try m.a().dupe(TileTrack, p.tracks);
-        for (list) |*tt| if (tt.id == track) {
+        for (p.tracks.items) |tt| if (tt.id == track) {
             tt.* = to;
             tt.id = track;
             tt.name = try m.a().dupe(u8, to.name);
             tt.colour_slot = try m.a().dupe(u8, to.colour_slot);
             tt.text = try m.a().dupe(u8, to.text);
-            p.tracks = list;
             m.revision += 1;
             return;
         };
@@ -9160,7 +9198,7 @@ pub const Model = struct {
         @memcpy(tables[0..p.tables.len], p.tables);
         tables[p.tables.len] = .{ .id = tid, .name = try al.dupe(u8, name), .place = .{ .inset = inset }, .columns = try al.dupe(TableColumn, columns), .rows = heights, .pen = m.refFor(StrokeStyle, pen) };
         var tracks: std.ArrayList(TileTrack) = .empty;
-        try tracks.appendSlice(al, p.tracks);
+        try tracks.appendSlice(al, try p.tracks.values(al));
         for (0..rows) |r| for (0..columns.len) |c| {
             const k = r * columns.len + c;
             const given = if (k < cell_names.len) std.mem.trim(u8, cell_names[k], " ") else "";
@@ -9168,7 +9206,7 @@ pub const Model = struct {
             try tracks.append(al, .{ .id = m.newId(), .name = nm, .style = m.refFor(TextStyle, style), .alignment = if (c == 0) .start else .end, .cell = .{ .table = tid, .row = @intCast(r), .col = @intCast(c) } });
         };
         p.tables = tables;
-        p.tracks = tracks.items;
+        try p.tracks.setValues(m.a(), tracks.items);
         // Its build sheets gain a column for each cell.
         try m.addCellColumns(id);
         try m.syncSheets();
@@ -9184,7 +9222,7 @@ pub const Model = struct {
         for (m.sheets.items) |sh| {
             const b = m.buildOf(sh.id) orelse continue;
             if (b.prototype != front) continue;
-            for (m.proto(id).tracks) |tt| {
+            for (m.proto(id).tracks.items) |tt| {
                 if (tt.cell == null or tt.text.len > 0) continue;
                 const has = for (0..sh.columnCount()) |_ci| { const c = sh.titleCell(_ci);
                     if (LegendSheet.titleIs(c.text(), tt.name)) break true;
@@ -9217,19 +9255,19 @@ pub const Model = struct {
             if (old_cols != to.columns.len or old_rows != to.rows.len) {
                 var style: StyleId = .none;
                 var tracks: std.ArrayList(TileTrack) = .empty;
-                for (p.tracks) |tt| {
+                for (p.tracks.items) |tt| {
                     if (tt.cell) |c| if (c.table == table) {
                         if (style == .none) style = refId(tt.style);
                         if (c.row >= to.rows.len or c.col >= to.columns.len) continue;
                     };
-                    try tracks.append(al, tt);
+                    try tracks.append(al, tt.*);
                 }
                 for (0..to.rows.len) |r| for (0..to.columns.len) |c| {
                     if (r < old_rows and c < old_cols) continue;
                     const nm = try std.fmt.allocPrint(al, "{s} {d}.{d}", .{ t.name, r + 1, c + 1 });
                     try tracks.append(al, .{ .id = m.newId(), .name = nm, .style = m.refFor(TextStyle, style), .alignment = if (c == 0) .start else .end, .cell = .{ .table = table, .row = @intCast(r), .col = @intCast(c) } });
                 };
-                p.tracks = tracks.items;
+                try p.tracks.setValues(m.a(), tracks.items);
                 try m.addCellColumns(id);
                 try m.syncSheets();
             }
@@ -9248,12 +9286,12 @@ pub const Model = struct {
         for (p.tables) |t| if (t.id != table) try tables.append(al, t);
         if (tables.items.len == p.tables.len) return error.NoSuchObject;
         var tracks: std.ArrayList(TileTrack) = .empty;
-        for (p.tracks) |tt| {
+        for (p.tracks.items) |tt| {
             if (tt.cell) |c| if (c.table == table) continue;
-            try tracks.append(al, tt);
+            try tracks.append(al, tt.*);
         }
         p.tables = tables.items;
-        p.tracks = tracks.items;
+        try p.tracks.setValues(m.a(), tracks.items);
         try m.syncSheets();
         m.revision += 1;
     }
@@ -9280,18 +9318,18 @@ pub const Model = struct {
         const p = m.proto(id);
         var list: std.ArrayList(TileTrack) = .empty;
         var found = false;
-        for (p.tracks) |tt| {
-            if (tt.id == track) found = true else try list.append(m.a(), tt);
+        for (p.tracks.items) |tt| {
+            if (tt.id == track) found = true else try list.append(m.a(), tt.*);
         }
         if (!found) return error.NoSuchTrack;
-        p.tracks = list.items;
+        try p.tracks.setValues(m.a(), list.items);
         m.revision += 1;
     }
 
     /// The track of tile `tile`'s prototype called `name`.
     pub fn tileTrackNamed(m: *const Model, tile_id: TileId, name: []const u8) ?ObjectId {
-        for (m.prototypeOf(tile_id).tracks) |tt| if (std.mem.eql(u8, tt.name, name)) return tt.id;
-        if (m.backOf(tile_id)) |b| for (b.tracks) |tt| if (std.mem.eql(u8, tt.name, name)) return tt.id;
+        for (m.prototypeOf(tile_id).tracks.items) |tt| if (std.mem.eql(u8, tt.name, name)) return tt.id;
+        if (m.backOf(tile_id)) |b| for (b.tracks.items) |tt| if (std.mem.eql(u8, tt.name, name)) return tt.id;
         return null;
     }
 
@@ -9304,8 +9342,8 @@ pub const Model = struct {
 
     /// Tile `tile_id`'s track `track`, on its front or its back.
     pub fn tileTrackOf(m: *const Model, tile_id: TileId, track: ObjectId) ?TileTrack {
-        for (m.prototypeOf(tile_id).tracks) |tt| if (tt.id == track) return tt;
-        if (m.backOf(tile_id)) |b| for (b.tracks) |tt| if (tt.id == track) return tt;
+        for (m.prototypeOf(tile_id).tracks.items) |tt| if (tt.id == track) return tt.*;
+        if (m.backOf(tile_id)) |b| for (b.tracks.items) |tt| if (tt.id == track) return tt.*;
         return null;
     }
 
@@ -9318,7 +9356,7 @@ pub const Model = struct {
         if (p.back.obj != null) return refId(p.back);
         if (p.back_of.obj != null) return error.BadValue;
         const name = try std.fmt.allocPrint(m.a(), "{s} back", .{m.nameOf(p)});
-        var b: TilePrototype = .{ .unit = p.unit, .expand = p.expand, .widths = p.widths, .heights = p.heights, .body_inset = p.body_inset, .face_inset = p.face_inset, .back_of = m.protoRef(id) };
+        var b: PrototypeSpec = .{ .unit = p.unit, .expand = p.expand, .widths = p.widths, .heights = p.heights, .body_inset = p.body_inset, .face_inset = p.face_inset, .back_of = m.protoRef(id) };
         b.id = .none;
         const bid = try m.addPrototype(name, b);
         m.proto(id).back = m.protoRef(bid);
@@ -9329,7 +9367,7 @@ pub const Model = struct {
 
     /// Where track `track` is among tile `tile_id`'s prototype's tracks.
     pub fn tileTrackIndex(m: *const Model, tile_id: TileId, track: ObjectId) ?usize {
-        for (m.prototypeOf(tile_id).tracks, 0..) |tt, k| if (tt.id == track) return k;
+        for (m.prototypeOf(tile_id).tracks.items, 0..) |tt, k| if (tt.id == track) return k;
         return null;
     }
 
@@ -10315,8 +10353,8 @@ pub const Model = struct {
                 } else continue;
                 // Each of its tracks (front and back) from its column, or
                 // from the row it names (plan 7).
-                const back_tracks: []const TileTrack = if (m.backOf(t.id)) |bp| bp.tracks else &.{};
-                for ([_][]const TileTrack{ m.prototypeOf(t.id).tracks, back_tracks }) |list| for (list) |tt| {
+                const back_tracks: []const *TileTrack = if (m.backOf(t.id)) |bp| bp.tracks.items else &.{};
+                for ([_][]const *TileTrack{ m.prototypeOf(t.id).tracks.items, back_tracks }) |list| for (list) |tt| {
                     if (tt.sequence != null) continue;
                     const cell = m.srcRowCellNamed(src, ri, tt.name) orelse continue;
                     const now = try m.tileTrackText(al, t.id, tt.id);
@@ -10452,9 +10490,9 @@ pub const Model = struct {
     fn writeSequenceSlots(m: *Model, al: Allocator, tiles: []const Numbered, wants: *std.ArrayList(sheet_react_.SlotWant)) Error!void {
         for (tiles) |x| {
             const t = x.tile;
-            const back_tracks: []const TileTrack = if (m.backOf(t)) |bp| bp.tracks else &.{};
+            const back_tracks: []const *TileTrack = if (m.backOf(t)) |bp| bp.tracks.items else &.{};
             const back_id: PrototypeId = if (m.backOf(t)) |bp| bp.id else .none;
-            for ([_][]const TileTrack{ m.prototypeOf(t).tracks, back_tracks }, [_]PrototypeId{ m.prototypeOf(t).id, back_id }) |list, pid| for (list) |tt| {
+            for ([_][]const *TileTrack{ m.prototypeOf(t).tracks.items, back_tracks }, [_]PrototypeId{ m.prototypeOf(t).id, back_id }) |list, pid| for (list) |tt| {
                 if (m.bindingOf(.{ .tile_slot = .{ .tile = t, .track = tt.id } }) != null) continue;
                 if (m.bindingOf(.{ .slot = .{ .prototype = pid, .track = tt.id } })) |bk| {
                     const text = try m.boundText(al, bk, x.n) orelse continue;
@@ -10701,8 +10739,8 @@ pub const Model = struct {
         const front = m.protoIndex(m.tiles.items[ti].protoId()) orelse return null;
         const pi = if (back) (m.protoIndex(refId(m.prototypes.items[front].back)) orelse return null) else front;
         const p = m.prototypes.items[pi].*;
-        if (k >= p.tracks.len) return null;
-        const tt = p.tracks[k];
+        if (k >= p.tracks.items.len) return null;
+        const tt = p.tracks.items[k];
         if (tt.colour_slot.len > 0) {
             for (try m.tileColours(al, tid)) |sc| if (std.mem.eql(u8, sc.name, tt.colour_slot)) return sc.color;
         }
@@ -10841,7 +10879,7 @@ pub const Model = struct {
     fn protoUses(p: TilePrototype, name: []const u8) bool {
         for (p.colours) |sl| if (std.mem.eql(u8, sl.name, name)) return true;
         if (p.sketch) |ps| for (ps.sketch.picture_links.items) |l| if (std.mem.eql(u8, l.name, name)) return true;
-        for (p.tracks) |tt| if (std.mem.eql(u8, tt.name, name)) return true;
+        for (p.tracks.items) |tt| if (std.mem.eql(u8, tt.name, name)) return true;
         return false;
     }
 
@@ -11015,7 +11053,7 @@ pub const Model = struct {
                 break;
             };
         };
-        for (m.prototypes.items) |p| for (p.tracks) |tt| if (tt.sequence) |sq| {
+        for (m.prototypes.items) |p| for (p.tracks.items) |tt| if (tt.sequence) |sq| {
             if (refId(sq.sheet) == id) r.slots += 1;
         };
         return r;
@@ -11081,8 +11119,8 @@ pub const Model = struct {
         if (m.protoIndex(prototype) == null) return error.NoSuchPrototype;
         if (m.flowIndex(into) == null) return error.NoSuchObject;
         var sh: LegendSheet = .{ .id = m.newId(), .name = try m.a().dupe(u8, name) };
-        const back_tracks: []const TileTrack = if (m.proto(prototype).back.obj != null) m.proto(refId(m.proto(prototype).back)).tracks else &.{};
-        for ([_][]const TileTrack{ m.proto(prototype).tracks, back_tracks }) |list| for (list) |tt| {
+        const back_tracks: []const *TileTrack = if (m.proto(prototype).back.obj != null) m.proto(refId(m.proto(prototype).back)).tracks.items else &.{};
+        for ([_][]const *TileTrack{ m.proto(prototype).tracks.items, back_tracks }) |list| for (list) |tt| {
             if (tt.text.len > 0) continue;
             try sh.addColumn(m.a(), try m.a().dupe(u8, tt.name), .{});
         };
@@ -11209,7 +11247,7 @@ pub const Model = struct {
         for (keys.items) |k| {
             near.clearRetainingCapacity();
             try m.companions(al, k, &near);
-            for (near.items) |t| for (m.prototypeOf(t).tracks) |tt| {
+            for (near.items) |t| for (m.prototypeOf(t).tracks.items) |tt| {
                 for (cols.items) |c| {
                     if (std.mem.eql(u8, c, tt.name)) break;
                 } else try cols.append(al, tt.name);
@@ -11889,16 +11927,10 @@ pub const Model = struct {
     /// sheet by number (`TileTrack.sequence`), if it did.
     pub fn bindSlot(m: *Model, prototype: PrototypeId, track: ObjectId, text: []const u8) Error!ObjectId {
         const pi = m.protoIndex(prototype) orelse return error.NoSuchPrototype;
-        const tt = for (m.prototypes.items[pi].tracks) |*x| {
+        const tt = for (m.prototypes.items[pi].tracks.items) |x| {
             if (x.id == track) break x;
         } else return error.NoSuchTrack;
-        if (tt.sequence != null) {
-            const list = try m.a().dupe(TileTrack, m.prototypes.items[pi].tracks);
-            for (list) |*x| if (x.id == track) {
-                x.sequence = null;
-            };
-            m.prototypes.items[pi].tracks = list;
-        }
+        tt.sequence = null;
         return m.bindTo(.{ .slot = .{ .prototype = prototype, .track = track } }, text);
     }
 
@@ -12168,7 +12200,7 @@ pub const Model = struct {
                     // Written per tile with the sequence numbers
                     // (`syncSequenceSlots`).
                     const pi = m.protoIndex(sl.prototype);
-                    const there = if (pi) |i| for (m.prototypes.items[i].tracks) |x| {
+                    const there = if (pi) |i| for (m.prototypes.items[i].tracks.items) |x| {
                         if (x.id == sl.track) break true;
                     } else false else false;
                     if (!there) {
@@ -17782,7 +17814,7 @@ pub const Model = struct {
         }
         // Its tracks, with its text in them.
         const face: geom.Box = .{ .x0 = at.x + op.box.x0, .x1 = at.x + op.box.x1, .y0 = at.y + op.box.y0, .y1 = at.y + op.box.y1 };
-        for (pt_proto.tracks) |tt| {
+        for (pt_proto.tracks.items) |tt| {
             if (tt.cell != null) continue;
             const f = m.tileFlow(id, tt.id) orelse continue;
             if (f.items.items.len == 0) continue;
@@ -17848,8 +17880,8 @@ pub const Model = struct {
         m.revision += 1;
     }
 
-    pub fn addPrototype(m: *Model, name: []const u8, p: TilePrototype) Error!PrototypeId {
-        var copy = try m.dupePrototype(p);
+    pub fn addPrototype(m: *Model, name: []const u8, p: PrototypeSpec) Error!PrototypeId {
+        var copy = try m.dupePrototype(p, null);
         copy.id = m.newId();
         _ = try m.adopt("prototypes", copy);
         try m.nameItem(m.prototypes.items[m.prototypes.items.len - 1], name);
@@ -17858,9 +17890,9 @@ pub const Model = struct {
     }
 
     /// Changes a prototype, and with it every tile made from it.
-    pub fn setPrototype(m: *Model, id: PrototypeId, p: TilePrototype) Error!void {
+    pub fn setPrototype(m: *Model, id: PrototypeId, p: PrototypeSpec) Error!void {
         if (m.protoIndex(id) == null) return error.NoSuchPrototype;
-        var copy = try m.dupePrototype(p);
+        var copy = try m.dupePrototype(p, m.proto(id));
         copy.id = id;
         m.proto(id).* = copy;
         m.revision += 1;
@@ -17895,11 +17927,10 @@ pub const Model = struct {
     /// A copy of prototype `id` named `name`, art and all; returns its id.
     pub fn duplicatePrototype(m: *Model, id: PrototypeId, name: []const u8) Error!PrototypeId {
         if (m.protoIndex(id) == null) return error.NoSuchPrototype;
-        const copy = m.proto(id).*;
+        var c = try m.proto(id).spec(m.a());
         // Its tracks are its own: new IDs.
-        const tracks = try m.a().dupe(TileTrack, copy.tracks);
+        const tracks = try m.a().dupe(TileTrack, c.tracks);
         for (tracks) |*tt| tt.id = .none;
-        var c = copy;
         c.tracks = tracks;
         return m.addPrototype(name, c);
     }
@@ -18175,8 +18206,13 @@ pub const Model = struct {
         m.revision += 1;
     }
 
-    fn dupePrototype(m: *Model, p: TilePrototype) Allocator.Error!TilePrototype {
-        var copy = p;
+    /// A prototype made from `p`, its strings and lists its own; its
+    /// nested objects those of `was` where their IDs match (`setValues`).
+    fn dupePrototype(m: *Model, p: PrototypeSpec, was: ?*const TilePrototype) Allocator.Error!TilePrototype {
+        var copy: TilePrototype = undefined;
+        inline for (@typeInfo(TilePrototype).@"struct".field_names) |f| {
+            if (comptime !isChildren(@FieldType(TilePrototype, f))) @field(copy, f) = @field(p, f);
+        }
         // A copy of its sketch, with an ID of its own.
         if (p.sketch) |ps| copy.sketch = .{
             .id = m.newId(),
@@ -18192,7 +18228,8 @@ pub const Model = struct {
             out.name = try m.a().dupe(u8, tt.name);
             if (out.id == .none) out.id = m.newId();
         }
-        copy.tracks = tracks;
+        copy.tracks = if (was) |w| w.tracks else .empty;
+        try copy.tracks.setValues(m.a(), tracks);
         if (p.art) |art| copy.art = try art_.dupe(m.a(), art);
         copy.widths = try m.a().dupe(f64, p.widths);
         copy.heights = try m.a().dupe(f64, p.heights);
@@ -18395,14 +18432,14 @@ test "prototypes are duplicated with tracks of their own; a renamed track keeps 
     // A copy is independent of its original, its tracks its own.
     const wide = try m.duplicatePrototype(key, "wide key");
     try std.testing.expectEqualStrings("wide key", m.nameOf(m.proto(wide)));
-    try std.testing.expectEqual(2, m.proto(wide).tracks.len);
-    try std.testing.expect(m.proto(wide).tracks[0].id != top);
+    try std.testing.expectEqual(2, m.proto(wide).tracks.items.len);
+    try std.testing.expect(m.proto(wide).tracks.items[0].id != top);
     _ = try m.addPrototypeTrack(wide, .{ .name = "side" });
-    try std.testing.expectEqual(2, m.proto(key).tracks.len);
+    try std.testing.expectEqual(2, m.proto(key).tracks.items.len);
     try std.testing.expectError(error.DuplicateTrack, m.addPrototypeTrack(wide, .{ .name = "side" }));
 
     // A renamed track keeps each tile's text: it is matched by ID.
-    var renamed = m.proto(key).tracks[0];
+    var renamed = m.proto(key).tracks.items[0].*;
     renamed.name = "legend";
     try m.setPrototypeTrack(key, top, renamed);
     try std.testing.expectEqual(top, m.tileTrackNamed(k, "legend").?);
@@ -18410,7 +18447,7 @@ test "prototypes are duplicated with tracks of their own; a renamed track keeps 
 
     // A removed track hides the tile's text, which stays.
     try m.removePrototypeTrack(key, top);
-    try std.testing.expectEqual(1, m.proto(key).tracks.len);
+    try std.testing.expectEqual(1, m.proto(key).tracks.items.len);
     try std.testing.expect(m.tileFlow(k, top) != null);
 
     // Only an unused prototype goes; tiles of others keep theirs.

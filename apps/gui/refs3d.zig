@@ -140,7 +140,7 @@ pub fn prototypeSolids(id: layout.model.PrototypeId, p: layout.model.TilePrototy
     // In 3D, a tile with no 3D reference stands this high (0: flat).
     app.heading("In 3D", .{}, 1498);
     if (canvas_grids.numberProp("Height in 3D, mm", p.depth orelse 0, 0, 1000, 1499)) |v| {
-        var np = p;
+        var np = p.spec(dvui.currentWindow().arena()) catch return;
         np.depth = if (v > 0) v else null;
         app.actM(app.mergeKey(.{ "proto depth", id }), .setPrototype, .{ id, np }) catch {};
     }
@@ -194,7 +194,7 @@ pub fn prototypeSolids(id: layout.model.PrototypeId, p: layout.model.TilePrototy
                 const pnames = ar.alloc([]const u8, planes.len + 1) catch return;
                 pnames[0] = "none";
                 for (planes, 1..) |pl, j| pnames[j] = pl.name;
-                for (p.tracks, 0..) |t, tk| {
+                for (p.tracks.items, 0..) |t, tk| {
                     var on: usize = 0;
                     var centred = false;
                     for (so.slots) |sl| if (sl.track == t.id) for (planes, 1..) |pl, j| if (pl.id == sl.plane) {
@@ -227,7 +227,7 @@ pub fn prototypeSolids(id: layout.model.PrototypeId, p: layout.model.TilePrototy
         var list: std.ArrayList(layout.model.TileSolid) = .empty;
         for (p.solids) |so| if (!(@abs(so.w - sz[0]) < 1e-6 and @abs(so.h - sz[1]) < 1e-6)) list.append(ar, so) catch return;
         if (want.reference.obj != null) list.append(ar, want) catch return;
-        var np = p;
+        var np = p.spec(dvui.currentWindow().arena()) catch return;
         np.solids = list.items;
         app.actM(app.mergeKey(.{ "proto solid", id, k }), .setPrototype, .{ id, np }) catch {};
         return;

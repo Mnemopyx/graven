@@ -338,7 +338,7 @@ fn valueEditor(p: glyphic.Param, v: *glyphic.Value, default: bool, n: usize) boo
 fn exprStyle(target: app.ExprTarget) ?layout.model.StyleId {
     return switch (target) {
         .run => |r| refId(doc.state.model.flowItems(r.parent, r.region)[r.item].what.run.style),
-        .tile_track => |tt| for (doc.state.model.prototypeOf(tt.tile).tracks) |t| {
+        .tile_track => |tt| for (doc.state.model.prototypeOf(tt.tile).tracks.items) |t| {
             if (t.id == tt.track) break refId(t.style);
         } else null,
     };

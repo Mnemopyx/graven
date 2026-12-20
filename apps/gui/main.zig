@@ -2778,10 +2778,10 @@ fn frame() !dvui.App.Result {
             // (`mm!`: its 3D references dropped, so the height shows).
             if (platform.env("GRAVEN_TILE_DEPTH")) |t| if (std.fmt.parseFloat(f64, std.mem.trimEnd(u8, t, "!")) catch null) |h| {
                 for (doc.state.model.prototypes.items) |pr| {
-                    var np = pr;
+                    var np = pr.spec(dvui.currentWindow().arena()) catch continue;
                     np.depth = h;
                     if (std.mem.endsWith(u8, t, "!")) np.solids = &.{};
-                    _ = act(.setPrototype, .{ pr.id, np.* }) catch {};
+                    _ = act(.setPrototype, .{ pr.id, np }) catch {};
                 }
             };
             vl.views[vl.active].solid = true;
@@ -6431,7 +6431,7 @@ pub fn exprTarget() ?ExprTarget {
 }
 
 pub fn exprTrackOf(id: TileId) ?layout.model.ObjectId {
-    const tracks = doc.state.model.prototypeOf(id).tracks;
+    const tracks = doc.state.model.prototypeOf(id).tracks.items;
     if (tracks.len == 0) return null;
     for (tracks) |tt| if (tt.id == doc.expr_track) return tt.id;
     for (tracks) |tt| if (doc.state.model.tileFlow(id, tt.id)) |f| if (f.items.items.len > 0) return tt.id;
@@ -12210,7 +12210,7 @@ pub fn fabEdit(edit: *const fn (layers: *std.ArrayList(layout.model.FabLayer), p
 pub fn addStampKind(name: []const u8, role: layout.model.GridRole, w: f64, h: f64, dy: f64) void {
     const g = contextGrid() orelse return;
     const sh = doc.state.model.gridShape(g.parent, g.index);
-    const proto_id = if (doc.state.model.prototypes.items.len == 0) (act(.addPrototype, .{"Key", layout.model.TilePrototype{ .tracks = &.{.{ .name = "top", .alignment = .centre }} }}) catch return) else doc.state.model.prototypes.items[0].id;
+    const proto_id = if (doc.state.model.prototypes.items.len == 0) (act(.addPrototype, .{"Key", layout.model.PrototypeSpec{ .tracks = &.{.{ .name = "top", .alignment = .centre }} }}) catch return) else doc.state.model.prototypes.items[0].id;
     // A second stamp of a kind is numbered ("Legends2"): each has a name
     // of its own in the grid, to be told apart where it is chosen.
     var nb: [64]u8 = undefined;
@@ -13142,7 +13142,7 @@ fn tileProperties(id: TileId) !void {
         }
     }
 
-    for (doc.state.model.prototypeOf(id).tracks, 0..) |tt, k| {
+    for (doc.state.model.prototypeOf(id).tracks.items, 0..) |tt, k| {
         const n = 3000 + k * 10;
         headingAs(scopeId("tile.slot", tt.name), "Track {s}", .{tt.name}, n);
         const arena = dvui.currentWindow().arena();
@@ -13192,7 +13192,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
     defer popGroup(saved_group);
     const p = doc.state.model.proto(id).*;
     // Whole-prototype changes go through one copy, set once at the end.
-    var next_proto = p;
+    var next_proto = try p.spec(dvui.currentWindow().arena());
     var proto_changed = false;
     if (textProp("Name", doc.state.model.nameOf(p), 1)) |name| {
         _ = actM(mergeKey(.{ "prototype name", id }), .renameObject, .{ p.id, name }) catch {};
@@ -13274,7 +13274,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
         return;
     }
 
-    for (p.tracks, 0..) |tt, k| {
+    for (p.tracks.items, 0..) |tt, k| {
         const n = 800 + k * 20;
         headingAs(scopeId("prototype.slot", tt.name), "Track {s}", .{tt.name}, n);
         var next = tt;
@@ -13428,7 +13428,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
                 return;
             }
         }
-        if (changed) actM(mergeKey(.{ "proto track", id, tt.id }), .setPrototypeTrack, .{ id, tt.id, next }) catch {
+        if (changed) actM(mergeKey(.{ "proto track", id, tt.id }), .setPrototypeTrack, .{ id, tt.id, next.* }) catch {
             tell("That track cannot be set so. ");
         };
         keyButton(@src(), "remove-track", @intCast(k), .{ .id_extra = n + 9, .gravity_x = 1 });
@@ -13514,7 +13514,7 @@ fn isKeycap(art: ?layout.art.Art) bool {
 
 /// A prototype's unit, mm per u, which its art is drawn for: 19.05 mm (a
 /// keyboard's u) when it follows its tracks' pitch.
-fn protoUnit(p: layout.model.TilePrototype) f64 {
+fn protoUnit(p: anytype) f64 {
     return p.unit orelse 19.05;
 }
 
@@ -14343,7 +14343,7 @@ pub fn skConnect() void {
 fn addPrototype() !void {
     var name_buf: [32]u8 = undefined;
     const name = doc.state.model.freshName(&name_buf, .prototypes, "Prototype");
-    var p: layout.model.TilePrototype = .{
+    var p: layout.model.PrototypeSpec = .{
         .unit = 19.05,
         .body_inset = .all(0.5),
         .face_inset = .all(2),
