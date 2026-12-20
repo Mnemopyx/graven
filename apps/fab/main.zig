@@ -100,7 +100,7 @@ fn document(init: std.process.Init, doc_path: []const u8, out_path: []const u8, 
         try std.Io.Dir.cwd().createDirPath(io, out_path);
         var failed = false;
         for (mp.parts) |pt| {
-            const pi = m.panelIndex(pt.panel) orelse continue;
+            const pi = m.panelIndex(layout.model.refId(pt.panel)) orelse continue;
             if (only) |w| if (!std.mem.eql(u8, m.nameOf(m.panels.items[pi]), w)) continue;
             if (!try onePart(gpa, m, pi, out_path, &labels, faces, mp)) failed = true;
         }
