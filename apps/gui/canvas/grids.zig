@@ -726,11 +726,11 @@ pub const handlers = [_]app.ButtonHandler{
             const panel = doc.state.model.panels.items[pi].*;
             // Points 13 mm apart filling the ink area, from its top-left.
             const step: f64 = 13.0;
-            const inner_w = panel.w - panel.margins.left - panel.margins.right;
-            const inner_h = panel.h - panel.margins.top - panel.margins.bottom;
+            const inner_w = panel.wMm() - panel.margins.mm().left - panel.margins.mm().right;
+            const inner_h = panel.hMm() - panel.margins.mm().top - panel.margins.mm().bottom;
             const cols: u32 = @intFromFloat(@max(1, @floor(inner_w / step)));
             const rows: u32 = @intFromFloat(@max(1, @floor(inner_h / step)));
-            const origin: geom.Point = .{ .x = panel.margins.left + step / 2, .y = panel.h - panel.margins.top - step / 2 };
+            const origin: geom.Point = .{ .x = panel.margins.mm().left + step / 2, .y = panel.hMm() - panel.margins.mm().top - step / 2 };
             const gi = app.act(.addGrid, .{ Parent{ .panel = pi }, origin, layout.model.GridShape{ .cols = cols, .rows = rows, .pitch_x = step, .pitch_y = step } }) catch {
                 app.tell("The grid could not be added. ");
                 return;

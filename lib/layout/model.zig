@@ -327,18 +327,34 @@ pub const ParaBreak = struct {
     kind: ParaKind = .body,
 };
 
+/// Four insets, each kept in the unit it was given (gom4z's units,
+/// Mnemopyx 2026-12-20). `mm()` gives them as plain mm.
 pub const Sides = struct {
-    left: f64 = 0,
-    right: f64 = 0,
-    top: f64 = 0,
-    bottom: f64 = 0,
+    left: measure.Length = measure.mm(0),
+    right: measure.Length = measure.mm(0),
+    top: measure.Length = measure.mm(0),
+    bottom: measure.Length = measure.mm(0),
 
+    /// The same `v` mm on every side.
     pub fn all(v: f64) Sides {
-        return .{ .left = v, .right = v, .top = v, .bottom = v };
+        return .{ .left = measure.mm(v), .right = measure.mm(v), .top = measure.mm(v), .bottom = measure.mm(v) };
     }
 
+    /// Insets given in mm.
+    pub fn ofMm(left: f64, right: f64, top: f64, bottom: f64) Sides {
+        return .{ .left = measure.mm(left), .right = measure.mm(right), .top = measure.mm(top), .bottom = measure.mm(bottom) };
+    }
+
+    /// The insets in mm.
+    pub fn mm(s: Sides) Mm {
+        return .{ .left = measure.mmOf(s.left), .right = measure.mmOf(s.right), .top = measure.mmOf(s.top), .bottom = measure.mmOf(s.bottom) };
+    }
+
+    pub const Mm = struct { left: f64, right: f64, top: f64, bottom: f64 };
+
     pub fn inset(s: Sides, b: geom.Box) geom.Box {
-        return .{ .x0 = b.x0 + s.left, .y0 = b.y0 + s.bottom, .x1 = b.x1 - s.right, .y1 = b.y1 - s.top };
+        const x = s.mm();
+        return .{ .x0 = b.x0 + x.left, .y0 = b.y0 + x.bottom, .x1 = b.x1 - x.right, .y1 = b.y1 - x.top };
     }
 };
 
@@ -3276,9 +3292,10 @@ pub const Panel = struct {
     /// `Model.spaceOf`); its origin is in that space's coordinates.
     /// `.none` for a panel of a worksheet, which has no spaces.
     space: ObjectId = .none,
-    /// Outline size, mm; the frame's origin is the bottom-left corner.
-    w: f64,
-    h: f64,
+    /// Outline size, each kept in the unit it was given (`wMm`, `hMm`
+    /// read them in mm); the frame's origin is the bottom-left corner.
+    w: measure.Length,
+    h: measure.Length,
     regions: std.ArrayList(TileRegion) = .empty,
     /// Tables set straight on it (plan 4).
     tables: std.ArrayList(CanvasTable) = .empty,
@@ -3338,14 +3355,24 @@ pub const Panel = struct {
     /// round it: not at all, round its bounds, or round its outline
     /// (`.ink`), at `clearance` mm. Only text and tiles move for it.
     wrap: Wrap = .none,
-    clearance: f64 = 1,
+    clearance: measure.Length = measure.mm(1),
+
+    pub fn wMm(p: Panel) f64 {
+        return measure.mmOf(p.w);
+    }
+    pub fn hMm(p: Panel) f64 {
+        return measure.mmOf(p.h);
+    }
+    pub fn clearanceMm(p: Panel) f64 {
+        return measure.mmOf(p.clearance);
+    }
 
 
     /// The panel's outline on the worksheet.
     /// Its box, its frame's origin at `origin` (its position,
     /// `Model.posOf`).
     pub fn box(p: Panel, origin: geom.Point) geom.Box {
-        return .{ .x0 = origin.x, .y0 = origin.y, .x1 = origin.x + p.w, .y1 = origin.y + p.h };
+        return .{ .x0 = origin.x, .y0 = origin.y, .x1 = origin.x + p.wMm(), .y1 = origin.y + p.hMm() };
     }
 
     /// Where the panel's ink may go, on the worksheet.
@@ -3573,7 +3600,7 @@ pub const Sheet = struct {
     /// into them; ink inside a panel may not. ISO 5457's drawing-sheet
     /// margins (20 mm on the binding side, 10 mm elsewhere) until the user
     /// sets their own.
-    margins: Sides = .{ .left = 20, .right = 10, .top = 10, .bottom = 10 },
+    margins: Sides = .ofMm(20, 10, 10, 10),
     default_margins: bool = true,
     /// The worksheet's display and entry units; mm until the user picks.
     units: Units = .mm,
@@ -6135,13 +6162,13 @@ pub const Model = struct {
     }
 
     pub fn addPanel(m: *Model, name: []const u8, w: f64, h: f64) Error!usize {
-        return m.placePanel(name, .{ .w = w, .h = h }, .{ .x = 0, .y = 0 });
+        return m.placePanel(name, .{ .w = measure.mm(w), .h = measure.mm(h) }, .{ .x = 0, .y = 0 });
     }
 
     /// Adds a panel on the worksheet: its name, size, origin and whether
     /// the name is the app's choice are taken from `panel`.
     pub fn placePanel(m: *Model, name: []const u8, panel: Panel, origin: geom.Point) Error!usize {
-        if (!(panel.w > 0 and panel.h > 0)) return error.BadSize;
+        if (!(panel.wMm() > 0 and panel.hMm() > 0)) return error.BadSize;
         // It may hang past the sheet's edge (it is flagged), but not lie
         // off it.
         if (!m.gripsSheet(panel.box(origin))) return error.OffSheet;
@@ -6185,8 +6212,9 @@ pub const Model = struct {
 
     /// Sets the worksheet's margins, mm.
     pub fn setMargins(m: *Model, margins: Sides) Error!void {
-        const ok = margins.left >= 0 and margins.right >= 0 and margins.top >= 0 and margins.bottom >= 0;
-        if (!ok or margins.left + margins.right >= m.sheet.w or margins.top + margins.bottom >= m.sheet.h) return error.BadSize;
+        const mg = margins.mm();
+        const ok = mg.left >= 0 and mg.right >= 0 and mg.top >= 0 and mg.bottom >= 0;
+        if (!ok or mg.left + mg.right >= m.sheet.w or mg.top + mg.bottom >= m.sheet.h) return error.BadSize;
         m.sheet.margins = margins;
         m.sheet.default_margins = false;
         m.revision += 1;
@@ -6287,8 +6315,8 @@ pub const Model = struct {
             return;
         }
         if (p.edge != null or p.sketch != .none or p.construction != null) return error.BadSize;
-        p.w = w;
-        p.h = h;
+        p.w = measure.mm(w);
+        p.h = measure.mm(h);
         m.revision += 1;
     }
 
@@ -7550,8 +7578,8 @@ pub const Model = struct {
             .id = m.newId(),
             .default_name = true,
             .space = m.spaces.items[space].id,
-            .w = 1,
-            .h = 1,
+            .w = measure.mm(1),
+            .h = measure.mm(1),
             .sketch = v.sketch,
             .sketch_at = m.posOf(v),
             // The drawing being worked on now, kept when another is chosen.
@@ -7562,8 +7590,8 @@ pub const Model = struct {
         edge_art.id = m.newId();
         try m.setName(p.id, name);
         try m.setPlace(p.id, .{ .x = m.posOf(v).x + edge.min.x, .y = m.posOf(v).y + edge.min.y });
-        p.w = edge.w;
-        p.h = edge.h;
+        p.w = measure.mm(edge.w);
+        p.h = measure.mm(edge.h);
         p.edge = edge_art;
         // What the outermost outline encloses moves onto the panel.
         const outer: geom.Region = .{ .wires = edge.art.shapes[0].outline.wires[0..1] };
@@ -8165,8 +8193,8 @@ pub const Model = struct {
             .id = puid,
             .default_name = true,
             .space = m.spaces.items[space].id,
-            .w = b.width(),
-            .h = b.height(),
+            .w = measure.mm(b.width()),
+            .h = measure.mm(b.height()),
             .margins = .all(2),
             .construction = made.sketch,
             .object = made.object,
@@ -8246,9 +8274,9 @@ pub const Model = struct {
 
     /// How text and tiles round shape `panel` flow round it (see
     /// `Panel.wrap`).
-    pub fn setPanelWrap(m: *Model, panel: usize, wrap: Wrap, clearance: f64) Error!void {
+    pub fn setPanelWrap(m: *Model, panel: usize, wrap: Wrap, clearance: measure.Length) Error!void {
         if (panel >= m.panels.items.len) return error.NoSuchItem;
-        if (!(clearance >= 0)) return error.BadSize;
+        if (!(measure.mmOf(clearance) >= 0)) return error.BadSize;
         m.panels.items[panel].wrap = wrap;
         m.panels.items[panel].clearance = clearance;
         m.revision += 1;
@@ -8260,8 +8288,8 @@ pub const Model = struct {
     /// as it was, so nothing it holds moves.
     fn ownRectOutline(m: *Model, p: *Panel) Error!void {
         if (p.sketch != .none or p.edge != null or p.construction != null or p.space == .none) return;
-        if (!(p.w > 0 and p.h > 0)) return;
-        const made = try m.shapeConstruction(.rect, .{ .x0 = 0, .y0 = 0, .x1 = p.w, .y1 = p.h }, 4);
+        if (!(p.wMm() > 0 and p.hMm() > 0)) return;
+        const made = try m.shapeConstruction(.rect, .{ .x0 = 0, .y0 = 0, .x1 = p.wMm(), .y1 = p.hMm() }, 4);
         p.construction = made.sketch;
         p.object = made.object;
         p.sketch_at = m.posOf(p);
@@ -8280,7 +8308,7 @@ pub const Model = struct {
     pub fn panelOutline(m: *const Model, al: std.mem.Allocator, pi: usize) std.mem.Allocator.Error!geom.Region {
         const p = m.panels.items[pi].*;
         if (p.edge) |e| if (e.shapes.len > 0) return e.shapes[0].outline;
-        return boxOutline(al, .{ .x0 = 0, .y0 = 0, .x1 = p.w, .y1 = p.h });
+        return boxOutline(al, .{ .x0 = 0, .y0 = 0, .x1 = p.wMm(), .y1 = p.hMm() });
     }
 
     /// Panel `pi`'s ink area in its own frame (the owner, 2026-12-02:
@@ -8290,16 +8318,17 @@ pub const Model = struct {
     /// less its margins, exactly. Straight pieces within `tol`.
     pub fn inkRegion(m: *const Model, al: std.mem.Allocator, pi: usize, tol: f64) std.mem.Allocator.Error!geom.Region {
         const p = m.panels.items[pi].*;
-        const local: geom.Box = .{ .x0 = 0, .y0 = 0, .x1 = p.w, .y1 = p.h };
+        const local: geom.Box = .{ .x0 = 0, .y0 = 0, .x1 = p.wMm(), .y1 = p.hMm() };
         const inset = p.margins.inset(local);
         if (p.edge == null or p.edge.?.shapes.len == 0) {
             if (!(inset.width() > 0 and inset.height() > 0)) return .{ .wires = &.{} };
             return boxOutline(al, inset);
         }
         const outer: geom.Region = .{ .wires = p.edge.?.shapes[0].outline.wires[0..1] };
-        const d = @min(@min(p.margins.left, p.margins.right), @min(p.margins.top, p.margins.bottom));
+        const pm = p.margins.mm();
+        const d = @min(@min(pm.left, pm.right), @min(pm.top, pm.bottom));
         var shrunk = try shrinkOutline(al, outer, d, tol);
-        const even = p.margins.left == d and p.margins.right == d and p.margins.top == d and p.margins.bottom == d;
+        const even = pm.left == d and pm.right == d and pm.top == d and pm.bottom == d;
         if (!even and shrunk.wires.len > 0) {
             if (!(inset.width() > 0 and inset.height() > 0)) return .{ .wires = &.{} };
             const kept = geom.boolean.clip(al, &.{shrunk}, try boxOutline(al, inset)) catch return shrunk;
@@ -12166,13 +12195,13 @@ pub const Model = struct {
         for (p.art.items) |*pa| pa.at = .{ .x = pa.at.x + d.x, .y = pa.at.y + d.y };
         for (p.tiles.items) |*pt| pt.at = .{ .x = pt.at.x + d.x, .y = pt.at.y + d.y };
         try m.setPlace(p.id, origin);
-        p.w = edge.w;
-        p.h = edge.h;
+        p.w = measure.mm(edge.w);
+        p.h = measure.mm(edge.h);
         // A shape's sizes as typed, not as solved to the last bit (62, not
         // 62.000000000000014).
         if (p.construction != null) {
-            p.w = cleanMm(p.w);
-            p.h = cleanMm(p.h);
+            p.w = measure.mm(cleanMm(p.wMm()));
+            p.h = measure.mm(cleanMm(p.hMm()));
         { const po = m.posOf(p.*); try m.setPlace(p.id, .{ .x = cleanMm(po.x), .y = cleanMm(po.y) }); }
         }
         // A shape that is its box (a rectangle, level) keeps no edge: its
@@ -12908,7 +12937,7 @@ pub const Model = struct {
         if (panel >= m.panels.items.len) return error.NoSuchItem;
         const p = m.panels.items[panel];
         for (folds) |f| {
-            const len = if (f.upright) p.w else p.h;
+            const len = if (f.upright) p.wMm() else p.hMm();
             if (!(f.gap >= 0) or !(f.at > 0 and f.at < len)) return error.BadSize;
         }
         p.folds = try m.a().dupe(Fold, folds);
@@ -12917,8 +12946,9 @@ pub const Model = struct {
 
     pub fn setPanelMargins(m: *Model, panel: usize, margins: Sides) Error!void {
         const p = m.panels.items[panel];
-        const ok = margins.left >= 0 and margins.right >= 0 and margins.top >= 0 and margins.bottom >= 0;
-        if (!ok or margins.left + margins.right >= p.w or margins.top + margins.bottom >= p.h) return error.BadSize;
+        const mg = margins.mm();
+        const ok = mg.left >= 0 and mg.right >= 0 and mg.top >= 0 and mg.bottom >= 0;
+        if (!ok or mg.left + mg.right >= p.wMm() or mg.top + mg.bottom >= p.hMm()) return error.BadSize;
         p.margins = margins;
         p.default_margins = false;
         m.revision += 1;
@@ -12964,11 +12994,11 @@ pub const Model = struct {
         if (!m.has_sheet) return origin;
         const p = m.panels.items[panel].*;
         const s = m.sheet;
-        const gx = @min(panel_grip, p.w);
-        const gy = @min(panel_grip, p.h);
+        const gx = @min(panel_grip, p.wMm());
+        const gy = @min(panel_grip, p.hMm());
         return .{
-            .x = std.math.clamp(origin.x, gx - p.w, s.w - gx),
-            .y = std.math.clamp(origin.y, gy - p.h, s.h - gy),
+            .x = std.math.clamp(origin.x, gx - p.wMm(), s.w - gx),
+            .y = std.math.clamp(origin.y, gy - p.hMm(), s.h - gy),
         };
     }
 
@@ -17221,7 +17251,7 @@ pub const Model = struct {
             try tracks.append(sa, .{
                 .id = tid,
                 .name = try sa.dupe(u8, tname),
-                .place = .{ .inset = .{ .left = b.x0 - area.x0, .right = area.x1 - b.x1, .bottom = b.y0 - area.y0, .top = area.y1 - b.y1 } },
+                .place = .{ .inset = .{ .left = measure.mm(b.x0 - area.x0), .right = measure.mm(area.x1 - b.x1), .bottom = measure.mm(b.y0 - area.y0), .top = measure.mm(area.y1 - b.y1) } },
                 .style = r.style orelse .none,
                 .alignment = r.alignment,
             });
@@ -17454,7 +17484,7 @@ pub const Model = struct {
         const ii = m.imageFileIndex(image);
         const aspect: f64 = if (ii) |k| @as(f64, @floatFromInt(@max(m.image_files.items[k].px_w, 1))) / @as(f64, @floatFromInt(@max(m.image_files.items[k].px_h, 1))) else 1;
         // The window as the piece less `inset`, held to the outline's corners.
-        const win: geom.Box = .{ .x0 = inset.left, .y0 = inset.bottom, .x1 = face.size.x - inset.right, .y1 = face.size.y - inset.top };
+        const win: geom.Box = .{ .x0 = inset.mm().left, .y0 = inset.mm().bottom, .x1 = face.size.x - inset.mm().right, .y1 = face.size.y - inset.mm().top };
         const obj = lib.addPicture(sk, al, win, aspect, fit) catch |err| return libraryError(err);
         try sk.picture_links.append(al, .{ .group = obj, .name = try al.dupe(u8, name), .image = @intFromEnum(image) });
         const p0 = lib.pictureFirst(sk, obj).?;
@@ -17488,7 +17518,7 @@ pub const Model = struct {
         const face = try m.prototypeFace(id);
         const al = m.a();
         const sk = &m.sketches.items[face.si].sketch;
-        const box: geom.Box = .{ .x0 = inset.left, .y0 = inset.bottom, .x1 = face.size.x - inset.right, .y1 = face.size.y - inset.top };
+        const box: geom.Box = .{ .x0 = inset.mm().left, .y0 = inset.mm().bottom, .x1 = face.size.x - inset.mm().right, .y1 = face.size.y - inset.mm().top };
         const obj = lib.addRect(sk, al, .corners, box, false) catch |err| return libraryError(err);
         const r0 = (sk.groups.get(obj) catch return error.NoSuchItem).geometry.items[0];
         try m.holdToOutline(sk, face.outline, r0, box);
@@ -17530,7 +17560,7 @@ pub const Model = struct {
         var nb: [128]u8 = undefined;
         const made = pr.sketch == null;
         const si = if (pr.sketch) |ps| m.sketchIndex(ps.from) orelse return error.NoSuchItem else blk: {
-            const b = pr.body_inset;
+            const b = pr.body_inset.mm();
             const si = try m.addSketchSpace(std.fmt.bufPrint(&nb, "{s} face", .{m.nameOf(pr)}) catch "Face");
             const sk = &m.sketches.items[si].sketch;
             var vb: [32]u8 = undefined;
@@ -17752,10 +17782,10 @@ test "panels may hang off the sheet, flagged, but keep a grip on it; a smaller s
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     // A2 landscape is 594 wide: a 700 mm panel hangs off, but is placed.
-    const big = try m.placePanel("big", .{ .w = 700, .h = 100 }, .{ .x = 0, .y = 0 });
+    const big = try m.placePanel("big", .{ .w = measure.mm(700), .h = measure.mm(100) }, .{ .x = 0, .y = 0 });
     try std.testing.expect(!m.compliant(big));
-    try std.testing.expectError(error.OffSheet, m.placePanel("away", .{ .w = 50, .h = 50 }, .{ .x = 600, .y = 10 }));
-    const p = try m.placePanel("P", .{ .w = 150, .h = 100 }, .{ .x = 400, .y = 10 });
+    try std.testing.expectError(error.OffSheet, m.placePanel("away", .{ .w = measure.mm(50), .h = measure.mm(50) }, .{ .x = 600, .y = 10 }));
+    const p = try m.placePanel("P", .{ .w = measure.mm(150), .h = measure.mm(100) }, .{ .x = 400, .y = 10 });
     // Past the right edge: allowed, and flagged.
     try m.movePanel(p, .{ .x = 500, .y = 10 });
     try std.testing.expect(!m.compliant(p));
@@ -17777,8 +17807,8 @@ test "panels may hang off the sheet, flagged, but keep a grip on it; a smaller s
 test "removing a panel removes its tiles and frees their designators" {
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
-    _ = try m.placePanel("A", .{ .w = 50, .h = 50 }, .{ .x = 0, .y = 0 });
-    const b = try m.placePanel("B", .{ .w = 50, .h = 50 }, .{ .x = 100, .y = 0 });
+    _ = try m.placePanel("A", .{ .w = measure.mm(50), .h = measure.mm(50) }, .{ .x = 0, .y = 0 });
+    const b = try m.placePanel("B", .{ .w = measure.mm(50), .h = measure.mm(50) }, .{ .x = 100, .y = 0 });
     const r = try m.addRegion(.{ .panel = b }, "row", .{ .w = 2, .h = 1, .pitch = 19.05 }, .{ .x = 0, .y = 50 });
     try m.place(.{ .panel = b }, r, null, .{ .what = .{ .tile = try m.addTile(.{ .designator = "K1" }) } });
     m.removePanel(0);
@@ -18037,7 +18067,7 @@ test "a canvas: units chosen up front, no sheet; it holds containers, never cont
     try std.testing.expectEqual(Member{ .region = .{ .parent = c, .index = r } }, m.locate(m.regionsIn(c)[r].id).?);
     try std.testing.expectEqual(ci, m.spaceOfId(m.regionsIn(c)[r].id).?);
     // A panel too can go anywhere: there is no sheet to keep to.
-    const p = try m.placePanel("Part", .{ .w = 50, .h = 20 }, .{ .x = 5000, .y = -5000 });
+    const p = try m.placePanel("Part", .{ .w = measure.mm(50), .h = measure.mm(20) }, .{ .x = 5000, .y = -5000 });
     try std.testing.expect(m.compliant(p));
     m.setCanvasUnits(.mm);
     try std.testing.expectEqual(Units.mm, m.units);
@@ -18050,7 +18080,7 @@ test "frames are spaces: moving keeps coordinates and IDs, and arrives as one gr
     const c: Parent = .{ .space = try m.startCanvas(.mm) };
     // On the canvas: a panel holding line art, and a track set straight
     // on the canvas.
-    const p = try m.placePanel("Front", .{ .w = 50, .h = 30 }, .{ .x = 10, .y = 10 });
+    const p = try m.placePanel("Front", .{ .w = measure.mm(50), .h = measure.mm(30) }, .{ .x = 10, .y = 10 });
     _ = try testDot(&m, p, "Dot", .{ .x = 5, .y = 8 });
     const key = try m.addPrototype("key", .{ .unit = 10 });
     const r = try m.addTracks(c, .{ .name = "keys", .origin = .{ .x = 100, .y = 50 }, .prototype = key, .count = 1, .length = 3, .pitch = 10 });
@@ -18139,7 +18169,7 @@ test "releasing a panel sets its content layouts on its workspace; one holding l
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     const c: Parent = .{ .space = try m.startCanvas(.mm) };
-    const p = try m.placePanel("Front", .{ .w = 100, .h = 60 }, .{ .x = 10, .y = 10 });
+    const p = try m.placePanel("Front", .{ .w = measure.mm(100), .h = measure.mm(60) }, .{ .x = 10, .y = 10 });
     const key = try m.addPrototype("key", .{ .unit = 10 });
     _ = try m.addTracks(.{ .panel = p }, .{ .name = "keys", .origin = .{ .x = 30, .y = 40 }, .prototype = key, .count = 1, .length = 3, .pitch = 10 });
     const g = try m.makeGroup(&.{m.panels.items[p].id}, "g");
@@ -18150,7 +18180,7 @@ test "releasing a panel sets its content layouts on its workspace; one holding l
     try std.testing.expectEqual(1, m.regionsIn(c).len);
     try std.testing.expectEqual(40, m.posOf(m.regionsIn(c)[0]).x);
     try std.testing.expectEqual(null, m.group(g));
-    const q = try m.placePanel("Back", .{ .w = 100, .h = 60 }, .{ .x = 0, .y = 0 });
+    const q = try m.placePanel("Back", .{ .w = measure.mm(100), .h = measure.mm(60) }, .{ .x = 0, .y = 0 });
     _ = try testDot(&m, q, "Dot", .{ .x = 5, .y = 5 });
     try std.testing.expectError(error.NoRoom, m.releasePanel(q));
 }
@@ -18210,7 +18240,7 @@ test "layers: a background image under a panel, and blending on an engrave layer
     try std.testing.expectEqual(50, image.h);
     try std.testing.expectApproxEqAbs(101.6, image.dpi(), 1e-9);
     // A panel on the base layer, above it.
-    const p = try m.placePanel("Front", .{ .w = 60, .h = 30 }, .{ .x = 10, .y = 10 });
+    const p = try m.placePanel("Front", .{ .w = measure.mm(60), .h = measure.mm(30) }, .{ .x = 10, .y = 10 });
     try std.testing.expectEqual(1, m.spaces.items[0].layerIndex(m.panelLayer(p)).?);
     // The image prints under 150 dpi: flagged. Blending on a print layer
     // is not.
@@ -18351,7 +18381,7 @@ test "a panel made from an enclosed sketch: cut by nesting, following its sketch
     const p = m.panels.items[pi].*;
     try std.testing.expectEqual(@as(usize, 0), m.spaces.items[0].sketch_views.items.len);
     try std.testing.expectApproxEqAbs(@as(f64, 10), m.posOf(p).x, 1e-9);
-    try std.testing.expectApproxEqAbs(@as(f64, 40), p.w, 1e-9);
+    try std.testing.expectApproxEqAbs(@as(f64, 40), p.wMm(), 1e-9);
     // Outline, hole, island: even-odd, the outline first.
     const edge = p.edge.?.shapes[0].outline;
     try std.testing.expectEqual(@as(usize, 3), edge.wires.len);
@@ -18861,7 +18891,7 @@ test "a panel sized and a track moved and sized by typing, each undoable" {
     defer m.deinit();
     const p = try m.addPanel("P", 100, 50);
     try m.setPanelSize(p, 448.63, 143.83);
-    try std.testing.expectEqual(448.63, m.panels.items[p].w);
+    try std.testing.expectEqual(448.63, m.panels.items[p].wMm());
     try std.testing.expectError(error.BadSize, m.setPanelSize(p, 0, 10));
     const st = try m.addStyle("s", .{});
     const r = try m.addTracks(.{ .panel = p }, .{ .name = "keys", .origin = .{ .x = 3, .y = 4 }, .style = st, .count = 2, .length = 10, .pitch = 5 });
@@ -18917,11 +18947,11 @@ test "shaped containers: drawn on a canvas, sized by parameters, promoted; a pla
     const c = try m.addShape(ci, .none, .circle, .{ .x0 = 10, .y0 = 10, .x1 = 50, .y1 = 50 }, 0);
     const cp = m.panels.items[c].*;
     try std.testing.expect(!cp.promoted and cp.edge != null and cp.construction != null);
-    try std.testing.expectApproxEqAbs(@as(f64, 40), cp.w, 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f64, 40), cp.wMm(), 1e-6);
     try std.testing.expectApproxEqAbs(@as(f64, 10), m.posOf(cp).x, 1e-6);
     // Its radius set: centred where it was.
     try m.setShapeParam(c, "r", 10);
-    try std.testing.expectApproxEqAbs(@as(f64, 20), m.panels.items[c].w, 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f64, 20), m.panels.items[c].wMm(), 1e-6);
     try std.testing.expectApproxEqAbs(@as(f64, 20), m.posOf(m.panels.items[c]).x, 1e-6);
     // Its ink area: the circle moved in by its margins (2 mm): 16 across.
     var scratch: std.heap.ArenaAllocator = .init(std.testing.allocator);
@@ -18936,10 +18966,10 @@ test "shaped containers: drawn on a canvas, sized by parameters, promoted; a pla
     try std.testing.expectEqualStrings("Panel1", m.nameOf(m.panels.items[c]));
     // A plain w x h panel: a promoted rectangle, its box its outline (no
     // edge); its width a parameter, grown from its bottom-left corner.
-    const p = try m.placePanel("Plate", .{ .w = 60, .h = 30 }, .{ .x = 100, .y = 0 });
+    const p = try m.placePanel("Plate", .{ .w = measure.mm(60), .h = measure.mm(30) }, .{ .x = 100, .y = 0 });
     try std.testing.expect(m.panels.items[p].construction != null and m.panels.items[p].edge == null);
     try m.setPanelSize(p, 80, 30);
-    try std.testing.expectEqual(@as(f64, 80), m.panels.items[p].w);
+    try std.testing.expectEqual(@as(f64, 80), m.panels.items[p].wMm());
     try std.testing.expectEqual(@as(f64, 100), m.posOf(m.panels.items[p]).x);
     try std.testing.expect(m.panels.items[p].edge == null);
     // Moved, its construction goes with it.
@@ -19058,7 +19088,7 @@ test "a sketch in its own space: made there, then inserted on the canvas as a pa
     _ = try m.editSketch(si, .{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 10 } });
     const p = try m.insertSketchPanel(0, si, .{ .x = 50, .y = 50 });
     try std.testing.expectEqual(m.spaces.items[0].id, m.panels.items[p].space);
-    try std.testing.expectApproxEqAbs(20, m.panels.items[p].w, 1e-6);
+    try std.testing.expectApproxEqAbs(20, m.panels.items[p].wMm(), 1e-6);
     // Its own space keeps its view.
     try std.testing.expectEqual(1, m.spaces.items[home].sketch_views.items.len);
 }
@@ -19741,7 +19771,7 @@ test "a parameter linked to a sheet's cell: applied, again when the cell changes
 test "line art turns about its centre, or a point chosen, its drawing kept when the pivot moves" {
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
-    const p = try m.placePanel("A", .{ .w = 50, .h = 50 }, .{ .x = 0, .y = 0 });
+    const p = try m.placePanel("A", .{ .w = measure.mm(50), .h = measure.mm(50) }, .{ .x = 0, .y = 0 });
     const i = try m.addArt(p, .{ .name = "art", .at = .{ .x = 10, .y = 5 }, .shapes = &.{} });
     try m.setArtTransform(p, i, .{ .rotate = 0.7, .skew_x = 0.2 });
     const q: geom.Point = .{ .x = 3, .y = -2 };
@@ -20385,8 +20415,8 @@ test "fallback extents: a reference plane seen from above, a group by its member
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     _ = try m.startCanvas(.mm);
-    const p = try m.placePanel("A", .{ .w = 30, .h = 40 }, .{ .x = 10, .y = 20 });
-    const q = try m.placePanel("B", .{ .w = 10, .h = 10 }, .{ .x = 50, .y = 0 });
+    const p = try m.placePanel("A", .{ .w = measure.mm(30), .h = measure.mm(40) }, .{ .x = 10, .y = 20 });
+    const q = try m.placePanel("B", .{ .w = measure.mm(10), .h = measure.mm(10) }, .{ .x = 50, .y = 0 });
     const g = try m.makeGroup(&.{ m.panels.items[p].id, m.panels.items[q].id }, "G");
     _ = try m.addRefPlane(0, .{ .origin = .{ 100, 100, 0 }, .size = 20 });
     _ = try m.giveIds();

@@ -1704,19 +1704,19 @@ test "a measurement keeps its own unit: typed with one, picked from its pop-up, 
     const key = try std.fmt.bufPrint(&buf, "{d}/panel.shape.w", .{@backingInt(m.panels.items[pi].id)});
     // Typed in inches: the value converted, inches its unit now.
     try r.field("panel.shape.w", "2in");
-    try t.expectApproxEqAbs(50.8, m.panels.items[pi].w, 1e-9);
+    try t.expectApproxEqAbs(50.8, m.panels.items[pi].wMm(), 1e-9);
     try t.expectEqual(layout.units.Unit.in, m.measureUnit(key).?);
     // A bare number is in its unit.
     try r.field("panel.shape.w", "3");
-    try t.expectApproxEqAbs(76.2, m.panels.items[pi].w, 1e-9);
+    try t.expectApproxEqAbs(76.2, m.panels.items[pi].wMm(), 1e-9);
     // Picked from the pop-up: shown in points, the value unchanged.
     try r.choose("panel.shape.w:unit", "pt");
     try t.expectEqual(layout.units.Unit.pt, m.measureUnit(key).?);
-    try t.expectApproxEqAbs(76.2, m.panels.items[pi].w, 1e-9);
+    try t.expectApproxEqAbs(76.2, m.panels.items[pi].wMm(), 1e-9);
     try r.field("panel.shape.w", "+36");
-    try t.expectApproxEqAbs(76.2 + 12.7, m.panels.items[pi].w, 1e-9);
+    try t.expectApproxEqAbs(76.2 + 12.7, m.panels.items[pi].wMm(), 1e-9);
     try r.field("panel.shape.w", "50%");
-    try t.expectApproxEqAbs((76.2 + 12.7) / 2.0, m.panels.items[pi].w, 1e-9);
+    try t.expectApproxEqAbs((76.2 + 12.7) / 2.0, m.panels.items[pi].wMm(), 1e-9);
     // Its height keeps the label's unit.
     var hb: [64]u8 = undefined;
     try t.expect(m.measureUnit(try std.fmt.bufPrint(&hb, "{d}/panel.shape.h", .{@backingInt(m.panels.items[pi].id)})) == null);
@@ -1733,12 +1733,12 @@ test "a field given what it cannot take, or left by Esc, goes back to how it was
     try drawPanel(&r, try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
     try r.click("tree/Untitled/Canvas, mm/Panel1");
     const pi = panelNamed("Panel1").?;
-    const w = api.model().panels.items[pi].w;
+    const w = api.model().panels.items[pi].wMm();
     // Not a number: refused, the width as it was.
     try typeInto(&r, "panel.shape.w", "wide");
     api.leaveField();
     try r.frames(3);
-    try std.testing.expectEqual(w, api.model().panels.items[pi].w);
+    try std.testing.expectEqual(w, api.model().panels.items[pi].wMm());
     // Esc: back, nothing changed.
     try typeInto(&r, "panel.shape.w", "120");
     try r.key(.escape, .none);
@@ -1746,7 +1746,7 @@ test "a field given what it cannot take, or left by Esc, goes back to how it was
     // Left after Esc: still nothing to take.
     api.leaveField();
     try r.frames(3);
-    try std.testing.expectEqual(w, api.model().panels.items[pi].w);
+    try std.testing.expectEqual(w, api.model().panels.items[pi].wMm());
     // An empty name is not a name.
     try typeInto(&r, "panel.name", "");
     try dvui.testing.pressKey(.backspace, .none);

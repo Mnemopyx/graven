@@ -335,7 +335,7 @@ fn extentIn(fab: model.Fab, l: model.FabLayer, lo: f64, hi: f64, nest: u32) [2]f
 pub fn edgeOf(a: Allocator, m: *const model.Model, panel: usize, placed: *const place.Placed) !geom.Region {
     if (placed.edge) |e| return e;
     const p = m.panels.items[panel].*;
-    const shapes = try art.primitive(a, "edge", .{ .rect = .{ .w = p.w, .h = p.h } }, .{});
+    const shapes = try art.primitive(a, "edge", .{ .rect = .{ .w = p.wMm(), .h = p.hMm() } }, .{});
     return shapes[0].outline;
 }
 
@@ -440,7 +440,7 @@ test "a plate's stack: base, holes through, an inlaid legend; heights from its s
     defer m.deinit();
     _ = try m.startCanvas(.mm);
     const style = try m.addStyle("Legend", .{ .cap_height = 2 });
-    const plate = try m.placePanel("Plate", .{ .space = m.spaces.items[0].id, .w = 40, .h = 20 }, .{ .x = 0, .y = 0 });
+    const plate = try m.placePanel("Plate", .{ .space = m.spaces.items[0].id, .w = model.measure.mm(40), .h = model.measure.mm(20) }, .{ .x = 0, .y = 0 });
     const key = try m.addPrototype("Key", .{});
     const legend = try m.addPrototype("Legend", .{ .tracks = &.{.{ .name = "f", .style = style, .alignment = .centre }} });
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 8 }, .{ .cols = 2, .rows = 1, .pitch_x = 20, .pitch_y = 10 });
@@ -512,7 +512,7 @@ test "line art's ink and fills are sources: edges stroked exactly, fills as fill
     var m: model.Model = .init(gpa);
     defer m.deinit();
     _ = try m.startCanvas(.mm);
-    const plate = try m.placePanel("Plate", .{ .space = m.spaces.items[0].id, .w = 40, .h = 20 }, .{ .x = 0, .y = 0 });
+    const plate = try m.placePanel("Plate", .{ .space = m.spaces.items[0].id, .w = model.measure.mm(40), .h = model.measure.mm(20) }, .{ .x = 0, .y = 0 });
     var shape_arena: std.heap.ArenaAllocator = .init(gpa);
     defer shape_arena.deinit();
     const square = try art.primitive(shape_arena.allocator(), "square", .{ .rect = .{ .w = 10, .h = 10 } }, .{});

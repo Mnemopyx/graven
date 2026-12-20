@@ -219,10 +219,10 @@ const handlers_prototype = [_]app.ButtonHandler{
             // Round the panel, 5 mm in, an eighth of its smaller side
             // deep; its pieces the document's first prototype.
             const inset = 5.0;
-            const w = panel.w - 2 * inset;
-            const h = panel.h - 2 * inset;
+            const w = panel.wMm() - 2 * inset;
+            const h = panel.hMm() - 2 * inset;
             const proto: ?layout.model.PrototypeId = if (doc.state.model.prototypes.items.len > 0) doc.state.model.prototypes.items[0].id else null;
-            const ri = app.act(.addClosedTrack, .{ Parent{ .panel = pi }, "Ring", geom.Point{ .x = inset, .y = panel.h - inset }, w, h, proto, layout.model.Ring{ .depth = @min(w, h) / 8 } }) catch {
+            const ri = app.act(.addClosedTrack, .{ Parent{ .panel = pi }, "Ring", geom.Point{ .x = inset, .y = panel.hMm() - inset }, w, h, proto, layout.model.Ring{ .depth = @min(w, h) / 8 } }) catch {
                 app.tell("The panel is too small for a closed track. ");
                 return;
             };
@@ -245,11 +245,11 @@ const handlers_prototype = [_]app.ButtonHandler{
             } else false) : (k += 1) name = std.fmt.bufPrint(&nb, "Table {d}", .{k}) catch return;
             // Over the lower half of its face, two columns (the second
             // 15 mm), three rows, in its first track's style.
-            const b = p.body_inset;
-            const fi = p.face_inset;
+            const b = p.body_inset.mm();
+            const fi = p.face_inset.mm();
             const ph = (p.unit orelse 19.05) * p.smallest(.row, .across);
             const top = b.top + fi.top + ph / 2;
-            const inset: layout.model.Sides = .{ .left = b.left + fi.left + 2, .right = b.right + fi.right + 2, .top = top, .bottom = b.bottom + fi.bottom + 2 };
+            const inset: layout.model.Sides = .ofMm(b.left + fi.left + 2, b.right + fi.right + 2, top, b.bottom + fi.bottom + 2);
             const style = if (p.tracks.len > 0) p.tracks[0].style else if (doc.state.model.styles.items.len > 0) doc.state.model.styles.items[0].id else layout.model.StyleId.none;
             _ = app.act(.addPrototypeTable, .{ id, name, inset, @as([]const layout.model.TableColumn, &.{ .{}, .{ .width = 15 } }), @as(u32, 3), style, @as([]const []const u8, &.{}), browser_pane.tablePen() }) catch {
                 app.tell("A table cannot be added here. ");
@@ -316,12 +316,12 @@ const handlers_prototype = [_]app.ButtonHandler{
             const p = doc.state.model.proto(id).*;
             // A band across the top of its face, a fifth of its height, in
             // its first colour slot (or a new one, "band").
-            const b = p.body_inset;
-            const fi = p.face_inset;
+            const b = p.body_inset.mm();
+            const fi = p.face_inset.mm();
             const ph = (p.unit orelse 19.05) * p.smallest(.row, .across);
             const slot = if (p.colours.len > 0) p.colours[0].name else "band";
             const top = b.top + fi.top;
-            const inset: layout.model.Sides = .{ .left = b.left + fi.left, .right = b.right + fi.right, .top = top, .bottom = ph - top - ph / 5 };
+            const inset: layout.model.Sides = .ofMm(b.left + fi.left, b.right + fi.right, top, ph - top - ph / 5);
             app.act(.addColourArea, .{ id, slot, inset }) catch |err| {
                 app.tell(switch (err) {
                     error.NoSuchItem => "Its sketch has no rectangle to hold the area to: draw its outline as a rectangle first. ",
@@ -342,9 +342,9 @@ const handlers_prototype = [_]app.ButtonHandler{
             };
             const p = doc.state.model.proto(id).*;
             // Its window the face; the first image the document keeps.
-            const b = p.body_inset;
-            const fi = p.face_inset;
-            const inset: layout.model.Sides = .{ .left = b.left + fi.left, .right = b.right + fi.right, .top = b.top + fi.top, .bottom = b.bottom + fi.bottom };
+            const b = p.body_inset.mm();
+            const fi = p.face_inset.mm();
+            const inset: layout.model.Sides = .ofMm(b.left + fi.left, b.right + fi.right, b.top + fi.top, b.bottom + fi.bottom);
             const image: layout.model.ObjectId = if (doc.state.model.image_files.items.len > 0) doc.state.model.image_files.items[0].id else .none;
             var nb: [32]u8 = undefined;
             var name: []const u8 = "art";

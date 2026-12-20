@@ -2520,7 +2520,7 @@ pub fn panelOrigin(pi: usize) geom.Point {
         // Its origin on the grid when snapping; else wherever it is taken.
         // Or its edges and centre on another object's or a line.
         const p = doc.state.model.panels.items[pi].*;
-        const sh = canvas_snap.snapMove(.{ .x0 = o.x, .y0 = o.y, .x1 = o.x + p.w, .y1 = o.y + p.h }, mv.at.x - mv.start.x, mv.at.y - mv.start.y, 0, 0, &.{p.id});
+        const sh = canvas_snap.snapMove(.{ .x0 = o.x, .y0 = o.y, .x1 = o.x + p.wMm(), .y1 = o.y + p.hMm() }, mv.at.x - mv.start.x, mv.at.y - mv.start.y, 0, 0, &.{p.id});
         const sx = sh.x;
         const sy = sh.y;
         return doc.state.model.clampOnSheet(pi, .{ .x = o.x + sx, .y = o.y + sy });
@@ -2531,7 +2531,7 @@ pub fn panelOrigin(pi: usize) geom.Point {
 pub fn panelBox(pi: usize) geom.Box {
     const p = doc.state.model.panels.items[pi].*;
     const o = panelOrigin(pi);
-    return .{ .x0 = o.x, .y0 = o.y, .x1 = o.x + p.w, .y1 = o.y + p.h };
+    return .{ .x0 = o.x, .y0 = o.y, .x1 = o.x + p.wMm(), .y1 = o.y + p.hMm() };
 }
 
 /// Whether the document named on the command line has been opened.
@@ -12606,11 +12606,11 @@ fn worksheetProperties() !void {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 61 + i });
         defer row.deinit();
         propName(side[0]);
-        if (accepted.numberField(@src(), f64, @field(m, side[1]), 0, 1000, .{
+        if (accepted.numberField(@src(), f64, layout.model.measure.mmOf(@field(m, side[1])), 0, 1000, .{
             .expand = .horizontal,
             .font = styled(.theme(.body), sheet.default_margins),
         })) |v| {
-            @field(m, side[1]) = v;
+            @field(m, side[1]) = layout.model.measure.mm(v);
             changed = true;
         }
     }
@@ -12635,7 +12635,7 @@ fn panelMargins(pi: usize) !void {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 11 + i });
         defer row.deinit();
         propName(side[0]);
-        if (accepted.numberField(@src(), f64, @field(m, side[1]), 0, 1000, .{
+        if (accepted.lengthField(@src(), @field(m, side[1]), 0, 1000, .{
             .expand = .horizontal,
             .font = styled(.theme(.body), panel.default_margins),
             .id_extra = pi,
@@ -12722,8 +12722,8 @@ fn shapedContainerProperties(pi: usize) void {
         actionButton(@src(), "tool.promote-to-panel", null, 0, .{ .expand = .horizontal, .id_extra = 51 });
     next_element = "panel.shape.wrap";
     if (choiceRow(comptime elements.get("panel.shape.wrap").label, &wrap_names, @backingInt(panel.wrap), 52)) |w| act(.setPanelWrap, .{ pi, @as(layout.model.Wrap, @fromBackingInt(@intCast(w))), panel.clearance }) catch {};
-    if (panel.wrap != .none) if (canvas_grids.numberProp(asElement("panel.shape.clearance"), panel.clearance, 0, 1000, 53)) |v| {
-        if (v != panel.clearance) actM(mergeKey(.{ "shape clearance", pi }), .setPanelWrap, .{ pi, panel.wrap, v }) catch {};
+    if (panel.wrap != .none) if (canvas_grids.measureProp(asElement("panel.shape.clearance"), panel.clearance, 0, 1000, 53)) |v| {
+        if (!std.meta.eql(v, panel.clearance)) actM(mergeKey(.{ "shape clearance", pi }), .setPanelWrap, .{ pi, panel.wrap, v }) catch {};
     };
 }
 
@@ -12808,9 +12808,9 @@ fn properties() !void {
             };
             // A shape's size is its parameters' (below).
             if (panel.edge == null and panel.sketch == .none and panel.construction == null) {
-                if (canvas_grids.numberProp("Width, mm", panel.w, 0.01, 100000, 3)) |v| actM(mergeKey(.{ "panel size", pi }), .setPanelSize, .{ pi, v, panel.h }) catch {};
-                if (canvas_grids.numberProp("Height, mm", panel.h, 0.01, 100000, 12)) |v| actM(mergeKey(.{ "panel size", pi }), .setPanelSize, .{ pi, panel.w, v }) catch {};
-            } else if (panel.construction == null) propText("Size", "{d:.2} × {d:.2} mm", .{ panel.w, panel.h }, 3);
+                if (canvas_grids.numberProp("Width, mm", panel.wMm(), 0.01, 100000, 3)) |v| actM(mergeKey(.{ "panel size", pi }), .setPanelSize, .{ pi, v, panel.hMm() }) catch {};
+                if (canvas_grids.numberProp("Height, mm", panel.hMm(), 0.01, 100000, 12)) |v| actM(mergeKey(.{ "panel size", pi }), .setPanelSize, .{ pi, panel.wMm(), v }) catch {};
+            } else if (panel.construction == null) propText("Size", "{d:.2} × {d:.2} mm", .{ panel.wMm(), panel.hMm() }, 3);
             propText("Content layouts", "{d}", .{panel.regions.items.len}, 4);
             if (panel.regions.items.len > 0) {
                 // Its keys named in order: its tracks in turn, each flow's
@@ -13304,8 +13304,8 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
             }
         }
         inline for (.{ .{ "Margin left, mm", "left" }, .{ "Margin right, mm", "right" }, .{ "Margin top, mm", "top" }, .{ "Margin bottom, mm", "bottom" } }, 0..) |side, i| {
-            if (canvas_grids.numberProp(side[0], @field(tt.place.inset, side[1]), 0, 1000, n + 4 + i)) |v| {
-                @field(next.place.inset, side[1]) = v;
+            if (canvas_grids.numberProp(side[0], layout.model.measure.mmOf(@field(tt.place.inset, side[1])), 0, 1000, n + 4 + i)) |v| {
+                @field(next.place.inset, side[1]) = layout.model.measure.mm(v);
                 changed = true;
             }
         }
@@ -14365,8 +14365,8 @@ fn sidesEditor(name: []const u8, sides: layout.model.Sides, n: usize) ?layout.mo
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n * 8 + i });
         defer row.deinit();
         propName(std.fmt.bufPrint(&label_buf[i], "{s} {s}, mm", .{ name, side }) catch name);
-        if (accepted.numberField(@src(), f64, @field(s, side), 0, 100, .{ .expand = .horizontal, .id_extra = n * 8 + i })) |v| {
-            @field(s, side) = v;
+        if (accepted.numberField(@src(), f64, layout.model.measure.mmOf(@field(s, side)), 0, 100, .{ .expand = .horizontal, .id_extra = n * 8 + i })) |v| {
+            @field(s, side) = layout.model.measure.mm(v);
             changed = true;
         }
     }
@@ -15327,7 +15327,7 @@ pub fn refreshProblems() void {
                 const fi: usize = @intFromFloat(iss.amount);
                 if (fi >= panel.folds.len) continue;
                 var areas: std.ArrayList(ProblemArea) = .empty;
-                areas.append(a, .{ .parent = w.parent, .box = sheet_view.onSheet(w.parent, iss.box orelse panel.folds[fi].band(panel.w, panel.h)) }) catch {};
+                areas.append(a, .{ .parent = w.parent, .box = sheet_view.onSheet(w.parent, iss.box orelse panel.folds[fi].band(panel.wMm(), panel.hMm())) }) catch {};
                 const what = if (iss.tile) |t| doc.state.model.tileConst(t).designator else "a text";
                 const text = std.fmt.allocPrint(a, "Text of {s} on panel “{s}” lies in a fold's hinge gap: on a folding board it falls on the crease.", .{ what, doc.state.model.nameOf(panel) }) catch continue;
                 const subject: u128 = if (iss.tile) |t| @backingInt(t) else (iss.region orelse 0) + (1 << 40);
@@ -16133,7 +16133,7 @@ pub fn guideSpaceDraw(area: dvui.Rect.Physical, space: usize) void {
         .press => {},
         .pick => {
             const lo = doc.state.view.toPx(area, .{ .x = o.x, .y = o.y });
-            const hi = doc.state.view.toPx(area, .{ .x = o.x + pn.w, .y = o.y + pn.h });
+            const hi = doc.state.view.toPx(area, .{ .x = o.x + pn.wMm(), .y = o.y + pn.hMm() });
             const r: dvui.Rect.Physical = .{ .x = @min(lo.x, hi.x), .y = @min(lo.y, hi.y), .w = @abs(hi.x - lo.x), .h = @abs(hi.y - lo.y) };
             r.outsetAll(6 * ns).stroke(.all(8 * ns), .{ .thickness = 3 * ns, .color = .{ .color = colors.accent.opacity(beat_pulse) } });
             guide_anchor = .{ .x = r.x, .y = r.y, .w = r.w, .h = 0 };

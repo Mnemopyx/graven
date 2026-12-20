@@ -202,8 +202,8 @@ pub fn loadDeckSample() void {
         .body_inset = .all(1.5),
         .face_inset = .all(4),
         .tracks = &.{
-            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .bottom = 66 } } },
-            .{ .name = "value", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 66 } } },
+            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .bottom = layout.model.measure.mm(66) } } },
+            .{ .name = "value", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = layout.model.measure.mm(66) } } },
         },
     }}) catch return;
     // Their art (the placeholder terrains): a picture slot named "art" on
@@ -218,7 +218,7 @@ pub fn loadDeckSample() void {
         };
     }
     const space_before = doc.state.model.spaces.items.len;
-    if (first_image != .none) _ = app.act(.addPictureSlot, .{ card, "art", first_image, layout.model.Sides{ .left = 5.5, .right = 5.5, .top = 17.5, .bottom = 17.5 }, skl.library.Fit.cover }) catch {};
+    if (first_image != .none) _ = app.act(.addPictureSlot, .{ card, "art", first_image, layout.model.Sides{ .left = layout.model.measure.mm(5.5), .right = layout.model.measure.mm(5.5), .top = layout.model.measure.mm(17.5), .bottom = layout.model.measure.mm(17.5) }, skl.library.Fit.cover }) catch {};
     // The card's face sketch has a space of its own: the canvas stays shown.
     if (doc.state.model.spaces.items.len > space_before) doc.state.context = .{ .space = 0 };
     const id = sheet_view.startBuildSheet(card, 4) orelse return;
@@ -276,14 +276,14 @@ pub fn loadDeedsSample() void {
         .face_inset = .all(4),
         .colours = band,
         .tracks = &.{
-            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .bottom = 66 } }, .colour_slot = "ink" },
+            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .bottom = layout.model.measure.mm(66) } }, .colour_slot = "ink" },
         },
     }}) catch return;
     // Its rents as a table (plan 4): a label on every deed, each value
     // from the deed's row of the sheet by its cell's name.
     const rent_names = [_][]const u8{ "", "rent", "", "1 dome", "", "2 domes", "", "3 domes", "", "4 domes", "", "tower" };
     const rent_labels = [_][]const u8{ "Rent", "With 1 dome", "With 2 domes", "With 3 domes", "With 4 domes", "With a tower" };
-    const rents = app.act(.addPrototypeTable, .{ deed, "Rents", layout.model.Sides{ .left = 2, .right = 2, .top = 18, .bottom = 4 }, @as([]const layout.model.TableColumn, &.{ .{}, .{ .width = 14 } }), @as(u32, 6), style, @as([]const []const u8, &rent_names), browser_pane.tablePen() }) catch return;
+    const rents = app.act(.addPrototypeTable, .{ deed, "Rents", layout.model.Sides{ .left = layout.model.measure.mm(2), .right = layout.model.measure.mm(2), .top = layout.model.measure.mm(18), .bottom = layout.model.measure.mm(4) }, @as([]const layout.model.TableColumn, &.{ .{}, .{ .width = 14 } }), @as(u32, 6), style, @as([]const []const u8, &rent_names), browser_pane.tablePen() }) catch return;
     for (doc.state.model.proto(deed).tracks) |tt| {
         const cell = tt.cell orelse continue;
         if (cell.table != rents or cell.col != 0) continue;
@@ -305,8 +305,8 @@ pub fn loadDeedsSample() void {
         .face_inset = .all(4),
         .colours = band,
         .tracks = &.{
-            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 66 } }, .colour_slot = "ink" },
-            .{ .name = "rent", .style = style, .alignment = .centre, .place = .{ .inset = .{ .bottom = 18 } }, .colour_slot = "band" },
+            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = layout.model.measure.mm(66) } }, .colour_slot = "ink" },
+            .{ .name = "rent", .style = style, .alignment = .centre, .place = .{ .inset = .{ .bottom = layout.model.measure.mm(18) } }, .colour_slot = "band" },
         },
     }}) catch return;
     const spaces = doc.state.model.spaces.items.len;
@@ -315,12 +315,12 @@ pub fn loadDeedsSample() void {
     for ([_]layout.model.PrototypeId{ deed, station }, [_][]const u8{ "Title deed", "Launch station" }) |front, kind| {
         const back = app.act(.addBackFace, .{front}) catch continue;
         _ = app.act(.setPrototypeColours, .{ back, band }) catch {};
-        _ = app.act(.addColourArea, .{ back, "band", layout.model.Sides{ .left = 5.5, .right = 5.5, .top = 5.5, .bottom = 5.5 } }) catch {};
-        _ = app.act(.addPrototypeTrack, .{ back, layout.model.TileTrack{ .name = "back name", .style = style, .alignment = .centre, .place = .{ .inset = .{ .left = 4, .right = 4, .top = 30, .bottom = 30 } }, .colour_slot = "ink", .text = "STARWARD ESTATES" } }) catch {};
-        _ = app.act(.addPrototypeTrack, .{ back, layout.model.TileTrack{ .name = "back kind", .style = style, .alignment = .centre, .place = .{ .inset = .{ .left = 4, .right = 4, .top = 42, .bottom = 20 } }, .colour_slot = "ink", .text = kind } }) catch {};
+        _ = app.act(.addColourArea, .{ back, "band", layout.model.Sides{ .left = layout.model.measure.mm(5.5), .right = layout.model.measure.mm(5.5), .top = layout.model.measure.mm(5.5), .bottom = layout.model.measure.mm(5.5) } }) catch {};
+        _ = app.act(.addPrototypeTrack, .{ back, layout.model.TileTrack{ .name = "back name", .style = style, .alignment = .centre, .place = .{ .inset = .{ .left = layout.model.measure.mm(4), .right = layout.model.measure.mm(4), .top = layout.model.measure.mm(30), .bottom = layout.model.measure.mm(30) } }, .colour_slot = "ink", .text = "STARWARD ESTATES" } }) catch {};
+        _ = app.act(.addPrototypeTrack, .{ back, layout.model.TileTrack{ .name = "back kind", .style = style, .alignment = .centre, .place = .{ .inset = .{ .left = layout.model.measure.mm(4), .right = layout.model.measure.mm(4), .top = layout.model.measure.mm(42), .bottom = layout.model.measure.mm(20) } }, .colour_slot = "ink", .text = kind } }) catch {};
     }
-    _ = app.act(.addColourArea, .{ deed, "band", layout.model.Sides{ .left = 5.5, .right = 5.5, .top = 5.5, .bottom = 68.5 } }) catch {};
-    _ = app.act(.addColourArea, .{ station, "band", layout.model.Sides{ .left = 5.5, .right = 5.5, .top = 68.5, .bottom = 5.5 } }) catch {};
+    _ = app.act(.addColourArea, .{ deed, "band", layout.model.Sides{ .left = layout.model.measure.mm(5.5), .right = layout.model.measure.mm(5.5), .top = layout.model.measure.mm(5.5), .bottom = layout.model.measure.mm(68.5) } }) catch {};
+    _ = app.act(.addColourArea, .{ station, "band", layout.model.Sides{ .left = layout.model.measure.mm(5.5), .right = layout.model.measure.mm(5.5), .top = layout.model.measure.mm(68.5), .bottom = layout.model.measure.mm(5.5) } }) catch {};
     // The faces' sketches have spaces of their own: the canvas stays shown.
     if (doc.state.model.spaces.items.len > spaces) doc.state.context = .{ .space = 0 };
     const id = sheet_view.startBuildSheet(deed, 3) orelse return;
@@ -389,7 +389,7 @@ pub fn loadBoardSample() void {
     const style = app.labelStyle() catch return;
     app.starwardFace(style, "Medium");
     const space = doc.state.model.spaces.items[doc.shown_space].id;
-    const pi = app.act(.placePanel, .{"Board", layout.model.Panel{ .space = space, .w = 500, .h = 500 }, .{ .x = 420, .y = -500 }}) catch return;
+    const pi = app.act(.placePanel, .{"Board", layout.model.Panel{ .space = space, .w = layout.model.measure.mm(500), .h = layout.model.measure.mm(500) }, .{ .x = 420, .y = -500 }}) catch return;
     const depth = 64.0;
     const band: []const layout.model.ColourSlot = &.{.{ .name = "band", .color = .{ .r = 0x9a, .g = 0xa5, .b = 0xb1 } }};
     const ink: layout.art.Color = .{ .r = 0x1d, .g = 0x1d, .b = 0x1b };
@@ -402,11 +402,11 @@ pub fn loadBoardSample() void {
         .face_inset = .all(2),
         .colours = band,
         .tracks = &.{
-            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 18, .bottom = 30 } }, .colour = ink },
-            .{ .name = "price", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 46, .bottom = 4 } }, .colour = ink },
+            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = layout.model.measure.mm(18), .bottom = layout.model.measure.mm(30) } }, .colour = ink },
+            .{ .name = "price", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = layout.model.measure.mm(46), .bottom = layout.model.measure.mm(4) } }, .colour = ink },
         },
     }}) catch return;
-    _ = app.act(.addColourArea, .{ lot, "band", layout.model.Sides{ .left = 0.5, .right = 0.5, .top = 0.5, .bottom = 48 } }) catch {};
+    _ = app.act(.addColourArea, .{ lot, "band", layout.model.Sides{ .left = layout.model.measure.mm(0.5), .right = layout.model.measure.mm(0.5), .top = layout.model.measure.mm(0.5), .bottom = layout.model.measure.mm(48) } }) catch {};
     const station = app.act(.addPrototype, .{"Board station", layout.model.TilePrototype{
         .unit = depth,
         .expand = .{ .horizontal = true, .vertical = true },
@@ -415,11 +415,11 @@ pub fn loadBoardSample() void {
         .face_inset = .all(2),
         .colours = band,
         .tracks = &.{
-            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 8, .bottom = 40 } }, .colour = ink },
-            .{ .name = "price", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 46, .bottom = 4 } }, .colour = ink },
+            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = layout.model.measure.mm(8), .bottom = layout.model.measure.mm(40) } }, .colour = ink },
+            .{ .name = "price", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = layout.model.measure.mm(46), .bottom = layout.model.measure.mm(4) } }, .colour = ink },
         },
     }}) catch return;
-    _ = app.act(.addColourArea, .{ station, "band", layout.model.Sides{ .left = 18, .right = 18, .top = 26, .bottom = 22 } }) catch {};
+    _ = app.act(.addColourArea, .{ station, "band", layout.model.Sides{ .left = layout.model.measure.mm(18), .right = layout.model.measure.mm(18), .top = layout.model.measure.mm(26), .bottom = layout.model.measure.mm(22) } }) catch {};
     const event_band: []const layout.model.ColourSlot = &.{.{ .name = "band", .color = .{ .r = 0x1f, .g = 0x8a, .b = 0x8a } }};
     const event = app.act(.addPrototype, .{"Board event", layout.model.TilePrototype{
         .unit = depth,
@@ -429,10 +429,10 @@ pub fn loadBoardSample() void {
         .face_inset = .all(2),
         .colours = event_band,
         .tracks = &.{
-            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 22, .bottom = 22 } }, .colour = .{ .r = 255, .g = 255, .b = 255 } },
+            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = layout.model.measure.mm(22), .bottom = layout.model.measure.mm(22) } }, .colour = .{ .r = 255, .g = 255, .b = 255 } },
         },
     }}) catch return;
-    _ = app.act(.addColourArea, .{ event, "band", layout.model.Sides{ .left = 3, .right = 3, .top = 16, .bottom = 16 } }) catch {};
+    _ = app.act(.addColourArea, .{ event, "band", layout.model.Sides{ .left = layout.model.measure.mm(3), .right = layout.model.measure.mm(3), .top = layout.model.measure.mm(16), .bottom = layout.model.measure.mm(16) } }) catch {};
     const corner_band: []const layout.model.ColourSlot = &.{.{ .name = "band", .color = .{ .r = 0xe8, .g = 0x6a, .b = 0x1c } }};
     const corner = app.act(.addPrototype, .{"Board corner", layout.model.TilePrototype{
         .unit = depth,
@@ -442,10 +442,10 @@ pub fn loadBoardSample() void {
         .face_inset = .all(3),
         .colours = corner_band,
         .tracks = &.{
-            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 20, .bottom = 20 } }, .colour = .{ .r = 255, .g = 255, .b = 255 } },
+            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = layout.model.measure.mm(20), .bottom = layout.model.measure.mm(20) } }, .colour = .{ .r = 255, .g = 255, .b = 255 } },
         },
     }}) catch return;
-    _ = app.act(.addColourArea, .{ corner, "band", layout.model.Sides{ .left = 1, .right = 1, .top = 1, .bottom = 1 } }) catch {};
+    _ = app.act(.addColourArea, .{ corner, "band", layout.model.Sides{ .left = layout.model.measure.mm(1), .right = layout.model.measure.mm(1), .top = layout.model.measure.mm(1), .bottom = layout.model.measure.mm(1) } }) catch {};
     const panel = Parent{ .panel = pi };
     const ri = app.act(.addClosedTrack, .{ panel, "Spaces", geom.Point{ .x = 5, .y = 495 }, 490.0, 490.0, lot, layout.model.Ring{ .depth = depth } }) catch return;
     const flow = doc.state.model.trackFlow(panel, ri) orelse return;
@@ -1042,7 +1042,7 @@ pub fn loadColumnsSampleWith(constrained: bool) !void {
     const m = &doc.state.model;
     const space = doc.shown_space;
     const style = try app.labelStyle();
-    const p = try m.placePanel("Panel", .{ .space = m.spaces.items[space].id, .w = 210, .h = 150 }, .{ .x = 30, .y = 20 });
+    const p = try m.placePanel("Panel", .{ .space = m.spaces.items[space].id, .w = layout.model.measure.mm(210), .h = layout.model.measure.mm(150) }, .{ .x = 30, .y = 20 });
     var ids: [3]layout.model.ObjectId = undefined;
     for ([_]f64{ 15, 80, 150 }, [_]f64{ 48, 60, 44 }, [_]f64{ 125, 118, 121 }, 0..) |x, w, top, k| {
         var nb: [16]u8 = undefined;
@@ -1469,7 +1469,7 @@ pub fn loadEurorackSample() void {
     _ = app.act(.renamePanel, .{ pi_panel, @as([]const u8, "Eddy") }) catch {};
     // Its ink area: 7 mm clear of the top and bottom edges (where the
     // rails and the screw heads are), 1.5 mm of the sides.
-    _ = app.act(.setPanelMargins, .{ pi_panel, layout.model.Sides{ .left = 1.5, .right = 1.5, .top = 7, .bottom = 7 } }) catch {};
+    _ = app.act(.setPanelMargins, .{ pi_panel, layout.model.Sides{ .left = layout.model.measure.mm(1.5), .right = layout.model.measure.mm(1.5), .top = layout.model.measure.mm(7), .bottom = layout.model.measure.mm(7) } }) catch {};
     // Legends sit close to their parts on a panel this narrow: the ink
     // and the holes keep text 0.4 mm off, not 1 mm.
     for (m.panels.items[pi_panel].art.items, 0..) |a, k| {
@@ -1788,11 +1788,11 @@ pub fn loadSequenceSample() void {
     const style = m.addStyle("Key label", .{ .cap_height = 3 }) catch .none;
     const small = m.addStyle("Key word", .{ .cap_height = 1.3 }) catch .none;
     const p = m.addPrototype("Button", .{
-        .body_inset = .{ .left = 0.5, .right = 0.5, .top = 0.5, .bottom = 0.5 },
-        .face_inset = .{ .left = 1, .right = 1, .top = 1, .bottom = 1 },
+        .body_inset = .{ .left = layout.model.measure.mm(0.5), .right = layout.model.measure.mm(0.5), .top = layout.model.measure.mm(0.5), .bottom = layout.model.measure.mm(0.5) },
+        .face_inset = .{ .left = layout.model.measure.mm(1), .right = layout.model.measure.mm(1), .top = layout.model.measure.mm(1), .bottom = layout.model.measure.mm(1) },
         .tracks = &.{
-            .{ .name = "label", .style = style, .alignment = .centre, .place = .{ .inset = .{ .bottom = 4 } }, .sequence = .{ .sheet = ws, .row = 1, .col = 1 } },
-            .{ .name = "word", .style = small, .alignment = .centre, .place = .{ .inset = .{ .top = 7 } }, .sequence = .{ .sheet = ws, .row = 1, .col = 2 } },
+            .{ .name = "label", .style = style, .alignment = .centre, .place = .{ .inset = .{ .bottom = layout.model.measure.mm(4) } }, .sequence = .{ .sheet = ws, .row = 1, .col = 1 } },
+            .{ .name = "word", .style = small, .alignment = .centre, .place = .{ .inset = .{ .top = layout.model.measure.mm(7) } }, .sequence = .{ .sheet = ws, .row = 1, .col = 2 } },
         },
     }) catch return;
     const g = m.addGrid(.{ .panel = pi }, .{ .x = 15, .y = 50 }, .{ .cols = 3, .rows = 2, .pitch_x = 14, .pitch_y = 14 }) catch return;
@@ -1838,13 +1838,13 @@ pub fn loadMoneySample() void {
         .face_inset = .all(4),
         .colours = tint,
         .tracks = &.{
-            .{ .name = "bank", .style = style, .alignment = .centre, .place = .{ .inset = .{ .left = 4, .right = 4, .bottom = 44 } }, .colour_slot = "tint" },
-            .{ .name = "value", .style = big, .alignment = .centre, .place = .{ .inset = .{ .left = 20, .right = 20, .top = 13, .bottom = 13 } }, .colour = white },
-            .{ .name = "word", .style = style, .alignment = .centre, .place = .{ .inset = .{ .left = 4, .right = 4, .top = 44 } }, .colour_slot = "tint" },
+            .{ .name = "bank", .style = style, .alignment = .centre, .place = .{ .inset = .{ .left = layout.model.measure.mm(4), .right = layout.model.measure.mm(4), .bottom = layout.model.measure.mm(44) } }, .colour_slot = "tint" },
+            .{ .name = "value", .style = big, .alignment = .centre, .place = .{ .inset = .{ .left = layout.model.measure.mm(20), .right = layout.model.measure.mm(20), .top = layout.model.measure.mm(13), .bottom = layout.model.measure.mm(13) } }, .colour = white },
+            .{ .name = "word", .style = style, .alignment = .centre, .place = .{ .inset = .{ .left = layout.model.measure.mm(4), .right = layout.model.measure.mm(4), .top = layout.model.measure.mm(44) } }, .colour_slot = "tint" },
         },
     }}) catch return;
     const spaces = doc.state.model.spaces.items.len;
-    _ = app.act(.addColourArea, .{ note, "tint", layout.model.Sides{ .left = 16, .right = 16, .top = 15, .bottom = 15 } }) catch {};
+    _ = app.act(.addColourArea, .{ note, "tint", layout.model.Sides{ .left = layout.model.measure.mm(16), .right = layout.model.measure.mm(16), .top = layout.model.measure.mm(15), .bottom = layout.model.measure.mm(15) } }) catch {};
     if (doc.state.model.spaces.items.len > spaces) doc.state.context = .{ .space = 0 };
     const id = sheet_view.startBuildSheet(note, 4) orelse return;
     const Col = struct {

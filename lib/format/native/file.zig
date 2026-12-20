@@ -704,7 +704,7 @@ test "the actions added for making the examples in the GUI save and reopen" {
     var h: History = .init(gpa);
     defer h.deinit();
     try h.reset(&m);
-    const p = try h.do(&m, .placePanel, .{"Panel 1", .{ .space = m.spaces.items[0].id, .w = 50, .h = 30 }, @import("graven_geom").Point{ .x = 0, .y = 0 } });
+    const p = try h.do(&m, .placePanel, .{"Panel 1", .{ .space = m.spaces.items[0].id, .w = model.measure.mm(50), .h = model.measure.mm(30) }, @import("graven_geom").Point{ .x = 0, .y = 0 } });
     try h.do(&m, .renamePanel, .{ p, "Plate" });
     try h.do(&m, .setPanelSize, .{ p, 128, 62 });
     const st = try h.do(&m, .addStyle, .{ "s", model.StyleSize{} });
@@ -737,7 +737,7 @@ test "materials, plans and the active plan: saved with their steps, reopened, un
     var h: History = .init(gpa);
     defer h.deinit();
     try h.reset(&m);
-    const p = try h.do(&m, .placePanel, .{"Plate", .{ .space = m.spaces.items[0].id, .w = 50, .h = 30 }, @import("graven_geom").Point{ .x = 0, .y = 0 } });
+    const p = try h.do(&m, .placePanel, .{"Plate", .{ .space = m.spaces.items[0].id, .w = model.measure.mm(50), .h = model.measure.mm(30) }, @import("graven_geom").Point{ .x = 0, .y = 0 } });
     const pid = m.panels.items[p].id;
     try h.do(&m, .setPanelFab, .{ p, model.Fab{ .thickness = model.lengthMm(2), .layers = &.{ .{ .name = "Plate", .source = .edge, .op = .{ .add = .{ .name = "black", .color = .hex("#1e1e1e") } } }, .{ .name = "Legends", .source = .{ .text = "" }, .depth = model.measure.mm(0.1), .op = .subtract } } } });
     const mat = try h.do(&m, .addMaterial, .{model.manufacture.libraryMaterial("Aluminium 5052, black anodised").?});

@@ -286,6 +286,8 @@ pub fn reflect(s: *std.json.Stringify, v: anytype, depth: u32) Writer.Error!void
         },
         .@"struct" => |st| {
             if (comptime isList(T)) return slice(s, v.items, depth);
+            // A type that says how it is written (a measure: `{v, unit}`).
+            if (comptime @hasDecl(T, "jsonStringify")) return s.write(v);
             // A reference to an object of the Graven Object Model: the
             // object, by value.
             if (comptime @hasDecl(T, "gom_ref_target")) {
@@ -357,7 +359,9 @@ test "extapi: an op by name, its arguments from JSON, read back by path" {
     const v = try std.json.parseFromSlice(std.json.Value, gpa, buf.written(), .{});
     defer v.deinit();
     try std.testing.expectEqualStrings("panel", v.value.object.get("kind").?.string);
-    try std.testing.expectEqual(@as(i64, 80), v.value.object.get("object").?.object.get("w").?.integer);
+    const w = v.value.object.get("object").?.object.get("w").?.object;
+    try std.testing.expectEqual(@as(i64, 80), w.get("v").?.integer);
+    try std.testing.expectEqualStrings("mm", w.get("unit").?.string);
     buf.clearRetainingCapacity();
     try std.testing.expectEqual(Status.unknown, read(&m, "Nothing here", &buf.writer));
 }

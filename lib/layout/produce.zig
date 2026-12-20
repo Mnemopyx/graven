@@ -137,7 +137,7 @@ pub const board_thickness = 2.0;
 /// grown by `wrap` mm, the corners mitred so the paper folds over the
 /// board's corners), on a page round the wrap, panel frame.
 pub fn boardParts(a: Allocator, pn: model.Panel, wrap: f64) Allocator.Error!struct { leaves: []const []const geom.Point, leaves_closed: []const bool, wrap: []const geom.Point, page: geom.Box } {
-    const leaves = try model.leavesOf(a, pn.folds, pn.w, pn.h);
+    const leaves = try model.leavesOf(a, pn.folds, pn.wMm(), pn.hMm());
     const runs = try a.alloc([]const geom.Point, leaves.len);
     const closed = try a.alloc(bool, leaves.len);
     for (leaves, runs, closed) |b, *r, *c| {
@@ -148,8 +148,8 @@ pub fn boardParts(a: Allocator, pn: model.Panel, wrap: f64) Allocator.Error!stru
     const k = w - 2 * board_thickness;
     const x0 = -w;
     const y0 = -w;
-    const x1 = pn.w + w;
-    const y1 = pn.h + w;
+    const x1 = pn.wMm() + w;
+    const y1 = pn.hMm() + w;
     const outline = try a.dupe(geom.Point, &.{
         .{ .x = x0 + k, .y = y0 },         .{ .x = x1 - k, .y = y0 },
         .{ .x = x1, .y = y0 + k },         .{ .x = x1, .y = y1 - k },
@@ -164,7 +164,7 @@ test "a folding board's parts: four leaves less the hinges, the wrap round them 
     defer arena.deinit();
     const a = arena.allocator();
     const folds = try model.Fold.preset(a, .quad, 500, 500, 4);
-    const bp = try boardParts(a, .{ .w = 500, .h = 500, .folds = folds }, 18);
+    const bp = try boardParts(a, .{ .w = model.measure.mm(500), .h = model.measure.mm(500), .folds = folds }, 18);
     try std.testing.expectEqual(4, bp.leaves.len);
     // The top-left leaf: 248 square, at the top left.
     try std.testing.expectApproxEqAbs(0, bp.leaves[0][0].x, 1e-9);
@@ -493,7 +493,7 @@ pub fn imposed(a: Allocator, m: *const model.Model, imp: manufacture.Imposition,
         };
         if (pi < panel_placeds.len) slot.* = panel_placeds[pi];
         const p = m.panels.items[pi].*;
-        try whole.append(a, .{ .w = p.w, .h = p.h, .leaves = try model.leavesOf(a, p.folds, p.w, p.h), .name = m.nameOf(p) });
+        try whole.append(a, .{ .w = p.wMm(), .h = p.hMm(), .leaves = try model.leavesOf(a, p.folds, p.wMm(), p.hMm()), .name = m.nameOf(p) });
     }
     const tiled = try impose.tilePanels(a, imp, whole.items);
     // An article as a booklet (plan 10): its pages' size from its first.

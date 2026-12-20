@@ -177,14 +177,14 @@ pub fn panelFoldProps(pi: usize) void {
     const ar = dvui.currentWindow().arena();
     var current: usize = 4;
     for (presets, 0..) |pr, j| {
-        const want = F.preset(ar, pr, p.w, p.h, gap) catch continue;
+        const want = F.preset(ar, pr, p.wMm(), p.hMm(), gap) catch continue;
         if (want.len == p.folds.len and for (want, p.folds) |x, y| {
             if (x.upright != y.upright or @abs(x.at - y.at) > 1e-6 or @abs(x.gap - y.gap) > 1e-6) break false;
         } else true) current = j;
     }
     const shown = if (current == 4) names[0..5] else names[0..4];
     if (app.choiceRow(app.asElement("panel.folds"), shown, current, 33)) |c| if (c < 4) {
-        const f = F.preset(ar, presets[c], p.w, p.h, gap) catch return;
+        const f = F.preset(ar, presets[c], p.wMm(), p.hMm(), gap) catch return;
         app.act(.setPanelFolds, .{ pi, f }) catch app.tell("Those folds do not fit the panel. ");
     };
     if (p.folds.len > 0) if (canvas_grids.numberProp(app.asElement("panel.hinge-gap"), gap, 0, 50, 34)) |v| {
@@ -202,11 +202,11 @@ pub fn drawPanelFolds(area: dvui.Rect.Physical, pi: usize) void {
     const px = dvui.windowNaturalScale();
     const o = app.panelOrigin(pi);
     for (p.folds) |f| {
-        const b = f.band(p.w, p.h);
+        const b = f.band(p.wMm(), p.hMm());
         const shown: geom.Box = .{ .x0 = b.x0 + o.x, .y0 = b.y0 + o.y, .x1 = b.x1 + o.x, .y1 = b.y1 + o.y };
         if (f.gap > 0) doc.state.view.rect(area, shown).fill(.square, .{ .color = .{ .color = app.colors.construction.opacity(0.12) } });
         const p0: geom.Point = if (f.upright) .{ .x = o.x + f.at, .y = o.y } else .{ .x = o.x, .y = o.y + f.at };
-        const p1: geom.Point = if (f.upright) .{ .x = o.x + f.at, .y = o.y + p.h } else .{ .x = o.x + p.w, .y = o.y + f.at };
+        const p1: geom.Point = if (f.upright) .{ .x = o.x + f.at, .y = o.y + p.hMm() } else .{ .x = o.x + p.wMm(), .y = o.y + f.at };
         const pts = [_]dvui.Point.Physical{ doc.state.view.toPx(area, p0), doc.state.view.toPx(area, p1) };
         construction_style.line(&pts, app.colors.construction, 1.5 * px);
     }

@@ -1216,7 +1216,7 @@ test "a model writes and reads back to the same bytes, with its content" {
     _ = try m.addImage(0, "photo.png", "\x89PNG...", .png, 40, 20, .{ .x0 = 0, .y0 = 0, .x1 = 10, .y1 = 5 }, .none);
     const gi = try m.addGuide(0, .{ .x = 3, .y = 4 }, 30);
     try m.setGuide(0, gi, .{ .x = 3, .y = 4 }, 30, .angle);
-    const p = try m.placePanel("Panel 1", .{ .w = 60, .h = 0.1 + 0.2 }, .{ .x = 5, .y = 5 });
+    const p = try m.placePanel("Panel 1", .{ .w = model.measure.mm(60), .h = model.measure.mm(0.1 + 0.2) }, .{ .x = 5, .y = 5 });
     const fig_segs = [_]@import("graven_geom").Segment{
         .{ .line = .{ .{ .x = 0, .y = 0 }, .{ .x = 4, .y = 0 } } },
         .{ .conic = .{ .p = .{ .{ .x = 4, .y = 0 }, .{ .x = 4, .y = 4 }, .{ .x = 0, .y = 4 } }, .w = 0.7071067811865476 } },
@@ -1255,7 +1255,7 @@ test "a model writes and reads back to the same bytes, with its content" {
     try testing.expect(back.flowItems(c, r)[1].what.run.equation);
     try testing.expectEqualStrings("Libertinus Math", back.textStyle(style).face("math").?.family);
     try testing.expectEqual(1.2, back.textStyle(style).rules.items[0].value.number);
-    try testing.expectEqual(0.1 + 0.2, back.panels.items[p].h);
+    try testing.expectEqual(0.1 + 0.2, back.panels.items[p].hMm());
     try testing.expectEqual(2, back.spaces.items.len);
     try testing.expectEqual(1, back.spaces.items[0].views.items.len);
     try testing.expectEqualStrings("\x89PNG...", back.spaces.items[0].images.items[0].data);

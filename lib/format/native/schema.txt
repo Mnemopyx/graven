@@ -63,10 +63,14 @@ model.Orientation enum
   | portrait
 
 model.Sides struct
-  left: f64
-  right: f64
-  top: f64
-  bottom: f64
+  left: units.Quantity.File
+  right: units.Quantity.File
+  top: units.Quantity.File
+  bottom: units.Quantity.File
+
+units.Quantity.File struct
+  v: f64
+  unit: bytes
 
 model.Units enum
   | mm
@@ -930,8 +934,8 @@ model.Panel struct
   id: id u128
   default_name: bool
   space: id u128
-  w: f64
-  h: f64
+  w: units.Quantity.File
+  h: units.Quantity.File
   regions: []model.TileRegion
   tables: []model.CanvasTable
   art: []model.PanelArt
@@ -952,7 +956,7 @@ model.Panel struct
   promoted: bool
   holder: id u128
   wrap: model.Wrap
-  clearance: f64
+  clearance: units.Quantity.File
 
 model.PanelArt struct
   id: id u128
@@ -1046,10 +1050,6 @@ model.Fab struct
   layers: []model.FabLayer
   edges: []model.FabEdges
   process: id u128
-
-units.Quantity.File struct
-  v: f64
-  unit: bytes
 
 model.FabLayer struct
   name: bytes

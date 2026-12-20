@@ -2769,7 +2769,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
     var back_start: usize = std.math.maxInt(usize);
     var wraps: std.ArrayList(PlacedWrap) = .empty;
     // A panel's outline; a workspace has none to keep to.
-    const outline: ?Box = if (parent.panelIndex()) |pi| .{ .x0 = 0, .y0 = 0, .x1 = m.panels.items[pi].w, .y1 = m.panels.items[pi].h } else null;
+    const outline: ?Box = if (parent.panelIndex()) |pi| .{ .x0 = 0, .y0 = 0, .x1 = m.panels.items[pi].wMm(), .y1 = m.panels.items[pi].hMm() } else null;
     // Line art on the panel: drawn over the tracks, and what wraps is
     // something their flow goes around.
     var keepouts: std.ArrayList(KeepOut) = .empty;
@@ -2813,9 +2813,9 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
             if (!on_here) continue;
             const d: Point = .{ .x = m.posOf(q).x - po.x, .y = m.posOf(q).y - po.y };
             const k: KeepOut = if (q.wrap == .bounds)
-                .{ .box = .{ .x0 = d.x, .y0 = d.y, .x1 = d.x + q.w, .y1 = d.y + q.h }, .polys = &.{}, .clearance = q.clearance }
+                .{ .box = .{ .x0 = d.x, .y0 = d.y, .x1 = d.x + q.wMm(), .y1 = d.y + q.hMm() }, .polys = &.{}, .clearance = q.clearanceMm() }
             else
-                try KeepOut.ofOutline(a, try m.panelOutline(a, qi), d, q.clearance, false);
+                try KeepOut.ofOutline(a, try m.panelOutline(a, qi), d, q.clearanceMm(), false);
             try keepouts.append(a, k);
             try label_keepouts.append(a, k);
         }
@@ -3946,7 +3946,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
         const pn = m.panels.items[pi].*;
         for (placed_labels.items) |l| for (pn.folds, 0..) |f, fi| {
             if (!(f.gap > 0)) continue;
-            const band = f.band(pn.w, pn.h);
+            const band = f.band(pn.wMm(), pn.hMm());
             const ink = l.placedBox(l.render.ink);
             if (ink.isEmpty() or !model.overlaps(ink, band)) continue;
             const at: Box = .{ .x0 = @max(ink.x0, band.x0), .y0 = @max(ink.y0, band.y0), .x1 = @min(ink.x1, band.x1), .y1 = @min(ink.y1, band.y1) };
@@ -3977,7 +3977,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
             const shapes = try art.dupeShapes(a, e.shapes, e.at);
             if (shapes.len > 0) edge = shapes[0].outline;
         } else if (has_cutout) {
-            const shapes = try art.primitive(a, "edge", .{ .rect = .{ .w = this.w, .h = this.h } }, .{});
+            const shapes = try art.primitive(a, "edge", .{ .rect = .{ .w = this.wMm(), .h = this.hMm() } }, .{});
             edge = shapes[0].outline;
         }
     }
@@ -4282,7 +4282,7 @@ test "changing a prototype's track moves every tile's text in it" {
     var before = try solve(gpa, &m, .{ .panel = p }, &labels);
     defer before.deinit();
     var moved = m.proto(key).tracks[0];
-    moved.place.inset = .{ .left = 3, .right = 1, .top = 1, .bottom = 1 };
+    moved.place.inset = .{ .left = model.measure.mm(3), .right = model.measure.mm(1), .top = model.measure.mm(1), .bottom = model.measure.mm(1) };
     try m.setPrototypeTrack(key, moved.id, moved);
     var after = try solve(gpa, &m, .{ .panel = p }, &labels);
     defer after.deinit();
@@ -4718,7 +4718,7 @@ test "a panel made from a rounded rectangle exports its outline with the cutouts
     const a = arena.allocator();
     const prim: art.Primitive = .{ .rounded = .{ .w = 80, .h = 50, .r = 5 } };
     const outline: model.PanelArt = .{ .name = "Outline", .at = .{ .x = 0, .y = 0 }, .shapes = try art.primitive(a, "Outline", prim, .{ .edge = .{ .r = 0, .g = 0, .b = 0 } }), .prim = prim };
-    const c = try m.placePanel("Panel", .{ .w = 80, .h = 50, .edge = outline }, .{ .x = 0, .y = 0 });
+    const c = try m.placePanel("Panel", .{ .w = model.measure.mm(80), .h = model.measure.mm(50), .edge = outline }, .{ .x = 0, .y = 0 });
     for ([_]f64{ 8, 66 }) |x| {
         const hole: art.Primitive = .{ .circle = 6 };
         const ai = try m.addArt(c, .{ .name = "Hole", .at = .{ .x = x, .y = 22 }, .shapes = try art.primitive(a, "Hole", hole, .{}), .prim = hole });
@@ -4913,8 +4913,8 @@ test "a tile's tracks: a row wraps between words in the face; a column sets lett
     const r = try m.addRegion(.{ .panel = p }, "row", .{ .w = 3, .h = 2, .pitch = 19.05 }, .{ .x = 0, .y = 60 });
     // A tall key: a row track across its top, a column track below it.
     const key = try m.addPrototype("key", .{ .unit = 19.05, .face_inset = .all(1), .tracks = &.{
-        .{ .name = "words", .style = style, .place = .{ .inset = .{ .bottom = 30 } } },
-        .{ .name = "down", .style = style, .major = .column, .alignment = .start, .place = .{ .inset = .{ .top = 8 } } },
+        .{ .name = "words", .style = style, .place = .{ .inset = .{ .bottom = model.measure.mm(30) } } },
+        .{ .name = "down", .style = style, .major = .column, .alignment = .start, .place = .{ .inset = .{ .top = model.measure.mm(8) } } },
     } });
     const t = try m.addTile(.{ .designator = "K1", .prototype = key, .h = 2 });
     try m.place(.{ .panel = p }, r, null, .{ .what = .{ .tile = t } });
@@ -4954,7 +4954,7 @@ test "a grid stamp drawn from a ready-made sketch: each hole is the sketch solve
     var m: Model = .init(gpa);
     defer m.deinit();
     _ = try m.startCanvas(.mm);
-    const plate = try m.placePanel("Plate", .{ .space = m.spaces.items[0].id, .w = 60, .h = 30 }, .{ .x = 0, .y = 0 });
+    const plate = try m.placePanel("Plate", .{ .space = m.spaces.items[0].id, .w = model.measure.mm(60), .h = model.measure.mm(30) }, .{ .x = 0, .y = 0 });
     const key = try m.addPrototype("Key", .{});
     const rr = try m.addShapeSketch(.rounded_rectangle);
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 15 }, .{ .cols = 3, .rows = 1, .pitch_x = 15, .pitch_y = 12 });
@@ -5011,7 +5011,7 @@ test "a hole's sketch solved inside out is flagged, with why; overlapping holes 
     var m: Model = .init(gpa);
     defer m.deinit();
     _ = try m.startCanvas(.mm);
-    const plate = try m.placePanel("Plate", .{ .space = m.spaces.items[0].id, .w = 60, .h = 30 }, .{ .x = 0, .y = 0 });
+    const plate = try m.placePanel("Plate", .{ .space = m.spaces.items[0].id, .w = model.measure.mm(60), .h = model.measure.mm(30) }, .{ .x = 0, .y = 0 });
     const key = try m.addPrototype("Key", .{});
     const rr = try m.addShapeSketch(.rounded_rectangle);
     const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 15 }, .{ .cols = 3, .rows = 1, .pitch_x = 15, .pitch_y = 12 });
@@ -5154,7 +5154,7 @@ test "a picture slot: each piece shows its row's image, covering its window, hel
     const card = try m.addPrototype("Card", .{ .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .body_inset = .all(1.5) });
     const wide = try m.addImageFile("Wide", "x", .png, 400, 100, .{ .r = 1, .g = 2, .b = 3 }, "");
     const tall = try m.addImageFile("Tall", "x", .png, 100, 400, .{ .r = 1, .g = 2, .b = 3 }, "");
-    try m.addPictureSlot(card, "art", m.image_files.items[wide].id, .{ .left = 5, .right = 5, .top = 22, .bottom = 22 }, .cover);
+    try m.addPictureSlot(card, "art", m.image_files.items[wide].id, .{ .left = model.measure.mm(5), .right = model.measure.mm(5), .top = model.measure.mm(22), .bottom = model.measure.mm(22) }, .cover);
     try testing.expect(m.proto(card).sketch != null);
     const id = try m.addBuildSheet("Deck", card, deck);
     try m.addSheetRow(id, null, "Two");
@@ -5200,7 +5200,7 @@ test "colour slots: each piece's text in its row's colour, by name, else the slo
     const card = try m.addPrototype("Card", .{ .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .tracks = &.{.{ .name = "title", .style = body, .colour_slot = "band" }} });
     try m.setPrototypeColours(card, &.{.{ .name = "band", .color = .{ .r = 1, .g = 2, .b = 3 } }});
     // A band across its top in the slot's colour.
-    try m.addColourArea(card, "band", .{ .left = 3, .right = 3, .top = 3, .bottom = 70 });
+    try m.addColourArea(card, "band", .{ .left = model.measure.mm(3), .right = model.measure.mm(3), .top = model.measure.mm(3), .bottom = model.measure.mm(70) });
     try testing.expectEqual(1, m.proto(card).colours.len);
     const id = try m.addBuildSheet("Deeds", card, deck);
     try m.addSheetRow(id, null, "Two");
@@ -5256,7 +5256,7 @@ test "a prototype table: its cells take the piece's row by column name, rows as 
     const deck = m.trackFlow(.{ .panel = p }, rows).?.id;
     const card = try m.addPrototype("Card", .{ .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .tracks = &.{.{ .name = "title", .style = body }} });
     const pen = try m.addStrokeStyle("Rule", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = 0.25 });
-    const tid = try m.addPrototypeTable(card, "Rent", .{ .left = 4, .right = 4, .top = 20, .bottom = 4 }, &.{ .{}, .{ .width = 15 } }, 2, body, &.{ "", "", "label 2", "rent 2" }, pen);
+    const tid = try m.addPrototypeTable(card, "Rent", .{ .left = model.measure.mm(4), .right = model.measure.mm(4), .top = model.measure.mm(20), .bottom = model.measure.mm(4) }, &.{ .{}, .{ .width = 15 } }, 2, body, &.{ "", "", "label 2", "rent 2" }, pen);
     try testing.expectEqual(1, m.proto(card).tables.len);
     try testing.expectEqual(5, m.proto(card).tracks.len);
     try testing.expectEqualStrings("Rent 1.1", m.proto(card).tracks[1].name);
@@ -5539,7 +5539,7 @@ test "low contrast: grey text on a grey fill is flagged; black on it is not" {
     const deck = m.trackFlow(.{ .panel = p }, rows).?.id;
     const card = try m.addPrototype("Card", .{ .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .tracks = &.{.{ .name = "title", .style = body, .colour_slot = "ink" }} });
     try m.setPrototypeColours(card, &.{ .{ .name = "ground", .color = .hex("#aaaaaa") }, .{ .name = "ink", .color = .hex("#999999") } });
-    try m.addColourArea(card, "ground", .{ .left = 1, .right = 1, .top = 1, .bottom = 1 });
+    try m.addColourArea(card, "ground", .{ .left = model.measure.mm(1), .right = model.measure.mm(1), .top = model.measure.mm(1), .bottom = model.measure.mm(1) });
     const id = try m.addBuildSheet("Deeds", card, deck);
     try m.addSheetRow(id, null, "One");
     try m.addSheetRow(id, null, "Two");

@@ -410,8 +410,8 @@ pub fn addPanelFromDrag(b: geom.Box) void {
         
         .default_name = true,
         .space = app.spaceId(doc.shown_space),
-        .w = b.width(),
-        .h = b.height(),
+        .w = layout.model.measure.mm(b.width()),
+        .h = layout.model.measure.mm(b.height()),
     }, geom.Point{ .x = b.x0, .y = b.y0 } }) catch |err| {
         app.tell(if (err == error.OffSheet) "Too little of it is on the sheet: start further in. " else "The panel was not added. ");
         return;
