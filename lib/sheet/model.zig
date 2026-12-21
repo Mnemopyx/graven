@@ -954,12 +954,7 @@ pub const CellLink = struct {
 
 /// The unit written `sym` after a number in a formula (`2in`, `30°`):
 /// any length or angle unit gom4z knows, in working units (mm, degrees).
-pub fn litUnit(sym: []const u8) ?@import("zparades").zliveval.LitUnit {
-    const u = gu.bySymbol(sym) catch return null;
-    if (u.implements(.length)) return .{ .symbol = u.symbol(), .base = gu.Quantity.of(1, u).in(gu.mm) catch return null };
-    if (u.implements(.angle)) return .{ .symbol = u.symbol(), .base = gu.Quantity.of(1, u).in(gu.deg) catch return null, .angle = true };
-    return null;
-}
+pub const litUnit = @import("zparades").litUnit;
 
 pub const ColumnMeasure = struct {
     kind: ColumnKind = .markup,

@@ -12231,8 +12231,23 @@ pub const Model = struct {
 
     /// The value of the cell dotted name `name` names, in base units.
     pub fn cellValueNamed(m: *const Model, name: []const u8) ?f64 {
-        const c = m.cellNamed(name) orelse return null;
+        const c = m.cellNamed(name) orelse return m.sketchValueNamed(name);
         return m.sheetValue(c.sheet, c.row, c.col);
+    }
+
+    /// Another sketch's parameter or named dimension (what it measures),
+    /// by dotted name `Sketch_1.w` (Mnemopyx, 2026-12-20: a sketch's
+    /// parameters may be references to other parameters, sheet cells or
+    /// geometry): mm or degrees.
+    pub fn sketchValueNamed(m: *const Model, name: []const u8) ?f64 {
+        const dot = std.mem.indexOfScalar(u8, name, '.') orelse return null;
+        const rest = name[dot + 1 ..];
+        if (rest.len == 0 or std.mem.indexOfScalar(u8, rest, '.') != null) return null;
+        for (m.sketches.items) |it| {
+            if (!sheet_model_.namePartIs(m.nameOf(it), name[0..dot])) continue;
+            return it.sketch.evalExpr(rest) catch null;
+        }
+        return null;
     }
 
     /// Whether dotted name `name` names a cell of this document's sheets.
@@ -12275,7 +12290,17 @@ pub const Model = struct {
     /// name (`sheet.row.column`); a sketch whose values changed is solved
     /// again, its panels and figures following. Run in `syncSheets`.
     fn syncSketchCells(m: *Model) Error!void {
+        // Until none moves: a sketch may read another's parameters (each
+        // pass takes what the one before moved; a loop of them stops).
+        var pass: usize = 0;
+        while (pass <= m.sketches.items.len) : (pass += 1) {
+            if (!try m.syncSketchCellsOnce()) break;
+        }
+    }
+
+    fn syncSketchCellsOnce(m: *Model) Error!bool {
         const gpa = m.arena.child_allocator;
+        var moved = false;
         for (m.sketches.items) |it| {
             const sk = &it.sketch;
             const used = try sk.outsideNames(gpa);
@@ -12299,7 +12324,9 @@ pub const Model = struct {
             for (m.panels.items, 0..) |pn, pi| if (refId(pn.sketch) == it.id) m.syncSketchPanel(pi) catch {};
             m.syncSketchFigures(it.id) catch {};
             m.revision += 1;
+            moved = true;
         }
+        return moved;
     }
 
     /// Links parameter `param` of library object `object` in sketch
@@ -20529,6 +20556,23 @@ test "a sketch's expressions name sheet cells (sheet.row.column): solved again w
     const out = cells.outside();
     const d = try t.add(std.testing.allocator, "d", "Mine.M3.Clearance_normal + 1", out);
     try std.testing.expectApproxEqAbs(4.5, try t.value(std.testing.allocator, d, out, m.revision), 1e-9);
+}
+
+test "a sketch's parameters read another sketch's (Other.w), its named dimensions, and units (1in)" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const a = try m.addSketchSpace("Base plate");
+    const b = try m.addSketchSpace("Lid");
+    _ = try m.editSketch(a, .{ .param = .{ .name = "w", .expr = "1in + 2mm" } });
+    _ = try m.editSketch(b, .{ .param = .{ .name = "over", .expr = "Base_plate.w * 2" } });
+    try m.syncSheets();
+    try std.testing.expectApproxEqAbs(27.4, try m.sketches.items[a].sketch.paramValue("w"), 1e-9);
+    try std.testing.expectApproxEqAbs(54.8, try m.sketches.items[b].sketch.paramValue("over"), 1e-9);
+    // The one it reads changes: it follows.
+    _ = try m.editSketch(a, .{ .param = .{ .name = "w", .expr = "2in" } });
+    try m.syncSheets();
+    try std.testing.expectApproxEqAbs(101.6, try m.sketches.items[b].sketch.paramValue("over"), 1e-9);
 }
 
 test "sheet formulas: cells named as sketches name them, ranges, errors; an edit recomputes what reads it" {
