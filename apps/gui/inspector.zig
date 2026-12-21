@@ -268,7 +268,7 @@ fn scalarOf(t: TypeId) bool {
     if (t == t_id or isString(t)) return true;
     if (listItem(t) != null or sliceItem(t) != null or derefKind(t) != .none) return false;
     return switch (info(t).type) {
-        .void, .bool, .int, .float, .@"enum", .pointer, .@"opaque", .ref, .namespace => true,
+        .void, .bool, .int, .float, .@"enum", .pointer, .@"opaque", .ref, .namespace, .signature, .function => true,
         .optional => |o| isScalar(o.child),
         .array => |a| a.len <= 4 and isScalar(a.child) or isByte(a.child),
         .@"struct" => |s| blk: {
