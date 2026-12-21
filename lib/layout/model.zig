@@ -6510,6 +6510,8 @@ pub const Model = struct {
         // A plain w × h panel is a promoted rectangle (the owner,
         // 2026-12-02), its construction its own.
         try m.ownRectOutline(&p);
+        // Its measurements in the default units (Settings).
+        measure.freshen(&p);
         _ = try m.adopt("panels", p);
         m.revision += 1;
         return m.panels.items.len - 1;
@@ -13479,6 +13481,7 @@ pub const Model = struct {
     pub fn addRegion(m: *Model, parent: Parent, name: []const u8, region: TileRegion, origin: geom.Point) Error!usize {
         if (!(region.pitchMm() > 0 and region.wU() > 0 and region.hU() > 0)) return error.BadSize;
         var r = region;
+        measure.freshen(&r);
         r.id = m.newId();
         try m.setPlace(r.id, origin);
         try m.setName(r.id, name);

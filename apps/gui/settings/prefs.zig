@@ -19,10 +19,36 @@ const construction_style = @import("../canvas/construction.zig");
 
 pub fn general() void {
     controls.heading("New work", 1);
+    // Default units for length and angle (Mnemopyx, 2026-12-21).
     {
-        const names = [_][]const u8{ "Millimetres", "Inches", "Mils (thousandths of an inch)" };
-        if (controls.choice(layout.model.Units, "Units for new parts", &app.last_units, &names, 2)) app.tell("New parts start in the units chosen. ");
-        controls.note("A part keeps its own units; this is what a new one starts in.", 3);
+        const saved = app.pushGroup("settings.default-units");
+        defer app.popGroup(saved);
+        const fresh = &layout.model.measure.fresh;
+        {
+            var labels: [accepted.length_choices.len][]const u8 = undefined;
+            var k: usize = 0;
+            for (accepted.length_choices, 0..) |c, j| {
+                labels[j] = c.label;
+                if (c.unit == fresh.length) k = j;
+            }
+            var row = dvui.box(@src(), .{ .dir = controls.rowDir() }, .{ .expand = .horizontal, .id_extra = 2, .margin = .{ .y = 3 } });
+            defer row.deinit();
+            controls.rowName(app.asElement("settings.default-units.length"));
+            if (app.tdropdown(@src(), &labels, .{ .choice = &k }, .{}, .{ .min_size_content = .{ .w = 220 }, .id_extra = 2 })) app.setDefaultLength(accepted.length_choices[k].unit);
+        }
+        {
+            var labels: [accepted.angle_choices.len][]const u8 = undefined;
+            var k: usize = 0;
+            for (accepted.angle_choices, 0..) |c, j| {
+                labels[j] = c.label;
+                if (c.unit == fresh.angle) k = j;
+            }
+            var row = dvui.box(@src(), .{ .dir = controls.rowDir() }, .{ .expand = .horizontal, .id_extra = 4, .margin = .{ .y = 3 } });
+            defer row.deinit();
+            controls.rowName(app.asElement("settings.default-units.angle"));
+            if (app.tdropdown(@src(), &labels, .{ .choice = &k }, .{}, .{ .min_size_content = .{ .w = 220 }, .id_extra = 4 })) app.setDefaultAngle(accepted.angle_choices[k].unit);
+        }
+        controls.note("New measurements are given in these units, and a new part starts in the length unit (mm, in or mil, the nearest). Angles kept as plain numbers are shown in the angle unit. A value keeps the unit it was typed in.", 3);
     }
     // The length units the unit pop-ups offer (Mnemopyx, 2026-12-20). A
     // unit typed in a field is kept whether or not it is listed.

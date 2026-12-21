@@ -248,6 +248,23 @@ pub var set_part_length: ?*const fn (units.Unit) void = null;
 /// The units the part's Units offers: those a plain length's pop-up lists.
 const part_lengths = [_]units.Unit{ units.mm, units.inch, units.mil };
 
+/// The measure defaults new measurements take (Settings, Default units;
+/// Mnemopyx 2026-12-21), kept in the layout library (`measure.fresh`).
+const measure_ = @import("graven_layout").model.measure;
+
+/// The angle units Settings offers as the default, and a plain angle's
+/// pop-up lists.
+pub const angle_choices = [_]struct { unit: units.Unit, label: []const u8 }{
+    .{ .unit = gunits.deg, .label = "Degrees, °" },
+    .{ .unit = gunits.rad, .label = "Radians, rad" },
+    .{ .unit = gunits.pirad, .label = "Multiples of π, π rad" },
+    .{ .unit = gunits.mrad, .label = "Milliradians, mrad" },
+};
+
+/// Keeps a default angle unit picked from a plain angle's pop-up (the
+/// app saves it as the preference).
+pub var set_default_angle: ?*const fn (units.Unit) void = null;
+
 /// The id of the measurement about to be drawn (set with its label, by
 /// `propName`, taken by the next number field): it gets a unit pop-up.
 pub var measure_id: ?[]const u8 = null;
@@ -342,10 +359,13 @@ pub fn unitNumberField(src: std.builtin.SourceLocation, value: f64, min: f64, ma
     // The unit it is shown in: a plain length (in mm) in the part's
     // units; anything else in its label's (null: in u).
     const plain_length = !in_u and own == units.mm;
+    // A plain angle (in degrees): in the default angle unit (Settings).
+    const plain_angle = !in_u and own == units.deg;
     var shown_unit: ?units.Unit = unit;
     if (plain_length) if (part_length) |get| {
         shown_unit = get();
     };
+    if (plain_angle) shown_unit = measure_.fresh.angle;
     // A script's pick, as if from the pop-up.
     if (mid) |id| if (script_unit) |sc| if (std.mem.eql(u8, sc.id, id)) {
         script_unit = null;
@@ -356,7 +376,8 @@ pub fn unitNumberField(src: std.builtin.SourceLocation, value: f64, min: f64, ma
     };
     const shown_value = if (shown_unit) |su| base_value / units.base(su) else value;
     var buf: [64]u8 = undefined;
-    const shown = formatValue(&buf, shown_value);
+    // π radians shown as π/2, 3π/4 (typed so too).
+    const shown = if (shown_unit != null and shown_unit.? == gunits.pirad) gunits.Quantity.of(shown_value, gunits.pirad).format(&buf) else formatValue(&buf, shown_value);
     // Room for its pop-up beside it: narrower than a text entry's own
     // least width.
     var te_opts = opts;
@@ -384,7 +405,9 @@ pub fn unitNumberField(src: std.builtin.SourceLocation, value: f64, min: f64, ma
         var which: [8]?units.Unit = undefined;
         var n: usize = 0;
         var choice: usize = 0;
-        const listed: []const units.Unit = if (plain_length) &part_lengths else if (in_u) &.{} else &.{own};
+        var angles: [angle_choices.len]units.Unit = undefined;
+        for (angle_choices, &angles) |c, *x| x.* = c.unit;
+        const listed: []const units.Unit = if (plain_length) &part_lengths else if (plain_angle) &angles else if (in_u) &.{} else &.{own};
         for (listed) |u| {
             if (u == shown_unit) choice = n;
             entries[n] = unitLabel(u);
@@ -412,7 +435,10 @@ pub fn unitNumberField(src: std.builtin.SourceLocation, value: f64, min: f64, ma
             // the field's text).
             .padding = .{ .x = 6, .y = 4, .w = 6, .h = 4 },
         })) {
-            if (which[choice]) |u| if (u != shown_unit and plain_length) if (set_part_length) |set| set(u);
+            if (which[choice]) |u| if (u != shown_unit) {
+                if (plain_length) if (set_part_length) |set| set(u);
+                if (plain_angle) if (set_default_angle) |set| set(u);
+            };
         }
     }
     return out;

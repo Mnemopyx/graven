@@ -2664,6 +2664,7 @@ fn frame() !dvui.App.Result {
     accepted.on_accept = newFieldStep;
     accepted.part_length = partLength;
     accepted.set_part_length = setPartLength;
+    accepted.set_default_angle = setDefaultAngle;
     accepted.beginFrame();
     if (leave_field) {
         leave_field = false;
@@ -5399,6 +5400,14 @@ fn loadPrefs() void {
     };
     if (ps.get("canvas.units")) |v| if (v == .string) if (std.meta.stringToEnum(layout.model.Units, v.string)) |u| {
         last_units = u;
+    };
+    // Default units (Settings): new measurements take them.
+    if (ps.get("units.default_length")) |v| if (v == .string) if (layout.units.bySymbol(v.string)) |u| if (layout.units.dimensionOf(u) == .length) {
+        layout.model.measure.fresh.length = u;
+        last_units = partUnitsNear(u);
+    };
+    if (ps.get("units.default_angle")) |v| if (v == .string) if (layout.units.bySymbol(v.string)) |u| if (layout.units.dimensionOf(u) == .angle) {
+        layout.model.measure.fresh.angle = u;
     };
     if (ps.get("view.grid")) |v| if (v == .string) if (std.meta.stringToEnum(bg_grid.Mode, v.string)) |g| {
         // How grids are drawn; "none" (whether there is one is now the
@@ -12589,6 +12598,36 @@ pub fn propName(name: []const u8) void {
     const shown = if (marked) std.fmt.allocPrint(dvui.currentWindow().arena(), "{s} *", .{label}) catch label else label;
     const col = if (marked) colors.accent else colors.chrome_ink.opacity(0.85);
     dvui.labelNoFmt(@src(), shown, .{}, propLabelOpts().override(.{ .color_text = .{ .color = col } }));
+}
+
+/// The part's units (mm, in or mil) nearest length unit `u`: inches for
+/// the imperial and typographic ones, mils for mils and microinches.
+fn partUnitsNear(u: layout.units.Unit) layout.model.Units {
+    const g = layout.gom_units;
+    if (u == g.mil or u == g.uin) return .mil;
+    if (u == g.inch or u == g.ft or u == g.yd or u == g.mi or u == g.pt or u == g.pc) return .inch;
+    return .mm;
+}
+
+/// Sets the default length unit (Settings), kept as the preference; new
+/// parts start in the part units nearest it.
+pub fn setDefaultLength(u: layout.units.Unit) void {
+    layout.model.measure.fresh.length = u;
+    last_units = partUnitsNear(u);
+    if (prefs_store) |*ps| {
+        ps.put("units.default_length", .{ .string = u.symbol() }, .shared);
+        if (ps.save(dvui.io)) |msg| tell(msg);
+    }
+}
+
+/// Sets the default angle unit (Settings, or a plain angle's pop-up),
+/// kept as the preference.
+pub fn setDefaultAngle(u: layout.units.Unit) void {
+    layout.model.measure.fresh.angle = u;
+    if (prefs_store) |*ps| {
+        ps.put("units.default_angle", .{ .string = u.symbol() }, .shared);
+        if (ps.save(dvui.io)) |msg| tell(msg);
+    }
 }
 
 /// The part's length unit, which plain length fields show and take.
