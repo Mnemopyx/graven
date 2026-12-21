@@ -562,16 +562,23 @@ fn drawReadout(area: dvui.Rect.Physical, it: sketch_session.SkPlace, to: geom.Po
         d = sketch_pick.skDist(doc.sk_clicks[doc.sk_nclicks - 1], to);
     }
     const k = app.lenPerMm();
-    var buf: [96]u8 = undefined;
-    const text = if (d) |dv|
-        std.fmt.bufPrint(&buf, "x {d:.2}  y {d:.2}  d {d:.2}", .{ at.x * k, at.y * k, dv * k }) catch return
-    else
-        std.fmt.bufPrint(&buf, "x {d:.2}  y {d:.2}", .{ at.x * k, at.y * k }) catch return;
+    // One value a line, stacked (Mnemopyx 2026-12-21): x, y, then d.
+    var bufs: [3][40]u8 = undefined;
+    var lines: [3][]const u8 = undefined;
+    var n: usize = 0;
+    const vals = [_]?f64{ at.x, at.y, d };
+    const names = [_][]const u8{ "x", "y", "d" };
+    for (vals, names) |v, nm| if (v) |x| {
+        lines[n] = std.fmt.bufPrint(&bufs[n], "{s} {d:.2}", .{ nm, x * k }) catch return;
+        n += 1;
+    };
     const cap = canvas_dims.dim_cap * px;
-    const w: f32 = @floatCast(strokefont.width(text) * cap);
+    var w: f32 = 0;
+    for (lines[0..n]) |t| w = @max(w, @as(f32, @floatCast(strokefont.width(t) * cap)));
     const pad = 5 * px;
+    const pitch = cap * 1.8;
     const bw = w + 2 * pad;
-    const bh = cap + 2 * pad;
+    const bh = cap + pitch * @as(f32, @floatFromInt(n - 1)) + 2 * pad;
     const q = sketch_session.skPx(area, it, to);
     const gap = 18 * px;
     var x = q.x + gap;
@@ -580,7 +587,10 @@ fn drawReadout(area: dvui.Rect.Physical, it: sketch_session.SkPlace, to: geom.Po
     if (y + bh > area.y + area.h) y = q.y - gap - bh;
     const box: dvui.Rect.Physical = .{ .x = x, .y = y, .w = bw, .h = bh };
     box.fill(.all(3 * px), .{ .color = .{ .color = app.colors.ruler.opacity(0.72) } });
-    canvas_dims.strokeText(text, .{ .at = .{ .x = x + pad, .y = y + pad + cap }, .size = cap, .y_down = true }, app.colors.ink.opacity(0.85));
+    for (lines[0..n], 0..) |t, i| {
+        const by = y + pad + cap + pitch * @as(f32, @floatFromInt(i));
+        canvas_dims.strokeText(t, .{ .at = .{ .x = x + pad, .y = by }, .size = cap, .y_down = true }, app.colors.ink.opacity(0.85));
+    }
 }
 
 /// The status line's readout: conflicts, or freedom left, and a note.
