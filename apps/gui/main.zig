@@ -12875,7 +12875,7 @@ fn shapedContainerProperties(pi: usize) void {
     const obj = panel.object orelse return;
     const g = sk.groups.get(obj) catch return;
     const lib = skl.library;
-    const kind: []const u8 = if (g.kind == .regular_polygon) "Regular polygon" else if (std.mem.eql(u8, g.type_name, lib.rect_type)) "Rectangle" else if (std.mem.eql(u8, g.type_name, lib.round_rect)) "Round-rect" else if (std.mem.eql(u8, g.type_name, lib.circle_type)) "Circle" else if (std.mem.eql(u8, g.type_name, lib.ellipse_type)) "Ellipse" else g.type_name;
+    const kind: []const u8 = if (g.kind == .regular_polygon) "Regular polygon" else if (std.mem.eql(u8, g.typeName(), lib.rect_type)) "Rectangle" else if (std.mem.eql(u8, g.typeName(), lib.round_rect)) "Round-rect" else if (std.mem.eql(u8, g.typeName(), lib.circle_type)) "Circle" else if (std.mem.eql(u8, g.typeName(), lib.ellipse_type)) "Ellipse" else g.typeName();
     propText(asElement("panel.shape.kind"), "{s}", .{kind}, 40);
     if (g.kind == .library) {
         for (g.params.items, 0..) |pr, k| {
@@ -13778,7 +13778,7 @@ pub fn objectProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
     // Its transform, the same fields as every object's: over its geometry
     // as it is, its own constraints acting before it. Not a fillet's or a
     // chamfer's: the edges it joins place it.
-    const placed_by_edges = g.kind == .library and (std.mem.eql(u8, g.type_name, skl.fillet.fillet_type) or std.mem.eql(u8, g.type_name, skl.fillet.chamfer_type));
+    const placed_by_edges = g.kind == .library and (std.mem.eql(u8, g.typeName(), skl.fillet.fillet_type) or std.mem.eql(u8, g.typeName(), skl.fillet.chamfer_type));
     if (!placed_by_edges) if (canvas_transform.transformProps(g.xf, 9740, 0, g.pivot != null)) |xf| {
         if (sketch_session.skEdit(.{ .object_transform = .{ .object = obj, .xf = xf } }) == null) tell("A constraint outside the object holds its shape or its turn (a side held level, say): remove it to transform it so. ") else refreshProblems();
     };
@@ -13848,8 +13848,8 @@ pub fn objectProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
 /// step, nothing held after. Then Explode.
 fn libraryProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
     const g = it.sketch.groups.get(obj) catch return;
-    propText(asElement("object.type"), "{s}", .{g.type_name}, 9760);
-    if (std.mem.eql(u8, g.type_name, skl.library.picture_type)) pictureProperties(it, obj, g);
+    propText(asElement("object.type"), "{s}", .{g.typeName()}, 9760);
+    if (std.mem.eql(u8, g.typeName(), skl.library.picture_type)) pictureProperties(it, obj, g);
     const ar = dvui.currentWindow().arena();
     for (g.params.items, 0..) |p, k| {
         const v = skl.library.measure(it.sketch, p.measure) orelse continue;

@@ -1554,7 +1554,7 @@ test "a library object reads back with its type, parameters and their IDs" {
     defer back.deinit();
     const sk2 = &back.sketches.items[si].sketch;
     const o2 = try lib.object(sk2, obj);
-    try testing.expectEqualStrings(lib.round_rect, o2.type_name);
+    try testing.expectEqualStrings(lib.round_rect, o2.typeName());
     try testing.expectEqual(@as(usize, 3), o2.params.items.len);
     try testing.expectEqual(w, o2.paramNamed("w").?.id);
     try testing.expectApproxEqAbs(55, try lib.value(sk2, obj, w), 1e-6);

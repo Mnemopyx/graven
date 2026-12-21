@@ -18202,7 +18202,7 @@ pub const Model = struct {
         if (it.accepted != null) return error.NoRoom; // a draft pending: finish it first
         const sk = &it.sketch;
         const outline = for (sk.groups.list.items, 0..) |g, gi| {
-            if (!g.removed and g.kind == .library and std.mem.eql(u8, g.type_name, lib.rect_type)) break @as(sketch_.GroupId, @intCast(gi));
+            if (!g.removed and g.kind == .library and std.mem.eql(u8, g.typeName(), lib.rect_type)) break @as(sketch_.GroupId, @intCast(gi));
         } else return error.NoSuchItem;
         _ = try sk.solve(gpa);
         const o0 = (sk.groups.get(outline) catch return error.NoSuchItem).geometry.items[0];
