@@ -291,6 +291,24 @@ pub fn skConstraintsFor(kind: SkKind, out: []skl.Constraint) usize {
             } else if (kind == .distance and p.np == 0 and p.nc > 0 and skIsRound(s, p.curves[0])) {
                 // A circle or arc: its diameter (D across it).
                 return skConstraintsFor(.diameter, out);
+            } else if (kind == .distance and p.np == 0 and p.nc == 2 and skIsStraight(s, p.curves[0]) and skIsStraight(s, p.curves[1])) {
+                // Two parallel lines (FreeCAD's way): the first line's start
+                // held at a distance from the second line.
+                // The point comes from whichever is a segment.
+                const first_seg = s.geometry.items[p.curves[0]].kind == .segment;
+                const ga = if (first_seg) p.curves[0] else p.curves[1];
+                const gb = if (first_seg) p.curves[1] else p.curves[0];
+                if (s.geometry.items[ga].kind != .segment) return 0;
+                const la = sketch_pick.skLineOf(s, s.geometry.items[ga]) orelse return 0;
+                const lb = sketch_pick.skLineOf(s, s.geometry.items[gb]) orelse return 0;
+                const na = @sqrt(la.d.x * la.d.x + la.d.y * la.d.y);
+                const nb = @sqrt(lb.d.x * lb.d.x + lb.d.y * lb.d.y);
+                if (na == 0 or nb == 0) return 0;
+                if (@abs(la.d.x * lb.d.y - la.d.y * lb.d.x) / (na * nb) > 1e-6) return 0;
+                const q = la.p;
+                const d = @abs((q.x - lb.p.x) * lb.d.y - (q.y - lb.p.y) * lb.d.x) / nb;
+                out[0] = .{ .kind = .{ .line_distance = .{ .p = .{ .geom = ga, .role = .start }, .line = gb, .value = d } } };
+                return 1;
             } else if (kind == .distance and p.np == 1 and p.nc == 1 and skIsStraight(s, p.curves[0])) {
                 const q = skPartPoint(s, p.points[0]) orelse return 0;
                 const l = sketch_pick.skLineOf(s, s.geometry.items[p.curves[0]]) orelse return 0;
