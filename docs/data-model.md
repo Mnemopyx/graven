@@ -129,6 +129,10 @@ Then (Mnemopyx): "Panels may cease to be their own case. An enclosed face that m
 
 Proposed, under consideration: transforms on composites, containers and instances (not elements, groups or constraints) with a shared base `Placed` (transform, pivot, name, position, layer); live derived composites frozen in a Graven without their routine.
 
+### Stage A built (2026-12-21)
+
+Mnemopyx chose (card, 21 Dec) to hold a sketch's elements as **union values in a typed list**, not one object each. Elements and constraints stay values (`Geometry`, `Constraint` in zparades), kept in the sketch's lists. Where one names another, it does so by place (`GeomId`, `ConstraintId`, `GroupId`, `VarId`). Those numbers carry gom4z's field note `.index_of = T`, so the type table knows each is a reference into the nearest list of `T`; the inspector shows them as `@n`. Removed entries stay in place, so places never move. zparades depends on gom4z, and its units go through gom4z's. gom4z names anonymous types by where they are (`Geometry.kind.circle`, `DrawnPath.stroke.item`), not by the compiler's numbered names, which moved with every edit. The format is otherwise unchanged, and old files read the same.
+
 ## Feature coverage
 
 | Feature | Rests on | State |
