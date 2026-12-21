@@ -35,7 +35,7 @@ const Allocator = std.mem.Allocator;
 
 /// The `Model` functions that change a model, which the op log records.
 pub const actions = [_][:0]const u8{
-    "startCanvas",       "setCanvasUnits",     "addFrame",            "setFrameBound",      "markFrameNameDefault",
+    "startCanvas",       "setCanvasUnits", "setSpaceUnits",     "addFrame",            "setFrameBound",      "markFrameNameDefault",
     "setSheet",          "setMargins",         "setRulerOrigin",      "setUnits",           "nameWorksheet",
     "placePanel",        "movePanel",          "removePanel",         "setPanelMargins",    "setPanelFolds",    "setPanelLayer", "setPlacedModelLayer", "moveUnhandled", "setUnhandledLayer",
     "releasePanel",       "addArt",              "moveArt",            "removeArt",

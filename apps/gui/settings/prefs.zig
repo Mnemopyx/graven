@@ -48,7 +48,7 @@ pub fn general() void {
             controls.rowName(app.asElement("settings.default-units.angle"));
             if (app.tdropdown(@src(), &labels, .{ .choice = &k }, .{}, .{ .min_size_content = .{ .w = 220 }, .id_extra = 4 })) app.setDefaultAngle(accepted.angle_choices[k].unit);
         }
-        controls.note("New measurements are given in these units, and a new part starts in the length unit (mm, in or mil, the nearest). Angles kept as plain numbers are shown in the angle unit. A value keeps the unit it was typed in.", 3);
+        controls.note("A new canvas, frame or sketch takes these units: its unit pop-ups start in them and what is made in it is measured in them (a pop-up then changes that space's own). A value keeps the unit it was typed in.", 3);
     }
     // The length units the unit pop-ups offer (Mnemopyx, 2026-12-20). A
     // unit typed in a field is kept whether or not it is listed.

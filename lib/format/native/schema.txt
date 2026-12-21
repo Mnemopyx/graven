@@ -100,6 +100,7 @@ style.Target struct
 model.Space struct
   id: id u128
   default_name: bool
+  units: measure.SpaceUnits.File
   regions: []model.TileRegion
   tables: []model.CanvasTable
   grids: []model.Grid
@@ -123,6 +124,10 @@ model.Space struct
   pages_of: model.Ref(space_list.ItemClass(model.Article,"Article"[0..7]))
   overlays: model.Overlays
   grid_spacing: f64
+
+measure.SpaceUnits.File struct
+  length: bytes
+  angle: bytes
 
 model.TileRegion struct
   id: id u128

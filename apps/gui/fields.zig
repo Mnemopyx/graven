@@ -245,8 +245,6 @@ pub fn numberField(src: std.builtin.SourceLocation, comptime T: type, value: T, 
 pub var part_length: ?*const fn () units.Unit = null;
 pub var set_part_length: ?*const fn (units.Unit) void = null;
 
-/// The units the part's Units offers: those a plain length's pop-up lists.
-const part_lengths = [_]units.Unit{ units.mm, units.inch, units.mil };
 
 /// The measure defaults new measurements take (Settings, Default units;
 /// Mnemopyx 2026-12-21), kept in the layout library (`measure.fresh`).
@@ -261,9 +259,10 @@ pub const angle_choices = [_]struct { unit: units.Unit, label: []const u8 }{
     .{ .unit = gunits.mrad, .label = "Milliradians, mrad" },
 };
 
-/// Keeps a default angle unit picked from a plain angle's pop-up (the
-/// app saves it as the preference).
-pub var set_default_angle: ?*const fn (units.Unit) void = null;
+/// The shown space's angle unit, which a plain angle (in degrees) is
+/// shown in, and setting it from such a field's pop-up.
+pub var space_angle: ?*const fn () units.Unit = null;
+pub var set_space_angle: ?*const fn (units.Unit) void = null;
 
 /// The id of the measurement about to be drawn (set with its label, by
 /// `propName`, taken by the next number field): it gets a unit pop-up.
@@ -365,11 +364,13 @@ pub fn unitNumberField(src: std.builtin.SourceLocation, value: f64, min: f64, ma
     if (plain_length) if (part_length) |get| {
         shown_unit = get();
     };
-    if (plain_angle) shown_unit = measure_.fresh.angle;
+    if (plain_angle) if (space_angle) |get| {
+        shown_unit = get();
+    };
     // A script's pick, as if from the pop-up.
     if (mid) |id| if (script_unit) |sc| if (std.mem.eql(u8, sc.id, id)) {
         script_unit = null;
-        if (plain_length and std.mem.indexOfScalar(units.Unit, &part_lengths, sc.unit) != null) {
+        if (plain_length and units.dimensionOf(sc.unit) == .length) {
             if (set_part_length) |set| set(sc.unit);
             shown_unit = sc.unit;
         }
@@ -401,13 +402,14 @@ pub fn unitNumberField(src: std.builtin.SourceLocation, value: f64, min: f64, ma
     // The pop-up: the part's lengths for a plain length; else its unit
     // (u for a field in u).
     if (mid) |id| {
-        var entries: [8][]const u8 = undefined;
-        var which: [8]?units.Unit = undefined;
+        var entries: [length_choices.len + 2][]const u8 = undefined;
+        var which: [length_choices.len + 2]?units.Unit = undefined;
         var n: usize = 0;
         var choice: usize = 0;
         var angles: [angle_choices.len]units.Unit = undefined;
         for (angle_choices, &angles) |c, *x| x.* = c.unit;
-        const listed: []const units.Unit = if (plain_length) &part_lengths else if (plain_angle) &angles else if (in_u) &.{} else &.{own};
+        var offered_buf: [length_choices.len + 1]units.Unit = undefined;
+        const listed: []const units.Unit = if (plain_length) withUnit(lengthsOffered(&offered_buf), shown_unit) else if (plain_angle) &angles else if (in_u) &.{} else &.{own};
         for (listed) |u| {
             if (u == shown_unit) choice = n;
             entries[n] = unitLabel(u);
@@ -437,7 +439,7 @@ pub fn unitNumberField(src: std.builtin.SourceLocation, value: f64, min: f64, ma
         })) {
             if (which[choice]) |u| if (u != shown_unit) {
                 if (plain_length) if (set_part_length) |set| set(u);
-                if (plain_angle) if (set_default_angle) |set| set(u);
+                if (plain_angle) if (set_space_angle) |set| set(u);
             };
         }
     }
@@ -584,6 +586,17 @@ pub var length_choices = [_]LengthChoice{
     .{ .unit = gunits.pt, .label = "Points, pt", .on = true },
     .{ .unit = gunits.pc, .label = "Picas, pc", .on = true },
 };
+
+/// `list` with `u` at its end when it is not in it (a unit that has been
+/// turned off in Settings but is still the one shown). `list` must have
+/// room for one more in its buffer.
+fn withUnit(list: []const gunits.Unit, u: ?gunits.Unit) []const gunits.Unit {
+    const x = u orelse return list;
+    if (std.mem.indexOfScalar(gunits.Unit, list, x) != null) return list;
+    const out = @constCast(list.ptr)[0 .. list.len + 1];
+    out[list.len] = x;
+    return out;
+}
 
 /// The length units the pop-ups offer, in the order above.
 fn lengthsOffered(buf: []gunits.Unit) []const gunits.Unit {

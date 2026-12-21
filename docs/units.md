@@ -16,7 +16,15 @@ Redesigned for 1.0 (Mnemopyx, 2026-12-20 and 21; thread "Settle the units design
 
 ## Default units (Settings, Mnemopyx 2026-12-21)
 
-Settings › General has a default length unit (any offered length unit) and a default angle unit (°, rad, π rad, mrad); preferences `units.default_length` and `units.default_angle`. New measurements are given in them (`measure.freshen` on a new panel or track: lengths still in mm and angles still in degrees converted). A new part starts in the part units nearest the length unit (mm, in or mil). Angles kept as plain numbers show in the default angle unit, and their pop-up sets it. A value typed in a unit keeps it.
+Settings › General has a default length unit (any offered length unit) and a default angle unit (°, rad, π rad, mrad); preferences `units.default_length` and `units.default_angle`. A value typed in a unit keeps it.
+
+Mnemopyx, 2026-12-21: "Default units should be applied when creating a new sketch or canvas. This will set units pop-ups to default to the default units." Each space (canvas, frame, a sketch's own space) has its own units, `Space.units` (`measure.SpaceUnits`, saved as symbols; `Model.unitsOf`), set from the defaults when it is made; a space from an older file has none and uses the part's units and degrees. In it:
+
+- plain lengths and angles (origins, turns) show in its units, and their pop-ups (every offered length unit; the angle units) set its units (`setSpaceUnits`, undoable);
+- new panels and tracks are measured in its units (`measure.freshenIn`: lengths still in mm and angles still in degrees converted);
+- the pointer's position in the status bar is in its length unit.
+
+Changing the defaults later leaves existing spaces as they are. A new part still starts in the part units nearest the default length (mm, in or mil), which the rulers use.
 
 ## Relative values: formulas, not units
 

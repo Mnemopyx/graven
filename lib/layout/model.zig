@@ -2180,6 +2180,9 @@ pub const Space = struct {
     unknown_fields: []const KeptField = &.{},
     /// True while the name is one the app gave it (Frame 1).
     default_name: bool = false,
+    /// Its own length and angle units, the default units when it was
+    /// made (see `measure.SpaceUnits`; `Model.unitsOf`).
+    units: measure.SpaceUnits = .{},
     /// Content layouts (tracks and regions) set straight on it, in its
     /// coordinates.
     regions: space_list_.Children(TileRegion) = .empty,
@@ -4846,7 +4849,7 @@ pub const Model = struct {
         if (m.spaces.items.len == 0) m.units = units;
         m.has_sheet = false;
         const ci = m.spaces.items.len;
-        _ = try m.adopt("spaces", .{ .id = m.newId() });
+        _ = try m.adopt("spaces", .{ .id = m.newId(), .units = measure.SpaceUnits.ofFresh() });
         try m.nameItem(m.spaces.items[m.spaces.items.len - 1], "Canvas");
         try m.addBaseLayer(ci);
         m.revision += 1;
@@ -5713,7 +5716,7 @@ pub const Model = struct {
         const sid = m.spaces.items.len;
         const id = m.newId();
         const owned = try m.a().dupe(u8, name);
-        _ = try m.adopt("spaces", .{ .id = id, .bound = edge });
+        _ = try m.adopt("spaces", .{ .id = id, .bound = edge, .units = measure.SpaceUnits.ofFresh() });
         try m.nameItem(m.spaces.items[m.spaces.items.len - 1], owned);
         try m.addBaseLayer(sid);
         m.revision += 1;
@@ -6480,6 +6483,37 @@ pub const Model = struct {
 
     /// Changes the canvas's units: a conversion, so nothing moves or
     /// resizes; only how lengths are shown and typed changes.
+    /// Space `space`'s units: its own, else the part's length unit and
+    /// degrees.
+    pub fn unitsOf(m: *const Model, space: usize) measure.Fresh {
+        const part: measure.Fresh = .{ .length = switch (m.units) {
+            .mm => units_.mm,
+            .inch => units_.inch,
+            .mil => units_.mil,
+        } };
+        if (space >= m.spaces.items.len) return part;
+        return m.spaces.items[space].units.orElse(part);
+    }
+
+    /// Sets space `space`'s length or angle unit (by symbol; "" leaves
+    /// it): what its plain lengths and angles show and new objects in it
+    /// are measured in.
+    pub fn setSpaceUnits(m: *Model, space: usize, length: []const u8, angle: []const u8) Error!void {
+        if (space >= m.spaces.items.len) return error.NoSuchItem;
+        const sp = m.spaces.items[space];
+        if (length.len > 0) {
+            const u = units_.bySymbol(length) orelse return error.BadValue;
+            if (units_.dimensionOf(u) != .length) return error.BadValue;
+            sp.units.length = u;
+        }
+        if (angle.len > 0) {
+            const u = units_.bySymbol(angle) orelse return error.BadValue;
+            if (units_.dimensionOf(u) != .angle) return error.BadValue;
+            sp.units.angle = u;
+        }
+        m.revision += 1;
+    }
+
     pub fn setCanvasUnits(m: *Model, units: Units) void {
         m.units = units;
         m.revision += 1;
@@ -6510,8 +6544,9 @@ pub const Model = struct {
         // A plain w × h panel is a promoted rectangle (the owner,
         // 2026-12-02), its construction its own.
         try m.ownRectOutline(&p);
-        // Its measurements in the default units (Settings).
-        measure.freshen(&p);
+        // Its measurements in its space's units (the defaults when the
+        // space was made).
+        measure.freshenIn(m.unitsOf(if (p.space.obj() != null) m.spaceIndex(refId(p.space)) orelse 0 else 0), &p);
         _ = try m.adopt("panels", p);
         m.revision += 1;
         return m.panels.items.len - 1;
@@ -7099,7 +7134,7 @@ pub const Model = struct {
         const sk = try m.sketchAt(index);
         if (m.homeOf(sk.id)) |si| return si;
         const sid = m.spaces.items.len;
-        _ = try m.adopt("spaces", .{ .id = m.newId(), .home = space_list_.refTo(SketchItem, sk) });
+        _ = try m.adopt("spaces", .{ .id = m.newId(), .home = space_list_.refTo(SketchItem, sk), .units = measure.SpaceUnits.ofFresh() });
         try m.nameItem(m.spaces.items[m.spaces.items.len - 1], m.nameOf(sk));
         try m.addBaseLayer(sid);
         try m.spaces.items[sid].sketch_views.append(m.a(), .{ .id = m.newId(), .sketch = space_list_.refTo(SketchItem, sk) });
@@ -13481,7 +13516,7 @@ pub const Model = struct {
     pub fn addRegion(m: *Model, parent: Parent, name: []const u8, region: TileRegion, origin: geom.Point) Error!usize {
         if (!(region.pitchMm() > 0 and region.wU() > 0 and region.hU() > 0)) return error.BadSize;
         var r = region;
-        measure.freshen(&r);
+        measure.freshenIn(m.unitsOf(m.spaceOfParent(parent)), &r);
         r.id = m.newId();
         try m.setPlace(r.id, origin);
         try m.setName(r.id, name);
@@ -21177,4 +21212,28 @@ fn testBindingsBut(m: *const Model, except: std.meta.Tag(BindTarget)) usize {
 fn testFirstBut(m: *const Model, except: std.meta.Tag(BindTarget)) *Binding {
     for (m.bindings.items) |b| if (b.target != except) return b;
     unreachable;
+}
+
+test "a new canvas and a new sketch take the default units; what is made in them is measured in their units" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    const was = measure.fresh;
+    defer measure.fresh = was;
+    measure.fresh = .{ .length = units_.inch, .angle = units_.rad };
+    const ci = try m.startCanvas(.inch);
+    try std.testing.expectEqual(units_.inch, m.unitsOf(ci).length);
+    try std.testing.expectEqual(units_.rad, m.unitsOf(ci).angle);
+    // The defaults change: the canvas keeps its own.
+    measure.fresh = .{ .length = units_.cm, .angle = units_.deg };
+    const p = try m.placePanel("A", .{ .w = measure.mm(25.4), .h = measure.mm(50.8) }, .{ .x = 0, .y = 0 });
+    try std.testing.expectEqual(units_.inch, m.panels.items[p].w.unit);
+    try std.testing.expectApproxEqAbs(1, m.panels.items[p].w.v, 1e-12);
+    _ = try m.addSketchSpace("S");
+    const si = m.spaces.items.len - 1;
+    try std.testing.expectEqual(units_.cm, m.unitsOf(si).length);
+    // A pop-up sets the space's own.
+    try m.setSpaceUnits(ci, "mm", "");
+    try std.testing.expectEqual(units_.mm, m.unitsOf(ci).length);
+    try std.testing.expectEqual(units_.rad, m.unitsOf(ci).angle);
+    try std.testing.expectError(error.BadValue, m.setSpaceUnits(ci, "deg", ""));
 }

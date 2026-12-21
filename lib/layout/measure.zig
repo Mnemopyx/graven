@@ -2,6 +2,7 @@
 //! 2026-12-20): shorthands for Graven's working units, mm and degrees.
 
 const gu = @import("gom4z").units;
+const Allocator = @import("std").mem.Allocator;
 
 pub const Length = gu.Length;
 pub const Angle = gu.Angle;
@@ -80,6 +81,41 @@ pub fn plain(x: anytype) Plain(@TypeOf(x)) {
 /// preferences; mm and degrees until it does.
 pub const Fresh = struct { length: gu.Unit = gu.mm, angle: gu.Unit = gu.deg };
 pub var fresh: Fresh = .{};
+
+/// A space's own units (Mnemopyx 2026-12-21: a new canvas, frame or
+/// sketch takes the default units, and its unit pop-ups start in them):
+/// what its plain lengths and angles are shown in and new objects in it
+/// are measured in. Null: not chosen (a space from an older file), the
+/// part's units and degrees.
+pub const SpaceUnits = struct {
+    length: ?gu.Unit = null,
+    angle: ?gu.Unit = null,
+
+    pub const File = struct { length: []const u8 = "", angle: []const u8 = "" };
+    pub fn toFile(su: SpaceUnits, _: Allocator) Allocator.Error!File {
+        return .{
+            .length = if (su.length) |u| u.symbol() else "",
+            .angle = if (su.angle) |u| u.symbol() else "",
+        };
+    }
+    pub fn fromFile(f: File, _: Allocator) error{}!SpaceUnits {
+        return .{ .length = ofSymbol(f.length), .angle = ofSymbol(f.angle) };
+    }
+    fn ofSymbol(sym: []const u8) ?gu.Unit {
+        if (sym.len == 0) return null;
+        return gu.bySymbol(sym) catch null;
+    }
+
+    /// The default units now (Settings).
+    pub fn ofFresh() SpaceUnits {
+        return .{ .length = fresh.length, .angle = fresh.angle };
+    }
+
+    /// These units, `fallback`'s where none is chosen.
+    pub fn orElse(su: SpaceUnits, fallback: Fresh) Fresh {
+        return .{ .length = su.length orelse fallback.length, .angle = su.angle orelse fallback.angle };
+    }
+};
 
 /// The measurements of new object `x` (a pointer) given in the default
 /// units (`fresh`): each length still in mm and each angle still in

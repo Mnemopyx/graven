@@ -2664,7 +2664,8 @@ fn frame() !dvui.App.Result {
     accepted.on_accept = newFieldStep;
     accepted.part_length = partLength;
     accepted.set_part_length = setPartLength;
-    accepted.set_default_angle = setDefaultAngle;
+    accepted.space_angle = spaceAngle;
+    accepted.set_space_angle = setSpaceAngle;
     accepted.beginFrame();
     if (leave_field) {
         leave_field = false;
@@ -12630,18 +12631,25 @@ pub fn setDefaultAngle(u: layout.units.Unit) void {
     }
 }
 
-/// The part's length unit, which plain length fields show and take.
+/// The shown space's length unit (its own, made from the default units),
+/// which plain length fields show and take.
 fn partLength() layout.units.Unit {
-    return switch (doc.state.model.units) {
-        .mm => layout.units.mm,
-        .inch => layout.units.inch,
-        .mil => layout.units.mil,
-    };
+    return doc.state.model.unitsOf(doc.shown_space).length;
 }
 
+/// A plain length's pop-up: the shown space's length unit.
 fn setPartLength(u: layout.units.Unit) void {
-    const to: layout.model.Units = if (u == layout.units.inch) .inch else if (u == layout.units.mil) .mil else .mm;
-    if (to != doc.state.model.units) actV(.setUnits, .{to});
+    if (u != partLength()) actV(.setSpaceUnits, .{ doc.shown_space, u.symbol(), "" });
+}
+
+/// The shown space's angle unit, which plain angle fields show and take.
+fn spaceAngle() layout.units.Unit {
+    return doc.state.model.unitsOf(doc.shown_space).angle;
+}
+
+/// A plain angle's pop-up: the shown space's angle unit.
+fn setSpaceAngle(u: layout.units.Unit) void {
+    if (u != spaceAngle()) actV(.setSpaceUnits, .{ doc.shown_space, "", u.symbol() });
 }
 
 /// The next `propName` is a plain label, whatever unit it names: what
@@ -14665,17 +14673,18 @@ fn statusContent() void {
     const muted: dvui.Options = .{ .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.65) } };
 
     var pos_buf: [64]u8 = undefined;
-    const u = docUnits();
+    // In the shown space's length unit (its own: the default units when
+    // it was made).
+    const su = partLength();
     const pos = if (doc.state.mouse) |m_sheet| blk: {
         // Shown as the rulers count: from the ruler origin (a canvas's own).
         const m = if (openCanvas()) m_sheet else doc.state.model.sheet.toRuler(m_sheet);
-        const k = u.perMm();
-        break :blk switch (u) {
-            .mm => std.fmt.bufPrint(&pos_buf, "x {d:.2}   y {d:.2} mm", .{ m.x * k, m.y * k }),
-            .inch => std.fmt.bufPrint(&pos_buf, "x {d:.3}   y {d:.3} in", .{ m.x * k, m.y * k }),
-            .mil => std.fmt.bufPrint(&pos_buf, "x {d:.0}   y {d:.0} mil", .{ m.x * k, m.y * k }),
-        } catch "";
-    } else std.fmt.bufPrint(&pos_buf, "x –   y – {s}", .{u.symbol()}) catch "";
+        const per = layout.units.base(su);
+        const k = 1 / per;
+        // Decimals for about a hundredth of a mm.
+        const places: usize = @intFromFloat(std.math.clamp(@round(std.math.log10(per)) + 2, 0, 4));
+        break :blk std.fmt.bufPrint(&pos_buf, "x {[x]d:.[p]}   y {[y]d:.[p]} {[s]s}", .{ .x = m.x * k, .y = m.y * k, .p = places, .s = su.symbol() }) catch "";
+    } else std.fmt.bufPrint(&pos_buf, "x –   y – {s}", .{su.symbol()}) catch "";
     if (flat_view) dvui.labelNoFmt(@src(), pos, .{}, field.override(.{ .min_size_content = .{ .w = 190 }, .font = .theme(.mono) }));
     if (flat_view) {
         // The zoom against actual size; a click goes to actual size.
