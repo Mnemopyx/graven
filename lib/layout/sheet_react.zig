@@ -294,10 +294,8 @@ pub const Runtime = struct {
         // What the step took is the sheet as it stands after reprinting
         // (formulas' texts printed again are new texts the calc has):
         // recorded without a write, as nothing is left to take.
-        for (sheets, r.objects.items[0..sheets.len]) |_, obj| {
-            const part = space_list.S.partAs(space_list.registry(), SheetObj, obj).?;
-            part.edits = r.calc.fingerprint(sheets, indexOf(r, obj));
-        }
+        for (sheets, r.objects.items[0..sheets.len]) |_, obj|
+            r.rt.setQuiet(obj, SheetObj, "edits", r.calc.fingerprint(sheets, indexOf(r, obj)));
         try r.syncFormulas(sheets);
     }
 

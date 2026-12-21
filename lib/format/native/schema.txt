@@ -665,7 +665,7 @@ group.Group struct
   kind: group.Kind
   sealed: bool
   removed: bool
-  props: []group.Prop
+  object: model.Ref(objects.Composite)
   type_name: bytes
   params: []group.Param
   next_param: u32
@@ -687,9 +687,9 @@ group.Kind enum
   | library
   | external
 
-group.Prop struct
-  name: bytes
-  value: f64
+model.Ref(objects.Composite) struct
+  ptr: ?[]anyopaque
+  type: id u32
 
 group.Param struct
   id: u32
