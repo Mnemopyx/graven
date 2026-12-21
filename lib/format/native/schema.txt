@@ -6,6 +6,7 @@ model.Model struct
   workbook: bool
   workbook_style: style.Style
   units: model.Units
+  metadata: model.Metadata
   spaces: []model.Space
   panels: []model.Panel
   tiles: []model.Tile
@@ -96,6 +97,18 @@ style.Target struct
   col: u32
   rows: u32
   cols: u32
+
+model.Metadata struct
+  title: bytes
+  description: bytes
+  authors: []bytes
+  contributors: []bytes
+  licence: bytes
+  licence_url: bytes
+  keywords: []bytes
+  created: i64
+  modified: i64
+  application: bytes
 
 model.Space struct
   id: id u128
@@ -666,7 +679,6 @@ group.Group struct
   sealed: bool
   removed: bool
   object: model.Ref(objects.Composite)
-  type_name: bytes
   params: []group.Param
   next_param: u32
   frame: group.Frame

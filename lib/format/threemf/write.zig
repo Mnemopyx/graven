@@ -614,10 +614,32 @@ pub fn package(a: Allocator, name: []const u8, ps: []const Part) ![]u8 {
     return packageNamed(a, name, ps, &.{});
 }
 
+/// A document's metadata in 3MF's standard names (empty: not written):
+/// what slicers and printer sites read.
+pub const Meta = struct {
+    title: []const u8 = "",
+    designer: []const u8 = "",
+    description: []const u8 = "",
+    copyright: []const u8 = "",
+    license_terms: []const u8 = "",
+    /// ISO 8601 dates (`2026-12-21`).
+    creation_date: []const u8 = "",
+    modification_date: []const u8 = "",
+};
+
+/// `package` with the document's metadata.
+pub fn packageMeta(a: Allocator, name: []const u8, ps: []const Part, meta: Meta) ![]u8 {
+    return packageNamedMeta(a, name, ps, &.{}, meta);
+}
+
 /// The same, each piece (`Part.piece`) named by `piece_names` where it
 /// gives one (a bed's copies: plan 9).
 pub fn packageNamed(a: Allocator, name: []const u8, ps: []const Part, piece_names: []const []const u8) ![]u8 {
-    const model_xml = try modelXml(a, name, ps, piece_names);
+    return packageNamedMeta(a, name, ps, piece_names, .{});
+}
+
+pub fn packageNamedMeta(a: Allocator, name: []const u8, ps: []const Part, piece_names: []const []const u8, meta: Meta) ![]u8 {
+    const model_xml = try modelXml(a, name, ps, piece_names, meta);
     return zipStored(a, &.{
         .{ .name = "[Content_Types].xml", .data = content_types },
         .{ .name = "_rels/.rels", .data = rels },
@@ -637,16 +659,24 @@ const rels =
     \\
 ;
 
-fn modelXml(a: Allocator, name: []const u8, ps: []const Part, piece_names: []const []const u8) ![]u8 {
+fn modelXml(a: Allocator, name: []const u8, ps: []const Part, piece_names: []const []const u8, meta: Meta) ![]u8 {
     var out: std.Io.Writer.Allocating = .init(a);
     const w = &out.writer;
     try w.writeAll(
         \\<?xml version="1.0" encoding="UTF-8"?>
         \\<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
         \\<metadata name="Application">Graven</metadata>
-        \\<resources>
         \\
     );
+    inline for (.{ .{ "Title", "title" }, .{ "Designer", "designer" }, .{ "Description", "description" }, .{ "Copyright", "copyright" }, .{ "LicenseTerms", "license_terms" }, .{ "CreationDate", "creation_date" }, .{ "ModificationDate", "modification_date" } }) |f| {
+        const v = @field(meta, f[1]);
+        if (v.len > 0) {
+            try w.writeAll("<metadata name=\"" ++ f[0] ++ "\">");
+            try xmlText(w, v);
+            try w.writeAll("</metadata>\n");
+        }
+    }
+    try w.writeAll("<resources>\n");
     // The colours, in the order they first appear.
     var colours: std.ArrayList(Part) = .empty;
     for (ps) |p| {

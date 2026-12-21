@@ -1261,7 +1261,7 @@ fn exportDocument(init: std.process.Init, doc_path: []const u8, out_path: []cons
             if (m.panels.items[pi].fab.layers.len == 0) std.debug.print("{s}: no fabrication layers: an empty 3MF\n", .{name});
             const slabs = try layout.fab.slabs(arena, p.steps);
             const ps = try layout.threemf.orient(arena, try layout.threemf.parts(arena, slabs, m.exportTolerance(), opts.threemf.grouping), opts.threemf.bed);
-            break :blk try layout.threemf.package(arena, name, ps);
+            break :blk try layout.threemf.packageMeta(arena, name, ps, try layout.produce.threemfMeta(arena, m));
         } else try layout.output.panelSvg(arena, &placed, faces, .{});
         try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = data });
         std.debug.print("{s}: {s}, {d} tiles, {d} bytes{s}\n", .{ path, name, placed.tiles.len, data.len, if (issues > 0) " (with overflows or missing glyphs)" else "" });

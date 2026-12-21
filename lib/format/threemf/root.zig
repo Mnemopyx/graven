@@ -32,6 +32,9 @@ pub const Bed = write.Bed;
 pub const orient = write.orient;
 pub const package = write.package;
 pub const packageNamed = write.packageNamed;
+pub const Meta = write.Meta;
+pub const packageMeta = write.packageMeta;
+pub const packageNamedMeta = write.packageNamedMeta;
 pub const File = write.File;
 pub const zipFiles = write.zipFiles;
 

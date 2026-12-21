@@ -909,7 +909,7 @@ pub fn writePlanFiles(id: ObjectId) void {
     for (plan.operations, 0..) |op, k| {
         if (op.bed == null) continue;
         const b = app.bedOfOp(id, k) orelse continue;
-        const files = layout.produce.bedFiles(a, b, op.name, k) catch {
+        const files = layout.produce.bedFiles(a, b, op.name, k, layout.produce.threemfMeta(a, &doc.state.model) catch .{}) catch {
             failed = op.name;
             continue;
         };

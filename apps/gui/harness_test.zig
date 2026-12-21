@@ -399,6 +399,37 @@ test "every menu and submenu opens with no duplicate widget id (DVUI logs one as
     }
 }
 
+test "the document's metadata set in Settings, Project; stamped on saving; carried into 3MF" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    try r.run("settings.open");
+    try r.frames(2);
+    try r.click("settings.section#5");
+    try r.frames(2);
+    try r.field("settings.project.title", "Starward Estates tiles");
+    try r.field("settings.project.authors", "Mnemopyx; A. Tester");
+    try r.field("settings.project.licence", "CC-BY-4.0");
+    try r.field("settings.project.keywords", "board game; tiles");
+    const md = api.model().metadata;
+    try std.testing.expectEqualStrings("Starward Estates tiles", md.title);
+    try std.testing.expectEqual(@as(usize, 2), md.authors.len);
+    try std.testing.expectEqualStrings("A. Tester", md.authors[1]);
+    try std.testing.expectEqualStrings("CC-BY-4.0", md.licence);
+    const path = "/tmp/graven-metadata-test.gnf";
+    try saveAs(&r, path);
+    const after = api.model().metadata;
+    try std.testing.expect(after.created > 0 and after.modified >= after.created);
+    try std.testing.expect(std.mem.startsWith(u8, after.application, "Graven "));
+    const meta = try layout.produce.threemfMeta(std.testing.allocator, api.model());
+    defer std.testing.allocator.free(meta.designer);
+    defer std.testing.allocator.free(meta.creation_date);
+    defer std.testing.allocator.free(meta.modification_date);
+    try std.testing.expectEqualStrings("Mnemopyx; A. Tester", meta.designer);
+}
+
 test "a text style made and set in the Browser and its properties" {
     var r = try Run.start(@src());
     defer r.stop();

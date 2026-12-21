@@ -4453,6 +4453,36 @@ fn RootOf(comptime M: type) type {
     return @Struct(.auto, null, &final_names, &final_types, &final_attrs);
 }
 
+/// What the document says about itself (Mnemopyx, 2026-12-21: file
+/// metadata, as Inkscape, FreeCAD and 3MF keep it). The names follow
+/// 3MF's metadata where they map (Title, Designer, Description,
+/// LicenseTerms, CreationDate, ModificationDate, Application), so they
+/// carry into 3MF exports. Lists (authors, keywords) are kept as given,
+/// one entry each. Dates are Unix seconds (0: not set).
+pub const Metadata = struct {
+    title: []const u8 = "",
+    description: []const u8 = "",
+    /// Who made it (3MF Designer).
+    authors: []const []const u8 = &.{},
+    /// Who else contributed.
+    contributors: []const []const u8 = &.{},
+    /// An SPDX licence identifier (`CC-BY-4.0`, `MIT`), or a name.
+    licence: []const u8 = "",
+    /// Where the licence's terms are, if not an SPDX one's.
+    licence_url: []const u8 = "",
+    keywords: []const []const u8 = &.{},
+    /// When it was first saved, and last saved.
+    created: i64 = 0,
+    modified: i64 = 0,
+    /// The Graven that last saved it (`Graven 0.3.0`).
+    application: []const u8 = "",
+
+    /// Whether anything is set (dates and the application aside).
+    pub fn isEmpty(md: Metadata) bool {
+        return md.title.len == 0 and md.description.len == 0 and md.authors.len == 0 and md.contributors.len == 0 and md.licence.len == 0 and md.licence_url.len == 0 and md.keywords.len == 0;
+    }
+};
+
 pub const Model = struct {
     /// Owns every string and list in the model.
     arena: std.heap.ArenaAllocator,
@@ -4471,6 +4501,8 @@ pub const Model = struct {
     /// The document's units, chosen when its canvas was made: how lengths
     /// are shown and typed outside a sheet. Lengths are stored in mm.
     units: Units = .mm,
+    /// Title, authors, licence, dates … (`Metadata`).
+    metadata: Metadata = .{},
     /// The canvas (space 0) and the frames, once the document is a canvas.
     /// Each lives in its object's part (`space_list.zig`); add with `adopt`.
     spaces: std.ArrayList(*Space) = .empty,
@@ -9758,6 +9790,25 @@ pub const Model = struct {
         const i = m.planIndex(id) orelse return error.NoSuchObject;
         _ = m.plans.orderedRemove(i);
         if (refId(m.active_plan) == id) m.active_plan = if (m.plans.items.len > 0) space_list_.refTo(manufacture.Plan, m.plans.items[0]) else .{};
+        m.revision += 1;
+    }
+
+    /// Sets the document's metadata (its strings copied into the model).
+    pub fn setMetadata(m: *Model, md: Metadata) Error!void {
+        const al = m.a();
+        var x = md;
+        x.title = try al.dupe(u8, md.title);
+        x.description = try al.dupe(u8, md.description);
+        x.licence = try al.dupe(u8, md.licence);
+        x.licence_url = try al.dupe(u8, md.licence_url);
+        x.application = try al.dupe(u8, md.application);
+        inline for (.{ "authors", "contributors", "keywords" }) |f| {
+            const src = @field(md, f);
+            const out = try al.alloc([]const u8, src.len);
+            for (src, out) |t, *o| o.* = try al.dupe(u8, t);
+            @field(x, f) = out;
+        }
+        m.metadata = x;
         m.revision += 1;
     }
 

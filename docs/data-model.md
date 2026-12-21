@@ -192,3 +192,7 @@ The saved form of the models now on core is meant to last. For Spaces from 2026-
 - **`LogicFile` gains fields only with defaults.** A reader that meets an unknown field skips it, and a missing field reads as its default.
 - **Layer order is bottom first,** and members are in insertion order unless an edit moved them. Never reinterpret either.
 - **Policy is not structure.** Admission (and any layer limit) is given when a space is made, so a file never depends on a policy changing.
+
+## Document metadata (built 2026-12-21)
+
+Mnemopyx approved file metadata like Inkscape's, FreeCAD's and 3MF's. `Model.metadata` (`Metadata`) holds a title, a description, authors, contributors, a licence (an SPDX identifier or a name, plus an optional URL), keywords, created and modified dates (Unix seconds) and the Graven that saved the file. It is saved in the `document` entry. A save stamps the dates and the application, as an undoable `setMetadata`. Settings › Project edits the rest. 3MF exports carry it under 3MF's names: Title, Designer (the authors), Description, LicenseTerms, CreationDate and ModificationDate. Empty fields are not written, so exports of documents without metadata are unchanged.

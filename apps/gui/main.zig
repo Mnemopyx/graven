@@ -3624,7 +3624,19 @@ pub fn filePromptOpen() bool {
 
 /// Writes the document to `path` as a save.
 pub fn writeDocument(path: []const u8) bool {
+    stampMetadata();
     return writeTo(path, .save, false);
+}
+
+/// The document's metadata stamped for a save (Mnemopyx, 2026-12-21):
+/// created on its first save, modified now, by this Graven.
+fn stampMetadata() void {
+    var md = doc.state.model.metadata;
+    const now = nowSeconds();
+    if (md.created == 0) md.created = now;
+    md.modified = now;
+    md.application = "Graven " ++ layout.version;
+    actV(.setMetadata, .{md});
 }
 
 /// `path` with " (<what> <time>)" before its extension: a backup or a copy.
@@ -3932,7 +3944,7 @@ fn exportThreeMf(path: []const u8) void {
         const slabs = layout.fab.slabs(a, plan.steps) catch break :blk null;
         const parts = layout.threemf.parts(a, slabs, doc.state.model.exportTolerance(), .colours) catch break :blk null;
         const ps = layout.threemf.orient(a, parts, .bottom) catch break :blk null;
-        break :blk layout.threemf.package(a, doc.state.model.nameOf(doc.state.model.panels.items[pi]), ps) catch null;
+        break :blk layout.threemf.packageMeta(a, doc.state.model.nameOf(doc.state.model.panels.items[pi]), ps, layout.produce.threemfMeta(a, &doc.state.model) catch .{}) catch null;
     } orelse {
         tell("The 3MF could not be made. ");
         return;

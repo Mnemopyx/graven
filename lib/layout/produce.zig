@@ -67,7 +67,7 @@ pub fn part(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: us
         const steps = try fab.madeBy(a, m, mp, printing, panel, placed, faces);
         const slabs = try fab.slabs(a, steps);
         const ps = try threemf.orient(a, try threemf.parts(a, slabs, mp.tolerance, .colours), .bottom);
-        try files.append(a, .{ .name = try std.fmt.allocPrint(a, "{s}.3mf", .{name}), .data = try threemf.package(a, m.nameOf(pn), ps) });
+        try files.append(a, .{ .name = try std.fmt.allocPrint(a, "{s}.3mf", .{name}), .data = try threemf.packageMeta(a, m.nameOf(pn), ps, try threemfMeta(a, m)) });
         out.printed = slabs;
         out.print_stem = name;
     }
@@ -876,7 +876,7 @@ pub fn bedOf(a: Allocator, m: *const model.Model, bl: manufacture.BedLayout, fdm
 
 /// Bed `b`'s files: one 3MF a plate, each copy an object of its own (its
 /// meshes its components, in their colours) where the plate puts it.
-pub fn bedFiles(a: Allocator, b: Bed, op_name: []const u8, k_op: usize) ![]const File {
+pub fn bedFiles(a: Allocator, b: Bed, op_name: []const u8, k_op: usize, meta: threemf.Meta) ![]const File {
     var files: std.ArrayList(File) = .empty;
     const name = try safe(a, op_name);
     for (b.plates, 0..) |pl, k| {
@@ -899,7 +899,7 @@ pub fn bedFiles(a: Allocator, b: Bed, op_name: []const u8, k_op: usize) ![]const
             }
         }
         const title = try std.fmt.allocPrint(a, "{s} plate {d}", .{ op_name, k + 1 });
-        try files.append(a, .{ .name = try std.fmt.allocPrint(a, "{d} {s} plate {d}.3mf", .{ k_op + 1, name, k + 1 }), .data = try threemf.packageNamed(a, title, parts.items, names), .op = k_op });
+        try files.append(a, .{ .name = try std.fmt.allocPrint(a, "{d} {s} plate {d}.3mf", .{ k_op + 1, name, k + 1 }), .data = try threemf.packageNamedMeta(a, title, parts.items, names, meta), .op = k_op });
     }
     return files.items;
 }
@@ -920,7 +920,7 @@ test "a bed's plate as a 3MF: each copy where the plate puts it" {
         .skipped = &.{},
         .colours = &.{"#ff0000"},
     };
-    const files = try bedFiles(a, b, "Pieces", 0);
+    const files = try bedFiles(a, b, "Pieces", 0, .{});
     try std.testing.expectEqual(1, files.len);
     const back = try @import("meshfile.zig").read3mf(a, files[0].data);
     try std.testing.expectEqual(8, back.tris.len);
@@ -993,4 +993,32 @@ pub fn pcbLook(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel:
     try out.append(a, .{ .layer = layer, .pieces = rings.items, .z0 = b.z0 - board_skin, .z1 = b.z0, .op = .{ .add = copper } });
     try out.append(a, .{ .layer = layer, .pieces = holes.items, .z0 = b.z0 - 2 * board_skin, .z1 = b.z1 + 2 * board_skin, .op = .subtract });
     return out.items;
+}
+
+
+/// The document's metadata in 3MF's names (Mnemopyx, 2026-12-21): authors
+/// as the Designer, the licence and its URL as the LicenseTerms, dates as
+/// ISO 8601 days.
+pub fn threemfMeta(a: Allocator, m: *const model.Model) Allocator.Error!threemf.Meta {
+    const md = m.metadata;
+    const terms = if (md.licence.len > 0 and md.licence_url.len > 0)
+        try std.fmt.allocPrint(a, "{s} ({s})", .{ md.licence, md.licence_url })
+    else if (md.licence.len > 0) md.licence else md.licence_url;
+    return .{
+        .title = md.title,
+        .designer = try std.mem.join(a, "; ", md.authors),
+        .description = md.description,
+        .license_terms = terms,
+        .creation_date = try isoDay(a, md.created),
+        .modification_date = try isoDay(a, md.modified),
+    };
+}
+
+/// Unix seconds as `2026-12-21` (empty for 0).
+pub fn isoDay(a: Allocator, t: i64) Allocator.Error![]const u8 {
+    if (t <= 0) return "";
+    const es: std.time.epoch.EpochSeconds = .{ .secs = @intCast(t) };
+    const yd = es.getEpochDay().calculateYearDay();
+    const md = yd.calculateMonthDay();
+    return std.fmt.allocPrint(a, "{d:0>4}-{d:0>2}-{d:0>2}", .{ yd.year, md.month.numeric(), md.day_index + 1 });
 }
