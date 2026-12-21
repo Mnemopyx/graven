@@ -690,44 +690,11 @@ group.Param struct
   id: u32
   name: bytes
   dimension: units.Dimension
-  unit: units.Unit
   measure: geometry.Constraint
 
 units.Dimension enum
   | length
   | angle
-
-units.Unit enum
-  | mm
-  | cm
-  | in
-  | pt
-  | pc
-  | mil
-  | u
-  | percent
-  | deg
-  | m
-  | km
-  | hm
-  | dam
-  | dm
-  | um
-  | nm
-  | pm
-  | fm
-  | am
-  | Mm
-  | Gm
-  | Tm
-  | Pm
-  | Em
-  | ft
-  | mi
-  | uin
-  | rad
-  | mrad
-  | urad
 
 group.Frame struct
   x: f64
