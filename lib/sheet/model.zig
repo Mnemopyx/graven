@@ -952,6 +952,15 @@ pub const CellLink = struct {
     name: []const u8 = "",
 };
 
+/// The unit written `sym` after a number in a formula (`2in`, `30°`):
+/// any length or angle unit gom4z knows, in working units (mm, degrees).
+pub fn litUnit(sym: []const u8) ?@import("zparades").zliveval.LitUnit {
+    const u = gu.bySymbol(sym) catch return null;
+    if (u.implements(.length)) return .{ .symbol = u.symbol(), .base = gu.Quantity.of(1, u).in(gu.mm) catch return null };
+    if (u.implements(.angle)) return .{ .symbol = u.symbol(), .base = gu.Quantity.of(1, u).in(gu.deg) catch return null, .angle = true };
+    return null;
+}
+
 pub const ColumnMeasure = struct {
     kind: ColumnKind = .markup,
     unit: gu.Unit = gu.mm,
@@ -1158,7 +1167,7 @@ pub const FormulaRef = gom.Ref(Formula);
 /// reading names the same cells.
 pub const Formula = struct {
     pub const _class = .{};
-    pub const _fields = .{ .code = .unsaved, .targets = .unsaved, .spans = .unsaved, .printed = .unsaved, .value = .unsaved, .fault = .unsaved, .spill = .unsaved, .inputs = .unsaved, .result = .unsaved, .reads = .unsaved };
+    pub const _fields = .{ .code = .unsaved, .targets = .unsaved, .spans = .unsaved, .printed = .unsaved, .value = .unsaved, .unit = .unsaved, .fault = .unsaved, .spill = .unsaved, .inputs = .unsaved, .result = .unsaved, .reads = .unsaved };
     /// On the reactive model (the document's `sheet_react`): `inputs`
     /// changes when what it reads outside formulas may have (its code, the
     /// cells of the sheets it names); `result` when its value does. Its
@@ -1189,6 +1198,10 @@ pub const Formula = struct {
     /// Its result as last run (null: none yet, or it cannot run): what a
     /// formula reading its cell reads (a snippet of its own, `calc.Snippet`).
     value: ?@import("zparades").zliveval.Value = null,
+    /// The unit its result is shown in, where it keeps one (a length or
+    /// an angle typed with a unit: "=2in+3mm" shows in inches; Mnemopyx,
+    /// 2026-12-21), the unit's symbol; null: mm or degrees.
+    unit: ?[]const u8 = null,
     /// Why it has no value, where it cannot run ("#CYCLE!": on a loop).
     fault: ?[]const u8 = null,
     /// An array standing alone (Excel's dynamic arrays): spread over the

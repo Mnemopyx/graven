@@ -1492,8 +1492,9 @@ pub fn status(a: std.mem.Allocator) ?Status {
     };
     const g = select.sheetBlock(sh) orelse return s;
     s.block = formula_bar.blockName(a, g);
-    const r1 = @min(g.row + g.rows, sh.gridRows());
-    const c1 = @min(g.col + g.cols, sh.gridCols());
+    // A block past the grid's last row or column (typed into) holds none.
+    const r1 = @max(g.row, @min(g.row + g.rows, sh.gridRows()));
+    const c1 = @max(g.col, @min(g.col + g.cols, sh.gridCols()));
     var fb: [64]u8 = undefined;
     for (g.row..r1) |r| for (g.col..c1) |c| {
         const t = std.mem.trim(u8, sh.gridCell(r, c), " ");

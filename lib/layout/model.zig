@@ -12116,7 +12116,11 @@ pub const Model = struct {
                     if (m.sheetCalc()) |c| if (c.boundIn(k + dropped, .{ .u = r.?.pitchMm() })) |v| switch (v) {
                         .len, .num => |x| if (std.math.isFinite(x) and (b.applied == null or b.applied.? != x)) {
                             m.bindings.items[k].applied = x;
+                            // In the unit its formula keeps, if any.
                             field.?.* = measure.mm(x);
+                            if (m.bindings.items[k].formula.unit) |sym| if (units_.bySymbol(sym)) |u| if (units_.dimensionOf(u) == .length) {
+                                field.?.* = .{ .v = x / units_.base(u), .unit = u };
+                            };
                             m.revision += 1;
                         },
                         else => {},
@@ -20660,6 +20664,40 @@ test "a new worksheet: general columns, column A and row 1 empty, formulas betwe
     try std.testing.expectEqual(@as(usize, 8), grown.gridCols());
     try std.testing.expectEqualStrings("far", grown.gridCell(9, 7));
     try std.testing.expect(grown.gridFormat(7).kind == .general);
+}
+
+test "a formula's length keeps the unit it was typed in: shown so, computed in mm" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const id = try m.addWorksheet("Sizes", 3, 3);
+    var b: sheet_block_.Block = .init(std.testing.allocator);
+    defer b.deinit();
+    try b.setCell(0, 0, "=2in + 3mm");
+    try b.setCell(0, 1, "=A1 * 2");
+    try b.setCell(0, 2, "=90° - 30°");
+    try b.setCell(1, 0, "=1in / 1mm");
+    try m.applySheetBlock(id, b.edits.items);
+    var buf: [64]u8 = undefined;
+    const sx = m.sheetIndex(id).?;
+    try std.testing.expectEqualStrings("2.118110236 in", m.sheetFormulaShown(sx, 0, 0, &buf).?);
+    try std.testing.expectEqualStrings("60 °", m.sheetFormulaShown(sx, 0, 2, &buf).?);
+    try std.testing.expectEqualStrings("25.4", m.sheetFormulaShown(sx, 1, 0, &buf).?);
+    // Read through a reference: its unit too.
+    try std.testing.expectEqualStrings("4.236220472 in", m.sheetFormulaShown(sx, 0, 1, &buf).?);
+    // The text keeps the unit as typed.
+    try std.testing.expectEqualStrings("=2in + 3mm", m.sheets.items[sx].gridCell(0, 0));
+    // Typed one after another, as in a sheet's view.
+    var b5: sheet_block_.Block = .init(std.testing.allocator);
+    defer b5.deinit();
+    try b5.setCell(5, 0, "=3in");
+    try m.applySheetBlock(id, b5.edits.items);
+    try std.testing.expectEqualStrings("3 in", m.sheetFormulaShown(sx, 5, 0, &buf).?);
+    var b6: sheet_block_.Block = .init(std.testing.allocator);
+    defer b6.deinit();
+    try b6.setCell(6, 0, "=A6 * 2");
+    try m.applySheetBlock(id, b6.edits.items);
+    try std.testing.expectEqualStrings("6 in", m.sheetFormulaShown(sx, 6, 0, &buf).?);
 }
 
 test "sheet formulas held by cell ID: rows inserted and removed in any sheet, ranges shrink, saved as programs" {

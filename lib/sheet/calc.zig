@@ -280,6 +280,7 @@ pub const Calc = struct {
     /// changed, or a cell another sheet watches given again), the cells
     /// added to `changed`. `al`: the sheets' allocator.
     pub fn syncSheet(c: *Calc, m: []const *model.LegendSheet, al: Allocator, s: u32) Allocator.Error!bool {
+        c.books.live = m;
         var changed: std.ArrayList(u32) = .empty;
         defer changed.deinit(c.a);
         var parsed = false;
@@ -417,7 +418,7 @@ pub const Calc = struct {
         const got: PError!live.Expr = if (kept) c.b.loadExpr(try c.withHandles(sc.?)) catch |err| switch (err) {
             error.BadProgram => error.Syntax,
             else => |e| e,
-        } else live.text.parse(&c.b, t, .{ .ctx = undefined, .find = find }, null);
+        } else live.text.parse(&c.b, t, .{ .ctx = undefined, .find = find, .unit = litUnit }, null);
         c.books.book.noted = null;
         const e = c.b.spilled(got catch |err| {
             if (err == error.OutOfMemory) return error.OutOfMemory;
@@ -445,6 +446,7 @@ pub const Calc = struct {
             x.targets = targets;
             x.spans = spans;
             x.printed = x.source;
+            x.unit = if (c.b.unitOf(e)) |u| u.symbol else null;
             parsed = true;
         };
         prm.reassign(e) catch |err| {
@@ -981,7 +983,7 @@ const Direct = struct {
         if (isFormula(t)) {
             if (x.depth >= 32) return error.Cycle;
             var inner: Direct = .{ .m = x.m, .sheet = pl.s, .depth = x.depth + 1 };
-            return try live.text.parse(b, t, .{ .ctx = &inner, .find = find, .range = range }, null);
+            return try live.text.parse(b, t, .{ .ctx = &inner, .find = find, .range = range, .unit = litUnit }, null);
         }
         if (t.len == 0) return b.num(0);
         if (ms.value(t)) |v| return b.num(v);
@@ -1018,7 +1020,7 @@ fn direct(m: Sheets, pl: Place, buf: []u8) Result {
     var b: live.Builder = .init(a);
     defer b.deinit();
     var x: Direct = .{ .m = m, .sheet = pl.s, .depth = 0 };
-    const e = live.text.parse(&b, Calc.cellText(m, pl), .{ .ctx = &x, .find = Direct.find, .range = Direct.range }, null) catch |err| return .{ .fault = faultLabel(err) };
+    const e = live.text.parse(&b, Calc.cellText(m, pl), .{ .ctx = &x, .find = Direct.find, .range = Direct.range, .unit = litUnit }, null) catch |err| return .{ .fault = faultLabel(err) };
     var p = b.evaluate(a, &.{}) catch |err| return .{ .fault = faultLabel(err) };
     defer p.deinit();
     const v = p.get(e) orelse return .{ .fault = "#ERROR!" };
@@ -1032,6 +1034,8 @@ fn direct(m: Sheets, pl: Place, buf: []u8) Result {
     } };
 }
 
+pub const litUnit = model.litUnit;
+
 /// A formula cell's result as the sheet shows it: a number in its
 /// column's unit, text, TRUE/FALSE, or an error's label.
 pub fn shown(m: Sheets, calc: ?*Calc, sheet: usize, row: usize, col: usize, buf: []u8) []const u8 {
@@ -1040,6 +1044,15 @@ pub fn shown(m: Sheets, calc: ?*Calc, sheet: usize, row: usize, col: usize, buf:
     const v = switch (r) {
         .fault => |f| return f,
         .value => |v| v,
+    };
+    // A length or an angle its formula keeps a unit for, in a column of
+    // no unit: in that unit, written after it.
+    const ms = m[sheet].gridFormat(col);
+    if (ms.kind == .general or ms.kind == .number) if (m[sheet].cellAt(row, col)) |sc| if (sc.formula()) |f| if (f.unit) |sym| switch (v) {
+        .len, .ang => |x| if (litUnit(sym)) |u| {
+            return std.fmt.bufPrint(buf, "{d} {s}", .{ @round(x / u.base * 1e9) / 1e9, sym }) catch "";
+        },
+        else => {},
     };
     return showValue(m, sheet, col, v, buf);
 }

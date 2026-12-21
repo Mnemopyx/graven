@@ -105,6 +105,9 @@ pub const Hooks = struct {
     text: *const fn (ctx: *anyopaque, sheet: SheetKey, content: u32) []const u8,
     /// A formula's new value for a cell (null: the client keeps none).
     write: ?*const fn (ctx: *anyopaque, sheet: SheetKey, cell: CellId, v: live.Value) void = null,
+    /// The unit content `content`'s value is shown in, if it keeps one
+    /// (a formula's: `live.Builder.unitOf`).
+    unit: ?*const fn (ctx: *anyopaque, sheet: SheetKey, content: u32) ?live.LitUnit = null,
     /// Whether a name as shown (a sheet's name, a row's first cell, a
     /// column's first cell) is the one written in a formula (null: the
     /// same text, trimmed).
@@ -193,6 +196,7 @@ pub const Book = struct {
         .resolve = resolve,
         .print = print,
         .typeOf = typeOf,
+        .unitOf = unitOf,
         .read = read,
         .write = write,
         .isRange = isRange,
@@ -428,6 +432,18 @@ pub const Book = struct {
         if (!sh.grid.alive(c)) return .{ .err = .ref };
         const pl = sh.grid.placement(c) orelse return .{ .num = 0 };
         return bk.hooks.value(bk.hooks.ctx, d.sheet, pl.content);
+    }
+
+    fn unitOf(ctx: *anyopaque, r: Ref) ?live.LitUnit {
+        const bk = of(ctx);
+        const u = bk.hooks.unit orelse return null;
+        const d = decode(r);
+        if (d.kind != .cell) return null;
+        const sh = bk.sheet(d.sheet) orelse return null;
+        const c: CellId = @enumFromInt(d.id);
+        if (!sh.grid.alive(c)) return null;
+        const pl = sh.grid.placement(c) orelse return null;
+        return u(bk.hooks.ctx, d.sheet, pl.content);
     }
 
     fn write(ctx: *anyopaque, r: Ref, v: live.Value) void {

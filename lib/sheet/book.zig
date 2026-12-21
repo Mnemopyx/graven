@@ -34,6 +34,9 @@ pub const Books = struct {
     a: Allocator,
     /// The document's sheets, as copies.
     sheets: []Sheet,
+    /// The document's sheets as they are now, as last synced (what
+    /// formulas' kept units are read from).
+    live: []const *model.LegendSheet = &.{},
     grids: std.ArrayList(*Grid) = .empty,
     book: refs.Book,
     /// Content handles: the place of each cell placed on a grid.
@@ -78,7 +81,7 @@ pub const Books = struct {
         const sheets = try a.alloc(Sheet, own.len);
         for (own, sheets) |p, *x| x.* = p.*;
         bs.* = .{ .a = a, .sheets = sheets, .book = undefined };
-        bs.book = .init(a, .{ .ctx = bs, .value = value, .text = text, .same = same, .spell = spell });
+        bs.book = .init(a, .{ .ctx = bs, .value = value, .text = text, .same = same, .spell = spell, .unit = unit });
         for (sheets, 0..) |sh, si| {
             var n: Numbers = .{};
             try n.ids.append(a, .none);
@@ -288,6 +291,14 @@ pub const Books = struct {
             return f.value orelse .{ .err = .value };
         };
         return valueOf(&bs.sheets[pl.s], pl.r, pl.c, bs.cellText(content_));
+    }
+
+    fn unit(ctx: *anyopaque, _: refs.SheetKey, content_: u32) ?live.LitUnit {
+        const bs = of(ctx);
+        const pl = bs.spots.items[content_];
+        const cell = (if (pl.s < bs.live.len) bs.live[pl.s].cellAt(pl.r, pl.c) else bs.sheets[pl.s].cellAt(pl.r, pl.c)) orelse return null;
+        const f = cell.formula() orelse return null;
+        return model.litUnit(f.unit orelse return null);
     }
 
     fn same(_: *anyopaque, shown: []const u8, written: []const u8, what: refs.Naming) bool {
