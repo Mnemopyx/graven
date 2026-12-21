@@ -23,6 +23,8 @@ Mnemopyx, 2026-12-21: "Default units should be applied when creating a new sketc
 - plain lengths and angles (origins, turns) show in its units, and their pop-ups (every offered length unit; the angle units) set its units (`setSpaceUnits`, undoable);
 - new panels and tracks are measured in its units (`measure.freshenIn`: lengths still in mm and angles still in degrees converted);
 - the pointer's position in the status bar is in its length unit.
+- new grids are measured in its units;
+- a sketch's dimensions, the values its drawing tools take (x, y, length, angle) and its path lengths are shown and typed in its space's units (Mnemopyx 2026-12-21: "apply this to grids and sketch geometry"); the sketch still solves in mm and radians.
 
 Changing the defaults later leaves existing spaces as they are. A new part still starts in the part units nearest the default length (mm, in or mil), which the rulers use.
 

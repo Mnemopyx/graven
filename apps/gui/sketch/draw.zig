@@ -574,7 +574,7 @@ fn skSummary(area: dvui.Rect.Physical) void {
         if (x.redundant.len > 0) dvui.label(@src(), "Redundant: {d} constraint{s}, marked in the list.", .{ x.redundant.len, if (x.redundant.len == 1) "" else "s" }, .{ .color_text = .{ .color = app.colors.overflow } });
     }
     dvui.label(@src(), "{d} geometr{s}, {d} constraint{s}.", .{ n_geo, if (n_geo == 1) "y" else "ies", it.sketch.constraints.items.len, if (it.sketch.constraints.items.len == 1) "" else "s" }, .{});
-    if (sketch_session.skOnWorkspace()) if (sketch_on_canvas.sketchExtent(it)) |b| dvui.label(@src(), "Extent {d:.2} × {d:.2} {s}.", .{ b.width() * app.docUnits().perMm(), b.height() * app.docUnits().perMm(), app.docUnits().symbol() }, .{});
+    if (sketch_session.skOnWorkspace()) if (sketch_on_canvas.sketchExtent(it)) |b| dvui.label(@src(), "Extent {d:.2} × {d:.2} {s}.", .{ b.width() * app.lenPerMm(), b.height() * app.lenPerMm(), app.lenSymbol() }, .{});
     dvui.labelNoFmt(@src(), "Enter accepts and leaves · Esc goes back to sketching", .{}, .{ .margin = .{ .y = 8 }, .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.65) } });
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
     defer row.deinit();

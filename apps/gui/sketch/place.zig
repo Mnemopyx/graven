@@ -341,7 +341,18 @@ fn skStepFields() void {
         v.* = x;
     };
     var entered: ?usize = null;
-    const labels = [4][]const u8{ "x, mm", "y, mm", if (radius_word) "Radius, mm" else "Length, mm", if (arc_end) "End angle, °" else "Angle, °" };
+    // Shown and typed in the sketch's units (its space's), kept in mm and
+    // degrees.
+    const lu = app.lenSymbol();
+    const au = app.angSymbol();
+    const per = [4]f64{ app.lenPerMm(), app.lenPerMm(), app.lenPerMm(), app.angPerDeg() };
+    var lb: [4][40]u8 = undefined;
+    const labels = [4][]const u8{
+        std.fmt.bufPrint(&lb[0], "x, {s}", .{lu}) catch "x",
+        std.fmt.bufPrint(&lb[1], "y, {s}", .{lu}) catch "y",
+        std.fmt.bufPrint(&lb[2], "{s}, {s}", .{ if (radius_word) "Radius" else "Length", lu }) catch "Length",
+        std.fmt.bufPrint(&lb[3], "{s}, {s}", .{ if (arc_end) "End angle" else "Angle", std.mem.trim(u8, au, " ") }) catch "Angle",
+    };
     for (0..4) |k| {
         if (k == 2 and !from_prev) continue;
         if (k == 3 and !from_prev and !arc_end) continue;
@@ -349,7 +360,7 @@ fn skStepFields() void {
         defer row.deinit();
         app.prop_plain = true;
         app.propName(labels[k]);
-        const live = std.fmt.bufPrint(&sk_step_text[k], "{d:.2}", .{vals[k]}) catch "";
+        const live = std.fmt.bufPrint(&sk_step_text[k], "{d:.2}", .{vals[k] * per[k]}) catch "";
         // Typed values are drawn bold: they hold until the step is placed.
         var te = dvui.textEntry(@src(), .{}, .{ .expand = .horizontal, .id_extra = 7700 + k, .font = if (sk_step_typed[k] != null) dvui.Font.theme(.body).withWeight(.bold) else null });
         const focused = te.data().id == dvui.focusedWidgetId();
@@ -357,9 +368,9 @@ fn skStepFields() void {
         // too (what was typed went to the step placed).
         if ((new_step or !focused) and sk_step_typed[k] == null and !std.mem.eql(u8, te.textGet(), live)) te.textSet(live, new_step and focused);
         if (te.text_changed and focused and !new_step) {
-            sk_step_typed[k] = std.fmt.parseFloat(f64, std.mem.trim(u8, te.textGet(), " ")) catch null;
+            sk_step_typed[k] = if (std.fmt.parseFloat(f64, std.mem.trim(u8, te.textGet(), " "))) |v| v / per[k] else |_| null;
         }
-        if (std.fmt.parseFloat(f64, std.mem.trim(u8, te.textGet(), " "))) |v| vals[k] = v else |_| {}
+        if (std.fmt.parseFloat(f64, std.mem.trim(u8, te.textGet(), " "))) |v| vals[k] = v / per[k] else |_| {}
         if (focused and te.enter_pressed) entered = k;
         te.deinit();
     }

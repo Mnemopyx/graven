@@ -8836,7 +8836,10 @@ pub const Model = struct {
         var name_buf: [32]u8 = undefined;
         const name = m.freshName(&name_buf, m.containerOf(parent), "Grid");
         const list = m.gridList(parent);
-        try list.append(m.a(), .{ .id = m.newId(), .default_name = true, .origin = origin, .shape = shape });
+        // Its measurements in its space's units.
+        var sh = shape;
+        measure.freshenIn(m.unitsOf(m.spaceOfParent(parent)), &sh);
+        try list.append(m.a(), .{ .id = m.newId(), .default_name = true, .origin = origin, .shape = sh });
         try m.nameItem(&list.items[list.items.len - 1], name);
         m.revision += 1;
         return list.items.len - 1;

@@ -12637,6 +12637,27 @@ fn partLength() layout.units.Unit {
     return doc.state.model.unitsOf(doc.shown_space).length;
 }
 
+/// The shown space's length unit: one mm in it, and its symbol (what a
+/// sketch's dimensions and typed values are in).
+pub fn lenPerMm() f64 {
+    return 1 / layout.units.base(partLength());
+}
+pub fn lenSymbol() []const u8 {
+    return partLength().symbol();
+}
+
+/// The shown space's angle unit: one degree in it, and its symbol (° for
+/// degrees, π rad).
+pub fn angPerDeg() f64 {
+    return 1 / layout.units.base(spaceAngle());
+}
+pub fn angSymbol() []const u8 {
+    const u = spaceAngle();
+    if (u == layout.units.deg) return "°";
+    if (u == layout.units.gu.pirad) return " π rad";
+    return u.symbol();
+}
+
 /// A plain length's pop-up: the shown space's length unit.
 fn setPartLength(u: layout.units.Unit) void {
     if (u != partLength()) actV(.setSpaceUnits, .{ doc.shown_space, u.symbol(), "" });

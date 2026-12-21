@@ -411,7 +411,6 @@ pub fn sketchFillProperties() void {
 /// how many a longer mark; Remove marks).
 pub fn skPathProperties(it: sketch_session.SkPlace) void {
     const s = it.sketch;
-    const u = app.docUnits();
     if (sketch_paths.skSelectedWire(s)) |wi| {
         const saved_group = app.pushGroup("wire");
         defer app.popGroup(saved_group);
@@ -419,7 +418,7 @@ pub fn skPathProperties(it: sketch_session.SkPlace) void {
         const w = s.wires.items[wi];
         app.heading("{s}", .{"Divided path"}, 8401);
         const len = skl.wires.length(s, ar, w.pieces.items) catch 0;
-        app.propText("Length", "{d:.3} {s}", .{ len * u.perMm(), u.symbol() }, 8402);
+        app.propText("Length", "{d:.3} {s}", .{ len * app.lenPerMm(), app.lenSymbol() }, 8402);
         if (canvas_grids.numberProp("Parts", @floatFromInt(w.count), 1, @floatFromInt(skl.wires.max_count), 8403)) |v| {
             const n: u32 = @intFromFloat(@round(v));
             sketch_paths.sk_wire_parts = n;
@@ -449,7 +448,7 @@ pub fn skPathProperties(it: sketch_session.SkPlace) void {
     const len = sketch_paths.skSelectionLength(s) orelse return;
     const saved_group = app.pushGroup("path");
     defer app.popGroup(saved_group);
-    app.propText("Path length", "{d:.3} {s}", .{ len * u.perMm(), u.symbol() }, 8406);
+    app.propText("Path length", "{d:.3} {s}", .{ len * app.lenPerMm(), app.lenSymbol() }, 8406);
     app.keyButton(@src(), "hold-length", 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
 }
 
@@ -576,7 +575,7 @@ fn skConstraintList(it: sketch_session.SkPlace) void {
         // A dimension's value (in parentheses: reference only).
         if (sketch_annotate.skShownValue(c)) |v| {
             var vb: [48]u8 = undefined;
-            const u = if (sketch_annotate.skIsAngle(c)) "°" else app.docUnits().symbol();
+            const u = if (sketch_annotate.skIsAngle(c)) app.angSymbol() else app.lenSymbol();
             const vt = if (c.driving) std.fmt.bufPrint(&vb, "{d:.3}{s}", .{ @abs(v), u }) catch "" else std.fmt.bufPrint(&vb, "({d:.3}{s})", .{ @abs(v), u }) catch "";
             dvui.labelNoFmt(@src(), vt, .{}, .{ .gravity_y = 0.5, .margin = .{ .x = 6 }, .color_text = if (flagged) |f| .{ .color = f } else null });
         }
@@ -803,8 +802,8 @@ pub fn sketchProperties(space: usize, index: usize) void {
     defer app.popGroup(saved_group);
     const it = sketch_session.viewPlace(space, index) orelse return;
     app.propText("Sketch", "{s}", .{it.name}, 1);
-    app.propText("Origin", "({d:.2}, {d:.2}) {s}", .{ it.at.x * app.docUnits().perMm(), it.at.y * app.docUnits().perMm(), app.docUnits().symbol() }, 2);
-    if (sketch_on_canvas.sketchExtent(it)) |b| app.propText("Extent", "{d:.2} × {d:.2} {s}", .{ b.width() * app.docUnits().perMm(), b.height() * app.docUnits().perMm(), app.docUnits().symbol() }, 3);
+    app.propText("Origin", "({d:.2}, {d:.2}) {s}", .{ it.at.x * app.lenPerMm(), it.at.y * app.lenPerMm(), app.lenSymbol() }, 2);
+    if (sketch_on_canvas.sketchExtent(it)) |b| app.propText("Extent", "{d:.2} × {d:.2} {s}", .{ b.width() * app.lenPerMm(), b.height() * app.lenPerMm(), app.lenSymbol() }, 3);
     var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     defer arena.deinit();
     if (it.sketch.analyse(doc.state.gpa, arena.allocator())) |x| {

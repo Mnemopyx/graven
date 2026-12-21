@@ -26,16 +26,16 @@ const sketch_select = @import("select.zig");
 const sketch_paths = @import("paths.zig");
 const cdim = skl.constraint.dimension;
 
-/// A constraint's value as shown: lengths in the document's units, angles
-/// in degrees.
+/// A constraint's value as shown: lengths and angles in the shown
+/// space's units (the sketch's own).
 pub fn skShownValue(c: skl.Constraint) ?f64 {
     return switch (c.kind) {
-        inline .distance, .distance_x, .distance_y => |d| d.value * app.docUnits().perMm(),
-        .line_distance => |d| d.value * app.docUnits().perMm(),
-        inline .radius, .diameter => |r| r.value * app.docUnits().perMm(),
-        .path_length => |pl| pl.value * app.docUnits().perMm(),
-        .angle => |a| a.value * 180 / std.math.pi,
-        .joint_angle => |j| j.value * 180 / std.math.pi,
+        inline .distance, .distance_x, .distance_y => |d| d.value * app.lenPerMm(),
+        .line_distance => |d| d.value * app.lenPerMm(),
+        inline .radius, .diameter => |r| r.value * app.lenPerMm(),
+        .path_length => |pl| pl.value * app.lenPerMm(),
+        .angle => |a| a.value * 180 / std.math.pi * app.angPerDeg(),
+        .joint_angle => |j| j.value * 180 / std.math.pi * app.angPerDeg(),
         else => null,
     };
 }
@@ -180,12 +180,12 @@ fn skMemberValue(s: *const skl.Sketch, m: EqualSets.Member) ?f64 {
             break :blk v * 180 / std.math.pi;
         },
         .len => switch (s.geometry.items[m.a].kind) {
-            .segment => |sg| sketch_pick.skDist(sketch_pick.skVal(s, sg.a), sketch_pick.skVal(s, sg.b)) * app.docUnits().perMm(),
+            .segment => |sg| sketch_pick.skDist(sketch_pick.skVal(s, sg.a), sketch_pick.skVal(s, sg.b)) * app.lenPerMm(),
             else => null,
         },
         .radius => switch (s.geometry.items[m.a].kind) {
-            .circle => |ci| s.vars.items[ci.r] * app.docUnits().perMm(),
-            .arc => |a| sketch_pick.skDist(sketch_pick.skVal(s, a.c), sketch_pick.skVal(s, a.a)) * app.docUnits().perMm(),
+            .circle => |ci| s.vars.items[ci.r] * app.lenPerMm(),
+            .arc => |a| sketch_pick.skDist(sketch_pick.skVal(s, a.c), sketch_pick.skVal(s, a.a)) * app.lenPerMm(),
             else => null,
         },
     };
@@ -245,7 +245,7 @@ pub fn skDrawEqualSets(area: dvui.Rect.Physical, it: sketch_session.SkPlace, e: 
         const v = skMemberValue(s, m) orelse continue;
         var buf: [48]u8 = undefined;
         const text = if (m.kind == .angle)
-            std.fmt.bufPrint(&buf, "{s} = {d:.1}°", .{ name, v }) catch name
+            std.fmt.bufPrint(&buf, "{s} = {d:.3}{s}", .{ name, v * app.angPerDeg(), app.angSymbol() }) catch name
         else
             std.fmt.bufPrint(&buf, "{s} = {d:.2}", .{ name, v }) catch name;
         canvas_dims.strokeText(text, .{ .at = .{ .x = q.x, .y = q.y }, .size = canvas_dims.dim_cap * px, .y_down = true, .align_x = 0.5, .align_y = 0.5 }, colour);
@@ -273,13 +273,13 @@ pub fn skIsAngle(c: skl.Constraint) bool {
 
 pub fn skFromShown(c: skl.Constraint, v: f64) f64 {
     return switch (c.kind) {
-        .angle, .joint_angle => v * std.math.pi / 180,
-        else => v / app.docUnits().perMm(),
+        .angle, .joint_angle => v / app.angPerDeg() * std.math.pi / 180,
+        else => v / app.lenPerMm(),
     };
 }
 
 pub fn skConstraintText(buf: []u8, c: skl.Constraint) []const u8 {
-    const unit = app.docUnits().symbol();
+    const unit = app.lenSymbol();
     const name: []const u8 = switch (c.kind) {
         .coincident => "Coincident",
         .horizontal => "Horizontal",
@@ -307,13 +307,13 @@ pub fn skConstraintText(buf: []u8, c: skl.Constraint) []const u8 {
     };
     // Implied: shown, not solved (it follows from the rest).
     if (!c.driving and !c.isDimension()) {
-        if (c.kind == .equal_angle) if (skEqualAngle(c)) |v| return std.fmt.bufPrint(buf, "{s}, implied ({d:.3}°)", .{ name, v }) catch name;
+        if (c.kind == .equal_angle) if (skEqualAngle(c)) |v| return std.fmt.bufPrint(buf, "{s}, implied ({d:.3}{s})", .{ name, v * app.angPerDeg(), app.angSymbol() }) catch name;
         return std.fmt.bufPrint(buf, "{s}, implied", .{name}) catch name;
     }
     // Equal angles: what they come to, followed (in parentheses).
-    if (c.kind == .equal_angle) if (skEqualAngle(c)) |v| return std.fmt.bufPrint(buf, "{s} ({d:.3}°)", .{ name, v }) catch name;
+    if (c.kind == .equal_angle) if (skEqualAngle(c)) |v| return std.fmt.bufPrint(buf, "{s} ({d:.3}{s})", .{ name, v * app.angPerDeg(), app.angSymbol() }) catch name;
     if (skShownValue(c)) |v| {
-        const u = if (skIsAngle(c)) "°" else unit;
+        const u = if (skIsAngle(c)) app.angSymbol() else unit;
         // A reference dimension in parentheses; an expression before what
         // it comes to.
         const open: []const u8 = if (c.driving) "" else "(";
@@ -399,7 +399,7 @@ pub fn skDimPlaceable(s: *const skl.Sketch, c: skl.Constraint) bool {
 /// reference's in parentheses, an expression before what it comes to.
 pub fn skDimLabel(tb: []u8, c: skl.Constraint) []const u8 {
     const v = skShownValue(c) orelse return "";
-    const u: []const u8 = if (skIsAngle(c)) "°" else "";
+    const u: []const u8 = if (skIsAngle(c)) app.angSymbol() else "";
     const pre: []const u8 = switch (c.kind) {
         .radius => "R",
         .diameter => "⌀",
