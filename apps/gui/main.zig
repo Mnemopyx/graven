@@ -12890,7 +12890,7 @@ fn shapedContainerProperties(pi: usize) void {
     const kind: []const u8 = if (g.kind == .regular_polygon) "Regular polygon" else if (std.mem.eql(u8, g.typeName(), lib.rect_type)) "Rectangle" else if (std.mem.eql(u8, g.typeName(), lib.round_rect)) "Round-rect" else if (std.mem.eql(u8, g.typeName(), lib.circle_type)) "Circle" else if (std.mem.eql(u8, g.typeName(), lib.ellipse_type)) "Ellipse" else g.typeName();
     propText(asElement("panel.shape.kind"), "{s}", .{kind}, 40);
     if (g.kind == .library) {
-        for (g.params.items, 0..) |pr, k| {
+        for (g.paramList(), 0..) |pr, k| {
             const v = lib.value(sk, obj, pr.id) catch continue;
             const angle = pr.dimension == .angle;
             const shown = if (angle) std.math.radiansToDegrees(v) else v;
@@ -13863,7 +13863,7 @@ fn libraryProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
     propText(asElement("object.type"), "{s}", .{g.typeName()}, 9760);
     if (std.mem.eql(u8, g.typeName(), skl.library.picture_type)) pictureProperties(it, obj, g);
     const ar = dvui.currentWindow().arena();
-    for (g.params.items, 0..) |p, k| {
+    for (g.paramList(), 0..) |p, k| {
         const v = skl.library.measure(it.sketch, p.measure) orelse continue;
         const deg = p.dimension == .angle;
         const shown = if (deg) v * 180 / std.math.pi else v;
@@ -13978,7 +13978,7 @@ fn paramLinks(it: sketch_session.SkPlace, obj: skl.GroupId, g: *const skl.group.
     // Each parameter's expression (a binding, the FreeCAD way): typed, it
     // drives the parameter from sheets' and workbooks' cells by ID
     // (`=Dims.B2 / 2`, `=Mine.M3.Pitch`); emptied, the parameter is free.
-    for (g.params.items, 0..) |p, k| {
+    for (g.paramList(), 0..) |p, k| {
         const bi = m.bindingOf(.{ .param = .{ .sketch = it.item.id, .object = obj, .param = p.id } });
         const shown = if (bi) |b| m.bindings.items[b].formula.source else "";
         listItem("object.expression", p.name);
@@ -13997,7 +13997,7 @@ fn paramLinks(it: sketch_session.SkPlace, obj: skl.GroupId, g: *const skl.group.
             tell(std.fmt.allocPrint(ar, "{s}: {s}", .{ p.name, f }) catch f);
         };
     }
-    for (g.params.items, 0..) |p, k| {
+    for (g.paramList(), 0..) |p, k| {
         const li = m.paramLinkIndex(it.item.id, obj, p.id) orelse continue;
         const l = m.param_links.items[li].*;
         const sheet_name = if (m.sheetToRead(refId(l.sheet))) |sh| sh.name else "(sheet removed)";
@@ -14011,9 +14011,9 @@ fn paramLinks(it: sketch_session.SkPlace, obj: skl.GroupId, g: *const skl.group.
         keyButton(@src(), "unlink", @intCast(k), .{ .id_extra = 9820 + k, .margin = .{ .y = 2 } });
     }
     // Making a link.
-    if (g.params.items.len == 0) return;
+    if (g.paramList().len == 0) return;
     var pnames: std.ArrayList([]const u8) = .empty;
-    for (g.params.items) |p| pnames.append(ar, p.name) catch return;
+    for (g.paramList()) |p| pnames.append(ar, p.name) catch return;
     plink.param = @min(plink.param, pnames.items.len - 1);
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9840 });
@@ -14059,7 +14059,7 @@ fn paramLinks(it: sketch_session.SkPlace, obj: skl.GroupId, g: *const skl.group.
         _ = tdropdown(@src(), rnames.items, .{ .choice = &plink.row }, .{}, .{ .expand = .horizontal, .id_extra = 9842 });
     }
     // Its columns of the parameter's kind (a length, an angle).
-    const want: layout.model.ColumnKind = if (g.params.items[plink.param].dimension == .angle) .angle else .length;
+    const want: layout.model.ColumnKind = if (g.paramList()[plink.param].dimension == .angle) .angle else .length;
     var cnames: std.ArrayList([]const u8) = .empty;
     for (0..sh.columnCount()) |ci| if (sh.measure(ci).kind == want) cnames.append(ar, sh.title(ci)) catch return;
     if (cnames.items.len == 0) return;
@@ -14076,7 +14076,7 @@ fn paramLinks(it: sketch_session.SkPlace, obj: skl.GroupId, g: *const skl.group.
     if (rn.len > plink_row.len or cn.len > plink_col.len) return;
     @memcpy(plink_row[0..rn.len], rn);
     @memcpy(plink_col[0..cn.len], cn);
-    plink_pick = .{ .param = g.params.items[plink.param].id, .sheet = sheet, .row_len = rn.len, .col_len = cn.len };
+    plink_pick = .{ .param = g.paramList()[plink.param].id, .sheet = sheet, .row_len = rn.len, .col_len = cn.len };
     keyButton(@src(), "link-to-sheet", 0, .{ .id_extra = 9844, .margin = .{ .y = 4 } });
 }
 

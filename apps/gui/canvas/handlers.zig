@@ -434,8 +434,8 @@ const handlers_prototype = [_]app.ButtonHandler{
             const it = doc.state.model.sketchAt(app.plink.sketch) catch return;
             const g = it.sketch.groups.get(app.plink.object) catch return;
             const k: usize = @intCast(arg);
-            if (k >= g.params.items.len) return;
-            app.act(.unlinkParam, .{ app.plink.sketch, app.plink.object, g.params.items[k].id }) catch {};
+            if (k >= g.paramList().len) return;
+            app.act(.unlinkParam, .{ app.plink.sketch, app.plink.object, g.paramList()[k].id }) catch {};
         }
     }.f),
     app.handler("colour.choose", struct {
