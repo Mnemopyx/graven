@@ -49,7 +49,7 @@ const testing = std.testing;
 pub const segment_block = "OPSG".*;
 pub const trailer_block = "TRLR".*;
 /// The segments' and trailers' version: the only one read.
-const segment_version: u16 = 3;
+const segment_version: u16 = 4;
 
 /// Who writes: one run of an app. A new run is a new writer, so a crashed
 /// run's unsaved segments count as someone else's.

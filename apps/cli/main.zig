@@ -668,7 +668,7 @@ fn dump(init: std.process.Init, path: []const u8, with_log: bool) !void {
     if (doc.opened.history.read_only) try w.writeAll("read_only: true\n");
     if (doc.opened.history.title.len > 0) try w.print("title: {s}\n", .{doc.opened.history.title});
     if (doc.opened.history.description.len > 0) try w.print("description: {s}\n", .{doc.opened.history.description});
-    try layout.native.dump(w, layout.Model, doc.opened.model);
+    try layout.native.dumpModel(gpa, w, &doc.opened.model);
     if (with_log) {
         const h = &doc.opened.history;
         try w.print("\nhistory: {d} steps after the checkpoint, the save at entry {d} of {d}\n", .{ h.stepCount(), h.saved.?.len, h.log.items.len });
@@ -688,8 +688,12 @@ fn dump(init: std.process.Init, path: []const u8, with_log: bool) !void {
             i = b.end;
         }
         for (h.log.items, 0..) |e, k| {
-            try w.print("entry {d}, step {d}:", .{ k, e.step });
-            try layout.native.dump(w, layout.history.Op, e.op);
+            switch (e.op) {
+                inline else => |args, tag| {
+                    try w.print("entry {d}, step {d}: {s}\n", .{ k, e.step, @tagName(tag) });
+                    try layout.native.dump(gpa, w, @TypeOf(args), args);
+                },
+            }
         }
         if (doc.opened.unsaved) |u| try w.print("unsaved: {d} entries after the save, by a run on \"{s}\"\n", .{ u.entries, u.device });
     }

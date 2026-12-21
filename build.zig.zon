@@ -21,16 +21,16 @@
         // zparades' own build.zig.zon. Pinned by commit; to build against a
         // local checkout: zig build --fork=../zparades.
         .zparades = .{
-            .url = "git+https://github.com/Mnemopyx/zparades#4f75c2045fee2db99658b18e5f7f0f444c49956e",
-            .hash = "zparades-0.1.0-q78IvN3yHgDRAZuhx_00eCBmMk3yC_wI2fziAnPJmyL-",
+            .url = "git+https://github.com/Mnemopyx/zparades#41eb3ef341a93baf683afb70461f86b1bff9ad7d",
+            .hash = "zparades-0.1.0-q78IvN3yHgAxgvrF0h5OhImwpA-GRbzkKXnSjRKKpZ5Z",
         },
         // gom4z (the Graven Object Model, MIT, as Zig's runtime is; moved
         // out of lib/core/typed 2026-12-19): run-time types for Zig,
         // single inheritance, std only. Pinned by commit; to build against
         // a local checkout: zig build --fork=../gom4z.
         .gom4z = .{
-            .url = "git+https://github.com/Mnemopyx/gom4z#cee6fc1b3abe3c85efc417cc30a36167717eca0e",
-            .hash = "gom4z-0.1.0-EMBLUY_TCQAlm7dL7YPRRuZig5C48V6UYG5xm7UQuBug",
+            .url = "git+https://github.com/Mnemopyx/gom4z#17bf2622d8f2ea18bc92b1a85df303263ae0cf53",
+            .hash = "gom4z-0.1.0-EMBLUYsBCgB3bnPFcgZpUz4Zr4-KYE45nERo4qke34Fi",
         },
         // Source Serif 4 4.005 (Adobe, SIL OFL), the flow editor's default
         // face, built into the GUI (the owner, 2026-12-05): fetched by the

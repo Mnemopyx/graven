@@ -155,8 +155,7 @@ pub fn applyOnly(m: *Model, op: Op) Error!void {
 pub fn copyOp(a: Allocator, op: Op) Error!Op {
     var buf: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
     defer buf.deinit();
-    const bytes = try native.encodeValue(buf.allocator(), Op, op);
-    return native.decodeValue(a, Op, bytes);
+    return decodeOp(a, try encodeOp(buf.allocator(), op), null);
 }
 
 /// Whether `op`'s arguments hold references to list items or spaces:
@@ -167,18 +166,36 @@ pub fn opHoldsRefs(op: Op) bool {
     };
 }
 
-/// `op` encoded, its references by ID.
+/// `op` encoded, its references by ID: the action's name (u16 length,
+/// then the name), then its arguments as a gom4z value file
+/// (`native.encodeValue`).
 fn encodeOp(a: Allocator, op: Op) Error![]const u8 {
-    return native.encodeValue(a, Op, op);
+    switch (op) {
+        inline else => |args, tag| {
+            const name = @tagName(tag);
+            const value = try native.encodeValue(a, @TypeOf(args), args);
+            defer a.free(value);
+            const out = try a.alloc(u8, 2 + name.len + value.len);
+            std.mem.writeInt(u16, out[0..2], name.len, .little);
+            @memcpy(out[2..][0..name.len], name);
+            @memcpy(out[2 + name.len ..], value);
+            return out;
+        },
+    }
 }
 
 /// `args` decoded, its references made in `m` (none when null: the entry
 /// is decoded again against the model it is applied to).
 fn decodeOp(a: Allocator, args: []const u8, m: ?*const Model) Error!Op {
-    const before = native.ref_model;
-    native.ref_model = m;
-    defer native.ref_model = before;
-    return native.decodeValue(a, Op, args);
+    if (args.len < 2) return error.BadFile;
+    const n = std.mem.readInt(u16, args[0..2], .little);
+    if (args.len < 2 + n) return error.BadFile;
+    const name = args[2..][0..n];
+    const value = args[2 + n ..];
+    inline for (@typeInfo(Op).@"union".field_names, @typeInfo(Op).@"union".field_types) |f, T| {
+        if (std.mem.eql(u8, name, f)) return @unionInit(Op, f, try native.decodeValueIn(a, T, value, m));
+    }
+    return error.UnknownAction;
 }
 
 pub const Entry = struct {
@@ -469,12 +486,7 @@ pub const History = struct {
         // The arguments, copied: what the caller passed may not outlive it.
         const bytes = try native.encodeValue(h.gpa, Args(@tagName(tag)), args);
         defer h.gpa.free(bytes);
-        const copy = blk: {
-            const rm = native.ref_model;
-            native.ref_model = m;
-            defer native.ref_model = rm;
-            break :blk try native.decodeValue(h.arena.allocator(), Args(@tagName(tag)), bytes);
-        };
+        const copy = try native.decodeValueIn(h.arena.allocator(), Args(@tagName(tag)), bytes, m);
         try h.record(@unionInit(Op, @tagName(tag), copy), @intCast(bytes.len), mode);
         const last = &h.log.items[h.log.items.len - 1];
         if (src.made.items.len > 0) last.ids = try h.arena.allocator().dupe(core_id.Id, src.made.items);
@@ -1035,9 +1047,9 @@ test "every op encodes and decodes, as the file's log will hold them" {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const op: Op = .{ .moveArt = .{ 3, 1, .{ .x = 0.1, .y = -2.5 } } };
-    const bytes = try native.encodeValue(gpa, Op, op);
+    const bytes = try encodeOp(gpa, op);
     defer gpa.free(bytes);
-    const back = try native.decodeValue(arena.allocator(), Op, bytes);
+    const back = try decodeOp(arena.allocator(), bytes, null);
     try testing.expectEqual(3, back.moveArt[0]);
     try testing.expectEqual(-2.5, back.moveArt[2].y);
 }
@@ -1128,3 +1140,4 @@ test "sheet blocks undone by inverse edits reach each state again, then redo" {
     for (blocks) |_| try testing.expect(try h.redoStep(&m));
     try testing.expectEqual(end, try modelHash(testing.allocator, &m));
 }
+

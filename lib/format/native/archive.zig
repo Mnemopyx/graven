@@ -380,7 +380,6 @@ test "archive: what a newer Graven wrote and this one does not know is kept, sho
     // do not handle by bounding box or outline, marked unhandled; they
     // may move them, and move them between layers.
     const gpa = std.testing.allocator;
-    const program = @import("program.zig");
     var m: model.Model = .init(gpa);
     defer m.deinit();
     _ = try m.startCanvas(.mm);
@@ -398,7 +397,7 @@ test "archive: what a newer Graven wrote and this one does not know is kept, sho
     const base = sp.layers.items[sp.layerIndex(.none).?].id;
     try m.logic.s.add(al, base, @intCast(m.logic.s.membersOf(base).?.len()), holo, .unhandled);
     try m.logic.fallback.put(al, holo, .{ .name = "hologram", .extent = .of(.{ .x0 = 1, .y0 = 2, .x1 = 3, .y1 = 4 }), .outline = &.{ .{ .x = 1, .y = 2 }, .{ .x = 3, .y = 4 } } });
-    const holo_entry = try program.write(al, &.{.{ .name = program.nameHash("make.holograms"), .version = 1, .args = "data" }});
+    const holo_entry = "holograms as a newer Graven writes them";
     m.kept_parts = &.{.{ .kind = "holograms", .id = 7, .bytes = holo_entry }};
 
     const a1 = try write(gpa, &m, .{ .title = "Newer" }, "");

@@ -360,19 +360,6 @@ pub fn build(b: *std.Build) void {
     });
     b.installArtifact(fonts_tool);
 
-    // The saved model's format, written again to lib/format/native/schema.txt
-    // (a test compares it): zig build schema, after a change to the model's
-    // types that is meant to change files.
-    const schema_exe = b.addExecutable(.{ .name = "graven-schema", .root_module = b.createModule(.{
-        .root_source_file = b.path("lib/format/native/schema_main.zig"),
-        .target = b.graph.host,
-        .optimize = .Debug,
-        .imports = &.{.{ .name = "graven_layout", .module = layout }},
-    }) });
-    const schema_run = b.addRunArtifact(schema_exe);
-    schema_run.setCwd(b.path("."));
-    b.step("schema", "Write the saved model's format to lib/format/native/schema.txt").dependOn(&schema_run.step);
-
     // OCCT 8.0.1, part of Graven (decided 2026-12-01): the GUI (3D views,
     // STEP files, 3D references) and graven-fab link it, through zparades'
     // zparades_occt module (OCCT linked into whatever imports it). Missing

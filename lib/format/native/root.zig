@@ -68,13 +68,7 @@ pub const reads_from_model_version: u16 = 7;
 
 pub const Error = Allocator.Error || error{ BadFile, BadChecksum, Truncated, UnknownTag, NoModel, TooNew, TooOld, BadProgram, UnknownAction };
 
-/// Archive entries as action programs (`program.zig`).
-pub const program = @import("program.zig");
 
-/// The version of the literal make actions (`make.document`,
-/// `make.<list>`) entries are written as: their arguments are the
-/// object's fields as this file's reflection writes them.
-pub const make_version: u16 = 1;
 
 fn crc(bytes: []const u8) u32 {
     return std.hash.crc.@"CRC-32/ISCSI".hash(bytes);
@@ -84,148 +78,6 @@ fn nameHash(name: []const u8) u32 {
     @setEvalBranchQuota(10_000);
     return std.hash.Fnv1a_32.hash(name);
 }
-
-// Writing --------------------------------------------------------------------
-
-const Writer = struct {
-    out: std.ArrayList(u8) = .empty,
-    gpa: Allocator,
-
-    fn bytes(w: *Writer, b: []const u8) Allocator.Error!void {
-        try w.out.appendSlice(w.gpa, b);
-    }
-
-    fn int(w: *Writer, comptime T: type, v: T) Allocator.Error!void {
-        // Its width in bytes, not its size in memory (a u24 takes four).
-        var buf: [@divExact(@typeInfo(T).int.bits, 8)]u8 = undefined;
-        std.mem.writeInt(T, &buf, v, .little);
-        try w.bytes(&buf);
-    }
-
-    /// Room for a u32 length, filled by `endLength`.
-    fn beginLength(w: *Writer) Allocator.Error!usize {
-        const at = w.out.items.len;
-        try w.int(u32, 0);
-        return at;
-    }
-
-    fn endLength(w: *Writer, at: usize) void {
-        const len: u32 = @intCast(w.out.items.len - at - 4);
-        std.mem.writeInt(u32, w.out.items[at..][0..4], len, .little);
-    }
-
-    fn name(w: *Writer, s: []const u8) Allocator.Error!void {
-        try w.int(u16, @intCast(s.len));
-        try w.bytes(s);
-    }
-
-    fn value(w: *Writer, comptime T: type, v: T) Allocator.Error!void {
-        switch (@typeInfo(T)) {
-            .void => {},
-            .bool => try w.int(u8, @intFromBool(v)),
-            .int => |i| {
-                if (T == usize or T == isize) {
-                    try w.int(if (i.signedness == .signed) i64 else u64, v);
-                } else {
-                    const Bits = @Int(i.signedness, std.mem.alignForward(u16, i.bits, 8));
-                    try w.int(Bits, v);
-                }
-            },
-            .float => |f| {
-                const U = @Int(.unsigned, f.bits);
-                try w.int(U, @bitCast(v));
-            },
-            .@"enum" => |e| if (e.mode == .exhaustive) {
-                try w.name(@tagName(v));
-            } else {
-                try w.value(e.tag_type, @intFromEnum(v));
-            },
-            .optional => |o| if (v) |x| {
-                try w.int(u8, 1);
-                try w.value(o.child, x);
-            } else try w.int(u8, 0),
-            .array => |arr| for (v) |x| try w.value(arr.child, x),
-            .pointer => |p| {
-                // A space's data in its object (`Model.adopt`): written as it.
-                if (comptime p.size == .one and space_list.isObjectData(p.child)) return w.value(p.child, v.*);
-                if (p.size != .slice) @compileError("only slices are written: " ++ @typeName(T));
-                try w.int(u32, @intCast(v.len));
-                if (p.child == u8) try w.bytes(v) else for (v) |x| try w.value(p.child, x);
-            },
-            .@"union" => |u| {
-                if (u.tag_type == null) @compileError("only tagged unions are written: " ++ @typeName(T));
-                try w.name(@tagName(v));
-                const at = try w.beginLength();
-                switch (v) {
-                    inline else => |payload| try w.value(@TypeOf(payload), payload),
-                }
-                w.endLength(at);
-            },
-            .@"struct" => |s| {
-                // A reference to an object of the Graven Object Model (a
-                // cell's formula): the object written in its place, by
-                // value (a copy of its own when read).
-                if (comptime @hasDecl(T, "gom_ref_target")) {
-                    const C = T.gom_ref_target;
-                    // A reference to a list's item or a space: by the
-                    // ID of what it refers to (none: 0), made a
-                    // reference again on reading (`ref_model`).
-                    if (comptime isItemRef(T)) return w.int(u128, @intFromEnum(model.refId(v)));
-                    const part: ?C = if (v.get(space_list.registry())) |p| p.* else null;
-                    return w.value(?C, part);
-                }
-                if (comptime isList(T) and !hasFile(T)) return w.value(@TypeOf(v.items), v.items);
-                // A type whose memory is not plain data (a tree, a map)
-                // says what it is written as (`File`), made by `toFile`.
-                if (comptime hasFile(T)) {
-                    var scratch: std.heap.ArenaAllocator = .init(w.gpa);
-                    defer scratch.deinit();
-                    return w.value(T.File, try v.toFile(scratch.allocator()));
-                }
-                // A type whose values carry what is made again on reading
-                // (a cache, derived geometry) says what of it is written:
-                // `_saved` (the owner, 2026-12-04: no cache in files).
-                if (comptime @hasDecl(T, "_saved")) {
-                    const kept: T = v._saved();
-                    return w.valueFields(T, s, kept);
-                }
-                return w.valueFields(T, s, v);
-            },
-            else => @compileError("cannot write " ++ @typeName(T)),
-        }
-    }
-
-    /// Fields a newer Graven wrote that this one kept unread: as read.
-    fn keptFields(w: *Writer, kept: []const model.KeptField) Allocator.Error!void {
-        for (kept) |f| {
-            try w.int(u32, f.hash);
-            try w.int(u32, @intCast(f.bytes.len));
-            try w.bytes(f.bytes);
-        }
-    }
-
-    fn valueFields(w: *Writer, comptime T: type, comptime s: std.builtin.Type.Struct, v: T) Allocator.Error!void {
-        {
-            {
-                var n: u32 = 0;
-                inline for (s.field_names) |fname| {
-                    if (comptime !skipped(T, fname) and !readOnly(T, fname)) n += 1;
-                }
-                const kept: []const model.KeptField = if (comptime @hasField(T, "unknown_fields")) v.unknown_fields else &.{};
-                try w.int(u32, n + @as(u32, @intCast(kept.len)));
-                inline for (s.field_names, s.field_types) |fname, ftype| {
-                    if (comptime !(skipped(T, fname) or readOnly(T, fname))) {
-                        try w.int(u32, comptime nameHash(fname));
-                        const at = try w.beginLength();
-                        try w.value(ftype, @field(v, fname));
-                        w.endLength(at);
-                    }
-                }
-                try w.keptFields(kept);
-            }
-        }
-    }
-};
 
 /// The logical spaces made fresh from the document's lists before they
 /// are written: until those lists move onto `Model.logic` themselves
@@ -288,16 +140,6 @@ fn isList(comptime T: type) bool {
     return @typeInfo(T) == .@"struct" and @hasField(T, "items") and @hasField(T, "capacity") and @hasDecl(T, "Slice");
 }
 
-/// Appends a block of type `kind` holding `payload`.
-fn block(w: *Writer, kind: [4]u8, version: u16, payload: []const u8) Allocator.Error!void {
-    const start = w.out.items.len;
-    try w.bytes(&kind);
-    try w.int(u16, version);
-    try w.int(u16, 0);
-    try w.int(u64, payload.len);
-    try w.bytes(payload);
-    try w.int(u32, crc(w.out.items[start..]));
-}
 
 /// The model as a native file's bytes, allocated from `gpa`.
 /// Since 20 Dec, its archive's entries (`encodeParts`: every object a
@@ -308,20 +150,52 @@ pub fn encode(gpa: Allocator, m: *const model.Model) Allocator.Error![]u8 {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const parts = try encodeParts(arena.allocator(), m);
-    var body: Writer = .{ .gpa = gpa };
-    defer body.out.deinit(gpa);
-    try body.int(u32, @intCast(parts.len));
+    const a = arena.allocator();
+    var body: std.ArrayList(u8) = .empty;
+    try putInt(a, &body, u32, @intCast(parts.len));
     for (parts) |p| {
-        try body.value([]const u8, p.kind);
-        try body.value(?u128, p.id);
-        try body.value([]const u8, p.bytes);
+        try putBytes(a, &body, p.kind);
+        if (p.id) |id| {
+            try putInt(a, &body, u8, 1);
+            try putInt(a, &body, u128, id);
+        } else try putInt(a, &body, u8, 0);
+        try putBytes(a, &body, p.bytes);
     }
-    var w: Writer = .{ .gpa = gpa };
-    errdefer w.out.deinit(gpa);
-    try w.bytes(magic);
-    try block(&w, parts_block, model_version, body.out.items);
-    return w.out.toOwnedSlice(gpa);
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(gpa);
+    try out.appendSlice(gpa, magic);
+    try appendBlock(gpa, &out, parts_block, model_version, body.items);
+    return out.toOwnedSlice(gpa);
 }
+
+fn putInt(a: Allocator, out: *std.ArrayList(u8), comptime T: type, v: T) Allocator.Error!void {
+    var b: [@sizeOf(T)]u8 = undefined;
+    std.mem.writeInt(T, &b, v, .little);
+    try out.appendSlice(a, &b);
+}
+
+fn putBytes(a: Allocator, out: *std.ArrayList(u8), b: []const u8) Allocator.Error!void {
+    try putInt(a, out, u32, @intCast(b.len));
+    try out.appendSlice(a, b);
+}
+
+/// Reads a block's framing: little-endian numbers and length-prefixed bytes.
+const Take = struct {
+    in: []const u8,
+    i: usize = 0,
+
+    fn bytes(t: *Take, n: usize) Error![]const u8 {
+        if (t.in.len - t.i < n) return error.Truncated;
+        defer t.i += n;
+        return t.in[t.i..][0..n];
+    }
+    fn int(t: *Take, comptime T: type) Error!T {
+        return std.mem.readInt(T, (try t.bytes(@sizeOf(T)))[0..@sizeOf(T)], .little);
+    }
+    fn slice(t: *Take) Error![]const u8 {
+        return t.bytes(try t.int(u32));
+    }
+};
 
 /// A block of a model's archive entries (`encode`).
 pub const parts_block = "PRTS".*;
@@ -331,19 +205,18 @@ fn decodePartsBlock(gpa: Allocator, b: Block) Error!model.Model {
     if (b.version < model_version) return error.TooOld;
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
-    var r: Reader = .{ .in = b.payload, .a = arena.allocator() };
-    const n = try r.value(u32);
+    var t: Take = .{ .in = b.payload };
+    const n = try t.int(u32);
+    if (n > b.payload.len) return error.BadFile;
     const parts = try arena.allocator().alloc(PartIn, n);
-    for (parts) |*p| p.* = .{ .kind = try r.value([]const u8), .id = try r.value(?u128), .bytes = try r.value([]const u8) };
-    if (r.i != b.payload.len) return error.BadFile;
+    for (parts) |*p| {
+        const kind = try t.slice();
+        const id: ?u128 = if (try t.int(u8) != 0) try t.int(u128) else null;
+        p.* = .{ .kind = kind, .id = id, .bytes = try t.slice() };
+    }
+    if (t.i != b.payload.len) return error.BadFile;
     return decodeParts(gpa, parts);
 }
-
-/// The model references to list items and spaces are made in when read
-/// (they are written by ID: an op's arguments, a copied value); set by
-/// whoever reads such a value (`history`). None: read as none (an op
-/// decoded again later against its model).
-pub threadlocal var ref_model: ?*const model.Model = null;
 
 /// Whether `T` is a reference to a list's item or a space (written by ID).
 fn isItemRef(comptime T: type) bool {
@@ -383,239 +256,53 @@ fn holdsAt(comptime T: type, comptime d: u32) bool {
     };
 }
 
-/// Any value the codec writes (a model, an op's arguments), as bytes in
-/// the same encoding, allocated from `gpa`.
+/// Any value (an action's arguments, sheet edits, a log segment, the
+/// app's views) as a gom4z value file (`binary.writeValueFile`, 21 Dec,
+/// Mnemopyx: everything saved through the GOM): its type descriptors,
+/// the objects it reaches (a cell's formula), then the value. References
+/// to a list's items and spaces are written by ID (`Model.itemRefs`).
 pub fn encodeValue(gpa: Allocator, comptime T: type, v: T) Allocator.Error![]u8 {
-    var w: Writer = .{ .gpa = gpa };
-    errdefer w.out.deinit(gpa);
-    try w.value(T, v);
-    return w.out.toOwnedSlice(gpa);
-}
-
-/// A value read from `encodeValue`'s bytes, its strings and lists
-/// allocated from `a` (an arena suits).
-pub fn decodeValue(a: Allocator, comptime T: type, bytes: []const u8) Error!T {
-    var r: Reader = .{ .in = bytes, .a = a };
-    const v = try r.value(T);
-    if (r.i != bytes.len) return error.BadFile;
-    return v;
-}
-
-// Reading --------------------------------------------------------------------
-
-const Reader = struct {
-    in: []const u8,
-    i: usize = 0,
-    a: Allocator,
-
-    fn take(r: *Reader, n: usize) Error![]const u8 {
-        if (r.in.len - r.i < n) return error.Truncated;
-        defer r.i += n;
-        return r.in[r.i..][0..n];
-    }
-
-    fn int(r: *Reader, comptime T: type) Error!T {
-        const n = @divExact(@typeInfo(T).int.bits, 8);
-        return std.mem.readInt(T, (try r.take(n))[0..n], .little);
-    }
-
-    fn name(r: *Reader) Error![]const u8 {
-        return r.take(try r.int(u16));
-    }
-
-    fn value(r: *Reader, comptime T: type) Error!T {
-        switch (@typeInfo(T)) {
-            .void => return {},
-            .bool => return (try r.int(u8)) != 0,
-            .int => |i| {
-                if (T == usize or T == isize) {
-                    const v = try r.int(if (i.signedness == .signed) i64 else u64);
-                    return std.math.cast(T, v) orelse error.BadFile;
-                }
-                const Bits = @Int(i.signedness, std.mem.alignForward(u16, i.bits, 8));
-                return std.math.cast(T, try r.int(Bits)) orelse error.BadFile;
-            },
-            .float => |f| {
-                const U = @Int(.unsigned, f.bits);
-                return @bitCast(try r.int(U));
-            },
-            .@"enum" => |e| if (e.mode == .exhaustive) {
-                const n = try r.name();
-                inline for (e.field_names, e.field_values) |fname, fvalue| {
-                    if (std.mem.eql(u8, n, fname)) return @enumFromInt(fvalue);
-                }
-                return error.UnknownTag;
-            } else {
-                return @enumFromInt(try r.value(e.tag_type));
-            },
-            .optional => |o| return if ((try r.int(u8)) != 0) try r.value(o.child) else null,
-            .array => |arr| {
-                var out: T = undefined;
-                for (&out) |*x| x.* = try r.value(arr.child);
-                return out;
-            },
-            .pointer => |p| {
-                // A space's data: read into a new object of its kind.
-                if (comptime p.size == .one and space_list.isObjectData(p.child)) {
-                    const v = try r.value(p.child);
-                    return space_list.newObjectData(p.child, r.a, v);
-                }
-                if (p.size != .slice) @compileError("only slices are read: " ++ @typeName(T));
-                const n = try r.int(u32);
-                if (p.child == u8) {
-                    const src = try r.take(n);
-                    const out = try r.a.alloc(u8, n);
-                    @memcpy(out, src);
-                    return out;
-                }
-                // A count larger than what is left cannot be right.
-                if (n > r.in.len - r.i) return error.Truncated;
-                const out = try r.a.alloc(p.child, n);
-                for (out) |*x| x.* = try r.value(p.child);
-                return out;
-            },
-            .@"union" => |u| {
-                const n = try r.name();
-                const len = try r.int(u32);
-                const end = r.i + len;
-                if (end > r.in.len) return error.Truncated;
-                inline for (u.field_names, u.field_types) |fname, ftype| {
-                    if (std.mem.eql(u8, n, fname)) {
-                        const payload = try r.value(ftype);
-                        if (r.i != end) return error.BadFile;
-                        return @unionInit(T, fname, payload);
-                    }
-                }
-                return error.UnknownTag;
-            },
-            .@"struct" => |s| {
-                if (comptime @hasDecl(T, "gom_ref_target")) {
-                    const C = T.gom_ref_target;
-                    if (comptime isItemRef(T)) {
-                        const id: model.ObjectId = @enumFromInt(try r.int(u128));
-                        if (id == .none) return .{};
-                        const mm = ref_model orelse return .{}; // decoded again against a model (`history.applyEntry`)
-                        const ref = mm.refFor(space_list.DataOfRef(T), id);
-                        return if (ref.obj() == null) error.BadFile else ref;
-                    }
-                    const part = try r.value(?C) orelse return .{};
-                    const reg = space_list.registry();
-                    const h = reg.create(r.a, reg.idOf(C) orelse return error.BadFile) catch |e| switch (e) {
-                        error.OutOfMemory => return error.OutOfMemory,
-                        else => return error.BadFile,
-                    };
-                    reg.partAs(C, h).?.* = part;
-                    return .of(h);
-                }
-                if (comptime hasFile(T)) return T.fromFile(try r.value(T.File), r.a) catch |e| switch (e) {
-                    error.OutOfMemory => return error.OutOfMemory,
-                    else => return error.BadFile,
-                };
-                if (comptime isList(T)) {
-                    const Item = @typeInfo(@FieldType(T, "items")).pointer.child;
-                    const items = try r.value([]Item);
-                    var list: T = .empty;
-                    list.items = items;
-                    list.capacity = items.len;
-                    return list;
-                }
-                var out: T = defaultOf(T);
-                var kept: std.ArrayList(model.KeptField) = .empty;
-                var unknown_tag = false;
-                const n = try r.int(u32);
-                for (0..n) |_| {
-                    const h = try r.int(u32);
-                    const len = try r.int(u32);
-                    const end = r.i + len;
-                    if (end > r.in.len) return error.Truncated;
-                    var known = false;
-                    inline for (s.field_names, s.field_types) |fname, ftype| {
-                        if (comptime !skipped(T, fname)) if (h == (comptime nameHash(fileName(T, fname)))) {
-                            // A length or angle written before it kept its
-                            // unit (a bare f64, 8 bytes): millimetres or
-                            // degrees, what Graven stored then (gom4z's
-                            // units, Mnemopyx 2026-12-20).
-                            const bare = comptime bareMeasure(ftype);
-                            const bare_opt = comptime if (@typeInfo(ftype) == .optional) bareMeasure(@typeInfo(ftype).optional.child) else null;
-                            if (bare != null and len == 8) {
-                                if (comptime bare) |unit| @field(out, fname) = .{ .v = try r.value(f64), .unit = unit };
-                            } else if (bare_opt != null and len == 9) {
-                                if (comptime bare_opt) |unit| @field(out, fname) = if ((try r.int(u8)) != 0) .{ .v = try r.value(f64), .unit = unit } else null;
-                            } else
-                            // A tag a newer Graven added (a unit, say):
-                            // the field keeps its default where the type
-                            // says how to stand in for it.
-                            if (r.value(ftype)) |v| {
-                                @field(out, fname) = v;
-                                if (r.i != end) return error.BadFile;
-                            } else |e| {
-                                if (!(@hasDecl(T, "onUnknownTag") and e == error.UnknownTag)) return e;
-                                unknown_tag = true;
-                            }
-                            known = true;
-                        };
-                    }
-                    // A field this reader does not know: kept to be
-                    // written back where the type keeps them (a newer
-                    // Graven's), else skipped.
-                    if (!known and @hasField(T, "unknown_fields")) try kept.append(r.a, .{ .hash = h, .bytes = try r.a.dupe(u8, r.in[r.i..end]) });
-                    r.i = end;
-                }
-                if (comptime @hasField(T, "unknown_fields")) out.unknown_fields = kept.items;
-                if (comptime @hasDecl(T, "onUnknownTag")) if (unknown_tag) out.onUnknownTag();
-                return out;
-            },
-            else => @compileError("cannot read " ++ @typeName(T)),
-        }
-    }
-};
-
-/// The unit a measure field (gom4z's `units.Measure`) written as a bare
-/// number was in: lengths in mm, angles in degrees; null for any other
-/// type.
-fn bareMeasure(comptime T: type) ?gom_units.Unit {
-    if (@typeInfo(T) != .@"struct" or !@hasDecl(T, "interface") or @TypeOf(T.interface) != gom_units.Iface) return null;
-    return switch (T.interface) {
-        .length => gom_units.mm,
-        .angle => gom_units.deg,
-        else => null,
+    const t = try valueType(T);
+    const refs = model.Model.itemRefs(null);
+    return space_list.gom.serial.binary.encodeValue(space_list.registry(), gpa, t, @ptrCast(&v), .{ .refs = &refs }) catch |e| switch (e) {
+        error.OutOfMemory, error.WriteFailed => error.OutOfMemory,
     };
 }
 
-/// What a field the file lacks takes: its default, else zero, false, the
-/// first tag, null or empty.
-fn defaultOf(comptime T: type) T {
-    switch (@typeInfo(T)) {
-        .void => return {},
-        .bool => return false,
-        .int, .float => return 0,
-        .@"enum" => |e| return if (e.mode == .exhaustive) @enumFromInt(e.field_values[0]) else @enumFromInt(0),
-        .optional => return null,
-        .array => |arr| return @splat(defaultOf(arr.child)),
-        .pointer => return &.{},
-        .@"union" => |u| return @unionInit(T, u.field_names[0], defaultOf(u.field_types[0])),
-        .@"struct" => |s| {
-            if (comptime isList(T)) return .empty;
-            if (comptime hasFile(T)) return .{};
-            var out: T = undefined;
-            inline for (s.field_names, s.field_types, s.field_attrs) |fname, ftype, fattrs| {
-                if (comptime fattrs.defaultValue(ftype)) |d| {
-                    @field(out, fname) = d;
-                } else if (comptime skipped(T, fname)) {
-                    // Set by the caller.
-                } else {
-                    @field(out, fname) = defaultOf(ftype);
-                }
-            }
-            return out;
-        },
-        else => @compileError("no default for " ++ @typeName(T)),
-    }
+/// A value read from `encodeValue`'s bytes, its strings, lists and
+/// objects allocated from `a` (an arena: they are not freed one by one).
+/// References to items and spaces are none (`decodeValueIn`).
+pub fn decodeValue(a: Allocator, comptime T: type, bytes: []const u8) Error!T {
+    return decodeValueIn(a, T, bytes, null);
 }
 
-/// Reads a native file into a new model, its strings and lists in the
-/// model's own arena.
-/// One block of a native file, read and checked.
+/// `decodeValue`, references to items and spaces found in `m` (none: read
+/// as none, to be decoded again against the model it is applied to).
+pub fn decodeValueIn(a: Allocator, comptime T: type, bytes: []const u8, m: ?*const model.Model) Error!T {
+    _ = try valueType(T);
+    const refs = model.Model.itemRefs(m);
+    return space_list.gom.serial.binary.decodeValue(T, space_list.registry(), a, a, bytes, .{ .refs = &refs }) catch |e| switch (e) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => error.BadFile,
+    };
+}
+
+var value_lock: std.Io.Mutex = .init;
+
+/// `T`'s type in the space registry, defined from Zig's on first use.
+pub fn valueType(comptime T: type) Allocator.Error!space_list.gom.TypeId {
+    const r = space_list.registry();
+    if (r.idOf(T)) |t| return t;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    value_lock.lockUncancelable(io);
+    defer value_lock.unlock(io);
+    if (r.idOf(T)) |t| return t;
+    return r.zigType(std.heap.page_allocator, T) catch |e| switch (e) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => std.debug.panic("{s} has no gom4z type: {t}", .{ @typeName(T), e }),
+    };
+}
+
 pub const Block = struct {
     kind: [4]u8,
     version: u16,
@@ -641,9 +328,13 @@ pub fn readBlock(bytes: []const u8, i: usize) Error!Block {
 
 /// Appends a block of type `kind` holding `payload` to `out`.
 pub fn appendBlock(gpa: Allocator, out: *std.ArrayList(u8), kind: [4]u8, version: u16, payload: []const u8) Allocator.Error!void {
-    var w: Writer = .{ .gpa = gpa, .out = out.* };
-    defer out.* = w.out;
-    try block(&w, kind, version, payload);
+    const start = out.items.len;
+    try out.appendSlice(gpa, &kind);
+    try putInt(gpa, out, u16, version);
+    try putInt(gpa, out, u16, 0);
+    try putInt(gpa, out, u64, payload.len);
+    try out.appendSlice(gpa, payload);
+    try putInt(gpa, out, u32, crc(out.items[start..]));
 }
 
 /// The CRC-32C files use.
@@ -651,23 +342,6 @@ pub fn checksum(bytes: []const u8) u32 {
     return crc(bytes);
 }
 
-/// The model held in a model block's payload, in a new model's arena.
-/// Only the current version is read: no step converts an older file's
-/// model (the owner, 2026-12-11; told first whenever one would be
-/// needed).
-pub fn decodeModelBlock(gpa: Allocator, b: Block) Error!model.Model {
-    if (b.version > model_version) return error.TooNew;
-    if (b.version < model_version) return error.TooOld;
-    var m: model.Model = .init(gpa);
-    errdefer m.deinit();
-    var r: Reader = .{ .in = b.payload, .a = m.arena.allocator() };
-    const read = try r.value(model.Model);
-    const arena = m.arena;
-    m = read;
-    m.arena = arena;
-    try finishDecoded(&m);
-    return m;
-}
 
 /// What a model read from a file needs before use: what files do not
 /// hold made again, older files' tables brought up to date.
@@ -856,11 +530,8 @@ pub fn encodePartsAliased(a: Allocator, m: *const model.Model, aliases: []const 
             const item = itemValue(fname, item_);
             const id: ?u128 = if (comptime @hasField(Item, "id") and @typeInfo(@FieldType(Item, "id")) == .@"enum") @as(u128, @intFromEnum(item.id)) else null;
             // A space: its object as a gom4z tree (20 Dec).
-            const bytes = if (comptime model.Model.adopted(fname)) try space_list.writeObject(a, space_list.objectOfData(ListItem(fname), item_), &types, &outside) else blk: {
-                var iw: Writer = .{ .gpa = a };
-                try iw.value(Item, item);
-                break :blk try makeProgram(a, "make." ++ fname, iw.out.items);
-            };
+            if (comptime !model.Model.adopted(fname)) @compileError("a model list not of objects: " ++ fname);
+            const bytes = try space_list.writeObject(a, space_list.objectOfData(ListItem(fname), item_), &types, &outside);
             try out.append(a, .{
                 .name = try std.fmt.allocPrint(a, "{s}/{d:0>4}", .{ fname, i + 1 }),
                 .kind = fname,
@@ -882,83 +553,6 @@ pub fn encodePartsAliased(a: Allocator, m: *const model.Model, aliases: []const 
     return out.toOwnedSlice(a);
 }
 
-/// An entry's program of one literal make action, `op`, carrying `fields`.
-fn makeProgram(a: Allocator, comptime op: []const u8, fields: []const u8) Allocator.Error![]u8 {
-    return program.write(a, &.{.{ .name = program.nameHash(op), .version = make_version, .args = fields }});
-}
-
-// Sheets as programs (stage 2, 2026-12-16) --------------------------------------
-//
-// A sheet's entry: `sheet.make`, the sheet with its cells left out (its
-// grid, formats, merges, style, kept ranges, facets); then its cells'
-// table as the core table's own fewest actions (`Actions(Table).program`:
-// its rows, its columns, each content placed), each `sheet.table`,
-// written by `core.codec`; then each content's cell, `sheet.cell` (its
-// ID and the cell), in reading order.
-
-const SheetTableActions = core.table.Actions(sheet_model_.Cells.Table);
-pub const sheet_version: u16 = 1;
-
-fn sheetProgram(a: Allocator, sh: sheet_model_.LegendSheet) Allocator.Error![]u8 {
-    var acts: std.ArrayList(program.Action) = .empty;
-    var shell = sh;
-    shell.cells = .{};
-    var w: Writer = .{ .gpa = a };
-    try w.value(sheet_model_.LegendSheet, shell);
-    try acts.append(a, .{ .name = program.nameHash("sheet.make"), .version = sheet_version, .args = w.out.items });
-    var table: std.ArrayList(SheetTableActions.Action) = .empty;
-    try SheetTableActions.program(&sh.cells.table, a, &table);
-    for (table.items) |act| {
-        var b: std.ArrayList(u8) = .empty;
-        try core.codec.encode(SheetTableActions.Action, act, a, &b);
-        try acts.append(a, .{ .name = program.nameHash("sheet.table"), .version = sheet_version, .args = b.items });
-    }
-    for (table.items) |act| switch (act) {
-        .place => |x| {
-            var cw: Writer = .{ .gpa = a };
-            try cw.value(core.Id, x.content);
-            try cw.value(sheet_model_.Cell, sh.cells.content.get(x.content).?);
-            try acts.append(a, .{ .name = program.nameHash("sheet.cell"), .version = sheet_version, .args = cw.out.items });
-        },
-        else => {},
-    };
-    return program.write(a, acts.items);
-}
-
-/// Runs a sheet's action on `m`; false when `act` is not one.
-fn runSheetAction(m: *model.Model, act: program.Action) Error!bool {
-    const al = m.arena.allocator();
-    if (act.name == program.nameHash("sheet.make")) {
-        try program.checkVersion(act.version, sheet_version);
-        _ = try m.adopt("sheets", try decodeValue(al, sheet_model_.LegendSheet, act.args));
-    } else if (act.name == program.nameHash("sheet.table")) {
-        try program.checkVersion(act.version, sheet_version);
-        if (m.sheets.items.len == 0) return error.BadProgram;
-        var r: core.codec.Reader = .{ .s = act.args };
-        const t = core.codec.decode(SheetTableActions.Action, al, &r) catch |e| switch (e) {
-            error.OutOfMemory => return error.OutOfMemory,
-            error.BadRecord => return error.BadProgram,
-        };
-        if (!r.done()) return error.BadProgram;
-        const sh = m.sheets.items[m.sheets.items.len - 1];
-        SheetTableActions.apply(&sh.cells.table, al, t, al, null) catch |e| switch (e) {
-            error.OutOfMemory => return error.OutOfMemory,
-            else => return error.BadProgram,
-        };
-    } else if (act.name == program.nameHash("sheet.cell")) {
-        try program.checkVersion(act.version, sheet_version);
-        if (m.sheets.items.len == 0) return error.BadProgram;
-        var r: Reader = .{ .in = act.args, .a = al };
-        const id = try r.value(core.Id);
-        const cell = try r.value(sheet_model_.Cell);
-        if (r.i != act.args.len) return error.BadProgram;
-        const sh = m.sheets.items[m.sheets.items.len - 1];
-        if (sh.cells.table.cellOf(id) == null) return error.BadProgram;
-        try sh.cells.content.put(al, id, cell);
-    } else return false;
-    return true;
-}
-
 /// A part to read back: its kind and its bytes.
 pub const PartIn = struct { kind: []const u8, id: ?u128 = null, bytes: []const u8 };
 
@@ -974,7 +568,7 @@ pub fn decodeParts(gpa: Allocator, parts: []const PartIn) Error!model.Model {
     var m: model.Model = .init(gpa);
     errdefer m.deinit();
     var made_document = false;
-    // Every entry's program run in order: the document's first.
+    // Every entry in order: the document's first.
     var kept: std.ArrayList(model.KeptPart) = .empty;
     var types: ?space_list.Types = null;
     defer if (types) |*t| t.deinit();
@@ -1016,20 +610,10 @@ pub fn decodeParts(gpa: Allocator, parts: []const PartIn) Error!model.Model {
             try numbered.append(gpa, h);
             continue;
         }
-        var it = try program.iterate(p.bytes);
-        var first = true;
-        while (try it.next()) |act| : (first = false) {
-            runAction(&m, act, &made_document) catch |e| switch (e) {
-                // An entry a newer Graven wrote, of a kind this one does
-                // not know (its first action unknown): kept whole and
-                // written back (docs/data-model.md, Compatibility).
-                error.UnknownAction => if (first and made_document) {
-                    try kept.append(m.arena.allocator(), .{ .kind = try m.arena.allocator().dupe(u8, p.kind), .id = p.id, .bytes = try m.arena.allocator().dupe(u8, p.bytes) });
-                    break;
-                } else return e,
-                else => return e,
-            };
-        }
+        // An entry of a kind this Graven does not know (a newer one's):
+        // kept whole and written back (docs/data-model.md, Compatibility).
+        if (!made_document) return error.NoModel;
+        try kept.append(m.arena.allocator(), .{ .kind = try m.arena.allocator().dupe(u8, p.kind), .id = p.id, .bytes = try m.arena.allocator().dupe(u8, p.bytes) });
     }
     m.kept_parts = kept.items;
     if (!made_document) return error.NoModel;
@@ -1062,39 +646,6 @@ pub fn decodeParts(gpa: Allocator, parts: []const PartIn) Error!model.Model {
     return m;
 }
 
-/// Runs one action of an entry's program on `m`. Stage 1 knows the
-/// literal make actions; an action this reader does not know is refused.
-fn runAction(m: *model.Model, act: program.Action, made_document: *bool) Error!void {
-    const s = @typeInfo(model.Model).@"struct";
-    if (act.name == program.nameHash("make.document")) {
-        try program.checkVersion(act.version, make_version);
-        if (made_document.*) return error.BadProgram;
-        var r: Reader = .{ .in = act.args, .a = m.arena.allocator() };
-        const read = try r.value(model.Model);
-        if (r.i != act.args.len) return error.BadFile;
-        const arena = m.arena;
-        m.* = read;
-        m.arena = arena;
-        made_document.* = true;
-        return;
-    }
-    if (made_document.* and try runSheetAction(m, act)) return;
-    inline for (s.field_names) |fname| {
-        if (comptime !topList(fname)) continue;
-        if (comptime ListItem(fname) == sheet_model_.LegendSheet) continue;
-        if (act.name == program.nameHash("make." ++ fname)) {
-            try program.checkVersion(act.version, make_version);
-            if (!made_document.*) return error.BadProgram;
-            const item = try decodeValue(m.arena.allocator(), ListItem(fname), act.args);
-            if (comptime model.Model.adopted(fname)) {
-                _ = try m.adopt(fname, item);
-            } else try @field(m.*, fname).append(m.arena.allocator(), item);
-            return;
-        }
-    }
-    return error.UnknownAction;
-}
-
 /// Reads a native file into a new model, its strings and lists in the
 /// model's own arena. Every block up to the model must be intact.
 pub fn decode(gpa: Allocator, bytes: []const u8) Error!model.Model {
@@ -1104,7 +655,6 @@ pub fn decode(gpa: Allocator, bytes: []const u8) Error!model.Model {
         const b = try readBlock(bytes, i);
         i = b.end;
         if (std.mem.eql(u8, &b.kind, &parts_block)) return decodePartsBlock(gpa, b);
-        if (std.mem.eql(u8, &b.kind, &model_block)) return decodeModelBlock(gpa, b);
     }
     return error.NoModel;
 }
@@ -1114,282 +664,51 @@ pub fn decodeSnapshot(gpa: Allocator, bytes: []const u8) Error!model.Model {
     return decode(gpa, bytes);
 }
 
-// Text dump --------------------------------------------------------------------
+// Dump -------------------------------------------------------------------------
 
-/// `v` as readable text, a field a line, nested by indentation: for reading
-/// a document, and for comparing two versions of one (graven dump, as
-/// git's text converter). Written by the same reflection as the format, so
-/// it keeps step with the model. Not read back.
-pub fn dump(w: *std.Io.Writer, comptime T: type, v: T) std.Io.Writer.Error!void {
-    // A struct's fields start at the first line, not after a label.
-    if (comptime @typeInfo(T) == .@"struct" and !isList(T) and !scalar(T)) {
-        var first = true;
-        inline for (@typeInfo(T).@"struct".field_names, @typeInfo(T).@"struct".field_types) |fname, ftype| {
-            if (comptime skipped(T, fname) or readOnly(T, fname)) continue;
-            if (!first) try w.writeByte('\n');
-            first = false;
-            try w.writeAll(fname);
-            try w.writeByte(':');
-            if (comptime scalar(ftype)) try w.writeByte(' ');
-            try dumpValue(w, ftype, @field(v, fname), 2);
-        }
-    } else {
-        try dumpValue(w, T, v, 0);
-    }
+/// `v` as readable JSON: its gom4z value file (`encodeValue`) dumped by
+/// its own type descriptors (`binary.dump`): for reading a document, and
+/// for comparing two versions of one (graven dump, as git's text
+/// converter). Not read back.
+pub fn dump(gpa: Allocator, w: *std.Io.Writer, comptime T: type, v: T) (Error || std.Io.Writer.Error)!void {
+    const bytes = try encodeValue(gpa, T, v);
+    defer gpa.free(bytes);
+    space_list.gom.serial.binary.dump(gpa, bytes, null, w) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.WriteFailed => return error.WriteFailed,
+        else => return error.BadFile,
+    };
     try w.writeByte('\n');
 }
 
-/// Whether a value of `T` is written on its field's own line.
-fn scalar(comptime T: type) bool {
-    return switch (@typeInfo(T)) {
-        .void, .bool, .int, .float, .@"enum" => true,
-        .optional => |o| scalar(o.child),
-        .pointer => |p| p.child == u8,
-        .array => |arr| arr.child == u8,
-        .@"struct" => |st| !isList(T) and st.field_names.len == 0,
-        else => false,
-    };
-}
-
-fn newline(w: *std.Io.Writer, indent: usize) std.Io.Writer.Error!void {
-    try w.writeByte('\n');
-    try w.splatByteAll(' ', indent);
-}
-
-fn dumpBytes(w: *std.Io.Writer, b: []const u8) std.Io.Writer.Error!void {
-    if (std.unicode.utf8ValidateSlice(b) and std.mem.indexOfScalar(u8, b, 0) == null) {
-        try w.printStringEscaped(b);
-    } else {
-        try w.print("<{d} bytes>", .{b.len});
-    }
-}
-
-fn dumpList(w: *std.Io.Writer, comptime T: type, items: []const T, indent: usize) std.Io.Writer.Error!void {
-    if (items.len == 0) return w.writeAll(" []");
-    for (items) |x| {
-        try newline(w, indent);
-        try w.writeByte('-');
-        if (comptime scalar(T)) {
-            try w.writeByte(' ');
-            try dumpValue(w, T, x, indent + 2);
-        } else {
-            try dumpValue(w, T, x, indent + 2);
+/// Model `m` as its archive's entries hold it (`encodeParts`), each
+/// entry's gom4z tree as JSON (`binary.dump`), under its name: what
+/// `graven dump` prints.
+pub fn dumpModel(gpa: Allocator, w: *std.Io.Writer, m: *const model.Model) (Error || std.Io.Writer.Error)!void {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try freshLogic(m);
+    const parts = try encodeParts(a, m);
+    var types: ?space_list.Types = null;
+    defer if (types) |*t| t.deinit();
+    for (parts) |p| {
+        if (std.mem.eql(u8, p.kind, "types")) {
+            types = space_list.readTypes(gpa, p.bytes) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.BadFile;
+            continue;
         }
-    }
-}
-
-/// Writes `v`: a scalar after its label, anything else on the lines after
-/// it at `indent`.
-fn dumpValue(w: *std.Io.Writer, comptime T: type, v: T, indent: usize) std.Io.Writer.Error!void {
-    @setEvalBranchQuota(100_000);
-    switch (@typeInfo(T)) {
-        .void => try w.writeAll("-"),
-        .bool => try w.writeAll(if (v) "true" else "false"),
-        .int => try w.print("{d}", .{v}),
-        .float => try w.print("{d}", .{v}),
-        .@"enum" => |e| if (e.mode == .exhaustive) try w.writeAll(@tagName(v)) else try w.print("{d}", .{@intFromEnum(v)}),
-        .optional => |o| if (v) |x| {
-            try dumpValue(w, o.child, x, indent);
-        } else try w.writeAll(if (comptime scalar(o.child)) "none" else " none"),
-        .array => |arr| if (arr.child == u8) {
-            for (v) |b| try w.print("{x:0>2}", .{b});
-        } else try dumpList(w, arr.child, &v, indent),
-        .pointer => |p| if (p.size == .one) try dumpValue(w, p.child, v.*, indent) else if (p.child == u8) try dumpBytes(w, v) else try dumpList(w, p.child, v, indent),
-        .@"union" => |u| {
-            _ = u;
-            switch (v) {
-                inline else => |payload| {
-                    const P = @TypeOf(payload);
-                    if (comptime scalar(P)) {
-                        try w.writeAll(" ");
-                        try w.writeAll(@tagName(v));
-                        if (P != void) {
-                            try w.writeByte(' ');
-                            try dumpValue(w, P, payload, indent);
-                        }
-                    } else {
-                        try newline(w, indent);
-                        try w.writeAll(@tagName(v));
-                        try w.writeByte(':');
-                        try dumpValue(w, P, payload, indent + 2);
-                    }
-                },
-            }
-        },
-        .@"struct" => |st| {
-            if (comptime isList(T)) return dumpList(w, @typeInfo(@TypeOf(v.items)).pointer.child, v.items, indent);
-            // A reference: what class it refers to (its object is dumped
-            // where it is held).
-            if (comptime @hasDecl(T, "gom_ref_target")) return if (v.ptr == null) w.writeAll(" none") else w.print(" -> type {d}", .{@intFromEnum(v.type)});
-            if (comptime hasFile(T)) {
-                var scratch: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
-                defer scratch.deinit();
-                const f = v.toFile(scratch.allocator()) catch return error.WriteFailed;
-                return dumpValue(w, T.File, f, indent);
-            }
-            if (st.field_names.len == 0) return w.writeAll("{}");
-            inline for (st.field_names, st.field_types) |fname, ftype| {
-                if (comptime skipped(T, fname)) continue;
-                try newline(w, indent);
-                try w.writeAll(fname);
-                try w.writeByte(':');
-                if (comptime scalar(ftype)) try w.writeByte(' ');
-                try dumpValue(w, ftype, @field(v, fname), indent + 2);
-            }
-        },
-        else => @compileError("cannot dump " ++ @typeName(T)),
-    }
-}
-
-// Schema ---------------------------------------------------------------------
-
-/// The model block's format as text (`schema`), checked in beside this
-/// file and compared by a test, so a change to the saved model's types (a
-/// field renamed, retyped or moved) shows as a diff to accept on purpose,
-/// not as a side effect of a refactor. `zig build schema` writes it again.
-pub const schema_file = "schema.txt";
-
-pub const SchemaError = Allocator.Error || std.Io.Writer.Error;
-
-/// The format of `T` as written: every named struct, union and enum it
-/// holds, once each, in the order first met: a struct's written fields by
-/// file name and type (fields kept only to read older files marked), a
-/// union's tags and payloads, an enum's tags. A type declared in place (no
-/// name of its own) is set out under the field that holds it.
-pub fn schema(gpa: Allocator, w: *std.Io.Writer, comptime T: type) SchemaError!void {
-    var seen: std.StringHashMapUnmanaged(void) = .empty;
-    defer seen.deinit(gpa);
-    var s: Schema = .{ .gpa = gpa, .w = w, .seen = &seen };
-    try w.print("model block version {d}\n\n", .{model_version});
-    try s.section(T);
-}
-
-const Schema = struct {
-    gpa: Allocator,
-    w: *std.Io.Writer,
-    seen: *std.StringHashMapUnmanaged(void),
-
-    fn section(s: *Schema, comptime T: type) SchemaError!void {
-        const name = comptime @typeName(T);
-        if (s.seen.contains(name)) return;
-        try s.seen.put(s.gpa, name, {});
-        try s.w.print("{s}{s}\n", .{ name, comptime kindWord(T) });
-        try s.body(T, 1);
-        try s.w.writeByte('\n');
-        try s.children(T);
-    }
-
-    fn line(s: *Schema, indent: usize) SchemaError!void {
-        for (0..indent) |_| try s.w.writeAll("  ");
-    }
-
-    /// The lines of composite `T` at `indent`.
-    fn body(s: *Schema, comptime T: type, indent: usize) SchemaError!void {
-        switch (@typeInfo(T)) {
-            .@"struct" => |st| {
-                inline for (st.field_names, st.field_types) |fname, ftype| {
-                    if (comptime skipped(T, fname)) continue;
-                    try s.line(indent);
-                    try s.w.print("{s}: {s}", .{ comptime fileName(T, fname), comptime desc(ftype) });
-                    if (comptime readOnly(T, fname)) try s.w.print(" (read only: {s})", .{fname});
-                    try s.w.writeByte('\n');
-                    const B = comptime base(ftype);
-                    if (comptime anonymous(B)) try s.body(B, indent + 1);
-                }
-            },
-            .@"union" => |u| {
-                inline for (u.field_names, u.field_types) |tag, ptype| {
-                    try s.line(indent);
-                    try s.w.print("| {s}: {s}\n", .{ tag, comptime desc(ptype) });
-                    const B = comptime base(ptype);
-                    if (comptime anonymous(B)) try s.body(B, indent + 1);
-                }
-            },
-            .@"enum" => |e| {
-                inline for (e.field_names) |tag| {
-                    try s.line(indent);
-                    try s.w.print("| {s}\n", .{tag});
-                }
-            },
-            else => {},
+        try w.print("== {s}\n", .{p.name});
+        if (!space_list.isObject(p.bytes)) {
+            try w.print("({d} bytes kept from a newer Graven)\n", .{p.bytes.len});
+            continue;
         }
+        space_list.gom.serial.binary.dump(gpa, p.bytes, if (types) |*t| t else null, w) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.WriteFailed => return error.WriteFailed,
+            else => return error.BadFile,
+        };
+        try w.writeByte('\n');
     }
-
-    /// The named types `T` holds, each a section; through types declared
-    /// in place.
-    fn children(s: *Schema, comptime T: type) SchemaError!void {
-        switch (@typeInfo(T)) {
-            .@"struct" => |st| inline for (st.field_names, st.field_types) |fname, ftype| {
-                if (comptime skipped(T, fname)) continue;
-                try s.child(base(ftype));
-            },
-            .@"union" => |u| inline for (u.field_types) |ptype| try s.child(base(ptype)),
-            else => {},
-        }
-    }
-
-    fn child(s: *Schema, comptime B: type) SchemaError!void {
-        if (comptime !composite(B)) return;
-        if (comptime anonymous(B)) return s.children(B);
-        return s.section(B);
-    }
-};
-
-/// `T` without the optionals, arrays, slices and lists around it.
-fn base(comptime T: type) type {
-    return switch (@typeInfo(T)) {
-        .optional => |o| base(o.child),
-        .array => |a| base(a.child),
-        .pointer => |p| base(p.child),
-        .@"struct" => if (isList(T)) base(@TypeOf(@as(T, undefined).items)) else if (hasFile(T)) base(T.File) else T,
-        else => T,
-    };
-}
-
-/// A struct, union or named-tag enum: set out in sections.
-fn composite(comptime T: type) bool {
-    return switch (@typeInfo(T)) {
-        .@"struct" => !isList(T),
-        .@"union" => true,
-        .@"enum" => |e| e.mode == .exhaustive,
-        else => false,
-    };
-}
-
-/// Declared in place: Zig names it after its container with a number that
-/// changes as code does, so it is set out where it is used.
-fn anonymous(comptime T: type) bool {
-    @setEvalBranchQuota(100_000);
-    if (!composite(T)) return false;
-    const n = @typeName(T);
-    return std.mem.indexOf(u8, n, "__struct_") != null or std.mem.indexOf(u8, n, "__union_") != null or std.mem.indexOf(u8, n, "__enum_") != null;
-}
-
-fn kindWord(comptime T: type) []const u8 {
-    return switch (@typeInfo(T)) {
-        .@"struct" => " struct",
-        .@"union" => " union",
-        .@"enum" => " enum",
-        else => "",
-    };
-}
-
-/// `T` as written, in a word or two.
-fn desc(comptime T: type) []const u8 {
-    @setEvalBranchQuota(100_000);
-    return switch (@typeInfo(T)) {
-        .void => "void",
-        .bool => "bool",
-        .int => |i| if (T == usize) "u64" else if (T == isize) "i64" else std.fmt.comptimePrint("{s}{d}", .{ if (i.signedness == .signed) "i" else "u", std.mem.alignForward(u16, i.bits, 8) }),
-        .float => |f| std.fmt.comptimePrint("f{d}", .{f.bits}),
-        .@"enum" => |e| if (e.mode == .exhaustive) (if (anonymous(T)) "enum" else @typeName(T)) else "id " ++ desc(e.tag_type),
-        .optional => |o| "?" ++ desc(o.child),
-        .array => |a| std.fmt.comptimePrint("[{d}]", .{a.len}) ++ desc(a.child),
-        .pointer => |p| if (p.child == u8) "bytes" else "[]" ++ desc(p.child),
-        .@"struct" => if (isList(T)) "[]" ++ desc(base(T)) else if (hasFile(T)) desc(T.File) else if (anonymous(T)) "struct" else @typeName(T),
-        .@"union" => if (anonymous(T)) "union" else @typeName(T),
-        else => @typeName(T),
-    };
 }
 
 const testing = std.testing;
@@ -1493,33 +812,16 @@ test "a damaged file is refused, and unknown blocks are skipped" {
     // Not a native file.
     try testing.expectError(error.BadFile, decode(gpa, "PNG and such"));
     // A block of a type this reader does not know, before the model: skipped.
-    var w: Writer = .{ .gpa = gpa };
-    defer w.out.deinit(gpa);
-    try w.bytes(magic);
-    try block(&w, "XTRA".*, 3, "from a newer Graven");
-    try w.bytes(bytes[magic.len..]);
-    var back = try decode(gpa, w.out.items);
+    var w: std.ArrayList(u8) = .empty;
+    defer w.deinit(gpa);
+    try w.appendSlice(gpa, magic);
+    try appendBlock(gpa, &w, "XTRA".*, 3, "from a newer Graven");
+    try w.appendSlice(gpa, bytes[magic.len..]);
+    var back = try decode(gpa, w.items);
     back.deinit();
 }
 
-test "fields a reader does not know are skipped, and fields a file lacks take their defaults" {
-    const gpa = testing.allocator;
-    var arena: std.heap.ArenaAllocator = .init(gpa);
-    defer arena.deinit();
-    const Old = struct { a: u32, gone: []const u8, b: f64 };
-    const New = struct { b: f64, a: u32, added: u16 = 7, maybe: ?bool = null };
-    var w: Writer = .{ .gpa = gpa };
-    defer w.out.deinit(gpa);
-    try w.value(Old, .{ .a = 5, .gone = "dropped", .b = 2.5 });
-    var r: Reader = .{ .in = w.out.items, .a = arena.allocator() };
-    const n = try r.value(New);
-    try testing.expectEqual(5, n.a);
-    try testing.expectEqual(2.5, n.b);
-    try testing.expectEqual(7, n.added);
-    try testing.expectEqual(null, n.maybe);
-}
-
-test "a model dumps as text, a field a line" {
+test "a model dumps as JSON, entry by entry" {
     const gpa = testing.allocator;
     var m: model.Model = .init(gpa);
     defer m.deinit();
@@ -1529,10 +831,9 @@ test "a model dumps as text, a field a line" {
     try m.insertRun(c, r, 0, .{ .style = m.refFor(model.TextStyle, style), .content = "Hello \"you\"" });
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
-    try dump(&out.writer, model.Model, m);
+    try dumpModel(gpa, &out.writer, &m);
     const text = out.written();
-    try testing.expect(std.mem.indexOf(u8, text, "content: \"Hello \\\"you\\\"\"") != null);
-    try testing.expect(std.mem.indexOf(u8, text, "units: mm") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "\"Hello \\\"you\\\"\"") != null);
     try testing.expect(std.mem.indexOf(u8, text, "arena") == null);
 }
 
@@ -1561,23 +862,9 @@ test "a library object reads back with its type, parameters and their IDs" {
     try testing.expect(o2.sealed);
 }
 
-test "the saved model's format matches schema.txt (zig build schema writes it again)" {
-    const gpa = testing.allocator;
-    var out: std.Io.Writer.Allocating = .init(gpa);
-    defer out.deinit();
-    try schema(gpa, &out.writer, model.Model);
-    const want = @embedFile("schema.txt");
-    if (!std.mem.eql(u8, want, out.written())) {
-        std.debug.print("\nThe saved model's format changed. If that is meant, run `zig build schema` and commit lib/format/native/schema.txt with the change.\n", .{});
-        return error.SchemaChanged;
-    }
-}
-
-
 test {
     _ = file;
     _ = archive;
-    _ = program;
 }
 
 test "a length in a unit a newer Graven added reads as its size in mm" {
@@ -1664,3 +951,4 @@ test "names are kept on core (a core text store by ID), across a save" {
     try testing.expectEqualStrings("Label", m.nameOf(back.styles.items[si]));
     try testing.expectEqualStrings("Label", back.logic.names.get(back.styles.items[si].id).?);
 }
+

@@ -46,7 +46,7 @@ One folder per file format Graven reads or writes **itself**, not through zparad
 
 | Folder | Format | Was |
 |---|---|---|
-| `native/` | Graven's own file (`.gnf`, read and written): records only; OCCT 3D geometry is not stored, zparades re-creates it. `root.zig` (reflection writer/reader), `file.zig` (the file's log: segments, saving, opening, metadata), `legacy.zig` (old action logs), `schema.txt` + `schema_main.zig` (`zig build schema`) | `lib/layout/native.zig`, `legacy.zig`, `native_schema.txt`, `schema_main.zig` |
+| `native/` | Graven's own file (`.gnf`, read and written): records only; OCCT 3D geometry is not stored, zparades re-creates it. `root.zig` (the archive's entries as gom4z trees, values as gom4z value files, `graven dump`), `archive.zig` (the `.gnf` ZIP), `file.zig` (the recovery log: segments, saving, opening, metadata) | `lib/layout/native.zig`, `legacy.zig`, `native_schema.txt`, `schema_main.zig` |
 | `export/` | Graven's export file (`.gxf`): the records plus full 3D geometry, so it can be read without zparades or Graven. **Not built yet**: `info` and the intent only (`README.md`) | new |
 | `svg/` | SVG: `read.zig` (figures), `write.zig` (output) | `lib/layout/svg.zig`, `output.zig` |
 | `threemf/` | 3MF: `write.zig` (multi-colour parts), `read.zig` (meshes as 3D references) | `lib/layout/threemf.zig`, part of `meshfile.zig` |

@@ -4703,6 +4703,56 @@ pub const Model = struct {
         return if (idOfObject(obj)) |id| @intFromEnum(id) else null;
     }
 
+    /// How gom4z value files (an action's arguments, sheet edits) write
+    /// references to a list's items and spaces: by ID, found again in
+    /// `m` when read (none: read as none).
+    pub fn itemRefs(m: ?*const Model) @import("gom4z").serial.RefIds {
+        return .{ .ctx = if (m) |x| @ptrCast(@constCast(x)) else @ptrCast(@constCast(&no_model)), .idOf = itemIdOf, .find = itemFind, .shallow = itemClass };
+    }
+
+    /// Whether objects of `class` are a list's items or spaces (always
+    /// written by ID: described by name alone).
+    fn itemClass(ctx: *anyopaque, class: space_list_.TypeId) bool {
+        _ = ctx;
+        @setEvalBranchQuota(100_000);
+        const r = space_list_.registry();
+        inline for (@typeInfo(Model).@"struct".field_names) |f| {
+            if (comptime RefList(f)) |T| {
+                if (r.idOf(space_list_.RefOf(T).Target)) |c| if (r.isA(c, class)) return true;
+            }
+        }
+        return false;
+    }
+
+    const no_model: u8 = 0;
+
+    fn itemIdOf(ctx: *anyopaque, obj: space_list_.Obj) ?u128 {
+        _ = ctx;
+        @setEvalBranchQuota(100_000);
+        inline for (@typeInfo(Model).@"struct".field_names) |f| {
+            if (comptime RefList(f)) |T| {
+                if (space_list_.dataIfOf(T, obj)) |p| return @intFromEnum(p.id);
+            }
+        }
+        return null;
+    }
+
+    fn itemFind(ctx: *anyopaque, target: space_list_.TypeId, id: u128) ?space_list_.Obj {
+        @setEvalBranchQuota(100_000);
+        if (ctx == @as(*anyopaque, @ptrCast(@constCast(&no_model)))) return null;
+        const m: *const Model = @ptrCast(@alignCast(ctx));
+        const r = space_list_.registry();
+        inline for (@typeInfo(Model).@"struct".field_names) |f| {
+            if (comptime RefList(f)) |T| {
+                const C = space_list_.RefOf(T).Target;
+                if (r.idOf(C)) |c| if (r.isA(c, target)) {
+                    if (m.refFor(T, @enumFromInt(id)).obj()) |h| return h;
+                };
+            }
+        }
+        return null;
+    }
+
     /// The ID of a list's item or a space, from its object (null: neither).
     pub fn idOfObject(obj: space_list_.Obj) ?ObjectId {
         @setEvalBranchQuota(100_000);
