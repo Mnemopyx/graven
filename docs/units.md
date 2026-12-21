@@ -14,6 +14,10 @@ Redesigned for 1.0 (Mnemopyx, 2026-12-20 and 21; thread "Settle the units design
 - **Plain-number positions** (origins, shape parameters) show in the part's units; their pop-up sets the part's units.
 - **π rad** is an angle unit: typed and shown as `π/2`, `3π/4`. Degrees stay the default.
 
+## Default units (Settings, Mnemopyx 2026-12-21)
+
+Settings › General has a default length unit (any offered length unit) and a default angle unit (°, rad, π rad, mrad); preferences `units.default_length` and `units.default_angle`. New measurements are given in them (`measure.freshen` on a new panel or track: lengths still in mm and angles still in degrees converted). A new part starts in the part units nearest the length unit (mm, in or mil). Angles kept as plain numbers show in the default angle unit, and their pop-up sets it. A value typed in a unit keeps it.
+
 ## Relative values: formulas, not units
 
 Mnemopyx, 2026-12-20: "u is not a unit type, but a reference to a unitized value"; "scaling is code. It's like what a formula does in a cell."
@@ -39,4 +43,4 @@ Formulas (sheet cells, bindings, sketch parameters and dimension expressions) ta
 ## Later
 
 - Fields still without the pop-up: an expression object's parameters (their unit is glyphic's), lists of sizes ("Widths, u"), the tools' options above Properties.
-- Per-space default units for bare numbers; `px` at a stated resolution; turns.
+- Default units for more of what is made new (grids, sketch geometry); `px` at a stated resolution; turns.
