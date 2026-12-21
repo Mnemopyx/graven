@@ -133,6 +133,11 @@ Proposed, under consideration: transforms on composites, containers and instance
 
 Mnemopyx chose (card, 21 Dec) to hold a sketch's elements as **union values in a typed list**, not one object each. Elements and constraints stay values (`Geometry`, `Constraint` in zparades), kept in the sketch's lists. Where one names another, it does so by place (`GeomId`, `ConstraintId`, `GroupId`, `VarId`). Those numbers carry gom4z's field note `.index_of = T`, so the type table knows each is a reference into the nearest list of `T`; the inspector shows them as `@n`. Removed entries stay in place, so places never move. zparades depends on gom4z, and its units go through gom4z's. gom4z names anonymous types by where they are (`Geometry.kind.circle`, `DrawnPath.stroke.item`), not by the compiler's numbered names, which moved with every edit. The format is otherwise unchanged, and old files read the same.
 
+### Stage B, first step built (2026-12-21)
+
+A composite (a sealed sketch group of a kind) holds one object whose class is its type, each extending `zparades.Composite` (zparades `src/constraint/objects.zig`): `RegularPolygon`, `RectArray`, `PolarArray`, `PolarGrid`, `Dial`, `Tessellation`, `Connection`, `Caption`, `LibraryObject` (and `Picture` extending it), `External`, and `Plain` for a hand-made group. Its construction properties are that class's typed fields (`sides: u32`, `sweep: f64`, `whole: bool`), in place of the old name/value list. `Group.prop(name)` and `setProp` read and set them by name through the type table (gom4z `Registry.fieldOf`, `number`, `setNumber`), so code that does not know a type still works on its parameters. Classes live in the scope `zparades` (gom4z `_class .scope`), so they never clash with Graven's own (`Dial`, `Caption`). The objects are made in Graven's one registry (`space_list.registry()` sets `objects.registry`). Old files' `props` are read into the objects (`Group._upgrade`). Next steps: a class per library type (round-rect, slot, …) replacing `type_name`, the kind enum derived from the class, and parameter formulas on the composite.
+
+
 ## Feature coverage
 
 | Feature | Rests on | State |

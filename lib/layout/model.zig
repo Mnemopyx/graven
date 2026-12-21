@@ -20138,7 +20138,7 @@ pub fn shrinkOutline(a: std.mem.Allocator, o: geom.Region, d: f64, tol: f64) std
 
 fn libraryError(err: sketch_.library.Error) Model.Error {
     return switch (err) {
-        error.NoSuchGroup, error.NotAnObject => error.NoSuchItem,
+        error.NoSuchGroup, error.NotAnObject, error.NoSuchProperty => error.NoSuchItem,
         error.NotSiblings, error.Sealed, error.NameTaken => error.BadValue,
         else => |e| e,
     };
@@ -20148,7 +20148,7 @@ fn filletError(err: sketch_.fillet.Error) Model.Error {
     return switch (err) {
         error.NotStraight, error.Parallel, error.NotACorner => error.BadJoin,
         error.TooLarge => error.BadSize,
-        error.NoSuchGroup => error.NoSuchItem,
+        error.NoSuchGroup, error.NoSuchProperty => error.NoSuchItem,
         error.NotSiblings, error.Sealed, error.NameTaken => error.BadValue,
         else => |e| e,
     };
@@ -20156,7 +20156,7 @@ fn filletError(err: sketch_.fillet.Error) Model.Error {
 
 fn compositeError(err: sketch_.composite.Error) Model.Error {
     return switch (err) {
-        error.NoSuchGroup, error.NotAnObject => error.NoSuchItem,
+        error.NoSuchGroup, error.NotAnObject, error.NoSuchProperty => error.NoSuchItem,
         error.NotSiblings, error.Sealed, error.TooFewBindPoints, error.NameTaken => error.BadValue,
         else => |e| e,
     };

@@ -463,6 +463,10 @@ pub fn registry() *typed.Registry {
         S.register(&registry_, std.heap.page_allocator) catch @panic("out of memory making the space types");
         // Formulas are made in this registry from now on.
         sheet_model.gom_registry = &registry_;
+        // And sketches' composite objects (their types and parameters).
+        const composite_objects = @import("zparades_sketch").group.objects;
+        composite_objects.register(&registry_) catch @panic("out of memory making the composite types");
+        composite_objects.registry = &registry_;
         // The whole model's types too: what inspection walks at run time
         // (the developer tools' inspector).
         model_type = registry_.zigType(std.heap.page_allocator, model.Model) catch @panic("out of memory making the model's types");

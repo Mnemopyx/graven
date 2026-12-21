@@ -1431,8 +1431,8 @@ test "a model writes and reads back to the same bytes, with its content" {
     var members: std.ArrayList(u32) = .empty;
     defer members.deinit(gpa);
     for (sk0.geometry.items, 0..) |g, gi_| if (!g.reference) try members.append(gpa, @intCast(gi_));
-    const obj = try sk0.makeGroup(m.arena.allocator(), members.items, &.{}, .plain, true);
-    try sk0.groups.setProp(m.arena.allocator(), obj, "corners", 4);
+    const obj = try sk0.makeGroup(m.arena.allocator(), members.items, &.{}, .regular_polygon, true);
+    try sk0.groups.setProp(m.arena.allocator(), obj, "sides", 4);
     const inside = sk0.groups.list.items[obj].constraints.items.len;
     try testing.expect(inside > 0 and inside < sk0.constraints.items.len);
     _ = try m.giveIds(); // as history gives them after each action
@@ -1469,7 +1469,7 @@ test "a model writes and reads back to the same bytes, with its content" {
     try testing.expectEqual(@as(?f64, 0.5), pl.angle);
     const gb = &back.sketches.items[ski].sketch.groups.list.items[obj];
     try testing.expect(gb.sealed);
-    try testing.expectEqual(@as(?f64, 4), gb.prop("corners"));
+    try testing.expectEqual(@as(?f64, 4), gb.prop("sides"));
     try testing.expectEqualSlices(u32, members.items, gb.geometry.items);
     try testing.expectEqual(inside, gb.constraints.items.len);
     // It goes on being edited like any model.
