@@ -520,11 +520,67 @@ fn drawPlacing(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f32) vo
     };
     if (to) |p| if (sketch_pick.sk_pointer) |raw| if (doc.sk_lock == null and sketch_pick.skDist(raw, p) * doc.state.view.ppm > 0.5)
         construction_style.point(sketch_session.skPx(area, it, p), app.colors.construction, 5);
+    if (to) |p| drawReadout(area, it, p, px);
     if (doc.sk_box) |b| if (!b.pan) {
         const r = doc.state.view.rect(area, .{ .x0 = @min(b.start.x, b.at.x) + it.at.x, .y0 = @min(b.start.y, b.at.y) + it.at.y, .x1 = @max(b.start.x, b.at.x) + it.at.x, .y1 = @max(b.start.y, b.at.y) + it.at.y });
         r.fill(.square, .{ .color = .{ .color = app.colors.select.opacity(0.1) } });
         r.stroke(.square, .{ .thickness = px, .color = .{ .color = app.colors.select } });
     };
+}
+
+/// Beside the pointer while drawing or dragging (Mnemopyx 2026-12-21): a
+/// translucent readout of where the point lands on the sketch's axes,
+/// x and y, and once a line is under way its length d (from the last click;
+/// a dragged end from its segment's other end; a dragged segment its own,
+/// x and y then its start's). Kept inside the view, flipping sides near
+/// its edges.
+fn drawReadout(area: dvui.Rect.Physical, it: sketch_session.SkPlace, to: geom.Point, px: f32) void {
+    const s = it.sketch;
+    var at = to;
+    var d: ?f64 = null;
+    if (sketch_drag.skDragMoving()) |mv| {
+        switch (mv.pick) {
+            .point => |r| if (r.geom < s.geometry.items.len) switch (s.geometry.items[r.geom].kind) {
+                .segment => |sg| if (r.role == .start or r.role == .end) {
+                    const other = sketch_pick.skVal(s, if (r.role == .start) sg.b else sg.a);
+                    d = sketch_pick.skDist(other, to);
+                },
+                else => {},
+            },
+            .curve => |g| if (g < s.geometry.items.len) switch (s.geometry.items[g].kind) {
+                .segment => |sg| {
+                    const a = sketch_pick.skVal(s, sg.a);
+                    const b = sketch_pick.skVal(s, sg.b);
+                    at = .{ .x = a.x + to.x - mv.start.x, .y = a.y + to.y - mv.start.y };
+                    d = sketch_pick.skDist(a, b);
+                },
+                else => {},
+            },
+            else => {},
+        }
+    } else if (sketch_tools.sk_tool != .none and doc.sk_nclicks > 0) {
+        d = sketch_pick.skDist(doc.sk_clicks[doc.sk_nclicks - 1], to);
+    }
+    const k = app.lenPerMm();
+    var buf: [96]u8 = undefined;
+    const text = if (d) |dv|
+        std.fmt.bufPrint(&buf, "x {d:.2}  y {d:.2}  d {d:.2}", .{ at.x * k, at.y * k, dv * k }) catch return
+    else
+        std.fmt.bufPrint(&buf, "x {d:.2}  y {d:.2}", .{ at.x * k, at.y * k }) catch return;
+    const cap = canvas_dims.dim_cap * px;
+    const w: f32 = @floatCast(strokefont.width(text) * cap);
+    const pad = 5 * px;
+    const bw = w + 2 * pad;
+    const bh = cap + 2 * pad;
+    const q = sketch_session.skPx(area, it, to);
+    const gap = 18 * px;
+    var x = q.x + gap;
+    var y = q.y + gap;
+    if (x + bw > area.x + area.w) x = q.x - gap - bw;
+    if (y + bh > area.y + area.h) y = q.y - gap - bh;
+    const box: dvui.Rect.Physical = .{ .x = x, .y = y, .w = bw, .h = bh };
+    box.fill(.all(3 * px), .{ .color = .{ .color = app.colors.ruler.opacity(0.72) } });
+    canvas_dims.strokeText(text, .{ .at = .{ .x = x + pad, .y = y + pad + cap }, .size = cap, .y_down = true }, app.colors.ink.opacity(0.85));
 }
 
 /// The status line's readout: conflicts, or freedom left, and a note.
