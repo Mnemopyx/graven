@@ -2,46 +2,41 @@
 
 Decided 2026-11-23 (the owner): a person may type a value with its unit in any size field; Graven keeps the value and its unit and converts when it needs to, not once on entry. There is one code path for this, so no field takes a unit another field of the same kind does not, and a unit added later works in every field at once.
 
-## Units supported now
+Redesigned for 1.0 (Mnemopyx, 2026-12-20 and 21; thread "Settle the units design for 1.0"; GOM design doc, "Units (decided and built)"). The sections below "How it stood before" are history.
 
-| Kind | Units | Typed as |
-|---|---|---|
-| Length | millimetre | `mm` |
-| | centimetre | `cm` |
-| | inch | `in`, `″`, `"` |
-| | point (1/72 in) | `pt` |
-| | pica (12 pt) | `pc` |
-| | mil (1/1000 in) | `mil` |
-| | u, a layout's or tile prototype's unit (where the property has one: a tile's measurements) | `u` |
-| Angle | degree | `deg`, `°` |
-| Relative (where the property has a reference) | added to the reference | a sign in front: `+2pt`, `-1mm`, `+10%` |
-| | a share of the reference | `%`: `120%` |
+## The design for 1.0
 
-A bare number is in the measurement's own unit, the one its pop-up shows. A unit of another kind (a length in an angle field) is refused. A relative or percent value is taken from a reference: leading's is the font size; every other measurement's is its own value now ("+2pt" adds 2 pt to it, "+10%" a tenth of it, "50%" halves it).
+- **Units are types, not values of an enum** (Mnemopyx: as Numbat lets people define units). gom4z's `units.zig` holds them: each unit declared with its symbol, aliases and size, SI prefixes interned on use, products and quotients made as units on first use. Every unit a STEP file may carry is built in and always available.
+- **Length, Angle and the rest are interfaces a unit implements** (they decide how a value may be used), with dimension exponents underneath, so Area = Length², and same-exponent meanings (torque, energy) are kept apart once a value is named in a typed field.
+- **A value keeps the unit it was given** (`Quantity{v, unit}`, 16 bytes; fields `Length`, `Angle` = `Measure(iface)`); nothing is stored canonical. `+` and `-` convert the right to the left's unit; products within an interface keep the left's unit.
+- **Saved** as `{v, unit symbol}`; older files' bare numbers read as mm or degrees.
+- **Every measurement field** shows its own unit in a pop-up (Settings › Units chooses which length units the pop-ups offer); `measure_units`, zparades' `Unit` enum and gom4z's context unit `u` are retired.
+- **Plain-number positions** (origins, shape parameters) show in the part's units; their pop-up sets the part's units.
+- **π rad** is an angle unit: typed and shown as `π/2`, `3π/4`. Degrees stay the default.
 
-## Every measurement carries its unit (built 2026-11-26)
+## Relative values: formulas, not units
 
-The owner, 2026-11-26: units are specified for each measurement; in Properties a unit is always shown as a pop-up with the current unit, and changing it changes the unit and converts the value.
+Mnemopyx, 2026-12-20: "u is not a unit type, but a reference to a unitized value"; "scaling is code. It's like what a formula does in a cell."
 
-- Every measurement in Properties has its unit in a pop-up beside the value (the label no longer says it: "Width", not "Width, mm"). The pop-up lists the units of its kind (mm, cm, in, pt, pc, mil; u where there is one; leading adds %). Picking one shows the same value in that unit.
-- A value typed with a unit ("2in") takes that unit as the measurement's from then on.
-- Each measurement's unit is kept in the document (`Model.measure_units`, action `setMeasureUnit`, saved and undone like any change), by the object's ID and the measurement's element id ("12/panel.width"); one that belongs to no object by its id alone. One never chosen shows its label's unit.
-- The value itself stays in base units, so geometry reads it unchanged; the shown value is converted, six significant digits. Leading stays a stored `Quantity`: its pop-up converts the quantity itself, a relative one staying relative ("+2" pt becomes "+17.1106" % of an 11.7 pt font).
-- One widget, in `apps/gui/fields.zig`: `unitNumberField` (every number field whose label names a unit; `propName` gives it the measurement's id, `measure_id`) and `quantityField` (stored quantities). The pop-up's id is the field's with `:unit` (`r.choose("panel.width:unit", "in")` in the GUI tests).
+- **`u`**: a tile track's sizes in u are formulas bound to the field (`=16*u`, typed `16 u`), `u` the track's own; changing the track's u moves them.
+- **`em`** (built 2026-12-21): a text track's size typed `1.5 em` is the formula `=1.5*em`, `em` its style's em size (from its cap height until its font is resolved); resizing the style moves it.
+- **`+2pt`, `120%`**: a field's relative value (`typed_units.Quantity.relative`, a share) is resolved against its reference when used (leading against the font size; others against their own value).
 
-## How it works
+## Units in formulas (light, Mnemopyx 2026-12-21)
 
-- `lib/constraint/units.zig` is the one path: the table of units (`table`: each unit's kind, the symbols it may be typed as, and its size in base units, mm or degrees), `Quantity` (a value, its unit, whether it is relative) with `parse`, `resolve` (to base units, against the property's reference) and `format`, and `ofLabel` (the unit a field's label names).
-- Every number field labelled with a unit reads what is typed through it: `propName` sets the field's unit from its label (`fields.label_unit`), and the number field takes it (`fields.unitNumberField`). Fields typed in document units (constraint values) set it to mm or in.
-- A new unit is one entry in `table`; every field of its kind then takes it.
+Formulas (sheet cells, bindings, sketch parameters and dimension expressions) take numbers with units: `=2in + 3mm`, `90deg - 30deg`, `w = 1in + 2mm`. The interpreter works in mm and degrees; a formula's result keeps the unit of its first operand for display (through `+`, `-`, `min`, `max`, products and quotients by plain numbers, and references to other formulas), so `=A1 * 2` of an inch value shows in inches. A unit divided by a unit gives a plain number; no areas or speeds (the interpreter is to be replaced by Wasm codegen). A bound length field takes its formula's unit.
 
-## Stored as typed
+## Sketch parameters
 
-- Leading (`TileRegion.leading`) is stored as a `Quantity` and resolved when needed: when its style's size changes, the baselines follow.
-- Other values are stored in base units with their unit beside them (above). Paragraph spacings and indents want font-relative values (`+10%` of the font, `em`), which needs them stored as `Quantity`: next.
+- A sketch's parameter is a value (`w = 30mm`) or a formula of other parameters, sheet cells (`Mine.M3.Clearance_loose * 12`), another sketch's parameter or named dimension (`Base_plate.w`), or one of its own named dimensions (what it measures, external geometry's too). Sketches reading each other settle over passes; a loop stops.
+- Not yet: sketch inputs as references on the reactive model (they are re-read each sync).
+
+## How it stood before (2026-11-26)
+
+- Every measurement in Properties had its unit in a pop-up; each measurement's chosen unit was kept by the object's ID and element id (`Model.measure_units`), the value stored in base units. Retired 2026-12-20: the value now carries its unit.
+- One widget, in `apps/gui/fields.zig`: `unitNumberField` and `quantityField`. The pop-up's id is the field's with `:unit` (`r.choose("panel.width:unit", "in")` in the GUI tests).
 
 ## Later
 
-- Fields still without the pop-up: an expression object's parameters (Shift x, Space before …: their unit is glyphic's), lists of sizes ("Widths, u"), the constraint value typed on the canvas (document units), the tools' options above Properties.
-- `em` and cap height as units relative to the font size; `px` at a stated resolution; radians and turns.
-- A preference for the unit fields show by default (today: the label's).
+- Fields still without the pop-up: an expression object's parameters (their unit is glyphic's), lists of sizes ("Widths, u"), the tools' options above Properties.
+- Per-space default units for bare numbers; `px` at a stated resolution; turns.
