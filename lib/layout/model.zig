@@ -12106,14 +12106,19 @@ pub const Model = struct {
                     // Changed since the formula wrote it (resized, grown
                     // round its content): the change wins, kept in u.
                     const now = measure.mmOf(field.?.*);
+                    const em = m.trackEmMm(r.?.*);
                     if (b.applied) |was| if (@abs(now - was) > 1e-9) {
-                        m.bindings.items[k].formula = .{ .source = try std.fmt.allocPrint(m.a(), "={d}*u", .{now / r.?.pitchMm()}) };
+                        const in_em = trackSizeInEm(b.formula.source) != null and em != null;
+                        m.bindings.items[k].formula = .{ .source = if (in_em)
+                            try std.fmt.allocPrint(m.a(), "={d}*em", .{now / em.?})
+                        else
+                            try std.fmt.allocPrint(m.a(), "={d}*u", .{now / r.?.pitchMm()}) };
                         m.bindings.items[k].applied = now;
                         m.revision += 1;
                         k += 1;
                         continue;
                     };
-                    if (m.sheetCalc()) |c| if (c.boundIn(k + dropped, .{ .u = r.?.pitchMm() })) |v| switch (v) {
+                    if (m.sheetCalc()) |c| if (c.boundIn(k + dropped, .{ .u = r.?.pitchMm(), .em = em })) |v| switch (v) {
                         .len, .num => |x| if (std.math.isFinite(x) and (b.applied == null or b.applied.? != x)) {
                             m.bindings.items[k].applied = x;
                             // In the unit its formula keeps, if any.
@@ -17349,6 +17354,14 @@ pub const Model = struct {
             _ = try m.bindTo(target, t);
             return;
         }
+        // In em (`1.2 em`): a formula of its style's size, as u's.
+        if (t.len > 2 and std.mem.endsWith(u8, t, "em")) {
+            const k = std.fmt.parseFloat(f64, std.mem.trim(u8, t[0 .. t.len - 2], " ")) catch return error.BadValue;
+            if (!(k > 0) and !std.mem.eql(u8, name, "spacing")) return error.BadSize;
+            if (m.trackEmMm(r.*) == null) return error.BadValue;
+            _ = try m.bindTo(target, try std.fmt.allocPrint(m.a(), "={d}*em", .{k}));
+            return;
+        }
         const in_u = if (m.bindingOf(target)) |k| trackSizeInU(m.bindings.items[k].formula.source) != null else false;
         const num = std.fmt.parseFloat(f64, t) catch null;
         const u_text: ?[]const u8 = if (t[t.len - 1] == 'u') std.mem.trim(u8, t[0 .. t.len - 1], " ") else if (num != null and in_u) t else null;
@@ -17364,6 +17377,22 @@ pub const Model = struct {
         r.markBound(name, false);
         field.* = q;
         m.revision += 1;
+    }
+
+    /// `k` when formula `source` is `=k*em`, a size kept in em.
+    pub fn trackSizeInEm(source: []const u8) ?f64 {
+        if (!std.mem.startsWith(u8, source, "=") or !std.mem.endsWith(u8, source, "*em")) return null;
+        return std.fmt.parseFloat(f64, source[1 .. source.len - 3]) catch null;
+    }
+
+    /// A track's em: its text style's em size, mm (from its cap height
+    /// while its font is not resolved); null for a track with no style.
+    pub fn trackEmMm(m: *const Model, r: TileRegion) ?f64 {
+        const sid = refId(r.style);
+        if (sid == .none) return null;
+        if (m.styleIndex(sid) == null) return null;
+        const st = m.textStyle(sid);
+        return st.em_size orelse st.cap_height / cap_per_em;
     }
 
     /// `k` when formula `source` is `=k*u`, a size kept in u.
@@ -18375,6 +18404,24 @@ test "removing a panel removes its tiles and frees their designators" {
     try std.testing.expectEqual(0, m.panels.items.len);
     try std.testing.expect(m.findTile("K1") == null);
     _ = try m.addTile(.{ .designator = "K1" });
+}
+
+test "a text track's size in em: a formula of its style's em, followed when the style is resized" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    const b = try m.placePanel("B", .{ .w = measure.mm(80), .h = measure.mm(50) }, .{ .x = 0, .y = 0 });
+    const st = try m.addStyle("Body", .{ .em_size = 4 });
+    const r = try m.addRegion(.{ .panel = b }, "line", .{ .length = measure.mm(60), .depth = measure.mm(5), .u = measure.mm(5), .style = m.refFor(TextStyle, st) }, .{ .x = 0, .y = 40 });
+    try m.setTrackSize(.{ .panel = b }, r, "depth", "1.5 em");
+    try m.syncSheets();
+    try std.testing.expectApproxEqAbs(6, measure.mmOf(m.regionsIn(.{ .panel = b })[r].depth), 1e-9);
+    try std.testing.expectEqualStrings("=1.5*em", m.trackSizeFormula(.{ .panel = b }, r, "depth").?);
+    try m.setEmSize(st, 6);
+    try m.syncSheets();
+    try std.testing.expectApproxEqAbs(9, measure.mmOf(m.regionsIn(.{ .panel = b })[r].depth), 1e-9);
+    // A track with no style has no em.
+    const plain = try m.addRegion(.{ .panel = b }, "bare", .{ .length = measure.mm(60), .depth = measure.mm(5), .u = measure.mm(5) }, .{ .x = 0, .y = 20 });
+    try std.testing.expectError(error.BadValue, m.setTrackSize(.{ .panel = b }, plain, "depth", "2 em"));
 }
 
 test "ruler coordinates count from the chosen corner" {

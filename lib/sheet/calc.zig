@@ -746,6 +746,9 @@ pub const Calc = struct {
     /// The parameter a binding's `u` reads.
     const u_name = "#u";
 
+    /// The parameter a binding's `em` reads.
+    const em_name = "#em";
+
     /// A binding's names: `n`, the sequence number of the tile it is
     /// evaluated for (`boundFor`); `u`, the length its owner names so
     /// (Mnemopyx 2026-12-20: u is not a unit but a reference to a value in
@@ -753,12 +756,14 @@ pub const Calc = struct {
     fn seqName(_: *anyopaque, b: *live.Builder, name: []const u8) PError!?Expr {
         if (std.mem.eql(u8, name, "n")) return b.number(seq_name).value();
         if (std.mem.eql(u8, name, "u")) return b.length(u_name).value();
+        // Its owner's text size (em, as u: a value the formula scales).
+        if (std.mem.eql(u8, name, "em")) return b.length(em_name).value();
         return null;
     }
 
     /// The names a binding is evaluated with (see `seqName`): null, not
     /// given (a formula reading it gets #NUM!).
-    pub const Scope = struct { n: ?f64 = null, u: ?f64 = null };
+    pub const Scope = struct { n: ?f64 = null, u: ?f64 = null, em: ?f64 = null };
 
     /// Binding `k`'s result with its `n` set to `n` (a tile's sequence
     /// number): run again for that value (only what reads `n`).
@@ -772,6 +777,7 @@ pub const Calc = struct {
         const s = c.boundSnippet(k) orelse return null;
         if (scope.n) |n| s.p.setValue(s.b.number(seq_name), .{ .num = n }) catch return null;
         s.p.setValue(s.b.length(u_name), .{ .len = scope.u orelse std.math.nan(f64) }) catch {};
+        s.p.setValue(s.b.length(em_name), .{ .len = scope.em orelse std.math.nan(f64) }) catch {};
         return s.run() catch null;
     }
 

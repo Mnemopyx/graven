@@ -14440,12 +14440,12 @@ fn trackSizeProp(name: []const u8, parent: layout.model.Parent, region: usize, f
     var buf: [96]u8 = undefined;
     const r = m.regionsIn(parent)[region];
     const shown = if (m.trackSizeFormula(parent, region, field)) |src|
-        (if (layout.model.Model.trackSizeInU(src)) |k| std.fmt.bufPrint(&buf, "{d} u", .{k}) catch src else src)
+        (if (layout.model.Model.trackSizeInU(src)) |k| std.fmt.bufPrint(&buf, "{d} u", .{k}) catch src else if (layout.model.Model.trackSizeInEm(src)) |k| std.fmt.bufPrint(&buf, "{d} em", .{k}) catch src else src)
     else
         r.sizeField(field).?.format(&buf);
     if (textProp(name, shown, n)) |typed| {
         const t = doc.state.model.arena.allocator().dupe(u8, typed) catch return;
-        act(.setTrackSize, .{ parent, region, field, t }) catch tell("That size cannot be used: a length (40 mm), a number of u (4 u) or a formula (=4*u). ");
+        act(.setTrackSize, .{ parent, region, field, t }) catch tell("That size cannot be used: a length (40 mm), a number of u (4 u) or em (1.2 em), or a formula (=4*u). ");
     }
 }
 
