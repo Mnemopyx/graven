@@ -34,13 +34,16 @@ const StrokeInk = struct {
     fn emit(k: StrokeInk, pts: []const geom.Point) void {
         var buf: [strokefont.max_points]dvui.Point.Physical = undefined;
         for (pts, 0..) |q, i| buf[i] = .{ .x = @floatCast(q.x), .y = @floatCast(q.y) };
-        dvui.Path.stroke(.{ .points = buf[0..pts.len] }, .{ .thickness = k.thick, .color = .{ .color = k.colour } });
+        // Strip joins: a translucent stroke (a reference value) composites
+        // once per pixel, no darker spots where its pieces meet.
+        dvui.Path.stroke(.{ .points = buf[0..pts.len] }, .{ .thickness = k.thick, .color = .{ .color = k.colour }, .join = .strip });
     }
 };
 
 /// Draws `text` as placed by `p` (device pixels, y down).
 pub fn strokeText(text: []const u8, p: strokefont.Place, colour: dvui.Color) void {
-    strokefont.strokes(text, p, StrokeInk{ .colour = colour, .thick = dvui.windowNaturalScale() }, StrokeInk.emit);
+    // A little over a pixel: a 1 px core with its fade read faint at 100 %.
+    strokefont.strokes(text, p, StrokeInk{ .colour = colour, .thick = 1.35 * dvui.windowNaturalScale() }, StrokeInk.emit);
 }
 
 /// Text along the screen line from `a` to `b`, upright (it never reads
