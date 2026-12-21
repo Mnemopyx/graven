@@ -406,7 +406,7 @@ fn skMarkSpot(s: *const skl.Sketch, ci: skl.ConstraintId, hidden: Tags) ?SkMarkS
     if (sketch_annotate.skConstraintTucked(s, ci)) return null;
     switch (c.kind) {
         .equal, .equal_angle => return null,
-        .distance, .distance_x, .distance_y => if (sketch_annotate.skDimMeasure(s, c) != null) return null,
+        .distance, .distance_x, .distance_y, .line_distance => if (sketch_annotate.skDimMeasure(s, c) != null) return null,
         .radius, .diameter => if (sketch_annotate.skRound(s, c) != null) return null,
         else => {},
     }

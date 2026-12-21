@@ -308,8 +308,10 @@ fn onMotion(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, it: 
         if (d.moved or moved_px > 3) {
             d.moved = true;
             const c = it.sketch.constraints.items[d.c];
-            const place: ?cdim.Placement = if (sketch_annotate.skDimMeasure(it.sketch, c)) |ms|
-                cdim.withinReach(ms, cdim.textAt(ms, c.place, q), canvas_dims.dimReach())
+            const place: ?cdim.Placement = if (sketch_annotate.skDimMeasure(it.sketch, c)) |ms| blk: {
+                const raw = cdim.textAt(ms, c.place, q);
+                break :blk sketch_annotate.skDimClamp(ms, raw, cdim.withinReach(ms, raw, canvas_dims.dimReach()));
+            }
             else if (sketch_annotate.skRound(it.sketch, c)) |m|
                 cdim.radialWithinReach(m, cdim.radialTextAt(m, c.place, q), canvas_dims.dimReach())
             else

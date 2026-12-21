@@ -465,7 +465,7 @@ fn drawConstraintLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an:
         // from the centre through the curve, its value turned along it;
         // the rest their mark beside their anchor.
         switch (c.kind) {
-            .distance, .distance_x, .distance_y => if (sketch_annotate.skDimMeasure(s, c)) |ms| {
+            .distance, .distance_x, .distance_y, .line_distance => if (sketch_annotate.skDimMeasure(s, c)) |ms| {
                 if (c.place.hidden) continue;
                 sketch_annotate.drawDimension(area, it.at, ms, c.place, text, colour, doc.sk_dim_drag != null and doc.sk_dim_drag.?.c == ci);
                 continue;

@@ -459,8 +459,94 @@ pub fn skDimMeasure(s: *const skl.Sketch, c: skl.Constraint) ?cdim.Measure {
                 },
             };
         },
+        .line_distance => |d| return skLineDistMeasure(s, d.p, d.line),
         else => return null,
     }
+}
+
+/// A distance from a point to a line, drawn as a dimension across the
+/// line: from the point to its foot on the line. When the point is on a
+/// segment parallel to the line (two parallel sides, Mnemopyx 2026-12-21),
+/// it measures between the two: placed by default in the middle of where
+/// they run side by side, its line moved along them by a drag and kept
+/// within that stretch (`skDimClamp`), with no extension lines while it is.
+fn skLineDistMeasure(s: *const skl.Sketch, p: skl.PointRef, line: skl.GeomId) ?cdim.Measure {
+    if (line >= s.geometry.items.len) return null;
+    const l = sketch_pick.skLineOf(s, s.geometry.items[line]) orelse return null;
+    // Along the line (unit), and its extent along it where it ends.
+    const u = l.d;
+    const ext_b: ?[2]f64 = switch (s.geometry.items[line].kind) {
+        .segment => |sg| .{ dotp(sketch_pick.skVal(s, sg.a), u), dotp(sketch_pick.skVal(s, sg.b), u) },
+        else => null,
+    };
+    var q = s.point(p) catch return null;
+    // The point's own segment, when parallel to the line: its extent.
+    var ext_a: ?[2]f64 = null;
+    if (p.geom < s.geometry.items.len) switch (s.geometry.items[p.geom].kind) {
+        .segment => |sg| {
+            const a = sketch_pick.skVal(s, sg.a);
+            const b = sketch_pick.skVal(s, sg.b);
+            const len = sketch_pick.skDist(a, b);
+            if (len > 1e-12 and @abs((b.x - a.x) * u.y - (b.y - a.y) * u.x) / len < 1e-6) {
+                ext_a = .{ dotp(a, u), dotp(b, u) };
+                // Its middle where the two run side by side (the whole of
+                // it when they do not).
+                var lo = @min(ext_a.?[0], ext_a.?[1]);
+                var hi = @max(ext_a.?[0], ext_a.?[1]);
+                if (ext_b) |r| {
+                    const lo2 = @max(lo, @min(r[0], r[1]));
+                    const hi2 = @min(hi, @max(r[0], r[1]));
+                    if (lo2 <= hi2) {
+                        lo = lo2;
+                        hi = hi2;
+                    }
+                }
+                const t = (lo + hi) / 2;
+                q = .{ .x = q.x + u.x * (t - dotp(q, u)), .y = q.y + u.y * (t - dotp(q, u)) };
+            }
+        },
+        else => {},
+    };
+    // Its foot on the line.
+    const t = dotp(.{ .x = q.x - l.p.x, .y = q.y - l.p.y }, u);
+    const foot: geom.Point = .{ .x = l.p.x + u.x * t, .y = l.p.y + u.y * t };
+    const len = sketch_pick.skDist(q, foot);
+    const dir: geom.Point = if (len > 1e-12) .{ .x = (foot.x - q.x) / len, .y = (foot.y - q.y) / len } else .{ .x = -u.y, .y = u.x };
+    // `normal` is along the line: its extents are measured on it.
+    const n: geom.Point = .{ .x = -dir.y, .y = dir.x };
+    const sgn: f64 = if (dotp(n, u) >= 0) 1 else -1;
+    const flip = struct {
+        fn f(e: ?[2]f64, k: f64) ?[2]f64 {
+            const r = e orelse return null;
+            return .{ r[0] * k, r[1] * k };
+        }
+    }.f;
+    return .{ .p0 = q, .p1 = foot, .dir = dir, .normal = n, .extent = .{ flip(ext_a, sgn), flip(ext_b, sgn) } };
+}
+
+fn dotp(a: geom.Point, b: geom.Point) f64 {
+    return a.x * b.x + a.y * b.y;
+}
+
+/// A dimension's place kept to what it measures: one between edges
+/// (`Measure.extent`) stays where they run side by side (or along the one
+/// edge it has), so it is always drawn across them: `raw` (as dragged)
+/// moved there, its value kept within reach as `reached` has it; one
+/// between points stays `reached`.
+pub fn skDimClamp(ms: cdim.Measure, raw: cdim.Placement, reached: cdim.Placement) cdim.Placement {
+    var lo: f64 = -std.math.inf(f64);
+    var hi: f64 = std.math.inf(f64);
+    var any = false;
+    for (ms.extent) |e| if (e) |r| {
+        lo = @max(lo, @min(r[0], r[1]));
+        hi = @min(hi, @max(r[0], r[1]));
+        any = true;
+    };
+    if (!any or lo > hi) return reached;
+    const mid = dotp(.{ .x = (ms.p0.x + ms.p1.x) / 2, .y = (ms.p0.y + ms.p1.y) / 2 }, ms.normal);
+    var p = reached;
+    p.offset = std.math.clamp(raw.offset, lo - mid, hi - mid);
+    return p;
 }
 
 /// A dimension drawn after drafting practice: extension lines, the
@@ -530,14 +616,13 @@ pub fn skAnchor(s: *const skl.Sketch, c: skl.Constraint) ?geom.Point {
         },
         .point_on => |po| s.point(po.p) catch null,
         .fixed => |f| s.point(f.p) catch null,
-        .distance, .distance_x, .distance_y => blk: {
+        .distance, .distance_x, .distance_y, .line_distance => blk: {
             const ms = skDimMeasure(s, c) orelse break :blk null;
             // Where its value sits, as placed (the drafting rules may move a
             // value that does not fit; this is where it is picked).
             const d = cdim.linear(ms, c.place, cdim.Style.screen(doc.state.view.ppm / dvui.windowNaturalScale(), 0));
             break :blk d.text_at;
         },
-        .line_distance => |d| s.point(d.p) catch null,
         .radius, .diameter => blk: {
             const m = skRound(s, c) orelse break :blk null;
             var tb: [64]u8 = undefined;
