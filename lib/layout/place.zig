@@ -2711,11 +2711,7 @@ pub var stage_ns: [5]i128 = .{ 0, 0, 0, 0, 0 };
 /// Paragraphs laid from their kept setting (counted for the tests and GRAVEN_SOLVE_LOG).
 pub var para_kept_hits: usize = 0;
 
-fn nowNs() i128 {
-    var ts: std.posix.timespec = undefined;
-    _ = std.posix.system.clock_gettime(.MONOTONIC, &ts);
-    return @as(i128, ts.sec) * std.time.ns_per_s + ts.nsec;
-}
+const nowNs = @import("graven_platform").monotonicNs;
 
 /// A flow's items with its headings set in the styles its flow style
 /// assigns their level: a separator naming no paragraph style takes the

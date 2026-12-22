@@ -298,6 +298,8 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
     });
+    // The placement's profiling clock.
+    layout.addImport("graven_platform", platform);
 
     // Configuration: TOML files, shared and local.
     const config = b.addModule("graven_config", .{
