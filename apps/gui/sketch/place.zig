@@ -42,6 +42,7 @@ const sketch_session = @import("session.zig");
 const sketch_tools = @import("tools.zig");
 const sketch_pick = @import("pick.zig");
 const sketch_make = @import("make.zig");
+const sketch_drag = @import("drag.zig");
 const canvas_snap = @import("../canvas/snap.zig");
 const figure_tol = layout.model.figure_tolerance;
 
@@ -405,19 +406,56 @@ pub fn skGivenNow(locked: bool) sketch_make.SkClickGiven {
     return g;
 }
 
-// Values typed beside the pointer (Mnemopyx 2026-12-22) ------------------------
+// The values box beside the pointer or the selection (Mnemopyx 2026-12-22) --
 
-/// The value being typed into the pointer's readout: which (0 x, 1 y,
-/// 2 length or radius, 3 angle) and its text. Typing only sets where the
-/// step lands (`sk_step_typed`, held for the gesture): no constraint is
-/// made of it (Mnemopyx: entering values while drawing sets current
-/// values, it does not constrain).
+/// The values box: x, y, d (a length or radius) and a (an angle), beside
+/// the pointer while drawing, beside a single selected element otherwise.
+/// Tab chooses the box as a whole (its border shows it), so the sketch's
+/// keys still act; Tab again types its first value, Tab moves on (Shift+Tab
+/// back), Enter applies, Escape steps back out (typing, then the box).
+/// Typed values only set where things are (Mnemopyx: entering values sets
+/// current values); none becomes a constraint.
+pub var sk_box_active = false;
 pub var sk_typing: ?u2 = null;
 pub var sk_typing_buf: [24]u8 = undefined;
 pub var sk_typing_len: usize = 0;
+/// Values typed for the selected element, applied on Enter.
+pub var sk_sel_typed: [4]?f64 = .{ null, null, null, null };
+var sk_sel_of: ?sketch_pick.SkPick = null;
+
+pub const SkBox = enum { none, drawing, selection };
+
+/// What the values box is showing now.
+pub fn skBox() SkBox {
+    if (sketch_drag.skDragMoving() != null) return .none;
+    if (sketch_tools.sk_tool != .none) return .drawing;
+    const it = sketch_session.skItem() orelse return .none;
+    return if (skBoxPick(it.sketch) != null) .selection else .none;
+}
+
+/// The one element selected that the box shows: a point, a segment, a
+/// circle or an arc.
+pub fn skBoxPick(s: *const skl.Sketch) ?sketch_pick.SkPick {
+    if (doc.sk_sel.items.len != 1) return null;
+    const p = doc.sk_sel.items[0];
+    switch (p) {
+        .point => |r| {
+            _ = s.point(r) catch return null;
+            return p;
+        },
+        .curve => |g| {
+            if (g >= s.geometry.items.len or s.geometry.items[g].removed) return null;
+            return switch (s.geometry.items[g].kind) {
+                .segment, .circle, .arc => p,
+                else => null,
+            };
+        },
+        else => return null,
+    }
+}
 
 /// Whether the step being placed measures from the click before (a length
-/// and an angle), as `skStepFields` has it.
+/// and an angle).
 pub fn skStepFromPrev() bool {
     const n = doc.sk_nclicks;
     return n > 0 and switch (sketch_tools.sk_tool) {
@@ -427,25 +465,55 @@ pub fn skStepFromPrev() bool {
     };
 }
 
-/// The readout's fields in Tab order: from the click before, its length
-/// and angle first, then x and y.
+/// The box's values that take typing, in Tab order.
 pub fn skTypingOrder(buf: *[4]u2) []const u2 {
-    if (skStepFromPrev()) {
-        buf.* = .{ 2, 3, 0, 1 };
-        return buf[0..4];
+    switch (skBox()) {
+        .drawing => {
+            if (skStepFromPrev()) {
+                buf.* = .{ 2, 3, 0, 1 };
+                return buf[0..4];
+            }
+        },
+        .selection => {
+            const it = sketch_session.skItem() orelse return buf[0..0];
+            switch (skBoxPick(it.sketch).?) {
+                .curve => |g| if (it.sketch.geometry.items[g].kind == .segment) {
+                    buf.* = .{ 0, 1, 2, 3 };
+                    return buf[0..4];
+                },
+                else => {},
+            }
+        },
+        .none => return buf[0..0],
     }
     buf.* = .{ 0, 1, 0, 0 };
     return buf[0..2];
 }
 
-/// A new step (or tool) forgets what was typed for the last.
+/// A new step, tool or selection forgets what was typed for the last.
 pub fn skTypingSync() void {
+    const box = skBox();
+    if (box == .none) {
+        sk_box_active = false;
+        sk_typing = null;
+        return;
+    }
     if (sk_step_of.tool != sketch_tools.sk_tool or sk_step_of.n != doc.sk_nclicks) {
         sk_step_typed = .{ null, null, null, null };
         sk_step_of = .{ .tool = sketch_tools.sk_tool, .n = doc.sk_nclicks };
+        if (box == .drawing) sk_typing = null;
+    }
+    const now: ?sketch_pick.SkPick = if (box == .selection) doc.sk_sel.items[0] else null;
+    if (!std.meta.eql(now, sk_sel_of)) {
+        sk_sel_typed = .{ null, null, null, null };
+        sk_sel_of = now;
         sk_typing = null;
     }
-    if (sketch_tools.sk_tool == .none) sk_typing = null;
+}
+
+/// The values typed for what the box shows.
+pub fn skTyped() *[4]?f64 {
+    return if (skBox() == .selection) &sk_sel_typed else &sk_step_typed;
 }
 
 fn skTypedChar(code: dvui.enums.Key) ?u8 {
@@ -466,31 +534,41 @@ fn skTypedChar(code: dvui.enums.Key) ?u8 {
     };
 }
 
-/// A key for the readout's values: true when it took it. With a step
-/// under way (a drawing tool's click made), a digit starts typing its
-/// length (or x); with none yet, `=` starts typing x. Tab moves on (Shift
-/// back), Backspace takes a character back, Enter places the step where
-/// the values put it, Escape stops typing (the values typed so far kept).
+/// A key for the values box: true when it took it.
 pub fn skTypingKey(k: dvui.Event.Key) bool {
     if (k.action == .up) return false;
-    if (sketch_tools.sk_tool == .none) return false;
     if (k.mod.control() or k.mod.alt() or k.mod.command()) return false;
     skTypingSync();
+    const box = skBox();
+    if (box == .none) return false;
     var ob: [4]u2 = undefined;
     const order = skTypingOrder(&ob);
-    const ch = skTypedChar(k.code);
-    if (sk_typing == null) {
-        if (ch != null and doc.sk_nclicks > 0) {
-            sk_typing = order[0];
-            sk_typing_len = 0;
-        } else if (k.code == .equal) {
-            sk_typing = order[0];
-            sk_typing_len = 0;
-            return true;
-        } else return false;
-    }
-    const f = sk_typing.?;
-    if (ch) |c| {
+    const typed = skTyped();
+    const f = sk_typing orelse {
+        // The box chosen, not a value: only Tab, Enter and Escape are its;
+        // every other key is the sketch's.
+        switch (k.code) {
+            .tab => {
+                if (!sk_box_active) {
+                    sk_box_active = true;
+                } else if (order.len > 0) {
+                    sk_typing = if (k.mod.shift()) order[order.len - 1] else order[0];
+                    sk_typing_len = 0;
+                }
+                return true;
+            },
+            .escape => if (sk_box_active) {
+                sk_box_active = false;
+                return true;
+            } else return false,
+            .enter, .kp_enter => if (sk_box_active) {
+                skBoxApply(box);
+                return true;
+            } else return false,
+            else => return false,
+        }
+    };
+    if (skTypedChar(k.code)) |c| {
         if (sk_typing_len < sk_typing_buf.len) {
             sk_typing_buf[sk_typing_len] = c;
             sk_typing_len += 1;
@@ -508,20 +586,110 @@ pub fn skTypingKey(k: dvui.Event.Key) bool {
         },
         .enter, .kp_enter => {
             sk_typing = null;
-            const p = skClickPoint() orelse return true;
-            sketch_make.skToolClick(p, skGivenNow(false));
+            skBoxApply(box);
             return true;
         },
         .escape => {
             sk_typing = null;
             return true;
         },
-        else => return false,
+        // While a value is being typed, keys are its.
+        else => return true,
     }
     // What is typed holds as it is typed: in the sketch's units, kept in
-    // mm and degrees; emptied, the pointer leads again.
+    // mm and degrees; emptied, the current value stands again.
     const per = [4]f64{ app.lenPerMm(), app.lenPerMm(), app.lenPerMm(), app.angPerDeg() };
     const txt = sk_typing_buf[0..sk_typing_len];
-    sk_step_typed[f] = if (std.fmt.parseFloat(f64, txt)) |v| v / per[f] else |_| null;
+    typed[f] = if (std.fmt.parseFloat(f64, txt)) |v| v / per[f] else |_| null;
     return true;
+}
+
+/// Enter: the step placed where the values put it, or the selected
+/// element moved to them (as a drag would move it: its constraints kept,
+/// none added).
+fn skBoxApply(box: SkBox) void {
+    switch (box) {
+        .drawing => {
+            const p = skClickPoint() orelse return;
+            sketch_make.skToolClick(p, skGivenNow(false));
+        },
+        .selection => {
+            const it = sketch_session.skItem() orelse return;
+            const s = it.sketch;
+            const v = sk_sel_typed;
+            switch (skBoxPick(s) orelse return) {
+                .point => |r| {
+                    const cur = s.point(r) catch return;
+                    if (v[0] != null or v[1] != null)
+                        _ = sketch_session.skEdit(.{ .drag = .{ .p = r, .to = .{ .x = v[0] orelse cur.x, .y = v[1] orelse cur.y } } });
+                },
+                .curve => |g| switch (s.geometry.items[g].kind) {
+                    .segment => |sg| {
+                        const a = sketch_pick.skVal(s, sg.a);
+                        if (v[0] != null or v[1] != null)
+                            _ = sketch_session.skEdit(.{ .drag_segment = .{ .g = g, .by = .{ .x = (v[0] orelse a.x) - a.x, .y = (v[1] orelse a.y) - a.y } } });
+                        if (v[2] != null or v[3] != null) {
+                            const s2 = (sketch_session.skItem() orelse return).sketch;
+                            const sg2 = s2.geometry.items[g].kind.segment;
+                            const a2 = sketch_pick.skVal(s2, sg2.a);
+                            const b2 = sketch_pick.skVal(s2, sg2.b);
+                            const len = v[2] orelse sketch_pick.skDist(a2, b2);
+                            const ang = if (v[3]) |deg| deg * std.math.pi / 180 else std.math.atan2(b2.y - a2.y, b2.x - a2.x);
+                            _ = sketch_session.skEdit(.{ .drag = .{ .p = .{ .geom = g, .role = .end }, .to = .{ .x = a2.x + len * @cos(ang), .y = a2.y + len * @sin(ang) } } });
+                        }
+                    },
+                    .circle => |c| {
+                        const cur = sketch_pick.skVal(s, c.c);
+                        if (v[0] != null or v[1] != null)
+                            _ = sketch_session.skEdit(.{ .drag = .{ .p = .{ .geom = g, .role = .centre }, .to = .{ .x = v[0] orelse cur.x, .y = v[1] orelse cur.y } } });
+                    },
+                    .arc => |c| {
+                        const cur = sketch_pick.skVal(s, c.c);
+                        if (v[0] != null or v[1] != null)
+                            _ = sketch_session.skEdit(.{ .drag = .{ .p = .{ .geom = g, .role = .centre }, .to = .{ .x = v[0] orelse cur.x, .y = v[1] orelse cur.y } } });
+                    },
+                    else => {},
+                },
+                else => {},
+            }
+            sk_sel_typed = .{ null, null, null, null };
+        },
+        .none => {},
+    }
+}
+
+/// H or V with one segment selected: its level constraint toggled (taken
+/// off when it has one, else put on), the selection kept.
+pub fn skToggleLevel(vertical: bool) bool {
+    const it = sketch_session.skItem() orelse return false;
+    const s = it.sketch;
+    const g = switch (skBoxPick(s) orelse return false) {
+        .curve => |g| g,
+        else => return false,
+    };
+    if (s.geometry.items[g].kind != .segment) return false;
+    if (skLevelOf(s, g, vertical)) |c| {
+        _ = sketch_session.skEdit(.{ .unconstrain = c });
+    } else {
+        const lin: skl.Linear = .{ .geom = g };
+        _ = sketch_session.skEdit(.{ .constrain = .{ .kind = if (vertical) .{ .vertical = lin } else .{ .horizontal = lin } } });
+    }
+    return true;
+}
+
+/// Segment `g`'s horizontal (or vertical) constraint, if it has one.
+pub fn skLevelOf(s: *const skl.Sketch, g: skl.GeomId, vertical: bool) ?skl.ConstraintId {
+    for (s.constraints.items, 0..) |c, i| {
+        const lin = switch (c.kind) {
+            .horizontal => |l| if (!vertical) l else continue,
+            .vertical => |l| if (vertical) l else continue,
+            else => continue,
+        };
+        const on = switch (lin) {
+            .geom => |lg| lg == g,
+            .points => |ps| ps[0].geom == g and ps[1].geom == g,
+        };
+        if (on) return @intCast(i);
+    }
+    return null;
 }

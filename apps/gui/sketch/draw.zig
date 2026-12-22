@@ -28,6 +28,7 @@ const Boundary = geom.path.Path;
 const Parent = layout.model.Parent;
 const ObjectId = layout.model.ObjectId;
 const strokefont = geom.strokefont;
+const canvas_theme = @import("../canvas/theme.zig");
 const SkTool = @import("tools.zig").SkTool;
 const sketch_session = @import("session.zig");
 const sketch_tools = @import("tools.zig");
@@ -520,7 +521,7 @@ fn drawPlacing(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f32) vo
     };
     if (to) |p| if (sketch_pick.sk_pointer) |raw| if (doc.sk_lock == null and sketch_pick.skDist(raw, p) * doc.state.view.ppm > 0.5)
         construction_style.point(sketch_session.skPx(area, it, p), app.colors.construction, 5);
-    if (to) |p| drawReadout(area, it, p, px);
+    if (to) |p| drawReadout(area, it, p, px) else if (sketch_place.skBox() == .selection) drawSelectionBox(area, it, px);
     if (doc.sk_box) |b| if (!b.pan) {
         const r = doc.state.view.rect(area, .{ .x0 = @min(b.start.x, b.at.x) + it.at.x, .y0 = @min(b.start.y, b.at.y) + it.at.y, .x1 = @max(b.start.x, b.at.x) + it.at.x, .y1 = @max(b.start.y, b.at.y) + it.at.y });
         r.fill(.square, .{ .color = .{ .color = app.colors.select.opacity(0.1) } });
@@ -563,57 +564,148 @@ fn drawReadout(area: dvui.Rect.Physical, it: sketch_session.SkPlace, to: geom.Po
     }
     const k = app.lenPerMm();
     // One value a line, stacked (Mnemopyx 2026-12-21): x, y, then d and,
-    // from the click before, the angle a. While drawing, values typed here
-    // place the step (`sketch_place.skTypingKey`): the one being typed is
-    // boxed, typed ones (held for the gesture) drawn in the accent.
-    const drawing = sketch_drag.skDragMoving() == null and sketch_tools.sk_tool != .none;
-    if (drawing) sketch_place.skTypingSync();
-    const from_prev = drawing and sketch_place.skStepFromPrev();
+    // from the click before, the angle a.
+    const drawing = sketch_place.skBox() == .drawing;
     var ang: ?f64 = null;
-    if (from_prev) {
+    if (drawing and sketch_place.skStepFromPrev()) {
         const b = doc.sk_clicks[doc.sk_nclicks - 1];
         ang = std.math.atan2(to.y - b.y, to.x - b.x) * 180 / std.math.pi;
     }
-    var bufs: [4][40]u8 = undefined;
-    var lines: [4][]const u8 = undefined;
-    var field: [4]u2 = undefined;
+    const q = sketch_session.skPx(area, it, to);
+    drawValuesBox(area, .{ .x0 = q.x, .y0 = q.y, .x1 = q.x, .y1 = q.y }, .{ at.x * k, at.y * k, if (d) |v| v * k else null, if (ang) |v| v * app.angPerDeg() else null }, "d", null, drawing, px);
+}
+
+/// The values box beside the one element selected (`sketch_place.skBoxPick`):
+/// a point's x and y; a segment's start, length and angle, and whether it
+/// is held level (H) or upright (V), which H and V toggle; a circle's or
+/// arc's centre and radius.
+fn drawSelectionBox(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f32) void {
+    const s = it.sketch;
+    const pick = sketch_place.skBoxPick(s) orelse return;
+    sketch_place.skTypingSync();
+    const k = app.lenPerMm();
+    var lo: geom.Point = undefined;
+    var hi: geom.Point = undefined;
+    var vals: [4]?f64 = .{ null, null, null, null };
+    var levels: ?[2]bool = null;
+    var dname: []const u8 = "d";
+    switch (pick) {
+        .point => |r| {
+            const p = s.point(r) catch return;
+            lo = p;
+            hi = p;
+            vals = .{ p.x * k, p.y * k, null, null };
+        },
+        .curve => |g| switch (s.geometry.items[g].kind) {
+            .segment => |sg| {
+                const a = sketch_pick.skVal(s, sg.a);
+                const b = sketch_pick.skVal(s, sg.b);
+                lo = .{ .x = @min(a.x, b.x), .y = @min(a.y, b.y) };
+                hi = .{ .x = @max(a.x, b.x), .y = @max(a.y, b.y) };
+                vals = .{ a.x * k, a.y * k, sketch_pick.skDist(a, b) * k, std.math.atan2(b.y - a.y, b.x - a.x) * 180 / std.math.pi * app.angPerDeg() };
+                levels = .{ sketch_place.skLevelOf(s, g, false) != null, sketch_place.skLevelOf(s, g, true) != null };
+            },
+            .circle, .arc => {
+                const o, const r = switch (s.geometry.items[g].kind) {
+                    .circle => |c| .{ sketch_pick.skVal(s, c.c), s.vars.items[c.r] },
+                    .arc => |c| .{ sketch_pick.skVal(s, c.c), sketch_pick.skDist(sketch_pick.skVal(s, c.c), sketch_pick.skVal(s, c.a)) },
+                    else => unreachable,
+                };
+                lo = .{ .x = o.x - r, .y = o.y - r };
+                hi = .{ .x = o.x + r, .y = o.y + r };
+                vals = .{ o.x * k, o.y * k, r * k, null };
+                dname = "r";
+            },
+            else => return,
+        },
+        else => return,
+    }
+    const p0 = sketch_session.skPx(area, it, lo);
+    const p1 = sketch_session.skPx(area, it, hi);
+    drawValuesBox(area, .{ .x0 = @min(p0.x, p1.x), .y0 = @min(p0.y, p1.y), .x1 = @max(p0.x, p1.x), .y1 = @max(p0.y, p1.y) }, vals, dname, levels, true, px);
+}
+
+/// The values box (Mnemopyx 2026-12-22): a tight round-rect beside `near`
+/// (window pixels), its ground contrasting with the sketch's and partly
+/// clear so what is behind still shows, its text contrasting with its
+/// ground. Its border shows whether Tab has chosen it; the value being
+/// typed is underlined, values typed and not yet applied are in the
+/// accent. `levels`: a segment's H and V, lit when it has them.
+fn drawValuesBox(area: dvui.Rect.Physical, near: struct { x0: f32, y0: f32, x1: f32, y1: f32 }, vals: [4]?f64, dname: []const u8, levels: ?[2]bool, typeable: bool, px: f32) void {
+    var bufs: [5][40]u8 = undefined;
+    var lines: [5][]const u8 = undefined;
+    var field: [5]?u2 = undefined;
     var n: usize = 0;
-    const vals = [_]?f64{ at.x * k, at.y * k, if (d) |v| v * k else null, if (ang) |v| v * app.angPerDeg() else null };
-    const names = [_][]const u8{ "x", "y", "d", "a" };
+    const names = [_][]const u8{ "x", "y", dname, "a" };
+    const typed = sketch_place.skTyped();
     for (vals, names, 0..) |v, nm, fi| if (v) |x| {
         const f: u2 = @intCast(fi);
-        lines[n] = if (drawing and sketch_place.sk_typing == f)
-            std.fmt.bufPrint(&bufs[n], "{s} {s}_", .{ nm, sketch_place.sk_typing_buf[0..sketch_place.sk_typing_len] }) catch return
+        const per = if (f == 3) app.angPerDeg() else app.lenPerMm();
+        lines[n] = if (typeable and sketch_place.sk_typing == f)
+            std.fmt.bufPrint(&bufs[n], "{s} {s}", .{ nm, sketch_place.sk_typing_buf[0..sketch_place.sk_typing_len] }) catch return
+        else if (typeable and typed[f] != null)
+            std.fmt.bufPrint(&bufs[n], "{s} {d:.2}", .{ nm, typed[f].? * per }) catch return
         else
             std.fmt.bufPrint(&bufs[n], "{s} {d:.2}", .{ nm, x }) catch return;
         field[n] = f;
         n += 1;
     };
+    if (levels != null) {
+        lines[n] = "H  V";
+        field[n] = null;
+        n += 1;
+    }
+    if (n == 0) return;
     const cap = canvas_dims.dim_cap * px;
-    var w: f32 = 0;
+    var w: f32 = @floatCast(strokefont.width("x -000.00") * cap);
     for (lines[0..n]) |t| w = @max(w, @as(f32, @floatCast(strokefont.width(t) * cap)));
-    w = @max(w, @as(f32, @floatCast(strokefont.width("x -000.00_") * cap)));
-    const pad = 5 * px;
-    const pitch = cap * 1.8;
+    const pad = 4 * px;
+    const pitch = cap * 1.75;
     const bw = w + 2 * pad;
     const bh = cap + pitch * @as(f32, @floatFromInt(n - 1)) + 2 * pad;
-    const q = sketch_session.skPx(area, it, to);
-    const gap = 18 * px;
-    var x = q.x + gap;
-    var y = q.y + gap;
-    if (x + bw > area.x + area.w) x = q.x - gap - bw;
-    if (y + bh > area.y + area.h) y = q.y - gap - bh;
+    const gap = 16 * px;
+    var x = near.x1 + gap;
+    var y = near.y1 + gap;
+    if (x + bw > area.x + area.w) x = near.x0 - gap - bw;
+    if (y + bh > area.y + area.h) y = near.y0 - gap - bh;
+    x = @max(x, area.x + px);
+    y = @max(y, area.y + px);
+    // Ground against the sketch's: dark on a light sketch, light on a dark.
+    const back = canvas_theme.lit(app.colors.paper);
+    const light_back = @as(f32, @floatFromInt(back.r)) * 0.2126 + @as(f32, @floatFromInt(back.g)) * 0.7152 + @as(f32, @floatFromInt(back.b)) * 0.0722 > 128;
+    const ground: dvui.Color = if (light_back) .{ .r = 0x24, .g = 0x27, .b = 0x2e } else .{ .r = 0xf2, .g = 0xf1, .b = 0xed };
+    const text: dvui.Color = if (light_back) .{ .r = 0xf4, .g = 0xf4, .b = 0xf2 } else .{ .r = 0x1d, .g = 0x1d, .b = 0x1b };
+    const held: dvui.Color = if (light_back) .{ .r = 0xb8, .g = 0xae, .b = 0xff } else .{ .r = 0x4b, .g = 0x38, .b = 0xc8 };
+    const active = typeable and sketch_place.sk_box_active;
     const box: dvui.Rect.Physical = .{ .x = x, .y = y, .w = bw, .h = bh };
-    box.fill(.all(3 * px), .{ .color = .{ .color = app.colors.ruler.opacity(0.72) } });
+    const rad: dvui.CornerRect.Physical = .all(4 * px);
+    box.fill(rad, .{ .color = .{ .color = ground.opacity(0.78) } });
+    if (active)
+        box.stroke(rad, .{ .thickness = 2 * px, .color = .{ .color = app.colors.accent } })
+    else
+        box.stroke(rad, .{ .thickness = px, .color = .{ .color = text.opacity(0.25) } });
     for (lines[0..n], field[0..n], 0..) |t, f, i| {
         const by = y + pad + cap + pitch * @as(f32, @floatFromInt(i));
-        const typing = drawing and sketch_place.sk_typing == f;
-        const held = drawing and sketch_place.sk_step_typed[f] != null;
-        if (typing) {
-            const r: dvui.Rect.Physical = .{ .x = x + pad / 2, .y = by - cap - pad / 2, .w = bw - pad, .h = cap + pad };
-            r.stroke(.all(2 * px), .{ .thickness = px, .color = .{ .color = app.colors.select } });
+        const at: geom.Point = .{ .x = x + pad, .y = by };
+        if (f == null) {
+            // H and V: lit when the segment has them.
+            const lv = levels.?;
+            const hw: f32 = @floatCast(strokefont.width("H  ") * cap);
+            canvas_dims.strokeText("H", .{ .at = at, .size = cap, .y_down = true }, if (lv[0]) held else text.opacity(0.35));
+            canvas_dims.strokeText("V", .{ .at = .{ .x = at.x + hw, .y = by }, .size = cap, .y_down = true }, if (lv[1]) held else text.opacity(0.35));
+            continue;
         }
-        canvas_dims.strokeText(t, .{ .at = .{ .x = x + pad, .y = by }, .size = cap, .y_down = true }, if (held) app.colors.select else app.colors.ink.opacity(0.85));
+        const typing = typeable and sketch_place.sk_typing == f.?;
+        if (typing) {
+            const tw: f32 = @floatCast(strokefont.width(t) * cap);
+            const u: dvui.Rect.Physical = .{ .x = x + pad, .y = by + 2 * px, .w = @max(tw, bw - 2 * pad), .h = 1.5 * px };
+            u.fill(.{}, .{ .color = .{ .color = app.colors.accent } });
+            // The caret.
+            const c: dvui.Rect.Physical = .{ .x = x + pad + tw + px, .y = by - cap, .w = 1.5 * px, .h = cap };
+            c.fill(.{}, .{ .color = .{ .color = text } });
+        }
+        const is_held = typeable and typed[f.?] != null;
+        canvas_dims.strokeText(t, .{ .at = at, .size = cap, .y_down = true }, if (is_held or typing) held else text);
     }
 }
 

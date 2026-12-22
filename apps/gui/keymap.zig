@@ -944,6 +944,10 @@ pub const binds = [_]B{
 
     .{ .mode = "sketch", .chord = "tab", .action = "sketch.tab", .arg = 0 },
     .{ .mode = "sketch", .chord = "shift+tab", .action = "sketch.tab", .arg = 1 },
+    // While the values box shows, Tab is its (Mnemopyx 2026-12-22): the
+    // pointer's lock is on Ctrl+Tab then.
+    .{ .mode = "sketch", .chord = "ctrl+tab", .action = "sketch.tab", .arg = 0 },
+    .{ .mode = "sketch", .chord = "ctrl+shift+tab", .action = "sketch.tab", .arg = 1 },
     .{ .mode = "sketch", .chord = "escape", .action = "sketch.cancel" },
 } ++ enters("sketch", "sketch.finish") ++ [_]B{
     // The palette (2026-11-27): 1 to 0 its buttons in order; Select is
