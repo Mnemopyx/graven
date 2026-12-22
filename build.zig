@@ -124,6 +124,14 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
+    // AssemblyScript's syntax, asc's parser ported (Mnemopyx, 2026-12-22):
+    // depends on nothing else of Graven.
+    const assemblyscript = b.addModule("graven_assemblyscript", .{
+        .root_source_file = b.path("lib/assemblyscript/root.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+
     // What every model shares (ids, import sources); colours; the sheet
     // model (sheets as model, view and controller: the model a library
     // of its own, docs/source-layout.md).
@@ -533,6 +541,7 @@ pub fn build(b: *std.Build) void {
     }) })).step);
     // Keyboards: positions and layouts.
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = keys })).step);
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = assemblyscript, .filters = filters })).step);
     // Pane layouts: names, built-ins, reading the config.
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("apps/gui/layouts.zig"),
