@@ -1,0 +1,51 @@
+(file 0 204 [
+ (for_of 0 24 
+  (expression_statement 5 8 
+   (identifier 5 8 "foo" 0)) 
+  (identifier 12 15 "bar" 0) 
+  (block 17 24 [
+   (empty 21 21)]))
+ (for_of 25 53 
+  (variables 30 37 [] [
+   (variable 34 37 
+    (identifier 34 37 "foo" 0) 0 - -)]) 
+  (identifier 41 44 "bar" 0) 
+  (block 46 53 [
+   (empty 50 50)]))
+ (for_of 54 82 
+  (variables 59 66 [] [
+   (variable 63 66 
+    (identifier 63 66 "foo" 0) 16 - -)]) 
+  (identifier 70 73 "bar" 0) 
+  (block 75 82 [
+   (empty 79 79)]))
+ (for_of 83 113 
+  (variables 88 97 [] [
+   (variable 94 97 
+    (identifier 94 97 "foo" 0) 8 - -)]) 
+  (identifier 101 104 "bar" 0) 
+  (block 106 113 [
+   (empty 110 110)]))
+ (for_of 114 132 
+  (expression_statement 119 122 
+   (identifier 119 122 "foo" 0)) 
+  (identifier 126 129 "bar" 0) 
+  (empty 131 131))
+ (for_of 133 155 
+  (variables 138 145 [] [
+   (variable 142 145 
+    (identifier 142 145 "foo" 0) 0 - -)]) 
+  (identifier 149 152 "bar" 0) 
+  (empty 154 154))
+ (for_of 156 178 
+  (variables 161 168 [] [
+   (variable 165 168 
+    (identifier 165 168 "foo" 0) 16 - -)]) 
+  (identifier 172 175 "bar" 0) 
+  (empty 177 177))
+ (for_of 179 203 
+  (variables 184 193 [] [
+   (variable 190 193 
+    (identifier 190 193 "foo" 0) 8 - -)]) 
+  (identifier 197 200 "bar" 0) 
+  (empty 202 202))])

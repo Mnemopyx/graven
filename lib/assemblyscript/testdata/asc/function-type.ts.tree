@@ -1,0 +1,91 @@
+(file 0 284 [
+ (variables 0 17 [] [
+  (variable 4 17 
+   (identifier 4 5 "a" 0) 0 
+   (function_type 7 17 [] 
+    (named_type 13 17 [
+     (identifier 13 17 "void" 0)] [] 0) - 0) -)])
+ (variables 19 50 [] [
+  (variable 23 50 
+   (identifier 23 24 "b" 0) 0 
+   (function_type 26 50 [
+    (parameter 27 33 0 
+     (identifier 27 28 "a" 0) 
+     (named_type 30 33 [
+      (identifier 30 33 "i32" 0)] [] 0) - 0)
+    (parameter 35 41 0 
+     (identifier 35 36 "b" 0) 
+     (named_type 38 41 [
+      (identifier 38 41 "i32" 0)] [] 0) - 0)] 
+    (named_type 46 50 [
+     (identifier 46 50 "void" 0)] [] 0) - 0) -)])
+ (variables 52 103 [] [
+  (variable 56 103 
+   (identifier 56 57 "c" 0) 0 
+   (function_type 59 103 [
+    (parameter 60 66 0 
+     (identifier 60 61 "a" 0) 
+     (named_type 63 66 [
+      (identifier 63 66 "i32" 0)] [] 0) - 0)
+    (parameter 68 74 0 
+     (identifier 68 69 "b" 0) 
+     (named_type 71 74 [
+      (identifier 71 74 "i32" 0)] [] 0) - 0)] 
+    (function_type 79 103 [
+     (parameter 80 86 0 
+      (identifier 80 81 "a" 0) 
+      (named_type 83 86 [
+       (identifier 83 86 "i32" 0)] [] 0) - 0)
+     (parameter 88 94 0 
+      (identifier 88 89 "b" 0) 
+      (named_type 91 94 [
+       (identifier 91 94 "i32" 0)] [] 0) - 0)] 
+     (named_type 99 103 [
+      (identifier 99 103 "void" 0)] [] 0) - 0) - 0) -)])
+ (variables 105 136 [] [
+  (variable 109 136 
+   (identifier 109 110 "d" 0) 0 
+   (function_type 112 136 [
+    (parameter 113 119 0 
+     (identifier 113 114 "a" 0) 
+     (named_type 116 119 [
+      (identifier 116 119 "i32" 0)] [] 0) - 0)
+    (parameter 121 127 0 
+     (identifier 121 122 "a" 0) 
+     (named_type 124 127 [
+      (identifier 124 127 "i32" 0)] [] 0) - 0)] 
+    (named_type 132 136 [
+     (identifier 132 136 "void" 0)] [] 0) - 0) -)])
+ (variables 199 217 [] [
+  (variable 203 217 
+   (identifier 203 204 "e" 0) 0 
+   (function_type 206 217 [
+    (parameter 207 208 0 
+     (identifier 207 208 "a" 0) 
+     (omitted_type 208 208) - 0)] 
+    (named_type 213 217 [
+     (identifier 213 217 "void" 0)] [] 0) - 0) -)])
+ (variables 229 282 [] [
+  (variable 233 282 
+   (identifier 233 234 "f" 0) 0 
+   (function_type 236 282 [
+    (parameter 237 243 0 
+     (identifier 237 238 "a" 0) 
+     (named_type 240 243 [
+      (identifier 240 243 "i32" 0)] [] 0) - 0)
+    (parameter 245 251 0 
+     (identifier 245 246 "b" 0) 
+     (named_type 248 251 [
+      (identifier 248 251 "i32" 0)] [] 0) - 0)] 
+    (function_type 257 282 [
+     (parameter 258 264 0 
+      (identifier 258 259 "a" 0) 
+      (named_type 261 264 [
+       (identifier 261 264 "i32" 0)] [] 0) - 0)
+     (parameter 266 272 0 
+      (identifier 266 267 "b" 0) 
+      (named_type 269 272 [
+       (identifier 269 272 "i32" 0)] [] 0) - 0)] 
+     (named_type 278 282 [
+      (identifier 278 282 "void" 0)] [] 0) - 0) - 0) -)])])
+1110 208 208 Type expected.

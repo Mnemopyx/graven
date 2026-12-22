@@ -34,6 +34,11 @@ pub const Lexer = struct {
     source: []const u8,
     /// Where the next token's leading trivia starts.
     pos: u32 = 0,
+    /// Return at the end of each line too, with an `.end_of_line` token
+    /// (the line break itself). A comment or template that goes on past the
+    /// source's last line comes back `unfinished`: read it again from its
+    /// start once there is more. Line breaks inside either end no line.
+    lines: bool = false,
 
     pub fn init(source: []const u8) Lexer {
         std.debug.assert(source.len < std.math.maxInt(u32));
@@ -50,8 +55,15 @@ pub const Lexer = struct {
             const text = s.string('`', place.tagged, null);
             return lexer.finish(&s, start, false, .template_piece, .{ .text = text });
         }
-        const on_new_line = s.trivia();
+        const after_break = lexer.lines and s.pos > 0 and
+            (s.source[s.pos - 1] == '\n' or s.source[s.pos - 1] == '\r');
+        const on_new_line = s.trivia(lexer.lines) or after_break;
         const start = s.pos;
+        // Trivia ends at a line break only when stopping at them.
+        if (s.byte(start) == '\n' or s.byte(start) == '\r') {
+            s.pos += if (s.byte(start) == '\r' and s.byte(start + 1) == '\n') 2 else 1;
+            return lexer.finish(&s, start, on_new_line, .end_of_line, .none);
+        }
         const read = s.token(place);
         return lexer.finish(&s, start, on_new_line, read.kind, read.value);
     }
@@ -157,8 +169,9 @@ const Scan = struct {
         return .{ .value = value, .len = len };
     }
 
-    /// Passes white space and comments; whether a line break was among them.
-    fn trivia(s: *Scan) bool {
+    /// Passes white space and comments, up to a line break between them if
+    /// `lines`; whether a line break was among them.
+    fn trivia(s: *Scan, lines: bool) bool {
         if (s.pos == 0) {
             if (std.mem.startsWith(u8, s.source, "\u{FEFF}")) s.pos = 3;
             if (std.mem.startsWith(u8, s.source[s.pos..], "#!")) {
@@ -171,6 +184,7 @@ const Scan = struct {
             // asc: U+2028 and U+2029 break lines in comments and end strings,
             // but between tokens they are invalid characters.
             if (c.value == '\n' or c.value == '\r') {
+                if (lines) break;
                 broke = true;
                 s.pos += c.len;
             } else if (unicode.isWhiteSpace(c.value)) {
@@ -617,8 +631,4 @@ fn operator(text: []const u8) ?Kind {
         }
     }
     return best;
-}
-
-test {
-    _ = @import("lexer_test.zig");
 }

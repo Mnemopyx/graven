@@ -1,0 +1,11 @@
+(file 0 44 [
+ (do 0 25 
+  (block 3 10 [
+   (empty 7 7)]) 
+  (binary 18 24 != 
+   (identifier 18 19 "a" 0) 
+   (identifier 23 24 "b" 0)))
+ (do 27 42 
+  (expression_statement 30 31 
+   (identifier 30 31 "b" 0)) 
+  (identifier 40 41 "a" 0))])

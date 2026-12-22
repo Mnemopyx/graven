@@ -1,0 +1,10 @@
+(file 0 38 [
+ (class 0 37 
+  (identifier 6 9 "Foo" 0) [] 0 - - - [
+  (method 14 34 
+   (identifier 23 26 "bar" 0) [] 262144 - 
+   (function_type 26 34 [] 
+    (named_type 30 34 [
+     (identifier 30 34 "void" 0)] [] 0) - 0) - 0)])])
+1042 14 22 'abstract' modifier cannot be used here.
+2391 30 34 Function implementation is missing or not immediately following the declaration.

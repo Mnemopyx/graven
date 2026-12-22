@@ -1,0 +1,52 @@
+(file 0 162 [
+ (expression_statement 14 18 
+  (call 14 18 
+   (identifier 14 16 "id" 0) - []))
+ (expression_statement 29 35 
+  (call 29 35 
+   (call 29 33 
+    (identifier 29 31 "id" 0) - []) - []))
+ (expression_statement 55 63 
+  (call 55 63 
+   (element_access 55 61 
+    (identifier 55 58 "arr" 0) 
+    (integer 59 60 0)) - []))
+ (expression_statement 65 74 
+  (call 65 74 
+   (element_access 65 71 
+    (identifier 65 68 "arr" 0) 
+    (integer 69 70 0)) - [
+   (integer 72 73 1)]))
+ (expression_statement 95 102 
+  (call 95 102 
+   (property_access 95 100 
+    (identifier 95 98 "obj" 0) 
+    (identifier 99 100 "a" 0)) - []))
+ (expression_statement 104 112 
+  (call 104 112 
+   (property_access 104 109 
+    (identifier 104 107 "obj" 0) 
+    (identifier 108 109 "a" 0)) - [
+   (integer 110 111 1)]))
+ (expression_statement 129 160 
+  (call 129 160 
+   (call 129 157 
+    (element_access 129 154 
+     (call 129 151 
+      (call 129 148 
+       (property_access 129 145 
+        (call 129 143 
+         (call 129 140 
+          (element_access 129 137 
+           (call 129 134 
+            (identifier 129 131 "id" 0) - [
+            (identifier 132 133 "a" 0)]) 
+           (integer 135 136 0)) - [
+          (identifier 138 139 "b" 0)]) - [
+         (identifier 141 142 "c" 0)]) 
+        (identifier 144 145 "a" 0)) - [
+       (identifier 146 147 "d" 0)]) - [
+      (identifier 149 150 "e" 0)]) 
+     (integer 152 153 1)) - [
+    (identifier 155 156 "f" 0)]) - [
+   (identifier 158 159 "g" 0)]))])

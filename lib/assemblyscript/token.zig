@@ -220,6 +220,8 @@ pub const Kind = enum(u8) {
     /// Characters no token starts with.
     invalid,
     end_of_file,
+    /// Only from a lexer that stops at lines (`Lexer.lines`).
+    end_of_line,
 
     pub fn isKeyword(kind: Kind) bool {
         return @backingInt(kind) <= @backingInt(Kind.yield);

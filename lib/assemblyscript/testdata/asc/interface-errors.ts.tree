@@ -1,0 +1,57 @@
+(file 0 872 [
+ (expression_statement 0 8 
+  (identifier 0 8 "abstract" 0))
+ (interface 9 122 
+  (identifier 19 22 "Foo" 0) [] 0 - - - [])
+ (expression_statement 124 132 
+  (identifier 124 132 "abstract" 0))
+ (interface 133 162 
+  (identifier 143 146 "Foo" 0) [] 0 - - - [])
+ (interface 164 268 
+  (identifier 174 177 "Foo" 0) [] 0 - - - [])
+ (interface 270 311 
+  (identifier 280 283 "Foo" 0) [] 0 - 
+  (named_type 292 295 [
+   (identifier 292 295 "Bar" 0)] [] 0) - [])
+ (interface 313 871 
+  (identifier 323 326 "Foo" 0) [] 0 - - - [
+  (field 331 346 
+   (identifier 340 341 "a" 0) [] 268697600 
+   (named_type 343 346 [
+    (identifier 343 346 "i32" 0)] [] 0) -)
+  (field 417 431 
+   (identifier 425 426 "b" 0) [] 268697600 
+   (named_type 428 431 [
+    (identifier 428 431 "i32" 0)] [] 0) -)
+  (field 501 517 
+   (identifier 511 512 "c" 0) [] 268697600 
+   (named_type 514 517 [
+    (identifier 514 517 "i32" 0)] [] 0) -)
+  (field 580 593 
+   (identifier 587 588 "c" 0) [] 268697600 
+   (named_type 590 593 [
+    (identifier 590 593 "i32" 0)] [] 0) -)
+  (field 653 666 
+   (identifier 660 661 "d" 0) [] 268435456 
+   (named_type 663 666 [
+    (identifier 663 666 "i32" 0)] [] 0) -)
+  (method 726 744 
+   (identifier 726 737 "constructor" 0) [] 268697600 - 
+   (function_type 737 744 [] 
+    (named_type 741 744 [
+     (identifier 741 744 "i32" 0)] [] 0) - 0) - 0)
+  (method 819 832 
+   (identifier 819 830 "constructor" 0) [] 268697600 - 
+   (function_type 830 832 [] 
+    (omitted_type 832 832) - 0) - 0)])])
+1242 0 8 'abstract' modifier can only appear on a class, method, or property declaration.
+1012 9 9 Unexpected token.
+1176 178 188 Interface declaration cannot have 'implements' clause.
+1042 331 339 'abstract' modifier cannot be used here.
+1042 417 424 'private' modifier cannot be used here.
+1042 501 510 'protected' modifier cannot be used here.
+1042 580 586 'public' modifier cannot be used here.
+1042 653 659 'static' modifier cannot be used here.
+230 726 737 'constructor' keyword cannot be used here.
+230 819 830 'constructor' keyword cannot be used here.
+1110 832 832 Type expected.

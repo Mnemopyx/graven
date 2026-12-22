@@ -1,0 +1,12 @@
+(file 0 48 [
+ (function 0 47 
+  (identifier 9 22 "optionalParam" 0) [] 0 - 
+  (function_type 22 44 [
+   (parameter 23 37 1 
+    (identifier 23 24 "a" 0) 
+    (named_type 26 32 [
+     (identifier 26 32 "string" 0)] [] 0) 
+    (string 35 37 "") 0)] 
+   (named_type 40 44 [
+    (identifier 40 44 "void" 0)] [] 0) - 0) 
+  (block 45 47 []) 0)])
