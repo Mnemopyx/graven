@@ -132,6 +132,15 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
+    // Castle, the AssemblyScript compiler (Mnemopyx, 2026-12-22), at its
+    // first stage: sheets' number formulas to Wasm. Depends on nothing else
+    // of Graven.
+    const castle = b.addModule("graven_castle", .{
+        .root_source_file = b.path("lib/castle/root.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+
     // What every model shares (ids, import sources); colours; the sheet
     // model (sheets as model, view and controller: the model a library
     // of its own, docs/source-layout.md).
@@ -163,6 +172,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "zparades", .module = topo },
             .{ .name = "zparades_constraint", .module = constraint },
             .{ .name = "gom4z", .module = gom },
+            .{ .name = "graven_castle", .module = castle },
         },
     });
 
@@ -542,6 +552,7 @@ pub fn build(b: *std.Build) void {
     // Keyboards: positions and layouts.
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = keys })).step);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = assemblyscript, .filters = filters })).step);
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = castle, .filters = filters })).step);
     // Pane layouts: names, built-ins, reading the config.
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("apps/gui/layouts.zig"),
@@ -616,6 +627,22 @@ pub fn build(b: *std.Build) void {
             bm.addAnonymousImport("call_wasm", .{ .root_source_file = wasm.getEmittedBin() });
             const exe = b.addExecutable(.{ .name = "call-bench", .root_module = bm });
             bench_step.dependOn(&b.addRunArtifact(exe).step);
+        }
+    }
+    // Castle's formulas against zliveval's, and both timed.
+    {
+        const check_step = b.step("castle-check", "Compare 10,000 formulas compiled by Castle (run by WAMR) with zliveval, and time both (-Doptimize=ReleaseFast)");
+        if (wamrModule(b, target, optimize, .ReleaseFast)) |wamr| {
+            const m = b.createModule(.{ .root_source_file = b.path("bench/castle_check.zig"), .target = target, .optimize = optimize, .link_libc = true, .imports = &.{
+                .{ .name = "wamr", .module = wamr },
+                .{ .name = "graven_castle", .module = castle },
+                .{ .name = "graven_castle_wamr", .module = castleWamr(b, wamr, target, optimize) },
+                .{ .name = "graven_layout", .module = layout },
+                .{ .name = "graven_sheet", .module = sheet },
+            } });
+            const run = b.addRunArtifact(b.addExecutable(.{ .name = "castle-check", .root_module = m }));
+            run.addPassthruArgs();
+            check_step.dependOn(&run.step);
         }
     }
     const fab_step = b.step("fab", "Build graven-fab (parts as solids, through OCCT)");
@@ -929,12 +956,28 @@ fn assemblyScriptWasm(b: *std.Build, entry: []const u8, name: []const u8) ?std.B
     return run.addOutputFileArg(b.fmt("{s}.wasm", .{name}));
 }
 
+/// Castle's modules run by WAMR (lib/castle/wamr.zig).
+fn castleWamr(b: *std.Build, wamr: *std.Build.Module, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path("lib/castle/wamr.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "wamr", .module = wamr },
+            .{ .name = "graven_castle", .module = b.modules.get("graven_castle").? },
+        },
+    });
+}
+
 /// The GUI's Wasm widgets (apps/gui/wasm_widgets.zig): WAMR, and the
 /// sample module built for wasm32-freestanding and embedded. Null while
 /// WAMR's packages are being fetched.
 fn addWasmWidgets(b: *std.Build, gui: *std.Build.Module, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, dep_optimize: std.builtin.OptimizeMode, zparades_occt: *std.Build.Module, topo: *std.Build.Module) ?void {
     const wamr = wamrModule(b, target, optimize, dep_optimize) orelse return null;
     gui.addImport("wamr", wamr);
+    // Sheets' number formulas as Wasm.
+    gui.addImport("graven_castle", b.modules.get("graven_castle").?);
+    gui.addImport("graven_castle_wamr", castleWamr(b, wamr, target, optimize));
     // Geometry for extensions (bridge/occt/wasm_geom.zig), over the GUI's
     // OCCT side of the topology library.
     gui.addImport("wasm_geom", b.createModule(.{

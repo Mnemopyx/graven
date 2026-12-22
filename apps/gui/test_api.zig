@@ -104,6 +104,20 @@ pub const testing_api = struct {
         _ = app.act(.makeSheet, .{ name, scope }) catch return false;
         return true;
     }
+    /// The sheets' formulas: how many are compiled to Wasm (Castle), and
+    /// how many times one ran so, or by zliveval.
+    pub fn formulasCompiled() struct { compiled: usize, ran: usize, ran_elsewhere: usize } {
+        const f = &doc.state.model.sheet_react.?.compiled;
+        return .{ .compiled = f.count(), .ran = f.ran, .ran_elsewhere = f.ran_elsewhere };
+    }
+    /// What sheet `i`'s formula in grid cell `row`, `col` shows.
+    pub fn formulaShown(i: usize, row: usize, col: usize, buf: []u8) ?[]const u8 {
+        return doc.state.model.sheetFormulaShown(i, row, col, buf);
+    }
+    /// `text` put in sheet `i`'s cell (`setSheetCell`'s row and column).
+    pub fn setSheetCell(i: usize, row: usize, col: usize, text: []const u8) !void {
+        _ = try app.act(.setSheetCell, .{ doc.state.model.sheets.items[i].id, row, col, text });
+    }
     /// Sheet `i` opened as from the Browser (a double-click on it).
     pub fn openSheetFromBrowser(i: usize) void {
         sheet_view.showSheetView(doc.state.model.sheets.items[i].id);

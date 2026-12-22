@@ -18,6 +18,7 @@ const gom = @import("gom4z");
 const space_list = @import("space_list.zig");
 const model = @import("model.zig");
 const calc_ = @import("graven_sheet").calc;
+pub const compiled_ = @import("graven_sheet").compiled;
 const live = @import("zparades").zliveval;
 
 pub const Obj = gom.Obj;
@@ -83,6 +84,8 @@ pub const Runtime = struct {
     /// Each formula's bytecode set up to run on its own, made from its
     /// code as it was then (made again when that changes).
     snippets: std.AutoHashMapUnmanaged(Obj, struct { code: []const u8, s: *calc_.Snippet }) = .empty,
+    /// The formulas compiled to Wasm (Castle; `snippets` runs the rest).
+    compiled: compiled_.Formulas,
     /// Formulas whose step ran in the last sync.
     formulas_ran: usize = 0,
     /// Formulas on a loop of reads (found at each sync): no value.
@@ -101,7 +104,7 @@ pub const Runtime = struct {
     /// move afterwards).
     pub fn make(al: Allocator, calc: *calc_.Calc) Allocator.Error!*Runtime {
         const r = try al.create(Runtime);
-        r.* = .{ .txns = .{ .r = space_list.registry(), .al = al }, .rt = undefined, .calc = calc, .al = al };
+        r.* = .{ .txns = .{ .r = space_list.registry(), .al = al }, .rt = undefined, .calc = calc, .al = al, .compiled = .{ .al = al } };
         r.rt = .{ .r = space_list.registry(), .al = al, .txns = &r.txns };
         try r.rt.attach();
         r.rt.register(SheetObj) catch |e| return oom(e);
@@ -312,6 +315,8 @@ pub const Runtime = struct {
         defer seen.deinit(r.al);
         var up: std.ArrayList(FormulaRef) = .empty;
         defer up.deinit(r.al);
+        var all: std.ArrayList(*const Formula) = .empty;
+        defer all.deinit(r.al);
         for (sheets) |sh| {
             var it = sh.eachCell();
             while (it.next()) |e| {
@@ -322,6 +327,7 @@ pub const Runtime = struct {
                 const obj = ref.obj() orelse continue;
                 const f = ref.get(reg) orelse continue;
                 try seen.put(r.al, obj, {});
+                try all.append(r.al, f);
                 if (!r.formulas.contains(obj)) {
                     try r.rt.track(obj);
                     const sub = r.rt.subscribe(obj, Formula, "result") catch |err| return oom(err);
@@ -346,6 +352,7 @@ pub const Runtime = struct {
                 }
             }
         }
+        try r.compiled.take(r.calc, all.items);
         try r.findLoops();
         // Formulas gone from the sheets (edited, cleared): let go.
         var k: usize = 0;
@@ -358,6 +365,7 @@ pub const Runtime = struct {
             r.rt.unsubscribe(r.formulas.values()[k]);
             r.formulas.swapRemoveAt(k);
             if (r.snippets.fetchRemove(obj)) |kv| kv.value.s.deinit();
+            if (reg.partAs(Formula, obj)) |f| r.compiled.forget(f);
             try r.txns.destroy(obj);
         }
         r.txns.end();
@@ -391,7 +399,7 @@ pub const Runtime = struct {
         return true;
     }
 
-    /// The step `formula.value`: the formula's bytecode run on its own,
+    /// The step `formula.value`: the formula run on its own,
     /// reading what it references now; `result` bumped when its value
     /// changed.
     fn formulaStep(c: *gom.react.Ctx, f: *Formula) anyerror!void {
@@ -419,8 +427,10 @@ pub const Runtime = struct {
             };
         };
         f.fault = null;
-        const sn = try r.snippetOf(c.self(), f);
-        const v: ?calc_.Value = if (sn) |s| try s.run() else null;
+        // As Wasm where it is compiled, else its bytecode.
+        const wasm = r.compiled.run(f, r.calc.books.provider());
+        const sn = if (wasm == null) try r.snippetOf(c.self(), f) else null;
+        const v: ?calc_.Value = wasm orelse if (sn) |s| try s.run() else null;
         const sp: ?live.Spilled = if (sn) |s| s.spill() else null;
         if (sameValue(f.value, v) and sameSpill(f.spill, sp)) return;
         f.value = try r.keep(v);

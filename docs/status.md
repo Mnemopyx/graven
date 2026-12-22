@@ -283,6 +283,15 @@ The owner asked for Linux builds against glibc 2.28 and for all of OCCT that pul
 
 `lib/assemblyscript/`: asc 0.28.21's parser ported, on a lexer that returns whole tokens. It gives a lossless syntax tree (for a language server), reads a file, a statement or an expression, and takes lines as they come, saying when a statement is complete (for a REPL). Same trees and problems as asc on 468 real files; details and differences in its README. Nothing uses it yet: not built are the conversion to the compiler's AST (designed separately), the language server and the REPL.
 
+## Castle, stage 1: number formulas as Wasm (2026-12-22)
+
+Castle is the codename of our AssemblyScript compiler (design: https://claude.ai/artifact/MS5YoSxon1JS72eZUNxmtL, staged by Mnemopyx to start with formulas). `lib/castle/`: a formula's typed tree, a small Wasm-shaped IR, the Wasm writer, a program-wide library of compiled formulas (one function per distinct formula, wherever it stands), and its WAMR runner. It imports nothing of Graven. `lib/sheet/compiled.zig` turns zliveval's graph of a formula into that tree, and the reactive step `formula.value` runs the Wasm.
+
+- **Compiled:** cells' formulas of numbers, lengths, angles, TRUE and FALSE, single cells, `+ - * / ^`, negation, comparisons and IF, errors passed on. **Left to zliveval:** every other formula, a run where a cell read holds text, constants of kinds that do not go together (`TRUE = 1`), bindings outside sheets, and any program without WAMR (the CLI, graven-fab).
+- **Checked:** `zig build castle-check -Doptimize=ReleaseFast` (about 5 minutes to build, seconds to run; `-- interp` for WAMR's interpreter): 10,000 generated formulas over six sets of inputs and 101 formulas from the tests, the same as zliveval to the bit in both modes. `GRAVEN_CASTLE=0` runs the GUI with zliveval alone.
+- **Timed** (10,000 formulas, Fast JIT, against zliveval): one formula with its cells read about 0.55 to 0.85 µs against 1.7 to 2.5 µs; all run again after a cell changes 89 to 107 ms against 104 to 137 ms, most of it the sheets' own work; opening about the same.
+- **Not built (stage 2):** ranges, the other functions, text, lookups and arrays; Castle's own formula parser and printer; WAMR in the CLI.
+
 ## AssemblyScript over the geometry imports (investigation, 2026-12-09)
 
 `sdk/assemblyscript/`: a prototype SDK (`graven.ts`) over `graven_geom` in build123d's algebra style (`Path` chains, `Solid` `+` `-` `&`, handles released by the collector's `__finalize`), and the Gridfinity extension written again in it (80 lines against 280, a 12 KB module against 63 KB). `zig build ext-test-as` compiles it with a pinned toolchain (Node.js 26.15.0 per host, asc 0.28.21, Binaryen, long: lazy packages in `build.zig.zon`, the owner 2026-12-09) and runs it through the headless host; the AssemblyScript one makes the same nine bins to the same volumes. Not an agreed API: builder mode (context managers), keyword arguments, selectors and expression-valued parameters are the open gaps.

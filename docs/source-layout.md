@@ -36,6 +36,7 @@ zparades (`zparades`, `zparades_constraint`, `zparades_sketch`, `zparades_occt`)
 | `lib/format` | graven_format, graven_format_<id> | every file format Graven reads or writes itself (below) |
 | `lib/glyphic` | graven_glyphic | the legend engine |
 | `lib/assemblyscript` *(new, 2026-12-22)* | graven_assemblyscript | AssemblyScript's syntax, asc's parser ported (Apache-2.0 parts, `NOTICE.md`); no dependencies |
+| `lib/castle` *(new, 2026-12-22)* | graven_castle, graven_castle_wamr | Castle, the AssemblyScript compiler: formulas' typed tree to IR to Wasm; its WAMR runner (`wamr.zig`); no dependencies but WAMR for the runner |
 | `lib/keys` | graven_keys | key positions, layouts |
 | `lib/layout` | graven_layout | for now the document too (`model.zig`, history); later text layout, placement, fabrication and output only, the document moving to `lib/doc` |
 | `lib/fontsearch` | | as now |

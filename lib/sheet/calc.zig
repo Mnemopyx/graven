@@ -690,7 +690,7 @@ pub const Calc = struct {
 
     /// A kept formula's code with its references, kept as target
     /// indices, turned into this build's references (in `c.a`).
-    fn withHandles(c: *Calc, sc: *const model.Formula) Allocator.Error![]const u8 {
+    pub fn withHandles(c: *Calc, sc: *const model.Formula) Allocator.Error![]const u8 {
         const bytes = try c.a.dupe(u8, sc.code);
         const Ctx = struct {
             c: *Calc,
