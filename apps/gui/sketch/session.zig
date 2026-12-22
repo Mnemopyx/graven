@@ -367,6 +367,7 @@ pub var sk_note_until: i128 = 0;
 pub fn skEdit(edit: layout.model.SketchEdit) ?u32 {
     const r = doc.sketch_edit orelse return null;
     const done = if (sketch_make.sk_edit_merge) |k| app.actM(k, .editSketchDraft, .{ r.sketch, edit }) else app.act(.editSketchDraft, .{ r.sketch, edit });
+    if (done) |_| skSayWhatGave() else |_| {}
     return done catch |err| {
         defer {
             sk_note = doc.state.status;
@@ -380,6 +381,33 @@ pub fn skEdit(edit: layout.model.SketchEdit) ?u32 {
         };
         return null;
     };
+}
+
+/// After an edit: which object parameters gave so the constraints could
+/// hold (Mnemopyx 2026-12-21: say what gave), or that a value would have
+/// turned an object inside out and was not taken.
+fn skSayWhatGave() void {
+    const sv = skl.solver;
+    if (sv.last_no_room) {
+        app.sayFmt(.warning, "That leaves an object's straight sides no length (too small for its corners): not taken. Make its radius smaller first. ", .{});
+        return;
+    }
+    if (sv.last_turned_over) {
+        app.sayFmt(.warning, "That would turn an object inside out: not taken. ", .{});
+        return;
+    }
+    const it = skItem() orelse return;
+    var buf: [256]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&buf);
+    var n: usize = 0;
+    for (sv.last_gave[0..sv.last_gave_n]) |g| {
+        const grp = it.sketch.groups.get(g.object) catch continue;
+        const p = grp.param(g.param) orelse continue;
+        w.print("{s}{s} {s}", .{ if (n == 0) "" else ", ", grp.typeName(), p.name }) catch break;
+        n += 1;
+    }
+    if (n == 0) return;
+    app.sayFmt(.info, "Changed to fit: {s}. ", .{w.buffered()});
 }
 
 /// Whether the sketch being edited is drawn on a canvas or frame (where

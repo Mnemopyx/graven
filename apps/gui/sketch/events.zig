@@ -16,6 +16,7 @@ const canvas_select = @import("../canvas/select.zig");
 const canvas_pointer = @import("../canvas/pointer.zig");
 const canvas_grids = @import("../canvas/grids.zig");
 const canvas_dims = @import("../canvas/dims.zig");
+const canvas_events = @import("../canvas/events.zig");
 const flow_view = @import("../flow/root.zig");
 const builtin = @import("builtin");
 const icons = @import("../icons.zig");
@@ -308,12 +309,19 @@ fn onMotion(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, it: 
         if (d.moved or moved_px > 3) {
             d.moved = true;
             const c = it.sketch.constraints.items[d.c];
+            // Alt held: the line and value land on the grid (Mnemopyx
+            // 2026-12-21), the grid's step as the view shows it.
+            const qg: geom.Point = if (me.mod.alt()) blk: {
+                const st = canvas_events.nudgeStep(false);
+                if (!(st > 0) or !std.math.isFinite(st)) break :blk q;
+                break :blk .{ .x = @round((q.x + it.at.x) / st) * st - it.at.x, .y = @round((q.y + it.at.y) / st) * st - it.at.y };
+            } else q;
             const place: ?cdim.Placement = if (sketch_annotate.skDimMeasure(it.sketch, c)) |ms| blk: {
-                const raw = cdim.textAt(ms, c.place, q);
+                const raw = cdim.textAt(ms, c.place, qg);
                 break :blk sketch_annotate.skDimClamp(ms, raw, cdim.withinReach(ms, raw, canvas_dims.dimReach()));
             }
             else if (sketch_annotate.skRound(it.sketch, c)) |m|
-                cdim.radialWithinReach(m, cdim.radialTextAt(m, c.place, q), canvas_dims.dimReach())
+                cdim.radialWithinReach(m, cdim.radialTextAt(m, c.place, qg), canvas_dims.dimReach())
             else
                 null;
             if (place) |pl| {
