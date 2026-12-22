@@ -390,7 +390,8 @@ fn skStepFields() void {
 /// (`locked`: placed by a click) what the pointer is locked onto.
 pub fn skGivenNow(locked: bool) sketch_make.SkClickGiven {
     var g: sketch_make.SkClickGiven = .{};
-    if (sk_step_of.tool == sketch_tools.sk_tool and sk_step_of.n == doc.sk_nclicks) g.typed = sk_step_typed;
+    // Values typed for the step only placed it: none constrains what is
+    // made (Mnemopyx 2026-12-22: they set current values).
     if (locked) if (doc.sk_lock) |l| {
         g.on = l.pick;
     };
@@ -402,4 +403,125 @@ pub fn skGivenNow(locked: bool) sketch_make.SkClickGiven {
         };
     }
     return g;
+}
+
+// Values typed beside the pointer (Mnemopyx 2026-12-22) ------------------------
+
+/// The value being typed into the pointer's readout: which (0 x, 1 y,
+/// 2 length or radius, 3 angle) and its text. Typing only sets where the
+/// step lands (`sk_step_typed`, held for the gesture): no constraint is
+/// made of it (Mnemopyx: entering values while drawing sets current
+/// values, it does not constrain).
+pub var sk_typing: ?u2 = null;
+pub var sk_typing_buf: [24]u8 = undefined;
+pub var sk_typing_len: usize = 0;
+
+/// Whether the step being placed measures from the click before (a length
+/// and an angle), as `skStepFields` has it.
+pub fn skStepFromPrev() bool {
+    const n = doc.sk_nclicks;
+    return n > 0 and switch (sketch_tools.sk_tool) {
+        .segment, .ray, .line, .polyline, .circle => true,
+        .arc_centre => n == 1,
+        else => false,
+    };
+}
+
+/// The readout's fields in Tab order: from the click before, its length
+/// and angle first, then x and y.
+pub fn skTypingOrder(buf: *[4]u2) []const u2 {
+    if (skStepFromPrev()) {
+        buf.* = .{ 2, 3, 0, 1 };
+        return buf[0..4];
+    }
+    buf.* = .{ 0, 1, 0, 0 };
+    return buf[0..2];
+}
+
+/// A new step (or tool) forgets what was typed for the last.
+pub fn skTypingSync() void {
+    if (sk_step_of.tool != sketch_tools.sk_tool or sk_step_of.n != doc.sk_nclicks) {
+        sk_step_typed = .{ null, null, null, null };
+        sk_step_of = .{ .tool = sketch_tools.sk_tool, .n = doc.sk_nclicks };
+        sk_typing = null;
+    }
+    if (sketch_tools.sk_tool == .none) sk_typing = null;
+}
+
+fn skTypedChar(code: dvui.enums.Key) ?u8 {
+    return switch (code) {
+        .zero, .kp_0 => '0',
+        .one, .kp_1 => '1',
+        .two, .kp_2 => '2',
+        .three, .kp_3 => '3',
+        .four, .kp_4 => '4',
+        .five, .kp_5 => '5',
+        .six, .kp_6 => '6',
+        .seven, .kp_7 => '7',
+        .eight, .kp_8 => '8',
+        .nine, .kp_9 => '9',
+        .minus, .kp_subtract => '-',
+        .period, .kp_decimal, .comma => '.',
+        else => null,
+    };
+}
+
+/// A key for the readout's values: true when it took it. With a step
+/// under way (a drawing tool's click made), a digit starts typing its
+/// length (or x); with none yet, `=` starts typing x. Tab moves on (Shift
+/// back), Backspace takes a character back, Enter places the step where
+/// the values put it, Escape stops typing (the values typed so far kept).
+pub fn skTypingKey(k: dvui.Event.Key) bool {
+    if (k.action == .up) return false;
+    if (sketch_tools.sk_tool == .none) return false;
+    if (k.mod.control() or k.mod.alt() or k.mod.command()) return false;
+    skTypingSync();
+    var ob: [4]u2 = undefined;
+    const order = skTypingOrder(&ob);
+    const ch = skTypedChar(k.code);
+    if (sk_typing == null) {
+        if (ch != null and doc.sk_nclicks > 0) {
+            sk_typing = order[0];
+            sk_typing_len = 0;
+        } else if (k.code == .equal) {
+            sk_typing = order[0];
+            sk_typing_len = 0;
+            return true;
+        } else return false;
+    }
+    const f = sk_typing.?;
+    if (ch) |c| {
+        if (sk_typing_len < sk_typing_buf.len) {
+            sk_typing_buf[sk_typing_len] = c;
+            sk_typing_len += 1;
+        }
+    } else switch (k.code) {
+        .backspace => {
+            if (sk_typing_len > 0) sk_typing_len -= 1;
+        },
+        .tab => {
+            const at = std.mem.indexOfScalar(u2, order, f) orelse 0;
+            const next = if (k.mod.shift()) (at + order.len - 1) % order.len else (at + 1) % order.len;
+            sk_typing = order[next];
+            sk_typing_len = 0;
+            return true;
+        },
+        .enter, .kp_enter => {
+            sk_typing = null;
+            const p = skClickPoint() orelse return true;
+            sketch_make.skToolClick(p, skGivenNow(false));
+            return true;
+        },
+        .escape => {
+            sk_typing = null;
+            return true;
+        },
+        else => return false,
+    }
+    // What is typed holds as it is typed: in the sketch's units, kept in
+    // mm and degrees; emptied, the pointer leads again.
+    const per = [4]f64{ app.lenPerMm(), app.lenPerMm(), app.lenPerMm(), app.angPerDeg() };
+    const txt = sk_typing_buf[0..sk_typing_len];
+    sk_step_typed[f] = if (std.fmt.parseFloat(f64, txt)) |v| v / per[f] else |_| null;
+    return true;
 }

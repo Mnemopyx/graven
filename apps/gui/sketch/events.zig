@@ -87,6 +87,12 @@ pub fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physica
         // dimension's entry takes its own).
         if (!flow_view.cursorKeysReach()) return;
         if (sketch_draw.sk_summary) return onSummaryKey(e, box);
+        // Values typed beside the pointer come before the sketch's keys.
+        if (sketch_place.skTypingKey(e.evt.key)) {
+            e.handle(@src(), box.data());
+            dvui.refresh(null, @src(), box.data().id);
+            return;
+        }
         return onKey(e, box, area, it);
     }
     if (e.evt != .mouse) return;

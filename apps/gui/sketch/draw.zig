@@ -562,19 +562,37 @@ fn drawReadout(area: dvui.Rect.Physical, it: sketch_session.SkPlace, to: geom.Po
         d = sketch_pick.skDist(doc.sk_clicks[doc.sk_nclicks - 1], to);
     }
     const k = app.lenPerMm();
-    // One value a line, stacked (Mnemopyx 2026-12-21): x, y, then d.
-    var bufs: [3][40]u8 = undefined;
-    var lines: [3][]const u8 = undefined;
+    // One value a line, stacked (Mnemopyx 2026-12-21): x, y, then d and,
+    // from the click before, the angle a. While drawing, values typed here
+    // place the step (`sketch_place.skTypingKey`): the one being typed is
+    // boxed, typed ones (held for the gesture) drawn in the accent.
+    const drawing = sketch_drag.skDragMoving() == null and sketch_tools.sk_tool != .none;
+    if (drawing) sketch_place.skTypingSync();
+    const from_prev = drawing and sketch_place.skStepFromPrev();
+    var ang: ?f64 = null;
+    if (from_prev) {
+        const b = doc.sk_clicks[doc.sk_nclicks - 1];
+        ang = std.math.atan2(to.y - b.y, to.x - b.x) * 180 / std.math.pi;
+    }
+    var bufs: [4][40]u8 = undefined;
+    var lines: [4][]const u8 = undefined;
+    var field: [4]u2 = undefined;
     var n: usize = 0;
-    const vals = [_]?f64{ at.x, at.y, d };
-    const names = [_][]const u8{ "x", "y", "d" };
-    for (vals, names) |v, nm| if (v) |x| {
-        lines[n] = std.fmt.bufPrint(&bufs[n], "{s} {d:.2}", .{ nm, x * k }) catch return;
+    const vals = [_]?f64{ at.x * k, at.y * k, if (d) |v| v * k else null, if (ang) |v| v * app.angPerDeg() else null };
+    const names = [_][]const u8{ "x", "y", "d", "a" };
+    for (vals, names, 0..) |v, nm, fi| if (v) |x| {
+        const f: u2 = @intCast(fi);
+        lines[n] = if (drawing and sketch_place.sk_typing == f)
+            std.fmt.bufPrint(&bufs[n], "{s} {s}_", .{ nm, sketch_place.sk_typing_buf[0..sketch_place.sk_typing_len] }) catch return
+        else
+            std.fmt.bufPrint(&bufs[n], "{s} {d:.2}", .{ nm, x }) catch return;
+        field[n] = f;
         n += 1;
     };
     const cap = canvas_dims.dim_cap * px;
     var w: f32 = 0;
     for (lines[0..n]) |t| w = @max(w, @as(f32, @floatCast(strokefont.width(t) * cap)));
+    w = @max(w, @as(f32, @floatCast(strokefont.width("x -000.00_") * cap)));
     const pad = 5 * px;
     const pitch = cap * 1.8;
     const bw = w + 2 * pad;
@@ -587,9 +605,15 @@ fn drawReadout(area: dvui.Rect.Physical, it: sketch_session.SkPlace, to: geom.Po
     if (y + bh > area.y + area.h) y = q.y - gap - bh;
     const box: dvui.Rect.Physical = .{ .x = x, .y = y, .w = bw, .h = bh };
     box.fill(.all(3 * px), .{ .color = .{ .color = app.colors.ruler.opacity(0.72) } });
-    for (lines[0..n], 0..) |t, i| {
+    for (lines[0..n], field[0..n], 0..) |t, f, i| {
         const by = y + pad + cap + pitch * @as(f32, @floatFromInt(i));
-        canvas_dims.strokeText(t, .{ .at = .{ .x = x + pad, .y = by }, .size = cap, .y_down = true }, app.colors.ink.opacity(0.85));
+        const typing = drawing and sketch_place.sk_typing == f;
+        const held = drawing and sketch_place.sk_step_typed[f] != null;
+        if (typing) {
+            const r: dvui.Rect.Physical = .{ .x = x + pad / 2, .y = by - cap - pad / 2, .w = bw - pad, .h = cap + pad };
+            r.stroke(.all(2 * px), .{ .thickness = px, .color = .{ .color = app.colors.select } });
+        }
+        canvas_dims.strokeText(t, .{ .at = .{ .x = x + pad, .y = by }, .size = cap, .y_down = true }, if (held) app.colors.select else app.colors.ink.opacity(0.85));
     }
 }
 
