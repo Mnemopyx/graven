@@ -34,7 +34,7 @@ Mnemopyx, 2026-12-23:
 | 4. Final sketch edits: the Making state, and the degrees-of-freedom check after an edit | the Making state built 2026-12-23, for the same; the check not started |
 | 5. 3D meshes, shading, G-code reading, glyph fields and the small ones (`known` in `threads_test.zig`) onto lanes, each checking | not started |
 | 6. Canvas layout | built 2026-12-23, below |
-| 7. Undo by replay, saving, STEP export: timed first, those over a frame moved | not started |
+| 7. Undo by replay, saving, STEP export: timed first, those over a frame moved | timed 2026-12-23 ("Undo, saving and STEP export, timed"); nothing moved |
 
 ## The canvas's layout
 
@@ -63,3 +63,27 @@ Measured (ReleaseFast, the best of 100, in ms; before: encoding, then decoding):
 | 1500 runs of text | 1.14 | 0.50 | 1.23 | 0.23 |
 
 What is left of `open` in hex-tiles and eurorack is making derived geometry again (`finishDecoded`), not copying.
+
+## Undo, saving and STEP export, timed
+
+2026-12-23, ReleaseFast, on a cloud machine, in ms; a frame at 60 Hz is 16.7. All of it runs on the event thread. The edits logged were cheap ones (the title set), so undo after dearer edits takes longer; the sketch is 50 joined segments, its edits drags. A sheet edit is undone by its inverse instead (not timed).
+
+| Document | Undo after 10 steps | 100 | 500 | 2000 | Redo | Recovery log at 500 | at 2000 | A save's archive |
+|---|---|---|---|---|---|---|---|---|
+| hp15c | 5 | 17 | 71 | 257 | 0.8 | 9 | 34 | 10 |
+| pc-keyboard | 7 | 29 | 124 | 461 | 2 | 8 | 23 | 55 |
+| hex-tiles | 8 | 7 | 7 | 9 | under 0.1 | 7 | 24 | 5 |
+| eurorack | 6 | 7 | 9 | 12 | under 0.1 | 6 | 19 | 4 |
+| 1500 runs of text | 2 | 8 | 34 | 140 | 0.1 | 7 | 21 | 5 |
+| the sketch | 5 | 54 | 262 | | 0.7 | 41 | | 3 |
+
+- **Undo** decodes the checkpoint and replays every step but the last, each with its giving of IDs, sheets and constraints: it grows with the session. Folding the oldest steps into the checkpoint, past 2000 steps, replays too: 1000 steps took 20 to 250 ms, inside an edit.
+- **A save** is the archive (written, deflated and hashed), then two synced writes, each read back. The writes were 0.4 to 1.7 ms each here; on a slow or network disk there is no telling, and the event thread waits.
+- **The recovery log** is made on the event thread every 2 s while there are new steps (written on another): the checkpoint and all steps again each time. A sketch edit takes about 15 KB in it, most steps about 0.5 KB.
+- **STEP** (`graven-fab`, the calls `writePlanFiles` makes): eurorack 21.5 s, HP-15C plate 19.0 s and keys 16.2 s, hex-tiles 0.05 s. Building the solids is 0.6 to 1.1 s of that; writing is the rest. Stack samples put about half of it in one of OCCT's repair passes before writing (`ShapeFix_SplitCommonVertex`). The files are 70 to 143 MB.
+
+What to change, not decided:
+
+1. Undo: keep a few copies of the document (`native.Copy`) along the log and replay from the nearest, a handful of steps at most. Folding then takes a copy as its checkpoint.
+2. Plan files and STEP: a job on a lane, with a copy of the document. Leaving out the repair pass, if the files are as sound without it, would about halve the time. To be cancelled it needs OCCT's progress hook; without it, it drains.
+3. Saving: copy the document, then archive and write on a lane. The recovery log: only the new steps added, or made on the same lane.
