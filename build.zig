@@ -199,6 +199,13 @@ pub fn build(b: *std.Build) void {
         .imports = &.{.{ .name = "graven_core", .module = core }},
     });
 
+    // Work off the event thread: lanes, cancelling, drains (Mnemopyx,
+    // 2026-12-23). Imports nothing; the only starter of threads.
+    const jobs = b.addModule("graven_jobs", .{
+        .root_source_file = b.path("lib/jobs/root.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
 
     const layout = b.addModule("graven_layout", .{
         .root_source_file = b.path("lib/layout/root.zig"),
@@ -437,6 +444,7 @@ pub fn build(b: *std.Build) void {
                         .{ .name = "graven_platform", .module = platform },
                         .{ .name = "graven_keys", .module = keys },
                         .{ .name = "graven_ui", .module = ui_mod },
+                        .{ .name = "graven_jobs", .module = jobs },
                         .{ .name = "graven_core", .module = core },
                     },
                 }),
@@ -482,6 +490,7 @@ pub fn build(b: *std.Build) void {
                     .{ .name = "graven_platform", .module = platform },
                     .{ .name = "graven_keys", .module = keys },
                     .{ .name = "graven_ui", .module = ui_mod },
+                    .{ .name = "graven_jobs", .module = jobs },
                     .{ .name = "graven_core", .module = core },
                 },
             }) });
@@ -521,6 +530,31 @@ pub fn build(b: *std.Build) void {
     for ([_]*std.Build.Module{ geom, font, core, colour, sheet, ui_mod, format, format_mods.csv, format_mods.rtf, format_mods.toml, format_mods.svg, format_mods.stl, format_mods.threemf, format_mods.gerber, format_mods.native, format_mods.zip, format_mods.xlsx, format_mods.image, format_mods.gcode, layout, config, fontsearch, richtext, fonts_local, fonts_folders, glyphic, platform }) |mod| {
         test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = mod })).step);
     }
+    // Jobs: lanes, that nothing else starts threads (it reads the sources,
+    // so it always runs), and the sketch solver on them.
+    const run_jobs = b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = jobs }));
+    run_jobs.setCwd(b.path("."));
+    run_jobs.has_side_effects = true;
+    test_step.dependOn(&run_jobs.step);
+    const run_job_solver = b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = b.createModule(.{
+        .root_source_file = b.path("lib/jobs/solver_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{ .{ .name = "zparades_sketch", .module = sketch }, .{ .name = "graven_jobs", .module = jobs } },
+    }) }));
+    test_step.dependOn(&run_job_solver.step);
+    // The GUI's reflow, on its lane.
+    const run_reflow = b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = b.createModule(.{
+        .root_source_file = b.path("apps/gui/reflow_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{ .{ .name = "graven_layout", .module = layout }, .{ .name = "graven_jobs", .module = jobs }, .{ .name = "graven_testdata", .module = testdata } },
+    }) }));
+    test_step.dependOn(&run_reflow.step);
+    const jobs_test_step = b.step("jobs-test", "Run the tests of work off the event thread (lib/jobs)");
+    jobs_test_step.dependOn(&run_jobs.step);
+    jobs_test_step.dependOn(&run_job_solver.step);
+    jobs_test_step.dependOn(&run_reflow.step);
     // The GUI's window-free logic (hot edges' timing).
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("apps/gui/dwell.zig"),

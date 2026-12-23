@@ -4044,6 +4044,18 @@ fn threadParents(gpa: Allocator, m: *const Model) Allocator.Error![]usize {
 /// gave last time, until those stop changing. `start` is a first guess
 /// (the last known handoffs, say); the result is the caller's.
 pub fn handoffs(gpa: Allocator, m: *const Model, labels: *Labels, start: []const Handoff) Error![]Handoff {
+    return handoffsUntil(gpa, m, labels, start, null) catch |e| switch (e) {
+        error.Canceled => unreachable,
+        else => |x| x,
+    };
+}
+
+/// Asked whether to go on (zparades').
+pub const Stop = @import("zparades_constraint").solve.Stop;
+
+/// As `handoffs`, `stop` asked before each parent is placed: once it says
+/// so, `error.Canceled`.
+pub fn handoffsUntil(gpa: Allocator, m: *const Model, labels: *Labels, start: []const Handoff, stop: ?Stop) (Error || error{Canceled})![]Handoff {
     const parents = try threadParents(gpa, m);
     defer gpa.free(parents);
     var entries: std.ArrayList(Handoff) = .empty;
@@ -4059,6 +4071,7 @@ pub fn handoffs(gpa: Allocator, m: *const Model, labels: *Labels, start: []const
         var next: std.ArrayList(Handoff) = .empty;
         defer next.deinit(gpa);
         for (parents) |k| {
+            try Stop.check(stop);
             var placed = try solveWith(gpa, m, m.parentAt(k), labels, entries.items);
             defer placed.deinit();
             try next.appendSlice(gpa, placed.exits);

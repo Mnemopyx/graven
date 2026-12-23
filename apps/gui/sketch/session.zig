@@ -396,20 +396,20 @@ pub fn skEdit(edit: layout.model.SketchEdit) ?u32 {
 /// hold (Mnemopyx 2026-12-21: say what gave), or that a value would have
 /// turned an object inside out and was not taken.
 fn skSayWhatGave() void {
-    const sv = skl.solver;
-    if (sv.last_no_room) {
+    const it = skItem() orelse return;
+    const last = &it.sketch.last;
+    if (last.no_room) {
         app.sayFmt(.warning, "That leaves an object's straight sides no length (too small for its corners): not taken. Make its radius smaller first. ", .{});
         return;
     }
-    if (sv.last_turned_over) {
+    if (last.turned_over) {
         app.sayFmt(.warning, "That would turn an object inside out: not taken. ", .{});
         return;
     }
-    const it = skItem() orelse return;
     var buf: [256]u8 = undefined;
     var w: std.Io.Writer = .fixed(&buf);
     var n: usize = 0;
-    for (sv.last_gave[0..sv.last_gave_n]) |g| {
+    for (last.whatGave()) |g| {
         const grp = it.sketch.groups.get(g.object) catch continue;
         const p = grp.param(g.param) orelse continue;
         w.print("{s}{s} {s}", .{ if (n == 0) "" else ", ", grp.typeName(), p.name }) catch break;

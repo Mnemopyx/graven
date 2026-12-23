@@ -13205,6 +13205,8 @@ pub const Model = struct {
     /// into the model. `al` the sketch's allocator, `gpa` scratch.
     pub fn applySketchEdit(sk: *sketch_.Sketch, al: Allocator, gpa: Allocator, edit: SketchEdit) Error!u32 {
         try sealedEdit(sk, edit);
+        // What its solve finds is said of this edit, not of one before.
+        sk.last = .{};
         var out: u32 = 0;
         switch (edit) {
             .point => |e| out = try sk.addPoint(al, e.at, e.construction),

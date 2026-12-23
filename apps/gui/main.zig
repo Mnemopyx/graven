@@ -63,6 +63,7 @@ comptime {
 }
 const bg_grid = @import("grid.zig");
 const reflow = @import("reflow.zig");
+const off_thread = @import("off_thread.zig");
 const glyphs = @import("glyphs.zig");
 /// Fields that commit on accept (`fields.zig`).
 const accepted = @import("fields.zig");
@@ -2016,6 +2017,10 @@ pub fn protoPos(id: layout.model.PrototypeId) usize {
 }
 
 fn deinit(_: *dvui.Window) void {
+    // Background work ends first: it is told to stop, and waited for.
+    if (reflower) |*l| l.deinit();
+    reflower = null;
+    off_thread.deinit();
     doc.part_open = false;
     dropProject();
     motd.deinit();
@@ -2178,16 +2183,18 @@ fn solvePanels(labels: *layout.Labels) !void {
 
 /// The reflow worker (see reflow.zig), made when a thread first crosses
 /// panels, and where threads entered each panel when last worked out.
-var reflower: ?reflow.Worker = null;
+var reflower: ?reflow.Lane = null;
 /// Another document: its threads start from nothing, and a batch still
-/// running for the last one is ignored when it completes.
+/// running for the last one is cancelled.
 fn forgetThreads() void {
+    if (reflower) |*l| l.cancel();
     doc.state.gpa.free(doc.thread_entries);
     doc.thread_entries = &.{};
     doc.submitted_rev = std.math.maxInt(u64);
     doc.catching_up = false;
     doc.doc_generation += 1;
 }
+
 /// Articles' page counts (plan 10) kept up with their text: a page more
 /// while the last page's body overflows, one fewer while it holds none
 /// of the text; each change joined to the edit that caused it, one a
@@ -2271,8 +2278,11 @@ fn followThreads(labels: *layout.Labels) !void {
         made += 1;
     }
     const first_guess = try gpa.dupe(layout.place.Handoff, exits.items);
-    if (reflower == null) reflower = .{ .gpa = gpa, .io = dvui.io, .wake = wakeGui };
-    reflower.?.submit(.{ .rev = doc.state.model.revision, .generation = doc.doc_generation, .doc = encoded, .faces = faces, .start = first_guess });
+    if (reflower == null) reflower = .init(off_thread.host());
+    // (The batch is the lane's, whether or not it can be posted.)
+    _ = reflower.?.post(.{ .gpa = gpa, .doc = encoded, .faces = faces, .start = first_guess }) catch |err| {
+        std.log.warn("reflow not posted: {s}", .{@errorName(err)});
+    };
 }
 
 /// Loads the chosen font if it changed, and re-solves when the model or the
@@ -2302,13 +2312,12 @@ fn update() !void {
     const labels = if (doc.state.labels) |*l| l else return;
     resolveFonts(labels);
     // A reflow batch done: where threads now enter each panel.
-    if (reflower) |*w| if (w.take()) |res| {
-        if (res.generation == doc.doc_generation) {
-            doc.state.gpa.free(doc.thread_entries);
-            doc.thread_entries = res.entries;
-            doc.state.placed_rev = std.math.maxInt(u64);
-        } else doc.state.gpa.free(res.entries);
-    };
+    // (Of this document: another's is cancelled, `forgetThreads`.)
+    if (reflower) |*l| if (l.take()) |done| if (done.result) |res| {
+        doc.state.gpa.free(doc.thread_entries);
+        doc.thread_entries = res.entries;
+        doc.state.placed_rev = std.math.maxInt(u64);
+    } else |err| std.log.warn("reflow failed: {s}", .{@errorName(err)});
     if (doc.state.placed_rev == doc.state.model.revision and (doc.resolved == null or doc.resolved_rev == doc.state.model.revision)) return;
     const t0: std.Io.Timestamp = .now(dvui.io, .awake);
     try solvePanels(labels);
@@ -3323,6 +3332,7 @@ fn frame() !dvui.App.Result {
     // Undo and redo take their keys before any widget does.
     historyKeys(root.data());
     recovery_log.tick(root.data().id);
+    off_thread.tick();
     // The fonts window, a window of its own, while open.
     fontwin.window(fontHost(), doc.state.gpa);
     // The Browser inspects (a developer tool) only in developer mode.
@@ -7812,7 +7822,7 @@ pub fn setCanvasTheme(t: canvas_theme.Theme) void {
 
 var main_window: ?*dvui.Window = null;
 
-fn wakeGui() void {
+pub fn wakeGui() void {
     if (main_window) |w| dvui.refresh(w, @src(), null);
 }
 
