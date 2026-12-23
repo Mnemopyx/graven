@@ -84,17 +84,20 @@ pub const states = std.StaticStringMap(ribbon_tiles.StateFn).initComptime(.{
         }
     }.f },
     // A constraint: faint where the selection does not suit it.
-    .{ "sketch.constraint", struct {
-        fn f(t: *const ui.Tile) State {
-            const k = constrainKind(t.name) orelse return .{ .shown = false };
-            var buf: [8]skl.Constraint = undefined;
-            // H and V lit while the one segment selected has them; a press
-            // then takes them off (Mnemopyx 2026-12-22).
-            if (k == .horizontal or k == .vertical) if (sketch_place.skLevelOn(k == .vertical)) |on|
-                return .{ .applies = true, .on = on, .arg = @backingInt(k) };
-            return .{ .applies = sketch_constrain.skConstraintsFor(k, &buf) > 0, .arg = @backingInt(k) };
-        }
-    }.f },
+    .{
+        "sketch.constraint",
+        struct {
+            fn f(t: *const ui.Tile) State {
+                const k = constrainKind(t.name) orelse return .{ .shown = false };
+                var buf: [8]skl.Constraint = undefined;
+                // H and V lit while the one segment selected has them; a press
+                // then takes them off (Mnemopyx 2026-12-22).
+                if (k == .horizontal or k == .vertical) if (sketch_place.skLevelOn(k == .vertical)) |on|
+                    return .{ .applies = true, .on = on, .arg = @backingInt(k) };
+                return .{ .applies = sketch_constrain.skConstraintsFor(k, &buf) > 0, .arg = @backingInt(k) };
+            }
+        }.f,
+    },
     // Stroke (Mnemopyx, 2026-12-01): with curves chosen it strokes them,
     // lit while every one is; with none, the stroke tool, lit while on.
     .{ "ink.stroke-tool", struct {

@@ -308,7 +308,7 @@ pub fn skToggleTransform() void {
     if (sk_xf) {
         sk_tool = .none;
         sketch_ink.sk_ink_tool = .none;
-            if (canvas_transform.xfTarget() == null) app.tell("Transform: choose an object first (a click on it). ");
+        if (canvas_transform.xfTarget() == null) app.tell("Transform: choose an object first (a click on it). ");
     }
 }
 

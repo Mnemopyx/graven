@@ -315,8 +315,7 @@ fn onMotion(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, it: 
             const place: ?cdim.Placement = if (sketch_annotate.skDimMeasure(it.sketch, c)) |ms| blk: {
                 const raw = cdim.textAt(ms, sketch_annotate.skPlaceOf(c), qg);
                 break :blk sketch_annotate.skDimClamp(ms, raw, cdim.withinReach(ms, raw, canvas_dims.dimReach()));
-            }
-            else if (sketch_annotate.skRound(it.sketch, c)) |m|
+            } else if (sketch_annotate.skRound(it.sketch, c)) |m|
                 cdim.radialWithinReach(m, cdim.radialTextAt(m, c.place, qg), canvas_dims.dimReach())
             else if (sketch_annotate.skIsSigil(c)) blk: {
                 // A sigil: its centre where the pointer is, kept as its
