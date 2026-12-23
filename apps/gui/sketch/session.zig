@@ -27,7 +27,7 @@ const sketch_draw = @import("draw.zig");
 const sketch_tools = @import("tools.zig");
 const sketch_pick = @import("pick.zig");
 const sketch_make = @import("make.zig");
-const sketch_drag = @import("drag.zig");
+const sketch_run = @import("run.zig");
 
 // Sketch mode ------------------------------------------------------------------
 //
@@ -249,10 +249,7 @@ pub fn leaveSketch() void {
     sketch_draw.sk_summary = false;
     doc.sk_dim = null;
     doc.sk_lock = null;
-    doc.sk_drag = null;
-    sketch_drag.sk_pull = null;
-    sketch_drag.sk_path_drag = null;
-    sketch_drag.sk_seg_drag = null;
+    sketch_run.drop();
     doc.sk_dim_drag = null;
     doc.sk_box = null;
     doc.sk_sel.clearRetainingCapacity();
@@ -363,10 +360,7 @@ pub fn skDiscard() void {
         return;
     };
     doc.sk_sel.clearRetainingCapacity();
-    doc.sk_drag = null;
-    sketch_drag.sk_pull = null;
-    sketch_drag.sk_path_drag = null;
-    sketch_drag.sk_seg_drag = null;
+    sketch_run.drop();
     doc.sk_dim_drag = null;
     app.tell("The sketch's changes since the last update are discarded. ");
 }
@@ -407,7 +401,7 @@ pub fn skEdit(edit: layout.model.SketchEdit) ?u32 {
 /// After an edit: which object parameters gave so the constraints could
 /// hold (Mnemopyx 2026-12-21: say what gave), or that a value would have
 /// turned an object inside out and was not taken.
-fn skSayWhatGave() void {
+pub fn skSayWhatGave() void {
     const it = skItem() orelse return;
     const last = &it.sketch.last;
     if (last.no_room) {

@@ -1,0 +1,139 @@
+//! A tool's `make`, run on a lane: for the preview, and for the result.
+
+const std = @import("std");
+const layout = @import("graven_layout");
+const jobs = @import("graven_jobs");
+const tools = @import("root.zig");
+const copies = @import("copies.zig");
+const skl = tools.skl;
+const Allocator = std.mem.Allocator;
+
+pub const Lane = jobs.Lane(Job);
+
+/// What a tool is used under, besides its answers.
+pub const Conditions = struct {
+    /// New geometry is construction geometry.
+    construction: bool = false,
+    copies: copies.Copies = .{},
+    /// The curves chosen.
+    chosen: []const skl.GeomId = &.{},
+
+    pub fn eql(x: Conditions, y: Conditions) bool {
+        return x.construction == y.construction and std.meta.eql(x.copies, y.copies) and std.mem.eql(skl.GeomId, x.chosen, y.chosen);
+    }
+};
+
+/// The sketch as it was at a revision of the document, copied once and
+/// only read after: every job from then on starts from it, so frames
+/// skipped never change what comes of a drag.
+pub const Base = struct {
+    gpa: Allocator,
+    arena: std.heap.ArenaAllocator,
+    sketch: skl.Sketch,
+    rev: u64,
+    uses: std.atomic.Value(u32) = .init(1),
+
+    pub fn make(gpa: Allocator, s: *const skl.Sketch, rev: u64) Allocator.Error!*Base {
+        const b = try gpa.create(Base);
+        errdefer gpa.destroy(b);
+        b.* = .{ .gpa = gpa, .arena = .init(gpa), .sketch = undefined, .rev = rev };
+        errdefer b.arena.deinit();
+        b.sketch = try s.clone(b.arena.allocator());
+        return b;
+    }
+
+    pub fn use(b: *Base) *Base {
+        _ = b.uses.fetchAdd(1, .monotonic);
+        return b;
+    }
+
+    pub fn letGo(b: *Base) void {
+        if (b.uses.fetchSub(1, .acq_rel) != 1) return;
+        b.arena.deinit();
+        b.gpa.destroy(b);
+    }
+};
+
+/// What came of it: a sketch and the sub-actions that made it, or why not.
+pub const Made = struct {
+    arena: std.heap.ArenaAllocator,
+    tool: *const tools.Tool,
+    /// Of the last answer, not a preview.
+    final: bool,
+    rev: u64,
+    /// Geometry from here on is new.
+    first_new: usize,
+    refused: ?[]const u8 = null,
+    sketch: *skl.Sketch,
+    edits: []const tools.SketchEdit = &.{},
+    cuts: []const layout.model.SketchCut = &.{},
+    gone: []const skl.pieces.Found = &.{},
+    out: u32 = 0,
+    note: []const u8 = "",
+
+    pub fn drop(m: *Made) void {
+        m.arena.deinit();
+    }
+
+    /// For `Model.editSketchRun`, so that it does not solve again.
+    pub fn handOver(m: *const Made) layout.model.SketchMade {
+        return .{ .sketch = m.sketch, .cuts = m.cuts, .out = m.out };
+    }
+};
+
+pub const Job = struct {
+    base: *Base,
+    tool: *const tools.Tool,
+    given: tools.Answers,
+    final: bool,
+    conditions: Conditions,
+
+    pub const name = "sketch tool";
+    pub const order: jobs.Order = .newest;
+    pub const Result = Made;
+
+    /// `base` and what `conditions` holds are the job's own from here on.
+    pub fn init(base: *Base, tool: *const tools.Tool, given: tools.Answers, final: bool, conditions: Conditions) Allocator.Error!Job {
+        var c = conditions;
+        c.chosen = try base.gpa.dupe(skl.GeomId, conditions.chosen);
+        return .{ .base = base.use(), .tool = tool, .given = given, .final = final, .conditions = c };
+    }
+
+    pub fn deinit(j: *Job) void {
+        j.base.gpa.free(j.conditions.chosen);
+        j.base.letGo();
+    }
+
+    pub fn drop(m: *Made) void {
+        m.drop();
+    }
+
+    pub fn run(j: *Job, t: *jobs.Task) !Made {
+        try t.at("making it in a copy of the sketch");
+        return make(j, .{ .ctx = t, .asked = jobs.Task.hook });
+    }
+};
+
+/// Makes it now, on this thread.
+pub fn make(j: *const Job, stop: @FieldType(skl.Sketch, "stop")) error{ OutOfMemory, Canceled }!Made {
+    var out: Made = .{ .arena = .init(j.base.gpa), .tool = j.tool, .final = j.final, .rev = j.base.rev, .first_new = j.base.sketch.geometry.items.len, .sketch = undefined };
+    errdefer out.arena.deinit();
+    const a = out.arena.allocator();
+    out.sketch = try a.create(skl.Sketch);
+    out.sketch.* = try j.base.sketch.clone(a);
+    out.sketch.stop = stop;
+    var m: tools.Maker = .{ .sketch = out.sketch, .a = a, .construction = j.conditions.construction, .chosen = try a.dupe(skl.GeomId, j.conditions.chosen) };
+    const done = if (j.tool.make(&m, j.given)) copies.after(&m, j.conditions.copies) else |err| err;
+    done catch |err| switch (err) {
+        error.Refused => out.refused = m.why,
+        else => |e| return e,
+    };
+    out.sketch.stop = null;
+    out.sketch.last = m.found;
+    out.edits = m.edits.items;
+    out.cuts = m.cuts.items;
+    out.gone = m.gone.items;
+    out.out = m.out;
+    out.note = m.note;
+    return out;
+}

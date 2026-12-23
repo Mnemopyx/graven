@@ -40,7 +40,7 @@ const sketch_constrain = @import("constrain.zig");
 const sketch_annotate = @import("annotate.zig");
 const sketch_sigils = @import("sigils.zig");
 const sketch_select = @import("select.zig");
-const sketch_drag = @import("drag.zig");
+const sketch_run = @import("run.zig");
 const sketch_ink = @import("ink.zig");
 const sketch_paths = @import("paths.zig");
 const sketch_events = @import("events.zig");
@@ -328,12 +328,13 @@ pub fn skRing(c: dvui.Point.Physical, r: f32, colour: dvui.Color, thick: f32) vo
 
 /// The sketch being edited, over the dimmed canvas.
 pub fn drawSketchMode(area: dvui.Rect.Physical) void {
+    sketch_run.tick();
     const it_doc = sketch_session.skItem() orelse return;
-    // A drag under way is drawn from a sandbox, made where letting go
-    // would put it; the document changes when it is let go.
+    // A drag under way is drawn as letting go there would leave it; the
+    // document changes when it is let go.
     var it = it_doc;
-    if (sketch_drag.skDragTo()) |to| if (sketch_drag.skDragSandbox(it_doc.sketch, to)) |sb| {
-        it.sketch = sb;
+    if (sketch_run.holding()) if (sketch_run.shown()) |m| {
+        it.sketch = m.sketch;
     };
     const px = dvui.windowNaturalScale();
     area.fill(.square, .{ .color = .{ .color = app.colors.paper.opacity(0.72) } });
@@ -515,15 +516,23 @@ fn drawPlacing(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f32) vo
     // go) puts it: snapped when snapping is on, else at the pointer (the
     // owner, 2026-11-30). The pointer is a ring (`drawPointer`), showing
     // how far that is against the pick radius; the snapped place gets a ring.
-    const to: ?geom.Point = if (sketch_drag.skDragMoving() != null) sketch_drag.skDragTo() else if (sketch_tools.sk_tool != .none) sketch_place.skClickPoint() else null;
-    if (sketch_tools.sk_tool == .trim or sketch_tools.sk_tool == .extend) sketch_make.skCutPreview(area, it, px);
+    const to: ?geom.Point = if (sketch_run.dragging()) sketch_run.dragTo() else if (sketch_tools.sk_tool != .none) sketch_place.skClickPoint() else null;
+    if (sketch_tools.sk_tool == .extend) sketch_make.skExtendPreview(area, it, px);
     const copying = sketch_tools.sk_tool == .mirror or sketch_tools.sk_tool == .radial;
     if (sketch_tools.sk_tool == .offset) if (to) |p| sketch_make.skOffsetPreview(area, it, p, px);
     if (copying) if (to) |p| sketch_make.skCopyPreview(area, it, p, px);
-    if (sketch_tools.sk_tool != .none and doc.sk_nclicks > 0) if (to) |p| {
-        if (!copying and sketch_tools.sk_tool != .offset) sketch_make.skToolPreview(area, it, p, px);
-        for (doc.sk_clicks[0..doc.sk_nclicks]) |c| construction_style.point(sketch_session.skPx(area, it, c), app.colors.construction, 5);
-    };
+    const clicks = sketch_run.clicks();
+    if (sketch_run.kit()) {
+        // The guide follows at once, whatever the preview takes; from the
+        // third place on, what is drawn shows what is being asked.
+        if (clicks.len == 1) if (to) |p| skDashed(&.{ sketch_session.skPx(area, it, clicks[0]), sketch_session.skPx(area, it, p) }, app.colors.construction, px);
+        if (sketch_run.shown()) |m| {
+            if (m.gone.len > 0) {
+                for (m.gone) |f| skDrawFound(area, it, f, app.colors.overflow, 3.5 * px);
+            } else sketch_make.skDrawMade(area, it, m.sketch, m.first_new, px);
+        }
+    } else if (clicks.len > 0 and !copying and sketch_tools.sk_tool != .offset) if (to) |p| sketch_make.skToolPreview(area, it, p, px);
+    if (to != null) for (clicks) |c| construction_style.point(sketch_session.skPx(area, it, c), app.colors.construction, 5);
     if (to) |p| if (sketch_pick.sk_pointer) |raw| if (doc.sk_lock == null and sketch_pick.skDist(raw, p) * doc.state.view.ppm > 0.5)
         construction_style.point(sketch_session.skPx(area, it, p), app.colors.construction, 5);
     if (to) |p| drawReadout(area, it, p, px) else if (sketch_place.skBox() == .selection) drawSelectionBox(area, it, px);
@@ -544,8 +553,8 @@ fn drawReadout(area: dvui.Rect.Physical, it: sketch_session.SkPlace, to: geom.Po
     const s = it.sketch;
     var at = to;
     var d: ?f64 = null;
-    if (sketch_drag.skDragMoving()) |mv| {
-        switch (mv.pick) {
+    if (sketch_run.held()) |h| {
+        switch (h.on) {
             .point => |r| if (r.geom < s.geometry.items.len) switch (s.geometry.items[r.geom].kind) {
                 .segment => |sg| if (r.role == .start or r.role == .end) {
                     const other = sketch_pick.skVal(s, if (r.role == .start) sg.b else sg.a);
@@ -553,24 +562,23 @@ fn drawReadout(area: dvui.Rect.Physical, it: sketch_session.SkPlace, to: geom.Po
                 },
                 else => {},
             },
+            // (`s` is as it is dragged to.)
             .curve => |g| if (g < s.geometry.items.len) switch (s.geometry.items[g].kind) {
                 .segment => |sg| {
-                    const a = sketch_pick.skVal(s, sg.a);
-                    const b = sketch_pick.skVal(s, sg.b);
-                    at = .{ .x = a.x + to.x - mv.start.x, .y = a.y + to.y - mv.start.y };
-                    d = sketch_pick.skDist(a, b);
+                    at = sketch_pick.skVal(s, sg.a);
+                    d = sketch_pick.skDist(at, sketch_pick.skVal(s, sg.b));
                 },
                 else => {},
             },
             else => {},
         }
-    } else if (sketch_tools.sk_tool != .none and doc.sk_nclicks > 0) {
-        d = if (sketch_tools.sk_tool == .offset) @abs(sketch_make.skOffsetDistance(it, to) orelse 0) else sketch_pick.skDist(doc.sk_clicks[doc.sk_nclicks - 1], to);
+    } else if (sketch_tools.sk_tool != .none and sketch_run.clicks().len > 0) {
+        d = if (sketch_tools.sk_tool == .offset) @abs(sketch_make.skOffsetDistance(it, to) orelse 0) else sketch_pick.skDist(sketch_run.clicks()[sketch_run.clicks().len - 1], to);
     }
     const k = app.lenPerMm();
     // A rectangle under way: its width and height.
     if (sketch_place.skBox() == .drawing and sketch_place.skStepBoxed()) {
-        const b = doc.sk_clicks[0];
+        const b = sketch_run.clicks()[0];
         const m = sketch_place.skBoxedTimes() * k;
         const c = sketch_session.skPx(area, it, to);
         return drawValuesBox(area, .{ .x0 = c.x, .y0 = c.y, .x1 = c.x, .y1 = c.y }, .{ at.x * k, at.y * k, @abs(to.x - b.x) * m, @abs(to.y - b.y) * m }, "w", true, px);
@@ -580,7 +588,7 @@ fn drawReadout(area: dvui.Rect.Physical, it: sketch_session.SkPlace, to: geom.Po
     const drawing = sketch_place.skBox() == .drawing;
     var ang: ?f64 = null;
     if (drawing and sketch_place.skStepFromPrev()) {
-        const b = doc.sk_clicks[doc.sk_nclicks - 1];
+        const b = sketch_run.clicks()[sketch_run.clicks().len - 1];
         ang = std.math.atan2(to.y - b.y, to.x - b.x) * 180 / std.math.pi;
     }
     const q = sketch_session.skPx(area, it, to);

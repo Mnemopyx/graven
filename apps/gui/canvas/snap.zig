@@ -88,7 +88,7 @@ const sketch_place = @import("../sketch/place.zig");
 const sketch_make = @import("../sketch/make.zig");
 const sketch_constrain = @import("../sketch/constrain.zig");
 const sketch_select = @import("../sketch/select.zig");
-const sketch_drag = @import("../sketch/drag.zig");
+const sketch_run = @import("../sketch/run.zig");
 const sketch_ink = @import("../sketch/ink.zig");
 const sketch_paths = @import("../sketch/paths.zig");
 const sketch_captions = @import("../sketch/captions.zig");
@@ -268,7 +268,7 @@ pub fn snap(p: geom.Point) geom.Point {
 /// construction line, along it; to a crossing or a point, a ring; to the
 /// grid, a line across the canvas.
 pub fn drawSnapGuides(area: dvui.Rect.Physical) void {
-    const dragging = doc.engage_drag != null or doc.resize_drag != null or (doc.sel_press != null and doc.sel_press.?.moved) or doc.state.moving != null or (doc.state.drag != null and !canvas_levels.band_drag) or (doc.sk_drag != null and doc.sk_drag.?.moved) or (sketch_drag.sk_pull != null and sketch_drag.sk_pull.?.moved) or (sketch_drag.sk_seg_drag != null and sketch_drag.sk_seg_drag.?.moved) or (sketch_drag.sk_path_drag != null and sketch_drag.sk_path_drag.?.moved);
+    const dragging = doc.engage_drag != null or doc.resize_drag != null or (doc.sel_press != null and doc.sel_press.?.moved) or doc.state.moving != null or (doc.state.drag != null and !canvas_levels.band_drag) or sketch_run.dragging();
     if (!dragging) {
         snap_guide = .{};
         return;

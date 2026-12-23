@@ -42,7 +42,7 @@ const sketch_session = @import("session.zig");
 const sketch_tools = @import("tools.zig");
 const sketch_pick = @import("pick.zig");
 const sketch_make = @import("make.zig");
-const sketch_drag = @import("drag.zig");
+const sketch_run = @import("run.zig");
 const canvas_snap = @import("../canvas/snap.zig");
 const figure_tol = layout.model.figure_tolerance;
 
@@ -100,7 +100,7 @@ fn skAutoPoint(q0: geom.Point) geom.Point {
     if (!skAutoTool(sketch_tools.sk_tool) or canvas_snap.altHeld()) return q;
     const it = sketch_session.skItem() orelse return q;
     const s = it.sketch;
-    const typed = sk_step_of.tool == sketch_tools.sk_tool and sk_step_of.n == doc.sk_nclicks;
+    const typed = sk_step_of.tool == sketch_tools.sk_tool and sk_step_of.n == sketch_run.clicks().len;
     // On a point already there: held to it.
     if (sk_auto.coincide) {
         const eps = 1e-6;
@@ -118,10 +118,10 @@ fn skAutoPoint(q0: geom.Point) geom.Point {
     }
     // A line's second end near level: made level.
     var level_from: ?geom.Point = null;
-    if (sk_auto.level and doc.sk_nclicks > 0 and (sketch_tools.sk_tool == .segment or sketch_tools.sk_tool == .polyline or (sketch_tools.sk_tool == .slot and doc.sk_nclicks == 1)) and
+    if (sk_auto.level and sketch_run.clicks().len > 0 and (sketch_tools.sk_tool == .segment or sketch_tools.sk_tool == .polyline or (sketch_tools.sk_tool == .slot and sketch_run.clicks().len == 1)) and
         !(typed and (sk_step_typed[2] != null or sk_step_typed[3] != null)))
     {
-        const b = doc.sk_clicks[doc.sk_nclicks - 1];
+        const b = sketch_run.clicks()[sketch_run.clicks().len - 1];
         const dx = q.x - b.x;
         const dy = q.y - b.y;
         const k = sk_auto.level_pct / 100.0;
@@ -179,7 +179,7 @@ fn skAutoPoint(q0: geom.Point) geom.Point {
 /// being dragged (it and what lies on it are no targets).
 pub fn skSnap(p: geom.Point) geom.Point {
     const it = sketch_session.skItem() orelse return p;
-    const moving: ?geom.Point = if (doc.sk_drag) |d| (it.sketch.point(d.p) catch null) else null;
+    const moving: ?geom.Point = if (sketch_run.held()) |h| (if (h.on == .point) it.sketch.point(h.on.point) catch null else null) else null;
     const s = skSnapper(it, moving);
     const r = s.point(.{ .x = p.x + it.at.x, .y = p.y + it.at.y }, true, true, canvas_snap.snapTol());
     canvas_snap.snap_guide = r;
@@ -267,14 +267,14 @@ fn skSnapper(it: sketch_session.SkPlace, moving: ?geom.Point) *const geom.snap.S
 const SkStepBase = struct { base: ?geom.Point, from_prev: bool, arc_end: bool };
 
 fn skStepBase() SkStepBase {
-    const n = doc.sk_nclicks;
+    const n = sketch_run.clicks().len;
     const arc_end = sketch_tools.sk_tool == .arc_centre and n == 2;
     const from_prev = n > 0 and switch (sketch_tools.sk_tool) {
         .segment, .ray, .line, .polyline, .circle => true,
         .arc_centre => n == 1,
         else => false,
     };
-    const base: ?geom.Point = if (arc_end) doc.sk_clicks[0] else if (n > 0) doc.sk_clicks[n - 1] else null;
+    const base: ?geom.Point = if (arc_end) sketch_run.clicks()[0] else if (n > 0) sketch_run.clicks()[n - 1] else null;
     return .{ .base = base, .from_prev = from_prev, .arc_end = arc_end };
 }
 
@@ -282,12 +282,12 @@ fn skStepBase() SkStepBase {
 /// typed length or angle (from the click before) wins over a typed x or
 /// y; what is not typed follows `p`.
 fn skTypedTarget(p: geom.Point) geom.Point {
-    if (sk_step_of.tool != sketch_tools.sk_tool or sk_step_of.n != doc.sk_nclicks) return p;
+    if (sk_step_of.tool != sketch_tools.sk_tool or sk_step_of.n != sketch_run.clicks().len) return p;
     const t = sk_step_typed;
     // A rectangle's width and height, on the pointer's side of its first
     // click.
     if (skStepBoxed() and (t[2] != null or t[3] != null)) {
-        const b = doc.sk_clicks[0];
+        const b = sketch_run.clicks()[0];
         const k = skBoxedTimes();
         return .{
             .x = if (t[2]) |w| b.x + std.math.copysign(w / k, p.x - b.x) else t[0] orelse p.x,
@@ -296,7 +296,7 @@ fn skTypedTarget(p: geom.Point) geom.Point {
     }
     const sb = skStepBase();
     if ((sb.from_prev or sb.arc_end) and (t[2] != null or t[3] != null)) if (sb.base) |b| {
-        const r = if (sb.arc_end) sketch_pick.skDist(doc.sk_clicks[0], doc.sk_clicks[1]) else t[2] orelse sketch_pick.skDist(b, p);
+        const r = if (sb.arc_end) sketch_pick.skDist(sketch_run.clicks()[0], sketch_run.clicks()[1]) else t[2] orelse sketch_pick.skDist(b, p);
         const a = if (t[3]) |deg| deg * std.math.pi / 180 else std.math.atan2(p.y - b.y, p.x - b.x);
         return .{ .x = b.x + r * @cos(a), .y = b.y + r * @sin(a) };
     };
@@ -307,7 +307,7 @@ fn skTypedTarget(p: geom.Point) geom.Point {
 
 /// How many typed values the step being placed has (see `skStepFields`).
 fn skStepFieldCount() usize {
-    const n = doc.sk_nclicks;
+    const n = sketch_run.clicks().len;
     const arc_end = sketch_tools.sk_tool == .arc_centre and n == 2;
     const from_prev = n > 0 and switch (sketch_tools.sk_tool) {
         .segment, .ray, .line, .polyline, .circle => true,
@@ -333,15 +333,15 @@ fn skStepFields() void {
     const saved_group = app.pushGroup("sketch.step");
     defer app.popGroup(saved_group);
     const p = skClickPoint() orelse geom.Point{ .x = 0, .y = 0 };
-    const n = doc.sk_nclicks;
-    const prev: ?geom.Point = if (n > 0) doc.sk_clicks[n - 1] else null;
+    const n = sketch_run.clicks().len;
+    const prev: ?geom.Point = if (n > 0) sketch_run.clicks()[n - 1] else null;
     const arc_end = sketch_tools.sk_tool == .arc_centre and n == 2;
     const from_prev = prev != null and switch (sketch_tools.sk_tool) {
         .segment, .ray, .line, .polyline, .circle => true,
         .arc_centre => n == 1,
         else => false,
     };
-    const base: geom.Point = if (arc_end) doc.sk_clicks[0] else prev orelse p;
+    const base: geom.Point = if (arc_end) sketch_run.clicks()[0] else prev orelse p;
     const live_len = sketch_pick.skDist(base, p);
     const live_ang = std.math.atan2(p.y - base.y, p.x - base.x) * 180 / std.math.pi;
     const radius_word = sketch_tools.sk_tool == .circle or sketch_tools.sk_tool == .arc_centre;
@@ -393,7 +393,7 @@ fn skStepFields() void {
     const target: geom.Point = switch (k) {
         0, 1 => .{ .x = vals[0], .y = vals[1] },
         else => blk: {
-            const r = if (arc_end) sketch_pick.skDist(doc.sk_clicks[0], doc.sk_clicks[1]) else vals[2];
+            const r = if (arc_end) sketch_pick.skDist(sketch_run.clicks()[0], sketch_run.clicks()[1]) else vals[2];
             const a = vals[3] * std.math.pi / 180;
             break :blk .{ .x = base.x + r * @cos(a), .y = base.y + r * @sin(a) };
         },
@@ -441,7 +441,7 @@ pub const SkBox = enum { none, drawing, selection };
 
 /// What the values box is showing now.
 pub fn skBox() SkBox {
-    if (sketch_drag.skDragMoving() != null) return .none;
+    if (sketch_run.holding()) return .none;
     if (sketch_tools.sk_tool != .none) return .drawing;
     const it = sketch_session.skItem() orelse return .none;
     return if (skBoxPick(it.sketch) != null) .selection else .none;
@@ -471,7 +471,7 @@ pub fn skBoxPick(s: *const skl.Sketch) ?sketch_pick.SkPick {
 /// Whether the step being placed measures from the click before (a length
 /// and an angle).
 pub fn skStepFromPrev() bool {
-    const n = doc.sk_nclicks;
+    const n = sketch_run.clicks().len;
     return n > 0 and switch (sketch_tools.sk_tool) {
         .segment, .ray, .line, .polyline, .circle => true,
         .arc_centre => n == 1,
@@ -481,14 +481,14 @@ pub fn skStepFromPrev() bool {
 
 /// The distance typed for the parallel being placed, mm.
 pub fn skTypedDistance() ?f64 {
-    if (sk_step_of.tool != sketch_tools.sk_tool or sk_step_of.n != doc.sk_nclicks) return null;
+    if (sk_step_of.tool != sketch_tools.sk_tool or sk_step_of.n != sketch_run.clicks().len) return null;
     return sk_step_typed[2];
 }
 
 /// Whether the step being placed is a rectangle's or a round-rect's far
 /// corner: its values are the width and height, not a length and angle.
 pub fn skStepBoxed() bool {
-    return doc.sk_nclicks == 1 and switch (sketch_tools.sk_tool) {
+    return sketch_run.clicks().len == 1 and switch (sketch_tools.sk_tool) {
         .rect_corners, .rect_centre, .round_rect_corners, .round_rect_centre => true,
         else => false,
     };
@@ -507,7 +507,7 @@ pub fn skBoxedTimes() f64 {
 pub fn skTypingOrder(buf: *[4]u2) []const u2 {
     switch (skBox()) {
         .drawing => {
-            if (sketch_tools.sk_tool == .offset and doc.sk_nclicks == 1) {
+            if (sketch_tools.sk_tool == .offset and sketch_run.clicks().len == 1) {
                 buf[0] = 2;
                 return buf[0..1];
             }
@@ -540,9 +540,9 @@ pub fn skTypingSync() void {
         sk_typing = null;
         return;
     }
-    if (sk_step_of.tool != sketch_tools.sk_tool or sk_step_of.n != doc.sk_nclicks) {
+    if (sk_step_of.tool != sketch_tools.sk_tool or sk_step_of.n != sketch_run.clicks().len) {
         sk_step_typed = .{ null, null, null, null };
-        sk_step_of = .{ .tool = sketch_tools.sk_tool, .n = doc.sk_nclicks };
+        sk_step_of = .{ .tool = sketch_tools.sk_tool, .n = sketch_run.clicks().len };
         if (box == .drawing) sk_typing = null;
     }
     const now: ?sketch_pick.SkPick = if (box == .selection) doc.sk_sel.items[0] else null;

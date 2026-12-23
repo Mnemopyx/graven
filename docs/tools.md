@@ -1,0 +1,55 @@
+# Tools: the kit
+
+Mnemopyx, 2026-12-23: build toolkits that keep development on consistent, maintainable paths, not one-offs. `lib/tools` (`graven_tools`) is the first: what tools are made with. The design and its reasons: https://claude.ai/artifact/M7WpM8r9Cr8QcKWmTra5bp.
+
+## A new tool
+
+1. A file in `lib/tools`: its questions, and a function that makes something of the answers. Copy `tangent_arc.zig`.
+2. A line in `all` in `lib/tools/root.zig`.
+3. Its name in `SkTool`, its button in `elements.zig`, its icon. Nothing else about it is written in the GUI.
+4. `zig build tools-test`: the rules below, over every tool in `all`, from its `example`.
+
+A `SkTool` that is neither in `all` nor in the list of old ones (`apps/gui/sketch/run.zig`) does not compile. That list only gets shorter. When something does not fit, the kit is extended, not passed by.
+
+## The model
+
+A tool is a list of questions, each a function of the answers so far, and `make(answers)`, which gives sub-actions (`SketchEdit`s) or a refusal. Its whole state is the answers given (`Run`).
+
+| State | Events that leave it |
+|---|---|
+| no tool | `choose` |
+| asking | `answer` (the last one: making), `escape`, `choose` |
+| making | the result (given to the document, or refused: the last question asked again), `escape` |
+
+Events are named, never keys or buttons. Answers are synchronous: each is of the question asked. Escape is asynchronous: it is taken in any state, and only the kit handles it. How far it goes is one setting for every tool (`Escape`: `back`, `cancel`, `deselect`; Settings, General, "Escape in a tool"). Something held (a drag) has one level.
+
+| Piece | What it does |
+|---|---|
+| `Session` | the machine: events in, previews and results out |
+| `Maker` | what `make` is given: `do` a sub-action, `draw` what the tool is for, `join` a point to what an answer landed on, `refuse` |
+| `copies.zig` | "As you draw": sub-actions added after any tool's own |
+| `job.zig` | `make` run on a lane (`lib/jobs`) in a copy of the sketch |
+| `Model.editSketchRun` | the document takes the whole run as one action, and does not solve it again |
+| `apps/gui/sketch/run.zig` | the pointer and clicks turned into events; previews drawn; results handed over |
+
+## Rules every tool keeps
+
+1. What is shown last is what is made: the same function makes both.
+2. Nothing is written before the last answer.
+3. It can be let go at any point, and leaves no trace.
+4. One run is one undo step.
+5. A refusal changes nothing, says why, and asks again.
+6. All of it is made, or none.
+
+## While it works
+
+- A preview still running when the pointer moves goes on, and the next is of where the pointer is then: frames are skipped, never queued. Each starts from the sketch as it was, so skipping does not change the result.
+- Clicks and releases are never skipped. Those made while a result is worked out are the next run's, in order.
+- The document changed meanwhile: made again, from the sketch as it is then.
+- Undo while something is held or being made drops that, and undoes nothing else.
+
+## Moved, and not yet
+
+On the kit: Bézier curve, tangent arc, trim, dragging geometry, copies as you draw.
+
+Next, before any new tool is added: the other sketch tools (`old` in `run.zig`, still made in `sketch/make.zig` on the event thread; they follow the escape setting already), dragging a dimension's value, and box selection. Then the canvas's.

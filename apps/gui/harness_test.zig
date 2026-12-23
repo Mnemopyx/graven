@@ -112,6 +112,12 @@ pub const Run = struct {
     /// Runs `n` frames (Graven animates, so it may never settle).
     pub fn frames(_: *Run, n: usize) !void {
         for (0..n) |_| _ = try dvui.testing.step(gui.dvui_app.frameFn);
+        // What a tool has under way on its lane, and then its result.
+        var waited: usize = 0;
+        while (api.toolBusy() and waited < 5000) : (waited += 1) {
+            try std.testing.io.sleep(.fromMilliseconds(1), .awake);
+            _ = try dvui.testing.step(gui.dvui_app.frameFn);
+        }
     }
 
     /// The widget tagged `tag`, once it is laid out (a new one takes its
@@ -3315,6 +3321,70 @@ test "a click on a tile's text in a text flow edits that text, the caret where p
     try dvui.testing.writeText("Z");
     try r.frames(2);
     try std.testing.expectEqualStrings(try std.fmt.bufPrint(&want_buf, "Z{s}ABC", .{before}), api.eqText().?);
+}
+
+test "sketch tools of the kit: escape goes as far as its setting says; a run is one undo step; a drag escaped moves nothing" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    try r.run("file.new-drawing");
+    try r.frames(4);
+    const at = struct {
+        fn f(x: f64, y: f64) dvui.Point.Physical {
+            return api.toScreen(.{ .x = x, .y = y }).?;
+        }
+    }.f;
+    const S = struct {
+        fn n() usize {
+            return api.model().sketches.items[0].sketch.geometry.items.len;
+        }
+        fn end() [2]f64 {
+            const p = api.model().sketches.items[0].sketch.point(.{ .geom = 3, .role = .end }) catch unreachable;
+            return .{ p.x, p.y };
+        }
+    };
+    const none = S.n();
+    defer api.setEscape(.back);
+    for ([_]api.Escape{ .back, .cancel, .deselect }, [_]usize{ 1, 0, 0 }, [_]bool{ true, true, false }) |how, left, on| {
+        api.setEscape(how);
+        api.chooseTool("bezier");
+        try r.clickAt(at(10, 10));
+        try r.clickAt(at(50, 10));
+        try std.testing.expectEqual(2, api.toolClicks());
+        try r.key(.escape, .none);
+        try std.testing.expectEqual(left, api.toolClicks());
+        try std.testing.expectEqual(on, api.toolOn());
+        while (api.toolOn()) try r.key(.escape, .none);
+        try std.testing.expectEqual(none, S.n());
+    }
+    api.chooseTool("bezier");
+    for ([_][2]f64{ .{ 10, 10 }, .{ 50, 10 }, .{ 20, 30 }, .{ 40, 30 } }) |c| try r.clickAt(at(c[0], c[1]));
+    try std.testing.expectEqual(none + 1, S.n());
+    try std.testing.expectEqual(0, api.toolClicks());
+    while (api.toolOn()) try r.key(.escape, .none);
+    // Its end taken hold of: escaped, then let go.
+    const cw = dvui.currentWindow();
+    const was = S.end();
+    _ = try cw.addEventMouseMotion(.{ .pt = at(50, 10) });
+    try r.frames(1);
+    _ = try cw.addEventMouseButton(.left, .press);
+    try r.frames(1);
+    _ = try cw.addEventMouseMotion(.{ .pt = at(60, 0) });
+    try r.frames(2);
+    try std.testing.expectEqual(was, S.end());
+    try r.key(.escape, .none);
+    _ = try cw.addEventMouseButton(.left, .release);
+    try r.frames(2);
+    try std.testing.expectEqual(was, S.end());
+    try r.drag(at(50, 10), at(60, 0));
+    try r.frames(2);
+    try std.testing.expect(S.end()[0] > was[0] + 5);
+    try r.run("edit.undo");
+    try std.testing.expectEqual(was, S.end());
+    try r.run("edit.undo");
+    try std.testing.expectEqual(none, S.n());
 }
 
 test "Delete sketch: a new drawing's sketch removed with its own space, its tab closed" {

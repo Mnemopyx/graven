@@ -42,6 +42,7 @@ const TileId = layout.TileId;
 const occt3d = @import("graven_occt3d");
 const sketch_session = @import("session.zig");
 const sketch_ink = @import("ink.zig");
+const sketch_run = @import("run.zig");
 const canvas_transform = @import("../canvas/transform.zig");
 const figure_tol = layout.model.figure_tolerance;
 
@@ -225,6 +226,7 @@ pub fn skChooseTool(t: SkTool) void {
     // An area tool starts at the face under the pointer.
     if (t == .tessellate and sk_tool != .tessellate) sketch_ink.sk_area_level = 0;
     sk_tool = t;
+    sketch_run.chose(t);
     sketch_ink.sk_ink_tool = .none;
     doc.sk_nclicks = 0;
     doc.sk_lock = null;

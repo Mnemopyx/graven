@@ -90,7 +90,6 @@ const sketch_place = @import("../sketch/place.zig");
 const sketch_make = @import("../sketch/make.zig");
 const sketch_constrain = @import("../sketch/constrain.zig");
 const sketch_select = @import("../sketch/select.zig");
-const sketch_drag = @import("../sketch/drag.zig");
 const sketch_ink = @import("../sketch/ink.zig");
 const sketch_paths = @import("../sketch/paths.zig");
 const sketch_captions = @import("../sketch/captions.zig");

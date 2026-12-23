@@ -2605,6 +2605,17 @@ pub const SketchInset = struct {
     pub const placed_on_core = true;
 };
 
+/// Curve `from` cut in two, `to` its other part.
+pub const SketchCut = struct { from: u32, to: u32 };
+
+/// A tool's run as it was worked out off the event thread, handed to
+/// `Model.editSketchRun`: the sketch it leaves (cloned, not kept).
+pub const SketchMade = struct { sketch: *const sketch_.Sketch, cuts: []const SketchCut = &.{}, out: u32 = 0 };
+
+/// Set round one `editSketchRun`, by who has its result (`lib/tools`).
+/// Never saved: a replay makes the edits again.
+pub var sketch_made: ?SketchMade = null;
+
 /// One change to a sketch, as `editSketch` makes it (in the sketch's own
 /// frame, mm and radians).
 pub const SketchEdit = union(enum) {
@@ -13309,6 +13320,65 @@ pub const Model = struct {
         return out;
     }
 
+    /// A tool's whole run (`lib/tools`): its sub-actions `edits` made on
+    /// sketch `index`'s draft, all of them or, when one fails, none. What
+    /// the last one returned.
+    ///
+    /// Worked out already, off the event thread (`sketch_made` set, for
+    /// this very call), the sketch is taken from there and nothing is
+    /// solved again; replayed, the edits are made one after another.
+    pub fn editSketchRun(m: *Model, index: usize, edits: []const SketchEdit) Error!u32 {
+        const it = try m.sketchAt(index);
+        const al = m.a();
+        const gpa = m.arena.child_allocator;
+        const made = sketch_made;
+        const before = it.sketch.geometry.items.len;
+        var cuts: std.ArrayList(SketchCut) = .empty;
+        var out: u32 = 0;
+        // A drag changes only where things are: made in place, so that a
+        // long session of them does not leave a sketch each behind.
+        const moves = for (edits) |e| switch (e) {
+            .drag, .drag_segment, .drag_geoms, .bezier_pull => {},
+            else => break false,
+        } else made == null or made.?.sketch.vars.items.len == it.sketch.vars.items.len;
+        if (moves) {
+            const was = try gpa.dupe(f64, it.sketch.vars.items);
+            defer gpa.free(was);
+            const accepted: ?sketch_.Sketch = if (it.accepted == null) try it.sketch.clone(al) else null;
+            if (made) |x| {
+                @memcpy(it.sketch.vars.items, x.sketch.vars.items);
+            } else for (edits) |e| {
+                out = applySketchStep(&it.sketch, al, gpa, e, &cuts) catch |err| {
+                    @memcpy(it.sketch.vars.items, was);
+                    return err;
+                };
+            }
+            if (accepted) |x| it.accepted = x;
+        } else {
+            var next = try (if (made) |x| x.sketch else &it.sketch).clone(al);
+            if (made) |x| {
+                try cuts.appendSlice(al, x.cuts);
+                out = x.out;
+            } else for (edits) |e| {
+                out = try applySketchStep(&next, al, gpa, e, &cuts);
+            }
+            if (it.accepted == null) it.accepted = it.sketch;
+            it.sketch = next;
+        }
+        it.sketch.stop = null;
+        if (made) |x| it.sketch.last = x.sketch.last;
+        it.version +%= 1;
+        // The strokes of what was cut, and of what was copied, on what
+        // came of it.
+        for (cuts.items) |c| try m.inkAlso(index, c.from, c.to);
+        for (it.sketch.symmetries.items) |y| if (!y.removed) for (y.images.items) |im| if (im.g >= before) try m.inkAlso(index, im.of, im.g);
+        for (it.sketch.offsets.items) |y| if (!y.removed) for (y.members.items) |x| if (x.g >= before) try m.inkAlso(index, x.of, x.g);
+        m.syncSketchFigures(it.id) catch {};
+        for (m.panels.items, 0..) |pn, pi| if (refId(pn.sketch) == it.id) m.syncSketchPanel(pi) catch {};
+        m.revision += 1;
+        return out;
+    }
+
     fn editSketchOnly(m: *Model, index: usize, edit: SketchEdit) Error!u32 {
         const sk = &(try m.sketchAt(index)).sketch;
         const sid = m.sketches.items[index].id;
@@ -13364,6 +13434,12 @@ pub const Model = struct {
     /// geometry is made by one path). Not `object_prop`, which follows
     /// into the model. `al` the sketch's allocator, `gpa` scratch.
     pub fn applySketchEdit(sk: *sketch_.Sketch, al: Allocator, gpa: Allocator, edit: SketchEdit) Error!u32 {
+        return applySketchStep(sk, al, gpa, edit, null);
+    }
+
+    /// As `applySketchEdit`, with what the edit cut in two put in `cuts`
+    /// (from `al`): the drawings' strokes follow it.
+    pub fn applySketchStep(sk: *sketch_.Sketch, al: Allocator, gpa: Allocator, edit: SketchEdit, cuts: ?*std.ArrayList(SketchCut)) Error!u32 {
         try sealedEdit(sk, edit);
         // What its solve finds is said of this edit, not of one before.
         sk.last = .{};
@@ -13520,7 +13596,11 @@ pub const Model = struct {
                 const made = f.add(sk, al, c, e.kind, e.size, e.construction) catch |err| return filletError(err);
                 out = (sk.groups.get(made.object) catch return error.BadSize).geometry.items[0];
             },
-            .trim => |e| out = (sketch_.trim.trim(sk, al, e.g, e.at) catch |err| return trimError(err)).geom orelse e.g,
+            .trim => |e| {
+                const made = sketch_.trim.trim(sk, al, e.g, e.at) catch |err| return trimError(err);
+                if (cuts) |l| if (made.second) |g2| try l.append(al, .{ .from = sketch_.symmetry.originalAt(sk, e.g, e.at).g, .to = g2 });
+                out = made.geom orelse e.g;
+            },
             .extend => |e| out = (sketch_.trim.extend(sk, al, e.g, e.at) catch |err| return trimError(err)).geom orelse e.g,
             .symmetry => |e| {
                 var centre = e.centre;

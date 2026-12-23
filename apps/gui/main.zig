@@ -102,6 +102,7 @@ const canvas_select = @import("canvas/select.zig");
 const canvas_tracks = @import("canvas/tracks.zig");
 const flow_view = @import("flow/root.zig");
 const sketch_session = @import("sketch/session.zig");
+const sketch_run = @import("sketch/run.zig");
 const sketch_ribbon = @import("sketch/ribbon.zig");
 const sketch_draw = @import("sketch/draw.zig");
 const sketch_tools = @import("sketch/tools.zig");
@@ -115,7 +116,6 @@ const sketch_place = @import("sketch/place.zig");
 const sketch_make = @import("sketch/make.zig");
 const sketch_constrain = @import("sketch/constrain.zig");
 const sketch_select = @import("sketch/select.zig");
-const sketch_drag = @import("sketch/drag.zig");
 const sketch_ink = @import("sketch/ink.zig");
 const sketch_paths = @import("sketch/paths.zig");
 const sketch_captions = @import("sketch/captions.zig");
@@ -2020,6 +2020,7 @@ fn deinit(_: *dvui.Window) void {
     // Background work ends first: it is told to stop, and waited for.
     if (reflower) |*l| l.deinit();
     reflower = null;
+    sketch_run.deinit();
     off_thread.deinit();
     doc.part_open = false;
     dropProject();
@@ -5276,6 +5277,7 @@ pub fn runAction(inv: keymap.Invocation) bool {
 fn undo() void {
     // Undo and redo do not reveal (the selection is not in the history).
     no_step_reveal = true;
+    if (sketch_run.undone()) return;
     const done = doc.hist.undo(&doc.state.model) catch {
         tell("Undo failed. ");
         return;
@@ -5440,6 +5442,9 @@ fn loadPrefs() void {
     if (ps.get("files.work_folder")) |v| if (v == .string) settings_work_folder.load(v.string);
     if (ps.get("ui.dwell_ms")) |v| if (v == .integer) {
         ribbon_pane.dwell_ms = std.math.clamp(v.integer, 100, 3000);
+    };
+    if (ps.get("tools.escape")) |v| if (v == .string) if (std.meta.stringToEnum(@TypeOf(sketch_run.escape_does), v.string)) |e| {
+        sketch_run.escape_does = e;
     };
     if (ps.get("files.recovery_seconds")) |v| if (v == .integer) {
         recovery_log.every_seconds = @intCast(std.math.clamp(v.integer, 0, 600));

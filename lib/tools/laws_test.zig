@@ -1,0 +1,269 @@
+//! The rules every tool keeps (docs/tools.md), over `tools.all`: a new
+//! tool is covered by being listed, from its example.
+
+const std = @import("std");
+const layout = @import("graven_layout");
+const jobs = @import("graven_jobs");
+const tools = @import("root.zig");
+const example = @import("example.zig");
+const testing = std.testing;
+const io = testing.io;
+const Session = tools.Session;
+const Model = layout.model.Model;
+const History = layout.history.History;
+
+fn noWake() void {}
+
+const Bench = struct {
+    host: jobs.Host,
+    h: History,
+    m: Model,
+    s: Session,
+    conditions: tools.Conditions = .{},
+
+    fn init(b: *Bench) !void {
+        const gpa = testing.allocator;
+        b.* = .{ .host = .{ .gpa = gpa, .io = io, .wake = noWake }, .h = .init(gpa), .m = undefined, .s = undefined };
+        errdefer b.h.deinit();
+        b.m = try example.document(gpa, &b.h);
+        b.s = .init(gpa, &b.host);
+    }
+    fn deinit(b: *Bench) void {
+        b.s.deinit();
+        b.m.deinit();
+        b.h.deinit();
+        b.host.deinit();
+    }
+    fn view(b: *Bench) Session.View {
+        return .{ .sketch = &b.m.sketches.items[0].sketch, .rev = b.m.revision, .conditions = b.conditions };
+    }
+    /// Until nothing is under way: what came of it, given to the document.
+    fn settle(b: *Bench) !?Session.Outcome {
+        while (true) {
+            const busy = b.s.busy();
+            if (b.s.tick(b.view())) |o| {
+                switch (o) {
+                    .made => |made| {
+                        var x = made;
+                        defer x.drop();
+                        try b.give(&x);
+                        b.s.handedOver(b.view());
+                    },
+                    .refused => {},
+                }
+                return o;
+            }
+            if (!busy) return null;
+            std.Thread.yield() catch {};
+        }
+    }
+    fn give(b: *Bench, x: *const tools.Made) !void {
+        layout.model.sketch_made = x.handOver();
+        defer layout.model.sketch_made = null;
+        _ = try b.h.do(&b.m, .editSketchRun, .{ 0, x.edits });
+    }
+    fn saved(b: *Bench) ![]u8 {
+        return layout.native.encode(testing.allocator, &b.m);
+    }
+    /// The tool taken as far as `n` answers of its example, a preview
+    /// asked for before each.
+    fn play(b: *Bench, t: *const tools.Tool, n: usize) !void {
+        b.s.choose(t);
+        for (t.example[0..n]) |a| {
+            b.s.aim(b.view(), a, 0);
+            _ = try b.settle();
+            try testing.expectEqual(null, b.s.answer(b.view(), a));
+        }
+    }
+};
+
+fn sameSketch(x: *const tools.skl.Sketch, y: *const tools.skl.Sketch) !void {
+    try testing.expectEqualSlices(f64, x.vars.items, y.vars.items);
+    try testing.expectEqual(x.geometry.items.len, y.geometry.items.len);
+    try testing.expectEqual(x.constraints.items.len, y.constraints.items.len);
+    for (x.geometry.items, y.geometry.items) |g, h| {
+        try testing.expectEqual(g.removed, h.removed);
+        try testing.expectEqual(std.meta.activeTag(g.kind), std.meta.activeTag(h.kind));
+    }
+}
+
+/// Alone, and with what "As you draw" adds.
+const under = [_]tools.Conditions{
+    .{},
+    .{ .construction = true },
+    .{ .copies = .{ .distance = 3, .symmetry = .{ .line = 2, .mirrored = true } } },
+    .{ .copies = .{ .symmetry = .{ .centre = .{ .geom = 0, .role = .point }, .copies = 6 } } },
+};
+
+test "every tool: let go at any point, it leaves no trace" {
+    for (tools.all) |t| for ([_]tools.Escape{ .back, .cancel, .deselect }) |how| for (0..t.example.len + 1) |n| {
+        var b: Bench = undefined;
+        try b.init();
+        defer b.deinit();
+        const before = try b.saved();
+        defer testing.allocator.free(before);
+        const steps = b.h.stepCount();
+        try b.play(t, n);
+        // All answered, it is being made: escape still abandons it.
+        var times: usize = 0;
+        while (b.s.escape(how)) times += 1;
+        try testing.expectEqual(null, b.s.run.tool);
+        try testing.expectEqual(null, try b.settle());
+        const levels: usize = if (t.held or n == 0) 1 else switch (how) {
+            .back => n + 1,
+            .cancel => 2,
+            .deselect => 1,
+        };
+        try testing.expectEqual(levels, times);
+        const after = try b.saved();
+        defer testing.allocator.free(after);
+        try testing.expectEqualSlices(u8, before, after);
+        try testing.expectEqual(steps, b.h.stepCount());
+    };
+}
+
+test "every tool: what was shown last is what is made, in one step, the same undone and done again" {
+    for (tools.all) |t| for (under) |c| {
+        errdefer std.debug.print("tool: {s}\n", .{t.name});
+        var b: Bench = undefined;
+        try b.init();
+        defer b.deinit();
+        b.conditions = c;
+        const before = try b.saved();
+        defer testing.allocator.free(before);
+        const steps = b.h.stepCount();
+        const last = t.example.len - 1;
+        try b.play(t, last);
+        try testing.expectEqual(steps, b.h.stepCount());
+        b.s.aim(b.view(), t.example[last], 0);
+        _ = try b.settle();
+        const shown = b.s.shown orelse return error.NothingShown;
+        b.s.shown = null;
+        var kept = shown;
+        defer kept.drop();
+        try testing.expectEqual(null, b.s.answer(b.view(), t.example[last]));
+        try testing.expect((try b.settle()).? == .made);
+        try sameSketch(kept.sketch, &b.m.sketches.items[0].sketch);
+        try testing.expectEqual(steps + 1, b.h.stepCount());
+        // On for another, or let go.
+        try testing.expectEqual(if (t.after == .stay) t else null, b.s.run.tool);
+        const made = try b.saved();
+        defer testing.allocator.free(made);
+        try testing.expect(try b.h.undo(&b.m));
+        const undone = try b.saved();
+        defer testing.allocator.free(undone);
+        try testing.expectEqualSlices(u8, before, undone);
+        // Replayed, its sub-actions solve again, to the same.
+        try testing.expect(try b.h.redoStep(&b.m));
+        const again = try b.saved();
+        defer testing.allocator.free(again);
+        try testing.expectEqualSlices(u8, made, again);
+    };
+}
+
+test "every tool: an answer that will not do changes nothing, says why, and is asked again" {
+    for (tools.all) |t| {
+        const q = t.next(&.{}).?;
+        if (q.kind == .place) continue;
+        var b: Bench = undefined;
+        try b.init();
+        defer b.deinit();
+        b.s.choose(t);
+        const why = b.s.answer(b.view(), .{ .at = .{ .x = 500, .y = 500 } });
+        try testing.expect(why != null and (t.held or why.?.len > 0));
+        try testing.expectEqual(t, b.s.run.tool.?);
+        try testing.expectEqual(0, b.s.run.n);
+    }
+}
+
+test "a sub-action that fails takes the whole run with it" {
+    var b: Bench = undefined;
+    try b.init();
+    defer b.deinit();
+    const before = try b.saved();
+    defer testing.allocator.free(before);
+    const E = tools.SketchEdit;
+    for ([_][2]E{
+        .{ .{ .point = .{ .at = .{ .x = 1, .y = 1 } } }, .{ .trim = .{ .g = 99, .at = .{ .x = 0, .y = 0 } } } },
+        .{ .{ .drag = .{ .p = .{ .geom = 3, .role = .start }, .to = .{ .x = 5, .y = 5 } } }, .{ .drag = .{ .p = .{ .geom = 99, .role = .start }, .to = .{ .x = 0, .y = 0 } } } },
+    }) |edits| {
+        try testing.expect(std.meta.isError(b.h.do(&b.m, .editSketchRun, .{ 0, &edits })));
+        const after = try b.saved();
+        defer testing.allocator.free(after);
+        try testing.expectEqualSlices(u8, before, after);
+    }
+}
+
+test "refused once all is answered: the last is asked again" {
+    var b: Bench = undefined;
+    try b.init();
+    defer b.deinit();
+    const t = tools.byName("arc_tangent").?;
+    try b.play(t, 1);
+    // In line with where it leaves.
+    try testing.expectEqual(null, b.s.answer(b.view(), .{ .at = .{ .x = 60, .y = 10 } }));
+    try testing.expect((try b.settle()).? == .refused);
+    try testing.expectEqual(1, b.s.run.n);
+    try testing.expect(!b.s.making);
+}
+
+test "the document changed while it is made: made again from the sketch as it is then" {
+    var b: Bench = undefined;
+    try b.init();
+    defer b.deinit();
+    const t = tools.byName("bezier").?;
+    try b.play(t, t.example.len);
+    const extra = try b.h.do(&b.m, .editSketch, .{ 0, .{ .point = .{ .at = .{ .x = 70, .y = 70 } } } });
+    try testing.expect((try b.settle()).? == .made);
+    const s = &b.m.sketches.items[0].sketch;
+    try testing.expectEqual(.point, std.meta.activeTag(s.geometry.items[extra].kind));
+    try testing.expectEqual(.bezier, std.meta.activeTag(s.geometry.items[extra + 1].kind));
+}
+
+test "answers given while a result is made are the next run's, in order" {
+    var b: Bench = undefined;
+    try b.init();
+    defer b.deinit();
+    const t = tools.byName("bezier").?;
+    try b.play(t, t.example.len);
+    for ([_]f64{ 50, 60 }) |x| try testing.expectEqual(null, b.s.answer(b.view(), .{ .at = .{ .x = x, .y = 0 } }));
+    try testing.expectEqual(t.example.len, b.s.run.n);
+    try testing.expect((try b.settle()).? == .made);
+    try testing.expectEqual(2, b.s.run.n);
+    try testing.expectEqual(60, b.s.run.given[1].at.x);
+}
+
+test "a press let go where it was is a click, and moves nothing" {
+    var b: Bench = undefined;
+    try b.init();
+    defer b.deinit();
+    const a = tools.drag.example[0];
+    b.s.choose(&tools.drag);
+    try testing.expectEqual(null, b.s.answer(b.view(), a));
+    b.s.aim(b.view(), .{ .at = .{ .x = 0.1, .y = 10 } }, 1);
+    try testing.expect(!b.s.dragging());
+    try testing.expectEqual(a, b.s.release(b.view(), .{ .at = .{ .x = 0.1, .y = 10 } }, 1).?);
+    try testing.expectEqual(null, b.s.run.tool);
+    try testing.expectEqual(null, try b.settle());
+}
+
+test "a drag begun and let go while the one before is being made: made after it" {
+    var b: Bench = undefined;
+    try b.init();
+    defer b.deinit();
+    const a = tools.drag.example;
+    b.s.choose(&tools.drag);
+    try testing.expectEqual(null, b.s.answer(b.view(), a[0]));
+    try testing.expectEqual(null, b.s.release(b.view(), a[1], 1));
+    try testing.expect(b.s.busy());
+    // The other end, taken 5 up; then a click on it.
+    const end: tools.On = .{ .point = .{ .geom = 3, .role = .end } };
+    b.s.choose(&tools.drag);
+    try testing.expectEqual(null, b.s.answer(b.view(), .{ .at = .{ .x = 40, .y = 10 }, .on = end }));
+    try testing.expectEqual(null, b.s.release(b.view(), .{ .at = .{ .x = 40, .y = 15 } }, 1));
+    try testing.expect((try b.settle()).? == .made);
+    try testing.expect((try b.settle()).? == .made);
+    const p = try b.m.sketches.items[0].sketch.point(.{ .geom = 3, .role = .end });
+    try testing.expectApproxEqAbs(15, p.y, 1e-6);
+    try testing.expectEqual(null, b.s.run.tool);
+}

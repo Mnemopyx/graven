@@ -1,0 +1,314 @@
+//! The sketch editor's side of the tool kit (`lib/tools`, docs/tools.md):
+//! the pointer, the clicks and escape given to the one `Session` as events,
+//! and what it makes given to the document. Nothing here knows one tool
+//! from another; a tool is a file in `lib/tools`.
+
+const std = @import("std");
+const dvui = @import("dvui");
+const layout = @import("graven_layout");
+const tools = @import("graven_tools");
+const app = @import("../main.zig");
+const doc = @import("../doc.zig");
+const off_thread = @import("../off_thread.zig");
+const sketch_tools = @import("tools.zig");
+const sketch_session = @import("session.zig");
+const sketch_pick = @import("pick.zig");
+const sketch_place = @import("place.zig");
+const sketch_make = @import("make.zig");
+const sketch_select = @import("select.zig");
+const geom = layout.geom;
+const skl = layout.model.sketch_;
+const SkTool = sketch_tools.SkTool;
+
+/// Tools still made the old way, on the event thread (`make.zig`), until
+/// they move to `lib/tools`. This list only gets shorter: a new tool is
+/// made with the kit.
+const old = [_]SkTool{ .none, .point, .segment, .polyline, .arc_centre, .arc_3pt, .ellipse_arc, .circle, .circle_2pt, .circle_3pt, .circle_tangent, .ellipse_centre, .ellipse_axis, .line, .ray, .polar_grid, .rect_array, .polygon, .tessellate, .dial, .rect_corners, .rect_centre, .round_rect_centre, .round_rect_corners, .slot, .arc_slot, .arc_slot_flat, .fillet, .chamfer, .extend, .mirror, .radial, .offset, .draw_mirror, .draw_radial, .draw_offset, .text };
+
+comptime {
+    @setEvalBranchQuota(20_000);
+    for (std.enums.values(SkTool)) |t| {
+        const is_old = std.mem.indexOfScalar(SkTool, &old, t) != null;
+        if (is_old == (tools.byName(@tagName(t)) != null))
+            @compileError("sketch tool '" ++ @tagName(t) ++ "' is to be made with the kit: a file in lib/tools and a line in its `all` (docs/tools.md)");
+    }
+}
+
+/// What escape does part way through a tool (Settings).
+pub var escape_does: tools.Escape = .back;
+
+var made: ?tools.Session = null;
+
+/// The document and sketch the session is about.
+var about: struct { doc: u64 = 0, sketch: usize = 0 } = .{};
+
+/// The press under way is a held tool's; where it was.
+pub var pressed = false;
+var pressed_at: geom.Point = .{ .x = 0, .y = 0 };
+
+fn session() *tools.Session {
+    if (made == null) made = .init(doc.state.gpa, off_thread.host());
+    return &made.?;
+}
+
+/// At the end, before the host it works on.
+pub fn deinit() void {
+    if (made) |*s| s.deinit();
+    made = null;
+}
+
+/// The sketch is left: whatever is under way goes.
+pub fn drop() void {
+    if (made) |*s| s.drop();
+    pressed = false;
+}
+
+/// The kit's tool that `t` is, if it is one.
+fn kitTool(t: SkTool) ?*const tools.Tool {
+    return switch (t) {
+        inline else => |x| comptime tools.byName(@tagName(x)),
+    };
+}
+
+/// Whether the tool chosen is one of the kit's.
+pub fn kit() bool {
+    return kitTool(sketch_tools.sk_tool) != null;
+}
+
+/// The tool the editor has chosen is the session's too.
+fn sync() *tools.Session {
+    const s = session();
+    const index = if (doc.sketch_edit) |r| r.sketch else 0;
+    if (about.doc != doc.doc_generation or about.sketch != index) {
+        drop();
+        about = .{ .doc = doc.doc_generation, .sketch = index };
+    }
+    const want = kitTool(sketch_tools.sk_tool);
+    const has = s.chosen();
+    if (want != has and !(want == null and has.?.held)) s.choose(want);
+    return s;
+}
+
+/// Tool `t` chosen: from its first question, whatever was given before.
+pub fn chose(t: SkTool) void {
+    if (made) |*s| if (kitTool(t)) |k| s.choose(k);
+}
+
+fn view(it: sketch_session.SkPlace) tools.Session.View {
+    const w = &sketch_tools.as_drawn;
+    return .{ .sketch = it.sketch, .rev = doc.state.model.revision, .conditions = .{
+        .construction = sketch_tools.sk_construction,
+        .copies = if (w.any()) copiesNow(it.sketch) else .{},
+        .chosen = chosenCurves(),
+    } };
+}
+
+/// The linked copies "As you draw" has on.
+pub fn copiesNow(s: *const skl.Sketch) tools.copies.Copies {
+    const w = &sketch_tools.as_drawn;
+    return .{
+        .distance = if (!w.offset) 0 else if (w.other_side and !w.both) -w.distance else w.distance,
+        .copies = sketch_tools.offset_copies,
+        .both = w.both,
+        .symmetry = w.symmetry(s),
+    };
+}
+
+/// The curves chosen, each once (for this frame).
+fn chosenCurves() []const skl.GeomId {
+    const a = dvui.currentWindow().arena();
+    var out: std.ArrayList(skl.GeomId) = .empty;
+    for (doc.sk_sel.items) |p| {
+        const g: skl.GeomId = switch (p) {
+            .curve => |c| c,
+            .piece => |f| f.geom,
+            else => continue,
+        };
+        if (std.mem.indexOfScalar(skl.GeomId, out.items, g) == null) out.append(a, g) catch break;
+    }
+    return out.items;
+}
+
+/// How far a press may stray and still be a click, mm.
+fn slack() f64 {
+    return 3 / doc.state.view.ppm;
+}
+
+fn landed(pick: ?sketch_pick.SkPick) tools.On {
+    return switch (pick orelse return .nothing) {
+        .point => |r| .{ .point = r },
+        .curve => |g| .{ .curve = g },
+        .crossing => |x| .{ .crossing = x },
+        else => .nothing,
+    };
+}
+
+/// Place `p`, on `on`, as an answer to a question of kind `k`.
+fn answerOf(k: tools.Kind, p: geom.Point, on: ?sketch_pick.SkPick) tools.Answer {
+    const hits = sketch_pick.sk_hits[0..sketch_pick.sk_nhits];
+    switch (k) {
+        // The piece nearest the pointer itself: points near it are passed
+        // over (a piece is often short, its ends in reach too).
+        .piece => for (hits) |h| if (h.pick == .curve) return .{ .at = sketch_pick.sk_pointer orelse p, .on = landed(h.pick) },
+        // What is under the pointer, locked onto or not.
+        .curve_end => if (on == null and hits.len > 0) return .{ .at = p, .on = landed(hits[0].pick) },
+        .place, .grip => {},
+    }
+    return .{ .at = p, .on = landed(on) };
+}
+
+/// Where something held is taken: the locked point, else the pointer
+/// snapped.
+pub fn dragTo() ?geom.Point {
+    if (doc.sk_lock) |l| return l.at;
+    return sketch_place.skSnap(sketch_pick.sk_pointer orelse return null);
+}
+
+/// A click at `p`, on `on`: the answer to what is asked.
+pub fn click(p: geom.Point, on: ?sketch_pick.SkPick) void {
+    const it = sketch_session.skItem() orelse return;
+    const s = sync();
+    // Asked of the run after, when one is being made: its first question.
+    const q = if (s.making) (s.chosen() orelse return).next(&.{}).? else s.run.question() orelse return;
+    if (s.answer(view(it), answerOf(q.kind, p, on))) |why| if (why.len > 0) sketch_session.tellKept(why);
+}
+
+/// A press at `q` on `pick`: whether it takes hold of something.
+pub fn press(q: geom.Point, pick: sketch_pick.SkPick) bool {
+    const it = sketch_session.skItem() orelse return false;
+    const a: tools.Answer = .{ .at = q, .on = landed(pick) };
+    const v = view(it);
+    if (!tools.admits(.grip, it.sketch, v.conditions.chosen, a)) return false;
+    const s = sync();
+    s.choose(&tools.drag);
+    pressed = s.answer(v, a) == null;
+    pressed_at = q;
+    return pressed;
+}
+
+/// What was held let go, the pointer at `q`.
+pub fn release(q: geom.Point) void {
+    pressed = false;
+    const it = sketch_session.skItem() orelse return;
+    const s = session();
+    // Whether it was a click goes by the pointer, not by where it snaps.
+    const moved = (holding() and s.run.moved) or sketch_pick.skDist(pressed_at, q) > slack();
+    const a: tools.Answer = .{ .at = if (moved) dragTo() orelse q else q };
+    if (s.release(view(it), a, if (moved) -1 else std.math.inf(f64))) |c| clicked(c);
+}
+
+fn clicked(a: tools.Answer) void {
+    sketch_select.skClickSelect(switch (a.on) {
+        .point => |r| .{ .point = r },
+        .curve => |g| .{ .curve = g },
+        else => return,
+    }, false);
+}
+
+/// Escape, for the tool chosen, the kit's or not yet: whether there was
+/// one.
+pub fn escape() bool {
+    if (made) |*s| if (s.run.tool != null) {
+        const was_held = s.run.tool.?.held;
+        _ = s.escape(escape_does);
+        if (s.run.tool == null and !was_held) sketch_tools.sk_tool = .none;
+        return true;
+    };
+    if (sketch_tools.sk_tool == .none) return false;
+    if (doc.sk_nclicks == 0 or escape_does == .deselect) sketch_tools.sk_tool = .none;
+    doc.sk_nclicks = if (escape_does == .back) doc.sk_nclicks -| 1 else 0;
+    return true;
+}
+
+/// Undo asked for while something is held or being made: that is what goes.
+pub fn undone() bool {
+    const s = if (made) |*x| x else return false;
+    if (!s.making and !holding()) return false;
+    return s.escape(.cancel);
+}
+
+/// Something is held, moved yet or not.
+pub fn holding() bool {
+    const s = if (made) |*x| x else return false;
+    const t = s.run.tool orelse return false;
+    return t.held and s.run.n > 0;
+}
+
+pub fn dragging() bool {
+    return if (made) |*s| s.dragging() else false;
+}
+
+/// What is held, and where it was pressed.
+pub fn held() ?tools.Answer {
+    return if (holding()) made.?.run.given[0] else null;
+}
+
+/// Work under way, or its result not taken yet.
+pub fn busy() bool {
+    return if (made) |*s| s.busy() else false;
+}
+
+/// Where the tool chosen has been clicked so far.
+pub fn clicks() []const geom.Point {
+    if (!kit()) return doc.sk_clicks[0..doc.sk_nclicks];
+    const s = if (made) |*x| x else return &.{};
+    const t = s.run.tool orelse return &.{};
+    if (t.held) return &.{};
+    const S = struct {
+        var at: [tools.most]geom.Point = undefined;
+    };
+    for (s.run.given[0..s.run.n], S.at[0..s.run.n]) |a, *p| p.* = a.at;
+    return S.at[0..s.run.n];
+}
+
+/// The newest preview: what an answer where the pointer is would make.
+pub fn shown() ?*const tools.Made {
+    const s = if (made) |*x| x else return null;
+    return if (s.shown) |*m| m else null;
+}
+
+/// Once a frame, before the sketch is drawn: the pointer followed, and
+/// what is done given to the document.
+pub fn tick() void {
+    const it = sketch_session.skItem() orelse return;
+    const s = sync();
+    if (s.tick(view(it))) |o| switch (o) {
+        .refused => |why| sketch_session.tellKept(why),
+        .made => |m| {
+            var x = m;
+            defer x.drop();
+            give(&x);
+            s.handedOver(view(sketch_session.skItem() orelse return));
+        },
+    };
+    if (s.clicked) |a| {
+        s.clicked = null;
+        clicked(a);
+    }
+    if (s.run.tool) |t| if (!t.held or s.run.n > 0) {
+        const q = s.run.question() orelse return;
+        const now = sketch_session.skItem() orelse return;
+        if (t.held) {
+            // (Its slack is of the pointer, not of where it snaps.)
+            const raw = sketch_pick.sk_pointer orelse return;
+            if (!s.run.moved and sketch_pick.skDist(pressed_at, raw) <= slack()) return;
+            s.aim(view(now), .{ .at = dragTo() orelse return }, -1);
+        } else {
+            const p = sketch_place.skClickPoint();
+            s.aim(view(now), if (p) |at| answerOf(q.kind, at, sketch_place.skGivenNow(true).on) else null, 0);
+        }
+    };
+}
+
+/// The document given what was made, as one step, nothing solved again.
+fn give(x: *const tools.Made) void {
+    const r = doc.sketch_edit orelse return;
+    {
+        layout.model.sketch_made = x.handOver();
+        defer layout.model.sketch_made = null;
+        _ = app.act(.editSketchRun, .{ r.sketch, x.edits }) catch return sketch_session.tellKept("That change could not be made. ");
+    }
+    if (x.tool.unchoose) doc.sk_sel.clearRetainingCapacity();
+    sketch_session.skSayWhatGave();
+    if (x.note.len > 0) sketch_session.tellKept(x.note);
+}

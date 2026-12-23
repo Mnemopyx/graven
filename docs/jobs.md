@@ -30,9 +30,9 @@ Mnemopyx, 2026-12-23:
 |---|---|
 | 1. The sketch solver checks for cancellation, and keeps what it found with the sketch (`Sketch.last`) rather than in globals | built 2026-12-23 |
 | 2. `lib/jobs`, with text reflow moved onto it as its first user | built 2026-12-23 |
-| 3. Sketch previews and drags on a lane | not started |
-| 4. Final sketch edits: the Making state, and the degrees-of-freedom check after an edit | not started |
+| 3. Sketch previews and drags on a lane | built 2026-12-23 for the tools on the kit ([tools.md](tools.md)); the older ones as they move to it |
+| 4. Final sketch edits: the Making state, and the degrees-of-freedom check after an edit | the Making state built 2026-12-23, for the same tools; the check not started |
 | 5. 3D meshes, shading, G-code reading, glyph fields and the small ones (`known` in `threads_test.zig`) onto lanes, each checking | not started |
 | 6. Undo by replay, canvas layout, saving, STEP export: timed first, those over a frame moved | not started |
 
-The tool kit these serve: "Tool behaviours: a formal model (proposal)", https://claude.ai/artifact/M7WpM8r9Cr8QcKWmTra5bp.
+The tool kit these serve: [tools.md](tools.md); its design: "Tool behaviours: a formal model (proposal)", https://claude.ai/artifact/M7WpM8r9Cr8QcKWmTra5bp.

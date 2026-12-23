@@ -22,6 +22,7 @@ const SkTool = @import("tools.zig").SkTool;
 const sketch_session = @import("session.zig");
 const sketch_tools = @import("tools.zig");
 const sketch_pick = @import("pick.zig");
+const sketch_run = @import("run.zig");
 const sketch_ink = @import("ink.zig");
 const sketch_events = @import("events.zig");
 const sketch_annotate = @import("annotate.zig");
@@ -287,7 +288,7 @@ pub fn skPieceSelect(s: *const skl.Sketch, q: geom.Point) void {
 /// Shift+Tab step out and in), and a click selects its boundary.
 pub fn skRegionPicking() bool {
     return sketch_tools.sk_tool == .none and (sketch_ink.sk_ink_tool == .none or sketch_ink.sk_ink_tool == .stroke) and !sketch_events.sk_shift and !sketch_tools.sk_xf and
-        doc.sk_box == null and doc.sk_drag == null and sketch_pick.sk_pointer != null and sketch_pick.skTarget() == null;
+        doc.sk_box == null and !sketch_run.holding() and sketch_pick.sk_pointer != null and sketch_pick.skTarget() == null;
 }
 
 /// A click in region `r`: its boundary selected (Ctrl, `add`: in, or out

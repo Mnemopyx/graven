@@ -21,6 +21,7 @@ const eq_edit = @import("eq_edit.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 const browser_pane = @import("browser_pane.zig");
 const doc = @import("doc.zig");
+const sketch_run = @import("sketch/run.zig");
 const canvas_tracks = @import("canvas/tracks.zig");
 const canvas_select = @import("canvas/select.zig");
 const canvas_pointer = @import("canvas/pointer.zig");
@@ -35,6 +36,25 @@ const canvas_layers = @import("canvas/layers.zig");
 /// DVUI's testing backend and drive its widgets by tag: the model and
 /// history as they stand.
 pub const testing_api = struct {
+    /// A sketch tool's preview or result is still being worked out.
+    pub fn toolBusy() bool {
+        return doc.sketch_edit != null and sketch_run.busy();
+    }
+    pub const Escape = @TypeOf(sketch_run.escape_does);
+    /// What escape does part way through a tool.
+    pub fn setEscape(how: Escape) void {
+        sketch_run.escape_does = how;
+    }
+    pub fn chooseTool(comptime name: []const u8) void {
+        @import("sketch/tools.zig").skChooseTool(@field(@import("sketch/tools.zig").SkTool, name));
+    }
+    /// The answers the sketch tool chosen has; whether one is chosen.
+    pub fn toolClicks() usize {
+        return sketch_run.clicks().len;
+    }
+    pub fn toolOn() bool {
+        return @import("sketch/tools.zig").sk_tool != .none;
+    }
     pub fn model() *Model {
         return &doc.state.model;
     }
@@ -202,7 +222,7 @@ pub const testing_api = struct {
     /// Canvas point `p` (mm) on the screen (physical pixels), while the
     /// canvas is shown.
     pub fn toScreen(p: geom.Point) ?dvui.Point.Physical {
-        const area = doc.canvas_px orelse return null;
+        const area = if (doc.sketch_edit != null) @import("sketch/paths.zig").sk_last_area else doc.canvas_px orelse return null;
         return doc.state.view.toPx(area, p);
     }
     /// Each pane's mode and where it was drawn, for a test's report.

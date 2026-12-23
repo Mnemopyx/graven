@@ -1,0 +1,103 @@
+//! What is there moved, as far as its constraints let it: a point; a
+//! straight line; a Bézier curve pulled by the point of it that was
+//! pressed; an offset's parallel, which sets its distance; or, pressed on
+//! one of several curves chosen, all of them. The press says what, the
+//! release where to.
+
+const std = @import("std");
+const layout = @import("graven_layout");
+const tools = @import("root.zig");
+const geom = layout.geom;
+const skl = tools.skl;
+
+pub const tool: tools.Tool = .{
+    .name = "drag",
+    .next = tools.asks(&.{
+        .{ .kind = .grip, .ask = "" },
+        .{ .kind = .place, .ask = "Let go where it goes. " },
+    }),
+    .stand = tools.standHere,
+    .make = make,
+    .after = .leave,
+    .held = true,
+    .example = &.{
+        .{ .at = .{ .x = 0, .y = 10 }, .on = .{ .point = .{ .geom = 3, .role = .start } } },
+        .{ .at = .{ .x = 3, .y = 14 } },
+    },
+};
+
+/// Whether a press on `on` can move something.
+pub fn grips(s: *const skl.Sketch, chosen: []const skl.GeomId, on: tools.On) bool {
+    switch (on) {
+        .point => return true,
+        .curve => |g| {
+            if (g >= s.geometry.items.len) return false;
+            if (together(chosen, g)) return true;
+            const x = s.geometry.items[g];
+            return x.kind == .bezier or (x.kind == .segment and !x.reference);
+        },
+        else => return false,
+    }
+}
+
+/// Whether curve `g` moves with others chosen.
+fn together(chosen: []const skl.GeomId, g: skl.GeomId) bool {
+    return chosen.len >= 2 and std.mem.indexOfScalar(skl.GeomId, chosen, g) != null;
+}
+
+fn make(m: *tools.Maker, c: tools.Answers) tools.Maker.Error!void {
+    const s = m.sketch;
+    const to = c[1].at;
+    const by: tools.Point = .{ .x = to.x - c[0].at.x, .y = to.y - c[0].at.y };
+    _ = try m.do(switch (c[0].on) {
+        .point => |p| point(s, p, to),
+        .curve => |g| if (try parallel(m, g, to)) |e|
+            e
+        else if (together(m.chosen, g))
+            .{ .drag_geoms = .{ .gs = m.chosen, .by = by } }
+        else switch (s.geometry.items[g].kind) {
+            .bezier => |bz| blk: {
+                const q = s.bezierPoints(bz);
+                const t = geom.cubicNearest(q, c[0].at);
+                const at = geom.cubicAt(q, t);
+                break :blk .{ .bezier_pull = .{ .g = g, .t = t, .to = .{ .x = at.x + by.x, .y = at.y + by.y } } };
+            },
+            else => .{ .drag_segment = .{ .g = g, .by = across(s, g, by) } },
+        },
+        else => return m.refuse("There is nothing there to move. "),
+    });
+}
+
+/// A point goes there; one that shows its object's parameter (a
+/// round-rect's corner centre: its radius) sets that.
+fn point(s: *const skl.Sketch, p: skl.PointRef, to: tools.Point) tools.SketchEdit {
+    if (skl.composite.objectOf(s, p.geom)) |o| if (skl.library.dragParam(s, o, p, to)) |d|
+        return .{ .param_apply = .{ .object = o, .param = d.param, .value = d.value } };
+    return .{ .drag = .{ .p = p, .to = to } };
+}
+
+/// An offset's parallel (alone, or its offset whole): its distance, so
+/// that it goes through `to`.
+fn parallel(m: *tools.Maker, g: skl.GeomId, to: tools.Point) error{OutOfMemory}!?tools.SketchEdit {
+    const s = m.sketch;
+    const o = s.geometry.items[g].group;
+    const y = skl.offset.ofGroup(s, o) orelse return null;
+    if (together(m.chosen, g)) for (m.chosen) |x| if (s.geometry.items[x].group != o) return null;
+    const path = skl.offset.pathOf(y.*, m.a) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
+    const ring: f64 = @floatFromInt(skl.offset.ringOf(y.*, g));
+    return .{ .object_prop = .{ .object = o, .name = "to", .value = skl.offset.reach(s, path, to) / ring } };
+}
+
+/// How far line `g` goes when moved by `by`: a side of an object only
+/// across itself (sides dragged out or in, the object's shape kept), a free
+/// one anywhere.
+fn across(s: *const skl.Sketch, g: skl.GeomId, by: tools.Point) tools.Point {
+    if (skl.composite.objectOf(s, g) == null) return by;
+    const a = s.point(.{ .geom = g, .role = .start }) catch return by;
+    const b = s.point(.{ .geom = g, .role = .end }) catch return by;
+    const l = tools.dist(a, b);
+    if (!(l > 0)) return by;
+    const n: tools.Point = .{ .x = -(b.y - a.y) / l, .y = (b.x - a.x) / l };
+    const k = by.x * n.x + by.y * n.y;
+    return .{ .x = n.x * k, .y = n.y * k };
+}

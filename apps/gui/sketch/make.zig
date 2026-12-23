@@ -28,6 +28,8 @@ const sketch_captions = @import("captions.zig");
 const sketch_annotate = @import("annotate.zig");
 const sketch_select = @import("select.zig");
 const sketch_ink = @import("ink.zig");
+const sketch_run = @import("run.zig");
+const tools = @import("graven_tools");
 const sketch_events = @import("events.zig");
 const canvas_snap = @import("../canvas/snap.zig");
 const cdim = skl.constraint.dimension;
@@ -58,11 +60,13 @@ fn skArcSlotWidth(r: f64, d: f64) f64 {
 pub fn skToolClicks(t: sketch_tools.SkTool) usize {
     return switch (t) {
         .none => 0,
+        // The kit asks for its own (`run.zig`).
+        .bezier, .arc_tangent, .trim => 0,
         .point => 1,
-        .segment, .polyline, .circle, .line, .ray, .rect_array, .polygon, .rect_corners, .rect_centre, .arc_tangent, .circle_2pt, .circle_tangent, .offset => 2,
+        .segment, .polyline, .circle, .line, .ray, .rect_array, .polygon, .rect_corners, .rect_centre, .circle_2pt, .circle_tangent, .offset => 2,
         .arc_centre, .arc_3pt, .circle_3pt, .polar_grid, .dial, .ellipse_centre, .ellipse_axis, .round_rect_centre, .round_rect_corners, .slot => 3,
-        .ellipse_arc, .bezier, .arc_slot, .arc_slot_flat => 4,
-        .tessellate, .trim, .extend, .mirror, .draw_mirror, .draw_radial, .draw_offset, .text => 1,
+        .ellipse_arc, .arc_slot, .arc_slot_flat => 4,
+        .tessellate, .extend, .mirror, .draw_mirror, .draw_radial, .draw_offset, .text => 1,
         // Its centre, then where it is reflected, when it is.
         .radial => if (sketch_tools.radial_mirrored) 2 else 1,
         // A corner, then its size; or two edges, then its size.
@@ -158,14 +162,15 @@ pub var sk_edit_merge: ?u64 = null;
 /// What was typed for a click, or what it was locked onto, constrains the
 /// geometry made (`skClickConstraints`).
 pub fn skToolClick(p: geom.Point, given: SkClickGiven) void {
-    if (sketch_tools.sk_tool == .trim or sketch_tools.sk_tool == .extend) return skCutClick();
+    if (sketch_run.kit()) return sketch_run.click(p, given.on);
+    if (sketch_tools.sk_tool == .extend) return skExtendClick();
     if (sketch_tools.sk_tool == .mirror or sketch_tools.sk_tool == .radial) return skCopyClick(p, given);
     if (sketch_tools.sk_tool == .offset) return skOffsetClick(p);
     doc.sk_clicks[doc.sk_nclicks] = p;
     doc.sk_given[doc.sk_nclicks] = given;
-    // A tangent arc starts on an end, a tangent circle on a curve: the
-    // one under the pointer, locked or not.
-    if ((sketch_tools.sk_tool == .arc_tangent or sketch_tools.sk_tool == .circle_tangent) and doc.sk_nclicks == 0 and given.on == null and sketch_pick.sk_nhits > 0)
+    // A tangent circle starts on a curve: the one under the pointer,
+    // locked or not.
+    if (sketch_tools.sk_tool == .circle_tangent and doc.sk_nclicks == 0 and given.on == null and sketch_pick.sk_nhits > 0)
         doc.sk_given[0].on = sketch_pick.sk_hits[0].pick;
     // A fillet or chamfer starts on a corner or an edge, the one under
     // the pointer; by edges, its second click on the other edge.
@@ -183,10 +188,6 @@ pub fn skToolClick(p: geom.Point, given: SkClickGiven) void {
     if (sketch_tools.sk_tool == .text) return sketch_captions.skAddText(p, given.on);
     // Nothing to be tangent to: the first click is refused, not taken.
     if (doc.sk_nclicks == 0) {
-        if (sketch_tools.sk_tool == .arc_tangent and skTangentFrom(doc.sk_given[0]) == null) {
-            app.tell("Start a tangent arc on the end of a line or an arc. ");
-            return;
-        }
         if (sketch_tools.sk_tool == .circle_tangent and skTangentAt(doc.sk_given[0], p) == null) {
             app.tell("Start a tangent circle on a line, an arc or a circle. ");
             return;
@@ -259,13 +260,15 @@ pub fn skToolMake(mk: *const SkMake, c: [4]geom.Point, cons: bool) struct { made
     var roles = [3]SkClickRole{ .none, .none, .none };
     var made: ?u32 = null;
     switch (sketch_tools.sk_tool) {
-        .none, .point, .segment, .polyline, .bezier, .line, .ray => makeLines(mk, c, cons, &made, &roles),
-        .circle, .circle_2pt, .circle_3pt, .circle_tangent, .arc_centre, .arc_3pt, .arc_tangent, .ellipse_centre, .ellipse_axis, .ellipse_arc => makeRound(mk, c, cons, &made, &roles),
+        .none, .point, .segment, .polyline, .line, .ray => makeLines(mk, c, cons, &made, &roles),
+        .circle, .circle_2pt, .circle_3pt, .circle_tangent, .arc_centre, .arc_3pt, .ellipse_centre, .ellipse_axis, .ellipse_arc => makeRound(mk, c, cons, &made, &roles),
         .rect_corners, .rect_centre, .round_rect_centre, .round_rect_corners, .slot, .arc_slot, .arc_slot_flat, .polygon => makeShapes(mk, c, cons, &made, &roles),
         .polar_grid, .dial, .rect_array, .tessellate => makeMacros(mk, c, cons, &made, &roles),
         .fillet, .chamfer => makeCorners(mk, c, cons, &made, &roles),
-        // They change what is there (`skCutClick`).
-        .trim, .extend, .mirror, .radial, .offset, .draw_mirror, .draw_radial, .draw_offset => {},
+        // Made with the kit (`run.zig`).
+        .bezier, .arc_tangent, .trim => {},
+        // They change what is there (`skExtendClick`).
+        .extend, .mirror, .radial, .offset, .draw_mirror, .draw_radial, .draw_offset => {},
         // Its track is the space's (`sketch_captions.skAddText`).
         .text => {},
     }
@@ -295,22 +298,12 @@ fn skAsDrawn(mk: *const SkMake, n0: usize) void {
         gs.append(ar, @intCast(gi)) catch return;
     }
     if (gs.items.len == 0) return;
-    const spec = w.symmetry(s);
-    if (spec == null and tool == .point) return;
-    _ = mk.edit(.{ .as_drawn = .{
-        .gs = gs.items,
-        .distance = if (!w.offset) 0 else if (w.other_side and !w.both) -w.distance else w.distance,
-        .copies = sketch_tools.offset_copies,
-        .both = w.both,
-        .symmetry = spec,
-    } });
+    const copies = sketch_run.copiesNow(s);
+    if (copies.symmetry == null and tool == .point) return;
+    _ = mk.edit(copies.of(gs.items));
     if (!mk.commits() or !w.offset) return;
     const now = sketch_session.skItem() orelse return;
-    const tight = skl.offset.tight(now.sketch, ar) catch return;
-    for (now.sketch.offsets.items) |y| if (!y.removed) for (y.members.items) |m| {
-        if (tight[m.g] and std.mem.indexOfScalar(skl.GeomId, gs.items, m.of) != null)
-            return sketch_session.tellKept("Too tight: a parallel, in red, has no room at that turn. Move it, or make the distance less. ");
-    };
+    if (tools.copies.tight(now.sketch, ar, gs.items)) sketch_session.tellKept(tools.copies.too_tight);
 }
 
 /// Whether curve `g` ends where one with linked copies does.
@@ -345,13 +338,6 @@ fn makeLines(mk: *const SkMake, c: [4]geom.Point, cons: bool, made: *?u32, roles
         },
         .segment, .polyline => if (sketch_pick.skDist(c[0], c[1]) > 1e-9) {
             made.* = mk.edit(.{ .segment = .{ .a = c[0], .b = c[1], .construction = cons } });
-            roles.* = .{ .{ .point = .start }, .{ .point = .end }, .none };
-        },
-        // A cubic Bézier curve (the owner, 2026-11-29): where it starts,
-        // where it ends, then the start's handle (it leaves toward it),
-        // then the end's (it arrives from it).
-        .bezier => if (sketch_pick.skDist(c[0], c[1]) > 1e-9) {
-            made.* = mk.edit(.{ .bezier = .{ .p = .{ c[0], c[2], c[3], c[1] }, .construction = cons } });
             roles.* = .{ .{ .point = .start }, .{ .point = .end }, .none };
         },
         .line => if (sketch_pick.skDist(c[0], c[1]) > 1e-9) {
@@ -400,27 +386,6 @@ fn makeRound(mk: *const SkMake, c: [4]geom.Point, cons: bool, made: *?u32, roles
         .arc_centre => if (sketch_pick.skDist(c[0], c[1]) > 1e-9) {
             made.* = mk.edit(.{ .arc = .{ .c = c[0], .a = c[1], .b = c[2], .construction = cons, .object = true } });
             roles.* = .{ .{ .point = .centre }, .{ .point = .start }, .none };
-        },
-        // A tangent arc (the owner, 2026-11-28): from the end of a line or
-        // an arc, leaving it the way it runs, to the second click; joined
-        // to it and tangent there (its radius normal to a line's end; to
-        // an arc, tangent).
-        .arc_tangent => if (skTangentFrom(doc.sk_given[0])) |from| {
-            if (skl.library.tangentArc(from.p, from.t, c[1])) |ta| {
-                made.* = mk.edit(.{ .arc = .{ .c = ta.c, .a = ta.a, .b = ta.b, .by = .tangent, .construction = cons, .object = true } });
-                if (made.*) |g| {
-                    const at: skl.PointRef = .{ .geom = g, .role = if (ta.from_p) .start else .end };
-                    _ = mk.edit(.{ .constrain = .{ .kind = .{ .coincident = .{ at, from.end } } } });
-                    _ = if (from.line)
-                        mk.edit(.{ .constrain = .{ .kind = .{ .normal = .{ .from = .{ .geom = g, .role = .centre }, .to = at, .line = from.end.geom } } } })
-                    else
-                        mk.edit(.{ .constrain = .{ .kind = .{ .tangent = .{ .a = from.end.geom, .b = g } } } });
-                    roles.* = .{ .none, .{ .point = if (ta.from_p) .end else .start }, .none };
-                    if (mk.commits()) doc.sk_given[0] = .{};
-                }
-            } else mk.say("The end is in line with where the arc leaves: no arc turns there. ");
-        } else {
-            mk.say("Start a tangent arc on the end of a line or an arc. ");
         },
         // An ellipse (the owner, 2026-11-28): its centre, the end of its
         // first axis, a point it passes through; or both ends of its first
@@ -661,9 +626,9 @@ fn makeCorners(mk: *const SkMake, c: [4]geom.Point, cons: bool, made: *?u32, rol
     }
 }
 
-// Trim and extend -----------------------------------------------------------------
+// Extend -----------------------------------------------------------------
 
-/// The curve under the pointer for Trim and Extend, and where on it: the
+/// The curve under the pointer for Extend and Offset, and where on it: the
 /// nearest curve within reach, points and marks near it passed over (a
 /// piece is often short, its ends in reach too).
 fn skCutTarget() ?struct { g: skl.GeomId, at: geom.Point } {
@@ -675,49 +640,36 @@ fn skCutTarget() ?struct { g: skl.GeomId, at: geom.Point } {
     return null;
 }
 
-/// Why a curve is not trimmed or extended.
-fn skCutRefusal(err: skl.trim.Error) []const u8 {
+/// Why a curve is not extended.
+fn skExtendRefusal(err: skl.trim.Error) []const u8 {
     return switch (err) {
-        error.Locked => "That curve is not this sketch's to cut: an axis, external geometry, or an array's or dial's own lines. ",
+        error.Locked => "That curve is not this sketch's to change: an axis, external geometry, or an array's or dial's own lines. ",
         error.NothingAhead => "Nothing ahead of that end to run on to. ",
-        error.NotACurve, error.Unbounded => if (sketch_tools.sk_tool == .extend) "Extend works on lines, and on arcs, which have ends to run on. " else "Trim works on lines, arcs, circles, ellipses and curves with ends. ",
+        error.NotACurve, error.Unbounded => "Extend works on lines, and on arcs, which have ends to run on. ",
         else => "That curve could not be changed. ",
     };
 }
 
-/// A click of Trim (the piece under the pointer taken away) or Extend
-/// (the nearer end run on). The tool stays on for the next.
-fn skCutClick() void {
+/// A click of Extend: the nearer end run on. The tool stays on for the
+/// next.
+fn skExtendClick() void {
     const it = sketch_session.skItem() orelse return;
-    const trim = sketch_tools.sk_tool == .trim;
-    const t = skCutTarget() orelse return sketch_session.tellKept(if (trim) "Click the piece of a curve to take away. " else "Click a line or an arc near the end to run on. ");
+    const t = skCutTarget() orelse return sketch_session.tellKept("Click a line or an arc near the end to run on. ");
     const ar = dvui.currentWindow().arena();
-    if (trim) {
-        _ = skl.trim.target(it.sketch, ar, t.g, t.at) catch |err| return sketch_session.tellKept(skCutRefusal(err));
-    } else {
-        _ = skl.trim.reach(it.sketch, ar, t.g, t.at) catch |err| return sketch_session.tellKept(skCutRefusal(err));
-    }
+    _ = skl.trim.reach(it.sketch, ar, t.g, t.at) catch |err| return sketch_session.tellKept(skExtendRefusal(err));
     const object = skl.composite.objectOf(it.sketch, skl.symmetry.originalAt(it.sketch, t.g, t.at).g) != null;
-    if (sketch_session.skEdit(if (trim) .{ .trim = .{ .g = t.g, .at = t.at } } else .{ .extend = .{ .g = t.g, .at = t.at } }) == null) return;
+    if (sketch_session.skEdit(.{ .extend = .{ .g = t.g, .at = t.at } }) == null) return;
     // What was chosen may be gone, or be two.
     doc.sk_sel.clearRetainingCapacity();
-    sketch_session.tellKept(if (object)
-        "The object is now ordinary lines and arcs, its constraints kept; Ctrl+Z takes it back. "
-    else if (trim) "Trimmed. " else "Extended. ");
+    sketch_session.tellKept(if (object) "The object is now ordinary lines and arcs, its constraints kept; Ctrl+Z takes it back. " else "Extended. ");
 }
 
-/// What a click of Trim or Extend would do, on the curve under the
-/// pointer: the piece to go, struck in the warning colour; the run an end
-/// would gain, as new geometry.
-pub fn skCutPreview(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f32) void {
+/// What a click of Extend would do, on the curve under the pointer: the
+/// run an end would gain, as new geometry.
+pub fn skExtendPreview(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f32) void {
     const t = skCutTarget() orelse return;
     const ar = dvui.currentWindow().arena();
     var segs: std.ArrayList(geom.Segment) = .empty;
-    if (sketch_tools.sk_tool == .trim) {
-        const f = skl.trim.target(it.sketch, ar, t.g, t.at) catch return;
-        sketch_draw.skDrawFound(area, it, f, app.colors.overflow, 3.5 * px);
-        return;
-    }
     const r = skl.trim.reach(it.sketch, ar, t.g, t.at) catch return;
     // Curves run counter-clockwise: from the start back is from what it
     // reaches to the start.
@@ -936,46 +888,6 @@ pub fn skOffsetPreview(area: dvui.Rect.Physical, it: sketch_session.SkPlace, p: 
         var segs: std.ArrayList(geom.Segment) = .empty;
         sb.appendSegments(ar, g, &segs) catch continue;
         for (segs.items) |sg| skPreview(area, it, &.{sg});
-    }
-}
-
-/// Where a tangent arc starts (its first click, locked onto the end of a
-/// line or an arc): that end, the way the curve leaves it there (unit),
-/// and whether it is a line's.
-fn skTangentFrom(given: SkClickGiven) ?struct { end: skl.PointRef, p: geom.Point, t: geom.Point, line: bool } {
-    const it = sketch_session.skItem() orelse return null;
-    const on = given.on orelse return null;
-    const r = switch (on) {
-        .point => |q| q,
-        else => return null,
-    };
-    if (r.role != .start and r.role != .end) return null;
-    if (r.geom >= it.sketch.geometry.items.len) return null;
-    const s = it.sketch;
-    const p = s.point(r) catch return null;
-    switch (s.geometry.items[r.geom].kind) {
-        .segment => |sg| {
-            const a = s.val(sg.a);
-            const b = s.val(sg.b);
-            // Out of its end: on from its end, back from its start.
-            const dx = if (r.role == .end) b.x - a.x else a.x - b.x;
-            const dy = if (r.role == .end) b.y - a.y else a.y - b.y;
-            const l = std.math.hypot(dx, dy);
-            if (!(l > 1e-12)) return null;
-            return .{ .end = r, .p = p, .t = .{ .x = dx / l, .y = dy / l }, .line = true };
-        },
-        .arc => |ar| {
-            const cc = s.val(ar.c);
-            // Counter-clockwise along it at its end; on from its start,
-            // the other way.
-            const rx = p.x - cc.x;
-            const ry = p.y - cc.y;
-            const l = std.math.hypot(rx, ry);
-            if (!(l > 1e-12)) return null;
-            const k: f64 = if (r.role == .end) 1 else -1;
-            return .{ .end = r, .p = p, .t = .{ .x = -ry / l * k, .y = rx / l * k }, .line = false };
-        },
-        else => return null,
     }
 }
 
@@ -1233,13 +1145,8 @@ pub fn circleThrough(a: geom.Point, b: geom.Point, c: geom.Point) ?geom.Point {
 /// where a click puts the next.
 pub fn skToolPreview(area: dvui.Rect.Physical, it: sketch_session.SkPlace, p: geom.Point, px: f32) void {
     const ar = dvui.currentWindow().arena();
-    // A Bézier curve's handles are guides of their own (drawn with the
-    // curve below, each from the end it belongs to): no guide from the
-    // last click, which is the other end or the other handle.
-    if (!(sketch_tools.sk_tool == .bezier and doc.sk_nclicks >= 2)) {
-        const last = doc.sk_clicks[doc.sk_nclicks - 1];
-        sketch_draw.skDashed(&.{ sketch_session.skPx(area, it, last), sketch_session.skPx(area, it, p) }, app.colors.construction, px);
-    }
+    const last = doc.sk_clicks[doc.sk_nclicks - 1];
+    sketch_draw.skDashed(&.{ sketch_session.skPx(area, it, last), sketch_session.skPx(area, it, p) }, app.colors.construction, px);
     // Tessellating finds the area round each click: not done each frame.
     if (sketch_tools.sk_tool == .tessellate) return;
     var sb = it.sketch.clone(ar) catch return;
@@ -1247,9 +1154,16 @@ pub fn skToolPreview(area: dvui.Rect.Physical, it: sketch_session.SkPlace, p: ge
     const mk: SkMake = .{ .sandbox = &sb };
     _ = skToolMake(&mk, skStageClicks(p), sketch_tools.sk_construction);
     skAsDrawn(&mk, n0);
-    const tight = skl.offset.tight(&sb, ar) catch &.{};
+    skDrawMade(area, it, &sb, n0, px);
+}
+
+/// What a tool would make: sketch `sb`, a copy it was made in, against the
+/// sketch as it is; geometry from `n0` on is new.
+pub fn skDrawMade(area: dvui.Rect.Physical, it: sketch_session.SkPlace, sb: *skl.Sketch, n0: usize, px: f32) void {
+    const ar = dvui.currentWindow().arena();
+    const tight = skl.offset.tight(sb, ar) catch &.{};
     var in_sb = it;
-    in_sb.sketch = &sb;
+    in_sb.sketch = sb;
     // What it changes of what was there (a fillet's trimmed edges), as
     // what it makes.
     for (sb.geometry.items[0..@min(n0, sb.geometry.items.len)], 0..) |g, gi| {
@@ -1280,7 +1194,7 @@ pub fn skToolPreview(area: dvui.Rect.Physical, it: sketch_session.SkPlace, p: ge
             sketch_draw.skDrawGeometry(area, in_sb, g, app.colors.construction, px, true);
             continue;
         }
-        if (g.kind == .bezier) skBezierHandles(area, it, &sb, g.kind.bezier, px);
+        if (g.kind == .bezier) skBezierHandles(area, it, sb, g.kind.bezier, px);
         var segs: std.ArrayList(geom.Segment) = .empty;
         switch (g.kind) {
             .point => |q| sketch_draw.skDot(sketch_session.skPx(area, it, .{ .x = sb.vars.items[q.x], .y = sb.vars.items[q.y] }), 2.5 * px, app.colors.select),
@@ -1302,7 +1216,7 @@ pub fn skBezierHandles(area: dvui.Rect.Physical, it: sketch_session.SkPlace, s: 
 /// The clicks a tool's preview is made from: those made, the pointer `p`
 /// as the next, and any after it standing in for stages not reached (a
 /// full turn for a sweep not yet given, a round-rect's starting radius,
-/// an ellipse half as wide as long, a Bézier curve's handles on its ends).
+/// an ellipse half as wide as long).
 fn skStageClicks(p: geom.Point) [4]geom.Point {
     var c = doc.sk_clicks;
     const n = doc.sk_nclicks;
@@ -1346,12 +1260,6 @@ fn skStageClicks(p: geom.Point) [4]geom.Point {
             c[3] = .{ .x = c[0].x + (p.x - c[0].x) * 1.1, .y = c[0].y + (p.y - c[0].y) * 1.1 };
         } else if (n == 2) {
             c[3] = .{ .x = c[0].x + (c[1].x - c[0].x) * 1.1, .y = c[0].y + (c[1].y - c[0].y) * 1.1 };
-        },
-        .bezier => if (n == 1) {
-            c[2] = c[0];
-            c[3] = p;
-        } else if (n == 2) {
-            c[3] = c[1];
         },
         else => {},
     }

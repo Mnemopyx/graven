@@ -1,0 +1,20 @@
+//! The sketch tools' examples are of: geometry 3 a level line, (0, 10) to
+//! (40, 10), dimensioned; 4 an upright one through it, (20, 0) to (20, 30).
+
+const std = @import("std");
+const layout = @import("graven_layout");
+const Model = layout.model.Model;
+
+pub fn document(gpa: std.mem.Allocator, h: *layout.history.History) !Model {
+    var m: Model = .init(gpa);
+    errdefer m.deinit();
+    m.has_sheet = false;
+    try h.reset(&m);
+    const i = try h.do(&m, .addSketchSpace, .{"Sketch1"});
+    for ([_]layout.model.SketchEdit{
+        .{ .segment = .{ .a = .{ .x = 0, .y = 10 }, .b = .{ .x = 40, .y = 10 } } },
+        .{ .segment = .{ .a = .{ .x = 20, .y = 0 }, .b = .{ .x = 20, .y = 30 } } },
+        .{ .constrain = .{ .kind = .{ .distance = .{ .a = .{ .geom = 3, .role = .start }, .b = .{ .geom = 3, .role = .end }, .value = 40 } } } },
+    }) |e| _ = try h.do(&m, .editSketch, .{ i, e });
+    return m;
+}

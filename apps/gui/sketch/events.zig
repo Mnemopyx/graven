@@ -39,7 +39,7 @@ const sketch_make = @import("make.zig");
 const sketch_constrain = @import("constrain.zig");
 const sketch_annotate = @import("annotate.zig");
 const sketch_select = @import("select.zig");
-const sketch_drag = @import("drag.zig");
+const sketch_run = @import("run.zig");
 const sketch_ink = @import("ink.zig");
 const sketch_paths = @import("paths.zig");
 const sketch_captions = @import("captions.zig");
@@ -59,6 +59,9 @@ pub var sk_press_ctrl = false;
 /// Shift held at the press: a piece of a curve, or the path round an
 /// area, is chosen (`skPieceSelect`).
 pub var sk_press_shift = false;
+
+/// Each drag of a dimension is one undo step.
+var sk_drag_seq: u64 = 0;
 
 /// Shift held at the last pointer event: the piece under the pointer
 /// shown.
@@ -193,8 +196,8 @@ fn onKey(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, it: SkI
     }
 }
 
-/// Escape: lets go of one thing at a time (an area level, a lock, clicks
-/// placed, the Transform tool, a tool, an ink tool, the object worked
+/// Escape: lets go of one thing at a time (an area level, a lock, a tool as
+/// the escape setting says, the Transform tool, an ink tool, the object worked
 /// inside), else clears the selection.
 fn skCancel(it: SkIt) void {
     if ((sketch_ink.skAreaTool() or sketch_select.skRegionPicking()) and sketch_ink.sk_area_level > 0) {
@@ -202,13 +205,11 @@ fn skCancel(it: SkIt) void {
         app.tell("Back to the face under the pointer. ");
     } else if (doc.sk_lock != null) {
         doc.sk_lock = null;
-    } else if (doc.sk_nclicks > 0) {
-        doc.sk_nclicks = 0;
+    } else if (sketch_run.escape()) {
+        // Out of the tool, as far as the setting says.
     } else if (sketch_tools.sk_xf) {
         sketch_tools.sk_xf = false;
         canvas_transform.xf_drag = null;
-    } else if (sketch_tools.sk_tool != .none) {
-        sketch_tools.sk_tool = .none;
     } else if (sketch_ink.sk_ink_tool != .none) {
         sketch_ink.sk_ink_tool = .none;
     } else if (sketch_select.skInside(it.sketch)) |in| {
@@ -277,21 +278,11 @@ fn onPress(e: *dvui.Event, box: *dvui.BoxWidget, it: SkIt, me: dvui.Event.Mouse,
         doc.sk_box = .{ .start = q, .at = q };
     } else if (sk_press_shift) {
         doc.sk_box = .{ .start = q, .at = q };
-    } else if (target != null and target.?.pick == .point and !sk_press_ctrl) {
-        doc.sk_drag = .{ .p = target.?.pick.point, .moved = false, .start = q };
-        sketch_drag.sk_drag_seq += 1;
-    } else if (!sk_press_ctrl and sketch_drag.skPathDragStart(target, q)) {
-        // A selected path: dragged whole.
-    } else if (if (sk_press_ctrl) null else sketch_drag.skPullTarget(it.sketch, target, q)) |pl| {
-        // A Bézier curve pressed between its points: pulled there.
-        sketch_drag.sk_drag_seq += 1;
-        sketch_drag.sk_pull = .{ .g = pl.g, .t = pl.t, .at = pl.at, .start = q, .moved = false, .seq = sketch_drag.sk_drag_seq };
-    } else if (if (sk_press_ctrl) null else sketch_drag.skSegDragTarget(it.sketch, target)) |sd| {
-        sketch_drag.sk_drag_seq += 1;
-        sketch_drag.sk_seg_drag = .{ .g = sd.g, .start = q, .normal = sd.normal, .moved = false, .seq = sketch_drag.sk_drag_seq };
+    } else if (target != null and !sk_press_ctrl and sketch_run.press(q, target.?.pick)) {
+        // Something to move: the kit's drag.
     } else if (target != null and target.?.pick == .constraint and !sk_press_ctrl and target.?.pick.constraint < it.sketch.constraints.items.len and sketch_annotate.skDimPlaceable(it.sketch, it.sketch.constraints.items[target.?.pick.constraint])) {
-        sketch_drag.sk_drag_seq += 1;
-        doc.sk_dim_drag = .{ .c = target.?.pick.constraint, .moved = false, .start = q, .seq = sketch_drag.sk_drag_seq };
+        sk_drag_seq += 1;
+        doc.sk_dim_drag = .{ .c = target.?.pick.constraint, .moved = false, .start = q, .seq = sk_drag_seq };
     } else {
         // A press on nothing to drag: a click picks, a drag chooses what
         // is in its box (Mnemopyx, 2026-12-23: in sketches again; the
@@ -308,11 +299,8 @@ fn onMotion(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, it: 
     e.handle(@src(), box.data());
     if (canvas_transform.xf_drag != null) {
         canvas_transform.xfDragTo(at_space, me.mod.shift(), me.p);
-    } else if (sketch_drag.skDragMoving()) |d| {
-        // A drag is made in a sandbox while it goes (drawn at the
-        // pointer, where a snap puts it beside): the document
-        // changes once, when it is let go (`skDragEdit`).
-        if (!d.moved.* and sketch_pick.skDist(d.start, q) * doc.state.view.ppm > 3) d.moved.* = true;
+    } else if (sketch_run.pressed) {
+        // Followed once a frame (`sketch_run.tick`).
     } else if (doc.sk_dim_drag) |*d| {
         const moved_px = sketch_pick.skDist(d.start, q) * doc.state.view.ppm;
         if (d.moved or moved_px > 3) {
@@ -371,15 +359,8 @@ fn onRelease(e: *dvui.Event, box: *dvui.BoxWidget, it: SkIt, me: dvui.Event.Mous
         canvas_transform.xf_drag = null;
         if (clicked) canvas_transform.xfChoosePivot(at_space);
         app.refreshProblems();
-    } else if (sketch_drag.skDragMoving()) |d| {
-        if (d.moved.*) {
-            if (sketch_drag.skDragEdit(it.sketch, sketch_drag.skDragTo() orelse sketch_place.skSnap(q))) |ed| _ = sketch_session.skEdit(ed);
-        } else sketch_select.skClickSelect(d.pick, false);
-        doc.sk_drag = null;
-        sketch_drag.sk_seg_drag = null;
-        sketch_drag.sk_pull = null;
-        sketch_drag.sk_path_drag = null;
-        sketch_drag.sk_path_drag = null;
+    } else if (sketch_run.pressed) {
+        sketch_run.release(q);
     } else if (doc.sk_dim_drag) |d| {
         if (!d.moved) sketch_select.skClickSelect(.{ .constraint = d.c }, false);
         doc.sk_dim_drag = null;

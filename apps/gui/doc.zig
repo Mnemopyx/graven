@@ -443,9 +443,6 @@ pub var sk_sel: std.ArrayList(sketch_pick.SkPick) = .empty;
 /// The hit Tab locked the pointer onto, and where on the screen.
 pub var sk_lock: ?sketch_pick.SkHit = null;
 
-/// A point being dragged (`moved` once it has), each drag one undo step.
-pub var sk_drag: ?struct { p: skl.PointRef, moved: bool, start: geom.Point } = null;
-
 /// A drag of a dimension's value: the value slides along its line and the
 /// line across with it (its placement, saved with it).
 pub var sk_dim_drag: ?struct { c: skl.ConstraintId, moved: bool, start: geom.Point, seq: u64 } = null;

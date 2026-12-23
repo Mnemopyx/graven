@@ -8,6 +8,7 @@ const canvas_theme = @import("../canvas/theme.zig");
 const browser_pane = @import("../browser_pane.zig");
 const layout = @import("graven_layout");
 const controls = @import("controls.zig");
+const sketch_run = @import("../sketch/run.zig");
 const recovery_log = @import("../recovery_log.zig");
 const canvas_navigate = @import("../canvas/navigate.zig");
 const accepted = @import("../fields.zig");
@@ -111,6 +112,24 @@ pub fn general() void {
         }
     }
     controls.note("How long the pointer, a pen, a held key or the keyboard's focus rests on a button before its options open, beside its tooltip. A tap or click still runs the button. This computer's setting only.", 63);
+    // What escape does part way through a tool (Mnemopyx, 2026-12-23): one
+    // setting for every tool.
+    {
+        const does = [_]@TypeOf(sketch_run.escape_does){ .back, .cancel, .deselect };
+        const names = [_][]const u8{ "Goes back one step", "Starts the tool again", "Puts the tool away" };
+        var row = dvui.box(@src(), .{ .dir = controls.rowDir() }, .{ .expand = .horizontal, .id_extra = 64, .margin = .{ .y = 3 } });
+        defer row.deinit();
+        controls.rowName("Escape in a tool");
+        var k: usize = std.mem.indexOfScalar(@TypeOf(sketch_run.escape_does), &does, sketch_run.escape_does) orelse 0;
+        if (app.tdropdown(@src(), &names, .{ .choice = &k }, .{}, .{ .min_size_content = .{ .w = 220 }, .id_extra = 65 })) {
+            sketch_run.escape_does = does[k];
+            if (app.prefs_store) |*ps| {
+                ps.put("tools.escape", .{ .string = @tagName(does[k]) }, .shared);
+                if (ps.save(dvui.io)) |msg| app.tell(msg);
+            }
+        }
+    }
+    controls.note("What Escape does part way through a sketch tool: takes back the last click; or drops the clicks, the tool still chosen; or puts the tool away. With no clicks yet, each puts the tool away. A drag let go this way moves nothing.", 66);
     controls.heading("Saving", 6);
     {
         const steps = [_]u32{ 2, 10, 30, 60, 300, 0 };

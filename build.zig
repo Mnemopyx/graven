@@ -227,6 +227,12 @@ pub fn build(b: *std.Build) void {
             .{ .name = "gom4z", .module = gom },
         },
     });
+    const tools = b.addModule("graven_tools", .{
+        .root_source_file = b.path("lib/tools/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{ .{ .name = "graven_layout", .module = layout }, .{ .name = "graven_jobs", .module = jobs } },
+    });
 
     // The file formats Graven reads or writes itself (lib/format, one
     // module each, docs/source-layout.md); STEP, glTF and OBJ go through
@@ -445,6 +451,7 @@ pub fn build(b: *std.Build) void {
                         .{ .name = "graven_keys", .module = keys },
                         .{ .name = "graven_ui", .module = ui_mod },
                         .{ .name = "graven_jobs", .module = jobs },
+                        .{ .name = "graven_tools", .module = tools },
                         .{ .name = "graven_core", .module = core },
                     },
                 }),
@@ -491,6 +498,7 @@ pub fn build(b: *std.Build) void {
                     .{ .name = "graven_keys", .module = keys },
                     .{ .name = "graven_ui", .module = ui_mod },
                     .{ .name = "graven_jobs", .module = jobs },
+                    .{ .name = "graven_tools", .module = tools },
                     .{ .name = "graven_core", .module = core },
                 },
             }) });
@@ -551,6 +559,12 @@ pub fn build(b: *std.Build) void {
         .imports = &.{ .{ .name = "graven_layout", .module = layout }, .{ .name = "graven_jobs", .module = jobs }, .{ .name = "graven_testdata", .module = testdata } },
     }) }));
     test_step.dependOn(&run_reflow.step);
+    // What tools are made with, and the rules every tool keeps.
+    const run_tools = b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = tools }));
+    run_tools.setCwd(b.path("."));
+    run_tools.has_side_effects = true;
+    test_step.dependOn(&run_tools.step);
+    b.step("tools-test", "Run the rules every tool keeps (lib/tools)").dependOn(&run_tools.step);
     const jobs_test_step = b.step("jobs-test", "Run the tests of work off the event thread (lib/jobs)");
     jobs_test_step.dependOn(&run_jobs.step);
     jobs_test_step.dependOn(&run_job_solver.step);

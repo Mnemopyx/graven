@@ -610,6 +610,7 @@ pub const all = [_]Element{
     .{ .id = "settings.scrolling", .kind = .choice, .label = "Scrolling" },
     .{ .id = "settings.key-size", .kind = .choice, .label = "Key size" },
     .{ .id = "settings.dwell-time", .kind = .choice, .label = "Dwell time" },
+    .{ .id = "settings.escape", .kind = .choice, .label = "Escape in a tool" },
     .{ .id = "settings.grids-drawn-as", .kind = .choice, .label = "Grids drawn as" },
     .{ .id = "settings.construction-color", .kind = .choice, .label = "Construction color" },
     .{ .id = "settings.construction-lines", .kind = .choice, .label = "Construction lines" },
