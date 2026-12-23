@@ -143,6 +143,7 @@ pub var sample_ellipses = false;
 
 pub var sample_bezier = false;
 
+pub var sample_sigils = false;
 pub var sample_wires = false;
 
 pub var sample_texts = false;
@@ -947,6 +948,68 @@ pub fn loadBezierSample() void {
     doc.state.view.cx = 2;
     doc.state.view.cy = 0;
     doc.state.view.ppm = 12;
+    doc.state.view.fit = null;
+}
+
+/// Every sigil (Mnemopyx 2026-12-23): each kind of constraint that has
+/// one, some sharing a point of contact (a row), and one moved.
+pub fn loadSigilsSample() void {
+    sketch_session.newSketchInOwnSpace();
+    sketch_session.followHome();
+    if (doc.sketch_edit == null) return;
+    const add = struct {
+        fn seg(x0: f64, y0: f64, x1: f64, y1: f64) u32 {
+            return sketch_session.skEdit(.{ .segment = .{ .a = .{ .x = x0, .y = y0 }, .b = .{ .x = x1, .y = y1 } } }) orelse 0;
+        }
+        fn hold(kind: @FieldType(layout.model.sketch_.Constraint, "kind")) u32 {
+            return sketch_session.skEdit(.{ .constrain = .{ .kind = kind } }) orelse 0;
+        }
+    };
+    // Three at one middle: level, parallel, equal.
+    const top = add.seg(-60, 32, -25, 32);
+    const under = add.seg(-60, 18, -25, 18);
+    _ = add.hold(.{ .equal = .{ .a = top, .b = under } });
+    _ = add.hold(.{ .parallel = .{ .a = top, .b = under } });
+    _ = add.hold(.{ .horizontal = .{ .geom = under } });
+    // Square to the first, its sigil moved.
+    const post = add.seg(-10, 34, -10, 14);
+    const square = add.hold(.{ .perpendicular = .{ .a = top, .b = post } });
+    _ = sketch_session.skEdit(.{ .place = .{ .c = square, .place = .{ .sigil = .{ .x = 5, .y = 6 } } } });
+    // A line touching a circle; a point held on the circle and pinned.
+    const round = sketch_session.skEdit(.{ .circle = .{ .c = .{ .x = 18, .y = 25 }, .r = 8 } }) orelse return;
+    const touching = add.seg(5, 17, 32, 17);
+    _ = add.hold(.{ .tangent = .{ .a = touching, .b = round } });
+    const spoke = add.seg(26, 25, 40, 30);
+    _ = add.hold(.{ .fixed = .{ .p = .{ .geom = spoke, .role = .start }, .at = .{ .x = 26, .y = 25 } } });
+    _ = add.hold(.{ .point_on = .{ .p = .{ .geom = spoke, .role = .start }, .on = round } });
+    // Two ends mirrored about an axis.
+    const axis = add.seg(56, 35, 56, 14);
+    const left = add.seg(48, 28, 50, 16);
+    const right = add.seg(64, 28, 62, 16);
+    _ = add.hold(.{ .symmetric = .{ .p = .{ .geom = left, .role = .start }, .q = .{ .geom = right, .role = .start }, .line = axis } });
+    // Two equal angles.
+    const a0 = add.seg(-60, -25, -35, -25);
+    const a1 = add.seg(-60, -25, -40, -8);
+    const b0 = add.seg(-25, -25, 0, -25);
+    const b1 = add.seg(-25, -25, -5, -8);
+    _ = add.hold(.{ .equal_angle = .{ .a = a0, .b = a1, .c = b0, .d = b1 } });
+    // Two equal distances, a direction, and a radius square to a line.
+    const d0 = add.seg(15, -8, 15, -14);
+    const d1 = add.seg(30, -8, 30, -14);
+    _ = add.hold(.{ .equal_distance = .{
+        .a = .{ .points = .{ .{ .geom = d0, .role = .start }, .{ .geom = d0, .role = .end } } },
+        .b = .{ .points = .{ .{ .geom = d0, .role = .end }, .{ .geom = d1, .role = .end } } },
+    } });
+    const slope = add.seg(12, -28, 32, -22);
+    _ = add.hold(.{ .direction = .{ .a = .{ .geom = slope, .role = .start }, .b = .{ .geom = slope, .role = .end }, .value = 0.3 } });
+    const side = add.seg(48, -10, 70, -10);
+    const radius = add.seg(58, -25, 58, -10);
+    _ = add.hold(.{ .normal = .{ .from = .{ .geom = radius, .role = .start }, .to = .{ .geom = radius, .role = .end }, .line = side } });
+    doc.sk_dim = null;
+    doc.sk_sel.clearRetainingCapacity();
+    doc.state.view.cx = 4;
+    doc.state.view.cy = 3;
+    doc.state.view.ppm = 15;
     doc.state.view.fit = null;
 }
 

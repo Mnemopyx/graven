@@ -331,7 +331,7 @@ fn onMotion(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, it: 
             }
             else if (sketch_annotate.skRound(it.sketch, c)) |m|
                 cdim.radialWithinReach(m, cdim.radialTextAt(m, c.place, qg), canvas_dims.dimReach())
-            else if (sketch_annotate.skIsSigil(it.sketch, c)) blk: {
+            else if (sketch_annotate.skIsSigil(c)) blk: {
                 // A sigil: its centre where the pointer is, kept as its
                 // offset from its point of contact (Mnemopyx 2026-12-22).
                 const contact = sketch_annotate.skAnchor(it.sketch, c) orelse break :blk null;

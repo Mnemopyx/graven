@@ -3025,6 +3025,10 @@ fn frame() !dvui.App.Result {
         open_sketch_pending = null;
         if (act(.homeSpace, .{ski})) |home| sketch_session.openHome(home) else |_| tell("The sketch's own space was not made. ");
     }
+    if (samples.sample_sigils) {
+        samples.sample_sigils = false;
+        samples.loadSigilsSample();
+    }
     if (samples.sample_wires) {
         samples.sample_wires = false;
         samples.loadWiresSample();
@@ -3164,6 +3168,8 @@ fn frame() !dvui.App.Result {
                 samples.sample_ellipses = true;
             } else if (std.mem.eql(u8, which, "bezier")) {
                 samples.sample_bezier = true;
+            } else if (std.mem.eql(u8, which, "sigils")) {
+                samples.sample_sigils = true;
             } else if (std.mem.eql(u8, which, "wires")) {
                 samples.sample_wires = true;
             } else if (std.mem.eql(u8, which, "sketch-transforms")) {

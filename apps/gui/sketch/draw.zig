@@ -37,6 +37,7 @@ const sketch_place = @import("place.zig");
 const sketch_make = @import("make.zig");
 const sketch_constrain = @import("constrain.zig");
 const sketch_annotate = @import("annotate.zig");
+const sketch_sigils = @import("sigils.zig");
 const sketch_select = @import("select.zig");
 const sketch_drag = @import("drag.zig");
 const sketch_ink = @import("ink.zig");
@@ -332,6 +333,8 @@ pub fn drawSketchMode(area: dvui.Rect.Physical) void {
     sketch_paths.skDrawWires(area, it);
     skDrawFlash(area, it);
     drawConstraintLayer(area, it, an, px);
+    // Collected, set in rows, and drawn over the rest of the sketch.
+    sketch_sigils.draw(area, it, an);
     drawPointerTarget(area, it, px);
     drawPlacing(area, it, px);
     // The status line is the active view's: a sketch shown beside a
@@ -411,17 +414,15 @@ fn drawGeometryLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an: ?
     }
 }
 
-/// Constraint glyphs and values, equal sets named once, dimensions after
+/// Coincidences' rings, equal sets' values named once, dimensions after
 /// drafting practice.
 fn drawConstraintLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an: ?skl.solver.Analysis, px: f32) void {
     const s = it.sketch;
-    // Equal sizes and angles in named sets: each member marked with its
-    // set's name, the set's value noted once.
+    // Equal sizes and angles in named sets, each set's value noted once.
     var eq_sets: sketch_annotate.EqualSets = .{};
     eq_sets.build(dvui.currentWindow().arena(), s);
     if (it.shows(.constraints)) sketch_annotate.skDrawEqualSets(area, it, &eq_sets);
-    // Constraint glyphs and values: marks and dimensions, each as the
-    // layer says.
+    // Coincidences and dimensions, each as the layer says.
     for (s.constraints.items, 0..) |c, ci| {
         if (!it.shows(sketch_annotate.skConstraintTag(c))) continue;
         if (sketch_annotate.skConstraintTucked(s, @intCast(ci))) continue;
@@ -443,52 +444,22 @@ fn drawConstraintLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an:
         const hover = if (doc.sk_lock == null and !canvas_tracks.actionRunning()) if (sketch_pick.skTarget()) |t| t.pick == .constraint and t.pick.constraint == ci else false else false;
         if (hover) colour = app.colors.select.opacity(0.7);
         if (sketch_select.skSelected(.{ .constraint = @intCast(ci) })) colour = app.colors.select;
-        var tb: [64]u8 = undefined;
-        const text: []const u8 = switch (c.kind) {
-            .coincident => {
-                skRing(q, 5 * px, colour, if (hover) 2.5 * px else 1.5 * px);
-                continue;
-            },
-            // Equal sizes and angles: their sets are named and noted once
-            // (`skDrawEqualSets`); a chosen or pointed one shows its mark.
-            .equal, .equal_angle => blk: {
-                if (!sketch_select.skSelected(.{ .constraint = @intCast(ci) }) and !hover) continue;
-                break :blk sketch_pick.skMarkText(&tb, c);
-            },
-            .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .angle, .path_length, .joint_angle => blk: {
-                // A reference dimension in parentheses, fainter.
-                if (!c.driving and !hover) colour = colour.opacity(0.55);
-                break :blk sketch_pick.skMarkText(&tb, c);
-            },
-            else => sketch_pick.skMarkText(&tb, c),
-        };
         // A distance draws its line, its value along it; a radius a leader
-        // from the centre through the curve, its value turned along it;
-        // the rest their mark beside their anchor.
+        // from the centre through the curve, its value turned along it; a
+        // coincidence a ring. The rest are sigils (`sigils.zig`).
+        var tb: [64]u8 = undefined;
+        const dragged = doc.sk_dim_drag != null and doc.sk_dim_drag.?.c == ci;
+        // A reference dimension in parentheses, fainter.
+        if (!c.driving and !hover and c.isDimension()) colour = colour.opacity(0.55);
         switch (c.kind) {
+            .coincident => skRing(q, 5 * px, colour, if (hover) 2.5 * px else 1.5 * px),
             .distance, .distance_x, .distance_y, .line_distance => if (sketch_annotate.skDimMeasure(s, c)) |ms| {
-                if (c.place.hidden) continue;
-                sketch_annotate.drawDimension(area, it.at, ms, sketch_annotate.skPlaceOf(c), text, colour, doc.sk_dim_drag != null and doc.sk_dim_drag.?.c == ci);
-                continue;
+                if (!c.place.hidden) sketch_annotate.drawDimension(area, it.at, ms, sketch_annotate.skPlaceOf(c), sketch_annotate.skDimLabel(&tb, c), colour, dragged);
             },
             .radius, .diameter => if (sketch_annotate.skRound(s, c)) |m| {
-                if (c.place.hidden) continue;
-                sketch_annotate.drawRound(area, it.at, m, c.place, text, colour, doc.sk_dim_drag != null and doc.sk_dim_drag.?.c == ci);
-                continue;
+                if (!c.place.hidden) sketch_annotate.drawRound(area, it.at, m, c.place, sketch_annotate.skDimLabel(&tb, c), colour, dragged);
             },
             else => {},
-        }
-        // A sigil: where it is placed, a thin line from its centre to its
-        // point of contact; H and V a short level or upright stroke.
-        const at = sketch_annotate.skSigilAt(s, c) orelse continue;
-        const m = sketch_session.skPx(area, it, at);
-        dvui.Path.stroke(.{ .points = &.{ m, q } }, .{ .thickness = 0.75 * px, .color = .{ .color = colour.opacity(0.5) } });
-        const half: f32 = @floatCast(sketch_annotate.sigil_stroke / 2 * px);
-        const thick: f32 = if (hover) 2.5 * px else 1.75 * px;
-        switch (c.kind) {
-            .horizontal => dvui.Path.stroke(.{ .points = &.{ .{ .x = m.x - half, .y = m.y }, .{ .x = m.x + half, .y = m.y } } }, .{ .thickness = thick, .color = .{ .color = colour } }),
-            .vertical => dvui.Path.stroke(.{ .points = &.{ .{ .x = m.x, .y = m.y - half }, .{ .x = m.x, .y = m.y + half } } }, .{ .thickness = thick, .color = .{ .color = colour } }),
-            else => canvas_dims.strokeText(text, .{ .at = .{ .x = m.x, .y = m.y }, .size = canvas_dims.dim_cap * px, .y_down = true, .align_x = 0.5, .align_y = 0.5 }, colour),
         }
     }
 }

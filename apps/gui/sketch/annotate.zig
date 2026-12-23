@@ -191,8 +191,6 @@ fn skMemberValue(s: *const skl.Sketch, m: EqualSets.Member) ?f64 {
     };
 }
 
-/// Each equal set's members marked with its name, and its value noted
-/// once, at the middle of its members (sets meeting there stacked).
 /// An object's own constraints (its shape's contract: a round-rect's
 /// perpendicular sides, a polygon's equal sides) are not marked unless
 /// the object is being worked inside (a second click into it), or one of
@@ -209,17 +207,12 @@ pub fn skConstraintTucked(s: *const skl.Sketch, ci: skl.ConstraintId) bool {
     return true;
 }
 
+/// Each equal set's value noted once, at the middle of its members (sets
+/// meeting there stacked); its members are marked by their sigils.
 pub fn skDrawEqualSets(area: dvui.Rect.Physical, it: sketch_session.SkPlace, e: *const EqualSets) void {
     const s = it.sketch;
     const px = dvui.windowNaturalScale();
     const colour = app.colors.guide;
-    for (e.members.items) |m| {
-        const at = skMemberAt(s, m) orelse continue;
-        const q = sketch_session.skPx(area, it, at);
-        // The equal constraint's own symbol; the note names the set.
-        const mark: []const u8 = if (m.kind == .angle) "≅" else "=";
-        canvas_dims.strokeText(mark, .{ .at = .{ .x = q.x, .y = q.y }, .size = canvas_dims.dim_cap * px, .y_down = true, .align_x = 0.5, .align_y = 0.5 }, colour);
-    }
     var placed: std.ArrayList(dvui.Point.Physical) = .empty;
     const ar = dvui.currentWindow().arena();
     for (e.names.items, 0..) |name, k| {
@@ -392,38 +385,21 @@ pub fn skRound(s: *const skl.Sketch, c: skl.Constraint) ?cdim.Round {
 /// Whether a dimension is drawn after drafting practice, and so is placed
 /// by dragging it (a distance, radius or diameter).
 pub fn skDimPlaceable(s: *const skl.Sketch, c: skl.Constraint) bool {
-    return skDimMeasure(s, c) != null or skRound(s, c) != null or skIsSigil(s, c);
+    return skDimMeasure(s, c) != null or skRound(s, c) != null or skIsSigil(c);
 }
 
 // Sigils (Mnemopyx 2026-12-22) -----------------------------------------------------
 
-/// Whether a constraint is drawn as a sigil: a mark showing a binding
-/// (horizontal, vertical, tangent, parallel …), movable, joined to its
-/// natural point of contact by a thin line. Not a dimension, a
-/// coincidence (a ring on its point) or an equal one (its set's marks).
-pub fn skIsSigil(s: *const skl.Sketch, c: skl.Constraint) bool {
+/// Whether a constraint is drawn as a sigil of its own (`sigils.zig`): a
+/// mark showing a binding (horizontal, vertical, tangent, parallel …),
+/// movable, joined to its natural point of contact by a thin line. Not a
+/// dimension, a coincidence (a ring on its point) or an equal one (its
+/// set's members marked).
+pub fn skIsSigil(c: skl.Constraint) bool {
     return switch (c.kind) {
         .coincident, .equal, .equal_angle => false,
-        .distance, .distance_x, .distance_y, .line_distance => skDimMeasure(s, c) == null,
-        .radius, .diameter => skRound(s, c) == null,
-        .angle, .path_length, .joint_angle => false,
+        .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .angle, .path_length, .joint_angle => false,
         else => true,
-    };
-}
-
-/// A sigil's half width and height (mm at the view's zoom): H and V are
-/// strokes, the rest their text.
-pub fn skSigilSize(c: skl.Constraint) struct { hw: f64, hh: f64 } {
-    const px = dvui.windowNaturalScale();
-    const ppm = @max(doc.state.view.ppm, 1e-6);
-    return switch (c.kind) {
-        .horizontal => .{ .hw = sigil_stroke / 2 * px / ppm, .hh = 2.5 * px / ppm },
-        .vertical => .{ .hw = 2.5 * px / ppm, .hh = sigil_stroke / 2 * px / ppm },
-        else => blk: {
-            var tb: [64]u8 = undefined;
-            const text = sketch_pick.skMarkText(&tb, c);
-            break :blk .{ .hw = strokefont.width(text) * canvas_dims.dim_cap * px / 2 / ppm, .hh = canvas_dims.dim_cap * px / 2 / ppm };
-        },
     };
 }
 
@@ -469,19 +445,6 @@ pub fn skRestoreSigils() bool {
         _ = sketch_session.skEdit(.{ .place = .{ .c = ci, .place = pl } });
     }
     return true;
-}
-
-/// An H or V sigil's stroke length, pixels.
-pub const sigil_stroke: f64 = 12;
-
-/// Where a sigil's centre is: its point of contact (`skAnchor`) moved by
-/// its placed offset, else beside it (right of it, a little below).
-pub fn skSigilAt(s: *const skl.Sketch, c: skl.Constraint) ?geom.Point {
-    const contact = skAnchor(s, c) orelse return null;
-    if (c.place.sigil) |o| return .{ .x = contact.x + o.x, .y = contact.y + o.y };
-    const sz = skSigilSize(c);
-    const gap = 6 * dvui.windowNaturalScale() / @max(doc.state.view.ppm, 1e-6);
-    return .{ .x = contact.x + gap + sz.hw, .y = contact.y - gap - sz.hh };
 }
 
 /// A dimension's value as drawn: R or ⌀ before a radius or diameter, a

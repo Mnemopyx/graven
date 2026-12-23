@@ -24,6 +24,7 @@ const canvas_dims = @import("../canvas/dims.zig");
 const flow_view = @import("../flow/root.zig");
 const sketch_session = @import("session.zig");
 const sketch_annotate = @import("annotate.zig");
+const sketch_sigils = @import("sigils.zig");
 const sketch_select = @import("select.zig");
 const cdim = @import("graven_layout").model.sketch_.constraint.dimension;
 const skl = layout.model.sketch_;
@@ -349,8 +350,8 @@ pub fn skFindHits(s: *const skl.Sketch, q: geom.Point, radius: f64, hidden: Tags
         sk_hits[sk_nhits] = .{ .pick = .{ .constraint = @intCast(ci) }, .at = text_at };
         sk_nhits += 1;
     }
-    // Constraint marks (H, V, ||, a coincidence's ring, an angle's value
-    // beside its corner, an equal set's "=" on each member), as drawn:
+    // Constraint marks (a coincidence's ring; the sigils and the values in
+    // their rows, where `sigils.zig` puts them), as drawn:
     // one under the pointer before the curves; one only near it after
     // them (a mark sits beside its curve, which a click there means).
     var near_marks: [8]SkHit = undefined;
@@ -359,17 +360,13 @@ pub fn skFindHits(s: *const skl.Sketch, q: geom.Point, radius: f64, hidden: Tags
         const spot = skMarkSpot(s, @intCast(ci), hidden) orelse continue;
         skMarkHit(spot, .{ .constraint = @intCast(ci) }, q, radius, &near_marks, &nnear);
     }
-    if (hidden.showsTag(.constraints)) {
-        var eq_sets: sketch_annotate.EqualSets = .{};
-        eq_sets.build(dvui.currentWindow().arena(), s);
-        for (eq_sets.members.items) |m| {
-            const ci = skEqualMemberConstraint(s, m) orelse continue;
-            const at = sketch_annotate.skMemberAt(s, m) orelse continue;
-            const mark: []const u8 = if (m.kind == .angle) "≅" else "=";
-            const hw = strokefont.width(mark) * canvas_dims.dim_cap * px / 2 / doc.state.view.ppm;
-            const hh = canvas_dims.dim_cap * px / 2 / doc.state.view.ppm;
-            skMarkHit(.{ .at = at, .hw = hw, .hh = hh }, .{ .constraint = ci }, q, radius, &near_marks, &nnear);
-        }
+    var eq_sets: sketch_annotate.EqualSets = .{};
+    const sigil_ar = dvui.currentWindow().arena();
+    eq_sets.build(sigil_ar, s);
+    for (sketch_sigils.collect(sigil_ar, s, hidden, &eq_sets)) |g| {
+        // A little larger than drawn, to pick.
+        const more = 2 * px / @max(doc.state.view.ppm, 1e-6);
+        skMarkHit(.{ .at = g.at, .hw = g.hw + more, .hh = g.hh + more }, .{ .constraint = g.c }, q, radius, &near_marks, &nnear);
     }
     // A divided path's marks (after points and dimensions, before
     // curves): a click on one chooses the path's marks; Tab locks on.
@@ -397,30 +394,17 @@ pub fn skFindHits(s: *const skl.Sketch, q: geom.Point, radius: f64, hidden: Tags
     }
 }
 
-/// A constraint's mark where it is drawn: its middle in the sketch's
-/// frame and its half width and height (mm). Null for one drawn as a
-/// dimension line (picked by its line and value), an equal one (its
-/// set's marks stand for it), or one not shown.
+/// A mark where it is drawn: its middle in the sketch's frame and its
+/// half width and height (mm).
 const SkMarkSpot = struct { at: geom.Point, hw: f64, hh: f64 };
 
+/// A coincidence's ring, when shown; null for any other constraint.
 fn skMarkSpot(s: *const skl.Sketch, ci: skl.ConstraintId, hidden: Tags) ?SkMarkSpot {
     const c = s.constraints.items[ci];
-    if (!hidden.showsTag(sketch_annotate.skConstraintTag(c))) return null;
+    if (c.kind != .coincident or !hidden.showsTag(.constraints)) return null;
     if (sketch_annotate.skConstraintTucked(s, ci)) return null;
-    switch (c.kind) {
-        .equal, .equal_angle => return null,
-        .distance, .distance_x, .distance_y, .line_distance => if (sketch_annotate.skDimMeasure(s, c) != null) return null,
-        .radius, .diameter => if (sketch_annotate.skRound(s, c) != null) return null,
-        else => {},
-    }
-    const anchor = sketch_annotate.skAnchor(s, c) orelse return null;
-    const px = dvui.windowNaturalScale();
-    const ppm = @max(doc.state.view.ppm, 1e-6);
-    if (c.kind == .coincident) return .{ .at = anchor, .hw = 5 * px / ppm, .hh = 5 * px / ppm };
-    // A sigil: where it is placed, a little larger than drawn to pick.
-    const at = sketch_annotate.skSigilAt(s, c) orelse return null;
-    const sz = sketch_annotate.skSigilSize(c);
-    return .{ .at = at, .hw = sz.hw + 2 * px / ppm, .hh = sz.hh + 2 * px / ppm };
+    const r = 5 * dvui.windowNaturalScale() / @max(doc.state.view.ppm, 1e-6);
+    return .{ .at = sketch_annotate.skAnchor(s, c) orelse return null, .hw = r, .hh = r };
 }
 
 /// A mark's hit: before the curves when the pointer is on it (within
@@ -441,9 +425,8 @@ fn skMarkHit(spot: SkMarkSpot, what: SkPick, q: geom.Point, radius: f64, near: [
 }
 
 /// The equal constraint a set's member mark stands for: the latest
-/// naming it as its second (where its "=" is drawn when chosen), else
-/// as its first.
-fn skEqualMemberConstraint(s: *const skl.Sketch, m: sketch_annotate.EqualSets.Member) ?skl.ConstraintId {
+/// naming it as its second, else as its first.
+pub fn skEqualMemberConstraint(s: *const skl.Sketch, m: sketch_annotate.EqualSets.Member) ?skl.ConstraintId {
     var first: ?skl.ConstraintId = null;
     var i = s.constraints.items.len;
     while (i > 0) {
@@ -454,30 +437,6 @@ fn skEqualMemberConstraint(s: *const skl.Sketch, m: sketch_annotate.EqualSets.Me
         if (first == null and std.meta.eql(pr[0], m)) first = @intCast(i);
     }
     return first;
-}
-
-/// A constraint's mark as text (a coincidence's is a ring, drawn apart):
-/// what `drawSketchMode` writes beside its anchor, and what is picked.
-pub fn skMarkText(buf: *[64]u8, c: skl.Constraint) []const u8 {
-    return switch (c.kind) {
-        .coincident => "",
-        .horizontal => "H",
-        .vertical => "V",
-        // Marks drawn in the stroke font's private glyphs: a point on
-        // an arc, a line touching an arc (the owner's, 2026-11-24).
-        .point_on => "\u{E001}",
-        .fixed => "lock",
-        .parallel => "||",
-        .perpendicular => "perp",
-        .tangent => "\u{E000}",
-        .equal_angle => "≅",
-        .equal => "=",
-        .symmetric => "sym",
-        .normal => "\u{E000}",
-        .direction => "dir",
-        .equal_distance => "=",
-        .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .angle, .path_length, .joint_angle => sketch_annotate.skDimLabel(buf, c),
-    };
 }
 
 /// How far point `q` is from the segment `a`–`b`.
