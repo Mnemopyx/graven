@@ -442,3 +442,41 @@ test "sheet edits in the examples' sheets are undone by their inverse edits" {
         try testing.expectEqual(@as(u32, 0), h.replayed_undos);
     }
 }
+
+test "the examples' shapes keep their parameters, and through a save: a panel is sized by its w and h" {
+    // (Lost once, on 2026-12-21, when the examples were saved by a build
+    // between two forms of a composite's parameters.)
+    const files = [_][]const u8{ "hp15c", "pc-keyboard", "eurorack" };
+    for (files) |name| {
+        errdefer std.debug.print("example: {s}\n", .{name});
+        var buf: [64]u8 = undefined;
+        const bytes = try std.Io.Dir.cwd().readFileAlloc(testing.io, try std.fmt.bufPrint(&buf, "examples/{s}.gnf", .{name}), testing.allocator, .unlimited);
+        defer testing.allocator.free(bytes);
+        var o = try open(bytes);
+        defer close(&o);
+        try sized(&o.model);
+        const saved = try layout.history.archiveBytes(&o.history, &o.model, testing.allocator);
+        defer testing.allocator.free(saved);
+        var again = try open(saved);
+        defer close(&again);
+        try sized(&again.model);
+    }
+}
+
+fn sized(m: *const layout.Model) !void {
+    var n: usize = 0;
+    for (m.panels.items) |p| if (p.construction) |*c| for (c.groups.list.items) |*g| {
+        n += try hasSize(g);
+    };
+    for (m.sketches.items) |it| for (it.sketch.groups.list.items) |*g| {
+        n += try hasSize(g);
+    };
+    try testing.expect(n > 0);
+}
+
+/// 1 for a rectangle or a round-rect, which has a width and a height.
+fn hasSize(g: anytype) !usize {
+    if (g.removed or !(std.mem.eql(u8, g.typeName(), "rect") or std.mem.eql(u8, g.typeName(), "round-rect"))) return 0;
+    try testing.expect(g.paramNamed("w") != null and g.paramNamed("h") != null);
+    return 1;
+}
