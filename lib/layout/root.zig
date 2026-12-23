@@ -79,6 +79,7 @@ pub const formulas_test = @import("formulas_test.zig");
 
 test {
     _ = formulas_test;
+    _ = @import("sketch_exprs.zig");
     _ = @import("glyph_fill_test.zig");
     @import("std").testing.refAllDecls(@This());
 }

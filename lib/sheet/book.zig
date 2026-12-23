@@ -2,13 +2,13 @@
 //! sheet's rows and columns (their IDs, the tracks of
 //! `LegendSheet.cells`) numbered for its grid, its kept ranges interned,
 //! and every cell with something in it placed. The `Book` over them is
-//! zliveval's reference provider: formulas name cells through it, read
+//! formulas' reference provider (`values.Provider`): formulas name cells through it, read
 //! their values and print their current addresses and names.
 //!
 //! Derived, never saved: made again whenever the sheets' shape changes
 //! (`Calc`). A formula keeps what its references name as `RefTarget`s
 //! (sheet, row ID, column ID; or a kept range's ID): `handleOf` turns one
-//! into zliveval's reference for this build, `targetOf` back. Ranges first
+//! into a reference (`values.Ref`) for this build, `targetOf` back. Ranges first
 //! named in a formula are kept in their sheet (`keep`).
 
 const std = @import("std");

@@ -1263,8 +1263,7 @@ pub fn registry() *gom.Registry {
 }
 
 /// A formula's reference in its text (`Cell.spans`): byte offset, length,
-/// its index in `Cell.targets`, how it was written (zliveval's
-/// `RefFlags`).
+/// its index in `Cell.targets`, how it was written (`values.RefFlags`).
 pub const RefSpan = struct { at: u32, len: u32, target: u32, flags: u8 };
 
 /// What a formula's reference names (`Cell.targets`): a cell, by its

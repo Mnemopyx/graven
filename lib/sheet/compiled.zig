@@ -56,6 +56,15 @@ const Compiled = struct {
     bases: []const values.Ref = &.{},
 };
 
+/// An expression's place among the compiled ones.
+pub const Code = union(enum) {
+    /// Not compiled yet.
+    none,
+    /// It never has one.
+    no_value,
+    id: castle.Library.Id,
+};
+
 /// A formula's value, and its array if it stands alone (texts and the
 /// array good until the next run).
 pub const Result = struct { value: values.Value, spill: ?values.Spilled = null };
@@ -125,15 +134,24 @@ pub const Formulas = struct {
 
     /// `p` run once and not kept, its references `pv`'s.
     pub fn once(s: *Formulas, p: *const formula.Parsed, pv: values.Provider) Allocator.Error!?Result {
+        var code: Code = .none;
+        return s.again(&code, p, pv);
+    }
+
+    /// `p` run, its references `pv`'s, its code kept in `code` for the
+    /// next time.
+    pub fn again(s: *Formulas, code: *Code, p: *const formula.Parsed, pv: values.Provider) Allocator.Error!?Result {
         const l = try open();
         defer close();
-        const id = l.add(&p.tree) catch |err| switch (err) {
-            error.OutOfMemory => return error.OutOfMemory,
-            error.NoValue => return null,
-            error.BadTree => unreachable,
-        };
-        try l.load();
-        return s.runIt(l, id, p.reads, p.bases, pv, .{});
+        if (code.* == .none) {
+            code.* = if (l.add(&p.tree)) |id| .{ .id = id } else |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                error.NoValue => .no_value,
+                error.BadTree => unreachable,
+            };
+            try l.load();
+        }
+        return if (code.* == .id) s.runIt(l, code.id, p.reads, p.bases, pv, .{}) else null;
     }
 
     fn runIt(s: *Formulas, l: *castle.Library, id: castle.Library.Id, reads: []const formula.Read, bases: []const values.Ref, pv: values.Provider, scope: Scope) Allocator.Error!?Result {
@@ -205,7 +223,6 @@ pub const Formulas = struct {
             },
         }
     }
-
 };
 
 /// What a formula's lookups ask while it runs.

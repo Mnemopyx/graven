@@ -688,7 +688,7 @@ pub fn loadBuilderSample() void {
     // ISO metric coarse sizes from the fasteners extension's file, as
     // the sheet "Mine".
     const mine = sheet_view.importFromExtension("fasteners", "sheets/iso-metric-coarse.csv", "Mine") orelse return;
-    // Sheet formulas (zliveval, recomputed as the cells they read change):
+    // Sheet formulas (recomputed as the cells they read change):
     // a cell, a range, and an error.
     const m = &doc.state.model;
     const formulas = [_][3][]const u8{

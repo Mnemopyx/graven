@@ -4624,6 +4624,7 @@ pub const Model = struct {
     pub const Error = Allocator.Error || error{ NoRoom, DuplicateDesignator, NoSuchPrototype, NoSuchTile, NoSuchTrack, NoSuchLayer, DuplicateTrack, PrototypeInUse, NoSuchRow, NoSuchItem, NoSuchStyle, BadSize, OffSheet, NotCompliant, ViewCycle, StyleLoop, BadValue, NoSuchObject, BadConstraint, BadJoin, NotFullyConstrained, NotEnclosed, SketchInUse, ReferenceInUse, ProcessInUse, MaterialInUse, NotOnACurve, Sealed, Conflict, FlowHasText } || sketch_.Error;
 
     pub fn init(gpa: Allocator) Model {
+        @import("sketch_exprs.zig").install();
         return .{ .arena = .init(gpa) };
     }
 
