@@ -677,6 +677,19 @@ pub fn skToggleLevel(vertical: bool) bool {
     return true;
 }
 
+/// With one segment selected, whether it is held level (or upright);
+/// null with anything else selected.
+pub fn skLevelOn(vertical: bool) ?bool {
+    const it = sketch_session.skItem() orelse return null;
+    const s = it.sketch;
+    const g = switch (skBoxPick(s) orelse return null) {
+        .curve => |g| g,
+        else => return null,
+    };
+    if (s.geometry.items[g].kind != .segment) return null;
+    return skLevelOf(s, g, vertical) != null;
+}
+
 /// Segment `g`'s horizontal (or vertical) constraint, if it has one.
 pub fn skLevelOf(s: *const skl.Sketch, g: skl.GeomId, vertical: bool) ?skl.ConstraintId {
     for (s.constraints.items, 0..) |c, i| {

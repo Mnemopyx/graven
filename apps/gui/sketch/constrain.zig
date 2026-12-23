@@ -407,6 +407,8 @@ pub fn skConstraintsFor(kind: SkKind, out: []skl.Constraint) usize {
 /// Adds the constraints `kind` makes from the selection; a dimension then
 /// opens for its value.
 pub fn skConstrain(kind: SkKind, area: dvui.Rect.Physical) void {
+    // H or V on one segment toggles (its key or its ribbon button).
+    if ((kind == .horizontal or kind == .vertical) and @import("place.zig").skToggleLevel(kind == .vertical)) return;
     var buf: [8]skl.Constraint = undefined;
     if (skConstraintsFor(kind, &buf) == 0) {
         app.tell("That constraint does not fit what is selected. ");
