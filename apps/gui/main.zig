@@ -4184,12 +4184,11 @@ fn selfContainedName() []const u8 {
 fn exportSelfContained(path: []const u8) void {
     const gpa = doc.state.gpa;
     const a = dvui.currentWindow().arena();
-    const bytes = layout.native.encode(gpa, &doc.state.model) catch {
+    var copy = layout.native.Copy.take(gpa, &doc.state.model) catch {
         tell("The part could not be exported. ");
         return;
     };
-    defer gpa.free(bytes);
-    var m = layout.native.decode(gpa, bytes) catch {
+    var m = copy.open() catch {
         tell("The part could not be exported. ");
         return;
     };

@@ -35,7 +35,7 @@ fn setterOf(gpa: std.mem.Allocator) !*layout.laid.Setter {
 }
 
 fn work(gpa: std.mem.Allocator, m: *const layout.model.Model, setter: *layout.laid.Setter) !placing.Work {
-    return .{ .gpa = gpa, .of = .{ .generation = 1, .revision = m.revision }, .doc = try layout.native.encode(gpa, m), .setter = setter.use(), .start = &.{} };
+    return .{ .gpa = gpa, .of = .{ .generation = 1, .revision = m.revision }, .doc = try .take(gpa, m), .setter = setter.use(), .start = &.{} };
 }
 
 /// Waits for what `lane` has under way.
@@ -108,9 +108,8 @@ test "a layout older than the document names nothing the document lacks" {
     defer setter.letGo();
     var m = try story(gpa, 30);
     defer m.deinit();
-    const bytes = try layout.native.encode(gpa, &m);
-    defer gpa.free(bytes);
-    const laid = try setter.lay(try layout.native.decode(gpa, bytes), &.{}, null);
+    var copy: layout.native.Copy = try .take(gpa, &m);
+    const laid = try setter.lay(try copy.open(), &.{}, null);
     defer laid.deinit();
     laid.show();
     var arena: std.heap.ArenaAllocator = .init(gpa);
@@ -147,9 +146,8 @@ test "renders of a layout still shown outlive a style's change" {
     defer m.deinit();
     const lay = struct {
         fn f(g: std.mem.Allocator, s: *layout.laid.Setter, x: *const layout.model.Model) !*layout.laid.Laid {
-            const bytes = try layout.native.encode(g, x);
-            defer g.free(bytes);
-            return s.lay(try layout.native.decode(g, bytes), &.{}, null);
+            var copy: layout.native.Copy = try .take(g, x);
+            return s.lay(try copy.open(), &.{}, null);
         }
     }.f;
     const first = try lay(gpa, setter, &m);
@@ -169,4 +167,48 @@ test "renders of a layout still shown outlive a style's change" {
     defer third.deinit();
     try testing.expectEqual(0, setter.labels.dropped.items.len);
     second.deinit();
+}
+
+test "a copy of the document is what writing it out and reading it back gives" {
+    const gpa = testing.allocator;
+    for ([_][]const u8{ "hp15c", "pc-keyboard", "hex-tiles", "eurorack" }) |n| {
+        errdefer std.debug.print("{s}\n", .{n});
+        const path = try std.fmt.allocPrint(gpa, "examples/{s}.gnf", .{n});
+        defer gpa.free(path);
+        const file = try std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .unlimited);
+        defer gpa.free(file);
+        var arena: std.heap.ArenaAllocator = .init(gpa);
+        defer arena.deinit();
+        var copy: layout.native.Copy = undefined;
+        const read = blk: {
+            // Gone before the copy is opened: they share nothing.
+            var r = try layout.native.archive.read(gpa, arena.allocator(), file);
+            defer r.model.deinit();
+            copy = try .take(gpa, &r.model);
+            errdefer copy.deinit();
+            const bytes = try layout.native.encode(gpa, &r.model);
+            defer gpa.free(bytes);
+            break :blk try layout.native.decode(gpa, bytes);
+        };
+        var want = read;
+        defer want.deinit();
+        var second = copy.again(gpa) catch |e| {
+            copy.deinit();
+            return e;
+        };
+        var first = copy.open() catch |e| {
+            second.deinit();
+            return e;
+        };
+        defer first.deinit();
+        var other = try second.open();
+        defer other.deinit();
+        const wanted = try layout.native.encode(gpa, &want);
+        defer gpa.free(wanted);
+        for ([_]*layout.model.Model{ &first, &other }) |m| {
+            const got = try layout.native.encode(gpa, m);
+            defer gpa.free(got);
+            try testing.expectEqualSlices(u8, wanted, got);
+        }
+    }
 }

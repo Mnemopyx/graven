@@ -41,6 +41,8 @@ pub const info: core.FormatInfo = .{
 
 pub const file = @import("file.zig");
 pub const archive = @import("archive.zig");
+/// The document copied in memory, as written and read (`copy.zig`).
+pub const Copy = @import("copy.zig").Copy;
 
 const std = @import("std");
 const measure = @import("graven_layout").model.measure;
@@ -345,7 +347,7 @@ pub fn checksum(bytes: []const u8) u32 {
 
 /// What a model read from a file needs before use: what files do not
 /// hold made again, older files' tables brought up to date.
-fn finishDecoded(m: *model.Model) Error!void {
+pub fn finishDecoded(m: *model.Model) Error!void {
     m.revision = 0;
     // What is not written (`_saved`) made again: sketches', arrays'
     // and panels' groups' member lists, from their members; sketch
@@ -408,7 +410,7 @@ fn finishDecoded(m: *model.Model) Error!void {
 // changes in the same way.
 
 /// Whether the model's field `fname` is a list of top-level objects.
-fn topList(comptime fname: []const u8) bool {
+pub fn topList(comptime fname: []const u8) bool {
     return comptime isList(@FieldType(model.Model, fname)) and !skipped(model.Model, fname) and !readOnly(model.Model, fname);
 }
 

@@ -68,15 +68,15 @@ fn post() !void {
         setter_of = .{ .generation = doc.doc_generation, .fonts = fonts };
         last_ns = 0;
     }
-    const encoded = try layout.native.encode(gpa, &doc.state.model);
+    var copy: layout.native.Copy = try .take(gpa, &doc.state.model);
     const start = gpa.dupe(layout.place.Handoff, if (doc.state.laid) |l| l.entries else &.{}) catch |err| {
-        gpa.free(encoded);
+        copy.deinit();
         return err;
     };
     posted = now();
     failed = false;
     // (The work is the lane's, whether or not it can be posted.)
-    _ = lane.?.post(.{ .gpa = gpa, .of = posted.?, .doc = encoded, .setter = setter.?.use(), .start = start }) catch |err| {
+    _ = lane.?.post(.{ .gpa = gpa, .of = posted.?, .doc = copy, .setter = setter.?.use(), .start = start }) catch |err| {
         failed = true;
         std.log.warn("canvas layout not posted: {s}", .{@errorName(err)});
     };

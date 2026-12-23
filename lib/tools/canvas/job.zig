@@ -101,19 +101,19 @@ pub const Plan = struct {
     box: canvas.Box,
 };
 
-/// The document as it was at a revision, written out once and only read
+/// The document as it was at a revision, copied once and only read
 /// after: every job from then on starts from it, so frames skipped never
 /// change what comes of a drag.
 pub const Base = struct {
     gpa: Allocator,
-    bytes: []u8,
+    doc: layout.native.Copy,
     rev: u64,
     uses: std.atomic.Value(u32) = .init(1),
 
     pub fn make(gpa: Allocator, m: *const canvas.Model, rev: u64) !*Base {
         const b = try gpa.create(Base);
         errdefer gpa.destroy(b);
-        b.* = .{ .gpa = gpa, .bytes = try layout.native.encode(gpa, m), .rev = rev };
+        b.* = .{ .gpa = gpa, .doc = try .take(gpa, m), .rev = rev };
         return b;
     }
 
@@ -124,7 +124,7 @@ pub const Base = struct {
 
     pub fn letGo(b: *Base) void {
         if (b.uses.fetchSub(1, .acq_rel) != 1) return;
-        b.gpa.free(b.bytes);
+        b.doc.deinit();
         b.gpa.destroy(b);
     }
 };
@@ -194,8 +194,9 @@ pub const Job = struct {
     }
 
     pub fn run(j: *Job, t: *jobs.Task) !Made {
-        try t.at("reading its copy of the document");
-        var out: Made = .{ .tool = j.tool, .final = j.final, .rev = j.base.rev, .doc = try layout.native.decode(j.base.gpa, j.base.bytes), .done = .init(j.base.gpa) };
+        try t.at("making its copy of the document");
+        var doc = try j.base.doc.again(j.base.gpa);
+        var out: Made = .{ .tool = j.tool, .final = j.final, .rev = j.base.rev, .doc = try doc.open(), .done = .init(j.base.gpa) };
         errdefer out.drop();
         try t.at("making it in a copy of the document");
         try make(j, &out, .{ .ctx = t, .asked = jobs.Task.hook });

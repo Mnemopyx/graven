@@ -2,8 +2,8 @@
 //! example to copy this is): every space and panel placed, threads followed
 //! from one to the next, and the checks on it (`layout.laid`).
 //!
-//! The GUI posts the document as it is (encoded, so the job works from its
-//! own copy) when it changed, and stays a part of a frame for the answer:
+//! The GUI posts a copy of the document as it is (`native.Copy`) when it
+//! changed, and stays a part of a frame for the answer:
 //! most layouts are that short, and show at once. A longer one comes to a
 //! later frame, what was laid out before standing meanwhile. What is posted
 //! while one runs waits, a later one replacing an earlier (the lane's
@@ -33,8 +33,8 @@ pub const Of = struct {
 pub const Work = struct {
     gpa: std.mem.Allocator,
     of: Of,
-    /// The document, encoded.
-    doc: []u8,
+    /// The document, its own copy; none once opened.
+    doc: ?layout.native.Copy,
     setter: *Setter,
     /// Where threads entered each parent when last laid out: a first guess.
     start: []Handoff,
@@ -66,8 +66,10 @@ pub const Work = struct {
 
     pub fn run(w: *Work, t: *jobs.Task) !Result {
         const from = t.host.now(t.host.io);
-        try t.at("reading its copy of the document");
-        var m = try layout.native.decode(w.gpa, w.doc);
+        try t.at("opening its copy of the document");
+        var doc = w.doc.?;
+        w.doc = null;
+        var m = try doc.open();
         begun(t) catch |err| {
             m.deinit();
             return err;
@@ -90,7 +92,7 @@ pub const Work = struct {
     }
 
     pub fn deinit(w: *Work) void {
-        w.gpa.free(w.doc);
+        if (w.doc) |*d| d.deinit();
         w.setter.letGo();
         w.gpa.free(w.start);
     }
