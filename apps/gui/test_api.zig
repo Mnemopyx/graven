@@ -143,6 +143,13 @@ pub const testing_api = struct {
     pub fn openSheetFromBrowser(i: usize) void {
         sheet_view.showSheetView(doc.state.model.sheets.items[i].id);
     }
+    /// The cell chosen in the sheet shown: grid row `row` (0 its titles),
+    /// column `col`.
+    pub fn chooseSheetCell(row: usize, col: usize) void {
+        doc.sheet_sel.row = row;
+        doc.sheet_sel.col = col;
+        doc.sheet_sel.anchor = null;
+    }
     /// How many views show sheet `i`.
     pub fn sheetViews(i: usize) usize {
         var buf: [docviews.max_views]u8 = undefined;

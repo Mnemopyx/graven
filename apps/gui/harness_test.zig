@@ -2379,7 +2379,9 @@ test "preview tabs: a context opened from the Browser takes the window's preview
     try std.testing.expectEqual(1, api.sheetViews(1));
     try std.testing.expect(api.isPreview(api.activeIndex()));
     // Work in it: kept. The first opened again is a new preview beside it.
+    // (Nothing goes in above row 1, the titles.)
     const second = api.activeIndex();
+    api.chooseSheetCell(1, 0);
     try r.press("sheet.cell.insert-rows");
     try r.frames(2);
     try std.testing.expect(!api.isPreview(second));

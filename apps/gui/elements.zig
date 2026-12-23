@@ -821,6 +821,7 @@ pub const all = [_]Element{
     .{ .id = "layer.drawn.ink", .kind = .toggle, .label = "Ink" },
     .{ .id = "layer.drawn.constraint-marks", .kind = .toggle, .label = "Constraint marks" },
     .{ .id = "layer.drawn.dimensions", .kind = .toggle, .label = "Dimensions" },
+    .{ .id = "layer.drawn.annotation-text", .kind = .toggle, .label = "Annotation text" },
     .{ .id = "layer.drawn.origin", .kind = .toggle, .label = "Origin, axes and box" },
     .{ .id = "layers.add-layer", .kind = .button, .label = "Add layer" },
     .{ .id = "material.colors", .kind = .value, .label = "Colors" },
