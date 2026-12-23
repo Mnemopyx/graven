@@ -2388,22 +2388,23 @@ test "preview tabs: a context opened from the Browser takes the window's preview
     try std.testing.expect(!api.isPreview(api.activeIndex()));
 }
 
-test "a sheet's number formulas run as Wasm, others by zliveval, together" {
+test "a sheet's formulas run as Wasm" {
     var r = try Run.start(@src());
     defer r.stop();
     // The new project's empty part, started with a worksheet.
     try r.key(.m, .none);
     try r.key(.w, .none);
     try r.frames(2);
-    const cells = [_][]const u8{ "12", "=2in", "=B2*B3 + 5 mm", "=IF(B2 > 10, B4/2, 0)", "=B2/0", "=B6 + 1", "=SUM(B2:B2)*2" };
+    const cells = [_][]const u8{ "12", "=2in", "=B2*B3 + 5 mm", "=IF(B2 > 10, B4/2, 0)", "=B2/0", "=B6 + 1", "=SUM(B2:B2)*2", "=IF(B2 = \"HELLO\", \"yes\", \"no\")", "=INDEX(B2:B4, 1)" };
     for (cells, 0..) |t, i| try api.setSheetCell(0, i, 1, t);
     try r.frames(2);
     var buf: [64]u8 = undefined;
-    // The error passed from cell to cell; SUM's by zliveval.
+    // The error passed from cell to cell.
     try std.testing.expectEqualStrings("#DIV/0!", api.formulaShown(0, 6, 1, &buf).?);
     try std.testing.expectEqualStrings("24", api.formulaShown(0, 7, 1, &buf).?);
+    try std.testing.expectEqualStrings("no", api.formulaShown(0, 8, 1, &buf).?);
     const before = api.formulasCompiled();
-    try std.testing.expectEqual(5, before.compiled);
+    try std.testing.expectEqual(8, before.compiled);
     // The number changed: what reads it follows.
     try api.setSheetCell(0, 0, 1, "8");
     try r.frames(2);
@@ -2411,11 +2412,14 @@ test "a sheet's number formulas run as Wasm, others by zliveval, together" {
     try std.testing.expectEqualStrings("16", api.formulaShown(0, 7, 1, &buf).?);
     const after = api.formulasCompiled();
     try std.testing.expect(after.ran > before.ran);
-    // A cell of text: the formulas reading it by zliveval.
+    // A cell of text.
     try api.setSheetCell(0, 0, 1, "hello");
     try r.frames(2);
     try std.testing.expectEqualStrings("#VALUE!", api.formulaShown(0, 3, 1, &buf).?);
-    try std.testing.expect(api.formulasCompiled().ran_elsewhere > after.ran_elsewhere);
+    try std.testing.expectEqualStrings("yes", api.formulaShown(0, 8, 1, &buf).?);
+    try std.testing.expectEqualStrings("hello", api.formulaShown(0, 9, 1, &buf).?);
+    // None left to zliveval.
+    try std.testing.expectEqual(0, api.formulasCompiled().ran_elsewhere);
 }
 
 test "tabs: a split's grip shows its options: swap sides, even out, stacked; a double-click on the divider evens it out" {

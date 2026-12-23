@@ -428,10 +428,10 @@ pub const Runtime = struct {
         };
         f.fault = null;
         // As Wasm where it is compiled, else its bytecode.
-        const wasm = r.compiled.run(f, r.calc.books.provider());
+        const wasm = try r.compiled.run(f, r.calc.books.provider());
         const sn = if (wasm == null) try r.snippetOf(c.self(), f) else null;
-        const v: ?calc_.Value = wasm orelse if (sn) |s| try s.run() else null;
-        const sp: ?live.Spilled = if (sn) |s| s.spill() else null;
+        const v: ?calc_.Value = if (wasm) |w| w.value else if (sn) |s| try s.run() else null;
+        const sp: ?live.Spilled = if (wasm) |w| w.spill else if (sn) |s| s.spill() else null;
         if (sameValue(f.value, v) and sameSpill(f.spill, sp)) return;
         f.value = try r.keep(v);
         f.spill = if (sp) |x| blk: {

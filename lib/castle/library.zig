@@ -30,7 +30,7 @@ pub const Library = struct {
 
     /// `run`: null while it is in no module, or when it could not be put
     /// in one.
-    const Entry = struct { code: []const u8, run: ?struct { module: u32, func: *anyopaque } = null };
+    const Entry = struct { code: []const u8, inputs: usize, run: ?struct { module: u32, func: *anyopaque } = null };
 
     /// Modules kept before all are made again as one: a formula typed
     /// makes a module of its own.
@@ -57,10 +57,14 @@ pub const Library = struct {
         defer scratch.deinit();
         const a = scratch.allocator();
         const code = try wasm.bodyBytes(a, try lower.formula(a, t));
-        if (l.seen.get(code)) |id| return id;
+        if (l.seen.get(code)) |id| {
+            const e = &l.entries.items[@intFromEnum(id)];
+            e.inputs = @max(e.inputs, t.inputs);
+            return id;
+        }
         const id: Id = @enumFromInt(l.entries.items.len);
         const kept = try l.arena.allocator().dupe(u8, code);
-        try l.entries.append(l.gpa, .{ .code = kept });
+        try l.entries.append(l.gpa, .{ .code = kept, .inputs = t.inputs });
         errdefer _ = l.entries.pop();
         try l.seen.put(l.gpa, kept, id);
         return id;
@@ -91,16 +95,11 @@ pub const Library = struct {
         for (new, l.ops.len..) |*e, i| e.run = if (l.engine.func(m, @intCast(i))) |f| .{ .module = at, .func = f } else null;
     }
 
-    /// Where formula `id`'s inputs go; null: it cannot run.
-    pub fn inputs(l: *const Library, id: Id) ?[*]Slot {
-        const r = l.entries.items[@intFromEnum(id)].run orelse return null;
-        return l.modules.items[r.module].slots + 1;
-    }
-
-    /// Formula `id` run on its inputs; null: it did not run.
-    pub fn call(l: *const Library, id: Id) ?Slot {
-        const r = l.entries.items[@intFromEnum(id)].run orelse return null;
-        const m = l.modules.items[r.module];
-        return if (l.engine.call(m, r.func)) m.slots[0] else null;
+    /// A run of formula `id` made ready: its inputs to be put at
+    /// `Frame.input(k)`. Null: it cannot run.
+    pub fn frame(l: *Library, id: Id, host: engine.Host) ?engine.Frame {
+        const e = l.entries.items[@intFromEnum(id)];
+        const r = e.run orelse return null;
+        return .{ .engine = l.engine, .module = &l.modules.items[r.module], .func = r.func, .host = host, .top = Slot.size * (e.inputs + 1) };
     }
 };

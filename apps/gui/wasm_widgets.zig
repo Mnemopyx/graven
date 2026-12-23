@@ -724,7 +724,7 @@ var app_natives = [_]c.NativeSymbol{
     sym("import_sheet", aImportSheet, "(iiiiii)i"),
 };
 
-/// Sheets' number formulas compiled by Castle (lib/castle) and run by the
+/// Sheets' formulas compiled by Castle (lib/castle) and run by the
 /// same WAMR, on the thread calling this (the window's).
 /// GRAVEN_CASTLE=0: every formula by zliveval, to compare.
 pub fn compileFormulas() void {

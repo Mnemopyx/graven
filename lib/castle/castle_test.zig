@@ -16,6 +16,7 @@ const none: castle.Engine = .{ .ctx = undefined, .vt = &.{
     }.f,
     .unload = undefined,
     .func = undefined,
+    .grow = undefined,
     .call = undefined,
 } };
 
@@ -27,7 +28,7 @@ test "formulas of the same shape share a function, others do not" {
     for (&ids, [_]f64{ 2, 2, 3 }) |*id, k| {
         var t: castle.Tree = .{};
         defer t.deinit(gpa);
-        const x = try t.add(gpa, .{ .input = 0 });
+        const x = try t.add(gpa, .{ .input = .{ .k = 0 } });
         const y = try t.add(gpa, .{ .num = k });
         t.root = try t.add(gpa, .{ .binary = .{ .op = .mul, .x = x, .y = y } });
         id.* = try l.add(&t);
@@ -35,7 +36,7 @@ test "formulas of the same shape share a function, others do not" {
     try std.testing.expectEqual(ids[0], ids[1]);
     try std.testing.expect(ids[0] != ids[2]);
     try l.load();
-    try std.testing.expectEqual(null, l.call(ids[0]));
+    try std.testing.expectEqual(null, l.frame(ids[0], undefined));
 }
 
 test "a length and an angle never add up" {
@@ -44,5 +45,10 @@ test "a length and an angle never add up" {
     defer t.deinit(gpa);
     const x = try t.add(gpa, .{ .len = 5 });
     const y = try t.add(gpa, .{ .ang = 5 });
-    try std.testing.expectError(error.TypeMismatch, t.add(gpa, .{ .binary = .{ .op = .add, .x = x, .y = y } }));
+    const z = try t.add(gpa, .{ .binary = .{ .op = .add, .x = x, .y = y } });
+    try std.testing.expectEqual(.invalid, t.typeOf(z));
+    // Nor does what is made of it, but an array holds it as an error.
+    try std.testing.expectEqual(.invalid, t.typeOf(try t.add(gpa, .{ .unary = .{ .op = .neg, .x = z } })));
+    const r = try t.add(gpa, .{ .range = 0 });
+    try std.testing.expectEqual(.array, t.typeOf(try t.add(gpa, .{ .binary = .{ .op = .mul, .x = r, .y = z } })));
 }

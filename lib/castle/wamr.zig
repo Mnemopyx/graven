@@ -4,6 +4,7 @@ const std = @import("std");
 const c = @import("wamr");
 const castle = @import("graven_castle");
 const Engine = castle.Engine;
+const Frame = castle.Frame;
 
 /// Starts WAMR if it has not been (it is the program's, shared with
 /// whatever else runs Wasm): false when it cannot.
@@ -26,7 +27,7 @@ pub const Runner = struct {
     const stack = 16 * 1024;
 
     pub fn engine(r: *Runner) Engine {
-        return .{ .ctx = r, .vt = &.{ .here = here, .load = load, .unload = unload, .func = func, .call = call } };
+        return .{ .ctx = r, .vt = &.{ .here = here, .load = load, .unload = unload, .func = func, .grow = grow, .call = call } };
     }
 
     /// Made for the thread calling it.
@@ -61,8 +62,24 @@ pub const Runner = struct {
             return drop(l);
         };
         l.env = c.wasm_runtime_create_exec_env(l.inst, stack) orelse return drop(l);
-        const mem = c.wasm_runtime_addr_app_to_native(l.inst, 0) orelse return drop(l);
-        return .{ .handle = l, .slots = @ptrCast(@alignCast(mem)) };
+        return .{ .handle = l, .mem = memory(l) orelse return drop(l) };
+    }
+
+    fn memory(l: *const Loaded) ?[]align(8) u8 {
+        const m = c.wasm_runtime_get_default_memory(l.inst) orelse return null;
+        const p: [*]align(8) u8 = @ptrCast(@alignCast(c.wasm_memory_get_base_address(m) orelse return null));
+        return p[0..@intCast(c.wasm_memory_get_cur_page_count(m) * page)];
+    }
+
+    const page = 64 * 1024;
+
+    fn grow(_: *anyopaque, m: *Engine.Module, size: usize) bool {
+        const l: *Loaded = @ptrCast(@alignCast(m.handle));
+        // At least doubled: a range's texts are put in one by one.
+        const want = std.mem.alignForward(usize, @max(size, 2 * m.mem.len), page);
+        if (!c.wasm_runtime_enlarge_memory(l.inst, (want - m.mem.len) / page)) return false;
+        m.mem = memory(l) orelse return false;
+        return m.mem.len >= size;
     }
 
     fn drop(l: *Loaded) ?Engine.Module {
@@ -85,8 +102,11 @@ pub const Runner = struct {
         return @ptrCast(c.wasm_runtime_lookup_function(l.inst, name));
     }
 
-    fn call(_: *anyopaque, m: Engine.Module, f: *anyopaque) bool {
-        const l: *Loaded = @ptrCast(@alignCast(m.handle));
+    fn call(_: *anyopaque, f: *anyopaque, frame: *Frame) bool {
+        const l: *Loaded = @ptrCast(@alignCast(frame.module.handle));
+        const before = running;
+        running = frame;
+        defer running = before;
         if (c.wasm_runtime_call_wasm(l.env, @ptrCast(f), 0, null)) return true;
         const why = if (c.wasm_runtime_get_exception(l.inst)) |x| std.mem.span(x) else "?";
         // An extension running now changed a sheet: WAMR runs one
@@ -97,13 +117,60 @@ pub const Runner = struct {
     }
 };
 
+/// The run the host's functions are called from.
+threadlocal var running: *Frame = undefined;
+
 /// The functions Castle imports (`ir.Import`).
-var natives = [_]c.NativeSymbol{
-    .{ .symbol = "pow", .func_ptr = @constCast(@as(*const anyopaque, @ptrCast(&pow))), .signature = "(FF)F", .attachment = null },
+var natives = blk: {
+    const all = std.enums.values(castle.ir.Import);
+    var out: [all.len]c.NativeSymbol = undefined;
+    for (all, &out) |i, *n| n.* = .{
+        .symbol = @tagName(i),
+        .func_ptr = @constCast(@as(*const anyopaque, @ptrCast(&native(i).f))),
+        .signature = switch (i.type()) {
+            .host1 => "(F)F",
+            .host2 => "(FF)F",
+            .number => "(F)",
+            .grow => "(i)i",
+            .lookup => "(iiiiFiF)",
+            else => unreachable,
+        },
+        .attachment = null,
+    };
+    break :blk out;
 };
 
-fn pow(_: c.wasm_exec_env_t, args: [*]u64) callconv(.c) void {
-    const x: f64 = @bitCast(args[0]);
-    const y: f64 = @bitCast(args[1]);
-    args[0] = @bitCast(std.math.pow(f64, x, y));
+fn native(comptime i: castle.ir.Import) type {
+    return struct {
+        fn f(env: c.wasm_exec_env_t, args: [*]u64) callconv(.c) void {
+            const ok = switch (comptime i.type()) {
+                .host1 => give(args, castle.host.math1(i, float(args[0]))),
+                .host2 => give(args, castle.host.math2(i, float(args[0]), float(args[1]))),
+                .number => {
+                    castle.host.number(running, float(args[0]));
+                    return;
+                },
+                .grow => if (running.room(@as(u32, @bitCast(int(args[0]))))) |at| blk: {
+                    args[0] = at;
+                    break :blk true;
+                } else false,
+                .lookup => castle.host.lookup(running, @enumFromInt(int(args[0])), int(args[1]), int(args[2]), slot(args[3..5]), slot(args[5..7])),
+                else => comptime unreachable,
+            };
+            if (!ok) c.wasm_runtime_set_exception(c.wasm_runtime_get_module_inst(env), "no memory");
+        }
+        fn give(args: [*]u64, x: f64) bool {
+            args[0] = @bitCast(x);
+            return true;
+        }
+        fn float(x: u64) f64 {
+            return @bitCast(x);
+        }
+        fn int(x: u64) i32 {
+            return @bitCast(@as(u32, @truncate(x)));
+        }
+        fn slot(x: *const [2]u64) castle.Slot {
+            return .{ .n = .{ .x = float(x[1]) }, .tag = @enumFromInt(int(x[0])) };
+        }
+    };
 }
