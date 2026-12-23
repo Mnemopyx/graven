@@ -68,16 +68,17 @@ pub fn operations(a: Allocator) Allocator.Error![op_count]ir.Func {
     return out;
 }
 
-/// Formula `t`'s code, made in `a`.
+/// Formula `t`'s code (a finished tree), made in `a`.
 pub fn formula(a: Allocator, t: *const Tree) Allocator.Error!ir.Body {
     var f: Formula = .{ .m = .{ .a = a }, .t = t };
     const m = f.m;
     var code: List = .empty;
-    if (t.typeOf(t.root) == .array) {
-        try f.array(&code, t.root);
+    const root = t.root.?;
+    if (t.typeOf(root) == .array) {
+        try f.array(&code, root);
     } else {
         const p = try f.takePair();
-        try f.value(&code, t.root, p);
+        try f.value(&code, root, p);
         try f.storePair(&code, null, p);
     }
     return .{ .type = .formula, .locals = f.locals.items, .code = try m.list(code.items) };
@@ -220,18 +221,20 @@ const Formula = struct {
                 try f.value(&y, s.b, to);
                 try f.choose(out, to, to, x.items, y.items);
             },
-            .reduce => |r| try f.reduce(out, r.op, f.t.lists.items[r.start..][0..r.len], to),
+            .reduce => |r| try f.reduce(out, r.op, f.t.items(r), to),
             .lookup => |l| {
                 try f.value(out, l.a, to);
-                const c = if (l.n == 3) try f.takePair() else to;
-                if (l.n == 3) try f.value(out, l.c, c);
+                const c = if (l.c != null) try f.takePair() else to;
+                if (l.c) |x| try f.value(out, x, c);
+                // The arguments written, the base among them.
+                const written: i32 = if (l.kind == .indirect) 1 else if (l.c == null) 2 else 3;
                 try out.append(a, try m.call(.{ .import = .lookup }, &.{
-                    try m.int(@intFromEnum(l.kind)), try m.int(if (l.base) |b| @intCast(b) else -1), try m.int(l.n),
+                    try m.int(@intFromEnum(l.kind)), try m.int(if (l.base) |b| @intCast(b) else -1), try m.int(written),
                     try m.get(to.tag),               try m.get(to.num),                               try m.get(c.tag),
                     try m.get(c.num),
                 }));
                 try f.loadPair(out, to, null, 0);
-                if (l.n == 3) try f.givePair(c);
+                if (l.c != null) try f.givePair(c);
             },
         }
     }

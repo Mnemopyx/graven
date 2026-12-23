@@ -1,8 +1,37 @@
-//! A formula's typed tree: what it means, whatever syntax it came from.
-//! Its maker adds operands before what uses them; each node's type is
-//! worked out as it is added. An operation on kinds that never go together
-//! (a length plus an angle) is `invalid`: `#VALUE!` where it stands, and a
-//! formula that is one itself has no value.
+//! Castle's typed tree: what an expression means, whatever syntax it came
+//! from. This is Castle's public interface for front ends (Mnemopyx,
+//! 2026-12-22: "the internal AST is now a public API"): a parser makes one
+//! with `Tree.add` and gives it to `Library.add`. What Castle makes of it
+//! (the IR, the Wasm) is its own and may change at any time. The tree
+//! itself may change until 1.0; from then on node kinds may be added, and
+//! those there are keep their meaning.
+//!
+//!     var t: castle.Tree = .{};
+//!     defer t.deinit(gpa);
+//!     const x = try t.add(gpa, .{ .input = .{ .k = 0 } });
+//!     const two = try t.add(gpa, .{ .num = 2 });
+//!     try t.finish(try t.add(gpa, .{ .binary = .{ .op = .mul, .x = x, .y = two } }));
+//!     const id = try library.add(&t);
+//!
+//! The rules, checked as nodes are added (`error.BadTree`):
+//!   - operands are added before what uses them, each used once: a tree,
+//!     not a graph;
+//!   - `cells` stands only as a reduction's item, and a reduction has at
+//!     least one;
+//!   - OFFSET has two operands, INDIRECT one, INDEX either.
+//! A tree has at most `max_nodes` nodes, `max_depth` deep, and
+//! `max_inputs` inputs (`error.TooLarge`).
+//!
+//! Each node's type is Castle's to work out (`Tree.typeOf`), never the
+//! caller's to say, but for an input's. An operation on kinds that never
+//! go together (a length plus an angle) is no error of the tree: it is
+//! `invalid`, `#VALUE!` where it stands, and an expression that is one
+//! itself has no value (`error.NoValue` from `Library.add`).
+//!
+//! What the tree reads is the host's: inputs are numbers (`input`,
+//! `range`, `cells`: 0, 1, 2 …) the host gives values to before a run, and
+//! a lookup's `base` a number the host is asked about during one
+//! (`Host`). The tree knows nothing of sheets, names or text.
 //!
 //! An operation on an array (a range, or an operation on one) works
 //! element by element, and is an array itself: rows and columns pair up by
@@ -12,7 +41,19 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
+/// A node's place in its tree. Good only in the tree that gave it.
 pub const NodeId = enum(u32) { _ };
+
+pub const max_nodes = 1 << 16;
+pub const max_depth = 2000;
+pub const max_inputs = @import("engine.zig").Slot.max_inputs;
+
+pub const Error = Allocator.Error || error{
+    /// Against the tree's rules (above).
+    BadTree,
+    /// Past `max_nodes`, `max_depth` or `max_inputs`.
+    TooLarge,
+};
 
 /// `any`: known only when it runs (a cell).
 pub const Type = enum { num, len, ang, bool, text, any, array, invalid };
@@ -34,7 +75,8 @@ pub const Node = union(enum) {
     ang: f64,
     bool: bool,
     /// The host's input `k`: a cell it reads, or a text written in the
-    /// formula. `type`: what is known of it.
+    /// formula. `type`: what is known of it; one given a kind must be
+    /// that kind each run, never an error (`any`: it may be anything).
     input: struct { k: u32, type: Type = .any },
     /// Input `k`, a range: every cell of it, row by row.
     range: u32,
@@ -48,39 +90,125 @@ pub const Node = union(enum) {
     /// Over `lists[start..][0..len]`.
     reduce: struct { op: Reduce, start: u32, len: u32 },
     /// `INDEX(base, a, c)`, `OFFSET(base, a, c)`, `INDIRECT(a)`: `base` the
-    /// host's number for a range or cell, `n` the arguments written.
-    lookup: struct { kind: Lookup, base: ?u32, a: NodeId, c: NodeId, n: u8 },
+    /// host's number for a range or cell (null: something else was
+    /// written there, `#REF!`). `c` null: not written.
+    lookup: struct { kind: Lookup, base: ?u32 = null, a: NodeId, c: ?NodeId = null },
 };
 
 pub const Tree = struct {
-    nodes: std.MultiArrayList(struct { node: Node, type: Type }) = .empty,
+    /// Read them with `at`, `typeOf` and `items`; only `add` and `finish`
+    /// change them.
+    nodes: std.MultiArrayList(struct { node: Node, type: Type, depth: u16, used: bool = false }) = .empty,
     lists: std.ArrayList(NodeId) = .empty,
-    root: NodeId = undefined,
-    /// How many inputs the host gives.
+    /// The whole expression (`finish`).
+    root: ?NodeId = null,
+    /// How many inputs the host gives: one more than the highest named.
     inputs: u32 = 0,
 
     pub fn deinit(t: *Tree, gpa: Allocator) void {
         t.nodes.deinit(gpa);
         t.lists.deinit(gpa);
+        t.* = undefined;
+    }
+
+    /// A copy, its memory no more than it needs.
+    pub fn clone(t: *const Tree, gpa: Allocator) Allocator.Error!Tree {
+        var nodes = try t.nodes.clone(gpa);
+        errdefer nodes.deinit(gpa);
+        return .{ .nodes = nodes, .lists = try t.lists.clone(gpa), .root = t.root, .inputs = t.inputs };
     }
 
     pub fn at(t: *const Tree, n: NodeId) Node {
         return t.nodes.items(.node)[@intFromEnum(n)];
     }
 
+    /// What is known of node `n`'s value before it runs.
     pub fn typeOf(t: *const Tree, n: NodeId) Type {
         return t.nodes.items(.type)[@intFromEnum(n)];
     }
 
-    pub fn add(t: *Tree, gpa: Allocator, n: Node) Allocator.Error!NodeId {
-        try t.nodes.append(gpa, .{ .node = n, .type = t.infer(n) });
-        return @enumFromInt(t.nodes.len - 1);
+    /// The items of reduction `r` (a node's `reduce`).
+    pub fn items(t: *const Tree, r: @FieldType(Node, "reduce")) []const NodeId {
+        return t.lists.items[r.start..][0..r.len];
     }
 
-    pub fn reduce(t: *Tree, gpa: Allocator, op: Reduce, items: []const NodeId) Allocator.Error!NodeId {
+    /// Adds node `n`, its operands added before. Not a reduction: `reduce`.
+    pub fn add(t: *Tree, gpa: Allocator, n: Node) Error!NodeId {
+        switch (n) {
+            .reduce => return error.BadTree,
+            .lookup => |l| if (l.kind != .index and (l.c == null) != (l.kind == .indirect)) return error.BadTree,
+            else => {},
+        }
+        return t.addNode(gpa, n);
+    }
+
+    pub fn reduce(t: *Tree, gpa: Allocator, op: Reduce, of: []const NodeId) Error!NodeId {
+        if (of.len == 0) return error.BadTree;
         const start: u32 = @intCast(t.lists.items.len);
-        try t.lists.appendSlice(gpa, items);
-        return t.add(gpa, .{ .reduce = .{ .op = op, .start = start, .len = @intCast(items.len) } });
+        try t.lists.appendSlice(gpa, of);
+        errdefer t.lists.shrinkRetainingCapacity(start);
+        return t.addNode(gpa, .{ .reduce = .{ .op = op, .start = start, .len = @intCast(of.len) } });
+    }
+
+    /// `root` is the whole expression. Nodes that are no part of it (an
+    /// argument parsed, then not wanted) are left alone.
+    pub fn finish(t: *Tree, root: NodeId) Error!void {
+        if (t.root != null or @intFromEnum(root) >= t.nodes.len or t.at(root) == .cells) return error.BadTree;
+        if (t.nodes.items(.used)[@intFromEnum(root)]) return error.BadTree;
+        t.root = root;
+    }
+
+    fn addNode(t: *Tree, gpa: Allocator, n: Node) Error!NodeId {
+        if (t.root != null) return error.BadTree;
+        if (t.nodes.len >= max_nodes) return error.TooLarge;
+        var buf: [3]NodeId = undefined;
+        const of: []const NodeId = switch (n) {
+            .num, .len, .ang, .bool, .input, .range, .cells => &.{},
+            .unary => |u| blk: {
+                buf[0] = u.x;
+                break :blk buf[0..1];
+            },
+            .binary => |b| blk: {
+                buf[0..2].* = .{ b.x, b.y };
+                break :blk buf[0..2];
+            },
+            .select => |s| blk: {
+                buf = .{ s.c, s.a, s.b };
+                break :blk &buf;
+            },
+            .reduce => |r| t.items(r),
+            .lookup => |l| blk: {
+                buf[0..2].* = .{ l.a, l.c orelse l.a };
+                break :blk buf[0..if (l.c == null) 1 else 2];
+            },
+        };
+        const input: ?u32 = switch (n) {
+            .input => |i| i.k,
+            .range, .cells => |k| k,
+            else => null,
+        };
+        if (input) |k| if (k >= max_inputs) return error.TooLarge;
+        var depth: u16 = 0;
+        for (of, 0..) |x, i| {
+            if (@intFromEnum(x) >= t.nodes.len or t.nodes.items(.used)[@intFromEnum(x)]) return error.BadTree;
+            if (n != .reduce and t.at(x) == .cells) return error.BadTree;
+            // Named twice by this node.
+            if (n != .reduce) for (of[0..i]) |y| if (x == y) return error.BadTree;
+            depth = @max(depth, t.nodes.items(.depth)[@intFromEnum(x)]);
+        }
+        if (depth >= max_depth) return error.TooLarge;
+        try t.nodes.append(gpa, .{ .node = n, .type = t.infer(n), .depth = depth + 1 });
+        errdefer _ = t.nodes.pop();
+        const used = t.nodes.items(.used);
+        for (of, 0..) |x, i| {
+            if (used[@intFromEnum(x)]) {
+                for (of[0..i]) |y| used[@intFromEnum(y)] = false;
+                return error.BadTree;
+            }
+            used[@intFromEnum(x)] = true;
+        }
+        if (input) |k| t.inputs = @max(t.inputs, k + 1);
+        return @enumFromInt(t.nodes.len - 1);
     }
 
     fn infer(t: *const Tree, n: Node) Type {
@@ -103,7 +231,7 @@ pub const Tree = struct {
                 return known(binaryType(b.op, x, y), isArithmetic(b.op), x, y);
             },
             .select => |s| return selectType(t.typeOf(s.c), t.typeOf(s.a), t.typeOf(s.b)),
-            .reduce => |r| return reduceType(r.op, t, t.lists.items[r.start..][0..r.len]),
+            .reduce => |r| return reduceType(r.op, t, t.items(r)),
         }
     }
 };
@@ -167,11 +295,11 @@ fn selectType(c: Type, a: Type, b: Type) Type {
     return .any;
 }
 
-fn reduceType(op: Reduce, t: *const Tree, items: []const NodeId) Type {
+fn reduceType(op: Reduce, t: *const Tree, of: []const NodeId) Type {
     var unit: ?Type = null;
     var any = false;
     var bad = false;
-    for (items) |i| switch (t.typeOf(i)) {
+    for (of) |i| switch (t.typeOf(i)) {
         .invalid => bad = true,
         .any, .array => any = true,
         .text, .bool, .num => {},

@@ -19,6 +19,7 @@ const space_list = @import("space_list.zig");
 const model = @import("model.zig");
 const calc_ = @import("graven_sheet").calc;
 pub const compiled_ = @import("graven_sheet").compiled;
+const Parsed = @import("graven_sheet").formula.Parsed;
 const live = @import("zparades").zliveval;
 
 pub const Obj = gom.Obj;
@@ -81,11 +82,10 @@ pub const Runtime = struct {
     /// Every formula object taken in, with the document's subscription
     /// to its result.
     formulas: std.AutoArrayHashMapUnmanaged(Obj, Sub) = .empty,
-    /// Each formula's bytecode set up to run on its own, made from its
-    /// code as it was then (made again when that changes).
-    snippets: std.AutoHashMapUnmanaged(Obj, struct { code: []const u8, s: *calc_.Snippet }) = .empty,
-    /// The formulas compiled to Wasm (Castle; `snippets` runs the rest).
-    compiled: compiled_.Formulas,
+    /// Formulas set up to be run by zliveval, those not run as Wasm
+    /// (`Calc.compiled`), each made from its tree as it was then (made
+    /// again when that changes).
+    snippets: std.AutoHashMapUnmanaged(Obj, struct { of: *const Parsed, s: *calc_.Snippet }) = .empty,
     /// Formulas whose step ran in the last sync.
     formulas_ran: usize = 0,
     /// Formulas on a loop of reads (found at each sync): no value.
@@ -104,7 +104,7 @@ pub const Runtime = struct {
     /// move afterwards).
     pub fn make(al: Allocator, calc: *calc_.Calc) Allocator.Error!*Runtime {
         const r = try al.create(Runtime);
-        r.* = .{ .txns = .{ .r = space_list.registry(), .al = al }, .rt = undefined, .calc = calc, .al = al, .compiled = .{ .al = al } };
+        r.* = .{ .txns = .{ .r = space_list.registry(), .al = al }, .rt = undefined, .calc = calc, .al = al };
         r.rt = .{ .r = space_list.registry(), .al = al, .txns = &r.txns };
         try r.rt.attach();
         r.rt.register(SheetObj) catch |e| return oom(e);
@@ -116,9 +116,8 @@ pub const Runtime = struct {
             .writes = .{"values"},
             .run = step,
         }) catch |e| return oom(e);
-        // One node per formula (Mnemopyx, 2026-12-20: snippets of zliveval
-        // bytecode, one per formula, in a lightweight context, tied into
-        // the reactive system).
+        // One node per formula (Mnemopyx, 2026-12-20: each run in a
+        // lightweight context, tied into the reactive system).
         r.rt.register(Formula) catch |e| return oom(e);
         _ = r.rt.step(.{
             .name = "formula.value",
@@ -303,7 +302,7 @@ pub const Runtime = struct {
     }
 
     /// The formulas as the sheets hold them now, one transaction: each
-    /// taken in once, its `inputs` set from its code and the sheets it
+    /// taken in once, its `inputs` set from its tree and the sheets it
     /// names, its `reads` from the formulas it reads; formulas no longer
     /// in any cell let go. Its end runs the formulas' steps that must, in
     /// the order their reads give.
@@ -333,10 +332,10 @@ pub const Runtime = struct {
                     const sub = r.rt.subscribe(obj, Formula, "result") catch |err| return oom(err);
                     try r.formulas.put(r.al, obj, sub);
                 }
-                // What it reads outside formulas: its code and the cells
+                // What it reads outside formulas: its tree and the cells
                 // of the sheets it names (their fingerprints).
                 var h = std.hash.Wyhash.init(0xf0);
-                h.update(std.mem.asBytes(&@intFromPtr(f.code.ptr)));
+                h.update(std.mem.asBytes(&@as(usize, if (f.parsed) |x| @intFromPtr(x) else 0)));
                 for (f.targets) |tg| {
                     for (sheets, 0..) |o, oi| if (o.id == tg.sheet_id) {
                         const op = space_list.S.partAs(space_list.registry(), SheetObj, r.objects.items[oi]).?;
@@ -352,7 +351,7 @@ pub const Runtime = struct {
                 }
             }
         }
-        try r.compiled.take(r.calc, all.items);
+        try r.calc.compiled.take(r.calc, all.items);
         try r.findLoops();
         // Formulas gone from the sheets (edited, cleared): let go.
         var k: usize = 0;
@@ -365,7 +364,7 @@ pub const Runtime = struct {
             r.rt.unsubscribe(r.formulas.values()[k]);
             r.formulas.swapRemoveAt(k);
             if (r.snippets.fetchRemove(obj)) |kv| kv.value.s.deinit();
-            if (reg.partAs(Formula, obj)) |f| r.compiled.forget(f);
+            if (reg.partAs(Formula, obj)) |f| r.calc.compiled.forget(f);
             try r.txns.destroy(obj);
         }
         r.txns.end();
@@ -427,8 +426,8 @@ pub const Runtime = struct {
             };
         };
         f.fault = null;
-        // As Wasm where it is compiled, else its bytecode.
-        const wasm = try r.compiled.run(f, r.calc.books.provider());
+        // As Wasm where there is an engine, else by zliveval.
+        const wasm = try r.calc.compiled.run(f, r.calc.books.provider(), .{});
         const sn = if (wasm == null) try r.snippetOf(c.self(), f) else null;
         const v: ?calc_.Value = if (wasm) |w| w.value else if (sn) |s| try s.run() else null;
         const sp: ?live.Spilled = if (wasm) |w| w.spill else if (sn) |s| s.spill() else null;
@@ -522,12 +521,12 @@ pub const Runtime = struct {
 
     fn snippetOf(r: *Runtime, obj: Obj, f: *const Formula) Allocator.Error!?*calc_.Snippet {
         if (r.snippets.get(obj)) |x| {
-            if (x.code.ptr == f.code.ptr and x.code.len == f.code.len) return x.s;
+            if (x.of == f.parsed) return x.s;
             x.s.deinit();
             _ = r.snippets.remove(obj);
         }
         const s = try r.calc.snippetFor(r.al, f) orelse return null;
-        try r.snippets.put(r.al, obj, .{ .code = f.code, .s = s });
+        try r.snippets.put(r.al, obj, .{ .of = f.parsed.?, .s = s });
         return s;
     }
 

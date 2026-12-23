@@ -14,6 +14,7 @@ const Model = layout.model.Model;
 const compiled = sheet.compiled;
 const Value = sheet.calc.Value;
 const live = sheet.compiled.live;
+const Bridge = @import("zliveval_parse.zig").Bridge;
 
 var mode: c.RunningMode = c.Mode_Interp;
 
@@ -257,10 +258,10 @@ fn compare(d: Doc, t: *Tally) !void {
     const calc = d.m.sheetCalc().?;
     const rt = d.m.sheet_react.?;
     // Not counted: only the model's own runs are.
-    const ran = .{ rt.compiled.ran, rt.compiled.ran_elsewhere };
+    const ran = .{ rt.calc.compiled.ran, rt.calc.compiled.ran_elsewhere };
     defer {
-        rt.compiled.ran = ran[0];
-        rt.compiled.ran_elsewhere = ran[1];
+        rt.calc.compiled.ran = ran[0];
+        rt.calc.compiled.ran_elsewhere = ran[1];
     }
     // Not the sheet's rows: arrays past the last one make it longer.
     for (0..d.n) |i| {
@@ -269,7 +270,7 @@ fn compare(d: Doc, t: *Tally) !void {
         defer if (s) |x| x.deinit();
         const want = if (s) |x| try x.run() else null;
         const want_array = if (s) |x| x.spill() else null;
-        const run = try rt.compiled.run(f, calc.books.provider());
+        const run = try rt.calc.compiled.run(f, calc.books.provider(), .{});
         const got = if (run) |x| x.value else f.value;
         const got_array = if (run) |x| x.spill else want_array;
         const held = if (f.value) |v| v.number() else null;
@@ -290,6 +291,74 @@ fn compare(d: Doc, t: *Tally) !void {
             if (t.different <= 10) std.debug.print("DIFFERENT {s}\n  Castle {any}\n  zliveval {any}\n", .{ f.source, got, want });
         }
     }
+}
+
+/// `texts` (formulas of sheet `d.f`) read by Graven's parser and by
+/// zliveval's: the same tree, references, unit and mistakes. How many
+/// were not.
+fn compareParsers(d: Doc, texts: []const []const u8) !usize {
+    const books = d.m.sheetCalc().?.books;
+    books.setCurrent(@intCast(d.f));
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    var different: usize = 0;
+    var mistakes: usize = 0;
+    for (texts) |t| for ([_]bool{ false, true }) |names| {
+        _ = arena.reset(.retain_capacity);
+        const a = arena.allocator();
+        const pv = books.provider();
+        const want = Bridge.parse(a, t, pv, names);
+        const got = sheet.formula.parse(a, t, .{ .provider = pv, .unit = sheet.calc.litUnit, .names = names });
+        const ok = if (want) |w| (if (got) |g| Bridge.same(&w, w.tree.root.?, &g, g.tree.root.?) and std.meta.eql(w.unit, g.unit) else |_| false) else |we| (if (got) |_| false else |ge| we == ge);
+        mistakes += @intFromBool(std.meta.isError(want));
+        if (ok) continue;
+        different += 1;
+        if (different <= 10) std.debug.print("READ DIFFERENTLY {s}\n  Graven {any}\n  zliveval {any}\n", .{ t, if (got) |_| @as(?anyerror, null) else |e| e, if (want) |_| @as(?anyerror, null) else |e| e });
+    };
+    std.debug.print("read by both parsers: {d} texts, {d} of them mistakes, {d} read differently\n", .{ 2 * texts.len, mistakes, different });
+    return different;
+}
+
+/// `texts`, each with a small mistake made in it (or not: some still
+/// read).
+fn broken(a: std.mem.Allocator, r: std.Random, texts: []const []const u8) ![]const []const u8 {
+    const bits = [_][]const u8{ "(", ")", ",", "\"", " ", "=", "<", "-", "+", "^", ".", "e", "$", "n", "u", "em", "_", "in", "°", ":", "1", "A1", "In.B2", "#", "TRUE", "MAX(", "if (", ";", "\t", "Z99999", "Nowhere.B2" };
+    const out = try a.alloc([]const u8, texts.len);
+    for (texts, out) |t, *o| {
+        const at = r.uintAtMost(usize, t.len);
+        const drop = r.uintAtMost(usize, @min(2, t.len - at));
+        const bit = bits[r.uintLessThan(usize, bits.len)];
+        o.* = try std.mem.concat(a, u8, &.{ t[0..at], bit, t[at + drop ..] });
+    }
+    return out;
+}
+
+/// Bindings' formulas (`n`, `u`, `em`), as Wasm and by zliveval, with
+/// their names given and not. How many differ.
+fn bindings(d: Doc) !usize {
+    const calc = d.m.sheetCalc().?;
+    const al = d.m.arena.allocator();
+    const texts = [_][]const u8{ "=n * 2 + 1", "=u", "=2 * u - 0.5 mm", "=IF(n > 3, u, em)", "=em * In.B3", "=SUM(In.B2:B6) + n", "=n", "=MAX(u, em, 3 mm)", "=u + 30°", "=5 mm" };
+    var fs: [texts.len]*sheet.model.Formula = undefined;
+    for (texts, &fs) |t, *f| f.* = (try sheet.model.Formula.make(al, t)).get(sheet.model.registry()).?;
+    try calc.bind(&fs, al);
+    const scopes = [_]compiled.Scope{ .{}, .{ .n = 1, .u = 19.05, .em = 4 }, .{ .n = 7, .u = -2, .em = 0 }, .{ .u = 1e308 }, .{ .n = 4 } };
+    var different: usize = 0;
+    var ran: usize = 0;
+    for (0..texts.len) |k| for (scopes) |s| {
+        const from = calc.compiled.ran;
+        const got = calc.boundIn(k, s);
+        ran += calc.compiled.ran - from;
+        const lib = compiled.library;
+        compiled.library = null;
+        defer compiled.library = lib;
+        const want = calc.boundIn(k, s);
+        if (same(got, want)) continue;
+        different += 1;
+        std.debug.print("BINDING DIFFERENT {s} {any}\n  Castle {any}\n  zliveval {any}\n", .{ texts[k], s, got, want });
+    };
+    std.debug.print("bindings: {d} values, {d} run as Wasm, {d} different\n", .{ texts.len * scopes.len, ran, different });
+    return different;
 }
 
 /// Formulas from the sheets' own tests.
@@ -333,7 +402,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         const d = try Doc.make(fs);
         defer d.free();
         try d.m.syncSheets();
-        const r = &d.m.sheet_react.?.compiled;
+        const r = &d.m.sheet_react.?.calc.compiled;
         var t: Tally = .{};
         try compare(d, &t);
         for ([_][]const u8{ "0", "4", "hello", "-2.5", "" }, 0..) |v, i| {
@@ -345,6 +414,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         std.debug.print("  ({d:.0} ms)\n", .{ms(now() - t_start)});
         std.debug.print("  runs as Wasm {d}, by zliveval {d}; with a value but not as Wasm {d}\n", .{ r.ran, r.ran_elsewhere, t.elsewhere });
         if (t.different + t.elsewhere > 0) failed = true;
+        if (try compareParsers(d, fs) + try compareParsers(d, try broken(a, prng.random(), fs)) > 0) failed = true;
     }
     // 2. The sheets' tests' formulas.
     {
@@ -356,8 +426,9 @@ pub fn main(init: std.process.Init.Minimal) !void {
         try d.m.syncSheets();
         var t: Tally = .{};
         try compare(d, &t);
-        std.debug.print("from the tests: {d} formulas, {d} compiled; {d} the same, {d} different\n", .{ fs.items.len, d.m.sheet_react.?.compiled.count(), t.same, t.different });
+        std.debug.print("from the tests: {d} formulas, {d} compiled; {d} the same, {d} different\n", .{ fs.items.len, d.m.sheet_react.?.calc.compiled.count(), t.same, t.different });
         if (t.different + t.elsewhere > 0) failed = true;
+        if (try compareParsers(d, fs.items) + try bindings(d) > 0) failed = true;
     }
     // 3. A long column with long texts: the memory grows before a run and
     // in one.
@@ -388,7 +459,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
             const want = 2 * @as(f64, @floatFromInt(i)) + 0.125;
             if (d.formula(0).value.?.number().? != want) failed = true;
         }
-        const r = &d.m.sheet_react.?.compiled;
+        const r = &d.m.sheet_react.?.calc.compiled;
         std.debug.print("100 edits: {d} runs as Wasm, {d} by zliveval, {d} modules left\n", .{ r.ran, r.ran_elsewhere, lib.modules.items.len });
         // One of the cells read has no value (a length plus an angle).
         if (r.ran_elsewhere > 2 or lib.modules.items.len > castle.Library.max_modules) failed = true;
@@ -440,7 +511,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
             if (wasm) {
                 for (0..5) |_| {
                     const t2 = now();
-                    for (fl.items) |f| std.mem.doNotOptimizeAway(try rt.compiled.run(f, pv));
+                    for (fl.items) |f| std.mem.doNotOptimizeAway(try rt.calc.compiled.run(f, pv, .{}));
                     runs[k] = @min(runs[k], now() - t2);
                 }
             } else {

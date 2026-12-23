@@ -888,7 +888,7 @@ pub fn write(a: Allocator, m: *const Model) Allocator.Error!Written {
                 if (try xlsx.formula.fromGravenNamed(a, t, names, .{ .ctx = &namer, .f = Namer.name })) |f| cell.formula = f else values_only += 1;
                 // Ranges worked element by element: an array formula, so
                 // Excel does not intersect them with the cell's row.
-                if (sh.cellAt(r, c)) |gc| cell.array = live.Builder.savedHasElem(if (gc.formula()) |f| f.code else "");
+                if (sh.cellAt(r, c)) |gc| cell.array = if (gc.formula()) |f| (if (f.parsed) |x| x.hasArrays() else false) else false;
                 if (m.sheetCalc()) |sc| if (sc.spillSize(.{ .s = @intCast(si), .r = @intCast(r), .c = @intCast(c) })) |sz| {
                     cell.array = true;
                     cell.array_rows = sz[0];

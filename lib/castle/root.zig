@@ -2,15 +2,19 @@
 //! 2026-12-22; design: https://claude.ai/artifact/MS5YoSxon1JS72eZUNxmtL).
 //! It imports nothing of Graven.
 //!
-//! Stages 1 and 2, built: sheets' formulas. A formula's typed tree (`tree.zig`),
-//! made by whoever parsed it, is lowered (`lower.zig`) into a small
-//! Wasm-shaped IR (`ir.zig`), and that is written as Wasm (`wasm.zig`).
-//! `Library` keeps the formulas compiled so far, many to a module; an
-//! `Engine` (`wamr.zig`: WAMR) loads and runs them.
+//! Stages 1 and 2, built: sheets' formulas. Castle's public interface is
+//! the typed tree (`tree.zig`: its rules, and what of it may change), the
+//! `Library` that compiles trees and keeps them, many to a module, and
+//! the `Engine` and `Host` a program gives it to run them with. Whoever
+//! parses the source makes the tree; Castle sees no source text.
+//!
+//! Inside, the tree is lowered (`lower.zig`) into a small Wasm-shaped IR
+//! (`ir.zig`), and that is written as Wasm (`wasm.zig`).
 
-pub const ir = @import("ir.zig");
-pub const lower = @import("lower.zig");
-pub const wasm = @import("wasm.zig");
+const ir = @import("ir.zig");
+/// What the Wasm calls outside itself: an engine's to import
+/// (`wamr.zig`: WAMR).
+pub const Import = ir.Import;
 pub const tree = @import("tree.zig");
 pub const Tree = tree.Tree;
 pub const Engine = @import("engine.zig").Engine;
@@ -28,8 +32,8 @@ test {
     _ = @import("castle_test.zig");
     _ = Library;
     _ = ir;
-    _ = lower;
-    _ = wasm;
+    _ = @import("lower.zig");
+    _ = @import("wasm.zig");
     _ = tree;
     _ = host;
 }

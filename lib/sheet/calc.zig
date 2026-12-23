@@ -26,9 +26,11 @@ const Sheets = []const *const model.LegendSheet;
 const Expr = live.Expr;
 const Names = live.text.Names;
 const PError = live.text.Error;
+const formula = @import("formula.zig");
+const compiled = @import("compiled.zig");
 
 /// The functions a formula may call (for completion while typing).
-pub const functions = live.text.functions;
+pub const functions = formula.functions;
 
 /// Whether `text` is a formula: its first non-space character `=`.
 pub fn isFormula(text: []const u8) bool {
@@ -77,17 +79,17 @@ fn faultLabel(err: anyerror) []const u8 {
 /// Calcs made so far (`Calc.serial`).
 var made: u64 = 0;
 
-/// Every formula of a document's sheets as one zliveval program, its
-/// references cells by ID through the sheets' grids (`book.zig`;
-/// Mnemopyx, 2026-12-12). A formula is kept as bytecode in its cell
-/// (`Cell.code`); its text is printed from it, so references follow
-/// their cells as rows and columns are inserted and removed, in any
-/// sheet, and a removed cell reads `#REF!`.
+/// The formulas of a document's sheets, their references cells through
+/// the sheets' grids (`book.zig`; Mnemopyx, 2026-12-12). A formula is kept
+/// as the tree read from its text (`Formula.parsed`), its references as
+/// what they name (`Formula.targets`); its text is printed again from
+/// those, so references follow their cells as rows and columns are
+/// inserted and removed, in any sheet, and a removed cell reads `#REF!`.
 pub const Calc = struct {
     a: Allocator,
-    b: live.Builder,
-    p: live.Program,
     books: *book.Books,
+    /// The formulas as Wasm.
+    compiled: compiled.Formulas,
     shape: u64 = 0,
     cells: std.ArrayList(Cell) = .empty,
     at: std.AutoHashMapUnmanaged(Place, u32) = .empty,
@@ -103,11 +105,6 @@ pub const Calc = struct {
     /// 2026-12-13: any property may hold an expression), in the order
     /// last given to `bind`.
     bound: std.ArrayList(Bound) = .empty,
-    bound_made: u32 = 0,
-    /// Cells formulas name that are not the calc's own (a markup
-    /// column's: a legend's text): their text as last given to the
-    /// program, by reference, given again when it changes (`sync`).
-    watched: std.AutoHashMapUnmanaged(live.Ref, ?[]const u8) = .empty,
     /// Which calc this is, among every one made in this run: a view
     /// tells one made again from the last by it.
     serial: u64 = 0,
@@ -129,13 +126,13 @@ pub const Calc = struct {
     pub const Bound = struct {
         /// The text last taken (by identity, as for a cell).
         text: ?[]const u8 = null,
-        param: ?live.ParamId = null,
         fault: ?[]const u8 = null,
-        /// The formula (the document's binding's), and its bytecode set up
-        /// to run on its own, made from its code as it was then.
+        /// The formula (the document's binding's), and its graph set up to
+        /// run on its own where it is not run as Wasm, made from its tree
+        /// as it was then.
         formula: ?*const model.Formula = null,
         snip: ?*Snippet = null,
-        snip_code: []const u8 = "",
+        snip_of: ?*const formula.Parsed = null,
     };
 
     const Cell = struct {
@@ -143,11 +140,7 @@ pub const Calc = struct {
         /// The text last taken (null: none yet); compared by identity, as
         /// an edit always gives a cell new text.
         text: ?[]const u8 = null,
-        /// A formula's parameter (its cell's reference).
-        param: ?live.ParamId = null,
         fault: ?[]const u8 = null,
-        /// Its value as last run (texts by content), to tell a change.
-        last: ?live.Value = null,
     };
 
     fn same(a: ?live.Value, b: ?live.Value) bool {
@@ -167,13 +160,8 @@ pub const Calc = struct {
     pub fn make(a: Allocator, m: Sheets) Allocator.Error!*Calc {
         const c = try a.create(Calc);
         made += 1;
-        c.* = .{ .a = a, .b = .init(a), .p = .init(a), .books = try book.Books.make(a, m), .shape = shapeOf(m), .serial = made };
-        c.b.provider = c.books.provider();
+        c.* = .{ .a = a, .books = try book.Books.make(a, m), .compiled = .{ .al = a }, .shape = shapeOf(m), .serial = made };
         c.books.spill = &c.spill_vals;
-        // A binding's `n`: the tile's sequence number, set per tile; its
-        // `u`: the length its owner names so (a track's pitch).
-        _ = c.b.number(seq_name);
-        _ = c.b.length(u_name);
         for (m, 0..) |sh, si| {
             for (0..sh.gridCols()) |ci| {
                 if (!computed(sh.gridFormat(ci))) continue;
@@ -272,13 +260,11 @@ pub const Calc = struct {
         }
     }
 
-    /// Takes sheet `s`'s cells as they are now: a formula typed is parsed
-    /// and kept as its program, a formula's program (loaded, or
-    /// unchanged) taken as it is, values given to what reads them; then
-    /// runs what they reach (in any sheet: the program is one). Returns
-    /// whether anything of sheet `s` moved (a cell's text taken or value
-    /// changed, or a cell another sheet watches given again), the cells
-    /// added to `changed`. `al`: the sheets' allocator.
+    /// Takes sheet `s`'s cells as they are now: a formula typed is read
+    /// and kept as its tree, one kept taken as it is. Returns whether any
+    /// cell's text was taken, the cells added to `changed`. Nothing is
+    /// run here: each formula is a node of its own on the reactive model.
+    /// `al`: the sheets' allocator.
     pub fn syncSheet(c: *Calc, m: []const *model.LegendSheet, al: Allocator, s: u32) Allocator.Error!bool {
         c.books.live = m;
         var changed: std.ArrayList(u32) = .empty;
@@ -296,16 +282,8 @@ pub const Calc = struct {
             const kept = if (sc) |x| x.kept() else false;
             if (kept or isFormula(t)) {
                 c.books.setCurrent(cell.place.s);
-                const prm = c.b.ref(try c.books.refAt(cell.place));
-                cell.param = prm.id;
-                if (try c.compile(prm, sc, t, kept, al, &cell.fault, noName)) parsed = true;
-            } else {
-                if (sc) |x| x.forget();
-                if (cell.param) |q| {
-                    try oom(c.b.paramOf(q).unassign());
-                    cell.param = null;
-                }
-            }
+                if (try c.compile(sc, t, kept, al, &cell.fault, false)) parsed = true;
+            } else if (sc) |x| x.forget();
         }
         // Cells no formula can be (text columns, titles, names): whether
         // they hold anything, as formulas reading them see it (a cell
@@ -320,9 +298,6 @@ pub const Calc = struct {
             };
         }
         if (parsed) try c.books.keep(m, al);
-        c.p.lower(&c.b) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
-        // Values are the formulas' own (each its node on the reactive
-        // model, `Snippet`): nothing is run here.
         if (changed.items.len > 0 and !c.round_moved) {
             c.changed.clearRetainingCapacity();
             c.round_moved = true;
@@ -403,96 +378,57 @@ pub const Calc = struct {
         return c.spill_vals.get(pl);
     }
 
-    /// Formula `t` (or `sc`'s kept program, `kept`) made the expression
-    /// of `prm`: one typed is parsed, and `sc` (if any) keeps its program
-    /// and its references' targets and places in the text. Returns
-    /// whether one was parsed (ranges named may need keeping); a fault
-    /// goes in `fault`, `prm` then unassigned.
-    fn compile(c: *Calc, prm: live.Param, sc: ?*model.Formula, t: []const u8, kept: bool, al: Allocator, fault: *?[]const u8, find: Find) Allocator.Error!bool {
-        var parsed = false;
+    /// Formula `t` read, and kept in `sc` (if any) as its tree, its
+    /// references' targets and their places in the text; one `kept`
+    /// already is as it was. Returns whether it was read (ranges it names
+    /// may need keeping); why it cannot run goes in `fault`. `names`: a
+    /// binding's names mean something in it.
+    fn compile(c: *Calc, sc: ?*model.Formula, t: []const u8, kept: bool, al: Allocator, fault: *?[]const u8, names: bool) Allocator.Error!bool {
+        if (kept) {
+            if (!sc.?.parsed.?.hasValue()) fault.* = faultLabel(error.TypeMismatch);
+            return false;
+        }
+        var scratch: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer scratch.deinit();
+        const a = scratch.allocator();
         var noted: std.ArrayList(@import("cells/root.zig").refs.Noted) = .empty;
-        if (!kept) {
-            c.books.book.noted = &noted;
-            c.books.book.noted_from = @intFromPtr(t.ptr);
-        }
-        const got: PError!live.Expr = if (kept) c.b.loadExpr(try c.withHandles(sc.?)) catch |err| switch (err) {
-            error.BadProgram => error.Syntax,
-            else => |e| e,
-        } else live.text.parse(&c.b, t, .{ .ctx = undefined, .find = find, .unit = litUnit }, null);
+        c.books.book.noted = &noted;
+        c.books.book.noted_from = @intFromPtr(t.ptr);
+        const got = formula.parse(a, t, .{ .provider = c.books.provider(), .unit = litUnit, .names = names });
         c.books.book.noted = null;
-        const e = c.b.spilled(got catch |err| {
+        const p = got catch |err| {
             if (err == error.OutOfMemory) return error.OutOfMemory;
-            c.b.err = null;
             fault.* = faultLabel(err);
-            try oom(prm.unassign());
             if (sc) |x| x.forget();
-            return parsed;
-        });
-        // Kept as its program and its references' places in the
-        // text, even when it cannot run now (a cycle).
-        if (!kept) if (sc) |x| {
-            var out: std.ArrayList(u8) = .empty;
-            try c.b.saveExpr(al, e, &out);
-            // Its references kept as targets, the code naming
-            // them by index.
-            var handles: Handles = .{ .a = c.a };
-            _ = live.Builder.mapExprRefs(out.items, &handles, Handles.index) catch {};
-            if (handles.oom) return error.OutOfMemory;
-            const spans = try al.alloc(model.RefSpan, noted.items.len);
-            for (noted.items, spans) |n, *sp| sp.* = .{ .at = n.at, .len = n.len, .target = try handles.add(n.ref), .flags = @bitCast(n.flags) };
-            const targets = try al.alloc(model.RefTarget, handles.list.items.len);
-            for (handles.list.items, targets) |h, *tg| tg.* = try c.books.targetOf(h);
-            x.code = out.items;
-            x.targets = targets;
-            x.spans = spans;
-            x.printed = x.source;
-            x.unit = if (c.b.unitOf(e)) |u| u.symbol else null;
-            parsed = true;
+            return false;
         };
-        prm.reassign(e) catch |err| {
-            if (err == error.OutOfMemory) return error.OutOfMemory;
-            c.b.err = null;
-            fault.* = faultLabel(err);
-            try oom(prm.unassign());
-            return parsed;
-        };
-        if (sc) |x| for (x.targets) |tg| if (tg.kind == .cell) {
-            const r = try c.books.handleOf(tg);
-            const pl = c.books.placeOf(r) orelse continue;
-            if (c.at.get(pl) == null) _ = try c.watched.getOrPutValue(c.a, r, null);
-        };
-        return parsed;
-    }
-
-    /// The watched cells (`watched`) whose text changed given to the
-    /// program again.
-    /// Only sheet `s`'s; whether any was given.
-    fn giveWatched(c: *Calc, m: []const *model.LegendSheet, s: u32) Allocator.Error!bool {
-        var any = false;
-        var it = c.watched.iterator();
-        while (it.next()) |w| {
-            const pl = c.books.placeOf(w.key_ptr.*) orelse continue;
-            if (pl.s >= m.len or pl.s != s) continue;
-            const t = cellText(m, pl);
-            if (w.value_ptr.*) |old| if (old.ptr == t.ptr and old.len == t.len) continue;
-            w.value_ptr.* = t;
-            any = true;
-            const v = book.valueOf(m[pl.s], pl.r, pl.c, t);
-            c.p.setRef(&c.b, w.key_ptr.*, v) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
-        }
-        return any;
+        if (!p.hasValue()) fault.* = faultLabel(error.TypeMismatch);
+        const x = sc orelse return false;
+        // Its references kept as targets, the tree naming them by index.
+        var handles: Handles = .{ .a = a };
+        const parsed = try al.create(formula.Parsed);
+        parsed.* = try (try p.mapped(a, &handles)).copy(al);
+        const spans = try al.alloc(model.RefSpan, noted.items.len);
+        for (noted.items, spans) |n, *sp| sp.* = .{ .at = n.at, .len = n.len, .target = try handles.add(n.ref), .flags = @bitCast(n.flags) };
+        const targets = try al.alloc(model.RefTarget, handles.list.items.len);
+        for (handles.list.items, targets) |h, *tg| tg.* = try c.books.targetOf(h);
+        x.parsed = parsed;
+        x.targets = targets;
+        x.spans = spans;
+        x.printed = x.source;
+        x.unit = if (p.unit) |u| u.symbol else null;
+        return true;
     }
 
     /// Takes formulas outside the sheets (`formulas`, a document's
     /// bindings, in order; `bind` again whenever one changes or the list
-    /// does): each kept as its program with references by ID, as a
-    /// cell's is, its text printed again with current names; then runs
-    /// what they reach. They name no sheet of their own: an address must
+    /// does): each kept as its tree, as a cell's is, its text printed
+    /// again with current names. They name no sheet of their own: an address must
     /// name its sheet (`Dims.B2`), or a cell be named (`Mine.M3.Pitch`).
     /// Their results: `boundValue`, faults `bound.items[k].fault`.
     pub fn bind(c: *Calc, formulas: []const *model.Formula, al: Allocator) Allocator.Error!void {
         if (c.bound.items.len != formulas.len) {
-            for (c.bound.items) |bd| if (bd.param) |q| try oom(c.b.paramOf(q).unassign());
+            for (c.bound.items) |bd| if (bd.snip) |x| x.deinit();
             c.bound.clearRetainingCapacity();
             try c.bound.appendNTimes(c.a, .{}, formulas.len);
         }
@@ -505,21 +441,14 @@ pub const Calc = struct {
             bd.text = t;
             bd.fault = null;
             any = true;
-            const prm = if (bd.param) |q| c.b.paramOf(q) else blk: {
-                c.bound_made += 1;
-                const p = c.b.param(try std.fmt.allocPrint(c.a, "bound {d}", .{c.bound_made}));
-                bd.param = p.id;
-                break :blk p;
-            };
             c.books.book.current = 0;
             const kept = f.kept();
             if (!kept and !isFormula(t)) {
                 f.forget();
                 bd.fault = "#NAME?";
-                try oom(prm.unassign());
                 continue;
             }
-            if (try c.compile(prm, f, t, kept, al, &bd.fault, seqName)) parsed = true;
+            if (try c.compile(f, t, kept, al, &bd.fault, true)) parsed = true;
         }
         if (!any) return;
         if (parsed) {
@@ -527,8 +456,7 @@ pub const Calc = struct {
             // (no sheet of the document's own holds them yet).
             c.books.new_ranges.clearRetainingCapacity();
         }
-        c.p.lower(&c.b) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
-        c.p.run() catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+        try c.compiled.take(c, formulas);
         for (formulas, c.bound.items) |f, *bd| {
             c.books.book.current = 0;
             if (try c.reprintOne(f, al)) |t| bd.text = t;
@@ -552,31 +480,42 @@ pub const Calc = struct {
         return c.books.placeOf(r);
     }
 
-    /// Binding `k`'s result now (null: none, or a fault): its bytecode run
-    /// on its own (`Snippet`), reading the cells and formulas' values as
-    /// they are.
+    /// Binding `k`'s result now (null: none, or a fault), reading the
+    /// cells and formulas' values as they are.
     pub fn boundValue(c: *const Calc, k: usize) ?live.Value {
-        const s = @constCast(c).boundSnippet(k) orelse return null;
-        return s.run() catch null;
+        return @constCast(c).boundIn(k, .{});
     }
 
-    /// Binding `k`'s bytecode set up to run on its own (made again when
-    /// its code changed); null for none, or a fault.
-    fn boundSnippet(c: *const Calc, k: usize) ?*Snippet {
+    /// What a binding's names are for the run (`formula.Name`): `n`, the
+    /// sequence number of the tile it is worked out for; `u`, the length
+    /// its owner names so (Mnemopyx 2026-12-20: u is not a unit but a
+    /// reference to a value in the track; scaling it is a formula's work);
+    /// `em`, its owner's text size. Null: not given (a formula reading `n`
+    /// has no value then, one reading `u` or `em` `#NUM!`).
+    pub const Scope = compiled.Scope;
+
+    /// Binding `k`'s result with its `n` set to `n` (a tile's sequence
+    /// number).
+    pub fn boundFor(c: *Calc, k: usize, n: f64) ?live.Value {
+        return c.boundIn(k, .{ .n = n });
+    }
+
+    /// Binding `k`'s result with its names set as `scope` says.
+    pub fn boundIn(c: *Calc, k: usize, scope: Scope) ?live.Value {
         if (k >= c.bound.items.len) return null;
-        const cm = @constCast(c);
-        const bd = &cm.bound.items[k];
+        const bd = &c.bound.items[k];
         if (bd.fault != null) return null;
         const f = bd.formula orelse return null;
-        if (bd.snip) |s| if (bd.snip_code.ptr != f.code.ptr or bd.snip_code.len != f.code.len) {
+        if (c.compiled.run(f, c.books.provider(), scope) catch return null) |r| return r.value;
+        if (bd.snip) |s| if (bd.snip_of != f.parsed) {
             s.deinit();
             bd.snip = null;
         };
         if (bd.snip == null) {
-            bd.snip = (cm.snippetFor(c.a, f) catch return null) orelse return null;
-            bd.snip_code = f.code;
+            bd.snip = (c.snippetFor(c.a, f) catch return null) orelse return null;
+            bd.snip_of = f.parsed;
         }
-        return bd.snip.?;
+        return bd.snip.?.runIn(scope) catch null;
     }
 
     /// Every formula's references printed again in its text: the
@@ -617,9 +556,9 @@ pub const Calc = struct {
         return sc.source;
     }
 
-    /// The formula at `pl`, kept as its program, set up to run on its
-    /// own (`Snippet`), its references this calc's; null where the cell
-    /// holds no kept formula, or its code cannot be loaded.
+    /// The formula at `pl` set up to run on its own (`Snippet`), its
+    /// references this calc's; null where the cell holds no kept formula,
+    /// or one with no value.
     pub fn snippet(c: *Calc, gpa: Allocator, m: []const *model.LegendSheet, pl: Place) Allocator.Error!?*Snippet {
         return c.snippetFor(gpa, formulaAt(m, pl) orelse return null);
     }
@@ -627,7 +566,6 @@ pub const Calc = struct {
     /// `snippet` for formula `f`.
     pub fn snippetFor(c: *Calc, gpa: Allocator, f: *const model.Formula) Allocator.Error!?*Snippet {
         if (!f.kept()) return null;
-        const code = try c.withHandles(f);
         const s = try gpa.create(Snippet);
         errdefer gpa.destroy(s);
         s.* = .{ .gpa = gpa, .arena = .init(gpa), .b = undefined, .p = undefined, .pv = c.books.provider() };
@@ -636,14 +574,8 @@ pub const Calc = struct {
         s.b = .init(al);
         s.b.provider = s.pv;
         s.p = .init(al);
-        const e = s.b.spilled(s.b.loadExpr(code) catch |err| switch (err) {
-            error.OutOfMemory => return error.OutOfMemory,
-            else => {
-                s.arena.deinit();
-                gpa.destroy(s);
-                return null;
-            },
-        });
+        const parsed = try c.withHandles(f, al);
+        const e = s.b.spilled(try parsed.graph(&s.b));
         const prm = s.b.param("formula");
         s.prm = prm.id;
         prm.reassign(e) catch |err| switch (err) {
@@ -688,35 +620,24 @@ pub const Calc = struct {
         }
     }
 
-    /// A kept formula's code with its references, kept as target
-    /// indices, turned into this build's references (in `c.a`).
-    pub fn withHandles(c: *Calc, sc: *const model.Formula) Allocator.Error![]const u8 {
-        const bytes = try c.a.dupe(u8, sc.code);
-        const Ctx = struct {
+    /// A kept formula's tree with its references, kept as indices into
+    /// its targets, made this calc's (in `a`).
+    pub fn withHandles(c: *Calc, f: *const model.Formula, a: Allocator) Allocator.Error!formula.Parsed {
+        const Map = struct {
             c: *Calc,
             targets: []const model.RefTarget,
-            oom: bool = false,
-            fn f(x: *@This(), r: live.Ref) ?live.Ref {
-                const i = @intFromEnum(r);
-                const t: model.RefTarget = if (i < x.targets.len) x.targets[@intCast(i)] else .{};
-                return x.c.books.handleOf(t) catch {
-                    x.oom = true;
-                    return null;
-                };
+            pub fn of(x: @This(), r: live.Ref) Allocator.Error!live.Ref {
+                return x.c.books.handleOf(x.targets[@intCast(@intFromEnum(r))]);
             }
         };
-        var cx: Ctx = .{ .c = c, .targets = sc.targets };
-        _ = live.Builder.mapExprRefs(bytes, &cx, Ctx.f) catch return "";
-        if (cx.oom) return error.OutOfMemory;
-        return bytes;
+        return f.parsed.?.mapped(a, Map{ .c = c, .targets = f.targets });
     }
 
-    /// A formula's references while its code is kept: each distinct one
-    /// given an index (what the code holds instead).
+    /// A formula's references as it is taken: each distinct one given an
+    /// index (what its tree holds instead).
     const Handles = struct {
         a: Allocator,
         list: std.ArrayList(live.Ref) = .empty,
-        oom: bool = false,
 
         fn add(h: *Handles, r: live.Ref) Allocator.Error!u32 {
             if (std.mem.indexOfScalar(live.Ref, h.list.items, r)) |i| return @intCast(i);
@@ -724,66 +645,14 @@ pub const Calc = struct {
             return @intCast(h.list.items.len - 1);
         }
 
-        fn index(h: *Handles, r: live.Ref) ?live.Ref {
-            const i = h.add(r) catch {
-                h.oom = true;
-                return null;
-            };
-            return @enumFromInt(i);
+        pub fn of(h: *Handles, r: live.Ref) Allocator.Error!live.Ref {
+            return @enumFromInt(try h.add(r));
         }
     };
 
-    fn noName(_: *anyopaque, _: *live.Builder, _: []const u8) PError!?Expr {
-        return null;
-    }
-
-    const Find = *const fn (ctx: *anyopaque, b: *live.Builder, name: []const u8) PError!?Expr;
-
-    /// The parameter a binding's `n` reads (a name no cell reference or
-    /// function can have).
-    const seq_name = "#n";
-
-    /// The parameter a binding's `u` reads.
-    const u_name = "#u";
-
-    /// The parameter a binding's `em` reads.
-    const em_name = "#em";
-
-    /// A binding's names: `n`, the sequence number of the tile it is
-    /// evaluated for (`boundFor`); `u`, the length its owner names so
-    /// (Mnemopyx 2026-12-20: u is not a unit but a reference to a value in
-    /// the track; scaling it is a formula's work), `boundIn`.
-    fn seqName(_: *anyopaque, b: *live.Builder, name: []const u8) PError!?Expr {
-        if (std.mem.eql(u8, name, "n")) return b.number(seq_name).value();
-        if (std.mem.eql(u8, name, "u")) return b.length(u_name).value();
-        // Its owner's text size (em, as u: a value the formula scales).
-        if (std.mem.eql(u8, name, "em")) return b.length(em_name).value();
-        return null;
-    }
-
-    /// The names a binding is evaluated with (see `seqName`): null, not
-    /// given (a formula reading it gets #NUM!).
-    pub const Scope = struct { n: ?f64 = null, u: ?f64 = null, em: ?f64 = null };
-
-    /// Binding `k`'s result with its `n` set to `n` (a tile's sequence
-    /// number): run again for that value (only what reads `n`).
-    pub fn boundFor(c: *Calc, k: usize, n: f64) ?live.Value {
-        return c.boundIn(k, .{ .n = n });
-    }
-
-    /// Binding `k`'s result with its names set as `scope` says.
-    pub fn boundIn(c: *Calc, k: usize, scope: Scope) ?live.Value {
-        if (k >= c.bound.items.len) return null;
-        const s = c.boundSnippet(k) orelse return null;
-        if (scope.n) |n| s.p.setValue(s.b.number(seq_name), .{ .num = n }) catch return null;
-        s.p.setValue(s.b.length(u_name), .{ .len = scope.u orelse std.math.nan(f64) }) catch {};
-        s.p.setValue(s.b.length(em_name), .{ .len = scope.em orelse std.math.nan(f64) }) catch {};
-        return s.run() catch null;
-    }
-
     /// What the cell at `pl` reads as, if this calc took its text `text`:
     /// its formula's own value (the formula's node on the reactive model,
-    /// `Formula.value`), else the one program's.
+    /// `Formula.value`).
     fn result(c: *Calc, pl: Place, text: []const u8) ?Result {
         const i = c.at.get(pl) orelse return null;
         const cell = c.cells.items[i];
@@ -795,26 +664,13 @@ pub const Calc = struct {
             if (f.fault) |x| return .{ .fault = x };
             if (f.value) |v| return .{ .value = v };
         };
-        return c.programResult(pl);
-    }
-
-    /// What the one program gives the cell at `pl` (as `result`, without
-    /// the formula's own value).
-    pub fn programResult(c: *Calc, pl: Place) ?Result {
-        const i = c.at.get(pl) orelse return null;
-        const cell = c.cells.items[i];
-        if (cell.fault) |f| return .{ .fault = f };
-        if (c.blocked.contains(i)) return .{ .fault = "#SPILL!" };
-        const q = cell.param orelse return null;
-        const v = c.p.of(c.b.paramOf(q)) orelse return null;
-        return .{ .value = v };
+        return null;
     }
 };
 
-/// One formula's zliveval bytecode run in a context of its own (Mnemopyx,
-/// 2026-12-20: "snippets of liveval bytecode representing formulas to run
-/// in a lightweight context to calculate cell values ... tie it into the
-/// reactive system"): a builder and a program holding that formula alone.
+/// One formula run by zliveval in a context of its own (Mnemopyx,
+/// 2026-12-20), where there is no Wasm engine: a builder and a program
+/// holding that formula alone, made from its tree (`Parsed.graph`).
 /// What it references is read through the provider each run: a cell's
 /// value as its sheet holds it, a formula's result as last given. The
 /// reactive model runs one per formula (a step), reading upstream cells.
@@ -837,6 +693,15 @@ pub const Snippet = struct {
     pub fn reads(s: *const Snippet, gpa: Allocator, out: *std.ArrayList(live.Ref)) Allocator.Error!void {
         var it = s.b.ref_params.keyIterator();
         while (it.next()) |r| try out.append(gpa, r.*);
+    }
+
+    /// `run` with a binding's names set.
+    pub fn runIn(s: *Snippet, scope: compiled.Scope) Allocator.Error!?live.Value {
+        const none = std.math.nan(f64);
+        if (scope.n) |n| s.p.setValue(formula.Parsed.nameParam(&s.b, .n), .{ .num = n }) catch return null;
+        s.p.setValue(formula.Parsed.nameParam(&s.b, .u), .{ .len = scope.u orelse none }) catch {};
+        s.p.setValue(formula.Parsed.nameParam(&s.b, .em), .{ .len = scope.em orelse none }) catch {};
+        return s.run();
     }
 
     /// Runs it with what its references hold now: its value (null: it

@@ -9,7 +9,8 @@ const ir = @import("ir.zig");
 const lower = @import("lower.zig");
 const wasm = @import("wasm.zig");
 const engine = @import("engine.zig");
-const Tree = @import("tree.zig").Tree;
+const tree = @import("tree.zig");
+const Tree = tree.Tree;
 const Engine = engine.Engine;
 const Slot = engine.Slot;
 
@@ -51,8 +52,17 @@ pub const Library = struct {
         l.arena.deinit();
     }
 
-    /// Takes formula `t` in; it can run after the next `load`.
-    pub fn add(l: *Library, t: *const Tree) Allocator.Error!Id {
+    pub const AddError = Allocator.Error || error{
+        /// The tree was never finished (`Tree.finish`).
+        BadTree,
+        /// It can never have a value: its kinds do not go together.
+        NoValue,
+    };
+
+    /// Takes the expression `t` in (kept by copy); it can run after the
+    /// next `load`.
+    pub fn add(l: *Library, t: *const Tree) AddError!Id {
+        if (t.typeOf(t.root orelse return error.BadTree) == .invalid) return error.NoValue;
         var scratch: std.heap.ArenaAllocator = .init(l.gpa);
         defer scratch.deinit();
         const a = scratch.allocator();

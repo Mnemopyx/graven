@@ -1154,44 +1154,42 @@ pub const Spill = struct {
 pub const FormulaRef = gom.Ref(Formula);
 
 /// A formula: an object of the Graven Object Model (Mnemopyx,
-/// 2026-12-19/20: its source is what is written; zliveval bytecode is
-/// made of it and run to give its cell's value, tied into the reactive
-/// model; toward source, AST, Wasm). Its program and what its references
-/// name are derived, never saved; saved after a sync, its references
+/// 2026-12-19/20: source, tree, Wasm): its source is what is written;
+/// the tree read from it (`formula.zig`) is compiled by Castle and run to
+/// give its cell's value, tied into the reactive model. The tree and what
+/// its references name are derived, never saved; saved after a sync, its references
 /// printed with the addresses they have then, so parsing it again on
 /// reading names the same cells.
 pub const Formula = struct {
     pub const _class = .{};
-    pub const _fields = .{ .code = .unsaved, .targets = .unsaved, .spans = .unsaved, .printed = .unsaved, .value = .unsaved, .unit = .unsaved, .fault = .unsaved, .spill = .unsaved, .inputs = .unsaved, .result = .unsaved, .reads = .unsaved };
+    pub const _fields = .{ .parsed = .unsaved, .targets = .unsaved, .spans = .unsaved, .printed = .unsaved, .value = .unsaved, .unit = .unsaved, .fault = .unsaved, .spill = .unsaved, .inputs = .unsaved, .result = .unsaved, .reads = .unsaved };
     /// On the reactive model (the document's `sheet_react`): `inputs`
-    /// changes when what it reads outside formulas may have (its code, the
+    /// changes when what it reads outside formulas may have (its tree, the
     /// cells of the sheets it names); `result` when its value does. Its
     /// step reads its `inputs` and the `result` of the formulas it reads
-    /// (`reads`), runs its bytecode on its own (`calc.Snippet`) and sets
-    /// `value`.
+    /// (`reads`), runs it (`compiled.Formulas`) and sets `value`.
     pub const _react = .{ .state = .{ "inputs", "result" } };
 
     /// What was typed. Its references (`spans`) are printed again with
     /// the addresses and names their cells have now (Excel keeps a
     /// formula's spacing too).
     source: []const u8 = "",
-    /// The formula as zliveval bytecode (Mnemopyx, 2026-12-12: "stored as
-    /// execution bytecode with references by ID"). Made from the source
-    /// when it is typed (`calc.zig`). Each of its references is an index
-    /// into `targets`.
-    code: []const u8 = "",
+    /// The tree read from the source when it is typed or opened
+    /// (`calc.zig`); null: none yet, or the source is no formula. Each of
+    /// its references is an index into `targets`.
+    parsed: ?*const @import("formula.zig").Parsed = null,
     /// What its references name: a cell by its sheet, row and column, or
     /// a kept range (Mnemopyx, 2026-12-13: cells have no ID). Moving
-    /// cells rewrites these, not the code.
+    /// cells rewrites these, not the tree.
     targets: []const RefTarget = &.{},
     /// Its references, where they stand in `source` (byte offset and
     /// length) and which target each is.
     spans: []const RefSpan = &.{},
-    /// The source last printed from `code` (by identity): a source that
+    /// The source last printed from its references (by identity): a source that
     /// is another was typed since, and is parsed again.
     printed: []const u8 = "",
     /// Its result as last run (null: none yet, or it cannot run): what a
-    /// formula reading its cell reads (a snippet of its own, `calc.Snippet`).
+    /// formula reading its cell reads.
     value: ?@import("zparades").zliveval.Value = null,
     /// The unit its result is shown in, where it keeps one (a length or
     /// an angle typed with a unit: "=2in+3mm" shows in inches; Mnemopyx,
@@ -1219,17 +1217,17 @@ pub const Formula = struct {
         return ref;
     }
 
-    /// No longer kept as code.
+    /// No longer kept as a tree.
     pub fn forget(f: *Formula) void {
-        f.code = "";
+        f.parsed = null;
         f.targets = &.{};
         f.spans = &.{};
     }
 
-    /// Whether it is kept as its program, its source as printed from it
+    /// Whether it is kept as its tree, its source as printed from it
     /// (nothing typed since).
     pub fn kept(f: Formula) bool {
-        return f.code.len > 0 and f.printed.ptr == f.source.ptr and f.printed.len == f.source.len;
+        return f.parsed != null and f.printed.ptr == f.source.ptr and f.printed.len == f.source.len;
     }
 };
 

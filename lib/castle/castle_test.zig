@@ -30,7 +30,7 @@ test "formulas of the same shape share a function, others do not" {
         defer t.deinit(gpa);
         const x = try t.add(gpa, .{ .input = .{ .k = 0 } });
         const y = try t.add(gpa, .{ .num = k });
-        t.root = try t.add(gpa, .{ .binary = .{ .op = .mul, .x = x, .y = y } });
+        try t.finish(try t.add(gpa, .{ .binary = .{ .op = .mul, .x = x, .y = y } }));
         id.* = try l.add(&t);
     }
     try std.testing.expectEqual(ids[0], ids[1]);
@@ -48,7 +48,55 @@ test "a length and an angle never add up" {
     const z = try t.add(gpa, .{ .binary = .{ .op = .add, .x = x, .y = y } });
     try std.testing.expectEqual(.invalid, t.typeOf(z));
     // Nor does what is made of it, but an array holds it as an error.
-    try std.testing.expectEqual(.invalid, t.typeOf(try t.add(gpa, .{ .unary = .{ .op = .neg, .x = z } })));
+    const n = try t.add(gpa, .{ .unary = .{ .op = .neg, .x = z } });
+    try std.testing.expectEqual(.invalid, t.typeOf(n));
     const r = try t.add(gpa, .{ .range = 0 });
-    try std.testing.expectEqual(.array, t.typeOf(try t.add(gpa, .{ .binary = .{ .op = .mul, .x = r, .y = z } })));
+    try std.testing.expectEqual(.array, t.typeOf(try t.add(gpa, .{ .binary = .{ .op = .mul, .x = r, .y = n } })));
+}
+
+test "a tree against the rules is refused, not compiled" {
+    const gpa = std.testing.allocator;
+    const bad = error.BadTree;
+    var t: castle.Tree = .{};
+    defer t.deinit(gpa);
+    const x = try t.add(gpa, .{ .num = 1 });
+    // An operand not there, one used twice, by one node or by two.
+    try std.testing.expectError(bad, t.add(gpa, .{ .unary = .{ .op = .neg, .x = @enumFromInt(7) } }));
+    try std.testing.expectError(bad, t.add(gpa, .{ .binary = .{ .op = .add, .x = x, .y = x } }));
+    try std.testing.expectError(bad, t.reduce(gpa, .sum, &.{ x, x }));
+    const neg = try t.add(gpa, .{ .unary = .{ .op = .neg, .x = x } });
+    try std.testing.expectError(bad, t.add(gpa, .{ .unary = .{ .op = .abs, .x = x } }));
+    // A range's cells outside a reduction; a reduction of nothing.
+    const cells = try t.add(gpa, .{ .cells = 3 });
+    try std.testing.expectEqual(4, t.inputs);
+    try std.testing.expectError(bad, t.add(gpa, .{ .unary = .{ .op = .neg, .x = cells } }));
+    try std.testing.expectError(bad, t.reduce(gpa, .sum, &.{}));
+    try std.testing.expectError(bad, t.add(gpa, .{ .lookup = .{ .kind = .offset, .base = 0, .a = neg } }));
+    try std.testing.expectError(error.TooLarge, t.add(gpa, .{ .input = .{ .k = castle.tree.max_inputs } }));
+    // A whole that is part of something else, or none; then not finished
+    // twice, nor added to.
+    var l: castle.Library = try .init(gpa, none);
+    defer l.deinit();
+    try std.testing.expectError(bad, t.finish(x));
+    try std.testing.expectError(bad, t.finish(cells));
+    try std.testing.expectError(bad, l.add(&t));
+    const sum = try t.reduce(gpa, .sum, &.{ neg, cells });
+    try t.finish(sum);
+    try std.testing.expectError(bad, t.finish(sum));
+    try std.testing.expectError(bad, t.add(gpa, .{ .num = 1 }));
+    _ = try l.add(&t);
+}
+
+test "the deepest tree there may be compiles" {
+    const gpa = std.testing.allocator;
+    var t: castle.Tree = .{};
+    defer t.deinit(gpa);
+    var x = try t.add(gpa, .{ .input = .{ .k = 0 } });
+    for (1..castle.tree.max_depth) |_| x = try t.add(gpa, .{ .unary = .{ .op = .neg, .x = x } });
+    try std.testing.expectError(error.TooLarge, t.add(gpa, .{ .unary = .{ .op = .neg, .x = x } }));
+    try t.finish(x);
+    var l: castle.Library = try .init(gpa, none);
+    defer l.deinit();
+    _ = try l.add(&t);
+    try l.load();
 }

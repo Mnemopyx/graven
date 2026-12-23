@@ -122,7 +122,7 @@ threadlocal var running: *Frame = undefined;
 
 /// The functions Castle imports (`ir.Import`).
 var natives = blk: {
-    const all = std.enums.values(castle.ir.Import);
+    const all = std.enums.values(castle.Import);
     var out: [all.len]c.NativeSymbol = undefined;
     for (all, &out) |i, *n| n.* = .{
         .symbol = @tagName(i),
@@ -140,7 +140,7 @@ var natives = blk: {
     break :blk out;
 };
 
-fn native(comptime i: castle.ir.Import) type {
+fn native(comptime i: castle.Import) type {
     return struct {
         fn f(env: c.wasm_exec_env_t, args: [*]u64) callconv(.c) void {
             const ok = switch (comptime i.type()) {

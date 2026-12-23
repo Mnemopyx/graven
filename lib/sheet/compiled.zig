@@ -1,12 +1,13 @@
-//! Formulas run as Wasm (Mnemopyx, 2026-12-22: Castle's stages 1 and 2).
-//! A sheet's formula is turned from zliveval's graph into Castle's typed
-//! tree and compiled; without an engine (the command-line tools) all are
-//! left to zliveval (`calc.Snippet`), as are the few `Bridge` refuses.
+//! Formulas run as Wasm (Mnemopyx, 2026-12-22: Castle's stages 1 and 2):
+//! the tree read from a formula's text (`formula.zig`) compiled by Castle,
+//! its inputs filled from the sheets for each run. Without an engine
+//! zliveval runs the same tree (`calc.Snippet`).
 
 const std = @import("std");
 pub const live = @import("zparades").zliveval;
 const castle = @import("graven_castle");
 const model = @import("model.zig");
+const formula = @import("formula.zig");
 const Allocator = std.mem.Allocator;
 const Formula = model.Formula;
 const Calc = @import("calc.zig").Calc;
@@ -15,26 +16,16 @@ const Calc = @import("calc.zig").Calc;
 /// runtime.
 pub var library: ?*castle.Library = null;
 
-/// A formula of more nodes than this stays with zliveval.
-const max_nodes = 4000;
-
-/// What goes into one of a formula's inputs.
-const Read = union(enum) {
-    cell: live.Ref,
-    /// A text written in the formula.
-    text: []const u8,
-    /// A range: every cell of it, or only those with something in them.
-    range: live.Ref,
-    cells: live.Ref,
-};
+/// A binding's names for a run (`formula.Name`; null: not given).
+pub const Scope = struct { n: ?f64 = null, u: ?f64 = null, em: ?f64 = null };
 
 const Compiled = struct {
-    /// Its code as it was compiled (made again when that changes).
-    code: []const u8,
-    /// Null: not one for Castle.
+    /// Its tree as it was compiled (made again when that changes).
+    of: *const formula.Parsed,
+    /// Null: it has no value.
     id: ?castle.Library.Id = null,
-    /// Its inputs, in order.
-    reads: []const Read = &.{},
+    /// Its inputs, in order, their references the calc's.
+    reads: []const formula.Read = &.{},
     /// What its lookups start from (`castle.Host`).
     bases: []const live.Ref = &.{},
 };
@@ -77,40 +68,39 @@ pub const Formulas = struct {
         defer scratch.deinit();
         for (all) |f| {
             if (!f.kept()) continue;
-            if (s.of.get(f)) |x| if (same(x.code, f.code)) continue;
+            const p = f.parsed.?;
+            if (s.of.get(f)) |x| if (x.of == p) continue;
             _ = scratch.reset(.retain_capacity);
-            const a = scratch.allocator();
-            var b: Bridge = .{ .a = a, .b = .init(a) };
-            b.b.provider = c.books.provider();
-            var x: Compiled = .{ .code = f.code };
-            if (b.tree(try c.withHandles(f))) |t| {
-                x.id = try l.add(&t);
-                x.reads = try s.al.dupe(Read, b.reads.items);
-                for (@constCast(x.reads)) |*r| if (r.* == .text) {
-                    r.text = try s.al.dupe(u8, r.text);
-                };
-                x.bases = try s.al.dupe(live.Ref, b.bases.items);
-            } else |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+            var x: Compiled = .{ .of = p };
+            if (l.add(&p.tree)) |id| {
+                const here = try (try c.withHandles(f, scratch.allocator())).copyReads(s.al);
+                x = .{ .of = p, .id = id, .reads = here.reads, .bases = here.bases };
+            } else |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                error.NoValue => {},
+                error.BadTree => unreachable,
+            }
             try s.of.put(s.al, f, x);
         }
         try l.load();
     }
 
-    /// Formula `f`'s value now, read through `pv`; null: zliveval's to run.
-    pub fn run(s: *Formulas, f: *const Formula, pv: live.Provider) Allocator.Error!?Result {
-        const v = try s.tryRun(f, pv);
+    /// Formula `f`'s value now, read through `pv`, its names (a binding's)
+    /// as `scope` says; null: zliveval's to run.
+    pub fn run(s: *Formulas, f: *const Formula, pv: live.Provider, scope: Scope) Allocator.Error!?Result {
+        const v = try s.tryRun(f, pv, scope);
         if (v == null) s.ran_elsewhere += 1 else s.ran += 1;
         return v;
     }
 
-    fn tryRun(s: *Formulas, f: *const Formula, pv: live.Provider) Allocator.Error!?Result {
+    fn tryRun(s: *Formulas, f: *const Formula, pv: live.Provider, scope: Scope) Allocator.Error!?Result {
         const l = library orelse return null;
         if (!l.engine.here()) return null;
         const x = s.of.get(f) orelse return null;
-        if (!same(x.code, f.code)) return null;
+        if (x.of != f.parsed) return null;
         var asked: Asked = .{ .pv = pv, .bases = x.bases };
         var fr = l.frame(x.id orelse return null, asked.host()) orelse return null;
-        for (x.reads, 0..) |r, i| if (!try s.give(&fr, castle.Frame.input(i), r, pv)) return null;
+        for (x.reads, 0..) |r, i| if (!try s.give(&fr, castle.Frame.input(i), r, pv, scope)) return null;
         const got = fr.run() orelse return null;
         if (got.tag != .array) return .{ .value = fromValue(fr.value(got)) };
         const a = got.n.array;
@@ -121,10 +111,15 @@ pub const Formulas = struct {
 
     /// What `r` reads now put in the slot at `at`; false: not to be run
     /// here.
-    fn give(s: *Formulas, fr: *castle.Frame, at: u32, r: Read, pv: live.Provider) Allocator.Error!bool {
+    fn give(s: *Formulas, fr: *castle.Frame, at: u32, r: formula.Read, pv: live.Provider, scope: Scope) Allocator.Error!bool {
         switch (r) {
             .cell => |x| return fr.put(at, toValue(pv.read(x)) orelse return false),
             .text => |t| return fr.put(at, .{ .text = t }),
+            .name => |n| return fr.put(at, switch (n) {
+                .n => .{ .num = scope.n orelse return false },
+                .u => .{ .len = scope.u orelse return false },
+                .em => .{ .len = scope.em orelse return false },
+            }),
             .cells => |x| {
                 if (pv.extent(x) == null) return fr.put(at, .{ .err = .ref });
                 s.cells.clearRetainingCapacity();
@@ -157,9 +152,6 @@ pub const Formulas = struct {
         }
     }
 
-    fn same(a: []const u8, b: []const u8) bool {
-        return a.ptr == b.ptr and a.len == b.len;
-    }
 };
 
 /// What a formula's lookups ask while it runs.
@@ -223,111 +215,3 @@ fn fromValue(v: castle.Value) live.Value {
         .err => |t| .{ .err = @enumFromInt(t.errorNumber().?) },
     };
 }
-
-/// zliveval's graph of a formula made Castle's tree.
-pub const Bridge = struct {
-    a: Allocator,
-    b: live.Builder,
-    t: castle.Tree = .{},
-    reads: std.ArrayList(Read) = .empty,
-    bases: std.ArrayList(live.Ref) = .empty,
-
-    pub const Error = Allocator.Error || error{NotOurs};
-
-    /// The tree of the formula kept as `code`; error.NotOurs for one with
-    /// no value (kinds that never go together), a name that is no cell (a
-    /// binding's `n`), or more nodes than `max_nodes`.
-    pub fn tree(x: *Bridge, code: []const u8) Error!castle.Tree {
-        const e = x.b.loadExpr(code) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.NotOurs;
-        // Kept as an array by itself: Castle's trees are that as they are.
-        const root = switch (x.b.nodes.items[@intFromEnum(e.id)]) {
-            .reduce => |r| if (r.op == .spill) x.b.lists.items[r.start] else e.id,
-            else => e.id,
-        };
-        x.t.root = try x.node(root);
-        x.t.inputs = @intCast(x.reads.items.len);
-        return if (x.t.typeOf(x.t.root) == .invalid) error.NotOurs else x.t;
-    }
-
-    fn node(x: *Bridge, id: live.NodeId) Error!castle.tree.NodeId {
-        if (x.t.nodes.len >= max_nodes) return error.NotOurs;
-        const n: castle.tree.Node = switch (x.b.nodes.items[@intFromEnum(id)]) {
-            .num => |v| .{ .num = v },
-            .len => |v| .{ .len = v },
-            .ang => |v| .{ .ang = v },
-            .bool => |v| .{ .bool = v },
-            .text => |i| .{ .input = .{ .k = try x.input(.{ .text = x.b.texts.items[i] }), .type = .text } },
-            .param => |p| .{ .input = .{
-                .k = try x.input(.{ .cell = x.b.refOf(p) orelse return error.NotOurs }),
-                .type = switch (x.b.typeOf(.{ .id = id })) {
-                    inline else => |t| @field(castle.tree.Type, @tagName(t)),
-                },
-            } },
-            .range => |r| .{ .range = try x.input(.{ .range = r }) },
-            .unary => |u| try x.unary(u.op, u.x),
-            .binary => |b| try x.binary(b.op, b.x, b.y),
-            .select => |s| try x.select(s.c, s.a, s.b),
-            .elem => |e| switch (e.k) {
-                .unary => try x.unary(@enumFromInt(e.op), e.x),
-                .binary => try x.binary(@enumFromInt(e.op), e.x, e.y),
-                .select => try x.select(e.x, e.y, e.z),
-            },
-            .reduce => |r| {
-                const op: castle.tree.Reduce = switch (r.op) {
-                    .spill => return error.NotOurs,
-                    inline else => |o| @field(castle.tree.Reduce, @tagName(o)),
-                };
-                const items = try x.a.alloc(castle.tree.NodeId, r.len);
-                for (x.b.lists.items[r.start..][0..r.len], items) |i, *to| to.* = switch (x.b.nodes.items[@intFromEnum(i)]) {
-                    .range => |rr| try x.t.add(x.a, .{ .cells = try x.input(.{ .cells = rr }) }),
-                    else => try x.node(i),
-                };
-                return x.t.reduce(x.a, op, items);
-            },
-            .lookup => |l| blk: {
-                const base: ?u32 = if (l.base) |r| b: {
-                    try x.bases.append(x.a, r);
-                    break :b @intCast(x.bases.items.len - 1);
-                } else null;
-                const a = try x.node(l.a);
-                break :blk .{ .lookup = .{
-                    .kind = switch (l.kind) {
-                        inline else => |k| @field(castle.tree.Lookup, @tagName(k)),
-                    },
-                    .base = base,
-                    .a = a,
-                    .c = if (l.n == 3) try x.node(l.c) else a,
-                    .n = l.n,
-                } };
-            },
-        };
-        return x.t.add(x.a, n);
-    }
-
-    fn unary(x: *Bridge, op: live.Unary, a: live.NodeId) Error!castle.tree.Node {
-        return .{ .unary = .{ .op = switch (op) {
-            inline else => |o| @field(castle.tree.Unary, @tagName(o)),
-        }, .x = try x.node(a) } };
-    }
-
-    fn binary(x: *Bridge, op: live.Binary, a: live.NodeId, b: live.NodeId) Error!castle.tree.Node {
-        return .{ .binary = .{ .op = switch (op) {
-            inline else => |o| @field(castle.tree.Binary, @tagName(o)),
-        }, .x = try x.node(a), .y = try x.node(b) } };
-    }
-
-    fn select(x: *Bridge, c: live.NodeId, a: live.NodeId, b: live.NodeId) Error!castle.tree.Node {
-        return .{ .select = .{ .c = try x.node(c), .a = try x.node(a), .b = try x.node(b) } };
-    }
-
-    /// The input for `r`: one for each thing read, however often.
-    fn input(x: *Bridge, r: Read) Error!u32 {
-        for (x.reads.items, 0..) |have, i| if (switch (r) {
-            .text => |t| have == .text and std.mem.eql(u8, t, have.text),
-            inline else => |v, k| have == k and @field(have, @tagName(k)) == v,
-        }) return @intCast(i);
-        if (x.reads.items.len == castle.Slot.max_inputs) return error.NotOurs;
-        try x.reads.append(x.a, r);
-        return @intCast(x.reads.items.len - 1);
-    }
-};

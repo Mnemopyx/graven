@@ -386,19 +386,6 @@ fn finishDecoded(m: *model.Model) Error!void {
     m.flowTracksFromOrder() catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.BadFile;
     // Moves an older Graven made to objects it did not handle.
     if (m.applyPendingMoves()) m.upgraded = true;
-    // Sheets' formulas: their texts as saved are as printed from their
-    // programs (`Cell.kept`).
-    for (m.sheets.items) |sh| {
-        var it = sh.cells.content.valueIterator();
-        while (it.next()) |c| {
-            if (c.formula()) |f| if (f.code.len > 0) {
-                f.printed = f.source;
-            };
-        }
-    }
-    for (m.bindings.items) |b| if (b.formula.code.len > 0) {
-        b.formula.printed = b.formula.source;
-    };
     // Tiles' own content in one form (`Model.normalTileFlows`).
     m.normalTileFlows();
     m.rebuildConstructionGroups() catch |err| switch (err) {
