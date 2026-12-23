@@ -23,7 +23,6 @@ const canvas_dims = @import("canvas/dims.zig");
 const flow_view = @import("flow/root.zig");
 const sketch_session = @import("sketch/session.zig");
 const sketch_pick = @import("sketch/pick.zig");
-const sketch_make = @import("sketch/make.zig");
 const sketch_select = @import("sketch/select.zig");
 const canvas_levels = @import("canvas/levels.zig");
 const canvas_panel_edit = @import("canvas/panel_edit.zig");
@@ -433,11 +432,6 @@ pub var path_selected: ?layout.model.ObjectId = null;
 
 pub var sketch_edit: ?sketch_session.SkEdit = null;
 
-/// The clicks of the drawing tool so far, in the sketch's frame.
-pub var sk_clicks: [4]geom.Point = undefined;
-
-pub var sk_nclicks: usize = 0;
-
 pub var sk_sel: std.ArrayList(sketch_pick.SkPick) = .empty;
 
 /// The hit Tab locked the pointer onto, and where on the screen.
@@ -471,16 +465,6 @@ pub var close_home: ?usize = null;
 
 /// A sketch (its ID) Delete sketch removes at the next frame's start.
 pub var delete_sketch: layout.model.ObjectId = .none;
-
-pub var sk_given: [4]sketch_make.SkClickGiven = .{ .{}, .{}, .{}, .{} };
-
-/// The polar grid tool's sweep: how far the pointer has turned about the
-/// grid's centre since its first side was placed (signed; at most a turn,
-/// and a turn when within a few degrees of one), followed frame by frame
-/// so it may go either way, and all the way round. Where the first side
-/// was clicked at the centre (radius 0), its angle is the pointer's as it
-/// first leaves the centre.
-pub var sk_grid: struct { from: ?geom.Point = null, last: ?f64 = null, t0: ?f64 = null, sweep: f64 = 0 } = .{};
 
 pub var sk_clicked: std.ArrayList(sketch_select.SkClicked) = .empty;
 

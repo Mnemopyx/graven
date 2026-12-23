@@ -23,6 +23,7 @@ const occt3d = @import("graven_occt3d");
 const SkTool = @import("tools.zig").SkTool;
 const app = @import("../main.zig");
 const canvas_grids = @import("../canvas/grids.zig");
+const sketch_run = @import("run.zig");
 const sketch_session = @import("session.zig");
 const sketch_tools = @import("tools.zig");
 const sketch_constrain = @import("constrain.zig");
@@ -410,11 +411,11 @@ fn skTessOptions() void {
         var flex = dvui.flexbox(@src(), .{ .justify_content = .start }, .{ .expand = .horizontal });
         defer flex.deinit();
         for (tess_names, tess_tile_sides, 0..) |name, n, i| {
-            const on = sketch_tools.tess_sides == n;
+            const on = sketch_tools.options.tile == n;
             app.keyButton(@src(), name, @intCast(n), .{ .id_extra = i, .margin = .all(1), .padding = pad, .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null });
         }
     }
-    _ = app.tcheckbox(@src(), &sketch_tools.tess_whole, "Whole tiles only", .{});
+    _ = app.tcheckbox(@src(), &sketch_tools.options.whole, "Whole tiles only", .{});
 }
 
 /// The offset tool's number of parallels.
@@ -424,7 +425,7 @@ fn skOffsetOptions() void {
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
     defer row.deinit();
     app.propName("Copies");
-    if (accepted.numberField(@src(), f64, @floatFromInt(sketch_tools.offset_copies), 1, skl.offset.max_copies, .{ .expand = .horizontal })) |v| sketch_tools.offset_copies = @intFromFloat(@round(v));
+    if (accepted.numberField(@src(), f64, @floatFromInt(sketch_tools.options.parallels), 1, skl.offset.max_copies, .{ .expand = .horizontal })) |v| sketch_tools.options.parallels = @intFromFloat(@round(v));
 }
 
 /// The radial tool's copies in a turn, and whether each is reflected.
@@ -435,9 +436,9 @@ fn skRadialOptions() void {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
         defer row.deinit();
         app.propName("Copies");
-        if (accepted.numberField(@src(), f64, @floatFromInt(sketch_tools.radial_copies), 2, 360, .{ .expand = .horizontal })) |v| sketch_tools.radial_copies = @intFromFloat(@round(v));
+        if (accepted.numberField(@src(), f64, @floatFromInt(sketch_tools.options.around), 2, 360, .{ .expand = .horizontal })) |v| sketch_tools.options.around = @intFromFloat(@round(v));
     }
-    if (app.tcheckbox(@src(), &sketch_tools.radial_mirrored, "Reflected within each", .{})) doc.sk_nclicks = 0;
+    if (app.tcheckbox(@src(), &sketch_tools.options.reflected, "Reflected within each", .{})) sketch_run.chose(sketch_tools.sk_tool);
 }
 
 /// The polygon tool's sides: the common ones by name, or any number.
@@ -451,14 +452,14 @@ fn skPolygonSides() void {
         var flex = dvui.flexbox(@src(), .{ .justify_content = .start }, .{ .expand = .horizontal });
         defer flex.deinit();
         for (polygon_names, 3..) |name, n| {
-            const on = sketch_tools.polygon_sides == n;
+            const on = sketch_tools.options.sides == n;
             app.keyButton(@src(), name, @intCast(n), .{ .id_extra = n, .margin = .all(1), .padding = pad, .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null });
         }
     }
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
     defer row.deinit();
     app.propName("Sides");
-    if (accepted.numberField(@src(), f64, @floatFromInt(sketch_tools.polygon_sides), 3, 360, .{ .expand = .horizontal })) |v| sketch_tools.polygon_sides = @intFromFloat(@round(v));
+    if (accepted.numberField(@src(), f64, @floatFromInt(sketch_tools.options.sides), 3, 360, .{ .expand = .horizontal })) |v| sketch_tools.options.sides = @intFromFloat(@round(v));
 }
 
 /// The canvas area in physical pixels, from the last frame.

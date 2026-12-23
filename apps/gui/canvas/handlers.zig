@@ -87,7 +87,6 @@ const figure_props = @import("../figure_props.zig");
 const tile_sketch = @import("../tile_sketch.zig");
 const sketch_pick = @import("../sketch/pick.zig");
 const sketch_place = @import("../sketch/place.zig");
-const sketch_make = @import("../sketch/make.zig");
 const sketch_constrain = @import("../sketch/constrain.zig");
 const sketch_select = @import("../sketch/select.zig");
 const sketch_ink = @import("../sketch/ink.zig");
@@ -664,7 +663,7 @@ const handlers_objects = [_]app.ButtonHandler{
             if (sketch_session.skEdit(.{ .object_prop = .{ .object = obj, .name = "side", .value = 0 } }) == null) return sketch_session.tellKept("Too far for that side: a line or arc would vanish. ");
             const now = sketch_session.skItem() orelse return;
             sketch_select.skSelectObject(now.sketch, obj, false, null);
-            _ = sketch_make.skOffsetFell(now.sketch, obj, had);
+            _ = sketch_properties.skOffsetFell(now.sketch, obj, had);
         }
     }.run),
     app.handler("object.explode", struct {

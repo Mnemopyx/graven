@@ -42,6 +42,7 @@ const ref_planes = @import("../view3d/ref_planes.zig");
 const title_bar = @import("../title_bar.zig");
 const TileId = layout.TileId;
 const occt3d = @import("graven_occt3d");
+const tools = @import("graven_tools");
 const sketch_session = @import("session.zig");
 const sketch_ribbon = @import("ribbon.zig");
 const sketch_draw = @import("draw.zig");
@@ -489,13 +490,13 @@ fn skAsDrawnProperties(it: sketch_session.SkPlace) void {
         app.next_element = "as-you-draw.distance";
         if (canvas_grids.numberProp(comptime elements.get("as-you-draw.distance").label, w.distance, 0.001, 10_000, 8331)) |v| w.distance = v;
         app.next_element = "as-you-draw.copies";
-        if (canvas_grids.numberProp(comptime elements.get("as-you-draw.copies").label, @floatFromInt(sketch_tools.offset_copies), 1, skl.offset.max_copies, 8332)) |v| sketch_tools.offset_copies = @intFromFloat(@round(v));
+        if (canvas_grids.numberProp(comptime elements.get("as-you-draw.copies").label, @floatFromInt(sketch_tools.options.parallels), 1, skl.offset.max_copies, 8332)) |v| sketch_tools.options.parallels = @intFromFloat(@round(v));
         _ = app.tcheckbox(@src(), &w.both, "On both sides", .{ .id_extra = 8333 });
         if (!w.both) _ = app.tcheckbox(@src(), &w.other_side, "On the other side (outside)", .{ .id_extra = 8334 });
     }
     if (w.radial) {
         app.next_element = "as-you-draw.times-round";
-        if (canvas_grids.numberProp(comptime elements.get("as-you-draw.times-round").label, @floatFromInt(sketch_tools.radial_copies), 2, skl.symmetry.max_copies, 8335)) |v| sketch_tools.radial_copies = @intFromFloat(@round(v));
+        if (canvas_grids.numberProp(comptime elements.get("as-you-draw.times-round").label, @floatFromInt(sketch_tools.options.around), 2, skl.symmetry.max_copies, 8335)) |v| sketch_tools.options.around = @intFromFloat(@round(v));
         app.propText("Centre", "{s}", .{if (w.about(it.sketch).geom == 0) "the origin" else "the point lit"}, 8336);
     }
     if (w.mirror) app.propText("Axis", "{s}", .{if (w.axis(it.sketch) == 2) "the upright axis" else "the line lit"}, 8337);
@@ -927,3 +928,12 @@ pub fn sketchPanelProperties(pi: usize) void {
 // the offset from the tile's origin. Later edits to the sketch reach the
 // prototype only when it is applied again. Construction geometry a parameter
 // switches on is switched per tile, in the tile's properties.
+
+/// Says so when offset `o` has fewer parallels than the `wanted`: no more
+/// fit.
+pub fn skOffsetFell(s: *const skl.Sketch, o: skl.GroupId, wanted: u32) bool {
+    const n = skl.offset.copiesOf(s, o);
+    if (n >= wanted) return false;
+    sketch_session.tellKept(tools.parallelsFell(dvui.currentWindow().arena(), n, wanted) catch "No more fit. ");
+    return true;
+}

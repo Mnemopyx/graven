@@ -16,14 +16,34 @@ pub const Maker = struct {
     a: std.mem.Allocator,
     /// New geometry is construction geometry.
     construction: bool = false,
-    /// What was chosen when the tool was used.
+    options: tools.Options = .{},
+    /// What was chosen when the tool was used: curves, and points that are
+    /// geometry of their own.
     chosen: []const skl.GeomId = &.{},
+    points: []const skl.GeomId = &.{},
+    /// How many answers there are; the rest are stood in for.
+    n: usize = tools.most,
+    /// This is the result, not a preview.
+    final: bool = false,
+    /// Geometry from here on is new.
+    first_new: usize = 0,
     edits: std.ArrayList(SketchEdit) = .empty,
     cuts: std.ArrayList(layout.model.SketchCut) = .empty,
     /// Geometry the tool drew, which linked copies are made of.
     drawn: std.ArrayList(skl.GeomId) = .empty,
-    /// Pieces of the sketch as it was that go, for the preview.
+    /// Copies only of what is drawn that joins something with copies.
+    joining: bool = false,
+    /// For the preview: pieces of the sketch as it was that go; what a
+    /// curve gains; and geometry worked on, lit.
     gone: std.ArrayList(skl.pieces.Found) = .empty,
+    gained: std.ArrayList(layout.geom.Segment) = .empty,
+    lit: std.ArrayList(skl.GeomId) = .empty,
+    /// Geometry of what is to be chosen after.
+    choose: ?skl.GeomId = null,
+    /// The next run's first answer: the tool goes on from it.
+    next: ?tools.Answer = null,
+    /// What is being set, for the pointer's readout, mm.
+    size: ?f64 = null,
     /// What the last sub-action returned.
     out: u32 = 0,
     /// What solving found, over all the sub-actions.
@@ -49,11 +69,39 @@ pub const Maker = struct {
         return m.out;
     }
 
+    /// `do`, refused for the reason `why`.
+    pub fn doOr(m: *Maker, e: SketchEdit, why: []const u8) Error!u32 {
+        return m.do(e) catch |err| if (err == error.Refused) m.refuse(why) else err;
+    }
+
     /// `do`, for the geometry that the tool is for: what is drawn.
     pub fn draw(m: *Maker, e: SketchEdit) Error!skl.GeomId {
         const g = try m.do(e);
         try m.drawn.append(m.a, g);
         return g;
+    }
+
+    /// `draw`, for an object: it is chosen after, and `note` said.
+    pub fn object(m: *Maker, e: SketchEdit, note: []const u8) Error!skl.GeomId {
+        const g = try m.draw(e);
+        m.choose = g;
+        m.note = note;
+        return g;
+    }
+
+    /// Curve `g` that was drawn made to pass through the point that answer
+    /// `c` landed on, if it landed on one.
+    pub fn through(m: *Maker, g: skl.GeomId, c: tools.Answer) Error!void {
+        if (c.on == .point and c.on.point.geom != g) _ = try m.do(.{ .constrain = .{ .kind = .{ .point_on = .{ .p = c.on.point, .on = g } } } });
+    }
+
+    /// Line `g` held the way it was made to lie by answer `c`.
+    pub fn level(m: *Maker, g: skl.GeomId, c: tools.Answer) Error!void {
+        const l = c.level orelse return;
+        _ = try m.do(.{ .constrain = .{ .kind = switch (l) {
+            .across => .{ .horizontal = .{ .geom = g } },
+            .upright => .{ .vertical = .{ .geom = g } },
+        } } });
     }
 
     /// Nothing is made, for this reason; the tool goes on waiting for the

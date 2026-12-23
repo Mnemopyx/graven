@@ -10,17 +10,43 @@ const Allocator = std.mem.Allocator;
 
 pub const Lane = jobs.Lane(Job);
 
+/// What tools are set to, on the ribbon and in Properties, until changed.
+pub const Options = struct {
+    /// A polygon's sides.
+    sides: u32 = 6,
+    /// Radial symmetry's copies in a full turn, and whether each is
+    /// reflected too.
+    around: u32 = 6,
+    reflected: bool = false,
+    /// An offset's parallels.
+    parallels: u32 = 1,
+    /// An array's cells; a polar grid's.
+    cols: u32 = 4,
+    rows: u32 = 3,
+    sectors: u32 = 8,
+    rings: u32 = 1,
+    /// A dial's divisions.
+    large: u32 = 12,
+    small: u32 = 4,
+    /// A tessellation's tile, whether whole tiles only, how far out the
+    /// area is, and the one an area is to join.
+    tile: u32 = 6,
+    whole: bool = false,
+    area: u32 = 0,
+    joins: ?skl.GeomId = null,
+    /// Within this of a centre, a radius is 0. mm.
+    zero: f64 = 0,
+};
+
 /// What a tool is used under, besides its answers.
 pub const Conditions = struct {
     /// New geometry is construction geometry.
     construction: bool = false,
     copies: copies.Copies = .{},
-    /// The curves chosen.
+    options: Options = .{},
+    /// The curves chosen, and the points that are geometry of their own.
     chosen: []const skl.GeomId = &.{},
-
-    pub fn eql(x: Conditions, y: Conditions) bool {
-        return x.construction == y.construction and std.meta.eql(x.copies, y.copies) and std.mem.eql(skl.GeomId, x.chosen, y.chosen);
-    }
+    points: []const skl.GeomId = &.{},
 };
 
 /// The sketch as it was at a revision of the document, copied once and
@@ -68,6 +94,14 @@ pub const Made = struct {
     edits: []const tools.SketchEdit = &.{},
     cuts: []const layout.model.SketchCut = &.{},
     gone: []const skl.pieces.Found = &.{},
+    gained: []const layout.geom.Segment = &.{},
+    lit: []const skl.GeomId = &.{},
+    /// Geometry of what is to be chosen now.
+    choose: ?skl.GeomId = null,
+    /// The next run's first answer.
+    next: ?tools.Answer = null,
+    /// What is being set, for the pointer's readout, mm.
+    size: ?f64 = null,
     out: u32 = 0,
     note: []const u8 = "",
 
@@ -85,6 +119,8 @@ pub const Job = struct {
     base: *Base,
     tool: *const tools.Tool,
     given: tools.Answers,
+    /// How many are given, the pointer's among them.
+    n: usize,
     final: bool,
     conditions: Conditions,
 
@@ -93,14 +129,17 @@ pub const Job = struct {
     pub const Result = Made;
 
     /// `base` and what `conditions` holds are the job's own from here on.
-    pub fn init(base: *Base, tool: *const tools.Tool, given: tools.Answers, final: bool, conditions: Conditions) Allocator.Error!Job {
+    pub fn init(base: *Base, tool: *const tools.Tool, given: tools.Answers, n: usize, final: bool, conditions: Conditions) Allocator.Error!Job {
         var c = conditions;
         c.chosen = try base.gpa.dupe(skl.GeomId, conditions.chosen);
-        return .{ .base = base.use(), .tool = tool, .given = given, .final = final, .conditions = c };
+        errdefer base.gpa.free(c.chosen);
+        c.points = try base.gpa.dupe(skl.GeomId, conditions.points);
+        return .{ .base = base.use(), .tool = tool, .given = given, .n = n, .final = final, .conditions = c };
     }
 
     pub fn deinit(j: *Job) void {
         j.base.gpa.free(j.conditions.chosen);
+        j.base.gpa.free(j.conditions.points);
         j.base.letGo();
     }
 
@@ -122,7 +161,7 @@ pub fn make(j: *const Job, stop: @FieldType(skl.Sketch, "stop")) error{ OutOfMem
     out.sketch = try a.create(skl.Sketch);
     out.sketch.* = try j.base.sketch.clone(a);
     out.sketch.stop = stop;
-    var m: tools.Maker = .{ .sketch = out.sketch, .a = a, .construction = j.conditions.construction, .chosen = try a.dupe(skl.GeomId, j.conditions.chosen) };
+    var m: tools.Maker = .{ .sketch = out.sketch, .a = a, .n = j.n, .final = j.final, .first_new = out.first_new, .construction = j.conditions.construction, .options = j.conditions.options, .chosen = try a.dupe(skl.GeomId, j.conditions.chosen), .points = try a.dupe(skl.GeomId, j.conditions.points) };
     const done = if (j.tool.make(&m, j.given)) copies.after(&m, j.conditions.copies) else |err| err;
     done catch |err| switch (err) {
         error.Refused => out.refused = m.why,
@@ -133,6 +172,11 @@ pub fn make(j: *const Job, stop: @FieldType(skl.Sketch, "stop")) error{ OutOfMem
     out.edits = m.edits.items;
     out.cuts = m.cuts.items;
     out.gone = m.gone.items;
+    out.gained = m.gained.items;
+    out.lit = m.lit.items;
+    out.choose = m.choose;
+    out.next = m.next;
+    out.size = m.size;
     out.out = m.out;
     out.note = m.note;
     return out;

@@ -35,7 +35,6 @@ const sketch_session = @import("session.zig");
 const sketch_tools = @import("tools.zig");
 const sketch_pick = @import("pick.zig");
 const sketch_place = @import("place.zig");
-const sketch_make = @import("make.zig");
 const sketch_constrain = @import("constrain.zig");
 const sketch_annotate = @import("annotate.zig");
 const sketch_sigils = @import("sigils.zig");
@@ -418,7 +417,7 @@ fn drawGeometryLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an: ?
         if (!it.shows(.points)) continue;
         // A Bézier curve's handles: construction lines from its ends to
         // their control points (dragged to shape it), never output.
-        if (g.kind == .bezier) sketch_make.skBezierHandles(area, it, s, g.kind.bezier, px);
+        if (g.kind == .bezier) skBezierHandles(area, it, s, g.kind.bezier, px);
         var buf: [sketch_session.sk_points_max]skl.PointRef = undefined;
         const ext = skExternalObject(s, id);
         for (sketch_pick.skPointsOf(s, g, &buf, id)) |r| {
@@ -517,21 +516,18 @@ fn drawPlacing(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f32) vo
     // owner, 2026-11-30). The pointer is a ring (`drawPointer`), showing
     // how far that is against the pick radius; the snapped place gets a ring.
     const to: ?geom.Point = if (sketch_run.dragging()) sketch_run.dragTo() else if (sketch_tools.sk_tool != .none) sketch_place.skClickPoint() else null;
-    if (sketch_tools.sk_tool == .extend) sketch_make.skExtendPreview(area, it, px);
-    const copying = sketch_tools.sk_tool == .mirror or sketch_tools.sk_tool == .radial;
-    if (sketch_tools.sk_tool == .offset) if (to) |p| sketch_make.skOffsetPreview(area, it, p, px);
-    if (copying) if (to) |p| sketch_make.skCopyPreview(area, it, p, px);
     const clicks = sketch_run.clicks();
-    if (sketch_run.kit()) {
-        // The guide follows at once, whatever the preview takes; from the
-        // third place on, what is drawn shows what is being asked.
-        if (clicks.len == 1) if (to) |p| skDashed(&.{ sketch_session.skPx(area, it, clicks[0]), sketch_session.skPx(area, it, p) }, app.colors.construction, px);
-        if (sketch_run.shown()) |m| {
-            if (m.gone.len > 0) {
-                for (m.gone) |f| skDrawFound(area, it, f, app.colors.overflow, 3.5 * px);
-            } else sketch_make.skDrawMade(area, it, m.sketch, m.first_new, px);
-        }
-    } else if (clicks.len > 0 and !copying and sketch_tools.sk_tool != .offset) if (to) |p| sketch_make.skToolPreview(area, it, p, px);
+    // The guide follows at once, whatever the preview takes; from the third
+    // place on, what is drawn shows what is being asked.
+    if (clicks.len == 1 and sketch_run.asked() != .side) if (to) |p| skDashed(&.{ sketch_session.skPx(area, it, clicks[0]), sketch_session.skPx(area, it, p) }, app.colors.construction, px);
+    if (sketch_run.shown()) |m| {
+        for (m.lit) |g| if (g < it.sketch.geometry.items.len) skDrawGeometry(area, it, it.sketch.geometry.items[g], app.colors.select.opacity(0.55), 4 * px, false);
+        if (m.gone.len > 0) {
+            for (m.gone) |f| skDrawFound(area, it, f, app.colors.overflow, 3.5 * px);
+        } else if (m.gained.len > 0) {
+            for (m.gained) |sg| skPreview(area, it, &.{sg});
+        } else skDrawMade(area, it, m.sketch, m.first_new, px);
+    }
     if (to != null) for (clicks) |c| construction_style.point(sketch_session.skPx(area, it, c), app.colors.construction, 5);
     if (to) |p| if (sketch_pick.sk_pointer) |raw| if (doc.sk_lock == null and sketch_pick.skDist(raw, p) * doc.state.view.ppm > 0.5)
         construction_style.point(sketch_session.skPx(area, it, p), app.colors.construction, 5);
@@ -541,6 +537,73 @@ fn drawPlacing(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f32) vo
         r.fill(.square, .{ .color = .{ .color = app.colors.select.opacity(0.1) } });
         r.stroke(.square, .{ .thickness = px, .color = .{ .color = app.colors.select } });
     };
+}
+
+/// What a tool would make: sketch `sb`, a copy it was made in, against the
+/// sketch as it is; geometry from `n0` on is new.
+pub fn skDrawMade(area: dvui.Rect.Physical, it: sketch_session.SkPlace, sb: *skl.Sketch, n0: usize, px: f32) void {
+    const ar = dvui.currentWindow().arena();
+    const tight = skl.offset.tight(sb, ar) catch &.{};
+    var in_sb = it;
+    in_sb.sketch = sb;
+    // What it changes of what was there (a fillet's trimmed edges), as
+    // what it makes.
+    for (sb.geometry.items[0..@min(n0, sb.geometry.items.len)], 0..) |g, gi| {
+        if (g.removed or g.reference) continue;
+        var vb: [10]skl.VarId = undefined;
+        const changed = for (sb.varsOf(g, &vb)) |v| {
+            if (v < it.sketch.vars.items.len and sb.vars.items[v] != it.sketch.vars.items[v]) break true;
+        } else false;
+        if (!changed) continue;
+        var segs: std.ArrayList(geom.Segment) = .empty;
+        if (gi < tight.len and tight[gi]) {
+            skDrawGeometry(area, in_sb, g, app.colors.overflow, 2.5 * px, false);
+            continue;
+        }
+        sb.appendSegments(ar, sb.geometry.items[gi], &segs) catch continue;
+        for (segs.items) |sg| skPreview(area, it, &.{sg});
+    }
+    // What it makes as construction (a polygon's circle, construction
+    // mode's lines) in the construction style; the rest as the selection.
+    for (sb.geometry.items[@min(n0, sb.geometry.items.len)..], n0..) |g, gi| {
+        if (g.removed) continue;
+        if (gi < tight.len and tight[gi]) {
+            skDrawGeometry(area, in_sb, g, app.colors.overflow, 2.5 * px, false);
+            continue;
+        }
+        if (g.construction) {
+            // Drawn from the copy (its unknowns are the copy's).
+            skDrawGeometry(area, in_sb, g, app.colors.construction, px, true);
+            continue;
+        }
+        if (g.kind == .bezier) skBezierHandles(area, it, sb, g.kind.bezier, px);
+        var segs: std.ArrayList(geom.Segment) = .empty;
+        switch (g.kind) {
+            .point => |q| skDot(sketch_session.skPx(area, it, .{ .x = sb.vars.items[q.x], .y = sb.vars.items[q.y] }), 2.5 * px, app.colors.select),
+            else => sb.appendSegments(ar, g, &segs) catch {},
+        }
+        for (segs.items) |sg| skPreview(area, it, &.{sg});
+    }
+    skDrawTight(area, in_sb, px);
+}
+
+/// A Bézier curve's handles: construction lines from its ends to their
+/// control points, never output.
+pub fn skBezierHandles(area: dvui.Rect.Physical, it: sketch_session.SkPlace, s: anytype, bz: anytype, px: f32) void {
+    const q = s.bezierPoints(bz);
+    skDashed(&.{ sketch_session.skPx(area, it, q[0]), sketch_session.skPx(area, it, q[1]) }, app.colors.construction, px);
+    skDashed(&.{ sketch_session.skPx(area, it, q[3]), sketch_session.skPx(area, it, q[2]) }, app.colors.construction, px);
+}
+
+/// Geometry being drawn or dragged, in the selection's colour.
+fn skPreview(area: dvui.Rect.Physical, it: sketch_session.SkPlace, segs: []const geom.Segment) void {
+    const a = dvui.currentWindow().arena();
+    var pts: std.ArrayList(geom.Point) = .empty;
+    pts.append(a, segs[0].start()) catch return;
+    for (segs) |seg| app.flatten(a, &pts, seg, 0.5 / doc.state.view.ppm) catch return;
+    const phys = a.alloc(dvui.Point.Physical, pts.items.len) catch return;
+    for (pts.items, phys) |p, *o| o.* = sketch_session.skPx(area, it, p);
+    dvui.Path.stroke(.{ .points = phys }, .{ .thickness = 1.5 * dvui.windowNaturalScale(), .color = .{ .color = app.colors.select } });
 }
 
 /// Beside the pointer while drawing or dragging (Mnemopyx 2026-12-21): a
@@ -573,7 +636,7 @@ fn drawReadout(area: dvui.Rect.Physical, it: sketch_session.SkPlace, to: geom.Po
             else => {},
         }
     } else if (sketch_tools.sk_tool != .none and sketch_run.clicks().len > 0) {
-        d = if (sketch_tools.sk_tool == .offset) @abs(sketch_make.skOffsetDistance(it, to) orelse 0) else sketch_pick.skDist(sketch_run.clicks()[sketch_run.clicks().len - 1], to);
+        d = if (sketch_run.asked() == .side) (if (sketch_run.shown()) |m| m.size else null) else sketch_pick.skDist(sketch_run.clicks()[sketch_run.clicks().len - 1], to);
     }
     const k = app.lenPerMm();
     // A rectangle under way: its width and height.

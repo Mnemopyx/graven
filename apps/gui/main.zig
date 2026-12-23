@@ -113,7 +113,6 @@ const figure_props = @import("figure_props.zig");
 const tile_sketch = @import("tile_sketch.zig");
 const sketch_pick = @import("sketch/pick.zig");
 const sketch_place = @import("sketch/place.zig");
-const sketch_make = @import("sketch/make.zig");
 const sketch_constrain = @import("sketch/constrain.zig");
 const sketch_select = @import("sketch/select.zig");
 const sketch_ink = @import("sketch/ink.zig");
@@ -11884,7 +11883,6 @@ const handlers_sketch = [_]ButtonHandler{
         fn f(_: i32) void {
             sketch_tools.sk_tool = .none;
             sketch_ink.sk_ink_tool = .none;
-            doc.sk_nclicks = 0;
         }
     }.f),
     handler("as-you-draw.use-selected", struct {
@@ -11907,47 +11905,47 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("tessellate.triangles", struct {
         fn f(arg: i32) void {
-            sketch_tools.tess_sides = @intCast(arg);
+            sketch_tools.options.tile = @intCast(arg);
         }
     }.f),
     handler("tessellate.squares", struct {
         fn f(arg: i32) void {
-            sketch_tools.tess_sides = @intCast(arg);
+            sketch_tools.options.tile = @intCast(arg);
         }
     }.f),
     handler("tessellate.hexagons", struct {
         fn f(arg: i32) void {
-            sketch_tools.tess_sides = @intCast(arg);
+            sketch_tools.options.tile = @intCast(arg);
         }
     }.f),
     handler("polygon.triangle", struct {
         fn f(arg: i32) void {
-            if (arg >= 3) sketch_tools.polygon_sides = @intCast(arg);
+            if (arg >= 3) sketch_tools.options.sides = @intCast(arg);
         }
     }.f),
     handler("polygon.square", struct {
         fn f(arg: i32) void {
-            if (arg >= 3) sketch_tools.polygon_sides = @intCast(arg);
+            if (arg >= 3) sketch_tools.options.sides = @intCast(arg);
         }
     }.f),
     handler("polygon.pentagon", struct {
         fn f(arg: i32) void {
-            if (arg >= 3) sketch_tools.polygon_sides = @intCast(arg);
+            if (arg >= 3) sketch_tools.options.sides = @intCast(arg);
         }
     }.f),
     handler("polygon.hexagon", struct {
         fn f(arg: i32) void {
-            if (arg >= 3) sketch_tools.polygon_sides = @intCast(arg);
+            if (arg >= 3) sketch_tools.options.sides = @intCast(arg);
         }
     }.f),
     handler("polygon.heptagon", struct {
         fn f(arg: i32) void {
-            if (arg >= 3) sketch_tools.polygon_sides = @intCast(arg);
+            if (arg >= 3) sketch_tools.options.sides = @intCast(arg);
         }
     }.f),
     handler("polygon.octagon", struct {
         fn f(arg: i32) void {
-            if (arg >= 3) sketch_tools.polygon_sides = @intCast(arg);
+            if (arg >= 3) sketch_tools.options.sides = @intCast(arg);
         }
     }.f),
     handler("sketch.transform", struct {
@@ -12004,7 +12002,7 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("sketch-mode.finish-sketch", struct {
         fn f(_: i32) void {
-            doc.sk_nclicks = 0;
+            sketch_run.chose(sketch_tools.sk_tool);
             sketch_draw.sk_summary = true;
         }
     }.f),
@@ -14349,7 +14347,7 @@ fn offsetProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
             refreshProblems();
             const now = sketch_session.skItem() orelse return;
             sketch_select.skSelectObject(now.sketch, o, false, null);
-            _ = sketch_make.skOffsetFell(now.sketch, o, wanted);
+            _ = sketch_properties.skOffsetFell(now.sketch, o, wanted);
         }
     }.f;
     next_element = "object.distance";
@@ -14476,7 +14474,7 @@ fn dialProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
             if (n != v and n < floor) {
                 tell(std.fmt.bufPrint(&sk_floor_buf, "Its bindings need at least {d} there: remove bindings first to go lower. ", .{floor}) catch "Too few for its bindings. ");
             } else if (n != v and sketch_session.skEdit(.{ .object_prop = .{ .object = obj, .name = f.prop, .value = n } }) != null) {
-                if (k == 0) sketch_make.dial_tool.large = @intFromFloat(n) else sketch_make.dial_tool.small = @intFromFloat(n);
+                if (k == 0) sketch_tools.options.large = @intFromFloat(n) else sketch_tools.options.small = @intFromFloat(n);
                 refreshProblems();
                 // Its chosen bind points and pieces name indices that have
                 // just moved: the object alone stays chosen.

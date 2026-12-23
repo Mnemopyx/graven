@@ -68,6 +68,7 @@ const Bench = struct {
     /// The tool taken as far as `n` answers of its example, a preview
     /// asked for before each.
     fn play(b: *Bench, t: *const tools.Tool, n: usize) !void {
+        b.conditions.chosen = t.example_chosen;
         b.s.choose(t);
         for (t.example[0..n]) |a| {
             b.s.aim(b.view(), a, 0);
@@ -163,11 +164,12 @@ test "every tool: what was shown last is what is made, in one step, the same und
 
 test "every tool: an answer that will not do changes nothing, says why, and is asked again" {
     for (tools.all) |t| {
-        const q = t.next(&.{}).?;
-        if (q.kind == .place) continue;
+        const q = t.next(&.{}, &.{}).?;
+        if (tools.admits(q.kind, undefined, &.{}, .{ .at = .{ .x = 500, .y = 500 } })) continue;
         var b: Bench = undefined;
         try b.init();
         defer b.deinit();
+        b.conditions.chosen = t.example_chosen;
         b.s.choose(t);
         const why = b.s.answer(b.view(), .{ .at = .{ .x = 500, .y = 500 } });
         try testing.expect(why != null and (t.held or why.?.len > 0));
@@ -265,5 +267,60 @@ test "a drag begun and let go while the one before is being made: made after it"
     try testing.expect((try b.settle()).? == .made);
     const p = try b.m.sketches.items[0].sketch.point(.{ .geom = 3, .role = .end });
     try testing.expectApproxEqAbs(15, p.y, 1e-6);
+    try testing.expectEqual(null, b.s.run.tool);
+}
+
+test "a polyline goes on from its last point, joined to it" {
+    var b: Bench = undefined;
+    try b.init();
+    defer b.deinit();
+    const t = tools.byName("polyline").?;
+    try b.play(t, t.example.len);
+    try testing.expect((try b.settle()).? == .made);
+    try testing.expectEqual(1, b.s.run.n);
+    const s = &b.m.sketches.items[0].sketch;
+    const first: tools.skl.GeomId = @intCast(s.geometry.items.len - 1);
+    try testing.expectEqual(null, b.s.answer(b.view(), .{ .at = .{ .x = 60, .y = 30 } }));
+    try testing.expect((try b.settle()).? == .made);
+    const now = &b.m.sketches.items[0].sketch;
+    const p = try now.point(.{ .geom = first, .role = .end });
+    const q = try now.point(.{ .geom = first + 1, .role = .start });
+    try testing.expectApproxEqAbs(0, tools.dist(p, q), 1e-9);
+}
+
+test "a dial goes as far round as the pointer went, either way" {
+    for ([_]f64{ 1, -1 }) |way| {
+        var b: Bench = undefined;
+        try b.init();
+        defer b.deinit();
+        const t = tools.byName("dial").?;
+        b.s.choose(t);
+        try testing.expectEqual(null, b.s.answer(b.view(), .{ .at = .{ .x = 0, .y = 0 } }));
+        try testing.expectEqual(null, b.s.answer(b.view(), .{ .at = .{ .x = 10, .y = 0 } }));
+        // Three quarters round, in steps.
+        for (1..10) |i| {
+            const a = way * std.math.pi / 6.0 * @as(f64, @floatFromInt(i));
+            b.s.aim(b.view(), .{ .at = .{ .x = 10 * @cos(a), .y = 10 * @sin(a) } }, 0);
+        }
+        try testing.expectApproxEqAbs(way * 1.5 * std.math.pi, b.s.turn.?.by, 1e-9);
+    }
+}
+
+test "what is copied is chosen first; reflected as well, an axis is asked for" {
+    var b: Bench = undefined;
+    try b.init();
+    defer b.deinit();
+    const t = tools.byName("radial").?;
+    b.conditions.options.reflected = true;
+    b.s.choose(t);
+    const at: tools.Point = .{ .x = 8, .y = 20 };
+    try testing.expect(b.s.answer(b.view(), .{ .at = at }) != null);
+    try testing.expectEqual(null, b.s.answer(b.view(), .{ .at = at, .on = .{ .curve = 5 }, .over = .{ .curve = 5 } }));
+    try testing.expectEqual(5, b.s.gathered.?);
+    b.conditions.chosen = &.{5};
+    try testing.expectEqual(null, b.s.answer(b.view(), .{ .at = .{ .x = 0, .y = 0 } }));
+    try testing.expectEqual(.axis, b.s.question().?.kind);
+    try testing.expectEqual(null, b.s.answer(b.view(), .{ .at = .{ .x = 10, .y = 10 } }));
+    try testing.expect((try b.settle()).? == .made);
     try testing.expectEqual(null, b.s.run.tool);
 }

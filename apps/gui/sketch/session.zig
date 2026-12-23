@@ -26,7 +26,6 @@ const flow_view = @import("../flow/root.zig");
 const sketch_draw = @import("draw.zig");
 const sketch_tools = @import("tools.zig");
 const sketch_pick = @import("pick.zig");
-const sketch_make = @import("make.zig");
 const sketch_run = @import("run.zig");
 
 // Sketch mode ------------------------------------------------------------------
@@ -190,7 +189,6 @@ pub fn enterSketchAt(index: usize, space: usize, at: geom.Point) void {
     doc.state.tool = .select;
     sketch_tools.sk_tool = .none;
     sketch_tools.sk_xf = false;
-    doc.sk_nclicks = 0;
     sketch_pick.sk_nhits = 0;
     doc.sk_sel.clearRetainingCapacity();
     sketch_tools.as_drawn = .{};
@@ -379,9 +377,12 @@ pub fn tellKept(text: []const u8) void {
     sk_note_until = platform.monotonicNs() + 5 * std.time.ns_per_s;
 }
 
+/// While set, edits are one undo step with those before under the same key.
+pub var sk_edit_merge: ?u64 = null;
+
 pub fn skEdit(edit: layout.model.SketchEdit) ?u32 {
     const r = doc.sketch_edit orelse return null;
-    const done = if (sketch_make.sk_edit_merge) |k| app.actM(k, .editSketchDraft, .{ r.sketch, edit }) else app.act(.editSketchDraft, .{ r.sketch, edit });
+    const done = if (sk_edit_merge) |k| app.actM(k, .editSketchDraft, .{ r.sketch, edit }) else app.act(.editSketchDraft, .{ r.sketch, edit });
     if (done) |_| skSayWhatGave() else |_| {}
     return done catch |err| {
         defer {

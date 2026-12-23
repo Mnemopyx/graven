@@ -9,7 +9,7 @@ Mnemopyx, 2026-12-23: build toolkits that keep development on consistent, mainta
 3. Its name in `SkTool`, its button in `elements.zig`, its icon. Nothing else about it is written in the GUI.
 4. `zig build tools-test`: the rules below, over every tool in `all`, from its `example`.
 
-A `SkTool` that is neither in `all` nor in the list of old ones (`apps/gui/sketch/run.zig`) does not compile. That list only gets shorter. When something does not fit, the kit is extended, not passed by.
+A `SkTool` that is not in `all` does not compile (`others` in `apps/gui/sketch/run.zig`: text and the "As you draw" switches, which are no tools of the kit's). When something does not fit, the kit is extended, not passed by.
 
 ## The model
 
@@ -32,6 +32,17 @@ Events are named, never keys or buttons. Answers are synchronous: each is of the
 | `Model.editSketchRun` | the document takes the whole run as one action, and does not solve it again |
 | `apps/gui/sketch/run.zig` | the pointer and clicks turned into events; previews drawn; results handed over |
 
+What a tool can ask of the kit, beyond a list of questions:
+
+| Field | For |
+|---|---|
+| `next(given, options)` | questions that depend on the answers (a fillet by its corner, or by two edges) or on what is set |
+| `check` | why an answer will not do, or what it is taken to mean; quick, on the event thread |
+| `gather` | a tool that works on what is chosen: whether a click answers, or chooses more (mirror, radial) |
+| `early` | something to show before the first answer (offset lights what it takes) |
+| `Options` | what is set on the ribbon and in Properties: sides, counts, tiles |
+| `Maker.next`, `choose`, `size`, `lit`, `gone`, `gained` | the next run's first answer (polyline); what is chosen after; the readout's value; what the preview marks |
+
 ## Rules every tool keeps
 
 1. What is shown last is what is made: the same function makes both.
@@ -48,8 +59,8 @@ Events are named, never keys or buttons. Answers are synchronous: each is of the
 - The document changed meanwhile: made again, from the sketch as it is then.
 - Undo while something is held or being made drops that, and undoes nothing else.
 
-## Moved, and not yet
+## What is on it
 
-On the kit: Bézier curve, tangent arc, trim, dragging geometry, copies as you draw.
+Every sketch tool, dragging geometry and copies as you draw, since 2026-12-23. Text stays apart: it puts a track in the sketch's space, not geometry in the sketch. The old way (`sketch/make.zig`) is gone.
 
-Next, before any new tool is added: the other sketch tools (`old` in `run.zig`, still made in `sketch/make.zig` on the event thread; they follow the escape setting already), dragging a dimension's value, and box selection. Then the canvas's.
+Next: dragging a dimension's value, and box selection; then the canvas's tools.

@@ -41,7 +41,7 @@ const occt3d = @import("graven_occt3d");
 const sketch_session = @import("session.zig");
 const sketch_tools = @import("tools.zig");
 const sketch_pick = @import("pick.zig");
-const sketch_make = @import("make.zig");
+const tools = @import("graven_tools");
 const sketch_run = @import("run.zig");
 const canvas_snap = @import("../canvas/snap.zig");
 const figure_tol = layout.model.figure_tolerance;
@@ -69,11 +69,11 @@ pub const SkAuto = struct { coincide: bool = true, on_curve: bool = true, level:
 
 pub var sk_auto: SkAuto = .{};
 
-/// What the last `skClickPoint` put the click on, and the level it made
-/// the line (0: horizontal, 90: vertical): given to the click.
+/// What the last `skClickPoint` put the click on, and the way it made
+/// the line lie: given to the click.
 pub var sk_auto_on: ?sketch_pick.SkPick = null;
 
-pub var sk_auto_level: ?f64 = null;
+pub var sk_auto_level: ?tools.Level = null;
 
 /// Whether drawing tool `t` takes auto constraints: not the tools that
 /// make composite or macro objects.
@@ -127,11 +127,11 @@ fn skAutoPoint(q0: geom.Point) geom.Point {
         const k = sk_auto.level_pct / 100.0;
         if (@abs(dx) > 1e-9 and @abs(dy) <= k * @abs(dx)) {
             q.y = b.y;
-            sk_auto_level = 0;
+            sk_auto_level = .across;
             level_from = b;
         } else if (@abs(dy) > 1e-9 and @abs(dx) <= k * @abs(dy)) {
             q.x = b.x;
-            sk_auto_level = 90;
+            sk_auto_level = .upright;
             level_from = b;
         }
     }
@@ -155,7 +155,7 @@ fn skAutoPoint(q0: geom.Point) geom.Point {
                     var t = q;
                     for (0..40) |_| {
                         const n = sketch_pick.skNearestOn(s, g, cv, t) orelse break;
-                        t = if (sk_auto_level.? == 0) .{ .x = n.x, .y = b.y } else .{ .x = b.x, .y = n.y };
+                        t = if (sk_auto_level.? == .across) .{ .x = n.x, .y = b.y } else .{ .x = b.x, .y = n.y };
                     }
                     on = sketch_pick.skNearestOn(s, g, cv, t) orelse continue;
                     if (sketch_pick.skDist(on, t) > 1e-7) continue;
@@ -305,119 +305,22 @@ fn skTypedTarget(p: geom.Point) geom.Point {
 
 // Drawing tools -----------------------------------------------------------------
 
-/// How many typed values the step being placed has (see `skStepFields`).
-fn skStepFieldCount() usize {
-    const n = sketch_run.clicks().len;
-    const arc_end = sketch_tools.sk_tool == .arc_centre and n == 2;
-    const from_prev = n > 0 and switch (sketch_tools.sk_tool) {
-        .segment, .ray, .line, .polyline, .circle => true,
-        .arc_centre => n == 1,
-        else => false,
-    };
-    return 2 + @as(usize, if (from_prev) 2 else if (arc_end) 1 else 0);
-}
-
-/// The typed values of the step being placed: where it goes (x, y), and,
-/// from the point before, how far and at what angle (a circle's or an
-/// arc's radius); an arc's end, at what angle from its centre. Shown live
-/// from the pointer; Enter in one places the step there.
-var sk_step_text: [4][24]u8 = undefined;
-
 /// Values typed for the step being placed: kept, not followed live, until
 /// it is placed (or the tool changes).
 pub var sk_step_typed = [4]?f64{ null, null, null, null };
 
 pub var sk_step_of: struct { tool: sketch_tools.SkTool, n: usize } = .{ .tool = .none, .n = 0 };
 
-fn skStepFields() void {
-    const saved_group = app.pushGroup("sketch.step");
-    defer app.popGroup(saved_group);
-    const p = skClickPoint() orelse geom.Point{ .x = 0, .y = 0 };
-    const n = sketch_run.clicks().len;
-    const prev: ?geom.Point = if (n > 0) sketch_run.clicks()[n - 1] else null;
-    const arc_end = sketch_tools.sk_tool == .arc_centre and n == 2;
-    const from_prev = prev != null and switch (sketch_tools.sk_tool) {
-        .segment, .ray, .line, .polyline, .circle => true,
-        .arc_centre => n == 1,
-        else => false,
-    };
-    const base: geom.Point = if (arc_end) sketch_run.clicks()[0] else prev orelse p;
-    const live_len = sketch_pick.skDist(base, p);
-    const live_ang = std.math.atan2(p.y - base.y, p.x - base.x) * 180 / std.math.pi;
-    const radius_word = sketch_tools.sk_tool == .circle or sketch_tools.sk_tool == .arc_centre;
-    // A new step (or tool) forgets what was typed for the last.
-    const new_step = sk_step_of.tool != sketch_tools.sk_tool or sk_step_of.n != n;
-    if (new_step) {
-        sk_step_typed = .{ null, null, null, null };
-        sk_step_of = .{ .tool = sketch_tools.sk_tool, .n = n };
-    }
-    var vals = [4]f64{ p.x, p.y, live_len, live_ang };
-    for (&vals, sk_step_typed) |*v, t| if (t) |x| {
-        v.* = x;
-    };
-    var entered: ?usize = null;
-    // Shown and typed in the sketch's units (its space's), kept in mm and
-    // degrees.
-    const lu = app.lenSymbol();
-    const au = app.angSymbol();
-    const per = [4]f64{ app.lenPerMm(), app.lenPerMm(), app.lenPerMm(), app.angPerDeg() };
-    var lb: [4][40]u8 = undefined;
-    const labels = [4][]const u8{
-        std.fmt.bufPrint(&lb[0], "x, {s}", .{lu}) catch "x",
-        std.fmt.bufPrint(&lb[1], "y, {s}", .{lu}) catch "y",
-        std.fmt.bufPrint(&lb[2], "{s}, {s}", .{ if (radius_word) "Radius" else "Length", lu }) catch "Length",
-        std.fmt.bufPrint(&lb[3], "{s}, {s}", .{ if (arc_end) "End angle" else "Angle", std.mem.trim(u8, au, " ") }) catch "Angle",
-    };
-    for (0..4) |k| {
-        if (k == 2 and !from_prev) continue;
-        if (k == 3 and !from_prev and !arc_end) continue;
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = k });
-        defer row.deinit();
-        app.prop_plain = true;
-        app.propName(labels[k]);
-        const live = std.fmt.bufPrint(&sk_step_text[k], "{d:.2}", .{vals[k] * per[k]}) catch "";
-        // Typed values are drawn bold: they hold until the step is placed.
-        var te = dvui.textEntry(@src(), .{}, .{ .expand = .horizontal, .id_extra = 7700 + k, .font = if (sk_step_typed[k] != null) dvui.Font.theme(.body).withWeight(.bold) else null });
-        const focused = te.data().id == dvui.focusedWidgetId();
-        // A new step shows its live values, the field with the keyboard
-        // too (what was typed went to the step placed).
-        if ((new_step or !focused) and sk_step_typed[k] == null and !std.mem.eql(u8, te.textGet(), live)) te.textSet(live, new_step and focused);
-        if (te.text_changed and focused and !new_step) {
-            sk_step_typed[k] = if (std.fmt.parseFloat(f64, std.mem.trim(u8, te.textGet(), " "))) |v| v / per[k] else |_| null;
-        }
-        if (std.fmt.parseFloat(f64, std.mem.trim(u8, te.textGet(), " "))) |v| vals[k] = v / per[k] else |_| {}
-        if (focused and te.enter_pressed) entered = k;
-        te.deinit();
-    }
-    const k = entered orelse return;
-    const target: geom.Point = switch (k) {
-        0, 1 => .{ .x = vals[0], .y = vals[1] },
-        else => blk: {
-            const r = if (arc_end) sketch_pick.skDist(sketch_run.clicks()[0], sketch_run.clicks()[1]) else vals[2];
-            const a = vals[3] * std.math.pi / 180;
-            break :blk .{ .x = base.x + r * @cos(a), .y = base.y + r * @sin(a) };
-        },
-    };
-    sketch_make.skToolClick(target, skGivenNow(false));
-}
+/// What a click lands on, and the way the line to it was made to lie.
+pub const SkLanding = struct { on: ?sketch_pick.SkPick = null, level: ?tools.Level = null };
 
-/// What the step being placed is given now: the values typed for it, and
-/// (`locked`: placed by a click) what the pointer is locked onto.
-pub fn skGivenNow(locked: bool) sketch_make.SkClickGiven {
-    var g: sketch_make.SkClickGiven = .{};
-    // Values typed for the step only placed it: none constrains what is
-    // made (Mnemopyx 2026-12-22: they set current values).
-    if (locked) if (doc.sk_lock) |l| {
-        g.on = l.pick;
-    };
-    // What the auto-constraint modes found (`skAutoPoint`).
-    if (locked and g.on == null) {
-        g.on = sk_auto_on;
-        if (sk_auto_level) |deg| if (g.typed[3] == null) {
-            g.typed[3] = deg;
-        };
-    }
-    return g;
+/// What a click where `skClickPoint` last was lands on: what the pointer
+/// is locked onto, else what the auto-constraint modes found
+/// (`skAutoPoint`). Values typed only place it: none constrains what is
+/// made (Mnemopyx 2026-12-22: they set current values).
+pub fn skLanding() SkLanding {
+    if (doc.sk_lock) |l| return .{ .on = l.pick };
+    return .{ .on = sk_auto_on, .level = sk_auto_level };
 }
 
 // The values box beside the pointer or the selection (Mnemopyx 2026-12-22) --
@@ -653,7 +556,7 @@ fn skBoxApply(box: SkBox) void {
     switch (box) {
         .drawing => {
             const p = skClickPoint() orelse return;
-            sketch_make.skToolClick(p, skGivenNow(false));
+            sketch_run.click(p, .{});
         },
         .selection => {
             const it = sketch_session.skItem() orelse return;

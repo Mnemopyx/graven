@@ -29,9 +29,10 @@ const canvas_pointer = @import("canvas/pointer.zig");
 const canvas_grids = @import("canvas/grids.zig");
 const canvas_dims = @import("canvas/dims.zig");
 const flow_view = @import("flow/root.zig");
+const tools = @import("graven_tools");
+const sketch_run = @import("sketch/run.zig");
 const sketch_session = @import("sketch/session.zig");
 const sketch_tools = @import("sketch/tools.zig");
-const sketch_make = @import("sketch/make.zig");
 const sketch_select = @import("sketch/select.zig");
 const canvas_images = @import("canvas/images.zig");
 const canvas_arrays = @import("canvas/arrays.zig");
@@ -685,7 +686,7 @@ pub fn loadDialSample() void {
             return skl.composite.objectOf(it.sketch, g orelse return null);
         }
     };
-    const clock = Made.obj(sketch_session.skEdit(.{ .dial = .{ .c = .{ .x = -35, .y = 0 }, .radii = sketch_make.dialRadii(30), .t = .{ pi / 2.0, pi / 2.0 - 2 * pi }, .large = 12, .small = 4 } })) orelse return;
+    const clock = Made.obj(sketch_session.skEdit(.{ .dial = .{ .c = .{ .x = -35, .y = 0 }, .radii = tools.dialRadii(30), .t = .{ pi / 2.0, pi / 2.0 - 2 * pi }, .large = 12, .small = 4 } })) orelse return;
     const gauge = Made.obj(sketch_session.skEdit(.{ .dial = .{ .c = .{ .x = 40, .y = 0 }, .radii = .{ 30, 25, 27.5, 20 }, .t = .{ 1.25 * pi, 1.25 * pi - 1.5 * pi }, .large = 10, .small = 1 } })) orelse return;
     // A text sheet of the labels, a row each: its default column the
     // hours, a second the gauge's percentages.
@@ -854,9 +855,7 @@ pub fn loadFilletsSample() void {
     // The tool on, its corner (the plate's top left) clicked.
     const want = platform.env("GRAVEN_FILLET_TOOL") orelse return;
     sketch_tools.skChooseTool(if (std.mem.eql(u8, want, "chamfer")) .chamfer else .fillet);
-    doc.sk_clicks[0] = pts[3];
-    doc.sk_given[0] = .{ .on = .{ .point = .{ .geom = e[2], .role = .end } } };
-    doc.sk_nclicks = 1;
+    sketch_run.click(pts[3], .{ .on = .{ .point = .{ .geom = e[2], .role = .end } } });
 }
 
 /// GRAVEN_SAMPLE=sketch-text: a plate sketched with stroke font text held
@@ -933,7 +932,7 @@ pub fn loadArcsSample() void {
     const it = sketch_session.skItem() orelse return;
     const oa = skl.composite.objectOf(it.sketch, a) orelse return;
     if ((it.sketch.groups.get(oa) catch return).paramNamed("end")) |p| _ = sketch_session.skEdit(.{ .param_apply = .{ .object = oa, .param = p.id, .value = std.math.degreesToRadians(200) } });
-    if (sketch_make.circleThrough(.{ .x = -5, .y = -5 }, .{ .x = 15, .y = -5 }, .{ .x = 5, .y = 8 })) |c| {
+    if (tools.circleThrough(.{ .x = -5, .y = -5 }, .{ .x = 15, .y = -5 }, .{ .x = 5, .y = 8 })) |c| {
         _ = sketch_session.skEdit(.{ .arc = .{ .c = c, .a = .{ .x = 15, .y = -5 }, .b = .{ .x = -5, .y = -5 }, .by = .three_points, .through = .{ .x = 5, .y = 8 }, .object = true } });
     }
     const line = sketch_session.skEdit(.{ .segment = .{ .a = .{ .x = 25, .y = -10 }, .b = .{ .x = 45, .y = -10 } } }) orelse return;

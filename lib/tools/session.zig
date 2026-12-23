@@ -23,6 +23,15 @@ pub const Session = struct {
     shown: ?tools.Made = null,
     /// What the newest preview asked for is of.
     aimed: ?Aimed = null,
+    /// What the tools are set to, as last seen.
+    options: tools.Options = .{},
+    /// A click that chose something for the tool to work on, for the
+    /// caller to take.
+    gathered: ?skl.GeomId = null,
+    /// The next run's first answer, from the one just made.
+    goes_on: ?Answer = null,
+    /// The pointer's way round, while a turn is asked.
+    turn: ?tools.Turn = null,
 
     /// A held tool let go, not having moved, while something else was being
     /// made: the click it was, for the caller to take.
@@ -33,7 +42,7 @@ pub const Session = struct {
         answer: Answer,
         release: struct { at: Answer, slack: f64 },
     };
-    const Aimed = struct { at: Answer, n: usize, rev: u64, construction: bool, copies: tools.copies.Copies };
+    const Aimed = struct { at: Answer, n: usize, rev: u64, construction: bool, copies: tools.copies.Copies, options: tools.Options };
 
     /// The sketch now, at the document's revision `rev`, and what a tool is
     /// used under.
@@ -75,30 +84,63 @@ pub const Session = struct {
         if (s.making) return s.later.append(s.gpa, .{ .choose = t }) catch {};
         s.stopPreviews();
         s.run = .{ .tool = t };
+        s.turn = null;
+    }
+
+    /// What is asked now.
+    pub fn question(s: *const Session) ?tools.Question {
+        return s.run.question(&s.options);
+    }
+
+    /// Answer `a` with how far round it is, when that is asked.
+    fn follow(s: *Session, k: tools.Kind, a: Answer) Answer {
+        if (k != .turn) {
+            s.turn = null;
+            return a;
+        }
+        const about = s.run.given[0].at;
+        const first = s.run.given[1].at;
+        if (s.turn == null and tools.dist(first, about) > s.options.zero) s.turn = .{ .from = tools.angle(about, first), .by = 0 };
+        // At the centre the angle means nothing: as it was.
+        if (tools.dist(a.at, about) > s.options.zero) {
+            const now = tools.angle(about, a.at);
+            if (s.turn) |*t| {
+                const pi = std.math.pi;
+                const step = @mod(now - t.from - t.by + pi, 2 * pi) - pi;
+                t.by = std.math.clamp(t.by + step, -2 * pi, 2 * pi);
+            } else s.turn = .{ .from = now, .by = 0 };
+        }
+        var out = a;
+        out.turn = s.turn;
+        return out;
     }
 
     /// The pointer is at `at` (null: nowhere a preview could be of). `slack`
     /// (mm): how far a held tool may go and still be a click.
     pub fn aim(s: *Session, view: View, at: ?Answer, slack: f64) void {
         if (s.making) return;
+        s.options = view.conditions.options;
         const t = s.run.tool orelse return;
-        const a = at orelse return s.stopPreviews();
+        var a = at orelse return s.stopPreviews();
         if (t.held) {
             if (s.run.n == 0) return;
             if (!s.run.moved and !(tools.dist(s.run.given[0].at, a.at) > slack)) return;
             s.run.moved = true;
         }
-        const q = s.run.question() orelse return;
+        const q = s.question() orelse return;
+        a = s.follow(q.kind, a);
+        if (t.gather) |f| if (s.run.n == 0 and f(view.sketch, &view.conditions, a) != .answers) return s.stopPreviews();
         if (!tools.admits(q.kind, view.sketch, view.conditions.chosen, a)) return s.stopPreviews();
         var given = s.run.given;
         given[s.run.n] = a;
+        if (t.check) |f| if (f(view.sketch, given[0 .. s.run.n + 1]) != null) return s.stopPreviews();
         // Before the first answer, only what one answer makes.
-        if (s.run.n == 0 and t.next(given[0..1]) != null) return;
+        if (s.run.n == 0 and !t.early and t.next(given[0..1], &s.options) != null) return;
         // (A held tool's `chosen` cannot change under it.)
-        const now: Aimed = .{ .at = a, .n = s.run.n, .rev = view.rev, .construction = view.conditions.construction, .copies = view.conditions.copies };
+        const now: Aimed = .{ .at = a, .n = s.run.n, .rev = view.rev, .construction = view.conditions.construction, .copies = view.conditions.copies, .options = s.options };
         if (s.aimed) |was| if (std.meta.eql(was, now)) return;
         t.stand(&given, s.run.n);
-        s.post(view, given, false) catch return;
+        s.post(view, given, s.run.n + 1, false) catch return;
         s.aimed = now;
     }
 
@@ -109,15 +151,26 @@ pub const Session = struct {
             s.later.append(s.gpa, .{ .answer = a }) catch {};
             return null;
         }
-        const q = s.run.question() orelse return null;
+        s.options = view.conditions.options;
+        const t = s.run.tool orelse return null;
+        const q = s.question() orelse return null;
+        if (t.gather) |f| if (s.run.n == 0) switch (f(view.sketch, &view.conditions, a)) {
+            .answers => {},
+            .chooses => |g| {
+                s.gathered = g;
+                return null;
+            },
+            .neither => |why| return why,
+        };
         if (!tools.admits(q.kind, view.sketch, view.conditions.chosen, a)) return q.ask;
-        s.run.given[s.run.n] = a;
+        s.run.given[s.run.n] = s.follow(q.kind, a);
+        if (t.check) |f| if (f(view.sketch, s.run.given[0 .. s.run.n + 1])) |why| return why;
         s.run.n += 1;
         // What was being worked out was of a place not given.
         s.lane.cancel();
         s.aimed = null;
-        if (s.run.question() != null) return null;
-        s.post(view, s.run.given, true) catch {
+        if (s.question() != null) return null;
+        s.post(view, s.run.given, s.run.n, true) catch {
             s.run.n -= 1;
             return "That change could not be made. ";
         };
@@ -152,6 +205,7 @@ pub const Session = struct {
         s.later.clearRetainingCapacity();
         s.making = false;
         s.stopPreviews();
+        s.turn = null;
         const n = s.run.n;
         s.run = if (n == 0 or t.held) .{} else switch (how) {
             .back => .{ .tool = t, .given = s.run.given, .n = n - 1 },
@@ -192,7 +246,7 @@ pub const Session = struct {
         }
         if (m.rev != view.rev) {
             m.drop();
-            s.post(view, s.run.given, true) catch return s.failed("That change could not be made. ");
+            s.post(view, s.run.given, s.run.n, true) catch return s.failed("That change could not be made. ");
             return null;
         }
         if (m.refused) |why| {
@@ -200,6 +254,7 @@ pub const Session = struct {
             // (A reason is a constant.)
             return s.failed(why);
         }
+        s.goes_on = m.next;
         return .{ .made = m };
     }
 
@@ -219,6 +274,12 @@ pub const Session = struct {
         s.making = false;
         s.stopPreviews();
         s.run = .{ .tool = if (t.after == .stay) t else null };
+        s.turn = null;
+        if (s.goes_on) |a| if (s.run.tool != null) {
+            s.run.given[0] = a;
+            s.run.n = 1;
+        };
+        s.goes_on = null;
         while (s.later.items.len > 0 and !s.making) switch (s.later.orderedRemove(0)) {
             .choose => |x| s.choose(x),
             .answer => |a| _ = s.answer(view, a),
@@ -226,13 +287,13 @@ pub const Session = struct {
         };
     }
 
-    fn post(s: *Session, view: View, given: tools.Answers, final: bool) !void {
+    fn post(s: *Session, view: View, given: tools.Answers, n: usize, final: bool) !void {
         if (s.base == null or s.base.?.rev != view.rev) {
             const b = try job.Base.make(s.gpa, view.sketch, view.rev);
             if (s.base) |old| old.letGo();
             s.base = b;
         }
-        const j = try job.Job.init(s.base.?, s.run.tool.?, given, final, view.conditions);
+        const j = try job.Job.init(s.base.?, s.run.tool.?, given, n, final, view.conditions);
         _ = try s.lane.post(j);
     }
 

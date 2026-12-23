@@ -43,6 +43,7 @@ const occt3d = @import("graven_occt3d");
 const sketch_session = @import("session.zig");
 const sketch_ink = @import("ink.zig");
 const sketch_run = @import("run.zig");
+const kit = @import("graven_tools");
 const canvas_transform = @import("../canvas/transform.zig");
 const figure_tol = layout.model.figure_tolerance;
 
@@ -56,23 +57,8 @@ pub const sk_geo_tools = [_][]const SkTool{ &.{.point}, &.{ .segment, .ray, .lin
 
 pub var sk_geo_last = [_]SkTool{ .point, .segment, .polyline, .arc_centre, .circle, .polygon, .polar_grid, .tessellate, .dial, .rect_corners, .slot, .fillet, .trim, .mirror, .draw_offset, .text };
 
-/// The tessellate tool's tile (its sides) and whether it keeps whole
-/// tiles only, for the next tessellation.
-pub var tess_sides: u32 = 6;
-
-pub var tess_whole = false;
-
-/// The polygon tool's number of sides.
-pub var polygon_sides: u32 = 6;
-
-/// The offset tool's parallels, each the distance on from the last.
-pub var offset_copies: u32 = 1;
-
-/// The radial tool's copies in a full turn, the one drawn among them, and
-/// whether each is reflected too (a second click says where).
-pub var radial_copies: u32 = 6;
-
-pub var radial_mirrored = false;
+/// What the tools are set to: counts and kinds, kept until changed.
+pub var options: kit.Options = .{};
 
 /// "As you draw" (Mnemopyx, 2026-12-23): which linked copies every
 /// drawing tool makes as it draws, and how. Not tools of their own:
@@ -108,7 +94,7 @@ pub var as_drawn: struct {
     /// The copies turned and reflected, when any are.
     pub fn symmetry(w: @This(), s: *const skl.Sketch) ?skl.symmetry.Spec {
         if (!w.mirror and !w.radial) return null;
-        return .{ .centre = if (w.radial) w.about(s) else null, .line = if (w.mirror) w.axis(s) else null, .copies = if (w.radial) radial_copies else 1, .mirrored = w.mirror };
+        return .{ .centre = if (w.radial) w.about(s) else null, .line = if (w.mirror) w.axis(s) else null, .copies = if (w.radial) options.around else 1, .mirrored = w.mirror };
     }
 } = .{};
 
@@ -228,7 +214,6 @@ pub fn skChooseTool(t: SkTool) void {
     sk_tool = t;
     sketch_run.chose(t);
     sketch_ink.sk_ink_tool = .none;
-    doc.sk_nclicks = 0;
     doc.sk_lock = null;
     sk_xf = false;
     if (skGeoOf(t)) |g| sk_geo_last[@backingInt(g)] = t;
@@ -323,8 +308,7 @@ pub fn skToggleTransform() void {
     if (sk_xf) {
         sk_tool = .none;
         sketch_ink.sk_ink_tool = .none;
-        doc.sk_nclicks = 0;
-        if (canvas_transform.xfTarget() == null) app.tell("Transform: choose an object first (a click on it). ");
+            if (canvas_transform.xfTarget() == null) app.tell("Transform: choose an object first (a click on it). ");
     }
 }
 

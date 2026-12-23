@@ -35,7 +35,6 @@ const sketch_draw = @import("draw.zig");
 const sketch_tools = @import("tools.zig");
 const sketch_pick = @import("pick.zig");
 const sketch_place = @import("place.zig");
-const sketch_make = @import("make.zig");
 const sketch_constrain = @import("constrain.zig");
 const sketch_annotate = @import("annotate.zig");
 const sketch_select = @import("select.zig");
@@ -145,7 +144,7 @@ fn onKey(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, it: SkI
         kact("sketch.tab") => if (sketch_ink.skAreaTool() or sketch_select.skRegionPicking()) sketch_ink.skAreaStep(inv.arg == 1) else skTab(area, inv.arg == 1),
         kact("sketch.cancel") => skCancel(it),
         kact("sketch.finish") => {
-            doc.sk_nclicks = 0;
+            sketch_run.chose(sketch_tools.sk_tool);
             sketch_draw.sk_summary = true;
         },
         kact("sketch.select-all") => sketch_select.skSelectAll(),
@@ -259,7 +258,7 @@ fn onPress(e: *dvui.Event, box: *dvui.BoxWidget, it: SkIt, me: dvui.Event.Mouse,
     sk_press_ctrl = canvas_select.primaryMod(me.mod);
     sk_press_shift = me.mod.shift();
     if (sketch_tools.sk_tool != .none) {
-        if (sketch_place.skClickPoint()) |p| sketch_make.skToolClick(p, sketch_place.skGivenNow(true));
+        if (sketch_place.skClickPoint()) |p| sketch_run.click(p, sketch_place.skLanding());
         doc.sk_lock = null;
         return;
     }

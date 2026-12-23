@@ -47,7 +47,7 @@ pub fn skTessellateSelection() void {
     };
     const fs = if (n > 0 and skFoundCloses(it.sketch, drawn_buf[0..n])) drawn_buf[0..n] else all;
     if (!skFoundCloses(it.sketch, fs)) return app.tell("Tessellate: the selection is not a closed path; click inside an area instead. ");
-    if (sketch_session.skEdit(.{ .tessellate_pieces = .{ .found = fs, .sides = sketch_tools.tess_sides, .whole = sketch_tools.tess_whole } })) |g| {
+    if (sketch_session.skEdit(.{ .tessellate_pieces = .{ .found = fs, .sides = sketch_tools.options.tile, .whole = sketch_tools.options.whole } })) |g| {
         sk_area_tess = g;
         doc.sk_sel.clearRetainingCapacity();
         if (skl.composite.objectOf(it.sketch, g)) |o| sketch_select.skSelectObject(it.sketch, o, false, null);
@@ -137,7 +137,6 @@ pub fn skToggleInkTool(t: SkInkTool) void {
     sk_area_level = 0;
     if (sk_ink_tool == .none) return app.tell(if (t == .stroke) "Stroke tool off. " else "Fill tool off. ");
     sketch_tools.sk_tool = .none;
-    doc.sk_nclicks = 0;
     app.tell(if (t == .stroke) "Stroke tool: click a piece of a line or arc, or a text, to stroke it in the current stroke style, again to take it off. " else "Fill tool: click inside an area to fill it (again to take it off); Tab for a larger area round the pointer; Ctrl+click adds more to the last fill. ");
 }
 

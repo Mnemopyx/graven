@@ -88,7 +88,6 @@ const refs3d = @import("../refs3d.zig");
 const figure_props = @import("../figure_props.zig");
 const tile_sketch = @import("../tile_sketch.zig");
 const sketch_place = @import("../sketch/place.zig");
-const sketch_make = @import("../sketch/make.zig");
 const sketch_constrain = @import("../sketch/constrain.zig");
 const sketch_select = @import("../sketch/select.zig");
 const sketch_ink = @import("../sketch/ink.zig");

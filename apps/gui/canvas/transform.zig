@@ -85,7 +85,6 @@ const figure_props = @import("../figure_props.zig");
 const tile_sketch = @import("../tile_sketch.zig");
 const sketch_pick = @import("../sketch/pick.zig");
 const sketch_place = @import("../sketch/place.zig");
-const sketch_make = @import("../sketch/make.zig");
 const sketch_constrain = @import("../sketch/constrain.zig");
 const sketch_select = @import("../sketch/select.zig");
 const sketch_ink = @import("../sketch/ink.zig");
@@ -220,9 +219,9 @@ pub fn xfTarget() ?struct { xf: geom.Transform, pivot: geom.Point, local: geom.A
 fn setXfTarget(xf: geom.Transform) void {
     if (sketch_session.skItem()) |it| {
         const obj = app.skSelectedObject(it) orelse return;
-        const saved = sketch_make.sk_edit_merge;
-        sketch_make.sk_edit_merge = app.mergeKey(.{ "xfDrag", it.item.id, obj });
-        defer sketch_make.sk_edit_merge = saved;
+        const saved = sketch_session.sk_edit_merge;
+        sketch_session.sk_edit_merge = app.mergeKey(.{ "xfDrag", it.item.id, obj });
+        defer sketch_session.sk_edit_merge = saved;
         _ = sketch_session.skEdit(.{ .object_transform = .{ .object = obj, .xf = xf } });
         return;
     }
