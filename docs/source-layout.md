@@ -17,7 +17,7 @@ Which files live where (the owner asked for a plan, 2026-12-11). Status: **propo
 
 `platform`, `config`, `testdata` → `core` (ids, source records) → `colour` → `sheet` → `geom` → `font` → `richtext`, `glyphic`, `keys` → `layout` ⇄ `format` → `doc` (the document; in `layout` for now) → `project` → `apps/*`.
 
-zparades (`zparades`, `zparades_constraint`, `zparades_sketch`, `zparades_occt`) sits beside `geom`, and any of these may use it.
+zparades (`zparades`, `zparades_2d`, `zparades_constraint`, `zparades_sketch`, `zparades_occt`) sits beside `geom`, and any of these may use it.
 
 ## lib/
 

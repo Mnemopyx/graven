@@ -2,6 +2,8 @@
 
 zparades (https://github.com/Mnemopyx/zparades) became a repository of its own on 2026-12-10, its history kept; Graven takes it as a package (`build.zig.zon`, pinned by commit; `zig build --fork=../zparades` for work on both). This table moved here from its README.
 
+Its 2D is a module of its own since 2026-12-23 (Mnemopyx): `zparades_2d` holds the curves, wires, faces, booleans, planar operations, paths and units; `zparades_constraint` and `zparades_sketch` need only it and gom4z. `zparades` (the builder of solids and remote calls) names everything in it again, the same types, so Graven's code imports what it did.
+
 ## What in Graven uses it
 
 | User | Uses |
