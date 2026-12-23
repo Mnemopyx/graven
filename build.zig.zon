@@ -21,8 +21,8 @@
         // zparades' own build.zig.zon. Pinned by commit; to build against a
         // local checkout: zig build --fork=../zparades.
         .zparades = .{
-            .url = "git+https://github.com/Mnemopyx/zparades#d87d9e9f8a21d1709c59b3a54f26024d07dc7d3f",
-            .hash = "zparades-0.1.0-q78IvOcqHgAqhn-F4_SUSgNzMrkv9IChnONeRoH3jtvE",
+            .url = "git+https://github.com/Mnemopyx/zparades#b317f4f5370be34d71d55a912645a73711ae23a6",
+            .hash = "zparades-0.1.0-q78IvD9zHgBSgXbVCwno6ooEpUhRpdwAaT4a1jy7Dzri",
         },
         // gom4z (the Graven Object Model, MIT, as Zig's runtime is; moved
         // out of lib/core/typed 2026-12-19): run-time types for Zig,

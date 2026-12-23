@@ -2605,8 +2605,8 @@ pub const SketchInset = struct {
     pub const placed_on_core = true;
 };
 
-/// Curve `from` cut in two, `to` its other part.
-pub const SketchCut = struct { from: u32, to: u32 };
+/// What an edit did to curves that a drawing's strokes and fills run along.
+pub const SketchCut = sketch_.outline.Change;
 
 /// A tool's run as it was worked out off the event thread, handed to
 /// `Model.editSketchRun`: the sketch it leaves (cloned, not kept).
@@ -13273,6 +13273,38 @@ pub const Model = struct {
         };
     }
 
+    /// What sketch `index`'s drawings mark follows changes `cuts` to its
+    /// curves, made already: both parts of a curve cut in two have its
+    /// strokes, and a fill's boundary goes on round what was changed.
+    fn followCuts(m: *Model, index: usize, cuts: []const SketchCut) Error!void {
+        const it = m.sketches.items[index];
+        const drafting = it.accepted != null;
+        for (cuts) |c| {
+            if (c == .cut) if (c.cut.second) |g2| try m.inkAlso(index, c.cut.g, g2);
+            for (m.figures.items) |f| if (refId(f.sketch) == it.id) {
+                const marks: figure_.Marks = if (drafting) (f.pending orelse .{ .inks = f.inks, .fills = f.fills }) else .{ .inks = f.inks, .fills = f.fills };
+                const fills = try m.a().dupe(figure_.Fill, marks.fills);
+                var any = false;
+                for (fills) |*fl| {
+                    if (fl.cell != null) continue;
+                    var path: std.ArrayList(figure_.Piece) = .empty;
+                    for (fl.geoms) |g| try path.append(m.a(), .{ .geom = g });
+                    try path.appendSlice(m.a(), fl.pieces);
+                    if (!try sketch_.outline.follow(&it.sketch, m.a(), &path, c, .area)) continue;
+                    var gs: std.ArrayList(u32) = .empty;
+                    var ps: std.ArrayList(figure_.Piece) = .empty;
+                    for (path.items) |p| if (p.whole() and p.part.isWhole()) try gs.append(m.a(), p.geom) else try ps.append(m.a(), p);
+                    std.mem.sort(u32, gs.items, {}, std.sort.asc(u32));
+                    fl.geoms = gs.items;
+                    fl.pieces = ps.items;
+                    any = true;
+                }
+                if (!any) continue;
+                if (drafting) f.pending = .{ .inks = marks.inks, .fills = fills } else f.fills = fills;
+            };
+        }
+    }
+
     fn followRemap(m: *Model, index: usize, remap: *const sketch_.composite.Remap) Error!void {
         const it = m.sketches.items[index];
         const drafting = it.accepted != null;
@@ -13368,9 +13400,9 @@ pub const Model = struct {
         it.sketch.stop = null;
         if (made) |x| it.sketch.last = x.sketch.last;
         it.version +%= 1;
-        // The strokes of what was cut, and of what was copied, on what
-        // came of it.
-        for (cuts.items) |c| try m.inkAlso(index, c.from, c.to);
+        // The strokes and fills of what was cut, and the strokes of what was
+        // copied, on what came of it.
+        try m.followCuts(index, cuts.items);
         for (it.sketch.symmetries.items) |y| if (!y.removed) for (y.images.items) |im| if (im.g >= before) try m.inkAlso(index, im.of, im.g);
         for (it.sketch.offsets.items) |y| if (!y.removed) for (y.members.items) |x| if (x.g >= before) try m.inkAlso(index, x.of, x.g);
         m.syncSketchFigures(it.id) catch {};
@@ -13407,14 +13439,12 @@ pub const Model = struct {
                 m.revision += 1;
                 return 0;
             },
-            .trim => |e| {
-                const made = sketch_.trim.trim(sk, al, e.g, e.at) catch |err| return trimError(err);
-                // Both halves of a curve cut in two keep its strokes.
-                if (made.second) |g2| try m.inkAlso(index, sketch_.symmetry.originalAt(sk, e.g, e.at).g, g2);
-                try syncCopies(sk, al);
-                _ = try sk.solve(gpa);
+            .trim, .extend, .fillet => {
+                var cuts: std.ArrayList(SketchCut) = .empty;
+                const out = try applySketchStep(sk, al, gpa, edit, &cuts);
+                try m.followCuts(index, cuts.items);
                 m.revision += 1;
-                return made.geom orelse e.g;
+                return out;
             },
             .drag, .drag_segment, .drag_geoms, .bezier_pull => {
                 _ = try applySketchEdit(sk, al, gpa, edit);
@@ -13437,8 +13467,8 @@ pub const Model = struct {
         return applySketchStep(sk, al, gpa, edit, null);
     }
 
-    /// As `applySketchEdit`, with what the edit cut in two put in `cuts`
-    /// (from `al`): the drawings' strokes follow it.
+    /// As `applySketchEdit`, with what the edit did to curves put in `cuts`
+    /// (from `al`): the drawings' strokes and fills follow it (`followCuts`).
     pub fn applySketchStep(sk: *sketch_.Sketch, al: Allocator, gpa: Allocator, edit: SketchEdit, cuts: ?*std.ArrayList(SketchCut)) Error!u32 {
         try sealedEdit(sk, edit);
         // What its solve finds is said of this edit, not of one before.
@@ -13594,14 +13624,19 @@ pub const Model = struct {
                 const f = sketch_.fillet;
                 const c = f.corner(sk, .{ .g = e.a, .keep = e.keep_a }, .{ .g = e.b, .keep = e.keep_b }) catch |err| return filletError(err);
                 const made = f.add(sk, al, c, e.kind, e.size, e.construction) catch |err| return filletError(err);
+                if (cuts) |l| try l.append(al, made.change);
                 out = (sk.groups.get(made.object) catch return error.BadSize).geometry.items[0];
             },
             .trim => |e| {
                 const made = sketch_.trim.trim(sk, al, e.g, e.at) catch |err| return trimError(err);
-                if (cuts) |l| if (made.second) |g2| try l.append(al, .{ .from = sketch_.symmetry.originalAt(sk, e.g, e.at).g, .to = g2 });
+                if (cuts) |l| if (made.change) |c| try l.append(al, c);
                 out = made.geom orelse e.g;
             },
-            .extend => |e| out = (sketch_.trim.extend(sk, al, e.g, e.at) catch |err| return trimError(err)).geom orelse e.g,
+            .extend => |e| {
+                const made = sketch_.trim.extend(sk, al, e.g, e.at) catch |err| return trimError(err);
+                if (cuts) |l| if (made.change) |c| try l.append(al, c);
+                out = made.geom orelse e.g;
+            },
             .symmetry => |e| {
                 var centre = e.centre;
                 if (e.at) |p| centre = .{ .geom = try sk.addPoint(al, p, true), .role = .point };
@@ -20098,6 +20133,28 @@ test "construction lines: added named, clipped to a box, set by their locks, rem
     try testing.expectApproxEqAbs(135, lineAngle(.{ .x = 0, .y = 0 }, .{ .x = -1, .y = 1 }), 1e-9);
     try m.removeGuide(0, g0);
     try testing.expectEqual(1, m.spaces.items[0].guides.items.len);
+}
+
+test "a filled area keeps its fill when a corner is rounded, straight or in a tool's run" {
+    for ([_]bool{ false, true }) |run| {
+        var m: Model = .init(std.testing.allocator);
+        defer m.deinit();
+        _ = try m.startCanvas(.mm);
+        const si = try m.addSketchSpace("Plate");
+        const c = [_]geom.Point{ .{ .x = 0, .y = 0 }, .{ .x = 20, .y = 0 }, .{ .x = 20, .y = 10 }, .{ .x = 0, .y = 10 } };
+        var gs: [4]u32 = undefined;
+        for (&gs, 0..) |*g, i| g.* = try m.editSketch(si, .{ .segment = .{ .a = c[i], .b = c[(i + 1) % 4] } });
+        for (0..4) |i| _ = try m.editSketch(si, .{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = gs[i], .role = .end }, .{ .geom = gs[(i + 1) % 4], .role = .start } } } } });
+        try m.setFill(si, &gs, true, true);
+        const e: SketchEdit = .{ .fillet = .{ .kind = .fillet, .a = gs[0], .keep_a = .{ .x = 5, .y = 0 }, .b = gs[1], .keep_b = .{ .x = 20, .y = 8 }, .size = 2 } };
+        _ = if (run) try m.editSketchRun(si, &.{e}) else try m.editSketch(si, e);
+        const f = m.figures.items[m.sketchFigure(m.sketches.items[si].id).?];
+        const fills = if (run) f.pending.?.fills else f.fills;
+        try std.testing.expectEqual(1, fills.len);
+        try std.testing.expectEqual(5, fills[0].geoms.len);
+        const r = try Model.fillRegion(m.a(), &m.sketches.items[si].sketch, fills[0], .solid);
+        try std.testing.expectApproxEqAbs(200 - (4 - std.math.pi), @abs(r.wires[0].signedArea()), 1e-6);
+    }
 }
 
 test "a sketch's area filled: a hatch inside a circle, an enclosed circle left out or filled" {
