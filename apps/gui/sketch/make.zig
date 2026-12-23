@@ -60,7 +60,9 @@ pub fn skToolClicks(t: sketch_tools.SkTool) usize {
         .segment, .polyline, .circle, .line, .ray, .rect_array, .polygon, .rect_corners, .rect_centre, .arc_tangent, .circle_2pt, .circle_tangent => 2,
         .arc_centre, .arc_3pt, .circle_3pt, .polar_grid, .dial, .ellipse_centre, .ellipse_axis, .round_rect_centre, .round_rect_corners, .slot => 3,
         .ellipse_arc, .bezier, .arc_slot, .arc_slot_flat => 4,
-        .tessellate, .trim, .extend => 1,
+        .tessellate, .trim, .extend, .mirror => 1,
+        // Its centre, then where it is reflected, when it is.
+        .radial => if (sketch_tools.radial_mirrored) 2 else 1,
         // A corner, then its size; or two edges, then its size.
         .fillet, .chamfer => if (doc.sk_nclicks > 0 and skCornerByEdges()) 3 else 2,
     };
@@ -155,6 +157,7 @@ pub var sk_edit_merge: ?u64 = null;
 /// geometry made (`skClickConstraints`).
 pub fn skToolClick(p: geom.Point, given: SkClickGiven) void {
     if (sketch_tools.sk_tool == .trim or sketch_tools.sk_tool == .extend) return skCutClick();
+    if (sketch_tools.sk_tool == .mirror or sketch_tools.sk_tool == .radial) return skCopyClick(p, given);
     doc.sk_clicks[doc.sk_nclicks] = p;
     doc.sk_given[doc.sk_nclicks] = given;
     // A tangent arc starts on an end, a tangent circle on a curve: the
@@ -256,7 +259,7 @@ pub fn skToolMake(mk: *const SkMake, c: [4]geom.Point, cons: bool) struct { made
         .polar_grid, .dial, .rect_array, .tessellate => makeMacros(mk, c, cons, &made, &roles),
         .fillet, .chamfer => makeCorners(mk, c, cons, &made, &roles),
         // They change what is there (`skCutClick`).
-        .trim, .extend => {},
+        .trim, .extend, .mirror, .radial => {},
     }
     return .{ .made = made, .roles = roles };
 }
@@ -623,7 +626,7 @@ fn skCutClick() void {
     } else {
         _ = skl.trim.reach(it.sketch, ar, t.g, t.at) catch |err| return app.tell(skCutRefusal(err));
     }
-    const object = skl.composite.objectOf(it.sketch, t.g) != null;
+    const object = skl.composite.objectOf(it.sketch, skl.symmetry.originalAt(it.sketch, t.g, t.at).g) != null;
     if (sketch_session.skEdit(if (trim) .{ .trim = .{ .g = t.g, .at = t.at } } else .{ .extend = .{ .g = t.g, .at = t.at } }) == null) return;
     // What was chosen may be gone, or be two.
     doc.sk_sel.clearRetainingCapacity();
@@ -651,6 +654,138 @@ pub fn skCutPreview(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f3
     skl.pieces.runSegments(it.sketch, ar, t.g, ends[0], ends[1], &segs) catch return;
     for (segs.items) |sg| skPreview(area, it, &.{sg});
     sketch_draw.skDot(sketch_session.skPx(area, it, r.to.at), 3 * px, app.colors.select);
+}
+
+/// What is chosen that symmetry can copy: curves, points and the
+/// geometry of chosen objects.
+fn skCopyGeoms(it: sketch_session.SkPlace, ar: std.mem.Allocator) []skl.GeomId {
+    var out: std.ArrayList(skl.GeomId) = .empty;
+    for (doc.sk_sel.items) |p| {
+        const g: skl.GeomId = switch (p) {
+            .curve => |g| g,
+            .piece => |f| f.geom,
+            .point => |r| if (r.role == .point) r.geom else continue,
+            else => continue,
+        };
+        if (!skl.symmetry.canCopy(it.sketch, g) or std.mem.indexOfScalar(skl.GeomId, out.items, g) != null) continue;
+        out.append(ar, g) catch break;
+    }
+    return out.items;
+}
+
+/// The hit under the pointer that is a line to reflect across, if one is.
+fn skHoverLine(s: *const skl.Sketch) ?skl.GeomId {
+    for (sketch_pick.sk_hits[0..sketch_pick.sk_nhits]) |h| switch (h.pick) {
+        .curve => |g| if (skl.symmetry.canReflect(s, g)) return g,
+        else => {},
+    };
+    return null;
+}
+
+/// The edit Mirror or Radial symmetry would make of `gs` with its last
+/// click at `p` (on `on`): what a click makes, and what is shown before
+/// it. Null while something is still to be given (`preview`: Radial's
+/// second click, shown before then turned but not reflected).
+fn skCopyEdit(it: sketch_session.SkPlace, gs: []const skl.GeomId, p: geom.Point, on: ?sketch_pick.SkPick, preview: bool) ?layout.model.SketchEdit {
+    if (sketch_tools.sk_tool == .mirror) {
+        const l = skHoverLine(it.sketch) orelse return null;
+        // The line itself is not copied; nothing else chosen, nothing is.
+        const any = for (gs) |g| {
+            if (g != l) break true;
+        } else false;
+        return if (any) .{ .symmetry = .{ .gs = gs, .line = l, .mirrored = true } } else null;
+    }
+    const first = doc.sk_nclicks == 0;
+    const con = if (first) on else doc.sk_given[0].on;
+    const c = if (first) p else doc.sk_clicks[0];
+    var e: @FieldType(layout.model.SketchEdit, "symmetry") = .{ .gs = gs, .copies = sketch_tools.radial_copies };
+    if (con != null and con.? == .point) e.centre = con.?.point else e.at = c;
+    if (sketch_tools.radial_mirrored) {
+        if (first) return if (preview) .{ .symmetry = e } else null;
+        e.mirrored = true;
+        // A line under the pointer is the axis, kept to; else the angle.
+        if (skHoverLine(it.sketch)) |l| {
+            if (std.mem.indexOfScalar(skl.GeomId, gs, l) == null) e.line = l;
+        }
+        if (e.line == null) {
+            if (!(sketch_pick.skDist(c, p) > 1e-9)) return null;
+            e.angle = std.math.atan2(p.y - c.y, p.x - c.x);
+        }
+    }
+    return .{ .symmetry = e };
+}
+
+/// What Radial's centre or axis click is on: a point under the pointer.
+fn skCopyOn(given: ?sketch_pick.SkPick) ?sketch_pick.SkPick {
+    if (given) |g| return g;
+    if (sketch_pick.sk_nhits > 0 and sketch_pick.sk_hits[0].pick == .point) return sketch_pick.sk_hits[0].pick;
+    return null;
+}
+
+/// A click of Mirror or Radial symmetry. What is chosen is copied: Mirror
+/// across the line clicked, Radial about the point clicked (then, when
+/// reflected, across the axis through the second click). With nothing
+/// chosen a click chooses, and with Mirror a click on anything but a line
+/// adds it.
+fn skCopyClick(p: geom.Point, given: SkClickGiven) void {
+    const it = sketch_session.skItem() orelse return;
+    const ar = dvui.currentWindow().arena();
+    const mirror = sketch_tools.sk_tool == .mirror;
+    const gs = skCopyGeoms(it, ar);
+    const hit: ?sketch_pick.SkPick = if (sketch_pick.sk_nhits > 0) sketch_pick.sk_hits[0].pick else null;
+    if (gs.len == 0 or (mirror and skHoverLine(it.sketch) == null)) {
+        const h = hit orelse return app.tell(if (gs.len == 0) "Choose what to copy first: click it. " else "Click the line to reflect it across, or more to copy. ");
+        const g = switch (h) {
+            .curve => |x| x,
+            .point => |r| r.geom,
+            else => return,
+        };
+        if (!skl.symmetry.canCopy(it.sketch, g)) return app.tell("That can't be copied: choose points, lines, arcs, circles, ellipses or curves. ");
+        if (skl.composite.objectOf(it.sketch, g)) |o| {
+            sketch_select.skSelectObject(it.sketch, o, gs.len > 0, null);
+        } else {
+            const pick: sketch_pick.SkPick = if (it.sketch.geometry.items[g].kind == .point) .{ .point = .{ .geom = g, .role = .point } } else .{ .curve = g };
+            if (gs.len == 0) doc.sk_sel.clearRetainingCapacity();
+            if (std.mem.indexOfScalar(skl.GeomId, gs, g) == null) doc.sk_sel.append(doc.state.gpa, pick) catch {};
+        }
+        return app.tell(if (mirror) "Now click the line to reflect it across, or more to copy. " else "Now click the centre to repeat it round. ");
+    }
+    const on = skCopyOn(given.on);
+    if (!mirror and sketch_tools.radial_mirrored and doc.sk_nclicks == 0) {
+        doc.sk_clicks[0] = p;
+        doc.sk_given[0] = .{ .on = on };
+        doc.sk_nclicks = 1;
+        return app.tell("Now click where each is reflected: a line, or a point the axis runs through. ");
+    }
+    const e = skCopyEdit(it, gs, p, on, false) orelse return app.tell("Nothing to copy there: choose geometry other than the line itself. ");
+    doc.sk_nclicks = 0;
+    const made = sketch_session.skEdit(e) orelse return app.tell("That could not be copied. ");
+    const now = sketch_session.skItem() orelse return;
+    // Its copies chosen: Properties shows their count.
+    sketch_tools.skChooseTool(.none);
+    if (skl.composite.objectOf(now.sketch, made)) |o| sketch_select.skSelectObject(now.sketch, o, false, null);
+    app.tell("Copied: change any one and all follow. Properties has the count; Explode unlinks them. ");
+}
+
+/// What a click of Mirror or Radial would make, shown as new geometry.
+pub fn skCopyPreview(area: dvui.Rect.Physical, it: sketch_session.SkPlace, p: geom.Point, px: f32) void {
+    const ar = dvui.currentWindow().arena();
+    const gs = skCopyGeoms(it, ar);
+    if (gs.len == 0) return;
+    const e = (skCopyEdit(it, gs, p, skCopyOn(null), true) orelse return).symmetry;
+    var sb = it.sketch.clone(ar) catch return;
+    const n0 = sb.geometry.items.len;
+    // Made as the edit makes it, without its solve: nothing moves.
+    const centre: ?skl.PointRef = if (e.at) |q| .{ .geom = sb.addPoint(ar, q, true) catch return, .role = .point } else e.centre;
+    _ = skl.symmetry.add(&sb, ar, e.gs, .{ .centre = centre, .line = e.line, .angle = e.angle, .copies = e.copies, .mirrored = e.mirrored }) catch return;
+    for (sb.geometry.items[n0..]) |g| {
+        if (g.removed or g.kind == .point) continue;
+        var segs: std.ArrayList(geom.Segment) = .empty;
+        sb.appendSegments(ar, g, &segs) catch continue;
+        for (segs.items) |sg| skPreview(area, it, &.{sg});
+    }
+    // The axis through the centre.
+    if (e.mirrored and e.line == null and doc.sk_nclicks == 1) sketch_draw.skDashed(&.{ sketch_session.skPx(area, it, doc.sk_clicks[0]), sketch_session.skPx(area, it, p) }, app.colors.construction, px);
 }
 
 /// Where a tangent arc starts (its first click, locked onto the end of a

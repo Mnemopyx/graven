@@ -129,6 +129,41 @@ pub var sample_builder = false;
 /// pointer's size previewed.
 pub var sample_fillets = false;
 
+/// GRAVEN_SAMPLE=symmetry: half a bracket and a hole beside a line, to
+/// mirror; half a snowflake's arm above a centre point, to repeat round it.
+/// The bracket chosen, the Mirror tool on.
+pub var sample_symmetry = false;
+
+pub fn loadSymmetrySample() void {
+    sketch_session.newSketchInOwnSpace();
+    sketch_session.followHome();
+    if (doc.sketch_edit == null) return;
+    const P = geom.Point;
+    const seg = struct {
+        fn f(a: P, b: P) ?u32 {
+            return sketch_session.skEdit(.{ .segment = .{ .a = a, .b = b } });
+        }
+    }.f;
+    const axis = sketch_session.skEdit(.{ .segment = .{ .a = .{ .x = -50, .y = -30 }, .b = .{ .x = -50, .y = 35 }, .construction = true } }) orelse return;
+    var chosen: [4]?u32 = .{
+        seg(.{ .x = -50, .y = 25 }, .{ .x = -75, .y = 25 }),
+        seg(.{ .x = -75, .y = 25 }, .{ .x = -85, .y = 10 }),
+        seg(.{ .x = -85, .y = 10 }, .{ .x = -50, .y = -15 }),
+        sketch_session.skEdit(.{ .circle = .{ .c = .{ .x = -70, .y = 12 }, .r = 5 } }),
+    };
+    // Its corners joined, its ends on the line.
+    for (0..2) |i| _ = sketch_session.skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = chosen[i] orelse return, .role = .end }, .{ .geom = chosen[i + 1] orelse return, .role = .start } } } } });
+    _ = sketch_session.skEdit(.{ .constrain = .{ .kind = .{ .point_on = .{ .p = .{ .geom = chosen[0].?, .role = .start }, .on = axis } } } });
+    _ = sketch_session.skEdit(.{ .constrain = .{ .kind = .{ .point_on = .{ .p = .{ .geom = chosen[2].?, .role = .end }, .on = axis } } } });
+    _ = sketch_session.skEdit(.{ .point = .{ .at = .{ .x = 45, .y = 0 }, .construction = true } });
+    _ = seg(.{ .x = 45, .y = 8 }, .{ .x = 45, .y = 32 });
+    _ = seg(.{ .x = 45, .y = 24 }, .{ .x = 52, .y = 30 });
+    _ = seg(.{ .x = 45, .y = 16 }, .{ .x = 54, .y = 22 });
+    doc.sk_sel.clearRetainingCapacity();
+    for (&chosen) |g| if (g) |x| doc.sk_sel.append(doc.state.gpa, .{ .curve = x }) catch {};
+    sketch_tools.skChooseTool(.mirror);
+}
+
 /// GRAVEN_SAMPLE=trim: curves to trim and extend: a rectangle with a
 /// circle over its corner, a dimensioned line crossed by another, a line
 /// and an arc short of what is ahead of them; the Trim tool on.

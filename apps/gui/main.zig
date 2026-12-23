@@ -2997,6 +2997,10 @@ fn frame() !dvui.App.Result {
         samples.sample_builder = false;
         samples.loadBuilderSample();
     }
+    if (samples.sample_symmetry) {
+        samples.sample_symmetry = false;
+        samples.loadSymmetrySample();
+    }
     if (samples.sample_trim) {
         samples.sample_trim = false;
         samples.loadTrimSample();
@@ -3166,6 +3170,8 @@ fn frame() !dvui.App.Result {
                 samples.sample_slots = true;
             } else if (std.mem.eql(u8, which, "builder")) {
                 samples.sample_builder = true;
+            } else if (std.mem.eql(u8, which, "symmetry")) {
+                samples.sample_symmetry = true;
             } else if (std.mem.eql(u8, which, "trim")) {
                 samples.sample_trim = true;
             } else if (std.mem.eql(u8, which, "fillets")) {
@@ -13808,18 +13814,20 @@ pub fn objectProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
         .plain => "Group",
         .library => "Library object",
         .external => "External geometry",
+        .symmetry => "Symmetry: linked copies",
     };
     propText(asElement("object.kind"), "{s}", .{kind_name}, 9700);
     // Its transform, the same fields as every object's: over its geometry
     // as it is, its own constraints acting before it. Not a fillet's or a
     // chamfer's: the edges it joins place it.
     const placed_by_edges = g.kind == .library and (std.mem.eql(u8, g.typeName(), skl.fillet.fillet_type) or std.mem.eql(u8, g.typeName(), skl.fillet.chamfer_type));
-    if (!placed_by_edges) if (canvas_transform.transformProps(g.xf, 9740, 0, g.pivot != null)) |xf| {
+    if (!placed_by_edges and g.kind != .symmetry) if (canvas_transform.transformProps(g.xf, 9740, 0, g.pivot != null)) |xf| {
         if (sketch_session.skEdit(.{ .object_transform = .{ .object = obj, .xf = xf } }) == null) tell("A constraint outside the object holds its shape or its turn (a side held level, say): remove it to transform it so. ") else refreshProblems();
     };
     if (g.kind == .library) return libraryProperties(it, obj);
     if (g.kind == .tessellation) return tessellationProperties(it, obj);
     if (g.kind == .dial) return dialProperties(it, obj);
+    if (g.kind == .symmetry) return symmetryProperties(it, obj);
     const Field = struct { id: []const u8, label: []const u8, prop: []const u8, min: f64 };
     const fields = [_]Field{
         .{ .id = "object.sides", .label = comptime elements.get("object.sides").label, .prop = "sides", .min = 3 },
@@ -14297,6 +14305,43 @@ pub const starward_rules = [_][2][]const u8{
     .{ "Running out of credits", "If you owe more than you can pay, sell domes and towers back to the bank at half their cost and mortgage what you can. If that is still not enough, you are out of the game: what you own goes to the player you owe, or to the bank, which auctions it." },
     .{ "Winning", "The last player left in the game wins. For a shorter game, agree on a time before you start; when it runs out, everyone adds up their credits, the prices of their lots and the costs of their buildings, and the richest player wins." },
 };
+
+/// A symmetry's properties: how many copies in a turn (about a centre),
+/// whether they are reflected, and where when no line says. Its copies
+/// follow; those there still are keep what is constrained to them.
+fn symmetryProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
+    const g = it.sketch.groups.get(obj) catch return;
+    const y = skl.symmetry.ofGroup(it.sketch, obj) orelse return;
+    const copies = g.prop("copies") orelse 1;
+    var mirrored = (g.prop("mirrored") orelse 0) != 0;
+    const line = y.line != null;
+    const angle = (g.prop("angle") orelse 0) * 180 / std.math.pi;
+    const Set = struct {
+        fn f(o: skl.GroupId, name: []const u8, value: f64) void {
+            if (sketch_session.skEdit(.{ .object_prop = .{ .object = o, .name = name, .value = value } }) == null) return;
+            refreshProblems();
+            // Copies may have gone, or come: the object stays chosen.
+            if (sketch_session.skItem()) |now| sketch_select.skSelectObject(now.sketch, o, false, null);
+        }
+    };
+    if (y.centre != null) {
+        next_element = "object.copies";
+        if (canvas_grids.numberProp(comptime elements.get("object.copies").label, copies, if (mirrored) 1 else 2, skl.symmetry.max_copies, 9720)) |v| {
+            if (@round(v) != copies) return Set.f(obj, "copies", @round(v));
+        }
+        if (copies > 1) {
+            next_element = "object.reflected";
+            if (tcheckbox(@src(), &mirrored, comptime elements.get("object.reflected").label, .{ .id_extra = 9721 })) return Set.f(obj, "mirrored", if (mirrored) 1 else 0);
+        }
+        if (mirrored and !line) {
+            next_element = "object.axis-angle";
+            if (canvas_grids.numberProp(comptime elements.get("object.axis-angle").label, angle, -360, 360, 9722)) |v| {
+                if (@abs(v - angle) > 1e-9) return Set.f(obj, "angle", v * std.math.pi / 180);
+            }
+        }
+    }
+    keyButton(@src(), "explode", 0, .{ .id_extra = 9790, .margin = .{ .y = 6 } });
+}
 
 /// A tessellation's properties: its tile and whether only whole tiles are
 /// kept, then its driving values (spacing centre to centre, turn, margin,

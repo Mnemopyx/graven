@@ -371,6 +371,26 @@ def tool_trim():
             + construction([(14.5, 10.5), (22, 10.5)]) + hot(18.2, 10.5))
 
 
+def tool_mirror():
+    """Mirror: a shape and its reflection across a dashed axis (clicked:
+    hot)."""
+    a = [(9.5, 3.5), (9.5, 14), (2.5, 14)]
+    return (existing(polyline(a + a[:1])) + closed_fill([(24 - x, y) for x, y in a])
+            + construction([(12, 1), (12, 19)]) + hot(12, 17))
+
+
+def tool_radial():
+    """Radial symmetry: one leaf, there already, and its copies turned
+    about a centre (clicked: hot)."""
+    cx, cy = 12, 10
+    out = []
+    for k in range(6):
+        t = -math.pi / 2 + k * math.pi / 3
+        leaf = [pt(cx, cy, 3.4, t), pt(cx, cy, 7, t - 0.33), pt(cx, cy, 9.6, t), pt(cx, cy, 7, t + 0.33)]
+        out += existing(polyline(leaf + leaf[:1])) if k == 0 else closed_fill(leaf)
+    return out + hot(cx, cy)
+
+
 def tool_extend():
     """Extend: a line's end (clicked: hot) run on, dashed, to the next
     line."""
@@ -1212,6 +1232,8 @@ ICONS = {
     "tool-chamfer": tool_chamfer(),
     "tool-trim": tool_trim(),
     "tool-extend": tool_extend(),
+    "tool-mirror": tool_mirror(),
+    "tool-radial": tool_radial(),
     "tool-arc-slot-flat": tool_arc_slot_flat(),
     "tool-ellipse-centre": tool_ellipse_centre(),
     "tool-ellipse-axis": tool_ellipse_axis(),

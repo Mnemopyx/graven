@@ -849,6 +849,30 @@ test "a library object reads back with its type, parameters and their IDs" {
     try testing.expect(o2.sealed);
 }
 
+test "a symmetry reads back linked: a copy dragged drags its original" {
+    const gpa = testing.allocator;
+    var m: model.Model = .init(gpa);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const si = try m.addSketchSpace("Flake");
+    const g = try m.editSketch(si, .{ .segment = .{ .a = .{ .x = 5, .y = 1 }, .b = .{ .x = 9, .y = 3 } } });
+    _ = try m.editSketch(si, .{ .symmetry = .{ .gs = &.{g}, .at = .{ .x = 0, .y = 0 }, .copies = 4, .mirrored = true } });
+    const bytes = try encode(gpa, &m);
+    defer gpa.free(bytes);
+    var back = try decode(gpa, bytes);
+    defer back.deinit();
+    const sk = &back.sketches.items[si].sketch;
+    const y = sk.symmetries.items[0];
+    try testing.expectEqual(@as(usize, 7), y.images.items.len);
+    const half = for (y.images.items) |im| {
+        if (im.turn == 2 and !im.flip) break im.g;
+    } else return error.TestUnexpectedResult;
+    _ = try back.editSketch(si, .{ .drag = .{ .p = .{ .geom = half, .role = .end }, .to = .{ .x = -12, .y = -4 } } });
+    const p = try sk.point(.{ .geom = g, .role = .end });
+    try testing.expectApproxEqAbs(12, p.x, 1e-6);
+    try testing.expectApproxEqAbs(4, p.y, 1e-6);
+}
+
 test {
     _ = file;
     _ = archive;

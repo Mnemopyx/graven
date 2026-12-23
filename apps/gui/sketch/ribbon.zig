@@ -289,7 +289,7 @@ pub fn variantOptions(g: usize, out: *std.ArrayList(app.StripOption), a: std.mem
 }
 
 /// The Geometry keys' element ids, by tool.
-pub const sk_palette_ids = [_][]const u8{ "sketch.palette.point", "sketch.palette.line", "sketch.palette.polyline", "sketch.palette.arc", "sketch.palette.circle", "sketch.palette.polygon", "sketch.palette.array", "sketch.palette.tessellate", "sketch.palette.dial", "sketch.palette.round-rect", "sketch.palette.slot", "sketch.palette.fillet", "sketch.palette.modify" };
+pub const sk_palette_ids = [_][]const u8{ "sketch.palette.point", "sketch.palette.line", "sketch.palette.polyline", "sketch.palette.arc", "sketch.palette.circle", "sketch.palette.polygon", "sketch.palette.array", "sketch.palette.tessellate", "sketch.palette.dial", "sketch.palette.round-rect", "sketch.palette.slot", "sketch.palette.fillet", "sketch.palette.modify", "sketch.palette.copy" };
 
 /// The sketch's constraint kinds as the ribbon shows them: each its
 /// button and the action its keys are bound to.
@@ -358,7 +358,7 @@ fn skDrawingChoice() void {
 /// strip its key's ▾ opens (M still steps through them), and what a
 /// step wants shows on the canvas as it is placed.
 fn skToolOverlay(g: sketch_tools.SkGeo, key: dvui.Rect.Physical) void {
-    const has_options = (g == .array and sketch_tools.sk_tool != .polar_grid) or g == .polygon or g == .tessellate;
+    const has_options = (g == .array and sketch_tools.sk_tool != .polar_grid) or g == .polygon or g == .tessellate or sketch_tools.sk_tool == .radial;
     if (!has_options) return;
     const saved_group = app.pushGroup("sketch.tool");
     defer app.popGroup(saved_group);
@@ -372,6 +372,7 @@ fn skToolOverlay(g: sketch_tools.SkGeo, key: dvui.Rect.Physical) void {
         .array => skArrayCounts(),
         .polygon => skPolygonSides(),
         .tessellate => skTessOptions(),
+        .copy => skRadialOptions(),
         else => {},
     }
 }
@@ -414,6 +415,19 @@ fn skTessOptions() void {
         }
     }
     _ = app.tcheckbox(@src(), &sketch_tools.tess_whole, "Whole tiles only", .{});
+}
+
+/// The radial tool's copies in a turn, and whether each is reflected.
+fn skRadialOptions() void {
+    const saved = app.pushGroup("radial");
+    defer app.popGroup(saved);
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
+        defer row.deinit();
+        app.propName("Copies");
+        if (accepted.numberField(@src(), f64, @floatFromInt(sketch_tools.radial_copies), 2, 360, .{ .expand = .horizontal })) |v| sketch_tools.radial_copies = @intFromFloat(@round(v));
+    }
+    if (app.tcheckbox(@src(), &sketch_tools.radial_mirrored, "Reflected within each", .{})) doc.sk_nclicks = 0;
 }
 
 /// The polygon tool's sides: the common ones by name, or any number.

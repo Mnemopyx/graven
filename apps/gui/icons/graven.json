@@ -4,7 +4,7 @@
   "distanceRange": 4.0,
   "size": 64,
   "width": 576,
-  "height": 6288,
+  "height": 6448,
   "yOrigin": "top"
  },
  "graven": {
@@ -873,7 +873,7 @@
   },
   {
    "index": 47,
-   "icon": "tool-arc-slot-flat",
+   "icon": "tool-mirror",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -890,7 +890,7 @@
   },
   {
    "index": 48,
-   "icon": "tool-ellipse-centre",
+   "icon": "tool-radial",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -907,7 +907,7 @@
   },
   {
    "index": 49,
-   "icon": "tool-ellipse-axis",
+   "icon": "tool-arc-slot-flat",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -924,7 +924,7 @@
   },
   {
    "index": 50,
-   "icon": "tool-ellipse-arc",
+   "icon": "tool-ellipse-centre",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -941,7 +941,7 @@
   },
   {
    "index": 51,
-   "icon": "tool-rect-corners",
+   "icon": "tool-ellipse-axis",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -958,7 +958,7 @@
   },
   {
    "index": 52,
-   "icon": "tool-rect-centre",
+   "icon": "tool-ellipse-arc",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -975,7 +975,7 @@
   },
   {
    "index": 53,
-   "icon": "roundrect-corners",
+   "icon": "tool-rect-corners",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -992,7 +992,7 @@
   },
   {
    "index": 54,
-   "icon": "roundrect-centre",
+   "icon": "tool-rect-centre",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1009,7 +1009,7 @@
   },
   {
    "index": 55,
-   "icon": "tool-point",
+   "icon": "roundrect-corners",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1026,7 +1026,7 @@
   },
   {
    "index": 56,
-   "icon": "tool-segment",
+   "icon": "roundrect-centre",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1043,7 +1043,7 @@
   },
   {
    "index": 57,
-   "icon": "tool-ray",
+   "icon": "tool-point",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1060,7 +1060,7 @@
   },
   {
    "index": 58,
-   "icon": "tool-line",
+   "icon": "tool-segment",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1077,7 +1077,7 @@
   },
   {
    "index": 59,
-   "icon": "tool-polyline",
+   "icon": "tool-ray",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1094,7 +1094,7 @@
   },
   {
    "index": 60,
-   "icon": "tool-bezier",
+   "icon": "tool-line",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1111,7 +1111,7 @@
   },
   {
    "index": 61,
-   "icon": "tool-arc-centre",
+   "icon": "tool-polyline",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1128,7 +1128,7 @@
   },
   {
    "index": 62,
-   "icon": "tool-arc-3pt",
+   "icon": "tool-bezier",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1145,7 +1145,7 @@
   },
   {
    "index": 63,
-   "icon": "tool-circle-centre",
+   "icon": "tool-arc-centre",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1162,7 +1162,7 @@
   },
   {
    "index": 64,
-   "icon": "tool-circle-3pt",
+   "icon": "tool-arc-3pt",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1179,7 +1179,7 @@
   },
   {
    "index": 65,
-   "icon": "tool-arc-tangent",
+   "icon": "tool-circle-centre",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1196,7 +1196,7 @@
   },
   {
    "index": 66,
-   "icon": "tool-circle-2pt",
+   "icon": "tool-circle-3pt",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1213,7 +1213,7 @@
   },
   {
    "index": 67,
-   "icon": "tool-circle-tangent",
+   "icon": "tool-arc-tangent",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1230,7 +1230,7 @@
   },
   {
    "index": 68,
-   "icon": "tool-polygon",
+   "icon": "tool-circle-2pt",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1247,7 +1247,7 @@
   },
   {
    "index": 69,
-   "icon": "tool-rect-array",
+   "icon": "tool-circle-tangent",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1264,7 +1264,7 @@
   },
   {
    "index": 70,
-   "icon": "tool-polar-grid",
+   "icon": "tool-polygon",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1281,7 +1281,7 @@
   },
   {
    "index": 71,
-   "icon": "tool-polar-array",
+   "icon": "tool-rect-array",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1298,7 +1298,7 @@
   },
   {
    "index": 72,
-   "icon": "extensions",
+   "icon": "tool-polar-grid",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1315,7 +1315,7 @@
   },
   {
    "index": 73,
-   "icon": "tool-dial",
+   "icon": "tool-polar-array",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1332,7 +1332,7 @@
   },
   {
    "index": 74,
-   "icon": "tool-tessellate",
+   "icon": "extensions",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1349,7 +1349,7 @@
   },
   {
    "index": 75,
-   "icon": "ink-selection",
+   "icon": "tool-dial",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1366,7 +1366,7 @@
   },
   {
    "index": 76,
-   "icon": "stroke-tool",
+   "icon": "tool-tessellate",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1383,7 +1383,7 @@
   },
   {
    "index": 77,
-   "icon": "fill-area",
+   "icon": "ink-selection",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1400,7 +1400,7 @@
   },
   {
    "index": 78,
-   "icon": "add-caption",
+   "icon": "stroke-tool",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1417,7 +1417,7 @@
   },
   {
    "index": 79,
-   "icon": "connect",
+   "icon": "fill-area",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1434,7 +1434,7 @@
   },
   {
    "index": 80,
-   "icon": "divide-path",
+   "icon": "add-caption",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1451,7 +1451,7 @@
   },
   {
    "index": 81,
-   "icon": "ink-only",
+   "icon": "connect",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1468,7 +1468,7 @@
   },
   {
    "index": 82,
-   "icon": "new-drawing",
+   "icon": "divide-path",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1485,7 +1485,7 @@
   },
   {
    "index": 83,
-   "icon": "sketch-update",
+   "icon": "ink-only",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1502,7 +1502,7 @@
   },
   {
    "index": 84,
-   "icon": "sketch-discard",
+   "icon": "new-drawing",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1519,7 +1519,7 @@
   },
   {
    "index": 85,
-   "icon": "sketch-finish",
+   "icon": "sketch-update",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1536,7 +1536,7 @@
   },
   {
    "index": 86,
-   "icon": "transform",
+   "icon": "sketch-discard",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1553,7 +1553,7 @@
   },
   {
    "index": 87,
-   "icon": "insert-figure",
+   "icon": "sketch-finish",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1570,7 +1570,7 @@
   },
   {
    "index": 88,
-   "icon": "add-prototype",
+   "icon": "transform",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1587,7 +1587,7 @@
   },
   {
    "index": 89,
-   "icon": "duplicate-prototype",
+   "icon": "insert-figure",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1604,7 +1604,7 @@
   },
   {
    "index": 90,
-   "icon": "delete-prototype",
+   "icon": "add-prototype",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1621,7 +1621,7 @@
   },
   {
    "index": 91,
-   "icon": "constrain",
+   "icon": "duplicate-prototype",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1638,7 +1638,7 @@
   },
   {
    "index": 92,
-   "icon": "space-settings",
+   "icon": "delete-prototype",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1655,7 +1655,7 @@
   },
   {
    "index": 93,
-   "icon": "space-canvas",
+   "icon": "constrain",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1672,7 +1672,7 @@
   },
   {
    "index": 94,
-   "icon": "space-sketch",
+   "icon": "space-settings",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1689,7 +1689,7 @@
   },
   {
    "index": 95,
-   "icon": "space-sheet",
+   "icon": "space-canvas",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1706,7 +1706,7 @@
   },
   {
    "index": 96,
-   "icon": "space-manufacture",
+   "icon": "space-sketch",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1723,7 +1723,7 @@
   },
   {
    "index": 97,
-   "icon": "space-project",
+   "icon": "space-sheet",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1740,7 +1740,7 @@
   },
   {
    "index": 98,
-   "icon": "space-flow",
+   "icon": "space-manufacture",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1757,7 +1757,7 @@
   },
   {
    "index": 99,
-   "icon": "new-flow",
+   "icon": "space-project",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1774,7 +1774,7 @@
   },
   {
    "index": 100,
-   "icon": "flow-export",
+   "icon": "space-flow",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1791,7 +1791,7 @@
   },
   {
    "index": 101,
-   "icon": "flow-make-independent",
+   "icon": "new-flow",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1808,7 +1808,7 @@
   },
   {
    "index": 102,
-   "icon": "project-plane",
+   "icon": "flow-export",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1825,7 +1825,7 @@
   },
   {
    "index": 103,
-   "icon": "reference-plane",
+   "icon": "flow-make-independent",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1842,7 +1842,7 @@
   },
   {
    "index": 104,
-   "icon": "tool-pad",
+   "icon": "project-plane",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1859,7 +1859,7 @@
   },
   {
    "index": 105,
-   "icon": "tool-pocket",
+   "icon": "reference-plane",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1876,7 +1876,7 @@
   },
   {
    "index": 106,
-   "icon": "tool-pocket-through",
+   "icon": "tool-pad",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1893,7 +1893,7 @@
   },
   {
    "index": 107,
-   "icon": "tool-fillet-edges",
+   "icon": "tool-pocket",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1910,7 +1910,7 @@
   },
   {
    "index": 108,
-   "icon": "tool-chamfer-edges",
+   "icon": "tool-pocket-through",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1927,7 +1927,7 @@
   },
   {
    "index": 109,
-   "icon": "cut-plane",
+   "icon": "tool-fillet-edges",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1944,7 +1944,7 @@
   },
   {
    "index": 110,
-   "icon": "pane-browser",
+   "icon": "tool-chamfer-edges",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1961,7 +1961,7 @@
   },
   {
    "index": 111,
-   "icon": "pane-properties",
+   "icon": "cut-plane",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1978,7 +1978,7 @@
   },
   {
    "index": 112,
-   "icon": "pane-expression-bar",
+   "icon": "pane-browser",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -1995,7 +1995,7 @@
   },
   {
    "index": 113,
-   "icon": "pane-log",
+   "icon": "pane-properties",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2012,7 +2012,7 @@
   },
   {
    "index": 114,
-   "icon": "geo-point",
+   "icon": "pane-expression-bar",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2029,7 +2029,7 @@
   },
   {
    "index": 115,
-   "icon": "geo-segment",
+   "icon": "pane-log",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2046,7 +2046,7 @@
   },
   {
    "index": 116,
-   "icon": "geo-circle",
+   "icon": "geo-point",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2063,7 +2063,7 @@
   },
   {
    "index": 117,
-   "icon": "geo-arc",
+   "icon": "geo-segment",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2080,7 +2080,7 @@
   },
   {
    "index": 118,
-   "icon": "geo-bezier",
+   "icon": "geo-circle",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2097,7 +2097,7 @@
   },
   {
    "index": 119,
-   "icon": "geo-line",
+   "icon": "geo-arc",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2114,7 +2114,7 @@
   },
   {
    "index": 120,
-   "icon": "geo-ray",
+   "icon": "geo-bezier",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2131,7 +2131,7 @@
   },
   {
    "index": 121,
-   "icon": "geo-edge",
+   "icon": "geo-line",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2148,7 +2148,7 @@
   },
   {
    "index": 122,
-   "icon": "con-coincident",
+   "icon": "geo-ray",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2165,7 +2165,7 @@
   },
   {
    "index": 123,
-   "icon": "con-horizontal",
+   "icon": "geo-edge",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2182,7 +2182,7 @@
   },
   {
    "index": 124,
-   "icon": "con-vertical",
+   "icon": "con-coincident",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2199,7 +2199,7 @@
   },
   {
    "index": 125,
-   "icon": "con-on-object",
+   "icon": "con-horizontal",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2216,7 +2216,7 @@
   },
   {
    "index": 126,
-   "icon": "con-locked",
+   "icon": "con-vertical",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2233,7 +2233,7 @@
   },
   {
    "index": 127,
-   "icon": "con-distance",
+   "icon": "con-on-object",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2250,7 +2250,7 @@
   },
   {
    "index": 128,
-   "icon": "con-distance-x",
+   "icon": "con-locked",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2267,7 +2267,7 @@
   },
   {
    "index": 129,
-   "icon": "con-distance-y",
+   "icon": "con-distance",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2284,7 +2284,7 @@
   },
   {
    "index": 130,
-   "icon": "con-line-distance",
+   "icon": "con-distance-x",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2301,7 +2301,7 @@
   },
   {
    "index": 131,
-   "icon": "con-radius",
+   "icon": "con-distance-y",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2318,7 +2318,7 @@
   },
   {
    "index": 132,
-   "icon": "con-diameter",
+   "icon": "con-line-distance",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2335,7 +2335,7 @@
   },
   {
    "index": 133,
-   "icon": "con-angle",
+   "icon": "con-radius",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2352,7 +2352,7 @@
   },
   {
    "index": 134,
-   "icon": "con-parallel",
+   "icon": "con-diameter",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2369,7 +2369,7 @@
   },
   {
    "index": 135,
-   "icon": "con-perpendicular",
+   "icon": "con-angle",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2386,7 +2386,7 @@
   },
   {
    "index": 136,
-   "icon": "con-tangent",
+   "icon": "con-parallel",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2403,7 +2403,7 @@
   },
   {
    "index": 137,
-   "icon": "con-equal",
+   "icon": "con-perpendicular",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2420,7 +2420,7 @@
   },
   {
    "index": 138,
-   "icon": "con-equal-distance",
+   "icon": "con-tangent",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2437,7 +2437,7 @@
   },
   {
    "index": 139,
-   "icon": "con-symmetric",
+   "icon": "con-equal",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2454,6 +2454,40 @@
   },
   {
    "index": 140,
+   "icon": "con-equal-distance",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 292,
+    "top": 1228,
+    "right": 356,
+    "bottom": 1292
+   }
+  },
+  {
+   "index": 141,
+   "icon": "con-symmetric",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 364,
+    "top": 1228,
+    "right": 428,
+    "bottom": 1292
+   }
+  },
+  {
+   "index": 142,
    "icon": "add-panel",
    "advance": 1.0,
    "planeBounds": {
@@ -2466,49 +2500,13 @@
     "left": 4,
     "top": 1300,
     "right": 52,
-    "bottom": 1348
-   },
-   "px": 24
-  },
-  {
-   "index": 141,
-   "icon": "add-rows",
-   "advance": 1.0,
-   "planeBounds": {
-    "left": 0.0,
-    "top": 0.0,
-    "right": 1.0,
-    "bottom": 1.0
-   },
-   "atlasBounds": {
-    "left": 60,
-    "top": 1300,
-    "right": 108,
-    "bottom": 1348
-   },
-   "px": 24
-  },
-  {
-   "index": 142,
-   "icon": "add-columns",
-   "advance": 1.0,
-   "planeBounds": {
-    "left": 0.0,
-    "top": 0.0,
-    "right": 1.0,
-    "bottom": 1.0
-   },
-   "atlasBounds": {
-    "left": 116,
-    "top": 1300,
-    "right": 164,
     "bottom": 1348
    },
    "px": 24
   },
   {
    "index": 143,
-   "icon": "add-track",
+   "icon": "add-rows",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2517,16 +2515,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 172,
+    "left": 60,
     "top": 1300,
-    "right": 220,
+    "right": 108,
     "bottom": 1348
    },
    "px": 24
   },
   {
    "index": 144,
-   "icon": "add-column-track",
+   "icon": "add-columns",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2535,16 +2533,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 228,
+    "left": 116,
     "top": 1300,
-    "right": 276,
+    "right": 164,
     "bottom": 1348
    },
    "px": 24
   },
   {
    "index": 145,
-   "icon": "fit-to-tiles",
+   "icon": "add-track",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2553,16 +2551,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 284,
+    "left": 172,
     "top": 1300,
-    "right": 332,
+    "right": 220,
     "bottom": 1348
    },
    "px": 24
   },
   {
    "index": 146,
-   "icon": "construction-line",
+   "icon": "add-column-track",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2571,16 +2569,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 340,
+    "left": 228,
     "top": 1300,
-    "right": 388,
+    "right": 276,
     "bottom": 1348
    },
    "px": 24
   },
   {
    "index": 147,
-   "icon": "layers",
+   "icon": "fit-to-tiles",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2589,16 +2587,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 396,
+    "left": 284,
     "top": 1300,
-    "right": 444,
+    "right": 332,
     "bottom": 1348
    },
    "px": 24
   },
   {
    "index": 148,
-   "icon": "snap-grid",
+   "icon": "construction-line",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2607,15 +2605,51 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 452,
+    "left": 340,
     "top": 1300,
-    "right": 500,
+    "right": 388,
     "bottom": 1348
    },
    "px": 24
   },
   {
    "index": 149,
+   "icon": "layers",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 396,
+    "top": 1300,
+    "right": 444,
+    "bottom": 1348
+   },
+   "px": 24
+  },
+  {
+   "index": 150,
+   "icon": "snap-grid",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 452,
+    "top": 1300,
+    "right": 500,
+    "bottom": 1348
+   },
+   "px": 24
+  },
+  {
+   "index": 151,
    "icon": "rulers",
    "advance": 1.0,
    "planeBounds": {
@@ -2633,7 +2667,7 @@
    "px": 24
   },
   {
-   "index": 150,
+   "index": 152,
    "icon": "zoom-to-context",
    "advance": 1.0,
    "planeBounds": {
@@ -2646,49 +2680,13 @@
     "left": 4,
     "top": 1356,
     "right": 52,
-    "bottom": 1404
-   },
-   "px": 24
-  },
-  {
-   "index": 151,
-   "icon": "select-boundaries",
-   "advance": 1.0,
-   "planeBounds": {
-    "left": 0.0,
-    "top": 0.0,
-    "right": 1.0,
-    "bottom": 1.0
-   },
-   "atlasBounds": {
-    "left": 60,
-    "top": 1356,
-    "right": 108,
-    "bottom": 1404
-   },
-   "px": 24
-  },
-  {
-   "index": 152,
-   "icon": "select-area",
-   "advance": 1.0,
-   "planeBounds": {
-    "left": 0.0,
-    "top": 0.0,
-    "right": 1.0,
-    "bottom": 1.0
-   },
-   "atlasBounds": {
-    "left": 116,
-    "top": 1356,
-    "right": 164,
     "bottom": 1404
    },
    "px": 24
   },
   {
    "index": 153,
-   "icon": "new-sketch",
+   "icon": "select-boundaries",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2697,16 +2695,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 172,
+    "left": 60,
     "top": 1356,
-    "right": 220,
+    "right": 108,
     "bottom": 1404
    },
    "px": 24
   },
   {
    "index": 154,
-   "icon": "add-shape",
+   "icon": "select-area",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2715,16 +2713,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 228,
+    "left": 116,
     "top": 1356,
-    "right": 276,
+    "right": 164,
     "bottom": 1404
    },
    "px": 24
   },
   {
    "index": 155,
-   "icon": "text-style",
+   "icon": "new-sketch",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2733,16 +2731,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 284,
+    "left": 172,
     "top": 1356,
-    "right": 332,
+    "right": 220,
     "bottom": 1404
    },
    "px": 24
   },
   {
    "index": 156,
-   "icon": "text-bold",
+   "icon": "add-shape",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2751,16 +2749,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 340,
+    "left": 228,
     "top": 1356,
-    "right": 388,
+    "right": 276,
     "bottom": 1404
    },
    "px": 24
   },
   {
    "index": 157,
-   "icon": "text-italic",
+   "icon": "text-style",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2769,16 +2767,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 396,
+    "left": 284,
     "top": 1356,
-    "right": 444,
+    "right": 332,
     "bottom": 1404
    },
    "px": 24
   },
   {
    "index": 158,
-   "icon": "text-underline",
+   "icon": "text-bold",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2787,15 +2785,51 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 452,
+    "left": 340,
     "top": 1356,
-    "right": 500,
+    "right": 388,
     "bottom": 1404
    },
    "px": 24
   },
   {
    "index": 159,
+   "icon": "text-italic",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 396,
+    "top": 1356,
+    "right": 444,
+    "bottom": 1404
+   },
+   "px": 24
+  },
+  {
+   "index": 160,
+   "icon": "text-underline",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 452,
+    "top": 1356,
+    "right": 500,
+    "bottom": 1404
+   },
+   "px": 24
+  },
+  {
+   "index": 161,
    "icon": "text-strike",
    "advance": 1.0,
    "planeBounds": {
@@ -2813,7 +2847,7 @@
    "px": 24
   },
   {
-   "index": 160,
+   "index": 162,
    "icon": "text-superscript",
    "advance": 1.0,
    "planeBounds": {
@@ -2826,49 +2860,13 @@
     "left": 4,
     "top": 1412,
     "right": 52,
-    "bottom": 1460
-   },
-   "px": 24
-  },
-  {
-   "index": 161,
-   "icon": "text-subscript",
-   "advance": 1.0,
-   "planeBounds": {
-    "left": 0.0,
-    "top": 0.0,
-    "right": 1.0,
-    "bottom": 1.0
-   },
-   "atlasBounds": {
-    "left": 60,
-    "top": 1412,
-    "right": 108,
-    "bottom": 1460
-   },
-   "px": 24
-  },
-  {
-   "index": 162,
-   "icon": "heading-1",
-   "advance": 1.0,
-   "planeBounds": {
-    "left": 0.0,
-    "top": 0.0,
-    "right": 1.0,
-    "bottom": 1.0
-   },
-   "atlasBounds": {
-    "left": 116,
-    "top": 1412,
-    "right": 164,
     "bottom": 1460
    },
    "px": 24
   },
   {
    "index": 163,
-   "icon": "heading-2",
+   "icon": "text-subscript",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2877,16 +2875,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 172,
+    "left": 60,
     "top": 1412,
-    "right": 220,
+    "right": 108,
     "bottom": 1460
    },
    "px": 24
   },
   {
    "index": 164,
-   "icon": "heading-3",
+   "icon": "heading-1",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2895,16 +2893,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 228,
+    "left": 116,
     "top": 1412,
-    "right": 276,
+    "right": 164,
     "bottom": 1460
    },
    "px": 24
   },
   {
    "index": 165,
-   "icon": "table-insert",
+   "icon": "heading-2",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2913,16 +2911,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 284,
+    "left": 172,
     "top": 1412,
-    "right": 332,
+    "right": 220,
     "bottom": 1460
    },
    "px": 24
   },
   {
    "index": 166,
-   "icon": "table-add-row",
+   "icon": "heading-3",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2931,16 +2929,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 340,
+    "left": 228,
     "top": 1412,
-    "right": 388,
+    "right": 276,
     "bottom": 1460
    },
    "px": 24
   },
   {
    "index": 167,
-   "icon": "table-add-column",
+   "icon": "table-insert",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2949,16 +2947,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 396,
+    "left": 284,
     "top": 1412,
-    "right": 444,
+    "right": 332,
     "bottom": 1460
    },
    "px": 24
   },
   {
    "index": 168,
-   "icon": "table-remove-row",
+   "icon": "table-add-row",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -2967,15 +2965,51 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 452,
+    "left": 340,
     "top": 1412,
-    "right": 500,
+    "right": 388,
     "bottom": 1460
    },
    "px": 24
   },
   {
    "index": 169,
+   "icon": "table-add-column",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 396,
+    "top": 1412,
+    "right": 444,
+    "bottom": 1460
+   },
+   "px": 24
+  },
+  {
+   "index": 170,
+   "icon": "table-remove-row",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 452,
+    "top": 1412,
+    "right": 500,
+    "bottom": 1460
+   },
+   "px": 24
+  },
+  {
+   "index": 171,
    "icon": "table-remove-column",
    "advance": 1.0,
    "planeBounds": {
@@ -2993,7 +3027,7 @@
    "px": 24
   },
   {
-   "index": 170,
+   "index": 172,
    "icon": "sheet-merge",
    "advance": 1.0,
    "planeBounds": {
@@ -3006,49 +3040,13 @@
     "left": 4,
     "top": 1468,
     "right": 52,
-    "bottom": 1516
-   },
-   "px": 24
-  },
-  {
-   "index": 171,
-   "icon": "sheet-merge-across",
-   "advance": 1.0,
-   "planeBounds": {
-    "left": 0.0,
-    "top": 0.0,
-    "right": 1.0,
-    "bottom": 1.0
-   },
-   "atlasBounds": {
-    "left": 60,
-    "top": 1468,
-    "right": 108,
-    "bottom": 1516
-   },
-   "px": 24
-  },
-  {
-   "index": 172,
-   "icon": "sheet-unmerge",
-   "advance": 1.0,
-   "planeBounds": {
-    "left": 0.0,
-    "top": 0.0,
-    "right": 1.0,
-    "bottom": 1.0
-   },
-   "atlasBounds": {
-    "left": 116,
-    "top": 1468,
-    "right": 164,
     "bottom": 1516
    },
    "px": 24
   },
   {
    "index": 173,
-   "icon": "sheet-clear",
+   "icon": "sheet-merge-across",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3057,16 +3055,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 172,
+    "left": 60,
     "top": 1468,
-    "right": 220,
+    "right": 108,
     "bottom": 1516
    },
    "px": 24
   },
   {
    "index": 174,
-   "icon": "sheet-freeze",
+   "icon": "sheet-unmerge",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3075,16 +3073,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 228,
+    "left": 116,
     "top": 1468,
-    "right": 276,
+    "right": 164,
     "bottom": 1516
    },
    "px": 24
   },
   {
    "index": 175,
-   "icon": "sheet-freeze-row",
+   "icon": "sheet-clear",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3093,16 +3091,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 284,
+    "left": 172,
     "top": 1468,
-    "right": 332,
+    "right": 220,
     "bottom": 1516
    },
    "px": 24
   },
   {
    "index": 176,
-   "icon": "sheet-freeze-column",
+   "icon": "sheet-freeze",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3111,16 +3109,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 340,
+    "left": 228,
     "top": 1468,
-    "right": 388,
+    "right": 276,
     "bottom": 1516
    },
    "px": 24
   },
   {
    "index": 177,
-   "icon": "sheet-name-by-position",
+   "icon": "sheet-freeze-row",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3129,16 +3127,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 396,
+    "left": 284,
     "top": 1468,
-    "right": 444,
+    "right": 332,
     "bottom": 1516
    },
    "px": 24
   },
   {
    "index": 178,
-   "icon": "sheet-name-by-legend",
+   "icon": "sheet-freeze-column",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3147,15 +3145,51 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 452,
+    "left": 340,
     "top": 1468,
-    "right": 500,
+    "right": 388,
     "bottom": 1516
    },
    "px": 24
   },
   {
    "index": 179,
+   "icon": "sheet-name-by-position",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 396,
+    "top": 1468,
+    "right": 444,
+    "bottom": 1516
+   },
+   "px": 24
+  },
+  {
+   "index": 180,
+   "icon": "sheet-name-by-legend",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 452,
+    "top": 1468,
+    "right": 500,
+    "bottom": 1516
+   },
+   "px": 24
+  },
+  {
+   "index": 181,
    "icon": "sheet-open-beside",
    "advance": 1.0,
    "planeBounds": {
@@ -3173,7 +3207,7 @@
    "px": 24
   },
   {
-   "index": 180,
+   "index": 182,
    "icon": "paragraph-body",
    "advance": 1.0,
    "planeBounds": {
@@ -3186,49 +3220,13 @@
     "left": 4,
     "top": 1524,
     "right": 52,
-    "bottom": 1572
-   },
-   "px": 24
-  },
-  {
-   "index": 181,
-   "icon": "tool-slot",
-   "advance": 1.0,
-   "planeBounds": {
-    "left": 0.0,
-    "top": 0.0,
-    "right": 1.0,
-    "bottom": 1.0
-   },
-   "atlasBounds": {
-    "left": 60,
-    "top": 1524,
-    "right": 108,
-    "bottom": 1572
-   },
-   "px": 24
-  },
-  {
-   "index": 182,
-   "icon": "tool-arc-slot",
-   "advance": 1.0,
-   "planeBounds": {
-    "left": 0.0,
-    "top": 0.0,
-    "right": 1.0,
-    "bottom": 1.0
-   },
-   "atlasBounds": {
-    "left": 116,
-    "top": 1524,
-    "right": 164,
     "bottom": 1572
    },
    "px": 24
   },
   {
    "index": 183,
-   "icon": "tool-fillet",
+   "icon": "tool-slot",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3237,16 +3235,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 172,
+    "left": 60,
     "top": 1524,
-    "right": 220,
+    "right": 108,
     "bottom": 1572
    },
    "px": 24
   },
   {
    "index": 184,
-   "icon": "tool-chamfer",
+   "icon": "tool-arc-slot",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3255,16 +3253,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 228,
+    "left": 116,
     "top": 1524,
-    "right": 276,
+    "right": 164,
     "bottom": 1572
    },
    "px": 24
   },
   {
    "index": 185,
-   "icon": "tool-trim",
+   "icon": "tool-fillet",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3273,16 +3271,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 284,
+    "left": 172,
     "top": 1524,
-    "right": 332,
+    "right": 220,
     "bottom": 1572
    },
    "px": 24
   },
   {
    "index": 186,
-   "icon": "tool-extend",
+   "icon": "tool-chamfer",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3291,16 +3289,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 340,
+    "left": 228,
     "top": 1524,
-    "right": 388,
+    "right": 276,
     "bottom": 1572
    },
    "px": 24
   },
   {
    "index": 187,
-   "icon": "tool-arc-slot-flat",
+   "icon": "tool-trim",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3309,16 +3307,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 396,
+    "left": 284,
     "top": 1524,
-    "right": 444,
+    "right": 332,
     "bottom": 1572
    },
    "px": 24
   },
   {
    "index": 188,
-   "icon": "tool-ellipse-centre",
+   "icon": "tool-extend",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3327,16 +3325,52 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 452,
+    "left": 340,
     "top": 1524,
-    "right": 500,
+    "right": 388,
     "bottom": 1572
    },
    "px": 24
   },
   {
    "index": 189,
-   "icon": "tool-ellipse-axis",
+   "icon": "tool-mirror",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 396,
+    "top": 1524,
+    "right": 444,
+    "bottom": 1572
+   },
+   "px": 24
+  },
+  {
+   "index": 190,
+   "icon": "tool-radial",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 452,
+    "top": 1524,
+    "right": 500,
+    "bottom": 1572
+   },
+   "px": 24
+  },
+  {
+   "index": 191,
+   "icon": "tool-arc-slot-flat",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3353,8 +3387,8 @@
    "px": 24
   },
   {
-   "index": 190,
-   "icon": "tool-ellipse-arc",
+   "index": 192,
+   "icon": "tool-ellipse-centre",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3366,49 +3400,13 @@
     "left": 4,
     "top": 1580,
     "right": 52,
-    "bottom": 1628
-   },
-   "px": 24
-  },
-  {
-   "index": 191,
-   "icon": "tool-rect-corners",
-   "advance": 1.0,
-   "planeBounds": {
-    "left": 0.0,
-    "top": 0.0,
-    "right": 1.0,
-    "bottom": 1.0
-   },
-   "atlasBounds": {
-    "left": 60,
-    "top": 1580,
-    "right": 108,
-    "bottom": 1628
-   },
-   "px": 24
-  },
-  {
-   "index": 192,
-   "icon": "tool-rect-centre",
-   "advance": 1.0,
-   "planeBounds": {
-    "left": 0.0,
-    "top": 0.0,
-    "right": 1.0,
-    "bottom": 1.0
-   },
-   "atlasBounds": {
-    "left": 116,
-    "top": 1580,
-    "right": 164,
     "bottom": 1628
    },
    "px": 24
   },
   {
    "index": 193,
-   "icon": "roundrect-corners",
+   "icon": "tool-ellipse-axis",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3417,16 +3415,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 172,
+    "left": 60,
     "top": 1580,
-    "right": 220,
+    "right": 108,
     "bottom": 1628
    },
    "px": 24
   },
   {
    "index": 194,
-   "icon": "roundrect-centre",
+   "icon": "tool-ellipse-arc",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3435,16 +3433,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 228,
+    "left": 116,
     "top": 1580,
-    "right": 276,
+    "right": 164,
     "bottom": 1628
    },
    "px": 24
   },
   {
    "index": 195,
-   "icon": "tool-point",
+   "icon": "tool-rect-corners",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3453,16 +3451,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 284,
+    "left": 172,
     "top": 1580,
-    "right": 332,
+    "right": 220,
     "bottom": 1628
    },
    "px": 24
   },
   {
    "index": 196,
-   "icon": "tool-segment",
+   "icon": "tool-rect-centre",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3471,16 +3469,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 340,
+    "left": 228,
     "top": 1580,
-    "right": 388,
+    "right": 276,
     "bottom": 1628
    },
    "px": 24
   },
   {
    "index": 197,
-   "icon": "tool-ray",
+   "icon": "roundrect-corners",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3489,16 +3487,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 396,
+    "left": 284,
     "top": 1580,
-    "right": 444,
+    "right": 332,
     "bottom": 1628
    },
    "px": 24
   },
   {
    "index": 198,
-   "icon": "tool-line",
+   "icon": "roundrect-centre",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3507,16 +3505,52 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 452,
+    "left": 340,
     "top": 1580,
-    "right": 500,
+    "right": 388,
     "bottom": 1628
    },
    "px": 24
   },
   {
    "index": 199,
-   "icon": "tool-polyline",
+   "icon": "tool-point",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 396,
+    "top": 1580,
+    "right": 444,
+    "bottom": 1628
+   },
+   "px": 24
+  },
+  {
+   "index": 200,
+   "icon": "tool-segment",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 452,
+    "top": 1580,
+    "right": 500,
+    "bottom": 1628
+   },
+   "px": 24
+  },
+  {
+   "index": 201,
+   "icon": "tool-ray",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3533,8 +3567,8 @@
    "px": 24
   },
   {
-   "index": 200,
-   "icon": "tool-bezier",
+   "index": 202,
+   "icon": "tool-line",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3546,49 +3580,13 @@
     "left": 4,
     "top": 1636,
     "right": 52,
-    "bottom": 1684
-   },
-   "px": 24
-  },
-  {
-   "index": 201,
-   "icon": "tool-arc-centre",
-   "advance": 1.0,
-   "planeBounds": {
-    "left": 0.0,
-    "top": 0.0,
-    "right": 1.0,
-    "bottom": 1.0
-   },
-   "atlasBounds": {
-    "left": 60,
-    "top": 1636,
-    "right": 108,
-    "bottom": 1684
-   },
-   "px": 24
-  },
-  {
-   "index": 202,
-   "icon": "tool-arc-3pt",
-   "advance": 1.0,
-   "planeBounds": {
-    "left": 0.0,
-    "top": 0.0,
-    "right": 1.0,
-    "bottom": 1.0
-   },
-   "atlasBounds": {
-    "left": 116,
-    "top": 1636,
-    "right": 164,
     "bottom": 1684
    },
    "px": 24
   },
   {
    "index": 203,
-   "icon": "tool-circle-centre",
+   "icon": "tool-polyline",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3597,16 +3595,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 172,
+    "left": 60,
     "top": 1636,
-    "right": 220,
+    "right": 108,
     "bottom": 1684
    },
    "px": 24
   },
   {
    "index": 204,
-   "icon": "tool-circle-3pt",
+   "icon": "tool-bezier",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3615,16 +3613,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 228,
+    "left": 116,
     "top": 1636,
-    "right": 276,
+    "right": 164,
     "bottom": 1684
    },
    "px": 24
   },
   {
    "index": 205,
-   "icon": "tool-arc-tangent",
+   "icon": "tool-arc-centre",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3633,16 +3631,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 284,
+    "left": 172,
     "top": 1636,
-    "right": 332,
+    "right": 220,
     "bottom": 1684
    },
    "px": 24
   },
   {
    "index": 206,
-   "icon": "tool-circle-2pt",
+   "icon": "tool-arc-3pt",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3651,16 +3649,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 340,
+    "left": 228,
     "top": 1636,
-    "right": 388,
+    "right": 276,
     "bottom": 1684
    },
    "px": 24
   },
   {
    "index": 207,
-   "icon": "tool-circle-tangent",
+   "icon": "tool-circle-centre",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3669,16 +3667,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 396,
+    "left": 284,
     "top": 1636,
-    "right": 444,
+    "right": 332,
     "bottom": 1684
    },
    "px": 24
   },
   {
    "index": 208,
-   "icon": "tool-polygon",
+   "icon": "tool-circle-3pt",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3687,16 +3685,52 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 452,
+    "left": 340,
     "top": 1636,
-    "right": 500,
+    "right": 388,
     "bottom": 1684
    },
    "px": 24
   },
   {
    "index": 209,
-   "icon": "tool-rect-array",
+   "icon": "tool-arc-tangent",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 396,
+    "top": 1636,
+    "right": 444,
+    "bottom": 1684
+   },
+   "px": 24
+  },
+  {
+   "index": 210,
+   "icon": "tool-circle-2pt",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 452,
+    "top": 1636,
+    "right": 500,
+    "bottom": 1684
+   },
+   "px": 24
+  },
+  {
+   "index": 211,
+   "icon": "tool-circle-tangent",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3713,8 +3747,8 @@
    "px": 24
   },
   {
-   "index": 210,
-   "icon": "tool-polar-grid",
+   "index": 212,
+   "icon": "tool-polygon",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3726,49 +3760,13 @@
     "left": 4,
     "top": 1692,
     "right": 52,
-    "bottom": 1740
-   },
-   "px": 24
-  },
-  {
-   "index": 211,
-   "icon": "tool-polar-array",
-   "advance": 1.0,
-   "planeBounds": {
-    "left": 0.0,
-    "top": 0.0,
-    "right": 1.0,
-    "bottom": 1.0
-   },
-   "atlasBounds": {
-    "left": 60,
-    "top": 1692,
-    "right": 108,
-    "bottom": 1740
-   },
-   "px": 24
-  },
-  {
-   "index": 212,
-   "icon": "extensions",
-   "advance": 1.0,
-   "planeBounds": {
-    "left": 0.0,
-    "top": 0.0,
-    "right": 1.0,
-    "bottom": 1.0
-   },
-   "atlasBounds": {
-    "left": 116,
-    "top": 1692,
-    "right": 164,
     "bottom": 1740
    },
    "px": 24
   },
   {
    "index": 213,
-   "icon": "tool-dial",
+   "icon": "tool-rect-array",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3777,16 +3775,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 172,
+    "left": 60,
     "top": 1692,
-    "right": 220,
+    "right": 108,
     "bottom": 1740
    },
    "px": 24
   },
   {
    "index": 214,
-   "icon": "tool-tessellate",
+   "icon": "tool-polar-grid",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3795,16 +3793,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 228,
+    "left": 116,
     "top": 1692,
-    "right": 276,
+    "right": 164,
     "bottom": 1740
    },
    "px": 24
   },
   {
    "index": 215,
-   "icon": "ink-selection",
+   "icon": "tool-polar-array",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3813,16 +3811,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 284,
+    "left": 172,
     "top": 1692,
-    "right": 332,
+    "right": 220,
     "bottom": 1740
    },
    "px": 24
   },
   {
    "index": 216,
-   "icon": "stroke-tool",
+   "icon": "extensions",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3831,16 +3829,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 340,
+    "left": 228,
     "top": 1692,
-    "right": 388,
+    "right": 276,
     "bottom": 1740
    },
    "px": 24
   },
   {
    "index": 217,
-   "icon": "fill-area",
+   "icon": "tool-dial",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3849,16 +3847,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 396,
+    "left": 284,
     "top": 1692,
-    "right": 444,
+    "right": 332,
     "bottom": 1740
    },
    "px": 24
   },
   {
    "index": 218,
-   "icon": "add-caption",
+   "icon": "tool-tessellate",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3867,16 +3865,52 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 452,
+    "left": 340,
     "top": 1692,
-    "right": 500,
+    "right": 388,
     "bottom": 1740
    },
    "px": 24
   },
   {
    "index": 219,
-   "icon": "connect",
+   "icon": "ink-selection",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 396,
+    "top": 1692,
+    "right": 444,
+    "bottom": 1740
+   },
+   "px": 24
+  },
+  {
+   "index": 220,
+   "icon": "stroke-tool",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 452,
+    "top": 1692,
+    "right": 500,
+    "bottom": 1740
+   },
+   "px": 24
+  },
+  {
+   "index": 221,
+   "icon": "fill-area",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3893,8 +3927,8 @@
    "px": 24
   },
   {
-   "index": 220,
-   "icon": "divide-path",
+   "index": 222,
+   "icon": "add-caption",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3906,49 +3940,13 @@
     "left": 4,
     "top": 1748,
     "right": 52,
-    "bottom": 1796
-   },
-   "px": 24
-  },
-  {
-   "index": 221,
-   "icon": "ink-only",
-   "advance": 1.0,
-   "planeBounds": {
-    "left": 0.0,
-    "top": 0.0,
-    "right": 1.0,
-    "bottom": 1.0
-   },
-   "atlasBounds": {
-    "left": 60,
-    "top": 1748,
-    "right": 108,
-    "bottom": 1796
-   },
-   "px": 24
-  },
-  {
-   "index": 222,
-   "icon": "new-drawing",
-   "advance": 1.0,
-   "planeBounds": {
-    "left": 0.0,
-    "top": 0.0,
-    "right": 1.0,
-    "bottom": 1.0
-   },
-   "atlasBounds": {
-    "left": 116,
-    "top": 1748,
-    "right": 164,
     "bottom": 1796
    },
    "px": 24
   },
   {
    "index": 223,
-   "icon": "sketch-update",
+   "icon": "connect",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3957,16 +3955,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 172,
+    "left": 60,
     "top": 1748,
-    "right": 220,
+    "right": 108,
     "bottom": 1796
    },
    "px": 24
   },
   {
    "index": 224,
-   "icon": "sketch-discard",
+   "icon": "divide-path",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3975,16 +3973,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 228,
+    "left": 116,
     "top": 1748,
-    "right": 276,
+    "right": 164,
     "bottom": 1796
    },
    "px": 24
   },
   {
    "index": 225,
-   "icon": "sketch-finish",
+   "icon": "ink-only",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -3993,16 +3991,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 284,
+    "left": 172,
     "top": 1748,
-    "right": 332,
+    "right": 220,
     "bottom": 1796
    },
    "px": 24
   },
   {
    "index": 226,
-   "icon": "transform",
+   "icon": "new-drawing",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4011,16 +4009,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 340,
+    "left": 228,
     "top": 1748,
-    "right": 388,
+    "right": 276,
     "bottom": 1796
    },
    "px": 24
   },
   {
    "index": 227,
-   "icon": "insert-figure",
+   "icon": "sketch-update",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4029,16 +4027,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 396,
+    "left": 284,
     "top": 1748,
-    "right": 444,
+    "right": 332,
     "bottom": 1796
    },
    "px": 24
   },
   {
    "index": 228,
-   "icon": "add-prototype",
+   "icon": "sketch-discard",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4047,16 +4045,52 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 452,
+    "left": 340,
     "top": 1748,
-    "right": 500,
+    "right": 388,
     "bottom": 1796
    },
    "px": 24
   },
   {
    "index": 229,
-   "icon": "duplicate-prototype",
+   "icon": "sketch-finish",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 396,
+    "top": 1748,
+    "right": 444,
+    "bottom": 1796
+   },
+   "px": 24
+  },
+  {
+   "index": 230,
+   "icon": "transform",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 452,
+    "top": 1748,
+    "right": 500,
+    "bottom": 1796
+   },
+   "px": 24
+  },
+  {
+   "index": 231,
+   "icon": "insert-figure",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4073,8 +4107,8 @@
    "px": 24
   },
   {
-   "index": 230,
-   "icon": "delete-prototype",
+   "index": 232,
+   "icon": "add-prototype",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4086,49 +4120,13 @@
     "left": 4,
     "top": 1804,
     "right": 52,
-    "bottom": 1852
-   },
-   "px": 24
-  },
-  {
-   "index": 231,
-   "icon": "constrain",
-   "advance": 1.0,
-   "planeBounds": {
-    "left": 0.0,
-    "top": 0.0,
-    "right": 1.0,
-    "bottom": 1.0
-   },
-   "atlasBounds": {
-    "left": 60,
-    "top": 1804,
-    "right": 108,
-    "bottom": 1852
-   },
-   "px": 24
-  },
-  {
-   "index": 232,
-   "icon": "space-settings",
-   "advance": 1.0,
-   "planeBounds": {
-    "left": 0.0,
-    "top": 0.0,
-    "right": 1.0,
-    "bottom": 1.0
-   },
-   "atlasBounds": {
-    "left": 116,
-    "top": 1804,
-    "right": 164,
     "bottom": 1852
    },
    "px": 24
   },
   {
    "index": 233,
-   "icon": "space-canvas",
+   "icon": "duplicate-prototype",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4137,16 +4135,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 172,
+    "left": 60,
     "top": 1804,
-    "right": 220,
+    "right": 108,
     "bottom": 1852
    },
    "px": 24
   },
   {
    "index": 234,
-   "icon": "space-sketch",
+   "icon": "delete-prototype",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4155,16 +4153,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 228,
+    "left": 116,
     "top": 1804,
-    "right": 276,
+    "right": 164,
     "bottom": 1852
    },
    "px": 24
   },
   {
    "index": 235,
-   "icon": "space-sheet",
+   "icon": "constrain",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4173,16 +4171,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 284,
+    "left": 172,
     "top": 1804,
-    "right": 332,
+    "right": 220,
     "bottom": 1852
    },
    "px": 24
   },
   {
    "index": 236,
-   "icon": "space-manufacture",
+   "icon": "space-settings",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4191,16 +4189,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 340,
+    "left": 228,
     "top": 1804,
-    "right": 388,
+    "right": 276,
     "bottom": 1852
    },
    "px": 24
   },
   {
    "index": 237,
-   "icon": "space-project",
+   "icon": "space-canvas",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4209,16 +4207,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 396,
+    "left": 284,
     "top": 1804,
-    "right": 444,
+    "right": 332,
     "bottom": 1852
    },
    "px": 24
   },
   {
    "index": 238,
-   "icon": "space-flow",
+   "icon": "space-sketch",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4227,16 +4225,52 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 452,
+    "left": 340,
     "top": 1804,
-    "right": 500,
+    "right": 388,
     "bottom": 1852
    },
    "px": 24
   },
   {
    "index": 239,
-   "icon": "new-flow",
+   "icon": "space-sheet",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 396,
+    "top": 1804,
+    "right": 444,
+    "bottom": 1852
+   },
+   "px": 24
+  },
+  {
+   "index": 240,
+   "icon": "space-manufacture",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 452,
+    "top": 1804,
+    "right": 500,
+    "bottom": 1852
+   },
+   "px": 24
+  },
+  {
+   "index": 241,
+   "icon": "space-project",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4253,8 +4287,8 @@
    "px": 24
   },
   {
-   "index": 240,
-   "icon": "flow-export",
+   "index": 242,
+   "icon": "space-flow",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4266,49 +4300,13 @@
     "left": 4,
     "top": 1860,
     "right": 52,
-    "bottom": 1908
-   },
-   "px": 24
-  },
-  {
-   "index": 241,
-   "icon": "flow-make-independent",
-   "advance": 1.0,
-   "planeBounds": {
-    "left": 0.0,
-    "top": 0.0,
-    "right": 1.0,
-    "bottom": 1.0
-   },
-   "atlasBounds": {
-    "left": 60,
-    "top": 1860,
-    "right": 108,
-    "bottom": 1908
-   },
-   "px": 24
-  },
-  {
-   "index": 242,
-   "icon": "project-plane",
-   "advance": 1.0,
-   "planeBounds": {
-    "left": 0.0,
-    "top": 0.0,
-    "right": 1.0,
-    "bottom": 1.0
-   },
-   "atlasBounds": {
-    "left": 116,
-    "top": 1860,
-    "right": 164,
     "bottom": 1908
    },
    "px": 24
   },
   {
    "index": 243,
-   "icon": "reference-plane",
+   "icon": "new-flow",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4317,16 +4315,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 172,
+    "left": 60,
     "top": 1860,
-    "right": 220,
+    "right": 108,
     "bottom": 1908
    },
    "px": 24
   },
   {
    "index": 244,
-   "icon": "tool-pad",
+   "icon": "flow-export",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4335,16 +4333,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 228,
+    "left": 116,
     "top": 1860,
-    "right": 276,
+    "right": 164,
     "bottom": 1908
    },
    "px": 24
   },
   {
    "index": 245,
-   "icon": "tool-pocket",
+   "icon": "flow-make-independent",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4353,16 +4351,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 284,
+    "left": 172,
     "top": 1860,
-    "right": 332,
+    "right": 220,
     "bottom": 1908
    },
    "px": 24
   },
   {
    "index": 246,
-   "icon": "tool-pocket-through",
+   "icon": "project-plane",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4371,16 +4369,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 340,
+    "left": 228,
     "top": 1860,
-    "right": 388,
+    "right": 276,
     "bottom": 1908
    },
    "px": 24
   },
   {
    "index": 247,
-   "icon": "tool-fillet-edges",
+   "icon": "reference-plane",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4389,16 +4387,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 396,
+    "left": 284,
     "top": 1860,
-    "right": 444,
+    "right": 332,
     "bottom": 1908
    },
    "px": 24
   },
   {
    "index": 248,
-   "icon": "tool-chamfer-edges",
+   "icon": "tool-pad",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4407,16 +4405,52 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 452,
+    "left": 340,
     "top": 1860,
-    "right": 500,
+    "right": 388,
     "bottom": 1908
    },
    "px": 24
   },
   {
    "index": 249,
-   "icon": "cut-plane",
+   "icon": "tool-pocket",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 396,
+    "top": 1860,
+    "right": 444,
+    "bottom": 1908
+   },
+   "px": 24
+  },
+  {
+   "index": 250,
+   "icon": "tool-pocket-through",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 452,
+    "top": 1860,
+    "right": 500,
+    "bottom": 1908
+   },
+   "px": 24
+  },
+  {
+   "index": 251,
+   "icon": "tool-fillet-edges",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4433,8 +4467,8 @@
    "px": 24
   },
   {
-   "index": 250,
-   "icon": "pane-browser",
+   "index": 252,
+   "icon": "tool-chamfer-edges",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4446,49 +4480,13 @@
     "left": 4,
     "top": 1916,
     "right": 52,
-    "bottom": 1964
-   },
-   "px": 24
-  },
-  {
-   "index": 251,
-   "icon": "pane-properties",
-   "advance": 1.0,
-   "planeBounds": {
-    "left": 0.0,
-    "top": 0.0,
-    "right": 1.0,
-    "bottom": 1.0
-   },
-   "atlasBounds": {
-    "left": 60,
-    "top": 1916,
-    "right": 108,
-    "bottom": 1964
-   },
-   "px": 24
-  },
-  {
-   "index": 252,
-   "icon": "pane-expression-bar",
-   "advance": 1.0,
-   "planeBounds": {
-    "left": 0.0,
-    "top": 0.0,
-    "right": 1.0,
-    "bottom": 1.0
-   },
-   "atlasBounds": {
-    "left": 116,
-    "top": 1916,
-    "right": 164,
     "bottom": 1964
    },
    "px": 24
   },
   {
    "index": 253,
-   "icon": "pane-log",
+   "icon": "cut-plane",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4497,16 +4495,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 172,
+    "left": 60,
     "top": 1916,
-    "right": 220,
+    "right": 108,
     "bottom": 1964
    },
    "px": 24
   },
   {
    "index": 254,
-   "icon": "geo-point",
+   "icon": "pane-browser",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4515,16 +4513,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 228,
+    "left": 116,
     "top": 1916,
-    "right": 276,
+    "right": 164,
     "bottom": 1964
    },
    "px": 24
   },
   {
    "index": 255,
-   "icon": "geo-segment",
+   "icon": "pane-properties",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4533,16 +4531,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 284,
+    "left": 172,
     "top": 1916,
-    "right": 332,
+    "right": 220,
     "bottom": 1964
    },
    "px": 24
   },
   {
    "index": 256,
-   "icon": "geo-circle",
+   "icon": "pane-expression-bar",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4551,16 +4549,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 340,
+    "left": 228,
     "top": 1916,
-    "right": 388,
+    "right": 276,
     "bottom": 1964
    },
    "px": 24
   },
   {
    "index": 257,
-   "icon": "geo-arc",
+   "icon": "pane-log",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4569,16 +4567,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 396,
+    "left": 284,
     "top": 1916,
-    "right": 444,
+    "right": 332,
     "bottom": 1964
    },
    "px": 24
   },
   {
    "index": 258,
-   "icon": "geo-bezier",
+   "icon": "geo-point",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4587,16 +4585,52 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 452,
+    "left": 340,
     "top": 1916,
-    "right": 500,
+    "right": 388,
     "bottom": 1964
    },
    "px": 24
   },
   {
    "index": 259,
-   "icon": "geo-line",
+   "icon": "geo-segment",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 396,
+    "top": 1916,
+    "right": 444,
+    "bottom": 1964
+   },
+   "px": 24
+  },
+  {
+   "index": 260,
+   "icon": "geo-circle",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 452,
+    "top": 1916,
+    "right": 500,
+    "bottom": 1964
+   },
+   "px": 24
+  },
+  {
+   "index": 261,
+   "icon": "geo-arc",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4613,8 +4647,8 @@
    "px": 24
   },
   {
-   "index": 260,
-   "icon": "geo-ray",
+   "index": 262,
+   "icon": "geo-bezier",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4626,49 +4660,49 @@
     "left": 4,
     "top": 1972,
     "right": 52,
-    "bottom": 2020
-   },
-   "px": 24
-  },
-  {
-   "index": 261,
-   "icon": "geo-edge",
-   "advance": 1.0,
-   "planeBounds": {
-    "left": 0.0,
-    "top": 0.0,
-    "right": 1.0,
-    "bottom": 1.0
-   },
-   "atlasBounds": {
-    "left": 60,
-    "top": 1972,
-    "right": 108,
-    "bottom": 2020
-   },
-   "px": 24
-  },
-  {
-   "index": 262,
-   "icon": "con-coincident",
-   "advance": 1.0,
-   "planeBounds": {
-    "left": 0.0,
-    "top": 0.0,
-    "right": 1.0,
-    "bottom": 1.0
-   },
-   "atlasBounds": {
-    "left": 116,
-    "top": 1972,
-    "right": 164,
     "bottom": 2020
    },
    "px": 24
   },
   {
    "index": 263,
-   "icon": "con-horizontal",
+   "icon": "geo-line",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 60,
+    "top": 1972,
+    "right": 108,
+    "bottom": 2020
+   },
+   "px": 24
+  },
+  {
+   "index": 264,
+   "icon": "geo-ray",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 116,
+    "top": 1972,
+    "right": 164,
+    "bottom": 2020
+   },
+   "px": 24
+  },
+  {
+   "index": 265,
+   "icon": "geo-edge",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4685,8 +4719,8 @@
    "px": 24
   },
   {
-   "index": 264,
-   "icon": "con-vertical",
+   "index": 266,
+   "icon": "con-coincident",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4703,8 +4737,8 @@
    "px": 24
   },
   {
-   "index": 265,
-   "icon": "con-on-object",
+   "index": 267,
+   "icon": "con-horizontal",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4721,8 +4755,8 @@
    "px": 24
   },
   {
-   "index": 266,
-   "icon": "con-locked",
+   "index": 268,
+   "icon": "con-vertical",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4739,8 +4773,8 @@
    "px": 24
   },
   {
-   "index": 267,
-   "icon": "con-distance",
+   "index": 269,
+   "icon": "con-on-object",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4757,8 +4791,8 @@
    "px": 24
   },
   {
-   "index": 268,
-   "icon": "con-distance-x",
+   "index": 270,
+   "icon": "con-locked",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4775,8 +4809,8 @@
    "px": 24
   },
   {
-   "index": 269,
-   "icon": "con-distance-y",
+   "index": 271,
+   "icon": "con-distance",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4793,8 +4827,8 @@
    "px": 24
   },
   {
-   "index": 270,
-   "icon": "con-line-distance",
+   "index": 272,
+   "icon": "con-distance-x",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4811,8 +4845,8 @@
    "px": 24
   },
   {
-   "index": 271,
-   "icon": "con-radius",
+   "index": 273,
+   "icon": "con-distance-y",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4829,8 +4863,8 @@
    "px": 24
   },
   {
-   "index": 272,
-   "icon": "con-diameter",
+   "index": 274,
+   "icon": "con-line-distance",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4847,8 +4881,8 @@
    "px": 24
   },
   {
-   "index": 273,
-   "icon": "con-angle",
+   "index": 275,
+   "icon": "con-radius",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4865,8 +4899,8 @@
    "px": 24
   },
   {
-   "index": 274,
-   "icon": "con-parallel",
+   "index": 276,
+   "icon": "con-diameter",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4883,8 +4917,8 @@
    "px": 24
   },
   {
-   "index": 275,
-   "icon": "con-perpendicular",
+   "index": 277,
+   "icon": "con-angle",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4901,8 +4935,8 @@
    "px": 24
   },
   {
-   "index": 276,
-   "icon": "con-tangent",
+   "index": 278,
+   "icon": "con-parallel",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4919,8 +4953,8 @@
    "px": 24
   },
   {
-   "index": 277,
-   "icon": "con-equal",
+   "index": 279,
+   "icon": "con-perpendicular",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4937,8 +4971,8 @@
    "px": 24
   },
   {
-   "index": 278,
-   "icon": "con-equal-distance",
+   "index": 280,
+   "icon": "con-tangent",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4955,8 +4989,8 @@
    "px": 24
   },
   {
-   "index": 279,
-   "icon": "con-symmetric",
+   "index": 281,
+   "icon": "con-equal",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4973,8 +5007,8 @@
    "px": 24
   },
   {
-   "index": 280,
-   "icon": "add-panel",
+   "index": 282,
+   "icon": "con-equal-distance",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -4985,50 +5019,14 @@
    "atlasBounds": {
     "left": 4,
     "top": 2084,
-    "right": 68,
-    "bottom": 2148
+    "right": 52,
+    "bottom": 2132
    },
-   "px": 32
-  },
-  {
-   "index": 281,
-   "icon": "add-rows",
-   "advance": 1.0,
-   "planeBounds": {
-    "left": 0.0,
-    "top": 0.0,
-    "right": 1.0,
-    "bottom": 1.0
-   },
-   "atlasBounds": {
-    "left": 76,
-    "top": 2084,
-    "right": 140,
-    "bottom": 2148
-   },
-   "px": 32
-  },
-  {
-   "index": 282,
-   "icon": "add-columns",
-   "advance": 1.0,
-   "planeBounds": {
-    "left": 0.0,
-    "top": 0.0,
-    "right": 1.0,
-    "bottom": 1.0
-   },
-   "atlasBounds": {
-    "left": 148,
-    "top": 2084,
-    "right": 212,
-    "bottom": 2148
-   },
-   "px": 32
+   "px": 24
   },
   {
    "index": 283,
-   "icon": "add-track",
+   "icon": "con-symmetric",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -5037,16 +5035,16 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 220,
+    "left": 60,
     "top": 2084,
-    "right": 284,
-    "bottom": 2148
+    "right": 108,
+    "bottom": 2132
    },
-   "px": 32
+   "px": 24
   },
   {
    "index": 284,
-   "icon": "add-column-track",
+   "icon": "add-panel",
    "advance": 1.0,
    "planeBounds": {
     "left": 0.0,
@@ -5055,15 +5053,87 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 292,
-    "top": 2084,
-    "right": 356,
-    "bottom": 2148
+    "left": 4,
+    "top": 2140,
+    "right": 68,
+    "bottom": 2204
    },
    "px": 32
   },
   {
    "index": 285,
+   "icon": "add-rows",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 76,
+    "top": 2140,
+    "right": 140,
+    "bottom": 2204
+   },
+   "px": 32
+  },
+  {
+   "index": 286,
+   "icon": "add-columns",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 148,
+    "top": 2140,
+    "right": 212,
+    "bottom": 2204
+   },
+   "px": 32
+  },
+  {
+   "index": 287,
+   "icon": "add-track",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 220,
+    "top": 2140,
+    "right": 284,
+    "bottom": 2204
+   },
+   "px": 32
+  },
+  {
+   "index": 288,
+   "icon": "add-column-track",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 292,
+    "top": 2140,
+    "right": 356,
+    "bottom": 2204
+   },
+   "px": 32
+  },
+  {
+   "index": 289,
    "icon": "fit-to-tiles",
    "advance": 1.0,
    "planeBounds": {
@@ -5074,14 +5144,14 @@
    },
    "atlasBounds": {
     "left": 364,
-    "top": 2084,
+    "top": 2140,
     "right": 428,
-    "bottom": 2148
+    "bottom": 2204
    },
    "px": 32
   },
   {
-   "index": 286,
+   "index": 290,
    "icon": "construction-line",
    "advance": 1.0,
    "planeBounds": {
@@ -5092,14 +5162,14 @@
    },
    "atlasBounds": {
     "left": 436,
-    "top": 2084,
+    "top": 2140,
     "right": 500,
-    "bottom": 2148
+    "bottom": 2204
    },
    "px": 32
   },
   {
-   "index": 287,
+   "index": 291,
    "icon": "layers",
    "advance": 1.0,
    "planeBounds": {
@@ -5110,14 +5180,14 @@
    },
    "atlasBounds": {
     "left": 508,
-    "top": 2084,
+    "top": 2140,
     "right": 572,
-    "bottom": 2148
+    "bottom": 2204
    },
    "px": 32
   },
   {
-   "index": 288,
+   "index": 292,
    "icon": "snap-grid",
    "advance": 1.0,
    "planeBounds": {
@@ -5128,14 +5198,14 @@
    },
    "atlasBounds": {
     "left": 4,
-    "top": 2156,
+    "top": 2212,
     "right": 68,
-    "bottom": 2220
+    "bottom": 2276
    },
    "px": 32
   },
   {
-   "index": 289,
+   "index": 293,
    "icon": "rulers",
    "advance": 1.0,
    "planeBounds": {
@@ -5146,14 +5216,14 @@
    },
    "atlasBounds": {
     "left": 76,
-    "top": 2156,
+    "top": 2212,
     "right": 140,
-    "bottom": 2220
+    "bottom": 2276
    },
    "px": 32
   },
   {
-   "index": 290,
+   "index": 294,
    "icon": "zoom-to-context",
    "advance": 1.0,
    "planeBounds": {
@@ -5164,14 +5234,14 @@
    },
    "atlasBounds": {
     "left": 148,
-    "top": 2156,
+    "top": 2212,
     "right": 212,
-    "bottom": 2220
+    "bottom": 2276
    },
    "px": 32
   },
   {
-   "index": 291,
+   "index": 295,
    "icon": "select-boundaries",
    "advance": 1.0,
    "planeBounds": {
@@ -5182,14 +5252,14 @@
    },
    "atlasBounds": {
     "left": 220,
-    "top": 2156,
+    "top": 2212,
     "right": 284,
-    "bottom": 2220
+    "bottom": 2276
    },
    "px": 32
   },
   {
-   "index": 292,
+   "index": 296,
    "icon": "select-area",
    "advance": 1.0,
    "planeBounds": {
@@ -5200,14 +5270,14 @@
    },
    "atlasBounds": {
     "left": 292,
-    "top": 2156,
+    "top": 2212,
     "right": 356,
-    "bottom": 2220
+    "bottom": 2276
    },
    "px": 32
   },
   {
-   "index": 293,
+   "index": 297,
    "icon": "new-sketch",
    "advance": 1.0,
    "planeBounds": {
@@ -5218,14 +5288,14 @@
    },
    "atlasBounds": {
     "left": 364,
-    "top": 2156,
+    "top": 2212,
     "right": 428,
-    "bottom": 2220
+    "bottom": 2276
    },
    "px": 32
   },
   {
-   "index": 294,
+   "index": 298,
    "icon": "add-shape",
    "advance": 1.0,
    "planeBounds": {
@@ -5236,14 +5306,14 @@
    },
    "atlasBounds": {
     "left": 436,
-    "top": 2156,
+    "top": 2212,
     "right": 500,
-    "bottom": 2220
+    "bottom": 2276
    },
    "px": 32
   },
   {
-   "index": 295,
+   "index": 299,
    "icon": "text-style",
    "advance": 1.0,
    "planeBounds": {
@@ -5254,14 +5324,14 @@
    },
    "atlasBounds": {
     "left": 508,
-    "top": 2156,
+    "top": 2212,
     "right": 572,
-    "bottom": 2220
+    "bottom": 2276
    },
    "px": 32
   },
   {
-   "index": 296,
+   "index": 300,
    "icon": "text-bold",
    "advance": 1.0,
    "planeBounds": {
@@ -5272,14 +5342,14 @@
    },
    "atlasBounds": {
     "left": 4,
-    "top": 2228,
+    "top": 2284,
     "right": 68,
-    "bottom": 2292
+    "bottom": 2348
    },
    "px": 32
   },
   {
-   "index": 297,
+   "index": 301,
    "icon": "text-italic",
    "advance": 1.0,
    "planeBounds": {
@@ -5290,14 +5360,14 @@
    },
    "atlasBounds": {
     "left": 76,
-    "top": 2228,
+    "top": 2284,
     "right": 140,
-    "bottom": 2292
+    "bottom": 2348
    },
    "px": 32
   },
   {
-   "index": 298,
+   "index": 302,
    "icon": "text-underline",
    "advance": 1.0,
    "planeBounds": {
@@ -5308,14 +5378,14 @@
    },
    "atlasBounds": {
     "left": 148,
-    "top": 2228,
+    "top": 2284,
     "right": 212,
-    "bottom": 2292
+    "bottom": 2348
    },
    "px": 32
   },
   {
-   "index": 299,
+   "index": 303,
    "icon": "text-strike",
    "advance": 1.0,
    "planeBounds": {
@@ -5326,14 +5396,14 @@
    },
    "atlasBounds": {
     "left": 220,
-    "top": 2228,
+    "top": 2284,
     "right": 284,
-    "bottom": 2292
+    "bottom": 2348
    },
    "px": 32
   },
   {
-   "index": 300,
+   "index": 304,
    "icon": "text-superscript",
    "advance": 1.0,
    "planeBounds": {
@@ -5344,14 +5414,14 @@
    },
    "atlasBounds": {
     "left": 292,
-    "top": 2228,
+    "top": 2284,
     "right": 356,
-    "bottom": 2292
+    "bottom": 2348
    },
    "px": 32
   },
   {
-   "index": 301,
+   "index": 305,
    "icon": "text-subscript",
    "advance": 1.0,
    "planeBounds": {
@@ -5362,14 +5432,14 @@
    },
    "atlasBounds": {
     "left": 364,
-    "top": 2228,
+    "top": 2284,
     "right": 428,
-    "bottom": 2292
+    "bottom": 2348
    },
    "px": 32
   },
   {
-   "index": 302,
+   "index": 306,
    "icon": "heading-1",
    "advance": 1.0,
    "planeBounds": {
@@ -5380,14 +5450,14 @@
    },
    "atlasBounds": {
     "left": 436,
-    "top": 2228,
+    "top": 2284,
     "right": 500,
-    "bottom": 2292
+    "bottom": 2348
    },
    "px": 32
   },
   {
-   "index": 303,
+   "index": 307,
    "icon": "heading-2",
    "advance": 1.0,
    "planeBounds": {
@@ -5398,14 +5468,14 @@
    },
    "atlasBounds": {
     "left": 508,
-    "top": 2228,
+    "top": 2284,
     "right": 572,
-    "bottom": 2292
+    "bottom": 2348
    },
    "px": 32
   },
   {
-   "index": 304,
+   "index": 308,
    "icon": "heading-3",
    "advance": 1.0,
    "planeBounds": {
@@ -5416,14 +5486,14 @@
    },
    "atlasBounds": {
     "left": 4,
-    "top": 2300,
+    "top": 2356,
     "right": 68,
-    "bottom": 2364
+    "bottom": 2420
    },
    "px": 32
   },
   {
-   "index": 305,
+   "index": 309,
    "icon": "table-insert",
    "advance": 1.0,
    "planeBounds": {
@@ -5434,14 +5504,14 @@
    },
    "atlasBounds": {
     "left": 76,
-    "top": 2300,
+    "top": 2356,
     "right": 140,
-    "bottom": 2364
+    "bottom": 2420
    },
    "px": 32
   },
   {
-   "index": 306,
+   "index": 310,
    "icon": "table-add-row",
    "advance": 1.0,
    "planeBounds": {
@@ -5452,14 +5522,14 @@
    },
    "atlasBounds": {
     "left": 148,
-    "top": 2300,
+    "top": 2356,
     "right": 212,
-    "bottom": 2364
+    "bottom": 2420
    },
    "px": 32
   },
   {
-   "index": 307,
+   "index": 311,
    "icon": "table-add-column",
    "advance": 1.0,
    "planeBounds": {
@@ -5470,14 +5540,14 @@
    },
    "atlasBounds": {
     "left": 220,
-    "top": 2300,
+    "top": 2356,
     "right": 284,
-    "bottom": 2364
+    "bottom": 2420
    },
    "px": 32
   },
   {
-   "index": 308,
+   "index": 312,
    "icon": "table-remove-row",
    "advance": 1.0,
    "planeBounds": {
@@ -5488,14 +5558,14 @@
    },
    "atlasBounds": {
     "left": 292,
-    "top": 2300,
+    "top": 2356,
     "right": 356,
-    "bottom": 2364
+    "bottom": 2420
    },
    "px": 32
   },
   {
-   "index": 309,
+   "index": 313,
    "icon": "table-remove-column",
    "advance": 1.0,
    "planeBounds": {
@@ -5506,14 +5576,14 @@
    },
    "atlasBounds": {
     "left": 364,
-    "top": 2300,
+    "top": 2356,
     "right": 428,
-    "bottom": 2364
+    "bottom": 2420
    },
    "px": 32
   },
   {
-   "index": 310,
+   "index": 314,
    "icon": "sheet-merge",
    "advance": 1.0,
    "planeBounds": {
@@ -5524,14 +5594,14 @@
    },
    "atlasBounds": {
     "left": 436,
-    "top": 2300,
+    "top": 2356,
     "right": 500,
-    "bottom": 2364
+    "bottom": 2420
    },
    "px": 32
   },
   {
-   "index": 311,
+   "index": 315,
    "icon": "sheet-merge-across",
    "advance": 1.0,
    "planeBounds": {
@@ -5542,14 +5612,14 @@
    },
    "atlasBounds": {
     "left": 508,
-    "top": 2300,
+    "top": 2356,
     "right": 572,
-    "bottom": 2364
+    "bottom": 2420
    },
    "px": 32
   },
   {
-   "index": 312,
+   "index": 316,
    "icon": "sheet-unmerge",
    "advance": 1.0,
    "planeBounds": {
@@ -5560,14 +5630,14 @@
    },
    "atlasBounds": {
     "left": 4,
-    "top": 2372,
+    "top": 2428,
     "right": 68,
-    "bottom": 2436
+    "bottom": 2492
    },
    "px": 32
   },
   {
-   "index": 313,
+   "index": 317,
    "icon": "sheet-clear",
    "advance": 1.0,
    "planeBounds": {
@@ -5578,14 +5648,14 @@
    },
    "atlasBounds": {
     "left": 76,
-    "top": 2372,
+    "top": 2428,
     "right": 140,
-    "bottom": 2436
+    "bottom": 2492
    },
    "px": 32
   },
   {
-   "index": 314,
+   "index": 318,
    "icon": "sheet-freeze",
    "advance": 1.0,
    "planeBounds": {
@@ -5596,14 +5666,14 @@
    },
    "atlasBounds": {
     "left": 148,
-    "top": 2372,
+    "top": 2428,
     "right": 212,
-    "bottom": 2436
+    "bottom": 2492
    },
    "px": 32
   },
   {
-   "index": 315,
+   "index": 319,
    "icon": "sheet-freeze-row",
    "advance": 1.0,
    "planeBounds": {
@@ -5614,14 +5684,14 @@
    },
    "atlasBounds": {
     "left": 220,
-    "top": 2372,
+    "top": 2428,
     "right": 284,
-    "bottom": 2436
+    "bottom": 2492
    },
    "px": 32
   },
   {
-   "index": 316,
+   "index": 320,
    "icon": "sheet-freeze-column",
    "advance": 1.0,
    "planeBounds": {
@@ -5632,14 +5702,14 @@
    },
    "atlasBounds": {
     "left": 292,
-    "top": 2372,
+    "top": 2428,
     "right": 356,
-    "bottom": 2436
+    "bottom": 2492
    },
    "px": 32
   },
   {
-   "index": 317,
+   "index": 321,
    "icon": "sheet-name-by-position",
    "advance": 1.0,
    "planeBounds": {
@@ -5650,14 +5720,14 @@
    },
    "atlasBounds": {
     "left": 364,
-    "top": 2372,
+    "top": 2428,
     "right": 428,
-    "bottom": 2436
+    "bottom": 2492
    },
    "px": 32
   },
   {
-   "index": 318,
+   "index": 322,
    "icon": "sheet-name-by-legend",
    "advance": 1.0,
    "planeBounds": {
@@ -5668,14 +5738,14 @@
    },
    "atlasBounds": {
     "left": 436,
-    "top": 2372,
+    "top": 2428,
     "right": 500,
-    "bottom": 2436
+    "bottom": 2492
    },
    "px": 32
   },
   {
-   "index": 319,
+   "index": 323,
    "icon": "sheet-open-beside",
    "advance": 1.0,
    "planeBounds": {
@@ -5686,14 +5756,14 @@
    },
    "atlasBounds": {
     "left": 508,
-    "top": 2372,
+    "top": 2428,
     "right": 572,
-    "bottom": 2436
+    "bottom": 2492
    },
    "px": 32
   },
   {
-   "index": 320,
+   "index": 324,
    "icon": "paragraph-body",
    "advance": 1.0,
    "planeBounds": {
@@ -5704,14 +5774,14 @@
    },
    "atlasBounds": {
     "left": 4,
-    "top": 2444,
+    "top": 2500,
     "right": 68,
-    "bottom": 2508
+    "bottom": 2564
    },
    "px": 32
   },
   {
-   "index": 321,
+   "index": 325,
    "icon": "tool-slot",
    "advance": 1.0,
    "planeBounds": {
@@ -5722,14 +5792,14 @@
    },
    "atlasBounds": {
     "left": 76,
-    "top": 2444,
+    "top": 2500,
     "right": 140,
-    "bottom": 2508
+    "bottom": 2564
    },
    "px": 32
   },
   {
-   "index": 322,
+   "index": 326,
    "icon": "tool-arc-slot",
    "advance": 1.0,
    "planeBounds": {
@@ -5740,14 +5810,14 @@
    },
    "atlasBounds": {
     "left": 148,
-    "top": 2444,
+    "top": 2500,
     "right": 212,
-    "bottom": 2508
+    "bottom": 2564
    },
    "px": 32
   },
   {
-   "index": 323,
+   "index": 327,
    "icon": "tool-fillet",
    "advance": 1.0,
    "planeBounds": {
@@ -5758,14 +5828,14 @@
    },
    "atlasBounds": {
     "left": 220,
-    "top": 2444,
+    "top": 2500,
     "right": 284,
-    "bottom": 2508
+    "bottom": 2564
    },
    "px": 32
   },
   {
-   "index": 324,
+   "index": 328,
    "icon": "tool-chamfer",
    "advance": 1.0,
    "planeBounds": {
@@ -5776,14 +5846,14 @@
    },
    "atlasBounds": {
     "left": 292,
-    "top": 2444,
+    "top": 2500,
     "right": 356,
-    "bottom": 2508
+    "bottom": 2564
    },
    "px": 32
   },
   {
-   "index": 325,
+   "index": 329,
    "icon": "tool-trim",
    "advance": 1.0,
    "planeBounds": {
@@ -5794,14 +5864,14 @@
    },
    "atlasBounds": {
     "left": 364,
-    "top": 2444,
+    "top": 2500,
     "right": 428,
-    "bottom": 2508
+    "bottom": 2564
    },
    "px": 32
   },
   {
-   "index": 326,
+   "index": 330,
    "icon": "tool-extend",
    "advance": 1.0,
    "planeBounds": {
@@ -5812,14 +5882,50 @@
    },
    "atlasBounds": {
     "left": 436,
-    "top": 2444,
+    "top": 2500,
     "right": 500,
-    "bottom": 2508
+    "bottom": 2564
    },
    "px": 32
   },
   {
-   "index": 327,
+   "index": 331,
+   "icon": "tool-mirror",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 508,
+    "top": 2500,
+    "right": 572,
+    "bottom": 2564
+   },
+   "px": 32
+  },
+  {
+   "index": 332,
+   "icon": "tool-radial",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 4,
+    "top": 2572,
+    "right": 68,
+    "bottom": 2636
+   },
+   "px": 32
+  },
+  {
+   "index": 333,
    "icon": "tool-arc-slot-flat",
    "advance": 1.0,
    "planeBounds": {
@@ -5829,15 +5935,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 508,
-    "top": 2444,
-    "right": 572,
-    "bottom": 2508
+    "left": 76,
+    "top": 2572,
+    "right": 140,
+    "bottom": 2636
    },
    "px": 32
   },
   {
-   "index": 328,
+   "index": 334,
    "icon": "tool-ellipse-centre",
    "advance": 1.0,
    "planeBounds": {
@@ -5847,15 +5953,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 4,
-    "top": 2516,
-    "right": 68,
-    "bottom": 2580
+    "left": 148,
+    "top": 2572,
+    "right": 212,
+    "bottom": 2636
    },
    "px": 32
   },
   {
-   "index": 329,
+   "index": 335,
    "icon": "tool-ellipse-axis",
    "advance": 1.0,
    "planeBounds": {
@@ -5865,15 +5971,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 76,
-    "top": 2516,
-    "right": 140,
-    "bottom": 2580
+    "left": 220,
+    "top": 2572,
+    "right": 284,
+    "bottom": 2636
    },
    "px": 32
   },
   {
-   "index": 330,
+   "index": 336,
    "icon": "tool-ellipse-arc",
    "advance": 1.0,
    "planeBounds": {
@@ -5883,15 +5989,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 148,
-    "top": 2516,
-    "right": 212,
-    "bottom": 2580
+    "left": 292,
+    "top": 2572,
+    "right": 356,
+    "bottom": 2636
    },
    "px": 32
   },
   {
-   "index": 331,
+   "index": 337,
    "icon": "tool-rect-corners",
    "advance": 1.0,
    "planeBounds": {
@@ -5901,15 +6007,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 220,
-    "top": 2516,
-    "right": 284,
-    "bottom": 2580
+    "left": 364,
+    "top": 2572,
+    "right": 428,
+    "bottom": 2636
    },
    "px": 32
   },
   {
-   "index": 332,
+   "index": 338,
    "icon": "tool-rect-centre",
    "advance": 1.0,
    "planeBounds": {
@@ -5919,15 +6025,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 292,
-    "top": 2516,
-    "right": 356,
-    "bottom": 2580
+    "left": 436,
+    "top": 2572,
+    "right": 500,
+    "bottom": 2636
    },
    "px": 32
   },
   {
-   "index": 333,
+   "index": 339,
    "icon": "roundrect-corners",
    "advance": 1.0,
    "planeBounds": {
@@ -5937,15 +6043,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 364,
-    "top": 2516,
-    "right": 428,
-    "bottom": 2580
+    "left": 508,
+    "top": 2572,
+    "right": 572,
+    "bottom": 2636
    },
    "px": 32
   },
   {
-   "index": 334,
+   "index": 340,
    "icon": "roundrect-centre",
    "advance": 1.0,
    "planeBounds": {
@@ -5955,15 +6061,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 436,
-    "top": 2516,
-    "right": 500,
-    "bottom": 2580
+    "left": 4,
+    "top": 2644,
+    "right": 68,
+    "bottom": 2708
    },
    "px": 32
   },
   {
-   "index": 335,
+   "index": 341,
    "icon": "tool-point",
    "advance": 1.0,
    "planeBounds": {
@@ -5973,15 +6079,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 508,
-    "top": 2516,
-    "right": 572,
-    "bottom": 2580
+    "left": 76,
+    "top": 2644,
+    "right": 140,
+    "bottom": 2708
    },
    "px": 32
   },
   {
-   "index": 336,
+   "index": 342,
    "icon": "tool-segment",
    "advance": 1.0,
    "planeBounds": {
@@ -5991,15 +6097,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 4,
-    "top": 2588,
-    "right": 68,
-    "bottom": 2652
+    "left": 148,
+    "top": 2644,
+    "right": 212,
+    "bottom": 2708
    },
    "px": 32
   },
   {
-   "index": 337,
+   "index": 343,
    "icon": "tool-ray",
    "advance": 1.0,
    "planeBounds": {
@@ -6009,15 +6115,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 76,
-    "top": 2588,
-    "right": 140,
-    "bottom": 2652
+    "left": 220,
+    "top": 2644,
+    "right": 284,
+    "bottom": 2708
    },
    "px": 32
   },
   {
-   "index": 338,
+   "index": 344,
    "icon": "tool-line",
    "advance": 1.0,
    "planeBounds": {
@@ -6027,15 +6133,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 148,
-    "top": 2588,
-    "right": 212,
-    "bottom": 2652
+    "left": 292,
+    "top": 2644,
+    "right": 356,
+    "bottom": 2708
    },
    "px": 32
   },
   {
-   "index": 339,
+   "index": 345,
    "icon": "tool-polyline",
    "advance": 1.0,
    "planeBounds": {
@@ -6045,15 +6151,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 220,
-    "top": 2588,
-    "right": 284,
-    "bottom": 2652
+    "left": 364,
+    "top": 2644,
+    "right": 428,
+    "bottom": 2708
    },
    "px": 32
   },
   {
-   "index": 340,
+   "index": 346,
    "icon": "tool-bezier",
    "advance": 1.0,
    "planeBounds": {
@@ -6063,15 +6169,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 292,
-    "top": 2588,
-    "right": 356,
-    "bottom": 2652
+    "left": 436,
+    "top": 2644,
+    "right": 500,
+    "bottom": 2708
    },
    "px": 32
   },
   {
-   "index": 341,
+   "index": 347,
    "icon": "tool-arc-centre",
    "advance": 1.0,
    "planeBounds": {
@@ -6081,15 +6187,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 364,
-    "top": 2588,
-    "right": 428,
-    "bottom": 2652
+    "left": 508,
+    "top": 2644,
+    "right": 572,
+    "bottom": 2708
    },
    "px": 32
   },
   {
-   "index": 342,
+   "index": 348,
    "icon": "tool-arc-3pt",
    "advance": 1.0,
    "planeBounds": {
@@ -6099,15 +6205,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 436,
-    "top": 2588,
-    "right": 500,
-    "bottom": 2652
+    "left": 4,
+    "top": 2716,
+    "right": 68,
+    "bottom": 2780
    },
    "px": 32
   },
   {
-   "index": 343,
+   "index": 349,
    "icon": "tool-circle-centre",
    "advance": 1.0,
    "planeBounds": {
@@ -6117,15 +6223,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 508,
-    "top": 2588,
-    "right": 572,
-    "bottom": 2652
+    "left": 76,
+    "top": 2716,
+    "right": 140,
+    "bottom": 2780
    },
    "px": 32
   },
   {
-   "index": 344,
+   "index": 350,
    "icon": "tool-circle-3pt",
    "advance": 1.0,
    "planeBounds": {
@@ -6135,15 +6241,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 4,
-    "top": 2660,
-    "right": 68,
-    "bottom": 2724
+    "left": 148,
+    "top": 2716,
+    "right": 212,
+    "bottom": 2780
    },
    "px": 32
   },
   {
-   "index": 345,
+   "index": 351,
    "icon": "tool-arc-tangent",
    "advance": 1.0,
    "planeBounds": {
@@ -6153,15 +6259,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 76,
-    "top": 2660,
-    "right": 140,
-    "bottom": 2724
+    "left": 220,
+    "top": 2716,
+    "right": 284,
+    "bottom": 2780
    },
    "px": 32
   },
   {
-   "index": 346,
+   "index": 352,
    "icon": "tool-circle-2pt",
    "advance": 1.0,
    "planeBounds": {
@@ -6171,15 +6277,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 148,
-    "top": 2660,
-    "right": 212,
-    "bottom": 2724
+    "left": 292,
+    "top": 2716,
+    "right": 356,
+    "bottom": 2780
    },
    "px": 32
   },
   {
-   "index": 347,
+   "index": 353,
    "icon": "tool-circle-tangent",
    "advance": 1.0,
    "planeBounds": {
@@ -6189,15 +6295,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 220,
-    "top": 2660,
-    "right": 284,
-    "bottom": 2724
+    "left": 364,
+    "top": 2716,
+    "right": 428,
+    "bottom": 2780
    },
    "px": 32
   },
   {
-   "index": 348,
+   "index": 354,
    "icon": "tool-polygon",
    "advance": 1.0,
    "planeBounds": {
@@ -6207,15 +6313,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 292,
-    "top": 2660,
-    "right": 356,
-    "bottom": 2724
+    "left": 436,
+    "top": 2716,
+    "right": 500,
+    "bottom": 2780
    },
    "px": 32
   },
   {
-   "index": 349,
+   "index": 355,
    "icon": "tool-rect-array",
    "advance": 1.0,
    "planeBounds": {
@@ -6225,15 +6331,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 364,
-    "top": 2660,
-    "right": 428,
-    "bottom": 2724
+    "left": 508,
+    "top": 2716,
+    "right": 572,
+    "bottom": 2780
    },
    "px": 32
   },
   {
-   "index": 350,
+   "index": 356,
    "icon": "tool-polar-grid",
    "advance": 1.0,
    "planeBounds": {
@@ -6243,15 +6349,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 436,
-    "top": 2660,
-    "right": 500,
-    "bottom": 2724
+    "left": 4,
+    "top": 2788,
+    "right": 68,
+    "bottom": 2852
    },
    "px": 32
   },
   {
-   "index": 351,
+   "index": 357,
    "icon": "tool-polar-array",
    "advance": 1.0,
    "planeBounds": {
@@ -6261,15 +6367,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 508,
-    "top": 2660,
-    "right": 572,
-    "bottom": 2724
+    "left": 76,
+    "top": 2788,
+    "right": 140,
+    "bottom": 2852
    },
    "px": 32
   },
   {
-   "index": 352,
+   "index": 358,
    "icon": "extensions",
    "advance": 1.0,
    "planeBounds": {
@@ -6279,15 +6385,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 4,
-    "top": 2732,
-    "right": 68,
-    "bottom": 2796
+    "left": 148,
+    "top": 2788,
+    "right": 212,
+    "bottom": 2852
    },
    "px": 32
   },
   {
-   "index": 353,
+   "index": 359,
    "icon": "tool-dial",
    "advance": 1.0,
    "planeBounds": {
@@ -6297,15 +6403,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 76,
-    "top": 2732,
-    "right": 140,
-    "bottom": 2796
+    "left": 220,
+    "top": 2788,
+    "right": 284,
+    "bottom": 2852
    },
    "px": 32
   },
   {
-   "index": 354,
+   "index": 360,
    "icon": "tool-tessellate",
    "advance": 1.0,
    "planeBounds": {
@@ -6315,15 +6421,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 148,
-    "top": 2732,
-    "right": 212,
-    "bottom": 2796
+    "left": 292,
+    "top": 2788,
+    "right": 356,
+    "bottom": 2852
    },
    "px": 32
   },
   {
-   "index": 355,
+   "index": 361,
    "icon": "ink-selection",
    "advance": 1.0,
    "planeBounds": {
@@ -6333,15 +6439,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 220,
-    "top": 2732,
-    "right": 284,
-    "bottom": 2796
+    "left": 364,
+    "top": 2788,
+    "right": 428,
+    "bottom": 2852
    },
    "px": 32
   },
   {
-   "index": 356,
+   "index": 362,
    "icon": "stroke-tool",
    "advance": 1.0,
    "planeBounds": {
@@ -6351,15 +6457,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 292,
-    "top": 2732,
-    "right": 356,
-    "bottom": 2796
+    "left": 436,
+    "top": 2788,
+    "right": 500,
+    "bottom": 2852
    },
    "px": 32
   },
   {
-   "index": 357,
+   "index": 363,
    "icon": "fill-area",
    "advance": 1.0,
    "planeBounds": {
@@ -6369,15 +6475,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 364,
-    "top": 2732,
-    "right": 428,
-    "bottom": 2796
+    "left": 508,
+    "top": 2788,
+    "right": 572,
+    "bottom": 2852
    },
    "px": 32
   },
   {
-   "index": 358,
+   "index": 364,
    "icon": "add-caption",
    "advance": 1.0,
    "planeBounds": {
@@ -6387,15 +6493,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 436,
-    "top": 2732,
-    "right": 500,
-    "bottom": 2796
+    "left": 4,
+    "top": 2860,
+    "right": 68,
+    "bottom": 2924
    },
    "px": 32
   },
   {
-   "index": 359,
+   "index": 365,
    "icon": "connect",
    "advance": 1.0,
    "planeBounds": {
@@ -6405,15 +6511,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 508,
-    "top": 2732,
-    "right": 572,
-    "bottom": 2796
+    "left": 76,
+    "top": 2860,
+    "right": 140,
+    "bottom": 2924
    },
    "px": 32
   },
   {
-   "index": 360,
+   "index": 366,
    "icon": "divide-path",
    "advance": 1.0,
    "planeBounds": {
@@ -6423,15 +6529,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 4,
-    "top": 2804,
-    "right": 68,
-    "bottom": 2868
+    "left": 148,
+    "top": 2860,
+    "right": 212,
+    "bottom": 2924
    },
    "px": 32
   },
   {
-   "index": 361,
+   "index": 367,
    "icon": "ink-only",
    "advance": 1.0,
    "planeBounds": {
@@ -6441,15 +6547,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 76,
-    "top": 2804,
-    "right": 140,
-    "bottom": 2868
+    "left": 220,
+    "top": 2860,
+    "right": 284,
+    "bottom": 2924
    },
    "px": 32
   },
   {
-   "index": 362,
+   "index": 368,
    "icon": "new-drawing",
    "advance": 1.0,
    "planeBounds": {
@@ -6459,15 +6565,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 148,
-    "top": 2804,
-    "right": 212,
-    "bottom": 2868
+    "left": 292,
+    "top": 2860,
+    "right": 356,
+    "bottom": 2924
    },
    "px": 32
   },
   {
-   "index": 363,
+   "index": 369,
    "icon": "sketch-update",
    "advance": 1.0,
    "planeBounds": {
@@ -6477,15 +6583,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 220,
-    "top": 2804,
-    "right": 284,
-    "bottom": 2868
+    "left": 364,
+    "top": 2860,
+    "right": 428,
+    "bottom": 2924
    },
    "px": 32
   },
   {
-   "index": 364,
+   "index": 370,
    "icon": "sketch-discard",
    "advance": 1.0,
    "planeBounds": {
@@ -6495,15 +6601,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 292,
-    "top": 2804,
-    "right": 356,
-    "bottom": 2868
+    "left": 436,
+    "top": 2860,
+    "right": 500,
+    "bottom": 2924
    },
    "px": 32
   },
   {
-   "index": 365,
+   "index": 371,
    "icon": "sketch-finish",
    "advance": 1.0,
    "planeBounds": {
@@ -6513,15 +6619,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 364,
-    "top": 2804,
-    "right": 428,
-    "bottom": 2868
+    "left": 508,
+    "top": 2860,
+    "right": 572,
+    "bottom": 2924
    },
    "px": 32
   },
   {
-   "index": 366,
+   "index": 372,
    "icon": "transform",
    "advance": 1.0,
    "planeBounds": {
@@ -6531,15 +6637,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 436,
-    "top": 2804,
-    "right": 500,
-    "bottom": 2868
+    "left": 4,
+    "top": 2932,
+    "right": 68,
+    "bottom": 2996
    },
    "px": 32
   },
   {
-   "index": 367,
+   "index": 373,
    "icon": "insert-figure",
    "advance": 1.0,
    "planeBounds": {
@@ -6549,15 +6655,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 508,
-    "top": 2804,
-    "right": 572,
-    "bottom": 2868
+    "left": 76,
+    "top": 2932,
+    "right": 140,
+    "bottom": 2996
    },
    "px": 32
   },
   {
-   "index": 368,
+   "index": 374,
    "icon": "add-prototype",
    "advance": 1.0,
    "planeBounds": {
@@ -6567,15 +6673,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 4,
-    "top": 2876,
-    "right": 68,
-    "bottom": 2940
+    "left": 148,
+    "top": 2932,
+    "right": 212,
+    "bottom": 2996
    },
    "px": 32
   },
   {
-   "index": 369,
+   "index": 375,
    "icon": "duplicate-prototype",
    "advance": 1.0,
    "planeBounds": {
@@ -6585,15 +6691,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 76,
-    "top": 2876,
-    "right": 140,
-    "bottom": 2940
+    "left": 220,
+    "top": 2932,
+    "right": 284,
+    "bottom": 2996
    },
    "px": 32
   },
   {
-   "index": 370,
+   "index": 376,
    "icon": "delete-prototype",
    "advance": 1.0,
    "planeBounds": {
@@ -6603,15 +6709,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 148,
-    "top": 2876,
-    "right": 212,
-    "bottom": 2940
+    "left": 292,
+    "top": 2932,
+    "right": 356,
+    "bottom": 2996
    },
    "px": 32
   },
   {
-   "index": 371,
+   "index": 377,
    "icon": "constrain",
    "advance": 1.0,
    "planeBounds": {
@@ -6621,15 +6727,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 220,
-    "top": 2876,
-    "right": 284,
-    "bottom": 2940
+    "left": 364,
+    "top": 2932,
+    "right": 428,
+    "bottom": 2996
    },
    "px": 32
   },
   {
-   "index": 372,
+   "index": 378,
    "icon": "space-settings",
    "advance": 1.0,
    "planeBounds": {
@@ -6639,15 +6745,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 292,
-    "top": 2876,
-    "right": 356,
-    "bottom": 2940
+    "left": 436,
+    "top": 2932,
+    "right": 500,
+    "bottom": 2996
    },
    "px": 32
   },
   {
-   "index": 373,
+   "index": 379,
    "icon": "space-canvas",
    "advance": 1.0,
    "planeBounds": {
@@ -6657,15 +6763,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 364,
-    "top": 2876,
-    "right": 428,
-    "bottom": 2940
+    "left": 508,
+    "top": 2932,
+    "right": 572,
+    "bottom": 2996
    },
    "px": 32
   },
   {
-   "index": 374,
+   "index": 380,
    "icon": "space-sketch",
    "advance": 1.0,
    "planeBounds": {
@@ -6675,15 +6781,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 436,
-    "top": 2876,
-    "right": 500,
-    "bottom": 2940
+    "left": 4,
+    "top": 3004,
+    "right": 68,
+    "bottom": 3068
    },
    "px": 32
   },
   {
-   "index": 375,
+   "index": 381,
    "icon": "space-sheet",
    "advance": 1.0,
    "planeBounds": {
@@ -6693,15 +6799,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 508,
-    "top": 2876,
-    "right": 572,
-    "bottom": 2940
+    "left": 76,
+    "top": 3004,
+    "right": 140,
+    "bottom": 3068
    },
    "px": 32
   },
   {
-   "index": 376,
+   "index": 382,
    "icon": "space-manufacture",
    "advance": 1.0,
    "planeBounds": {
@@ -6711,15 +6817,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 4,
-    "top": 2948,
-    "right": 68,
-    "bottom": 3012
+    "left": 148,
+    "top": 3004,
+    "right": 212,
+    "bottom": 3068
    },
    "px": 32
   },
   {
-   "index": 377,
+   "index": 383,
    "icon": "space-project",
    "advance": 1.0,
    "planeBounds": {
@@ -6729,15 +6835,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 76,
-    "top": 2948,
-    "right": 140,
-    "bottom": 3012
+    "left": 220,
+    "top": 3004,
+    "right": 284,
+    "bottom": 3068
    },
    "px": 32
   },
   {
-   "index": 378,
+   "index": 384,
    "icon": "space-flow",
    "advance": 1.0,
    "planeBounds": {
@@ -6747,15 +6853,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 148,
-    "top": 2948,
-    "right": 212,
-    "bottom": 3012
+    "left": 292,
+    "top": 3004,
+    "right": 356,
+    "bottom": 3068
    },
    "px": 32
   },
   {
-   "index": 379,
+   "index": 385,
    "icon": "new-flow",
    "advance": 1.0,
    "planeBounds": {
@@ -6765,15 +6871,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 220,
-    "top": 2948,
-    "right": 284,
-    "bottom": 3012
+    "left": 364,
+    "top": 3004,
+    "right": 428,
+    "bottom": 3068
    },
    "px": 32
   },
   {
-   "index": 380,
+   "index": 386,
    "icon": "flow-export",
    "advance": 1.0,
    "planeBounds": {
@@ -6783,15 +6889,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 292,
-    "top": 2948,
-    "right": 356,
-    "bottom": 3012
+    "left": 436,
+    "top": 3004,
+    "right": 500,
+    "bottom": 3068
    },
    "px": 32
   },
   {
-   "index": 381,
+   "index": 387,
    "icon": "flow-make-independent",
    "advance": 1.0,
    "planeBounds": {
@@ -6801,15 +6907,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 364,
-    "top": 2948,
-    "right": 428,
-    "bottom": 3012
+    "left": 508,
+    "top": 3004,
+    "right": 572,
+    "bottom": 3068
    },
    "px": 32
   },
   {
-   "index": 382,
+   "index": 388,
    "icon": "project-plane",
    "advance": 1.0,
    "planeBounds": {
@@ -6819,15 +6925,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 436,
-    "top": 2948,
-    "right": 500,
-    "bottom": 3012
+    "left": 4,
+    "top": 3076,
+    "right": 68,
+    "bottom": 3140
    },
    "px": 32
   },
   {
-   "index": 383,
+   "index": 389,
    "icon": "reference-plane",
    "advance": 1.0,
    "planeBounds": {
@@ -6837,15 +6943,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 508,
-    "top": 2948,
-    "right": 572,
-    "bottom": 3012
+    "left": 76,
+    "top": 3076,
+    "right": 140,
+    "bottom": 3140
    },
    "px": 32
   },
   {
-   "index": 384,
+   "index": 390,
    "icon": "tool-pad",
    "advance": 1.0,
    "planeBounds": {
@@ -6855,15 +6961,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 4,
-    "top": 3020,
-    "right": 68,
-    "bottom": 3084
+    "left": 148,
+    "top": 3076,
+    "right": 212,
+    "bottom": 3140
    },
    "px": 32
   },
   {
-   "index": 385,
+   "index": 391,
    "icon": "tool-pocket",
    "advance": 1.0,
    "planeBounds": {
@@ -6873,15 +6979,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 76,
-    "top": 3020,
-    "right": 140,
-    "bottom": 3084
+    "left": 220,
+    "top": 3076,
+    "right": 284,
+    "bottom": 3140
    },
    "px": 32
   },
   {
-   "index": 386,
+   "index": 392,
    "icon": "tool-pocket-through",
    "advance": 1.0,
    "planeBounds": {
@@ -6891,15 +6997,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 148,
-    "top": 3020,
-    "right": 212,
-    "bottom": 3084
+    "left": 292,
+    "top": 3076,
+    "right": 356,
+    "bottom": 3140
    },
    "px": 32
   },
   {
-   "index": 387,
+   "index": 393,
    "icon": "tool-fillet-edges",
    "advance": 1.0,
    "planeBounds": {
@@ -6909,15 +7015,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 220,
-    "top": 3020,
-    "right": 284,
-    "bottom": 3084
+    "left": 364,
+    "top": 3076,
+    "right": 428,
+    "bottom": 3140
    },
    "px": 32
   },
   {
-   "index": 388,
+   "index": 394,
    "icon": "tool-chamfer-edges",
    "advance": 1.0,
    "planeBounds": {
@@ -6927,15 +7033,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 292,
-    "top": 3020,
-    "right": 356,
-    "bottom": 3084
+    "left": 436,
+    "top": 3076,
+    "right": 500,
+    "bottom": 3140
    },
    "px": 32
   },
   {
-   "index": 389,
+   "index": 395,
    "icon": "cut-plane",
    "advance": 1.0,
    "planeBounds": {
@@ -6945,15 +7051,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 364,
-    "top": 3020,
-    "right": 428,
-    "bottom": 3084
+    "left": 508,
+    "top": 3076,
+    "right": 572,
+    "bottom": 3140
    },
    "px": 32
   },
   {
-   "index": 390,
+   "index": 396,
    "icon": "pane-browser",
    "advance": 1.0,
    "planeBounds": {
@@ -6963,15 +7069,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 436,
-    "top": 3020,
-    "right": 500,
-    "bottom": 3084
+    "left": 4,
+    "top": 3148,
+    "right": 68,
+    "bottom": 3212
    },
    "px": 32
   },
   {
-   "index": 391,
+   "index": 397,
    "icon": "pane-properties",
    "advance": 1.0,
    "planeBounds": {
@@ -6981,15 +7087,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 508,
-    "top": 3020,
-    "right": 572,
-    "bottom": 3084
+    "left": 76,
+    "top": 3148,
+    "right": 140,
+    "bottom": 3212
    },
    "px": 32
   },
   {
-   "index": 392,
+   "index": 398,
    "icon": "pane-expression-bar",
    "advance": 1.0,
    "planeBounds": {
@@ -6999,15 +7105,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 4,
-    "top": 3092,
-    "right": 68,
-    "bottom": 3156
+    "left": 148,
+    "top": 3148,
+    "right": 212,
+    "bottom": 3212
    },
    "px": 32
   },
   {
-   "index": 393,
+   "index": 399,
    "icon": "pane-log",
    "advance": 1.0,
    "planeBounds": {
@@ -7017,15 +7123,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 76,
-    "top": 3092,
-    "right": 140,
-    "bottom": 3156
+    "left": 220,
+    "top": 3148,
+    "right": 284,
+    "bottom": 3212
    },
    "px": 32
   },
   {
-   "index": 394,
+   "index": 400,
    "icon": "geo-point",
    "advance": 1.0,
    "planeBounds": {
@@ -7035,15 +7141,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 148,
-    "top": 3092,
-    "right": 212,
-    "bottom": 3156
+    "left": 292,
+    "top": 3148,
+    "right": 356,
+    "bottom": 3212
    },
    "px": 32
   },
   {
-   "index": 395,
+   "index": 401,
    "icon": "geo-segment",
    "advance": 1.0,
    "planeBounds": {
@@ -7053,15 +7159,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 220,
-    "top": 3092,
-    "right": 284,
-    "bottom": 3156
+    "left": 364,
+    "top": 3148,
+    "right": 428,
+    "bottom": 3212
    },
    "px": 32
   },
   {
-   "index": 396,
+   "index": 402,
    "icon": "geo-circle",
    "advance": 1.0,
    "planeBounds": {
@@ -7071,15 +7177,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 292,
-    "top": 3092,
-    "right": 356,
-    "bottom": 3156
+    "left": 436,
+    "top": 3148,
+    "right": 500,
+    "bottom": 3212
    },
    "px": 32
   },
   {
-   "index": 397,
+   "index": 403,
    "icon": "geo-arc",
    "advance": 1.0,
    "planeBounds": {
@@ -7089,15 +7195,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 364,
-    "top": 3092,
-    "right": 428,
-    "bottom": 3156
+    "left": 508,
+    "top": 3148,
+    "right": 572,
+    "bottom": 3212
    },
    "px": 32
   },
   {
-   "index": 398,
+   "index": 404,
    "icon": "geo-bezier",
    "advance": 1.0,
    "planeBounds": {
@@ -7107,15 +7213,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 436,
-    "top": 3092,
-    "right": 500,
-    "bottom": 3156
+    "left": 4,
+    "top": 3220,
+    "right": 68,
+    "bottom": 3284
    },
    "px": 32
   },
   {
-   "index": 399,
+   "index": 405,
    "icon": "geo-line",
    "advance": 1.0,
    "planeBounds": {
@@ -7125,15 +7231,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 508,
-    "top": 3092,
-    "right": 572,
-    "bottom": 3156
+    "left": 76,
+    "top": 3220,
+    "right": 140,
+    "bottom": 3284
    },
    "px": 32
   },
   {
-   "index": 400,
+   "index": 406,
    "icon": "geo-ray",
    "advance": 1.0,
    "planeBounds": {
@@ -7143,15 +7249,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 4,
-    "top": 3164,
-    "right": 68,
-    "bottom": 3228
+    "left": 148,
+    "top": 3220,
+    "right": 212,
+    "bottom": 3284
    },
    "px": 32
   },
   {
-   "index": 401,
+   "index": 407,
    "icon": "geo-edge",
    "advance": 1.0,
    "planeBounds": {
@@ -7161,15 +7267,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 76,
-    "top": 3164,
-    "right": 140,
-    "bottom": 3228
+    "left": 220,
+    "top": 3220,
+    "right": 284,
+    "bottom": 3284
    },
    "px": 32
   },
   {
-   "index": 402,
+   "index": 408,
    "icon": "con-coincident",
    "advance": 1.0,
    "planeBounds": {
@@ -7179,15 +7285,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 148,
-    "top": 3164,
-    "right": 212,
-    "bottom": 3228
+    "left": 292,
+    "top": 3220,
+    "right": 356,
+    "bottom": 3284
    },
    "px": 32
   },
   {
-   "index": 403,
+   "index": 409,
    "icon": "con-horizontal",
    "advance": 1.0,
    "planeBounds": {
@@ -7197,15 +7303,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 220,
-    "top": 3164,
-    "right": 284,
-    "bottom": 3228
+    "left": 364,
+    "top": 3220,
+    "right": 428,
+    "bottom": 3284
    },
    "px": 32
   },
   {
-   "index": 404,
+   "index": 410,
    "icon": "con-vertical",
    "advance": 1.0,
    "planeBounds": {
@@ -7215,15 +7321,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 292,
-    "top": 3164,
-    "right": 356,
-    "bottom": 3228
+    "left": 436,
+    "top": 3220,
+    "right": 500,
+    "bottom": 3284
    },
    "px": 32
   },
   {
-   "index": 405,
+   "index": 411,
    "icon": "con-on-object",
    "advance": 1.0,
    "planeBounds": {
@@ -7233,15 +7339,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 364,
-    "top": 3164,
-    "right": 428,
-    "bottom": 3228
+    "left": 508,
+    "top": 3220,
+    "right": 572,
+    "bottom": 3284
    },
    "px": 32
   },
   {
-   "index": 406,
+   "index": 412,
    "icon": "con-locked",
    "advance": 1.0,
    "planeBounds": {
@@ -7251,15 +7357,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 436,
-    "top": 3164,
-    "right": 500,
-    "bottom": 3228
+    "left": 4,
+    "top": 3292,
+    "right": 68,
+    "bottom": 3356
    },
    "px": 32
   },
   {
-   "index": 407,
+   "index": 413,
    "icon": "con-distance",
    "advance": 1.0,
    "planeBounds": {
@@ -7269,15 +7375,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 508,
-    "top": 3164,
-    "right": 572,
-    "bottom": 3228
+    "left": 76,
+    "top": 3292,
+    "right": 140,
+    "bottom": 3356
    },
    "px": 32
   },
   {
-   "index": 408,
+   "index": 414,
    "icon": "con-distance-x",
    "advance": 1.0,
    "planeBounds": {
@@ -7287,15 +7393,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 4,
-    "top": 3236,
-    "right": 68,
-    "bottom": 3300
+    "left": 148,
+    "top": 3292,
+    "right": 212,
+    "bottom": 3356
    },
    "px": 32
   },
   {
-   "index": 409,
+   "index": 415,
    "icon": "con-distance-y",
    "advance": 1.0,
    "planeBounds": {
@@ -7305,15 +7411,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 76,
-    "top": 3236,
-    "right": 140,
-    "bottom": 3300
+    "left": 220,
+    "top": 3292,
+    "right": 284,
+    "bottom": 3356
    },
    "px": 32
   },
   {
-   "index": 410,
+   "index": 416,
    "icon": "con-line-distance",
    "advance": 1.0,
    "planeBounds": {
@@ -7323,15 +7429,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 148,
-    "top": 3236,
-    "right": 212,
-    "bottom": 3300
+    "left": 292,
+    "top": 3292,
+    "right": 356,
+    "bottom": 3356
    },
    "px": 32
   },
   {
-   "index": 411,
+   "index": 417,
    "icon": "con-radius",
    "advance": 1.0,
    "planeBounds": {
@@ -7341,15 +7447,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 220,
-    "top": 3236,
-    "right": 284,
-    "bottom": 3300
+    "left": 364,
+    "top": 3292,
+    "right": 428,
+    "bottom": 3356
    },
    "px": 32
   },
   {
-   "index": 412,
+   "index": 418,
    "icon": "con-diameter",
    "advance": 1.0,
    "planeBounds": {
@@ -7359,15 +7465,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 292,
-    "top": 3236,
-    "right": 356,
-    "bottom": 3300
+    "left": 436,
+    "top": 3292,
+    "right": 500,
+    "bottom": 3356
    },
    "px": 32
   },
   {
-   "index": 413,
+   "index": 419,
    "icon": "con-angle",
    "advance": 1.0,
    "planeBounds": {
@@ -7377,15 +7483,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 364,
-    "top": 3236,
-    "right": 428,
-    "bottom": 3300
+    "left": 508,
+    "top": 3292,
+    "right": 572,
+    "bottom": 3356
    },
    "px": 32
   },
   {
-   "index": 414,
+   "index": 420,
    "icon": "con-parallel",
    "advance": 1.0,
    "planeBounds": {
@@ -7395,15 +7501,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 436,
-    "top": 3236,
-    "right": 500,
-    "bottom": 3300
+    "left": 4,
+    "top": 3364,
+    "right": 68,
+    "bottom": 3428
    },
    "px": 32
   },
   {
-   "index": 415,
+   "index": 421,
    "icon": "con-perpendicular",
    "advance": 1.0,
    "planeBounds": {
@@ -7413,15 +7519,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 508,
-    "top": 3236,
-    "right": 572,
-    "bottom": 3300
+    "left": 76,
+    "top": 3364,
+    "right": 140,
+    "bottom": 3428
    },
    "px": 32
   },
   {
-   "index": 416,
+   "index": 422,
    "icon": "con-tangent",
    "advance": 1.0,
    "planeBounds": {
@@ -7431,15 +7537,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 4,
-    "top": 3308,
-    "right": 68,
-    "bottom": 3372
+    "left": 148,
+    "top": 3364,
+    "right": 212,
+    "bottom": 3428
    },
    "px": 32
   },
   {
-   "index": 417,
+   "index": 423,
    "icon": "con-equal",
    "advance": 1.0,
    "planeBounds": {
@@ -7449,15 +7555,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 76,
-    "top": 3308,
-    "right": 140,
-    "bottom": 3372
+    "left": 220,
+    "top": 3364,
+    "right": 284,
+    "bottom": 3428
    },
    "px": 32
   },
   {
-   "index": 418,
+   "index": 424,
    "icon": "con-equal-distance",
    "advance": 1.0,
    "planeBounds": {
@@ -7467,15 +7573,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 148,
-    "top": 3308,
-    "right": 212,
-    "bottom": 3372
+    "left": 292,
+    "top": 3364,
+    "right": 356,
+    "bottom": 3428
    },
    "px": 32
   },
   {
-   "index": 419,
+   "index": 425,
    "icon": "con-symmetric",
    "advance": 1.0,
    "planeBounds": {
@@ -7485,15 +7591,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 220,
-    "top": 3308,
-    "right": 284,
-    "bottom": 3372
+    "left": 364,
+    "top": 3364,
+    "right": 428,
+    "bottom": 3428
    },
    "px": 32
   },
   {
-   "index": 420,
+   "index": 426,
    "icon": "add-panel",
    "advance": 1.0,
    "planeBounds": {
@@ -7504,14 +7610,14 @@
    },
    "atlasBounds": {
     "left": 4,
-    "top": 3380,
+    "top": 3436,
     "right": 100,
-    "bottom": 3476
+    "bottom": 3532
    },
    "px": 48
   },
   {
-   "index": 421,
+   "index": 427,
    "icon": "add-rows",
    "advance": 1.0,
    "planeBounds": {
@@ -7522,14 +7628,14 @@
    },
    "atlasBounds": {
     "left": 108,
-    "top": 3380,
+    "top": 3436,
     "right": 204,
-    "bottom": 3476
+    "bottom": 3532
    },
    "px": 48
   },
   {
-   "index": 422,
+   "index": 428,
    "icon": "add-columns",
    "advance": 1.0,
    "planeBounds": {
@@ -7540,14 +7646,14 @@
    },
    "atlasBounds": {
     "left": 212,
-    "top": 3380,
+    "top": 3436,
     "right": 308,
-    "bottom": 3476
+    "bottom": 3532
    },
    "px": 48
   },
   {
-   "index": 423,
+   "index": 429,
    "icon": "add-track",
    "advance": 1.0,
    "planeBounds": {
@@ -7558,14 +7664,14 @@
    },
    "atlasBounds": {
     "left": 316,
-    "top": 3380,
+    "top": 3436,
     "right": 412,
-    "bottom": 3476
+    "bottom": 3532
    },
    "px": 48
   },
   {
-   "index": 424,
+   "index": 430,
    "icon": "add-column-track",
    "advance": 1.0,
    "planeBounds": {
@@ -7576,14 +7682,14 @@
    },
    "atlasBounds": {
     "left": 420,
-    "top": 3380,
+    "top": 3436,
     "right": 516,
-    "bottom": 3476
+    "bottom": 3532
    },
    "px": 48
   },
   {
-   "index": 425,
+   "index": 431,
    "icon": "fit-to-tiles",
    "advance": 1.0,
    "planeBounds": {
@@ -7594,14 +7700,14 @@
    },
    "atlasBounds": {
     "left": 4,
-    "top": 3484,
+    "top": 3540,
     "right": 100,
-    "bottom": 3580
+    "bottom": 3636
    },
    "px": 48
   },
   {
-   "index": 426,
+   "index": 432,
    "icon": "construction-line",
    "advance": 1.0,
    "planeBounds": {
@@ -7612,14 +7718,14 @@
    },
    "atlasBounds": {
     "left": 108,
-    "top": 3484,
+    "top": 3540,
     "right": 204,
-    "bottom": 3580
+    "bottom": 3636
    },
    "px": 48
   },
   {
-   "index": 427,
+   "index": 433,
    "icon": "layers",
    "advance": 1.0,
    "planeBounds": {
@@ -7630,14 +7736,14 @@
    },
    "atlasBounds": {
     "left": 212,
-    "top": 3484,
+    "top": 3540,
     "right": 308,
-    "bottom": 3580
+    "bottom": 3636
    },
    "px": 48
   },
   {
-   "index": 428,
+   "index": 434,
    "icon": "snap-grid",
    "advance": 1.0,
    "planeBounds": {
@@ -7648,14 +7754,14 @@
    },
    "atlasBounds": {
     "left": 316,
-    "top": 3484,
+    "top": 3540,
     "right": 412,
-    "bottom": 3580
+    "bottom": 3636
    },
    "px": 48
   },
   {
-   "index": 429,
+   "index": 435,
    "icon": "rulers",
    "advance": 1.0,
    "planeBounds": {
@@ -7666,14 +7772,14 @@
    },
    "atlasBounds": {
     "left": 420,
-    "top": 3484,
+    "top": 3540,
     "right": 516,
-    "bottom": 3580
+    "bottom": 3636
    },
    "px": 48
   },
   {
-   "index": 430,
+   "index": 436,
    "icon": "zoom-to-context",
    "advance": 1.0,
    "planeBounds": {
@@ -7684,14 +7790,14 @@
    },
    "atlasBounds": {
     "left": 4,
-    "top": 3588,
+    "top": 3644,
     "right": 100,
-    "bottom": 3684
+    "bottom": 3740
    },
    "px": 48
   },
   {
-   "index": 431,
+   "index": 437,
    "icon": "select-boundaries",
    "advance": 1.0,
    "planeBounds": {
@@ -7702,14 +7808,14 @@
    },
    "atlasBounds": {
     "left": 108,
-    "top": 3588,
+    "top": 3644,
     "right": 204,
-    "bottom": 3684
+    "bottom": 3740
    },
    "px": 48
   },
   {
-   "index": 432,
+   "index": 438,
    "icon": "select-area",
    "advance": 1.0,
    "planeBounds": {
@@ -7720,14 +7826,14 @@
    },
    "atlasBounds": {
     "left": 212,
-    "top": 3588,
+    "top": 3644,
     "right": 308,
-    "bottom": 3684
+    "bottom": 3740
    },
    "px": 48
   },
   {
-   "index": 433,
+   "index": 439,
    "icon": "new-sketch",
    "advance": 1.0,
    "planeBounds": {
@@ -7738,14 +7844,14 @@
    },
    "atlasBounds": {
     "left": 316,
-    "top": 3588,
+    "top": 3644,
     "right": 412,
-    "bottom": 3684
+    "bottom": 3740
    },
    "px": 48
   },
   {
-   "index": 434,
+   "index": 440,
    "icon": "add-shape",
    "advance": 1.0,
    "planeBounds": {
@@ -7756,14 +7862,14 @@
    },
    "atlasBounds": {
     "left": 420,
-    "top": 3588,
+    "top": 3644,
     "right": 516,
-    "bottom": 3684
+    "bottom": 3740
    },
    "px": 48
   },
   {
-   "index": 435,
+   "index": 441,
    "icon": "text-style",
    "advance": 1.0,
    "planeBounds": {
@@ -7774,14 +7880,14 @@
    },
    "atlasBounds": {
     "left": 4,
-    "top": 3692,
+    "top": 3748,
     "right": 100,
-    "bottom": 3788
+    "bottom": 3844
    },
    "px": 48
   },
   {
-   "index": 436,
+   "index": 442,
    "icon": "text-bold",
    "advance": 1.0,
    "planeBounds": {
@@ -7792,14 +7898,14 @@
    },
    "atlasBounds": {
     "left": 108,
-    "top": 3692,
+    "top": 3748,
     "right": 204,
-    "bottom": 3788
+    "bottom": 3844
    },
    "px": 48
   },
   {
-   "index": 437,
+   "index": 443,
    "icon": "text-italic",
    "advance": 1.0,
    "planeBounds": {
@@ -7810,14 +7916,14 @@
    },
    "atlasBounds": {
     "left": 212,
-    "top": 3692,
+    "top": 3748,
     "right": 308,
-    "bottom": 3788
+    "bottom": 3844
    },
    "px": 48
   },
   {
-   "index": 438,
+   "index": 444,
    "icon": "text-underline",
    "advance": 1.0,
    "planeBounds": {
@@ -7828,14 +7934,14 @@
    },
    "atlasBounds": {
     "left": 316,
-    "top": 3692,
+    "top": 3748,
     "right": 412,
-    "bottom": 3788
+    "bottom": 3844
    },
    "px": 48
   },
   {
-   "index": 439,
+   "index": 445,
    "icon": "text-strike",
    "advance": 1.0,
    "planeBounds": {
@@ -7846,14 +7952,14 @@
    },
    "atlasBounds": {
     "left": 420,
-    "top": 3692,
+    "top": 3748,
     "right": 516,
-    "bottom": 3788
+    "bottom": 3844
    },
    "px": 48
   },
   {
-   "index": 440,
+   "index": 446,
    "icon": "text-superscript",
    "advance": 1.0,
    "planeBounds": {
@@ -7864,14 +7970,14 @@
    },
    "atlasBounds": {
     "left": 4,
-    "top": 3796,
+    "top": 3852,
     "right": 100,
-    "bottom": 3892
+    "bottom": 3948
    },
    "px": 48
   },
   {
-   "index": 441,
+   "index": 447,
    "icon": "text-subscript",
    "advance": 1.0,
    "planeBounds": {
@@ -7882,14 +7988,14 @@
    },
    "atlasBounds": {
     "left": 108,
-    "top": 3796,
+    "top": 3852,
     "right": 204,
-    "bottom": 3892
+    "bottom": 3948
    },
    "px": 48
   },
   {
-   "index": 442,
+   "index": 448,
    "icon": "heading-1",
    "advance": 1.0,
    "planeBounds": {
@@ -7900,14 +8006,14 @@
    },
    "atlasBounds": {
     "left": 212,
-    "top": 3796,
+    "top": 3852,
     "right": 308,
-    "bottom": 3892
+    "bottom": 3948
    },
    "px": 48
   },
   {
-   "index": 443,
+   "index": 449,
    "icon": "heading-2",
    "advance": 1.0,
    "planeBounds": {
@@ -7918,14 +8024,14 @@
    },
    "atlasBounds": {
     "left": 316,
-    "top": 3796,
+    "top": 3852,
     "right": 412,
-    "bottom": 3892
+    "bottom": 3948
    },
    "px": 48
   },
   {
-   "index": 444,
+   "index": 450,
    "icon": "heading-3",
    "advance": 1.0,
    "planeBounds": {
@@ -7936,14 +8042,14 @@
    },
    "atlasBounds": {
     "left": 420,
-    "top": 3796,
+    "top": 3852,
     "right": 516,
-    "bottom": 3892
+    "bottom": 3948
    },
    "px": 48
   },
   {
-   "index": 445,
+   "index": 451,
    "icon": "table-insert",
    "advance": 1.0,
    "planeBounds": {
@@ -7954,14 +8060,14 @@
    },
    "atlasBounds": {
     "left": 4,
-    "top": 3900,
+    "top": 3956,
     "right": 100,
-    "bottom": 3996
+    "bottom": 4052
    },
    "px": 48
   },
   {
-   "index": 446,
+   "index": 452,
    "icon": "table-add-row",
    "advance": 1.0,
    "planeBounds": {
@@ -7972,14 +8078,14 @@
    },
    "atlasBounds": {
     "left": 108,
-    "top": 3900,
+    "top": 3956,
     "right": 204,
-    "bottom": 3996
+    "bottom": 4052
    },
    "px": 48
   },
   {
-   "index": 447,
+   "index": 453,
    "icon": "table-add-column",
    "advance": 1.0,
    "planeBounds": {
@@ -7990,14 +8096,14 @@
    },
    "atlasBounds": {
     "left": 212,
-    "top": 3900,
+    "top": 3956,
     "right": 308,
-    "bottom": 3996
+    "bottom": 4052
    },
    "px": 48
   },
   {
-   "index": 448,
+   "index": 454,
    "icon": "table-remove-row",
    "advance": 1.0,
    "planeBounds": {
@@ -8008,14 +8114,14 @@
    },
    "atlasBounds": {
     "left": 316,
-    "top": 3900,
+    "top": 3956,
     "right": 412,
-    "bottom": 3996
+    "bottom": 4052
    },
    "px": 48
   },
   {
-   "index": 449,
+   "index": 455,
    "icon": "table-remove-column",
    "advance": 1.0,
    "planeBounds": {
@@ -8026,14 +8132,14 @@
    },
    "atlasBounds": {
     "left": 420,
-    "top": 3900,
+    "top": 3956,
     "right": 516,
-    "bottom": 3996
+    "bottom": 4052
    },
    "px": 48
   },
   {
-   "index": 450,
+   "index": 456,
    "icon": "sheet-merge",
    "advance": 1.0,
    "planeBounds": {
@@ -8044,14 +8150,14 @@
    },
    "atlasBounds": {
     "left": 4,
-    "top": 4004,
+    "top": 4060,
     "right": 100,
-    "bottom": 4100
+    "bottom": 4156
    },
    "px": 48
   },
   {
-   "index": 451,
+   "index": 457,
    "icon": "sheet-merge-across",
    "advance": 1.0,
    "planeBounds": {
@@ -8062,14 +8168,14 @@
    },
    "atlasBounds": {
     "left": 108,
-    "top": 4004,
+    "top": 4060,
     "right": 204,
-    "bottom": 4100
+    "bottom": 4156
    },
    "px": 48
   },
   {
-   "index": 452,
+   "index": 458,
    "icon": "sheet-unmerge",
    "advance": 1.0,
    "planeBounds": {
@@ -8080,14 +8186,14 @@
    },
    "atlasBounds": {
     "left": 212,
-    "top": 4004,
+    "top": 4060,
     "right": 308,
-    "bottom": 4100
+    "bottom": 4156
    },
    "px": 48
   },
   {
-   "index": 453,
+   "index": 459,
    "icon": "sheet-clear",
    "advance": 1.0,
    "planeBounds": {
@@ -8098,14 +8204,14 @@
    },
    "atlasBounds": {
     "left": 316,
-    "top": 4004,
+    "top": 4060,
     "right": 412,
-    "bottom": 4100
+    "bottom": 4156
    },
    "px": 48
   },
   {
-   "index": 454,
+   "index": 460,
    "icon": "sheet-freeze",
    "advance": 1.0,
    "planeBounds": {
@@ -8116,14 +8222,14 @@
    },
    "atlasBounds": {
     "left": 420,
-    "top": 4004,
+    "top": 4060,
     "right": 516,
-    "bottom": 4100
+    "bottom": 4156
    },
    "px": 48
   },
   {
-   "index": 455,
+   "index": 461,
    "icon": "sheet-freeze-row",
    "advance": 1.0,
    "planeBounds": {
@@ -8134,14 +8240,14 @@
    },
    "atlasBounds": {
     "left": 4,
-    "top": 4108,
+    "top": 4164,
     "right": 100,
-    "bottom": 4204
+    "bottom": 4260
    },
    "px": 48
   },
   {
-   "index": 456,
+   "index": 462,
    "icon": "sheet-freeze-column",
    "advance": 1.0,
    "planeBounds": {
@@ -8152,14 +8258,14 @@
    },
    "atlasBounds": {
     "left": 108,
-    "top": 4108,
+    "top": 4164,
     "right": 204,
-    "bottom": 4204
+    "bottom": 4260
    },
    "px": 48
   },
   {
-   "index": 457,
+   "index": 463,
    "icon": "sheet-name-by-position",
    "advance": 1.0,
    "planeBounds": {
@@ -8170,14 +8276,14 @@
    },
    "atlasBounds": {
     "left": 212,
-    "top": 4108,
+    "top": 4164,
     "right": 308,
-    "bottom": 4204
+    "bottom": 4260
    },
    "px": 48
   },
   {
-   "index": 458,
+   "index": 464,
    "icon": "sheet-name-by-legend",
    "advance": 1.0,
    "planeBounds": {
@@ -8188,14 +8294,14 @@
    },
    "atlasBounds": {
     "left": 316,
-    "top": 4108,
+    "top": 4164,
     "right": 412,
-    "bottom": 4204
+    "bottom": 4260
    },
    "px": 48
   },
   {
-   "index": 459,
+   "index": 465,
    "icon": "sheet-open-beside",
    "advance": 1.0,
    "planeBounds": {
@@ -8206,14 +8312,14 @@
    },
    "atlasBounds": {
     "left": 420,
-    "top": 4108,
+    "top": 4164,
     "right": 516,
-    "bottom": 4204
+    "bottom": 4260
    },
    "px": 48
   },
   {
-   "index": 460,
+   "index": 466,
    "icon": "paragraph-body",
    "advance": 1.0,
    "planeBounds": {
@@ -8224,14 +8330,14 @@
    },
    "atlasBounds": {
     "left": 4,
-    "top": 4212,
+    "top": 4268,
     "right": 100,
-    "bottom": 4308
+    "bottom": 4364
    },
    "px": 48
   },
   {
-   "index": 461,
+   "index": 467,
    "icon": "tool-slot",
    "advance": 1.0,
    "planeBounds": {
@@ -8242,14 +8348,14 @@
    },
    "atlasBounds": {
     "left": 108,
-    "top": 4212,
+    "top": 4268,
     "right": 204,
-    "bottom": 4308
+    "bottom": 4364
    },
    "px": 48
   },
   {
-   "index": 462,
+   "index": 468,
    "icon": "tool-arc-slot",
    "advance": 1.0,
    "planeBounds": {
@@ -8260,14 +8366,14 @@
    },
    "atlasBounds": {
     "left": 212,
-    "top": 4212,
+    "top": 4268,
     "right": 308,
-    "bottom": 4308
+    "bottom": 4364
    },
    "px": 48
   },
   {
-   "index": 463,
+   "index": 469,
    "icon": "tool-fillet",
    "advance": 1.0,
    "planeBounds": {
@@ -8278,14 +8384,14 @@
    },
    "atlasBounds": {
     "left": 316,
-    "top": 4212,
+    "top": 4268,
     "right": 412,
-    "bottom": 4308
+    "bottom": 4364
    },
    "px": 48
   },
   {
-   "index": 464,
+   "index": 470,
    "icon": "tool-chamfer",
    "advance": 1.0,
    "planeBounds": {
@@ -8296,14 +8402,14 @@
    },
    "atlasBounds": {
     "left": 420,
-    "top": 4212,
+    "top": 4268,
     "right": 516,
-    "bottom": 4308
+    "bottom": 4364
    },
    "px": 48
   },
   {
-   "index": 465,
+   "index": 471,
    "icon": "tool-trim",
    "advance": 1.0,
    "planeBounds": {
@@ -8314,14 +8420,14 @@
    },
    "atlasBounds": {
     "left": 4,
-    "top": 4316,
+    "top": 4372,
     "right": 100,
-    "bottom": 4412
+    "bottom": 4468
    },
    "px": 48
   },
   {
-   "index": 466,
+   "index": 472,
    "icon": "tool-extend",
    "advance": 1.0,
    "planeBounds": {
@@ -8332,14 +8438,50 @@
    },
    "atlasBounds": {
     "left": 108,
-    "top": 4316,
+    "top": 4372,
     "right": 204,
-    "bottom": 4412
+    "bottom": 4468
    },
    "px": 48
   },
   {
-   "index": 467,
+   "index": 473,
+   "icon": "tool-mirror",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 212,
+    "top": 4372,
+    "right": 308,
+    "bottom": 4468
+   },
+   "px": 48
+  },
+  {
+   "index": 474,
+   "icon": "tool-radial",
+   "advance": 1.0,
+   "planeBounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 1.0,
+    "bottom": 1.0
+   },
+   "atlasBounds": {
+    "left": 316,
+    "top": 4372,
+    "right": 412,
+    "bottom": 4468
+   },
+   "px": 48
+  },
+  {
+   "index": 475,
    "icon": "tool-arc-slot-flat",
    "advance": 1.0,
    "planeBounds": {
@@ -8349,15 +8491,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 212,
-    "top": 4316,
-    "right": 308,
-    "bottom": 4412
+    "left": 420,
+    "top": 4372,
+    "right": 516,
+    "bottom": 4468
    },
    "px": 48
   },
   {
-   "index": 468,
+   "index": 476,
    "icon": "tool-ellipse-centre",
    "advance": 1.0,
    "planeBounds": {
@@ -8367,15 +8509,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 316,
-    "top": 4316,
-    "right": 412,
-    "bottom": 4412
+    "left": 4,
+    "top": 4476,
+    "right": 100,
+    "bottom": 4572
    },
    "px": 48
   },
   {
-   "index": 469,
+   "index": 477,
    "icon": "tool-ellipse-axis",
    "advance": 1.0,
    "planeBounds": {
@@ -8385,15 +8527,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 420,
-    "top": 4316,
-    "right": 516,
-    "bottom": 4412
+    "left": 108,
+    "top": 4476,
+    "right": 204,
+    "bottom": 4572
    },
    "px": 48
   },
   {
-   "index": 470,
+   "index": 478,
    "icon": "tool-ellipse-arc",
    "advance": 1.0,
    "planeBounds": {
@@ -8403,15 +8545,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 4,
-    "top": 4420,
-    "right": 100,
-    "bottom": 4516
+    "left": 212,
+    "top": 4476,
+    "right": 308,
+    "bottom": 4572
    },
    "px": 48
   },
   {
-   "index": 471,
+   "index": 479,
    "icon": "tool-rect-corners",
    "advance": 1.0,
    "planeBounds": {
@@ -8421,15 +8563,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 108,
-    "top": 4420,
-    "right": 204,
-    "bottom": 4516
+    "left": 316,
+    "top": 4476,
+    "right": 412,
+    "bottom": 4572
    },
    "px": 48
   },
   {
-   "index": 472,
+   "index": 480,
    "icon": "tool-rect-centre",
    "advance": 1.0,
    "planeBounds": {
@@ -8439,15 +8581,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 212,
-    "top": 4420,
-    "right": 308,
-    "bottom": 4516
+    "left": 420,
+    "top": 4476,
+    "right": 516,
+    "bottom": 4572
    },
    "px": 48
   },
   {
-   "index": 473,
+   "index": 481,
    "icon": "roundrect-corners",
    "advance": 1.0,
    "planeBounds": {
@@ -8457,15 +8599,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 316,
-    "top": 4420,
-    "right": 412,
-    "bottom": 4516
+    "left": 4,
+    "top": 4580,
+    "right": 100,
+    "bottom": 4676
    },
    "px": 48
   },
   {
-   "index": 474,
+   "index": 482,
    "icon": "roundrect-centre",
    "advance": 1.0,
    "planeBounds": {
@@ -8475,15 +8617,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 420,
-    "top": 4420,
-    "right": 516,
-    "bottom": 4516
+    "left": 108,
+    "top": 4580,
+    "right": 204,
+    "bottom": 4676
    },
    "px": 48
   },
   {
-   "index": 475,
+   "index": 483,
    "icon": "tool-point",
    "advance": 1.0,
    "planeBounds": {
@@ -8493,15 +8635,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 4,
-    "top": 4524,
-    "right": 100,
-    "bottom": 4620
+    "left": 212,
+    "top": 4580,
+    "right": 308,
+    "bottom": 4676
    },
    "px": 48
   },
   {
-   "index": 476,
+   "index": 484,
    "icon": "tool-segment",
    "advance": 1.0,
    "planeBounds": {
@@ -8511,15 +8653,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 108,
-    "top": 4524,
-    "right": 204,
-    "bottom": 4620
+    "left": 316,
+    "top": 4580,
+    "right": 412,
+    "bottom": 4676
    },
    "px": 48
   },
   {
-   "index": 477,
+   "index": 485,
    "icon": "tool-ray",
    "advance": 1.0,
    "planeBounds": {
@@ -8529,15 +8671,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 212,
-    "top": 4524,
-    "right": 308,
-    "bottom": 4620
+    "left": 420,
+    "top": 4580,
+    "right": 516,
+    "bottom": 4676
    },
    "px": 48
   },
   {
-   "index": 478,
+   "index": 486,
    "icon": "tool-line",
    "advance": 1.0,
    "planeBounds": {
@@ -8547,15 +8689,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 316,
-    "top": 4524,
-    "right": 412,
-    "bottom": 4620
+    "left": 4,
+    "top": 4684,
+    "right": 100,
+    "bottom": 4780
    },
    "px": 48
   },
   {
-   "index": 479,
+   "index": 487,
    "icon": "tool-polyline",
    "advance": 1.0,
    "planeBounds": {
@@ -8565,15 +8707,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 420,
-    "top": 4524,
-    "right": 516,
-    "bottom": 4620
+    "left": 108,
+    "top": 4684,
+    "right": 204,
+    "bottom": 4780
    },
    "px": 48
   },
   {
-   "index": 480,
+   "index": 488,
    "icon": "tool-bezier",
    "advance": 1.0,
    "planeBounds": {
@@ -8583,15 +8725,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 4,
-    "top": 4628,
-    "right": 100,
-    "bottom": 4724
+    "left": 212,
+    "top": 4684,
+    "right": 308,
+    "bottom": 4780
    },
    "px": 48
   },
   {
-   "index": 481,
+   "index": 489,
    "icon": "tool-arc-centre",
    "advance": 1.0,
    "planeBounds": {
@@ -8601,15 +8743,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 108,
-    "top": 4628,
-    "right": 204,
-    "bottom": 4724
+    "left": 316,
+    "top": 4684,
+    "right": 412,
+    "bottom": 4780
    },
    "px": 48
   },
   {
-   "index": 482,
+   "index": 490,
    "icon": "tool-arc-3pt",
    "advance": 1.0,
    "planeBounds": {
@@ -8619,15 +8761,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 212,
-    "top": 4628,
-    "right": 308,
-    "bottom": 4724
+    "left": 420,
+    "top": 4684,
+    "right": 516,
+    "bottom": 4780
    },
    "px": 48
   },
   {
-   "index": 483,
+   "index": 491,
    "icon": "tool-circle-centre",
    "advance": 1.0,
    "planeBounds": {
@@ -8637,15 +8779,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 316,
-    "top": 4628,
-    "right": 412,
-    "bottom": 4724
+    "left": 4,
+    "top": 4788,
+    "right": 100,
+    "bottom": 4884
    },
    "px": 48
   },
   {
-   "index": 484,
+   "index": 492,
    "icon": "tool-circle-3pt",
    "advance": 1.0,
    "planeBounds": {
@@ -8655,15 +8797,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 420,
-    "top": 4628,
-    "right": 516,
-    "bottom": 4724
+    "left": 108,
+    "top": 4788,
+    "right": 204,
+    "bottom": 4884
    },
    "px": 48
   },
   {
-   "index": 485,
+   "index": 493,
    "icon": "tool-arc-tangent",
    "advance": 1.0,
    "planeBounds": {
@@ -8673,15 +8815,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 4,
-    "top": 4732,
-    "right": 100,
-    "bottom": 4828
+    "left": 212,
+    "top": 4788,
+    "right": 308,
+    "bottom": 4884
    },
    "px": 48
   },
   {
-   "index": 486,
+   "index": 494,
    "icon": "tool-circle-2pt",
    "advance": 1.0,
    "planeBounds": {
@@ -8691,15 +8833,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 108,
-    "top": 4732,
-    "right": 204,
-    "bottom": 4828
+    "left": 316,
+    "top": 4788,
+    "right": 412,
+    "bottom": 4884
    },
    "px": 48
   },
   {
-   "index": 487,
+   "index": 495,
    "icon": "tool-circle-tangent",
    "advance": 1.0,
    "planeBounds": {
@@ -8709,15 +8851,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 212,
-    "top": 4732,
-    "right": 308,
-    "bottom": 4828
+    "left": 420,
+    "top": 4788,
+    "right": 516,
+    "bottom": 4884
    },
    "px": 48
   },
   {
-   "index": 488,
+   "index": 496,
    "icon": "tool-polygon",
    "advance": 1.0,
    "planeBounds": {
@@ -8727,15 +8869,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 316,
-    "top": 4732,
-    "right": 412,
-    "bottom": 4828
+    "left": 4,
+    "top": 4892,
+    "right": 100,
+    "bottom": 4988
    },
    "px": 48
   },
   {
-   "index": 489,
+   "index": 497,
    "icon": "tool-rect-array",
    "advance": 1.0,
    "planeBounds": {
@@ -8745,15 +8887,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 420,
-    "top": 4732,
-    "right": 516,
-    "bottom": 4828
+    "left": 108,
+    "top": 4892,
+    "right": 204,
+    "bottom": 4988
    },
    "px": 48
   },
   {
-   "index": 490,
+   "index": 498,
    "icon": "tool-polar-grid",
    "advance": 1.0,
    "planeBounds": {
@@ -8763,15 +8905,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 4,
-    "top": 4836,
-    "right": 100,
-    "bottom": 4932
+    "left": 212,
+    "top": 4892,
+    "right": 308,
+    "bottom": 4988
    },
    "px": 48
   },
   {
-   "index": 491,
+   "index": 499,
    "icon": "tool-polar-array",
    "advance": 1.0,
    "planeBounds": {
@@ -8781,15 +8923,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 108,
-    "top": 4836,
-    "right": 204,
-    "bottom": 4932
+    "left": 316,
+    "top": 4892,
+    "right": 412,
+    "bottom": 4988
    },
    "px": 48
   },
   {
-   "index": 492,
+   "index": 500,
    "icon": "extensions",
    "advance": 1.0,
    "planeBounds": {
@@ -8799,15 +8941,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 212,
-    "top": 4836,
-    "right": 308,
-    "bottom": 4932
+    "left": 420,
+    "top": 4892,
+    "right": 516,
+    "bottom": 4988
    },
    "px": 48
   },
   {
-   "index": 493,
+   "index": 501,
    "icon": "tool-dial",
    "advance": 1.0,
    "planeBounds": {
@@ -8817,15 +8959,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 316,
-    "top": 4836,
-    "right": 412,
-    "bottom": 4932
+    "left": 4,
+    "top": 4996,
+    "right": 100,
+    "bottom": 5092
    },
    "px": 48
   },
   {
-   "index": 494,
+   "index": 502,
    "icon": "tool-tessellate",
    "advance": 1.0,
    "planeBounds": {
@@ -8835,15 +8977,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 420,
-    "top": 4836,
-    "right": 516,
-    "bottom": 4932
+    "left": 108,
+    "top": 4996,
+    "right": 204,
+    "bottom": 5092
    },
    "px": 48
   },
   {
-   "index": 495,
+   "index": 503,
    "icon": "ink-selection",
    "advance": 1.0,
    "planeBounds": {
@@ -8853,15 +8995,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 4,
-    "top": 4940,
-    "right": 100,
-    "bottom": 5036
+    "left": 212,
+    "top": 4996,
+    "right": 308,
+    "bottom": 5092
    },
    "px": 48
   },
   {
-   "index": 496,
+   "index": 504,
    "icon": "stroke-tool",
    "advance": 1.0,
    "planeBounds": {
@@ -8871,15 +9013,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 108,
-    "top": 4940,
-    "right": 204,
-    "bottom": 5036
+    "left": 316,
+    "top": 4996,
+    "right": 412,
+    "bottom": 5092
    },
    "px": 48
   },
   {
-   "index": 497,
+   "index": 505,
    "icon": "fill-area",
    "advance": 1.0,
    "planeBounds": {
@@ -8889,15 +9031,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 212,
-    "top": 4940,
-    "right": 308,
-    "bottom": 5036
+    "left": 420,
+    "top": 4996,
+    "right": 516,
+    "bottom": 5092
    },
    "px": 48
   },
   {
-   "index": 498,
+   "index": 506,
    "icon": "add-caption",
    "advance": 1.0,
    "planeBounds": {
@@ -8907,15 +9049,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 316,
-    "top": 4940,
-    "right": 412,
-    "bottom": 5036
+    "left": 4,
+    "top": 5100,
+    "right": 100,
+    "bottom": 5196
    },
    "px": 48
   },
   {
-   "index": 499,
+   "index": 507,
    "icon": "connect",
    "advance": 1.0,
    "planeBounds": {
@@ -8925,15 +9067,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 420,
-    "top": 4940,
-    "right": 516,
-    "bottom": 5036
+    "left": 108,
+    "top": 5100,
+    "right": 204,
+    "bottom": 5196
    },
    "px": 48
   },
   {
-   "index": 500,
+   "index": 508,
    "icon": "divide-path",
    "advance": 1.0,
    "planeBounds": {
@@ -8943,15 +9085,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 4,
-    "top": 5044,
-    "right": 100,
-    "bottom": 5140
+    "left": 212,
+    "top": 5100,
+    "right": 308,
+    "bottom": 5196
    },
    "px": 48
   },
   {
-   "index": 501,
+   "index": 509,
    "icon": "ink-only",
    "advance": 1.0,
    "planeBounds": {
@@ -8961,15 +9103,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 108,
-    "top": 5044,
-    "right": 204,
-    "bottom": 5140
+    "left": 316,
+    "top": 5100,
+    "right": 412,
+    "bottom": 5196
    },
    "px": 48
   },
   {
-   "index": 502,
+   "index": 510,
    "icon": "new-drawing",
    "advance": 1.0,
    "planeBounds": {
@@ -8979,15 +9121,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 212,
-    "top": 5044,
-    "right": 308,
-    "bottom": 5140
+    "left": 420,
+    "top": 5100,
+    "right": 516,
+    "bottom": 5196
    },
    "px": 48
   },
   {
-   "index": 503,
+   "index": 511,
    "icon": "sketch-update",
    "advance": 1.0,
    "planeBounds": {
@@ -8997,15 +9139,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 316,
-    "top": 5044,
-    "right": 412,
-    "bottom": 5140
+    "left": 4,
+    "top": 5204,
+    "right": 100,
+    "bottom": 5300
    },
    "px": 48
   },
   {
-   "index": 504,
+   "index": 512,
    "icon": "sketch-discard",
    "advance": 1.0,
    "planeBounds": {
@@ -9015,15 +9157,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 420,
-    "top": 5044,
-    "right": 516,
-    "bottom": 5140
+    "left": 108,
+    "top": 5204,
+    "right": 204,
+    "bottom": 5300
    },
    "px": 48
   },
   {
-   "index": 505,
+   "index": 513,
    "icon": "sketch-finish",
    "advance": 1.0,
    "planeBounds": {
@@ -9033,15 +9175,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 4,
-    "top": 5148,
-    "right": 100,
-    "bottom": 5244
+    "left": 212,
+    "top": 5204,
+    "right": 308,
+    "bottom": 5300
    },
    "px": 48
   },
   {
-   "index": 506,
+   "index": 514,
    "icon": "transform",
    "advance": 1.0,
    "planeBounds": {
@@ -9051,15 +9193,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 108,
-    "top": 5148,
-    "right": 204,
-    "bottom": 5244
+    "left": 316,
+    "top": 5204,
+    "right": 412,
+    "bottom": 5300
    },
    "px": 48
   },
   {
-   "index": 507,
+   "index": 515,
    "icon": "insert-figure",
    "advance": 1.0,
    "planeBounds": {
@@ -9069,15 +9211,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 212,
-    "top": 5148,
-    "right": 308,
-    "bottom": 5244
+    "left": 420,
+    "top": 5204,
+    "right": 516,
+    "bottom": 5300
    },
    "px": 48
   },
   {
-   "index": 508,
+   "index": 516,
    "icon": "add-prototype",
    "advance": 1.0,
    "planeBounds": {
@@ -9087,15 +9229,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 316,
-    "top": 5148,
-    "right": 412,
-    "bottom": 5244
+    "left": 4,
+    "top": 5308,
+    "right": 100,
+    "bottom": 5404
    },
    "px": 48
   },
   {
-   "index": 509,
+   "index": 517,
    "icon": "duplicate-prototype",
    "advance": 1.0,
    "planeBounds": {
@@ -9105,15 +9247,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 420,
-    "top": 5148,
-    "right": 516,
-    "bottom": 5244
+    "left": 108,
+    "top": 5308,
+    "right": 204,
+    "bottom": 5404
    },
    "px": 48
   },
   {
-   "index": 510,
+   "index": 518,
    "icon": "delete-prototype",
    "advance": 1.0,
    "planeBounds": {
@@ -9123,15 +9265,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 4,
-    "top": 5252,
-    "right": 100,
-    "bottom": 5348
+    "left": 212,
+    "top": 5308,
+    "right": 308,
+    "bottom": 5404
    },
    "px": 48
   },
   {
-   "index": 511,
+   "index": 519,
    "icon": "constrain",
    "advance": 1.0,
    "planeBounds": {
@@ -9141,15 +9283,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 108,
-    "top": 5252,
-    "right": 204,
-    "bottom": 5348
+    "left": 316,
+    "top": 5308,
+    "right": 412,
+    "bottom": 5404
    },
    "px": 48
   },
   {
-   "index": 512,
+   "index": 520,
    "icon": "space-settings",
    "advance": 1.0,
    "planeBounds": {
@@ -9159,15 +9301,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 212,
-    "top": 5252,
-    "right": 308,
-    "bottom": 5348
+    "left": 420,
+    "top": 5308,
+    "right": 516,
+    "bottom": 5404
    },
    "px": 48
   },
   {
-   "index": 513,
+   "index": 521,
    "icon": "space-canvas",
    "advance": 1.0,
    "planeBounds": {
@@ -9177,15 +9319,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 316,
-    "top": 5252,
-    "right": 412,
-    "bottom": 5348
+    "left": 4,
+    "top": 5412,
+    "right": 100,
+    "bottom": 5508
    },
    "px": 48
   },
   {
-   "index": 514,
+   "index": 522,
    "icon": "space-sketch",
    "advance": 1.0,
    "planeBounds": {
@@ -9195,15 +9337,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 420,
-    "top": 5252,
-    "right": 516,
-    "bottom": 5348
+    "left": 108,
+    "top": 5412,
+    "right": 204,
+    "bottom": 5508
    },
    "px": 48
   },
   {
-   "index": 515,
+   "index": 523,
    "icon": "space-sheet",
    "advance": 1.0,
    "planeBounds": {
@@ -9213,15 +9355,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 4,
-    "top": 5356,
-    "right": 100,
-    "bottom": 5452
+    "left": 212,
+    "top": 5412,
+    "right": 308,
+    "bottom": 5508
    },
    "px": 48
   },
   {
-   "index": 516,
+   "index": 524,
    "icon": "space-manufacture",
    "advance": 1.0,
    "planeBounds": {
@@ -9231,15 +9373,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 108,
-    "top": 5356,
-    "right": 204,
-    "bottom": 5452
+    "left": 316,
+    "top": 5412,
+    "right": 412,
+    "bottom": 5508
    },
    "px": 48
   },
   {
-   "index": 517,
+   "index": 525,
    "icon": "space-project",
    "advance": 1.0,
    "planeBounds": {
@@ -9249,15 +9391,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 212,
-    "top": 5356,
-    "right": 308,
-    "bottom": 5452
+    "left": 420,
+    "top": 5412,
+    "right": 516,
+    "bottom": 5508
    },
    "px": 48
   },
   {
-   "index": 518,
+   "index": 526,
    "icon": "space-flow",
    "advance": 1.0,
    "planeBounds": {
@@ -9267,15 +9409,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 316,
-    "top": 5356,
-    "right": 412,
-    "bottom": 5452
+    "left": 4,
+    "top": 5516,
+    "right": 100,
+    "bottom": 5612
    },
    "px": 48
   },
   {
-   "index": 519,
+   "index": 527,
    "icon": "new-flow",
    "advance": 1.0,
    "planeBounds": {
@@ -9285,15 +9427,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 420,
-    "top": 5356,
-    "right": 516,
-    "bottom": 5452
+    "left": 108,
+    "top": 5516,
+    "right": 204,
+    "bottom": 5612
    },
    "px": 48
   },
   {
-   "index": 520,
+   "index": 528,
    "icon": "flow-export",
    "advance": 1.0,
    "planeBounds": {
@@ -9303,15 +9445,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 4,
-    "top": 5460,
-    "right": 100,
-    "bottom": 5556
+    "left": 212,
+    "top": 5516,
+    "right": 308,
+    "bottom": 5612
    },
    "px": 48
   },
   {
-   "index": 521,
+   "index": 529,
    "icon": "flow-make-independent",
    "advance": 1.0,
    "planeBounds": {
@@ -9321,15 +9463,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 108,
-    "top": 5460,
-    "right": 204,
-    "bottom": 5556
+    "left": 316,
+    "top": 5516,
+    "right": 412,
+    "bottom": 5612
    },
    "px": 48
   },
   {
-   "index": 522,
+   "index": 530,
    "icon": "project-plane",
    "advance": 1.0,
    "planeBounds": {
@@ -9339,15 +9481,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 212,
-    "top": 5460,
-    "right": 308,
-    "bottom": 5556
+    "left": 420,
+    "top": 5516,
+    "right": 516,
+    "bottom": 5612
    },
    "px": 48
   },
   {
-   "index": 523,
+   "index": 531,
    "icon": "reference-plane",
    "advance": 1.0,
    "planeBounds": {
@@ -9357,15 +9499,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 316,
-    "top": 5460,
-    "right": 412,
-    "bottom": 5556
+    "left": 4,
+    "top": 5620,
+    "right": 100,
+    "bottom": 5716
    },
    "px": 48
   },
   {
-   "index": 524,
+   "index": 532,
    "icon": "tool-pad",
    "advance": 1.0,
    "planeBounds": {
@@ -9375,15 +9517,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 420,
-    "top": 5460,
-    "right": 516,
-    "bottom": 5556
+    "left": 108,
+    "top": 5620,
+    "right": 204,
+    "bottom": 5716
    },
    "px": 48
   },
   {
-   "index": 525,
+   "index": 533,
    "icon": "tool-pocket",
    "advance": 1.0,
    "planeBounds": {
@@ -9393,15 +9535,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 4,
-    "top": 5564,
-    "right": 100,
-    "bottom": 5660
+    "left": 212,
+    "top": 5620,
+    "right": 308,
+    "bottom": 5716
    },
    "px": 48
   },
   {
-   "index": 526,
+   "index": 534,
    "icon": "tool-pocket-through",
    "advance": 1.0,
    "planeBounds": {
@@ -9411,15 +9553,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 108,
-    "top": 5564,
-    "right": 204,
-    "bottom": 5660
+    "left": 316,
+    "top": 5620,
+    "right": 412,
+    "bottom": 5716
    },
    "px": 48
   },
   {
-   "index": 527,
+   "index": 535,
    "icon": "tool-fillet-edges",
    "advance": 1.0,
    "planeBounds": {
@@ -9429,15 +9571,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 212,
-    "top": 5564,
-    "right": 308,
-    "bottom": 5660
+    "left": 420,
+    "top": 5620,
+    "right": 516,
+    "bottom": 5716
    },
    "px": 48
   },
   {
-   "index": 528,
+   "index": 536,
    "icon": "tool-chamfer-edges",
    "advance": 1.0,
    "planeBounds": {
@@ -9447,15 +9589,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 316,
-    "top": 5564,
-    "right": 412,
-    "bottom": 5660
+    "left": 4,
+    "top": 5724,
+    "right": 100,
+    "bottom": 5820
    },
    "px": 48
   },
   {
-   "index": 529,
+   "index": 537,
    "icon": "cut-plane",
    "advance": 1.0,
    "planeBounds": {
@@ -9465,15 +9607,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 420,
-    "top": 5564,
-    "right": 516,
-    "bottom": 5660
+    "left": 108,
+    "top": 5724,
+    "right": 204,
+    "bottom": 5820
    },
    "px": 48
   },
   {
-   "index": 530,
+   "index": 538,
    "icon": "pane-browser",
    "advance": 1.0,
    "planeBounds": {
@@ -9483,15 +9625,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 4,
-    "top": 5668,
-    "right": 100,
-    "bottom": 5764
+    "left": 212,
+    "top": 5724,
+    "right": 308,
+    "bottom": 5820
    },
    "px": 48
   },
   {
-   "index": 531,
+   "index": 539,
    "icon": "pane-properties",
    "advance": 1.0,
    "planeBounds": {
@@ -9501,15 +9643,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 108,
-    "top": 5668,
-    "right": 204,
-    "bottom": 5764
+    "left": 316,
+    "top": 5724,
+    "right": 412,
+    "bottom": 5820
    },
    "px": 48
   },
   {
-   "index": 532,
+   "index": 540,
    "icon": "pane-expression-bar",
    "advance": 1.0,
    "planeBounds": {
@@ -9519,15 +9661,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 212,
-    "top": 5668,
-    "right": 308,
-    "bottom": 5764
+    "left": 420,
+    "top": 5724,
+    "right": 516,
+    "bottom": 5820
    },
    "px": 48
   },
   {
-   "index": 533,
+   "index": 541,
    "icon": "pane-log",
    "advance": 1.0,
    "planeBounds": {
@@ -9537,15 +9679,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 316,
-    "top": 5668,
-    "right": 412,
-    "bottom": 5764
+    "left": 4,
+    "top": 5828,
+    "right": 100,
+    "bottom": 5924
    },
    "px": 48
   },
   {
-   "index": 534,
+   "index": 542,
    "icon": "geo-point",
    "advance": 1.0,
    "planeBounds": {
@@ -9555,15 +9697,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 420,
-    "top": 5668,
-    "right": 516,
-    "bottom": 5764
+    "left": 108,
+    "top": 5828,
+    "right": 204,
+    "bottom": 5924
    },
    "px": 48
   },
   {
-   "index": 535,
+   "index": 543,
    "icon": "geo-segment",
    "advance": 1.0,
    "planeBounds": {
@@ -9573,15 +9715,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 4,
-    "top": 5772,
-    "right": 100,
-    "bottom": 5868
+    "left": 212,
+    "top": 5828,
+    "right": 308,
+    "bottom": 5924
    },
    "px": 48
   },
   {
-   "index": 536,
+   "index": 544,
    "icon": "geo-circle",
    "advance": 1.0,
    "planeBounds": {
@@ -9591,15 +9733,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 108,
-    "top": 5772,
-    "right": 204,
-    "bottom": 5868
+    "left": 316,
+    "top": 5828,
+    "right": 412,
+    "bottom": 5924
    },
    "px": 48
   },
   {
-   "index": 537,
+   "index": 545,
    "icon": "geo-arc",
    "advance": 1.0,
    "planeBounds": {
@@ -9609,15 +9751,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 212,
-    "top": 5772,
-    "right": 308,
-    "bottom": 5868
+    "left": 420,
+    "top": 5828,
+    "right": 516,
+    "bottom": 5924
    },
    "px": 48
   },
   {
-   "index": 538,
+   "index": 546,
    "icon": "geo-bezier",
    "advance": 1.0,
    "planeBounds": {
@@ -9627,15 +9769,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 316,
-    "top": 5772,
-    "right": 412,
-    "bottom": 5868
+    "left": 4,
+    "top": 5932,
+    "right": 100,
+    "bottom": 6028
    },
    "px": 48
   },
   {
-   "index": 539,
+   "index": 547,
    "icon": "geo-line",
    "advance": 1.0,
    "planeBounds": {
@@ -9645,15 +9787,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 420,
-    "top": 5772,
-    "right": 516,
-    "bottom": 5868
+    "left": 108,
+    "top": 5932,
+    "right": 204,
+    "bottom": 6028
    },
    "px": 48
   },
   {
-   "index": 540,
+   "index": 548,
    "icon": "geo-ray",
    "advance": 1.0,
    "planeBounds": {
@@ -9663,15 +9805,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 4,
-    "top": 5876,
-    "right": 100,
-    "bottom": 5972
+    "left": 212,
+    "top": 5932,
+    "right": 308,
+    "bottom": 6028
    },
    "px": 48
   },
   {
-   "index": 541,
+   "index": 549,
    "icon": "geo-edge",
    "advance": 1.0,
    "planeBounds": {
@@ -9681,15 +9823,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 108,
-    "top": 5876,
-    "right": 204,
-    "bottom": 5972
+    "left": 316,
+    "top": 5932,
+    "right": 412,
+    "bottom": 6028
    },
    "px": 48
   },
   {
-   "index": 542,
+   "index": 550,
    "icon": "con-coincident",
    "advance": 1.0,
    "planeBounds": {
@@ -9699,15 +9841,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 212,
-    "top": 5876,
-    "right": 308,
-    "bottom": 5972
+    "left": 420,
+    "top": 5932,
+    "right": 516,
+    "bottom": 6028
    },
    "px": 48
   },
   {
-   "index": 543,
+   "index": 551,
    "icon": "con-horizontal",
    "advance": 1.0,
    "planeBounds": {
@@ -9717,15 +9859,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 316,
-    "top": 5876,
-    "right": 412,
-    "bottom": 5972
+    "left": 4,
+    "top": 6036,
+    "right": 100,
+    "bottom": 6132
    },
    "px": 48
   },
   {
-   "index": 544,
+   "index": 552,
    "icon": "con-vertical",
    "advance": 1.0,
    "planeBounds": {
@@ -9735,15 +9877,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 420,
-    "top": 5876,
-    "right": 516,
-    "bottom": 5972
+    "left": 108,
+    "top": 6036,
+    "right": 204,
+    "bottom": 6132
    },
    "px": 48
   },
   {
-   "index": 545,
+   "index": 553,
    "icon": "con-on-object",
    "advance": 1.0,
    "planeBounds": {
@@ -9753,15 +9895,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 4,
-    "top": 5980,
-    "right": 100,
-    "bottom": 6076
+    "left": 212,
+    "top": 6036,
+    "right": 308,
+    "bottom": 6132
    },
    "px": 48
   },
   {
-   "index": 546,
+   "index": 554,
    "icon": "con-locked",
    "advance": 1.0,
    "planeBounds": {
@@ -9771,15 +9913,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 108,
-    "top": 5980,
-    "right": 204,
-    "bottom": 6076
+    "left": 316,
+    "top": 6036,
+    "right": 412,
+    "bottom": 6132
    },
    "px": 48
   },
   {
-   "index": 547,
+   "index": 555,
    "icon": "con-distance",
    "advance": 1.0,
    "planeBounds": {
@@ -9789,15 +9931,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 212,
-    "top": 5980,
-    "right": 308,
-    "bottom": 6076
+    "left": 420,
+    "top": 6036,
+    "right": 516,
+    "bottom": 6132
    },
    "px": 48
   },
   {
-   "index": 548,
+   "index": 556,
    "icon": "con-distance-x",
    "advance": 1.0,
    "planeBounds": {
@@ -9807,15 +9949,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 316,
-    "top": 5980,
-    "right": 412,
-    "bottom": 6076
+    "left": 4,
+    "top": 6140,
+    "right": 100,
+    "bottom": 6236
    },
    "px": 48
   },
   {
-   "index": 549,
+   "index": 557,
    "icon": "con-distance-y",
    "advance": 1.0,
    "planeBounds": {
@@ -9825,15 +9967,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 420,
-    "top": 5980,
-    "right": 516,
-    "bottom": 6076
+    "left": 108,
+    "top": 6140,
+    "right": 204,
+    "bottom": 6236
    },
    "px": 48
   },
   {
-   "index": 550,
+   "index": 558,
    "icon": "con-line-distance",
    "advance": 1.0,
    "planeBounds": {
@@ -9843,15 +9985,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 4,
-    "top": 6084,
-    "right": 100,
-    "bottom": 6180
+    "left": 212,
+    "top": 6140,
+    "right": 308,
+    "bottom": 6236
    },
    "px": 48
   },
   {
-   "index": 551,
+   "index": 559,
    "icon": "con-radius",
    "advance": 1.0,
    "planeBounds": {
@@ -9861,15 +10003,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 108,
-    "top": 6084,
-    "right": 204,
-    "bottom": 6180
+    "left": 316,
+    "top": 6140,
+    "right": 412,
+    "bottom": 6236
    },
    "px": 48
   },
   {
-   "index": 552,
+   "index": 560,
    "icon": "con-diameter",
    "advance": 1.0,
    "planeBounds": {
@@ -9879,15 +10021,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 212,
-    "top": 6084,
-    "right": 308,
-    "bottom": 6180
+    "left": 420,
+    "top": 6140,
+    "right": 516,
+    "bottom": 6236
    },
    "px": 48
   },
   {
-   "index": 553,
+   "index": 561,
    "icon": "con-angle",
    "advance": 1.0,
    "planeBounds": {
@@ -9897,15 +10039,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 316,
-    "top": 6084,
-    "right": 412,
-    "bottom": 6180
+    "left": 4,
+    "top": 6244,
+    "right": 100,
+    "bottom": 6340
    },
    "px": 48
   },
   {
-   "index": 554,
+   "index": 562,
    "icon": "con-parallel",
    "advance": 1.0,
    "planeBounds": {
@@ -9915,15 +10057,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 420,
-    "top": 6084,
-    "right": 516,
-    "bottom": 6180
+    "left": 108,
+    "top": 6244,
+    "right": 204,
+    "bottom": 6340
    },
    "px": 48
   },
   {
-   "index": 555,
+   "index": 563,
    "icon": "con-perpendicular",
    "advance": 1.0,
    "planeBounds": {
@@ -9933,15 +10075,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 4,
-    "top": 6188,
-    "right": 100,
-    "bottom": 6284
+    "left": 212,
+    "top": 6244,
+    "right": 308,
+    "bottom": 6340
    },
    "px": 48
   },
   {
-   "index": 556,
+   "index": 564,
    "icon": "con-tangent",
    "advance": 1.0,
    "planeBounds": {
@@ -9951,15 +10093,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 108,
-    "top": 6188,
-    "right": 204,
-    "bottom": 6284
+    "left": 316,
+    "top": 6244,
+    "right": 412,
+    "bottom": 6340
    },
    "px": 48
   },
   {
-   "index": 557,
+   "index": 565,
    "icon": "con-equal",
    "advance": 1.0,
    "planeBounds": {
@@ -9969,15 +10111,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 212,
-    "top": 6188,
-    "right": 308,
-    "bottom": 6284
+    "left": 420,
+    "top": 6244,
+    "right": 516,
+    "bottom": 6340
    },
    "px": 48
   },
   {
-   "index": 558,
+   "index": 566,
    "icon": "con-equal-distance",
    "advance": 1.0,
    "planeBounds": {
@@ -9987,15 +10129,15 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 316,
-    "top": 6188,
-    "right": 412,
-    "bottom": 6284
+    "left": 4,
+    "top": 6348,
+    "right": 100,
+    "bottom": 6444
    },
    "px": 48
   },
   {
-   "index": 559,
+   "index": 567,
    "icon": "con-symmetric",
    "advance": 1.0,
    "planeBounds": {
@@ -10005,10 +10147,10 @@
     "bottom": 1.0
    },
    "atlasBounds": {
-    "left": 420,
-    "top": 6188,
-    "right": 516,
-    "bottom": 6284
+    "left": 108,
+    "top": 6348,
+    "right": 204,
+    "bottom": 6444
    },
    "px": 48
   }

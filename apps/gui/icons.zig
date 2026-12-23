@@ -170,6 +170,8 @@ pub const GIcon = enum {
     tool_chamfer,
     tool_trim,
     tool_extend,
+    tool_mirror,
+    tool_radial,
     tool_ellipse_centre,
     tool_ellipse_axis,
     tool_ellipse_arc,

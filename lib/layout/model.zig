@@ -2691,6 +2691,11 @@ pub const SketchEdit = union(enum) {
     /// A curve's end nearer `at` run on to the next curve it meets
     /// (`sketch_.trim.extend`). Returns the curve.
     extend: struct { g: u32, at: geom.Point },
+    /// Geometry `gs` copied by symmetry (`sketch_.symmetry.add`): reflected
+    /// across `line` (or, about a centre, the axis at `angle`, radians),
+    /// turned `copies` times about `centre` (or a construction point made
+    /// at `at`), or both, the copies linked. Returns one of them.
+    symmetry: struct { gs: []const u32, line: ?u32 = null, centre: ?sketch_.PointRef = null, at: ?geom.Point = null, angle: f64 = 0, copies: u32 = 1, mirrored: bool = false },
     /// A library object's parameter applied (`sketch_.library.apply`): its
     /// geometry changed to measure `value` (mm, or radians) for one solve,
     /// nothing held after.
@@ -13125,6 +13130,15 @@ pub const Model = struct {
     /// new geometry's or constraint's ID, where the edit makes one (else 0).
     pub fn editSketch(m: *Model, index: usize, edit: SketchEdit) Error!u32 {
         const sk = &(try m.sketchAt(index)).sketch;
+        // A symmetry's new copies take their originals' strokes.
+        const before = sk.geometry.items.len;
+        const out = try m.editSketchOnly(index, edit);
+        for (sk.symmetries.items) |y| if (!y.removed) for (y.images.items) |im| if (im.g >= before) try m.inkAlso(index, im.of, im.g);
+        return out;
+    }
+
+    fn editSketchOnly(m: *Model, index: usize, edit: SketchEdit) Error!u32 {
+        const sk = &(try m.sketchAt(index)).sketch;
         const sid = m.sketches.items[index].id;
         m.sketches.items[index].version +%= 1;
         defer for (m.panels.items, 0..) |pn, pi| if (refId(pn.sketch) == sid) {
@@ -13146,14 +13160,16 @@ pub const Model = struct {
                 const obj = sk.groups.get(e.object) catch return error.BadSize;
                 for (m.panels.items) |pn| for (pn.grids.items) |g| m.gridCounts(g, sid, e.object, obj);
                 for (m.spaces.items) |sp| for (sp.grids.items) |g| m.gridCounts(g, sid, e.object, obj);
-                            _ = try sk.solve(gpa);
+                try syncCopies(sk, al);
+                _ = try sk.solve(gpa);
                 m.revision += 1;
                 return 0;
             },
             .trim => |e| {
                 const made = sketch_.trim.trim(sk, al, e.g, e.at) catch |err| return trimError(err);
                 // Both halves of a curve cut in two keep its strokes.
-                if (made.second) |g2| try m.inkAlso(index, e.g, g2);
+                if (made.second) |g2| try m.inkAlso(index, sketch_.symmetry.originalAt(sk, e.g, e.at).g, g2);
+                try syncCopies(sk, al);
                 _ = try sk.solve(gpa);
                 m.revision += 1;
                 return made.geom orelse e.g;
@@ -13327,6 +13343,15 @@ pub const Model = struct {
             },
             .trim => |e| out = (sketch_.trim.trim(sk, al, e.g, e.at) catch |err| return trimError(err)).geom orelse e.g,
             .extend => |e| out = (sketch_.trim.extend(sk, al, e.g, e.at) catch |err| return trimError(err)).geom orelse e.g,
+            .symmetry => |e| {
+                var centre = e.centre;
+                if (e.at) |p| centre = .{ .geom = try sk.addPoint(al, p, true), .role = .point };
+                const obj = sketch_.symmetry.add(sk, al, e.gs, .{ .centre = centre, .line = e.line, .angle = e.angle, .copies = e.copies, .mirrored = e.mirrored }) catch |err| return switch (err) {
+                    error.NothingToCopy => error.NoSuchItem,
+                    else => |x| compositeError(x),
+                };
+                out = (sk.groups.get(obj) catch return error.BadSize).geometry.items[0];
+            },
             .param_apply => |e| sketch_.library.apply(sk, al, gpa, e.object, e.param, e.value) catch |err| return libraryError(err),
             .explode => |id| sketch_.library.explode(sk, al, id) catch |err| return libraryError(err),
             .object_transform => |e| sketch_.library.setTransform(sk, al, gpa, e.object, e.xf) catch |err| return libraryError(err),
@@ -13373,17 +13398,21 @@ pub const Model = struct {
             },
             .drag => |e| {
                 _ = try sk.drag(al, gpa, e.p, e.to);
+                try syncCopies(sk, al);
                 return 0;
             },
             .drag_segment => |e| {
                 _ = try sk.dragSegment(al, gpa, e.g, e.by);
+                try syncCopies(sk, al);
                 return 0;
             },
             .drag_geoms => |e| {
                 _ = try sk.dragGeoms(al, gpa, e.gs, e.by);
+                try syncCopies(sk, al);
                 return 0;
             },
         }
+        try syncCopies(sk, al);
         _ = try sk.solve(gpa);
         return out;
     }
@@ -20299,6 +20328,12 @@ fn trimError(err: sketch_.trim.Error) Model.Error {
         error.NotSiblings, error.Sealed, error.NameTaken => error.BadValue,
         else => |e| e,
     };
+}
+
+/// A sketch's symmetries' copies follow what an edit did to their
+/// originals.
+fn syncCopies(sk: *sketch_.Sketch, al: Allocator) Model.Error!void {
+    sketch_.symmetry.sync(sk, al) catch |err| return compositeError(err);
 }
 
 fn compositeError(err: sketch_.composite.Error) Model.Error {
