@@ -356,6 +356,7 @@ pub fn build(b: *std.Build) void {
             },
         }),
     });
+    if (wamrModule(b, target, optimize, dep_optimize)) |wamr| cli.root_module.addImport("graven_formulas", formulasModule(b, wamr, target, optimize));
     cli.root_module.addAnonymousImport("ext_icon_rules", .{ .root_source_file = b.path("apps/gui/ext_icon_rules.zig") });
     cli.root_module.addAnonymousImport("ext_package", .{ .root_source_file = b.path("apps/gui/ext_package.zig") });
     b.installArtifact(cli);
@@ -705,6 +706,7 @@ fn addOcctBridge(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
     fab_mod.addImport("occt_fab", fab);
     fab_mod.addImport("graven_layout", mods.layout);
     fab_mod.addImport("graven_fonts_folders", mods.folders);
+    if (wamrModule(b, target, optimize, .ReleaseFast)) |wamr| fab_mod.addImport("graven_formulas", formulasModule(b, wamr, target, optimize));
     const fab_exe = b.addExecutable(.{ .name = "graven-fab", .root_module = fab_mod });
     const install_fab = b.addInstallArtifact(fab_exe, .{});
     fab_step.dependOn(&install_fab.step);
@@ -774,6 +776,12 @@ fn wamrModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     };
     for (incs) |i| m.addIncludePath(wamr_dep.path(i));
     m.addIncludePath(wamr_dep.path(b.fmt("core/shared/platform/{s}", .{plat})));
+    if (t.os.tag == .macos) {
+        // Included there, never used; not among the macOS headers Zig has.
+        const missing = b.addWriteFiles();
+        _ = missing.add("sys/timeb.h", "");
+        m.addIncludePath(missing.getDirectory());
+    }
     const defs = [_][2][]const u8{
         .{ "BH_MALLOC", "wasm_runtime_malloc" }, .{ "BH_FREE", "wasm_runtime_free" },
         .{ "WASM_ENABLE_INTERP", "1" },          .{ "WASM_ENABLE_FAST_INTERP", "0" },
@@ -971,15 +979,29 @@ fn castleWamr(b: *std.Build, wamr: *std.Build.Module, target: std.Build.Resolved
     });
 }
 
+/// Formulas as Wasm in a program (apps/formulas.zig).
+fn formulasModule(b: *std.Build, wamr: *std.Build.Module, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path("apps/formulas.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "wamr", .module = wamr },
+            .{ .name = "graven_castle", .module = b.modules.get("graven_castle").? },
+            .{ .name = "graven_castle_wamr", .module = castleWamr(b, wamr, target, optimize) },
+            .{ .name = "graven_layout", .module = b.modules.get("graven_layout").? },
+            .{ .name = "graven_platform", .module = b.modules.get("graven_platform").? },
+        },
+    });
+}
+
 /// The GUI's Wasm widgets (apps/gui/wasm_widgets.zig): WAMR, and the
 /// sample module built for wasm32-freestanding and embedded. Null while
 /// WAMR's packages are being fetched.
 fn addWasmWidgets(b: *std.Build, gui: *std.Build.Module, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, dep_optimize: std.builtin.OptimizeMode, zparades_occt: *std.Build.Module, topo: *std.Build.Module) ?void {
     const wamr = wamrModule(b, target, optimize, dep_optimize) orelse return null;
     gui.addImport("wamr", wamr);
-    // Sheets' number formulas as Wasm.
-    gui.addImport("graven_castle", b.modules.get("graven_castle").?);
-    gui.addImport("graven_castle_wamr", castleWamr(b, wamr, target, optimize));
+    gui.addImport("graven_formulas", formulasModule(b, wamr, target, optimize));
     // Geometry for extensions (bridge/occt/wasm_geom.zig), over the GUI's
     // OCCT side of the topology library.
     gui.addImport("wasm_geom", b.createModule(.{

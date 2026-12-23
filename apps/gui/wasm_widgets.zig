@@ -29,8 +29,7 @@
 const std = @import("std");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
-const castle = @import("graven_castle");
-const castle_wamr = @import("graven_castle_wamr");
+const formulas = @import("graven_formulas");
 const c = @import("wamr");
 const platform = @import("graven_platform");
 pub const wasm_geom = @import("wasm_geom");
@@ -724,20 +723,11 @@ var app_natives = [_]c.NativeSymbol{
     sym("import_sheet", aImportSheet, "(iiiiii)i"),
 };
 
-/// Sheets' formulas compiled by Castle (lib/castle) and run by the
-/// same WAMR, on the thread calling this (the window's).
-/// GRAVEN_CASTLE=0: every formula by zliveval, to compare.
+/// Formulas run as Wasm by the same WAMR (`apps/formulas.zig`), on the
+/// thread calling this (the window's).
 pub fn compileFormulas() void {
-    if (platform.env("GRAVEN_CASTLE")) |v| if (std.mem.eql(u8, v, "0")) return;
-    const compiled = layout.model.sheet_react_.compiled_;
-    if (compiled.library != null) return;
-    formula_runner = .init(started);
-    formulas = castle.Library.init(std.heap.page_allocator, formula_runner.engine()) catch return;
-    compiled.library = &formulas;
+    formulas.compile(started);
 }
-
-var formula_runner: castle_wamr.Runner = undefined;
-var formulas: castle.Library = undefined;
 
 fn started() bool {
     if (!runtime_started) startRuntime();
@@ -749,10 +739,7 @@ fn startRuntime() void {
     runtime_started = true;
     var args = std.mem.zeroes(c.RuntimeInitArgs);
     args.mem_alloc_type = c.Alloc_With_System_Allocator;
-    // Fast JIT where WAMR has it (x86-64), else its classic interpreter.
-    // GRAVEN_WASM_MODE=interp: the interpreter, to compare.
-    const want_interp = if (platform.env("GRAVEN_WASM_MODE")) |v| std.mem.eql(u8, v, "interp") else false;
-    mode = if (!want_interp and c.wasm_runtime_is_running_mode_supported(c.Mode_Fast_JIT)) c.Mode_Fast_JIT else c.Mode_Interp;
+    mode = formulas.wasmMode();
     args.running_mode = mode;
     if (!c.wasm_runtime_full_init(&args)) {
         runtime_failed = "WAMR did not start";

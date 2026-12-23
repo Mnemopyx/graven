@@ -4,6 +4,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const platform = @import("graven_platform");
+const formulas = @import("graven_formulas");
 const layout = @import("graven_layout");
 const fontsearch = @import("graven_fontsearch");
 const richtext = @import("graven_richtext");
@@ -98,6 +99,7 @@ const usage =
 ;
 
 pub fn main(init: std.process.Init) !void {
+    formulas.compile(null);
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     if (args.len == 2 and std.mem.eql(u8, args[1], "mcp")) return mcp.serve(init, reviewDocument);
     if (args.len == 3 and std.mem.eql(u8, args[1], "contrast")) {

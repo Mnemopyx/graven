@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const layout = @import("graven_layout");
+const formulas = @import("graven_formulas");
 const folders = @import("graven_fonts_folders");
 const occt = @import("zparades_occt");
 const fab = @import("occt_fab");
@@ -26,6 +27,7 @@ const usage =
 var check_solids = false;
 
 pub fn main(init: std.process.Init) !void {
+    formulas.compile(null);
     const args: []const [:0]const u8 = try init.minimal.args.toSlice(init.arena.allocator());
     var font: ?[]const u8 = null;
     var panel: ?[]const u8 = null;
