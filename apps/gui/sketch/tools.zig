@@ -45,13 +45,13 @@ const sketch_ink = @import("ink.zig");
 const canvas_transform = @import("../canvas/transform.zig");
 const figure_tol = layout.model.figure_tolerance;
 
-pub const SkTool = enum { none, point, segment, polyline, bezier, arc_centre, arc_3pt, arc_tangent, ellipse_arc, circle, circle_2pt, circle_3pt, circle_tangent, ellipse_centre, ellipse_axis, line, ray, polar_grid, rect_array, polygon, tessellate, dial, rect_corners, rect_centre, round_rect_centre, round_rect_corners, slot, arc_slot, arc_slot_flat, fillet, chamfer, trim, extend, mirror, radial };
+pub const SkTool = enum { none, point, segment, polyline, bezier, arc_centre, arc_3pt, arc_tangent, ellipse_arc, circle, circle_2pt, circle_3pt, circle_tangent, ellipse_centre, ellipse_axis, line, ray, polar_grid, rect_array, polygon, tessellate, dial, rect_corners, rect_centre, round_rect_centre, round_rect_corners, slot, arc_slot, arc_slot_flat, fillet, chamfer, trim, extend, mirror, radial, offset };
 
 /// The geometry buttons, in order, and each one's sub-options (its tools),
 /// the first its default. A button remembers the sub-option last used.
 pub const SkGeo = enum { point, line, polyline, arc, circle, polygon, array, tessellate, dial, round_rect, slot, fillet, modify, copy };
 
-pub const sk_geo_tools = [_][]const SkTool{ &.{.point}, &.{ .segment, .ray, .line }, &.{ .polyline, .bezier }, &.{ .arc_centre, .arc_3pt, .arc_tangent, .ellipse_arc }, &.{ .circle, .circle_2pt, .circle_3pt, .circle_tangent, .ellipse_centre, .ellipse_axis }, &.{.polygon}, &.{ .polar_grid, .rect_array }, &.{.tessellate}, &.{.dial}, &.{ .rect_corners, .rect_centre, .round_rect_centre, .round_rect_corners }, &.{ .slot, .arc_slot, .arc_slot_flat }, &.{ .fillet, .chamfer }, &.{ .trim, .extend }, &.{ .mirror, .radial } };
+pub const sk_geo_tools = [_][]const SkTool{ &.{.point}, &.{ .segment, .ray, .line }, &.{ .polyline, .bezier }, &.{ .arc_centre, .arc_3pt, .arc_tangent, .ellipse_arc }, &.{ .circle, .circle_2pt, .circle_3pt, .circle_tangent, .ellipse_centre, .ellipse_axis }, &.{.polygon}, &.{ .polar_grid, .rect_array }, &.{.tessellate}, &.{.dial}, &.{ .rect_corners, .rect_centre, .round_rect_centre, .round_rect_corners }, &.{ .slot, .arc_slot, .arc_slot_flat }, &.{ .fillet, .chamfer }, &.{ .trim, .extend }, &.{ .mirror, .radial, .offset } };
 
 pub var sk_geo_last = [_]SkTool{ .point, .segment, .polyline, .arc_centre, .circle, .polygon, .polar_grid, .tessellate, .dial, .rect_corners, .slot, .fillet, .trim, .mirror };
 
@@ -107,6 +107,7 @@ pub fn skToolIcon(t: SkTool) icons.GIcon {
         .extend => .tool_extend,
         .mirror => .tool_mirror,
         .radial => .tool_radial,
+        .offset => .tool_offset,
         else => .geo_point,
     };
 }

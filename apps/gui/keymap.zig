@@ -1036,8 +1036,8 @@ const geometry_sequences = blk: {
         .{ .key = "f", .palette = 11, .tools = &.{ .fillet, .chamfer } },
         // Changing curves already drawn: G E, then 1 trim, 2 extend.
         .{ .key = "e", .palette = 12, .tools = &.{ .trim, .extend } },
-        // Linked copies ("images"): G I, then 1 mirror, 2 radial.
-        .{ .key = "i", .palette = 13, .tools = &.{ .mirror, .radial } },
+        // Linked copies ("images"): G I, then 1 mirror, 2 radial, 3 offset.
+        .{ .key = "i", .palette = 13, .tools = &.{ .mirror, .radial, .offset } },
     };
     var out: []const B = &.{};
     for (groups) |g| {
@@ -1053,6 +1053,7 @@ const geometry_sequences = blk: {
         .{ .mode = "sketch", .chord = "g e e", .action = "sketch.tool.*", .arg = @backingInt(SkTool.extend) },
         .{ .mode = "sketch", .chord = "g i m", .action = "sketch.tool.*", .arg = @backingInt(SkTool.mirror) },
         .{ .mode = "sketch", .chord = "g i r", .action = "sketch.tool.*", .arg = @backingInt(SkTool.radial) },
+        .{ .mode = "sketch", .chord = "g i o", .action = "sketch.tool.*", .arg = @backingInt(SkTool.offset) },
         .{ .mode = "sketch", .chord = "g p three", .action = "polygon.triangle", .arg = 3 },
         .{ .mode = "sketch", .chord = "g p four", .action = "polygon.square", .arg = 4 },
         .{ .mode = "sketch", .chord = "g p five", .action = "polygon.pentagon", .arg = 5 },

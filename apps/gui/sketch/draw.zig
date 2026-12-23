@@ -494,9 +494,10 @@ fn drawPlacing(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f32) vo
     const to: ?geom.Point = if (sketch_drag.skDragMoving() != null) sketch_drag.skDragTo() else if (sketch_tools.sk_tool != .none) sketch_place.skClickPoint() else null;
     if (sketch_tools.sk_tool == .trim or sketch_tools.sk_tool == .extend) sketch_make.skCutPreview(area, it, px);
     const copying = sketch_tools.sk_tool == .mirror or sketch_tools.sk_tool == .radial;
+    if (sketch_tools.sk_tool == .offset) if (to) |p| sketch_make.skOffsetPreview(area, it, p, px);
     if (copying) if (to) |p| sketch_make.skCopyPreview(area, it, p, px);
     if (sketch_tools.sk_tool != .none and doc.sk_nclicks > 0) if (to) |p| {
-        if (!copying) sketch_make.skToolPreview(area, it, p, px);
+        if (!copying and sketch_tools.sk_tool != .offset) sketch_make.skToolPreview(area, it, p, px);
         for (doc.sk_clicks[0..doc.sk_nclicks]) |c| construction_style.point(sketch_session.skPx(area, it, c), app.colors.construction, 5);
     };
     if (to) |p| if (sketch_pick.sk_pointer) |raw| if (doc.sk_lock == null and sketch_pick.skDist(raw, p) * doc.state.view.ppm > 0.5)
@@ -540,7 +541,7 @@ fn drawReadout(area: dvui.Rect.Physical, it: sketch_session.SkPlace, to: geom.Po
             else => {},
         }
     } else if (sketch_tools.sk_tool != .none and doc.sk_nclicks > 0) {
-        d = sketch_pick.skDist(doc.sk_clicks[doc.sk_nclicks - 1], to);
+        d = if (sketch_tools.sk_tool == .offset) @abs(sketch_make.skOffsetDistance(it, to) orelse 0) else sketch_pick.skDist(doc.sk_clicks[doc.sk_nclicks - 1], to);
     }
     const k = app.lenPerMm();
     // A rectangle under way: its width and height.

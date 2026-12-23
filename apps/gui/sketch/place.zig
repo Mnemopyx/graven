@@ -479,6 +479,12 @@ pub fn skStepFromPrev() bool {
     };
 }
 
+/// The distance typed for the parallel being placed, mm.
+pub fn skTypedDistance() ?f64 {
+    if (sk_step_of.tool != sketch_tools.sk_tool or sk_step_of.n != doc.sk_nclicks) return null;
+    return sk_step_typed[2];
+}
+
 /// Whether the step being placed is a rectangle's or a round-rect's far
 /// corner: its values are the width and height, not a length and angle.
 pub fn skStepBoxed() bool {
@@ -501,6 +507,10 @@ pub fn skBoxedTimes() f64 {
 pub fn skTypingOrder(buf: *[4]u2) []const u2 {
     switch (skBox()) {
         .drawing => {
+            if (sketch_tools.sk_tool == .offset and doc.sk_nclicks == 1) {
+                buf[0] = 2;
+                return buf[0..1];
+            }
             if (skStepFromPrev() or skStepBoxed()) {
                 buf.* = .{ 2, 3, 0, 1 };
                 return buf[0..4];

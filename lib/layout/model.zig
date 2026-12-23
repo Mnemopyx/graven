@@ -2696,6 +2696,9 @@ pub const SketchEdit = union(enum) {
     /// turned `copies` times about `centre` (or a construction point made
     /// at `at`), or both, the copies linked. Returns one of them.
     symmetry: struct { gs: []const u32, line: ?u32 = null, centre: ?sketch_.PointRef = null, at: ?geom.Point = null, angle: f64 = 0, copies: u32 = 1, mirrored: bool = false },
+    /// Run `path` given parallels `distance` mm to its left
+    /// (`sketch_.offset.add`), linked. Returns one of them.
+    offset: struct { path: []const sketch_.offset.Step, distance: f64 },
     /// A library object's parameter applied (`sketch_.library.apply`): its
     /// geometry changed to measure `value` (mm, or radians) for one solve,
     /// nothing held after.
@@ -13130,10 +13133,12 @@ pub const Model = struct {
     /// new geometry's or constraint's ID, where the edit makes one (else 0).
     pub fn editSketch(m: *Model, index: usize, edit: SketchEdit) Error!u32 {
         const sk = &(try m.sketchAt(index)).sketch;
-        // A symmetry's new copies take their originals' strokes.
+        // A symmetry's new copies, and an offset's new parallels, take
+        // their originals' strokes.
         const before = sk.geometry.items.len;
         const out = try m.editSketchOnly(index, edit);
         for (sk.symmetries.items) |y| if (!y.removed) for (y.images.items) |im| if (im.g >= before) try m.inkAlso(index, im.of, im.g);
+        for (sk.offsets.items) |y| if (!y.removed) for (y.members.items) |x| if (x.g >= before) try m.inkAlso(index, x.of, x.g);
         return out;
     }
 
@@ -13262,7 +13267,12 @@ pub const Model = struct {
                 const obj = sketch_.composite.addPolygon(sk, al, e.c, e.corner, e.sides, e.construction) catch |err| return compositeError(err);
                 out = (sk.groups.get(obj) catch return error.BadSize).geometry.items[1];
             },
-            .object_prop => return error.WrongKind,
+            // An offset's distance has nothing in the model to follow it.
+            .object_prop => |e| {
+                if (sketch_.offset.ofGroup(sk, e.object) == null) return error.WrongKind;
+                var remap: sketch_.composite.Remap = .{};
+                sketch_.composite.setProp(sk, al, e.object, e.name, e.value, &remap) catch |err| return compositeError(err);
+            },
             .round_rect => |e| {
                 const obj = sketch_.library.addRoundRect(sk, al, e.variant, e.b, e.r, e.construction) catch |err| return libraryError(err);
                 out = (sk.groups.get(obj) catch return error.BadSize).geometry.items[0];
@@ -13348,6 +13358,14 @@ pub const Model = struct {
                 if (e.at) |p| centre = .{ .geom = try sk.addPoint(al, p, true), .role = .point };
                 const obj = sketch_.symmetry.add(sk, al, e.gs, .{ .centre = centre, .line = e.line, .angle = e.angle, .copies = e.copies, .mirrored = e.mirrored }) catch |err| return switch (err) {
                     error.NothingToCopy => error.NoSuchItem,
+                    else => |x| compositeError(x),
+                };
+                out = (sk.groups.get(obj) catch return error.BadSize).geometry.items[0];
+            },
+            .offset => |e| {
+                const obj = sketch_.offset.add(sk, al, e.path, e.distance) catch |err| return switch (err) {
+                    error.TooFar => error.BadSize,
+                    error.NotACurve => error.BadJoin,
                     else => |x| compositeError(x),
                 };
                 out = (sk.groups.get(obj) catch return error.BadSize).geometry.items[0];

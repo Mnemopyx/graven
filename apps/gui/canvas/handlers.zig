@@ -657,11 +657,19 @@ const handlers_objects = [_]app.ButtonHandler{
             canvas_insets.placeInset(app.contextSpace(), @intCast(arg));
         }
     }.f),
+    app.handler("object.other-side", struct {
+        fn run(_: i32) void {
+            const it = sketch_session.skItem() orelse return;
+            const obj = app.skSelectedObject(it) orelse return;
+            if (sketch_session.skEdit(.{ .object_prop = .{ .object = obj, .name = "side", .value = 0 } }) == null) app.tell("Too far for that side: a line or arc would vanish. ");
+        }
+    }.run),
     app.handler("object.explode", struct {
         fn f(_: i32) void {
             const it = sketch_session.skItem() orelse return;
             const obj = app.skSelectedObject(it) orelse return;
-            if (!skl.library.isObject(it.sketch, obj)) return;
+            // A library object, a symmetry's copies or an offset's parallels.
+            if (!skl.library.isObject(it.sketch, obj) and skl.symmetry.ofGroup(it.sketch, obj) == null and skl.offset.ofGroup(it.sketch, obj) == null) return;
             doc.sk_sel.clearRetainingCapacity();
             if (sketch_session.skEdit(.{ .explode = obj }) != null) app.tell("Exploded: its geometry and constraints are ordinary now, as they were. ");
         }

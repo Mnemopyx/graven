@@ -391,6 +391,14 @@ def tool_radial():
     return out + hot(cx, cy)
 
 
+def tool_offset():
+    """Offset: an outline already there, and its parallel round it, by
+    where it goes (clicked: hot)."""
+    outer = [(2.5, 2), (21.5, 2), (21.5, 18), (2.5, 18)]
+    inner = [(7, 6.5), (17, 6.5), (17, 13.5), (7, 13.5)]
+    return closed_fill(outer) + existing(polyline(inner + inner[:1])) + hot(21.5, 10)
+
+
 def tool_extend():
     """Extend: a line's end (clicked: hot) run on, dashed, to the next
     line."""
@@ -1234,6 +1242,7 @@ ICONS = {
     "tool-extend": tool_extend(),
     "tool-mirror": tool_mirror(),
     "tool-radial": tool_radial(),
+    "tool-offset": tool_offset(),
     "tool-arc-slot-flat": tool_arc_slot_flat(),
     "tool-ellipse-centre": tool_ellipse_centre(),
     "tool-ellipse-axis": tool_ellipse_axis(),

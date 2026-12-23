@@ -21,6 +21,7 @@ const strokefont = geom.strokefont;
 const SkTool = @import("tools.zig").SkTool;
 const sketch_session = @import("session.zig");
 const sketch_draw = @import("draw.zig");
+const sketch_place = @import("place.zig");
 const sketch_tools = @import("tools.zig");
 const sketch_pick = @import("pick.zig");
 const sketch_annotate = @import("annotate.zig");
@@ -57,7 +58,7 @@ pub fn skToolClicks(t: sketch_tools.SkTool) usize {
     return switch (t) {
         .none => 0,
         .point => 1,
-        .segment, .polyline, .circle, .line, .ray, .rect_array, .polygon, .rect_corners, .rect_centre, .arc_tangent, .circle_2pt, .circle_tangent => 2,
+        .segment, .polyline, .circle, .line, .ray, .rect_array, .polygon, .rect_corners, .rect_centre, .arc_tangent, .circle_2pt, .circle_tangent, .offset => 2,
         .arc_centre, .arc_3pt, .circle_3pt, .polar_grid, .dial, .ellipse_centre, .ellipse_axis, .round_rect_centre, .round_rect_corners, .slot => 3,
         .ellipse_arc, .bezier, .arc_slot, .arc_slot_flat => 4,
         .tessellate, .trim, .extend, .mirror => 1,
@@ -158,6 +159,7 @@ pub var sk_edit_merge: ?u64 = null;
 pub fn skToolClick(p: geom.Point, given: SkClickGiven) void {
     if (sketch_tools.sk_tool == .trim or sketch_tools.sk_tool == .extend) return skCutClick();
     if (sketch_tools.sk_tool == .mirror or sketch_tools.sk_tool == .radial) return skCopyClick(p, given);
+    if (sketch_tools.sk_tool == .offset) return skOffsetClick(p);
     doc.sk_clicks[doc.sk_nclicks] = p;
     doc.sk_given[doc.sk_nclicks] = given;
     // A tangent arc starts on an end, a tangent circle on a curve: the
@@ -259,7 +261,7 @@ pub fn skToolMake(mk: *const SkMake, c: [4]geom.Point, cons: bool) struct { made
         .polar_grid, .dial, .rect_array, .tessellate => makeMacros(mk, c, cons, &made, &roles),
         .fillet, .chamfer => makeCorners(mk, c, cons, &made, &roles),
         // They change what is there (`skCutClick`).
-        .trim, .extend, .mirror, .radial => {},
+        .trim, .extend, .mirror, .radial, .offset => {},
     }
     return .{ .made = made, .roles = roles };
 }
@@ -786,6 +788,72 @@ pub fn skCopyPreview(area: dvui.Rect.Physical, it: sketch_session.SkPlace, p: ge
     }
     // The axis through the centre.
     if (e.mirrored and e.line == null and doc.sk_nclicks == 1) sketch_draw.skDashed(&.{ sketch_session.skPx(area, it, doc.sk_clicks[0]), sketch_session.skPx(area, it, p) }, app.colors.construction, px);
+}
+
+/// The run the Offset tool works on: from the curve clicked (or, before
+/// that, under the pointer), on through what it joins; of what is chosen
+/// only, when that curve is.
+fn skOffsetRun(it: sketch_session.SkPlace, ar: std.mem.Allocator) ?[]skl.offset.Step {
+    const g: skl.GeomId = if (doc.sk_nclicks == 0) (skCutTarget() orelse return null).g else switch (doc.sk_given[0].on orelse return null) {
+        .curve => |c| c,
+        else => return null,
+    };
+    var chosen: std.ArrayList(skl.GeomId) = .empty;
+    for (doc.sk_sel.items) |p| if (p == .curve) chosen.append(ar, p.curve) catch return null;
+    const only = std.mem.indexOfScalar(skl.GeomId, chosen.items, g) != null;
+    return skl.offset.run(it.sketch, ar, g, if (only) chosen.items else null) catch null;
+}
+
+/// How far to the left of its run a parallel placed at `p` is: through
+/// `p`, or as far as was typed on `p`'s side.
+pub fn skOffsetDistance(it: sketch_session.SkPlace, p: geom.Point) ?f64 {
+    const path = skOffsetRun(it, dvui.currentWindow().arena()) orelse return null;
+    const d = skl.offset.reach(it.sketch, path, p);
+    return if (sketch_place.skTypedDistance()) |t| std.math.copysign(@abs(t), d) else d;
+}
+
+/// A click of Offset: the run, then where its parallel goes.
+fn skOffsetClick(p: geom.Point) void {
+    const it = sketch_session.skItem() orelse return;
+    const ar = dvui.currentWindow().arena();
+    if (doc.sk_nclicks == 0) {
+        const t = skCutTarget() orelse return app.tell("Click a line, an arc or a circle: what it joins is offset with it. ");
+        if (!skl.offset.canOffset(it.sketch, t.g)) return app.tell("Offset works on lines, arcs and circles: ellipses and Bézier curves have no parallel of their own kind. ");
+        doc.sk_clicks[0] = p;
+        doc.sk_given[0] = .{ .on = .{ .curve = t.g } };
+        doc.sk_nclicks = 1;
+        return app.tell("Now click where the parallel goes, or Tab to type its distance. ");
+    }
+    const path = skOffsetRun(it, ar) orelse {
+        doc.sk_nclicks = 0;
+        return;
+    };
+    const d = skOffsetDistance(it, p) orelse return;
+    if (@abs(d) < 1e-6) return app.tell("Click to one side of it. ");
+    const made = sketch_session.skEdit(.{ .offset = .{ .path = path, .distance = d } }) orelse return app.tell("Too far: a line or arc of the parallel would vanish. ");
+    doc.sk_nclicks = 0;
+    const now = sketch_session.skItem() orelse return;
+    sketch_tools.skChooseTool(.none);
+    if (skl.composite.objectOf(now.sketch, made)) |o| sketch_select.skSelectObject(now.sketch, o, false, null);
+    app.tell("Offset: it follows its outline. Drag it, or set its distance in Properties; D holds it. ");
+}
+
+/// What Offset would take (its run, lit) and make (the parallel through
+/// `p`).
+pub fn skOffsetPreview(area: dvui.Rect.Physical, it: sketch_session.SkPlace, p: geom.Point, px: f32) void {
+    const ar = dvui.currentWindow().arena();
+    const path = skOffsetRun(it, ar) orelse return;
+    for (path) |x| sketch_draw.skDrawGeometry(area, it, it.sketch.geometry.items[x.g], app.colors.select.opacity(0.55), 4 * px, false);
+    if (doc.sk_nclicks == 0) return;
+    const d = skOffsetDistance(it, p) orelse return;
+    var sb = it.sketch.clone(ar) catch return;
+    const n0 = sb.geometry.items.len;
+    _ = skl.offset.add(&sb, ar, path, d) catch return;
+    for (sb.geometry.items[n0..]) |g| {
+        var segs: std.ArrayList(geom.Segment) = .empty;
+        sb.appendSegments(ar, g, &segs) catch continue;
+        for (segs.items) |sg| skPreview(area, it, &.{sg});
+    }
 }
 
 /// Where a tangent arc starts (its first click, locked onto the end of a

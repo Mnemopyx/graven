@@ -13815,19 +13815,21 @@ pub fn objectProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
         .library => "Library object",
         .external => "External geometry",
         .symmetry => "Symmetry: linked copies",
+        .offset => "Offset: linked parallels",
     };
     propText(asElement("object.kind"), "{s}", .{kind_name}, 9700);
     // Its transform, the same fields as every object's: over its geometry
     // as it is, its own constraints acting before it. Not a fillet's or a
     // chamfer's: the edges it joins place it.
     const placed_by_edges = g.kind == .library and (std.mem.eql(u8, g.typeName(), skl.fillet.fillet_type) or std.mem.eql(u8, g.typeName(), skl.fillet.chamfer_type));
-    if (!placed_by_edges and g.kind != .symmetry) if (canvas_transform.transformProps(g.xf, 9740, 0, g.pivot != null)) |xf| {
+    if (!placed_by_edges and g.kind != .symmetry and g.kind != .offset) if (canvas_transform.transformProps(g.xf, 9740, 0, g.pivot != null)) |xf| {
         if (sketch_session.skEdit(.{ .object_transform = .{ .object = obj, .xf = xf } }) == null) tell("A constraint outside the object holds its shape or its turn (a side held level, say): remove it to transform it so. ") else refreshProblems();
     };
     if (g.kind == .library) return libraryProperties(it, obj);
     if (g.kind == .tessellation) return tessellationProperties(it, obj);
     if (g.kind == .dial) return dialProperties(it, obj);
     if (g.kind == .symmetry) return symmetryProperties(it, obj);
+    if (g.kind == .offset) return offsetProperties(it, obj);
     const Field = struct { id: []const u8, label: []const u8, prop: []const u8, min: f64 };
     const fields = [_]Field{
         .{ .id = "object.sides", .label = comptime elements.get("object.sides").label, .prop = "sides", .min = 3 },
@@ -14305,6 +14307,20 @@ pub const starward_rules = [_][2][]const u8{
     .{ "Running out of credits", "If you owe more than you can pay, sell domes and towers back to the bank at half their cost and mortgage what you can. If that is still not enough, you are out of the game: what you own goes to the player you owe, or to the bank, which auctions it." },
     .{ "Winning", "The last player left in the game wins. For a shorter game, agree on a time before you start; when it runs out, everyone adds up their credits, the prices of their lots and the costs of their buildings, and the richest player wins." },
 };
+
+/// An offset's properties: how far off its parallels are, and over to the
+/// other side.
+fn offsetProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
+    const y = skl.offset.ofGroup(it.sketch, obj) orelse return;
+    const d = skl.offset.distanceOf(it.sketch, y.*);
+    next_element = "object.distance";
+    if (canvas_grids.numberProp(comptime elements.get("object.distance").label, d, 0.001, 10_000, 9720)) |v| if (@abs(v - d) > 1e-9) {
+        if (sketch_session.skEdit(.{ .object_prop = .{ .object = obj, .name = "distance", .value = v } }) == null) tell("Too far: a line or arc would vanish. ");
+        return;
+    };
+    keyButton(@src(), "other-side", 0, .{ .id_extra = 9721, .margin = .{ .y = 6 } });
+    keyButton(@src(), "explode", 0, .{ .id_extra = 9790, .margin = .{ .y = 6 } });
+}
 
 /// A symmetry's properties: how many copies in a turn (about a centre),
 /// whether they are reflected, and where when no line says. Its copies

@@ -60,12 +60,25 @@ pub fn skDragMoving() ?struct { start: geom.Point, moved: *bool, pick: sketch_pi
     return null;
 }
 
+/// An offset's parallel dragged by its curve (alone, or the offset
+/// whole): its distance, so that it goes through `at`.
+fn offsetDragged(s: *const skl.Sketch, at: geom.Point) ?layout.model.SketchEdit {
+    const mv = skDragMoving() orelse return null;
+    if (mv.pick != .curve or mv.pick.curve >= s.geometry.items.len) return null;
+    const o = s.geometry.items[mv.pick.curve].group;
+    const y = skl.offset.ofGroup(s, o) orelse return null;
+    if (sk_path_drag != null) for (sk_path_geoms[0..sk_path_n]) |g| if (s.geometry.items[g].group != o) return null;
+    const path = skl.offset.pathOf(y.*, dvui.currentWindow().arena()) catch return null;
+    return .{ .object_prop = .{ .object = o, .name = "to", .value = skl.offset.reach(s, path, at) } };
+}
+
 /// The drag under way as one edit, the pointer at `at` (sketch
 /// coordinates): what it makes of sketch `s` as it was at the press. The
 /// same edit makes the sandboxes it is drawn from while it goes and the
 /// document's change when let go (the owner, 2026-11-29: drawing and
 /// moving through one path).
 pub fn skDragEdit(s: *const skl.Sketch, at: geom.Point) ?layout.model.SketchEdit {
+    if (offsetDragged(s, at)) |e| return e;
     if (doc.sk_drag) |d| {
         // A point whose drag sets its object's parameter (a round-rect's
         // corner centre: its radius).

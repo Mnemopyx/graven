@@ -159,6 +159,8 @@ pub fn loadSymmetrySample() void {
     _ = seg(.{ .x = 45, .y = 8 }, .{ .x = 45, .y = 32 });
     _ = seg(.{ .x = 45, .y = 24 }, .{ .x = 52, .y = 30 });
     _ = seg(.{ .x = 45, .y = 16 }, .{ .x = 54, .y = 22 });
+    // A plate with rounded ends, and a hole, to offset.
+    _ = sketch_session.skEdit(.{ .slot = .{ .c0 = .{ .x = -10, .y = -45 }, .c1 = .{ .x = 30, .y = -45 }, .r = 10 } });
     doc.sk_sel.clearRetainingCapacity();
     for (&chosen) |g| if (g) |x| doc.sk_sel.append(doc.state.gpa, .{ .curve = x }) catch {};
     sketch_tools.skChooseTool(.mirror);
