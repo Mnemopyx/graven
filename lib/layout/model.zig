@@ -979,7 +979,7 @@ pub const ParamLink = struct {
 /// A property holding an expression (Mnemopyx, 2026-12-13, the FreeCAD
 /// way: sheets live in projects; parts reach them through bindings, by
 /// ID). The expression is a formula as a cell holds one: its text as
-/// typed (`=Dims.B2 * 2`, `=Mine.M3.Pitch`), kept as zliveval bytecode
+/// typed (`=Dims.B2 * 2`, `=Mine.M3.Pitch`), kept as its tree
 /// with references by sheet, row and column IDs, so renames and moves
 /// never break it. Evaluated with the document's sheets and the
 /// project's workbooks (`Model.workbooks`); its value applied to the
@@ -4594,7 +4594,7 @@ pub const Model = struct {
     revision: u64 = 0,
     /// The sheets on the reactive model (`sheet_react.zig`: gom4z's react
     /// layer, a step per sheet applying its formulas), over the sheets'
-    /// formulas as one zliveval program (`calc.zig`): derived, never
+    /// formulas (`calc.zig`): derived, never
     /// saved; made in `syncSheets`.
     sheet_react: ?*sheet_react_.Runtime = null,
     /// Above 0 while a sheet block's edits are applied
@@ -21259,7 +21259,7 @@ test "sheets on the reactive model: a step per sheet, sheets its formulas name a
     try std.testing.expectEqual(@as(?f64, 10), m.sheetValue(out, 0, 0));
 }
 
-test "a formula's bytecode run on its own (a snippet) gives what the sheets' program gives" {
+test "a formula run on its own gives what its node on the reactive model gave" {
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     _ = try m.startCanvas(.mm);
@@ -21274,19 +21274,15 @@ test "a formula's bytecode run on its own (a snippet) gives what the sheets' pro
     try m.setSheetCell(out, 3, 1, "=1/0");
     const c = m.sheetCalc().?;
     const so = m.sheetIndex(out).?;
-    const gpa = std.testing.allocator;
     for (0..4) |r| {
-        const pl: @import("graven_sheet").calc.Place = .{ .s = @intCast(so), .r = @intCast(r + 1), .c = 1 };
-        const sn = (try c.snippet(gpa, m.sheets.items, pl)).?;
-        defer sn.deinit();
-        const v = (try sn.run()).?;
+        const f = m.sheets.items[so].cellAt(r + 1, 1).?.formula().?;
+        const v = (try c.compiled.run(c, f, .{})).?.value;
         var b1: [64]u8 = undefined;
         var b2: [64]u8 = undefined;
         const alone = @import("graven_sheet").calc.showValue(m.sheets.items, so, 1, v, &b1);
         const whole = @import("graven_sheet").calc.shown(m.sheets.items, c, so, r + 1, 1, &b2);
         try std.testing.expectEqualStrings(whole, alone);
         // The formula's own node gave the same.
-        const f = m.sheets.items[so].cellAt(r + 1, 1).?.formula().?;
         var b3: [64]u8 = undefined;
         try std.testing.expectEqualStrings(whole, @import("graven_sheet").calc.showValue(m.sheets.items, so, 1, f.value.?, &b3));
     }
@@ -21295,11 +21291,9 @@ test "a formula's bytecode run on its own (a snippet) gives what the sheets' pro
     try m.setSheetCell(in, 1, 1, "7");
     try std.testing.expectEqual(@as(usize, 3), m.sheet_react.?.formulas_ran);
     try std.testing.expectEqual(@as(f64, 19), m.sheets.items[so].cellAt(2, 1).?.formula().?.value.?.number().?);
-    // An input changed: the snippet reads it again.
+    // An input changed: a run by itself reads it again.
     try m.setSheetCell(in, 0, 1, "10");
-    const sn = (try c.snippet(gpa, m.sheets.items, .{ .s = @intCast(so), .r = 1, .c = 1 })).?;
-    defer sn.deinit();
-    try std.testing.expectEqual(@as(f64, 20), (try sn.run()).?.number().?);
+    try std.testing.expectEqual(@as(f64, 20), (try c.compiled.run(c, m.sheets.items[so].cellAt(1, 1).?.formula().?, .{})).?.value.number().?);
 }
 
 /// How many of `m`'s bindings are not of kind `except` (tests: a track's

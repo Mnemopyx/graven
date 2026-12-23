@@ -105,10 +105,10 @@ pub const testing_api = struct {
         return true;
     }
     /// The sheets' formulas: how many are compiled to Wasm (Castle), and
-    /// how many times one ran so, or by zliveval.
-    pub fn formulasCompiled() struct { compiled: usize, ran: usize, ran_elsewhere: usize } {
+    /// how many times one ran.
+    pub fn formulasCompiled() struct { compiled: usize, ran: usize } {
         const f = &doc.state.model.sheet_react.?.calc.compiled;
-        return .{ .compiled = f.count(), .ran = f.ran, .ran_elsewhere = f.ran_elsewhere };
+        return .{ .compiled = f.count(), .ran = f.ran };
     }
     /// What sheet `i`'s formula in grid cell `row`, `col` shows.
     pub fn formulaShown(i: usize, row: usize, col: usize, buf: []u8) ?[]const u8 {

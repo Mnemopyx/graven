@@ -24,7 +24,9 @@ pub const Library = struct {
     entries: std.ArrayList(Entry) = .empty,
     /// Entries from here on are in no module yet.
     loaded: usize = 0,
+    /// In order, each holding the entries from its `from` to the next's.
     modules: std.ArrayList(Engine.Module) = .empty,
+    from: std.ArrayList(usize) = .empty,
 
     /// A formula's place in the library: good for the library's life.
     pub const Id = enum(u32) { _ };
@@ -32,10 +34,6 @@ pub const Library = struct {
     /// `run`: null while it is in no module, or when it could not be put
     /// in one.
     const Entry = struct { code: []const u8, inputs: usize, run: ?struct { module: u32, func: *anyopaque } = null };
-
-    /// Modules kept before all are made again as one: a formula typed
-    /// makes a module of its own.
-    pub const max_modules = 16;
 
     pub fn init(gpa: Allocator, e: Engine) Allocator.Error!Library {
         var arena: std.heap.ArenaAllocator = .init(gpa);
@@ -47,6 +45,7 @@ pub const Library = struct {
     pub fn deinit(l: *Library) void {
         for (l.modules.items) |m| l.engine.unload(m);
         l.modules.deinit(l.gpa);
+        l.from.deinit(l.gpa);
         l.entries.deinit(l.gpa);
         l.seen.deinit(l.gpa);
         l.arena.deinit();
@@ -80,11 +79,16 @@ pub const Library = struct {
         return id;
     }
 
-    /// Everything added since the last call loaded, as one module.
+    /// Everything added since the last call loaded, as one module. The last
+    /// modules that hold no more than it does are made part of it: a
+    /// formula typed makes a module of its own, yet there are never more
+    /// than a few, and none is made again often.
     pub fn load(l: *Library) Allocator.Error!void {
-        if (l.loaded == l.entries.items.len) return;
-        const again = l.modules.items.len >= max_modules;
-        const from = if (again) 0 else l.loaded;
+        const n = l.entries.items.len;
+        if (l.loaded == n) return;
+        var from = l.loaded;
+        var keep = l.modules.items.len;
+        while (keep > 0 and from - l.from.items[keep - 1] <= n - from) : (keep -= 1) from = l.from.items[keep - 1];
         var scratch: std.heap.ArenaAllocator = .init(l.gpa);
         defer scratch.deinit();
         const a = scratch.allocator();
@@ -93,16 +97,16 @@ pub const Library = struct {
         @memcpy(fs[0..l.ops.len], &l.ops);
         for (new, fs[l.ops.len..]) |e, *f| f.* = .{ .type = .formula, .code = e.code };
         try l.modules.ensureUnusedCapacity(l.gpa, 1);
+        try l.from.ensureUnusedCapacity(l.gpa, 1);
         const bytes = try wasm.moduleBytes(a, fs);
-        l.loaded = l.entries.items.len;
+        l.loaded = n;
         const m = l.engine.load(bytes) orelse return;
-        if (again) {
-            for (l.modules.items) |old| l.engine.unload(old);
-            l.modules.clearRetainingCapacity();
-        }
-        const at: u32 = @intCast(l.modules.items.len);
+        for (l.modules.items[keep..]) |old| l.engine.unload(old);
+        l.modules.shrinkRetainingCapacity(keep);
+        l.from.shrinkRetainingCapacity(keep);
         l.modules.appendAssumeCapacity(m);
-        for (new, l.ops.len..) |*e, i| e.run = if (l.engine.func(m, @intCast(i))) |f| .{ .module = at, .func = f } else null;
+        l.from.appendAssumeCapacity(from);
+        for (new, l.ops.len..) |*e, i| e.run = if (l.engine.func(m, @intCast(i))) |f| .{ .module = @intCast(keep), .func = f } else null;
     }
 
     /// A run of formula `id` made ready: its inputs to be put at

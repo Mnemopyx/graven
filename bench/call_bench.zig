@@ -1,12 +1,11 @@
 //! How fast a call crosses between Zig and Wasm (WAMR, as Graven embeds
-//! it), against a native call and a zliveval bytecode formula: the timing
+//! it), against a native call: the timing
 //! Mnemopyx asked for (2026-12-20) to decide whether formulas stay
 //! interpreted calls into Zig functions. `zig build call-bench` (always
 //! ReleaseFast). Each figure is nanoseconds per call, best of 5 runs.
 
 const std = @import("std");
 const c = @import("wamr");
-const zl = @import("zliveval");
 
 const wasm_bytes = @embedFile("call_wasm");
 
@@ -255,27 +254,6 @@ pub fn main() !void {
         }
     }.f);
     std.debug.print("native Zig call                         {d:8.1}\n", .{t_native});
-
-    // 2. zliveval: y = 2x + 1 as bytecode; set x, run, read y.
-    {
-        const gpa = std.heap.page_allocator;
-        var b: zl.Builder = .init(gpa);
-        defer b.deinit();
-        const x = b.number("x");
-        const y = b.number("y");
-        y.assign(b.add(b.mul(x.value(), 2), 1));
-        var p = try b.evaluate(gpa, &.{.{ x, 0 }});
-        defer p.deinit();
-        const Ctx = struct { p: *zl.Program, x: zl.Param, y: zl.Param };
-        const t = best(n, Ctx{ .p = &p, .x = x, .y = y }, struct {
-            fn f(cx: Ctx, i: usize) void {
-                cx.p.set(cx.x, @floatFromInt(i)) catch unreachable;
-                cx.p.run() catch unreachable;
-                sink += cx.p.num(cx.y) orelse 0;
-            }
-        }.f);
-        std.debug.print("zliveval formula (set, run, read)       {d:8.1}\n", .{t});
-    }
 
     for ([_]c.RunningMode{ c.Mode_Interp, c.Mode_Fast_JIT }) |mode| {
         if (mode == c.Mode_Fast_JIT and !jit) continue;

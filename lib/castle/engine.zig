@@ -75,7 +75,8 @@ pub const Host = struct {
     };
 };
 
-/// A Wasm runtime, for one thread (`here`).
+/// A Wasm runtime: on any thread, one call at a time (whoever holds the
+/// library sees to that).
 pub const Engine = struct {
     ctx: *anyopaque,
     vt: *const VTable,
@@ -83,8 +84,6 @@ pub const Engine = struct {
     pub const Module = struct { handle: *anyopaque, mem: []align(8) u8 };
 
     pub const VTable = struct {
-        /// Whether this is its thread.
-        here: *const fn (ctx: *anyopaque) bool,
         /// `bytes` loaded (copied), or null when the runtime refuses it.
         load: *const fn (ctx: *anyopaque, bytes: []const u8) ?Module,
         unload: *const fn (ctx: *anyopaque, m: Module) void,
@@ -98,9 +97,6 @@ pub const Engine = struct {
         call: *const fn (ctx: *anyopaque, func: *anyopaque, f: *Frame) bool,
     };
 
-    pub fn here(e: Engine) bool {
-        return e.vt.here(e.ctx);
-    }
     pub fn load(e: Engine, bytes: []const u8) ?Module {
         return e.vt.load(e.ctx, bytes);
     }

@@ -29,7 +29,7 @@
 const std = @import("std");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
-const formulas = @import("graven_formulas");
+const castle_wamr = @import("graven_castle_wamr");
 const c = @import("wamr");
 const platform = @import("graven_platform");
 pub const wasm_geom = @import("wasm_geom");
@@ -723,25 +723,12 @@ var app_natives = [_]c.NativeSymbol{
     sym("import_sheet", aImportSheet, "(iiiiii)i"),
 };
 
-/// Formulas run as Wasm by the same WAMR (`apps/formulas.zig`), on the
-/// thread calling this (the window's).
-pub fn compileFormulas() void {
-    formulas.compile(started);
-}
-
-fn started() bool {
-    if (!runtime_started) startRuntime();
-    return runtime_failed == null;
-}
-
 /// WAMR started and the host functions registered: once.
 fn startRuntime() void {
     runtime_started = true;
-    var args = std.mem.zeroes(c.RuntimeInitArgs);
-    args.mem_alloc_type = c.Alloc_With_System_Allocator;
-    mode = formulas.wasmMode();
-    args.running_mode = mode;
-    if (!c.wasm_runtime_full_init(&args)) {
+    // Formulas run on the same WAMR (lib/castle/wamr.zig).
+    mode = castle_wamr.mode();
+    if (!castle_wamr.start()) {
         runtime_failed = "WAMR did not start";
         return;
     }

@@ -1,11 +1,11 @@
-//! References to a project's grids, for zliveval (Mnemopyx, 2026-12-12):
-//! `lib/core` registers into zliveval as its reference provider, so a
-//! formula holds cells by ID and zliveval never learns about grids.
+//! References to a project's grids (Mnemopyx, 2026-12-12): what formulas
+//! find cells through (`values.Provider`), so a formula holds cells by ID
+//! and its parser and its runs never learn about grids.
 //!
 //! A `Book` is the grids references can reach: every sheet of the
 //! project, each under a key unique in the project (references reach
 //! across documents within a project, never outside it). A reference
-//! (`zliveval.Ref`, 64 bits) is a kind (cell or range), a sheet's key and
+//! (`values.Ref`, 64 bits) is a kind (cell or range), a sheet's key and
 //! the cell's or range's ID in that sheet's grid.
 //!
 //! Text it reads and prints, Excel's forms in Graven's spelling:
@@ -24,7 +24,7 @@
 //! starts a number.
 
 const std = @import("std");
-const live = @import("zparades").zliveval;
+const values = @import("../values.zig");
 const grid = @import("grid.zig");
 const a1 = @import("graven_core").address.a1;
 
@@ -33,8 +33,8 @@ const Grid = grid.Grid;
 const CellId = grid.CellId;
 const RangeId = grid.RangeId;
 const Box = grid.Box;
-const Ref = live.Ref;
-const RefFlags = live.RefFlags;
+const Ref = values.Ref;
+const RefFlags = values.RefFlags;
 
 /// A sheet's key: unique in the project, kept for the sheet's life (30
 /// bits: it shares a reference's 64 with the kind and an ID). Its high 10
@@ -100,14 +100,12 @@ pub fn rangeRef(sheet: SheetKey, r: RangeId) Ref {
 pub const Hooks = struct {
     ctx: *anyopaque,
     /// The value of content `content` on sheet `sheet`.
-    value: *const fn (ctx: *anyopaque, sheet: SheetKey, content: u32) live.Value,
+    value: *const fn (ctx: *anyopaque, sheet: SheetKey, content: u32) values.Value,
     /// Its text as shown (row and column names are read from it).
     text: *const fn (ctx: *anyopaque, sheet: SheetKey, content: u32) []const u8,
-    /// A formula's new value for a cell (null: the client keeps none).
-    write: ?*const fn (ctx: *anyopaque, sheet: SheetKey, cell: CellId, v: live.Value) void = null,
     /// The unit content `content`'s value is shown in, if it keeps one
-    /// (a formula's: `live.Builder.unitOf`).
-    unit: ?*const fn (ctx: *anyopaque, sheet: SheetKey, content: u32) ?live.LitUnit = null,
+    /// (a formula's).
+    unit: ?*const fn (ctx: *anyopaque, sheet: SheetKey, content: u32) ?values.LitUnit = null,
     /// Whether a name as shown (a sheet's name, a row's first cell, a
     /// column's first cell) is the one written in a formula (null: the
     /// same text, trimmed).
@@ -131,11 +129,6 @@ pub const Book = struct {
     /// The sheet unqualified text means (the formula's own).
     current: SheetKey = 0,
     hooks: Hooks,
-    /// Ranges zliveval reads (`covering` looks at these only).
-    watched: std.AutoHashMapUnmanaged(Ref, void) = .empty,
-    /// Watched ranges' blocks, kept until positions change.
-    boxes: std.ArrayList(struct { ref: Ref, sheet: SheetKey, box: Box }) = .empty,
-    boxes_at: u64 = std.math.maxInt(u64),
     /// While set, each reference resolved is noted here, with where it
     /// stood in the text starting at `noted_from` (a formula's source:
     /// its references can then be printed again in place, the rest of
@@ -150,8 +143,6 @@ pub const Book = struct {
     pub fn deinit(bk: *Book) void {
         for (bk.sheets.items) |s| bk.gpa.free(s.name);
         bk.sheets.deinit(bk.gpa);
-        bk.watched.deinit(bk.gpa);
-        bk.boxes.deinit(bk.gpa);
     }
 
     /// Adds (or renames) a sheet.
@@ -166,7 +157,6 @@ pub const Book = struct {
             bk.gpa.free(copy);
             return e;
         };
-        bk.boxes_at = std.math.maxInt(u64);
     }
 
     /// Drops a sheet (references to it read `#REF!`).
@@ -174,7 +164,6 @@ pub const Book = struct {
         for (bk.sheets.items, 0..) |s, i| if (s.key == key) {
             bk.gpa.free(s.name);
             _ = bk.sheets.orderedRemove(i);
-            bk.boxes_at = std.math.maxInt(u64);
             return;
         };
     }
@@ -184,7 +173,7 @@ pub const Book = struct {
         return null;
     }
 
-    pub fn provider(bk: *Book) live.Provider {
+    pub fn provider(bk: *Book) values.Provider {
         return .{ .ctx = bk, .vt = &vtable };
     }
 
@@ -192,24 +181,22 @@ pub const Book = struct {
         return @ptrCast(@alignCast(ctx));
     }
 
-    const vtable: live.Provider.VTable = .{
+    const vtable: values.Provider.VTable = .{
         .resolve = resolve,
         .print = print,
-        .typeOf = typeOf,
         .unitOf = unitOf,
         .read = read,
-        .write = write,
         .isRange = isRange,
         .extent = extent,
         .items = items,
-        .covering = covering,
         .step = step,
-        .watch = watch,
     };
 
     // ------------------------------------------------------------ text
 
-    fn resolve(ctx: *anyopaque, s: []const u8) ?live.Provider.Found {
+    fn resolve(ctx: *anyopaque, s: []const u8) ?values.Provider.Found {
+        // A name starting so is none here.
+        if (std.mem.startsWith(u8, s, "_")) return null;
         const bk = of(ctx);
         const f = bk.resolveAt(s) orelse return null;
         if (bk.noted) |list| list.append(bk.gpa, .{ .at = @intCast(@intFromPtr(s.ptr) - bk.noted_from), .len = @intCast(f.len), .ref = f.ref, .flags = f.flags }) catch {};
@@ -221,7 +208,7 @@ pub const Book = struct {
         return print(bk, r, f, out, gpa);
     }
 
-    fn resolveAt(bk: *Book, s: []const u8) ?live.Provider.Found {
+    fn resolveAt(bk: *Book, s: []const u8) ?values.Provider.Found {
         var key = bk.current;
         var i: usize = 0;
         // A sheet's name before '.' (the longest that fits).
@@ -419,11 +406,7 @@ pub const Book = struct {
 
     // ----------------------------------------------------------- values
 
-    fn typeOf(_: *anyopaque, _: Ref) live.Type {
-        return .any;
-    }
-
-    fn read(ctx: *anyopaque, r: Ref) live.Value {
+    fn read(ctx: *anyopaque, r: Ref) values.Value {
         const bk = of(ctx);
         const d = decode(r);
         if (d.kind != .cell) return .{ .err = .value };
@@ -434,7 +417,7 @@ pub const Book = struct {
         return bk.hooks.value(bk.hooks.ctx, d.sheet, pl.content);
     }
 
-    fn unitOf(ctx: *anyopaque, r: Ref) ?live.LitUnit {
+    fn unitOf(ctx: *anyopaque, r: Ref) ?values.LitUnit {
         const bk = of(ctx);
         const u = bk.hooks.unit orelse return null;
         const d = decode(r);
@@ -444,14 +427,6 @@ pub const Book = struct {
         if (!sh.grid.alive(c)) return null;
         const pl = sh.grid.placement(c) orelse return null;
         return u(bk.hooks.ctx, d.sheet, pl.content);
-    }
-
-    fn write(ctx: *anyopaque, r: Ref, v: live.Value) void {
-        const bk = of(ctx);
-        const w = bk.hooks.write orelse return;
-        const d = decode(r);
-        if (d.kind != .cell) return;
-        w(bk.hooks.ctx, d.sheet, @enumFromInt(d.id), v);
     }
 
     // ------------------------------------------------------- positions
@@ -472,7 +447,7 @@ pub const Book = struct {
         };
     }
 
-    fn extent(ctx: *anyopaque, r: Ref) ?live.Extent {
+    fn extent(ctx: *anyopaque, r: Ref) ?values.Extent {
         const bk = of(ctx);
         const bg = bk.boxOf(r) orelse return null;
         const b = bg[0];
@@ -491,29 +466,6 @@ pub const Book = struct {
         for (cells.items) |c| out.appendAssumeCapacity(cellRef(key, c));
     }
 
-    /// The watched ranges holding cell `r`: their blocks are kept until
-    /// any sheet's positions change, then found again (a scan of the
-    /// watched ranges; an interval index per sheet when a profile asks).
-    fn covering(ctx: *anyopaque, r: Ref, out: *std.ArrayList(Ref), gpa: Allocator) Allocator.Error!void {
-        const bk = of(ctx);
-        const d = decode(r);
-        if (d.kind != .cell) return;
-        const sh = bk.sheet(d.sheet) orelse return;
-        const p = sh.grid.pos(@enumFromInt(d.id)) orelse return;
-        var gen: u64 = bk.watched.count();
-        for (bk.sheets.items) |s| gen +%= s.grid.generation *% 1_000_003 +% s.key;
-        if (gen != bk.boxes_at) {
-            bk.boxes.clearRetainingCapacity();
-            var it = bk.watched.keyIterator();
-            while (it.next()) |w| {
-                const bg = bk.boxOf(w.*) orelse continue;
-                try bk.boxes.append(bk.gpa, .{ .ref = w.*, .sheet = decode(w.*).sheet, .box = bg[0] });
-            }
-            bk.boxes_at = gen;
-        }
-        for (bk.boxes.items) |b| if (b.sheet == d.sheet and b.box.has(p[0], p[1])) try out.append(gpa, b.ref);
-    }
-
     fn step(ctx: *anyopaque, r: Ref, rows: i64, cols: i64) ?Ref {
         const bk = of(ctx);
         const d = decode(r);
@@ -523,11 +475,6 @@ pub const Book = struct {
         return cellRef(d.sheet, c);
     }
 
-    fn watch(ctx: *anyopaque, r: Ref, on: bool) Allocator.Error!void {
-        const bk = of(ctx);
-        if (on) try bk.watched.put(bk.gpa, r, {}) else _ = bk.watched.remove(r);
-        bk.boxes_at = std.math.maxInt(u64);
-    }
 };
 
 // ------------------------------------------------------------- lexing
@@ -541,7 +488,7 @@ fn word(s: []const u8, i: usize) ?struct { end: usize } {
     return .{ .end = j };
 }
 
-test "refs: formulas across sheets, by address and by names, through edits" {
+test "refs: cells and ranges across sheets, by address and by names, through edits" {
     const ga = std.testing.allocator;
     // Content: text per handle (numbers read as numbers).
     const Store = struct {
@@ -550,7 +497,7 @@ test "refs: formulas across sheets, by address and by names, through edits" {
             st.texts.append(std.testing.allocator, t) catch unreachable;
             return @intCast(st.texts.items.len - 1);
         }
-        fn value(ctx: *anyopaque, _: SheetKey, c: u32) live.Value {
+        fn value(ctx: *anyopaque, _: SheetKey, c: u32) values.Value {
             const st: *@This() = @ptrCast(@alignCast(ctx));
             const t = st.texts.items[c];
             return if (std.fmt.parseFloat(f64, t)) |v| .{ .num = v } else |_| .{ .text = t };
@@ -587,103 +534,52 @@ test "refs: formulas across sheets, by address and by names, through edits" {
     try bk.put(2, "Calc", &calc);
     bk.current = 2;
 
-    var b: live.Builder = .init(ga);
-    defer b.deinit();
-    b.provider = bk.provider();
-    const Names = struct {
-        fn find(_: *anyopaque, _: *live.Builder, _: []const u8) live.text.Error!?live.Expr {
-            return null;
-        }
-    };
-    var dummy: u8 = 0;
-    const names: live.text.Names = .{ .ctx = &dummy, .find = Names.find };
-    const formulas = [_][]const u8{
-        "=Mine.M4.Clearance * 2",
-        "=SUM(Mine.B:B)",
-        "=SUM(Mine.$B$2:C3)",
-        "=INDEX(Mine.B2:B4, 3)",
-        "=Mine.B3 + A1",
-    };
-    var params: [formulas.len]live.Param = undefined;
-    for (formulas, 0..) |f, i| {
-        const c = try calc.cellAt(@intCast(i), 1);
-        params[i] = b.ref(cellRef(2, c));
-        try params[i].reassign(try live.text.parse(&b, f, names, null));
+    const pv = bk.provider();
+    const written = [_][]const u8{ "Mine.M4.Clearance", "Mine.B:B", "Mine.$B$2:C3", "Mine.B2:B4", "Mine.B3" };
+    var found: [written.len]values.Provider.Found = undefined;
+    for (written, &found) |w, *f| {
+        f.* = pv.resolve(w).?;
+        try std.testing.expectEqual(w.len, f.len);
     }
-    var p: live.Program = .init(ga);
-    defer p.deinit();
-    try p.lower(&b);
-    try p.runAll();
-    const want = [_]f64{ 9, 2.0, 0.5 + 3.4 + 0.7 + 4.5, 0.8, 0.7 };
-    for (params, want) |q, w| try std.testing.expectApproxEqAbs(w, p.num(q).?, 1e-12);
-
-    const Print = struct {
-        fn of(bb: *live.Builder, q: live.Param, out: *std.ArrayList(u8)) ![]const u8 {
-            out.clearRetainingCapacity();
-            try live.text.print(bb, .{ .id = bb.assignmentOf(q.id).? }, out, std.testing.allocator);
-            return out.items;
-        }
-    };
+    try std.testing.expectEqual(null, pv.resolve("Nowhere.B2"));
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(ga);
-    try std.testing.expectEqualStrings("Mine.M4.Clearance*2", try Print.of(&b, params[0], &out));
+    const Print = struct {
+        fn of(p: values.Provider, f: values.Provider.Found, o: *std.ArrayList(u8)) ![]const u8 {
+            o.clearRetainingCapacity();
+            try p.print(f.ref, f.flags, o, std.testing.allocator);
+            return o.items;
+        }
+        fn sum(p: values.Provider, r: Ref) !f64 {
+            var in: std.ArrayList(Ref) = .empty;
+            defer in.deinit(std.testing.allocator);
+            try p.items(r, &in, std.testing.allocator);
+            var x: f64 = 0;
+            for (in.items) |c| x += p.read(c).number() orelse 0;
+            return x;
+        }
+    };
+    for (written, found) |w, f| try std.testing.expectEqualStrings(w, try Print.of(pv, f, &out));
+    try std.testing.expectEqual(4.5, pv.read(found[0].ref).num);
+    try std.testing.expectApproxEqAbs(2.0, try Print.sum(pv, found[1].ref), 1e-12);
+    try std.testing.expectApproxEqAbs(0.5 + 3.4 + 0.7 + 4.5, try Print.sum(pv, found[2].ref), 1e-12);
+    const ext = pv.extent(found[3].ref).?;
+    try std.testing.expectEqual(0.8, pv.read(pv.step(ext.origin, 2, 0).?).num);
 
     // Rows inserted in Mine above M4: names and addresses follow.
     try mine.insert(.rows, 2, 2);
-    try p.structural();
-    try p.run();
-    try std.testing.expectEqualStrings("Mine.M4.Clearance*2", try Print.of(&b, params[0], &out));
-    try std.testing.expectEqualStrings("SUM(Mine.$B$2:C5)", try Print.of(&b, params[2], &out));
-    try std.testing.expectEqualStrings("INDEX(Mine.B2:B6, 3)", try Print.of(&b, params[3], &out));
-    try std.testing.expectEqualStrings("Mine.B5+A1", try Print.of(&b, params[4], &out));
-    try std.testing.expectApproxEqAbs(@as(f64, 9), p.num(params[0]).?, 1e-12);
-    // INDEX's third row of B2:B6 is now an empty, inserted row.
-    try std.testing.expectEqual(@as(f64, 0), p.num(params[3]).?);
-
-    // A value typed in Mine: only what reads it runs.
-    const pitch_m4 = mine.peek(4, 1).?;
-    st.texts.items[mine.placement(pitch_m4).?.content] = "1.5";
-    try p.setRef(&b, cellRef(1, pitch_m4), .{ .num = 1.5 });
-    try p.run();
-    try std.testing.expectApproxEqAbs(@as(f64, 2.8), p.num(params[1]).?, 1e-12);
-    try std.testing.expectApproxEqAbs(@as(f64, 1.5), p.num(params[4]).?, 1e-12);
-
-    // The row name "M4" renamed: the formula shows the new name.
+    for ([_][]const u8{ "Mine.M4.Clearance", "Mine.B:B", "Mine.$B$2:C5", "Mine.B2:B6", "Mine.B5" }, found) |w, f| try std.testing.expectEqualStrings(w, try Print.of(pv, f, &out));
+    try std.testing.expectEqual(5, pv.extent(found[3].ref).?.rows);
+    // The row name "M4" renamed; cleared, the address shows.
     const m4 = mine.peek(4, 0).?;
     st.texts.items[mine.placement(m4).?.content] = "M4x";
-    try std.testing.expectEqualStrings("Mine.M4x.Clearance*2", try Print.of(&b, params[0], &out));
-    // Cleared: the address shows.
+    try std.testing.expectEqualStrings("Mine.M4x.Clearance", try Print.of(pv, found[0], &out));
     _ = mine.take(m4);
-    try std.testing.expectEqualStrings("Mine.C5*2", try Print.of(&b, params[0], &out));
-
-    // M4's row deleted: #REF!.
+    try std.testing.expectEqualStrings("Mine.C5", try Print.of(pv, found[0], &out));
+    // M4's row deleted: `#REF!`.
     var removed: std.ArrayList(struct { CellId, grid.Placement }) = .empty;
     defer removed.deinit(ga);
     try mine.remove(.rows, 4, 1, &removed);
-    try p.setRef(&b, cellRef(1, pitch_m4), .{ .err = .ref });
-    try p.setRef(&b, cellRef(1, mine.peek(1, 2) orelse unreachable), .{ .num = 3.4 });
-    try p.structural();
-    try p.run();
-    try std.testing.expectEqualStrings("#REF!+A1", try Print.of(&b, params[4], &out));
-    try std.testing.expectEqual(live.Value{ .err = .ref }, p.of(params[4]).?);
-
-    // Mine.B2 (0.5) moved to Mine.D10: the formula reading it follows.
-    const b2 = mine.peek(1, 1).?;
-    const p6 = b.ref(cellRef(2, try calc.cellAt(6, 1)));
-    try p6.reassign(try live.text.parse(&b, "=Mine.B2*10", names, null));
-    try p.lower(&b);
-    try p.run();
-    try std.testing.expectApproxEqAbs(@as(f64, 5), p.num(p6).?, 1e-12);
-    var moved: std.ArrayList(grid.Moved) = .empty;
-    defer moved.deinit(ga);
-    var replaced: std.ArrayList(grid.Placement) = .empty;
-    defer replaced.deinit(ga);
-    try mine.moveBlock(.{ .r0 = 1, .c0 = 1, .r1 = 1, .c1 = 1 }, 9, 3, &moved, &replaced);
-    for (moved.items) |m| try b.retarget(cellRef(1, m.from), cellRef(1, m.to));
-    try p.lower(&b);
-    try p.structural();
-    try p.run();
-    try std.testing.expectEqualStrings("Mine.D10*10", try Print.of(&b, p6, &out));
-    try std.testing.expectApproxEqAbs(@as(f64, 5), p.num(p6).?, 1e-12);
-    _ = b2;
+    try std.testing.expectEqualStrings("#REF!", try Print.of(pv, found[4], &out));
+    try std.testing.expectEqual(values.Value{ .err = .ref }, pv.read(found[4].ref));
 }

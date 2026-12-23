@@ -6,15 +6,70 @@ const castle = @import("graven_castle");
 const Engine = castle.Engine;
 const Frame = castle.Frame;
 
-/// Starts WAMR if it has not been (it is the program's, shared with
-/// whatever else runs Wasm): false when it cannot.
-pub const Start = *const fn () bool;
+/// Set before the first formula is compiled: WAMR's interpreter, where it
+/// would use its Fast JIT.
+pub var interpret = false;
+
+/// WAMR's mode: its Fast JIT where it has one (x86-64), else its classic
+/// interpreter.
+pub fn mode() c.RunningMode {
+    return if (!interpret and c.wasm_runtime_is_running_mode_supported(c.Mode_Fast_JIT)) c.Mode_Fast_JIT else c.Mode_Interp;
+}
+
+/// Starts WAMR, or counts one more user of it: it is the program's, shared
+/// with whatever else runs Wasm. The thread calling is made one it runs on.
+pub fn start() bool {
+    if (guarded) {
+        while (!starting.tryLock()) std.Thread.yield() catch {};
+        defer starting.unlock();
+        if (program_handlers == null) {
+            program_handlers = undefined;
+            for (signals, &program_handlers.?) |s, *h| std.posix.sigaction(s, null, h);
+        }
+    }
+    var args = std.mem.zeroes(c.RuntimeInitArgs);
+    args.mem_alloc_type = c.Alloc_With_System_Allocator;
+    args.running_mode = mode();
+    // Room for the code of every formula compiled, some 1 KB each (10 MB
+    // unasked). Only what is used takes memory.
+    args.fast_jit_code_cache_size = 256 * 1024 * 1024;
+    return c.wasm_runtime_full_init(&args) and enter();
+}
+
+/// This thread made one WAMR runs on, if it is not yet.
+fn enter() bool {
+    if (entered) return true;
+    if (!guarded) {
+        entered = c.wasm_runtime_init_thread_env();
+        return entered;
+    }
+    // WAMR's signal handler hands on what is not Wasm's to the handler
+    // it replaced. On a second thread that would be itself: the
+    // program's own is put back first.
+    while (!starting.tryLock()) std.Thread.yield() catch {};
+    defer starting.unlock();
+    var wamrs: [signals.len]std.posix.Sigaction = undefined;
+    for (signals, &program_handlers.?, &wamrs) |s, *h, *w| std.posix.sigaction(s, h, w);
+    defer for (signals, &wamrs) |s, *w| std.posix.sigaction(s, w, null);
+    if (!c.wasm_runtime_init_thread_env()) return false;
+    // What it does to a thread's stack must be undone when the thread
+    // ends: the system may give the stack to another.
+    if (thread_key == null) {
+        var key: std.c.pthread_key_t = undefined;
+        if (std.c.pthread_key_create(&key, leave) != .SUCCESS) return false;
+        thread_key = key;
+    }
+    _ = std.c.pthread_setspecific(thread_key.?, @ptrFromInt(1));
+    entered = true;
+    return true;
+}
+
+fn leave(_: *anyopaque) callconv(.c) void {
+    c.wasm_runtime_destroy_thread_env();
+}
 
 pub const Runner = struct {
-    start: Start,
     state: enum { idle, ready, failed } = .idle,
-    /// WAMR's calls stay on the thread that started it.
-    thread: std.Thread.Id = undefined,
 
     const Loaded = struct {
         bytes: []u8,
@@ -27,22 +82,12 @@ pub const Runner = struct {
     const stack = 16 * 1024;
 
     pub fn engine(r: *Runner) Engine {
-        return .{ .ctx = r, .vt = &.{ .here = here, .load = load, .unload = unload, .func = func, .grow = grow, .call = call } };
-    }
-
-    /// Made for the thread calling it.
-    pub fn init(start: Start) Runner {
-        return .{ .start = start, .thread = std.Thread.getCurrentId() };
-    }
-
-    fn here(ctx: *anyopaque) bool {
-        const r: *Runner = @ptrCast(@alignCast(ctx));
-        return std.Thread.getCurrentId() == r.thread;
+        return .{ .ctx = r, .vt = &.{ .load = load, .unload = unload, .func = func, .grow = grow, .call = call } };
     }
 
     fn ready(r: *Runner) bool {
-        if (r.state == .idle) r.state = if (r.start() and c.wasm_runtime_register_natives_raw("castle", &natives, natives.len)) .ready else .failed;
-        return r.state == .ready;
+        if (r.state == .idle) r.state = if (start() and c.wasm_runtime_register_natives_raw("castle", &natives, natives.len)) .ready else .failed;
+        return r.state == .ready and enter();
     }
 
     fn load(ctx: *anyopaque, bytes: []const u8) ?Engine.Module {
@@ -104,20 +149,44 @@ pub const Runner = struct {
 
     fn call(_: *anyopaque, f: *anyopaque, frame: *Frame) bool {
         const l: *Loaded = @ptrCast(@alignCast(frame.module.handle));
+        if (!enter()) return false;
+        // An extension may be running on this thread, and have changed a
+        // sheet: WAMR runs one environment at a time on a thread, so its is
+        // put aside.
+        const outer = if (guarded) wasm_runtime_get_exec_env_tls() else null;
+        if (guarded and outer != null) wasm_runtime_set_exec_env_tls(null);
+        defer if (guarded and outer != null) wasm_runtime_set_exec_env_tls(outer);
         const before = running;
         running = frame;
         defer running = before;
         if (c.wasm_runtime_call_wasm(l.env, @ptrCast(f), 0, null)) return true;
-        const why = if (c.wasm_runtime_get_exception(l.inst)) |x| std.mem.span(x) else "?";
-        // An extension running now changed a sheet: WAMR runs one
-        // environment at a time on a thread.
-        if (std.mem.indexOf(u8, why, "invalid exec env") == null) std.log.warn("castle: a formula did not run: {s}", .{why});
+        // No room for more code: this module is interpreted from here on.
+        if (c.wasm_runtime_get_exception(l.inst)) |x| if (std.mem.indexOf(u8, std.mem.span(x), "failed to compile") != null and c.wasm_runtime_get_running_mode(l.inst) != c.Mode_Interp and c.wasm_runtime_set_running_mode(l.inst, c.Mode_Interp)) {
+            c.wasm_runtime_clear_exception(l.inst);
+            if (c.wasm_runtime_call_wasm(l.env, @ptrCast(f), 0, null)) return true;
+        };
+        std.log.warn("castle: a formula did not run: {s}", .{if (c.wasm_runtime_get_exception(l.inst)) |x| std.mem.span(x) else "?"});
         c.wasm_runtime_clear_exception(l.inst);
         return false;
     }
 };
 
+/// Where memory is guarded by pages and signals, WAMR knows the environment
+/// running on each thread (its own functions, not in its public header).
+const guarded = @import("builtin").os.tag != .windows;
+extern fn wasm_runtime_get_exec_env_tls() c.wasm_exec_env_t;
+extern fn wasm_runtime_set_exec_env_tls(env: c.wasm_exec_env_t) void;
+
 /// The run the host's functions are called from.
+/// This thread is one WAMR runs on (`Runner.enter`).
+threadlocal var entered = false;
+/// Its `leave` runs as a thread that entered ends.
+var thread_key: ?std.c.pthread_key_t = null;
+var starting: std.atomic.Mutex = .unlocked;
+const signals = [_]std.posix.SIG{ .SEGV, .BUS };
+/// The program's handlers for `signals`, from before WAMR's.
+var program_handlers: ?[2]std.posix.Sigaction = null;
+
 threadlocal var running: *Frame = undefined;
 
 /// The functions Castle imports (`ir.Import`).

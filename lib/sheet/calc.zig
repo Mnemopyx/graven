@@ -1,20 +1,20 @@
 //! Sheet formulas: a cell of a number, length or angle column whose text
-//! starts with `=` is a formula (zliveval's formula text, lenient: the
-//! owner, 2026-12-11). Its names are other cells: `sheet.row.column`
-//! (as sketches name them), or `row.column` in its own sheet; ranges
-//! `a:b` cover the block between two cells of one sheet (`SUM(M3.Pitch:
-//! M8.Pitch)`), their empty cells left out. Lengths and angles are in
-//! base units (mm, degrees), as the document holds them.
+//! starts with `=` is a formula (`formula.zig`: its syntax; Mnemopyx,
+//! 2026-12-11). Its names are other cells: `sheet.row.column` (as sketches
+//! name them), or `row.column` in its own sheet; ranges `a:b` cover the
+//! block between two cells of one sheet (`SUM(M3.Pitch:M8.Pitch)`), their
+//! empty cells left out. Lengths and angles are in base units (mm,
+//! degrees), as the document holds them.
 //!
-//! `Calc` keeps every value cell as a zliveval parameter of one program,
-//! a formula as its assignment: a cell edited recomputes only what reads
-//! it (dependent re-evaluation). It is derived, never saved: made again
+//! `Calc` keeps every formula as its tree and what it names; each is a
+//! node of its own on the reactive model (`layout/sheet_react.zig`), run as
+//! Wasm by Castle (`compiled.zig`). It is derived, never saved: made again
 //! when the sheets' shape (sheets, rows, columns) changes, and checked
 //! against each cell's text, so a value read from a stale calc is never
-//! used (`value` then evaluates the formula directly).
+//! used (the formula is then worked out by itself: `direct.zig`).
 
 const std = @import("std");
-const live = @import("zparades").zliveval;
+const values = @import("values.zig");
 const model = @import("model.zig");
 const book = @import("book.zig");
 const core = @import("graven_core");
@@ -23,11 +23,9 @@ const Allocator = std.mem.Allocator;
 /// The sheets a calc covers: a document's, in order (formulas name
 /// cells of any of them).
 const Sheets = []const *const model.LegendSheet;
-const Expr = live.Expr;
-const Names = live.text.Names;
-const PError = live.text.Error;
 const formula = @import("formula.zig");
 const compiled = @import("compiled.zig");
+const direct = @import("direct.zig");
 
 /// The functions a formula may call (for completion while typing).
 pub const functions = formula.functions;
@@ -36,10 +34,6 @@ pub const functions = formula.functions;
 pub fn isFormula(text: []const u8) bool {
     const t = std.mem.trimStart(u8, text, " ");
     return t.len > 1 and t[0] == '=';
-}
-
-fn oom(r: live.Error!void) Allocator.Error!void {
-    r catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
 }
 
 /// Whether a column holds values a formula can give.
@@ -52,28 +46,35 @@ fn computed(ms: model.ColumnMeasure) bool {
 
 /// Whether grid cell `r`, `c` of `sh` is a calc's: a value cell
 /// (`valueCell`) of a column a formula can give.
-fn calcCell(sh: *const model.LegendSheet, r: usize, c: usize) bool {
+pub fn calcCell(sh: *const model.LegendSheet, r: usize, c: usize) bool {
     return computed(sh.gridFormat(c)) and sh.valueCell(r, c);
 }
 
 /// A cell by place: sheet index, grid row, grid column (A1 = 0, 0; Mnemopyx,
 /// 2026-12-11: column A and row 1 are cells like any other).
 pub const Place = book.Place;
-pub const Value = live.Value;
+pub const Value = values.Value;
 
 /// What a formula reads as: its value, or the label of why it has none.
 pub const Result = union(enum) {
-    value: live.Value,
+    value: values.Value,
     fault: []const u8,
 };
 
-fn faultLabel(err: anyerror) []const u8 {
+pub fn faultLabel(err: anyerror) []const u8 {
     return switch (err) {
         error.UnknownName => "#NAME?",
         error.Cycle => "#CYCLE!",
         error.TypeMismatch => "#VALUE!",
         else => "#ERROR!",
     };
+}
+
+/// A cell's text; a cell a merge covers, empty.
+pub fn cellText(m: Sheets, pl: Place) []const u8 {
+    const sh = m[pl.s];
+    if (sh.covered(pl.r, pl.c)) return "";
+    return sh.gridCell(pl.r, pl.c);
 }
 
 /// Calcs made so far (`Calc.serial`).
@@ -111,7 +112,7 @@ pub const Calc = struct {
     /// Arrays standing alone spilled over the cells beside their formula
     /// (Excel's dynamic arrays): each such cell's value, by place (the
     /// formula's own cell not among them).
-    spill_vals: std.AutoHashMapUnmanaged(Place, live.Value) = .empty,
+    spill_vals: std.AutoHashMapUnmanaged(Place, values.Value) = .empty,
     /// Formulas (`cells` index) whose array found a cell in its way
     /// (`#SPILL!`).
     blocked: std.AutoHashMapUnmanaged(u32, void) = .empty,
@@ -127,12 +128,8 @@ pub const Calc = struct {
         /// The text last taken (by identity, as for a cell).
         text: ?[]const u8 = null,
         fault: ?[]const u8 = null,
-        /// The formula (the document's binding's), and its graph set up to
-        /// run on its own where it is not run as Wasm, made from its tree
-        /// as it was then.
+        /// The formula (the document's binding's).
         formula: ?*const model.Formula = null,
-        snip: ?*Snippet = null,
-        snip_of: ?*const formula.Parsed = null,
     };
 
     const Cell = struct {
@@ -143,7 +140,7 @@ pub const Calc = struct {
         fault: ?[]const u8 = null,
     };
 
-    fn same(a: ?live.Value, b: ?live.Value) bool {
+    fn same(a: ?values.Value, b: ?values.Value) bool {
         const x = a orelse return b == null;
         const y = b orelse return false;
         if (std.meta.activeTag(x) != std.meta.activeTag(y)) return false;
@@ -204,13 +201,6 @@ pub const Calc = struct {
             h.update(std.mem.asBytes(&mh));
         }
         return h.final();
-    }
-
-    /// A cell's text; a cell a merge covers, empty.
-    fn cellText(m: Sheets, pl: Place) []const u8 {
-        const sh = m[pl.s];
-        if (sh.covered(pl.r, pl.c)) return "";
-        return sh.gridCell(pl.r, pl.c);
     }
 
     /// The formula of the sheet cell at `pl`, if it holds one.
@@ -312,7 +302,7 @@ pub const Calc = struct {
     /// cell with something in it: `#SPILL!`). Returns whether any spilled
     /// cell changed (`spill_diff`: the formulas reading them run again).
     pub fn spillNodes(c: *Calc, m: []const *model.LegendSheet) Allocator.Error!bool {
-        var vals: std.AutoHashMapUnmanaged(Place, live.Value) = .empty;
+        var vals: std.AutoHashMapUnmanaged(Place, values.Value) = .empty;
         c.blocked.clearRetainingCapacity();
         c.grow.clearRetainingCapacity();
         c.spill_from.clearRetainingCapacity();
@@ -374,7 +364,7 @@ pub const Calc = struct {
     }
 
     /// The value spilled into cell `pl` by an array beside it, if any.
-    pub fn spilledAt(c: *const Calc, pl: Place) ?live.Value {
+    pub fn spilledAt(c: *const Calc, pl: Place) ?values.Value {
         return c.spill_vals.get(pl);
     }
 
@@ -428,7 +418,6 @@ pub const Calc = struct {
     /// Their results: `boundValue`, faults `bound.items[k].fault`.
     pub fn bind(c: *Calc, formulas: []const *model.Formula, al: Allocator) Allocator.Error!void {
         if (c.bound.items.len != formulas.len) {
-            for (c.bound.items) |bd| if (bd.snip) |x| x.deinit();
             c.bound.clearRetainingCapacity();
             try c.bound.appendNTimes(c.a, .{}, formulas.len);
         }
@@ -482,7 +471,7 @@ pub const Calc = struct {
 
     /// Binding `k`'s result now (null: none, or a fault), reading the
     /// cells and formulas' values as they are.
-    pub fn boundValue(c: *const Calc, k: usize) ?live.Value {
+    pub fn boundValue(c: *const Calc, k: usize) ?values.Value {
         return @constCast(c).boundIn(k, .{});
     }
 
@@ -496,26 +485,17 @@ pub const Calc = struct {
 
     /// Binding `k`'s result with its `n` set to `n` (a tile's sequence
     /// number).
-    pub fn boundFor(c: *Calc, k: usize, n: f64) ?live.Value {
+    pub fn boundFor(c: *Calc, k: usize, n: f64) ?values.Value {
         return c.boundIn(k, .{ .n = n });
     }
 
     /// Binding `k`'s result with its names set as `scope` says.
-    pub fn boundIn(c: *Calc, k: usize, scope: Scope) ?live.Value {
+    pub fn boundIn(c: *Calc, k: usize, scope: Scope) ?values.Value {
         if (k >= c.bound.items.len) return null;
         const bd = &c.bound.items[k];
         if (bd.fault != null) return null;
         const f = bd.formula orelse return null;
-        if (c.compiled.run(f, c.books.provider(), scope) catch return null) |r| return r.value;
-        if (bd.snip) |s| if (bd.snip_of != f.parsed) {
-            s.deinit();
-            bd.snip = null;
-        };
-        if (bd.snip == null) {
-            bd.snip = (c.snippetFor(c.a, f) catch return null) orelse return null;
-            bd.snip_of = f.parsed;
-        }
-        return bd.snip.?.runIn(scope) catch null;
+        return ((c.compiled.run(c, f, scope) catch return null) orelse return null).value;
     }
 
     /// Every formula's references printed again in its text: the
@@ -556,46 +536,12 @@ pub const Calc = struct {
         return sc.source;
     }
 
-    /// The formula at `pl` set up to run on its own (`Snippet`), its
-    /// references this calc's; null where the cell holds no kept formula,
-    /// or one with no value.
-    pub fn snippet(c: *Calc, gpa: Allocator, m: []const *model.LegendSheet, pl: Place) Allocator.Error!?*Snippet {
-        return c.snippetFor(gpa, formulaAt(m, pl) orelse return null);
-    }
-
-    /// `snippet` for formula `f`.
-    pub fn snippetFor(c: *Calc, gpa: Allocator, f: *const model.Formula) Allocator.Error!?*Snippet {
-        if (!f.kept()) return null;
-        const s = try gpa.create(Snippet);
-        errdefer gpa.destroy(s);
-        s.* = .{ .gpa = gpa, .arena = .init(gpa), .b = undefined, .p = undefined, .pv = c.books.provider() };
-        errdefer s.arena.deinit();
-        const al = s.arena.allocator();
-        s.b = .init(al);
-        s.b.provider = s.pv;
-        s.p = .init(al);
-        const parsed = try c.withHandles(f, al);
-        const e = s.b.spilled(try parsed.graph(&s.b));
-        const prm = s.b.param("formula");
-        s.prm = prm.id;
-        prm.reassign(e) catch |err| switch (err) {
-            error.OutOfMemory => return error.OutOfMemory,
-            else => {
-                s.arena.deinit();
-                gpa.destroy(s);
-                return null;
-            },
-        };
-        s.p.lower(&s.b) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
-        return s;
-    }
-
     /// The formulas whose cells formula `f` reads: a cell it names, or
     /// one in a range it names (into `out`, each once).
     pub fn upstream(c: *Calc, m: []const *model.LegendSheet, f: *const model.Formula, gpa: Allocator, out: *std.ArrayList(model.FormulaRef)) Allocator.Error!void {
         out.clearRetainingCapacity();
         const pv = c.books.provider();
-        var cells: std.ArrayList(live.Ref) = .empty;
+        var cells: std.ArrayList(values.Ref) = .empty;
         defer cells.deinit(gpa);
         for (f.targets) |tg| {
             if (tg.kind == .dead) continue;
@@ -626,7 +572,7 @@ pub const Calc = struct {
         const Map = struct {
             c: *Calc,
             targets: []const model.RefTarget,
-            pub fn of(x: @This(), r: live.Ref) Allocator.Error!live.Ref {
+            pub fn of(x: @This(), r: values.Ref) Allocator.Error!values.Ref {
                 return x.c.books.handleOf(x.targets[@intCast(@intFromEnum(r))]);
             }
         };
@@ -637,15 +583,15 @@ pub const Calc = struct {
     /// index (what its tree holds instead).
     const Handles = struct {
         a: Allocator,
-        list: std.ArrayList(live.Ref) = .empty,
+        list: std.ArrayList(values.Ref) = .empty,
 
-        fn add(h: *Handles, r: live.Ref) Allocator.Error!u32 {
-            if (std.mem.indexOfScalar(live.Ref, h.list.items, r)) |i| return @intCast(i);
+        fn add(h: *Handles, r: values.Ref) Allocator.Error!u32 {
+            if (std.mem.indexOfScalar(values.Ref, h.list.items, r)) |i| return @intCast(i);
             try h.list.append(h.a, r);
             return @intCast(h.list.items.len - 1);
         }
 
-        pub fn of(h: *Handles, r: live.Ref) Allocator.Error!live.Ref {
+        pub fn of(h: *Handles, r: values.Ref) Allocator.Error!values.Ref {
             return @enumFromInt(try h.add(r));
         }
     };
@@ -665,63 +611,6 @@ pub const Calc = struct {
             if (f.value) |v| return .{ .value = v };
         };
         return null;
-    }
-};
-
-/// One formula run by zliveval in a context of its own (Mnemopyx,
-/// 2026-12-20), where there is no Wasm engine: a builder and a program
-/// holding that formula alone, made from its tree (`Parsed.graph`).
-/// What it references is read through the provider each run: a cell's
-/// value as its sheet holds it, a formula's result as last given. The
-/// reactive model runs one per formula (a step), reading upstream cells.
-pub const Snippet = struct {
-    gpa: Allocator,
-    arena: std.heap.ArenaAllocator,
-    b: live.Builder,
-    p: live.Program,
-    pv: live.Provider,
-    prm: live.ParamId = undefined,
-
-    pub fn deinit(s: *Snippet) void {
-        const gpa = s.gpa;
-        s.arena.deinit();
-        gpa.destroy(s);
-    }
-
-    /// The cells it reads directly, into `out` (ranges are read whole as
-    /// it runs).
-    pub fn reads(s: *const Snippet, gpa: Allocator, out: *std.ArrayList(live.Ref)) Allocator.Error!void {
-        var it = s.b.ref_params.keyIterator();
-        while (it.next()) |r| try out.append(gpa, r.*);
-    }
-
-    /// `run` with a binding's names set.
-    pub fn runIn(s: *Snippet, scope: compiled.Scope) Allocator.Error!?live.Value {
-        const none = std.math.nan(f64);
-        if (scope.n) |n| s.p.setValue(formula.Parsed.nameParam(&s.b, .n), .{ .num = n }) catch return null;
-        s.p.setValue(formula.Parsed.nameParam(&s.b, .u), .{ .len = scope.u orelse none }) catch {};
-        s.p.setValue(formula.Parsed.nameParam(&s.b, .em), .{ .len = scope.em orelse none }) catch {};
-        return s.run();
-    }
-
-    /// Runs it with what its references hold now: its value (null: it
-    /// cannot run, a cycle).
-    pub fn run(s: *Snippet) Allocator.Error!?live.Value {
-        var it = s.b.ref_params.keyIterator();
-        while (it.next()) |r| s.p.setRef(&s.b, r.*, s.pv.read(r.*)) catch |err| switch (err) {
-            error.OutOfMemory => return error.OutOfMemory,
-            else => return null,
-        };
-        s.p.runAll() catch |err| switch (err) {
-            error.OutOfMemory => return error.OutOfMemory,
-            else => return null,
-        };
-        return s.p.of(s.b.paramOf(s.prm));
-    }
-
-    /// Its array as last run, if it stands alone (spills).
-    pub fn spill(s: *const Snippet) ?live.Spilled {
-        return s.p.spillOf(@constCast(&s.b).paramOf(s.prm));
     }
 };
 
@@ -785,13 +674,6 @@ fn growFor(m: []const *model.LegendSheet, own: usize, text: []const u8, al: Allo
     }
 }
 
-/// Whether `pl` is past its sheet's grid: an empty cell, as a
-/// spreadsheet's are everywhere (it reads as 0).
-fn pastGrid(m: Sheets, pl: Place) bool {
-    const sh = m[pl.s];
-    return pl.r >= sh.gridRows() or pl.c >= sh.gridCols();
-}
-
 /// The cell at spreadsheet address `text` (`B3`: letters for the column,
 /// then the row's number) in sheet `sheet` (index): A1 the grid's first
 /// cell, as in any spreadsheet. A cell past the grid is one too (empty).
@@ -808,7 +690,7 @@ pub fn address(m: Sheets, sheet: u32, text: []const u8) ?Place {
 
 /// The cell a formula in sheet `sheet` (index) names: `sheet.row.column`
 /// or `row.column` (see `Model.cellNamed`).
-fn placeOf(m: Sheets, sheet: u32, name: []const u8) ?Place {
+pub fn placeOf(m: Sheets, sheet: u32, name: []const u8) ?Place {
     if (model.cellNamed(m, name)) |c| return .{ .s = @intCast(c.index), .r = @intCast(c.row + 1), .c = @intCast(c.col + 1) };
     if (address(m, sheet, name)) |pl| return pl;
     var it = std.mem.splitScalar(u8, name, '.');
@@ -830,79 +712,22 @@ fn placeOf(m: Sheets, sheet: u32, name: []const u8) ?Place {
 }
 
 /// What formula cell (`sheet` index, grid `row`, `col`) reads as: from `m`'s
-/// calc when it took the cell's text, else evaluated here (formulas it
-/// names evaluated in turn, a loop of them a cycle).
+/// calc when it took the cell's text, else worked out from the sheets'
+/// texts (`direct.zig`).
 pub fn resultOf(m: Sheets, calc: ?*Calc, sheet: usize, row: usize, col: usize, buf: []u8) Result {
     const pl: Place = .{ .s = @intCast(sheet), .r = @intCast(row), .c = @intCast(col) };
-    const text = Calc.cellText(m, pl);
+    const text = cellText(m, pl);
     if (calc) |c| if (c.result(pl, text)) |r| return r;
-    return direct(m, pl, buf);
-}
-
-const Direct = struct {
-    m: Sheets,
-    sheet: u32,
-    depth: u32,
-    items: [256]Expr = undefined,
-
-    fn cell(x: *Direct, b: *live.Builder, pl: Place) PError!?Expr {
-        if (pastGrid(x.m, pl)) return b.num(0);
-        const sh = x.m[pl.s].*;
-        const ms = sh.gridFormat(pl.c);
-        if (!calcCell(&sh, pl.r, pl.c)) return null;
-        const t = std.mem.trim(u8, Calc.cellText(x.m, pl), " ");
-        if (isFormula(t)) {
-            if (x.depth >= 32) return error.Cycle;
-            var inner: Direct = .{ .m = x.m, .sheet = pl.s, .depth = x.depth + 1 };
-            return try live.text.parse(b, t, .{ .ctx = &inner, .find = find, .range = range, .unit = litUnit }, null);
-        }
-        if (t.len == 0) return b.num(0);
-        if (ms.value(t)) |v| return b.num(v);
-        return if (ms.kind == .general) b.text(t) else error.TypeMismatch;
-    }
-
-    fn find(p: *anyopaque, b: *live.Builder, name: []const u8) PError!?Expr {
-        const x: *Direct = @ptrCast(@alignCast(p));
-        return x.cell(b, placeOf(x.m, x.sheet, name) orelse return null);
-    }
-
-    fn range(p: *anyopaque, b: *live.Builder, from: []const u8, to: []const u8) PError!?[]const Expr {
-        const x: *Direct = @ptrCast(@alignCast(p));
-        const f = placeOf(x.m, x.sheet, from) orelse return null;
-        const t = placeOf(x.m, x.sheet, to) orelse return null;
-        if (f.s != t.s) return null;
-        var n: usize = 0;
-        for (@min(f.r, t.r)..@max(f.r, t.r) + 1) |r| for (@min(f.c, t.c)..@max(f.c, t.c) + 1) |col| {
-            const pl: Place = .{ .s = f.s, .r = @intCast(r), .c = @intCast(col) };
-            if (std.mem.trim(u8, Calc.cellText(x.m, pl), " ").len == 0) continue;
-            const e = (try x.cell(b, pl)) orelse continue;
-            if (n == x.items.len) return error.TypeMismatch;
-            x.items[n] = e;
-            n += 1;
-        };
-        return x.items[0..n];
-    }
-};
-
-fn direct(m: Sheets, pl: Place, buf: []u8) Result {
-    var mem: [32 * 1024]u8 = undefined;
-    var fba = std.heap.BufferFirstAllocator.init(&mem, std.heap.page_allocator);
-    const a = fba.allocator();
-    var b: live.Builder = .init(a);
-    defer b.deinit();
-    var x: Direct = .{ .m = m, .sheet = pl.s, .depth = 0 };
-    const e = live.text.parse(&b, Calc.cellText(m, pl), .{ .ctx = &x, .find = Direct.find, .range = Direct.range, .unit = litUnit }, null) catch |err| return .{ .fault = faultLabel(err) };
-    var p = b.evaluate(a, &.{}) catch |err| return .{ .fault = faultLabel(err) };
-    defer p.deinit();
-    const v = p.get(e) orelse return .{ .fault = "#ERROR!" };
-    return .{ .value = switch (v) {
-        .text => |s| blk: {
-            const n = @min(s.len, buf.len);
-            @memcpy(buf[0..n], s[0..n]);
-            break :blk .{ .text = buf[0..n] };
-        },
-        else => v,
-    } };
+    var mem: [16 * 1024]u8 = undefined;
+    var fba: std.heap.BufferFirstAllocator = .init(&mem, std.heap.page_allocator);
+    var arena: std.heap.ArenaAllocator = .init(fba.allocator());
+    defer arena.deinit();
+    const r = direct.result(arena.allocator(), m, pl) catch return .{ .fault = "#ERROR!" };
+    if (r != .value or r.value != .text) return r;
+    const t = r.value.text;
+    const n = @min(t.len, buf.len);
+    @memcpy(buf[0..n], t[0..n]);
+    return .{ .value = .{ .text = buf[0..n] } };
 }
 
 pub const litUnit = model.litUnit;
@@ -929,7 +754,7 @@ pub fn shown(m: Sheets, calc: ?*Calc, sheet: usize, row: usize, col: usize, buf:
 }
 
 /// Value `v` as column `col` of `sheet` shows it.
-pub fn showValue(m: Sheets, sheet: usize, col: usize, v: live.Value, buf: []u8) []const u8 {
+pub fn showValue(m: Sheets, sheet: usize, col: usize, v: values.Value, buf: []u8) []const u8 {
     const ms = m[sheet].gridFormat(col);
     return switch (v) {
         .err => |e| e.label(),
@@ -1096,7 +921,7 @@ test "rows and columns inserted and removed: the addresses follow their cells" {
     try std.testing.expectEqualStrings("plain B1", try adjustRefs(al, "plain B1", true, 0, 1));
 }
 
-fn splitAddress(tok: []const u8) ?struct { row: u32, col: u32 } {
+pub fn splitAddress(tok: []const u8) ?struct { row: u32, col: u32 } {
     var i: usize = 0;
     var col: u32 = 0;
     while (i < tok.len and std.ascii.isUpper(tok[i])) : (i += 1) col = col * 26 + (tok[i] - 'A' + 1);

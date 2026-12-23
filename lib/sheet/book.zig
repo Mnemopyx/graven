@@ -13,7 +13,7 @@
 
 const std = @import("std");
 const core = @import("graven_core");
-pub const live = @import("zparades").zliveval;
+pub const values = @import("values.zig");
 const model = @import("model.zig");
 
 const Allocator = std.mem.Allocator;
@@ -46,7 +46,7 @@ pub const Books = struct {
     new_ranges: std.ArrayList(struct { sheet: u32, range: model.KeptRange }) = .empty,
     /// Values arrays spilled into cells (the calc's), read before a
     /// cell's own.
-    spill: ?*const std.AutoHashMapUnmanaged(Place, live.Value) = null,
+    spill: ?*const std.AutoHashMapUnmanaged(Place, values.Value) = null,
 
     /// Per sheet: its rows' and columns' IDs numbered for its grid, and
     /// its kept ranges by ID.
@@ -142,7 +142,7 @@ pub const Books = struct {
 
     /// The reference, for this build, to what `t` names (`#REF!` when it
     /// is gone: a sheet, row or column removed, a cell landed on).
-    pub fn handleOf(bs: *Books, t: RefTarget) Allocator.Error!live.Ref {
+    pub fn handleOf(bs: *Books, t: RefTarget) Allocator.Error!values.Ref {
         const k = refs.keyOf(@intFromEnum(t.sheet_id));
         const dead = refs.cellRef(k, .none);
         const si = bs.sheetIndex(k) orelse return dead;
@@ -157,7 +157,7 @@ pub const Books = struct {
 
     /// What reference `r` names, to keep in a formula. A range named for
     /// the first time is kept in its sheet (by `keep`).
-    pub fn targetOf(bs: *Books, r: live.Ref) Allocator.Error!RefTarget {
+    pub fn targetOf(bs: *Books, r: values.Ref) Allocator.Error!RefTarget {
         const d = refs.decode(r);
         const si = bs.sheetIndex(d.sheet) orelse return .{};
         const sid: Id = @enumFromInt(refs.idOfKey(d.sheet));
@@ -206,7 +206,7 @@ pub const Books = struct {
         return sh.refKey();
     }
 
-    pub fn provider(bs: *Books) live.Provider {
+    pub fn provider(bs: *Books) values.Provider {
         return bs.book.provider();
     }
 
@@ -216,20 +216,20 @@ pub const Books = struct {
     }
 
     /// The cell at `pl` (made if need be), as a reference.
-    pub fn refAt(bs: *Books, pl: Place) Allocator.Error!live.Ref {
+    pub fn refAt(bs: *Books, pl: Place) Allocator.Error!values.Ref {
         const g = bs.grids.items[pl.s];
         return refs.cellRef(bs.keyAt(pl.s), try g.cellAt(pl.r, pl.c));
     }
 
     /// The cell at `pl` as a reference if it was ever made.
-    pub fn peekAt(bs: *const Books, pl: Place) ?live.Ref {
+    pub fn peekAt(bs: *const Books, pl: Place) ?values.Ref {
         const g = bs.grids.items[pl.s];
         if (pl.r >= g.rows.len() or pl.c >= g.cols.len()) return null;
         return refs.cellRef(bs.keyAt(pl.s), g.peek(pl.r, pl.c) orelse return null);
     }
 
     /// Where a cell reference's cell is now (null: gone, or a range).
-    pub fn placeOf(bs: *const Books, r: live.Ref) ?Place {
+    pub fn placeOf(bs: *const Books, r: values.Ref) ?Place {
         const d = refs.decode(r);
         if (d.kind != .cell) return null;
         for (0..bs.sheets.len) |si| if (bs.keyAt(si) == d.sheet) {
@@ -282,7 +282,7 @@ pub const Books = struct {
 
     /// A cell's value as typed (a formula's comes from the program; one
     /// read here has none: its formula failed).
-    fn value(ctx: *anyopaque, _: refs.SheetKey, content_: u32) live.Value {
+    fn value(ctx: *anyopaque, _: refs.SheetKey, content_: u32) values.Value {
         const bs = of(ctx);
         const pl = bs.spots.items[content_];
         if (bs.spill) |sp| if (sp.get(pl)) |v| return v;
@@ -293,7 +293,7 @@ pub const Books = struct {
         return valueOf(&bs.sheets[pl.s], pl.r, pl.c, bs.cellText(content_));
     }
 
-    fn unit(ctx: *anyopaque, _: refs.SheetKey, content_: u32) ?live.LitUnit {
+    fn unit(ctx: *anyopaque, _: refs.SheetKey, content_: u32) ?values.LitUnit {
         const bs = of(ctx);
         const pl = bs.spots.items[content_];
         const cell = (if (pl.s < bs.live.len) bs.live[pl.s].cellAt(pl.r, pl.c) else bs.sheets[pl.s].cellAt(pl.r, pl.c)) orelse return null;
@@ -319,7 +319,7 @@ pub const Books = struct {
 /// What a cell's text `t` reads as in a formula: empty 0, a number in
 /// its column's base unit, text in a general column; a formula (here
 /// with no result) or anything else `#VALUE!`.
-pub fn valueOf(sh: *const Sheet, r: u32, c: u32, raw: []const u8) live.Value {
+pub fn valueOf(sh: *const Sheet, r: u32, c: u32, raw: []const u8) values.Value {
     _ = r;
     const t = std.mem.trim(u8, raw, " ");
     if (t.len == 0) return .{ .num = 0 };

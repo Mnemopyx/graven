@@ -23,21 +23,21 @@
 
 const std = @import("std");
 const castle = @import("graven_castle");
-const live = @import("zparades").zliveval;
+const values = @import("values.zig");
 const Allocator = std.mem.Allocator;
 const NodeId = castle.tree.NodeId;
 const Node = castle.tree.Node;
 
 /// What the formula's tree has as its input `k`: `Parsed.reads[k]`.
-/// References are the provider's (`live.Ref`); a kept formula's, indices
+/// References are the provider's (`values.Ref`); a kept formula's, indices
 /// into its targets (`Parsed.mapped`).
 pub const Read = union(enum) {
-    cell: live.Ref,
+    cell: values.Ref,
     /// A text written in the formula.
     text: []const u8,
     /// A range: every cell of it, or only those with something in them.
-    range: live.Ref,
-    cells: live.Ref,
+    range: values.Ref,
+    cells: values.Ref,
     name: Name,
 };
 
@@ -59,7 +59,7 @@ pub const Parsed = struct {
     /// The tree's inputs, in order.
     reads: []const Read,
     /// What its lookups start from: their `base`.
-    bases: []const live.Ref,
+    bases: []const values.Ref,
     /// The unit its result is shown in, where it keeps one (Mnemopyx,
     /// 2026-12-21: values keep the unit they were given): a literal's own;
     /// a sum's, difference's, min's or max's left operand's (else its
@@ -67,7 +67,7 @@ pub const Parsed = struct {
     /// angle (by a plain number); an IF's first branch's; a reduction's
     /// first item's; a cell's formula's. Null: mm or degrees, or a plain
     /// value.
-    unit: ?live.LitUnit,
+    unit: ?values.LitUnit,
 
     /// A copy in `a`, nothing shared.
     pub fn copy(p: *const Parsed, a: Allocator) Allocator.Error!Parsed {
@@ -75,13 +75,13 @@ pub const Parsed = struct {
         for (reads) |*r| if (r.* == .text) {
             r.text = try a.dupe(u8, r.text);
         };
-        return .{ .tree = try p.tree.clone(a), .reads = reads, .bases = try a.dupe(live.Ref, p.bases), .unit = p.unit };
+        return .{ .tree = try p.tree.clone(a), .reads = reads, .bases = try a.dupe(values.Ref, p.bases), .unit = p.unit };
     }
 
     /// The same tree, its reads and bases copied to `a`.
     pub fn copyReads(p: *const Parsed, a: Allocator) Allocator.Error!Parsed {
         // The texts are the formula's own: they last as long as its tree.
-        return .{ .tree = p.tree, .reads = try a.dupe(Read, p.reads), .bases = try a.dupe(live.Ref, p.bases), .unit = p.unit };
+        return .{ .tree = p.tree, .reads = try a.dupe(Read, p.reads), .bases = try a.dupe(values.Ref, p.bases), .unit = p.unit };
     }
 
     /// Whether it can have a value: not when the kinds in it never go
@@ -99,75 +99,6 @@ pub const Parsed = struct {
         return false;
     }
 
-    /// It made a graph in `b`, for zliveval to run where no Wasm engine is
-    /// (`calc.Snippet`).
-    pub fn graph(p: *const Parsed, b: *live.Builder) Allocator.Error!live.Expr {
-        const made = try b.gpa.alloc(live.Expr, p.tree.nodes.len);
-        defer b.gpa.free(made);
-        const of = struct {
-            fn f(m: []const live.Expr, n: NodeId) live.Expr {
-                return m[@intFromEnum(n)];
-            }
-        }.f;
-        // Operands come before what uses them.
-        for (p.tree.nodes.items(.node), made) |n, *e| e.* = switch (n) {
-            .num => |x| b.num(x),
-            .len => |x| b.len(x),
-            .ang => |x| b.deg(x),
-            .bool => |x| b.boolean(x),
-            .input => |i| switch (p.reads[i.k]) {
-                .cell => |r| b.refValue(r, .{}),
-                .text => |t| b.text(t),
-                .name => |name| nameParam(b, name).value(),
-                .range, .cells => unreachable,
-            },
-            .range, .cells => |k| switch (p.reads[k]) {
-                .range, .cells => |r| b.range(r, .{}),
-                else => unreachable,
-            },
-            .unary => |u| switch (u.op) {
-                inline else => |op| @field(live.Builder, @tagName(op))(b, of(made, u.x)),
-            },
-            .binary => |o| switch (o.op) {
-                .@"and" => b.and_(of(made, o.x), of(made, o.y)),
-                .@"or" => b.or_(of(made, o.x), of(made, o.y)),
-                inline else => |op| @field(live.Builder, @tagName(op))(b, of(made, o.x), of(made, o.y)),
-            },
-            .select => |s| b.cond(of(made, s.c), of(made, s.a), of(made, s.b)),
-            .reduce => |r| blk: {
-                const ids = p.tree.items(r);
-                const items = try b.gpa.alloc(live.Expr, ids.len);
-                defer b.gpa.free(items);
-                for (ids, items) |id, *x| x.* = of(made, id);
-                break :blk b.reduce(switch (r.op) {
-                    inline else => |op| @field(live.Reduce, @tagName(op)),
-                }, items);
-            },
-            .lookup => |l| blk: {
-                const a = of(made, l.a);
-                // Something that is no cell: `#REF!`.
-                const from = if (l.base) |k| (if (b.provider.?.isRange(p.bases[k])) b.range(p.bases[k], .{}) else b.refValue(p.bases[k], .{})) else b.num(0);
-                break :blk switch (l.kind) {
-                    .index => if (l.c) |c| b.index(from, a, of(made, c)) else b.index(from, a, null),
-                    .offset => b.offset(from, a, of(made, l.c.?)),
-                    .indirect => b.indirect(a),
-                };
-            },
-        };
-        if (b.failure()) |err| if (err == error.OutOfMemory) return error.OutOfMemory;
-        return of(made, p.tree.root.?);
-    }
-
-    /// The parameter a name is read as in a `graph` (a name no reference
-    /// can have).
-    pub fn nameParam(b: *live.Builder, n: Name) live.Param {
-        return switch (n) {
-            .n => b.number("#n"),
-            .u => b.length("#u"),
-            .em => b.length("#em"),
-        };
-    }
-
     /// The same with each reference `r` made `map.of(r)`, the lists copied
     /// to `a` (the tree and texts shared).
     pub fn mapped(p: *const Parsed, a: Allocator, map: anytype) Allocator.Error!Parsed {
@@ -176,7 +107,7 @@ pub const Parsed = struct {
             .cell, .range, .cells => |*x| x.* = try map.of(x.*),
             .text, .name => {},
         };
-        const bases = try a.dupe(live.Ref, p.bases);
+        const bases = try a.dupe(values.Ref, p.bases);
         for (bases) |*x| x.* = try map.of(x.*);
         return .{ .tree = p.tree, .reads = reads, .bases = bases, .unit = p.unit };
     }
@@ -194,9 +125,9 @@ pub const Error = Allocator.Error || error{
 
 pub const Options = struct {
     /// What references mean.
-    provider: live.Provider,
+    provider: values.Provider,
     /// The unit a symbol after a number is, or null.
-    unit: *const fn (symbol: []const u8) ?live.LitUnit,
+    unit: *const fn (symbol: []const u8) ?values.LitUnit,
     /// Whether a binding's names mean something (`Name`).
     names: bool = false,
 };
@@ -237,7 +168,7 @@ pub const functions = ops1.keys() ++ ops2.keys() ++ joins.keys() ++ reductions.k
 
 /// Whether `s[i]` continues a name: a letter, digit or underscore, or a
 /// '.' followed by a letter or underscore (dotted names).
-fn nameChar(s: []const u8, i: usize) bool {
+pub fn nameChar(s: []const u8, i: usize) bool {
     const c = s[i];
     if (std.ascii.isAlphanumeric(c) or c == '_') return true;
     return c == '.' and i + 1 < s.len and (std.ascii.isAlphabetic(s[i + 1]) or s[i + 1] == '_');
@@ -267,21 +198,21 @@ const Parser = struct {
     nested: u32 = 0,
     t: castle.Tree = .{},
     /// Each node's unit (`Parsed.unit`).
-    units: std.ArrayList(?live.LitUnit) = .empty,
+    units: std.ArrayList(?values.LitUnit) = .empty,
     reads: std.ArrayList(Read) = .empty,
-    bases: std.ArrayList(live.Ref) = .empty,
+    bases: std.ArrayList(values.Ref) = .empty,
 
     /// What a piece of text gave: a reference alone is no node yet, as a
     /// reduction and a lookup take it as it is.
-    const Val = union(enum) { node: NodeId, cell: live.Ref, range: live.Ref };
+    const Val = union(enum) { node: NodeId, cell: values.Ref, range: values.Ref };
 
     // -------------------------------------------------------------- tree
 
-    fn put(p: *Parser, n: Node, unit: ?live.LitUnit) Error!Val {
+    fn put(p: *Parser, n: Node, unit: ?values.LitUnit) Error!Val {
         return p.made(p.t.add(p.a, n), unit);
     }
 
-    fn made(p: *Parser, got: castle.tree.Error!NodeId, unit: ?live.LitUnit) Error!Val {
+    fn made(p: *Parser, got: castle.tree.Error!NodeId, unit: ?values.LitUnit) Error!Val {
         const id = got catch |err| switch (err) {
             error.BadTree => unreachable,
             else => |e| return e,
@@ -309,7 +240,7 @@ const Parser = struct {
         return @intCast(p.reads.items.len - 1);
     }
 
-    fn unitOf(p: *const Parser, n: NodeId) ?live.LitUnit {
+    fn unitOf(p: *const Parser, n: NodeId) ?values.LitUnit {
         return p.units.items[@intFromEnum(n)];
     }
 
@@ -351,7 +282,7 @@ const Parser = struct {
 
     fn reduce(p: *Parser, op: castle.tree.Reduce, of: []const Val) Error!Val {
         const items = try p.a.alloc(NodeId, of.len);
-        var unit: ?live.LitUnit = null;
+        var unit: ?values.LitUnit = null;
         for (of, items) |v, *n| {
             n.* = switch (v) {
                 .range => |r| (try p.put(.{ .cells = try p.input(.{ .cells = r }) }, null)).node,
@@ -363,7 +294,7 @@ const Parser = struct {
     }
 
     fn lookup(p: *Parser, kind: castle.tree.Lookup, from: ?Val, x: Val, y: ?Val) Error!Val {
-        const ref: ?live.Ref = if (from) |v| switch (v) {
+        const ref: ?values.Ref = if (from) |v| switch (v) {
             .cell => |r| r,
             .range => |r| if (kind == .index) r else null,
             .node => null,
@@ -468,10 +399,10 @@ const Parser = struct {
         p.i = end;
         if (is(name, "true")) return p.put(.{ .bool = true }, null);
         if (is(name, "false")) return p.put(.{ .bool = false }, null);
-        if (c != '_') if (p.o.provider.resolve(p.s[start..])) |f| {
+        if (p.o.provider.resolve(p.s[start..])) |f| {
             p.i = start + f.len;
             return if (p.o.provider.isRange(f.ref)) .{ .range = f.ref } else .{ .cell = f.ref };
-        };
+        }
         if (name.len == 0) return error.Syntax;
         if (p.o.names) if (std.meta.stringToEnum(Name, name)) |n| {
             return p.put(.{ .input = .{ .k = try p.input(.{ .name = n }), .type = n.typeOf() } }, null);

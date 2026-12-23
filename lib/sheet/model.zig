@@ -954,7 +954,12 @@ pub const CellLink = struct {
 
 /// The unit written `sym` after a number in a formula (`2in`, `30°`):
 /// any length or angle unit gom4z knows, in working units (mm, degrees).
-pub const litUnit = @import("zparades").litUnit;
+pub fn litUnit(sym: []const u8) ?@import("values.zig").LitUnit {
+    const u = gu.bySymbol(sym) catch return null;
+    if (u.implements(.length)) return .{ .symbol = u.symbol(), .base = gu.Quantity.of(1, u).in(gu.mm) catch return null };
+    if (u.implements(.angle)) return .{ .symbol = u.symbol(), .base = gu.Quantity.of(1, u).in(gu.deg) catch return null, .angle = true };
+    return null;
+}
 
 pub const ColumnMeasure = struct {
     kind: ColumnKind = .markup,
@@ -1142,9 +1147,9 @@ pub const Cell = struct {
 pub const Spill = struct {
     rows: u32 = 0,
     cols: u32 = 0,
-    vals: []const @import("zparades").zliveval.Value = &.{},
+    vals: []const @import("values.zig").Value = &.{},
 
-    pub fn at(s: Spill, r: usize, c: usize) ?@import("zparades").zliveval.Value {
+    pub fn at(s: Spill, r: usize, c: usize) ?@import("values.zig").Value {
         if (r >= s.rows or c >= s.cols) return null;
         return s.vals[r * s.cols + c];
     }
@@ -1190,7 +1195,7 @@ pub const Formula = struct {
     printed: []const u8 = "",
     /// Its result as last run (null: none yet, or it cannot run): what a
     /// formula reading its cell reads.
-    value: ?@import("zparades").zliveval.Value = null,
+    value: ?@import("values.zig").Value = null,
     /// The unit its result is shown in, where it keeps one (a length or
     /// an angle typed with a unit: "=2in+3mm" shows in inches; Mnemopyx,
     /// 2026-12-21), the unit's symbol; null: mm or degrees.

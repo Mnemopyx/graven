@@ -3,11 +3,6 @@ const castle = @import("root.zig");
 
 /// An engine that runs nothing.
 const none: castle.Engine = .{ .ctx = undefined, .vt = &.{
-    .here = struct {
-        fn f(_: *anyopaque) bool {
-            return true;
-        }
-    }.f,
     .load = struct {
         fn f(_: *anyopaque, bytes: []const u8) ?castle.Engine.Module {
             std.testing.expectEqualSlices(u8, "\x00asm\x01\x00\x00\x00", bytes[0..8]) catch unreachable;

@@ -13,6 +13,7 @@ pub const edit = @import("edit.zig");
 pub const calc = @import("calc.zig");
 pub const formula = @import("formula.zig");
 pub const compiled = @import("compiled.zig");
+pub const values = @import("values.zig");
 pub const book = @import("book.zig");
 pub const cells = @import("cells/root.zig");
 pub const numfmt = @import("numfmt.zig");

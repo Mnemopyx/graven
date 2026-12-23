@@ -1,16 +1,16 @@
 //! The document's sheets on the reactive model (gom4z's `react` layer;
 //! Mnemopyx, 2026-12-19: "getting Graven sheets onto the reactive
 //! design"). Each sheet is an object whose `edits` is `$state`; the step
-//! `sheet.formulas` applies its formulas through zliveval when it changes
+//! `sheet.formulas` takes its formulas in when it changes
 //! (`Calc.syncSheet`), and when a sheet it names (`sources`: references
 //! to the sheets its formulas read) changes its `values`. A model's sync
 //! is one transaction: the sheets' edits set, then the safepoint pulls
 //! what is subscribed (the document, which reads every sheet, and the
 //! sheet views open).
 //!
-//! The zliveval program is still one for every sheet (`Calc`): it owns
-//! the cell-level graph (which cell reads which); this layer the
-//! sheet-level graph, which sheet's step runs and in what order.
+//! Each formula is an object too: its step `formula.value` runs it as Wasm
+//! (`Calc.compiled`) when a formula it reads has another result, or a cell
+//! it reads outside formulas changed (`inputs`).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -18,9 +18,7 @@ const gom = @import("gom4z");
 const space_list = @import("space_list.zig");
 const model = @import("model.zig");
 const calc_ = @import("graven_sheet").calc;
-pub const compiled_ = @import("graven_sheet").compiled;
-const Parsed = @import("graven_sheet").formula.Parsed;
-const live = @import("zparades").zliveval;
+const values = @import("graven_sheet").values;
 
 pub const Obj = gom.Obj;
 pub const Sub = gom.react.Sub;
@@ -82,10 +80,6 @@ pub const Runtime = struct {
     /// Every formula object taken in, with the document's subscription
     /// to its result.
     formulas: std.AutoArrayHashMapUnmanaged(Obj, Sub) = .empty,
-    /// Formulas set up to be run by zliveval, those not run as Wasm
-    /// (`Calc.compiled`), each made from its tree as it was then (made
-    /// again when that changes).
-    snippets: std.AutoHashMapUnmanaged(Obj, struct { of: *const Parsed, s: *calc_.Snippet }) = .empty,
     /// Formulas whose step ran in the last sync.
     formulas_ran: usize = 0,
     /// Formulas on a loop of reads (found at each sync): no value.
@@ -363,7 +357,6 @@ pub const Runtime = struct {
             }
             r.rt.unsubscribe(r.formulas.values()[k]);
             r.formulas.swapRemoveAt(k);
-            if (r.snippets.fetchRemove(obj)) |kv| kv.value.s.deinit();
             if (reg.partAs(Formula, obj)) |f| r.calc.compiled.forget(f);
             try r.txns.destroy(obj);
         }
@@ -426,11 +419,9 @@ pub const Runtime = struct {
             };
         };
         f.fault = null;
-        // As Wasm where there is an engine, else by zliveval.
-        const wasm = try r.calc.compiled.run(f, r.calc.books.provider(), .{});
-        const sn = if (wasm == null) try r.snippetOf(c.self(), f) else null;
-        const v: ?calc_.Value = if (wasm) |w| w.value else if (sn) |s| try s.run() else null;
-        const sp: ?live.Spilled = if (wasm) |w| w.spill else if (sn) |s| s.spill() else null;
+        const got = try r.calc.compiled.run(r.calc, f, .{});
+        const v: ?calc_.Value = if (got) |x| x.value else null;
+        const sp: ?values.Spilled = if (got) |x| x.spill else null;
         if (sameValue(f.value, v) and sameSpill(f.spill, sp)) return;
         f.value = try r.keep(v);
         f.spill = if (sp) |x| blk: {
@@ -519,17 +510,6 @@ pub const Runtime = struct {
         }
     }
 
-    fn snippetOf(r: *Runtime, obj: Obj, f: *const Formula) Allocator.Error!?*calc_.Snippet {
-        if (r.snippets.get(obj)) |x| {
-            if (x.of == f.parsed) return x.s;
-            x.s.deinit();
-            _ = r.snippets.remove(obj);
-        }
-        const s = try r.calc.snippetFor(r.al, f) orelse return null;
-        try r.snippets.put(r.al, obj, .{ .of = f.parsed.?, .s = s });
-        return s;
-    }
-
     fn keep(r: *Runtime, v: ?calc_.Value) Allocator.Error!?calc_.Value {
         const x = v orelse return null;
         return switch (x) {
@@ -538,7 +518,7 @@ pub const Runtime = struct {
         };
     }
 
-    fn sameSpill(a: ?sheet_model.Spill, b: ?live.Spilled) bool {
+    fn sameSpill(a: ?sheet_model.Spill, b: ?values.Spilled) bool {
         const x = a orelse return b == null;
         const y = b orelse return false;
         if (x.rows != y.rows or x.cols != y.cols) return false;

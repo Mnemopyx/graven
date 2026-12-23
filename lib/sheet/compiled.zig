@@ -1,20 +1,46 @@
 //! Formulas run as Wasm (Mnemopyx, 2026-12-22: Castle's stages 1 and 2):
 //! the tree read from a formula's text (`formula.zig`) compiled by Castle,
-//! its inputs filled from the sheets for each run. Without an engine
-//! zliveval runs the same tree (`calc.Snippet`).
+//! run by WAMR, its inputs filled from the sheets for each run. Sketches'
+//! expressions run the same way (`layout/sketch_exprs.zig`).
+//!
+//! A program has one library of compiled expressions, whatever documents
+//! and threads it has: `open` takes it for this thread, `close` gives it
+//! back. It is held for one run, and nothing that a run asks for may take
+//! it again.
 
 const std = @import("std");
-pub const live = @import("zparades").zliveval;
 const castle = @import("graven_castle");
+const wamr = @import("graven_castle_wamr");
+const values = @import("values.zig");
 const model = @import("model.zig");
 const formula = @import("formula.zig");
 const Allocator = std.mem.Allocator;
 const Formula = model.Formula;
 const Calc = @import("calc.zig").Calc;
 
-/// What compiles and runs them: set once by a program that has a Wasm
-/// runtime.
-pub var library: ?*castle.Library = null;
+var lock: std.atomic.Mutex = .unlocked;
+var runner: wamr.Runner = .{};
+var library: ?castle.Library = null;
+
+pub fn open() Allocator.Error!*castle.Library {
+    while (!lock.tryLock()) std.Thread.yield() catch {};
+    errdefer lock.unlock();
+    if (library == null) library = try .init(std.heap.smp_allocator, runner.engine());
+    return &library.?;
+}
+
+pub fn close() void {
+    lock.unlock();
+}
+
+/// Everything compiled so far dropped, as when the program starts (to time
+/// it). No document that ran a formula before may run one after.
+pub fn forgetAll() Allocator.Error!void {
+    const l = try open();
+    defer close();
+    l.deinit();
+    library = null;
+}
 
 /// A binding's names for a run (`formula.Name`; null: not given).
 pub const Scope = struct { n: ?f64 = null, u: ?f64 = null, em: ?f64 = null };
@@ -27,24 +53,25 @@ const Compiled = struct {
     /// Its inputs, in order, their references the calc's.
     reads: []const formula.Read = &.{},
     /// What its lookups start from (`castle.Host`).
-    bases: []const live.Ref = &.{},
+    bases: []const values.Ref = &.{},
 };
 
 /// A formula's value, and its array if it stands alone (texts and the
 /// array good until the next run).
-pub const Result = struct { value: live.Value, spill: ?live.Spilled = null };
+pub const Result = struct { value: values.Value, spill: ?values.Spilled = null };
 
 /// A document's formulas, each with its compiled code.
 pub const Formulas = struct {
     /// The document's (nothing is freed).
     al: Allocator,
     of: std.AutoHashMapUnmanaged(*const Formula, Compiled) = .empty,
-    /// Runs so far as Wasm, and by zliveval.
+    /// Runs so far.
     ran: usize = 0,
-    ran_elsewhere: usize = 0,
     /// Used by a run: a range's cells, an array's values.
-    cells: std.ArrayList(live.Ref) = .empty,
-    vals: std.ArrayList(live.Value) = .empty,
+    cells: std.ArrayList(values.Ref) = .empty,
+    vals: std.ArrayList(values.Value) = .empty,
+    /// The last run's texts.
+    texts: ?std.heap.ArenaAllocator = null,
 
     /// Formula `f` is going away.
     pub fn forget(s: *Formulas, f: *const Formula) void {
@@ -62,8 +89,8 @@ pub const Formulas = struct {
     /// Every formula there is, `all`: those new or changed since the last
     /// call compiled together. `c`: the sheets' calc.
     pub fn take(s: *Formulas, c: *Calc, all: []const *const Formula) Allocator.Error!void {
-        const l = library orelse return;
-        if (!l.engine.here()) return;
+        const l = try open();
+        defer close();
         var scratch: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
         defer scratch.deinit();
         for (all) |f| {
@@ -85,40 +112,67 @@ pub const Formulas = struct {
         try l.load();
     }
 
-    /// Formula `f`'s value now, read through `pv`, its names (a binding's)
-    /// as `scope` says; null: zliveval's to run.
-    pub fn run(s: *Formulas, f: *const Formula, pv: live.Provider, scope: Scope) Allocator.Error!?Result {
-        const v = try s.tryRun(f, pv, scope);
-        if (v == null) s.ran_elsewhere += 1 else s.ran += 1;
-        return v;
+    /// Formula `f`'s value now, read through `c`'s sheets, its names (a
+    /// binding's) as `scope` says; null: it has none.
+    pub fn run(s: *Formulas, c: *Calc, f: *const Formula, scope: Scope) Allocator.Error!?Result {
+        if (!f.kept()) return null;
+        if (if (s.of.get(f)) |x| x.of != f.parsed else true) try s.take(c, &.{f});
+        const x = s.of.get(f).?;
+        const l = try open();
+        defer close();
+        return s.runIt(l, x.id orelse return null, x.reads, x.bases, c.books.provider(), scope);
     }
 
-    fn tryRun(s: *Formulas, f: *const Formula, pv: live.Provider, scope: Scope) Allocator.Error!?Result {
-        const l = library orelse return null;
-        if (!l.engine.here()) return null;
-        const x = s.of.get(f) orelse return null;
-        if (x.of != f.parsed) return null;
-        var asked: Asked = .{ .pv = pv, .bases = x.bases };
-        var fr = l.frame(x.id orelse return null, asked.host()) orelse return null;
-        for (x.reads, 0..) |r, i| if (!try s.give(&fr, castle.Frame.input(i), r, pv, scope)) return null;
+    /// `p` run once and not kept, its references `pv`'s.
+    pub fn once(s: *Formulas, p: *const formula.Parsed, pv: values.Provider) Allocator.Error!?Result {
+        const l = try open();
+        defer close();
+        const id = l.add(&p.tree) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.NoValue => return null,
+            error.BadTree => unreachable,
+        };
+        try l.load();
+        return s.runIt(l, id, p.reads, p.bases, pv, .{});
+    }
+
+    fn runIt(s: *Formulas, l: *castle.Library, id: castle.Library.Id, reads: []const formula.Read, bases: []const values.Ref, pv: values.Provider, scope: Scope) Allocator.Error!?Result {
+        // A name not given: the tree was compiled for a value of its kind.
+        for (reads) |r| if (r == .name) switch (r.name) {
+            .n => if (scope.n == null) return null,
+            .u => if (scope.u == null) return .{ .value = .{ .err = .num } },
+            .em => if (scope.em == null) return .{ .value = .{ .err = .num } },
+        };
+        var asked: Asked = .{ .pv = pv, .bases = bases };
+        var fr = l.frame(id, asked.host()) orelse return null;
+        for (reads, 0..) |r, i| if (!try s.give(&fr, castle.Frame.input(i), r, pv, scope)) return error.OutOfMemory;
         const got = fr.run() orelse return null;
-        if (got.tag != .array) return .{ .value = fromValue(fr.value(got)) };
+        s.ran += 1;
+        if (s.texts == null) s.texts = .init(s.al);
+        _ = s.texts.?.reset(.retain_capacity);
+        if (got.tag != .array) return .{ .value = try s.keep(fr.value(got)) };
         const a = got.n.array;
         s.vals.clearRetainingCapacity();
-        for (fr.slots(a.addr, @as(usize, a.rows) * got.cols)) |v| try s.vals.append(s.al, fromValue(fr.value(v)));
+        for (fr.slots(a.addr, @as(usize, a.rows) * got.cols)) |v| try s.vals.append(s.al, try s.keep(fr.value(v)));
         return .{ .value = s.vals.items[0], .spill = .{ .rows = a.rows, .cols = got.cols, .v = s.vals.items } };
     }
 
-    /// What `r` reads now put in the slot at `at`; false: not to be run
-    /// here.
-    fn give(s: *Formulas, fr: *castle.Frame, at: u32, r: formula.Read, pv: live.Provider, scope: Scope) Allocator.Error!bool {
+    /// `v`, its text copied: the next run, maybe another thread's, writes
+    /// over the module's memory.
+    fn keep(s: *Formulas, v: castle.Value) Allocator.Error!values.Value {
+        const x = fromValue(v);
+        return if (x == .text) .{ .text = try s.texts.?.allocator().dupe(u8, x.text) } else x;
+    }
+
+    /// What `r` reads now put in the slot at `at`; false: no memory.
+    fn give(s: *Formulas, fr: *castle.Frame, at: u32, r: formula.Read, pv: values.Provider, scope: Scope) Allocator.Error!bool {
         switch (r) {
-            .cell => |x| return fr.put(at, toValue(pv.read(x)) orelse return false),
+            .cell => |x| return fr.put(at, toValue(pv.read(x))),
             .text => |t| return fr.put(at, .{ .text = t }),
             .name => |n| return fr.put(at, switch (n) {
-                .n => .{ .num = scope.n orelse return false },
-                .u => .{ .len = scope.u orelse return false },
-                .em => .{ .len = scope.em orelse return false },
+                .n => .{ .num = scope.n.? },
+                .u => .{ .len = scope.u.? },
+                .em => .{ .len = scope.em.? },
             }),
             .cells => |x| {
                 if (pv.extent(x) == null) return fr.put(at, .{ .err = .ref });
@@ -128,7 +182,7 @@ pub const Formulas = struct {
                 const first = fr.room(n * castle.Slot.size) orelse return false;
                 fr.slots(at, 1)[0] = .{ .n = .{ .array = .{ .addr = first, .rows = @intCast(n) } }, .tag = .array, .cols = 1 };
                 for (s.cells.items, 0..) |c, i| {
-                    const v = toValue(pv.read(c)) orelse return false;
+                    const v = toValue(pv.read(c));
                     const to: u32 = @intCast(first + i * castle.Slot.size);
                     // A reduction skips texts: only that it is one matters.
                     if (v == .text) fr.slots(to, 1)[0] = .{ .tag = .text } else _ = fr.put(to, v);
@@ -136,7 +190,7 @@ pub const Formulas = struct {
                 return true;
             },
             .range => |x| {
-                const ext: live.Extent = pv.extent(x) orelse .{ .origin = undefined, .rows = 0, .cols = 0 };
+                const ext: values.Extent = pv.extent(x) orelse .{ .origin = undefined, .rows = 0, .cols = 0 };
                 // One gone is a single `#REF!`.
                 const rows = @max(ext.rows, 1);
                 const cols = @max(ext.cols, 1);
@@ -144,7 +198,7 @@ pub const Formulas = struct {
                 fr.slots(at, 1)[0] = .{ .n = .{ .array = .{ .addr = first, .rows = rows } }, .tag = .array, .cols = cols };
                 if (ext.rows == 0) return fr.put(first, .{ .err = .ref });
                 for (0..rows) |i| for (0..cols) |j| {
-                    const v: castle.Value = if (pv.step(ext.origin, @intCast(i), @intCast(j))) |c| toValue(pv.read(c)) orelse return false else .{ .err = .ref };
+                    const v: castle.Value = if (pv.step(ext.origin, @intCast(i), @intCast(j))) |c| toValue(pv.read(c)) else .{ .err = .ref };
                     if (!fr.put(@intCast(first + (i * cols + j) * castle.Slot.size), v)) return false;
                 };
                 return true;
@@ -156,8 +210,8 @@ pub const Formulas = struct {
 
 /// What a formula's lookups ask while it runs.
 const Asked = struct {
-    pv: live.Provider,
-    bases: []const live.Ref,
+    pv: values.Provider,
+    bases: []const values.Ref,
 
     fn host(x: *Asked) castle.Host {
         return .{ .ctx = x, .vt = &.{ .extent = extent, .at = at, .named = named } };
@@ -187,14 +241,14 @@ const Asked = struct {
         return x.read(f.ref);
     }
 
-    fn read(x: *Asked, r: live.Ref) castle.Value {
-        return toValue(x.pv.read(r)) orelse .{ .err = .not_finite };
+    fn read(x: *Asked, r: values.Ref) castle.Value {
+        return toValue(x.pv.read(r));
     }
 };
 
-/// A cell's value as Castle takes it; null for a number that is none.
-fn toValue(v: live.Value) ?castle.Value {
-    if (v.number()) |x| if (std.math.isNan(x)) return null;
+/// A cell's value as Castle takes it (a number that is none: `#NUM!`).
+pub fn toValue(v: values.Value) castle.Value {
+    if (v.number()) |x| if (std.math.isNan(x)) return .{ .err = .not_finite };
     return switch (v) {
         .num => |x| .{ .num = x },
         .len => |x| .{ .len = x },
@@ -205,7 +259,7 @@ fn toValue(v: live.Value) ?castle.Value {
     };
 }
 
-fn fromValue(v: castle.Value) live.Value {
+pub fn fromValue(v: castle.Value) values.Value {
     return switch (v) {
         .num => |x| .{ .num = x },
         .len => |x| .{ .len = x },

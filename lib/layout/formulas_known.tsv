@@ -1,0 +1,700 @@
+=(ABS(EXP((In.B3 / " In.C19 "))) <= " In.B8 ")	err #VALUE!
+=SUM(4, INDIRECT("4"), MAX(In.B8, 4 mm, 0))	err #REF!
+=INDIRECT(" In.C24 ")	text Hello
+=In.A15:D15	num 0e0	1x4
+=COUNT(In.A2:D2)	num 2e0
+=COUNT(" In.D31 ")	num 0e0
+=(OFFSET(In.B11, 3, 2) * MIN(In.B5:B8, In.B:B, -(NOT(In.B3))))	num -0e0
+=(5 * MIN((TRUE - TRUE), IF(In.B16, In.C21, 9.315366742040737), 8°))	ang 0e0
+=(6° <= In.B2)	bool 0
+=MIN(" In.B18 ", POW((In.C11 - "help"), MAX("1e999", In.B12:B12, In.B13:C13)))	err #DIV/0!
+=INDEX(In.B26:B30, 4, (((In.C20 - 2°) = OR(In.C17, B7)) <> ((In.C16 - In.B12) > MIN(In.B22:B22))))	err #NUM!
+=SUMPRODUCT(In.B24:B28, ("9" >= " In.C9 "))	num 0e0
+=In.C21	num 5e-1
+="HELLO"	text HELLO
+=INDEX(In.B15:B20, 3)	num 1e-1
+=(PRODUCT(In.B12:B16, ABS(In.B21:B22), In.B3:B7) <> ATAN2((5° <> 9), OFFSET(In.B3, FALSE, 0)))	bool 1
+=(In.C22 <> "-1")	bool 1
+=IF(PRODUCT((In.C21 <= In.B:B), In.B20:C20, (In.C14:C15 * In.A17:D17)), (AND(In.C3, 5) < (6 = 8 mm)), COUNT(In.A19:D19))	err #VALUE!
+=11	num 1.1e1
+=(COUNT((SUMPRODUCT(In.C27:C28, In.C26:C29, In.B6:B8) - (In.C6 <> 3 mm)), ((8 ^ 2) >= SUM(In.B19:B20, In.B8:C9)), AVERAGE((B5 / FALSE), (5 mm / "In.B2:B3"), (8 mm * In.C14))) + ATAN2(INDEX(In.B6:B6, B10, -(86.66387571107897)), SUM(IF(In.B:B, In.B2:B6, FALSE), In.B26:B30, CEIL(9))))	err #NUM!
+=INDEX(In.B8:B12, B16)	err #VALUE!
+=SUM(In.B6:B6)	num 3.5e0
+=IF(("1e999" = "In.B2:B3"), PRODUCT(In.B20, 6, In.B8), (B4 <> 3°))	bool 1
+=2°	ang 2e0
+=MIN(In.B17:B17)	num 1e-1
+=OR(OR(In.C18, In.B11), SUMPRODUCT(In.B22:C23))	bool 1
+=(In.B14:B17 / In.B:B)	err #DIV/0!	31x1
+=-(10.549892881599677)	num -1.0549892881599677e1
+=In.C9	bool 1
+=MAX(In.C20:C21, In.B8:B9)	num 1e200
+=IF(SUM(In.B6:B7, (In.A20:D20 + In.C15:C18), (In.C28 - In.B14)), EXP(4 mm), AND(9 mm, (In.C19 >= In.B14)))	none
+=3 mm	len 3e0
+=""	text 
+=((INDEX(In.A5:D5, 3, SUMPRODUCT(In.C7:C8, In.B6:C8)) < IF(B12, OFFSET(In.B9, -3, 1), MAX(1))) < IF((ATAN(B33) >= (In.B20 / In.B13)), 10, ((1 mm = 8 mm) / ATAN(In.B21))))	err #VALUE!
+=3	num 3e0
+=INDEX(In.B17:B19, 4, 1)	err #REF!
+=(TRUE > INDEX(In.B:B, 1))	err #VALUE!
+=NOT(12)	bool 0
+=(((In.B:B - In.C23:C26) + OFFSET(In.B4, 6, -1)) / POW(COUNT(In.C20:C23), (In.B4 * FALSE)))	num 3.5e0	31x1
+=INDEX(In.C2:C2, 1)	len 5e0
+=-(In.B2:B2)	num -0e0	1x1
+=AVERAGE((In.B9 < IF((In.B16 <= In.B11), INDIRECT("6"), In.C21)), INDIRECT(" In.D24 "), OFFSET(In.B9, -1, 2))	num 0e0
+=In.B20	num -8e0
+=SIN(INDEX(In.C26:C29, 1))	err #NUM!
+=3 mm	len 3e0
+=(SIN(FALSE) <> OFFSET(In.B13, B2, 2))	err #VALUE!
+=MIN(INDEX(In.B7:B10, 2), SUM(("6" >= In.B3:B3), INDEX(In.C11:C11, 4, " In.A6 ")), COUNT(IF(0, In.C16, In.B9), ABS(11), PRODUCT(In.B23:B23, In.B24:B26, In.B6:B6)))	err #VALUE!
+=-((SUM(In.C7:C9, In.C3:C4) + COUNT(In.B:B)))	err #VALUE!
+=INDEX(In.C25:C25, 4, (12 + B19))	err #VALUE!
+=-(TRUE)	num -1e0
+=IF((-(PRODUCT(In.C22:C22)) < (In.C3:C5 + SUM(In.C19:C19))), OFFSET(In.B3, 0, -2), (In.B20:B21 + (IF(In.B7:B12, 88.77394583118445, In.B3) >= (In.C10:C10 <= In.C7:C10))))	err #REF!	6x1
+=(INDEX(In.C7:C10, 0) > 75.22327780619003)	err #REF!
+=(MIN(SQRT(AND(In.B11, 1)), (FLOOR(12) + (FALSE <> 7))) - COUNT(((In.B13:C13 + "") < (In.B6:B8 > In.A22:D22)), ("7" - SQRT(In.C22:C24)), In.B6:B6))	err #VALUE!
+=IF((IF(0, IF(In.C2, " In.D7 ", "hello"), -(FALSE)) ^ In.B7), SUMPRODUCT(In.B21:C22), INDIRECT("é"))	err #NUM!
+=SUM(B25:B26)	ang 2.1e0
+=In.B9:B11	num 1e200	3x1
+=IF(ROUND(84.09376477014975), SUMPRODUCT(B52:B54), ("1_0" + (86.50868127387616 ^ 1°)))	none
+=(In.B21 > (COUNT(In.B:B) - "7"))	bool 0
+=SIN(ABS(ASIN(" In.C27 ")))	err #VALUE!
+=IF(42.51207123901196, In.B7, 0°)	num -2.5e-1
+=MAX(IF((PRODUCT(In.B18, 5 mm, In.C25) ^ AVERAGE(In.C23:C23)), SUMPRODUCT(In.B6:B8, In.B6:B8, B23:B24), In.C12), AND(PRODUCT((In.B2 ^ 6), " In.C32 ", (0° > 10)), (IF(In.B6, 1, 12) >= MIN(In.B3, TRUE))))	none
+=((B14:B15 / In.B12) > INDEX(In.B14:B17, 4, In.B2))	err #REF!	2x1
+=In.C16:C17	err #NUM!	2x1
+=SUM((In.B21:B26 <> In.C2:C5), In.B6:B7, In.B6:B8)	err #N/A
+=OFFSET(In.B3, 4, -1)	num 0e0
+=CEIL((2 mm - POW(IF(In.C23, "help", 9°), 7)))	err #VALUE!
+=AVERAGE(B40, "HELLO", In.C7)	ang -4.325e1
+=6°	ang 6e0
+=28.918886408224605	num 2.8918886408224605e1
+=(TRUE + (6 < 6°))	num 1e0
+=COUNT(In.B17:C19)	err #VALUE!
+=AND(ASIN(9°), (3 / 1), IF("help", In.B20, 4))	none
+=5	num 5e0
+=IF(OFFSET(In.B6, 6, 2), INDEX(In.C25:C25, 3), POW(-(1), MIN(In.B:B, B50:B51)))	err #VALUE!
+=EXP((IF(In.B14, "é", 3°) < IF(1, 1°, In.C24)))	num 1e0
+=TAN(FALSE)	num 0e0
+=0	num 0e0
+=MIN(COUNT(In.B:B, In.A26:D26), ATAN2(PRODUCT(In.A3:D3, In.A14:D14), "6"), 1)	err #VALUE!
+=In.B21	num 5e-1
+=IF(TRUE, 7.50686817502281, In.C25)	num 7.50686817502281e0
+=SUMPRODUCT(In.A2:D2, B66, (In.B26:C27 * In.B24:B27))	err #NUM!
+=FALSE	bool 0
+=(SUM(In.B4:B7, In.B27:B32) - ABS((3 > In.C25)))	none
+=SUMPRODUCT(In.B21:C22)	num 1e0
+=IF(-(AND(OFFSET(In.B5, 6, 1), IF(4, In.B12, FALSE))), 6, -(AVERAGE(INDEX(In.B19:B21, 2, 2), 47.60624366161832, IF(7°, TRUE, B49))))	err #DIV/0!
+=MOD(4°, -(B63))	err #REF!
+=-(In.C15)	num -1e0
+=(COUNT(In.B16:C18, IF(In.C18:C18, In.B4:B7, "1e999")) > IF(IF("1e999", 10, FALSE), 25.841140563880664, "1e999"))	none
+=TAN(3 mm)	none
+=(In.B11 <> In.B3)	bool 1
+=ATAN2(B69, 7 mm)	err #VALUE!
+=2°	ang 2e0
+=INDIRECT("-3")	err #REF!
+=(IF((In.B14 - B24), INDEX(In.B14:C14, 1), OFFSET(In.B10, 3, 1)) + OR(In.C5, MAX(In.C19, 10, FALSE), SIN(B88)))	num 1e0
+=(AVERAGE(OFFSET(In.B4, 1, -1), In.B6:B7, ((In.B21:C23 / In.B9:B12) - In.B11:B12)) >= -(OR(INDEX(In.B18:B18, 4, 4), (B67 + In.B17))))	err #N/A
+=In.C16	err #NUM!
+=OR(2°, 1 mm)	bool 1
+=OR((OFFSET(In.B6, 1, 2) <= INDIRECT("hello")), (MIN(12, In.B16) > -(In.B5)))	err #REF!
+=In.B20	num -8e0
+=POW((MIN(In.B2, In.B12) = (5 < In.B7)), IF(IF(11, In.C2, "hello"), B81, ROUND("-2")))	num 0e0
+=In.B17:B20	num 1e-1	4x1
+=FALSE	bool 0
+=ROUND((NOT(In.B5) / PRODUCT(In.B5:C5)))	err #VALUE!
+=(In.B13 + (In.B3 / In.C4))	err #VALUE!
+=NOT(0)	bool 1
+=OR(IF(In.C12, In.B14, 11), B50)	err #NUM!
+=-(In.B11)	num -1e-200
+=(INDIRECT(" In.C11 ") + MAX(In.C2))	err #DIV/0!
+=IF(FALSE, In.C4, "4")	text 4
+=IF((8° * -(IF(0°, 11, 2))), (ATAN2(ACOS(TRUE), ABS(In.B11)) <> TRUE), (In.B8 <> OFFSET(In.B13, FLOOR(1), -1)))	err #VALUE!
+=(In.B9:B11 = In.B18:C19)	bool 0	3x2
+=IF(PRODUCT(4), MIN(2, In.C8, "In.B2:B3"), ("1e999" < 4°))	none
+=LN(OFFSET(In.B7, 1, 2))	err #NUM!
+=AVERAGE(IF(B75, In.C21, In.B15), (B60 / In.B14), (TRUE - TRUE))	err #VALUE!
+=B17	bool 1
+=(46.56416930354412 / (In.B18 - " In.A5 "))	err #VALUE!
+=(In.C28 <= (In.B6:B8 <> OR("hello", In.C14)))	err #VALUE!	3x1
+=MAX(In.B10:B11, In.C14:C17)	err #NUM!
+=INDEX(In.B:B, 0)	err #REF!
+=-(In.C28)	err #VALUE!
+=INDEX(In.B7:B12, 3)	num 1e200
+=(MIN((69.59031950242365 ^ In.B12), INDEX(In.C3:C4, 0, 3)) * MAX((10 ^ " In.D7 "), In.B20))	err #REF!
+=OFFSET(In.B12, 1, -2)	err #REF!
+=In.B17:C17	num 1e-1	1x2
+=(COS(FLOOR(B105)) - SQRT(ATAN2(9, 2)))	none
+=In.B5	num 2e0
+=OR(MAX(COUNT(0 mm), OR(0, In.C14)), ((In.C17 - B29) / (0 mm < FALSE)))	none
+=OFFSET(In.B10, 4, -1)	num 0e0
+=MAX(FALSE, " In.D24 ")	err #VALUE!
+=TAN(" In.B27 ")	err #VALUE!
+=ROUND(IF(FALSE, 4°, "1e999"))	err #NUM!
+=-(In.C12)	err #NUM!
+=IF(In.B11:C13, In.C13, 9)	err #VALUE!	3x2
+=2°	ang 2e0
+=In.B:B	num 0e0	31x1
+=((("hello" <> "0") < In.B6:B6) ^ In.B6:B8)	err #VALUE!	3x1
+=(INDEX(In.B6:B8, FALSE, 2) + (7 mm < TRUE))	none
+=OFFSET(In.B5, -2, 1)	len 5.08e1
+=74.13241540852657	num 7.413241540852657e1
+=INDEX(In.B18:B20, 3)	num -8e0
+=(12 - In.C28)	err #VALUE!
+=IF((IF(4 mm, "12", In.C23) < SQRT(4)), AND(In.B13, INDEX(In.B16:B21, 3), OR(1°, B123)), OFFSET(In.B2, 4, 1))	err #VALUE!
+=(2 mm >= 0)	bool 1
+=INDIRECT("10")	err #REF!
+=(OR(86.34122208548445, In.B14) <> MIN(B92:B94))	err #VALUE!
+=(In.C19 / In.C10)	err #DIV/0!
+=(ASIN(COUNT(6 mm, "8", B33)) - OFFSET(In.B5, 2, 2))	err #NUM!
+=SUM(In.B6:B6, In.B6:B6)	num 7e0
+=OFFSET(In.B11, OFFSET(In.B6, -1, 0), 0)	num 1e2
+=IF(IF(((In.B18 - 1 mm) = In.B3), IF(0.7824617759459171, -(3), ABS(In.C20)), INDIRECT("help")), -(OFFSET(In.B7, COUNT(7, In.B19), 1)), (INDEX(In.C23:C25, 2, 2) * (ACOS(6 mm) + MIN(6°, 4°))))	none
+=NOT(In.B21)	bool 0
+=IF(In.B3, In.B7, 1)	num -2.5e-1
+=MAX(IF(5, In.B21, "10"), AVERAGE(In.C15), In.B14:B14)	err #DIV/0!
+=INDEX(In.B:B, 1)	num 0e0
+=SUM(In.B6:C8, EXP(6), -("é"))	err #VALUE!
+=(In.C7 * In.B15)	err #VALUE!
+=OFFSET(In.B7, -1, -2)	err #REF!
+=B137	err #VALUE!
+=IF(In.B3:B8, B63:B63, MIN(In.B5, 9°))	err #REF!	6x1
+=SUM((In.B6:B7 >= B154))	err #DIV/0!
+=OFFSET(In.B6, 5, 2)	num 0e0
+=(TAN(MAX(In.B6:B7, (In.B16:B21 <> B119))) = TRUE)	err #NUM!
+=INDEX(In.A23:D23, 3)	text  -3.5 
+=SUM(In.C21:C21)	num 5e-1
+=IF(FALSE, 7°, In.B14)	num 0e0
+=IF(7, In.B5, "1_0")	num 2e0
+=(LN(MAX(In.B6:B6)) <> In.B15)	bool 1
+=IF(3 mm, INDEX(In.B21:B24, "1_0"), -(FALSE))	err #VALUE!
+=(LN(In.C3) ^ ("" / B91))	err #VALUE!
+=OFFSET(In.B5, 2, 1)	ang -9e1
+=FALSE	bool 0
+=IF((MIN((5 * In.B6), SQRT(3)) < SUM(COS("12"), (B172 < "é"), (In.B11 < In.B7))), OFFSET(In.B9, 5, -2), AVERAGE(In.B26:B27))	err #VALUE!
+=(FALSE <= 0)	none
+=(INDEX(In.A6:D6, 4) + ("HELLO" * 9 mm))	err #VALUE!
+=MAX(INDEX(In.B:B, 1, 3), (AVERAGE(In.B17:C17, In.B27:B29) <> SUM(In.B7:C9, INDIRECT("1e999"), In.B11:C13)), MAX(In.B21:C22, MOD(-(In.B10), OFFSET(In.B9, 1, 0))))	err #REF!
+=INDIRECT("1e999")	err #REF!
+=IF("7", FALSE, 72.25942839156562)	none
+=(SUM(In.B6:B7, In.B3:B4) = AND(2°, 4°))	bool 0
+=AVERAGE(OFFSET(In.B9, 5, 0))	num 0e0
+=OFFSET(In.B12, 1, -2)	err #REF!
+=CEIL(8)	num 8e0
+=(In.B10 = 10)	bool 0
+=In.B12	num 7e0
+=(In.A22:D22 <= (In.B:B >= (In.B13 - In.C18)))	err #VALUE!	31x4
+=ACOS(SQRT(0°))	none
+=OFFSET(In.B7, -2, 1)	len 0e0
+=INDEX(In.B2:B6, 0, 1)	err #REF!
+=COUNT(AND(In.B8, " In.C13 "), In.B19:B21)	err #VALUE!
+=INDIRECT(" In.C25 ")	text inf
+=In.B14	num 0e0
+=ABS((INDEX(In.B16:B17, 0) ^ AVERAGE(32.25840999765502, B161:B161)))	err #REF!
+=((((2° - B155:B156) < In.B16:B20) - ((In.B6:B8 > B57) ^ (In.C8:C9 ^ In.A21:D21))) + ROUND(POW(OR(7 mm, " In.C0 "), INDEX(In.C13:C13, 0, 0))))	err #VALUE!	5x4
+=POW(ASIN(8°), IF(FALSE, 9°, TRUE))	none
+=PRODUCT(MOD(SIN(7°), "help"), (COS(5°) >= In.B3), OR(In.B14, AND("0", 5°)))	none
+=(MIN(TRUE, 9 mm, "HELLO") <= In.B7)	bool 0
+=(9 > ABS(("-2" ^ FALSE)))	bool 1
+=OFFSET(In.B2, 4, -2)	err #REF!
+=-(MOD(AND(15.174139499663125, 4), (In.B20 = "1_0")))	err #DIV/0!
+="In.B2:B3"	text In.B2:B3
+=COUNT(B70:B70, In.B6:B6, In.B3:C5)	num 8e0
+=COS(LN(In.C18))	err #VALUE!
+=(EXP(9) + IF("help", 3 mm, 12))	none
+=9 mm	len 9e0
+=(In.B:B - In.C18:C20)	ang -4.5e1	31x1
+=OFFSET(In.B13, -1, 2)	num 0e0
+=PRODUCT(INDIRECT("3"), COUNT(In.B15, In.B4:B4), (8 / 6°))	none
+=IF(12, FALSE, In.B20)	bool 0
+=MAX(In.C7:C8, In.B26:B30)	ang 0e0
+=IF(In.B10, NOT(PRODUCT(In.B:B, In.B14:B14, 2)), (INDIRECT(65.5174948913104) / " In.D10 "))	bool 1
+=COUNT(In.B6:B7)	num 2e0
+=PRODUCT(In.A16:D16)	err #NUM!
+=(("é" * B136) - MAX("help", "é"))	err #VALUE!
+=PRODUCT(In.B6:B6, (8 = B125:B127), SQRT(In.C8:C9))	err #VALUE!
+=INDIRECT("hello")	err #REF!
+=OFFSET(In.B7, -3, 2)	num 0e0
+=INDEX(In.B25:B28, 0)	err #REF!
+="-3"	text -3
+=MIN(((COS(5) * SUM(5, 30.255712016807752, In.B12)) > OFFSET(In.B6, 2, 1)), POW(In.C4, INDIRECT(" In.B18 ")))	err #VALUE!
+=-(POW(-(OFFSET(In.B8, 4, 0)), B121))	err #VALUE!
+=MOD(ASIN(B17), OR(ATAN2(39.76408678552652, In.B2), AVERAGE(9, In.B3:B3, In.B17:B21)))	ang 0e0
+=AVERAGE(In.B:B)	num 5.5555555555555553e306
+=OFFSET(In.B12, 5, 0)	num 1e-1
+=MAX(In.C15:C16)	err #NUM!
+=(OFFSET(In.B8, 5, 0) / EXP(OFFSET(In.B13, 2, 2)))	num 1e2
+=In.B4	num -1e0
+=IF(In.B4, B167, In.B9)	num 2e0
+=0 mm	len 0e0
+=(In.B10 / (ABS(0°) ^ COUNT(In.C23:C23, B195:B196)))	none
+=-("help")	err #VALUE!
+=In.B6:B8	num 3.5e0	3x1
+=SUM(MOD((In.B3 = B123), -(" In.D5 ")), FLOOR(((5 mm - 7) - LN(""))), (OFFSET(In.B7, -2, -2) * OR(7°, EXP(In.B14))))	err #REF!
+=ACOS(FALSE)	ang 9e1
+=IF(MIN(AVERAGE(In.B13, In.B:B), (11 / In.C8), PRODUCT(3 mm)), PRODUCT(("hello" / B28:B28)), In.C5)	none
+=IF(5, "é", In.C4)	text é
+=AVERAGE(In.C24:C24)	err #DIV/0!
+=SUM((63.31865890279308 / In.B5:B10), In.A6:D6)	err #DIV/0!
+=B150	num 1e2
+=INDIRECT("é")	err #REF!
+=(2 * 0 mm)	len 0e0
+=NOT(In.B20)	bool 0
+=2°	ang 2e0
+=SIN(((In.C5:C7 ^ In.C24) < ((B152:B153 / In.B11:C13) - TRUE)))	err #VALUE!	3x2
+=(In.B17 + 11)	num 1.11e1
+=IF("10", 8°, 3°)	none
+=(((MIN(25.856075173872483, B52) <= (2 mm <> 5)) / ATAN2(IF(In.C15, "0", In.C15), (" In.C28 " - 0 mm))) <= 3°)	err #REF!
+=INDIRECT(" In.B29 ")	num 0e0
+=((6 * (FALSE >= In.B9)) - (In.B18 / In.C10))	err #VALUE!
+=7 mm	len 7e0
+=MAX(LN("8"), (((In.B5 + In.B19) * SUMPRODUCT(TRUE)) <= OFFSET(In.B10, 5, -1)), "11")	num 2.0794415416798357e0
+=ABS(MAX(-((In.B6:B8 > In.B24:C26)), In.A22:D22))	err #VALUE!
+=AND(4, (-(MIN(In.C2, 4°, B225)) - (8 - In.B13)))	err #VALUE!
+=AND(" In.A14 ", (ACOS(In.C21) - (In.C11 < 15.31926202782223)))	err #DIV/0!
+=ROUND(INDEX(In.C4:C7, 2))	len 0e0
+=SUM(CEIL(12), OFFSET(In.B4, -2, 1), SUMPRODUCT(In.B17:B22, B131:B131, In.A7:D7))	err #VALUE!
+=MAX(IF((6 ^ 4), (In.B8 / 8), IF("é", 3 mm, B230)), B182:B182)	none
+=PRODUCT(COUNT(In.C24:C25, ((In.B:B >= In.B22:B26) / 9), In.B:B), COUNT((AVERAGE(TRUE, In.C28, In.B9) <> TAN(FALSE)), (OFFSET(In.B9, -2, 1) + (In.C13 <> 4°)), INDEX(In.B26:C28, 0, COUNT(In.B18:C18, 11))), TRUE)	err #N/A
+=-((MIN(("é" + TRUE), 8°) = B90))	err #VALUE!
+=(9 <> 9°)	bool 0
+=In.C23	text  -3.5 
+=POW(TRUE, In.B8)	num 1e0
+=SIN((In.B15:B18 > In.B9:C10))	err #VALUE!	4x2
+=(-(AND(IF(FALSE, 1 mm, 0), B103, MIN(B27:B29, In.B6:B8))) >= 49.399348751810365)	err #DIV/0!
+=MAX("1e999", B142)	err #VALUE!
+=EXP(In.C10)	num 1e0
+=SIN(SQRT(SUM(In.C20, In.B19:B23)))	num 3.997985881960861e-2
+=(AND(INDEX(In.B5:B7, FALSE, 4), ACOS((B120 / In.C9))) - "1e999")	err #REF!
+=(FALSE = In.B20)	bool 0
+=B62	err #VALUE!
+=AND(AVERAGE(11), -(In.B12), 56.713117486426576)	bool 1
+=INDIRECT(IF(IF(COUNT(In.B26:B28), AVERAGE(10, In.C24, "2"), SQRT(6°)), PRODUCT(In.B6:C7), INDIRECT(IF(6, 5 mm, In.C21))))	err #VALUE!
+=TRUE	bool 1
+=IF(COUNT(11, FALSE, FALSE), OR(0°, 0.7797989398872063), INDEX(In.B6:B8, 1, 3))	bool 1
+=PRODUCT((In.B6 = In.B8), PRODUCT(FALSE, B167, 5), COS(In.C9))	num 9.998476951563912e0
+=((EXP(In.B15) + 1) <> INDIRECT("12"))	err #VALUE!
+=(In.C27 >= (In.C7 * 5))	err #VALUE!
+=EXP((In.B17 > B51))	num 2.7182818284590455e0
+=MOD((-(ATAN(In.B6)) - ("12" - OFFSET(In.B3, 2, -2))), INDEX(In.B:B, 1))	err #REF!
+=COUNT(In.B6:B8)	num 3e0
+=OFFSET(In.B13, EXP(INDIRECT(INDIRECT(In.B9))), -1)	err #REF!
+=IF(B229:B230, OFFSET(In.B5, -(OFFSET(In.B13, "hello", 0)), 1), 8 mm)	err #VALUE!	2x1
+=INDIRECT(" In.D15 ")	num 0e0
+=SQRT(SIN(In.B7:B8))	err #NUM!	2x1
+=IF(B178:B179, "", In.B:B)	err #VALUE!	31x1
+=POW(FALSE, COUNT(In.A19:D19, OFFSET(In.B2, 10, -1), In.A22:D22))	num 0e0
+=-(MOD(EXP(In.B6), OFFSET(In.B8, In.B18, -1)))	err #VALUE!
+=ACOS(12)	err #NUM!
+=-(CEIL(INDIRECT("1e999")))	err #REF!
+=((In.B6:B7 <> In.B9:C11) ^ -(2°))	err #VALUE!	3x2
+=CEIL(12)	num 1.2e1
+=In.B16	num 3e0
+=((IF(3, (B285 + In.B2), IF(In.B15, In.C22, TRUE)) > COUNT(POW(4, B244), In.B:B, In.B6:B6)) <= COUNT(In.C25:C28, In.B6:B8, MOD(AND(In.B2, "1e999"), -("é"))))	err #VALUE!
+=ROUND(COUNT(In.C4:C5, ROUND(NOT(In.C17))))	num 3e0
+=(NOT(SIN(IF(7, In.B15, 6))) ^ (IF(EXP(9°), (B44 <= FALSE), (TRUE - 5)) < INDEX(In.B22:C24, 2)))	none
+=(MAX(MIN(In.A12:D12, 4°), SIN(3)) <> -(MIN("HELLO", TRUE)))	err #NUM!
+=MIN(In.B15:B18)	num 1e-1
+=OR(IF(MOD(8 mm, 11), (In.B11 - B217), POW(In.C27, "5")), AVERAGE(MAX(11, In.C24), (In.B9:B9 - In.C24:C26)), MAX(IF(In.B13, In.B12, 1°), (B95:B96 ^ In.B:B)))	err #REF!
+=In.C12:C13	err #NUM!	2x1
+=SQRT(INDEX(In.B6:B8, 5 mm, 1))	err #REF!
+=IF(POW(3, 9), PRODUCT(In.B7:B12, 9 mm, In.C7:C9), INDIRECT("5"))	none
+=AVERAGE(In.C16:C19, (In.B10:B12 >= In.B6:B7), In.A22:D22)	err #NUM!
+=((In.B6:C7 + In.C5:C8) + ((In.B26:B30 > 7) / OFFSET(In.B11, 3, 1)))	err #VALUE!	5x2
+=(In.C17 <= (OR(In.C17, 1 mm) <= AVERAGE(In.C3:C3, B96:B96)))	err #N/A
+=In.B6:B6	num 3.5e0	1x1
+=OR(11, 3, " In.C26 ")	none
+=In.B12:B16	num 7e0	5x1
+=PRODUCT(IF(In.B21, 0, TRUE), IF(In.B4, B297, In.B16), TRUE)	err #REF!
+=("1_0" * INDEX(In.B7:C9, 4))	err #REF!
+=IF(In.B14, FALSE, 2)	num 2e0
+=(-((FLOOR(TRUE) >= In.B7)) * SUM(In.B2:B6))	num -5.5e0
+=INDEX(In.B4:C6, 1)	num -1e0
+=B230:B232	err #VALUE!	3x1
+=(SUMPRODUCT(6, In.B21:C21) * (1 >= In.B17))	num 6e0
+=0	num 0e0
+=INDEX(In.B7:C7, 1, 4)	err #REF!
+=OFFSET(In.B6, 6, 2)	num 0e0
+=(MIN(COS(89.34639396461156), (In.B13 + 5)) = NOT((In.B10 < 54.94254290864047)))	bool 0
+=IF(OFFSET(In.B5, 2, 2), "hello", AND((TRUE <= (7 <= In.C5)), -(SUMPRODUCT(B208, In.B10:B12, In.A6:D6))))	bool 0
+=-(OFFSET(In.B13, -1, 1))	err #NUM!
+=INDEX(In.B6:B8, 4)	err #REF!
+=INDEX(In.B6:B6, 1, 0)	err #REF!
+=(SIN(In.B25:B30) * In.B17:C18)	num 0e0	6x2
+=SUMPRODUCT(In.B23:C25, IF(ATAN(In.C12), (6 mm + In.B11), COS(In.B9)))	err #NUM!
+=2 mm	len 2e0
+=-(ROUND(In.B5))	num -2e0
+=CEIL(2)	num 2e0
+="-3"	text -3
+=In.C9	bool 1
+=INDIRECT("9")	err #REF!
+=(4 <> ABS(B259:B259))	bool 1	1x1
+=CEIL(IF("HELLO", 0, "hello"))	none
+=(NOT((5 mm <= In.B16:C16)) + In.B17:C19)	num 1.1e0	3x2
+=MAX(In.B7:B7, In.C19:C22, 79.85704314775101)	num 1.024e3
+=AVERAGE(In.B24:B27, In.B6:B8)	num 1.0833333333333333e0
+=SUM(NOT(SUM("é")), 7°, (IF("1e999", 4.822722633036331, In.B13) * (In.C9:C12 / In.B12:C13)))	err #VALUE!
+=OFFSET(In.B2, 1, -2)	err #REF!
+=(IF(COUNT((In.B8 * In.B:B), In.B24:B24), INDEX(In.B:B, 4, 2), In.B2) >= IF(In.C26, ATAN2(OFFSET(In.B6, -1, -1), 1), IF((12 + 6.980481217890763), (In.C25 - In.B8), 9°)))	err #VALUE!
+=(SIN(12) + (In.C27 - "é"))	err #VALUE!
+=PRODUCT(In.B11:B13)	num 6.999999999999999e-198
+=MOD(INDIRECT(CEIL(INDEX(In.C16:C16, 2, 1))), (B238 / (PRODUCT(In.B26:B26, In.C18:C20, In.B6:B6) - -(TRUE))))	err #REF!
+=B279:B280	num 3e0	2x1
+=PRODUCT(IF(1, 3°, In.B5))	err #VALUE!
+=LN(B253)	err #DIV/0!
+=(AVERAGE(LN(5), OFFSET(In.B3, 2, 0)) >= INDEX(In.A16:D16, 3))	err #NUM!
+="help"	text help
+=(INDIRECT("7") * (In.B20 - In.B18))	err #REF!
+=POW(MIN((In.B16:B18 - ROUND(B101))), ACOS(INDIRECT(" In.D20 ")))	err #VALUE!
+=OFFSET(In.B10, B188, 0)	err #REF!
+=In.B2	num 0e0
+=(10 < In.B20)	bool 0
+=(IF((ATAN(In.C23) * MAX(B177, "5")), IF(MAX(In.C22:C25, In.B3), IF(In.B2, "HELLO", In.C7), -(10)), (("1_0" < FALSE) + SUM(In.C20, "hello", In.B18))) + COUNT(AND(INDIRECT("help"), (B341 <> B348), MIN(In.C18:C19)), In.A2:D2, In.A3:D3))	none
+=In.C25	text inf
+=SQRT((IF(COUNT(In.C15), " In.C31 ", INDEX(In.C3:C4, 0, 1)) <= -(MIN("4", In.C16, FALSE))))	err #REF!
+=FLOOR(In.B12)	num 7e0
+=OFFSET(In.B11, 1, -2)	err #REF!
+=INDIRECT("hello")	err #REF!
+=PRODUCT(In.A23:D23, MIN(IF(SUMPRODUCT(In.C19:C22, In.B5:B6), SUMPRODUCT(In.B16, 1 mm, In.C20:C21), INDIRECT("1e999")), ASIN(POW(0°, 15.630791280516807)), In.B13:B13), In.B6:C7)	none
+=In.B10	num -1e200
+=(" In.D14 " = (COUNT(B230:B230, COUNT(In.B6:B7, In.B21:C21)) <= NOT(TAN(In.B7))))	err #VALUE!
+=-(SUMPRODUCT(In.C9:C11, In.B12:B17))	err #DIV/0!
+=In.B:B	num 0e0	31x1
+=In.C13	err #VALUE!
+=0	num 0e0
+=PRODUCT(In.B11)	num 1e-200
+=COUNT(In.B7:C9, In.C20:C22)	num 7e0
+=ATAN(In.B14)	ang 0e0
+=COUNT(SQRT(1 mm), In.B18:B19)	none
+=POW(SQRT((5 mm / TRUE)), B335)	err #VALUE!
+=IF(AND(9, 0 mm, 12), (7° <= In.C13), INDEX(B275:B275, 4))	err #REF!
+=B167	num 2e0
+=IF(AVERAGE(In.B7:B9), SQRT(MIN((In.B7 - B259), MIN(In.B5:B9))), In.B18)	err #NUM!
+=(COUNT(In.A16:D16, IF(In.B15:B17, In.B11:C12, In.B6:B7)) ^ ((In.B6:B7 <= In.B6:B8) * In.B:B))	err #NUM!	31x1
+=INDIRECT(" In.D27 ")	num 0e0
+=ATAN2(TRUE, ACOS(In.C2))	err #VALUE!
+=INDEX(In.B2:C3, In.B8)	err #REF!
+=((In.B14 < In.C25) = OFFSET(In.B12, 3 mm, 2))	err #VALUE!
+=(MOD(3°, AVERAGE(In.B18:B18, In.A21:D21, In.C21:C21)) < -(SUM(OFFSET(In.B2, In.C25, -1), In.B4, FALSE)))	err #VALUE!
+=INDIRECT(" In.A8 ")	num 0e0
+=(FALSE = In.B15)	bool 0
+=INDIRECT("1_0")	err #REF!
+=-(In.B11:B13)	num -1e-200	3x1
+="In.B2:B3"	text In.B2:B3
+=OR(COUNT(In.B8:C9), -(In.B3))	bool 1
+=(In.A3:D3 / In.B8:B13)	err #DIV/0!	6x4
+=54.19614950050783	num 5.419614950050783e1
+=((SUM(In.C17:C20) + AVERAGE(In.A11:D11, 10, In.A15:D15)) * MIN(-(In.B13), 2 mm, SUM(In.C6:C7)))	err #VALUE!
+=16.275452981120566	num 1.6275452981120566e1
+=INDEX(In.B6:B8, 2, ACOS(In.B19))	err #NUM!
+=3	num 3e0
+=TAN(MIN(In.B6:B6))	num 6.1162620150484306e-2
+=(In.C27 / B88)	num -1.6e1
+=(ABS(7 mm) = INDIRECT("In.B2:B3"))	err #REF!
+=(1° = INDIRECT("10"))	err #REF!
+=OFFSET(In.B7, 1, 1)	ang 0e0
+="1"	text 1
+=IF(IF(CEIL(2), TAN(FALSE), INDIRECT(In.B3)), OR(IF(In.B5, "1e999", In.B2), In.C8), IF((In.C16 >= 8), (B330 + 6), -(B126)))	err #NUM!
+=(INDIRECT("é") ^ INDIRECT(PRODUCT(FLOOR(In.B15))))	err #REF!
+=INDIRECT("")	err #REF!
+=EXP((COS(MAX(In.C8, In.C10)) >= COS(TRUE)))	num 2.7182818284590455e0
+=(MIN(In.B25:C26, 3°, In.C12:C14) = CEIL(B188))	err #NUM!
+=((AVERAGE(In.C22:C25, In.C27:C30) >= MIN((In.C11 > 74.49499040689895), EXP(10))) / ((MAX(In.B3:B4, In.A12:D12, In.C18:C19) > ATAN(In.B2)) > (COS(10) + ACOS(TRUE))))	err #DIV/0!
+=(In.C20 <= FALSE)	err #VALUE!
+=ABS(IF(In.C12, PRODUCT(In.B11:C13, In.B8:B9, AND(12, In.C2)), OFFSET(In.B13, -3, -1)))	err #NUM!
+=NOT(ABS(B388))	err #NUM!
+=(In.B16 <> (-(4) * PRODUCT(1°, In.B13)))	none
+=INDEX(In.B4:B6, IF(AND(4, ""), IF(82.049816631302, In.B20, In.C13), (7 mm < In.B8)), 2)	err #VALUE!
+=TAN((PRODUCT(MIN(In.B6:B6, In.B6:B8), IF(In.B12, In.B15, In.B4), In.C23) <= SUM(B372:B374)))	err #NUM!
+=("12" * In.B5)	num 2.4e1
+=(TAN(In.C25) * MOD(TRUE, 5 mm))	err #NUM!
+=(In.B4 >= OR(INDIRECT("0"), (In.B19 ^ "1e999")))	err #REF!
+=INDEX(In.B25:B30, 2)	num 0e0
+=MIN(INDIRECT("7"), (In.B6 - 2), SQRT("help"))	err #REF!
+=In.B5:B9	num 2e0	5x1
+=IF(IF((In.B11 / "9"), PRODUCT(3, In.B8, TRUE), SQRT(B23)), ((91.72055718428163 = In.B5) <> (11 / In.B17)), OFFSET(In.B12, 0, -2))	err #REF!
+=AND(NOT(" In.C16 "), (In.B7 / In.C26))	none
+=(In.B10:C11 * (In.A15:D15 - (In.B6:B8 + 96.66040275906725)))	num 1.0016040275906724e202	3x4
+=OFFSET(In.B6, 1, 0)	num -2.5e-1
+=SUM(INDEX(B254:B255, 3), In.C26, 6)	err #REF!
+=-(MIN(SUM(0°, B124, 0), IF(3 mm, B206, In.B19)))	err #REF!
+=In.B:B	num 0e0	31x1
+=In.C20:C23	num -0e0	4x1
+=In.A24:D24	num 0e0	1x4
+=OFFSET(In.B2, AVERAGE(5 mm, In.C15:C16), 1)	err #NUM!
+=-(CEIL(0 mm))	len -0e0
+=ATAN2(MOD(TRUE, In.C2), COUNT(In.B16))	ang 4.5e1
+=IF((COS((In.C28 + In.B16)) / TAN(MAX("10", In.B:B, In.B4:B8))), LN(MOD((9 - In.B9), 6)), In.B14)	err #VALUE!
+=IF(CEIL(In.C5), PRODUCT(In.A17:D17, In.C3:C4), COUNT(In.B:B, B154:B156))	err #DIV/0!
+=OR(((SUMPRODUCT(1°, In.C25:C26, In.B6:B8) - B276) + (IF(In.C28, 4 mm, 93.13730680201459) >= IF(FALSE, B134, In.B13))), (In.C27 * IF((In.B15 / TRUE), (6° * B269), 94.98894076423309)))	err #NUM!
+=FLOOR(1°)	ang 1e0
+=23.127675597915186	num 2.3127675597915186e1
+=ACOS((ATAN(IF("7", FALSE, 20.797530431043405)) <> OFFSET(In.B2, 6, 1)))	none
+=B112:B113	bool 0	2x1
+=MAX(In.B8:C9)	ang 1e200
+=MIN((OFFSET(In.B9, ASIN(FALSE), 1) = ((In.C17:C18 * In.A25:D25) < In.B6:B6)), COUNT(((In.B14:B15 / In.B27:B27) + (In.B10:B12 / B407:B407)), In.B25:B28, In.C3:C4), In.B26:B29)	err #DIV/0!
+=-(PRODUCT(In.B18, In.B9, 1°))	none
+=AVERAGE(In.C26:C27, In.C16:C18, (IF(INDEX(In.B9:B14, 1, 2), In.C20, ASIN(In.C14)) = In.B6:B7))	err #NUM!
+=IF(In.B:B, B25:B26, In.B12:B14)	num 7e0	31x1
+=In.B7	num -2.5e-1
+=INDEX(In.B5:C6, (OFFSET(In.B4, 10, -2) / MIN(21.829486323500046, In.B11:B15)))	err #REF!
+=MAX(In.A4:D4, (In.B12:B17 - In.B:B))	err #VALUE!
+=("3" - 8 mm)	len -5e0
+=INDEX(In.B8:B9, In.C17)	err #VALUE!
+=(TAN((-("-2") * INDEX(In.B:B, In.C28, 34.673429278439855))) = "é")	err #VALUE!
+=In.B13:C15	num 1e2	3x2
+=(2 > EXP(45.35724230520154))	bool 0
+=((OR(MAX(70.14267173936622, 70.90360257489961), IF(In.B16, In.C13, 7)) + ((In.B13 - 99.8540794382688) = ASIN(1))) > ((OR(22.400324939266678, TRUE) > In.B4) <= -(ATAN2(FALSE, 12))))	err #VALUE!
+=(44.57239635868543 < 3°)	bool 0
+=SIN(In.C15)	num 1.745240643728351e-2
+=AND("é", 11)	none
+=ATAN(11.362344000090523)	ang 8.49703573406431e1
+=In.C18:C18	ang 4.5e1	1x1
+=MIN(In.B16, ((TAN(7) > MIN(In.C15:C17)) - "1"))	err #NUM!
+=" In.B21 "	text  In.B21 
+=(In.B11 <= OFFSET(In.B2, 2, 2))	bool 0
+=PRODUCT(OFFSET(In.B5, -2, -2), SIN(ACOS(FALSE)), B116)	err #REF!
+=In.B5	num 2e0
+=In.B17	num 1e-1
+=(In.B16 / (("HELLO" * 8 mm) >= In.B9))	err #VALUE!
+=ACOS(((IF(In.C23, In.C22, 7) ^ OR(In.B20, 99.21035238378849, In.C16)) * MIN(In.B:B, (4° * B263))))	err #VALUE!
+=IF(ASIN((IF("-3", FALSE, 12) >= MIN(7))), IF(ATAN2(IF(3 mm, 11, In.C21), ("1_0" / 3 mm)), COUNT((94.20678710346363 >= B347), (In.C11 <> TRUE), COUNT(In.B6:B8)), OFFSET(In.B6, 4, -2)), (((69.45341092132882 < 5 mm) < 3°) <> MOD(CEIL(In.B6), -(2 mm))))	none
+=INDIRECT("hello")	err #REF!
+=(In.B13:B16 * (COUNT(In.B7:B10, In.B6:B8, In.A12:D12) <> (0 + 2°)))	err #NUM!	4x1
+=(FLOOR(AND(TRUE, 12)) <> AVERAGE(2, IF(48.456046073293685, B357, In.B15), (B125 + In.B8)))	err #VALUE!
+=COS(" In.A29 ")	err #VALUE!
+=OR(B291, MAX(SIN(0 mm), AVERAGE(COUNT(In.B24:C25), SUMPRODUCT(B188, In.B25:B30, In.B16), In.C24)))	none
+=IF(("HELLO" - "4"), (23.96624284456864 * In.B17), -(4°))	err #VALUE!
+=OR(In.B7, In.C13)	err #VALUE!
+=ACOS((ASIN(OFFSET(In.B11, 2, -1)) = SQRT(SQRT(In.C2))))	err #VALUE!
+=COUNT(In.B14:C16)	err #NUM!
+=(SQRT(IF(MIN(In.A12:D12, In.B5, In.B6:B8), MIN(In.C9, 1, 4), IF(B111, 5 mm, B432))) * AND(AND((B223 - 38.38534576940068), INDEX(In.B6:B8, 2), In.C20), In.C14, TRUE))	err #NUM!
+=(OR(MAX(9 mm, In.B17), (TRUE * In.C11)) >= AVERAGE(In.B3:B7, In.B:B, 1 mm))	err #DIV/0!
+=((In.B:B - NOT(AND(In.C5, 0 mm))) <> ((AND(In.B21, In.B2, B72) - B377) - ((In.A9:D9 <> In.B27:B29) / In.C21:C22)))	err #VALUE!	31x4
+=(In.B:B / In.A16:D16)	err #DIV/0!	31x4
+=(B265:B266 * In.C26:C28)	err #NUM!	3x1
+=-(In.C18)	ang -4.5e1
+=SUM(In.A21:D21)	num 1e0
+=COUNT(In.C27, In.B:B)	num 1.8e1
+=MAX(In.C24, OR(In.B5, 64.30161130968867), (6 + In.B3))	num 7e0
+=((In.B6:B7 >= In.A6:D6) = (4 + In.C2:C3))	bool 0	2x4
+=(In.B6 >= "HELLO")	err #VALUE!
+=SUMPRODUCT((In.C6:C8 / In.B6:B8), In.B6:B11)	err #DIV/0!
+=5°	ang 5e0
+=(-((FALSE * 6)) / INDEX(In.B23:B28, 0, PRODUCT(In.A23:D23)))	err #REF!
+=IF(NOT(IF("-3", In.B4, 67.35330800741532)), SUM((0 <> In.C16)), MIN(2, (In.B5:B7 + In.C4:C4)))	none
+=(In.C15 + 96.0500734974037)	num 9.70500734974037e1
+=MAX(" In.D25 ", In.B:B, In.C15:C16)	err #NUM!
+=IF(EXP(((In.C12 + In.C18) >= AVERAGE(In.C20:C21, In.B21:B25))), PRODUCT(In.C22:C22), MIN(MIN(In.C4:C6), In.B7:B9))	err #NUM!
+=IF(-(9 mm), In.B13, SUMPRODUCT(In.B4:B6, In.B6:B7, " In.A30 "))	num 1e2
+=(COUNT(In.B6:B8, ACOS(In.B14)) * INDEX(In.B6:C7, 4))	err #REF!
+=-(LN(PRODUCT(In.A19:D19, 12)))	num -1.196190972699189e1
+=In.B14	num 0e0
+=ABS(TRUE)	num 1e0
+=(ASIN("1_0") / 0)	err #NUM!
+=(3 mm / In.B20)	len -3.75e-1
+=-(In.B8)	num 0e0
+=(PRODUCT(ATAN2(IF(1, In.B13, TRUE), MAX("é", In.C20))) - NOT(IF(LN("8"), PRODUCT(In.B:B, B188:B188), INDEX(In.B:B, 3, 4))))	err #VALUE!
+=OFFSET(In.B3, MAX(In.B:B, In.B19), 2)	err #VALUE!
+=SUMPRODUCT((COS(0.6747662562083308) > In.B15:B16), IF(In.B5:B6, In.B6:B6, (In.C19:C19 + In.B7:C9)))	err #VALUE!
+=ROUND(IF(-(12), COUNT(In.B15:B20), IF(3 mm, TRUE, B311)))	num 5e0
+=In.B2	num 0e0
+=INDIRECT("HELLO")	err #REF!
+=((INDEX(B83:B85, 2) < (TRUE + In.C23)) <= ASIN(In.C14))	err #VALUE!
+=((1 mm + (3 * 5°)) / (In.A20:D20 + IF(In.B10:B10, 7, In.B6:B7)))	err #VALUE!	2x4
+=IF(1°, 9 mm, 4°)	len 9e0
+=In.B17	num 1e-1
+=(SQRT(AND(-("1"), SUM(6, In.C16, In.B7))) / IF(SUMPRODUCT((In.B14:B15 * B268), (In.B:B <> In.B11:B12), In.C22:C25), 7°, ABS(AVERAGE(In.B6:B7))))	err #NUM!
+=SUMPRODUCT(ROUND(TAN(7)), In.B:B, In.B5:B8)	err #N/A
+=(6 mm - In.C7:C10)	err #VALUE!	4x1
+=IF(ROUND(In.C10:C11), (19.17458441861679 > B59), ("In.B2:B3" * "-2"))	err #VALUE!	2x1
+=((11 / (COUNT(11, B258, 8) ^ ACOS(B472))) - IF(IF((In.B21 + B128), INDEX(In.A13:D13, In.B18), (In.B9 ^ In.B21)), In.B19, (COUNT(2) / COUNT(2, In.B2, 7°))))	err #VALUE!
+=In.C14	text text
+=TAN(In.B18)	num -4.0590102246472455e0
+=B112	bool 0
+=IF(In.B8, FALSE, INDEX(In.B6:B6, 1))	num 3.5e0
+=AVERAGE(In.C2:C2)	len 5e0
+=TRUE	bool 1
+=ATAN2(ROUND(MOD(IF(27.278535989430917, 3, In.B5), -(4))), (-(SIN(1)) >= COUNT(In.B25:B30)))	ang -9e1
+=9 mm	len 9e0
+=(NOT(In.C4:C4) < (In.B21 / 4 mm))	err #VALUE!	1x1
+=((IF(INDEX(In.B22:B25, 2, 2), OFFSET(In.B4, -3, 0), -(2°)) >= OFFSET(In.B3, IF(7, " In.C20 ", 8), 2)) <> (OR(In.B20, ATAN(8), 10) * ATAN(54.63771128502463)))	err #REF!
+=LN(6°)	none
+="3"	text 3
+=(5 > (POW(-(15.920344123039456), IF(1, 92.18719368013858, In.B7)) = In.B20:C20))	err #NUM!	1x2
+=(AVERAGE(ASIN(INDEX(In.C25:C26, 4)), (In.B15 * 3), 9) = 5)	err #REF!
+=IF(8, 6°, " In.A17 ")	ang 6e0
+=(2° / In.B17)	ang 2e1
+=SUM(In.B8, B46, MIN(In.B22:B22))	len 3e0
+=POW((EXP(In.C3) <= PRODUCT(B484:B484)), -((TRUE <= FALSE)))	none
+=MIN(In.C13:C15, In.C19:C20, In.B5:C7)	err #VALUE!
+=FLOOR(In.C15)	num 1e0
+=MIN(In.B20:B25, (In.A5:D5 / (In.B6:B6 - In.A2:D2)))	num -8e0
+=MAX(POW(SUM(In.C4:C6, In.B11:B12, In.C7:C10), (SUMPRODUCT(7) > (8 * B409))), MIN(In.B17:B17, In.B10:B14))	err #VALUE!
+=IF(In.C25, 65.9227599135325, In.B8)	err #VALUE!
+=ACOS(4 mm)	none
+=ATAN2(SUM(In.B6:B9, In.B13), INDEX(In.C8:C8, 4))	err #REF!
+=INDIRECT("HELLO")	err #REF!
+=LN(TAN(("1_0" <> In.C20)))	num -4.048125418683125e0
+=-((SIN(In.B14) - COUNT(IF(In.C28, 47.79179017696012, "1_0"))))	err #VALUE!
+=IF(ACOS(11), COUNT(In.B20:C22), -("11"))	err #NUM!
+=EXP(ASIN(In.C9))	err #VALUE!
+=MIN(TRUE, PRODUCT(COUNT(In.B16:B16, "hello", In.C7:C10), In.B22:B27))	num 1e0
+=MAX(In.B5:B10)	num 1e200
+=In.C6	ang 3e1
+=IF(IF((In.B12:B12 < B346), SIN(In.B19:B21), -(" In.B6 ")), ((B353:B353 <> In.C18:C20) <> In.C17:C18), (ATAN(" In.B12 ") < (B165 > In.B7)))	err #REF!	3x1
+=B536	err #REF!
+=FLOOR(INDEX(In.C24:C25, 4, 0))	err #REF!
+=In.C20	num -0e0
+=(TRUE * In.B10)	num -1e200
+=In.B19	num 1.275e1
+=((AVERAGE(COS(In.B9), MIN(39.23946726419651, In.C20:C20), (In.B15 - 4)) ^ (In.B8:B9 - MAX(4, FALSE))) < In.B6:B10)	err #VALUE!	5x1
+=INDEX(In.C10:C10, 1)	bool 0
+=IF((-((12 * FALSE)) - -(IF(40.60890809607565, In.B14, 25.257386989154547))), AVERAGE(In.B7:B10), IF((SIN(In.C23) - "10"), PRODUCT(In.B:B), INDIRECT("hello")))	num -0e0
+=(OFFSET(In.B3, -3, -2) / MAX(In.B:B))	err #REF!
+=ABS(1°)	ang 1e0
+=SQRT(B236)	err #DIV/0!
+=INDIRECT("1e999")	err #REF!
+=(7° = In.B11)	bool 0
+=SQRT(MAX(In.B8:B8))	num -0e0
+=In.B7:B11	num -2.5e-1	5x1
+=IF(((OFFSET(In.B11, 0, 0) > (In.B2 * In.B2)) > AVERAGE(-(In.C10:C13), In.C26:C28, 0)), IF(ABS((1 - In.B14)), OFFSET(In.B11, 1, 0), ((" In.A6 " - 2°) > MIN(8 mm, "é"))), -(In.B8))	err #DIV/0!
+=OR(FLOOR(IF(FALSE, "In.B2:B3", In.C9)), INDEX(In.B11:B11, 0, 3))	err #REF!
+=((8 mm - "2") = (TRUE - FALSE))	bool 0
+=MAX(In.B21, TRUE, 3 mm)	len 3e0
+=IF(AND(INDIRECT(MIN(In.C24, B45)), 7 mm, 1), INDIRECT("In.B2:B3"), AND(-(INDIRECT("1_0")), IF(In.C3, -("help"), (7 <> 12)), INDEX(In.C22:C24, 1, 0)))	err #NUM!
+=(In.B21 ^ B239)	err #REF!
+=MOD(CEIL(In.C7), -(B47))	err #VALUE!
+=FALSE	bool 0
+=SIN(In.B8)	num -0e0
+=ACOS(In.B2)	ang 9e1
+=(In.B7 ^ In.B13)	num 6.223015277861142e-61
+=LN(In.B3)	num 0e0
+=SUMPRODUCT(In.C16:C19, ABS((TAN(In.C14) >= FLOOR(In.B16))))	err #NUM!
+=("-1" / 6 mm)	err #VALUE!
+=IF(" In.B31 ", 9, In.C22)	none
+=COUNT(In.B:B, In.B:B, (In.C6:C9 + In.C16:C19))	err #NUM!
+=SIN(EXP(("help" = 6)))	num 1.745240643728351e-2
+=(In.B22:B26 / In.B4:B4)	num -0e0	5x1
+=("2" >= In.B14)	err #VALUE!
+=COUNT(B317, In.C4:C5)	num 2e0
+=INDEX(In.A10:D10, 1, IF(In.B9, "1e999", In.C21))	err #VALUE!
+=INDIRECT("é")	err #REF!
+=IF(MIN(61.74406691592401, In.B19, In.B3), ROUND(8), OFFSET(In.B5, -2, -1))	num 8e0
+=SQRT(IF(PRODUCT(OFFSET(In.B4, -3, 0), (In.B3 / In.B4), (8 ^ 72.61123062656245)), MIN(OR(In.C9, In.B2), MAX(In.B3, In.B13)), IF(CEIL("HELLO"), In.C20, MIN(In.B21:C21))))	err #VALUE!
+=In.B25:B29	num 0e0	5x1
+=((IF(IF(In.B6:B7, In.B7, In.C27:C30), (9 mm * In.C18:C21), AND(In.B10, 2°)) <> SUMPRODUCT(In.B7:B10)) <= (((In.B:B ^ "help") > In.B10:B13) > OFFSET(In.B12, SIN(" In.C10 "), 2)))	err #VALUE!	31x1
+=(In.B13 + 4)	num 1.04e2
+=(NOT(9 mm) / -(In.C3))	err #VALUE!
+=IF(NOT(IF((FALSE <> In.B9), In.C9, MOD(5 mm, 1))), (INDEX(In.A12:D12, 0) / MIN((In.C6 > 4 mm), In.C7)), POW((INDIRECT("In.B2:B3") ^ PRODUCT(B451:B453, In.C9:C11)), (NOT(In.B5) >= In.B18)))	err #REF!
+=In.B10	num -1e200
+=(12 <= " In.C10 ")	none
+=(CEIL(In.C15) < INDIRECT("1_0"))	err #REF!
+=MIN(OR(PRODUCT(EXP(In.B19), (In.C22 <> 2 mm), In.B15:B15), COUNT((In.B11:C11 / In.B10), (In.B:B > In.B14:B18), COUNT(11, In.C16)), (("1" - In.B5) - COUNT(In.B23:C25, In.A7:D7, In.B26:B31))), IF(In.B6, PRODUCT(In.A9:D9, In.A13:D13, (8° < 5)), In.C20), 8°)	err #NUM!
+=(B435 + In.B:B)	err #VALUE!	31x1
+=COUNT(In.B19:B24, In.A12:D12, ((5 mm - 8°) - ABS(B231:B232)))	err #NUM!
+=-(-(OR(IF(In.C23, In.B20, 9), IF(8°, In.B4, "1e999"))))	err #VALUE!
+=(8° + In.B10)	ang -1e200
+=(IF(PRODUCT(In.B10:B13, B465:B466), INDIRECT("é"), LN(MIN(In.B7:C9, In.B6:B6))) * 7 mm)	err #VALUE!
+=In.C4	len -3e0
+=NOT((In.B21 >= In.B15))	err #VALUE!
+=ATAN2(NOT(((2 mm < "help") <> In.C11)), (MAX(COUNT(In.B16, 4°, FALSE), IF(In.B7, TRUE, "help"), INDEX(In.C14:C17, 3)) + (3 <= OR(In.C8, 0 mm))))	none
+=ABS((5 mm ^ COUNT(POW(5 mm, In.B10), (In.B21 / In.B:B), In.B6:B7)))	none
+=ABS(SIN((INDEX(In.C16:C16, 2, 1°) > (3 mm > 5))))	err #REF!
+=IF(In.B15, TRUE, In.B7)	err #VALUE!
+=NOT(-(IF((12 - 86.05293435046512), FLOOR(In.C13), IF(18.51884319233543, In.B8, B496))))	err #VALUE!
+=ABS(IF(ACOS(B118), ROUND(9 mm), OFFSET(In.B3, In.B14, 2)))	err #VALUE!
+=(In.C9 + 9 mm)	len 1e1
+=INDIRECT("1e999")	err #REF!
+=((IF(FLOOR(8°), (11 = ""), (In.C2 > "1e999")) <> "é") = (FLOOR(AND(23.091436715814922, 6)) ^ (AVERAGE(In.B6:B6, In.B6:B7) / (0° = 12))))	err #DIV/0!
+="help"	text help
+=OFFSET(In.B2, 3, 0)	num 2e0
+=AND(-((In.C8 - 12)), (MAX(In.B11, In.C28) / (9 mm > In.C13)), (6 mm < IF("In.B2:B3", B79, 5 mm)))	none
+=B587	err #VALUE!
+=COUNT(In.B6:B6)	num 1e0
+=In.C6	ang 3e1
+=In.B6:C6	num 3.5e0	1x2
+=MAX(IF(INDIRECT(PRODUCT(In.B6:B8, In.C17, In.B27:B31)), (IF(3, " In.B5 ", In.B14) - ASIN(B506)), ((21.660834206251252 * "In.B2:B3") < (12 / 4 mm))), ASIN(((In.B15 / In.C5) * COUNT(In.B24:B27, In.B14:B17))), SUMPRODUCT(In.B:B, ((In.B6:B8 - In.B10:C11) * (B378:B380 <= In.B25:B26)), In.B6:B8))	none
+=ATAN(" In.C19 ")	err #VALUE!
+=INDIRECT(In.C24)	err #REF!
+=SUMPRODUCT(In.B22:B24, In.B26:B28, In.B7:C7)	ang 0e0
+=(-(IF(2°, B525, In.B17)) + ATAN(ATAN(In.C11)))	err #DIV/0!
+=INDIRECT(7°)	err #REF!
+=B272	bool 1
+=INDIRECT("1e999")	err #REF!
+=SQRT((MAX(4°, In.C4, " In.C10 ") + (In.B:B = "é")))	err #VALUE!	31x1
+=LN("")	err #VALUE!
+=In.B9	num 1e200
+=(8 - 8 mm)	len 0e0
+=IF((In.C20 * 4), ACOS(5 mm), IF(63.90334239515639, "é", In.C27))	none
+=SUMPRODUCT(In.B24:C26, In.C14:C15, In.B24:C24)	err #VALUE!
+=((7 mm <= 99.46719479895911) ^ COUNT(In.B3:B6))	num 1e0
+=((IF(In.B10, -(In.B3), In.B12) - EXP(-("1e999"))) - MAX(-(SUMPRODUCT(In.A10:D10, 88.55974025541849)), "1_0"))	err #NUM!
+=ATAN(In.B7)	ang -1.4036243467926479e1
+="12"	text 12
+=PRODUCT(In.B15:C17, MAX(IF(In.C3:C6, In.B6, 6.80554562099083), ("HELLO" <= In.C27:C28)), In.B6:B6)	err #NUM!
+=(TRUE > In.C2:C3)	err #VALUE!	2x1
+=ABS(INDEX(B11:B13, ("hello" > B490), 4))	err #VALUE!
+=MIN(COS(-(5°)), INDEX(In.B6:B6, 2))	err #REF!
+=11	num 1.1e1
+=TAN(OR(IF(OFFSET(In.B11, 2, 0), IF(9°, In.C20, In.C3), (TRUE + In.B10)), IF(MOD(In.B20, 0 mm), (" In.D17 " + FALSE), IF(In.B8, 2, "11"))))	err #DIV/0!
+=OFFSET(In.B2, 6, 1)	ang 0e0
+=(In.B13 >= 5 mm)	bool 1
+=MAX(In.B:B)	num 1e308
+=((OR(In.C5, (In.C21 - In.B13)) * (5 mm * ABS(0))) > INDEX(In.C9:C10, ROUND(ATAN2(In.B9, 3))))	err #REF!
+=IF(SIN(In.B7:C8), B379:B381, In.B25:B28)	bool 0	4x2
+=(INDEX(In.B5:B6, 1) - 4 mm)	len -2e0
+=OR((PRODUCT((In.A8:D8 > In.C18:C20), IF(In.B22:B23, 8°, In.A3:D3), In.B:B) <= COUNT((6 mm - B603:B604))), SUMPRODUCT(EXP(("In.B2:B3" >= 3))))	none
+=(COUNT(COUNT(In.A11:D11, In.B7)) <= ATAN2(2, SUM(In.B22:C24, In.B4:C4, In.B10:C12)))	err #DIV/0!
+=AND(AVERAGE(In.C26, " In.D32 ", In.C2:C5), MIN(In.B22:B26), In.B10)	bool 0
+=(("12" / "-3") ^ INDEX(In.B17:B19, 1))	err #NUM!
+=PRODUCT(ROUND(IF(In.C8, 91.29508627844069, 0°)), "help", (COUNT(7°, In.C6, In.B5) - MAX(B314:B315, 1)))	none
+=OFFSET(In.B10, 2, 0)	num 7e0
+=MOD(INDIRECT("In.B2:B3"), (MIN(IF(In.C7, 2 mm, 6°), -(FALSE)) >= IF(In.B16, POW("é", " In.A30 "), ASIN(In.B21))))	err #REF!
+=SUM(FALSE, 7 mm, 3)	len 1e1
+=COUNT(In.B3:B3, In.B19:B21, In.C11:C14)	err #DIV/0!
+=(IF(4, 3, In.C23) > COUNT(In.B12:C12, In.B22:B26))	err #NUM!
+=" In.D26 "	text  In.D26 
+=PRODUCT(INDEX(In.A10:D10, 2))	num -1e200
+=PRODUCT((In.B15:B16 >= IF(INDEX(In.B3:B3, 2, 0), (61.97302913132299 - 69.63902410324731), B48)))	err #REF!
+=OFFSET(In.B5, -1, -2)	err #REF!
+=(OFFSET(In.B12, 5, 2) * (B30 >= SIN((0° <= ""))))	none
+=INDEX(In.C5:C8, FLOOR(B525))	err #REF!
+=(ROUND(In.C17) <= ROUND(In.C25))	err #NUM!
+=COS(TAN(INDEX(In.A5:D5, 4, 2)))	err #REF!
+=4	num 4e0
+=In.C23	text  -3.5 
+=OFFSET(In.B2, 7, 0)	num 1e200
+="help"	text help
+=MAX(AND(TRUE, B360), In.B18:B18, (0 mm < In.B:B))	err #DIV/0!
+=INDIRECT("1e999")	err #REF!
+=MAX(9 mm, In.B16, In.B3)	len 9e0
+=In.B5	num 2e0
+=IF((6 mm + In.B11), (In.C2 <> B439), (In.B20 <> B193))	err #REF!
+=B271	err #VALUE!
+=("hello" > In.B4)	err #VALUE!
+=POW(In.C18, SUM(In.B15:B19, ((In.C28 < 3 mm) + IF(In.A26:D26, 7, "HELLO")), In.B:B))	err #VALUE!
+=(INDIRECT("é") / PRODUCT(COUNT(B670:B670, SIN(In.C24:C27), In.B5:B9), IF(ACOS(4), SUMPRODUCT(In.B20), AND(In.B17, In.C2)), MIN((" In.C3 " ^ In.B15))))	err #REF!
+=(In.B7 <> ((FLOOR(B343) / COUNT(In.B16:C18, In.A6:D6)) < ((In.C2 + In.B19) * In.B18)))	err #DIV/0!
+=SUM(5°)	ang 5e0
+=COUNT(5, 11, "help")	num 2e0
+=("" >= POW(In.C6, "3"))	err #VALUE!
+=MIN((((12.320771343664092 + In.C5) > 3) - In.B8:B8))	num 1e0
+=POW(OR(" In.D29 ", 1), (In.B15 <> TRUE))	none
+=EXP(MOD(-(NOT(8)), INDEX(In.B15:C17, 4)))	err #REF!
+=76.95445349994176	num 7.695445349994176e1
+=In.C23	text  -3.5 
+=OFFSET(In.B10, 6, -1)	num 0e0
+=SUM(In.C20, (In.C25 * In.B14), (1 mm <> In.B21))	err #NUM!
+=(IF(NOT(In.B10), (In.B13 < 5°), (In.B13 / "5")) + (INDEX(In.C20:C22, 89.08675808668) = (FALSE < 0)))	none
+=OFFSET(In.B9, 6, 1)	bool 1
+=COUNT((INDIRECT("7") <= ((In.B8 - In.C20) - POW("help", In.B9))), INDIRECT("1_0"), In.C21)	err #REF!
+=FLOOR(7 mm)	len 7e0
+=8 mm	len 8e0
+=4	num 4e0
+=INDEX(In.B11:B16, 3, 2)	err #REF!
+=(TAN(3) + -((In.B16 > 8)))	num 5.240777928304121e-2
+=8°	ang 8e0
+=MIN(2, IF(ATAN2(In.C4, FALSE), IF(81.21568523867222, " In.C12 ", In.C12), INDEX(In.B6:B6, 21.796124678138987, 0)), (MAX(" In.B31 ", 10) + ("é" / In.B20)))	err #VALUE!
+=ATAN2(IF(LN(In.B13), -(INDEX(B147:B147, FALSE, 0)), IF((In.B4 * In.B15), AVERAGE(In.C25, In.B20:B25, B595:B597), FALSE)), INDIRECT(""))	err #REF!
+=MIN(In.B11:B11, -(9 mm))	len -9e0
+=MIN(In.B23:B25, "HELLO")	num 0e0
+=OFFSET(In.B5, 3, -2)	err #REF!

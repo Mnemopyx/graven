@@ -12,6 +12,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const platform = @import("graven_platform");
+const castle_wamr = @import("graven_castle_wamr");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const refId = layout.model.refId;
@@ -5449,7 +5450,8 @@ fn loadPrefs() void {
     // extension can be called outside its own view (a required one adding
     // sheets for a pick in Properties).
     wasm_widgets.app = app_host;
-    wasm_widgets.compileFormulas();
+    // To compare with the Fast JIT.
+    if (platform.env("GRAVEN_WASM_MODE")) |v| castle_wamr.interpret = std.mem.eql(u8, v, "interp");
     wasm_widgets.loadInstalled();
     if (platform.env("GRAVEN_WASM")) |v| if (v.len > 0 and !std.mem.eql(u8, v, "0")) {
         ext_open_pending = true;

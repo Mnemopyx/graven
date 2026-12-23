@@ -74,7 +74,11 @@ pub const TileId = model.TileId;
 pub const Labels = place.Labels;
 pub const solve = place.solve;
 
+/// Formulas and their known values, and the cells they read.
+pub const formulas_test = @import("formulas_test.zig");
+
 test {
+    _ = formulas_test;
     _ = @import("glyph_fill_test.zig");
     @import("std").testing.refAllDecls(@This());
 }

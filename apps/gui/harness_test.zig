@@ -2418,8 +2418,6 @@ test "a sheet's formulas run as Wasm" {
     try std.testing.expectEqualStrings("#VALUE!", api.formulaShown(0, 3, 1, &buf).?);
     try std.testing.expectEqualStrings("yes", api.formulaShown(0, 8, 1, &buf).?);
     try std.testing.expectEqualStrings("hello", api.formulaShown(0, 9, 1, &buf).?);
-    // None left to zliveval.
-    try std.testing.expectEqual(0, api.formulasCompiled().ran_elsewhere);
 }
 
 test "tabs: a split's grip shows its options: swap sides, even out, stacked; a double-click on the divider evens it out" {
