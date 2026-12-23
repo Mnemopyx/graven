@@ -59,8 +59,11 @@ fn chosen(fn_name: []const u8) bool {
 
 /// The panes pinned in, so clicks reach them without a hover bringing
 /// them in first; developer mode on, so unfinished features are tested
-/// too (maturity.zig).
+/// too (maturity.zig); snapping to the grid on, so what is drawn lands on
+/// round values.
 const config =
+    \\[view]
+    \\grid_snap = true
     \\[tools]
     \\developer_mode = true
     \\[panes]

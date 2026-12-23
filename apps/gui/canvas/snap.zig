@@ -127,10 +127,11 @@ const canvas_layers = @import("layers.zig");
 // follows the zoom and the document's units (inches by ruler fractions).
 // Guides mark the lines it is on while it is dragged. Alt held flips it
 // (snapping while it is held if off, free if on; the owner, 2026-12-01); View › Snap to grid (%) turns it
-// off; no grid shown, no snapping.
+// on (off by default); no grid shown, no snapping.
 
-/// Whether drags snap to the grid.
-pub var snap_grid: bool = true;
+/// Whether drags snap to the grid. Off until turned on: drawing starts
+/// freeform (Mnemopyx 2026-12-23).
+pub var snap_grid: bool = false;
 
 pub fn toggleSnapGrid() void {
     snap_grid = !snap_grid;

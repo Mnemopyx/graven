@@ -5440,7 +5440,9 @@ fn loadPrefs() void {
         // document's) reads as lines.
         canvas_grids.grid_mode = if (g == .none) .lines else g;
     };
-    if (ps.get("view.snap_grid")) |v| if (v == .boolean) {
+    // Not `view.snap_grid`, which files hold as on without its having been
+    // chosen (it was the default until 2026-12-23).
+    if (ps.get("view.grid_snap")) |v| if (v == .boolean) {
         canvas_snap.snap_grid = v.boolean;
     };
     if (ps.get("view.snap_objects")) |v| if (v == .boolean) {
@@ -5710,7 +5712,7 @@ fn savePrefsIfChanged() void {
     ps.put("canvas.units", .{ .string = @tagName(now.units) }, .shared);
     ps.put("view.show_text_construction", .{ .boolean = now.show_construction }, .shared);
     ps.put("view.grid", .{ .string = @tagName(now.grid) }, .shared);
-    ps.put("view.snap_grid", .{ .boolean = now.snap_grid }, .shared);
+    ps.put("view.grid_snap", .{ .boolean = now.snap_grid }, .shared);
     ps.put("view.snap_objects", .{ .boolean = now.snap_objects }, .shared);
     ps.put("view.rulers", .{ .boolean = now.rulers }, .shared);
     ps.put("browser.group_by_type", .{ .boolean = now.group_by_type }, .shared);
