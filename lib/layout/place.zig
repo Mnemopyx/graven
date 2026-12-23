@@ -104,6 +104,9 @@ pub const PlacedLabel = struct {
     /// null: the ink.
     color: ?art.Color = null,
     unmapped: ?Point = null,
+    /// Text that is not ink (`TileRegion.annotation`): shown where it is
+    /// edited, never output.
+    annotation: bool = false,
 
     /// Its origin in its track's own frame (before the track's transform).
     pub fn at(l: PlacedLabel) Point {
@@ -892,6 +895,43 @@ pub const Labels = struct {
     /// a hash of the copy's ID, the size and the parameters.
     sketches: std.AutoHashMapUnmanaged(u64, SketchSolved) = .empty,
     sketch_arena: ?std.heap.ArenaAllocator = null,
+    /// Renders of the cache drawn with a pen of their own (`penned`), by
+    /// the render and the pen's width; dropped with it.
+    pens: std.AutoHashMapUnmanaged(PenKey, *rendering.Render) = .empty,
+    pen_arena: ?std.heap.ArenaAllocator = null,
+
+    const PenKey = struct { render: usize, width: u64 };
+
+    /// Render `r` (the cache's) with its stroke fonts' glyphs drawn by a
+    /// pen `width` mm wide; `r` itself when it has none.
+    pub fn penned(l: *Labels, r: *const rendering.Render, width: f64) Allocator.Error!*const rendering.Render {
+        const any = for (r.items) |it| {
+            if (it == .glyph and l.faces[it.glyph.face].pen != null) break true;
+        } else false;
+        if (!any or !(width > 0)) return r;
+        const key: PenKey = .{ .render = @intFromPtr(r), .width = @bitCast(width) };
+        if (l.pens.get(key)) |p| return p;
+        if (l.pen_arena == null) l.pen_arena = .init(l.gpa);
+        const a = l.pen_arena.?.allocator();
+        const out = try a.create(rendering.Render);
+        out.* = r.*;
+        const items = try a.dupe(rendering.Item, r.items);
+        var more: f64 = 0;
+        for (items) |*it| switch (it.*) {
+            .glyph => |*g| if (l.faces[g.face].pen) |p| {
+                const t = g.transform;
+                const k = @sqrt(@abs(t.a * t.d - t.b * t.c));
+                const grow = @max(0, (width - p.hair * k) / 2);
+                more = @max(more, grow - g.grow);
+                g.grow = grow;
+            },
+            .path => {},
+        };
+        out.items = items;
+        if (!out.ink.isEmpty()) out.ink = .{ .x0 = out.ink.x0 - more, .y0 = out.ink.y0 - more, .x1 = out.ink.x1 + more, .y1 = out.ink.y1 + more };
+        try l.pens.put(l.gpa, key, out);
+        return out;
+    }
 
     /// A style as last synced: a hash of all that sets its legends (size,
     /// rules, faces, its base's), and what glyphic made of it.
@@ -1107,6 +1147,8 @@ pub const Labels = struct {
         l.sketches.deinit(l.gpa);
         if (l.sketch_arena) |*ar| ar.deinit();
         l.clear();
+        l.pens.deinit(l.gpa);
+        if (l.pen_arena) |*ar| ar.deinit();
         l.cache.deinit(l.gpa);
         l.contexts.deinit(l.gpa);
         l.ids.deinit(l.gpa);
@@ -1122,8 +1164,10 @@ pub const Labels = struct {
     }
 
     fn free(l: *Labels, k: Key, e: Entry) void {
-        // A render freed: what was kept that may point into it goes.
+        // A render freed: what was kept that may point into it goes (the
+        // penned copies stay in their arena: a placement may hold one).
         l.epoch +%= 1;
+        l.pens.clearRetainingCapacity();
         l.gpa.free(k.markup);
         l.gpa.free(k.spans);
         if (e.render) |r| {
@@ -3216,7 +3260,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
             const stretch = try a.alloc(bool, items.len);
             for (stretch, 0..) |*st, k| st.* = isSpace(cuts.items, k);
             const extra = try a.alloc(f64, items.len);
-            const flow: Flow = .{ .m = m, .region = flow_r, .rows = rows, .length = length, .ri = ri, .items = items, .segs_of = segs_of, .spans = spans, .dropped = dropped, .dup = dup, .keepouts = if (own) keepouts.items else label_keepouts.items, .stretch = stretch, .extra = extra, .cap = trackCap(m, labels, region.*) };
+            const flow: Flow = .{ .m = m, .region = flow_r, .rows = rows, .length = length, .ri = ri, .items = items, .segs_of = segs_of, .spans = spans, .dropped = dropped, .dup = dup, .keepouts = if (region.isSketchText()) &.{} else if (own) keepouts.items else label_keepouts.items, .stretch = stretch, .extra = extra, .cap = trackCap(m, labels, region.*) };
             const seg0: usize = if (entry) |e| e.segment else 0;
             // The pieces this leg places: from where the flow enters, to where
             // it leaves for the next panel (or its end). Waiting, none.
@@ -3830,7 +3874,9 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                 // segment is always within it. Across, past the segments the
                 // space was drawn out for is flagged.
                 const past = if (rows) b.y0 < soft.y0 - tol or b.y1 > soft.y1 + tol else b.x0 < soft.x0 - tol or b.x1 > soft.x1 + tol;
-                if (past) try out_issues.append(a, .{ .kind = .past_soft_area, .region = ri, .row = t });
+                // A sketch's text has no space set aside for it: its rows
+                // are what it needs.
+                if (past and !region.isSketchText()) try out_issues.append(a, .{ .kind = .past_soft_area, .region = ri, .row = t });
             }
             // A workspace has no outline to keep to.
             if (outline) |ol| {
@@ -3930,6 +3976,18 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                 tr.box = mappedBox(tr.box, mx);
             }
         }
+    }
+
+    // Text in its track's pen, or not ink at all.
+    for (placed_labels.items) |*l| {
+        const run = l.run orelse continue;
+        const regs_l = m.regionsIn(parent);
+        const r = regs_l[l.member orelse if (run.parent.eql(parent)) run.region else continue];
+        l.annotation = r.annotation;
+        const i = m.strokeStyleIndex(refId(r.pen)) orelse continue;
+        const pen = m.stroke_styles.items[i].stroke;
+        l.color = pen.color;
+        l.render = try labels.penned(l.render, measure.mmOf(pen.width));
     }
 
     // A tile's text in its track's colour (its colour slot's, per piece).

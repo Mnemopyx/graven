@@ -531,6 +531,7 @@ fn tileSide(a: Allocator, pl: *const place.Placed, t: impose.PanelTile, arts: *s
     const kept = try place.clipShapes(a, shapes.items, area);
     try arts.append(a, .{ .index = 0, .box = t.at, .shapes = try art_.transformShapes(a, kept, map) });
     for (pl.labels) |l| {
+        if (l.annotation) continue;
         if (l.box.x1 < t.print.x0 or l.box.x0 > t.print.x1 or l.box.y1 < t.print.y0 or l.box.y0 > t.print.y1) continue;
         try labels.append(a, mapLabel(l, map));
     }
@@ -586,7 +587,7 @@ pub fn sheetSide(a: Allocator, im: Imposed, k: usize, back: bool) Allocator.Erro
         for (pl.art) |pa| if (!pa.cutout) try shapes.appendSlice(a, pa.shapes);
         for (pl.rules) |r| try shapes.appendSlice(a, r.shapes);
         try arts.append(a, .{ .index = pg, .box = slot.at, .shapes = try art_.transformShapes(a, shapes.items, map) });
-        for (pl.labels) |l| try labels.append(a, mapLabel(l, map));
+        for (pl.labels) |l| if (!l.annotation) try labels.append(a, mapLabel(l, map));
     }
     const cells = if (back) sh.backs else sh.cells;
     for (cells) |c| {

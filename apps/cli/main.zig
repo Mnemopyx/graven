@@ -1199,18 +1199,22 @@ fn exportDocument(init: std.process.Init, doc_path: []const u8, out_path: []cons
         cat = forced.catalog();
     } else {
         for (try folders.dirsFor(arena, io, doc_path)) |d| try dirs.addDir(gpa, io, d);
+    }
+    const found = dirs.faces.items.len;
+    if (opts.font == null) {
+        try dirs.addStrokeFont(gpa);
         cat = dirs.catalog();
     }
-    const default = if (forced.faces.items.len > 0) forced.faces.items[0] else if (dirs.faces.items.len > 0) dirs.faces.items[0] else blk: {
+    const default = if (forced.faces.items.len > 0) forced.faces.items[0] else if (found > 0) dirs.faces.items[0] else blk: {
         try installed.load();
-        cat = installed.catalog();
+        cat = try layout.fonts.join(arena, dirs.catalog(), installed.catalog());
         for (0..cat.names.len) |i| if (cat.load(cat.ctx, i)) |face| break :blk face;
         std.debug.print("no fonts found: none beside the document, in fonts/ or installed\n", .{});
         std.process.exit(1);
     };
     var res = try layout.fonts.resolve(gpa, m, cat, default);
     defer res.deinit();
-    if (res.substitutions.items.len > 0 and opts.font == null and dirs.faces.items.len > 0) {
+    if (res.substitutions.items.len > 0 and opts.font == null and found > 0) {
         // Not all in the document's folders: the installed fonts after them.
         try installed.load();
         const joined = try layout.fonts.join(arena, dirs.catalog(), installed.catalog());

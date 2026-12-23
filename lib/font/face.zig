@@ -42,6 +42,22 @@ pub const Face = struct {
     weights: [2]??f64 = .{ null, null },
     /// `capHeight`, once measured (asked for every line set).
     cap: ??f64 = null,
+    /// A stroke font's pen (null: its glyphs are areas, as most fonts').
+    pen: ?Pen = null,
+
+    /// A stroke font's glyphs are hairlines, `hair` wide, that a pen draws;
+    /// `width` is the pen it is drawn with when nothing else says (font
+    /// units; the font's `Gpen` table, `scripts/hershey-font.py`). A pen
+    /// `w` wide is the hairline grown by `(w - hair) / 2` all round.
+    pub const Pen = struct {
+        width: f64,
+        hair: f64,
+
+        /// How far the hairline is grown for a pen `w` wide, font units.
+        pub fn grow(p: Pen, w: f64) f64 {
+            return @max(0, (w - p.hair) / 2);
+        }
+    };
 
     /// Loads face `index` from a copy of `bytes`; the caller keeps its own.
     /// WOFF and WOFF2 are unwrapped to sfnt first (HarfBuzz reads sfnt only).
@@ -82,8 +98,19 @@ pub const Face = struct {
             .upem = upem,
             .index = index,
             .arena = .init(gpa),
+            .pen = penOf(face),
         };
         return self;
+    }
+
+    fn penOf(face: *hb.hb_face_t) ?Pen {
+        const blob = hb.hb_face_reference_table(face, hb.hb_tag_from_string("Gpen", 4)) orelse return null;
+        defer hb.hb_blob_destroy(blob);
+        var len: c_uint = 0;
+        const data = hb.hb_blob_get_data(blob, &len);
+        if (len < 4) return null;
+        const b: [*]const u8 = @ptrCast(data);
+        return .{ .width = @floatFromInt(std.mem.readInt(u16, b[0..2], .big)), .hair = @floatFromInt(std.mem.readInt(u16, b[2..4], .big)) };
     }
 
     /// A face of its own on the same font (for another thread: a face's

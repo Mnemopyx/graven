@@ -1783,6 +1783,14 @@ pub const TileRegion = struct {
     /// by `syncDials`.
     dial: space_list_.RefOf(SketchDial) = .{},
     dial_tick: u32 = 0,
+    /// The pen its text is drawn with (Mnemopyx, 2026-12-23: ink on text):
+    /// a stroke style's width and colour. The width is a stroke font's
+    /// (`Face.pen`); a font of areas takes the colour alone. None: the
+    /// font's own pen.
+    pen: space_list_.RefOf(StrokeStyle) = .{},
+    /// Text that is not ink: shown where it is edited, never output, as a
+    /// sketch's lines are until they are inked.
+    annotation: bool = false,
     /// A track a text sheet drives: the text it last wrote there, to tell
     /// an edit made in the track (which goes into the cell shown) from a
     /// change to the sheet. Null while no sheet drives it.
@@ -2009,6 +2017,13 @@ pub const TileRegion = struct {
             b.y0 = origin.y - hi * r.pitchMm();
         }
         return b;
+    }
+
+    /// Whether it is text placed in a sketch (`Model.addSketchText`), or a
+    /// use's copy of one: held to the sketch, it takes the rows it needs
+    /// and does not flow round the ink it is drawn among.
+    pub fn isSketchText(r: TileRegion) bool {
+        return if (space_list_.deref(SketchCaption, r.caption)) |sc| !sc.leader else false;
     }
 
     /// The space reserved for its segments as drawn out, mm in the panel
@@ -2463,6 +2478,11 @@ pub const SketchCaption = struct {
     end: sketch_.PointRef,
     /// The leader runs right (the text's left edge on its end), else left.
     right: bool,
+    /// False for text with no leader (Mnemopyx, 2026-12-23: Hershey text in
+    /// sketches, `addSketchText`): a layout track held by its left edge and
+    /// its first baseline to `end`, a point of the sketch. Its uses take
+    /// the base track's size, turn, alignment and ink, not only its text.
+    leader: bool = true,
     style: space_list_.RefOf(TextStyle),
     /// Its track's line pitch and length, mm.
     pitch: f64,
@@ -10104,6 +10124,7 @@ pub const Model = struct {
     /// end as the sketch stands, its text the caption's base track's.
     /// Run after every action, with `syncSheets`.
     pub fn syncCaptions(m: *Model) Error!void {
+        try m.dropSketchTexts();
         for (m.panels.items, 0..) |p, pi| {
             if (p.sketch.obj() == null) continue;
             const si = m.sketchIndex(refId(p.sketch)) orelse continue;
@@ -10114,10 +10135,29 @@ pub const Model = struct {
             for (item.captions.items) |sc| {
                 const e = sk.point(sc.end) catch continue;
                 const at: geom.Point = .{ .x = p.sketch_at.x - m.posOf(p).x + e.x, .y = p.sketch_at.y - m.posOf(p).y + e.y };
-                const origin: geom.Point = .{ .x = if (sc.right) at.x else at.x - sc.length, .y = at.y + sc.pitch / 2 };
-                const ri = for (m.regionsIn(parent), 0..) |r, k| {
+                const base_track = m.regionWithId(refId(sc.base));
+                const origin: geom.Point = if (sc.leader)
+                    .{ .x = if (sc.right) at.x else at.x - sc.length, .y = at.y + sc.pitch / 2 }
+                else blk: {
+                    const b = base_track orelse continue;
+                    const sid = refId(b.style);
+                    const cap = if (m.styleIndex(sid) != null) m.textStyle(sid).cap_height else 0;
+                    break :blk .{ .x = at.x, .y = at.y + (b.pitchMm() + cap) / 2 };
+                };
+                const there: ?usize = for (m.regionsIn(parent), 0..) |r, k| {
                     if (refId(r.caption) == sc.id) break k;
-                } else blk: {
+                } else null;
+                // A note is the sketch's own: a use shows it only once it
+                // is inked, or where it was given text of its own.
+                if (base_track != null and base_track.?.annotation) {
+                    const k = there orelse continue;
+                    if (!m.regionsIn(parent)[k].caption_own) {
+                        try m.removeRegion(parent, k);
+                        m.revision += 1;
+                        continue;
+                    }
+                }
+                const ri = there orelse blk: {
                     if (m.styleIndex(refId(sc.style)) == null) continue;
                     var name_buf: [32]u8 = undefined;
                     const name = m.freshName(&name_buf, m.containerOf(parent), "Caption");
@@ -10128,6 +10168,27 @@ pub const Model = struct {
                     break :blk k;
                 };
                 const r = m.regionsIn(parent)[ri];
+                if (!sc.leader) if (base_track) |b| {
+                    const was = r.*;
+                    r.kind = b.kind;
+                    r.length = b.length;
+                    r.depth = b.depth;
+                    r.u = b.u;
+                    r.direction = b.direction;
+                    r.rotation = b.rotation;
+                    r.turn = b.turn;
+                    r.xf = b.xf;
+                    r.pivot = b.pivot;
+                    r.shift = b.shift;
+                    r.stack = b.stack;
+                    r.style = b.style;
+                    r.spacing = b.spacing;
+                    r.leading = b.leading;
+                    r.alignment = b.alignment;
+                    r.pen = b.pen;
+                    r.annotation = b.annotation;
+                    if (!std.meta.eql(was.length, r.length) or !std.meta.eql(was.depth, r.depth) or !std.meta.eql(was.u, r.u) or !std.meta.eql(was.turn, r.turn) or !std.meta.eql(was.xf, r.xf) or was.annotation != r.annotation or refId(was.pen) != refId(r.pen) or was.alignment != r.alignment or refId(was.style) != refId(r.style)) m.revision += 1;
+                };
                 if (m.posOf(r).x != origin.x or m.posOf(r).y != origin.y) try m.setPlace(r.id, origin);
                 // Its text: the base track's (text and breaks; no tiles),
                 // unless edited here, which makes it its own; emptied, it
@@ -10161,6 +10222,105 @@ pub const Model = struct {
                 m.revision += 1;
             }
         }
+    }
+
+    /// A sketch's text whose track is gone is gone itself, from every use.
+    fn dropSketchTexts(m: *Model) Error!void {
+        for (m.sketches.items) |item| {
+            var i = item.captions.items.len;
+            while (i > 0) {
+                i -= 1;
+                const sc = item.captions.items[i];
+                if (sc.leader or m.regionWithId(refId(sc.base)) != null) continue;
+                for (0..m.parentCount()) |pk| {
+                    const parent = m.parentAt(pk);
+                    var ri = m.regionsIn(parent).len;
+                    while (ri > 0) {
+                        ri -= 1;
+                        if (refId(m.regionsIn(parent)[ri].caption) == sc.id) try m.removeRegion(parent, ri);
+                    }
+                }
+                _ = item.captions.orderedRemove(i);
+                m.revision += 1;
+            }
+        }
+    }
+
+    /// The stroke font built into Graven (`lib/font/hershey-simplex.ttf`).
+    pub const stroke_font: FontName = .{ .family = "Hershey Simplex", .style = "Regular" };
+
+    /// The text style new sketch text takes: the one named "Hershey", made
+    /// when there is none.
+    fn sketchTextStyle(m: *Model) Error!StyleId {
+        for (m.styles.items) |st| if (std.mem.eql(u8, m.nameOf(st), "Hershey")) return st.id;
+        const id = try m.addStyle("Hershey", .{ .cap_height = 3 });
+        try m.setStyleFace(id, "text", stroke_font);
+        return id;
+    }
+
+    /// Text in a sketch (Mnemopyx, 2026-12-23): a layout track, a column of
+    /// rows in the stroke font, `width` mm wide, its left edge and first
+    /// baseline held to a point of sketch view `view`: `on`, or one made at
+    /// `at` (the sketch's frame, construction). Annotation until it is
+    /// inked (`setTextInk`). As a caption's, its text shows in every
+    /// sketch panel.
+    pub fn addSketchText(m: *Model, view: ObjectId, at: geom.Point, on: ?sketch_.PointRef, width: f64) Error!Caption {
+        if (!(width > 0)) return error.BadSize;
+        const si, const v = for (m.spaces.items, 0..) |sp, si| {
+            const x = for (sp.sketch_views.items) |x| {
+                if (x.id == view) break x;
+            } else continue;
+            break .{ si, x };
+        } else return error.NoSuchItem;
+        const ski = m.sketchIndex(refId(v.sketch)) orelse return error.NoSuchItem;
+        const item = m.sketches.items[ski];
+        const p: sketch_.PointRef = on orelse .{ .geom = try m.editSketchDraft(ski, .{ .point = .{ .at = at, .construction = true } }), .role = .point };
+        const e = item.sketch.point(p) catch return error.NoSuchItem;
+        const style = try m.sketchTextStyle();
+        const cap = m.textStyle(style).cap_height;
+        // The stroke font's own line, ascender to descender.
+        const pitch = cap * 34.0 / 21.0;
+        const parent: Parent = .{ .space = si };
+        var name_buf: [32]u8 = undefined;
+        const name = m.freshName(&name_buf, m.containerOf(parent), "Text");
+        const o = m.posOf(v);
+        const ri = try m.addTracks(parent, .{
+            .name = name,
+            .origin = .{ .x = o.x + e.x, .y = o.y + e.y + (pitch + cap) / 2 },
+            .kind = .region,
+            .style = style,
+            .count = 1,
+            .length = width / pitch,
+            .pitch = pitch,
+        });
+        const region = m.regionsIn(parent)[ri];
+        region.annotation = true;
+        const rid = region.id;
+        try item.captions.append(m.a(), .{ .id = m.newId(), .name = m.nameOf(region), .end = p, .right = true, .leader = false, .style = m.refFor(TextStyle, style), .pitch = pitch, .length = width, .base = space_list_.refTo(TileRegion, region) });
+        region.caption = space_list_.refTo(SketchCaption, item.captions.items[item.captions.items.len - 1]);
+        _ = try m.addConstraint(.{ .a = .{ .object = rid, .feature = .left }, .b = .{ .object = view, .feature = .origin_x, .point = p } });
+        _ = try m.addConstraint(.{ .a = .{ .object = rid, .feature = .baseline }, .b = .{ .object = view, .feature = .origin_y, .point = p } });
+        m.revision += 1;
+        return .{ .parent = parent, .region = ri };
+    }
+
+    /// Inks track `track`'s text with stroke style `pen` (`.none`: the
+    /// current one), or takes its ink off (`on` false): annotation, shown
+    /// where it is edited and never output.
+    pub fn setTextInk(m: *Model, track: ObjectId, on: bool, pen: ObjectId) Error!void {
+        const r = m.regionWithId(track) orelse return error.NoSuchItem;
+        if (pen != .none and m.strokeStyleIndex(pen) == null) return error.NoSuchStyle;
+        r.pen = if (on) m.refFor(StrokeStyle, if (pen != .none) pen else try m.inkStyle()) else .{};
+        r.annotation = !on;
+        m.revision += 1;
+    }
+
+    /// Track `track`'s text drawn with its font's own pen again.
+    pub fn clearTextPen(m: *Model, track: ObjectId) Error!void {
+        const r = m.regionWithId(track) orelse return error.NoSuchItem;
+        r.pen = .{};
+        r.annotation = false;
+        m.revision += 1;
     }
 
     /// Sets dial `object` of sketch `index`'s labels: from column `col`
@@ -15640,7 +15800,7 @@ pub const Model = struct {
         const ski = m.sketchIndex(sketch) orelse return error.NoSuchItem;
         const sk = &m.sketches.items[ski].sketch;
         if (ci >= sk.connectors.items.len) return error.NoSuchItem;
-        if (!level) for (m.sketches.items[ski].captions.items) |sc| if (sc.connector == ci) return error.BadValue;
+        if (!level) for (m.sketches.items[ski].captions.items) |sc| if (sc.leader and sc.connector == ci) return error.BadValue;
         sketch_.connector.setLevel(sk, m.a(), ci, level) catch |e| return switch (e) {
             error.OutOfMemory => error.OutOfMemory,
             else => error.BadValue,
@@ -19947,6 +20107,42 @@ test "a sketch in its own space: made there, then inserted on the canvas as a pa
     try std.testing.expectApproxEqAbs(20, m.panels.items[p].wMm(), 1e-6);
     // Its own space keeps its view.
     try std.testing.expectEqual(1, m.spaces.items[home].sketch_views.items.len);
+}
+
+test "text in a sketch: a note until it is inked, held to its point, shown in the sketch's panel" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const si = try m.addSketchSpace("Plate");
+    const home = m.homeOf(m.sketches.items[si].id).?;
+    const g = try m.editSketch(si, .{ .circle = .{ .c = .{ .x = 5, .y = 2 }, .r = 10 } });
+    const view = m.spaces.items[home].sketch_views.items[0].id;
+    const t = try m.addSketchText(view, .{ .x = 5, .y = 2 }, .{ .geom = g, .role = .centre }, 40);
+    const id = m.regionsIn(t.parent)[t.region].id;
+    _ = try m.insertText(t.parent, t.region, .{ .index = 0 }, "M3", refId(m.regionsIn(t.parent)[t.region].style));
+    try std.testing.expect(m.regionsIn(t.parent)[t.region].annotation);
+    const p = try m.insertSketchPanel(0, si, .{ .x = 50, .y = 50 });
+    try m.syncCaptions();
+    const copy = struct {
+        fn f(x: *Model, panel: usize) !*const TileRegion {
+            for (x.panels.items[panel].regions.items) |r| if (r.caption.obj() != null) return r;
+            return error.TestUnexpectedResult;
+        }
+    }.f;
+    // A note is the sketch's own: the panel has none.
+    try std.testing.expectError(error.TestUnexpectedResult, copy(&m, p));
+    // Inked: the panel's copy with it, in the same pen.
+    try m.setTextInk(id, true, .none);
+    try m.syncCaptions();
+    const base = m.regionWithId(id).?.*;
+    try std.testing.expect(!base.annotation and refId(base.pen) != .none);
+    try std.testing.expect(!(try copy(&m, p)).annotation);
+    try std.testing.expectEqual(refId(base.pen), refId((try copy(&m, p)).pen));
+    // Its ink taken off: a note again.
+    try m.setTextInk(id, false, .none);
+    try m.syncCaptions();
+    try std.testing.expect(m.regionWithId(id).?.annotation);
+    try std.testing.expectError(error.TestUnexpectedResult, copy(&m, p));
 }
 
 test "a sketch's caption shows in its panel: at its leader's end, with the base text, following both" {

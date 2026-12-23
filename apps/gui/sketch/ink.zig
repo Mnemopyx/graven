@@ -138,7 +138,7 @@ pub fn skToggleInkTool(t: SkInkTool) void {
     if (sk_ink_tool == .none) return app.tell(if (t == .stroke) "Stroke tool off. " else "Fill tool off. ");
     sketch_tools.sk_tool = .none;
     doc.sk_nclicks = 0;
-    app.tell(if (t == .stroke) "Stroke tool: click a piece of a line or arc to stroke it in the current stroke style, again to take it off. " else "Fill tool: click inside an area to fill it (again to take it off); Tab for a larger area round the pointer; Ctrl+click adds more to the last fill. ");
+    app.tell(if (t == .stroke) "Stroke tool: click a piece of a line or arc, or a text, to stroke it in the current stroke style, again to take it off. " else "Fill tool: click inside an area to fill it (again to take it off); Tab for a larger area round the pointer; Ctrl+click adds more to the last fill. ");
 }
 
 /// The areas a fill or a tessellation may take (the owner, 2026-11-28):

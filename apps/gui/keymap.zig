@@ -1038,6 +1038,8 @@ const geometry_sequences = blk: {
         .{ .key = "e", .palette = 12, .tools = &.{ .trim, .extend } },
         // Linked copies ("images"): G I, then 1 mirror, 2 radial, 3 offset.
         .{ .key = "i", .palette = 13, .tools = &.{ .mirror, .radial, .offset } },
+        // Text ("write"): G W.
+        .{ .key = "w", .palette = 15 },
     };
     var out: []const B = &.{};
     for (groups) |g| {

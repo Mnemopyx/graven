@@ -339,8 +339,9 @@ pub const Layout = struct {
     /// object's weight) and `matched` (matching the text's), the latter
     /// also widening each glyph's advance by its growth on both sides.
     fn setRun(l: *Layout, out: *Laid, c: faces_mod.Choice, text: []const u8, src: []const u32, x0: f64, cap: f64, grow0: f64, matched: f64, slant_deg: f64, id: Id) !f64 {
-        const grow = grow0 + matched;
         const k = cap / faces_mod.capUnits(c.face);
+        // A stroke font's hairlines are drawn with its own pen.
+        const grow = grow0 + matched + if (c.face.pen) |p| p.grow(p.width) * k else 0;
         const slant = (slant_deg + if (c.slanted) @as(f64, 12) else 0) * std.math.pi / 180;
         const shear: Affine = .{ .c = @tan(slant) };
         const shaped = try c.face.shape(l.a, text, .{ .ligatures = l.get(id, .ligatures).flag, .extra = l.get(id, .features).name });

@@ -188,6 +188,7 @@ pub fn panelSvg(gpa: std.mem.Allocator, placed: *const place.Placed, faces: []co
     try w.print("<g fill=\"{s}\" fill-rule=\"nonzero\">\n", .{opts.ink});
     for (opts.extra) |o| try path(w, o);
     if (opts.labels) for (placed.labels) |l| {
+        if (l.annotation) continue;
         const outlines = try l.render.outlines(a, faces);
         // Text in a colour of its own (a tile track's): a group of that fill.
         if (l.color) |c| try w.print("<g fill=\"#{x:0>2}{x:0>2}{x:0>2}\">\n", .{ c.r, c.g, c.b });
@@ -430,6 +431,7 @@ pub fn printSvg(gpa: std.mem.Allocator, placed: *const place.Placed, faces: []co
     }
     try w.print("<g fill=\"{s}\" fill-rule=\"nonzero\">\n", .{ink});
     for (placed.labels) |l| {
+        if (l.annotation) continue;
         const outlines = try l.render.outlines(a, faces);
         if (l.color) |c| try w.print("<g fill=\"#{x:0>2}{x:0>2}{x:0>2}\">\n", .{ c.r, c.g, c.b });
         for (outlines) |o| try path(w, try o.transformed(a, l.frame()));

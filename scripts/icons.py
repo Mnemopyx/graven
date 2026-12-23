@@ -509,6 +509,11 @@ def tool_point():
             + hot(*c, 2.6))
 
 
+def tool_text():
+    """Text: a stroke letter on the baseline it is held by, its start hot."""
+    return construction([(3, 16), (21.5, 16)]) + polyline([(6, 16), (11.5, 3), (17, 16)]) + line(8, 11.3, 15, 11.3) + hot(3, 16)
+
+
 def tool_segment():
     return line(4, 16, 20, 4) + hot(4, 16) + hot(20, 4)
 
@@ -1272,6 +1277,7 @@ ICONS = {
     "tool-fillet": tool_fillet(),
     "tool-chamfer": tool_chamfer(),
     "tool-trim": tool_trim(),
+    "tool-text": tool_text(),
     "tool-extend": tool_extend(),
     "tool-mirror": tool_mirror(),
     "tool-radial": tool_radial(),

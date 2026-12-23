@@ -169,8 +169,15 @@ fn followCaptions(m: *Model, gpa: Allocator) Allocator.Error!void {
         if (!moved_end and apart and cx.value == 0 and cy.value == 0) {
             // The text moved: the leader follows, in the sketch as edited
             // and as accepted alike.
-            _ = model.sketch_.connector.moveEndTo(&it.sketch, gpa, sc.connector, target) catch false;
-            if (it.accepted) |*acc| _ = model.sketch_.connector.moveEndTo(acc, gpa, sc.connector, target) catch false;
+            // Text with no leader: its point goes with it, as far as the
+            // sketch lets it.
+            if (sc.leader) {
+                _ = model.sketch_.connector.moveEndTo(&it.sketch, gpa, sc.connector, target) catch false;
+                if (it.accepted) |*acc| _ = model.sketch_.connector.moveEndTo(acc, gpa, sc.connector, target) catch false;
+            } else {
+                _ = it.sketch.drag(m.arena.allocator(), gpa, sc.end, target) catch {};
+                if (it.accepted) |*acc| _ = acc.drag(m.arena.allocator(), gpa, sc.end, target) catch {};
+            }
             it.version +%= 1;
             m.syncSketchFigures(it.id) catch {};
             for (m.panels.items, 0..) |pn, pi| if (refId(pn.sketch) == it.id) {

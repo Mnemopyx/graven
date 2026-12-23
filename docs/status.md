@@ -1780,3 +1780,13 @@ Mnemopyx, 2026-12-19: for 1.0, imported and edited flows are the source of text 
 ## Colour cell format (2026-12-20)
 
 Mnemopyx, 2026-12-20: a cell output format `colour` (formats.json, "Colour"): the value, typed or a formula's result, read as a colour (CSS name from the catalogue, `#hex`, `rgb()`, `lab()`: `graven_colour.parseNamed`) is the cell's background, its ink black or white by luminance; setting `label` (Show the value, default yes). .xlsx: written as the named cell style "Colour" with the value's colour as a solid fill (Excel shows it), `;;;` when the value is hidden; read back from that named style (fill dropped, made again from the value). Not yet: a formula's colour as the exported fill (no result at export).
+
+## Hershey text in sketches (2026-12-23)
+
+Mnemopyx, 2026-12-23: text in sketches in a stroke (Hershey) font, able to have ink applied; chose "a full layout track held to the sketch" (it wraps and flows; layout runs after the sketch solves, so sketch geometry cannot be constrained to letters).
+
+- **The font:** `lib/font/hershey-simplex.ttf` (made by `scripts/hershey-font.py` from `lib/geom/strokefont_data.zig`'s glyphs), always there as the family "Hershey Simplex": hairline outlines, with a table of its own, `Gpen`, giving the pen's natural width and the hairline's (`font.Face.pen`). Drawing in a pen grows the hairline to the pen's width (`GlyphItem.grow`), so the screen, SVG, checks and fabrication need nothing new, and any text style or track may use it.
+- **The tool:** Text on the sketch ribbon (G W): click, on a point to hold the text to it, else a construction point is made. `Model.addSketchText` makes a `SketchCaption` with `leader = false`: a column of rows in the sketch's own space, its left edge and first baseline constrained to the point, taking the rows its text needs. Dragging the point moves it. It does not flow round the sketch's ink.
+- **Ink:** `TileRegion.pen`, a stroke style (its width and colour): the stroke tool on the text, or Ink in its Properties. Without ink it is a note (`TileRegion.annotation`): drawn in construction's colour in the sketch's own space only, never output, hidden by the layer's "Annotation text" (`tags.Tag.annotation`). A panel made from the sketch shows its inked texts, following the sketch's.
+- **Not yet:** the letters in a sketch's drawing (exported alone, or inserted as a figure); a stroke style's dashes and caps on text; single centrelines for an engraver or plotter (output is the pen's area); text along a sketch's curve.
+- `GRAVEN_SAMPLE=sketch-text`.
