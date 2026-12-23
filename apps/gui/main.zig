@@ -2997,6 +2997,10 @@ fn frame() !dvui.App.Result {
         samples.sample_builder = false;
         samples.loadBuilderSample();
     }
+    if (samples.sample_trim) {
+        samples.sample_trim = false;
+        samples.loadTrimSample();
+    }
     if (samples.sample_fillets) {
         samples.sample_fillets = false;
         samples.loadFilletsSample();
@@ -3162,6 +3166,8 @@ fn frame() !dvui.App.Result {
                 samples.sample_slots = true;
             } else if (std.mem.eql(u8, which, "builder")) {
                 samples.sample_builder = true;
+            } else if (std.mem.eql(u8, which, "trim")) {
+                samples.sample_trim = true;
             } else if (std.mem.eql(u8, which, "fillets")) {
                 samples.sample_fillets = true;
             } else if (std.mem.eql(u8, which, "ellipses")) {

@@ -254,7 +254,7 @@ fn skAreaLabel(area: dvui.Rect.Physical, it: sketch_session.SkPlace, q: geom.Poi
 }
 
 /// A chosen piece of a curve, stroked on the screen.
-fn skDrawFound(area: dvui.Rect.Physical, it: sketch_session.SkPlace, f: skl.pieces.Found, colour: dvui.Color, thick: f32) void {
+pub fn skDrawFound(area: dvui.Rect.Physical, it: sketch_session.SkPlace, f: skl.pieces.Found, colour: dvui.Color, thick: f32) void {
     const a = dvui.currentWindow().arena();
     var segs: std.ArrayList(geom.Segment) = .empty;
     skl.pieces.foundSegments(it.sketch, a, f, &segs) catch return;
@@ -477,7 +477,7 @@ fn drawPointerTarget(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f
             // The ring pointer marks the reach itself: a curve is not
             // ringed as well, a point gets a dot.
             const ring = canvas_pointer.drawnPointerWanted();
-            if (t.pick == .curve and t.pick.curve < s.geometry.items.len) skDrawGeometry(area, it, s.geometry.items[t.pick.curve], app.colors.select.opacity(0.55), 4 * px, false);
+            if (t.pick == .curve and sketch_tools.sk_tool != .trim and t.pick.curve < s.geometry.items.len) skDrawGeometry(area, it, s.geometry.items[t.pick.curve], app.colors.select.opacity(0.55), 4 * px, false);
             // A constraint is lit where it is drawn.
             if (!ring) skRing(q, 4 * px, app.colors.select, 1.5 * px) else if (t.pick != .curve and t.pick != .constraint) skDot(q, 3.5 * px, app.colors.select);
         }
@@ -492,6 +492,7 @@ fn drawPlacing(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f32) vo
     // owner, 2026-11-30). The pointer is a ring (`drawPointer`), showing
     // how far that is against the pick radius; the snapped place gets a ring.
     const to: ?geom.Point = if (sketch_drag.skDragMoving() != null) sketch_drag.skDragTo() else if (sketch_tools.sk_tool != .none) sketch_place.skClickPoint() else null;
+    if (sketch_tools.sk_tool == .trim or sketch_tools.sk_tool == .extend) sketch_make.skCutPreview(area, it, px);
     if (sketch_tools.sk_tool != .none and doc.sk_nclicks > 0) if (to) |p| {
         sketch_make.skToolPreview(area, it, p, px);
         for (doc.sk_clicks[0..doc.sk_nclicks]) |c| construction_style.point(sketch_session.skPx(area, it, c), app.colors.construction, 5);

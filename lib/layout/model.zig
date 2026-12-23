@@ -2685,6 +2685,12 @@ pub const SketchEdit = union(enum) {
     /// point is on; the fillet's radius or the chamfer's distance `size`.
     /// The corner is kept, its constraints moved onto it.
     fillet: struct { kind: sketch_.fillet.Kind, a: u32, keep_a: geom.Point, b: u32, keep_b: geom.Point, size: f64, construction: bool = false },
+    /// A curve trimmed (`sketch_.trim.trim`): the piece of `g` at `at`,
+    /// between its crossings, taken away. Returns the curve.
+    trim: struct { g: u32, at: geom.Point },
+    /// A curve's end nearer `at` run on to the next curve it meets
+    /// (`sketch_.trim.extend`). Returns the curve.
+    extend: struct { g: u32, at: geom.Point },
     /// A library object's parameter applied (`sketch_.library.apply`): its
     /// geometry changed to measure `value` (mm, or radians) for one solve,
     /// nothing held after.
@@ -13062,6 +13068,25 @@ pub const Model = struct {
         return sketch_.composite.countFloor(&m.sketches.items[index].sketch, al, obj, name, held);
     }
 
+    /// Gives geometry `g2` of sketch `index` the strokes its drawings give
+    /// the whole of `g` (what it was cut from).
+    fn inkAlso(m: *Model, index: usize, g: u32, g2: u32) Error!void {
+        const it = m.sketches.items[index];
+        const drafting = it.accepted != null;
+        for (m.figures.items) |f| if (refId(f.sketch) == it.id) {
+            const marks: figure_.Marks = if (drafting) (f.pending orelse .{ .inks = f.inks, .fills = f.fills }) else .{ .inks = f.inks, .fills = f.fills };
+            var inks: std.ArrayList(figure_.Ink) = .empty;
+            try inks.appendSlice(m.a(), marks.inks);
+            for (marks.inks) |ink| if (ink.geom == g and ink.piece().whole()) {
+                var copy = ink;
+                copy.geom = g2;
+                try inks.append(m.a(), copy);
+            };
+            if (inks.items.len == marks.inks.len) continue;
+            if (drafting) f.pending = .{ .inks = inks.items, .fills = marks.fills } else f.inks = inks.items;
+        };
+    }
+
     fn followRemap(m: *Model, index: usize, remap: *const sketch_.composite.Remap) Error!void {
         const it = m.sketches.items[index];
         const drafting = it.accepted != null;
@@ -13124,6 +13149,14 @@ pub const Model = struct {
                             _ = try sk.solve(gpa);
                 m.revision += 1;
                 return 0;
+            },
+            .trim => |e| {
+                const made = sketch_.trim.trim(sk, al, e.g, e.at) catch |err| return trimError(err);
+                // Both halves of a curve cut in two keep its strokes.
+                if (made.second) |g2| try m.inkAlso(index, e.g, g2);
+                _ = try sk.solve(gpa);
+                m.revision += 1;
+                return made.geom orelse e.g;
             },
             .drag, .drag_segment, .drag_geoms, .bezier_pull => {
                 _ = try applySketchEdit(sk, al, gpa, edit);
@@ -13292,6 +13325,8 @@ pub const Model = struct {
                 const made = f.add(sk, al, c, e.kind, e.size, e.construction) catch |err| return filletError(err);
                 out = (sk.groups.get(made.object) catch return error.BadSize).geometry.items[0];
             },
+            .trim => |e| out = (sketch_.trim.trim(sk, al, e.g, e.at) catch |err| return trimError(err)).geom orelse e.g,
+            .extend => |e| out = (sketch_.trim.extend(sk, al, e.g, e.at) catch |err| return trimError(err)).geom orelse e.g,
             .param_apply => |e| sketch_.library.apply(sk, al, gpa, e.object, e.param, e.value) catch |err| return libraryError(err),
             .explode => |id| sketch_.library.explode(sk, al, id) catch |err| return libraryError(err),
             .object_transform => |e| sketch_.library.setTransform(sk, al, gpa, e.object, e.xf) catch |err| return libraryError(err),
@@ -20250,6 +20285,16 @@ fn filletError(err: sketch_.fillet.Error) Model.Error {
     return switch (err) {
         error.NotStraight, error.Parallel, error.NotACorner => error.BadJoin,
         error.TooLarge => error.BadSize,
+        error.NoSuchGroup, error.NoSuchProperty => error.NoSuchItem,
+        error.NotSiblings, error.Sealed, error.NameTaken => error.BadValue,
+        else => |e| e,
+    };
+}
+
+fn trimError(err: sketch_.trim.Error) Model.Error {
+    return switch (err) {
+        error.Locked => error.Sealed,
+        error.NotACurve, error.Unbounded, error.NothingAhead => error.BadJoin,
         error.NoSuchGroup, error.NoSuchProperty => error.NoSuchItem,
         error.NotSiblings, error.Sealed, error.NameTaken => error.BadValue,
         else => |e| e,

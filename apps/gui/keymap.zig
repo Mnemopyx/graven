@@ -1034,6 +1034,8 @@ const geometry_sequences = blk: {
         .{ .key = "s", .palette = 10, .tools = &.{ .slot, .arc_slot, .arc_slot_flat } },
         // Fillet and Chamfer (the owner, 2026-12-04): G F, then 1 or 2.
         .{ .key = "f", .palette = 11, .tools = &.{ .fillet, .chamfer } },
+        // Changing curves already drawn: G E, then 1 trim, 2 extend.
+        .{ .key = "e", .palette = 12, .tools = &.{ .trim, .extend } },
     };
     var out: []const B = &.{};
     for (groups) |g| {
@@ -1045,6 +1047,8 @@ const geometry_sequences = blk: {
         // FreeCAD's letters for them too: G F F, G F C.
         .{ .mode = "sketch", .chord = "g f f", .action = "sketch.tool.*", .arg = @backingInt(SkTool.fillet) },
         .{ .mode = "sketch", .chord = "g f c", .action = "sketch.tool.*", .arg = @backingInt(SkTool.chamfer) },
+        .{ .mode = "sketch", .chord = "g e t", .action = "sketch.tool.*", .arg = @backingInt(SkTool.trim) },
+        .{ .mode = "sketch", .chord = "g e e", .action = "sketch.tool.*", .arg = @backingInt(SkTool.extend) },
         .{ .mode = "sketch", .chord = "g p three", .action = "polygon.triangle", .arg = 3 },
         .{ .mode = "sketch", .chord = "g p four", .action = "polygon.square", .arg = 4 },
         .{ .mode = "sketch", .chord = "g p five", .action = "polygon.pentagon", .arg = 5 },

@@ -129,6 +129,11 @@ pub var sample_builder = false;
 /// pointer's size previewed.
 pub var sample_fillets = false;
 
+/// GRAVEN_SAMPLE=trim: curves to trim and extend: a rectangle with a
+/// circle over its corner, a dimensioned line crossed by another, a line
+/// and an arc short of what is ahead of them; the Trim tool on.
+pub var sample_trim = false;
+
 pub var sample_sketch_transforms = false;
 
 /// GRAVEN_SAMPLE=arcs: arcs as library objects in a new sketch: one by its
@@ -814,6 +819,32 @@ pub fn loadFilletsSample() void {
     doc.sk_clicks[0] = pts[3];
     doc.sk_given[0] = .{ .on = .{ .point = .{ .geom = e[2], .role = .end } } };
     doc.sk_nclicks = 1;
+}
+
+pub fn loadTrimSample() void {
+    sketch_session.newSketchInOwnSpace();
+    sketch_session.followHome();
+    if (doc.sketch_edit == null) return;
+    const P = geom.Point;
+    const seg = struct {
+        fn f(a: P, b: P) ?u32 {
+            return sketch_session.skEdit(.{ .segment = .{ .a = a, .b = b } });
+        }
+    }.f;
+    _ = sketch_session.skEdit(.{ .rect = .{ .variant = .corners, .b = .{ .x0 = -60, .y0 = 10, .x1 = -20, .y1 = 35 } } });
+    _ = sketch_session.skEdit(.{ .circle = .{ .c = .{ .x = -20, .y = 35 }, .r = 10, .object = true } });
+    const l = seg(.{ .x = 10, .y = 20 }, .{ .x = 60, .y = 20 }) orelse return;
+    _ = sketch_session.skEdit(.{ .constrain = .{ .kind = .{ .horizontal = .{ .geom = l } } } });
+    _ = sketch_session.skEdit(.{ .constrain = .{ .kind = .{ .distance = .{ .a = .{ .geom = l, .role = .start }, .b = .{ .geom = l, .role = .end }, .value = 50 } } } });
+    _ = seg(.{ .x = 25, .y = 8 }, .{ .x = 30, .y = 32 });
+    _ = seg(.{ .x = 48, .y = 8 }, .{ .x = 45, .y = 32 });
+    // Short of what is ahead.
+    _ = seg(.{ .x = -60, .y = -20 }, .{ .x = -40, .y = -16 });
+    _ = seg(.{ .x = -20, .y = -30 }, .{ .x = -20, .y = -5 });
+    _ = sketch_session.skEdit(.{ .arc = .{ .c = .{ .x = 30, .y = -25 }, .a = .{ .x = 45, .y = -25 }, .b = .{ .x = 30, .y = -10 }, .object = true } });
+    _ = seg(.{ .x = 5, .y = -25 }, .{ .x = 25, .y = -25 });
+    doc.sk_sel.clearRetainingCapacity();
+    sketch_tools.skChooseTool(.trim);
 }
 
 pub fn loadArcsSample() void {

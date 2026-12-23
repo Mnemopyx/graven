@@ -60,7 +60,7 @@ pub fn skToolClicks(t: sketch_tools.SkTool) usize {
         .segment, .polyline, .circle, .line, .ray, .rect_array, .polygon, .rect_corners, .rect_centre, .arc_tangent, .circle_2pt, .circle_tangent => 2,
         .arc_centre, .arc_3pt, .circle_3pt, .polar_grid, .dial, .ellipse_centre, .ellipse_axis, .round_rect_centre, .round_rect_corners, .slot => 3,
         .ellipse_arc, .bezier, .arc_slot, .arc_slot_flat => 4,
-        .tessellate => 1,
+        .tessellate, .trim, .extend => 1,
         // A corner, then its size; or two edges, then its size.
         .fillet, .chamfer => if (doc.sk_nclicks > 0 and skCornerByEdges()) 3 else 2,
     };
@@ -154,6 +154,7 @@ pub var sk_edit_merge: ?u64 = null;
 /// What was typed for a click, or what it was locked onto, constrains the
 /// geometry made (`skClickConstraints`).
 pub fn skToolClick(p: geom.Point, given: SkClickGiven) void {
+    if (sketch_tools.sk_tool == .trim or sketch_tools.sk_tool == .extend) return skCutClick();
     doc.sk_clicks[doc.sk_nclicks] = p;
     doc.sk_given[doc.sk_nclicks] = given;
     // A tangent arc starts on an end, a tangent circle on a curve: the
@@ -254,6 +255,8 @@ pub fn skToolMake(mk: *const SkMake, c: [4]geom.Point, cons: bool) struct { made
         .rect_corners, .rect_centre, .round_rect_centre, .round_rect_corners, .slot, .arc_slot, .arc_slot_flat, .polygon => makeShapes(mk, c, cons, &made, &roles),
         .polar_grid, .dial, .rect_array, .tessellate => makeMacros(mk, c, cons, &made, &roles),
         .fillet, .chamfer => makeCorners(mk, c, cons, &made, &roles),
+        // They change what is there (`skCutClick`).
+        .trim, .extend => {},
     }
     return .{ .made = made, .roles = roles };
 }
@@ -582,6 +585,72 @@ fn makeCorners(mk: *const SkMake, c: [4]geom.Point, cons: bool, made: *?u32, rol
         // A regular polygon: its centre, then a corner.
         else => {},
     }
+}
+
+// Trim and extend -----------------------------------------------------------------
+
+/// The curve under the pointer for Trim and Extend, and where on it: the
+/// nearest curve within reach, points and marks near it passed over (a
+/// piece is often short, its ends in reach too).
+fn skCutTarget() ?struct { g: skl.GeomId, at: geom.Point } {
+    const raw = sketch_pick.sk_pointer orelse return null;
+    for (sketch_pick.sk_hits[0..sketch_pick.sk_nhits]) |h| switch (h.pick) {
+        .curve => |g| return .{ .g = g, .at = raw },
+        else => {},
+    };
+    return null;
+}
+
+/// Why a curve is not trimmed or extended.
+fn skCutRefusal(err: skl.trim.Error) []const u8 {
+    return switch (err) {
+        error.Locked => "That curve is not this sketch's to cut: an axis, external geometry, or an array's or dial's own lines. ",
+        error.NothingAhead => "Nothing ahead of that end to run on to. ",
+        error.NotACurve, error.Unbounded => if (sketch_tools.sk_tool == .extend) "Extend works on lines, and on arcs, which have ends to run on. " else "Trim works on lines, arcs, circles, ellipses and curves with ends. ",
+        else => "That curve could not be changed. ",
+    };
+}
+
+/// A click of Trim (the piece under the pointer taken away) or Extend
+/// (the nearer end run on). The tool stays on for the next.
+fn skCutClick() void {
+    const it = sketch_session.skItem() orelse return;
+    const trim = sketch_tools.sk_tool == .trim;
+    const t = skCutTarget() orelse return app.tell(if (trim) "Click the piece of a curve to take away. " else "Click a line or an arc near the end to run on. ");
+    const ar = dvui.currentWindow().arena();
+    if (trim) {
+        _ = skl.trim.target(it.sketch, ar, t.g, t.at) catch |err| return app.tell(skCutRefusal(err));
+    } else {
+        _ = skl.trim.reach(it.sketch, ar, t.g, t.at) catch |err| return app.tell(skCutRefusal(err));
+    }
+    const object = skl.composite.objectOf(it.sketch, t.g) != null;
+    if (sketch_session.skEdit(if (trim) .{ .trim = .{ .g = t.g, .at = t.at } } else .{ .extend = .{ .g = t.g, .at = t.at } }) == null) return;
+    // What was chosen may be gone, or be two.
+    doc.sk_sel.clearRetainingCapacity();
+    app.tell(if (object)
+        "The object is now ordinary lines and arcs, its constraints kept; Ctrl+Z takes it back. "
+    else if (trim) "Trimmed. " else "Extended. ");
+}
+
+/// What a click of Trim or Extend would do, on the curve under the
+/// pointer: the piece to go, struck in the warning colour; the run an end
+/// would gain, as new geometry.
+pub fn skCutPreview(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f32) void {
+    const t = skCutTarget() orelse return;
+    const ar = dvui.currentWindow().arena();
+    var segs: std.ArrayList(geom.Segment) = .empty;
+    if (sketch_tools.sk_tool == .trim) {
+        const f = skl.trim.target(it.sketch, ar, t.g, t.at) catch return;
+        sketch_draw.skDrawFound(area, it, f, app.colors.overflow, 3.5 * px);
+        return;
+    }
+    const r = skl.trim.reach(it.sketch, ar, t.g, t.at) catch return;
+    // Curves run counter-clockwise: from the start back is from what it
+    // reaches to the start.
+    const ends: [2]geom.Point = if (r.role == .end) .{ r.from, r.to.at } else .{ r.to.at, r.from };
+    skl.pieces.runSegments(it.sketch, ar, t.g, ends[0], ends[1], &segs) catch return;
+    for (segs.items) |sg| skPreview(area, it, &.{sg});
+    sketch_draw.skDot(sketch_session.skPx(area, it, r.to.at), 3 * px, app.colors.select);
 }
 
 /// Where a tangent arc starts (its first click, locked onto the end of a

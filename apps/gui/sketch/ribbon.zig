@@ -289,7 +289,7 @@ pub fn variantOptions(g: usize, out: *std.ArrayList(app.StripOption), a: std.mem
 }
 
 /// The Geometry keys' element ids, by tool.
-pub const sk_palette_ids = [_][]const u8{ "sketch.palette.point", "sketch.palette.line", "sketch.palette.polyline", "sketch.palette.arc", "sketch.palette.circle", "sketch.palette.polygon", "sketch.palette.array", "sketch.palette.tessellate", "sketch.palette.dial", "sketch.palette.round-rect", "sketch.palette.slot", "sketch.palette.fillet" };
+pub const sk_palette_ids = [_][]const u8{ "sketch.palette.point", "sketch.palette.line", "sketch.palette.polyline", "sketch.palette.arc", "sketch.palette.circle", "sketch.palette.polygon", "sketch.palette.array", "sketch.palette.tessellate", "sketch.palette.dial", "sketch.palette.round-rect", "sketch.palette.slot", "sketch.palette.fillet", "sketch.palette.modify" };
 
 /// The sketch's constraint kinds as the ribbon shows them: each its
 /// button and the action its keys are bound to.

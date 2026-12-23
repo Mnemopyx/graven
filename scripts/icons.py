@@ -364,6 +364,20 @@ def tool_chamfer():
     return corner_tool(True)
 
 
+def tool_trim():
+    """Trim: a line crossed by another, its piece past the crossing
+    (clicked: hot) going, dashed."""
+    return (existing(line(13, 3, 13, 18)) + polyline([(3, 10.5), (13, 10.5)])
+            + construction([(14.5, 10.5), (22, 10.5)]) + hot(18.2, 10.5))
+
+
+def tool_extend():
+    """Extend: a line's end (clicked: hot) run on, dashed, to the next
+    line."""
+    return (existing(line(20, 3, 20, 18)) + polyline([(3, 10.5), (10, 10.5)])
+            + construction([(12, 10.5), (20, 10.5)]) + hot(10, 10.5))
+
+
 def tool_arc_slot():
     return arc_slot(False)
 
@@ -1196,6 +1210,8 @@ ICONS = {
     "tool-arc-slot": tool_arc_slot(),
     "tool-fillet": tool_fillet(),
     "tool-chamfer": tool_chamfer(),
+    "tool-trim": tool_trim(),
+    "tool-extend": tool_extend(),
     "tool-arc-slot-flat": tool_arc_slot_flat(),
     "tool-ellipse-centre": tool_ellipse_centre(),
     "tool-ellipse-axis": tool_ellipse_axis(),
