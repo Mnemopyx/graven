@@ -324,7 +324,10 @@ pub fn main(init: std.process.Init.Minimal) !void {
         for (fs, 0..) |*f, i| {
             var w: std.Io.Writer.Allocating = .init(a);
             try w.writer.writeAll("=");
-            try (Gen{ .r = prng.random(), .w = &w.writer, .row = i }).expr(1 + prng.random().uintLessThan(u32, 4));
+            const g: Gen = .{ .r = prng.random(), .w = &w.writer, .row = i };
+            const depth = 1 + g.r.uintLessThan(u32, 4);
+            // Some are arrays standing alone.
+            if (g.r.uintLessThan(u8, 12) == 0) try g.array(depth) else try g.expr(depth);
             f.* = w.written();
         }
         const d = try Doc.make(fs);
