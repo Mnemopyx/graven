@@ -1,0 +1,79 @@
+(file 0 506 [
+ (function 0 48 
+  (identifier 9 18 "restValid" 0) [] 0 - 
+  (function_type 18 45 [
+   (parameter 19 25 0 
+    (identifier 19 20 "a" 0) 
+    (named_type 22 25 [
+     (identifier 22 25 "i32" 0)] [] 0) - 0)
+   (parameter 27 38 2 
+    (identifier 30 31 "b" 0) 
+    (named_type 33 38 [
+     (identifier 36 38 "Array" 0)] [
+     (named_type 33 36 [
+      (identifier 33 36 "i32" 0)] [] 0)] 0) - 0)] 
+   (named_type 41 45 [
+    (identifier 41 45 "void" 0)] [] 0) - 0) 
+  (block 46 48 []) 0)
+ (function 49 97 
+  (identifier 58 71 "optionalValid" 0) [] 0 - 
+  (function_type 71 94 [
+   (parameter 72 78 0 
+    (identifier 72 73 "a" 0) 
+    (named_type 75 78 [
+     (identifier 75 78 "i32" 0)] [] 0) - 0)
+   (parameter 80 87 1 
+    (identifier 80 81 "b" 0) 
+    (named_type 84 87 [
+     (identifier 84 87 "i32" 0)] [] 0) - 0)] 
+   (named_type 90 94 [
+    (identifier 90 94 "void" 0)] [] 0) - 0) 
+  (block 95 97 []) 0)
+ (function 159 221 
+  (identifier 168 191 "restParameterMustBeLast" 0) [] 0 - 
+  (function_type 191 218 [
+   (parameter 192 203 2 
+    (identifier 195 196 "a" 0) 
+    (named_type 198 203 [
+     (identifier 201 203 "Array" 0)] [
+     (named_type 198 201 [
+      (identifier 198 201 "i32" 0)] [] 0)] 0) - 0)
+   (parameter 205 211 0 
+    (identifier 205 206 "b" 0) 
+    (named_type 208 211 [
+     (identifier 208 211 "i32" 0)] [] 0) - 0)] 
+   (named_type 214 218 [
+    (identifier 214 218 "void" 0)] [] 0) - 0) 
+  (block 219 221 []) 0)
+ (function 290 354 
+  (identifier 299 328 "optionalCannotPrecedeRequired" 0) [] 0 - 
+  (function_type 328 351 [
+   (parameter 329 336 1 
+    (identifier 329 330 "a" 0) 
+    (named_type 333 336 [
+     (identifier 333 336 "i32" 0)] [] 0) - 0)
+   (parameter 338 344 0 
+    (identifier 338 339 "b" 0) 
+    (named_type 341 344 [
+     (identifier 341 344 "i32" 0)] [] 0) - 0)] 
+   (named_type 347 351 [
+    (identifier 347 351 "void" 0)] [] 0) - 0) 
+  (block 352 354 []) 0)
+ (function 423 505 
+  (identifier 432 476 "optionalWithInitializerCannotPrecedeRequired" 0) [] 0 - 
+  (function_type 476 502 [
+   (parameter 477 487 1 
+    (identifier 477 478 "a" 0) 
+    (named_type 480 483 [
+     (identifier 480 483 "i32" 0)] [] 0) 
+    (integer 486 487 1) 0)
+   (parameter 489 495 0 
+    (identifier 489 490 "b" 0) 
+    (named_type 492 495 [
+     (identifier 492 495 "i32" 0)] [] 0) - 0)] 
+   (named_type 498 502 [
+    (identifier 498 502 "void" 0)] [] 0) - 0) 
+  (block 503 505 []) 0)])
+1014 195 196 A rest parameter must be last in a parameter list.
+1016 338 339 A required parameter cannot follow an optional parameter.
+1016 489 490 A required parameter cannot follow an optional parameter.

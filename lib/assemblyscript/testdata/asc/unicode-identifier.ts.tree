@@ -1,0 +1,16 @@
+(file 0 123 [
+ (variables 0 16 [] [
+  (variable 4 16 
+   (identifier 4 8 "\xc3\x80\xc3\x88" 0) 0 
+   (named_type 10 16 [
+    (identifier 10 16 "string" 0)] [] 0) -)])
+ (variables 33 51 [] [
+  (variable 37 51 
+   (identifier 37 43 "\xe5\x8f\x98\xe9\x87\x8f" 0) 0 
+   (named_type 45 51 [
+    (identifier 45 51 "string" 0)] [] 0) -)])
+ (variables 74 94 [] [
+  (variable 78 94 
+   (identifier 78 86 "\xf0\xa0\x9c\x8e\xf0\xa0\x9c\xb1" 0) 0 
+   (named_type 88 94 [
+    (identifier 88 94 "string" 0)] [] 0) -)])])

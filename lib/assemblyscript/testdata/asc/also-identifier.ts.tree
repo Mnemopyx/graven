@@ -1,0 +1,113 @@
+(file 0 557 [
+ (class 0 239 
+  (identifier 6 9 "Foo" 0) [] 0 - - - [
+  (field 14 21 
+   (identifier 14 16 "as" 0) [] 262144 
+   (named_type 18 21 [
+    (identifier 18 21 "i32" 0)] [] 0) -)
+  (field 43 54 
+   (identifier 43 49 "delete" 0) [] 262144 
+   (named_type 51 54 [
+    (identifier 51 54 "i32" 0)] [] 0) -)
+  (field 58 67 
+   (identifier 58 62 "from" 0) [] 262144 
+   (named_type 64 67 [
+    (identifier 64 67 "i32" 0)] [] 0) -)
+  (field 71 79 
+   (identifier 71 74 "for" 0) [] 262144 
+   (named_type 76 79 [
+    (identifier 76 79 "i32" 0)] [] 0) -)
+  (field 83 91 
+   (identifier 83 86 "get" 0) [] 262144 
+   (named_type 88 91 [
+    (identifier 88 91 "i32" 0)] [] 0) -)
+  (field 95 110 
+   (identifier 95 105 "instanceof" 0) [] 262144 
+   (named_type 107 110 [
+    (identifier 107 110 "i32" 0)] [] 0) -)
+  (field 114 121 
+   (identifier 114 116 "is" 0) [] 262144 
+   (named_type 118 121 [
+    (identifier 118 121 "i32" 0)] [] 0) -)
+  (field 125 135 
+   (identifier 125 130 "keyof" 0) [] 262144 
+   (named_type 132 135 [
+    (identifier 132 135 "i32" 0)] [] 0) -)
+  (field 139 150 
+   (identifier 139 145 "module" 0) [] 262144 
+   (named_type 147 150 [
+    (identifier 147 150 "i32" 0)] [] 0) -)
+  (field 154 168 
+   (identifier 154 163 "namespace" 0) [] 262144 
+   (named_type 165 168 [
+    (identifier 165 168 "i32" 0)] [] 0) -)
+  (field 172 181 
+   (identifier 172 176 "null" 0) [] 262144 
+   (named_type 178 181 [
+    (identifier 178 181 "i32" 0)] [] 0) -)
+  (field 185 198 
+   (identifier 185 193 "readonly" 0) [] 262144 
+   (named_type 195 198 [
+    (identifier 195 198 "i32" 0)] [] 0) -)
+  (field 202 210 
+   (identifier 202 205 "set" 0) [] 262144 
+   (named_type 207 210 [
+    (identifier 207 210 "i32" 0)] [] 0) -)
+  (field 214 223 
+   (identifier 214 218 "type" 0) [] 262144 
+   (named_type 220 223 [
+    (identifier 220 223 "i32" 0)] [] 0) -)
+  (field 227 236 
+   (identifier 227 231 "void" 0) [] 262144 
+   (named_type 233 236 [
+    (identifier 233 236 "i32" 0)] [] 0) -)])
+ (variables 241 252 [] [
+  (variable 245 252 
+   (identifier 245 247 "as" 0) 0 
+   (named_type 249 252 [
+    (identifier 249 252 "i32" 0)] [] 0) -)])
+ (variables 254 274 [] [
+  (variable 258 274 
+   (identifier 258 269 "constructor" 0) 0 
+   (named_type 271 274 [
+    (identifier 271 274 "i32" 0)] [] 0) -)])
+ (variables 296 309 [] [
+  (variable 300 309 
+   (identifier 300 304 "from" 0) 0 
+   (named_type 306 309 [
+    (identifier 306 309 "i32" 0)] [] 0) -)])
+ (variables 311 323 [] [
+  (variable 315 323 
+   (identifier 315 318 "get" 0) 0 
+   (named_type 320 323 [
+    (identifier 320 323 "i32" 0)] [] 0) -)])
+ (variables 325 336 [] [
+  (variable 329 336 
+   (identifier 329 331 "is" 0) 0 
+   (named_type 333 336 [
+    (identifier 333 336 "i32" 0)] [] 0) -)])
+ (variables 338 352 [] [
+  (variable 342 352 
+   (identifier 342 347 "keyof" 0) 0 
+   (named_type 349 352 [
+    (identifier 349 352 "i32" 0)] [] 0) -)])
+ (variables 354 369 [] [
+  (variable 358 369 
+   (identifier 358 364 "module" 0) 0 
+   (named_type 366 369 [
+    (identifier 366 369 "i32" 0)] [] 0) -)])
+ (variables 371 389 [] [
+  (variable 375 389 
+   (identifier 375 384 "namespace" 0) 0 
+   (named_type 386 389 [
+    (identifier 386 389 "i32" 0)] [] 0) -)])
+ (variables 391 408 [] [
+  (variable 395 408 
+   (identifier 395 403 "readonly" 0) 0 
+   (named_type 405 408 [
+    (identifier 405 408 "i32" 0)] [] 0) -)])
+ (variables 410 422 [] [
+  (variable 414 422 
+   (identifier 414 417 "set" 0) 0 
+   (named_type 419 422 [
+    (identifier 419 422 "i32" 0)] [] 0) -)])])

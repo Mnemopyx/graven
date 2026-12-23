@@ -5449,6 +5449,7 @@ fn loadPrefs() void {
     // extension can be called outside its own view (a required one adding
     // sheets for a pick in Properties).
     wasm_widgets.app = app_host;
+    wasm_widgets.compileFormulas();
     wasm_widgets.loadInstalled();
     if (platform.env("GRAVEN_WASM")) |v| if (v.len > 0 and !std.mem.eql(u8, v, "0")) {
         ext_open_pending = true;

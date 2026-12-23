@@ -1,0 +1,51 @@
+(file 0 195 [
+ (class 0 94 
+  (identifier 6 13 "MyClass" 0) [] 0 - - - [
+  (method 18 34 
+   (constructor 18 29) [] 786432 - 
+   (function_type 29 31 [] 
+    (omitted_type 31 31) - 0) 
+   (block 32 34 []) 0)
+  (method 37 59 
+   (constructor 37 48) [] 786432 - 
+   (function_type 48 56 [
+    (parameter 49 55 0 
+     (identifier 49 50 "a" 0) 
+     (named_type 52 55 [
+      (identifier 52 55 "i32" 0)] [] 0) - 0)] 
+    (omitted_type 56 56) - 0) 
+   (block 57 59 []) 0)
+  (method 62 92 
+   (constructor 62 73) [] 786432 - 
+   (function_type 73 89 [
+    (parameter 74 80 0 
+     (identifier 74 75 "a" 0) 
+     (named_type 77 80 [
+      (identifier 77 80 "i32" 0)] [] 0) - 0)
+    (parameter 82 88 0 
+     (identifier 82 83 "b" 0) 
+     (named_type 85 88 [
+      (identifier 85 88 "i32" 0)] [] 0) - 0)] 
+    (omitted_type 89 89) - 0) 
+   (block 90 92 []) 0)])
+ (class 96 194 
+  (identifier 102 117 "MyClassImplicit" 0) [] 0 - - - [
+  (method 122 192 
+   (constructor 122 133) [] 786432 - 
+   (function_type 133 189 [
+    (parameter 141 147 0 
+     (identifier 141 142 "a" 0) 
+     (named_type 144 147 [
+      (identifier 144 147 "i32" 0)] [] 0) - 256)
+    (parameter 166 176 1 
+     (identifier 166 167 "b" 0) 
+     (named_type 169 172 [
+      (identifier 169 172 "i32" 0)] [] 0) 
+     (integer 175 176 2) 576)
+    (parameter 178 188 1 
+     (identifier 178 179 "c" 0) 
+     (named_type 181 184 [
+      (identifier 181 184 "i32" 0)] [] 0) 
+     (integer 187 188 3) 0)] 
+    (omitted_type 189 189) - 0) 
+   (block 190 192 []) 0)])])

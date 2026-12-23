@@ -1,0 +1,16 @@
+(file 0 73 [
+ (while 0 17 
+  (integer 7 8 1) 
+  (block 10 17 [
+   (empty 14 14)]))
+ (while 18 39 
+  (false 25 30) 
+  (block 32 39 [
+   (empty 36 36)]))
+ (while 40 61 
+  (string 47 52 "str") 
+  (block 54 61 [
+   (empty 58 58)]))
+ (while 62 72 
+  (integer 69 70 1) 
+  (empty 71 71))])

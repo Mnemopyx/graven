@@ -1,0 +1,114 @@
+(file 0 195 [
+ (expression_statement 18 31 
+  (function_expression 18 31 
+   (function 18 31 
+    (identifier 18 18 "" 0) [] 0 - 
+    (function_type 19 29 [
+     (parameter 19 20 0 
+      (identifier 19 20 "x" 0) 
+      (omitted_type 20 20) - 0)] 
+     (named_type 23 26 [
+      (identifier 23 26 "i32" 0)] [] 0) - 0) 
+    (expression_statement 30 31 
+     (identifier 30 31 "x" 0)) 1)))
+ (expression_statement 33 46 
+  (function_expression 33 46 
+   (function 33 46 
+    (identifier 33 33 "" 0) [] 0 - 
+    (function_type 34 44 [
+     (parameter 34 40 0 
+      (identifier 34 35 "x" 0) 
+      (named_type 37 40 [
+       (identifier 37 40 "i32" 0)] [] 0) - 0)] 
+     (omitted_type 41 41) - 0) 
+    (expression_statement 45 46 
+     (identifier 45 46 "x" 0)) 1)))
+ (expression_statement 48 57 
+  (function_expression 48 57 
+   (function 48 57 
+    (identifier 48 48 "" 0) [] 0 - 
+    (function_type 49 55 [
+     (parameter 49 51 1 
+      (identifier 49 50 "x" 0) 
+      (omitted_type 51 51) - 0)] 
+     (omitted_type 52 52) - 0) 
+    (expression_statement 56 57 
+     (identifier 56 57 "x" 0)) 1)))
+ (expression_statement 59 72 
+  (function_expression 59 72 
+   (function 59 72 
+    (identifier 59 59 "" 0) [] 0 - 
+    (function_type 60 70 [
+     (parameter 60 62 1 
+      (identifier 60 61 "x" 0) 
+      (omitted_type 62 62) - 0)
+     (parameter 64 66 1 
+      (identifier 64 65 "y" 0) 
+      (omitted_type 66 66) - 0)] 
+     (omitted_type 67 67) - 0) 
+    (expression_statement 71 72 
+     (identifier 71 72 "x" 0)) 1)))
+ (expression_statement 74 88 
+  (function_expression 74 88 
+   (function 74 88 
+    (identifier 74 74 "" 0) [] 0 - 
+    (function_type 75 86 [
+     (parameter 75 82 1 
+      (identifier 75 76 "x" 0) 
+      (named_type 79 82 [
+       (identifier 79 82 "i32" 0)] [] 0) - 0)] 
+     (omitted_type 83 83) - 0) 
+    (expression_statement 87 88 
+     (identifier 87 88 "x" 0)) 1)))
+ (expression_statement 90 96 
+  (function_expression 90 96 
+   (function 90 96 
+    (identifier 90 90 "" 0) [] 0 - 
+    (function_type 90 94 [
+     (parameter 90 91 0 
+      (identifier 90 91 "x" 0) 
+      (omitted_type 91 91) - 0)] 
+     (omitted_type 91 91) - 0) 
+    (expression_statement 95 96 
+     (identifier 95 96 "x" 0)) 2)))
+ (expression_statement 98 106 
+  (function_expression 98 106 
+   (function 98 106 
+    (identifier 98 98 "" 0) [] 0 - 
+    (function_type 98 103 [] 
+     (omitted_type 100 100) - 0) 
+    (block 104 106 []) 1)))
+ (expression_statement 134 145 
+  (parenthesized 134 145 
+   (ternary 135 144 
+    (identifier 135 136 "b" 0) 
+    (identifier 139 140 "x" 0) 
+    (identifier 143 144 "y" 0))))
+ (expression_statement 147 158 
+  (ternary 147 158 
+   (identifier 147 148 "b" 0) 
+   (parenthesized 151 154 
+    (identifier 152 153 "x" 0)) 
+   (identifier 157 158 "y" 0)))
+ (expression_statement 160 178 
+  (ternary 160 178 
+   (identifier 160 161 "b" 0) 
+   (function_expression 164 174 
+    (function 164 174 
+     (identifier 164 164 "" 0) [] 0 - 
+     (function_type 165 173 [
+      (parameter 165 166 0 
+       (identifier 165 166 "x" 0) 
+       (omitted_type 166 166) - 0)] 
+      (named_type 168 171 [
+       (identifier 168 171 "i32" 0)] [] 0) - 0) 
+     (expression_statement 173 174 
+      (integer 173 174 1)) 1)) 
+   (identifier 177 178 "y" 0)))
+ (expression_statement 180 193 
+  (call 180 193 
+   (parenthesized 180 191 
+    (ternary 181 190 
+     (identifier 181 182 "b" 0) 
+     (identifier 185 186 "f" 0) 
+     (identifier 189 190 "g" 0))) - []))])

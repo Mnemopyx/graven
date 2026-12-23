@@ -1,0 +1,22 @@
+(file 0 53 [
+ (expression_statement 0 51 
+  (element_access 0 51 
+   (parenthesized 0 48 
+    (property_access 1 47 
+     (parenthesized 1 42 
+      (element_access 2 41 
+       (property_access 2 38 
+        (property_access 2 30 
+         (property_access 2 24 
+          (element_access 2 18 
+           (property_access 2 15 
+            (parenthesized 2 8 
+             (this 3 7)) 
+            (identifier 9 15 "values" 0)) 
+           (integer 16 17 0)) 
+          (identifier 19 24 "prop1" 0)) 
+         (identifier 25 30 "prop2" 0)) 
+        (identifier 31 38 "another" 0)) 
+       (integer 39 40 1))) 
+     (identifier 43 47 "prop" 0))) 
+   (integer 49 50 2)))])

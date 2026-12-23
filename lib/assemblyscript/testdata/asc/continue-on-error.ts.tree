@@ -1,0 +1,7 @@
+(file 0 117 [
+ (do 91 115 
+  (block 94 101 [
+   (empty 98 98)]) 
+  (false 109 114))])
+1003 30 33 Identifier expected.
+1005 58 63 '(' expected.

@@ -28,6 +28,9 @@
 
 const std = @import("std");
 const dvui = @import("dvui");
+const layout = @import("graven_layout");
+const castle = @import("graven_castle");
+const castle_wamr = @import("graven_castle_wamr");
 const c = @import("wamr");
 const platform = @import("graven_platform");
 pub const wasm_geom = @import("wasm_geom");
@@ -720,6 +723,26 @@ var app_natives = [_]c.NativeSymbol{
     sym("files", aFiles, "(ii)i"),
     sym("import_sheet", aImportSheet, "(iiiiii)i"),
 };
+
+/// Sheets' formulas compiled by Castle (lib/castle) and run by the
+/// same WAMR, on the thread calling this (the window's).
+/// GRAVEN_CASTLE=0: every formula by zliveval, to compare.
+pub fn compileFormulas() void {
+    if (platform.env("GRAVEN_CASTLE")) |v| if (std.mem.eql(u8, v, "0")) return;
+    const compiled = layout.model.sheet_react_.compiled_;
+    if (compiled.library != null) return;
+    formula_runner = .init(started);
+    formulas = castle.Library.init(std.heap.page_allocator, formula_runner.engine()) catch return;
+    compiled.library = &formulas;
+}
+
+var formula_runner: castle_wamr.Runner = undefined;
+var formulas: castle.Library = undefined;
+
+fn started() bool {
+    if (!runtime_started) startRuntime();
+    return runtime_failed == null;
+}
 
 /// WAMR started and the host functions registered: once.
 fn startRuntime() void {

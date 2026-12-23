@@ -1,0 +1,4 @@
+(file 0 114 [])
+2456 12 16 Type alias 'Loop' circularly references itself.
+1110 61 62 Type expected.
+1110 103 104 Type expected.

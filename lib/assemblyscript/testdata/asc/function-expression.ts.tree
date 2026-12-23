@@ -1,0 +1,87 @@
+(file 0 223 [
+ (variables 0 32 [] [
+  (variable 4 32 
+   (identifier 4 5 "a" 0) 0 - 
+   (function_expression 8 32 
+    (function 8 32 
+     (identifier 16 16 "" 0) [] 0 - 
+     (function_type 17 24 [] 
+      (named_type 20 24 [
+       (identifier 20 24 "void" 0)] [] 0) - 0) 
+     (block 25 32 [
+      (empty 29 29)]) 0)))])
+ (variables 34 75 [] [
+  (variable 38 75 
+   (identifier 38 39 "b" 0) 0 - 
+   (function_expression 42 75 
+    (function 42 75 
+     (identifier 51 59 "someName" 0) [] 0 - 
+     (function_type 60 67 [] 
+      (named_type 63 67 [
+       (identifier 63 67 "void" 0)] [] 0) - 0) 
+     (block 68 75 [
+      (empty 72 72)]) 0)))])
+ (variables 77 122 [] [
+  (variable 81 122 
+   (identifier 81 82 "c" 0) 0 - 
+   (function_expression 85 122 
+    (function 85 122 
+     (identifier 93 93 "" 0) [] 0 - 
+     (function_type 94 114 [
+      (parameter 94 100 0 
+       (identifier 94 95 "a" 0) 
+       (named_type 97 100 [
+        (identifier 97 100 "i32" 0)] [] 0) - 0)
+      (parameter 102 108 0 
+       (identifier 102 103 "b" 0) 
+       (named_type 105 108 [
+        (identifier 105 108 "i32" 0)] [] 0) - 0)] 
+      (named_type 111 114 [
+       (identifier 111 114 "i32" 0)] [] 0) - 0) 
+     (block 115 122 [
+      (empty 119 119)]) 0)))])
+ (variables 124 151 [] [
+  (variable 128 151 
+   (identifier 128 129 "d" 0) 0 - 
+   (function_expression 132 151 
+    (function 132 151 
+     (identifier 132 132 "" 0) [] 0 - 
+     (function_type 132 143 [] 
+      (named_type 136 140 [
+       (identifier 136 140 "void" 0)] [] 0) - 0) 
+     (block 144 151 [
+      (empty 148 148)]) 1)))])
+ (variables 153 193 [] [
+  (variable 157 193 
+   (identifier 157 158 "e" 0) 0 - 
+   (function_expression 161 193 
+    (function 161 193 
+     (identifier 161 161 "" 0) [] 0 - 
+     (function_type 162 185 [
+      (parameter 162 168 0 
+       (identifier 162 163 "a" 0) 
+       (named_type 165 168 [
+        (identifier 165 168 "i32" 0)] [] 0) - 0)
+      (parameter 170 176 0 
+       (identifier 170 171 "b" 0) 
+       (named_type 173 176 [
+        (identifier 173 176 "i32" 0)] [] 0) - 0)] 
+      (named_type 179 182 [
+       (identifier 179 182 "i32" 0)] [] 0) - 0) 
+     (block 186 193 [
+      (empty 190 190)]) 1)))])
+ (variables 195 221 [] [
+  (variable 199 221 
+   (identifier 199 200 "f" 0) 0 - 
+   (function_expression 203 221 
+    (function 203 221 
+     (identifier 203 203 "" 0) [] 0 - 
+     (function_type 204 219 [
+      (parameter 204 210 0 
+       (identifier 204 205 "a" 0) 
+       (named_type 207 210 [
+        (identifier 207 210 "i32" 0)] [] 0) - 0)] 
+      (named_type 213 216 [
+       (identifier 213 216 "i32" 0)] [] 0) - 0) 
+     (expression_statement 220 221 
+      (identifier 220 221 "a" 0)) 1)))])])

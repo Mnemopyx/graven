@@ -1,0 +1,438 @@
+(file 0 1570 [
+ (function 0 36 
+  (identifier 9 15 "tuple0" 0) [] 0 - 
+  (function_type 15 21 [] 
+   (tuple_type 19 21 [] - 0) - 0) 
+  (block 22 36 [
+   (return 24 33 
+    (array 31 33 []))]) 0)
+ (function 37 85 
+  (identifier 46 52 "tuple1" 0) [] 0 - 
+  (function_type 52 66 [] 
+   (tuple_type 56 66 [
+    (named_type 57 60 [
+     (identifier 57 60 "i32" 0)] [] 0)
+    (named_type 62 65 [
+     (identifier 62 65 "i32" 0)] [] 0)] - 0) - 0) 
+  (block 67 85 [
+   (return 69 82 
+    (array 76 82 [
+     (integer 77 78 1)
+     (integer 80 81 2)]))]) 0)
+ (function 86 146 
+  (identifier 95 101 "tuple2" 0) [] 0 - 
+  (function_type 101 122 [] 
+   (tuple_type 105 122 [
+    (named_type 106 109 [
+     (identifier 106 109 "i32" 0)] [] 0)
+    (tuple_type 111 121 [
+     (named_type 112 115 [
+      (identifier 112 115 "i32" 0)] [] 0)
+     (named_type 117 120 [
+      (identifier 117 120 "i32" 0)] [] 0)] - 0)] - 0) - 0) 
+  (block 123 146 [
+   (return 125 143 
+    (array 132 143 [
+     (integer 133 134 1)
+     (array 136 142 [
+      (integer 137 138 2)
+      (integer 140 141 3)])]))]) 0)
+ (function 147 200 
+  (identifier 156 162 "tuple3" 0) [] 0 - 
+  (function_type 162 179 [] 
+   (tuple_type 166 179 [
+    (named_type 167 170 [
+     (identifier 167 170 "i32" 0)] [] 0)
+    (named_type 172 178 [
+     (identifier 172 178 "string" 0)] [] 0)] - 0) - 0) 
+  (block 180 200 [
+   (return 182 197 
+    (array 189 197 [
+     (integer 190 191 1)
+     (string 193 196 "a")]))]) 0)
+ (function 201 278 
+  (identifier 210 216 "tuple4" 0) [] 0 - 
+  (function_type 216 239 [] 
+   (tuple_type 220 239 [
+    (named_type 221 231 [
+     (identifier 221 226 "Array" 0)] [
+     (named_type 227 230 [
+      (identifier 227 230 "i32" 0)] [] 0)] 0)
+    (named_type 233 238 [
+     (identifier 236 238 "Array" 0)] [
+     (named_type 233 236 [
+      (identifier 233 236 "i32" 0)] [] 0)] 0)] - 0) - 0) 
+  (block 240 278 [
+   (return 242 275 
+    (array 249 275 [
+     (new 250 266 [
+      (identifier 254 259 "Array" 0)] [
+      (named_type 260 263 [
+       (identifier 260 263 "i32" 0)] [] 0)] [])
+     (array 268 274 [
+      (integer 269 270 1)
+      (integer 272 273 2)])]))]) 0)
+ (function 279 319 
+  (identifier 288 294 "tuple5" 0) [] 0 - 
+  (function_type 294 303 [] 
+   (tuple_type 298 303 [
+    (named_type 299 302 [
+     (identifier 299 302 "i32" 0)] [] 0)] - 0) - 0) 
+  (block 304 319 [
+   (return 306 316 
+    (array 313 316 [
+     (integer 314 315 1)]))]) 0)
+ (function 320 371 
+  (identifier 329 335 "tuple6" 0) [] 0 - 
+  (function_type 335 348 [] 
+   (tuple_type 339 348 [
+    (tuple_type 340 347 [
+     (named_type 341 346 [
+      (identifier 344 346 "Array" 0)] [
+      (named_type 341 344 [
+       (identifier 341 344 "i32" 0)] [] 0)] 0)] - 0)] - 0) - 0) 
+  (block 349 371 [
+   (return 351 368 
+    (array 358 368 [
+     (array 359 367 [
+      (array 360 366 [
+       (integer 361 362 1)
+       (integer 364 365 2)])])]))]) 0)
+ (function 372 426 
+  (identifier 381 387 "tuple7" 0) [] 0 - 
+  (function_type 387 407 [] 
+   (tuple_type 391 407 [
+    (named_type 395 398 [
+     (identifier 395 398 "i32" 0)] [] 0)
+    (named_type 403 406 [
+     (identifier 403 406 "i32" 0)] [] 0)] [ 
+    (identifier 392 393 "x" 0) 
+    (identifier 400 401 "y" 0)] 0) - 0) 
+  (block 408 426 [
+   (return 410 423 
+    (array 417 423 [
+     (integer 418 419 1)
+     (integer 421 422 2)]))]) 0)
+ (function 427 507 
+  (identifier 436 442 "tuple8" 0) [] 0 - 
+  (function_type 442 483 [] 
+   (tuple_type 446 483 [
+    (named_type 453 456 [
+     (identifier 453 456 "i32" 0)] [] 0)
+    (tuple_type 464 482 [
+     (named_type 469 472 [
+      (identifier 469 472 "i32" 0)] [] 0)
+     (named_type 478 481 [
+      (identifier 478 481 "i32" 0)] [] 0)] [ 
+     (identifier 465 467 "lo" 0) 
+     (identifier 474 476 "hi" 0)] 0)] [ 
+    (identifier 447 451 "head" 0) 
+    (identifier 458 462 "tail" 0)] 0) - 0) 
+  (block 484 507 [
+   (return 486 504 
+    (array 493 504 [
+     (integer 494 495 1)
+     (array 497 503 [
+      (integer 498 499 2)
+      (integer 501 502 3)])]))]) 0)
+ (function 509 550 
+  (identifier 518 523 "func0" 0) [] 0 - 
+  (function_type 523 534 [
+   (parameter 524 529 0 
+    (identifier 524 525 "x" 0) 
+    (tuple_type 527 529 [] - 0) - 0)] 
+   (tuple_type 532 534 [] - 0) - 0) 
+  (block 535 550 [
+   (return 537 546 
+    (array 544 546 []))]) 0)
+ (function 551 612 
+  (identifier 560 565 "func1" 0) [] 0 - 
+  (function_type 565 593 [
+   (parameter 566 572 0 
+    (identifier 566 567 "x" 0) 
+    (named_type 569 572 [
+     (identifier 569 572 "i32" 0)] [] 0) - 0)
+   (parameter 574 580 0 
+    (identifier 574 575 "y" 0) 
+    (named_type 577 580 [
+     (identifier 577 580 "i32" 0)] [] 0) - 0)] 
+   (tuple_type 583 593 [
+    (named_type 584 587 [
+     (identifier 584 587 "i32" 0)] [] 0)
+    (named_type 589 592 [
+     (identifier 589 592 "i32" 0)] [] 0)] - 0) - 0) 
+  (block 594 612 [
+   (return 596 609 
+    (array 603 609 [
+     (identifier 604 605 "y" 0)
+     (identifier 607 608 "x" 0)]))]) 0)
+ (function 613 668 
+  (identifier 622 627 "func2" 0) [] 0 - 
+  (function_type 627 654 [
+   (parameter 628 641 0 
+    (identifier 628 629 "x" 0) 
+    (tuple_type 631 641 [
+     (named_type 632 635 [
+      (identifier 632 635 "i32" 0)] [] 0)
+     (named_type 637 640 [
+      (identifier 637 640 "i32" 0)] [] 0)] - 0) - 0)] 
+   (tuple_type 644 654 [
+    (named_type 645 648 [
+     (identifier 645 648 "i32" 0)] [] 0)
+    (named_type 650 653 [
+     (identifier 650 653 "i32" 0)] [] 0)] - 0) - 0) 
+  (block 655 668 [
+   (return 657 665 
+    (identifier 664 665 "x" 0))]) 0)
+ (function 669 746 
+  (identifier 678 683 "func3" 0) [] 0 - 
+  (function_type 683 732 [
+   (parameter 684 704 0 
+    (identifier 684 685 "x" 0) 
+    (tuple_type 687 704 [
+     (named_type 688 691 [
+      (identifier 688 691 "i32" 0)] [] 0)
+     (tuple_type 693 703 [
+      (named_type 694 697 [
+       (identifier 694 697 "i32" 0)] [] 0)
+      (named_type 699 702 [
+       (identifier 699 702 "i32" 0)] [] 0)] - 0)] - 0) - 0)
+   (parameter 706 712 0 
+    (identifier 706 707 "y" 0) 
+    (named_type 709 712 [
+     (identifier 709 712 "i32" 0)] [] 0) - 0)] 
+   (tuple_type 715 732 [
+    (named_type 716 719 [
+     (identifier 716 719 "i32" 0)] [] 0)
+    (tuple_type 721 731 [
+     (named_type 722 725 [
+      (identifier 722 725 "i32" 0)] [] 0)
+     (named_type 727 730 [
+      (identifier 727 730 "i32" 0)] [] 0)] - 0)] - 0) - 0) 
+  (block 733 746 [
+   (return 735 743 
+    (identifier 742 743 "x" 0))]) 0)
+ (function 747 818 
+  (identifier 756 761 "func4" 0) [] 0 - 
+  (function_type 761 796 [
+   (parameter 762 787 0 
+    (identifier 762 763 "x" 0) 
+    (tuple_type 765 787 [
+     (named_type 775 778 [
+      (identifier 775 778 "i32" 0)] [] 0)
+     (named_type 780 786 [
+      (identifier 780 786 "string" 0)] [] 0)] - 0) - 0)] 
+   (tuple_type 790 796 [
+    (named_type 791 795 [
+     (identifier 791 795 "void" 0)] [] 0)] - 0) - 0) 
+  (block 797 818 [
+   (return 799 815 
+    (array 806 815 [
+     (call 807 814 
+      (identifier 807 811 "void" 0) - [
+      (integer 812 813 0)])]))]) 0)
+ (function 819 908 
+  (identifier 828 833 "func5" 0) [] 0 - 
+  (function_type 833 882 [
+   (parameter 834 865 0 
+    (identifier 834 835 "x" 0) 
+    (tuple_type 837 865 [
+     (named_type 847 857 [
+      (identifier 847 852 "Array" 0)] [
+      (named_type 853 856 [
+       (identifier 853 856 "i32" 0)] [] 0)] 0)
+     (named_type 859 864 [
+      (identifier 862 864 "Array" 0)] [
+      (named_type 859 862 [
+       (identifier 859 862 "i32" 0)] [] 0)] 0)] - 0) - 0)] 
+   (tuple_type 868 882 [
+    (named_type 878 881 [
+     (identifier 878 881 "i32" 0)] [] 0)] - 0) - 0) 
+  (block 883 908 [
+   (return 885 905 
+    (array 892 905 [
+     (property_access 893 904 
+      (element_access 893 897 
+       (identifier 893 894 "x" 0) 
+       (integer 895 896 1)) 
+      (identifier 898 904 "length" 0))]))]) 0)
+ (function 909 978 
+  (identifier 918 923 "func6" 0) [] 0 - 
+  (function_type 923 964 [
+   (parameter 924 944 0 
+    (identifier 924 925 "x" 0) 
+    (tuple_type 927 944 [
+     (named_type 928 931 [
+      (identifier 928 931 "i32" 0)] [] 0)
+     (named_type 933 936 [
+      (identifier 933 936 "i32" 0)] [] 0)] - 1) - 0)] 
+   (tuple_type 947 964 [
+    (named_type 948 951 [
+     (identifier 948 951 "i32" 0)] [] 0)
+    (named_type 953 956 [
+     (identifier 953 956 "i32" 0)] [] 0)] - 1) - 0) 
+  (block 965 978 [
+   (return 967 975 
+    (identifier 974 975 "x" 0))]) 0)
+ (function 979 1070 
+  (identifier 988 993 "func7" 0) [] 0 - 
+  (function_type 993 1056 [
+   (parameter 994 1025 0 
+    (identifier 994 995 "x" 0) 
+    (tuple_type 997 1025 [
+     (tuple_type 1007 1014 [
+      (named_type 1008 1013 [
+       (identifier 1011 1013 "Array" 0)] [
+       (named_type 1008 1011 [
+        (identifier 1008 1011 "i32" 0)] [] 0)] 0)] - 0)
+     (tuple_type 1016 1024 [
+      (named_type 1017 1023 [
+       (identifier 1017 1023 "string" 0)] [] 0)] - 0)] - 0) - 0)] 
+   (tuple_type 1028 1056 [
+    (tuple_type 1038 1045 [
+     (named_type 1039 1044 [
+      (identifier 1042 1044 "Array" 0)] [
+      (named_type 1039 1042 [
+       (identifier 1039 1042 "i32" 0)] [] 0)] 0)] - 0)
+    (tuple_type 1047 1055 [
+     (named_type 1048 1054 [
+      (identifier 1048 1054 "string" 0)] [] 0)] - 0)] - 0) - 0) 
+  (block 1057 1070 [
+   (return 1059 1067 
+    (identifier 1066 1067 "x" 0))]) 0)
+ (function 1071 1154 
+  (identifier 1080 1085 "func8" 0) [] 0 - 
+  (function_type 1085 1140 [
+   (parameter 1086 1112 0 
+    (identifier 1086 1087 "x" 0) 
+    (tuple_type 1089 1112 [
+     (named_type 1096 1099 [
+      (identifier 1096 1099 "i32" 0)] [] 0)
+     (named_type 1108 1111 [
+      (identifier 1108 1111 "i32" 0)] [] 0)] [ 
+     (identifier 1090 1094 "left" 0) 
+     (identifier 1101 1106 "right" 0)] 0) - 0)] 
+   (tuple_type 1115 1140 [
+    (named_type 1123 1126 [
+     (identifier 1123 1126 "i32" 0)] [] 0)
+    (named_type 1136 1139 [
+     (identifier 1136 1139 "i32" 0)] [] 0)] [ 
+    (identifier 1116 1121 "first" 0) 
+    (identifier 1128 1134 "second" 0)] 0) - 0) 
+  (block 1141 1154 [
+   (return 1143 1151 
+    (identifier 1150 1151 "x" 0))]) 0)
+ (function 1155 1207 
+  (identifier 1164 1169 "func9" 0) [] 65536 [
+  (type_parameter 1170 1171 
+   (identifier 1170 1171 "T" 0) - -)] 
+  (function_type 1169 1193 [
+   (parameter 1173 1187 0 
+    (identifier 1173 1174 "x" 0) 
+    (tuple_type 1176 1187 [
+     (named_type 1177 1178 [
+      (identifier 1177 1178 "T" 0)] [] 0)
+     (named_type 1180 1181 [
+      (identifier 1180 1181 "T" 0)] [] 0)
+     (named_type 1183 1186 [
+      (identifier 1183 1186 "i32" 0)] [] 0)] - 0) - 0)] 
+   (tuple_type 1190 1193 [
+    (named_type 1191 1192 [
+     (identifier 1191 1192 "T" 0)] [] 0)] - 0) - 0) 
+  (block 1194 1207 [
+   (return 1196 1204 
+    (identifier 1203 1204 "x" 0))]) 0)
+ (function 1208 1298 
+  (identifier 1217 1223 "func10" 0) [] 0 - 
+  (function_type 1223 1284 [
+   (parameter 1224 1254 0 
+    (identifier 1224 1225 "x" 0) 
+    (tuple_type 1227 1254 [
+     (named_type 1228 1241 [
+      (identifier 1228 1234 "string" 0)] [] 1)
+     (named_type 1243 1246 [
+      (identifier 1243 1246 "i32" 0)] [] 0)] - 1) - 0)] 
+   (tuple_type 1257 1284 [
+    (named_type 1258 1271 [
+     (identifier 1258 1264 "string" 0)] [] 1)
+    (named_type 1273 1276 [
+     (identifier 1273 1276 "i32" 0)] [] 0)] - 1) - 0) 
+  (block 1285 1298 [
+   (return 1287 1295 
+    (identifier 1294 1295 "x" 0))]) 0)
+ (type 1300 1315 
+  (identifier 1305 1310 "type0" 0) [] 0 - 
+  (tuple_type 1313 1315 [] - 0))
+ (type 1317 1340 
+  (identifier 1322 1327 "type1" 0) [] 0 - 
+  (tuple_type 1330 1340 [
+   (named_type 1331 1334 [
+    (identifier 1331 1334 "i32" 0)] [] 0)
+   (named_type 1336 1339 [
+    (identifier 1336 1339 "i32" 0)] [] 0)] - 0))
+ (type 1342 1372 
+  (identifier 1347 1352 "type2" 0) [] 0 - 
+  (tuple_type 1355 1372 [
+   (named_type 1356 1359 [
+    (identifier 1356 1359 "i32" 0)] [] 0)
+   (tuple_type 1361 1371 [
+    (named_type 1362 1365 [
+     (identifier 1362 1365 "i32" 0)] [] 0)
+    (named_type 1367 1370 [
+     (identifier 1367 1370 "i32" 0)] [] 0)] - 0)] - 0))
+ (type 1374 1409 
+  (identifier 1379 1384 "type3" 0) [] 0 - 
+  (tuple_type 1387 1409 [
+   (named_type 1397 1400 [
+    (identifier 1397 1400 "i32" 0)] [] 0)
+   (named_type 1402 1408 [
+    (identifier 1402 1408 "string" 0)] [] 0)] - 0))
+ (type 1411 1441 
+  (identifier 1416 1421 "type4" 0) [] 0 - 
+  (tuple_type 1424 1441 [
+   (named_type 1425 1428 [
+    (identifier 1425 1428 "i32" 0)] [] 0)
+   (named_type 1430 1433 [
+    (identifier 1430 1433 "i32" 0)] [] 0)] - 1))
+ (type 1443 1480 
+  (identifier 1448 1453 "type5" 0) [] 0 - 
+  (tuple_type 1456 1480 [
+   (tuple_type 1457 1467 [
+    (named_type 1458 1461 [
+     (identifier 1458 1461 "i32" 0)] [] 0)
+    (named_type 1463 1466 [
+     (identifier 1463 1466 "i32" 0)] [] 0)] - 0)
+   (tuple_type 1469 1479 [
+    (named_type 1470 1473 [
+     (identifier 1470 1473 "i32" 0)] [] 0)
+    (named_type 1475 1478 [
+     (identifier 1475 1478 "i32" 0)] [] 0)] - 0)] - 0))
+ (type 1482 1516 
+  (identifier 1487 1492 "type6" 0) [] 65536 [
+  (type_parameter 1493 1494 
+   (identifier 1493 1494 "T" 0) - -)] 
+  (tuple_type 1498 1516 [
+   (named_type 1499 1507 [
+    (identifier 1499 1504 "Array" 0)] [
+    (named_type 1505 1506 [
+     (identifier 1505 1506 "T" 0)] [] 0)] 0)
+   (named_type 1509 1512 [
+    (identifier 1510 1512 "Array" 0)] [
+    (named_type 1509 1510 [
+     (identifier 1509 1510 "T" 0)] [] 0)] 0)
+   (named_type 1514 1515 [
+    (identifier 1514 1515 "T" 0)] [] 0)] - 0))
+ (type 1518 1568 
+  (identifier 1523 1528 "type7" 0) [] 0 - 
+  (tuple_type 1531 1568 [
+   (named_type 1539 1542 [
+    (identifier 1539 1542 "i32" 0)] [] 0)
+   (tuple_type 1549 1567 [
+    (named_type 1554 1557 [
+     (identifier 1554 1557 "i32" 0)] [] 0)
+    (named_type 1563 1566 [
+     (identifier 1563 1566 "i32" 0)] [] 0)] [ 
+    (identifier 1550 1552 "lo" 0) 
+    (identifier 1559 1561 "hi" 0)] 0)] [ 
+   (identifier 1532 1537 "start" 0) 
+   (identifier 1544 1547 "end" 0)] 0))])
