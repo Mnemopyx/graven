@@ -43,7 +43,6 @@ const digraphs = @import("../digraphs.zig");
 const kact = keymap.act;
 const kmode = keymap.mode;
 const bg_grid = @import("../grid.zig");
-const reflow = @import("../reflow.zig");
 const glyphs = @import("../glyphs.zig");
 const accepted = @import("../fields.zig");
 const elements = @import("../elements.zig");

@@ -21,6 +21,7 @@ const eq_edit = @import("eq_edit.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 const browser_pane = @import("browser_pane.zig");
 const doc = @import("doc.zig");
+const laying = @import("laying.zig");
 const sketch_run = @import("sketch/run.zig");
 const canvas_tracks = @import("canvas/tracks.zig");
 const canvas_select = @import("canvas/select.zig");
@@ -37,9 +38,10 @@ const canvas_layers = @import("canvas/layers.zig");
 /// DVUI's testing backend and drive its widgets by tag: the model and
 /// history as they stand.
 pub const testing_api = struct {
-    /// A tool's preview or result is still being worked out.
+    /// A tool's preview or result, or the canvas's layout, is still being
+    /// worked out.
     pub fn toolBusy() bool {
-        return (doc.sketch_edit != null and sketch_run.busy()) or canvas_run.busy();
+        return (doc.sketch_edit != null and sketch_run.busy()) or canvas_run.busy() or laying.behind();
     }
     pub const Escape = @TypeOf(sketch_run.escape_does);
     /// What escape does part way through a tool.
@@ -250,7 +252,7 @@ pub const testing_api = struct {
     /// screen rectangles; and the one chosen's kind.
     pub fn eqBoxes(out: []dvui.Rect.Physical) []dvui.Rect.Physical {
         var n: usize = 0;
-        for (doc.state.solved.items, 0..) |placed, k| {
+        for (doc.state.solved, 0..) |placed, k| {
             const pi = doc.state.model.parentAt(k);
             const o = app.parentOrigin(pi);
             for (placed.labels) |l| {
@@ -327,7 +329,7 @@ pub const testing_api = struct {
     /// The screen box of tile `designator`'s first slot text set.
     pub fn anySlotRect(designator: []const u8) ?dvui.Rect.Physical {
         const id = doc.state.model.findTile(designator) orelse return null;
-        for (doc.state.solved.items, 0..) |placed, pk| for (placed.labels) |l| {
+        for (doc.state.solved, 0..) |placed, pk| for (placed.labels) |l| {
             if (l.tile == null or l.tile.? != id) continue;
             const b = canvas_tracks.labelBox(doc.state.model.parentAt(pk), l);
             const p0 = toScreen(.{ .x = b.x0, .y = b.y1 }) orelse return null;
@@ -343,7 +345,7 @@ pub const testing_api = struct {
         const k = for (tracks, 0..) |t, i| {
             if (std.mem.eql(u8, t.name, slot)) break i;
         } else return null;
-        for (doc.state.solved.items, 0..) |placed, pk| for (placed.labels) |l| {
+        for (doc.state.solved, 0..) |placed, pk| for (placed.labels) |l| {
             if (l.tile == null or l.tile.? != id or l.slot != k) continue;
             const b = canvas_tracks.labelBox(doc.state.model.parentAt(pk), l);
             const p0 = toScreen(.{ .x = b.x0, .y = b.y1 }) orelse return null;
@@ -388,7 +390,7 @@ pub const testing_api = struct {
             if (std.mem.eql(u8, t.name, slot)) break i;
         } else return null;
         var out: [3]f32 = undefined;
-        for (doc.state.solved.items, 0..) |placed, pk| for (placed.labels) |l| {
+        for (doc.state.solved, 0..) |placed, pk| for (placed.labels) |l| {
             if (l.tile == null or l.tile.? != id or l.slot != k) continue;
             const o = app.parentOrigin(doc.state.model.parentAt(pk));
             var n: usize = 0;

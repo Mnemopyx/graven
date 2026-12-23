@@ -62,7 +62,7 @@ comptime {
     _ = keymap.R.tables;
 }
 const bg_grid = @import("grid.zig");
-const reflow = @import("reflow.zig");
+const laying = @import("laying.zig");
 const off_thread = @import("off_thread.zig");
 const glyphs = @import("glyphs.zig");
 /// Fields that commit on accept (`fields.zig`).
@@ -211,17 +211,21 @@ pub const State = struct {
     faces: [1]*layout.Face = undefined,
     model: Model,
     labels: ?layout.Labels = null,
-    /// One solve per panel, in the panel's own frame.
-    /// Each parent placed, by `Model.parentSlot`: the workspaces, then
-    /// the panels (see `placedOf`).
-    solved: std.ArrayList(layout.place.Placed) = .empty,
+    /// Each parent placed, in its own frame, by `Model.parentSlot`: the
+    /// workspaces, then the panels (see `placedOf`). Kept by `laying`, from
+    /// the layout `laid`, of the document at `placed_rev`, fitted (in
+    /// `fitted`) to what it was at `fitted_rev`.
+    solved: []const layout.place.Placed = &.{},
+    laid: ?*layout.laid.Laid = null,
+    fitted: std.heap.ArenaAllocator,
+    fitted_rev: u64 = std.math.maxInt(u64),
     placed_rev: u64 = std.math.maxInt(u64),
     /// Labels whose ink reaches into the worksheet's margins.
-    intrusions: []layout.drc.MarginIntrusion = &.{},
+    intrusions: []const layout.drc.MarginIntrusion = &.{},
     /// Panels out of compliance, as sheet and margin changes can leave them.
-    panel_issues: []layout.drc.PanelIssue = &.{},
+    panel_issues: []const layout.drc.PanelIssue = &.{},
     /// Layers the checks flag (see `Model.layerIssues`).
-    layer_issues: []layout.model.LayerIssue = &.{},
+    layer_issues: []const layout.model.LayerIssue = &.{},
     /// The canvas tool (`canvas_run`).
     tool: Tool = .select,
     /// The pointer's position on the worksheet, mm; null off the canvas.
@@ -762,8 +766,7 @@ fn closePart() void {
 
 /// Frees what the current part holds (it is being closed).
 fn dropPartState() void {
-    forgetThreads();
-    clearPlaced();
+    forgetLayout();
     if (doc.state.labels) |*l| l.deinit();
     doc.state.labels = null;
     if (doc.resolved) |*r| r.deinit();
@@ -775,6 +778,8 @@ fn dropPartState() void {
     doc.state.font_loaded = null;
     doc.state.flat.arena.deinit();
     doc.state.flat = .{ .arena = .init(doc.state.gpa) };
+    doc.state.fitted.deinit();
+    doc.state.fitted = .init(doc.state.gpa);
     doc.state.expanded.deinit(doc.state.gpa);
     doc.state.expanded = .empty;
     doc.state.model.deinit();
@@ -898,7 +903,7 @@ fn init(win: *dvui.Window) !void {
     const settings = desktop.read(gpa, dvui.io);
     applyDesktop(win, settings);
     desktop.watch(dvui.io, settings, wakeGui);
-    doc.state = .{ .gpa = gpa, .model = .init(gpa), .flat = .{ .arena = .init(gpa) } };
+    doc.state = .{ .gpa = gpa, .model = .init(gpa), .flat = .{ .arena = .init(gpa) }, .fitted = .init(gpa) };
     doc.hist = .init(gpa);
     doc.doc_generation = doc.nextGeneration();
     initWriter();
@@ -1000,7 +1005,7 @@ pub fn shownIn(p: Parent) bool {
 pub fn placedOf(p: Parent) ?*const layout.place.Placed {
     if (!doc.state.model.hasParent(p)) return null;
     const k = doc.state.model.parentSlot(p);
-    return if (k < doc.state.solved.items.len) &doc.state.solved.items[k] else null;
+    return if (k < doc.state.solved.len) &doc.state.solved[k] else null;
 }
 
 /// Whether panel `pi` is shown: it lives in the shown space (a worksheet
@@ -1067,8 +1072,7 @@ fn newCanvas() void {
     doc.expr_track = .none;
     resetViews();
     setFilePath(null);
-    clearPlaced();
-    forgetThreads();
+    forgetLayout();
     doc.state.model.deinit();
     doc.state.model = .init(doc.state.gpa);
     doc.state.model.has_sheet = false;
@@ -1949,19 +1953,11 @@ fn exportPrompt() void {
     };
     if (placedOf(p) == null or path.len == 0) return;
     makeFolderFor(path);
-    // Never a stale layout: threads followed to the end first.
-    const labels = if (doc.state.labels) |*l| l else return;
-    const entries = layout.place.handoffs(doc.state.gpa, &doc.state.model, labels, doc.thread_entries) catch {
-        tell("The SVG could not be made. ");
+    if (!laying.current()) {
+        tell("The panels are still being laid out: export again in a moment. ");
         return;
-    };
-    defer doc.state.gpa.free(entries);
-    var current = layout.place.solveWith(doc.state.gpa, &doc.state.model, p, labels, entries) catch {
-        tell("The SVG could not be made. ");
-        return;
-    };
-    defer current.deinit();
-    const svg = layout.output.panelSvg(doc.state.gpa, &current, faceTable(), .{}) catch {
+    }
+    const svg = layout.output.panelSvg(doc.state.gpa, placedOf(p).?, faceTable(), .{}) catch {
         tell("The SVG could not be made. ");
         return;
     };
@@ -2016,8 +2012,7 @@ pub fn protoPos(id: layout.model.PrototypeId) usize {
 
 fn deinit(_: *dvui.Window) void {
     // Background work ends first: it is told to stop, and waited for.
-    if (reflower) |*l| l.deinit();
-    reflower = null;
+    laying.deinit();
     sketch_run.deinit();
     canvas_run.deinit();
     off_thread.deinit();
@@ -2068,8 +2063,6 @@ fn deinit(_: *dvui.Window) void {
     camera3d.cams = @splat(.{});
     tags_given.deinit(doc.state.gpa);
     tags_given = .empty;
-    clearPlaced();
-    doc.state.solved.deinit(doc.state.gpa);
     if (doc.state.labels) |*l| l.deinit();
     if (doc.state.face) |f| f.deinit();
     doc.state.flat.arena.deinit();
@@ -2078,7 +2071,6 @@ fn deinit(_: *dvui.Window) void {
     if (doc.resolved) |*r| r.deinit();
     doc.resolved = null;
     doc.state.expanded.deinit(doc.state.gpa);
-    forgetThreads();
     doc.state.model.deinit();
 }
 
@@ -2167,32 +2159,10 @@ fn listFonts(gpa: std.mem.Allocator) ![]Font {
     return list.toOwnedSlice(gpa);
 }
 
-/// Counts layouts (`solvePanels`): what is worked out from `State.solved`
-/// is kept while it stays the same (the flow's caret stops).
-pub var solve_serial: u64 = 0;
-
-/// Every workspace and panel laid out at once (`State.solved`), threads
-/// entering where they did when last worked out (`thread_entries`).
-fn solvePanels(labels: *layout.Labels) !void {
-    clearPlaced();
-    solve_serial += 1;
-    for (0..doc.state.model.parentCount()) |k| {
-        try doc.state.solved.append(doc.state.gpa, try layout.place.solveWith(doc.state.gpa, &doc.state.model, doc.state.model.parentAt(k), labels, doc.thread_entries));
-    }
-}
-
-/// The reflow worker (see reflow.zig), made when a thread first crosses
-/// panels, and where threads entered each panel when last worked out.
-var reflower: ?reflow.Lane = null;
-/// Another document: its threads start from nothing, and a batch still
-/// running for the last one is cancelled.
-fn forgetThreads() void {
+/// Another document: nothing of the last one's layout is wanted.
+fn forgetLayout() void {
     canvas_run.drop();
-    if (reflower) |*l| l.cancel();
-    doc.state.gpa.free(doc.thread_entries);
-    doc.thread_entries = &.{};
-    doc.submitted_rev = std.math.maxInt(u64);
-    doc.catching_up = false;
+    laying.forget();
     doc.doc_generation += 1;
 }
 
@@ -2241,103 +2211,47 @@ fn syncArticlePages() void {
     }
 }
 
-/// After the panels are laid out: where an edit moved where a thread goes
-/// on into another panel, those downstream are behind; a batch for the
-/// worker brings them up to date. With composed fonts (whose faces the
-/// app keeps, not to be shared with a thread) it is worked out here.
-fn followThreads(labels: *layout.Labels) !void {
-    const gpa = doc.state.gpa;
-    var exits: std.ArrayList(layout.place.Handoff) = .empty;
-    defer exits.deinit(gpa);
-    for (doc.state.solved.items) |pl| try exits.appendSlice(gpa, pl.exits);
-    if (layout.place.sameHandoffs(exits.items, doc.thread_entries)) {
-        doc.catching_up = reflower != null and reflower.?.busy();
-        return;
-    }
-    if (doc.resolved != null) {
-        const e = try layout.place.handoffs(gpa, &doc.state.model, labels, exits.items);
-        gpa.free(doc.thread_entries);
-        doc.thread_entries = e;
-        try solvePanels(labels);
-        doc.catching_up = false;
-        return;
-    }
-    doc.catching_up = true;
-    if (doc.submitted_rev == doc.state.model.revision) return;
-    doc.submitted_rev = doc.state.model.revision;
-    const encoded = try layout.native.encode(gpa, &doc.state.model);
-    errdefer gpa.free(encoded);
-    const table = faceTable();
-    const faces = try gpa.alloc(*layout.Face, table.len);
-    var made: usize = 0;
-    errdefer {
-        for (faces[0..made]) |f| f.deinit();
-        gpa.free(faces);
-    }
-    for (table, 0..) |f, k| {
-        faces[k] = try f.clone(gpa);
-        made += 1;
-    }
-    const first_guess = try gpa.dupe(layout.place.Handoff, exits.items);
-    if (reflower == null) reflower = .init(off_thread.host());
-    // (The batch is the lane's, whether or not it can be posted.)
-    _ = reflower.?.post(.{ .gpa = gpa, .doc = encoded, .faces = faces, .start = first_guess }) catch |err| {
-        std.log.warn("reflow not posted: {s}", .{@errorName(err)});
-    };
-}
-
-/// Loads the chosen font if it changed, and re-solves when the model or the
-/// font changed.
+/// Loads the chosen font if it changed, and keeps the canvas laid out as
+/// the model or the font changes (`laying`).
 fn update() !void {
     followContext();
     // Articles' page counts from the last layout, while it is current
     // (a change re-solves below).
-    if (!canvas_run.trying() and !doc.catching_up and doc.state.placed_rev == doc.state.model.revision) syncArticlePages();
+    if (!canvas_run.trying() and laying.current()) syncArticlePages();
     if (doc.state.font_loaded != doc.state.font_choice and doc.state.fonts.len > 0) {
         const f = doc.state.fonts[doc.state.font_choice];
         const bytes = try std.Io.Dir.cwd().readFileAlloc(dvui.io, f.path, doc.state.gpa, .limited(64 << 20));
         defer doc.state.gpa.free(bytes);
         const face = try layout.Face.init(doc.state.gpa, bytes, f.index);
-        clearPlaced();
+        laying.clear();
         if (doc.state.labels) |*l| l.deinit();
         if (doc.state.face) |old| old.deinit();
         doc.state.face = face;
         doc.state.faces = .{face};
         doc.state.labels = .init(doc.state.gpa, &doc.state.faces);
         doc.state.font_loaded = doc.state.font_choice;
-        doc.state.placed_rev = std.math.maxInt(u64);
         if (doc.resolved) |*r| r.deinit();
         doc.resolved = null;
         facesChanged();
     }
     const labels = if (doc.state.labels) |*l| l else return;
     resolveFonts(labels);
-    // A reflow batch done: where threads now enter each panel.
-    // (Of this document: another's is cancelled, `forgetThreads`.)
-    if (reflower) |*l| if (l.take()) |done| if (done.result) |res| {
-        doc.state.gpa.free(doc.thread_entries);
-        doc.thread_entries = res.entries;
-        doc.state.placed_rev = std.math.maxInt(u64);
-    } else |err| std.log.warn("reflow failed: {s}", .{@errorName(err)});
-    if (doc.state.placed_rev == doc.state.model.revision and (doc.resolved == null or doc.resolved_rev == doc.state.model.revision)) return;
-    const t0: std.Io.Timestamp = .now(dvui.io, .awake);
-    try solvePanels(labels);
-    try followThreads(labels);
-    doc.state.intrusions = try layout.drc.marginIntrusions(doc.state.gpa, &doc.state.model, doc.state.solved.items);
-    doc.state.panel_issues = try layout.drc.panelIssues(doc.state.gpa, &doc.state.model);
-    doc.state.layer_issues = try doc.state.model.layerIssues(doc.state.gpa);
-    checkNotices();
-    doc.state.solve_ms = @as(f64, @floatFromInt(t0.untilNow(dvui.io, .awake).toNanoseconds())) / 1e6;
-    if (platform.env("GRAVEN_SOLVE_LOG") != null) {
-        const st = &layout.place.stage_ns;
-        std.debug.print("solve {d:.1} ms: pieces {d:.1} sizes {d:.1} setting {d:.1} emit {d:.1}, {d} paragraphs kept\n", .{ doc.state.solve_ms, @as(f64, @floatFromInt(st[0])) / 1e6, @as(f64, @floatFromInt(st[1])) / 1e6, @as(f64, @floatFromInt(st[2])) / 1e6, @as(f64, @floatFromInt(st[3])) / 1e6, layout.place.para_kept_hits });
-        st.* = .{ 0, 0, 0, 0, 0 };
-        layout.place.para_kept_hits = 0;
-    }
-    doc.state.placed_rev = doc.state.model.revision;
+    // (Its own renders, for what is measured here: some may be dropped.)
+    const epoch = labels.epoch;
+    try labels.sync(&doc.state.model);
+    if (labels.epoch != epoch) forgetFlat();
+    try laying.update();
+}
+
+/// What is kept of renders, in every view.
+pub fn forgetFlat() void {
     doc.state.flat.reset(doc.state.flat.tol);
-    // Every view's: they hold the placement's renders.
     for (&view_slots) |*sl| if (sl.flat) |*f| f.reset(f.tol);
+}
+
+/// The document as it is has been laid out.
+pub fn laidOut() void {
+    checkNotices();
     // A selected row the flow no longer reaches gives way to its track.
     switch (doc.state.context) {
         .row => |r| if (flow_view.placedTrack(r.parent, r.region, r.row) == null and doc.state.model.hasParent(r.parent) and r.region < doc.state.model.regionsIn(r.parent).len) {
@@ -2370,6 +2284,9 @@ pub fn glyphAtlas() *glyphs.Atlas {
 }
 
 fn facesChanged() void {
+    // (What is placed names its faces by their places in the table.)
+    laying.clear();
+    laying.fonts += 1;
     if (doc.atlas) |*a| a.clear(true);
 }
 
@@ -2428,14 +2345,10 @@ fn resolveFonts(labels: *layout.Labels) void {
         return;
     }
     doc.resolved_hash = next_hash;
-    if (doc_changed) doc.state.placed_rev = std.math.maxInt(u64);
     if (doc.resolved) |*old| old.deinit();
     facesChanged();
     doc.resolved = next;
     doc.resolved_rev = doc.state.model.revision;
-    // Fonts may have come or gone without the document changing: place
-    // again, with the faces resolved now.
-    if (doc.resolved_gen != fontwin.generation) doc.state.placed_rev = std.math.maxInt(u64);
     doc.resolved_gen = fontwin.generation;
     labels.syncResolved(&doc.resolved.?) catch {};
     // A font not installed is a problem (`refreshProblems`): logged,
@@ -2500,23 +2413,11 @@ fn fontHost() fontwin.Host {
     };
 }
 
-fn clearPlaced() void {
-    doc.state.gpa.free(doc.state.intrusions);
-    doc.state.intrusions = &.{};
-    doc.state.gpa.free(doc.state.panel_issues);
-    doc.state.panel_issues = &.{};
-    doc.state.gpa.free(doc.state.layer_issues);
-    doc.state.layer_issues = &.{};
-    for (doc.state.solved.items) |*p| p.deinit();
-    doc.state.solved.clearRetainingCapacity();
-    doc.state.placed_rev = std.math.maxInt(u64);
-}
-
 /// A placed tile and the panel it is on.
 const Found = struct { parent: Parent, tile: *const layout.place.PlacedTile };
 
 pub fn findTile(id: TileId) ?Found {
-    for (doc.state.solved.items, 0..) |*p, k| if (p.findTile(id)) |t| return .{ .parent = doc.state.model.parentAt(k), .tile = t };
+    for (doc.state.solved, 0..) |*p, k| if (p.findTile(id)) |t| return .{ .parent = doc.state.model.parentAt(k), .tile = t };
     return null;
 }
 
@@ -3952,22 +3853,16 @@ fn threeMfName() []const u8 {
 /// `graven 3mf` does).
 fn exportThreeMf(path: []const u8) void {
     const pi = exportPart() orelse return;
-    const labels = if (doc.state.labels) |*l| l else return;
+    if (!laying.current()) {
+        tell("The panels are still being laid out: export again in a moment. ");
+        return;
+    }
+    const placed = placedOf(.{ .panel = pi }) orelse return;
     var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     defer arena.deinit();
     const a = arena.allocator();
-    const entries = layout.place.handoffs(doc.state.gpa, &doc.state.model, labels, doc.thread_entries) catch {
-        tell("The 3MF could not be made. ");
-        return;
-    };
-    defer doc.state.gpa.free(entries);
-    var placed = layout.place.solveWith(doc.state.gpa, &doc.state.model, .{ .panel = pi }, labels, entries) catch {
-        tell("The 3MF could not be made. ");
-        return;
-    };
-    defer placed.deinit();
     const zip = blk: {
-        const plan = layout.fab.plan(a, &doc.state.model, pi, &placed, faceTable()) catch break :blk null;
+        const plan = layout.fab.plan(a, &doc.state.model, pi, placed, faceTable()) catch break :blk null;
         const slabs = layout.fab.slabs(a, plan.steps) catch break :blk null;
         const parts = layout.threemf.parts(a, slabs, doc.state.model.exportTolerance(), .colours) catch break :blk null;
         const ps = layout.threemf.orient(a, parts, .bottom) catch break :blk null;
@@ -4365,7 +4260,7 @@ fn install(opened: *history.Opened, path: []const u8) void {
     const reuse = doc.part_open and doc.file_path == null and !doc.hist.isDirty() and doc.hist.stepCount() == 0;
     if (!reuse) newPart(last_units);
     doc.label_store.forget();
-    forgetThreads();
+    forgetLayout();
     doc.state.model.deinit();
     doc.state.model = opened.model;
     doc.hist.deinit();
@@ -6819,7 +6714,7 @@ fn completionList(entry: dvui.Rect.Physical) void {
 }
 
 fn firstSyntaxProblem(target: ExprTarget) ?layout.render.Syntax {
-    for (doc.state.solved.items, 0..) |*p, pk| for (p.issues) |i| {
+    for (doc.state.solved, 0..) |*p, pk| for (p.issues) |i| {
         const pi = doc.state.model.parentAt(pk);
         if (i.kind != .markup_error) continue;
         const hit = switch (target) {
@@ -6952,7 +6847,7 @@ fn contextExtents() geom.Box {
         else => {},
     }
     var b: geom.Box = .empty;
-    for (doc.state.solved.items, 0..) |*p, k| for (p.tiles) |t| {
+    for (doc.state.solved, 0..) |*p, k| for (p.tiles) |t| {
         const pi = doc.state.model.parentAt(k);
         if (inContext(pi, t)) b = b.join(sheet_view.onSheet(pi, t.pitch_box));
     };
@@ -7022,7 +6917,7 @@ fn frameEdit() void {
         else => null,
     } else if (doc.track_cursor == null and doc.state.context == .tile) doc.state.context.tile else null;
     if (tile_id) |id| {
-        for (doc.state.solved.items, 0..) |*pl, k| for (pl.tiles) |t| if (t.id == id) {
+        for (doc.state.solved, 0..) |*pl, k| for (pl.tiles) |t| if (t.id == id) {
             const pi = doc.state.model.parentAt(k);
             const b = sheet_view.onSheet(pi, t.pitch_box);
             add(&units, &n, b);
@@ -7196,7 +7091,7 @@ pub fn revealBox() ?geom.Box {
         // Tiles: those in the shown space.
         .row, .tile, .grid, .prototype => {
             var b: geom.Box = .empty;
-            for (doc.state.solved.items, 0..) |*p, k| for (p.tiles) |t| {
+            for (doc.state.solved, 0..) |*p, k| for (p.tiles) |t| {
                 const pi = doc.state.model.parentAt(k);
                 if (doc.state.model.spaces.items.len > 0 and doc.state.model.spaceOfParent(pi) != doc.shown_space) continue;
                 if (inContext(pi, t)) b = b.join(sheet_view.onSheet(pi, t.pitch_box));
@@ -7252,7 +7147,7 @@ fn usesOf(a: std.mem.Allocator, ctx: Context) []Use {
             sketch = m.sketchIndex(refId(m.figures.items[fi].sketch));
         },
         .prototype => {
-            for (doc.state.solved.items, 0..) |*p, k| for (p.tiles) |t| {
+            for (doc.state.solved, 0..) |*p, k| for (p.tiles) |t| {
                 const pi = m.parentAt(k);
                 if (!m.hasParent(pi) or !inContextOf(ctx, pi, t)) continue;
                 add(a, &list, if (m.spaces.items.len > 0) m.spaceOfParent(pi) else 0, sheet_view.onSheet(pi, t.pitch_box));
@@ -7269,7 +7164,7 @@ fn usesOf(a: std.mem.Allocator, ctx: Context) []Use {
         for (m.panels.items, 0..) |p, pi| if (refId(p.sketch) == id) add(a, &list, m.spaceOf(pi), p.box(doc.state.model.posOf(p)));
         // Grid instances drawn from it (a stamp's shape), or every
         // instance of a grid whose points it gives.
-        for (doc.state.solved.items, 0..) |*placed, k| {
+        for (doc.state.solved, 0..) |*placed, k| {
             const pi = m.parentAt(k);
             if (!m.hasParent(pi)) continue;
             for (m.gridsIn(pi)) |g| {
@@ -7356,7 +7251,7 @@ pub fn cursorBox(c: flow_view.TrackCursor) ?geom.Box {
         const p = flow_view.cursorPlace(c) orelse return null;
         break :blk .{ .segment = p.segment, .along = p.along };
     };
-    for (doc.state.solved.items, 0..) |*placed, k| {
+    for (doc.state.solved, 0..) |*placed, k| {
         const pi = doc.state.model.parentAt(k);
         if (stop_panel) |sp| if (!sp.eql(pi)) continue;
         for (placed.tracks) |t| {
@@ -14790,7 +14685,7 @@ fn statusContent() void {
     var missing: usize = 0;
     var lacking: usize = 0;
     var overflow: usize = 0;
-    for (doc.state.solved.items) |*p| {
+    for (doc.state.solved) |*p| {
         tiles += p.tiles.len;
         labels += p.labels.len;
         for (p.issues) |i| switch (i.kind) {
@@ -14846,8 +14741,8 @@ fn statusContent() void {
         const faults = missing + overflow + doc.state.intrusions.len + doc.state.layer_issues.len + lacking;
         statusSegment(std.fmt.bufPrint(&b3, "{d} missing glyphs{s} · {d} overflows · {d} in margins{s}{s}", .{
             missing, lack, overflow, doc.state.intrusions.len, layer_flags,
-            if (doc.catching_up) " · reflowing flows…" else "",
-        }) catch "", if (doc.catching_up) status_idle else if (faults > 0) colors.overflow else status_green, 3);
+            if (laying.behind()) " · laying out…" else "",
+        }) catch "", if (laying.behind()) status_idle else if (faults > 0) colors.overflow else status_green, 3);
     }
 
     const hint = switch (if (sketch_tools.sk_xf and doc.sketch_edit != null) .transform else doc.state.tool) {
@@ -15019,7 +14914,7 @@ const check_notes = [_]struct { field: []const u8, what: []const u8, level: mess
 /// status line: it says what the user is doing).
 fn checkNotices() void {
     var n: CheckCounts = .{ .off_sheet = doc.state.panel_issues.len, .margins = doc.state.intrusions.len, .layers = doc.state.layer_issues.len };
-    for (doc.state.solved.items) |*p| for (p.issues) |i| switch (i.kind) {
+    for (doc.state.solved) |*p| for (p.issues) |i| switch (i.kind) {
         .region_outside => n.outside += 1,
         .missing_glyph => n.missing += 1,
         .variant_missing => n.lacking += 1,

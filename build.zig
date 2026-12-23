@@ -551,14 +551,14 @@ pub fn build(b: *std.Build) void {
         .imports = &.{ .{ .name = "zparades_sketch", .module = sketch }, .{ .name = "graven_jobs", .module = jobs } },
     }) }));
     test_step.dependOn(&run_job_solver.step);
-    // The GUI's reflow, on its lane.
-    const run_reflow = b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = b.createModule(.{
-        .root_source_file = b.path("apps/gui/reflow_test.zig"),
+    // The canvas laid out on its lane.
+    const run_placing = b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = b.createModule(.{
+        .root_source_file = b.path("apps/gui/placing_test.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{ .{ .name = "graven_layout", .module = layout }, .{ .name = "graven_jobs", .module = jobs }, .{ .name = "graven_testdata", .module = testdata } },
+        .imports = &.{ .{ .name = "graven_layout", .module = layout }, .{ .name = "graven_jobs", .module = jobs }, .{ .name = "graven_platform", .module = platform }, .{ .name = "graven_testdata", .module = testdata } },
     }) }));
-    test_step.dependOn(&run_reflow.step);
+    test_step.dependOn(&run_placing.step);
     // What tools are made with, and the rules every tool keeps.
     const run_tools = b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = tools }));
     run_tools.setCwd(b.path("."));
@@ -568,7 +568,7 @@ pub fn build(b: *std.Build) void {
     const jobs_test_step = b.step("jobs-test", "Run the tests of work off the event thread (lib/jobs)");
     jobs_test_step.dependOn(&run_jobs.step);
     jobs_test_step.dependOn(&run_job_solver.step);
-    jobs_test_step.dependOn(&run_reflow.step);
+    jobs_test_step.dependOn(&run_placing.step);
     // The GUI's window-free logic (hot edges' timing).
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("apps/gui/dwell.zig"),

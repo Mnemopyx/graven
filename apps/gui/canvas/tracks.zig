@@ -148,7 +148,7 @@ pub fn hoverTargetAt(p: geom.Point) ?HoverTarget {
     // In an expression being edited: its objects first.
     if (doc.canvas_eq) |q| {
         var best: ?struct { b: layout.render.ObjectBox, base: u32, pi: Parent, l: layout.place.PlacedLabel } = null;
-        for (doc.state.solved.items, 0..) |placed, k| for (placed.labels) |l| {
+        for (doc.state.solved, 0..) |placed, k| for (placed.labels) |l| {
             const pi = doc.state.model.parentAt(k);
             const piece = eq_edit.eqPiece(pi, l) orelse continue;
             const o = app.parentOrigin(pi);
@@ -173,7 +173,7 @@ pub fn hoverTargetAt(p: geom.Point) ?HoverTarget {
     // A construction line, drawn over everything: near it, the line.
     if (doc.canvas_px) |area| if (guideNear(area, p)) |g| return .{ .guide = .{ .space = doc.shown_space, .index = g.index, .seg = g.seg } };
     // A tile: near its outline, the tile; inside, the slot nearest.
-    for (doc.state.solved.items, 0..) |placed, pk| {
+    for (doc.state.solved, 0..) |placed, pk| {
         const pi = doc.state.model.parentAt(pk);
         if (!app.shownIn(pi)) continue;
         for (placed.tiles) |t| {
@@ -505,7 +505,7 @@ fn eachBoundary(k: anytype) void {
     const a = dvui.currentWindow().arena();
     // Curves flattened to a tenth of a pixel.
     const tol = 0.1 * edgeMm() / edge_px;
-    for (doc.state.solved.items, 0..) |placed, pk| {
+    for (doc.state.solved, 0..) |placed, pk| {
         const pi = doc.state.model.parentAt(pk);
         if (!app.shownIn(pi)) continue;
         const o = app.parentOrigin(pi);
@@ -1212,7 +1212,7 @@ pub fn slotTextAt(p: geom.Point) ?SlotHit {
     const tol = edgeMm();
     var best: ?SlotHit = null;
     var best_area: f64 = std.math.inf(f64);
-    for (doc.state.solved.items, 0..) |placed, pk| {
+    for (doc.state.solved, 0..) |placed, pk| {
         const pi = doc.state.model.parentAt(pk);
         if (!app.shownIn(pi) or !app.parentLayerOpen(pi)) continue;
         for (placed.tiles) |t| {
@@ -1236,7 +1236,7 @@ pub fn slotTextAt(p: geom.Point) ?SlotHit {
 /// Whether worksheet point `p` is on a tile's body (a sort in a flow is
 /// the tile's to take, not the flow's text).
 pub fn tileBodyAt(p: geom.Point) bool {
-    for (doc.state.solved.items, 0..) |placed, pk| {
+    for (doc.state.solved, 0..) |placed, pk| {
         const pi = doc.state.model.parentAt(pk);
         if (!app.shownIn(pi) or !app.parentLayerOpen(pi)) continue;
         for (placed.tiles) |t| {
@@ -1253,7 +1253,7 @@ pub fn tileBodyAt(p: geom.Point) bool {
 fn eqBoxPress(p: geom.Point) bool {
     if (doc.canvas_eq == null) return false;
     var best: ?struct { b: layout.render.ObjectBox, base: u32 } = null;
-    for (doc.state.solved.items, 0..) |placed, k| {
+    for (doc.state.solved, 0..) |placed, k| {
         const pi = doc.state.model.parentAt(k);
         const o = app.parentOrigin(pi);
         for (placed.labels) |l| {

@@ -43,7 +43,6 @@ const digraphs = @import("../digraphs.zig");
 const kact = keymap.act;
 const kmode = keymap.mode;
 const bg_grid = @import("../grid.zig");
-const reflow = @import("../reflow.zig");
 const glyphs = @import("../glyphs.zig");
 const accepted = @import("../fields.zig");
 const elements = @import("../elements.zig");
@@ -638,7 +637,7 @@ fn drawViewLayer(area: dvui.Rect.Physical, space: usize, v: ViewLayer, active: b
 /// shown.
 fn drawFlowMarksLayer(area: dvui.Rect.Physical, space: usize) void {
     const sp = doc.state.model.spaces.items[space].*;
-    for (0..@min(doc.state.model.parentCount(), doc.state.solved.items.len)) |k| {
+    for (0..@min(doc.state.model.parentCount(), doc.state.solved.len)) |k| {
         const pi = doc.state.model.parentAt(k);
         if (doc.state.model.spaceOfParent(pi) != space) continue;
         const lid = if (pi.panelIndex()) |i| panelLayer(i) else sp.baseLayer();
@@ -646,8 +645,8 @@ fn drawFlowMarksLayer(area: dvui.Rect.Physical, space: usize) void {
             if (l.id == lid) break doc.state.model.layerLook(space, li).visible;
         } else true;
         if (!visible) continue;
-        canvas_select.drawThreads(area, pi, &doc.state.solved.items[k]);
-        canvas_tracks.drawFlowMarks(area, pi, &doc.state.solved.items[k]);
+        canvas_select.drawThreads(area, pi, &doc.state.solved[k]);
+        canvas_tracks.drawFlowMarks(area, pi, &doc.state.solved[k]);
     }
 }
 

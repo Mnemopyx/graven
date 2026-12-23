@@ -899,6 +899,16 @@ pub const Labels = struct {
     /// the render and the pen's width; dropped with it.
     pens: std.AutoHashMapUnmanaged(PenKey, *rendering.Render) = .empty,
     pen_arena: ?std.heap.ArenaAllocator = null,
+    /// Whether to go on, asked as it lays out.
+    stop: ?Stop = null,
+    /// Renders dropped are kept until `bury`: what was laid out before may
+    /// still be read, by another thread too. Each with the `turn` it was
+    /// dropped in, which whoever lays out counts.
+    keep: bool = false,
+    turn: u64 = 0,
+    dropped: std.ArrayList(Dropped) = .empty,
+
+    const Dropped = struct { render: *rendering.Render, turn: u64 };
 
     const PenKey = struct { render: usize, width: u64 };
 
@@ -1147,6 +1157,8 @@ pub const Labels = struct {
         l.sketches.deinit(l.gpa);
         if (l.sketch_arena) |*ar| ar.deinit();
         l.clear();
+        l.bury(std.math.maxInt(u64));
+        l.dropped.deinit(l.gpa);
         l.pens.deinit(l.gpa);
         if (l.pen_arena) |*ar| ar.deinit();
         l.cache.deinit(l.gpa);
@@ -1171,9 +1183,27 @@ pub const Labels = struct {
         l.gpa.free(k.markup);
         l.gpa.free(k.spans);
         if (e.render) |r| {
+            // (Without room to remember it, better lost than freed while read.)
+            if (l.keep) return l.dropped.append(l.gpa, .{ .render = r, .turn = l.turn }) catch {};
             r.deinit();
             l.gpa.destroy(r);
         }
+    }
+
+    /// Frees the renders dropped that nothing reads any more, turn `shown`
+    /// being the oldest still read.
+    pub fn bury(l: *Labels, shown: u64) void {
+        var n: usize = 0;
+        for (l.dropped.items) |d| {
+            if (d.turn > shown) {
+                l.dropped.items[n] = d;
+                n += 1;
+                continue;
+            }
+            d.render.deinit();
+            l.gpa.destroy(d.render);
+        }
+        l.dropped.shrinkRetainingCapacity(n);
     }
 
     /// Brings the style contexts up to date with the model, dropping renders
@@ -1377,7 +1407,8 @@ pub const Labels = struct {
     }
 };
 
-pub const Error = Allocator.Error || spring.Error;
+/// (`Canceled` only when `Labels.stop` says so.)
+pub const Error = Allocator.Error || spring.Error || error{Canceled};
 
 /// A tile placed so far that reaches past its segment's band.
 const Tall = struct { box: Box, seg: usize };
@@ -2750,10 +2781,11 @@ fn readingItems(a: Allocator, m: *const model.Model, parent: model.Parent, regio
 }
 
 /// Time spent in the flow pass's stages, ns (pieces, sizes, setting,
-/// emitting), summed over solves since last cleared: for profiling.
-pub var stage_ns: [5]i128 = .{ 0, 0, 0, 0, 0 };
+/// emitting), summed over this thread's solves since last cleared: for
+/// profiling.
+pub threadlocal var stage_ns: [5]i128 = .{ 0, 0, 0, 0, 0 };
 /// Paragraphs laid from their kept setting (counted for the tests and GRAVEN_SOLVE_LOG).
-pub var para_kept_hits: usize = 0;
+pub threadlocal var para_kept_hits: usize = 0;
 
 const nowNs = @import("graven_platform").monotonicNs;
 
@@ -2797,6 +2829,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
     var arena: std.heap.ArenaAllocator = .init(gpa);
     errdefer arena.deinit();
     const a = arena.allocator();
+    try Stop.check(labels.stop);
     try labels.sync(m);
 
     var tiles: std.ArrayList(PlacedTile) = .empty;
@@ -2873,6 +2906,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
     // the area ends).
     const fill_clip: ?geom.Region = if (m.fillFrame(parent, gi)) |ff| try ff.clip(a) else null;
     for (g.instances.items, 0..) |inst, ii| {
+        try Stop.check(labels.stop);
         const box = m.instanceBox(parent, gi, ii) orelse continue;
         const st = g.stamps.items[m.stampIndex(parent, gi, refId(inst.stamp)).?];
         const t = m.tileConst(model.refId(inst.tile));
@@ -3015,6 +3049,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
             break :ra got;
         } else synth_at.items;
         for (regs, 0..) |region, ri| {
+            try Stop.check(labels.stop);
             const region_at = regs_at[ri];
             const out_tracks = if (own) &tracks else &junk_tracks;
             const out_placed_items = if (own) &placed_items else &junk_items;
@@ -4102,18 +4137,6 @@ fn threadParents(gpa: Allocator, m: *const Model) Allocator.Error![]usize {
 /// gave last time, until those stop changing. `start` is a first guess
 /// (the last known handoffs, say); the result is the caller's.
 pub fn handoffs(gpa: Allocator, m: *const Model, labels: *Labels, start: []const Handoff) Error![]Handoff {
-    return handoffsUntil(gpa, m, labels, start, null) catch |e| switch (e) {
-        error.Canceled => unreachable,
-        else => |x| x,
-    };
-}
-
-/// Asked whether to go on (zparades').
-pub const Stop = @import("zparades_constraint").solve.Stop;
-
-/// As `handoffs`, `stop` asked before each parent is placed: once it says
-/// so, `error.Canceled`.
-pub fn handoffsUntil(gpa: Allocator, m: *const Model, labels: *Labels, start: []const Handoff, stop: ?Stop) (Error || error{Canceled})![]Handoff {
     const parents = try threadParents(gpa, m);
     defer gpa.free(parents);
     var entries: std.ArrayList(Handoff) = .empty;
@@ -4129,7 +4152,6 @@ pub fn handoffsUntil(gpa: Allocator, m: *const Model, labels: *Labels, start: []
         var next: std.ArrayList(Handoff) = .empty;
         defer next.deinit(gpa);
         for (parents) |k| {
-            try Stop.check(stop);
             var placed = try solveWith(gpa, m, m.parentAt(k), labels, entries.items);
             defer placed.deinit();
             try next.appendSlice(gpa, placed.exits);
@@ -4140,6 +4162,9 @@ pub fn handoffsUntil(gpa: Allocator, m: *const Model, labels: *Labels, start: []
     }
     return entries.toOwnedSlice(gpa);
 }
+
+/// Asked whether to go on (zparades').
+pub const Stop = @import("zparades_constraint").solve.Stop;
 
 /// Every parent placed (in `Model.parentAt` order: the workspaces, then
 /// the panels), threads followed across them (see `handoffs`). The caller

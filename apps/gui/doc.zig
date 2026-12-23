@@ -49,9 +49,6 @@ const PartGlobals = struct {
     state: @TypeOf(state),
     hist: @TypeOf(hist),
     doc_generation: @TypeOf(doc_generation),
-    thread_entries: @TypeOf(thread_entries),
-    submitted_rev: @TypeOf(submitted_rev),
-    catching_up: @TypeOf(catching_up),
     shown_space: @TypeOf(shown_space),
     selection: @TypeOf(selection),
     canvas_owner: @TypeOf(canvas_owner),
@@ -110,7 +107,7 @@ pub fn freshPartGlobals(gpa: std.mem.Allocator, fonts: []app.Font, choice: usize
     op_hidden = .empty;
     label_store = .{ .gpa = std.heap.page_allocator };
     doc_fonts = .init(std.heap.page_allocator);
-    state = .{ .gpa = gpa, .fonts = fonts, .font_choice = choice, .model = .init(gpa), .flat = .{ .arena = .init(gpa) } };
+    state = .{ .gpa = gpa, .fonts = fonts, .font_choice = choice, .model = .init(gpa), .flat = .{ .arena = .init(gpa) }, .fitted = .init(gpa) };
     state.model.has_sheet = false;
     state.view = app.originView();
     hist = .init(gpa);
@@ -123,13 +120,6 @@ pub var shown_space: usize = 0;
 
 /// Objects picked together with Select area, all in the shown space.
 pub var selection: std.ArrayList(layout.model.ObjectId) = .empty;
-
-pub var thread_entries: []layout.place.Handoff = &.{};
-
-/// Panels downstream are behind an edit: a batch is pending or running.
-pub var catching_up = false;
-
-pub var submitted_rev: u64 = std.math.maxInt(u64);
 
 pub var doc_generation: u64 = 0;
 

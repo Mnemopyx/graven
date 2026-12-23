@@ -7,7 +7,7 @@
 //! A job is a struct: its fields what it works from (its own copies: the
 //! event thread goes on changing the document), and
 //!
-//!     pub const name = "reflow";                 // said when it is late
+//!     pub const name = "canvas layout";          // said when it is late
 //!     pub const Result = …;
 //!     pub fn run(w: *Work, t: *Task) !Result     // on the lane's thread
 //!     pub fn deinit(w: *Work) void               // what it works from
@@ -26,13 +26,13 @@
 //! between checks is measured, and one longer than a frame is a `Drain`,
 //! told to the host by name whether or not anyone declared it.
 //!
-//! `apps/gui/reflow.zig` is the example to copy.
+//! `apps/gui/placing.zig` is the example to copy.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 pub const Order = enum {
-    /// Only the last posted matters (a preview, a reflow).
+    /// Only the last posted matters (a preview, a layout).
     newest,
     /// Each is done, in the order posted (changes to the document).
     all,
@@ -151,6 +151,8 @@ pub fn Lane(comptime Work: type) type {
         host: *Host,
         mutex: std.Io.Mutex = .init,
         cond: std.Io.Condition = .init,
+        /// Something is in `done`.
+        made: std.Io.Condition = .init,
         thread: ?std.Thread = null,
         waiting: std.ArrayList(Item) = .empty,
         done: std.ArrayList(Done) = .empty,
@@ -194,6 +196,23 @@ pub fn Lane(comptime Work: type) type {
         pub fn take(l: *Self) ?Done {
             l.mutex.lockUncancelable(l.host.io);
             defer l.mutex.unlock(l.host.io);
+            return if (l.done.items.len == 0) null else l.done.orderedRemove(0);
+        }
+
+        /// As `take`, staying up to `ns` for what is under way to be done:
+        /// for work that is most often much shorter than a frame, so that
+        /// it shows in the frame that asked for it. `ns` is a part of a
+        /// frame, never more; what takes longer comes to a later `take`.
+        pub fn takeWithin(l: *Self, ns: u64) ?Done {
+            const io = l.host.io;
+            const end = l.host.now(io) + @min(ns, l.host.limit_ns);
+            l.mutex.lockUncancelable(io);
+            defer l.mutex.unlock(io);
+            while (l.done.items.len == 0 and (l.running != null or l.waiting.items.len > 0)) {
+                const at = l.host.now(io);
+                if (at >= end) return null;
+                l.made.waitTimeout(io, &l.mutex, .{ .duration = .{ .clock = .awake, .raw = .fromNanoseconds(end - at) } }) catch return null;
+            }
             return if (l.done.items.len == 0) null else l.done.orderedRemove(0);
         }
 
@@ -282,6 +301,7 @@ pub fn Lane(comptime Work: type) type {
                     if (order == .newest and l.done.items.len > 0) old = l.done.pop();
                     // (`post` made room; `cancel` took it only with this stopped.)
                     l.done.appendAssumeCapacity(done);
+                    l.made.signal(io);
                 }
                 l.mutex.unlock(io);
                 if (!wanted) dropDone(&done);

@@ -10,6 +10,7 @@ const eq_edit = @import("../eq_edit.zig");
 const app = @import("../main.zig");
 const ribbon_pane = @import("../ribbon_pane.zig");
 const doc = @import("../doc.zig");
+const laying = @import("../laying.zig");
 const canvas_tracks = @import("../canvas/tracks.zig");
 const canvas_select = @import("../canvas/select.zig");
 const flow_edit = @import("edit.zig");
@@ -51,7 +52,7 @@ fn indexAt(pi: Parent, region: usize, seg: usize, along: f64) usize {
 pub fn segmentCount(pi: Parent, region: usize) usize {
     // A thread's flow has a part on each panel it runs through.
     var n: usize = 0;
-    for (doc.state.solved.items) |pl| for (pl.flows) |f| {
+    for (doc.state.solved) |pl| for (pl.flows) |f| {
         if (f.flow_parent.eql(pi) and f.region == region) n = @max(n, f.segments);
     };
     return n;
@@ -62,7 +63,7 @@ pub fn segmentCount(pi: Parent, region: usize) usize {
 pub fn flowItems(pi: Parent, region: usize) []const layout.place.PlacedItem {
     var list: std.ArrayList(layout.place.PlacedItem) = .empty;
     const a = dvui.currentWindow().arena();
-    for (doc.state.solved.items) |pl| for (pl.items) |it| {
+    for (doc.state.solved) |pl| for (pl.items) |it| {
         if (it.flow_parent.eql(pi) and it.region == region) list.append(a, it) catch {};
     };
     return list.items;
@@ -71,7 +72,7 @@ pub fn flowItems(pi: Parent, region: usize) []const layout.place.PlacedItem {
 /// Segment `t` of the flow of track `region` (the first of its thread), as
 /// the last solve placed it.
 pub fn placedTrack(pi: Parent, region: usize, t: usize) ?layout.place.PlacedTrack {
-    for (doc.state.solved.items) |pl| for (pl.tracks) |tr| {
+    for (doc.state.solved) |pl| for (pl.tracks) |tr| {
         if (tr.flow_parent.eql(pi) and tr.region == region and tr.track == t) return tr;
     };
     return null;
@@ -323,10 +324,10 @@ const Motion = layout.caret.Motion;
 /// Every place the cursor can stop in the flow of track `fr` of panel `fp`
 /// (the first of its thread), in order, from the last solve.
 pub fn flowStops(fp: Parent, fr: usize) []Stop {
-    const key: StopsKey = .{ .fp = fp, .fr = fr, .serial = app.solve_serial, .revision = doc.state.model.revision, .generation = doc.doc_generation };
+    const key: StopsKey = .{ .fp = fp, .fr = fr, .serial = laying.serial, .revision = doc.state.model.revision, .generation = doc.doc_generation };
     if (stops_kept) |k| if (std.meta.eql(k.key, key)) return k.stops;
     const gpa = std.heap.c_allocator;
-    const worked = layout.caret.stops(dvui.currentWindow().arena(), &doc.state.model, doc.state.solved.items, fp, fr) catch return &.{};
+    const worked = layout.caret.stops(dvui.currentWindow().arena(), &doc.state.model, doc.state.solved, fp, fr) catch return &.{};
     const made = gpa.dupe(Stop, worked) catch return worked;
     // The one replaced is freed a frame later: a caller may still hold it.
     const frame = dvui.currentWindow().frame_time_ns;
