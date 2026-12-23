@@ -116,9 +116,6 @@ const canvas_panel_edit = @import("panel_edit.zig");
 const canvas_images = @import("images.zig");
 const canvas_figures = @import("figures.zig");
 
-/// A drag on empty canvas drawing out an area to select (in `state.drag`).
-pub var band_drag = false;
-
 /// The container context `c` is, if it is one.
 pub fn objectOfContext(c: app.Context) ?layout.model.ObjectId {
     const id = switch (c) {

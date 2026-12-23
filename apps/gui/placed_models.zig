@@ -166,19 +166,10 @@ pub fn placeOnCanvas(ri: usize) void {
     app.tell("Placed: drag it or use the arrow keys to move it; 3 shows it in 3D. ");
 }
 
-/// A placed model being dragged: where the drag began and where it stood
-/// then; one undo step for the whole drag.
-pub var drag: ?struct { id: ObjectId, start: geom.Point, at0: geom.Point, key: u64 } = null;
-
-/// The dragged model moved with the pointer, its box snapped onto other
-/// objects' edges and centres, lines and the grid.
-pub fn dragTo(p: geom.Point) void {
-    const d = drag orelse return;
-    const pm = doc.state.model.placedModelPtr(d.id) orelse return;
-    const at0 = current(pm.*);
-    canvas_snap.snap_guide = .{};
-    const sh = canvas_snap.snapMove(at0.bounds(d.at0), p.x - d.start.x, p.y - d.start.y, 0, 2, &.{});
-    _ = app.actM(d.key, .setPlacedModel, .{ d.id, pm.*, geom.Point{ .x = d.at0.x + sh.x, .y = d.at0.y + sh.y }, doc.state.model.nameOf(pm.*) }) catch {};
+/// Placed model `id`'s box, seen from above.
+pub fn boxOf(id: ObjectId) ?geom.Box {
+    const pm = doc.state.model.placedModelPtr(id) orelse return null;
+    return current(pm.*).bounds(doc.state.model.posOf(pm));
 }
 
 /// Moves the chosen placed model the way an arrow points, by the nudge

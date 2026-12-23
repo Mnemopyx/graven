@@ -29,6 +29,7 @@ const canvas_grids = @import("canvas/grids.zig");
 const flow_view = @import("flow/root.zig");
 const figure_props = @import("figure_props.zig");
 const canvas_snap = @import("canvas/snap.zig");
+const canvas_run = @import("canvas/run.zig");
 const canvas_levels = @import("canvas/levels.zig");
 const canvas_layers = @import("canvas/layers.zig");
 
@@ -36,9 +37,9 @@ const canvas_layers = @import("canvas/layers.zig");
 /// DVUI's testing backend and drive its widgets by tag: the model and
 /// history as they stand.
 pub const testing_api = struct {
-    /// A sketch tool's preview or result is still being worked out.
+    /// A tool's preview or result is still being worked out.
     pub fn toolBusy() bool {
-        return doc.sketch_edit != null and sketch_run.busy();
+        return (doc.sketch_edit != null and sketch_run.busy()) or canvas_run.busy();
     }
     pub const Escape = @TypeOf(sketch_run.escape_does);
     /// What escape does part way through a tool.

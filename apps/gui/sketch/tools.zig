@@ -303,7 +303,6 @@ pub var sk_tool: SkTool = .none;
 pub var sk_xf = false;
 
 pub fn skToggleTransform() void {
-    canvas_transform.xf_drag = null;
     sk_xf = !sk_xf;
     if (sk_xf) {
         sk_tool = .none;

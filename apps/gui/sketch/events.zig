@@ -107,9 +107,9 @@ pub fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physica
             dvui.focusWidget(box.data().id, null, e.num);
         },
         .position => onPosition(box, it, me, at_space, q),
-        .press => if (area.contains(me.p)) onPress(e, box, it, me, at_space, q),
-        .motion => if (dvui.captured(box.data().id)) onMotion(e, box, me, at_space),
-        .release => if (dvui.captured(box.data().id)) onRelease(e, box, it, me, at_space, q),
+        .press => if (area.contains(me.p)) onPress(e, box, it, me, q),
+        .motion => if (dvui.captured(box.data().id)) onMotion(e, box, me),
+        .release => if (dvui.captured(box.data().id)) onRelease(e, box, it, me, q),
         else => {},
     }
 }
@@ -204,7 +204,6 @@ fn skCancel(it: SkIt) void {
         // Out of the tool, as far as the setting says.
     } else if (sketch_tools.sk_xf) {
         sketch_tools.sk_xf = false;
-        canvas_transform.xf_drag = null;
     } else if (sketch_ink.sk_ink_tool != .none) {
         sketch_ink.sk_ink_tool = .none;
     } else if (sketch_select.skInside(it.sketch)) |in| {
@@ -242,7 +241,7 @@ fn onPosition(box: *dvui.BoxWidget, it: SkIt, me: dvui.Event.Mouse, at_space: ge
 
 /// A press: a tool's click, a Transform drag, or what the press starts
 /// (a chain, a drag of the kit's, a pan).
-fn onPress(e: *dvui.Event, box: *dvui.BoxWidget, it: SkIt, me: dvui.Event.Mouse, at_space: geom.Point, q: geom.Point) void {
+fn onPress(e: *dvui.Event, box: *dvui.BoxWidget, it: SkIt, me: dvui.Event.Mouse, q: geom.Point) void {
     canvas_tracks.press_px = me.p;
     e.handle(@src(), box.data());
     dvui.captureMouse(box.data(), e.num);
@@ -258,10 +257,7 @@ fn onPress(e: *dvui.Event, box: *dvui.BoxWidget, it: SkIt, me: dvui.Event.Mouse,
         doc.sk_lock = null;
         return;
     }
-    if (sketch_tools.sk_xf and !sk_press_shift and !sk_press_ctrl) if (canvas_transform.xfTarget()) |t| {
-        canvas_transform.xf_drag = .{ .start = at_space, .xf = t.xf, .pivot = t.pivot, .local = t.local, .start_px = me.p };
-        return;
-    };
+    if (sketch_tools.sk_xf and !sk_press_shift and !sk_press_ctrl) if (canvas_transform.xfTarget() != null) return sketch_run.pressTransform(q);
     const target = sketch_pick.skTarget();
     // A second press on a dimension soon after the first: its value opened.
     if (sketch_ink.sk_ink_tool == .none and sketch_select.skDimOnSecondPress(it.sketch, if (target != null and !sk_press_shift and !sk_press_ctrl) target.?.pick else null, sketch_paths.sk_last_area)) return;
@@ -278,12 +274,10 @@ fn onPress(e: *dvui.Event, box: *dvui.BoxWidget, it: SkIt, me: dvui.Event.Mouse,
 }
 
 /// A drag under way.
-fn onMotion(e: *dvui.Event, box: *dvui.BoxWidget, me: dvui.Event.Mouse, at_space: geom.Point) void {
+fn onMotion(e: *dvui.Event, box: *dvui.BoxWidget, me: dvui.Event.Mouse) void {
     canvas_tracks.noteDrag(me.p);
     e.handle(@src(), box.data());
-    if (canvas_transform.xf_drag != null) {
-        canvas_transform.xfDragTo(at_space, me.mod.shift(), me.p);
-    } else if (sketch_run.pressed) {
+    if (sketch_run.pressed) {
         // Followed once a frame (`sketch_run.tick`).
     } else if (sk_pan) |*b| {
         doc.state.view.fit = null;
@@ -299,15 +293,10 @@ fn onMotion(e: *dvui.Event, box: *dvui.BoxWidget, me: dvui.Event.Mouse, at_space
 }
 
 /// Let go: what was held (the kit's), or a pan.
-fn onRelease(e: *dvui.Event, box: *dvui.BoxWidget, it: SkIt, me: dvui.Event.Mouse, at_space: geom.Point, q: geom.Point) void {
+fn onRelease(e: *dvui.Event, box: *dvui.BoxWidget, it: SkIt, me: dvui.Event.Mouse, q: geom.Point) void {
     canvas_tracks.pointer_dragged = false;
     e.handle(@src(), box.data());
-    if (canvas_transform.xf_drag != null) {
-        const clicked = !canvas_transform.xf_drag.?.moved;
-        canvas_transform.xf_drag = null;
-        if (clicked) canvas_transform.xfChoosePivot(at_space);
-        app.refreshProblems();
-    } else if (sketch_run.pressed) {
+    if (sketch_run.pressed) {
         sketch_run.release(q);
     } else if (sk_pan) |b| {
         sk_pan = null;

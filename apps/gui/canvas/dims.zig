@@ -12,6 +12,8 @@ const ConstraintEnd = layout.model.ConstraintEnd;
 const strokefont = geom.strokefont;
 const canvas_pointer = @import("pointer.zig");
 const canvas_select = @import("select.zig");
+const canvas_run = @import("run.zig");
+const tools = @import("graven_tools");
 const app = @import("../main.zig");
 const canvas_tracks = @import("tracks.zig");
 const flow_view = @import("../flow/root.zig");
@@ -136,45 +138,18 @@ pub fn segDistPx(q: dvui.Point.Physical, a: dvui.Point.Physical, b: dvui.Point.P
     return @sqrt(dx * dx + dy * dy);
 }
 
-/// Starts a drag of dimension hit `h`.
-pub fn dimPress(h: canvas_select.EngageHit, at: geom.Point) void {
-    const c = constraintById(h.id) orelse return;
-    const g = dimGeom(c) orelse return;
-    canvas_select.drag_count += 1;
-    doc.dim_drag = .{ .id = h.id, .kind = h.kind, .place = c.place, .pointer0 = at, .g = g, .key = app.mergeKey(.{ "dim", canvas_select.drag_count }) };
-}
-
-/// The dimension follows the pointer: the line sideways; the value along
-/// the line, and the line with it.
-pub fn dimMotion(at: geom.Point) void {
-    const d = &(doc.dim_drag orelse return);
-    const dx = at.x - d.pointer0.x;
-    const dy = at.y - d.pointer0.y;
-    if (!d.moved and @sqrt(dx * dx + dy * dy) * doc.state.view.ppm < 3) return;
-    d.moved = true;
-    // The line through the pointer; the value, taken, at it along the line.
-    const place = cdim.withinReach(d.g.ms, if (d.kind == .dim_value) cdim.textAt(d.g.ms, d.place, at) else cdim.offsetThrough(d.g.ms, d.place, at), dimReach());
-    _ = app.actM(d.key, .setConstraintPlace, .{ d.id, place }) catch {};
-}
-
 /// How far a dimension may be dragged from what it measures, mm: 12 mm,
 /// or 90 points on screen when zoomed far out.
 pub fn dimReach() f64 {
     return @max(12.0, 90.0 * @as(f64, dvui.windowNaturalScale()) / @as(f64, doc.state.view.ppm));
 }
 
-/// The drag ends; one that did not move picks the constraint. Whether
-/// there was one.
-pub fn dimRelease() bool {
-    const d = doc.dim_drag orelse return false;
-    doc.dim_drag = null;
-    if (!d.moved) {
-        doc.picked_constraint = d.id;
-        doc.selection.clearRetainingCapacity();
-        doc.track_cursor = null;
-        app.tell("Constraint picked: drag its line or value to place it; Delete removes it. ");
-    }
-    return true;
+/// A click on a dimension: its constraint picked.
+pub fn pickConstraint(id: layout.model.ObjectId) void {
+    doc.picked_constraint = id;
+    doc.selection.clearRetainingCapacity();
+    doc.track_cursor = null;
+    app.tell("Constraint picked: drag its line or value to place it; Delete removes it. ");
 }
 
 /// The picked constraint, in the properties: what it holds, its value,
@@ -339,7 +314,7 @@ pub fn drawConstraintsLayer(area: dvui.Rect.Physical, space: usize) void {
         const parent = constrain.constraintParent(m, c.*) orelse continue;
         if (constrain.spaceOf(m, parent) != space) continue;
         const off = constrain.frameOffset(m, parent);
-        const hot = (doc.picked_constraint != null and doc.picked_constraint.? == c.id) or (if (canvas_select.engageTarget()) |h| canvas_select.isDimKind(h.kind) and h.id == c.id else false) or (doc.dim_drag != null and doc.dim_drag.?.id == c.id);
+        const hot = (doc.picked_constraint != null and doc.picked_constraint.? == c.id) or (if (canvas_select.engageTarget()) |h| canvas_select.isDimKind(h.kind) and h.id == c.id else false) or canvas_run.holdsDimension(c.id);
         const lit = if (canvas_select.constraintIssue(c.id) != null) app.colors.overflow else if (hot) app.colors.select else app.colors.guide;
         // A reference dimension: quieter, it only reports.
         const colour = if (c.driving or hot) lit else lit.opacity(0.6);
@@ -401,7 +376,7 @@ pub fn drawConstraintMarks(area: dvui.Rect.Physical) void {
     drawLayFlash(area);
     // While constraining: the first pick, and what is under the pointer.
     if (doc.state.tool == .constrain) {
-        if (doc.constrain_first) |f| strokeFeature(area, f, app.colors.guide, 3);
+        if (canvas_run.firstFeature()) |f| strokeFeature(area, f, app.colors.guide, 3);
         if (doc.constrain_hover) |h| strokeFeature(area, h, app.colors.select, 2.5);
     }
 }
@@ -623,33 +598,6 @@ pub fn pathRegion() ?struct { parent: Parent, region: usize } {
     };
 }
 
-/// A path point (u from the region's origin) on the canvas, mm: at the
-/// start of a row, half a row in (the middle of its thickness).
-pub fn pathToMm(pi: Parent, ri: usize, along: f64, across: f64) geom.Point {
-    const o = app.parentOrigin(pi);
-    const r = doc.state.model.regionsIn(pi)[ri];
-    var q: geom.Point = if (r.major() == .row)
-        .{ .x = doc.state.model.posOf(r).x + along * r.pitchMm(), .y = doc.state.model.posOf(r).y - (across + 0.5) * r.pitchMm() }
-    else
-        .{ .x = doc.state.model.posOf(r).x + (across + 0.5) * r.pitchMm(), .y = doc.state.model.posOf(r).y - along * r.pitchMm() };
-    // A turned track's: mapped as its content is.
-    if (r.matrix(doc.state.model.posOf(r))) |mx| q = mx.apply(q);
-    return .{ .x = o.x + q.x, .y = o.y + q.y };
-}
-
-fn pathFromMm(pi: Parent, ri: usize, p: geom.Point) struct { along: f64, across: f64 } {
-    const o = app.parentOrigin(pi);
-    const r = doc.state.model.regionsIn(pi)[ri];
-    var q: geom.Point = .{ .x = p.x - o.x, .y = p.y - o.y };
-    if (r.matrix(doc.state.model.posOf(r))) |mx| if (mx.inverse()) |inv| {
-        q = inv.apply(q);
-    };
-    return if (r.major() == .row)
-        .{ .along = (q.x - doc.state.model.posOf(r).x) / r.pitchMm(), .across = (doc.state.model.posOf(r).y - q.y) / r.pitchMm() - 0.5 }
-    else
-        .{ .along = (doc.state.model.posOf(r).y - q.y) / r.pitchMm(), .across = (q.x - doc.state.model.posOf(r).x) / r.pitchMm() - 0.5 };
-}
-
 /// How far across the path is drawn: its soft area, its last point, or
 /// its last row, whichever is furthest.
 fn pathReach(pi: Parent, ri: usize) f64 {
@@ -668,45 +616,36 @@ pub fn pathHit(at: geom.Point) ?struct { id: ?layout.model.ObjectId, across: f64
     const r = doc.state.model.regionsIn(t.parent)[t.region];
     const tol = 7 / doc.state.view.ppm;
     for (r.path.items) |cp| {
-        const q = pathToMm(t.parent, t.region, cp.along, cp.across);
+        const q = tools.canvas.path.toCanvas(&doc.state.model, t.parent, t.region, .{ .along = cp.along, .across = cp.across });
         if (@abs(q.x - at.x) <= tol and @abs(q.y - at.y) <= tol) return .{ .id = cp.id, .across = cp.across };
     }
-    const u = pathFromMm(t.parent, t.region, at);
+    const u = tools.canvas.path.fromCanvas(&doc.state.model, t.parent, t.region, at);
     if (u.across < -0.5 or u.across > pathReach(t.parent, t.region)) return null;
     const across = @max(0, u.across);
     if (@abs(u.along - r.pathAt(across)) * r.pitchMm() > tol) return null;
     return .{ .id = null, .across = across };
 }
 
-pub fn finishPathDrag() void {
-    const pd = doc.path_drag orelse return;
-    doc.path_drag = null;
-    const moved = @abs(pd.at.x - pd.start.x) + @abs(pd.at.y - pd.start.y);
-    if (moved * doc.state.view.ppm < 3) {
-        // A click: select the point, or add one where the path is.
-        if (pd.id) |id| {
-            doc.path_selected = id;
-            app.tell("Control point: drag it to bend the path; Delete removes it. ");
-            return;
-        }
-        const r = doc.state.model.regionsIn(pd.parent)[pd.region];
-        doc.path_selected = app.act(.addControlPoint, .{ pd.parent, pd.region, r.pathAt(pd.from_across), pd.from_across }) catch null;
-        app.tell("A control point: drag it to bend the path. ");
+/// A press at `at` on the shown path takes hold of it. Whether it did.
+pub fn pathPress(at: geom.Point, px: dvui.Point.Physical) bool {
+    const hit = pathHit(at) orelse return false;
+    const t = pathRegion().?;
+    return canvas_run.hold(.{ .path = .{ .parent = t.parent, .region = t.region, .point = hit.id orelse .none, .across = hit.across } }, at, px, .empty);
+}
+
+/// A click on a track's path: its point there chosen, or one added.
+pub fn clickPath(parent: Parent, region: usize, point: layout.model.ObjectId, across: f64) void {
+    if (point != .none) {
+        doc.path_selected = point;
+        app.tell("Control point: drag it to bend the path; Delete removes it. ");
         return;
     }
-    const u = pathFromMm(pd.parent, pd.region, pd.at);
-    const across = @max(0, u.across);
-    if (pd.id) |id| {
-        app.act(.moveControlPoint, .{ id, u.along, across }) catch {};
-        doc.path_selected = id;
-    } else {
-        doc.path_selected = app.act(.bendPath, .{ pd.parent, pd.region, pd.from_across, u.along, across }) catch null;
-    }
-    doc.state.status = "";
+    const r = doc.state.model.regionsIn(parent)[region];
+    doc.path_selected = app.act(.addControlPoint, .{ parent, region, r.pathAt(across), across }) catch null;
+    app.tell("A control point: drag it to bend the path. ");
 }
 
 /// The context track's path, its control points (the selected one lit)
-/// and, while one is dragged, where it goes.
 pub fn drawTrackPath(area: dvui.Rect.Physical) void {
     if (canvas_tracks.quietText()) return;
     const t = pathRegion() orelse {
@@ -722,23 +661,16 @@ pub fn drawTrackPath(area: dvui.Rect.Physical) void {
     const steps: usize = @intFromFloat(@min(2000, @ceil(reach * 8)));
     for (0..steps + 1) |k| {
         const across = reach * @as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(@max(1, steps)));
-        pts.append(a, doc.state.view.toPx(area, pathToMm(t.parent, t.region, r.pathAt(across), across))) catch return;
+        pts.append(a, doc.state.view.toPx(area, tools.canvas.path.toCanvas(&doc.state.model, t.parent, t.region, .{ .along = r.pathAt(across), .across = across }))) catch return;
     }
     const ink: dvui.ColorOrGradient = .{ .color = app.colors.guide.opacity(0.85) };
     if (pts.items.len >= 2) dvui.Path.stroke(.{ .points = pts.items }, .{ .thickness = 1.5 * px, .color = ink });
     for (r.path.items) |cp| {
-        const dragged = if (doc.path_drag) |pd| pd.id != null and pd.id.? == cp.id else false;
-        const at = if (dragged) doc.path_drag.?.at else pathToMm(t.parent, t.region, cp.along, cp.across);
+        const at = tools.canvas.path.toCanvas(&doc.state.model, t.parent, t.region, .{ .along = cp.along, .across = cp.across });
         const q = doc.state.view.toPx(area, at);
         const s: f32 = 4 * px;
         const box: dvui.Rect.Physical = .{ .x = q.x - s, .y = q.y - s, .w = 2 * s, .h = 2 * s };
         const lit = doc.path_selected != null and doc.path_selected.? == cp.id;
         box.fill(.square, .{ .color = .{ .color = if (lit) app.colors.select else app.colors.guide } });
     }
-    if (doc.path_drag) |pd| if (pd.id == null) {
-        const q = doc.state.view.toPx(area, pd.at);
-        const s: f32 = 4 * px;
-        const box: dvui.Rect.Physical = .{ .x = q.x - s, .y = q.y - s, .w = 2 * s, .h = 2 * s };
-        box.fill(.square, .{ .color = .{ .color = app.colors.select } });
-    };
 }

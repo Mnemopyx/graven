@@ -12,6 +12,8 @@ const ConstraintEnd = layout.model.ConstraintEnd;
 const Feature = layout.model.Feature;
 const strokefont = geom.strokefont;
 const canvas_dims = @import("dims.zig");
+const canvas_run = @import("run.zig");
+const tools = @import("graven_tools");
 const canvas_grids = @import("grids.zig");
 const canvas_pointer = @import("pointer.zig");
 const app = @import("../main.zig");
@@ -141,7 +143,7 @@ pub fn featureHit(at: geom.Point) ?FeatureHit {
             };
         }
     }.of;
-    const first = doc.constrain_first;
+    const first = canvas_run.firstFeature();
     const first_parent: ?constrain.Parent = if (first) |f| f.parent else null;
     // The parent panel, if the first pick's parent is one: its features
     // are offered as the parent's, not as a peer's.
@@ -231,23 +233,6 @@ pub fn trackUnder(at: geom.Point) ?struct { parent: Parent, region: usize } {
         for (doc.state.model.regionsIn(pi), 0..) |r, k| if (canvas_pick.contains(sheet_view.onSheet(pi, r.bounds(doc.state.model.posOf(r))), at)) return .{ .parent = pi, .region = k };
     }
     return null;
-}
-
-/// A click with the Join tool: the track clicked goes on after the one
-/// joining.
-pub fn joinClick(at: geom.Point) void {
-    const from = doc.join_from orelse return;
-    doc.state.tool = .select;
-    doc.join_from = null;
-    const to = trackUnder(at) orelse {
-        app.tell("No track there: nothing joined. ");
-        return;
-    };
-    app.act(.threadTracks, .{ from.parent, from.region, to.parent, to.region }) catch {
-        app.tell("Not joined: a flow joins tracks running the same way, and the track joined must start its own flow. ");
-        return;
-    };
-    app.tell("Joined: the flow goes on into it. ");
 }
 
 /// Direction `angle` as map `mx` turns it.
@@ -345,7 +330,7 @@ pub fn onSheetPoint(pi: Parent, p: geom.Point) geom.Point {
 // they bind stays and what keeps to the moved follows.
 
 /// A drag on a resize handle of the lone selected container.
-pub const Edges = struct { left: bool = false, right: bool = false, bottom: bool = false, top: bool = false };
+pub const Edges = tools.canvas.Edges;
 
 pub const Handle = struct { at: geom.Point, edges: Edges };
 
@@ -569,95 +554,21 @@ pub fn resizeHandles(buf: []Handle) usize {
 }
 
 /// A press with the select tool: on a resize handle, or on a selected
-/// container's box. Whether it was.
-pub fn selectionPress(at: geom.Point) bool {
+/// container's box, taken hold of. Whether it was.
+pub fn selectionPress(at: geom.Point, px: dvui.Point.Physical) bool {
     if (doc.selection.items.len == 0) return false;
-    drag_count += 1;
     var hb: [8]Handle = undefined;
     const tol = 6 / doc.state.view.ppm;
     for (hb[0..resizeHandles(&hb)]) |h| {
         if (@abs(h.at.x - at.x) > tol or @abs(h.at.y - at.y) > tol) continue;
         const id = doc.selection.items[0];
-        doc.resize_drag = .{ .id = id, .edges = h.edges, .start = at, .box = constrain.boxOf(&doc.state.model, id) orelse return false, .key = app.mergeKey(.{ "resize", drag_count }) };
-        return true;
+        return canvas_run.hold(.{ .edges = .{ .id = id, .edges = h.edges } }, at, px, containerBox(id) orelse return false);
     }
     const on = for (doc.selection.items) |id| {
         const b = containerBox(id) orelse continue;
         if (canvas_pick.contains(b, at)) break true;
     } else false;
-    if (!on) return false;
-    const ids = doc.state.gpa.dupe(layout.model.ObjectId, doc.selection.items) catch return false;
-    const boxes = doc.state.gpa.alloc(geom.Box, ids.len) catch {
-        doc.state.gpa.free(ids);
-        return false;
-    };
-    for (ids, boxes) |id, *b| b.* = constrain.boxOf(&doc.state.model, id) orelse .empty;
-    doc.sel_press = .{ .start = at, .moved = false, .key = app.mergeKey(.{ "selmove", drag_count }), .ids = ids, .boxes = boxes };
-    return true;
-}
-
-pub fn selectionDrag(at: geom.Point) void {
-    if (doc.resize_drag) |r| {
-        const dx = at.x - r.start.x;
-        const dy = at.y - r.start.y;
-        var b = r.box;
-        const min = 1.0;
-        if (r.edges.left) b.x0 = @min(b.x0 + dx, b.x1 - min);
-        if (r.edges.right) b.x1 = @max(b.x1 + dx, b.x0 + min);
-        if (r.edges.bottom) b.y0 = @min(b.y0 + dy, b.y1 - min);
-        if (r.edges.top) b.y1 = @max(b.y1 + dy, b.y0 + min);
-        // The edges it moves on the grid (the canvas's, so in the frame's
-        // offset).
-        // And onto other objects' edges and centres, lines, the grid.
-        canvas_snap.snap_guide = .{};
-        if (constrain.parentOf(&doc.state.model, r.id)) |parent| {
-            const off = constrain.frameOffset(&doc.state.model, parent);
-            const mv = &[_]layout.model.ObjectId{r.id};
-            const sx: [2]f64 = .{ b.y0 + off.y, b.y1 + off.y };
-            const sy: [2]f64 = .{ b.x0 + off.x, b.x1 + off.x };
-            if (r.edges.left) b.x0 = @min(canvas_snap.snapEdge(b.x0 + off.x, false, sx, mv) - off.x, b.x1 - min);
-            if (r.edges.right) b.x1 = @max(canvas_snap.snapEdge(b.x1 + off.x, false, sx, mv) - off.x, b.x0 + min);
-            if (r.edges.bottom) b.y0 = @min(canvas_snap.snapEdge(b.y0 + off.y, true, sy, mv) - off.y, b.y1 - min);
-            if (r.edges.top) b.y1 = @max(canvas_snap.snapEdge(b.y1 + off.y, true, sy, mv) - off.y, b.y0 + min);
-        }
-        if (canvas_figures.figureProportions(r.id)) |pr| b = canvas_figures.keepFigureProportions(pr, r.box, b, r.edges);
-        _ = app.actM(r.key, .placeObjects, .{ &[_]layout.model.ObjectId{r.id}, &[_]geom.Box{b} }) catch {};
-        return;
-    }
-    if (doc.sel_press == null) return;
-    const sp = &doc.sel_press.?;
-    const dx = at.x - sp.start.x;
-    const dy = at.y - sp.start.y;
-    // A few pixels before it is a drag, not a click.
-    if (!sp.moved and @sqrt(dx * dx + dy * dy) * doc.state.view.ppm < 4) return;
-    sp.moved = true;
-    // Their box together snapped: its edges or centre onto another
-    // object's or a line, else its top-left on the grid; all move alike.
-    var mx = dx;
-    var my = dy;
-    canvas_snap.snap_guide = .{};
-    var all = geom.Box.empty;
-    for (sp.ids, sp.boxes) |id, b| if (constrain.parentOf(&doc.state.model, id)) |parent| {
-        all = all.join(offsetBox(b, constrain.frameOffset(&doc.state.model, parent)));
-    };
-    if (!all.isEmpty()) {
-        const sh = canvas_snap.snapMove(all, dx, dy, 0, 2, sp.ids);
-        mx = sh.x;
-        my = sh.y;
-    }
-    const a = dvui.currentWindow().arena();
-    const boxes = a.alloc(geom.Box, sp.boxes.len) catch return;
-    for (sp.boxes, boxes) |b, *o| o.* = .{ .x0 = b.x0 + mx, .x1 = b.x1 + mx, .y0 = b.y0 + my, .y1 = b.y1 + my };
-    _ = app.actM(sp.key, .placeObjects, .{ sp.ids, boxes }) catch {};
-}
-
-pub fn selectionDragEnd() void {
-    doc.resize_drag = null;
-    if (doc.sel_press) |sp| {
-        doc.state.gpa.free(sp.ids);
-        doc.state.gpa.free(sp.boxes);
-    }
-    doc.sel_press = null;
+    return on and canvas_run.holdChosen(at, px);
 }
 
 /// What the pointer shows over the selection: a system cursor (resize
@@ -669,8 +580,11 @@ pub var pointer_mark: ?struct { mark: PointerMark, p: dvui.Point.Physical } = nu
 
 pub fn selectionPointer(at: geom.Point) ?PointerMark {
     if (doc.selection.items.len == 0) return null;
-    if (doc.resize_drag) |r| return .{ .cursor = edgesCursor(r.edges) };
-    if (doc.sel_press) |sp| if (sp.moved) return .grabbing;
+    if (canvas_run.held()) |h| if (canvas_run.dragging()) return switch (h.on) {
+        .edges => |x| if (canvas_run.engaged == null) .{ .cursor = edgesCursor(x.edges) } else null,
+        .chosen => .grabbing,
+        else => null,
+    };
     var hb: [8]Handle = undefined;
     const tol = 6 / doc.state.view.ppm;
     for (hb[0..resizeHandles(&hb)]) |h| {
@@ -976,101 +890,25 @@ fn warpPointerTo(p: geom.Point) void {
 }
 
 /// A press with the select tool at canvas point `at` on an engagement
-/// point: a drag from it starts. Whether it was on one (one held by a
+/// point: it is taken hold of. Whether it was on one (one held by a
 /// constraint takes the press and says so).
-pub fn engagePress(at: geom.Point) bool {
+pub fn engagePress(at: geom.Point, px: dvui.Point.Physical) bool {
     const h = engageTarget() orelse return false;
-    if (isDimKind(h.kind)) {
-        canvas_dims.dimPress(h, at);
-        return true;
-    }
     if (!engageFree(h)) {
         app.tell(engageText(h));
         return true;
     }
-    const parent = constrain.parentOf(&doc.state.model, h.id);
-    const offset = if (parent) |pr| constrain.frameOffset(&doc.state.model, pr) else geom.Point{ .x = 0, .y = 0 };
-    const box = if (doc.state.model.group(h.id) != null) (containerBox(h.id) orelse return false) else (constrain.boxOf(&doc.state.model, h.id) orelse return false);
-    drag_count += 1;
-    doc.engage_drag = .{ .hit = h, .box = box, .offset = offset, .pointer0 = at, .key = app.mergeKey(.{ "engage", drag_count }), .now = h.at };
+    const fr = engageFreedom(h);
+    const on: tools.canvas.On = if (isDimKind(h.kind))
+        .{ .dimension = .{ .id = h.id, .value = h.kind == .dim_value } }
+    else if (engageMoves(h.kind))
+        .{ .object = .{ .id = h.id, .x = fr.x, .y = fr.y } }
+    else
+        .{ .edges = .{ .id = h.id, .edges = fr.edges } };
+    const box = if (isDimKind(h.kind)) geom.Box.empty else containerBox(h.id) orelse return false;
+    if (!canvas_run.hold(on, at, px, box)) return false;
+    canvas_run.engaged = h;
     return true;
-}
-
-/// The drag goes on: the engaged point follows the pointer's motion from
-/// where it was taken; its container moves or resizes to put it there.
-pub fn engageMotion(at: geom.Point) void {
-    const d = &(doc.engage_drag orelse return);
-    const dx = at.x - d.pointer0.x;
-    const dy = at.y - d.pointer0.y;
-    if (!d.moved and @sqrt(dx * dx + dy * dy) * doc.state.view.ppm < 3) return;
-    d.moved = true;
-    // The point goes only where it may: a held axis keeps it in place.
-    const fr0 = engageFreedom(d.hit);
-    const free_x = if (engageMoves(d.hit.kind)) fr0.x else (fr0.edges.left or fr0.edges.right);
-    const free_y = if (engageMoves(d.hit.kind)) fr0.y else (fr0.edges.bottom or fr0.edges.top);
-    const mv = &[_]layout.model.ObjectId{d.hit.id};
-    const raw: geom.Point = .{ .x = d.hit.at.x + (if (free_x) dx else 0), .y = d.hit.at.y + (if (free_y) dy else 0) };
-    // A move snaps its whole box (edges and centre onto other objects'
-    // and lines), else the point on the grid; a resize snaps the point.
-    var p = raw;
-    if (engageMoves(d.hit.kind)) {
-        const sn = canvas_snap.dragSnapper(mv);
-        const tol = canvas_snap.snapTol();
-        const b0: geom.Box = .{ .x0 = d.box.x0 + d.offset.x, .x1 = d.box.x1 + d.offset.x, .y0 = d.box.y0 + d.offset.y, .y1 = d.box.y1 + d.offset.y };
-        const sx = raw.x - d.hit.at.x;
-        const sy = raw.y - d.hit.at.y;
-        const m: geom.Box = .{ .x0 = b0.x0 + sx, .x1 = b0.x1 + sx, .y0 = b0.y0 + sy, .y1 = b0.y1 + sy };
-        canvas_snap.snap_guide = .{};
-        if (free_x) if (sn.axis(false, &.{ m.x0, (m.x0 + m.x1) / 2, m.x1 }, .{ m.y0, m.y1 }, tol) orelse sn.gridAxis(raw.x)) |h| {
-            p.x += h.shift;
-            canvas_snap.snap_guide.x = h.guide;
-        };
-        if (free_y) if (sn.axis(true, &.{ m.y0, (m.y0 + m.y1) / 2, m.y1 }, .{ m.x0, m.x1 }, tol) orelse sn.gridAxis(raw.y)) |h| {
-            p.y += h.shift;
-            canvas_snap.snap_guide.y = h.guide;
-        };
-    } else p = canvas_snap.snapPointOf(raw, free_x, free_y, mv);
-    d.now = p;
-    // The point in the container's parent's frame.
-    const q: geom.Point = .{ .x = p.x - d.offset.x, .y = p.y - d.offset.y };
-    const h0: geom.Point = .{ .x = d.hit.at.x - d.offset.x, .y = d.hit.at.y - d.offset.y };
-    var b = d.box;
-    const fr = engageFreedom(d.hit);
-    if (engageMoves(d.hit.kind)) {
-        // Along the free axes only: a held one stays where it is.
-        const mx = if (fr.x) q.x - h0.x else 0;
-        const my = if (fr.y) q.y - h0.y else 0;
-        b = .{ .x0 = b.x0 + mx, .x1 = b.x1 + mx, .y0 = b.y0 + my, .y1 = b.y1 + my };
-        if (doc.state.model.group(d.hit.id) != null) {
-            app.actM(app.mergeKey(.{ "moveGroupKey", d.key }), .moveGroup, .{ d.hit.id, b.x0 - groupBox0(d).x0, b.y0 - groupBox0(d).y0 }) catch {};
-            return;
-        }
-    } else {
-        const min = 1.0;
-        // Edges go exactly where the point is (a midpoint moves its one
-        // edge; an edge's point moves it across).
-        // Only the edges its constraints leave free.
-        if (fr.edges.left) b.x0 = @min(q.x, b.x1 - min);
-        if (fr.edges.right) b.x1 = @max(q.x, b.x0 + min);
-        if (fr.edges.bottom) b.y0 = @min(q.y, b.y1 - min);
-        if (fr.edges.top) b.y1 = @max(q.y, b.y0 + min);
-        // A placed figure keeps its proportions.
-        if (canvas_figures.figureProportions(d.hit.id)) |pr| b = canvas_figures.keepFigureProportions(pr, d.box, b, fr.edges);
-    }
-    _ = app.actM(d.key, .placeObjects, .{ &[_]layout.model.ObjectId{d.hit.id}, &[_]geom.Box{b} }) catch {};
-}
-
-/// A group's box as it is now (it moves by steps, from where it was).
-fn groupBox0(d: anytype) geom.Box {
-    return containerBox(d.hit.id) orelse d.box;
-}
-
-/// The drag ends; a press that did not move was a click.
-pub fn engageRelease() bool {
-    const d = doc.engage_drag orelse return false;
-    doc.engage_drag = null;
-    doc.engage_lock = null;
-    return d.moved;
 }
 
 /// What engaging draws: the hovered point (a ring; an edge, thickened) and
@@ -1080,7 +918,7 @@ pub fn drawEngagement(area: dvui.Rect.Physical) void {
     if (!engaging()) return;
     // The model changed under them (an undo, a redo, an edit): the points
     // as they are now, and a lock on one no longer there lets go.
-    if (doc.engage_drag == null and doc.state.model.revision != doc.engage_rev) {
+    if (!canvas_run.holding() and doc.state.model.revision != doc.engage_rev) {
         if (doc.engage_at) |at| findEngagements(area, at) else engage_n = 0;
         doc.engage_rev = doc.state.model.revision;
         if (doc.engage_lock) |l| {
@@ -1091,24 +929,26 @@ pub fn drawEngagement(area: dvui.Rect.Physical) void {
         }
     }
     const ns = dvui.windowNaturalScale();
-    if (doc.engage_drag) |d| {
-        if (!d.moved) return;
-        const q = doc.state.view.toPx(area, d.now);
+    if (canvas_run.engaged) |h| {
+        if (!canvas_run.dragging()) return;
+        if (isDimKind(h.kind)) {
+            const c = canvas_dims.constraintById(h.id) orelse return;
+            const g = canvas_dims.dimGeom(c) orelse return;
+            const p = doc.state.view.toPx(area, g.d.text_at);
+            canvas_pointer.annunciate(area, .{ .x = p.x, .y = p.y + 30 * ns }, engageText(h));
+            return;
+        }
+        // The point held stands in for the pointer.
+        const by = canvas_run.goneBy();
+        const q = doc.state.view.toPx(area, .{ .x = h.at.x + by.x, .y = h.at.y + by.y });
         if (!canvas_pointer.sparkCursor(q, false)) {
             canvas_pointer.scintillate(q, 8 * ns);
             dvui.cursorSet(.hidden);
         }
-        canvas_pointer.annunciate(area, q, engageText(d.hit));
+        canvas_pointer.annunciate(area, q, engageText(h));
         return;
     }
-    if (doc.dim_drag) |d| {
-        if (d.moved) if (canvas_dims.constraintById(d.id)) |c| if (canvas_dims.dimGeom(c)) |g| canvas_pointer.annunciate(area, (struct {
-            fn below(q: dvui.Point.Physical) dvui.Point.Physical {
-                return .{ .x = q.x, .y = q.y + 30 * dvui.windowNaturalScale() };
-            }
-        }).below(doc.state.view.toPx(area, g.d.text_at)), engageText(.{ .id = d.id, .kind = d.kind, .edges = .{}, .at = g.d.text_at, .d = 0 }));
-        return;
-    }
+    if (canvas_run.holding()) return;
     const h = engageTarget() orelse return;
     if (isDimKind(h.kind)) {
         // The dimension draws itself highlighted (drawConstraintMarks).

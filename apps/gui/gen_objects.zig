@@ -34,24 +34,10 @@ pub fn generatedAt(p: geom.Point) ?ObjectId {
     return null;
 }
 
-/// A generated object being dragged: where the drag began and where the
-/// object stood then; one undo step for the whole drag.
-pub var gen_drag: ?struct { id: ObjectId, start: geom.Point, at0: geom.Point, key: u64 } = null;
-
-/// The dragged generated object moved with the pointer, its box snapped
-/// onto other objects' edges and centres, lines and the grid.
-pub fn genDragTo(p: geom.Point) void {
-    const d = gen_drag orelse return;
-    const g = doc.state.model.generatedPtr(d.id) orelse return;
-    const gc = genCache(g.*) orelse return;
-    var dx = p.x - d.start.x;
-    var dy = p.y - d.start.y;
-    canvas_snap.snap_guide = .{};
-    const b0: geom.Box = .{ .x0 = d.at0.x + gc.box.x0, .y0 = d.at0.y + gc.box.y0, .x1 = d.at0.x + gc.box.x1, .y1 = d.at0.y + gc.box.y1 };
-    const sh = canvas_snap.snapMove(b0, dx, dy, 0, 2, &.{});
-    dx = sh.x;
-    dy = sh.y;
-    _ = app.actM(d.key, .moveGenerated, .{ d.id, geom.Point{ .x = d.at0.x + dx, .y = d.at0.y + dy } }) catch {};
+/// Generated object `id`'s box, seen from above.
+pub fn boxOf(id: ObjectId) ?geom.Box {
+    const g = doc.state.model.generatedPtr(id) orelse return null;
+    return genBox(g.*, genCache(g.*) orelse return null);
 }
 
 /// What Properties last loaded into the extension's parameters: the

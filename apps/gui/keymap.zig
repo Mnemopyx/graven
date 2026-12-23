@@ -321,7 +321,6 @@ pub const action_defs = [_]A{
     .{ .name = "level.up" },
     .{ .name = "level.down" },
     .{ .name = "canvas.tool.cancel" },
-    .{ .name = "canvas.tool.finish" },
 
     // Locks onto the nearest engagement point, then the next (1: back).
     .{ .name = "canvas.engage.lock", .repeat = true, .param = .int },
@@ -754,7 +753,7 @@ pub const binds = [_]B{
     .{ .mode = "canvas", .chord = "page_down", .action = "views.page-next", .arg = 0 },
     .{ .mode = "canvas", .chord = "home", .action = "views.page-prev", .arg = 1 },
     .{ .mode = "canvas", .chord = "end", .action = "views.page-next", .arg = 1 },
-} ++ enters("canvas", "canvas.tool.finish") ++ arrows("canvas.selection", "canvas.selection.nudge") ++ shiftArrows("canvas.selection", "canvas.selection.nudge-far") ++ [_]B{
+} ++ arrows("canvas.selection", "canvas.selection.nudge") ++ shiftArrows("canvas.selection", "canvas.selection.nudge-far") ++ [_]B{
     .{ .mode = "canvas.engage", .chord = "tab", .action = "canvas.engage.lock", .arg = 0 },
     .{ .mode = "canvas.engage", .chord = "shift+tab", .action = "canvas.engage.lock", .arg = 1 },
     .{ .mode = "canvas.engage", .chord = "escape", .action = "canvas.engage.release" },

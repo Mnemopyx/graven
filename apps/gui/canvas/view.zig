@@ -74,6 +74,7 @@ const canvas_dims = @import("dims.zig");
 const canvas_grids = @import("grids.zig");
 const canvas_pointer = @import("pointer.zig");
 const canvas_select = @import("select.zig");
+const canvas_run = @import("run.zig");
 const canvas_tracks = @import("tracks.zig");
 const flow_view = @import("../flow/root.zig");
 const sketch_session = @import("../sketch/session.zig");
@@ -269,37 +270,28 @@ fn canvas(active: bool, view: u8) void {
     canvas_groups.drawPicked(area);
     canvas_pointer.drawSelection(area);
     canvas_tracks.drawSegmentPicks(area);
-    canvas_shapes.drawPolygonDraft(area);
     canvas_dims.drawTrackPath(area);
     canvas_dims.drawConstraintMarks(area);
     canvas_pointer.drawPointerMark();
-    canvas_tracks.drawConstructionPreview(area);
     canvas_tracks.drawHover(area);
     canvas_select.drawEngagement(area);
     canvas_snap.drawSnapGuides(area);
     canvas_transform.drawPivot(area);
     canvas_pointer.drawPointer(area);
 
-    // Tracks being drawn out: the region they snap to, divided into them,
-    // and their count and length.
-    if (doc.state.drag) |d| if (doc.state.tool == .add_tracks) {
-        if (canvas_arrays.planTracks(d.start, d.at)) |plan| canvas_arrays.drawTrackPlan(area, plan);
-    } else if (doc.state.tool == .add_array) {
-        if (app.array_tool.polar) canvas_arrays.drawPolarPlan(area, d.start, d.at) else canvas_arrays.drawArrayPlan(area, canvas_snap.dragBox(d.start, d.at));
-    } else if (doc.state.tool == .insert_figure) {
-        canvas_figures.drawInsertPreview(area, d.start, d.at);
-    } else {
-        const r = doc.state.view.rect(area, canvas_snap.dragBox(d.start, d.at));
+    // What the tool in use would make is in the document shown
+    // (`canvas_run`); what is not of the document: how many tracks and how
+    // long, the area chosen, and the points given.
+    if (canvas_run.plan()) |p| canvas_arrays.drawTrackPlan(area, p);
+    if (canvas_run.boxed()) |b| {
+        const r = doc.state.view.rect(area, b);
         r.fill(.square, .{ .color = .{ .color = app.colors.select.opacity(0.12) } });
         r.stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = app.colors.select } });
-    };
-    if (doc.state.tool == .add_panel and doc.state.model.panels.items.len == 0 and doc.state.drag == null) {
-        dvui.labelNoFmt(@src(), "Drag out the new panel on the sheet. Esc cancels.", .{}, .{
-            .gravity_x = 0.5,
-            .gravity_y = 0.05,
-            .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.6) },
-        });
     }
+    if (!canvas_run.holding()) for (canvas_run.given()) |g| switch (g.on) {
+        .nothing, .panel => construction_style.point(doc.state.view.toPx(area, g.at), app.colors.construction, 3.5),
+        else => {},
+    };
 }
 
 /// The surface and the document's own drawing, as the view shows it: the
@@ -384,8 +376,7 @@ pub fn drawSpacePanels(area: dvui.Rect.Physical, space: ?usize, layer: ?layout.m
             .panel => |c| c == pi,
             else => false,
         };
-        // While dragged, compliance is shown live for the preview position.
-        const off = if (doc.state.moving != null and doc.state.moving.?.panel == pi) !doc.state.model.compliantAt(pi, app.panelOrigin(pi)) else canvas_panels.panelIssue(pi) != null;
+        const off = canvas_panels.panelIssue(pi) != null;
         // A panel past the sheet's edge is outlined in the warning colour;
         // a shape not promoted (a container only), as construction is.
         const promoted = doc.state.model.panels.items[pi].promoted;

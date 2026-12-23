@@ -32,14 +32,6 @@ const canvas_figures = @import("canvas/figures.zig");
 /// The figure Insert figure places (its id), chosen in the Browser.
 pub var insert_figure: layout.model.ObjectId = .none;
 
-/// Join: the track a click on another track threads on into.
-pub var join_from: ?struct { parent: Parent, region: usize } = null;
-
-/// A polygon's corners so far, on panel `polygon_panel`, worksheet mm.
-pub var polygon_pts: std.ArrayList(geom.Point) = .empty;
-
-pub var polygon_panel: usize = 0;
-
 pub var state: app.State = undefined;
 
 // The document ------------------------------------------------------------------
@@ -108,7 +100,6 @@ pub fn freshPartGlobals(gpa: std.mem.Allocator, fonts: []app.Font, choice: usize
     }
     // Lists are the part's own: none shares the start's.
     selection = .empty;
-    polygon_pts = .empty;
     sk_sel = .empty;
     sk_clicked = .empty;
     segment_picks = .empty;
@@ -312,17 +303,12 @@ pub var problems_arena: std.heap.ArenaAllocator = .init(std.heap.smp_allocator);
 /// The keys of the problems logged, so each is logged once while it lasts.
 pub var problems_logged: std.AutoHashMapUnmanaged(u64, void) = .empty;
 
-/// The first point of a line being made, and where it was pressed.
-pub var guide_start: ?geom.Point = null;
-
 pub var segment_picks: std.ArrayList(canvas_tracks.SegmentPick) = .empty;
 
 /// The hover target as last found (for drawing), and what was found for.
 pub var hover_target: ?canvas_tracks.HoverTarget = null;
 
 pub var constrain_hover: ?canvas_select.FeatureHit = null;
-
-pub var constrain_first: ?canvas_select.FeatureHit = null;
 
 pub var constrain_prompt: ?struct {
     a: ConstraintEnd,
@@ -358,12 +344,6 @@ pub var constraint_issues_rev: u64 = std.math.maxInt(u64);
 /// (nearest first), and which of them it took.
 pub var hunt: ?struct { at: geom.Point, ids: []layout.model.ObjectId, k: usize } = null;
 
-/// A press on a selected container's box: once dragged, it moves the
-/// selection from where each was (boxes in their parents' frames).
-pub var sel_press: ?struct { start: geom.Point, moved: bool, key: u64, ids: []layout.model.ObjectId, boxes: []geom.Box } = null;
-
-pub var resize_drag: ?struct { id: layout.model.ObjectId, edges: canvas_select.Edges, start: geom.Point, box: geom.Box, key: u64 } = null;
-
 /// Which ways the lone selected container may move and resize, worked
 /// out once per document revision.
 pub var free_cache: ?struct { id: layout.model.ObjectId, rev: u64, f: constrain.Freedom } = null;
@@ -381,51 +361,15 @@ pub var engage_at: ?geom.Point = null;
 
 pub var engage_rev: u64 = 0;
 
-/// A drag from an engagement point: the container, what moves, its box at
-/// the start (its parent's frame), the frame's offset, where the point was
-/// and where the pointer was (canvas mm).
-pub var engage_drag: ?struct {
-    hit: canvas_select.EngageHit,
-    box: geom.Box,
-    offset: geom.Point,
-    pointer0: geom.Point,
-    moved: bool = false,
-    key: u64,
-    /// The point now (canvas mm), standing in for the pointer.
-    now: geom.Point,
-} = null;
-
 /// The canvas area last drawn, device pixels.
 pub var canvas_px: ?dvui.Rect.Physical = null;
 
 /// The constraint picked by a click on its dimension, while it is.
 pub var picked_constraint: ?layout.model.ObjectId = null;
 
-/// A drag of a dimension: which, the part taken, its place at the start,
-/// where the pointer was and the dimension's length then (canvas mm).
-pub var dim_drag: ?struct {
-    id: layout.model.ObjectId,
-    kind: canvas_select.EngageKind,
-    place: layout.model.ConstraintPlace,
-    pointer0: geom.Point,
-    /// What it measures (placing it moves nothing).
-    g: canvas_dims.DimGeom,
-    moved: bool = false,
-    key: u64,
-} = null;
-
 /// A constraint's end picked in Properties, shown on the canvas while the
 /// context object stays the same.
 pub var lay_flash: ?struct { context: layout.model.ObjectId, c: layout.model.ObjectId, end: usize } = null;
-
-pub var path_drag: ?struct {
-    parent: Parent,
-    region: usize,
-    id: ?layout.model.ObjectId,
-    from_across: f64,
-    start: geom.Point,
-    at: geom.Point,
-} = null;
 
 pub var path_selected: ?layout.model.ObjectId = null;
 

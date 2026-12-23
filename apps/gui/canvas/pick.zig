@@ -233,7 +233,7 @@ pub fn isPanelId(id: layout.model.ObjectId) bool {
 
 /// The innermost container whose box holds canvas point `at`: the
 /// smallest of them.
-fn containerAt(at: geom.Point) ?layout.model.ObjectId {
+pub fn containerAt(at: geom.Point) ?layout.model.ObjectId {
     const a = dvui.currentWindow().arena();
     var best: ?layout.model.ObjectId = null;
     var best_area: f64 = std.math.inf(f64);
@@ -319,14 +319,6 @@ pub fn contains(b: geom.Box, p: geom.Point) bool {
     return p.x >= b.x0 and p.x <= b.x1 and p.y >= b.y0 and p.y <= b.y1;
 }
 
-/// Commits a panel drag. A panel that started compliant ends compliant,
-/// stopped where it would stop complying; one that was not may end anywhere.
-pub fn finishMove(pi: usize) void {
-    const target = app.panelOrigin(pi);
-    doc.state.moving = null;
-    app.act(.movePanel, .{ pi, target }) catch |err| dvui.log.err("moving a panel: {s}", .{@errorName(err)});
-}
-
 /// Makes what is under worksheet point `at` the context: a tile, else a
 /// panel, else the worksheet.
 pub fn pick(at: geom.Point) void {
@@ -396,27 +388,4 @@ pub fn pick(at: geom.Point) void {
     }
     // A grouped object is picked as its group: one move places them all.
     if (canvas_groups.groupOf(doc.state.context)) |g| doc.state.context = .{ .group = g };
-}
-
-/// Adds the panel drawn out with the add panel tool. A drag under 1 mm on
-/// either side is taken as a slip and ignored, leaving the tool ready.
-pub fn addPanelFromDrag(b: geom.Box) void {
-    if (b.width() < 1 or b.height() < 1) return;
-    var buf: [32]u8 = undefined;
-    const name = doc.state.model.nextPanelName(&buf, doc.state.model.spaces.items[doc.shown_space].id, "Panel");
-    const pi = app.act(.placePanel, .{name, .{
-        
-        .default_name = true,
-        .space = doc.state.model.refFor(layout.model.Space, app.spaceId(doc.shown_space)),
-        .w = layout.model.measure.mm(b.width()),
-        .h = layout.model.measure.mm(b.height()),
-    }, geom.Point{ .x = b.x0, .y = b.y0 } }) catch |err| {
-        app.tell(if (err == error.OffSheet) "Too little of it is on the sheet: start further in. " else "The panel was not added. ");
-        return;
-    };
-    // On the layer last chosen in its space.
-    if (doc.state.model.spaces.items.len > 0) doc.hist.join(&doc.state.model, .setPanelLayer, .{ pi, canvas_layers.newObjectLayer() }) catch {};
-    // Tools are not modes: a use ends the tool, and the context it was
-    // chosen in stays, so the next panel is one press away.
-    doc.state.tool = .select;
 }

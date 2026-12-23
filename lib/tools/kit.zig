@@ -1,0 +1,128 @@
+//! What tools are, whatever they work on: a sketch (`root.zig`) or the
+//! canvas's document (`canvas/root.zig`). A world `W` says what its tools
+//! are asked and answered with, and how one is made off the event thread:
+//!
+//! | `W.` | |
+//! |---|---|
+//! | `Subject` | what is worked on, as the event thread has it |
+//! | `Kind`, `Answer` | kinds of question, and an answer: `.at`, a place, at least |
+//! | `Id` | what a click may choose for a tool that gathers |
+//! | `Options`, `Conditions` | what tools are set to; what one is used under (`.options` among it) |
+//! | `Maker` | what `make` is given |
+//! | `Base`, `Job`, `Made`, `Lane` | the subject copied once a revision; `make` run on a lane from it; what came of it |
+//! | `admits` | whether an answer will do for a question of that kind |
+//! | `Key`, `key` | what of the conditions a preview depends on |
+//! | `follow` | an answer, with what only the way there says filled in |
+
+const std = @import("std");
+
+pub const most = 4;
+
+/// What escape does part way through a tool (Mnemopyx, 2026-12-23: a
+/// setting, for every tool alike). With nothing given yet each lets the
+/// tool go; a held one has one level only.
+pub const Escape = enum {
+    /// The last answer is taken back.
+    back,
+    /// The answers are dropped; the tool stays chosen.
+    cancel,
+    /// The tool is let go.
+    deselect,
+};
+
+pub fn Kit(comptime W: type) type {
+    return struct {
+        pub const Answers = [most]W.Answer;
+
+        pub const Question = struct {
+            kind: W.Kind,
+            /// What is asked: shown while it is, and when an answer will
+            /// not do.
+            ask: []const u8,
+        };
+
+        pub const Tool = struct {
+            /// As its action and icon are called.
+            name: []const u8,
+            /// What is asked next, given the answers so far; null: nothing
+            /// more.
+            next: *const fn (given: []const W.Answer, o: *const W.Options) ?Question,
+            /// Why the last of `given` will not do, beyond its question's
+            /// kind; null: it will. It may be changed to what is meant (an
+            /// end, to its curve). Quick: asked on the event thread.
+            check: ?*const fn (s: *const W.Subject, given: []W.Answer) ?[]const u8 = null,
+            /// A tool that works on what is chosen: whether a click there
+            /// answers, or chooses.
+            gather: ?*const fn (s: *const W.Subject, c: *const W.Conditions, a: W.Answer) Gather = null,
+            /// Shows something from before its first answer, though that is
+            /// not its last (`Maker.n` says how many there are).
+            early: bool = false,
+            /// Fills in the answers after `c[n]` (the pointer), not given
+            /// yet, for the preview.
+            stand: *const fn (c: *Answers, n: usize) void = standHere,
+            /// Makes it, of all the answers: sub-actions through `m`, or a
+            /// refusal (`m.refuse`). Called for previews and for the result
+            /// alike.
+            make: *const fn (m: *W.Maker, c: Answers) W.Maker.Error!void,
+            /// Once made: on for another, or let go.
+            after: enum { stay, leave },
+            /// Begun by a press on what it works on, not chosen: the press
+            /// is the first answer, the release the last, and one that has
+            /// not moved is a click.
+            held: bool = false,
+            /// Chosen, but answered by a drag as well as by clicks: a press
+            /// is an answer, and so is its release, having moved. Not
+            /// having moved, it is `click`.
+            drags: bool = false,
+            /// A press let go where it was: one answer of several, or the
+            /// next too (`Answer.click`).
+            click: enum { one, both } = .one,
+            /// What was chosen may not be there after.
+            unchoose: bool = false,
+            /// Changes only what is chosen, not what it works on: no undo
+            /// step.
+            only_chooses: bool = false,
+            /// Answers that make something of the example, for the tests,
+            /// and what is chosen for them.
+            example: []const W.Answer,
+            example_chosen: []const W.Id = &.{},
+        };
+
+        pub const Gather = union(enum) {
+            answers,
+            /// This is chosen too.
+            chooses: W.Id,
+            /// Neither, for this reason.
+            neither: []const u8,
+        };
+
+        /// A tool half used: all there is to it.
+        pub const Run = struct {
+            tool: ?*const Tool = null,
+            given: Answers = undefined,
+            n: usize = 0,
+            /// What is held, or dragged out, has left where it was pressed.
+            moved: bool = false,
+
+            /// What is asked now.
+            pub fn question(r: *const Run, o: *const W.Options) ?Question {
+                return (r.tool orelse return null).next(r.given[0..r.n], o);
+            }
+        };
+
+        /// Questions that do not depend on the answers.
+        pub fn asks(comptime list: []const Question) *const fn ([]const W.Answer, *const W.Options) ?Question {
+            comptime std.debug.assert(list.len <= most);
+            return struct {
+                fn f(given: []const W.Answer, _: *const W.Options) ?Question {
+                    return if (given.len < list.len) list[given.len] else null;
+                }
+            }.f;
+        }
+
+        /// Answers not given yet are where the pointer is.
+        pub fn standHere(c: *Answers, n: usize) void {
+            for (c[n + 1 ..]) |*x| x.* = c[n];
+        }
+    };
+}

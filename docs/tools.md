@@ -9,7 +9,9 @@ Mnemopyx, 2026-12-23: build toolkits that keep development on consistent, mainta
 3. Its name in `SkTool`, its button in `elements.zig`, its icon. Nothing else about it is written in the GUI.
 4. `zig build tools-test`: the rules below, over every tool in `all`, from its `example`.
 
-A `SkTool` that is not in `all` does not compile (`others` in `apps/gui/sketch/run.zig`: text and the "As you draw" switches, which are no tools of the kit's). When something does not fit, the kit is extended, not passed by.
+A tool that works on the canvas's document is made the same way in `lib/tools/canvas` (copy `shape.zig`; its line in `all` in `canvas/root.zig`; its name in `app.Tool`). It writes with the document's own actions, `m.do(.addShape, …)`.
+
+A `SkTool` or an `app.Tool` that is not in its `all` does not compile (`others` in `apps/gui/sketch/run.zig`: text and the "As you draw" switches, which are no tools of the kit's). When something does not fit, the kit is extended, not passed by.
 
 ## The model
 
@@ -25,12 +27,14 @@ Events are named, never keys or buttons. Answers are synchronous: each is of the
 
 | Piece | What it does |
 |---|---|
+| `kit.zig` | the machine's parts, for any world: a world says what an answer lands on, what `make` is given, and how a run is made and given over |
 | `Session` | the machine: events in, previews and results out |
 | `Maker` | what `make` is given: `do` a sub-action, `draw` what the tool is for, `join` a point to what an answer landed on, `refuse` |
 | `copies.zig` | "As you draw": sub-actions added after any tool's own |
 | `job.zig` | `make` run on a lane (`lib/jobs`) in a copy of the sketch |
 | `Model.editSketchRun` | the document takes the whole run as one action, and does not solve it again |
-| `apps/gui/sketch/run.zig` | the pointer and clicks turned into events; previews drawn; results handed over |
+| `canvas/job.zig` | `make` run on a lane in a copy of the document; `History.adopt` takes its actions in as one step |
+| `apps/gui/sketch/run.zig`, `apps/gui/canvas/run.zig` | the pointer and clicks turned into events; previews drawn; results handed over |
 
 What a tool can ask of the kit, beyond a list of questions:
 
@@ -65,4 +69,10 @@ Every sketch tool, copies as you draw, and all that a press in a sketch takes ho
 
 Panning (Ctrl+drag) is of the view, not the sketch, and stays outside. How marks are measured and placed is `lib/layout/sketch_marks.zig`, shared by the tools and what draws them.
 
-Next: the canvas's tools.
+Every tool of the canvas (`lib/tools/canvas`), since 2026-12-23: shapes, arrays, tracks, figures, construction lines, constraints, joining tracks, Transform, Select area; and all that a press there takes hold of: what is chosen, an edge or a corner, a panel, a model, a dimension, a point of a track's path. The sketch's Transform came with them.
+
+- What a canvas tool made is shown in place of the document, laid out as it will be, and the document is put back when it is let go of. One drag is one action in the history (before, one for every move of the pointer).
+- Everything drawn on the canvas is dragged out or given by two clicks (`click = .both`).
+- The document is written out once a revision on the event thread (1.2 to 3.5 ms for the three examples, ReleaseFast) and read on the lane (1.2 to 6.6 ms).
+
+Not on it: panning and zooming, which are of the view; selecting text; the loupe.

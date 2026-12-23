@@ -35,7 +35,7 @@ const Bench = struct {
         b.host.deinit();
     }
     fn view(b: *Bench) Session.View {
-        return .{ .sketch = &b.m.sketches.items[0].sketch, .rev = b.m.revision, .conditions = b.conditions };
+        return .{ .of = &b.m.sketches.items[0].sketch, .rev = b.m.revision, .conditions = b.conditions };
     }
     /// Until nothing is under way: what came of it, given to the document.
     fn settle(b: *Bench) !?Session.Outcome {
@@ -357,7 +357,7 @@ test "a dial goes as far round as the pointer went, either way" {
             const a = way * std.math.pi / 6.0 * @as(f64, @floatFromInt(i));
             b.s.aim(b.view(), .{ .at = .{ .x = 10 * @cos(a), .y = 10 * @sin(a) } }, 0);
         }
-        try testing.expectApproxEqAbs(way * 1.5 * std.math.pi, b.s.turn.?.by, 1e-9);
+        try testing.expectApproxEqAbs(way * 1.5 * std.math.pi, b.s.way.?.by, 1e-9);
     }
 }
 

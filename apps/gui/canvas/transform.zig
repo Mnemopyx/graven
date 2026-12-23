@@ -3,6 +3,8 @@ const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const tools = @import("graven_tools");
+const kit = tools.canvas.transform;
 const skl = layout.model.sketch_;
 const glyphic = @import("graven_glyphic");
 const text_sample = @import("../text_sample.zig");
@@ -114,14 +116,7 @@ const SkTool = @import("../sketch/tools.zig").SkTool;
 const app = @import("../main.zig");
 
 /// What the Transform tool's drag changes (M cycles).
-const XfMode = enum { rotate, skew, scale };
-
-pub var xf_mode: XfMode = .rotate;
-
-/// The Transform tool's drag: where it started, the transform then, and
-/// the object's origin on the sheet and its own frame's linear part
-/// (its rotation, for skewing and scaling along its own axes).
-pub var xf_drag: ?struct { start: geom.Point, xf: geom.Transform, pivot: geom.Point, local: geom.Affine, start_px: dvui.Point.Physical = .{}, moved: bool = false } = null;
+pub var xf_mode: kit.Mode = .rotate;
 
 /// While the Transform tool is on: the point the chosen object turns
 /// about, a ring with a cross (the owner, 2026-11-29: its centre unless
@@ -144,148 +139,34 @@ pub fn drawPivot(area: dvui.Rect.Physical) void {
     dvui.Path.stroke(.{ .points = &.{ .{ .x = c.x, .y = c.y - k }, .{ .x = c.x, .y = c.y + k } } }, .{ .thickness = 1 * ns, .color = .{ .color = app.colors.select } });
 }
 
-/// A click of the Transform tool without a drag, at `at` (the sheet, mm):
-/// chooses the point the object turns about. In a sketch, the sketch's
-/// point under the pointer (none: nothing changes); for line art, the
-/// place clicked.
-pub fn xfChoosePivot(at: geom.Point) void {
-    if (sketch_session.skItem()) |it| {
-        const obj = app.skSelectedObject(it) orelse return;
-        const t = sketch_pick.skTarget() orelse return;
-        switch (t.pick) {
-            .point => |r| if (sketch_session.skEdit(.{ .object_pivot = .{ .object = obj, .point = r } }) != null) app.tell("Turns about the point clicked (Pivot at center in Properties goes back). "),
-            else => {},
-        }
-        return;
-    }
-    switch (doc.state.context) {
-        .art => |l| {
-            const pa = doc.state.model.panels.items[l.panel].art.items[l.index];
-            const o = app.panelOrigin(l.panel);
-            const inv = pa.matrix().inverse() orelse return;
-            const q = inv.apply(.{ .x = at.x - o.x, .y = at.y - o.y });
-            app.act(.setArtPivot, .{ l.panel, l.index, @as(?geom.Point, q) }) catch return;
-            app.tell("Turns about the point clicked (Pivot at center in Properties goes back). ");
-        },
-        .region => |r| {
-            const reg = doc.state.model.regionsIn(r.parent)[r.region];
-            const po = app.parentOrigin(r.parent);
-            var q: geom.Point = .{ .x = at.x - po.x, .y = at.y - po.y };
-            if (reg.matrix(doc.state.model.posOf(reg))) |mx| q = (mx.inverse() orelse return).apply(q);
-            app.act(.setRegionPivot, .{ r.parent, r.region, @as(?geom.Point, .{ .x = q.x - doc.state.model.posOf(reg).x, .y = q.y - doc.state.model.posOf(reg).y }) }) catch return;
-            app.tell("Turns about the point clicked (Pivot at center in Properties goes back). ");
-        },
-        else => {},
-    }
+/// A click with the sketch's Transform: the point under the pointer is what
+/// the object turns about (none there: nothing changes).
+pub fn choosePivot() void {
+    const obj = app.skSelectedObject(sketch_session.skItem() orelse return) orelse return;
+    const t = sketch_pick.skTarget() orelse return;
+    if (t.pick != .point) return;
+    if (sketch_session.skEdit(.{ .object_pivot = .{ .object = obj, .point = t.pick.point } }) != null) app.tell("Turns about the point clicked (Pivot at center in Properties goes back). ");
 }
 
-/// The chosen object's transform and its origin on the sheet, if it is
-/// one that has a transform.
-pub fn xfTarget() ?struct { xf: geom.Transform, pivot: geom.Point, local: geom.Affine } {
-    // In the sketch editor: the object chosen there.
-    if (sketch_session.skItem()) |it| {
-        const obj = app.skSelectedObject(it) orelse return null;
-        const g = it.sketch.groups.get(obj) catch return null;
-        const lp = skl.library.pivotOf(it.sketch, dvui.currentWindow().arena(), obj) catch return null;
-        const p = it.sketch.groups.matrix(obj).apply(lp);
-        return .{ .xf = g.xf, .pivot = .{ .x = p.x + it.at.x, .y = p.y + it.at.y }, .local = (geom.Transform{ .rotate = g.xf.rotate }).linear() };
-    }
-    switch (doc.state.context) {
-        .art => |l| {
-            if (l.panel >= doc.state.model.panels.items.len) return null;
-            const list = doc.state.model.panels.items[l.panel].art.items;
-            if (l.index >= list.len) return null;
-            const pa = list[l.index];
-            const lb = pa.localBox();
-            if (lb.isEmpty()) return null;
-            const o = app.panelOrigin(l.panel);
-            const p = pa.matrix().apply(pa.pivotLocal());
-            return .{ .xf = pa.xf, .pivot = .{ .x = p.x + o.x, .y = p.y + o.y }, .local = (geom.Transform{ .rotate = pa.xf.rotate }).linear() };
-        },
-        .region => |r| {
-            const regs = doc.state.model.regionsIn(r.parent);
-            if (r.region >= regs.len) return null;
-            const reg = regs[r.region];
-            const po = app.parentOrigin(r.parent);
-            const pv = reg.pivotAt(doc.state.model.posOf(reg));
-            const p = if (reg.matrix(doc.state.model.posOf(reg))) |mx| mx.apply(pv) else pv;
-            return .{ .xf = reg.xf, .pivot = .{ .x = p.x + po.x, .y = p.y + po.y }, .local = (geom.Transform{ .rotate = reg.xf.rotate + std.math.degreesToRadians(layout.model.measure.degOf(reg.turn)) }).linear() };
-        },
-        else => return null,
-    }
-}
-
-/// Sets the chosen object's transform (one step per drag).
-fn setXfTarget(xf: geom.Transform) void {
-    if (sketch_session.skItem()) |it| {
-        const obj = app.skSelectedObject(it) orelse return;
-        const saved = sketch_session.sk_edit_merge;
-        sketch_session.sk_edit_merge = app.mergeKey(.{ "xfDrag", it.item.id, obj });
-        defer sketch_session.sk_edit_merge = saved;
-        _ = sketch_session.skEdit(.{ .object_transform = .{ .object = obj, .xf = xf } });
-        return;
-    }
-    switch (doc.state.context) {
-        .art => |l| {
-            const id = doc.state.model.panels.items[l.panel].art.items[l.index].id;
-            app.actM(app.mergeKey(.{ "xfDrag", id }), .setArtTransform, .{ l.panel, l.index, xf }) catch {};
-        },
-        .region => |r| app.actM(app.mergeKey(.{ "xfDrag", doc.state.model.regionsIn(r.parent)[r.region].id }), .setRegionTransform, .{ r.parent, r.region, xf }) catch {},
-        else => {},
-    }
-}
-
-/// The Transform tool's drag at `at`: a turn by the angle swept about the
-/// origin (Shift: to 15°), a skew along the object's own x by how far the
-/// pointer went across, or a scale by how far out it went along each of
-/// its axes (Shift: both alike).
-pub fn xfDragTo(at: geom.Point, shift: bool, px: dvui.Point.Physical) void {
-    if (xf_drag) |*dd| if (!dd.moved) {
-        // A few pixels before it counts as a drag (less: a click, which
-        // chooses the pivot).
-        const dx = px.x - dd.start_px.x;
-        const dy = px.y - dd.start_px.y;
-        if (dx * dx + dy * dy < 16 * dvui.windowNaturalScale() * dvui.windowNaturalScale()) return;
-        dd.moved = true;
+/// What on the canvas the Transform tool works on: the object chosen.
+pub fn target() kit.Target {
+    return switch (doc.state.context) {
+        .art => |l| .{ .art = .{ .panel = l.panel, .index = l.index } },
+        .region => |r| .{ .track = .{ .parent = r.parent, .region = r.region } },
+        else => .nothing,
     };
-    const d = xf_drag orelse return;
-    var xf = d.xf;
-    const v0: geom.Point = .{ .x = d.start.x - d.pivot.x, .y = d.start.y - d.pivot.y };
-    const v1: geom.Point = .{ .x = at.x - d.pivot.x, .y = at.y - d.pivot.y };
-    // Into the object's own axes (its rotation undone).
-    const inv = d.local.inverse() orelse return;
-    const l0 = inv.apply(v0);
-    const l1 = inv.apply(v1);
-    const step = 15.0 * std.math.pi / 180.0;
-    switch (xf_mode) {
-        .rotate => {
-            if (std.math.hypot(v0.x, v0.y) < 1e-6 or std.math.hypot(v1.x, v1.y) < 1e-6) return;
-            xf.rotate = d.xf.rotate + std.math.atan2(v1.y, v1.x) - std.math.atan2(v0.y, v0.x);
-            if (shift) xf.rotate = @round(xf.rotate / step) * step;
-            // Kept within a turn either way.
-            xf.rotate = std.math.atan2(@sin(xf.rotate), @cos(xf.rotate));
-        },
-        .skew => {
-            if (@abs(l0.y) < 1e-3) return;
-            const t = @tan(d.xf.skew_x) + (l1.x - l0.x) / l0.y;
-            xf.skew_x = std.math.atan(t);
-            if (shift) xf.skew_x = @round(xf.skew_x / (step / 3.0)) * (step / 3.0);
-        },
-        .scale => {
-            if (shift) {
-                const r0 = std.math.hypot(l0.x, l0.y);
-                if (r0 < 1e-3) return;
-                const k = std.math.hypot(l1.x, l1.y) / r0;
-                xf.scale_x = d.xf.scale_x * k;
-                xf.scale_y = d.xf.scale_y * k;
-            } else {
-                if (@abs(l0.x) > 1e-3) xf.scale_x = d.xf.scale_x * l1.x / l0.x;
-                if (@abs(l0.y) > 1e-3) xf.scale_y = d.xf.scale_y * l1.y / l0.y;
-            }
-            if (@abs(xf.scale_x) < 1e-3 or @abs(xf.scale_y) < 1e-3) return;
-        },
-    }
-    if (xf.valid()) setXfTarget(xf);
+}
+
+/// The chosen object's transform, and its pivot on the sheet, if it is one
+/// that has a transform.
+pub fn xfTarget() ?kit.Held {
+    // In the sketch editor: the object chosen there.
+    const it = sketch_session.skItem() orelse return kit.of(&doc.state.model, target());
+    const obj = app.skSelectedObject(it) orelse return null;
+    const g = it.sketch.groups.get(obj) catch return null;
+    const lp = skl.library.pivotOf(it.sketch, dvui.currentWindow().arena(), obj) catch return null;
+    const p = it.sketch.groups.matrix(obj).apply(lp);
+    return .{ .xf = g.xf, .pivot = .{ .x = p.x + it.at.x, .y = p.y + it.at.y }, .axes = kit.axesOf(g.xf.rotate) };
 }
 
 /// An object's transform (the owner, 2026-11-29): rotate, skew and scale

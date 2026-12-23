@@ -42,6 +42,11 @@ pub const Options = struct {
     stand_off: f64 = 0,
     /// What is chosen is added to what was.
     add: bool = false,
+    /// Transform: the object (null: the one the first curve chosen is of),
+    /// what a drag changes, and whether in steps.
+    object: ?skl.GroupId = null,
+    turns: tools.canvas.transform.Mode = .rotate,
+    steps: bool = false,
 };
 
 /// What a tool is used under, besides its answers.

@@ -302,72 +302,9 @@ pub fn figurePlaceUnder(at: geom.Point) ?app.Context {
     return hit;
 }
 
-/// Insert figure's ink box for a drag from `start` to `at`: the figure's
-/// proportions, as large as the drag reaches on either axis, from
-/// `start` the way the drag goes. Null for a drag too short to size it.
-fn insertBox(from: geom.Point, at: geom.Point) ?geom.Box {
-    const fi = doc.state.model.figureIndex(doc.insert_figure) orelse return null;
-    const fb = doc.state.model.figures.items[fi].bounds();
-    if (fb.isEmpty() or !(fb.width() > 0) or !(fb.height() > 0)) return null;
-    const aspect = fb.width() / fb.height();
-    const dx = at.x - from.x;
-    const dy = at.y - from.y;
-    if (@max(@abs(dx), @abs(dy)) * doc.state.view.ppm < 4 * dvui.windowNaturalScale()) return null;
-    var w = @abs(dx);
-    var h = @abs(dy);
-    if (w < h * aspect) w = h * aspect else h = w / aspect;
-    const x0 = if (dx < 0) from.x - w else from.x;
-    const y0 = if (dy < 0) from.y - h else from.y;
-    return .{ .x0 = x0, .y0 = y0, .x1 = x0 + w, .y1 = y0 + h };
-}
-
-/// While Insert figure is dragged: the ink in the box it will fill, and
-/// the boundary round it.
-pub fn drawInsertPreview(area: dvui.Rect.Physical, from: geom.Point, at: geom.Point) void {
-    const px = dvui.windowNaturalScale();
-    const b = insertBox(from, at) orelse return;
-    if (doc.state.model.figureIndex(doc.insert_figure)) |fi| drawFigureInk(area, fi, b, 0.6);
-    const g = layout.model.default_figure_margin;
-    const outer: geom.Box = .{ .x0 = b.x0 - g, .y0 = b.y0 - g, .x1 = b.x1 + g, .y1 = b.y1 + g };
-    doc.state.view.rect(area, outer).stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = app.colors.select } });
-}
-
-/// Insert figure let go: the figure placed in the box dragged (its ink
-/// that size), or at its own size centred where clicked; it is then the
-/// selection, and the tool done.
-pub fn insertFigureFromDrag(from: geom.Point, at: geom.Point) void {
-    doc.state.tool = .select;
-    const fi = doc.state.model.figureIndex(doc.insert_figure) orelse return;
-    const b = insertBox(from, at) orelse blk: {
-        const fb = doc.state.model.figures.items[fi].bounds();
-        const w = fb.width();
-        const h = fb.height();
-        break :blk geom.Box{ .x0 = from.x - w / 2, .y0 = from.y - h / 2, .x1 = from.x + w / 2, .y1 = from.y + h / 2 };
-    };
-    // Started on a panel: line art on it, made with it.
-    if (panelUnderForFigure(from)) |pi| {
-        const o = doc.state.model.posOf(doc.state.model.panels.items[pi]);
-        const ai = app.act(.placeFigureOnPanel, .{ pi, fi, geom.Point{ .x = b.x0 - o.x, .y = b.y0 - o.y }, b.width() }) catch {
-            app.tell("The figure was not placed. ");
-            return;
-        };
-        doc.state.context = .{ .art = .{ .panel = pi, .index = ai } };
-        doc.selection.clearRetainingCapacity();
-        if (canvas_levels.objectOfContext(doc.state.context)) |id| doc.selection.append(doc.state.gpa, id) catch {};
-        return;
-    }
-    const k = app.act(.placeFigure, .{ doc.shown_space, fi, geom.Point{ .x = b.x0, .y = b.y0 }, b.width(), canvas_layers.newObjectLayer() }) catch {
-        app.tell("The figure was not placed. ");
-        return;
-    };
-    doc.state.context = .{ .figure_place = .{ .space = doc.shown_space, .index = k } };
-    doc.selection.clearRetainingCapacity();
-    if (canvas_levels.objectOfContext(doc.state.context)) |id| doc.selection.append(doc.state.gpa, id) catch {};
-}
-
 /// The smallest bounded panel shown whose box holds `at`: where Insert
 /// figure puts the figure on the panel.
-fn panelUnderForFigure(at: geom.Point) ?usize {
+pub fn panelUnderForFigure(at: geom.Point) ?usize {
     var best: ?usize = null;
     var best_area: f64 = std.math.inf(f64);
     for (doc.state.model.panels.items, 0..) |p, pi| {
@@ -382,48 +319,6 @@ fn panelUnderForFigure(at: geom.Point) ?usize {
         }
     }
     return best;
-}
-
-/// What keeps its proportions when resized: a placed figure (its ink's,
-/// inside its margin), or line art that is a figure's placement (its box's).
-const Proportions = struct { aspect: f64, margin: f64 };
-
-pub fn figureProportions(id: layout.model.ObjectId) ?Proportions {
-    if (figurePlaceOf(id)) |fp| return if (layout.model.measure.mmOf(fp.h) > 0) .{ .aspect = layout.model.measure.mmOf(fp.w) / layout.model.measure.mmOf(fp.h), .margin = layout.model.measure.mmOf(fp.margin) } else null;
-    for (doc.state.model.panels.items) |p| for (p.art.items) |x| if (x.id == id and x.figure.obj() != null) {
-        const b = x.box();
-        return if (b.height() > 0) .{ .aspect = b.width() / b.height(), .margin = 0 } else null;
-    };
-    return null;
-}
-
-/// A placement's boundary `b`, resized from `was` by `edges`, made to keep
-/// its ink's proportions: the edge moved most decides; the edges not
-/// moved stay (a side's middle handle: the other axis about its middle).
-pub fn keepFigureProportions(pr: Proportions, was: geom.Box, b: geom.Box, edges: canvas_select.Edges) geom.Box {
-    const aspect = pr.aspect;
-    const g = pr.margin;
-    const horiz = edges.left or edges.right;
-    const vert = edges.bottom or edges.top;
-    var w = @max(b.width() - 2 * g, 1e-3);
-    var h = @max(b.height() - 2 * g, 1e-3);
-    if (horiz and vert) {
-        if (@abs(b.width() - was.width()) / @max(was.width(), 1e-9) >= @abs(b.height() - was.height()) / @max(was.height(), 1e-9)) h = w / aspect else w = h * aspect;
-    } else if (horiz) h = w / aspect else w = h * aspect;
-    var o = b;
-    const W = w + 2 * g;
-    const H = h + 2 * g;
-    if (edges.left) o.x0 = o.x1 - W else if (edges.right) o.x1 = o.x0 + W else {
-        const mx = (was.x0 + was.x1) / 2;
-        o.x0 = mx - W / 2;
-        o.x1 = mx + W / 2;
-    }
-    if (edges.bottom) o.y0 = o.y1 - H else if (edges.top) o.y1 = o.y0 + H else {
-        const my = (was.y0 + was.y1) / 2;
-        o.y0 = my - H / 2;
-        o.y1 = my + H / 2;
-    }
-    return o;
 }
 
 /// Border (Box or Dubins), its least radius, and Apply, for the

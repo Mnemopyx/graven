@@ -18,6 +18,7 @@ const constrain = layout.constrain;
 const ConstraintEnd = layout.model.ConstraintEnd;
 const Feature = layout.model.Feature;
 const canvas_select = @import("select.zig");
+const canvas_run = @import("run.zig");
 const app = @import("../main.zig");
 const canvas_tracks = @import("tracks.zig");
 const flow_view = @import("../flow/root.zig");
@@ -398,36 +399,6 @@ pub fn textTrackAt(at: geom.Point) ?struct { parent: Parent, region: usize } {
     return null;
 }
 
-/// A click with the Constrain tool: the first feature, then the second,
-/// which opens the prompt.
-pub fn constrainClick() void {
-    const hit = doc.constrain_hover orelse return;
-    if (doc.constrain_first) |first| {
-        if (doc.constrain_batch != null and first.end.feature.vertical() != hit.end.feature.vertical()) {
-            app.tell(if (first.end.feature.vertical()) "Pick a horizontal feature: a line, an edge, a top or bottom. " else "Pick a vertical feature: a line, an edge, a left or right. ");
-            return;
-        }
-        if (constrain_measure) {
-            constrain_measure = false;
-            doc.constrain_first = null;
-            doc.constrain_hover = null;
-            doc.state.tool = .select;
-            addMeasure(first.end, hit.end);
-            return;
-        }
-        const value = constrain.measure(&doc.state.model, .{ .a = first.end, .b = hit.end }) orelse 0;
-        const k = app.docUnits().perMm();
-        doc.constrain_prompt = .{ .a = first.end, .b = hit.end, .value = @round(@abs(value) * k * 10) / 10, .side = if (value < 0) -1 else 1, .batch = doc.constrain_batch != null };
-        doc.constrain_first = null;
-        doc.constrain_hover = null;
-        doc.state.tool = .select;
-        return;
-    }
-    if (hit.end.object == .none) return;
-    doc.constrain_batch = null;
-    doc.constrain_first = hit;
-}
-
 /// The batch's constraints, one undo step: each object's feature kept
 /// `mm` from `to` (each on its own side, as measured), or each gap between
 /// neighbours `mm`.
@@ -617,8 +588,7 @@ pub fn edgesPick(f: Feature) void {
         .left => .{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x0, .y = b.y1 } },
         else => .{ .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 } },
     };
-    doc.state.tool = .constrain;
-    doc.constrain_first = .{ .end = .{ .object = id, .feature = f }, .parent = parent, .p0 = p0, .p1 = p1 };
+    canvas_run.constrainFrom(.{ .end = .{ .object = id, .feature = f }, .parent = parent, .p0 = p0, .p1 = p1 });
     app.tell(if (f.vertical()) "Click what their edges keep to: a horizontal line, an edge, a top or bottom. " else "Click what their edges keep to: a vertical line, an edge, a left or right. ");
 }
 
@@ -633,20 +603,6 @@ fn keepOrMeasure(key: u64, id: layout.model.ObjectId) void {
         app.tell("That contradicts the constraints already there: kept as a reference dimension (in parentheses). ");
         return;
     };
-}
-
-/// A reference dimension made between two picks (M): what they measure,
-/// shown, never driving.
-fn addMeasure(a: ConstraintEnd, b: ConstraintEnd) void {
-    const measured = constrain.measure(&doc.state.model, .{ .a = a, .b = b }) orelse {
-        app.tell("Those two cannot be measured. ");
-        return;
-    };
-    _ = app.act(.addConstraint, .{.{ .a = a, .b = b, .value = @abs(measured), .side = if (measured < 0) -1 else 1, .driving = false }}) catch {
-        app.tell("That dimension could not be added. ");
-        return;
-    };
-    app.tell("Reference dimension: it follows what it measures. ");
 }
 
 /// The Constrain tool's next two picks make a reference dimension.

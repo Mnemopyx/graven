@@ -103,6 +103,7 @@ const canvas_tracks = @import("canvas/tracks.zig");
 const flow_view = @import("flow/root.zig");
 const sketch_session = @import("sketch/session.zig");
 const sketch_run = @import("sketch/run.zig");
+const canvas_run = @import("canvas/run.zig");
 const sketch_ribbon = @import("sketch/ribbon.zig");
 const sketch_draw = @import("sketch/draw.zig");
 const sketch_tools = @import("sketch/tools.zig");
@@ -221,18 +222,14 @@ pub const State = struct {
     panel_issues: []layout.drc.PanelIssue = &.{},
     /// Layers the checks flag (see `Model.layerIssues`).
     layer_issues: []layout.model.LayerIssue = &.{},
-    /// The canvas tool, and a rectangle being dragged out with it.
+    /// The canvas tool (`canvas_run`).
     tool: Tool = .select,
-    drag: ?struct { start: geom.Point, at: geom.Point } = null,
     /// The pointer's position on the worksheet, mm; null off the canvas.
     mouse: ?geom.Point = null,
     /// The press was used by a tool, so its release does not pick.
     press_consumed: bool = false,
     /// Where the pointer went down on the canvas, mm.
     press_at: ?geom.Point = null,
-    /// A selected panel being dragged to a new place: shown at its preview
-    /// position, committed on release.
-    moving: ?struct { panel: usize, start: geom.Point, at: geom.Point } = null,
     /// The style new runs get, made with the first one; its size is the
     /// app's choice until the user sets it.
     label_style: ?layout.model.StyleId = null,
@@ -254,8 +251,9 @@ pub const State = struct {
     status: []const u8 = "",
 };
 
-/// What a canvas drag does: pick things, or draw out a new panel.
-const Tool = enum { select, construction, add_panel, add_tracks, add_art, select_area, constrain, join, insert_figure, add_array, transform };
+/// The canvas's tools: picking and dragging things, or one of the kit's
+/// (`lib/tools/canvas`) by its name there.
+pub const Tool = enum { select, construction, add_tracks, add_art, select_area, constrain, join, insert_figure, add_array, transform };
 
 /// The array tool's choices (its drop): the cell counts across and down.
 /// Apply arms the tool; a drag then lays the array's cells over the area
@@ -988,7 +986,10 @@ pub fn parentContext(p: Parent) Context {
 }
 
 /// Whether parent `p` is shown: the shown workspace, or a panel in it.
+/// One gone from the document is not: between an undo and the next
+/// layout, what is placed may still hold it.
 pub fn shownIn(p: Parent) bool {
+    if (!doc.state.model.hasParent(p)) return false;
     return switch (p) {
         .space => |si| si == doc.shown_space,
         .panel => |pi| shownPanel(pi),
@@ -1076,8 +1077,6 @@ fn newCanvas() void {
     doc.state.label_style_set = false;
     doc.state.context = .worksheet;
     doc.state.tool = .select;
-    doc.state.drag = null;
-    doc.state.moving = null;
     doc.state.placed_rev = std.math.maxInt(u64);
     doc.track_cursor = null;
     doc.state.view = originView();
@@ -2020,6 +2019,7 @@ fn deinit(_: *dvui.Window) void {
     if (reflower) |*l| l.deinit();
     reflower = null;
     sketch_run.deinit();
+    canvas_run.deinit();
     off_thread.deinit();
     doc.part_open = false;
     dropProject();
@@ -2187,6 +2187,7 @@ var reflower: ?reflow.Lane = null;
 /// Another document: its threads start from nothing, and a batch still
 /// running for the last one is cancelled.
 fn forgetThreads() void {
+    canvas_run.drop();
     if (reflower) |*l| l.cancel();
     doc.state.gpa.free(doc.thread_entries);
     doc.thread_entries = &.{};
@@ -2291,7 +2292,7 @@ fn update() !void {
     followContext();
     // Articles' page counts from the last layout, while it is current
     // (a change re-solves below).
-    if (!doc.catching_up and doc.state.placed_rev == doc.state.model.revision) syncArticlePages();
+    if (!canvas_run.trying() and !doc.catching_up and doc.state.placed_rev == doc.state.model.revision) syncArticlePages();
     if (doc.state.font_loaded != doc.state.font_choice and doc.state.fonts.len > 0) {
         const f = doc.state.fonts[doc.state.font_choice];
         const bytes = try std.Io.Dir.cwd().readFileAlloc(dvui.io, f.path, doc.state.gpa, .limited(64 << 20));
@@ -2519,8 +2520,7 @@ pub fn findTile(id: TileId) ?Found {
     return null;
 }
 
-/// Where parent `p`'s frame origin sits in its space: a panel's (as
-/// dragged, see `panelOrigin`), or a workspace's own (0, 0).
+/// Where parent `p`'s frame origin sits in its space: a panel's (`panelOrigin`), or a workspace's own (0, 0).
 pub fn parentOrigin(p: Parent) geom.Point {
     return switch (p) {
         .space => .{ .x = 0, .y = 0 },
@@ -2528,21 +2528,9 @@ pub fn parentOrigin(p: Parent) geom.Point {
     };
 }
 
-/// Where panel `pi` sits on the worksheet: its origin, or its preview
-/// position while it is being dragged (whole millimetres of travel).
+/// Where panel `pi` sits on the worksheet: its origin.
 pub fn panelOrigin(pi: usize) geom.Point {
-    const o = doc.state.model.posOf(doc.state.model.panels.items[pi]);
-    // It may be dragged past the sheet's edge, but keeps a grip on it.
-    if (doc.state.moving) |mv| if (mv.panel == pi) {
-        // Its origin on the grid when snapping; else wherever it is taken.
-        // Or its edges and centre on another object's or a line.
-        const p = doc.state.model.panels.items[pi].*;
-        const sh = canvas_snap.snapMove(.{ .x0 = o.x, .y0 = o.y, .x1 = o.x + p.wMm(), .y1 = o.y + p.hMm() }, mv.at.x - mv.start.x, mv.at.y - mv.start.y, 0, 0, &.{p.id});
-        const sx = sh.x;
-        const sy = sh.y;
-        return doc.state.model.clampOnSheet(pi, .{ .x = o.x + sx, .y = o.y + sy });
-    };
-    return o;
+    return doc.state.model.posOf(doc.state.model.panels.items[pi]);
 }
 
 pub fn panelBox(pi: usize) geom.Box {
@@ -3320,7 +3308,10 @@ fn frame() !dvui.App.Result {
             doc.state.view.fit = null;
         }
     }
+    // The canvas's tools followed, before what they show is laid out.
+    canvas_run.tick();
     try update();
+    canvas_run.laidOut();
     updateModeStack();
     // Digraphs take their characters before anything reads them; then the
     // place text is typed this frame is the next one's.
@@ -4815,6 +4806,7 @@ fn leavePrompt(p: Pending) void {
 // steps before the last; redo applies undone steps again.
 
 pub fn act(comptime tag: history.Tag, args: history.Args(@tagName(tag))) history.Error!history.Result(@tagName(tag)) {
+    canvas_run.settle();
     const before = Abandoned.now();
     const r = try doc.hist.do(&doc.state.model, tag, args);
     before.dropNew();
@@ -4853,6 +4845,7 @@ const Abandoned = struct {
 
 /// An action that cannot fail but for memory to log it.
 pub fn actV(comptime tag: history.Tag, args: history.Args(@tagName(tag))) void {
+    canvas_run.settle();
     const before = Abandoned.now();
     doc.hist.do(&doc.state.model, tag, args) catch {
         tell("That change could not be recorded. ");
@@ -4921,6 +4914,7 @@ fn newFieldStep() void {
 /// An action that joins the step before when that had the same `key`: a
 /// run of nudges, or typing, undone as one.
 pub fn actM(key: u64, comptime tag: history.Tag, args: history.Args(@tagName(tag))) history.Error!history.Result(@tagName(tag)) {
+    canvas_run.settle();
     const before = Abandoned.now();
     const r = try doc.hist.doMerged(&doc.state.model, key, tag, args);
     before.dropNew();
@@ -5276,7 +5270,7 @@ pub fn runAction(inv: keymap.Invocation) bool {
 fn undo() void {
     // Undo and redo do not reveal (the selection is not in the history).
     no_step_reveal = true;
-    if (sketch_run.undone()) return;
+    if (sketch_run.undone() or canvas_run.undone()) return;
     const done = doc.hist.undo(&doc.state.model) catch {
         tell("Undo failed. ");
         return;
@@ -5287,6 +5281,7 @@ fn undo() void {
 
 fn redo() void {
     no_step_reveal = true;
+    canvas_run.settle();
     const done = doc.hist.redoStep(&doc.state.model) catch {
         tell("Redo failed. ");
         return;
@@ -5302,7 +5297,6 @@ fn afterHistory() void {
     sketch_select.skPruneSelection();
     doc.selection.clearRetainingCapacity();
     doc.track_cursor = null;
-    doc.state.moving = null;
     if (!contextValid(doc.state.context)) {
         if (doc.shown_space >= doc.state.model.spaces.items.len) doc.shown_space = 0;
         doc.state.context = workspaceContext();
@@ -10297,8 +10291,7 @@ pub fn runButtonAction(inv: keymap.Invocation) bool {
         },
         kact("track.flow.join-after") => switch (doc.state.context) {
             .region => |r| {
-                doc.join_from = .{ .parent = r.parent, .region = r.region };
-                doc.state.tool = .join;
+                canvas_run.choose(.join, .{ .at = .{ .x = 0, .y = 0 }, .on = .{ .track = .{ .parent = r.parent, .region = r.region } } });
             },
             else => return false,
         },
@@ -11207,8 +11200,6 @@ const handlers_shell = [_]ButtonHandler{
     }.f),
     handler("tool.constrain", struct {
         fn f(_: i32) void {
-            doc.state.drag = null;
-            doc.constrain_first = null;
             // A construction line chosen: the tool is applied to it, its
             // constraints offered (the owner, 2026-11-23).
             if (doc.state.tool != .constrain) if (doc.state.context == .guide) {
@@ -11219,7 +11210,7 @@ const handlers_shell = [_]ButtonHandler{
             if (doc.state.tool != .constrain) if (canvas_pointer.openObjectsMenu()) return;
             doc.constrain_batch = null;
             canvas_pointer.constrain_measure = false;
-            doc.state.tool = if (doc.state.tool == .constrain) .select else .constrain;
+            canvas_run.toggle(.constrain);
         }
     }.f),
     handler("tool.add-prototype", struct {
@@ -11253,7 +11244,6 @@ const handlers_shell = [_]ButtonHandler{
     }.f),
     handler("tool.new-sketch", struct {
         fn f(_: i32) void {
-            doc.state.drag = null;
             new_sketch_pending = true;
             // A panel given depth as the context: the sketch on its top
             // face, as Part Design's (the owner, 2026-12-03).
@@ -11267,8 +11257,7 @@ const handlers_shell = [_]ButtonHandler{
                 tell("Shapes are drawn on the canvas, a frame or a panel: choose one first. ");
                 return;
             }
-            doc.state.drag = null;
-            doc.state.tool = if (doc.state.tool == .add_art) .select else .add_art;
+            canvas_run.toggle(.add_art);
         }
     }.f),
     handler("tool.layout-column-of-rows", struct {
@@ -11302,10 +11291,7 @@ const handlers_shell = [_]ButtonHandler{
     }.f),
     handler("tool.construction-line", struct {
         fn f(_: i32) void {
-            doc.state.drag = null;
-            doc.guide_start = null;
-            canvas_tracks.guide_pending = false;
-            doc.state.tool = if (doc.state.tool == .construction) .select else .construction;
+            canvas_run.toggle(.construction);
         }
     }.f),
     handler("guide.remove", struct {
@@ -11328,9 +11314,7 @@ const handlers_shell = [_]ButtonHandler{
     }.f),
     handler("tool.transform", struct {
         fn f(_: i32) void {
-            doc.state.drag = null;
-            canvas_transform.xf_drag = null;
-            doc.state.tool = if (doc.state.tool == .transform) .select else .transform;
+            canvas_run.toggle(.transform);
             if (doc.state.tool == .transform and canvas_transform.xfTarget() == null) tell("Transform: choose an object first (a track, line art or a placed figure). ");
         }
     }.f),
@@ -11345,8 +11329,7 @@ const handlers_shell = [_]ButtonHandler{
     }.f),
     handler("tool.select-area", struct {
         fn f(_: i32) void {
-            doc.state.drag = null;
-            doc.state.tool = if (doc.state.tool == .select_area) .select else .select_area;
+            canvas_run.toggle(.select_area);
         }
     }.f),
     // The Tools pane's tabs, and the Layers palette (the active view's
@@ -11427,8 +11410,7 @@ const handlers_shell = [_]ButtonHandler{
         fn f(_: i32) void {
             // On: off. Off: its drop, to choose the counts and Apply.
             if (doc.state.tool == .add_array) {
-                doc.state.tool = .select;
-                doc.state.drag = null;
+                canvas_run.choose(.select, null);
                 return;
             }
             ribbon_pane.openDrop(.array);
@@ -11453,10 +11435,7 @@ const handlers_shell = [_]ButtonHandler{
                 return;
             }
             shape_kind = @fromBackingInt(@intCast(arg));
-            doc.polygon_pts.clearRetainingCapacity();
-            doc.state.drag = null;
-            doc.state.tool = .add_art;
-            ribbon_pane.drop_open = null;
+            canvas_run.choose(.add_art, null);
         }
     }.f),
     handler("ribbon.tracks.*", struct {
@@ -11647,11 +11626,7 @@ const handlers_shell = [_]ButtonHandler{
     }.f),
     handler("tool.insert-figure", struct {
         fn f(_: i32) void {
-            doc.state.drag = null;
-            if (doc.state.tool == .insert_figure) {
-                doc.state.tool = .select;
-                return;
-            }
+            if (doc.state.tool == .insert_figure) return canvas_run.choose(.select, null);
             const fi = switch (doc.state.context) {
                 .figure_def => |i| i,
                 else => {
@@ -11665,7 +11640,7 @@ const handlers_shell = [_]ButtonHandler{
                 return;
             }
             doc.insert_figure = doc.state.model.figures.items[fi].id;
-            doc.state.tool = .insert_figure;
+            canvas_run.choose(.insert_figure, null);
         }
     }.f),
     // Promote to panel (the owner, 2026-12-02): a shape, or an enclosed
@@ -11721,8 +11696,7 @@ const handlers_sketch = [_]ButtonHandler{
                 tell("A distance needs the line horizontal or vertical first (H or V). ");
                 return;
             };
-            doc.state.tool = .constrain;
-            doc.constrain_first = hit;
+            canvas_run.constrainFrom(hit);
             tell("Distance: click what the line keeps to. ");
         }
     }.f),
@@ -11770,8 +11744,7 @@ const handlers_sketch = [_]ButtonHandler{
         fn f(_: i32) void {
             canvas_pointer.closeObjectsMenu();
             doc.constrain_batch = null;
-            doc.state.tool = .constrain;
-            doc.constrain_first = null;
+            canvas_run.choose(.constrain, null);
             canvas_pointer.constrain_measure = true;
             tell("Measure: pick a feature, then another. The dimension follows them and moves nothing. ");
         }
@@ -11806,8 +11779,7 @@ const handlers_sketch = [_]ButtonHandler{
                 tell("An array goes on a canvas, a frame or a panel: choose one first. ");
                 return;
             }
-            doc.state.drag = null;
-            doc.state.tool = .add_array;
+            canvas_run.choose(.add_array, null);
             focusCanvas();
         }
     }.f),
@@ -12499,12 +12471,11 @@ fn focusCanvas() void {
 
 /// The Add rows, Add columns or Add track tool, on or off.
 fn tracksMode(major: layout.model.Major, kind: layout.model.TileRegion.Kind) void {
-    doc.state.drag = null;
     const on = doc.state.tool == .add_tracks and tracks_tool.kind == kind and tracks_tool.major == major;
     if (on) {
-        doc.state.tool = .select;
+        canvas_run.choose(.select, null);
     } else {
-        doc.state.tool = .add_tracks;
+        canvas_run.choose(.add_tracks, null);
         tracks_tool.major = major;
         tracks_tool.kind = kind;
         // No keycap prototype made: tracks are of text unless a prototype
@@ -14881,15 +14852,14 @@ fn statusContent() void {
 
     const hint = switch (if (sketch_tools.sk_xf and doc.sketch_edit != null) .transform else doc.state.tool) {
         .select => doc.state.status,
-        .add_panel => "Add panel: drag out its outline · Esc cancels",
-        .add_art => if (shape_kind == .polygon) "Add polygon: click each corner; click the first again, or Enter, to close · Esc cancels" else "Add shape: drag out its box · Esc cancels",
-        .select_area => "Select area: drag around the objects to pick · Esc cancels",
+        .add_art => "Add shape: drag out its box, or click two corners · Esc cancels",
+        .select_area => "Select area: drag around the objects to pick, or click two corners · Esc cancels",
         .transform => switch (canvas_transform.xf_mode) {
             .rotate => "Transform, rotate: drag round the object's origin (Shift: 15° steps) · M: skew, scale · Esc ends",
             .skew => "Transform, skew: drag across to lean it along its own x (Shift: 5° steps) · M: scale, rotate · Esc ends",
             .scale => "Transform, scale: drag out or in along its axes (Shift: both alike) · M: rotate, skew · Esc ends",
         },
-        .construction => if (canvas_tracks.guide_pending) "Construction line: click its second point (Shift: 15° steps) · Esc cancels" else "Construction line: drag from a point to another, or click both (Shift: 15° steps) · Esc ends",
+        .construction => if (canvas_run.given().len > 0) "Construction line: click its second point (Shift: 15° steps) · Esc cancels" else "Construction line: drag from a point to another, or click both (Shift: 15° steps) · Esc ends",
         .add_tracks => if (tracks_tool.kind == .track and tracks_tool.major == .row) "Layout: single track: drag it out; content runs right along it · Esc cancels" else if (tracks_tool.kind == .track) "Layout: single column: drag it out; content fills down it, upright · Esc cancels" else if (tracks_tool.major == .row) "Layout: column of rows: drag it out; content flows through its rows in order · Esc cancels" else "Layout: row of columns: drag it out; content flows through its columns in order · Esc cancels",
         .join => "Join: click the track the flow goes on into · Esc cancels",
         .add_array => (if (array_tool.polar)
@@ -14897,7 +14867,7 @@ fn statusContent() void {
         else
             std.fmt.allocPrint(dvui.currentWindow().arena(), "Add array: drag out its {d} × {d} cells · Esc cancels", .{ array_tool.cols, array_tool.rows })) catch "Add array: drag out its cells · Esc cancels",
         .insert_figure => "Insert figure: drag out its size (its proportions kept), or click for its own size · Esc cancels",
-        .constrain => if (doc.constrain_first == null) "Constrain: click an edge, center line or origin line of what is to move · Esc cancels" else "Constrain: click what it keeps to (its own, a peer's, or the parent's) · Esc cancels",
+        .constrain => if (canvas_run.firstFeature() == null) "Constrain: click an edge, center line or origin line of what is to move · Esc cancels" else "Constrain: click what it keeps to (its own, a peer's, or the parent's) · Esc cancels",
     };
     dvui.labelNoFmt(@src(), i18n.text(hint), .{}, field.override(.{ .expand = .horizontal }).override(muted));
 

@@ -16,6 +16,8 @@ const ObjectId = layout.model.ObjectId;
 const canvas_dims = @import("dims.zig");
 const canvas_grids = @import("grids.zig");
 const canvas_select = @import("select.zig");
+const canvas_run = @import("run.zig");
+const tools = @import("graven_tools");
 const app = @import("../main.zig");
 const flow_view = @import("../flow/root.zig");
 const sketch_session = @import("../sketch/session.zig");
@@ -335,11 +337,6 @@ pub fn haloPoint(q: dvui.Point.Physical, half: f32, colour: dvui.Color) void {
 // end: it is drawn where it crosses the view. In a frame it ends at the
 // frame's boundary. Never output; a guide for alignment and attachment.
 
-pub var guide_press_px: dvui.Point.Physical = .{};
-
-/// The first point was a click: the next click is the second.
-pub var guide_pending = false;
-
 /// What a space's lines are drawn within: a frame's boundary, or (the
 /// canvas) the view as it is now.
 pub fn guideClipBox(area: dvui.Rect.Physical, space: usize) geom.Box {
@@ -347,18 +344,6 @@ pub fn guideClipBox(area: dvui.Rect.Physical, space: usize) geom.Box {
     const a = doc.state.view.toMm(area, .{ .x = area.x, .y = area.y });
     const b = doc.state.view.toMm(area, .{ .x = area.x + area.w, .y = area.y + area.h });
     return .{ .x0 = @min(a.x, b.x), .y0 = @min(a.y, b.y), .x1 = @max(a.x, b.x), .y1 = @max(a.y, b.y) };
-}
-
-/// A line through `p0` and `p1` added to the shown space (`steps`: its
-/// angle to the nearest 15°), and made the context.
-pub fn addGuideThrough(p0: geom.Point, p1: geom.Point, steps: bool) void {
-    if (p0.x == p1.x and p0.y == p1.y) return;
-    var angle = layout.model.lineAngle(p0, p1);
-    angle = if (steps) @round(angle / 15) * 15 else @round(angle * 1000) / 1000;
-    const i = app.act(.addGuide, .{ doc.shown_space, p0, angle }) catch return;
-    doc.state.context = .{ .guide = .{ .space = doc.shown_space, .index = i } };
-    doc.selection.clearRetainingCapacity();
-    app.tell("Construction line added. ");
 }
 
 /// The shown space's construction lines, where they cross what is drawn.
@@ -376,21 +361,6 @@ pub fn drawGuides(area: dvui.Rect.Physical) void {
         if (app.fluorescent(c)) app.glowUnder(&.{ doc.state.view.toPx(area, seg[0]), doc.state.view.toPx(area, seg[1]) }, false, ns, c);
         construction_style.line(&.{ doc.state.view.toPx(area, seg[0]), doc.state.view.toPx(area, seg[1]) }, c, (if (chosen) @as(f32, 1.6) else 1) * ns);
     }
-}
-
-/// The line being made: through its first point and the pointer.
-pub fn drawConstructionPreview(area: dvui.Rect.Physical) void {
-    if (doc.state.tool != .construction) return;
-    const p0 = doc.guide_start orelse return;
-    const m = doc.state.mouse orelse return;
-    if (p0.x == m.x and p0.y == m.y) return;
-    const ns = dvui.windowNaturalScale();
-    var angle = layout.model.lineAngle(p0, m);
-    if (shiftHeld()) angle = @round(angle / 15) * 15;
-    const g: layout.model.Guide = .{ .angle = layout.model.measure.deg(angle) };
-    const seg = g.clip(p0, guideClipBox(area, doc.shown_space)) orelse return;
-    construction_style.line(&.{ doc.state.view.toPx(area, seg[0]), doc.state.view.toPx(area, seg[1]) }, app.colors.construction, ns);
-    construction_style.point(doc.state.view.toPx(area, p0), app.colors.construction, 5);
 }
 
 /// Whether Shift is held now.
@@ -856,7 +826,7 @@ pub fn drawSegmentPicks(area: dvui.Rect.Physical) void {
         const run = pickedSegment(sp) orelse continue;
         haloPath(area, .{ .rings = &.{run} }, app.colors.select);
     }
-    if (doc.state.tool != .select or !shiftHeld() or doc.state.drag != null or doc.sketch_edit != null) return;
+    if (doc.state.tool != .select or !shiftHeld() or canvas_run.underWay() or doc.sketch_edit != null) return;
     const m = doc.state.mouse orelse return;
     const s = segmentAt(m) orelse return;
     haloPath(area, .{ .rings = &.{s.run} }, app.colors.select.opacity(0.55));
@@ -1057,7 +1027,7 @@ pub fn actionRunning() bool {
 pub fn drawHover(area: dvui.Rect.Physical) void {
     doc.hover_target = null;
     if (doc.state.tool != .select or actionRunning()) return;
-    if (doc.state.drag != null or doc.panel_edit != null or doc.sketch_edit != null or app.canvas_prompt or canvas_select.engagingPoint()) return;
+    if (canvas_run.underWay() or doc.panel_edit != null or doc.sketch_edit != null or app.canvas_prompt or canvas_select.engagingPoint()) return;
     const m = doc.state.mouse orelse return;
     const hit: ?BoundaryHit = if (canvas_snap.boundary_mode) nearestBoundary(m) else null;
     const over_text: ?HoverTarget = if (canvas_snap.boundary_mode and doc.canvas_eq == null) (if (slotTextAt(m)) |x| HoverTarget{ .slot = x } else null) else null;
@@ -1509,9 +1479,9 @@ pub fn trackOutline(pi: Parent, ri: usize) []const geom.Point {
         const k = if (side == 0) k0 else n - k0;
         const across = reach * @as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(n));
         const e = r.edgesAt(across);
-        // `pathToMm` puts a place across mid-row; the edges run the whole
+        // `toCanvas` puts a place across mid-row; the edges run the whole
         // reach, from the first row's top to the last row's bottom.
-        const p = canvas_dims.pathToMm(pi, ri, e[side], across - 0.5);
+        const p = tools.canvas.path.toCanvas(&doc.state.model, pi, ri, .{ .along = e[side], .across = across - 0.5 });
         pts.append(a, p) catch return &.{};
     };
     return pts.items;

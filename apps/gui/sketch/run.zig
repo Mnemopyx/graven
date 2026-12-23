@@ -21,6 +21,7 @@ const sketch_ink = @import("ink.zig");
 const canvas_select = @import("../canvas/select.zig");
 const canvas_snap = @import("../canvas/snap.zig");
 const canvas_dims = @import("../canvas/dims.zig");
+const canvas_transform = @import("../canvas/transform.zig");
 const canvas_events = @import("../canvas/events.zig");
 const sketch_annotate = @import("annotate.zig");
 const sketch_select = @import("select.zig");
@@ -56,6 +57,8 @@ pub var pressed = false;
 var pressed_at: geom.Point = .{ .x = 0, .y = 0 };
 /// It is taken where the pointer is, not where that snaps.
 var pressed_free = false;
+/// What is held is held by the Transform tool.
+var turning = false;
 
 fn session() *tools.Session {
     if (made == null) made = .init(doc.state.gpa, off_thread.host());
@@ -104,7 +107,7 @@ pub fn chose(t: SkTool) void {
 fn view(it: sketch_session.SkPlace, more: bool) tools.Session.View {
     const w = &sketch_tools.as_drawn;
     const now = chosen();
-    return .{ .sketch = it.sketch, .rev = doc.state.model.revision, .conditions = .{
+    return .{ .of = it.sketch, .rev = doc.state.model.revision, .conditions = .{
         .construction = sketch_tools.sk_construction,
         .copies = if (w.any()) copiesNow(it.sketch) else .{},
         .options = options(more),
@@ -126,6 +129,9 @@ fn options(more: bool) tools.Options {
     o.reach = canvas_dims.dimReach();
     o.stand_off = sketch_annotate.skStandOff();
     o.add = sketch_events.sk_press_shift;
+    o.object = if (sketch_tools.sk_xf) app.skSelectedObject(sketch_session.skItem().?) else null;
+    o.turns = canvas_transform.xf_mode;
+    o.steps = dvui.currentWindow().modifiers.shift();
     return o;
 }
 
@@ -265,6 +271,13 @@ pub fn press(q: geom.Point, pick: sketch_pick.SkPick) bool {
     return hold(&tools.drag, v, a);
 }
 
+/// A press at `q` with Transform on: a drag of the object chosen, or a click
+/// for its pivot.
+pub fn pressTransform(q: geom.Point) void {
+    const it = sketch_session.skItem() orelse return;
+    turning = hold(&tools.transform, view(it, false), .{ .at = q });
+}
+
 /// A press at `q` on nothing to take hold of: a click there, or a box.
 pub fn pressNothing(q: geom.Point) void {
     const it = sketch_session.skItem() orelse return;
@@ -273,6 +286,7 @@ pub fn pressNothing(q: geom.Point) void {
 
 fn hold(t: *const tools.Tool, v: tools.Session.View, a: tools.Answer) bool {
     const s = sync();
+    turning = false;
     s.choose(t);
     pressed = s.answer(v, a) == null;
     pressed_at = a.at;
@@ -292,6 +306,7 @@ pub fn release(q: geom.Point) void {
 }
 
 fn clicked(a: tools.Answer) void {
+    if (turning) return canvas_transform.choosePivot();
     if (picked(a.on)) |p| return sketch_select.skClickSelect(p, false);
     sketch_select.skClickAt(sketch_session.skItem() orelse return, a.at);
 }
@@ -335,7 +350,7 @@ pub fn snapping() bool {
 /// The box being dragged out: its corners.
 pub fn boxed() ?[2]geom.Point {
     const h = held() orelse return null;
-    if (h.on != .nothing or !dragging()) return null;
+    if (turning or h.on != .nothing or !dragging()) return null;
     return .{ h.at, dragTo() orelse return null };
 }
 

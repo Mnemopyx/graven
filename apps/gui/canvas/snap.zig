@@ -73,6 +73,7 @@ const canvas_dims = @import("dims.zig");
 const canvas_grids = @import("grids.zig");
 const canvas_pointer = @import("pointer.zig");
 const canvas_select = @import("select.zig");
+const canvas_run = @import("run.zig");
 const canvas_tracks = @import("tracks.zig");
 const flow_view = @import("../flow/root.zig");
 const sketch_session = @import("../sketch/session.zig");
@@ -267,8 +268,7 @@ pub fn snap(p: geom.Point) geom.Point {
 /// construction line, along it; to a crossing or a point, a ring; to the
 /// grid, a line across the canvas.
 pub fn drawSnapGuides(area: dvui.Rect.Physical) void {
-    const dragging = doc.engage_drag != null or doc.resize_drag != null or (doc.sel_press != null and doc.sel_press.?.moved) or doc.state.moving != null or (doc.state.drag != null and !canvas_levels.band_drag) or sketch_run.snapping();
-    if (!dragging) {
+    if (!canvas_run.snapping() and !sketch_run.snapping()) {
         snap_guide = .{};
         return;
     }

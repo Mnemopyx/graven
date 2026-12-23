@@ -71,6 +71,7 @@ const ribbon_pane = @import("../ribbon_pane.zig");
 const title_bar = @import("../title_bar.zig");
 const doc = @import("../doc.zig");
 const canvas_dims = @import("dims.zig");
+const canvas_run = @import("run.zig");
 const canvas_grids = @import("grids.zig");
 const canvas_pointer = @import("pointer.zig");
 const canvas_select = @import("select.zig");
@@ -397,6 +398,15 @@ fn beforeCanvas(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, 
 /// flow cursor, arrows moving objects, a drag or drawing in hand.
 /// Whether the event was taken.
 fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
+    // A tool chosen, or something held: escape is its, before the
+    // selection's.
+    const in_use = e.evt == .key and !e.handled and (drawing or canvas_run.holding());
+    if (in_use) if (keymap.match1(e, kmode("canvas"))) |inv| if (inv.action == kact("canvas.tool.cancel")) {
+        e.handle(@src(), box.data());
+        _ = canvas_run.escape();
+        dvui.refresh(null, @src(), box.data().id);
+        return true;
+    };
     // A selected track's arrow keys move it, while the canvas or the
     // palette has the keyboard.
     if (doc.track_cursor == null and doc.state.context == .row and flow_view.cursorKeysReach()) {
@@ -611,43 +621,8 @@ fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
             return true;
         }
     }
-    if (e.evt == .key and doc.state.moving != null) {
-        if (if (keymap.match1(e, kmode("canvas"))) |inv| inv.action == kact("canvas.tool.cancel") else false) {
-            e.handle(@src(), box.data());
-            doc.state.moving = null;
-            dvui.refresh(null, @src(), box.data().id);
-        }
-        return true;
-    }
-    if (e.evt == .key and drawing) {
-        const inv = keymap.match1(e, kmode("canvas"));
-        const is = struct {
-            fn f(i: ?keymap.Invocation, a: keymap.ActionId) bool {
-                return if (i) |x| x.action == a else false;
-            }
-        }.f;
-        if (is(inv, kact("canvas.tool.cancel"))) {
-            e.handle(@src(), box.data());
-            // A construction line half made: dropped, the tool kept.
-            if (doc.state.tool == .construction and doc.guide_start != null) {
-                doc.guide_start = null;
-                canvas_tracks.guide_pending = false;
-                dvui.refresh(null, @src(), box.data().id);
-                return true;
-            }
-            doc.state.tool = .select;
-            doc.state.drag = null;
-            doc.constrain_first = null;
-            doc.constrain_hover = null;
-            doc.polygon_pts.clearRetainingCapacity();
-            dvui.refresh(null, @src(), box.data().id);
-        } else if (is(inv, kact("canvas.tool.finish")) and doc.state.tool == .add_art and doc.polygon_pts.items.len > 0) {
-            e.handle(@src(), box.data());
-            canvas_shapes.finishPolygon();
-            dvui.refresh(null, @src(), box.data().id);
-        }
-        return true;
-    }
+    // (No other key does anything meanwhile.)
+    if (in_use) return true;
     return false;
 }
 
@@ -659,7 +634,7 @@ fn onCanvasKey(e: *dvui.Event, box: *dvui.BoxWidget) void {
     // 2026-11-29, as in the sketch editor): a panel's art to its
     // panel, anything else to nothing chosen.
     const esc = if (keymap.match1(e, kmode("canvas"))) |inv| inv.action == kact("canvas.tool.cancel") else false;
-    if (esc and doc.state.tool == .select and doc.track_cursor == null and doc.state.moving == null and !std.meta.eql(doc.state.context, app.workspaceContext())) {
+    if (esc and doc.state.tool == .select and doc.track_cursor == null and !canvas_run.holding() and !std.meta.eql(doc.state.context, app.workspaceContext())) {
         e.handle(@src(), box.data());
         doc.state.context = switch (doc.state.context) {
             .art => |l| .{ .panel = l.panel },
@@ -690,7 +665,7 @@ fn onCanvasKey(e: *dvui.Event, box: *dvui.BoxWidget) void {
         dvui.refresh(null, @src(), box.data().id);
         return;
     }
-    if (del and doc.state.moving == null) {
+    if (del and !canvas_run.holding()) {
         switch (doc.state.context) {
             .panel => |pi| {
                 e.handle(@src(), box.data());
@@ -759,9 +734,10 @@ fn onPosition(box: *dvui.BoxWidget, area: dvui.Rect.Physical, drawing: bool, me:
     // The pointer's worksheet position, for the rulers and readout.
     const at = doc.state.view.toMm(area, me.p);
     doc.state.mouse = if (area.contains(me.p) and (app.openCanvas() or canvas_pick.contains(doc.state.model.sheet.box(), at))) at else null;
+    canvas_run.point(if (canvas_run.pressed) at else doc.state.mouse, me.p);
     // Engagement points near the pointer; a lock lets go when
     // the pointer goes well away.
-    if (doc.engage_drag == null) {
+    if (!canvas_run.holding()) {
         // Redrawn only when what is engaged changes (a
         // position event comes every frame).
         const before = canvas_select.engageKey();
@@ -802,11 +778,11 @@ fn onPosition(box: *dvui.BoxWidget, area: dvui.Rect.Physical, drawing: bool, me:
     // pointer moves.
     if (me.p.x != canvas_pointer.pointer_last_px.x or me.p.y != canvas_pointer.pointer_last_px.y) dvui.refresh(null, @src(), box.data().id);
     canvas_pointer.pointer_last_px = me.p;
-    if (canvas_select.pointer_mark != null or doc.resize_drag != null) {
+    if (canvas_select.pointer_mark != null) {
         // Set above.
     } else if (drawing) {
         dvui.cursorSet(.hidden);
-    } else if (doc.state.moving != null) {
+    } else if (canvas_run.dragging()) {
         dvui.cursorSet(.arrow_all);
     } else if (canvas_pick.panelToMove(doc.state.view.toMm(area, me.p)) != null) {
         // Over a panel a drag would move, show that it can be.
@@ -821,64 +797,13 @@ fn onPress(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, drawi
     dvui.captureMouse(box.data(), e.num);
     // A plain press lets go of the segment picks.
     if (doc.state.tool == .select and me.button.pointer() and !me.mod.shift()) doc.segment_picks.clearRetainingCapacity();
-    if (doc.state.tool == .construction and me.button.pointer()) {
-        // Construction line: a drag from its first point, or a
-        // click there and a click at its second.
-        const at = canvas_snap.snap(doc.state.view.toMm(area, me.p));
-        if (canvas_tracks.guide_pending) {
-            if (doc.guide_start) |p0| canvas_tracks.addGuideThrough(p0, at, me.mod.shift());
-            doc.guide_start = null;
-            canvas_tracks.guide_pending = false;
-        } else {
-            doc.guide_start = at;
-            canvas_tracks.guide_press_px = me.p;
-        }
-        doc.state.press_consumed = true;
-    } else if (doc.state.tool == .transform and me.button.pointer()) {
-        // The chosen object's transform, dragged about its
-        // origin (rotate, skew or scale: M switches).
-        if (canvas_transform.xfTarget()) |t| canvas_transform.xf_drag = .{ .start = doc.state.view.toMm(area, me.p), .xf = t.xf, .pivot = t.pivot, .local = t.local, .start_px = me.p };
-        doc.state.press_consumed = true;
-    } else if (doc.state.tool == .select_area and me.button.pointer()) {
-        const at = doc.state.view.toMm(area, me.p);
-        doc.state.drag = .{ .start = at, .at = at };
-    } else if (doc.state.tool == .add_art and me.button.pointer()) {
-        // Line art is drawn from a point on its panel; a polygon
-        // takes a click per corner.
-        // A shape: on the panel chosen, or straight on the
-        // canvas or frame shown.
-        const at = doc.state.view.toMm(area, me.p);
-        if ((doc.state.context == .panel and canvas_pick.panelHolds(doc.state.context.panel, at)) or doc.state.context == .space) {
-            const p = canvas_snap.snap(at);
-            doc.state.drag = .{ .start = p, .at = p };
-        }
-    } else if (doc.state.tool == .add_array and me.button.pointer()) {
-        // An array is a container: on the workspace, or on the
-        // panel chosen.
-        const at = doc.state.view.toMm(area, me.p);
-        if ((doc.state.context == .panel and canvas_pick.panelHolds(doc.state.context.panel, at)) or doc.state.context == .space) {
-            const p = canvas_snap.snap(at);
-            doc.state.drag = .{ .start = p, .at = p };
-        }
-    } else if (doc.state.tool == .add_tracks and me.button.pointer()) {
-        // Tracks are drawn from a point on the panel chosen for them.
-        const at = doc.state.view.toMm(area, me.p);
-        // Or anywhere on the workspace: a content layout is a
-        // container of its own there.
-        if ((doc.state.context == .panel and canvas_pick.panelHolds(doc.state.context.panel, at)) or doc.state.context == .space) {
-            const p = canvas_snap.snap(at);
-            doc.state.drag = .{ .start = p, .at = p };
-        }
-    } else if (doc.state.tool == .constrain and me.button.pointer()) {
-        canvas_pointer.constrainClick();
-        doc.state.press_consumed = true;
-    } else if (doc.state.tool == .join and me.button.pointer()) {
-        canvas_select.joinClick(doc.state.view.toMm(area, me.p));
-        doc.state.press_consumed = true;
-    } else if (canvas_navigate.space_pan and me.button.pointer()) {
+    if (canvas_navigate.space_pan and me.button.pointer()) {
         // Space held: a drag pans, whatever is under it.
         doc.state.press_at = null;
         dvui.dragPreStart(me.button, me.p, .{ .cursor = .hand });
+    } else if (drawing and me.button.pointer()) {
+        // An answer to what the tool chosen asks.
+        canvas_run.press(doc.state.view.toMm(area, me.p), me.p);
     } else if (doc.state.tool == .select and me.button.pointer() and !me.mod.shift() and !canvas_select.primaryMod(me.mod) and !canvas_select.engagingPoint() and !canvas_tracks.selectionHandleAt(doc.state.view.toMm(area, me.p)) and canvas_tracks.outlinePress(doc.state.view.toMm(area, me.p))) {
         // On the outline of line art (or the like) drawn in a
         // text track: that, not the text.
@@ -910,24 +835,20 @@ fn onPress(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, drawi
         // there (see "Segments of paths").
         doc.state.press_consumed = true;
         doc.last_click = null;
+    } else if (me.button.pointer() and canvas_select.primaryMod(me.mod) and !me.mod.shift() and canvas_pick.containerAt(doc.state.view.toMm(area, me.p)) == null) {
+        // Ctrl over nothing: an area to select, dragged out.
+        canvas_run.holdBox(doc.state.view.toMm(area, me.p), me.p);
     } else if (doc.state.tool == .select and me.button.pointer() and (me.mod.shift() or canvas_select.primaryMod(me.mod))) {
         // Shift-click (or Ctrl-click): the container there in
         // or out of the selection.
         canvas_pick.shiftClick(doc.state.view.toMm(area, me.p));
         doc.state.press_consumed = true;
-    } else if (doc.state.tool == .select and me.button.pointer() and canvas_select.engaging() and canvas_select.engagePress(doc.state.view.toMm(area, me.p))) {
+    } else if (doc.state.tool == .select and me.button.pointer() and canvas_select.engaging() and canvas_select.engagePress(doc.state.view.toMm(area, me.p), me.p)) {
         canvas_select.hunt_clear();
-    } else if (doc.state.tool == .select and me.button.pointer() and canvas_select.selectionPress(doc.state.view.toMm(area, me.p))) {
+    } else if (doc.state.tool == .select and me.button.pointer() and canvas_select.selectionPress(doc.state.view.toMm(area, me.p), me.p)) {
         canvas_select.hunt_clear();
-    } else if (doc.state.tool == .select and me.button.pointer() and canvas_dims.pathHit(doc.state.view.toMm(area, me.p)) != null) {
-        const at = doc.state.view.toMm(area, me.p);
-        const hit = canvas_dims.pathHit(at).?;
-        const t = canvas_dims.pathRegion().?;
-        doc.path_drag = .{ .parent = t.parent, .region = t.region, .id = hit.id, .from_across = hit.across, .start = at, .at = at };
-    } else if (drawing and me.button.pointer()) {
-        // A panel is drawn from a point on the sheet.
-        const at = canvas_snap.snap(doc.state.view.toMm(area, me.p));
-        if (app.openCanvas() or canvas_pick.contains(doc.state.model.sheet.box(), at)) doc.state.drag = .{ .start = at, .at = at };
+    } else if (doc.state.tool == .select and me.button.pointer() and canvas_dims.pathPress(doc.state.view.toMm(area, me.p), me.p)) {
+        // On the chosen track's path: held.
     } else {
         doc.state.press_at = if (me.button.pointer()) doc.state.view.toMm(area, me.p) else null;
         dvui.dragPreStart(me.button, me.p, .{});
@@ -937,45 +858,15 @@ fn onPress(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, drawi
 /// The pointer moving with the canvas holding it: the drag in hand.
 fn onMotion(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, me: dvui.Event.Mouse) void {
     canvas_tracks.noteDrag(me.p);
+    const at = doc.state.view.toMm(area, me.p);
+    canvas_run.point(at, me.p);
     if (flow_view.caret.text_drag) {
         e.handle(@src(), box.data());
-        flow_view.textDragTo(doc.state.view.toMm(area, me.p));
+        flow_view.textDragTo(at);
         dvui.refresh(null, @src(), box.data().id);
-    } else if (doc.dim_drag != null) {
+    } else if (canvas_run.pressed) {
+        // Followed once a frame (`canvas_run.tick`).
         e.handle(@src(), box.data());
-        canvas_dims.dimMotion(doc.state.view.toMm(area, me.p));
-        dvui.refresh(null, @src(), box.data().id);
-    } else if (doc.engage_drag != null) {
-        e.handle(@src(), box.data());
-        canvas_select.engageMotion(doc.state.view.toMm(area, me.p));
-        dvui.refresh(null, @src(), box.data().id);
-    } else if (canvas_transform.xf_drag != null) {
-        e.handle(@src(), box.data());
-        canvas_transform.xfDragTo(doc.state.view.toMm(area, me.p), me.mod.shift(), me.p);
-        dvui.refresh(null, @src(), box.data().id);
-    } else if (gen_objects.gen_drag != null) {
-        e.handle(@src(), box.data());
-        gen_objects.genDragTo(doc.state.view.toMm(area, me.p));
-        dvui.refresh(null, @src(), box.data().id);
-    } else if (placed_models.drag != null) {
-        e.handle(@src(), box.data());
-        placed_models.dragTo(doc.state.view.toMm(area, me.p));
-        dvui.refresh(null, @src(), box.data().id);
-    } else if (doc.resize_drag != null or doc.sel_press != null) {
-        e.handle(@src(), box.data());
-        canvas_select.selectionDrag(doc.state.view.toMm(area, me.p));
-        dvui.refresh(null, @src(), box.data().id);
-    } else if (doc.state.drag) |*d| {
-        e.handle(@src(), box.data());
-        d.at = if (canvas_levels.band_drag or doc.state.tool == .select_area) doc.state.view.toMm(area, me.p) else canvas_snap.snap(doc.state.view.toMm(area, me.p));
-        dvui.refresh(null, @src(), box.data().id);
-    } else if (doc.state.moving) |*mv| {
-        e.handle(@src(), box.data());
-        mv.at = doc.state.view.toMm(area, me.p);
-        dvui.refresh(null, @src(), box.data().id);
-    } else if (doc.path_drag) |*pd| {
-        e.handle(@src(), box.data());
-        pd.at = doc.state.view.toMm(area, me.p);
         dvui.refresh(null, @src(), box.data().id);
     } else if (dvui.dragging(me, null)) |d| {
         e.handle(@src(), box.data());
@@ -986,7 +877,7 @@ fn onMotion(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, me: 
         // area, then a drag). Space held (or the middle
         // button) pans too.
         const from = doc.state.press_at;
-        const empty = from != null and !canvas_levels.band_drag and canvas_pick.grabbedPanel() == null and canvas_pick.dragTakes(from.?) == null and gen_objects.generatedAt(from.?) == null and placed_models.modelAt(from.?) == null;
+        const empty = from != null and canvas_pick.grabbedPanel() == null and canvas_pick.dragTakes(from.?) == null and gen_objects.generatedAt(from.?) == null and placed_models.modelAt(from.?) == null;
         const plane = empty and !(canvas_select.primaryMod(me.mod) and doc.track_cursor == null);
         if (from == null or canvas_navigate.space_pan or doc.state.tool != .select or plane) {
             doc.state.view.fit = null;
@@ -1004,36 +895,24 @@ fn onMotion(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, me: 
             doc.state.view.cy += dy / doc.state.view.ppm;
         } else if (canvas_pick.grabbedPanel() != null or (canvas_pick.dragTakes(from.?) != null and canvas_pick.isPanelId(canvas_pick.dragTakes(from.?).?))) {
             if (canvas_pick.grabbedPanel() == null) canvas_pick.clickAt(from.?, me.p);
-            if (canvas_pick.grabbedPanel()) |pi| doc.state.moving = .{ .panel = pi, .start = from.?, .at = doc.state.view.toMm(area, me.p) };
-        } else if (gen_objects.gen_drag == null and gen_objects.generatedAt(from.?) != null) {
+            if (canvas_pick.grabbedPanel()) |pi| _ = canvas_run.hold(.{ .panel = doc.state.model.panels.items[pi].id }, from.?, canvas_tracks.press_px, app.panelBox(pi));
+        } else if (gen_objects.generatedAt(from.?)) |id| {
             // A generated object: chosen, and moved as a whole.
-            const id = gen_objects.generatedAt(from.?).?;
             _ = canvas_tracks.pressTarget(.{ .generated = id });
-            if (doc.state.model.generatedPtr(id)) |g| {
-                canvas_select.drag_count += 1;
-                gen_objects.gen_drag = .{ .id = id, .start = from.?, .at0 = g.at, .key = app.mergeKey(.{ "genmove", canvas_select.drag_count }) };
-                gen_objects.genDragTo(doc.state.view.toMm(area, me.p));
-            }
-        } else if (placed_models.drag == null and placed_models.modelAt(from.?) != null) {
+            if (gen_objects.boxOf(id)) |b| _ = canvas_run.hold(.{ .generated = id }, from.?, canvas_tracks.press_px, b);
+        } else if (placed_models.modelAt(from.?)) |id| {
             // A placed 3D model: chosen, and moved as a whole.
-            const id = placed_models.modelAt(from.?).?;
             _ = canvas_tracks.pressTarget(.{ .placed_model = id });
-            if (doc.state.model.placedModelPtr(id)) |pm| {
-                canvas_select.drag_count += 1;
-                placed_models.drag = .{ .id = id, .start = from.?, .at0 = doc.state.model.posOf(pm), .key = app.mergeKey(.{ "modelmove", canvas_select.drag_count }) };
-                placed_models.dragTo(doc.state.view.toMm(area, me.p));
-            }
+            if (placed_models.boxOf(id)) |b| _ = canvas_run.hold(.{ .model = id }, from.?, canvas_tracks.press_px, b);
         } else if (canvas_pick.dragTakes(from.?)) |id| {
             if (canvas_select.selectedAt(id) == null) {
                 canvas_pick.pick(from.?);
                 doc.selection.clearRetainingCapacity();
                 doc.selection.append(doc.state.gpa, id) catch {};
             }
-            if (canvas_select.selectionPress(from.?)) canvas_select.selectionDrag(doc.state.view.toMm(area, me.p));
-        } else if (doc.track_cursor == null) {
-            canvas_levels.band_drag = true;
-            doc.state.drag = .{ .start = from.?, .at = doc.state.view.toMm(area, me.p) };
-        }
+            _ = canvas_select.selectionPress(from.?, canvas_tracks.press_px);
+        } else if (doc.track_cursor == null) canvas_run.holdBox(from.?, canvas_tracks.press_px);
+        canvas_run.point(at, me.p);
         dvui.refresh(null, @src(), box.data().id);
     }
 }
@@ -1042,59 +921,8 @@ fn onMotion(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, me: 
 fn onRelease(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, me: dvui.Event.Mouse) void {
     canvas_tracks.pointer_dragged = false;
     e.handle(@src(), box.data());
-    if (doc.state.tool == .construction and doc.guide_start != null and !canvas_tracks.guide_pending) {
-        // Released where pressed (a few pixels allowed): the
-        // second point is a click; else the drag made the line.
-        const moved = @abs(me.p.x - canvas_tracks.guide_press_px.x) > 3 * dvui.windowNaturalScale() or @abs(me.p.y - canvas_tracks.guide_press_px.y) > 3 * dvui.windowNaturalScale();
-        if (moved) {
-            canvas_tracks.addGuideThrough(doc.guide_start.?, canvas_snap.snap(doc.state.view.toMm(area, me.p)), me.mod.shift());
-            doc.guide_start = null;
-        } else canvas_tracks.guide_pending = true;
-    }
-    if (doc.dim_drag != null) {
-        _ = canvas_dims.dimRelease();
-    } else if (doc.engage_drag != null) {
-        // A press on an engagement point that did not drag is
-        // a click.
-        if (!canvas_select.engageRelease()) canvas_pick.clickAt(doc.state.view.toMm(area, me.p), me.p);
-    } else if (gen_objects.gen_drag != null) {
-        gen_objects.gen_drag = null;
-        canvas_snap.snap_guide = .{};
-    } else if (placed_models.drag != null) {
-        placed_models.drag = null;
-        canvas_snap.snap_guide = .{};
-    } else if (doc.resize_drag != null or doc.sel_press != null) {
-        // A click on a selected box that did not drag keeps
-        // its plain meaning.
-        const clicked = doc.sel_press != null and !doc.sel_press.?.moved;
-        canvas_select.selectionDragEnd();
-        if (clicked) canvas_pick.clickAt(doc.state.view.toMm(area, me.p), me.p);
-    } else if (canvas_transform.xf_drag != null) {
-        const clicked = !canvas_transform.xf_drag.?.moved;
-        canvas_transform.xf_drag = null;
-        doc.state.press_consumed = false;
-        if (clicked) canvas_transform.xfChoosePivot(canvas_snap.snap(doc.state.view.toMm(area, me.p)));
-        app.refreshProblems();
-    } else if (doc.state.drag != null and canvas_levels.band_drag) {
-        const d = doc.state.drag.?;
-        doc.state.drag = null;
-        canvas_levels.band_drag = false;
-        canvas_groups.selectArea(canvas_snap.dragBox(d.start, d.at));
-        doc.last_click = null;
-    } else if (doc.state.drag) |d| {
-        doc.state.drag = null;
-        switch (doc.state.tool) {
-            .add_tracks => canvas_arrays.addTracksFromDrag(d.start, d.at),
-            .add_array => if (app.array_tool.polar) canvas_arrays.addPolarFromDrag(d.start, d.at) else canvas_arrays.addArrayFromDrag(canvas_snap.dragBox(d.start, d.at)),
-            .add_art => canvas_shapes.addShapeFromDrag(canvas_snap.dragBox(d.start, d.at)),
-            .select_area => canvas_groups.selectArea(canvas_snap.dragBox(d.start, d.at)),
-            .insert_figure => canvas_figures.insertFigureFromDrag(d.start, d.at),
-            else => canvas_pick.addPanelFromDrag(canvas_snap.dragBox(d.start, d.at)),
-        }
-    } else if (doc.state.moving) |mv| {
-        canvas_pick.finishMove(mv.panel);
-    } else if (doc.path_drag != null) {
-        canvas_dims.finishPathDrag();
+    if (canvas_run.pressed) {
+        canvas_run.release(doc.state.view.toMm(area, me.p), me.p);
     } else if (doc.state.press_consumed) {
         doc.state.press_consumed = false;
     } else if (dvui.dragging(me, null) == null) {

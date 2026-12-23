@@ -40,7 +40,9 @@ pub const SketchEdit = layout.model.SketchEdit;
 /// How a sketch's marks are measured and placed.
 pub const marks = layout.sketch_marks;
 pub const Maker = @import("maker.zig").Maker;
-pub const Session = @import("session.zig").Session;
+pub const Session = @import("session.zig").Session(World);
+/// The tools that work on the canvas's document.
+pub const canvas = @import("canvas/root.zig");
 pub const Made = @import("job.zig").Made;
 pub const Conditions = @import("job.zig").Conditions;
 pub const Options = @import("job.zig").Options;
@@ -85,6 +87,7 @@ pub const all = [_]*const Tool{
     &@import("tessellate.zig").tool,
     &drag,
     &box,
+    &transform,
 };
 
 /// What a tool made is said to be, and how it starts, for others that make
@@ -96,6 +99,9 @@ pub const parallelsFell = @import("offset.zig").fell;
 pub const drag = @import("drag.zig").tool;
 /// Choosing what is in a box: begun by a press on nothing that can move.
 pub const box = @import("box.zig").tool;
+
+/// Turning, skewing or scaling the object chosen.
+pub const transform = @import("transform.zig").tool;
 
 /// The tool of that name, if it is one of the kit's.
 pub fn byName(name: []const u8) ?*const Tool {
@@ -136,10 +142,9 @@ pub const Answer = struct {
     /// What the pointer is over, wherever the answer lands: for a tool
     /// that chooses what it works on (`Tool.gather`).
     over: On = .nothing,
+    /// The press before it was let go where it was (`Tool.click`).
+    click: bool = false,
 };
-
-pub const most = 4;
-pub const Answers = [most]Answer;
 
 pub const Kind = enum {
     /// Anywhere.
@@ -167,97 +172,70 @@ pub const Kind = enum {
     free,
 };
 
-pub const Question = struct {
-    kind: Kind,
-    /// What is asked: shown while it is, and when an answer will not do.
-    ask: []const u8,
-};
+const kit = @import("kit.zig");
+const of_sketch = kit.Kit(World);
+pub const most = kit.most;
+pub const Escape = kit.Escape;
+pub const Answers = of_sketch.Answers;
+pub const Question = of_sketch.Question;
+pub const Tool = of_sketch.Tool;
+pub const Gather = of_sketch.Gather;
+pub const Run = of_sketch.Run;
+pub const asks = of_sketch.asks;
+pub const standHere = of_sketch.standHere;
 
-pub const Tool = struct {
-    /// As its `sketch.tool.<name>` action and icon are called.
-    name: []const u8,
-    /// What is asked next, given the answers so far; null: nothing more.
-    next: *const fn (given: []const Answer, o: *const Options) ?Question,
-    /// Why the last of `given` will not do, beyond its question's kind;
-    /// null: it will. It may be changed to what is meant (an end, to its
-    /// curve). Quick: asked on the event thread.
-    check: ?*const fn (s: *const skl.Sketch, given: []Answer) ?[]const u8 = null,
-    /// A tool that works on what is chosen: whether a click there answers,
-    /// or chooses.
-    gather: ?*const fn (s: *const skl.Sketch, c: *const Conditions, a: Answer) Gather = null,
-    /// Shows something from before its first answer, though that is not
-    /// its last (`Maker.n` says how many there are).
-    early: bool = false,
-    /// Fills in the answers after `c[n]` (the pointer), not given yet, for
-    /// the preview.
-    stand: *const fn (c: *Answers, n: usize) void,
-    /// Makes it, of all the answers: sub-actions through `m`, or a refusal
-    /// (`m.refuse`). Called for previews and for the result alike.
-    make: *const fn (m: *Maker, c: Answers) Maker.Error!void,
-    /// Once made: on for another, or let go.
-    after: enum { stay, leave },
-    /// Pressed and let go, not clicked: the press is the first answer, the
-    /// release the last, and one that has not moved is a click.
-    held: bool = false,
-    /// What was chosen may not be there after.
-    unchoose: bool = false,
-    /// Changes only what is chosen (`Maker.chooses`), not the sketch: no
-    /// undo step.
-    only_chooses: bool = false,
-    /// Answers that make something of the example sketch
-    /// (`example.zig`), for the tests, and what is chosen for them.
-    example: []const Answer,
-    example_chosen: []const skl.GeomId = &.{},
-};
+/// Tools that work on a sketch.
+const World = struct {
+    const job = @import("job.zig");
+    pub const Subject = skl.Sketch;
+    pub const Kind = @import("root.zig").Kind;
+    pub const Answer = @import("root.zig").Answer;
+    pub const Id = skl.GeomId;
+    pub const Options = job.Options;
+    pub const Conditions = job.Conditions;
+    pub const Maker = @import("maker.zig").Maker;
+    pub const Base = job.Base;
+    pub const Job = job.Job;
+    pub const Made = job.Made;
+    pub const Lane = job.Lane;
 
-pub const Gather = union(enum) {
-    answers,
-    /// This is chosen too.
-    chooses: skl.GeomId,
-    /// Neither, for this reason.
-    neither: []const u8,
-};
+    pub const Key = struct { construction: bool, copies: copies.Copies, options: job.Options };
 
-/// A tool half used: all there is to it.
-pub const Run = struct {
-    tool: ?*const Tool = null,
-    given: Answers = undefined,
-    n: usize = 0,
-    /// A held tool's pointer has left where it was pressed.
-    moved: bool = false,
+    /// (A held tool's `chosen` cannot change under it.)
+    pub fn key(c: *const job.Conditions) Key {
+        return .{ .construction = c.construction, .copies = c.copies, .options = c.options };
+    }
 
-    /// What is asked now.
-    pub fn question(r: *const Run, o: *const Options) ?Question {
-        return (r.tool orelse return null).next(r.given[0..r.n], o);
+    pub fn admits(k: @This().Kind, s: *const skl.Sketch, c: *const job.Conditions, a: @This().Answer) bool {
+        return @import("root.zig").admits(k, s, c.chosen, a);
+    }
+
+    /// The pointer's way round, while a turn is asked.
+    pub const Way = ?Turn;
+
+    /// Answer `a` with how far round it is, when that is asked.
+    pub fn follow(way: *Way, k: @This().Kind, given: []const @This().Answer, o: *const job.Options, a: @This().Answer) @This().Answer {
+        if (k != .turn) {
+            way.* = null;
+            return a;
+        }
+        const about = given[0].at;
+        const first = given[1].at;
+        if (way.* == null and dist(first, about) > o.zero) way.* = .{ .from = angle(about, first), .by = 0 };
+        // At the centre the angle means nothing: as it was.
+        if (dist(a.at, about) > o.zero) {
+            const now = angle(about, a.at);
+            if (way.*) |*t| {
+                const pi = std.math.pi;
+                const step = @mod(now - t.from - t.by + pi, 2 * pi) - pi;
+                t.by = std.math.clamp(t.by + step, -2 * pi, 2 * pi);
+            } else way.* = .{ .from = now, .by = 0 };
+        }
+        var out = a;
+        out.turn = way.*;
+        return out;
     }
 };
-
-/// What escape does part way through a tool (Mnemopyx, 2026-12-23: a
-/// setting, for every tool alike). With nothing given yet each lets the
-/// tool go; a held one has one level only.
-pub const Escape = enum {
-    /// The last answer is taken back.
-    back,
-    /// The answers are dropped; the tool stays chosen.
-    cancel,
-    /// The tool is let go.
-    deselect,
-};
-
-/// Questions that do not depend on the answers.
-pub fn asks(comptime list: []const Question) *const fn ([]const Answer, *const Options) ?Question {
-    comptime std.debug.assert(list.len <= most);
-    return struct {
-        fn f(given: []const Answer, _: *const Options) ?Question {
-            return if (given.len < list.len) list[given.len] else null;
-        }
-    }.f;
-}
-
-/// Answers not given yet are where the pointer is.
-pub fn standHere(c: *Answers, n: usize) void {
-    for (c[n + 1 ..]) |*x| x.* = c[n];
-}
 
 /// Whether answer `a` will do for a question of kind `k`.
 pub fn admits(k: Kind, s: *const skl.Sketch, chosen: []const skl.GeomId, a: Answer) bool {
@@ -326,4 +304,5 @@ pub fn circleThrough(a: Point, b: Point, c: Point) ?Point {
 test {
     _ = @import("session.zig");
     _ = @import("laws_test.zig");
+    _ = @import("canvas/laws_test.zig");
 }

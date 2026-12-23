@@ -35,41 +35,66 @@ const Allocator = std.mem.Allocator;
 
 /// The `Model` functions that change a model, which the op log records.
 pub const actions = [_][:0]const u8{
-    "startCanvas",       "setCanvasUnits", "setSpaceUnits",     "addFrame",            "setFrameBound",      "markFrameNameDefault",
-    "setSheet",          "setMargins",         "setRulerOrigin",      "setUnits",           "nameWorksheet",
-    "placePanel",        "movePanel",          "removePanel",         "setPanelMargins",    "setPanelFolds",    "setPanelLayer", "setPlacedModelLayer", "moveUnhandled", "setUnhandledLayer",
-    "releasePanel",       "addArt",              "moveArt",            "removeArt",
-    "setArtWrap",        "setArtTransform", "setArtPivot", "setRegionTransform", "setRegionPivot", "addClosedTrack", "setRing",    "setArtWrapsTracks",  "setArtCutout",        "setArtCorner",       "addTracks",
-    "insertTile",        "insertBlank",        "insertRun",           "insertBreak",        "removeAt",
-    "removeTile",        "setTileSize",        "setTilePrototype",    "setRunContent",
-    "setBind",             "setTrackFlow",       "setSegmentLength",
-    "moveSegment",       "trimSegments",       "addStyle",            "setCapHeight",       "addPrototype",
-    "duplicatePrototype", "removePrototype",   "setPrototype",        "setPrototypeArt",    "setLayerPaint",
-    "makeGroup",
-    "ungroup",           "moveGroup",          "moveToSpace",         "copyToSpace",        "addView",
-    "moveView",          "setViewScale",       "removeView",          "addLayer",           "setLayer",
-    "moveLayer",         "removeLayer",        "addImage",            "setImage",           "removeImage",
-    "renameStyle",       "setStyleBase",       "setStyleFace",        "setStyleRule",
-    "addParagraphStyle",  "setParagraphStyle", "removeStyle",   "insertParagraph",    "setParagraphAt", "setParaKindAt", "setHeadingStyle", "addHeadingStyles", "setFlowTemplate",
-    "setEmSize",         "addConstraint",      "setConstraintValue",  "setConstraintPlace",  "setConstraintDriving", "removeConstraint",   "setObjectOrigin", "addEqualSet", "removeConstraintMember",
-    "addControlPoint",   "bendPath",           "moveControlPoint",    "removeControlPoint", "joinTracks", "unjoinTrack", "threadTracks", "placeObjects", "insertText", "insertMarkup", "deleteRange", "setEmphasis", "changeCase", "breakAt", "insertEquation", "insertTable", "setTableCell", "setTable",
-    "addSketch", "addSketchSpace", "homeSpace", "removeSketch", "removeSpace", "addSketchView", "moveSketchView", "removeSketchView", "renameSketch", "editSketch", "editSketchDraft", "editSketchRun", "acceptSketch", "discardSketchDraft", "setInkDraft", "setFillDraft", "inkPiecesDraft", "fillPiecesDraft", "fillXorDraft", "setCellFill", "addDrawing", "setSketchDrawing", "setPanelDrawing", "makeSketchPanel", "insertSketchPanel", "makePanelTile", "placePanelTile", "movePanelTile", "makeTileFromGroup", "explodePanelTile", "setPanelIslands", "applySketch", "addPictureSlot", "setPrototypeColours", "addColourArea", "addPrototypeTable", "setPrototypeTable", "addBackFace", "removePrototypeTable", "addCanvasTable", "setCanvasTable", "removeCanvasTable", "setPrototypeSketchOffset", "setPrototypeSketchCentred", "removePrototypeSketch", "setTileParam",
-    "addGrid", "addArray", "addShape", "setShapeParam", "setPanelPromoted", "setPanelWrap", "addCaption", "addSketchText", "setTextInk", "clearTextPen", "setDialLabels", "setDialOrientation", "addStrokeStyle", "setStrokeStyle", "setConnectorStyle", "setConnectorKind", "setConnectorLevel", "addConnection", "setConnectorShape", "setCurrentStroke", "setInk", "addFillStyle", "setFillStyle", "setCurrentFill", "setFill", "addLinkedGrid", "setGridShape", "moveGrid", "removeGrid", "addStamp", "setStamp", "removeStamp", "addInstance", "fillGrid", "placeInstance", "setInstanceSpan", "bindInstance", "unbindInstance", "removeInstance",
-    "addPrototypeTrack", "setPrototypeTrack", "removePrototypeTrack", "setTileTrackText", "setTrackText", "addShapeSketch", "setPanelFab", "setSketchSupport",
-    "addFlow", "addPageLayout", "setRegionBody", "addArticle", "setArticle", "setArticlePages", "renameFlow", "assignTrack", "detachTrack", "placeFlowRange", "removeFlowPlacement", "removeFlow", "addFlowSource", "placeInFlow", "insertBreakIn", "setParagraphAtIn", "setParaKindAtIn", "addSheet", "makeSheet", "bindSheetRows", "addBuildSheet", "setSheetBuild", "setSheetQuantity", "stopBuildSheet", "makeTextSheet", "setSheetShown", "setSheetCell", "addSheetRow", "removeSheetRow", "addSheetColumn", "removeSheetColumn", "renameSheet", "removeSheet", "renameTile", "addSheetSource", "addBuiltinSheet", "copySheet", "setSheetColumnMeasure", "linkParam", "unlinkParam", "bindParam", "unbindParam", "bindSlot", "unbindSlot", "bindDial", "bindTrack", "bindTileSlot", "unbind", "setPanelSize", "moveRegion", "setRegionSize", "setTrackSize", "setLeading", "copyStyle", "copyParagraphStyle", "addStyleTemplate", "renameStyleTemplate", "deriveStyle", "setTemplateLeading", "addCase", "setCaseKey", "splitAt", "setFlowStyle", "setLinePitch", "setItemGap", "renameRegion", "nameKeysInOrder", "renamePanel", "addProcess", "setProcess", "removeProcess", "setPanelProcess", "addMaterial", "setMaterial", "removeMaterial", "addPlan", "setPlan", "removePlan", "setActivePlan", "setMetadata",
-    "removeRegion", "setOrientation", "splitIntoTracks",
-    "addGuide", "setGuide", "removeGuide",
-    "nameKeysInPanel", "setOverlay", "setGridSpacing",
-    "addFigure", "addImageFile", "addLinkedImageFile", "linkImageFile", "addLinkedImage", "linkImage", "placeFigure", "placeFigureOnPanel", "setFigureArtWidth", "replaceFigure", "setPlaceBorder", "setArtBorder", "setFigurePlace", "removeFigurePlace", "renameFigure", "removeFigure",
-    "addReference3d", "setReference3d", "removeReference3d", "addMachineProgram", "setMachineProgram", "removeMachineProgram", "addPlacedModel", "setPlacedModel", "removePlacedModel",
-    "addColour", "addColourSheet", "colourByName", "setColourValue", "detachColour", "setStrokeColour", "setFillColour", "setStrokeColourByName", "setFillColourByName",
-    "makeRowsSheet",
-    "setFlowFirstOrder", "galleySpace", "setFlowMarkup",
-    "addGenerated", "setGeneratedArgs", "moveGenerated", "removeGenerated", "addProjection", "setProjection", "removeProjection", "addRefPlane", "setRefPlane", "removeRefPlane", "addReferencePlane",
-    "mergeSheetCells", "unmergeSheetCells", "addWorksheet", "renameSheetColumn",
-    "setSheetTitle", "addSheetCsv", "reloadSheetCsv",
-    "applySheetBlock", "moveSheetCells", "addWorksheetGrid", "setWorkbookStyle",
-    "setMark",          "renameObject",
+    "startCanvas",               "setCanvasUnits",        "setSpaceUnits",        "addFrame",              "setFrameBound",          "markFrameNameDefault",
+    "setSheet",                  "setMargins",            "setRulerOrigin",       "setUnits",              "nameWorksheet",          "placePanel",
+    "movePanel",                 "removePanel",           "setPanelMargins",      "setPanelFolds",         "setPanelLayer",          "setPlacedModelLayer",
+    "moveUnhandled",             "setUnhandledLayer",     "releasePanel",         "addArt",                "moveArt",                "removeArt",
+    "setArtWrap",                "setArtTransform",       "setArtPivot",          "setRegionTransform",    "setRegionPivot",         "addClosedTrack",
+    "setRing",                   "setArtWrapsTracks",     "setArtCutout",         "setArtCorner",          "addTracks",              "insertTile",
+    "insertBlank",               "insertRun",             "insertBreak",          "removeAt",              "removeTile",             "setTileSize",
+    "setTilePrototype",          "setRunContent",         "setBind",              "setTrackFlow",          "setSegmentLength",       "moveSegment",
+    "trimSegments",              "addStyle",              "setCapHeight",         "addPrototype",          "duplicatePrototype",     "removePrototype",
+    "setPrototype",              "setPrototypeArt",       "setLayerPaint",        "makeGroup",             "ungroup",                "moveGroup",
+    "moveToSpace",               "copyToSpace",           "addView",              "moveView",              "setViewScale",           "removeView",
+    "addLayer",                  "setLayer",              "moveLayer",            "removeLayer",           "addImage",               "setImage",
+    "removeImage",               "renameStyle",           "setStyleBase",         "setStyleFace",          "setStyleRule",           "addParagraphStyle",
+    "setParagraphStyle",         "removeStyle",           "insertParagraph",      "setParagraphAt",        "setParaKindAt",          "setHeadingStyle",
+    "addHeadingStyles",          "setFlowTemplate",       "setEmSize",            "addConstraint",         "setConstraintValue",     "setConstraintPlace",
+    "setConstraintDriving",      "removeConstraint",      "setObjectOrigin",      "addEqualSet",           "removeConstraintMember", "addControlPoint",
+    "bendPath",                  "moveControlPoint",      "removeControlPoint",   "joinTracks",            "unjoinTrack",            "threadTracks",
+    "placeObjects",              "insertText",            "insertMarkup",         "deleteRange",           "setEmphasis",            "changeCase",
+    "breakAt",                   "insertEquation",        "insertTable",          "setTableCell",          "setTable",               "addSketch",
+    "addSketchSpace",            "homeSpace",             "removeSketch",         "removeSpace",           "addSketchView",          "moveSketchView",
+    "removeSketchView",          "renameSketch",          "editSketch",           "editSketchDraft",       "editSketchRun",          "acceptSketch",
+    "discardSketchDraft",        "setInkDraft",           "setFillDraft",         "inkPiecesDraft",        "fillPiecesDraft",        "fillXorDraft",
+    "setCellFill",               "addDrawing",            "setSketchDrawing",     "setPanelDrawing",       "makeSketchPanel",        "insertSketchPanel",
+    "makePanelTile",             "placePanelTile",        "movePanelTile",        "makeTileFromGroup",     "explodePanelTile",       "setPanelIslands",
+    "applySketch",               "addPictureSlot",        "setPrototypeColours",  "addColourArea",         "addPrototypeTable",      "setPrototypeTable",
+    "addBackFace",               "removePrototypeTable",  "addCanvasTable",       "setCanvasTable",        "removeCanvasTable",      "setPrototypeSketchOffset",
+    "setPrototypeSketchCentred", "removePrototypeSketch", "setTileParam",         "addGrid",               "addArray",               "addShape",
+    "setShapeParam",             "setPanelPromoted",      "setPanelWrap",         "addCaption",            "addSketchText",          "setTextInk",
+    "clearTextPen",              "setDialLabels",         "setDialOrientation",   "addStrokeStyle",        "setStrokeStyle",         "setConnectorStyle",
+    "setConnectorKind",          "setConnectorLevel",     "addConnection",        "setConnectorShape",     "setCurrentStroke",       "setInk",
+    "addFillStyle",              "setFillStyle",          "setCurrentFill",       "setFill",               "addLinkedGrid",          "setGridShape",
+    "moveGrid",                  "removeGrid",            "addStamp",             "setStamp",              "removeStamp",            "addInstance",
+    "fillGrid",                  "placeInstance",         "setInstanceSpan",      "bindInstance",          "unbindInstance",         "removeInstance",
+    "addPrototypeTrack",         "setPrototypeTrack",     "removePrototypeTrack", "setTileTrackText",      "setTrackText",           "addShapeSketch",
+    "setPanelFab",               "setSketchSupport",      "addFlow",              "addPageLayout",         "setRegionBody",          "addArticle",
+    "setArticle",                "setArticlePages",       "renameFlow",           "assignTrack",           "detachTrack",            "placeFlowRange",
+    "removeFlowPlacement",       "removeFlow",            "addFlowSource",        "placeInFlow",           "insertBreakIn",          "setParagraphAtIn",
+    "setParaKindAtIn",           "addSheet",              "makeSheet",            "bindSheetRows",         "addBuildSheet",          "setSheetBuild",
+    "setSheetQuantity",          "stopBuildSheet",        "makeTextSheet",        "setSheetShown",         "setSheetCell",           "addSheetRow",
+    "removeSheetRow",            "addSheetColumn",        "removeSheetColumn",    "renameSheet",           "removeSheet",            "renameTile",
+    "addSheetSource",            "addBuiltinSheet",       "copySheet",            "setSheetColumnMeasure", "linkParam",              "unlinkParam",
+    "bindParam",                 "unbindParam",           "bindSlot",             "unbindSlot",            "bindDial",               "bindTrack",
+    "bindTileSlot",              "unbind",                "setPanelSize",         "moveRegion",            "setRegionSize",          "setTrackSize",
+    "setLeading",                "copyStyle",             "copyParagraphStyle",   "addStyleTemplate",      "renameStyleTemplate",    "deriveStyle",
+    "setTemplateLeading",        "addCase",               "setCaseKey",           "splitAt",               "setFlowStyle",           "setLinePitch",
+    "setItemGap",                "renameRegion",          "nameKeysInOrder",      "renamePanel",           "addProcess",             "setProcess",
+    "removeProcess",             "setPanelProcess",       "addMaterial",          "setMaterial",           "removeMaterial",         "addPlan",
+    "setPlan",                   "removePlan",            "setActivePlan",        "setMetadata",           "removeRegion",           "setOrientation",
+    "splitIntoTracks",           "addGuide",              "setGuide",             "removeGuide",           "nameKeysInPanel",        "setOverlay",
+    "setGridSpacing",            "addFigure",             "addImageFile",         "addLinkedImageFile",    "linkImageFile",          "addLinkedImage",
+    "linkImage",                 "placeFigure",           "placeFigureOnPanel",   "setFigureArtWidth",     "replaceFigure",          "setPlaceBorder",
+    "setArtBorder",              "setFigurePlace",        "removeFigurePlace",    "renameFigure",          "removeFigure",           "addReference3d",
+    "setReference3d",            "removeReference3d",     "addMachineProgram",    "setMachineProgram",     "removeMachineProgram",   "addPlacedModel",
+    "setPlacedModel",            "removePlacedModel",     "addColour",            "addColourSheet",        "colourByName",           "setColourValue",
+    "detachColour",              "setStrokeColour",       "setFillColour",        "setStrokeColourByName", "setFillColourByName",    "makeRowsSheet",
+    "setFlowFirstOrder",         "galleySpace",           "setFlowMarkup",        "addGenerated",          "setGeneratedArgs",       "moveGenerated",
+    "removeGenerated",           "addProjection",         "setProjection",        "removeProjection",      "addRefPlane",            "setRefPlane",
+    "removeRefPlane",            "addReferencePlane",     "mergeSheetCells",      "unmergeSheetCells",     "addWorksheet",           "renameSheetColumn",
+    "setSheetTitle",             "addSheetCsv",           "reloadSheetCsv",       "applySheetBlock",       "moveSheetCells",         "addWorksheetGrid",
+    "setWorkbookStyle",          "setMark",               "renameObject",
 };
 
 fn Fn(comptime name: []const u8) type {
@@ -498,6 +523,31 @@ pub const History = struct {
         return result;
     }
 
+    /// Takes in what `other` logged, done in a copy of the model, as one
+    /// new step: `m` is that copy, in the model's place now.
+    pub fn adopt(h: *History, m: *Model, other: *const History) Error!void {
+        if (other.log.items.len == 0) return;
+        const al = h.arena.allocator();
+        // All of it copied before any is logged.
+        const entries = try h.gpa.alloc(Entry, other.log.items.len);
+        defer h.gpa.free(entries);
+        var scratch: std.heap.ArenaAllocator = .init(h.gpa);
+        defer scratch.deinit();
+        for (other.log.items, entries) |e, *to| {
+            const args = try al.dupe(u8, if (e.args.len > 0) e.args else try encodeOp(scratch.allocator(), e.op));
+            const op = try decodeOp(al, args, m);
+            to.* = .{ .op = op, .args = if (opHoldsRefs(op)) args else &.{}, .step = 0, .size = e.size, .ids = try al.dupe(core_id.Id, e.ids) };
+        }
+        try h.log.ensureUnusedCapacity(h.gpa, entries.len);
+        const step = h.newStep();
+        for (entries) |*e| e.step = step;
+        h.log.appendSliceAssumeCapacity(entries);
+        h.redo.clearRetainingCapacity();
+        h.merge_key = null;
+        h.fresh = false;
+        try h.keepToLimits();
+    }
+
     /// Logs the model as it is now, after a change made outside any single
     /// action, as a new step.
     pub fn snapshot(h: *History, m: *const Model) Error!void {
@@ -904,18 +954,18 @@ test "a keypad grid: holes, legends and keys bound to its points, keys on a part
     var h: History = .init(gpa);
     defer h.deinit();
     try h.reset(&m);
-    const plate = try h.do(&m, .placePanel, .{"Plate", model.Panel{ .space = m.spaceRef(0), .w = model.measure.mm(140), .h = model.measure.mm(60) }, .{ .x = 0, .y = 0 }});
-    const keys = try h.do(&m, .placePanel, .{"Keys", model.Panel{ .space = m.spaceRef(0), .w = model.measure.mm(140), .h = model.measure.mm(60) }, .{ .x = 0, .y = 100 }});
-    const key_proto = try h.do(&m, .addPrototype, .{"Key", model.PrototypeSpec{ .tracks = &.{.{ .name = "top", .alignment = .centre }} }});
-    const legend_proto = try h.do(&m, .addPrototype, .{"Legend", model.PrototypeSpec{ .tracks = &.{.{ .name = "f", .alignment = .centre }} }});
+    const plate = try h.do(&m, .placePanel, .{ "Plate", model.Panel{ .space = m.spaceRef(0), .w = model.measure.mm(140), .h = model.measure.mm(60) }, .{ .x = 0, .y = 0 } });
+    const keys = try h.do(&m, .placePanel, .{ "Keys", model.Panel{ .space = m.spaceRef(0), .w = model.measure.mm(140), .h = model.measure.mm(60) }, .{ .x = 0, .y = 100 } });
+    const key_proto = try h.do(&m, .addPrototype, .{ "Key", model.PrototypeSpec{ .tracks = &.{.{ .name = "top", .alignment = .centre }} } });
+    const legend_proto = try h.do(&m, .addPrototype, .{ "Legend", model.PrototypeSpec{ .tracks = &.{.{ .name = "f", .alignment = .centre }} } });
     // 10 columns by 4 rows, 13 mm apart across and 12 down.
     const g = try h.do(&m, .addGrid, .{ .{ .panel = plate }, .{ .x = 10, .y = 50 }, model.GridShape{ .cols = 10, .rows = 4, .pitch_x = model.measure.mm(13), .pitch_y = model.measure.mm(12) } });
     const holes = try h.do(&m, .addStamp, .{ .{ .panel = plate }, g, model.Stamp{ .name = "Holes", .prototype = m.protoRef(key_proto), .role = .hole, .w = measure.mm(10), .h = measure.mm(8) } });
     const legends = try h.do(&m, .addStamp, .{ .{ .panel = plate }, g, model.Stamp{ .name = "Legends", .prototype = m.protoRef(legend_proto), .role = .legend, .w = measure.mm(11), .h = measure.mm(3), .offset = .{ .x = 0, .y = 6 } } });
     // A prototype a stamp uses stays, even with no instances made yet; the
     // stamp keeps naming it, not whatever comes to sit where it was.
-    const early = try h.do(&m, .addPrototype, .{"Early", model.PrototypeSpec{}});
-    const spare = try h.do(&m, .addPrototype, .{"Spare", model.PrototypeSpec{}});
+    const early = try h.do(&m, .addPrototype, .{ "Early", model.PrototypeSpec{} });
+    const spare = try h.do(&m, .addPrototype, .{ "Spare", model.PrototypeSpec{} });
     const empty = try h.do(&m, .addStamp, .{ .{ .panel = plate }, g, model.Stamp{ .name = "Empty", .prototype = m.protoRef(spare), .w = measure.mm(5), .h = measure.mm(5) } });
     try testing.expectError(error.PrototypeInUse, m.removePrototype(spare));
     try h.do(&m, .removePrototype, .{early});
@@ -1076,7 +1126,7 @@ pub const Opened = file.Opened;
 pub const openFile = file.openFile;
 
 test "a block is one step: its cells, style and merge undone together" {
-        var m: Model = .init(testing.allocator);
+    var m: Model = .init(testing.allocator);
     defer m.deinit();
     var h: History = .init(testing.allocator);
     defer h.deinit();
@@ -1140,4 +1190,3 @@ test "sheet blocks undone by inverse edits reach each state again, then redo" {
     for (blocks) |_| try testing.expect(try h.redoStep(&m));
     try testing.expectEqual(end, try modelHash(testing.allocator, &m));
 }
-
