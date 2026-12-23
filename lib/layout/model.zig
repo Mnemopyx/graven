@@ -2697,8 +2697,9 @@ pub const SketchEdit = union(enum) {
     /// at `at`), or both, the copies linked. Returns one of them.
     symmetry: struct { gs: []const u32, line: ?u32 = null, centre: ?sketch_.PointRef = null, at: ?geom.Point = null, angle: f64 = 0, copies: u32 = 1, mirrored: bool = false },
     /// Run `path` given parallels `distance` mm to its left
-    /// (`sketch_.offset.add`), linked. Returns one of them.
-    offset: struct { path: []const sketch_.offset.Step, distance: f64 },
+    /// (`sketch_.offset.add`), linked, `copies` of them that far apart, or
+    /// as many as fit. Returns one of them.
+    offset: struct { path: []const sketch_.offset.Step, distance: f64, copies: u32 = 1 },
     /// A library object's parameter applied (`sketch_.library.apply`): its
     /// geometry changed to measure `value` (mm, or radians) for one solve,
     /// nothing held after.
@@ -13363,7 +13364,7 @@ pub const Model = struct {
                 out = (sk.groups.get(obj) catch return error.BadSize).geometry.items[0];
             },
             .offset => |e| {
-                const obj = sketch_.offset.add(sk, al, e.path, e.distance) catch |err| return switch (err) {
+                const obj = sketch_.offset.add(sk, al, e.path, e.distance, e.copies) catch |err| return switch (err) {
                     error.TooFar => error.BadSize,
                     error.NotACurve => error.BadJoin,
                     else => |x| compositeError(x),

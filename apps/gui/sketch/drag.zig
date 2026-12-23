@@ -69,7 +69,7 @@ fn offsetDragged(s: *const skl.Sketch, at: geom.Point) ?layout.model.SketchEdit 
     const y = skl.offset.ofGroup(s, o) orelse return null;
     if (sk_path_drag != null) for (sk_path_geoms[0..sk_path_n]) |g| if (s.geometry.items[g].group != o) return null;
     const path = skl.offset.pathOf(y.*, dvui.currentWindow().arena()) catch return null;
-    return .{ .object_prop = .{ .object = o, .name = "to", .value = skl.offset.reach(s, path, at) } };
+    return .{ .object_prop = .{ .object = o, .name = "to", .value = skl.offset.reach(s, path, at) / @as(f64, @floatFromInt(skl.offset.ringOf(y.*, mv.pick.curve))) } };
 }
 
 /// The drag under way as one edit, the pointer at `at` (sketch

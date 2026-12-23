@@ -14313,11 +14313,28 @@ pub const starward_rules = [_][2][]const u8{
 fn offsetProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
     const y = skl.offset.ofGroup(it.sketch, obj) orelse return;
     const d = skl.offset.distanceOf(it.sketch, y.*);
+    const copies = skl.offset.copiesOf(it.sketch, obj);
+    const reshow = struct {
+        // Parallels may have gone, or come: the object stays chosen, and
+        // fewer than asked for is said.
+        fn f(o: skl.GroupId, wanted: u32) void {
+            refreshProblems();
+            const now = sketch_session.skItem() orelse return;
+            sketch_select.skSelectObject(now.sketch, o, false, null);
+            _ = sketch_make.skOffsetFell(now.sketch, o, wanted);
+        }
+    }.f;
     next_element = "object.distance";
     if (canvas_grids.numberProp(comptime elements.get("object.distance").label, d, 0.001, 10_000, 9720)) |v| if (@abs(v - d) > 1e-9) {
-        if (sketch_session.skEdit(.{ .object_prop = .{ .object = obj, .name = "distance", .value = v } }) == null) tell("Too far: a line or arc would vanish. ");
+        if (sketch_session.skEdit(.{ .object_prop = .{ .object = obj, .name = "distance", .value = v } }) == null) tell("Too far: a line or arc would vanish. ") else reshow(obj, copies);
         return;
     };
+    next_element = "object.copies";
+    if (canvas_grids.numberProp(comptime elements.get("object.copies").label, @floatFromInt(copies), 1, skl.offset.max_copies, 9722)) |v| {
+        const n: u32 = @intFromFloat(@round(v));
+        if (n != copies and sketch_session.skEdit(.{ .object_prop = .{ .object = obj, .name = "copies", .value = @floatFromInt(n) } }) != null) reshow(obj, n);
+        if (n != copies) return;
+    }
     keyButton(@src(), "other-side", 0, .{ .id_extra = 9721, .margin = .{ .y = 6 } });
     keyButton(@src(), "explode", 0, .{ .id_extra = 9790, .margin = .{ .y = 6 } });
 }

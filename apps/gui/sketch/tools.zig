@@ -64,6 +64,9 @@ pub var tess_whole = false;
 /// The polygon tool's number of sides.
 pub var polygon_sides: u32 = 6;
 
+/// The offset tool's parallels, each the distance on from the last.
+pub var offset_copies: u32 = 1;
+
 /// The radial tool's copies in a full turn, the one drawn among them, and
 /// whether each is reflected too (a second click says where).
 pub var radial_copies: u32 = 6;

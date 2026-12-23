@@ -621,18 +621,18 @@ fn skCutRefusal(err: skl.trim.Error) []const u8 {
 fn skCutClick() void {
     const it = sketch_session.skItem() orelse return;
     const trim = sketch_tools.sk_tool == .trim;
-    const t = skCutTarget() orelse return app.tell(if (trim) "Click the piece of a curve to take away. " else "Click a line or an arc near the end to run on. ");
+    const t = skCutTarget() orelse return sketch_session.tellKept(if (trim) "Click the piece of a curve to take away. " else "Click a line or an arc near the end to run on. ");
     const ar = dvui.currentWindow().arena();
     if (trim) {
-        _ = skl.trim.target(it.sketch, ar, t.g, t.at) catch |err| return app.tell(skCutRefusal(err));
+        _ = skl.trim.target(it.sketch, ar, t.g, t.at) catch |err| return sketch_session.tellKept(skCutRefusal(err));
     } else {
-        _ = skl.trim.reach(it.sketch, ar, t.g, t.at) catch |err| return app.tell(skCutRefusal(err));
+        _ = skl.trim.reach(it.sketch, ar, t.g, t.at) catch |err| return sketch_session.tellKept(skCutRefusal(err));
     }
     const object = skl.composite.objectOf(it.sketch, skl.symmetry.originalAt(it.sketch, t.g, t.at).g) != null;
     if (sketch_session.skEdit(if (trim) .{ .trim = .{ .g = t.g, .at = t.at } } else .{ .extend = .{ .g = t.g, .at = t.at } }) == null) return;
     // What was chosen may be gone, or be two.
     doc.sk_sel.clearRetainingCapacity();
-    app.tell(if (object)
+    sketch_session.tellKept(if (object)
         "The object is now ordinary lines and arcs, its constraints kept; Ctrl+Z takes it back. "
     else if (trim) "Trimmed. " else "Extended. ");
 }
@@ -736,13 +736,13 @@ fn skCopyClick(p: geom.Point, given: SkClickGiven) void {
     const gs = skCopyGeoms(it, ar);
     const hit: ?sketch_pick.SkPick = if (sketch_pick.sk_nhits > 0) sketch_pick.sk_hits[0].pick else null;
     if (gs.len == 0 or (mirror and skHoverLine(it.sketch) == null)) {
-        const h = hit orelse return app.tell(if (gs.len == 0) "Choose what to copy first: click it. " else "Click the line to reflect it across, or more to copy. ");
+        const h = hit orelse return sketch_session.tellKept(if (gs.len == 0) "Choose what to copy first: click it. " else "Click the line to reflect it across, or more to copy. ");
         const g = switch (h) {
             .curve => |x| x,
             .point => |r| r.geom,
             else => return,
         };
-        if (!skl.symmetry.canCopy(it.sketch, g)) return app.tell("That can't be copied: choose points, lines, arcs, circles, ellipses or curves. ");
+        if (!skl.symmetry.canCopy(it.sketch, g)) return sketch_session.tellKept("That can't be copied: choose points, lines, arcs, circles, ellipses or curves. ");
         if (skl.composite.objectOf(it.sketch, g)) |o| {
             sketch_select.skSelectObject(it.sketch, o, gs.len > 0, null);
         } else {
@@ -750,23 +750,23 @@ fn skCopyClick(p: geom.Point, given: SkClickGiven) void {
             if (gs.len == 0) doc.sk_sel.clearRetainingCapacity();
             if (std.mem.indexOfScalar(skl.GeomId, gs, g) == null) doc.sk_sel.append(doc.state.gpa, pick) catch {};
         }
-        return app.tell(if (mirror) "Now click the line to reflect it across, or more to copy. " else "Now click the centre to repeat it round. ");
+        return sketch_session.tellKept(if (mirror) "Now click the line to reflect it across, or more to copy. " else "Now click the centre to repeat it round. ");
     }
     const on = skCopyOn(given.on);
     if (!mirror and sketch_tools.radial_mirrored and doc.sk_nclicks == 0) {
         doc.sk_clicks[0] = p;
         doc.sk_given[0] = .{ .on = on };
         doc.sk_nclicks = 1;
-        return app.tell("Now click where each is reflected: a line, or a point the axis runs through. ");
+        return sketch_session.tellKept("Now click where each is reflected: a line, or a point the axis runs through. ");
     }
-    const e = skCopyEdit(it, gs, p, on, false) orelse return app.tell("Nothing to copy there: choose geometry other than the line itself. ");
+    const e = skCopyEdit(it, gs, p, on, false) orelse return sketch_session.tellKept("Nothing to copy there: choose geometry other than the line itself. ");
     doc.sk_nclicks = 0;
-    const made = sketch_session.skEdit(e) orelse return app.tell("That could not be copied. ");
+    const made = sketch_session.skEdit(e) orelse return sketch_session.tellKept("That could not be copied. ");
     const now = sketch_session.skItem() orelse return;
     // Its copies chosen: Properties shows their count.
     sketch_tools.skChooseTool(.none);
     if (skl.composite.objectOf(now.sketch, made)) |o| sketch_select.skSelectObject(now.sketch, o, false, null);
-    app.tell("Copied: change any one and all follow. Properties has the count; Explode unlinks them. ");
+    sketch_session.tellKept("Copied: change any one and all follow. Properties has the count; Explode unlinks them. ");
 }
 
 /// What a click of Mirror or Radial would make, shown as new geometry.
@@ -817,25 +817,39 @@ fn skOffsetClick(p: geom.Point) void {
     const it = sketch_session.skItem() orelse return;
     const ar = dvui.currentWindow().arena();
     if (doc.sk_nclicks == 0) {
-        const t = skCutTarget() orelse return app.tell("Click a line, an arc or a circle: what it joins is offset with it. ");
-        if (!skl.offset.canOffset(it.sketch, t.g)) return app.tell("Offset works on lines, arcs and circles: ellipses and Bézier curves have no parallel of their own kind. ");
+        const t = skCutTarget() orelse return sketch_session.tellKept("Click a line, an arc or a circle: what it joins is offset with it. ");
+        if (!skl.offset.canOffset(it.sketch, t.g)) return sketch_session.tellKept("Offset works on lines, arcs and circles: ellipses and Bézier curves have no parallel of their own kind. ");
         doc.sk_clicks[0] = p;
         doc.sk_given[0] = .{ .on = .{ .curve = t.g } };
         doc.sk_nclicks = 1;
-        return app.tell("Now click where the parallel goes, or Tab to type its distance. ");
+        return sketch_session.tellKept("Now click where the parallel goes, or Tab to type its distance. ");
     }
     const path = skOffsetRun(it, ar) orelse {
         doc.sk_nclicks = 0;
         return;
     };
     const d = skOffsetDistance(it, p) orelse return;
-    if (@abs(d) < 1e-6) return app.tell("Click to one side of it. ");
-    const made = sketch_session.skEdit(.{ .offset = .{ .path = path, .distance = d } }) orelse return app.tell("Too far: a line or arc of the parallel would vanish. ");
+    if (@abs(d) < 1e-6) return sketch_session.tellKept("Click to one side of it. ");
+    const made = sketch_session.skEdit(.{ .offset = .{ .path = path, .distance = d, .copies = sketch_tools.offset_copies } }) orelse return sketch_session.tellKept("Too far: a line or arc of the parallel would vanish. ");
     doc.sk_nclicks = 0;
     const now = sketch_session.skItem() orelse return;
     sketch_tools.skChooseTool(.none);
-    if (skl.composite.objectOf(now.sketch, made)) |o| sketch_select.skSelectObject(now.sketch, o, false, null);
-    app.tell("Offset: it follows its outline. Drag it, or set its distance in Properties; D holds it. ");
+    if (skl.composite.objectOf(now.sketch, made)) |o| {
+        sketch_select.skSelectObject(now.sketch, o, false, null);
+        if (skOffsetFell(now.sketch, o, sketch_tools.offset_copies)) return;
+    }
+    sketch_session.tellKept("Offset: it follows its outline. Drag it, or set its distance in Properties; D holds it. ");
+}
+
+var offset_fell_buf: [96]u8 = undefined;
+
+/// Says so when offset `o` has fewer parallels than the `wanted`: no more
+/// fit.
+pub fn skOffsetFell(s: *const skl.Sketch, o: skl.GroupId, wanted: u32) bool {
+    const n = skl.offset.copiesOf(s, o);
+    if (n >= wanted) return false;
+    sketch_session.tellKept(std.fmt.bufPrint(&offset_fell_buf, "Only {d} of {d} fit: in the next a line or arc would vanish. ", .{ n, wanted }) catch "No more fit. ");
+    return true;
 }
 
 /// What Offset would take (its run, lit) and make (the parallel through
@@ -848,7 +862,7 @@ pub fn skOffsetPreview(area: dvui.Rect.Physical, it: sketch_session.SkPlace, p: 
     const d = skOffsetDistance(it, p) orelse return;
     var sb = it.sketch.clone(ar) catch return;
     const n0 = sb.geometry.items.len;
-    _ = skl.offset.add(&sb, ar, path, d) catch return;
+    _ = skl.offset.add(&sb, ar, path, d, sketch_tools.offset_copies) catch return;
     for (sb.geometry.items[n0..]) |g| {
         var segs: std.ArrayList(geom.Segment) = .empty;
         sb.appendSegments(ar, g, &segs) catch continue;

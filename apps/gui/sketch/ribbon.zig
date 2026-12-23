@@ -358,7 +358,7 @@ fn skDrawingChoice() void {
 /// strip its key's ▾ opens (M still steps through them), and what a
 /// step wants shows on the canvas as it is placed.
 fn skToolOverlay(g: sketch_tools.SkGeo, key: dvui.Rect.Physical) void {
-    const has_options = (g == .array and sketch_tools.sk_tool != .polar_grid) or g == .polygon or g == .tessellate or sketch_tools.sk_tool == .radial;
+    const has_options = (g == .array and sketch_tools.sk_tool != .polar_grid) or g == .polygon or g == .tessellate or sketch_tools.sk_tool == .radial or sketch_tools.sk_tool == .offset;
     if (!has_options) return;
     const saved_group = app.pushGroup("sketch.tool");
     defer app.popGroup(saved_group);
@@ -372,7 +372,7 @@ fn skToolOverlay(g: sketch_tools.SkGeo, key: dvui.Rect.Physical) void {
         .array => skArrayCounts(),
         .polygon => skPolygonSides(),
         .tessellate => skTessOptions(),
-        .copy => skRadialOptions(),
+        .copy => if (sketch_tools.sk_tool == .offset) skOffsetOptions() else skRadialOptions(),
         else => {},
     }
 }
@@ -415,6 +415,16 @@ fn skTessOptions() void {
         }
     }
     _ = app.tcheckbox(@src(), &sketch_tools.tess_whole, "Whole tiles only", .{});
+}
+
+/// The offset tool's number of parallels.
+fn skOffsetOptions() void {
+    const saved = app.pushGroup("offset");
+    defer app.popGroup(saved);
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
+    defer row.deinit();
+    app.propName("Copies");
+    if (accepted.numberField(@src(), f64, @floatFromInt(sketch_tools.offset_copies), 1, skl.offset.max_copies, .{ .expand = .horizontal })) |v| sketch_tools.offset_copies = @intFromFloat(@round(v));
 }
 
 /// The radial tool's copies in a turn, and whether each is reflected.

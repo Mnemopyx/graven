@@ -364,6 +364,14 @@ pub var sk_note: []const u8 = "";
 
 pub var sk_note_until: i128 = 0;
 
+/// Tells `text`, kept in the status line over the readout for a while: what
+/// a tool wants next, or why it did nothing.
+pub fn tellKept(text: []const u8) void {
+    app.tell(text);
+    sk_note = doc.state.status;
+    sk_note_until = platform.monotonicNs() + 5 * std.time.ns_per_s;
+}
+
 pub fn skEdit(edit: layout.model.SketchEdit) ?u32 {
     const r = doc.sketch_edit orelse return null;
     const done = if (sketch_make.sk_edit_merge) |k| app.actM(k, .editSketchDraft, .{ r.sketch, edit }) else app.act(.editSketchDraft, .{ r.sketch, edit });
