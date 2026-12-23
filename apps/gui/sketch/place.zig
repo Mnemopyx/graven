@@ -137,7 +137,11 @@ fn skAutoPoint(q0: geom.Point) geom.Point {
     }
     // Near a curve: placed on it (where a level line meets it, when the
     // line was made level), and held on it.
-    if (sk_auto.on_curve) {
+    // Values typed for the step place it exactly: not moved onto a curve.
+    const valued = typed and for (sk_step_typed) |v| {
+        if (v != null) break true;
+    } else false;
+    if (sk_auto.on_curve and !valued) {
         const reach = 6 * dvui.windowNaturalScale() / doc.state.view.ppm;
         for (sketch_pick.sk_hits[0..sketch_pick.sk_nhits]) |h| switch (h.pick) {
             .curve => |cv| {
@@ -280,6 +284,16 @@ fn skStepBase() SkStepBase {
 fn skTypedTarget(p: geom.Point) geom.Point {
     if (sk_step_of.tool != sketch_tools.sk_tool or sk_step_of.n != doc.sk_nclicks) return p;
     const t = sk_step_typed;
+    // A rectangle's width and height, on the pointer's side of its first
+    // click.
+    if (skStepBoxed() and (t[2] != null or t[3] != null)) {
+        const b = doc.sk_clicks[0];
+        const k = skBoxedTimes();
+        return .{
+            .x = if (t[2]) |w| b.x + std.math.copysign(w / k, p.x - b.x) else t[0] orelse p.x,
+            .y = if (t[3]) |h| b.y + std.math.copysign(h / k, p.y - b.y) else t[1] orelse p.y,
+        };
+    }
     const sb = skStepBase();
     if ((sb.from_prev or sb.arc_end) and (t[2] != null or t[3] != null)) if (sb.base) |b| {
         const r = if (sb.arc_end) sketch_pick.skDist(doc.sk_clicks[0], doc.sk_clicks[1]) else t[2] orelse sketch_pick.skDist(b, p);
@@ -465,11 +479,29 @@ pub fn skStepFromPrev() bool {
     };
 }
 
+/// Whether the step being placed is a rectangle's or a round-rect's far
+/// corner: its values are the width and height, not a length and angle.
+pub fn skStepBoxed() bool {
+    return doc.sk_nclicks == 1 and switch (sketch_tools.sk_tool) {
+        .rect_corners, .rect_centre, .round_rect_corners, .round_rect_centre => true,
+        else => false,
+    };
+}
+
+/// A rectangle step's size over how far its corner is from the first
+/// click: twice as much about its centre.
+pub fn skBoxedTimes() f64 {
+    return switch (sketch_tools.sk_tool) {
+        .rect_centre, .round_rect_centre => 2,
+        else => 1,
+    };
+}
+
 /// The box's values that take typing, in Tab order.
 pub fn skTypingOrder(buf: *[4]u2) []const u2 {
     switch (skBox()) {
         .drawing => {
-            if (skStepFromPrev()) {
+            if (skStepFromPrev() or skStepBoxed()) {
                 buf.* = .{ 2, 3, 0, 1 };
                 return buf[0..4];
             }
@@ -598,7 +630,7 @@ pub fn skTypingKey(k: dvui.Event.Key) bool {
     }
     // What is typed holds as it is typed: in the sketch's units, kept in
     // mm and degrees; emptied, the current value stands again.
-    const per = [4]f64{ app.lenPerMm(), app.lenPerMm(), app.lenPerMm(), app.angPerDeg() };
+    const per = [4]f64{ app.lenPerMm(), app.lenPerMm(), app.lenPerMm(), if (box == .drawing and skStepBoxed()) app.lenPerMm() else app.angPerDeg() };
     const txt = sk_typing_buf[0..sk_typing_len];
     typed[f] = if (std.fmt.parseFloat(f64, txt)) |v| v / per[f] else |_| null;
     return true;

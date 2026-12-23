@@ -70,7 +70,7 @@ pub const modes = [_]M{
     // A panel's grid instances being placed.
     .{ .name = "panel-edit", .kind = .major, .lifetime = .until_left, .parent = "global", .allows = &.{"panel-edit"} },
     // A sketch being drawn and constrained, and its summary.
-    .{ .name = "sketch", .kind = .major, .lifetime = .until_left, .parent = "global", .allows = &.{ "sketch.tab", "sketch.cancel", "sketch.finish", "sketch.delete", "sketch.constraint", "sketch.tool", "sketch.ink", "sketch.stroke-tool", "sketch.fill-tool", "sketch.fill", "sketch.caption", "sketch.connect", "sketch.divide", "sketch.end", "sketch.show", "sketch.palette", "sketch.transform", "polygon", "tessellate" } },
+    .{ .name = "sketch", .kind = .major, .lifetime = .until_left, .parent = "global", .allows = &.{ "sketch.tab", "sketch.cancel", "sketch.finish", "sketch.delete", "sketch.select-all", "sketch.constraint", "sketch.tool", "sketch.ink", "sketch.stroke-tool", "sketch.fill-tool", "sketch.fill", "sketch.caption", "sketch.connect", "sketch.divide", "sketch.end", "sketch.show", "sketch.palette", "sketch.transform", "polygon", "tessellate" } },
     .{ .name = "sketch.summary", .kind = .sub, .parent = "sketch", .allows = &.{"sketch.summary"} },
     // Text being typed somewhere, the canvas or a field (whatever asked
     // for text input last frame): the digraph key, and the two characters
@@ -435,6 +435,7 @@ pub const action_defs = [_]A{
     .{ .name = "sketch.cancel", .repeat = true },
     .{ .name = "sketch.finish", .repeat = true },
     .{ .name = "sketch.delete", .repeat = true },
+    .{ .name = "sketch.select-all" },
     .{ .name = "sketch.constraint.coincident", .repeat = true },
     .{ .name = "sketch.constraint.horizontal", .repeat = true },
     .{ .name = "sketch.constraint.vertical", .repeat = true },
@@ -962,6 +963,7 @@ pub const binds = [_]B{
     .{ .mode = "sketch", .chord = "eight", .action = "sketch.palette.*", .arg = 7 },
     .{ .mode = "sketch", .chord = "nine", .action = "sketch.palette.*", .arg = 8 },
     .{ .mode = "sketch", .chord = "zero", .action = "sketch.palette.*", .arg = 9 },
+    .{ .mode = "sketch", .chord = "primary+a", .action = "sketch.select-all" },
     .{ .mode = "sketch", .chord = "delete", .action = "sketch.delete" },
     .{ .mode = "sketch", .chord = "backspace", .action = "sketch.delete" },
     .{ .mode = "sketch", .chord = "m", .action = "sketch.tool.next" },

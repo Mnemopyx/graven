@@ -410,7 +410,7 @@ fn makeShapes(mk: *const SkMake, c: [4]geom.Point, cons: bool, made: *?u32, role
                 if (mk.edit(.{ .rect = .{ .variant = variant, .b = b, .construction = cons } })) |g| if (mk.item()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
                     if (variant == .centre) skClickConstraints(g + skl.library.Rect.centre, .{ .{ .point = .point }, .none, .none });
                     mk.select(it.sketch, o, false, null);
-                    mk.say("Rectangle made.*: drag it to resize; its width and height are in Properties. ");
+                    mk.say("Rectangle made: drag it to resize; its width and height are in Properties. ");
                 };
             } else mk.say("A rectangle needs a width and a height. ");
         },
@@ -427,7 +427,7 @@ fn makeShapes(mk: *const SkMake, c: [4]geom.Point, cons: bool, made: *?u32, role
                     // centre there.
                     if (variant == .centre) skClickConstraints(g + skl.library.RoundRect.centre, .{ .{ .point = .point }, .none, .none });
                     mk.select(it.sketch, o, false, null);
-                    mk.say("Round-rect made.*: drag it to resize; its width, height and corner radius are in Properties. ");
+                    mk.say("Round-rect made: drag it to resize; its width, height and corner radius are in Properties. ");
                 };
             } else mk.say("A round-rect needs a width and a height. ");
         },
@@ -451,7 +451,7 @@ fn makeShapes(mk: *const SkMake, c: [4]geom.Point, cons: bool, made: *?u32, role
                     // The second centre held where its click was locked.
                     skClickConstraints(g + skl.library.Slot.second, .{ .none, .{ .point = .centre }, .none });
                     mk.select(it.sketch, o, false, null);
-                    mk.say("Slot made.*: drag it to change it; its length, radius and angle are in Properties. ");
+                    mk.say("Slot made: drag it to change it; its length, radius and angle are in Properties. ");
                 };
             }
         } else mk.say("A slot needs its two ends' centres apart. "),
@@ -470,7 +470,7 @@ fn makeShapes(mk: *const SkMake, c: [4]geom.Point, cons: bool, made: *?u32, role
                     roles.* = .{ .{ .point = .centre }, .none, .none };
                     if (mk.item()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
                         mk.select(it.sketch, o, false, null);
-                        mk.say("Arc slot made.*: drag it to change it; its radius, width and ends' angles are in Properties. ");
+                        mk.say("Arc slot made: drag it to change it; its radius, width and ends' angles are in Properties. ");
                     };
                 }
             } else mk.say("An arc slot needs an angle between its ends. ");
@@ -511,7 +511,7 @@ fn makeMacros(mk: *const SkMake, c: [4]geom.Point, cons: bool, made: *?u32, role
             if (made.*) |g| if (mk.item()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
                 mk.select(it.sketch, o, false, null);
             };
-            mk.say("Dial made.*: its counts, direction and labels are in Properties. ");
+            mk.say("Dial made: its counts, direction and labels are in Properties. ");
         } else {
             mk.say("A dial needs a radius and an angle between its ends. ");
         },
@@ -536,7 +536,7 @@ fn makeMacros(mk: *const SkMake, c: [4]geom.Point, cons: bool, made: *?u32, role
             if (mk.item()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
                 mk.select(it.sketch, o, false, null);
             };
-            mk.say("Tessellation made.*: Ctrl+click adds more areas to it; drag its center to move the pattern; its spacing, turn and margin are in Properties. ");
+            mk.say("Tessellation made: Ctrl+click adds more areas to it; drag its center to move the pattern; its spacing, turn and margin are in Properties. ");
         } else {
             mk.say("No closed path round that place to fill. ");
         },

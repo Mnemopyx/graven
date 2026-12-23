@@ -425,19 +425,58 @@ pub fn skConstrain(kind: SkKind, area: dvui.Rect.Physical) void {
         return;
     }
     var last: ?u32 = null;
+    var already = false;
     for (buf[0..n]) |c| {
+        // Dimensioned already: that dimension's value opens, no second
+        // one is added (Mnemopyx 2026-12-22).
+        if (skDimAlready(c, kind == .distance)) |ci| {
+            last = ci;
+            already = true;
+            continue;
+        }
         if (c.kind == .joint_angle) skJointHandleFirst(c.kind.joint_angle);
         last = sketch_session.skEdit(.{ .constrain = c });
+        already = false;
     }
     doc.sk_sel.clearRetainingCapacity();
     if (last) |id| switch (kind) {
         .distance, .distance_x, .distance_y, .radius, .diameter, .angle => {
-            skTurnClearOfOthers(id);
-            const at = sketch_annotate.skDimAnchor(area, id) orelse dvui.Point.Physical{ .x = area.x + area.w / 2, .y = area.y + area.h / 2 };
-            doc.sk_dim = .{ .c = id, .at = at };
+            if (!already) skTurnClearOfOthers(id);
+            skOpenDim(id, area);
         },
         else => {},
     };
+}
+
+/// The driving dimension the sketch already has of what `c` would measure.
+/// `either_round`: a radius stands for a diameter (D takes either).
+fn skDimAlready(c: skl.Constraint, either_round: bool) ?skl.ConstraintId {
+    const it = sketch_session.skItem() orelse return null;
+    const eq = std.meta.eql;
+    for (it.sketch.constraints.items, 0..) |o, ci| {
+        if (!o.driving) continue;
+        const same = switch (c.kind) {
+            inline .distance, .distance_x, .distance_y => |d, tag| if (o.kind == tag) blk: {
+                const x = @field(o.kind, @tagName(tag));
+                break :blk (eq(x.a, d.a) and eq(x.b, d.b)) or (eq(x.a, d.b) and eq(x.b, d.a));
+            } else false,
+            .line_distance => |d| if (o.kind == .line_distance) eq(o.kind.line_distance.p, d.p) and o.kind.line_distance.line == d.line else false,
+            .angle => |d| if (o.kind == .angle) (o.kind.angle.a == d.a and o.kind.angle.b == d.b) or (o.kind.angle.a == d.b and o.kind.angle.b == d.a) else false,
+            inline .radius, .diameter => |d, tag| switch (o.kind) {
+                inline .radius, .diameter => |x, otag| x.g == d.g and (either_round or tag == otag),
+                else => false,
+            },
+            else => false,
+        };
+        if (same) return @intCast(ci);
+    }
+    return null;
+}
+
+/// Opens dimension `ci`'s value for editing, beside it.
+pub fn skOpenDim(ci: skl.ConstraintId, area: dvui.Rect.Physical) void {
+    const at = sketch_annotate.skDimAnchor(area, ci) orelse dvui.Point.Physical{ .x = area.x + area.w / 2, .y = area.y + area.h / 2 };
+    doc.sk_dim = .{ .c = ci, .at = at };
 }
 
 /// D: a distance or diameter as the selection takes one; else, a divided

@@ -574,6 +574,13 @@ fn drawReadout(area: dvui.Rect.Physical, it: sketch_session.SkPlace, to: geom.Po
         d = sketch_pick.skDist(doc.sk_clicks[doc.sk_nclicks - 1], to);
     }
     const k = app.lenPerMm();
+    // A rectangle under way: its width and height.
+    if (sketch_place.skBox() == .drawing and sketch_place.skStepBoxed()) {
+        const b = doc.sk_clicks[0];
+        const m = sketch_place.skBoxedTimes() * k;
+        const c = sketch_session.skPx(area, it, to);
+        return drawValuesBox(area, .{ .x0 = c.x, .y0 = c.y, .x1 = c.x, .y1 = c.y }, .{ at.x * k, at.y * k, @abs(to.x - b.x) * m, @abs(to.y - b.y) * m }, "w", true, px);
+    }
     // One value a line, stacked (Mnemopyx 2026-12-21): x, y, then d and,
     // from the click before, the angle a.
     const drawing = sketch_place.skBox() == .drawing;
@@ -647,11 +654,13 @@ fn drawValuesBox(area: dvui.Rect.Physical, near: struct { x0: f32, y0: f32, x1: 
     var names: [4][]const u8 = undefined;
     var field: [4]u2 = undefined;
     var n: usize = 0;
-    const labels = [_][]const u8{ "x", "y", dname, "a" };
+    // A width goes with a height; a length or radius with an angle.
+    const sized = std.mem.eql(u8, dname, "w");
+    const labels = [_][]const u8{ "x", "y", dname, if (sized) "h" else "a" };
     const typed = sketch_place.skTyped();
     for (vals, labels, 0..) |v, nm, fi| if (v) |x| {
         const f: u2 = @intCast(fi);
-        const per = if (f == 3) app.angPerDeg() else app.lenPerMm();
+        const per = if (f == 3 and !sized) app.angPerDeg() else app.lenPerMm();
         texts[n] = if (typeable and sketch_place.sk_typing == f)
             sketch_place.sk_typing_buf[0..sketch_place.sk_typing_len]
         else if (typeable and typed[f] != null)
@@ -665,7 +674,7 @@ fn drawValuesBox(area: dvui.Rect.Physical, near: struct { x0: f32, y0: f32, x1: 
     if (n == 0) return;
     const font = dvui.Font.theme(.body).larger(-1);
     const lh = font.textSize("0").h * px;
-    const name_w = font.textSize("d").w * px;
+    const name_w = font.textSize(if (sized) "w" else "d").w * px;
     var val_w: f32 = font.textSize("-0000.00").w * px;
     for (texts[0..n]) |t| val_w = @max(val_w, font.textSize(t).w * px);
     const padx = 9 * px;

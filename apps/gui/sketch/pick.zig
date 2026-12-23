@@ -293,8 +293,11 @@ pub fn skFindHits(s: *const skl.Sketch, q: geom.Point, radius: f64, hidden: Tags
             sk_nhits += 1;
         }
         if (skNearestOn(s, g, @intCast(gi), q)) |p| {
-            const d = skDist(p, q);
-            if (d > radius or ncurves >= curves.len) continue;
+            const d0 = skDist(p, q);
+            if (d0 > radius or ncurves >= curves.len) continue;
+            // The sketch's axes after its own curves (an edge's middle is
+            // often on one).
+            const d = if (g.reference) d0 + radius else d0;
             var k = ncurves;
             while (k > 0 and cdist[k - 1] > d) : (k -= 1) {
                 curves[k] = curves[k - 1];
@@ -486,9 +489,24 @@ fn segPointDist(a: geom.Point, b: geom.Point, q: geom.Point) f64 {
     return skDist(.{ .x = a.x + t * vx, .y = a.y + t * vy }, q);
 }
 
+/// Whether `g` is the sketch's origin or one of its axes.
+fn isAxis(s: *const skl.Sketch, g: skl.GeomId) bool {
+    return g < s.geometry.items.len and s.geometry.items[g].reference;
+}
+
 /// What the pointer is on: the locked hit, else the nearest.
 pub fn skTarget() ?SkHit {
     if (doc.sk_lock) |l| return l;
+    // Where a curve crosses an axis, the curve is meant, not the crossing
+    // (Tab still locks onto that).
+    if (sk_nhits > 0 and sk_hits[0].pick == .crossing) {
+        const x = sk_hits[0].pick.crossing;
+        if (sketch_session.skItem()) |it| if (isAxis(it.sketch, x.a) or isAxis(it.sketch, x.b)) for (sk_hits[1..sk_nhits]) |h| switch (h.pick) {
+            .crossing => {},
+            .curve => |g| if (!isAxis(it.sketch, g)) return h,
+            else => return h,
+        };
+    }
     if (sk_nhits > 0) return sk_hits[0];
     return null;
 }

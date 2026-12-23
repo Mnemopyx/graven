@@ -4932,6 +4932,12 @@ pub fn runAction(inv: keymap.Invocation) bool {
     if (std.mem.startsWith(u8, keymap.R.actionName(inv.action), "sheet.") and activeKind() == .sheet)
         return sheet_view.view.runSheet(inv);
     switch (inv.action) {
+        kact("sketch.select-all") => {
+            if (doc.sketch_edit == null) return false;
+            sketch_select.skSelectAll();
+            dvui.refresh(null, @src(), null);
+            return true;
+        },
         kact("tools.wasm-widgets") => {
             showExtension(wasm_widgets.chosen);
             dvui.refresh(null, @src(), null);

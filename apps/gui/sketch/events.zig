@@ -143,6 +143,7 @@ fn onKey(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, it: SkI
             doc.sk_nclicks = 0;
             sketch_draw.sk_summary = true;
         },
+        kact("sketch.select-all") => sketch_select.skSelectAll(),
         kact("sketch.delete") => sketch_select.skDeleteSelection(),
         kact("sketch.constraint.coincident") => sketch_constrain.skConstrain(.coincident, area),
         kact("sketch.constraint.horizontal") => sketch_constrain.skConstrain(.horizontal, area),
@@ -264,6 +265,8 @@ fn onPress(e: *dvui.Event, box: *dvui.BoxWidget, it: SkIt, me: dvui.Event.Mouse,
         return;
     };
     const target = sketch_pick.skTarget();
+    // A second press on a dimension soon after the first: its value opened.
+    if (sketch_ink.sk_ink_tool == .none and sketch_select.skDimOnSecondPress(it.sketch, if (target != null and !sk_press_shift and !sk_press_ctrl) target.?.pick else null, sketch_paths.sk_last_area)) return;
     // A second press on a curve soon after the first: its chain.
     if (!sk_press_shift and sketch_ink.sk_ink_tool == .none) if (target) |t| if (sketch_select.skChainOnSecondPress(it.sketch, t.pick, sk_press_ctrl)) return;
     // The fill and stroke tools: a click fills or strokes (no drag

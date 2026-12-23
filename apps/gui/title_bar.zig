@@ -344,6 +344,8 @@ fn menu() ?dvui.App.Result {
             if (menuAction("menu.sheet.paste", null, "sheet", kact("sheet.paste"), 0, false)) m.close();
             if (menuAction("menu.sheet.clear", null, "sheet", kact("sheet.clear"), 0, false)) m.close();
             if (menuAction("menu.sheet.select-all", null, "sheet", kact("sheet.select-all"), 0, false)) m.close();
+        } else if (doc.sketch_edit != null) {
+            if (menuAction("menu.sketch.select-all", null, "sketch", kact("sketch.select-all"), 0, false)) m.close();
         } else {
             // Text in a track, at the flow cursor.
             const no_sel = doc.track_cursor == null or flow_view.flowSelection() == null;

@@ -24,6 +24,8 @@ const sketch_tools = @import("tools.zig");
 const sketch_pick = @import("pick.zig");
 const sketch_ink = @import("ink.zig");
 const sketch_events = @import("events.zig");
+const sketch_annotate = @import("annotate.zig");
+const sketch_constrain = @import("constrain.zig");
 const cdim = skl.constraint.dimension;
 
 /// The sketch selection keeps only what the sketch still has: an undo, or
@@ -343,6 +345,29 @@ pub fn skChainOnSecondPress(s: *const skl.Sketch, p: sketch_pick.SkPick, add: bo
     return false;
 }
 
+/// The last press on a dimension, for a second soon after it.
+var sk_dim_click: ?struct { ns: i128, c: skl.ConstraintId } = null;
+
+/// A press on `p`: a second press on the same dimension soon after the
+/// first (a double-click) opens its value where it is drawn (Mnemopyx
+/// 2026-12-22). Whether it did.
+pub fn skDimOnSecondPress(s: *const skl.Sketch, p: ?sketch_pick.SkPick, area: dvui.Rect.Physical) bool {
+    const last = sk_dim_click;
+    sk_dim_click = null;
+    const c = if (p) |x| switch (x) {
+        .constraint => |c| c,
+        else => return false,
+    } else return false;
+    if (c >= s.constraints.items.len or sketch_annotate.skShownValue(s.constraints.items[c]) == null) return false;
+    const now = platform.monotonicNs();
+    if (last) |l| if (l.c == c and now - l.ns < sk_double_ns) {
+        sketch_constrain.skOpenDim(c, area);
+        return true;
+    };
+    sk_dim_click = .{ .ns = now, .c = c };
+    return false;
+}
+
 /// `p` in or out of the selection as it is (never widened to an object:
 /// pieces and paths are the geometry's own).
 fn skTogglePick(p: sketch_pick.SkPick) void {
@@ -388,6 +413,19 @@ pub fn skBoxSelect(s: *const skl.Sketch, a: geom.Point, b: geom.Point, add: bool
             all = inside(.{ .x = c.x - r, .y = c.y - r }, bx) and inside(.{ .x = c.x + r, .y = c.y + r }, bx);
         }
         if (all and g.kind != .point) doc.sk_sel.append(doc.state.gpa, .{ .curve = @intCast(gi) }) catch {};
+    }
+}
+
+/// Ctrl+A: everything drawn in the sketch chosen, curves and lone points
+/// (its objects whole), never the origin and axes.
+pub fn skSelectAll() void {
+    const it = sketch_session.skItem() orelse return;
+    doc.sk_sel.clearRetainingCapacity();
+    doc.sk_clicked.clearRetainingCapacity();
+    for (it.sketch.geometry.items, 0..) |g, gi| {
+        if (g.removed or g.reference or !it.hidden.shows(layout.tags.ofGeometry(g))) continue;
+        const id: skl.GeomId = @intCast(gi);
+        doc.sk_sel.append(doc.state.gpa, if (g.kind == .point) .{ .point = .{ .geom = id, .role = .point } } else .{ .curve = id }) catch {};
     }
 }
 
