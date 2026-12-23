@@ -27,6 +27,7 @@ const doc = @import("../doc.zig");
 const canvas_dims = @import("../canvas/dims.zig");
 const canvas_tracks = @import("../canvas/tracks.zig");
 const sketch_annotate = @import("annotate.zig");
+const sketch_run = @import("run.zig");
 const sketch_paths = @import("paths.zig");
 const sketch_pick = @import("pick.zig");
 const sketch_select = @import("select.zig");
@@ -259,15 +260,15 @@ fn crowdOf(ar: std.mem.Allocator, s: *const skl.Sketch, hidden: Tags, view: ?geo
     for (s.constraints.items, 0..) |c, ci| {
         if (c.place.hidden or sketch_annotate.skConstraintTucked(s, @intCast(ci))) continue;
         // One being dragged pushes nothing about until it is let go.
-        if (doc.sk_dim_drag) |d| if (d.c == ci) continue;
+        if (sketch_run.holdsMark(@intCast(ci))) continue;
         var tb: [64]u8 = undefined;
         const w = strokefont.width(sketch_annotate.skDimLabel(&tb, c)) * canvas_dims.dim_cap;
         const style = cdim.Style.screen(1 / mm, w);
-        const line, const at, var dir = if (sketch_annotate.skDimMeasure(s, c)) |ms| blk: {
+        const line, const at, var dir = if (layout.sketch_marks.measure(s, c)) |ms| blk: {
             const d = cdim.linear(ms, sketch_annotate.skPlaceOf(c), style);
             for (d.ext) |e| if (e) |x| k.add(.{ .a = x[0], .b = x[1], .cost = Crowd.thin });
             break :blk .{ d.line, d.text_at, d.text_dir };
-        } else if (sketch_annotate.skRound(s, c)) |m| blk: {
+        } else if (layout.sketch_marks.round(s, c)) |m| blk: {
             const d = cdim.radial(m, c.place, style);
             break :blk .{ d.line, d.text_at, d.text_dir };
         } else continue;
@@ -296,7 +297,7 @@ pub fn collect(ar: std.mem.Allocator, s: *const skl.Sketch, hidden: Tags) Marks 
             // Marked by their sets' members, below.
             .equal, .equal_angle => continue,
             .angle, .path_length, .joint_angle => {},
-            else => if (!sketch_annotate.skIsSigil(c)) continue,
+            else => if (!layout.sketch_marks.isSigil(c)) continue,
         }
         if (!hidden.showsTag(sketch_annotate.skConstraintTag(c))) continue;
         if (sketch_annotate.skConstraintTucked(s, ci)) continue;
@@ -340,7 +341,7 @@ pub fn collect(ar: std.mem.Allocator, s: *const skl.Sketch, hidden: Tags) Marks 
     for (out.items, 0..) |*g, i| {
         if (g.member == null) if (s.constraints.items[g.c].place.sigil) |o| {
             g.at = .{ .x = g.contact.x + o.x, .y = g.contact.y + o.y };
-            if (doc.sk_dim_drag == null or doc.sk_dim_drag.?.c != g.c) crowd.addBox(g.at, g.hw, g.hh);
+            if (!sketch_run.holdsMark(g.c)) crowd.addBox(g.at, g.hw, g.hh);
             continue;
         };
         const row = rows.getOrPut(ar, .{ std.math.lossyCast(i64, @round(g.contact.x * 1e4)), std.math.lossyCast(i64, @round(g.contact.y * 1e4)) }) catch return none;

@@ -1,8 +1,9 @@
 //! What is there moved, as far as its constraints let it: a point; a
 //! straight line; a Bézier curve pulled by the point of it that was
 //! pressed; an offset's parallel, which sets its distance; or, pressed on
-//! one of several curves chosen, all of them. The press says what, the
-//! release where to.
+//! one of several curves chosen, all of them; and a constraint's mark (a
+//! dimension's value, a sigil), which only its place is changed by. The
+//! press says what, the release where to.
 
 const std = @import("std");
 const layout = @import("graven_layout");
@@ -12,10 +13,7 @@ const skl = tools.skl;
 
 pub const tool: tools.Tool = .{
     .name = "drag",
-    .next = tools.asks(&.{
-        .{ .kind = .grip, .ask = "" },
-        .{ .kind = .place, .ask = "Let go where it goes. " },
-    }),
+    .next = next,
     .stand = tools.standHere,
     .make = make,
     .after = .leave,
@@ -25,6 +23,15 @@ pub const tool: tools.Tool = .{
         .{ .at = .{ .x = 3, .y = 14 } },
     },
 };
+
+fn next(given: []const tools.Answer, _: *const tools.Options) ?tools.Question {
+    return switch (given.len) {
+        0 => .{ .kind = .grip, .ask = "" },
+        // (A mark is not geometry: it lands on nothing.)
+        1 => .{ .kind = if (given[0].on == .constraint) .free else .place, .ask = "Let go where it goes. " },
+        else => null,
+    };
+}
 
 /// Whether a press on `on` can move something.
 pub fn grips(s: *const skl.Sketch, chosen: []const skl.GeomId, on: tools.On) bool {
@@ -36,6 +43,7 @@ pub fn grips(s: *const skl.Sketch, chosen: []const skl.GeomId, on: tools.On) boo
             const x = s.geometry.items[g];
             return x.kind == .bezier or (x.kind == .segment and !x.reference);
         },
+        .constraint => |c| return c < s.constraints.items.len and tools.marks.placeable(s, s.constraints.items[c]),
         else => return false,
     }
 }
@@ -64,6 +72,10 @@ fn make(m: *tools.Maker, c: tools.Answers) tools.Maker.Error!void {
             },
             else => .{ .drag_segment = .{ .g = g, .by = across(s, g, by) } },
         },
+        .constraint => |i| .{ .place = .{
+            .c = i,
+            .place = tools.marks.draggedTo(s, s.constraints.items[i], to, m.options.stand_off, m.options.reach) orelse return m.refuse("That is not placed by dragging it. "),
+        } },
         else => return m.refuse("There is nothing there to move. "),
     });
 }

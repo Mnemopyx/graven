@@ -3,6 +3,7 @@ const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
+const marks = layout.sketch_marks;
 const construction_style = @import("../canvas/construction.zig");
 const keymap = @import("../keymap.zig");
 const kact = keymap.act;
@@ -38,31 +39,6 @@ pub fn skShownValue(c: skl.Constraint) ?f64 {
         .joint_angle => |j| j.value * 180 / std.math.pi * app.angPerDeg(),
         else => null,
     };
-}
-
-/// Where an angle between two segments is marked: inside the corner
-/// where their nearest ends meet, a little way towards their middles.
-fn skCornerAnchor(s: *const skl.Sketch, a: skl.GeomId, b: skl.GeomId) ?geom.Point {
-    if (a >= s.geometry.items.len or b >= s.geometry.items.len) return null;
-    const sa = switch (s.geometry.items[a].kind) {
-        .segment => |sg| [2]geom.Point{ sketch_pick.skVal(s, sg.a), sketch_pick.skVal(s, sg.b) },
-        else => return null,
-    };
-    const sb = switch (s.geometry.items[b].kind) {
-        .segment => |sg| [2]geom.Point{ sketch_pick.skVal(s, sg.a), sketch_pick.skVal(s, sg.b) },
-        else => return null,
-    };
-    var q = skMid(sa[0], sb[0]);
-    var bd: f64 = std.math.inf(f64);
-    for (sa) |pa| for (sb) |pb| {
-        const d = sketch_pick.skDist(pa, pb);
-        if (d < bd) {
-            bd = d;
-            q = skMid(pa, pb);
-        }
-    };
-    const m = skMid(skMid(sa[0], sa[1]), skMid(sb[0], sb[1]));
-    return .{ .x = q.x + 0.9 * (m.x - q.x), .y = q.y + 0.9 * (m.y - q.y) };
 }
 
 /// Sets of equal sizes and angles in a sketch (the owner, 2026-11-24:
@@ -152,9 +128,9 @@ pub const EqualSets = struct {
 pub fn skMemberAt(s: *const skl.Sketch, m: EqualSets.Member) ?geom.Point {
     if (m.a >= s.geometry.items.len) return null;
     return switch (m.kind) {
-        .angle => skCornerAnchor(s, m.a, m.b),
+        .angle => marks.cornerAnchor(s, m.a, m.b),
         .len => switch (s.geometry.items[m.a].kind) {
-            .segment => |sg| skMid(sketch_pick.skVal(s, sg.a), sketch_pick.skVal(s, sg.b)),
+            .segment => |sg| marks.mid(sketch_pick.skVal(s, sg.a), sketch_pick.skVal(s, sg.b)),
             else => null,
         },
         .radius => switch (s.geometry.items[m.a].kind) {
@@ -163,7 +139,7 @@ pub fn skMemberAt(s: *const skl.Sketch, m: EqualSets.Member) ?geom.Point {
                 const r = s.vars.items[ci.r];
                 break :blk .{ .x = cc.x + r * 0.7071, .y = cc.y + r * 0.7071 };
             },
-            .arc => |a| skArcMid(sketch_pick.skVal(s, a.c), sketch_pick.skVal(s, a.a), sketch_pick.skVal(s, a.b)),
+            .arc => |a| marks.arcMid(sketch_pick.skVal(s, a.c), sketch_pick.skVal(s, a.a), sketch_pick.skVal(s, a.b)),
             else => null,
         },
     };
@@ -309,98 +285,17 @@ pub fn skDimAnchor(area: dvui.Rect.Physical, id: skl.ConstraintId) ?dvui.Point.P
     return sketch_session.skPx(area, it, p);
 }
 
-pub fn skMid(a: geom.Point, b: geom.Point) geom.Point {
-    return .{ .x = (a.x + b.x) / 2, .y = (a.y + b.y) / 2 };
-}
-
-/// A constraint's anchor in the sketch's frame.
-/// A radius's leader: the centre of circle or arc `g` and the point of the
-/// curve it passes through (a circle's at 45°, an arc's middle).
-fn skRadiusLeader(s: *const skl.Sketch, g: skl.GeomId) ?struct { centre: geom.Point, on: geom.Point } {
-    if (g >= s.geometry.items.len) return null;
-    switch (s.geometry.items[g].kind) {
-        .circle => |ci| {
-            const cc = sketch_pick.skVal(s, ci.c);
-            const r = s.vars.items[ci.r];
-            return .{ .centre = cc, .on = .{ .x = cc.x + r * 0.7071, .y = cc.y + r * 0.7071 } };
-        },
-        .arc => |ar| {
-            const cc = sketch_pick.skVal(s, ar.c);
-            return .{ .centre = cc, .on = skArcMid(cc, sketch_pick.skVal(s, ar.a), sketch_pick.skVal(s, ar.b)) };
-        },
-        else => return null,
-    }
-}
-
-/// The middle of the arc about `c` from `a` to `b` (anticlockwise).
-fn skArcMid(c: geom.Point, a: geom.Point, b: geom.Point) geom.Point {
-    const r = sketch_pick.skDist(c, a);
-    const t0 = std.math.atan2(a.y - c.y, a.x - c.x);
-    var sweep = std.math.atan2(b.y - c.y, b.x - c.x) - t0;
-    if (sweep <= 0) sweep += 2 * std.math.pi;
-    const t = t0 + sweep / 2;
-    return .{ .x = c.x + r * @cos(t), .y = c.y + r * @sin(t) };
-}
-
-/// What a radius or diameter measures: its circle, and the way its line
-/// points by default (a circle's 45°, an arc's middle).
-pub fn skRound(s: *const skl.Sketch, c: skl.Constraint) ?cdim.Round {
-    const g, const full = switch (c.kind) {
-        .radius => |r| .{ r.g, false },
-        .diameter => |r| .{ r.g, true },
-        else => return null,
-    };
-    const ld = skRadiusLeader(s, g) orelse return null;
-    const r = sketch_pick.skDist(ld.centre, ld.on);
-    const sweep: ?[2]f64 = switch (s.geometry.items[g].kind) {
-        .arc => |ar| blk: {
-            const cc = sketch_pick.skVal(s, ar.c);
-            const pa = sketch_pick.skVal(s, ar.a);
-            const pb = sketch_pick.skVal(s, ar.b);
-            const t0 = std.math.atan2(pa.y - cc.y, pa.x - cc.x);
-            var sw = std.math.atan2(pb.y - cc.y, pb.x - cc.x) - t0;
-            if (sw <= 0) sw += 2 * std.math.pi;
-            break :blk .{ t0, sw };
-        },
-        else => null,
-    };
-    return .{ .centre = ld.centre, .r = r, .diameter = full, .default_angle = std.math.atan2(ld.on.y - ld.centre.y, ld.on.x - ld.centre.x), .sweep = sweep };
-}
-
-/// Whether a dimension is drawn after drafting practice, and so is placed
-/// by dragging it (a distance, radius or diameter).
-pub fn skDimPlaceable(s: *const skl.Sketch, c: skl.Constraint) bool {
-    return skDimMeasure(s, c) != null or skRound(s, c) != null or skIsSigil(c);
-}
-
 // Sigils (Mnemopyx 2026-12-22) -----------------------------------------------------
 
-/// Whether a constraint is drawn as a sigil of its own (`sigils.zig`): a
-/// mark showing a binding (horizontal, vertical, tangent, parallel …),
-/// movable, joined to its natural point of contact by a thin line. Not a
-/// dimension, a coincidence (a ring on its point) or an equal one (its
-/// set's members marked).
-pub fn skIsSigil(c: skl.Constraint) bool {
-    return switch (c.kind) {
-        .coincident, .equal, .equal_angle => false,
-        .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .angle, .path_length, .joint_angle => false,
-        else => true,
-    };
+/// A dimension's placement as drawn in this view (`marks.placeOf`).
+pub fn skPlaceOf(c: skl.Constraint) cdim.Placement {
+    return marks.placeOf(c, skStandOff());
 }
 
-/// A dimension's placement as drawn: a length (a distance, across or up)
-/// not yet placed stands off what it measures by default, its extension
-/// lines the connectors back to it (Mnemopyx 2026-12-22), on the side its
-/// measure's normal points to; placed, where the user put it.
-pub fn skPlaceOf(c: skl.Constraint) cdim.Placement {
-    var pl = c.place;
-    switch (c.kind) {
-        .distance, .distance_x, .distance_y => if (pl.offset == 0 and pl.text == 0) {
-            pl.offset = dim_stand_off * dvui.windowNaturalScale() / @max(doc.state.view.ppm, 1e-6);
-        },
-        else => {},
-    }
-    return pl;
+/// How far a length dimension not yet placed stands off what it measures,
+/// mm.
+pub fn skStandOff() f64 {
+    return dim_stand_off * dvui.windowNaturalScale() / @max(doc.state.view.ppm, 1e-6);
 }
 
 /// How far a length dimension stands off what it measures by default,
@@ -415,7 +310,7 @@ pub fn skRestoreSigils() bool {
     const s = it.sketch;
     if (doc.sk_sel.items.len == 0) return false;
     for (doc.sk_sel.items) |p| switch (p) {
-        .constraint => |ci| if (ci >= s.constraints.items.len or !skDimPlaceable(s, s.constraints.items[ci])) return false,
+        .constraint => |ci| if (ci >= s.constraints.items.len or !marks.placeable(s, s.constraints.items[ci])) return false,
         else => return false,
     };
     var ids: [64]skl.ConstraintId = undefined;
@@ -477,115 +372,6 @@ pub fn drawRound(area: dvui.Rect.Physical, at: geom.Point, m: cdim.Round, place:
     canvas_dims.strokeText(text, pl, colour);
 }
 
-/// What a sketch distance measures, for drawing it after drafting practice
-/// (`zparades_constraint`'s dimensions): a horizontal or vertical distance
-/// along its axis, its line placed up or left; an aligned one along the
-/// points' join, placed to its left.
-pub fn skDimMeasure(s: *const skl.Sketch, c: skl.Constraint) ?cdim.Measure {
-    switch (c.kind) {
-        inline .distance, .distance_x, .distance_y => |d| {
-            const pa = s.point(d.a) catch return null;
-            const pb = s.point(d.b) catch return null;
-            return switch (c.kind) {
-                .distance_x => .{ .p0 = pa, .p1 = pb, .dir = .{ .x = 1, .y = 0 }, .normal = .{ .x = 0, .y = 1 } },
-                .distance_y => .{ .p0 = pa, .p1 = pb, .dir = .{ .x = 0, .y = 1 }, .normal = .{ .x = -1, .y = 0 } },
-                else => blk: {
-                    const len = sketch_pick.skDist(pa, pb);
-                    const u: geom.Point = if (len > 1e-12) .{ .x = (pb.x - pa.x) / len, .y = (pb.y - pa.y) / len } else .{ .x = 1, .y = 0 };
-                    break :blk .{ .p0 = pa, .p1 = pb, .dir = u, .normal = .{ .x = -u.y, .y = u.x } };
-                },
-            };
-        },
-        .line_distance => |d| return skLineDistMeasure(s, d.p, d.line),
-        else => return null,
-    }
-}
-
-/// A distance from a point to a line, drawn as a dimension across the
-/// line: from the point to its foot on the line. When the point is on a
-/// segment parallel to the line (two parallel sides, Mnemopyx 2026-12-21),
-/// it measures between the two: placed by default in the middle of where
-/// they run side by side, its line moved along them by a drag and kept
-/// within that stretch (`skDimClamp`), with no extension lines while it is.
-fn skLineDistMeasure(s: *const skl.Sketch, p: skl.PointRef, line: skl.GeomId) ?cdim.Measure {
-    if (line >= s.geometry.items.len) return null;
-    const l = sketch_pick.skLineOf(s, s.geometry.items[line]) orelse return null;
-    // Along the line (unit), and its extent along it where it ends.
-    const u = l.d;
-    const ext_b: ?[2]f64 = switch (s.geometry.items[line].kind) {
-        .segment => |sg| .{ dotp(sketch_pick.skVal(s, sg.a), u), dotp(sketch_pick.skVal(s, sg.b), u) },
-        else => null,
-    };
-    var q = s.point(p) catch return null;
-    // The point's own segment, when parallel to the line: its extent.
-    var ext_a: ?[2]f64 = null;
-    if (p.geom < s.geometry.items.len) switch (s.geometry.items[p.geom].kind) {
-        .segment => |sg| {
-            const a = sketch_pick.skVal(s, sg.a);
-            const b = sketch_pick.skVal(s, sg.b);
-            const len = sketch_pick.skDist(a, b);
-            if (len > 1e-12 and @abs((b.x - a.x) * u.y - (b.y - a.y) * u.x) / len < 1e-6) {
-                ext_a = .{ dotp(a, u), dotp(b, u) };
-                // Its middle where the two run side by side (the whole of
-                // it when they do not).
-                var lo = @min(ext_a.?[0], ext_a.?[1]);
-                var hi = @max(ext_a.?[0], ext_a.?[1]);
-                if (ext_b) |r| {
-                    const lo2 = @max(lo, @min(r[0], r[1]));
-                    const hi2 = @min(hi, @max(r[0], r[1]));
-                    if (lo2 <= hi2) {
-                        lo = lo2;
-                        hi = hi2;
-                    }
-                }
-                const t = (lo + hi) / 2;
-                q = .{ .x = q.x + u.x * (t - dotp(q, u)), .y = q.y + u.y * (t - dotp(q, u)) };
-            }
-        },
-        else => {},
-    };
-    // Its foot on the line.
-    const t = dotp(.{ .x = q.x - l.p.x, .y = q.y - l.p.y }, u);
-    const foot: geom.Point = .{ .x = l.p.x + u.x * t, .y = l.p.y + u.y * t };
-    const len = sketch_pick.skDist(q, foot);
-    const dir: geom.Point = if (len > 1e-12) .{ .x = (foot.x - q.x) / len, .y = (foot.y - q.y) / len } else .{ .x = -u.y, .y = u.x };
-    // `normal` is along the line: its extents are measured on it.
-    const n: geom.Point = .{ .x = -dir.y, .y = dir.x };
-    const sgn: f64 = if (dotp(n, u) >= 0) 1 else -1;
-    const flip = struct {
-        fn f(e: ?[2]f64, k: f64) ?[2]f64 {
-            const r = e orelse return null;
-            return .{ r[0] * k, r[1] * k };
-        }
-    }.f;
-    return .{ .p0 = q, .p1 = foot, .dir = dir, .normal = n, .extent = .{ flip(ext_a, sgn), flip(ext_b, sgn) } };
-}
-
-fn dotp(a: geom.Point, b: geom.Point) f64 {
-    return a.x * b.x + a.y * b.y;
-}
-
-/// A dimension's place kept to what it measures: one between edges
-/// (`Measure.extent`) stays where they run side by side (or along the one
-/// edge it has), so it is always drawn across them: `raw` (as dragged)
-/// moved there, its value kept within reach as `reached` has it; one
-/// between points stays `reached`.
-pub fn skDimClamp(ms: cdim.Measure, raw: cdim.Placement, reached: cdim.Placement) cdim.Placement {
-    var lo: f64 = -std.math.inf(f64);
-    var hi: f64 = std.math.inf(f64);
-    var any = false;
-    for (ms.extent) |e| if (e) |r| {
-        lo = @max(lo, @min(r[0], r[1]));
-        hi = @min(hi, @max(r[0], r[1]));
-        any = true;
-    };
-    if (!any or lo > hi) return reached;
-    const mid = dotp(.{ .x = (ms.p0.x + ms.p1.x) / 2, .y = (ms.p0.y + ms.p1.y) / 2 }, ms.normal);
-    var p = reached;
-    p.offset = std.math.clamp(raw.offset, lo - mid, hi - mid);
-    return p;
-}
-
 /// A dimension drawn after drafting practice: extension lines, the
 /// dimension line, filled arrowheads and its value, in screen sizes.
 /// The measure's frame is the workspace's moved by `at` (a sketch's
@@ -614,77 +400,31 @@ pub fn drawDimension(area: dvui.Rect.Physical, at: geom.Point, ms: cdim.Measure,
     canvas_dims.strokeText(text, pl, colour);
 }
 
+/// A constraint's anchor in the sketch's frame.
 pub fn skAnchor(s: *const skl.Sketch, c: skl.Constraint) ?geom.Point {
-    const curveMid = struct {
-        fn f(sk_: *const skl.Sketch, g: skl.GeomId) ?geom.Point {
-            if (g >= sk_.geometry.items.len) return null;
-            const geo = sk_.geometry.items[g];
-            return switch (geo.kind) {
-                .segment => |sg| skMid(sketch_pick.skVal(sk_, sg.a), sketch_pick.skVal(sk_, sg.b)),
-                .circle => |ci| blk: {
-                    const cc = sketch_pick.skVal(sk_, ci.c);
-                    break :blk .{ .x = cc.x + sk_.vars.items[ci.r] * 0.7071, .y = cc.y + sk_.vars.items[ci.r] * 0.7071 };
-                },
-                .arc => |ar| skArcMid(sketch_pick.skVal(sk_, ar.c), sketch_pick.skVal(sk_, ar.a), sketch_pick.skVal(sk_, ar.b)),
-                .ellipse => |e| blk: {
-                    const k = sk_.ellipseFrame(e);
-                    const t = k.t0 + k.sweep / 2;
-                    break :blk .{ .x = k.c.x + k.u.x * @cos(t) + k.v.x * @sin(t), .y = k.c.y + k.u.y * @cos(t) + k.v.y * @sin(t) };
-                },
-                .bezier => |bz| geom.cubicAt(sk_.bezierPoints(bz), 0.5),
-                .ray => |ry| sketch_pick.skVal(sk_, ry.o),
-                .line => |ln| blk: {
-                    const th = sk_.vars.items[ln.theta];
-                    const rho = sk_.vars.items[ln.rho];
-                    break :blk .{ .x = rho * @cos(th), .y = rho * @sin(th) };
-                },
-                .point => |pp| sketch_pick.skVal(sk_, pp),
-                .affine => .{ .x = 0, .y = 0 },
-                .polar_grid => |pg| sketch_pick.skVal(sk_, pg.c),
-                .tessellation => |t| sketch_pick.skVal(sk_, t.c),
-            };
-        }
-    }.f;
+    const px = dvui.windowNaturalScale();
     return switch (c.kind) {
-        .coincident => |ps| s.point(ps[0]) catch null,
-        .horizontal, .vertical => |l| switch (l) {
-            .geom => |g| curveMid(s, g),
-            .points => |ps| skMid(s.point(ps[0]) catch return null, s.point(ps[1]) catch return null),
-        },
-        .point_on => |po| s.point(po.p) catch null,
-        .fixed => |f| s.point(f.p) catch null,
         .distance, .distance_x, .distance_y, .line_distance => blk: {
-            const ms = skDimMeasure(s, c) orelse break :blk null;
+            const ms = marks.measure(s, c) orelse break :blk null;
             // Where its value sits, as placed (the drafting rules may move a
             // value that does not fit; this is where it is picked).
-            const d = cdim.linear(ms, skPlaceOf(c), cdim.Style.screen(doc.state.view.ppm / dvui.windowNaturalScale(), 0));
-            break :blk d.text_at;
+            break :blk cdim.linear(ms, skPlaceOf(c), cdim.Style.screen(doc.state.view.ppm / px, 0)).text_at;
         },
         .radius, .diameter => blk: {
-            const m = skRound(s, c) orelse break :blk null;
+            const m = marks.round(s, c) orelse break :blk null;
             var tb: [64]u8 = undefined;
             const w = strokefont.width(skDimLabel(&tb, c)) * canvas_dims.dim_cap;
-            break :blk cdim.radial(m, c.place, cdim.Style.screen(doc.state.view.ppm / dvui.windowNaturalScale(), w)).text_at;
+            break :blk cdim.radial(m, c.place, cdim.Style.screen(doc.state.view.ppm / px, w)).text_at;
         },
-        .angle => |a| curveMid(s, a.b),
-        inline .parallel, .perpendicular, .tangent, .equal => |a| curveMid(s, a.b),
-        // Within the corner of its second angle.
-        .equal_angle => |e| skCornerAnchor(s, e.c, e.d),
-        .symmetric => |sy| skMid(s.point(sy.p) catch return null, s.point(sy.q) catch return null),
-        .normal => |nm| s.point(nm.to) catch null,
-        .direction => |d| s.point(d.b) catch null,
         // Beside its joint.
         .joint_angle => |j| blk: {
             const q = s.point(j.a) catch break :blk null;
-            const off = 7 * dvui.windowNaturalScale() / @max(doc.state.view.ppm, 1e-6);
+            const off = 7 * px / @max(doc.state.view.ppm, 1e-6);
             break :blk .{ .x = q.x + off, .y = q.y + off };
         },
         // Halfway along its path.
         .path_length => |pl| sketch_paths.skWireMiddle(s, pl.wire),
-        .equal_distance => |e| switch (e.b) {
-            .points, .x, .y => |ps| skMid(s.point(ps[0]) catch return null, s.point(ps[1]) catch return null),
-            .to_line => |t| s.point(t.p) catch null,
-        },
+        else => marks.contact(s, c),
     };
 }
 

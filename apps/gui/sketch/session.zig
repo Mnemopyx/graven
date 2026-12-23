@@ -27,6 +27,7 @@ const sketch_draw = @import("draw.zig");
 const sketch_tools = @import("tools.zig");
 const sketch_pick = @import("pick.zig");
 const sketch_run = @import("run.zig");
+const sketch_events = @import("events.zig");
 
 // Sketch mode ------------------------------------------------------------------
 //
@@ -248,8 +249,7 @@ pub fn leaveSketch() void {
     doc.sk_dim = null;
     doc.sk_lock = null;
     sketch_run.drop();
-    doc.sk_dim_drag = null;
-    doc.sk_box = null;
+    sketch_events.sk_pan = null;
     doc.sk_sel.clearRetainingCapacity();
     doc.state.status = "";
 }
@@ -359,7 +359,6 @@ pub fn skDiscard() void {
     };
     doc.sk_sel.clearRetainingCapacity();
     sketch_run.drop();
-    doc.sk_dim_drag = null;
     app.tell("The sketch's changes since the last update are discarded. ");
 }
 
@@ -432,7 +431,3 @@ pub fn skOnWorkspace() bool {
     const r = doc.sketch_edit orelse return false;
     return !doc.state.model.isHome(r.space);
 }
-
-/// At most this many points of one geometry are offered (a polar grid's
-/// bind points).
-pub const sk_points_max = 1024;

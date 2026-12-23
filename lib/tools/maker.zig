@@ -40,6 +40,9 @@ pub const Maker = struct {
     lit: std.ArrayList(skl.GeomId) = .empty,
     /// Geometry of what is to be chosen after.
     choose: ?skl.GeomId = null,
+    /// What is chosen now (added to what was, with `options.add`): all
+    /// that a tool of `only_chooses` makes.
+    chooses: ?[]const tools.On = null,
     /// The next run's first answer: the tool goes on from it.
     next: ?tools.Answer = null,
     /// What is being set, for the pointer's readout, mm.
@@ -114,7 +117,7 @@ pub const Maker = struct {
     /// Point `own` of what was drawn held on what answer `c` landed on.
     pub fn join(m: *Maker, own: skl.PointRef, c: tools.Answer) Error!void {
         switch (c.on) {
-            .nothing => {},
+            .nothing, .constraint => {},
             .point => |q| if (q.geom != own.geom) {
                 _ = try m.do(.{ .constrain = .{ .kind = .{ .coincident = .{ own, q } } } });
             },

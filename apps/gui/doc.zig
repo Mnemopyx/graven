@@ -354,7 +354,6 @@ pub var constraint_issues: []constrain.Issue = &.{};
 
 pub var constraint_issues_rev: u64 = std.math.maxInt(u64);
 
-
 /// The last Ctrl-click: where, the containers whose edges were near it
 /// (nearest first), and which of them it took.
 pub var hunt: ?struct { at: geom.Point, ids: []layout.model.ObjectId, k: usize } = null;
@@ -436,13 +435,6 @@ pub var sk_sel: std.ArrayList(sketch_pick.SkPick) = .empty;
 
 /// The hit Tab locked the pointer onto, and where on the screen.
 pub var sk_lock: ?sketch_pick.SkHit = null;
-
-/// A drag of a dimension's value: the value slides along its line and the
-/// line across with it (its placement, saved with it).
-pub var sk_dim_drag: ?struct { c: skl.ConstraintId, moved: bool, start: geom.Point, seq: u64 } = null;
-
-/// A selection box being dragged out on empty space.
-pub var sk_box: ?struct { start: geom.Point, at: geom.Point, pan: bool = false } = null;
 
 /// A dimension's value being entered.
 pub var sk_dim: ?struct { c: skl.ConstraintId, at: dvui.Point.Physical, fresh: bool = true, focus_tries: u8 = 6 } = null;

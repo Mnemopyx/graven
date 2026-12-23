@@ -3,6 +3,7 @@ const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
+const marks = layout.sketch_marks;
 const construction_style = @import("../canvas/construction.zig");
 const keymap = @import("../keymap.zig");
 const kact = keymap.act;
@@ -23,6 +24,7 @@ const sketch_session = @import("session.zig");
 const sketch_tools = @import("tools.zig");
 const sketch_pick = @import("pick.zig");
 const sketch_run = @import("run.zig");
+const sketch_captions = @import("captions.zig");
 const sketch_ink = @import("ink.zig");
 const sketch_events = @import("events.zig");
 const sketch_annotate = @import("annotate.zig");
@@ -288,7 +290,7 @@ pub fn skPieceSelect(s: *const skl.Sketch, q: geom.Point) void {
 /// Shift+Tab step out and in), and a click selects its boundary.
 pub fn skRegionPicking() bool {
     return sketch_tools.sk_tool == .none and (sketch_ink.sk_ink_tool == .none or sketch_ink.sk_ink_tool == .stroke) and !sketch_events.sk_shift and !sketch_tools.sk_xf and
-        doc.sk_box == null and !sketch_run.holding() and sketch_pick.sk_pointer != null and sketch_pick.skTarget() == null;
+        sketch_events.sk_pan == null and !sketch_run.holding() and sketch_pick.sk_pointer != null and sketch_pick.skTarget() == null;
 }
 
 /// A click in region `r`: its boundary selected (Ctrl, `add`: in, or out
@@ -386,34 +388,25 @@ fn skFoundPick(f: skl.pieces.Found) sketch_pick.SkPick {
     return if (f.whole() and f.part.isWhole()) .{ .curve = f.geom } else .{ .piece = f };
 }
 
-/// Selects every point and whole curve inside the box.
-pub fn skBoxSelect(s: *const skl.Sketch, a: geom.Point, b: geom.Point, add: bool) void {
-    if (!add) doc.sk_sel.clearRetainingCapacity();
-    const x0 = @min(a.x, b.x);
-    const x1 = @max(a.x, b.x);
-    const y0 = @min(a.y, b.y);
-    const y1 = @max(a.y, b.y);
-    const inside = struct {
-        fn f(p: geom.Point, bx: [4]f64) bool {
-            return p.x >= bx[0] and p.x <= bx[1] and p.y >= bx[2] and p.y <= bx[3];
-        }
-    }.f;
-    const bx = [4]f64{ x0, x1, y0, y1 };
-    for (s.geometry.items, 0..) |g, gi| {
-        if (g.removed or g.reference) continue;
-        var buf: [sketch_session.sk_points_max]skl.PointRef = undefined;
-        const pts = sketch_pick.skPointsOf(s, g, &buf, @intCast(gi));
-        var all = pts.len > 0 and g.kind != .ray;
-        for (pts) |r| {
-            const p = s.point(r) catch continue;
-            if (inside(p, bx)) doc.sk_sel.append(doc.state.gpa, .{ .point = r }) catch {} else all = false;
-        }
-        if (g.kind == .circle) {
-            const c = sketch_pick.skVal(s, g.kind.circle.c);
-            const r = s.vars.items[g.kind.circle.r];
-            all = inside(.{ .x = c.x - r, .y = c.y - r }, bx) and inside(.{ .x = c.x + r, .y = c.y + r }, bx);
-        }
-        if (all and g.kind != .point) doc.sk_sel.append(doc.state.gpa, .{ .curve = @intCast(gi) }) catch {};
+/// A click at `at`, not on something that can be dragged: a fill or a stroke
+/// with those tools on; with Shift the piece there; else what is there is
+/// chosen, or the region round it, or nothing.
+pub fn skClickAt(it: sketch_session.SkPlace, at: geom.Point) void {
+    const s = it.sketch;
+    const ctrl = sketch_events.sk_press_ctrl;
+    if (sketch_events.sk_press_shift) return skPieceSelect(s, at);
+    switch (sketch_ink.sk_ink_tool) {
+        .fill => return sketch_ink.skFillAt(s, at, ctrl),
+        .stroke => {
+            // Text lying over an axis is what is meant: an axis takes no ink.
+            const on_curve = if (sketch_pick.skTarget()) |t| t.pick != .curve or t.pick.curve >= 3 else false;
+            if (on_curve or !sketch_captions.skInkTextAt(.{ .x = at.x + it.at.x, .y = at.y + it.at.y })) sketch_ink.skStrokeAt(s);
+        },
+        .none => if (sketch_pick.skTarget()) |t| {
+            skClickSelect(t.pick, ctrl);
+        } else if (sketch_ink.skAreaAt(s, at)) |region| {
+            skRegionSelect(region, ctrl);
+        } else if (!ctrl) doc.sk_sel.clearRetainingCapacity(),
     }
 }
 

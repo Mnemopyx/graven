@@ -267,7 +267,7 @@ pub fn snap(p: geom.Point) geom.Point {
 /// construction line, along it; to a crossing or a point, a ring; to the
 /// grid, a line across the canvas.
 pub fn drawSnapGuides(area: dvui.Rect.Physical) void {
-    const dragging = doc.engage_drag != null or doc.resize_drag != null or (doc.sel_press != null and doc.sel_press.?.moved) or doc.state.moving != null or (doc.state.drag != null and !canvas_levels.band_drag) or sketch_run.dragging();
+    const dragging = doc.engage_drag != null or doc.resize_drag != null or (doc.sel_press != null and doc.sel_press.?.moved) or doc.state.moving != null or (doc.state.drag != null and !canvas_levels.band_drag) or sketch_run.snapping();
     if (!dragging) {
         snap_guide = .{};
         return;

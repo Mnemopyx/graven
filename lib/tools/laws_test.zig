@@ -46,7 +46,7 @@ const Bench = struct {
                     .made => |made| {
                         var x = made;
                         defer x.drop();
-                        try b.give(&x);
+                        if (x.tool.only_chooses) try testing.expectEqual(0, x.edits.len) else try b.give(&x);
                         b.s.handedOver(b.view());
                     },
                     .refused => {},
@@ -145,11 +145,17 @@ test "every tool: what was shown last is what is made, in one step, the same und
         try testing.expectEqual(null, b.s.answer(b.view(), t.example[last]));
         try testing.expect((try b.settle()).? == .made);
         try sameSketch(kept.sketch, &b.m.sketches.items[0].sketch);
-        try testing.expectEqual(steps + 1, b.h.stepCount());
+        // One that only chooses leaves the document as it was.
+        try testing.expectEqual(t.only_chooses, kept.chooses != null);
+        try testing.expectEqual(if (t.only_chooses) steps else steps + 1, b.h.stepCount());
         // On for another, or let go.
         try testing.expectEqual(if (t.after == .stay) t else null, b.s.run.tool);
         const made = try b.saved();
         defer testing.allocator.free(made);
+        if (t.only_chooses) {
+            try testing.expectEqualSlices(u8, before, made);
+            continue;
+        }
         try testing.expect(try b.h.undo(&b.m));
         const undone = try b.saved();
         defer testing.allocator.free(undone);
@@ -268,6 +274,55 @@ test "a drag begun and let go while the one before is being made: made after it"
     const p = try b.m.sketches.items[0].sketch.point(.{ .geom = 3, .role = .end });
     try testing.expectApproxEqAbs(15, p.y, 1e-6);
     try testing.expectEqual(null, b.s.run.tool);
+}
+
+test "a dimension's value dragged: only its place changes, within reach, in one step" {
+    var b: Bench = undefined;
+    try b.init();
+    defer b.deinit();
+    b.conditions.options.reach = 12;
+    const s = &b.m.sketches.items[0].sketch;
+    const c: tools.skl.ConstraintId = @intCast(s.constraints.items.len - 1);
+    const steps = b.h.stepCount();
+    const vars = try testing.allocator.dupe(f64, s.vars.items);
+    defer testing.allocator.free(vars);
+    // Of the level line, 0 to 40 at 10 up: its value taken to (25, 17).
+    for ([_][2]f64{ .{ 17, 7 }, .{ 90, 12 } }) |to| {
+        b.s.choose(&tools.drag);
+        try testing.expectEqual(null, b.s.answer(b.view(), .{ .at = .{ .x = 20, .y = 10 }, .on = .{ .constraint = c } }));
+        try testing.expectEqual(.free, b.s.question().?.kind);
+        try testing.expectEqual(null, b.s.release(b.view(), .{ .at = .{ .x = 25, .y = to[0] } }, 1));
+        try testing.expect((try b.settle()).? == .made);
+        const now = &b.m.sketches.items[0].sketch;
+        try testing.expectApproxEqAbs(to[1], now.constraints.items[c].place.offset, 1e-9);
+        try testing.expectApproxEqAbs(5, now.constraints.items[c].place.text, 1e-9);
+        try testing.expectEqualSlices(f64, vars, now.vars.items);
+    }
+    try testing.expectEqual(steps + 2, b.h.stepCount());
+}
+
+test "a box chooses points inside it and curves inside whole" {
+    var b: Bench = undefined;
+    try b.init();
+    defer b.deinit();
+    b.s.choose(&tools.box);
+    // Round the short line and the upright one's top; the circle cut.
+    try testing.expectEqual(null, b.s.answer(b.view(), .{ .at = .{ .x = 88, .y = 35 } }));
+    b.s.aim(b.view(), .{ .at = .{ .x = 4, .y = 5 } }, 1);
+    _ = try b.settle();
+    const in = b.s.shown.?.chooses.?;
+    var curves: usize = 0;
+    for (in) |on| switch (on) {
+        .curve => |g| {
+            curves += 1;
+            try testing.expectEqual(5, g);
+        },
+        .point => |p| try testing.expect(p.geom != 3 or p.role == .end),
+        else => return error.NeitherPointNorCurve,
+    };
+    try testing.expectEqual(1, curves);
+    // The end of 3, the top of 4, both of 5, the circle's centre.
+    try testing.expectEqual(5 + curves, in.len);
 }
 
 test "a polyline goes on from its last point, joined to it" {

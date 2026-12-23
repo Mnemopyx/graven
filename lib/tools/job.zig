@@ -36,6 +36,12 @@ pub const Options = struct {
     joins: ?skl.GeomId = null,
     /// Within this of a centre, a radius is 0. mm.
     zero: f64 = 0,
+    /// How far a dimension's value may be from what it measures, and how
+    /// far a length's stands off it until it is placed. mm.
+    reach: f64 = 12,
+    stand_off: f64 = 0,
+    /// What is chosen is added to what was.
+    add: bool = false,
 };
 
 /// What a tool is used under, besides its answers.
@@ -98,6 +104,10 @@ pub const Made = struct {
     lit: []const skl.GeomId = &.{},
     /// Geometry of what is to be chosen now.
     choose: ?skl.GeomId = null,
+    /// What is chosen now, if the tool chooses.
+    chooses: ?[]const tools.On = null,
+    /// It is added to what was.
+    adds: bool = false,
     /// The next run's first answer.
     next: ?tools.Answer = null,
     /// What is being set, for the pointer's readout, mm.
@@ -175,6 +185,8 @@ pub fn make(j: *const Job, stop: @FieldType(skl.Sketch, "stop")) error{ OutOfMem
     out.gained = m.gained.items;
     out.lit = m.lit.items;
     out.choose = m.choose;
+    out.chooses = m.chooses;
+    out.adds = m.options.add;
     out.next = m.next;
     out.size = m.size;
     out.out = m.out;

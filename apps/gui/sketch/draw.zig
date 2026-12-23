@@ -3,6 +3,7 @@ const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
+const marks = layout.sketch_marks;
 const construction_style = @import("../canvas/construction.zig");
 const keymap = @import("../keymap.zig");
 const kact = keymap.act;
@@ -101,7 +102,7 @@ pub fn skDrawGeometry(area: dvui.Rect.Physical, it: sketch_session.SkPlace, g: s
             } else dvui.Path.stroke(.{ .points = phys }, .{ .thickness = thick, .color = .{ .color = colour } });
         },
         .line, .ray => {
-            const l = sketch_pick.skLineOf(s, g) orelse return;
+            const l = marks.lineOf(s, g) orelse return;
             // Far enough to cross the whole view.
             const far = (area.w + area.h) / doc.state.view.ppm * 2 + sketch_pick.skDist(.{ .x = doc.state.view.cx - it.at.x, .y = doc.state.view.cy - it.at.y }, l.p);
             const t0: f64 = if (g.kind == .ray) 0 else -far;
@@ -188,7 +189,7 @@ fn skDrawPieces(area: dvui.Rect.Physical, it: sketch_session.SkPlace) void {
         else => {},
     };
     // Tessellate shows the area a click takes.
-    if (sketch_tools.sk_tool == .tessellate and doc.sk_box == null) {
+    if (sketch_tools.sk_tool == .tessellate and !sketch_run.holding()) {
         skDrawAreaPreview(area, it);
         return;
     }
@@ -199,7 +200,7 @@ fn skDrawPieces(area: dvui.Rect.Physical, it: sketch_session.SkPlace) void {
         skDrawAreaPreview(area, it);
         return;
     }
-    if (!(sketch_events.sk_shift or sketch_ink.sk_ink_tool != .none) or sketch_tools.sk_tool != .none or doc.sk_box != null) return;
+    if (!(sketch_events.sk_shift or sketch_ink.sk_ink_tool != .none) or sketch_tools.sk_tool != .none or sketch_run.holding()) return;
     // The fill tool shows the area a click takes (at the level chosen).
     if (sketch_ink.sk_ink_tool == .fill and !sketch_events.sk_shift) {
         skDrawAreaPreview(area, it);
@@ -418,9 +419,9 @@ fn drawGeometryLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an: ?
         // A Bézier curve's handles: construction lines from its ends to
         // their control points (dragged to shape it), never output.
         if (g.kind == .bezier) skBezierHandles(area, it, s, g.kind.bezier, px);
-        var buf: [sketch_session.sk_points_max]skl.PointRef = undefined;
+        var buf: [marks.most_points]skl.PointRef = undefined;
         const ext = skExternalObject(s, id);
-        for (sketch_pick.skPointsOf(s, g, &buf, id)) |r| {
+        for (marks.pointsOf(s, g, &buf, id, dvui.currentWindow().arena())) |r| {
             const p = s.point(r) catch continue;
             const sel = sketch_select.skSelected(.{ .point = r });
             // External geometry's curves come as many short pieces: only
@@ -467,15 +468,15 @@ fn drawConstraintLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an:
         // from the centre through the curve, its value turned along it; a
         // coincidence a ring. The rest are sigils (`sigils.zig`).
         var tb: [64]u8 = undefined;
-        const dragged = doc.sk_dim_drag != null and doc.sk_dim_drag.?.c == ci;
+        const dragged = sketch_run.holdsMark(@intCast(ci));
         // A reference dimension in parentheses, fainter.
         if (!c.driving and !hover and c.isDimension()) colour = colour.opacity(0.55);
         switch (c.kind) {
             .coincident => skRing(q, 5 * px, colour, if (hover) 2.5 * px else 1.5 * px),
-            .distance, .distance_x, .distance_y, .line_distance => if (sketch_annotate.skDimMeasure(s, c)) |ms| {
+            .distance, .distance_x, .distance_y, .line_distance => if (marks.measure(s, c)) |ms| {
                 if (!c.place.hidden) sketch_annotate.drawDimension(area, it.at, ms, sketch_annotate.skPlaceOf(c), sketch_annotate.skDimLabel(&tb, c), colour, dragged);
             },
-            .radius, .diameter => if (sketch_annotate.skRound(s, c)) |m| {
+            .radius, .diameter => if (marks.round(s, c)) |m| {
                 if (!c.place.hidden) sketch_annotate.drawRound(area, it.at, m, c.place, sketch_annotate.skDimLabel(&tb, c), colour, dragged);
             },
             else => {},
@@ -515,7 +516,7 @@ fn drawPlacing(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f32) vo
     // go) puts it: snapped when snapping is on, else at the pointer (the
     // owner, 2026-11-30). The pointer is a ring (`drawPointer`), showing
     // how far that is against the pick radius; the snapped place gets a ring.
-    const to: ?geom.Point = if (sketch_run.dragging()) sketch_run.dragTo() else if (sketch_tools.sk_tool != .none) sketch_place.skClickPoint() else null;
+    const to: ?geom.Point = if (sketch_run.snapping()) sketch_run.dragTo() else if (sketch_tools.sk_tool != .none) sketch_place.skClickPoint() else null;
     const clicks = sketch_run.clicks();
     // The guide follows at once, whatever the preview takes; from the third
     // place on, what is drawn shows what is being asked.
@@ -532,11 +533,11 @@ fn drawPlacing(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f32) vo
     if (to) |p| if (sketch_pick.sk_pointer) |raw| if (doc.sk_lock == null and sketch_pick.skDist(raw, p) * doc.state.view.ppm > 0.5)
         construction_style.point(sketch_session.skPx(area, it, p), app.colors.construction, 5);
     if (to) |p| drawReadout(area, it, p, px) else if (sketch_place.skBox() == .selection) drawSelectionBox(area, it, px);
-    if (doc.sk_box) |b| if (!b.pan) {
-        const r = doc.state.view.rect(area, .{ .x0 = @min(b.start.x, b.at.x) + it.at.x, .y0 = @min(b.start.y, b.at.y) + it.at.y, .x1 = @max(b.start.x, b.at.x) + it.at.x, .y1 = @max(b.start.y, b.at.y) + it.at.y });
+    if (sketch_run.boxed()) |b| {
+        const r = doc.state.view.rect(area, .{ .x0 = @min(b[0].x, b[1].x) + it.at.x, .y0 = @min(b[0].y, b[1].y) + it.at.y, .x1 = @max(b[0].x, b[1].x) + it.at.x, .y1 = @max(b[0].y, b[1].y) + it.at.y });
         r.fill(.square, .{ .color = .{ .color = app.colors.select.opacity(0.1) } });
         r.stroke(.square, .{ .thickness = px, .color = .{ .color = app.colors.select } });
-    };
+    }
 }
 
 /// What a tool would make: sketch `sb`, a copy it was made in, against the

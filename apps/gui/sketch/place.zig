@@ -23,6 +23,7 @@ const canvas_grids = @import("../canvas/grids.zig");
 const canvas_dims = @import("../canvas/dims.zig");
 const flow_view = @import("../flow/root.zig");
 const skl = layout.model.sketch_;
+const marks = layout.sketch_marks;
 const Tags = layout.tags.Tags;
 const pad_colour = layout.fab.stock_colour;
 const canvas_theme = @import("../canvas/theme.zig");
@@ -246,8 +247,8 @@ fn skSnapper(it: sketch_session.SkPlace, moving: ?geom.Point) *const geom.snap.S
                 },
                 // A macro's centre and bind points.
                 .polar_grid, .tessellation => {
-                    var buf: [sketch_session.sk_points_max]skl.PointRef = undefined;
-                    for (sketch_pick.skPointsOf(sk, g, &buf, id)) |r| if (sk.point(r) catch null) |q| Add.pt(&s, a, q, o, moving);
+                    var buf: [marks.most_points]skl.PointRef = undefined;
+                    for (marks.pointsOf(sk, g, &buf, id, dvui.currentWindow().arena())) |r| if (sk.point(r) catch null) |q| Add.pt(&s, a, q, o, moving);
                 },
             }
         }

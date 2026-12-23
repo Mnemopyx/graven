@@ -29,6 +29,7 @@ pub const names = @import("names.zig");
 pub const place = @import("place.zig");
 pub const art = @import("art.zig");
 pub const figure = @import("figure.zig");
+pub const sketch_marks = @import("sketch_marks.zig");
 pub const svg = @import("graven_format_svg").read;
 pub const layout = @import("layout.zig");
 pub const geometry = @import("geometry.zig");

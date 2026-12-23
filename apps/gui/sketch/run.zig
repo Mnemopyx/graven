@@ -20,6 +20,9 @@ const sketch_events = @import("events.zig");
 const sketch_ink = @import("ink.zig");
 const canvas_select = @import("../canvas/select.zig");
 const canvas_snap = @import("../canvas/snap.zig");
+const canvas_dims = @import("../canvas/dims.zig");
+const canvas_events = @import("../canvas/events.zig");
+const sketch_annotate = @import("annotate.zig");
 const sketch_select = @import("select.zig");
 const geom = layout.geom;
 const skl = layout.model.sketch_;
@@ -51,6 +54,8 @@ var about: struct { doc: u64 = 0, sketch: usize = 0 } = .{};
 /// The press under way is a held tool's; where it was.
 pub var pressed = false;
 var pressed_at: geom.Point = .{ .x = 0, .y = 0 };
+/// It is taken where the pointer is, not where that snaps.
+var pressed_free = false;
 
 fn session() *tools.Session {
     if (made == null) made = .init(doc.state.gpa, off_thread.host());
@@ -98,13 +103,13 @@ pub fn chose(t: SkTool) void {
 /// `more`: Ctrl is held, for what adds to what is there.
 fn view(it: sketch_session.SkPlace, more: bool) tools.Session.View {
     const w = &sketch_tools.as_drawn;
-    const picked = chosen();
+    const now = chosen();
     return .{ .sketch = it.sketch, .rev = doc.state.model.revision, .conditions = .{
         .construction = sketch_tools.sk_construction,
         .copies = if (w.any()) copiesNow(it.sketch) else .{},
         .options = options(more),
-        .chosen = picked.curves,
-        .points = picked.points,
+        .chosen = now.curves,
+        .points = now.points,
     } };
 }
 
@@ -118,6 +123,9 @@ fn options(more: bool) tools.Options {
     o.area = sketch_ink.sk_area_level;
     o.joins = if (more) sketch_ink.sk_area_tess else null;
     o.zero = canvas_snap.snapTol();
+    o.reach = canvas_dims.dimReach();
+    o.stand_off = sketch_annotate.skStandOff();
+    o.add = sketch_events.sk_press_shift;
     return o;
 }
 
@@ -164,7 +172,16 @@ fn landed(pick: ?sketch_pick.SkPick) tools.On {
         .point => |r| .{ .point = r },
         .curve => |g| .{ .curve = g },
         .crossing => |x| .{ .crossing = x },
+        .constraint => |c| .{ .constraint = c },
         else => .nothing,
+    };
+}
+
+/// What the editor chooses, of what a tool does.
+fn picked(on: tools.On) ?sketch_pick.SkPick {
+    return switch (on) {
+        .nothing => null,
+        inline else => |x, tag| @unionInit(sketch_pick.SkPick, @tagName(tag), x),
     };
 }
 
@@ -193,14 +210,22 @@ fn answerOf(k: tools.Kind, s: *const skl.Sketch, p: geom.Point, l: sketch_place.
             break;
         },
         .side => a.typed = sketch_place.skTypedDistance(),
-        .place, .turn, .grip => {},
+        .place, .turn, .grip, .free => {},
     }
     return a;
 }
 
 /// Where something held is taken: the locked point, else the pointer
-/// snapped.
+/// snapped; or, snapping to nothing, on the grid with Alt held (Mnemopyx
+/// 2026-12-21), its step as the view shows it.
 pub fn dragTo() ?geom.Point {
+    if (pressed_free) {
+        const p = sketch_pick.sk_pointer orelse return null;
+        const step = canvas_events.nudgeStep(false);
+        if (!dvui.currentWindow().modifiers.alt() or !(step > 0) or !std.math.isFinite(step)) return p;
+        const it = sketch_session.skItem() orelse return p;
+        return .{ .x = @round((p.x + it.at.x) / step) * step - it.at.x, .y = @round((p.y + it.at.y) / step) * step - it.at.y };
+    }
     if (doc.sk_lock) |l| return l.at;
     return sketch_place.skSnap(sketch_pick.sk_pointer orelse return null);
 }
@@ -237,10 +262,21 @@ pub fn press(q: geom.Point, pick: sketch_pick.SkPick) bool {
     const a: tools.Answer = .{ .at = q, .on = landed(pick) };
     const v = view(it, false);
     if (!tools.admits(.grip, it.sketch, v.conditions.chosen, a)) return false;
+    return hold(&tools.drag, v, a);
+}
+
+/// A press at `q` on nothing to take hold of: a click there, or a box.
+pub fn pressNothing(q: geom.Point) void {
+    const it = sketch_session.skItem() orelse return;
+    _ = hold(&tools.box, view(it, false), .{ .at = q });
+}
+
+fn hold(t: *const tools.Tool, v: tools.Session.View, a: tools.Answer) bool {
     const s = sync();
-    s.choose(&tools.drag);
+    s.choose(t);
     pressed = s.answer(v, a) == null;
-    pressed_at = q;
+    pressed_at = a.at;
+    pressed_free = if (t.next(&.{a}, &v.conditions.options)) |q| q.kind == .free else false;
     return pressed;
 }
 
@@ -256,11 +292,8 @@ pub fn release(q: geom.Point) void {
 }
 
 fn clicked(a: tools.Answer) void {
-    sketch_select.skClickSelect(switch (a.on) {
-        .point => |r| .{ .point = r },
-        .curve => |g| .{ .curve = g },
-        else => return,
-    }, false);
+    if (picked(a.on)) |p| return sketch_select.skClickSelect(p, false);
+    sketch_select.skClickAt(sketch_session.skItem() orelse return, a.at);
 }
 
 /// Escape, for the tool chosen: whether there was one.
@@ -292,6 +325,24 @@ pub fn holding() bool {
 
 pub fn dragging() bool {
     return if (made) |*s| s.dragging() else false;
+}
+
+/// Something is dragged that snaps where it goes.
+pub fn snapping() bool {
+    return dragging() and !pressed_free;
+}
+
+/// The box being dragged out: its corners.
+pub fn boxed() ?[2]geom.Point {
+    const h = held() orelse return null;
+    if (h.on != .nothing or !dragging()) return null;
+    return .{ h.at, dragTo() orelse return null };
+}
+
+/// Whether constraint `c`'s mark is being moved.
+pub fn holdsMark(c: skl.ConstraintId) bool {
+    const h = held() orelse return false;
+    return h.on == .constraint and h.on.constraint == c;
 }
 
 /// What is held, and where it was pressed.
@@ -366,6 +417,13 @@ pub fn tick() void {
 
 /// The document given what was made, as one step, nothing solved again.
 fn give(x: *const tools.Made) void {
+    if (x.tool.only_chooses) {
+        if (!x.adds) doc.sk_sel.clearRetainingCapacity();
+        for (x.chooses orelse &.{}) |on| if (picked(on)) |p| {
+            if (!sketch_select.skSelected(p)) doc.sk_sel.append(doc.state.gpa, p) catch return;
+        };
+        return;
+    }
     const r = doc.sketch_edit orelse return;
     {
         layout.model.sketch_made = x.handOver();

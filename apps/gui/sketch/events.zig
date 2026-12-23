@@ -3,6 +3,7 @@ const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
+const marks = layout.sketch_marks;
 const construction_style = @import("../canvas/construction.zig");
 const keymap = @import("../keymap.zig");
 const kact = keymap.act;
@@ -47,20 +48,15 @@ const canvas_transform = @import("../canvas/transform.zig");
 const Tags = layout.tags.Tags;
 const pad_colour = layout.fab.stock_colour;
 
-/// A Ctrl-drag in the sketch pans: the pointer where it was
-/// last, and where it was pressed (device pixels).
-pub var sk_pan_px: dvui.Point.Physical = .{};
-
-pub var sk_pan_from: dvui.Point.Physical = .{};
+/// A Ctrl-drag in the sketch pans: where in the sketch it was pressed, and
+/// on the screen, and where the pointer was last.
+pub var sk_pan: ?struct { start: geom.Point, from: dvui.Point.Physical, px: dvui.Point.Physical } = null;
 
 pub var sk_press_ctrl = false;
 
 /// Shift held at the press: a piece of a curve, or the path round an
 /// area, is chosen (`skPieceSelect`).
 pub var sk_press_shift = false;
-
-/// Each drag of a dimension is one undo step.
-var sk_drag_seq: u64 = 0;
 
 /// Shift held at the last pointer event: the piece under the pointer
 /// shown.
@@ -112,7 +108,7 @@ pub fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physica
         },
         .position => onPosition(box, it, me, at_space, q),
         .press => if (area.contains(me.p)) onPress(e, box, it, me, at_space, q),
-        .motion => if (dvui.captured(box.data().id)) onMotion(e, box, area, it, me, at_space, q),
+        .motion => if (dvui.captured(box.data().id)) onMotion(e, box, me, at_space),
         .release => if (dvui.captured(box.data().id)) onRelease(e, box, it, me, at_space, q),
         else => {},
     }
@@ -245,7 +241,7 @@ fn onPosition(box: *dvui.BoxWidget, it: SkIt, me: dvui.Event.Mouse, at_space: ge
 }
 
 /// A press: a tool's click, a Transform drag, or what the press starts
-/// (a chain, a point, path or curve drag, a dimension placed, a box, a pan).
+/// (a chain, a drag of the kit's, a pan).
 fn onPress(e: *dvui.Event, box: *dvui.BoxWidget, it: SkIt, me: dvui.Event.Mouse, at_space: geom.Point, q: geom.Point) void {
     canvas_tracks.press_px = me.p;
     e.handle(@src(), box.data());
@@ -271,75 +267,29 @@ fn onPress(e: *dvui.Event, box: *dvui.BoxWidget, it: SkIt, me: dvui.Event.Mouse,
     if (sketch_ink.sk_ink_tool == .none and sketch_select.skDimOnSecondPress(it.sketch, if (target != null and !sk_press_shift and !sk_press_ctrl) target.?.pick else null, sketch_paths.sk_last_area)) return;
     // A second press on a curve soon after the first: its chain.
     if (!sk_press_shift and sketch_ink.sk_ink_tool == .none) if (target) |t| if (sketch_select.skChainOnSecondPress(it.sketch, t.pick, sk_press_ctrl)) return;
-    // The fill and stroke tools: a click fills or strokes (no drag
-    // of what is under it).
-    if (sketch_ink.sk_ink_tool != .none and sketch_tools.sk_tool == .none and !sk_press_shift) {
-        doc.sk_box = .{ .start = q, .at = q };
-    } else if (sk_press_shift) {
-        doc.sk_box = .{ .start = q, .at = q };
-    } else if (target != null and !sk_press_ctrl and sketch_run.press(q, target.?.pick)) {
-        // Something to move: the kit's drag.
-    } else if (target != null and target.?.pick == .constraint and !sk_press_ctrl and target.?.pick.constraint < it.sketch.constraints.items.len and sketch_annotate.skDimPlaceable(it.sketch, it.sketch.constraints.items[target.?.pick.constraint])) {
-        sk_drag_seq += 1;
-        doc.sk_dim_drag = .{ .c = target.?.pick.constraint, .moved = false, .start = q, .seq = sk_drag_seq };
-    } else {
-        // A press on nothing to drag: a click picks, a drag chooses what
-        // is in its box (Mnemopyx, 2026-12-23: in sketches again; the
-        // canvas pans), and with Ctrl held it pans the plane.
-        doc.sk_box = .{ .start = q, .at = q, .pan = sk_press_ctrl };
-        sk_pan_px = me.p;
-        sk_pan_from = me.p;
-    }
+    // Something to move: the kit's drag. Else a click picks (or fills or
+    // strokes, with those tools on; Shift, a piece) and a drag chooses what
+    // is in its box (Mnemopyx, 2026-12-23: in sketches again; the canvas
+    // pans); with Ctrl held it pans the plane.
+    const plain = sketch_ink.sk_ink_tool == .none and !sk_press_shift;
+    if (plain and sk_press_ctrl) {
+        sk_pan = .{ .start = q, .from = me.p, .px = me.p };
+    } else if (!plain or target == null or !sketch_run.press(q, target.?.pick)) sketch_run.pressNothing(q);
 }
 
 /// A drag under way.
-fn onMotion(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, it: SkIt, me: dvui.Event.Mouse, at_space: geom.Point, q: geom.Point) void {
+fn onMotion(e: *dvui.Event, box: *dvui.BoxWidget, me: dvui.Event.Mouse, at_space: geom.Point) void {
     canvas_tracks.noteDrag(me.p);
     e.handle(@src(), box.data());
     if (canvas_transform.xf_drag != null) {
         canvas_transform.xfDragTo(at_space, me.mod.shift(), me.p);
     } else if (sketch_run.pressed) {
         // Followed once a frame (`sketch_run.tick`).
-    } else if (doc.sk_dim_drag) |*d| {
-        const moved_px = sketch_pick.skDist(d.start, q) * doc.state.view.ppm;
-        if (d.moved or moved_px > 3) {
-            d.moved = true;
-            const c = it.sketch.constraints.items[d.c];
-            // Alt held: the line and value land on the grid (Mnemopyx
-            // 2026-12-21), the grid's step as the view shows it.
-            const qg: geom.Point = if (me.mod.alt()) blk: {
-                const st = canvas_events.nudgeStep(false);
-                if (!(st > 0) or !std.math.isFinite(st)) break :blk q;
-                break :blk .{ .x = @round((q.x + it.at.x) / st) * st - it.at.x, .y = @round((q.y + it.at.y) / st) * st - it.at.y };
-            } else q;
-            const place: ?cdim.Placement = if (sketch_annotate.skDimMeasure(it.sketch, c)) |ms| blk: {
-                const raw = cdim.textAt(ms, sketch_annotate.skPlaceOf(c), qg);
-                break :blk sketch_annotate.skDimClamp(ms, raw, cdim.withinReach(ms, raw, canvas_dims.dimReach()));
-            } else if (sketch_annotate.skRound(it.sketch, c)) |m|
-                cdim.radialWithinReach(m, cdim.radialTextAt(m, c.place, qg), canvas_dims.dimReach())
-            else if (sketch_annotate.skIsSigil(c)) blk: {
-                // A sigil: its centre where the pointer is, kept as its
-                // offset from its point of contact (Mnemopyx 2026-12-22).
-                const contact = sketch_annotate.skAnchor(it.sketch, c) orelse break :blk null;
-                var pl = c.place;
-                pl.sigil = .{ .x = qg.x - contact.x, .y = qg.y - contact.y };
-                break :blk pl;
-            } else null;
-            if (place) |pl| {
-                const r = doc.sketch_edit.?;
-                _ = app.actM(app.mergeKey(.{ "skdim", d.seq }), .editSketchDraft, .{ r.sketch, .{ .place = .{ .c = d.c, .place = pl } } }) catch {};
-            }
-        }
-    } else if (doc.sk_box) |*b| {
-        if (b.pan) {
-            // Panned by the pointer's travel; `at` stays in the
-            // sketch's frame as it moves under the pointer.
-            doc.state.view.fit = null;
-            doc.state.view.cx -= (me.p.x - sk_pan_px.x) / doc.state.view.ppm;
-            doc.state.view.cy += (me.p.y - sk_pan_px.y) / doc.state.view.ppm;
-            sk_pan_px = me.p;
-            b.at = sketch_session.skLocal(it, doc.state.view.toMm(area, me.p));
-        } else b.at = q;
+    } else if (sk_pan) |*b| {
+        doc.state.view.fit = null;
+        doc.state.view.cx -= (me.p.x - b.px.x) / doc.state.view.ppm;
+        doc.state.view.cy += (me.p.y - b.px.y) / doc.state.view.ppm;
+        b.px = me.p;
     } else if (dvui.dragging(me, null)) |d| {
         doc.state.view.fit = null;
         doc.state.view.cx -= d.x / doc.state.view.ppm;
@@ -348,7 +298,7 @@ fn onMotion(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, it: 
     dvui.refresh(null, @src(), box.data().id);
 }
 
-/// Let go: a drag made (one edit), a click picked or filled, a box chosen.
+/// Let go: what was held (the kit's), or a pan.
 fn onRelease(e: *dvui.Event, box: *dvui.BoxWidget, it: SkIt, me: dvui.Event.Mouse, at_space: geom.Point, q: geom.Point) void {
     canvas_tracks.pointer_dragged = false;
     e.handle(@src(), box.data());
@@ -359,29 +309,9 @@ fn onRelease(e: *dvui.Event, box: *dvui.BoxWidget, it: SkIt, me: dvui.Event.Mous
         app.refreshProblems();
     } else if (sketch_run.pressed) {
         sketch_run.release(q);
-    } else if (doc.sk_dim_drag) |d| {
-        if (!d.moved) sketch_select.skClickSelect(.{ .constraint = d.c }, false);
-        doc.sk_dim_drag = null;
-    } else if (doc.sk_box) |b| {
-        doc.sk_box = null;
-        if (b.pan and @abs(sk_pan_px.x - sk_pan_from.x) + @abs(sk_pan_px.y - sk_pan_from.y) > 4 * dvui.windowNaturalScale()) {
-            // Panned: nothing picked.
-        } else if (b.pan or sketch_pick.skDist(b.start, b.at) * doc.state.view.ppm < 4) {
-            if (sketch_ink.sk_ink_tool == .fill and sketch_tools.sk_tool == .none and !sk_press_shift) {
-                sketch_ink.skFillAt(it.sketch, b.start, sk_press_ctrl);
-            } else if (sketch_ink.sk_ink_tool == .stroke and sketch_tools.sk_tool == .none and !sk_press_shift) {
-                // Text lying over an axis is what is meant: an axis takes
-                // no ink.
-                const on_curve = if (sketch_pick.skTarget()) |t| t.pick != .curve or t.pick.curve >= 3 else false;
-                if (on_curve or !sketch_captions.skInkTextAt(at_space)) sketch_ink.skStrokeAt(it.sketch);
-            } else if (sk_press_shift) {
-                sketch_select.skPieceSelect(it.sketch, b.start);
-            } else if (sketch_pick.skTarget()) |t| {
-                sketch_select.skClickSelect(t.pick, sk_press_ctrl);
-            } else if (sketch_ink.skAreaAt(it.sketch, b.start)) |region| {
-                sketch_select.skRegionSelect(region, sk_press_ctrl);
-            } else if (!sk_press_ctrl) doc.sk_sel.clearRetainingCapacity();
-        } else sketch_select.skBoxSelect(it.sketch, b.start, b.at, sk_press_shift);
+    } else if (sk_pan) |b| {
+        sk_pan = null;
+        if (@abs(b.px.x - b.from.x) + @abs(b.px.y - b.from.y) <= 4 * dvui.windowNaturalScale()) sketch_select.skClickAt(it, b.start);
     }
     doc.sk_lock = null;
     dvui.captureMouse(null, e.num);

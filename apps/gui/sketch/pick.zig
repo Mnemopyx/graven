@@ -28,6 +28,7 @@ const sketch_sigils = @import("sigils.zig");
 const sketch_select = @import("select.zig");
 const cdim = @import("graven_layout").model.sketch_.constraint.dimension;
 const skl = layout.model.sketch_;
+const marks = layout.sketch_marks;
 const Tags = layout.tags.Tags;
 const pad_colour = layout.fab.stock_colour;
 
@@ -66,41 +67,13 @@ pub var sk_lock_index: usize = 0;
 /// The pointer, in the sketch's frame.
 pub var sk_pointer: ?geom.Point = null;
 
-pub fn skVal(s: *const skl.Sketch, p: skl.Pt) geom.Point {
-    return .{ .x = s.vars.items[p.x], .y = s.vars.items[p.y] };
-}
-
-pub fn skDist(a: geom.Point, b: geom.Point) f64 {
-    return @sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y));
-}
+pub const skVal = marks.val;
+pub const skDist = marks.dist;
 
 pub fn normAngle(t: f64) f64 {
     var x = @mod(t, 2 * std.math.pi);
     if (x < 0) x += 2 * std.math.pi;
     return x;
-}
-
-/// A straight geometry's point and unit direction.
-pub fn skLineOf(s: *const skl.Sketch, g: skl.Geometry) ?struct { p: geom.Point, d: geom.Point } {
-    switch (g.kind) {
-        .segment => |sg| {
-            const a = skVal(s, sg.a);
-            const b = skVal(s, sg.b);
-            const l = skDist(a, b);
-            if (l == 0) return null;
-            return .{ .p = a, .d = .{ .x = (b.x - a.x) / l, .y = (b.y - a.y) / l } };
-        },
-        .line => |ln| {
-            const th = s.vars.items[ln.theta];
-            const rho = s.vars.items[ln.rho];
-            return .{ .p = .{ .x = rho * @cos(th), .y = rho * @sin(th) }, .d = .{ .x = -@sin(th), .y = @cos(th) } };
-        },
-        .ray => |ry| {
-            const an = s.vars.items[ry.angle];
-            return .{ .p = skVal(s, ry.o), .d = .{ .x = @cos(an), .y = @sin(an) } };
-        },
-        else => return null,
-    }
 }
 
 /// The nearest point of geometry `g` as drawn (its curves flattened to a
@@ -154,7 +127,7 @@ pub fn skNearestOn(s: *const skl.Sketch, g: skl.Geometry, gi: skl.GeomId, q: geo
             return n.at;
         },
         .segment, .line, .ray => {
-            const l = skLineOf(s, g) orelse return null;
+            const l = marks.lineOf(s, g) orelse return null;
             var t = (q.x - l.p.x) * l.d.x + (q.y - l.p.y) * l.d.y;
             switch (g.kind) {
                 .segment => |sg| t = std.math.clamp(t, 0, skDist(skVal(s, sg.a), skVal(s, sg.b))),
@@ -185,82 +158,6 @@ pub fn skNearestOn(s: *const skl.Sketch, g: skl.Geometry, gi: skl.GeomId, q: geo
     }
 }
 
-/// The points of a geometry, with their roles: a macro's bind points too,
-/// the last of each run as `last` (it stays the last as counts change).
-pub fn skPointsOf(s: *const skl.Sketch, g: skl.Geometry, buf: *[sketch_session.sk_points_max]skl.PointRef, id: skl.GeomId) []skl.PointRef {
-    switch (g.kind) {
-        // A grid fill's: its centre and its tiles' corners inside its area.
-        .tessellation => |t| if (t.grid) {
-            buf[0] = .{ .geom = id, .role = .centre };
-            var n: usize = 1;
-            const ns = skl.tessellation.nodes(s, dvui.currentWindow().arena(), t) catch &.{};
-            for (ns) |x| {
-                if (n >= buf.len) break;
-                const r = skl.geometry.Tessellation.nodeRef(x.i, x.j, x.k);
-                buf[n] = .{ .geom = id, .role = .node, .i = r[0], .j = r[1] };
-                n += 1;
-            }
-            return buf[0..n];
-        },
-        // A dial's: each large tick's two ends and label place, each
-        // small tick's inner end (the last tick as `last`).
-        .polar_grid => |pg| if (pg.dial != null) {
-            buf[0] = .{ .geom = id, .role = .centre };
-            var n: usize = 1;
-            for (0..pg.cols + 1) |i| {
-                if (n + 3 > buf.len) break;
-                const ii: u32 = if (i == pg.cols) skl.geometry.last else @intCast(i);
-                const k: u32 = @intCast(i);
-                // A small tick's inner end only: its outer ends crowd the
-                // rim (they are still bind points, on its ring's pieces).
-                if (pg.large(k)) {
-                    buf[n] = .{ .geom = id, .role = .node, .i = ii, .j = 0 };
-                    n += 1;
-                }
-                buf[n] = .{ .geom = id, .role = .node, .i = ii, .j = pg.innerRing(k) };
-                n += 1;
-                if (pg.large(k)) {
-                    buf[n] = .{ .geom = id, .role = .node, .i = ii, .j = skl.geometry.last };
-                    n += 1;
-                }
-            }
-            return buf[0..n];
-        } else {
-            buf[0] = .{ .geom = id, .role = .centre };
-            var n: usize = 1;
-            for (0..pg.rings + 1) |j| for (0..pg.cols + 1) |i| {
-                if (n >= buf.len) break;
-                const ii: u32 = if (i == pg.cols) skl.geometry.last else @intCast(i);
-                const jj: u32 = if (j == pg.rings) skl.geometry.last else @intCast(j);
-                buf[n] = .{ .geom = id, .role = .node, .i = ii, .j = jj };
-                n += 1;
-            };
-            return buf[0..n];
-        },
-        else => {},
-    }
-    const roles: []const @FieldType(skl.PointRef, "role") = switch (g.kind) {
-        .point, .affine => &.{.point},
-        .segment => &.{ .start, .end },
-        .circle => &.{.centre},
-        // As it was drawn (the owner, 2026-12-02): a three-point arc by
-        // its three points, a tangent arc by its ends; only an arc drawn
-        // about its centre offers its centre.
-        .arc => |ar| switch (ar.by) {
-            .centre => &.{ .centre, .start, .end },
-            .three_points => if (ar.through != null) &.{ .start, .through, .end } else &.{ .start, .end },
-            .tangent => &.{ .start, .end },
-        },
-        .ellipse => |e| if (e.ends != null) &.{ .centre, .major, .minor, .start, .end } else &.{ .centre, .major, .minor },
-        .bezier => &.{ .start, .control1, .control2, .end },
-        .ray => &.{.origin},
-        .line, .polar_grid => &.{},
-        .tessellation => &.{.centre},
-    };
-    for (roles, 0..) |r, i| buf[i] = .{ .geom = id, .role = r };
-    return buf[0..roles.len];
-}
-
 /// The points of interest within `radius` of `q`: points first, nearest
 /// first, then curves.
 /// Only what is drawn is hit: nothing of a kind `hidden` hides.
@@ -274,8 +171,8 @@ pub fn skFindHits(s: *const skl.Sketch, q: geom.Point, radius: f64, hidden: Tags
         if (g.removed) continue;
         const tags = layout.tags.ofGeometry(g);
         if (!hidden.shows(tags)) continue;
-        var buf: [sketch_session.sk_points_max]skl.PointRef = undefined;
-        for (skPointsOf(s, g, &buf, @intCast(gi))) |r| {
+        var buf: [marks.most_points]skl.PointRef = undefined;
+        for (marks.pointsOf(s, g, &buf, @intCast(gi), dvui.currentWindow().arena())) |r| {
             if (!hidden.showsTag(.points) and !g.reference) break;
             const p = s.point(r) catch continue;
             const d0 = skDist(p, q);
@@ -334,10 +231,10 @@ pub fn skFindHits(s: *const skl.Sketch, q: geom.Point, radius: f64, hidden: Tags
     for (s.constraints.items, 0..) |c, ci| {
         if (sk_nhits >= sk_hits.len) break;
         if (c.place.hidden or !hidden.showsTag(.dimensions)) continue;
-        const text_at: geom.Point, const near = if (sketch_annotate.skDimMeasure(s, c)) |ms| blk: {
+        const text_at: geom.Point, const near = if (marks.measure(s, c)) |ms| blk: {
             const d = cdim.linear(ms, sketch_annotate.skPlaceOf(c), cdim.Style.screen(doc.state.view.ppm / px, 0));
             break :blk .{ d.text_at, @min(skDist(d.text_at, q), segPointDist(d.line[0], d.line[1], q)) };
-        } else if (sketch_annotate.skRound(s, c)) |m| blk: {
+        } else if (marks.round(s, c)) |m| blk: {
             var tb: [64]u8 = undefined;
             const w = strokefont.width(sketch_annotate.skDimLabel(&tb, c)) * canvas_dims.dim_cap;
             const d = cdim.radial(m, c.place, cdim.Style.screen(doc.state.view.ppm / px, w));

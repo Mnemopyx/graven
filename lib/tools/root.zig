@@ -37,6 +37,8 @@ const layout = @import("graven_layout");
 pub const skl = layout.model.sketch_;
 pub const Point = layout.geom.Point;
 pub const SketchEdit = layout.model.SketchEdit;
+/// How a sketch's marks are measured and placed.
+pub const marks = layout.sketch_marks;
 pub const Maker = @import("maker.zig").Maker;
 pub const Session = @import("session.zig").Session;
 pub const Made = @import("job.zig").Made;
@@ -82,6 +84,7 @@ pub const all = [_]*const Tool{
     &@import("grids.zig").dial,
     &@import("tessellate.zig").tool,
     &drag,
+    &box,
 };
 
 /// What a tool made is said to be, and how it starts, for others that make
@@ -91,6 +94,8 @@ pub const parallelsFell = @import("offset.zig").fell;
 
 /// Moving what is there: begun by a press on it, not chosen.
 pub const drag = @import("drag.zig").tool;
+/// Choosing what is in a box: begun by a press on nothing that can move.
+pub const box = @import("box.zig").tool;
 
 /// The tool of that name, if it is one of the kit's.
 pub fn byName(name: []const u8) ?*const Tool {
@@ -106,6 +111,8 @@ pub const On = union(enum) {
     curve: skl.GeomId,
     /// Where two curves cross, no point there yet.
     crossing: skl.pieces.Crossing,
+    /// A dimension's value, or a sigil.
+    constraint: skl.ConstraintId,
 };
 
 /// Which way a line drawn to an answer was made to lie.
@@ -155,6 +162,9 @@ pub const Kind = enum {
     side,
     /// Something that can be moved.
     grip,
+    /// Where the pointer is, snapped to nothing (on the grid when that is
+    /// asked for).
+    free,
 };
 
 pub const Question = struct {
@@ -191,6 +201,9 @@ pub const Tool = struct {
     held: bool = false,
     /// What was chosen may not be there after.
     unchoose: bool = false,
+    /// Changes only what is chosen (`Maker.chooses`), not the sketch: no
+    /// undo step.
+    only_chooses: bool = false,
     /// Answers that make something of the example sketch
     /// (`example.zig`), for the tests, and what is chosen for them.
     example: []const Answer,
@@ -249,7 +262,7 @@ pub fn standHere(c: *Answers, n: usize) void {
 /// Whether answer `a` will do for a question of kind `k`.
 pub fn admits(k: Kind, s: *const skl.Sketch, chosen: []const skl.GeomId, a: Answer) bool {
     switch (k) {
-        .place, .centre, .axis, .turn, .side => return true,
+        .place, .centre, .axis, .turn, .side, .free => return true,
         .line => return a.on == .curve and skl.symmetry.canReflect(s, a.on.curve),
         .curve_end => {
             const r = if (a.on == .point) a.on.point else return false;

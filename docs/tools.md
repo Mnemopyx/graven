@@ -61,6 +61,8 @@ What a tool can ask of the kit, beyond a list of questions:
 
 ## What is on it
 
-Every sketch tool, dragging geometry and copies as you draw, since 2026-12-23. Text stays apart: it puts a track in the sketch's space, not geometry in the sketch. The old way (`sketch/make.zig`) is gone.
+Every sketch tool, copies as you draw, and all that a press in a sketch takes hold of: geometry, a dimension's value or a sigil (`drag.zig`), a box round what is to be chosen (`box.zig`). Since 2026-12-23. A tool that changes only what is chosen says so (`only_chooses`, `Maker.chooses`) and makes no undo step. Text stays apart: it puts a track in the sketch's space, not geometry in the sketch. The old way (`sketch/make.zig`) is gone.
 
-Next: dragging a dimension's value, and box selection; then the canvas's tools.
+Panning (Ctrl+drag) is of the view, not the sketch, and stays outside. How marks are measured and placed is `lib/layout/sketch_marks.zig`, shared by the tools and what draws them.
+
+Next: the canvas's tools.

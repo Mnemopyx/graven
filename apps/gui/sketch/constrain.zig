@@ -3,6 +3,7 @@ const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
+const marks = layout.sketch_marks;
 const construction_style = @import("../canvas/construction.zig");
 const keymap = @import("../keymap.zig");
 const kact = keymap.act;
@@ -231,7 +232,7 @@ pub fn skHorizontalOrVertical() SkKind {
             d = .{ .x = b.x - a.x, .y = b.y - a.y };
         };
     } else if (p.np == 0 and p.nc > 0 and skIsStraight(s, p.curves[0])) {
-        if (sketch_pick.skLineOf(s, s.geometry.items[p.curves[0]])) |l| d = .{ .x = l.d.x, .y = l.d.y };
+        if (marks.lineOf(s, s.geometry.items[p.curves[0]])) |l| d = .{ .x = l.d.x, .y = l.d.y };
     }
     const v = d orelse return .horizontal;
     return if (@abs(v.y) > @abs(v.x)) .vertical else .horizontal;
@@ -299,8 +300,8 @@ pub fn skConstraintsFor(kind: SkKind, out: []skl.Constraint) usize {
                 const ga = if (first_seg) p.curves[0] else p.curves[1];
                 const gb = if (first_seg) p.curves[1] else p.curves[0];
                 if (s.geometry.items[ga].kind != .segment) return 0;
-                const la = sketch_pick.skLineOf(s, s.geometry.items[ga]) orelse return 0;
-                const lb = sketch_pick.skLineOf(s, s.geometry.items[gb]) orelse return 0;
+                const la = marks.lineOf(s, s.geometry.items[ga]) orelse return 0;
+                const lb = marks.lineOf(s, s.geometry.items[gb]) orelse return 0;
                 const na = @sqrt(la.d.x * la.d.x + la.d.y * la.d.y);
                 const nb = @sqrt(lb.d.x * lb.d.x + lb.d.y * lb.d.y);
                 if (na == 0 or nb == 0) return 0;
@@ -311,7 +312,7 @@ pub fn skConstraintsFor(kind: SkKind, out: []skl.Constraint) usize {
                 return 1;
             } else if (kind == .distance and p.np == 1 and p.nc == 1 and skIsStraight(s, p.curves[0])) {
                 const q = skPartPoint(s, p.points[0]) orelse return 0;
-                const l = sketch_pick.skLineOf(s, s.geometry.items[p.curves[0]]) orelse return 0;
+                const l = marks.lineOf(s, s.geometry.items[p.curves[0]]) orelse return 0;
                 const d = @abs((q.x - l.p.x) * l.d.y - (q.y - l.p.y) * l.d.x);
                 out[0] = .{ .kind = .{ .line_distance = .{ .p = p.points[0], .line = p.curves[0], .value = d } } };
                 return 1;
@@ -348,8 +349,8 @@ pub fn skConstraintsFor(kind: SkKind, out: []skl.Constraint) usize {
             const ga = if (p.nc == 2) p.curves[0] else skl.h_axis;
             const gb = p.curves[p.nc - 1];
             if (!skIsStraight(s, ga) or !skIsStraight(s, gb)) return 0;
-            const la = sketch_pick.skLineOf(s, s.geometry.items[ga]) orelse return 0;
-            const lb = sketch_pick.skLineOf(s, s.geometry.items[gb]) orelse return 0;
+            const la = marks.lineOf(s, s.geometry.items[ga]) orelse return 0;
+            const lb = marks.lineOf(s, s.geometry.items[gb]) orelse return 0;
             const v = std.math.atan2(la.d.x * lb.d.y - la.d.y * lb.d.x, la.d.x * lb.d.x + la.d.y * lb.d.y);
             out[0] = .{ .kind = .{ .angle = .{ .a = ga, .b = gb, .value = v } } };
             n = 1;
@@ -499,7 +500,7 @@ fn skTurnClearOfOthers(id: skl.ConstraintId) void {
     const s = it.sketch;
     if (id >= s.constraints.items.len) return;
     const c = s.constraints.items[id];
-    const m = sketch_annotate.skRound(s, c) orelse return;
+    const m = marks.round(s, c) orelse return;
     const g = switch (c.kind) {
         inline .radius, .diameter => |r| r.g,
         else => return,
