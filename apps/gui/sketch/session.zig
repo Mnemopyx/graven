@@ -96,6 +96,18 @@ fn layerHidden(space: usize, li: ?usize) Tags {
     return doc.state.model.layerLook(space, i).hidden;
 }
 
+/// Whether text that is not ink (`TileRegion.annotation`) is drawn in
+/// `parent`: in a sketch's own space, unless its layer hides it.
+pub fn annotationShown(parent: layout.model.Parent) bool {
+    const si = switch (parent) {
+        .space => |s| s,
+        .panel => return false,
+    };
+    if (!doc.state.model.isHome(si)) return false;
+    const ski = doc.state.model.sketchIndex(refId(doc.state.model.spaces.items[si].home)) orelse return false;
+    return layerHidden(si, sketchLayer(si, ski, .{ .x = 0, .y = 0 })).showsTag(.annotation);
+}
+
 /// Layer `li` of space `space` hides `hidden`: one step of the document's.
 fn setLayerHidden(space: usize, li: usize, hidden: Tags) void {
     if (space >= doc.state.model.spaces.items.len or li >= doc.state.model.spaces.items[space].layers.items.len) return;

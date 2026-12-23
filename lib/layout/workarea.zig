@@ -112,6 +112,7 @@ pub fn outside(a: Allocator, m: *const model.Model, panel: usize, placed: *const
         if (try pastClipped(a, pieces.items, edge, bound)) |r| try out.append(a, .{ .kind = .ink, .box = r, .depth = depthPast(r, bb) });
     };
     for (placed.labels) |l| {
+        if (l.annotation) continue;
         // A label clear of the boundary and inside it needs no glyphs.
         if (!boolean.touches(bound, l.box) and boolean.contains(bound, .{ .x = l.box.x0, .y = l.box.y0 })) continue;
         const glyphs = try l.render.outlines(a, faces);

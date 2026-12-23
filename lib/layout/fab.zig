@@ -378,6 +378,7 @@ fn source(a: Allocator, m: *const model.Model, panel: usize, placed: *const plac
         },
         .text => |track| {
             for (placed.labels) |l| {
+                if (l.annotation) continue;
                 if (!takes(m, track, l)) continue;
                 const glyphs = try l.render.outlines(a, faces);
                 for (glyphs) |g| {

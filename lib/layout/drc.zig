@@ -113,6 +113,7 @@ pub fn marginIntrusions(gpa: std.mem.Allocator, m: *const model.Model, placed: [
         const pa = if (pi.panelIndex()) |i| m.panels.items[i].inkArea(m.posOf(m.panels.items[i])) else open;
         const area: Box = .{ .x0 = @max(sheet.x0, pa.x0), .y0 = @max(sheet.y0, pa.y0), .x1 = @min(sheet.x1, pa.x1), .y1 = @min(sheet.y1, pa.y1) };
         for (p.labels) |l| {
+            if (l.annotation) continue;
             const ink = l.render.ink;
             if (ink.isEmpty()) continue;
             const x = o.x + l.origin.x;

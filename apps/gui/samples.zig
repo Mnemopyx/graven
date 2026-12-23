@@ -169,6 +169,7 @@ pub fn loadSymmetrySample() void {
 /// GRAVEN_SAMPLE=trim: curves to trim and extend: a rectangle with a
 /// circle over its corner, a dimensioned line crossed by another, a line
 /// and an arc short of what is ahead of them; the Trim tool on.
+pub var sample_sketch_text = false;
 pub var sample_trim = false;
 
 pub var sample_sketch_transforms = false;
@@ -856,6 +857,45 @@ pub fn loadFilletsSample() void {
     doc.sk_clicks[0] = pts[3];
     doc.sk_given[0] = .{ .on = .{ .point = .{ .geom = e[2], .role = .end } } };
     doc.sk_nclicks = 1;
+}
+
+/// GRAVEN_SAMPLE=sketch-text: a plate sketched with stroke font text held
+/// to it, two of them inked and one a note, and a panel cut from it: the
+/// panel shows the inked ones only.
+pub fn loadSketchTextSample() void {
+    const canvas = doc.shown_space;
+    sketch_session.newSketchInOwnSpace();
+    sketch_session.followHome();
+    const index = (doc.sketch_edit orelse return).sketch;
+    const P = geom.Point;
+    const R = layout.model.sketch_.PointRef;
+    _ = sketch_session.skEdit(.{ .rect = .{ .variant = .corners, .b = .{ .x0 = -40, .y0 = -20, .x1 = 40, .y1 = 20 } } }) orelse return;
+    const hole = sketch_session.skEdit(.{ .circle = .{ .c = .{ .x = 25, .y = 0 }, .r = 8 } }) orelse return;
+    sketch_session.leaveSketch();
+    const sk = &doc.state.model.sketches.items[index].sketch;
+    for (sk.geometry.items, 0..) |g, gi| {
+        if (g.removed or g.reference or g.construction or g.kind != .segment) continue;
+        _ = app.act(.setInk, .{ index, @as(u32, @intCast(gi)), true }) catch {};
+    }
+    _ = app.act(.setInk, .{ index, hole, true }) catch {};
+    const home = app.act(.homeSpace, .{index}) catch return;
+    const view = doc.state.model.spaces.items[home].sketch_views.items[0].id;
+    const texts = [_]struct { at: P, on: ?R, width: f64, text: []const u8, ink: bool }{
+        .{ .at = .{ .x = -35, .y = 8 }, .on = null, .width = 45, .text = "Hershey Simplex: text of strokes, wrapped in its own rows", .ink = true },
+        .{ .at = .{ .x = 25, .y = 0 }, .on = .{ .geom = hole, .role = .centre }, .width = 12, .text = "\u{2300}16", .ink = true },
+        .{ .at = .{ .x = -35, .y = -27 }, .on = null, .width = 70, .text = "Note: deburr all edges", .ink = false },
+    };
+    for (texts) |t| {
+        const c = app.act(.addSketchText, .{ view, t.at, t.on, t.width }) catch return;
+        const r = doc.state.model.regionsIn(c.parent)[c.region];
+        const style = layout.model.refId(r.style);
+        _ = doc.state.model.insertText(c.parent, c.region, .{ .index = 0 }, t.text, style) catch return;
+        if (t.ink) app.act(.setTextInk, .{ r.id, true, layout.model.ObjectId.none }) catch return;
+    }
+    sketch_session.skAccept(index);
+    _ = app.act(.insertSketchPanel, .{ canvas, index, P{ .x = 0, .y = 0 } }) catch return;
+    // GRAVEN_SAVE=file.gnf: the sample written there.
+    if (platform.env("GRAVEN_SAVE")) |path| _ = app.writeDocument(path);
 }
 
 pub fn loadTrimSample() void {

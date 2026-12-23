@@ -66,6 +66,7 @@ pub fn tileDecals(a: std.mem.Allocator, m: *const model.Model, placed: *const la
         var regions: std.ArrayList(geom.Region) = .empty;
         var colour: ?layout.art.Color = null;
         for (placed.labels) |l| {
+            if (l.annotation) continue;
             const lt = l.tile orelse continue;
             if (lt != pt.id or l.slot != track) continue;
             if (l.color) |c| colour = c;

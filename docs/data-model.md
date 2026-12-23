@@ -207,3 +207,5 @@ Mnemopyx's goal (20 Dec): everything in the GOM tree legit serializable GOM obje
 - gom4z fixes on the way: tagged unions' layout rule (the tag may sit in the padding the union's alignment adds: `block.Edit` 160 bytes), a list of pointers into objects writes no items, `dump` reads a pointer to one value.
 
 Examples re-compacted the same, exports identical, library tests and quick GUI tests pass.
+
+**Text in sketches (2026-12-23):** `SketchCaption.leader` (true by default: a caption at a leader's end; false: text placed at a point, its track held there, `Model.addSketchText`). `TileRegion.pen` (a reference to a stroke style: text drawn in that pen; none: the font as it is) and `TileRegion.annotation` (text that is not ink: its sketch's own space only, never output). `tags.Tag.annotation` hides such text by layer. All default to what older files mean.

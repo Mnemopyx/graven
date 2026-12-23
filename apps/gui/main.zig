@@ -2458,6 +2458,7 @@ fn syncDocFonts() bool {
     // The faces built into Graven (Source Serif 4, the flow editor's), when
     // no folder has them.
     for (editor_fonts.files) |f| doc.doc_fonts.addBytes(doc.state.gpa, f.bytes, f.name) catch {};
+    doc.doc_fonts.addStrokeFont(doc.state.gpa) catch {};
     return true;
 }
 
@@ -3001,6 +3002,10 @@ fn frame() !dvui.App.Result {
         samples.sample_symmetry = false;
         samples.loadSymmetrySample();
     }
+    if (samples.sample_sketch_text) {
+        samples.sample_sketch_text = false;
+        samples.loadSketchTextSample();
+    }
     if (samples.sample_trim) {
         samples.sample_trim = false;
         samples.loadTrimSample();
@@ -3172,6 +3177,8 @@ fn frame() !dvui.App.Result {
                 samples.sample_builder = true;
             } else if (std.mem.eql(u8, which, "symmetry")) {
                 samples.sample_symmetry = true;
+            } else if (std.mem.eql(u8, which, "sketch-text")) {
+                samples.sample_sketch_text = true;
             } else if (std.mem.eql(u8, which, "trim")) {
                 samples.sample_trim = true;
             } else if (std.mem.eql(u8, which, "fillets")) {
@@ -13135,6 +13142,7 @@ fn properties() !void {
             }
             actionButton(@src(), "track.remove", "Remove content layout", 0, .{ .expand = .horizontal, .id_extra = 135, .margin = .{ .y = 6 } });
             try style_props.trackFlowProperties(r.parent, r.region);
+            sketch_captions.textInkProperties(r.parent, r.region);
             if (region.caption.obj() != null) captionConnectorProperties(refId(region.caption));
             try flow_view.flowStyleProperties(head.parent, head.region);
             // The flow's paragraphs are its thread's.
@@ -13698,7 +13706,7 @@ fn protoUnit(p: anytype) f64 {
 /// A caption's leader: its connection's properties.
 fn captionConnectorProperties(caption: ObjectId) void {
     for (doc.state.model.sketches.items, 0..) |it, ski| for (it.captions.items) |sc| {
-        if (sc.id == caption) return connectionProperties(ski, sc.connector);
+        if (sc.id == caption and sc.leader) return connectionProperties(ski, sc.connector);
     };
 }
 
@@ -13727,7 +13735,7 @@ pub fn connectionProperties(ski: usize, ci: u32) void {
     // How it arrives at its end: level, or as its path runs (a caption's
     // leader is always level: its text reads along it).
     const leader = for (it.captions.items) |sc| {
-        if (sc.connector == ci) break true;
+        if (sc.leader and sc.connector == ci) break true;
     } else false;
     if (!leader) {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 968 });

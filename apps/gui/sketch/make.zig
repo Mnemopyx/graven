@@ -24,6 +24,7 @@ const sketch_draw = @import("draw.zig");
 const sketch_place = @import("place.zig");
 const sketch_tools = @import("tools.zig");
 const sketch_pick = @import("pick.zig");
+const sketch_captions = @import("captions.zig");
 const sketch_annotate = @import("annotate.zig");
 const sketch_select = @import("select.zig");
 const sketch_ink = @import("ink.zig");
@@ -61,7 +62,7 @@ pub fn skToolClicks(t: sketch_tools.SkTool) usize {
         .segment, .polyline, .circle, .line, .ray, .rect_array, .polygon, .rect_corners, .rect_centre, .arc_tangent, .circle_2pt, .circle_tangent, .offset => 2,
         .arc_centre, .arc_3pt, .circle_3pt, .polar_grid, .dial, .ellipse_centre, .ellipse_axis, .round_rect_centre, .round_rect_corners, .slot => 3,
         .ellipse_arc, .bezier, .arc_slot, .arc_slot_flat => 4,
-        .tessellate, .trim, .extend, .mirror, .draw_mirror, .draw_radial, .draw_offset => 1,
+        .tessellate, .trim, .extend, .mirror, .draw_mirror, .draw_radial, .draw_offset, .text => 1,
         // Its centre, then where it is reflected, when it is.
         .radial => if (sketch_tools.radial_mirrored) 2 else 1,
         // A corner, then its size; or two edges, then its size.
@@ -179,6 +180,7 @@ pub fn skToolClick(p: geom.Point, given: SkClickGiven) void {
             };
         }
     }
+    if (sketch_tools.sk_tool == .text) return sketch_captions.skAddText(p, given.on);
     // Nothing to be tangent to: the first click is refused, not taken.
     if (doc.sk_nclicks == 0) {
         if (sketch_tools.sk_tool == .arc_tangent and skTangentFrom(doc.sk_given[0]) == null) {
@@ -264,6 +266,8 @@ pub fn skToolMake(mk: *const SkMake, c: [4]geom.Point, cons: bool) struct { made
         .fillet, .chamfer => makeCorners(mk, c, cons, &made, &roles),
         // They change what is there (`skCutClick`).
         .trim, .extend, .mirror, .radial, .offset, .draw_mirror, .draw_radial, .draw_offset => {},
+        // Its track is the space's (`sketch_captions.skAddText`).
+        .text => {},
     }
     return .{ .made = made, .roles = roles };
 }

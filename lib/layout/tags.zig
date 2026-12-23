@@ -34,6 +34,8 @@ pub const Tag = enum(u5) {
     dimensions,
     /// A sketch's origin, its axes and its box.
     frame,
+    /// Text that is not inked: notes on the sketch, never output.
+    annotation,
 
     pub fn label(t: Tag) []const u8 {
         return switch (t) {
@@ -44,6 +46,7 @@ pub const Tag = enum(u5) {
             .constraints => "Constraint marks",
             .dimensions => "Dimensions",
             .frame => "Origin, axes and box",
+            .annotation => "Annotation text",
         };
     }
 
@@ -57,6 +60,7 @@ pub const Tag = enum(u5) {
             .constraints => "constraints",
             .dimensions => "dimensions",
             .frame => "frame",
+            .annotation => "annotation",
         };
     }
 };

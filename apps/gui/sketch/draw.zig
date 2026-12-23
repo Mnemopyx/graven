@@ -16,6 +16,7 @@ const canvas_select = @import("../canvas/select.zig");
 const canvas_pointer = @import("../canvas/pointer.zig");
 const canvas_grids = @import("../canvas/grids.zig");
 const canvas_dims = @import("../canvas/dims.zig");
+const canvas_panels = @import("../canvas/panels.zig");
 const flow_view = @import("../flow/root.zig");
 const builtin = @import("builtin");
 const icons = @import("../icons.zig");
@@ -340,6 +341,9 @@ pub fn drawSketchMode(area: dvui.Rect.Physical) void {
     const ink_alone = it.hidden.eql(layout.tags.Preset.ink_only.hidden());
     sketch_on_canvas.drawSketchPictures(area, it, if (ink_alone) 1 else 0.85);
     if (it.shows(.ink)) sketch_on_canvas.drawSketchFigure(area, it, if (ink_alone) 1 else 0.85);
+    // Its text, over the dimming too: part of what is edited.
+    const here: Parent = .{ .space = doc.shown_space };
+    if (doc.sketch_edit) |se| if (se.space == doc.shown_space) if (app.placedOf(here)) |pl| canvas_panels.drawLabels(area, here, pl, .sketch_texts);
     const an = sketch_session.skAnalysis();
     drawGeometryLayer(area, it, an, px);
     skDrawPieces(area, it);

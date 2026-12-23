@@ -353,6 +353,7 @@ pub fn runWith(a: Allocator, m: *const model.Model, panel: usize, placed: *const
 
     // Cap heights of the legends the layers take.
     for (placed.labels, 0..) |pl, li| {
+        if (pl.annotation) continue;
         const taken = for (pf.layers) |l| switch (l.source) {
             .text => |track| if (inScope(m, scope, panel, l.name).yes and fab.takes(m, track, pl)) break true,
             else => {},

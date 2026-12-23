@@ -109,6 +109,11 @@ pub const Folders = struct {
         };
     }
 
+    /// Adds the stroke font built into Graven, for the styles set in it.
+    pub fn addStrokeFont(d: *Folders, gpa: Allocator) !void {
+        try d.addBytes(gpa, layout.font.hershey_simplex, "hershey-simplex.ttf");
+    }
+
     fn add(d: *Folders, gpa: Allocator, bytes: []u8, file: []const u8) !void {
         const a = d.arena.allocator();
         const face = layout.Face.init(gpa, bytes, 0) catch |err| {

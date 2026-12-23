@@ -25,6 +25,9 @@ const canvas_dims = @import("../canvas/dims.zig");
 const flow_view = @import("../flow/root.zig");
 const sketch_session = @import("session.zig");
 const sketch_select = @import("select.zig");
+const canvas_select = @import("../canvas/select.zig");
+const sketch_pick = @import("pick.zig");
+const sketch_tools = @import("tools.zig");
 const canvas_arrays = @import("../canvas/arrays.zig");
 const skl = layout.model.sketch_;
 const Tags = layout.tags.Tags;
@@ -96,4 +99,73 @@ pub fn skAddCaption() void {
     sketch_session.leaveSketch();
     doc.state.context = .{ .region = .{ .parent = cap.parent, .region = cap.region } };
     doc.track_cursor = .{ .parent = cap.parent, .region = cap.region, .index = 0 };
+}
+
+/// The Text tool's click (Mnemopyx, 2026-12-23: Hershey text in sketches):
+/// a track of text held to the point clicked, `on` when there is one, else
+/// one made at `p`; the sketch is left, the cursor waiting in the track.
+pub fn skAddText(p: geom.Point, on: ?sketch_pick.SkPick) void {
+    const view = skViewId() orelse {
+        app.tell("Text goes in a sketch's own space. ");
+        return;
+    };
+    const held: ?skl.PointRef = if (on) |x| switch (x) {
+        .point => |r| r,
+        else => null,
+    } else null;
+    const t = app.act(.addSketchText, .{ view, p, held, text_width }) catch {
+        app.tell("The text could not be added. ");
+        return;
+    };
+    sketch_tools.sk_tool = .none;
+    sketch_session.leaveSketch();
+    doc.state.context = .{ .region = .{ .parent = t.parent, .region = t.region } };
+    doc.track_cursor = .{ .parent = t.parent, .region = t.region, .index = 0 };
+    app.tell("Type the text; Esc when done. It is a note until it is inked: Ink in its properties, or the stroke tool. ");
+}
+
+/// How wide a new text's rows are, mm.
+const text_width = 60;
+
+/// The stroke tool's click at `q` (the space's frame) on a text: inked in
+/// the current stroke style, or, inked in it already, its ink taken off.
+/// False when no text of a sketch is there.
+pub fn skInkTextAt(q: geom.Point) bool {
+    const t = canvas_select.trackUnder(q) orelse return false;
+    const r = doc.state.model.regionsIn(t.parent)[t.region];
+    if (r.caption.obj() == null) return false;
+    const cur = doc.state.model.currentStroke();
+    const inked = !r.annotation and cur != null and refId(r.pen) == cur.?;
+    app.act(.setTextInk, .{ r.id, !inked, ObjectId.none }) catch return true;
+    app.tell(if (inked) "The text's ink taken off: a note again. " else "The text inked in the current stroke style. ");
+    return true;
+}
+
+/// The Ink row of a track's properties: the pen its text is drawn with,
+/// or, in a sketch, none (a note).
+pub fn textInkProperties(parent: Parent, region: usize) void {
+    const m = &doc.state.model;
+    const r = m.regionsIn(parent)[region];
+    // A use's copy follows its base.
+    if (r.caption.obj()) |_| if (parent == .panel) return;
+    const in_sketch = r.caption.obj() != null;
+    if (!in_sketch and r.pen.obj() == null and m.stroke_styles.items.len == 0) return;
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
+    defer row.deinit();
+    app.propName(app.asElement("track.ink"));
+    const a = dvui.currentWindow().arena();
+    const pens = m.stroke_styles.items;
+    // Before the first pen is made, one entry stands for it.
+    const n = @max(pens.len, 1);
+    const names = a.alloc([]const u8, 1 + n) catch return;
+    names[0] = if (in_sketch) "None: annotation" else "The font's own pen";
+    names[1] = "Pen (0.3 mm black)";
+    var choice: usize = if (r.pen.obj() == null and !r.annotation and in_sketch) 1 else 0;
+    for (pens, 1..) |st, k| {
+        names[k] = m.nameOf(st);
+        if (refId(r.pen) == st.id) choice = k;
+    }
+    if (!app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal })) return;
+    if (choice == 0 and !in_sketch) return app.act(.clearTextPen, .{r.id}) catch {};
+    app.act(.setTextInk, .{ r.id, choice != 0, if (choice > 0 and pens.len > 0) pens[choice - 1].id else ObjectId.none }) catch {};
 }

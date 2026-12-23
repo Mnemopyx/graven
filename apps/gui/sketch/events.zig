@@ -71,6 +71,8 @@ pub fn sketchLetsGo(e: *const dvui.Event, area: dvui.Rect.Physical) bool {
     const me = e.evt.mouse;
     if (me.action != .press or !me.button.pointer() or !area.contains(me.p)) return false;
     if (sketch_tools.sk_tool != .none or sketch_draw.sk_summary or doc.sk_dim != null or sketch_pick.skTarget() != null) return false;
+    // The stroke tool inks a text rather than going into it.
+    if (sketch_ink.sk_ink_tool != .none) return false;
     return canvas_select.trackUnder(doc.state.view.toMm(area, me.p)) != null;
 }
 
@@ -389,7 +391,10 @@ fn onRelease(e: *dvui.Event, box: *dvui.BoxWidget, it: SkIt, me: dvui.Event.Mous
             if (sketch_ink.sk_ink_tool == .fill and sketch_tools.sk_tool == .none and !sk_press_shift) {
                 sketch_ink.skFillAt(it.sketch, b.start, sk_press_ctrl);
             } else if (sketch_ink.sk_ink_tool == .stroke and sketch_tools.sk_tool == .none and !sk_press_shift) {
-                sketch_ink.skStrokeAt(it.sketch);
+                // Text lying over an axis is what is meant: an axis takes
+                // no ink.
+                const on_curve = if (sketch_pick.skTarget()) |t| t.pick != .curve or t.pick.curve >= 3 else false;
+                if (on_curve or !sketch_captions.skInkTextAt(at_space)) sketch_ink.skStrokeAt(it.sketch);
             } else if (sk_press_shift) {
                 sketch_select.skPieceSelect(it.sketch, b.start);
             } else if (sketch_pick.skTarget()) |t| {

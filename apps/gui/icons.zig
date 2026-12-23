@@ -169,6 +169,7 @@ pub const GIcon = enum {
     tool_fillet,
     tool_chamfer,
     tool_trim,
+    tool_text,
     tool_extend,
     tool_mirror,
     tool_radial,

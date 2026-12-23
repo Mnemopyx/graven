@@ -350,10 +350,27 @@ pub fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pla
         const pieces = app.flatTile(&doc.state.flat, r.shapes) catch &.{};
         for (pieces) |piece| if (piece.shape.paint.fill != .none) canvas_paint.fillRegion(area, piece.region, o, .{ .art = piece.shape.paint.fill });
     }
+    drawLabels(area, pi, placed, .all);
+    if (doc.state.model.spaces.items.len == 0) canvas_tracks.drawFlowMarks(area, pi, placed);
+    // On whichever panel its segment lies: a thread runs across panels.
+    if (doc.track_cursor) |c| if (doc.canvas_eq == null) canvas_tracks.drawCursor(area, pi, placed, c);
+}
+
+/// The placed text of panel or space `pi`: all of it, or a sketch's own
+/// texts only, which are drawn again over the canvas dimmed under the
+/// sketch being edited.
+pub fn drawLabels(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.Placed, which: enum { all, sketch_texts }) void {
+    const px = dvui.windowNaturalScale();
+    const o = app.parentOrigin(pi);
+    const regions = doc.state.model.regionsIn(pi);
     const lifo = dvui.currentWindow().lifo();
+    const notes = sketch_session.annotationShown(pi);
     for (placed.labels) |l| {
+        if (which == .sketch_texts and !(if (l.run) |r| r.region < regions.len and regions[r.region].isSketchText() else false)) continue;
+        // Text not inked: a sketch's note, in its own space only.
+        if (l.annotation and !notes) continue;
         // Ink in the sheet's margins is drawn in the warning colour.
-        const ink = if (inMargin(pi, l.tile, l.slot, if (l.run) |r| r.region else null)) app.colors.overflow else if (l.color) |c| app.docColor(.{ .r = c.r, .g = c.g, .b = c.b, .a = c.a }) else app.colors.ink;
+        const ink = if (inMargin(pi, l.tile, l.slot, if (l.run) |r| r.region else null)) app.colors.overflow else if (l.annotation) app.colors.construction else if (l.color) |c| app.docColor(.{ .r = c.r, .g = c.g, .b = c.b, .a = c.a }) else app.colors.ink;
         const at: geom.Point = .{ .x = l.origin.x + o.x, .y = l.origin.y + o.y };
         // Glyphs from the atlas, rules and marks from their outlines;
         // exact outlines throughout when construction is shown or a glyph
@@ -395,9 +412,6 @@ pub fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pla
             dvui.Path.stroke(.{ .points = &.{ a, b } }, .{ .thickness = 1.5 * px, .color = .{ .color = app.colors.select } });
         }
     }
-    if (doc.state.model.spaces.items.len == 0) canvas_tracks.drawFlowMarks(area, pi, placed);
-    // On whichever panel its segment lies: a thread runs across panels.
-    if (doc.track_cursor) |c| if (doc.canvas_eq == null) canvas_tracks.drawCursor(area, pi, placed, c);
 }
 
 /// The expression line's cursor in placed label `l` of panel `pi`, if it

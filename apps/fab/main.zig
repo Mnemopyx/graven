@@ -82,6 +82,7 @@ fn document(init: std.process.Init, doc_path: []const u8, out_path: []const u8, 
         std.debug.print("no fonts: none beside the document or in fonts/ (scripts/fetch-fonts.py), and no --font\n", .{});
         std.process.exit(1);
     }
+    if (font == null) try fonts.addStrokeFont(gpa);
     var res = try layout.fonts.resolve(gpa, m, fonts.catalog(), fonts.faces.items[0]);
     defer res.deinit();
     for (res.substitutions.items) |sub| std.debug.print("{s} {s}: not found{s}\n", .{ sub.wanted.family, sub.wanted.style, if (sub.got != null) ", another style used" else ", left out" });
