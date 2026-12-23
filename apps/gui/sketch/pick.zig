@@ -331,7 +331,7 @@ pub fn skFindHits(s: *const skl.Sketch, q: geom.Point, radius: f64, hidden: Tags
         if (sk_nhits >= sk_hits.len) break;
         if (c.place.hidden or !hidden.showsTag(.dimensions)) continue;
         const text_at: geom.Point, const near = if (sketch_annotate.skDimMeasure(s, c)) |ms| blk: {
-            const d = cdim.linear(ms, c.place, cdim.Style.screen(doc.state.view.ppm / px, 0));
+            const d = cdim.linear(ms, sketch_annotate.skPlaceOf(c), cdim.Style.screen(doc.state.view.ppm / px, 0));
             break :blk .{ d.text_at, @min(skDist(d.text_at, q), segPointDist(d.line[0], d.line[1], q)) };
         } else if (sketch_annotate.skRound(s, c)) |m| blk: {
             var tb: [64]u8 = undefined;
@@ -414,12 +414,10 @@ fn skMarkSpot(s: *const skl.Sketch, ci: skl.ConstraintId, hidden: Tags) ?SkMarkS
     const px = dvui.windowNaturalScale();
     const ppm = @max(doc.state.view.ppm, 1e-6);
     if (c.kind == .coincident) return .{ .at = anchor, .hw = 5 * px / ppm, .hh = 5 * px / ppm };
-    var tb: [64]u8 = undefined;
-    const text = skMarkText(&tb, c);
-    // Drawn from 6 px right of its anchor, hanging from it.
-    const hw = strokefont.width(text) * canvas_dims.dim_cap * px / 2 / ppm;
-    const hh = canvas_dims.dim_cap * px / 2 / ppm;
-    return .{ .at = .{ .x = anchor.x + 6 * px / ppm + hw, .y = anchor.y - hh }, .hw = hw, .hh = hh };
+    // A sigil: where it is placed, a little larger than drawn to pick.
+    const at = sketch_annotate.skSigilAt(s, c) orelse return null;
+    const sz = sketch_annotate.skSigilSize(c);
+    return .{ .at = at, .hw = sz.hw + 2 * px / ppm, .hh = sz.hh + 2 * px / ppm };
 }
 
 /// A mark's hit: before the curves when the pointer is on it (within

@@ -468,7 +468,7 @@ fn drawConstraintLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an:
         switch (c.kind) {
             .distance, .distance_x, .distance_y, .line_distance => if (sketch_annotate.skDimMeasure(s, c)) |ms| {
                 if (c.place.hidden) continue;
-                sketch_annotate.drawDimension(area, it.at, ms, c.place, text, colour, doc.sk_dim_drag != null and doc.sk_dim_drag.?.c == ci);
+                sketch_annotate.drawDimension(area, it.at, ms, sketch_annotate.skPlaceOf(c), text, colour, doc.sk_dim_drag != null and doc.sk_dim_drag.?.c == ci);
                 continue;
             },
             .radius, .diameter => if (sketch_annotate.skRound(s, c)) |m| {
@@ -478,7 +478,18 @@ fn drawConstraintLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an:
             },
             else => {},
         }
-        canvas_dims.strokeText(text, .{ .at = .{ .x = q.x + 6 * px, .y = q.y }, .size = canvas_dims.dim_cap * px, .y_down = true, .align_y = 1 }, colour);
+        // A sigil: where it is placed, a thin line from its centre to its
+        // point of contact; H and V a short level or upright stroke.
+        const at = sketch_annotate.skSigilAt(s, c) orelse continue;
+        const m = sketch_session.skPx(area, it, at);
+        dvui.Path.stroke(.{ .points = &.{ m, q } }, .{ .thickness = 0.75 * px, .color = .{ .color = colour.opacity(0.5) } });
+        const half: f32 = @floatCast(sketch_annotate.sigil_stroke / 2 * px);
+        const thick: f32 = if (hover) 2.5 * px else 1.75 * px;
+        switch (c.kind) {
+            .horizontal => dvui.Path.stroke(.{ .points = &.{ .{ .x = m.x - half, .y = m.y }, .{ .x = m.x + half, .y = m.y } } }, .{ .thickness = thick, .color = .{ .color = colour } }),
+            .vertical => dvui.Path.stroke(.{ .points = &.{ .{ .x = m.x, .y = m.y - half }, .{ .x = m.x, .y = m.y + half } } }, .{ .thickness = thick, .color = .{ .color = colour } }),
+            else => canvas_dims.strokeText(text, .{ .at = .{ .x = m.x, .y = m.y }, .size = canvas_dims.dim_cap * px, .y_down = true, .align_x = 0.5, .align_y = 0.5 }, colour),
+        }
     }
 }
 

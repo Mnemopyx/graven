@@ -323,13 +323,19 @@ fn onMotion(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, it: 
                 break :blk .{ .x = @round((q.x + it.at.x) / st) * st - it.at.x, .y = @round((q.y + it.at.y) / st) * st - it.at.y };
             } else q;
             const place: ?cdim.Placement = if (sketch_annotate.skDimMeasure(it.sketch, c)) |ms| blk: {
-                const raw = cdim.textAt(ms, c.place, qg);
+                const raw = cdim.textAt(ms, sketch_annotate.skPlaceOf(c), qg);
                 break :blk sketch_annotate.skDimClamp(ms, raw, cdim.withinReach(ms, raw, canvas_dims.dimReach()));
             }
             else if (sketch_annotate.skRound(it.sketch, c)) |m|
                 cdim.radialWithinReach(m, cdim.radialTextAt(m, c.place, qg), canvas_dims.dimReach())
-            else
-                null;
+            else if (sketch_annotate.skIsSigil(it.sketch, c)) blk: {
+                // A sigil: its centre where the pointer is, kept as its
+                // offset from its point of contact (Mnemopyx 2026-12-22).
+                const contact = sketch_annotate.skAnchor(it.sketch, c) orelse break :blk null;
+                var pl = c.place;
+                pl.sigil = .{ .x = qg.x - contact.x, .y = qg.y - contact.y };
+                break :blk pl;
+            } else null;
             if (place) |pl| {
                 const r = doc.sketch_edit.?;
                 _ = app.actM(app.mergeKey(.{ "skdim", d.seq }), .editSketchDraft, .{ r.sketch, .{ .place = .{ .c = d.c, .place = pl } } }) catch {};

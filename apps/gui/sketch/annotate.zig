@@ -392,7 +392,96 @@ pub fn skRound(s: *const skl.Sketch, c: skl.Constraint) ?cdim.Round {
 /// Whether a dimension is drawn after drafting practice, and so is placed
 /// by dragging it (a distance, radius or diameter).
 pub fn skDimPlaceable(s: *const skl.Sketch, c: skl.Constraint) bool {
-    return skDimMeasure(s, c) != null or skRound(s, c) != null;
+    return skDimMeasure(s, c) != null or skRound(s, c) != null or skIsSigil(s, c);
+}
+
+// Sigils (Mnemopyx 2026-12-22) -----------------------------------------------------
+
+/// Whether a constraint is drawn as a sigil: a mark showing a binding
+/// (horizontal, vertical, tangent, parallel …), movable, joined to its
+/// natural point of contact by a thin line. Not a dimension, a
+/// coincidence (a ring on its point) or an equal one (its set's marks).
+pub fn skIsSigil(s: *const skl.Sketch, c: skl.Constraint) bool {
+    return switch (c.kind) {
+        .coincident, .equal, .equal_angle => false,
+        .distance, .distance_x, .distance_y, .line_distance => skDimMeasure(s, c) == null,
+        .radius, .diameter => skRound(s, c) == null,
+        .angle, .path_length, .joint_angle => false,
+        else => true,
+    };
+}
+
+/// A sigil's half width and height (mm at the view's zoom): H and V are
+/// strokes, the rest their text.
+pub fn skSigilSize(c: skl.Constraint) struct { hw: f64, hh: f64 } {
+    const px = dvui.windowNaturalScale();
+    const ppm = @max(doc.state.view.ppm, 1e-6);
+    return switch (c.kind) {
+        .horizontal => .{ .hw = sigil_stroke / 2 * px / ppm, .hh = 2.5 * px / ppm },
+        .vertical => .{ .hw = 2.5 * px / ppm, .hh = sigil_stroke / 2 * px / ppm },
+        else => blk: {
+            var tb: [64]u8 = undefined;
+            const text = sketch_pick.skMarkText(&tb, c);
+            break :blk .{ .hw = strokefont.width(text) * canvas_dims.dim_cap * px / 2 / ppm, .hh = canvas_dims.dim_cap * px / 2 / ppm };
+        },
+    };
+}
+
+/// A dimension's placement as drawn: a length (a distance, across or up)
+/// not yet placed stands off what it measures by default, its extension
+/// lines the connectors back to it (Mnemopyx 2026-12-22), on the side its
+/// measure's normal points to; placed, where the user put it.
+pub fn skPlaceOf(c: skl.Constraint) cdim.Placement {
+    var pl = c.place;
+    switch (c.kind) {
+        .distance, .distance_x, .distance_y => if (pl.offset == 0 and pl.text == 0) {
+            pl.offset = dim_stand_off * dvui.windowNaturalScale() / @max(doc.state.view.ppm, 1e-6);
+        },
+        else => {},
+    }
+    return pl;
+}
+
+/// How far a length dimension stands off what it measures by default,
+/// pixels.
+pub const dim_stand_off: f64 = 18;
+
+/// O with only sigils and dimensions chosen: each put back in its default
+/// place (a sigil's offset dropped; a dimension's line and value back
+/// where they start). False when anything else is chosen.
+pub fn skRestoreSigils() bool {
+    const it = sketch_session.skItem() orelse return false;
+    const s = it.sketch;
+    if (doc.sk_sel.items.len == 0) return false;
+    for (doc.sk_sel.items) |p| switch (p) {
+        .constraint => |ci| if (ci >= s.constraints.items.len or !skDimPlaceable(s, s.constraints.items[ci])) return false,
+        else => return false,
+    };
+    var ids: [64]skl.ConstraintId = undefined;
+    var n: usize = 0;
+    for (doc.sk_sel.items) |p| if (n < ids.len and !s.constraints.items[p.constraint].place.eql(.{ .hidden = s.constraints.items[p.constraint].place.hidden })) {
+        ids[n] = p.constraint;
+        n += 1;
+    };
+    for (ids[0..n]) |ci| {
+        const cur = (sketch_session.skItem() orelse return true).sketch;
+        const pl: cdim.Placement = .{ .hidden = cur.constraints.items[ci].place.hidden };
+        _ = sketch_session.skEdit(.{ .place = .{ .c = ci, .place = pl } });
+    }
+    return true;
+}
+
+/// An H or V sigil's stroke length, pixels.
+pub const sigil_stroke: f64 = 12;
+
+/// Where a sigil's centre is: its point of contact (`skAnchor`) moved by
+/// its placed offset, else beside it (right of it, a little below).
+pub fn skSigilAt(s: *const skl.Sketch, c: skl.Constraint) ?geom.Point {
+    const contact = skAnchor(s, c) orelse return null;
+    if (c.place.sigil) |o| return .{ .x = contact.x + o.x, .y = contact.y + o.y };
+    const sz = skSigilSize(c);
+    const gap = 6 * dvui.windowNaturalScale() / @max(doc.state.view.ppm, 1e-6);
+    return .{ .x = contact.x + gap + sz.hw, .y = contact.y - gap - sz.hh };
 }
 
 /// A dimension's value as drawn: R or ⌀ before a radius or diameter, a
@@ -620,7 +709,7 @@ pub fn skAnchor(s: *const skl.Sketch, c: skl.Constraint) ?geom.Point {
             const ms = skDimMeasure(s, c) orelse break :blk null;
             // Where its value sits, as placed (the drafting rules may move a
             // value that does not fit; this is where it is picked).
-            const d = cdim.linear(ms, c.place, cdim.Style.screen(doc.state.view.ppm / dvui.windowNaturalScale(), 0));
+            const d = cdim.linear(ms, skPlaceOf(c), cdim.Style.screen(doc.state.view.ppm / dvui.windowNaturalScale(), 0));
             break :blk d.text_at;
         },
         .radius, .diameter => blk: {

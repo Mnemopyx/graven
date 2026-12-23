@@ -409,6 +409,9 @@ pub fn skConstraintsFor(kind: SkKind, out: []skl.Constraint) usize {
 pub fn skConstrain(kind: SkKind, area: dvui.Rect.Physical) void {
     // H or V on one segment toggles (its key or its ribbon button).
     if ((kind == .horizontal or kind == .vertical) and @import("place.zig").skToggleLevel(kind == .vertical)) return;
+    // O with only sigils and dimensions chosen: back to their default places (Mnemopyx
+    // 2026-12-22); with geometry chosen, On object as before.
+    if (kind == .point_on and sketch_annotate.skRestoreSigils()) return;
     var buf: [8]skl.Constraint = undefined;
     if (skConstraintsFor(kind, &buf) == 0) {
         app.tell("That constraint does not fit what is selected. ");
