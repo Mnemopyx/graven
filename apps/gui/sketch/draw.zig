@@ -572,12 +572,12 @@ fn drawReadout(area: dvui.Rect.Physical, it: sketch_session.SkPlace, to: geom.Po
         ang = std.math.atan2(to.y - b.y, to.x - b.x) * 180 / std.math.pi;
     }
     const q = sketch_session.skPx(area, it, to);
-    drawValuesBox(area, .{ .x0 = q.x, .y0 = q.y, .x1 = q.x, .y1 = q.y }, .{ at.x * k, at.y * k, if (d) |v| v * k else null, if (ang) |v| v * app.angPerDeg() else null }, "d", null, drawing, px);
+    drawValuesBox(area, .{ .x0 = q.x, .y0 = q.y, .x1 = q.x, .y1 = q.y }, .{ at.x * k, at.y * k, if (d) |v| v * k else null, if (ang) |v| v * app.angPerDeg() else null }, "d", drawing, px);
 }
 
 /// The values box beside the one element selected (`sketch_place.skBoxPick`):
 /// a point's x and y; a segment's start, length and angle, and whether it
-/// is held level (H) or upright (V), which H and V toggle; a circle's or
+/// is held level or upright on the ribbon's H and V; a circle's or
 /// arc's centre and radius.
 fn drawSelectionBox(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f32) void {
     const s = it.sketch;
@@ -587,7 +587,6 @@ fn drawSelectionBox(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f3
     var lo: geom.Point = undefined;
     var hi: geom.Point = undefined;
     var vals: [4]?f64 = .{ null, null, null, null };
-    var levels: ?[2]bool = null;
     var dname: []const u8 = "d";
     switch (pick) {
         .point => |r| {
@@ -603,7 +602,6 @@ fn drawSelectionBox(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f3
                 lo = .{ .x = @min(a.x, b.x), .y = @min(a.y, b.y) };
                 hi = .{ .x = @max(a.x, b.x), .y = @max(a.y, b.y) };
                 vals = .{ a.x * k, a.y * k, sketch_pick.skDist(a, b) * k, std.math.atan2(b.y - a.y, b.x - a.x) * 180 / std.math.pi * app.angPerDeg() };
-                levels = .{ sketch_place.skLevelOf(s, g, false) != null, sketch_place.skLevelOf(s, g, true) != null };
             },
             .circle, .arc => {
                 const o, const r = switch (s.geometry.items[g].kind) {
@@ -622,47 +620,48 @@ fn drawSelectionBox(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f3
     }
     const p0 = sketch_session.skPx(area, it, lo);
     const p1 = sketch_session.skPx(area, it, hi);
-    drawValuesBox(area, .{ .x0 = @min(p0.x, p1.x), .y0 = @min(p0.y, p1.y), .x1 = @max(p0.x, p1.x), .y1 = @max(p0.y, p1.y) }, vals, dname, levels, true, px);
+    drawValuesBox(area, .{ .x0 = @min(p0.x, p1.x), .y0 = @min(p0.y, p1.y), .x1 = @max(p0.x, p1.x), .y1 = @max(p0.y, p1.y) }, vals, dname, true, px);
 }
 
 /// The values box (Mnemopyx 2026-12-22): a tight round-rect beside `near`
 /// (window pixels), its ground contrasting with the sketch's and partly
 /// clear so what is behind still shows, its text contrasting with its
-/// ground. Its border shows whether Tab has chosen it; the value being
+/// ground, set in the interface's font (Mnemopyx: a drawing aid, not
+/// drawing). Its border shows whether Tab has chosen it; the value being
 /// typed is underlined, values typed and not yet applied are in the
-/// accent. `levels`: a segment's H and V, lit when it has them.
-fn drawValuesBox(area: dvui.Rect.Physical, near: struct { x0: f32, y0: f32, x1: f32, y1: f32 }, vals: [4]?f64, dname: []const u8, levels: ?[2]bool, typeable: bool, px: f32) void {
-    var bufs: [5][40]u8 = undefined;
-    var lines: [5][]const u8 = undefined;
-    var field: [5]?u2 = undefined;
+/// accent. (A segment's H and V show on the ribbon's constraint keys.)
+fn drawValuesBox(area: dvui.Rect.Physical, near: struct { x0: f32, y0: f32, x1: f32, y1: f32 }, vals: [4]?f64, dname: []const u8, typeable: bool, px: f32) void {
+    var bufs: [4][40]u8 = undefined;
+    var texts: [4][]const u8 = undefined;
+    var names: [4][]const u8 = undefined;
+    var field: [4]u2 = undefined;
     var n: usize = 0;
-    const names = [_][]const u8{ "x", "y", dname, "a" };
+    const labels = [_][]const u8{ "x", "y", dname, "a" };
     const typed = sketch_place.skTyped();
-    for (vals, names, 0..) |v, nm, fi| if (v) |x| {
+    for (vals, labels, 0..) |v, nm, fi| if (v) |x| {
         const f: u2 = @intCast(fi);
         const per = if (f == 3) app.angPerDeg() else app.lenPerMm();
-        lines[n] = if (typeable and sketch_place.sk_typing == f)
-            std.fmt.bufPrint(&bufs[n], "{s} {s}", .{ nm, sketch_place.sk_typing_buf[0..sketch_place.sk_typing_len] }) catch return
+        texts[n] = if (typeable and sketch_place.sk_typing == f)
+            sketch_place.sk_typing_buf[0..sketch_place.sk_typing_len]
         else if (typeable and typed[f] != null)
-            std.fmt.bufPrint(&bufs[n], "{s} {d:.2}", .{ nm, typed[f].? * per }) catch return
+            std.fmt.bufPrint(&bufs[n], "{d:.2}", .{typed[f].? * per}) catch return
         else
-            std.fmt.bufPrint(&bufs[n], "{s} {d:.2}", .{ nm, x }) catch return;
+            std.fmt.bufPrint(&bufs[n], "{d:.2}", .{x}) catch return;
+        names[n] = nm;
         field[n] = f;
         n += 1;
     };
-    if (levels != null) {
-        lines[n] = "H  V";
-        field[n] = null;
-        n += 1;
-    }
     if (n == 0) return;
-    const cap = canvas_dims.dim_cap * px;
-    var w: f32 = @floatCast(strokefont.width("x -000.00") * cap);
-    for (lines[0..n]) |t| w = @max(w, @as(f32, @floatCast(strokefont.width(t) * cap)));
-    const pad = 4 * px;
-    const pitch = cap * 1.75;
-    const bw = w + 2 * pad;
-    const bh = cap + pitch * @as(f32, @floatFromInt(n - 1)) + 2 * pad;
+    const font = dvui.Font.theme(.body).larger(-1);
+    const lh = font.textSize("0").h * px;
+    const name_w = font.textSize("d").w * px;
+    var val_w: f32 = font.textSize("-0000.00").w * px;
+    for (texts[0..n]) |t| val_w = @max(val_w, font.textSize(t).w * px);
+    const padx = 9 * px;
+    const pady = 5 * px;
+    const gapc = 8 * px;
+    const bw = padx + name_w + gapc + val_w + padx;
+    const bh = pady * 2 + lh * @as(f32, @floatFromInt(n));
     const gap = 16 * px;
     var x = near.x1 + gap;
     var y = near.y1 + gap;
@@ -678,34 +677,28 @@ fn drawValuesBox(area: dvui.Rect.Physical, near: struct { x0: f32, y0: f32, x1: 
     const held: dvui.Color = if (light_back) .{ .r = 0xb8, .g = 0xae, .b = 0xff } else .{ .r = 0x4b, .g = 0x38, .b = 0xc8 };
     const active = typeable and sketch_place.sk_box_active;
     const box: dvui.Rect.Physical = .{ .x = x, .y = y, .w = bw, .h = bh };
-    const rad: dvui.CornerRect.Physical = .all(4 * px);
+    // Round whatever the theme's corners (Mnemopyx: obviously rounded).
+    const rad: dvui.CornerRect.Physical = .round(@min(9 * px, bh / 2));
     box.fill(rad, .{ .color = .{ .color = ground.opacity(0.78) } });
     if (active)
         box.stroke(rad, .{ .thickness = 2 * px, .color = .{ .color = app.colors.accent } })
     else
         box.stroke(rad, .{ .thickness = px, .color = .{ .color = text.opacity(0.25) } });
-    for (lines[0..n], field[0..n], 0..) |t, f, i| {
-        const by = y + pad + cap + pitch * @as(f32, @floatFromInt(i));
-        const at: geom.Point = .{ .x = x + pad, .y = by };
-        if (f == null) {
-            // H and V: lit when the segment has them.
-            const lv = levels.?;
-            const hw: f32 = @floatCast(strokefont.width("H  ") * cap);
-            canvas_dims.strokeText("H", .{ .at = at, .size = cap, .y_down = true }, if (lv[0]) held else text.opacity(0.35));
-            canvas_dims.strokeText("V", .{ .at = .{ .x = at.x + hw, .y = by }, .size = cap, .y_down = true }, if (lv[1]) held else text.opacity(0.35));
-            continue;
-        }
-        const typing = typeable and sketch_place.sk_typing == f.?;
+    for (texts[0..n], names[0..n], field[0..n], 0..) |t, nm, f, i| {
+        const ly = y + pady + lh * @as(f32, @floatFromInt(i));
+        dvui.renderText(.{ .font = font, .text = nm, .rs = .{ .r = .{ .x = x + padx, .y = ly, .w = name_w, .h = lh }, .s = px }, .color = text.opacity(0.6) }) catch {};
+        const tw = font.textSize(t).w * px;
+        // Values right-aligned in their column.
+        const vx = x + padx + name_w + gapc + val_w - tw;
+        const typing = typeable and sketch_place.sk_typing == f;
+        const is_held = typeable and typed[f] != null;
         if (typing) {
-            const tw: f32 = @floatCast(strokefont.width(t) * cap);
-            const u: dvui.Rect.Physical = .{ .x = x + pad, .y = by + 2 * px, .w = @max(tw, bw - 2 * pad), .h = 1.5 * px };
+            const u: dvui.Rect.Physical = .{ .x = x + padx + name_w + gapc, .y = ly + lh - 1.5 * px, .w = val_w, .h = 1.5 * px };
             u.fill(.{}, .{ .color = .{ .color = app.colors.accent } });
-            // The caret.
-            const c: dvui.Rect.Physical = .{ .x = x + pad + tw + px, .y = by - cap, .w = 1.5 * px, .h = cap };
+            const c: dvui.Rect.Physical = .{ .x = vx + tw + px, .y = ly + 2 * px, .w = 1.5 * px, .h = lh - 4 * px };
             c.fill(.{}, .{ .color = .{ .color = text } });
         }
-        const is_held = typeable and typed[f.?] != null;
-        canvas_dims.strokeText(t, .{ .at = at, .size = cap, .y_down = true }, if (is_held or typing) held else text);
+        if (t.len > 0) dvui.renderText(.{ .font = font, .text = t, .rs = .{ .r = .{ .x = vx, .y = ly, .w = tw, .h = lh }, .s = px }, .color = if (is_held or typing) held else text }) catch {};
     }
 }
 

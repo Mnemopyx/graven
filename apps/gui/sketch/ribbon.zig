@@ -26,6 +26,7 @@ const canvas_grids = @import("../canvas/grids.zig");
 const sketch_session = @import("session.zig");
 const sketch_tools = @import("tools.zig");
 const sketch_constrain = @import("constrain.zig");
+const sketch_place = @import("place.zig");
 const sketch_ink = @import("ink.zig");
 const sketch_captions = @import("captions.zig");
 const canvas_ribbon = @import("../canvas/ribbon.zig");
@@ -86,6 +87,10 @@ pub const states = std.StaticStringMap(ribbon_tiles.StateFn).initComptime(.{
         fn f(t: *const ui.Tile) State {
             const k = constrainKind(t.name) orelse return .{ .shown = false };
             var buf: [8]skl.Constraint = undefined;
+            // H and V lit while the one segment selected has them; a press
+            // then takes them off (Mnemopyx 2026-12-22).
+            if (k == .horizontal or k == .vertical) if (sketch_place.skLevelOn(k == .vertical)) |on|
+                return .{ .applies = true, .on = on, .arg = @backingInt(k) };
             return .{ .applies = sketch_constrain.skConstraintsFor(k, &buf) > 0, .arg = @backingInt(k) };
         }
     }.f },
