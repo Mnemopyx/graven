@@ -61,7 +61,7 @@ pub fn skToolClicks(t: sketch_tools.SkTool) usize {
         .segment, .polyline, .circle, .line, .ray, .rect_array, .polygon, .rect_corners, .rect_centre, .arc_tangent, .circle_2pt, .circle_tangent, .offset => 2,
         .arc_centre, .arc_3pt, .circle_3pt, .polar_grid, .dial, .ellipse_centre, .ellipse_axis, .round_rect_centre, .round_rect_corners, .slot => 3,
         .ellipse_arc, .bezier, .arc_slot, .arc_slot_flat => 4,
-        .tessellate, .trim, .extend, .mirror => 1,
+        .tessellate, .trim, .extend, .mirror, .draw_mirror, .draw_radial, .draw_offset => 1,
         // Its centre, then where it is reflected, when it is.
         .radial => if (sketch_tools.radial_mirrored) 2 else 1,
         // A corner, then its size; or two edges, then its size.
@@ -203,10 +203,12 @@ pub fn skToolClick(p: geom.Point, given: SkClickGiven) void {
     // Each click's part of the geometry made: one of its points, or a
     // point on it.
     var mk: SkMake = .{};
+    const n0 = if (sketch_session.skItem()) |it| it.sketch.geometry.items.len else 0;
     const done = skToolMake(&mk, c, cons);
     const made = done.made;
     const roles = done.roles;
     if (made) |g| skClickConstraints(g, roles);
+    skAsDrawn(&mk, n0);
     // A polyline goes on from its last point (joined to it); other tools
     // start again.
     if (sketch_tools.sk_tool == .polyline) {
@@ -261,9 +263,72 @@ pub fn skToolMake(mk: *const SkMake, c: [4]geom.Point, cons: bool) struct { made
         .polar_grid, .dial, .rect_array, .tessellate => makeMacros(mk, c, cons, &made, &roles),
         .fillet, .chamfer => makeCorners(mk, c, cons, &made, &roles),
         // They change what is there (`skCutClick`).
-        .trim, .extend, .mirror, .radial, .offset => {},
+        .trim, .extend, .mirror, .radial, .offset, .draw_mirror, .draw_radial, .draw_offset => {},
     }
     return .{ .made = made, .roles = roles };
+}
+
+/// The linked copies "As you draw" has on, of what the tool just made (the
+/// geometry from `n0` on): its parallels, then it and they reflected and
+/// turned. By way of `mk`, as the tool's own, so the preview shows them.
+fn skAsDrawn(mk: *const SkMake, n0: usize) void {
+    const w = &sketch_tools.as_drawn;
+    if (!w.any()) return;
+    const tool = sketch_tools.sk_tool;
+    switch (tool) {
+        .polar_grid, .dial, .rect_array, .tessellate => return,
+        else => {},
+    }
+    const s: *const skl.Sketch = mk.sandbox orelse (sketch_session.skItem() orelse return).sketch;
+    const ar = dvui.currentWindow().arena();
+    const corner = tool == .fillet or tool == .chamfer;
+    var gs: std.ArrayList(skl.GeomId) = .empty;
+    for (s.geometry.items[@min(n0, s.geometry.items.len)..], n0..) |g, gi| {
+        if (g.removed or g.reference or (g.construction and !sketch_tools.sk_construction)) continue;
+        if ((g.kind == .point) != (tool == .point)) continue;
+        // A corner cut from edges with no copies has none either.
+        if (corner and !skJoinsCopied(s, @intCast(gi))) continue;
+        gs.append(ar, @intCast(gi)) catch return;
+    }
+    if (gs.items.len == 0) return;
+    const spec = w.symmetry(s);
+    if (spec == null and tool == .point) return;
+    _ = mk.edit(.{ .as_drawn = .{
+        .gs = gs.items,
+        .distance = if (!w.offset) 0 else if (w.other_side and !w.both) -w.distance else w.distance,
+        .copies = sketch_tools.offset_copies,
+        .both = w.both,
+        .symmetry = spec,
+    } });
+    if (!mk.commits() or !w.offset) return;
+    const now = sketch_session.skItem() orelse return;
+    const tight = skl.offset.tight(now.sketch, ar) catch return;
+    for (now.sketch.offsets.items) |y| if (!y.removed) for (y.members.items) |m| {
+        if (tight[m.g] and std.mem.indexOfScalar(skl.GeomId, gs.items, m.of) != null)
+            return sketch_session.tellKept("Too tight: a parallel, in red, has no room at that turn. Move it, or make the distance less. ");
+    };
+}
+
+/// Whether curve `g` ends where one with linked copies does.
+fn skJoinsCopied(s: *const skl.Sketch, g: skl.GeomId) bool {
+    const ends = struct {
+        fn f(sk: *const skl.Sketch, x: skl.GeomId) ?[2]geom.Point {
+            const a = sk.point(.{ .geom = x, .role = .start }) catch return null;
+            const b = sk.point(.{ .geom = x, .role = .end }) catch return null;
+            return .{ .{ .x = a.x, .y = a.y }, .{ .x = b.x, .y = b.y } };
+        }
+    }.f;
+    const mine = ends(s, g) orelse return false;
+    const meet = struct {
+        fn f(sk: *const skl.Sketch, x: skl.GeomId, at: [2]geom.Point) bool {
+            const e = ends(sk, x) orelse return false;
+            for (e) |p| for (at) |q| if (sketch_pick.skDist(p, q) < 1e-6) return true;
+            return false;
+        }
+    }.f;
+    for (s.offsets.items) |y| if (!y.removed) for (y.members.items) |m| if (meet(s, m.of, mine)) return true;
+    for (s.symmetries.items) |y| if (!y.removed) for (y.members.items) |m| if (meet(s, m, mine)) return true;
+    return false;
 }
 
 /// Points, segments and polylines, Béziers, lines and rays.
@@ -1177,6 +1242,10 @@ pub fn skToolPreview(area: dvui.Rect.Physical, it: sketch_session.SkPlace, p: ge
     const n0 = sb.geometry.items.len;
     const mk: SkMake = .{ .sandbox = &sb };
     _ = skToolMake(&mk, skStageClicks(p), sketch_tools.sk_construction);
+    skAsDrawn(&mk, n0);
+    const tight = skl.offset.tight(&sb, ar) catch &.{};
+    var in_sb = it;
+    in_sb.sketch = &sb;
     // What it changes of what was there (a fillet's trimmed edges), as
     // what it makes.
     for (sb.geometry.items[0..@min(n0, sb.geometry.items.len)], 0..) |g, gi| {
@@ -1187,18 +1256,24 @@ pub fn skToolPreview(area: dvui.Rect.Physical, it: sketch_session.SkPlace, p: ge
         } else false;
         if (!changed) continue;
         var segs: std.ArrayList(geom.Segment) = .empty;
+        if (gi < tight.len and tight[gi]) {
+            sketch_draw.skDrawGeometry(area, in_sb, g, app.colors.overflow, 2.5 * px, false);
+            continue;
+        }
         sb.appendSegments(ar, sb.geometry.items[gi], &segs) catch continue;
         for (segs.items) |sg| skPreview(area, it, &.{sg});
     }
     // What it makes as construction (a polygon's circle, construction
     // mode's lines) in the construction style; the rest as the selection.
-    for (sb.geometry.items[@min(n0, sb.geometry.items.len)..]) |g| {
+    for (sb.geometry.items[@min(n0, sb.geometry.items.len)..], n0..) |g, gi| {
         if (g.removed) continue;
+        if (gi < tight.len and tight[gi]) {
+            sketch_draw.skDrawGeometry(area, in_sb, g, app.colors.overflow, 2.5 * px, false);
+            continue;
+        }
         if (g.construction) {
             // Drawn from the copy (its unknowns are the copy's).
-            var in_copy = it;
-            in_copy.sketch = &sb;
-            sketch_draw.skDrawGeometry(area, in_copy, g, app.colors.construction, px, true);
+            sketch_draw.skDrawGeometry(area, in_sb, g, app.colors.construction, px, true);
             continue;
         }
         if (g.kind == .bezier) skBezierHandles(area, it, &sb, g.kind.bezier, px);
@@ -1209,6 +1284,7 @@ pub fn skToolPreview(area: dvui.Rect.Physical, it: sketch_session.SkPlace, p: ge
         }
         for (segs.items) |sg| skPreview(area, it, &.{sg});
     }
+    sketch_draw.skDrawTight(area, in_sb, px);
 }
 
 /// A Bézier curve's handles: construction lines from its ends to their

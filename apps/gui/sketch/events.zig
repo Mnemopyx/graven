@@ -48,7 +48,7 @@ const canvas_transform = @import("../canvas/transform.zig");
 const Tags = layout.tags.Tags;
 const pad_colour = layout.fab.stock_colour;
 
-/// A plain drag on nothing in the sketch pans: the pointer where it was
+/// A Ctrl-drag in the sketch pans: the pointer where it was
 /// last, and where it was pressed (device pixels).
 pub var sk_pan_px: dvui.Point.Physical = .{};
 
@@ -290,13 +290,11 @@ fn onPress(e: *dvui.Event, box: *dvui.BoxWidget, it: SkIt, me: dvui.Event.Mouse,
     } else if (target != null and target.?.pick == .constraint and !sk_press_ctrl and target.?.pick.constraint < it.sketch.constraints.items.len and sketch_annotate.skDimPlaceable(it.sketch, it.sketch.constraints.items[target.?.pick.constraint])) {
         sketch_drag.sk_drag_seq += 1;
         doc.sk_dim_drag = .{ .c = target.?.pick.constraint, .moved = false, .start = q, .seq = sketch_drag.sk_drag_seq };
-    } else if (sk_press_ctrl) {
-        // Ctrl+drag: an area to select.
-        doc.sk_box = .{ .start = q, .at = q };
     } else {
-        // A plain press on nothing to drag: a click picks, a drag
-        // pans the plane (the owner, 2026-12-05).
-        doc.sk_box = .{ .start = q, .at = q, .pan = true };
+        // A press on nothing to drag: a click picks, a drag chooses what
+        // is in its box (Mnemopyx, 2026-12-23: in sketches again; the
+        // canvas pans), and with Ctrl held it pans the plane.
+        doc.sk_box = .{ .start = q, .at = q, .pan = sk_press_ctrl };
         sk_pan_px = me.p;
         sk_pan_from = me.p;
     }
@@ -399,7 +397,7 @@ fn onRelease(e: *dvui.Event, box: *dvui.BoxWidget, it: SkIt, me: dvui.Event.Mous
             } else if (sketch_ink.skAreaAt(it.sketch, b.start)) |region| {
                 sketch_select.skRegionSelect(region, sk_press_ctrl);
             } else if (!sk_press_ctrl) doc.sk_sel.clearRetainingCapacity();
-        } else sketch_select.skBoxSelect(it.sketch, b.start, b.at, sk_press_ctrl);
+        } else sketch_select.skBoxSelect(it.sketch, b.start, b.at, sk_press_shift);
     }
     doc.sk_lock = null;
     dvui.captureMouse(null, e.num);

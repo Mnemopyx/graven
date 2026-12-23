@@ -48,6 +48,19 @@ const sketch_on_canvas = @import("on_canvas.zig");
 const Tags = layout.tags.Tags;
 const pad_colour = layout.fab.stock_colour;
 
+/// Red flags (Mnemopyx, 2026-12-23): each parallel its original turns too
+/// tightly for, and that turn, lit in red.
+pub fn skDrawTight(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f32) void {
+    const s = it.sketch;
+    const tight = skl.offset.tight(s, dvui.currentWindow().arena()) catch return;
+    if (tight.len == 0) return;
+    for (s.offsets.items) |y| if (!y.removed) for (y.members.items) |m| if (tight[m.g]) {
+        skDrawGeometry(area, it, s.geometry.items[m.of], app.colors.overflow.opacity(0.3), 9 * px, false);
+        skDrawGeometry(area, it, s.geometry.items[m.g], app.colors.overflow.opacity(0.3), 9 * px, false);
+        skDrawGeometry(area, it, s.geometry.items[m.g], app.colors.overflow, 3 * px, false);
+    };
+}
+
 /// One geometry, stroked: infinite lines and rays across the view.
 pub fn skDrawGeometry(area: dvui.Rect.Physical, it: sketch_session.SkPlace, g: skl.Geometry, colour: dvui.Color, thick: f32, dashed: bool) void {
     const s = it.sketch;
@@ -370,6 +383,13 @@ fn drawGeometryLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an: ?
         // container; in its own space a sketch needs none.
 
     }
+    // What "As you draw" reflects across and turns about, lit.
+    const copying_as = &sketch_tools.as_drawn;
+    if (copying_as.mirror) skDrawGeometry(area, it, s.geometry.items[copying_as.axis(s)], app.colors.select.opacity(0.6), 3 * px, true);
+    if (copying_as.radial) if (s.point(copying_as.about(s)) catch null) |c| skDot(sketch_session.skPx(area, it, .{ .x = c.x, .y = c.y }), 5 * px, app.colors.select);
+    // Parallels their originals turn too tightly for: in red.
+    skDrawTight(area, it, px);
+    const tight = skl.offset.tight(s, dvui.currentWindow().arena()) catch &.{};
     // Curves bounding an area for certain (their joins held).
     const enclosing = skl.enclosed.curves(s, dvui.currentWindow().arena()) catch &.{};
     for (s.geometry.items, 0..) |g, gi| {
@@ -387,7 +407,7 @@ fn drawGeometryLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an: ?
         // when held fully), its pattern; a conflict or the selection
         // still shows over it.
         if (g.construction) colour = if (isFree(an, id)) app.colors.construction else ribbon_pane.mix(app.colors.construction, app.colors.ink, 0.35);
-        if (conflicted(an, s, id)) colour = app.colors.overflow;
+        if (conflicted(an, s, id) or (gi < tight.len and tight[gi])) colour = app.colors.overflow;
         if (sketch_select.skSelected(.{ .curve = id })) colour = app.colors.select;
         skDrawGeometry(area, it, g, colour, if (g.construction) px else 2 * px, g.construction);
         if (!it.shows(.points)) continue;

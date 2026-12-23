@@ -72,7 +72,7 @@ pub const states = std.StaticStringMap(ribbon_tiles.StateFn).initComptime(.{
             const gi = geoIndex(t.name) orelse return .{ .shown = false };
             const several = sketch_tools.sk_geo_tools[gi].len > 1;
             return .{
-                .on = if (sketch_tools.skGeoOf(sketch_tools.sk_tool)) |x| @backingInt(x) == gi else false,
+                .on = if (gi == @backingInt(sketch_tools.SkGeo.as_drawn)) sketch_tools.as_drawn.any() else if (sketch_tools.skGeoOf(sketch_tools.sk_tool)) |x| @backingInt(x) == gi else false,
                 .icon = icons.gravenAny(sketch_tools.skToolIcon(sketch_tools.sk_geo_last[gi])) orelse dvui.entypo.dot_single,
                 .arg = @intCast(gi),
                 .drop_arg = @intCast(gi),
@@ -269,7 +269,7 @@ pub fn skVariantStrip() void {
             .tip = variantTip(t),
             .note = if (allowed) null else "Construction only: G N first",
             .arg = @backingInt(t),
-            .on = sketch_tools.sk_tool == t,
+            .on = sketch_tools.skAsDrawnOn(t) orelse (sketch_tools.sk_tool == t),
             .allowed = allowed,
         };
     }
@@ -289,7 +289,7 @@ pub fn variantOptions(g: usize, out: *std.ArrayList(app.StripOption), a: std.mem
 }
 
 /// The Geometry keys' element ids, by tool.
-pub const sk_palette_ids = [_][]const u8{ "sketch.palette.point", "sketch.palette.line", "sketch.palette.polyline", "sketch.palette.arc", "sketch.palette.circle", "sketch.palette.polygon", "sketch.palette.array", "sketch.palette.tessellate", "sketch.palette.dial", "sketch.palette.round-rect", "sketch.palette.slot", "sketch.palette.fillet", "sketch.palette.modify", "sketch.palette.copy" };
+pub const sk_palette_ids = [_][]const u8{ "sketch.palette.point", "sketch.palette.line", "sketch.palette.polyline", "sketch.palette.arc", "sketch.palette.circle", "sketch.palette.polygon", "sketch.palette.array", "sketch.palette.tessellate", "sketch.palette.dial", "sketch.palette.round-rect", "sketch.palette.slot", "sketch.palette.fillet", "sketch.palette.modify", "sketch.palette.copy", "sketch.palette.as-you-draw" };
 
 /// The sketch's constraint kinds as the ribbon shows them: each its
 /// button and the action its keys are bound to.

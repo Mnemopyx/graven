@@ -181,6 +181,7 @@ pub fn enterSketchAt(index: usize, space: usize, at: geom.Point) void {
     doc.sk_nclicks = 0;
     sketch_pick.sk_nhits = 0;
     doc.sk_sel.clearRetainingCapacity();
+    sketch_tools.as_drawn = .{};
     doc.sk_clicked.clearRetainingCapacity();
     doc.sk_lock = null;
     sketch_draw.sk_summary = false;

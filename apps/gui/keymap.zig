@@ -1054,6 +1054,14 @@ const geometry_sequences = blk: {
         .{ .mode = "sketch", .chord = "g i m", .action = "sketch.tool.*", .arg = @backingInt(SkTool.mirror) },
         .{ .mode = "sketch", .chord = "g i r", .action = "sketch.tool.*", .arg = @backingInt(SkTool.radial) },
         .{ .mode = "sketch", .chord = "g i o", .action = "sketch.tool.*", .arg = @backingInt(SkTool.offset) },
+        // Copies made as you draw: G O, then which to switch (G O alone
+        // switches nothing).
+        .{ .mode = "sketch", .chord = "g o m", .action = "sketch.tool.*", .arg = @backingInt(SkTool.draw_mirror) },
+        .{ .mode = "sketch", .chord = "g o r", .action = "sketch.tool.*", .arg = @backingInt(SkTool.draw_radial) },
+        .{ .mode = "sketch", .chord = "g o o", .action = "sketch.tool.*", .arg = @backingInt(SkTool.draw_offset) },
+        .{ .mode = "sketch", .chord = "g o one", .action = "sketch.tool.*", .arg = @backingInt(SkTool.draw_mirror) },
+        .{ .mode = "sketch", .chord = "g o two", .action = "sketch.tool.*", .arg = @backingInt(SkTool.draw_radial) },
+        .{ .mode = "sketch", .chord = "g o three", .action = "sketch.tool.*", .arg = @backingInt(SkTool.draw_offset) },
         .{ .mode = "sketch", .chord = "g p three", .action = "polygon.triangle", .arg = 3 },
         .{ .mode = "sketch", .chord = "g p four", .action = "polygon.square", .arg = 4 },
         .{ .mode = "sketch", .chord = "g p five", .action = "polygon.pentagon", .arg = 5 },

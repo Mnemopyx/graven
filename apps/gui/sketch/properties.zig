@@ -35,6 +35,7 @@ const pad_colour = layout.fab.stock_colour;
 const canvas_theme = @import("../canvas/theme.zig");
 const accepted = @import("../fields.zig");
 const elements = @import("../elements.zig");
+const sketch_tools = @import("tools.zig");
 const ui_labels = @import("../labels.zig");
 const mesh_jobs = @import("../view3d/mesh_jobs.zig");
 const ref_planes = @import("../view3d/ref_planes.zig");
@@ -468,11 +469,37 @@ pub fn sketchModeProperties() void {
     skPathProperties(it);
     sketchInkProperties();
     sketchFillProperties();
+    skAsDrawnProperties(it);
     skAutoProperties();
     sketch_external.skExternalProperties();
     skConstraintList(it);
     sketchPhysicalWhen(it);
     sketchParameters(it);
+}
+
+/// "As you draw", while any of it is on: the parallels' distance, number
+/// and side, how many times round, and what they are about.
+fn skAsDrawnProperties(it: sketch_session.SkPlace) void {
+    const w = &sketch_tools.as_drawn;
+    if (!w.any()) return;
+    const saved_group = app.pushGroup("as-you-draw");
+    defer app.popGroup(saved_group);
+    app.heading("{s}", .{"As you draw"}, 8330);
+    if (w.offset) {
+        app.next_element = "as-you-draw.distance";
+        if (canvas_grids.numberProp(comptime elements.get("as-you-draw.distance").label, w.distance, 0.001, 10_000, 8331)) |v| w.distance = v;
+        app.next_element = "as-you-draw.copies";
+        if (canvas_grids.numberProp(comptime elements.get("as-you-draw.copies").label, @floatFromInt(sketch_tools.offset_copies), 1, skl.offset.max_copies, 8332)) |v| sketch_tools.offset_copies = @intFromFloat(@round(v));
+        _ = app.tcheckbox(@src(), &w.both, "On both sides", .{ .id_extra = 8333 });
+        if (!w.both) _ = app.tcheckbox(@src(), &w.other_side, "On the other side (outside)", .{ .id_extra = 8334 });
+    }
+    if (w.radial) {
+        app.next_element = "as-you-draw.times-round";
+        if (canvas_grids.numberProp(comptime elements.get("as-you-draw.times-round").label, @floatFromInt(sketch_tools.radial_copies), 2, skl.symmetry.max_copies, 8335)) |v| sketch_tools.radial_copies = @intFromFloat(@round(v));
+        app.propText("Centre", "{s}", .{if (w.about(it.sketch).geom == 0) "the origin" else "the point lit"}, 8336);
+    }
+    if (w.mirror) app.propText("Axis", "{s}", .{if (w.axis(it.sketch) == 2) "the upright axis" else "the line lit"}, 8337);
+    if (w.mirror or w.radial) app.keyButton(@src(), "use-selected", 0, .{ .id_extra = 8338, .margin = .{ .y = 6 } });
 }
 
 /// The auto-constraint modes (`SkAuto`), for every sketch.

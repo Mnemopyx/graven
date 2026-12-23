@@ -2700,6 +2700,12 @@ pub const SketchEdit = union(enum) {
     /// (`sketch_.offset.add`), linked, `copies` of them that far apart, or
     /// as many as fit. Returns one of them.
     offset: struct { path: []const sketch_.offset.Step, distance: f64, copies: u32 = 1 },
+    /// Geometry `gs`, just drawn with "As you draw" on (Mnemopyx,
+    /// 2026-12-23): given `copies` parallels `distance` mm to its left
+    /// (0: none), or to both sides, going on from the run it joins
+    /// (`sketch_.offset.cover`), then it and they copied as `symmetry`
+    /// says. What can't be copied is passed over.
+    as_drawn: struct { gs: []const u32, distance: f64 = 0, copies: u32 = 1, both: bool = false, symmetry: ?sketch_.symmetry.Spec = null },
     /// A library object's parameter applied (`sketch_.library.apply`): its
     /// geometry changed to measure `value` (mm, or radians) for one solve,
     /// nothing held after.
@@ -13370,6 +13376,24 @@ pub const Model = struct {
                     else => |x| compositeError(x),
                 };
                 out = (sk.groups.get(obj) catch return error.BadSize).geometry.items[0];
+            },
+            .as_drawn => |e| {
+                if (e.distance != 0) {
+                    sketch_.offset.cover(sk, al, e.gs, e.distance, e.copies, !e.both) catch |err| return compositeError(err);
+                    if (e.both) sketch_.offset.cover(sk, al, e.gs, -e.distance, e.copies, false) catch |err| return compositeError(err);
+                }
+                if (e.symmetry) |spec| {
+                    var all: std.ArrayList(u32) = .empty;
+                    defer all.deinit(gpa);
+                    try all.appendSlice(gpa, e.gs);
+                    for (sk.offsets.items) |y| if (!y.removed) for (y.members.items) |m| {
+                        if (std.mem.indexOfScalar(u32, e.gs, m.of) != null) try all.append(gpa, m.g);
+                    };
+                    _ = sketch_.symmetry.add(sk, al, all.items, spec) catch |err| switch (err) {
+                        error.NothingToCopy => {},
+                        else => |x| return compositeError(x),
+                    };
+                }
             },
             .param_apply => |e| sketch_.library.apply(sk, al, gpa, e.object, e.param, e.value) catch |err| return libraryError(err),
             .explode => |id| sketch_.library.explode(sk, al, id) catch |err| return libraryError(err),

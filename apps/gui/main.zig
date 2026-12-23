@@ -11865,6 +11865,11 @@ const handlers_sketch = [_]ButtonHandler{
             doc.sk_nclicks = 0;
         }
     }.f),
+    handler("as-you-draw.use-selected", struct {
+        fn f(_: i32) void {
+            if (!sketch_tools.skAsDrawnTake()) sketch_session.tellKept("Select one line (for the axis) or one point (for the centre) first. ");
+        }
+    }.f),
     handler("sketch.palette.construction", struct {
         fn f(_: i32) void {
             sketch_tools.skToggleConstruction();
