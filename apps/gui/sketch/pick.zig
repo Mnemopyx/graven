@@ -360,10 +360,7 @@ pub fn skFindHits(s: *const skl.Sketch, q: geom.Point, radius: f64, hidden: Tags
         const spot = skMarkSpot(s, @intCast(ci), hidden) orelse continue;
         skMarkHit(spot, .{ .constraint = @intCast(ci) }, q, radius, &near_marks, &nnear);
     }
-    var eq_sets: sketch_annotate.EqualSets = .{};
-    const sigil_ar = dvui.currentWindow().arena();
-    eq_sets.build(sigil_ar, s);
-    for (sketch_sigils.collect(sigil_ar, s, hidden, &eq_sets)) |g| {
+    for (sketch_sigils.collect(dvui.currentWindow().arena(), s, hidden).sigils) |g| {
         // A little larger than drawn, to pick.
         const more = 2 * px / @max(doc.state.view.ppm, 1e-6);
         skMarkHit(.{ .at = g.at, .hw = g.hw + more, .hh = g.hh + more }, .{ .constraint = g.c }, q, radius, &near_marks, &nnear);

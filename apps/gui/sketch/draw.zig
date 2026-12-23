@@ -414,14 +414,9 @@ fn drawGeometryLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an: ?
     }
 }
 
-/// Coincidences' rings, equal sets' values named once, dimensions after
-/// drafting practice.
+/// Coincidences' rings, and dimensions after drafting practice.
 fn drawConstraintLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an: ?skl.solver.Analysis, px: f32) void {
     const s = it.sketch;
-    // Equal sizes and angles in named sets, each set's value noted once.
-    var eq_sets: sketch_annotate.EqualSets = .{};
-    eq_sets.build(dvui.currentWindow().arena(), s);
-    if (it.shows(.constraints)) sketch_annotate.skDrawEqualSets(area, it, &eq_sets);
     // Coincidences and dimensions, each as the layer says.
     for (s.constraints.items, 0..) |c, ci| {
         if (!it.shows(sketch_annotate.skConstraintTag(c))) continue;

@@ -5,6 +5,11 @@
 //! that belong at one place stand in a row there, in a natural order by
 //! type, and a click finds them where the row put them.
 //!
+//! Nothing not placed by hand lands on another mark (Mnemopyx 2026-12-23):
+//! a row, then an equal set's note, takes the first clear place round its
+//! point, clear of dimensions' values and of each other before all, then
+//! of dimension lines and curves (`Crowd`).
+//!
 //! The values with no dimension line of their own (an angle's, a path
 //! length's) stand in the same rows, after the sigils: text, as values.
 
@@ -13,6 +18,7 @@ const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const geom = layout.geom;
 const strokefont = geom.strokefont;
+const cdim = skl.constraint.dimension;
 const skl = layout.model.sketch_;
 const Tags = layout.tags.Tags;
 
@@ -21,6 +27,7 @@ const doc = @import("../doc.zig");
 const canvas_dims = @import("../canvas/dims.zig");
 const canvas_tracks = @import("../canvas/tracks.zig");
 const sketch_annotate = @import("annotate.zig");
+const sketch_paths = @import("paths.zig");
 const sketch_pick = @import("pick.zig");
 const sketch_select = @import("select.zig");
 const sketch_session = @import("session.zig");
@@ -123,13 +130,165 @@ pub const Sigil = struct {
     hw: f64,
     hh: f64,
     /// Joined to its point of contact by a thin line: a moved one, and
-    /// the first of a row (one line for the row).
+    /// the nearest of a row (one line for the row).
     joined: bool = true,
 };
 
-/// Every sigil shown, where it stands, from `ar`.
-pub fn collect(ar: std.mem.Allocator, s: *const skl.Sketch, hidden: Tags, sets: *const sketch_annotate.EqualSets) []Sigil {
+/// An equal set's value, noted once: `s = 10.48`, about its middle.
+pub const Note = struct { text: []const u8, at: geom.Point };
+
+pub const Marks = struct { sigils: []Sigil, notes: []Note };
+
+/// What is on the sketch already, for finding a clear place.
+const Crowd = struct {
+    /// A band `r` either side of `a` to `b`, and what lying on it costs.
+    const Band = struct { a: geom.Point, b: geom.Point, r: f64 = 0, cost: f64 };
+    /// Costs: another mark (or a value) is not to be covered; a
+    /// dimension's lines and the curves rather not. A place's own cost
+    /// (`near`) is well under a mark's.
+    const mark = 1000;
+    const thin = 3;
+    const curve = 4;
+
+    ar: std.mem.Allocator,
+    bands: std.ArrayList(Band) = .empty,
+
+    fn add(k: *Crowd, b: Band) void {
+        k.bands.append(k.ar, b) catch {};
+    }
+
+    /// A mark's box: its middle, half its width and height.
+    fn addBox(k: *Crowd, at: geom.Point, hw: f64, hh: f64) void {
+        const w = @max(hw - hh, 0);
+        k.add(.{ .a = .{ .x = at.x - w, .y = at.y }, .b = .{ .x = at.x + w, .y = at.y }, .r = hh, .cost = mark });
+    }
+
+    /// What a box at `at` would lie on.
+    fn cost(k: *const Crowd, at: geom.Point, hw: f64, hh: f64) f64 {
+        var sum: f64 = 0;
+        for (k.bands.items) |b| if (crosses(b, at, hw + b.r, hh + b.r)) {
+            sum += b.cost;
+        };
+        return sum;
+    }
+
+    /// Whether the band's line passes through the box.
+    fn crosses(b: Band, at: geom.Point, hw: f64, hh: f64) bool {
+        var t0: f64 = 0;
+        var t1: f64 = 1;
+        for ([2]f64{ b.a.x - at.x, b.a.y - at.y }, [2]f64{ b.b.x - b.a.x, b.b.y - b.a.y }, [2]f64{ hw, hh }) |p, d, h| {
+            if (@abs(d) < 1e-12) {
+                if (@abs(p) >= h) return false;
+                continue;
+            }
+            const u = (-h - p) / d;
+            const v = (h - p) / d;
+            t0 = @max(t0, @min(u, v));
+            t1 = @min(t1, @max(u, v));
+        }
+        return t0 < t1 or (t0 == t1 and b.a.x == b.b.x and b.a.y == b.b.y);
+    }
+
+    /// The best of places about `p` for a box, the nearest preferred:
+    /// `offsets` are to its middle, in order of preference.
+    fn place(k: *const Crowd, p: geom.Point, hw: f64, hh: f64, offsets: []const [2]f64, mm: f64) geom.Point {
+        var best = p;
+        var least = std.math.inf(f64);
+        for (offsets, 0..) |o, i| {
+            const at: geom.Point = .{ .x = p.x + o[0], .y = p.y + o[1] };
+            const near = @as(f64, @floatFromInt(i)) * 0.01 + @sqrt(o[0] * o[0] + o[1] * o[1]) / mm * 0.05;
+            if (near >= least) continue;
+            const c = near + k.cost(at, hw, hh);
+            if (c < least) {
+                least = c;
+                best = at;
+            }
+        }
+        return best;
+    }
+};
+
+/// The curves and dimensions about `view` (null: all), as a crowd.
+fn crowdOf(ar: std.mem.Allocator, s: *const skl.Sketch, hidden: Tags, view: ?geom.Box, mm: f64) Crowd {
+    var k: Crowd = .{ .ar = ar };
+    const inView = struct {
+        fn f(v: ?geom.Box, a: geom.Point, b: geom.Point) bool {
+            const x = v orelse return true;
+            return @max(a.x, b.x) >= x.x0 and @min(a.x, b.x) <= x.x1 and @max(a.y, b.y) >= x.y0 and @min(a.y, b.y) <= x.y1;
+        }
+    }.f;
+    for (s.geometry.items) |g| {
+        if (g.removed or g.reference or !hidden.shows(layout.tags.ofGeometry(g))) continue;
+        var pts: [25]geom.Point = undefined;
+        const n: usize = switch (g.kind) {
+            .segment => 1,
+            .circle, .arc, .ellipse => 24,
+            .bezier => 12,
+            else => continue,
+        };
+        for (pts[0 .. n + 1], 0..) |*p, i| {
+            const t = @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n));
+            p.* = switch (g.kind) {
+                .segment => |sg| sketch_pick.skVal(s, if (i == 0) sg.a else sg.b),
+                .circle => |c| blk: {
+                    const o = sketch_pick.skVal(s, c.c);
+                    const r = s.vars.items[c.r];
+                    break :blk .{ .x = o.x + r * @cos(t * 2 * std.math.pi), .y = o.y + r * @sin(t * 2 * std.math.pi) };
+                },
+                .arc => |c| blk: {
+                    const o = sketch_pick.skVal(s, c.c);
+                    const a = sketch_pick.skVal(s, c.a);
+                    const b = sketch_pick.skVal(s, c.b);
+                    const a0 = std.math.atan2(a.y - o.y, a.x - o.x);
+                    const w = a0 + t * sketch_pick.normAngle(std.math.atan2(b.y - o.y, b.x - o.x) - a0);
+                    const r = sketch_pick.skDist(o, a);
+                    break :blk .{ .x = o.x + r * @cos(w), .y = o.y + r * @sin(w) };
+                },
+                .ellipse => |e| blk: {
+                    const f = s.ellipseFrame(e);
+                    const w = f.t0 + f.sweep * t;
+                    break :blk .{ .x = f.c.x + f.u.x * @cos(w) + f.v.x * @sin(w), .y = f.c.y + f.u.y * @cos(w) + f.v.y * @sin(w) };
+                },
+                .bezier => |b| geom.cubicAt(s.bezierPoints(b), t),
+                else => unreachable,
+            };
+        }
+        for (pts[0..n], pts[1 .. n + 1]) |a, b| if (inView(view, a, b)) k.add(.{ .a = a, .b = b, .cost = Crowd.curve });
+    }
+    if (!hidden.showsTag(.dimensions)) return k;
+    for (s.constraints.items, 0..) |c, ci| {
+        if (c.place.hidden or sketch_annotate.skConstraintTucked(s, @intCast(ci))) continue;
+        // One being dragged pushes nothing about until it is let go.
+        if (doc.sk_dim_drag) |d| if (d.c == ci) continue;
+        var tb: [64]u8 = undefined;
+        const w = strokefont.width(sketch_annotate.skDimLabel(&tb, c)) * canvas_dims.dim_cap;
+        const style = cdim.Style.screen(1 / mm, w);
+        const line, const at, var dir = if (sketch_annotate.skDimMeasure(s, c)) |ms| blk: {
+            const d = cdim.linear(ms, sketch_annotate.skPlaceOf(c), style);
+            for (d.ext) |e| if (e) |x| k.add(.{ .a = x[0], .b = x[1], .cost = Crowd.thin });
+            break :blk .{ d.line, d.text_at, d.text_dir };
+        } else if (sketch_annotate.skRound(s, c)) |m| blk: {
+            const d = cdim.radial(m, c.place, style);
+            break :blk .{ d.line, d.text_at, d.text_dir };
+        } else continue;
+        k.add(.{ .a = line[0], .b = line[1], .cost = Crowd.thin });
+        // The value above its line, as `canvas_dims.alongPlace` turns it.
+        const len = @max(@sqrt(dir.x * dir.x + dir.y * dir.y), 1e-12);
+        const turn: f64 = if (dir.x / len < -1e-3 or (@abs(dir.x / len) <= 1e-3 and dir.y < 0)) -1 else 1;
+        dir = .{ .x = turn * dir.x / len, .y = turn * dir.y / len };
+        const cap = canvas_dims.dim_cap * mm;
+        const mid: geom.Point = .{ .x = at.x - dir.y * 0.95 * cap, .y = at.y + dir.x * 0.95 * cap };
+        const h = @max(w * mm - cap, 0) / 2;
+        k.add(.{ .a = .{ .x = mid.x - dir.x * h, .y = mid.y - dir.y * h }, .b = .{ .x = mid.x + dir.x * h, .y = mid.y + dir.y * h }, .r = cap / 2 + mm, .cost = Crowd.mark });
+    }
+    return k;
+}
+
+/// Every sigil and set's note shown, where it stands, from `ar`.
+pub fn collect(ar: std.mem.Allocator, s: *const skl.Sketch, hidden: Tags) Marks {
     const mm = dvui.windowNaturalScale() / @max(doc.state.view.ppm, 1e-6);
+    var sets: sketch_annotate.EqualSets = .{};
+    sets.build(ar, s);
     var out: std.ArrayList(Sigil) = .empty;
     for (s.constraints.items, 0..) |c, i| {
         const ci: skl.ConstraintId = @intCast(i);
@@ -147,34 +306,94 @@ pub fn collect(ar: std.mem.Allocator, s: *const skl.Sketch, hidden: Tags, sets: 
             var tb: [64]u8 = undefined;
             hw = strokefont.width(sketch_annotate.skDimLabel(&tb, c)) * canvas_dims.dim_cap / 2;
         }
-        out.append(ar, .{ .c = ci, .kind = c.kind, .contact = contact, .at = contact, .hw = hw * mm, .hh = size / 2 * mm }) catch return out.items;
+        out.append(ar, .{ .c = ci, .kind = c.kind, .contact = contact, .at = contact, .hw = hw * mm, .hh = size / 2 * mm }) catch break;
     }
-    if (hidden.showsTag(.constraints)) for (sets.members.items) |m| {
+    const marks_shown = hidden.showsTag(.constraints);
+    if (marks_shown) for (sets.members.items) |m| {
         const ci = sketch_pick.skEqualMemberConstraint(s, m) orelse continue;
         const contact = sketch_annotate.skMemberAt(s, m) orelse continue;
-        out.append(ar, .{ .c = ci, .kind = if (m.kind == .angle) .equal_angle else .equal, .member = m, .contact = contact, .at = contact, .hw = size / 2 * mm, .hh = size / 2 * mm }) catch return out.items;
+        out.append(ar, .{ .c = ci, .kind = if (m.kind == .angle) .equal_angle else .equal, .member = m, .contact = contact, .at = contact, .hw = size / 2 * mm, .hh = size / 2 * mm }) catch break;
     };
+    const none: Marks = .{ .sigils = out.items, .notes = &.{} };
+    if (out.items.len == 0) return none;
     std.sort.block(Sigil, out.items, {}, struct {
         fn less(_: void, a: Sigil, b: Sigil) bool {
             return order(a.kind) < order(b.kind);
         }
     }.less);
-    // Rows by point of contact (to a ten-thousandth of a millimetre):
-    // where each ends so far.
-    var rows: std.AutoHashMapUnmanaged([2]i64, f64) = .empty;
-    for (out.items) |*g| {
+    // What is in the view, and a little round it: a row out of sight is
+    // not worth finding a place for.
+    const view: ?geom.Box = if (sketch_session.skItem()) |it| blk: {
+        const area = sketch_paths.sk_last_area;
+        if (!(area.w > 0 and area.h > 0)) break :blk null;
+        const x = doc.state.view.cx - it.at.x;
+        const y = doc.state.view.cy - it.at.y;
+        const hw = area.w / 2 / doc.state.view.ppm + 100 * mm;
+        const hh = area.h / 2 / doc.state.view.ppm + 100 * mm;
+        break :blk .{ .x0 = x - hw, .y0 = y - hh, .x1 = x + hw, .y1 = y + hh };
+    } else null;
+    var crowd = crowdOf(ar, s, hidden, view, mm);
+    // The moved ones where they were put; the rest in rows by point of
+    // contact (to a ten-thousandth of a millimetre).
+    const Row = struct { first: skl.ConstraintId, of: std.ArrayList(usize) = .empty };
+    var rows: std.AutoArrayHashMapUnmanaged([2]i64, Row) = .empty;
+    for (out.items, 0..) |*g, i| {
         if (g.member == null) if (s.constraints.items[g.c].place.sigil) |o| {
             g.at = .{ .x = g.contact.x + o.x, .y = g.contact.y + o.y };
+            if (doc.sk_dim_drag == null or doc.sk_dim_drag.?.c != g.c) crowd.addBox(g.at, g.hw, g.hh);
             continue;
         };
-        g.at.y = g.contact.y - (stand_off + size / 2) * mm;
-        const row = rows.getOrPut(ar, .{ std.math.lossyCast(i64, @round(g.contact.x * 1e4)), std.math.lossyCast(i64, @round(g.contact.y * 1e4)) }) catch continue;
-        g.joined = !row.found_existing;
-        const left = if (row.found_existing) row.value_ptr.* + spacing * mm else g.contact.x + stand_off * mm;
-        g.at.x = left + g.hw;
-        row.value_ptr.* = left + 2 * g.hw;
+        const row = rows.getOrPut(ar, .{ std.math.lossyCast(i64, @round(g.contact.x * 1e4)), std.math.lossyCast(i64, @round(g.contact.y * 1e4)) }) catch return none;
+        if (!row.found_existing) row.value_ptr.* = .{ .first = g.c };
+        row.value_ptr.first = @min(row.value_ptr.first, g.c);
+        row.value_ptr.of.append(ar, i) catch return none;
     }
-    return out.items;
+    // The oldest first, so a new constraint's row makes way for them.
+    const by_age = ar.dupe(Row, rows.values()) catch return none;
+    std.sort.block(Row, by_age, {}, struct {
+        fn less(_: void, a: Row, b: Row) bool {
+            return a.first < b.first;
+        }
+    }.less);
+    for (by_age) |row| {
+        const contact = out.items[row.of.items[0]].contact;
+        var hw: f64 = -spacing / 2 * mm;
+        for (row.of.items) |i| hw += out.items[i].hw + spacing / 2 * mm;
+        const hh = size / 2 * mm;
+        var offsets: [36][2]f64 = undefined;
+        var n: usize = 0;
+        // Right and below first; then the other corners, then farther.
+        for ([_]f64{ 0, 16, 32 }) |out_y| for ([_]f64{ 0, 24, 48 }) |out_x| for ([_][2]f64{ .{ 1, -1 }, .{ 1, 1 }, .{ -1, -1 }, .{ -1, 1 } }) |side| {
+            offsets[n] = .{ side[0] * ((stand_off + out_x) * mm + hw), side[1] * ((stand_off + out_y) * mm + hh) };
+            n += 1;
+        };
+        const seen = if (view) |v| contact.x >= v.x0 and contact.x <= v.x1 and contact.y >= v.y0 and contact.y <= v.y1 else true;
+        const at = crowd.place(contact, hw, hh, if (seen) &offsets else offsets[0..1], mm);
+        crowd.addBox(at, hw, hh);
+        var left = at.x - hw;
+        for (row.of.items, 0..) |i, k| {
+            const g = &out.items[i];
+            g.at = .{ .x = left + g.hw, .y = at.y };
+            left += 2 * g.hw + spacing * mm;
+            g.joined = k == (if (at.x > contact.x) 0 else row.of.items.len - 1);
+        }
+    }
+    var notes: std.ArrayList(Note) = .empty;
+    if (marks_shown) for (0..sets.names.items.len) |k| {
+        const text, const middle = sketch_annotate.skSetNote(ar, s, &sets, k) orelse continue;
+        const hw = strokefont.width(text) * canvas_dims.dim_cap / 2 * mm;
+        const hh = canvas_dims.dim_cap / 2 * mm;
+        var offsets: [30][2]f64 = undefined;
+        var n: usize = 0;
+        for ([_]f64{ -18, 18, -32, 32, -46, 46 }) |dy| for ([_]f64{ 0, 0.5, -0.5, 1.2, -1.2 }) |dx| {
+            offsets[n] = .{ dx * 2 * hw, dy * mm };
+            n += 1;
+        };
+        const at = crowd.place(middle, hw + 2 * mm, hh + 2 * mm, &offsets, mm);
+        crowd.addBox(at, hw, hh);
+        notes.append(ar, .{ .text = text, .at = at }) catch break;
+    };
+    return .{ .sigils = out.items, .notes = notes.items };
 }
 
 /// Whether `ci` is one the sigil stands for.
@@ -185,18 +404,21 @@ fn standsFor(s: *const skl.Sketch, g: Sigil, ci: skl.ConstraintId) bool {
     return std.meta.eql(pr[0], m) or std.meta.eql(pr[1], m);
 }
 
-/// Every sigil shown, drawn: over the sketch and its dimensions.
+/// Every sigil and note shown, drawn: over the sketch and its dimensions.
 pub fn draw(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an: ?skl.solver.Analysis) void {
     const s = it.sketch;
     const px = dvui.windowNaturalScale();
     const ar = dvui.currentWindow().arena();
-    var sets: sketch_annotate.EqualSets = .{};
-    sets.build(ar, s);
     const target: ?skl.ConstraintId = if (doc.sk_lock == null and !canvas_tracks.actionRunning()) if (sketch_pick.skTarget()) |t| switch (t.pick) {
         .constraint => |ci| ci,
         else => null,
     } else null else null;
-    for (collect(ar, s, it.hidden, &sets)) |g| {
+    const marks = collect(ar, s, it.hidden);
+    for (marks.notes) |n| {
+        const q = sketch_session.skPx(area, it, n.at);
+        canvas_dims.strokeText(n.text, .{ .at = .{ .x = q.x, .y = q.y }, .size = canvas_dims.dim_cap * px, .y_down = true, .align_x = 0.5, .align_y = 0.5 }, app.colors.guide);
+    }
+    for (marks.sigils) |g| {
         const c = s.constraints.items[g.c];
         var colour = app.colors.guide;
         if (an) |x| {
@@ -240,4 +462,20 @@ test "a sigil for every binding, inside its box; an order for every kind" {
             for (line) |p| try std.testing.expect(@abs(p[0]) <= 1.05 and @abs(p[1]) <= 1.05);
         }
     }
+}
+
+test "a crowd: the first place clear of a mark, whatever curve it lies on" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var k: Crowd = .{ .ar = arena.allocator() };
+    const offsets = [_][2]f64{ .{ 10, 0 }, .{ -10, 0 }, .{ 0, 10 } };
+    const o: geom.Point = .{ .x = 0, .y = 0 };
+    try std.testing.expectEqual(10, k.place(o, 2, 2, &offsets, 1).x);
+    k.addBox(.{ .x = 13, .y = 1 }, 4, 2);
+    try std.testing.expectEqual(-10, k.place(o, 2, 2, &offsets, 1).x);
+    k.add(.{ .a = .{ .x = -10, .y = -9 }, .b = .{ .x = -10, .y = 9 }, .cost = Crowd.curve });
+    try std.testing.expectEqual(10, k.place(o, 2, 2, &offsets, 1).y);
+    // Every place taken: a curve sooner than a mark.
+    k.addBox(.{ .x = 0, .y = 10 }, 3, 3);
+    try std.testing.expectEqual(-10, k.place(o, 2, 2, &offsets, 1).x);
 }

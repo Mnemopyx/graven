@@ -971,6 +971,8 @@ pub fn loadSigilsSample() void {
     _ = add.hold(.{ .equal = .{ .a = top, .b = under } });
     _ = add.hold(.{ .parallel = .{ .a = top, .b = under } });
     _ = add.hold(.{ .horizontal = .{ .geom = under } });
+    // Dimensioned: the row and the set's note keep clear of its value.
+    _ = add.hold(.{ .distance = .{ .a = .{ .geom = under, .role = .start }, .b = .{ .geom = under, .role = .end }, .value = 35 } });
     // Square to the first, its sigil moved.
     const post = add.seg(-10, 34, -10, 14);
     const square = add.hold(.{ .perpendicular = .{ .a = top, .b = post } });

@@ -207,42 +207,27 @@ pub fn skConstraintTucked(s: *const skl.Sketch, ci: skl.ConstraintId) bool {
     return true;
 }
 
-/// Each equal set's value noted once, at the middle of its members (sets
-/// meeting there stacked); its members are marked by their sigils.
-pub fn skDrawEqualSets(area: dvui.Rect.Physical, it: sketch_session.SkPlace, e: *const EqualSets) void {
-    const s = it.sketch;
-    const px = dvui.windowNaturalScale();
-    const colour = app.colors.guide;
-    var placed: std.ArrayList(dvui.Point.Physical) = .empty;
-    const ar = dvui.currentWindow().arena();
-    for (e.names.items, 0..) |name, k| {
-        var sum: geom.Point = .{ .x = 0, .y = 0 };
-        var n: f64 = 0;
-        for (e.members.items, 0..) |m, i| {
-            if (e.set_of[i] != k) continue;
-            const at = skMemberAt(s, m) orelse continue;
-            sum.x += at.x;
-            sum.y += at.y;
-            n += 1;
-        }
-        if (n == 0) continue;
-        var q = sketch_session.skPx(area, it, .{ .x = sum.x / n, .y = sum.y / n });
-        // Below the middle (a centre point is often there), clear of any
-        // note already there.
-        q.y += 2 * canvas_dims.dim_cap * px;
-        for (placed.items) |o| if (@abs(o.x - q.x) < 40 * px and @abs(o.y - q.y) < 1.8 * canvas_dims.dim_cap * px) {
-            q.y = o.y + 1.8 * canvas_dims.dim_cap * px;
-        };
-        placed.append(ar, q) catch {};
-        const m = e.members.items[e.first.items[k]];
-        const v = skMemberValue(s, m) orelse continue;
-        var buf: [48]u8 = undefined;
-        const text = if (m.kind == .angle)
-            std.fmt.bufPrint(&buf, "{s} = {d:.3}{s}", .{ name, v * app.angPerDeg(), app.angSymbol() }) catch name
-        else
-            std.fmt.bufPrint(&buf, "{s} = {d:.2}", .{ name, v }) catch name;
-        canvas_dims.strokeText(text, .{ .at = .{ .x = q.x, .y = q.y }, .size = canvas_dims.dim_cap * px, .y_down = true, .align_x = 0.5, .align_y = 0.5 }, colour);
+/// Set `k`'s note (its name and what it comes to), and the middle of its
+/// members; `sigils.zig` finds it a clear place by that.
+pub fn skSetNote(ar: std.mem.Allocator, s: *const skl.Sketch, e: *const EqualSets, k: usize) ?struct { []const u8, geom.Point } {
+    var sum: geom.Point = .{ .x = 0, .y = 0 };
+    var n: f64 = 0;
+    for (e.members.items, 0..) |m, i| {
+        if (e.set_of[i] != k) continue;
+        const at = skMemberAt(s, m) orelse continue;
+        sum.x += at.x;
+        sum.y += at.y;
+        n += 1;
     }
+    if (n == 0) return null;
+    const m = e.members.items[e.first.items[k]];
+    const v = skMemberValue(s, m) orelse return null;
+    const name = e.names.items[k];
+    const text = (if (m.kind == .angle)
+        std.fmt.allocPrint(ar, "{s} = {d:.3}{s}", .{ name, v * app.angPerDeg(), app.angSymbol() })
+    else
+        std.fmt.allocPrint(ar, "{s} = {d:.2}", .{ name, v })) catch return null;
+    return .{ text, .{ .x = sum.x / n, .y = sum.y / n } };
 }
 
 /// What equal angles come to now (degrees, 0 to 180): the second
