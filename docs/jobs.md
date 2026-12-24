@@ -34,7 +34,7 @@ Mnemopyx, 2026-12-23:
 | 4. Final sketch edits: the Making state, and the degrees-of-freedom check after an edit | the Making state built 2026-12-23, for the same; the check not started |
 | 5. 3D meshes, shading, G-code reading, glyph fields and the small ones (`known` in `threads_test.zig`) onto lanes, each checking | not started |
 | 6. Canvas layout | built 2026-12-23, below |
-| 7. Undo by replay, saving, STEP export: timed first, those over a frame moved | timed 2026-12-23 ("Undo, saving and STEP export, timed"); nothing moved |
+| 7. Undo by replay, saving, STEP export: timed first, those over a frame moved | timed 2026-12-23 ("Undo, saving and STEP export, timed"); undo made short 2026-12-24, on the event thread; the others not started |
 
 ## The canvas's layout
 
@@ -82,8 +82,8 @@ What is left of `open` in hex-tiles and eurorack is making derived geometry agai
 - **The recovery log** is made on the event thread every 2 s while there are new steps (written on another): the checkpoint and all steps again each time. A sketch edit takes about 15 KB in it, most steps about 0.5 KB.
 - **STEP** (`graven-fab`, the calls `writePlanFiles` makes): eurorack 21.5 s, HP-15C plate 19.0 s and keys 16.2 s, hex-tiles 0.05 s. Building the solids is 0.6 to 1.1 s of that; writing is the rest. Stack samples put about half of it in one of OCCT's repair passes before writing (`ShapeFix_SplitCommonVertex`). The files are 70 to 143 MB.
 
-What to change, not decided:
+What to change:
 
-1. Undo: keep a few copies of the document (`native.Copy`) along the log and replay from the nearest, a handful of steps at most. Folding then takes a copy as its checkpoint.
-2. Plan files and STEP: a job on a lane, with a copy of the document. Leaving out the repair pass, if the files are as sound without it, would about halve the time. To be cancelled it needs OCCT's progress hook; without it, it drains.
-3. Saving: copy the document, then archive and write on a lane. The recovery log: only the new steps added, or made on the same lane.
+1. Undo: built 2026-12-24 (Mnemopyx: "Undo first"). `History.copies` (`lib/layout/copies.zig`) keeps copies of the document (`native.Copy`) along the log, one whenever replaying from the last would take over 4 ms or 16 entries; undo and folding replay from the nearest. Together they take 128 MB at most, thinning out behind the log's end. After 2000 steps undo takes 2 to 11 ms (pc-keyboard 4, was 461; the sketch at 500 steps 4, was 262), about what it takes after 10; what is left is mostly opening the copy. An edit that takes a copy is up to about 1 ms longer. Folding 1000 steps takes 20 to 34 ms (was 20 to 250), still over a frame, once in 500 steps past the 2000 kept.
+2. Not decided. Plan files and STEP: a job on a lane, with a copy of the document. Leaving out the repair pass, if the files are as sound without it, would about halve the time. To be cancelled it needs OCCT's progress hook; without it, it drains.
+3. Not decided. Saving: copy the document, then archive and write on a lane. The recovery log: only the new steps added, or made on the same lane.
