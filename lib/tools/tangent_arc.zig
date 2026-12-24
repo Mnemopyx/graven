@@ -12,7 +12,7 @@ pub const tool: tools.Tool = .{
     .name = "arc_tangent",
     .next = tools.asks(&.{
         .{ .kind = .curve_end, .ask = from_an_end },
-        .{ .kind = .place, .ask = "Click where the arc ends. " },
+        .{ .kind = .place, .ask = "Click where the arc ends. ", .offers = .{ .on = .held } },
     }),
     .stand = tools.standHere,
     .make = make,

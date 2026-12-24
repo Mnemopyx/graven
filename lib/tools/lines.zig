@@ -7,18 +7,17 @@ const Maker = tools.Maker;
 const Answers = tools.Answers;
 
 const from_to = tools.asks(&.{
-    .{ .kind = .place, .ask = "Click where the line starts. " },
-    .{ .kind = .place, .ask = "Click where the line ends. " },
+    .{ .kind = .place, .ask = "Click where the line starts. ", .offers = .{ .on = .held } },
+    .{ .kind = .place, .ask = "Click where the line ends. ", .offers = .{ .on = .held, .level = true } },
 });
-const along = tools.asks(&.{
-    .{ .kind = .place, .ask = "Click a place it runs through. " },
-    .{ .kind = .place, .ask = "Click another place it runs through. " },
-});
+const then: tools.Question = .{ .kind = .place, .ask = "Click another place it runs through. ", .offers = .{ .on = .passes } };
+const along = tools.asks(&.{ .{ .kind = .place, .ask = "Click a place it runs through. ", .offers = .{ .on = .passes } }, then });
+const out_from = tools.asks(&.{ .{ .kind = .place, .ask = "Click where the ray starts. ", .offers = .{ .on = .held } }, then });
 const example = &.{ tools.Answer{ .at = .{ .x = 40, .y = 10 }, .on = .{ .point = .{ .geom = 3, .role = .end } } }, tools.Answer{ .at = .{ .x = 60, .y = 10 }, .level = .across } };
 
 pub const point: tools.Tool = .{
     .name = "point",
-    .next = tools.asks(&.{.{ .kind = .place, .ask = "Click where the point goes. " }}),
+    .next = tools.asks(&.{.{ .kind = .place, .ask = "Click where the point goes. ", .offers = .{ .on = .held } }}),
     .stand = tools.standHere,
     .make = makePoint,
     .after = .stay,
@@ -41,8 +40,7 @@ fn drawSegment(m: *Maker, c: Answers) Maker.Error!skl.GeomId {
     const g = try m.draw(.{ .segment = .{ .a = c[0].at, .b = c[1].at, .construction = m.construction } });
     try m.join(.{ .geom = g, .role = .start }, c[0]);
     try m.join(.{ .geom = g, .role = .end }, c[1]);
-    // Held on something, it lies as that has it.
-    if (c[1].on == .nothing) try m.level(g, c[1]);
+    try m.level(g, c[1]);
     return g;
 }
 
@@ -52,7 +50,7 @@ pub const polyline: tools.Tool = .{ .name = "polyline", .next = from_to, .stand 
 fn makePolyline(m: *Maker, c: Answers) Maker.Error!void {
     const g = try drawSegment(m, c);
     const end: skl.PointRef = .{ .geom = g, .role = .end };
-    m.next = .{ .at = m.sketch.point(end) catch c[1].at, .on = .{ .point = end } };
+    m.next = .{ .at = m.sketch.point(end) catch c[1].at, .on = .{ .point = end }, .kept = .{ .on = true } };
 }
 
 pub const line: tools.Tool = .{ .name = "line", .next = along, .stand = tools.standHere, .make = makeLine, .after = .stay, .example = example };
@@ -64,7 +62,7 @@ fn makeLine(m: *Maker, c: Answers) Maker.Error!void {
     try m.through(g, c[1]);
 }
 
-pub const ray: tools.Tool = .{ .name = "ray", .next = along, .stand = tools.standHere, .make = makeRay, .after = .stay, .example = example };
+pub const ray: tools.Tool = .{ .name = "ray", .next = out_from, .stand = tools.standHere, .make = makeRay, .after = .stay, .example = example };
 
 fn makeRay(m: *Maker, c: Answers) Maker.Error!void {
     try apart(m, c);

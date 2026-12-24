@@ -546,6 +546,7 @@ fn drawPlacing(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f32) vo
     if (to != null) for (clicks) |c| construction_style.point(sketch_session.skPx(area, it, c), app.colors.construction, 5);
     if (to) |p| if (sketch_pick.sk_pointer) |raw| if (doc.sk_lock == null and sketch_pick.skDist(raw, p) * doc.state.view.ppm > 0.5)
         construction_style.point(sketch_session.skPx(area, it, p), app.colors.construction, 5);
+    if (to) |p| sketch_sigils.drawOffers(area, sketch_session.skPx(area, it, p));
     if (to) |p| drawReadout(area, it, p, px) else if (sketch_place.skBox() == .selection) drawSelectionBox(area, it, px);
     if (sketch_run.boxed()) |b| {
         const r = doc.state.view.rect(area, .{ .x0 = @min(b[0].x, b[1].x) + it.at.x, .y0 = @min(b[0].y, b[1].y) + it.at.y, .x1 = @max(b[0].x, b[1].x) + it.at.x, .y1 = @max(b[0].y, b[1].y) + it.at.y });

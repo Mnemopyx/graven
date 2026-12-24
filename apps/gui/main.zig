@@ -5405,14 +5405,14 @@ fn loadPrefs() void {
     if (ps.get("browser.group_by_type")) |v| if (v == .boolean) {
         browser_pane.group_by_type = v.boolean;
     };
-    if (ps.get("sketch.auto_coincide")) |v| if (v == .boolean) {
-        sketch_place.sk_auto.coincide = v.boolean;
+    if (ps.get("sketch.offer_join")) |v| if (v == .string) if (std.meta.stringToEnum(sketch_place.Offering, v.string)) |x| {
+        sketch_place.sk_auto.join = x;
     };
-    if (ps.get("sketch.auto_on_curve")) |v| if (v == .boolean) {
-        sketch_place.sk_auto.on_curve = v.boolean;
+    if (ps.get("sketch.offer_on_curve")) |v| if (v == .string) if (std.meta.stringToEnum(sketch_place.Offering, v.string)) |x| {
+        sketch_place.sk_auto.on_curve = x;
     };
-    if (ps.get("sketch.auto_level")) |v| if (v == .boolean) {
-        sketch_place.sk_auto.level = v.boolean;
+    if (ps.get("sketch.offer_level")) |v| if (v == .string) if (std.meta.stringToEnum(sketch_place.Offering, v.string)) |x| {
+        sketch_place.sk_auto.level = x;
     };
     if (ps.get("sketch.auto_level_percent")) |v| if (tomlFloat(v)) |f| {
         sketch_place.sk_auto.level_pct = std.math.clamp(f, 0, 50);
@@ -5638,9 +5638,9 @@ fn savePrefsIfChanged() void {
     ps.put("view.rulers", .{ .boolean = now.rulers }, .shared);
     ps.put("browser.group_by_type", .{ .boolean = now.group_by_type }, .shared);
     if (!maturity.forced) ps.put("tools.developer_mode", .{ .boolean = now.developer }, .shared);
-    ps.put("sketch.auto_coincide", .{ .boolean = now.sk_auto.coincide }, .shared);
-    ps.put("sketch.auto_on_curve", .{ .boolean = now.sk_auto.on_curve }, .shared);
-    ps.put("sketch.auto_level", .{ .boolean = now.sk_auto.level }, .shared);
+    ps.put("sketch.offer_join", .{ .string = @tagName(now.sk_auto.join) }, .shared);
+    ps.put("sketch.offer_on_curve", .{ .string = @tagName(now.sk_auto.on_curve) }, .shared);
+    ps.put("sketch.offer_level", .{ .string = @tagName(now.sk_auto.level) }, .shared);
     ps.put("sketch.auto_level_percent", .{ .float = now.sk_auto.level_pct }, .shared);
     ps.put("view.boundary_mode", .{ .boolean = now.boundary_mode }, .shared);
     ps.put("view.canvas_theme", .{ .string = @tagName(now.canvas_theme) }, .shared);

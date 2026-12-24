@@ -93,13 +93,14 @@ pub const Maker = struct {
     }
 
     /// Curve `g` that was drawn made to pass through the point that answer
-    /// `c` landed on, if it landed on one.
+    /// `c` landed on, if it landed on one and that was accepted.
     pub fn through(m: *Maker, g: skl.GeomId, c: tools.Answer) Error!void {
-        if (c.on == .point and c.on.point.geom != g) _ = try m.do(.{ .constrain = .{ .kind = .{ .point_on = .{ .p = c.on.point, .on = g } } } });
+        if (c.kept.on and c.on == .point and c.on.point.geom != g) _ = try m.do(.{ .constrain = .{ .kind = .{ .point_on = .{ .p = c.on.point, .on = g } } } });
     }
 
-    /// Line `g` held the way it was made to lie by answer `c`.
+    /// Line `g` held the way answer `c` has it lie, if that was accepted.
     pub fn level(m: *Maker, g: skl.GeomId, c: tools.Answer) Error!void {
+        if (!c.kept.level) return;
         const l = c.level orelse return;
         _ = try m.do(.{ .constrain = .{ .kind = switch (l) {
             .across => .{ .horizontal = .{ .geom = g } },
@@ -114,9 +115,10 @@ pub const Maker = struct {
         return error.Refused;
     }
 
-    /// Point `own` of what was drawn held on what answer `c` landed on.
+    /// Point `own` of what was drawn held on what answer `c` landed on, if
+    /// that was accepted.
     pub fn join(m: *Maker, own: skl.PointRef, c: tools.Answer) Error!void {
-        switch (c.on) {
+        if (c.kept.on) switch (c.on) {
             .nothing, .constraint => {},
             .point => |q| if (q.geom != own.geom) {
                 _ = try m.do(.{ .constrain = .{ .kind = .{ .coincident = .{ own, q } } } });
@@ -128,7 +130,7 @@ pub const Maker = struct {
                 const p = try m.do(.{ .crossing = x });
                 _ = try m.do(.{ .constrain = .{ .kind = .{ .coincident = .{ own, .{ .geom = p, .role = .point } } } } });
             },
-        }
+        };
     }
 };
 

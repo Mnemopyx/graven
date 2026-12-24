@@ -13,6 +13,8 @@
 //! | `admits` | whether an answer will do for a question of that kind |
 //! | `Key`, `key` | what of the conditions a preview depends on |
 //! | `follow` | an answer, with what only the way there says filled in |
+//! | `Offers` | what may be offered of an answer to a question |
+//! | `Taken`, `take` | what of it is accepted so far; an answer, with that marked on it |
 
 const std = @import("std");
 
@@ -39,6 +41,9 @@ pub fn Kit(comptime W: type) type {
             /// What is asked: shown while it is, and when an answer will
             /// not do.
             ask: []const u8,
+            /// What `make` holds of the answer, if it is accepted: offered
+            /// while it is being placed, never made without (`Taken`).
+            offers: W.Offers = .{},
         };
 
         pub const Tool = struct {

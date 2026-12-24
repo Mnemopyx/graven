@@ -145,6 +145,13 @@ const World = struct {
         };
     }
 
+    pub const Offers = struct {};
+    pub const Taken = struct {};
+
+    pub fn take(_: *Taken, a: @This().Answer) @This().Answer {
+        return a;
+    }
+
     pub const Way = ?void;
 
     pub fn follow(_: *Way, _: @This().Kind, _: []const @This().Answer, _: *const job.Options, a: @This().Answer) @This().Answer {

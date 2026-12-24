@@ -5,7 +5,7 @@ const tools = @import("root.zig");
 
 pub const tool: tools.Tool = .{
     .name = "tessellate",
-    .next = tools.asks(&.{.{ .kind = .place, .ask = "Click inside a closed path to fill it. " }}),
+    .next = tools.asks(&.{.{ .kind = .free, .ask = "Click inside a closed path to fill it. " }}),
     .stand = tools.standHere,
     .make = make,
     .after = .stay,

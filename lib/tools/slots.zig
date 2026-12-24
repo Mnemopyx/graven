@@ -11,8 +11,8 @@ const Answers = tools.Answers;
 pub const slot: tools.Tool = .{
     .name = "slot",
     .next = tools.asks(&.{
-        .{ .kind = .place, .ask = "Click the centre of one end. " },
-        .{ .kind = .place, .ask = "Click the centre of the other end. " },
+        .{ .kind = .place, .ask = "Click the centre of one end. ", .offers = .{ .on = .held } },
+        .{ .kind = .place, .ask = "Click the centre of the other end. ", .offers = .{ .on = .held, .level = true } },
         .{ .kind = .place, .ask = "Click how far out its sides are. " },
     }),
     .stand = stand,
@@ -38,7 +38,7 @@ fn make(m: *Maker, c: Answers) Maker.Error!void {
 }
 
 const around = tools.asks(&.{
-    .{ .kind = .place, .ask = "Click the centre it runs round. " },
+    .{ .kind = .place, .ask = "Click the centre it runs round. ", .offers = .{ .on = .held } },
     .{ .kind = .place, .ask = "Click the middle of its start. " },
     .{ .kind = .place, .ask = "Click where it ends, counter-clockwise. " },
     .{ .kind = .place, .ask = "Click how wide it is. " },

@@ -26,6 +26,7 @@ const app = @import("../main.zig");
 const doc = @import("../doc.zig");
 const canvas_dims = @import("../canvas/dims.zig");
 const canvas_tracks = @import("../canvas/tracks.zig");
+const canvas_theme = @import("../canvas/theme.zig");
 const sketch_annotate = @import("annotate.zig");
 const sketch_run = @import("run.zig");
 const sketch_paths = @import("paths.zig");
@@ -405,6 +406,59 @@ fn standsFor(s: *const skl.Sketch, g: Sigil, ci: skl.ConstraintId) bool {
     return std.meta.eql(pr[0], m) or std.meta.eql(pr[1], m);
 }
 
+/// Beside place `q`, above and to its right: a mark for each constraint
+/// offered there with the key that accepts it, an outline while it is only
+/// offered, filled once it will be made.
+pub fn drawOffers(area: dvui.Rect.Physical, q: dvui.Point.Physical) void {
+    const px = dvui.windowNaturalScale();
+    const font = dvui.Font.theme(.body).larger(-2);
+    const w = 40 * px;
+    const h = 24 * px;
+    const gap = 16 * px;
+    var n: f32 = 0;
+    for (sketch_run.offers()) |x| if (x != null) {
+        n += 1;
+    };
+    if (n == 0) return;
+    const wide = n * w + (n - 1) * 4 * px;
+    var x = q.x + gap;
+    var y = q.y - gap - h;
+    if (x + wide > area.x + area.w) x = q.x - gap - wide;
+    if (y < area.y) y = q.y + gap;
+    for (sketch_run.offers()) |offered| {
+        const o = offered orelse continue;
+        const kind: Kind, const key: []const u8 = switch (o.what) {
+            .join => .{ .coincident, "C" },
+            .lie_on => .{ .point_on, "O" },
+            .across => .{ .horizontal, "H" },
+            .upright => .{ .vertical, "V" },
+        };
+        const box: dvui.Rect.Physical = .{ .x = x, .y = y, .w = w, .h = h };
+        const paper = canvas_theme.lit(app.colors.paper);
+        const ink = if (o.kept) paper else app.colors.guide;
+        const round: dvui.CornerRect.Physical = .round(6 * px);
+        box.fill(round, .{ .color = .{ .color = if (o.kept) app.colors.guide else paper.opacity(0.85) } });
+        box.stroke(round, .{ .thickness = px, .color = .{ .color = app.colors.guide.opacity(if (o.kept) 1 else 0.6) } });
+        const m: dvui.Point.Physical = .{ .x = x + 13 * px, .y = y + h / 2 };
+        strokeSigil(if (kind == .coincident) &joined else strokes(kind), m, 1.5 * px, ink);
+        const t = font.textSize(key);
+        dvui.renderText(.{ .font = font, .text = key, .rs = .{ .r = .{ .x = x + 30 * px - t.w * px / 2, .y = y + (h - t.h * px) / 2, .w = t.w * px, .h = t.h * px }, .s = px }, .color = ink.opacity(0.85) }) catch {};
+        x += w + 4 * px;
+    }
+}
+
+/// A join offered: a point in its ring (made, it is the ring on the point).
+const joined = [_]Stroke{ arc(.{ 0, 0 }, 0.9, 0, 360, 20), arc(.{ 0, 0 }, 0.25, 0, 360, 10) };
+
+fn strokeSigil(drawn: []const Stroke, m: dvui.Point.Physical, thick: f32, colour: dvui.Color) void {
+    const px = dvui.windowNaturalScale();
+    for (drawn) |line| {
+        var pts: [24]dvui.Point.Physical = undefined;
+        for (line, pts[0..line.len]) |p, *o| o.* = .{ .x = m.x + p[0] * size / 2 * px, .y = m.y - p[1] * size / 2 * px };
+        dvui.Path.stroke(.{ .points = pts[0..line.len] }, .{ .thickness = thick, .color = .{ .color = colour } });
+    }
+}
+
 /// Every sigil and note shown, drawn: over the sketch and its dimensions.
 pub fn draw(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an: ?skl.solver.Analysis) void {
     const s = it.sketch;
@@ -446,11 +500,7 @@ pub fn draw(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an: ?skl.solve
             canvas_dims.strokeText(sketch_annotate.skDimLabel(&tb, c), .{ .at = .{ .x = m.x, .y = m.y }, .size = canvas_dims.dim_cap * px, .y_down = true, .align_x = 0.5, .align_y = 0.5 }, colour);
             continue;
         }
-        for (drawn) |line| {
-            var pts: [24]dvui.Point.Physical = undefined;
-            for (line, pts[0..line.len]) |p, *o| o.* = .{ .x = m.x + p[0] * size / 2 * px, .y = m.y - p[1] * size / 2 * px };
-            dvui.Path.stroke(.{ .points = pts[0..line.len] }, .{ .thickness = if (hover) 2.25 * px else 1.5 * px, .color = .{ .color = colour } });
-        }
+        strokeSigil(drawn, m, if (hover) 2.25 * px else 1.5 * px, colour);
     }
 }
 

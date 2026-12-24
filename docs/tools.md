@@ -44,8 +44,23 @@ What a tool can ask of the kit, beyond a list of questions:
 | `check` | why an answer will not do, or what it is taken to mean; quick, on the event thread |
 | `gather` | a tool that works on what is chosen: whether a click answers, or chooses more (mirror, radial) |
 | `early` | something to show before the first answer (offset lights what it takes) |
+| `Question.offers` | constraints suggested by an answer, made only when accepted (below) |
 | `Options` | what is set on the ribbon and in Properties: sides, counts, tiles |
 | `Maker.next`, `choose`, `size`, `lit`, `gone`, `gained` | the next run's first answer (polyline); what is chosen after; the readout's value; what the preview marks |
+
+## What is offered of an answer
+
+A constraint an answer suggests is shown by the pointer and made only when it is accepted (Mnemopyx, 2026-12-04 and 24: offered, not applied silently). A tool says what each of its questions can take, and nothing more:
+
+    .{ .kind = .place, .ask = "Click where the line ends. ", .offers = .{ .on = .held, .level = true } },
+
+| `Offers` | What `make` calls | Offered as |
+|---|---|---|
+| `on = .held` | `m.join` | joined (C), on a point or a crossing; on the curve (O) |
+| `on = .passes` | `m.through` | on it (O): what is drawn passes through a point |
+| `level` | `m.level` | level (H) or upright (V) |
+
+`make` calls these whether or not anything was accepted: they do nothing unless the answer says so (`Answer.kept`). The kit keeps what is accepted of the answer being placed (`Session.taken`): with what it is on, until it is on something else; a way to lie, wherever the pointer goes, until the place is given. What a question asks for by its kind (a curve's end) is not offered but held. The GUI draws the marks (`sigils.drawOffers`) and gives the constraint keys and ribbon buttons to the offer first (`skConstrain`); its settings (`sketch_place.SkAuto`: off, offered, applied) decide what is offered at all. A test over every tool checks that what a question offers is what accepting makes.
 
 ## Rules every tool keeps
 

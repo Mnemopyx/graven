@@ -60,30 +60,26 @@ pub fn skClickPoint() ?geom.Point {
 // Auto constraints (the owner, 2026-11-29: joined and closed paths made
 // easier) ------------------------------------------------------------------
 
-/// The auto-constraint modes: a click landing exactly on another
-/// element's point is held there (coincident); one placed on a curve is
-/// held on it (point on); a line drawn within `level_pct` (its slope, in
-/// percent) of horizontal or vertical is made so and held so. Not for
-/// composite or macro objects for now, neither made nor landed on. Alt
-/// held: none.
-pub const SkAuto = struct { coincide: bool = true, on_curve: bool = true, level: bool = true, level_pct: f32 = 5 };
+/// What is done with a constraint that a place being drawn to suggests:
+/// nothing; shown by the pointer, made when its key accepts it (Mnemopyx:
+/// nothing applied silently); or made without asking.
+pub const Offering = enum { off, offer, apply };
+
+/// Each kind of constraint offered (`tools.Offers` says which a tool's
+/// question can take): a place exactly on another element's point, joined
+/// to it; one near a curve, put on it and held on it; a line within
+/// `level_pct` (its slope, in percent) of horizontal or vertical, made so
+/// (moved there only once accepted). Not to members of composite or macro
+/// objects. Alt held: none.
+pub const SkAuto = struct { join: Offering = .offer, on_curve: Offering = .offer, level: Offering = .offer, level_pct: f32 = 5 };
 
 pub var sk_auto: SkAuto = .{};
 
-/// What the last `skClickPoint` put the click on, and the way it made
-/// the line lie: given to the click.
+/// What the last `skClickPoint` put the click on, and the way the line to
+/// it lies or nearly does: given to the click.
 pub var sk_auto_on: ?sketch_pick.SkPick = null;
 
 pub var sk_auto_level: ?tools.Level = null;
-
-/// Whether drawing tool `t` takes auto constraints: not the tools that
-/// make composite or macro objects.
-fn skAutoTool(t: sketch_tools.SkTool) bool {
-    return switch (t) {
-        .none, .polygon, .polar_grid, .rect_array, .dial, .tessellate => false,
-        else => true,
-    };
-}
 
 /// Whether geometry `g` may be auto-constrained to: not a member of a
 /// composite or macro object (library objects, such as circles and arcs,
@@ -95,15 +91,39 @@ fn skAutoTarget(s: *const skl.Sketch, g: skl.GeomId) bool {
     return grp.kind == .library or grp.kind == .plain;
 }
 
-/// Click point `q` (snapped) as the auto-constraint modes take it.
+/// Click point `q` (snapped) as what is offered and accepted there has it.
 fn skAutoPoint(q0: geom.Point) geom.Point {
     var q = q0;
-    if (!skAutoTool(sketch_tools.sk_tool) or canvas_snap.altHeld()) return q;
+    if (sketch_tools.sk_tool == .none or canvas_snap.altHeld()) return q;
+    const asked = sketch_run.asking() orelse return q;
+    if (asked.kind == .free) return q;
     const it = sketch_session.skItem() orelse return q;
     const s = it.sketch;
     const typed = sk_step_of.tool == sketch_tools.sk_tool and sk_step_of.n == sketch_run.clicks().len;
-    // On a point already there: held to it.
-    if (sk_auto.coincide) {
+    // The line to it level or upright: moved there when that is accepted
+    // (then wherever the pointer goes), else only offered when near.
+    var level_from: ?geom.Point = null;
+    const clicks = sketch_run.clicks();
+    if (asked.offers.level and clicks.len > 0) {
+        const b = clicks[clicks.len - 1];
+        const dx = q.x - b.x;
+        const dy = q.y - b.y;
+        const k = sk_auto.level_pct / 100.0;
+        const near: ?tools.Level = if (sk_auto.level == .off) null else if (@abs(dx) > 1e-9 and @abs(dy) <= k * @abs(dx)) .across else if (@abs(dy) > 1e-9 and @abs(dx) <= k * @abs(dy)) .upright else null;
+        const d = if (typed) sk_step_typed[2] else null;
+        // An angle typed is kept.
+        const lie: ?tools.Level = if (typed and sk_step_typed[3] != null) null else sketch_run.takenLevel() orelse if (sk_auto.level == .apply and d == null) near else null;
+        sk_auto_level = lie orelse near;
+        if (lie) |l| {
+            level_from = b;
+            q = switch (l) {
+                .across => .{ .x = if (d) |r| b.x + std.math.copysign(r, dx) else q.x, .y = b.y },
+                .upright => .{ .x = b.x, .y = if (d) |r| b.y + std.math.copysign(r, dy) else q.y },
+            };
+        }
+    }
+    // On a point already there.
+    if (sk_auto.join != .off) {
         const eps = 1e-6;
         for (sketch_pick.sk_hits[0..sketch_pick.sk_nhits]) |h| switch (h.pick) {
             .point => |r| if (sketch_pick.skDist(h.at, q) < eps and skAutoTarget(s, r.geom)) {
@@ -117,32 +137,13 @@ fn skAutoPoint(q0: geom.Point) geom.Point {
             else => {},
         };
     }
-    // A line's second end near level: made level.
-    var level_from: ?geom.Point = null;
-    if (sk_auto.level and sketch_run.clicks().len > 0 and (sketch_tools.sk_tool == .segment or sketch_tools.sk_tool == .polyline or (sketch_tools.sk_tool == .slot and sketch_run.clicks().len == 1)) and
-        !(typed and (sk_step_typed[2] != null or sk_step_typed[3] != null)))
-    {
-        const b = sketch_run.clicks()[sketch_run.clicks().len - 1];
-        const dx = q.x - b.x;
-        const dy = q.y - b.y;
-        const k = sk_auto.level_pct / 100.0;
-        if (@abs(dx) > 1e-9 and @abs(dy) <= k * @abs(dx)) {
-            q.y = b.y;
-            sk_auto_level = .across;
-            level_from = b;
-        } else if (@abs(dy) > 1e-9 and @abs(dx) <= k * @abs(dy)) {
-            q.x = b.x;
-            sk_auto_level = .upright;
-            level_from = b;
-        }
-    }
     // Near a curve: placed on it (where a level line meets it, when the
-    // line was made level), and held on it.
+    // line was made level).
     // Values typed for the step place it exactly: not moved onto a curve.
     const valued = typed and for (sk_step_typed) |v| {
         if (v != null) break true;
     } else false;
-    if (sk_auto.on_curve and !valued) {
+    if (sk_auto.on_curve != .off and !valued) {
         const reach = 6 * dvui.windowNaturalScale() / doc.state.view.ppm;
         for (sketch_pick.sk_hits[0..sketch_pick.sk_nhits]) |h| switch (h.pick) {
             .curve => |cv| {
@@ -312,16 +313,23 @@ pub var sk_step_typed = [4]?f64{ null, null, null, null };
 
 pub var sk_step_of: struct { tool: sketch_tools.SkTool, n: usize } = .{ .tool = .none, .n = 0 };
 
-/// What a click lands on, and the way the line to it was made to lie.
-pub const SkLanding = struct { on: ?sketch_pick.SkPick = null, level: ?tools.Level = null };
+/// What a click lands on, the way the line to it lies or nearly does, and
+/// which of these are held without being accepted.
+pub const SkLanding = struct { on: ?sketch_pick.SkPick = null, level: ?tools.Level = null, kept: tools.Kept = .{} };
 
 /// What a click where `skClickPoint` last was lands on: what the pointer
-/// is locked onto, else what the auto-constraint modes found
-/// (`skAutoPoint`). Values typed only place it: none constrains what is
-/// made (Mnemopyx 2026-12-22: they set current values).
+/// is locked onto (locking it is asking for that), else what was found
+/// there (`skAutoPoint`), held unasked only when set to be (`Offering`).
+/// Values typed only place it: none constrains what is made (Mnemopyx
+/// 2026-12-22: they set current values).
 pub fn skLanding() SkLanding {
-    if (doc.sk_lock) |l| return .{ .on = l.pick };
-    return .{ .on = sk_auto_on, .level = sk_auto_level };
+    if (doc.sk_lock) |l| return .{ .on = l.pick, .kept = .{ .on = true } };
+    const how = if (sk_auto_on) |p| (if (p == .curve) sk_auto.on_curve else sk_auto.join) else .off;
+    return .{ .on = sk_auto_on, .level = sk_auto_level, .kept = .{
+        .on = how == .apply,
+        // Held on something, a line lies as that has it.
+        .level = sk_auto.level == .apply and sk_auto_on == null,
+    } };
 }
 
 // The values box beside the pointer or the selection (Mnemopyx 2026-12-22) --

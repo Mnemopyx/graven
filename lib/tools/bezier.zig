@@ -7,8 +7,8 @@ const tools = @import("root.zig");
 pub const tool: tools.Tool = .{
     .name = "bezier",
     .next = tools.asks(&.{
-        .{ .kind = .place, .ask = "Click where the curve starts. " },
-        .{ .kind = .place, .ask = "Click where the curve ends. " },
+        .{ .kind = .place, .ask = "Click where the curve starts. ", .offers = .{ .on = .held } },
+        .{ .kind = .place, .ask = "Click where the curve ends. ", .offers = .{ .on = .held } },
         .{ .kind = .place, .ask = "Click where it heads from its start. " },
         .{ .kind = .place, .ask = "Click where it arrives from at its end. " },
     }),

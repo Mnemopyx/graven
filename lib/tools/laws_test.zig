@@ -379,3 +379,76 @@ test "what is copied is chosen first; reflected as well, an axis is asked for" {
     try testing.expect((try b.settle()).? == .made);
     try testing.expectEqual(null, b.s.run.tool);
 }
+
+/// Answer `i` of `t`'s example on something made for it there: a point, or
+/// a line through it. How many constraints the tool makes, those offered of
+/// that answer accepted or not.
+fn heldWith(t: *const tools.Tool, i: usize, curve: bool, kept: tools.Kept) !usize {
+    var b: Bench = undefined;
+    try b.init();
+    defer b.deinit();
+    b.conditions.chosen = t.example_chosen;
+    b.s.choose(t);
+    for (t.example, 0..) |e, k| {
+        var a = e;
+        a.kept = .{};
+        if (k == i) {
+            const p = e.at;
+            const g = try b.h.do(&b.m, .editSketch, .{ 0, if (curve)
+                .{ .segment = .{ .a = .{ .x = p.x - 3, .y = p.y - 37 }, .b = .{ .x = p.x + 3, .y = p.y + 37 } } }
+            else
+                .{ .point = .{ .at = p } } });
+            a.on = if (curve) .{ .curve = g } else .{ .point = .{ .geom = g, .role = .point } };
+            a.kept = kept;
+        }
+        try testing.expectEqual(null, b.s.answer(b.view(), a));
+    }
+    try testing.expect((try b.settle()).? == .made);
+    return b.m.sketches.items[0].sketch.constraints.items.len;
+}
+
+test "every tool: what its questions offer is made when accepted, not otherwise; and it makes no more" {
+    for (tools.all) |t| {
+        if (t.held or t.gather != null) continue;
+        for (t.example, 0..) |e, i| {
+            errdefer std.debug.print("tool: {s}, answer {d}\n", .{ t.name, i });
+            const q = t.next(t.example[0..i], &.{}).?;
+            // (Others are asked for what they are on.)
+            if (q.kind != .place and q.kind != .turn) continue;
+            for ([_]bool{ false, true }) |curve| {
+                const on: tools.Answer = .{ .at = e.at, .on = if (curve) .{ .curve = 0 } else .{ .point = .{ .geom = 0, .role = .point } } };
+                const without = try heldWith(t, i, curve, .{});
+                const with = try heldWith(t, i, curve, .{ .on = true });
+                try testing.expectEqual(tools.offered(q.offers, on).on != null, with > without);
+                if (e.level != null) try testing.expectEqual(q.offers.level, try heldWith(t, i, curve, .{ .level = true }) > without);
+            }
+        }
+    }
+}
+
+test "what is accepted: with what it is on until it leaves that; a way to lie until it is given" {
+    var b: Bench = undefined;
+    try b.init();
+    defer b.deinit();
+    const t = tools.byName("segment").?;
+    b.s.choose(t);
+    const end: tools.Answer = .{ .at = .{ .x = 40, .y = 10 }, .on = .{ .point = .{ .geom = 3, .role = .end } } };
+    const first = b.s.question().?.offers;
+    try testing.expect(!b.s.taken.accept(first, end, .lie_on));
+    try testing.expect(!b.s.taken.accept(first, end, .across));
+    try testing.expect(b.s.taken.accept(first, end, .join));
+    // Off it and back: to be accepted again.
+    b.s.aim(b.view(), .{ .at = .{ .x = 45, .y = 10 } }, 0);
+    try testing.expectEqual(tools.On.nothing, b.s.taken.on);
+    try testing.expect(b.s.taken.accept(first, end, .join));
+    try testing.expectEqual(null, b.s.answer(b.view(), end));
+    try testing.expect(b.s.run.given[0].kept.on);
+    try testing.expectEqual(tools.Taken{}, b.s.taken);
+    const second = b.s.question().?.offers;
+    try testing.expect(b.s.taken.accept(second, end, .across));
+    b.s.aim(b.view(), .{ .at = .{ .x = 45, .y = 30 } }, 0);
+    try testing.expectEqual(.across, b.s.taken.level.?);
+    // Again: no longer.
+    try testing.expect(b.s.taken.accept(second, end, .across));
+    try testing.expectEqual(null, b.s.taken.level);
+}
