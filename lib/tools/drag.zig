@@ -3,7 +3,8 @@
 //! pressed; an offset's parallel, which sets its distance; or, pressed on
 //! one of several curves chosen, all of them; and a constraint's mark (a
 //! dimension's value, a sigil), which only its place is changed by. The
-//! press says what, the release where to.
+//! press says what, the release where to. A point let go on another, or on
+//! a curve, can be held there.
 
 const std = @import("std");
 const layout = @import("graven_layout");
@@ -18,6 +19,7 @@ pub const tool: tools.Tool = .{
     .make = make,
     .after = .leave,
     .held = true,
+    .holds = holds,
     .example = &.{
         .{ .at = .{ .x = 0, .y = 10 }, .on = .{ .point = .{ .geom = 3, .role = .start } } },
         .{ .at = .{ .x = 3, .y = 14 } },
@@ -28,7 +30,11 @@ fn next(given: []const tools.Answer, _: *const tools.Options) ?tools.Question {
     return switch (given.len) {
         0 => .{ .kind = .grip, .ask = "" },
         // (A mark is not geometry: it lands on nothing.)
-        1 => .{ .kind = if (given[0].on == .constraint) .free else .place, .ask = "Let go where it goes. " },
+        1 => .{
+            .kind = if (given[0].on == .constraint) .free else .place,
+            .ask = "Let go where it goes. ",
+            .offers = if (given[0].on == .point) .{ .on = .held } else .{},
+        },
         else => null,
     };
 }
@@ -56,6 +62,7 @@ fn together(chosen: []const skl.GeomId, g: skl.GeomId) bool {
 fn make(m: *tools.Maker, c: tools.Answers) tools.Maker.Error!void {
     const s = m.sketch;
     const to = c[1].at;
+    const held = c[1].kept.on and holds(s, c[0..1], c[1]);
     const by: tools.Point = .{ .x = to.x - c[0].at.x, .y = to.y - c[0].at.y };
     _ = try m.do(switch (c[0].on) {
         .point => |p| point(s, p, to),
@@ -78,7 +85,77 @@ fn make(m: *tools.Maker, c: tools.Answers) tools.Maker.Error!void {
         } },
         else => return m.refuse("There is nothing there to move. "),
     });
+    if (held) try m.join(c[0].on.point, c[1]);
 }
+
+/// Whether the point held can be joined to, or held on, what `a` is on: not
+/// what it is part of or joined to already (that would shut a line up on
+/// itself), nor the rest of its object; and not a point that sets a
+/// parameter (it goes nowhere of its own).
+fn holds(s: *const skl.Sketch, given: []const tools.Answer, a: tools.Answer) bool {
+    const p = if (given[0].on == .point) given[0].on.point else return false;
+    const o = skl.composite.objectOf(s, p.geom);
+    if (o) |x| if (skl.library.dragParam(s, x, p, a.at) != null) return false;
+    // Shut up on its own other end.
+    for ([_]@FieldType(skl.PointRef, "role"){ .start, .end }) |r| if (r != p.role) {
+        if (s.point(.{ .geom = p.geom, .role = r }) catch null) |q| if (tools.dist(q, a.at) < 1e-6) return false;
+    };
+    const mine: Joined = .of(s, p);
+    switch (a.on) {
+        .nothing, .constraint => return false,
+        .point => |r| {
+            if (o != null and skl.composite.objectOf(s, r.geom) == o) return false;
+            const its: Joined = .of(s, r);
+            for (its.points()) |x| if (mine.has(x.geom)) return false;
+            return true;
+        },
+        .curve => |g| return free(s, &mine, o, g),
+        .crossing => |x| return free(s, &mine, o, x.a) and free(s, &mine, o, x.b),
+    }
+}
+
+/// Whether curve `g` has nothing of `mine` on it.
+fn free(s: *const skl.Sketch, mine: *const Joined, o: ?skl.GroupId, g: skl.GeomId) bool {
+    if (mine.has(g) or (o != null and skl.composite.objectOf(s, g) == o)) return false;
+    for (s.constraints.items) |c| if (c.kind == .point_on and c.kind.point_on.on == g) {
+        for (mine.points()) |x| if (std.meta.eql(x, c.kind.point_on.p)) return false;
+    };
+    return true;
+}
+
+/// A point and those joined to it (the first so many).
+const Joined = struct {
+    at: [32]skl.PointRef = undefined,
+    n: usize = 1,
+
+    fn of(s: *const skl.Sketch, p: skl.PointRef) Joined {
+        var j: Joined = .{};
+        j.at[0] = p;
+        var i: usize = 0;
+        while (i < j.n) : (i += 1) for (s.constraints.items) |c| if (c.kind == .coincident) {
+            const x, const y = c.kind.coincident;
+            if (std.meta.eql(x, j.at[i])) j.add(y) else if (std.meta.eql(y, j.at[i])) j.add(x);
+        };
+        return j;
+    }
+
+    fn add(j: *Joined, p: skl.PointRef) void {
+        for (j.points()) |x| if (std.meta.eql(x, p)) return;
+        if (j.n == j.at.len) return;
+        j.at[j.n] = p;
+        j.n += 1;
+    }
+
+    fn points(j: *const Joined) []const skl.PointRef {
+        return j.at[0..j.n];
+    }
+
+    /// Whether one of them is of geometry `g`.
+    fn has(j: *const Joined, g: skl.GeomId) bool {
+        for (j.points()) |x| if (x.geom == g) return true;
+        return false;
+    }
+};
 
 /// A point goes there; one that shows its object's parameter (a
 /// round-rect's corner centre: its radius) sets that.

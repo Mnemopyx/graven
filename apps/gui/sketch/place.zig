@@ -94,12 +94,13 @@ fn skAutoTarget(s: *const skl.Sketch, g: skl.GeomId) bool {
 /// Click point `q` (snapped) as what is offered and accepted there has it.
 fn skAutoPoint(q0: geom.Point) geom.Point {
     var q = q0;
-    if (sketch_tools.sk_tool == .none or canvas_snap.altHeld()) return q;
+    const held = sketch_run.holding();
+    if ((sketch_tools.sk_tool == .none and !held) or canvas_snap.altHeld()) return q;
     const asked = sketch_run.asking() orelse return q;
-    if (asked.kind == .free) return q;
+    if (asked.kind == .free or (held and asked.offers.on == .nothing)) return q;
     const it = sketch_session.skItem() orelse return q;
     const s = it.sketch;
-    const typed = sk_step_of.tool == sketch_tools.sk_tool and sk_step_of.n == sketch_run.clicks().len;
+    const typed = !held and sk_step_of.tool == sketch_tools.sk_tool and sk_step_of.n == sketch_run.clicks().len;
     // The line to it level or upright: moved there when that is accepted
     // (then wherever the pointer goes), else only offered when near.
     var level_from: ?geom.Point = null;
@@ -126,11 +127,11 @@ fn skAutoPoint(q0: geom.Point) geom.Point {
     if (sk_auto.join != .off) {
         const eps = 1e-6;
         for (sketch_pick.sk_hits[0..sketch_pick.sk_nhits]) |h| switch (h.pick) {
-            .point => |r| if (sketch_pick.skDist(h.at, q) < eps and skAutoTarget(s, r.geom)) {
+            .point => |r| if (sketch_pick.skDist(h.at, q) < eps and skAutoTarget(s, r.geom) and sketch_run.canHold(q, h.pick)) {
                 sk_auto_on = h.pick;
                 return q;
             },
-            .crossing => |x| if (sketch_pick.skDist(x.at, q) < eps and skAutoTarget(s, x.a) and skAutoTarget(s, x.b)) {
+            .crossing => |x| if (sketch_pick.skDist(x.at, q) < eps and skAutoTarget(s, x.a) and skAutoTarget(s, x.b) and sketch_run.canHold(q, h.pick)) {
                 sk_auto_on = h.pick;
                 return q;
             },
@@ -147,7 +148,7 @@ fn skAutoPoint(q0: geom.Point) geom.Point {
         const reach = 6 * dvui.windowNaturalScale() / doc.state.view.ppm;
         for (sketch_pick.sk_hits[0..sketch_pick.sk_nhits]) |h| switch (h.pick) {
             .curve => |cv| {
-                if (cv < 3 or cv >= s.geometry.items.len or !skAutoTarget(s, cv)) continue;
+                if (cv < 3 or cv >= s.geometry.items.len or !skAutoTarget(s, cv) or !sketch_run.canHold(q, h.pick)) continue;
                 const g = s.geometry.items[cv];
                 if (g.removed) continue;
                 var on = sketch_pick.skNearestOn(s, g, cv, q) orelse continue;
@@ -323,7 +324,7 @@ pub const SkLanding = struct { on: ?sketch_pick.SkPick = null, level: ?tools.Lev
 /// Values typed only place it: none constrains what is made (Mnemopyx
 /// 2026-12-22: they set current values).
 pub fn skLanding() SkLanding {
-    if (doc.sk_lock) |l| return .{ .on = l.pick, .kept = .{ .on = true } };
+    if (doc.sk_lock) |l| return if (sketch_run.canHold(l.at, l.pick)) .{ .on = l.pick, .kept = .{ .on = true } } else .{};
     const how = if (sk_auto_on) |p| (if (p == .curve) sk_auto.on_curve else sk_auto.join) else .off;
     return .{ .on = sk_auto_on, .level = sk_auto_level, .kept = .{
         .on = how == .apply,

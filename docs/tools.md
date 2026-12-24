@@ -43,6 +43,7 @@ What a tool can ask of the kit, beyond a list of questions:
 | `next(given, options)` | questions that depend on the answers (a fillet by its corner, or by two edges) or on what is set |
 | `check` | why an answer will not do, or what it is taken to mean; quick, on the event thread |
 | `gather` | a tool that works on what is chosen: whether a click answers, or chooses more (mirror, radial) |
+| `holds` | whether what an answer is on can hold what is offered there (a dragged point: not its own line) |
 | `early` | something to show before the first answer (offset lights what it takes) |
 | `Question.offers` | constraints suggested by an answer, made only when accepted (below) |
 | `Options` | what is set on the ribbon and in Properties: sides, counts, tiles |

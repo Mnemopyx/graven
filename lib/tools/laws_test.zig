@@ -452,3 +452,37 @@ test "what is accepted: with what it is on until it leaves that; a way to lie un
     try testing.expect(b.s.taken.accept(second, end, .across));
     try testing.expectEqual(null, b.s.taken.level);
 }
+
+test "a point dragged onto another, or onto a curve, is held there only when that is accepted" {
+    // The short line's end: to the level line's start, and to the upright one.
+    for ([_]tools.Answer{
+        .{ .at = .{ .x = 0, .y = 10 }, .on = .{ .point = .{ .geom = 3, .role = .start } } },
+        .{ .at = .{ .x = 20, .y = 25 }, .on = .{ .curve = 4 } },
+    }) |to| for ([_]bool{ false, true }) |kept| {
+        var b: Bench = undefined;
+        try b.init();
+        defer b.deinit();
+        const before = b.m.sketches.items[0].sketch.constraints.items.len;
+        const steps = b.h.stepCount();
+        b.s.choose(&tools.drag);
+        const p: tools.skl.PointRef = .{ .geom = 5, .role = .end };
+        try testing.expectEqual(null, b.s.answer(b.view(), .{ .at = .{ .x = 12, .y = 20 }, .on = .{ .point = p } }));
+        const q = b.s.question().?;
+        try testing.expect(tools.drag.holds.?(b.view().of, b.s.run.given[0..1], to));
+        b.s.aim(b.view(), to, 1);
+        if (kept) try testing.expect(b.s.taken.accept(q.offers, to, tools.offered(q.offers, to).on.?));
+        try testing.expectEqual(null, b.s.release(b.view(), to, 1));
+        try testing.expect((try b.settle()).? == .made);
+        const s = &b.m.sketches.items[0].sketch;
+        try testing.expectEqual(before + @intFromBool(kept), s.constraints.items.len);
+        try testing.expectApproxEqAbs(0, tools.dist(to.at, try s.point(p)), 1e-6);
+        try testing.expectEqual(steps + 1, b.h.stepCount());
+        // Held there, it is not offered again; nor its own other end, ever.
+        const from = [_]tools.Answer{.{ .at = to.at, .on = .{ .point = p } }};
+        try testing.expectEqual(!kept, tools.drag.holds.?(s, &from, to));
+        try testing.expect(!tools.drag.holds.?(s, &from, .{ .at = to.at, .on = .{ .point = .{ .geom = 5, .role = .start } } }));
+        try testing.expect(!tools.drag.holds.?(s, &from, .{ .at = to.at, .on = .{ .curve = 5 } }));
+        const far = try s.point(.{ .geom = 5, .role = .start });
+        try testing.expect(!tools.drag.holds.?(s, &from, .{ .at = far, .on = .{ .curve = 6 } }));
+    };
+}

@@ -59,6 +59,10 @@ pub fn Kit(comptime W: type) type {
             /// A tool that works on what is chosen: whether a click there
             /// answers, or chooses.
             gather: ?*const fn (s: *const W.Subject, c: *const W.Conditions, a: W.Answer) Gather = null,
+            /// Whether what `a` is on can hold what its question offers to
+            /// hold there, given the answers before; null: always. Quick:
+            /// asked on the event thread, for what is offered.
+            holds: ?*const fn (s: *const W.Subject, given: []const W.Answer, a: W.Answer) bool = null,
             /// Shows something from before its first answer, though that is
             /// not its last (`Maker.n` says how many there are).
             early: bool = false,
