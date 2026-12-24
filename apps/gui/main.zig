@@ -5437,6 +5437,9 @@ fn loadPrefs() void {
     if (ps.get("sketch.offer_level")) |v| if (v == .string) if (std.meta.stringToEnum(sketch_place.Offering, v.string)) |x| {
         sketch_place.sk_auto.level = x;
     };
+    if (ps.get("sketch.offer_relate")) |v| if (v == .string) if (std.meta.stringToEnum(sketch_place.Offering, v.string)) |x| {
+        sketch_place.sk_auto.relate = x;
+    };
     if (ps.get("sketch.auto_level_percent")) |v| if (tomlFloat(v)) |f| {
         sketch_place.sk_auto.level_pct = std.math.clamp(f, 0, 50);
     };
@@ -5664,6 +5667,7 @@ fn savePrefsIfChanged() void {
     ps.put("sketch.offer_join", .{ .string = @tagName(now.sk_auto.join) }, .shared);
     ps.put("sketch.offer_on_curve", .{ .string = @tagName(now.sk_auto.on_curve) }, .shared);
     ps.put("sketch.offer_level", .{ .string = @tagName(now.sk_auto.level) }, .shared);
+    ps.put("sketch.offer_relate", .{ .string = @tagName(now.sk_auto.relate) }, .shared);
     ps.put("sketch.auto_level_percent", .{ .float = now.sk_auto.level_pct }, .shared);
     ps.put("view.boundary_mode", .{ .boolean = now.boundary_mode }, .shared);
     ps.put("view.canvas_theme", .{ .string = @tagName(now.canvas_theme) }, .shared);

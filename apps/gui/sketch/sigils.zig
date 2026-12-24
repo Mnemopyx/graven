@@ -26,6 +26,8 @@ const app = @import("../main.zig");
 const doc = @import("../doc.zig");
 const canvas_dims = @import("../canvas/dims.zig");
 const canvas_tracks = @import("../canvas/tracks.zig");
+const elements = @import("../elements.zig");
+const i18n = @import("../i18n.zig");
 const canvas_theme = @import("../canvas/theme.zig");
 const sketch_annotate = @import("annotate.zig");
 const sketch_run = @import("run.zig");
@@ -407,43 +409,53 @@ fn standsFor(s: *const skl.Sketch, g: Sigil, ci: skl.ConstraintId) bool {
 }
 
 /// Beside place `q`, above and to its right: a mark for each constraint
-/// offered there with the key that accepts it, an outline while it is only
-/// offered, filled once it will be made.
+/// offered there, its name as on the ribbon and the key that accepts it, an outline while it
+/// is only offered, filled once it will be made. (Named, as the pointer
+/// carries them: none can be pointed at to ask.)
 pub fn drawOffers(area: dvui.Rect.Physical, q: dvui.Point.Physical) void {
     const px = dvui.windowNaturalScale();
     const font = dvui.Font.theme(.body).larger(-2);
-    const w = 40 * px;
-    const h = 24 * px;
+    const h = 22 * px;
+    const step = h + 3 * px;
     const gap = 16 * px;
-    var n: f32 = 0;
-    for (sketch_run.offers()) |x| if (x != null) {
+    const Mark = struct { kind: Kind, name: []const u8, key: []const u8, kept: bool };
+    var marks: [5]Mark = undefined;
+    var n: usize = 0;
+    var name_w: f32 = 0;
+    for (sketch_run.offers()) |offered| if (offered) |o| {
+        const kind: Kind, const name: []const u8, const key: []const u8 = switch (o.what) {
+            .join => .{ .coincident, comptime elements.get("sketch.constrain.coincident").label, "C" },
+            .lie_on => .{ .point_on, comptime elements.get("sketch.constrain.on-object").label, "O" },
+            .across => .{ .horizontal, comptime elements.get("sketch.constrain.horizontal").label, "H" },
+            .upright => .{ .vertical, comptime elements.get("sketch.constrain.vertical").label, "V" },
+            .parallel => .{ .parallel, comptime elements.get("sketch.constrain.parallel").label, "P" },
+            .square => .{ .perpendicular, comptime elements.get("sketch.constrain.perpendicular").label, "N" },
+            .tangent => .{ .tangent, comptime elements.get("sketch.constrain.tangent").label, "T" },
+            .equal => .{ .equal, comptime elements.get("sketch.constrain.equal").label, "E" },
+        };
+        marks[n] = .{ .kind = kind, .name = i18n.text(name), .key = key, .kept = o.kept };
+        name_w = @max(name_w, font.textSize(marks[n].name).w * px);
         n += 1;
     };
     if (n == 0) return;
-    const wide = n * w + (n - 1) * 4 * px;
-    var x = q.x + gap;
-    var y = q.y - gap - h;
-    if (x + wide > area.x + area.w) x = q.x - gap - wide;
-    if (y < area.y) y = q.y + gap;
-    for (sketch_run.offers()) |offered| {
-        const o = offered orelse continue;
-        const kind: Kind, const key: []const u8 = switch (o.what) {
-            .join => .{ .coincident, "C" },
-            .lie_on => .{ .point_on, "O" },
-            .across => .{ .horizontal, "H" },
-            .upright => .{ .vertical, "V" },
-        };
+    const w = 24 * px + name_w + 24 * px;
+    const tall = @as(f32, @floatFromInt(n)) * step - 3 * px;
+    const x = if (q.x + gap + w > area.x + area.w) q.x - gap - w else q.x + gap;
+    var y = if (q.y - gap - tall < area.y) q.y + gap else q.y - gap - tall;
+    const paper = canvas_theme.lit(app.colors.paper);
+    for (marks[0..n]) |o| {
         const box: dvui.Rect.Physical = .{ .x = x, .y = y, .w = w, .h = h };
-        const paper = canvas_theme.lit(app.colors.paper);
         const ink = if (o.kept) paper else app.colors.guide;
         const round: dvui.CornerRect.Physical = .round(6 * px);
         box.fill(round, .{ .color = .{ .color = if (o.kept) app.colors.guide else paper.opacity(0.85) } });
         box.stroke(round, .{ .thickness = px, .color = .{ .color = app.colors.guide.opacity(if (o.kept) 1 else 0.6) } });
-        const m: dvui.Point.Physical = .{ .x = x + 13 * px, .y = y + h / 2 };
-        strokeSigil(if (kind == .coincident) &joined else strokes(kind), m, 1.5 * px, ink);
-        const t = font.textSize(key);
-        dvui.renderText(.{ .font = font, .text = key, .rs = .{ .r = .{ .x = x + 30 * px - t.w * px / 2, .y = y + (h - t.h * px) / 2, .w = t.w * px, .h = t.h * px }, .s = px }, .color = ink.opacity(0.85) }) catch {};
-        x += w + 4 * px;
+        strokeSigil(if (o.kind == .coincident) &joined else strokes(o.kind), .{ .x = x + 13 * px, .y = y + h / 2 }, 1.5 * px, ink);
+        const t = font.textSize(o.name);
+        const ty = y + (h - t.h * px) / 2;
+        dvui.renderText(.{ .font = font, .text = o.name, .rs = .{ .r = .{ .x = x + 25 * px, .y = ty, .w = t.w * px, .h = t.h * px }, .s = px }, .color = ink }) catch {};
+        const kw = font.textSize(o.key).w * px;
+        dvui.renderText(.{ .font = font, .text = o.key, .rs = .{ .r = .{ .x = x + w - 8 * px - kw, .y = ty, .w = kw, .h = t.h * px }, .s = px }, .color = ink.opacity(0.7) }) catch {};
+        y += step;
     }
 }
 

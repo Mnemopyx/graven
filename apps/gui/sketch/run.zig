@@ -91,6 +91,7 @@ fn sync() *tools.Session {
     if (about.doc != doc.doc_generation or about.sketch != index) {
         drop();
         about = .{ .doc = doc.doc_generation, .sketch = index };
+        sketch_place.sk_touched = null;
     }
     const want = kitTool(sketch_tools.sk_tool);
     const has = s.chosen();
@@ -100,6 +101,7 @@ fn sync() *tools.Session {
 
 /// Tool `t` chosen: from its first question, whatever was given before.
 pub fn chose(t: SkTool) void {
+    sketch_place.sk_touched = null;
     if (made) |*s| if (kitTool(t)) |k| s.choose(k);
 }
 
@@ -195,7 +197,7 @@ fn picked(on: tools.On) ?sketch_pick.SkPick {
 fn answerOf(k: tools.Kind, s: *const skl.Sketch, p: geom.Point, l: sketch_place.SkLanding) tools.Answer {
     const hits = sketch_pick.sk_hits[0..sketch_pick.sk_nhits];
     const under: tools.On = if (hits.len > 0) landed(hits[0].pick) else .nothing;
-    var a: tools.Answer = .{ .at = p, .on = landed(l.on), .level = l.level, .over = under, .kept = l.kept };
+    var a: tools.Answer = .{ .at = p, .on = landed(l.on), .lie = l.lie, .like = l.like, .over = under, .kept = l.kept };
     switch (k) {
         // The piece nearest the pointer itself: points near it are passed
         // over (a piece is often short, its ends in reach too).
@@ -427,9 +429,15 @@ pub fn canHold(at: geom.Point, on: sketch_pick.SkPick) bool {
     }
 }
 
-/// The way the line being drawn was accepted to lie.
-pub fn takenLevel() ?tools.Level {
-    return if (made) |*s| s.taken.level else null;
+/// What is accepted of the place being drawn to.
+pub fn taken() tools.Taken {
+    return if (made) |*s| s.taken else .{};
+}
+
+/// The answer before the one being placed.
+pub fn last() ?tools.Answer {
+    const s = if (made) |*x| x else return null;
+    return if (s.making or s.run.n == 0) null else s.run.given[s.run.n - 1];
 }
 
 /// Where a click would be an answer now, and what is offered of it.
@@ -441,35 +449,49 @@ fn placing() ?struct { q: tools.Question, a: tools.Answer } {
     return .{ .q = q, .a = answerOf(q.kind, it.sketch, p, sketch_place.skLanding()) };
 }
 
-/// A constraint offered where the pointer is, and whether it will be made.
-pub const Offered = struct { what: tools.Offer, kept: bool };
+/// A constraint offered where the pointer is, whether it will be made, and
+/// what it is to.
+pub const Offered = struct { what: tools.Offer, kept: bool, to: ?skl.GeomId = null };
 
-pub fn offers() [2]?Offered {
-    const x = placing() orelse return .{ null, null };
-    const o = tools.offered(x.q.offers, x.a);
-    const t = &made.?.taken;
-    return .{
-        if (o.on) |w| .{ .what = w, .kept = x.a.kept.on or t.on != .nothing } else null,
-        if (o.level) |w| .{ .what = w, .kept = x.a.kept.level or t.level == x.a.level } else null,
+/// By what the place is on; level or upright; parallel or square; tangent;
+/// of one size.
+pub fn offers() [5]?Offered {
+    var out: [5]?Offered = @splat(null);
+    const x = placing() orelse return out;
+    const t = taken();
+    if (tools.offered(x.q.offers, x.a)) |w| out[0] = .{ .what = w, .kept = x.a.kept.on or t.on != .nothing };
+    const near = &sketch_place.sk_auto_near;
+    for (near.lies(), out[1..4]) |l, *o| if (l) |y| {
+        o.* = .{ .what = tools.offerOf(y), .kept = false, .to = y.to() };
     };
+    if (near.like) |g| out[4] = .{ .what = .equal, .kept = false, .to = g };
+    // What it is, near or not.
+    if (x.a.lie) |y| if (x.a.kept.lie or t.lie != null) {
+        out[switch (y) {
+            .across, .upright => 1,
+            .parallel, .square => 2,
+            .tangent => 3,
+        }] = .{ .what = tools.offerOf(y), .kept = true, .to = y.to() };
+    };
+    if (x.a.like) |g| if (x.a.kept.like or t.like != null) {
+        out[4] = .{ .what = .equal, .kept = true, .to = g };
+    };
+    return out;
 }
 
 /// Constraint `what` accepted for the place being drawn to (again: not):
 /// whether it is to be had there.
 pub fn accept(what: tools.Offer) bool {
     const x = placing() orelse return false;
-    return made.?.taken.accept(x.q.offers, x.a, what);
+    return made.?.taken.accept(x.q.offers, x.a, sketch_place.sk_auto_near, what);
 }
 
 /// Whether `accept` would have it; and whether it is accepted.
 pub fn canAccept(what: tools.Offer) ?bool {
+    for (offers()) |o| if (o) |x| if (x.what == what) return x.kept;
+    if (what != .across and what != .upright) return null;
     const x = placing() orelse return null;
-    const o = tools.offered(x.q.offers, x.a);
-    const t = &made.?.taken;
-    return switch (what) {
-        .join, .lie_on => if (o.on == what) x.a.kept.on or t.on != .nothing else null,
-        .across, .upright => if (x.q.offers.level) t.level == @as(tools.Level, if (what == .across) .across else .upright) else null,
-    };
+    return if (x.q.offers.lie != .nothing and x.a.lie == null) false else null;
 }
 
 /// The newest preview: what an answer where the pointer is would make.

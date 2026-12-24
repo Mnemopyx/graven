@@ -400,6 +400,8 @@ fn heldWith(t: *const tools.Tool, i: usize, curve: bool, kept: tools.Kept) !usiz
                 .{ .point = .{ .at = p } } });
             a.on = if (curve) .{ .curve = g } else .{ .point = .{ .geom = g, .role = .point } };
             a.kept = kept;
+            a.lie = .{ .parallel = 5 };
+            a.like = if (t.next(t.example[0..i], &.{}).?.offers.like == .radius) 6 else 5;
         }
         try testing.expectEqual(null, b.s.answer(b.view(), a));
     }
@@ -419,8 +421,9 @@ test "every tool: what its questions offer is made when accepted, not otherwise;
                 const on: tools.Answer = .{ .at = e.at, .on = if (curve) .{ .curve = 0 } else .{ .point = .{ .geom = 0, .role = .point } } };
                 const without = try heldWith(t, i, curve, .{});
                 const with = try heldWith(t, i, curve, .{ .on = true });
-                try testing.expectEqual(tools.offered(q.offers, on).on != null, with > without);
-                if (e.level != null) try testing.expectEqual(q.offers.level, try heldWith(t, i, curve, .{ .level = true }) > without);
+                try testing.expectEqual(tools.offered(q.offers, on) != null, with > without);
+                try testing.expectEqual(q.offers.lie != .nothing, try heldWith(t, i, curve, .{ .lie = true }) > without);
+                try testing.expectEqual(q.offers.like != .nothing, try heldWith(t, i, curve, .{ .like = true }) > without);
             }
         }
     }
@@ -434,23 +437,23 @@ test "what is accepted: with what it is on until it leaves that; a way to lie un
     b.s.choose(t);
     const end: tools.Answer = .{ .at = .{ .x = 40, .y = 10 }, .on = .{ .point = .{ .geom = 3, .role = .end } } };
     const first = b.s.question().?.offers;
-    try testing.expect(!b.s.taken.accept(first, end, .lie_on));
-    try testing.expect(!b.s.taken.accept(first, end, .across));
-    try testing.expect(b.s.taken.accept(first, end, .join));
+    try testing.expect(!b.s.taken.accept(first, end, .{}, .lie_on));
+    try testing.expect(!b.s.taken.accept(first, end, .{}, .across));
+    try testing.expect(b.s.taken.accept(first, end, .{}, .join));
     // Off it and back: to be accepted again.
     b.s.aim(b.view(), .{ .at = .{ .x = 45, .y = 10 } }, 0);
     try testing.expectEqual(tools.On.nothing, b.s.taken.on);
-    try testing.expect(b.s.taken.accept(first, end, .join));
+    try testing.expect(b.s.taken.accept(first, end, .{}, .join));
     try testing.expectEqual(null, b.s.answer(b.view(), end));
     try testing.expect(b.s.run.given[0].kept.on);
     try testing.expectEqual(tools.Taken{}, b.s.taken);
     const second = b.s.question().?.offers;
-    try testing.expect(b.s.taken.accept(second, end, .across));
+    try testing.expect(b.s.taken.accept(second, end, .{}, .across));
     b.s.aim(b.view(), .{ .at = .{ .x = 45, .y = 30 } }, 0);
-    try testing.expectEqual(.across, b.s.taken.level.?);
+    try testing.expectEqual(tools.Lie.across, b.s.taken.lie.?);
     // Again: no longer.
-    try testing.expect(b.s.taken.accept(second, end, .across));
-    try testing.expectEqual(null, b.s.taken.level);
+    try testing.expect(b.s.taken.accept(second, end, .{}, .across));
+    try testing.expectEqual(null, b.s.taken.lie);
 }
 
 test "a point dragged onto another, or onto a curve, is held there only when that is accepted" {
@@ -470,7 +473,7 @@ test "a point dragged onto another, or onto a curve, is held there only when tha
         const q = b.s.question().?;
         try testing.expect(tools.drag.holds.?(b.view().of, b.s.run.given[0..1], to));
         b.s.aim(b.view(), to, 1);
-        if (kept) try testing.expect(b.s.taken.accept(q.offers, to, tools.offered(q.offers, to).on.?));
+        if (kept) try testing.expect(b.s.taken.accept(q.offers, to, .{}, tools.offered(q.offers, to).?));
         try testing.expectEqual(null, b.s.release(b.view(), to, 1));
         try testing.expect((try b.settle()).? == .made);
         const s = &b.m.sketches.items[0].sketch;
@@ -485,4 +488,46 @@ test "a point dragged onto another, or onto a curve, is held there only when tha
         const far = try s.point(.{ .geom = 5, .role = .start });
         try testing.expect(!tools.drag.holds.?(s, &from, .{ .at = far, .on = .{ .curve = 6 } }));
     };
+}
+
+test "a line nearly parallel, square, tangent or as long: offered so, put there, and held" {
+    const P = tools.Point;
+    const Case = struct { from: tools.Answer, near: P, touched: ?tools.skl.GeomId = null, what: tools.Offer, at: P };
+    const r = 8;
+    for ([_]Case{
+        // From the short line's end, straight on; and square to it.
+        .{ .from = .{ .at = .{ .x = 12, .y = 20 }, .on = .{ .point = .{ .geom = 5, .role = .end } } }, .near = .{ .x = 30, .y = 20.3 }, .what = .parallel, .at = .{ .x = 30, .y = 20 } },
+        .{ .from = .{ .at = .{ .x = 12, .y = 20 }, .on = .{ .point = .{ .geom = 5, .role = .end } } }, .near = .{ .x = 12.3, .y = 40 }, .what = .square, .at = .{ .x = 12, .y = 40 } },
+        // By a line only touched: as long as it, 7.
+        .{ .from = .{ .at = .{ .x = 50, .y = 50 } }, .near = .{ .x = 50, .y = 57.2 }, .touched = 5, .what = .equal, .at = .{ .x = 50, .y = 57 } },
+        // From the circle's side, up; and from below it, to where it touches.
+        .{ .from = .{ .at = .{ .x = 85 + r, .y = 10 }, .on = .{ .curve = 6 }, .kept = .{ .on = true } }, .near = .{ .x = 85 + r + 0.5, .y = 30 }, .what = .tangent, .at = .{ .x = 85 + r, .y = 30 } },
+        .{ .from = .{ .at = .{ .x = 85 + r, .y = -20 } }, .near = .{ .x = 85 + r + 0.3, .y = 9.5 }, .touched = 6, .what = .tangent, .at = .{ .x = 85 + r, .y = 10 } },
+    }) |c| {
+        errdefer std.debug.print("{t}\n", .{c.what});
+        var b: Bench = undefined;
+        try b.init();
+        defer b.deinit();
+        const s = &b.m.sketches.items[0].sketch;
+        const before = s.constraints.items.len;
+        b.s.choose(tools.byName("segment").?);
+        try testing.expectEqual(null, b.s.answer(b.view(), c.from));
+        const o = b.s.question().?.offers;
+        const h = tools.relate.hints(s, o, c.from, c.near, .{ .slope = 0.05, .touched = c.touched });
+        const t = &b.s.taken;
+        try testing.expect(t.accept(o, .{ .at = c.near }, h, c.what));
+        const long = if (t.like) |g| tools.relate.size(s, o.like, g) else null;
+        const at = tools.relate.place(s, t.lie, c.from, c.near, long, 1);
+        try testing.expectApproxEqAbs(0, tools.dist(at, c.at), 1e-6);
+        const a: tools.Answer = .{ .at = at, .lie = t.lie, .like = t.like };
+        try testing.expectEqual(null, b.s.answer(b.view(), a));
+        try testing.expect((try b.settle()).? == .made);
+        const now = &b.m.sketches.items[0].sketch;
+        try testing.expectEqual(before + 1 + @as(usize, @intFromBool(c.from.kept.on)), now.constraints.items.len);
+        const end = try now.point(.{ .geom = @intCast(now.geometry.items.len - 1), .role = .end });
+        try testing.expectApproxEqAbs(0, tools.dist(end, c.at), 1e-6);
+        // Far from it, nothing of the kind is.
+        const far = tools.relate.hints(s, o, c.from, .{ .x = c.near.x + 60, .y = c.near.y + 45 }, .{ .slope = 0.05, .touched = c.touched });
+        try testing.expect(!(tools.Taken{}).acceptable(o, far, c.what));
+    }
 }

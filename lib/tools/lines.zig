@@ -8,12 +8,12 @@ const Answers = tools.Answers;
 
 const from_to = tools.asks(&.{
     .{ .kind = .place, .ask = "Click where the line starts. ", .offers = .{ .on = .held } },
-    .{ .kind = .place, .ask = "Click where the line ends. ", .offers = .{ .on = .held, .level = true } },
+    .{ .kind = .place, .ask = "Click where the line ends. ", .offers = .{ .on = .held, .lie = .any, .like = .length } },
 });
 const then: tools.Question = .{ .kind = .place, .ask = "Click another place it runs through. ", .offers = .{ .on = .passes } };
 const along = tools.asks(&.{ .{ .kind = .place, .ask = "Click a place it runs through. ", .offers = .{ .on = .passes } }, then });
 const out_from = tools.asks(&.{ .{ .kind = .place, .ask = "Click where the ray starts. ", .offers = .{ .on = .held } }, then });
-const example = &.{ tools.Answer{ .at = .{ .x = 40, .y = 10 }, .on = .{ .point = .{ .geom = 3, .role = .end } } }, tools.Answer{ .at = .{ .x = 60, .y = 10 }, .level = .across } };
+const example = &.{ tools.Answer{ .at = .{ .x = 40, .y = 10 }, .on = .{ .point = .{ .geom = 3, .role = .end } } }, tools.Answer{ .at = .{ .x = 60, .y = 10 }, .lie = .across } };
 
 pub const point: tools.Tool = .{
     .name = "point",
@@ -40,7 +40,8 @@ fn drawSegment(m: *Maker, c: Answers) Maker.Error!skl.GeomId {
     const g = try m.draw(.{ .segment = .{ .a = c[0].at, .b = c[1].at, .construction = m.construction } });
     try m.join(.{ .geom = g, .role = .start }, c[0]);
     try m.join(.{ .geom = g, .role = .end }, c[1]);
-    try m.level(g, c[1]);
+    try m.lie(g, c[0], c[1]);
+    try m.like(g, c[1]);
     return g;
 }
 

@@ -53,15 +53,17 @@ What a tool can ask of the kit, beyond a list of questions:
 
 A constraint an answer suggests is shown by the pointer and made only when it is accepted (Mnemopyx, 2026-12-04 and 24: offered, not applied silently). A tool says what each of its questions can take, and nothing more:
 
-    .{ .kind = .place, .ask = "Click where the line ends. ", .offers = .{ .on = .held, .level = true } },
+    .{ .kind = .place, .ask = "Click where the line ends. ", .offers = .{ .on = .held, .lie = .any, .like = .length } },
 
 | `Offers` | What `make` calls | Offered as |
 |---|---|---|
 | `on = .held` | `m.join` | joined (C), on a point or a crossing; on the curve (O) |
 | `on = .passes` | `m.through` | on it (O): what is drawn passes through a point |
-| `level` | `m.level` | level (H) or upright (V) |
+| `lie = .turned` | `m.lie` | level (H) or upright (V); parallel (P) or square (N) to a line |
+| `lie = .any` | `m.lie` | those, and tangent (T) to a circle or an arc |
+| `like` | `m.like` | equal (E): a line's length, a circle's radius |
 
-`make` calls these whether or not anything was accepted: they do nothing unless the answer says so (`Answer.kept`). The kit keeps what is accepted of the answer being placed (`Session.taken`): with what it is on, until it is on something else; a way to lie, wherever the pointer goes, until the place is given. What a question asks for by its kind (a curve's end) is not offered but held. The GUI draws the marks (`sigils.drawOffers`) and gives the constraint keys and ribbon buttons to the offer first (`skConstrain`); its settings (`sketch_place.SkAuto`: off, offered, applied) decide what is offered at all. A test over every tool checks that what a question offers is what accepting makes.
+`make` calls these whether or not anything was accepted: they do nothing unless the answer says so (`Answer.kept`). The kit keeps what is accepted of the answer being placed (`Session.taken`): with what it is on, until it is on something else; a way to lie and a size, wherever the pointer goes, until the place is given. How a line nearly lies is worked out in `relate.zig` (`hints`), of the curves where it starts and the one the pointer touched last, and `relate.place` puts the answer where the relation accepted has it. What a question asks for by its kind (a curve's end) is not offered but held. The GUI draws the marks (`sigils.drawOffers`) and gives the constraint keys and ribbon buttons to the offer first (`skConstrain`); its settings (`sketch_place.SkAuto`: off, offered, applied) decide what is offered at all. A test over every tool checks that what a question offers is what accepting makes.
 
 ## Rules every tool keeps
 

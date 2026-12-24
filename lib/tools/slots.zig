@@ -12,13 +12,13 @@ pub const slot: tools.Tool = .{
     .name = "slot",
     .next = tools.asks(&.{
         .{ .kind = .place, .ask = "Click the centre of one end. ", .offers = .{ .on = .held } },
-        .{ .kind = .place, .ask = "Click the centre of the other end. ", .offers = .{ .on = .held, .level = true } },
+        .{ .kind = .place, .ask = "Click the centre of the other end. ", .offers = .{ .on = .held, .lie = .turned } },
         .{ .kind = .place, .ask = "Click how far out its sides are. " },
     }),
     .stand = stand,
     .make = make,
     .after = .stay,
-    .example = &.{ .{ .at = .{ .x = 40, .y = 10 }, .on = .{ .point = .{ .geom = 3, .role = .end } } }, .{ .at = .{ .x = 70, .y = 10 }, .level = .across }, .{ .at = .{ .x = 55, .y = 16 } } },
+    .example = &.{ .{ .at = .{ .x = 40, .y = 10 }, .on = .{ .point = .{ .geom = 3, .role = .end } } }, .{ .at = .{ .x = 70, .y = 10 }, .lie = .across }, .{ .at = .{ .x = 55, .y = 16 } } },
 };
 
 /// Its radius not given yet: a quarter of its length.
@@ -32,7 +32,7 @@ fn make(m: *Maker, c: Answers) Maker.Error!void {
     if (!(tools.dist(c[0].at, c[1].at) > 1e-9)) return m.refuse("A slot needs its two ends' centres apart. ");
     const g = try m.object(.{ .slot = .{ .c0 = c[0].at, .c1 = c[1].at, .r = skl.library.slotRadius(c[0].at, c[1].at, c[2].at), .construction = m.construction } }, "Slot made: drag it to change it; its length, radius and angle are in Properties. ");
     // Its level is outside the object: taken off, it can turn.
-    try m.level(g + skl.library.Slot.side, c[1]);
+    try m.lie(g + skl.library.Slot.side, c[0], c[1]);
     try m.join(.{ .geom = g, .role = .centre }, c[0]);
     try m.join(.{ .geom = g + skl.library.Slot.second, .role = .centre }, c[1]);
 }

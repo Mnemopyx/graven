@@ -51,7 +51,10 @@ const figure_tol = layout.model.figure_tolerance;
 /// pointer.
 pub fn skClickPoint() ?geom.Point {
     sk_auto_on = null;
-    sk_auto_level = null;
+    sk_auto_lie = null;
+    sk_auto_like = null;
+    sk_auto_kept = .{};
+    sk_auto_near = .{};
     if (doc.sk_lock) |l| return l.at;
     const p = sketch_pick.sk_pointer orelse return null;
     return skAutoPoint(skTypedTarget(skSnap(p)));
@@ -70,8 +73,10 @@ pub const Offering = enum { off, offer, apply };
 /// to it; one near a curve, put on it and held on it; a line within
 /// `level_pct` (its slope, in percent) of horizontal or vertical, made so
 /// (moved there only once accepted). Not to members of composite or macro
-/// objects. Alt held: none.
-pub const SkAuto = struct { join: Offering = .offer, on_curve: Offering = .offer, level: Offering = .offer, level_pct: f32 = 5 };
+/// objects. `relate`: a line as near parallel or square to one it starts
+/// on or the pointer touched last, tangent to a circle or an arc, or of one
+/// size with it (`tools.relate`). Alt held: none.
+pub const SkAuto = struct { join: Offering = .offer, on_curve: Offering = .offer, level: Offering = .offer, relate: Offering = .offer, level_pct: f32 = 5 };
 
 pub var sk_auto: SkAuto = .{};
 
@@ -79,7 +84,17 @@ pub var sk_auto: SkAuto = .{};
 /// it lies or nearly does: given to the click.
 pub var sk_auto_on: ?sketch_pick.SkPick = null;
 
-pub var sk_auto_level: ?tools.Level = null;
+pub var sk_auto_lie: ?tools.Lie = null;
+pub var sk_auto_like: ?skl.GeomId = null;
+
+/// What of it was made so without being accepted; and what else it nearly
+/// is, where the pointer is.
+var sk_auto_kept: tools.Kept = .{};
+pub var sk_auto_near: tools.Hints = .{};
+
+/// The curve the pointer touched last while drawing: lines are offered to
+/// lie as it does.
+pub var sk_touched: ?skl.GeomId = null;
 
 /// Whether geometry `g` may be auto-constrained to: not a member of a
 /// composite or macro object (library objects, such as circles and arcs,
@@ -101,28 +116,29 @@ fn skAutoPoint(q0: geom.Point) geom.Point {
     const it = sketch_session.skItem() orelse return q;
     const s = it.sketch;
     const typed = !held and sk_step_of.tool == sketch_tools.sk_tool and sk_step_of.n == sketch_run.clicks().len;
-    // The line to it level or upright: moved there when that is accepted
+    if (!held) for (sketch_pick.sk_hits[0..sketch_pick.sk_nhits]) |h| if (h.pick == .curve and h.pick.curve >= 3 and skAutoTarget(s, h.pick.curve)) {
+        sk_touched = h.pick.curve;
+        break;
+    };
+    // How the line to it lies, and its length: put so when that is accepted
     // (then wherever the pointer goes), else only offered when near.
-    var level_from: ?geom.Point = null;
-    const clicks = sketch_run.clicks();
-    if (asked.offers.level and clicks.len > 0) {
-        const b = clicks[clicks.len - 1];
-        const dx = q.x - b.x;
-        const dy = q.y - b.y;
-        const k = sk_auto.level_pct / 100.0;
-        const near: ?tools.Level = if (sk_auto.level == .off) null else if (@abs(dx) > 1e-9 and @abs(dy) <= k * @abs(dx)) .across else if (@abs(dy) > 1e-9 and @abs(dx) <= k * @abs(dy)) .upright else null;
+    var line: ?struct { from: tools.Answer, lie: ?tools.Lie } = null;
+    const reach = 6 * dvui.windowNaturalScale() / doc.state.view.ppm;
+    if (asked.offers.lie != .nothing or asked.offers.like != .nothing) if (sketch_run.last()) |from| {
+        const near = tools.relate.hints(s, asked.offers, from, q, .{ .slope = sk_auto.level_pct / 100.0, .level = sk_auto.level != .off, .others = sk_auto.relate != .off, .touched = sk_touched });
+        sk_auto_near = near;
+        const taken = sketch_run.taken();
         const d = if (typed) sk_step_typed[2] else null;
+        const all = sk_auto.relate == .apply;
         // An angle typed is kept.
-        const lie: ?tools.Level = if (typed and sk_step_typed[3] != null) null else sketch_run.takenLevel() orelse if (sk_auto.level == .apply and d == null) near else null;
-        sk_auto_level = lie orelse near;
-        if (lie) |l| {
-            level_from = b;
-            q = switch (l) {
-                .across => .{ .x = if (d) |r| b.x + std.math.copysign(r, dx) else q.x, .y = b.y },
-                .upright => .{ .x = b.x, .y = if (d) |r| b.y + std.math.copysign(r, dy) else q.y },
-            };
+        sk_auto_lie = if (typed and sk_step_typed[3] != null) null else taken.lie orelse if (d != null) null else (if (sk_auto.level == .apply) near.level else null) orelse if (all) near.turned orelse near.tangent else null;
+        sk_auto_like = if (d != null) null else taken.like orelse if (all) near.like else null;
+        sk_auto_kept = .{ .lie = sk_auto_lie != null and taken.lie == null, .like = sk_auto_like != null and taken.like == null };
+        if (sk_auto_lie != null or sk_auto_like != null) {
+            line = .{ .from = from, .lie = sk_auto_lie };
+            q = tools.relate.place(s, sk_auto_lie, from, q, d orelse if (sk_auto_like) |g| tools.relate.size(s, asked.offers.like, g) else null, reach);
         }
-    }
+    };
     // On a point already there.
     if (sk_auto.join != .off) {
         const eps = 1e-6;
@@ -138,32 +154,31 @@ fn skAutoPoint(q0: geom.Point) geom.Point {
             else => {},
         };
     }
-    // Near a curve: placed on it (where a level line meets it, when the
-    // line was made level).
+    // Near a curve: placed on it (where the line meets it, when it is
+    // made to lie some way).
     // Values typed for the step place it exactly: not moved onto a curve.
     const valued = typed and for (sk_step_typed) |v| {
         if (v != null) break true;
     } else false;
     if (sk_auto.on_curve != .off and !valued) {
-        const reach = 6 * dvui.windowNaturalScale() / doc.state.view.ppm;
         for (sketch_pick.sk_hits[0..sketch_pick.sk_nhits]) |h| switch (h.pick) {
             .curve => |cv| {
                 if (cv < 3 or cv >= s.geometry.items.len or !skAutoTarget(s, cv) or !sketch_run.canHold(q, h.pick)) continue;
                 const g = s.geometry.items[cv];
                 if (g.removed) continue;
                 var on = sketch_pick.skNearestOn(s, g, cv, q) orelse continue;
-                if (level_from) |b| {
-                    // Alternate between the curve and the level line
-                    // until they meet (they cross there).
+                if (line) |l| if (sk_auto_like != null) {
+                    // Of a set length, it is on the curve or it is not.
+                    if (sketch_pick.skDist(on, q) > 1e-6) continue;
+                } else {
+                    // Alternate between the curve and the line until they
+                    // meet (they cross there).
                     var t = q;
-                    for (0..40) |_| {
-                        const n = sketch_pick.skNearestOn(s, g, cv, t) orelse break;
-                        t = if (sk_auto_level.? == .across) .{ .x = n.x, .y = b.y } else .{ .x = b.x, .y = n.y };
-                    }
+                    for (0..40) |_| t = tools.relate.place(s, l.lie, l.from, sketch_pick.skNearestOn(s, g, cv, t) orelse break, null, reach);
                     on = sketch_pick.skNearestOn(s, g, cv, t) orelse continue;
                     if (sketch_pick.skDist(on, t) > 1e-7) continue;
                     on = t;
-                }
+                };
                 if (sketch_pick.skDist(on, q) > reach) continue;
                 sk_auto_on = .{ .curve = cv };
                 return on;
@@ -316,7 +331,7 @@ pub var sk_step_of: struct { tool: sketch_tools.SkTool, n: usize } = .{ .tool = 
 
 /// What a click lands on, the way the line to it lies or nearly does, and
 /// which of these are held without being accepted.
-pub const SkLanding = struct { on: ?sketch_pick.SkPick = null, level: ?tools.Level = null, kept: tools.Kept = .{} };
+pub const SkLanding = struct { on: ?sketch_pick.SkPick = null, lie: ?tools.Lie = null, like: ?skl.GeomId = null, kept: tools.Kept = .{} };
 
 /// What a click where `skClickPoint` last was lands on: what the pointer
 /// is locked onto (locking it is asking for that), else what was found
@@ -326,10 +341,11 @@ pub const SkLanding = struct { on: ?sketch_pick.SkPick = null, level: ?tools.Lev
 pub fn skLanding() SkLanding {
     if (doc.sk_lock) |l| return if (sketch_run.canHold(l.at, l.pick)) .{ .on = l.pick, .kept = .{ .on = true } } else .{};
     const how = if (sk_auto_on) |p| (if (p == .curve) sk_auto.on_curve else sk_auto.join) else .off;
-    return .{ .on = sk_auto_on, .level = sk_auto_level, .kept = .{
+    return .{ .on = sk_auto_on, .lie = sk_auto_lie, .like = sk_auto_like, .kept = .{
         .on = how == .apply,
         // Held on something, a line lies as that has it.
-        .level = sk_auto.level == .apply and sk_auto_on == null,
+        .lie = sk_auto_kept.lie and sk_auto_on == null,
+        .like = sk_auto_kept.like and sk_auto_on == null,
     } };
 }
 

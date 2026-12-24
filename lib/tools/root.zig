@@ -121,8 +121,9 @@ pub const On = union(enum) {
     constraint: skl.ConstraintId,
 };
 
-/// Which way a line drawn to an answer was made to lie.
-pub const Level = enum { across, upright };
+pub const relate = @import("relate.zig");
+pub const Lie = relate.Lie;
+pub const Hints = relate.Hints;
 
 /// How far the pointer has gone round the first answer, counter-clockwise,
 /// since the second: whole turns, and back, count. Radians.
@@ -132,9 +133,11 @@ pub const Turn = struct { from: f64, by: f64 };
 pub const Answer = struct {
     at: Point,
     on: On = .nothing,
-    /// The line to it from the answer before was close enough to level to
-    /// be made so.
-    level: ?Level = null,
+    /// How the line to it from the answer before lies.
+    lie: ?Lie = null,
+    /// The line it makes one as long as, or the circle it makes one as
+    /// round as.
+    like: ?skl.GeomId = null,
     /// To a `turn` question: the kit's to fill in.
     turn: ?Turn = null,
     /// Which of the constraints offered of it are made (`Offers`).
@@ -148,9 +151,10 @@ pub const Answer = struct {
     click: bool = false,
 };
 
-/// The constraints an answer is given with: with what it is on, and that
-/// the line to it lies as `Answer.level` says.
-pub const Kept = struct { on: bool = false, level: bool = false };
+/// The constraints an answer is given with: with what it is on; that the
+/// line to it lies as `Answer.lie` says; that it is of one size with
+/// `Answer.like`.
+pub const Kept = struct { on: bool = false, lie: bool = false, like: bool = false };
 
 /// What a tool holds of an answer, if it is accepted (Mnemopyx: shown
 /// while you draw, accepted by a key, nothing applied silently).
@@ -164,55 +168,85 @@ pub const Offers = struct {
         /// (`Maker.join`).
         held,
     } = .nothing,
-    /// The line to it from the answer before, level or upright
-    /// (`Maker.level`).
-    level: bool = false,
+    /// The line to it from the answer before (`Maker.lie`).
+    lie: enum {
+        nothing,
+        /// Level or upright, parallel or square to a line.
+        turned,
+        /// Those, and tangent to a circle or an arc.
+        any,
+    } = .nothing,
+    /// Of one size with something there (`Maker.like`): a line's length,
+    /// or a circle's radius.
+    like: enum { nothing, length, radius } = .nothing,
 };
 
 /// One constraint offered.
-pub const Offer = enum { join, lie_on, across, upright };
+pub const Offer = enum { join, lie_on, across, upright, parallel, square, tangent, equal };
 
-/// What is offered of answer `a` to a question offering `o`.
-pub fn offered(o: Offers, a: Answer) struct { on: ?Offer, level: ?Offer } {
-    return .{
-        .on = switch (o.on) {
-            .nothing => null,
-            .passes => if (a.on == .point) .lie_on else null,
-            .held => switch (a.on) {
-                .point, .crossing => .join,
-                .curve => .lie_on,
-                .nothing, .constraint => null,
-            },
+/// What answer `a`, by what it is on, is offered to a question offering
+/// `o`; the rest is `relate.hints`'.
+pub fn offered(o: Offers, a: Answer) ?Offer {
+    return switch (o.on) {
+        .nothing => null,
+        .passes => if (a.on == .point) .lie_on else null,
+        .held => switch (a.on) {
+            .point, .crossing => .join,
+            .curve => .lie_on,
+            .nothing, .constraint => null,
         },
-        .level = if (!o.level) null else if (a.level) |l| switch (l) {
-            .across => .across,
-            .upright => .upright,
-        } else null,
+    };
+}
+
+/// What way to lie is called when it is offered.
+pub fn offerOf(l: Lie) Offer {
+    return switch (l) {
+        inline else => |_, tag| @field(Offer, @tagName(tag)),
     };
 }
 
 /// What is accepted of the answer being placed: with what it is on, until
-/// it is on something else; and a way for the line to it to lie, until it
-/// is given, wherever the pointer goes.
+/// it is on something else; and a way for the line to it to lie, and what
+/// it is of one size with, until it is given, wherever the pointer goes.
 pub const Taken = struct {
     on: On = .nothing,
-    level: ?Level = null,
+    lie: ?Lie = null,
+    like: ?skl.GeomId = null,
 
-    /// Accepts `what` of answer `a` to a question offering `o`, or, it
-    /// being accepted, no longer; whether it is to be had.
-    pub fn accept(t: *Taken, o: Offers, a: Answer, what: Offer) bool {
+    /// Accepts `what` of answer `a` to a question offering `o`, near to
+    /// what `h` says, or, it being accepted, no longer; whether it is to be
+    /// had. Level and upright are, near or not.
+    pub fn accept(t: *Taken, o: Offers, a: Answer, h: Hints, what: Offer) bool {
         switch (what) {
             .join, .lie_on => {
-                if (offered(o, a).on != what) return false;
+                if (offered(o, a) != what) return false;
                 t.on = if (sameOn(t.on, a.on)) .nothing else a.on;
             },
-            .across, .upright => {
-                if (!o.level) return false;
-                const l: Level = if (what == .across) .across else .upright;
-                t.level = if (t.level == l) null else l;
+            .equal => {
+                if (t.like != null) t.like = null else t.like = h.like orelse return false;
+            },
+            .across, .upright, .parallel, .square, .tangent => {
+                if (o.lie == .nothing) return false;
+                if (t.lie) |l| if (offerOf(l) == what) {
+                    t.lie = null;
+                    return true;
+                };
+                t.lie = switch (what) {
+                    .across => .across,
+                    .upright => .upright,
+                    else => for (h.lies()) |x| {
+                        if (x) |l| if (offerOf(l) == what) break l;
+                    } else return false,
+                };
             },
         }
         return true;
+    }
+
+    /// Whether `what`, not of what the answer is on, would be accepted.
+    pub fn acceptable(t: Taken, o: Offers, h: Hints, what: Offer) bool {
+        var x = t;
+        return x.accept(o, .{ .at = .{ .x = 0, .y = 0 } }, h, what);
     }
 
     /// Answer `a`, with what is accepted of it marked.
@@ -220,7 +254,8 @@ pub const Taken = struct {
         if (!sameOn(t.on, a.on)) t.on = .nothing;
         var out = a;
         if (t.on != .nothing) out.kept.on = true;
-        if (t.level != null and t.level == a.level) out.kept.level = true;
+        if (t.lie != null and std.meta.eql(t.lie, a.lie)) out.kept.lie = true;
+        if (t.like != null and t.like == a.like) out.kept.like = true;
         return out;
     }
 };

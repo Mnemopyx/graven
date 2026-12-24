@@ -509,7 +509,7 @@ fn skAutoProperties() void {
     defer app.popGroup(saved_group);
     app.heading("{s}", .{"Auto constraints"}, 8301);
     const how = [_][]const u8{ "Off", "Offered", "Applied" };
-    inline for (.{ "join", "on_curve", "level" }, .{ "Join to points", "Hold on curves", "Level lines" }, 0..) |field, label, i| {
+    inline for (.{ "join", "on_curve", "level", "relate" }, .{ "Join to points", "Hold on curves", "Level lines", "Relate to lines" }, 0..) |field, label, i| {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = i, .margin = .{ .y = 3 } });
         defer row.deinit();
         app.tagParent(label);
@@ -518,7 +518,7 @@ fn skAutoProperties() void {
         var k: usize = @backingInt(value.*);
         if (app.tdropdown(@src(), &how, .{ .choice = &k }, .{}, .{ .expand = .horizontal })) value.* = @fromBackingInt(@as(u2, @intCast(k)));
     }
-    if (sketch_place.sk_auto.level != .off) if (canvas_grids.numberProp("Within slope, %", sketch_place.sk_auto.level_pct, 0, 50, 8305)) |v| {
+    if (sketch_place.sk_auto.level != .off or sketch_place.sk_auto.relate != .off) if (canvas_grids.numberProp("Within slope, %", sketch_place.sk_auto.level_pct, 0, 50, 8305)) |v| {
         sketch_place.sk_auto.level_pct = @floatCast(v);
     };
 }

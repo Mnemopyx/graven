@@ -1356,6 +1356,7 @@ pub const all = [_]Element{
     .{ .id = "auto-constraints.join-to-points", .kind = .choice, .label = "Join to points" },
     .{ .id = "auto-constraints.hold-on-curves", .kind = .choice, .label = "Hold on curves" },
     .{ .id = "auto-constraints.level-lines", .kind = .choice, .label = "Level lines" },
+    .{ .id = "auto-constraints.relate-to-lines", .kind = .choice, .label = "Relate to lines" },
     .{ .id = "auto-constraints.within-slope", .kind = .field, .label = "Within slope, %" },
     .{ .id = "fill.fill-tool", .kind = .button, .action = "sketch.fill-tool", .label = "Fill tool", .tip = "Fill tool: Ctrl+click inside an area (the smallest closed path round that place) to fill it in the current fill style, or take that fill off; B again leaves it" },
     .{ .id = "ink.pen", .kind = .value, .label = "Pen" },

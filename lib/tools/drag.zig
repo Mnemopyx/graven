@@ -9,6 +9,7 @@
 const std = @import("std");
 const layout = @import("graven_layout");
 const tools = @import("root.zig");
+const Joined = @import("relate.zig").Joined;
 const geom = layout.geom;
 const skl = tools.skl;
 
@@ -122,40 +123,6 @@ fn free(s: *const skl.Sketch, mine: *const Joined, o: ?skl.GroupId, g: skl.GeomI
     };
     return true;
 }
-
-/// A point and those joined to it (the first so many).
-const Joined = struct {
-    at: [32]skl.PointRef = undefined,
-    n: usize = 1,
-
-    fn of(s: *const skl.Sketch, p: skl.PointRef) Joined {
-        var j: Joined = .{};
-        j.at[0] = p;
-        var i: usize = 0;
-        while (i < j.n) : (i += 1) for (s.constraints.items) |c| if (c.kind == .coincident) {
-            const x, const y = c.kind.coincident;
-            if (std.meta.eql(x, j.at[i])) j.add(y) else if (std.meta.eql(y, j.at[i])) j.add(x);
-        };
-        return j;
-    }
-
-    fn add(j: *Joined, p: skl.PointRef) void {
-        for (j.points()) |x| if (std.meta.eql(x, p)) return;
-        if (j.n == j.at.len) return;
-        j.at[j.n] = p;
-        j.n += 1;
-    }
-
-    fn points(j: *const Joined) []const skl.PointRef {
-        return j.at[0..j.n];
-    }
-
-    /// Whether one of them is of geometry `g`.
-    fn has(j: *const Joined, g: skl.GeomId) bool {
-        for (j.points()) |x| if (x.geom == g) return true;
-        return false;
-    }
-};
 
 /// A point goes there; one that shows its object's parameter (a
 /// round-rect's corner centre: its radius) sets that.

@@ -98,14 +98,28 @@ pub const Maker = struct {
         if (c.kept.on and c.on == .point and c.on.point.geom != g) _ = try m.do(.{ .constrain = .{ .kind = .{ .point_on = .{ .p = c.on.point, .on = g } } } });
     }
 
-    /// Line `g` held the way answer `c` has it lie, if that was accepted.
-    pub fn level(m: *Maker, g: skl.GeomId, c: tools.Answer) Error!void {
-        if (!c.kept.level) return;
-        const l = c.level orelse return;
-        _ = try m.do(.{ .constrain = .{ .kind = switch (l) {
+    /// Line `g`, drawn from answer `from` to answer `c`, held the way `c`
+    /// has it lie, if that was accepted.
+    pub fn lie(m: *Maker, g: skl.GeomId, from: tools.Answer, c: tools.Answer) Error!void {
+        if (!c.kept.lie) return;
+        _ = try m.do(.{ .constrain = .{ .kind = switch (c.lie orelse return) {
             .across => .{ .horizontal = .{ .geom = g } },
             .upright => .{ .vertical = .{ .geom = g } },
+            .parallel => |h| .{ .parallel = .{ .a = h, .b = g } },
+            .square => |h| .{ .perpendicular = .{ .a = h, .b = g } },
+            // Held on the curve where it touches, square to its radius
+            // there (a tangency would have a double root).
+            .tangent => |h| for ([_]tools.Answer{ from, c }, [_]@FieldType(skl.PointRef, "role"){ .start, .end }) |x, role| {
+                if (x.kept.on and tools.relate.isOn(m.sketch, x, h)) break .{ .normal = .{ .from = .{ .geom = h, .role = .centre }, .to = .{ .geom = g, .role = role }, .line = g } };
+            } else .{ .tangent = .{ .a = h, .b = g } },
         } } });
+    }
+
+    /// Line or circle `g` of one size with what answer `c` says, if that
+    /// was accepted.
+    pub fn like(m: *Maker, g: skl.GeomId, c: tools.Answer) Error!void {
+        if (!c.kept.like) return;
+        _ = try m.do(.{ .constrain = .{ .kind = .{ .equal = .{ .a = c.like orelse return, .b = g } } } });
     }
 
     /// Nothing is made, for this reason; the tool goes on waiting for the

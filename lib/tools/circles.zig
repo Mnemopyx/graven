@@ -15,7 +15,7 @@ fn draw(m: *Maker, c: Point, r: f64) Maker.Error!skl.GeomId {
 
 pub const centre: tools.Tool = .{
     .name = "circle",
-    .next = tools.asks(&.{ .{ .kind = .place, .ask = "Click the circle's centre. ", .offers = .{ .on = .held } }, .{ .kind = .place, .ask = "Click a place it passes through. ", .offers = .{ .on = .passes } } }),
+    .next = tools.asks(&.{ .{ .kind = .place, .ask = "Click the circle's centre. ", .offers = .{ .on = .held } }, .{ .kind = .place, .ask = "Click a place it passes through. ", .offers = .{ .on = .passes, .like = .radius } } }),
     .stand = tools.standHere,
     .make = makeCentre,
     .after = .stay,
@@ -26,6 +26,7 @@ fn makeCentre(m: *Maker, c: Answers) Maker.Error!void {
     const g = try draw(m, c[0].at, tools.dist(c[0].at, c[1].at));
     try m.join(.{ .geom = g, .role = .centre }, c[0]);
     try m.through(g, c[1]);
+    try m.like(g, c[1]);
 }
 
 pub const two_points: tools.Tool = .{

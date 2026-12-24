@@ -416,6 +416,10 @@ pub fn skOffer(kind: SkKind) ?tools.Offer {
         .point_on => .lie_on,
         .horizontal => .across,
         .vertical => .upright,
+        .parallel => .parallel,
+        .perpendicular => .square,
+        .tangent => .tangent,
+        .equal => .equal,
         else => null,
     };
 }

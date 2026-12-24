@@ -546,6 +546,9 @@ fn drawPlacing(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f32) vo
     if (to != null) for (clicks) |c| construction_style.point(sketch_session.skPx(area, it, c), app.colors.construction, 5);
     if (to) |p| if (sketch_pick.sk_pointer) |raw| if (doc.sk_lock == null and sketch_pick.skDist(raw, p) * doc.state.view.ppm > 0.5)
         construction_style.point(sketch_session.skPx(area, it, p), app.colors.construction, 5);
+    // What it would lie to, lit.
+    if (to != null) for (sketch_run.offers()) |o| if (o) |x| if (x.to) |g| if (g < it.sketch.geometry.items.len)
+        skDrawGeometry(area, it, it.sketch.geometry.items[g], app.colors.guide.opacity(if (x.kept) 0.45 else 0.25), 7 * px, false);
     if (to) |p| sketch_sigils.drawOffers(area, sketch_session.skPx(area, it, p));
     if (to) |p| drawReadout(area, it, p, px) else if (sketch_place.skBox() == .selection) drawSelectionBox(area, it, px);
     if (sketch_run.boxed()) |b| {
