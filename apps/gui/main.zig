@@ -1757,6 +1757,7 @@ fn startChoices() void {
     // A project is one .gnf file (Mnemopyx, 2026-12-15).
     if (startRow(.file_plus, "New project", "Empty: add what you need (I: inches)", "M", 1, false, "A new, empty project, in millimeters (I: in inches); nothing is in it until you add it, nothing is written until you save it, and until then changes are kept in the recovery log")) newProjectWork(.mm);
     if (startRow(.folder_open, "Open project…", "A .gnf file", "O", 3, false, "A project: one .gnf file, everything it needs inside it")) proceed(.open);
+    startRecovered();
     // What is left of the pane: the recent files, then the examples, each
     // scrolling when it outgrows its share.
     startHeading(.clock_counter_clockwise, "Open recent", 0, 14);
@@ -1789,6 +1790,56 @@ fn startChoices() void {
         defer scroll.deinit();
         startExamples();
     }
+}
+
+/// What runs that ended without closing left of documents never saved
+/// (`recovery_log.untitled`), when there is any.
+fn startRecovered() void {
+    const list = recovery_log.untitled.items;
+    if (list.len == 0) return;
+    startHeading(.clock_counter_clockwise, "Recovered", 2, 14);
+    var chosen: ?usize = null;
+    {
+        var scroll = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{ .expand = .horizontal, .max_size_content = .{ .w = dvui.max_float_safe, .h = 3 * 50 } });
+        defer scroll.deinit();
+        for (list, 0..) |u, k| {
+            const sub = std.fmt.allocPrint(dvui.currentWindow().arena(), "Never saved, last changed {f}", .{ago(u.time)}) catch "Never saved";
+            if (startRow(.file, "Untitled", sub, "", 60 + k, false, "Work in a document that had not been saved when Graven ended. Open it and save it to keep it; close it without saving to throw it away")) chosen = k;
+        }
+    }
+    if (chosen) |k| openUntitled(k);
+}
+
+/// How long ago `time` (seconds since 1970) was.
+fn ago(time: i64) std.fmt.Alt(i64, writeAgo) {
+    return .{ .data = @max(0, nowSeconds() - time) };
+}
+
+fn writeAgo(s: i64, w: *std.Io.Writer) std.Io.Writer.Error!void {
+    if (s < 60) return w.writeAll("just now");
+    if (s < 3600) return w.print("{d} min ago", .{@divTrunc(s, 60)});
+    if (s < 48 * 3600) return w.print("{d} h ago", .{@divTrunc(s, 3600)});
+    return w.print("{d} days ago", .{@divTrunc(s, 24 * 3600)});
+}
+
+/// Opens untitled recovered work `k` as it was: untitled, and not saved.
+fn openUntitled(k: usize) void {
+    const gpa = doc.state.gpa;
+    const bytes = recovery_log.untitledBytes(gpa, k) orelse {
+        tell("The recovered work could not be read. ");
+        return;
+    };
+    defer gpa.free(bytes);
+    var opened = history.openFile(gpa, bytes) catch {
+        tell("The recovered work could not be opened. ");
+        return;
+    };
+    ensureProject();
+    install(&opened, null);
+    // Never saved, with every step unsaved.
+    doc.hist.saved = null;
+    recovery_log.untitledOpened(k);
+    tell("Opened as it was when Graven ended. It is not saved yet. ");
 }
 
 /// The examples, in the start screen's Examples tab: a row each, its
@@ -4221,8 +4272,8 @@ fn embedLinkedImages() void {
     };
 }
 
-/// Makes `opened` the document open, from `path`.
-fn install(opened: *history.Opened, path: []const u8) void {
+/// Makes `opened` the document open, from `path` (null: untitled).
+fn install(opened: *history.Opened, path: ?[]const u8) void {
     // A part of its own; a new part still empty (nothing in it, nothing
     // done) gives way to it.
     const reuse = doc.part_open and doc.file_path == null and !doc.hist.isDirty() and doc.hist.stepCount() == 0;
@@ -4244,9 +4295,12 @@ fn install(opened: *history.Opened, path: []const u8) void {
     loadViews(opened.views);
     setFilePath(path);
     doc.autosave_paused = false;
-    recovery_log.noteBase(path);
+    doc.log_base = null;
     doc.logged = null;
-    canvas_images.loadLinkedImages(path);
+    if (path) |p| {
+        recovery_log.noteBase(p);
+        canvas_images.loadLinkedImages(p);
+    }
     if (doc.hist.read_only) noteReadOnly(doc.state.file_name);
     // Sheets stay in the file (no projects, Mnemopyx 2026-12-15).
     dvui.refresh(null, @src(), null);

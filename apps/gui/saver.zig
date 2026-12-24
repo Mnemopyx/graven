@@ -189,7 +189,9 @@ pub fn take() void {
             const saved: ?saving.Work.Saved = if (d.result) |r| r.save else |_| null;
             done(&u, saved);
             dvui.refresh(null, @src(), null);
-        } else if (d.result) |_| {} else |_| {
+        } else if (d.result) |r| {
+            if (r == .log) recovery_log.written();
+        } else |_| {
             // A log that could not be written: tried again.
             doc.logged = null;
         }

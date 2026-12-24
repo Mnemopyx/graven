@@ -54,6 +54,21 @@ var msg_buf: [1024]u8 = undefined;
 const Found = struct { path: []u8, log: []u8 };
 var found: std.ArrayList(Found) = .empty;
 
+/// The logs of documents never saved, the latest first: listed on the start
+/// screen (Mnemopyx, 2026-12-24).
+pub const Untitled = struct {
+    log: []u8,
+    /// When it was last written, in seconds since 1970 (UTC).
+    time: i64,
+};
+pub var untitled: std.ArrayList(Untitled) = .empty;
+
+/// The log the open document came from: kept until a log of its own is
+/// written, it is saved, or it is thrown away.
+var from: ?struct { log: []u8, generation: u64 } = null;
+/// The document the last log was asked for.
+var log_of: u64 = 0;
+
 /// The log the open recovery prompt came from: removed once answered.
 pub var offered: ?[]u8 = null;
 
@@ -118,8 +133,7 @@ fn moveLogs(dir_path: []const u8, into: []const u8) void {
     }
 }
 
-/// Reads what `recovered/` holds into `found`. An untitled part's log
-/// becomes a file there to open.
+/// Reads what `recovered/` holds into `found` and `untitled`.
 fn index(recovered: []const u8) void {
     const io = dvui.io;
     const a = gpa();
@@ -139,13 +153,12 @@ fn index(recovered: []const u8) void {
             continue;
         };
         if (l.path.len == 0) {
-            // Untitled: a whole file, kept beside the logs to be opened.
-            var nb: [300]u8 = undefined;
-            const name = std.fmt.bufPrint(&nb, "{s}.gnf", .{e.name[0 .. e.name.len - 4]}) catch e.name;
-            if (l.at == log_file.whole) dir.writeFile(io, .{ .sub_path = name, .data = l.bytes }) catch {};
-            dir.deleteFile(io, e.name) catch {};
-            a.free(full);
-            app.tell(std.fmt.bufPrint(&msg_buf, "An untitled part's unsaved work is kept as {s} in the work folder's recovered folder: open it there. ", .{name}) catch "An untitled part's unsaved work was kept in the work folder. ");
+            if (l.at != log_file.whole) {
+                a.free(full);
+                continue;
+            }
+            const time = if (dir.statFile(io, e.name, .{})) |st| st.mtime.toSeconds() else |_| 0;
+            untitled.append(a, .{ .log = full, .time = time }) catch a.free(full);
             continue;
         }
         const path = a.dupe(u8, l.path) catch {
@@ -154,6 +167,38 @@ fn index(recovered: []const u8) void {
         };
         found.append(a, .{ .path = path, .log = full }) catch {};
     }
+    std.mem.sort(Untitled, untitled.items, {}, struct {
+        fn later(_: void, x: Untitled, y: Untitled) bool {
+            return x.time > y.time;
+        }
+    }.later);
+}
+
+/// The document file in untitled log `k`, from `a`; null when it cannot be
+/// read.
+pub fn untitledBytes(a: std.mem.Allocator, k: usize) ?[]u8 {
+    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, untitled.items[k].log, gpa(), .limited(1 << 30)) catch return null;
+    defer gpa().free(bytes);
+    const l = log_file.parse(bytes) orelse return null;
+    return a.dupe(u8, l.bytes) catch null;
+}
+
+/// Untitled log `k` is the open document from here on.
+pub fn untitledOpened(k: usize) void {
+    letGo(false);
+    from = .{ .log = untitled.orderedRemove(k).log, .generation = doc.doc_generation };
+}
+
+/// A log asked for was written: what the open document came from is in it.
+pub fn written() void {
+    if (from) |f| if (f.generation == log_of) letGo(true);
+}
+
+fn letGo(delete: bool) void {
+    const f = from orelse return;
+    from = null;
+    if (delete) std.Io.Dir.cwd().deleteFile(dvui.io, f.log) catch {};
+    gpa().free(f.log);
 }
 
 // The open part ----------------------------------------------------------------
@@ -216,6 +261,7 @@ pub fn tick(id: dvui.Id) void {
         return;
     }
     saver.log(inst.path, name) catch return;
+    log_of = doc.doc_generation;
     doc.logged = now;
 }
 
@@ -224,6 +270,7 @@ pub fn dropCurrent() void {
     var nb: [64]u8 = undefined;
     drop(nameFor(&nb));
     doc.logged = null;
+    if (from) |f| if (f.generation == doc.doc_generation) letGo(true);
 }
 
 /// (After whatever is being written, so a log on its way goes too.)
