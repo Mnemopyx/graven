@@ -35,16 +35,11 @@ if (share === undefined) {
   process.exit(bad ? 1 : 0);
 }
 
-// Where Castle differs on purpose: its reason stands in the README.
+// Where only the words differ.
 const known = [
-  /return i32; }$/, // one problem, not two
-  /x & -2/, // asc's mask bug
-  /i32<f32>/, // the type's internal name
-  /^type T = U; type U = T/, // another problem
-  /return 18446744073709551615; }\nexport function h/, // asc: -1
-  /b: i32 = a \+ 1.*<i32>f\(a\);/, // asc: void
+  /return i32; }$/, // a type for a value: one problem, asc two
+  /i32<f32>/, // the type's name inside asc
 ];
-const voidCast = /^2322 \d+ \d+ Type 'void' is not assignable to type '\w+'\.$/;
 
 const cases = fs.readFileSync(new URL("cases.txt", import.meta.url), "utf8").trimEnd().split("\n---\n").map((source) => ({ source, hand: true }));
 for (let i = 0; i < +count; i++) {
@@ -86,16 +81,12 @@ async function difference({ source, file, hand }) {
   });
   if (known.some((k) => k.test(source))) return null;
   const ours = fs.existsSync(`${file}.txt`) ? fs.readFileSync(`${file}.txt`, "utf8").trimEnd().split("\n") : [];
-  // asc crashed: some of its problems may be missing.
-  if (/assertion/i.test(String(error))) return "unsupported";
+  // asc crashed, some of its problems may be missing; or it made a module
+  // that Binaryen refused.
+  if (/assertion|validate error/i.test(String(error))) return "unsupported";
   // asc names things by their file and function.
   const plain = problems.map((p) => p.replace(/'m\/(?:\w+[~/])*(\w+)'/g, "'$1'").replace("Module 'm'", "Module 'this file'"));
   if (ours.some((p) => p.includes("Not implemented")) && !plain.some((p) => p.includes("Not implemented"))) return "unsupported";
-  // asc's own mistake (README): passed over, but it leaves no module.
-  if (!hand && plain.some((p) => voidCast.test(p) && !ours.includes(p))) {
-    const rest = plain.filter((p) => !voidCast.test(p) || ours.includes(p));
-    return rest.join("\n") == ours.join("\n") ? "unsupported" : `asc: ${plain.join("\n")}\nCastle: ${ours.join("\n")}`;
-  }
   const at = plain.findIndex((p, i) => p != ours[i]);
   if (at >= 0 || ours.length > plain.length) {
     const k = at >= 0 ? at : plain.length;

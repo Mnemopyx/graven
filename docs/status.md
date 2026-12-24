@@ -308,8 +308,8 @@ The owner asked for Linux builds against glibc 2.28 and for all of OCCT that pul
 
 Mnemopyx: "Let's start on the converter from public AST to compiler AST"; "We'll start simply. AS text is the source interface. Wasm is the target. Graven formula implementation is internal to Graven." So there is no typed tree between: the parser's tree is converted straight to Castle's Wasm-shaped one, as asc does, and formulas are left as they are.
 
-- **Built:** `castle.compile(gpa, source)`, for functions on numbers. What it takes, and where it differs from asc: `lib/castle/README.md`.
-- **Checked:** `zig build castle-asc` against asc 0.28.21, about 1,500 random programs and 120 written ones; five of asc's mistakes in small integers and `switch` are not repeated. The library's tests run modules in WAMR.
+- **Built:** `castle.compile(gpa, source)`, for functions on numbers. What it takes, and what of asc is copied: `lib/castle/README.md`.
+- **Checked:** `zig build castle-asc` against asc 0.28.21, 3,200 random programs and some 260 written ones. asc's mistakes are copied too (Mnemopyx: "I'd start by remaining bug-for-bug compatible. … we need to trust that as authoritative."). The library's tests run modules in WAMR.
 - **Not built:** the rest of the language (classes, strings, arrays, imports, generics, asc's library, `**`, `%` of floats). Nothing in Graven uses it yet; extensions still build with asc.
 
 ## Castle, stages 1 to 3: sheets' formulas and sketches' expressions as Wasm (2026-12-23)

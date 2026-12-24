@@ -284,3 +284,268 @@ export const x: u8 = <u8>300; export const y: i8 = <i8>200; export const z = <u8
 export function f(x: i32): i32 { const a: u8 = <u8>300; return a + x; }
 ---
 function f(a: i32, b: i32 = a + 1): i32 { return a + b; } export function g(a: i32): void { <i32>f(a); }
+---
+export function f(a: i32): i32 { let x: u8 = 1; while (true) { x += 255; if (a) break; x = 0; if (!a) break; } return x; }
+---
+export function f(a: i32): i32 { let x: u8 = 1; let n = 0; let r = 0; while (n < 3) { n++; r = r * 1000 + x; x += 255; if (a) continue; x = 0; } return r; }
+---
+export function f(a: i32): i32 { switch (a) { default: if (a > 1) break; return 1; } a = 5; return a; }
+---
+export function f(a: i32): i32 { let r = 0; for (let i = 0; i < 3; i++) { switch (a) { default: if (a > 1) break; continue; } r += 5; } return r; }
+---
+export function f(a: i32): i32 { let x: u8 = 1; switch (a) { default: x += 255; if (a > 1) break; x = 0; } return x; }
+---
+export function f(a: i32): i32 { let x: u8 = 1; let n = 0; do { x += 255; if (a) continue; x = 0; } while (n++ < 2 && x < 200); return n; }
+---
+export function f(a: i32): i32 { let x: u8 = 1; for (let i = 0; i < 1; i++) { x += 255; if (a) break; x = 0; } return x; }
+---
+export function f(a: i32): i32 { let x: i32; while (true) { if (a) break; x = 1; if (!a) break; } return x; }
+---
+function g(a: i32, x: u8): u8 { if (a) return x + 255; return 5; } export function f(a: i32): i32 { return g(a, 1); }
+---
+export function f(a: i32): i32 { let x: u8 = 1; if (a) x += 255; return x / (x = 2); }
+---
+export function f(a: i32): i32 { let x: u8 = 1; if (a) x += 255; return i32(x == (x = 0)); }
+---
+function g(n: i32, x: u8): u8 { if (n == 0) return 0; return 3 / (g(n - 1, x) + 1) + 255; } export function f(a: i32): i32 { return g(a, 1); }
+---
+export function f(a: i32): i32 { let x: u8 = 1; if (a) x += 255; let y: i32 = x || (x = 0); return y; }
+---
+export function f(a: i32): i32 { return i32(bool(<u8>(a + 255))); }
+---
+export function f(a: i32): i32 { return <u8>((a + 300) << 32); }
+---
+export function f(a: i32): i32 { return <i32><i8>(<i8>(a * 200) & 0x7f) + <i32><i8>((a + 255) & <i8>127); }
+---
+export function f(a: i32): i32 { let x: i8 = <i8>(a * 100); let y: i8 = <i8>(a + 126); return (x + y) & y; }
+---
+export function f(a: i32): i32 { let x: u8 = 1; while (true) { x += 255; if (a) break; x = 0; if (!a) break; } return i32(x == 0); }
+---
+export function f(a: i32): i32 { let x: i32 = 0; for (let i = 0; i < 2; i++) { switch (a) { default: if (a > 1) break; continue; } x = 5; } return x; }
+---
+function g(a: i32, b: i32 = a + 1): i32 { return a + b; } export function f(a: i32): i32 { let r = 0; (g(a), r = g(a)); g(a); return r; }
+---
+type A = B; type B = C; type C = B; export function f(a: A): i32 { return 1; }
+---
+function g(n: i32, x: u8, y: u8 = x + 1): u8 { if (n == 0) return 0; return 3 / (g(n - 1, x) + 1) + 255 + y; } export function f(a: i32): i32 { return a < 0 || a > 500 ? 1 : g(a, 1); }
+---
+function g(b: i32 = <i32>1): i32 { return b; } export function f(a: i32): void { <i32>g(); }
+---
+const k = 5; function g(b: i32 = k): i32 { return b; } export function f(a: i32): void { <i32>g(); }
+---
+function g(b: i32 = (1)): i32 { return b; } export function f(a: i32): void { <i32>g(); }
+---
+function g(b: i32 = -1): i32 { return b; } export function f(a: i32): void { <i32>g(); }
+---
+const k = 5; function g(b: i32 = <i32>k): i32 { return b; } export function f(a: i32): void { <i32>g(); }
+---
+function g(b: i32 = <i32>1): i32 { return b; } export function f(a: i32): void { <i32>(a, <i32>g()); }
+---
+function g(b: i32 = <i32>1): i32 { return b; } export function f(a: i32): void { <i32>(a, g()); }
+---
+function g(b: i32 = <i32>1): i32 { return b; } export function f(a: i32): void { (a, <i32>g()); }
+---
+export function f(a: i32): i32 { { switch (a) { default: if (a > 1) break; return 1; } } return 3; }
+---
+export function f(a: i32): i32 { switch (a) { default: if (a > 1) return 2; else return 1; } return 3; }
+---
+export function f(a: i32): i32 { if (a) { switch (a) { default: if (a > 1) break; return 1; } } else return 2; return 3; }
+---
+export function f1(): i8 { <i64>i64(0 || <f64>1); return 1; }
+---
+export function f1(): i8 { i64(0 || <f64>1); return 1; }
+---
+export function f1(): i32 { i64(0 || <f64>1); return 1; }
+---
+export function f1(): i32 { let a = i64(0 || <f64>1); return 1; }
+---
+export function f1(): i32 { <i64>(0 || <f64>1); return 1; }
+---
+export function f1(): i32 { 0 || <f64>1; return 1; }
+---
+let g0: isize = -2;
+export function f1(): i8 { <i64>i64(0 || <f64>1); return 1; }
+---
+export function f0(p1: i32 = <i32>((~100))): f64 { return p1; }
+export function f1(): i8 { <i64>i64(0 || <f64>1); return 1; }
+---
+export function f4(p2: u16 = 127): void { p2 = (-200); }
+---
+export function f4(p2: u16 = 127): void { if (<bool>((p2 = (-200), <bool>true))) p2 = 1; }
+---
+export function f4(p2: u16 = 127): void { p2 = (-200), true; }
+---
+export function f4(p2: u8 = 127): void { p2 = (200 + 100); }
+---
+export function f(a: i32): void { if (a) { } else { let q: i32; q++; } }
+---
+export function f(a: i32): void { let d = 1; do { if (a) { a = 2; } else { let q: i32; q++; } a = 3; } while (--d > 0); }
+---
+export function f(a: i32): void { if (true) { } else { let q: i32; q++; } }
+---
+export function f(a: i32): void { let d = 1; do { let q: i32; q++; } while (--d > 0); }
+---
+export function f(p2: f32, c: i32): void { let d = 1; do { if (c) { p2 = 1; } else { let q: i32; q++; const v: u16 = 1; } } while (--d > 0); }
+---
+export function f(p2: f32, c: i32): void { let d = 1; do { if (true) { if (c) { p2 = 1; } else { let q: i32; q++; } } } while (--d > 0); }
+---
+export function f(p2: f32): void { if ((p2 = 127, <bool><u32>(p2))) { p2 = 1; } else { let q: i32; q++; } }
+---
+export function f(p2: f32): void { if (<bool>(p2 = 127, <bool><u32>p2)) { p2 = 1; } else { let q: i32; q++; } }
+---
+let g0: u16 = 1;
+export function f(p2: f32): void { if ((1 ? 200 : 1) || 1) { const v7: usize = usize(<i16>((<i16>(<u16>g0 + <u16>g0)) ^ <i16>(0 || -1))); let q: i32; q++; } }
+---
+export function f(p2: f32): void { if ((<u8>(255) ? <bool>(200) : <bool>(true)) || true) { let q: i32; q++; } }
+---
+export function f(p2: f32): void { let q: i32; q++; }
+---
+export function f(p2: f32): void { let q: i32; q++; let r: i32; r++; }
+---
+export function f(p2: i32): void { let d = 1; do { let q: i32; q++; } while (--d > 0); do { let q: i32; q++; } while (--p2 > 0); }
+---
+export function f(p2: i32): void { while (p2-- > 0) { let q: i32; q++; } }
+---
+export function f(p2: u16): void { p2 = (-200); }
+---
+export function f(p2: u16): void { p2 = (200000); }
+---
+export function f(p2: u16): void { let a: u16 = (-200); }
+---
+export function f(p2: u16): u16 { return (-200); }
+---
+export function f(p2: i32): u16 { return (p2); }
+---
+export function f(p2: i32): void { let a: u16 = (p2); }
+---
+export function f(p2: i32, q: u16): void { q = (p2); }
+---
+export function f(p2: i32, q: u16): void { q = ((p2)); }
+---
+export function f(p2: i32, q: u16): void { q = (p2 + 1); }
+---
+export function f(p2: i32, q: u16): void { q = (-p2); }
+---
+export function f(p2: i32, q: u16): void { q += (p2); }
+---
+export function f(p2: i32, q: u16): u16 { return (-p2); }
+---
+function g(q: u16): void {} export function f(p2: i32): void { g((p2)); }
+---
+export function f(p: i32): i32 { let a = p ? 1 : <f64>i64(1); return 1; }
+---
+function v(): void {} export function f(p: i32): i32 { (p ? 1 : v()) + 1; return 1; }
+---
+function v(): void {} export function f(p: i32): i32 { if (p) { (p ? 1 : v()) + 1; } return 1; }
+---
+function v(): void {} export function f(p: i32): i32 { if (p) { (p ? 1 : v()) + 1; return 2; } else return 1; }
+---
+function v(): void {} export function f(p: i32): i32 { while (p) { (p && v()) + 1; let q: i32; q++; } return 1; }
+---
+function v(): void {} export function f(p: i32): i32 { while (p) { (p && v()) + 1; let q: i32; break; } let q: i32; return q; }
+---
+function v(): void {} export function f(p: i32): i32 { let r: i32; if ((p && v()) + 1) r = 1; else r = 2; return r; }
+---
+function v(): void {} export function f(p: i32): i32 { let r: i32; (p && v()) + 1; r = 1; for (let i = 0; i < 2; i++) { r++; } return r; }
+---
+function v(): void {} export function f(p: i32): i32 { let r: i32; switch ((p && v()) + 1) { case 1: r = 1; return 1; default: return 2; } }
+---
+function v(): void {} let a: i32 = (1 && v()) + 1; export function f(p: i32): i32 { return a; }
+---
+function v(): void {} export function f(p: i32 = (1 && v()) + 1): i32 { return p; }
+---
+function v(): void {} function g(p: i32 = (1 && v()) + 1): i32 { return p; } export function f(p: i32): i32 { return g(); }
+---
+let g = 0;
+export function f(a: i32, b: i32): i32 { let r = 0; if ((a = 3, b = a - 3, b)) r = 1; else r = 2; return r + a + b; }
+---
+let g = 0;
+export function f(a: i32): i32 { let q: i32; if ((g = 3, g = g - 3, g)) { q = 1; } else { a = 5; } return a + g; }
+---
+let g = 0;
+export function f(a: i32): i32 { let q: i32; if ((a = g, a = 0, a)) { q++; } else { a = 5; } return a + g; }
+---
+let g = 0;
+export function f(a: i32): i32 { let q: i32; if ((a ? (a = 1) : 2, a = 0, a)) { q++; } else { a = 5; } return a + g; }
+---
+export function f(a: i32): i32 { let q: i32; if (((a = 0) || a)) { q++; } else { a = 5; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if (((a = 0) ? a : (a = 1, a - 1))) { q++; } else { a = 5; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if ((a = 1, a--, a)) { q++; } else { a = 5; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if ((a = 1, --a)) { q++; } else { a = 5; } return a; }
+---
+export function f(a: u8): i32 { let q: i32; if ((a = 255, a++, a)) { q++; } else { a = 5; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if ((a = 1, a -= 1)) { q++; } else { a = 5; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if (((((((((((((((((((((((1+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if ((((((((((((((((((((((((1+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if (((((((((((((((((((((((((1+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if ((((((((((((((((((((((((((1+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if (((((((((((((((((((((((((((((((((((((((((((((((1+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if ((((((((((((((((((((((((((((((((((((((((((((((((1+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if (((((((((((((((((((((((((((((((((((((((((((((((((1+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if ((((((((((((((((((((((((((((((((((((((((((((((((((1+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if (((((((((((((((((((((((((((((((((((((((((((((((((((1+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if ((((((((((((((((((((((((((((((((((((((((((((((((((((1+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if (((((((((((((((((((((((((((((((((((((((((((((((((((((1+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)+0)) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if (!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!1) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if (!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!1) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if (!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!1) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if (!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!1) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if (!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!1) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if (!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!1) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if (!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!1) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if (!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!1) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if (!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!1) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if (!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!1) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if (!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!1) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if ((a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, 1))))))))))) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if ((a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, 1))))))))))))) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if ((a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, 1))))))))))))))) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if ((a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, 1)))))))))))))))) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if ((a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, 1))))))))))))))))) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if ((a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, 1)))))))))))))))))) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if ((a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, 1))))))))))))))))))))))))) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if ((a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, 1)))))))))))))))))))))))))) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if ((a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, 1))))))))))))))))))))))))))))))) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if ((a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, 1)))))))))))))))))))))))))))))))))))))))))))))))))) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if ((a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, 1))))))))))))))))))))))))))))))))))))))))))))))))))) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if ((a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, 1)))))))))))))))))))))))))))))))))))))))))))))))))))) { a = 5; } else { q++; } return a; }
+---
+export function f(a: i32): i32 { let q: i32; if ((a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, 1))))))))))))))))))))))))))))))))))))))))))))))))))))) { a = 5; } else { q++; } return a; }

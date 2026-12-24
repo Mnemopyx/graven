@@ -129,7 +129,7 @@ const Global = struct {
     index: u32 = undefined,
 };
 
-const Alias = struct { node: *const Node, state: enum { new, resolving } = .new };
+const Alias = struct { node: *const Node, resolving: bool = false };
 
 /// How the value of an expression is wanted besides its type.
 const How = packed struct {
@@ -139,6 +139,8 @@ const How = packed struct {
     explicit: bool = false,
     /// Nothing above a small type.
     wrap: bool = false,
+    /// Not wanted.
+    drop: bool = false,
 };
 const implicitly: How = .{ .implicit = true };
 
@@ -384,13 +386,14 @@ const Converter = struct {
             if (n.name.len == 1) {
                 if (c.elements.get(name)) |e| switch (e.what) {
                     .alias => |*x| {
-                        if (x.state == .resolving) {
-                            c.report(.type_alias_circularly_references_itself, e.name.range, &.{name});
+                        const type_ = x.node.data.type.type;
+                        if (x.resolving) {
+                            _ = try c.not(type_, "Recursive types");
                             return null;
                         }
-                        x.state = .resolving;
-                        defer x.state = .new;
-                        break :found try c.typeOf(x.node.data.type.type) orelse return null;
+                        x.resolving = true;
+                        defer x.resolving = false;
+                        break :found try c.typeOf(type_) orelse return null;
                     },
                     .other => |what| {
                         _ = try c.not(node, what);
@@ -480,7 +483,6 @@ const Converter = struct {
             .locals = try c.vals(f.target.locals.items[f.params.len..]),
             .code = code,
         };
-        f.target.returns_wrapped = f.target.wrapped_so_far;
         c.flow = outer.flow;
         c.result = outer.result;
         c.exported = outer.exported;
@@ -517,8 +519,40 @@ const Converter = struct {
         if (body.data == .block) try c.statements(body.data.block.statements, &code) else _ = try c.not(body, "Arrow functions");
         if (f.result != .void and !f.flow.flags.terminates)
             c.report(.a_function_whose_declared_type_is_not_void_must_return_a_value, f.node.signature.data.function_type.returns.range, &.{});
+        // As with asc: one statement that Binaryen says may go on, where a
+        // value is wanted, is taken for the mark of an earlier problem. It
+        // is a `switch` after which the rest was left out.
+        if (f.result != .void and code.items.len == 1 and !stops(code.items)) code.items[0] = try c.trap();
         try c.leave(f, outer, code.items);
         return true;
+    }
+
+    /// Whether nothing goes on after `code`, by Binaryen's rules.
+    fn stops(code: []const *const Expr) bool {
+        for (code) |x| if (switch (x.*) {
+            .ret, .br, .@"unreachable" => true,
+            .drop => |y| stops(&.{y}),
+            .set => |s| stops(&.{s.x}),
+            .set_global => |s| stops(&.{s.x}),
+            .@"if" => |i| stops(&.{i.c}) or (i.@"else".len > 0 and stops(i.then) and stops(i.@"else")),
+            .block => |b| stops(b.code) and !reached(b.label, b.code),
+            .loop => |b| stops(b.code),
+            else => false,
+        }) return true;
+        return false;
+    }
+
+    /// Whether a statement of `code` goes to `l`.
+    fn reached(l: ir.Label, code: []const *const Expr) bool {
+        for (code) |x| if (switch (x.*) {
+            .br => |to| to == l,
+            .br_if => |b| b.label == l,
+            .@"if" => |i| reached(l, i.then) or reached(l, i.@"else"),
+            .block => |b| reached(l, b.code),
+            .loop => |b| reached(l, b.code),
+            else => false,
+        }) return true;
+        return false;
     }
 
     /// The function that fills in the arguments `f` was called without, by
@@ -556,8 +590,6 @@ const Converter = struct {
             for (args, 0..) |*x, i| x.* = try m.get(@intCast(i));
             const call_ = try m.call(.{ .func = f.index.? }, args);
             try code.append(c.a, if (f.result == .void) call_ else try m.e(.{ .ret = call_ }));
-            // While `f` is being compiled itself: not known.
-            g.target.wrapped_so_far = f.target.returns_wrapped;
         }
         try c.leave(g, outer, code.items);
         return g;
@@ -636,7 +668,6 @@ const Converter = struct {
                 const to = c.flow.break_label orelse
                     return c.report(.a_break_statement_can_only_be_used_within_an_enclosing_iteration_or_switch_statement, node.range, &.{});
                 c.flow.flags.breaks = true;
-                try c.flow.leave(to);
                 try out.append(a, try m.br(to));
             },
             .@"continue" => |s| {
@@ -647,7 +678,6 @@ const Converter = struct {
                 const to = c.flow.continue_label orelse
                     return c.report(.a_continue_statement_can_only_be_used_within_an_enclosing_iteration_statement, node.range, &.{});
                 c.flow.flags.continues = true;
-                try c.flow.leave(to);
                 c.flow.flags.terminates = true;
                 try out.append(a, try m.br(to));
             },
@@ -655,7 +685,7 @@ const Converter = struct {
                 var x: ?*const Expr = null;
                 if (s.value) |v| {
                     x = try c.expression(v, c.result, .{ .implicit = true, .wrap = c.exported });
-                    if (c.canOverflow(x.?, c.result)) c.flow.target.wrapped_so_far = false;
+                    if (!c.canOverflow(x.?, c.result)) c.flow.flags.returns_wrapped = true;
                     if (c.type == .void) {
                         try out.append(a, x.?);
                         x = null;
@@ -809,7 +839,6 @@ const Converter = struct {
         c.flow = f;
         var body: List = .empty;
         try c.body_(s.body, &body);
-        f.arrive(continues);
         const may_continue = f.flags.continues or f.flags.may_continue;
         const may_break = f.flags.breaks or f.flags.may_break;
         const falls = !f.flags.terminates and !f.flags.breaks;
@@ -834,7 +863,6 @@ const Converter = struct {
             if (cond.known == true and !may_break) outer.flags.terminates = true;
         }
         c.flow = outer;
-        outer.arrive(breaks);
         var x = try m.loop(again, body.items);
         if (may_break) x = try m.block(breaks, &.{x});
         try out.append(c.a, x);
@@ -856,7 +884,6 @@ const Converter = struct {
         c.flow = f;
         var body: List = .empty;
         try c.body_(s.body, &body);
-        f.arrive(continues);
         const may_continue = f.flags.continues or f.flags.may_continue;
         const may_break = f.flags.breaks or f.flags.may_break;
         const falls = !f.flags.terminates and !f.flags.breaks;
@@ -880,7 +907,6 @@ const Converter = struct {
             } else try outer.inheritEither(f, past);
         }
         c.flow = outer;
-        outer.arrive(breaks);
         const x = try m.loop(continues, &.{try m.when(cond.x, body.items)});
         try out.append(c.a, try m.block(breaks, &.{x}));
         if (never_past) try out.append(c.a, try c.trap());
@@ -915,7 +941,6 @@ const Converter = struct {
         c.flow = inner;
         var body: List = .empty;
         try c.body_(s.body, &body);
-        inner.arrive(continues);
         // What the flow outside takes over is of no loop.
         inner.break_label = null;
         inner.continue_label = null;
@@ -940,7 +965,6 @@ const Converter = struct {
         }
         try outer.inherit(f);
         c.flow = outer;
-        outer.arrive(breaks);
         var x = try m.when(cond.x, body.items);
         if (loops) x = try m.loop(again, &.{x});
         if (may_break) x = try m.block(breaks, &.{x});
@@ -991,9 +1015,6 @@ const Converter = struct {
             const may_break = f.flags.breaks or f.flags.may_break;
             f.flags.breaks = false;
             f.flags.may_break = false;
-            // One of them may get past, whatever comes after it. (asc
-            // leaves out what follows the switch: see the README.)
-            if (may_break) f.flags.terminates = false;
             if (may_break or (falls and i == s.cases.len - 1)) {
                 if (past) |p| try p.inheritEither(p, f) else past = f;
             } else if (!falls) outer.mergeEffects(f);
@@ -1002,14 +1023,17 @@ const Converter = struct {
         if (default != breaks) {
             if (past) |p| try outer.inherit(p) else outer.flags.terminates = true;
         } else if (past) |p| try outer.mergeBranch(p);
-        outer.arrive(breaks);
+        // As with asc, where a case ends in `return` or `continue` after a
+        // `break` that is not always taken, `outer` is taken not to go on,
+        // and what follows is left out.
         try out.append(c.a, try m.block(breaks, code.items));
-        if (outer.flags.terminates) try out.append(c.a, try c.trap());
     }
 
     // Expressions
 
-    fn expression(c: *Converter, whole: *const Node, want: Type, how: How) E {
+    fn expression(c: *Converter, whole: *const Node, want: Type, given: How) E {
+        var how = given;
+        if (want == .void) how.drop = true;
         var node = whole;
         while (node.data == .parenthesized) node = node.data.parenthesized.expression;
         c.type = want;
@@ -1023,10 +1047,10 @@ const Converter = struct {
             .assertion => |s| switch (s.kind) {
                 .prefix, .as => cast: {
                     const t = try c.typeOf(s.type.?) orelse break :cast try c.trap();
-                    break :cast try c.expression(s.expression, t, .{ .explicit = true, .wrap = how.wrap });
+                    break :cast try c.expression(s.expression, t, .{ .explicit = true, .wrap = how.wrap, .drop = how.drop });
                 },
                 // Of a number, nothing.
-                .non_null => try c.expression(s.expression, want.exceptVoid(), .{ .wrap = how.wrap }),
+                .non_null => try c.expression(s.expression, want.exceptVoid(), .{ .wrap = how.wrap, .drop = how.drop }),
                 .@"const" => try c.not(node, "Const assertion"),
             },
             .binary => |b| try c.binary(node, b.operator, b.left, b.right, want, how),
@@ -1040,7 +1064,7 @@ const Converter = struct {
                 const last = try c.expression(s.expressions[n], want, how);
                 break :comma try c.m.e(.{ .seq = .{ .code = code, .x = last } });
             },
-            .call => |s| try c.call(node, s),
+            .call => |s| try c.call(node, s, how.drop),
             .property_access => try c.not(node, "Property access"),
             .element_access => try c.not(node, "Element access"),
             .string, .template => try c.not(node, "Strings"),
@@ -1068,6 +1092,7 @@ const Converter = struct {
         const m = c.m;
         if (from == .void) {
             if (to == .void) return x;
+            c.type = to;
             return c.fail(.type_is_not_assignable_to_type, node.range, &.{ "void", to.text() });
         }
         if (to == .void) {
@@ -1109,10 +1134,7 @@ const Converter = struct {
 
     /// `x` without what may be above its small type.
     fn wrapped(c: *Converter, x: *const Expr, t: Type) E {
-        return if (c.canOverflow(x, t)) c.narrow(x, t) else x;
-    }
-
-    fn narrow(c: *Converter, x: *const Expr, t: Type) E {
+        if (!c.canOverflow(x, t)) return x;
         return switch (t) {
             .bool => c.m.bin(.i32_ne, x, try c.m.int(0)),
             .i8 => c.m.un(.i32_extend8_s, x),
@@ -1159,7 +1181,8 @@ const Converter = struct {
             return c.m.num(f);
         }
         const digits = node.data.integer;
-        var v: i64 = @bitCast(digits);
+        const signed: i64 = @bitCast(digits);
+        var v = signed;
         if (negative) {
             if (digits > 1 << 63) {
                 c.report(.literal_does_not_fit_into_i64_or_u64_types, node.range, &.{c.tree.source[node.range.start - 1 .. node.range.end]});
@@ -1177,9 +1200,9 @@ const Converter = struct {
         return c.m.e(switch (t.val()) {
             .i32 => .{ .i32 = @truncate(v) },
             .i64 => .{ .i64 = v },
-            // The digits' own value, sign and all.
-            .f32 => .{ .f32 = if (negative) -@as(f32, @floatFromInt(digits)) else @floatFromInt(digits) },
-            .f64 => .{ .f64 = if (negative) -@as(f64, @floatFromInt(digits)) else @floatFromInt(digits) },
+            // As with asc, digits past the largest i64 make a negative one.
+            .f32 => .{ .f32 = if (negative) -@as(f32, @floatFromInt(signed)) else @floatFromInt(signed) },
+            .f64 => .{ .f64 = if (negative) -@as(f64, @floatFromInt(signed)) else @floatFromInt(signed) },
         });
     }
 
@@ -1342,19 +1365,6 @@ const Converter = struct {
         return .{ .node = node, .x = x, .type = c.type };
     }
 
-    /// The right operand, once the left one, `l`, is compiled. If `l` is a
-    /// small local with something above it, and the right sets that to a
-    /// value without, `l` is no longer known to need care: it is given it
-    /// here. (asc gives it none: see the README.)
-    fn second(c: *Converter, l: *Operand, node: *const Node, want: Type, how: How) Error!Operand {
-        const care = if (c.canOverflow(l.x, l.type)) try c.narrow(l.x, l.type) else null;
-        const r = try c.operand(node, want, how);
-        if (care) |x| if (!c.canOverflow(l.x, l.type)) {
-            l.x = x;
-        };
-        return r;
-    }
-
     /// Both as the type common to them; null: there is none, reported.
     fn alike(c: *Converter, node: *const Node, op: Kind, l: *Operand, r: *Operand, want: Type, signs: bool, integers: bool) Error!?Type {
         const t = if (l.type == .void or r.type == .void) null else Type.common(l.type, r.type, signs);
@@ -1379,7 +1389,7 @@ const Converter = struct {
 
     fn compare(c: *Converter, node: *const Node, op: Kind, left: *const Node, right: *const Node, want: Type) E {
         var l = try c.operand(left, want, .{});
-        var r = try c.second(&l, right, l.type, .{});
+        var r = try c.operand(right, l.type, .{});
         const t = try c.alike(node, op, &l, &r, want, true, false) orelse return c.trap();
         c.type = .bool;
         return c.compute(switch (op) {
@@ -1427,13 +1437,14 @@ const Converter = struct {
         const what: Compute, const compound: bool = switch (op) {
             .@"<", .@">", .@"<=", .@">=" => return c.compare(node, op, left, right, want),
             .@"==", .@"===", .@"!=", .@"!==" => {
-                var l = try c.operand(left, want, .{});
-                const r = try c.second(&l, right, l.type, .{});
+                const l = try c.operand(left, want, .{});
+                const r = try c.operand(right, l.type, .{});
                 return c.equal(node, op, l, r, want);
             },
             .@"=" => {
                 const to = try c.place(left) orelse return c.trap();
-                const x = try c.expression(right, placeType(to), implicitly);
+                const r = try c.operand(right, placeType(to), .{});
+                const x = try c.converted(r.x, r.type, placeType(to), false, right);
                 return c.assign(to, x, right, want != .void);
             },
             .@"&&", .@"||" => return c.logical(node, op, left, right, want, how),
@@ -1477,12 +1488,12 @@ const Converter = struct {
                 const name = @tagName(op);
                 return c.fail(.the_operator_cannot_be_applied_to_type, node.range, &.{ if (compound) name[0 .. name.len - 1] else name, l.type.text() });
             }
-            const r = try c.second(&l, right, l.type, implicitly);
+            const r = try c.operand(right, l.type, implicitly);
             if (what == .rem and r.type.isFloat()) return c.not(node, "'%' of floats");
             l.x = try c.compute(what, l.x, r.x, r.type);
             break :t r.type;
         } else t: {
-            var r = try c.second(&l, right, l.type, .{});
+            var r = try c.operand(right, l.type, .{});
             const t = try c.alike(node, op, &l, &r, want, false, bits) orelse return c.trap();
             if (what == .rem and t.isFloat()) return c.not(node, "'%' of floats");
             l.x = try c.compute(what, l.x, r.x, t);
@@ -1505,8 +1516,8 @@ const Converter = struct {
         var l = try c.operand(left, want.exceptVoid(), pass);
         const right_flow = if (both) try f.forkThen(l.x, .{}) else try f.forkElse(l.x);
         c.flow = right_flow;
-        defer c.flow = f;
         if (want == .bool or want == .void) {
+            defer c.flow = f;
             const x = try c.truth(l.x, l.type, left);
             const known = c.decided(x);
             defer c.type = .bool;
@@ -1523,8 +1534,12 @@ const Converter = struct {
             try c.join(f, right_flow, z, both);
             return z;
         }
-        var r = try c.second(&l, right, l.type, pass);
-        const t = try c.alike(node, op, &l, &r, want, false, false) orelse return c.trap();
+        var r = try c.operand(right, l.type, pass);
+        const t = try c.alike(node, op, &l, &r, want, false, false) orelse {
+            // As with asc, what follows is taken as if it were the right side.
+            return c.trap();
+        };
+        defer c.flow = f;
         if (fold.run(l.x, c.globals.items)) |v| l.x = try m.e(v);
         const x = try c.truth(l.x, t, left);
         const z = if (c.decided(x)) |known| (if (known == both) r.x else l.x) else z: {
@@ -1569,8 +1584,8 @@ const Converter = struct {
         const other = try f.forkElse(cond.made);
         c.flow = other;
         var y = try c.operand(t.if_false, if (want == .auto) x.type else want, .{});
-        defer c.flow = f;
         if (want == .void) {
+            defer c.flow = f;
             c.flow = then;
             x.x = try c.converted(x.x, x.type, .void, false, t.if_true);
             c.flow = other;
@@ -1580,9 +1595,11 @@ const Converter = struct {
             return m.whenElse(cond.x, &.{x.x}, &.{y.x});
         }
         const all = (if (x.type == .void or y.type == .void) null else Type.common(x.type, y.type, false)) orelse {
+            // As with asc, what follows is taken as if it were the second.
             c.type = want;
             return c.fail(.type_is_not_assignable_to_type, t.if_false.range, &.{ y.type.text(), x.type.text() });
         };
+        defer c.flow = f;
         // What is known of the locals each reads is known where it is.
         c.flow = then;
         x.x = try c.converted(x.x, x.type, all, false, t.if_true);
@@ -1659,7 +1676,7 @@ const Converter = struct {
 
     // Calls
 
-    fn call(c: *Converter, node: *const Node, s: @FieldType(Node.Data, "call")) E {
+    fn call(c: *Converter, node: *const Node, s: @FieldType(Node.Data, "call"), drop: bool) E {
         const m = c.m;
         var callee: *const Node = s.callee;
         while (callee.data == .parenthesized) callee = callee.data.parenthesized.expression;
@@ -1726,6 +1743,13 @@ const Converter = struct {
             // Last, after what the others do.
             const last = &args[args.len - 1];
             last.* = try m.e(.{ .seq = .{ .code = try m.list(&.{set}), .x = last.* } });
+            to.flow.flags = f.flow.flags;
+            // As with asc, only here, and before a cast has its value: so
+            // `<i32>f();` is a problem.
+            if (drop and f.result != .void) {
+                c.type = .void;
+                return m.e(.{ .drop = try m.call(.{ .func = to.index.? }, args) });
+            }
         }
         c.type = f.result;
         return m.e(.{ .call = .{ .f = .{ .func = to.index.? }, .args = args } });

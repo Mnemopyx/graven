@@ -19,21 +19,21 @@ Functions on numbers: parameters (with initializers, left out by callers in the 
 
 Everything else is a "Not implemented" problem at its place: classes, strings, arrays, imports, generics, function values, asc's library (`Math` too), `**`, and `%` of floats. asc's warnings are not given.
 
-## Checked against asc
+## The same as asc, mistakes included
 
-`zig build castle-asc -- <a built assemblyscript package> [programs] [seed]` compiles the same programs with both, and compares problems (number, place, text) and what every exported function returns for many arguments. 2026-12-24, asc 0.28.21: the cases of `bench/castle-asc/cases.txt` and some 1,500 random programs agree, but for what follows.
+asc is the one main AssemblyScript compiler, so what it does is what is right: Castle starts out bug-for-bug compatible (Mnemopyx, 2026-12-24). Where asc looks wrong, copy it; do not correct it. Some of what is copied:
 
-Where asc gives wrong values and Castle does not (`wamr_test.zig` holds each):
-
-- What a small integer may hold above its type is not followed through `break` and `continue`: `let x: u8 = 1; while (true) { x += 255; if (a) break; x = 0; … } return x;` returns 256.
-- Nor through every `return`: only the last counts, so a `u8` function may give its caller 256.
-- Nor when the right operand assigns to the left: `x / (x = 2)`.
-- `x & -2` counts as fitting any small type: `<u8>(x & -2)` may be negative.
-- After a `switch` whose case has a conditional `break` before a `return` or `continue`, the statements that follow are left out.
-
-And where it refuses or misreads what is right:
-
+- What a small integer may hold above its type is not followed through `break` and `continue`: `let x: u8 = 1; while (true) { x += 255; if (a) break; x = 0; … } return x;` returns 256. Nor through every `return` (only the last counts), nor when the right operand assigns to the left (`x / (x = 2)`); and `x & -2` counts as fitting any small type.
+- After a `switch` whose case has a conditional `break` before a `return` or `continue`, the statements that follow are left out. If that leaves a function with the `switch` alone and it wants a value, the function traps.
 - `18446744073709551615` as a float is -1.
 - `<i32>f(a);` as a statement is an error when `f` has a parameter left out whose initializer is no literal.
+- After an operand of `&&`, `||` or `?:` that does not go with the other, a `return` further on is not seen: a second problem says the function must return a value.
+- A condition is worked out when compiling only up to 50 deep.
 
-Problems name things as the source does (asc: by file and function, `m/f~x`), and a type alias of itself is said to be that.
+## Checked against asc
+
+`zig build castle-asc -- <a built assemblyscript package> [programs] [seed]` compiles the same programs with both, and compares problems (number, place, text) and what every exported function returns for many arguments. 2026-12-24, asc 0.28.21: the cases of `bench/castle-asc/cases.txt` and 3,200 random programs agree. What still differs:
+
+- Where asc makes a module and then refuses it itself ("validate error": a `switch` as above with statements before it), Castle gives a module.
+- Problems name things as the source does (asc: by file and function, `m/f~x`).
+- A type used as a value is one problem; asc gives two.

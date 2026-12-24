@@ -7,47 +7,79 @@ const Expr = ir.Expr;
 /// One of `Expr`'s four constants, or null: only known when it runs (or
 /// it would trap). `globals`: of the module, so far.
 pub fn run(x: *const Expr, globals: []const ir.Program.Global) ?Expr {
-    return at(x, globals, false, 0);
+    var r: Run = .{ .globals = globals, .any = false };
+    return r.at(x);
 }
 
 /// The same where only the value matters: what is assigned on the way may
-/// be passed over.
+/// be passed over, and is known to what follows.
 pub fn value(x: *const Expr, globals: []const ir.Program.Global) ?Expr {
-    return at(x, globals, true, 0);
+    var r: Run = .{ .globals = globals, .any = true };
+    return r.at(x);
 }
 
-fn at(x: *const Expr, globals: []const ir.Program.Global, any: bool, depth: u32) ?Expr {
-    if (depth > 200) return null;
-    const d = depth + 1;
-    return switch (x.*) {
-        .i32, .i64, .f32, .f64 => x.*,
-        .get_global => |g| if (globals[g].mutable) null else at(globals[g].init, globals, any, d),
-        .tee => |s| if (any) at(s.x, globals, any, d) else null,
-        .un => |u| unary(u.op, at(u.x, globals, any, d) orelse return null),
-        .bin => |b| binary(b.op, at(b.x, globals, any, d) orelse return null, at(b.y, globals, any, d) orelse return null),
-        .pick => |p| at(if ((at(p.c, globals, any, d) orelse return null).i32 != 0) p.x else p.y, globals, any, d),
-        .seq => |s| {
-            for (s.code) |y| _ = at(switch (y.*) {
-                .drop => |z| z,
-                .set => |z| if (any) z.x else return null,
-                .set_global => |z| if (any) z.x else return null,
-                else => return null,
-            }, globals, any, d) orelse return null;
-            // An assignment to a global, for its value.
-            const last = s.code[s.code.len - 1];
-            if (any and last.* == .set_global and s.x.* == .get_global and s.x.get_global == last.set_global.global)
-                return at(last.set_global.x, globals, any, d);
-            return at(s.x, globals, any, d);
-        },
-        .select => |s| {
-            const c = at(s.c, globals, any, d) orelse return null;
-            const y = at(s.y, globals, any, d) orelse return null;
-            const z = at(s.x, globals, any, d) orelse return null;
-            return if (c.i32 != 0) z else y;
-        },
-        else => null,
-    };
-}
+/// As asc works values out, with Binaryen's runner and its limits.
+const Run = struct {
+    globals: []const ir.Program.Global,
+    any: bool,
+    depth: u32 = 0,
+    set: [64]struct { global: bool, i: u32, x: Expr } = undefined,
+    set_len: usize = 0,
+
+    const deepest = 50;
+
+    fn assigned(r: *Run, global: bool, i: u32) ?Expr {
+        for (r.set[0..r.set_len]) |s| if (s.global == global and s.i == i) return s.x;
+        return null;
+    }
+
+    fn assign(r: *Run, global: bool, i: u32, x: *const Expr) ?Expr {
+        if (!r.any) return null;
+        const v = r.at(x) orelse return null;
+        for (r.set[0..r.set_len]) |*s| if (s.global == global and s.i == i) {
+            s.x = v;
+            return v;
+        };
+        if (r.set_len == r.set.len) return null;
+        r.set[r.set_len] = .{ .global = global, .i = i, .x = v };
+        r.set_len += 1;
+        return v;
+    }
+
+    fn at(r: *Run, x: *const Expr) ?Expr {
+        if (r.depth == deepest) return null;
+        r.depth += 1;
+        defer r.depth -= 1;
+        return switch (x.*) {
+            .i32, .i64, .f32, .f64 => x.*,
+            .get => |i| r.assigned(false, i),
+            .get_global => |g| if (r.globals[g].mutable) r.assigned(true, g) else r.at(r.globals[g].init),
+            .tee => |s| r.assign(false, s.local, s.x),
+            .set => |s| r.assign(false, s.local, s.x),
+            .set_global => |s| r.assign(true, s.global, s.x),
+            .drop => |y| r.at(y),
+            .un => |u| unary(u.op, r.at(u.x) orelse return null),
+            .bin => |b| {
+                const y = r.at(b.x) orelse return null;
+                return binary(b.op, y, r.at(b.y) orelse return null);
+            },
+            .pick => |p| r.at(if ((r.at(p.c) orelse return null).i32 != 0) p.x else p.y),
+            .seq => |s| {
+                for (s.code) |y| switch (y.*) {
+                    .drop, .set, .set_global => _ = r.at(y) orelse return null,
+                    else => return null,
+                };
+                return r.at(s.x);
+            },
+            .select => |s| {
+                const y = r.at(s.x) orelse return null;
+                const z = r.at(s.y) orelse return null;
+                return if ((r.at(s.c) orelse return null).i32 != 0) y else z;
+            },
+            else => null,
+        };
+    }
+};
 
 fn truth(b: bool) Expr {
     return .{ .i32 = @intFromBool(b) };

@@ -61,18 +61,17 @@ test "arguments left out" {
     try expect("function g(a: i32, b: i32 = a * 2, c: i32 = 7): i32 { return a * 100 + b * 10 + c; } export function f(a: i32): i32 { return g(a) + g(a, 1); }", &.{1}, 127 + 117);
 }
 
-// asc 0.28.21 gets each of these wrong.
-test "a small local is known at every way out of a loop" {
-    try expect("export function f(a: i32): i32 { let x: u8 = 1; while (true) { x += 255; if (a) break; x = 5; if (!a) break; } return x; }", &.{1}, 0);
-    try expect("export function f(a: i32): i32 { let x: u8 = 1; for (let i = 0; i < 2; i++) { if (x > 200) return x; x += 255; if (a) continue; x = 5; } return x; }", &.{1}, 255);
+// asc 0.28.21's values, odd as they are: Castle's are to be the same.
+test "a small integer may leave a loop with bits above it" {
+    try expect("export function f(a: i32): i32 { let x: u8 = 1; while (true) { x += 255; if (a) break; x = 5; if (!a) break; } return x; }", &.{1}, 256);
 }
 
-test "a switch left from inside a case goes on after it" {
-    try expect("export function f(a: i32): i32 { switch (a) { default: if (a > 1) break; return 1; } return 5; }", &.{2}, 5);
+test "statements after a switch are left out where a case ends in return" {
+    try expect("export function f(a: i32): i32 { let r = 0; for (let i = 0; i < 3; i++) { switch (a) { default: if (a > 1) break; continue; } r += 5; } return r; }", &.{2}, 0);
 }
 
-test "every return counts, and the order of operands" {
-    try expect("function g(a: i32, x: u8): u8 { if (a) return x + 255; return 5; } export function f(a: i32): i32 { return g(a, 1); }", &.{1}, 0);
-    try expect("export function f(a: i32): i32 { let x: u8 = 1; if (a) x += 255; return x / (x = 2); }", &.{1}, 0);
-    try expect("export function f(a: i32): i32 { return <u8>(a & -2); }", &.{-1}, 254);
+test "the last return counts, and operands are looked at after both" {
+    try expect("function g(a: i32, x: u8): u8 { if (a) return x + 255; return 5; } export function f(a: i32): i32 { return g(a, 1); }", &.{1}, 256);
+    try expect("export function f(a: i32): i32 { let x: u8 = 1; if (a) x += 255; return x / (x = 2); }", &.{1}, 128);
+    try expect("export function f(a: i32): i32 { return <u8>(a & -2); }", &.{-1}, -2);
 }
