@@ -99,6 +99,8 @@ pub fn freshPartGlobals(gpa: std.mem.Allocator, fonts: []app.Font, choice: usize
     selection = .empty;
     sk_sel = .empty;
     sk_clicked = .empty;
+    sk_whole = .empty;
+    sk_part = .empty;
     segment_picks = .empty;
     problems_arena = .init(std.heap.smp_allocator);
     problems_logged = .empty;
@@ -366,6 +368,12 @@ pub var path_selected: ?layout.model.ObjectId = null;
 pub var sketch_edit: ?sketch_session.SkEdit = null;
 
 pub var sk_sel: std.ArrayList(sketch_pick.SkPick) = .empty;
+
+/// The selection as it was before only some kinds of it were kept, and what
+/// was kept: the first counts only while the second is what is selected
+/// (`sketch/strip.zig`).
+pub var sk_whole: std.ArrayList(sketch_pick.SkPick) = .empty;
+pub var sk_part: std.ArrayList(sketch_pick.SkPick) = .empty;
 
 /// The hit Tab locked the pointer onto, and where on the screen.
 pub var sk_lock: ?sketch_pick.SkHit = null;

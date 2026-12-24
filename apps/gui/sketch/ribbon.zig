@@ -89,7 +89,6 @@ pub const states = std.StaticStringMap(ribbon_tiles.StateFn).initComptime(.{
         struct {
             fn f(t: *const ui.Tile) State {
                 const k = constrainKind(t.name) orelse return .{ .shown = false };
-                var buf: [8]skl.Constraint = undefined;
                 // Drawing: it accepts what is offered, lit while it is.
                 if (sketch_constrain.skOffer(k)) |w| if (sketch_run.canAccept(w)) |on|
                     return .{ .applies = true, .on = on, .arg = @backingInt(k) };
@@ -97,7 +96,9 @@ pub const states = std.StaticStringMap(ribbon_tiles.StateFn).initComptime(.{
                 // then takes them off (Mnemopyx 2026-12-22).
                 if (k == .horizontal or k == .vertical) if (sketch_place.skLevelOn(k == .vertical)) |on|
                     return .{ .applies = true, .on = on, .arg = @backingInt(k) };
-                return .{ .applies = sketch_constrain.skConstraintsFor(k, &buf) > 0, .arg = @backingInt(k) };
+                // Any other lit too while all that is selected has it.
+                const fit = sketch_constrain.skFit(k) orelse return .{ .applies = false, .arg = @backingInt(k) };
+                return .{ .applies = true, .on = fit.on(), .arg = @backingInt(k) };
             }
         }.f,
     },

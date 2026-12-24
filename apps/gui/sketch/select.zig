@@ -118,7 +118,13 @@ pub fn skEffective(a: std.mem.Allocator) []const sketch_pick.SkPick {
             if (x.obj == o) break x.pick;
         } else null;
         if (piece == null) {
-            out.append(a, p) catch return doc.sk_sel.items;
+            // Boxed or all chosen, no piece clicked: a circle or an arc
+            // made as an object is its one curve.
+            const only = skOnlyCurve(it.sketch, o) orelse {
+                out.append(a, p) catch return doc.sk_sel.items;
+                continue;
+            };
+            if (p == .curve and p.curve == only) out.append(a, p) catch return doc.sk_sel.items;
             continue;
         }
         if (std.mem.indexOfScalar(skl.GroupId, done.items, o) != null) continue;
@@ -137,9 +143,24 @@ pub fn skCrossingSealed(s: *const skl.Sketch, x: skl.pieces.Crossing) bool {
     return true;
 }
 
+/// The one drawn curve object `o` has, if it has just one (a circle, an
+/// arc); null for one of several (a rectangle).
+pub fn skOnlyCurve(s: *const skl.Sketch, o: skl.GroupId) ?skl.GeomId {
+    var geoms: std.ArrayList(skl.GeomId) = .empty;
+    defer geoms.deinit(doc.state.gpa);
+    s.groups.internalGeometry(doc.state.gpa, o, &geoms) catch return null;
+    var only: ?skl.GeomId = null;
+    for (geoms.items) |g| {
+        if (g >= s.geometry.items.len or s.geometry.items[g].removed or s.geometry.items[g].kind == .point) continue;
+        if (only != null) return null;
+        only = g;
+    }
+    return only;
+}
+
 /// The object a click on `p` picks whole: the object round its geometry,
 /// unless the editor is inside that object.
-fn skPickObject(s: *const skl.Sketch, p: sketch_pick.SkPick) ?skl.GroupId {
+pub fn skPickObject(s: *const skl.Sketch, p: sketch_pick.SkPick) ?skl.GroupId {
     const g: skl.GeomId = switch (p) {
         .curve => |c| c,
         .point => |r| r.geom,

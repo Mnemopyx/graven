@@ -118,6 +118,7 @@ const tile_sketch = @import("tile_sketch.zig");
 const sketch_pick = @import("sketch/pick.zig");
 const sketch_place = @import("sketch/place.zig");
 const sketch_constrain = @import("sketch/constrain.zig");
+const sketch_strip = @import("sketch/strip.zig");
 const sketch_select = @import("sketch/select.zig");
 const sketch_ink = @import("sketch/ink.zig");
 const sketch_paths = @import("sketch/paths.zig");
@@ -11838,6 +11839,11 @@ const handlers_sketch = [_]ButtonHandler{
     handler("sketch.constrain.*", struct {
         fn f(arg: i32) void {
             sketch_constrain.skConstrain(@fromBackingInt(@intCast(@as(u8, @intCast(arg)))), sketch_ribbon.canvasArea());
+        }
+    }.f),
+    handler("sketch.only.*", struct {
+        fn f(arg: i32) void {
+            sketch_strip.onButton(arg);
         }
     }.f),
     handler("sketch.show.ink-only", struct {

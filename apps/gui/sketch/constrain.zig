@@ -138,35 +138,40 @@ fn skCurvedJoint(s: *const skl.Sketch, p: SkSelParts) ?[2]skl.PointRef {
     return j;
 }
 
+/// The selection as constraints take it, however much is chosen.
 const SkSelParts = struct {
-    points: [8]skl.PointRef = undefined,
+    points: []skl.PointRef = &.{},
     np: usize = 0,
-    curves: [8]skl.GeomId = undefined,
+    curves: []skl.GeomId = &.{},
     nc: usize = 0,
 };
 
 fn skParts() SkSelParts {
-    var out: SkSelParts = .{};
-    for (sketch_select.skEffective(dvui.currentWindow().arena())) |p| switch (p) {
-        .point => |r| if (out.np < 8) {
+    const a = dvui.currentWindow().arena();
+    const sel = sketch_select.skEffective(a);
+    var out: SkSelParts = .{
+        .points = a.alloc(skl.PointRef, sel.len) catch return .{},
+        .curves = a.alloc(skl.GeomId, sel.len) catch return .{},
+    };
+    for (sel) |p| switch (p) {
+        .point => |r| {
             out.points[out.np] = r;
             out.np += 1;
         },
-        .curve => |g| if (out.nc < 8) {
+        .curve => |g| {
             out.curves[out.nc] = g;
             out.nc += 1;
         },
-        .constraint => {},
-        .piece => |f| if (out.nc < 8) {
+        .piece => |f| {
             out.curves[out.nc] = f.geom;
             out.nc += 1;
         },
         // A stand-in, made a point when the constraint is (`skMakeCrossings`).
-        .crossing => |x| if (out.np < 8) {
+        .crossing => |x| {
             out.points[out.np] = skCrossingRef(x);
             out.np += 1;
         },
-        .wire => {},
+        .constraint, .wire => {},
     };
     return out;
 }
@@ -255,23 +260,32 @@ pub fn skRadiusOrDiameter() SkKind {
     };
 }
 
-/// The constraints `kind` makes from the selection: how many (0 when it
-/// does not fit), into `out`.
-pub fn skConstraintsFor(kind: SkKind, out: []skl.Constraint) usize {
-    const it = sketch_session.skItem() orelse return 0;
-    const s = it.sketch;
+/// The constraints `kind` makes from the selection, in the frame's arena:
+/// none when it does not fit.
+pub fn skConstraintsFor(kind: SkKind) []const skl.Constraint {
+    const it = sketch_session.skItem() orelse return &.{};
     const p = skParts();
+    const out = dvui.currentWindow().arena().alloc(skl.Constraint, @max(1, p.np + p.nc)) catch return &.{};
+    return out[0..skMakes(it.sketch, kind, p, out)];
+}
+
+fn skMakes(s: *const skl.Sketch, kind: SkKind, p: SkSelParts, out: []skl.Constraint) usize {
     var n: usize = 0;
     switch (kind) {
-        .coincident => if (p.np == 2 and p.nc == 0) {
-            out[0] = .{ .kind = .{ .coincident = .{ p.points[0], p.points[1] } } };
-            n = 1;
+        // The first with each of the others, however many.
+        .coincident => if (p.np >= 2 and p.nc == 0) {
+            for (p.points[1..p.np]) |q| {
+                out[n] = .{ .kind = .{ .coincident = .{ p.points[0], q } } };
+                n += 1;
+            }
         },
         .horizontal, .vertical => {
-            if (p.np == 2 and p.nc == 0) {
-                const lin: skl.Linear = .{ .points = .{ p.points[0], p.points[1] } };
-                out[0] = if (kind == .horizontal) .{ .kind = .{ .horizontal = lin } } else .{ .kind = .{ .vertical = lin } };
-                n = 1;
+            if (p.np >= 2 and p.nc == 0) {
+                for (p.points[1..p.np]) |q| {
+                    const lin: skl.Linear = .{ .points = .{ p.points[0], q } };
+                    out[n] = if (kind == .horizontal) .{ .kind = .{ .horizontal = lin } } else .{ .kind = .{ .vertical = lin } };
+                    n += 1;
+                }
             } else if (p.np == 0 and p.nc > 0) {
                 for (p.curves[0..p.nc]) |g| {
                     if (!skIsStraight(s, g)) return 0;
@@ -280,9 +294,11 @@ pub fn skConstraintsFor(kind: SkKind, out: []skl.Constraint) usize {
                 }
             }
         },
-        .point_on => if (p.np == 1 and p.nc == 1 and s.geometry.items[p.curves[0]].kind != .point) {
-            out[0] = .{ .kind = .{ .point_on = .{ .p = p.points[0], .on = p.curves[0] } } };
-            n = 1;
+        .point_on => if (p.np >= 1 and p.nc == 1 and s.geometry.items[p.curves[0]].kind != .point) {
+            for (p.points[0..p.np]) |q| {
+                out[n] = .{ .kind = .{ .point_on = .{ .p = q, .on = p.curves[0] } } };
+                n += 1;
+            }
         },
         .distance, .distance_x, .distance_y => {
             var a: skl.PointRef = undefined;
@@ -295,7 +311,7 @@ pub fn skConstraintsFor(kind: SkKind, out: []skl.Constraint) usize {
                 b = .{ .geom = p.curves[0], .role = .end };
             } else if (kind == .distance and p.np == 0 and p.nc > 0 and skIsRound(s, p.curves[0])) {
                 // A circle or arc: its diameter (D across it).
-                return skConstraintsFor(.diameter, out);
+                return skMakes(s, .diameter, p, out);
             } else if (kind == .distance and p.np == 0 and p.nc == 2 and skIsStraight(s, p.curves[0]) and skIsStraight(s, p.curves[1])) {
                 // Two parallel lines (FreeCAD's way): the first line's start
                 // held at a distance from the second line.
@@ -365,8 +381,16 @@ pub fn skConstraintsFor(kind: SkKind, out: []skl.Constraint) usize {
                 n += 1;
             }
         },
-        .parallel, .perpendicular => if (p.np == 0 and p.nc == 2 and skIsStraight(s, p.curves[0]) and skIsStraight(s, p.curves[1])) {
-            out[0] = if (kind == .parallel) .{ .kind = .{ .parallel = .{ .a = p.curves[0], .b = p.curves[1] } } } else .{ .kind = .{ .perpendicular = .{ .a = p.curves[0], .b = p.curves[1] } } };
+        // Parallel: the first with each of the others.
+        .parallel => if (p.np == 0 and p.nc >= 2) {
+            for (p.curves[0..p.nc]) |g| if (!skIsStraight(s, g)) return 0;
+            for (p.curves[1..p.nc]) |g| {
+                out[n] = .{ .kind = .{ .parallel = .{ .a = p.curves[0], .b = g } } };
+                n += 1;
+            }
+        },
+        .perpendicular => if (p.np == 0 and p.nc == 2 and skIsStraight(s, p.curves[0]) and skIsStraight(s, p.curves[1])) {
+            out[0] = .{ .kind = .{ .perpendicular = .{ .a = p.curves[0], .b = p.curves[1] } } };
             n = 1;
         },
         // Two curves whose ends meet: a smooth joint, the path going on
@@ -409,6 +433,123 @@ pub fn skConstraintsFor(kind: SkKind, out: []skl.Constraint) usize {
     return n;
 }
 
+/// How constraint kind `kind` stands with the selection: what is still to
+/// be made of it, and the constraints that hold it already. Null when it
+/// does not fit.
+pub const SkFit = struct {
+    make: []const skl.Constraint,
+    held: []const skl.ConstraintId,
+
+    /// All of it holds: its button is lit, and takes it off.
+    pub fn on(f: SkFit) bool {
+        return f.make.len == 0;
+    }
+};
+
+pub fn skFit(kind: SkKind) ?SkFit {
+    const it = sketch_session.skItem() orelse return null;
+    const s = it.sketch;
+    const want = skConstraintsFor(kind);
+    if (want.len == 0) return null;
+    const a = dvui.currentWindow().arena();
+    var make: std.ArrayList(skl.Constraint) = .empty;
+    var held: std.ArrayList(skl.ConstraintId) = .empty;
+    const f = switch (kind) {
+        // Parallel to one parallel to another: held whichever pairs say so.
+        .coincident, .parallel, .equal => skFitTogether(a, s, want, &make, &held),
+        else => skFitEach(a, s, kind, want, &make, &held),
+    };
+    f catch return .{ .make = want, .held = &.{} };
+    return .{ .make = make.items, .held = held.items };
+}
+
+fn skFitEach(a: std.mem.Allocator, s: *const skl.Sketch, kind: SkKind, want: []const skl.Constraint, make: *std.ArrayList(skl.Constraint), held: *std.ArrayList(skl.ConstraintId)) !void {
+    for (want) |w| {
+        const has: ?skl.ConstraintId = if (w.isDimension() and w.kind != .joint_angle)
+            skDimAlready(w, kind == .distance)
+        else for (s.constraints.items, 0..) |c, i| {
+            if (c.driving and skSame(w, c)) break @intCast(i);
+        } else null;
+        if (has) |c| try held.append(a, c) else try make.append(a, w);
+    }
+}
+
+/// Whether two constraints without a value say the same.
+fn skSame(w: skl.Constraint, c: skl.Constraint) bool {
+    const eq = std.meta.eql;
+    return switch (w.kind) {
+        inline .perpendicular, .tangent => |x, tag| if (c.kind == tag) blk: {
+            const y = @field(c.kind, @tagName(tag));
+            break :blk (x.a == y.a and x.b == y.b) or (x.a == y.b and x.b == y.a);
+        } else false,
+        inline .horizontal, .vertical => |x, tag| if (c.kind == tag) blk: {
+            const y = @field(c.kind, @tagName(tag));
+            break :blk switch (x) {
+                .geom => |g| switch (y) {
+                    .geom => |h| g == h,
+                    .points => |q| q[0].geom == g and q[1].geom == g,
+                },
+                .points => |p| y == .points and ((eq(p[0], y.points[0]) and eq(p[1], y.points[1])) or (eq(p[0], y.points[1]) and eq(p[1], y.points[0]))),
+            };
+        } else false,
+        .joint_angle => |x| if (c.kind == .joint_angle) blk: {
+            const y = c.kind.joint_angle;
+            break :blk x.value == y.value and ((eq(x.a, y.a) and eq(x.b, y.b)) or (eq(x.a, y.b) and eq(x.b, y.a)));
+        } else false,
+        .point_on => |x| c.kind == .point_on and eq(x.p, c.kind.point_on.p) and x.on == c.kind.point_on.on,
+        .fixed => |x| c.kind == .fixed and eq(x.p, c.kind.fixed.p),
+        .symmetric => |x| if (c.kind == .symmetric) blk: {
+            const y = c.kind.symmetric;
+            break :blk eq(x.line, y.line) and eq(x.point, y.point) and ((eq(x.p, y.p) and eq(x.q, y.q)) or (eq(x.p, y.q) and eq(x.q, y.p)));
+        } else false,
+        else => false,
+    };
+}
+
+/// The two a constraint makes one of a kind (joined, parallel, equal); a
+/// curve as its geometry's own reference.
+fn skTwo(c: skl.Constraint) ?[2]skl.PointRef {
+    return switch (c.kind) {
+        .coincident => |x| x,
+        inline .parallel, .equal => |x| .{ .{ .geom = x.a, .role = .point }, .{ .geom = x.b, .role = .point } },
+        else => null,
+    };
+}
+
+fn skFitTogether(a: std.mem.Allocator, s: *const skl.Sketch, want: []const skl.Constraint, make: *std.ArrayList(skl.Constraint), held: *std.ArrayList(skl.ConstraintId)) !void {
+    // Each of the selection, and which set it is in so far.
+    var at: std.AutoHashMapUnmanaged(skl.PointRef, usize) = .empty;
+    const set = try a.alloc(usize, want.len + 1);
+    for (set, 0..) |*x, i| x.* = i;
+    try at.put(a, skTwo(want[0]).?[0], 0);
+    for (want, 1..) |w, i| try at.put(a, skTwo(w).?[1], i);
+    const root = struct {
+        fn f(xs: []usize, from: usize) usize {
+            var i = from;
+            while (xs[i] != i) {
+                xs[i] = xs[xs[i]];
+                i = xs[i];
+            }
+            return i;
+        }
+    }.f;
+    for (s.constraints.items, 0..) |c, ci| {
+        if (!c.driving or std.meta.activeTag(c.kind) != std.meta.activeTag(want[0].kind)) continue;
+        const two = skTwo(c).?;
+        const i = at.get(two[0]) orelse continue;
+        const j = at.get(two[1]) orelse continue;
+        set[root(set, i)] = root(set, j);
+        try held.append(a, @intCast(ci));
+    }
+    for (want, 1..) |w, i| {
+        const x = root(set, 0);
+        const y = root(set, i);
+        if (x == y) continue;
+        set[y] = x;
+        try make.append(a, w);
+    }
+}
+
 /// What constraint kind `kind` is called when it is offered.
 pub fn skOffer(kind: SkKind) ?tools.Offer {
     return switch (kind) {
@@ -434,40 +575,48 @@ pub fn skConstrain(kind: SkKind, area: dvui.Rect.Physical) void {
     // O with only sigils and dimensions chosen: back to their default places (Mnemopyx
     // 2026-12-22); with geometry chosen, On object as before.
     if (kind == .point_on and sketch_annotate.skRestoreSigils()) return;
-    var buf: [8]skl.Constraint = undefined;
-    if (skConstraintsFor(kind, &buf) == 0) {
+    if (skConstraintsFor(kind).len == 0) {
         app.tell("That constraint does not fit what is selected. ");
         return;
     }
+    // However many it makes or takes off: one undo step.
+    const was_merge = sketch_session.sk_edit_merge;
+    sketch_session.sk_edit_merge = app.mergeKey(.{ "constrain", platform.monotonicNs() });
+    defer sketch_session.sk_edit_merge = was_merge;
     // Crossings chosen become points first, then the constraint names them.
     skMakeCrossings();
-    const n = skConstraintsFor(kind, &buf);
-    if (n == 0) {
+    const fit = skFit(kind) orelse {
         app.tell("That constraint does not fit what is selected. ");
         return;
-    }
-    var last: ?u32 = null;
-    var already = false;
-    for (buf[0..n]) |c| {
-        // Dimensioned already: that dimension's value opens, no second
-        // one is added (Mnemopyx 2026-12-22).
-        if (skDimAlready(c, kind == .distance)) |ci| {
-            last = ci;
-            already = true;
-            continue;
+    };
+    const sized = switch (kind) {
+        .distance, .distance_x, .distance_y, .radius, .diameter, .angle => true,
+        else => false,
+    };
+    if (!sized) {
+        // Held already: taken off (Mnemopyx, 2026-12-22, of H and V), last
+        // first, so the indices hold. What is chosen stays so, for the next
+        // constraint on it.
+        if (fit.on()) {
+            const ids = dvui.currentWindow().arena().dupe(skl.ConstraintId, fit.held) catch return;
+            std.mem.sort(skl.ConstraintId, ids, {}, std.sort.desc(skl.ConstraintId));
+            for (ids) |c| _ = sketch_session.skEdit(.{ .unconstrain = c });
+        } else for (fit.make) |c| {
+            if (c.kind == .joint_angle) skJointHandleFirst(c.kind.joint_angle);
+            _ = sketch_session.skEdit(.{ .constrain = c });
         }
+        return;
+    }
+    // A dimension: the one it has already opens, no second one is added
+    // (Mnemopyx 2026-12-22).
+    var last: ?u32 = null;
+    for (fit.make) |c| {
         if (c.kind == .joint_angle) skJointHandleFirst(c.kind.joint_angle);
-        last = sketch_session.skEdit(.{ .constrain = c });
-        already = false;
+        last = sketch_session.skEdit(.{ .constrain = c }) orelse last;
     }
     doc.sk_sel.clearRetainingCapacity();
-    if (last) |id| switch (kind) {
-        .distance, .distance_x, .distance_y, .radius, .diameter, .angle => {
-            if (!already) skTurnClearOfOthers(id);
-            skOpenDim(id, area);
-        },
-        else => {},
-    };
+    if (last) |id| skTurnClearOfOthers(id);
+    if (last orelse if (fit.held.len > 0) fit.held[fit.held.len - 1] else null) |id| skOpenDim(id, area);
 }
 
 /// The driving dimension the sketch already has of what `c` would measure.
@@ -505,10 +654,9 @@ pub fn skOpenDim(ci: skl.ConstraintId, area: dvui.Rect.Physical) void {
 /// path chosen, or curves making one path (a Bézier, a run of pieces),
 /// its length held (the owner, 2026-11-30).
 pub fn skDistanceOrPathLength(area: dvui.Rect.Physical) void {
-    var buf: [8]skl.Constraint = undefined;
     const it = sketch_session.skItem() orelse return;
     const wire_chosen = sketch_paths.skSelectedWire(it.sketch) != null;
-    if (!wire_chosen and skConstraintsFor(.distance, &buf) > 0) return skConstrain(.distance, area);
+    if (!wire_chosen and skConstraintsFor(.distance).len > 0) return skConstrain(.distance, area);
     const w = sketch_paths.skPathToHold() orelse return skConstrain(.distance, area);
     sketch_paths.sk_last_area = area;
     sketch_paths.skHoldWireLength(w, false);

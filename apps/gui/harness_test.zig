@@ -3400,6 +3400,52 @@ test "sketch tools of the kit: escape goes as far as its setting says; a run is 
     try std.testing.expectEqual(none, S.n());
 }
 
+test "sketch tools of the kit: of what is boxed only the lines kept, made parallel in one undo step, taken off again" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    try r.run("file.new-drawing");
+    try r.frames(4);
+    const at = struct {
+        fn f(x: f64, y: f64) dvui.Point.Physical {
+            return api.toScreen(.{ .x = x, .y = y }).?;
+        }
+    }.f;
+    const S = struct {
+        fn n() usize {
+            return api.model().sketches.items[0].sketch.constraints.items.len;
+        }
+    };
+    for ([_][4]f64{ .{ 10, 10, 50, 16 }, .{ 10, 20, 50, 23 }, .{ 10, 30, 50, 38 } }) |l| {
+        api.chooseTool("segment");
+        try r.clickAt(at(l[0], l[1]));
+        try r.clickAt(at(l[2], l[3]));
+        while (api.toolOn()) try r.key(.escape, .none);
+    }
+    api.chooseTool("circle");
+    try r.clickAt(at(75, 25));
+    try r.clickAt(at(80, 25));
+    while (api.toolOn()) try r.key(.escape, .none);
+    const none = S.n();
+    try r.drag(at(3, 3), at(90, 50));
+    try r.frames(3);
+    try r.press("sketch.only.lines");
+    try r.frames(2);
+    try r.press("sketch.constrain.parallel");
+    try r.frames(2);
+    try std.testing.expectEqual(none + 2, S.n());
+    try r.run("edit.undo");
+    try std.testing.expectEqual(none, S.n());
+    try r.run("edit.redo");
+    try std.testing.expectEqual(none + 2, S.n());
+    // Still selected: pressed again, it is taken off.
+    try r.press("sketch.constrain.parallel");
+    try r.frames(2);
+    try std.testing.expectEqual(none, S.n());
+}
+
 test "Delete sketch: a new drawing's sketch removed with its own space, its tab closed" {
     var r = try Run.start(@src());
     defer r.stop();
