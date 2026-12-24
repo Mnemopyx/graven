@@ -1,0 +1,124 @@
+//! A plan's files written on their lane: each whole, as the document was
+//! when asked; none that is not, however late it is told to stop.
+
+const std = @import("std");
+const layout = @import("graven_layout");
+const jobs = @import("graven_jobs");
+const testdata = @import("graven_testdata");
+const plan_files = @import("plan_files.zig");
+const M = layout.model;
+const testing = std.testing;
+const io = testing.io;
+
+fn noWake() void {}
+
+/// A plate that one plan prints, and cuts from sheet.
+fn plate(gpa: std.mem.Allocator) !struct { m: M.Model, plan: M.ObjectId } {
+    var m: M.Model = .init(gpa);
+    errdefer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const pi = try m.placePanel("plate", .{ .space = m.spaceRef(0), .w = M.measure.mm(40), .h = M.measure.mm(20) }, .{ .x = 0, .y = 0 });
+    const fdm = m.refFor(M.Process, try m.addProcess(M.process.builtin("Generic FDM, 0.4 mm nozzle").?));
+    const laser = m.refFor(M.Process, try m.addProcess(M.process.builtin("Generic CO2 laser cutter").?));
+    try m.setPanelFab(pi, .{ .thickness = M.lengthMm(2), .process = fdm, .layers = &.{
+        .{ .name = "Base", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = M.measure.mm(2), .op = .{ .add = .{ .name = "black", .color = .hex("#202020") } } },
+    } });
+    const panel = m.refFor(M.Panel, m.panels.items[pi].id);
+    const target: []const M.manufacture.Target = &.{.{ .panel = panel, .layer = "Base" }};
+    const plan = try m.addPlan(.{ .name = "Make", .parts = &.{.{ .panel = panel }}, .operations = &.{
+        .{ .name = "Print", .process = fdm, .targets = target },
+        .{ .name = "Cut", .process = laser, .targets = target },
+    } });
+    return .{ .m = m, .plan = plan };
+}
+
+fn work(gpa: std.mem.Allocator, m: *const layout.model.Model, plan: layout.model.ObjectId, dir: []const u8) !plan_files.Work {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    errdefer arena.deinit();
+    const own = try arena.allocator().dupe(u8, dir);
+    const face = try layout.Face.init(gpa, testdata.truetype, 0);
+    defer face.deinit();
+    const setter: *layout.laid.Setter = try .make(gpa, &.{face}, null);
+    errdefer setter.letGo();
+    const copy: layout.native.Copy = try .take(gpa, m);
+    return .{ .arena = arena, .plan = plan, .doc = copy, .setter = setter, .start = &.{}, .dir = own };
+}
+
+test "a plan's files on their lane are the document's as it was, each whole" {
+    const gpa = testing.allocator;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const dir = path_buf[0..try tmp.dir.realPath(io, &path_buf)];
+    var host: jobs.Host = .{ .gpa = gpa, .io = io, .wake = noWake };
+    defer host.deinit();
+    var lane: plan_files.Lane = .init(&host);
+    defer lane.deinit();
+    var p = try plate(gpa);
+    defer p.m.deinit();
+    const w = try work(gpa, &p.m, p.plan, dir);
+    // Gone from the document before it can have begun.
+    try p.m.removePlan(p.plan);
+    _ = try lane.post(w);
+    const d = while (true) {
+        if (lane.takeWithin(std.time.ns_per_s)) |d| break d;
+    };
+    var r = try d.result;
+    defer plan_files.Work.drop(&r);
+    try testing.expectEqualStrings("Make", r.name);
+    try testing.expectEqual(null, r.failed);
+    try testing.expectEqual(3, r.files);
+    for ([_][2][]const u8{ .{ "plate.3mf", "PK" }, .{ "plate.step", "ISO-10303-21;" }, .{ "plate 2 Cut.svg", "<svg" } }) |f| {
+        const got = try tmp.dir.readFileAlloc(io, f[0], gpa, .limited(1 << 20));
+        defer gpa.free(got);
+        try testing.expect(std.mem.startsWith(u8, got, f[1]));
+    }
+}
+
+/// A host whose clock stops the job at its `at`th look at it.
+const Stopping = struct {
+    var at: usize = 0;
+    var seen: usize = 0;
+    var task: ?*jobs.Task = null;
+
+    fn now(_: std.Io) u64 {
+        seen += 1;
+        if (seen == at) task.?.stop.store(true, .release);
+        return 0;
+    }
+};
+
+test "told to stop at any check, a plan's job leaves whole files and no leak" {
+    const gpa = testing.allocator;
+    var host: jobs.Host = .{ .gpa = gpa, .io = io, .wake = noWake, .now = Stopping.now };
+    defer host.deinit();
+    var p = try plate(gpa);
+    defer p.m.deinit();
+    var k: usize = 2;
+    while (true) : (k += 1) {
+        var tmp = testing.tmpDir(.{ .iterate = true });
+        defer tmp.cleanup();
+        var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+        const dir = path_buf[0..try tmp.dir.realPath(io, &path_buf)];
+        var w = try work(gpa, &p.m, p.plan, dir);
+        defer w.deinit();
+        var task: jobs.Task = .{ .host = &host, .job = plan_files.Work.name, .last = 0 };
+        Stopping.task = &task;
+        Stopping.seen = 0;
+        Stopping.at = k;
+        const got = w.run(&task);
+        var it = tmp.dir.iterate();
+        while (try it.next(io)) |e| {
+            const text = try tmp.dir.readFileAlloc(io, e.name, gpa, .limited(1 << 20));
+            defer gpa.free(text);
+            if (std.mem.endsWith(u8, e.name, ".step")) try testing.expect(std.mem.endsWith(u8, std.mem.trimEnd(u8, text, "\n"), "END-ISO-10303-21;"));
+        }
+        if (got) |r| {
+            var x = r;
+            plan_files.Work.drop(&x);
+            // Every look but the last few (its time taken) can stop it.
+            try testing.expect(k > 20);
+            break;
+        } else |err| try testing.expectEqual(error.Canceled, err);
+    }
+}

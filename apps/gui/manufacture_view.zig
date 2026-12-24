@@ -9,6 +9,8 @@ const camera3d = @import("view3d/camera3d.zig");
 const draw3d = @import("view3d/draw3d.zig");
 const programs = @import("programs.zig");
 const mesh_jobs = @import("view3d/mesh_jobs.zig");
+const off_thread = @import("off_thread.zig");
+const plan_files = @import("plan_files.zig");
 const sheet_view = @import("sheet/root.zig");
 const geom = layout.geom;
 const manufacture = layout.model.manufacture;
@@ -186,6 +188,7 @@ pub fn planEditor(id: ObjectId) void {
     // Its own output: its parts' prints and its cutting and engraving
     // drawings, into its folder.
     app.keyButton(@src(), "write-files-for-this-plan", 0, .{ .expand = .horizontal, .id_extra = 105 });
+    if (writingFiles(id)) app.keyButton(@src(), "stop-writing-files", 0, .{ .expand = .horizontal, .id_extra = 107 });
     app.propText("Folder", "{s}", .{layout.produce.folder(ar, doc.file_path, p) catch ""}, 106);
     // The active plan: the one the canvas's colours and a plain 3MF
     // export follow.
@@ -434,26 +437,8 @@ fn imposeEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
 /// current placements (this frame's arena); null when it imposes nothing.
 fn imposedOf(id: ObjectId, k: usize) ?layout.produce.Imposed {
     const m = &doc.state.model;
-    const pi = m.planIndex(id) orelse return null;
-    const p = m.plans.items[pi].*;
-    if (k >= p.operations.len) return null;
-    const imp = p.operations[k].impose orelse return null;
-    const ar = dvui.currentWindow().arena();
-    var placeds: std.ArrayList(*const layout.place.Placed) = .empty;
-    for (0..m.spaces.items.len) |si| if (app.placedOf(.{ .space = si })) |pl| placeds.append(ar, pl) catch {};
-    const by_panel = ar.alloc(?*const layout.place.Placed, m.panels.items.len) catch return null;
-    for (0..m.panels.items.len) |pn| {
-        by_panel[pn] = app.placedOf(.{ .panel = pn });
-        if (by_panel[pn]) |pl| placeds.append(ar, pl) catch {};
-    }
-    // An article's pages (plan 10), by page.
-    var pages: []?*const layout.place.Placed = &.{};
-    if (imp.article.obj() != null) {
-        const spaces = m.articlePages(ar, layout.model.refId(imp.article)) catch &.{};
-        pages = ar.alloc(?*const layout.place.Placed, spaces.len) catch &.{};
-        for (spaces, pages) |sp, *pp| pp.* = if (sp) |si| app.placedOf(.{ .space = si }) else null;
-    }
-    return layout.produce.imposed(ar, m, imp, placeds.items, by_panel, pages) catch null;
+    const p = m.plans.items[m.planIndex(id) orelse return null].*;
+    return layout.produce.imposedOf(dvui.currentWindow().arena(), m, p, k, doc.state.solved) catch null;
 }
 
 /// Operation `k` of plan `p`: shown in the view, moved, removed; its name,
@@ -747,8 +732,6 @@ pub fn runPlanChecks(id: ObjectId) void {
     dvui.refresh(null, @src(), null);
 }
 
-var plan_write_status: [600]u8 = undefined;
-
 /// A plan whose checks run once its panels are laid out (Make as a PCB).
 pub var checks_pending: ObjectId = .none;
 
@@ -838,97 +821,113 @@ pub fn makeAsPcb(pi: usize, mask: []const u8) ?ObjectId {
     return plan;
 }
 
-/// Writes plan `id`'s files into its folder (`produce.folder`): each
-/// part's print as 3MF (and STEP, where this build has OCCT), and a
-/// drawing for each operation that cuts or engraves it.
+/// Plans' files are written on it (`plan_files.zig`).
+var files_lane: ?plan_files.Lane = null;
+/// The plans whose files are being written, in turn.
+pub var writing: std.ArrayList(ObjectId) = .empty;
+/// GRAVEN_PLAN_WRITE: what is said of them goes to standard error too.
+pub var say_written = false;
+
+/// Writes plan `id`'s files into its folder (`produce.folder`), in the
+/// background: each part's print as 3MF and STEP, a drawing for each
+/// operation that cuts or engraves it, its sheets and beds. They are the
+/// document's as it is now, whatever is done to it meanwhile.
 pub fn writePlanFiles(id: ObjectId) void {
+    postPlanFiles(id) catch |err| app.sayFmt(.warning, "The plan's files could not be written ({s}). ", .{@errorName(err)});
+}
+
+fn postPlanFiles(id: ObjectId) !void {
     const m = &doc.state.model;
-    const pi = m.planIndex(id) orelse return;
-    const plan = m.plans.items[pi].*;
-    if (doc.state.placed_rev != m.revision) {
-        doc.state.status = "The panels are still being laid out: write again in a moment. ";
-        return;
-    }
-    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
-    defer arena.deinit();
+    const gpa = doc.state.gpa;
+    const plan = m.plans.items[m.planIndex(id) orelse return].*;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    errdefer arena.deinit();
     const a = arena.allocator();
-    const dir = layout.produce.folder(a, doc.file_path, plan) catch return;
+    const dir = try layout.produce.folder(a, doc.file_path, plan);
     std.Io.Dir.cwd().createDirPath(dvui.io, dir) catch {
-        doc.state.status = std.fmt.bufPrint(&plan_write_status, "The folder {s} could not be made. ", .{dir}) catch "The folder could not be made. ";
-        return;
+        app.sayFmt(.warning, "The folder {s} could not be made. ", .{dir});
+        return arena.deinit();
     };
-    var written: usize = 0;
-    var bytes: usize = 0;
-    var steps: usize = 0;
-    var failed: ?[]const u8 = null;
-    for (plan.parts) |pt| {
-        const panel = m.panelIndex(layout.model.refId(pt.panel)) orelse continue;
-        const placed = app.placedOf(.{ .panel = panel }) orelse continue;
-        const out = layout.produce.part(a, m, plan, panel, placed, app.faceTable()) catch {
-            failed = doc.state.model.nameOf(m.panels.items[panel]);
+    const start = try a.dupe(layout.place.Handoff, if (doc.state.laid) |l| l.entries else &.{});
+    const beds = for (plan.operations) |op| {
+        if (op.bed != null) break true;
+    } else false;
+    const refs = if (beds) try bedRefs(a) else &.{};
+    try writing.ensureUnusedCapacity(gpa, 1);
+    // Asked again while it writes that plan alone: the last asked is meant.
+    if (writing.items.len == 1 and writing.items[0] == id) stopWriting();
+    const setter: *layout.laid.Setter = try .make(gpa, &doc.state.faces, if (doc.resolved) |*r| r else null);
+    const copy = layout.native.Copy.take(gpa, m) catch |err| {
+        setter.letGo();
+        return err;
+    };
+    if (files_lane == null) files_lane = .init(off_thread.host());
+    // (All of it the lane's from here on, whether or not it can be posted.)
+    const work: plan_files.Work = .{ .arena = arena, .plan = id, .doc = copy, .setter = setter, .start = start, .dir = dir, .refs = refs, .mesh = mesh_jobs.meshOf3mf };
+    arena = .init(gpa);
+    _ = try files_lane.?.post(work);
+    writing.appendAssumeCapacity(id);
+    app.sayFmt(.info, "Writing {s}'s files to {s}. ", .{ plan.name, dir });
+}
+
+/// The document's 3D references' files, by index.
+pub fn bedRefs(a: std.mem.Allocator) ![]const plan_files.Ref {
+    const m = &doc.state.model;
+    const out = try a.alloc(plan_files.Ref, m.references3d.items.len);
+    for (m.references3d.items, out) |r, *o| o.* = .{ .path = try a.dupe(u8, mesh_jobs.refFile(a, r.*)), .up = r.up, .scale = r.units.mm_per() };
+    return out;
+}
+
+/// Whether plan `id`'s files are being written, or wait to be.
+pub fn writingFiles(id: ObjectId) bool {
+    return std.mem.indexOfScalar(ObjectId, writing.items, id) != null;
+}
+
+/// No more files are written: those that are whole stay.
+pub fn stopWriting() void {
+    if (files_lane) |*l| l.cancel();
+    writing.clearRetainingCapacity();
+}
+
+/// Once a frame: what was written said.
+pub fn takeWritten() void {
+    const l = if (files_lane) |*l| l else return;
+    while (l.take()) |d| {
+        if (writing.items.len > 0) _ = writing.orderedRemove(0);
+        var r = d.result catch |err| {
+            app.sayFmt(.warning, "The plan's files could not be written ({s}). ", .{@errorName(err)});
             continue;
         };
-        for (out.files) |f| {
-            const path = std.fs.path.join(a, &.{ dir, f.name }) catch continue;
-            std.Io.Dir.cwd().writeFile(dvui.io, .{ .sub_path = path, .data = f.data }) catch {
-                failed = f.name;
-                continue;
-            };
-            written += 1;
-            bytes += f.data.len;
-        }
-        if (out.printed.len > 0) {
-            const path = std.fmt.allocPrint(a, "{s}/{s}.step", .{ dir, out.print_stem }) catch continue;
-            occt3d.writeStep(doc.state.gpa, a, out.printed, doc.state.model.nameOf(m.panels.items[panel]), path) catch {
-                failed = std.fs.path.basename(path);
-                continue;
-            };
-            steps += 1;
-        }
+        defer plan_files.Work.drop(&r);
+        const s = if (r.files == 1) "" else "s";
+        if (r.failed) |f|
+            app.sayFmt(.warning, "Wrote {d} of {s}'s files to {s}; {s} could not be made. ", .{ r.files, r.name, r.dir, f })
+        else if (r.files == 0)
+            app.sayFmt(.info, "{s} makes nothing yet: give its operations processes and layers. ", .{r.name})
+        else
+            app.sayFmt(.info, "Wrote {d} file{s} of {s} to {s} ({f}, {d:.1} s). ", .{ r.files, s, r.name, r.dir, sizeOf(r.bytes), @as(f64, @floatFromInt(r.ns)) / 1e9 });
+        if (say_written) std.debug.print("GRAVEN_PLAN_WRITE: {s}\n", .{doc.state.status});
+        dvui.refresh(null, @src(), null);
     }
-    // Operations that lay pieces out on sheets (plan 5): each sheet's
-    // sides, and a cutter's cuts.
-    for (plan.operations, 0..) |op, k| {
-        if (op.impose == null) continue;
-        const im = imposedOf(id, k) orelse continue;
-        const files = layout.produce.imposedFiles(a, m, im, op.name, k, app.faceTable()) catch {
-            failed = op.name;
-            continue;
-        };
-        for (files) |f| {
-            const path = std.fs.path.join(a, &.{ dir, f.name }) catch continue;
-            std.Io.Dir.cwd().writeFile(dvui.io, .{ .sub_path = path, .data = f.data }) catch {
-                failed = f.name;
-                continue;
-            };
-            written += 1;
-            bytes += f.data.len;
-        }
-    }
-    // FDM operations laying pieces out on the bed (plan 9): a 3MF a plate.
-    for (plan.operations, 0..) |op, k| {
-        if (op.bed == null) continue;
-        const b = app.bedOfOp(id, k) orelse continue;
-        const files = layout.produce.bedFiles(a, b, op.name, k, layout.produce.threemfMeta(a, &doc.state.model) catch .{}) catch {
-            failed = op.name;
-            continue;
-        };
-        for (files) |f| {
-            const path = std.fs.path.join(a, &.{ dir, f.name }) catch continue;
-            std.Io.Dir.cwd().writeFile(dvui.io, .{ .sub_path = path, .data = f.data }) catch {
-                failed = f.name;
-                continue;
-            };
-            written += 1;
-            bytes += f.data.len;
-        }
-    }
-    doc.state.status = if (failed) |f|
-        std.fmt.bufPrint(&plan_write_status, "Wrote {d} of {s}'s files to {s}; {s} could not be made. ", .{ written + steps, plan.name, dir, f }) catch "Some files could not be written. "
-    else if (written == 0)
-        std.fmt.bufPrint(&plan_write_status, "{s} makes nothing yet: give its operations processes and layers. ", .{plan.name}) catch "Nothing to write. "
-    else
-        std.fmt.bufPrint(&plan_write_status, "Wrote {d} file{s} of {s} to {s} ({d} KB). ", .{ written + steps, if (written + steps == 1) "" else "s", plan.name, dir, bytes / 1024 }) catch "Written. ";
+}
+
+/// A file's size as people read it.
+fn sizeOf(bytes: u64) std.fmt.Alt(u64, writeSize) {
+    return .{ .data = bytes };
+}
+
+fn writeSize(bytes: u64, w: *std.Io.Writer) std.Io.Writer.Error!void {
+    if (bytes < 1 << 20) return w.print("{d} KB", .{bytes / 1024});
+    return w.print("{d:.1} MB", .{@as(f64, @floatFromInt(bytes)) / (1 << 20)});
+}
+
+/// At the end, before the host it works on: what is being written is not
+/// finished.
+pub fn deinitJobs() void {
+    if (files_lane) |*l| l.deinit();
+    files_lane = null;
+    writing.deinit(doc.state.gpa);
+    writing = .empty;
 }
 
 /// Operation `k`'s last results, summed over its parts.
@@ -1669,6 +1668,12 @@ pub const handlers_manufacture = [_]app.ButtonHandler{
         fn f(_: i32) void {
             const c = contextPlan() orelse return;
             writePlanFiles(c.id);
+        }
+    }.f),
+    app.handler("plan.stop-writing-files", struct {
+        fn f(_: i32) void {
+            stopWriting();
+            app.sayFmt(.info, "Stopped: the files already whole are kept. ", .{});
         }
     }.f),
     app.handler("plan.add-an-operation", struct {

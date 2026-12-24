@@ -2015,6 +2015,7 @@ fn deinit(_: *dvui.Window) void {
     laying.deinit();
     sketch_run.deinit();
     canvas_run.deinit();
+    manufacture_view.deinitJobs();
     off_thread.deinit();
     doc.part_open = false;
     dropProject();
@@ -2736,6 +2737,7 @@ fn frame() !dvui.App.Result {
     }
     // A plan made a moment ago (Make as a PCB): checked once laid out.
     manufacture_view.runPendingChecks();
+    manufacture_view.takeWritten();
     // GRAVEN_PLAN_WRITE=1: the last plan's files written, once its panels
     // are laid out (the status says where).
     if (!env_plan_write_done and platform.env("GRAVEN_PLAN_WRITE") != null and env_sheet_frames < 20) dvui.refresh(null, @src(), null);
@@ -2743,8 +2745,8 @@ fn frame() !dvui.App.Result {
         if (platform.env("GRAVEN_PLAN_WRITE") == null or doc.state.model.plans.items.len == 0) env_plan_write_done = true;
         if (!env_plan_write_done and doc.state.placed_rev == doc.state.model.revision) {
             env_plan_write_done = true;
+            manufacture_view.say_written = true;
             manufacture_view.writePlanFiles(doc.state.model.plans.items[doc.state.model.plans.items.len - 1].id);
-            std.debug.print("GRAVEN_PLAN_WRITE: {s}\n", .{doc.state.status});
         } else if (!env_plan_write_done) dvui.refresh(null, @src(), null);
     }
     // GRAVEN_PALETTE=file: that palette imported as a colour sheet, once.
@@ -9101,19 +9103,9 @@ pub fn warningText(buf: []u8, w: manufacture.Warning) []const u8 {
 /// The document's 3D references as meshes for a bed (plan 9): z up, mm,
 /// read once (`refMesh`); null where a file could not be read.
 fn bedRefMeshes(ar: std.mem.Allocator, tol: f64) []const ?layout.threemf.Mesh {
-    const m = &doc.state.model;
-    const out = ar.alloc(?layout.threemf.Mesh, m.references3d.items.len) catch return &.{};
-    for (m.references3d.items, out) |r, *o| {
-        o.* = null;
-        const path = mesh_jobs.refFile(ar, r.*);
-        while (!mesh_jobs.ref_lock.tryLock()) std.atomic.spinLoopHint();
-        const rm = mesh_jobs.refMesh(path, r.up, r.units.mm_per(), tol);
-        mesh_jobs.ref_lock.unlock();
-        const got = rm orelse continue;
-        const vs = ar.alloc([3]f64, got.pos.len) catch continue;
-        for (vs, got.pos) |*d, q| d.* = .{ q[0], q[1], q[2] };
-        o.* = .{ .vertices = vs, .triangles = got.tris };
-    }
+    const refs = manufacture_view.bedRefs(ar) catch return &.{};
+    const out = ar.alloc(?layout.threemf.Mesh, refs.len) catch return &.{};
+    for (refs, out) |r, *o| o.* = mesh_jobs.meshOf3mf(r, tol);
     return out;
 }
 
@@ -9122,21 +9114,10 @@ fn bedRefMeshes(ar: std.mem.Allocator, tol: f64) []const ?layout.threemf.Mesh {
 /// none or its process is not an FDM printer.
 pub fn bedOfOp(id: ObjectId, k: usize) ?layout.produce.Bed {
     const m = &doc.state.model;
-    const pi = m.planIndex(id) orelse return null;
-    const p = m.plans.items[pi].*;
-    if (k >= p.operations.len) return null;
-    const op = p.operations[k];
-    const bl = op.bed orelse return null;
-    const pr = m.profileById(refId(op.process)) orelse return null;
-    const fdm = switch (pr.params) {
-        .fdm => |f| f,
-        else => return null,
-    };
+    const p = m.plans.items[m.planIndex(id) orelse return null].*;
+    if (k >= p.operations.len or p.operations[k].bed == null) return null;
     const ar = dvui.currentWindow().arena();
-    var placeds: std.ArrayList(*const layout.place.Placed) = .empty;
-    for (0..m.spaces.items.len) |si| if (placedOf(.{ .space = si })) |pl| placeds.append(ar, pl) catch {};
-    for (0..m.panels.items.len) |pn| if (placedOf(.{ .panel = pn })) |pl| placeds.append(ar, pl) catch {};
-    return layout.produce.bedOf(ar, m, bl, fdm, placeds.items, bedRefMeshes(ar, p.tolerance), p.tolerance) catch null;
+    return layout.produce.bedOfOp(ar, m, p, k, doc.state.solved, bedRefMeshes(ar, p.tolerance)) catch null;
 }
 
 /// An FDM operation's bed layout (plan 9): the build sheets whose 3D

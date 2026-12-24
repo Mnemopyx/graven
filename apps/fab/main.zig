@@ -103,7 +103,7 @@ fn document(init: std.process.Init, doc_path: []const u8, out_path: []const u8, 
         for (mp.parts) |pt| {
             const pi = m.panelIndex(layout.model.refId(pt.panel)) orelse continue;
             if (only) |w| if (!std.mem.eql(u8, m.nameOf(m.panels.items[pi]), w)) continue;
-            if (!try onePart(gpa, m, pi, out_path, &labels, faces, mp)) failed = true;
+            if (!try onePart(gpa, io, m, pi, out_path, &labels, faces, mp)) failed = true;
         }
         if (failed) std.process.exit(1);
         return;
@@ -123,7 +123,7 @@ fn document(init: std.process.Init, doc_path: []const u8, out_path: []const u8, 
     var failed = false;
     for (chosen.items) |pi| {
         const path = if (chosen.items.len == 1) out_path else try std.fmt.allocPrint(arena, "{s}-{s}{s}", .{ stem, m.nameOf(m.panels.items[pi]), if (ext.len > 0) ext else ".step" });
-        if (!try onePart(gpa, m, pi, path, &labels, faces, null)) failed = true;
+        if (!try onePart(gpa, io, m, pi, path, &labels, faces, null)) failed = true;
     }
     if (failed) std.process.exit(1);
 }
@@ -131,7 +131,7 @@ fn document(init: std.process.Init, doc_path: []const u8, out_path: []const u8, 
 /// Builds and writes one part; false when its solids are not sound. With
 /// a plan, what its FDM operations print, into folder `path` (nothing when
 /// they print none of it).
-fn onePart(gpa: std.mem.Allocator, m: *layout.Model, panel: usize, path_or_dir: []const u8, labels: *layout.Labels, faces: []const *layout.Face, mp: ?layout.model.manufacture.Plan) !bool {
+fn onePart(gpa: std.mem.Allocator, io: std.Io, m: *layout.Model, panel: usize, path_or_dir: []const u8, labels: *layout.Labels, faces: []const *layout.Face, mp: ?layout.model.manufacture.Plan) !bool {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
@@ -175,9 +175,8 @@ fn onePart(gpa: std.mem.Allocator, m: *layout.Model, panel: usize, path_or_dir: 
     doc.init() catch |e| return fab.noted(e);
     defer doc.deinit();
     try r.addTo(&doc, name, a);
-    const z = try a.dupeSentinel(u8, path, 0);
     _ = clock.lap();
-    doc.writeStep(z) catch |e| {
+    _ = doc.saveStep(io, path, null) catch |e| {
         const err = fab.noted(e);
         std.debug.print("  writing {s}: {s}\n", .{ path, fab.lastError() });
         return err;

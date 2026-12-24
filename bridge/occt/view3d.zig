@@ -215,15 +215,16 @@ pub fn stepFaces(a: Allocator, path: []const u8, deflection: f64) Error![]const 
 }
 
 /// `slabs` as OCCT solids, one a colour, written as STEP at `path` (each
-/// solid named `name` and its colour), as graven-fab writes a part.
-pub fn writeStep(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, name: []const u8, path: []const u8) Error!void {
-    var built = try fab.build(gpa, a, slabs, .{});
+/// solid named `name` and its colour), as graven-fab writes a part; asks
+/// `stop` as it goes, and leaves no file when told to. Its size.
+pub fn writeStep(gpa: Allocator, a: Allocator, io: std.Io, slabs: []const layout.fab.Slab, name: []const u8, path: []const u8, stop: ?layout.place.Stop) (Error || error{Canceled})!u64 {
+    var built = try fab.buildUntil(gpa, a, slabs, .{}, stop);
     defer built.deinit(gpa);
     var doc: solid.doc.Doc = undefined;
     doc.init() catch |e| return occtErr(e);
     defer doc.deinit();
     try built.addTo(&doc, name, a);
-    doc.writeStep(try a.dupeSentinel(u8, path, 0)) catch |e| return occtErr(e);
+    return doc.saveStep(io, path, stop) catch |e| if (e == error.Canceled) error.Canceled else occtErr(e);
 }
 
 /// The bridge's last error, for messages.
@@ -278,12 +279,12 @@ pub fn meshSolid(a: Allocator, s: *const Solid, deflection: f64, colour: layout.
 }
 
 /// Solid `s` written to a STEP file at `path`, named `name`, in `rgb` (0..1).
-pub fn writeSolidStep(a: Allocator, s: *const Solid, name: []const u8, rgb: [3]f64, path: []const u8) Error!void {
+pub fn writeSolidStep(a: Allocator, io: std.Io, s: *const Solid, name: []const u8, rgb: [3]f64, path: []const u8) Error!void {
     var doc: solid.doc.Doc = undefined;
     doc.init() catch |e| return occtErr(e);
     defer doc.deinit();
     doc.addSolid(try a.dupeSentinel(u8, name, 0), rgb, s) catch |e| return occtErr(e);
-    doc.writeStep(try a.dupeSentinel(u8, path, 0)) catch |e| return occtErr(e);
+    _ = doc.saveStep(io, path, null) catch |e| return occtErr(e);
 }
 
 /// What a 3D view is written as for other programs: glTF 2.0 binary (one

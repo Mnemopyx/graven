@@ -997,6 +997,102 @@ pub fn pcbLook(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel:
 }
 
 
+// The whole plan ---------------------------------------------------------------
+
+/// Plan `mp`'s files, all of them, one after another given to `to`:
+///
+///     check() E!void                       // between one piece of work and the next
+///     file(File) E!void
+///     solids(slabs, part name, file stem) E!void   // a print, for STEP
+///     failed(what) E!void                  // what could not be made
+///     references(tolerance) E![]const ?threemf.Mesh   // `bedOf`'s, where a bed is laid out
+///
+/// `placed` is the document laid out, by `Model.parentSlot`, in `faces`.
+/// `scratch` holds what is given and is emptied after each part and
+/// operation.
+pub fn each(scratch: *std.heap.ArenaAllocator, m: *const model.Model, mp: manufacture.Plan, placed: []const place.Placed, faces: []const *font.Face, to: anytype) @TypeOf(to.*).Error!void {
+    const a = scratch.allocator();
+    for (mp.parts) |pt| {
+        defer _ = scratch.reset(.retain_capacity);
+        try to.check();
+        const panel = m.panelIndex(refId(pt.panel)) orelse continue;
+        const name = m.nameOf(m.panels.items[panel]);
+        const out = part(a, m, mp, panel, &placed[m.parentSlot(.{ .panel = panel })], faces) catch {
+            try to.failed(name);
+            continue;
+        };
+        for (out.files) |f| try to.file(f);
+        if (out.printed.len > 0) try to.solids(out.printed, name, out.print_stem);
+    }
+    for (mp.operations, 0..) |op, k| {
+        defer _ = scratch.reset(.retain_capacity);
+        try to.check();
+        // Pieces laid out on sheets (plan 5): each sheet's sides, and a
+        // cutter's cuts.
+        if (op.impose != null) sheets: {
+            const im = (imposedOf(a, m, mp, k, placed) catch null) orelse break :sheets;
+            const files = imposedFiles(a, m, im, op.name, k, faces) catch {
+                try to.failed(op.name);
+                break :sheets;
+            };
+            for (files) |f| try to.file(f);
+        }
+        // Pieces laid out on an FDM printer's bed (plan 9): a 3MF a plate.
+        if (op.bed != null) bed: {
+            const b = (bedOfOp(a, m, mp, k, placed, try to.references(mp.tolerance)) catch null) orelse break :bed;
+            const files = bedFiles(a, b, op.name, k, threemfMeta(a, m) catch .{}) catch {
+                try to.failed(op.name);
+                break :bed;
+            };
+            for (files) |f| try to.file(f);
+        }
+    }
+}
+
+/// Plan `mp`'s operation `k`'s imposition over the document laid out as
+/// `placed` (by `Model.parentSlot`); null when it imposes nothing.
+pub fn imposedOf(a: Allocator, m: *const model.Model, mp: manufacture.Plan, k: usize, placed: []const place.Placed) Allocator.Error!?Imposed {
+    if (k >= mp.operations.len) return null;
+    const imp = mp.operations[k].impose orelse return null;
+    const by_panel = try a.alloc(?*const place.Placed, m.panels.items.len);
+    for (by_panel, 0..) |*o, i| o.* = placedAt(m, placed, .{ .panel = i });
+    // An article's pages (plan 10), by page.
+    var pages: []?*const place.Placed = &.{};
+    if (imp.article.obj() != null) {
+        const spaces = m.articlePages(a, refId(imp.article)) catch &.{};
+        pages = try a.alloc(?*const place.Placed, spaces.len);
+        for (spaces, pages) |sp, *pp| pp.* = if (sp) |si| placedAt(m, placed, .{ .space = si }) else null;
+    }
+    return try imposed(a, m, imp, try allPlaced(a, m, placed), by_panel, pages);
+}
+
+/// Plan `mp`'s operation `k`'s bed (see `bedOf`); null when it has none or
+/// its process is not an FDM printer.
+pub fn bedOfOp(a: Allocator, m: *const model.Model, mp: manufacture.Plan, k: usize, placed: []const place.Placed, ref_meshes: []const ?threemf.Mesh) !?Bed {
+    if (k >= mp.operations.len) return null;
+    const bl = mp.operations[k].bed orelse return null;
+    const pr = m.profileById(refId(mp.operations[k].process)) orelse return null;
+    const fdm = switch (pr.params) {
+        .fdm => |f| f,
+        else => return null,
+    };
+    return try bedOf(a, m, bl, fdm, try allPlaced(a, m, placed), ref_meshes, mp.tolerance);
+}
+
+fn placedAt(m: *const model.Model, placed: []const place.Placed, p: model.Parent) ?*const place.Placed {
+    if (!m.hasParent(p)) return null;
+    const k = m.parentSlot(p);
+    return if (k < placed.len) &placed[k] else null;
+}
+
+/// Every workspace's, then every panel's.
+fn allPlaced(a: Allocator, m: *const model.Model, placed: []const place.Placed) Allocator.Error![]const *const place.Placed {
+    var out: std.ArrayList(*const place.Placed) = .empty;
+    for (0..m.spaces.items.len) |i| if (placedAt(m, placed, .{ .space = i })) |pl| try out.append(a, pl);
+    for (0..m.panels.items.len) |i| if (placedAt(m, placed, .{ .panel = i })) |pl| try out.append(a, pl);
+    return out.items;
+}
+
 /// The document's metadata in 3MF's names (Mnemopyx, 2026-12-21): authors
 /// as the Designer, the licence and its URL as the LicenseTerms, dates as
 /// ISO 8601 days.

@@ -120,6 +120,17 @@ pub const Run = struct {
         }
     }
 
+    /// Runs frames until the plans' files asked for are written.
+    fn plansWritten(r: *Run) !void {
+        try r.frames(2);
+        for (0..12000) |_| {
+            if (!api.writingPlanFiles()) return;
+            try std.testing.io.sleep(.fromMilliseconds(10), .awake);
+            _ = try dvui.testing.step(gui.dvui_app.frameFn);
+        }
+        return error.StillWriting;
+    }
+
     /// The widget tagged `tag`, once it is laid out (a new one takes its
     /// size a frame or two after it first appears).
     fn rectOf(r: *Run, tag: []const u8) !dvui.Rect.Physical {
@@ -1553,7 +1564,7 @@ test "a manufacturing plan made in the GUI: parts of materials, operations in or
     std.Io.Dir.cwd().deleteTree(io, P.at(&pb, ex, "Plan2")) catch {};
     try r.select("Plans.Plan2");
     try r.press("plan.write-files-for-this-plan");
-    try r.frames(2);
+    try r.plansWritten();
     var buf: [64]u8 = undefined;
     const cut = try std.Io.Dir.cwd().readFile(io, P.at(&pb, ex, "Plan2/HP-15C plate 2 Operation1.svg"), &buf);
     try std.testing.expect(std.mem.startsWith(u8, cut, "<svg"));
@@ -1561,7 +1572,7 @@ test "a manufacturing plan made in the GUI: parts of materials, operations in or
     try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().statFile(io, P.at(&pb, ex, "Plan2/HP-15C keys.3mf"), .{}));
     try r.select("Plans.Plan1");
     try r.press("plan.write-files-for-this-plan");
-    try r.frames(2);
+    try r.plansWritten();
     _ = try std.Io.Dir.cwd().statFile(io, P.at(&pb, ex, "Plan1/HP-15C keys.3mf"), .{});
     _ = try std.Io.Dir.cwd().statFile(io, P.at(&pb, ex, "Plan1/HP-15C plate.3mf"), .{});
 }

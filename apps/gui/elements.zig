@@ -996,6 +996,7 @@ pub const all = [_]Element{
     .{ .id = "plan.operation.*.per-sheet", .kind = .value, .label = "Per sheet" },
     .{ .id = "plan.operation.*.too-big", .kind = .value, .label = "Too big" },
     .{ .id = "plan.write-files-for-this-plan", .kind = .button, .label = "Write files for this plan", .tip = "Write files for this plan: write the files each operation needs for its machine" },
+    .{ .id = "plan.stop-writing-files", .kind = .button, .label = "Stop writing files", .tip = "Stop writing files: those already whole are kept" },
     .{ .id = "plan.remove-this-plan", .kind = .button, .label = "Remove this plan" },
     .{ .id = "plans.add-a-plan", .kind = .button, .label = "Add a plan" },
     .{ .id = "plans.active", .kind = .value, .label = "Active" },

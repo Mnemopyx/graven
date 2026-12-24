@@ -34,7 +34,7 @@ Mnemopyx, 2026-12-23:
 | 4. Final sketch edits: the Making state, and the degrees-of-freedom check after an edit | the Making state built 2026-12-23, for the same; the check not started |
 | 5. 3D meshes, shading, G-code reading, glyph fields and the small ones (`known` in `threads_test.zig`) onto lanes, each checking | not started |
 | 6. Canvas layout | built 2026-12-23, below |
-| 7. Undo by replay, saving, STEP export: timed first, those over a frame moved | timed 2026-12-23 ("Undo, saving and STEP export, timed"); undo made short 2026-12-24, on the event thread; the others not started |
+| 7. Undo by replay, saving, STEP export: timed first, those over a frame moved | timed 2026-12-23 ("Undo, saving and STEP export, timed"); undo made short 2026-12-24, on the event thread; a plan's files, STEP among them, on a lane 2026-12-24 (below); saving not started |
 
 ## The canvas's layout
 
@@ -85,5 +85,7 @@ What is left of `open` in hex-tiles and eurorack is making derived geometry agai
 What to change:
 
 1. Undo: built 2026-12-24 (Mnemopyx: "Undo first"). `History.copies` (`lib/layout/copies.zig`) keeps copies of the document (`native.Copy`) along the log, one whenever replaying from the last would take over 4 ms or 16 entries; undo and folding replay from the nearest. Together they take 128 MB at most, thinning out behind the log's end. After 2000 steps undo takes 2 to 11 ms (pc-keyboard 4, was 461; the sketch at 500 steps 4, was 262), about what it takes after 10; what is left is mostly opening the copy. An edit that takes a copy is up to about 1 ms longer. Folding 1000 steps takes 20 to 34 ms (was 20 to 250), still over a frame, once in 500 steps past the 2000 kept.
-2. Not decided. Plan files and STEP: a job on a lane, with a copy of the document. Leaving out the repair pass, if the files are as sound without it, would about halve the time. To be cancelled it needs OCCT's progress hook; without it, it drains.
+2. Plan files and STEP: built 2026-12-24. `apps/gui/plan_files.zig` is the job: a copy of the document, laid out again with faces of its own, all the plan's files made (`layout.produce.each`) and written in the plan's folder, in turn with other plans' (`.all`). The document may be edited, or another opened, meanwhile. Stop writing files (Properties) ends it: a STEP file is written beside and put in place once whole, so none is left in part. Quitting does the same.
+   - The slow repair parts a vertex that two wires of one face share, which is rare; now a quick look says whether there is one, and only then is it asked for. The files are the same byte for byte but for their time stamp (eurorack, 98 MB: writing 22 s before, 10 s now).
+   - It asks whether to stop through OCCT's progress (zparades `src/occt/hooks.cpp`), before each solid operation, and through the model's entities as they are written. **Two drains remain** in OCCT, each about as long as the file is big, for eurorack's some 4 s and 1 s: the graph and checks of the whole model it makes after the transfer (`IFSelect_WorkSession::ComputeGraph`), and letting the model go. Told to stop there, the work goes on that long before it ends; the event thread does not wait, but quitting would.
 3. Not decided. Saving: copy the document, then archive and write on a lane. The recovery log: only the new steps added, or made on the same lane.

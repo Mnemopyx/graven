@@ -620,7 +620,7 @@ fn extExport(g: layout.model.Generated, gc: *GenCache) void {
     const folder = std.fmt.allocPrint(ar, "{s}{c}exports", .{ dir, std.fs.path.sep }) catch return;
     std.Io.Dir.cwd().createDirPath(dvui.io, folder) catch {};
     const path = std.fmt.allocPrint(ar, "{s}{c}{s}.step", .{ folder, std.fs.path.sep, doc.state.model.nameOf(g) }) catch return;
-    occt3d.writeSolidStep(ar, s, doc.state.model.nameOf(g), .{ 0xd9.0 / 255.0, 0x8a.0 / 255.0, 0x4e.0 / 255.0 }, path) catch {
+    occt3d.writeSolidStep(ar, dvui.io, s, doc.state.model.nameOf(g), .{ 0xd9.0 / 255.0, 0x8a.0 / 255.0, 0x4e.0 / 255.0 }, path) catch {
         app.tell("It could not be written as STEP. ");
         return;
     };

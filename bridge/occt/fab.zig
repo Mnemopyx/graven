@@ -72,7 +72,14 @@ pub fn noted(e: anyerror) Error {
 /// block (`layout.fab.program`) run on OCCT (`zparades_occt.Engine`). `a` holds
 /// temporary geometry and the messages; the parts are allocated from `gpa`
 /// (free with `Result.deinit`).
-pub fn build(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, opts: struct {
+pub fn build(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, opts: Options) Error!Result {
+    return buildUntil(gpa, a, slabs, opts, null) catch |err| switch (err) {
+        error.Canceled => unreachable,
+        else => |e| return e,
+    };
+}
+
+pub const Options = struct {
     trace: bool = false,
     check: bool = false,
     /// Edges rounded once each colour's solid is made (`Fab.edges`); one
@@ -82,13 +89,17 @@ pub fn build(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, opts:
     /// (`zparades_occt.ResultCache`, its allocator `gpa`): an operation
     /// whose inputs are unchanged takes its solid from there, not OCCT.
     cache: ?*occt.ResultCache = null,
-}) Error!Result {
+};
+
+/// As `build`, asking `stop` before each operation.
+pub fn buildUntil(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, opts: Options, stop: ?topo.Stop) (Error || error{Canceled})!Result {
     var clock = Clock.start();
     var eng: occt.Engine = .{ .gpa = gpa };
-    var b: topo.Block = .init(gpa, .{ .solids = eng.solids(), .cache = if (opts.cache) |c| c.cache() else null });
+    var b: topo.Block = .init(gpa, .{ .solids = eng.solids(), .cache = if (opts.cache) |c| c.cache() else null, .stop = stop });
     defer b.deinit();
     const bp = try layout.fab.program(&b, a, slabs, opts.rounds);
-    b.end() catch {
+    b.end() catch |err| {
+        if (err == error.Canceled) return error.Canceled;
         last = try std.fmt.allocPrint(a, "{f}", .{b.failure().?});
         return error.Occt;
     };

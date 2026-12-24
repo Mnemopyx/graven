@@ -559,6 +559,14 @@ pub fn build(b: *std.Build) void {
         .imports = &.{ .{ .name = "graven_layout", .module = layout }, .{ .name = "graven_jobs", .module = jobs }, .{ .name = "graven_platform", .module = platform }, .{ .name = "graven_testdata", .module = testdata } },
     }) }));
     test_step.dependOn(&run_placing.step);
+    // A plan's files written on theirs (through OCCT, where there is one).
+    const run_plan_files: ?*std.Build.Step.Run = if (zparades_occt) |occt| b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = b.createModule(.{
+        .root_source_file = b.path("apps/gui/plan_files_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{ .{ .name = "graven_layout", .module = layout }, .{ .name = "graven_jobs", .module = jobs }, .{ .name = "graven_occt3d", .module = occtView3d(b, target, optimize, occt, layout, platform, topo) }, .{ .name = "graven_testdata", .module = testdata } },
+    }) })) else null;
+    if (run_plan_files) |r| test_step.dependOn(&r.step);
     // What tools are made with, and the rules every tool keeps.
     const run_tools = b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = tools }));
     run_tools.setCwd(b.path("."));
@@ -569,6 +577,7 @@ pub fn build(b: *std.Build) void {
     jobs_test_step.dependOn(&run_jobs.step);
     jobs_test_step.dependOn(&run_job_solver.step);
     jobs_test_step.dependOn(&run_placing.step);
+    if (run_plan_files) |r| jobs_test_step.dependOn(&r.step);
     // The GUI's window-free logic (hot edges' timing).
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("apps/gui/dwell.zig"),

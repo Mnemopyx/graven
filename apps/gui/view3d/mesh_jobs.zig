@@ -8,6 +8,7 @@ const ObjectId = layout.model.ObjectId;
 const occt3d = @import("graven_occt3d");
 const app = @import("../main.zig");
 const gen_objects = @import("../gen_objects.zig");
+const plan_files = @import("../plan_files.zig");
 const placed_models = @import("../placed_models.zig");
 const doc = @import("../doc.zig");
 const faces = @import("faces.zig");
@@ -259,6 +260,28 @@ pub fn refMesh(path: []const u8, up: layout.model.Up3d, scale: f64, tolerance: f
     ref_meshes.put(a, k, got) catch return null;
     return got;
 }
+
+/// `refMesh` as a 3MF's mesh, on any thread, for a bed that prints it; what
+/// is returned is kept to the end.
+pub fn meshOf3mf(r: plan_files.Ref, tolerance: f64) ?layout.threemf.Mesh {
+    while (!ref_lock.tryLock()) std.atomic.spinLoopHint();
+    defer ref_lock.unlock();
+    const got = refMesh(r.path, r.up, r.scale, tolerance) orelse return null;
+    const a = ref_arena.allocator();
+    const kept = ref_3mf.getOrPut(a, got.pos.ptr) catch return null;
+    if (!kept.found_existing) {
+        const vs = a.alloc([3]f64, got.pos.len) catch {
+            _ = ref_3mf.remove(got.pos.ptr);
+            return null;
+        };
+        for (vs, got.pos) |*d, q| d.* = .{ q[0], q[1], q[2] };
+        kept.value_ptr.* = vs;
+    }
+    return .{ .vertices = kept.value_ptr.*, .triangles = got.tris };
+}
+
+/// `refMesh`es' vertices as 3MF takes them.
+var ref_3mf: std.AutoHashMapUnmanaged([*]const [3]f32, []const [3]f64) = .empty;
 
 /// A reference file read as a mesh: STEP through OCCT, STL and 3MF by
 /// Graven's own readers (`layout.meshfile`), their numbers times `scale`.

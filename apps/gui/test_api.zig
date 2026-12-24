@@ -43,6 +43,10 @@ pub const testing_api = struct {
     pub fn toolBusy() bool {
         return (doc.sketch_edit != null and sketch_run.busy()) or canvas_run.busy() or laying.behind();
     }
+    /// Plans' files are being written.
+    pub fn writingPlanFiles() bool {
+        return manufacture_view.writing.items.len > 0;
+    }
     pub const Escape = @TypeOf(sketch_run.escape_does);
     /// What escape does part way through a tool.
     pub fn setEscape(how: Escape) void {
