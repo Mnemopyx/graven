@@ -137,6 +137,9 @@ test "cancel: the one running stops at its check, nothing is handed over, the ne
     _ = try lane.post(.make(4, &gate, &live));
     gate.arrived.waitUncancelable(io);
     _ = try lane.post(.make(5, &gate, &live));
+    // (Told to stop before the gate opens, else the one waiting may start,
+    // and wait there for good.)
+    lane.cancel();
     gate.open.post(io);
     lane.deinit();
     try testing.expectEqual(0, live.load(.monotonic));
