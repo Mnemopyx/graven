@@ -1,0 +1,53 @@
+// Black Light Table: a drafting table with blacklight tubes in it, drawn on
+// with fluorescent pens (Mnemopyx, 2026-12-24). The page is film that lets
+// little but violet through; the pens glow; pencil and print do not.
+.{
+    .canvas = .{
+        .select = "#e6ff2e",
+        .guide = "#3cff8c",
+        .construction = "#ff52d6",
+        .overflow = "#ff7a1c",
+        .missing = "#6e2c2a",
+    },
+    .sketch = .{
+        .page = "#1a1035",
+        .grid = "#a58cff",
+        .axis = "#8a6cff",
+
+        // Blue pen; white (paper's own brightener, the strongest glow).
+        .geometry_free = "#2ec8ff",
+        .geometry_held = "#f6f2ff",
+        // Pink pen.
+        .construction = "#ff52d6",
+        .construction_held = "#ffb4ee",
+        .area_closed = "#6a5cff",
+
+        // Yellow highlighter.
+        .selected = "#e6ff2e",
+        .hover = "#e6ff2e",
+        .related = "#e6ff2e",
+        .listed = "#ff52d6",
+        .select_box = "#e6ff2e",
+
+        // Green pen; pencil, which does not glow.
+        .constraint = "#3cff8c",
+        .dimension = "#3cff8c",
+        .dimension_informational = "#9c8cd4",
+        .offer = "#3cff8c",
+        .path_mark = "#3cff8c",
+
+        .preview = "#e6ff2e",
+        .removed = "#ff5630",
+        .assist = "#ff52d6",
+        .copy_source = "#e6ff2e",
+
+        // Red-orange pen; amber.
+        .problem = "#ff5630",
+        .redundant = "#ffa62e",
+
+        .readout = "#3b2d70",
+        .readout_text = "#f1ecff",
+        .readout_held = "#e6ff2e",
+        .readout_typing = "#e6ff2e",
+    },
+}

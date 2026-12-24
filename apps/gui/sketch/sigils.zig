@@ -35,6 +35,7 @@ const sketch_paths = @import("paths.zig");
 const sketch_pick = @import("pick.zig");
 const sketch_select = @import("select.zig");
 const sketch_session = @import("session.zig");
+const colours = @import("colours.zig");
 
 const skRing = @import("draw.zig").skRing;
 
@@ -490,13 +491,13 @@ pub fn drawOffers(area: dvui.Rect.Physical, q: dvui.Point.Physical) void {
     const tall = @as(f32, @floatFromInt(n)) * step - 3 * px;
     const x = if (q.x + gap + w > area.x + area.w) q.x - gap - w else q.x + gap;
     var y = if (q.y - gap - tall < area.y) q.y + gap else q.y - gap - tall;
-    const paper = canvas_theme.lit(app.colors.paper);
+    const paper = colours.now.page;
     for (marks[0..n]) |o| {
         const box: dvui.Rect.Physical = .{ .x = x, .y = y, .w = w, .h = h };
-        const ink = if (o.kept) paper else app.colors.guide;
+        const ink = if (o.kept) paper else colours.now.offer;
         const round: dvui.CornerRect.Physical = .round(6 * px);
-        box.fill(round, .{ .color = .{ .color = if (o.kept) app.colors.guide else paper.opacity(0.85) } });
-        box.stroke(round, .{ .thickness = px, .color = .{ .color = app.colors.guide.opacity(if (o.kept) 1 else 0.6) } });
+        box.fill(round, .{ .color = .{ .color = if (o.kept) colours.now.offer else paper.opacity(0.85) } });
+        box.stroke(round, .{ .thickness = px, .color = .{ .color = colours.now.offer.opacity(if (o.kept) 1 else 0.6) } });
         strokeSigil(if (o.kind == .coincident) &joined else strokes(o.kind), .{ .x = x + 13 * px, .y = y + h / 2 }, 1.5 * px, ink);
         const t = font.textSize(o.name);
         const ty = y + (h - t.h * px) / 2;
@@ -531,17 +532,18 @@ pub fn draw(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an: ?skl.solve
     const marks = collect(ar, s, it.hidden);
     for (marks.notes) |n| {
         const q = sketch_session.skPx(area, it, n.at);
-        canvas_dims.strokeText(n.text, .{ .at = .{ .x = q.x, .y = q.y }, .size = canvas_dims.dim_cap * px, .y_down = true, .align_x = 0.5, .align_y = 0.5 }, app.colors.guide);
+        canvas_dims.strokeText(n.text, .{ .at = .{ .x = q.x, .y = q.y }, .size = canvas_dims.dim_cap * px, .y_down = true, .align_x = 0.5, .align_y = 0.5 }, colours.now.constraint);
     }
     for (marks.sigils) |g| {
         const c = s.constraints.items[g.c];
-        var colour = app.colors.guide;
+        // A value (an angle, a path's length) is a dimension's.
+        var colour = if (c.isDimension() and strokes(g.kind).len == 0) colours.now.dimension else colours.now.constraint;
         if (an) |x| {
             for (x.redundant) |k| if (k == g.c or (g.member != null and standsFor(s, g, k))) {
-                colour = app.colors.overflow.opacity(0.6);
+                colour = colours.now.redundant;
             };
             for (x.conflicting) |k| if (k == g.c or (g.member != null and standsFor(s, g, k))) {
-                colour = app.colors.overflow;
+                colour = colours.now.problem;
             };
         }
         // The one pointed at or chosen, and fainter the rest of its set.
@@ -551,9 +553,9 @@ pub fn draw(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an: ?skl.solve
         // Implied (not solved: it follows from the rest) or a reference
         // value, fainter.
         if (!c.driving and !hover) colour = colour.opacity(0.55);
-        if (hover) colour = app.colors.select.opacity(0.7);
+        if (hover) colour = colours.now.hover.opacity(0.7);
         for (doc.sk_sel.items) |p| if (p == .constraint and standsFor(s, g, p.constraint)) {
-            colour = app.colors.select;
+            colour = colours.now.selected;
             chosen = chosen or p.constraint == g.c;
         };
         const thick: f32 = if (one or chosen or (hover and g.member != null)) 2.25 * px else 1.5 * px;

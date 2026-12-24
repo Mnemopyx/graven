@@ -123,6 +123,7 @@ const canvas_snap = @import("snap.zig");
 const canvas_events = @import("events.zig");
 const canvas_arrays = @import("arrays.zig");
 const app = @import("../main.zig");
+const sketch_colours = @import("../sketch/colours.zig");
 const canvas_unhandled = @import("unhandled.zig");
 const canvas_paint = @import("paint.zig");
 const canvas_layers = @import("layers.zig");
@@ -198,6 +199,10 @@ fn canvas(active: bool, view: u8) void {
     defer if (active and canvas_rulers.show_rulers) if (doc.canvas_free) |cf| canvas_rulers.drawRulers(area, app.centralArea(cf.free));
     const clip = dvui.clip(area);
     defer dvui.clipSet(clip);
+    // A sketch's own space, being edited or only shown: drawn in the
+    // sketch's colours.
+    canvas_theme.in_sketch = open and doc.state.model.isHome(doc.shown_space);
+    defer canvas_theme.in_sketch = false;
 
     // With a panel or the canvas as the context, typed text makes a
     // label, at the flow cursor it goes into the flow, and in an equation
@@ -305,7 +310,7 @@ pub fn drawDocument(area: dvui.Rect.Physical, active: bool) void {
     if (open) {
         // An open canvas: drafting surface everywhere, and its axes
         // through the origin.
-        area.fill(.square, .{ .color = .{ .color = app.colors.paper } });
+        area.fill(.square, .{ .color = .{ .color = if (canvas_theme.in_sketch) sketch_colours.now.page else app.colors.paper } });
     } else {
         const sheet_rect = doc.state.view.rect(area, sheet.box());
         sheet_rect.fill(.square, .{ .color = .{ .color = app.colors.paper } });

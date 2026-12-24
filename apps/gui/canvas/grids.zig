@@ -18,6 +18,7 @@ const Parent = layout.model.Parent;
 const canvas_dims = @import("dims.zig");
 const canvas_select = @import("select.zig");
 const app = @import("../main.zig");
+const sketch_colours = @import("../sketch/colours.zig");
 const canvas_tracks = @import("tracks.zig");
 const flow_view = @import("../flow/root.zig");
 const sketch_draw = @import("../sketch/draw.zig");
@@ -600,6 +601,10 @@ pub fn gridLevels(lo: f64, buf: []bg_grid.Level) []bg_grid.Level {
 /// One rectangle of the grid, device pixels, and its colour.
 const GridQuad = struct { r: dvui.Rect.Physical, col: dvui.Color.PMA };
 
+fn gridInk() dvui.Color {
+    return if (canvas_theme.in_sketch) sketch_colours.now.grid else app.colors.grid;
+}
+
 /// The background grid across `area`, under everything drawn on it: in the
 /// document's units, each line one device pixel wide on the pixel grid
 /// (or a dot at each crossing), all of it in a few batched draws.
@@ -630,7 +635,7 @@ pub fn drawGrid(area: dvui.Rect.Physical) void {
         vertical: bool,
 
         fn col(s: f32) dvui.Color.PMA {
-            return .fromColor(app.colors.grid.opacity(app.colors.grid_major * s));
+            return .fromColor(gridInk().opacity(app.colors.grid_major * s));
         }
 
         fn line(c: @This(), at: f64, s: f32) void {
@@ -666,7 +671,7 @@ pub fn drawGrid(area: dvui.Rect.Physical) void {
                     const p = doc.state.view.toPx(area, .{ .x = @as(f64, @floatFromInt(i)) * l.step * unit_mm, .y = @as(f64, @floatFromInt(j)) * l.step * unit_mm });
                     // A dot is a few pixels where a line is a long run of them:
                     // it needs more contrast to read.
-                    const dot: dvui.Color.PMA = .fromColor(app.colors.grid.opacity(@min(0.85, 3 * app.colors.grid_major * @sqrt(l.strength))));
+                    const dot: dvui.Color.PMA = .fromColor(gridInk().opacity(@min(0.85, 3 * app.colors.grid_major * @sqrt(l.strength))));
                     if (look == .pluses) {
                         // A plus: two short bars a line's width, crossing.
                         const arm = 3 * d;
@@ -702,11 +707,12 @@ pub fn drawGrid(area: dvui.Rect.Physical) void {
 pub fn drawAxes(area: dvui.Rect.Physical) void {
     const px = dvui.windowNaturalScale();
     const o = doc.state.view.toPx(area, .{ .x = 0, .y = 0 });
-    const axis: dvui.ColorOrGradient = .{ .color = app.colors.guide.opacity(0.3) };
+    const ink = if (canvas_theme.in_sketch) sketch_colours.now.axis else app.colors.guide;
+    const axis: dvui.ColorOrGradient = .{ .color = ink.opacity(0.3) };
     if (o.y >= area.y and o.y <= area.y + area.h) dvui.Path.stroke(.{ .points = &.{ .{ .x = area.x, .y = o.y }, .{ .x = area.x + area.w, .y = o.y } } }, .{ .thickness = px, .color = axis });
     if (o.x >= area.x and o.x <= area.x + area.w) dvui.Path.stroke(.{ .points = &.{ .{ .x = o.x, .y = area.y }, .{ .x = o.x, .y = area.y + area.h } } }, .{ .thickness = px, .color = axis });
     const r: f32 = 4 * px;
-    const mark: dvui.ColorOrGradient = .{ .color = app.colors.guide.opacity(0.7) };
+    const mark: dvui.ColorOrGradient = .{ .color = ink.opacity(0.7) };
     dvui.Path.stroke(.{ .points = &.{ .{ .x = o.x - r, .y = o.y }, .{ .x = o.x + r, .y = o.y } } }, .{ .thickness = 1.5 * px, .color = mark });
     dvui.Path.stroke(.{ .points = &.{ .{ .x = o.x, .y = o.y - r }, .{ .x = o.x, .y = o.y + r } } }, .{ .thickness = 1.5 * px, .color = mark });
 }

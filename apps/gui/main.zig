@@ -46,6 +46,7 @@ const display = @import("display.zig");
 const gpu = @import("gpu.zig");
 const screen_profile = @import("screen_profile.zig");
 const canvas_theme = @import("canvas/theme.zig");
+const sketch_colours = @import("sketch/colours.zig");
 const chrome = @import("chrome.zig");
 const contrast_review = @import("contrast_review.zig");
 const construction_style = @import("canvas/construction.zig");
@@ -5501,6 +5502,10 @@ fn loadPrefs() void {
     if (ps.get("view.construction_points")) |v| if (v == .string) if (std.meta.stringToEnum(construction_style.Mark, v.string)) |x| {
         construction_style.style.mark = x;
     };
+    if (platform.env("GRAVEN_CANVAS_THEME")) |e| if (std.meta.stringToEnum(canvas_theme.Theme, e)) |th| {
+        canvas_theme.current = th;
+        setPalette();
+    };
     if (platform.env("GRAVEN_CONSTRUCTION")) |e| construction_style.parse(e);
     setPalette();
     // Hot corners: an action's name each, or "" for nothing.
@@ -7466,6 +7471,12 @@ fn bringUpUse(leaf: u8, ctx: Context) bool {
     return show(u.box);
 }
 
+/// Canvas theme `t`'s colour for its emphasis `name` (`canvas/themes/`).
+fn emphasis(comptime t: canvas_theme.Theme, comptime name: []const u8) dvui.Color {
+    const c = comptime canvas_theme.hex(@field(canvas_theme.palette(t).canvas, name));
+    return .{ .r = c[0], .g = c[1], .b = c[2], .a = c[3] };
+}
+
 /// Graven's own colours. The artwork (sheet, tiles, legends) keeps light
 /// paper colours in either scheme, as drawing apps do; the chrome around it
 /// (desk, rulers, title bar) follows the desktop's dark or light setting.
@@ -7484,30 +7495,20 @@ const Palette = struct {
     /// Compliance flags take one hot hue, between red-hot and flame orange
     /// (OKLCH hue 38): no annotation or pane uses it. This is its light
     /// tint, behind a tile missing a glyph.
-    missing: dvui.Color = .{ .r = 0xff, .g = 0xdd, .b = 0xd0 },
+    missing: dvui.Color = emphasis(.light_table, "missing"),
     /// Annotations that are not content: guides (margins, boundaries, view
     /// outlines, axes, track bands, break marks) and names, in one green
     /// hue (OKLCH 145), told apart by lightness, weight and line style.
-    guide: dvui.Color = .{ .r = 0x2f, .g = 0x8a, .b = 0x4e },
+    guide: dvui.Color = emphasis(.light_table, "guide"),
     /// The active selection, the flow cursor and shapes being drawn: their
     /// own blue (OKLCH 255), and they move (marching dashes, a pulse).
-    select: dvui.Color = .{ .r = 0x1f, .g = 0x6f, .b = 0xe0 },
+    select: dvui.Color = emphasis(.light_table, "select"),
     /// Construction: construction lines and geometry, and every drawing
     /// assist (snap guides, handles, a tool's clicks), never output. The
     /// construction style (construction.zig) may choose another colour.
-    construction: dvui.Color = .{ .r = 0x8a, .g = 0x4f, .b = 0xd8 },
-    /// Sketch geometry with freedom left, and geometry held fully by its
-    /// constraints (Mnemopyx, 2026-12-24: as other sketchers have it, blue
-    /// until held, then black). The blue is lighter and greener than the
-    /// selection's, which also has a halo.
-    free: dvui.Color = .{ .r = 0x2b, .g = 0x93, .b = 0xc9 },
-    fixed: dvui.Color = .{ .r = 0x12, .g = 0x12, .b = 0x12 },
-    /// The tint of an area whose curves close round it for certain (their
-    /// joins held: `enclosed`): it can be filled and can hold other
-    /// objects.
-    enclosed: dvui.Color = .{ .r = 0xc9, .g = 0x9a, .b = 0x4a },
+    construction: dvui.Color = emphasis(.light_table, "construction"),
     /// What fails a check: overflow, past an edge, ink in a margin.
-    overflow: dvui.Color = .{ .r = 0xf3, .g = 0x46, .b = 0x00 },
+    overflow: dvui.Color = emphasis(.light_table, "overflow"),
     /// The background grid's ink: a cool neutral, laid on at low opacity
     /// (grid.zig); its major lines at `grid_major`, minor ones fading.
     grid: dvui.Color = .{ .r = 0x3c, .g = 0x4a, .b = 0x5c },
@@ -7688,24 +7689,30 @@ pub fn setPalette() void {
         colors.desk = .{ .r = ct.uv_dark.r, .g = ct.uv_dark.g, .b = ct.uv_dark.b };
         inline for (.{ "paper", "panel_edge", "margin", "body", "face", "ink", "grid" }) |f| @field(colors, f) = ct.uv(@field(colors, f));
         colors.grid_major = 0.4;
-        colors.select = .{ .r = ct.fluor_select.r, .g = ct.fluor_select.g, .b = ct.fluor_select.b };
-        colors.guide = .{ .r = ct.fluor_guide.r, .g = ct.fluor_guide.g, .b = ct.fluor_guide.b };
-        colors.construction = .{ .r = ct.fluor_construction.r, .g = ct.fluor_construction.g, .b = ct.fluor_construction.b };
-        colors.overflow = .{ .r = ct.fluor_overflow.r, .g = ct.fluor_overflow.g, .b = ct.fluor_overflow.b };
-        colors.missing = .{ .r = ct.fluor_missing.r, .g = ct.fluor_missing.g, .b = ct.fluor_missing.b };
-        colors.free = .{ .r = ct.fluor_free.r, .g = ct.fluor_free.g, .b = ct.fluor_free.b };
-        colors.fixed = .{ .r = ct.fluor_fixed.r, .g = ct.fluor_fixed.g, .b = ct.fluor_fixed.b };
-        colors.enclosed = .{ .r = ct.fluor_enclosed.r, .g = ct.fluor_enclosed.g, .b = ct.fluor_enclosed.b };
     }
+    switch (canvas_theme.current) {
+        inline else => |th| inline for (comptime std.meta.fieldNames(canvas_theme.CanvasNames)) |n| {
+            @field(colors, n) = emphasis(th, n);
+        },
+    }
+    const pens = &sketch_colours.now;
+    pens.* = sketch_colours.of(canvas_theme.current);
     // The construction style's colour, if one is chosen over the theme's.
     colors.construction = construction_style.colour(colors.construction);
+    if (construction_style.style.rgb != null) {
+        pens.construction = construction_style.colour(pens.construction);
+        pens.construction_held = ribbon_pane.mix(pens.construction, pens.geometry_held, 0.35);
+        pens.assist = pens.construction;
+    }
     display.fixAll(dvui.Color, &colors);
+    display.fixAll(dvui.Color, pens);
 }
 
 /// Whether `c` is one of the fluorescent pigments the canvas theme draws
 /// emphasis in (whatever its opacity), so it glows.
 pub fn fluorescent(c: dvui.Color) bool {
     if (!canvas_theme.glows()) return false;
+    if (canvas_theme.in_sketch) return sketch_colours.isPen(c);
     for ([_]dvui.Color{ colors.select, colors.guide, colors.construction, colors.overflow }) |f| {
         if (c.r == f.r and c.g == f.g and c.b == f.b) return true;
     }

@@ -1,0 +1,48 @@
+// Light Table: a white lamp, everything as it is.
+.{
+    // Emphasis on the canvas.
+    .canvas = .{
+        .select = "#1f6fe0",
+        .guide = "#2f8a4e",
+        .construction = "#8a4fd8",
+        .overflow = "#f34600",
+        .missing = "#ffddd0",
+    },
+    // The sketch editor (sketch/colours.zig says what each name means).
+    .sketch = .{
+        .page = "#fbfaf7",
+        .grid = "#3c4a5c",
+        .axis = "#2f8a4e",
+
+        .geometry_free = "#2b93c9",
+        .geometry_held = "#121212",
+        .construction = "#8a4fd8",
+        .construction_held = "#643e96",
+        .area_closed = "#c99a4a",
+
+        .selected = "#1f6fe0",
+        .hover = "#1f6fe0",
+        .related = "#1f6fe0",
+        .listed = "#ff52d6",
+        .select_box = "#1f6fe0",
+
+        .constraint = "#2f8a4e",
+        .dimension = "#2f8a4e",
+        .dimension_informational = "#1d1d1b80",
+        .offer = "#2f8a4e",
+        .path_mark = "#2f8a4e",
+
+        .preview = "#1f6fe0",
+        .removed = "#f34600",
+        .assist = "#8a4fd8",
+        .copy_source = "#1f6fe0",
+
+        .problem = "#f34600",
+        .redundant = "#f3460099",
+
+        .readout = "#24272e",
+        .readout_text = "#f4f4f2",
+        .readout_held = "#b8aeff",
+        .readout_typing = "#7b68ee",
+    },
+}
