@@ -1036,8 +1036,8 @@ const geometry_sequences = blk: {
         .{ .key = "s", .palette = 10, .tools = &.{ .slot, .arc_slot, .arc_slot_flat } },
         // Fillet and Chamfer (the owner, 2026-12-04): G F, then 1 or 2.
         .{ .key = "f", .palette = 11, .tools = &.{ .fillet, .chamfer } },
-        // Changing curves already drawn: G E, then 1 trim, 2 extend.
-        .{ .key = "e", .palette = 12, .tools = &.{ .trim, .extend } },
+        // Changing curves already drawn: G E, then 1 trim, 2 extend, 3 split.
+        .{ .key = "e", .palette = 12, .tools = &.{ .trim, .extend, .split } },
         // Linked copies ("images"): G I, then 1 mirror, 2 radial, 3 offset.
         .{ .key = "i", .palette = 13, .tools = &.{ .mirror, .radial, .offset } },
         // Text ("write"): G W.
@@ -1055,6 +1055,7 @@ const geometry_sequences = blk: {
         .{ .mode = "sketch", .chord = "g f c", .action = "sketch.tool.*", .arg = @backingInt(SkTool.chamfer) },
         .{ .mode = "sketch", .chord = "g e t", .action = "sketch.tool.*", .arg = @backingInt(SkTool.trim) },
         .{ .mode = "sketch", .chord = "g e e", .action = "sketch.tool.*", .arg = @backingInt(SkTool.extend) },
+        .{ .mode = "sketch", .chord = "g e s", .action = "sketch.tool.*", .arg = @backingInt(SkTool.split) },
         .{ .mode = "sketch", .chord = "g i m", .action = "sketch.tool.*", .arg = @backingInt(SkTool.mirror) },
         .{ .mode = "sketch", .chord = "g i r", .action = "sketch.tool.*", .arg = @backingInt(SkTool.radial) },
         .{ .mode = "sketch", .chord = "g i o", .action = "sketch.tool.*", .arg = @backingInt(SkTool.offset) },

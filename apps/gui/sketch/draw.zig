@@ -543,7 +543,7 @@ fn drawPointerTarget(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f
             // The ring pointer marks the reach itself: a curve is not
             // ringed as well, a point gets a dot.
             const ring = canvas_pointer.drawnPointerWanted();
-            if (t.pick == .curve and sketch_tools.sk_tool != .trim and t.pick.curve < s.geometry.items.len) skDrawGeometry(area, it, s.geometry.items[t.pick.curve], app.colors.select.opacity(0.55), 4 * px, false);
+            if (t.pick == .curve and sketch_tools.sk_tool != .trim and sketch_tools.sk_tool != .split and t.pick.curve < s.geometry.items.len) skDrawGeometry(area, it, s.geometry.items[t.pick.curve], app.colors.select.opacity(0.55), 4 * px, false);
             // A constraint is lit where it is drawn.
             if (!ring) skRing(q, 4 * px, app.colors.select, 1.5 * px) else if (t.pick != .curve and t.pick != .constraint) skDot(q, 3.5 * px, app.colors.select);
         }
@@ -557,7 +557,10 @@ fn drawPlacing(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f32) vo
     // go) puts it: snapped when snapping is on, else at the pointer (the
     // owner, 2026-11-30). The pointer is a ring (`drawPointer`), showing
     // how far that is against the pick radius; the snapped place gets a ring.
-    const to: ?geom.Point = if (sketch_run.snapping()) sketch_run.dragTo() else if (sketch_tools.sk_tool != .none) sketch_place.skClickPoint() else null;
+    var to: ?geom.Point = if (sketch_run.snapping()) sketch_run.dragTo() else if (sketch_tools.sk_tool != .none) sketch_place.skClickPoint() else null;
+    if (to != null) if (sketch_run.shown()) |m| if (m.marks.len > 0) {
+        to = m.marks[0];
+    };
     const clicks = sketch_run.clicks();
     // The guide follows at once, whatever the preview takes; from the third
     // place on, what is drawn shows what is being asked.
@@ -569,6 +572,11 @@ fn drawPlacing(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f32) vo
         } else if (m.gained.len > 0) {
             for (m.gained) |sg| skPreview(area, it, &.{sg});
         } else skDrawMade(area, it, m.sketch, m.first_new, px);
+        for (m.marks) |p| {
+            const c = sketch_session.skPx(area, it, p);
+            skDot(c, 5.5 * px, app.colors.paper);
+            skDot(c, 4 * px, app.colors.overflow);
+        }
     }
     if (to != null) for (clicks) |c| construction_style.point(sketch_session.skPx(area, it, c), app.colors.construction, 5);
     if (to) |p| if (sketch_pick.sk_pointer) |raw| if (doc.sk_lock == null and sketch_pick.skDist(raw, p) * doc.state.view.ppm > 0.5)

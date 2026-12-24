@@ -106,6 +106,7 @@ pub const Made = struct {
     cuts: []const layout.model.SketchCut = &.{},
     gone: []const skl.pieces.Found = &.{},
     gained: []const layout.geom.Segment = &.{},
+    marks: []const layout.geom.Point = &.{},
     lit: []const skl.GeomId = &.{},
     /// Geometry of what is to be chosen now.
     choose: ?skl.GeomId = null,
@@ -188,6 +189,7 @@ pub fn make(j: *const Job, stop: @FieldType(skl.Sketch, "stop")) error{ OutOfMem
     out.cuts = m.cuts.items;
     out.gone = m.gone.items;
     out.gained = m.gained.items;
+    out.marks = m.marks.items;
     out.lit = m.lit.items;
     out.choose = m.choose;
     out.chooses = m.chooses;

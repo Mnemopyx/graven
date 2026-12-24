@@ -371,6 +371,13 @@ def tool_trim():
             + construction([(14.5, 10.5), (22, 10.5)]) + hot(18.2, 10.5))
 
 
+def tool_split():
+    """Split: a line cut in two where it is clicked (hot), the parts drawn
+    a little apart."""
+    return (existing(line(2, 14.2, 9.8, 11.3)) + line(14.2, 8.7, 22, 5.8)
+            + construction([(8.6, 2.5), (15.4, 17.5)]) + hot(12, 10))
+
+
 def tool_mirror():
     """Mirror: a shape and its reflection across a dashed axis (clicked:
     hot)."""
@@ -1277,6 +1284,7 @@ ICONS = {
     "tool-fillet": tool_fillet(),
     "tool-chamfer": tool_chamfer(),
     "tool-trim": tool_trim(),
+    "tool-split": tool_split(),
     "tool-text": tool_text(),
     "tool-extend": tool_extend(),
     "tool-mirror": tool_mirror(),

@@ -206,6 +206,11 @@ fn answerOf(k: tools.Kind, s: *const skl.Sketch, p: geom.Point, l: sketch_place.
             a.on = landed(h.pick);
             break;
         },
+        .on_curve => for (hits) |h| if (h.pick == .curve) {
+            a.on = landed(h.pick);
+            a.at = sketch_place.skOnCurve(s, h.pick.curve, p);
+            break;
+        },
         // What is under the pointer, locked onto or not.
         .curve_end, .touch => if (a.on == .nothing) {
             a.on = under;

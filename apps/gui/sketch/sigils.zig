@@ -100,7 +100,8 @@ fn strokes(k: Kind) []const Stroke {
     };
 }
 
-/// The kind a constraint is drawn as: a set's member as what it is held by.
+/// The kind a constraint is drawn as: a set's member as what it is held by,
+/// a smooth joint as tangent (no angle to show).
 fn drawnAs(c: skl.Constraint) Kind {
     return switch (c.kind) {
         .member => |m| switch (m.rel) {
@@ -109,6 +110,7 @@ fn drawnAs(c: skl.Constraint) Kind {
             .angle => .equal_angle,
             .perpendicular => .perpendicular,
         },
+        .joint_angle => |j| if (j.value == 0 and c.driving and c.expr.len == 0) .tangent else .joint_angle,
         else => c.kind,
     };
 }

@@ -2722,6 +2722,10 @@ pub const SketchEdit = union(enum) {
     /// A curve's end nearer `at` run on to the next curve it meets
     /// (`sketch_.trim.extend`). Returns the curve.
     extend: struct { g: u32, at: geom.Point },
+    /// Curve `g` cut in two at `at`, nothing taken away
+    /// (`sketch_.trim.split`); a closed one straight across from there too.
+    /// Returns the curve.
+    split: struct { g: u32, at: geom.Point },
     /// Geometry `gs` copied by symmetry (`sketch_.symmetry.add`): reflected
     /// across `line` (or, about a centre, the axis at `angle`, radians),
     /// turned `copies` times about `centre` (or a construction point made
@@ -13455,7 +13459,7 @@ pub const Model = struct {
                 m.revision += 1;
                 return 0;
             },
-            .trim, .extend, .fillet => {
+            .trim, .extend, .split, .fillet => {
                 var cuts: std.ArrayList(SketchCut) = .empty;
                 const out = try applySketchStep(sk, al, gpa, edit, &cuts);
                 try m.followCuts(index, cuts.items);
@@ -13645,6 +13649,11 @@ pub const Model = struct {
             },
             .trim => |e| {
                 const made = sketch_.trim.trim(sk, al, e.g, e.at) catch |err| return trimError(err);
+                if (cuts) |l| if (made.change) |c| try l.append(al, c);
+                out = made.geom orelse e.g;
+            },
+            .split => |e| {
+                const made = sketch_.trim.split(sk, al, e.g, e.at) catch |err| return trimError(err);
                 if (cuts) |l| if (made.change) |c| try l.append(al, c);
                 out = made.geom orelse e.g;
             },
@@ -20721,7 +20730,7 @@ fn filletError(err: sketch_.fillet.Error) Model.Error {
 fn trimError(err: sketch_.trim.Error) Model.Error {
     return switch (err) {
         error.Locked => error.Sealed,
-        error.NotACurve, error.Unbounded, error.NothingAhead => error.BadJoin,
+        error.NotACurve, error.Unbounded, error.NothingAhead, error.AtEnd => error.BadJoin,
         error.NoSuchGroup, error.NoSuchProperty => error.NoSuchItem,
         error.NotSiblings, error.Sealed, error.NameTaken => error.BadValue,
         else => |e| e,

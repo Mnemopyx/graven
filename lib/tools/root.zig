@@ -78,6 +78,7 @@ pub const all = [_]*const Tool{
     &@import("corners.zig").chamfer,
     &@import("trim.zig").tool,
     &@import("extend.zig").tool,
+    &@import("split.zig").tool,
     &@import("symmetry.zig").mirror,
     &@import("symmetry.zig").radial,
     &@import("offset.zig").tool,
@@ -273,6 +274,9 @@ pub const Kind = enum {
     curve_end,
     /// A curve, at the piece of it the answer is by.
     piece,
+    /// A curve, at the place on it nearest the answer (a point on it, or a
+    /// crossing, under the pointer first).
+    on_curve,
     /// A curve, wherever it is touched, by itself or by a point of it.
     touch,
     /// A line that can be reflected across.
@@ -376,7 +380,7 @@ pub fn admits(k: Kind, s: *const skl.Sketch, chosen: []const skl.GeomId, a: Answ
             return !g.removed and (g.kind == .segment or g.kind == .arc);
         },
         .touch => return if (curveOf(a)) |g| g < s.geometry.items.len else false,
-        .piece => return a.on == .curve and a.on.curve < s.geometry.items.len,
+        .piece, .on_curve => return a.on == .curve and a.on.curve < s.geometry.items.len,
         .grip => return @import("drag.zig").grips(s, chosen, a.on),
     }
 }

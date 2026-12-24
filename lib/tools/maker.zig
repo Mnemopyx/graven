@@ -38,6 +38,8 @@ pub const Maker = struct {
     gone: std.ArrayList(skl.pieces.Found) = .empty,
     gained: std.ArrayList(layout.geom.Segment) = .empty,
     lit: std.ArrayList(skl.GeomId) = .empty,
+    /// Places it cuts curves at, marked: the first by the pointer.
+    marks: std.ArrayList(layout.geom.Point) = .empty,
     /// Geometry of what is to be chosen after.
     choose: ?skl.GeomId = null,
     /// What is chosen now (added to what was, with `options.add`): all

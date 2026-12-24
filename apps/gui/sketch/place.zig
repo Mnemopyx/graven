@@ -106,6 +106,26 @@ fn skAutoTarget(s: *const skl.Sketch, g: skl.GeomId) bool {
     return grp.kind == .library or grp.kind == .plain;
 }
 
+/// The place on curve `g` that a click at `p` is for: a point on it or a
+/// crossing of it within the pick radius (not its own ends), `p` where that
+/// is on it (a middle, snapped to), else the nearest to the pointer.
+pub fn skOnCurve(s: *const skl.Sketch, g: skl.GeomId, p: geom.Point) geom.Point {
+    const eps = 1e-6;
+    if (!canvas_snap.altHeld()) {
+        for (sketch_pick.sk_hits[0..sketch_pick.sk_nhits]) |h| switch (h.pick) {
+            .crossing => |x| if (x.a == g or x.b == g) return x.at,
+            .point => |r| if (r.geom != g) {
+                const at = s.point(r) catch continue;
+                if (sketch_pick.skDist(skl.pieces.nearestOn(s, g, at) orelse continue, at) < eps) return at;
+            },
+            else => {},
+        };
+        if (skl.pieces.nearestOn(s, g, p)) |on| if (sketch_pick.skDist(on, p) < eps) return on;
+    }
+    const q = sketch_pick.sk_pointer orelse p;
+    return skl.pieces.nearestOn(s, g, q) orelse q;
+}
+
 /// Click point `q` (snapped) as what is offered and accepted there has it.
 fn skAutoPoint(q0: geom.Point) geom.Point {
     var q = q0;
