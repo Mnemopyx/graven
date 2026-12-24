@@ -7353,6 +7353,7 @@ pub const Model = struct {
             p -= 1;
             if (refId(m.panels.items[p].space) == sid) m.removePanel(p);
         }
+        for (0..m.spaces.items[index].grids.items.len) |gi| m.leaveShape(.{ .space = index }, gi);
         for (m.spaces.items[index].regions.items) |r| m.forget(r.id);
         _ = m.spaces.orderedRemove(index);
         for (m.spaces.items) |sp| {
@@ -9066,16 +9067,23 @@ pub const Model = struct {
         m.revision += 1;
     }
 
+    /// The grids following grid `gi`, about to go, keep its shape as their
+    /// own: as it is (an array's comes from its construction or sketch, not
+    /// from what it stores).
+    fn leaveShape(m: *Model, parent: Parent, gi: usize) void {
+        const id = m.gridsIn(parent)[gi].id;
+        const shape = m.gridShape(parent, gi);
+        for (0..m.parentCount()) |pk| for (m.gridsIn(m.parentAt(pk))) |g| if (refId(g.link) == id) {
+            g.shape = shape;
+            g.link = .{};
+        };
+    }
+
     /// Removes grid `gi` and its instances. Grids following it keep its
     /// shape as their own.
     pub fn removeGrid(m: *Model, parent: Parent, gi: usize) Error!void {
         if (!m.hasParent(parent) or gi >= m.gridsIn(parent).len) return error.NoSuchItem;
-        const id = m.gridsIn(parent)[gi].id;
-        const shape = m.gridShape(parent, gi);
-        for (m.panels.items) |p| for (p.grids.items) |g| if (refId(g.link) == id) {
-            g.shape = shape;
-            g.link = .{};
-        };
+        m.leaveShape(parent, gi);
         const g = m.gridList(parent).orderedRemove(gi);
         for (g.instances.items) |inst| m.tile(refId(inst.tile)).removed = true;
         m.revision += 1;
@@ -13932,6 +13940,8 @@ pub const Model = struct {
     /// Removes a panel with its regions; tiles placed only on it are
     /// removed too. Later panels move down one index.
     pub fn removePanel(m: *Model, panel: usize) void {
+        // (While its arrays can still be asked.)
+        for (0..m.panels.items[panel].grids.items.len) |gi| m.leaveShape(.{ .panel = panel }, gi);
         const p = m.panels.orderedRemove(panel);
         m.forget(p.id);
         // The shapes drawn on it stay, straight on its space.
@@ -13947,11 +13957,6 @@ pub const Model = struct {
             m.tile(refId(inst.tile)).removed = true;
         };
         for (p.tiles.items) |pt| m.tile(refId(pt.tile)).removed = true;
-        // Grids elsewhere following one of its own keep its shape.
-        for (p.grids.items) |gone| for (m.panels.items) |q| for (q.grids.items) |g| if (refId(g.link) == gone.id) {
-            g.shape = gone.shape;
-            g.link = .{};
-        };
         m.revision += 1;
     }
 

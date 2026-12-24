@@ -480,3 +480,28 @@ fn hasSize(g: anytype) !usize {
     try testing.expect(g.paramNamed("w") != null and g.paramNamed("h") != null);
     return 1;
 }
+
+test "the HP-15C's keys stay where they are when the plate whose array they follow is deleted" {
+    var o = try open(@embedFile("hp15c.gnf"));
+    defer close(&o);
+    const m = &o.model;
+    const h = &o.history;
+    const Boxes = struct {
+        fn of(x: *const layout.Model) ![39]layout.geom.Box {
+            var out: [39]layout.geom.Box = undefined;
+            const at: layout.model.Parent = .{ .panel = try panelNamed(x, "HP-15C keys") };
+            for (&out, 0..) |*b, i| b.* = x.instanceBox(at, 0, i).?;
+            return out;
+        }
+    };
+    const before = try Boxes.of(m);
+    try h.do(m, .removePanel, .{try panelNamed(m, "HP-15C plate")});
+    try testing.expectEqual(before, try Boxes.of(m));
+    const kg = m.panels.items[try panelNamed(m, "HP-15C keys")].grids.items[0];
+    try testing.expect(kg.link.obj() == null);
+    // Undone, they follow it again.
+    _ = try h.undo(m);
+    try testing.expectEqual(before, try Boxes.of(m));
+    const back = m.panels.items[try panelNamed(m, "HP-15C keys")].grids.items[0];
+    try testing.expect(back.link.obj() != null);
+}
