@@ -3252,6 +3252,14 @@ test "K, M on a column: a reference dimension that follows and moves nothing" {
     try std.testing.expectEqual(1, api.constraintCount());
     try std.testing.expect(!api.constraintAt(0).driving);
     try std.testing.expectApproxEqAbs(before.x0, api.boxAt(cols[1]).?.x0, 1e-9);
+    // Picked, its lock: it holds what it measured, then only shows it.
+    api.pickConstraint(0);
+    try r.frames(2);
+    try r.press("constraint.lock");
+    try std.testing.expect(api.constraintAt(0).driving);
+    try std.testing.expectApproxEqAbs(before.x0, api.boxAt(cols[1]).?.x0, 1e-9);
+    try r.key(.l, .none);
+    try std.testing.expect(!api.constraintAt(0).driving);
 }
 
 test "a removed column takes its constraints with it, in the same step; undo brings both back" {

@@ -20,6 +20,7 @@ const manufacture_view = @import("manufacture_view.zig");
 const eq_edit = @import("eq_edit.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 const browser_pane = @import("browser_pane.zig");
+const canvas_dims = @import("canvas/dims.zig");
 const doc = @import("doc.zig");
 const laying = @import("laying.zig");
 const saver = @import("saver.zig");
@@ -483,6 +484,10 @@ pub const testing_api = struct {
     pub fn constraintPromptOpen() bool {
         return doc.constrain_prompt != null;
     }
+    pub fn pickConstraint(i: usize) void {
+        canvas_dims.pickConstraint(doc.state.model.constraints.items[i].id);
+    }
+
     pub fn constraintAt(i: usize) layout.model.Constraint {
         return doc.state.model.constraints.items[i].*;
     }

@@ -9559,6 +9559,7 @@ fn updateModeStack() void {
         if ((canvas_select.engage_n > 0 or doc.engage_lock != null) and canvas_select.engaging()) push(&st, &n, kmode("canvas.engage"));
         if (doc.selection.items.len > 0 and doc.track_cursor == null) push(&st, &n, kmode("canvas.selection"));
         if (constrain_menu != null) push(&st, &n, kmode("canvas.constrain-menu"));
+        if (canvas_dims.pickedDimension() != null) push(&st, &n, kmode("canvas.dimension"));
         if (canvas_pointer.constrain_objects_menu) push(&st, &n, kmode("canvas.constrain-objects"));
         if (doc.track_cursor != null) push(&st, &n, kmode("canvas.flow"));
         if (doc.track_cursor != null and flow_view.cases.case_picker) push(&st, &n, kmode("canvas.flow.case-picker"));
@@ -11653,7 +11654,7 @@ const handlers_sketch = [_]ButtonHandler{
             tell("Measure: pick a feature, then another. The dimension follows them and moves nothing. ");
         }
     }.f),
-    handler("constraint.driving-or-reference", struct {
+    handler("constraint.lock", struct {
         fn f(_: i32) void {
             const id = doc.picked_constraint orelse return;
             canvas_dims.toggleDriving(id);
