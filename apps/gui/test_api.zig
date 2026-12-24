@@ -22,6 +22,7 @@ const ribbon_pane = @import("ribbon_pane.zig");
 const browser_pane = @import("browser_pane.zig");
 const doc = @import("doc.zig");
 const laying = @import("laying.zig");
+const saver = @import("saver.zig");
 const sketch_run = @import("sketch/run.zig");
 const canvas_tracks = @import("canvas/tracks.zig");
 const canvas_select = @import("canvas/select.zig");
@@ -39,9 +40,9 @@ const canvas_layers = @import("canvas/layers.zig");
 /// history as they stand.
 pub const testing_api = struct {
     /// A tool's preview or result, or the canvas's layout, is still being
-    /// worked out.
+    /// worked out, or a save is under way.
     pub fn toolBusy() bool {
-        return (doc.sketch_edit != null and sketch_run.busy()) or canvas_run.busy() or laying.behind();
+        return (doc.sketch_edit != null and sketch_run.busy()) or canvas_run.busy() or laying.behind() or saver.saves();
     }
     /// Plans' files are being written.
     pub fn writingPlanFiles() bool {
@@ -723,6 +724,9 @@ pub const testing_api = struct {
     }
     pub fn history() *layout.history.History {
         return &doc.hist;
+    }
+    pub fn partOpen() bool {
+        return doc.part_open;
     }
     pub fn statusText() []const u8 {
         return doc.state.status;

@@ -176,11 +176,7 @@ pub const WriteKind = enum {
     autosave,
 };
 
-pub const WriteError = Error || error{
-    /// An autosave needs the saved state, and it is no longer in the
-    /// history to write it: only a save can.
-    SavedStateLost,
-};
+pub const WriteError = Error;
 
 fn appendSegment(gpa: Allocator, out: *std.ArrayList(u8), previous: u32, who: Writer, now: i64, first: usize, entries: []const Entry, log_len: usize, saved: bool, views: []const u8, h: *const History) Allocator.Error!u32 {
     const at = out.items.len;
@@ -204,12 +200,14 @@ fn appendSegment(gpa: Allocator, out: *std.ArrayList(u8), previous: u32, who: Wr
 
 /// The document as a whole file of segments (the recovery log's form):
 /// the checkpoint, then the saved log, then (for an autosave) the unsaved
-/// steps after it. From `gpa`.
+/// steps after it. Undone past the save, or that folded away, the saved
+/// state is not in it: every step then counts as unsaved, and going back to
+/// the save is opening the document's own file. From `gpa`.
 pub fn prepareWrite(h: *const History, gpa: Allocator, who: Writer, now: i64, kind: WriteKind) WriteError![]u8 {
     const log = h.log.items;
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
-    const saved_len: usize = if (kind == .save) log.len else h.savedInLog() orelse return error.SavedStateLost;
+    const saved_len: usize = if (kind == .save) log.len else h.savedInLog() orelse 0;
     try out.appendSlice(gpa, h.checkpoint);
     const crc = try appendSegment(gpa, &out, 0, who, now, 0, log[0..saved_len], saved_len, true, h.views, h);
     if (saved_len < log.len) _ = try appendSegment(gpa, &out, crc, who, now, saved_len, log[saved_len..], log.len, false, h.views, h);
@@ -393,7 +391,9 @@ fn openArchive(gpa: Allocator, bytes: []const u8) Error!Opened {
     h.markSaved();
     h.read_only = r.meta.read_only;
     try h.setMeta(r.meta.title, r.meta.description);
-    return .{ .model = m, .history = h, .views = try h.arena.allocator().dupe(u8, r.views) };
+    // (Before `h` is copied: its arena grows.)
+    const views = try h.arena.allocator().dupe(u8, r.views);
+    return .{ .model = m, .history = h, .views = views };
 }
 
 /// The document as an archive, as it stands now (the model, its history's

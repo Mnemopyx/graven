@@ -94,6 +94,9 @@ const title_bar = @import("title_bar.zig");
 const doc = @import("doc.zig");
 const settings_work_folder = @import("settings/work_folder.zig");
 const recovery_log = @import("recovery_log.zig");
+const log_file = @import("log_file.zig");
+const work_folder = @import("settings/work_folder.zig");
+const saver = @import("saver.zig");
 const staged_save = @import("staged_save.zig");
 const canvas_dims = @import("canvas/dims.zig");
 const canvas_grids = @import("canvas/grids.zig");
@@ -2016,6 +2019,8 @@ fn deinit(_: *dvui.Window) void {
     sketch_run.deinit();
     canvas_run.deinit();
     manufacture_view.deinitJobs();
+    // (What is being saved is finished.)
+    saver.deinit();
     off_thread.deinit();
     doc.part_open = false;
     dropProject();
@@ -3234,6 +3239,7 @@ fn frame() !dvui.App.Result {
     historyKeys(root.data());
     recovery_log.tick(root.data().id);
     off_thread.tick();
+    saver.take();
     // The fonts window, a window of its own, while open.
     fontwin.window(fontHost(), doc.state.gpa);
     // The Browser inspects (a developer tool) only in developer mode.
@@ -3251,10 +3257,7 @@ fn frame() !dvui.App.Result {
         logStatus();
         savePrefsIfChanged();
         updateWindowTitle();
-        if (quit_now) {
-            recovery_log.finish();
-            return .close;
-        }
+        if (quits()) return .close;
         return .ok;
     }
 
@@ -3304,10 +3307,7 @@ fn frame() !dvui.App.Result {
     if (!canvas_prompt and !doc.state.model.isEmptyPart()) ribbon_pane.ribbonDrops();
     savePrefsIfChanged();
     updateWindowTitle();
-    if (quit_now) {
-        recovery_log.finish();
-        return .close;
-    }
+    if (quits()) return .close;
     // Ghosts answer the pointer on their tabs when hot edges are on;
     // auto-hide panes always. Then the slides, and the hot corners.
     // The Browser held in while no view is open (derived: once a tab opens
@@ -3389,7 +3389,7 @@ var quit_now = false;
 /// The extension Graven's documents take.
 const doc_ext = ".gnf";
 
-fn setFilePath(path: ?[]const u8) void {
+pub fn setFilePath(path: ?[]const u8) void {
     // A document's fonts are found beside it from now on.
     if (doc.fonts_from) |f| doc.state.gpa.free(f);
     doc.fonts_from = null;
@@ -3422,6 +3422,31 @@ fn updateWindowTitle() void {
     _ = dvui.backend.c.SDL_SetWindowTitle(dvui.currentWindow().backend.impl.window, t.ptr);
 }
 
+/// Whether Graven ends with this frame: asked to, and all it had to write
+/// is written.
+fn quits() bool {
+    if (!quit_now) return false;
+    if (saver.busy()) {
+        dvui.refresh(null, @src(), null);
+        return false;
+    }
+    recovery_log.finish();
+    return true;
+}
+
+/// The document is saved: what waited for that is done, unless it has
+/// changed since (then asked about).
+pub fn afterSave() void {
+    const p = after_save orelse return;
+    after_save = null;
+    leave(p);
+}
+
+/// It was not: what waited for it is not done.
+pub fn saveFailed() void {
+    after_save = null;
+}
+
 /// Does `p` now, or first asks about unsaved changes.
 /// A new part, Open and an example add a part: nothing is left. Closing
 /// the part, or Graven (each part in turn), asks first.
@@ -3429,7 +3454,8 @@ pub fn leave(p: Pending) void {
     switch (p) {
         .open => proceed(p),
         .new_canvas, .example, .open_path, .close_part, .quit => if (!canvas_prompt and doc.hist.isDirty()) {
-            leave_prompt = p;
+            // Its changes are on their way to its file: done after them.
+            if (saver.savingThis()) after_save = p else leave_prompt = p;
         } else proceed(p),
     }
 }
@@ -3552,10 +3578,14 @@ pub fn filePromptOpen() bool {
     return file_prompt != null or leave_prompt != null or recovery != null or pending_transfer != null or contention != null or read_only_notice > 0 or canvas_images.image_problems.items.len > 0;
 }
 
-/// Writes the document to `path` as a save.
+/// Saves the document to `path`, in the background (`saver.zig`): whether
+/// it was begun. A file changed elsewhere since this part read or wrote it
+/// is left as it is (`contention`).
 pub fn writeDocument(path: []const u8) bool {
+    // Asked again before the first is done, nothing changed since.
+    if (saver.savingThisTo(path)) return true;
     stampMetadata();
-    return writeTo(path, .save, false);
+    return saver.save(.{ .path = path });
 }
 
 /// The document's metadata stamped for a save (Mnemopyx, 2026-12-21):
@@ -3577,7 +3607,7 @@ fn sideName(buf: []u8, path: []const u8, what: []const u8) []const u8 {
     return std.fmt.bufPrint(buf, "{s} ({s} {s}.{d:0>2}){s}", .{ path[0 .. path.len - ext.len], what, stamp(&tb, now, '.'), @as(u64, @intCast(@mod(now, 60))), if (ext.len > 0) ext else doc_ext }) catch path;
 }
 
-/// Copies the file at `path` aside, as it is, before it is overwritten.
+/// Copies the file at `path` aside, as it is.
 fn backup(path: []const u8, buf: []u8) ?[]const u8 {
     const name = sideName(buf, path, "backup");
     const dir = std.Io.Dir.cwd();
@@ -3593,71 +3623,6 @@ pub fn writeWhole(path: []const u8, bytes: []const u8) bool {
     const dir = std.Io.Dir.cwd();
     dir.writeFile(dvui.io, .{ .sub_path = tmp, .data = bytes }) catch return false;
     dir.rename(tmp, dir, path, dvui.io) catch return false;
-    return true;
-}
-
-/// Writes the document to `path` as a save: an archive, staged in the
-/// work folder and then transferred (`staged_save.zig`). `force` writes
-/// over whatever is there; otherwise a file changed elsewhere since this
-/// part read or wrote it is left as it is (`contention`). Only a save
-/// writes the file (Mnemopyx, 2026-12-13): `kind` other than `.save`
-/// writes nothing. Returns whether it was written.
-fn writeTo(path: []const u8, kind: history.WriteKind, force: bool) bool {
-    if (kind != .save) return false;
-    const same = if (doc.file_path) |p| std.mem.eql(u8, p, path) else false;
-    // A read-only file is never written over (the owner, 2026-12-04);
-    // written under another name, the copy is writable.
-    const was_read_only = doc.hist.read_only;
-    if (same and was_read_only) {
-        tell("This file is read-only: save it under another name. ");
-        return false;
-    }
-    if (!same) doc.hist.read_only = false;
-    // The views as they are, written with it.
-    doc.hist.views = encodeViews();
-    const bytes = history.archiveBytes(&doc.hist, &doc.state.model, doc.state.gpa) catch {
-        doc.hist.read_only = was_read_only;
-        tell("The document could not be made ready to write. ");
-        return false;
-    };
-    defer doc.state.gpa.free(bytes);
-    makeFolderFor(path);
-    const opened: ?[32]u8 = if (same and !force) doc.log_base else null;
-    const outcome = staged_save.save(path, bytes, opened);
-    if (outcome != .saved) doc.hist.read_only = was_read_only;
-    switch (outcome) {
-        .saved => {},
-        .conflict => {
-            contention = kind;
-            dvui.refresh(null, @src(), null);
-            return false;
-        },
-        .no_room => {
-            tell("There is not enough room there for the file: nothing was written. ");
-            return false;
-        },
-        .no_stage => {
-            tell("The work folder could not hold the save, so nothing was written: check it in Settings › General. ");
-            return false;
-        },
-        .transfer_failed => {
-            tell("The file could not be written there. The save is kept in the work folder and offered again when you open the file. ");
-            return false;
-        },
-    }
-    // Saved: the history's state is the file's, and what the recovery
-    // log is recorded against from now on is what was written.
-    doc.hist.markSaved();
-    doc.log_base = recovery_log.baseOf(bytes);
-    doc.logged = null;
-    recovery_log.dropCurrent();
-    setFilePath(path);
-    tell(if (was_read_only and !same) "Saved as a writable copy. " else "Saved. ");
-    dvui.refresh(null, @src(), null);
-    if (after_save) |p| {
-        after_save = null;
-        proceed(p);
-    }
     return true;
 }
 
@@ -4073,7 +4038,7 @@ fn importColours(path: []const u8) void {
 
 /// Opens the document at `path`, replacing the one open; when it holds
 /// unsaved steps, asks first whether to keep them.
-fn openDocument(path: []const u8) void {
+pub fn openDocument(path: []const u8) void {
     // A file opens alone (Mnemopyx, 2026-12-15: no projects; the Browser
     // lists what is loaded, nothing beside it), in place of the one open:
     // one .gnf per running Graven.
@@ -4084,8 +4049,10 @@ fn openDocument(path: []const u8) void {
         return;
     }
     ensureProject();
+    // Being written: opened once it is whole.
+    if (saver.openLater(path)) return;
     // A save to it that did not finish: asked about first.
-    if (staged_save.pendingFor(doc.state.gpa, path)) |staged| {
+    if (staged_save.pendingFor(dvui.io, work_folder.path(dvui.currentWindow().arena()), doc.state.gpa, path)) |staged| {
         doc.state.gpa.free(staged);
         if (pending_transfer) |p| doc.state.gpa.free(p);
         pending_transfer = doc.state.gpa.dupe(u8, path) catch null;
@@ -4233,7 +4200,7 @@ fn exportSelfContained(path: []const u8) void {
     };
     defer gpa.free(out);
     makeFolderFor(path);
-    if (staged_save.save(path, out, null) != .saved) {
+    if (staged_save.save(dvui.io, work_folder.path(dvui.currentWindow().arena()), path, out, null, log_file.baseOf) != .saved) {
         tell("The part could not be written there. ");
         return;
     }
@@ -4402,7 +4369,7 @@ fn pendingPrompt() void {
 /// where to save it.
 fn openPendingElsewhere(path: []const u8) void {
     const gpa = doc.state.gpa;
-    const staged = staged_save.pendingFor(gpa, path) orelse return;
+    const staged = staged_save.pendingFor(dvui.io, work_folder.path(dvui.currentWindow().arena()), gpa, path) orelse return;
     defer gpa.free(staged);
     var opened = history.openFile(gpa, staged) catch {
         tell("The kept save could not be opened. ");
@@ -7930,7 +7897,7 @@ fn syncViews() void {
 var views_bytes: []u8 = &.{};
 
 /// The layout encoded, for the file (owned here until the next write).
-fn encodeViews() []const u8 {
+pub fn encodeViews() []const u8 {
     syncViews();
     doc.state.gpa.free(views_bytes);
     var l = partLayout();
@@ -11371,6 +11338,7 @@ const handlers_shell = [_]ButtonHandler{
     handler("dialog.recovery.cancel", struct {
         fn f(_: i32) void {
             const rec = &(recovery orelse return);
+            recovery_log.unanswered(rec.path);
             rec.opened.model.deinit();
             rec.opened.history.deinit();
             doc.state.gpa.free(rec.path);
@@ -11380,6 +11348,17 @@ const handlers_shell = [_]ButtonHandler{
     handler("dialog.recovery.discard-them", struct {
         fn f(_: i32) void {
             const rec = &(recovery orelse return);
+            // From the recovery log: the file itself is the save.
+            if (recovery_log.offered != null) {
+                const path = rec.path;
+                defer doc.state.gpa.free(path);
+                rec.opened.model.deinit();
+                rec.opened.history.deinit();
+                recovery = null;
+                recovery_log.answered();
+                openDocument(path);
+                return;
+            }
             var bb: [std.fs.max_path_bytes]u8 = undefined;
             const copy = backup(rec.path, &bb);
             rec.opened.discardUnsaved() catch {
@@ -11403,7 +11382,7 @@ const handlers_shell = [_]ButtonHandler{
             const path = pending_transfer orelse return;
             pending_transfer = null;
             defer doc.state.gpa.free(path);
-            if (!staged_save.finishPending(path)) {
+            if (!staged_save.finishPending(dvui.io, work_folder.path(dvui.currentWindow().arena()), path)) {
                 tell("It still could not be written there: the save stays kept in the work folder. ");
                 return;
             }
@@ -11417,7 +11396,7 @@ const handlers_shell = [_]ButtonHandler{
             pending_transfer = null;
             defer doc.state.gpa.free(path);
             openPendingElsewhere(path);
-            staged_save.dropPending(path);
+            staged_save.dropPending(dvui.io, work_folder.path(dvui.currentWindow().arena()), path);
         }
     }.f),
     handler("dialog.pending-save.discard-it", struct {
@@ -11425,7 +11404,7 @@ const handlers_shell = [_]ButtonHandler{
             const path = pending_transfer orelse return;
             pending_transfer = null;
             defer doc.state.gpa.free(path);
-            staged_save.dropPending(path);
+            staged_save.dropPending(dvui.io, work_folder.path(dvui.currentWindow().arena()), path);
             openDocument(path);
         }
     }.f),
@@ -11445,13 +11424,7 @@ const handlers_shell = [_]ButtonHandler{
             // Mine first, as a copy beside it.
             var nb: [std.fs.max_path_bytes]u8 = undefined;
             const mine = sideName(&nb, path, "mine");
-            const theirs = doc.state.gpa.dupe(u8, path) catch return;
-            defer doc.state.gpa.free(theirs);
-            if (!writeTo(mine, .save, true)) return;
-            var kept: [std.fs.max_path_bytes]u8 = undefined;
-            const kept_name = std.fmt.bufPrint(&kept, "{s}", .{std.fs.path.basename(mine)}) catch "";
-            openDocument(theirs);
-            if (recovery == null) tell(std.fmt.bufPrint(&status_buf, "Opened theirs. Your version is saved as {s}. ", .{kept_name}) catch "Opened theirs. ");
+            _ = saver.save(.{ .path = mine, .force = true, .then = .{ .open = path } });
         }
     }.f),
     handler("dialog.contention.save-mine-as", struct {
@@ -11463,13 +11436,9 @@ const handlers_shell = [_]ButtonHandler{
     handler("dialog.contention.overwrite-with-mine", struct {
         fn f(_: i32) void {
             const path = doc.file_path orelse return;
-            const kind = contention orelse return;
             contention = null;
             var bb: [std.fs.max_path_bytes]u8 = undefined;
-            const copy = backup(path, &bb);
-            if (writeTo(path, kind, true)) {
-                tell(if (copy) |c| std.fmt.bufPrint(&status_buf, "Written over it. Theirs is kept as {s}. ", .{std.fs.path.basename(c)}) catch "Written over it. " else "Written over it. ");
-            }
+            _ = saver.save(.{ .path = path, .force = true, .backup = sideName(&bb, path, "backup"), .then = .wrote_over });
         }
     }.f),
     // Leaving a document with unsaved changes.

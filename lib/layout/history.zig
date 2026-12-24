@@ -371,7 +371,89 @@ pub const History = struct {
     inverse_undos: u32 = 0,
     replayed_undos: u32 = 0,
 
-    const Mark = struct { len: usize, last: u32 };
+    /// Where the log stood when the save under way was asked for
+    /// (`saveBegun`).
+    saving: ?Mark = null,
+    /// Shared with the loans out (`lend`); null: none was asked for since
+    /// the memory was last given up.
+    keep: ?*Keep = null,
+
+    pub const Mark = struct { len: usize, last: u32 };
+
+    /// The checkpoint and the entries' arena, once given up by the history
+    /// while a loan still reads them: freed with the last of those.
+    const Keep = struct {
+        /// The history's own, and each loan's.
+        uses: std.atomic.Value(u32) = .init(1),
+        gpa: Allocator,
+        arena: ?std.heap.ArenaAllocator = null,
+        checkpoint: []u8 = &.{},
+
+        fn letGo(k: *Keep) void {
+            if (k.uses.fetchSub(1, .acq_rel) != 1) return;
+            if (k.arena) |*a| a.deinit();
+            k.gpa.free(k.checkpoint);
+            k.gpa.destroy(k);
+        }
+    };
+
+    /// What the history is written from (`prepareWrite`), as it stands: to
+    /// be read on another thread while the history goes on. It copies the
+    /// list of entries, not what they hold, which never changes.
+    pub const Loan = struct {
+        keep: *Keep,
+        /// The title, the description and the views.
+        own: std.heap.ArenaAllocator,
+        /// Only for `prepareWrite`.
+        h: History,
+
+        pub fn deinit(l: *Loan) void {
+            l.keep.letGo();
+            l.own.deinit();
+        }
+    };
+
+    pub fn lend(h: *History) Allocator.Error!Loan {
+        const k = h.keep orelse blk: {
+            const k = try h.gpa.create(Keep);
+            k.* = .{ .gpa = h.gpa };
+            h.keep = k;
+            break :blk k;
+        };
+        var own: std.heap.ArenaAllocator = .init(h.gpa);
+        errdefer own.deinit();
+        const a = own.allocator();
+        const c: History = .{
+            .gpa = h.gpa,
+            .arena = undefined,
+            .checkpoint = h.checkpoint,
+            .views = try a.dupe(u8, h.views),
+            .read_only = h.read_only,
+            .title = try a.dupe(u8, h.title),
+            .description = try a.dupe(u8, h.description),
+            .log = .fromOwnedSlice(try a.dupe(Entry, h.log.items)),
+            .saved = h.saved,
+            .saved_lost = h.saved_lost,
+        };
+        _ = k.uses.fetchAdd(1, .monotonic);
+        return .{ .keep = k, .own = own, .h = c };
+    }
+
+    /// The checkpoint and the entries' memory given up, to `checkpoint` and
+    /// `arena`: freed now, or with the last loan of them.
+    fn replaceMemory(h: *History, checkpoint: []u8, arena: std.heap.ArenaAllocator) void {
+        if (h.keep) |k| {
+            k.arena = h.arena;
+            k.checkpoint = h.checkpoint;
+            h.keep = null;
+            k.letGo();
+        } else {
+            h.arena.deinit();
+            h.gpa.free(h.checkpoint);
+        }
+        h.checkpoint = checkpoint;
+        h.arena = arena;
+    }
 
     pub fn mark(h: *const History) Mark {
         const items = h.log.items;
@@ -394,11 +476,25 @@ pub const History = struct {
         h.saved_lost = false;
     }
 
+    /// The document as it stands is being saved: `saveDone` says it was.
+    pub fn saveBegun(h: *History) void {
+        h.saving = h.mark();
+    }
+
+    /// What `saveBegun` marked has been saved; what was done since has not.
+    pub fn saveDone(h: *History) void {
+        h.saved = h.saving;
+        // (Folded into the checkpoint meanwhile: no undo reaches it.)
+        h.saved_lost = h.saving == null;
+        h.saving = null;
+    }
+
     /// Whether the saved state is the log's first entries: the checkpoint
     /// with them replayed is the document as saved.
     pub fn savedInLog(h: *const History) ?usize {
         if (h.saved_lost) return null;
-        const s = h.saved orelse return null;
+        // Never saved: what it started from.
+        const s = h.saved orelse return 0;
         if (s.len > h.log.items.len) return null;
         const last: u32 = if (s.len > 0) h.log.items[s.len - 1].step else 0;
         return if (last == s.last) s.len else null;
@@ -411,11 +507,10 @@ pub const History = struct {
     pub fn deinit(h: *History) void {
         h.gpa.free(h.title);
         h.gpa.free(h.description);
-        h.gpa.free(h.checkpoint);
         h.copies.deinit(h.gpa);
         h.log.deinit(h.gpa);
         h.redo.deinit(h.gpa);
-        h.arena.deinit();
+        h.replaceMemory(&.{}, undefined);
         h.* = undefined;
     }
 
@@ -438,15 +533,14 @@ pub const History = struct {
         _ = try m.giveIds();
         try m.syncLogic();
         const bytes = try native.encode(h.gpa, m);
-        h.gpa.free(h.checkpoint);
-        h.checkpoint = bytes;
+        h.replaceMemory(bytes, .init(h.gpa));
         h.copies.clear();
         h.log.clearRetainingCapacity();
         h.redo.clearRetainingCapacity();
-        _ = h.arena.reset(.retain_capacity);
         h.merge_key = null;
         h.saved = null;
         h.saved_lost = false;
+        h.saving = null;
     }
 
     pub fn canUndo(h: *const History) bool {
@@ -647,18 +741,7 @@ pub const History = struct {
         defer m.deinit();
         for (h.log.items[from..n]) |*e| try applyEntry(&m, e, h.arena.allocator());
         const bytes = try native.encode(h.gpa, &m);
-        h.gpa.free(h.checkpoint);
-        h.checkpoint = bytes;
-        h.copies.folded(n);
-        if (h.saved) |*s| {
-            if (s.len >= n) {
-                s.len -= n;
-                if (s.len == 0) s.last = 0;
-            } else {
-                h.saved = null;
-                h.saved_lost = true;
-            }
-        }
+        errdefer h.gpa.free(bytes);
         // What stays, copied into a fresh arena, so what was folded is
         // freed.
         var arena: std.heap.ArenaAllocator = .init(h.gpa);
@@ -666,10 +749,22 @@ pub const History = struct {
         const a = arena.allocator();
         for (h.log.items[n..]) |*e| try copyEntry(a, e);
         for (h.redo.items) |*e| try copyEntry(a, e);
-        h.arena.deinit();
-        h.arena = arena;
+        h.replaceMemory(bytes, arena);
+        h.copies.folded(n);
+        if (h.saved != null) {
+            h.saved = marked(h.saved.?, n);
+            if (h.saved == null) h.saved_lost = true;
+        }
+        if (h.saving) |s| h.saving = marked(s, n);
         std.mem.copyForwards(Entry, h.log.items, h.log.items[n..]);
         h.log.shrinkRetainingCapacity(h.log.items.len - n);
+    }
+
+    /// Mark `s` once the log's first `n` entries are folded away; null when
+    /// it was among them.
+    fn marked(s: Mark, n: usize) ?Mark {
+        if (s.len < n) return null;
+        return .{ .len = s.len - n, .last = if (s.len == n) 0 else s.last };
     }
 
     /// Folds the whole log into the checkpoint and drops the redo: the

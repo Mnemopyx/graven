@@ -3664,3 +3664,80 @@ test "extensions: what each one makes is kept through saving and reopening" {
     try std.testing.expectEqualStrings("gridfinity", g.extension);
     try std.testing.expectEqualStrings(args, g.args);
 }
+
+test "saving: saved in the background, over and over, changed elsewhere, left while saving" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    const io = std.testing.io;
+    const cwd = std.Io.Dir.cwd();
+    const dir = scratch ++ "/saving";
+    cwd.deleteTree(io, dir) catch {};
+    const path = dir ++ "/part.gnf";
+    const Part = struct {
+        fn edit(name: []const u8) !void {
+            _ = try api.history().do(@constCast(api.model()), .addWorksheet, .{ name, @as(usize, 2), @as(usize, 2) });
+        }
+        /// How many sheets the file at `at` holds.
+        fn sheets(at: []const u8) !usize {
+            const gpa = std.testing.allocator;
+            const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, at, gpa, .limited(1 << 26));
+            defer gpa.free(bytes);
+            var o = try layout.history.openFile(gpa, bytes);
+            defer o.model.deinit();
+            defer o.history.deinit();
+            return o.model.sheets.items.len;
+        }
+    };
+    try openExample(&r, "PC keyboard");
+    const had = api.model().sheets.items.len;
+    try saveAs(&r, path);
+    try std.testing.expect(!api.history().isDirty());
+    // Changed and saved again, twice.
+    for (0..2) |k| {
+        try Part.edit(if (k == 0) "One" else "Two");
+        try std.testing.expect(api.history().isDirty());
+        try r.run("file.save");
+        try std.testing.expect(!api.promptOpen());
+        try std.testing.expect(!api.history().isDirty());
+        try std.testing.expectEqual(had + k + 1, try Part.sheets(path));
+    }
+    // Changed while it is saved, and saved again before that is done.
+    try Part.edit("Three");
+    try std.testing.expect(api.run("file.save", 0));
+    try Part.edit("Four");
+    try std.testing.expect(api.history().isDirty());
+    try r.run("file.save");
+    try std.testing.expect(!api.promptOpen());
+    try std.testing.expect(!api.history().isDirty());
+    try std.testing.expectEqual(had + 4, try Part.sheets(path));
+
+    // Changed elsewhere: asked, then written over, theirs kept.
+    const other = scratch ++ "/saving-other.gnf";
+    try cwd.copyFile(path, cwd, other, io, .{});
+    try cwd.writeFile(io, .{ .sub_path = path, .data = "theirs" });
+    try Part.edit("Five");
+    try r.run("file.save");
+    try std.testing.expect(api.promptOpen());
+    try std.testing.expect(api.history().isDirty());
+    try r.press("dialog.contention.overwrite-with-mine");
+    try std.testing.expect(!api.promptOpen());
+    try std.testing.expectEqual(had + 5, try Part.sheets(path));
+    try std.testing.expect(std.mem.startsWith(u8, api.statusText(), "Written over it. Theirs is kept as part (backup"));
+    // Again, and theirs opened, mine kept beside it.
+    try cwd.copyFile(other, cwd, path, io, .{});
+    try Part.edit("Six");
+    try r.run("file.save");
+    try r.press("dialog.contention.load-theirs");
+    try std.testing.expect(!api.promptOpen());
+    try std.testing.expectEqual(had + 4, api.model().sheets.items.len);
+    try std.testing.expect(std.mem.startsWith(u8, api.statusText(), "Opened theirs. Your version is saved as part (mine"));
+
+    // Closed while it is being saved: closed once it is written.
+    try Part.edit("Seven");
+    try std.testing.expect(api.run("file.save", 0));
+    try std.testing.expect(api.run("file.close-part", 0));
+    try r.frames(3);
+    try std.testing.expect(!api.promptOpen());
+    try std.testing.expect(!api.partOpen());
+    try std.testing.expectEqual(had + 5, try Part.sheets(path));
+}

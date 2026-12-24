@@ -34,7 +34,7 @@ Mnemopyx, 2026-12-23:
 | 4. Final sketch edits: the Making state, and the degrees-of-freedom check after an edit | the Making state built 2026-12-23, for the same; the check not started |
 | 5. 3D meshes, shading, G-code reading, glyph fields and the small ones (`known` in `threads_test.zig`) onto lanes, each checking | not started |
 | 6. Canvas layout | built 2026-12-23, below |
-| 7. Undo by replay, saving, STEP export: timed first, those over a frame moved | timed 2026-12-23 ("Undo, saving and STEP export, timed"); undo made short 2026-12-24, on the event thread; a plan's files, STEP among them, on a lane 2026-12-24 (below); saving not started |
+| 7. Undo by replay, saving, STEP export: timed first, those over a frame moved | timed 2026-12-23 ("Undo, saving and STEP export, timed"); undo made short 2026-12-24, on the event thread; a plan's files, STEP among them, on a lane 2026-12-24 (below); saving and the recovery log on a lane 2026-12-24 |
 
 ## The canvas's layout
 
@@ -88,4 +88,19 @@ What to change:
 2. Plan files and STEP: built 2026-12-24. `apps/gui/plan_files.zig` is the job: a copy of the document, laid out again with faces of its own, all the plan's files made (`layout.produce.each`) and written in the plan's folder, in turn with other plans' (`.all`). The document may be edited, or another opened, meanwhile. Stop writing files (Properties) ends it: a STEP file is written beside and put in place once whole, so none is left in part. Quitting does the same.
    - The slow repair parts a vertex that two wires of one face share, which is rare; now a quick look says whether there is one, and only then is it asked for. The files are the same byte for byte but for their time stamp (eurorack, 98 MB: writing 22 s before, 10 s now).
    - It asks whether to stop through OCCT's progress (zparades `src/occt/hooks.cpp`), before each solid operation, and through the model's entities as they are written. **Two drains remain** in OCCT, each about as long as the file is big, for eurorack's some 4 s and 1 s: the graph and checks of the whole model it makes after the transfer (`IFSelect_WorkSession::ComputeGraph`), and letting the model go. Told to stop there, the work goes on that long before it ends; the event thread does not wait, but quitting would.
-3. Not decided. Saving: copy the document, then archive and write on a lane. The recovery log: only the new steps added, or made on the same lane.
+3. Done 2026-12-24, below. Saving and the recovery log on one lane.
+
+## Saving and the recovery log (built 2026-12-24)
+
+`apps/gui/saving.zig` is the job, `apps/gui/saver.zig` the event thread's side. One lane does saves, recovery logs and logs' removals in the order asked, so a log never comes after the save that made it stale.
+
+- **A save** works from a copy (`native.Copy`): what is written is the document as it was when asked. The document stays unsaved until the file is written (`History.saveBegun`, `saveDone`), and what was done meanwhile stays unsaved after it. Asked again before it is done, the document is saved again after it.
+- **Never half a file.** Told to stop, a save ends before it stages its copy, or goes through. Closing the document or Graven while its save is under way waits for it, with the window still drawn; a file being written is opened once it is whole.
+- **The log** is made from the history lent to the job (`History.lend`): the list of steps is copied, the steps and the checkpoint are not, and stay until the last loan of them is given back (`Keep`), whatever becomes of the history.
+- **On the event thread**, optimised: 1.3 to 1.7 ms for a save (70 to 137 ms and the disk on the lane), 0.1 to 0.15 ms for a log (4 to 6 ms on the lane), for the three examples with 500 steps done.
+- **Still to drain:** encoding the archive is one pass without a check, and so is writing the file on a slow disk. Neither would be stopped if it could.
+
+Found and mended with it:
+
+- Every save after the first was refused as "changed elsewhere": the file's own SHA-256 was compared with its entries' key (`log_file.baseOf`).
+- No recovery log was written for a document never saved, nor for one undone past its save (`History.savedInLog`).

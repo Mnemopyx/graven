@@ -12,7 +12,6 @@ const known = [_][]const u8{
     "apps/gui/glyphs.zig",
     "apps/gui/motd.zig",
     "apps/gui/programs.zig",
-    "apps/gui/recovery_log.zig",
     "apps/gui/view3d/mesh_jobs.zig",
     "apps/gui/view3d/shade3d.zig",
 };

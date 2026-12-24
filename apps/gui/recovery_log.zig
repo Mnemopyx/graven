@@ -1,20 +1,13 @@
 //! The recovery log (Mnemopyx, 2026-12-13): a part's file changes only
 //! when the user saves; until then, what was done since the last save is
 //! kept in the work folder (`settings/work_folder.zig`), on this
-//! computer's own disk, written off the drawing thread. If Graven ends
+//! computer's own disk, written in the background (`saver.zig`). If Graven ends
 //! without closing, the next run finds the log and, when the user opens
 //! that file, offers the changes back, but only if the file is exactly
 //! the one the log was recorded against (its SHA-256): applying them to
 //! anything modified since makes no sense.
 //!
-//! A log file, `<work>/instances/<this run>/<name>.log`:
-//!
-//!     "GNFLOG1\n"
-//!     u32 path length, path (empty: an untitled part)
-//!     [32]u8 the SHA-256 of the file it applies to (zeros: none)
-//!     u64 all ones (once: where its bytes went in that file; now always a whole file)
-//!     u64 bytes' length, the bytes (a segment of unsaved steps, or a file)
-//!     [32]u8 the SHA-256 of everything before it
+//! (`log_file.zig` is its form.)
 //!
 //! Each is written beside itself and renamed over (the work folder is
 //! local, where a rename holds). A run's folder is held by a lock while it
@@ -29,11 +22,10 @@ const layout = @import("graven_layout");
 const app = @import("main.zig");
 const doc = @import("doc.zig");
 const work_folder = @import("settings/work_folder.zig");
+const log_file = @import("log_file.zig");
+const saver = @import("saver.zig");
 
 const history = layout.history;
-const Sha256 = std.crypto.hash.sha2.Sha256;
-const magic = "GNFLOG1\n";
-const whole: u64 = std.math.maxInt(u64);
 
 /// How often the log is brought up to date, in seconds (0: never), from
 /// the settings (`files.recovery_seconds`).
@@ -142,7 +134,7 @@ fn index(recovered: []const u8) void {
             continue;
         };
         defer a.free(bytes);
-        const l = parse(bytes) orelse {
+        const l = log_file.parse(bytes) orelse {
             a.free(full);
             continue;
         };
@@ -150,7 +142,7 @@ fn index(recovered: []const u8) void {
             // Untitled: a whole file, kept beside the logs to be opened.
             var nb: [300]u8 = undefined;
             const name = std.fmt.bufPrint(&nb, "{s}.gnf", .{e.name[0 .. e.name.len - 4]}) catch e.name;
-            if (l.at == whole) dir.writeFile(io, .{ .sub_path = name, .data = l.bytes }) catch {};
+            if (l.at == log_file.whole) dir.writeFile(io, .{ .sub_path = name, .data = l.bytes }) catch {};
             dir.deleteFile(io, e.name) catch {};
             a.free(full);
             app.tell(std.fmt.bufPrint(&msg_buf, "An untitled part's unsaved work is kept as {s} in the work folder's recovered folder: open it there. ", .{name}) catch "An untitled part's unsaved work was kept in the work folder. ");
@@ -164,65 +156,7 @@ fn index(recovered: []const u8) void {
     }
 }
 
-const Log = struct { path: []const u8, base: [32]u8, at: u64, bytes: []const u8 };
-
-fn parse(bytes: []const u8) ?Log {
-    if (bytes.len < magic.len + 4 + 32 + 16 + 32 or !std.mem.eql(u8, bytes[0..magic.len], magic)) return null;
-    const body = bytes[0 .. bytes.len - 32];
-    var sum: [32]u8 = undefined;
-    Sha256.hash(body, &sum, .{});
-    if (!std.mem.eql(u8, &sum, bytes[bytes.len - 32 ..])) return null;
-    var at: usize = magic.len;
-    const pl = std.mem.readInt(u32, body[at..][0..4], .little);
-    at += 4;
-    if (at + pl + 32 + 16 > body.len) return null;
-    const path = body[at .. at + pl];
-    at += pl;
-    const base = body[at..][0..32].*;
-    at += 32;
-    const where = std.mem.readInt(u64, body[at..][0..8], .little);
-    at += 8;
-    const n = std.mem.readInt(u64, body[at..][0..8], .little);
-    at += 8;
-    if (at + n != body.len) return null;
-    return .{ .path = path, .base = base, .at = where, .bytes = body[at..] };
-}
-
-fn encode(a: std.mem.Allocator, path: []const u8, base: ?[32]u8, bytes: []const u8) ![]u8 {
-    var out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(a);
-    try out.appendSlice(a, magic);
-    var b4: [4]u8 = undefined;
-    std.mem.writeInt(u32, &b4, @intCast(path.len), .little);
-    try out.appendSlice(a, &b4);
-    try out.appendSlice(a, path);
-    try out.appendSlice(a, &(base orelse @as([32]u8, @splat(0))));
-    var b8: [8]u8 = undefined;
-    std.mem.writeInt(u64, &b8, whole, .little);
-    try out.appendSlice(a, &b8);
-    std.mem.writeInt(u64, &b8, bytes.len, .little);
-    try out.appendSlice(a, &b8);
-    try out.appendSlice(a, bytes);
-    var sum: [32]u8 = undefined;
-    Sha256.hash(out.items, &sum, .{});
-    try out.appendSlice(a, &sum);
-    return out.toOwnedSlice(a);
-}
-
 // The open part ----------------------------------------------------------------
-
-/// The SHA-256 of `bytes`: what a log is recorded against.
-pub fn hashOf(bytes: []const u8) [32]u8 {
-    var sum: [32]u8 = undefined;
-    Sha256.hash(bytes, &sum, .{});
-    return sum;
-}
-
-/// What a log for file `bytes` is recorded against: an archive's entry
-/// hashes (`archive.entriesKey`), else the whole file's SHA-256.
-pub fn baseOf(bytes: []const u8) [32]u8 {
-    return history.entriesKey(gpa(), bytes) orelse hashOf(bytes);
-}
 
 /// The file at `path` as it is now: the open part's base. (After an open,
 /// a save, or anything else that wrote it.)
@@ -233,14 +167,14 @@ pub fn noteBase(path: []const u8) void {
         return;
     };
     defer a.free(bytes);
-    doc.log_base = baseOf(bytes);
+    doc.log_base = log_file.baseOf(bytes);
 }
 
 /// The log's name for the open part: from its file's path, or a random
 /// one an untitled part keeps.
 fn nameFor(buf: []u8) []const u8 {
     if (doc.file_path) |p| {
-        const h = hashOf(p);
+        const h = log_file.hashOf(p);
         return std.fmt.bufPrint(buf, "{s}.log", .{std.fmt.bytesToHex(h[0..8].*, .lower)}) catch "part.log";
     }
     if (doc.log_name == null) {
@@ -264,11 +198,14 @@ fn stateNow() State {
 pub fn tick(id: dvui.Id) void {
     // Once, on the first frame (the settings read, a window up).
     ensureStarted();
-    if (instance == null or every_seconds == 0) return;
+    const inst = instance orelse return;
+    if (every_seconds == 0) return;
     if (app.canvas_prompt) return;
     const due = dvui.timerDone(id);
     if (dvui.timerDoneOrNone(id)) dvui.timer(id, @intCast(@as(u64, every_seconds) * std.time.us_per_s));
     if (!due) return;
+    // A save, or the last log, is still being written: at the next tick.
+    if (saver.busy()) return;
     const now = stateNow();
     if (doc.logged) |l| if (std.meta.eql(l, now)) return;
     var nb: [64]u8 = undefined;
@@ -278,16 +215,7 @@ pub fn tick(id: dvui.Id) void {
         doc.logged = now;
         return;
     }
-    // The document as a whole file of segments: the checkpoint it was
-    // opened or last saved with, and every step since.
-    const w = history.prepareWrite(&doc.hist, doc.state.gpa, app.thisRun(), app.nowSeconds(), .autosave) catch return;
-    defer doc.state.gpa.free(w);
-    const path = doc.file_path orelse "";
-    const bytes = encode(gpa(), path, if (path.len > 0) doc.log_base else null, w) catch return;
-    if (!submit(name, bytes)) {
-        gpa().free(bytes);
-        return; // Busy: tried again at the next tick.
-    }
+    saver.log(inst.path, name) catch return;
     doc.logged = now;
 }
 
@@ -298,68 +226,17 @@ pub fn dropCurrent() void {
     doc.logged = null;
 }
 
+/// (After whatever is being written, so a log on its way goes too.)
 fn drop(name: []const u8) void {
     const inst = instance orelse return;
-    var dir = std.Io.Dir.cwd().openDir(dvui.io, inst.path, .{}) catch return;
-    defer dir.close(dvui.io);
-    dir.deleteFile(dvui.io, name) catch {};
+    saver.dropLog(inst.path, name) catch {};
 }
 
-/// At the end of a run that closed every part: its folder goes.
+/// At the end of a run that closed every part, the last write done
+/// (`saver.busy`): its folder goes.
 pub fn finish() void {
     if (instance) |*i| i.end(dvui.io, gpa());
     instance = null;
-}
-
-// Writing, off the drawing thread ------------------------------------------------
-
-var busy: std.atomic.Value(bool) = .init(false);
-
-/// Hands `bytes` (from `gpa()`, freed by the writer) to a thread that
-/// writes them as log `name`. False when a write is still going.
-fn submit(name: []const u8, bytes: []u8) bool {
-    const inst = instance orelse return false;
-    if (busy.swap(true, .acquire)) return false;
-    const a = gpa();
-    const dir = a.dupe(u8, inst.path) catch {
-        busy.store(false, .release);
-        return false;
-    };
-    const nm = a.dupe(u8, name) catch {
-        a.free(dir);
-        busy.store(false, .release);
-        return false;
-    };
-    const t = std.Thread.spawn(.{}, writeLog, .{ dir, nm, bytes }) catch {
-        a.free(dir);
-        a.free(nm);
-        busy.store(false, .release);
-        return false;
-    };
-    t.detach();
-    return true;
-}
-
-fn writeLog(dir_path: []u8, name: []u8, bytes: []u8) void {
-    const io = dvui.io;
-    const a = gpa();
-    defer {
-        a.free(dir_path);
-        a.free(name);
-        a.free(bytes);
-        busy.store(false, .release);
-    }
-    var dir = std.Io.Dir.cwd().openDir(io, dir_path, .{}) catch return;
-    defer dir.close(io);
-    var tb: [80]u8 = undefined;
-    const tmp = std.fmt.bufPrint(&tb, "{s}.writing", .{name}) catch return;
-    {
-        var f = dir.createFile(io, tmp, .{}) catch return;
-        defer f.close(io);
-        f.writePositionalAll(io, bytes, 0) catch return;
-        f.sync(io) catch {};
-    }
-    dir.rename(tmp, dir, name, io) catch {};
 }
 
 // Offered back ---------------------------------------------------------------
@@ -382,17 +259,17 @@ pub fn recover(a: std.mem.Allocator, path: []const u8, bytes: []const u8) ?[]u8 
         return null;
     };
     defer gpa().free(log_bytes);
-    const l = parse(log_bytes) orelse {
+    const l = log_file.parse(log_bytes) orelse {
         gpa().free(f.log);
         return null;
     };
-    if (!std.mem.eql(u8, &l.base, &baseOf(bytes))) {
+    if (!std.mem.eql(u8, &l.base, &log_file.baseOf(bytes))) {
         setAside(f.log);
         app.tell("Unsaved changes were found for this file, recorded against an earlier version of it; the file has changed since, so they were not applied (kept in the work folder's set-aside folder). ");
         return null;
     }
     // Logs are whole files (appended segments are no longer written).
-    if (l.at != whole) return null;
+    if (l.at != log_file.whole) return null;
     const out = a.dupe(u8, l.bytes) catch return null;
     if (offered) |o| gpa().free(o);
     offered = f.log;
@@ -407,6 +284,15 @@ pub fn answered() void {
     offered = null;
 }
 
+/// The offered log, for the file at `path`, not answered: offered again
+/// when that is next opened.
+pub fn unanswered(path: []const u8) void {
+    const o = offered orelse return;
+    offered = null;
+    const own = gpa().dupe(u8, path) catch return;
+    found.append(gpa(), .{ .path = own, .log = o }) catch {};
+}
+
 fn setAside(log_path: []u8) void {
     const io = dvui.io;
     const a = gpa();
@@ -418,18 +304,4 @@ fn setAside(log_path: []u8) void {
     const to = std.fs.path.join(a, &.{ aside, std.fs.path.basename(log_path) }) catch return;
     defer a.free(to);
     std.Io.Dir.cwd().rename(log_path, std.Io.Dir.cwd(), to, io) catch {};
-}
-
-test "a log reads back as written, and a changed byte fails it" {
-    const a = std.testing.allocator;
-    const base = hashOf("the file");
-    const bytes = try encode(a, "/p/part.gnf", base, "steps");
-    defer a.free(bytes);
-    const l = parse(bytes).?;
-    try std.testing.expectEqualStrings("/p/part.gnf", l.path);
-    try std.testing.expectEqual(base, l.base);
-    try std.testing.expectEqual(whole, l.at);
-    try std.testing.expectEqualStrings("steps", l.bytes);
-    bytes[magic.len + 6] ^= 1;
-    try std.testing.expect(parse(bytes) == null);
 }
