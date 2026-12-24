@@ -151,7 +151,7 @@ const Formula = struct {
     fn call(f: *Formula, out: *List, to: Pair, what: Function, args: []const *const Expr) Allocator.Error!void {
         const m = f.m;
         try out.append(m.a, try m.set(to.num, try m.call(.{ .func = indexOf(what) }, args)));
-        try out.append(m.a, try m.set(to.tag, try m.e(.get_tag)));
+        try out.append(m.a, try m.set(to.tag, try m.e(.{ .get_global = ir.tag })));
     }
 
     fn unaryOp(f: *Formula, out: *List, to: Pair, op: tree.Unary, x: Pair) Allocator.Error!void {
@@ -167,7 +167,7 @@ const Formula = struct {
     /// value in `to`), or an error.
     fn choose(f: *Formula, out: *List, to: Pair, c: Pair, yes: []const *const Expr, no: []const *const Expr) Allocator.Error!void {
         const m = f.m;
-        const chosen = try m.whenElse(try m.bin(.ne, try m.get(c.num), try m.num(0)), yes, no);
+        const chosen = try m.whenElse(try m.bin(.f64_ne, try m.get(c.num), try m.num(0)), yes, no);
         // A text is neither true nor false.
         const other = try m.whenElse(try isTag(m, c.tag, .text), &try f.constants(to, .value, 0), &.{chosen});
         try out.append(m.a, try m.whenElse(try isError(m, c.tag), &try f.copy(to, c), &.{other}));
@@ -201,11 +201,11 @@ const Formula = struct {
                     // Constants' kinds, known apart as it is typed, are
                     // compared by their numbers (`TRUE = 1`); cells' are
                     // never equal.
-                    const ok = try m.bin(.and_i, try isTag(m, to.tag, tags[0]), try isTag(m, y.tag, tags[1]));
+                    const ok = try m.bin(.i32_and, try isTag(m, to.tag, tags[0]), try isTag(m, y.tag, tags[1]));
                     var other: List = .empty;
                     try f.binaryOp(&other, to, b.op, to, y);
                     const same = try m.whenElse(
-                        try m.bin(if (b.op == .eq) .eq else .ne, try m.get(to.num), try m.get(y.num)),
+                        try m.bin(if (b.op == .eq) .f64_eq else .f64_ne, try m.get(to.num), try m.get(y.num)),
                         &.{try m.set(to.num, try m.num(1))},
                         &.{try m.set(to.num, try m.num(0))},
                     );
@@ -230,7 +230,7 @@ const Formula = struct {
                 const written: i32 = if (l.kind == .indirect) 1 else if (l.c == null) 2 else 3;
                 try out.append(a, try m.call(.{ .import = .lookup }, &.{
                     try m.int(@intFromEnum(l.kind)), try m.int(if (l.base) |b| @intCast(b) else -1), try m.int(written),
-                    try m.get(to.tag),               try m.get(to.num),                               try m.get(c.tag),
+                    try m.get(to.tag),              try m.get(to.num),                              try m.get(c.tag),
                     try m.get(c.num),
                 }));
                 try f.loadPair(out, to, null, 0);
@@ -291,7 +291,7 @@ const Formula = struct {
                 if (q.isSingle()) continue;
                 const from = if (way == 0) q.rows else q.cols;
                 const set = try m.set(to, try m.get(from));
-                try out.append(a, if (first) set else try m.when(try m.bin(.lt_u, try m.get(to), try m.get(from)), &.{set}));
+                try out.append(a, if (first) set else try m.when(try m.bin(.i32_lt_u, try m.get(to), try m.get(from)), &.{set}));
                 first = false;
             }
         }
@@ -316,8 +316,8 @@ const Formula = struct {
         switch (p.of) {
             .single => |x| try out.appendSlice(m.a, &try f.copy(to, x)),
             .range => |first| {
-                const k = try m.bin(.add_i, try m.bin(.mul_i, try m.get(r), try m.get(p.cols)), try m.get(c));
-                const at = try m.bin(.add_i, try m.get(first), try m.bin(.mul_i, k, try m.int(Slot.size)));
+                const k = try m.bin(.i32_add, try m.bin(.i32_mul, try m.get(r), try m.get(p.cols)), try m.get(c));
+                const at = try m.bin(.i32_add, try m.get(first), try m.bin(.i32_mul, k, try m.int(Slot.size)));
                 try f.loadPair(out, to, at, 0);
             },
             .op => |o| {
@@ -363,10 +363,10 @@ const Formula = struct {
         const rr = try f.take(.i32);
         const cc = try f.take(.i32);
         for ([_][3]u32{ .{ rr, r, p.rows }, .{ cc, c, p.cols } }) |x|
-            try out.append(m.a, try m.whenElse(try m.bin(.eq_i, try m.get(x[2]), try m.int(1)), &.{try m.set(x[0], try m.int(0))}, &.{try m.set(x[0], try m.get(x[1]))}));
+            try out.append(m.a, try m.whenElse(try m.bin(.i32_eq, try m.get(x[2]), try m.int(1)), &.{try m.set(x[0], try m.int(0))}, &.{try m.set(x[0], try m.get(x[1]))}));
         var in: List = .empty;
         try f.element(&in, p, rr, cc, to);
-        const within = try m.bin(.and_i, try m.bin(.lt_u, try m.get(rr), try m.get(p.rows)), try m.bin(.lt_u, try m.get(cc), try m.get(p.cols)));
+        const within = try m.bin(.i32_and, try m.bin(.i32_lt_u, try m.get(rr), try m.get(p.rows)), try m.bin(.i32_lt_u, try m.get(cc), try m.get(p.cols)));
         try out.append(m.a, try m.whenElse(within, in.items, &try f.constants(to, .na, 0)));
         try f.give(rr);
         try f.give(cc);
@@ -380,14 +380,14 @@ const Formula = struct {
         const cols = f.label();
         var row: List = .empty;
         try row.appendSlice(m.a, body);
-        try row.append(m.a, try m.set(c, try m.bin(.add_i, try m.get(c), try m.int(1))));
-        try row.append(m.a, try m.when(try m.bin(.lt_u, try m.get(c), try m.get(p.cols)), &.{try m.br(cols)}));
+        try row.append(m.a, try m.set(c, try m.bin(.i32_add, try m.get(c), try m.int(1))));
+        try row.append(m.a, try m.when(try m.bin(.i32_lt_u, try m.get(c), try m.get(p.cols)), &.{try m.br(cols)}));
         try out.append(m.a, try m.set(r, try m.int(0)));
         try out.append(m.a, try m.loop(rows, &.{
             try m.set(c, try m.int(0)),
             try m.loop(cols, row.items),
-            try m.set(r, try m.bin(.add_i, try m.get(r), try m.int(1))),
-            try m.when(try m.bin(.lt_u, try m.get(r), try m.get(p.rows)), &.{try m.br(rows)}),
+            try m.set(r, try m.bin(.i32_add, try m.get(r), try m.int(1))),
+            try m.when(try m.bin(.i32_lt_u, try m.get(r), try m.get(p.rows)), &.{try m.br(rows)}),
         }));
     }
 
@@ -400,7 +400,7 @@ const Formula = struct {
         // Taken before the loop's code is made, which uses others.
         const first = try f.take(.i32);
         const at = try f.take(.i32);
-        const bytes = try m.bin(.mul_i, try m.bin(.mul_i, try m.get(p.rows), try m.get(p.cols)), try m.int(Slot.size));
+        const bytes = try m.bin(.i32_mul, try m.bin(.i32_mul, try m.get(p.rows), try m.get(p.cols)), try m.int(Slot.size));
         try out.append(a, try m.set(at, try m.call(.{ .import = .room }, &.{bytes})));
         const r = try f.take(.i32);
         const c = try f.take(.i32);
@@ -408,7 +408,7 @@ const Formula = struct {
         var body: List = .empty;
         try f.element(&body, p, r, c, v);
         try f.storePair(&body, try m.get(at), v);
-        try body.append(a, try m.set(at, try m.bin(.add_i, try m.get(at), try m.int(Slot.size))));
+        try body.append(a, try m.set(at, try m.bin(.i32_add, try m.get(at), try m.int(Slot.size))));
         try out.append(a, try m.set(first, try m.get(at)));
         try f.each(out, p, r, c, body.items);
         // Last, as the operations use slot 0 on the way.
@@ -428,7 +428,7 @@ const Formula = struct {
         var code: List = .empty;
         // A range that is gone comes before anything.
         for (items) |i| switch (f.t.at(i)) {
-            .cells => |k| try code.append(a, try m.when(try m.bin(.ge_i, try m.load(.i32, null, inputAt(k) + at_tag), try m.int(@intFromEnum(Tag.err))), &(try f.constants(to, .ref, 0) ++ .{try m.br(r.done)}))),
+            .cells => |k| try code.append(a, try m.when(try m.bin(.i32_ge_s, try m.load(.i32, null, inputAt(k) + at_tag), try m.int(@intFromEnum(Tag.err))), &(try f.constants(to, .ref, 0) ++ .{try m.br(r.done)}))),
             else => {},
         };
         try code.append(a, try m.set(r.acc, try m.num(switch (op) {
@@ -452,12 +452,12 @@ const Formula = struct {
                 const again = f.label();
                 const past = f.label();
                 try code.append(a, try m.set(at, try m.load(.i32, null, inputAt(k) + at_addr)));
-                try code.append(a, try m.set(end, try m.bin(.add_i, try m.get(at), try m.bin(.mul_i, try m.load(.i32, null, inputAt(k) + at_rows), try m.int(Slot.size)))));
+                try code.append(a, try m.set(end, try m.bin(.i32_add, try m.get(at), try m.bin(.i32_mul, try m.load(.i32, null, inputAt(k) + at_rows), try m.int(Slot.size)))));
                 var body: List = .empty;
-                try body.append(a, try m.when(try m.bin(.ge_u, try m.get(at), try m.get(end)), &.{try m.br(past)}));
+                try body.append(a, try m.when(try m.bin(.i32_ge_u, try m.get(at), try m.get(end)), &.{try m.br(past)}));
                 try f.loadPair(&body, v, try m.get(at), 0);
                 try r.take(&body, v);
-                try body.append(a, try m.set(at, try m.bin(.add_i, try m.get(at), try m.int(Slot.size))));
+                try body.append(a, try m.set(at, try m.bin(.i32_add, try m.get(at), try m.int(Slot.size))));
                 try body.append(a, try m.br(again));
                 try code.append(a, try m.block(past, &.{try m.loop(again, body.items)}));
                 try f.give(at);
@@ -507,7 +507,7 @@ const Reduction = struct {
         const go = try m.br(r.done);
         try out.append(m.a, try m.when(try isError(m, v.tag), &(try r.f.copy(r.to, v) ++ .{go})));
         const other = try m.when(
-            try m.bin(.ne_i, try m.get(r.unit), try m.get(v.tag)),
+            try m.bin(.i32_ne, try m.get(r.unit), try m.get(v.tag)),
             &(try r.f.constants(r.to, .value, 0) ++ .{go}),
         );
         const unit = try m.when(try m.get(v.tag), &.{
@@ -515,21 +515,21 @@ const Reduction = struct {
         });
         var body: List = .empty;
         try body.append(m.a, unit);
-        try body.append(m.a, try m.set(r.n, try m.bin(.add, try m.get(r.n), try m.num(1))));
+        try body.append(m.a, try m.set(r.n, try m.bin(.f64_add, try m.get(r.n), try m.num(1))));
         switch (r.op) {
-            .sum, .average => try body.append(m.a, try m.set(r.acc, try m.bin(.add, acc, x))),
-            .product => try body.append(m.a, try m.set(r.acc, try m.bin(.mul, acc, x))),
-            .min => try body.append(m.a, try m.when(try m.bin(.lt, x, acc), &.{try m.set(r.acc, x)})),
-            .max => try body.append(m.a, try m.when(try m.bin(.gt, x, acc), &.{try m.set(r.acc, x)})),
+            .sum, .average => try body.append(m.a, try m.set(r.acc, try m.bin(.f64_add, acc, x))),
+            .product => try body.append(m.a, try m.set(r.acc, try m.bin(.f64_mul, acc, x))),
+            .min => try body.append(m.a, try m.when(try m.bin(.f64_lt, x, acc), &.{try m.set(r.acc, x)})),
+            .max => try body.append(m.a, try m.when(try m.bin(.f64_gt, x, acc), &.{try m.set(r.acc, x)})),
             .count => {},
         }
         // Texts and truths are skipped.
-        try out.append(m.a, try m.when(try m.bin(.lt_i, try m.get(v.tag), try m.int(@intFromEnum(Tag.bool))), body.items));
+        try out.append(m.a, try m.when(try m.bin(.i32_lt_s, try m.get(v.tag), try m.int(@intFromEnum(Tag.bool))), body.items));
     }
 
     fn finish(r: *Reduction, out: *List) Allocator.Error!void {
         const m = r.f.m;
-        const none = try m.bin(.eq, try m.get(r.n), try m.num(0));
+        const none = try m.bin(.f64_eq, try m.get(r.n), try m.num(0));
         const go = try m.br(r.done);
         switch (r.op) {
             .count => {
@@ -542,7 +542,7 @@ const Reduction = struct {
             },
             .average => {
                 try out.append(m.a, try m.when(none, &(try r.f.constants(r.to, .div0, 0) ++ .{go})));
-                try out.append(m.a, try m.set(r.acc, try m.bin(.div, try m.get(r.acc), try m.get(r.n))));
+                try out.append(m.a, try m.set(r.acc, try m.bin(.f64_div, try m.get(r.acc), try m.get(r.n))));
             },
             .min, .max => try out.append(m.a, try m.when(none, &(try r.f.constants(r.to, .num, 0) ++ .{go}))),
             .sum => {},
@@ -577,21 +577,21 @@ fn tagOf(t: tree.Type) ?Tag {
 }
 
 fn isError(m: ir.Make, tag: u32) ir.Make.E {
-    return m.bin(.ge_i, try m.get(tag), try m.int(@intFromEnum(Tag.err)));
+    return m.bin(.i32_ge_s, try m.get(tag), try m.int(@intFromEnum(Tag.err)));
 }
 
 fn isTag(m: ir.Make, local: u32, t: Tag) ir.Make.E {
-    return m.bin(.eq_i, try m.get(local), try m.int(@intFromEnum(t)));
+    return m.bin(.i32_eq, try m.get(local), try m.int(@intFromEnum(t)));
 }
 
 /// Less itself it is not 0.
 fn notFinite(m: ir.Make, local: u32) ir.Make.E {
-    return m.bin(.ne, try m.bin(.sub, try m.get(local), try m.get(local)), try m.num(0));
+    return m.bin(.f64_ne, try m.bin(.f64_sub, try m.get(local), try m.get(local)), try m.num(0));
 }
 
 /// Returns `x` with tag `t`.
 fn give(m: ir.Make, t: *const Expr, x: *const Expr) Allocator.Error![2]*const Expr {
-    return .{ try m.e(.{ .set_tag = t }), try m.e(.{ .ret = x }) };
+    return .{ try m.e(.{ .set_global = .{ .global = ir.tag, .x = t } }), try m.e(.{ .ret = x }) };
 }
 
 fn giveError(m: ir.Make, t: Tag) Allocator.Error![2]*const Expr {
@@ -614,10 +614,10 @@ fn passError(m: ir.Make, tag: u32) ir.Make.E {
 fn asNumber(m: ir.Make, tag: u32) ir.Make.E {
     const text = try m.when(try isTag(m, tag, .text), &.{
         try m.set(tag + 1, try m.call(.{ .func = indexOf(.number) }, &.{ try m.get(tag), try m.get(tag + 1) })),
-        try m.set(tag, try m.e(.get_tag)),
+        try m.set(tag, try m.e(.{ .get_global = ir.tag })),
         try passError(m, tag),
     });
-    return m.when(try m.bin(.ge_i, try m.get(tag), try m.int(@intFromEnum(Tag.bool))), &.{
+    return m.when(try m.bin(.i32_ge_s, try m.get(tag), try m.int(@intFromEnum(Tag.bool))), &.{
         try m.whenElse(try isTag(m, tag, .bool), &.{try m.set(tag, try m.int(0))}, &.{text}),
     });
 }
@@ -637,26 +637,26 @@ fn order(m: ir.Make) Allocator.Error!ir.Body {
     const same = try m.e(.{ .ret = try m.int(0) });
     var body: List = .empty;
     const i = try m.get(4);
-    try body.append(m.a, try m.when(try m.bin(.or_i, try m.bin(.ge_u, i, try m.get(2)), try m.bin(.ge_u, i, try m.get(3))), &.{try m.br(past)}));
+    try body.append(m.a, try m.when(try m.bin(.i32_or, try m.bin(.i32_ge_u, i, try m.get(2)), try m.bin(.i32_ge_u, i, try m.get(3))), &.{try m.br(past)}));
     for (0..2) |k| {
         const l: u32 = @intCast(5 + k);
-        try body.append(m.a, try m.set(l, try m.e(.{ .load_byte = .{ .at = try m.bin(.add_i, try m.get(@intCast(k)), i), .offset = 4 } })));
+        try body.append(m.a, try m.set(l, try m.e(.{ .load_byte = .{ .at = try m.bin(.i32_add, try m.get(@intCast(k)), i), .offset = 4 } })));
         // A capital made small.
         try body.append(m.a, try m.when(
-            try m.bin(.lt_u, try m.bin(.add_i, try m.get(l), try m.int(-'A')), try m.int(26)),
-            &.{try m.set(l, try m.bin(.add_i, try m.get(l), try m.int('a' - 'A')))},
+            try m.bin(.i32_lt_u, try m.bin(.i32_add, try m.get(l), try m.int(-'A')), try m.int(26)),
+            &.{try m.set(l, try m.bin(.i32_add, try m.get(l), try m.int('a' - 'A')))},
         ));
     }
-    try body.append(m.a, try m.when(try m.bin(.lt_u, try m.get(5), try m.get(6)), &.{less}));
-    try body.append(m.a, try m.when(try m.bin(.lt_u, try m.get(6), try m.get(5)), &.{more}));
-    try body.append(m.a, try m.set(4, try m.bin(.add_i, i, try m.int(1))));
+    try body.append(m.a, try m.when(try m.bin(.i32_lt_u, try m.get(5), try m.get(6)), &.{less}));
+    try body.append(m.a, try m.when(try m.bin(.i32_lt_u, try m.get(6), try m.get(5)), &.{more}));
+    try body.append(m.a, try m.set(4, try m.bin(.i32_add, i, try m.int(1))));
     try body.append(m.a, try m.br(again));
     return .{ .type = .order, .locals = &.{ .i32, .i32, .i32, .i32, .i32 }, .code = try m.list(&.{
         try m.set(2, try m.load(.i32, try m.get(0), 0)),
         try m.set(3, try m.load(.i32, try m.get(1), 0)),
         try m.block(past, &.{try m.loop(again, body.items)}),
-        try m.when(try m.bin(.lt_u, try m.get(2), try m.get(3)), &.{less}),
-        try m.when(try m.bin(.lt_u, try m.get(3), try m.get(2)), &.{more}),
+        try m.when(try m.bin(.i32_lt_u, try m.get(2), try m.get(3)), &.{less}),
+        try m.when(try m.bin(.i32_lt_u, try m.get(3), try m.get(2)), &.{more}),
         same,
     }) };
 }
@@ -674,7 +674,7 @@ fn unary(m: ir.Make, op: tree.Unary) Allocator.Error!ir.Body {
     const x = try m.get(1);
     if (op == .not) {
         try code.append(a, try m.when(try isTag(m, 0, .text), &try giveError(m, .value)));
-        try code.append(a, try m.when(try m.bin(.eq, x, try m.num(0)), &try truth(m, true)));
+        try code.append(a, try m.when(try m.bin(.f64_eq, x, try m.num(0)), &try truth(m, true)));
         try code.appendSlice(a, &try truth(m, false));
         return .{ .type = .unary, .locals = &.{}, .code = code.items };
     }
@@ -688,19 +688,19 @@ fn unary(m: ir.Make, op: tree.Unary) Allocator.Error!ir.Body {
         .sin, .cos, .tan => try code.append(a, try m.when(try isTag(m, 0, .len), &wrong)),
     }
     switch (op) {
-        .sqrt => try code.append(a, try m.when(try m.bin(.lt, x, try m.num(0)), &none)),
-        .ln => try code.append(a, try m.when(try m.bin(.le, x, try m.num(0)), &none)),
-        .asin, .acos => try code.append(a, try m.when(try m.bin(.gt, try m.un(.abs, x), try m.num(1)), &none)),
+        .sqrt => try code.append(a, try m.when(try m.bin(.f64_lt, x, try m.num(0)), &none)),
+        .ln => try code.append(a, try m.when(try m.bin(.f64_le, x, try m.num(0)), &none)),
+        .asin, .acos => try code.append(a, try m.when(try m.bin(.f64_gt, try m.un(.f64_abs, x), try m.num(1)), &none)),
         else => {},
     }
     switch (op) {
-        inline .neg, .abs, .floor, .ceil, .sqrt => |o| try code.append(a, try m.set(2, try m.un(@field(ir.Un, @tagName(o)), x))),
+        inline .neg, .abs, .floor, .ceil, .sqrt => |o| try code.append(a, try m.set(2, try m.un(@field(ir.Op, "f64_" ++ @tagName(o)), x))),
         // Halves away from 0.
         .round => {
-            try code.append(a, try m.set(2, try m.un(.trunc, x)));
+            try code.append(a, try m.set(2, try m.un(.f64_trunc, x)));
             try code.append(a, try m.when(
-                try m.bin(.ge, try m.un(.abs, try m.bin(.sub, x, try m.get(2))), try m.num(0.5)),
-                &.{try m.set(2, try m.bin(.add, try m.get(2), try m.bin(.copysign, try m.num(1), x)))},
+                try m.bin(.f64_ge, try m.un(.f64_abs, try m.bin(.f64_sub, x, try m.get(2))), try m.num(0.5)),
+                &.{try m.set(2, try m.bin(.f64_add, try m.get(2), try m.bin(.f64_copysign, try m.num(1), x)))},
             ));
         },
         .not => unreachable,
@@ -722,7 +722,7 @@ fn binary(m: ir.Make, op: tree.Binary) Allocator.Error!ir.Body {
     try code.append(a, try passError(m, 2));
     const x = try m.get(1);
     const y = try m.get(3);
-    const same = try m.bin(.eq_i, try m.get(0), try m.get(2));
+    const same = try m.bin(.i32_eq, try m.get(0), try m.get(2));
     const x_plain = try isTag(m, 0, .num);
     const y_plain = try isTag(m, 2, .num);
     switch (op) {
@@ -730,21 +730,21 @@ fn binary(m: ir.Make, op: tree.Binary) Allocator.Error!ir.Body {
             // Comparable: of one kind, or a plain number with a length or
             // an angle. Others are never equal and have no order.
             const three = try m.int(@intFromEnum(Tag.bool));
-            const numbers = try m.bin(.and_i, try m.bin(.lt_i, try m.get(0), three), try m.bin(.lt_i, try m.get(2), three));
-            try code.append(a, try m.set(4, try m.bin(.or_i, same, try m.bin(.and_i, numbers, try m.bin(.or_i, x_plain, y_plain)))));
+            const numbers = try m.bin(.i32_and, try m.bin(.i32_lt_s, try m.get(0), three), try m.bin(.i32_lt_s, try m.get(2), three));
+            try code.append(a, try m.set(4, try m.bin(.i32_or, same, try m.bin(.i32_and, numbers, try m.bin(.i32_or, x_plain, y_plain)))));
             const otherwise = switch (op) {
                 .eq => try truth(m, false),
                 .ne => try truth(m, true),
                 else => try giveError(m, .value),
             };
-            try code.append(a, try m.when(try m.bin(.eq_i, try m.get(4), try m.int(0)), &otherwise));
+            try code.append(a, try m.when(try m.bin(.i32_eq, try m.get(4), try m.int(0)), &otherwise));
             // Texts: their order against 0.
             try code.append(a, try m.when(try isTag(m, 0, .text), &.{
-                try m.set(1, try m.un(.to_f64_s, try m.call(.{ .func = indexOf(.order) }, &.{ try m.un(.to_i32, x), try m.un(.to_i32, y) }))),
+                try m.set(1, try m.un(.f64_convert_i32_s, try m.call(.{ .func = indexOf(.order) }, &.{ try m.un(.i32_trunc_f64_u, x), try m.un(.i32_trunc_f64_u, y) }))),
                 try m.set(3, try m.num(0)),
             }));
-            const cmp: ir.Bin = switch (op) {
-                inline .eq, .ne, .lt, .le, .gt, .ge => |o| @field(ir.Bin, @tagName(o)),
+            const cmp: ir.Op = switch (op) {
+                inline .eq, .ne, .lt, .le, .gt, .ge => |o| @field(ir.Op, "f64_" ++ @tagName(o)),
                 else => unreachable,
             };
             try code.append(a, try m.when(try m.bin(cmp, x, y), &try truth(m, true)));
@@ -753,9 +753,9 @@ fn binary(m: ir.Make, op: tree.Binary) Allocator.Error!ir.Body {
         },
         .@"and", .@"or" => {
             const no = try giveError(m, .value);
-            try code.append(a, try m.when(try m.bin(.or_i, try isTag(m, 0, .text), try isTag(m, 2, .text)), &no));
+            try code.append(a, try m.when(try m.bin(.i32_or, try isTag(m, 0, .text), try isTag(m, 2, .text)), &no));
             const zero = try m.num(0);
-            const both = try m.bin(if (op == .@"and") .and_i else .or_i, try m.bin(.ne, x, zero), try m.bin(.ne, y, zero));
+            const both = try m.bin(if (op == .@"and") .i32_and else .i32_or, try m.bin(.f64_ne, x, zero), try m.bin(.f64_ne, y, zero));
             try code.append(a, try m.when(both, &try truth(m, true)));
             try code.appendSlice(a, &try truth(m, false));
             return .{ .type = .binary, .locals = &.{}, .code = code.items };
@@ -771,21 +771,21 @@ fn binary(m: ir.Make, op: tree.Binary) Allocator.Error!ir.Body {
     const mismatch = try giveError(m, .value);
     try code.append(a, switch (op) {
         .add, .sub, .min, .max, .mod => try m.whenElse(x_plain, &.{t_y}, &.{
-            try m.whenElse(try m.bin(.or_i, y_plain, same), &.{t_x}, &mismatch),
+            try m.whenElse(try m.bin(.i32_or, y_plain, same), &.{t_x}, &mismatch),
         }),
         .mul => try m.whenElse(x_plain, &.{t_y}, &.{try m.whenElse(y_plain, &.{t_x}, &mismatch)}),
         .div => try m.whenElse(y_plain, &.{t_x}, &.{try m.whenElse(same, &.{t_num}, &mismatch)}),
-        .pow => try m.whenElse(try m.bin(.or_i, try m.get(0), try m.get(2)), &mismatch, &.{t_num}),
-        .atan2 => try m.whenElse(try m.bin(.or_i, try isTag(m, 0, .ang), try isTag(m, 2, .ang)), &mismatch, &.{try m.set(4, try m.int(@intFromEnum(Tag.ang)))}),
+        .pow => try m.whenElse(try m.bin(.i32_or, try m.get(0), try m.get(2)), &mismatch, &.{t_num}),
+        .atan2 => try m.whenElse(try m.bin(.i32_or, try isTag(m, 0, .ang), try isTag(m, 2, .ang)), &mismatch, &.{try m.set(4, try m.int(@intFromEnum(Tag.ang)))}),
         else => unreachable,
     });
-    if (op == .div or op == .mod) try code.append(a, try m.when(try m.bin(.eq, y, try m.num(0)), &try giveError(m, .div0)));
+    if (op == .div or op == .mod) try code.append(a, try m.when(try m.bin(.f64_eq, y, try m.num(0)), &try giveError(m, .div0)));
     switch (op) {
-        inline .add, .sub, .mul, .div => |o| try code.append(a, try m.set(5, try m.bin(@field(ir.Bin, @tagName(o)), x, y))),
+        inline .add, .sub, .mul, .div => |o| try code.append(a, try m.set(5, try m.bin(@field(ir.Op, "f64_" ++ @tagName(o)), x, y))),
         inline .pow, .atan2, .mod => |o| try code.append(a, try m.set(5, try m.call(.{ .import = @field(ir.Import, @tagName(o)) }, &.{ x, y }))),
         // The other one where one is no number (the text "nan").
         .min, .max => {
-            const y_wins = try m.bin(.or_i, try m.bin(if (op == .min) .lt else .gt, y, x), try m.bin(.ne, x, x));
+            const y_wins = try m.bin(.i32_or, try m.bin(if (op == .min) .f64_lt else .f64_gt, y, x), try m.bin(.f64_ne, x, x));
             try code.append(a, try m.whenElse(y_wins, &.{try m.set(5, y)}, &.{try m.set(5, x)}));
         },
         else => unreachable,

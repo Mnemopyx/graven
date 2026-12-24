@@ -1,4 +1,4 @@
-//! What asc's tokenizer and parser report, with asc's own numbers and
+//! What asc's tokenizer, parser and compiler report, with asc's own numbers and
 //! texts (TypeScript's for those below 100 and above 1000), so a problem
 //! found here can be matched with the compiler's.
 //!
@@ -9,9 +9,13 @@ const std = @import("std");
 
 pub const Code = enum(u16) {
     not_implemented = 100,
+    conversion_from_type_to_requires_an_explicit_cast = 200,
+    type_cannot_be_nullable = 204,
     invalid_regular_expression_flags = 209,
+    optional_parameter_must_have_an_initializer = 215,
     optional_properties_are_not_supported = 219,
     keyword_cannot_be_used_here = 230,
+    expression_does_not_compile_to_a_value_at_runtime = 234,
     literal_does_not_fit_into_i64_or_u64_types = 236,
     unterminated_string_literal = 1002,
     identifier_expected = 1003,
@@ -36,6 +40,8 @@ pub const Code = enum(u16) {
     a_set_accessor_cannot_have_a_return_type_annotation = 1095,
     type_parameter_list_cannot_be_empty = 1098,
     type_argument_list_cannot_be_empty = 1099,
+    a_continue_statement_can_only_be_used_within_an_enclosing_iteration_statement = 1104,
+    a_break_statement_can_only_be_used_within_an_enclosing_iteration_or_switch_statement = 1105,
     a_return_statement_can_only_be_used_within_a_function_body = 1108,
     expression_expected = 1109,
     type_expected = 1110,
@@ -63,11 +69,29 @@ pub const Code = enum(u16) {
     declarations_with_initializers_cannot_also_have_definite_assignment_assertions = 1263,
     a_parameter_property_cannot_be_declared_using_a_rest_parameter = 1317,
     a_default_export_can_only_be_used_in_a_module = 1319,
+    an_expression_of_type_cannot_be_tested_for_truthiness = 1345,
     an_identifier_or_keyword_cannot_immediately_follow_a_numeric_literal = 1351,
+    duplicate_identifier = 2300,
+    cannot_find_name = 2304,
+    module_has_no_exported_member = 2305,
+    type_is_not_generic = 2315,
+    type_is_not_assignable_to_type = 2322,
+    cannot_invoke_an_expression_whose_type_lacks_a_call_signature = 2349,
+    a_function_whose_declared_type_is_not_void_must_return_a_value = 2355,
     the_operand_of_an_increment_or_decrement_operator_must_be_a_variable_or_a_property_access = 2357,
+    operator_cannot_be_applied_to_types_and = 2365,
     constructor_implementation_is_missing = 2390,
     function_implementation_is_missing_or_not_immediately_following_the_declaration = 2391,
+    duplicate_function_implementation = 2393,
+    variable_used_before_its_declaration = 2448,
+    cannot_redeclare_block_scoped_variable = 2451,
+    variable_is_used_before_being_assigned = 2454,
     type_alias_circularly_references_itself = 2456,
+    the_operator_cannot_be_applied_to_type = 2469,
+    export_declaration_conflicts_with_exported_declaration_of = 2484,
+    cannot_assign_to_because_it_is_a_constant_or_a_read_only_property = 2540,
+    expected_arguments_but_got = 2554,
+    expected_at_least_arguments_but_got = 2555,
     namespace_can_only_have_declarations = 2695,
     required_type_parameters_may_not_follow_optional_type_parameters = 2706,
     numeric_separators_are_not_allowed_here = 6188,
@@ -77,9 +101,13 @@ pub const Code = enum(u16) {
     pub fn message(code: Code) []const u8 {
         return switch (code) {
             .not_implemented => "Not implemented: {0}",
+            .conversion_from_type_to_requires_an_explicit_cast => "Conversion from type '{0}' to '{1}' requires an explicit cast.",
+            .type_cannot_be_nullable => "Type '{0}' cannot be nullable.",
             .invalid_regular_expression_flags => "Invalid regular expression flags.",
+            .optional_parameter_must_have_an_initializer => "Optional parameter must have an initializer.",
             .optional_properties_are_not_supported => "Optional properties are not supported.",
             .keyword_cannot_be_used_here => "'{0}' keyword cannot be used here.",
+            .expression_does_not_compile_to_a_value_at_runtime => "Expression does not compile to a value at runtime.",
             .literal_does_not_fit_into_i64_or_u64_types => "Literal '{0}' does not fit into 'i64' or 'u64' types.",
             .unterminated_string_literal => "Unterminated string literal.",
             .identifier_expected => "Identifier expected.",
@@ -104,6 +132,8 @@ pub const Code = enum(u16) {
             .a_set_accessor_cannot_have_a_return_type_annotation => "A 'set' accessor cannot have a return type annotation.",
             .type_parameter_list_cannot_be_empty => "Type parameter list cannot be empty.",
             .type_argument_list_cannot_be_empty => "Type argument list cannot be empty.",
+            .a_continue_statement_can_only_be_used_within_an_enclosing_iteration_statement => "A 'continue' statement can only be used within an enclosing iteration statement.",
+            .a_break_statement_can_only_be_used_within_an_enclosing_iteration_or_switch_statement => "A 'break' statement can only be used within an enclosing iteration or switch statement.",
             .a_return_statement_can_only_be_used_within_a_function_body => "A 'return' statement can only be used within a function body.",
             .expression_expected => "Expression expected.",
             .type_expected => "Type expected.",
@@ -131,11 +161,29 @@ pub const Code = enum(u16) {
             .declarations_with_initializers_cannot_also_have_definite_assignment_assertions => "Declarations with initializers cannot also have definite assignment assertions.",
             .a_parameter_property_cannot_be_declared_using_a_rest_parameter => "A parameter property cannot be declared using a rest parameter.",
             .a_default_export_can_only_be_used_in_a_module => "A default export can only be used in a module.",
+            .an_expression_of_type_cannot_be_tested_for_truthiness => "An expression of type '{0}' cannot be tested for truthiness.",
             .an_identifier_or_keyword_cannot_immediately_follow_a_numeric_literal => "An identifier or keyword cannot immediately follow a numeric literal.",
+            .duplicate_identifier => "Duplicate identifier '{0}'.",
+            .cannot_find_name => "Cannot find name '{0}'.",
+            .module_has_no_exported_member => "Module '{0}' has no exported member '{1}'.",
+            .type_is_not_generic => "Type '{0}' is not generic.",
+            .type_is_not_assignable_to_type => "Type '{0}' is not assignable to type '{1}'.",
+            .cannot_invoke_an_expression_whose_type_lacks_a_call_signature => "Cannot invoke an expression whose type lacks a call signature. Type '{0}' has no compatible call signatures.",
+            .a_function_whose_declared_type_is_not_void_must_return_a_value => "A function whose declared type is not 'void' must return a value.",
             .the_operand_of_an_increment_or_decrement_operator_must_be_a_variable_or_a_property_access => "The operand of an increment or decrement operator must be a variable or a property access.",
+            .operator_cannot_be_applied_to_types_and => "Operator '{0}' cannot be applied to types '{1}' and '{2}'.",
             .constructor_implementation_is_missing => "Constructor implementation is missing.",
             .function_implementation_is_missing_or_not_immediately_following_the_declaration => "Function implementation is missing or not immediately following the declaration.",
+            .duplicate_function_implementation => "Duplicate function implementation.",
+            .variable_used_before_its_declaration => "Variable '{0}' used before its declaration.",
+            .cannot_redeclare_block_scoped_variable => "Cannot redeclare block-scoped variable '{0}'",
+            .variable_is_used_before_being_assigned => "Variable '{0}' is used before being assigned.",
             .type_alias_circularly_references_itself => "Type alias '{0}' circularly references itself.",
+            .the_operator_cannot_be_applied_to_type => "The '{0}' operator cannot be applied to type '{1}'.",
+            .export_declaration_conflicts_with_exported_declaration_of => "Export declaration conflicts with exported declaration of '{0}'.",
+            .cannot_assign_to_because_it_is_a_constant_or_a_read_only_property => "Cannot assign to '{0}' because it is a constant or a read-only property.",
+            .expected_arguments_but_got => "Expected {0} arguments, but got {1}.",
+            .expected_at_least_arguments_but_got => "Expected at least {0} arguments, but got {1}.",
             .namespace_can_only_have_declarations => "Namespace can only have declarations.",
             .required_type_parameters_may_not_follow_optional_type_parameters => "Required type parameters may not follow optional type parameters.",
             .numeric_separators_are_not_allowed_here => "Numeric separators are not allowed here.",
@@ -152,17 +200,25 @@ pub const Problem = struct {
     /// What `{0}` in the message stands for: a fixed text, or a slice of
     /// the source.
     arg: []const u8 = "",
+    /// `{1}` and `{2}`: only the compiler's (`lib/castle`) have them.
+    more: [2][]const u8 = .{ "", "" },
 
     pub fn eql(a: Problem, b: Problem) bool {
-        return a.code == b.code and a.start == b.start and a.end == b.end and std.mem.eql(u8, a.arg, b.arg);
+        return a.code == b.code and a.start == b.start and a.end == b.end and std.mem.eql(u8, a.arg, b.arg) and
+            std.mem.eql(u8, a.more[0], b.more[0]) and std.mem.eql(u8, a.more[1], b.more[1]);
     }
 
     pub fn format(problem: Problem, w: *std.Io.Writer) std.Io.Writer.Error!void {
-        const text = problem.code.message();
-        const at = std.mem.indexOf(u8, text, "{0}") orelse return w.writeAll(text);
-        try w.writeAll(text[0..at]);
-        try w.writeAll(problem.arg);
-        try w.writeAll(text[at + 3 ..]);
+        var rest = problem.code.message();
+        while (std.mem.indexOfScalar(u8, rest, '{')) |at| {
+            try w.writeAll(rest[0..at]);
+            try w.writeAll(switch (rest[at + 1]) {
+                '0' => problem.arg,
+                else => |n| problem.more[n - '1'],
+            });
+            rest = rest[at + 3 ..];
+        }
+        try w.writeAll(rest);
     }
 };
 
