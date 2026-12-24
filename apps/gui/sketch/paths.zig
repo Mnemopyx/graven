@@ -18,6 +18,7 @@ const canvas_grids = @import("../canvas/grids.zig");
 const canvas_dims = @import("../canvas/dims.zig");
 const flow_view = @import("../flow/root.zig");
 const sketch_session = @import("session.zig");
+const colours = @import("colours.zig");
 const sketch_annotate = @import("annotate.zig");
 const sketch_select = @import("select.zig");
 const sketch_ink = @import("ink.zig");
@@ -148,7 +149,7 @@ pub fn skDrawWires(area: dvui.Rect.Physical, it: sketch_session.SkPlace) void {
     for (s.wires.items, 0..) |w, wi| {
         if (w.removed) continue;
         const chosen = sketch_select.skSelected(.{ .wire = @intCast(wi) });
-        const colour = if (chosen) app.colors.select else app.colors.guide;
+        const colour = if (chosen) colours.now.selected else colours.now.path_mark;
         if (chosen) for (w.pieces.items) |p| {
             var segs: std.ArrayList(geom.Segment) = .empty;
             skl.pieces.appendSegments(s, ar, p, &segs) catch continue;
@@ -158,7 +159,7 @@ pub fn skDrawWires(area: dvui.Rect.Physical, it: sketch_session.SkPlace) void {
                 app.flatten(ar, &pts, sg, 0.5 / doc.state.view.ppm) catch continue;
                 const phys = ar.alloc(dvui.Point.Physical, pts.items.len) catch continue;
                 for (pts.items, phys) |q, *o| o.* = sketch_session.skPx(area, it, q);
-                dvui.Path.stroke(.{ .points = phys }, .{ .thickness = 5 * px, .color = .{ .color = app.colors.select.opacity(0.25) } });
+                dvui.Path.stroke(.{ .points = phys }, .{ .thickness = 5 * px, .color = .{ .color = colours.now.selected.opacity(0.25) } });
             }
         };
         const ms = skl.wires.marks(s, ar, w) catch continue;

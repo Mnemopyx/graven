@@ -18,6 +18,7 @@ const app = @import("../main.zig");
 const canvas_tracks = @import("tracks.zig");
 const flow_view = @import("../flow/root.zig");
 const sketch_annotate = @import("../sketch/annotate.zig");
+const sketch_colours = @import("../sketch/colours.zig");
 const sketch_strip = @import("../sketch/strip.zig");
 const menus = @import("../menus.zig");
 const sketch_properties = @import("../sketch/properties.zig");
@@ -453,15 +454,15 @@ fn drawLayFlash(area: dvui.Rect.Physical) void {
         const pts = [_]geom.Point{ .{ .x = box.x0, .y = box.y0 }, .{ .x = box.x1, .y = box.y0 }, .{ .x = box.x1, .y = box.y1 }, .{ .x = box.x0, .y = box.y1 }, .{ .x = box.x0, .y = box.y0 } };
         var q: [5]dvui.Point.Physical = undefined;
         for (pts, &q) |p, *o| o.* = doc.state.view.toPx(area, p);
-        dvui.Path.stroke(.{ .points = &q }, .{ .thickness = 8 * px, .color = .{ .color = sketch_properties.flash_colour.opacity(0.35) } });
-        dvui.Path.stroke(.{ .points = &q }, .{ .thickness = 2.5 * px, .color = .{ .color = sketch_properties.flash_colour } });
+        dvui.Path.stroke(.{ .points = &q }, .{ .thickness = 8 * px, .color = .{ .color = sketch_colours.now.listed.opacity(0.35) } });
+        dvui.Path.stroke(.{ .points = &q }, .{ .thickness = 2.5 * px, .color = .{ .color = sketch_colours.now.listed } });
         return;
     }
     const pos = (constrain.featureAt(m, parent, end) orelse return) + if (end.feature.vertical()) off.y else off.x;
     const line = canvas_select.featureLine(end.feature, pos, box);
     const h: canvas_select.FeatureHit = .{ .end = end, .parent = parent, .p0 = line[0], .p1 = line[1] };
-    strokeFeature(area, h, sketch_properties.flash_colour.opacity(0.35), 9);
-    strokeFeature(area, h, sketch_properties.flash_colour, 3);
+    strokeFeature(area, h, sketch_colours.now.listed.opacity(0.35), 9);
+    strokeFeature(area, h, sketch_colours.now.listed, 3);
 }
 
 /// The context object's origin and constraints, below its properties.
@@ -519,9 +520,9 @@ pub fn constraintProperties() void {
                 .min_size_content = .{ .w = 22, .h = 22 },
                 .label = .{ .text = tip },
                 .background = true,
-                .color_fill = if (on) .{ .color = sketch_properties.flash_colour.opacity(0.45) } else null,
+                .color_fill = if (on) .{ .color = sketch_colours.now.listed.opacity(0.45) } else null,
                 .border = if (on) .all(1) else null,
-                .color_border = if (on) .{ .color = sketch_properties.flash_colour } else null,
+                .color_border = if (on) .{ .color = sketch_colours.now.listed } else null,
             });
         }
         _ = dvui.spacer(@src(), .{ .expand = .horizontal });

@@ -44,6 +44,7 @@ const TileId = layout.TileId;
 const occt3d = @import("graven_occt3d");
 const tools = @import("graven_tools");
 const sketch_session = @import("session.zig");
+const colours = @import("colours.zig");
 const sketch_ribbon = @import("ribbon.zig");
 const sketch_draw = @import("draw.zig");
 const sketch_place = @import("place.zig");
@@ -523,10 +524,6 @@ fn skAutoProperties() void {
     };
 }
 
-/// What a constraint's object picked in Properties is drawn in: a pigment
-/// of its own, apart from the selection's.
-pub const flash_colour: dvui.Color = .{ .r = canvas_theme.fluor_construction.r, .g = canvas_theme.fluor_construction.g, .b = canvas_theme.fluor_construction.b };
-
 var sk_flash_sel: usize = 0;
 
 /// The constraints of the selected geometry (all of them when nothing is
@@ -601,10 +598,10 @@ fn skConstraintList(it: sketch_session.SkPlace) void {
                 .padding = pad,
                 .min_size_content = .{ .w = 22, .h = 22 },
                 .label = .{ .text = skRefName(&nb, s, r) },
-                .color_fill = if (on) .{ .color = flash_colour.opacity(0.45) } else null,
+                .color_fill = if (on) .{ .color = colours.now.listed.opacity(0.45) } else null,
                 .background = true,
                 .border = if (on) .all(1) else null,
-                .color_border = if (on) .{ .color = flash_colour } else null,
+                .color_border = if (on) .{ .color = colours.now.listed } else null,
             });
         }
         // A dimension's value (in parentheses: reference only).
