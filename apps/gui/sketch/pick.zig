@@ -326,7 +326,8 @@ pub fn skEqualMemberConstraint(s: *const skl.Sketch, m: sketch_annotate.EqualSet
     while (i > 0) {
         i -= 1;
         if (sketch_annotate.skConstraintTucked(s, @intCast(i))) continue;
-        const pr = sketch_annotate.EqualSets.pair(s.constraints.items[i], s) orelse continue;
+        const c = s.constraints.items[i];
+        const pr = sketch_annotate.EqualSets.pair(c, s) orelse continue;
         if (std.meta.eql(pr[1], m)) return @intCast(i);
         if (first == null and std.meta.eql(pr[0], m)) first = @intCast(i);
     }

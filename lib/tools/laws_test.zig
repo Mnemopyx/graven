@@ -523,7 +523,9 @@ test "a line nearly parallel, square, tangent or as long: offered so, put there,
         try testing.expectEqual(null, b.s.answer(b.view(), a));
         try testing.expect((try b.settle()).? == .made);
         const now = &b.m.sketches.items[0].sketch;
-        try testing.expectEqual(before + 1 + @as(usize, @intFromBool(c.from.kept.on)), now.constraints.items.len);
+        // A set of two is two members.
+        const made: usize = if (c.what == .parallel or c.what == .equal) 2 else 1;
+        try testing.expectEqual(before + made + @as(usize, @intFromBool(c.from.kept.on)), now.constraints.items.len);
         const end = try now.point(.{ .geom = @intCast(now.geometry.items.len - 1), .role = .end });
         try testing.expectApproxEqAbs(0, tools.dist(end, c.at), 1e-6);
         // Far from it, nothing of the kind is.

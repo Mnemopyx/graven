@@ -82,6 +82,23 @@ pub const EqualSets = struct {
         };
     }
 
+    fn join(e: *EqualSets, i: usize, j: usize) void {
+        const ri = e.find(i);
+        const rj = e.find(j);
+        if (ri != rj) e.parent.items[rj] = ri;
+    }
+
+    /// A set's member of one size or angle with the rest.
+    fn ofSet(c: skl.Constraint, s: *const skl.Sketch) ?Member {
+        if (c.kind != .member) return null;
+        const m = c.kind.member;
+        return switch (m.who) {
+            .geom => |g| if (m.rel != .equal or g >= s.geometry.items.len) null else .{ .kind = if (s.geometry.items[g].kind == .segment) .len else .radius, .a = g },
+            .angle => |w| .{ .kind = .angle, .a = w.a, .b = w.b },
+            .span => null,
+        };
+    }
+
     pub fn build(e: *EqualSets, ar: std.mem.Allocator, s: *const skl.Sketch) void {
         for (s.constraints.items, 0..) |c, ci| {
             if (skConstraintTucked(s, @intCast(ci))) continue;
@@ -89,9 +106,18 @@ pub const EqualSets = struct {
             const i = e.add(ar, pr[0]);
             const j = e.add(ar, pr[1]);
             if (i >= e.parent.items.len or j >= e.parent.items.len) continue;
-            const ri = e.find(i);
-            const rj = e.find(j);
-            if (ri != rj) e.parent.items[rj] = ri;
+            e.join(i, j);
+        }
+        // Sets proper: each member with the first of its set.
+        for (s.constraints.items, 0..) |c, ci| {
+            const m = ofSet(c, s) orelse continue;
+            if (skConstraintTucked(s, @intCast(ci))) continue;
+            const i = e.add(ar, m);
+            for (s.constraints.items[0..ci]) |o| if (o.kind == .member and o.kind.member.set == c.kind.member.set) {
+                const j = e.add(ar, ofSet(o, s) orelse continue);
+                if (i < e.parent.items.len and j < e.parent.items.len) e.join(j, i);
+                break;
+            };
         }
         e.set_of = ar.alloc(usize, e.members.items.len) catch return;
         var roots: std.ArrayList(usize) = .empty;
@@ -256,6 +282,12 @@ pub fn skConstraintText(buf: []u8, c: skl.Constraint) []const u8 {
         .direction => "Direction",
         .equal_distance => "Equal distance",
         .equal_angle => "Equal angles",
+        .member => |m| switch (m.rel) {
+            .parallel => if (m.leads) "Parallel, leader" else "Parallel",
+            .equal => if (m.leads) "Equal, leader" else "Equal",
+            .angle => if (m.leads) "Equal angles, leader" else "Equal angles",
+            .perpendicular => if (m.leads) "Perpendicular, leader" else "Perpendicular",
+        },
         .path_length => |pl| if (pl.per_part) "Path part length" else "Path length",
         .joint_angle => |j| if (j.value == 0) "Smooth joint" else "Joint angle",
     };

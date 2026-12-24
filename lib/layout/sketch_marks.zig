@@ -314,8 +314,9 @@ pub fn clamp(ms: cdim.Measure, raw: cdim.Placement, reached: cdim.Placement) cdi
 /// Whether a constraint is drawn as a sigil of its own (the GUI's `sigils.zig`): a
 /// mark showing a binding (horizontal, vertical, tangent, parallel …),
 /// movable, joined to its natural point of contact by a thin line. Not a
-/// dimension, a coincidence (a ring on its point) or an equal one (its
-/// set's members marked).
+/// dimension, a coincidence (a ring on its point) or an equal one of two
+/// (its set's members marked). A set's member has its own, where it is
+/// (Mnemopyx, 2026-12-24).
 pub fn isSigil(c: skl.Constraint) bool {
     return switch (c.kind) {
         .coincident, .equal, .equal_angle => false,
@@ -407,7 +408,16 @@ pub fn contact(s: *const skl.Sketch, c: skl.Constraint) ?geom.Point {
         .point_on => |po| s.point(po.p) catch null,
         .fixed => |f| s.point(f.p) catch null,
         .angle => |a| curveMid(s, a.b),
-        inline .parallel, .perpendicular, .tangent, .equal => |a| curveMid(s, a.b),
+        // On the second of the two; the first, where that is an axis.
+        inline .parallel, .perpendicular, .tangent, .equal => |a| curveMid(s, if (a.b < s.geometry.items.len and s.geometry.items[a.b].reference) a.a else a.b),
+        .member => |m| switch (m.who) {
+            .geom => |g| curveMid(s, g),
+            .angle => |w| cornerAnchor(s, w.a, w.b),
+            .span => |sp| switch (sp) {
+                .points, .x, .y => |ps| between(s, ps[0], ps[1]),
+                .to_line => |t| s.point(t.p) catch null,
+            },
+        },
         // Within the corner of its second angle.
         .equal_angle => |e| cornerAnchor(s, e.c, e.d),
         .symmetric => |sy| between(s, sy.p, sy.q),
