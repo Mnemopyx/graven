@@ -243,3 +243,7 @@ fn native(comptime i: castle.Import) type {
         }
     };
 }
+
+test {
+    _ = @import("wamr_test.zig");
+}

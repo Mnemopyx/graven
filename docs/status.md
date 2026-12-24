@@ -301,7 +301,15 @@ The owner asked for Linux builds against glibc 2.28 and for all of OCCT that pul
 
 ## AssemblyScript's syntax in Zig (2026-12-22)
 
-`lib/assemblyscript/`: asc 0.28.21's parser ported, on a lexer that returns whole tokens. It gives a lossless syntax tree (for a language server), reads a file, a statement or an expression, and takes lines as they come, saying when a statement is complete (for a REPL). Same trees and problems as asc on 468 real files; details and differences in its README. Nothing uses it yet: not built are the conversion to the compiler's AST (designed separately), the language server and the REPL.
+`lib/assemblyscript/`: asc 0.28.21's parser ported, on a lexer that returns whole tokens. It gives a lossless syntax tree (for a language server), reads a file, a statement or an expression, and takes lines as they come, saying when a statement is complete (for a REPL). Same trees and problems as asc on 468 real files; details and differences in its README. Castle compiles from it (below); not built are the language server and the REPL.
+
+## AssemblyScript to Wasm (2026-12-24)
+
+Mnemopyx: "Let's start on the converter from public AST to compiler AST"; "We'll start simply. AS text is the source interface. Wasm is the target. Graven formula implementation is internal to Graven." So there is no typed tree between: the parser's tree is converted straight to Castle's Wasm-shaped one, as asc does, and formulas are left as they are.
+
+- **Built:** `castle.compile(gpa, source)`, for functions on numbers. What it takes, and where it differs from asc: `lib/castle/README.md`.
+- **Checked:** `zig build castle-asc` against asc 0.28.21, about 1,500 random programs and 120 written ones; five of asc's mistakes in small integers and `switch` are not repeated. The library's tests run modules in WAMR.
+- **Not built:** the rest of the language (classes, strings, arrays, imports, generics, asc's library, `**`, `%` of floats). Nothing in Graven uses it yet; extensions still build with asc.
 
 ## Castle, stages 1 to 3: sheets' formulas and sketches' expressions as Wasm (2026-12-23)
 
