@@ -600,7 +600,7 @@ fn keepOrMeasure(key: u64, id: layout.model.ObjectId) void {
     defer doc.state.gpa.free(issues);
     for (issues) |i| if (i.constraint == id and (i.kind == .conflict or i.kind == .inverted)) {
         _ = app.actM(key, .setConstraintDriving, .{ id, false, 0.0, 1.0 }) catch return;
-        app.tell("That contradicts the constraints already there: kept as a reference dimension (in parentheses). ");
+        app.tell("That contradicts the constraints already there: kept as an informational dimension (in parentheses). ");
         return;
     };
 }

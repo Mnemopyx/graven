@@ -102,10 +102,11 @@ pub const Maker = struct {
     /// has it lie, if that was accepted.
     pub fn lie(m: *Maker, g: skl.GeomId, from: tools.Answer, c: tools.Answer) Error!void {
         if (!c.kept.lie) return;
+        if (c.lie) |l| if (l == .parallel) return m.alike(.parallel, l.parallel, g);
         _ = try m.do(.{ .constrain = .{ .kind = switch (c.lie orelse return) {
             .across => .{ .horizontal = .{ .geom = g } },
             .upright => .{ .vertical = .{ .geom = g } },
-            .parallel => |h| .{ .parallel = .{ .a = h, .b = g } },
+            .parallel => unreachable,
             .square => |h| .{ .perpendicular = .{ .a = h, .b = g } },
             // Held on the curve where it touches, square to its radius
             // there (a tangency would have a double root).
@@ -119,7 +120,13 @@ pub const Maker = struct {
     /// was accepted.
     pub fn like(m: *Maker, g: skl.GeomId, c: tools.Answer) Error!void {
         if (!c.kept.like) return;
-        _ = try m.do(.{ .constrain = .{ .kind = .{ .equal = .{ .a = c.like orelse return, .b = g } } } });
+        return m.alike(.equal, c.like orelse return, g);
+    }
+
+    /// `g` put in the set of what is `rel` with `h`.
+    fn alike(m: *Maker, rel: skl.sets.Relation, h: skl.GeomId, g: skl.GeomId) Error!void {
+        const whos = try m.a.dupe(skl.sets.Who, &.{ .{ .geom = h }, .{ .geom = g } });
+        _ = try m.do(.{ .relate = .{ .rel = rel, .whos = whos } });
     }
 
     /// Nothing is made, for this reason; the tool goes on waiting for the

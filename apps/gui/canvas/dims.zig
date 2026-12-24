@@ -105,7 +105,7 @@ pub fn dimGeom(c: layout.model.Constraint) ?DimGeom {
 }
 
 /// A dimension's value as drawn, in the document's units.
-/// A reference dimension's in parentheses: what the geometry measures.
+/// An informational dimension's in parentheses: what the geometry measures.
 pub fn dimText(buf: []u8, c: layout.model.Constraint) []const u8 {
     const v = @round(constrain.shownValue(&doc.state.model, c) * app.docUnits().perMm() * 100) / 100;
     return (if (c.driving) std.fmt.bufPrint(buf, "{d}", .{v}) else std.fmt.bufPrint(buf, "({d})", .{v})) catch "";
@@ -189,7 +189,7 @@ pub fn pickedConstraintProperties() bool {
             dvui.labelNoFmt(@src(), dimText(&vb, c), .{}, .{ .gravity_y = 0.5, .id_extra = 9583 });
         }
     }
-    app.propText("Kind", "{s}", .{if (c.driving) "Driving: it sets where things are" else "Reference: it reports, and moves nothing"}, 9584);
+    app.propText("Kind", "{s}", .{if (c.driving) "Constraining: it sets where things are" else "Informational: it shows what is there, and moves nothing"}, 9584);
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
         defer row.deinit();
@@ -287,12 +287,12 @@ pub fn toggleDriving(id: layout.model.ObjectId) void {
     const c = constraintById(id) orelse return;
     if (c.driving) {
         _ = app.act(.setConstraintDriving, .{ id, false, 0.0, 1.0 }) catch {};
-        app.tell("A reference dimension now: it follows what it measures. ");
+        app.tell("Informational now: it follows what it measures. ");
         return;
     }
     const measured = constrain.measure(&doc.state.model, c) orelse return;
     _ = app.act(.setConstraintDriving, .{ id, true, @abs(measured), @as(f64, if (measured < 0) -1 else 1) }) catch {};
-    app.tell("Driving now: it holds what it measured. ");
+    app.tell("Constraining now: it holds what it measured. ");
 }
 
 /// A constraint's value as typed: never negative (its side stays as it
@@ -316,8 +316,8 @@ pub fn drawConstraintsLayer(area: dvui.Rect.Physical, space: usize) void {
         const off = constrain.frameOffset(m, parent);
         const hot = (doc.picked_constraint != null and doc.picked_constraint.? == c.id) or (if (canvas_select.engageTarget()) |h| canvas_select.isDimKind(h.kind) and h.id == c.id else false) or canvas_run.holdsDimension(c.id);
         const lit = if (canvas_select.constraintIssue(c.id) != null) app.colors.overflow else if (hot) app.colors.select else app.colors.guide;
-        // A reference dimension: quieter, it only reports.
-        const colour = if (c.driving or hot) lit else lit.opacity(0.6);
+        // An informational dimension: grey, it only shows what is there.
+        const colour = if (c.driving or hot or canvas_select.constraintIssue(c.id) != null) lit else app.colors.ink.opacity(0.5);
         const ink: dvui.ColorOrGradient = .{ .color = colour };
         const v = c.a.feature.vertical();
         _ = off;

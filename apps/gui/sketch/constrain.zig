@@ -173,6 +173,14 @@ fn skParts() SkSelParts {
         },
         .constraint, .wire => {},
     };
+    // A curve's own points chosen with it (boxed) add nothing to it.
+    var n: usize = 0;
+    for (out.points[0..out.np]) |r| {
+        if (std.mem.indexOfScalar(skl.GeomId, out.curves[0..out.nc], r.geom) != null) continue;
+        out.points[n] = r;
+        n += 1;
+    }
+    out.np = n;
     return out;
 }
 
@@ -389,9 +397,27 @@ fn skMakes(s: *const skl.Sketch, kind: SkKind, p: SkSelParts, out: []skl.Constra
                 n += 1;
             }
         },
-        .perpendicular => if (p.np == 0 and p.nc == 2 and skIsStraight(s, p.curves[0]) and skIsStraight(s, p.curves[1])) {
-            out[0] = .{ .kind = .{ .perpendicular = .{ .a = p.curves[0], .b = p.curves[1] } } };
-            n = 1;
+        // Two lines; of more, the one squarest to the rest with each of them.
+        .perpendicular => if (p.np == 0 and p.nc >= 2) {
+            var lead: usize = 0;
+            var least = std.math.inf(f64);
+            for (p.curves[0..p.nc]) |g| if (!skIsStraight(s, g)) return 0;
+            if (p.nc > 2) for (p.curves[0..p.nc], 0..) |g, i| {
+                const u = (marks.lineOf(s, s.geometry.items[g]) orelse return 0).d;
+                var off: f64 = 0;
+                for (p.curves[0..p.nc], 0..) |h, j| if (i != j) {
+                    const v = (marks.lineOf(s, s.geometry.items[h]) orelse return 0).d;
+                    off += @abs(u.x * v.x + u.y * v.y) / @max(std.math.hypot(u.x, u.y) * std.math.hypot(v.x, v.y), 1e-12);
+                };
+                if (off < least - 1e-9) {
+                    least = off;
+                    lead = i;
+                }
+            };
+            for (p.curves[0..p.nc], 0..) |g, i| if (i != lead) {
+                out[n] = .{ .kind = .{ .perpendicular = .{ .a = p.curves[lead], .b = g } } };
+                n += 1;
+            };
         },
         // Two curves whose ends meet: a smooth joint, the path going on
         // along one tangent there (the owner, 2026-12-01).
@@ -418,6 +444,14 @@ fn skMakes(s: *const skl.Sketch, kind: SkKind, p: SkSelParts, out: []skl.Constra
                 out[n] = .{ .kind = .{ .equal = .{ .a = p.curves[0], .b = g } } };
                 n += 1;
             }
+        } else if (p.nc == 0 and p.np >= 2) {
+            // Corners: their angles.
+            const head = (skCorner(s, p.points[0]) orelse return 0).angle;
+            for (p.points[1..p.np]) |q| {
+                const w = (skCorner(s, q) orelse return 0).angle;
+                out[n] = .{ .kind = .{ .equal_angle = .{ .a = head.a, .b = head.b, .c = w.a, .d = w.b } } };
+                n += 1;
+            }
         },
         // Two points about a straight geometry, or about a third point.
         .symmetric => {
@@ -439,6 +473,10 @@ fn skMakes(s: *const skl.Sketch, kind: SkKind, p: SkSelParts, out: []skl.Constra
 pub const SkFit = struct {
     make: []const skl.Constraint,
     held: []const skl.ConstraintId,
+    /// Things held alike: one set is made of them (`skl.sets`).
+    alike: ?Alike = null,
+
+    pub const Alike = struct { rel: skl.sets.Relation, whos: []const skl.sets.Who, leader: ?u32 = null };
 
     /// All of it holds: its button is lit, and takes it off.
     pub fn on(f: SkFit) bool {
@@ -454,13 +492,53 @@ pub fn skFit(kind: SkKind) ?SkFit {
     const a = dvui.currentWindow().arena();
     var make: std.ArrayList(skl.Constraint) = .empty;
     var held: std.ArrayList(skl.ConstraintId) = .empty;
-    const f = switch (kind) {
-        // Parallel to one parallel to another: held whichever pairs say so.
-        .coincident, .parallel, .equal => skFitTogether(a, s, want, &make, &held),
-        else => skFitEach(a, s, kind, want, &make, &held),
+    const alike = skAlike(a, want) catch return null;
+    const f = if (alike != null or kind == .coincident)
+        // Parallel to one parallel to another: held whichever say so.
+        skFitTogether(a, s, want, alike, &make, &held)
+    else
+        skFitEach(a, s, kind, want, &make, &held);
+    f catch return .{ .make = want, .held = &.{}, .alike = alike };
+    return .{ .make = make.items, .held = held.items, .alike = alike };
+}
+
+/// `want`, when it holds things alike, as one set: the first of the pairs
+/// and each one's second. Two lines square to each other are a pair; more,
+/// square to one of them, which leads.
+fn skAlike(a: std.mem.Allocator, want: []const skl.Constraint) !?SkFit.Alike {
+    const rel: skl.sets.Relation = switch (want[0].kind) {
+        .parallel => .parallel,
+        .equal => .equal,
+        .equal_angle => .angle,
+        .perpendicular => if (want.len < 2) return null else .perpendicular,
+        else => return null,
     };
-    f catch return .{ .make = want, .held = &.{} };
-    return .{ .make = make.items, .held = held.items };
+    const whos = try a.alloc(skl.sets.Who, want.len + 1);
+    whos[0] = skTwo(want[0]).?[0].who;
+    for (want, whos[1..]) |w, *x| x.* = skTwo(w).?[1].who;
+    return .{ .rel = rel, .whos = whos, .leader = if (rel.needsLeader()) 0 else null };
+}
+
+/// The corner at point `r`: the angle, within a half turn, between the two
+/// segments whose ends meet there. Null where there are not two.
+fn skCorner(s: *const skl.Sketch, r: skl.PointRef) ?skl.sets.Who {
+    const at = skPartPoint(s, r) orelse return null;
+    const tol = 1e-6;
+    var found: [2]struct { g: skl.GeomId, d: geom.Point } = undefined;
+    var n: usize = 0;
+    for (s.geometry.items, 0..) |g, gi| {
+        if (g.removed or g.kind != .segment) continue;
+        const p = sketch_pick.skVal(s, g.kind.segment.a);
+        const q = sketch_pick.skVal(s, g.kind.segment.b);
+        const far = if (sketch_pick.skDist(p, at) < tol) q else if (sketch_pick.skDist(q, at) < tol) p else continue;
+        if (n == found.len) return null;
+        found[n] = .{ .g = @intCast(gi), .d = .{ .x = far.x - at.x, .y = far.y - at.y } };
+        n += 1;
+    }
+    if (n < 2) return null;
+    const u = found[0];
+    const v = found[1];
+    return .{ .angle = if (u.d.x * v.d.y - u.d.y * v.d.x > 0) .{ .a = u.g, .b = v.g } else .{ .a = v.g, .b = u.g } };
 }
 
 fn skFitEach(a: std.mem.Allocator, s: *const skl.Sketch, kind: SkKind, want: []const skl.Constraint, make: *std.ArrayList(skl.Constraint), held: *std.ArrayList(skl.ConstraintId)) !void {
@@ -507,18 +585,23 @@ fn skSame(w: skl.Constraint, c: skl.Constraint) bool {
 }
 
 /// The two a constraint makes one of a kind (joined, parallel, equal); a
-/// curve as its geometry's own reference.
-fn skTwo(c: skl.Constraint) ?[2]skl.PointRef {
+/// curve or an angle as a set's member.
+fn skTwo(c: skl.Constraint) ?[2]SkThing {
     return switch (c.kind) {
-        .coincident => |x| x,
-        inline .parallel, .equal => |x| .{ .{ .geom = x.a, .role = .point }, .{ .geom = x.b, .role = .point } },
+        .coincident => |x| .{ .{ .point = x[0] }, .{ .point = x[1] } },
+        inline .parallel, .equal, .perpendicular => |x| .{ .{ .who = .{ .geom = x.a } }, .{ .who = .{ .geom = x.b } } },
+        .equal_angle => |x| .{ .{ .who = .{ .angle = .{ .a = x.a, .b = x.b } } }, .{ .who = .{ .angle = .{ .a = x.c, .b = x.d } } } },
         else => null,
     };
 }
 
-fn skFitTogether(a: std.mem.Allocator, s: *const skl.Sketch, want: []const skl.Constraint, make: *std.ArrayList(skl.Constraint), held: *std.ArrayList(skl.ConstraintId)) !void {
+const SkThing = union(enum) { point: skl.PointRef, who: skl.sets.Who };
+
+fn skFitTogether(a: std.mem.Allocator, s: *const skl.Sketch, want: []const skl.Constraint, alike: ?SkFit.Alike, make: *std.ArrayList(skl.Constraint), held: *std.ArrayList(skl.ConstraintId)) !void {
     // Each of the selection, and which set it is in so far.
-    var at: std.AutoHashMapUnmanaged(skl.PointRef, usize) = .empty;
+    var at: std.AutoHashMapUnmanaged(SkThing, usize) = .empty;
+    // The first of the selection in each set there is.
+    var first: std.AutoHashMapUnmanaged(u32, usize) = .empty;
     const set = try a.alloc(usize, want.len + 1);
     for (set, 0..) |*x, i| x.* = i;
     try at.put(a, skTwo(want[0]).?[0], 0);
@@ -534,7 +617,19 @@ fn skFitTogether(a: std.mem.Allocator, s: *const skl.Sketch, want: []const skl.C
         }
     }.f;
     for (s.constraints.items, 0..) |c, ci| {
-        if (!c.driving or std.meta.activeTag(c.kind) != std.meta.activeTag(want[0].kind)) continue;
+        if (!c.driving) continue;
+        if (c.kind == .member) {
+            const m = c.kind.member;
+            if (alike == null or m.rel != alike.?.rel) continue;
+            const i = at.get(.{ .who = m.who }) orelse continue;
+            // Square to another leader is not square to this one.
+            if (m.rel.needsLeader() and m.leads != (i == 0)) continue;
+            const f = try first.getOrPutValue(a, m.set, i);
+            set[root(set, i)] = root(set, f.value_ptr.*);
+            try held.append(a, @intCast(ci));
+            continue;
+        }
+        if (std.meta.activeTag(c.kind) != std.meta.activeTag(want[0].kind)) continue;
         const two = skTwo(c).?;
         const i = at.get(two[0]) orelse continue;
         const j = at.get(two[1]) orelse continue;
@@ -572,6 +667,9 @@ pub fn skConstrain(kind: SkKind, area: dvui.Rect.Physical) void {
     if (skOffer(kind)) |w| if (sketch_run.accept(w)) return;
     // H or V on one segment toggles (its key or its ribbon button).
     if ((kind == .horizontal or kind == .vertical) and @import("place.zig").skToggleLevel(kind == .vertical)) return;
+    // L with only dimensions chosen: locked or unlocked (Mnemopyx,
+    // 2026-12-24); with geometry, a horizontal distance as before.
+    if ((kind == .distance_x or kind == .fixed) and skToggleLock()) return;
     // O with only sigils and dimensions chosen: back to their default places (Mnemopyx
     // 2026-12-22); with geometry chosen, On object as before.
     if (kind == .point_on and sketch_annotate.skRestoreSigils()) return;
@@ -594,13 +692,12 @@ pub fn skConstrain(kind: SkKind, area: dvui.Rect.Physical) void {
         else => false,
     };
     if (!sized) {
-        // Held already: taken off (Mnemopyx, 2026-12-22, of H and V), last
-        // first, so the indices hold. What is chosen stays so, for the next
-        // constraint on it.
+        // Held already: taken off (Mnemopyx, 2026-12-22, of H and V). What
+        // is chosen stays so, for the next constraint on it.
         if (fit.on()) {
-            const ids = dvui.currentWindow().arena().dupe(skl.ConstraintId, fit.held) catch return;
-            std.mem.sort(skl.ConstraintId, ids, {}, std.sort.desc(skl.ConstraintId));
-            for (ids) |c| _ = sketch_session.skEdit(.{ .unconstrain = c });
+            _ = sketch_session.skEdit(.{ .unconstrain_all = fit.held });
+        } else if (fit.alike) |x| {
+            _ = sketch_session.skEdit(.{ .relate = .{ .rel = x.rel, .whos = x.whos, .leader = x.leader } });
         } else for (fit.make) |c| {
             if (c.kind == .joint_angle) skJointHandleFirst(c.kind.joint_angle);
             _ = sketch_session.skEdit(.{ .constrain = c });
@@ -610,22 +707,126 @@ pub fn skConstrain(kind: SkKind, area: dvui.Rect.Physical) void {
     // A dimension: the one it has already opens, no second one is added
     // (Mnemopyx 2026-12-22).
     var last: ?u32 = null;
+    var decided: ?Decided = null;
     for (fit.make) |c| {
         if (c.kind == .joint_angle) skJointHandleFirst(c.kind.joint_angle);
-        last = sketch_session.skEdit(.{ .constrain = c }) orelse last;
+        var k = c;
+        // One whose size is decided already is informational: it could only
+        // repeat what holds, or fight it (Mnemopyx, 2026-12-24).
+        const by = if (sketch_session.skItem()) |it| skDecided(it.sketch, c, null) else null;
+        k.driving = by == null;
+        last = sketch_session.skEdit(.{ .constrain = k }) orelse last;
+        if (last) |id| skPlaceNew(id);
+        decided = by orelse decided;
     }
     doc.sk_sel.clearRetainingCapacity();
-    if (last) |id| skTurnClearOfOthers(id);
-    if (last orelse if (fit.held.len > 0) fit.held[fit.held.len - 1] else null) |id| skOpenDim(id, area);
+    if (last == null and fit.held.len > 0) {
+        // An informational one there already: made constraining, if it can be.
+        const id = fit.held[fit.held.len - 1];
+        const it = sketch_session.skItem() orelse return;
+        if (!it.sketch.constraints.items[id].driving and !skSetConstraining(id, true)) {
+            doc.sk_sel.append(doc.state.gpa, .{ .constraint = id }) catch {};
+            return;
+        }
+        last = id;
+    }
+    if (decided) |by| {
+        if (last) |id| doc.sk_sel.append(doc.state.gpa, .{ .constraint = id }) catch {};
+        sketch_session.tellKept(by.why());
+        return;
+    }
+    if (last) |id| skOpenDim(id, area);
 }
 
-/// The driving dimension the sketch already has of what `c` would measure.
-/// `either_round`: a radius stands for a diameter (D takes either).
+/// The dimensions chosen, when nothing else is.
+pub fn skDimensionsChosen(s: *const skl.Sketch) []const skl.ConstraintId {
+    const out = dvui.currentWindow().arena().alloc(skl.ConstraintId, doc.sk_sel.items.len) catch return &.{};
+    for (doc.sk_sel.items, out) |p, *o| {
+        if (p != .constraint or p.constraint >= s.constraints.items.len or !s.constraints.items[p.constraint].isDimension()) return &.{};
+        o.* = p.constraint;
+    }
+    return out;
+}
+
+pub fn skAllLocked(s: *const skl.Sketch, dims: []const skl.ConstraintId) bool {
+    for (dims) |c| if (!s.constraints.items[c].driving) return false;
+    return true;
+}
+
+/// The dimensions chosen locked (constraining), or, all of them being so,
+/// unlocked (informational). False when it is not dimensions that are chosen.
+pub fn skToggleLock() bool {
+    const it = sketch_session.skItem() orelse return false;
+    const dims = skDimensionsChosen(it.sketch);
+    if (dims.len == 0) return false;
+    const on = !skAllLocked(it.sketch, dims);
+    const was = sketch_session.sk_edit_merge;
+    sketch_session.sk_edit_merge = app.mergeKey(.{ "lock", platform.monotonicNs() });
+    defer sketch_session.sk_edit_merge = was;
+    for (dims) |c| if (!skSetConstraining(c, on)) break;
+    return true;
+}
+
+/// What decides a dimension's size before it does.
+const Decided = enum {
+    leader,
+    rest,
+
+    fn why(d: Decided) []const u8 {
+        return switch (d) {
+            .leader => "Informational: it follows its leader. To set the size, dimension the leader or make this one the leader. ",
+            .rest => "Informational: the other constraints already decide this size. ",
+        };
+    }
+};
+
+/// Whether the size dimension `c` measures is decided without it: `id` is
+/// the constraint it is already, if it is one.
+fn skDecided(s: *const skl.Sketch, c: skl.Constraint, id: ?skl.ConstraintId) ?Decided {
+    if (skl.sets.followed(s, c)) return .leader;
+    const gpa = doc.state.gpa;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // With it nothing is held that was not before.
+    var t = s.clone(a) catch return null;
+    const mine = id orelse t.addConstraint(a, c) catch return null;
+    t.setDriving(mine, false) catch return null;
+    const without = t.analyse(gpa, a) catch return null;
+    t.setDriving(mine, true) catch return null;
+    const with = t.analyse(gpa, a) catch return null;
+    return if (with.dof >= without.dof) .rest else null;
+}
+
+/// Dimension `id` made constraining (it holds the size it shows) or
+/// informational. False when it can't be: its size is decided already, and
+/// what decides it is said.
+pub fn skSetConstraining(id: skl.ConstraintId, on: bool) bool {
+    const it = sketch_session.skItem() orelse return false;
+    const s = it.sketch;
+    if (id >= s.constraints.items.len) return false;
+    const c = s.constraints.items[id];
+    if (!c.isDimension()) return false;
+    if (c.driving == on) return true;
+    if (on) if (skDecided(s, c, id)) |by| {
+        sketch_session.tellKept(by.why());
+        return false;
+    };
+    return sketch_session.skEdit(.{ .reference = .{ .c = id, .on = !on } }) != null;
+}
+
+/// The dimension the sketch already has of what `c` would measure: a
+/// constraining one before an informational one.
 fn skDimAlready(c: skl.Constraint, either_round: bool) ?skl.ConstraintId {
+    return skDimOf(c, either_round, true) orelse skDimOf(c, either_round, false);
+}
+
+/// `either_round`: a radius stands for a diameter (D takes either).
+fn skDimOf(c: skl.Constraint, either_round: bool, constraining: bool) ?skl.ConstraintId {
     const it = sketch_session.skItem() orelse return null;
     const eq = std.meta.eql;
     for (it.sketch.constraints.items, 0..) |o, ci| {
-        if (!o.driving) continue;
+        if (o.driving != constraining) continue;
         const same = switch (c.kind) {
             inline .distance, .distance_x, .distance_y => |d, tag| if (o.kind == tag) blk: {
                 const x = @field(o.kind, @tagName(tag));
@@ -662,13 +863,23 @@ pub fn skDistanceOrPathLength(area: dvui.Rect.Physical) void {
     sketch_paths.skHoldWireLength(w, false);
 }
 
-/// A new radius or diameter on a curve that has one already: turned a
+/// Where a new dimension first stands: a length outside the shape it is
+/// on; a radius or diameter on a curve that has one already turned a
 /// quarter turn from it, so the two do not lie on one another.
-fn skTurnClearOfOthers(id: skl.ConstraintId) void {
+fn skPlaceNew(id: skl.ConstraintId) void {
     const it = sketch_session.skItem() orelse return;
     const s = it.sketch;
     if (id >= s.constraints.items.len) return;
     const c = s.constraints.items[id];
+    if (marks.measure(s, c)) |ms| {
+        if (c.kind == .line_distance) return;
+        const off = sketch_annotate.skStandOff();
+        if (!inward(s, ms, off)) return;
+        var pl = c.place;
+        pl.offset = -off;
+        _ = sketch_session.skEdit(.{ .place = .{ .c = id, .place = pl } });
+        return;
+    }
     const m = marks.round(s, c) orelse return;
     const g = switch (c.kind) {
         inline .radius, .diameter => |r| r.g,
@@ -690,6 +901,45 @@ fn skTurnClearOfOthers(id: skl.ConstraintId) void {
     _ = sketch_session.skEdit(.{ .place = .{ .c = id, .place = pl } });
 }
 
+/// Whether `off` mm along its normal from what `ms` measures is into the
+/// shape: in a closed area where the other side is not; where neither or
+/// both are, towards the middle of the drawing.
+fn inward(s: *const skl.Sketch, ms: cdim.Measure, off: f64) bool {
+    const n = ms.normal;
+    const mid = marks.mid(ms.p0, ms.p1);
+    const ar = dvui.currentWindow().arena();
+    const areas = skl.pieces.closedAreas(s, ar, skl.enclosed.curves(s, ar) catch return false) catch return false;
+    const at = struct {
+        fn f(loops: []const []const geom.Point, p: geom.Point) bool {
+            for (loops) |l| {
+                var in = false;
+                for (l, 0..) |a, i| {
+                    const b = l[(i + 1) % l.len];
+                    if ((a.y > p.y) != (b.y > p.y) and p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x)) in = !in;
+                }
+                if (in) return true;
+            }
+            return false;
+        }
+    }.f;
+    // Just off the line, not as far as the value: a thin shape is one too.
+    const d = off / 6;
+    const to = at(areas, .{ .x = mid.x + n.x * d, .y = mid.y + n.y * d });
+    const from = at(areas, .{ .x = mid.x - n.x * d, .y = mid.y - n.y * d });
+    if (to != from) return to;
+    var lo: geom.Point = .{ .x = std.math.inf(f64), .y = std.math.inf(f64) };
+    var hi: geom.Point = .{ .x = -std.math.inf(f64), .y = -std.math.inf(f64) };
+    for (s.geometry.items) |g| {
+        if (g.removed or g.reference or g.construction or g.kind != .segment) continue;
+        for ([2]geom.Point{ sketch_pick.skVal(s, g.kind.segment.a), sketch_pick.skVal(s, g.kind.segment.b) }) |p| {
+            lo = .{ .x = @min(lo.x, p.x), .y = @min(lo.y, p.y) };
+            hi = .{ .x = @max(hi.x, p.x), .y = @max(hi.y, p.y) };
+        }
+    }
+    if (lo.x > hi.x) return false;
+    return ((lo.x + hi.x) / 2 - mid.x) * n.x + ((lo.y + hi.y) / 2 - mid.y) * n.y > off / 6;
+}
+
 /// A dimension's value being entered, by the dimension: Enter sets it,
 /// Esc leaves it as it is.
 pub fn skDimEntry(area: dvui.Rect.Physical) void {
@@ -703,7 +953,7 @@ pub fn skDimEntry(area: dvui.Rect.Physical) void {
     const ns = dvui.windowNaturalScale();
     // A plain widget in the canvas, by the dimension: in the main window,
     // so it takes the keyboard as the expression line does.
-    var holder = dvui.box(@src(), .{}, .{ .rect = .{ .x = (d.at.x - area.x) / ns + 8, .y = (d.at.y - area.y) / ns - 42, .w = 150, .h = 40 }, .background = true, .border = .all(1), .corners = .all(4), .padding = .all(2), .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) } });
+    var holder = dvui.box(@src(), .{}, .{ .rect = .{ .x = (d.at.x - area.x) / ns + 8, .y = (d.at.y - area.y) / ns - 62, .w = 150, .h = 40 }, .background = true, .border = .all(1), .corners = .all(4), .padding = .all(2), .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) } });
     defer holder.deinit();
     // Enter and Esc, taken before the entry sees them (it would keep
     // Enter for itself).
@@ -737,6 +987,11 @@ pub fn skDimEntry(area: dvui.Rect.Physical) void {
             dvui.focusWidget(te.data().id, null, null);
             dvui.refresh(null, @src(), null);
         }
+    }
+    // A size given to an informational dimension is one for it to hold.
+    if (enter and !c.driving and !skSetConstraining(d.c, true)) {
+        enter = false;
+        close = true;
     }
     if (enter) {
         const text = std.mem.trim(u8, te.textGet(), " ");

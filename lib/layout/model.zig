@@ -2766,6 +2766,14 @@ pub const SketchEdit = union(enum) {
     remove: sketch_.GeomId,
     constrain: sketch_.Constraint,
     unconstrain: sketch_.ConstraintId,
+    /// Several at once, by the indices they have before.
+    unconstrain_all: []const sketch_.ConstraintId,
+    /// Things held alike, in one set (`sketch_.sets.relate`): parallel, of
+    /// one size, of one angle; or to one of them, `whos[leader]`, which the
+    /// others never drive (Mnemopyx, 2026-12-24).
+    relate: struct { rel: sketch_.sets.Relation, whos: []const sketch_.sets.Who, leader: ?u32 = null },
+    /// A set's member made its leader, or its set left with none.
+    lead: struct { c: sketch_.ConstraintId, on: bool },
     value: struct { c: sketch_.ConstraintId, value: f64 },
     /// A point moved towards `to` as far as its constraints let it.
     drag: struct { p: sketch_.PointRef, to: geom.Point },
@@ -13694,6 +13702,9 @@ pub const Model = struct {
                 out = try sk.addConstraint(al, k);
             },
             .unconstrain => |c| try sk.removeConstraint(c),
+            .unconstrain_all => |cs| try sk.removeConstraints(cs),
+            .relate => |e| try sketch_.sets.relate(sk, al, e.rel, e.whos, e.leader),
+            .lead => |e| try sketch_.sets.lead(sk, e.c, e.on),
             .value => |e| try sk.setValue(e.c, e.value),
             .reference => |e| try sk.setDriving(e.c, !e.on),
             .place => |e| try sk.setPlace(e.c, e.place),
@@ -20623,6 +20634,10 @@ fn sealedEdit(sk: *const sketch_.Sketch, edit: SketchEdit) Model.Error!void {
         .physical_when => |e| c_.sealedGeometry(sk, e.g),
         .constrain => |c| c_.sealsConstraint(sk, c),
         .unconstrain => |c| c_.sealedConstraint(sk, c),
+        .unconstrain_all => |cs| for (cs) |c| {
+            if (c_.sealedConstraint(sk, c)) break true;
+        } else false,
+        .lead => |e| c_.sealedConstraint(sk, e.c),
         .value => |e| c_.sealedConstraint(sk, e.c),
         .expr => |e| c_.sealedConstraint(sk, e.c),
         .reference => |e| c_.sealedConstraint(sk, e.c),

@@ -403,6 +403,7 @@ fn drawGeometryLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an: ?
     // Parallels their originals turn too tightly for: in red.
     skDrawTight(area, it, px);
     const tight = skl.offset.tight(s, dvui.currentWindow().arena()) catch &.{};
+    const alike = heldAlike(s);
     // Points chosen, drawn over the rest (others may be where they are).
     var chosen: std.ArrayList(geom.Point) = .empty;
     for (s.geometry.items, 0..) |g, gi| {
@@ -418,6 +419,8 @@ fn drawGeometryLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an: ?
         // still shows over it.
         if (g.construction) colour = if (isFree(an, id)) app.colors.construction else ribbon_pane.mix(app.colors.construction, app.colors.ink, 0.35);
         if (conflicted(an, s, id) or (gi < tight.len and tight[gi])) colour = app.colors.overflow;
+        // What a set's mark pointed at or chosen holds alike.
+        if (std.mem.indexOfScalar(skl.GeomId, alike, id) != null) skDrawGeometry(area, it, g, app.colors.select.opacity(0.16), 8 * px, false);
         // The selection: its colour, and a halo (free curves are blue too).
         if (sketch_select.skSelected(.{ .curve = id })) {
             colour = app.colors.select;
@@ -479,8 +482,9 @@ fn drawConstraintLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an:
         // coincidence a ring. The rest are sigils (`sigils.zig`).
         var tb: [64]u8 = undefined;
         const dragged = sketch_run.holdsMark(@intCast(ci));
-        // A reference dimension in parentheses, fainter.
-        if (!c.driving and !hover and c.isDimension()) colour = colour.opacity(0.55);
+        // An informational dimension in parentheses, in a neutral grey: it
+        // holds nothing (Mnemopyx, 2026-12-24).
+        if (!c.driving and !hover and c.isDimension() and !sketch_select.skSelected(.{ .constraint = @intCast(ci) })) colour = app.colors.ink.opacity(0.5);
         switch (c.kind) {
             // Wider round a chosen point, which shows inside it.
             .coincident => |pq| {
@@ -496,6 +500,29 @@ fn drawConstraintLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an:
             else => {},
         }
     }
+}
+
+/// The curves of the sets whose marks are pointed at or chosen, for the
+/// frame.
+fn heldAlike(s: *const skl.Sketch) []const skl.GeomId {
+    var out: std.ArrayList(skl.GeomId) = .empty;
+    const a = dvui.currentWindow().arena();
+    for (doc.sk_sel.items) |p| out.appendSlice(a, alikeWith(s, a, p)) catch {};
+    if (doc.sk_lock == null and !canvas_tracks.actionRunning()) if (sketch_pick.skTarget()) |t| out.appendSlice(a, alikeWith(s, a, t.pick)) catch {};
+    return out.items;
+}
+
+/// The curves of the set `p` is a member's mark of.
+pub fn alikeWith(s: *const skl.Sketch, a: std.mem.Allocator, p: sketch_pick.SkPick) []const skl.GeomId {
+    const cons = s.constraints.items;
+    if (p != .constraint or p.constraint >= cons.len or cons[p.constraint].kind != .member) return &.{};
+    var out: std.ArrayList(skl.GeomId) = .empty;
+    for (cons, 0..) |c, i| if (skl.sets.together(cons, p.constraint, @intCast(i))) switch (c.kind.member.who) {
+        .geom => |g| out.append(a, g) catch break,
+        .angle => |w| out.appendSlice(a, &.{ w.a, w.b }) catch break,
+        .span => {},
+    };
+    return out.items;
 }
 
 /// The pointer's point of interest.

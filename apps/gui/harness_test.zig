@@ -3435,15 +3435,46 @@ test "sketch tools of the kit: of what is boxed only the lines kept, made parall
     try r.frames(2);
     try r.press("sketch.constrain.parallel");
     try r.frames(2);
-    try std.testing.expectEqual(none + 2, S.n());
+    // One set, a member for each line.
+    try std.testing.expectEqual(none + 3, S.n());
     try r.run("edit.undo");
     try std.testing.expectEqual(none, S.n());
     try r.run("edit.redo");
-    try std.testing.expectEqual(none + 2, S.n());
+    try std.testing.expectEqual(none + 3, S.n());
     // Still selected: pressed again, it is taken off.
     try r.press("sketch.constrain.parallel");
     try r.frames(2);
     try std.testing.expectEqual(none, S.n());
+    // Of one length, the lowest leading: another of them dimensioned only
+    // informs; the leader's constrains, until it is unlocked.
+    try r.press("sketch.constrain.equal");
+    try r.frames(2);
+    try r.key(.escape, .none);
+    try r.clickAt(at(20, 11.5));
+    try r.frames(2);
+    try r.press("sketch.set.lead");
+    try r.frames(2);
+    try r.key(.escape, .none);
+    const cons = struct {
+        fn last() @TypeOf(api.model().sketches.items[0].sketch.constraints.getLast()) {
+            return api.model().sketches.items[0].sketch.constraints.getLast();
+        }
+    };
+    try r.drag(at(3, 27), at(60, 45));
+    try r.frames(2);
+    try r.key(.d, .none);
+    try r.frames(2);
+    try std.testing.expectEqual(none + 4, S.n());
+    try std.testing.expect(!cons.last().driving);
+    try r.press("sketch.dimension.lock");
+    try r.frames(2);
+    try std.testing.expect(!cons.last().driving);
+    try r.key(.escape, .none);
+    try r.drag(at(3, 3), at(60, 18));
+    try r.frames(2);
+    try r.key(.d, .none);
+    try r.frames(2);
+    try std.testing.expect(cons.last().driving);
 }
 
 test "Delete sketch: a new drawing's sketch removed with its own space, its tab closed" {

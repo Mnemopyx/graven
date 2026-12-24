@@ -470,9 +470,7 @@ pub fn skDeleteSelection() void {
             .wire => |w| _ = sketch_session.skEdit(.{ .unwire = w }),
         }
     }
-    // Constraints last first, so the indices hold.
-    std.mem.sort(skl.ConstraintId, cons.items, {}, std.sort.desc(skl.ConstraintId));
-    for (cons.items) |c| _ = sketch_session.skEdit(.{ .unconstrain = c });
+    if (cons.items.len > 0) _ = sketch_session.skEdit(.{ .unconstrain_all = cons.items });
     for (geos.items) |g| {
         if (g < it.sketch.geometry.items.len and !it.sketch.geometry.items[g].reference and !it.sketch.geometry.items[g].removed) _ = sketch_session.skEdit(.{ .remove = g });
     }

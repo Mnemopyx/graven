@@ -133,6 +133,7 @@ pub const GIcon = enum {
     con_vertical,
     con_on_object,
     con_locked,
+    con_unlocked,
     con_distance,
     con_distance_x,
     con_distance_y,

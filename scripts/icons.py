@@ -1379,6 +1379,8 @@ ICONS = {
     "con-horizontal": line(4, 12, 20, 12) + dot(4, 12) + dot(20, 12) + note(line(12, 4.5, 12, 8)),
     "con-vertical": line(12, 3.5, 12, 18.5) + dot(12, 3.5) + dot(12, 18.5) + note(line(4.5, 11, 8, 11)),
     "con-on-object": ring(12, 20, 13, math.pi * 1.15, math.pi * 1.85, 16) + dot(12, 7),
+    # A dimension that only informs: the shackle swung open, unfilled.
+    "con-unlocked": rect(6, 10, 12, 9, "paper", 1.0) + ring(6, 10, 4, math.pi * 1.08, 2 * math.pi, 12) + line(12, 13.5, 12, 15.5),
     "con-locked": rect(6, 10, 12, 9, "mark", 1.0) + ring(12, 10, 4, math.pi, 2 * math.pi, 12) + line(12, 13.5, 12, 15.5),
     "con-distance": dot(4, 16) + dot(20, 8) + dimension((4, 16), (20, 8), 3.5),
     "con-distance-x": dot(4, 16) + dot(20, 16) + note(line(4, 13.5, 4, 6) + line(20, 13.5, 20, 6) + arrow(12, 8, 4, 8, 2.2) + arrow(12, 8, 20, 8, 2.2)),

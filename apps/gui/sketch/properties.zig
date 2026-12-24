@@ -615,9 +615,9 @@ fn skConstraintList(it: sketch_session.SkPlace) void {
             dvui.labelNoFmt(@src(), vt, .{}, .{ .gravity_y = 0.5, .margin = .{ .x = 6 }, .color_text = if (flagged) |f| .{ .color = f } else null });
         }
         _ = dvui.spacer(@src(), .{ .expand = .horizontal });
-        // A dimension drives, or (in parentheses) only reports.
+        // A dimension constrains, or (in parentheses) only informs.
         if (c.isDimension()) {
-            app.keyButton(@src(), if (c.driving) "drive" else "ref", @intCast(ci), .{ .gravity_y = 0.5, .padding = .{ .x = 5, .w = 5, .y = 2, .h = 2 } });
+            app.keyIcon(@src(), "lock-dimension", icons.gravenAny(if (c.driving) .con_locked else .con_unlocked) orelse dvui.entypo.lock, @intCast(ci), .{ .id_extra = 8, .gravity_y = 0.5, .padding = .all(2), .min_size_content = .{ .w = 20, .h = 20 }, .label = .{ .text = if (c.driving) "Constraining" else "Informational" } });
         }
         app.keyIcon(@src(), "remove-constraint", dvui.entypo.cross, @intCast(ci), .{ .gravity_y = 0.5 });
     }
@@ -682,6 +682,12 @@ fn skConstraintIcon(c: skl.Constraint) icons.GIcon {
         .direction => .con_angle,
         .path_length => .con_distance,
         .joint_angle => |j| if (j.value == 0) .con_tangent else .con_angle,
+        .member => |m| switch (m.rel) {
+            .parallel => .con_parallel,
+            .equal => .con_equal,
+            .angle => .con_angle,
+            .perpendicular => .con_perpendicular,
+        },
     };
 }
 

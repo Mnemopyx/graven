@@ -36,11 +36,15 @@ const sketch_pick = @import("pick.zig");
 const sketch_select = @import("select.zig");
 const sketch_session = @import("session.zig");
 
+const skRing = @import("draw.zig").skRing;
+
 const Kind = std.meta.Tag(@FieldType(skl.Constraint, "kind"));
 const Stroke = []const [2]f32;
 
 /// A sigil's box, pixels: its strokes run from -1 to 1 in it, y up.
 const size: f32 = 12;
+/// A leader's ring's radius, pixels.
+const ring: f32 = 10;
 /// Between a point of contact and its row, and between two in a row,
 /// pixels.
 const stand_off: f32 = 6;
@@ -92,7 +96,20 @@ fn strokes(k: Kind) []const Stroke {
         .direction => &.{ &.{ .{ 1, -0.8 }, .{ -0.95, -0.8 }, .{ 0.7, 0.8 } }, &.{ .{ 0.05, 0.75 }, .{ 0.7, 0.8 }, .{ 0.7, 0.1 } } },
         // A support standing on the ground.
         .fixed => &.{ &.{ .{ 0, 0.9 }, .{ -0.7, -0.4 }, .{ 0.7, -0.4 }, .{ 0, 0.9 } }, &.{ .{ -0.6, -0.4 }, .{ -0.95, -0.95 } }, &.{ .{ 0.05, -0.4 }, .{ -0.3, -0.95 } }, &.{ .{ 0.7, -0.4 }, .{ 0.35, -0.95 } } },
-        .coincident, .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .angle, .path_length, .joint_angle => &.{},
+        .coincident, .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .angle, .path_length, .joint_angle, .member => &.{},
+    };
+}
+
+/// The kind a constraint is drawn as: a set's member as what it is held by.
+fn drawnAs(c: skl.Constraint) Kind {
+    return switch (c.kind) {
+        .member => |m| switch (m.rel) {
+            .parallel => .parallel,
+            .equal => .equal,
+            .angle => .equal_angle,
+            .perpendicular => .perpendicular,
+        },
+        else => c.kind,
     };
 }
 
@@ -115,7 +132,7 @@ fn order(k: Kind) u8 {
         .fixed => 12,
         .joint_angle, .angle => 13,
         .path_length => 14,
-        .coincident, .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter => 15,
+        .coincident, .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .member => 15,
     };
 }
 
@@ -127,6 +144,11 @@ pub const Sigil = struct {
     /// An equal set's member it marks: every equal constraint naming that
     /// lights it.
     member: ?sketch_annotate.EqualSets.Member = null,
+    /// It leads its set: ringed.
+    leads: bool = false,
+    /// Which of the sets alike in kind it is in, by as many ticks under
+    /// it (none where there is one such set).
+    ticks: u32 = 0,
     /// Its natural point of contact.
     contact: geom.Point,
     /// Its middle, and half its width and height (mm at the view's zoom).
@@ -288,6 +310,27 @@ fn crowdOf(ar: std.mem.Allocator, s: *const skl.Sketch, hidden: Tags, view: ?geo
     return k;
 }
 
+/// Which set constraint `c` is in, counted from 1 among those held the
+/// same way; 0 when it is the only one, or in none.
+fn ticksOf(s: *const skl.Sketch, c: skl.Constraint) u32 {
+    if (c.kind != .member) return 0;
+    const mine = c.kind.member;
+    var before: u32 = 0;
+    var others = false;
+    for (s.constraints.items, 0..) |o, i| {
+        if (o.kind != .member) continue;
+        const m = o.kind.member;
+        if (m.rel != mine.rel or m.set == mine.set) continue;
+        others = true;
+        if (m.set > mine.set) continue;
+        // Each set once, at its first member.
+        for (s.constraints.items[0..i]) |p| {
+            if (p.kind == .member and p.kind.member.set == m.set) break;
+        } else before += 1;
+    }
+    return if (others) before + 1 else 0;
+}
+
 /// Every sigil and set's note shown, where it stands, from `ar`.
 pub fn collect(ar: std.mem.Allocator, s: *const skl.Sketch, hidden: Tags) Marks {
     const mm = dvui.windowNaturalScale() / @max(doc.state.view.ppm, 1e-6);
@@ -306,11 +349,14 @@ pub fn collect(ar: std.mem.Allocator, s: *const skl.Sketch, hidden: Tags) Marks 
         if (sketch_annotate.skConstraintTucked(s, ci)) continue;
         const contact = sketch_annotate.skAnchor(s, c) orelse continue;
         var hw: f64 = size / 2;
-        if (strokes(c.kind).len == 0) {
+        const kind = drawnAs(c);
+        const leads = c.kind == .member and c.kind.member.leads;
+        if (leads) hw = ring;
+        if (strokes(kind).len == 0) {
             var tb: [64]u8 = undefined;
             hw = strokefont.width(sketch_annotate.skDimLabel(&tb, c)) * canvas_dims.dim_cap / 2;
         }
-        out.append(ar, .{ .c = ci, .kind = c.kind, .contact = contact, .at = contact, .hw = hw * mm, .hh = size / 2 * mm }) catch break;
+        out.append(ar, .{ .c = ci, .kind = kind, .leads = leads, .ticks = ticksOf(s, c), .contact = contact, .at = contact, .hw = hw * mm, .hh = size / 2 * mm }) catch break;
     }
     const marks_shown = hidden.showsTag(.constraints);
     if (marks_shown) for (sets.members.items) |m| {
@@ -402,8 +448,8 @@ pub fn collect(ar: std.mem.Allocator, s: *const skl.Sketch, hidden: Tags) Marks 
 
 /// Whether `ci` is one the sigil stands for.
 fn standsFor(s: *const skl.Sketch, g: Sigil, ci: skl.ConstraintId) bool {
-    const m = g.member orelse return g.c == ci;
     if (ci >= s.constraints.items.len) return false;
+    const m = g.member orelse return g.c == ci or skl.sets.together(s.constraints.items, g.c, ci);
     const pr = sketch_annotate.EqualSets.pair(s.constraints.items[ci], s) orelse return false;
     return std.meta.eql(pr[0], m) or std.meta.eql(pr[1], m);
 }
@@ -489,21 +535,26 @@ pub fn draw(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an: ?skl.solve
         const c = s.constraints.items[g.c];
         var colour = app.colors.guide;
         if (an) |x| {
-            for (x.redundant) |k| if (standsFor(s, g, k)) {
+            for (x.redundant) |k| if (k == g.c or (g.member != null and standsFor(s, g, k))) {
                 colour = app.colors.overflow.opacity(0.6);
             };
-            for (x.conflicting) |k| if (standsFor(s, g, k)) {
+            for (x.conflicting) |k| if (k == g.c or (g.member != null and standsFor(s, g, k))) {
                 colour = app.colors.overflow;
             };
         }
+        // The one pointed at or chosen, and fainter the rest of its set.
         const hover = if (target) |ci| standsFor(s, g, ci) else false;
+        const one = target != null and target.? == g.c;
+        var chosen = false;
         // Implied (not solved: it follows from the rest) or a reference
         // value, fainter.
         if (!c.driving and !hover) colour = colour.opacity(0.55);
         if (hover) colour = app.colors.select.opacity(0.7);
         for (doc.sk_sel.items) |p| if (p == .constraint and standsFor(s, g, p.constraint)) {
             colour = app.colors.select;
+            chosen = chosen or p.constraint == g.c;
         };
+        const thick: f32 = if (one or chosen or (hover and g.member != null)) 2.25 * px else 1.5 * px;
         const m = sketch_session.skPx(area, it, g.at);
         if (g.joined) dvui.Path.stroke(.{ .points = &.{ sketch_session.skPx(area, it, g.contact), m } }, .{ .thickness = 0.75 * px, .color = .{ .color = colour.opacity(0.5) } });
         const drawn = strokes(g.kind);
@@ -512,7 +563,14 @@ pub fn draw(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an: ?skl.solve
             canvas_dims.strokeText(sketch_annotate.skDimLabel(&tb, c), .{ .at = .{ .x = m.x, .y = m.y }, .size = canvas_dims.dim_cap * px, .y_down = true, .align_x = 0.5, .align_y = 0.5 }, colour);
             continue;
         }
-        strokeSigil(drawn, m, if (hover) 2.25 * px else 1.5 * px, colour);
+        strokeSigil(drawn, m, thick, colour);
+        if (g.leads) skRing(m, ring * px, colour, thick * 0.75);
+        const under = m.y + (if (g.leads) ring + 2 else size / 2 + 2) * px;
+        const shown = @min(g.ticks, 5);
+        for (0..shown) |i| {
+            const x = m.x + (@as(f32, @floatFromInt(i)) - @as(f32, @floatFromInt(shown - 1)) / 2) * 3 * px;
+            dvui.Path.stroke(.{ .points = &.{ .{ .x = x, .y = under }, .{ .x = x, .y = under + 4 * px } } }, .{ .thickness = 1.25 * px, .color = .{ .color = colour } });
+        }
     }
 }
 

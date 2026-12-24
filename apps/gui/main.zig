@@ -11841,6 +11841,21 @@ const handlers_sketch = [_]ButtonHandler{
             sketch_constrain.skConstrain(@fromBackingInt(@intCast(@as(u8, @intCast(arg)))), sketch_ribbon.canvasArea());
         }
     }.f),
+    handler("sketch.dimension.lock", struct {
+        fn f(_: i32) void {
+            _ = sketch_constrain.skToggleLock();
+        }
+    }.f),
+    handler("sketch.set.lead", struct {
+        fn f(_: i32) void {
+            sketch_strip.onLead();
+        }
+    }.f),
+    handler("sketch.set.leave", struct {
+        fn f(_: i32) void {
+            sketch_strip.onLeave();
+        }
+    }.f),
     handler("sketch.only.*", struct {
         fn f(arg: i32) void {
             sketch_strip.onButton(arg);
@@ -11892,7 +11907,7 @@ const handlers_sketch = [_]ButtonHandler{
             const it = sketch_session.skItem() orelse return;
             const ci: usize = @intCast(arg);
             if (ci >= it.sketch.constraints.items.len) return;
-            _ = sketch_session.skEdit(.{ .reference = .{ .c = @intCast(ci), .on = it.sketch.constraints.items[ci].driving } });
+            _ = sketch_constrain.skSetConstraining(@intCast(ci), !it.sketch.constraints.items[ci].driving);
         }
     }.f),
     handler("constraints.constraint", struct {
