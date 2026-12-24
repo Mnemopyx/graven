@@ -9,8 +9,8 @@ const Answers = tools.Answers;
 pub const centre: tools.Tool = .{
     .name = "arc_centre",
     .next = tools.asks(&.{
-        .{ .kind = .place, .ask = "Click the arc's centre. " },
-        .{ .kind = .place, .ask = "Click where the arc starts. " },
+        .{ .kind = .place, .ask = "Click the arc's centre. ", .offers = .{ .on = .held } },
+        .{ .kind = .place, .ask = "Click where the arc starts. ", .offers = .{ .on = .held } },
         .{ .kind = .place, .ask = "Click where the arc ends, counter-clockwise. " },
     }),
     .stand = standCentre,
@@ -36,9 +36,9 @@ fn makeCentre(m: *Maker, c: Answers) Maker.Error!void {
 pub const three_points: tools.Tool = .{
     .name = "arc_3pt",
     .next = tools.asks(&.{
-        .{ .kind = .place, .ask = "Click where the arc starts. " },
-        .{ .kind = .place, .ask = "Click where the arc ends. " },
-        .{ .kind = .place, .ask = "Click a place it passes through. " },
+        .{ .kind = .place, .ask = "Click where the arc starts. ", .offers = .{ .on = .held } },
+        .{ .kind = .place, .ask = "Click where the arc ends. ", .offers = .{ .on = .held } },
+        .{ .kind = .place, .ask = "Click a place it passes through. ", .offers = .{ .on = .held } },
     }),
     .stand = tools.standHere,
     .make = makeThree,

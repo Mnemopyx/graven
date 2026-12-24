@@ -42,6 +42,9 @@ pub fn Session(comptime W: type) type {
         goes_on: ?Answer = null,
         /// The pointer's way to the answer, where that matters (`W.follow`).
         way: W.Way = null,
+        /// What is accepted of the constraints offered of the answer being
+        /// placed.
+        taken: W.Taken = .{},
 
         /// A held tool let go, not having moved, while something else was being
         /// made: the click it was, for the caller to take.
@@ -102,6 +105,7 @@ pub fn Session(comptime W: type) type {
             s.stopPreviews();
             s.run = .{ .tool = t };
             s.way = null;
+            s.taken = .{};
         }
 
         /// What is asked now.
@@ -131,7 +135,7 @@ pub fn Session(comptime W: type) type {
                 s.run.moved = true;
             }
             const q = s.question() orelse return;
-            a = s.follow(q.kind, a);
+            a = s.follow(q.kind, W.take(&s.taken, a));
             if (t.gather) |f| if (s.run.n == 0 and f(view.of, &view.conditions, a) != .answers) return s.stopPreviews();
             if (!W.admits(q.kind, view.of, &view.conditions, a)) return s.stopPreviews();
             var given = s.run.given;
@@ -149,6 +153,13 @@ pub fn Session(comptime W: type) type {
         /// An answer to what is asked; what is said when it will not do (the
         /// same is asked still).
         pub fn answer(s: *Self, view: View, a: Answer) ?[]const u8 {
+            const why = s.takeIn(view, W.take(&s.taken, a));
+            if (why == null) s.taken = .{};
+            return why;
+        }
+
+        /// `answer`, what is accepted marked on it.
+        fn takeIn(s: *Self, view: View, a: Answer) ?[]const u8 {
             if (s.making) {
                 s.later.append(s.gpa, .{ .answer = a }) catch {};
                 return null;
@@ -219,6 +230,7 @@ pub fn Session(comptime W: type) type {
             s.making = false;
             s.stopPreviews();
             s.way = null;
+            s.taken = .{};
             const n = s.run.n;
             s.run = if (n == 0 or t.held) .{} else switch (how) {
                 .back => .{ .tool = t, .given = s.run.given, .n = n - 1 },
@@ -234,6 +246,7 @@ pub fn Session(comptime W: type) type {
             s.making = false;
             s.stopPreviews();
             s.run = .{};
+            s.taken = .{};
             if (s.base) |b| b.letGo();
             s.base = null;
         }
@@ -295,7 +308,7 @@ pub fn Session(comptime W: type) type {
             s.goes_on = null;
             while (s.later.items.len > 0 and !s.making) switch (s.later.orderedRemove(0)) {
                 .choose => |x| s.choose(x),
-                .answer => |a| _ = s.answer(view, a),
+                .answer => |a| _ = s.takeIn(view, a),
                 .release => |r| s.clicked = s.release(view, r.at, r.slack),
             };
         }

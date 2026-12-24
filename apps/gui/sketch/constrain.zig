@@ -21,6 +21,8 @@ const flow_view = @import("../flow/root.zig");
 const strokefont = geom.strokefont;
 const SkTool = @import("tools.zig").SkTool;
 const sketch_session = @import("session.zig");
+const sketch_run = @import("run.zig");
+const tools = @import("graven_tools");
 const sketch_draw = @import("draw.zig");
 const sketch_pick = @import("pick.zig");
 const sketch_annotate = @import("annotate.zig");
@@ -223,6 +225,8 @@ fn skIsRound(s: *const skl.Sketch, g: skl.GeomId) bool {
 /// FreeCAD's Horizontal/Vertical (A): horizontal or vertical, whichever
 /// the selection (two points, or its first straight curve) is nearer now.
 pub fn skHorizontalOrVertical() SkKind {
+    // Being drawn: whichever is offered.
+    if (sketch_run.offers()[1]) |o| return if (o.what == .across) .horizontal else .vertical;
     const it = sketch_session.skItem() orelse return .horizontal;
     const s = it.sketch;
     const p = skParts();
@@ -405,9 +409,22 @@ pub fn skConstraintsFor(kind: SkKind, out: []skl.Constraint) usize {
     return n;
 }
 
+/// What constraint kind `kind` is called when it is offered.
+pub fn skOffer(kind: SkKind) ?tools.Offer {
+    return switch (kind) {
+        .coincident => .join,
+        .point_on => .lie_on,
+        .horizontal => .across,
+        .vertical => .upright,
+        else => null,
+    };
+}
+
 /// Adds the constraints `kind` makes from the selection; a dimension then
 /// opens for its value.
 pub fn skConstrain(kind: SkKind, area: dvui.Rect.Physical) void {
+    // Offered of what is being drawn: accepted.
+    if (skOffer(kind)) |w| if (sketch_run.accept(w)) return;
     // H or V on one segment toggles (its key or its ribbon button).
     if ((kind == .horizontal or kind == .vertical) and @import("place.zig").skToggleLevel(kind == .vertical)) return;
     // O with only sigils and dimensions chosen: back to their default places (Mnemopyx

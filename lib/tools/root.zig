@@ -137,6 +137,8 @@ pub const Answer = struct {
     level: ?Level = null,
     /// To a `turn` question: the kit's to fill in.
     turn: ?Turn = null,
+    /// Which of the constraints offered of it are made (`Offers`).
+    kept: Kept = .{},
     /// A distance typed for it, mm.
     typed: ?f64 = null,
     /// What the pointer is over, wherever the answer lands: for a tool
@@ -145,6 +147,89 @@ pub const Answer = struct {
     /// The press before it was let go where it was (`Tool.click`).
     click: bool = false,
 };
+
+/// The constraints an answer is given with: with what it is on, and that
+/// the line to it lies as `Answer.level` says.
+pub const Kept = struct { on: bool = false, level: bool = false };
+
+/// What a tool holds of an answer, if it is accepted (Mnemopyx: shown
+/// while you draw, accepted by a key, nothing applied silently).
+pub const Offers = struct {
+    on: enum {
+        nothing,
+        /// What is drawn passes through a point it lands on
+        /// (`Maker.through`).
+        passes,
+        /// A point of what is drawn is held on what it lands on
+        /// (`Maker.join`).
+        held,
+    } = .nothing,
+    /// The line to it from the answer before, level or upright
+    /// (`Maker.level`).
+    level: bool = false,
+};
+
+/// One constraint offered.
+pub const Offer = enum { join, lie_on, across, upright };
+
+/// What is offered of answer `a` to a question offering `o`.
+pub fn offered(o: Offers, a: Answer) struct { on: ?Offer, level: ?Offer } {
+    return .{
+        .on = switch (o.on) {
+            .nothing => null,
+            .passes => if (a.on == .point) .lie_on else null,
+            .held => switch (a.on) {
+                .point, .crossing => .join,
+                .curve => .lie_on,
+                .nothing, .constraint => null,
+            },
+        },
+        .level = if (!o.level) null else if (a.level) |l| switch (l) {
+            .across => .across,
+            .upright => .upright,
+        } else null,
+    };
+}
+
+/// What is accepted of the answer being placed: with what it is on, until
+/// it is on something else; and a way for the line to it to lie, until it
+/// is given, wherever the pointer goes.
+pub const Taken = struct {
+    on: On = .nothing,
+    level: ?Level = null,
+
+    /// Accepts `what` of answer `a` to a question offering `o`, or, it
+    /// being accepted, no longer; whether it is to be had.
+    pub fn accept(t: *Taken, o: Offers, a: Answer, what: Offer) bool {
+        switch (what) {
+            .join, .lie_on => {
+                if (offered(o, a).on != what) return false;
+                t.on = if (sameOn(t.on, a.on)) .nothing else a.on;
+            },
+            .across, .upright => {
+                if (!o.level) return false;
+                const l: Level = if (what == .across) .across else .upright;
+                t.level = if (t.level == l) null else l;
+            },
+        }
+        return true;
+    }
+
+    /// Answer `a`, with what is accepted of it marked.
+    fn take(t: *Taken, a: Answer) Answer {
+        if (!sameOn(t.on, a.on)) t.on = .nothing;
+        var out = a;
+        if (t.on != .nothing) out.kept.on = true;
+        if (t.level != null and t.level == a.level) out.kept.level = true;
+        return out;
+    }
+};
+
+fn sameOn(a: On, b: On) bool {
+    if (a == .crossing and b == .crossing)
+        return a.crossing.a == b.crossing.a and a.crossing.b == b.crossing.b and dist(a.crossing.at, b.crossing.at) < 1e-6;
+    return std.meta.eql(a, b);
+}
 
 pub const Kind = enum {
     /// Anywhere.
@@ -210,6 +295,10 @@ const World = struct {
         return @import("root.zig").admits(k, s, c.chosen, a);
     }
 
+    pub const Offers = @import("root.zig").Offers;
+    pub const Taken = @import("root.zig").Taken;
+    pub const take = @import("root.zig").Taken.take;
+
     /// The pointer's way round, while a turn is asked.
     pub const Way = ?Turn;
 
@@ -217,7 +306,10 @@ const World = struct {
     pub fn follow(way: *Way, k: @This().Kind, given: []const @This().Answer, o: *const job.Options, a: @This().Answer) @This().Answer {
         if (k != .turn) {
             way.* = null;
-            return a;
+            var out = a;
+            // An end that was asked for is what it is given for.
+            if (k == .curve_end) out.kept.on = true;
+            return out;
         }
         const about = given[0].at;
         const first = given[1].at;

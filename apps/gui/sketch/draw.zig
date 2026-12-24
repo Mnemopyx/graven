@@ -12,6 +12,7 @@ const ribbon_pane = @import("../ribbon_pane.zig");
 const doc = @import("../doc.zig");
 const geom = layout.geom;
 const app = @import("../main.zig");
+const canvas_paint = @import("../canvas/paint.zig");
 const canvas_tracks = @import("../canvas/tracks.zig");
 const canvas_select = @import("../canvas/select.zig");
 const canvas_pointer = @import("../canvas/pointer.zig");
@@ -388,6 +389,13 @@ fn drawGeometryLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an: ?
         // container; in its own space a sketch needs none.
 
     }
+    // The areas closed for certain, tinted; while something is dragged, as
+    // it goes (left out of a large sketch then: worked out every frame).
+    {
+        const dragged = sketch_run.holding() and sketch_run.shown() != null;
+        const closed = if (!dragged) doc.sk_closed else if (s.geometry.items.len <= 200) sketch_session.skClosed(s, dvui.currentWindow().arena()) else &.{};
+        for (closed) |r| canvas_paint.fillRegion(area, r, it.at, .{ .flat = app.colors.enclosed.opacity(0.16) });
+    }
     // What "As you draw" reflects across and turns about, lit.
     const copying_as = &sketch_tools.as_drawn;
     if (copying_as.mirror) skDrawGeometry(area, it, s.geometry.items[copying_as.axis(s)], app.colors.select.opacity(0.6), 3 * px, true);
@@ -395,25 +403,26 @@ fn drawGeometryLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an: ?
     // Parallels their originals turn too tightly for: in red.
     skDrawTight(area, it, px);
     const tight = skl.offset.tight(s, dvui.currentWindow().arena()) catch &.{};
-    // Curves bounding an area for certain (their joins held).
-    const enclosing = skl.enclosed.curves(s, dvui.currentWindow().arena()) catch &.{};
+    // Points chosen, drawn over the rest (others may be where they are).
+    var chosen: std.ArrayList(geom.Point) = .empty;
     for (s.geometry.items, 0..) |g, gi| {
         if (g.removed or g.reference) continue;
         // Each kind of thing drawn as its layer says (`layout.tags`).
         const tags = layout.tags.ofGeometry(g);
         if (!it.hidden.shows(tags)) continue;
         const id: skl.GeomId = @intCast(gi);
-        // Free or held fully; on a held closed path or not.
-        const encl = gi < enclosing.len and enclosing[gi];
-        var colour = if (isFree(an, id))
-            (if (encl) app.colors.enclosed else app.colors.ink)
-        else if (encl) app.colors.enclosed_fixed else app.colors.fixed;
+        // Free or held fully.
+        var colour = if (isFree(an, id)) app.colors.free else app.colors.fixed;
         // Construction in the construction style: its colour (deeper
         // when held fully), its pattern; a conflict or the selection
         // still shows over it.
         if (g.construction) colour = if (isFree(an, id)) app.colors.construction else ribbon_pane.mix(app.colors.construction, app.colors.ink, 0.35);
         if (conflicted(an, s, id) or (gi < tight.len and tight[gi])) colour = app.colors.overflow;
-        if (sketch_select.skSelected(.{ .curve = id })) colour = app.colors.select;
+        // The selection: its colour, and a halo (free curves are blue too).
+        if (sketch_select.skSelected(.{ .curve = id })) {
+            colour = app.colors.select;
+            skDrawGeometry(area, it, g, colour.opacity(0.25), 8 * px, false);
+        }
         skDrawGeometry(area, it, g, colour, if (g.construction) px else 2 * px, g.construction);
         if (!it.shows(.points)) continue;
         // A Bézier curve's handles: construction lines from its ends to
@@ -433,10 +442,11 @@ fn drawGeometryLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an: ?
                 construction_style.point(sketch_session.skPx(area, it, p), if (g.construction) colour else app.colors.construction, 4);
                 continue;
             }
-            const rad: f32 = if (sel) 4 else 2.5;
-            skDot(sketch_session.skPx(area, it, p), rad * px, if (sel) app.colors.select else colour);
+            if (sel) chosen.append(dvui.currentWindow().arena(), .{ .x = p.x, .y = p.y }) catch {};
+            skDot(sketch_session.skPx(area, it, p), 3.25 * px, colour);
         }
     }
+    for (chosen.items) |p| skDot(sketch_session.skPx(area, it, p), 5 * px, app.colors.select);
 }
 
 /// Coincidences' rings, and dimensions after drafting practice.
@@ -472,7 +482,11 @@ fn drawConstraintLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an:
         // A reference dimension in parentheses, fainter.
         if (!c.driving and !hover and c.isDimension()) colour = colour.opacity(0.55);
         switch (c.kind) {
-            .coincident => skRing(q, 5 * px, colour, if (hover) 2.5 * px else 1.5 * px),
+            // Wider round a chosen point, which shows inside it.
+            .coincident => |pq| {
+                const chosen = sketch_select.skSelected(.{ .point = pq[0] }) or sketch_select.skSelected(.{ .point = pq[1] });
+                skRing(q, if (chosen) 7.5 * px else 5.5 * px, colour, if (hover) 2.5 * px else 1.5 * px);
+            },
             .distance, .distance_x, .distance_y, .line_distance => if (marks.measure(s, c)) |ms| {
                 if (!c.place.hidden) sketch_annotate.drawDimension(area, it.at, ms, sketch_annotate.skPlaceOf(c), sketch_annotate.skDimLabel(&tb, c), colour, dragged);
             },
@@ -532,6 +546,7 @@ fn drawPlacing(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f32) vo
     if (to != null) for (clicks) |c| construction_style.point(sketch_session.skPx(area, it, c), app.colors.construction, 5);
     if (to) |p| if (sketch_pick.sk_pointer) |raw| if (doc.sk_lock == null and sketch_pick.skDist(raw, p) * doc.state.view.ppm > 0.5)
         construction_style.point(sketch_session.skPx(area, it, p), app.colors.construction, 5);
+    if (to) |p| sketch_sigils.drawOffers(area, sketch_session.skPx(area, it, p));
     if (to) |p| drawReadout(area, it, p, px) else if (sketch_place.skBox() == .selection) drawSelectionBox(area, it, px);
     if (sketch_run.boxed()) |b| {
         const r = doc.state.view.rect(area, .{ .x0 = @min(b[0].x, b[1].x) + it.at.x, .y0 = @min(b[0].y, b[1].y) + it.at.y, .x1 = @max(b[0].x, b[1].x) + it.at.x, .y1 = @max(b[0].y, b[1].y) + it.at.y });

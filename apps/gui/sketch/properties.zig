@@ -508,10 +508,17 @@ fn skAutoProperties() void {
     const saved_group = app.pushGroup("auto-constraints");
     defer app.popGroup(saved_group);
     app.heading("{s}", .{"Auto constraints"}, 8301);
-    _ = app.tcheckbox(@src(), &sketch_place.sk_auto.coincide, "Join points that land on points", .{ .id_extra = 8302 });
-    _ = app.tcheckbox(@src(), &sketch_place.sk_auto.on_curve, "Hold points placed on curves", .{ .id_extra = 8303 });
-    _ = app.tcheckbox(@src(), &sketch_place.sk_auto.level, "Level lines near horizontal or vertical", .{ .id_extra = 8304 });
-    if (sketch_place.sk_auto.level) if (canvas_grids.numberProp("Within slope, %", sketch_place.sk_auto.level_pct, 0, 50, 8305)) |v| {
+    const how = [_][]const u8{ "Off", "Offered", "Applied" };
+    inline for (.{ "join", "on_curve", "level" }, .{ "Join to points", "Hold on curves", "Level lines" }, 0..) |field, label, i| {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = i, .margin = .{ .y = 3 } });
+        defer row.deinit();
+        app.tagParent(label);
+        dvui.labelNoFmt(@src(), i18n.text(label), .{}, .{ .gravity_y = 0.5, .min_size_content = .{ .w = 110 } });
+        const value = &@field(sketch_place.sk_auto, field);
+        var k: usize = @backingInt(value.*);
+        if (app.tdropdown(@src(), &how, .{ .choice = &k }, .{}, .{ .expand = .horizontal })) value.* = @fromBackingInt(@as(u2, @intCast(k)));
+    }
+    if (sketch_place.sk_auto.level != .off) if (canvas_grids.numberProp("Within slope, %", sketch_place.sk_auto.level_pct, 0, 50, 8305)) |v| {
         sketch_place.sk_auto.level_pct = @floatCast(v);
     };
 }

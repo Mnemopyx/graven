@@ -19,9 +19,9 @@ const example = [_]tools.Answer{
 pub const polar: tools.Tool = .{
     .name = "polar_grid",
     .next = tools.asks(&.{
-        .{ .kind = .place, .ask = "Click the grid's centre. " },
-        .{ .kind = .place, .ask = "Click its first side: its angle, and one radius. " },
-        .{ .kind = .turn, .ask = "Go round to its last side, and click the other radius. " },
+        .{ .kind = .place, .ask = "Click the grid's centre. ", .offers = .{ .on = .held } },
+        .{ .kind = .place, .ask = "Click its first side: its angle, and one radius. ", .offers = .{ .on = .held } },
+        .{ .kind = .turn, .ask = "Go round to its last side, and click the other radius. ", .offers = .{ .on = .held } },
     }),
     .stand = standRound,
     .make = makePolar,
@@ -32,8 +32,8 @@ pub const polar: tools.Tool = .{
 pub const dial: tools.Tool = .{
     .name = "dial",
     .next = tools.asks(&.{
-        .{ .kind = .place, .ask = "Click the dial's centre. " },
-        .{ .kind = .place, .ask = "Click where it starts, on its rim. " },
+        .{ .kind = .place, .ask = "Click the dial's centre. ", .offers = .{ .on = .held } },
+        .{ .kind = .place, .ask = "Click where it starts, on its rim. ", .offers = .{ .on = .held } },
         .{ .kind = .turn, .ask = "Go round, either way, to where it ends, and click. " },
     }),
     .stand = standRound,

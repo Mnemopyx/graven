@@ -195,7 +195,7 @@ fn picked(on: tools.On) ?sketch_pick.SkPick {
 fn answerOf(k: tools.Kind, s: *const skl.Sketch, p: geom.Point, l: sketch_place.SkLanding) tools.Answer {
     const hits = sketch_pick.sk_hits[0..sketch_pick.sk_nhits];
     const under: tools.On = if (hits.len > 0) landed(hits[0].pick) else .nothing;
-    var a: tools.Answer = .{ .at = p, .on = landed(l.on), .level = l.level, .over = under };
+    var a: tools.Answer = .{ .at = p, .on = landed(l.on), .level = l.level, .over = under, .kept = l.kept };
     switch (k) {
         // The piece nearest the pointer itself: points near it are passed
         // over (a piece is often short, its ends in reach too).
@@ -232,8 +232,7 @@ pub fn dragTo() ?geom.Point {
         const it = sketch_session.skItem() orelse return p;
         return .{ .x = @round((p.x + it.at.x) / step) * step - it.at.x, .y = @round((p.y + it.at.y) / step) * step - it.at.y };
     }
-    if (doc.sk_lock) |l| return l.at;
-    return sketch_place.skSnap(sketch_pick.sk_pointer orelse return null);
+    return sketch_place.skClickPoint();
 }
 
 /// A click at `p`, landing on what `l` says: the answer to what is asked.
@@ -242,8 +241,7 @@ pub fn click(p: geom.Point, l: sketch_place.SkLanding) void {
     const it = sketch_session.skItem() orelse return;
     const s = sync();
     const v = view(it, sketch_events.sk_press_ctrl);
-    // Asked of the run after, when one is being made: its first question.
-    const q = if (s.making) (s.chosen() orelse return).next(&.{}, &v.conditions.options).? else s.run.question(&v.conditions.options) orelse return;
+    const q = asking() orelse return;
     if (s.answer(v, answerOf(q.kind, it.sketch, p, l))) |why| {
         if (why.len > 0) sketch_session.tellKept(why);
         return;
@@ -301,8 +299,14 @@ pub fn release(q: geom.Point) void {
     const s = session();
     // Whether it was a click goes by the pointer, not by where it snaps.
     const moved = (holding() and s.run.moved) or sketch_pick.skDist(pressed_at, q) > slack();
-    const a: tools.Answer = .{ .at = if (moved) dragTo() orelse q else q };
+    const a: tools.Answer = if (moved) dropped(it.sketch) orelse .{ .at = q } else .{ .at = q };
     if (s.release(view(it, false), a, if (moved) -1 else std.math.inf(f64))) |c| clicked(c);
+}
+
+/// Where what is held would be let go, and what that is on.
+fn dropped(s: *const skl.Sketch) ?tools.Answer {
+    const p = dragTo() orelse return null;
+    return if (pressed_free) .{ .at = p } else answerOf(.place, s, p, sketch_place.skLanding());
 }
 
 fn clicked(a: tools.Answer) void {
@@ -388,6 +392,86 @@ pub fn asked() ?tools.Kind {
     return (s.question() orelse return null).kind;
 }
 
+/// The question the next click answers: of the run after, when one is being
+/// made, its first.
+pub fn asking() ?tools.Question {
+    const s = if (made) |*x| x else return null;
+    if (s.making) return (s.chosen() orelse return null).next(&.{}, &s.options);
+    return s.question();
+}
+
+/// Whether what `on` says can hold what is being placed there, and is still
+/// where it was (a drag may take it along).
+pub fn canHold(at: geom.Point, on: sketch_pick.SkPick) bool {
+    const it = sketch_session.skItem() orelse return false;
+    const s = if (made) |*x| x else return true;
+    const t = s.run.tool orelse return true;
+    const f = t.holds orelse return true;
+    if (s.run.n == 0 or !f(it.sketch, s.run.given[0..s.run.n], .{ .at = at, .on = landed(on) })) return false;
+    const m = shown() orelse return true;
+    // Held, it may give a little.
+    if (s.taken.on != .nothing) return true;
+    const was = it.sketch;
+    switch (on) {
+        .point => |r| {
+            const p = was.point(r) catch return false;
+            const q = m.sketch.point(r) catch return false;
+            return tools.dist(p, q) < 1e-3;
+        },
+        .curve => |g| {
+            var vb: [10]skl.VarId = undefined;
+            for (was.varsOf(was.geometry.items[g], &vb)) |v| if (@abs(was.vars.items[v] - m.sketch.vars.items[v]) > 1e-3) return false;
+            return true;
+        },
+        else => return true,
+    }
+}
+
+/// The way the line being drawn was accepted to lie.
+pub fn takenLevel() ?tools.Level {
+    return if (made) |*s| s.taken.level else null;
+}
+
+/// Where a click would be an answer now, and what is offered of it.
+fn placing() ?struct { q: tools.Question, a: tools.Answer } {
+    if (if (holding()) !snapping() else sketch_tools.sk_tool == .none) return null;
+    const it = sketch_session.skItem() orelse return null;
+    const q = asking() orelse return null;
+    const p = sketch_place.skClickPoint() orelse return null;
+    return .{ .q = q, .a = answerOf(q.kind, it.sketch, p, sketch_place.skLanding()) };
+}
+
+/// A constraint offered where the pointer is, and whether it will be made.
+pub const Offered = struct { what: tools.Offer, kept: bool };
+
+pub fn offers() [2]?Offered {
+    const x = placing() orelse return .{ null, null };
+    const o = tools.offered(x.q.offers, x.a);
+    const t = &made.?.taken;
+    return .{
+        if (o.on) |w| .{ .what = w, .kept = x.a.kept.on or t.on != .nothing } else null,
+        if (o.level) |w| .{ .what = w, .kept = x.a.kept.level or t.level == x.a.level } else null,
+    };
+}
+
+/// Constraint `what` accepted for the place being drawn to (again: not):
+/// whether it is to be had there.
+pub fn accept(what: tools.Offer) bool {
+    const x = placing() orelse return false;
+    return made.?.taken.accept(x.q.offers, x.a, what);
+}
+
+/// Whether `accept` would have it; and whether it is accepted.
+pub fn canAccept(what: tools.Offer) ?bool {
+    const x = placing() orelse return null;
+    const o = tools.offered(x.q.offers, x.a);
+    const t = &made.?.taken;
+    return switch (what) {
+        .join, .lie_on => if (o.on == what) x.a.kept.on or t.on != .nothing else null,
+        .across, .upright => if (x.q.offers.level) t.level == @as(tools.Level, if (what == .across) .across else .upright) else null,
+    };
+}
+
 /// The newest preview: what an answer where the pointer is would make.
 pub fn shown() ?*const tools.Made {
     const s = if (made) |*x| x else return null;
@@ -422,7 +506,7 @@ pub fn tick() void {
             // (Its slack is of the pointer, not of where it snaps.)
             const raw = sketch_pick.sk_pointer orelse return;
             if (!s.run.moved and sketch_pick.skDist(pressed_at, raw) <= slack()) return;
-            s.aim(v, .{ .at = dragTo() orelse return }, -1);
+            s.aim(v, dropped(now.sketch) orelse return, -1);
         } else {
             const p = sketch_place.skClickPoint();
             s.aim(v, if (p) |at| answerOf(q.kind, now.sketch, at, sketch_place.skLanding()) else null, 0);

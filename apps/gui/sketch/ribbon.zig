@@ -90,6 +90,9 @@ pub const states = std.StaticStringMap(ribbon_tiles.StateFn).initComptime(.{
             fn f(t: *const ui.Tile) State {
                 const k = constrainKind(t.name) orelse return .{ .shown = false };
                 var buf: [8]skl.Constraint = undefined;
+                // Drawing: it accepts what is offered, lit while it is.
+                if (sketch_constrain.skOffer(k)) |w| if (sketch_run.canAccept(w)) |on|
+                    return .{ .applies = true, .on = on, .arg = @backingInt(k) };
                 // H and V lit while the one segment selected has them; a press
                 // then takes them off (Mnemopyx 2026-12-22).
                 if (k == .horizontal or k == .vertical) if (sketch_place.skLevelOn(k == .vertical)) |on|

@@ -15,7 +15,7 @@ fn draw(m: *Maker, c: Point, r: f64) Maker.Error!skl.GeomId {
 
 pub const centre: tools.Tool = .{
     .name = "circle",
-    .next = tools.asks(&.{ .{ .kind = .place, .ask = "Click the circle's centre. " }, .{ .kind = .place, .ask = "Click a place it passes through. " } }),
+    .next = tools.asks(&.{ .{ .kind = .place, .ask = "Click the circle's centre. ", .offers = .{ .on = .held } }, .{ .kind = .place, .ask = "Click a place it passes through. ", .offers = .{ .on = .passes } } }),
     .stand = tools.standHere,
     .make = makeCentre,
     .after = .stay,
@@ -30,7 +30,7 @@ fn makeCentre(m: *Maker, c: Answers) Maker.Error!void {
 
 pub const two_points: tools.Tool = .{
     .name = "circle_2pt",
-    .next = tools.asks(&.{ .{ .kind = .place, .ask = "Click one end of a diameter. " }, .{ .kind = .place, .ask = "Click its other end. " } }),
+    .next = tools.asks(&.{ .{ .kind = .place, .ask = "Click one end of a diameter. ", .offers = .{ .on = .passes } }, .{ .kind = .place, .ask = "Click its other end. ", .offers = .{ .on = .passes } } }),
     .stand = tools.standHere,
     .make = makeTwo,
     .after = .stay,
@@ -46,9 +46,9 @@ fn makeTwo(m: *Maker, c: Answers) Maker.Error!void {
 pub const three_points: tools.Tool = .{
     .name = "circle_3pt",
     .next = tools.asks(&.{
-        .{ .kind = .place, .ask = "Click a place the circle passes through. " },
-        .{ .kind = .place, .ask = "Click a second place it passes through. " },
-        .{ .kind = .place, .ask = "Click a third place it passes through. " },
+        .{ .kind = .place, .ask = "Click a place the circle passes through. ", .offers = .{ .on = .passes } },
+        .{ .kind = .place, .ask = "Click a second place it passes through. ", .offers = .{ .on = .passes } },
+        .{ .kind = .place, .ask = "Click a third place it passes through. ", .offers = .{ .on = .passes } },
     }),
     .stand = tools.standHere,
     .make = makeThree,
@@ -68,7 +68,7 @@ const on_a_curve = "Start a tangent circle on a line, an arc or a circle. ";
 /// tangent.
 pub const tangent: tools.Tool = .{
     .name = "circle_tangent",
-    .next = tools.asks(&.{ .{ .kind = .touch, .ask = on_a_curve }, .{ .kind = .place, .ask = "Click a place the circle passes through. " } }),
+    .next = tools.asks(&.{ .{ .kind = .touch, .ask = on_a_curve }, .{ .kind = .place, .ask = "Click a place the circle passes through. ", .offers = .{ .on = .passes } } }),
     .check = checkTangent,
     .stand = tools.standHere,
     .make = makeTangent,
