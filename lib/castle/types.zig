@@ -2,8 +2,6 @@
 //!
 //! Derived from AssemblyScript 0.28.21 (src/types.ts), Apache-2.0: see
 //! ../assemblyscript/LICENSE-asc.txt and ../assemblyscript/NOTICE.md.
-//!
-//! DRAFT (2026-12-24): not compiled or tested yet, and nothing imports it.
 
 const std = @import("std");
 const ir = @import("ir.zig");

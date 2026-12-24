@@ -9,8 +9,6 @@
 //! Derived from AssemblyScript 0.28.21 (src/compiler.ts, src/resolver.ts,
 //! src/program.ts, src/builtins.ts), Apache-2.0: see
 //! ../assemblyscript/LICENSE-asc.txt and ../assemblyscript/NOTICE.md.
-//!
-//! DRAFT (2026-12-24): not compiled or tested yet, and nothing imports it.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -260,7 +258,9 @@ const Converter = struct {
         const got = try c.elements.getOrPut(c.a, name);
         if (got.found_existing) return c.report(.duplicate_identifier, e.name.range, &.{name});
         got.value_ptr.* = e;
-        if (exported) try c.exports.put(c.a, if (default) "default" else name, e);
+        if (exported) try c.exports.put(c.a, name, e);
+        // As with asc, by its own name too.
+        if (default) try c.exports.put(c.a, "default", e);
     }
 
     /// `export { a, b as c }`.
@@ -276,7 +276,7 @@ const Converter = struct {
             const as_name = member.renamed orelse member.name;
             const outside = as_name.data.identifier.text;
             const e = c.elements.get(name) orelse {
-                c.report(.module_has_no_exported_member, member.name.range, &.{ "", name });
+                c.report(.module_has_no_exported_member, member.name.range, &.{ "this file", name });
                 continue;
             };
             if (c.exports.contains(outside)) {
@@ -405,7 +405,7 @@ const Converter = struct {
             return null;
         };
         if (n.arguments.len > 0) c.report(.type_is_not_generic, node.range, &.{t.text()});
-        if (n.nullable) c.report(.type_cannot_be_nullable, node.range, &.{name});
+        if (n.nullable) c.report(.type_cannot_be_nullable, n.name[0].range, &.{name});
         return t;
     }
 
@@ -480,6 +480,7 @@ const Converter = struct {
             .locals = try c.vals(f.target.locals.items[f.params.len..]),
             .code = code,
         };
+        f.target.returns_wrapped = f.target.wrapped_so_far;
         c.flow = outer.flow;
         c.result = outer.result;
         c.exported = outer.exported;
@@ -555,7 +556,8 @@ const Converter = struct {
             for (args, 0..) |*x, i| x.* = try m.get(@intCast(i));
             const call_ = try m.call(.{ .func = f.index.? }, args);
             try code.append(c.a, if (f.result == .void) call_ else try m.e(.{ .ret = call_ }));
-            g.flow.flags.returns_wrapped = f.flow.flags.returns_wrapped;
+            // While `f` is being compiled itself: not known.
+            g.target.wrapped_so_far = f.target.returns_wrapped;
         }
         try c.leave(g, outer, code.items);
         return g;
@@ -634,6 +636,7 @@ const Converter = struct {
                 const to = c.flow.break_label orelse
                     return c.report(.a_break_statement_can_only_be_used_within_an_enclosing_iteration_or_switch_statement, node.range, &.{});
                 c.flow.flags.breaks = true;
+                try c.flow.leave(to);
                 try out.append(a, try m.br(to));
             },
             .@"continue" => |s| {
@@ -644,6 +647,7 @@ const Converter = struct {
                 const to = c.flow.continue_label orelse
                     return c.report(.a_continue_statement_can_only_be_used_within_an_enclosing_iteration_statement, node.range, &.{});
                 c.flow.flags.continues = true;
+                try c.flow.leave(to);
                 c.flow.flags.terminates = true;
                 try out.append(a, try m.br(to));
             },
@@ -651,7 +655,7 @@ const Converter = struct {
                 var x: ?*const Expr = null;
                 if (s.value) |v| {
                     x = try c.expression(v, c.result, .{ .implicit = true, .wrap = c.exported });
-                    if (!c.canOverflow(x.?, c.result)) c.flow.flags.returns_wrapped = true;
+                    if (c.canOverflow(x.?, c.result)) c.flow.target.wrapped_so_far = false;
                     if (c.type == .void) {
                         try out.append(a, x.?);
                         x = null;
@@ -805,6 +809,7 @@ const Converter = struct {
         c.flow = f;
         var body: List = .empty;
         try c.body_(s.body, &body);
+        f.arrive(continues);
         const may_continue = f.flags.continues or f.flags.may_continue;
         const may_break = f.flags.breaks or f.flags.may_break;
         const falls = !f.flags.terminates and !f.flags.breaks;
@@ -829,6 +834,7 @@ const Converter = struct {
             if (cond.known == true and !may_break) outer.flags.terminates = true;
         }
         c.flow = outer;
+        outer.arrive(breaks);
         var x = try m.loop(again, body.items);
         if (may_break) x = try m.block(breaks, &.{x});
         try out.append(c.a, x);
@@ -850,6 +856,7 @@ const Converter = struct {
         c.flow = f;
         var body: List = .empty;
         try c.body_(s.body, &body);
+        f.arrive(continues);
         const may_continue = f.flags.continues or f.flags.may_continue;
         const may_break = f.flags.breaks or f.flags.may_break;
         const falls = !f.flags.terminates and !f.flags.breaks;
@@ -873,6 +880,7 @@ const Converter = struct {
             } else try outer.inheritEither(f, past);
         }
         c.flow = outer;
+        outer.arrive(breaks);
         const x = try m.loop(continues, &.{try m.when(cond.x, body.items)});
         try out.append(c.a, try m.block(breaks, &.{x}));
         if (never_past) try out.append(c.a, try c.trap());
@@ -889,8 +897,8 @@ const Converter = struct {
         var code: List = .empty;
         if (s.initializer) |n| try c.statement(n, &code);
         const cond: Condition = if (s.condition) |n| try c.condition(n) else yes: {
-            const one = try m.int(1);
-            break :yes .{ .made = one, .x = one, .known = true };
+            const always = try m.int(1);
+            break :yes .{ .made = always, .x = always, .known = true };
         };
         if (cond.known == false) {
             try c.dropped(cond.x, &code);
@@ -907,6 +915,7 @@ const Converter = struct {
         c.flow = inner;
         var body: List = .empty;
         try c.body_(s.body, &body);
+        inner.arrive(continues);
         // What the flow outside takes over is of no loop.
         inner.break_label = null;
         inner.continue_label = null;
@@ -931,6 +940,7 @@ const Converter = struct {
         }
         try outer.inherit(f);
         c.flow = outer;
+        outer.arrive(breaks);
         var x = try m.when(cond.x, body.items);
         if (loops) x = try m.loop(again, &.{x});
         if (may_break) x = try m.block(breaks, &.{x});
@@ -981,6 +991,9 @@ const Converter = struct {
             const may_break = f.flags.breaks or f.flags.may_break;
             f.flags.breaks = false;
             f.flags.may_break = false;
+            // One of them may get past, whatever comes after it. (asc
+            // leaves out what follows the switch: see the README.)
+            if (may_break) f.flags.terminates = false;
             if (may_break or (falls and i == s.cases.len - 1)) {
                 if (past) |p| try p.inheritEither(p, f) else past = f;
             } else if (!falls) outer.mergeEffects(f);
@@ -989,6 +1002,7 @@ const Converter = struct {
         if (default != breaks) {
             if (past) |p| try outer.inherit(p) else outer.flags.terminates = true;
         } else if (past) |p| try outer.mergeBranch(p);
+        outer.arrive(breaks);
         try out.append(c.a, try m.block(breaks, code.items));
         if (outer.flags.terminates) try out.append(c.a, try c.trap());
     }
@@ -1026,7 +1040,7 @@ const Converter = struct {
                 const last = try c.expression(s.expressions[n], want, how);
                 break :comma try c.m.e(.{ .seq = .{ .code = code, .x = last } });
             },
-            .call => |s| try c.call(node, s, want),
+            .call => |s| try c.call(node, s),
             .property_access => try c.not(node, "Property access"),
             .element_access => try c.not(node, "Element access"),
             .string, .template => try c.not(node, "Strings"),
@@ -1095,7 +1109,10 @@ const Converter = struct {
 
     /// `x` without what may be above its small type.
     fn wrapped(c: *Converter, x: *const Expr, t: Type) E {
-        if (!t.isSmall() or !c.canOverflow(x, t)) return x;
+        return if (c.canOverflow(x, t)) c.narrow(x, t) else x;
+    }
+
+    fn narrow(c: *Converter, x: *const Expr, t: Type) E {
         return switch (t) {
             .bool => c.m.bin(.i32_ne, x, try c.m.int(0)),
             .i8 => c.m.un(.i32_extend8_s, x),
@@ -1230,7 +1247,7 @@ const Converter = struct {
                 .other => |what| return c.not(node, what),
                 .alias => {},
             },
-            .type => {},
+            .type => return c.not(node, "First-class built-ins"),
         }
         return c.fail(.expression_does_not_compile_to_a_value_at_runtime, node.range, &.{});
     }
@@ -1325,6 +1342,19 @@ const Converter = struct {
         return .{ .node = node, .x = x, .type = c.type };
     }
 
+    /// The right operand, once the left one, `l`, is compiled. If `l` is a
+    /// small local with something above it, and the right sets that to a
+    /// value without, `l` is no longer known to need care: it is given it
+    /// here. (asc gives it none: see the README.)
+    fn second(c: *Converter, l: *Operand, node: *const Node, want: Type, how: How) Error!Operand {
+        const care = if (c.canOverflow(l.x, l.type)) try c.narrow(l.x, l.type) else null;
+        const r = try c.operand(node, want, how);
+        if (care) |x| if (!c.canOverflow(l.x, l.type)) {
+            l.x = x;
+        };
+        return r;
+    }
+
     /// Both as the type common to them; null: there is none, reported.
     fn alike(c: *Converter, node: *const Node, op: Kind, l: *Operand, r: *Operand, want: Type, signs: bool, integers: bool) Error!?Type {
         const t = if (l.type == .void or r.type == .void) null else Type.common(l.type, r.type, signs);
@@ -1349,7 +1379,7 @@ const Converter = struct {
 
     fn compare(c: *Converter, node: *const Node, op: Kind, left: *const Node, right: *const Node, want: Type) E {
         var l = try c.operand(left, want, .{});
-        var r = try c.operand(right, l.type, .{});
+        var r = try c.second(&l, right, l.type, .{});
         const t = try c.alike(node, op, &l, &r, want, true, false) orelse return c.trap();
         c.type = .bool;
         return c.compute(switch (op) {
@@ -1397,8 +1427,9 @@ const Converter = struct {
         const what: Compute, const compound: bool = switch (op) {
             .@"<", .@">", .@"<=", .@">=" => return c.compare(node, op, left, right, want),
             .@"==", .@"===", .@"!=", .@"!==" => {
-                const l = try c.operand(left, want, .{});
-                return c.equal(node, op, l, try c.operand(right, l.type, .{}), want);
+                var l = try c.operand(left, want, .{});
+                const r = try c.second(&l, right, l.type, .{});
+                return c.equal(node, op, l, r, want);
             },
             .@"=" => {
                 const to = try c.place(left) orelse return c.trap();
@@ -1446,12 +1477,12 @@ const Converter = struct {
                 const name = @tagName(op);
                 return c.fail(.the_operator_cannot_be_applied_to_type, node.range, &.{ if (compound) name[0 .. name.len - 1] else name, l.type.text() });
             }
-            const r = try c.operand(right, l.type, implicitly);
+            const r = try c.second(&l, right, l.type, implicitly);
             if (what == .rem and r.type.isFloat()) return c.not(node, "'%' of floats");
             l.x = try c.compute(what, l.x, r.x, r.type);
             break :t r.type;
         } else t: {
-            var r = try c.operand(right, l.type, .{});
+            var r = try c.second(&l, right, l.type, .{});
             const t = try c.alike(node, op, &l, &r, want, false, bits) orelse return c.trap();
             if (what == .rem and t.isFloat()) return c.not(node, "'%' of floats");
             l.x = try c.compute(what, l.x, r.x, t);
@@ -1487,12 +1518,12 @@ const Converter = struct {
                 try f.inherit(right_flow);
                 return y;
             }
-            const one = try m.int(@intFromBool(!both));
-            const z = try m.e(.{ .pick = .{ .type = .i32, .c = x, .x = if (both) y else one, .y = if (both) one else y } });
+            const short = try m.int(@intFromBool(!both));
+            const z = try m.e(.{ .pick = .{ .type = .i32, .c = x, .x = if (both) y else short, .y = if (both) short else y } });
             try c.join(f, right_flow, z, both);
             return z;
         }
-        var r = try c.operand(right, l.type, pass);
+        var r = try c.second(&l, right, l.type, pass);
         const t = try c.alike(node, op, &l, &r, want, false, false) orelse return c.trap();
         if (fold.run(l.x, c.globals.items)) |v| l.x = try m.e(v);
         const x = try c.truth(l.x, t, left);
@@ -1628,7 +1659,7 @@ const Converter = struct {
 
     // Calls
 
-    fn call(c: *Converter, node: *const Node, s: @FieldType(Node.Data, "call"), want: Type) E {
+    fn call(c: *Converter, node: *const Node, s: @FieldType(Node.Data, "call")) E {
         const m = c.m;
         var callee: *const Node = s.callee;
         while (callee.data == .parenthesized) callee = callee.data.parenthesized.expression;
@@ -1657,7 +1688,7 @@ const Converter = struct {
             _ = try c.expression(callee, .auto, .{});
             return c.fail(.cannot_invoke_an_expression_whose_type_lacks_a_call_signature, node.range, &.{c.type.text()});
         };
-        if (s.type_arguments != null) c.report(.type_is_not_generic, node.range, &.{callee.data.identifier.text});
+        if (s.type_arguments != null) c.report(.type_is_not_generic, callee.range, &.{callee.data.identifier.text});
         if (!try c.resolve(f)) return c.trap();
         try c.note(callee, .{ .type = f.result, .refers = .{ .declared = f.name } });
         const given = s.arguments.len;
@@ -1703,7 +1734,7 @@ const Converter = struct {
 
 /// Names of asc's own library, which Castle has not got yet.
 const library = std.StaticStringMap(void).initComptime(names: {
-    @setEvalBranchQuota(10_000);
+    @setEvalBranchQuota(1_000_000);
     var it = std.mem.tokenizeAny(u8,
         \\ASC_FEATURE_BULK_MEMORY ASC_FEATURE_EXCEPTION_HANDLING
         \\ASC_FEATURE_EXTENDED_CONST ASC_FEATURE_GC ASC_FEATURE_MEMORY64

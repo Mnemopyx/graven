@@ -1,15 +1,17 @@
 //! Castle: the AssemblyScript compiler and its extensions (Mnemopyx,
 //! 2026-12-22; design: https://claude.ai/artifact/MS5YoSxon1JS72eZUNxmtL).
-//! It imports nothing of Graven.
+//! It imports nothing of Graven but the parser (README.md).
 //!
-//! Stages 1 and 2, built: sheets' formulas. Castle's public interface is
-//! the typed tree (`tree.zig`: its rules, and what of it may change), the
-//! `Library` that compiles trees and keeps them, many to a module, and
-//! the `Engine` and `Host` a program gives it to run them with. Whoever
-//! parses the source makes the tree; Castle sees no source text.
+//! AssemblyScript's text is the interface and Wasm the target (Mnemopyx,
+//! 2026-12-24): `compile`, so far for functions on numbers. The parser's
+//! tree (`../assemblyscript`) is converted (`convert.zig`) straight to the
+//! IR, a small Wasm-shaped tree (`ir.zig`), and that is written as Wasm
+//! (`wasm.zig`).
 //!
-//! Inside, the tree is lowered (`lower.zig`) into a small Wasm-shaped IR
-//! (`ir.zig`), and that is written as Wasm (`wasm.zig`).
+//! Graven's formulas come as a typed tree of their own (`tree.zig`: its
+//! rules, and what of it may change), made by whoever parses them. The
+//! `Library` lowers trees (`lower.zig`) to the same IR and keeps them, many
+//! to a module; the `Engine` and `Host` a program gives it run them.
 
 const ir = @import("ir.zig");
 /// What the Wasm calls outside itself: an engine's to import
@@ -23,6 +25,11 @@ pub const Tag = @import("engine.zig").Tag;
 pub const Value = @import("engine.zig").Value;
 pub const Host = @import("engine.zig").Host;
 pub const Frame = @import("engine.zig").Frame;
+
+pub const compile = @import("compile.zig").compile;
+pub const Compiled = @import("compile.zig").Compiled;
+pub const Note = @import("compile.zig").Note;
+
 /// What formulas call outside Wasm: an engine's to import.
 pub const host = @import("host.zig");
 
@@ -30,6 +37,7 @@ pub const Library = @import("library.zig").Library;
 
 test {
     _ = @import("castle_test.zig");
+    _ = @import("compile_test.zig");
     _ = Library;
     _ = ir;
     _ = @import("lower.zig");

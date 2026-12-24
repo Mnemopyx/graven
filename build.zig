@@ -132,13 +132,14 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
-    // Castle, the AssemblyScript compiler (Mnemopyx, 2026-12-22), at its
-    // first stage: sheets' number formulas to Wasm. Depends on nothing else
-    // of Graven.
+    // Castle, the AssemblyScript compiler (Mnemopyx, 2026-12-22):
+    // sheets' formulas and, so far for numbers, AssemblyScript to Wasm. Depends
+    // on nothing of Graven but the parser.
     const castle = b.addModule("graven_castle", .{
         .root_source_file = b.path("lib/castle/root.zig"),
         .target = target,
         .optimize = optimize,
+        .imports = &.{.{ .name = "graven_assemblyscript", .module = assemblyscript }},
     });
 
     // What runs Castle's Wasm, one for a program: its own expressions and
@@ -635,6 +636,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = keys })).step);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = assemblyscript, .filters = filters })).step);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = castle, .filters = filters })).step);
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = castle_wamr, .filters = filters })).step);
     // Pane layouts: names, built-ins, reading the config.
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("apps/gui/layouts.zig"),
@@ -720,6 +722,21 @@ pub fn build(b: *std.Build) void {
         const run = b.addRunArtifact(b.addExecutable(.{ .name = "castle-check", .root_module = m }));
         run.addPassthruArgs();
         check_step.dependOn(&run.step);
+    }
+    // Castle's AssemblyScript against asc's.
+    {
+        const asc_step = b.step("castle-asc", "Compile the same AssemblyScript with Castle and asc and compare problems and results (-- <a built assemblyscript package> [programs] [seed]; needs node)");
+        const exe = b.addExecutable(.{ .name = "castle-asc", .root_module = b.createModule(.{
+            .root_source_file = b.path("bench/castle-asc/compile.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "graven_castle", .module = castle }},
+        }) });
+        const run = b.addSystemCommand(&.{"node"});
+        run.addFileArg(b.path("bench/castle-asc/compare.mjs"));
+        run.addArtifactArg(exe);
+        run.addPassthruArgs();
+        asc_step.dependOn(&run.step);
     }
     const fab_step = b.step("fab", "Build graven-fab (parts as solids, through OCCT)");
     if (zparades_occt) |o| addOcctBridge(b, target, optimize, o, fab_mods, fab_step) else fab_step.dependOn(occt_missing);

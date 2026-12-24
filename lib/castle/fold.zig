@@ -1,6 +1,4 @@
 //! The value of an expression known when it is compiled.
-//!
-//! DRAFT (2026-12-24): not compiled or tested yet, and nothing imports it.
 
 const std = @import("std");
 const ir = @import("ir.zig");
@@ -28,6 +26,19 @@ fn at(x: *const Expr, globals: []const ir.Program.Global, any: bool, depth: u32)
         .un => |u| unary(u.op, at(u.x, globals, any, d) orelse return null),
         .bin => |b| binary(b.op, at(b.x, globals, any, d) orelse return null, at(b.y, globals, any, d) orelse return null),
         .pick => |p| at(if ((at(p.c, globals, any, d) orelse return null).i32 != 0) p.x else p.y, globals, any, d),
+        .seq => |s| {
+            for (s.code) |y| _ = at(switch (y.*) {
+                .drop => |z| z,
+                .set => |z| if (any) z.x else return null,
+                .set_global => |z| if (any) z.x else return null,
+                else => return null,
+            }, globals, any, d) orelse return null;
+            // An assignment to a global, for its value.
+            const last = s.code[s.code.len - 1];
+            if (any and last.* == .set_global and s.x.* == .get_global and s.x.get_global == last.set_global.global)
+                return at(last.set_global.x, globals, any, d);
+            return at(s.x, globals, any, d);
+        },
         .select => |s| {
             const c = at(s.c, globals, any, d) orelse return null;
             const y = at(s.y, globals, any, d) orelse return null;
@@ -78,6 +89,7 @@ fn unary(op: ir.Op, x: Expr) ?Expr {
 }
 
 fn binary(op: ir.Op, x: Expr, y: Expr) ?Expr {
+    @setEvalBranchQuota(100_000);
     return switch (op) {
         inline else => |o| comptime_op: {
             const name = @tagName(o);
@@ -92,7 +104,7 @@ fn binary(op: ir.Op, x: Expr, y: Expr) ?Expr {
 
 fn integer(comptime v: ir.Val, comptime op: []const u8, x: anytype, y: @TypeOf(x)) ?Expr {
     const S = @TypeOf(x);
-    const U = std.meta.Int(.unsigned, @bitSizeOf(S));
+    const U = @Int(.unsigned, @bitSizeOf(S));
     const a: U = @bitCast(x);
     const b: U = @bitCast(y);
     const by: std.math.Log2Int(U) = @truncate(b);

@@ -3,8 +3,6 @@
 //!
 //! Derived from AssemblyScript 0.28.21 (src/flow.ts), Apache-2.0: see
 //! ../assemblyscript/LICENSE-asc.txt and ../assemblyscript/NOTICE.md.
-//!
-//! DRAFT (2026-12-24): not compiled or tested yet, and nothing imports it.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -22,8 +20,7 @@ pub const Flags = packed struct(u8) {
     may_continue: bool = false,
     /// It returned or continued; a `break` is apart.
     terminates: bool = false,
-    /// What it returns has nothing above its small type.
-    returns_wrapped: bool = false,
+    _: bool = false,
 };
 
 const pairs = .{ .{ "returns", "may_return" }, .{ "breaks", "may_break" }, .{ "continues", "may_continue" } };
@@ -51,6 +48,14 @@ pub const Target = struct {
     /// Its locals' types, parameters first.
     locals: std.ArrayList(Type) = .empty,
     flow: *Flow,
+    /// So far no `return` gives a value with something above its small
+    /// type.
+    wrapped_so_far: bool = true,
+    /// The same of all of them, once it is compiled.
+    returns_wrapped: bool = false,
+    /// By where a `break` or `continue` goes: the small locals that may
+    /// have something above them there, of all that go to it.
+    loose: std.AutoHashMapUnmanaged(ir.Label, std.ArrayList(u32)) = .empty,
 };
 
 pub const Flow = struct {
@@ -151,7 +156,7 @@ pub const Flow = struct {
     pub fn mergeEffects(f: *Flow, other: *const Flow) void {
         const t = f.flags;
         const o = other.flags;
-        var new: Flags = .{ .terminates = t.terminates, .returns_wrapped = t.returns_wrapped and o.returns_wrapped };
+        var new: Flags = .{ .terminates = t.terminates };
         inline for (pairs, .{ true, f.break_label == other.break_label, f.continue_label == other.continue_label }) |p, counts| {
             if (@field(t, p[0])) {
                 @field(new, p[0]) = true;
@@ -173,10 +178,7 @@ pub const Flow = struct {
     pub fn inheritEither(f: *Flow, x: *const Flow, y: *const Flow) Error!void {
         const l = x.flags;
         const r = y.flags;
-        var new: Flags = .{
-            .terminates = l.terminates and r.terminates,
-            .returns_wrapped = l.returns_wrapped and r.returns_wrapped,
-        };
+        var new: Flags = .{ .terminates = l.terminates and r.terminates };
         inline for (pairs) |p| {
             if (@field(l, p[0]) and @field(r, p[0])) {
                 @field(new, p[0]) = true;
@@ -188,6 +190,24 @@ pub const Flow = struct {
             const k: u32 = @intCast(i);
             try f.setLocal(k, if (l.terminates) y.local(k) else if (r.terminates) x.local(k) else both(x.local(k), y.local(k)));
         }
+    }
+
+    /// Going to `to` from here, by `break` or `continue`. (asc leaves out
+    /// what the locals are then: see the README.)
+    pub fn leave(f: *Flow, to: ir.Label) Error!void {
+        const got = try f.target.loose.getOrPutValue(f.a, to, .empty);
+        for (f.target.locals.items, 0..) |t, i| {
+            const k: u32 = @intCast(i);
+            if (t.isSmall() and !f.local(k).wrapped) try got.value_ptr.append(f.a, k);
+        }
+    }
+
+    /// Where all that go to `at` arrive.
+    pub fn arrive(f: *Flow, at: ir.Label) void {
+        const loose = f.target.loose.get(at) orelse return;
+        for (loose.items) |i| if (i < f.locals.items.len) {
+            f.locals.items[i].wrapped = false;
+        };
     }
 
     fn both(x: LocalFlags, y: LocalFlags) LocalFlags {
@@ -254,7 +274,7 @@ pub const Flow = struct {
             .select => |s| f.canOverflow(s.x, t, known) or f.canOverflow(s.y, t, known),
             .call => |c| {
                 const g = known.sourceOf(c.f.func);
-                return !g.flow.flags.returns_wrapped or t.overflowsFrom(g.result);
+                return !g.target.returns_wrapped or t.overflowsFrom(g.result);
             },
             .@"unreachable" => false,
             else => true,
