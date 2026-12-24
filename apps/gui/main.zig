@@ -7468,15 +7468,16 @@ const Palette = struct {
     /// assist (snap guides, handles, a tool's clicks), never output. The
     /// construction style (construction.zig) may choose another colour.
     construction: dvui.Color = .{ .r = 0x8a, .g = 0x4f, .b = 0xd8 },
-    /// Sketch geometry held fully by its constraints (the owner,
-    /// 2026-11-29): a deep teal (OKLCH 215), apart from the guides' green
-    /// its constraint marks are drawn in.
-    fixed: dvui.Color = .{ .r = 0x0f, .g = 0x6f, .b = 0x80 },
-    /// Sketch curves on a closed path whose joins are held (`enclosed`):
-    /// the area they bound can be filled and can hold other objects. An
-    /// amber (OKLCH 70); held fully as well, a dark umber of it.
-    enclosed: dvui.Color = .{ .r = 0xb8, .g = 0x76, .b = 0x0a },
-    enclosed_fixed: dvui.Color = .{ .r = 0x7a, .g = 0x4a, .b = 0x00 },
+    /// Sketch geometry with freedom left, and geometry held fully by its
+    /// constraints (Mnemopyx, 2026-12-24: as other sketchers have it, blue
+    /// until held, then black). The blue is lighter and greener than the
+    /// selection's, which also has a halo.
+    free: dvui.Color = .{ .r = 0x2b, .g = 0x93, .b = 0xc9 },
+    fixed: dvui.Color = .{ .r = 0x12, .g = 0x12, .b = 0x12 },
+    /// The tint of an area whose curves close round it for certain (their
+    /// joins held: `enclosed`): it can be filled and can hold other
+    /// objects.
+    enclosed: dvui.Color = .{ .r = 0xc9, .g = 0x9a, .b = 0x4a },
     /// What fails a check: overflow, past an edge, ink in a margin.
     overflow: dvui.Color = .{ .r = 0xf3, .g = 0x46, .b = 0x00 },
     /// The background grid's ink: a cool neutral, laid on at low opacity
@@ -7664,9 +7665,9 @@ pub fn setPalette() void {
         colors.construction = .{ .r = ct.fluor_construction.r, .g = ct.fluor_construction.g, .b = ct.fluor_construction.b };
         colors.overflow = .{ .r = ct.fluor_overflow.r, .g = ct.fluor_overflow.g, .b = ct.fluor_overflow.b };
         colors.missing = .{ .r = ct.fluor_missing.r, .g = ct.fluor_missing.g, .b = ct.fluor_missing.b };
+        colors.free = .{ .r = ct.fluor_free.r, .g = ct.fluor_free.g, .b = ct.fluor_free.b };
         colors.fixed = .{ .r = ct.fluor_fixed.r, .g = ct.fluor_fixed.g, .b = ct.fluor_fixed.b };
         colors.enclosed = .{ .r = ct.fluor_enclosed.r, .g = ct.fluor_enclosed.g, .b = ct.fluor_enclosed.b };
-        colors.enclosed_fixed = .{ .r = ct.fluor_enclosed_fixed.r, .g = ct.fluor_enclosed_fixed.g, .b = ct.fluor_enclosed_fixed.b };
     }
     // The construction style's colour, if one is chosen over the theme's.
     colors.construction = construction_style.colour(colors.construction);

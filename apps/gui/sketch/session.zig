@@ -164,8 +164,19 @@ pub fn skAnalysis() ?skl.solver.Analysis {
     if (doc.sk_an_arena) |*ar| ar.deinit();
     doc.sk_an_arena = .init(doc.state.gpa);
     doc.sk_an = it.sketch.analyse(doc.state.gpa, doc.sk_an_arena.?.allocator()) catch null;
+    doc.sk_closed = skClosed(it.sketch, doc.sk_an_arena.?.allocator());
     doc.sk_an_rev = doc.state.model.revision;
     return doc.sk_an;
+}
+
+/// The areas of `s` closed for certain (their curves' joins held), each
+/// resolved to fill.
+pub fn skClosed(s: *const skl.Sketch, a: std.mem.Allocator) []const geom.fill.Region {
+    const bounds = skl.enclosed.curves(s, a) catch return &.{};
+    const areas = skl.pieces.closedAreas(s, a, bounds) catch return &.{};
+    var out: std.ArrayList(geom.fill.Region) = .empty;
+    for (areas) |loop| out.append(a, geom.fill.nonzero(a, &.{loop}, 1e-3) catch continue) catch break;
+    return out.items;
 }
 
 /// Edits the sketch view `ref` shows, in the sketch's own space (the
