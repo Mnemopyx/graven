@@ -354,6 +354,12 @@ fn beforeCanvas(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, 
         dvui.refresh(null, @src(), box.data().id);
         return true;
     };
+    if (doc.sketch_edit == null and !app.canvas_prompt and flow_view.cursorKeysReach() and canvas_dims.pickedDimension() != null) if (keymap.match1(e, kmode("canvas.dimension"))) |inv| {
+        e.handle(@src(), box.data());
+        _ = app.runAction(inv);
+        dvui.refresh(null, @src(), box.data().id);
+        return true;
+    };
     // Ctrl+< and Ctrl+>: a level out or in, whatever is being edited.
     if (!app.canvas_prompt and doc.sketch_edit == null and flow_view.cursorKeysReach()) if (keymap.match1(e, kmode("canvas"))) |inv| {
         // The ribbon's tools, each by its key; one with a drop runs on

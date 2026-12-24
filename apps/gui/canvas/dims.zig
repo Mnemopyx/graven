@@ -18,6 +18,8 @@ const app = @import("../main.zig");
 const canvas_tracks = @import("tracks.zig");
 const flow_view = @import("../flow/root.zig");
 const sketch_annotate = @import("../sketch/annotate.zig");
+const sketch_strip = @import("../sketch/strip.zig");
+const menus = @import("../menus.zig");
 const sketch_properties = @import("../sketch/properties.zig");
 const cdim = @import("graven_layout").model.sketch_.constraint.dimension;
 
@@ -152,6 +154,27 @@ pub fn pickConstraint(id: layout.model.ObjectId) void {
     app.tell("Constraint picked: drag its line or value to place it; Delete removes it. ");
 }
 
+/// The dimension picked, if it is one (not a set of equal sizes).
+pub fn pickedDimension() ?layout.model.Constraint {
+    const c = constraintById(doc.picked_constraint orelse return null) orelse return null;
+    return if (c.kind == .offset) c else null;
+}
+
+/// The lock beside the dimension picked, as a sketch's has.
+pub fn drawLock(area: dvui.Rect.Physical) void {
+    if (doc.state.tool != .select or canvas_run.holding() or menus.open()) return;
+    const c = pickedDimension() orelse return;
+    const g = dimGeom(c) orelse return;
+    const q = doc.state.view.toPx(area, g.d.text_at);
+    const ns = dvui.windowNaturalScale();
+    // Under the value, or over it at the bottom of the view.
+    const up = q.y + 70 * ns > area.y + area.h;
+    var fw: dvui.FloatingWidget = undefined;
+    sketch_strip.frame(@src(), &fw, .{ .x = q.x, .y = if (up) q.y - 28 * ns else q.y + 18 * ns }, up);
+    defer fw.deinit();
+    sketch_strip.lockButton("constraint.lock", c.driving);
+}
+
 /// The picked constraint, in the properties: what it holds, its value,
 /// its place reset, its removal.
 pub fn pickedConstraintProperties() bool {
@@ -193,7 +216,7 @@ pub fn pickedConstraintProperties() bool {
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
         defer row.deinit();
-        app.keyButton(@src(), "driving-or-reference", 0, .{});
+        if (c.kind == .offset) app.keyIcon(@src(), "lock", sketch_strip.lockIcon(c.driving), 0, .{ .gravity_y = 0.5, .padding = .all(2), .min_size_content = .{ .w = 22, .h = 22 }, .label = .{ .text = if (c.driving) "Constraining" else "Informational" } });
         app.keyButton(@src(), "place-it-as-at-first", 0, .{});
         app.keyButton(@src(), "remove", 0, .{});
     }

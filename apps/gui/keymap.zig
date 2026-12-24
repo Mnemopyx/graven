@@ -50,6 +50,8 @@ pub const modes = [_]M{
     // The constraints for the containers chosen (K with them chosen),
     // while their pop-up is open.
     .{ .name = "canvas.constrain-objects", .kind = .sub, .parent = "canvas", .allows = &.{"constrain-objects"} },
+    // A dimension picked: its lock.
+    .{ .name = "canvas.dimension", .kind = .sub, .parent = "canvas", .allows = &.{"constraint"} },
     .{ .name = "canvas.flow", .kind = .sub, .lifetime = .until_left, .parent = "canvas", .takes_text = true, .allows = &.{ "canvas.flow", "text" } },
     // Choosing a case (Ctrl+Space in a flow): a digit picks one, Space goes
     // back to the case before.
@@ -762,6 +764,7 @@ pub const binds = [_]B{
     .{ .mode = "canvas.constrain-menu", .chord = "v", .action = "constrain-menu.vertical" },
     .{ .mode = "canvas.constrain-menu", .chord = "d", .action = "constrain-menu.distance" },
     .{ .mode = "canvas.constrain-menu", .chord = "escape", .action = "constrain-menu.close" },
+    .{ .mode = "canvas.dimension", .chord = "l", .action = "constraint.lock" },
     .{ .mode = "canvas.constrain-objects", .chord = "w", .action = "constrain-objects.equal-width" },
     .{ .mode = "canvas.constrain-objects", .chord = "h", .action = "constrain-objects.equal-height" },
     .{ .mode = "canvas.constrain-objects", .chord = "g", .action = "constrain-objects.gap" },

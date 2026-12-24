@@ -697,7 +697,11 @@ pub fn skConstrain(kind: SkKind, area: dvui.Rect.Physical) void {
         if (fit.on()) {
             _ = sketch_session.skEdit(.{ .unconstrain_all = fit.held });
         } else if (fit.alike) |x| {
+            const locked = skLocked();
+            const fought = if (sketch_session.skAnalysis()) |an| an.conflicting.len else 0;
             _ = sketch_session.skEdit(.{ .relate = .{ .rel = x.rel, .whos = x.whos, .leader = x.leader } });
+            skTellUnlocked(locked);
+            if (sketch_session.skAnalysis()) |an| if (x.rel != .parallel and an.conflicting.len > fought) sketch_session.tellKept("Held alike, but locked at different sizes: unlock one, or make one of them the leader. ");
         } else for (fit.make) |c| {
             if (c.kind == .joint_angle) skJointHandleFirst(c.kind.joint_angle);
             _ = sketch_session.skEdit(.{ .constrain = c });
@@ -736,6 +740,20 @@ pub fn skConstrain(kind: SkKind, area: dvui.Rect.Physical) void {
         return;
     }
     if (last) |id| skOpenDim(id, area);
+}
+
+/// How many dimensions constrain now.
+pub fn skLocked() usize {
+    const it = sketch_session.skItem() orelse return 0;
+    var n: usize = 0;
+    for (it.sketch.constraints.items) |c| n += @intFromBool(c.driving and c.isDimension());
+    return n;
+}
+
+/// Says so, when fewer constrain than `before`: a follower's own size is its
+/// leader's to decide.
+pub fn skTellUnlocked(before: usize) void {
+    if (skLocked() < before) sketch_session.tellKept("Informational now: the followers' own dimensions, as their leader decides them. ");
 }
 
 /// The dimensions chosen, when nothing else is.

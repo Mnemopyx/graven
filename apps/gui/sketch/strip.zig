@@ -188,8 +188,8 @@ fn standing(area: dvui.Rect.Physical, it: sketch_session.SkPlace, picks: []const
     }
     if (lo.x > hi.x) return false;
     const ns = dvui.windowNaturalScale();
-    // Clear of the marks beside what is selected.
-    const gap = 28 * ns;
+    // Clear of the marks beside what is selected, and a dimension over it.
+    const gap = 40 * ns;
     const m = 8 * ns;
     const above = lo.y - gap - h >= area.y + m;
     // Under one thing selected stand its values: the strip goes under them.
@@ -252,15 +252,7 @@ pub fn draw(area: dvui.Rect.Physical) void {
     if (!standing(area, it, all, 72 * ns)) return;
 
     var fw: dvui.FloatingWidget = undefined;
-    fw.init(@src(), .{ .from = stood.at, .from_gravity_x = 1, .from_gravity_y = if (stood.up) 0 else 1 }, .{
-        .background = true,
-        .border = .all(1),
-        .color_border = .{ .color = app.colors.chrome_ink.opacity(0.22) },
-        .corners = .all(7),
-        .padding = .all(4),
-        .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) },
-        .box_shadow = .{ .color = .black, .offset = .{ .x = 0, .y = 2 }, .fade = 6, .alpha = 0.18 },
-    });
+    frame(@src(), &fw, stood.at, stood.up);
     defer fw.deinit();
     var col = dvui.box(@src(), .{ .dir = .vertical }, .{});
     defer col.deinit();
@@ -301,21 +293,42 @@ fn members(s: *const skl.Sketch) []const skl.ConstraintId {
     return if (out.items.len == 1) out.items else &.{};
 }
 
+/// The box small rows of buttons stand in beside what is chosen: above
+/// `at` when `up`, else below it.
+pub fn frame(src: std.builtin.SourceLocation, fw: *dvui.FloatingWidget, at: dvui.Point.Physical, up: bool) void {
+    fw.init(src, .{ .from = at, .from_gravity_x = 1, .from_gravity_y = if (up) 0 else 1 }, .{
+        .background = true,
+        .border = .all(1),
+        .color_border = .{ .color = app.colors.chrome_ink.opacity(0.22) },
+        .corners = .all(7),
+        .padding = .all(4),
+        .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) },
+        .box_shadow = .{ .color = .black, .offset = .{ .x = 0, .y = 2 }, .fade = 6, .alpha = 0.18 },
+    });
+}
+
 /// A lock, shut where the dimensions chosen hold their sizes, open where
 /// they only show them; its key L (Mnemopyx, 2026-12-24).
 fn dimensionRow(s: *const skl.Sketch, dims: []const skl.ConstraintId) void {
     if (dims.len == 0) return;
+    lockButton("sketch.dimension.lock", sketch_constrain.skAllLocked(s, dims));
+}
+
+pub fn lockIcon(locked: bool) []const u8 {
+    return icons.gravenAny(if (locked) .con_locked else .con_unlocked) orelse dvui.entypo.lock;
+}
+
+/// The lock's button `id`, a sketch's or the canvas's, with its key.
+pub fn lockButton(id: []const u8, locked: bool) void {
     const was = ribbon_pane.in_ribbon;
     ribbon_pane.in_ribbon = true;
     defer ribbon_pane.in_ribbon = was;
-    const locked = sketch_constrain.skAllLocked(s, dims);
-    const id = "sketch.dimension.lock";
     const e = elements.find(id) orelse return;
     const tag = app.uniqueTag(id);
     const key = "L";
     ribbon_pane.ribbon_next_badge = key;
     var wd: dvui.WidgetData = undefined;
-    app.keyIcon(@src(), tag, icons.gravenAny(if (locked) .con_locked else .con_unlocked) orelse dvui.entypo.lock, 0, .{ .tag = tag, .data_out = &wd, .color_fill = if (locked) .{ .color = app.colors.accent_tint } else null });
+    app.keyIcon(@src(), tag, lockIcon(locked), 0, .{ .tag = tag, .data_out = &wd, .color_fill = if (locked) .{ .color = app.colors.accent_tint } else null });
     app.elementTipFor(@src(), wd.borderRectScale().r, e, false, 0, key);
 }
 
@@ -352,7 +365,9 @@ const button_look: dvui.Options = .{ .margin = .all(1), .padding = .{ .x = 8, .y
 pub fn onLead() void {
     const it = sketch_session.skItem() orelse return;
     const c = leadable(it.sketch, members(it.sketch)) orelse return;
+    const locked = sketch_constrain.skLocked();
     _ = sketch_session.skEdit(.{ .lead = .{ .c = c, .on = !it.sketch.constraints.items[c].kind.member.leads } });
+    sketch_constrain.skTellUnlocked(locked);
 }
 
 /// The members chosen are taken out of their sets.

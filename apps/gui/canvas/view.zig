@@ -278,6 +278,7 @@ fn canvas(active: bool, view: u8) void {
     canvas_select.drawEngagement(area);
     canvas_snap.drawSnapGuides(area);
     canvas_transform.drawPivot(area);
+    canvas_dims.drawLock(area);
     canvas_pointer.drawPointer(area);
 
     // What the tool in use would make is in the document shown
