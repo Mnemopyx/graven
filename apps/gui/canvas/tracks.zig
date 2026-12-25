@@ -19,6 +19,7 @@ const canvas_select = @import("select.zig");
 const canvas_run = @import("run.zig");
 const tools = @import("graven_tools");
 const app = @import("../main.zig");
+const canvas_colours = @import("colours.zig");
 const flow_view = @import("../flow/root.zig");
 const sketch_session = @import("../sketch/session.zig");
 const sketch_draw = @import("../sketch/draw.zig");
@@ -357,7 +358,7 @@ pub fn drawGuides(area: dvui.Rect.Physical) void {
             .guide => |c| c.space == doc.shown_space and c.index == gi,
             else => false,
         };
-        const c = if (chosen) app.colors.select else app.colors.construction;
+        const c = if (chosen) canvas_colours.now.selected else canvas_colours.now.construction;
         if (app.fluorescent(c)) app.glowUnder(&.{ doc.state.view.toPx(area, seg[0]), doc.state.view.toPx(area, seg[1]) }, false, ns, c);
         construction_style.line(&.{ doc.state.view.toPx(area, seg[0]), doc.state.view.toPx(area, seg[1]) }, c, (if (chosen) @as(f32, 1.6) else 1) * ns);
     }
@@ -824,12 +825,12 @@ fn sameRun(x: geom.path.Ring, y: geom.path.Ring) bool {
 pub fn drawSegmentPicks(area: dvui.Rect.Physical) void {
     for (doc.segment_picks.items) |sp| {
         const run = pickedSegment(sp) orelse continue;
-        haloPath(area, .{ .rings = &.{run} }, app.colors.select);
+        haloPath(area, .{ .rings = &.{run} }, canvas_colours.now.selected);
     }
     if (doc.state.tool != .select or !shiftHeld() or canvas_run.underWay() or doc.sketch_edit != null) return;
     const m = doc.state.mouse orelse return;
     const s = segmentAt(m) orelse return;
-    haloPath(area, .{ .rings = &.{s.run} }, app.colors.select.opacity(0.55));
+    haloPath(area, .{ .rings = &.{s.run} }, canvas_colours.now.hover.opacity(0.55));
 }
 
 /// A highlighted boundary path that is not a plain rectangle: the core
@@ -1034,7 +1035,7 @@ pub fn drawHover(area: dvui.Rect.Physical) void {
     const t = over_text orelse (if (canvas_snap.boundary_mode) (if (hit) |h| h.target else null) else hoverTargetAt(m)) orelse return;
     doc.hover_target = t;
     const px = dvui.windowNaturalScale();
-    const hover = app.colors.select.opacity(0.75);
+    const hover = canvas_colours.now.hover.opacity(0.75);
     // Halos mark what can be selected only while Select boundaries is on
     // (off, hovering shows only a slot's text; the owner, 2026-11-22), and
     // only while nothing is selected: with a selection its drag points
@@ -1044,14 +1045,14 @@ pub fn drawHover(area: dvui.Rect.Physical) void {
     // Select boundaries: the picked object's whole boundary haloed, and
     // the point on it nearest the pointer marked.
     if (over_text == null) if (hit) |h| if (halo_ok) {
-        haloBoundary(area, h.boundary, app.colors.select);
+        haloBoundary(area, h.boundary, canvas_colours.now.hover);
         const c = doc.state.view.toPx(area, h.at);
-        sketch_draw.skRing(c, 3 * px, app.colors.select, 1.5 * px);
+        sketch_draw.skRing(c, 3 * px, canvas_colours.now.hover, 1.5 * px);
     };
     switch (t) {
         .tile, .track, .row, .panel, .grid, .art, .guide, .figure_place, .frame, .view, .image, .sketch, .generated, .placed_model => {},
         .slot => |x| {
-            doc.state.view.rect(area, x.box).fill(.square, .{ .color = .{ .color = app.colors.select.opacity(0.08) } });
+            doc.state.view.rect(area, x.box).fill(.square, .{ .color = .{ .color = canvas_colours.now.hover.opacity(0.08) } });
             doc.state.view.rect(area, x.box).stroke(.square, .{ .thickness = px, .color = .{ .color = hover } });
             dvui.cursorSet(.ibeam);
         },
@@ -1304,7 +1305,7 @@ pub fn drawCursor(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pl
         const po = app.parentOrigin(pi);
         const tm: ?geom.Affine = if (t.map) |mx| geom.Affine.translate(-po.x, -po.y).then(mx).then(geom.Affine.translate(po.x, po.y)) else null;
         // The cursor pulses: it is where typing goes.
-        const focus = app.colors.select.opacity(pulse());
+        const focus = canvas_colours.now.text_cursor.opacity(pulse());
         // The segment, faintly, then the bar a little past its edges.
         if (tm == null) doc.state.view.rect(area, b).fill(.square, .{ .color = .{ .color = focus.opacity(0.06) } });
         const over = 1.0;
@@ -1384,9 +1385,6 @@ fn marchingQuad(pts: [4]dvui.Point.Physical, colour: dvui.Color, width: f32) voi
 }
 
 /// How strongly the flow cursor shows now, 0.55 to 1: a slow pulse.
-/// The caret's colour: a laser's red, unlike anything else drawn.
-const laser: dvui.Color = .{ .r = 0xff, .g = 0x1f, .b = 0x2d };
-
 /// The caret drawn as laser speckle (decided 2026-11-21: in content
 /// editing the caret attracts the eye, and nothing is haloed): from `p0` to
 /// `p1` (device pixels), a faint core line under grains whose brightness
@@ -1409,7 +1407,7 @@ fn speckleCaretWide(p0: dvui.Point.Physical, p1: dvui.Point.Physical, wide: f32)
     const u: [2]f32 = .{ dx / len, dy / len };
     const nrm: [2]f32 = .{ -u[1], u[0] };
     // The core: where the caret is, always legible.
-    dvui.Path.stroke(.{ .points = &.{ p0, p1 } }, .{ .thickness = 1.2 * ns * wide, .color = .{ .color = laser.opacity(0.55) } });
+    dvui.Path.stroke(.{ .points = &.{ p0, p1 } }, .{ .thickness = 1.2 * ns * wide, .color = .{ .color = canvas_colours.now.caret.opacity(0.55) } });
     const cell: f32 = 1.3 * ns;
     const along: usize = @intFromFloat(@ceil(len / cell));
     const across: usize = if (wide > 1) 9 else 5;
@@ -1435,7 +1433,7 @@ fn speckleCaretWide(p0: dvui.Point.Physical, p1: dvui.Point.Physical, wide: f32)
         const cx = p0.x + u[0] * t + nrm[0] * (off + (rnd.float(f32) - 0.5) * 0.5 * cell);
         const cy = p0.y + u[1] * t + nrm[1] * (off + (rnd.float(f32) - 0.5) * 0.5 * cell);
         const h = 0.5 * cell * (0.6 + 0.4 * @min(1, intensity / 2));
-        const col: dvui.Color.PMA = .fromColor(laser.opacity(a));
+        const col: dvui.Color.PMA = .fromColor(canvas_colours.now.caret.opacity(a));
         const base: Index = @intCast(4 * k);
         tb.appendVertex(.{ .pos = .{ .x = cx - h, .y = cy - h }, .col = col });
         tb.appendVertex(.{ .pos = .{ .x = cx + h, .y = cy - h }, .col = col });
@@ -1500,7 +1498,7 @@ pub fn drawTileTracks(area: dvui.Rect.Physical, pi: Parent, t: layout.place.Plac
         const b = tt.place.inset.inset(face);
         if (!(b.width() > 0 and b.height() > 0)) continue;
         const strong = edited != null and edited.? == tt.id;
-        const colour = if (strong) app.colors.select.opacity(0.8) else app.colors.construction.opacity(0.7);
+        const colour = if (strong) canvas_colours.now.selected.opacity(0.8) else canvas_colours.now.track.opacity(0.7);
         if (mx) |m| {
             var pts = [_]geom.Point{ .{ .x = b.x0, .y = b.y1 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x0, .y = b.y0 } };
             for (&pts) |*q| q.* = canvas_select.onSheetPoint(pi, m.apply(q.*));
@@ -1556,7 +1554,7 @@ pub fn contentBand(area: dvui.Rect.Physical, pi: Parent, ri: usize, on: bool) vo
     }
     const r = doc.state.model.regionsIn(pi)[ri];
     const w = std.math.clamp(0.5 * r.pitchMm(), 1, 4);
-    const tint: dvui.Color = app.colors.construction.opacity(if (on) 0.16 else 0.09);
+    const tint: dvui.Color = canvas_colours.now.track.opacity(if (on) 0.16 else 0.09);
     const sides = [_]geom.Box{
         .{ .x0 = b.x0 - w, .x1 = b.x1 + w, .y0 = b.y1, .y1 = b.y1 + w },
         .{ .x0 = b.x0 - w, .x1 = b.x1 + w, .y0 = b.y0 - w, .y1 = b.y0 },
@@ -1587,7 +1585,7 @@ fn mapPx(area: dvui.Rect.Physical, tm: ?geom.Affine, q: geom.Point) dvui.Point.P
 /// line) as a hooked arrow, right then down, at the end of its line.
 pub fn drawFlowMarks(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.Placed) void {
     const px = dvui.windowNaturalScale();
-    const ghost = app.colors.guide.opacity(0.55);
+    const ghost = canvas_colours.now.flow_mark.opacity(0.55);
     for (placed.wraps) |w| {
         const r = doc.state.model.regionsIn(w.flow_parent)[w.region];
         if (r.major() != .row) continue;
@@ -1635,7 +1633,7 @@ pub fn drawFlowMarks(area: dvui.Rect.Physical, pi: Parent, placed: *const layout
         const inset = r.pitchMm() * 0.08;
         const p0: geom.Point = if (r.major() == .row) .{ .x = band.x0 + a_mid, .y = band.y0 + inset } else .{ .x = band.x1 - inset, .y = band.y1 - a_mid };
         const p1: geom.Point = if (r.major() == .row) .{ .x = band.x0 + b_mid, .y = band.y0 + inset } else .{ .x = band.x1 - inset, .y = band.y1 - b_mid };
-        dvui.Path.stroke(.{ .points = &.{ mapPx(area, tm, p0), mapPx(area, tm, p1) } }, .{ .thickness = 2 * px, .color = .{ .color = app.colors.select.opacity(0.7) } });
+        dvui.Path.stroke(.{ .points = &.{ mapPx(area, tm, p0), mapPx(area, tm, p1) } }, .{ .thickness = 2 * px, .color = .{ .color = canvas_colours.now.selected.opacity(0.7) } });
     }
     for (placed.items) |it| {
         const what = (flow_view.modelItem(pi, it) orelse continue).what;

@@ -5,14 +5,13 @@
 //! exports never see any of it.
 //!
 //! - Light Table: a white lamp; every colour shown as it is.
-//! - Black Light Table: a near-UV lamp. Ordinary materials do not
-//!   fluoresce, so a colour is shown by how much of the lamp it passes:
-//!   its lightness on a ramp from near-black to the lamp's violet (`lit`).
-//!   Paper and tile faces glow violet, ink and edges are dark against them.
-//!   What is emphasised (selection, cursor, guides, construction, warnings)
-//!   is drawn in fluorescent pigments, which glow (`glows`). A sketch is
-//!   what you draw yourself, in fluorescent pens on dark film: its page is
-//!   near black, its geometry, marks and ink glow (`pen`).
+//! - Black Light Table: blacklight tubes under a sheet of film, drawn on
+//!   with fluorescent pens (Mnemopyx, 2026-12-24; on the canvas too,
+//!   2026-12-25). Lines and letters glow, in the pen nearest their own
+//!   colour (`pen`, `print`); a filled area is film, which lets a little of
+//!   the light through, more the lighter it is, tinted by its colour
+//!   (`film`). What is chosen, aimed or wrong glows too (`glows`); the
+//!   layout's own lines are pencil, which does not.
 //!
 //! A theme's colours are its file in `themes/`: one for each name.
 
@@ -43,26 +42,25 @@ fn rgb(r: u8, g: u8, b: u8) struct { r: u8, g: u8, b: u8 } {
     return .{ .r = r, .g = g, .b = b };
 }
 
-/// The Black Light Table's ramp: what passes no light, and the lamp itself
-/// seen through clear film.
-pub const uv_dark = rgb(0x08, 0x05, 0x12);
-pub const uv_lamp = rgb(0x52, 0x34, 0xae);
+/// Film under the Black Light Table's lamp: what passes no light, and what
+/// passes all it can.
+const film_dark = rgb(0x0c, 0x07, 0x1c);
+const film_clear = rgb(0x46, 0x38, 0x8c);
+/// The white pen, and the faintest it is drawn.
+const pen_white = rgb(0xf6, 0xf2, 0xff);
+const pen_faint = rgb(0x52, 0x34, 0xae);
+/// A picture's white, as film passes it.
+const picture_white = rgb(0xb4, 0xa6, 0xf4);
 
-/// The names a theme gives colours to: the canvas's emphasis, and every
-/// use of colour in the sketch editor (`sketch/colours.zig`).
-pub const CanvasNames = struct {
-    /// The selection, the flow cursor, shapes being drawn.
-    select: []const u8,
-    /// Guides and names: annotation that is not content.
-    guide: []const u8,
-    construction: []const u8,
-    /// What fails a check.
-    overflow: []const u8,
-    /// The ground of a tile missing a glyph.
-    missing: []const u8,
+/// The names a theme gives colours to: every use of colour on the canvas
+/// (`canvas/colours.zig`) and in the sketch editor (`sketch/colours.zig`).
+fn Names(comptime Use: type) type {
+    return std.enums.EnumFieldStruct(Use, []const u8, null);
+}
+pub const Palette = struct {
+    canvas: Names(@import("colours.zig").Use),
+    sketch: Names(@import("../sketch/colours.zig").Use),
 };
-pub const SketchNames = std.enums.EnumFieldStruct(@import("../sketch/colours.zig").Use, []const u8, null);
-pub const Palette = struct { canvas: CanvasNames, sketch: SketchNames };
 
 /// Theme `t`'s palette: its file in `themes/`.
 pub fn palette(comptime t: Theme) Palette {
@@ -80,8 +78,19 @@ pub fn hex(comptime s: []const u8) [4]u8 {
     return out;
 }
 
-/// Set while a sketch is drawn in its editor: there what the document
-/// colours is drawn in pens, not lit from under.
+/// `names`' colours as `Set`, a colour by the same names.
+pub fn parsed(comptime Set: type, comptime names: anytype) Set {
+    @setEvalBranchQuota(40_000);
+    var out: Set = undefined;
+    for (std.meta.fieldNames(Set)) |n| {
+        const c = hex(@field(names, n));
+        @field(out, n) = .{ .r = c[0], .g = c[1], .b = c[2], .a = c[3] };
+    }
+    return out;
+}
+
+/// Set while a sketch is drawn in its editor: there everything the
+/// document colours is drawn in pens, its areas too.
 pub var in_sketch = false;
 
 /// Whether emphasis glows (a soft halo round its strokes).
@@ -89,26 +98,56 @@ pub fn glows() bool {
     return current == .black_light_table;
 }
 
-/// A document colour as the current lamp shows it (alpha kept).
-pub fn lit(c: anytype) @TypeOf(c) {
+/// A document's colour as the current lamp shows an area of it (alpha
+/// kept).
+pub fn area(c: anytype) @TypeOf(c) {
     return switch (current) {
         .light_table => c,
-        .black_light_table => if (in_sketch) pen(c) else uv(c),
+        .black_light_table => if (in_sketch) pen(c) else film(c),
     };
 }
 
-/// Under near-UV: the colour's lightness (sRGB luma) on the dark-to-lamp
-/// ramp, slightly eased so mid greys keep apart.
-pub fn uv(c: anytype) @TypeOf(c) {
-    const r: f32 = @floatFromInt(c.r);
-    const g: f32 = @floatFromInt(c.g);
-    const b: f32 = @floatFromInt(c.b);
-    const y = std.math.clamp((0.2126 * r + 0.7152 * g + 0.0722 * b) / 255, 0, 1);
-    const t = std.math.pow(f32, y, 1.15);
+/// The same of a line or a letter.
+pub fn line(c: anytype) @TypeOf(c) {
+    return switch (current) {
+        .light_table => c,
+        .black_light_table => if (in_sketch) pen(c) else print(c),
+    };
+}
+
+/// What a picture's white is shown as.
+pub fn picture(c: anytype) @TypeOf(c) {
+    if (current == .light_table) return c;
     var out = c;
-    out.r = mix(uv_dark.r, uv_lamp.r, t);
-    out.g = mix(uv_dark.g, uv_lamp.g, t);
-    out.b = mix(uv_dark.b, uv_lamp.b, t);
+    out.r = picture_white.r;
+    out.g = picture_white.g;
+    out.b = picture_white.b;
+    return out;
+}
+
+/// sRGB luma, 0 to 1.
+fn luma(c: anytype) f32 {
+    return (0.2126 * @as(f32, @floatFromInt(c.r)) + 0.7152 * @as(f32, @floatFromInt(c.g)) + 0.0722 * @as(f32, @floatFromInt(c.b))) / 255;
+}
+
+/// How much of a hue a colour has, 0 (a neutral) to 1.
+fn hue(c: anytype) f32 {
+    const lo: f32 = @floatFromInt(@min(c.r, c.g, c.b));
+    const hi: f32 = @floatFromInt(@max(c.r, c.g, c.b));
+    return std.math.clamp(((hi - lo) / @max(hi, 1) - 0.12) / 0.3, 0, 1) * std.math.clamp((hi - lo) / 40, 0, 1);
+}
+
+/// A filled area as film: from dark to clear by its lightness, tinted by
+/// its hue; always dark enough for a pen's line to show on it.
+pub fn film(c: anytype) @TypeOf(c) {
+    const y = luma(c);
+    const s = 0.6 * hue(c);
+    var out = c;
+    inline for (.{ "r", "g", "b" }) |f| {
+        const tone: f32 = @floatFromInt(mix(@field(film_dark, f), @field(film_clear, f), y));
+        const tint = 0.45 * @as(f32, @floatFromInt(@field(c, f)));
+        @field(out, f) = @intFromFloat(@round(tone + (tint - tone) * s));
+    }
     return out;
 }
 
@@ -116,14 +155,23 @@ pub fn uv(c: anytype) @TypeOf(c) {
 /// one white the darker it is (ink on paper is what shows; under this lamp
 /// it is what glows).
 pub fn pen(c: anytype) @TypeOf(c) {
+    return penOf(c, luma(c));
+}
+
+/// `pen` for what is printed on something of its own colour: light on dark
+/// shows as well as dark on light, and only the greys between are fainter.
+pub fn print(c: anytype) @TypeOf(c) {
+    return penOf(c, 0.45 * (1 - @abs(2 * luma(c) - 1)));
+}
+
+fn penOf(c: anytype, faint: f32) @TypeOf(c) {
     const lo: f32 = @floatFromInt(@min(c.r, c.g, c.b));
     const hi: f32 = @floatFromInt(@max(c.r, c.g, c.b));
-    const luma = (0.2126 * @as(f32, @floatFromInt(c.r)) + 0.7152 * @as(f32, @floatFromInt(c.g)) + 0.0722 * @as(f32, @floatFromInt(c.b))) / 255;
-    const s = std.math.clamp(((hi - lo) / @max(hi, 1) - 0.12) / 0.3, 0, 1) * std.math.clamp((hi - lo) / 40, 0, 1);
+    const s = hue(c);
     var out = c;
-    inline for (.{ "r", "g", "b" }, .{ rgb(0xf6, 0xf2, 0xff).r, rgb(0xf6, 0xf2, 0xff).g, rgb(0xf6, 0xf2, 0xff).b }, .{ uv_lamp.r, uv_lamp.g, uv_lamp.b }) |f, white, dim| {
+    inline for (.{ "r", "g", "b" }) |f| {
         const vivid: f32 = if (hi > lo) 48 + (@as(f32, @floatFromInt(@field(c, f))) - lo) / (hi - lo) * 207 else 0;
-        const neutral: f32 = @floatFromInt(mix(white, dim, luma));
+        const neutral: f32 = @floatFromInt(mix(@field(pen_white, f), @field(pen_faint, f), faint));
         @field(out, f) = @intFromFloat(@round(neutral + (vivid - neutral) * s));
     }
     return out;
@@ -134,20 +182,21 @@ fn mix(a: u8, b: u8, t: f32) u8 {
     return @intFromFloat(@round(std.math.clamp(v, 0, 255)));
 }
 
-test "pens: black ink glows white, red ink red" {
+test "pens: black ink glows white, red ink red; white print glows as black does" {
     const C = struct { r: u8, g: u8, b: u8, a: u8 = 255 };
-    try std.testing.expectEqual(C{ .r = 0xf6, .g = 0xf2, .b = 0xff }, pen(C{ .r = 0, .g = 0, .b = 0 }));
+    const white: C = .{ .r = 0xf6, .g = 0xf2, .b = 0xff };
+    try std.testing.expectEqual(white, pen(C{ .r = 0, .g = 0, .b = 0 }));
     try std.testing.expectEqual(C{ .r = 255, .g = 48, .b = 48 }, pen(C{ .r = 160, .g = 0, .b = 0 }));
+    try std.testing.expectEqual(white, print(C{ .r = 0, .g = 0, .b = 0 }));
+    try std.testing.expectEqual(white, print(C{ .r = 255, .g = 255, .b = 255 }));
 }
 
-test "light table leaves colours alone; black light maps by lightness" {
+test "light table leaves colours alone; black light shows areas as film" {
     const C = struct { r: u8, g: u8, b: u8, a: u8 = 255 };
     current = .light_table;
-    try std.testing.expectEqual(C{ .r = 1, .g = 2, .b = 3 }, lit(C{ .r = 1, .g = 2, .b = 3 }));
+    try std.testing.expectEqual(C{ .r = 1, .g = 2, .b = 3 }, area(C{ .r = 1, .g = 2, .b = 3 }));
     current = .black_light_table;
     defer current = .light_table;
-    const w = lit(C{ .r = 255, .g = 255, .b = 255, .a = 100 });
-    try std.testing.expectEqual(C{ .r = uv_lamp.r, .g = uv_lamp.g, .b = uv_lamp.b, .a = 100 }, w);
-    const k = lit(C{ .r = 0, .g = 0, .b = 0 });
-    try std.testing.expectEqual(C{ .r = uv_dark.r, .g = uv_dark.g, .b = uv_dark.b }, k);
+    try std.testing.expectEqual(C{ .r = film_clear.r, .g = film_clear.g, .b = film_clear.b, .a = 100 }, area(C{ .r = 255, .g = 255, .b = 255, .a = 100 }));
+    try std.testing.expectEqual(C{ .r = film_dark.r, .g = film_dark.g, .b = film_dark.b }, area(C{ .r = 0, .g = 0, .b = 0 }));
 }

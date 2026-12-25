@@ -20,6 +20,7 @@ const Feature = layout.model.Feature;
 const canvas_select = @import("select.zig");
 const canvas_run = @import("run.zig");
 const app = @import("../main.zig");
+const canvas_colours = @import("colours.zig");
 const canvas_tracks = @import("tracks.zig");
 const flow_view = @import("../flow/root.zig");
 const sketch_draw = @import("../sketch/draw.zig");
@@ -90,10 +91,10 @@ fn makeSpark(dx: f32, dy: f32, arrow: bool, ns: f32) ?*dvui.backend.c.SDL_Cursor
         .dx = dx,
         .dy = dy,
         .arrow = arrow,
-        .a = sparkColor(app.colors.select),
-        .b = sparkColor(app.colors.overflow),
-        .ink = sparkColor(app.colors.ink),
-        .paper = sparkColor(app.colors.paper),
+        .a = sparkColor(canvas_colours.now.selected),
+        .b = sparkColor(canvas_colours.now.problem),
+        .ink = sparkColor(canvas_colours.now.pointer),
+        .paper = sparkColor(canvas_colours.now.pointer_halo),
     };
     const sz1 = spark.size(base) orelse return null;
     var hi = base;
@@ -180,10 +181,10 @@ pub fn annunciate(area: dvui.Rect.Physical, q: dvui.Point.Physical, text: []cons
         .rect = r,
         .padding = .{ .x = app.annotation_pad + 2, .w = app.annotation_pad + 2, .y = app.annotation_pad, .h = app.annotation_pad },
         .background = true,
-        .color_fill = .{ .color = app.colors.paper.opacity(0.92) },
-        .color_text = .{ .color = app.colors.ink },
+        .color_fill = .{ .color = canvas_colours.now.readout.opacity(0.92) },
+        .color_text = .{ .color = canvas_colours.now.readout_text },
         .border = .all(1),
-        .color_border = .{ .color = app.colors.select.opacity(0.6) },
+        .color_border = .{ .color = canvas_colours.now.readout_edge.opacity(0.6) },
         .corners = .all(3),
         .font = font,
         .id_extra = 71000,
@@ -205,14 +206,14 @@ pub fn scintillate(q: dvui.Point.Physical, r: f32) void {
         const s_ = @sin(ang);
         const inner = r * 0.75;
         const outer = r * 1.55;
-        const col = if (spark.firstColour(i, t)) app.colors.select else app.colors.overflow;
+        const col = if (spark.firstColour(i, t)) canvas_colours.now.selected else canvas_colours.now.problem;
         dvui.Path.stroke(.{ .points = &.{ .{ .x = q.x + c * inner, .y = q.y + s_ * inner }, .{ .x = q.x + c * outer, .y = q.y + s_ * outer } } }, .{ .thickness = 2 * ns, .color = .{ .color = col.opacity(glow) } });
     }
-    sketch_draw.skRing(q, r * 0.55, app.colors.select, 1.5 * ns);
+    sketch_draw.skRing(q, r * 0.55, canvas_colours.now.selected, 1.5 * ns);
     // The exact point.
     const l: f32 = r * 0.4;
-    dvui.Path.stroke(.{ .points = &.{ .{ .x = q.x - l, .y = q.y }, .{ .x = q.x + l, .y = q.y } } }, .{ .thickness = ns, .color = .{ .color = app.colors.ink } });
-    dvui.Path.stroke(.{ .points = &.{ .{ .x = q.x, .y = q.y - l }, .{ .x = q.x, .y = q.y + l } } }, .{ .thickness = ns, .color = .{ .color = app.colors.ink } });
+    dvui.Path.stroke(.{ .points = &.{ .{ .x = q.x - l, .y = q.y }, .{ .x = q.x + l, .y = q.y } } }, .{ .thickness = ns, .color = .{ .color = canvas_colours.now.pointer } });
+    dvui.Path.stroke(.{ .points = &.{ .{ .x = q.x, .y = q.y - l }, .{ .x = q.x, .y = q.y + l } } }, .{ .thickness = ns, .color = .{ .color = canvas_colours.now.pointer } });
 }
 
 /// An action of mode `canvas.engage`: Tab locks onto the next engagement
@@ -294,14 +295,14 @@ pub fn pickRing(q: dvui.Point.Physical) void {
         const t: f32 = @as(f32, @floatFromInt(k)) / pts.len * 2 * std.math.pi;
         p.* = .{ .x = q.x + (r - 0.5 * ns) * @cos(t), .y = q.y + (r - 0.5 * ns) * @sin(t) };
     }
-    dvui.Path.fillConvex(.{ .points = &pts }, .{ .color = .{ .color = app.colors.select.opacity(0.06) } });
+    dvui.Path.fillConvex(.{ .points = &pts }, .{ .color = .{ .color = canvas_colours.now.hover.opacity(0.06) } });
     // A thin white outline round the dark ring, as the other pointer
     // sprites have (the owner, 2026-12-01), so it shows on dark ink too.
-    dvui.Path.stroke(.{ .points = &pts }, .{ .thickness = 2.6 * ns, .color = .{ .color = dvui.Color.white }, .closed = true });
-    dvui.Path.stroke(.{ .points = &pts }, .{ .thickness = 1.2 * ns, .color = .{ .color = app.colors.ink.opacity(0.9) }, .closed = true });
+    dvui.Path.stroke(.{ .points = &pts }, .{ .thickness = 2.6 * ns, .color = .{ .color = canvas_colours.now.pointer_halo }, .closed = true });
+    dvui.Path.stroke(.{ .points = &pts }, .{ .thickness = 1.2 * ns, .color = .{ .color = canvas_colours.now.pointer.opacity(0.9) }, .closed = true });
     const lo = 2.5 * ns;
     const hi = r - 2 * ns;
-    const c = app.colors.ink.opacity(0.4);
+    const c = canvas_colours.now.pointer.opacity(0.4);
     const dirs = [_][2]f32{ .{ 1, 0 }, .{ -1, 0 }, .{ 0, 1 }, .{ 0, -1 } };
     for (dirs) |d| dvui.Path.stroke(.{ .points = &.{ .{ .x = q.x + d[0] * lo, .y = q.y + d[1] * lo }, .{ .x = q.x + d[0] * hi, .y = q.y + d[1] * hi } } }, .{ .thickness = ns, .color = .{ .color = c } });
 }
@@ -314,9 +315,9 @@ pub fn drawPointerMark() void {
     const r: dvui.Rect.Physical = .{ .x = pm.p.x - size / 2, .y = pm.p.y - size / 2, .w = size, .h = size };
     const ink = dvui.themeGet().color(.control, .text);
     switch (pm.mark) {
-        .grab => icons.drawAt(.hand, r, ink, app.colors.paper),
-        .grabbing => icons.drawAt(.hand_grabbing, r, ink, app.colors.paper),
-        .locked => icons.drawAt(.lock, r, ink, app.colors.overflow.opacity(0.5)),
+        .grab => icons.drawAt(.hand, r, ink, canvas_colours.now.pointer_halo),
+        .grabbing => icons.drawAt(.hand_grabbing, r, ink, canvas_colours.now.pointer_halo),
+        .locked => icons.drawAt(.lock, r, ink, canvas_colours.now.problem.opacity(0.5)),
         .cursor => {},
     }
 }
@@ -333,7 +334,7 @@ pub fn drawSelection(area: dvui.Rect.Physical) void {
         // made from a sketch, line art, a figure's wrap): haloed along its
         // real path, not a box standing in for it.
         if (maybe) |bd| if (bd.asBox() == null) {
-            canvas_tracks.haloPath(area, bd, app.colors.select);
+            canvas_tracks.haloPath(area, bd, canvas_colours.now.selected);
             continue;
         };
         // A group: its members, each by its own boundary, not a box round
@@ -344,18 +345,18 @@ pub fn drawSelection(area: dvui.Rect.Physical) void {
         }
         const b = canvas_select.containerBox(id) orelse continue;
         const r = doc.state.view.rect(area, b);
-        r.fill(.square, .{ .color = .{ .color = app.colors.select.opacity(0.14) } });
-        r.stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = app.colors.select.opacity(0.7) } });
+        r.fill(.square, .{ .color = .{ .color = canvas_colours.now.selected.opacity(0.14) } });
+        r.stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = canvas_colours.now.selected.opacity(0.7) } });
     }
     var hb: [8]canvas_select.Handle = undefined;
     for (hb[0..canvas_select.resizeHandles(&hb)]) |h| {
         const q = doc.state.view.toPx(area, h.at);
         const s: f32 = 4.5 * px;
         // A selection's drag points glow, set apart from the drawing.
-        if (doc.canvas_eq == null and doc.track_cursor == null) canvas_tracks.haloPoint(q, s, app.colors.select);
+        if (doc.canvas_eq == null and doc.track_cursor == null) canvas_tracks.haloPoint(q, s, canvas_colours.now.selected);
         const grip: dvui.Rect.Physical = .{ .x = q.x - s, .y = q.y - s, .w = 2 * s, .h = 2 * s };
-        grip.fill(.square, .{ .color = .{ .color = app.colors.paper } });
-        grip.stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = app.colors.select } });
+        grip.fill(.square, .{ .color = .{ .color = canvas_colours.now.handle } });
+        grip.stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = canvas_colours.now.selected } });
     }
 }
 
@@ -372,13 +373,13 @@ pub fn drawGroupMembers(area: dvui.Rect.Physical, members: []const layout.model.
             continue;
         }
         if (maybe) |bd| if (bd.asBox() == null) {
-            canvas_tracks.haloPath(area, bd, app.colors.select);
+            canvas_tracks.haloPath(area, bd, canvas_colours.now.selected);
             continue;
         };
         const b = canvas_select.containerBox(mid) orelse continue;
         const r = doc.state.view.rect(area, b);
-        r.fill(.square, .{ .color = .{ .color = app.colors.select.opacity(0.14) } });
-        r.stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = app.colors.select.opacity(0.7) } });
+        r.fill(.square, .{ .color = .{ .color = canvas_colours.now.selected.opacity(0.14) } });
+        r.stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = canvas_colours.now.selected.opacity(0.7) } });
     }
 }
 

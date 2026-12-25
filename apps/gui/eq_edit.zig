@@ -8,6 +8,7 @@ const geom = layout.geom;
 const TileId = layout.TileId;
 const Parent = layout.model.Parent;
 const app = @import("main.zig");
+const canvas_colours = @import("canvas/colours.zig");
 const doc = @import("doc.zig");
 const canvas_tracks = @import("canvas/tracks.zig");
 const flow_view = @import("flow/root.zig");
@@ -1095,26 +1096,26 @@ pub fn drawCanvasEq(area: dvui.Rect.Physical, pi: Parent, l: layout.place.Placed
         }
         const p0 = doc.state.view.toPx(area, eqPt(l.lin, at, .{ .x = x0, .y = 0 }));
         const p1 = doc.state.view.toPx(area, eqPt(l.lin, at, .{ .x = x1, .y = 0 }));
-        dvui.Path.stroke(.{ .points = &.{ p0, p1 } }, .{ .thickness = px, .color = .{ .color = canvas_paint.construction.baseline.opacity(0.7) } });
+        dvui.Path.stroke(.{ .points = &.{ p0, p1 } }, .{ .thickness = px, .color = .{ .color = canvas_colours.now.measure_baseline.opacity(0.7) } });
     }
     // Every object's box: fields faintest, then leaves and structures.
     for (r.boxes) |b| {
         const alpha: f32 = if (b.kind == .field) 0.18 else 0.35;
-        strokeQuad(area, b.corners, at, l.lin, app.colors.select.opacity(alpha), px);
+        strokeQuad(area, b.corners, at, l.lin, canvas_colours.now.selected.opacity(alpha), px);
     }
     const choice = eqChoice(a);
     if (choice) |c| {
         const mine = eqBoxOf(r, c.object, piece.base);
         const before = eqBoxOf(r, c.prev, piece.base);
         const after = eqBoxOf(r, c.next, piece.base);
-        if (before) |b| strokeQuad(area, b.corners, at, l.lin, app.colors.select.opacity(0.6), 1.5 * px);
-        if (after) |b| strokeQuad(area, b.corners, at, l.lin, app.colors.select.opacity(0.6), 1.5 * px);
+        if (before) |b| strokeQuad(area, b.corners, at, l.lin, canvas_colours.now.selected.opacity(0.6), 1.5 * px);
+        if (after) |b| strokeQuad(area, b.corners, at, l.lin, canvas_colours.now.selected.opacity(0.6), 1.5 * px);
         if (mine) |b| {
-            strokeQuad(area, b.corners, at, l.lin, app.colors.select, 2 * px);
+            strokeQuad(area, b.corners, at, l.lin, canvas_colours.now.selected, 2 * px);
             // Its own baseline, where it stands.
             const p0 = doc.state.view.toPx(area, eqPt(l.lin, at, b.baseline[0]));
             const p1 = doc.state.view.toPx(area, eqPt(l.lin, at, b.baseline[1]));
-            dvui.Path.stroke(.{ .points = &.{ p0, p1 } }, .{ .thickness = 2 * px, .color = .{ .color = canvas_paint.construction.baseline } });
+            dvui.Path.stroke(.{ .points = &.{ p0, p1 } }, .{ .thickness = 2 * px, .color = .{ .color = canvas_colours.now.measure_baseline } });
             const bb = boxBounds(b);
             const cap: f64 = if (b.element < r.elements.len) r.elements[b.element].cap_height else 1;
             const m: EqMeasure = .{
@@ -1152,7 +1153,7 @@ fn drawEqSelection(area: dvui.Rect.Physical, r: *const layout.render.Render, pie
     if (sel[1] <= piece.base) return;
     const lo = if (sel[0] > piece.base) sel[0] - piece.base else 0;
     const hi = sel[1] - piece.base;
-    const tint = app.colors.select.opacity(0.28);
+    const tint = canvas_colours.now.selected.opacity(0.28);
     const a = dvui.currentWindow().arena();
     var whole: std.ArrayList([2]u32) = .empty;
     // Outermost objects first, so their parts are not drawn twice.

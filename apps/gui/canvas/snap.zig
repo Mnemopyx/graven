@@ -115,6 +115,7 @@ const SkTool = @import("../sketch/tools.zig").SkTool;
 const canvas_events = @import("events.zig");
 const canvas_levels = @import("levels.zig");
 const app = @import("../main.zig");
+const canvas_colours = @import("colours.zig");
 const canvas_layers = @import("layers.zig");
 
 // Snapping to the grid ------------------------------------------------------
@@ -274,8 +275,8 @@ pub fn drawSnapGuides(area: dvui.Rect.Physical) void {
     // Drawing assists: in the construction style, the grid's a little
     // fainter than a snap to another object's.
     const t = dvui.windowNaturalScale();
-    const grid_ink = app.colors.construction.opacity(0.6);
-    const ink = app.colors.construction;
+    const grid_ink = canvas_colours.now.assist.opacity(0.6);
+    const ink = canvas_colours.now.assist;
     const Draw = struct {
         fn guide(ar: dvui.Rect.Physical, g: geom.snap.Target, vertical: bool, th: f32, gi: dvui.Color, oi: dvui.Color) void {
             const full = !std.math.isFinite(g.lo);

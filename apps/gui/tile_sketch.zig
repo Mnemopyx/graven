@@ -22,6 +22,7 @@ const TileId = layout.TileId;
 const occt3d = @import("graven_occt3d");
 const SkTool = @import("sketch/tools.zig").SkTool;
 const app = @import("main.zig");
+const canvas_colours = @import("canvas/colours.zig");
 const canvas_grids = @import("canvas/grids.zig");
 const figure_tol = layout.model.figure_tolerance;
 
@@ -127,14 +128,14 @@ fn sketchPreview(id: layout.model.PrototypeId, ps: layout.model.PrototypeSketch)
     const unit = proto.unit orelse 19.05;
     const w = proto_preview[0] * unit;
     const h = proto_preview[1] * unit;
-    var box = dvui.box(@src(), .{}, .{ .expand = .horizontal, .min_size_content = .{ .h = 140 }, .background = true, .color_fill = .{ .color = app.colors.paper }, .border = .all(1), .id_extra = 8420 });
+    var box = dvui.box(@src(), .{}, .{ .expand = .horizontal, .min_size_content = .{ .h = 140 }, .background = true, .color_fill = .{ .color = canvas_colours.now.page }, .border = .all(1), .id_extra = 8420 });
     defer box.deinit();
     const r = box.data().contentRectScale().r;
     if (doc.state.labels == null) return;
     const labels = &doc.state.labels.?;
     const pitch: geom.Box = .{ .x0 = 0, .y0 = 0, .x1 = w, .y1 = h };
     const shapes = (labels.sketchShapes(dvui.currentWindow().arena(), ps, &.{}, pitch, &.{}) catch null) orelse {
-        dvui.labelNoFmt(@src(), "It does not solve at this size.", .{}, .{ .gravity_x = 0.5, .gravity_y = 0.5, .color_text = .{ .color = app.colors.overflow } });
+        dvui.labelNoFmt(@src(), "It does not solve at this size.", .{}, .{ .gravity_x = 0.5, .gravity_y = 0.5, .color_text = .{ .color = canvas_colours.now.problem } });
         return;
     };
     // Fit the pitch box, with a margin.
@@ -152,7 +153,7 @@ fn sketchPreview(id: layout.model.PrototypeId, ps: layout.model.PrototypeSketch)
     const corners = [_]geom.Point{ .{ .x = 0, .y = 0 }, .{ .x = w, .y = 0 }, .{ .x = w, .y = h }, .{ .x = 0, .y = h } };
     var cp: [4]dvui.Point.Physical = undefined;
     for (corners, &cp) |c, *o| o.* = toPx(c, k, ox, oy);
-    dvui.Path.stroke(.{ .points = &cp }, .{ .thickness = px, .color = .{ .color = app.colors.guide.opacity(0.5) }, .closed = true });
+    dvui.Path.stroke(.{ .points = &cp }, .{ .thickness = px, .color = .{ .color = canvas_colours.now.name.opacity(0.5) }, .closed = true });
     const a = dvui.currentWindow().arena();
     for (shapes) |sh| for (sh.outline.wires) |c| {
         var pts: std.ArrayList(geom.Point) = .empty;
@@ -163,7 +164,7 @@ fn sketchPreview(id: layout.model.PrototypeId, ps: layout.model.PrototypeSketch)
         if (pts.items.len > 1) _ = pts.pop();
         const phys = a.alloc(dvui.Point.Physical, pts.items.len) catch return;
         for (pts.items, phys) |p, *o| o.* = toPx(p, k, ox, oy);
-        dvui.Path.stroke(.{ .points = phys }, .{ .thickness = 1.5 * px, .color = .{ .color = app.colors.ink }, .closed = true });
+        dvui.Path.stroke(.{ .points = phys }, .{ .thickness = 1.5 * px, .color = .{ .color = canvas_colours.now.ink }, .closed = true });
     };
 }
 

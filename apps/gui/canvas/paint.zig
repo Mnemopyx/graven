@@ -111,6 +111,7 @@ const Feature = layout.model.Feature;
 const strokefont = geom.strokefont;
 const SkTool = @import("../sketch/tools.zig").SkTool;
 const app = @import("../main.zig");
+const canvas_colours = @import("colours.zig");
 
 /// Draws the glyphs of render `r`, placed at worksheet point `at`, from the
 /// glyph atlas. False (nothing drawn) when one is too large to raster, so
@@ -278,7 +279,7 @@ pub const InfoFill = struct {
 
     /// A cutout or a hole through what it is in.
     pub fn cutout() InfoFill {
-        return .{ .colour = app.colors.panel_edge };
+        return .{ .colour = canvas_colours.now.cutout };
     }
 };
 
@@ -467,13 +468,20 @@ pub fn fillRegionIn(region: geom.fill.Region, fr: PxFrame, paint: Paint) void {
 const Paint = union(enum) {
     flat: dvui.Color,
     art: layout.art.Fill,
+    /// The same of a pen's ink (`layout.art.Paint.pen`).
+    ink: layout.art.Fill,
+
+    pub fn of(p: layout.art.Paint) Paint {
+        return if (p.pen) .{ .ink = p.fill } else .{ .art = p.fill };
+    }
 
     /// The premultiplied colour at `q`, in the region's frame (`textured`:
     /// an image's pixels are drawn, tinted only by the display's white).
     fn at(p: Paint, q: geom.Point, textured: bool) dvui.Color.PMA {
-        const c: dvui.Color = if (textured) app.docColor(.{ .r = 255, .g = 255, .b = 255 }) else switch (p) {
+        const c: dvui.Color = if (textured) app.pictureColor() else switch (p) {
             .flat => |c| c,
-            .art => |f| if (f.at(q)) |ac| app.docColor(.{ .r = ac.r, .g = ac.g, .b = ac.b, .a = ac.a }) else .transparent,
+            .art => |f| if (f.at(q)) |ac| app.areaColor(.{ .r = ac.r, .g = ac.g, .b = ac.b, .a = ac.a }) else .transparent,
+            .ink => |f| if (f.at(q)) |ac| app.lineColor(.{ .r = ac.r, .g = ac.g, .b = ac.b, .a = ac.a }) else .transparent,
         };
         return .fromColor(c.opacity(dvui.currentWindow().alpha));
     }
@@ -528,15 +536,6 @@ pub fn ccw(p0: dvui.Point.Physical, p1: dvui.Point.Physical, p2: dvui.Point.Phys
 /// with every element's frame lines, the anchor and the ink box.
 pub var show_construction = false;
 
-pub const construction = struct {
-    const ascender: dvui.Color = .{ .r = 0x7a, .g = 0x5c, .b = 0xc4 };
-    const cap: dvui.Color = .{ .r = 0x2e, .g = 0x7d, .b = 0xc2 };
-    const x_height: dvui.Color = .{ .r = 0x2a, .g = 0x9d, .b = 0x8f };
-    pub const baseline: dvui.Color = .{ .r = 0xd1, .g = 0x4b, .b = 0x2a };
-    const descender: dvui.Color = .{ .r = 0xb0, .g = 0x7a, .b = 0x2c };
-    const box: dvui.Color = .{ .r = 0x88, .g = 0x88, .b = 0x88 };
-};
-
 /// One label's construction: for each element (a run in one face and size,
 /// scripts included), its ascender, cap height, x-height, baseline and
 /// descender across its advance; the label's ink box; and its anchor, the
@@ -556,11 +555,11 @@ pub fn drawConstruction(area: dvui.Rect.Physical, l: layout.place.PlacedLabel, a
         const base = oy + e.origin.y;
         const xh = face.xHeight() catch null;
         const lines = [_]struct { y: ?f64, color: dvui.Color }{
-            .{ .y = base + ext.ascender * k, .color = construction.ascender },
-            .{ .y = base + e.cap_height, .color = construction.cap },
-            .{ .y = if (xh) |v| base + v * k else null, .color = construction.x_height },
-            .{ .y = base, .color = construction.baseline },
-            .{ .y = base + ext.descender * k, .color = construction.descender },
+            .{ .y = base + ext.ascender * k, .color = canvas_colours.now.measure_ascender },
+            .{ .y = base + e.cap_height, .color = canvas_colours.now.measure_cap },
+            .{ .y = if (xh) |v| base + v * k else null, .color = canvas_colours.now.measure_x_height },
+            .{ .y = base, .color = canvas_colours.now.measure_baseline },
+            .{ .y = base + ext.descender * k, .color = canvas_colours.now.measure_descender },
         };
         for (lines) |line| {
             const y = line.y orelse continue;
@@ -571,11 +570,11 @@ pub fn drawConstruction(area: dvui.Rect.Physical, l: layout.place.PlacedLabel, a
     }
     if (!l.render.ink.isEmpty()) {
         const ink = l.render.ink;
-        doc.state.view.rect(area, .{ .x0 = ox + ink.x0, .y0 = oy + ink.y0, .x1 = ox + ink.x1, .y1 = oy + ink.y1 }).stroke(.square, .{ .thickness = px, .color = .{ .color = construction.box.opacity(0.7) } });
+        doc.state.view.rect(area, .{ .x0 = ox + ink.x0, .y0 = oy + ink.y0, .x1 = ox + ink.x1, .y1 = oy + ink.y1 }).stroke(.square, .{ .thickness = px, .color = .{ .color = canvas_colours.now.measure_box.opacity(0.7) } });
     }
     const c = doc.state.view.toPx(area, .{ .x = ox, .y = oy });
     const r: f32 = 4 * px;
-    const mark: dvui.ColorOrGradient = .{ .color = construction.baseline };
+    const mark: dvui.ColorOrGradient = .{ .color = canvas_colours.now.measure_baseline };
     dvui.Path.stroke(.{ .points = &.{ .{ .x = c.x - r, .y = c.y }, .{ .x = c.x + r, .y = c.y } } }, .{ .thickness = 1.5 * px, .color = mark });
     dvui.Path.stroke(.{ .points = &.{ .{ .x = c.x, .y = c.y - r }, .{ .x = c.x, .y = c.y + r } } }, .{ .thickness = 1.5 * px, .color = mark });
 }

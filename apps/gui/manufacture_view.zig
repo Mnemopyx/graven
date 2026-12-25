@@ -18,6 +18,7 @@ const ObjectId = layout.model.ObjectId;
 const occt3d = @import("graven_occt3d");
 const process = layout.model.process;
 const app = @import("main.zig");
+const canvas_colours = @import("canvas/colours.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 const doc = @import("doc.zig");
 const canvas_tracks = @import("canvas/tracks.zig");
@@ -1131,10 +1132,10 @@ pub fn manufactureView(v: u8) void {
         var cap3 = dvui.textLayout(@src(), .{}, .{ .background = true, .color_fill = .{ .color = backdrop.opacity(0.85) }, .gravity_x = 0, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v + 100 });
         var cb3: [200]u8 = undefined;
         if (got) |ms| {
-            cap3.addText(std.fmt.bufPrint(&cb3, "{s}, 3D (OCCT, {d} mm): {d} triangles, {d:.0} ms{s}. Drag turns, Shift-drag moves, wheel zooms.", .{ plan.name, plan.tolerance, ms.tris.len, slot.?.ms, if (ms.skipped > 0) "; faces too thin for it left out" else "" }) catch "", .{ .color_text = .{ .color = app.colors.guide } });
+            cap3.addText(std.fmt.bufPrint(&cb3, "{s}, 3D (OCCT, {d} mm): {d} triangles, {d:.0} ms{s}. Drag turns, Shift-drag moves, wheel zooms.", .{ plan.name, plan.tolerance, ms.tris.len, slot.?.ms, if (ms.skipped > 0) "; faces too thin for it left out" else "" }) catch "", .{ .color_text = .{ .color = canvas_colours.now.name } });
         } else if (mesh_jobs.meshBuilding(src) or mesh_jobs.mesh_job != null) {
-            cap3.addText(std.fmt.bufPrint(&cb3, "{s}: building it through OCCT…", .{plan.name}) catch "", .{ .color_text = .{ .color = app.colors.guide } });
-        } else cap3.addText(std.fmt.bufPrint(&cb3, "{s}: no 3D view: {s}.", .{ plan.name, (if (slot) |sl| sl.failed else null) orelse "the panels are still being laid out" }) catch "", .{ .color_text = .{ .color = app.colors.overflow } });
+            cap3.addText(std.fmt.bufPrint(&cb3, "{s}: building it through OCCT…", .{plan.name}) catch "", .{ .color_text = .{ .color = canvas_colours.now.name } });
+        } else cap3.addText(std.fmt.bufPrint(&cb3, "{s}: no 3D view: {s}.", .{ plan.name, (if (slot) |sl| sl.failed else null) orelse "the panels are still being laid out" }) catch "", .{ .color_text = .{ .color = canvas_colours.now.problem } });
         cap3.deinit();
         programs.timeline(v, plan.id);
         return;
@@ -1162,7 +1163,7 @@ pub fn manufactureView(v: u8) void {
                     if (!std.mem.eql(u8, l.name, t.layer) or l.cut != cut_pass) continue;
                     if (l.cut) {
                         canvas_paint.fillRegion(area, l.region, at, .{ .flat = backdrop });
-                        for (l.region.loops) |loop| app.strokeLoop(area, loop, at, px, app.colors.guide);
+                        for (l.region.loops) |loop| app.strokeLoop(area, loop, at, px, canvas_colours.now.name);
                     } else {
                         const c = t.colour orelse mat_colour orelse l.own orelse continue;
                         canvas_paint.fillRegion(area, l.region, at, .{ .flat = app.finishColor(c) });
@@ -1170,7 +1171,7 @@ pub fn manufactureView(v: u8) void {
                 }
             };
         };
-        doc.state.view.rect(area, app.panelBox(pt.panel)).stroke(.square, .{ .thickness = px, .color = .{ .color = app.colors.panel_edge.opacity(0.6) } });
+        doc.state.view.rect(area, app.panelBox(pt.panel)).stroke(.square, .{ .thickness = px, .color = .{ .color = canvas_colours.now.panel_edge.opacity(0.6) } });
     }
     drawContactSheets(area, plan, parts);
     drawPlates(area, plan, parts);
@@ -1178,7 +1179,7 @@ pub fn manufactureView(v: u8) void {
     // What it is: the plan, and that a 3D view is to come.
     var cap = dvui.textLayout(@src(), .{}, .{ .background = true, .color_fill = .{ .color = backdrop.opacity(0.85) }, .gravity_x = 0, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v });
     var cb: [160]u8 = undefined;
-    cap.addText(std.fmt.bufPrint(&cb, "{s}: from above, operations in order (the plan's properties show or hide each)", .{plan.name}) catch "", .{ .color_text = .{ .color = app.colors.guide } });
+    cap.addText(std.fmt.bufPrint(&cb, "{s}: from above, operations in order (the plan's properties show or hide each)", .{plan.name}) catch "", .{ .color_text = .{ .color = canvas_colours.now.name } });
     cap.deinit();
 }
 
@@ -1211,17 +1212,17 @@ fn drawContactSheets(area: dvui.Rect.Physical, plan: manufacture.Plan, parts: an
                 shadow.x += 3 * px;
                 shadow.y += 3 * px;
                 shadow.fill(.{}, .{ .color = .{ .color = dvui.Color.black.opacity(0.18) } });
-                r.fill(.{}, .{ .color = .{ .color = app.docColor(.{ .r = 255, .g = 255, .b = 255, .a = 255 }) } });
+                r.fill(.{}, .{ .color = .{ .color = app.areaColor(.{ .r = 255, .g = 255, .b = 255, .a = 255 }) } });
                 const side = layout.produce.sheetSide(ar, im, si, back) catch continue;
                 drawSheetSide(area, &side, .{ .x = x, .y = y });
                 // The printable area, faintly.
                 const mg = im.imp.media.margin;
-                canvas_tracks.guideBox(area, .{ .x0 = x + layout.model.measure.mmOf(mg), .y0 = y + layout.model.measure.mmOf(mg), .x1 = x + size.x - layout.model.measure.mmOf(mg), .y1 = y + size.y - layout.model.measure.mmOf(mg) }, app.colors.construction.opacity(0.35), px);
+                canvas_tracks.guideBox(area, .{ .x0 = x + layout.model.measure.mmOf(mg), .y0 = y + layout.model.measure.mmOf(mg), .x1 = x + size.x - layout.model.measure.mmOf(mg), .y1 = y + size.y - layout.model.measure.mmOf(mg) }, canvas_colours.now.construction.opacity(0.35), px);
                 for (im.sheets[si].marks) |mk| {
                     const c = doc.state.view.toPx(area, .{ .x = x + mk.x, .y = y + mk.y });
                     const rad: f32 = @floatCast(layout.impose.mark_size / 2 * doc.state.view.ppm);
                     const mr: dvui.Rect.Physical = .{ .x = c.x - rad, .y = c.y - rad, .w = 2 * rad, .h = 2 * rad };
-                    mr.fill(.all(rad), .{ .color = .{ .color = app.colors.ink } });
+                    mr.fill(.all(rad), .{ .color = .{ .color = canvas_colours.now.ink } });
                 }
             }
         }
@@ -1318,7 +1319,7 @@ pub fn drawMeshTop(area: dvui.Rect.Physical, mesh: layout.threemf.Mesh, o: geom.
                 const q = mesh.vertices[vi];
                 out.* = doc.state.view.toPx(area, .{ .x = o.x + c * q[0] - sn * q[1], .y = o.y + sn * q[0] + c * q[1] });
             }
-            const col = app.docColor(.{ .r = @intFromFloat(@as(f32, @floatFromInt(colour.r)) * f.lit), .g = @intFromFloat(@as(f32, @floatFromInt(colour.g)) * f.lit), .b = @intFromFloat(@as(f32, @floatFromInt(colour.b)) * f.lit), .a = 255 });
+            const col = app.areaColor(.{ .r = @intFromFloat(@as(f32, @floatFromInt(colour.r)) * f.lit), .g = @intFromFloat(@as(f32, @floatFromInt(colour.g)) * f.lit), .b = @intFromFloat(@as(f32, @floatFromInt(colour.b)) * f.lit), .a = 255 });
             const pma: dvui.Color.PMA = .fromColor(col);
             for (pts) |pp| bld.appendVertex(.{ .pos = pp, .col = pma });
             const ii: dvui.Vertex.Index = @intCast(3 * k);
@@ -1334,17 +1335,17 @@ fn drawSheetSide(area: dvui.Rect.Physical, placed: *const layout.place.Placed, o
     for (placed.art) |pa| {
         const pieces = app.flatTile(&doc.state.flat, pa.shapes) catch &.{};
         for (pieces) |piece| {
-            if (piece.shape.paint.fill != .none) canvas_paint.fillRegion(area, piece.region, o, .{ .art = piece.shape.paint.fill });
+            if (piece.shape.paint.fill != .none) canvas_paint.fillRegion(area, piece.region, o, .of(piece.shape.paint));
             const edge = piece.shape.paint.edge orelse continue;
             const width: f32 = @max(dvui.windowNaturalScale(), @as(f32, @floatCast(piece.shape.paint.edge_width * doc.state.view.ppm)));
-            for (piece.lines) |line| app.strokeLoop(area, line, o, width, app.docColor(.{ .r = edge.r, .g = edge.g, .b = edge.b, .a = edge.a }));
+            for (piece.lines) |line| app.strokeLoop(area, line, o, width, app.lineColor(.{ .r = edge.r, .g = edge.g, .b = edge.b, .a = edge.a }));
         }
     }
     // A panel's tile (plan 8): its text clipped to what it prints.
     const prev_clip = if (placed.clip) |c| dvui.clip(doc.state.view.rect(area, .{ .x0 = c.x0 + o.x, .y0 = c.y0 + o.y, .x1 = c.x1 + o.x, .y1 = c.y1 + o.y })) else null;
     defer if (prev_clip) |pc| dvui.clipSet(pc);
     for (placed.labels) |l| {
-        const ink = if (l.color) |c| app.docColor(.{ .r = c.r, .g = c.g, .b = c.b, .a = c.a }) else app.colors.ink;
+        const ink = if (l.color) |c| app.lineColor(.{ .r = c.r, .g = c.g, .b = c.b, .a = c.a }) else canvas_colours.now.ink;
         const at: geom.Point = .{ .x = l.origin.x + o.x, .y = l.origin.y + o.y };
         const fr = canvas_paint.PxFrame.ofView(area, at).mapped(l.lin);
         const from_atlas = !l.mapped() and canvas_paint.drawLabelGlyphs(area, l.render, at, ink);

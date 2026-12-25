@@ -113,6 +113,7 @@ const Feature = layout.model.Feature;
 const strokefont = geom.strokefont;
 const SkTool = @import("../sketch/tools.zig").SkTool;
 const app = @import("../main.zig");
+const canvas_colours = @import("colours.zig");
 
 /// What the Transform tool's drag changes (M cycles).
 pub var xf_mode: kit.Mode = .rotate;
@@ -132,10 +133,10 @@ pub fn drawPivot(area: dvui.Rect.Physical) void {
         const a = @as(f32, @floatFromInt(i)) / 32.0 * 2 * std.math.pi;
         q.* = .{ .x = c.x + r * @cos(a), .y = c.y + r * @sin(a) };
     }
-    dvui.Path.stroke(.{ .points = &ring }, .{ .thickness = 1.5 * ns, .color = .{ .color = app.colors.select } });
+    dvui.Path.stroke(.{ .points = &ring }, .{ .thickness = 1.5 * ns, .color = .{ .color = canvas_colours.now.selected } });
     const k: f32 = 10 * ns;
-    dvui.Path.stroke(.{ .points = &.{ .{ .x = c.x - k, .y = c.y }, .{ .x = c.x + k, .y = c.y } } }, .{ .thickness = 1 * ns, .color = .{ .color = app.colors.select } });
-    dvui.Path.stroke(.{ .points = &.{ .{ .x = c.x, .y = c.y - k }, .{ .x = c.x, .y = c.y + k } } }, .{ .thickness = 1 * ns, .color = .{ .color = app.colors.select } });
+    dvui.Path.stroke(.{ .points = &.{ .{ .x = c.x - k, .y = c.y }, .{ .x = c.x + k, .y = c.y } } }, .{ .thickness = 1 * ns, .color = .{ .color = canvas_colours.now.selected } });
+    dvui.Path.stroke(.{ .points = &.{ .{ .x = c.x, .y = c.y - k }, .{ .x = c.x, .y = c.y + k } } }, .{ .thickness = 1 * ns, .color = .{ .color = canvas_colours.now.selected } });
 }
 
 /// A click with the sketch's Transform: the point under the pointer is what

@@ -114,6 +114,7 @@ const SkTool = @import("../sketch/tools.zig").SkTool;
 const canvas_events = @import("events.zig");
 const canvas_pick = @import("pick.zig");
 const app = @import("../main.zig");
+const canvas_colours = @import("colours.zig");
 const canvas_view = @import("view.zig");
 const canvas_layers = @import("layers.zig");
 
@@ -201,7 +202,7 @@ pub fn drawViews(area: dvui.Rect.Physical, host: usize, depth: usize, layer: lay
         if ((if (doc.state.model.layerOf(host, sv.id) == .none) base else doc.state.model.layerOf(host, sv.id)) != layer) continue;
         const hb = insetBox(sv);
         const r = doc.state.view.rect(area, hb);
-        r.fill(.square, .{ .color = .{ .color = app.colors.paper.opacity(0.7) } });
+        r.fill(.square, .{ .color = .{ .color = canvas_colours.now.page.opacity(0.7) } });
         const w = insetWindow(sv);
         if (!w.isEmpty()) {
             const prev = doc.state.view;
@@ -218,9 +219,9 @@ pub fn drawViews(area: dvui.Rect.Physical, host: usize, depth: usize, layer: lay
             else => false,
         };
         if (sel) {
-            canvas_tracks.marchingBox(area, hb, app.colors.select, 2 * px);
+            canvas_tracks.marchingBox(area, hb, canvas_colours.now.selected, 2 * px);
         } else {
-            canvas_tracks.guideBox(area, hb, app.colors.construction.opacity(0.8), px);
+            canvas_tracks.guideBox(area, hb, canvas_colours.now.inset.opacity(0.8), px);
         }
         if (depth > 0) continue;
         // Its name above its corner, with the scale.
@@ -232,7 +233,7 @@ pub fn drawViews(area: dvui.Rect.Physical, host: usize, depth: usize, layer: lay
             .id_extra = vi,
             .rect = annotationRect(area, corner, font, 320),
             .padding = .{ .x = 0, .w = 0, .y = app.annotation_pad, .h = app.annotation_pad },
-            .color_text = .{ .color = if (sel) app.colors.select else app.colors.guide },
+            .color_text = .{ .color = if (sel) canvas_colours.now.selected else canvas_colours.now.name },
             .font = font,
         });
     }

@@ -79,18 +79,8 @@ pub var now: Set = of(.light_table);
 
 pub fn of(t: canvas_theme.Theme) Set {
     return switch (t) {
-        inline else => |x| comptime parsed(canvas_theme.palette(x).sketch),
+        inline else => |x| comptime canvas_theme.parsed(Set, canvas_theme.palette(x).sketch),
     };
-}
-
-fn parsed(comptime names: canvas_theme.SketchNames) Set {
-    @setEvalBranchQuota(20_000);
-    var out: Set = undefined;
-    for (std.enums.values(Use)) |u| {
-        const c = canvas_theme.hex(@field(names, @tagName(u)));
-        @field(out, @tagName(u)) = .{ .r = c[0], .g = c[1], .b = c[2], .a = c[3] };
-    }
-    return out;
 }
 
 /// Whether `c` is a pen's colour here, so that a line of it glows under a

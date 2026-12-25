@@ -8,6 +8,7 @@ const geom = layout.geom;
 const Parent = layout.model.Parent;
 const eq_edit = @import("../eq_edit.zig");
 const app = @import("../main.zig");
+const canvas_colours = @import("../canvas/colours.zig");
 const ribbon_pane = @import("../ribbon_pane.zig");
 const doc = @import("../doc.zig");
 const laying = @import("../laying.zig");
@@ -438,7 +439,7 @@ pub fn drawFlowSelection(area: dvui.Rect.Physical, pi: Parent, placed: *const la
             const x1 = if (e < hi) b.x1 else b.x0 + to;
             const r: geom.Box = .{ .x0 = b.x0 + st.along, .x1 = @max(b.x0 + st.along, x1), .y0 = b.y0, .y1 = b.y1 };
             const sel_px = canvas_tracks.mappedBoxPx(area, sheet_view.sheetMap(pi, t), r);
-            dvui.Path.fillConvex(.{ .points = sel_px[0..4] }, .{ .color = .{ .color = app.colors.select.opacity(0.22) } });
+            dvui.Path.fillConvex(.{ .points = sel_px[0..4] }, .{ .color = .{ .color = canvas_colours.now.selected.opacity(0.22) } });
             break;
         };
         k = e + 1;

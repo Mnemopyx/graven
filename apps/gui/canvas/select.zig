@@ -17,6 +17,7 @@ const tools = @import("graven_tools");
 const canvas_grids = @import("grids.zig");
 const canvas_pointer = @import("pointer.zig");
 const app = @import("../main.zig");
+const canvas_colours = @import("colours.zig");
 const canvas_tracks = @import("tracks.zig");
 const flow_view = @import("../flow/root.zig");
 const sketch_draw = @import("../sketch/draw.zig");
@@ -250,7 +251,7 @@ fn mappedAngle(mx: ?geom.Affine, angle: f64) f64 {
 pub fn drawThreads(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.Placed) void {
     const m = &doc.state.model;
     const px = dvui.windowNaturalScale();
-    const ink: dvui.ColorOrGradient = .{ .color = app.colors.guide.opacity(0.7) };
+    const ink: dvui.ColorOrGradient = .{ .color = canvas_colours.now.flow_mark.opacity(0.7) };
     for (m.regionsIn(pi), 0..) |r, ri| {
         const nt = m.threadAfter(pi, ri) orelse continue;
         // On another panel: drawn when both are in the shown space.
@@ -957,7 +958,7 @@ pub fn drawEngagement(area: dvui.Rect.Physical) void {
         return;
     }
     const free = engageFree(h);
-    const colour = if (free) app.colors.select else app.colors.overflow;
+    const colour = if (free) canvas_colours.now.hover else canvas_colours.now.problem;
     const q = doc.state.view.toPx(area, h.at);
     if (h.kind == .edge) {
         const b = containerBox(h.id) orelse return;

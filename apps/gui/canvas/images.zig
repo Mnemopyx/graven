@@ -113,6 +113,7 @@ const SkTool = @import("../sketch/tools.zig").SkTool;
 const canvas_layers = @import("layers.zig");
 const canvas_events = @import("events.zig");
 const app = @import("../main.zig");
+const canvas_colours = @import("colours.zig");
 const image_format = layout.format_image;
 const canvas_panels = @import("panels.zig");
 const canvas_transform = @import("transform.zig");
@@ -494,7 +495,7 @@ pub fn drawImages(area: dvui.Rect.Physical, space: usize, layer: layout.model.Ob
         const r = doc.state.view.rect(area, im.box(doc.state.model.posOf(im)));
         const src: dvui.ImageSource = .{ .imageFile = .{ .bytes = im.data, .name = doc.state.model.nameOf(im) } };
         const tex = src.getTexture() catch {
-            r.stroke(.square, .{ .thickness = px, .color = .{ .color = app.colors.overflow } });
+            r.stroke(.square, .{ .thickness = px, .color = .{ .color = canvas_colours.now.problem } });
             continue;
         };
         if (dvui.backend.kind == .sdl3) _ = dvui.backend.c.SDL_SetTextureBlendMode(@ptrCast(@alignCast(tex.ptr)), canvas_layers.sdlBlend(blend));
@@ -503,13 +504,13 @@ pub fn drawImages(area: dvui.Rect.Physical, space: usize, layer: layout.model.Ob
         const a = dvui.currentWindow().alpha;
         dvui.alphaSet(1);
         // The display's white level dims it; its gamma cannot reach pixels.
-        dvui.renderTexture(tex, .{ .r = r, .s = px }, .{ .colormod = app.docColor(.{ .r = 255, .g = 255, .b = 255 }).opacity(a) }) catch {};
+        dvui.renderTexture(tex, .{ .r = r, .s = px }, .{ .colormod = app.pictureColor().opacity(a) }) catch {};
         dvui.alphaSet(a);
         const sel = switch (doc.state.context) {
             .image => |c| c.space == space and c.index == ii,
             else => false,
         };
-        if (sel) canvas_tracks.marchingBox(area, im.box(doc.state.model.posOf(im)), app.colors.select, 2 * px);
+        if (sel) canvas_tracks.marchingBox(area, im.box(doc.state.model.posOf(im)), canvas_colours.now.selected, 2 * px);
     }
 }
 

@@ -114,6 +114,7 @@ const strokefont = geom.strokefont;
 const SkTool = @import("../sketch/tools.zig").SkTool;
 const canvas_insets = @import("insets.zig");
 const app = @import("../main.zig");
+const canvas_colours = @import("colours.zig");
 
 /// Keeps the Add tracks tool's "size to" valid as prototypes and styles
 /// come and go: one gone (or never chosen) becomes the document's first
@@ -279,7 +280,7 @@ fn ensurePrototype() !void {
 pub fn drawTrackPlan(area: dvui.Rect.Physical, plan: tools.canvas.Plan) void {
     const px = dvui.windowNaturalScale();
     const fits = if (plan.parent.panelIndex()) |i| layout.model.within(plan.box, doc.state.model.panels.items[i].box(doc.state.model.posOf(doc.state.model.panels.items[i]))) else true;
-    const colour = if (fits) app.colors.select else app.colors.overflow;
+    const colour = if (fits) canvas_colours.now.preview else canvas_colours.now.problem;
     const r = doc.state.view.rect(area, plan.box);
     r.fill(.square, .{ .color = .{ .color = colour.opacity(0.12) } });
     r.stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = colour } });

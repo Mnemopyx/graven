@@ -12,6 +12,7 @@ const ribbon_pane = @import("../ribbon_pane.zig");
 const doc = @import("../doc.zig");
 const geom = layout.geom;
 const app = @import("../main.zig");
+const canvas_colours = @import("../canvas/colours.zig");
 const canvas_theme = @import("../canvas/theme.zig");
 const colours = @import("colours.zig");
 const canvas_tracks = @import("../canvas/tracks.zig");
@@ -132,12 +133,12 @@ pub fn drawSketches(area: dvui.Rect.Physical) void {
             defer dvui.clipSet(clip);
             for (it.sketch.geometry.items) |g| {
                 if (g.removed or g.reference or !g.construction or !it.hidden.shows(layout.tags.ofGeometry(g))) continue;
-                sketch_draw.skDrawGeometry(area, it, g, (if (canvas_theme.in_sketch) colours.now.construction else app.colors.construction).opacity(0.5), px, true);
+                sketch_draw.skDrawGeometry(area, it, g, (if (canvas_theme.in_sketch) colours.now.construction else canvas_colours.now.construction).opacity(0.5), px, true);
             }
         }
         for (it.sketch.geometry.items) |g| {
             if (g.removed or g.reference or g.construction or !it.hidden.shows(layout.tags.ofGeometry(g))) continue;
-            sketch_draw.skDrawGeometry(area, it, g, if (canvas_theme.in_sketch) colours.now.geometry_held else app.colors.ink, 1.5 * px, false);
+            sketch_draw.skDrawGeometry(area, it, g, if (canvas_theme.in_sketch) colours.now.geometry_held else canvas_colours.now.ink, 1.5 * px, false);
         }
         if (it.shows(.ink)) drawSketchFigure(area, it, 1);
         const picked = switch (doc.state.context) {
@@ -145,7 +146,7 @@ pub fn drawSketches(area: dvui.Rect.Physical) void {
             else => false,
         };
         // Chosen: its curves haloed (a sketch has no box round it).
-        if (picked) if (sketchBoundary(dvui.currentWindow().arena(), it)) |bd| canvas_tracks.haloPath(area, bd, app.colors.select);
+        if (picked) if (sketchBoundary(dvui.currentWindow().arena(), it)) |bd| canvas_tracks.haloPath(area, bd, canvas_colours.now.selected);
     }
 }
 
