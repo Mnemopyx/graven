@@ -10,6 +10,7 @@ const wasm = @import("wasm.zig");
 pub const Note = convert.Note;
 pub const Problem = program.Problem;
 pub const Reader = program.Reader;
+pub const Runtime = program.Runtime;
 
 pub const Options = struct {
     /// What the source is called, without `.ts`: in problems, and to the
@@ -19,6 +20,11 @@ pub const Options = struct {
     reader: ?Reader = null,
     /// `assert` checks nothing.
     no_assert: bool = false,
+    runtime: Runtime = .incremental,
+    /// The host may make objects, hold on to them and let go of them:
+    /// `__new`, `__pin`, `__unpin`, `__collect` and `__rtti_base` are
+    /// exported.
+    export_runtime: bool = false,
 };
 
 pub const Compiled = struct {
@@ -56,12 +62,12 @@ pub fn compile(gpa: Allocator, source: []const u8, options: Options) Allocator.E
     var arena: std.heap.ArenaAllocator = .init(gpa);
     errdefer arena.deinit();
     const a = arena.allocator();
-    var p: program.Program = .{ .a = a, .gpa = gpa, .reader = options.reader, .no_assert = options.no_assert, .resolver = .{ .a = a } };
+    var p: program.Program = .{ .a = a, .gpa = gpa, .reader = options.reader, .no_assert = options.no_assert, .runtime = options.runtime, .resolver = .{ .a = a } };
     errdefer p.deinit();
     var notes: convert.Notes = .empty;
     var bytes: ?[]const u8 = null;
     if (try p.read(options.name, source)) |file| {
-        const made = try convert.convert(&p, file);
+        const made = try convert.convert(&p, file, options.export_runtime);
         notes = made.notes;
         if (p.failed) return error.OutOfMemory;
         if (p.problems.items.len == 0) bytes = try wasm.programBytes(a, made.program);

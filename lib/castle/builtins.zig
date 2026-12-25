@@ -83,6 +83,8 @@ const Builtin = enum {
     WARNING,
     INFO,
     @"inline.always",
+    __visit_globals,
+    __visit_members,
     @"memory.size",
     @"memory.grow",
     @"memory.copy",
@@ -242,6 +244,17 @@ const Call = struct {
                 defer flow.flags.inlines = before;
                 return c.expression(b.args[0], b.want, .{});
             },
+            .__visit_globals, .__visit_members => {
+                const n: usize = if (what == .__visit_globals) 1 else 2;
+                c.type = .void;
+                if (try b.noType() or try b.arguments(n, n)) return c.trap();
+                const args = try c.a.alloc(*const Expr, n);
+                for (args, b.args, 0..) |*x, y, i| x.* = try c.expression(y, if (i + 1 == n) .u32 else .usize, .{ .implicit = true });
+                c.type = .void;
+                const f = if (n == 1) &c.made.visit_globals else &c.made.visit_members;
+                if (f.* == null) f.* = try c.functionless(null);
+                return m.e(.{ .call = .{ .f = .{ .func = f.*.? }, .args = args } });
+            },
             .ERROR, .WARNING, .INFO => {
                 _ = try b.noType();
                 const said = if (b.args.len > 0) b.args[0].range else b.node.range;
@@ -291,7 +304,8 @@ const Call = struct {
                 const args = try c.a.alloc(*const Expr, b.args.len - 1);
                 const params = try c.a.alloc(ir.Val, args.len);
                 for (b.args[1..], args, params) |n, *x, *v| {
-                    x.* = try c.expression(n, .auto, .{});
+                    const y = try c.expression(n, .auto, .{});
+                    x.* = try c.hold(c.type, y);
                     v.* = c.type.val();
                 }
                 c.type = t;
@@ -443,7 +457,7 @@ const Call = struct {
                 var held = x;
                 const again = if (x.* == .get) try m.get(x.get) else again: {
                     const i = try c.flow.temp(t);
-                    held = try m.e(.{ .tee = .{ .local = i, .x = x } });
+                    held = try c.tee(i, x);
                     break :again try m.get(i);
                 };
                 if (what == .isNaN) return b.bin("ne", t, held, again);
@@ -510,7 +524,7 @@ const Call = struct {
                 if (t.isSmall()) try c.flow.setLocal(held, .{ .wrapped = true });
                 const again = try m.get(held);
                 const none = try m.e(.{ .seq = .{ .code = otherwise.items[0 .. otherwise.items.len - 1], .x = otherwise.items[otherwise.items.len - 1] } });
-                const tee = try m.e(.{ .tee = .{ .local = held, .x = x } });
+                const tee = try c.tee(held, x);
                 if (t.isInteger() and t.val() == .i32 and t != .isize and t != .usize)
                     return m.e(.{ .pick = .{ .type = .i32, .c = tee, .x = again, .y = none } });
                 return m.e(.{ .pick = .{ .type = t.val(), .c = try b.isZero(t, tee), .x = none, .y = again } });

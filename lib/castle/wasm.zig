@@ -242,6 +242,13 @@ const Writer = struct {
                 try w.expr(b.c);
                 try w.index(0x0d, w.depth(b.label));
             },
+            .br_table => |b| {
+                try w.expr(b.x);
+                try w.index(0x0e, b.labels.len);
+                for (b.labels) |l| try uint(w.o, w.a, w.depth(l));
+                try uint(w.o, w.a, w.depth(b.other));
+            },
+            .hold => unreachable,
             .ret => |x| {
                 if (x) |y| try w.expr(y);
                 try w.byte(0x0f);

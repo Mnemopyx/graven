@@ -20,6 +20,29 @@ const Folder = struct {
     }
 };
 
+/// The words of a program's first line: see `compare.mjs`.
+const How = struct {
+    asserts: bool = false,
+    collects: bool = false,
+    minimal: bool = false,
+    exports: bool = false,
+
+    fn of(source: []const u8) How {
+        const end = std.mem.indexOfScalar(u8, source, '\n') orelse return .{};
+        if (!std.mem.startsWith(u8, source, "// ")) return .{};
+        var how: How = .{};
+        var words = std.mem.splitSequence(u8, source["// ".len..end], ", ");
+        next: while (words.next()) |word| {
+            inline for (comptime std.meta.fieldNames(How)) |name| if (std.mem.eql(u8, word, name)) {
+                @field(how, name) = true;
+                continue :next;
+            };
+            return .{};
+        }
+        return how;
+    }
+};
+
 pub fn main(init: std.process.Init) !void {
     const gpa = init.gpa;
     const cwd = std.Io.Dir.cwd();
@@ -27,11 +50,14 @@ pub fn main(init: std.process.Init) !void {
     for (args[1..]) |path| {
         const source = try cwd.readFileAlloc(init.io, path, gpa, .unlimited);
         defer gpa.free(source);
+        const how: How = .of(source);
         var folder: Folder = .{ .io = init.io, .path = path[0 .. path.len - ".ts".len] };
         var c = try castle.compile(gpa, source, .{
             .name = "m",
             .reader = .{ .context = &folder, .read = Folder.read },
-            .no_assert = !std.mem.startsWith(u8, source, "// asserts"),
+            .runtime = if (how.collects) .incremental else if (how.minimal) .minimal else .stub,
+            .export_runtime = how.exports,
+            .no_assert = !how.asserts,
         });
         defer c.deinit();
         var out: std.Io.Writer.Allocating = .init(gpa);

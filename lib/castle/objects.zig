@@ -10,6 +10,7 @@ const std = @import("std");
 const as = @import("graven_assemblyscript");
 const ir = @import("ir.zig");
 const fold = @import("fold.zig");
+const stacks = @import("stack.zig");
 const flows = @import("flow.zig");
 const program = @import("program.zig");
 const convert = @import("convert.zig");
@@ -35,6 +36,8 @@ const E = ir.Make.E;
 pub const Made = struct {
     /// Texts in the module's data, by what they say.
     strings: std.StringHashMapUnmanaged(u32) = .empty,
+    /// Where these are.
+    texts: std.AutoHashMapUnmanaged(u32, void) = .empty,
     /// Methods called by way of what `this` is.
     choosers: std.ArrayList(*Function) = .empty,
     /// Functions that tell whether an object is of a class, by the class,
@@ -47,6 +50,12 @@ pub const Made = struct {
     /// Functions without a name at the top of files.
     anonymous: u32 = 0,
     /// The global that says where what is known of classes at run time is.
+    /// Functions that hand the collector what is in the module's variables,
+    /// and what an object points to.
+    visit_globals: ?u32 = null,
+    visit_members: ?u32 = null,
+    /// By class, those for what it adds.
+    visits: std.AutoHashMapUnmanaged(*const Class, u32) = .empty,
     rtti: ?u32 = null,
     uses_rtti: bool = false,
 };
@@ -109,6 +118,7 @@ fn stringAt(c: *Converter, text: []const u8) Error!u32 {
             error.InvalidWtf8 => unreachable,
         };
         got.value_ptr.* = try stored(c, (try c.p.resolver.library("String", null)).id, std.mem.sliceAsBytes(units), 0);
+        try c.made.texts.put(c.a, got.value_ptr.*, {});
     }
     return got.value_ptr.*;
 }
@@ -181,7 +191,7 @@ pub fn nonnull(c: *Converter, x: *const Expr, t: Type, node: *const Node) E {
     try c.flow.setLocal(held, .{ .wrapped = !c.canOverflow(x, t), .nonnull = true });
     const otherwise = try abortValue(c, "Unexpected 'null' (not assigned or failed cast)", node);
     c.type = t.nonNull();
-    return m.e(.{ .pick = .{ .type = .i32, .c = try m.e(.{ .tee = .{ .local = held, .x = x } }), .x = try m.get(held), .y = otherwise } });
+    return m.e(.{ .pick = .{ .type = .i32, .c = try c.tee(held, x), .x = try m.get(held), .y = otherwise } });
 }
 
 /// `x`, of type `t`, unless it is not of the class of `to`.
@@ -189,7 +199,7 @@ pub fn downcast(c: *Converter, x: *const Expr, t: Type, to: Type, node: *const N
     const m = c.m;
     const held = try c.flow.temp(t);
     const otherwise = try abortValue(c, "invalid downcast", node);
-    const tee = try m.e(.{ .tee = .{ .local = held, .x = x } });
+    const tee = try c.tee(held, x);
     const check: ir.Callee = .{ .func = try checkOf(c, &to.class().?.self) };
     c.type = to;
     if (!to.isNullable() or c.flow.isNonnull(x, t))
@@ -244,7 +254,7 @@ fn known(c: *Converter, x: *const Expr, yes: bool) E {
 fn checked(c: *Converter, x: *const Expr, t: Type, of: *const Element) E {
     const m = c.m;
     const held = try c.flow.temp(t);
-    const none = try m.un(.i32_eqz, try m.e(.{ .tee = .{ .local = held, .x = x } }));
+    const none = try m.un(.i32_eqz, try c.tee(held, x));
     const check = try m.call(.{ .func = try checkOf(c, of) }, &.{try m.get(held)});
     return m.e(.{ .pick = .{ .type = .i32, .c = none, .x = try m.int(0), .y = check } });
 }
@@ -385,6 +395,8 @@ pub fn finish(c: *Converter) Error!void {
     for (c.made.choosers.items) |f| try finishChooser(c, f);
     try finishChecks(c);
     if (c.made.uses_rtti) try writeTypes(c);
+    if (c.made.visit_globals) |f| try visitGlobals(c, f);
+    if (c.made.visit_members) |f| try visitMembers(c, f);
     const table = try c.a.alloc(ir.Callee, c.made.table.items.len);
     for (c.made.table.items, table) |f, *to| to.* = (if (f.element.flags.overridden) f.chooser.? else if (f.signature.required < f.signature.params.len) f.filling.? else f).callee();
     c.table = table;
@@ -433,6 +445,150 @@ fn pointerFree(c: *Converter, k: *const Class) bool {
         return true;
     };
     return false;
+}
+
+// What the collector asks
+
+/// `f`: hands `__visit` each object in a module variable, with what it was
+/// given.
+fn visitGlobals(c: *Converter, f: u32) Error!void {
+    const visit = (try c.p.resolver.function((try c.p.global("__visit")).?, null, .empty, true)).?;
+    _ = try c.functionNow(visit);
+    var code: List = .empty;
+    const files = try c.a.dupe(*program.File, c.p.files.values());
+    std.sort.insertion(*program.File, files, c.p.files.values()[0], inTurn);
+    for (files) |file| try visitThose(c, &file.element, visit, &code);
+    c.functions.items[f] = .{ .params = &.{.i32}, .result = null, .locals = &.{.i32}, .code = code.items };
+}
+
+/// asc's order of files: its library's, then the program's first, then what
+/// those of the library import, then the program's others.
+fn inTurn(first: *program.File, x: *program.File, y: *program.File) bool {
+    return turn(first, x) < turn(first, y);
+}
+
+fn turn(first: *const program.File, x: *const program.File) usize {
+    if (x == first) return 1000;
+    if (!x.library) return 3000;
+    const name = x.path["~lib/".len..];
+    if (std.mem.indexOfScalar(u8, name, '/') == null) {
+        for (program.library_files, 0..) |l, i| if (std.mem.eql(u8, l.path, x.path)) return i;
+        return 999;
+    }
+    const imported = [_][]const u8{
+        "rt/common",   "shared/runtime", "util/sort",   "util/bytes",      "util/string",  "util/error", "bindings/dom", "util/hash", "util/math",
+        "util/memory", "util/number",    "bindings/node", "shared/typeinfo", "util/casemap", "util/uri",   "rt/tlsf",      "rt/itcms",  "rt/tcms",
+    };
+    for (imported, 2000..) |n, i| if (std.mem.eql(u8, n, name)) return i;
+    return 2999;
+}
+
+fn visitThose(c: *Converter, in: *const Element, visit: *Function, out: *List) Error!void {
+    const m = c.m;
+    for (in.members.values()) |e| {
+        if (e.parent != in) continue;
+        if (e.what != .global) {
+            try visitThose(c, e, visit, out);
+            continue;
+        }
+        const g = &e.what.global;
+        if (g.state != .done or g.type == null or !g.type.?.isManaged()) continue;
+        if (g.value) |v| {
+            if (v.i32 != 0) try out.append(c.a, try m.call(visit.callee(), &.{ try m.e(v), try m.get(0) }));
+        } else try out.append(c.a, try m.when(
+            try m.e(.{ .tee = .{ .local = 1, .x = try m.e(.{ .get_global = g.index }) } }),
+            &.{try m.call(visit.callee(), &.{ try m.get(1), try m.get(0) })},
+        ));
+    }
+}
+
+/// `f`: hands `__visit` each object the one it is given points to, by its
+/// class.
+fn visitMembers(c: *Converter, f: u32) Error!void {
+    const m = c.m;
+    const visit = (try c.p.resolver.function((try c.p.global("__visit")).?, null, .empty, true)).?;
+    _ = try c.functionNow(visit);
+    const all = try c.a.dupe(*Class, c.p.resolver.managed.items);
+    const labels = try c.a.alloc(ir.Label, all.len);
+    for (labels) |*l| l.* = c.label();
+    const other = c.label();
+    var x = try m.block(labels[0], &.{try m.e(.{ .br_table = .{
+        .labels = labels,
+        .other = other,
+        .x = try m.load(.i32, try m.bin(.i32_sub, try m.get(0), try m.int(overhead - id_at)), 0),
+    } })});
+    for (all, 0..) |k, i| {
+        const then = try m.e(.{ .ret = null });
+        const code: []const *const Expr = if (pointerFree(c, k)) &.{ x, then } else &.{ x, try m.call(.{ .func = try visitsOf(c, k, visit) }, &.{ try m.get(0), try m.get(1) }), then };
+        x = try m.block(if (i + 1 < all.len) labels[i + 1] else other, code);
+    }
+    c.functions.items[f] = .{ .params = &.{ .i32, .i32 }, .result = null, .locals = &.{}, .code = try m.list(&.{ x, try c.trap() }) };
+}
+
+fn visitsOf(c: *Converter, k: *const Class, visit: *Function) Error!u32 {
+    if (c.made.visits.get(k)) |f| return f;
+    const m = c.m;
+    const index = try c.functionless(null);
+    try c.made.visits.put(c.a, k, index);
+    var code: List = .empty;
+    if (k.base) |b| try code.append(c.a, try m.call(.{ .func = try visitsOf(c, b, visit) }, &.{ try m.get(0), try m.get(1) }));
+    const own = if (k.self.file.library) k.self.member("__visit") else null;
+    if (own) |e| {
+        const f = (try c.p.resolver.function(e, null, .empty, true)).?;
+        _ = try c.function(f);
+        try code.append(c.a, try m.call(f.callee(), &.{ try m.get(0), try m.get(1) }));
+    } else {
+        var fields: Own = .{ .k = k };
+        while (fields.next()) |x| if (x.type.isManaged())
+            try code.append(c.a, try m.call(visit.callee(), &.{ try m.load(.i32, try m.get(0), x.offset.?), try m.get(1) }));
+    }
+    c.functions.items[index] = .{ .params = &.{ .i32, .i32 }, .result = null, .locals = &.{}, .code = code.items };
+    return index;
+}
+
+/// The stack where the collector finds what functions hold, once all else
+/// is done. `end`: of the module's data; the stack is after it.
+pub fn stack(c: *Converter, pointer: u32, end: u32) Error!void {
+    const m = c.m;
+    const check = try c.functionless(null);
+    const s: stacks.Stack = .{ .m = m, .pointer = pointer, .check = check };
+    const n = c.functions.items.len;
+    var used = false;
+    for (c.functions.items[0..n]) |*f| {
+        const before = f.locals.len + f.code.len;
+        f.* = try s.function(f.*);
+        used = used or before != f.locals.len + f.code.len;
+    }
+    // Functions exported under several names have one that calls them.
+    var outside: std.AutoHashMapUnmanaged(u32, u32) = .empty;
+    for (c.exports.values()) |*x| if (x.* == .func) if (c.sources.items[x.func]) |f| {
+        var held: std.ArrayList(u32) = .empty;
+        const first: u32 = @intFromBool(f.signature.this != null);
+        if (first == 1 and f.signature.this.?.isManaged()) try held.append(c.a, 0);
+        for (f.signature.params, first..) |t, i| if (t.isManaged()) try held.append(c.a, @intCast(i));
+        if (held.items.len == 0) continue;
+        const got = try outside.getOrPut(c.a, x.func);
+        if (!got.found_existing) {
+            const made = try s.exported(c.functions.items[x.func], x.func, held.items);
+            got.value_ptr.* = try c.functionless(null);
+            c.functions.items[got.value_ptr.*] = made;
+        }
+        x.func = got.value_ptr.*;
+        used = true;
+    };
+    if (!used) return;
+    // As with asc, the texts are not in the module: they were to be after
+    // the stack.
+    const data = c.data.items.len;
+    c.memory = end + stacks.size;
+    const message = try staticString(c, "stack overflow");
+    const file = try staticString(c, "native.ts");
+    const full = try m.bin(.i32_lt_s, try m.e(.{ .get_global = pointer }), try m.int(@intCast(end)));
+    const abort_ = try library(c, "abort");
+    c.functions.items[check] = .{ .params = &.{}, .result = null, .locals = &.{}, .code = try m.list(&.{
+        try m.when(full, &.{ try m.call(abort_.callee(), &.{ message, file, try m.int(1), try m.int(1) }), try c.trap() }),
+    }) };
+    c.data.shrinkRetainingCapacity(data);
 }
 
 // Fields
@@ -493,7 +649,7 @@ fn allocated(c: *Converter, k: *const Class, i: u32) E {
     else
         try m.call((try library(c, "__new")).callee(), &.{ try m.int(@intCast(k.size)), try m.int(@intCast(k.id)) });
     c.type = k.asType();
-    return m.when(try m.un(.i32_eqz, try m.get(i)), &.{try m.set(i, x)});
+    return m.when(try m.un(.i32_eqz, try m.get(i)), &.{try c.put(i, x)});
 }
 
 /// The fields' first values: those of the constructor's parameters, then
@@ -612,7 +768,7 @@ pub fn constructor(c: *Converter, k: *Class, node: *const Node) Error!*Function 
     if (k.base) |b| {
         const args = try c.a.alloc(*const Expr, 1 + params.len);
         for (args, 0..) |*x, i| x.* = try m.get(@intCast(i));
-        try code.append(c.a, try m.set(0, try c.callOf(b.constructor.?, args, node, false)));
+        try code.append(c.a, try c.put(0, try c.callOf(b.constructor.?, args, node, false)));
     }
     try initialized(c, k, &code);
     try code.append(c.a, try m.e(.{ .ret = try m.get(0) }));
@@ -702,7 +858,7 @@ pub fn superCall(c: *Converter, node: *const Node, s: @FieldType(Node.Data, "cal
     flow.flags.accesses_this = true;
     flow.flags.calls_super = true;
     c.type = .void;
-    return c.m.set(at, x);
+    return c.put(at, x);
 }
 
 // Literals
@@ -767,7 +923,7 @@ pub fn array(c: *Converter, node: *const Node, elements: []const *Node, want: Ty
         return c.fail(.index_signature_in_type_only_permits_reading, node.range, &.{try k.self.internalName(c.a)});
     };
     var code: List = .empty;
-    try code.append(c.a, try m.set(held, if (is_fixed)
+    try code.append(c.a, try c.put(held, if (is_fixed)
         try c.callOf(try library(c, "__newBuffer"), &.{ try m.int(size), try m.int(@intCast(k.id)) }, node, false)
     else
         try newArray(c, k, t, elements.len, 0, node)));
@@ -796,7 +952,7 @@ fn toString(c: *Converter, x: *const Expr, t: Type, node: *const Node) E {
             }
             const held = try c.flow.temp(t);
             const text = try toString(c, try m.get(held), t.nonNull(), node);
-            return m.e(.{ .pick = .{ .type = .i32, .c = try m.e(.{ .tee = .{ .local = held, .x = x } }), .x = text, .y = try staticString(c, "null") } });
+            return m.e(.{ .pick = .{ .type = .i32, .c = try c.tee(held, x), .x = text, .y = try staticString(c, "null") } });
         }
         if (!s.result.strictlyAssignable(string)) {
             c.type = string;
@@ -858,7 +1014,7 @@ pub fn template(c: *Converter, node: *const Node, s: @FieldType(Node.Data, "temp
     const held = try c.a.alloc(u32, s.expressions.len);
     for (s.expressions, held) |n, *l| {
         l.* = try c.flow.temp(string);
-        try code.append(c.a, try m.set(l.*, try textOf(c, n)));
+        try code.append(c.a, try c.put(l.*, try textOf(c, n)));
     }
     for (s.expressions, held, places) |n, l, i| try code.append(c.a, try c.callOf(set, &.{ try m.int(at), try m.int(i), try m.get(l) }, n, false));
     const x = try c.callOf(join, &.{ try m.int(at), try staticString(c, "") }, node, false);
@@ -932,7 +1088,7 @@ pub fn object(c: *Converter, node: *const Node, s: @FieldType(Node.Data, "object
         } }));
     }
     if (wrong) return c.trap();
-    code.items[0] = try m.set(held, try instantiated(c, try constructor(c, k, node), &.{}, node, false));
+    code.items[0] = try c.put(held, try instantiated(c, try constructor(c, k, node), &.{}, node, false));
     c.type = t;
     return m.e(.{ .seq = .{ .code = code.items, .x = try m.get(held) } });
 }
@@ -989,7 +1145,7 @@ pub fn functionExpression(c: *Converter, node: *const Node, declared: *const Nod
     }
     const l = try flow.addLocal(flow, name, t);
     try flow.setLocal(l.index.?, .{ .constant = true, .initialized = true });
-    return m.e(.{ .tee = .{ .local = l.index.?, .x = x } });
+    return c.tee(l.index.?, x);
 }
 
 // The names of things

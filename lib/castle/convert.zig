@@ -17,6 +17,7 @@ const Allocator = std.mem.Allocator;
 const as = @import("graven_assemblyscript");
 const ir = @import("ir.zig");
 const fold = @import("fold.zig");
+const stack = @import("stack.zig");
 const flows = @import("flow.zig");
 const builtins = @import("builtins.zig");
 const objects = @import("objects.zig");
@@ -68,19 +69,29 @@ pub const Converted = struct {
 
 /// Converts what `file` and those it imports hold; problems go to `p`. All
 /// is made in the program's arena, and holds on to its trees.
-pub fn convert(p: *program.Program, file: *File) Error!Converted {
+pub fn convert(p: *program.Program, file: *File, export_runtime: bool) Error!Converted {
     const a = p.a;
     var c: Converter = .{ .a = a, .m = .{ .a = a }, .p = p, .flow = &file.flow, .file = file, .body = undefined };
     var main: List = .empty;
     c.body = &main;
     try c.compileFile(file);
     try c.exportAll(file);
+    if (export_runtime) for ([_][]const u8{ "__new", "__pin", "__unpin", "__collect", "__rtti_base" }) |name| {
+        const e = (try p.global(name)).?;
+        try c.exportOne(name, e);
+        if (e.what == .global) c.made.uses_rtti = true;
+    };
     // Those marked `@lazy`, and what they call.
     try c.compileWaiting();
     try objects.finish(&c);
     const m = c.m;
-    const end: u32 = @intCast(std.mem.alignForward(u64, c.memory, 4));
-    for (c.ends.items) |g| c.globals.items[g].init = try m.int(@bitCast(end));
+    const data_end: u32 = @intCast(std.mem.alignForward(u64, c.memory, 4));
+    const end = data_end + if (p.runtime == .incremental) @as(u32, stack.size) else 0;
+    const segments = c.data.items.len;
+    if (c.ends.data) |g| c.globals.items[g].init = try m.int(@bitCast(data_end));
+    for ([_]?u32{ c.ends.heap, c.ends.stack }) |i| if (i) |g| {
+        c.globals.items[g].init = try m.int(@bitCast(end));
+    };
     if (c.filling_exported) {
         try c.exports.put(a, "__setArgumentsLength", .{ .func = @intCast(c.functions.items.len) });
         const set = try m.e(.{ .set_global = .{ .global = c.arguments.?, .x = try m.get(0) } });
@@ -91,6 +102,10 @@ pub fn convert(p: *program.Program, file: *File) Error!Converted {
         try c.addCode(&.{}, &.{}, main.items);
         break :start @intCast(c.functions.items.len - 1);
     } else null;
+    if (p.runtime == .incremental) {
+        const pointer = c.ends.stack orelse try c.addGlobal(.usize, true, .{ .i32 = @bitCast(end) });
+        try objects.stack(&c, pointer, data_end);
+    }
     const exports = try a.alloc(ir.Program.Export, c.exports.count());
     for (c.exports.keys(), c.exports.values(), exports) |name, what, *e| e.* = .{ .name = name, .what = what };
     return .{
@@ -101,7 +116,7 @@ pub fn convert(p: *program.Program, file: *File) Error!Converted {
             .exports = exports,
             .start = start,
             .table = c.table,
-            .pages = if (c.data.items.len == 0) 0 else @intCast(std.mem.alignForward(u64, end, 0x10000) >> 16),
+            .pages = if (segments == 0) 0 else @intCast(std.mem.alignForward(u64, end, 0x10000) >> 16),
             .data = c.data.items,
         },
         .notes = c.notes,
@@ -143,8 +158,9 @@ pub const Converter = struct {
     data: std.ArrayList(ir.Program.Data) = .empty,
     /// The memory's first free byte. As with asc, nothing is at 0.
     memory: u64 = 8,
-    /// Globals that say where the data ends.
-    ends: std.ArrayList(u32) = .empty,
+    /// The globals that say where the data ends, where the heap begins, and
+    /// where the top of the stack between is.
+    ends: struct { data: ?u32 = null, heap: ?u32 = null, stack: ?u32 = null } = .{},
     /// Functions marked `@lazy`, to be compiled at the end.
     waiting: std.ArrayList(*Function) = .empty,
     waited: usize = 0,
@@ -245,6 +261,33 @@ pub const Converter = struct {
         while (c.waited < c.waiting.items.len) {
             c.waited += 1;
             _ = try c.functionNow(c.waiting.items[c.waited - 1]);
+        }
+    }
+
+    /// `x` into the local, which the collector must find there if it is an
+    /// object.
+    pub fn put(c: *Converter, l: u32, x: *const Expr) E {
+        return c.m.set(l, try c.hold(c.flow.target.locals.items[l], x));
+    }
+
+    /// `put`, with the value for its own.
+    pub fn tee(c: *Converter, l: u32, x: *const Expr) E {
+        return c.m.e(.{ .tee = .{ .local = l, .x = try c.hold(c.flow.target.locals.items[l], x) } });
+    }
+
+    pub fn hold(c: *Converter, t: Type, x: *const Expr) E {
+        return if (c.p.runtime == .incremental and t.isManaged()) c.m.e(.{ .hold = x }) else x;
+    }
+
+    /// Those that are objects held while the call goes on. Texts in the
+    /// module's data never go.
+    fn holdArguments(c: *Converter, s: *const Signature, args: []*const Expr) Error!void {
+        const n: usize = @intFromBool(s.this != null);
+        for (args, 0..) |*x, i| {
+            const t = if (i < n) s.this.? else s.params[i - n];
+            if (!t.isManaged()) continue;
+            if (fold.value(x.*, c.globals.items)) |v| if (v.i32 == 0 or c.made.texts.contains(@bitCast(v.i32))) continue;
+            x.* = try c.hold(t, x.*);
         }
     }
 
@@ -377,9 +420,17 @@ pub const Converter = struct {
         try c.note(at, .{ .type = t, .refers = .{ .declared = at } });
         if (e.decorators.contains(.builtin)) {
             // The end of the data, known at the end.
-            if (std.StaticStringMap(void).initComptime(.{ .{"__heap_base"}, .{"__data_end"}, .{"__stack_pointer"} }).has(e.name)) {
+            if (if (std.mem.eql(u8, e.name, "__heap_base"))
+                &c.ends.heap
+            else if (std.mem.eql(u8, e.name, "__data_end"))
+                &c.ends.data
+            else if (std.mem.eql(u8, e.name, "__stack_pointer"))
+                &c.ends.stack
+            else
+                null) |it|
+            {
                 g.index = try c.addGlobal(t, !g.constant, null);
-                try c.ends.append(c.a, g.index);
+                it.* = g.index;
                 g.state = .done;
                 return true;
             }
@@ -648,7 +699,7 @@ pub const Converter = struct {
         return c.functionNow(f);
     }
 
-    fn functionNow(c: *Converter, f: *Function) Error!bool {
+    pub fn functionNow(c: *Converter, f: *Function) Error!bool {
         if (f.state != .new) return f.state == .compiled;
         const e = f.element;
         const result = f.signature.result;
@@ -798,7 +849,7 @@ pub const Converter = struct {
             else
                 try c.fail(.optional_parameter_must_have_an_initializer, parameters[i].range, &.{});
             const missing = try m.bin(.i32_le_u, try c.copy(n), try m.int(@intCast(i - s.required)));
-            try code.append(c.a, try m.when(missing, &.{try m.set(@intCast(first + i), x)}));
+            try code.append(c.a, try m.when(missing, &.{try c.put(@intCast(first + i), x)}));
         }
         const args = try c.a.alloc(*const Expr, first + s.params.len);
         for (args, 0..) |*x, i| x.* = try m.get(@intCast(i));
@@ -1214,7 +1265,7 @@ pub const Converter = struct {
         const labels = try c.a.alloc(ir.Label, s.cases.len);
         for (labels) |*l| l.* = c.label();
         var code: List = .empty;
-        try code.append(c.a, try m.set(held, x));
+        try code.append(c.a, try c.put(held, x));
         var default = breaks;
         for (s.cases, labels) |case, l| {
             const n = case.data.switch_case.label orelse {
@@ -1726,7 +1777,7 @@ pub const Converter = struct {
                     return c.callOf(s, args[0 .. n + 1], from, false);
                 }
                 const held = try c.flow.temp(t);
-                args[n] = try m.e(.{ .tee = .{ .local = held, .x = x } });
+                args[n] = try c.tee(held, x);
                 const set = try c.callOf(s, args[0 .. n + 1], from, false);
                 c.type = t;
                 return m.e(.{ .seq = .{ .code = try m.list(&.{set}), .x = try m.get(held) } });
@@ -1751,8 +1802,8 @@ pub const Converter = struct {
                 const on = try c.flow.temp(k.asType());
                 const at_ = try c.flow.temp(c.type);
                 const set = try c.callOf(s, &.{
-                    try m.e(.{ .tee = .{ .local = on, .x = this } }),
-                    try m.e(.{ .tee = .{ .local = at_, .x = at } }),
+                    try c.tee(on, this),
+                    try c.tee(at_, at),
                     x,
                 }, from, false);
                 const get = try c.callOf(g, &.{ try m.get(on), try m.get(at_) }, from, false);
@@ -1771,7 +1822,7 @@ pub const Converter = struct {
         if (l.type.isSmall()) flags.wrapped = !c.canOverflow(x, l.type);
         try c.flow.setLocal(i, flags);
         c.type = if (keep) l.type else .void;
-        return if (keep) c.m.e(.{ .tee = .{ .local = i, .x = x } }) else c.m.set(i, x);
+        return if (keep) c.tee(i, x) else c.put(i, x);
     }
 
     // Operators
@@ -2012,7 +2063,7 @@ pub const Converter = struct {
                 else => again: {
                     const i = try f.temp(t);
                     try f.setLocal(i, .{ .wrapped = !f.canOverflow(l.x, t, c), .nonnull = f.isNonnull(l.x, t) });
-                    test_ = try c.truth(try m.e(.{ .tee = .{ .local = i, .x = l.x } }), t, left);
+                    test_ = try c.truth(try c.tee(i, l.x), t, left);
                     break :again try m.get(i);
                 },
             };
@@ -2134,7 +2185,7 @@ pub const Converter = struct {
         const overload = try c.p.resolver.overload(t, Operator.postfix(op).?);
         if (overload) |f| if (!f.element.flags.instance) return c.callOf(f, &.{x}, node, false);
         const was = if (keep) try c.flow.temp(t) else 0;
-        const from = if (keep) try m.e(.{ .tee = .{ .local = was, .x = x } }) else x;
+        const from = if (keep) try c.tee(was, x) else x;
         const y = if (overload) |f|
             try c.callOf(f, &.{from}, node, false)
         else if (!t.isNumber())
@@ -2269,6 +2320,7 @@ pub const Converter = struct {
             // Last, after what the others do.
             const last = &args[args.len - 1];
             last.* = try m.e(.{ .seq = .{ .code = try m.list(&.{set}), .x = last.* } });
+            try c.holdArguments(s, args);
             to.flow.?.flags = if (f.flow) |flow| flow.flags else .{};
             // As with asc, only here, and before a cast has its value: so
             // `<i32>f();` is a problem.
@@ -2281,6 +2333,7 @@ pub const Converter = struct {
         }
         const to = if (overridden and !through_super) try objects.chooser(c, f) else f;
         c.type = s.result;
+        try c.holdArguments(s, args);
         return m.e(.{ .call = .{ .f = to.callee(), .args = args } });
     }
 
@@ -2294,15 +2347,25 @@ pub const Converter = struct {
         const args = try c.a.alloc(*const Expr, n + s.params.len);
         if (this) |x| args[0] = x;
         for (s.params, args[n..], 0..) |t, *y, i| y.* = if (i < given.len) try c.expression(given[i], t, implicitly) else try m.e(t.val().zero());
-        // It is worked out before the arguments.
-        const held = try c.flow.temp(.usize);
-        const set = try m.set(held, f);
+        // It is worked out before the arguments, where that matters.
+        const plain = for (args) |x| {
+            if (!fold.trivial(x)) break false;
+        } else !fold.setsGlobal(f);
+        var at = f;
+        var set: ?*const Expr = null;
+        if (!plain) {
+            const held = try c.flow.temp(.usize);
+            set = try m.set(held, if (c.p.runtime == .incremental) try m.e(.{ .hold = f }) else f);
+            at = try m.get(held);
+        }
         const count_ = try m.e(.{ .set_global = .{ .global = try c.argumentsGlobal(), .x = try m.int(@intCast(given.len)) } });
-        const which = try m.e(.{ .seq = .{ .code = try m.list(&.{count_}), .x = try m.load(.i32, try m.get(held), 0) } });
+        const which = try m.load(.i32, try m.e(.{ .seq = .{ .code = try m.list(&.{count_}), .x = at } }), 0);
         c.type = s.result;
+        try c.holdArguments(s, args);
         const x = try m.e(.{ .call_indirect = .{ .params = try c.operandsOf(s), .result = valOf(s.result), .f = which, .args = args } });
-        if (s.result == .void) return m.block(c.label(), &.{ set, x });
-        return m.e(.{ .seq = .{ .code = try m.list(&.{set}), .x = x } });
+        const before = set orelse return x;
+        if (s.result == .void) return m.block(c.label(), &.{ before, x });
+        return m.e(.{ .seq = .{ .code = try m.list(&.{before}), .x = x } });
     }
 
     /// An argument left out, by its initializer: a number, or the name of
@@ -2344,7 +2407,7 @@ pub const Converter = struct {
         if (s.this) |t| {
             const l = try flow.addLocal(flow, "this", t);
             try flow.setLocal(l.index.?, .{ .initialized = true });
-            try code.append(c.a, try m.set(l.index.?, given[0]));
+            try code.append(c.a, try c.put(l.index.?, given[0]));
             if (f.element.class()) |k| if (k.base) |b| {
                 const up = try c.a.create(Local);
                 up.* = .{ .name = "super", .index = l.index, .type = b.asType(), .of = flow.target };
@@ -2355,7 +2418,7 @@ pub const Converter = struct {
         for (given[n..], s.params[0..written], parameters[0..written]) |x, t, p| {
             const l = try flow.addLocal(flow, p.data.parameter.name.data.identifier.text, t);
             try flow.setLocal(l.index.?, .{ .initialized = true, .wrapped = !outer.flow.canOverflow(x, t, c), .nonnull = outer.flow.isNonnull(x, t) });
-            try code.append(c.a, try m.set(l.index.?, x));
+            try code.append(c.a, try c.put(l.index.?, x));
         }
         c.flow = flow;
         c.space = null;

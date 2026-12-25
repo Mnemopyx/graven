@@ -6,8 +6,10 @@
 //
 // The cases of cases.txt, all of Math, asc's own tests where the package has
 // them (its repository, built), then so many random programs (100). `// file:
-// b.ts` begins another file of a program, `// asserts` one whose `assert`s
-// are kept. About 25 programs a second on each processor.
+// b.ts` begins another file of a program. A first line of these words, commas
+// between, says how it is compiled: `// asserts` (they are kept), `collects`
+// (with asc's collector), `minimal` (with its smaller one), `exports` (the
+// host may make objects). About 25 programs a second on each processor.
 
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -46,6 +48,7 @@ const known = [
 ];
 
 const cases = fs.readFileSync(new URL("cases.txt", import.meta.url), "utf8").trimEnd().split("\n---\n").map((source) => ({ source, hand: true }));
+cases.push(...cases.filter((c) => !settings(c.source).size).map((c) => ({ ...c, source: `// collects\n${c.source}` })));
 cases.push(...["Math", "Mathf"].map((name) => ({ source: everyFunction(name), dense: true })));
 cases.push(...theirTests());
 for (let i = 0; i < +count; i++) {
@@ -105,6 +108,12 @@ function text(file) {
   }
 }
 
+/** The words of a program's first line. */
+function settings(source) {
+  const words = /^\/\/ ((?:asserts|collects|minimal|exports)(?:, (?:asserts|collects|minimal|exports))*)\n/.exec(source);
+  return new Set(words?.[1].split(", "));
+}
+
 /** The programs asc itself is tested with, but those that want other options. */
 function theirTests() {
   const root = path.resolve(asc, "tests/compiler");
@@ -118,7 +127,7 @@ function theirTests() {
   return fs.readdirSync(root, { recursive: true })
     .filter((name) => name.endsWith(".ts") && !not.some((n) => n.test(name)) && !JSON.parse(text(path.join(root, name.replace(/ts$/, "json"))) ?? "{}").asc_flags?.length)
     .sort()
-    .map((name) => ({ name, source: `// asserts\n${text(path.join(root, name))}`, folder: path.dirname(path.join(root, name)), hand: true }));
+    .map((name) => ({ name, source: `// collects, asserts\n${text(path.join(root, name))}`, folder: path.dirname(path.join(root, name)), hand: true }));
 }
 
 async function difference({ source, files, file, hand, dense }) {
@@ -127,7 +136,11 @@ async function difference({ source, files, file, hand, dense }) {
   const quiet = { write() {} };
   const said = console.error;
   console.error = () => {};
-  const { error } = await compiler.main(["m.ts", "-o", "m.wasm", "--runtime", "stub", ...(source.startsWith("// asserts") ? [] : ["--noAssert"])], {
+  const how = settings(source);
+  const flags = ["--runtime", how.has("collects") ? "incremental" : how.has("minimal") ? "minimal" : "stub"];
+  if (how.has("exports")) flags.push("--exportRuntime");
+  if (!how.has("asserts")) flags.push("--noAssert");
+  const { error } = await compiler.main(["m.ts", "-o", "m.wasm", ...flags], {
     stdout: quiet,
     stderr: quiet,
     readFile: (name) => files[name] ?? null,
@@ -153,9 +166,9 @@ async function difference({ source, files, file, hand, dense }) {
   const module = fs.readFileSync(`${file}.wasm`);
   if (!WebAssembly.validate(module)) return "Castle's module is not valid";
   // Loops of these run on from a large negative number.
-  const how = { small: hand && /while|for/.test(source), dense };
-  const a = run(theirs, how);
-  const b = run(module, how);
+  const values = { small: hand && /while|for/.test(source), dense };
+  const a = run(theirs, values);
+  const b = run(module, values);
   const k = a.findIndex((line, i) => line != b[i]);
   return k < 0 && a.length == b.length ? null : `asc: ${a[k]?.slice(0, 500)}\nCastle: ${b[k]?.slice(0, 500)}`;
 }
@@ -271,7 +284,9 @@ function run(bytes, { small, dense }) {
   const memory = () => {
     const all = Buffer.from(e.memory.buffer);
     const part = all.subarray(0, 1 << 20).toString("base64").replace(/A{9,}/g, "~");
-    return `${all.length} ${part} ${createHash("sha256").update(all).digest("hex")}`;
+    const hash = createHash("sha256");
+    for (let i = 0; i < all.length; i += 1 << 26) hash.update(all.subarray(i, i + (1 << 26)));
+    return `${all.length} ${part} ${hash.digest("hex")}`;
   };
   const globals = () => names.filter((k) => e[k] instanceof WebAssembly.Global).map((k) => `${k}=${text(e[k].value)}`).join();
   const out = [wanted, told(), `exports ${names}`, globals(), memory()];

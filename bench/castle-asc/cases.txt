@@ -1366,3 +1366,92 @@ export function f(a: i32): i32 { let r = [5, 4, 3]; r.reverse(); r.splice(1, 1);
 export function f(a: i32): string { trace("hi", 2, a, 1.5); console.log("x"); return (1e21).toString() + (0.1 + 0.2).toString() + (<f32>0.1).toString() + NaN.toString(); }
 ---
 export function f(a: i32): f64 { const d = new Date(86400000 * a); return d.getUTCDate() + d.getTime() + Date.UTC(2020, 1, 29); } export function g(a: i32): string { return new Date(1e12 + a).toISOString(); }
+---
+// collects, asserts, exports
+class Tree { left: Tree | null = null; right: Tree | null = null; constructor(public depth: i32) { if (depth > 0) { this.left = new Tree(depth - 1); this.right = new Tree(depth - 1); } } count(): i32 { let n = 1; let l = this.left; if (l) n += l.count(); let r = this.right; if (r) n += r.count(); return n; } }
+let kept: Tree | null = null;
+export function f(a: i32): i32 { let n = 0; for (let i = 0; i < 200; i++) { let t = new Tree(i % 7); n += t.count(); if (i % 50 == (a & 15)) kept = t; } return n + kept!.count(); }
+export function size(): i32 { return memory.size(); }
+export function clear(): void { kept = null; __collect(); }
+---
+// collects, asserts
+class Link { constructor(public value: i32, public next: Link | null) {} }
+let head: Link | null = null;
+export function push(a: i32): i32 { for (let i = 0; i < 1000; i++) head = new Link(a + i, i % 100 ? head : null); let n = 0; for (let l: Link | null = head; l; l = l!.next) n += l!.value; return n; }
+export function ring(a: i32): i32 { let first = new Link(a, null); let l: Link = first; for (let i = 0; i < 100; i++) l = new Link(i, l); first.next = l; return first.next!.next!.value; }
+export function all(): i32 { __collect(); return memory.size(); }
+---
+// collects, asserts
+let words = new Map<string, i32>();
+export function words_(a: i32): i32 { for (let i = 0; i < 300; i++) { let k = (i * (a & 7)).toString() + "x"; words.set(k, words.has(k) ? words.get(k) + 1 : 1); if (i % 100 == 99) words.delete("0x"); } return words.size; }
+export function text(a: i32): string { let s = ""; for (let i = 0; i < 100; i++) s += String.fromCharCode(97 + ((a + i) & 15)); return s.split("a").join("--").toUpperCase(); }
+export function take(s: string, t: string | null): i32 { __collect(); return s.length + (t ? t.length : 0); }
+export function both(a: i32): i32 { return take(text(a), a & 1 ? text(a + 1) : null); }
+---
+// collects, asserts, exports
+interface Shape { area(): f64; }
+class Square implements Shape { name: string; constructor(public side: f64) { this.name = "square " + side.toString(); } area(): f64 { return this.side * this.side; } }
+class Box extends Square { inner: Array<Shape> = []; parent: Box | null = null; add(s: Shape): this { this.inner.push(s); if (s instanceof Box) (s as Box).parent = this; return this; } area(): f64 { let a = super.area(); for (let i = 0; i < this.inner.length; i++) a += this.inner[i].area(); return a; } }
+class Pool { static all: Set<Box> = new Set<Box>(); static last: Shape | null; }
+export function f(a: i32): f64 { let sum = 0.0; for (let i = 0; i < 60; i++) { let b = new Box(i).add(new Square(a & 255)).add(new Box(2).add(new Square(3))); if (i % 20 == 0) Pool.all.add(b); if (Pool.all.size > 5) Pool.all.clear(); Pool.last = b.inner[1]; sum += b.area(); } return sum; }
+export function name(): string { return (Pool.last as Box).name + Pool.all.values().length.toString(); }
+export function make(side: f64): Box { return new Box(side); }
+export function grow(b: Box, s: Square): f64 { if (changetype<usize>(b) < 100000000) return 1; return b.add(s).area(); }
+---
+// collects, asserts
+type Op = (a: i32[], b: string) => string;
+const ops: Op[] = [(a, b) => a.join(b), (a, b) => b + a.length.toString(), (a, b) => { __collect(); return a.reverse().toString() + b; }];
+export function f(a: i32): i32 { let r = 0; for (let i = 0; i < 90; i++) { let s = ops[i % 3]([a, i, a ^ i], ["-", "+", ", "][i % 3] + "!"); r = r * 31 + s.charCodeAt(s.length >> 1) + s.length; } return r; }
+export function sorted(a: i32): string { let xs = new Array<string>(); for (let i = 0; i < 40; i++) xs.push(((a * i * 7919) % 1000).toString()); xs.sort(); return xs.map<string>((x) => x + x).filter((x) => x.length > 4).join(); }
+---
+// collects, asserts
+@unmanaged class Raw { a: i32; b: f64; }
+class Holds { raw: Raw = changetype<Raw>(heap.alloc(offsetof<Raw>())); text: string = "t"; bytes: Uint8Array = new Uint8Array(100); view: DataView | null; fixed: StaticArray<string> = ["a", "b"]; }
+export function f(a: i32): i32 { let n = 0; for (let i = 0; i < 100; i++) { let h = new Holds(); h.raw.a = i; h.view = new DataView(h.bytes.buffer, i & 31); h.view!.setInt32(4, a); h.fixed[i & 1] = h.text + h.fixed[1]; n += h.bytes[(i & 31) + 7] + h.fixed[0].length + h.raw.a; heap.free(changetype<usize>(h.raw)); h.text = h.fixed.join(""); n += h.text.length; } return n; }
+export function big(a: i32): i32 { let n = 0; for (let i = 0; i < 20; i++) { let x = new Float64Array(10000 + (a & 1023)); x[i] = 1; n += x.length; x = x.subarray(5); n += <i32>x.reduce<f64>((p, q) => p + q, 0); } return n; }
+export function pages(): i32 { __collect(); return memory.size(); }
+---
+// collects, asserts
+function deep(s: string, n: i32): i32 { return n ? deep(s + "a", n - 1) + 1 : s.length; }
+export function f(a: i32): i32 { return deep("", a & 63); }
+export function over(): i32 { return deep("", 100000); }
+---
+// collects, asserts
+class A { x: string = "x"; @inline get(n: string): string { let m = n + this.x; return m; } @inline static of(n: i32): A { const a = new A(); a.x = n.toString(); return a; } @operator("+") plus(o: A): A { return A.of(this.x.length + o.x.length); } @operator("[]") at(i: i32): string { return this.x.charAt(i); } @operator("[]=") put(i: i32, s: string): void { this.x += s; } }
+export function f(a: i32): string { let p = A.of(a), q = new A(); for (let i = 0; i < 30; i++) { q = p + q + A.of(i); q[i] = p[0]; q.x += q.get("m"); } let t = a ? q : p; return t.x + (a > 3 ? p.x : a < 0 ? "n" : q[1]); }
+export function g(a: i32, b: string = "d" + a.toString(), c: A | null = new A()): i32 { return b.length + (c ? c!.x.length : 0); }
+export function h(a: i32): i32 { return g(a) + g(a, "e") + g(a, "f", null) + g(a, "g", A.of(a)); }
+export function s(a: i32): string { switch (a & 3) { case 0: { let x = "p" + a.toString(); return x + x; } case 1: return `a${a}b${a * 2}`; default: { let y = ""; do { y += "q"; } while (y.length < (a & 31)); return y; } } }
+---
+// collects, asserts
+export const start = "s" + (5).toString();
+export let list: string[] = [start, start + "t"];
+class G<T> { items: T[] = []; constructor(first: T) { this.items.push(first); } map<U>(f: (x: T) => U): G<U> { const g = new G<U>(f(this.items[0])); for (let i = 1; i < this.items.length; i++) g.items.push(f(this.items[i])); return g; } }
+export function f(a: i32): i32 { let g = new G<i32>(a); for (let i = 0; i < 50; i++) g.items.push(i ^ a); let h = g.map<string>((x) => x.toString()).map<string[]>((s) => [s, s + "."]); let n = 0; for (let i = 0; i < h.items.length; i++) n += h.items[i][1].length; list.push(h.items[0][0]); if (list.length > 20) list = []; return n; }
+---
+// minimal, asserts, exports
+class P { constructor(public a: string, public b: P | null) {} }
+let top: P | null = null;
+export function f(a: i32): i32 { let p = new P(a.toString(), top); __pin(changetype<usize>(p)); __collect(); let q = new P("q" + p.a, p); top = a & 3 ? q : null; __unpin(changetype<usize>(p)); __collect(); return p.a.length; }
+export function g(): i32 { let n = 0; for (let p = top; p; p = p!.b) n += p!.a.length; return n; }
+---
+// minimal, asserts
+export function f(a: i32): i32 { let s = ""; for (let i = 0; i < 50; i++) s += (a ^ i).toString(); __collect(); return memory.size(); }
+---
+// asserts, exports
+export function f(a: i32): string { return "a" + a.toString(); }
+---
+// collects, exports
+export function f(a: i32): i32 { return a; }
+---
+// collects, asserts
+export function f(a: i32): i32 { return __alloc(16) > 0 ? ASC_RUNTIME : 0; }
+export function b(): bool { return __heap_base - __data_end == 32768; }
+export function r(a: i32): i32 { let p = __alloc(a & 1023); store<i32>(p, a); p = __realloc(p, 5000); let x = load<i32>(p); __free(p); return x; }
+---
+// asserts
+export function f(a: i32): bool { return __heap_base == __data_end && ASC_RUNTIME == 0; }
+---
+// collects, asserts
+export function f(a: i32): string { throw new Error("no" + a.toString()); }
+export function g(a: i32): string { const e = new RangeError("r" + a.toString()); return e.toString() + e.name; }

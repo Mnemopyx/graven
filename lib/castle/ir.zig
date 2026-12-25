@@ -210,9 +210,14 @@ pub const Expr = union(enum) {
     br: Label,
     br_value: struct { label: Label, x: *const Expr },
     br_if: struct { label: Label, c: *const Expr },
+    /// To `labels[x]`, or `other` where there is none.
+    br_table: struct { labels: []const Label, other: Label, x: *const Expr },
     ret: ?*const Expr,
     /// A trap: a place never reached. It stands for a value of any type.
     @"unreachable",
+    /// An object, held in the local it is put in or by the call it is an
+    /// argument of: the collector must find it. `stack.zig` replaces these.
+    hold: *const Expr,
     /// The memory larger by that many pages (its old size, or -1).
     grow: *const Expr,
     /// The memory's size in pages.
@@ -222,7 +227,7 @@ pub const Expr = union(enum) {
     /// `n` bytes at `at` made `x`.
     fill: Bytes,
 
-    const Bytes = struct { at: *const Expr, x: *const Expr, n: *const Expr };
+    pub const Bytes = struct { at: *const Expr, x: *const Expr, n: *const Expr };
 };
 
 pub const Callee = union(enum) {

@@ -14,6 +14,7 @@
 | `builtins.zig` | what asc's compiler does itself: `clz`, `load`, `memory.fill` … |
 | `convert.zig` | the parser's tree to the Wasm-shaped one, in one pass, asc's functions one for one: types, names, asc's rules and problems |
 | `objects.zig` | classes, strings and arrays as they lie in memory: constructors, literals, templates, functions as values, which method answers |
+| `stack.zig` | the stack in memory where the collector finds what functions hold |
 | `types.zig` | the types, and which goes where |
 | `flow.zig` | what is known at a place in a function: does it go on, what is assigned, what may have bits above a small type |
 | `fold.zig` | values known when compiling |
@@ -38,7 +39,13 @@ The language as asc has it, but for what is listed below. As with asc, a functio
 
 Objects are where asc puts them, headers, type numbers and all, so what reads a module's memory (asc's loader, `__rtti_base`) can read these.
 
-**Memory is not freed yet:** of asc's runtimes there is the simplest (`--runtime stub`), which only ever takes more. Its collector is next.
+**Memory** is looked after by one of asc's own runtimes (`Options.runtime`):
+
+- `incremental`, the usual one: objects nothing points to are freed, a little at a time as the program makes others. What a function holds is on a stack of 32 KB in memory (`stack.zig`); a program that calls too deep for it stops with "stack overflow".
+- `minimal`: the same, but only when `__collect()` is called, and then what a running function holds is freed too unless it is `__pin`ned.
+- `stub`: nothing is freed.
+
+A host that makes objects or keeps them needs `Options.export_runtime`: `__new`, `__pin`, `__unpin`, `__collect` and `__rtti_base` are exported.
 
 "Not implemented" at its place: SIMD (`v128`), threads (`atomic`), references of the host's (`externref`). asc's warnings are not given.
 
@@ -55,7 +62,7 @@ asc is the one main AssemblyScript compiler, so what it does is what is right: C
 
 ## Checked against asc
 
-`zig build castle-asc -- <a built assemblyscript package> [programs] [seed]` compiles the same programs with both, and compares problems (number, place, text), what every exported function returns for many arguments, what the modules call of the same host, and the whole of their memory. With asc 0.28.21 (2026-12-25) these agree: the 623 cases of `bench/castle-asc/cases.txt`, every function of `Math` and `Mathf` over thousands of values, random programs, and the programs asc itself is tested with (its repository's `tests/compiler`, but those that want other options, and four that never end or name what Castle lacks). What still differs:
+`zig build castle-asc -- <a built assemblyscript package> [programs] [seed]` compiles the same programs with both, and compares problems (number, place, text), what every exported function returns for many arguments, what the modules call of the same host, and the whole of their memory. With asc 0.28.21 (2026-12-25) these agree: the 639 cases of `bench/castle-asc/cases.txt`, with the collector and without, every function of `Math` and `Mathf` over thousands of values, random programs, and the programs asc itself is tested with (its repository's `tests/compiler`, but those that want other options, and four that never end or name what Castle lacks). What still differs:
 
 - Where asc makes a module and then refuses it itself ("validate error": a `switch` as above with statements before it), Castle gives a module.
 - A mistake in a function inlined twice is told once (asc: twice).

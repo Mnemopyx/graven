@@ -353,11 +353,23 @@ const QueuedImport = struct { file: *File, local: *const Node, foreign: ?*const 
 const QueuedExport = struct { local: *const Node, outside: *const Node, path: ?[]const u8 };
 const QueuedStar = struct { file: *File, path: []const u8, node: *const Node };
 
+/// How memory is looked after, by which of asc's runtimes.
+pub const Runtime = enum(i32) {
+    /// More is taken, and none ever freed.
+    stub,
+    /// Freed when the program or the host calls `__collect`; what these
+    /// still hold must be pinned.
+    minimal,
+    /// Freed as the program goes, by a collector that finds what is held.
+    incremental,
+};
+
 pub const Program = struct {
     a: Allocator,
     gpa: Allocator,
     reader: ?Reader,
     no_assert: bool,
+    runtime: Runtime,
     problems: std.ArrayList(Problem) = .empty,
     /// Out of memory while a problem was reported.
     failed: bool = false,
@@ -1191,6 +1203,7 @@ pub const Program = struct {
         if (p.globals.get(name)) |e| return e;
         if (constants.get(name)) |c| return p.constant(name, c);
         if (std.mem.eql(u8, name, "ASC_NO_ASSERT")) return p.constant(name, .{ .bool, @intFromBool(p.no_assert) });
+        if (std.mem.eql(u8, name, "ASC_RUNTIME")) return p.constant(name, .{ .i32, @backingInt(p.runtime) });
         const e = try p.libraryElement(name) orelse return null;
         try p.globals.put(p.a, name, e);
         return e;
@@ -1214,7 +1227,10 @@ pub const Program = struct {
         const alone = std.StaticStringMap(void).initComptime(.{ .{"void"}, .{"number"}, .{"boolean"} });
         if (alone.has(name)) return try p.typeElement(name, .{ .type = Type.named(name) });
         const as_: []const u8 = if (std.mem.eql(u8, name, "Math")) "NativeMath" else if (std.mem.eql(u8, name, "Mathf")) "NativeMathf" else name;
-        const f = try p.libraryFile(file_of.get(as_) orelse "~lib/builtins");
+        var path = file_of.get(as_) orelse "~lib/builtins";
+        if (p.runtime != .stub and std.mem.eql(u8, path, "~lib/rt/stub"))
+            path = if (std.mem.endsWith(u8, name, "alloc") or std.mem.eql(u8, name, "__free")) "~lib/rt/tlsf" else if (p.runtime == .minimal) "~lib/rt/tcms" else "~lib/rt/itcms";
+        const f = try p.libraryFile(path);
         const missing = std.mem.startsWith(u8, name, "ref_");
         const e = f.element.members.get(as_) orelse if (missing) return try p.missingElement(name) else return null;
         const alias = std.StaticStringMap(void).initComptime(.{ .{"abort"}, .{"trace"}, .{"seed"} });
@@ -1260,7 +1276,7 @@ pub const Program = struct {
 
 const LibraryFile = struct { path: []const u8, text: []const u8 };
 /// asc's own, unchanged (std/NOTICE.md).
-const library_files = [_]LibraryFile{
+pub const library_files = [_]LibraryFile{
     .{ .path = "~lib/array", .text = @embedFile("std/array.ts") },
     .{ .path = "~lib/arraybuffer", .text = @embedFile("std/arraybuffer.ts") },
     .{ .path = "~lib/atomics", .text = @embedFile("std/atomics.ts") },
@@ -1357,7 +1373,6 @@ const exported_by = [_][2][]const u8{
 /// JavaScript's, not optimized, without a runtime.
 const constants = std.StaticStringMap(struct { Type, i32 }).initComptime(.{
     .{ "ASC_TARGET", .{ .i32, 1 } },
-    .{ "ASC_RUNTIME", .{ .i32, 0 } },
     .{ "ASC_MEMORY_BASE", .{ .i32, 0 } },
     .{ "ASC_TABLE_BASE", .{ .i32, 0 } },
     .{ "ASC_OPTIMIZE_LEVEL", .{ .i32, 0 } },

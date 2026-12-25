@@ -86,11 +86,7 @@ const Run = struct {
     const Ended = union(enum) {
         unknown,
         past,
-        left: struct {
-            /// Null: the function's end.
-            label: ?ir.Label,
-            x: ?Expr,
-        },
+        left: struct { label: ir.Label, x: ?Expr },
     };
 
     fn go(r: *Run, code: []const *const Expr) Ended {
@@ -125,6 +121,36 @@ pub fn pure(x: *const Expr) bool {
         } and pure(b.x),
         .pick => |p| pure(p.c) and pure(p.x) and pure(p.y),
         .select => |s| pure(s.c) and pure(s.x) and pure(s.y),
+        else => false,
+    };
+}
+
+/// Something in `x` itself sets a global; what it calls may too.
+pub fn setsGlobal(x: *const Expr) bool {
+    if (x.* == .set_global) return true;
+    return switch (x.*) {
+        inline else => |y| setsGlobalIn(y),
+    };
+}
+
+fn setsGlobalIn(y: anytype) bool {
+    const T = @TypeOf(y);
+    if (T == *const Expr) return setsGlobal(y);
+    if (T == ?*const Expr) return if (y) |x| setsGlobal(x) else false;
+    if (T == []const *const Expr) {
+        for (y) |x| if (setsGlobal(x)) return true;
+        return false;
+    }
+    if (@typeInfo(T) == .@"struct") inline for (comptime std.meta.fieldNames(T)) |f| {
+        if (setsGlobalIn(@field(y, f))) return true;
+    };
+    return false;
+}
+
+/// One that asc evaluates in any order with others.
+pub fn trivial(x: *const Expr) bool {
+    return switch (x.*) {
+        .get, .get_global, .i32, .i64, .f32, .f64, .pages, .@"unreachable" => true,
         else => false,
     };
 }

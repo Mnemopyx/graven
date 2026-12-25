@@ -348,6 +348,7 @@ pub const Flow = struct {
                 return f.nonnullWhere(s.x, true, known);
             },
             .get => |l| return if (yes) f.setNonnull(l),
+            .hold => |y| return f.nonnullWhere(y, yes, known),
             .pick => |p| {
                 if (yes and isZero(p.y)) {
                     try f.nonnullWhere(p.c, true, known);

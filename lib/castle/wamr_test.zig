@@ -45,9 +45,9 @@ fn run(source: []const u8, args: []const i32) !?i32 {
         return error.NotLoaded;
     };
     defer c.wasm_runtime_unload(module);
-    const inst = c.wasm_runtime_instantiate(module, 16 * 1024, 0, &why, why.len) orelse return error.NotStarted;
+    const inst = c.wasm_runtime_instantiate(module, 512 * 1024, 0, &why, why.len) orelse return error.NotStarted;
     defer c.wasm_runtime_deinstantiate(inst);
-    const env = c.wasm_runtime_create_exec_env(inst, 16 * 1024) orelse return error.NotStarted;
+    const env = c.wasm_runtime_create_exec_env(inst, 512 * 1024) orelse return error.NotStarted;
     defer c.wasm_runtime_destroy_exec_env(env);
     var cells: [4]u32 = undefined;
     for (args, cells[0..args.len]) |x, *cell| cell.* = @bitCast(x);
@@ -147,4 +147,24 @@ test "strings, arrays and maps, by asc's library" {
     , &.{41}, 118);
     // Past its end: it traps.
     try expect("export function f(i: i32): i32 { return [1, 2, 3][i]; }", &.{3}, null);
+}
+
+test "memory is freed, but not what is still held" {
+    // 20 MB of arrays, in under 1 MB.
+    try expect(
+        \\class Link { bytes: Uint8Array = new Uint8Array(1000); constructor(public value: i32, public next: Link | null) {} }
+        \\let kept: Link | null = null;
+        \\function chain(n: i32): Link { return n ? new Link(n, chain(n - 1)) : new Link(0, null); }
+        \\export function f(n: i32): i32 {
+        \\  const first = chain(9);
+        \\  for (let i = 0; i < n; i++) { const l = chain(9); if (i % 100 == 7) kept = l; }
+        \\  let sum = 0;
+        \\  for (let l: Link | null = first; l; l = l!.next) sum += l!.value;
+        \\  for (let l = kept; l; l = l!.next) sum += l!.value;
+        \\  return memory.size() < 16 ? sum : -1;
+        \\}
+    , &.{2000}, 90);
+    // Too deep for the stack: it traps.
+    try expect("function deep(s: string, n: i32): i32 { return n ? deep(s, n - 1) + 1 : s.length; } export function f(n: i32): i32 { return deep(`${n}`, n); }", &.{100}, 103);
+    try expect("function deep(s: string, n: i32): i32 { return n ? deep(s, n - 1) + 1 : s.length; } export function f(n: i32): i32 { return deep(`${n}`, n); }", &.{100000}, null);
 }
