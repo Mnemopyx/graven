@@ -316,7 +316,7 @@ pub fn outlineWidget() void {
             } else view.outlineLine(sg.a.x, sg.a.y, sg.b.x, sg.b.y, s, l);
         } else dvui.Path.stroke(.{ .points = &.{ sg.a, sg.b } }, .{ .thickness = 3 * s, .color = .{ .color = faint } });
     }
-    dvui.tooltip(@src(), .{ .active_rect = r }, "Outline: click an edge (or the middle lines) for its next line style, Shift+click for the one before", .{}, .{});
+    app.showTip(@src(), r, "Outline: click an edge (or the middle lines) for its next line style, Shift+click for the one before", null, 0);
     const tt = t orelse return;
     if (sh.readOnly()) return;
     for (dvui.events()) |*e| {

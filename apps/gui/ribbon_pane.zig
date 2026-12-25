@@ -295,7 +295,7 @@ pub var dwell_ms: i64 = 500;
 
 /// The key attention rests on, since when, and whether its drop has
 /// opened from it.
-var dwell: ?struct { id: dvui.Id, t0: i64, done: bool = false } = null;
+var dwell: ?struct { id: dvui.Id, r: dvui.Rect.Natural, t0: i64, done: bool = false } = null;
 
 /// The drop about to open was opened by the pointer dwelling (so it goes
 /// again when the pointer leaves, even if it never went in); and since
@@ -303,6 +303,13 @@ var dwell: ?struct { id: dvui.Id, t0: i64, done: bool = false } = null;
 var dwell_pending_hover = false;
 var drop_by_hover = false;
 var away_since: ?i64 = null;
+
+/// Whether resting on the control at `r` (physical) is about to open its
+/// drop: its tooltip comes after.
+pub fn dropComing(r: dvui.Rect.Physical) bool {
+    const w = dwell orelse return false;
+    return !w.done and std.meta.eql(w.r, r.toNatural());
+}
 
 /// How long the pointer may be away from a drop the pointer's dwell
 /// opened (between the key and the drop) before it goes.
@@ -313,7 +320,7 @@ pub fn droppedFrom(r: dvui.Rect.Physical) bool {
     return std.meta.eql(drop_from, r.toNatural()) or std.meta.eql(drop_anchor.get(drop_open orelse return false), r.toNatural());
 }
 
-fn nowMs() i64 {
+pub fn nowMs() i64 {
     return std.Io.Clock.awake.now(dvui.io).toMilliseconds();
 }
 
@@ -328,7 +335,7 @@ fn dwellOn(kd: *const dvui.WidgetData, d: Drop, arg: i32, hovered: bool, focused
         return;
     }
     const now = nowMs();
-    if (dwell == null or dwell.?.id != id) dwell = .{ .id = id, .t0 = now };
+    if (dwell == null or dwell.?.id != id) dwell = .{ .id = id, .r = kd.borderRectScale().r.toNatural(), .t0 = now };
     const w = &dwell.?;
     if (w.done) return;
     if (now - w.t0 < dwell_ms) {
@@ -989,9 +996,9 @@ pub fn extensionKeys() void {
             .color_fill = if (wasm_widgets.chosen == i) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
         });
         if (ext_icon.problems[i]) |why|
-            dvui.tooltip(@src(), .{ .active_rect = cwd.borderRectScale().r }, "{s} (its own icon is not used: {s})", .{ i18n.text(wasm_widgets.exts[i].name), why }, .{ .id_extra = tipExtra(2 * n) })
+            app.richTip(@src(), cwd.borderRectScale().r, i18n.text(wasm_widgets.exts[i].name), null, null, std.fmt.allocPrint(dvui.currentWindow().arena(), "Its own icon is not used: {s}", .{why}) catch null, tipExtra(2 * n))
         else
-            dvui.tooltip(@src(), .{ .active_rect = cwd.borderRectScale().r }, "{s}", .{i18n.text(wasm_widgets.exts[i].name)}, .{ .id_extra = tipExtra(2 * n + 1) });
+            app.richTip(@src(), cwd.borderRectScale().r, i18n.text(wasm_widgets.exts[i].name), null, null, null, tipExtra(2 * n + 1));
     }
     var ewd: dvui.WidgetData = undefined;
     ribbon_next_drop = .extensions;
@@ -1081,7 +1088,7 @@ pub fn ribbonButton(src: std.builtin.SourceLocation, comptime id: []const u8, tv
     const id_extra = title_bar.nameId(id, 0);
     var wd: dvui.WidgetData = undefined;
     app.keyIcon(src, e.label, tvg, 0, .{ .data_out = &wd, .tag = app.uniqueTag(id), .id_extra = id_extra });
-    dvui.tooltip(src, .{ .active_rect = wd.borderRectScale().r }, "{s}", .{e.label}, .{ .id_extra = tipExtra(id_extra) });
+    app.richTip(src, wd.borderRectScale().r, e.label, null, null, null, tipExtra(id_extra));
 }
 
 /// A tooltip's `id_extra` beside its button's, both made from the same

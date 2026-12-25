@@ -21,6 +21,7 @@ const glyphic = @import("graven_glyphic");
 const text_sample = @import("text_sample.zig");
 const desktop = @import("desktop.zig");
 const ghost_pane = @import("ghost.zig");
+const tips = @import("tips.zig");
 const settings_file = @import("settings.zig");
 const history = layout.history;
 const locale = @import("locale.zig");
@@ -3358,6 +3359,7 @@ fn frame() !dvui.App.Result {
     guideBeatDraw();
     logStatus();
     // The ribbon's drops, over the panes.
+    tips.frame += 1;
     if (!canvas_prompt and !doc.state.model.isEmptyPart()) ribbon_pane.ribbonDrops();
     savePrefsIfChanged();
     updateWindowTitle();
@@ -10091,7 +10093,7 @@ pub fn actionButton(src: std.builtin.SourceLocation, comptime id: []const u8, la
     // Its key, from the keymap, as a menu item shows its own.
     if (buttonActionId(tag)) |a| {
         var kb: [48]u8 = undefined;
-        if (keymap.shortcut(&kb, kmode("canvas"), a, arg)) |sc| dvui.tooltip(src, .{ .active_rect = bw.borderRectScale().r }, "{s}", .{sc}, .{ .id_extra = ribbon_pane.tipExtra(o.id_extra orelse 0) });
+        if (keymap.shortcut(&kb, kmode("canvas"), a, arg)) |sc| showTip(src, bw.borderRectScale().r, sc, null, ribbon_pane.tipExtra(o.id_extra orelse 0));
     }
     recordDrawn(tag, arg);
 }
@@ -10704,6 +10706,7 @@ pub fn richTip(src: std.builtin.SourceLocation, r: dvui.Rect.Physical, name: []c
         .box_shadow = .{ .color = .black, .offset = .{ .x = 0, .y = 2 }, .fade = 6, .alpha = 0.25 },
     });
     defer tt.deinit();
+    if (!tipDue(&tt, r)) return;
     if (!tt.shown()) return;
     const body = dvui.Font.theme(.body);
     {
@@ -10737,6 +10740,41 @@ pub fn richTip(src: std.builtin.SourceLocation, r: dvui.Rect.Physical, name: []c
         const label = std.fmt.allocPrintSentinel(dvui.currentWindow().arena(), "{s}{s}{s}{s}{s}", .{ name, if (key != null) ", key " else "", key orelse "", if (what != null) ". " else "", what orelse "" }, 0) catch "";
         dvui.AccessKit.nodeSetLabel(ak, label);
     }
+}
+
+/// Whether the tooltip `tt` of the control at `r` is to show now
+/// (`tips.zig`: at rest, and after the control's options).
+fn tipDue(tt: *dvui.FloatingTooltipWidget, r: dvui.Rect.Physical) bool {
+    const id = tt.data().id;
+    var on = false;
+    var pressed = false;
+    for (dvui.events()) |*e| if (e.evt == .mouse) switch (e.evt.mouse.action) {
+        .press => pressed = pressed or r.contains(e.evt.mouse.p),
+        .position => on = on or dvui.eventMatch(e, .{ .id = id, .r = r }),
+        else => {},
+    };
+    // (Held down, the pointer is its button's: still on it.)
+    if (!on) if (tips.rest) |w| if (w.pressed and w.id == @backingInt(id) and dvui.captureMouseGet(null) != null) {
+        on = r.contains(dvui.currentWindow().mouse_pt);
+    };
+    const at = dvui.currentWindow().mouse_pt.toNatural();
+    switch (tips.step(&tips.rest, .{
+        .now = ribbon_pane.nowMs(),
+        .frame = tips.frame,
+        .delay = ribbon_pane.dwell_ms,
+        .id = @backingInt(id),
+        .on = on,
+        .at = .{ at.x, at.y },
+        .pressed = pressed,
+        .opening = ribbon_pane.dropComing(r),
+        .open = ribbon_pane.drop_open != null and ribbon_pane.droppedFrom(r),
+    })) {
+        .show => return true,
+        .wait => |left| dvui.timer(id, @intCast(left * 1000)),
+        .hidden => {},
+    }
+    dvui.dataRemove(null, id, "_showing");
+    return false;
 }
 
 /// `elementTip` for an element known only at run time (a ribbon tile's,

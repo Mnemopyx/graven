@@ -111,7 +111,7 @@ pub fn general() void {
             }
         }
     }
-    controls.note("How long the pointer, a pen, a held key or the keyboard's focus rests on a button before its options open, beside its tooltip. A tap or click still runs the button. This computer's setting only.", 63);
+    controls.note("How long the pointer, a pen, a held key or the keyboard's focus rests on a button before its options open. Its tooltip waits as long, and on a button with options comes after them. A tap or click still runs the button. This computer's setting only.", 63);
     // What escape does part way through a tool (Mnemopyx, 2026-12-23): one
     // setting for every tool.
     {
