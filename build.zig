@@ -161,7 +161,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .link_libc = true,
-        .imports = &.{.{ .name = "graven_castle_wamr", .module = castle_wamr }},
+        .imports = &.{ .{ .name = "graven_castle_wamr", .module = castle_wamr }, .{ .name = "graven_castle", .module = castle } },
     }) }), .{}).step);
 
     // What every model shares (ids, import sources); colours; the sheet
@@ -747,6 +747,12 @@ pub fn build(b: *std.Build) void {
         run.addPassthruArgs();
         asc_step.dependOn(&run.step);
     }
+    // Extensions packed, without the GUI.
+    {
+        const step = b.step("extensions", "Compile and pack Graven's extensions, the examples among them (zig-out/extensions)");
+        for (builtin_extensions ++ example_extensions) |id|
+            step.dependOn(&b.addInstallFile(packageExtension(b, id), b.fmt("extensions/{s}.zip", .{id})).step);
+    }
     const fab_step = b.step("fab", "Build graven-fab (parts as solids, through OCCT)");
     if (zparades_occt) |o| addOcctBridge(b, target, optimize, o, fab_mods, fab_step) else fab_step.dependOn(occt_missing);
 }
@@ -774,19 +780,17 @@ fn addOcctBridge(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
         ext_mod.addImport("zparades", mods.topo);
         ext_mod.addImport("wamr", wamr);
         ext_mod.addImport("wasm_geom", geom_host);
-        ext_mod.addAnonymousImport("gridfinity_wasm", .{ .root_source_file = gridfinityWasm(b).getEmittedBin() });
+        ext_mod.addAnonymousImport("gridfinity_wasm", .{ .root_source_file = zigWasm(b, "gridfinity") });
         const ext_exe = b.addExecutable(.{ .name = "ext-test", .root_module = ext_mod });
         const ext_step = b.step("ext-test", "Run the Gridfinity extension headless through the geometry imports");
         ext_step.dependOn(&b.addRunArtifact(ext_exe).step);
         // The same bins from the AssemblyScript Gridfinity
-        // (sdk/assemblyscript), built with the pinned Node.js and asc.
-        const as_step = b.step("ext-test-as", "Run the AssemblyScript Gridfinity through the geometry imports (builds it with the pinned Node.js and asc)");
-        if (assemblyScriptWasm(b, "examples/gridfinity.ts", "gridfinity-as")) |as_wasm| {
-            const as_run = b.addRunArtifact(ext_exe);
-            as_run.addFileArg(as_wasm);
-            as_step.dependOn(&as_run.step);
-            as_step.dependOn(&b.addInstallFile(as_wasm, "extensions/gridfinity-as.wasm").step);
-        }
+        // (extensions/gridfinity-as), compiled by Castle.
+        const as_step = b.step("ext-test-as", "Run the AssemblyScript Gridfinity, compiled by Castle, through the geometry imports");
+        const as_wasm = assemblyScriptWasm(b, "gridfinity-as");
+        const as_run = b.addRunArtifact(ext_exe);
+        as_run.addFileArg(as_wasm);
+        as_step.dependOn(&as_run.step);
     }
 
     // graven-fab: parts' fabrication plans built into solids.
@@ -1008,64 +1012,86 @@ fn wamrModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     return mod;
 }
 
-/// The example extension, a Gridfinity bin generator, built for
+/// Extension `id`'s module, from its `main.zig`: built for
 /// wasm32-freestanding.
-fn gridfinityWasm(b: *std.Build) *std.Build.Step.Compile {
+fn zigWasm(b: *std.Build, id: []const u8) std.Build.LazyPath {
     const exe = b.addExecutable(.{
-        .name = "gridfinity",
+        .name = id,
         .root_module = b.createModule(.{
-            .root_source_file = b.path("extensions/gridfinity/main.zig"),
+            .root_source_file = b.path(b.fmt("extensions/{s}/main.zig", .{id})),
             .target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding }),
             .optimize = .ReleaseSmall,
         }),
     });
     exe.entry = .disabled;
     exe.rdynamic = true;
+    // A small module: 64 KiB of stack, memory as it needs.
     exe.stack_size = 64 * 1024;
-    return exe;
+    return exe.getEmittedBin();
 }
 
-/// An AssemblyScript module compiled with the pinned toolchain (the
-/// owner, 2026-12-09): Node.js for the host and asc 0.28.21 with Binaryen
-/// and long, every one a lazy package in build.zig.zon, so nothing comes
-/// from npm or the system. The three npm packages are laid out as a
-/// node_modules folder for Node's module resolution. `entry` is a path
-/// under sdk/assemblyscript (the SDK's own imports resolve from there).
-/// Null while the packages are being fetched.
-fn assemblyScriptWasm(b: *std.Build, entry: []const u8, name: []const u8) ?std.Build.LazyPath {
-    const host = b.graph.host.result;
-    const node_dep: []const u8 = switch (host.os.tag) {
-        .linux => switch (host.cpu.arch) {
-            .x86_64 => "node_x86_64_linux",
-            .aarch64 => "node_aarch64_linux",
-            else => std.debug.panic("AssemblyScript: no pinned Node.js for this host ({t})", .{host.cpu.arch}),
-        },
-        .windows => "node_x86_64_windows",
-        .macos => "node_aarch64_macos",
-        else => std.debug.panic("AssemblyScript: no pinned Node.js for this host ({t})", .{host.os.tag}),
+fn isFile(b: *std.Build, path: []const u8) bool {
+    const sub = if (b.root.sub_path.len == 0) path else b.fmt("{s}/{s}", .{ b.root.sub_path, path });
+    b.root.root_dir.handle.access(b.graph.io, sub, .{}) catch return false;
+    return true;
+}
+
+/// Extension `id`'s module, from its `main.ts`: compiled by Castle for the
+/// machine that builds. It may import the SDK (sdk/assemblyscript) and the
+/// other files of its directory.
+fn assemblyScriptWasm(b: *std.Build, id: []const u8) std.Build.LazyPath {
+    const run = b.addRunArtifact(castleCompile(b));
+    run.setName(b.fmt("castle {s}", .{id}));
+    // Files are named from here, the one with the abort hook too.
+    run.setCwd(b.path("."));
+    run.addArg(b.fmt("extensions/{s}/main.ts", .{id}));
+    for ([_][]const u8{ "sdk/assemblyscript", b.fmt("extensions/{s}", .{id}) }) |folder| {
+        for (filesIn(b, folder)) |f| {
+            if (std.mem.endsWith(u8, f, ".ts")) run.addFileInput(b.path(b.fmt("{s}/{s}", .{ folder, f })));
+        }
+    }
+    run.addArgs(&.{ "--use", "abort=sdk/assemblyscript/graven/graven_abort", "-o" });
+    return run.addOutputFileArg(b.fmt("{s}.wasm", .{id}));
+}
+
+/// The files in a directory of Graven's and those below, by path from
+/// there, in order.
+fn filesIn(b: *std.Build, path: []const u8) []const []const u8 {
+    const io = b.graph.io;
+    const sub = if (b.root.sub_path.len == 0) path else b.fmt("{s}/{s}", .{ b.root.sub_path, path });
+    var dir = b.root.root_dir.handle.openDir(io, sub, .{ .iterate = true }) catch
+        std.debug.panic("{s}: cannot be opened", .{path});
+    defer dir.close(io);
+    var walker = dir.walk(b.allocator) catch @panic("OOM");
+    defer walker.deinit();
+    var names: std.ArrayList([]const u8) = .empty;
+    while (walker.next(io) catch |err| std.debug.panic("{s}: {t}", .{ path, err })) |e| {
+        if (e.kind == .file) names.append(b.allocator, b.dupe(e.path)) catch @panic("OOM");
+    }
+    std.mem.sort([]const u8, names.items, {}, struct {
+        fn lt(_: void, x: []const u8, y: []const u8) bool {
+            return std.mem.lessThan(u8, x, y);
+        }
+    }.lt);
+    return names.items;
+}
+
+/// Castle without what runs Wasm, for the machine that builds.
+fn castleCompile(b: *std.Build) *std.Build.Step.Compile {
+    const S = struct {
+        var made: ?*std.Build.Step.Compile = null;
     };
-    const node = b.lazyDependency(node_dep, .{}) orelse return null;
-    const asc = b.lazyDependency("assemblyscript", .{}) orelse return null;
-    const binaryen = b.lazyDependency("binaryen", .{}) orelse return null;
-    const long = b.lazyDependency("long", .{}) orelse return null;
-
-    const modules = b.addWriteFiles();
-    _ = modules.addCopyDirectory(asc.path(""), "node_modules/assemblyscript", .{});
-    _ = modules.addCopyDirectory(binaryen.path(""), "node_modules/binaryen", .{});
-    _ = modules.addCopyDirectory(long.path(""), "node_modules/long", .{});
-
-    const run = std.Build.Step.Run.create(b, b.fmt("asc {s}", .{entry}));
-    run.addFileArg(node.path(if (host.os.tag == .windows) "node.exe" else "bin/node"));
-    run.addFileArg(modules.getDirectory().path(b, "node_modules/assemblyscript/bin/asc.js"));
-    // asc names files by their paths from the working folder, and the
-    // abort hook by that name.
-    const sdk = "sdk/assemblyscript";
-    run.setCwd(b.path(sdk));
-    run.addArg(entry);
-    run.addFileInput(b.path(b.fmt("{s}/{s}", .{ sdk, entry })));
-    run.addFileInput(b.path(sdk ++ "/graven.ts"));
-    run.addArgs(&.{ "-O3", "--runtime", "incremental", "--use", "abort=graven/graven_abort", "-o" });
-    return run.addOutputFileArg(b.fmt("{s}.wasm", .{name}));
+    if (S.made) |exe| return exe;
+    const host = b.graph.host;
+    const parser = b.createModule(.{ .root_source_file = b.path("lib/assemblyscript/root.zig"), .target = host, .optimize = .ReleaseSafe });
+    const castle = b.createModule(.{ .root_source_file = b.path("lib/castle/root.zig"), .target = host, .optimize = .ReleaseSafe, .imports = &.{.{ .name = "graven_assemblyscript", .module = parser }} });
+    S.made = b.addExecutable(.{ .name = "castle-compile", .root_module = b.createModule(.{
+        .root_source_file = b.path("apps/castle/compile.zig"),
+        .target = host,
+        .optimize = .ReleaseSafe,
+        .imports = &.{.{ .name = "graven_castle", .module = castle }},
+    }) });
+    return S.made.?;
 }
 
 /// The GUI's Wasm widgets (apps/gui/wasm_widgets.zig): WAMR, and the
@@ -1096,6 +1122,10 @@ fn addWasmWidgets(b: *std.Build, gui: *std.Build.Module, target: std.Build.Resol
     }
 }
 
+/// Examples of extensions, to be installed in Graven like anyone's:
+/// `zig build extensions` puts them, too, in zig-out/extensions.
+const example_extensions = [_][]const u8{"gridfinity-as"};
+
 /// The extensions Graven carries built in (directories under extensions/;
 /// wasm_widgets.zig lists the same).
 const builtin_extensions = [_][]const u8{ "colour-mixer", "gridfinity", "app-probe", "fasteners", "filaments" };
@@ -1104,24 +1134,12 @@ const toml = @import("lib/format/toml/toml.zig");
 
 /// Extension `id` built and packed (the owner, 2026-12-07: extensions
 /// are .zip files): its directory's `main.zig` compiled for
-/// wasm32-freestanding, and `<id>.zip` made of its `extension.toml`, the
+/// wasm32-freestanding, or its `main.ts` (AssemblyScript) by Castle, and `<id>.zip` made of its `extension.toml`, the
 /// module under the file name its `[extension] module` gives, and each
 /// resource the toml names under `[resources]` (apps/gui/ext_package.zig).
 fn packageExtension(b: *std.Build, id: []const u8) std.Build.LazyPath {
     const dir_path = b.fmt("extensions/{s}", .{id});
-    const exe = b.addExecutable(.{
-        .name = id,
-        .root_module = b.createModule(.{
-            .root_source_file = b.path(b.fmt("{s}/main.zig", .{dir_path})),
-            .target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding }),
-            .optimize = .ReleaseSmall,
-        }),
-    });
-    exe.entry = .disabled;
-    exe.rdynamic = true;
-    // A small module: 64 KiB of stack, memory as it needs.
-    exe.stack_size = 64 * 1024;
-
+    const wasm = if (isFile(b, b.fmt("{s}/main.ts", .{dir_path}))) assemblyScriptWasm(b, id) else zigWasm(b, id);
     const io = b.graph.io;
     const toml_path = b.fmt("{s}/extension.toml", .{dir_path});
     const sub = if (b.root.sub_path.len == 0) toml_path else b.fmt("{s}/{s}", .{ b.root.sub_path, toml_path });
@@ -1151,7 +1169,7 @@ fn packageExtension(b: *std.Build, id: []const u8) std.Build.LazyPath {
     if (module != .string or !std.mem.endsWith(u8, module.string, ".wasm"))
         std.debug.panic("{s}: extension.module must name a .wasm file", .{toml_path});
     run.addArg(module.string);
-    run.addFileArg(exe.getEmittedBin());
+    run.addFileArg(wasm);
     for (doc.entries.items) |e| if (std.mem.startsWith(u8, e.key, "resources.")) {
         if (e.value != .string) std.debug.panic("{s}: {s} must name a file", .{ toml_path, e.key });
     };
@@ -1159,24 +1177,8 @@ fn packageExtension(b: *std.Build, id: []const u8) std.Build.LazyPath {
     // apart), under its path there: its code loads what it wants of them
     // (graven_app `file`; the owner, 2026-12-11: an extension's code
     // directs the loading of its own resources).
-    const dir_sub = if (b.root.sub_path.len == 0) dir_path else b.fmt("{s}/{s}", .{ b.root.sub_path, dir_path });
-    var dir = b.root.root_dir.handle.openDir(io, dir_sub, .{ .iterate = true }) catch
-        std.debug.panic("{s}: cannot be opened", .{dir_path});
-    defer dir.close(io);
-    var walker = dir.walk(b.allocator) catch @panic("OOM");
-    defer walker.deinit();
-    var names: std.ArrayList([]const u8) = .empty;
-    while (walker.next(io) catch |err| std.debug.panic("{s}: {t}", .{ dir_path, err })) |e| {
-        if (e.kind != .file) continue;
-        if (std.mem.endsWith(u8, e.basename, ".zig") or std.mem.eql(u8, e.path, "extension.toml")) continue;
-        names.append(b.allocator, b.dupe(e.path)) catch @panic("OOM");
-    }
-    std.mem.sort([]const u8, names.items, {}, struct {
-        fn lt(_: void, x: []const u8, y: []const u8) bool {
-            return std.mem.lessThan(u8, x, y);
-        }
-    }.lt);
-    for (names.items) |n| {
+    for (filesIn(b, dir_path)) |n| {
+        if (std.mem.endsWith(u8, n, ".zig") or std.mem.endsWith(u8, n, ".ts") or std.mem.eql(u8, n, "extension.toml")) continue;
         // Entry names use "/" whatever the build machine's separator.
         const entry_name = b.allocator.dupe(u8, n) catch @panic("OOM");
         std.mem.replaceScalar(u8, entry_name, '\\', '/');

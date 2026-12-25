@@ -1,0 +1,63 @@
+{
+  "operations": [
+    {
+      "name": "gridfinity-as.bin",
+      "title": "Gridfinity bin (AssemblyScript)",
+      "description": "A storage bin for the Gridfinity grid: 42 mm cells, 7 mm height units, with an optional stacking lip.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "x": {
+            "type": "integer",
+            "title": "Width",
+            "description": "Cells across (42 mm each)",
+            "minimum": 1,
+            "maximum": 8,
+            "default": 2
+          },
+          "y": {
+            "type": "integer",
+            "title": "Depth",
+            "description": "Cells deep (42 mm each)",
+            "minimum": 1,
+            "maximum": 8,
+            "default": 1
+          },
+          "h": {
+            "type": "integer",
+            "title": "Height",
+            "description": "Height units (7 mm each), lip not counted",
+            "minimum": 1,
+            "maximum": 20,
+            "default": 3
+          },
+          "lip": {
+            "type": "boolean",
+            "title": "Stacking lip",
+            "description": "A lip round the top that the bin above sits in",
+            "default": true
+          },
+          "fillet": {
+            "type": "number",
+            "title": "Floor fillet",
+            "description": "Radius rounding the floor into the walls, mm (0: a sharp corner)",
+            "minimum": 0,
+            "maximum": 2.5,
+            "default": 2
+          },
+          "notch": {
+            "type": "boolean",
+            "title": "Finger notch",
+            "description": "A U-shaped notch in the front wall's top, to reach in",
+            "default": false
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "h"
+        ]
+      }
+    }
+  ]
+}

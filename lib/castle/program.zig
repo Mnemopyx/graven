@@ -370,12 +370,20 @@ pub const Runtime = enum(i32) {
     incremental,
 };
 
+/// asc's `--use name=what`: in every file, `name` is what is declared as
+/// `what`: a name of asc's library, or one with its file's path, as in
+/// `graven/graven_abort`. A whole number: that, an `i32`. Empty: nothing.
+pub const Use = struct { name: []const u8, what: []const u8 };
+
 pub const Program = struct {
     a: Allocator,
     gpa: Allocator,
     reader: ?Reader,
     no_assert: bool,
     runtime: Runtime,
+    uses: []const Use = &.{},
+    /// Names that `uses` leaves without a meaning.
+    unused: std.StringHashMapUnmanaged(void) = .empty,
     problems: std.ArrayList(Problem) = .empty,
     /// Out of memory while a problem was reported.
     failed: bool = false,
@@ -423,6 +431,7 @@ pub const Program = struct {
         try p.readImports(first);
         if (p.problems.items.len > 0) return null;
         try p.link(0);
+        for (p.uses) |u| try p.use(first, u);
         markExports(first);
         return first;
     }
@@ -474,6 +483,33 @@ pub const Program = struct {
                 continue;
             };
         }
+    }
+
+    fn use(p: *Program, first: *const File, u: Use) Error!void {
+        if (u.what.len == 0) return p.unused.put(p.a, u.name, {});
+        if (std.ascii.isDigit(u.what[0])) {
+            // As JavaScript's `parseInt`: the digits it starts with.
+            var n: u32 = 0;
+            for (u.what) |b| {
+                if (!std.ascii.isDigit(b)) break;
+                n = n *% 10 +% (b - '0');
+            }
+            _ = try p.constant(u.name, .{ .i32, @bitCast(n) });
+            return;
+        }
+        const e = try p.declared(u.what) orelse return p.report(first, .element_not_found, .{ .start = 0, .end = 0 }, &.{u.what});
+        try p.globals.put(p.a, u.name, e);
+    }
+
+    /// What asc calls by this name throughout the program.
+    fn declared(p: *Program, name: []const u8) Error!?*Element {
+        for (p.files.values()) |f| {
+            if (!std.mem.startsWith(u8, name, f.path) or name.len == f.path.len or name[f.path.len] != '/') continue;
+            var e = &f.element;
+            var parts = std.mem.splitScalar(u8, name[f.path.len + 1 ..], '.');
+            while (parts.next()) |part| e = e.members.get(part) orelse break else return e;
+        }
+        return p.global(name);
     }
 
     fn open(p: *Program, path: []const u8) Error!?*File {
@@ -1206,6 +1242,7 @@ pub const Program = struct {
     /// What a name stands for in every file: what is marked `@global`, and
     /// asc's library. Null: nothing, or not implemented (`library`).
     pub fn global(p: *Program, name: []const u8) Error!?*Element {
+        if (p.unused.contains(name)) return null;
         if (p.globals.get(name)) |e| return e;
         if (constants.get(name)) |c| return p.constant(name, c);
         if (std.mem.eql(u8, name, "ASC_NO_ASSERT")) return p.constant(name, .{ .bool, @intFromBool(p.no_assert) });

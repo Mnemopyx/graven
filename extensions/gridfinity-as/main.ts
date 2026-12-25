@@ -1,9 +1,9 @@
 // The Gridfinity bin generator (extensions/gridfinity/main.zig) written
-// again in AssemblyScript over the prototype SDK, to compare the two.
-// Same measurements, same operations, same export `make`.
+// again in AssemblyScript over the prototype SDK: an example of an
+// extension in it. Same measurements, same operations.
 
-import { Path, Face, Wire, Solid, Plane, Box3, result, log } from "../graven";
-export { graven_abort } from "../graven";
+import { Path, Face, Wire, Solid, Plane, Box3, Arguments, result, log } from "../../sdk/assemblyscript/graven";
+export { op_input } from "../../sdk/assemblyscript/graven";
 
 const pitch = 42.0;
 const clearance = 0.5;
@@ -69,6 +69,17 @@ export function make(x: i32, y: i32, h: i32, lip: i32, fillet: f64, notch: i32):
   result(build(x, y, h, lip != 0, fillet, notch != 0));
   __collect(); // every intermediate shape's handle released now, not later
   return 0;
+}
+
+/// Runs the operation of schema.json on the arguments Graven has written:
+/// 0 made, 1 they are refused.
+export function op_run(len: usize): i32 {
+  const args = new Arguments(len);
+  if (!args.valid) return 1;
+  return make(
+    <i32>args.number("x", 2), <i32>args.number("y", 1), <i32>args.number("h", 3),
+    args.flag("lip", true) ? 1 : 0, args.number("fillet", 2), args.flag("notch", false) ? 1 : 0,
+  );
 }
 
 export function init(): void {

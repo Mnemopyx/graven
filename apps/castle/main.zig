@@ -1,12 +1,13 @@
-//! `castle`: AssemblyScript at a prompt. Each statement is compiled by
-//! Castle and run by WAMR when its last line is there.
+//! `castle`: AssemblyScript at a prompt, or a file of it compiled
+//! (`files.zig`). At the prompt each statement is compiled by Castle and
+//! run by WAMR when its last line is there.
 
 const std = @import("std");
-const Allocator = std.mem.Allocator;
 const Prompt = @import("graven_castle_wamr").Prompt;
+const files = @import("files.zig");
 
 const help =
-    \\castle: AssemblyScript at a prompt.
+    \\castle: AssemblyScript at a prompt, or compiled to Wasm.
     \\
     \\  castle            asks for statements, each run as soon as it is complete
     \\  castle < file.ts  runs a file's statements one by one
@@ -18,32 +19,29 @@ const help =
     \\  .clear            gives up the statement that is open
     \\  .exit             ends (so does the end of input: Ctrl+D)
     \\
-;
+    \\
+++ files.help;
 
-/// Files from the current folder.
-fn read(context: ?*anyopaque, a: Allocator, path: []const u8) Allocator.Error!?[]const u8 {
-    const io: *const std.Io = @ptrCast(@alignCast(context.?));
-    return std.Io.Dir.cwd().readFileAlloc(io.*, path, a, .unlimited) catch |e| switch (e) {
-        error.OutOfMemory => error.OutOfMemory,
-        else => null,
-    };
-}
-
-pub fn main(init: std.process.Init) !void {
+pub fn main(init: std.process.Init) !u8 {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     var out_buf: [4096]u8 = undefined;
     var writer = std.Io.File.stdout().writerStreaming(init.io, &out_buf);
     const out = &writer.interface;
     if (args.len > 1) {
-        try out.writeAll(help);
-        return out.flush();
+        const asked = std.mem.eql(u8, args[1], "--help") or std.mem.eql(u8, args[1], "-h");
+        const given = try init.arena.allocator().alloc([]const u8, args.len - 1);
+        for (args[1..], given) |x, *to| to.* = x;
+        const fine = asked or try files.run(init.gpa, init.io, given, out);
+        if (asked) try out.writeAll(help);
+        try out.flush();
+        return @intFromBool(!fine);
     }
     const input = std.Io.File.stdin();
     const asks = input.isTty(init.io) catch false;
     var in_buf: [64 * 1024]u8 = undefined;
     var reader = input.readerStreaming(init.io, &in_buf);
-    var io = init.io;
-    var prompt: Prompt = try .init(init.gpa, init.io, .{ .reader = .{ .context = @ptrCast(&io), .read = read } });
+    const io = init.io;
+    var prompt: Prompt = try .init(init.gpa, init.io, .{ .reader = files.reader(&io) });
     defer prompt.deinit();
     if (asks) try out.writeAll("AssemblyScript. .exit ends.\n");
     var open = false;
@@ -72,4 +70,5 @@ pub fn main(init: std.process.Init) !void {
     }
     if (asks) try out.writeByte('\n');
     try out.flush();
+    return 0;
 }

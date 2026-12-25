@@ -11,6 +11,7 @@ pub const Note = convert.Note;
 pub const Problem = program.Problem;
 pub const Reader = program.Reader;
 pub const Runtime = program.Runtime;
+pub const Use = program.Use;
 
 pub const Options = struct {
     /// What the source is called, without `.ts`: in problems, and to the
@@ -25,6 +26,8 @@ pub const Options = struct {
     /// `__new`, `__pin`, `__unpin`, `__collect` and `__rtti_base` are
     /// exported.
     export_runtime: bool = false,
+    /// What names stand for in every file, in place of asc's own.
+    uses: []const Use = &.{},
 };
 
 pub const Compiled = struct {
@@ -62,7 +65,7 @@ pub fn compile(gpa: Allocator, source: []const u8, options: Options) Allocator.E
     var arena: std.heap.ArenaAllocator = .init(gpa);
     errdefer arena.deinit();
     const a = arena.allocator();
-    var p: program.Program = .{ .a = a, .gpa = gpa, .reader = options.reader, .no_assert = options.no_assert, .runtime = options.runtime, .resolver = .{ .a = a } };
+    var p: program.Program = .{ .a = a, .gpa = gpa, .reader = options.reader, .no_assert = options.no_assert, .runtime = options.runtime, .uses = options.uses, .resolver = .{ .a = a } };
     errdefer p.deinit();
     var notes: convert.Notes = .empty;
     var bytes: ?[]const u8 = null;

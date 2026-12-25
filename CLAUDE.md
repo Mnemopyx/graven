@@ -50,7 +50,8 @@ $Z build fab gui-build -Dtarget=x86_64-windows-gnu   # the same for Windows
 $Z build gui-build -Docct=<prefix>   # an OCCT built with zparades' scripts/build-occt.sh instead of the prebuilt one
 $Z build --fork=../zparades gui-build   # against a local zparades checkout
 $Z build castle-asc -- <asc package> 400   # Castle against asc on the same AssemblyScript (needs node; 10 s)
-$Z build castle               # castle: AssemblyScript at a prompt, each statement compiled and run
+$Z build castle               # castle: AssemblyScript at a prompt, each statement compiled and run; `castle file.ts -o file.wasm`
+$Z build extensions           # every extension compiled and packed (zig-out/extensions); one with a main.ts by Castle
 $Z build jobs-test            # work off the event thread: lanes, cancelling, the solver on them, no threads started elsewhere
 $Z build tools-test           # the rules every tool of the kit keeps (lib/tools)
 $Z build castle-check -Doptimize=ReleaseFast   # sheets' formulas through edits and on several threads, then timed (Debug, `-- 3000`: a minute)

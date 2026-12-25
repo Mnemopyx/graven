@@ -4,7 +4,7 @@
 //! solid, a sensible volume, nothing left in the handle table but what it
 //! keeps). GRAVEN_EXT_OBJ=prefix writes each bin's mesh as prefix-XxYxH.obj.
 //! A module's path as the argument (or GRAVEN_EXT_WASM=file) runs that
-//! module instead: one exporting the same `make`, e.g. sdk/assemblyscript's
+//! module instead: one exporting the same `make`, e.g. the AssemblyScript
 //! Gridfinity (`zig build ext-test-as`).
 
 const std = @import("std");

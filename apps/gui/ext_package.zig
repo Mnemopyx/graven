@@ -1,6 +1,6 @@
 //! How an extension is packaged (the owner, 2026-12-07): an extension is
 //! a .zip file. Its source lives in a directory (`extensions/<id>/`:
-//! `main.zig`, `extension.toml`, its resource files); the build packs it
+//! `main.zig` or `main.ts`, `extension.toml`, its resource files); the build packs it
 //! into `<id>.zip` holding
 //!
 //!   extension.toml   its metadata (`[extension]`: id, name, version,
@@ -9,8 +9,8 @@
 //!                    their versions it was written for (`[api]`), and
 //!                    its resources by name (`[resources]`: name = file)
 //!   <module>.wasm    the module, under the name `module` gives
-//!   <files>          every other file of its directory (its .zig sources
-//!                    apart), by its path there; `[resources]` gives some
+//!   <files>          every other file of its directory (its .zig and .ts
+//!                    sources apart), by its path there; `[resources]` gives some
 //!                    of them a role by name
 //!
 //! The build stores the entries uncompressed, so what Graven reads itself

@@ -36,6 +36,7 @@ The language as asc has it, but for what is listed below. As with asc, a functio
 - **Several files:** `import` and `export` in all their forms, one module made of them. The host hands over their text (`Reader`); paths are looked up as asc does.
 - **Namespaces**, and `@inline`, `@lazy`, `@global`.
 - **The host's functions and variables:** `declare function log(x: f64): void`, from the module named after the file, or as `@external("module", "name")` says. The module exports its `memory`, as asc's do.
+- **Names that stand for something else** (`Options.uses`, asc's `--use`): `abort=graven/graven_abort` has a program tell a function of its own what went wrong.
 - **`Math`, `Mathf`, `**`, and `%` of floats:** asc's own code, compiled from its library where a program uses it, so the results are asc's to the last bit. `Math.random` asks the host for a seed (`env.seed`), and `JSMath` is the host's.
 - **Built-in functions on numbers and memory:** `sizeof`, `isInteger`, `clz`, `select`, `reinterpret`, `load`, `store`, `memory.size`, `grow`, `copy`, `fill`, `data` and the like, and `i32.load8_u` and the like.
 

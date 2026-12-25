@@ -157,6 +157,13 @@ pub fn library(c: *Converter, name: []const u8) Error!*Function {
     return f;
 }
 
+/// Whether there is an `abort` to tell of what went wrong: `uses` may leave
+/// none.
+fn tells(c: *Converter) Error!bool {
+    const e = try c.p.global("abort") orelse return false;
+    return e.what == .function;
+}
+
 /// Tells the host, which does not come back. `message`: a string's
 /// address.
 fn abortWith(c: *Converter, message: *const Expr, node: *const Node) Error![]const *const Expr {
@@ -180,13 +187,16 @@ fn abortWith(c: *Converter, message: *const Expr, node: *const Node) Error![]con
 }
 
 pub fn abort(c: *Converter, message: ?*const Node, node: *const Node, out: *List) Error!void {
+    if (!try tells(c)) return out.append(c.a, try c.trap());
     const x = if (message) |n| try c.expression(n, try c.p.resolver.string(), implicitly) else try c.m.int(0);
     try out.appendSlice(c.a, try abortWith(c, x, node));
 }
 
 /// The same where a value is wanted.
 fn abortValue(c: *Converter, text: []const u8, node: *const Node) E {
-    const code = try abortWith(c, try staticString(c, text), node);
+    const message = try staticString(c, text);
+    if (!try tells(c)) return c.trap();
+    const code = try abortWith(c, message, node);
     return c.m.e(.{ .seq = .{ .code = code[0..1], .x = code[1] } });
 }
 
@@ -601,9 +611,13 @@ pub fn stack(c: *Converter, pointer: u32, end: u32) Error!void {
 /// `check`: stops the program where the stack is full, below `end`.
 pub fn stackCheck(c: *Converter, check: u32, pointer: u32, end: u32) Error!void {
     const m = c.m;
-    const message = try staticString(c, "stack overflow");
-    const file = try staticString(c, "native.ts");
     const full = try m.bin(.i32_lt_s, try m.e(.{ .get_global = pointer }), try m.int(@intCast(end)));
+    const message = try staticString(c, "stack overflow");
+    if (!try tells(c)) {
+        c.functions.items[check] = .{ .params = &.{}, .result = null, .locals = &.{}, .code = try m.list(&.{try m.when(full, &.{try c.trap()})}) };
+        return;
+    }
+    const file = try staticString(c, "native.ts");
     const abort_ = try library(c, "abort");
     c.functions.items[check] = .{ .params = &.{}, .result = null, .locals = &.{}, .code = try m.list(&.{
         try m.when(full, &.{ try m.call(abort_.callee(), &.{ message, file, try m.int(1), try m.int(1) }), try c.trap() }),

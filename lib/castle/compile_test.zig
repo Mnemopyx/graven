@@ -131,3 +131,24 @@ test "nothing is leaked where memory runs out" {
         if (!failing.has_induced_failure) break;
     }
 }
+
+test "names that stand for something else" {
+    const source =
+        \\function told(m: string | null, f: string | null, l: u32, c: u32): void { unreachable(); }
+        \\export function f(x: i32): i32 { assert(x > SEVEN); return x; }
+    ;
+    for ([_]struct { []const castle.Use, ?bool }{
+        .{ &.{.{ .name = "SEVEN", .what = "7" }}, true },
+        .{ &.{ .{ .name = "SEVEN", .what = "7" }, .{ .name = "abort", .what = "main/told" } }, false },
+        .{ &.{ .{ .name = "SEVEN", .what = "7" }, .{ .name = "abort", .what = "" } }, false },
+        .{ &.{ .{ .name = "SEVEN", .what = "7" }, .{ .name = "abort", .what = "main/other" } }, null },
+    }) |case| {
+        var c = try castle.compile(gpa, source, .{ .uses = case[0] });
+        defer c.deinit();
+        const wasm = c.wasm orelse {
+            try std.testing.expectEqual(null, case[1]);
+            continue;
+        };
+        try std.testing.expectEqual(case[1], std.mem.indexOf(u8, wasm, "abort") != null);
+    }
+}
