@@ -206,8 +206,9 @@ pub fn offerOf(l: Lie) Offer {
     };
 }
 
-/// What is accepted of the answer being placed: with what it is on, until
-/// it is on something else; and a way for the line to it to lie, and what
+/// What is accepted of the answer being placed: with what it is on (a
+/// point is the answer at once, `settles`; a curve is kept to, wherever the
+/// pointer goes), until it is on something else; and a way for the line to it to lie, and what
 /// it is of one size with, until it is given, wherever the pointer goes.
 pub const Taken = struct {
     on: On = .nothing,
@@ -260,6 +261,14 @@ pub const Taken = struct {
         return out;
     }
 };
+
+/// Whether being on `on` leaves nothing of a place open: accepting it is
+/// then the answer, with no click to give after (Mnemopyx, 2026-12-25: a
+/// circle's centre accepted on a point and moved away from was lost).
+/// A place on a curve can still go along it.
+pub fn settles(on: On) bool {
+    return on == .point or on == .crossing;
+}
 
 fn sameOn(a: On, b: On) bool {
     if (a == .crossing and b == .crossing)

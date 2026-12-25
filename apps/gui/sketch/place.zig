@@ -159,8 +159,13 @@ fn skAutoPoint(q0: geom.Point) geom.Point {
             q = tools.relate.place(s, sk_auto_lie, from, q, d orelse if (sk_auto_like) |g| tools.relate.size(s, asked.offers.like, g) else null, reach);
         }
     };
+    // On the curve accepted, wherever the pointer goes.
+    const kept_on: ?skl.GeomId = switch (sketch_run.taken().on) {
+        .curve => |g| if (g < s.geometry.items.len and !s.geometry.items[g].removed) g else null,
+        else => null,
+    };
     // On a point already there.
-    if (sk_auto.join != .off) {
+    if (sk_auto.join != .off and kept_on == null) {
         const eps = 1e-6;
         for (sketch_pick.sk_hits[0..sketch_pick.sk_nhits]) |h| switch (h.pick) {
             .point => |r| if (sketch_pick.skDist(h.at, q) < eps and skAutoTarget(s, r.geom) and sketch_run.canHold(q, h.pick)) {
@@ -180,25 +185,16 @@ fn skAutoPoint(q0: geom.Point) geom.Point {
     const valued = typed and for (sk_step_typed) |v| {
         if (v != null) break true;
     } else false;
+    if (!valued) if (kept_on) |g| if (sketch_run.canHold(q, .{ .curve = g })) if (skOnto(s, g, q, if (line) |l| .{ l.from, l.lie } else null, reach)) |on| {
+        sk_auto_on = .{ .curve = g };
+        return on;
+    };
     if (sk_auto.on_curve != .off and !valued) {
         for (sketch_pick.sk_hits[0..sketch_pick.sk_nhits]) |h| switch (h.pick) {
             .curve => |cv| {
                 if (cv < 3 or cv >= s.geometry.items.len or !skAutoTarget(s, cv) or !sketch_run.canHold(q, h.pick)) continue;
-                const g = s.geometry.items[cv];
-                if (g.removed) continue;
-                var on = sketch_pick.skNearestOn(s, g, cv, q) orelse continue;
-                if (line) |l| if (sk_auto_like != null) {
-                    // Of a set length, it is on the curve or it is not.
-                    if (sketch_pick.skDist(on, q) > 1e-6) continue;
-                } else {
-                    // Alternate between the curve and the line until they
-                    // meet (they cross there).
-                    var t = q;
-                    for (0..40) |_| t = tools.relate.place(s, l.lie, l.from, sketch_pick.skNearestOn(s, g, cv, t) orelse break, null, reach);
-                    on = sketch_pick.skNearestOn(s, g, cv, t) orelse continue;
-                    if (sketch_pick.skDist(on, t) > 1e-7) continue;
-                    on = t;
-                };
+                if (s.geometry.items[cv].removed) continue;
+                const on = skOnto(s, cv, q, if (line) |l| .{ l.from, l.lie } else null, reach) orelse continue;
                 if (sketch_pick.skDist(on, q) > reach) continue;
                 sk_auto_on = .{ .curve = cv };
                 return on;
@@ -207,6 +203,23 @@ fn skAutoPoint(q0: geom.Point) geom.Point {
         };
     }
     return q;
+}
+
+/// Where on curve `cv` a place at `q` goes: the nearest, or, for the end
+/// of a line that lies some way (`line`: from where, and how), where the
+/// line meets it.
+fn skOnto(s: *const skl.Sketch, cv: skl.GeomId, q: geom.Point, line: ?struct { tools.Answer, ?tools.Lie }, reach: f64) ?geom.Point {
+    const g = s.geometry.items[cv];
+    const on = sketch_pick.skNearestOn(s, g, cv, q) orelse return null;
+    const from, const lie = line orelse return on;
+    // Of a set length, it is on the curve or it is not.
+    if (sk_auto_like != null) return if (sketch_pick.skDist(on, q) > 1e-6) null else on;
+    // Alternate between the curve and the line until they meet (they cross
+    // there).
+    var t = q;
+    for (0..40) |_| t = tools.relate.place(s, lie, from, sketch_pick.skNearestOn(s, g, cv, t) orelse break, null, reach);
+    const met = sketch_pick.skNearestOn(s, g, cv, t) orelse return null;
+    return if (sketch_pick.skDist(met, t) > 1e-7) null else t;
 }
 
 /// Sketch point `p` (in the sketch's frame) snapped, through the shared

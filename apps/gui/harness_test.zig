@@ -3408,6 +3408,92 @@ test "sketch tools of the kit: escape goes as far as its setting says; a run is 
     try std.testing.expectEqual(none, S.n());
 }
 
+test "sketch tools of the kit: accepting what is offered places it, and every tool goes on from there" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    try r.run("file.new-drawing");
+    try r.frames(4);
+    const at = struct {
+        fn f(x: f64, y: f64) dvui.Point.Physical {
+            return api.toScreen(.{ .x = x, .y = y }).?;
+        }
+    }.f;
+    const S = struct {
+        fn sk() *const @TypeOf(api.model().sketches.items[0].sketch) {
+            return &api.model().sketches.items[0].sketch;
+        }
+        fn n() usize {
+            return sk().geometry.items.len;
+        }
+    };
+    const none = S.n();
+    // The origin accepted by key, the key pressed again (as one held down
+    // is), the pointer moved off without a click, then the rest clicked.
+    inline for (.{ "circle", "circle_2pt", "circle_3pt", "segment", "bezier", "arc_centre", "arc_3pt", "ellipse_centre", "ellipse_axis", "ellipse_arc", "rect_centre", "round_rect_centre", "slot", "arc_slot" }) |name| {
+        errdefer std.debug.print("tool: {s}\n", .{name});
+        api.chooseTool(name);
+        _ = try dvui.currentWindow().addEventMouseMotion(.{ .pt = at(0, 0) });
+        try r.frames(3);
+        // (What only passes through it is on it, not joined.)
+        const rim = comptime for (.{ "circle_2pt", "circle_3pt", "ellipse_axis" }) |x| {
+            if (std.mem.eql(u8, name, x)) break true;
+        } else false;
+        for (0..2) |_| {
+            try r.key(if (rim) .o else .c, .none);
+            try std.testing.expectEqual(1, api.toolClicks());
+        }
+        try std.testing.expect(api.toolOn());
+        for ([_][2]f64{ .{ 30, 8 }, .{ 12, 28 }, .{ -20, 25 }, .{ -28, -9 } }) |c| {
+            try r.clickAt(at(c[0], c[1]));
+            try r.frames(3);
+            if (api.toolClicks() == 0) break;
+        }
+        try std.testing.expect(S.n() > none);
+        try std.testing.expect(S.sk().constraints.items.len > 0);
+        try std.testing.expect(api.toolOn());
+        while (api.toolOn()) try r.key(.escape, .none);
+        try r.run("edit.undo");
+        try std.testing.expectEqual(none, S.n());
+    }
+    // Accepted and clicked there as well: one centre, not a circle of no size.
+    api.chooseTool("circle");
+    _ = try dvui.currentWindow().addEventMouseMotion(.{ .pt = at(0, 0) });
+    try r.frames(3);
+    try r.key(.c, .none);
+    try r.clickAt(at(0, 0));
+    try std.testing.expectEqual(1, api.toolClicks());
+    try r.clickAt(at(30, 8));
+    try r.frames(3);
+    try std.testing.expect(S.n() > none);
+    while (api.toolOn()) try r.key(.escape, .none);
+    try r.run("edit.undo");
+    try std.testing.expectEqual(none, S.n());
+    // On a curve it can still go along it: kept to, off it or not.
+    api.chooseTool("segment");
+    try r.clickAt(at(-30, 20));
+    try r.clickAt(at(30, 20));
+    try r.frames(3);
+    const with_line = S.n();
+    api.chooseTool("circle");
+    _ = try dvui.currentWindow().addEventMouseMotion(.{ .pt = at(-13, 20) });
+    try r.frames(3);
+    try r.key(.o, .none);
+    try std.testing.expectEqual(0, api.toolClicks());
+    try r.clickAt(at(10, 33));
+    try std.testing.expectEqual(1, api.toolClicks());
+    try r.clickAt(at(10, 60));
+    try r.frames(3);
+    try std.testing.expect(S.n() > with_line);
+    for (S.sk().geometry.items[with_line..], with_line..) |g, i| if (g.kind == .circle) {
+        const c = try S.sk().point(.{ .geom = @intCast(i), .role = .centre });
+        try std.testing.expectApproxEqAbs(20, c.y, 1e-6);
+        try std.testing.expectApproxEqAbs(10, c.x, 0.5);
+    };
+}
+
 test "sketch tools of the kit: of what is boxed only the lines kept, made parallel in one undo step, taken off again" {
     var r = try Run.start(@src());
     defer r.stop();

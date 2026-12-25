@@ -101,6 +101,7 @@ fn sync() *tools.Session {
 
 /// Tool `t` chosen: from its first question, whatever was given before.
 pub fn chose(t: SkTool) void {
+    settled_at = null;
     sketch_place.sk_touched = null;
     if (made) |*s| if (kitTool(t)) |k| s.choose(k);
 }
@@ -413,6 +414,8 @@ pub fn canHold(at: geom.Point, on: sketch_pick.SkPick) bool {
     const it = sketch_session.skItem() orelse return false;
     const s = if (made) |*x| x else return true;
     const t = s.run.tool orelse return true;
+    // (Nothing passes through the place it is drawn from.)
+    if (s.run.n > 0 and !t.held and tools.dist(s.run.given[s.run.n - 1].at, at) < 1e-6) return false;
     const f = t.holds orelse return true;
     if (s.run.n == 0 or !f(it.sketch, s.run.given[0..s.run.n], .{ .at = at, .on = landed(on) })) return false;
     const m = shown() orelse return true;
@@ -485,10 +488,29 @@ pub fn offers() [5]?Offered {
 }
 
 /// Constraint `what` accepted for the place being drawn to (again: not):
-/// whether it is to be had there.
+/// whether it is to be had there. What leaves nothing of the place open is
+/// the answer, as if clicked; something dragged is still let go by hand.
 pub fn accept(what: tools.Offer) bool {
     const x = placing() orelse return false;
-    return made.?.taken.accept(x.q.offers, x.a, sketch_place.sk_auto_near, what);
+    if (!made.?.taken.accept(x.q.offers, x.a, sketch_place.sk_auto_near, what)) return false;
+    if (holding() or made.?.taken.on == .nothing or (what != .join and what != .lie_on) or !tools.settles(x.a.on)) return true;
+    sketch_events.sk_press_ctrl = false;
+    sketch_events.sk_press_shift = false;
+    click(x.a.at, sketch_place.skLanding());
+    doc.sk_lock = null;
+    settled_at = sketch_pick.sk_pointer;
+    return true;
+}
+
+/// Where the pointer was when accepting a constraint placed an answer: a
+/// click there, the pointer not moved since, is of that same answer.
+var settled_at: ?geom.Point = null;
+
+/// Whether a click now only says again what accepting has placed.
+pub fn settledHere() bool {
+    const at = settled_at orelse return false;
+    settled_at = null;
+    return sketch_pick.skDist(at, sketch_pick.sk_pointer orelse return false) <= slack();
 }
 
 /// Whether `accept` would have it; and whether it is accepted.

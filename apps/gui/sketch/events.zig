@@ -253,6 +253,7 @@ fn onPress(e: *dvui.Event, box: *dvui.BoxWidget, it: SkIt, me: dvui.Event.Mouse,
     sk_press_ctrl = canvas_select.primaryMod(me.mod);
     sk_press_shift = me.mod.shift();
     if (sketch_tools.sk_tool != .none) {
+        if (sketch_run.settledHere()) return;
         if (sketch_place.skClickPoint()) |p| sketch_run.click(p, sketch_place.skLanding());
         doc.sk_lock = null;
         return;
