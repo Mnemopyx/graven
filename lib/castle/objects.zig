@@ -476,7 +476,7 @@ fn turn(first: *const program.File, x: *const program.File) usize {
         return 999;
     }
     const imported = [_][]const u8{
-        "rt/common",   "shared/runtime", "util/sort",   "util/bytes",      "util/string",  "util/error", "bindings/dom", "util/hash", "util/math",
+        "rt/common",   "shared/runtime", "util/sort",     "util/bytes",      "util/string",  "util/error", "bindings/dom", "util/hash", "util/math",
         "util/memory", "util/number",    "bindings/node", "shared/typeinfo", "util/casemap", "util/uri",   "rt/tlsf",      "rt/itcms",  "rt/tcms",
     };
     for (imported, 2000..) |n, i| if (std.mem.eql(u8, n, name)) return i;
