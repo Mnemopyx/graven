@@ -22,8 +22,10 @@ pub const Prompt = struct {
     io: std.Io,
     session: Session,
     lines: as.Lines,
-    /// The last statement's module, whose memory is the program's.
-    last: ?Loaded = null,
+    /// The module whose memory all statements share.
+    base: Loaded,
+    /// WAMR's stack and the like, which goes from statement to statement.
+    env: c.wasm_exec_env_t,
 
     pub const Error = Allocator.Error || Writer.Error || error{NoEngine};
 
@@ -31,11 +33,9 @@ pub const Prompt = struct {
         bytes: []u8,
         module: c.wasm_module_t = null,
         inst: c.wasm_module_inst_t = null,
-        env: c.wasm_exec_env_t = null,
 
-        fn drop(l: *const Loaded, gpa: Allocator) void {
-            if (l.env != null) c.wasm_runtime_destroy_exec_env(l.env);
-            if (l.inst != null) c.wasm_runtime_deinstantiate(l.inst);
+        fn drop(l: *const Loaded, gpa: Allocator, shares: bool) void {
+            if (l.inst != null) wasm_runtime_deinstantiate_internal(l.inst, shares);
             if (l.module != null) c.wasm_runtime_unload(l.module);
             gpa.free(l.bytes);
         }
@@ -54,11 +54,18 @@ pub const Prompt = struct {
         if (!wamr.start()) return error.NoEngine;
         errdefer c.wasm_runtime_destroy();
         if (!c.wasm_runtime_register_natives_raw("env", &natives, natives.len)) return error.NoEngine;
-        return .{ .gpa = gpa, .io = io, .session = try .init(gpa, options), .lines = .init(gpa, .{}) };
+        errdefer _ = c.wasm_runtime_unregister_natives("env", &natives);
+        var why: [160]u8 = undefined;
+        const base = try load(gpa, &Session.memory, null, null, &why) orelse return error.NoEngine;
+        errdefer base.drop(gpa, false);
+        const env = c.wasm_runtime_create_exec_env(base.inst, stack) orelse return error.NoEngine;
+        errdefer c.wasm_runtime_destroy_exec_env(env);
+        return .{ .gpa = gpa, .io = io, .session = try .init(gpa, options), .lines = .init(gpa, .{}), .base = base, .env = env };
     }
 
     pub fn deinit(p: *Prompt) void {
-        if (p.last) |*l| l.drop(p.gpa);
+        c.wasm_runtime_destroy_exec_env(p.env);
+        p.base.drop(p.gpa, false);
         p.session.deinit();
         p.lines.deinit();
         _ = c.wasm_runtime_unregister_natives("env", &natives);
@@ -103,8 +110,7 @@ pub const Prompt = struct {
     /// One statement, or several as one; whether all went well.
     pub fn run(p: *Prompt, text: []const u8, out: *Writer) Error!bool {
         if (!wamr.enter()) return error.NoEngine;
-        const before: []const u8 = if (p.last) |*l| l.memory() else &.{};
-        const module = switch (try p.session.add(text, before.len)) {
+        const module = switch (try p.session.add(text)) {
             .module => |m| m,
             .problems => |all| {
                 for (all) |x| try p.problem(x, text, out);
@@ -112,25 +118,23 @@ pub const Prompt = struct {
             },
         };
         var why: [160]u8 = undefined;
-        var l = try p.load(module.wasm, &why) orelse {
+        const l = try load(p.gpa, module.wasm, p.base.inst, p.env, &why) orelse {
             try p.session.stopped();
             try out.print("Not run: {s}\n", .{std.mem.sliceTo(&why, 0)});
             return false;
         };
-        const memory = l.memory();
-        if (before.len > 0) {
-            @memcpy(memory[0..module.keep], before[0..module.keep]);
-            @memcpy(memory[Session.heap..before.len], before[Session.heap..]);
-        }
-        if (p.last) |*old| old.drop(p.gpa);
-        p.last = l;
+        defer l.drop(p.gpa, true);
+        const memory = p.base.memory();
+        for (module.data) |d| @memcpy(memory[d.at..][0..d.bytes.len], d.bytes);
+        c.wasm_runtime_set_module_inst(p.env, l.inst);
+        defer c.wasm_runtime_set_module_inst(p.env, p.base.inst);
 
         var call: Call = .{ .io = p.io, .out = out };
         const outer = current;
         current = &call;
         defer current = outer;
         const f = c.wasm_runtime_lookup_function(l.inst, "run").?;
-        const fine = c.wasm_runtime_call_wasm(l.env, f, 0, null);
+        const fine = c.wasm_runtime_call_wasm(p.env, f, 0, null);
         if (call.failed) return error.WriteFailed;
         if (!fine) {
             try p.session.stopped();
@@ -143,20 +147,20 @@ pub const Prompt = struct {
             return false;
         }
         if (module.value) {
-            try p.session.show(l.memory(), out);
+            try p.session.show(p.base.memory(), out);
             try out.writeByte('\n');
         }
         return true;
     }
 
-    fn load(p: *Prompt, wasm: []const u8, why: *[160]u8) Allocator.Error!?Loaded {
+    /// `parent`: whose memory it shares, `env` its; null: it has its own.
+    fn load(gpa: Allocator, wasm: []const u8, parent: c.wasm_module_inst_t, env: c.wasm_exec_env_t, why: *[160]u8) Allocator.Error!?Loaded {
         // WAMR keeps the bytes, and writes in them.
-        var l: Loaded = .{ .bytes = try p.gpa.dupe(u8, wasm) };
+        var l: Loaded = .{ .bytes = try gpa.dupe(u8, wasm) };
         l.module = c.wasm_runtime_load(l.bytes.ptr, @intCast(l.bytes.len), why, why.len);
-        if (l.module != null) l.inst = c.wasm_runtime_instantiate(l.module, stack, 0, why, why.len);
-        if (l.inst != null) l.env = c.wasm_runtime_create_exec_env(l.inst, stack);
-        if (l.env != null) return l;
-        l.drop(p.gpa);
+        if (l.module != null) l.inst = wasm_runtime_instantiate_internal(l.module, parent, env, stack, 0, 0, why, why.len);
+        if (l.inst != null) return l;
+        l.drop(gpa, parent != null);
         return null;
     }
 
@@ -181,6 +185,12 @@ pub const Prompt = struct {
         try out.print("\n{f}\n", .{x});
     }
 };
+
+// WAMR's own (wasm_runtime_common.h, 2.4.6), not in its API: how it makes
+// an instance for another thread, which shares its parent's memory. To be
+// looked at again when WAMR's version changes.
+extern fn wasm_runtime_instantiate_internal(module: c.wasm_module_t, parent: c.wasm_module_inst_t, env: c.wasm_exec_env_t, stack_size: u32, heap_size: u32, max_pages: u32, why: [*]u8, why_len: u32) c.wasm_module_inst_t;
+extern fn wasm_runtime_deinstantiate_internal(inst: c.wasm_module_inst_t, shares: bool) void;
 
 /// What functions of the host need of the statement that is running.
 const Call = struct { io: std.Io, out: *Writer, aborted: bool = false, failed: bool = false };

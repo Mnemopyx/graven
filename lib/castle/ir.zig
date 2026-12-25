@@ -335,6 +335,8 @@ pub const Program = struct {
     start: ?u32 = null,
     /// Its size at first.
     pages: u32 = 0,
+    /// Its memory may be another module's too.
+    shared: bool = false,
     data: []const Data = &.{},
     /// What `call_indirect` calls by number, from 1 on.
     table: []const Callee = &.{},

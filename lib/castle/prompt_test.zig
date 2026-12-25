@@ -199,3 +199,23 @@ test "files imported run once" {
         \\4
     );
 }
+
+test "one memory, which grows in any statement, is there for the next" {
+    try expect(
+        \\> const a = new Uint8Array(3000000)
+        \\> a[2999999] = 7
+        \\7
+        \\> const b = new Uint8Array(200000000); b[199999999] = a[2999999] + 1
+        \\8
+        \\> memory.grow(100000)
+        \\-1
+        \\> const before = memory.size(); memory.grow(2) == before
+        \\true
+        \\> memory.size() - before
+        \\2
+        \\> store<i32>(before << 16, 5); unreachable()
+        \\Stopped: unreachable
+        \\> load<i32>((memory.size() - 2) << 16) + b[199999999]
+        \\13
+    );
+}

@@ -887,11 +887,14 @@ fn wamrModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         .{ "WASM_ENABLE_AOT", "0" },             .{ "WASM_ENABLE_LIBC_BUILTIN", "0" },
         .{ "WASM_ENABLE_LIBC_WASI", "0" },       .{ "WASM_ENABLE_BULK_MEMORY", "1" },
         .{ "WASM_ENABLE_REF_TYPES", "1" },       .{ "WASM_ENABLE_SIMD", "0" },
-        .{ "WASM_ENABLE_SHARED_MEMORY", "0" },   .{ "WASM_ENABLE_MULTI_MODULE", "0" },
+        .{ "WASM_ENABLE_SHARED_MEMORY", "1" },   .{ "WASM_ENABLE_MULTI_MODULE", "0" },
         .{ "WASM_ENABLE_MINI_LOADER", "0" },     .{ "WASM_ENABLE_SHRUNK_MEMORY", "1" },
         .{ "WASM_GLOBAL_HEAP_SIZE", "0" },
     };
     for (defs) |d| m.addCMacro(d[0], d[1]);
+    // Unasked, WAMR takes 64-bit atomics from zig cc to be lacking, and
+    // growing a shared memory then waits for ever for a lock it holds.
+    m.addCMacro("WASM_UINT64_IS_ATOMIC", "1");
     // Bounds checked by guard pages and signals; on Windows that is MSVC's
     // __try, which MinGW lacks, so there the checks are in code.
     const hw = if (windows) "1" else "0";

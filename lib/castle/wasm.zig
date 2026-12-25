@@ -309,7 +309,7 @@ fn section(o: *Out, a: Allocator, id: u8, body: []const u8) Allocator.Error!void
 
 const Types = std.StringArrayHashMapUnmanaged(void);
 
-const header = [_]u8{ 0, 'a', 's', 'm', 1, 0, 0, 0 };
+pub const header = [_]u8{ 0, 'a', 's', 'm', 1, 0, 0, 0 };
 
 fn funcType(o: *Out, a: Allocator, params: []const ir.Val, result: ?ir.Val) Allocator.Error!void {
     try o.append(a, 0x60);
@@ -386,8 +386,10 @@ pub fn programBytes(a: Allocator, p: ir.Program) Allocator.Error![]const u8 {
         try section(&o, a, 4, s.items);
     }
     s = .empty;
-    try s.appendSlice(a, &.{ 1, 0 });
+    // One that is shared has a largest size, here all there can be.
+    try s.appendSlice(a, &.{ 1, if (p.shared) 3 else 0 });
     try uint(&s, a, p.pages);
+    if (p.shared) try uint(&s, a, 1 << 16);
     try section(&o, a, 5, s.items);
     if (next > hosts) {
         s = .empty;

@@ -1,12 +1,11 @@
 //! A program written a statement at a time, as at a prompt. Each statement
 //! becomes a small module of its own, with copies of the earlier functions
-//! it uses; variables and objects are in one memory that goes from module to
-//! module.
+//! it uses; variables and objects are in one memory, which the modules share.
 //!
 //!     var s: Session = try .init(gpa, .{});
 //!     defer s.deinit();
 //!
-//!     switch (try s.add("let x = [1, 2, 3];", memory.len)) {
+//!     switch (try s.add("let x = [1, 2, 3];")) {
 //!         .problems => |ps| …, // the statement is not part of the program
 //!         .module => |m| …, // to be run: see `Module`
 //!     }
@@ -34,15 +33,15 @@ const File = program.File;
 const Expr = ir.Expr;
 const Error = Allocator.Error;
 
-/// What is to be run, with all of the session's memory in place.
+/// What is to be run, on the session's memory.
 pub const Module = struct {
-    /// It exports its `memory` and `run`, which does what the statement says.
-    /// Valid until the next `add`.
+    /// It exports `run`, which does what the statement says. Its memory is
+    /// declared shared: it is to get `Session.memory`'s. Valid until the
+    /// next `add`.
     wasm: []const u8,
-    /// Before `run` is called, these parts of the memory are to be as the
-    /// last module left them: up to here, and from `Session.heap` on. The
-    /// rest is this module's.
-    keep: u32,
+    /// To be written into the memory before `run` is called: a module that
+    /// gets its memory from another does not do so itself.
+    data: []const ir.Program.Data,
     /// The statement has a value: `Session.show` writes it, after `run`.
     value: bool,
 };
@@ -71,6 +70,16 @@ pub const Session = struct {
     /// The last statement's value is here, for whoever shows it.
     const value_at = 8;
 
+    /// The module that has the session's memory, made ready before the first
+    /// statement and there to its end. Its function, which nobody calls,
+    /// says that the memory may grow: WAMR would hold it to its first size.
+    pub const memory = wasm.header ++ [_]u8{
+        1, 5, 1, 0x60, 0, 1, 0x7f, // a function's type: () -> i32
+        3, 2, 1, 0,
+        5, 6, 1, 3, heap >> 16, 0x80, 0x80, 4, // shared, at most 65,536 pages
+        10, 8, 1, 6, 0, 0x41, 0, 0x40, 0, 0x0b, // memory.grow(0)
+    };
+
     pub const Added = union(enum) {
         /// Valid until the next `add`.
         problems: []const program.Problem,
@@ -88,17 +97,16 @@ pub const Session = struct {
         s.out.deinit();
     }
 
-    /// Takes in a statement, or several. `size`: how large the memory is by
-    /// now, in bytes; 0 for the first.
-    pub fn add(s: *Session, text: []const u8, size: usize) Error!Added {
+    /// Takes in a statement, or several.
+    pub fn add(s: *Session, text: []const u8) Error!Added {
         _ = s.out.reset(.retain_capacity);
         const a = s.out.allocator();
         const own = try s.gpa.dupe(u8, text);
         errdefer s.gpa.free(own);
         try s.entries.ensureUnusedCapacity(s.gpa, 1);
-        const keep: u32 = @intCast(s.made.c.memory);
+        const size = s.made.c.memory;
         if (try s.made.entry(own)) {
-            const module: Module = .{ .wasm = try s.made.module(a, size), .keep = keep, .value = s.made.value != null };
+            const module: Module = .{ .wasm = try s.made.module(a), .data = s.made.c.data.items, .value = s.made.value != null };
             s.entries.appendAssumeCapacity(.{ .text = own });
             return .{ .module = module };
         }
@@ -114,7 +122,7 @@ pub const Session = struct {
             std.debug.assert(fine);
             if (e.stopped) try again.forget();
         }
-        std.debug.assert(again.c.memory == keep);
+        std.debug.assert(again.c.memory == size);
         s.made.deinit();
         s.made = again;
         return .{ .problems = problems };
@@ -134,10 +142,10 @@ pub const Session = struct {
         try s.made.forget();
     }
 
-    /// Writes the last statement's value, as `memory` holds it.
-    pub fn show(s: *const Session, memory: []const u8, out: *std.Io.Writer) std.Io.Writer.Error!void {
+    /// Writes the last statement's value, as the memory, `bytes`, holds it.
+    pub fn show(s: *const Session, bytes: []const u8, out: *std.Io.Writer) std.Io.Writer.Error!void {
         const t = s.made.value orelse return;
-        return show_.value(.{ .memory = memory, .classes = s.made.p.resolver.managed.items, .out = out }, t, value_at, 0);
+        return show_.value(.{ .memory = bytes, .classes = s.made.p.resolver.managed.items, .out = out }, t, value_at, 0);
     }
 
     /// The last statement's value's type, as AssemblyScript names it.
@@ -322,7 +330,7 @@ const Made = struct {
     }
 
     /// The last statement's module: its function and those it needs.
-    fn module(s: *Made, a: Allocator, size: usize) Error![]const u8 {
+    fn module(s: *Made, a: Allocator) Error![]const u8 {
         const c = &s.c;
         const all = c.functions.items;
         const places = try a.alloc(u32, all.len);
@@ -343,8 +351,8 @@ const Made = struct {
             .globals = c.globals.items,
             .exports = &.{.{ .name = "run", .what = .{ .func = s.run } }},
             .table = c.table,
-            .pages = @intCast(@max(Session.heap, size) >> 16),
-            .data = c.data.items,
+            .pages = Session.heap >> 16,
+            .shared = true,
         });
     }
 };
