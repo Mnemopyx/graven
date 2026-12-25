@@ -18,6 +18,7 @@ const Given = classes.Given;
 const Operator = classes.Operator;
 const Signature = classes.Signature;
 const Resolver = @import("resolve.zig").Resolver;
+const Target = @import("resolve.zig").Target;
 const Node = as.Node;
 const Range = as.ast.Range;
 const Code = as.diagnostics.Code;
@@ -375,6 +376,40 @@ pub const Runtime = enum(i32) {
 /// `graven/graven_abort`. A whole number: that, an `i32`. Empty: nothing.
 pub const Use = struct { name: []const u8, what: []const u8 };
 
+/// What is found out besides, for whoever shows the source (`analysis.zig`).
+pub const Study = struct {
+    /// By the name that is written: what it stands for.
+    refers: std.AutoHashMapUnmanaged(*const Node, Target) = .empty,
+    /// By `x.y`: what has the member.
+    on: std.AutoHashMapUnmanaged(*const Node, Target) = .empty,
+    /// By the name in its declaration.
+    elements: std.AutoHashMapUnmanaged(*const Node, *Element) = .empty,
+    /// How many problems reading the files has, and then how many the module
+    /// has: those after are of what it does not use.
+    read: usize = 0,
+    used: usize = 0,
+};
+
+/// Files of asc's library once parsed, for programs one after another: most
+/// of the time a small one takes is in reading them.
+pub const Shelf = struct {
+    trees: std.StringHashMapUnmanaged(as.Tree) = .empty,
+
+    pub fn deinit(s: *Shelf, gpa: Allocator) void {
+        var it = s.trees.valueIterator();
+        while (it.next()) |t| t.deinit();
+        s.trees.deinit(gpa);
+    }
+
+    fn take(s: *Shelf, gpa: Allocator, l: LibraryFile) Error!as.Tree {
+        if (s.trees.get(l.path)) |t| return t;
+        var t = try as.parse(gpa, l.text, .{});
+        errdefer t.deinit();
+        try s.trees.put(gpa, l.path, t);
+        return t;
+    }
+};
+
 pub const Program = struct {
     a: Allocator,
     gpa: Allocator,
@@ -384,6 +419,10 @@ pub const Program = struct {
     uses: []const Use = &.{},
     /// Names that `uses` leaves without a meaning.
     unused: std.StringHashMapUnmanaged(void) = .empty,
+    /// Then what has problems is gone through too.
+    study: ?*Study = null,
+    /// It must outlive this, and have been made with the same allocator.
+    shelf: ?*Shelf = null,
     problems: std.ArrayList(Problem) = .empty,
     /// Out of memory while a problem was reported.
     failed: bool = false,
@@ -403,7 +442,7 @@ pub const Program = struct {
     module_name: ?[]const u8 = null,
 
     pub fn deinit(p: *Program) void {
-        for (p.files.values()) |f| if (f.tree) |*t| t.deinit();
+        for (p.files.values()) |f| if (f.tree) |*t| if (p.shelf == null or !f.library or f.missing) t.deinit();
     }
 
     pub fn report(p: *Program, file: *const File, code: Code, range: Range, args: []const []const u8) Error!void {
@@ -429,14 +468,14 @@ pub const Program = struct {
         const path = try normalized(p.a, if (std.mem.endsWith(u8, name, ".ts")) name[0 .. name.len - 3] else name);
         const first = try p.parse(path, source);
         try p.readImports(first);
-        if (p.problems.items.len > 0) return null;
+        if (p.study) |s| s.read = p.problems.items.len else if (p.problems.items.len > 0) return null;
         try p.link(0);
         for (p.uses) |u| try p.use(first, u);
         markExports(first);
         return first;
     }
 
-    pub fn parse(p: *Program, path: []const u8, source: []const u8) Error!*File {
+    fn taken(p: *Program, path: []const u8) Error!*File {
         const f = try p.a.create(File);
         f.* = .{ .path = path, .name = try std.fmt.allocPrint(p.a, "{s}.ts", .{path}), .element = undefined };
         f.element = .{ .name = path, .parent = null, .file = f, .what = .file };
@@ -444,6 +483,11 @@ pub const Program = struct {
         f.flow = .{ .a = p.a, .target = &f.target, .source = &f.source };
         f.target = .{ .flow = &f.flow };
         try p.files.put(p.a, path, f);
+        return f;
+    }
+
+    pub fn parse(p: *Program, path: []const u8, source: []const u8) Error!*File {
+        const f = try p.taken(path);
         f.tree = try as.parse(p.gpa, source, .{});
         for (f.tree.?.problems) |x| try p.add(.{ .file = f.name, .at = x });
         return f;
@@ -515,8 +559,9 @@ pub const Program = struct {
     fn open(p: *Program, path: []const u8) Error!?*File {
         if (std.mem.startsWith(u8, path, "~lib/")) {
             for (library_files) |l| if (std.mem.eql(u8, l.path, path)) {
-                const f = try p.parse(path, l.text);
+                const f = try p.taken(path);
                 f.library = true;
+                f.tree = if (p.shelf) |s| try s.take(p.gpa, l) else try as.parse(p.gpa, l.text, .{});
                 std.debug.assert(f.tree.?.problems.len == 0);
                 return f;
             };
@@ -599,7 +644,11 @@ pub const Program = struct {
             while (i < p.imports.items.len) {
                 const q = p.imports.items[i];
                 p.file = q.file;
-                const f = (try p.found(q.path)).?;
+                // Not there, as has been told.
+                const f = try p.found(q.path) orelse {
+                    _ = p.imports.orderedRemove(i);
+                    continue;
+                };
                 const name = q.local.data.identifier.text;
                 const e = if (q.foreign) |n| try p.foreign(n.data.identifier.text, f) orelse {
                     i += 1;
@@ -616,7 +665,8 @@ pub const Program = struct {
             const name = q.local.data.identifier.text;
             p.file = file;
             if (q.path) |path| {
-                if (try p.foreign(name, (try p.found(path)).?)) |e| {
+                const from_ = try p.found(path) orelse continue;
+                if (try p.foreign(name, from_)) |e| {
                     try p.exportAs(file, outside, e);
                 } else try p.report(file, .module_has_no_exported_member, q.local.range, &.{ path, name });
             } else if (file.element.member(name) orelse try p.global(name)) |e| {
@@ -703,6 +753,7 @@ pub const Program = struct {
             .decorators = try p.decoratorsOf(decorators, valid),
             .what = what,
         };
+        if (p.study) |s| if (!p.file.library) try s.elements.put(p.a, n, e);
         return e;
     }
 
@@ -1465,6 +1516,23 @@ fn normalized(a: Allocator, path: []const u8) Error![]const u8 {
     }
     return if (parts.items.len == 0) "." else std.mem.join(a, "/", parts.items);
 }
+
+/// The names asc's library has for every file, but those of `~lib/builtins`.
+pub const library_names = names: {
+    @setEvalBranchQuota(20_000);
+    var n: usize = 0;
+    for (exported_by) |x| {
+        var it = std.mem.tokenizeScalar(u8, x[1], ' ');
+        while (it.next()) |_| n += 1;
+    }
+    var all: [n][]const u8 = undefined;
+    n = 0;
+    for (exported_by) |x| {
+        var it = std.mem.tokenizeScalar(u8, x[1], ' ');
+        while (it.next()) |name| : (n += 1) all[n] = name;
+    }
+    break :names all;
+};
 
 const file_of = std.StaticStringMap([]const u8).initComptime(all: {
     @setEvalBranchQuota(100_000);

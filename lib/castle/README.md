@@ -17,6 +17,7 @@
 | `stack.zig` | the stack in memory where the collector finds what functions hold |
 | `session.zig`, `show.zig` | a program written a statement at a time, and values as text |
 | `prompt.zig` | the same run by WAMR (in `graven_castle_wamr`) |
+| `analysis.zig` | what a source says about itself, for editors: its problems, what each name is, where it is used, what could be written |
 | `types.zig` | the types, and which goes where |
 | `flow.zig` | what is known at a place in a function: does it go on, what is assigned, what may have bits above a small type |
 | `fold.zig` | values known when compiling |
@@ -84,6 +85,41 @@ There is no interpreter of AssemblyScript: `Session` compiles each statement to 
 - A statement ends at the first line end where it can: `else`, or a line that starts with a point, must begin on the line before.
 - Variables, texts and the stack have the memory's first megabyte; a session that needs more is told so.
 - An endless loop is ended only with the program (Ctrl+C).
+
+## In an editor
+
+`castle lsp` (`zig build castle -Doptimize=ReleaseSafe`; `apps/castle/lsp.zig`) is a language server on standard input and output (Language Server Protocol 3.17), for any editor that takes one:
+
+- **Problems** as the text changes: those asc tells, as errors, and as warnings those in code that nothing uses, which asc never looks at. While the syntax is wrong, only that is told, as with asc.
+- **What a name is** (its declaration, type, and the comment before it), where it is declared and where it is used, also through imports; what a file has in it.
+- **What could be written**: names and members, also in a statement half written, and what a call takes.
+- asc's own library is shown from copies written to `castle-lib` in Graven's cache folder.
+
+Neovim (0.8 or later), in its `init.lua`:
+
+```lua
+vim.api.nvim_create_autocmd("FileType", { pattern = "typescript", callback = function()
+  vim.lsp.start({ name = "castle", cmd = { "castle", "lsp" }, root_dir = vim.fn.getcwd() })
+end })
+```
+
+Helix, in `languages.toml` (its documented form; not tried):
+
+```toml
+[language-server.castle]
+command = "castle"
+args = ["lsp"]
+
+[[language]]
+name = "typescript"
+language-servers = ["castle"]
+```
+
+AssemblyScript has TypeScript's file ending, so an editor's TypeScript server is better off in such a folder. VS Code needs an extension to start a server; there is none yet.
+
+Each open file is a program of its own with what it imports, as they are in the editor. So uses of a name are found in open files and what they import, not in others. In what has type parameters and is not used, types are known only as far as they are written. There is no renaming.
+
+The compiler does the work: `Program.study` makes it write down what each name stands for and go on past problems, into what the module does not use. asc's library stays parsed from one time to the next (`Shelf`): a small file takes about 1 ms, 22 without (2026-12-25, release build). `zig build castle-damage` damages programs at random and asks about each: 11,000, made from asc's tests, without a crash.
 
 ## The same as asc, mistakes included
 

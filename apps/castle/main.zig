@@ -7,6 +7,7 @@ const Prompt = @import("graven_castle_wamr").Prompt;
 const line = @import("graven_line");
 const platform = @import("graven_platform");
 const files = @import("files.zig");
+const lsp = @import("lsp.zig");
 
 const help =
     \\castle: AssemblyScript at a prompt, or compiled to Wasm.
@@ -28,13 +29,19 @@ const help =
     \\before, also of other times. Ctrl+C gives up the statement.
     \\
     \\
-++ files.help;
+++ lsp.help ++ files.help;
 
 pub fn main(init: std.process.Init) !u8 {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     var out_buf: [4096]u8 = undefined;
     var writer = std.Io.File.stdout().writerStreaming(init.io, &out_buf);
     const out = &writer.interface;
+    if (args.len > 1 and std.mem.eql(u8, args[1], "lsp")) {
+        // Editors may add `--stdio`: there is nothing else.
+        var buf: [64 * 1024]u8 = undefined;
+        var in = std.Io.File.stdin().readerStreaming(init.io, &buf);
+        return @intFromBool(!try lsp.run(init.gpa, init.io, &in.interface, out));
+    }
     if (args.len > 1) {
         const help_asked = std.mem.eql(u8, args[1], "--help") or std.mem.eql(u8, args[1], "-h");
         const given = try init.arena.allocator().alloc([]const u8, args.len - 1);
@@ -163,3 +170,7 @@ const Kept = struct {
         w.interface.flush() catch return;
     }
 };
+
+test {
+    _ = lsp;
+}

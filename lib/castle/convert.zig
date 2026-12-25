@@ -84,6 +84,11 @@ pub fn convert(p: *program.Program, file: *File, export_runtime: bool) Error!Con
     // Those marked `@lazy`, and what they call.
     try c.compileWaiting();
     try objects.finish(&c);
+    if (p.study) |s| {
+        s.used = p.problems.items.len;
+        try c.unused();
+        return .{ .program = .{ .imports = &.{}, .functions = &.{} }, .notes = c.notes };
+    }
     const m = c.m;
     const data_end: u32 = @intCast(std.mem.alignForward(u64, c.memory, 4));
     const end = data_end + if (p.runtime == .incremental) @as(u32, stack.size) else 0;
@@ -327,6 +332,52 @@ pub const Converter = struct {
             .function, .interface, .type, .module => {},
             .export_default => |d| try c.topLevel(d.declaration),
             else => try c.statement(node, c.body),
+        }
+    }
+
+    /// What the module does not need, compiled for its notes and problems:
+    /// all that can be without type arguments given.
+    fn unused(c: *Converter) Error!void {
+        var i: usize = 0;
+        while (i < c.p.files.count()) : (i += 1) {
+            const f = c.p.files.values()[i];
+            if (f.library) continue;
+            c.file = f;
+            try c.compileFile(f);
+            try c.unusedIn(&f.element.members, f);
+        }
+        try c.compileWaiting();
+    }
+
+    fn unusedIn(c: *Converter, members: *const program.Members, f: *const File) Error!void {
+        // More may be made meanwhile.
+        for (try c.a.dupe(*Element, members.values())) |e| {
+            if (e.file != f or e.node == null) continue;
+            const r = &c.p.resolver;
+            switch (e.what) {
+                .function => |*x| if (!x.generic() and !e.decorators.contains(.builtin)) {
+                    const class = e.class();
+                    const given: Given = if (class) |k| try k.given.clone(c.a) else .empty;
+                    if (try r.function(e, null, given, true)) |g| _ = try c.function(g);
+                    try c.unusedIn(&e.members, f);
+                },
+                .global => _ = try c.global(e),
+                .@"enum" => try c.enumeration(e),
+                .namespace => try c.unusedIn(&e.members, f),
+                .property => if (try r.property(e, true)) |x| {
+                    for ([_]?*Function{ x.getter, x.setter }) |g| if (g) |own| {
+                        _ = try c.function(own);
+                    };
+                },
+                .class => |*x| {
+                    try c.unusedIn(&e.members, f);
+                    if (x.generic()) continue;
+                    const k = try r.class(e, null, .empty, true) orelse continue;
+                    if (k.constructor) |g| _ = try c.function(g);
+                    try c.unusedIn(&k.self.members, f);
+                },
+                else => {},
+            }
         }
     }
 

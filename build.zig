@@ -334,8 +334,8 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
     });
-    const castle_step = b.step("castle", "Build castle: AssemblyScript at a prompt (zig-out/bin/castle)");
-    castle_step.dependOn(&b.addInstallArtifact(b.addExecutable(.{ .name = "castle", .root_module = b.createModule(.{
+    const castle_step = b.step("castle", "Build castle: AssemblyScript at a prompt, compiled, or served to editors (zig-out/bin/castle)");
+    const castle_app = b.createModule(.{
         .root_source_file = b.path("apps/castle/main.zig"),
         .target = target,
         .optimize = optimize,
@@ -346,7 +346,8 @@ pub fn build(b: *std.Build) void {
             .{ .name = "graven_line", .module = line },
             .{ .name = "graven_platform", .module = platform },
         },
-    }) }), .{}).step);
+    });
+    castle_step.dependOn(&b.addInstallArtifact(b.addExecutable(.{ .name = "castle", .root_module = castle_app }), .{}).step);
 
     // The placement's profiling clock.
     layout.addImport("graven_platform", platform);
@@ -660,6 +661,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = assemblyscript, .filters = filters })).step);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = castle, .filters = filters })).step);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = castle_wamr, .filters = filters })).step);
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = castle_app, .filters = filters })).step);
     // Pane layouts: names, built-ins, reading the config.
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("apps/gui/layouts.zig"),
@@ -748,6 +750,15 @@ pub fn build(b: *std.Build) void {
     }
     // Castle's AssemblyScript against asc's.
     {
+        const damage_step = b.step("castle-damage", "Ask Castle's language server about broken programs (-- <times each> <seed> <file for the last one> <programs…>)");
+        const damage = b.addRunArtifact(b.addExecutable(.{ .name = "castle-damage", .root_module = b.createModule(.{
+            .root_source_file = b.path("bench/castle_damage.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "graven_castle", .module = castle }},
+        }) }));
+        damage.addPassthruArgs();
+        damage_step.dependOn(&damage.step);
         const asc_step = b.step("castle-asc", "Compile the same AssemblyScript with Castle and asc and compare problems and results (-- <a built assemblyscript package> [programs] [seed]; needs node)");
         const exe = b.addExecutable(.{ .name = "castle-asc", .root_module = b.createModule(.{
             .root_source_file = b.path("bench/castle-asc/compile.zig"),

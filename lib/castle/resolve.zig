@@ -237,6 +237,11 @@ pub const Resolver = struct {
         return s;
     }
 
+    fn studied(r: *Resolver, file: *const File, name: *const Node, on: Target) Error!void {
+        const s = r.p().study orelse return;
+        if (!file.library) try s.refers.put(r.a, name, on);
+    }
+
     /// What a type's name stands for.
     pub fn typeName(r: *Resolver, name: []const *Node, flow: ?*Flow, scope: *const Element, file: *const File, says: bool) Error!?*Element {
         const first = name[0].data.identifier.text;
@@ -244,6 +249,7 @@ pub const Resolver = struct {
             try r.say(says, file, .cannot_find_name, typeNameRange(name), &.{first});
             return null;
         };
+        try r.studied(file, name[0], .{ .element = e });
         for (name[1..], name[0 .. name.len - 1], 1..) |next, before, i| {
             const text = next.data.identifier.text;
             if (e.what == .other) {
@@ -254,6 +260,7 @@ pub const Resolver = struct {
                 try r.say(says, file, .property_does_not_exist_on_type, typeNameRange(name[i..]), &.{ text, before.data.identifier.text });
                 return null;
             };
+            try r.studied(file, next, .{ .element = e });
         }
         return e;
     }
@@ -980,14 +987,23 @@ pub const Resolver = struct {
             return r.classOf(t);
         }
         const name = node.data.identifier.text;
+        const file = flow.source.scope.file;
         r.this = null;
         r.index = null;
-        if (flow.lookup(name)) |l| return .{ .local = l };
-        if (flow.outerLocal(name)) |l| return .{ .local = l };
-        if (try r.p().lookup(flow.source.scope, name)) |e| return .{ .element = e };
-        if (space.lookup(name)) |e| return .{ .element = e };
-        try r.say(says, flow.source.scope.file, .cannot_find_name, node.range, &.{name});
-        return null;
+        const on: Target = if (flow.lookup(name)) |l|
+            .{ .local = l }
+        else if (flow.outerLocal(name)) |l|
+            .{ .local = l }
+        else if (try r.p().lookup(flow.source.scope, name)) |e|
+            .{ .element = e }
+        else if (space.lookup(name)) |e|
+            .{ .element = e }
+        else {
+            try r.say(says, file, .cannot_find_name, node.range, &.{name});
+            return null;
+        };
+        try r.studied(file, node, on);
+        return on;
     }
 
     fn lookupMember(r: *Resolver, node: *const Node, flow: *Flow, want: Type, says: bool) Error!?Target {
@@ -1026,6 +1042,10 @@ pub const Resolver = struct {
                 },
                 .function => |f| function: {
                     if (e.shadow) |s| {
+                        if (s.what == .other) {
+                            on = .{ .element = s };
+                            break :function null;
+                        }
                         const t = s.what.alias.type orelse (if (s.what == .alias and s.what.alias.node != null) try r.typeOf(s.what.alias.node.?.data.type.type, null, s.parent.?, null, says) else null) orelse break :function null;
                         s.what.alias.type = t;
                         if (t.class()) |c| on = .{ .element = c.prototype };
@@ -1047,6 +1067,7 @@ pub const Resolver = struct {
                 return null;
             };
         }
+        if (r.p().study) |s| if (!file.library) try s.on.put(r.a, node, on);
         const found: ?*Element = switch (on) {
             .class => |c| up: {
                 var k: ?*Class = c;
@@ -1073,9 +1094,11 @@ pub const Resolver = struct {
         if (inside and e.what == .property) {
             const q = try r.property(e, says) orelse return null;
             r.this = if (e.flags.static) null else x.expression;
+            try r.studied(file, x.property, .{ .property = q });
             return .{ .property = q };
         }
         r.this = x.expression;
+        try r.studied(file, x.property, .{ .element = e });
         return .{ .element = e };
     }
 

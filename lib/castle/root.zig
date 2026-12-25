@@ -36,6 +36,9 @@ pub const Problem = @import("compile.zig").Problem;
 pub const Reader = @import("compile.zig").Reader;
 pub const Note = @import("compile.zig").Note;
 
+/// What a source says about itself, for editors.
+pub const analysis = @import("analysis.zig");
+
 /// A program written a statement at a time (`prompt.zig` runs it).
 pub const Session = @import("session.zig").Session;
 /// Values as text.
@@ -49,6 +52,7 @@ pub const Library = @import("library.zig").Library;
 test {
     _ = @import("castle_test.zig");
     _ = @import("compile_test.zig");
+    _ = @import("analysis_test.zig");
     _ = Library;
     _ = ir;
     _ = @import("lower.zig");
