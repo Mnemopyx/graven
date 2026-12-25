@@ -327,6 +327,8 @@ pub const Program = struct {
     /// Functions of the host's.
     imports: []const Host = &.{},
     functions: []const Function,
+    /// Where calls find each among these; null: at its number.
+    places: ?[]const u32 = null,
     globals: []const Global = &.{},
     exports: []const Export = &.{},
     /// Run when the module is made ready.
@@ -348,8 +350,9 @@ pub const Program = struct {
         code: []const *const Expr,
     };
     /// `init`: a constant, or an immutable global of the host's; null for
-    /// one of the host's, or not known yet.
-    pub const Global = struct { type: Val, mutable: bool, init: ?*const Expr, from: ?Name = null };
+    /// one of the host's, or not known yet. `at`: its place in memory, for one
+    /// that is no global of the module.
+    pub const Global = struct { type: Val, mutable: bool, init: ?*const Expr, from: ?Name = null, at: ?u32 = null };
     pub const Export = struct { name: []const u8, what: union(enum) { func: u32, global: u32, host: u32 } };
 };
 

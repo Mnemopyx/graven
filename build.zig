@@ -133,7 +133,7 @@ pub fn build(b: *std.Build) void {
     });
 
     // Castle, the AssemblyScript compiler (Mnemopyx, 2026-12-22):
-    // sheets' formulas and, so far for numbers, AssemblyScript to Wasm. Depends
+    // sheets' formulas and AssemblyScript to Wasm. Depends
     // on nothing of Graven but the parser.
     const castle = b.addModule("graven_castle", .{
         .root_source_file = b.path("lib/castle/root.zig"),
@@ -152,8 +152,17 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "wamr", .module = wamr },
             .{ .name = "graven_castle", .module = castle },
+            .{ .name = "graven_assemblyscript", .module = assemblyscript },
         },
     });
+    const castle_step = b.step("castle", "Build castle: AssemblyScript at a prompt (zig-out/bin/castle)");
+    castle_step.dependOn(&b.addInstallArtifact(b.addExecutable(.{ .name = "castle", .root_module = b.createModule(.{
+        .root_source_file = b.path("apps/castle/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "graven_castle_wamr", .module = castle_wamr }},
+    }) }), .{}).step);
 
     // What every model shares (ids, import sources); colours; the sheet
     // model (sheets as model, view and controller: the model a library
@@ -259,9 +268,9 @@ pub fn build(b: *std.Build) void {
         .zip = b.addModule("graven_format_zip", .{ .root_source_file = b.path("lib/format/zip/root.zig"), .target = target, .optimize = optimize }),
     };
     const format_list = [_]struct { []const u8, *std.Build.Module }{
-        .{ "csv", format_mods.csv },         .{ "rtf", format_mods.rtf },         .{ "toml", format_mods.toml },
-        .{ "svg", format_mods.svg },         .{ "stl", format_mods.stl },         .{ "threemf", format_mods.threemf },
-        .{ "gerber", format_mods.gerber },   .{ "native", format_mods.native },   .{ "export", format_mods.@"export" },
+        .{ "csv", format_mods.csv },       .{ "rtf", format_mods.rtf },       .{ "toml", format_mods.toml },
+        .{ "svg", format_mods.svg },       .{ "stl", format_mods.stl },       .{ "threemf", format_mods.threemf },
+        .{ "gerber", format_mods.gerber }, .{ "native", format_mods.native }, .{ "export", format_mods.@"export" },
         .{ "xlsx", format_mods.xlsx },
     };
     for (format_list) |f| {

@@ -3,8 +3,8 @@
 //! It imports nothing of Graven but the parser (README.md).
 //!
 //! AssemblyScript's text is the interface and Wasm the target (Mnemopyx,
-//! 2026-12-24): `compile`, so far for functions on numbers, `Math`,
-//! and imports from other files and from the host. The parser's
+//! 2026-12-24): `compile`, for a program of one file or several, and
+//! `Session`, for one typed a statement at a time. The parser's
 //! tree (`../assemblyscript`) is converted (`convert.zig`) straight to the
 //! IR, a small Wasm-shaped tree (`ir.zig`), and that is written as Wasm
 //! (`wasm.zig`).
@@ -33,6 +33,11 @@ pub const Options = @import("compile.zig").Options;
 pub const Problem = @import("compile.zig").Problem;
 pub const Reader = @import("compile.zig").Reader;
 pub const Note = @import("compile.zig").Note;
+
+/// A program written a statement at a time (`prompt.zig` runs it).
+pub const Session = @import("session.zig").Session;
+/// Values as text.
+pub const show = @import("show.zig");
 
 /// What formulas call outside Wasm: an engine's to import.
 pub const host = @import("host.zig");

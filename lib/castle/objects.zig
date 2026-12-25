@@ -46,7 +46,7 @@ pub const Made = struct {
     /// Functions that give the name of an enum's value.
     names: std.AutoHashMapUnmanaged(*const Element, u32) = .empty,
     /// Functions used as values, in the order of the table.
-    table: std.ArrayList(*Function) = .empty,
+    table: std.ArrayList(Used) = .empty,
     /// Functions without a name at the top of files.
     anonymous: u32 = 0,
     /// The global that says where what is known of classes at run time is.
@@ -58,6 +58,12 @@ pub const Made = struct {
     visits: std.AutoHashMapUnmanaged(*const Class, u32) = .empty,
     rtti: ?u32 = null,
     uses_rtti: bool = false,
+    /// So many classes are in what was written of them last.
+    typed: ?usize = null,
+
+    /// `kept`: what it was compiled to, where what it is made of has changed
+    /// since (`Session`).
+    const Used = struct { f: *Function, kept: ?ir.Callee = null };
 };
 
 // The module's data
@@ -132,7 +138,7 @@ pub fn staticString(c: *Converter, text: []const u8) E {
 /// The object a function used as a value is.
 pub fn functionObject(c: *Converter, f: *Function) Error!i32 {
     if (f.object == null) {
-        try c.made.table.append(c.a, f);
+        try c.made.table.append(c.a, .{ .f = f });
         const k = try c.p.resolver.library("Function", &.{f.signature.asType()});
         const payload = try c.a.alloc(u8, k.size);
         @memset(payload, 0);
@@ -377,10 +383,12 @@ fn calls(c: *Converter, f: *Function, args: []const *const Expr, out: *List) Err
 /// What can only be made once all else is.
 pub fn finish(c: *Converter) Error!void {
     const r = &c.p.resolver;
-    for (c.made.table.items) |f| if (f.element.flags.overridden) {
-        _ = try chooser(c, f);
-    } else if (f.signature.required < f.signature.params.len) {
-        _ = try c.filling(f);
+    for (c.made.table.items) |x| if (x.kept != null) {
+        // As it was.
+    } else if (x.f.element.flags.overridden) {
+        _ = try chooser(c, x.f);
+    } else if (x.f.signature.required < x.f.signature.params.len) {
+        _ = try c.filling(x.f);
     };
     var done: usize = 0;
     while (done < c.made.choosers.items.len or r.overrides) {
@@ -398,7 +406,10 @@ pub fn finish(c: *Converter) Error!void {
     if (c.made.visit_globals) |f| try visitGlobals(c, f);
     if (c.made.visit_members) |f| try visitMembers(c, f);
     const table = try c.a.alloc(ir.Callee, c.made.table.items.len);
-    for (c.made.table.items, table) |f, *to| to.* = (if (f.element.flags.overridden) f.chooser.? else if (f.signature.required < f.signature.params.len) f.filling.? else f).callee();
+    for (c.made.table.items, table) |x, *to| {
+        const f = x.f;
+        to.* = x.kept orelse (if (f.element.flags.overridden) f.chooser.? else if (f.signature.required < f.signature.params.len) f.filling.? else f).callee();
+    }
     c.table = table;
 }
 
@@ -407,6 +418,8 @@ fn writeTypes(c: *Converter) Error!void {
     const r = &c.p.resolver;
     const Of = struct { name: []const u8, flag: u32 };
     const all = r.managed.items;
+    if (all.len == c.made.typed) return;
+    c.made.typed = all.len;
     const words = try c.a.alloc(u32, 1 + all.len);
     words[0] = @intCast(all.len);
     const view = try c.p.classNamed("ArrayBufferView");
@@ -581,6 +594,13 @@ pub fn stack(c: *Converter, pointer: u32, end: u32) Error!void {
     // the stack.
     const data = c.data.items.len;
     c.memory = end + stacks.size;
+    try stackCheck(c, check, pointer, end);
+    c.data.shrinkRetainingCapacity(data);
+}
+
+/// `check`: stops the program where the stack is full, below `end`.
+pub fn stackCheck(c: *Converter, check: u32, pointer: u32, end: u32) Error!void {
+    const m = c.m;
     const message = try staticString(c, "stack overflow");
     const file = try staticString(c, "native.ts");
     const full = try m.bin(.i32_lt_s, try m.e(.{ .get_global = pointer }), try m.int(@intCast(end)));
@@ -588,7 +608,6 @@ pub fn stack(c: *Converter, pointer: u32, end: u32) Error!void {
     c.functions.items[check] = .{ .params = &.{}, .result = null, .locals = &.{}, .code = try m.list(&.{
         try m.when(full, &.{ try m.call(abort_.callee(), &.{ message, file, try m.int(1), try m.int(1) }), try c.trap() }),
     }) };
-    c.data.shrinkRetainingCapacity(data);
 }
 
 // Fields
@@ -726,9 +745,10 @@ pub fn constructorBody(c: *Converter, f: *const Function, before: *List, own: *L
 /// The constructor of `k`, one made for it where it declares none.
 pub fn constructor(c: *Converter, k: *Class, node: *const Node) Error!*Function {
     const r = &c.p.resolver;
-    const m = c.m;
     if (k.constructor) |f| {
-        if (!f.element.decorators.contains(.@"inline")) _ = try c.function(f);
+        if (f.implicit) {
+            if (f.state == .new) try implicitBody(c, f, k, node);
+        } else if (!f.element.decorators.contains(.@"inline")) _ = try c.function(f);
         return f;
     }
     var params: []const Type = &.{};
@@ -759,21 +779,28 @@ pub fn constructor(c: *Converter, k: *Class, node: *const Node) Error!*Function 
     };
     const f = try r.newFunction(e, null, try k.given.clone(c.a), try r.signature(params, k.asType(), k.asType(), required, rest), "");
     try e.what.function.instances.put(c.a, "", f);
+    f.implicit = true;
     k.constructor = f;
     try k.self.members.put(c.a, "constructor", e);
+    try implicitBody(c, f, k, node);
+    return f;
+}
+
+fn implicitBody(c: *Converter, f: *Function, k: *Class, node: *const Node) Error!void {
+    const m = c.m;
+    if (k.base) |b| _ = try constructor(c, b, node);
     try c.begin(f);
     const outer = c.enter(f);
     var code: List = .empty;
     try code.append(c.a, try allocated(c, k, 0));
     if (k.base) |b| {
-        const args = try c.a.alloc(*const Expr, 1 + params.len);
+        const args = try c.a.alloc(*const Expr, 1 + f.signature.params.len);
         for (args, 0..) |*x, i| x.* = try m.get(@intCast(i));
         try code.append(c.a, try c.put(0, try c.callOf(b.constructor.?, args, node, false)));
     }
     try initialized(c, k, &code);
     try code.append(c.a, try m.e(.{ .ret = try m.get(0) }));
     try c.leave(f, outer, code.items);
-    return f;
 }
 
 fn instantiated(c: *Converter, f: *Function, args: []const *Node, node: *const Node, drop: bool) E {

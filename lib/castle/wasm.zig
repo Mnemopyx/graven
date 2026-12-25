@@ -46,6 +46,9 @@ const Writer = struct {
     imports: usize,
     /// The numbers of the program's globals.
     globals: []const u32 = &.{},
+    /// The globals themselves, for those that are in memory.
+    variables: []const ir.Program.Global = &.{},
+    places: ?[]const u32 = null,
     types: ?*Types = null,
     /// Whether functions are called by number.
     indirect: bool = false,
@@ -64,6 +67,12 @@ const Writer = struct {
     fn index(w: *Writer, opcode: u8, i: usize) Error!void {
         try w.byte(opcode);
         try uint(w.o, w.a, i);
+    }
+
+    /// The global, where it is in memory.
+    fn placeOf(w: *const Writer, g: u32) ?*const ir.Program.Global {
+        if (g >= w.variables.len or w.variables[g].at == null) return null;
+        return &w.variables[g];
     }
 
     fn code(w: *Writer, l: ?ir.Label, xs: []const *const ir.Expr) Error!void {
@@ -169,8 +178,13 @@ const Writer = struct {
                 });
                 try uint(w.o, w.a, s.offset);
             },
-            .get_global => |g| try w.index(0x23, w.global(g)),
-            .set_global => |s| {
+            .get_global => |g| if (w.placeOf(g)) |v|
+                try w.expr(&.{ .load = .{ .type = v.type, .at = null, .offset = v.at.? } })
+            else
+                try w.index(0x23, w.global(g)),
+            .set_global => |s| if (w.placeOf(s.global)) |v|
+                try w.expr(&.{ .store = .{ .type = v.type, .at = null, .offset = v.at.?, .x = s.x } })
+            else {
                 try w.expr(s.x);
                 try w.index(0x24, w.global(s.global));
             },
@@ -178,7 +192,7 @@ const Writer = struct {
                 for (c.args) |x| try w.expr(x);
                 try w.index(0x10, switch (c.f) {
                     .import => |i| @backingInt(i),
-                    .func => |f| w.imports + f,
+                    .func => |f| w.imports + (if (w.places) |ps| ps[f] else f),
                     .host => |f| f,
                 });
             },
@@ -326,13 +340,13 @@ pub fn programBytes(a: Allocator, p: ir.Program) Allocator.Error![]const u8 {
         hosts += 1;
     };
     var next = hosts;
-    for (p.globals, globals) |g, *n| if (g.from == null) {
+    for (p.globals, globals) |g, *n| if (g.from == null and g.at == null) {
         n.* = next;
         next += 1;
     };
     for (p.functions, codes) |f, *to| {
         var b: Out = .empty;
-        var w: Writer = .{ .o = &b, .a = a, .imports = p.imports.len, .globals = globals, .types = &types };
+        var w: Writer = .{ .o = &b, .a = a, .imports = p.imports.len, .globals = globals, .variables = p.globals, .places = p.places, .types = &types };
         try w.body(f.locals, f.result, f.code);
         indirect = indirect or w.indirect;
         to.* = b.items;
@@ -378,7 +392,7 @@ pub fn programBytes(a: Allocator, p: ir.Program) Allocator.Error![]const u8 {
     if (next > hosts) {
         s = .empty;
         try uint(&s, a, next - hosts);
-        for (p.globals) |g| if (g.from == null) {
+        for (p.globals) |g| if (g.from == null and g.at == null) {
             try s.appendSlice(a, &.{ valType(g.type), @intFromBool(g.mutable) });
             var w: Writer = .{ .o = &s, .a = a, .imports = 0, .globals = globals };
             try w.expr(g.init.?);
@@ -394,7 +408,7 @@ pub fn programBytes(a: Allocator, p: ir.Program) Allocator.Error![]const u8 {
         try bytes(&s, a, e.name);
         try s.append(a, if (e.what == .global) 3 else 0);
         try uint(&s, a, switch (e.what) {
-            .func => |f| p.imports.len + f,
+            .func => |f| p.imports.len + (if (p.places) |ps| ps[f] else f),
             .host => |f| f,
             .global => |g| globals[g],
         });
@@ -411,7 +425,7 @@ pub fn programBytes(a: Allocator, p: ir.Program) Allocator.Error![]const u8 {
         try s.appendSlice(a, &.{ 1, 0, 0x41, 1, 0x0b });
         try uint(&s, a, p.table.len);
         for (p.table) |f| try uint(&s, a, switch (f) {
-            .func => |i| p.imports.len + i,
+            .func => |i| p.imports.len + (if (p.places) |ps| ps[i] else i),
             .host => |i| i,
             .import => unreachable,
         });

@@ -93,6 +93,9 @@ pub const Element = struct {
     file: *File,
     /// Of a class, those marked `static`.
     members: Members = .empty,
+    /// Of a file, names from elsewhere that are looked at after its own: in
+    /// a `Session`, what earlier statements declare.
+    outer: ?*const Members = null,
     /// A type of the same name.
     shadow: ?*Element = null,
     /// As written before it.
@@ -130,6 +133,7 @@ pub const Element = struct {
     pub fn member(e: *const Element, name: []const u8) ?*Element {
         if (e.members.get(name)) |m| return m;
         if (e.what == .file) for (e.file.stars.items) |f| if (f.element.member(name)) |m| return m;
+        if (e.outer) |o| return o.get(name);
         return null;
     }
 
@@ -211,6 +215,8 @@ pub const Function = struct {
     /// those it imports.
     index: ?u32 = null,
     imported: bool = false,
+    /// A constructor that is not written: what it does is known by its class.
+    implicit: bool = false,
     /// To be compiled at the end.
     waiting: bool = false,
     flow: ?*flows.Flow = null,
@@ -421,7 +427,7 @@ pub const Program = struct {
         return first;
     }
 
-    fn parse(p: *Program, path: []const u8, source: []const u8) Error!*File {
+    pub fn parse(p: *Program, path: []const u8, source: []const u8) Error!*File {
         const f = try p.a.create(File);
         f.* = .{ .path = path, .name = try std.fmt.allocPrint(p.a, "{s}.ts", .{path}), .element = undefined };
         f.element = .{ .name = path, .parent = null, .file = f, .what = .file };
@@ -435,7 +441,7 @@ pub const Program = struct {
     }
 
     /// Those of `first`, then theirs, in asc's order.
-    fn readImports(p: *Program, first: *File) Error!void {
+    pub fn readImports(p: *Program, first: *File) Error!void {
         const Wanted = struct { path: []const u8, by: *File, at: *const Node };
         var wanted: std.StringHashMapUnmanaged(Wanted) = .empty;
         var seen: std.StringHashMapUnmanaged(void) = .empty;
@@ -523,7 +529,7 @@ pub const Program = struct {
     // What files declare
 
     /// Takes in the files from the `from`th on.
-    fn link(p: *Program, from: usize) Error!void {
+    pub fn link(p: *Program, from: usize) Error!void {
         p.imports = .empty;
         p.exports = .empty;
         p.star_exports = .empty;

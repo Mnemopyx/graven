@@ -296,7 +296,7 @@ pub const Converter = struct {
         try c.sources.append(c.a, null);
     }
 
-    fn topLevel(c: *Converter, node: *const Node) Error!void {
+    pub fn topLevel(c: *Converter, node: *const Node) Error!void {
         switch (node.data) {
             .variables => |v| for (v.declarations) |d| {
                 // The second of a name is none.
@@ -385,7 +385,7 @@ pub const Converter = struct {
     // Variables of the module
 
     /// Compiled, if it was not; whether it can be used.
-    fn global(c: *Converter, e: *Element) Error!bool {
+    pub fn global(c: *Converter, e: *Element) Error!bool {
         const g = &e.what.global;
         if (g.state != .new) return g.state != .failed or g.pending;
         const outer = c.file;

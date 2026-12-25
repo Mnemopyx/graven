@@ -15,6 +15,8 @@
 | `convert.zig` | the parser's tree to the Wasm-shaped one, in one pass, asc's functions one for one: types, names, asc's rules and problems |
 | `objects.zig` | classes, strings and arrays as they lie in memory: constructors, literals, templates, functions as values, which method answers |
 | `stack.zig` | the stack in memory where the collector finds what functions hold |
+| `session.zig`, `show.zig` | a program written a statement at a time, and values as text |
+| `prompt.zig` | the same run by WAMR (in `graven_castle_wamr`) |
 | `types.zig` | the types, and which goes where |
 | `flow.zig` | what is known at a place in a function: does it go on, what is assigned, what may have bits above a small type |
 | `fold.zig` | values known when compiling |
@@ -48,6 +50,31 @@ Objects are where asc puts them, headers, type numbers and all, so what reads a 
 A host that makes objects or keeps them needs `Options.export_runtime`: `__new`, `__pin`, `__unpin`, `__collect` and `__rtti_base` are exported.
 
 "Not implemented" at its place: SIMD (`v128`), threads (`atomic`), references of the host's (`externref`). asc's warnings are not given.
+
+## At a prompt
+
+`zig build castle` makes `castle`, which asks for AssemblyScript and runs each statement when its last line is there (`apps/castle`; a program uses `Prompt` of `graven_castle_wamr`):
+
+```
+> let a = [1, 2]
+> function add(n: i32): i32[] {
+…   a.push(n); return a;
+… }
+> add(3)
+[1, 2, 3]
+```
+
+There is no interpreter of AssemblyScript: `Session` compiles each statement to a small module of its own, with copies of the earlier functions it uses. Variables are at places in memory, not Wasm globals, and the memory goes from one module to the next with all objects in it, collector's state included. It is copied over: WAMR shares a memory between modules only by an internal function and in a build with threads' shared memory, which may replace the copy without the compiler changing. A statement takes 1 to 3 ms in a release build (2026-12-25), most of it compiling.
+
+- **A value** is written as text, without the program's `toString`: `P { x: 3.0 }`.
+- **A name declared again** hides the earlier one, namespaces too (they are not merged). Functions called from then on see the new one; one held as a value (`let f = sum`), and objects of an earlier class, stay as they were.
+- **A function is looked at when it is called**, as with asc, so it may name what is declared later, and its mistakes show then, with its own text.
+- **A mistake** leaves the program as it was: the compiler takes in the earlier statements again, without running them (some 0.1 ms each).
+- **A statement that stops** (`throw`, an index out of range, too deep a stack) keeps what it did by then, but declares nothing.
+- **The host** has `console.log` and its kin, `trace`, `Date.now`, `performance.now` and the seed of `Math.random`.
+- A statement ends at the first line end where it can: `else`, or a line that starts with a point, must begin on the line before.
+- Variables, texts and the stack have the memory's first megabyte; a session that needs more is told so.
+- An endless loop is ended only with the program (Ctrl+C).
 
 ## The same as asc, mistakes included
 

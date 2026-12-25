@@ -6,6 +6,8 @@ const castle = @import("graven_castle");
 const Engine = castle.Engine;
 const Frame = castle.Frame;
 
+pub const Prompt = @import("prompt.zig").Prompt;
+
 /// Set before the first formula is compiled: WAMR's interpreter, where it
 /// would use its Fast JIT.
 pub var interpret = false;
@@ -37,7 +39,7 @@ pub fn start() bool {
 }
 
 /// This thread made one WAMR runs on, if it is not yet.
-fn enter() bool {
+pub fn enter() bool {
     if (entered) return true;
     if (!guarded) {
         entered = c.wasm_runtime_init_thread_env();
@@ -223,7 +225,7 @@ fn native(comptime i: castle.Import) type {
                     args[0] = at;
                     break :blk true;
                 } else false,
-                .lookup => castle.host.lookup(running, @enumFromInt(int(args[0])), int(args[1]), int(args[2]), slot(args[3..5]), slot(args[5..7])),
+                .lookup => castle.host.lookup(running, @fromBackingInt(@intCast(int(args[0]))), int(args[1]), int(args[2]), slot(args[3..5]), slot(args[5..7])),
                 else => comptime unreachable,
             };
             if (!ok) c.wasm_runtime_set_exception(c.wasm_runtime_get_module_inst(env), "no memory");
@@ -239,11 +241,12 @@ fn native(comptime i: castle.Import) type {
             return @bitCast(@as(u32, @truncate(x)));
         }
         fn slot(x: *const [2]u64) castle.Slot {
-            return .{ .n = .{ .x = float(x[1]) }, .tag = @enumFromInt(int(x[0])) };
+            return .{ .n = .{ .x = float(x[1]) }, .tag = @fromBackingInt(@intCast(int(x[0]))) };
         }
     };
 }
 
 test {
     _ = @import("wamr_test.zig");
+    _ = @import("prompt_test.zig");
 }
