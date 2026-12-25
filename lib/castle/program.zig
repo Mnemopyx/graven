@@ -12,6 +12,12 @@ const as = @import("graven_assemblyscript");
 const ir = @import("ir.zig");
 const flows = @import("flow.zig");
 const Type = @import("types.zig").Type;
+const classes = @import("class.zig");
+const Class = classes.Class;
+const Given = classes.Given;
+const Operator = classes.Operator;
+const Signature = classes.Signature;
+const Resolver = @import("resolve.zig").Resolver;
 const Node = as.Node;
 const Range = as.ast.Range;
 const Code = as.diagnostics.Code;
@@ -41,6 +47,8 @@ pub const Problem = struct {
 pub const Decorator = enum {
     global,
     operator,
+    operator_prefix,
+    operator_postfix,
     unmanaged,
     final,
     @"inline",
@@ -54,14 +62,16 @@ pub const Decorator = enum {
     /// nothing.
     pub fn of(name: *const Node) ?Decorator {
         switch (name.data) {
-            .identifier => |i| if (!std.mem.eql(u8, i.text, "external_js")) return std.meta.stringToEnum(Decorator, i.text),
+            .identifier => |i| if (std.mem.indexOfScalar(u8, i.text, '_') == null) return std.meta.stringToEnum(Decorator, i.text),
             .property_access => |p| if (p.expression.data == .identifier) {
                 const first = p.expression.data.identifier.text;
                 const second = p.property.data.identifier.text;
                 if (std.mem.eql(u8, first, "external") and std.mem.eql(u8, second, "js")) return .external_js;
-                if (std.mem.eql(u8, first, "operator")) for ([_][]const u8{ "binary", "prefix", "postfix" }) |n| {
-                    if (std.mem.eql(u8, second, n)) return .operator;
-                };
+                if (std.mem.eql(u8, first, "operator")) {
+                    if (std.mem.eql(u8, second, "binary")) return .operator;
+                    if (std.mem.eql(u8, second, "prefix")) return .operator_prefix;
+                    if (std.mem.eql(u8, second, "postfix")) return .operator_postfix;
+                }
             },
             else => {},
         }
@@ -71,6 +81,7 @@ pub const Decorator = enum {
 pub const Decorators = std.enums.EnumSet(Decorator);
 
 pub const Members = std.StringArrayHashMapUnmanaged(*Element);
+pub const Flags = as.ast.Flags;
 
 /// Something with a name, or a file.
 pub const Element = struct {
@@ -80,9 +91,12 @@ pub const Element = struct {
     /// Null for a file.
     parent: ?*Element,
     file: *File,
+    /// Of a class, those marked `static`.
     members: Members = .empty,
     /// A type of the same name.
     shadow: ?*Element = null,
+    /// As written before it.
+    flags: Flags = .{},
     /// So marked.
     exported: bool = false,
     /// The module's, or in something that is.
@@ -96,9 +110,17 @@ pub const Element = struct {
     pub const What = union(enum) {
         file,
         namespace,
-        function: Function,
+        @"enum": Enum,
+        value: EnumValue,
         global: Global,
         alias: Alias,
+        function: Prototype,
+        property: PropertyPrototype,
+        class: ClassPrototype,
+        /// A class made for its type arguments.
+        instance: *Class,
+        /// A function made for its type arguments: what is in it.
+        body: *Function,
         /// What it is, not implemented.
         other: []const u8,
     };
@@ -111,25 +133,80 @@ pub const Element = struct {
         return null;
     }
 
-    /// What the name stands for in it; null: not in its file.
+    /// What the name stands for in it; null: not in its file. A local of a
+    /// function around it is not found.
     pub fn lookup(e: *const Element, name: []const u8) ?*Element {
         var at: ?*const Element = e;
         while (at) |x| : (at = x.parent) switch (x.what) {
-            .file, .namespace => if (x.member(name)) |m| return m,
+            .file, .namespace, .@"enum" => if (x.member(name)) |m| return m,
             else => {},
         };
         return null;
     }
+
+    /// The class it is bound to.
+    pub fn class(e: *const Element) ?*Class {
+        const p = e.parent orelse return null;
+        return if (p.what == .instance) p.what.instance else null;
+    }
+
+    pub fn isPublic(e: *const Element) bool {
+        return !e.flags.private and !e.flags.protected;
+    }
+
+    /// As asc has it in problems and names: with its file and what it is in.
+    pub fn internalName(e: *const Element, a: Allocator) Error![]const u8 {
+        const p = e.parent orelse return e.file.path;
+        const up = if (p.what == .property) p.parent.? else p;
+        return std.mem.concat(a, u8, &.{ try up.internalName(a), switch (up.what) {
+            .file => "/",
+            .body => "~",
+            else => if (e.flags.instance) "#" else ".",
+        }, e.name });
+    }
+
+    /// Of a function: with what it takes.
+    pub fn signatureRange(e: *const Element) Range {
+        const n = e.node.?.range;
+        if (e.what != .function) return n;
+        const s = e.what.function.node.signature.range;
+        return if (s.end == 0) n else n.join(s);
+    }
 };
 
+/// A function as declared, before what its type parameters stand for.
+pub const Prototype = struct {
+    node: *const Node.Function,
+    /// By its type arguments' names.
+    instances: std.StringArrayHashMapUnmanaged(*Function) = .empty,
+    /// A method: as each class has it.
+    bound: std.AutoHashMapUnmanaged(*const Class, *Element) = .empty,
+    /// Methods of classes below that stand for it, not bound.
+    overrides: *std.AutoArrayHashMapUnmanaged(*Element, void),
+    operator: ?Operator = null,
+    /// Of a field: reads or writes it.
+    field: bool = false,
+
+    pub fn generic(p: *const Prototype) bool {
+        const t = p.node.type_parameters orelse return false;
+        return t.len > 0;
+    }
+    pub fn parameters(p: *const Prototype) []const *Node {
+        return p.node.signature.data.function_type.parameters;
+    }
+};
+
+/// A function as made for given type arguments.
 pub const Function = struct {
     node: *const Node.Function,
+    /// As declared: its `Prototype`.
     element: *Element,
-    state: enum { new, resolved, compiled, failed } = .new,
-    params: []const Type = &.{},
-    /// So many must be given.
-    required: usize = 0,
-    result: Type = .void,
+    /// What is looked up in it goes from here.
+    self: Element,
+    arguments: ?[]const Type = null,
+    given: Given = .empty,
+    signature: *const Signature,
+    state: enum { new, compiled, failed } = .new,
     /// Among the module's functions, or where it is `imported`, among
     /// those it imports.
     index: ?u32 = null,
@@ -139,26 +216,103 @@ pub const Function = struct {
     flow: ?*flows.Flow = null,
     target: flows.Target = undefined,
     filling: ?*Function = null,
+    /// Chooses among it and those that stand for it, by `this`.
+    chooser: ?*Function = null,
+    /// Where its object is, for one used as a value.
+    object: ?u32 = null,
+    /// Functions in it without a name so far.
+    anonymous: u32 = 0,
 
     pub fn callee(f: *const Function) ir.Callee {
         return if (f.imported) .{ .host = f.index.? } else .{ .func = f.index.? };
     }
+    pub fn parameters(f: *const Function) []const *Node {
+        return f.node.signature.data.function_type.parameters;
+    }
+};
+
+pub const PropertyPrototype = struct {
+    /// Of a field, its declaration, or where a constructor's parameter
+    /// makes it that.
+    field: ?*const Node = null,
+    /// Which one that is.
+    parameter: ?usize = null,
+    getter: ?*Element = null,
+    setter: ?*Element = null,
+    instance: ?*Property = null,
+    bound: std.AutoHashMapUnmanaged(*const Class, *Element) = .empty,
+
+    pub fn initializer(p: *const PropertyPrototype) ?*const Node {
+        const f = p.field orelse return null;
+        return if (f.data == .field) f.data.field.initializer else null;
+    }
+};
+
+pub const Property = struct {
+    element: *Element,
+    getter: ?*Function = null,
+    setter: ?*Function = null,
+    type: Type = .void,
+    /// Of a field, from the object's start.
+    offset: ?u32 = null,
+
+    pub fn isField(p: *const Property) bool {
+        return p.element.what.property.field != null;
+    }
+};
+
+pub const ClassPrototype = struct {
+    node: *const Node.Class,
+    interface: bool,
+    /// Those not marked `static`.
+    members: Members = .empty,
+    base: ?*Element = null,
+    interfaces: std.ArrayList(*Element) = .empty,
+    constructor: ?*Element = null,
+    operators: std.AutoArrayHashMapUnmanaged(Operator, *Element) = .empty,
+    instances: std.StringArrayHashMapUnmanaged(*Class) = .empty,
+    /// It says nothing of what it extends.
+    extends_object: bool = false,
+
+    pub fn generic(p: *const ClassPrototype) bool {
+        const t = p.node.type_parameters orelse return false;
+        return t.len > 0;
+    }
+};
+
+pub const Enum = struct { state: enum { new, done } = .new };
+pub const EnumValue = struct {
+    node: ?*const Node,
+    compiled: bool = false,
+    index: u32 = undefined,
+    /// It has no place in the module but this.
+    value: ?i32 = null,
 };
 
 pub const Global = struct {
-    /// Null for one asc sets itself.
-    node: ?*const Node = null,
+    type_node: ?*const Node = null,
+    initializer: ?*const Node = null,
     constant: bool,
     ambient: bool = false,
     state: enum { new, done, failed } = .new,
     pending: bool = false,
-    type: Type = .void,
+    /// Null until it is known.
+    type: ?Type = null,
     index: u32 = undefined,
     /// It has no place in the module: this stands where its name does.
     value: ?ir.Expr = null,
 };
 
-pub const Alias = struct { node: *const Node, resolving: bool = false };
+pub const Alias = struct {
+    /// Null for asc's own.
+    node: ?*const Node = null,
+    /// Known without the node.
+    type: ?Type = null,
+    /// One worked out from what it is given.
+    own: ?Own = null,
+
+    pub const Own = enum { native, indexof, valueof, returnof, nonnull };
+};
 
 pub const File = struct {
     /// Without its ending, from where the first file is.
@@ -211,11 +365,14 @@ pub const Program = struct {
     /// What may be used in every file.
     globals: std.StringHashMapUnmanaged(*Element) = .empty,
     by_node: std.AutoHashMapUnmanaged(*const Node, *Element) = .empty,
+    resolver: Resolver,
 
     // While files are taken in:
     imports: std.ArrayList(QueuedImport) = .empty,
     exports: std.AutoArrayHashMapUnmanaged(*File, std.StringArrayHashMapUnmanaged(QueuedExport)) = .empty,
     star_exports: std.ArrayList(QueuedStar) = .empty,
+    extends: std.ArrayList(*Element) = .empty,
+    implements: std.ArrayList(*Element) = .empty,
     file: *File = undefined,
     module_name: ?[]const u8 = null,
 
@@ -358,11 +515,20 @@ pub const Program = struct {
         p.imports = .empty;
         p.exports = .empty;
         p.star_exports = .empty;
+        p.extends = .empty;
+        p.implements = .empty;
         // asc has its library before anything else.
         for ([_]bool{ true, false }) |first| for (p.files.values()[from..]) |f| if (f.library == first) {
             p.file = f;
             p.module_name = null;
             for (f.tree.?.root.data.file.statements) |s| try p.declare(s, &f.element, false);
+        };
+        // As types, the functions named as numbers are those.
+        for (p.files.values()[from..]) |f| if (f.library and std.mem.eql(u8, f.path, "~lib/builtins")) {
+            for (std.meta.tags(Type)) |t| if (f.element.members.get(@tagName(t))) |e| {
+                e.shadow = try p.typeElement(e.name, .{ .type = t });
+            };
+            if (f.element.members.get("v128")) |e| e.shadow = try p.missingElement("v128");
         };
         for (p.star_exports.items) |s| {
             const f = try p.found(s.path) orelse {
@@ -403,15 +569,16 @@ pub const Program = struct {
                 try p.exportAs(file, outside, e);
             } else try p.report(file, .module_has_no_exported_member, q.outside.range, &.{ file.path, outside });
         };
+        // As with asc, the first of all types of functions.
+        _ = try p.resolver.signature(&.{}, .void, null, 0, false);
+        try p.relate();
     }
 
     fn declare(p: *Program, node: *const Node, parent: *Element, default: bool) Error!void {
-        const e = try p.a.create(Element);
-        e.* = .{ .name = "", .parent = parent, .file = p.file, .module_name = p.module_name, .what = undefined };
-        const n: *const Node = switch (node.data) {
-            .function => |*f| f.name,
-            .class, .interface => |d| d.name,
-            inline .type, .@"enum", .namespace => |d| d.name,
+        const n: *const Node, const flags: Flags, const decorators: []const *Node = switch (node.data) {
+            .function => |*f| .{ f.name, f.flags, f.decorators },
+            .class, .interface => |d| .{ d.name, d.flags, d.decorators },
+            inline .type, .@"enum", .namespace => |d| .{ d.name, d.flags, d.decorators },
             .variables => return p.variables(node, parent),
             .import => return p.declareImport(node),
             .@"export" => return p.declareExport(node),
@@ -422,50 +589,44 @@ pub const Program = struct {
             },
             else => return,
         };
-        e.node = n;
-        e.name = n.data.identifier.text;
-        e.exported = switch (node.data) {
-            .function => |f| f.flags.@"export",
-            .class, .interface => |d| d.flags.@"export",
-            inline .type, .@"enum", .namespace => |d| d.flags.@"export",
-            else => unreachable,
-        };
-        e.decorator_nodes = switch (node.data) {
-            .function => |f| f.decorators,
-            .class, .interface => |d| d.decorators,
-            inline .type, .@"enum", .namespace => |d| d.decorators,
-            else => unreachable,
-        };
         const valid: Decorators = switch (node.data) {
-            .function => |f| .init(.{
+            .function => .init(.{
                 .unsafe = true,
                 .global = true,
                 .builtin = p.file.library,
-                .external = f.flags.ambient,
-                .external_js = f.flags.ambient,
-                .@"inline" = !f.flags.ambient,
-                .lazy = !f.flags.ambient and (p.file.library or f.flags.@"export"),
+                .external = flags.ambient,
+                .external_js = flags.ambient,
+                .@"inline" = !flags.ambient,
+                .lazy = !flags.ambient and (p.file.library or flags.@"export"),
             }),
-            .namespace => .initOne(.global),
+            .namespace, .interface => .initOne(.global),
             .type => .empty,
-            .@"enum" => .init(.{ .global = true, .lazy = true }),
+            .@"enum" => .init(.{ .global = true, .@"inline" = true, .lazy = true }),
             else => .init(.{ .global = true, .final = true, .unmanaged = true }),
         };
-        e.decorators = try p.decoratorsOf(e.decorator_nodes, valid);
-        e.what = switch (node.data) {
-            .function => |*f| .{ .function = .{ .node = f, .element = e } },
-            .type => |t| if (t.type_parameters != null) .{ .other = "Generic types" } else .{ .alias = .{ .node = node } },
-            .class => .{ .other = "Classes" },
-            .interface => .{ .other = "Interfaces" },
-            .@"enum" => .{ .other = "Enums" },
+        const e = try p.element(n, parent, flags, decorators, valid, switch (node.data) {
+            .function => |*f| .{ .function = try p.prototype(f) },
+            .type => .{ .alias = .{ .node = node } },
+            .class, .interface => |*d| .{ .class = .{ .node = d, .interface = node.data == .interface } },
+            .@"enum" => .{ .@"enum" = .{} },
             else => .namespace,
-        };
+        });
         if (!try p.put(parent, e.name, e, null)) return;
         const kept = parent.member(e.name).?;
         try p.by_node.put(p.a, node, kept);
-        if (node.data == .namespace) {
-            for (node.data.namespace.members) |m| try p.declare(m, e, false);
-            if (kept != e) try copyMembers(p.a, e, kept);
+        switch (node.data) {
+            .namespace => |s| {
+                for (s.members) |m| try p.declare(m, e, false);
+                if (kept != e) try copyMembers(p.a, e, kept);
+            },
+            .@"enum" => |s| for (s.values) |v| {
+                const x = v.data.enum_value;
+                const m = try p.element(x.name, e, .{}, &.{}, .empty, .{ .value = .{ .node = x.value } });
+                _ = try p.put(e, m.name, m, null);
+            },
+            .class => try p.class(e),
+            .interface => try p.interface(e),
+            else => {},
         }
         if (default) {
             const got = try p.file.exports.getOrPut(p.a, "default");
@@ -474,28 +635,355 @@ pub const Program = struct {
         }
     }
 
+    fn element(p: *Program, n: *const Node, parent: *Element, flags: Flags, decorators: []const *Node, valid: Decorators, what: Element.What) Error!*Element {
+        const e = try p.a.create(Element);
+        e.* = .{
+            .node = n,
+            .name = nameOf(n),
+            .parent = parent,
+            .file = p.file,
+            .module_name = p.module_name,
+            .flags = flags,
+            .exported = flags.@"export",
+            .decorator_nodes = decorators,
+            .decorators = try p.decoratorsOf(decorators, valid),
+            .what = what,
+        };
+        return e;
+    }
+
+    pub fn prototype(p: *Program, node: *const Node.Function) Error!Prototype {
+        const o = try p.a.create(std.AutoArrayHashMapUnmanaged(*Element, void));
+        o.* = .empty;
+        return .{ .node = node, .overrides = o };
+    }
+
+    // Classes
+
+    fn class(p: *Program, e: *Element) Error!void {
+        const c = &e.what.class;
+        const d = c.node;
+        if (d.implements) |all| if (all.len > 0) {
+            if (e.decorators.contains(.unmanaged)) {
+                try p.report(p.file, .unmanaged_classes_cannot_implement_interfaces, d.name.range.join(all[all.len - 1].range), &.{});
+            } else try p.implements.append(p.a, e);
+        };
+        if (d.extends != null) {
+            try p.extends.append(p.a, e);
+        } else if (!e.decorators.contains(.unmanaged) and !(p.file.library and std.mem.eql(u8, p.file.path, "~lib/object"))) c.extends_object = true;
+        for (d.members) |m| switch (m.data) {
+            .field => try p.field(m, e),
+            .method => |*f| {
+                if (f.flags.abstract and f.flags.generic)
+                    try p.report(p.file, .an_interface_or_abstract_method_cannot_have_type_parameters, f.name.range, &.{nameOf(f.name)});
+                if (f.name.data == .constructor) for (f.signature.data.function_type.parameters, 0..) |x, i| {
+                    const flags = x.data.parameter.flags;
+                    if (flags.public or flags.private or flags.protected or flags.readonly) try p.parameterField(x, i, e);
+                };
+                if (f.flags.get or f.flags.set) {
+                    try p.accessor(f, e);
+                } else if (try p.method(f, e)) |made| if (f.name.data == .constructor) {
+                    c.constructor = made;
+                };
+            },
+            else => {},
+        };
+    }
+
+    fn interface(p: *Program, e: *Element) Error!void {
+        const d = e.what.class.node;
+        if (d.extends != null) try p.extends.append(p.a, e);
+        for (d.members) |m| switch (m.data) {
+            .field => |f| {
+                if (f.initializer) |i| try p.report(p.file, .an_interface_property_cannot_have_an_initializer, i.range, &.{});
+                const type_ = f.type orelse try p.omitted(f.name.range.atEnd());
+                var flags = f.flags;
+                flags.get = true;
+                const getter = try p.synthetic(f.name, flags, f.decorators, &.{}, type_, m.range);
+                try p.accessor(getter, e);
+                if (f.flags.readonly) continue;
+                flags.get = false;
+                flags.set = true;
+                const x = try p.a.create(Node);
+                x.* = .{ .range = f.name.range, .data = .{ .parameter = .{ .kind = .default, .name = f.name, .type = type_, .initializer = null } } };
+                try p.accessor(try p.synthetic(f.name, flags, f.decorators, try p.a.dupe(*Node, &.{x}), try p.omitted(f.name.range.atEnd()), m.range), e);
+            },
+            .method => |*f| {
+                if (f.flags.generic)
+                    try p.report(p.file, .an_interface_or_abstract_method_cannot_have_type_parameters, f.name.range, &.{nameOf(f.name)});
+                if (f.flags.get or f.flags.set) try p.accessor(f, e) else _ = try p.method(f, e);
+            },
+            else => {},
+        };
+    }
+
+    pub fn omitted(p: *Program, at: Range) Error!*Node {
+        const n = try p.a.create(Node);
+        n.* = .{ .range = at, .data = .omitted_type };
+        return n;
+    }
+
+    /// A method without a body.
+    pub fn synthetic(p: *Program, name: *Node, flags: Flags, decorators: []const *Node, params: []const *Node, returns: *Node, range: Range) Error!*Node.Function {
+        const s = try p.a.create(Node);
+        s.* = .{ .range = range, .data = .{ .function_type = .{ .parameters = params, .returns = returns, .this = null } } };
+        const f = try p.a.create(Node.Function);
+        f.* = .{ .name = name, .decorators = decorators, .flags = flags, .type_parameters = null, .signature = s, .body = null };
+        return f;
+    }
+
+    fn field(p: *Program, node: *const Node, of: *Element) Error!void {
+        const f = node.data.field;
+        var valid: Decorators = .init(.{ .unsafe = true, .external = of.flags.ambient });
+        if (f.flags.static) {
+            valid.insert(.lazy);
+            if (f.flags.readonly) valid.insert(.@"inline");
+            const e = try p.element(f.name, of, f.flags, f.decorators, valid, .{ .global = .{
+                .type_node = f.type,
+                .initializer = f.initializer,
+                .constant = f.flags.readonly,
+                .ambient = f.flags.ambient,
+            } });
+            if (try p.put(of, e.name, e, null)) try p.by_node.put(p.a, node, of.member(e.name).?);
+            return;
+        }
+        return p.fieldProperty(node, null, f.name, f.flags, f.decorators, valid, f.type, of);
+    }
+
+    fn parameterField(p: *Program, node: *const Node, at: usize, of: *Element) Error!void {
+        const x = node.data.parameter;
+        return p.fieldProperty(node, at, x.name, x.flags, &.{}, .empty, x.type, of);
+    }
+
+    /// A field as a property, read and written by functions of its own.
+    fn fieldProperty(
+        p: *Program,
+        node: *const Node,
+        parameter: ?usize,
+        name: *Node,
+        written: Flags,
+        decorators: []const *Node,
+        valid: Decorators,
+        given: ?*Node,
+        of: *Element,
+    ) Error!void {
+        var flags = written;
+        flags.instance = true;
+        const e = try p.element(name, of, flags, decorators, valid, .{ .property = .{ .field = node, .parameter = parameter } });
+        const type_ = given orelse try p.omitted(name.range.atEnd());
+        const none: Range = .{ .start = 0, .end = 0 };
+        for ([_]bool{ true, false }) |get| {
+            var own = flags;
+            own.get = get;
+            own.set = !get;
+            const x = try p.a.create(Node);
+            x.* = .{ .range = none, .data = .{ .parameter = .{ .kind = .default, .name = name, .type = type_, .initializer = null } } };
+            const f = try p.synthetic(name, own, decorators, if (get) &.{} else try p.a.dupe(*Node, &.{x}), if (get) type_ else try p.omitted(none), none);
+            const g = try p.a.create(Element);
+            g.* = e.*;
+            g.flags = own;
+            g.name = try std.mem.concat(p.a, u8, &.{ if (get) "get:" else "set:", e.name });
+            g.what = .{ .function = try p.prototype(f) };
+            g.what.function.field = true;
+            if (get) e.what.property.getter = g else e.what.property.setter = g;
+        }
+        _ = try p.putInstance(of, e);
+    }
+
+    fn method(p: *Program, f: *const Node.Function, of: *Element) Error!?*Element {
+        const plain = !f.flags.generic;
+        const e = try p.element(f.name, of, f.flags, f.decorators, .init(.{
+            .@"inline" = true,
+            .unsafe = true,
+            .operator = plain,
+            .operator_prefix = plain,
+            .operator_postfix = plain,
+            .external = of.flags.ambient,
+            .builtin = p.file.library,
+        }), .{ .function = try p.prototype(f) });
+        if (!(if (f.flags.static) try p.put(of, e.name, e, null) else try p.putInstance(of, e))) return null;
+        for (f.decorators) |d| {
+            const kind: Operator.Decorated = switch (Decorator.of(d.data.decorator.name) orelse continue) {
+                .operator => .binary,
+                .operator_prefix => .prefix,
+                .operator_postfix => .postfix,
+                else => continue,
+            };
+            const args = d.data.decorator.arguments orelse &.{};
+            if (args.len != 1) {
+                try p.report(p.file, .expected_arguments_but_got, d.range, &.{ "1", try std.fmt.allocPrint(p.a, "{d}", .{args.len}) });
+            } else if (args[0].data != .string) {
+                try p.report(p.file, .string_literal_expected, args[0].range, &.{});
+            } else if (Operator.of(kind, args[0].data.string)) |op| {
+                const got = try of.what.class.operators.getOrPut(p.a, op);
+                if (got.found_existing) {
+                    try p.report(p.file, .duplicate_function_implementation, args[0].range, &.{});
+                } else {
+                    got.value_ptr.* = e;
+                    e.what.function.operator = op;
+                }
+            } else try p.report(p.file, .is_not_a_valid_operator, args[0].range, &.{args[0].data.string});
+        }
+        return e;
+    }
+
+    /// `get` or `set`.
+    fn accessor(p: *Program, f: *const Node.Function, of: *Element) Error!void {
+        const name = nameOf(f.name);
+        const among = if (f.flags.static) &of.members else &of.what.class.members;
+        const property = if (among.get(name)) |old| old: {
+            if (old.what != .property) return p.report(p.file, .duplicate_property, f.name.range, &.{name});
+            break :old old;
+        } else new: {
+            var flags = f.flags;
+            flags.get = false;
+            flags.set = false;
+            const e = try p.element(f.name, of, flags, &.{}, .empty, .{ .property = .{} });
+            if (!(if (f.flags.static) try p.put(of, name, e, null) else try p.putInstance(of, e))) return;
+            break :new e;
+        };
+        const slot = if (f.flags.get) &property.what.property.getter else &property.what.property.setter;
+        if (slot.* != null) return p.report(p.file, .duplicate_property, f.name.range, &.{name});
+        const e = try p.element(f.name, of, f.flags, f.decorators, .init(.{ .@"inline" = true, .unsafe = true }), .{ .function = try p.prototype(f) });
+        e.name = try std.mem.concat(p.a, u8, &.{ if (f.flags.get) "get:" else "set:", name });
+        slot.* = e;
+    }
+
+    fn putInstance(p: *Program, of: *Element, e: *Element) Error!bool {
+        const got = try of.what.class.members.getOrPut(p.a, e.name);
+        if (got.found_existing) {
+            // Never two that go together: neither is a namespace or type.
+            try p.report(p.file, .duplicate_identifier, e.node.?.range, &.{nameOf(e.node.?)});
+            return false;
+        }
+        got.value_ptr.* = e;
+        return true;
+    }
+
+    fn madeOf(e: *const Element, prototype_: *const Element) bool {
+        var at: ?*const Element = e;
+        while (at) |k| {
+            if (k == prototype_) return true;
+            at = k.what.class.base;
+            // Of itself, which the resolver reports.
+            if (at == e) break;
+        }
+        return false;
+    }
+
+    /// What classes extend and implement, once all names are known.
+    fn relate(p: *Program) Error!void {
+        const r = &p.resolver;
+        for (p.extends.items) |e| {
+            const c = &e.what.class;
+            const at = c.node.extends.?;
+            const base = try r.typeName(at.data.named_type.name, null, e.parent.?, e.file, true) orelse continue;
+            if (base.what != .class or base.what.class.interface != c.interface) {
+                try p.report(e.file, if (c.interface) .an_interface_can_only_extend_an_interface else .a_class_may_only_extend_another_class, at.range, &.{});
+                continue;
+            }
+            if (!c.interface) {
+                if (base.decorators.contains(.final)) try p.report(e.file, .class_is_final_and_cannot_be_extended, at.range, &.{base.name});
+                if (base.decorators.contains(.unmanaged) != e.decorators.contains(.unmanaged))
+                    try p.report(e.file, .unmanaged_classes_cannot_extend_managed_classes_and_vice_versa, e.node.?.range.join(at.range), &.{});
+            }
+            if (madeOf(e, base)) {
+                try p.report(base.file, .is_referenced_directly_or_indirectly_in_its_own_base_expression, base.node.?.range, &.{base.name});
+            } else c.base = base;
+        }
+        for (p.extends.items) |e| for (e.what.class.members.values()) |m| {
+            if (!m.flags.override) continue;
+            var at = e.what.class.base;
+            while (at) |b| : (at = b.what.class.base) if (b == e or b.what.class.members.contains(m.name)) break;
+            if (at != null) continue;
+            // As with asc, one that extends nothing that was found is none.
+            const base = e.what.class.base orelse continue;
+            try p.report(m.file, .this_member_cannot_have_an_override_modifier_because_it_is_not_declared_in_the_base_class, m.node.?.range, &.{base.name});
+        };
+        for (p.implements.items) |e| for (e.what.class.node.implements.?) |at| {
+            const i = try r.typeName(at.data.named_type.name, null, e.parent.?, e.file, true) orelse continue;
+            if (i.what == .class and i.what.class.interface) {
+                try e.what.class.interfaces.append(p.a, i);
+            } else try p.report(e.file, .a_class_can_only_implement_an_interface, at.range, &.{});
+        };
+        for (p.extends.items) |e| if (e.what.class.base) |b| try p.overridesOf(e, b);
+        for (p.implements.items) |e| {
+            if (e.what.class.base) |b| try p.overridesOf(e, b);
+            for (e.what.class.interfaces.items) |i| try p.overridesOf(e, i);
+        }
+        p.extends = .empty;
+        p.implements = .empty;
+    }
+
+    /// Marks what of `from` and those it extends `e` stands for.
+    fn overridesOf(p: *Program, e: *Element, from: *Element) Error!void {
+        var at: ?*Element = from;
+        // One that extends itself, which the resolver reports, once.
+        var seen: std.AutoHashMapUnmanaged(*Element, void) = .empty;
+        while (at) |b| : (at = b.what.class.base) {
+            if ((try seen.getOrPut(p.a, b)).found_existing) break;
+            for (e.what.class.members.values()) |m| if (b.what.class.members.get(m.name)) |old| try p.override(e, m, b, old);
+            for (b.what.class.interfaces.items) |i| if (i != b) try p.overridesOf(e, i);
+        }
+    }
+
+    fn override(p: *Program, e: *Element, m: *Element, b: *Element, old: *Element) Error!void {
+        if (m.flags.constructor or m.flags.private) return;
+        const at = m.node.?.range;
+        const alike = m.isPublic() == old.isPublic() or (m.flags.private == old.flags.private and m.flags.protected == old.flags.protected);
+        if (m.what == .function and old.what == .function) {
+            if (m.what.function.generic() != old.what.function.generic())
+                return p.report(m.file, .cannot_override_generic_method_with_a_non_generic_method_or_vice_versa, at, &.{m.name});
+            if (!alike) try p.report(m.file, .overload_signatures_must_all_be_public_private_or_protected, at, &.{});
+            try p.standsFor(m, old);
+        } else if (m.what == .property and old.what == .property) {
+            const x = m.what.property;
+            const y = old.what.property;
+            if (!alike) try p.report(m.file, .overload_signatures_must_all_be_public_private_or_protected, at, &.{});
+            if (!old.parent.?.what.class.interface) {
+                if ((x.field != null) != (y.field != null)) return p.report(
+                    m.file,
+                    if (x.field != null)
+                        .is_defined_as_an_accessor_in_class_but_is_overridden_here_in_as_an_instance_property
+                    else
+                        .is_defined_as_a_property_in_class_but_is_overridden_here_in_as_an_accessor,
+                    at,
+                    &.{ m.name, try b.internalName(p.a), try e.internalName(p.a) },
+                );
+                if (x.field != null) return;
+            }
+            old.flags.overridden = true;
+            if (y.getter) |g| if (x.getter) |f| try p.standsFor(f, g) else markOverridden(g);
+            if (y.setter) |g| if (x.setter) |f| try p.standsFor(f, g);
+        } else try p.report(m.file, .property_in_type_is_not_assignable_to_the_same_property_in_base_type, at, &.{ m.name, try e.internalName(p.a), try b.internalName(p.a) });
+    }
+
+    fn standsFor(p: *Program, m: *Element, old: *Element) Error!void {
+        markOverridden(old);
+        try old.what.function.overrides.put(p.a, m, {});
+    }
+
+    fn markOverridden(e: *Element) void {
+        e.flags.overridden = true;
+        for (e.what.function.instances.values()) |f| f.self.flags.overridden = true;
+    }
+
     fn variables(p: *Program, node: *const Node, parent: *Element) Error!void {
         const v = node.data.variables;
         for (v.declarations) |d| {
             const x = &d.data.variable;
-            const e = try p.a.create(Element);
-            e.* = .{
-                .node = x.name,
-                .name = x.name.data.identifier.text,
-                .parent = parent,
-                .file = p.file,
-                .module_name = p.module_name,
-                .exported = x.flags.@"export",
-                .decorator_nodes = v.decorators,
-                .what = .{ .global = .{ .node = d, .constant = x.flags.@"const", .ambient = x.flags.ambient } },
-            };
-            e.decorators = try p.decoratorsOf(v.decorators, .init(.{
+            const e = try p.element(x.name, parent, x.flags, v.decorators, .init(.{
                 .global = true,
                 .lazy = true,
                 .external = x.flags.ambient,
                 .@"inline" = x.flags.@"const",
                 .builtin = p.file.library,
-            }));
+            }), .{ .global = .{
+                .type_node = x.type,
+                .initializer = x.initializer,
+                .constant = x.flags.@"const",
+                .ambient = x.flags.ambient,
+            } });
             if (try p.put(parent, e.name, e, null)) try p.by_node.put(p.a, d, parent.member(e.name).?);
         }
     }
@@ -547,8 +1035,9 @@ pub const Program = struct {
                     .namespace => .namespace,
                     .global => .global,
                     .alias => .type,
-                    .file => .none,
-                    .other => |w| if (std.mem.eql(u8, w, "Generic types")) .type else if (std.mem.eql(u8, w, "Interfaces")) .none else .class,
+                    .@"enum" => .class,
+                    .class => |k| if (k.interface) .none else .class,
+                    else => .none,
                 };
             }
         }.f;
@@ -572,16 +1061,19 @@ pub const Program = struct {
         return keep;
     }
 
+    /// What every file has by `name` so far. A name of asc's own counts,
+    /// except while asc's files are read.
+    fn earlier(p: *Program, name: []const u8) Error!?*Element {
+        return if (p.file.library) p.globals.get(name) else p.global(name);
+    }
+
     fn ensureGlobal(p: *Program, name: []const u8, new: *Element) Error!*Element {
         var e = new;
-        if (try p.global(name)) |old| {
+        if (try p.earlier(name)) |old| {
             if (old != e) e = try p.merged(old, e) orelse {
                 try p.report(p.file, .duplicate_identifier, e.node.?.range, &.{name});
                 return new;
             };
-        } else if (library.has(name)) {
-            try p.report(p.file, .duplicate_identifier, e.node.?.range, &.{name});
-            return e;
         }
         try p.globals.put(p.a, name, e);
         return e;
@@ -680,6 +1172,14 @@ pub const Program = struct {
     fn mark(e: *Element) void {
         if (e.module_export) return;
         e.module_export = true;
+        switch (e.what) {
+            .class => |k| for (k.members.values()) |m| mark(m),
+            .property => |x| {
+                if (x.getter) |g| mark(g);
+                if (x.setter) |g| mark(g);
+            },
+            else => {},
+        }
         for (e.members.values()) |m| mark(m);
     }
 
@@ -710,35 +1210,50 @@ pub const Program = struct {
     }
 
     fn libraryElement(p: *Program, name: []const u8) Error!?*Element {
-        const named = std.StaticStringMap(struct { []const u8, []const u8 }).initComptime(.{
-            .{ "Math", .{ "~lib/math", "NativeMath" } },
-            .{ "Mathf", .{ "~lib/math", "NativeMathf" } },
-            .{ "NativeMath", .{ "~lib/math", "NativeMath" } },
-            .{ "NativeMathf", .{ "~lib/math", "NativeMathf" } },
-            .{ "JSMath", .{ "~lib/math", "JSMath" } },
-            .{ "ipow32", .{ "~lib/math", "ipow32" } },
-            .{ "ipow64", .{ "~lib/math", "ipow64" } },
-            .{ "isNaN", .{ "~lib/number", "isNaN" } },
-            .{ "isFinite", .{ "~lib/number", "isFinite" } },
-            .{ "memory", .{ "~lib/memory", "memory" } },
-            .{ "heap", .{ "~lib/memory", "heap" } },
-            .{ "__data_end", .{ "~lib/memory", "__data_end" } },
-            .{ "__stack_pointer", .{ "~lib/memory", "__stack_pointer" } },
-            .{ "__heap_base", .{ "~lib/memory", "__heap_base" } },
-        }).get(name) orelse if (library.has(name) or Type.named(name) != null) .{ "~lib/builtins", name } else return null;
-        const f = try p.libraryFile(named[0]);
-        return f.element.members.get(named[1]);
+        if (std.meta.stringToEnum(Alias.Own, name)) |own| return try p.typeElement(name, .{ .own = own });
+        const alone = std.StaticStringMap(void).initComptime(.{ .{"void"}, .{"number"}, .{"boolean"} });
+        if (alone.has(name)) return try p.typeElement(name, .{ .type = Type.named(name) });
+        const as_: []const u8 = if (std.mem.eql(u8, name, "Math")) "NativeMath" else if (std.mem.eql(u8, name, "Mathf")) "NativeMathf" else name;
+        const f = try p.libraryFile(file_of.get(as_) orelse "~lib/builtins");
+        const missing = std.mem.startsWith(u8, name, "ref_");
+        const e = f.element.members.get(as_) orelse if (missing) return try p.missingElement(name) else return null;
+        const alias = std.StaticStringMap(void).initComptime(.{ .{"abort"}, .{"trace"}, .{"seed"} });
+        if (!e.exported and !e.decorators.contains(.global) and !alias.has(name)) return null;
+        return e;
+    }
+
+    fn typeElement(p: *Program, name: []const u8, alias: Alias) Error!*Element {
+        const e = try p.a.create(Element);
+        const native = p.files.values()[0];
+        e.* = .{ .name = name, .parent = &native.element, .file = native, .what = .{ .alias = alias } };
+        return e;
+    }
+
+    fn missingElement(p: *Program, name: []const u8) Error!*Element {
+        const e = try p.typeElement(name, .{});
+        e.what = .{ .other = name };
+        return e;
+    }
+
+    /// What a name stands for in `in`, else in every file.
+    pub fn lookup(p: *Program, in: *const Element, name: []const u8) Error!?*Element {
+        return in.lookup(name) orelse try p.global(name);
+    }
+
+    /// A class of asc's library.
+    pub fn classNamed(p: *Program, name: []const u8) Error!*Element {
+        return (try p.global(name)).?;
     }
 
     fn libraryFile(p: *Program, path: []const u8) Error!*File {
         if (p.files.get(path)) |f| return f;
         const from = p.files.count();
         // In the middle of taking in others, maybe.
-        const outer = .{ p.imports, p.exports, p.star_exports, p.file, p.module_name };
+        const outer = .{ p.imports, p.exports, p.star_exports, p.file, p.module_name, p.extends, p.implements };
         const f = (try p.open(path)).?;
         try p.readImports(f);
         try p.link(from);
-        p.imports, p.exports, p.star_exports, p.file, p.module_name = outer;
+        p.imports, p.exports, p.star_exports, p.file, p.module_name, p.extends, p.implements = outer;
         return f;
     }
 };
@@ -746,24 +1261,96 @@ pub const Program = struct {
 const LibraryFile = struct { path: []const u8, text: []const u8 };
 /// asc's own, unchanged (std/NOTICE.md).
 const library_files = [_]LibraryFile{
+    .{ .path = "~lib/array", .text = @embedFile("std/array.ts") },
+    .{ .path = "~lib/arraybuffer", .text = @embedFile("std/arraybuffer.ts") },
+    .{ .path = "~lib/atomics", .text = @embedFile("std/atomics.ts") },
+    .{ .path = "~lib/bindings/dom", .text = @embedFile("std/bindings/dom.ts") },
+    .{ .path = "~lib/bindings/node", .text = @embedFile("std/bindings/node.ts") },
     .{ .path = "~lib/builtins", .text = @embedFile("std/builtins.ts") },
+    .{ .path = "~lib/compat", .text = @embedFile("std/compat.ts") },
+    .{ .path = "~lib/console", .text = @embedFile("std/console.ts") },
+    .{ .path = "~lib/crypto", .text = @embedFile("std/crypto.ts") },
+    .{ .path = "~lib/dataview", .text = @embedFile("std/dataview.ts") },
+    .{ .path = "~lib/date", .text = @embedFile("std/date.ts") },
+    .{ .path = "~lib/diagnostics", .text = @embedFile("std/diagnostics.ts") },
+    .{ .path = "~lib/error", .text = @embedFile("std/error.ts") },
+    .{ .path = "~lib/function", .text = @embedFile("std/function.ts") },
+    .{ .path = "~lib/iterator", .text = @embedFile("std/iterator.ts") },
+    .{ .path = "~lib/map", .text = @embedFile("std/map.ts") },
     .{ .path = "~lib/math", .text = @embedFile("std/math.ts") },
-    .{ .path = "~lib/util/math", .text = @embedFile("std/util/math.ts") },
-    .{ .path = "~lib/util/memory", .text = @embedFile("std/util/memory.ts") },
     .{ .path = "~lib/memory", .text = @embedFile("std/memory.ts") },
     .{ .path = "~lib/number", .text = @embedFile("std/number.ts") },
-    .{ .path = "~lib/bindings/dom", .text = @embedFile("std/bindings/dom.ts") },
+    .{ .path = "~lib/object", .text = @embedFile("std/object.ts") },
+    .{ .path = "~lib/performance", .text = @embedFile("std/performance.ts") },
+    .{ .path = "~lib/polyfills", .text = @embedFile("std/polyfills.ts") },
+    .{ .path = "~lib/process", .text = @embedFile("std/process.ts") },
+    .{ .path = "~lib/reference", .text = @embedFile("std/reference.ts") },
+    .{ .path = "~lib/regexp", .text = @embedFile("std/regexp.ts") },
+    .{ .path = "~lib/rt", .text = @embedFile("std/rt.ts") },
+    .{ .path = "~lib/rt/common", .text = @embedFile("std/rt/common.ts") },
+    .{ .path = "~lib/rt/itcms", .text = @embedFile("std/rt/itcms.ts") },
+    .{ .path = "~lib/rt/rtrace", .text = @embedFile("std/rt/rtrace.ts") },
+    .{ .path = "~lib/rt/stub", .text = @embedFile("std/rt/stub.ts") },
+    .{ .path = "~lib/rt/tcms", .text = @embedFile("std/rt/tcms.ts") },
+    .{ .path = "~lib/rt/tlsf", .text = @embedFile("std/rt/tlsf.ts") },
+    .{ .path = "~lib/set", .text = @embedFile("std/set.ts") },
+    .{ .path = "~lib/shared/feature", .text = @embedFile("std/shared/feature.ts") },
+    .{ .path = "~lib/shared/runtime", .text = @embedFile("std/shared/runtime.ts") },
+    .{ .path = "~lib/shared/target", .text = @embedFile("std/shared/target.ts") },
+    .{ .path = "~lib/shared/typeinfo", .text = @embedFile("std/shared/typeinfo.ts") },
+    .{ .path = "~lib/staticarray", .text = @embedFile("std/staticarray.ts") },
+    .{ .path = "~lib/string", .text = @embedFile("std/string.ts") },
+    .{ .path = "~lib/symbol", .text = @embedFile("std/symbol.ts") },
+    .{ .path = "~lib/table", .text = @embedFile("std/table.ts") },
+    .{ .path = "~lib/typedarray", .text = @embedFile("std/typedarray.ts") },
+    .{ .path = "~lib/uri", .text = @embedFile("std/uri.ts") },
+    .{ .path = "~lib/util/bytes", .text = @embedFile("std/util/bytes.ts") },
+    .{ .path = "~lib/util/casemap", .text = @embedFile("std/util/casemap.ts") },
+    .{ .path = "~lib/util/error", .text = @embedFile("std/util/error.ts") },
+    .{ .path = "~lib/util/hash", .text = @embedFile("std/util/hash.ts") },
+    .{ .path = "~lib/util/math", .text = @embedFile("std/util/math.ts") },
+    .{ .path = "~lib/util/memory", .text = @embedFile("std/util/memory.ts") },
+    .{ .path = "~lib/util/number", .text = @embedFile("std/util/number.ts") },
+    .{ .path = "~lib/util/sort", .text = @embedFile("std/util/sort.ts") },
+    .{ .path = "~lib/util/string", .text = @embedFile("std/util/string.ts") },
+    .{ .path = "~lib/util/uri", .text = @embedFile("std/util/uri.ts") },
 };
 /// The rest of asc's library.
-const other_library_files = [_][]const u8{
-    "array",          "arraybuffer",   "atomics",         "bindings/asyncify", "bindings/node", "compat",
-    "console",        "crypto",        "dataview",        "date",              "diagnostics",   "error",
-    "function",       "iterator",      "map",             "object",            "performance",   "polyfills",
-    "process",        "reference",     "regexp",          "rt",                "rt/common",     "rt/itcms",
-    "rt/rtrace",      "rt/stub",       "rt/tcms",         "rt/tlsf",           "set",           "shared/feature",
-    "shared/runtime", "shared/target", "shared/typeinfo", "staticarray",       "string",        "symbol",
-    "table",          "typedarray",    "uri",             "util/bytes",        "util/casemap",  "util/error",
-    "util/hash",      "util/number",   "util/sort",       "util/string",       "util/uri",      "vector",
+const other_library_files = [_][]const u8{ "bindings/asyncify", "vector" };
+
+/// Which file has what name that every file may use.
+const exported_by = [_][2][]const u8{
+    .{ "~lib/array", "Array" },
+    .{ "~lib/arraybuffer", "ArrayBuffer ArrayBufferView" },
+    .{ "~lib/compat", "NonNullable ReturnType" },
+    .{ "~lib/console", "console" },
+    .{ "~lib/crypto", "crypto" },
+    .{ "~lib/dataview", "DataView" },
+    .{ "~lib/date", "Date" },
+    .{ "~lib/diagnostics", "ERROR INFO WARNING" },
+    .{ "~lib/error", "Error RangeError SyntaxError TypeError URIError" },
+    .{ "~lib/function", "Function" },
+    .{ "~lib/iterator", "Iterable Iterator" },
+    .{ "~lib/map", "Map" },
+    .{ "~lib/math", "NativeMath NativeMathf JSMath ipow32 ipow64" },
+    .{ "~lib/memory", "__data_end __heap_base __stack_pointer heap memory" },
+    .{ "~lib/atomics", "Atomics" },
+    .{ "~lib/number", "Bool F32 F64 I16 I32 I64 I8 Infinity Isize NaN U16 U32 U64 U8 Usize isFinite isNaN" },
+    .{ "~lib/object", "Object" },
+    .{ "~lib/performance", "performance" },
+    .{ "~lib/polyfills", "bswap" },
+    .{ "~lib/reference", "externref anyref eqref structref arrayref i31ref funcref stringref" },
+    .{ "~lib/process", "process" },
+    .{ "~lib/regexp", "RegExp" },
+    .{ "~lib/rt", "__newArray __newBuffer __rtti_base __typeinfo __visit_globals __visit_members __tostack" },
+    .{ "~lib/rt/stub", "__alloc __realloc __free __reset __new __renew __link __pin __unpin __visit __collect" },
+    .{ "~lib/set", "Set" },
+    .{ "~lib/staticarray", "StaticArray" },
+    .{ "~lib/string", "String TemplateStringsArray parseFloat parseInt string" },
+    .{ "~lib/symbol", "Symbol symbol" },
+    .{ "~lib/table", "table" },
+    .{ "~lib/typedarray", "Float32Array Float64Array Int16Array Int32Array Int64Array Int8Array Uint16Array Uint32Array Uint64Array Uint8Array Uint8ClampedArray" },
+    .{ "~lib/uri", "decodeURI decodeURIComponent encodeURI encodeURIComponent" },
 };
 
 /// What asc sets for a program compiled as here: for a host other than
@@ -798,6 +1385,10 @@ const constants = std.StaticStringMap(struct { Type, i32 }).initComptime(.{
     .{ "ASC_FEATURE_SHARED_EVERYTHING", .{ .bool, 0 } },
 });
 
+pub fn nameOf(n: *const Node) []const u8 {
+    return if (n.data == .constructor) "constructor" else n.data.identifier.text;
+}
+
 fn folderOf(path: []const u8) []const u8 {
     const slash = std.mem.lastIndexOfScalar(u8, path, '/') orelse return ".";
     return if (slash == 0) "." else path[0..slash];
@@ -816,50 +1407,19 @@ fn normalized(a: Allocator, path: []const u8) Error![]const u8 {
     }
     return if (parts.items.len == 0) "." else std.mem.join(a, "/", parts.items);
 }
-/// Names of asc's own library, which Castle has not got yet.
-pub const library = std.StaticStringMap(void).initComptime(names: {
-    @setEvalBranchQuota(1_000_000);
-    var it = std.mem.tokenizeAny(u8,
-        \\ASC_FEATURE_BULK_MEMORY ASC_FEATURE_EXCEPTION_HANDLING
-        \\ASC_FEATURE_EXTENDED_CONST ASC_FEATURE_GC ASC_FEATURE_MEMORY64
-        \\ASC_FEATURE_MULTI_VALUE ASC_FEATURE_MUTABLE_GLOBALS
-        \\ASC_FEATURE_NONTRAPPING_F2I ASC_FEATURE_REFERENCE_TYPES
-        \\ASC_FEATURE_RELAXED_SIMD ASC_FEATURE_SIGN_EXTENSION
-        \\ASC_FEATURE_SIMD ASC_FEATURE_STRINGREF ASC_FEATURE_TAIL_CALLS
-        \\ASC_FEATURE_THREADS ASC_LOW_MEMORY_LIMIT ASC_MEMORY_BASE
-        \\ASC_NO_ASSERT ASC_EXPORT_RUNTIME ASC_OPTIMIZE_LEVEL ASC_RUNTIME
-        \\ASC_SHRINK_LEVEL ASC_TABLE_BASE ASC_TARGET ASC_VERSION_MAJOR
-        \\ASC_VERSION_MINOR ASC_VERSION_PATCH Array ArrayBuffer
-        \\AtomicWaitResult Atomics Boolean DataView Date ERROR Error F32 F64
-        \\Float32Array Float64Array I16 I32 I64 I8 INFO Int16Array
-        \\Int32Array Int64Array Int8Array Isize JSMath Map Math Mathf
-        \\NativeMath NativeMathf NonNullable Number Object RangeError
-        \\ReturnType Set StaticArray String Symbol SyntaxError
-        \\TemplateStringsArray TypeError TypedArray U16 U32 U64 U8 URIError
-        \\Uint16Array Uint32Array Uint64Array Uint8Array Uint8ClampedArray
-        \\Usize WARNING _Float _Integer __data_end __heap_base
-        \\__stack_pointer abort abs add alignof anyref arrayref assert
-        \\atomic bswap call_indirect ceil changetype clz console copysign
-        \\crypto ctz decodeURI decodeURIComponent div encodeURI
-        \\encodeURIComponent eq eqref external externref f32x4 f64x2 final
-        \\floor fmod fmodf funcref global heap i16x8 i31 i31ref i32x4 i64x2
-        \\i8x16 idof indexof inline instantiate isArray isArrayLike
-        \\isBoolean isConstant isDefined isFinite isFloat isFunction
-        \\isInteger isManaged isNaN isNullable isReference isSigned isString
-        \\isVector isVoid lazy lengthof load max memory min mul nameof
-        \\native ne nearest nonnull offsetof operator parseFloat parseInt
-        \\performance popcnt process ref_any ref_array ref_eq ref_extern
-        \\ref_func ref_i31 ref_string ref_stringview_iter
-        \\ref_stringview_wtf16 ref_stringview_wtf8 ref_struct reinterpret
-        \\rem returnof rotl rotr seed select sizeof sqrt store string
-        \\stringref stringview_iter stringview_wtf16 stringview_wtf8
-        \\structref sub symbol table trace trunc unchecked unmanaged
-        \\unreachable unsafe v128 valueof
-    , " \n");
+
+const file_of = std.StaticStringMap([]const u8).initComptime(all: {
+    @setEvalBranchQuota(100_000);
     var n = 0;
-    while (it.next()) |_| n += 1;
-    it.reset();
-    var all: [n]struct { []const u8 } = undefined;
-    for (&all) |*x| x.* = .{it.next().?};
-    break :names all;
+    for (exported_by) |x| {
+        var it = std.mem.tokenizeScalar(u8, x[1], ' ');
+        while (it.next()) |_| n += 1;
+    }
+    var all: [n]struct { []const u8, []const u8 } = undefined;
+    n = 0;
+    for (exported_by) |x| {
+        var it = std.mem.tokenizeScalar(u8, x[1], ' ');
+        while (it.next()) |name| : (n += 1) all[n] = .{ name, x[0] };
+    }
+    break :all all;
 });

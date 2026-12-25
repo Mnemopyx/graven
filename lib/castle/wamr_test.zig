@@ -115,3 +115,36 @@ test "Math, and memory" {
     try expect("export function f(x: i32): i32 { return <i32>(Math.sin(x) * 1e6) + <i32>Math.pow(x, 10); }", &.{2}, 909297 + 1024);
     try expect("const d = memory.data<u8>([1, 2, 3]); export function f(x: i32): i32 { memory.copy(d + 8, d, 3); memory.fill(d + 9, 7, 1); return load<i32>(d + 8); }", &.{0}, 0x30701);
 }
+
+test "classes, and which method answers" {
+    try expect(
+        \\abstract class Shape { constructor(public scale: i32) {} abstract area(): i32; twice(): i32 { return this.area() * 2 * this.scale; } }
+        \\class Square extends Shape { constructor(private side: i32) { super(1); } area(): i32 { return this.side * this.side; } }
+        \\class Bar extends Shape { constructor(public w: i32, public h: i32 = 3) { super(10); } area(): i32 { return this.w * this.h; } }
+        \\export function f(n: i32): i32 { const s: Shape = n > 5 ? new Square(n) : new Bar(n); return s.twice() + (s instanceof Bar ? 1 : 0); }
+    , &.{7}, 98);
+    try expect(
+        \\class List<T> { next: List<T> | null = null; constructor(public value: T) {} }
+        \\export function f(n: i32): i32 { let l = new List<i32>(n); l.next = new List<i32>(n * 2); return l.value + l.next!.value; }
+    , &.{4}, 12);
+    // Null where there should be a value: it traps.
+    try expect(
+        \\class List { next: List | null = null; value: i32 = 1; }
+        \\export function f(n: i32): i32 { return new List().next!.value; }
+    , &.{4}, null);
+}
+
+test "strings, arrays and maps, by asc's library" {
+    try expect(
+        \\export function f(n: i32): i32 { const s = `${n} of ${2.5}`; return s == "12 of 2.5" ? s.length + s.indexOf("of") : -1; }
+    , &.{12}, 12);
+    try expect(
+        \\export function f(n: i32): i32 { const a = [5, 3, 8, n]; a.sort((x, y) => x - y); return a.map<i32>((x) => x * 2).reduce((x, y) => x * 10 + y, 0); }
+    , &.{1}, 2 * 1000 + 6 * 100 + 10 * 10 + 16);
+    try expect(
+        \\const ages = new Map<string, i32>(); ages.set("Ada", 36);
+        \\export function f(n: i32): i32 { ages.set("Alan", n); return ages.get("Ada") + ages.get("Alan") * ages.size; }
+    , &.{41}, 118);
+    // Past its end: it traps.
+    try expect("export function f(i: i32): i32 { return [1, 2, 3][i]; }", &.{3}, null);
+}

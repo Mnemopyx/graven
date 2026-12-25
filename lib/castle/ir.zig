@@ -193,6 +193,8 @@ pub const Expr = union(enum) {
     get_global: u32,
     set_global: struct { global: u32, x: *const Expr },
     call: struct { f: Callee, args: []const *const Expr },
+    /// Of the function with number `f` in the program's table.
+    call_indirect: struct { params: []const Val, result: ?Val, f: *const Expr, args: []const *const Expr },
     drop: *const Expr,
     /// `code`, then the value of `x`.
     seq: struct { code: []const *const Expr, x: *const Expr },
@@ -327,6 +329,8 @@ pub const Program = struct {
     /// Its size at first.
     pages: u32 = 0,
     data: []const Data = &.{},
+    /// What `call_indirect` calls by number, from 1 on.
+    table: []const Callee = &.{},
 
     pub const Name = struct { module: []const u8, name: []const u8 };
     pub const Host = struct { from: Name, params: []const Val, result: ?Val };

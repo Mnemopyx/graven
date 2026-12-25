@@ -56,7 +56,7 @@ pub fn compile(gpa: Allocator, source: []const u8, options: Options) Allocator.E
     var arena: std.heap.ArenaAllocator = .init(gpa);
     errdefer arena.deinit();
     const a = arena.allocator();
-    var p: program.Program = .{ .a = a, .gpa = gpa, .reader = options.reader, .no_assert = options.no_assert };
+    var p: program.Program = .{ .a = a, .gpa = gpa, .reader = options.reader, .no_assert = options.no_assert, .resolver = .{ .a = a } };
     errdefer p.deinit();
     var notes: convert.Notes = .empty;
     var bytes: ?[]const u8 = null;

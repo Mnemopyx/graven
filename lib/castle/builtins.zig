@@ -11,10 +11,12 @@ const as = @import("graven_assemblyscript");
 const ir = @import("ir.zig");
 const fold = @import("fold.zig");
 const convert = @import("convert.zig");
+const objects = @import("objects.zig");
 const Converter = convert.Converter;
 const How = convert.How;
 const Element = @import("program.zig").Element;
 const Type = @import("types.zig").Type;
+const Class = @import("class.zig").Class;
 const Node = as.Node;
 const Range = as.ast.Range;
 const Code = as.diagnostics.Code;
@@ -36,6 +38,12 @@ const Builtin = enum {
     isNullable,
     isManaged,
     isVoid,
+    lengthof,
+    offsetof,
+    nameof,
+    idof,
+    instantiate,
+    call_indirect,
     isDefined,
     isConstant,
     sizeof,
@@ -71,6 +79,10 @@ const Builtin = enum {
     @"unreachable",
     assert,
     unchecked,
+    ERROR,
+    WARNING,
+    INFO,
+    @"inline.always",
     @"memory.size",
     @"memory.grow",
     @"memory.copy",
@@ -78,21 +90,26 @@ const Builtin = enum {
     @"memory.data",
 };
 
-/// Compiles a call of `e`, a function marked `@builtin`.
-pub fn call(c: *Converter, e: *const Element, node: *const Node, want: Type) E {
+/// Compiles a call of `e`, a function marked `@builtin`. `this`: what it
+/// is written as a method of.
+pub fn call(c: *Converter, e: *const Element, this: ?*const Node, node: *const Node, want: Type) E {
     const s = node.data.call;
     const inside = e.parent.?.what == .namespace;
     const name = if (inside) try std.fmt.allocPrint(c.a, "{s}.{s}", .{ e.parent.?.name, e.name }) else e.name;
-    var b: Call = .{ .c = c, .node = node, .args = s.arguments, .want = want, .name = e.name };
+    var b: Call = .{ .c = c, .node = node, .args = s.arguments, .want = want, .name = e.name, .of = e };
+    if (e.class()) |k| {
+        if (std.mem.eql(u8, k.prototype.name, "Function") and std.mem.eql(u8, e.name, "call")) return b.functionCall(k.arguments.?[0], this.?);
+        return c.not(node, "String.raw");
+    }
     if (s.type_arguments) |given| {
         if (e.what.function.node.type_parameters == null) {
-            c.report(.type_is_not_generic, node.range, &.{e.name});
+            c.report(.type_is_not_generic, node.range, &.{try e.internalName(c.a)});
             return c.trap();
         }
         // Each that takes types takes one.
         if (given.len > 1) {
             c.report(.expected_type_arguments_but_got, given[0].range.join(given[given.len - 1].range), &.{ "1", try c.count(given.len) });
-        } else b.type = try c.typeOf(given[0], c.flow.source.scope);
+        } else b.type = try c.typeOf(given[0]);
     }
     if (std.meta.stringToEnum(Builtin, name)) |what| return b.run(what);
     if (!inside) if (Type.named(name)) |t| {
@@ -128,6 +145,7 @@ const Call = struct {
     c: *Converter,
     node: *const Node,
     name: []const u8,
+    of: *const Element,
     /// Between `<` and `>`, or what its name says.
     type: ?Type = null,
     args: []const *Node,
@@ -143,8 +161,8 @@ const Call = struct {
         return given[0].range.join(given[given.len - 1].range);
     }
 
-    fn noType(b: *const Call) bool {
-        if (b.type != null) b.c.report(.type_is_not_generic, b.typesRange(), &.{b.name});
+    fn noType(b: *const Call) Error!bool {
+        if (b.type != null) b.c.report(.type_is_not_generic, b.typesRange(), &.{try b.of.internalName(b.c.a)});
         return b.type != null;
     }
 
@@ -213,13 +231,28 @@ const Call = struct {
         const c = b.c;
         const m = c.m;
         switch (what) {
-            .isBoolean, .isInteger, .isSigned, .isFloat, .isVector, .isReference, .isString, .isArray, .isArrayLike, .isFunction, .isNullable, .isManaged, .isVoid => {
+            .isBoolean, .isInteger, .isSigned, .isFloat, .isVector, .isReference, .isString, .isArray, .isArrayLike, .isFunction, .isNullable, .isManaged, .isVoid, .lengthof, .nameof, .idof => {
                 return b.ofType(what);
+            },
+            .@"inline.always" => {
+                if (try b.noType() or try b.arguments(1, 1)) return c.trap();
+                const flow = c.flow;
+                const before = flow.flags.inlines;
+                flow.flags.inlines = true;
+                defer flow.flags.inlines = before;
+                return c.expression(b.args[0], b.want, .{});
+            },
+            .ERROR, .WARNING, .INFO => {
+                _ = try b.noType();
+                const said = if (b.args.len > 0) b.args[0].range else b.node.range;
+                if (what != .ERROR) return m.e(.{ .block = .{ .label = c.label(), .code = &.{} } });
+                c.report(.user_defined, b.node.range, &.{c.file.tree.?.source[said.start..said.end]});
+                return c.trap();
             },
             .isDefined, .isConstant => {
                 c.type = .bool;
-                if (b.noType() or try b.arguments(1, 1)) return c.trap();
-                if (what == .isDefined) return m.int(@intFromBool(try c.peek(b.args[0], c.flow.source.scope) != null));
+                if (try b.noType() or try b.arguments(1, 1)) return c.trap();
+                if (what == .isDefined) return m.int(@intFromBool(try c.p.resolver.lookup(b.args[0], c.flow, .auto, false) != null));
                 const x = try c.expression(b.args[0], .auto, .{});
                 c.type = .bool;
                 const yes = m.int(@intFromBool(switch (x.*) {
@@ -235,6 +268,34 @@ const Call = struct {
                 const bytes: i32 = (b.type.?.size() + 7) / 8;
                 if (bytes == 0) return b.unfit(b.type.?);
                 return b.size(if (what == .sizeof) bytes else @ctz(bytes));
+            },
+            .offsetof => {
+                c.type = .usize;
+                const untyped = b.typeNeeded();
+                if (try b.arguments(0, 1) or untyped) return c.trap();
+                const k = try c.p.resolver.wrapper(b.type.?) orelse return b.unfit(b.type.?);
+                if (b.args.len == 0) return b.size(@intCast(k.size));
+                if (b.args[0].data != .string) return c.fail(.string_literal_expected, b.args[0].range, &.{});
+                const field = b.args[0].data.string;
+                if (k.field(field)) |x| if (x.offset) |at| return b.size(@intCast(at));
+                return c.fail(.type_has_no_property, b.args[0].range, &.{ try k.self.internalName(c.a), field });
+            },
+            .instantiate => {
+                if (b.typeNeeded()) return c.trap();
+                return objects.instantiate(c, b.type.?, b.args, b.node);
+            },
+            .call_indirect => {
+                if (try b.arguments(1, std.math.maxInt(i32))) return c.trap();
+                const t = b.type orelse b.want;
+                const f = try c.expression(b.args[0], .u32, convert.implicitly);
+                const args = try c.a.alloc(*const Expr, b.args.len - 1);
+                const params = try c.a.alloc(ir.Val, args.len);
+                for (b.args[1..], args, params) |n, *x, *v| {
+                    x.* = try c.expression(n, .auto, .{});
+                    v.* = c.type.val();
+                }
+                c.type = t;
+                return m.e(.{ .call_indirect = .{ .params = params, .result = Converter.valOf(t), .f = f, .args = args } });
             },
             .clz, .ctz, .popcnt => {
                 if (try b.miscounted(1)) return c.trap();
@@ -365,11 +426,8 @@ const Call = struct {
                 const x = try c.expression(b.args[0], .auto, .{});
                 const from = c.type;
                 c.type = t;
-                if (if (from.isInteger() and t.isInteger())
-                    from.size() == t.size() and (t.size() >= 32 or from.isSigned() == t.isSigned())
-                else
-                    from == t) return x;
-                c.report(.type_cannot_be_changed_to_type, b.node.range, &.{ @tagName(from), @tagName(t) });
+                if (from.changeable(t)) return x;
+                c.report(.type_cannot_be_changed_to_type, b.node.range, &.{ from.text(), t.text() });
                 return c.trap();
             },
             .isNaN, .isFinite => {
@@ -380,7 +438,7 @@ const Call = struct {
                 const x = try b.first(.auto, false);
                 const t = c.type;
                 c.type = .bool;
-                if (t == .void or t == .bool) return b.unfit(t);
+                if (t == .void or t == .bool or t.isReference()) return b.unfit(t);
                 if (t.isInteger()) return b.after(x, try m.int(@intFromBool(what == .isFinite)));
                 var held = x;
                 const again = if (x.* == .get) try m.get(x.get) else again: {
@@ -422,13 +480,15 @@ const Call = struct {
                 return m.e(.{ .select = .{ .x = x, .y = y, .c = true_ } });
             },
             .@"unreachable" => {
-                _ = b.noType();
+                _ = try b.noType();
                 _ = try b.arguments(0, 0);
                 return c.trap();
             },
             .assert => {
                 if (try b.miscounted(1 + b.args.len - @min(1, b.args.len)) or try b.arguments(1, 2)) return c.trap();
                 const x = try b.first(.bool, true);
+                const t = c.type;
+                c.type = t.nonNull();
                 if (c.p.no_assert) return x;
                 if (fold.value(x, c.globals.items)) |v| if (switch (v) {
                     .i32 => |i| i != 0,
@@ -437,25 +497,46 @@ const Call = struct {
                     .f64 => |f| f != 0 and f == f,
                     else => false,
                 }) return x;
-                return c.not(b.node.data.call.callee, "assert");
+                var otherwise: ir.Make.List = .empty;
+                try objects.abort(c, if (b.args.len == 2) b.args[1] else null, b.node, &otherwise);
+                if (b.want == .void) {
+                    c.type = .void;
+                    if (t == .void) return c.trap();
+                    return m.when(try b.isZero(t, x), otherwise.items);
+                }
+                c.type = t.nonNull();
+                if (t == .void) return c.trap();
+                const held = try c.flow.temp(t);
+                if (t.isSmall()) try c.flow.setLocal(held, .{ .wrapped = true });
+                const again = try m.get(held);
+                const none = try m.e(.{ .seq = .{ .code = otherwise.items[0 .. otherwise.items.len - 1], .x = otherwise.items[otherwise.items.len - 1] } });
+                const tee = try m.e(.{ .tee = .{ .local = held, .x = x } });
+                if (t.isInteger() and t.val() == .i32 and t != .isize and t != .usize)
+                    return m.e(.{ .pick = .{ .type = .i32, .c = tee, .x = again, .y = none } });
+                return m.e(.{ .pick = .{ .type = t.val(), .c = try b.isZero(t, tee), .x = none, .y = again } });
             },
             .unchecked => {
-                if (b.noType() or try b.arguments(1, 1)) return c.trap();
-                return c.expression(b.args[0], b.want, .{});
+                if (try b.noType() or try b.arguments(1, 1)) return c.trap();
+                const flags = &c.flow.flags;
+                const already = flags.unchecked;
+                flags.unchecked = true;
+                const x = try c.expression(b.args[0], b.want, .{});
+                if (!already) flags.unchecked = false;
+                return x;
             },
             .@"memory.size" => {
                 c.type = .i32;
-                if (b.noType() or try b.arguments(0, 0)) return c.trap();
+                if (try b.noType() or try b.arguments(0, 0)) return c.trap();
                 return m.e(.pages);
             },
             .@"memory.grow" => {
                 c.type = .i32;
-                if (b.noType() or try b.arguments(1, 1)) return c.trap();
+                if (try b.noType() or try b.arguments(1, 1)) return c.trap();
                 return m.e(.{ .grow = try c.expression(b.args[0], .i32, convert.implicitly) });
             },
             .@"memory.copy", .@"memory.fill" => {
                 c.type = .void;
-                if (b.noType() or try b.arguments(3, 3)) return c.trap();
+                if (try b.noType() or try b.arguments(3, 3)) return c.trap();
                 const at = try c.expression(b.args[0], .usize, convert.implicitly);
                 const x = try c.expression(b.args[1], if (what == .@"memory.copy") .usize else .u8, convert.implicitly);
                 const n = try c.expression(b.args[2], .usize, convert.implicitly);
@@ -464,6 +545,35 @@ const Call = struct {
             },
             .@"memory.data" => return b.data(),
         }
+    }
+
+    fn isZero(b: *const Call, t: Type, x: *const Expr) E {
+        const m = b.c.m;
+        return switch (t.val()) {
+            .i32 => m.un(.i32_eqz, x),
+            .i64 => m.un(.i64_eqz, x),
+            .f32 => m.bin(.f32_eq, x, try m.e(.{ .f32 = 0 })),
+            .f64 => m.bin(.f64_eq, x, try m.num(0)),
+        };
+    }
+
+    /// `f.call(this, …)`, `f` of type `t`.
+    fn functionCall(b: *const Call, t: Type, f: *const Node) E {
+        const c = b.c;
+        const s = t.signature().?;
+        if (try b.noType() or try b.arguments(1 + s.required, 1 + s.params.len)) {
+            c.type = s.result;
+            return c.trap();
+        }
+        const x = try c.expression(f, t, convert.implicitly);
+        const first_ = b.args[0];
+        const this = if (s.this) |u|
+            try c.expression(first_, u, convert.implicitly)
+        else if (first_.data != .null)
+            return c.fail(.this_cannot_be_referenced_in_current_location, first_.range, &.{})
+        else
+            null;
+        return c.callIndirect(s, x, b.args[1..], b.node, this, b.want == .void);
     }
 
     /// Whether it has not `n` arguments.
@@ -502,20 +612,50 @@ const Call = struct {
                 break :none null;
             },
         };
-        c.type = .bool;
+        const r = &c.p.resolver;
+        c.type = switch (what) {
+            .lengthof => .i32,
+            .idof => .u32,
+            .nameof => try r.string(),
+            else => .bool,
+        };
         const known = t orelse return c.trap();
-        const yes = try c.m.int(@intFromBool(switch (what) {
-            .isBoolean => known == .bool,
-            .isInteger => known.isInteger(),
-            .isSigned => known.isInteger() and known.isSigned(),
-            .isFloat => known.isFloat(),
-            .isVoid => known == .void,
-            else => false,
-        }));
+        const class = known.class();
+        const yes = switch (what) {
+            .lengthof => try c.m.int(@intCast((known.signature() orelse
+                return c.fail(.type_has_no_call_signatures, b.node.range, &.{known.text()})).params.len)),
+            .idof => try c.m.int(@intCast(if (known.signature()) |f| f.id else id: {
+                const k = try r.wrapper(known);
+                if (k == null or k.?.unmanaged()) return b.unfit(known);
+                break :id k.?.id;
+            })),
+            .nameof => try objects.staticString(c, if (class) |k| k.self.name else if (known.isReference()) "Function" else known.text()),
+            else => try c.m.int(@intFromBool(switch (what) {
+                .isBoolean => known == .bool,
+                .isInteger => known.isInteger(),
+                .isSigned => known.isInteger() and known.isSigned(),
+                .isFloat => known.isFloat(),
+                .isVoid => known == .void,
+                .isReference => known.isReference(),
+                .isNullable => known.isNullable(),
+                .isManaged => known.isManaged(),
+                .isFunction => known.signature() != null,
+                .isString => if (class) |k| k.assignable(try r.library("String", null)) else false,
+                .isArray => if (class) |k| k.madeOf(try c.p.classNamed("Array")) else false,
+                .isArrayLike => if (class) |k| arrayLike(k) else false,
+                else => false,
+            })),
+        };
         const y = x orelse return yes;
         // One without a value is worked out as it is.
         if (known == .void) return c.m.e(.{ .seq = .{ .code = try c.m.list(&.{y}), .x = yes } });
         return b.after(y, yes);
+    }
+
+    fn arrayLike(k: *const Class) bool {
+        const length = k.self.member("length") orelse return false;
+        return length.what == .property and length.what.property.getter != null and
+            (k.operator(.@"[]", false) != null or k.operator(.@"{}", false) != null);
     }
 
     /// A size as the integer wanted, else a usize.
@@ -631,7 +771,7 @@ const Call = struct {
         var natural: u32 = 16;
         if (b.type) |t| {
             defer c.type = .usize;
-            if (t == .void) return b.c.fail(.operation_cannot_be_applied_to_type, b.typesRange(), &.{ "memory.data", "void" });
+            if (t == .void or t.isReference()) return b.c.fail(.operation_cannot_be_applied_to_type, b.typesRange(), &.{ "memory.data", t.text() });
             if (node.data != .array) return c.fail(.array_literal_expected, node.range, &.{});
             const elements = node.data.array.elements;
             natural = (t.size() + 7) / 8;
@@ -642,14 +782,7 @@ const Call = struct {
                     all = false;
                     continue;
                 };
-                const to = bytes[i * natural ..][0..natural];
-                switch (x) {
-                    .i32 => |v| @memcpy(to, std.mem.asBytes(&std.mem.nativeToLittle(i32, v))[0..natural]),
-                    .i64 => |v| std.mem.writeInt(i64, to[0..8], v, .little),
-                    .f32 => |v| std.mem.writeInt(u32, to[0..4], @bitCast(v), .little),
-                    .f64 => |v| std.mem.writeInt(u64, to[0..8], @bitCast(v), .little),
-                    else => unreachable,
-                }
+                objects.putConstant(bytes[i * natural ..][0..natural], x);
             }
             if (!all) return c.fail(.expression_must_be_a_compile_time_constant, node.range, &.{});
         } else {

@@ -8,9 +8,12 @@
 |---|---|
 | `compile.zig` | `compile`: parse, convert, write |
 | `program.zig` | the files, by way of the `Reader` that `options` names, and what each declares, imports and exports |
-| `std/` | the part of asc's own library that is used, unchanged ([NOTICE](std/NOTICE.md)) |
+| `resolve.zig` | asc's resolver: what a name or an expression stands for, and of what type; classes and functions made for given type arguments |
+| `class.zig` | a class made so: its fields' places, methods, operators, what it extends and implements |
+| `std/` | asc's own library, unchanged ([NOTICE](std/NOTICE.md)) |
 | `builtins.zig` | what asc's compiler does itself: `clz`, `load`, `memory.fill` … |
 | `convert.zig` | the parser's tree to the Wasm-shaped one, in one pass, asc's functions one for one: types, names, asc's rules and problems |
+| `objects.zig` | classes, strings and arrays as they lie in memory: constructors, literals, templates, functions as values, which method answers |
 | `types.zig` | the types, and which goes where |
 | `flow.zig` | what is known at a place in a function: does it go on, what is assigned, what may have bits above a small type |
 | `fold.zig` | values known when compiling |
@@ -18,7 +21,14 @@
 
 ## So far
 
-Functions on numbers: parameters (with initializers, left out by callers in the module or outside), locals, module variables, arithmetic, comparisons, logic, casts, `if`, loops, `switch`, type aliases. As with asc, a function nothing exports or calls is not looked at.
+The language as asc has it, but for what is listed below. As with asc, a function nothing exports or calls is not looked at.
+
+- **Classes:** fields, constructors, accessors, `static`, operators, inheritance, `abstract`, interfaces, `instanceof`, casts, `@unmanaged`, object literals.
+- **Generics:** functions, classes, type aliases, with their arguments given or found from the call.
+- **Enums**, with their names as strings.
+- **Functions as values**, without closures (asc has none).
+- **asc's library:** `String`, templates, `Array`, `StaticArray`, `Map`, `Set`, typed arrays, `ArrayBuffer`, `DataView`, `Date`, `console`, `Error`, `process` and the rest. It is asc's own code, compiled where a program uses it.
+- **`throw` and `assert`** stop the program by way of `env.abort(message, file, line, column)`, as with asc.
 
 - **Several files:** `import` and `export` in all their forms, one module made of them. The host hands over their text (`Reader`); paths are looked up as asc does.
 - **Namespaces**, and `@inline`, `@lazy`, `@global`.
@@ -26,7 +36,11 @@ Functions on numbers: parameters (with initializers, left out by callers in the 
 - **`Math`, `Mathf`, `**`, and `%` of floats:** asc's own code, compiled from its library where a program uses it, so the results are asc's to the last bit. `Math.random` asks the host for a seed (`env.seed`), and `JSMath` is the host's.
 - **Built-in functions on numbers and memory:** `sizeof`, `isInteger`, `clz`, `select`, `reinterpret`, `load`, `store`, `memory.size`, `grow`, `copy`, `fill`, `data` and the like, and `i32.load8_u` and the like.
 
-Everything else is a "Not implemented" problem at its place: classes, enums, strings, arrays, generics, function values, the rest of asc's library, and `assert` with something to say (`no_assert` leaves assertions out). asc's warnings are not given.
+Objects are where asc puts them, headers, type numbers and all, so what reads a module's memory (asc's loader, `__rtti_base`) can read these.
+
+**Memory is not freed yet:** of asc's runtimes there is the simplest (`--runtime stub`), which only ever takes more. Its collector is next.
+
+"Not implemented" at its place: SIMD (`v128`), threads (`atomic`), references of the host's (`externref`). asc's warnings are not given.
 
 ## The same as asc, mistakes included
 
@@ -41,8 +55,8 @@ asc is the one main AssemblyScript compiler, so what it does is what is right: C
 
 ## Checked against asc
 
-`zig build castle-asc -- <a built assemblyscript package> [programs] [seed]` compiles the same programs with both, and compares problems (number, place, text) and what every exported function returns for many arguments. It gives both modules the same host and compares what they call there, and what they leave in memory. 2026-12-25, asc 0.28.21: the 533 cases of `bench/castle-asc/cases.txt`, every function of `Math` and `Mathf` over thousands of values, and 2,000 random programs, some in two files, agree. What still differs:
+`zig build castle-asc -- <a built assemblyscript package> [programs] [seed]` compiles the same programs with both, and compares problems (number, place, text), what every exported function returns for many arguments, what the modules call of the same host, and the whole of their memory. With asc 0.28.21 (2026-12-25) these agree: the 623 cases of `bench/castle-asc/cases.txt`, every function of `Math` and `Mathf` over thousands of values, random programs, and the programs asc itself is tested with (its repository's `tests/compiler`, but those that want other options, and four that never end or name what Castle lacks). What still differs:
 
 - Where asc makes a module and then refuses it itself ("validate error": a `switch` as above with statements before it), Castle gives a module.
-- Problems name things as the source does (asc: by file and function, `m/f~x`; and so a mistake in a function inlined twice is told twice).
+- A mistake in a function inlined twice is told once (asc: twice).
 - A type used as a value is one problem; asc gives two.

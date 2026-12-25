@@ -46,6 +46,9 @@ const Writer = struct {
     imports: usize,
     /// The numbers of the program's globals.
     globals: []const u32 = &.{},
+    types: ?*Types = null,
+    /// Whether functions are called by number.
+    indirect: bool = false,
     /// The labels around the code being written, outermost first (null: an
     /// `if`, which counts as one).
     labels: std.ArrayList(?ir.Label) = .empty,
@@ -179,6 +182,13 @@ const Writer = struct {
                     .host => |f| f,
                 });
             },
+            .call_indirect => |c| {
+                w.indirect = true;
+                for (c.args) |x| try w.expr(x);
+                try w.expr(c.f);
+                try w.index(0x11, try typeIndex(w.types.?, w.a, c.params, c.result));
+                try w.byte(0);
+            },
             .drop => |x| {
                 try w.expr(x);
                 try w.byte(0x1a);
@@ -276,6 +286,8 @@ fn section(o: *Out, a: Allocator, id: u8, body: []const u8) Allocator.Error!void
     try bytes(o, a, body);
 }
 
+const Types = std.StringArrayHashMapUnmanaged(void);
+
 const header = [_]u8{ 0, 'a', 's', 'm', 1, 0, 0, 0 };
 
 fn funcType(o: *Out, a: Allocator, params: []const ir.Val, result: ?ir.Val) Allocator.Error!void {
@@ -291,16 +303,14 @@ pub fn programBytes(a: Allocator, p: ir.Program) Allocator.Error![]const u8 {
     try o.appendSlice(a, &header);
     var s: Out = .empty;
     // Each function's type once.
-    var types: std.StringArrayHashMapUnmanaged(void) = .empty;
+    var types: Types = .empty;
     const imported = try a.alloc(usize, p.imports.len);
     for (p.imports, imported) |f, *t| t.* = try typeIndex(&types, a, f.params, f.result);
     const defined = try a.alloc(usize, p.functions.len);
     for (p.functions, defined) |f, *t| t.* = try typeIndex(&types, a, f.params, f.result);
-    if (types.count() > 0) {
-        try uint(&s, a, types.count());
-        for (types.keys()) |t| try s.appendSlice(a, t);
-        try section(&o, a, 1, s.items);
-    }
+    // Calls by number may be of types no function has.
+    const codes = try a.alloc([]const u8, p.functions.len);
+    var indirect = p.table.len > 0;
     // The host's globals are numbered before the module's own.
     const globals = try a.alloc(u32, p.globals.len);
     var hosts: u32 = 0;
@@ -313,6 +323,18 @@ pub fn programBytes(a: Allocator, p: ir.Program) Allocator.Error![]const u8 {
         n.* = next;
         next += 1;
     };
+    for (p.functions, codes) |f, *to| {
+        var b: Out = .empty;
+        var w: Writer = .{ .o = &b, .a = a, .imports = p.imports.len, .globals = globals, .types = &types };
+        try w.body(f.locals, f.result, f.code);
+        indirect = indirect or w.indirect;
+        to.* = b.items;
+    }
+    if (types.count() > 0) {
+        try uint(&s, a, types.count());
+        for (types.keys()) |t| try s.appendSlice(a, t);
+        try section(&o, a, 1, s.items);
+    }
     if (p.imports.len + hosts > 0) {
         s = .empty;
         try uint(&s, a, p.imports.len + hosts);
@@ -334,6 +356,13 @@ pub fn programBytes(a: Allocator, p: ir.Program) Allocator.Error![]const u8 {
         try uint(&s, a, p.functions.len);
         for (defined) |t| try uint(&s, a, t);
         try section(&o, a, 3, s.items);
+    }
+    if (indirect) {
+        s = .empty;
+        try s.appendSlice(a, &.{ 1, 0x70, 1 });
+        try uint(&s, a, p.table.len + 1);
+        try uint(&s, a, p.table.len + 1);
+        try section(&o, a, 4, s.items);
     }
     s = .empty;
     try s.appendSlice(a, &.{ 1, 0 });
@@ -369,15 +398,22 @@ pub fn programBytes(a: Allocator, p: ir.Program) Allocator.Error![]const u8 {
         try uint(&s, a, p.imports.len + f);
         try section(&o, a, 8, s.items);
     }
+    if (p.table.len > 0) {
+        s = .empty;
+        // 0 is none.
+        try s.appendSlice(a, &.{ 1, 0, 0x41, 1, 0x0b });
+        try uint(&s, a, p.table.len);
+        for (p.table) |f| try uint(&s, a, switch (f) {
+            .func => |i| p.imports.len + i,
+            .host => |i| i,
+            .import => unreachable,
+        });
+        try section(&o, a, 9, s.items);
+    }
     if (p.functions.len > 0) {
         s = .empty;
         try uint(&s, a, p.functions.len);
-        for (p.functions) |f| {
-            var b: Out = .empty;
-            var w: Writer = .{ .o = &b, .a = a, .imports = p.imports.len, .globals = globals };
-            try w.body(f.locals, f.result, f.code);
-            try bytes(&s, a, b.items);
-        }
+        for (codes) |x| try bytes(&s, a, x);
         try section(&o, a, 10, s.items);
     }
     if (p.data.len > 0) {
@@ -394,7 +430,7 @@ pub fn programBytes(a: Allocator, p: ir.Program) Allocator.Error![]const u8 {
     return o.items;
 }
 
-fn typeIndex(types: *std.StringArrayHashMapUnmanaged(void), a: Allocator, params: []const ir.Val, result: ?ir.Val) Allocator.Error!usize {
+fn typeIndex(types: *Types, a: Allocator, params: []const ir.Val, result: ?ir.Val) Allocator.Error!usize {
     var written: Out = .empty;
     try funcType(&written, a, params, result);
     return (try types.getOrPut(a, written.items)).index;

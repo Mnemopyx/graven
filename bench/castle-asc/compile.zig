@@ -31,7 +31,7 @@ pub fn main(init: std.process.Init) !void {
         var c = try castle.compile(gpa, source, .{
             .name = "m",
             .reader = .{ .context = &folder, .read = Folder.read },
-            .no_assert = true,
+            .no_assert = !std.mem.startsWith(u8, source, "// asserts"),
         });
         defer c.deinit();
         var out: std.Io.Writer.Allocating = .init(gpa);

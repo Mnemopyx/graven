@@ -4,11 +4,13 @@
 //
 //   zig build castle-asc -- <a built assemblyscript package> [programs] [seed]
 //
-// The cases of cases.txt, all of Math, then so many random programs (100).
-// `// file: b.ts` begins another file of a program. About 25 programs a
-// second on each processor.
+// The cases of cases.txt, all of Math, asc's own tests where the package has
+// them (its repository, built), then so many random programs (100). `// file:
+// b.ts` begins another file of a program, `// asserts` one whose `assert`s
+// are kept. About 25 programs a second on each processor.
 
 import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -40,10 +42,12 @@ if (share === undefined) {
 const known = [
   /return i32; }$/, // a type for a value: one problem, asc two
   /i32<f32>/, // the type's name inside asc
+  /bar: externref = null/, // Castle has no references of the host's
 ];
 
 const cases = fs.readFileSync(new URL("cases.txt", import.meta.url), "utf8").trimEnd().split("\n---\n").map((source) => ({ source, hand: true }));
 cases.push(...["Math", "Mathf"].map((name) => ({ source: everyFunction(name), dense: true })));
+cases.push(...theirTests());
 for (let i = 0; i < +count; i++) {
   // Of ten: seven correct, one all but, two with many mistakes.
   const how = i % 10 < 7 ? {} : i % 10 < 8 ? { loose: 1 } : i % 10 < 9 ? { loose: 30 } : { wrong: 5 };
@@ -58,10 +62,16 @@ process.exit = () => {
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "castle-asc-"));
 const mine = cases.map((c, i) => ({ ...c, i })).filter((c) => c.i % workers == +share);
 for (const c of mine) {
+  c.file = path.join(dir, `${c.i}.ts`);
+  if (c.folder) {
+    c.files = new Proxy({}, { get: (_, name) => (name == "m.ts" ? c.source : text(path.join(c.folder, name))) });
+    fs.writeFileSync(c.file, c.source);
+    fs.symlinkSync(c.folder, path.join(dir, String(c.i)));
+    continue;
+  }
   const [first, ...others] = c.source.split(/^\/\/ file: (.*)\n/m);
   c.files = { "m.ts": first };
   for (let i = 0; i < others.length; i += 2) c.files[others[i]] = others[i + 1];
-  c.file = path.join(dir, `${c.i}.ts`);
   fs.writeFileSync(c.file, first);
   for (const [name, text] of Object.entries(c.files).slice(1)) {
     const whole = path.join(dir, String(c.i), name);
@@ -76,16 +86,40 @@ for (const c of mine) {
   const why = await difference(c);
   if (why === "unsupported") {
     unsupported++;
-    if (process.env.UNSUPPORTED) console.log(`--- not implemented: case ${c.i}\n${c.hand ? c.source : c.file}`);
+    if (process.env.UNSUPPORTED) console.log(`--- not implemented: ${c.name ?? `case ${c.i}\n${c.hand ? c.source : c.file}`}`);
   }
   else if (why === null) same++;
   else {
     bad++;
-    console.log(`--- ${c.hand ? `case ${c.i}\n${c.source}` : `random program ${c.i} (${c.file})`}\n${why}`);
+    console.log(`--- ${c.name ?? (c.hand ? `case ${c.i}\n${c.source}` : `random program ${c.i} (${c.file})`)}\n${why}`);
   }
 }
 console.log(`${same} ${bad} ${unsupported}`);
 if (!bad) fs.rmSync(dir, { recursive: true });
+
+function text(file) {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+/** The programs asc itself is tested with, but those that want other options. */
+function theirTests() {
+  const root = path.resolve(asc, "tests/compiler");
+  if (!fs.existsSync(root)) return [];
+  const not = [
+    /node_modules|bindings|\.d\.ts$/,
+    /^(loop-flow|possibly-null|recursive|issues\/2825)\.ts$/, // called, these never end
+    /^packages\.ts$/, // reads node_modules
+    /^issues\/2202\.ts$/, // names v128 on its own
+  ];
+  return fs.readdirSync(root, { recursive: true })
+    .filter((name) => name.endsWith(".ts") && !not.some((n) => n.test(name)) && !JSON.parse(text(path.join(root, name.replace(/ts$/, "json"))) ?? "{}").asc_flags?.length)
+    .sort()
+    .map((name) => ({ name, source: `// asserts\n${text(path.join(root, name))}`, folder: path.dirname(path.join(root, name)), hand: true }));
+}
 
 async function difference({ source, files, file, hand, dense }) {
   const problems = [];
@@ -93,7 +127,7 @@ async function difference({ source, files, file, hand, dense }) {
   const quiet = { write() {} };
   const said = console.error;
   console.error = () => {};
-  const { error } = await compiler.main(["m.ts", "-o", "m.wasm", "--runtime", "stub", "--noAssert"], {
+  const { error } = await compiler.main(["m.ts", "-o", "m.wasm", "--runtime", "stub", ...(source.startsWith("// asserts") ? [] : ["--noAssert"])], {
     stdout: quiet,
     stderr: quiet,
     readFile: (name) => files[name] ?? null,
@@ -107,9 +141,8 @@ async function difference({ source, files, file, hand, dense }) {
   // asc crashed, some of its problems may be missing; or it made a module
   // that Binaryen refused.
   if (/assertion|validate error/i.test(String(error))) return "unsupported";
-  // asc names things by their file and function, so in a function inlined
-  // twice one problem is two.
-  const plain = [...new Set(problems.map((p) => (/ (?:6054|2305) /.test(p) ? p : p.replace(/'~?\w+\/(?:[\w@]+[~/.])*(\w+)'/g, "'$1'"))))];
+  // In a function inlined twice one problem is two.
+  const plain = [...new Set(problems)];
   if (ours.some((p) => p.includes("Not implemented")) && !plain.some((p) => p.includes("Not implemented"))) return "unsupported";
   const at = plain.findIndex((p, i) => p != ours[i]);
   if (at >= 0 || ours.length > plain.length) {
@@ -222,7 +255,7 @@ function run(bytes, { small, dense }) {
     (host[x.module] ??= {})[x.name] = x.kind == "global"
       ? new WebAssembly.Global({ value: { 0x7f: "i32", 0x7e: "i64", 0x7d: "f32", 0x7c: "f64" }[x.type], mutable: !!x.mutable }, number(x.type, of))
       : (...args) => {
-          calls.push(`${x.module}.${x.name}(${args.map(text)})`);
+          if (calls.length < 2000) calls.push(`${x.module}.${x.name}(${args.map(text)})`);
           return x.type.result && number(x.type.result, (of + 17 * calls.length) % 300);
         };
   }
@@ -235,7 +268,11 @@ function run(bytes, { small, dense }) {
     return [wanted, told(), `start: ${x.message}`];
   }
   const names = Object.keys(e).filter((k) => k != "memory").sort();
-  const memory = () => `${e.memory.buffer.byteLength} ${Buffer.from(e.memory.buffer, 0, Math.min(65536, e.memory.buffer.byteLength)).toString("base64").replace(/A{9,}/g, "~")}`;
+  const memory = () => {
+    const all = Buffer.from(e.memory.buffer);
+    const part = all.subarray(0, 1 << 20).toString("base64").replace(/A{9,}/g, "~");
+    return `${all.length} ${part} ${createHash("sha256").update(all).digest("hex")}`;
+  };
   const globals = () => names.filter((k) => e[k] instanceof WebAssembly.Global).map((k) => `${k}=${text(e[k].value)}`).join();
   const out = [wanted, told(), `exports ${names}`, globals(), memory()];
   for (const name of names) {

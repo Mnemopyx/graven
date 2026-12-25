@@ -1185,3 +1185,184 @@ export function f(x: i32): f32 { return changetype<f32>(x); } export function g(
 export function f(x: f64): void { changetype(x); changetype<f64>(x); changetype<bool>(x); }
 ---
 export function f(x: i32): i32 { store<i32>(64, x); store<i32>(72, 7); store<i32>(80, x); return memory.compare(64, 72, 8) + memory.compare(64, 80, 8); }
+---
+enum E { A, B = 5, C } export function f(x: i32): i32 { return x == E.C ? E.A : E.B; }
+---
+export enum E { A, B = 5, C } export const enum G { X = 1 << 3, Y } export function f(x: i32): i32 { return G.Y + x; }
+---
+function g(): i32 { return 7; } export enum E { A = g(), B = 3 } export function f(x: i32): i32 { return E.A * x + E.B; }
+---
+function g(): i32 { return 7; } enum E { A = g(), B } export function f(x: i32): i32 { return E.B; }
+---
+function g(): i32 { return 7; } const enum E { A = g(), B } export function f(x: i32): i32 { return E.B; }
+---
+enum E { A = B, B = 2 } export function f(x: i32): i32 { return E.A; }
+---
+enum E { A = 1, B = A | 4, C = E.B + 1 } export function f(x: E): E { let e: E = E.C; if (x == E.A) e = E.B; return e; }
+---
+enum E { A } export function f(x: i32): i32 { E.A = 3; return E.D; }
+---
+function max2<T>(a: T, b: T): T { return a > b ? a : b; } export function f(a: i32, b: i32): i32 { return max2(a, b) + max2<i32>(3, a); } export function g(a: f64, b: f64): f64 { return max2<f64>(a, b); }
+---
+function id<T>(a: T): T { if (isInteger<T>()) return <T>(a + 1); return a; } export function f(a: u8): u8 { return id<u8>(a); } export function g(a: f32): f32 { return id(a); }
+---
+function two<T, U = T>(a: T, b: U): i32 { return sizeof<T>() * 10 + sizeof<U>(); } export function f(a: i32): i32 { return two(a, 3.5) + two<i64>(1, 2) + two<u8, u16>(1, 2); }
+---
+type N = i32; type P<T> = T; export function f(a: N): P<N> { type M = i64; let x: M = a; return <N>(x * 3); }
+---
+function g<T>(a: T): T { return a; } export function f(a: i32): i32 { return g<i32, i32>(a) + g(); }
+---
+function g<T>(a: i32): T { return <T>a; } export function f(a: i32): i32 { return g(a); }
+---
+function g<T extends i32>(a: T): T { return a; } export function f(a: i32): i64 { return g<i64>(a); }
+---
+export function f(a: i32): i32 { enum Q { A } return a; }
+---
+export function f(x: i32): i32 { return bswap(x) + bswap<u16>(<u16>x); }
+---
+namespace N { export enum E { A = 3 } export type T = i64; } export function f(a: i32): N.T { return a + N.E.A; }
+---
+function g<T>(n: i32): i32 { if (n <= 0) return sizeof<T>(); return g<T>(n - 1); } export function f(a: i32): i32 { return g<i64>(a & 7); }
+---
+class P { x: i32; y: i32 = 3; constructor(a: i32) { this.x = a; } } export function f(a: i32): i32 { let p = new P(a); p.y += 4; return p.x * p.y; }
+---
+class P { x: i32 = 1; y: f64 = 2.5; z: u8; } export function f(a: i32): f64 { const p = new P(); p.z = <u8>a; return p.x + p.y + p.z; }
+---
+class A { constructor(public v: i32, private w: i32 = 7) {} sum(): i32 { return this.v + this.w; } } export function f(a: i32): i32 { return new A(a).sum() + new A(a, 2).sum(); }
+---
+class A { a: i32 = 1; m(): i32 { return this.a; } } class B extends A { b: i32 = 2; m(): i32 { return this.b * 10 + super.m(); } } export function f(x: i32): i32 { let o: A = x > 0 ? new B() : new A(); return o.m(); }
+---
+class A { constructor(public a: i32) {} } class B extends A { constructor(q: i32) { super(q + 1); this.b = q; } b: i32; } export function f(x: i32): i32 { let b = new B(x); return b.a * 100 + b.b; }
+---
+class A { private _v: i32 = 0; get v(): i32 { return this._v; } set v(x: i32) { this._v = x * 2; } static k: i32 = 9; static s(x: i32): i32 { return x + A.k; } } export function f(x: i32): i32 { let a = new A(); a.v = x; a.v += 1; a.v++; A.k -= 2; return a.v + A.s(x); }
+---
+class V { constructor(public x: f64, public y: f64) {} @operator("+") add(o: V): V { return new V(this.x + o.x, this.y + o.y); } @operator("==") eq(o: V): bool { return this.x == o.x && this.y == o.y; } @operator.prefix("-") neg(): V { return new V(-this.x, -this.y); } } export function f(a: f64): f64 { let v = new V(a, 1) + new V(2, 3); if (v == new V(a + 2, 4)) return (-v).x; return 0; }
+---
+class A {} class B extends A {} class C extends A {} export function f(x: i32): i32 { let a: A = x == 1 ? new B() : x == 2 ? new C() : new A(); return (a instanceof B ? 1 : 0) + (a instanceof C ? 10 : 0) + (a instanceof A ? 100 : 0); }
+---
+class N { next: N | null = null; constructor(public v: i32) {} } export function f(n: i32): i32 { let h: N | null = null; for (let i = 0; i < (n & 15); ++i) { let k = new N(i); k.next = h; h = k; } let s = 0; while (h) { s = s * 3 + h.v; h = h.next; } return s; }
+---
+class N { next: N | null = null; v: i32 = 3; } export function f(n: i32): i32 { let a = new N(); return a.next.v; }
+---
+class N { next: N | null = null; v: i32 = 3; } export function f(n: i32): i32 { let a = new N(); return a.next!.v; }
+---
+class Box<T> { constructor(public v: T) {} get(): T { return this.v; } map<U>(f: (x: T) => U): Box<U> { return new Box<U>(f(this.v)); } } export function f(a: i32): f64 { return new Box<i32>(a).map<f64>(x => <f64>x * 1.5).get(); }
+---
+interface S { area(): f64; name: i32; } class Sq implements S { name: i32 = 4; constructor(public s: f64) {} area(): f64 { return this.s * this.s; } } class Ci implements S { name: i32 = 0; constructor(public r: f64) {} area(): f64 { return 3 * this.r * this.r; } } export function f(a: i32): f64 { let s: S = a > 3 ? new Sq(a) : new Ci(a); return s.area() + s.name; }
+---
+abstract class A { abstract g(): i32; h(): i32 { return this.g() + 1; } } class B extends A { g(): i32 { return 5; } } class C extends A { g(): i32 { return 6; } } export function f(a: i32): i32 { let q: A = a > 0 ? new B() : new C(); return q.h(); } export function g(): i32 { return new A().h(); }
+---
+class A { x: i32; y: i32 = 5; } export function f(a: i32): i32 { let q: A = { x: a, y: 3 }; let r: A = { x: 2 }; return q.x * q.y + r.y; }
+---
+@unmanaged class P { x: i32; y: i8; z: f64; } export function f(a: i32): f64 { let p = changetype<P>(memory.data(24)); p.x = a; p.y = 3; p.z = 1.5; return p.x + p.y + p.z + offsetof<P>() + offsetof<P>("z"); }
+---
+class A { x: i32; } export function f(a: i32): i32 { let p: A; return p.x; }
+---
+class A { x: A; } export function f(a: i32): i32 { return new A().x === null ? 1 : 0; }
+---
+class A { readonly x: i32 = 1; private z: i32 = 2; protected w: i32 = 3; } export function f(a: i32): i32 { let p = new A(); p.x = 3; return p.z + p.w; }
+---
+class A { m(x: i32): i32 { return x; } } class B extends A { m(x: f64): i32 { return 1; } } export function f(a: i32): i32 { return new B().m(1); }
+---
+class A { static i: A = new A(3); constructor(public v: i32) {} } export function f(a: i32): i32 { return A.i.v + a; }
+---
+final class A {} export function f(): i32 { return 0; }
+---
+@final class A { v: i32 = 1; } class B extends A {} export function f(): i32 { return new B().v; }
+---
+class A { f: (x: i32) => i32 = (x: i32): i32 => x + 1; } export function f(a: i32): i32 { let q = new A(); return q.f(a); }
+---
+class A { @operator("[]") g(i: i32): i32 { return i * 2; } @operator("[]=") s(i: i32, v: i32): void { this.k = i + v; } k: i32 = 0; } export function f(a: i32): i32 { let q = new A(); q[3] = a; q[1] += 4; return q[a] + q.k; }
+---
+export class A { constructor(public v: i32) {} dbl(): i32 { return this.v * 2; } static z: i32 = 3; get h(): i32 { return 1; } } export function f(a: i32): i32 { return new A(a).dbl(); }
+---
+class A { v: i32 = 1; } class B extends A { w: i32 = 2; } export function f(a: i32): i32 { let x: A = a ? new B() : new A(); return (<B>x).w; }
+---
+class A { v: i32 = 1; } class B extends A { w: i32 = 2; } export function f(a: i32): i32 { let x: A = a ? new B() : new A(); if (x instanceof B) return x.w; let y = x as B; return y.w; }
+---
+function mk(f: (a: i32, b: i32) => i32, x: i32): i32 { return f(x, 2); } function add(a: i32, b: i32): i32 { return a + b; } export function f(a: i32): i32 { return mk(add, a) + mk((p, q) => p * q, a) + mk(function (p: i32, q: i32): i32 { return p - q; }, a); }
+---
+let t = 3; function ap(f: () => void): void { f(); } export function f(a: i32): i32 { ap(() => { t += 2; }); ap(() => { a; }); return t; }
+---
+class A { x: i32; constructor() { this.g(); this.x = 1; } g(): void {} } class B { x: A; constructor() {} } export function f(a: i32): i32 { return new A().x + (new B() ? 1 : 0); }
+---
+class S<T> { static n: i32 = 0; v: T; constructor(v: T) { S.n++; this.v = v; } } export function f(a: i32): i32 { new S<i32>(1); new S<f32>(2); return 1; }
+---
+class A { toString(): string { return "a"; } } export function f(a: i32): i32 { let n: A | null = a ? new A() : null; return n ? 1 : 0; } export function g(a: i32): i32 { let n: A | null = a ? new A() : null; if (!n) return 5; return n.toString().length; }
+---
+export function f(a: i32): string { return "hello"; } export function g(a: i32): i32 { return "héllo".length + a; }
+---
+export function f(a: i32): string { return "n=" + a.toString(); }
+---
+export function f(a: i32): string { return `a ${a} b ${a * 2}`; } export function g(a: f64): string { return `${a}`; } export function h(a: f32): string { return a.toString(); }
+---
+export function f(a: i64): string { return a.toString() + a.toString(16) + a.toString(36); } export function g(a: u64): string { return a.toString(2) + a.toString(7); } export function h(a: u32): string { return a.toString(10); }
+---
+export function f(a: i32): bool { let s = "ab" + a.toString(); return s == "ab5" || s != "ab1" && s < "ab2"; }
+---
+export function f(a: i32): i32 { return "Hello World".indexOf("o", a) + "Hello".charCodeAt(a) + "a,b,c".split(",").length; }
+---
+export function f(a: i32): string { return "Hello World".slice(a) + "Hello".substring(1, a) + "abc".repeat(a & 3) + "  xy ".trim() + "7".padStart(4, "0"); }
+---
+export function f(a: i32): string { return "Straße İ Σ".toUpperCase() + "ÀÉ ΑΣ".toLowerCase() + "x".concat("y"); }
+---
+export function f(a: i32): f64 { return parseFloat("3.25e2") + F64.parseFloat("  -7.5x") + parseInt("0x1f") + I32.parseInt("77", 8); }
+---
+export function f(a: i32): i32 { let a1 = [1, 2, 3]; a1.push(a); let s = 0; for (let i = 0; i < a1.length; i++) s += a1[i]; return s; }
+---
+export function f(a: i32): i32 { let a1 = new Array<i32>(4); a1.fill(a); return a1.map<i32>((x, i) => x + i).filter(x => (x & 1) == 0).reduce((p, c) => p + c, 0); }
+---
+export function f(a: i32): i32 { const x: i32[] = [3, 1, 2, a]; x.sort((p, q) => p - q); return x[0] * 100 + x.indexOf(3) * 10 + (x.includes(a) ? 1 : 0); }
+---
+export function f(a: i32): string { return [3, 1, a].join("-") + ["a", "b"].join() + [1.5, 2].toString(); }
+---
+export function f(a: i32): i32 { let x = [1, 2, 3]; return x[a]; }
+---
+export function f(a: i32): i32 { let m = new Map<string, i32>(); m.set("a", 1); m.set("b", a); m.set("a", 5); return m.get("a") + m.get("b") + m.size + (m.has("z") ? 100 : 0); }
+---
+export function f(a: i32): i32 { let m = new Set<i32>(); for (let i = 0; i < 40; i++) m.add(i * a); m.delete(0); return m.size + m.values().length; }
+---
+export function f(a: i32): i32 { let m = new Map<i32, string>(); return m.get(a).length; }
+---
+export function f(a: i32): i32 { let b = new Uint8Array(8); b[a & 7] = 200; let c = Int16Array.wrap(b.buffer); let d = new Float64Array(2); d[0] = a; return c[0] + b[1] + <i32>d[0] + b.byteLength; }
+---
+export function f(a: i32): i32 { let s = new StaticArray<i32>(3); s[1] = a; let t: StaticArray<i32> = [4, 5, 6]; return s[1] + t[a & 1] + s.length; }
+---
+const T: i32[] = [1, 2, 3]; const U = [T, T]; const N = ["x", "yy"]; export function f(a: i32): i32 { return U[1][2] + N[1].length + T.length; }
+---
+const S: StaticArray<u8> = [1, 2, 3]; export function f(a: i32): i32 { return S[1]; }
+---
+export function f(a: i32): i32 { const v = new DataView(new ArrayBuffer(16)); v.setFloat64(0, a); v.setInt16(8, 77, true); return v.getInt32(0) + v.getInt16(8); }
+---
+export function f(a: i32): void { throw new Error("bad " + a.toString()); }
+---
+export function f(a: i32): void { if (a > 3) throw new RangeError("x"); assert(a > 0, "neg"); }
+---
+// asserts
+export function f(a: i32): void { assert(a > 0, "neg"); assert(a != 7); }
+---
+export function f(a: i32): string { let s = ""; for (let i = 0; i < (a & 7); i++) s += String.fromCharCode(65 + i); return s; }
+---
+export function f(a: i32): i32 { let o: string | null = a ? "abc" : null; return o ? o.length : -1; } export function g(a: string | null): bool { return a == null || !a; }
+---
+class P { constructor(public n: string) {} toString(): string { return "P:" + this.n; } } export function f(a: i32): string { return `${new P("q")}` + [new P("r")].join("|"); }
+---
+export function f(a: i32): string { let s = ""; const k = ["x", "y"]; for (let i = 0; i < k.length; ++i) s += k[i] + a.toString(); return s; } export function g(a: bool): string { return a.toString() + `${a}`; }
+---
+export function f(a: i32): string { return String.UTF16.decode(String.UTF16.encode("héé")) + String.UTF8.decode(String.UTF8.encode("héé𝄞")) + "héé𝄞".codePointAt(a).toString(); }
+---
+export function f(a: i32): i32 { let x = [[1, 2], [3]]; x[1].push(4); return x.flat().length + x[0].concat(x[1])[a & 3] + x[1].pop() + x[0].shift(); }
+---
+enum E { A, B = 5 } export function f(a: i32): string { return `${E.B}` + E[a]; }
+---
+export function f(a: i32): string { return nameof<Array<string>>() + nameof(a) + typeof a + typeof "x" + `${[1,2]}`; }
+---
+export function f(a: i32): string { return "a\tb\u{1F600}\x41" + 'q"' + `raw\n${"in"}`; }
+---
+let o = new Array<string>(); o.push("z"); export function f(a: i32): i32 { o.push(a.toString()); return o.length; }
+---
+export function f(a: i32): i32 { let r = [5, 4, 3]; r.reverse(); r.splice(1, 1); r.unshift(a); r.length = 2; return r[0] + r[1] + (r.some(x => x > 4) ? 10 : 0) + (r.every(x => x > 4) ? 20 : 0) + r.findIndex(x => x == 3); }
+---
+export function f(a: i32): string { trace("hi", 2, a, 1.5); console.log("x"); return (1e21).toString() + (0.1 + 0.2).toString() + (<f32>0.1).toString() + NaN.toString(); }
+---
+export function f(a: i32): f64 { const d = new Date(86400000 * a); return d.getUTCDate() + d.getTime() + Date.UTC(2020, 1, 29); } export function g(a: i32): string { return new Date(1e12 + a).toISOString(); }

@@ -4,10 +4,12 @@ The `.ts` files here are AssemblyScript's own library, copied unchanged from [as
 
 Copyright the AssemblyScript authors, Apache License 2.0 ([LICENSES/Apache-2.0.txt](../../../LICENSES/Apache-2.0.txt)). Parts of them come from, as asc's own NOTICE says:
 
-- **musl libc** (http://www.musl-libc.org), copyright (c) Rich Felker, et al.: the MIT License, below. `math.ts`, `util/math.ts`, `util/memory.ts`.
+- **musl libc** (http://www.musl-libc.org), copyright (c) Rich Felker, et al.: the MIT License, below. `math.ts`, `util/math.ts`, `util/memory.ts`, `util/casemap.ts`.
 - **Sun's msun**, by way of musl: its notice is at the top of `math.ts`.
 - **Arm Optimized Routines** (https://github.com/ARM-software/optimized-routines), copyright (c) Arm Limited: the MIT License, below. `util/math.ts`.
 - **V8** (https://developers.google.com/v8/), copyright (c) the V8 project authors: the 3-Clause BSD License, below. `Math.random` in `math.ts`.
+
+`map.ts` and `set.ts` say their table follows [Close tables](https://github.com/jorendorff/dht).
 
 ## The MIT License
 

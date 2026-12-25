@@ -8,11 +8,13 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ir = @import("ir.zig");
 const Type = @import("types.zig").Type;
-const Element = @import("program.zig").Element;
+const program = @import("program.zig");
+const Element = program.Element;
+const Given = @import("class.zig").Given;
 const Expr = ir.Expr;
 
 /// The six come in pairs: always, or only down one of its branches.
-pub const Flags = packed struct(u8) {
+pub const Flags = packed struct(u16) {
     returns: bool = false,
     may_return: bool = false,
     breaks: bool = false,
@@ -24,6 +26,24 @@ pub const Flags = packed struct(u8) {
     /// What it returns has nothing above its small type. As with asc, the
     /// last `return` decides for the ones before it.
     returns_wrapped: bool = false,
+    /// Never null.
+    returns_nonnull: bool = false,
+    accesses_this: bool = false,
+    may_access_this: bool = false,
+    calls_super: bool = false,
+    /// Of a constructor: it may return another than `this`.
+    may_return_other: bool = false,
+    /// `x[i]` goes without looking whether there is such an `i`.
+    unchecked: bool = false,
+    /// In what stands for a constructor's parameters left out.
+    parameters: bool = false,
+    /// Within `inline.always`.
+    inlines: bool = false,
+
+    /// Those that hold for a place, not for what has been done.
+    fn place(f: Flags) Flags {
+        return .{ .unchecked = f.unchecked, .parameters = f.parameters, .inlines = f.inlines };
+    }
 };
 
 const pairs = .{ .{ "returns", "may_return" }, .{ "breaks", "may_break" }, .{ "continues", "may_continue" } };
@@ -33,7 +53,9 @@ pub const LocalFlags = packed struct(u8) {
     /// Nothing above its small type.
     wrapped: bool = false,
     initialized: bool = false,
-    _: u5 = 0,
+    /// Not null, though its type says it may be.
+    nonnull: bool = false,
+    _: u4 = 0,
 };
 
 /// A name in a scope. One without an index is no local of Wasm's: a
@@ -44,7 +66,12 @@ pub const Local = struct {
     type: Type,
     value: ?Expr = null,
     pending: bool = false,
+    /// The function whose local it is.
+    of: ?*const Target = null,
 };
+
+/// The fields of `this` that have their values.
+pub const Fields = std.AutoArrayHashMapUnmanaged(*const program.Property, void);
 
 /// What the code being compiled is written in: a function, which may be
 /// made part of another (`Target`), or the top of a file.
@@ -56,7 +83,13 @@ pub const Source = struct {
     exported: bool = false,
     /// Made part of another: where `return` goes.
     label: ?ir.Label = null,
+    /// Null for the top of a file.
+    function: ?*program.Function = null,
+    /// What its type parameters stand for.
+    given: *const Given = &nothing_given,
 };
+
+const nothing_given: Given = .empty;
 
 /// The function code is being made for: what of it flows need.
 pub const Target = struct {
@@ -70,12 +103,18 @@ pub const Flow = struct {
     target: *Target,
     source: *Source,
     parent: ?*Flow = null,
+    /// Where a function in another is written.
+    outer: ?*Flow = null,
     flags: Flags = .{},
     break_label: ?ir.Label = null,
     continue_label: ?ir.Label = null,
     scope: std.StringHashMapUnmanaged(*Local) = .empty,
     /// By index; what is past the end is unknown.
     locals: std.ArrayList(LocalFlags) = .empty,
+    /// Types named in a function.
+    types: std.StringHashMapUnmanaged(*Element) = .empty,
+    /// Of a constructor.
+    fields: Fields = .empty,
     /// What is known besides where an expression turned out true or false.
     if_true: std.AutoHashMapUnmanaged(*const Expr, *Flow) = .empty,
     if_false: std.AutoHashMapUnmanaged(*const Expr, *Flow) = .empty,
@@ -87,7 +126,7 @@ pub const Flow = struct {
 
     pub fn fork(f: *Flow, new: Context) Error!*Flow {
         const b = try f.a.create(Flow);
-        b.* = .{ .a = f.a, .target = f.target, .source = f.source, .parent = f, .flags = f.flags, .locals = try f.locals.clone(f.a) };
+        b.* = .{ .a = f.a, .target = f.target, .source = f.source, .parent = f, .outer = f.outer, .flags = f.flags, .locals = try f.locals.clone(f.a), .fields = try f.fields.clone(f.a) };
         if (new.breaks) {
             b.flags.breaks = false;
             b.flags.may_break = false;
@@ -100,16 +139,18 @@ pub const Flow = struct {
     }
 
     /// Forked where `x` turned out true.
-    pub fn forkThen(f: *Flow, x: *const Expr, new: Context) Error!*Flow {
+    pub fn forkThen(f: *Flow, x: *const Expr, new: Context, known: anytype) Error!*Flow {
         const b = try f.fork(new);
-        if (f.if_true.get(x)) |known| try b.inherit(known);
+        if (f.if_true.get(x)) |then| try b.inherit(then);
+        try b.nonnullWhere(x, true, known);
         return b;
     }
 
     /// Forked where `x` turned out false.
-    pub fn forkElse(f: *Flow, x: *const Expr) Error!*Flow {
+    pub fn forkElse(f: *Flow, x: *const Expr, known: anytype) Error!*Flow {
         const b = try f.fork(.{});
-        if (f.if_false.get(x)) |known| try b.inherit(known);
+        if (f.if_false.get(x)) |then| try b.inherit(then);
+        try b.nonnullWhere(x, false, known);
         return b;
     }
 
@@ -117,6 +158,33 @@ pub const Flow = struct {
         var at: ?*Flow = f;
         while (at) |flow| : (at = flow.parent) if (flow.scope.get(name)) |l| return l;
         return null;
+    }
+
+    /// One of a function around this one, which cannot be used here.
+    pub fn outerLocal(f: *Flow, name: []const u8) ?*Local {
+        var at = f.outer;
+        while (at) |flow| : (at = flow.outer) if (flow.lookup(name)) |l| return l;
+        return null;
+    }
+
+    pub fn scopedType(f: *Flow, name: []const u8) ?*Element {
+        var at: ?*Flow = f;
+        while (at) |flow| : (at = flow.parent) if (flow.types.get(name)) |e| return e;
+        return null;
+    }
+
+    /// One named in this function, or in one around it.
+    pub fn lookupType(f: *Flow, name: []const u8) ?*Element {
+        if (f.scopedType(name)) |e| return e;
+        var around = (f.source.function orelse return null).self.parent.?;
+        // One only compiled in where it is called has no flow of its own.
+        while (around.what == .body) : (around = around.parent.?)
+            if (around.what.body.flow) |g| return g.lookupType(name);
+        return null;
+    }
+
+    pub fn isInline(f: *const Flow) bool {
+        return f.source.label != null;
     }
 
     /// A new local without a name.
@@ -130,7 +198,7 @@ pub const Flow = struct {
 
     pub fn addLocal(f: *Flow, scope: *Flow, name: []const u8, t: Type) Error!*Local {
         const l = try f.a.create(Local);
-        l.* = .{ .name = name, .index = try f.temp(t), .type = t };
+        l.* = .{ .name = name, .index = try f.temp(t), .type = t, .of = f.target };
         try scope.scope.put(f.a, name, l);
         return l;
     }
@@ -156,15 +224,24 @@ pub const Flow = struct {
             o.continues = false;
             o.may_continue = false;
         }
-        f.flags = @bitCast(@as(u8, @bitCast(f.flags)) | @as(u8, @bitCast(o)));
+        f.flags = @bitCast(@as(u16, @bitCast(f.flags)) | @as(u16, @bitCast(o)));
         f.locals = try other.locals.clone(f.a);
+        f.fields = try other.fields.clone(f.a);
     }
 
     /// Only what a branch may have done, where it does not come back.
     pub fn mergeEffects(f: *Flow, other: *const Flow) void {
         const t = f.flags;
         const o = other.flags;
-        var new: Flags = .{ .terminates = t.terminates, .returns_wrapped = t.returns_wrapped and o.returns_wrapped };
+        var new = t.place();
+        new.terminates = t.terminates;
+        new.returns_wrapped = t.returns_wrapped and o.returns_wrapped;
+        new.returns_nonnull = t.returns_nonnull and o.returns_nonnull;
+        new.calls_super = t.calls_super and o.calls_super;
+        new.may_return_other = t.may_return_other or o.may_return_other;
+        // As with asc, that it only may have been is forgotten.
+        new.accesses_this = t.accesses_this and o.accesses_this;
+        new.may_access_this = t.accesses_this != o.accesses_this;
         inline for (pairs, .{ true, f.break_label == other.break_label, f.continue_label == other.continue_label }) |p, counts| {
             if (@field(t, p[0])) {
                 @field(new, p[0]) = true;
@@ -186,16 +263,23 @@ pub const Flow = struct {
     pub fn inheritEither(f: *Flow, x: *const Flow, y: *const Flow) Error!void {
         const l = x.flags;
         const r = y.flags;
-        var new: Flags = .{
-            .terminates = l.terminates and r.terminates,
-            .returns_wrapped = l.returns_wrapped and r.returns_wrapped,
-        };
+        var new = f.flags.place();
+        new.terminates = l.terminates and r.terminates;
+        new.returns_wrapped = l.returns_wrapped and r.returns_wrapped;
+        new.returns_nonnull = l.returns_nonnull and r.returns_nonnull;
+        new.calls_super = l.calls_super and r.calls_super;
+        new.may_return_other = l.may_return_other or r.may_return_other;
+        new.accesses_this = l.accesses_this and r.accesses_this;
+        new.may_access_this = !new.accesses_this and (l.accesses_this or r.accesses_this or l.may_access_this or r.may_access_this);
         inline for (pairs) |p| {
             if (@field(l, p[0]) and @field(r, p[0])) {
                 @field(new, p[0]) = true;
             } else @field(new, p[1]) = @field(l, p[0]) or @field(r, p[0]) or @field(l, p[1]) or @field(r, p[1]);
         }
         f.flags = new;
+        var fields: Fields = .empty;
+        for (x.fields.keys()) |k| if (y.fields.contains(k)) try fields.put(f.a, k, {});
+        f.fields = fields;
         if (l.terminates and r.terminates) return;
         for (0..@max(x.locals.items.len, y.locals.items.len)) |i| {
             const k: u32 = @intCast(i);
@@ -208,14 +292,22 @@ pub const Flow = struct {
     }
 
     /// Whether a loop's code relied on a small local having nothing above
-    /// it which, `other` says, its next round may find with something. Then
+    /// it, or on one not being null, which, `other` says, its next round
+    /// may find otherwise. Then
     /// that is forgotten, with the locals made since there were `count`,
     /// and the loop is to be compiled again.
     pub fn mustRepeat(f: *Flow, other: *const Flow, count: usize) bool {
         var again = false;
         for (0..@min(f.locals.items.len, other.locals.items.len)) |i| {
-            if (f.target.locals.items[i].isSmall() and f.locals.items[i].wrapped and !other.locals.items[i].wrapped) {
-                f.locals.items[i].wrapped = false;
+            const t = f.target.locals.items[i];
+            const l = &f.locals.items[i];
+            const o = other.locals.items[i];
+            if (t.isSmall() and l.wrapped and !o.wrapped) {
+                l.wrapped = false;
+                again = true;
+            }
+            if (t.isNullable() and l.nonnull and !o.nonnull) {
+                l.nonnull = false;
                 again = true;
             }
         }
@@ -224,6 +316,90 @@ pub const Flow = struct {
             if (f.locals.items.len > count) f.locals.shrinkRetainingCapacity(count);
         }
         return again;
+    }
+
+    /// Whether `x`, of type `t`, is known not to be null.
+    pub fn isNonnull(f: *const Flow, x: *const Expr, t: Type) bool {
+        if (!t.isNullable()) return true;
+        const l = switch (x.*) {
+            .get => |l| l,
+            .tee => |s| s.local,
+            else => return false,
+        };
+        return !f.target.locals.items[l].isNullable() or f.local(l).nonnull;
+    }
+
+    fn setNonnull(f: *Flow, l: u32) Error!void {
+        var flags = f.local(l);
+        flags.nonnull = true;
+        try f.setLocal(l, flags);
+    }
+
+    /// Marks the locals that cannot be null where `x` turned out so.
+    fn nonnullWhere(f: *Flow, x: *const Expr, yes: bool, known: anytype) Error!void {
+        const Same = enum { eq, ne, not };
+        var same: Same = undefined;
+        var a: *const Expr = undefined;
+        var b: *const Expr = undefined;
+        switch (x.*) {
+            .tee => |s| {
+                if (!yes) return;
+                try f.setNonnull(s.local);
+                return f.nonnullWhere(s.x, true, known);
+            },
+            .get => |l| return if (yes) f.setNonnull(l),
+            .pick => |p| {
+                if (yes and isZero(p.y)) {
+                    try f.nonnullWhere(p.c, true, known);
+                    try f.nonnullWhere(p.x, true, known);
+                } else if (!yes and isNotZero(p.x)) {
+                    try f.nonnullWhere(p.c, false, known);
+                    try f.nonnullWhere(p.y, false, known);
+                }
+                return;
+            },
+            .un => |u| {
+                if (u.op == .i32_eqz or u.op == .i64_eqz) try f.nonnullWhere(u.x, !yes, known);
+                return;
+            },
+            .bin => |v| {
+                same = switch (v.op) {
+                    .i32_eq, .i64_eq => .eq,
+                    .i32_ne, .i64_ne => .ne,
+                    else => return,
+                };
+                a = v.x;
+                b = v.y;
+            },
+            .call => |c| {
+                if (c.f != .func) return;
+                same = switch (known.comparing(c.f.func) orelse return) {
+                    .eq => .eq,
+                    .ne => .ne,
+                    .not => return f.nonnullWhere(c.args[0], !yes, known),
+                };
+                a = c.args[0];
+                b = c.args[1];
+            },
+            else => return,
+        }
+        const zero = (same == .ne) == yes;
+        if (if (zero) isZero(a) else isNotZero(a)) {
+            try f.nonnullWhere(b, true, known);
+        } else if (if (zero) isZero(b) else isNotZero(b)) try f.nonnullWhere(a, true, known);
+    }
+
+    fn isZero(x: *const Expr) bool {
+        return switch (x.*) {
+            inline .i32, .i64, .f32, .f64 => |v| v == 0,
+            else => false,
+        };
+    }
+    fn isNotZero(x: *const Expr) bool {
+        return switch (x.*) {
+            .i32, .i64, .f32, .f64 => !isZero(x),
+            else => false,
+        };
     }
 
     /// Whether `x`, of small type `t`, may have bits set above it. `known`:
@@ -274,9 +450,10 @@ pub const Flow = struct {
             }),
             .call => |c| {
                 if (c.f != .func) return true;
-                const g = known.sourceOf(c.f.func);
+                // As with asc, one the compiler made is taken not to.
+                const g = known.sourceOf(c.f.func) orelse return false;
                 const flow = g.flow orelse return true;
-                return !flow.flags.returns_wrapped or t.overflowsFrom(g.result);
+                return !flow.flags.returns_wrapped or t.overflowsFrom(g.signature.result);
             },
             .@"unreachable" => false,
             else => true,

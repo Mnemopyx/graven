@@ -23,7 +23,7 @@ test "problems are asc's, at the same places" {
         \\
     );
     try expectProblems("export function f(): i32 { const x = 5; x = 6; return y; }",
-        \\6: Cannot assign to 'x' because it is a constant or a read-only property.
+        \\6: Cannot assign to 'main/f~x' because it is a constant or a read-only property.
         \\y: Cannot find name 'y'.
         \\
     );
@@ -51,12 +51,24 @@ test "what no one calls is not looked at" {
 }
 
 test "what is not implemented says so" {
-    try expectProblems("export function f(): f64 { return parseFloat(2); }",
-        \\parseFloat: Not implemented: parseFloat
+    try expectProblems("export function f(): i32 { let a = 1; const g = (): i32 => a; return g(); }",
+        \\a: Variable 'a' is used before being assigned.
+        \\a: Not implemented: Closures
         \\
     );
-    try expectProblems("export class A {}",
-        \\A: Not implemented: Classes
+}
+
+test "classes" {
+    try expectProblems("class A { x: A; } export function f(): A { return new A(); }",
+        \\x: Property 'main/A#x' has no initializer and is not assigned in the constructor before 'this' is used or returned.
+        \\
+    );
+    try expectProblems("abstract class A {} class B extends A { private n: i32 = 1; } export function f(): A { return new A(); }",
+        \\A: Cannot create an instance of an abstract class.
+        \\
+    );
+    try expectProblems("class A { next: A | null = null; } export function f(a: A): A { return a.next; }",
+        \\a.next: Type 'main/A | null' is not assignable to type 'main/A'.
         \\
     );
 }

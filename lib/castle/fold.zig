@@ -5,7 +5,7 @@ const ir = @import("ir.zig");
 const Expr = ir.Expr;
 
 /// One of `Expr`'s four constants, or null: only known when it runs (or
-/// it would trap). `globals`: of the module, so far.
+/// it would trap).
 pub fn run(x: *const Expr, globals: []const ir.Program.Global) ?Expr {
     var r: Run = .{ .globals = globals, .any = false };
     return r.at(x);
@@ -83,7 +83,15 @@ const Run = struct {
 
     /// How statements ended: past the last, or by going elsewhere, maybe
     /// with a value.
-    const Ended = union(enum) { unknown, past, left: struct { label: ir.Label, x: ?Expr } };
+    const Ended = union(enum) {
+        unknown,
+        past,
+        left: struct {
+            /// Null: the function's end.
+            label: ?ir.Label,
+            x: ?Expr,
+        },
+    };
 
     fn go(r: *Run, code: []const *const Expr) Ended {
         for (code) |x| switch (x.*) {
