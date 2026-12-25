@@ -20,7 +20,14 @@
 | `types.zig` | the types, and which goes where |
 | `flow.zig` | what is known at a place in a function: does it go on, what is assigned, what may have bits above a small type |
 | `fold.zig` | values known when compiling |
+| `optimize.zig` | with `Options.optimize`: the same program, faster and smaller |
 | `ir.zig`, `wasm.zig` | the Wasm-shaped tree, and it written as a module |
+
+## Optimized
+
+`Options.optimize` (`-O` at the command line; Graven's extensions are built with it) puts small functions, and larger ones called from one place, in where they are called, then takes out what is known, never used or never reached. It is for WAMR's Fast JIT, which does none of that; loops are left as they are. The module does what it did, the memory it leaves included: `castle-asc` runs every program both ways.
+
+On the seven small programs of the trial of 2026-12-22, in WAMR's Fast JIT (2026-12-25), it is as fast as asc's `-O`: 1.0 to about 4.5 times as fast as without. Their module is 16.8 KB (20.3 without, asc's 14.9).
 
 ## So far
 
@@ -90,8 +97,9 @@ asc is the one main AssemblyScript compiler, so what it does is what is right: C
 
 ## Checked against asc
 
-`zig build castle-asc -- <a built assemblyscript package> [programs] [seed]` compiles the same programs with both, and compares problems (number, place, text), what every exported function returns for many arguments, what the modules call of the same host, and the whole of their memory. With asc 0.28.21 (2026-12-25) these agree: the 639 cases of `bench/castle-asc/cases.txt`, with the collector and without, every function of `Math` and `Mathf` over thousands of values, random programs, and the programs asc itself is tested with (its repository's `tests/compiler`, but those that want other options, and four that never end or name what Castle lacks). What still differs:
+`zig build castle-asc -- <a built assemblyscript package> [programs] [seed]` compiles the same programs with both, and compares problems (number, place, text), what every exported function returns for many arguments, what the modules call of the same host, and the whole of their memory. With asc 0.28.21 (2026-12-25) these agree: the 640 cases of `bench/castle-asc/cases.txt`, with the collector and without, every function of `Math` and `Mathf` over thousands of values, random programs, and the programs asc itself is tested with (its repository's `tests/compiler`, but those that want other options, and four that never end or name what Castle lacks). What still differs: Castle's modules are compared as they come and optimized.
 
 - Where asc makes a module and then refuses it itself ("validate error": a `switch` as above with statements before it), Castle gives a module.
 - A mistake in a function inlined twice is told once (asc: twice).
+- Which function a problem names for a parameter that is a constant, where asc met it first by way of the function it makes for missing arguments (`f@varargs`): 4 of 800 random programs.
 - A type used as a value is one problem; asc gives two.

@@ -152,3 +152,18 @@ test "names that stand for something else" {
         try std.testing.expectEqual(case[1], std.mem.indexOf(u8, wasm, "abort") != null);
     }
 }
+
+test "optimized, what is only used here is gone" {
+    const source =
+        \\class Plate { width: f64 = 50; get half(): f64 { return this.width / 2; } }
+        \\const plate = new Plate();
+        \\export function f(): f64 { let s: f64 = 0; for (let i = 0; i < 9; i++) s += plate.half; return s; }
+    ;
+    var sizes: [2]usize = undefined;
+    for (&sizes, [_]bool{ false, true }) |*size, optimize| {
+        var c = try castle.compile(gpa, source, .{ .optimize = optimize });
+        defer c.deinit();
+        size.* = c.wasm.?.len;
+    }
+    try std.testing.expect(sizes[1] < sizes[0] * 9 / 10);
+}

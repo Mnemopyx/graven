@@ -1455,3 +1455,6 @@ export function f(a: i32): bool { return __heap_base == __data_end && ASC_RUNTIM
 // collects, asserts
 export function f(a: i32): string { throw new Error("no" + a.toString()); }
 export function g(a: i32): string { const e = new RangeError("r" + a.toString()); return e.toString() + e.name; }
+---
+export function f(a: i32): bool { return <bool>a; }
+export function g(a: i32, b: i32): i32 { return i32(!!a) + i32(!(a < b)) * 2 + i32((a != 0) == false) * 4 + (a ? 8 : 0); }

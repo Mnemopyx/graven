@@ -1,5 +1,6 @@
 //! Compiles files of AssemblyScript with Castle for `compare.mjs`: each
-//! argument's module beside it (`.wasm`), or its problems (`.txt`). What
+//! argument's module beside it (`.wasm`), and it optimized (`.O.wasm`), or
+//! its problems (`.txt`). What
 //! `1.ts` imports is in the folder `1`.
 
 const std = @import("std");
@@ -52,19 +53,23 @@ pub fn main(init: std.process.Init) !void {
         defer gpa.free(source);
         const how: How = .of(source);
         var folder: Folder = .{ .io = init.io, .path = path[0 .. path.len - ".ts".len] };
-        var c = try castle.compile(gpa, source, .{
-            .name = "m",
-            .reader = .{ .context = &folder, .read = Folder.read },
-            .runtime = if (how.collects) .incremental else if (how.minimal) .minimal else .stub,
-            .export_runtime = how.exports,
-            .no_assert = !how.asserts,
-        });
-        defer c.deinit();
-        var out: std.Io.Writer.Allocating = .init(gpa);
-        defer out.deinit();
-        for (c.problems) |p| try out.writer.print("{s} {d} {d} {d} {f}\n", .{ p.file, @backingInt(p.at.code), p.at.start, p.at.end, p });
-        const name = try std.fmt.allocPrint(gpa, "{s}.{s}", .{ path, if (c.wasm != null) "wasm" else "txt" });
-        defer gpa.free(name);
-        try cwd.writeFile(init.io, .{ .sub_path = name, .data = c.wasm orelse out.written() });
+        for ([_][]const u8{ "", ".O" }) |more| {
+            var c = try castle.compile(gpa, source, .{
+                .name = "m",
+                .reader = .{ .context = &folder, .read = Folder.read },
+                .runtime = if (how.collects) .incremental else if (how.minimal) .minimal else .stub,
+                .export_runtime = how.exports,
+                .no_assert = !how.asserts,
+                .optimize = more.len > 0,
+            });
+            defer c.deinit();
+            var out: std.Io.Writer.Allocating = .init(gpa);
+            defer out.deinit();
+            for (c.problems) |p| try out.writer.print("{s} {d} {d} {d} {f}\n", .{ p.file, @backingInt(p.at.code), p.at.start, p.at.end, p });
+            const name = try std.fmt.allocPrint(gpa, "{s}{s}.{s}", .{ path, more, if (c.wasm != null) "wasm" else "txt" });
+            defer gpa.free(name);
+            try cwd.writeFile(init.io, .{ .sub_path = name, .data = c.wasm orelse out.written() });
+            if (c.wasm == null) break;
+        }
     }
 }

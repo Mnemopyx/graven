@@ -29,5 +29,5 @@ Graven, install `gridfinity-as.zip` in Settings, Extensions.
 
 On 2026-12-25 Castle's module made the same nine bins as asc's and as the Zig
 extension's, to the same volumes, with no handles left over, and called the
-host with the same values. It is half as large again as asc's with `-O3`
-(33 KB, 21 KB): Castle does not optimize yet.
+host with the same values. Optimized (`-O`, as the build does it) it is 29 KB;
+asc's with `-O3` is 21 KB.

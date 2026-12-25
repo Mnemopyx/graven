@@ -8,6 +8,7 @@ const castle = @import("graven_castle");
 pub const help =
     \\  castle <file.ts> -o <file.wasm>
     \\                    compiles a file, with those it imports, to one module
+    \\      -O                   faster and smaller
     \\      --use <name>=<what>  in every file `name` is what is declared as `what`,
     \\                           for example abort=graven/graven_abort
     \\      --runtime <which>    incremental (the usual), minimal or stub
@@ -44,7 +45,7 @@ pub fn run(gpa: Allocator, io: std.Io, args: []const []const u8, out: *std.Io.Wr
     var i: usize = 0;
     while (i < args.len) : (i += 1) {
         const arg = args[i];
-        const flag = std.meta.stringToEnum(enum { @"-o", @"--use", @"--runtime", @"--export-runtime", @"--no-assert" }, arg) orelse {
+        const flag = std.meta.stringToEnum(enum { @"-o", @"-O", @"--use", @"--runtime", @"--export-runtime", @"--no-assert" }, arg) orelse {
             if (std.mem.startsWith(u8, arg, "-")) return refused(out, "{s}: not an option", .{arg});
             if (source != null) return refused(out, "{s}: one file at a time", .{arg});
             source = arg;
@@ -52,6 +53,7 @@ pub fn run(gpa: Allocator, io: std.Io, args: []const []const u8, out: *std.Io.Wr
         };
         switch (flag) {
             .@"--export-runtime" => options.export_runtime = true,
+            .@"-O" => options.optimize = true,
             .@"--no-assert" => options.no_assert = true,
             else => {
                 i += 1;

@@ -1,6 +1,7 @@
 // Castle against asc: the same AssemblyScript compiled by both. The same
 // problems must be found, at the same places; the modules must give the same
-// values for the same calls, and leave the same in what they export.
+// values for the same calls, and leave the same in what they export; Castle's
+// as it comes, and optimized (`.O`).
 //
 //   zig build castle-asc -- <a built assemblyscript package> [programs] [seed]
 //
@@ -163,14 +164,17 @@ async function difference({ source, files, file, hand, dense }) {
     return `asc: ${plain[k] ?? "nothing"}\nCastle: ${ours[k] ?? "nothing"}`;
   }
   if (plain.length) return null;
-  const module = fs.readFileSync(`${file}.wasm`);
-  if (!WebAssembly.validate(module)) return "Castle's module is not valid";
   // Loops of these run on from a large negative number.
   const values = { small: hand && /while|for/.test(source), dense };
   const a = run(theirs, values);
-  const b = run(module, values);
-  const k = a.findIndex((line, i) => line != b[i]);
-  return k < 0 && a.length == b.length ? null : `asc: ${a[k]?.slice(0, 500)}\nCastle: ${b[k]?.slice(0, 500)}`;
+  for (const [who, name] of [["Castle", `${file}.wasm`], ["Castle, optimized", `${file}.O.wasm`]]) {
+    const module = fs.readFileSync(name);
+    if (!WebAssembly.validate(module)) return `${who}: the module is not valid`;
+    const b = run(module, values);
+    const k = a.findIndex((line, i) => line != b[i]);
+    if (k >= 0 || a.length != b.length) return `asc: ${a[k]?.slice(0, 500)}\n${who}: ${b[k]?.slice(0, 500)}`;
+  }
+  return null;
 }
 
 /** All that Math has, each function exported. */

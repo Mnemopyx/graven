@@ -5,6 +5,7 @@ const Allocator = std.mem.Allocator;
 const as = @import("graven_assemblyscript");
 const program = @import("program.zig");
 const convert = @import("convert.zig");
+const optimize = @import("optimize.zig");
 const wasm = @import("wasm.zig");
 
 pub const Note = convert.Note;
@@ -28,6 +29,8 @@ pub const Options = struct {
     export_runtime: bool = false,
     /// What names stand for in every file, in place of asc's own.
     uses: []const Use = &.{},
+    /// Faster and smaller (`optimize.zig`), in more time.
+    optimize: bool = false,
 };
 
 pub const Compiled = struct {
@@ -73,7 +76,9 @@ pub fn compile(gpa: Allocator, source: []const u8, options: Options) Allocator.E
         const made = try convert.convert(&p, file, options.export_runtime);
         notes = made.notes;
         if (p.failed) return error.OutOfMemory;
-        if (p.problems.items.len == 0) bytes = try wasm.programBytes(a, made.program);
+        if (p.problems.items.len == 0) {
+            bytes = try wasm.programBytes(a, if (options.optimize) try optimize.program(a, made.program) else made.program);
+        }
     }
     const files = try a.alloc(Compiled.File, p.files.count());
     for (p.files.values(), files) |f, *to| to.* = .{ .name = f.name, .tree = f.tree.? };

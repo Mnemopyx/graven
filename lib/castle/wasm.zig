@@ -284,11 +284,20 @@ const Writer = struct {
 
     /// A function's locals and code, as the code section holds them.
     fn body(w: *Writer, locals: []const ir.Val, result: ?ir.Val, xs: []const *const ir.Expr) Error!void {
-        try uint(w.o, w.a, locals.len);
-        for (locals) |l| try w.raw(&.{ 1, valType(l) });
-        for (xs) |x| try w.expr(x);
-        // A function with a result has returned it by now.
-        if (result != null) try w.byte(0x00);
+        // Those of a type together, as how many.
+        var runs: usize = 0;
+        for (locals, 0..) |l, i| runs += @intFromBool(i == 0 or l != locals[i - 1]);
+        try uint(w.o, w.a, runs);
+        var from: usize = 0;
+        for (locals, 1..) |l, i| if (i == locals.len or locals[i] != l) {
+            try uint(w.o, w.a, i - from);
+            try w.byte(valType(l));
+            from = i;
+        };
+        const last = if (xs.len > 0 and xs[xs.len - 1].* == .ret) xs[xs.len - 1].ret else null;
+        for (if (last != null) xs[0 .. xs.len - 1] else xs) |x| try w.expr(x);
+        // A function with a result has returned it by now, or this is it.
+        if (last) |x| try w.expr(x) else if (result != null) try w.byte(0x00);
         try w.byte(0x0b);
     }
 };
@@ -418,7 +427,7 @@ pub fn programBytes(a: Allocator, p: ir.Program) Allocator.Error![]const u8 {
     try section(&o, a, 7, s.items);
     if (p.start) |f| {
         s = .empty;
-        try uint(&s, a, p.imports.len + f);
+        try uint(&s, a, p.imports.len + (if (p.places) |ps| ps[f] else f));
         try section(&o, a, 8, s.items);
     }
     if (p.table.len > 0) {

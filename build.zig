@@ -1050,7 +1050,7 @@ fn assemblyScriptWasm(b: *std.Build, id: []const u8) std.Build.LazyPath {
             if (std.mem.endsWith(u8, f, ".ts")) run.addFileInput(b.path(b.fmt("{s}/{s}", .{ folder, f })));
         }
     }
-    run.addArgs(&.{ "--use", "abort=sdk/assemblyscript/graven/graven_abort", "-o" });
+    run.addArgs(&.{ "-O", "--use", "abort=sdk/assemblyscript/graven/graven_abort", "-o" });
     return run.addOutputFileArg(b.fmt("{s}.wasm", .{id}));
 }
 
