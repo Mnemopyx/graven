@@ -18,6 +18,7 @@ const Parent = layout.model.Parent;
 const canvas_dims = @import("dims.zig");
 const canvas_select = @import("select.zig");
 const app = @import("../main.zig");
+const canvas_colours = @import("colours.zig");
 const sketch_colours = @import("../sketch/colours.zig");
 const canvas_tracks = @import("tracks.zig");
 const flow_view = @import("../flow/root.zig");
@@ -152,13 +153,13 @@ pub fn drawGrids(area: dvui.Rect.Physical, pi: Parent) void {
         // sketch.
         if (grid.array != null or grid.object != null) continue;
         const sh = doc.state.model.gridShape(pi, gi);
-        const colour = if (sel) app.colors.select.opacity(0.35) else app.colors.guide.opacity(0.15);
+        const colour = if (sel) canvas_colours.now.selected.opacity(0.35) else canvas_colours.now.panel_grid.opacity(0.15);
         const cols: f64 = @floatFromInt(sh.cols);
         const rows: f64 = @floatFromInt(sh.rows);
         // Its cells: the borders halfway between points, the outer ones
         // half a step past the last points; stronger than the lines
         // through the points (an array reads as its cells).
-        const cell = if (sel) app.colors.select.opacity(0.75) else app.colors.guide.opacity(0.4);
+        const cell = if (sel) canvas_colours.now.selected.opacity(0.75) else canvas_colours.now.panel_grid.opacity(0.4);
         for (0..sh.cols + 1) |c| {
             const cf: f64 = @as(f64, @floatFromInt(c)) - 0.5;
             gridLine(area, pi, gi, cf, -0.5, cf, rows - 0.5, cell, px);
@@ -184,7 +185,7 @@ pub fn drawGrids(area: dvui.Rect.Physical, pi: Parent) void {
 fn drawArrayConstruction(area: dvui.Rect.Physical, pi: Parent, s: *const skl.Sketch, at: geom.Point, sel: bool) void {
     const px = dvui.windowNaturalScale();
     const a = dvui.currentWindow().arena();
-    const colour = if (sel) app.colors.select.opacity(0.85) else app.colors.guide.opacity(0.55);
+    const colour = if (sel) canvas_colours.now.selected.opacity(0.85) else canvas_colours.now.panel_grid.opacity(0.55);
     const toPx = struct {
         fn f(ar: dvui.Rect.Physical, p0: Parent, o: geom.Point, p: geom.Point) dvui.Point.Physical {
             const b = sheet_view.onSheet(p0, pointBox(.{ .x = o.x + p.x, .y = o.y + p.y }));
@@ -601,8 +602,13 @@ pub fn gridLevels(lo: f64, buf: []bg_grid.Level) []bg_grid.Level {
 /// One rectangle of the grid, device pixels, and its colour.
 const GridQuad = struct { r: dvui.Rect.Physical, col: dvui.Color.PMA };
 
+/// How strongly its major lines are laid on; minor ones fade from it.
+fn majorStrength() f32 {
+    return if (canvas_theme.glows()) 0.4 else 0.26;
+}
+
 fn gridInk() dvui.Color {
-    return if (canvas_theme.in_sketch) sketch_colours.now.grid else app.colors.grid;
+    return if (canvas_theme.in_sketch) sketch_colours.now.grid else canvas_colours.now.grid;
 }
 
 /// The background grid across `area`, under everything drawn on it: in the
@@ -635,7 +641,7 @@ pub fn drawGrid(area: dvui.Rect.Physical) void {
         vertical: bool,
 
         fn col(s: f32) dvui.Color.PMA {
-            return .fromColor(gridInk().opacity(app.colors.grid_major * s));
+            return .fromColor(gridInk().opacity(majorStrength() * s));
         }
 
         fn line(c: @This(), at: f64, s: f32) void {
@@ -671,7 +677,7 @@ pub fn drawGrid(area: dvui.Rect.Physical) void {
                     const p = doc.state.view.toPx(area, .{ .x = @as(f64, @floatFromInt(i)) * l.step * unit_mm, .y = @as(f64, @floatFromInt(j)) * l.step * unit_mm });
                     // A dot is a few pixels where a line is a long run of them:
                     // it needs more contrast to read.
-                    const dot: dvui.Color.PMA = .fromColor(gridInk().opacity(@min(0.85, 3 * app.colors.grid_major * @sqrt(l.strength))));
+                    const dot: dvui.Color.PMA = .fromColor(gridInk().opacity(@min(0.85, 3 * majorStrength() * @sqrt(l.strength))));
                     if (look == .pluses) {
                         // A plus: two short bars a line's width, crossing.
                         const arm = 3 * d;
@@ -707,7 +713,7 @@ pub fn drawGrid(area: dvui.Rect.Physical) void {
 pub fn drawAxes(area: dvui.Rect.Physical) void {
     const px = dvui.windowNaturalScale();
     const o = doc.state.view.toPx(area, .{ .x = 0, .y = 0 });
-    const ink = if (canvas_theme.in_sketch) sketch_colours.now.axis else app.colors.guide;
+    const ink = if (canvas_theme.in_sketch) sketch_colours.now.axis else canvas_colours.now.axis;
     const axis: dvui.ColorOrGradient = .{ .color = ink.opacity(0.3) };
     if (o.y >= area.y and o.y <= area.y + area.h) dvui.Path.stroke(.{ .points = &.{ .{ .x = area.x, .y = o.y }, .{ .x = area.x + area.w, .y = o.y } } }, .{ .thickness = px, .color = axis });
     if (o.x >= area.x and o.x <= area.x + area.w) dvui.Path.stroke(.{ .points = &.{ .{ .x = o.x, .y = area.y }, .{ .x = o.x, .y = area.y + area.h } } }, .{ .thickness = px, .color = axis });

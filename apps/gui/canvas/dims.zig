@@ -15,10 +15,10 @@ const canvas_select = @import("select.zig");
 const canvas_run = @import("run.zig");
 const tools = @import("graven_tools");
 const app = @import("../main.zig");
+const canvas_colours = @import("colours.zig");
 const canvas_tracks = @import("tracks.zig");
 const flow_view = @import("../flow/root.zig");
 const sketch_annotate = @import("../sketch/annotate.zig");
-const sketch_colours = @import("../sketch/colours.zig");
 const sketch_strip = @import("../sketch/strip.zig");
 const menus = @import("../menus.zig");
 const sketch_properties = @import("../sketch/properties.zig");
@@ -284,7 +284,7 @@ pub fn constraintsProperties() void {
         }
         var b: [300]u8 = undefined;
         const flagged = constrain.abandoned(m, c.*) or canvas_select.constraintIssue(c.id) != null;
-        if (dvui.labelClick(@src(), "{s}", .{constraintText(&b, c.*)}, .{}, .{ .expand = .horizontal, .gravity_y = 0.5, .font = dvui.Font.theme(.body).larger(-2), .color_text = if (flagged) .{ .color = app.colors.overflow } else null, .id_extra = ci })) {
+        if (dvui.labelClick(@src(), "{s}", .{constraintText(&b, c.*)}, .{}, .{ .expand = .horizontal, .gravity_y = 0.5, .font = dvui.Font.theme(.body).larger(-2), .color_text = if (flagged) .{ .color = canvas_colours.now.problem } else null, .id_extra = ci })) {
             doc.state.context = .{ .constraint = c.id };
             doc.picked_constraint = c.id;
         }
@@ -339,9 +339,9 @@ pub fn drawConstraintsLayer(area: dvui.Rect.Physical, space: usize) void {
         if (constrain.spaceOf(m, parent) != space) continue;
         const off = constrain.frameOffset(m, parent);
         const hot = (doc.picked_constraint != null and doc.picked_constraint.? == c.id) or (if (canvas_select.engageTarget()) |h| canvas_select.isDimKind(h.kind) and h.id == c.id else false) or canvas_run.holdsDimension(c.id);
-        const lit = if (canvas_select.constraintIssue(c.id) != null) app.colors.overflow else if (hot) app.colors.select else app.colors.guide;
+        const lit = if (canvas_select.constraintIssue(c.id) != null) canvas_colours.now.problem else if (hot) canvas_colours.now.selected else canvas_colours.now.constraint;
         // An informational dimension: grey, it only shows what is there.
-        const colour = if (c.driving or hot or canvas_select.constraintIssue(c.id) != null) lit else app.colors.ink.opacity(0.5);
+        const colour = if (c.driving or hot or canvas_select.constraintIssue(c.id) != null) lit else canvas_colours.now.dimension_informational.opacity(0.5);
         const ink: dvui.ColorOrGradient = .{ .color = colour };
         const v = c.a.feature.vertical();
         _ = off;
@@ -392,7 +392,7 @@ pub fn drawConstraintMarks(area: dvui.Rect.Physical) void {
             const t = @as(f32, @floatFromInt(k)) / 16.0 * 2 * std.math.pi;
             p.* = .{ .x = q.x + r * @cos(t), .y = q.y + r * @sin(t) };
         }
-        const ink: dvui.ColorOrGradient = .{ .color = app.colors.guide };
+        const ink: dvui.ColorOrGradient = .{ .color = canvas_colours.now.constraint };
         dvui.Path.stroke(.{ .points = &ring }, .{ .thickness = 1.5 * px, .color = ink });
         dvui.Path.stroke(.{ .points = &.{ .{ .x = q.x - 2 * r, .y = q.y }, .{ .x = q.x + 2 * r, .y = q.y } } }, .{ .thickness = px, .color = ink });
         dvui.Path.stroke(.{ .points = &.{ .{ .x = q.x, .y = q.y - 2 * r }, .{ .x = q.x, .y = q.y + 2 * r } } }, .{ .thickness = px, .color = ink });
@@ -400,8 +400,8 @@ pub fn drawConstraintMarks(area: dvui.Rect.Physical) void {
     drawLayFlash(area);
     // While constraining: the first pick, and what is under the pointer.
     if (doc.state.tool == .constrain) {
-        if (canvas_run.firstFeature()) |f| strokeFeature(area, f, app.colors.guide, 3);
-        if (doc.constrain_hover) |h| strokeFeature(area, h, app.colors.select, 2.5);
+        if (canvas_run.firstFeature()) |f| strokeFeature(area, f, canvas_colours.now.constraint, 3);
+        if (doc.constrain_hover) |h| strokeFeature(area, h, canvas_colours.now.hover, 2.5);
     }
 }
 
@@ -454,15 +454,15 @@ fn drawLayFlash(area: dvui.Rect.Physical) void {
         const pts = [_]geom.Point{ .{ .x = box.x0, .y = box.y0 }, .{ .x = box.x1, .y = box.y0 }, .{ .x = box.x1, .y = box.y1 }, .{ .x = box.x0, .y = box.y1 }, .{ .x = box.x0, .y = box.y0 } };
         var q: [5]dvui.Point.Physical = undefined;
         for (pts, &q) |p, *o| o.* = doc.state.view.toPx(area, p);
-        dvui.Path.stroke(.{ .points = &q }, .{ .thickness = 8 * px, .color = .{ .color = sketch_colours.now.listed.opacity(0.35) } });
-        dvui.Path.stroke(.{ .points = &q }, .{ .thickness = 2.5 * px, .color = .{ .color = sketch_colours.now.listed } });
+        dvui.Path.stroke(.{ .points = &q }, .{ .thickness = 8 * px, .color = .{ .color = canvas_colours.now.listed.opacity(0.35) } });
+        dvui.Path.stroke(.{ .points = &q }, .{ .thickness = 2.5 * px, .color = .{ .color = canvas_colours.now.listed } });
         return;
     }
     const pos = (constrain.featureAt(m, parent, end) orelse return) + if (end.feature.vertical()) off.y else off.x;
     const line = canvas_select.featureLine(end.feature, pos, box);
     const h: canvas_select.FeatureHit = .{ .end = end, .parent = parent, .p0 = line[0], .p1 = line[1] };
-    strokeFeature(area, h, sketch_colours.now.listed.opacity(0.35), 9);
-    strokeFeature(area, h, sketch_colours.now.listed, 3);
+    strokeFeature(area, h, canvas_colours.now.listed.opacity(0.35), 9);
+    strokeFeature(area, h, canvas_colours.now.listed, 3);
 }
 
 /// The context object's origin and constraints, below its properties.
@@ -489,7 +489,7 @@ pub fn constraintProperties() void {
             .id_extra = ci,
             .margin = .{ .y = 1 },
             .background = flagged != null,
-            .color_fill = if (flagged != null) .{ .color = app.colors.overflow.opacity(0.18) } else null,
+            .color_fill = if (flagged != null) .{ .color = canvas_colours.now.problem.opacity(0.18) } else null,
             .corners = .all(4),
         });
         defer row.deinit();
@@ -520,9 +520,9 @@ pub fn constraintProperties() void {
                 .min_size_content = .{ .w = 22, .h = 22 },
                 .label = .{ .text = tip },
                 .background = true,
-                .color_fill = if (on) .{ .color = sketch_colours.now.listed.opacity(0.45) } else null,
+                .color_fill = if (on) .{ .color = canvas_colours.now.listed.opacity(0.45) } else null,
                 .border = if (on) .all(1) else null,
-                .color_border = if (on) .{ .color = sketch_colours.now.listed } else null,
+                .color_border = if (on) .{ .color = canvas_colours.now.listed } else null,
             });
         }
         _ = dvui.spacer(@src(), .{ .expand = .horizontal });
@@ -598,7 +598,7 @@ fn originPicker(id: layout.model.ObjectId) void {
                 .min_size_content = .{ .w = 10, .h = 10 },
                 .margin = .all(1),
                 .padding = .all(3),
-                .color_fill = if (on) .{ .color = app.colors.guide } else null,
+                .color_fill = if (on) .{ .color = canvas_colours.now.constraint } else null,
             });
         }
     }
@@ -687,7 +687,7 @@ pub fn drawTrackPath(area: dvui.Rect.Physical) void {
         const across = reach * @as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(@max(1, steps)));
         pts.append(a, doc.state.view.toPx(area, tools.canvas.path.toCanvas(&doc.state.model, t.parent, t.region, .{ .along = r.pathAt(across), .across = across }))) catch return;
     }
-    const ink: dvui.ColorOrGradient = .{ .color = app.colors.guide.opacity(0.85) };
+    const ink: dvui.ColorOrGradient = .{ .color = canvas_colours.now.path_mark.opacity(0.85) };
     if (pts.items.len >= 2) dvui.Path.stroke(.{ .points = pts.items }, .{ .thickness = 1.5 * px, .color = ink });
     for (r.path.items) |cp| {
         const at = tools.canvas.path.toCanvas(&doc.state.model, t.parent, t.region, .{ .along = cp.along, .across = cp.across });
@@ -695,6 +695,6 @@ pub fn drawTrackPath(area: dvui.Rect.Physical) void {
         const s: f32 = 4 * px;
         const box: dvui.Rect.Physical = .{ .x = q.x - s, .y = q.y - s, .w = 2 * s, .h = 2 * s };
         const lit = doc.path_selected != null and doc.path_selected.? == cp.id;
-        box.fill(.square, .{ .color = .{ .color = if (lit) app.colors.select else app.colors.guide } });
+        box.fill(.square, .{ .color = .{ .color = if (lit) canvas_colours.now.selected else canvas_colours.now.path_mark } });
     }
 }

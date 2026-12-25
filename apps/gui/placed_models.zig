@@ -13,6 +13,7 @@ const geom = layout.geom;
 const ObjectId = layout.model.ObjectId;
 const PlacedModel = layout.model.PlacedModel;
 const app = @import("main.zig");
+const canvas_colours = @import("canvas/colours.zig");
 const doc = @import("doc.zig");
 const mesh_jobs = @import("view3d/mesh_jobs.zig");
 const manufacture_view = @import("manufacture_view.zig");
@@ -131,7 +132,7 @@ pub fn drawModels(area: dvui.Rect.Physical, space: usize, layer: ObjectId) void 
         const ref = refOf(pm.*) orelse continue;
         const t = topOf(ref) orelse {
             // Its file could not be read: its box as saved.
-            if (pm.foot[0] > 0) canvas_tracks.marchingBox(area, pm.bounds(doc.state.model.posOf(pm)), app.colors.select.opacity(0.5), dvui.windowNaturalScale());
+            if (pm.foot[0] > 0) canvas_tracks.marchingBox(area, pm.bounds(doc.state.model.posOf(pm)), canvas_colours.now.selected.opacity(0.5), dvui.windowNaturalScale());
             continue;
         };
         manufacture_view.drawMeshTop(area, t.mesh, doc.state.model.posOf(pm), layout.model.measure.degOf(pm.turn), ref.colour);
@@ -139,7 +140,7 @@ pub fn drawModels(area: dvui.Rect.Physical, space: usize, layer: ObjectId) void 
             .placed_model => |id| id == pm.id,
             else => false,
         };
-        if (sel) canvas_tracks.marchingBox(area, current(pm.*).bounds(doc.state.model.posOf(current(pm.*))), app.colors.select, 2 * dvui.windowNaturalScale());
+        if (sel) canvas_tracks.marchingBox(area, current(pm.*).bounds(doc.state.model.posOf(current(pm.*))), canvas_colours.now.selected, 2 * dvui.windowNaturalScale());
     }
 }
 

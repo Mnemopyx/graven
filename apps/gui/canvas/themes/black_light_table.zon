@@ -3,11 +3,58 @@
 // little but violet through; the pens glow; pencil and print do not.
 .{
     .canvas = .{
-        .select = "#e6ff2e",
-        .guide = "#3cff8c",
+        .page = "#1a1035",
+        .page_edge = "#6f5cb0",
+        .grid = "#a58cff",
+        .axis = "#8a6cff",
+
+        .ink = "#f6f2ff",
+        .panel_edge = "#b9a8f0",
+        .cutout = "#8f7cd0",
+        .boundary = "#4f9f8c",
+        .work_area = "#3cff8c",
+
+        .margin = "#4f9f8c",
+        .fold = "#c65cc8",
+        .panel_grid = "#4f9f8c",
+        .track = "#8d6fd6",
+        .flow_mark = "#4f9f8c",
+        .inset = "#8d6fd6",
+        .name = "#7fd8b0",
+
         .construction = "#ff52d6",
-        .overflow = "#ff7a1c",
+        .assist = "#ff52d6",
+
+        .selected = "#e6ff2e",
+        .hover = "#e6ff2e",
+        .handle = "#1a1035",
+        .listed = "#ff52d6",
+        .preview = "#e6ff2e",
+
+        .text_cursor = "#e6ff2e",
+        .caret = "#ff5a3c",
+        .placeholder = "#e6ff2e",
+
+        .constraint = "#3cff8c",
+        .dimension_informational = "#c0b0ff",
+        .path_mark = "#3cff8c",
+
+        .problem = "#ff5630",
         .missing = "#6e2c2a",
+
+        .pointer = "#f6f2ff",
+        .pointer_halo = "#1a1035",
+        .ruler_mark = "#e6ff2e",
+        .readout = "#3b2d70",
+        .readout_text = "#f1ecff",
+        .readout_edge = "#e6ff2e",
+
+        .measure_ascender = "#b08cff",
+        .measure_cap = "#2ec8ff",
+        .measure_x_height = "#3cffc8",
+        .measure_baseline = "#ff5630",
+        .measure_descender = "#ffa62e",
+        .measure_box = "#9c8cd4",
     },
     .sketch = .{
         .page = "#1a1035",

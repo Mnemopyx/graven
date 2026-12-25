@@ -46,6 +46,7 @@ const display = @import("display.zig");
 const gpu = @import("gpu.zig");
 const screen_profile = @import("screen_profile.zig");
 const canvas_theme = @import("canvas/theme.zig");
+const canvas_colours = @import("canvas/colours.zig");
 const sketch_colours = @import("sketch/colours.zig");
 const chrome = @import("chrome.zig");
 const contrast_review = @import("contrast_review.zig");
@@ -5958,7 +5959,7 @@ pub fn drawGenerated(area: dvui.Rect.Physical, space: usize) void {
             .generated => |id| id == g.id,
             else => false,
         };
-        if (sel) canvas_tracks.marchingBox(area, gen_objects.genBox(g, gc), colors.select, 2 * dvui.windowNaturalScale());
+        if (sel) canvas_tracks.marchingBox(area, gen_objects.genBox(g, gc), canvas_colours.now.selected, 2 * dvui.windowNaturalScale());
     }
 }
 
@@ -7471,48 +7472,26 @@ fn bringUpUse(leaf: u8, ctx: Context) bool {
     return show(u.box);
 }
 
-/// Canvas theme `t`'s colour for its emphasis `name` (`canvas/themes/`).
-fn emphasis(comptime t: canvas_theme.Theme, comptime name: []const u8) dvui.Color {
-    const c = comptime canvas_theme.hex(@field(canvas_theme.palette(t).canvas, name));
-    return .{ .r = c[0], .g = c[1], .b = c[2], .a = c[3] };
-}
+/// The canvas's colours on the Light Table, for the window's own marks.
+const plain = canvas_colours.of(.light_table);
 
-/// Graven's own colours. The artwork (sheet, tiles, legends) keeps light
-/// paper colours in either scheme, as drawing apps do; the chrome around it
-/// (desk, rulers, title bar) follows the desktop's dark or light setting.
+/// The window's own colours: its chrome (desk, rulers, title bar) follows
+/// the desktop's dark or light setting; a worksheet's cells keep paper's.
+/// What is drawn on a canvas has names of its own, which the canvas theme
+/// gives colours to (`canvas/colours.zig`, `sketch/colours.zig`).
 const Palette = struct {
     desk: dvui.Color,
-    paper: dvui.Color = .{ .r = 0xfb, .g = 0xfa, .b = 0xf7 },
-    panel_edge: dvui.Color = .{ .r = 0x5c, .g = 0x5a, .b = 0x55 },
-    margin: dvui.Color = .{ .r = 0x9c, .g = 0x8a, .b = 0x6e },
+    paper: dvui.Color = plain.page,
+    panel_edge: dvui.Color = plain.panel_edge,
     ruler: dvui.Color,
     titlebar: dvui.Color,
     ruler_ink: dvui.Color,
-    body: dvui.Color = .{ .r = 0xe4, .g = 0xe2, .b = 0xdc },
     edge: dvui.Color = .{ .r = 0x9a, .g = 0x97, .b = 0x8f },
-    face: dvui.Color = .{ .r = 0xf6, .g = 0xf5, .b = 0xf1 },
-    ink: dvui.Color = .{ .r = 0x1d, .g = 0x1d, .b = 0x1b },
-    /// Compliance flags take one hot hue, between red-hot and flame orange
-    /// (OKLCH hue 38): no annotation or pane uses it. This is its light
-    /// tint, behind a tile missing a glyph.
-    missing: dvui.Color = emphasis(.light_table, "missing"),
-    /// Annotations that are not content: guides (margins, boundaries, view
-    /// outlines, axes, track bands, break marks) and names, in one green
-    /// hue (OKLCH 145), told apart by lightness, weight and line style.
-    guide: dvui.Color = emphasis(.light_table, "guide"),
-    /// The active selection, the flow cursor and shapes being drawn: their
-    /// own blue (OKLCH 255), and they move (marching dashes, a pulse).
-    select: dvui.Color = emphasis(.light_table, "select"),
-    /// Construction: construction lines and geometry, and every drawing
-    /// assist (snap guides, handles, a tool's clicks), never output. The
-    /// construction style (construction.zig) may choose another colour.
-    construction: dvui.Color = emphasis(.light_table, "construction"),
-    /// What fails a check: overflow, past an edge, ink in a margin.
-    overflow: dvui.Color = emphasis(.light_table, "overflow"),
-    /// The background grid's ink: a cool neutral, laid on at low opacity
-    /// (grid.zig); its major lines at `grid_major`, minor ones fading.
-    grid: dvui.Color = .{ .r = 0x3c, .g = 0x4a, .b = 0x5c },
-    grid_major: f32 = 0.26,
+    ink: dvui.Color = plain.ink,
+    /// What is chosen, in a sheet and in the window's own marks.
+    select: dvui.Color = plain.selected,
+    /// What fails a check, in lists and messages.
+    overflow: dvui.Color = plain.problem,
     /// A ribbon key's drop tab (its ▾ corner): the icons' ink (Style B,
     /// `INK` in scripts/icons.py) as its ground, the ▾ in their light ink
     /// on dark panes (`DARK_INK`), so it reads over any icon (the owner,
@@ -7547,8 +7526,6 @@ const dark_palette: Palette = .{
     .titlebar = .{ .r = 0x30, .g = 0x30, .b = 0x33 },
     .ruler_ink = .{ .r = 0xc8, .g = 0xc6, .b = 0xc2 },
     .edge = .{ .r = 0x6a, .g = 0x68, .b = 0x64 },
-    .grid = .{ .r = 0xb8, .g = 0xc4, .b = 0xd4 },
-    .grid_major = 0.16,
     // Darker than the dark keys, still the icons' ink hue.
     .drop_tab = .{ .r = 0x14, .g = 0x11, .b = 0x18 },
     .accent = .{ .r = 0x95, .g = 0x87, .b = 0xf2 },
@@ -7684,26 +7661,20 @@ pub fn setPalette() void {
         colors.drop_tab = sc.muted;
         colors.drop_mark = sc.surface;
     }
-    if (canvas_theme.current == .black_light_table) {
-        const ct = canvas_theme;
-        colors.desk = .{ .r = ct.uv_dark.r, .g = ct.uv_dark.g, .b = ct.uv_dark.b };
-        inline for (.{ "paper", "panel_edge", "margin", "body", "face", "ink", "grid" }) |f| @field(colors, f) = ct.uv(@field(colors, f));
-        colors.grid_major = 0.4;
-    }
-    switch (canvas_theme.current) {
-        inline else => |th| inline for (comptime std.meta.fieldNames(canvas_theme.CanvasNames)) |n| {
-            @field(colors, n) = emphasis(th, n);
-        },
-    }
+    // Under the lamp, what is round a canvas is as dark as its film.
+    if (canvas_theme.current == .black_light_table) colors.desk = canvas_theme.film(dvui.Color.black);
+    const marks = &canvas_colours.now;
+    marks.* = canvas_colours.of(canvas_theme.current);
     const pens = &sketch_colours.now;
     pens.* = sketch_colours.of(canvas_theme.current);
     // The construction style's colour, if one is chosen over the theme's.
-    colors.construction = construction_style.colour(colors.construction);
     if (construction_style.style.rgb != null) {
+        inline for (.{ "construction", "assist", "track", "fold", "inset" }) |n| @field(marks, n) = construction_style.colour(@field(marks, n));
         pens.construction = construction_style.colour(pens.construction);
         pens.construction_held = ribbon_pane.mix(pens.construction, pens.geometry_held, 0.35);
         pens.assist = pens.construction;
     }
+    display.fixAll(dvui.Color, marks);
     display.fixAll(dvui.Color, &colors);
     display.fixAll(dvui.Color, pens);
 }
@@ -7712,11 +7683,7 @@ pub fn setPalette() void {
 /// emphasis in (whatever its opacity), so it glows.
 pub fn fluorescent(c: dvui.Color) bool {
     if (!canvas_theme.glows()) return false;
-    if (canvas_theme.in_sketch) return sketch_colours.isPen(c);
-    for ([_]dvui.Color{ colors.select, colors.guide, colors.construction, colors.overflow }) |f| {
-        if (c.r == f.r and c.g == f.g and c.b == f.b) return true;
-    }
-    return false;
+    return if (canvas_theme.in_sketch) sketch_colours.isPen(c) else canvas_colours.isPen(c);
 }
 
 /// The halo of a fluorescent stroke: wider, fainter strokes under it (the
@@ -7740,10 +7707,17 @@ pub fn glowRect(r: dvui.Rect.Physical, radius: f32, width: f32, c: dvui.Color) v
     }
 }
 
-/// A document's own colour on the canvas: lit by the canvas theme, then
-/// through the display correction.
-pub fn docColor(c: dvui.Color) dvui.Color {
-    return display.fix(canvas_theme.lit(c));
+/// The document's own colour of an area on the canvas, a line's or a
+/// letter's, and what a picture is tinted by: as the canvas theme lights
+/// it, through the display correction.
+pub fn areaColor(c: dvui.Color) dvui.Color {
+    return display.fix(canvas_theme.area(c));
+}
+pub fn lineColor(c: dvui.Color) dvui.Color {
+    return display.fix(canvas_theme.line(c));
+}
+pub fn pictureColor() dvui.Color {
+    return display.fix(canvas_theme.picture(dvui.Color.white));
 }
 
 pub fn setCanvasTheme(t: canvas_theme.Theme) void {
@@ -7751,7 +7725,7 @@ pub fn setCanvasTheme(t: canvas_theme.Theme) void {
     setPalette();
     doc.state.status = switch (t) {
         .light_table => "Canvas theme: Light Table (white light under the layers). ",
-        .black_light_table => "Canvas theme: Black Light Table (near-UV light; emphasis fluoresces). ",
+        .black_light_table => "Canvas theme: Black Light Table (blacklight under dark film; fluorescent pens). ",
     };
 }
 
@@ -15742,7 +15716,7 @@ pub fn drawProblems(area: dvui.Rect.Physical) void {
     for (doc.problems) |p| for (p.areas) |ar| {
         if (!shownIn(ar.parent)) continue;
         const r = doc.state.view.rect(area, ar.box).outsetAll(2 * px);
-        const c = colors.overflow;
+        const c = canvas_colours.now.problem;
         r.fill(.round(2 * px), .{ .color = .{ .color = c.opacity(if (p.key == hot) 0.22 else 0.10) } });
         glowRect(r, 2 * px, px, c);
         r.stroke(.round(2 * px), .{ .thickness = (if (p.key == hot) @as(f32, 2) else 1) * px, .color = .{ .color = c.opacity(0.85) } });

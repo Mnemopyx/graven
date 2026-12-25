@@ -18,6 +18,7 @@ const Parent = layout.model.Parent;
 const canvas_dims = @import("dims.zig");
 const canvas_select = @import("select.zig");
 const app = @import("../main.zig");
+const canvas_colours = @import("colours.zig");
 const canvas_tracks = @import("tracks.zig");
 const flow_view = @import("../flow/root.zig");
 const sketch_draw = @import("../sketch/draw.zig");
@@ -221,7 +222,7 @@ pub fn drawFigureTris(area: dvui.Rect.Physical, ft: FigureTris, ink: geom.Box, a
     for (ft.tris, ft.fills) |tris, fill| {
         const tex: ?dvui.Texture = if (fill == .image) canvas_paint.imageFileTexture(fill.image.image) else null;
         const col = if (tex != null) layout.art.Color{ .r = 255, .g = 255, .b = 255 } else fill.at(.{ .x = 0, .y = 0 }) orelse continue;
-        const pma: dvui.Color.PMA = .fromColor(app.docColor(.{ .r = col.r, .g = col.g, .b = col.b, .a = col.a }).opacity(alpha * dvui.currentWindow().alpha));
+        const pma: dvui.Color.PMA = .fromColor((if (tex != null) app.pictureColor() else app.lineColor(.{ .r = col.r, .g = col.g, .b = col.b, .a = col.a })).opacity(alpha * dvui.currentWindow().alpha));
         const batch = 20000;
         var from: usize = 0;
         while (from < tris.len) : (from += batch) {
@@ -268,7 +269,7 @@ pub fn drawFigurePlaces(area: dvui.Rect.Physical, space: usize, layer: layout.mo
             drawFigureInk(area, fi, fp.inkBox(doc.state.model.posOf(fp)), 1);
         } else {
             // Its figure removed: where it was.
-            doc.state.view.rect(area, fp.inkBox(doc.state.model.posOf(fp))).stroke(.square, .{ .thickness = px, .color = .{ .color = app.colors.overflow } });
+            doc.state.view.rect(area, fp.inkBox(doc.state.model.posOf(fp))).stroke(.square, .{ .thickness = px, .color = .{ .color = canvas_colours.now.problem } });
         }
         const sel = switch (doc.state.context) {
             .figure_place => |c| c.space == space and c.index == k,
@@ -279,8 +280,8 @@ pub fn drawFigurePlaces(area: dvui.Rect.Physical, space: usize, layer: layout.mo
             const a = dvui.currentWindow().arena();
             const ol = fp.border.outline(a, fp.inkBox(doc.state.model.posOf(fp)), layout.model.measure.mmOf(fp.margin)) catch continue;
             const bd = Boundary.outline(a, ol, 0.1 / doc.state.view.ppm, .{ .x = 0, .y = 0 }) catch continue;
-            canvas_tracks.haloBoundary(area, bd, app.colors.select);
-        } else canvas_tracks.marchingBox(area, fp.box(doc.state.model.posOf(fp)), app.colors.select, 2 * px);
+            canvas_tracks.haloBoundary(area, bd, canvas_colours.now.selected);
+        } else canvas_tracks.marchingBox(area, fp.box(doc.state.model.posOf(fp)), canvas_colours.now.selected, 2 * px);
     }
 }
 

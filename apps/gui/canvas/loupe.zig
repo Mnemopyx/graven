@@ -115,6 +115,7 @@ const canvas_groups = @import("groups.zig");
 const canvas_snap = @import("snap.zig");
 const canvas_navigate = @import("navigate.zig");
 const app = @import("../main.zig");
+const canvas_colours = @import("colours.zig");
 const canvas_panel_edit = @import("panel_edit.zig");
 
 /// The loupe turned on by a tap of Z.
@@ -262,7 +263,7 @@ pub fn drawLoupe(area: dvui.Rect.Physical) void {
             canvas_tracks.drawHover(area);
         }
     }
-    r.stroke(.all(4 * ns), .{ .thickness = 1.5 * ns, .color = .{ .color = app.colors.ink.opacity(0.55) } });
+    r.stroke(.all(4 * ns), .{ .thickness = 1.5 * ns, .color = .{ .color = canvas_colours.now.pointer.opacity(0.55) } });
     // The pointer, over the loupe, where the hand is: the main pass's
     // was covered.
     if (canvas_pointer.drawnPointerWanted()) canvas_pointer.pickRing(loupe_real);

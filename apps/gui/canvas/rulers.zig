@@ -18,6 +18,7 @@ const Parent = layout.model.Parent;
 const canvas_dims = @import("dims.zig");
 const canvas_select = @import("select.zig");
 const app = @import("../main.zig");
+const canvas_colours = @import("colours.zig");
 const canvas_tracks = @import("tracks.zig");
 const flow_view = @import("../flow/root.zig");
 const sketch_draw = @import("../sketch/draw.zig");
@@ -259,7 +260,7 @@ fn rulerBar(area: dvui.Rect.Physical, list: []const Tick, horizontal: bool, r: d
     const at = if (horizontal) p.x else p.y;
     const along = (at - (if (horizontal) r.x else r.y)) / len;
     if (along < 0 or along > 1) return;
-    const mark: dvui.ColorOrGradient = .{ .color = app.colors.select };
+    const mark: dvui.ColorOrGradient = .{ .color = canvas_colours.now.ruler_mark };
     const pts: [2]dvui.Point.Physical = if (horizontal)
         .{ .{ .x = at, .y = r.y }, .{ .x = at, .y = r.y + r.h } }
     else
@@ -280,7 +281,7 @@ fn rulerBar(area: dvui.Rect.Physical, list: []const Tick, horizontal: bool, r: d
         .{ .x = std.math.clamp(at - tw / 2, r.x, r.x + r.w - tw), .y = if (near_start) r.y + r.h - th else r.y, .w = tw, .h = th }
     else
         .{ .x = if (near_start) r.x + r.w - th else r.x, .y = std.math.clamp(at + tw / 2, r.y + tw, r.y + r.h) - tw, .w = th, .h = tw };
-    pill.fill(.all(3 * ns), .{ .color = .{ .color = app.colors.select } });
+    pill.fill(.all(3 * ns), .{ .color = .{ .color = canvas_colours.now.ruler_mark } });
     const white = dvui.Color{ .r = 0xff, .g = 0xff, .b = 0xff };
     if (horizontal)
         dvui.renderText(.{ .font = font, .text = text, .rs = rs, .p = .{ .x = pill.x + 3 * ns, .y = pill.y + ns }, .color = white }) catch {}

@@ -111,6 +111,7 @@ const Feature = layout.model.Feature;
 const strokefont = geom.strokefont;
 const SkTool = @import("../sketch/tools.zig").SkTool;
 const app = @import("../main.zig");
+const canvas_colours = @import("colours.zig");
 const canvas_panels = @import("panels.zig");
 const canvas_transform = @import("transform.zig");
 const canvas_paint = @import("paint.zig");
@@ -156,7 +157,7 @@ pub fn layersList(space: usize) void {
         var buf: [96]u8 = undefined;
         const active = l.id == newObjectLayer();
         const text = std.fmt.bufPrint(&buf, "{s}{s}{s}{s}", .{ doc.state.model.nameOf(l), if (look.locked) ui_labels.get("layers.locked-mark") else "", if (active) ui_labels.get("layers.new-objects-mark") else "", if (flagged) ui_labels.get("layers.flagged-mark") else "" }) catch doc.state.model.nameOf(l);
-        app.keyButtonText(@src(), text, @intCast(li), .{ .id_extra = li, .expand = .horizontal, .color_text = if (flagged) .{ .color = app.colors.overflow } else null });
+        app.keyButtonText(@src(), text, @intCast(li), .{ .id_extra = li, .expand = .horizontal, .color_text = if (flagged) .{ .color = canvas_colours.now.problem } else null });
     }
     app.keyButton(@src(), "add-layer", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
 }
@@ -697,7 +698,7 @@ pub fn layerFlags(space: usize, li: usize, n: usize) void {
         };
         // Wrapped: a flag is read in full.
         var tl = dvui.textLayout(@src(), .{}, .{ .id_extra = n + 100 * @as(usize, @backingInt(iss.kind)) + (iss.image orelse 0), .expand = .horizontal, .background = false, .margin = .{ .y = 4 } });
-        tl.addText(text, .{ .color_text = .{ .color = app.colors.overflow } });
+        tl.addText(text, .{ .color_text = .{ .color = canvas_colours.now.problem } });
         tl.deinit();
     }
 }

@@ -1,12 +1,59 @@
 // Light Table: a white lamp, everything as it is.
 .{
-    // Emphasis on the canvas.
+    // The canvas (canvas/colours.zig says what each name means).
     .canvas = .{
-        .select = "#1f6fe0",
-        .guide = "#2f8a4e",
+        .page = "#fbfaf7",
+        .page_edge = "#9a978f",
+        .grid = "#3c4a5c",
+        .axis = "#2f8a4e",
+
+        .ink = "#1d1d1b",
+        .panel_edge = "#5c5a55",
+        .cutout = "#5c5a55",
+        .boundary = "#2f8a4e",
+        .work_area = "#2f8a4e",
+
+        .margin = "#2f8a4e",
+        .fold = "#8a4fd8",
+        .panel_grid = "#2f8a4e",
+        .track = "#8a4fd8",
+        .flow_mark = "#2f8a4e",
+        .inset = "#8a4fd8",
+        .name = "#2f8a4e",
+
         .construction = "#8a4fd8",
-        .overflow = "#f34600",
+        .assist = "#8a4fd8",
+
+        .selected = "#1f6fe0",
+        .hover = "#1f6fe0",
+        .handle = "#fbfaf7",
+        .listed = "#ff52d6",
+        .preview = "#1f6fe0",
+
+        .text_cursor = "#1f6fe0",
+        .caret = "#ff1f2d",
+        .placeholder = "#1f6fe0",
+
+        .constraint = "#2f8a4e",
+        .dimension_informational = "#1d1d1b",
+        .path_mark = "#2f8a4e",
+
+        .problem = "#f34600",
         .missing = "#ffddd0",
+
+        .pointer = "#1d1d1b",
+        .pointer_halo = "#ffffff",
+        .ruler_mark = "#1f6fe0",
+        .readout = "#fbfaf7",
+        .readout_text = "#1d1d1b",
+        .readout_edge = "#1f6fe0",
+
+        .measure_ascender = "#7a5cc4",
+        .measure_cap = "#2e7dc2",
+        .measure_x_height = "#2a9d8f",
+        .measure_baseline = "#d14b2a",
+        .measure_descender = "#b07a2c",
+        .measure_box = "#888888",
     },
     // The sketch editor (sketch/colours.zig says what each name means).
     .sketch = .{

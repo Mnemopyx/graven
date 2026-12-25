@@ -123,6 +123,7 @@ const canvas_snap = @import("snap.zig");
 const canvas_events = @import("events.zig");
 const canvas_arrays = @import("arrays.zig");
 const app = @import("../main.zig");
+const canvas_colours = @import("colours.zig");
 const sketch_colours = @import("../sketch/colours.zig");
 const canvas_unhandled = @import("unhandled.zig");
 const canvas_paint = @import("paint.zig");
@@ -292,11 +293,11 @@ fn canvas(active: bool, view: u8) void {
     if (canvas_run.plan()) |p| canvas_arrays.drawTrackPlan(area, p);
     if (canvas_run.boxed()) |b| {
         const r = doc.state.view.rect(area, b);
-        r.fill(.square, .{ .color = .{ .color = app.colors.select.opacity(0.12) } });
-        r.stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = app.colors.select } });
+        r.fill(.square, .{ .color = .{ .color = canvas_colours.now.preview.opacity(0.12) } });
+        r.stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = canvas_colours.now.preview } });
     }
     if (!canvas_run.holding()) for (canvas_run.given()) |g| switch (g.on) {
-        .nothing, .panel => construction_style.point(doc.state.view.toPx(area, g.at), app.colors.construction, 3.5),
+        .nothing, .panel => construction_style.point(doc.state.view.toPx(area, g.at), canvas_colours.now.assist, 3.5),
         else => {},
     };
 }
@@ -310,14 +311,14 @@ pub fn drawDocument(area: dvui.Rect.Physical, active: bool) void {
     if (open) {
         // An open canvas: drafting surface everywhere, and its axes
         // through the origin.
-        area.fill(.square, .{ .color = .{ .color = if (canvas_theme.in_sketch) sketch_colours.now.page else app.colors.paper } });
+        area.fill(.square, .{ .color = .{ .color = if (canvas_theme.in_sketch) sketch_colours.now.page else canvas_colours.now.page } });
     } else {
         const sheet_rect = doc.state.view.rect(area, sheet.box());
-        sheet_rect.fill(.square, .{ .color = .{ .color = app.colors.paper } });
+        sheet_rect.fill(.square, .{ .color = .{ .color = canvas_colours.now.page } });
         // The grid across the whole canvas, desk and sheet alike.
         canvas_grids.drawGrid(area);
         canvas_panels.drawMargins(area, sheet);
-        sheet_rect.stroke(.square, .{ .thickness = px, .color = .{ .color = app.colors.edge } });
+        sheet_rect.stroke(.square, .{ .thickness = px, .color = .{ .color = canvas_colours.now.page_edge } });
     }
     // An open canvas: the document's layers and the view's own (grid,
     // axes, check results, construction lines) in their stacking order;
@@ -346,7 +347,7 @@ fn drawFrameBound(area: dvui.Rect.Physical) void {
     const b = sp.bound orelse return;
     const px = dvui.windowNaturalScale();
     const past = app.workAreaPast(doc.shown_space);
-    const colour = if (past) app.colors.overflow else app.colors.guide;
+    const colour = if (past) canvas_colours.now.problem else canvas_colours.now.work_area;
     doc.state.view.rect(area, b).stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = colour } });
     const corner = doc.state.view.toPx(area, .{ .x = b.x0, .y = b.y1 });
     const font = dvui.Font.theme(.body).larger(-1);
@@ -387,7 +388,7 @@ pub fn drawSpacePanels(area: dvui.Rect.Physical, space: ?usize, layer: ?layout.m
         // A panel past the sheet's edge is outlined in the warning colour;
         // a shape not promoted (a container only), as construction is.
         const promoted = doc.state.model.panels.items[pi].promoted;
-        const edge = if (is_context) app.colors.select else if (off) app.colors.overflow else if (!promoted) app.colors.guide.opacity(0.8) else app.colors.panel_edge;
+        const edge = if (is_context) canvas_colours.now.selected else if (off) canvas_colours.now.problem else if (!promoted) canvas_colours.now.boundary.opacity(0.8) else canvas_colours.now.panel_edge;
         const thickness = if (is_context or off) 2 * px else px;
         // A panel made from a closed path is drawn as that path; its
         // margins (still a band inside its box) are not shown.
@@ -399,7 +400,7 @@ pub fn drawSpacePanels(area: dvui.Rect.Physical, space: ?usize, layer: ?layout.m
         if (shaped) {
             app.strokeOutline(area, body orelse pl.?.edge.?, app.panelOrigin(pi), thickness, edge);
             // Its ink area: its outline moved in by its margins.
-            if (app.inkRegionCached(pi)) |ink| app.strokeOutline(area, ink, app.panelOrigin(pi), px, app.colors.guide.opacity(0.45));
+            if (app.inkRegionCached(pi)) |ink| app.strokeOutline(area, ink, app.panelOrigin(pi), px, canvas_colours.now.margin.opacity(0.45));
         } else {
             canvas_panels.drawPanelMargins(area, pi);
             // The selected panel's outline marches; others are content edges.
@@ -446,7 +447,7 @@ fn drawUnhandled(area: dvui.Rect.Physical, space: usize, li: usize) void {
     const sp = m.spaces.items[space].*;
     const ms = m.logic.s.membersOf(sp.layers.items[li].id) orelse return;
     const px = dvui.windowNaturalScale();
-    const colour = app.colors.overflow;
+    const colour = canvas_colours.now.problem;
     const arena = dvui.currentWindow().arena();
     for (0..ms.len()) |i| {
         const id = ms.at(@intCast(i));
@@ -454,7 +455,7 @@ fn drawUnhandled(area: dvui.Rect.Physical, space: usize, li: usize) void {
         const fb = m.logic.fallback.get(id) orelse continue;
         const d = fb.moved.mm();
         var corner: ?dvui.Point.Physical = null;
-        if (canvas_unhandled.chosen(space, id)) if (canvas_unhandled.pickBox(space, fb)) |b| canvas_tracks.marchingBox(area, b, app.colors.select, 2 * px);
+        if (canvas_unhandled.chosen(space, id)) if (canvas_unhandled.pickBox(space, fb)) |b| canvas_tracks.marchingBox(area, b, canvas_colours.now.selected, 2 * px);
         // Its cached drawing, if its version saved one, over the outline.
         for (fb.drawn) |path| {
             var pts: std.ArrayList(dvui.Point.Physical) = .empty;

@@ -18,6 +18,7 @@ const Parent = layout.model.Parent;
 const canvas_dims = @import("dims.zig");
 const canvas_select = @import("select.zig");
 const app = @import("../main.zig");
+const canvas_colours = @import("colours.zig");
 const canvas_tracks = @import("tracks.zig");
 const flow_view = @import("../flow/root.zig");
 const sketch_draw = @import("../sketch/draw.zig");
@@ -193,7 +194,7 @@ pub fn drawPanelEdit(area: dvui.Rect.Physical) void {
     const px = dvui.windowNaturalScale();
     const pe = doc.panel_edit orelse return;
     if (pe.panel >= doc.state.model.panels.items.len) return;
-    canvas_tracks.marchingBox(area, app.panelBox(pe.panel), app.colors.select, 1.5 * px);
+    canvas_tracks.marchingBox(area, app.panelBox(pe.panel), canvas_colours.now.selected, 1.5 * px);
     const t = peTarget() orelse return;
     const hover = doc.pe_hover orelse return;
     const from = doc.pe_press orelse hover;
@@ -209,7 +210,7 @@ pub fn drawPanelEdit(area: dvui.Rect.Physical) void {
     const p = doc.state.model.gridPoint(t.parent, t.grid, @as(f64, @floatFromInt(c0)) + @as(f64, @floatFromInt(cols - 1)) / 2, @as(f64, @floatFromInt(r0)) + @as(f64, @floatFromInt(rows - 1)) / 2);
     const cx = p.x + st.offset.x;
     const cy = p.y + st.offset.y;
-    canvas_tracks.guideBox(area, sheet_view.onSheet(t.parent, .{ .x0 = cx - w / 2, .x1 = cx + w / 2, .y0 = cy - h / 2, .y1 = cy + h / 2 }), app.colors.select, 1.5 * px);
+    canvas_tracks.guideBox(area, sheet_view.onSheet(t.parent, .{ .x0 = cx - w / 2, .x1 = cx + w / 2, .y0 = cy - h / 2, .y1 = cy + h / 2 }), canvas_colours.now.preview, 1.5 * px);
 }
 
 pub fn panelEditEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {

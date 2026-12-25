@@ -9,6 +9,7 @@ const docviews = @import("../views.zig");
 const accepted = @import("../fields.zig");
 const Parent = layout.model.Parent;
 const app = @import("../main.zig");
+const canvas_colours = @import("../canvas/colours.zig");
 const style_props = @import("../style_props.zig");
 const browser_pane = @import("../browser_pane.zig");
 const doc = @import("../doc.zig");
@@ -615,7 +616,7 @@ fn galleyTextWidth(box: *dvui.BoxWidget) f32 {
 
 pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) void {
     // A page to write on: the paper colour, nothing of the canvas.
-    area.fill(.{}, .{ .color = .{ .color = app.colors.paper } });
+    area.fill(.{}, .{ .color = .{ .color = canvas_colours.now.page } });
     const g: Parent = .{ .space = doc.shown_space };
     const items = doc.state.model.flowItems(g, 0);
     const a = doc.state.gpa;
@@ -701,7 +702,7 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
 
     const ns = dvui.windowNaturalScale();
     const font = dvui.themeGet().font_body.withFamily(app.editor_face_family).withSize(galleyFontSize());
-    const ink = app.colors.ink; // the paper's own ink, whatever the chrome's scheme
+    const ink = canvas_colours.now.ink; // the paper's own ink, whatever the chrome's scheme
     var scroll = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{ .expand = .both, .background = false });
     defer scroll.deinit();
     const free = if (doc.canvas_free) |cf| cf.free else box.data().contentRectScale().r;
@@ -820,13 +821,13 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
                     const color: dvui.Color = switch (piece.kind) {
                         .ink => ink,
                         .faint => ink.opacity(0.35),
-                        .placeholder => app.colors.select.opacity(0.7),
+                        .placeholder => canvas_colours.now.placeholder.opacity(0.7),
                     };
                     canvas_paint.fillRegionIn(piece.region, fr, .{ .flat = color });
                 }
             },
-            .equation => tl.addText(t, .{ .font = dvui.themeGet().font_mono.withSize(font.size * 1.2), .color_text = .{ .color = app.colors.construction } }),
-            .tile => tl.addText(t, .{ .color_text = .{ .color = app.colors.construction } }),
+            .equation => tl.addText(t, .{ .font = dvui.themeGet().font_mono.withSize(font.size * 1.2), .color_text = .{ .color = canvas_colours.now.construction } }),
+            .tile => tl.addText(t, .{ .color_text = .{ .color = canvas_colours.now.construction } }),
             .table => {
                 if (table_k < tables.items.len and table_k < table_rs.len) {
                     const tg = tables.items[table_k];
@@ -857,19 +858,19 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
         var cr = tl.cursor_rect.plus(.{ .x = -1 });
         cr.y += caret_dy;
         cr.w = 2;
-        tl.screenRectScale(cr).r.fill(.{}, .{ .color = .{ .color = app.colors.select } });
+        tl.screenRectScale(cr).r.fill(.{}, .{ .color = .{ .color = canvas_colours.now.selected } });
     }
     tl.deinit();
     // The tables' grids, over the lines that hold them.
     const shown_tables = @min(table_k, tables.items.len, table_rs.len);
     for (tables.items[0..shown_tables], table_rs[0..shown_tables]) |tg, rs| {
         const editing: ?table_view.CellEdit = if (doc.table_cell) |ce| (if (ce.parent.eql(g) and ce.region == 0 and ce.index == tg.index) ce else null) else null;
-        table_view.drawGalleyTable(tg, items[tg.index].what.table, rs, font, ink, ink.opacity(0.45), app.colors.select.opacity(0.14), app.colors.select, if (active) editing else null);
+        table_view.drawGalleyTable(tg, items[tg.index].what.table, rs, font, ink, ink.opacity(0.45), canvas_colours.now.selected.opacity(0.14), canvas_colours.now.selected, if (active) editing else null);
     }
     for (tags[0..n_tags], tag_rs[0..n_tags]) |tg, rs| {
         var buf: [4]u8 = undefined;
         const label = std.fmt.bufPrint(&buf, "H{d}", .{tg.level}) catch continue;
-        dvui.renderText(.{ .font = tag_font, .text = label, .rs = rs, .color = app.colors.construction }) catch {};
+        dvui.renderText(.{ .font = tag_font, .text = label, .rs = rs, .color = canvas_colours.now.construction }) catch {};
     }
     // The keyboard stays the canvas's (Graven's flow keys), whatever in
     // the galley a press gave it to.

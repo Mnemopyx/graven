@@ -23,6 +23,7 @@ const TileId = layout.TileId;
 const occt3d = @import("graven_occt3d");
 const SkTool = @import("sketch/tools.zig").SkTool;
 const app = @import("main.zig");
+const canvas_colours = @import("canvas/colours.zig");
 const canvas_grids = @import("canvas/grids.zig");
 const canvas_paint = @import("canvas/paint.zig");
 const figure_tol = layout.model.figure_tolerance;
@@ -84,7 +85,7 @@ pub fn figureProperties(index: usize) void {
     app.propText("Placed", "{d} {s}", .{ uses, if (uses == 1) "time" else "times" }, 6);
     // The ink, fitted into a box the pane's width.
     {
-        var box = dvui.box(@src(), .{}, .{ .expand = .horizontal, .min_size_content = .{ .w = 120, .h = 220 }, .margin = .{ .y = 8 }, .background = true, .color_fill = .{ .color = app.colors.paper }, .border = .all(1), .id_extra = 5 });
+        var box = dvui.box(@src(), .{}, .{ .expand = .horizontal, .min_size_content = .{ .w = 120, .h = 220 }, .margin = .{ .y = 8 }, .background = true, .color_fill = .{ .color = canvas_colours.now.page }, .border = .all(1), .id_extra = 5 });
         defer box.deinit();
         drawInk(box.data().contentRectScale().r, index, ink, b);
     }
