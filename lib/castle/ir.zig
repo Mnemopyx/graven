@@ -165,7 +165,7 @@ pub const Op = enum(u16) {
 
     /// Whether the result is 0 or 1: a comparison.
     pub fn compares(op: Op) bool {
-        return @intFromEnum(op) <= @intFromEnum(Op.f64_ge);
+        return @backingInt(op) <= @backingInt(Op.f64_ge);
     }
 };
 
@@ -184,10 +184,12 @@ pub const Expr = union(enum) {
     un: struct { op: Op, x: *const Expr },
     bin: struct { op: Op, x: *const Expr, y: *const Expr },
     /// Memory at `at` (none: 0) plus a fixed offset.
-    load: struct { type: Val, at: ?*const Expr = null, offset: u32 },
+    /// `bytes`: only so many of it, the rest its sign or 0.
+    load: struct { type: Val, at: ?*const Expr = null, offset: u32, bytes: ?u8 = null, signed: bool = false },
     /// One byte of it, as an i32.
     load_byte: struct { at: *const Expr, offset: u32 },
-    store: struct { type: Val, at: ?*const Expr = null, offset: u32, x: *const Expr },
+    /// `bytes`: only the lowest of it.
+    store: struct { type: Val, at: ?*const Expr = null, offset: u32, x: *const Expr, bytes: ?u8 = null },
     get_global: u32,
     set_global: struct { global: u32, x: *const Expr },
     call: struct { f: Callee, args: []const *const Expr },
@@ -198,20 +200,36 @@ pub const Expr = union(enum) {
     pick: struct { type: Val, c: *const Expr, x: *const Expr, y: *const Expr },
     /// The value of `x` or of `y`, both worked out, then `c`.
     select: struct { x: *const Expr, y: *const Expr, c: *const Expr },
-    /// Without a value, as are the next three.
+    /// Without a value, as are the next three, but a block with a type:
+    /// `br_value` gives it one.
     @"if": struct { c: *const Expr, then: []const *const Expr, @"else": []const *const Expr = &.{} },
-    block: struct { label: Label, code: []const *const Expr },
+    block: struct { label: Label, code: []const *const Expr, type: ?Val = null },
     loop: struct { label: Label, code: []const *const Expr },
     br: Label,
+    br_value: struct { label: Label, x: *const Expr },
     br_if: struct { label: Label, c: *const Expr },
     ret: ?*const Expr,
     /// A trap: a place never reached. It stands for a value of any type.
     @"unreachable",
     /// The memory larger by that many pages (its old size, or -1).
     grow: *const Expr,
+    /// The memory's size in pages.
+    pages,
+    /// `n` bytes from `x` on put at `at`.
+    copy: Bytes,
+    /// `n` bytes at `at` made `x`.
+    fill: Bytes,
+
+    const Bytes = struct { at: *const Expr, x: *const Expr, n: *const Expr };
 };
 
-pub const Callee = union(enum) { import: Import, func: u32 };
+pub const Callee = union(enum) {
+    /// One of a formula's.
+    import: Import,
+    func: u32,
+    /// One of `Program.imports`.
+    host: u32,
+};
 
 /// The one global of a formulas' module: the tag of the value a function
 /// returned.
@@ -296,15 +314,23 @@ pub const Body = struct {
     code: []const *const Expr,
 };
 
-/// A module of its own, for `wasm.programBytes`: it has no imports, and
-/// functions and globals are called by their places here.
+/// A module of its own, for `wasm.programBytes`: functions and globals are
+/// called by their places here.
 pub const Program = struct {
+    /// Functions of the host's.
+    imports: []const Host = &.{},
     functions: []const Function,
     globals: []const Global = &.{},
     exports: []const Export = &.{},
     /// Run when the module is made ready.
     start: ?u32 = null,
+    /// Its size at first.
+    pages: u32 = 0,
+    data: []const Data = &.{},
 
+    pub const Name = struct { module: []const u8, name: []const u8 };
+    pub const Host = struct { from: Name, params: []const Val, result: ?Val };
+    pub const Data = struct { at: u32, bytes: []const u8 };
     pub const Function = struct {
         params: []const Val,
         result: ?Val,
@@ -312,9 +338,10 @@ pub const Program = struct {
         locals: []const Val,
         code: []const *const Expr,
     };
-    /// `init`: a constant.
-    pub const Global = struct { type: Val, mutable: bool, init: *const Expr };
-    pub const Export = struct { name: []const u8, what: union(enum) { func: u32, global: u32 } };
+    /// `init`: a constant, or an immutable global of the host's; null for
+    /// one of the host's, or not known yet.
+    pub const Global = struct { type: Val, mutable: bool, init: ?*const Expr, from: ?Name = null };
+    pub const Export = struct { name: []const u8, what: union(enum) { func: u32, global: u32, host: u32 } };
 };
 
 /// A function as written: its locals and code (`wasm.bodyBytes`).

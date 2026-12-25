@@ -26,7 +26,8 @@ What you make with Graven (your documents and the SVG, 3MF and STEP files
 it writes from them) is yours; these licences do not cover it.
 
 Third-party parts keep their own licences: OCCT (LGPL 2.1 with the Open
-CASCADE exception, in its archive), HarfBuzz, SDL, DVUI and the other
+CASCADE exception, in its archive), AssemblyScript's library
+(lib/castle/std/NOTICE.md), HarfBuzz, SDL, DVUI and the other
 packages named in build.zig.zon (each package's own licence file), and
 fonts (as each font states, mostly the SIL Open Font License; see
 examples/README.md and the Fonts window).

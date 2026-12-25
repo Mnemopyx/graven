@@ -1,10 +1,12 @@
 //! The parser's tree made into the IR: types worked out, names looked up,
 //! asc's rules checked, in one pass, as asc's compiler does it function
-//! for function. So far functions, module variables and statements on
-//! numbers; what else the language has is reported as not implemented.
+//! for function. So far functions, module variables, namespaces and
+//! statements on numbers; what else the language has is reported as not
+//! implemented.
 //!
 //! As with asc, only what is reached is looked at: the statements of the
-//! file, what it exports, and the functions those call.
+//! first file and of those it imports, what the first exports, and the
+//! functions those call.
 //!
 //! Derived from AssemblyScript 0.28.21 (src/compiler.ts, src/resolver.ts,
 //! src/program.ts, src/builtins.ts), Apache-2.0: see
@@ -16,6 +18,12 @@ const as = @import("graven_assemblyscript");
 const ir = @import("ir.zig");
 const fold = @import("fold.zig");
 const flows = @import("flow.zig");
+const builtins = @import("builtins.zig");
+const program = @import("program.zig");
+const Element = program.Element;
+const File = program.File;
+const Function = program.Function;
+const Global = program.Global;
 const Flow = flows.Flow;
 const Local = flows.Local;
 const Type = @import("types.zig").Type;
@@ -52,87 +60,49 @@ pub const Converted = struct {
     notes: Notes,
 };
 
-/// Converts a file without problems; those found now go to `problems`.
-/// All is made in `a`, and holds on to the tree.
-pub fn convert(a: Allocator, tree: *const as.Tree, problems: *as.Problems) Error!Converted {
-    var target: flows.Target = .{ .flow = undefined };
-    var flow: Flow = .{ .a = a, .target = &target };
-    target.flow = &flow;
-    var c: Converter = .{ .a = a, .m = .{ .a = a }, .tree = tree, .problems = problems, .flow = &flow };
-    const statements = tree.root.data.file.statements;
-    for (statements) |s| try c.declare(s, false);
-    for (statements) |s| if (s.data == .@"export") try c.declareExports(s);
-    for (statements) |s| try c.topLevel(s);
-    const body = c.start.items;
-    var exports: std.ArrayList(ir.Program.Export) = .empty;
-    for (c.exports.keys(), c.exports.values()) |name, e| switch (e.what) {
-        .function => |*f| {
-            if (!try c.resolve(f)) continue;
-            // Exported, it takes fewer arguments than it has parameters
-            // where they have initializers.
-            const g = if (f.required < f.params.len) try c.filling(f) else f;
-            if (try c.function(g)) try exports.append(a, .{ .name = name, .what = .{ .func = g.index.? } });
-        },
-        .global => |*g| if (g.state == .done) try exports.append(a, .{ .name = name, .what = .{ .global = g.index } }),
-        .alias => {},
-        .other => |what| _ = try c.not(e.name, what),
-    };
-    var start: ?u32 = null;
-    if (body.len > 0) {
-        start = @intCast(c.functions.items.len);
-        try c.functions.append(a, .{ .params = &.{}, .result = null, .locals = try c.vals(target.locals.items), .code = body });
-    }
+/// Converts what `file` and those it imports hold; problems go to `p`. All
+/// is made in the program's arena, and holds on to its trees.
+pub fn convert(p: *program.Program, file: *File) Error!Converted {
+    const a = p.a;
+    var c: Converter = .{ .a = a, .m = .{ .a = a }, .p = p, .flow = &file.flow, .file = file, .body = undefined };
+    var main: List = .empty;
+    c.body = &main;
+    try c.compileFile(file);
+    try c.exportAll(file);
+    // Those marked `@lazy`, and what they call.
+    var done: usize = 0;
+    while (done < c.waiting.items.len) : (done += 1) _ = try c.functionNow(c.waiting.items[done]);
+    const m = c.m;
+    const end: u32 = @intCast(std.mem.alignForward(u64, c.memory, 4));
+    for (c.ends.items) |g| c.globals.items[g].init = try m.int(@bitCast(end));
     if (c.filling_exported) {
-        try exports.append(a, .{ .name = "__setArgumentsLength", .what = .{ .func = @intCast(c.functions.items.len) } });
-        const set = try c.m.e(.{ .set_global = .{ .global = c.arguments.?, .x = try c.m.get(0) } });
-        try c.functions.append(a, .{ .params = &.{.i32}, .result = null, .locals = &.{}, .code = try c.m.list(&.{set}) });
+        try c.exports.put(a, "__setArgumentsLength", .{ .func = @intCast(c.functions.items.len) });
+        const set = try m.e(.{ .set_global = .{ .global = c.arguments.?, .x = try m.get(0) } });
+        try c.addCode(&.{.i32}, &.{}, try m.list(&.{set}));
     }
+    // One that only calls a file's own is that.
+    const start: ?u32 = if (main.items.len == 1 and main.items[0].* == .call) main.items[0].call.f.func else if (main.items.len > 0) start: {
+        try c.addCode(&.{}, &.{}, main.items);
+        break :start @intCast(c.functions.items.len - 1);
+    } else null;
+    const exports = try a.alloc(ir.Program.Export, c.exports.count());
+    for (c.exports.keys(), c.exports.values(), exports) |name, what, *e| e.* = .{ .name = name, .what = what };
     return .{
-        .program = .{ .functions = c.functions.items, .globals = c.globals.items, .exports = exports.items, .start = start },
+        .program = .{
+            .imports = c.imports.items,
+            .functions = c.functions.items,
+            .globals = c.globals.items,
+            .exports = exports,
+            .start = start,
+            .pages = if (c.data.items.len == 0) 0 else @intCast(std.mem.alignForward(u64, end, 0x10000) >> 16),
+            .data = c.data.items,
+        },
         .notes = c.notes,
     };
 }
 
-/// Something declared at the top of the file.
-const Element = struct {
-    name: *const Node,
-    what: union(enum) {
-        function: Function,
-        global: Global,
-        alias: Alias,
-        /// What it is, not implemented.
-        other: []const u8,
-    },
-};
-
-const Function = struct {
-    node: *const Node.Function,
-    name: *const Node,
-    exported: bool = false,
-    state: enum { new, resolved, compiled, failed } = .new,
-    params: []const Type = &.{},
-    /// So many must be given.
-    required: usize = 0,
-    result: Type = .void,
-    index: ?u32 = null,
-    flow: *Flow = undefined,
-    target: flows.Target = undefined,
-    filling: ?*Function = null,
-};
-
-const Global = struct {
-    node: *const Node,
-    constant: bool,
-    state: enum { new, done, failed } = .new,
-    pending: bool = false,
-    type: Type = .auto,
-    index: u32 = undefined,
-};
-
-const Alias = struct { node: *const Node, resolving: bool = false };
-
 /// How the value of an expression is wanted besides its type.
-const How = packed struct {
+pub const How = packed struct {
     /// Converted where that loses nothing, else a problem.
     implicit: bool = false,
     /// Converted whatever it loses.
@@ -142,64 +112,70 @@ const How = packed struct {
     /// Not wanted.
     drop: bool = false,
 };
-const implicitly: How = .{ .implicit = true };
+pub const implicitly: How = .{ .implicit = true };
 
 const Kind = as.Kind;
 
-const Converter = struct {
+pub const Converter = struct {
     a: Allocator,
     m: ir.Make,
-    tree: *const as.Tree,
-    problems: *as.Problems,
+    p: *program.Program,
     notes: Notes = .empty,
-    elements: std.StringArrayHashMapUnmanaged(*Element) = .empty,
-    exports: std.StringArrayHashMapUnmanaged(*Element) = .empty,
+    imports: std.ArrayList(ir.Program.Host) = .empty,
     functions: std.ArrayList(ir.Program.Function) = .empty,
     /// Those of `functions` with a name, by index.
-    sources: std.ArrayList(*Function) = .empty,
+    sources: std.ArrayList(?*Function) = .empty,
     globals: std.ArrayList(ir.Program.Global) = .empty,
     global_types: std.ArrayList(Type) = .empty,
-    /// What runs when the module is made ready.
-    start: List = .empty,
-    /// How many arguments an exported function was called with, where it
-    /// has some that may be left out: a global.
+    exports: std.StringArrayHashMapUnmanaged(@FieldType(ir.Program.Export, "what")) = .empty,
+    data: std.ArrayList(ir.Program.Data) = .empty,
+    /// The memory's first free byte. As with asc, nothing is at 0.
+    memory: u64 = 8,
+    /// Globals that say where the data ends.
+    ends: std.ArrayList(u32) = .empty,
+    /// Functions marked `@lazy`, to be compiled at the end.
+    waiting: std.ArrayList(*Function) = .empty,
+    /// How many arguments a function was called with, where it has some
+    /// that may be left out: a global.
     arguments: ?u32 = null,
     filling_exported: bool = false,
     labels: u32 = 0,
 
-    // The function being compiled:
+    // Where the compiler is:
+    /// Of the code being compiled, for problems.
+    file: *File,
+    /// What runs when the module is made ready.
+    body: *List,
+    /// The namespace whose statements are being compiled.
+    space: ?*Element = null,
+    /// The functions being made part of others.
+    inlining: std.ArrayList(*const Element) = .empty,
     flow: *Flow,
-    result: Type = .void,
-    exported: bool = false,
     /// The last expression's type.
     type: Type = .void,
 
     // Problems
 
-    fn report(c: *Converter, code: Code, range: Range, args: []const []const u8) void {
-        c.problems.add(.{
-            .code = code,
-            .start = range.start,
-            .end = range.end,
-            .arg = if (args.len > 0) args[0] else "",
-            .more = .{ if (args.len > 1) args[1] else "", if (args.len > 2) args[2] else "" },
-        });
+    pub fn report(c: *Converter, code: Code, range: Range, args: []const []const u8) void {
+        c.p.report(c.file, code, range, args) catch {
+            c.p.failed = true;
+        };
     }
 
-    fn fail(c: *Converter, code: Code, range: Range, args: []const []const u8) E {
+    pub fn fail(c: *Converter, code: Code, range: Range, args: []const []const u8) E {
         c.report(code, range, args);
         return c.trap();
     }
 
-    fn trap(c: *Converter) E {
+    pub fn trap(c: *Converter) E {
         return c.m.e(.@"unreachable");
     }
 
-    fn not(c: *Converter, node: *const Node, what: []const u8) E {
+    pub fn not(c: *Converter, node: *const Node, what: []const u8) E {
         return c.fail(.not_implemented, node.range, &.{what});
     }
 
-    fn count(c: *Converter, n: usize) Error![]const u8 {
+    pub fn count(c: *Converter, n: usize) Error![]const u8 {
         return std.fmt.allocPrint(c.a, "{d}", .{n});
     }
 
@@ -213,159 +189,249 @@ const Converter = struct {
         return c.global_types.items[i];
     }
     pub fn sourceOf(c: *const Converter, i: u32) *const Function {
-        return c.sources.items[i];
+        return c.sources.items[i].?;
     }
 
     fn canOverflow(c: *Converter, x: *const Expr, t: Type) bool {
         return c.flow.canOverflow(x, t, c);
     }
 
-    // Declarations
+    // Files
 
-    fn declare(c: *Converter, node: *const Node, default: bool) Error!void {
-        const e = try c.a.create(Element);
-        const exported = default or switch (node.data) {
-            .function => |f| f.flags.@"export",
-            .class, .interface => |d| d.flags.@"export",
-            inline .@"enum", .namespace, .type => |d| d.flags.@"export",
-            else => false,
-        };
-        switch (node.data) {
-            .function => |*f| {
-                const what: ?[]const u8 = if (f.type_parameters != null) "Generic functions" else if (f.flags.ambient) "Imported functions" else null;
-                e.* = .{ .name = f.name, .what = if (what) |w| .{ .other = w } else .{ .function = .{ .node = f, .name = f.name, .exported = exported } } };
-            },
-            .variables => |v| {
-                for (v.declarations) |d| {
-                    const x = &d.data.variable;
-                    const g = try c.a.create(Element);
-                    g.* = .{ .name = x.name, .what = if (x.flags.ambient) .{ .other = "Imported variables" } else .{ .global = .{ .node = d, .constant = x.flags.@"const" } } };
-                    try c.add(g, x.flags.@"export", false);
-                }
-                return;
-            },
-            .type => |*t| e.* = .{ .name = t.name, .what = if (t.type_parameters != null) .{ .other = "Generic types" } else .{ .alias = .{ .node = node } } },
-            .class => |d| e.* = .{ .name = d.name, .what = .{ .other = "Classes" } },
-            .interface => |d| e.* = .{ .name = d.name, .what = .{ .other = "Interfaces" } },
-            .@"enum" => |d| e.* = .{ .name = d.name, .what = .{ .other = "Enums" } },
-            .namespace => |d| e.* = .{ .name = d.name, .what = .{ .other = "Namespaces" } },
-            .export_default => |d| return c.declare(d.declaration, true),
-            else => return,
-        }
-        return c.add(e, exported, default);
+    fn compileFile(c: *Converter, f: *File) Error!void {
+        if (f.compiled) return;
+        f.compiled = true;
+        const outer = .{ c.file, c.flow, c.body };
+        var body: List = .empty;
+        c.file = f;
+        c.flow = &f.flow;
+        c.body = &body;
+        for (f.tree.?.root.data.file.statements) |s| try c.topLevel(s);
+        c.file, c.flow, c.body = outer;
+        if (body.items.len == 0) return;
+        try c.addCode(&.{}, f.target.locals.items, body.items);
+        try c.body.append(c.a, try c.m.call(.{ .func = @intCast(c.functions.items.len - 1) }, &.{}));
     }
 
-    fn add(c: *Converter, e: *Element, exported: bool, default: bool) Error!void {
-        const name = e.name.data.identifier.text;
-        const got = try c.elements.getOrPut(c.a, name);
-        if (got.found_existing) return c.report(.duplicate_identifier, e.name.range, &.{name});
-        got.value_ptr.* = e;
-        if (exported) try c.exports.put(c.a, name, e);
-        // As with asc, by its own name too.
-        if (default) try c.exports.put(c.a, "default", e);
-    }
-
-    /// `export { a, b as c }`.
-    fn declareExports(c: *Converter, node: *const Node) Error!void {
-        const x = node.data.@"export";
-        if (x.path != null) {
-            _ = try c.not(node, "Exports from other files");
-            return;
-        }
-        for (x.members orelse &.{}) |m| {
-            const member = m.data.export_member;
-            const name = member.name.data.identifier.text;
-            const as_name = member.renamed orelse member.name;
-            const outside = as_name.data.identifier.text;
-            const e = c.elements.get(name) orelse {
-                c.report(.module_has_no_exported_member, member.name.range, &.{ "this file", name });
-                continue;
-            };
-            if (c.exports.contains(outside)) {
-                c.report(.export_declaration_conflicts_with_exported_declaration_of, as_name.range, &.{outside});
-                continue;
-            }
-            switch (e.what) {
-                .function => |*f| f.exported = true,
-                else => {},
-            }
-            try c.exports.put(c.a, outside, e);
-        }
+    fn addCode(c: *Converter, params: []const ir.Val, locals: []const Type, code: []const *const Expr) Error!void {
+        try c.functions.append(c.a, .{ .params = params, .result = null, .locals = try c.vals(locals), .code = code });
+        try c.sources.append(c.a, null);
     }
 
     fn topLevel(c: *Converter, node: *const Node) Error!void {
         switch (node.data) {
             .variables => |v| for (v.declarations) |d| {
-                const e = c.elements.get(d.data.variable.name.data.identifier.text).?;
                 // The second of a name is none.
-                if (e.what == .global and e.what.global.node == d) try c.global(&e.what.global);
+                const e = c.p.by_node.get(d) orelse continue;
+                const g = &e.what.global;
+                if (!g.ambient and !e.decorators.contains(.lazy)) _ = try c.global(e);
             },
-            .class, .@"enum", .namespace => {
+            .class, .@"enum" => {
                 // They run code; functions and types do not.
-                const e = c.elements.get(switch (node.data) {
-                    .class => |d| d.name,
-                    inline .@"enum", .namespace => |d| d.name,
-                    else => unreachable,
-                }.data.identifier.text).?;
-                if (e.what == .other) _ = try c.not(e.name, e.what.other);
+                const e = c.p.by_node.get(node) orelse return;
+                if (e.what == .other and !e.file.library and !e.decorators.contains(.lazy)) _ = try c.not(e.node.?, e.what.other);
             },
-            .import => _ = try c.not(node, "Imports"),
+            .namespace => |n| {
+                const outer = c.space;
+                c.space = c.p.by_node.get(node) orelse return;
+                for (n.members) |m| try c.topLevel(m);
+                c.space = outer;
+            },
+            .import, .@"export" => {
+                if (node.data == .@"export" and node.data.@"export".path == null) return;
+                if (try c.p.found(try c.p.pathOf(c.file, node))) |f| try c.compileFile(f);
+            },
             .export_import => _ = try c.not(node, "Imports"),
-            .function, .interface, .type, .@"export", .module => {},
+            .function, .interface, .type, .module => {},
             .export_default => |d| try c.topLevel(d.declaration),
-            else => try c.statement(node, &c.start),
+            else => try c.statement(node, c.body),
         }
     }
 
-    fn global(c: *Converter, g: *Global) Error!void {
-        const d = &g.node.data.variable;
+    /// What the module exports: the exports of its first file.
+    fn exportAll(c: *Converter, file: *File) Error!void {
+        for (file.exports.keys(), file.exports.values()) |name, e| try c.exportOne(name, e);
+        for (file.stars.items) |f| try c.exportAll(f);
+    }
+
+    fn exportOne(c: *Converter, name: []const u8, e: *Element) Error!void {
+        const outer = c.file;
+        defer c.file = outer;
+        c.file = e.file;
+        switch (e.what) {
+            .function => |*f| {
+                if (f.node.type_parameters != null or e.decorators.contains(.builtin)) return;
+                if (!try c.resolve(f)) return;
+                // Exported, it takes fewer arguments than it has parameters
+                // where they have initializers.
+                const fills = f.required < f.params.len;
+                const g = if (fills) try c.filling(f) else f;
+                c.filling_exported = c.filling_exported or fills;
+                // As with asc, one marked `@lazy` is not there yet.
+                if (!try c.function(g) or g.state != .compiled or c.exports.contains(name)) return;
+                try c.exports.put(c.a, name, if (g.imported) .{ .host = g.index.? } else .{ .func = g.index.? });
+            },
+            .global => |*g| {
+                if (!try c.global(e) or c.exports.contains(name)) return;
+                if (g.value != null) {
+                    _ = try c.not(e.node.?, "Exports of what is marked '@inline'");
+                } else try c.exports.put(c.a, name, .{ .global = g.index });
+            },
+            .other => |what| if (e.file.library) {
+                _ = try c.not(e.node orelse return, what);
+            },
+            .alias, .namespace, .file => {},
+        }
+    }
+
+    /// Room in the memory for so many bytes, which it holds at first:
+    /// their address.
+    pub fn addData(c: *Converter, bytes: []const u8, alignment: u32) Error!u32 {
+        const at = std.mem.alignForward(u64, c.memory, alignment);
+        try c.data.append(c.a, .{ .at = @intCast(at), .bytes = bytes });
+        c.memory = at + bytes.len;
+        return @intCast(at);
+    }
+
+    // Variables of the module
+
+    /// Compiled, if it was not; whether it can be used.
+    fn global(c: *Converter, e: *Element) Error!bool {
+        const g = &e.what.global;
+        if (g.state != .new) return g.state != .failed or g.pending;
+        const outer = c.file;
+        defer c.file = outer;
+        c.file = e.file;
         g.state = .failed;
         g.pending = true;
         defer g.pending = false;
+        const node = g.node.?;
+        const d = &node.data.variable;
         var x: ?*const Expr = null;
         if (d.type) |t| {
-            g.type = try c.typeOf(t) orelse return;
-            if (g.type == .void) return c.report(.type_expected, t.range, &.{});
+            const known = try c.typeOf(t, e.parent.?) orelse return false;
+            if (known == .void) {
+                c.report(.type_expected, t.range, &.{});
+                return false;
+            }
+            g.type = known;
         } else if (d.initializer) |i| {
-            x = try c.expression(i, .auto, .{ .wrap = true });
-            if (c.type == .void) return c.report(.type_is_not_assignable_to_type, i.range, &.{ "void", "<auto>" });
+            x = try c.initial(e, i, .auto, .{ .wrap = true });
+            if (c.type == .void) {
+                c.report(.type_is_not_assignable_to_type, i.range, &.{ "void", "<auto>" });
+                return false;
+            }
             g.type = c.type;
-        } else return c.report(.type_expected, d.name.range.atEnd(), &.{});
-        var init: Expr = g.type.val().zero();
-        var mutable = !g.constant;
-        g.index = @intCast(c.globals.items.len);
+        } else {
+            c.report(.type_expected, d.name.range.atEnd(), &.{});
+            return false;
+        }
+        try c.note(d.name, .{ .type = g.type, .refers = .{ .declared = d.name } });
+        if (e.decorators.contains(.builtin)) {
+            // The end of the data, known at the end.
+            if (std.StaticStringMap(void).initComptime(.{ .{"__heap_base"}, .{"__data_end"}, .{"__stack_pointer"} }).has(e.name)) {
+                g.index = try c.addGlobal(g.type, !g.constant, null);
+                try c.ends.append(c.a, g.index);
+                g.state = .done;
+                return true;
+            }
+            _ = try c.not(d.name, e.name);
+            return false;
+        }
+        if (g.ambient) {
+            const from = try c.importName(e);
+            g.index = try c.addGlobal(g.type, !g.constant, null);
+            c.globals.items[g.index].from = from;
+            g.state = .done;
+            return true;
+        }
+        const fixed = e.decorators.contains(.@"inline");
+        var init: ?Expr = g.type.val().zero();
         if (d.initializer) |i| {
-            const value = x orelse try c.expression(i, g.type, .{ .implicit = true, .wrap = true });
-            g.index = @intCast(c.globals.items.len);
-            if (fold.run(value, c.globals.items)) |known| {
-                init = known;
+            const value = x orelse try c.initial(e, i, g.type, .{ .implicit = true, .wrap = true });
+            init = fold.run(value, c.globals.items);
+            if (init) |known| {
+                if (fixed) g.value = narrowed(known, g.type);
+            } else if (value.* == .get_global and !c.globals.items[value.get_global].mutable and
+                c.globals.items[value.get_global].from != null)
+            {
+                // One of the host's, which does not change.
+                init = value.*;
             } else {
-                mutable = true;
-                try c.start.append(c.a, try c.m.e(.{ .set_global = .{ .global = g.index, .x = value } }));
+                if (fixed) for (e.decorator_nodes) |n| if (program.Decorator.of(n.data.decorator.name) == .@"inline")
+                    c.report(.decorator_is_not_valid_here, n.range, &.{"inline"});
+                g.index = @intCast(c.globals.items.len);
+                try c.body.append(c.a, try c.m.e(.{ .set_global = .{ .global = g.index, .x = value } }));
             }
         }
-        _ = try c.addGlobal(g.type, mutable, init);
+        if (g.value == null) g.index = try c.addGlobal(g.type, !g.constant or init == null, init orelse g.type.val().zero());
         g.state = .done;
-        try c.note(d.name, .{ .type = g.type, .refers = .{ .declared = g.node } });
+        return true;
     }
 
-    fn addGlobal(c: *Converter, t: Type, mutable: bool, init: Expr) Error!u32 {
+    /// The first value of `e`: one marked `@lazy` is worked out as if at
+    /// the top of its file.
+    fn initial(c: *Converter, e: *const Element, node: *const Node, want: Type, how: How) E {
+        const outer = c.flow;
+        defer c.flow = outer;
+        if (e.decorators.contains(.lazy)) c.flow = &e.file.flow;
+        return c.expression(node, want, how);
+    }
+
+    fn addGlobal(c: *Converter, t: Type, mutable: bool, init: ?Expr) Error!u32 {
         const i: u32 = @intCast(c.globals.items.len);
-        try c.globals.append(c.a, .{ .type = t.val(), .mutable = mutable, .init = try c.m.e(init) });
+        try c.globals.append(c.a, .{ .type = t.val(), .mutable = mutable, .init = if (init) |x| try c.m.e(x) else null });
         try c.global_types.append(c.a, t);
         return i;
     }
 
-    /// Its value may be read or set here.
-    fn ready(c: *Converter, g: *const Global, at: *const Node, name: []const u8) bool {
+    /// Its value may be read or set here; where it is not marked `@lazy`,
+    /// its declaration must have been passed.
+    fn ready(c: *Converter, e: *Element, at: *const Node) Error!bool {
+        const g = &e.what.global;
+        const now = g.ambient or e.decorators.contains(.lazy) or e.decorators.contains(.builtin);
+        if (g.state == .new and now) return c.global(e);
         if (g.state == .failed and !g.pending) return false;
-        if (g.state != .done) c.report(.variable_used_before_its_declaration, at.range, &.{name});
+        if (g.state != .done) {
+            c.report(.variable_used_before_its_declaration, at.range, &.{e.name});
+            if (g.pending) c.type = g.type;
+        }
         return g.state == .done;
+    }
+
+    /// What the host calls something declared without a body or value: by
+    /// its file's name and its own, unless `@external` says otherwise.
+    fn importName(c: *Converter, e: *const Element) Error!ir.Program.Name {
+        var name = e.name;
+        var at = e.parent.?;
+        while (at.what != .file) : (at = at.parent.?) name = try std.fmt.allocPrint(c.a, "{s}.{s}", .{ at.name, name });
+        var from: ir.Program.Name = .{ .module = e.module_name orelse e.file.simpleName(), .name = name };
+        if (!e.decorators.contains(.external)) return from;
+        for (e.decorator_nodes) |d| if (program.Decorator.of(d.data.decorator.name) == .external) {
+            const args = d.data.decorator.arguments orelse &.{};
+            if (args.len == 0) {
+                c.report(.expected_at_least_arguments_but_got, d.range, &.{ "1", "0" });
+            } else if (args[0].data != .string) {
+                c.report(.string_literal_expected, args[0].range, &.{});
+            } else {
+                from.name = args[0].data.string;
+                if (args.len == 1) break;
+                if (args[1].data != .string) {
+                    c.report(.string_literal_expected, args[1].range, &.{});
+                    break;
+                }
+                from = .{ .module = from.name, .name = args[1].data.string };
+                if (args.len > 2) c.report(.expected_arguments_but_got, d.range, &.{ "2", try c.count(args.len) });
+            }
+            break;
+        };
+        return from;
     }
 
     // Types
 
-    fn typeOf(c: *Converter, node: *const Node) Error!?Type {
+    /// The type written as `node`, its names looked up from `scope` on.
+    pub fn typeOf(c: *Converter, node: *const Node, scope: *const Element) Error!?Type {
         const n = switch (node.data) {
             .named_type => |n| n,
             .omitted_type => {
@@ -383,26 +449,40 @@ const Converter = struct {
         };
         const name = n.name[0].data.identifier.text;
         const t: Type = found: {
-            if (n.name.len == 1) {
-                if (c.elements.get(name)) |e| switch (e.what) {
-                    .alias => |*x| {
-                        const type_ = x.node.data.type.type;
-                        if (x.resolving) {
-                            _ = try c.not(type_, "Recursive types");
+            var e = scope.lookup(name) orelse c.p.globals.get(name);
+            if (n.name.len == 1 and (e == null or e.?.file.library)) if (Type.named(name)) |t| break :found t;
+            e = e orelse try c.p.global(name);
+            for (n.name[1..], 1..) |next, i| if (e) |x| {
+                const text = next.data.identifier.text;
+                e = x.member(text) orelse {
+                    c.report(.property_does_not_exist_on_type, next.range, &.{ text, n.name[i - 1].data.identifier.text });
+                    return null;
+                };
+            };
+            if (e) |x| {
+                const type_ = x.shadow orelse x;
+                switch (type_.what) {
+                    .alias => |*alias| {
+                        const written = alias.node.data.type.type;
+                        const outer = c.file;
+                        defer c.file = outer;
+                        c.file = type_.file;
+                        if (alias.resolving) {
+                            _ = try c.not(written, "Recursive types");
                             return null;
                         }
-                        x.resolving = true;
-                        defer x.resolving = false;
-                        break :found try c.typeOf(type_) orelse return null;
+                        alias.resolving = true;
+                        defer alias.resolving = false;
+                        break :found try c.typeOf(written, type_) orelse return null;
                     },
                     .other => |what| {
                         _ = try c.not(node, what);
                         return null;
                     },
                     else => {},
-                } else if (Type.named(name)) |t| break :found t;
+                }
             }
-            if (library.has(name)) {
+            if (program.library.has(name)) {
                 _ = try c.not(node, name);
             } else c.report(.cannot_find_name, node.range, &.{name});
             return null;
@@ -417,6 +497,9 @@ const Converter = struct {
     /// Its parameters' and result's types.
     fn resolve(c: *Converter, f: *Function) Error!bool {
         if (f.state != .new) return f.state != .failed;
+        const outer = c.file;
+        defer c.file = outer;
+        c.file = f.element.file;
         const s = f.node.signature.data.function_type;
         const params = try c.a.alloc(Type, s.parameters.len);
         if (s.this != null) {
@@ -433,47 +516,55 @@ const Converter = struct {
                     return false;
                 },
             }
-            t.* = try c.typeOf(x.type) orelse return false;
+            t.* = try c.typeOf(x.type, f.element) orelse return false;
             if (t.* == .void) {
                 c.report(.type_expected, x.type.range, &.{});
                 return false;
             }
         }
-        f.result = try c.typeOf(s.returns) orelse return false;
+        f.result = try c.typeOf(s.returns, f.element) orelse return false;
         f.params = params;
         f.state = .resolved;
-        try c.note(f.name, .{ .type = f.result });
+        try c.note(f.node.name, .{ .type = f.result });
         return true;
+    }
+
+    /// Its number, though it may be compiled later.
+    fn reserve(c: *Converter, f: *Function) Error!void {
+        if (f.index != null) return;
+        f.index = @intCast(c.functions.items.len);
+        try c.functions.append(c.a, undefined);
+        try c.sources.append(c.a, f);
     }
 
     /// Ready to compile: its parameters its first locals.
     fn begin(c: *Converter, f: *Function) Error!void {
         f.state = .compiled;
-        f.index = @intCast(c.functions.items.len);
         // Its place: others are compiled before it is done.
-        try c.functions.append(c.a, undefined);
-        try c.sources.append(c.a, f);
-        f.flow = try c.a.create(Flow);
-        f.flow.* = .{ .a = c.a, .target = &f.target };
-        f.target = .{ .flow = f.flow };
+        try c.reserve(f);
+        const source = try c.a.create(flows.Source);
+        source.* = .{ .scope = f.element, .result = f.result, .exported = f.element.module_export };
+        const flow = try c.a.create(Flow);
+        flow.* = .{ .a = c.a, .target = &f.target, .source = source };
+        f.flow = flow;
+        f.target = .{ .flow = flow };
         for (f.node.signature.data.function_type.parameters, f.params) |p, t| {
             const name = p.data.parameter.name;
-            const l = try f.flow.addLocal(f.flow, name.data.identifier.text, t);
-            try f.flow.setLocal(l.index.?, .{ .initialized = true });
+            const l = try flow.addLocal(flow, name.data.identifier.text, t);
+            try flow.setLocal(l.index.?, .{ .initialized = true });
             try c.note(name, .{ .type = t, .refers = .{ .local = l.name } });
         }
     }
 
     /// What was being compiled, to go on with after a function.
-    const Outer = struct { flow: *Flow, result: Type, exported: bool, type: Type };
+    const Outer = struct { flow: *Flow, type: Type, file: *File };
 
     fn enter(c: *Converter, f: *Function) Outer {
         defer {
-            c.flow = f.flow;
-            c.result = f.result;
-            c.exported = f.exported;
+            c.flow = f.flow.?;
+            c.file = f.element.file;
         }
-        return .{ .flow = c.flow, .result = c.result, .exported = c.exported, .type = c.type };
+        return .{ .flow = c.flow, .type = c.type, .file = c.file };
     }
 
     fn leave(c: *Converter, f: *Function, outer: Outer, code: []const *const Expr) Error!void {
@@ -484,9 +575,8 @@ const Converter = struct {
             .code = code,
         };
         c.flow = outer.flow;
-        c.result = outer.result;
-        c.exported = outer.exported;
         c.type = outer.type;
+        c.file = outer.file;
     }
 
     fn vals(c: *Converter, ts: []const Type) Error![]const ir.Val {
@@ -495,10 +585,25 @@ const Converter = struct {
         return vs;
     }
 
-    /// Compiled, if it was not; whether it can be called.
+    /// Compiled, if it was not, or to be compiled later; whether it can be
+    /// called.
     fn function(c: *Converter, f: *Function) Error!bool {
         if (!try c.resolve(f)) return false;
         if (f.state == .compiled) return true;
+        if (f.element.decorators.contains(.lazy)) {
+            if (!f.waiting) try c.waiting.append(c.a, f);
+            f.waiting = true;
+            try c.reserve(f);
+            return true;
+        }
+        return c.functionNow(f);
+    }
+
+    fn functionNow(c: *Converter, f: *Function) Error!bool {
+        const e = f.element;
+        const outer_file = c.file;
+        defer c.file = outer_file;
+        c.file = e.file;
         const parameters = f.node.signature.data.function_type.parameters;
         for (parameters, 0..) |p, i| {
             const name = p.data.parameter.name;
@@ -508,17 +613,27 @@ const Converter = struct {
                 break;
             };
         }
-        const body = f.node.body orelse {
+        if (f.node.body == null and f.node.flags.ambient) {
+            f.state = .compiled;
+            f.imported = true;
+            f.index = @intCast(c.imports.items.len);
+            try c.imports.append(c.a, .{
+                .from = try c.importName(e),
+                .params = try c.vals(f.params),
+                .result = if (f.result == .void) null else f.result.val(),
+            });
+            return true;
+        }
+        if (f.node.body == null) {
             f.state = .failed;
-            c.report(.function_implementation_is_missing_or_not_immediately_following_the_declaration, f.name.range, &.{});
+            c.missingBody(f);
             return false;
-        };
+        }
+        if (f.node.flags.ambient) c.report(.an_implementation_cannot_be_declared_in_ambient_contexts, f.node.name.range, &.{});
         try c.begin(f);
         const outer = c.enter(f);
         var code: List = .empty;
-        if (body.data == .block) try c.statements(body.data.block.statements, &code) else _ = try c.not(body, "Arrow functions");
-        if (f.result != .void and !f.flow.flags.terminates)
-            c.report(.a_function_whose_declared_type_is_not_void_must_return_a_value, f.node.signature.data.function_type.returns.range, &.{});
+        try c.functionBody(f, &code);
         // As with asc: one statement that Binaryen says may go on, where a
         // value is wanted, is taken for the mark of an earlier problem. It
         // is a `switch` after which the rest was left out.
@@ -527,15 +642,27 @@ const Converter = struct {
         return true;
     }
 
+    fn missingBody(c: *Converter, f: *const Function) void {
+        c.report(.function_implementation_is_missing_or_not_immediately_following_the_declaration, f.node.name.range, &.{});
+    }
+
+    fn functionBody(c: *Converter, f: *const Function, code: *List) Error!void {
+        const body = f.node.body.?;
+        const flow = c.flow;
+        if (body.data == .block) try c.statements(body.data.block.statements, code) else _ = try c.not(body, "Arrow functions");
+        if (f.result != .void and !flow.flags.terminates)
+            c.report(.a_function_whose_declared_type_is_not_void_must_return_a_value, f.node.signature.data.function_type.returns.range, &.{});
+    }
+
     /// Whether nothing goes on after `code`, by Binaryen's rules.
     fn stops(code: []const *const Expr) bool {
         for (code) |x| if (switch (x.*) {
-            .ret, .br, .@"unreachable" => true,
+            .ret, .br, .br_value, .@"unreachable" => true,
             .drop => |y| stops(&.{y}),
             .set => |s| stops(&.{s.x}),
             .set_global => |s| stops(&.{s.x}),
             .@"if" => |i| stops(&.{i.c}) or (i.@"else".len > 0 and stops(i.then) and stops(i.@"else")),
-            .block => |b| stops(b.code) and !reached(b.label, b.code),
+            .block => |b| b.type == null and stops(b.code) and !reached(b.label, b.code),
             .loop => |b| stops(b.code),
             else => false,
         }) return true;
@@ -546,6 +673,7 @@ const Converter = struct {
     fn reached(l: ir.Label, code: []const *const Expr) bool {
         for (code) |x| if (switch (x.*) {
             .br => |to| to == l,
+            .br_value => |b| b.label == l,
             .br_if => |b| b.label == l,
             .@"if" => |i| reached(l, i.then) or reached(l, i.@"else"),
             .block => |b| reached(l, b.code),
@@ -559,15 +687,11 @@ const Converter = struct {
     /// their initializers, and calls it: how many it was given is in the
     /// `arguments` global, the others are 0.
     fn filling(c: *Converter, f: *Function) Error!*Function {
-        if (f.filling) |g| {
-            c.filling_exported = c.filling_exported or f.exported;
-            return g;
-        }
+        if (f.filling) |g| return g;
         const m = c.m;
         const g = try c.a.create(Function);
-        g.* = .{ .node = f.node, .name = f.name, .state = .resolved, .params = f.params, .required = f.required, .result = f.result };
+        g.* = .{ .node = f.node, .element = f.element, .state = .resolved, .params = f.params, .required = f.required, .result = f.result };
         f.filling = g;
-        c.filling_exported = c.filling_exported or f.exported;
         const parameters = f.node.signature.data.function_type.parameters;
         const given = try c.argumentsGlobal();
         try c.begin(g);
@@ -588,7 +712,7 @@ const Converter = struct {
         if (try c.function(f)) {
             const args = try c.a.alloc(*const Expr, f.params.len);
             for (args, 0..) |*x, i| x.* = try m.get(@intCast(i));
-            const call_ = try m.call(.{ .func = f.index.? }, args);
+            const call_ = try m.call(f.callee(), args);
             try code.append(c.a, if (f.result == .void) call_ else try m.e(.{ .ret = call_ }));
         }
         try c.leave(g, outer, code.items);
@@ -682,21 +806,22 @@ const Converter = struct {
                 try out.append(a, try m.br(to));
             },
             .@"return" => |s| {
+                const source = c.flow.source;
                 var x: ?*const Expr = null;
                 if (s.value) |v| {
-                    x = try c.expression(v, c.result, .{ .implicit = true, .wrap = c.exported });
-                    if (!c.canOverflow(x.?, c.result)) c.flow.flags.returns_wrapped = true;
+                    x = try c.expression(v, source.result, .{ .implicit = true, .wrap = source.exported });
+                    if (!c.canOverflow(x.?, source.result)) c.flow.flags.returns_wrapped = true;
                     if (c.type == .void) {
                         try out.append(a, x.?);
                         x = null;
                     }
-                } else if (c.result != .void) {
-                    c.type = c.result;
-                    return c.report(.type_is_not_assignable_to_type, node.range, &.{ "void", c.result.text() });
+                } else if (source.result != .void) {
+                    c.type = source.result;
+                    return c.report(.type_is_not_assignable_to_type, node.range, &.{ "void", source.result.text() });
                 }
                 c.flow.flags.returns = true;
                 c.flow.flags.terminates = true;
-                try out.append(a, try m.e(.{ .ret = x }));
+                try out.append(a, try if (source.label) |l| (if (x) |y| m.e(.{ .br_value = .{ .label = l, .x = y } }) else m.br(l)) else m.e(.{ .ret = x }));
             },
             .for_of => _ = try c.not(node, "Iterators"),
             .@"try" => _ = try c.not(node, "Exceptions"),
@@ -714,7 +839,7 @@ const Converter = struct {
         const f = c.flow;
         const name = d.name.data.identifier.text;
         var x: ?*const Expr = null;
-        const t: Type = if (d.type) |n| try c.typeOf(n) orelse return else .auto;
+        const t: Type = if (d.type) |n| try c.typeOf(n, f.source.scope) orelse return else .auto;
         if (d.initializer) |i| {
             // Its own name means nothing in its initializer yet.
             const dummy = try c.a.create(Local);
@@ -739,7 +864,7 @@ const Converter = struct {
                 return c.note(d.name, .{ .type = type_, .refers = .{ .local = name } });
             }
         }
-        const l = if (d.flags.let or constant) scoped: {
+        const l = if (d.flags.let or constant or f.source.label != null) scoped: {
             if (f.scope.get(name)) |l| {
                 c.report(.duplicate_identifier, d.name.range, &.{name});
                 break :scoped l;
@@ -1031,7 +1156,7 @@ const Converter = struct {
 
     // Expressions
 
-    fn expression(c: *Converter, whole: *const Node, want: Type, given: How) E {
+    pub fn expression(c: *Converter, whole: *const Node, want: Type, given: How) E {
         var how = given;
         if (want == .void) how.drop = true;
         var node = whole;
@@ -1043,10 +1168,10 @@ const Converter = struct {
                 c.type = .bool;
                 break :bool_ try c.m.int(@intFromBool(node.data == .true));
             },
-            .identifier => try c.identifier(node, want),
+            .identifier, .property_access => try c.reference(node, want),
             .assertion => |s| switch (s.kind) {
                 .prefix, .as => cast: {
-                    const t = try c.typeOf(s.type.?) orelse break :cast try c.trap();
+                    const t = try c.typeOf(s.type.?, c.flow.source.scope) orelse break :cast try c.trap();
                     break :cast try c.expression(s.expression, t, .{ .explicit = true, .wrap = how.wrap, .drop = how.drop });
                 },
                 // Of a number, nothing.
@@ -1064,8 +1189,7 @@ const Converter = struct {
                 const last = try c.expression(s.expressions[n], want, how);
                 break :comma try c.m.e(.{ .seq = .{ .code = code, .x = last } });
             },
-            .call => |s| try c.call(node, s, how.drop),
-            .property_access => try c.not(node, "Property access"),
+            .call => |s| try c.call(node, s, want, how.drop),
             .element_access => try c.not(node, "Element access"),
             .string, .template => try c.not(node, "Strings"),
             .regexp => try c.not(node, "Regular expressions"),
@@ -1088,7 +1212,7 @@ const Converter = struct {
     }
 
     /// A number of type `from` as one of type `to`.
-    fn converted(c: *Converter, x: *const Expr, from: Type, to: Type, explicit: bool, node: *const Node) E {
+    pub fn converted(c: *Converter, x: *const Expr, from: Type, to: Type, explicit: bool, node: *const Node) E {
         const m = c.m;
         if (from == .void) {
             if (to == .void) return x;
@@ -1144,7 +1268,7 @@ const Converter = struct {
     }
 
     /// An i32 that is 0 only where `x` is false: 0 or no number.
-    fn truth(c: *Converter, x: *const Expr, t: Type, node: *const Node) E {
+    pub fn truth(c: *Converter, x: *const Expr, t: Type, node: *const Node) E {
         const m = c.m;
         return switch (t.val()) {
             .i32 => switch (t) {
@@ -1185,7 +1309,7 @@ const Converter = struct {
         var v = signed;
         if (negative) {
             if (digits > 1 << 63) {
-                c.report(.literal_does_not_fit_into_i64_or_u64_types, node.range, &.{c.tree.source[node.range.start - 1 .. node.range.end]});
+                c.report(.literal_does_not_fit_into_i64_or_u64_types, node.range, &.{c.file.tree.?.source[node.range.start - 1 .. node.range.end]});
             } else if (v == 0 and (want.isFloat() or want == .void)) {
                 c.type = if (want == .f32) .f32 else .f64;
                 return c.m.e(if (want == .f32) .{ .f32 = -0.0 } else .{ .f64 = -0.0 });
@@ -1219,33 +1343,124 @@ const Converter = struct {
         };
     }
 
+    /// asc's class of a number's members: `I32` of i32.
+    fn wrapper(t: Type) []const u8 {
+        return switch (t) {
+            inline else => |k| comptime name: {
+                const n = @tagName(k);
+                const upper = [_]u8{std.ascii.toUpper(n[0])} ++ n[1..].*;
+                break :name &upper;
+            },
+        };
+    }
+
     const Named = union(enum) { local: *Local, element: *Element, type: Type, number: f64 };
 
-    /// What a name stands for here; null: a problem, reported.
-    fn named(c: *Converter, node: *const Node) Error!?Named {
+    /// What a name stands for here; null: a problem, reported. `space`: a
+    /// namespace to look in last.
+    fn named(c: *Converter, node: *const Node, space: ?*const Element) Error!?Named {
         const name = node.data.identifier.text;
         if (c.flow.lookup(name)) |l| {
             try c.note(node, .{ .type = l.type, .refers = .{ .local = l.name } });
             return .{ .local = l };
         }
-        if (c.elements.get(name)) |e| {
-            try c.note(node, .{ .type = .void, .refers = .{ .declared = e.name } });
-            return .{ .element = e };
+        const known = c.flow.source.scope.lookup(name) orelse c.p.globals.get(name);
+        if (known == null or known.?.file.library) {
+            try c.note(node, .{ .type = .void, .refers = .native });
+            if (Type.named(name)) |t| return .{ .type = t };
+            if (std.mem.eql(u8, name, "NaN")) return .{ .number = std.math.nan(f64) };
+            if (std.mem.eql(u8, name, "Infinity")) return .{ .number = std.math.inf(f64) };
         }
-        try c.note(node, .{ .type = .void, .refers = .native });
-        if (Type.named(name)) |t| return .{ .type = t };
-        if (std.mem.eql(u8, name, "NaN")) return .{ .number = std.math.nan(f64) };
-        if (std.mem.eql(u8, name, "Infinity")) return .{ .number = std.math.inf(f64) };
-        if (library.has(name)) {
+        var e = known orelse try c.p.global(name);
+        if (e == null and !program.library.has(name)) if (space) |s| {
+            e = s.lookup(name);
+        };
+        if (e) |found| {
+            if (found.node) |n| try c.note(node, .{ .type = .void, .refers = if (found.file.library) .native else .{ .declared = n } });
+            return .{ .element = found };
+        }
+        if (program.library.has(name)) {
             _ = try c.not(node, name);
         } else c.report(.cannot_find_name, node.range, &.{name});
         return null;
     }
 
-    fn identifier(c: *Converter, node: *const Node, want: Type) E {
+    /// What a name, or one after a dot, stands for; null: a problem,
+    /// reported. `what` it is where it is neither.
+    fn refers(c: *Converter, whole: *const Node, space: ?*const Element, what: []const u8) Error!?Named {
+        var node = whole;
+        while (true) switch (node.data) {
+            .parenthesized => |x| node = x.expression,
+            .assertion => |x| if (x.kind == .non_null) {
+                node = x.expression;
+            } else break,
+            else => break,
+        };
+        switch (node.data) {
+            .identifier => return c.named(node, space),
+            .property_access => |x| {
+                const on = try c.refers(x.expression, null, "Property access") orelse return null;
+                const e = switch (on) {
+                    .element => |e| e,
+                    .type => if (x.expression.data == .identifier) try c.p.global(x.expression.data.identifier.text) else null,
+                    else => null,
+                };
+                const name = x.property.data.identifier.text;
+                if (e) |in| switch (in.what) {
+                    .other => |it| {
+                        _ = try c.not(x.expression, it);
+                        return null;
+                    },
+                    .global => |g| if (g.type.isNumber() and !std.mem.eql(u8, name, "toString")) {
+                        c.report(.property_does_not_exist_on_type, x.property.range, &.{ name, wrapper(g.type) });
+                        return null;
+                    },
+                    .function => if (in.member(name)) |found| return .{ .element = found } else if (in.file.library and in.decorators.contains(.builtin)) {
+                        c.report(.property_does_not_exist_on_type, x.property.range, &.{ name, in.name });
+                        return null;
+                    },
+                    else => {
+                        if (in.member(name)) |found| {
+                            if (found.node) |n| try c.note(node, .{ .type = .void, .refers = if (found.file.library) .native else .{ .declared = n } });
+                            return .{ .element = found };
+                        }
+                        c.report(.property_does_not_exist_on_type, x.property.range, &.{ name, in.name });
+                        return null;
+                    },
+                };
+                if (on == .local and on.local.type.isNumber() and !std.mem.eql(u8, name, "toString")) {
+                    c.report(.property_does_not_exist_on_type, x.property.range, &.{ name, wrapper(on.local.type) });
+                    return null;
+                }
+                _ = try c.not(node, "Property access");
+            },
+            .element_access => _ = try c.not(node, "Element access"),
+            else => _ = try c.not(node, what),
+        }
+        return null;
+    }
+
+    /// The same, no problems reported, among what is declared in files.
+    pub fn peek(c: *Converter, whole: *const Node, scope: *const Element) Error!?*Element {
+        switch (whole.data) {
+            .parenthesized => |x| return c.peek(x.expression, scope),
+            .identifier => |i| return scope.lookup(i.text) orelse try c.p.global(i.text),
+            .property_access => |x| {
+                const on = try c.peek(x.expression, scope) orelse return null;
+                return on.member(x.property.data.identifier.text);
+            },
+            else => return null,
+        }
+    }
+
+    /// The value of a name, or of one after a dot.
+    fn reference(c: *Converter, node: *const Node, want: Type) E {
         const m = c.m;
-        const n = try c.named(node) orelse {
-            if (c.type == .void) c.type = .i32;
+        // Its file runs before what is in it is used.
+        try c.compileFile(c.file);
+        const identifier = node.data == .identifier;
+        const n = try c.refers(node, if (identifier) c.space else null, "") orelse {
+            if (identifier and c.type == .void) c.type = .i32;
             return c.trap();
         };
         switch (n) {
@@ -1262,13 +1477,17 @@ const Converter = struct {
             },
             .element => |e| switch (e.what) {
                 .global => |*g| {
-                    if (!c.ready(g, node, node.data.identifier.text)) return c.trap();
+                    if (!try c.ready(e, node)) return c.trap();
                     c.type = g.type;
-                    return m.e(.{ .get_global = g.index });
+                    return m.e(g.value orelse .{ .get_global = g.index });
                 },
-                .function => return c.not(node, "Functions as values"),
+                .function => |f| {
+                    if (f.node.type_parameters == null)
+                        return c.not(node, if (e.decorators.contains(.builtin)) "First-class built-ins" else "Functions as values");
+                    c.report(.type_argument_expected, node.range, &.{});
+                },
                 .other => |what| return c.not(node, what),
-                .alias => {},
+                .alias, .namespace, .file => {},
             },
             .type => return c.not(node, "First-class built-ins"),
         }
@@ -1281,14 +1500,7 @@ const Converter = struct {
     fn place(c: *Converter, whole: *const Node) Error!?Named {
         var node = whole;
         while (node.data == .parenthesized) node = node.data.parenthesized.expression;
-        switch (node.data) {
-            .identifier => {},
-            .property_access => _ = try c.not(node, "Property access"),
-            .element_access => _ = try c.not(node, "Element access"),
-            else => _ = try c.not(node, "Assignment to this expression"),
-        }
-        if (node.data != .identifier) return null;
-        const n = try c.named(node) orelse return null;
+        const n = try c.refers(node, null, "Assignment to this expression") orelse return null;
         switch (n) {
             .local => |l| {
                 if (l.pending) {
@@ -1299,13 +1511,21 @@ const Converter = struct {
                 return n;
             },
             .element => |e| if (e.what == .global) {
-                if (!c.ready(&e.what.global, node, node.data.identifier.text)) return null;
-                try c.note(node, .{ .type = e.what.global.type, .refers = .{ .declared = e.name } });
+                // As with asc, the type stays as it was.
+                const before = c.type;
+                if (!try c.ready(e, node)) {
+                    c.type = before;
+                    return null;
+                }
+                if (c.notes.getPtr(node)) |known| known.type = e.what.global.type;
                 return n;
             },
             else => {},
         }
-        c.report(.cannot_assign_to_because_it_is_a_constant_or_a_read_only_property, node.range, &.{node.data.identifier.text});
+        c.report(.cannot_assign_to_because_it_is_a_constant_or_a_read_only_property, node.range, &.{switch (n) {
+            .element => |e| e.name,
+            else => node.data.identifier.text,
+        }});
         return null;
     }
 
@@ -1323,7 +1543,7 @@ const Converter = struct {
         const m = c.m;
         const constant = &.{switch (to) {
             .local => |l| l.name,
-            .element => |e| e.name.data.identifier.text,
+            .element => |e| e.name,
             else => unreachable,
         }};
         switch (to) {
@@ -1400,11 +1620,11 @@ const Converter = struct {
         }, l.x, r.x, t);
     }
 
-    const Compute = enum { add, sub, mul, div, rem, @"and", @"or", xor, shl, shr, shr_u, eq, ne, lt, gt, le, ge };
+    pub const Compute = enum { add, sub, mul, div, rem, @"and", @"or", xor, shl, shr, shr_u, eq, ne, lt, gt, le, ge, pow };
 
     /// Two of type `t`, put together. Where what is above a small type
     /// matters it is taken away first.
-    fn compute(c: *Converter, what: Compute, left: *const Expr, right: *const Expr, t: Type) E {
+    pub fn compute(c: *Converter, what: Compute, left: *const Expr, right: *const Expr, t: Type) E {
         const m = c.m;
         var l = left;
         var r = right;
@@ -1422,6 +1642,7 @@ const Converter = struct {
         };
         const op: ir.Op = switch (t.val()) {
             inline .i32, .i64 => |v| switch (what) {
+                .pow => unreachable,
                 inline .add, .sub, .mul, .@"and", .@"or", .xor, .shl, .shr_u, .eq, .ne => |w| @field(ir.Op, @tagName(v) ++ "_" ++ @tagName(w)),
                 inline else => |w| if (t.isSigned()) @field(ir.Op, @tagName(v) ++ "_" ++ @tagName(w) ++ "_s") else @field(ir.Op, @tagName(v) ++ "_" ++ @tagName(w) ++ "_u"),
             },
@@ -1452,7 +1673,8 @@ const Converter = struct {
                 c.type = .bool;
                 return c.not(node, "'in' operator");
             },
-            .@"**", .@"**=" => return c.not(node, "The '**' operator"),
+            .@"**" => .{ .pow, false },
+            .@"**=" => .{ .pow, true },
             .@"+" => .{ .add, false },
             .@"+=" => .{ .add, true },
             .@"-" => .{ .sub, false },
@@ -1489,15 +1711,13 @@ const Converter = struct {
                 return c.fail(.the_operator_cannot_be_applied_to_type, node.range, &.{ if (compound) name[0 .. name.len - 1] else name, l.type.text() });
             }
             const r = try c.operand(right, l.type, implicitly);
-            if (what == .rem and r.type.isFloat()) return c.not(node, "'%' of floats");
-            l.x = try c.compute(what, l.x, r.x, r.type);
-            break :t r.type;
+            l.x = try c.operate(what, l.x, r.x, r.type);
+            break :t c.type;
         } else t: {
             var r = try c.operand(right, l.type, .{});
             const t = try c.alike(node, op, &l, &r, want, false, bits) orelse return c.trap();
-            if (what == .rem and t.isFloat()) return c.not(node, "'%' of floats");
-            l.x = try c.compute(what, l.x, r.x, t);
-            break :t t;
+            l.x = try c.operate(what, l.x, r.x, t);
+            break :t c.type;
         };
         c.type = t;
         if (!compound) return l.x;
@@ -1505,6 +1725,24 @@ const Converter = struct {
         if (!t.strictlyAssignable(placeType(to)))
             return c.fail(.type_is_not_assignable_to_type, node.range, &.{ t.text(), placeType(to).text() });
         return c.assign(to, l.x, right, want != .void);
+    }
+
+    /// `compute`, or a call where Wasm has nothing for it.
+    fn operate(c: *Converter, what: Compute, x: *const Expr, y: *const Expr, t: Type) E {
+        const m = c.m;
+        c.type = t;
+        if (what == .pow and t == .bool)
+            return m.e(.{ .select = .{ .x = try m.int(1), .y = x, .c = try m.bin(.i32_eq, y, try m.int(0)) } });
+        if (what != .pow and !(what == .rem and t.isFloat())) return c.compute(what, x, y, t);
+        const e = (if (t.isFloat())
+            (try c.p.global(if (t == .f32) "Mathf" else "Math")).?.member(if (what == .pow) "pow" else "mod")
+        else
+            try c.p.global(if (t.val() == .i64) "ipow64" else "ipow32")).?;
+        const args = try m.list(&.{ try c.wrapped(x, t), try c.wrapped(y, t) });
+        const f = &e.what.function;
+        if (!try c.function(f)) return c.trap();
+        const z = try c.callOf(e, args, false);
+        return c.wrapped(z, t);
     }
 
     /// `&&`: the left if it is false, else the right; `||` the other way.
@@ -1676,18 +1914,12 @@ const Converter = struct {
 
     // Calls
 
-    fn call(c: *Converter, node: *const Node, s: @FieldType(Node.Data, "call"), drop: bool) E {
-        const m = c.m;
+    fn call(c: *Converter, node: *const Node, s: @FieldType(Node.Data, "call"), want: Type, drop: bool) E {
         var callee: *const Node = s.callee;
         while (callee.data == .parenthesized) callee = callee.data.parenthesized.expression;
-        switch (callee.data) {
-            .identifier => {},
-            .super => return c.not(node, "Classes"),
-            .property_access => return c.not(callee, "Property access"),
-            else => return c.not(callee, "Calls of what is not a name"),
-        }
-        const n = try c.named(callee) orelse return c.trap();
-        const f = switch (n) {
+        if (callee.data == .super) return c.not(node, "Classes");
+        const n = try c.refers(callee, null, "Calls of what is not a name") orelse return c.trap();
+        const e = switch (n) {
             .type => |t| {
                 if (t == .void) return c.fail(.expression_does_not_compile_to_a_value_at_runtime, callee.range, &.{});
                 c.type = t;
@@ -1696,7 +1928,7 @@ const Converter = struct {
                 return c.expression(s.arguments[0], t, .{ .explicit = true });
             },
             .element => |e| switch (e.what) {
-                .function => |*f| f,
+                .function => e,
                 .other => |what| return c.not(callee, what),
                 else => null,
             },
@@ -1705,9 +1937,12 @@ const Converter = struct {
             _ = try c.expression(callee, .auto, .{});
             return c.fail(.cannot_invoke_an_expression_whose_type_lacks_a_call_signature, node.range, &.{c.type.text()});
         };
-        if (s.type_arguments != null) c.report(.type_is_not_generic, callee.range, &.{callee.data.identifier.text});
+        const f = &e.what.function;
+        if (e.decorators.contains(.builtin)) return builtins.call(c, e, node, want);
+        if (f.node.type_parameters != null) return c.not(callee, "Generic functions");
+        if (s.type_arguments != null) c.report(.type_is_not_generic, callee.range, &.{e.name});
         if (!try c.resolve(f)) return c.trap();
-        try c.note(callee, .{ .type = f.result, .refers = .{ .declared = f.name } });
+        if (c.notes.getPtr(callee)) |known| known.type = f.result;
         const given = s.arguments.len;
         if (given < f.required or given > f.params.len) {
             c.type = f.result;
@@ -1718,88 +1953,114 @@ const Converter = struct {
                 &.{ try c.count(if (given < f.required) f.required else f.params.len), try c.count(given) },
             );
         }
-        const args = try c.a.alloc(*const Expr, f.params.len);
-        for (s.arguments, args[0..given], f.params[0..given]) |x, *y, t| y.* = try c.expression(x, t, implicitly);
+        const args = try c.a.alloc(*const Expr, given);
+        for (s.arguments, args, f.params[0..given]) |x, *y, t| y.* = try c.expression(x, t, implicitly);
+        return c.callOf(e, args, drop);
+    }
+
+    /// A call of `e` with so many of its arguments.
+    fn callOf(c: *Converter, e: *Element, given: []const *const Expr, drop: bool) E {
+        const m = c.m;
+        const f = &e.what.function;
+        if (e.decorators.contains(.@"inline") and std.mem.indexOfScalar(*const Element, c.inlining.items, e) == null)
+            return c.inlined(e, given);
         if (!try c.function(f)) return c.trap();
+        const args = try c.a.alloc(*const Expr, f.params.len);
+        @memcpy(args[0..given.len], given);
         // Those left out: their initializers where these are constants,
         // else filled in by a function between.
         var constants = true;
-        for (f.node.signature.data.function_type.parameters[given..], args[given..], f.params[given..]) |p, *y, t| {
-            const init: ?*const Node = p.data.parameter.initializer;
-            if (init) |x| switch (x.data) {
-                .integer, .float, .true, .false => {
-                    y.* = try c.expression(x, t, implicitly);
-                    continue;
-                },
-                else => {},
+        const outer = c.file;
+        c.file = e.file;
+        for (f.node.signature.data.function_type.parameters[given.len..], args[given.len..], f.params[given.len..]) |p, *y, t| {
+            y.* = if (p.data.parameter.initializer) |x| try c.constantArgument(f, x, t) orelse zero: {
+                constants = false;
+                break :zero try m.e(t.val().zero());
+            } else zero: {
+                constants = false;
+                break :zero try m.e(t.val().zero());
             };
-            constants = false;
-            y.* = try m.e(t.val().zero());
         }
+        c.file = outer;
         var to = f;
-        if (!constants) {
+        if (!constants and !f.imported) {
             to = try c.filling(f);
-            const set = try m.e(.{ .set_global = .{ .global = try c.argumentsGlobal(), .x = try m.int(@intCast(given)) } });
+            const set = try m.e(.{ .set_global = .{ .global = try c.argumentsGlobal(), .x = try m.int(@intCast(given.len)) } });
             // Last, after what the others do.
             const last = &args[args.len - 1];
             last.* = try m.e(.{ .seq = .{ .code = try m.list(&.{set}), .x = last.* } });
-            to.flow.flags = f.flow.flags;
+            to.flow.?.flags = if (f.flow) |flow| flow.flags else .{};
             // As with asc, only here, and before a cast has its value: so
             // `<i32>f();` is a problem.
             if (drop and f.result != .void) {
                 c.type = .void;
-                return m.e(.{ .drop = try m.call(.{ .func = to.index.? }, args) });
+                return m.e(.{ .drop = try m.call(to.callee(), args) });
             }
         }
         c.type = f.result;
-        return m.e(.{ .call = .{ .f = .{ .func = to.index.? }, .args = args } });
+        return m.e(.{ .call = .{ .f = to.callee(), .args = args } });
+    }
+
+    /// An argument left out, by its initializer: a number, or the name of
+    /// one marked `@inline`. Null: it is neither.
+    fn constantArgument(c: *Converter, f: *const Function, x: *const Node, t: Type) Error!?*const Expr {
+        switch (x.data) {
+            .integer, .float, .true, .false => return try c.expression(x, t, implicitly),
+            .identifier => |i| for (f.node.signature.data.function_type.parameters) |p| {
+                if (std.mem.eql(u8, p.data.parameter.name.data.identifier.text, i.text)) return null;
+            },
+            else => {},
+        }
+        const e = try c.peek(x, f.element) orelse return null;
+        if (e.what != .global) return null;
+        if (e.what.global.state != .done and !try c.ready(e, x)) return null;
+        const value = e.what.global.value orelse return null;
+        return try c.converted(try c.m.e(value), e.what.global.type, t, false, x);
+    }
+
+    /// What `e` does, here: its parameters are locals, and its `return`
+    /// leaves a block.
+    fn inlined(c: *Converter, e: *Element, given: []const *const Expr) E {
+        const m = c.m;
+        const f = &e.what.function;
+        const outer = c.flow;
+        const outer_file = c.file;
+        const source = try c.a.create(flows.Source);
+        source.* = .{ .scope = e, .result = f.result, .exported = e.module_export, .label = c.label() };
+        const flow = try c.a.create(Flow);
+        flow.* = .{ .a = c.a, .target = outer.target, .source = source };
+        c.file = e.file;
+        if (f.node.body == null) {
+            c.missingBody(f);
+            c.file = outer_file;
+            return c.trap();
+        }
+        try c.inlining.append(c.a, e);
+        var code: List = .empty;
+        const parameters = f.node.signature.data.function_type.parameters;
+        for (given, f.params[0..given.len], parameters[0..given.len]) |x, t, p| {
+            const l = try flow.addLocal(flow, p.data.parameter.name.data.identifier.text, t);
+            try flow.setLocal(l.index.?, .{ .initialized = true, .wrapped = !c.canOverflow(x, t) });
+            try code.append(c.a, try m.set(l.index.?, x));
+        }
+        c.flow = flow;
+        for (f.params[given.len..], parameters[given.len..]) |t, p| {
+            const x = if (p.data.parameter.initializer) |init|
+                try c.expression(init, t, implicitly)
+            else
+                try c.fail(.optional_parameter_must_have_an_initializer, p.range, &.{});
+            const l = try flow.addLocal(flow, p.data.parameter.name.data.identifier.text, t);
+            try code.append(c.a, try c.assignLocal(l, x, false));
+        }
+        try c.functionBody(f, &code);
+        c.flow = outer;
+        c.file = outer_file;
+        _ = c.inlining.pop();
+        c.type = f.result;
+        return m.e(.{ .block = .{
+            .label = source.label.?,
+            .code = code.items,
+            .type = if (f.result == .void) null else f.result.val(),
+        } });
     }
 };
-
-/// Names of asc's own library, which Castle has not got yet.
-const library = std.StaticStringMap(void).initComptime(names: {
-    @setEvalBranchQuota(1_000_000);
-    var it = std.mem.tokenizeAny(u8,
-        \\ASC_FEATURE_BULK_MEMORY ASC_FEATURE_EXCEPTION_HANDLING
-        \\ASC_FEATURE_EXTENDED_CONST ASC_FEATURE_GC ASC_FEATURE_MEMORY64
-        \\ASC_FEATURE_MULTI_VALUE ASC_FEATURE_MUTABLE_GLOBALS
-        \\ASC_FEATURE_NONTRAPPING_F2I ASC_FEATURE_REFERENCE_TYPES
-        \\ASC_FEATURE_RELAXED_SIMD ASC_FEATURE_SIGN_EXTENSION
-        \\ASC_FEATURE_SIMD ASC_FEATURE_STRINGREF ASC_FEATURE_TAIL_CALLS
-        \\ASC_FEATURE_THREADS ASC_LOW_MEMORY_LIMIT ASC_MEMORY_BASE
-        \\ASC_NO_ASSERT ASC_NO_EXPORT_RUNTIME ASC_OPTIMIZE_LEVEL ASC_RUNTIME
-        \\ASC_SHRINK_LEVEL ASC_TABLE_BASE ASC_TARGET ASC_VERSION_MAJOR
-        \\ASC_VERSION_MINOR ASC_VERSION_PATCH Array ArrayBuffer
-        \\AtomicWaitResult Atomics Boolean DataView Date ERROR Error F32 F64
-        \\Float32Array Float64Array I16 I32 I64 I8 INFO Int16Array
-        \\Int32Array Int64Array Int8Array Isize JSMath Map Math Mathf
-        \\NativeMath NativeMathf NonNullable Number Object RangeError
-        \\ReturnType Set StaticArray String Symbol SyntaxError
-        \\TemplateStringsArray TypeError TypedArray U16 U32 U64 U8 URIError
-        \\Uint16Array Uint32Array Uint64Array Uint8Array Uint8ClampedArray
-        \\Usize WARNING _Float _Integer __data_end __heap_base
-        \\__stack_pointer abort abs add alignof anyref arrayref assert
-        \\atomic bswap call_indirect ceil changetype clz console copysign
-        \\crypto ctz decodeURI decodeURIComponent div encodeURI
-        \\encodeURIComponent eq eqref external externref f32x4 f64x2 final
-        \\floor fmod fmodf funcref global heap i16x8 i31 i31ref i32x4 i64x2
-        \\i8x16 idof indexof inline instantiate isArray isArrayLike
-        \\isBoolean isConstant isDefined isFinite isFloat isFunction
-        \\isInteger isManaged isNaN isNullable isReference isSigned isString
-        \\isVector isVoid lazy lengthof load max memory min mul nameof
-        \\native ne nearest nonnull offsetof operator parseFloat parseInt
-        \\performance popcnt process ref_any ref_array ref_eq ref_extern
-        \\ref_func ref_i31 ref_string ref_stringview_iter
-        \\ref_stringview_wtf16 ref_stringview_wtf8 ref_struct reinterpret
-        \\rem returnof rotl rotr seed select sizeof sqrt store string
-        \\stringref stringview_iter stringview_wtf16 stringview_wtf8
-        \\structref sub symbol table trace trunc unchecked unmanaged
-        \\unreachable unsafe v128 valueof
-    , " \n");
-    var n = 0;
-    while (it.next()) |_| n += 1;
-    it.reset();
-    var all: [n]struct { []const u8 } = undefined;
-    for (&all) |*x| x.* = .{it.next().?};
-    break :names all;
-});

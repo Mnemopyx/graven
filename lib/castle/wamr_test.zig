@@ -5,10 +5,28 @@ const c = @import("wamr");
 const castle = @import("graven_castle");
 const wamr = @import("wamr.zig");
 
+/// The one other file there is.
+fn second(_: ?*anyopaque, a: std.mem.Allocator, path: []const u8) std.mem.Allocator.Error!?[]const u8 {
+    if (!std.mem.eql(u8, path, "second.ts")) return null;
+    return try a.dupe(u8,
+        \\import { from } from "./main";
+        \\export const scale = 3;
+        \\export let times = 0;
+        \\export function scaled(x: i32): i32 { times++; return (x - from) * scale; }
+    );
+}
+
+/// `(x: i32, y: f64): i32`, called as `wamr.zig`'s own are.
+fn told(_: c.wasm_exec_env_t, slots: [*]u64) callconv(.c) void {
+    const x: i32 = @bitCast(@as(u32, @truncate(slots[0])));
+    const y: f64 = @bitCast(slots[1]);
+    slots[0] = @as(u32, @bitCast(x + @as(i32, @trunc(y * 10))));
+}
+
 /// Calls the export `f` with i32s, for an i32; null: it trapped.
 fn run(source: []const u8, args: []const i32) !?i32 {
     const gpa = std.testing.allocator;
-    var made = try castle.compile(gpa, source);
+    var made = try castle.compile(gpa, source, .{ .reader = .{ .read = second } });
     defer made.deinit();
     for (made.problems) |p| std.debug.print("{f}\n", .{p});
     // WAMR writes in them.
@@ -16,6 +34,11 @@ fn run(source: []const u8, args: []const i32) !?i32 {
     defer gpa.free(bytes);
     try std.testing.expect(wamr.start());
     defer c.wasm_runtime_destroy();
+    // WAMR keeps them.
+    const natives = struct {
+        var all = [_]c.NativeSymbol{.{ .symbol = "told", .func_ptr = @ptrCast(@constCast(&told)), .signature = "(iF)i" }};
+    };
+    try std.testing.expect(c.wasm_runtime_register_natives_raw("host", &natives.all, natives.all.len));
     var why: [160]u8 = undefined;
     const module = c.wasm_runtime_load(bytes.ptr, @intCast(bytes.len), &why, why.len) orelse {
         std.debug.print("{s}\n", .{std.mem.sliceTo(&why, 0)});
@@ -74,4 +97,21 @@ test "the last return counts, and operands are looked at after both" {
     try expect("function g(a: i32, x: u8): u8 { if (a) return x + 255; return 5; } export function f(a: i32): i32 { return g(a, 1); }", &.{1}, 256);
     try expect("export function f(a: i32): i32 { let x: u8 = 1; if (a) x += 255; return x / (x = 2); }", &.{1}, 128);
     try expect("export function f(a: i32): i32 { return <u8>(a & -2); }", &.{-1}, -2);
+}
+
+test "several files, one module" {
+    try expect(
+        \\import { scaled, times } from "./second";
+        \\export const from = 2;
+        \\export function f(x: i32): i32 { return scaled(x) + scaled(5) + times * 100; }
+    , &.{4}, 6 + 9 + 200);
+}
+
+test "functions of the host" {
+    try expect("@external(\"host\", \"told\") declare function tell(x: i32, y: f64): i32; export function f(x: i32): i32 { return tell(x, 2.5); }", &.{4}, 29);
+}
+
+test "Math, and memory" {
+    try expect("export function f(x: i32): i32 { return <i32>(Math.sin(x) * 1e6) + <i32>Math.pow(x, 10); }", &.{2}, 909297 + 1024);
+    try expect("const d = memory.data<u8>([1, 2, 3]); export function f(x: i32): i32 { memory.copy(d + 8, d, 3); memory.fill(d + 9, 7, 1); return load<i32>(d + 8); }", &.{0}, 0x30701);
 }

@@ -5,6 +5,8 @@
 
 const types = ["i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64", "bool", "isize", "usize"];
 const integers = types.filter((t) => t[0] != "f" && t != "bool");
+const functions1 = ["sin", "cos", "tan", "exp", "log", "sqrt", "cbrt", "atan", "abs", "floor", "round", "sign", "tanh", "log2"];
+const functions2 = ["pow", "atan2", "hypot", "max", "min", "mod"];
 
 export function random(seed, { loose = 0, wrong = 0 } = {}) {
   let state = (seed * 2654435761) | 1;
@@ -44,9 +46,9 @@ export function random(seed, { loose = 0, wrong = 0 } = {}) {
     const bool = t == "bool";
     const x = () => expression(t, depth - 1);
     for (;;)
-      switch (upTo(16)) {
+      switch (upTo(19)) {
         case 0: case 1: case 2: {
-          if (!bool) return `(${x()} ${one(float ? ["+", "-", "*", "/"] : ["+", "-", "*"])} ${x()})`;
+          if (!bool) return `(${x()} ${one(float ? ["+", "-", "*", "/", "%", "**"] : ["+", "-", "*", "**"])} ${x()})`;
           const u = one(types);
           return `(${expression(u, depth - 1)} ${one(["<", ">", "<=", ">=", "==", "!=", "===", "!=="])} ${expression(u, 0)})`;
         }
@@ -71,7 +73,7 @@ export function random(seed, { loose = 0, wrong = 0 } = {}) {
           const v = variable(t, true);
           if (!v) continue;
           if (bool) return `(${v} = ${x()})`;
-          const op = one(float ? ["+=", "-=", "*=", "/="] : ["+=", "-=", "*=", "&=", "|=", "^=", "<<=", ">>=", ">>>="]);
+          const op = one(float ? ["+=", "-=", "*=", "/=", "%=", "**="] : ["+=", "-=", "*=", "&=", "|=", "^=", "<<=", ">>=", ">>>="]);
           return one([`${v}++`, `${v}--`, `++${v}`, `--${v}`, `(${v} = ${x()})`, `(${v} ${op} ${x()})`]);
         }
         case 13: {
@@ -85,6 +87,20 @@ export function random(seed, { loose = 0, wrong = 0 } = {}) {
         case 15:
           if (float || bool) continue;
           return `(+${x()})`;
+        case 16: {
+          if (!float) continue;
+          const f = upTo(3) ? one(functions1) : one(functions2);
+          return `${t == "f32" ? "Mathf" : "Math"}.${f}(${x()}${functions2.includes(f) ? `, ${x()}` : ""})`;
+        }
+        case 17: {
+          const u = one(["f32", "f64"]);
+          if (bool) return `${one(["isNaN", "isFinite"])}<${u}>(${expression(u, depth - 1)})`;
+          const given = upTo(4) ? `<${t}>` : "";
+          if (upTo(2)) return `${one(["min", "max"])}${given}(${x()}, ${x()})`;
+          if (float) return `${one(["ceil", "floor", "nearest", "trunc", "sqrt", "abs"])}${given}(${x()})`;
+          return upTo(2) ? `${one(["clz", "ctz", "popcnt", "abs"])}<${t}>(${x()})` : `${one(["rotl", "rotr"])}<${t}>(${x()}, ${x()})`;
+        }
+        case 18: return `select<${t}>(${x()}, ${x()}, ${expression("bool", depth - 1)})`;
       }
   }
   function effect(depth) {
@@ -166,7 +182,7 @@ export function random(seed, { loose = 0, wrong = 0 } = {}) {
   for (let i = 0, n = 1 + upTo(5); i < n; i++) {
     const type = one(types);
     const writable = upTo(3) > 0;
-    out.push(`${upTo(3) ? "" : "export "}${writable ? "let" : "const"} g${i}: ${type} = ${expression(type, 2 * upTo(2))};`);
+    out.push(`${!writable && !upTo(3) ? "@inline " : upTo(3) ? "" : "export "}${writable ? "let" : "const"} g${i}: ${type} = ${expression(type, 2 * upTo(2))};`);
     globals.push({ name: `g${i}`, type, writable });
   }
   for (let i = 0, n = 2 + upTo(7); i < n; i++) {
@@ -182,8 +198,12 @@ export function random(seed, { loose = 0, wrong = 0 } = {}) {
     let body = "";
     for (let n = 2 + upTo(6); n > 0; n--) body += `\n  ${statement(3)}`;
     if (result != "void" && !(wrong && !upTo(10))) body += `\n  ${returned()}`;
-    out.push(`${upTo(4) ? "export " : ""}function f${i}(${written.join(", ")}): ${result} {${body}\n}`);
+    out.push(`${upTo(6) ? "" : "@inline "}${upTo(4) ? "export " : ""}function f${i}(${written.join(", ")}): ${result} {${body}\n}`);
     if (result != "void") functions.push({ name: `f${i}`, params, required, result });
   }
-  return out.join("\n");
+  if (upTo(4)) return out.join("\n");
+  // The first of it from another file.
+  const other = out.splice(0, 1 + upTo(out.length - 1)).map((x) => x.replace(/^(@inline )?(export )?(?=let|const|function)/, "$1export "));
+  const imported = other.map((x) => /(?:let|const|function) (\w+)/.exec(x)[1]).join(", ");
+  return `import { ${imported} } from "./b";\n${out.join("\n")}\n// file: b.ts\n${other.join("\n")}`;
 }

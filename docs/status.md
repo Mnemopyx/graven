@@ -311,7 +311,8 @@ Mnemopyx: "Let's start on the converter from public AST to compiler AST"; "We'll
 
 - **Built:** `castle.compile(gpa, source)`, for functions on numbers. What it takes, and what of asc is copied: `lib/castle/README.md`.
 - **Checked:** `zig build castle-asc` against asc 0.28.21, 3,200 random programs and some 260 written ones. asc's mistakes are copied too (Mnemopyx: "I'd start by remaining bug-for-bug compatible. … we need to trust that as authoritative."). The library's tests run modules in WAMR.
-- **Not built:** the rest of the language (classes, strings, arrays, imports, generics, asc's library, `**`, `%` of floats). Nothing in Graven uses it yet; extensions still build with asc.
+- **Imports and `Math`** (Mnemopyx, 2026-12-25: "Imports and Math first."): several files to a module, functions and variables of the host, namespaces, the built-in functions on numbers and memory, `**`. asc's library is held as it is (`lib/castle/std`) and compiled where it is used, so `Math` gives asc's bits. Compared with asc: 533 written cases, all of `Math` over thousands of values, 2,000 random programs. `compile` takes `Options` now: the file's name and the `Reader` of the others.
+- **Not built:** the rest of the language (classes, strings, arrays, generics, function values, the rest of asc's library). Nothing in Graven uses it yet; extensions still build with asc.
 
 ## Castle, stages 1 to 3: sheets' formulas and sketches' expressions as Wasm (2026-12-23)
 

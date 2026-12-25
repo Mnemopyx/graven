@@ -53,7 +53,7 @@ const Run = struct {
         return switch (x.*) {
             .i32, .i64, .f32, .f64 => x.*,
             .get => |i| r.assigned(false, i),
-            .get_global => |g| if (r.globals[g].mutable) r.assigned(true, g) else r.at(r.globals[g].init),
+            .get_global => |g| if (r.globals[g].mutable or r.globals[g].init == null) r.assigned(true, g) else r.at(r.globals[g].init.?),
             .tee => |s| r.assign(false, s.local, s.x),
             .set => |s| r.assign(false, s.local, s.x),
             .set_global => |s| r.assign(true, s.global, s.x),
@@ -65,11 +65,12 @@ const Run = struct {
             },
             .pick => |p| r.at(if ((r.at(p.c) orelse return null).i32 != 0) p.x else p.y),
             .seq => |s| {
-                for (s.code) |y| switch (y.*) {
-                    .drop, .set, .set_global => _ = r.at(y) orelse return null,
-                    else => return null,
-                };
+                if (r.go(s.code) != .past) return null;
                 return r.at(s.x);
+            },
+            .block => |b| if (b.type == null) null else switch (r.go(b.code)) {
+                .left => |l| if (l.label == b.label) l.x else null,
+                else => null,
             },
             .select => |s| {
                 const y = r.at(s.x) orelse return null;
@@ -79,7 +80,56 @@ const Run = struct {
             else => null,
         };
     }
+
+    /// How statements ended: past the last, or by going elsewhere, maybe
+    /// with a value.
+    const Ended = union(enum) { unknown, past, left: struct { label: ir.Label, x: ?Expr } };
+
+    fn go(r: *Run, code: []const *const Expr) Ended {
+        for (code) |x| switch (x.*) {
+            .drop, .set, .set_global => _ = r.at(x) orelse return .unknown,
+            .br => |l| return .{ .left = .{ .label = l, .x = null } },
+            .br_value => |b| return .{ .left = .{ .label = b.label, .x = r.at(b.x) orelse return .unknown } },
+            .@"if" => |i| {
+                const ended = r.go(if ((r.at(i.c) orelse return .unknown).i32 != 0) i.then else i.@"else");
+                if (ended != .past) return ended;
+            },
+            .block => |b| {
+                if (b.type != null) return .unknown;
+                const ended = r.go(b.code);
+                if (ended != .past and !(ended == .left and ended.left.label == b.label)) return ended;
+            },
+            else => return .unknown,
+        };
+        return .past;
+    }
 };
+
+/// Whether working `x` out does nothing but give its value.
+pub fn pure(x: *const Expr) bool {
+    return switch (x.*) {
+        .i32, .i64, .f32, .f64, .get, .get_global, .pages => true,
+        .un => |u| pure(u.x),
+        .bin => |b| switch (b.op) {
+            .i32_div_u, .i64_div_u, .i32_rem_s, .i64_rem_s, .i32_rem_u, .i64_rem_u => divides(b.y, false),
+            .i32_div_s, .i64_div_s => divides(b.y, true),
+            else => pure(b.y),
+        } and pure(b.x),
+        .pick => |p| pure(p.c) and pure(p.x) and pure(p.y),
+        .select => |s| pure(s.c) and pure(s.x) and pure(s.y),
+        else => false,
+    };
+}
+
+/// A constant that anything can be divided by without a trap.
+fn divides(x: *const Expr, signed: bool) bool {
+    const v: i64 = switch (x.*) {
+        .i32 => |i| i,
+        .i64 => |i| i,
+        else => return false,
+    };
+    return v != 0 and !(signed and v == -1);
+}
 
 fn truth(b: bool) Expr {
     return .{ .i32 = @intFromBool(b) };
@@ -89,6 +139,29 @@ fn unary(op: ir.Op, x: Expr) ?Expr {
     return switch (op) {
         .i32_eqz => truth(x.i32 == 0),
         .i64_eqz => truth(x.i64 == 0),
+        .i32_clz => .{ .i32 = @clz(x.i32) },
+        .i32_ctz => .{ .i32 = @ctz(x.i32) },
+        .i32_popcnt => .{ .i32 = @popCount(x.i32) },
+        .i64_clz => .{ .i64 = @clz(x.i64) },
+        .i64_ctz => .{ .i64 = @ctz(x.i64) },
+        .i64_popcnt => .{ .i64 = @popCount(x.i64) },
+        .f32_abs => .{ .f32 = @abs(x.f32) },
+        .f64_abs => .{ .f64 = @abs(x.f64) },
+        .f32_ceil => .{ .f32 = quiet(@ceil(x.f32)) },
+        .f64_ceil => .{ .f64 = quiet(@ceil(x.f64)) },
+        .f32_floor => .{ .f32 = quiet(@floor(x.f32)) },
+        .f64_floor => .{ .f64 = quiet(@floor(x.f64)) },
+        .f32_trunc => .{ .f32 = quiet(@trunc(x.f32)) },
+        .f64_trunc => .{ .f64 = quiet(@trunc(x.f64)) },
+        .f32_nearest => .{ .f32 = nearest(x.f32) },
+        .f64_nearest => .{ .f64 = nearest(x.f64) },
+        .f32_sqrt => .{ .f32 = @sqrt(x.f32) },
+        .f64_sqrt => .{ .f64 = @sqrt(x.f64) },
+        .f32_reinterpret_i32 => .{ .f32 = @bitCast(x.i32) },
+        .f64_reinterpret_i64 => .{ .f64 = @bitCast(x.i64) },
+        .i64_extend8_s => .{ .i64 = @as(i8, @truncate(x.i64)) },
+        .i64_extend16_s => .{ .i64 = @as(i16, @truncate(x.i64)) },
+        .i64_extend32_s => .{ .i64 = @as(i32, @truncate(x.i64)) },
         .f32_neg => .{ .f32 = @bitCast(@as(u32, @bitCast(x.f32)) ^ 0x8000_0000) },
         .f64_neg => .{ .f64 = @bitCast(@as(u64, @bitCast(x.f64)) ^ 0x8000_0000_0000_0000) },
         .i32_wrap_i64 => .{ .i32 = @truncate(x.i64) },
@@ -118,6 +191,27 @@ fn unary(op: ir.Op, x: Expr) ?Expr {
         .i64_trunc_sat_f64_u => .{ .i64 = @bitCast(std.math.lossyCast(u64, x.f64)) },
         else => null,
     };
+}
+
+fn quiet(x: anytype) @TypeOf(x) {
+    return if (x == x) x else x + x;
+}
+
+/// The nearest whole number, of two as near the even one.
+fn nearest(x: anytype) @TypeOf(x) {
+    const T = @TypeOf(x);
+    // From here on there are only whole ones.
+    const whole: T = if (T == f32) 0x1p23 else 0x1p52;
+    if (!(@abs(x) < whole)) return quiet(x);
+    return std.math.copysign((@abs(x) + whole) - whole, x);
+}
+
+/// The smaller (`less`) or larger; -0 is less than 0, and no number is
+/// none of them.
+fn extreme(x: anytype, y: @TypeOf(x), less: bool) @TypeOf(x) {
+    if (x != x or y != y) return x + y;
+    if (x == y) return if (std.math.signbit(x) == less) x else y;
+    return if ((x < y) == less) x else y;
 }
 
 fn binary(op: ir.Op, x: Expr, y: Expr) ?Expr {
@@ -183,6 +277,10 @@ fn integer(comptime v: ir.Val, comptime op: []const u8, x: anytype, y: @TypeOf(x
         x >> by
     else if (is("shr_u"))
         @bitCast(a >> by)
+    else if (is("rotl"))
+        @bitCast(std.math.rotl(U, a, by))
+    else if (is("rotr"))
+        @bitCast(std.math.rotr(U, a, by))
     else
         return null;
     return @unionInit(Expr, @tagName(v), r);
@@ -208,6 +306,12 @@ fn float(comptime v: ir.Val, comptime op: []const u8, x: anytype, y: @TypeOf(x))
         x * y
     else if (is("div"))
         x / y
+    else if (is("min"))
+        extreme(x, y, true)
+    else if (is("max"))
+        extreme(x, y, false)
+    else if (is("copysign"))
+        std.math.copysign(x, y)
     else
         return null;
     return @unionInit(Expr, @tagName(v), r);

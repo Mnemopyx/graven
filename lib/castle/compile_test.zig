@@ -7,11 +7,11 @@ const castle = @import("root.zig");
 const gpa = std.testing.allocator;
 
 fn expectProblems(source: []const u8, expected: []const u8) !void {
-    var c = try castle.compile(gpa, source);
+    var c = try castle.compile(gpa, source, .{});
     defer c.deinit();
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
-    for (c.problems) |p| try out.writer.print("{s}: {f}\n", .{ source[p.start..p.end], p });
+    for (c.problems) |p| try out.writer.print("{s}: {f}\n", .{ source[p.at.start..p.at.end], p });
     try std.testing.expectEqualStrings(expected, out.written());
     try std.testing.expectEqual(expected.len > 0, c.wasm == null);
 }
@@ -51,8 +51,8 @@ test "what no one calls is not looked at" {
 }
 
 test "what is not implemented says so" {
-    try expectProblems("export function f(): f64 { return Math.sqrt(2); }",
-        \\Math.sqrt: Not implemented: Property access
+    try expectProblems("export function f(): f64 { return parseFloat(2); }",
+        \\parseFloat: Not implemented: parseFloat
         \\
     );
     try expectProblems("export class A {}",
@@ -62,14 +62,60 @@ test "what is not implemented says so" {
 }
 
 test "names and types are noted beside the tree" {
-    var c = try castle.compile(gpa, "let k: u8 = 3; export function f(a: i32): i32 { return a + k; }");
+    var c = try castle.compile(gpa, "let k: u8 = 3; export function f(a: i32): i32 { return a + k; }", .{});
     defer c.deinit();
-    const f = c.tree.root.data.file.statements[1].data.function;
+    const f = c.files[0].tree.root.data.file.statements[1].data.function;
     const sum = f.body.?.data.block.statements[0].data.@"return".value.?;
     try std.testing.expectEqual(.i32, c.notes.get(sum).?.type);
     const a = c.notes.get(sum.data.binary.left).?;
     try std.testing.expectEqualStrings("a", a.refers.local);
     const k = c.notes.get(sum.data.binary.right).?;
     try std.testing.expectEqual(.u8, k.type);
-    try std.testing.expectEqual(c.tree.root.data.file.statements[0].data.variables.declarations[0].data.variable.name, k.refers.declared);
+    try std.testing.expectEqual(c.files[0].tree.root.data.file.statements[0].data.variables.declarations[0].data.variable.name, k.refers.declared);
+}
+
+/// Files by path; the first is the source.
+const Files = struct {
+    all: []const [2][]const u8,
+
+    fn read(context: ?*anyopaque, a: std.mem.Allocator, path: []const u8) std.mem.Allocator.Error!?[]const u8 {
+        const f: *const Files = @ptrCast(@alignCast(context.?));
+        for (f.all) |file| if (std.mem.eql(u8, file[0], path)) return try a.dupe(u8, file[1]);
+        return null;
+    }
+};
+
+test "a problem says which file it is in" {
+    var files: Files = .{ .all = &.{.{ "shapes/area.ts", "export function area(r: f64): f64 { return Math.PI * q; }" }} };
+    var c = try castle.compile(gpa,
+        \\import { area } from "./shapes/area";
+        \\import { none } from "./shapes/none";
+        \\export function f(r: f64): f64 { return area(r); }
+    , .{ .reader = .{ .context = &files, .read = Files.read } });
+    defer c.deinit();
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    for (c.problems) |p| try out.writer.print("{s}: {f}\n", .{ p.file, p });
+    try std.testing.expectEqualStrings(
+        \\main.ts: File 'shapes/none.ts' not found.
+        \\
+    , out.written());
+}
+
+test "nothing is leaked where memory runs out" {
+    const source = "declare function t(x: f64): void; export function f(x: f64): void { t(Math.sin(x) + 2 ** x); }";
+    var whole = try castle.compile(gpa, source, .{});
+    defer whole.deinit();
+    var at: usize = 0;
+    while (true) : (at += 1) {
+        var failing: std.testing.FailingAllocator = .init(gpa, .{ .fail_index = at });
+        // An arena may find room another way.
+        var c = castle.compile(failing.allocator(), source, .{}) catch |e| {
+            try std.testing.expectEqual(error.OutOfMemory, e);
+            continue;
+        };
+        defer c.deinit();
+        try std.testing.expectEqualSlices(u8, whole.wasm.?, c.wasm.?);
+        if (!failing.has_induced_failure) break;
+    }
 }

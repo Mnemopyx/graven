@@ -44,6 +44,8 @@ const Writer = struct {
     a: Allocator,
     /// How many functions the module imports: they are numbered first.
     imports: usize,
+    /// The numbers of the program's globals.
+    globals: []const u32 = &.{},
     /// The labels around the code being written, outermost first (null: an
     /// `if`, which counts as one).
     labels: std.ArrayList(?ir.Label) = .empty,
@@ -77,8 +79,12 @@ const Writer = struct {
         if (at) |x| try w.expr(x) else try w.raw(&.{ 0x41, 0 });
     }
 
+    fn global(w: *const Writer, i: u32) usize {
+        return if (i < w.globals.len) w.globals[i] else i;
+    }
+
     fn op(w: *Writer, x: ir.Op) Error!void {
-        const n = @intFromEnum(x);
+        const n = @backingInt(x);
         if (n > 0xff) try w.byte(@intCast(n >> 8));
         try w.byte(@truncate(n));
     }
@@ -127,7 +133,12 @@ const Writer = struct {
             },
             .load => |l| {
                 try w.base(l.at);
-                try w.raw(switch (l.type) {
+                const narrow: u8 = if (l.signed) 0 else 1;
+                if (l.bytes) |n| try w.raw(switch (l.type) {
+                    .i32 => &.{ @as(u8, if (n == 1) 0x2c else 0x2e) + narrow, 0 },
+                    .i64 => &.{ @as(u8, if (n == 1) 0x30 else if (n == 2) 0x32 else 0x34) + narrow, 0 },
+                    else => unreachable,
+                }) else try w.raw(switch (l.type) {
                     .i32 => &.{ 0x28, 2 },
                     .i64 => &.{ 0x29, 3 },
                     .f32 => &.{ 0x2a, 2 },
@@ -143,7 +154,11 @@ const Writer = struct {
             .store => |s| {
                 try w.base(s.at);
                 try w.expr(s.x);
-                try w.raw(switch (s.type) {
+                if (s.bytes) |n| try w.raw(switch (s.type) {
+                    .i32 => &.{ if (n == 1) 0x3a else 0x3b, 0 },
+                    .i64 => &.{ if (n == 1) 0x3c else if (n == 2) 0x3d else 0x3e, 0 },
+                    else => unreachable,
+                }) else try w.raw(switch (s.type) {
                     .i32 => &.{ 0x36, 2 },
                     .i64 => &.{ 0x37, 3 },
                     .f32 => &.{ 0x38, 2 },
@@ -151,16 +166,17 @@ const Writer = struct {
                 });
                 try uint(w.o, w.a, s.offset);
             },
-            .get_global => |g| try w.index(0x23, g),
+            .get_global => |g| try w.index(0x23, w.global(g)),
             .set_global => |s| {
                 try w.expr(s.x);
-                try w.index(0x24, s.global);
+                try w.index(0x24, w.global(s.global));
             },
             .call => |c| {
                 for (c.args) |x| try w.expr(x);
                 try w.index(0x10, switch (c.f) {
-                    .import => |i| @intFromEnum(i),
+                    .import => |i| @backingInt(i),
                     .func => |f| w.imports + f,
+                    .host => |f| f,
                 });
             },
             .drop => |x| {
@@ -196,8 +212,10 @@ const Writer = struct {
                 try w.byte(0x0b);
             },
             .block => |b| {
-                try w.raw(&.{ 0x02, 0x40 });
+                try w.raw(&.{ 0x02, if (b.type) |t| valType(t) else 0x40 });
                 try w.code(b.label, b.code);
+                // One with a value has given it by now.
+                if (b.type != null) try w.byte(0x00);
                 try w.byte(0x0b);
             },
             .loop => |b| {
@@ -206,6 +224,10 @@ const Writer = struct {
                 try w.byte(0x0b);
             },
             .br => |l| try w.index(0x0c, w.depth(l)),
+            .br_value => |b| {
+                try w.expr(b.x);
+                try w.index(0x0c, w.depth(b.label));
+            },
             .br_if => |b| {
                 try w.expr(b.c);
                 try w.index(0x0d, w.depth(b.label));
@@ -218,6 +240,13 @@ const Writer = struct {
             .grow => |x| {
                 try w.expr(x);
                 try w.raw(&.{ 0x40, 0 });
+            },
+            .pages => try w.raw(&.{ 0x3f, 0 }),
+            .copy, .fill => |b| {
+                try w.expr(b.at);
+                try w.expr(b.x);
+                try w.expr(b.n);
+                try w.raw(if (e.* == .copy) &.{ 0xfc, 10, 0, 0 } else &.{ 0xfc, 11, 0 });
             },
         }
     }
@@ -263,55 +292,81 @@ pub fn programBytes(a: Allocator, p: ir.Program) Allocator.Error![]const u8 {
     var s: Out = .empty;
     // Each function's type once.
     var types: std.StringArrayHashMapUnmanaged(void) = .empty;
-    const type_of = try a.alloc(usize, p.functions.len);
-    for (p.functions, type_of) |f, *t| {
-        var written: Out = .empty;
-        try funcType(&written, a, f.params, f.result);
-        t.* = (try types.getOrPut(a, written.items)).index;
-    }
+    const imported = try a.alloc(usize, p.imports.len);
+    for (p.imports, imported) |f, *t| t.* = try typeIndex(&types, a, f.params, f.result);
+    const defined = try a.alloc(usize, p.functions.len);
+    for (p.functions, defined) |f, *t| t.* = try typeIndex(&types, a, f.params, f.result);
     if (types.count() > 0) {
         try uint(&s, a, types.count());
         for (types.keys()) |t| try s.appendSlice(a, t);
         try section(&o, a, 1, s.items);
     }
+    // The host's globals are numbered before the module's own.
+    const globals = try a.alloc(u32, p.globals.len);
+    var hosts: u32 = 0;
+    for (p.globals, globals) |g, *n| if (g.from != null) {
+        n.* = hosts;
+        hosts += 1;
+    };
+    var next = hosts;
+    for (p.globals, globals) |g, *n| if (g.from == null) {
+        n.* = next;
+        next += 1;
+    };
+    if (p.imports.len + hosts > 0) {
+        s = .empty;
+        try uint(&s, a, p.imports.len + hosts);
+        for (p.imports, imported) |f, t| {
+            try bytes(&s, a, f.from.module);
+            try bytes(&s, a, f.from.name);
+            try s.append(a, 0);
+            try uint(&s, a, t);
+        }
+        for (p.globals) |g| if (g.from) |from| {
+            try bytes(&s, a, from.module);
+            try bytes(&s, a, from.name);
+            try s.appendSlice(a, &.{ 3, valType(g.type), @intFromBool(g.mutable) });
+        };
+        try section(&o, a, 2, s.items);
+    }
     if (p.functions.len > 0) {
         s = .empty;
         try uint(&s, a, p.functions.len);
-        for (type_of) |t| try uint(&s, a, t);
+        for (defined) |t| try uint(&s, a, t);
         try section(&o, a, 3, s.items);
     }
-    if (p.globals.len > 0) {
+    s = .empty;
+    try s.appendSlice(a, &.{ 1, 0 });
+    try uint(&s, a, p.pages);
+    try section(&o, a, 5, s.items);
+    if (next > hosts) {
         s = .empty;
-        try uint(&s, a, p.globals.len);
-        for (p.globals) |g| {
+        try uint(&s, a, next - hosts);
+        for (p.globals) |g| if (g.from == null) {
             try s.appendSlice(a, &.{ valType(g.type), @intFromBool(g.mutable) });
-            var w: Writer = .{ .o = &s, .a = a, .imports = 0 };
-            try w.expr(g.init);
+            var w: Writer = .{ .o = &s, .a = a, .imports = 0, .globals = globals };
+            try w.expr(g.init.?);
             try s.append(a, 0x0b);
-        }
+        };
         try section(&o, a, 6, s.items);
     }
-    if (p.exports.len > 0) {
-        s = .empty;
-        try uint(&s, a, p.exports.len);
-        for (p.exports) |e| {
-            try bytes(&s, a, e.name);
-            switch (e.what) {
-                .func => |f| {
-                    try s.append(a, 0);
-                    try uint(&s, a, f);
-                },
-                .global => |g| {
-                    try s.append(a, 3);
-                    try uint(&s, a, g);
-                },
-            }
-        }
-        try section(&o, a, 7, s.items);
+    s = .empty;
+    try uint(&s, a, p.exports.len + 1);
+    try bytes(&s, a, "memory");
+    try s.appendSlice(a, &.{ 2, 0 });
+    for (p.exports) |e| {
+        try bytes(&s, a, e.name);
+        try s.append(a, if (e.what == .global) 3 else 0);
+        try uint(&s, a, switch (e.what) {
+            .func => |f| p.imports.len + f,
+            .host => |f| f,
+            .global => |g| globals[g],
+        });
     }
+    try section(&o, a, 7, s.items);
     if (p.start) |f| {
         s = .empty;
-        try uint(&s, a, f);
+        try uint(&s, a, p.imports.len + f);
         try section(&o, a, 8, s.items);
     }
     if (p.functions.len > 0) {
@@ -319,13 +374,30 @@ pub fn programBytes(a: Allocator, p: ir.Program) Allocator.Error![]const u8 {
         try uint(&s, a, p.functions.len);
         for (p.functions) |f| {
             var b: Out = .empty;
-            var w: Writer = .{ .o = &b, .a = a, .imports = 0 };
+            var w: Writer = .{ .o = &b, .a = a, .imports = p.imports.len, .globals = globals };
             try w.body(f.locals, f.result, f.code);
             try bytes(&s, a, b.items);
         }
         try section(&o, a, 10, s.items);
     }
+    if (p.data.len > 0) {
+        s = .empty;
+        try uint(&s, a, p.data.len);
+        for (p.data) |d| {
+            try s.appendSlice(a, &.{ 0, 0x41 });
+            try int(&s, a, d.at);
+            try s.append(a, 0x0b);
+            try bytes(&s, a, d.bytes);
+        }
+        try section(&o, a, 11, s.items);
+    }
     return o.items;
+}
+
+fn typeIndex(types: *std.StringArrayHashMapUnmanaged(void), a: Allocator, params: []const ir.Val, result: ?ir.Val) Allocator.Error!usize {
+    var written: Out = .empty;
+    try funcType(&written, a, params, result);
+    return (try types.getOrPut(a, written.items)).index;
 }
 
 /// A module of functions `fs`: each formula among them exported as `f` and
@@ -344,13 +416,13 @@ pub fn moduleBytes(a: Allocator, fs: []const ir.Func) Allocator.Error![]const u8
     for (imports) |i| {
         try bytes(&s, a, "castle");
         try bytes(&s, a, @tagName(i));
-        try s.appendSlice(a, &.{ 0, @intFromEnum(i.type()) });
+        try s.appendSlice(a, &.{ 0, @backingInt(i.type()) });
     }
     try section(&o, a, 2, s.items);
 
     s = .empty;
     try uint(&s, a, fs.len);
-    for (fs) |f| try s.append(a, @intFromEnum(f.type));
+    for (fs) |f| try s.append(a, @backingInt(f.type));
     try section(&o, a, 3, s.items);
 
     // One page of memory to begin with: the slots; the host grows it for

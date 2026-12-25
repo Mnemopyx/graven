@@ -549,3 +549,639 @@ export function f(a: i32): i32 { let q: i32; if ((a = 1, (a = 1, (a = 1, (a = 1,
 export function f(a: i32): i32 { let q: i32; if ((a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, 1)))))))))))))))))))))))))))))))))))))))))))))))))))) { a = 5; } else { q++; } return a; }
 ---
 export function f(a: i32): i32 { let q: i32; if ((a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, (a = 1, 1))))))))))))))))))))))))))))))))))))))))))))))))))))) { a = 5; } else { q++; } return a; }
+---
+import { a, b as c } from "./b"; export function f(x: i32): i32 { return a(x) + c; }
+// file: b.ts
+export function a(x: i32): i32 { return x * 2; } export let b: i32 = 7; export function unused(): void {}
+---
+import * as B from "./b"; export function f(x: i32): i32 { B.n += x; return B.a(x) + B.n; }
+// file: b.ts
+export function a(x: i32): i32 { return x * 2; } export let n: i32 = 7;
+---
+import d from "./b"; export function f(x: i32): i32 { return d(x); }
+// file: b.ts
+export default function a(x: i32): i32 { return x * 2; }
+---
+import d, { z } from "./b"; export function f(x: i32): i32 { return d(x) + z; }
+// file: b.ts
+export default function (x: i32): i32 { return x * 2; } export const z = 3;
+---
+export * from "./b"; export function f(x: i32): i32 { return x; }
+// file: b.ts
+export function a(x: i32): i32 { return x * 2; } export let n: i32 = 7; let hidden = 5;
+---
+export * as B from "./b"; export function f(x: i32): i32 { return x; }
+// file: b.ts
+export function a(x: i32): i32 { return x * 2; } export let n: i32 = 7;
+---
+export { a, n as m } from "./b";
+// file: b.ts
+export function a(x: i32): i32 { return x * 2; } export let n: i32 = 7;
+---
+import { a } from "./b"; export { a, a as again };
+// file: b.ts
+export function a(x: i32): i32 { return x * 2; }
+---
+import { a } from "./b"; export function f(x: i32): i32 { return a(x); }
+// file: b.ts
+export { a } from "./c";
+// file: c.ts
+export function a(x: i32): i32 { return x * 2; }
+---
+import { a } from "./b"; export function f(x: i32): i32 { return a(x); }
+// file: b.ts
+export * from "./c";
+// file: c.ts
+export function a(x: i32): i32 { return x * 2; }
+---
+import { a } from "./b"; export function f(x: i32): i32 { return a(x); }
+// file: b.ts
+export * from "./c"; export * from "./d";
+// file: c.ts
+export function a(x: i32): i32 { return x * 2; }
+// file: d.ts
+export function a(x: i32): i32 { return x * 3; }
+---
+export * from "./c"; export * from "./d";
+// file: c.ts
+export function a(x: i32): i32 { return x * 2; }
+// file: d.ts
+export function a(x: i32): i32 { return x * 3; }
+---
+import { even } from "./b"; export function odd(n: i32): bool { return n <= 0 ? false : even(n - 1); }
+// file: b.ts
+import { odd } from "./m"; export function even(n: i32): bool { return n <= 0 ? true : odd(n - 1); }
+---
+import { p } from "./b"; export let q: i32 = p + 1; export function f(): i32 { return p; }
+// file: b.ts
+import { q } from "./m"; export let p: i32 = q + 1;
+---
+import { a } from "./nope"; export function f(x: i32): i32 { return a(x); }
+---
+import { nope } from "./b"; export function f(x: i32): i32 { return nope(x); }
+// file: b.ts
+export function a(x: i32): i32 { return x * 2; }
+---
+import { hidden } from "./b"; export function f(x: i32): i32 { return hidden; }
+// file: b.ts
+let hidden = 5;
+---
+import * as B from "./b"; export function f(x: i32): i32 { return B.nope(x); }
+// file: b.ts
+export function a(x: i32): i32 { return x * 2; }
+---
+import * as B from "./b"; export function f(x: i32): i32 { return B.hidden; }
+// file: b.ts
+let hidden = 5;
+---
+import d from "./b"; export function f(x: i32): i32 { return d(x); }
+// file: b.ts
+export function a(x: i32): i32 { return x * 2; }
+---
+import "./b"; export function f(): i32 { return 1; }
+// file: b.ts
+@external("env", "tell") declare function tell(x: i32): void; tell(42);
+---
+import { a } from "./b"; import { a } from "./c"; export function f(x: i32): i32 { return a(x); }
+// file: b.ts
+export function a(x: i32): i32 { return x * 2; }
+// file: c.ts
+export function a(x: i32): i32 { return x * 3; }
+---
+import { a } from "./b"; function a(x: i32): i32 { return x; } export function f(x: i32): i32 { return a(x); }
+// file: b.ts
+export function a(x: i32): i32 { return x * 2; }
+---
+import { a } from "./lib/b"; export function f(x: i32): i32 { return a(x); }
+// file: lib/b.ts
+import { c } from "../c"; import { d } from "./d"; export function a(x: i32): i32 { return c + d + x; }
+// file: c.ts
+export const c = 10;
+// file: lib/d.ts
+export const d = 20;
+---
+import { a } from "./lib"; export function f(x: i32): i32 { return a(x); }
+// file: lib/index.ts
+export function a(x: i32): i32 { return x + 4; }
+---
+import { a } from "pack"; export function f(x: i32): i32 { return a(x); }
+---
+import { a } from "./b.ts"; export function f(x: i32): i32 { return a(x); }
+// file: b.ts
+export function a(x: i32): i32 { return x + 4; }
+---
+import { a } from "./b"; export function f(): i32 { return a; }
+// file: b.ts
+export const a: i32 = 300; export function g(): i32 { return nope; }
+---
+import { g } from "./b"; export function f(): i32 { return g(); }
+// file: b.ts
+export function g(): i32 { return nope; }
+---
+import { g } from "./b"; export function f(): i32 { return g(); }
+// file: b.ts
+export function g(): i32 { return 1 }}
+---
+import { a } from "./b"; export function f(x: i32): i32 { a = x; return a; }
+// file: b.ts
+export let a: i32 = 1; export function get(): i32 { return a; }
+---
+import { a } from "./b"; export function f(x: i32): i32 { a = x; return a; }
+// file: b.ts
+export const a: i32 = 1;
+---
+export function f(): i32 { return 1; } export { f as g, f as h }; export { f as f };
+---
+export function f(): i32 { return 1; } export { nope };
+---
+function f(): i32 { return 1; } export { f as default };
+---
+export default function f(): i32 { return 1; }
+---
+function f(): i32 { return 1; } export default f;
+---
+declare function tell(x: i32, y: f64): i32; export function f(x: i32): i32 { return tell(x, 2.5) + tell(x + 1, 0.5); }
+---
+@external("other", "say") declare function tell(x: i64): i64; export function f(x: i64): i64 { return tell(x) + 1; }
+---
+@external("say") declare function tell(x: f32): f32; export function f(x: f32): f32 { return tell(x); }
+---
+declare const a: i32; declare let b: f64; export function f(): f64 { return a + b; } export function g(): void { b = 5; }
+---
+@external("other", "c") declare const a: i64; export function f(): i64 { return a; }
+---
+declare function unused(x: i32): i32; export function f(): i32 { return 3; }
+---
+declare function small(x: u8, y: i16, z: bool): i8; export function f(x: i32): i32 { return small(<u8>x, <i16>x, !x) + 1; }
+---
+declare namespace console { function log(x: f64): void; const n: i32; } export function f(): i32 { console.log(2); return console.n; }
+---
+declare module env2 { function log(x: f64): void; } export function f(): void { env2.log(2); }
+---
+@external.js("x") declare function foo(): void; export function f(): void { foo(); }
+---
+export declare function out(x: i32): i32; export function f(x: i32): i32 { return out(x); }
+---
+declare function opt(x: i32, y?: i32): i32; export function f(x: i32): i32 { return opt(x) + opt(x, 1); }
+---
+declare function d(x: i32, y: i32 = 4): i32; export function f(x: i32): i32 { return d(x) + d(x, 1); }
+---
+@external("a", "b", "c") declare function d(x: i32): i32; export function f(x: i32): i32 { return d(x); }
+---
+@external(1) declare function d(x: i32): i32; export function f(x: i32): i32 { return d(x); }
+---
+@external("a", "b") function d(x: i32): i32 { return x; } export function f(x: i32): i32 { return d(x); }
+---
+namespace N { export function a(x: i32): i32 { return x + n; } let n: i32 = 4; export namespace M { export const z = 5; } } export function f(x: i32): i32 { return N.a(x) + N.M.z; }
+---
+export namespace N { export function a(x: i32): i32 { return x + n; } export let n: i32 = 4; function hidden(): void {} }
+---
+namespace N { let n: i32 = 4; } export function f(): i32 { return N.n; }
+---
+namespace N { export let n: i32 = 4; } namespace N { export let m: i32 = n + 1; } export function f(): i32 { return N.n + N.m; }
+---
+function N(): i32 { return 5; } namespace N { export let n: i32 = 4; } export function f(): i32 { return N() + N.n; }
+---
+namespace N { export let n: i32 = 4; } export function f(): i32 { return N; }
+---
+@inline function a(x: i32): i32 { return x * 2; } export function f(x: i32): i32 { return a(x) + a(a(x)); }
+---
+@inline function a(x: i32): i32 { return x <= 0 ? 0 : a(x - 1) + 1; } export function f(x: i32): i32 { return a(x & 7); }
+---
+@inline function a(x: i32): i32 { if (x > 5) return 1; for (let i = 0; i < 3; i++) { if (i == x) return 7; } return 2; } export function f(x: i32): i32 { let x2 = x; return a(x2++) + x2; }
+---
+@inline export function a(x: i32, y: i32 = x + 1): i32 { x += y; return x; } export function f(x: i32): i32 { return a(x) + x; }
+---
+@inline const K: i32 = 5; export function f(x: i32): i32 { return K + x; }
+---
+@inline let K: i32 = 5; export function f(x: i32): i32 { K = x; return K + x; }
+---
+@lazy let L: i32 = 5 + g(); function g(): i32 { return 2; } export function f(x: i32): i32 { return L; }
+---
+@lazy const L: i32 = 5; @lazy let U: i32 = 6; export function f(x: i32): i32 { return L; }
+---
+@lazy export function a(): i32 { return nope; } export function f(x: i32): i32 { return 1; }
+---
+import "./b"; export function f(x: i32): i32 { return G + g(x); }
+// file: b.ts
+@global const G: i32 = 4; @global function g(x: i32): i32 { return x + 1; }
+---
+@nope function a(): i32 { return 1; } export function f(x: i32): i32 { return a(); }
+---
+@inline @inline function a(): i32 { return 1; } export function f(x: i32): i32 { return a(); }
+---
+@unsafe function a(): i32 { return 1; } export function f(x: i32): i32 { return a(); }
+---
+@start function a(): void { tell(1); } declare function tell(x: i32): void; export function f(x: i32): i32 { return 2; }
+---
+@builtin function a(): i32 { return 1; } export function f(x: i32): i32 { return a(); }
+---
+@operator("+") function a(): i32 { return 1; } export function f(x: i32): i32 { return a(); }
+---
+export function f(x: i32): i32 { return clz(x) + ctz(x) * 100 + popcnt(x) * 10000; }
+---
+export function f(x: i64): i64 { return clz(x) + ctz(x) * 100 + popcnt(x) * 10000; }
+---
+export function f(x: i32): i32 { return clz(<u8>x) + ctz(<i8>x) * 100 + popcnt(<i16>x) * 10000; }
+---
+export function f(x: i32, y: i32): i32 { return rotl(<u8>x, <u8>y) + rotr(<i16>x, <i16>y); }
+---
+export function f(x: f64): f64 { return clz(x); }
+---
+export function f(x: f64): i64 { return reinterpret<i64>(x); } export function g(x: i32): f32 { return reinterpret<f32>(x); } export function h(x: i64): f64 { return reinterpret<f64>(x); } export function i(x: f32): i32 { return reinterpret<i32>(x); }
+---
+export function f(x: f64): f32 { return reinterpret<f32>(x); }
+---
+export function f(x: i32): i32 { return reinterpret<u8>(x); }
+---
+export function f(x: f64): f64 { return nearest(x) + ceil(x) * 3 + floor(x) * 5 + trunc(x) * 7; } export function g(x: f64, y: f64): f64 { return copysign(x, y) + min(x, y); }
+---
+export function f(x: f32): f32 { return abs<f32>(x) + sqrt<f32>(x); } export function g(x: i32): i32 { return abs(x) + max(x, 5) + min<u32>(x, 5); }
+---
+export function f(x: i32): i32 { return abs(<i8>x); } export function g(x: i32): u8 { return abs<u8>(x); }
+---
+export function f(): i32 { return sizeof<i32>() + sizeof<u8>() * 10 + sizeof<f64>() * 100 + sizeof<bool>() * 1000 + sizeof<usize>() * 10000; }
+---
+export function f(): usize { return alignof<i32>() + alignof<f64>() * 10 + offsetof(); }
+---
+export function f(): bool { return isInteger<i32>() && !isInteger<f32>() && isFloat<f32>() && isSigned<i8>() && !isSigned<u8>() && isBoolean<bool>() && !isReference<i32>() && !isString<i32>() && !isArray<i32>() && !isFunction<i32>() && !isNullable<i32>() && isDefined(f) && !isDefined(nope) && isConstant(3) && !isManaged<i32>() && !isVoid<i32>(); }
+---
+export function f(x: i32): i32 { if (isDefined(nope)) return nope; if (sizeof<i32>() == 8) return other(); return 4; }
+---
+export function f(x: i32): i32 { let y = x; return isConstant(y) ? 1 : isInteger(y) ? 2 : 3; }
+---
+export function f(x: i32): i32 { store<i32>(32, x); store<u8>(36, 200); store<i16>(38, -2); return load<i32>(32) + load<u8>(36) + load<i8>(36) + load<i16>(38) + load<u16>(38); }
+---
+export function f(x: f64): f64 { store<f64>(32, x); store<f32>(48, <f32>x); return load<f64>(32) + load<f32>(48); }
+---
+export function f(x: i32): i64 { store<u8>(32, x); store<i64>(40, x, 8); return load<u8>(32) + load<i64>(40, 8) + load<u32>(40, 4, 4); }
+---
+export function f(x: i32): i32 { return load<i32>(x, x); }
+---
+export function f(x: i32): i32 { return load<i32>(x, 4, 3); }
+---
+export function f(x: i32): i32 { return load<i32>(x, 4, 16); }
+---
+export function f(x: i32): i32 { return load(x); }
+---
+export function f(x: i32): i32 { i32.store(32, x); i32.store8(40, x); i64.store32(48, x); return i32.load(32) + i32.load8_s(40) + <i32>i64.load32_u(48) + i32.load16_u(32, 2); }
+---
+export function f(x: i32): i32 { return i32.clz(x) + i32.add(x, 4) + i32.eqz(x) + i32.rotl(x, 3) + i32.div_u(x, 7) + i32.shr_u(x, 3); }
+---
+export function f(x: f64): f64 { return f64.abs(x) + f64.min(x, 4) + f64.copysign(x, 1) + f64.sqrt(x) + f64.nearest(x); } export function g(x: f64): bool { return f64.lt(x, 4); }
+---
+export function f(x: f64): i32 { return i32.trunc_f64_s(x); }
+---
+export function f(x: i32): i32 { return add<i32>(x, 3) + sub<i32>(x, 1) * mul<i32>(x, 5) + div<i32>(x, 3) + eq<i32>(x, 3); } export function g(x: f64): bool { return lt(x, 4.0); }
+---
+export function f(x: i32): i32 { return select(x, 5, x > 3); } export function g(x: i32): f64 { return select<f64>(x, 5, x > 3); }
+---
+export function f(x: i32): i32 { if (x > 3) unreachable(); return x; }
+---
+export function f(x: i32): i32 { if (x > 3) return x; unreachable(); }
+---
+export function f(x: i32): i32 { return x > 3 ? x : unreachable(); }
+---
+export function f(x: i32): i32 { assert(x); return x; } export function g(x: i32): i32 { return assert(x, "no"); }
+---
+export function f(x: i32): i32 { return unchecked(x + 3) + unchecked(f(x & 0)); }
+---
+export function f(x: i32): i32 { return memory.size() * 10 + memory.grow(1) + memory.size(); }
+---
+export function f(x: i32): i32 { memory.fill(64, x, 10); memory.copy(80, 66, 12); return load<i32>(80) + load<i32>(88); }
+---
+const d = memory.data(16); const e = memory.data(5, 16); export function f(): usize { return d * 10000 + e; }
+---
+const d = memory.data<i32>([1, 2, 3, -4]); const e = memory.data<u8>([1, 2, 255]); export function f(i: i32): i32 { return load<i32>(d + ((i & 3) << 2)) + load<u8>(e, 2); }
+---
+const d = memory.data<f64>([1.5, -0.0, NaN], 32); export function f(i: i32): f64 { return load<f64>(d) + load<f64>(d, 8); }
+---
+export function f(i: i32): usize { return memory.data(i); }
+---
+export function f(i: i32): usize { return memory.data<i32>([i]); }
+---
+export function f(): usize { return __heap_base * 100 + __data_end; }
+---
+const d = memory.data(100); export function f(): usize { return __heap_base; }
+---
+export function f(x: f64): f64 { return Math.PI + Math.nope; }
+---
+export function f(x: f64): f64 { return Math.sin(); }
+---
+export function f(x: f64): f64 { return Math.sin(x, x); }
+---
+export function f(x: i32): f64 { return Math.sqrt(x); }
+---
+export function f(x: f32): f32 { return Math.sqrt(x); }
+---
+export function f(x: f32): f32 { return Mathf.sin(x) * Mathf.PI; }
+---
+export function f(x: f64): f64 { return NativeMath.sin(x) + NativeMathf.cos(<f32>x) + JSMath.sin(x); }
+---
+export function f(x: f64): f64 { return JSMath.PI + x; }
+---
+export function f(): f64 { Math.PI = 3; return 0; }
+---
+namespace Math { export function sin(x: f64): f64 { return 5; } } export function f(x: f64): f64 { return Math.sin(x); }
+---
+function clz(x: i32): i32 { return 5; } export function f(x: i32): i32 { return clz(x); }
+---
+export function f(x: f64): f64 { return Math.random(); }
+---
+export function f(x: f64): f64 { Math.seedRandom(5); return Math.random() + Math.random() * 2 + Mathf.random(); }
+---
+export function f(x: i32, y: i32): i32 { return x ** y; } export function g(x: i64, y: i64): i64 { return x ** y; } export function h(x: u8, y: u8): u8 { return x ** y; } export function i(x: u32, y: u32): u32 { return x ** y; }
+---
+export function f(x: u8, y: u8): u8 { x **= y; return x; }
+---
+export function f(x: i32): i32 { x **= 3; return x; } export function g(x: f32): f32 { x **= 3; x %= 2; return x; } export function h(x: f64): f64 { return 2 ** x ** 2; }
+---
+export function f(x: i32): i32 { return x ** 2 + 2 ** 10 + 0 ** x; } export function g(x: f64): f64 { return x ** 2 + x ** 0.5 + x ** -1 + x ** 0; }
+---
+export function f(x: bool): i32 { return x ** 2; }
+---
+export function f(x: f64, y: f64): f64 { return x % y; } export function g(x: f32, y: f32): f32 { return x % y; } export function h(x: f64): f64 { return x % 1 + x % 2 + 5.5 % 2; }
+---
+export function f(x: f64): bool { return isNaN(x) || isFinite(x) || isNaN<f32>(<f32>x); } export function g(x: i32): bool { return isNaN(x) || isFinite(x); }
+---
+export function f(): f64 { return f64.MAX_VALUE + f64.EPSILON; } export function g(): i32 { return i32.MAX_VALUE + i32.MIN_VALUE + u8.MAX_VALUE; } export function h(): f32 { return f32.MIN_VALUE; }
+---
+export function f(): f64 { return f64.NaN + f64.POSITIVE_INFINITY; } export function g(): i64 { return i64.MAX_VALUE; } export function h(): u32 { return u32.MAX_VALUE; }
+---
+export function f(): i32 { return ASC_TARGET + ASC_OPTIMIZE_LEVEL + ASC_SHRINK_LEVEL + ASC_VERSION_MAJOR + ASC_RUNTIME + ASC_MEMORY_BASE + ASC_TABLE_BASE + ASC_FEATURE_SIMD + ASC_FEATURE_BULK_MEMORY + ASC_LOW_MEMORY_LIMIT + ASC_WASI; }
+---
+export function f(x: i32): i32 { if (ASC_TARGET == 0) return x; return 4; }
+---
+export function f(x: i32): i32 { return bswap(x) + bswap<u16>(<u16>x); }
+---
+import { Q } from "./b"; namespace N { export function g(): i32 { return Q; } } export function f(): i32 { return N.g(); }
+// file: b.ts
+export const Q: i32 = 4;
+---
+import { N } from "./b"; export function f(): i32 { return N.g(3); }
+// file: b.ts
+export namespace N { export function g(x: i32 = k): i32 { return x + k; } const k = 5; }
+---
+import { T } from "./b"; export function f(x: T): T { return x; }
+// file: b.ts
+export type T = i32;
+---
+import { f1 } from "./b"; f1(); export function f(): i32 { return 1; }
+// file: b.ts
+import { tell } from "./c"; tell(1); export function f1(): void { tell(2); }
+// file: c.ts
+export declare function tell(x: i32): void; tell(3);
+---
+import { a } from "./b"; let q = a; export function f(): i32 { return q; }
+// file: b.ts
+@external("env", "tell") declare function tell(x: i32): i32; export let a = tell(1);
+---
+export function f(x: i32): i32 { return i32.eqz(x); }
+---
+export function f(x: i32): i32 { i32.nope = 4; return f64.MAX_VALUE.x; }
+---
+export function f(x: i32): i32 { return x.y; }
+---
+export function f(x: f64): i32 { return clz.y; }
+---
+let q = __heap_base; export function f(): usize { return q; }
+---
+export { f as g }; function f(x: i32): i32 { return x.y.z; }
+---
+export function f(x: i32): i32 { x.y = 3; return x; }
+---
+export function f(x: i32): i32 { x.y++; return x; }
+---
+export function f(x: i32): i32 { nope.y = 3; return x; }
+---
+namespace N {} export function f(x: i32): i32 { N.y = 3; N.z += 2; N.z++; return N.y(3); }
+---
+export function f(x: u8): i32 { return x.MAX_VALUE; }
+---
+let u: u16 = 3; export function f(x: i32): i32 { return u.y; }
+---
+export function f(x: f32): bool { return Math.y; }
+---
+export function f(x: bool): bool { return x.y; }
+---
+export function f(x: usize): bool { return x.y; }
+---
+export function f(): usize { let p = __stack_pointer; __stack_pointer = p - 16; return p - __stack_pointer; }
+---
+const d = memory.data(100); export function f(): usize { return __data_end * 100000 + __heap_base; }
+---
+const d = memory.data(3); export function f(): usize { return __data_end * 100000 + __heap_base + d; }
+---
+export function f(): usize { return heap.nope; }
+---
+import { sin } from "math"; export function f(x: f64): f64 { return sin(x); }
+---
+import { NativeMath as M } from "math"; export function f(x: f64): f64 { return M.sin(x); }
+---
+import * as M from "math"; export function f(x: f64): f64 { return M.NativeMath.exp(x); }
+---
+import { sin } from "Math"; export function f(x: f64): f64 { return sin(x); }
+---
+import { E, PI } from "util/math"; export function f(x: f64): f64 { return E; }
+---
+import { dtoi32 } from "util/math"; export function f(x: f64): i32 { return dtoi32(x); }
+---
+import { pow64 } from "util/math"; export function f(x: f64): f64 { return pow64(x, 2); }
+---
+import { a } from "~lib/math"; export function f(x: f64): f64 { return a; }
+---
+import { a } from "../up"; export function f(x: f64): f64 { return a; }
+---
+import { a } from "/b"; export function f(x: f64): f64 { return a; }
+---
+import { a } from "."; export function f(x: f64): f64 { return a; }
+---
+import { a } from ""; export function f(x: f64): f64 { return a; }
+---
+export function f(x: i32): i32 { return x; } export function f(x: i32): i32 { return x + 1; }
+---
+export let f: i32 = 1; export function f(x: i32): i32 { return x + 1; }
+---
+let f: i32 = 1; let f: i32 = 2; export function g(): i32 { return f; }
+---
+export function memory(): i32 { return 1; }
+---
+export function f(): i32 { return 1; } export { f as memory };
+---
+export function f(x: i32): i32 { function g(y: i32): i32 { return y; } return g(x); }
+---
+declare function f(): i32; export { f };
+---
+export declare const c: i32; export function f(): i32 { return c; }
+---
+export declare let c: f64;
+---
+declare function f(x: i32): i32 { return x; } export function g(x: i32): i32 { return f(x); }
+---
+function f(x: i32): i32; export function g(x: i32): i32 { return f(x); }
+---
+declare const a: i32 = 5; export function g(x: i32): i32 { return a; }
+---
+declare let a; export function g(x: i32): i32 { return a; }
+---
+declare function q(x); export function g(x: i32): i32 { q(x); return 1; }
+---
+declare function q(x: i32); export function g(x: i32): i32 { q(x); return 1; }
+---
+declare namespace A { namespace B { function q(x: i32): i32; } } export function g(x: i32): i32 { return A.B.q(x); }
+---
+@external("m2", "ns") declare namespace A { function q(x: i32): i32; } export function g(x: i32): i32 { return A.q(x); }
+---
+@external("m2") declare let v: i32; export function g(): void { v++; }
+---
+declare function q(x: i32): void; export function g(x: i32): i32 { return q(x); }
+---
+declare function a(x: i32): i32; @inline function b(x: i32): i32 { return a(x) + x; } export function g(x: i32): i32 { return b(b(x)); }
+---
+@inline function v(x: i32): void { if (x) return; t(x); } declare function t(x: i32): void; export function g(x: i32): i32 { v(x); v(x + 1); return x; }
+---
+@inline function v(x: i32): i32 { while (true) { if (x > 10) break; x += 3; } return x; } export function g(x: i32): i32 { return v(x) - v(9); }
+---
+@inline function v(x: u8): u8 { return x + 1; } export function g(x: i32): i32 { return v(x as u8) + v(255); }
+---
+@inline function v(x: i32): i32 { let y = x; x = 5; return y + x; } export function g(x: i32): i32 { const r = v(x); return r + x; }
+---
+@inline function v(x: i32): i32 { return 5; } declare function t(x: i32): i32; export function g(x: i32): i32 { return v(t(x)); }
+---
+@inline function v(x: i32): i32 { unreachable(); } export function g(x: i32): i32 { if (x) return 1; return v(x); }
+---
+@inline function v(x: i32): i32 { return nope; } export function g(x: i32): i32 { return v(x) + v(x); }
+---
+@inline function v(x: i32): i32 { } export function g(x: i32): i32 { return v(x); }
+---
+export @inline function v(x: i32): i32 { return 5; }
+---
+export function f(x: f64): f64 { return Math.max(x, 1, 2) + Math.min(x); }
+---
+export function f(x: f64, y: f64): f64 { return Math.max(x, y) + Math.min(x, y) + Math.hypot(x, y); }
+---
+export function f(x: i64): i64 { return x ** 3 + 3 ** x + x ** -1; }
+---
+export function f(x: i32): f64 { return x ** 2.5; }
+---
+export function f(x: f64): i32 { return x ** 2; }
+---
+export function f(): f64 { return 2 ** 3 ** 2 + 2.5 ** 2 + 0 ** 0; }
+---
+export function f(): f64 { return 5 % 3 + 5.5 % 2 + -5.5 % 0; }
+---
+export let a: f64 = Math.PI * 2; export let b: f64 = Math.sin(1); export const c: f32 = Mathf.sqrt(2); export function f(): f64 { return a; }
+---
+export const a = 2 ** 10; export const b = 2.0 ** 0.5; export function f(): f64 { return a + b; }
+---
+export function f(x: i32): i32 { return f.length; }
+---
+export function f(x: i32): i32 { Math.sin = 3; return 1; }
+---
+export function f(x: i32): i32 { return Math; }
+---
+export function f(x: i32): i32 { return Math.sin; }
+---
+export function f(x: i32): i32 { let clz = 5; return clz(x); }
+---
+export function f(x: i32): i32 { let clz = 5; return clz; }
+---
+export function f(x: i32): i32 { const sin = Math.sin; return 1; }
+---
+export function f(x: i32): i32 { return clz<i32, i32>(x); }
+---
+export function f(x: i32): i32 { return clz(); }
+---
+export function f(x: i32): i32 { return clz(x, x); }
+---
+export function f(x: i32): i32 { return sizeof(x); }
+---
+export function f(x: i32): i32 { return sizeof(); }
+---
+export function f(x: i32): i32 { return sizeof<nope>(); }
+---
+export function f(x: i32): i32 { return select(x); }
+---
+export function f(x: i32): i32 { return load<i32>(); }
+---
+export function f(x: i32): i32 { return load<bool>(x) + load<usize>(x) + load<isize>(x); }
+---
+export function f(x: i32): i32 { return load<void>(x); }
+---
+export function f(x: i32): i32 { return store<i32>(x, x); }
+---
+export function f(x: i32): i32 { store(x, x); return 1; }
+---
+export function f(x: i32): i32 { store<i32>(x, 5.5); return 1; }
+---
+export function f(x: i32): i32 { store<bool>(64, x != 0); store<u16>(68, 70000); return load<i32>(64) + load<i32>(68); }
+---
+export function f(x: i32): i32 { return load<i32>(x, x) + load<i32>(x, 1.5); }
+---
+export function f(x: i32): i32 { return load<i32>(x, -4); }
+---
+export function f(x: i32): i32 { return memory.grow(); }
+---
+export function f(x: i32): i32 { return memory.fill(1, 2, 3); }
+---
+export function f(x: i32): i32 { return memory.compare(64, 72, 8) + memory.nope; }
+---
+export function f(x: i32): i32 { memory.repeat(64, 72, 8, 2); return 1; }
+---
+export function f(x: i32): i32 { return min(x, 2.5); }
+---
+export function f(x: i32): f64 { return min<f64>(x, 2.5) + max(1.5, x); }
+---
+export function f(x: i32): i32 { return max<bool>(true, false) + abs<bool>(true); }
+---
+export function f(x: i32): i32 { return sqrt<i32>(x); }
+---
+export function f(x: i32): i32 { return floor(x) + ceil<i32>(x); }
+---
+export function f(x: i32): i32 { return rotl<f32>(x, 1); }
+---
+export function f(x: bool): i32 { return clz(x) + ctz(x) + popcnt(x); }
+---
+export function f(x: f64): i32 { return x == x ? <i32>nearest(x) : 0; }
+---
+export function f(x: i32): i32 { let r = isInteger<i32>() ? 1 : nope; return r; }
+---
+export function f(x: i32): i32 { if (isFloat<i32>()) { return nope; } else { return 1; } }
+---
+export function f(x: i32): i32 { return isDefined(Math.nope) + isDefined(Math.sin) + isDefined(x) + isDefined(1 + 1); }
+---
+export function f(x: i32): i32 { return isConstant(2 ** 3) + isConstant(x) + isConstant(1 + 2); }
+---
+export function f(x: i32): i32 { ERROR("bad"); return 1; }
+---
+export function f(x: i32): i32 { WARNING("bad"); INFO("hm"); return 1; }
+---
+export function f(x: i32): i32 { return changetype<i32>(x) + changetype<usize>(x); }
+---
+export function f(x: i32): i64 { return changetype<i64>(x); }
+---
+export function f(x: i32): i32 { trace("hi"); return 1; }
+---
+export function f(x: i32): i32 { return i32(5.5) + i32.MAX_VALUE + i32(); }
+---
+export function f(x: i32): i32 { return i32; }
+---
+export function f(x: f64): f64 { return f64.parse(x); }
+---
+export function f(x: i32): i32 { return x.toString; }
+---
+export function f(x: i32): i32 { return i32.rem_u(x, 7) + i32.div_u(x, 7) + i32.rotr(x, 3) + i32.eq(x, 3) + i32.ne(x, 3) + i32.mul(x, x) + i32.sub(x, 1); }
+---
+export function f(x: i64): i64 { return i64.rem_u(x, 7) + i64.div_s(x, 7) + i64.clz(x) + i64.load8_s(8) + i64.load16_u(8) + i64.load32_s(8); }
+---
+export function f(x: f64): f64 { return f64.abs(x) + f64.min(x, 4) + f64.copysign(x, 1) + f64.sqrt(x) + f64.nearest(x) + f64.div(x, 3) + f64.max(x, 2) + f64.trunc(x); }
+---
+export function f(x: f32): f32 { return f32.reinterpret_i32(5) + f32.add(x, 1.5) + f32.ceil(x) + f32.floor(x); } export function g(x: f32): i32 { return i32.reinterpret_f32(x); }
+---
+export function f(x: f32): f32 { return f32.abs(x, x) + f32.add(x) + f32.sqrt<f64>(x); }
+---
+export function f(x: i32): f32 { return changetype<f32>(x); } export function g(x: u8): i8 { return changetype<i8>(x); } export function h(x: i64): u64 { return changetype<u64>(x); }
+---
+export function f(x: f64): void { changetype(x); changetype<f64>(x); changetype<bool>(x); }
+---
+export function f(x: i32): i32 { store<i32>(64, x); store<i32>(72, 7); store<i32>(80, x); return memory.compare(64, 72, 8) + memory.compare(64, 80, 8); }

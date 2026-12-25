@@ -8,6 +8,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ir = @import("ir.zig");
 const Type = @import("types.zig").Type;
+const Element = @import("program.zig").Element;
 const Expr = ir.Expr;
 
 /// The six come in pairs: always, or only down one of its branches.
@@ -45,6 +46,18 @@ pub const Local = struct {
     pending: bool = false,
 };
 
+/// What the code being compiled is written in: a function, which may be
+/// made part of another (`Target`), or the top of a file.
+pub const Source = struct {
+    /// Where its names are looked up.
+    scope: *Element,
+    result: Type,
+    /// What it returns is for the module's host.
+    exported: bool = false,
+    /// Made part of another: where `return` goes.
+    label: ?ir.Label = null,
+};
+
 /// The function code is being made for: what of it flows need.
 pub const Target = struct {
     /// Its locals' types, parameters first.
@@ -55,6 +68,7 @@ pub const Target = struct {
 pub const Flow = struct {
     a: Allocator,
     target: *Target,
+    source: *Source,
     parent: ?*Flow = null,
     flags: Flags = .{},
     break_label: ?ir.Label = null,
@@ -73,7 +87,7 @@ pub const Flow = struct {
 
     pub fn fork(f: *Flow, new: Context) Error!*Flow {
         const b = try f.a.create(Flow);
-        b.* = .{ .a = f.a, .target = f.target, .parent = f, .flags = f.flags, .locals = try f.locals.clone(f.a) };
+        b.* = .{ .a = f.a, .target = f.target, .source = f.source, .parent = f, .flags = f.flags, .locals = try f.locals.clone(f.a) };
         if (new.breaks) {
             b.flags.breaks = false;
             b.flags.may_break = false;
@@ -238,6 +252,8 @@ pub const Flow = struct {
             },
             .un => |u| switch (u.op) {
                 .i32_eqz, .i64_eqz => false,
+                // Up to 32.
+                .i32_clz, .i32_ctz, .i32_popcnt => t.size() < 7,
                 .i32_extend8_s => t.size() < @as(u8, if (t.isSigned()) 8 else 32),
                 .i32_extend16_s => t.size() < @as(u8, if (t.isSigned()) 16 else 32),
                 else => true,
@@ -251,9 +267,16 @@ pub const Flow = struct {
             .seq => |s| f.canOverflow(s.x, t, known),
             .pick => |p| f.canOverflow(p.x, t, known) or f.canOverflow(p.y, t, known),
             .select => |s| f.canOverflow(s.x, t, known) or f.canOverflow(s.y, t, known),
+            .load => |l| t.overflowsFrom(switch (l.bytes orelse 4) {
+                1 => if (l.signed) .i8 else .u8,
+                2 => if (l.signed) .i16 else .u16,
+                else => if (l.signed) .i32 else .u32,
+            }),
             .call => |c| {
+                if (c.f != .func) return true;
                 const g = known.sourceOf(c.f.func);
-                return !g.flow.flags.returns_wrapped or t.overflowsFrom(g.result);
+                const flow = g.flow orelse return true;
+                return !flow.flags.returns_wrapped or t.overflowsFrom(g.result);
             },
             .@"unreachable" => false,
             else => true,
