@@ -1,6 +1,6 @@
 //! An example Graven extension (the owner, 2026-12-06): a Gridfinity bin
 //! generator, written against Graven's geometry imports (module
-//! "graven_geom": bridge/occt/wasm_geom.zig) and its widget imports
+//! "graven_geom": zparades' src/script/host.zig) and its widget imports
 //! (module "graven": apps/gui/wasm_widgets.zig), built for
 //! wasm32-freestanding. Gridfinity is an open modular storage system
 //! (42 mm grid, 7 mm height units); the measurements here follow its

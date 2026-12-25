@@ -1,3 +1,0 @@
-# The line ends in these are part of the tests.
-*.ts -text
-*.tree -text

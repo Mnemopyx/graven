@@ -1,5 +1,5 @@
 //! The Gridfinity extension run without a window: WAMR started, Graven's
-//! geometry imports (wasm_geom.zig) registered with the widget imports as
+//! geometry imports (zparades' script/host.zig) registered with the widget imports as
 //! no-ops, the module's `make` called for a few bins, each checked (a valid
 //! solid, a sensible volume, nothing left in the handle table but what it
 //! keeps). GRAVEN_EXT_OBJ=prefix writes each bin's mesh as prefix-XxYxH.obj.
@@ -10,7 +10,7 @@
 const std = @import("std");
 const c = @import("wamr");
 const occt = @import("zparades_occt");
-const wasm_geom = @import("wasm_geom");
+const geometry = @import("zparades_script");
 
 const ext = @embedFile("gridfinity_wasm");
 
@@ -26,11 +26,10 @@ fn stub(comptime name: [:0]const u8, comptime sig: [:0]const u8) c.NativeSymbol 
 }
 
 var widgets = [_]c.NativeSymbol{
-    stub("label", "(ii)"),       stub("heading", "(ii)"), stub("button", "(ii)i"), stub("checkbox", "(iii)i"),
-    stub("slider", "(fff)f"),    stub("row_begin", "()"), stub("row_end", "()"),   stub("gap", "(f)"),
+    stub("label", "(ii)"),    stub("heading", "(ii)"), stub("button", "(ii)i"), stub("checkbox", "(iii)i"),
+    stub("slider", "(fff)f"), stub("row_begin", "()"), stub("row_end", "()"),   stub("gap", "(f)"),
     stub("log", "(ii)"),
 };
-
 
 /// CPU time, microseconds on glibc (CLOCKS_PER_SEC).
 extern "c" fn clock() c_long;
@@ -42,7 +41,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     args.running_mode = if (jit) c.Mode_Fast_JIT else c.Mode_Interp;
     if (!c.wasm_runtime_full_init(&args)) return error.Wamr;
     if (!c.wasm_runtime_register_natives_raw("graven", &widgets, widgets.len)) return error.Wamr;
-    if (!wasm_geom.register()) return error.Wamr;
+    if (!geometry.register() or !geometry.registerAs("graven_geom")) return error.Wamr;
     var err: [256]u8 = undefined;
     // WAMR may write into the bytes it loads, so they are a copy.
     const cli = try init.args.toSlice(std.heap.page_allocator);
@@ -68,9 +67,9 @@ pub fn main(init: std.process.Init.Minimal) !void {
         // The third round: fillet 2 and the finger notch.
         const fillet: f64 = @min(run, 2);
         const notch: u32 = @intFromBool(run == 3);
-        var host = try wasm_geom.Host.init(std.heap.page_allocator, wasm_geom.interface.exposes);
+        var host = try geometry.Host.init(std.heap.page_allocator, geometry.interface.exposes);
         defer host.deinit();
-        wasm_geom.current = &host;
+        geometry.current = &host;
         const fb: [2]u32 = @bitCast(fillet);
         var argv = [7]u32{ cs[0], cs[1], cs[2], cs[3], fb[0], fb[1], notch };
         const t0 = clock();

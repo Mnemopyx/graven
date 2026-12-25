@@ -1,9 +1,0 @@
-(file 0 16 [
- (expression_statement 0 14 
-  (binary 0 14 = 
-   (identifier 0 1 "a" 0) 
-   (call 4 14 
-    (call 4 8 
-     (identifier 4 6 "fn" 0) - []) - [
-    (integer 9 10 1)
-    (integer 12 13 2)])))])

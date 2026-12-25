@@ -534,7 +534,7 @@ fn spaceKey(si: usize) u64 {
 /// result back in its own frame with what the projections kept for it,
 /// cached under `key`. A projection that fails is passed over.
 fn projectSpace(si: usize, key: u64) void {
-    const zparades_occt = wasm_widgets.wasm_geom.zparades_occt;
+    const zparades_occt = wasm_widgets.geometry.zparades_occt;
     const sp = doc.state.model.spaces.items[si].*;
     var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     defer arena.deinit();

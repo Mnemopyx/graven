@@ -29,15 +29,15 @@
 const std = @import("std");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
-const castle_wamr = @import("graven_castle_wamr");
+const castle_wamr = @import("castle_wamr");
 const c = @import("wamr");
 const platform = @import("graven_platform");
-pub const wasm_geom = @import("wasm_geom");
+pub const geometry = @import("zparades_script");
 const ext_package = @import("ext_package.zig");
 const schema_form = @import("schema_form.zig");
 const config = @import("graven_config");
 
-pub const Solid = wasm_geom.Solid;
+pub const Solid = geometry.Solid;
 
 /// An extension (a .zip: ext_package.zig): built in (packed by build.zig
 /// and embedded) or installed (a zip in the extensions folder), and how
@@ -78,8 +78,8 @@ pub const Ext = struct {
     frame_fn: c.wasm_function_inst_t = null,
     /// The module's bytes: WAMR keeps pointers into them while loaded.
     bytes: []u8 = &.{},
-    /// Its shapes (import module "graven_geom": wasm_geom.zig).
-    geom: ?wasm_geom.Host = null,
+    /// Its shapes (import module "zparades": zparades' script/host.zig).
+    geom: ?geometry.Host = null,
     /// A running mean of frame()'s time, in nanoseconds.
     mean_ns: f64 = 0,
     calls: u64 = 0,
@@ -726,15 +726,18 @@ var app_natives = [_]c.NativeSymbol{
 /// WAMR started and the host functions registered: once.
 fn startRuntime() void {
     runtime_started = true;
-    // Formulas run on the same WAMR (lib/castle/wamr.zig).
+    // Formulas run on the same WAMR (Castle's castle_wamr).
     mode = castle_wamr.mode();
     if (!castle_wamr.start()) {
         runtime_failed = "WAMR did not start";
         return;
     }
+    geometry.log = hLog;
     if (!c.wasm_runtime_register_natives_raw("graven", &natives, natives.len) or
         !c.wasm_runtime_register_natives_raw("graven_app", &app_natives, app_natives.len) or
-        !wasm_geom.register())
+        !geometry.register() or
+        // What extensions called it before it was zparades' (2026-12-25).
+        !geometry.registerAs("graven_geom"))
         runtime_failed = "the host functions were not registered";
 }
 
@@ -776,7 +779,7 @@ fn start(x: *Ext) void {
     if (x.env == null) return fail(x, "no execution environment");
     // Every domain the "wasm" interface exposes, until extensions are
     // granted scopes one by one (blueprint, extension permissions).
-    x.geom = wasm_geom.Host.init(std.heap.page_allocator, wasm_geom.interface.exposes) catch return fail(x, "out of memory");
+    x.geom = geometry.Host.init(std.heap.page_allocator, geometry.interface.exposes) catch return fail(x, "out of memory");
     x.frame_fn = c.wasm_runtime_lookup_function(x.inst, "frame");
     if (schemaOf(x)) |text| {
         x.ops = parseOps(std.heap.page_allocator, text) catch return fail(x, "its operations' schema (schema.json) could not be read");
@@ -784,8 +787,8 @@ fn start(x: *Ext) void {
     if (x.frame_fn == null and x.ops.len == 0) return fail(x, "it has neither a frame() to draw its widgets nor operations in a schema.json");
     calling_ext = x;
     if (c.wasm_runtime_lookup_function(x.inst, "init")) |init_fn| {
-        wasm_geom.current = &x.geom.?;
-        defer wasm_geom.current = null;
+        geometry.current = &x.geom.?;
+        defer geometry.current = null;
         if (!c.wasm_runtime_call_wasm(x.env, init_fn, 0, null)) return fail(x, exception(x));
     }
     // Loaded: in the order (the ribbon's icons); a failed one is not.
@@ -931,8 +934,8 @@ fn runArgs(x: *Ext, args: []const u8, made: *const fn (*Solid) void) void {
     }
     const dst: [*]u8 = @ptrCast(c.wasm_runtime_addr_app_to_native(x.inst, off) orelse return);
     @memcpy(dst[0..args.len], args);
-    wasm_geom.current = &x.geom.?;
-    defer wasm_geom.current = null;
+    geometry.current = &x.geom.?;
+    defer geometry.current = null;
     calling_ext = x;
     argv = .{@intCast(args.len)};
     const t0: std.Io.Timestamp = .now(dvui.io, .awake);
@@ -1011,8 +1014,8 @@ pub fn bodyOf(index: usize, log: *const fn ([]const u8) void, made: *const fn (*
     {
         var inner = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal });
         defer inner.deinit();
-        wasm_geom.current = &x.geom.?;
-        defer wasm_geom.current = null;
+        geometry.current = &x.geom.?;
+        defer geometry.current = null;
         const t0: std.Io.Timestamp = .now(dvui.io, .awake);
         call_seq +%= 1;
         calling = x.id;

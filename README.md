@@ -79,7 +79,7 @@ Early, with a working editor. For the full inventory, what is agreed but not bui
 | `lib/testdata` | Test fonts with known glyph areas, made by `tools/make-test-fonts.py` |
 | `apps/cli` | `graven` command-line tool |
 | zparades | [github.com/Mnemopyx/zparades](https://github.com/Mnemopyx/zparades) (LGPL-3.0-or-later), a package in `build.zig.zon` pinned by commit: Graven's geometric core, split from Graven 2026-12-10 with its history. Exact 2D geometry (curves, wires, regions, booleans, the planar operations), constraints, parametric sketches, the builder, and its OCCT side over generated direct Zig bindings to OCCT 8 (solids, STEP, meshes, glTF, OBJ); its own build pins the prebuilt OCCT archives. What Graven uses of it: [docs/zparades.md](docs/zparades.md) |
-| `bridge/occt` | Graven's uses of OCCT through the topology library's OCCT side: parts as solids (`fab.zig`, graven-fab), the 3D views (`view3d.zig`), geometry for Wasm extensions (`wasm_geom.zig`) |
+| `bridge/occt` | Graven's uses of OCCT through the topology library's OCCT side: parts as solids (`fab.zig`, graven-fab), the 3D views (`view3d.zig`) |
 
 Planned application not yet started: the proof sheet. Libraries never touch the file system or console; applications do.
 
@@ -131,4 +131,4 @@ When the zparades change is pushed, pin Graven to its commit: `zig fetch --save 
 
 ## Licence
 
-The libraries (`lib/`, `bridge/`) are under the GNU Lesser General Public License, version 3 or later; the applications (`apps/`) and everything else under the GNU Affero General Public License, version 3 or later. See [LICENSE](LICENSE) and the texts in `LICENSES/`. What you make with Graven is yours. Third-party packages and fonts keep their own licences, as do the libraries Graven depends on by commit: [zparades](https://github.com/Mnemopyx/zparades) (LGPL-3.0-or-later) and [gom4z](https://github.com/Mnemopyx/gom4z), the Graven Object Model (MIT, as Zig's runtime is). `lib/assemblyscript` is partly derived from AssemblyScript (Apache-2.0): see its `NOTICE.md`.
+The libraries (`lib/`, `bridge/`) are under the GNU Lesser General Public License, version 3 or later; the applications (`apps/`) and everything else under the GNU Affero General Public License, version 3 or later. See [LICENSE](LICENSE) and the texts in `LICENSES/`. What you make with Graven is yours. Third-party packages and fonts keep their own licences, as do the libraries Graven depends on by commit: [zparades](https://github.com/Mnemopyx/zparades) and [Castle](https://github.com/Mnemopyx/castle), the AssemblyScript compiler (both LGPL-3.0-or-later) and [gom4z](https://github.com/Mnemopyx/gom4z), the Graven Object Model (MIT, as Zig's runtime is).

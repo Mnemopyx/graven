@@ -237,7 +237,7 @@ fn occtErr(e: anyerror) Error {
 }
 
 /// A solid kept past the call that made it (a mesh's, an extension's,
-/// wasm_geom.zig), on the heap: free with `freeSolid`.
+/// zparades' script/host.zig), on the heap: free with `freeSolid`.
 pub const Solid = occt.Shape;
 
 /// `sh` moved to the heap.

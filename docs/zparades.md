@@ -15,6 +15,6 @@ Its 2D is a module of its own since 2026-12-23 (Mnemopyx): `zparades_2d` holds t
 | `lib/layout/fab.zig` | `outlineOf`: Part Design's pad and pocket take faces |
 | `bridge/occt/fab.zig` (graven-fab, the GUI's 3D views) | a part recorded as a block (`layout.fab.program`) run on `zparades_occt.Engine`; parts hold `solid.Shape`s |
 | `bridge/occt/view3d.zig` | `solid.mesh`, `solid.doc` (STEP, glTF, OBJ), `mesh.readStep`/`faces` for 3D references |
-| `bridge/occt/wasm_geom.zig` (geometry for Wasm extensions) | `topo.rpc` sessions on `zparades_occt.Engine` |
+| `apps/gui/wasm_widgets.zig` (geometry for Wasm extensions) | `zparades_script` (was `bridge/occt/wasm_geom.zig`): import module `zparades`, also under its earlier name `graven_geom` |
 | the GUI (`gen_objects.zig`, `view3d/`) | `zparades_occt.section`, `zparades_occt.project` |
 

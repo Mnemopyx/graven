@@ -471,7 +471,7 @@ fn trackSlots(id: ObjectId, rid: ObjectId) void {
 pub fn sectionCurves(a: std.mem.Allocator, id: ObjectId) []const []const geom.Point {
     const p = (doc.state.model.refPlanePtr(id) orelse return &.{}).*;
     const si = spaceOf(id) orelse return &.{};
-    const zparades_occt = wasm_widgets.wasm_geom.zparades_occt;
+    const zparades_occt = wasm_widgets.geometry.zparades_occt;
     var out: std.ArrayList([]const geom.Point) = .empty;
     const n = p.normal();
     const one = struct {

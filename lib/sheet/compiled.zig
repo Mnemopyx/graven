@@ -9,8 +9,8 @@
 //! it again.
 
 const std = @import("std");
-const castle = @import("graven_castle");
-const wamr = @import("graven_castle_wamr");
+const castle = @import("castle");
+const wamr = @import("castle_wamr");
 const values = @import("values.zig");
 const model = @import("model.zig");
 const formula = @import("formula.zig");

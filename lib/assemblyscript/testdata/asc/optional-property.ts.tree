@@ -1,8 +1,0 @@
-(file 0 23 [
- (class 0 22 
-  (identifier 6 7 "C" 0) [] 0 - - - [
-  (field 12 19 
-   (identifier 12 13 "x" 0) [] 262144 
-   (named_type 16 19 [
-    (identifier 16 19 "i32" 0)] [] 0) -)])])
-219 12 14 Optional properties are not supported.

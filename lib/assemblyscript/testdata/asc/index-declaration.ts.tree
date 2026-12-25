@@ -1,8 +1,0 @@
-(file 0 31 [
- (class 0 30 
-  (identifier 6 7 "A" 0) [] 0 - - - [
-  (index_signature 12 27 
-   (named_type 18 21 [
-    (identifier 18 21 "i32" 0)] [] 0) 
-   (named_type 24 27 [
-    (identifier 24 27 "f64" 0)] [] 0) 262144)])])

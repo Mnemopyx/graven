@@ -22,7 +22,7 @@
 //! never from the tree.
 
 const std = @import("std");
-const castle = @import("graven_castle");
+const castle = @import("castle");
 const values = @import("values.zig");
 const Allocator = std.mem.Allocator;
 const NodeId = castle.tree.NodeId;

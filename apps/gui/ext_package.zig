@@ -225,6 +225,7 @@ pub const api_versions = [_]struct { module: []const u8, version: []const u8 }{
     .{ .module = "graven", .version = "1.0" },
     .{ .module = "graven_app", .version = "1.0" },
     .{ .module = "graven_geom", .version = "1.0" },
+    .{ .module = "zparades", .version = "1.0" },
 };
 
 /// Why an extension asking for `module` at `wanted` cannot run here; null:

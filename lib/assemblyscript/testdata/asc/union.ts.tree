@@ -1,8 +1,0 @@
-(file 0 166 [
- (variables 124 164 [] [
-  (variable 135 164 
-   (identifier 135 136 "a" 0) 18 - 
-   (integer 163 164 1))])])
-100 35 38 Not implemented: union types
-100 97 100 Not implemented: union types
-100 150 160 Not implemented: union types

@@ -12,7 +12,7 @@ description = "The Gridfinity bins again, written in AssemblyScript: an example 
 
 [api]
 graven = "1.0"
-graven_geom = "1.0"
+zparades = "1.0"
 
 [resources]
 icon = "icon.svg"

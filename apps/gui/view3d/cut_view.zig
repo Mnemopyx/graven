@@ -50,7 +50,7 @@ fn exactCut(view: usize, si: ?usize, ms: occt3d.Mesh, cut: section3d.Cut) ?struc
     }
     var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     const a = arena.allocator();
-    const zparades_occt = wasm_widgets.wasm_geom.zparades_occt;
+    const zparades_occt = wasm_widgets.geometry.zparades_occt;
     var segs: std.ArrayList(section3d.Seg) = .empty;
     var n: usize = 0;
     const uv = axis.plane();

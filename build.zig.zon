@@ -21,8 +21,8 @@
         // zparades' own build.zig.zon. Pinned by commit; to build against a
         // local checkout: zig build --fork=../zparades.
         .zparades = .{
-            .url = "git+https://github.com/Mnemopyx/zparades#4ffabaaa43b168fc13614aa796552823083fb2b2",
-            .hash = "zparades-0.1.0-q78IvJ9tHwBdOqmCC52Qv0NmAgoESJNurmw_0JP76oTr",
+            .url = "git+https://github.com/Mnemopyx/zparades#c47423bda4a95baf50ce9bdd64525aa92086e06a",
+            .hash = "zparades-0.1.0-q78IvDQNIACYrU8QFQOWGhASkDB2aFthprf_DWE-gx6J",
         },
         // gom4z (the Graven Object Model, MIT, as Zig's runtime is; moved
         // out of lib/core/typed 2026-12-19): run-time types for Zig,
@@ -40,21 +40,13 @@
             .hash = "N-V-__8AADe5CwIT_ck3T5y8ykD9TOKn0lTZtswCSC89LBqB",
             .lazy = true,
         },
-        // WAMR 2.4.6 (WebAssembly Micro Runtime, Bytecode Alliance; tag
-        // WAMR-2.4.6, Apache-2.0 WITH LLVM-exception): Wasm in the GUI,
-        // the way extensions will run (the owner, 2026-12-05), Fast JIT on
-        // x86-64. Built by build.zig (wamrModule), not by its CMake.
-        .wamr = .{
-            .url = "git+https://github.com/bytecodealliance/wasm-micro-runtime#0fa421193212b3fb45c7f59ec53662cc2851fcc7",
-            .hash = "N-V-__8AAL6yOAHgd4ozFjDWBFGTmgDS4J3wMZ5u7ZKVyruM",
-            .lazy = true,
-        },
-        // AsmJit, the commit WAMR 2.4.6's Fast JIT pins (Zlib licence):
-        // its x86-64 code generator.
-        .asmjit = .{
-            .url = "git+https://github.com/asmjit/asmjit#c1019f1642a588107148f64ba54584b0ae3ec8d1",
-            .hash = "N-V-__8AAHR2aQCakpo6N222H6ntR9XyQj8YwIN6t61hrkqK",
-            .lazy = true,
+        // Castle (LGPL-3.0-or-later; split from Graven 2026-12-25): the
+        // AssemblyScript compiler, and WAMR to run its Wasm. Pinned by
+        // commit, the one zparades pins; to build against a local checkout:
+        // zig build --fork=../castle.
+        .castle = .{
+            .url = "git+https://github.com/Mnemopyx/castle#08b35ae75c973b91d96c288242d51498e4f5f9f1",
+            .hash = "castle-0.1.0--D5MnVLcHgCxDYMwtR2kdrAPjwWScbsBrx9USHltRjBF",
         },
         // DVUI (pre-1.0, pinned to a commit) for the GUI; fetched only by `zig build gui`.
         .dvui = .{
