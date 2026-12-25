@@ -155,14 +155,6 @@ pub fn build(b: *std.Build) void {
             .{ .name = "graven_assemblyscript", .module = assemblyscript },
         },
     });
-    const castle_step = b.step("castle", "Build castle: AssemblyScript at a prompt (zig-out/bin/castle)");
-    castle_step.dependOn(&b.addInstallArtifact(b.addExecutable(.{ .name = "castle", .root_module = b.createModule(.{
-        .root_source_file = b.path("apps/castle/main.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{ .{ .name = "graven_castle_wamr", .module = castle_wamr }, .{ .name = "graven_castle", .module = castle } },
-    }) }), .{}).step);
 
     // What every model shares (ids, import sources); colours; the sheet
     // model (sheets as model, view and controller: the model a library
@@ -335,6 +327,27 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
     });
+    // A line edited at a terminal, with its history.
+    const line = b.addModule("graven_line", .{
+        .root_source_file = b.path("lib/line/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    const castle_step = b.step("castle", "Build castle: AssemblyScript at a prompt (zig-out/bin/castle)");
+    castle_step.dependOn(&b.addInstallArtifact(b.addExecutable(.{ .name = "castle", .root_module = b.createModule(.{
+        .root_source_file = b.path("apps/castle/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "graven_castle_wamr", .module = castle_wamr },
+            .{ .name = "graven_castle", .module = castle },
+            .{ .name = "graven_line", .module = line },
+            .{ .name = "graven_platform", .module = platform },
+        },
+    }) }), .{}).step);
+
     // The placement's profiling clock.
     layout.addImport("graven_platform", platform);
 
@@ -643,6 +656,7 @@ pub fn build(b: *std.Build) void {
     }) })).step);
     // Keyboards: positions and layouts.
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = keys })).step);
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = line, .filters = filters })).step);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = assemblyscript, .filters = filters })).step);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = castle, .filters = filters })).step);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = castle_wamr, .filters = filters })).step);
