@@ -11,6 +11,8 @@ Mnemopyx, 2026-12-23: build toolkits that keep development on consistent, mainta
 
 A tool that works on the canvas's document is made the same way in `lib/tools/canvas` (copy `shape.zig`; its line in `all` in `canvas/root.zig`; its name in `app.Tool`). It writes with the document's own actions, `m.do(.addShape, …)`.
 
+What a press on a sheet's grid takes hold of is a tool in `lib/tools/sheet` (copy `move.zig`; its line in `all` in `sheet/root.zig`). It makes a block of edits to the sheet, and says what is shown until then.
+
 A `SkTool` or an `app.Tool` that is not in its `all` does not compile (`others` in `apps/gui/sketch/run.zig`: text and the "As you draw" switches, which are no tools of the kit's). When something does not fit, the kit is extended, not passed by.
 
 ## The model
@@ -34,7 +36,8 @@ Events are named, never keys or buttons. Answers are synchronous: each is of the
 | `job.zig` | `make` run on a lane (`lib/jobs`) in a copy of the sketch |
 | `Model.editSketchRun` | the document takes the whole run as one action, and does not solve it again |
 | `canvas/job.zig` | `make` run on a lane in a copy of the document; `History.adopt` takes its actions in as one step |
-| `apps/gui/sketch/run.zig`, `apps/gui/canvas/run.zig` | the pointer and clicks turned into events; previews drawn; results handed over |
+| `here.zig` | a lane without a thread: `make` run as it is asked for, for a world with next to nothing to work out |
+| `apps/gui/sketch/run.zig`, `apps/gui/canvas/run.zig`, `apps/gui/sheet/run.zig` | the pointer and clicks turned into events; previews drawn; results handed over |
 
 What a tool can ask of the kit, beyond a list of questions:
 
@@ -95,4 +98,8 @@ Every tool of the canvas (`lib/tools/canvas`), since 2026-12-23: shapes, arrays,
 
 **Tools of a 3D view** (2026-12-26): a question of kind `.face` is answered by a click on a face there: `Answer.on.face`, what the face is of and the plane touching it. Reference plane (`plane.zig`) and Project plane onto surface (`project.zig`) are the first. `apps/gui/view3d/face_tool.zig` finds the face under the pointer and gives the answer, for every such tool; what is drawn before the click is the plane or the sketch there, not a trial of the document, as that would build the 3D view again for every move. A click answers; a drag turns the view.
 
-Not on it: panning and zooming, which are of the view; selecting text; the loupe.
+**A sheet's grid** (`lib/tools/sheet`, 2026-12-26): cells chosen by a drag, or pointed at while a formula is typed; the fill handle; the block moved by its edge; a column or row sized. The sheet is not changed, nor copied, before the press is let go: what is under way is an outline or a width drawn over it, in every view of it, and then one block of edits, one undo step (before, a column being sized changed the document on every move of the pointer). Escape and undo let go of what is held.
+
+**Panel editing** (`canvas/stamp.zig`, 2026-12-26): a tile put at a point of a panel's grid, or across the points of a drag, is one canvas tool, in use as long as the mode is; the tile is shown laid out as it will be.
+
+Not on it: panning, zooming and a sheet's scroll bars, which are of the view; selecting text; the loupe.

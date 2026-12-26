@@ -432,61 +432,8 @@ pub fn sheetFill(how: i32) void {
     commitBlock(id, &b, null) catch {};
 }
 
-/// The fill handle dragged from the block chosen to cell `to` (down or
-/// right of it): each line of the block carried on: numbers (two or more,
-/// no formulas) as a series of the same step, anything else copied over
-/// and over, formulas' addresses moved.
-pub fn fillTo(to: [2]usize) void {
-    const id = doc.sheet_sel.sheet;
-    const si = doc.state.model.sheetIndex(id) orelse return;
-    const sh = doc.state.model.sheets.items[si];
-    if (sh.readOnly()) return;
-    const g = select.sheetBlock(sh) orelse return;
-    const down = to[0] >= g.row + g.rows;
-    const right = !down and to[1] >= g.col + g.cols;
-    if (!down and !right) return;
-    const a = dvui.currentWindow().arena();
-    var b: SheetBlock = .init(a);
-    const n = if (down) g.rows else g.cols;
-    const lines = if (down) g.cols else g.rows;
-    const end = if (down) to[0] + 1 - g.row else to[1] + 1 - g.col;
-    for (0..lines) |li| {
-        const at = struct {
-            fn f(gg: layout.model.CellMerge, dn: bool, l: usize, k: usize) [2]usize {
-                return if (dn) .{ gg.row + k, gg.col + l } else .{ gg.row + l, gg.col + k };
-            }
-        }.f;
-        // A series: two or more numbers, nothing else.
-        var xs: [64]f64 = undefined;
-        var series = n >= 2 and n <= xs.len;
-        if (series) for (0..n) |k| {
-            const p = at(g, down, li, k);
-            xs[k] = std.fmt.parseFloat(f64, std.mem.trim(u8, sh.gridCell(p[0], p[1]), " ")) catch {
-                series = false;
-                break;
-            };
-        };
-        const step = if (series) (xs[n - 1] - xs[0]) / @as(f64, @floatFromInt(n - 1)) else 0;
-        for (n..end) |k| {
-            const p = at(g, down, li, k);
-            if (series) {
-                const v = xs[n - 1] + step * @as(f64, @floatFromInt(k - n + 1));
-                b.setCell(p[0], p[1], std.fmt.allocPrint(a, "{d}", .{@round(v * 1e9) / 1e9}) catch return) catch return;
-            } else {
-                const src = at(g, down, li, k % n);
-                const t = calc_.shiftRefs(a, sh.gridCell(src[0], src[1]), @as(i64, @intCast(p[0])) - @as(i64, @intCast(src[0])), @as(i64, @intCast(p[1])) - @as(i64, @intCast(src[1]))) catch return;
-                b.setCell(p[0], p[1], t) catch return;
-            }
-        }
-    }
-    commitBlock(id, &b, null) catch {};
-    doc.sheet_sel.anchor = if (down) .{ to[0], g.col + g.cols - 1 } else .{ g.row + g.rows - 1, to[1] };
-    doc.sheet_sel.row = g.row;
-    doc.sheet_sel.col = g.col;
-}
-
 /// `key: value` (a size in points) on `t`, joined with the step before
-/// under the same `key_parts` (one undo step for a drag).
+/// under the same `key_parts`.
 pub fn setStyleKeyed(id: layout.model.ObjectId, t: sheet_style.Target, key: []const u8, pt: f32, key_parts: anytype) void {
     var b: SheetBlock = .init(dvui.currentWindow().arena());
     const v = std.fmt.allocPrint(dvui.currentWindow().arena(), "{d}", .{@round(pt * 10) / 10}) catch return;
@@ -549,26 +496,6 @@ pub fn sheetDelete(cols_asked: bool) void {
     }
     commitBlock(id, &b, null) catch return;
     doc.sheet_sel.anchor = null;
-}
-
-/// Moves the cells of block `g` by `dr` rows and `dc` columns (its edge
-/// dragged): the cells it leaves emptied, those it covers overwritten,
-/// references following the content (Excel), the selection going with
-/// it. One step.
-pub fn moveBlock(g: layout.model.CellMerge, dr: i64, dc: i64) void {
-    const id = doc.sheet_sel.sheet;
-    const si = doc.state.model.sheetIndex(id) orelse return;
-    const sh = doc.state.model.sheets.items[si];
-    if (sh.readOnly()) return;
-    const r0 = @as(i64, g.row) + dr;
-    const c0 = @as(i64, g.col) + dc;
-    if (r0 < 0 or c0 < 0) return;
-    var b: SheetBlock = .init(dvui.currentWindow().arena());
-    b.move(g.row, g.col, g.rows, g.cols, @intCast(r0), @intCast(c0)) catch return;
-    commitBlock(id, &b, null) catch return;
-    doc.sheet_sel.row = @intCast(@as(i64, @intCast(doc.sheet_sel.row)) + dr);
-    doc.sheet_sel.col = @intCast(@as(i64, @intCast(doc.sheet_sel.col)) + dc);
-    if (doc.sheet_sel.anchor) |an| doc.sheet_sel.anchor = .{ @intCast(@as(i64, @intCast(an[0])) + dr), @intCast(@as(i64, @intCast(an[1])) + dc) };
 }
 
 /// Freezes rows and columns, as Calc's View › Freeze Cells: `how` 0 those

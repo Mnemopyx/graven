@@ -725,6 +725,12 @@ pub const testing_api = struct {
         const p: Parent = .{ .panel = pi };
         return toScreen(canvas_select.onSheetPoint(p, doc.state.model.gridPoint(p, gi, @floatFromInt(col), @floatFromInt(row))));
     }
+    /// Cell `r`, `c` of sheet `id` on the screen, in the active view.
+    pub fn cellRect(id: layout.model.ObjectId, r: usize, c: usize) ?dvui.Rect.Physical {
+        var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
+        defer arena.deinit();
+        return sheet_view.view.cellOnScreen(arena.allocator(), id, r, c);
+    }
     pub fn panelNamed(name: []const u8) ?usize {
         for (doc.state.model.panels.items, 0..) |p, i| if (std.mem.eql(u8, doc.state.model.nameOf(p), name)) return i;
         return null;

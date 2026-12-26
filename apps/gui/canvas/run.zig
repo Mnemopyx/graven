@@ -26,6 +26,7 @@ const canvas_dims = @import("dims.zig");
 const canvas_figures = @import("figures.zig");
 const canvas_groups = @import("groups.zig");
 const canvas_layers = @import("layers.zig");
+const canvas_panel_edit = @import("panel_edit.zig");
 const canvas_levels = @import("levels.zig");
 const canvas_pick = @import("pick.zig");
 const canvas_pointer = @import("pointer.zig");
@@ -110,6 +111,11 @@ fn kitTool(t: app.Tool) ?*const kit.Tool {
     };
 }
 
+/// The kit's tool in use: panel editing has one of its own.
+fn inUse() ?*const kit.Tool {
+    return if (doc.panel_edit != null) &kit.stamp else kitTool(doc.state.tool);
+}
+
 /// The tool chosen is the session's too.
 fn sync() *kit.Session {
     const s = session();
@@ -117,7 +123,7 @@ fn sync() *kit.Session {
         drop();
         about = doc.doc_generation;
     }
-    const want = kitTool(doc.state.tool);
+    const want = inUse();
     const has = s.chosen();
     if (want != has and !(want == null and has.?.held)) s.choose(want);
     return s;
@@ -221,6 +227,7 @@ fn options() kit.Options {
     var o: kit.Options = .{
         .space = doc.shown_space,
         .layer = canvas_layers.newObjectLayer(),
+        .stamp = if (canvas_panel_edit.target()) |t| .{ .parent = t.parent, .grid = t.grid, .stamp = t.stamp } else null,
         .steps = dvui.currentWindow().modifiers.shift(),
         .shape = switch (app.shape_kind) {
             .rect => .rect,
@@ -289,6 +296,7 @@ fn answerOf(k: kit.Kind, p: Point) ?kit.Answer {
         .feature => .{ .at = p, .on = if (doc.constrain_hover) |h| .{ .feature = h.end } else .nothing },
         // Answered in a 3D view (`answerFace`).
         .face => null,
+        .node => .{ .at = p, .on = if (canvas_panel_edit.nodeAt(p)) |n| .{ .node = n } else .nothing },
         .track => .{ .at = p, .on = if (canvas_select.trackUnder(p)) |t| .{ .track = .{ .parent = t.parent, .region = t.region } } else .nothing },
     };
 }
@@ -376,7 +384,7 @@ fn goesTo(p: Point) Point {
     canvas_snap.snap_guide = .{};
     const by: Point = switch (h.on) {
         // Placed, or bent, where the pointer is.
-        .dimension, .path, .nothing, .feature, .track, .face => return p,
+        .dimension, .path, .nothing, .feature, .track, .face, .node => return p,
         .chosen => canvas_snap.snapMove(b, dx, dy, 0, 2, doc.selection.items),
         .generated => canvas_snap.snapMove(b, dx, dy, 0, 2, &.{}),
         .model => canvas_snap.snapMove(b, dx, dy, 0, 2, &.{}),
@@ -425,11 +433,16 @@ pub fn release(p: Point, px: dvui.Point.Physical) void {
     const s = session();
     const v = view();
     const t = s.chosen() orelse return;
-    const k: kit.Kind = if (s.making) .free else (s.run.question(&v.conditions.options) orelse return).kind;
+    const first = (t.next(&.{}, &v.conditions.options) orelse return).kind;
+    const k: kit.Kind = if (s.making) (if (first == .node) first else .free) else (s.run.question(&v.conditions.options) orelse return).kind;
     // Let go where it was pressed, it is a click there, which snaps.
-    const a = answerOf(if (!strayed and t.click == .both) .place else k, p) orelse return;
+    const a = answerOf(if (!strayed and t.click == .both and k != .node) .place else k, p) orelse return;
     if (s.release(v, a, if (strayed) -1 else std.math.inf(f64))) |c| clicked(c);
-    if (s.refused) |why| app.tell(why);
+    if (s.refused) |why| {
+        app.tell(why);
+        // (Off the grid: a tile is dragged out or not at all.)
+        if (k == .node) _ = s.escape(.cancel);
+    }
     s.refused = null;
     if (!s.making) letGo();
 }
@@ -561,7 +574,7 @@ pub fn busy() bool {
 /// and what is done shown, or given to the document.
 pub fn tick() void {
     // (Elsewhere the canvas's tools are not in use.)
-    if (!doc.part_open or doc.state.model.spaces.items.len == 0 or doc.sketch_edit != null or doc.panel_edit != null) return drop();
+    if (!doc.part_open or doc.state.model.spaces.items.len == 0 or doc.sketch_edit != null) return drop();
     const s = sync();
     if (s.tick(view())) |o| switch (o) {
         .refused => |why| {
@@ -574,7 +587,7 @@ pub fn tick() void {
             give(&x);
             const leaves = x.tool.after == .leave and s.chosen() == x.tool;
             s.handedOver(view());
-            if (leaves and kitTool(doc.state.tool) == x.tool) doc.state.tool = .select;
+            if (leaves and inUse() == x.tool) doc.state.tool = .select;
             if (!holding()) letGo();
         },
     };
@@ -653,6 +666,7 @@ fn chooseAfter(c: kit.Choice) void {
         },
         .ref_plane => |id| doc.state.context = .{ .ref_plane = id },
         .generated => |id| doc.state.context = .{ .generated = id },
+        .tile => |id| doc.state.context = .{ .tile = id },
         .path_point => |id| {
             doc.path_selected = id;
             doc.state.status = "";

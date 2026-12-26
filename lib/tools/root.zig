@@ -43,6 +43,8 @@ pub const Maker = @import("maker.zig").Maker;
 pub const Session = @import("session.zig").Session(World);
 /// The tools that work on the canvas's document.
 pub const canvas = @import("canvas/root.zig");
+/// The tools that work on a sheet's grid.
+pub const sheet = @import("sheet/root.zig");
 pub const Made = @import("job.zig").Made;
 pub const Conditions = @import("job.zig").Conditions;
 pub const Options = @import("job.zig").Options;
@@ -445,4 +447,5 @@ test {
     _ = @import("session.zig");
     _ = @import("laws_test.zig");
     _ = @import("canvas/laws_test.zig");
+    _ = @import("sheet/laws_test.zig");
 }

@@ -45,6 +45,8 @@ pub const Options = struct {
     /// Transform: what is dragged, and what that changes.
     target: canvas.transform.Target = .nothing,
     turns: canvas.transform.Mode = .rotate,
+    /// The stamp whose tiles are put on a grid (panel editing).
+    stamp: ?struct { parent: Parent, grid: usize, stamp: usize } = null,
     /// The constraint is only to measure.
     measure: bool = false,
     /// How far a dimension may be from what it measures, mm.
@@ -87,6 +89,7 @@ pub const Choice = union(enum) {
     path_point: ObjectId,
     ref_plane: ObjectId,
     generated: ObjectId,
+    tile: layout.model.TileId,
     /// What lies in this box.
     area: canvas.Box,
 };

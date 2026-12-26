@@ -152,6 +152,8 @@ pub const action_defs = [_]A{
     // Rows and columns frozen: 0 above and left of the chosen cell (or
     // unfrozen), 1 the first row, 2 the first column.
     .{ .name = "sheet.freeze", .param = .int },
+    // What is held on the grid (a block moved, an edge dragged) let go of.
+    .{ .name = "sheet.drag.cancel" },
     // The selected cell's edit mode (its markup), and back to display mode
     // (the glyphics it sets), dropping what was typed.
     .{ .name = "sheet.edit" },
@@ -607,6 +609,7 @@ pub const binds = [_]B{
     .{ .mode = "sheet", .chord = "shift+home", .action = "sheet.extend", .arg = 8 },
     .{ .mode = "sheet", .chord = "primary+m", .action = "sheet.merge", .arg = 0 },
     .{ .mode = "sheet", .chord = "primary+shift+m", .action = "sheet.merge", .arg = 1 },
+    .{ .mode = "sheet", .chord = "escape", .action = "sheet.drag.cancel" },
     .{ .mode = "sheet", .chord = "f2", .action = "sheet.edit" },
     .{ .mode = "sheet", .chord = "delete", .action = "sheet.clear", .arg = 0 },
     .{ .mode = "sheet", .chord = "backspace", .action = "sheet.clear", .arg = 1 },

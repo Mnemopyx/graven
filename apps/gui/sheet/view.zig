@@ -27,6 +27,7 @@ const formula_bar = @import("formula_bar.zig");
 const properties = @import("properties.zig");
 const links = @import("links.zig");
 const select = @import("select.zig");
+const run = @import("run.zig");
 const canvas_paint = @import("../canvas/paint.zig");
 
 /// As `showSpaceViewport`, for sheet `id`.
@@ -201,26 +202,10 @@ const px_per_pt: f32 = 4.0 / 3.0;
 var sheet_editor_id: ?dvui.Id = null;
 pub var sheet_line_id: ?dvui.Id = null;
 
-/// What a press on the grid started, held until its release.
-const Press = union(enum) {
-    none,
-    /// Choosing cells by dragging: the cell pressed is the anchor.
-    select,
-    /// The fill handle dragged: to this cell.
-    fill: [2]usize,
-    /// Cells pointed at while a formula is typed: from this cell.
-    point: [2]usize,
-    /// The block chosen dragged by its edge: the cell pressed, and the
-    /// cell the pointer is over now.
-    move: struct { from: [2]usize, to: [2]usize },
-    /// A column's right edge dragged: its width when pressed, and where.
-    col_size: struct { col: usize, w: f32, x: f32 },
-    row_size: struct { row: usize, h: f32, y: f32 },
-    /// A scroll bar's thumb dragged (0 across, 1 down): the scroll and
-    /// the pointer when pressed.
-    bar: struct { axis: u1, at: f32, from: f32 },
-};
-var press: Press = .none;
+/// A scroll bar's thumb dragged (0 across, 1 down): the scroll and the
+/// pointer when pressed. Of the view, not the sheet; all else a press on
+/// the grid takes hold of is the tool kit's (`run.zig`).
+var bar: ?struct { axis: u1, at: f32, from: f32 } = null;
 
 /// The context menu, open in view `v` at `p` (a right click).
 var menu_at: ?struct { v: u8, p: dvui.Point.Natural } = null;
@@ -277,6 +262,24 @@ fn contextMenu(v: u8) void {
             fm.close();
         }
     }
+}
+
+/// `a`, on `what`.
+fn answerOn(a: run.kit.Answer, what: run.kit.On) run.kit.Answer {
+    var x = a;
+    x.on = what;
+    return x;
+}
+
+/// Where the active view's cells were last drawn.
+var drawn: struct { id: layout.model.ObjectId = .none, ox: f32 = 0, oy: f32 = 0, s: f32 = 1, row_h: f32 = 0, scroll: [2]f32 = .{ 0, 0 } } = .{};
+
+/// Cell `r`, `c` of sheet `id` on the screen, as the active view last drew
+/// it (nothing frozen); null: it is not in that view.
+pub fn cellOnScreen(a: std.mem.Allocator, id: layout.model.ObjectId, r: usize, c: usize) ?dvui.Rect.Physical {
+    if (drawn.id != id) return null;
+    const geo = Geo.make(a, doc.state.model.sheets.items[doc.state.model.sheetIndex(id) orelse return null], drawn.row_h);
+    return .{ .x = drawn.ox + (geo.colX(c) - drawn.scroll[0]) * drawn.s, .y = drawn.oy + (geo.rowY(r) - drawn.scroll[1]) * drawn.s, .w = geo.colW(c) * drawn.s, .h = geo.rowH(r) * drawn.s };
 }
 
 /// The last press on the grid, for double clicks: when (frame time), on
@@ -339,7 +342,17 @@ const Geo = struct {
     /// Rows with a height of their own, by row, in order.
     tall: []const Tall,
 
-    const Tall = struct { row: usize, h: f32 };
+    /// The column or row being sized by its edge.
+    sizing: ?run.kit.Size = null,
+
+    const Tall = struct {
+        row: usize,
+        h: f32,
+
+        fn before(_: void, x: Tall, y: Tall) bool {
+            return x.row < y.row;
+        }
+    };
 
     fn make(a: std.mem.Allocator, sh: *const layout.model.LegendSheet, def_h: f32) Geo {
         var g: Geo = .{ .sh = sh, .def_w = default_col_pt * px_per_pt, .def_h = def_h, .tall = &.{} };
@@ -362,16 +375,24 @@ const Geo = struct {
                 } else list.append(a, .{ .row = r, .h = h }) catch {};
             }
         }
-        std.mem.sort(Tall, list.items, {}, struct {
-            fn lt(_: void, x: Tall, y: Tall) bool {
-                return x.row < y.row;
-            }
-        }.lt);
+        // A row being sized, as it will be.
+        g.sizing = run.size(sh.id);
+        if (g.sizing) |z| if (z.axis == .row) {
+            const h = @round(@as(f32, @floatCast(z.pt)) * px_per_pt);
+            for (list.items) |*t| {
+                if (t.row == z.index) {
+                    t.h = h;
+                    break;
+                }
+            } else list.append(a, .{ .row = z.index, .h = h }) catch {};
+        };
+        std.mem.sort(Tall, list.items, {}, Tall.before);
         g.tall = list.items;
         return g;
     }
 
     fn colW(g: *const Geo, c: usize) f32 {
+        if (g.sizing) |z| if (z.axis == .column and z.index == c) return @round(@as(f32, @floatCast(z.pt)) * px_per_pt);
         // Whole units, so rules fall on pixels alike.
         return @round(if (g.sh.style.width(c)) |w| w * px_per_pt else g.def_w);
     }
@@ -383,7 +404,7 @@ const Geo = struct {
 
     /// Where column `c` starts, from column A's left.
     fn colX(g: *const Geo, c: usize) f32 {
-        if (g.sh.style.props.items.len == 0) return @as(f32, @floatFromInt(c)) * @round(g.def_w);
+        if (g.sh.style.props.items.len == 0 and g.sizing == null) return @as(f32, @floatFromInt(c)) * @round(g.def_w);
         var x: f32 = 0;
         for (0..c) |k| x += g.colW(k);
         return x;
@@ -646,6 +667,7 @@ pub fn sheetView(v: u8) void {
     // and under the column letters.
     const ox = rs.r.x + addr_w * s;
     const oy = rs.r.y + head_h * s;
+    if (active) drawn = .{ .id = id, .ox = ox, .oy = oy, .s = s, .row_h = rowHeight(cell_font), .scroll = scroll.* };
     const cells_clip: dvui.Rect.Physical = .{ .x = ox, .y = oy, .w = @max(0, area_w * s), .h = @max(0, area_h * s) };
     // How far the bars reach: the cells used, the selection, and a view
     // beyond (the cells go on past them).
@@ -754,10 +776,17 @@ pub fn sheetView(v: u8) void {
         } else null;
         const on_handle = if (handle_r) |h| h.contains(me.p) else false;
         const on_edge = if (block_r) |br| !on_handle and onEdge(br, me.p, 3 * s) else false;
+        // As an answer to what is held.
+        const at: run.kit.Answer = .{
+            .at = .{ .x = (me.p.x - ox) / s / px_per_pt, .y = (me.p.y - oy) / s / px_per_pt },
+            .cell = .{ @min(geo.rowAt(@max(0, py)), select.sheet_max_rows - 1), @min(geo.colAt(@max(0, px)), select.sheet_max_cols - 1) },
+        };
+        const held = run.held(id);
+        const sizing: ?run.kit.Axis = if (run.size(id)) |z| z.axis else null;
         const on_bar: ?u1 = if (bars[0].track.contains(me.p)) 0 else if (bars[1].track.contains(me.p)) 1 else null;
         switch (me.action) {
             .position => {
-                if (on_edge or press == .move) dvui.cursorSet(.arrow_all) else if (col_edge != null or press == .col_size) dvui.cursorSet(.arrow_w_e) else if (row_edge != null or press == .row_size) dvui.cursorSet(.arrow_n_s) else if (on_handle or press == .fill) dvui.cursorSet(.crosshair);
+                if (on_edge or held == &run.kit.move) dvui.cursorSet(.arrow_all) else if (col_edge != null or sizing == .column) dvui.cursorSet(.arrow_w_e) else if (row_edge != null or sizing == .row) dvui.cursorSet(.arrow_n_s) else if (on_handle or held == &run.kit.fill) dvui.cursorSet(.crosshair);
             },
             .wheel_y => |dy| {
                 e.handle(@src(), grid.data());
@@ -791,7 +820,7 @@ pub fn sheetView(v: u8) void {
                 const r = @min(geo.rowAt(py), select.sheet_max_rows - 1);
                 const c = @min(geo.colAt(px), select.sheet_max_cols - 1);
                 edit.point(r, c, r, c);
-                press = .{ .point = .{ r, c } };
+                run.hold(id, &run.kit.point, at, doc.sheet_sel);
                 dvui.captureMouse(grid.data(), e.num);
             } else if (me.button.pointer()) {
                 e.handle(@src(), grid.data());
@@ -810,16 +839,16 @@ pub fn sheetView(v: u8) void {
                     const t0 = if (ax == 0) b.thumb.x else b.thumb.y;
                     const t1 = t0 + (if (ax == 0) b.thumb.w else b.thumb.h);
                     const page = if (ax == 0) area_w else area_h;
-                    if (p < t0) scroll[ax] = @max(0, scroll[ax] - page) else if (p > t1) scroll[ax] += page else press = .{ .bar = .{ .axis = ax, .at = scroll[ax], .from = p } };
+                    if (p < t0) scroll[ax] = @max(0, scroll[ax] - page) else if (p > t1) scroll[ax] += page else bar = .{ .axis = ax, .at = scroll[ax], .from = p };
                 } else if (col_edge) |ce| {
-                    if (doubleClick(1, 0, ce)) fitColumn(si, id, ce, cell_font) else press = .{ .col_size = .{ .col = ce, .w = geo.colW(ce), .x = me.p.x } };
+                    if (doubleClick(1, 0, ce)) fitColumn(si, id, ce, cell_font) else run.hold(id, &run.kit.size, answerOn(at, .{ .edge = .{ .axis = .column, .index = ce, .pt = geo.colW(ce) / px_per_pt } }), doc.sheet_sel);
                 } else if (row_edge) |re| {
-                    if (doubleClick(2, re, 0)) fitRow(id, re) else press = .{ .row_size = .{ .row = re, .h = geo.rowH(re), .y = me.p.y } };
+                    if (doubleClick(2, re, 0)) fitRow(id, re) else run.hold(id, &run.kit.size, answerOn(at, .{ .edge = .{ .axis = .row, .index = re, .pt = geo.rowH(re) / px_per_pt } }), doc.sheet_sel);
                 } else if (on_edge and !in_top and !in_left) {
-                    press = .{ .move = .{ .from = .{ r, c }, .to = .{ r, c } } };
+                    run.hold(id, &run.kit.move, answerOn(at, .block), doc.sheet_sel);
                 } else if (on_handle and !sh.readOnly()) {
                     edit.commitDraft();
-                    press = .{ .fill = .{ r, c } };
+                    run.hold(id, &run.kit.fill, answerOn(at, .block), doc.sheet_sel);
                 } else if (in_top and in_left) {
                     select.sheetSelectAll();
                 } else if (in_top) {
@@ -851,54 +880,31 @@ pub fn sheetView(v: u8) void {
                         edit.startEdit(null);
                     } else {
                         edit.commitDraft();
+                        const before = doc.sheet_sel;
                         doc.sheet_sel = .{ .sheet = id, .row = rr, .col = cc };
                         select.tab_col = null;
                         select.sheetSelectKey(si);
-                        press = .select;
+                        var from = at;
+                        from.cell = .{ rr, cc };
+                        run.hold(id, &run.kit.select, from, before);
                     }
                 }
-                if (press != .none) dvui.captureMouse(grid.data(), e.num);
+                if (bar != null or run.held(id) != null) dvui.captureMouse(grid.data(), e.num);
             },
             .motion => if (captured) {
                 e.handle(@src(), grid.data());
-                const r = @min(geo.rowAt(@max(0, py)), select.sheet_max_rows - 1);
-                const c = @min(geo.colAt(@max(0, px)), select.sheet_max_cols - 1);
-                switch (press) {
-                    .select => doc.sheet_sel.anchor = if (r == doc.sheet_sel.row and c == doc.sheet_sel.col) null else .{ r, c },
-                    .fill => press = .{ .fill = .{ r, c } },
-                    .point => |p0| edit.point(p0[0], p0[1], r, c),
-                    .move => |*mv| mv.to = .{ r, c },
-                    .col_size => |cs| {
-                        const w = @max(8, cs.w + (me.p.x - cs.x) / s);
-                        edit.setStyleKeyed(id, .{ .col = @intCast(cs.col), .cols = 1 }, "width", w / px_per_pt, .{ "sheet width", @backingInt(id), cs.col });
-                    },
-                    .row_size => |rz| {
-                        const h = @max(8, rz.h + (me.p.y - rz.y) / s);
-                        edit.setStyleKeyed(id, .{ .row = @intCast(rz.row), .rows = 1 }, "height", h / px_per_pt, .{ "sheet height", @backingInt(id), rz.row });
-                    },
-                    .bar => |b| {
-                        const p = if (b.axis == 0) me.p.x else me.p.y;
-                        const tr = bars[b.axis].track;
-                        const len = if (b.axis == 0) tr.w - bars[0].thumb.w else tr.h - bars[1].thumb.h;
-                        const page = if (b.axis == 0) area_w else area_h;
-                        scroll[b.axis] = @max(0, b.at + (p - b.from) / @max(1, len) * (ext[b.axis] - page));
-                    },
-                    .none => {},
-                }
+                if (bar) |b| {
+                    const p = if (b.axis == 0) me.p.x else me.p.y;
+                    const tr = bars[b.axis].track;
+                    const len = if (b.axis == 0) tr.w - bars[0].thumb.w else tr.h - bars[1].thumb.h;
+                    const page = if (b.axis == 0) area_w else area_h;
+                    scroll[b.axis] = @max(0, b.at + (p - b.from) / @max(1, len) * (ext[b.axis] - page));
+                } else run.aim(at);
             },
             .release => if (captured) {
                 e.handle(@src(), grid.data());
-                switch (press) {
-                    .fill => |to| edit.fillTo(to),
-                    .move => |mv| if (block) |b| {
-                        const dr = @as(i64, @intCast(mv.to[0])) - @as(i64, @intCast(mv.from[0]));
-                        const dc = @as(i64, @intCast(mv.to[1])) - @as(i64, @intCast(mv.from[1]));
-                        // Not moved: a click, on the cell pressed.
-                        if (dr != 0 or dc != 0) edit.moveBlock(b, dr, dc) else doc.sheet_sel = .{ .sheet = id, .row = mv.from[0], .col = mv.from[1] };
-                    },
-                    else => {},
-                }
-                press = .none;
+                if (bar == null) run.release(at);
+                bar = null;
                 dvui.captureMouse(null, e.num);
             },
             else => {},
@@ -996,21 +1002,9 @@ pub fn sheetView(v: u8) void {
                 hr.fill(.{}, .{ .color = .{ .color = focus } });
             }
         }
-        // The block being moved: where it will go outlined.
-        if (press == .move) if (blk) |b| {
-            const mv = press.move;
-            const r0 = @as(i64, @intCast(b.row)) + @as(i64, @intCast(mv.to[0])) - @as(i64, @intCast(mv.from[0]));
-            const c0 = @as(i64, @intCast(b.col)) + @as(i64, @intCast(mv.to[1])) - @as(i64, @intCast(mv.from[1]));
-            if (r0 >= 0 and c0 >= 0) ring(cellRect(&geo, pn.sc, ox, oy, s, @intCast(r0), @intCast(c0), b.rows, b.cols), 2 * s, focus.opacity(0.7));
-        };
-        // The fill handle being dragged: the cells it will fill outlined.
-        if (press == .fill) if (blk) |b| {
-            const to = press.fill;
-            const down = to[0] >= b.row + b.rows;
-            const rows = if (down) to[0] + 1 - b.row else b.rows;
-            const cols = if (!down and to[1] >= b.col + b.cols) to[1] + 1 - b.col else b.cols;
-            ring(cellRect(&geo, pn.sc, ox, oy, s, b.row, b.col, rows, cols), s, focus);
-        };
+        // The block being moved, or the fill handle dragged: where it will
+        // go, or the cells it will fill.
+        if (run.outline(id)) |o| ring(cellRect(&geo, pn.sc, ox, oy, s, o.row, o.col, o.rows, o.cols), if (run.held(id) == &run.kit.move) 2 * s else s, focus);
     }
     // The column letters and row numbers, fixed while the cells scroll;
     // those of the selection lit.
@@ -1062,7 +1056,7 @@ pub fn sheetView(v: u8) void {
     // The scroll bars.
     for (bars) |b| {
         b.track.fill(.{}, .{ .color = .{ .color = app.colors.titlebar } });
-        b.thumb.fill(.{}, .{ .color = .{ .color = app.colors.ink.opacity(if (press == .bar) 0.45 else 0.28) } });
+        b.thumb.fill(.{}, .{ .color = .{ .color = app.colors.ink.opacity(if (bar != null) 0.45 else 0.28) } });
     }
     contextMenu(v);
     // The editor, in the cell being edited.
@@ -1417,7 +1411,9 @@ fn drawCellMarkup(rect: dvui.Rect.Physical, pad: f32, cap_px: f32, style: layout
 /// whether it was one.
 pub fn runSheet(inv: keymap.Invocation) bool {
     const act = inv.action;
-    if (act == kact("sheet.move")) {
+    if (act == kact("sheet.drag.cancel")) {
+        return run.letGo();
+    } else if (act == kact("sheet.move")) {
         select.sheetMove(inv.arg);
     } else if (act == kact("sheet.jump")) {
         select.sheetMove(20 + inv.arg);

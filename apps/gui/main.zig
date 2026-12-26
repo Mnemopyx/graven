@@ -2001,6 +2001,7 @@ fn deinit(_: *dvui.Window) void {
     forgetInkAreas();
     sketch_run.deinit();
     canvas_run.deinit();
+    sheet_view.run.deinit();
     manufacture_view.deinitJobs();
     // (What is being saved or exported is finished.)
     files.deinit();
@@ -5147,7 +5148,7 @@ pub fn runAction(inv: keymap.Invocation) bool {
 fn undo() void {
     // Undo and redo do not reveal (the selection is not in the history).
     no_step_reveal = true;
-    if (sketch_run.undone() or canvas_run.undone()) return;
+    if (sketch_run.undone() or canvas_run.undone() or sheet_view.run.letGo()) return;
     const done = doc.hist.undo(&doc.state.model) catch {
         tell("Undo failed. ");
         return;

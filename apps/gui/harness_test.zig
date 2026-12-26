@@ -22,6 +22,7 @@ const api = gui.testing_api;
 const layout = @import("graven_layout");
 const process = layout.model.process;
 const sheet_view = @import("sheet/root.zig");
+const app_doc = @import("doc.zig");
 const wasm_widgets = @import("wasm_widgets.zig");
 
 const scratch = "/tmp/graven-gui-test";
@@ -3942,6 +3943,155 @@ test "Layout: single column: one upright column, its text stacked a character at
     try std.testing.expect(boxes.len >= 5);
     for (boxes[1..], boxes[0 .. boxes.len - 1]) |b, a| try std.testing.expect(b.y1 < a.y1);
     try saveAs(&r, scratch ++ "/single-column.gnf");
+}
+
+/// The pointer pressed at `a` and moved to `b`, still held.
+fn grab(r: *Run, a: dvui.Point.Physical, b: dvui.Point.Physical) !void {
+    const cw = dvui.currentWindow();
+    _ = try cw.addEventMouseMotion(.{ .pt = a });
+    try r.frames(1);
+    _ = try cw.addEventMouseButton(.left, .press);
+    try r.frames(1);
+    for (1..5) |k| {
+        const f: f32 = @as(f32, @floatFromInt(k)) / 4;
+        _ = try cw.addEventMouseMotion(.{ .pt = .{ .x = a.x + (b.x - a.x) * f, .y = a.y + (b.y - a.y) * f } });
+        try r.frames(1);
+    }
+}
+
+fn letGo(r: *Run) !void {
+    _ = try dvui.currentWindow().addEventMouseButton(.left, .release);
+    try r.frames(2);
+}
+
+test "sheet drags: chosen, moved, filled and sized by the tool kit, each one step, none before it is let go" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    sheet_view.newWorksheet();
+    try r.frames(3);
+    const id = api.model().sheets.items[0].id;
+    for ([_][]const u8{ "1", "3", "x" }, 0..) |t, i| try sheet_view.edit.setCellText(id, i, 0, t, null);
+    try r.frames(2);
+    const Cells = struct {
+        id: layout.model.ObjectId,
+        fn mid(c: @This(), row: usize, col: usize) dvui.Point.Physical {
+            const b = api.cellRect(c.id, row, col).?;
+            return .{ .x = b.x + b.w / 2, .y = b.y + b.h / 2 };
+        }
+        fn corner(c: @This(), row: usize, col: usize) dvui.Point.Physical {
+            const b = api.cellRect(c.id, row, col).?;
+            return .{ .x = b.x + b.w, .y = b.y + b.h };
+        }
+        fn text(c: @This(), row: usize, col: usize) []const u8 {
+            const m = api.model();
+            return m.sheets.items[m.sheetIndex(c.id).?].gridCell(row, col);
+        }
+    };
+    const c: Cells = .{ .id = id };
+    // Chosen by a drag; escape puts back what was chosen.
+    try r.clickAt(c.mid(4, 3));
+    try grab(&r, c.mid(0, 0), c.mid(1, 0));
+    try std.testing.expectEqual([2]usize{ 1, 0 }, app_doc.sheet_sel.anchor.?);
+    try r.key(.escape, .none);
+    try std.testing.expectEqual(4, app_doc.sheet_sel.row);
+    try letGo(&r);
+    try std.testing.expectEqual(4, app_doc.sheet_sel.row);
+    try r.drag(c.mid(0, 0), c.mid(1, 0));
+    try std.testing.expectEqual(0, app_doc.sheet_sel.row);
+    // Filled: nothing is written until it is let go; then a series.
+    const steps = api.history().stepCount();
+    try grab(&r, c.corner(1, 0), c.mid(4, 0));
+    try std.testing.expectEqualStrings("x", c.text(2, 0));
+    try letGo(&r);
+    try std.testing.expectEqualStrings("5", c.text(2, 0));
+    try std.testing.expectEqualStrings("9", c.text(4, 0));
+    try std.testing.expectEqual(steps + 1, api.history().stepCount());
+    // Undone, held: only what is held goes. Then the fill.
+    try grab(&r, c.corner(4, 0), c.mid(8, 0));
+    try r.run("edit.undo");
+    try letGo(&r);
+    try std.testing.expectEqualStrings("9", c.text(4, 0));
+    try std.testing.expectEqualStrings("", c.text(6, 0));
+    try r.run("edit.undo");
+    try std.testing.expectEqualStrings("x", c.text(2, 0));
+    // Moved by its edge.
+    try r.drag(c.mid(0, 0), c.mid(1, 0));
+    const edge = api.cellRect(id, 0, 0).?;
+    try r.drag(.{ .x = edge.x + 1, .y = edge.y + edge.h / 2 }, c.mid(3, 2));
+    try std.testing.expectEqualStrings("", c.text(0, 0));
+    try std.testing.expectEqualStrings("1", c.text(3, 2));
+    try std.testing.expectEqualStrings("3", c.text(4, 2));
+    try std.testing.expectEqual(3, app_doc.sheet_sel.row);
+    // A column sized: shown as it goes, the document's once let go.
+    const b = api.cellRect(id, 0, 1).?;
+    const at: dvui.Point.Physical = .{ .x = b.x + b.w - 1, .y = b.y - 5 };
+    const before = api.history().stepCount();
+    try grab(&r, at, .{ .x = at.x + 40, .y = at.y });
+    try std.testing.expectApproxEqAbs(b.w + 40, api.cellRect(id, 0, 1).?.w, 1.5);
+    try std.testing.expectEqual(before, api.history().stepCount());
+    try r.key(.escape, .none);
+    try std.testing.expectApproxEqAbs(b.w, api.cellRect(id, 0, 1).?.w, 0.5);
+    try letGo(&r);
+    try r.drag(at, .{ .x = at.x + 40, .y = at.y });
+    try std.testing.expectApproxEqAbs(b.w + 40, api.cellRect(id, 0, 1).?.w, 1.5);
+    try std.testing.expectEqual(before + 1, api.history().stepCount());
+    // Pointed at while a formula is typed.
+    try r.clickAt(c.mid(8, 0));
+    try dvui.testing.writeText("=SUM(");
+    try r.frames(2);
+    try r.drag(c.mid(3, 2), c.mid(4, 2));
+    try std.testing.expectEqualStrings("=SUM(C4:C5", sheet_view.edit.draft.?.text());
+}
+
+test "panel editing: a tile placed by a click, across points by a drag, shown as it goes" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try openExample(&r, "HP-15C");
+    api.closeOtherTabs();
+    try r.frames(3);
+    const plate = api.panelNamed("HP-15C keys").?;
+    try r.select("\"HP-15C keys\"");
+    try r.press("panel.edit");
+    try r.frames(3);
+    const tiles = struct {
+        fn f(p: usize) usize {
+            return api.model().panels.items[p].grids.items[0].instances.items.len;
+        }
+    }.f;
+    const n = tiles(plate);
+    const steps = api.history().stepCount();
+    const p0 = api.gridPoint(plate, 0, 0, 0).?;
+    // On one that is there: chosen, nothing made.
+    try r.clickAt(p0);
+    try std.testing.expect(app_doc.state.context == .tile);
+    try std.testing.expectEqual(steps, api.history().stepCount());
+    // Removed, then placed again.
+    try r.key(.delete, .none);
+    try std.testing.expectEqual(n - 1, tiles(plate));
+    try r.clickAt(p0);
+    try std.testing.expectEqual(n, tiles(plate));
+    try std.testing.expectEqual(steps + 2, api.history().stepCount());
+    // Across two points: one tile in place of two, seen before it is let
+    // go; escape leaves them.
+    const p1 = api.gridPoint(plate, 0, 1, 0).?;
+    try grab(&r, p0, p1);
+    try std.testing.expectEqual(n - 1, tiles(plate));
+    try std.testing.expectEqual(steps + 2, api.history().stepCount());
+    try r.key(.escape, .none);
+    try std.testing.expectEqual(n, tiles(plate));
+    try letGo(&r);
+    try std.testing.expectEqual(n, tiles(plate));
+    try r.drag(p0, p1);
+    try std.testing.expectEqual(n - 1, tiles(plate));
+    try std.testing.expectEqual(steps + 3, api.history().stepCount());
+    try r.run("edit.undo");
+    try std.testing.expectEqual(n, tiles(plate));
+    try r.press("panel.editing.leave-panel-editing");
+    try std.testing.expect(!api.panelEditing());
 }
 
 test "My 3D printing filaments: the filaments extension's list as an editable sheet, opened" {

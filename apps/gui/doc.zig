@@ -207,8 +207,6 @@ pub var panel_edit: ?canvas_panel_edit.PanelEdit = null;
 
 pub var pe_hover: ?canvas_panel_edit.GridAt = null;
 
-pub var pe_press: ?canvas_panel_edit.GridAt = null;
-
 /// The layer last chosen; new objects in its space go on it.
 pub var active_layer: layout.model.ObjectId = .none;
 

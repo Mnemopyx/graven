@@ -53,6 +53,7 @@ pub const all = [_]*const Tool{
     &@import("area.zig").tool,
     &@import("plane.zig").tool,
     &project,
+    &stamp,
     &drag,
     &box,
 };
@@ -62,6 +63,8 @@ pub const drag = @import("drag.zig").tool;
 /// Choosing what is in a box dragged out over nothing.
 pub const box = @import("area.zig").box;
 pub const project = @import("project.zig").tool;
+/// Panel editing: tiles put at points of a panel's grid.
+pub const stamp = @import("stamp.zig").tool;
 /// Whether a sketch can go through what a face is of.
 pub const projectTakes = @import("project.zig").takes;
 /// How a chosen object is turned, skewed and scaled.
@@ -111,7 +114,11 @@ pub const On = union(enum) {
     feature: ConstraintEnd,
     track: struct { parent: Parent, region: usize },
     face: Face,
+    /// A point of the grid tiles are put on.
+    node: Node,
 };
+
+pub const Node = struct { col: u32, row: u32 };
 
 pub const Answer = struct {
     /// Canvas mm.
@@ -137,6 +144,8 @@ pub const Kind = enum {
     track,
     /// A face, in a 3D view.
     face,
+    /// A point of the grid tiles are put on.
+    node,
 };
 
 const World = struct {
@@ -164,6 +173,7 @@ const World = struct {
             .feature => a.on == .feature,
             .track => a.on == .track,
             .face => a.on == .face,
+            .node => a.on == .node,
         };
     }
 

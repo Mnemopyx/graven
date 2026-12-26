@@ -120,13 +120,16 @@ const canvas_insets = @import("insets.zig");
 const canvas_events = @import("events.zig");
 const canvas_levels = @import("levels.zig");
 const canvas_pick = @import("pick.zig");
+const canvas_run = @import("run.zig");
+const tools = @import("graven_tools");
 
 // Panel editing ---------------------------------------------------------------
 //
 // A mode focused on one panel: the canvas shows it filling the view, and
 // clicks go to its grids. A click on a point puts an instance of the
 // chosen stamp there (or picks the one there); a drag across points puts
-// one instance spanning them. Esc lets go of a drag or the picked
+// one instance spanning them: a tool of the kit's (`stamp.zig` in
+// `lib/tools/canvas`), which `run.zig` gives what is pressed here. Esc lets go of a drag or the picked
 // instance, Delete removes the picked instance; the mode is left with its
 // button, not a key.
 
@@ -136,13 +139,13 @@ pub const PanelEdit = struct {
     stamp: usize = 0,
 };
 
-/// The grid point under the pointer, and where a press began.
-pub const GridAt = struct { col: u32, row: u32 };
+/// A grid point: the one under the pointer.
+pub const GridAt = tools.canvas.Node;
 
 pub fn enterPanelEdit(pi: usize) void {
+    canvas_run.settle();
     doc.panel_edit = .{ .panel = pi };
     doc.pe_hover = null;
-    doc.pe_press = null;
     doc.shown_space = doc.state.model.spaceOf(pi);
     doc.state.tool = .select;
     doc.selection.clearRetainingCapacity();
@@ -153,15 +156,15 @@ pub fn enterPanelEdit(pi: usize) void {
 }
 
 pub fn leavePanelEdit() void {
+    canvas_run.settle();
     if (doc.panel_edit) |pe| doc.state.context = .{ .panel = pe.panel };
     doc.panel_edit = null;
     doc.pe_hover = null;
-    doc.pe_press = null;
     doc.state.status = "";
 }
 
 /// The panel editing mode's grid and stamp, when both exist.
-fn peTarget() ?struct { parent: Parent, grid: usize, stamp: usize } {
+pub fn target() ?struct { parent: Parent, grid: usize, stamp: usize } {
     const pe = doc.panel_edit orelse return null;
     if (pe.panel >= doc.state.model.panels.items.len) return null;
     const grids = doc.state.model.gridsIn(.{ .panel = pe.panel });
@@ -172,7 +175,7 @@ fn peTarget() ?struct { parent: Parent, grid: usize, stamp: usize } {
 
 /// The point of the mode's grid nearest `at` (space mm), when `at` lies
 /// within half a step of the grid's points.
-fn peGridAt(at: geom.Point) ?GridAt {
+pub fn nodeAt(at: geom.Point) ?GridAt {
     const pe = doc.panel_edit orelse return null;
     if (pe.panel >= doc.state.model.panels.items.len or pe.grid >= doc.state.model.gridsIn(.{ .panel = pe.panel }).len) return null;
     const sh = doc.state.model.gridShape(.{ .panel = pe.panel }, pe.grid);
@@ -196,9 +199,10 @@ pub fn drawPanelEdit(area: dvui.Rect.Physical) void {
     const pe = doc.panel_edit orelse return;
     if (pe.panel >= doc.state.model.panels.items.len) return;
     canvas_tracks.marchingBox(area, app.panelBox(pe.panel), canvas_colours.now.selected, 1.5 * px);
-    const t = peTarget() orelse return;
+    const t = target() orelse return;
     const hover = doc.pe_hover orelse return;
-    const from = doc.pe_press orelse hover;
+    const given = canvas_run.given();
+    const from = if (given.len > 0 and given[0].on == .node) given[0].on.node else hover;
     const c0 = @min(from.col, hover.col);
     const r0 = @min(from.row, hover.row);
     const cols = @max(from.col, hover.col) - c0 + 1;
@@ -226,9 +230,7 @@ pub fn panelEditEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Phys
         const inv = keymap.match1(e, kmode("panel-edit")) orelse return;
         switch (inv.action) {
             kact("panel-edit.cancel") => {
-                if (doc.pe_press != null) {
-                    doc.pe_press = null;
-                } else doc.state.context = .{ .panel = pe.panel };
+                if (canvas_run.given().len == 0 or !canvas_run.escape()) doc.state.context = .{ .panel = pe.panel };
             },
             kact("panel-edit.remove-tile") => {
                 const id = switch (doc.state.context) {
@@ -255,7 +257,8 @@ pub fn panelEditEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Phys
         },
         .position => {
             doc.state.mouse = at;
-            doc.pe_hover = peGridAt(at);
+            doc.pe_hover = nodeAt(at);
+            canvas_run.point(at, me.p);
             redraw.ask();
         },
         .press => if (area.contains(me.p)) {
@@ -266,13 +269,13 @@ pub fn panelEditEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Phys
                 return;
             }
             if (!me.button.pointer()) return;
-            doc.pe_press = peGridAt(at);
-            if (doc.pe_press == null) pickInPanel(pe.panel, at);
+            if (nodeAt(at) != null) canvas_run.press(at, me.p) else pickInPanel(pe.panel, at);
         },
         .motion => if (dvui.captured(box.data().id)) {
             e.handle(@src(), box.data());
-            doc.pe_hover = peGridAt(at);
-            if (doc.pe_press == null) if (dvui.dragging(me, null)) |d| {
+            doc.pe_hover = nodeAt(at);
+            canvas_run.point(at, me.p);
+            if (!canvas_run.pressed) if (dvui.dragging(me, null)) |d| {
                 doc.state.view.fit = null;
                 doc.state.view.cx -= d.x / doc.state.view.ppm;
                 doc.state.view.cy += d.y / doc.state.view.ppm;
@@ -280,8 +283,7 @@ pub fn panelEditEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Phys
         },
         .release => if (dvui.captured(box.data().id)) {
             e.handle(@src(), box.data());
-            if (doc.pe_press) |from| if (peGridAt(at)) |to| peRelease(from, to);
-            doc.pe_press = null;
+            if (canvas_run.pressed) canvas_run.release(at, me.p);
             dvui.captureMouse(null, e.num);
             dvui.dragEnd(me.button);
         },
@@ -297,29 +299,6 @@ fn pickInPanel(pi: usize, at: geom.Point) void {
     for (pl.tiles) |t| {
         if (canvas_pick.contains(sheet_view.onSheet(.{ .panel = pi }, t.pitch_box), at)) doc.state.context = .{ .tile = t.id };
     }
-}
-
-/// A press on `from` let go on `to`: on one point, picks what of the stamp
-/// is there or places one; across points, one instance spans them.
-fn peRelease(from: GridAt, to: GridAt) void {
-    const t = peTarget() orelse {
-        app.tell("Choose a grid and a stamp to place. ");
-        return;
-    };
-    const sid = doc.state.model.gridsIn(t.parent)[t.grid].stamps.items[t.stamp].id;
-    if (from.col == to.col and from.row == to.row) {
-        if (doc.state.model.instanceAt(t.parent, t.grid, sid, from.col, from.row)) |ii| {
-            doc.state.context = .{ .tile = layout.model.refId(doc.state.model.gridsIn(t.parent)[t.grid].instances.items[ii].tile) };
-            return;
-        }
-    }
-    const c0 = @min(from.col, to.col);
-    const r0 = @min(from.row, to.row);
-    const id = app.act(.placeInstance, .{ t.parent, t.grid, t.stamp, c0, r0, @max(from.col, to.col) - c0 + 1, @max(from.row, to.row) - r0 + 1 }) catch {
-        app.tell("It could not be placed there. ");
-        return;
-    };
-    doc.state.context = .{ .tile = id };
 }
 
 /// The mode's own properties, above the context's: the grid and stamp to
