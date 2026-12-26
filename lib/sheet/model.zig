@@ -1164,7 +1164,7 @@ pub const FormulaRef = gom.Ref(Formula);
 pub const Formula = struct {
     pub const _class = .{};
     pub const _fields = .{ .parsed = .unsaved, .targets = .unsaved, .spans = .unsaved, .printed = .unsaved, .value = .unsaved, .unit = .unsaved, .fault = .unsaved, .spill = .unsaved, .inputs = .unsaved, .result = .unsaved, .reads = .unsaved };
-    /// On the reactive model (the document's `sheet_react`): `inputs`
+    /// On the reactive model (the document's sheet context): `inputs`
     /// changes when what it reads outside formulas may have (its tree, the
     /// cells of the sheets it names); `result` when its value does. Its
     /// step reads its `inputs` and the `result` of the formulas it reads

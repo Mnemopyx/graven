@@ -11,6 +11,13 @@
 //! Each formula is an object too: its step `formula.value` runs it as Wasm
 //! (`Calc.compiled`) when a formula it reads has another result, or a cell
 //! it reads outside formulas changed (`inputs`).
+//!
+//! The engine is code, not data (Mnemopyx, 2026-12-26: "Engine is code
+//! that operates on context"): the steps are defined once for the program
+//! (`engine`), and what is worked out for one document is its `Context`,
+//! made for each document, or copy of one, whose sheets are worked out.
+//! The model holds it as an address only (`Model.sheet_context`), so its
+//! types are not in the object model's type table.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -38,7 +45,7 @@ const FormulaRef = sheet_model.FormulaRef;
 /// own). Its step `slot.text` reads
 /// the cell as it shows and moves `shown` when that text changed; the
 /// model then writes those slots alone. Derived: never saved, made again
-/// with the runtime.
+/// with the context.
 pub const SlotLink = struct {
     pub const _class = .{};
     pub const _fields = .{ .sheet = .unsaved, .formula = .unsaved, .tile = .unsaved, .track = .unsaved, .row = .unsaved, .col = .unsaved, .at = .unsaved, .text = .unsaved, .shown = .unsaved, .fresh = .unsaved };
@@ -63,73 +70,91 @@ pub const SlotLink = struct {
 /// `sheet`'s grid cell `row`, `col`.
 pub const SlotWant = struct { tile: u128, track: u128, sheet: usize, row: u32, col: u32 };
 
-pub const Runtime = struct {
-    txns: gom.Txns,
-    rt: gom.React,
+var engine_: gom.React = undefined;
+var engine_ready: bool = false;
+var engine_lock: std.Io.Mutex = .init;
+
+/// The steps of the sheets, defined at the first use: one set for every
+/// document and thread, unchanged from then on.
+fn engine() *gom.React {
+    if (@atomicLoad(bool, &engine_ready, .acquire)) return &engine_;
+    const r = space_list.registry();
+    const io = std.Io.Threaded.global_single_threaded.io();
+    engine_lock.lockUncancelable(io);
+    defer engine_lock.unlock(io);
+    if (!engine_ready) {
+        engine_ = .{ .r = r, .al = std.heap.page_allocator };
+        define(&engine_) catch @panic("the sheets' steps could not be defined");
+        @atomicStore(bool, &engine_ready, true, .release);
+    }
+    return &engine_;
+}
+
+fn define(rt: *gom.React) !void {
+    try rt.register(SheetObj);
+    _ = try rt.step(.{
+        .name = "sheet.formulas",
+        .on = SheetObj,
+        .reads = .{"edits"},
+        .via = .{.{ "sources", SheetObj, "values" }},
+        .writes = .{"values"},
+        .run = Context.sheetStep,
+    });
+    // One node per formula (Mnemopyx, 2026-12-20: each run in a
+    // lightweight context, tied into the reactive system).
+    try rt.register(Formula);
+    _ = try rt.step(.{
+        .name = "formula.value",
+        .on = Formula,
+        .reads = .{"inputs"},
+        .via = .{.{ "reads", Formula, "result" }},
+        .writes = .{"result"},
+        .run = Context.formulaStep,
+    });
+    try rt.register(SlotLink);
+    _ = try rt.step(.{
+        .name = "slot.text",
+        .on = SlotLink,
+        .reads = .{"at"},
+        .via = .{.{ "formula", Formula, "result" }},
+        .writes = .{"shown"},
+        .run = Context.slotStep,
+    });
+}
+
+/// What the sheet engine keeps of one document: its reactive state and
+/// transactions, its calc, and what is subscribed. Kept in the model's
+/// arena, and made again when the sheets' shape changes.
+pub const Context = struct {
+    react: gom.Context,
     calc: *calc_.Calc,
-    al: Allocator,
-    /// The sheets as the last sync gave them (`step` reads them).
+    /// The sheets as the last sync gave them (the steps read them).
     sheets: []const *model.LegendSheet = &.{},
     /// Every sheet's object, by sheet index, as last tracked.
     objects: std.ArrayList(Obj) = .empty,
     /// The document's subscriptions (one per sheet): what drives the
     /// document's content reads every sheet.
     subs: std.ArrayList(gom.react.Sub) = .empty,
-    /// Sheets whose step ran in the last sync (for the trace).
-    ran: usize = 0,
     /// Every formula object taken in, with the document's subscription
     /// to its result.
     formulas: std.AutoArrayHashMapUnmanaged(Obj, Sub) = .empty,
-    /// Formulas whose step ran in the last sync.
-    formulas_ran: usize = 0,
     /// Formulas on a loop of reads (found at each sync): no value.
     on_loop: std.AutoHashMapUnmanaged(Obj, void) = .empty,
     /// Every slot reading a cell, by its tile and track, with the
     /// document's subscription to it.
     links: std.AutoArrayHashMapUnmanaged([2]u128, struct { obj: Obj, sub: Sub }) = .empty,
-    /// Links whose text changed in the last `syncSlots` (their slots to
-    /// write).
+    /// Links whose text changed since the model last wrote their slots
+    /// (`slotsWritten`).
     links_changed: std.ArrayList(Obj) = .empty,
-    /// Links whose step ran in the last `syncSlots`, and in all.
-    links_ran: usize = 0,
-    links_ran_all: usize = 0,
+    /// How many steps of each kind the last sync ran.
+    ran: Ran = .{},
 
-    /// A runtime over `calc` (made in `al`, the model's arena; it must not
-    /// move afterwards).
-    pub fn make(al: Allocator, calc: *calc_.Calc) Allocator.Error!*Runtime {
-        const r = try al.create(Runtime);
-        r.* = .{ .txns = .{ .r = space_list.registry(), .al = al }, .rt = undefined, .calc = calc, .al = al };
-        r.rt = .{ .r = space_list.registry(), .al = al, .txns = &r.txns };
-        try r.rt.attach();
-        r.rt.register(SheetObj) catch |e| return oom(e);
-        _ = r.rt.step(.{
-            .name = "sheet.formulas",
-            .on = SheetObj,
-            .reads = .{"edits"},
-            .via = .{.{ "sources", SheetObj, "values" }},
-            .writes = .{"values"},
-            .run = step,
-        }) catch |e| return oom(e);
-        // One node per formula (Mnemopyx, 2026-12-20: each run in a
-        // lightweight context, tied into the reactive system).
-        r.rt.register(Formula) catch |e| return oom(e);
-        _ = r.rt.step(.{
-            .name = "formula.value",
-            .on = Formula,
-            .reads = .{"inputs"},
-            .via = .{.{ "reads", Formula, "result" }},
-            .writes = .{"result"},
-            .run = formulaStep,
-        }) catch |e| return oom(e);
-        r.rt.register(SlotLink) catch |e| return oom(e);
-        _ = r.rt.step(.{
-            .name = "slot.text",
-            .on = SlotLink,
-            .reads = .{"at"},
-            .via = .{.{ "formula", Formula, "result" }},
-            .writes = .{"shown"},
-            .run = slotStep,
-        }) catch |e| return oom(e);
+    pub const Ran = struct { sheets: usize = 0, formulas: usize = 0, links: usize = 0 };
+
+    /// A context over `calc` (made in `al`, the model's arena).
+    pub fn make(al: Allocator, calc: *calc_.Calc) Allocator.Error!*Context {
+        const r = try al.create(Context);
+        r.* = .{ .react = .init(engine(), al), .calc = calc };
         return r;
     }
 
@@ -140,23 +165,23 @@ pub const Runtime = struct {
     /// must; `links_changed` then holds the links whose text changed
     /// since it was last emptied (`slotsWritten`): a formula's step,
     /// earlier in the same sync, may already have run a link.
-    pub fn syncSlots(r: *Runtime, wants: []const SlotWant) Allocator.Error!void {
+    pub fn syncSlots(r: *Context, wants: []const SlotWant) Allocator.Error!void {
         const reg = space_list.registry();
         var seen: std.AutoHashMapUnmanaged([2]u128, void) = .empty;
-        defer seen.deinit(r.al);
-        r.txns.begin();
+        defer seen.deinit(r.react.txns.al);
+        r.react.txns.begin();
         for (wants) |w| {
             if (w.sheet >= r.objects.items.len or w.sheet >= r.sheets.len) continue;
             const key: [2]u128 = .{ w.tile, w.track };
-            const seen_gop = try seen.getOrPut(r.al, key);
+            const seen_gop = try seen.getOrPut(r.react.txns.al, key);
             if (seen_gop.found_existing) continue;
-            const gop = try r.links.getOrPut(r.al, key);
+            const gop = try r.links.getOrPut(r.react.txns.al, key);
             if (!gop.found_existing) {
-                const obj = r.txns.createAs(SlotLink) catch |e| return oom(e);
+                const obj = r.react.txns.createAs(SlotLink) catch |e| return oom(e);
                 const l = space_list.S.partAs(reg, SlotLink, obj).?;
                 l.* = .{ .tile = w.tile, .track = w.track };
-                try r.rt.track(obj);
-                gop.value_ptr.* = .{ .obj = obj, .sub = r.rt.subscribe(obj, SlotLink, "shown") catch |e| return oom(e) };
+                try r.react.track(obj);
+                gop.value_ptr.* = .{ .obj = obj, .sub = r.react.subscribe(obj, SlotLink, "shown") catch |e| return oom(e) };
             }
             const obj = gop.value_ptr.obj;
             const l = space_list.S.partAs(reg, SlotLink, obj).?;
@@ -170,7 +195,7 @@ pub const Runtime = struct {
             if (!l.sheet.eql(.of(so)) or !sameObj(l_f, f_obj)) {
                 l.sheet = .of(so);
                 l.formula = f;
-                try r.txns.rewired(obj);
+                try r.react.txns.rewired(obj);
             }
             var h = std.hash.Wyhash.init(0x51);
             h.update(std.mem.asBytes(&so.addr()));
@@ -185,7 +210,7 @@ pub const Runtime = struct {
             if (at != l.at) {
                 l.row = w.row;
                 l.col = w.col;
-                r.rt.set(obj, SlotLink, "at", at) catch |e| return oom(e);
+                r.react.set(obj, SlotLink, "at", at) catch |e| return oom(e);
             }
         }
         // Slots no longer reading a cell: let go (their text stays).
@@ -196,25 +221,24 @@ pub const Runtime = struct {
                 continue;
             }
             const v = r.links.values()[k];
-            r.rt.unsubscribe(v.sub);
+            r.react.unsubscribe(v.sub);
             r.links.swapRemoveAt(k);
             if (v.obj.indexIn(r.links_changed.items)) |i| _ = r.links_changed.swapRemove(i);
-            try r.txns.destroy(v.obj);
+            try r.react.txns.destroy(v.obj);
         }
-        r.txns.end();
+        r.react.txns.end();
     }
 
     /// The step `slot.text`: the cell read as it shows; `shown` moved,
     /// and the link noted, when that text changed.
     fn slotStep(c: *gom.react.Ctx, l: *SlotLink) anyerror!void {
-        const r: *Runtime = @fieldParentPtr("rt", c.rt);
+        const r: *Context = @alignCast(@fieldParentPtr("react", c.cx));
         _ = try c.get(c.self(), SlotLink, "at");
         const so = l.sheet.obj() orelse return;
         if (l.formula) |f| if (f.obj()) |o| {
             _ = c.get(o, Formula, "result") catch |err| if (err != error.Cycle) return err;
         };
-        r.links_ran += 1;
-        r.links_ran_all += 1;
+        r.ran.links += 1;
         const si = r.indexOf(so);
         const sh = r.sheets[si];
         var buf: [256]u8 = undefined;
@@ -224,74 +248,73 @@ pub const Runtime = struct {
             sh.gridCell(l.row, l.col);
         if (!l.fresh and std.mem.eql(u8, t, l.text)) return;
         l.fresh = false;
-        l.text = try r.al.dupe(u8, t);
-        try r.links_changed.append(r.al, c.self());
+        l.text = try r.react.txns.al.dupe(u8, t);
+        try r.links_changed.append(r.react.txns.al, c.self());
         try c.set(SlotLink, "shown", l.shown +% 1);
     }
 
     /// The changed links taken (their slots written).
-    pub fn slotsWritten(r: *Runtime) void {
+    pub fn slotsWritten(r: *Context) void {
         r.links_changed.clearRetainingCapacity();
-        r.links_ran = 0;
     }
 
     /// A link's slot and text (for the model to write).
-    pub fn linkOf(_: *const Runtime, obj: Obj) *const SlotLink {
+    pub fn linkOf(_: *const Context, obj: Obj) *const SlotLink {
         return space_list.S.partAs(space_list.registry(), SlotLink, obj).?;
     }
 
     fn oom(e: anyerror) Allocator.Error {
-        return if (e == error.OutOfMemory) error.OutOfMemory else @panic("sheet_react: the sheet step could not be registered");
+        return if (e == error.OutOfMemory) error.OutOfMemory else @panic("sheet_react: a sheet object could not be taken in");
     }
 
     /// Takes the sheets as they are now: one transaction, each sheet's
     /// `edits` set where its cells changed, its `sources` where the sheets
     /// its formulas name did; its end runs the steps that must.
-    pub fn sync(r: *Runtime, sheets: []const *model.LegendSheet, al: Allocator) Allocator.Error!void {
+    pub fn sync(r: *Context, sheets: []const *model.LegendSheet, al: Allocator) Allocator.Error!void {
         r.sheets = sheets;
+        r.ran = .{};
         r.calc.begin(sheets);
-        r.txns.begin();
+        r.react.txns.begin();
         // Sheets taken in (the first sync: all of them; the calc is made
-        // again, and this runtime with it, when sheets come or go).
+        // again, and this context with it, when sheets come or go).
         while (r.objects.items.len < sheets.len) {
             const obj = space_list.objectOf(.sheet, sheets[r.objects.items.len]);
-            try r.objects.append(r.al, obj);
-            try r.rt.track(obj);
-            try r.subs.append(r.al, r.rt.subscribe(obj, SheetObj, "values") catch |e| return oom(e));
+            try r.objects.append(r.react.txns.al, obj);
+            try r.react.track(obj);
+            try r.subs.append(r.react.txns.al, r.react.subscribe(obj, SheetObj, "values") catch |e| return oom(e));
         }
         for (sheets, 0..) |_, s| {
             const obj = r.objects.items[s];
             const part = space_list.S.partAs(space_list.registry(), SheetObj, obj).?;
             const fp = r.calc.fingerprint(sheets, s);
-            if (fp != part.edits) r.rt.set(obj, SheetObj, "edits", fp) catch |e| return oom(e);
+            if (fp != part.edits) r.react.set(obj, SheetObj, "edits", fp) catch |e| return oom(e);
         }
-        r.ran = 0;
-        r.txns.end();
+        r.react.txns.end();
         try r.calc.finish(sheets, al);
         // The sheets each one's formulas name now (formulas typed were
         // taken by the steps): references changed in a transaction of
         // their own, which wires the steps again (and runs them once).
         var src: std.ArrayList(usize) = .empty;
-        defer src.deinit(r.al);
+        defer src.deinit(r.react.txns.al);
         var rewired = false;
         for (sheets, 0..) |_, s| {
             const obj = r.objects.items[s];
             const part = space_list.S.partAs(space_list.registry(), SheetObj, obj).?;
-            try r.calc.sourcesOf(sheets, s, r.al, &src);
+            try r.calc.sourcesOf(sheets, s, r.react.txns.al, &src);
             if (sameSources(part.sources, src.items, r.objects.items)) continue;
-            if (!rewired) r.txns.begin();
+            if (!rewired) r.react.txns.begin();
             rewired = true;
-            const refs = try r.al.alloc(gom.Ref(SheetObj), src.items.len);
+            const refs = try r.react.txns.al.alloc(gom.Ref(SheetObj), src.items.len);
             for (src.items, refs) |i, *x| x.* = .of(r.objects.items[i]);
             part.sources = refs;
-            try r.txns.rewired(obj);
+            try r.react.txns.rewired(obj);
         }
-        if (rewired) r.txns.end();
+        if (rewired) r.react.txns.end();
         // What the step took is the sheet as it stands after reprinting
         // (formulas' texts printed again are new texts the calc has):
         // recorded without a write, as nothing is left to take.
         for (sheets, r.objects.items[0..sheets.len]) |_, obj|
-            r.rt.setQuiet(obj, SheetObj, "edits", r.calc.fingerprint(sheets, indexOf(r, obj)));
+            r.react.setQuiet(obj, SheetObj, "edits", r.calc.fingerprint(sheets, indexOf(r, obj)));
         try r.syncFormulas(sheets);
     }
 
@@ -300,16 +323,15 @@ pub const Runtime = struct {
     /// names, its `reads` from the formulas it reads; formulas no longer
     /// in any cell let go. Its end runs the formulas' steps that must, in
     /// the order their reads give.
-    fn syncFormulas(r: *Runtime, sheets: []const *model.LegendSheet) Allocator.Error!void {
+    fn syncFormulas(r: *Context, sheets: []const *model.LegendSheet) Allocator.Error!void {
         const reg = sheet_model.registry();
-        r.formulas_ran = 0;
-        r.txns.begin();
+        r.react.txns.begin();
         var seen: std.AutoHashMapUnmanaged(Obj, void) = .empty;
-        defer seen.deinit(r.al);
+        defer seen.deinit(r.react.txns.al);
         var up: std.ArrayList(FormulaRef) = .empty;
-        defer up.deinit(r.al);
+        defer up.deinit(r.react.txns.al);
         var all: std.ArrayList(*const Formula) = .empty;
-        defer all.deinit(r.al);
+        defer all.deinit(r.react.txns.al);
         for (sheets) |sh| {
             var it = sh.eachCell();
             while (it.next()) |e| {
@@ -319,12 +341,12 @@ pub const Runtime = struct {
                 };
                 const obj = ref.obj() orelse continue;
                 const f = ref.get(reg) orelse continue;
-                try seen.put(r.al, obj, {});
-                try all.append(r.al, f);
+                try seen.put(r.react.txns.al, obj, {});
+                try all.append(r.react.txns.al, f);
                 if (!r.formulas.contains(obj)) {
-                    try r.rt.track(obj);
-                    const sub = r.rt.subscribe(obj, Formula, "result") catch |err| return oom(err);
-                    try r.formulas.put(r.al, obj, sub);
+                    try r.react.track(obj);
+                    const sub = r.react.subscribe(obj, Formula, "result") catch |err| return oom(err);
+                    try r.formulas.put(r.react.txns.al, obj, sub);
                 }
                 // What it reads outside formulas: its tree and the cells
                 // of the sheets it names (their fingerprints).
@@ -337,11 +359,11 @@ pub const Runtime = struct {
                     };
                 }
                 const inputs = h.final();
-                if (inputs != f.inputs) r.rt.set(obj, Formula, "inputs", inputs) catch |err| return oom(err);
-                try r.calc.upstream(sheets, f, r.al, &up);
+                if (inputs != f.inputs) r.react.set(obj, Formula, "inputs", inputs) catch |err| return oom(err);
+                try r.calc.upstream(sheets, f, r.react.txns.al, &up);
                 if (!sameRefs(f.reads, up.items)) {
-                    f.reads = try r.al.dupe(FormulaRef, up.items);
-                    try r.txns.rewired(obj);
+                    f.reads = try r.react.txns.al.dupe(FormulaRef, up.items);
+                    try r.react.txns.rewired(obj);
                 }
             }
         }
@@ -355,18 +377,18 @@ pub const Runtime = struct {
                 k += 1;
                 continue;
             }
-            r.rt.unsubscribe(r.formulas.values()[k]);
+            r.react.unsubscribe(r.formulas.values()[k]);
             r.formulas.swapRemoveAt(k);
             if (reg.partAs(Formula, obj)) |f| r.calc.compiled.forget(f);
-            try r.txns.destroy(obj);
+            try r.react.txns.destroy(obj);
         }
-        r.txns.end();
+        r.react.txns.end();
         // Arrays standing alone spread over the cells beside them; the
         // formulas reading cells whose spilled value changed run again (a
         // few rounds: a spill read by another).
         var round: usize = 0;
         while (round < 4 and try r.calc.spillNodes(sheets)) : (round += 1) {
-            r.txns.begin();
+            r.react.txns.begin();
             for (r.formulas.keys()) |obj| {
                 const f = reg.partAs(Formula, obj).?;
                 var reads_spill = false;
@@ -374,14 +396,14 @@ pub const Runtime = struct {
                     if (sheets[pl.s].id == tg.sheet_id) reads_spill = true;
                 };
                 if (!reads_spill) continue;
-                try r.calc.upstream(sheets, f, r.al, &up);
+                try r.calc.upstream(sheets, f, r.react.txns.al, &up);
                 if (!sameRefs(f.reads, up.items)) {
-                    f.reads = try r.al.dupe(FormulaRef, up.items);
-                    try r.txns.rewired(obj);
+                    f.reads = try r.react.txns.al.dupe(FormulaRef, up.items);
+                    try r.react.txns.rewired(obj);
                 }
-                r.rt.set(obj, Formula, "inputs", f.inputs +% 1) catch |err| return oom(err);
+                r.react.set(obj, Formula, "inputs", f.inputs +% 1) catch |err| return oom(err);
             }
-            r.txns.end();
+            r.react.txns.end();
         }
     }
 
@@ -395,9 +417,9 @@ pub const Runtime = struct {
     /// reading what it references now; `result` bumped when its value
     /// changed.
     fn formulaStep(c: *gom.react.Ctx, f: *Formula) anyerror!void {
-        const r: *Runtime = @fieldParentPtr("rt", c.rt);
+        const r: *Context = @alignCast(@fieldParentPtr("react", c.cx));
         _ = try c.get(c.self(), Formula, "inputs");
-        r.formulas_ran += 1;
+        r.ran.formulas += 1;
         if (r.on_loop.contains(c.self())) {
             if (f.fault == null) {
                 f.fault = cycle;
@@ -425,7 +447,7 @@ pub const Runtime = struct {
         if (sameValue(f.value, v) and sameSpill(f.spill, sp)) return;
         f.value = try r.keep(v);
         f.spill = if (sp) |x| blk: {
-            const vals = try r.al.alloc(calc_.Value, x.v.len);
+            const vals = try r.react.txns.al.alloc(calc_.Value, x.v.len);
             for (x.v, vals) |a, *b| b.* = (try r.keep(a)).?;
             break :blk .{ .rows = x.rows, .cols = x.cols, .vals = vals };
         } else null;
@@ -438,11 +460,11 @@ pub const Runtime = struct {
     /// of more than one, or one reading itself), into `on_loop`; a
     /// formula whose loop changed gets its `inputs` moved so it runs.
     /// Tarjan's algorithm, iterative.
-    fn findLoops(r: *Runtime) Allocator.Error!void {
+    fn findLoops(r: *Context) Allocator.Error!void {
         const reg = sheet_model.registry();
         const keys = r.formulas.keys();
         const n = keys.len;
-        const al = r.al;
+        const al = r.react.txns.al;
         var was = r.on_loop;
         defer was.deinit(al);
         r.on_loop = .empty;
@@ -506,14 +528,14 @@ pub const Runtime = struct {
         for (keys) |obj| {
             if (r.on_loop.contains(obj) == was.contains(obj)) continue;
             const f = reg.partAs(Formula, obj).?;
-            r.rt.set(obj, Formula, "inputs", f.inputs +% 1) catch |err| return oom(err);
+            r.react.set(obj, Formula, "inputs", f.inputs +% 1) catch |err| return oom(err);
         }
     }
 
-    fn keep(r: *Runtime, v: ?calc_.Value) Allocator.Error!?calc_.Value {
+    fn keep(r: *Context, v: ?calc_.Value) Allocator.Error!?calc_.Value {
         const x = v orelse return null;
         return switch (x) {
-            .text => |t| .{ .text = try r.al.dupe(u8, t) },
+            .text => |t| .{ .text = try r.react.txns.al.dupe(u8, t) },
             else => x,
         };
     }
@@ -538,7 +560,7 @@ pub const Runtime = struct {
         };
     }
 
-    fn indexOf(r: *const Runtime, obj: Obj) usize {
+    fn indexOf(r: *const Context, obj: Obj) usize {
         return obj.indexIn(r.objects.items).?;
     }
 
@@ -555,26 +577,38 @@ pub const Runtime = struct {
 
     /// The step `sheet.formulas`: sheet `s`'s cells taken and run
     /// (`Calc.syncSheet`); `values` bumped when any of them moved.
-    fn step(c: *gom.react.Ctx, part: *SheetObj) anyerror!void {
-        const r: *Runtime = @fieldParentPtr("rt", c.rt);
+    fn sheetStep(c: *gom.react.Ctx, part: *SheetObj) anyerror!void {
+        const r: *Context = @alignCast(@fieldParentPtr("react", c.cx));
         // Read what it depends on (declared; read for the record).
         _ = try c.get(c.self(), SheetObj, "edits");
         for (part.sources) |x| if (x.obj()) |o| {
             _ = try c.get(o, SheetObj, "values");
         };
         const s = r.indexOf(c.self());
-        r.ran += 1;
-        if (try r.calc.syncSheet(r.sheets, r.al, @intCast(s)))
+        r.ran.sheets += 1;
+        if (try r.calc.syncSheet(r.sheets, r.react.txns.al, @intCast(s)))
             try c.set(SheetObj, "values", part.values +% 1);
     }
 
     /// A sheet view's interest in sheet `si` (while it is shown).
-    pub fn subscribe(r: *Runtime, si: usize) ?Sub {
+    pub fn subscribe(r: *Context, si: usize) ?Sub {
         if (si >= r.objects.items.len) return null;
-        return r.rt.subscribe(r.objects.items[si], SheetObj, "values") catch null;
+        return r.react.subscribe(r.objects.items[si], SheetObj, "values") catch null;
     }
 
-    pub fn unsubscribe(r: *Runtime, sub: gom.react.Sub) void {
-        r.rt.unsubscribe(sub);
+    pub fn unsubscribe(r: *Context, sub: gom.react.Sub) void {
+        r.react.unsubscribe(sub);
+    }
+};
+
+/// The context as the model holds it: an address, nothing of what is
+/// there.
+pub const Held = opaque {
+    pub fn of(cx: *Context) *Held {
+        return @ptrCast(cx);
+    }
+
+    pub fn context(h: *Held) *Context {
+        return @ptrCast(@alignCast(h));
     }
 };

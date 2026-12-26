@@ -3960,8 +3960,8 @@ test "the Hole tool: each click on a panel a hole, those made in one go alike; o
     try r.key(.c, .none);
     try r.frames(2);
     const m = api.model();
-    const pi = try m.addShape(0, .none, .round_rect, .{ .x0 = 0, .y0 = 0, .x1 = 60, .y1 = 40 }, 0);
-    try m.setPanelPromoted(pi, true);
+    const pi = try api.act(.addShape, .{ 0, .none, .round_rect, .{ .x0 = 0, .y0 = 0, .x1 = 60, .y1 = 40 }, 0 });
+    try api.act(.setPanelPromoted, .{ pi, true });
     try r.frames(2);
     try r.run("tool.hole");
     for ([_][2]f64{ .{ 20, 10 }, .{ 40, 30 } }) |at| {

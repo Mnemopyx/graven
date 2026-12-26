@@ -494,16 +494,16 @@ const Watch = struct { serial: u64, si: usize, sub: layout.model.sheet_react_.Su
 var watching: [256]?Watch = @splat(null);
 
 fn watchSheet(v: u8, si: usize) void {
-    const rt = doc.state.model.sheet_react orelse return;
+    const cx = doc.state.model.sheetContext() orelse return;
     if (watching[v]) |w| {
-        // Runtimes told apart by their calc's serial (unique in a run).
-        if (w.serial == rt.calc.serial and w.si == si) return;
-        // A runtime made again took its subscriptions with it.
-        if (w.serial == rt.calc.serial) rt.unsubscribe(w.sub);
+        // Contexts told apart by their calc's serial (unique in a run).
+        if (w.serial == cx.calc.serial and w.si == si) return;
+        // A context made again took its subscriptions with it.
+        if (w.serial == cx.calc.serial) cx.unsubscribe(w.sub);
         watching[v] = null;
     }
-    const sub = rt.subscribe(si) orelse return;
-    watching[v] = .{ .serial = rt.calc.serial, .si = si, .sub = sub };
+    const sub = cx.subscribe(si) orelse return;
+    watching[v] = .{ .serial = cx.calc.serial, .si = si, .sub = sub };
 }
 
 pub fn sheetView(v: u8) void {

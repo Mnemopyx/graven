@@ -77,8 +77,8 @@ pub fn cellText(m: Sheets, pl: Place) []const u8 {
     return sh.gridCell(pl.r, pl.c);
 }
 
-/// Calcs made so far (`Calc.serial`).
-var made: u64 = 0;
+/// Calcs made so far, on any thread (`Calc.serial`).
+var made: std.atomic.Value(u64) = .init(0);
 
 /// The formulas of a document's sheets, their references cells through
 /// the sheets' grids (`book.zig`; Mnemopyx, 2026-12-12). A formula is kept
@@ -156,8 +156,7 @@ pub const Calc = struct {
     /// `ensureTracks`), in `a` (the model's arena).
     pub fn make(a: Allocator, m: Sheets) Allocator.Error!*Calc {
         const c = try a.create(Calc);
-        made += 1;
-        c.* = .{ .a = a, .books = try book.Books.make(a, m), .compiled = .{ .al = a }, .shape = shapeOf(m), .serial = made };
+        c.* = .{ .a = a, .books = try book.Books.make(a, m), .compiled = .{ .al = a }, .shape = shapeOf(m), .serial = made.fetchAdd(1, .monotonic) + 1 };
         c.books.spill = &c.spill_vals;
         for (m, 0..) |sh, si| {
             for (0..sh.gridCols()) |ci| {

@@ -1849,3 +1849,9 @@ Mended: the deck sample stopped Graven (a picture's 128-bit ID cut to 32 bits in
 gom4z 06062be notes raw pointers and functions `unsaved` without a tag (Mnemopyx, 2026-12-26); Graven moves to it at the next stable point.
 
 **STEP export from a copy of only what it needs** (Mnemopyx, 2026-12-26): a plan's files no longer take a copy of the document on the event thread, nor lay it out again. The job is handed the canvas's finished layout, which nothing changes, copies the prints' outlines, heights and colours out of it, lets it go and makes the 3MF and STEP files from those alone; the UI does not pause and edits do not wait. [jobs.md](jobs.md) has how and the times. Not in it: a plan's STEP leaves out a panel's rounded edges (`Fab.edges`), which its 3D view shows, as before.
+
+## The sheet engine is code; a document has a context (2026-12-26)
+
+Mnemopyx, 2026-12-26: the engine "is treated as code not data and therefore not within the sheets object model"; "Engine is code that operates on context." gom4z's reactive layer is in two parts (gom4z 3179f07): `React`, what fields, steps and effects there are, one set for the program, and `Context`, what is kept of one document's objects. `lib/layout/sheet_react.zig` defines the sheet, formula and slot steps once and runs them over a document's `Context`; the model holds that as an opaque pointer (`Model.sheet_context`), so none of the engine's structures are in the type table: 1,060 types, was 1,491. Documents on different threads work out their sheets at once (`formulas_test.zig`). Formula results stay on `Formula` and `Sheet`; files and what sheets do are unchanged.
+
+Mended with it: `castle-check` did not compile since row 1 became an ordinary row. The GUI tests' `api.act` does an action as the app does: an edit a test makes on the model itself is lost when undo replays.

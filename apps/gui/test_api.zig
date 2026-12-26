@@ -136,10 +136,15 @@ pub const testing_api = struct {
         _ = app.act(.makeSheet, .{ name, scope }) catch return false;
         return true;
     }
+    /// An action done as the app does it, so that undo knows it (an edit
+    /// made on `model()` itself is lost when undo replays the history).
+    pub fn act(comptime tag: layout.history.Tag, args: layout.history.Args(@tagName(tag))) layout.history.Error!layout.history.Result(@tagName(tag)) {
+        return app.act(tag, args);
+    }
     /// The sheets' formulas: how many are compiled to Wasm (Castle), and
     /// how many times one ran.
     pub fn formulasCompiled() struct { compiled: usize, ran: usize } {
-        const f = &doc.state.model.sheet_react.?.calc.compiled;
+        const f = &doc.state.model.sheetContext().?.calc.compiled;
         return .{ .compiled = f.count(), .ran = f.ran };
     }
     /// What sheet `i`'s formula in grid cell `row`, `col` shows.

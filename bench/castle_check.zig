@@ -198,9 +198,9 @@ const Doc = struct {
         const a = m.arena.allocator();
         const si = m.sheetIndex(in).?;
         const sf = m.sheetIndex(f).?;
-        for (typed, 0..) |t, i| try m.sheets.items[si].setDataCell(a, i, 0, t);
-        for (made, 0..) |t, i| try m.sheets.items[si].setDataCell(a, i, 1, t);
-        for (formulas, 0..) |t, i| try m.sheets.items[sf].setDataCell(a, i, 0, t);
+        for (typed, 0..) |t, i| try m.sheets.items[si].setGridCell(a, i + 1, 1, t);
+        for (made, 0..) |t, i| try m.sheets.items[si].setGridCell(a, i + 1, 2, t);
+        for (formulas, 0..) |t, i| try m.sheets.items[sf].setGridCell(a, i + 1, 1, t);
         return .{ .m = m, .in = si, .f = sf, .n = formulas.len };
     }
 
@@ -214,7 +214,7 @@ const Doc = struct {
     }
 
     fn set(d: Doc, row: usize, t: []const u8) !void {
-        try d.m.sheets.items[d.in].setDataCell(d.m.arena.allocator(), row, 0, t);
+        try d.m.sheets.items[d.in].setGridCell(d.m.arena.allocator(), row + 1, 1, t);
         try d.m.syncSheets();
     }
 };
@@ -319,7 +319,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         const d = try Doc.make(fs);
         defer d.free();
         try d.m.syncSheets();
-        const r = &d.m.sheet_react.?.calc.compiled;
+        const r = &d.m.sheetContext().?.calc.compiled;
         var t: Tally = .{};
         try compare(d, &t);
         for ([_][]const u8{ "0", "4", "hello", "-2.5", "" }, 0..) |v, i| {
@@ -340,9 +340,9 @@ pub fn main(init: std.process.Init.Minimal) !void {
         const long = d.m.sheetIndex(try d.m.addWorksheet("Long", 2, 6000)).?;
         const text = try al.alloc(u8, 300);
         @memset(text, 'x');
-        for (0..6000) |i| try d.m.sheets.items[long].setDataCell(al, i, 0, if (i % 7 == 6) text else try std.fmt.allocPrint(al, "{d}.5", .{i}));
+        for (0..6000) |i| try d.m.sheets.items[long].setGridCell(al, i + 1, 1, if (i % 7 == 6) text else try std.fmt.allocPrint(al, "{d}.5", .{i}));
         // Named again now that there is one.
-        for (0..d.n) |i| try d.m.sheets.items[d.f].setDataCell(al, i, 0, try al.dupe(u8, d.formula(i).source));
+        for (0..d.n) |i| try d.m.sheets.items[d.f].setGridCell(al, i + 1, 1, try al.dupe(u8, d.formula(i).source));
         try d.m.syncSheets();
         var t: Tally = .{};
         try compare(d, &t);
@@ -355,7 +355,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         defer d.free();
         for (0..100) |i| {
             const s = try std.fmt.allocPrint(d.m.arena.allocator(), "=In.B5 * {d} + 0.125", .{i});
-            try d.m.sheets.items[d.f].setDataCell(d.m.arena.allocator(), 0, 0, s);
+            try d.m.sheets.items[d.f].setGridCell(d.m.arena.allocator(), 1, 1, s);
             try d.m.syncSheets();
             const want = 2 * @as(f64, @floatFromInt(i)) + 0.125;
             if (d.formula(0).value.?.number().? != want) failed = true;

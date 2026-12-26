@@ -97,3 +97,37 @@ fn is(value: ?values.Value, want: []const u8) bool {
         },
     };
 }
+
+test "documents on several threads work out their sheets at once, arrays spilling past the grid among them" {
+    const Work = struct {
+        fn run(n: usize, ok: *bool) void {
+            ok.* = if (go(n)) |_| true else |_| false;
+        }
+        fn go(n: usize) !void {
+            for (0..6) |round| {
+                var m: Model = .init(std.heap.page_allocator);
+                defer m.deinit();
+                _ = try m.startCanvas(.mm);
+                const in = try m.addWorksheet("In", 4, 3);
+                const out = try m.addWorksheet("Out", 2, 2);
+                var b: [16]u8 = undefined;
+                for (0..3) |i| try m.setSheetCell(in, i, 0, try std.fmt.bufPrint(&b, "{d}", .{n * 100 + round + i}));
+                // One row and one column are past Out's grid.
+                try m.setSheetCell(out, 1, 1, "=In.A1:A3 * 2");
+                try m.setSheetCell(out, 0, 0, "=SUM(In.A1:A3)");
+                const first: f64 = @floatFromInt(n * 100 + round);
+                try std.testing.expectEqual(@as(?f64, 3 * first + 3), m.sheetValue(out, 0, 0));
+                const so = m.sheetIndex(out).?;
+                const got = m.sheetCalc().?.spilledAt(.{ .s = @intCast(so), .r = 3, .c = 1 }) orelse return error.NotSpilled;
+                try std.testing.expectEqual(@as(?f64, 2 * (first + 2)), got.number());
+                try m.setSheetCell(in, 0, 0, "1");
+                try std.testing.expectEqual(@as(?f64, 2 * first + 4), m.sheetValue(out, 0, 0));
+            }
+        }
+    };
+    var ok: [4]bool = @splat(false);
+    var ts: [4]std.Thread = undefined;
+    for (&ts, &ok, 1..) |*t, *o, n| t.* = try std.Thread.spawn(.{}, Work.run, .{ n, o });
+    for (ts) |t| t.join();
+    for (ok) |o| try std.testing.expect(o);
+}
