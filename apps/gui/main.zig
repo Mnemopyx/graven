@@ -56,7 +56,8 @@ const contrast_review = @import("contrast_review.zig");
 const construction_style = @import("canvas/construction.zig");
 const spark = @import("cursor.zig");
 const layouts = @import("layouts.zig");
-const docviews = @import("views.zig");
+const docviews = @import("graven_ui").views;
+const tabs = @import("tabs.zig");
 const section3d = @import("section3d.zig");
 const ao3d = @import("ao.zig");
 const keymap = @import("keymap.zig");
@@ -2002,6 +2003,7 @@ fn deinit(_: *dvui.Window) void {
     sketch_run.deinit();
     canvas_run.deinit();
     sheet_view.run.deinit();
+    tabs.deinit();
     manufacture_view.deinitJobs();
     // (What is being saved or exported is finished.)
     files.deinit();
@@ -4899,11 +4901,11 @@ pub fn runAction(inv: keymap.Invocation) bool {
             switch (inv.action) {
                 kact("views.tab-next") => {
                     const to = vl.tabAlong(vl.active, if (inv.arg < 0) -1 else 1);
-                    if (to != vl.active) activateView(to);
+                    if (to != vl.active) tabs.choose(to);
                 },
                 kact("views.move-tab") => {
-                    // After the views are drawn: they are being drawn now.
-                    tab_move_key = inv.arg == 1;
+                    const v = vl.active;
+                    if (vl.nextWindow(v, inv.arg == 1)) |to| tabs.do(.{ .place = .{ .view = v, .to = to } });
                 },
                 kact("views.split-across") => splitView(.across),
                 kact("views.split-down") => splitView(.down),
@@ -4916,7 +4918,7 @@ pub fn runAction(inv: keymap.Invocation) bool {
                         k = if (inv.arg == 1) (k + docviews.max_views - 1) % docviews.max_views else (k + 1) % docviews.max_views;
                         if (vl.open[k]) break;
                     }
-                    if (k != vl.active) activateView(@intCast(k));
+                    if (k != vl.active) tabs.choose(@intCast(k));
                 },
             }
         },
@@ -5148,7 +5150,7 @@ pub fn runAction(inv: keymap.Invocation) bool {
 fn undo() void {
     // Undo and redo do not reveal (the selection is not in the history).
     no_step_reveal = true;
-    if (sketch_run.undone() or canvas_run.undone() or sheet_view.run.letGo()) return;
+    if (sketch_run.undone() or canvas_run.undone() or sheet_view.run.letGo() or tabs.letGo()) return;
     const done = doc.hist.undo(&doc.state.model) catch {
         tell("Undo failed. ");
         return;
@@ -5809,7 +5811,7 @@ pub fn showExtension(index: usize) void {
     var buf: [docviews.max_views]u8 = undefined;
     const target: u32 = @intCast(index);
     for (vl.viewsOf(.extension, target, &buf)) |v| {
-        vl.select(v);
+        tabs.choose(v);
         return;
     }
     const leaf = vl.leafOf(vl.active) orelse return;
@@ -5817,7 +5819,7 @@ pub fn showExtension(index: usize) void {
         tell("No more viewports fit. ");
         return;
     };
-    vl.select(nv);
+    tabs.choose(nv);
 }
 
 /// A new generated object from extension `index`'s first operation, its
@@ -5850,7 +5852,7 @@ fn placeGenerated(index: usize) void {
     doc.state.context = .{ .generated = id };
     // The part's canvas brought forward, where it now stands.
     for (0..docviews.max_views) |k| if (vl.open[k] and vl.views[k].kind == .canvas and !vl.views[k].solid and viewSpace(@intCast(k)) == ci) {
-        vl.select(@intCast(k));
+        tabs.choose(@intCast(k));
         break;
     };
     redraw.ask();
@@ -7673,9 +7675,6 @@ const ViewSlot = struct {
 /// Each canvas view's state while the canvas's state is another's.
 pub var view_slots: [docviews.max_views]ViewSlot = @splat(.{});
 
-/// A press in an inactive view, taken at the end of the frame.
-pub var view_to_activate: ?u8 = null;
-
 pub fn activeKind() docviews.Kind {
     return vl.views[vl.active].kind;
 }
@@ -7748,7 +7747,7 @@ pub fn resetViews() void {
     }
     vl = docviews.Layout.init(.{});
     doc.canvas_owner = 0;
-    view_to_activate = null;
+    tabs.drop();
     view_preview = @splat(false);
 }
 
@@ -8044,23 +8043,12 @@ fn viewArea(max_w: f32) void {
     const side = sideInsets();
     var box = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .margin = .{ .x = side.left, .w = side.right } });
     defer box.deinit();
-    tab_hit_n = 0;
-    leaf_drawn = @splat(false);
+    tabs.begin();
+    defer tabs.end();
     if (vl.isEmpty()) return emptyViews();
     if (vl.maximized != docviews.none) {
         if (vl.leafOf(vl.maximized)) |leaf| viewLeaf(leaf, vl.maximized);
     } else viewNode(vl.root);
-    tabDrag();
-    if (tab_move_key) |back| {
-        tab_move_key = null;
-        const v = vl.active;
-        if (vl.moveToNextWindow(v, back)) movedView(v);
-        redraw.ask();
-    }
-    if (view_to_activate) |v| {
-        view_to_activate = null;
-        if (v < docviews.max_views and vl.open[v]) activateView(v);
-    }
 }
 
 /// The central region with every view closed (the owner, 2026-12-05:
@@ -8077,184 +8065,8 @@ fn emptyViews() void {
     dvui.labelNoFmt(@src(), "Choose something in the Browser to show it here.", .{}, .{ .color_text = .{ .color = colors.chrome_muted }, .gravity_x = 0.5, .margin = .{ .y = 10 } });
 }
 
-/// A tab as drawn this frame: its view, its window (a leaf), where.
-const TabHit = struct { view: u8, leaf: u8, r: dvui.Rect.Physical };
-var tab_hits: [docviews.max_views]TabHit = undefined;
-var tab_hit_n: usize = 0;
-/// Each window drawn this frame: its tab strip and its body.
-var leaf_drawn: [docviews.max_nodes]bool = @splat(false);
-var leaf_strip: [docviews.max_nodes]dvui.Rect.Physical = @splat(.{});
-var leaf_body: [docviews.max_nodes]dvui.Rect.Physical = @splat(.{});
-
-fn tabHit(v: u8, leaf: u8, r: dvui.Rect.Physical) void {
-    if (tab_hit_n == tab_hits.len) return;
-    tab_hits[tab_hit_n] = .{ .view = v, .leaf = leaf, .r = r };
-    tab_hit_n += 1;
-}
-
-/// A tab pressed, and once it has moved far enough, dragged: its view,
-/// where the press was, where the pointer is.
-var tab_drag: struct { view: u8 = docviews.none, start: dvui.Point.Physical = .{}, at: dvui.Point.Physical = .{}, moving: bool = false } = .{};
-
-/// Where a dragged tab would go: among a window's tabs (before `before`,
-/// or last), or to one side of a window, splitting it.
-const TabDrop = union(enum) {
-    tabs: struct { leaf: u8, before: u8 },
-    side: struct { leaf: u8, dir: docviews.Dir, first: bool },
-
-    fn leafOf(d: TabDrop) u8 {
-        return switch (d) {
-            inline else => |x| x.leaf,
-        };
-    }
-};
-
-/// The drop for a tab let go at `p`: over a strip, among its tabs; over
-/// a window's body, its outer quarter by the nearest edge a split, its
-/// middle among its tabs. Null outside every window, and where nothing
-/// would change.
-fn tabDropAt(p: dvui.Point.Physical, v: u8) ?TabDrop {
-    const src = vl.leafOf(v) orelse return null;
-    for (0..docviews.max_nodes) |k| {
-        if (!leaf_drawn[k]) continue;
-        const leaf: u8 = @intCast(k);
-        if (leaf_strip[k].contains(p)) {
-            var before: u8 = docviews.none;
-            for (tab_hits[0..tab_hit_n]) |h| if (h.leaf == leaf and h.r.contains(p)) {
-                before = h.view;
-            };
-            if (before == v) return null;
-            return .{ .tabs = .{ .leaf = leaf, .before = before } };
-        }
-        const b = leaf_body[k];
-        if (!b.contains(p) or b.w <= 0 or b.h <= 0) continue;
-        const fx = (p.x - b.x) / b.w;
-        const fy = (p.y - b.y) / b.h;
-        const edge = @min(@min(fx, 1 - fx), @min(fy, 1 - fy));
-        if (edge < 0.25 and !(leaf == src and vl.nodes[leaf].tab_count == 1)) {
-            if (edge == fx) return .{ .side = .{ .leaf = leaf, .dir = .across, .first = true } };
-            if (edge == 1 - fx) return .{ .side = .{ .leaf = leaf, .dir = .across, .first = false } };
-            if (edge == fy) return .{ .side = .{ .leaf = leaf, .dir = .down, .first = true } };
-            return .{ .side = .{ .leaf = leaf, .dir = .down, .first = false } };
-        }
-        if (leaf == src) return null;
-        return .{ .tabs = .{ .leaf = leaf, .before = docviews.none } };
-    }
-    return null;
-}
-
-/// Where a drop would land, to show it: a window's body, or its half.
-fn tabDropRect(d: TabDrop) dvui.Rect.Physical {
-    const k = d.leafOf();
-    const b = leaf_body[k];
-    return switch (d) {
-        .tabs => |t| blk: {
-            // Over the strip: a bar where the tab goes.
-            const s = dvui.windowNaturalScale();
-            const st = leaf_strip[k];
-            if (t.before != docviews.none) for (tab_hits[0..tab_hit_n]) |h| if (h.view == t.before) break :blk .{ .x = h.r.x - 2 * s, .y = st.y, .w = 3 * s, .h = st.h };
-            if (leaf_strip[k].contains(tab_drag.at)) {
-                var right = st.x;
-                for (tab_hits[0..tab_hit_n]) |h| if (h.leaf == k) {
-                    right = @max(right, h.r.x + h.r.w);
-                };
-                break :blk .{ .x = right + 2 * s, .y = st.y, .w = 3 * s, .h = st.h };
-            }
-            break :blk b;
-        },
-        .side => |sd| if (sd.dir == .across)
-            .{ .x = if (sd.first) b.x else b.x + b.w / 2, .y = b.y, .w = b.w / 2, .h = b.h }
-        else
-            .{ .x = b.x, .y = if (sd.first) b.y else b.y + b.h / 2, .w = b.w, .h = b.h / 2 },
-    };
-}
-
-/// Moves view `v` as drop `d` says, and makes it active.
-fn dropTab(v: u8, d: TabDrop) void {
-    const at = vl.currentOf(d.leafOf());
-    const moved = switch (d) {
-        .tabs => |t| vl.moveTab(v, at, t.before),
-        .side => |sd| vl.moveToSplit(v, at, sd.dir, sd.first),
-    };
-    if (moved) movedView(v);
-}
-
-/// After view `v` has moved to another window: kept (no longer a
-/// preview), active, and the keys its (the canvas's widget is made anew
-/// there, so focused when next drawn).
-fn movedView(v: u8) void {
-    view_preview[v] = false;
-    activateView(v);
-    if (vl.views[v].kind == .canvas) canvas_focus_next = true else dvui.focusWidget(null, null, null);
-}
-
 /// The canvas takes the keys when next drawn.
 pub var canvas_focus_next = false;
-/// The active view's tab to go to the next window (false) or the one
-/// before (true), once the views are drawn (Shift+] and Shift+[).
-var tab_move_key: ?bool = null;
-
-/// A tab dragged: pressed on its label and moved, to another window's
-/// tabs, or to a window's side to split it there (Escape: left where it
-/// was). Drawn over the views: where it would go, and the tab's name by
-/// the pointer.
-fn tabDrag() void {
-    const s = dvui.windowNaturalScale();
-    for (dvui.events()) |*e| switch (e.evt) {
-        .mouse => |m| switch (m.action) {
-            .press => if (m.button.pointer()) {
-                tab_drag = .{};
-                for (tab_hits[0..tab_hit_n]) |h| if (h.r.contains(m.p)) {
-                    tab_drag = .{ .view = h.view, .start = m.p, .at = m.p };
-                };
-            },
-            .motion => if (tab_drag.view != docviews.none) {
-                tab_drag.at = m.p;
-                if (!tab_drag.moving and @abs(m.p.x - tab_drag.start.x) + @abs(m.p.y - tab_drag.start.y) > 6 * s) tab_drag.moving = true;
-            },
-            .release => if (m.button.pointer() and tab_drag.view != docviews.none) {
-                const v = tab_drag.view;
-                const was_moving = tab_drag.moving;
-                tab_drag = .{};
-                if (was_moving and v < docviews.max_views and vl.open[v]) {
-                    if (tabDropAt(m.p, v)) |d| dropTab(v, d);
-                    e.handle(@src(), dvui.currentWindow().data());
-                }
-            },
-            else => {},
-        },
-        .key => |ke| if (tab_drag.moving and ke.code == .escape and ke.action == .down) {
-            tab_drag = .{};
-            e.handle(@src(), dvui.currentWindow().data());
-        },
-        else => {},
-    };
-    if (!tab_drag.moving) return;
-    const v = tab_drag.view;
-    if (v >= docviews.max_views or !vl.open[v]) {
-        tab_drag = .{};
-        return;
-    }
-    dvui.cursorSet(.hand);
-    const prev_clip = dvui.clipGet();
-    dvui.clipSet(dvui.windowRectPixels());
-    defer dvui.clipSet(prev_clip);
-    if (tabDropAt(tab_drag.at, v)) |d| {
-        const r = tabDropRect(d);
-        r.fill(.all(3 * s), .{ .color = .{ .color = colors.select.opacity(0.18) } });
-        r.stroke(.all(3 * s), .{ .thickness = 1.5 * s, .color = .{ .color = colors.select.opacity(0.8) } });
-    }
-    // The tab's name by the pointer.
-    var lb: [96]u8 = undefined;
-    const label = viewLabel(&lb, v);
-    const font = dvui.Font.theme(.body).larger(-2);
-    const size = font.textSize(label);
-    const box: dvui.Rect.Physical = .{ .x = tab_drag.at.x + 12 * s, .y = tab_drag.at.y + 8 * s, .w = (size.w + 12) * s, .h = (size.h + 6) * s };
-    box.fill(.all(4 * s), .{ .color = .{ .color = colors.titlebar.opacity(0.95) } });
-    box.stroke(.all(4 * s), .{ .thickness = s, .color = .{ .color = colors.edge.opacity(0.6) } });
-    dvui.renderText(.{ .font = font, .text = label, .rs = .{ .r = box, .s = s }, .p = .{ .x = box.x + 6 * s, .y = box.y + 3 * s }, .color = dvui.themeGet().color(.window, .text) }) catch {};
-    redraw.ask();
-}
 
 fn viewNode(n: u8) void {
     const node = vl.nodes[n];
@@ -8461,8 +8273,8 @@ fn viewLeaf(leaf: u8, shown: u8) void {
         var strip = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .min_size_content = .{ .h = tab_strip_h - 1 }, .max_size_content = .{ .w = dvui.max_float_safe, .h = tab_strip_h - 1 }, .background = true, .color_fill = .{ .color = colors.titlebar }, .border = .{ .h = 1 }, .color_border = .{ .color = colors.hairline } });
         defer strip.deinit();
         const n = vl.nodes[leaf];
-        leaf_strip[leaf] = strip.data().borderRectScale().r;
-        leaf_drawn[leaf] = true;
+        tabs.strip[leaf] = strip.data().borderRectScale().r;
+        tabs.shown[leaf] = true;
         const at_left = strip.data().rect.x <= 0.5 and @abs(strip.data().borderRectScale().r.x / dvui.windowNaturalScale() - region_rect.x) < 1;
         const tab_font = dvui.Font.theme(.body).larger(-1);
         // The window's tabs in their own order (Mnemopyx, 2026-12-15: the
@@ -8497,7 +8309,7 @@ fn viewLeaf(leaf: u8, shown: u8) void {
                         .color_fill = .{ .color = if (is_active) colors.accent_tint else colors.surface },
                     });
                     defer tab.deinit();
-                    tabHit(shown, leaf, tab.data().borderRectScale().r);
+                    tabs.drawn(shown, leaf, tab.data().borderRectScale().r);
                     // × at the left, small, balancing the ▾ at the right (the
                     // owner, 2026-12-05).
                     if (vl.open[shown]) tabClose(shown, leaf, false);
@@ -8513,7 +8325,7 @@ fn viewLeaf(leaf: u8, shown: u8) void {
                             if (view_preview[shown]) view_preview[shown] = false else vl.toggleMaximize(shown);
                             tab_click = .{};
                         } else tab_click = .{ .view = shown, .ms = now };
-                        if (shown != vl.active) view_to_activate = shown else vl.select(shown);
+                        tabs.choose(shown);
                     }
                     stripIcon(@src(), .caret_down, "views.add", @as(i32, shown) + 1, leaf, &tab_add_from[leaf]);
                     if (vl.open[shown]) tabUnderline(tab.data().borderRectScale().r, strip.data().borderRectScale().r, is_active);
@@ -8527,11 +8339,11 @@ fn viewLeaf(leaf: u8, shown: u8) void {
             const f = if (view_preview[v]) tab_font.withStyle(.italic) else tab_font;
             var other = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = k, .gravity_y = 0.5, .margin = .{ .x = if (at_left and k == 0) 0 else 4 }, .padding = .{ .x = 4, .w = 8 } });
             defer other.deinit();
-            tabHit(v, leaf, other.data().borderRectScale().r);
+            tabs.drawn(v, leaf, other.data().borderRectScale().r);
             tabClose(v, leaf, true);
             tabIcon(v, leaf, true);
             if (dvui.labelClick(@src(), "{s}", .{label}, .{}, .{ .font = f, .id_extra = k, .gravity_y = 0.5, .margin = .all(0), .padding = .{ .x = 2, .w = 2, .y = 1, .h = 3 }, .color_text = .{ .color = colors.chrome_muted } })) {
-                if (v != vl.active) view_to_activate = v else vl.select(v);
+                tabs.choose(v);
             }
         }
         _ = dvui.spacer(@src(), .{ .expand = .horizontal });
@@ -8540,8 +8352,8 @@ fn viewLeaf(leaf: u8, shown: u8) void {
     if (tab_add_leaf == leaf) tabAddPopup(leaf);
     {
         const whole = col.data().borderRectScale().r;
-        const top = leaf_strip[leaf].y + leaf_strip[leaf].h;
-        leaf_body[leaf] = .{ .x = whole.x, .y = top, .w = whole.w, .h = @max(0, whole.y + whole.h - top) };
+        const top = tabs.strip[leaf].y + tabs.strip[leaf].h;
+        tabs.body[leaf] = .{ .x = whole.x, .y = top, .w = whole.w, .h = @max(0, whole.y + whole.h - top) };
     }
     if (!vl.open[shown]) return;
     switch (vl.views[shown].kind) {
@@ -8720,10 +8532,10 @@ fn tabAddPopup(leaf: u8) void {
     // This window's tabs: shown by a click, taken off by ×.
     var first_tab: ?u8 = null;
     {
-        const tabs = vl.nodes[leaf].tabList();
+        const here = vl.nodes[leaf].tabList();
         const cur = vl.currentOf(leaf);
         var any = false;
-        for (tabs, 0..) |t, k| {
+        for (here, 0..) |t, k| {
             var lb: [96]u8 = undefined;
             const name = viewLabel(&lb, t);
             if (!filterMatches(name, filter)) continue;
@@ -8746,7 +8558,7 @@ fn tabAddPopup(leaf: u8) void {
             if (bw.clicked()) pushButtonEvent(tag, t);
             bw.drawFocus();
             bw.deinit();
-            if (tabs.len > 1 or vl.views[t].kind != .canvas) keyIcon(@src(), "remove-from-tabs", dvui.entypo.cross, @as(i32, t) + 1, .{ .min_size_content = .{ .w = 9, .h = 9 }, .padding = .all(3), .gravity_y = 0.5, .background = false, .border = .all(0), .id_extra = k, .tag = uniqueTag("views.close") });
+            if (here.len > 1 or vl.views[t].kind != .canvas) keyIcon(@src(), "remove-from-tabs", dvui.entypo.cross, @as(i32, t) + 1, .{ .min_size_content = .{ .w = 9, .h = 9 }, .padding = .all(3), .gravity_y = 0.5, .background = false, .border = .all(0), .id_extra = k, .tag = uniqueTag("views.close") });
         }
         if (any) _ = dvui.separator(@src(), .{ .expand = .horizontal, .margin = .{ .y = 4, .h = 2 }, .id_extra = 2001 });
     }
@@ -10989,7 +10801,7 @@ const handlers_shell = [_]ButtonHandler{
             tab_add_leaf = null;
             if (arg < 0 or arg >= docviews.max_views) return;
             const v: u8 = @intCast(arg);
-            if (vl.open[v]) activateView(v);
+            tabs.choose(v);
         }
     }.f),
     handler("views.page-prev", struct {

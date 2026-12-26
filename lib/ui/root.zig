@@ -5,7 +5,8 @@
 //!
 //! First: tracks of tiles (`track.zig`), the ribbon read from a layout
 //! file, and the live sequence a view's configuration is made in place
-//! (`live.zig`).
+//! (`live.zig`). And the views of a document: its window's splits and
+//! tabs, and what is done to them (`views.zig`).
 
 pub const track = @import("track.zig");
 pub const Layout = track.Layout;
@@ -13,8 +14,10 @@ pub const Tile = track.Tile;
 pub const Track = track.Track;
 pub const live = @import("live.zig");
 pub const Live = live.Live;
+pub const views = @import("views.zig");
 
 test {
     _ = track;
     _ = live;
+    _ = views;
 }

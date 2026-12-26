@@ -211,7 +211,7 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("lib/tools/root.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{ .{ .name = "graven_layout", .module = layout }, .{ .name = "graven_jobs", .module = jobs } },
+        .imports = &.{ .{ .name = "graven_layout", .module = layout }, .{ .name = "graven_jobs", .module = jobs }, .{ .name = "graven_ui", .module = ui_mod } },
     });
 
     // The file formats Graven reads or writes itself (lib/format, one
@@ -628,12 +628,9 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     }) })).step);
-    // The views: splits, tabs, maximizing.
-    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
-        .root_source_file = b.path("apps/gui/views.zig"),
-        .target = target,
-        .optimize = optimize,
-    }) })).step);
+    // The interface's own models: the ribbon's tracks; the views' splits
+    // and tabs.
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = ui_mod })).step);
     // The GUI's text sample.
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("apps/gui/text_sample.zig"),

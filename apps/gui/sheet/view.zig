@@ -7,7 +7,7 @@ const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const refId = layout.model.refId;
 const ghost_pane = @import("../ghost.zig");
-const docviews = @import("../views.zig");
+const docviews = @import("graven_ui").views;
 const keymap = @import("../keymap.zig");
 const menus = @import("../menus.zig");
 const ui_labels = @import("../labels.zig");
@@ -18,6 +18,7 @@ const geom = layout.geom;
 const TileId = layout.TileId;
 const Parent = layout.model.Parent;
 const app = @import("../main.zig");
+const tabs = @import("../tabs.zig");
 const style_props = @import("../style_props.zig");
 const ribbon_pane = @import("../ribbon_pane.zig");
 const browser_pane = @import("../browser_pane.zig");
@@ -543,7 +544,7 @@ pub fn sheetView(v: u8) void {
     // A press activates it.
     if (!active) for (dvui.events()) |*e| {
         if (!dvui.eventMatchSimple(e, outer.data())) continue;
-        if (e.evt == .mouse and e.evt.mouse.action == .press) app.view_to_activate = v;
+        if (e.evt == .mouse and e.evt.mouse.action == .press) tabs.choose(v);
     };
     const m = &doc.state.model;
     watchSheet(v, si);
@@ -800,7 +801,7 @@ pub fn sheetView(v: u8) void {
                 // The context menu, on the cell, row or column pressed
                 // (chosen first unless it is in the block chosen).
                 e.handle(@src(), grid.data());
-                app.view_to_activate = v;
+                tabs.choose(v);
                 edit.commitDraft();
                 const r = @min(geo.rowAt(@max(0, py)), select.sheet_max_rows - 1);
                 const c = @min(geo.colAt(@max(0, px)), select.sheet_max_cols - 1);
@@ -824,7 +825,7 @@ pub fn sheetView(v: u8) void {
                 dvui.captureMouse(grid.data(), e.num);
             } else if (me.button.pointer()) {
                 e.handle(@src(), grid.data());
-                app.view_to_activate = v;
+                tabs.choose(v);
                 dvui.focusWidget(grid.data().id, null, e.num);
                 // The keyboard taken again next frame too (a press may
                 // leave it elsewhere).

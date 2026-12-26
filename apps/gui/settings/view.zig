@@ -18,8 +18,9 @@ const std = @import("std");
 const dvui = @import("dvui");
 const redraw = @import("../redraw.zig");
 const app = @import("../main.zig");
+const tabs = @import("../tabs.zig");
 const prompts = @import("../prompts.zig");
-const docviews = @import("../views.zig");
+const docviews = @import("graven_ui").views;
 const doc = @import("../doc.zig");
 const icons = @import("../icons.zig");
 const iconfile = @import("../iconfile.zig");
@@ -90,7 +91,7 @@ pub fn show(section: ?Section, another: bool) void {
     if (!another) for (0..docviews.max_views) |k| {
         if (app.vl.open[k] and app.vl.views[k].kind == .settings) {
             if (section) |s| app.vl.views[k].target = @backingInt(s);
-            app.vl.select(@intCast(k));
+            tabs.choose(@intCast(k));
             redraw.ask();
             return;
         }
@@ -109,7 +110,7 @@ pub fn show(section: ?Section, another: bool) void {
         app.tell("No more viewports fit. ");
         return;
     };
-    app.vl.select(nv);
+    tabs.choose(nv);
     redraw.ask();
 }
 

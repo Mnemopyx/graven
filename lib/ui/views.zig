@@ -86,6 +86,27 @@ pub const Fold = struct {
     branch_at: u64 = 0,
 };
 
+/// Where a tab goes: among those of the window showing view `of`, before
+/// tab `before` (last: `none`); or alone in one half of that window.
+pub const Place = union(enum) {
+    tabs: struct { of: u8, before: u8 = none },
+    side: struct { of: u8, dir: Dir, first: bool },
+
+    pub fn view(p: Place) u8 {
+        return switch (p) {
+            inline else => |x| x.of,
+        };
+    }
+};
+
+/// What is done to the tabs there are. No undo step, and no change to the
+/// document: it is of where one looks.
+pub const Action = union(enum) {
+    /// The tab shown in its window, its view the active one.
+    choose: u8,
+    place: struct { view: u8, to: Place },
+};
+
 pub const Layout = struct {
     views: [max_views]View = @splat(.{}),
     open: [max_views]bool = @splat(false),
@@ -181,6 +202,28 @@ pub const Layout = struct {
             return @intCast(i);
         };
         return null;
+    }
+
+    /// Does `a`. False when nothing changes.
+    pub fn do(l: *Layout, a: Action) bool {
+        const was = l.mark();
+        switch (a) {
+            .choose => |v| if (v < max_views and l.open[v]) l.select(v),
+            .place => |p| _ = switch (p.to) {
+                .tabs => |t| l.moveTab(p.view, t.of, t.before),
+                .side => |s| l.moveToSplit(p.view, s.of, s.dir, s.first),
+            },
+        }
+        return l.mark() != was;
+    }
+
+    /// The same as long as the windows, their tabs and which are shown are
+    /// (not their sizes, nor where a view looks).
+    pub fn mark(l: *const Layout) u64 {
+        var h = std.hash.Wyhash.init(0);
+        for (&l.nodes) |*n| std.hash.autoHash(&h, .{ n.used, n.parent, n.split, n.dir, n.first, n.second, n.tabs, n.tab_count, n.current });
+        std.hash.autoHash(&h, .{ l.open, l.root, l.active, l.maximized });
+        return h.final();
     }
 
     /// Makes view `v` its leaf's current one, and the active view.
@@ -374,16 +417,16 @@ pub const Layout = struct {
         return tl[@intCast(@mod(k + by, len))];
     }
 
-    /// Moves view `v` to the window after its own (`back`: before), last
-    /// among its tabs. With one window, it is split: `v` beside the rest.
-    pub fn moveToNextWindow(l: *Layout, v: u8, back: bool) bool {
-        const src = l.leafOf(v) orelse return false;
+    /// The window after view `v`'s own (`back`: before), last among its
+    /// tabs. With one window, a half of it: `v` beside the rest.
+    pub fn nextWindow(l: *const Layout, v: u8, back: bool) ?Place {
+        const src = l.leafOf(v) orelse return null;
         var buf: [max_nodes]u8 = undefined;
         const ls = l.leaves(&buf);
-        if (ls.len < 2) return l.moveToSplit(v, v, .across, back);
+        if (ls.len < 2) return .{ .side = .{ .of = v, .dir = .across, .first = back } };
         const k = std.mem.indexOfScalar(u8, ls, src).?;
         const to = ls[if (back) (k + ls.len - 1) % ls.len else (k + 1) % ls.len];
-        return l.moveTab(v, l.currentOf(to), none);
+        return .{ .tabs = .{ .of = l.currentOf(to) } };
     }
 
     /// The split holding view `v`'s window, if it is in one.
@@ -600,13 +643,13 @@ test "tabs by key: along their window, and to the next window" {
     try testing.expectEqual(0, l.tabAlong(b, 1));
     try testing.expectEqual(0, l.tabAlong(b, -1));
     // One window: b split off beside it.
-    try testing.expect(l.moveToNextWindow(b, false));
+    try testing.expect(l.do(.{ .place = .{ .view = b, .to = l.nextWindow(b, false).? } }));
     try testing.expect(l.valid());
     var buf: [max_nodes]u8 = undefined;
     try testing.expectEqual(2, l.leaves(&buf).len);
     try testing.expectEqual(l.leafOf(b).?, l.leaves(&buf)[1]);
     // Back again: its window goes.
-    try testing.expect(l.moveToNextWindow(b, true));
+    try testing.expect(l.do(.{ .place = .{ .view = b, .to = l.nextWindow(b, true).? } }));
     try testing.expect(l.valid());
     try testing.expectEqual(1, l.leaves(&buf).len);
 }

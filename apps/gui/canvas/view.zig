@@ -35,7 +35,7 @@ const chrome = @import("../chrome.zig");
 const construction_style = @import("construction.zig");
 const spark = @import("../cursor.zig");
 const layouts = @import("../layouts.zig");
-const docviews = @import("../views.zig");
+const docviews = @import("graven_ui").views;
 const section3d = @import("../section3d.zig");
 const ao3d = @import("../ao.zig");
 const keymap = @import("../keymap.zig");
@@ -123,6 +123,7 @@ const canvas_snap = @import("snap.zig");
 const canvas_events = @import("events.zig");
 const canvas_arrays = @import("arrays.zig");
 const app = @import("../main.zig");
+const tabs = @import("../tabs.zig");
 const canvas_colours = @import("colours.zig");
 const signals = @import("../signals.zig");
 const sketch_colours = @import("../sketch/colours.zig");
@@ -228,7 +229,7 @@ fn canvas(active: bool, view: u8) void {
         if (!dvui.eventMatchSimple(e, box.data())) continue;
         if (e.evt == .mouse and e.evt.mouse.action == .press) {
             e.handle(@src(), box.data());
-            app.view_to_activate = view;
+            tabs.choose(view);
         }
     }
     if (flow_view.galleyShown()) {

@@ -3964,6 +3964,64 @@ fn letGo(r: *Run) !void {
     try r.frames(2);
 }
 
+test "tabs: dragged by the tool kit to a half of a window and back, nothing moved before it is let go; escape and undo leave it" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try openExample(&r, "PC keyboard");
+    api.closeOtherTabs();
+    try r.frames(2);
+    api.openSheetFromBrowser(0);
+    try r.frames(2);
+    const sheet = api.activeIndex();
+    const steps = api.history().stepCount();
+    const off = struct {
+        fn f(v: u8) dvui.Point.Physical {
+            const b = api.tabRect(v).?;
+            return .{ .x = b.x + b.w * 0.6, .y = b.y + b.h / 2 };
+        }
+    }.f;
+    const body = api.viewBody(sheet).?;
+    const right: dvui.Point.Physical = .{ .x = body.x + body.w * 0.95, .y = body.y + body.h / 2 };
+    // Held over the right edge: two windows only once let go.
+    try grab(&r, off(sheet), right);
+    try std.testing.expectEqual(1, api.windowCount());
+    try r.key(.escape, .none);
+    try letGo(&r);
+    try std.testing.expectEqual(1, api.windowCount());
+    try grab(&r, off(sheet), right);
+    try r.run("edit.undo");
+    try letGo(&r);
+    try std.testing.expectEqual(1, api.windowCount());
+    try std.testing.expectEqual(steps, api.history().stepCount());
+    try r.drag(off(sheet), right);
+    try std.testing.expectEqual(2, api.windowCount());
+    try std.testing.expectEqual(sheet, api.activeIndex());
+    try std.testing.expectEqual(.sheet, api.activeView().kind);
+    try std.testing.expect(!api.isPreview(sheet));
+    try std.testing.expect(!api.activeSplit().?.first);
+    // Back among the canvas's tabs, before it: its own window goes.
+    const canvas: u8 = for (0..16) |v| {
+        if (v != sheet and api.tabRect(@intCast(v)) != null) break @intCast(v);
+    } else unreachable;
+    try r.drag(off(sheet), off(canvas));
+    try std.testing.expectEqual(1, api.windowCount());
+    try std.testing.expectEqual(2, api.activeTabs());
+    try std.testing.expect(api.tabRect(sheet).?.x < api.tabRect(canvas).?.x);
+    // A click shows a tab; a key the next one; a key moves it to a window.
+    try r.frames(2);
+    try r.clickAt(off(canvas));
+    try std.testing.expectEqual(canvas, api.activeIndex());
+    try r.run("views.tab-next");
+    try r.frames(2);
+    try std.testing.expectEqual(sheet, api.activeIndex());
+    try r.run("views.move-tab");
+    try r.frames(2);
+    try std.testing.expectEqual(2, api.windowCount());
+    try std.testing.expectEqual(sheet, api.activeIndex());
+    try std.testing.expectEqual(steps, api.history().stepCount());
+}
+
 test "sheet drags: chosen, moved, filled and sized by the tool kit, each one step, none before it is let go" {
     var r = try Run.start(@src());
     defer r.stop();

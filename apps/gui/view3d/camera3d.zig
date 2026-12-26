@@ -3,9 +3,10 @@ const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const v3 = @import("graven_layout").geom.v3;
 const redraw = @import("../redraw.zig");
-const docviews = @import("../views.zig");
+const docviews = @import("graven_ui").views;
 const occt3d = @import("graven_occt3d");
 const app = @import("../main.zig");
+const tabs = @import("../tabs.zig");
 const cut_view = @import("cut_view.zig");
 const doc = @import("../doc.zig");
 
@@ -453,7 +454,7 @@ pub fn orbitEvent(e: *dvui.Event, wd: *dvui.WidgetData, area: dvui.Rect.Physical
     switch (me.action) {
         .press => if (dvui.eventMatchSimple(e, wd)) {
             e.handle(@src(), wd);
-            if (!active) app.view_to_activate = v;
+            if (!active) tabs.choose(v);
             if (!(cam_moves[v] != null and cam_moves[v].?.back) and view_cube.press(area, cam, v, me.p)) return;
             dvui.captureMouse(wd, e.num);
             mfg_drag = me.p;

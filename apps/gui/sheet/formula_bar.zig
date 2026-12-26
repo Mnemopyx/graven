@@ -2,6 +2,7 @@ const std = @import("std");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const app = @import("../main.zig");
+const tabs = @import("../tabs.zig");
 const doc = @import("../doc.zig");
 const edit = @import("edit.zig");
 const select = @import("select.zig");
@@ -47,7 +48,7 @@ pub fn formulaBar(id: layout.model.ObjectId, sh: *const layout.model.LegendSheet
                 doc.sheet_sel = .{ .sheet = id, .row = p[0], .col = p[1] };
                 select.sheet_reveal = true;
                 view.sheet_focus_for = 0;
-                app.view_to_activate = v;
+                tabs.choose(v);
             } else app.tell("Type a cell's address: a column's letters and a row's number (C7). ");
         }
     }
@@ -73,7 +74,7 @@ pub fn formulaBar(id: layout.model.ObjectId, sh: *const layout.model.LegendSheet
         view.sheet_focus_for = 0;
         view.line_done = true;
     }
-    if (mine) app.view_to_activate = v;
+    if (mine and v != app.vl.active) tabs.choose(v);
 }
 
 /// `sheet_focus_for` while the input line has the keyboard.

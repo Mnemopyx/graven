@@ -37,7 +37,7 @@ Events are named, never keys or buttons. Answers are synchronous: each is of the
 | `Model.editSketchRun` | the document takes the whole run as one action, and does not solve it again |
 | `canvas/job.zig` | `make` run on a lane in a copy of the document; `History.adopt` takes its actions in as one step |
 | `here.zig` | a lane without a thread: `make` run as it is asked for, for a world with next to nothing to work out |
-| `apps/gui/sketch/run.zig`, `apps/gui/canvas/run.zig`, `apps/gui/sheet/run.zig` | the pointer and clicks turned into events; previews drawn; results handed over |
+| `apps/gui/sketch/run.zig`, `apps/gui/canvas/run.zig`, `apps/gui/sheet/run.zig`, `apps/gui/tabs.zig` | the pointer and clicks turned into events; previews drawn; results handed over |
 
 What a tool can ask of the kit, beyond a list of questions:
 
@@ -101,5 +101,7 @@ Every tool of the canvas (`lib/tools/canvas`), since 2026-12-23: shapes, arrays,
 **A sheet's grid** (`lib/tools/sheet`, 2026-12-26): cells chosen by a drag, or pointed at while a formula is typed; the fill handle; the block moved by its edge; a column or row sized. The sheet is not changed, nor copied, before the press is let go: what is under way is an outline or a width drawn over it, in every view of it, and then one block of edits, one undo step (before, a column being sized changed the document on every move of the pointer). Escape and undo let go of what is held.
 
 **Panel editing** (`canvas/stamp.zig`, 2026-12-26): a tile put at a point of a panel's grid, or across the points of a drag, is one canvas tool, in use as long as the mode is; the tile is shown laid out as it will be.
+
+**The views' tabs** (`lib/tools/views`, 2026-12-26): a tab dragged along its window, to another window's tabs, or to one half of a window. What `make` says is done (`Maker.do`) is tried on a copy of the layout (`lib/ui/views.zig`, small), so a place that would change nothing is not shown and not taken. It is no undo step: the layout is of where one looks, not of the document. Escape and undo let go of a tab being dragged. Choosing a tab needs no tool, having nothing to try: a click, a key, a menu and another file all ask `tabs.choose` (`apps/gui/tabs.zig`), the one place a tab is chosen or moved, done once the views are drawn.
 
 Not on it: panning, zooming and a sheet's scroll bars, which are of the view; selecting text; the loupe.

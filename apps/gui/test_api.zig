@@ -4,7 +4,7 @@ const layout = @import("graven_layout");
 const glyphic = @import("graven_glyphic");
 const ghost_pane = @import("ghost.zig");
 const fontwin = @import("fontwin.zig");
-const docviews = @import("views.zig");
+const docviews = @import("graven_ui").views;
 const keymap = @import("keymap.zig");
 const accepted = @import("fields.zig");
 const elements = @import("elements.zig");
@@ -254,6 +254,14 @@ pub const testing_api = struct {
             const other = if (tabs[0] != app.vl.active) tabs[0] else tabs[1];
             app.closeView(other);
         }
+    }
+    /// Where view `v`'s tab was drawn last.
+    pub fn tabRect(v: u8) ?dvui.Rect.Physical {
+        return @import("tabs.zig").rectOf(v);
+    }
+    /// Where the window showing view `v` was drawn, under its tabs.
+    pub fn viewBody(v: u8) ?dvui.Rect.Physical {
+        return @import("tabs.zig").body[app.vl.leafOf(v) orelse return null];
     }
     pub fn activeIndex() u8 {
         return app.vl.active;

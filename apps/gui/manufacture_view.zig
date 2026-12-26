@@ -5,7 +5,7 @@ const redraw = @import("redraw.zig");
 const layout = @import("graven_layout");
 const maturity = @import("maturity.zig");
 const display = @import("display.zig");
-const docviews = @import("views.zig");
+const docviews = @import("graven_ui").views;
 const i18n = @import("i18n.zig");
 const camera3d = @import("view3d/camera3d.zig");
 const draw3d = @import("view3d/draw3d.zig");
@@ -21,6 +21,7 @@ const ObjectId = layout.model.ObjectId;
 const occt3d = @import("graven_occt3d");
 const process = layout.model.process;
 const app = @import("main.zig");
+const tabs = @import("tabs.zig");
 const canvas_colours = @import("canvas/colours.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 const doc = @import("doc.zig");
@@ -1109,7 +1110,7 @@ pub fn manufactureView(v: u8) void {
         switch (me.action) {
             .press => if (dvui.eventMatchSimple(e, box.data())) {
                 e.handle(@src(), box.data());
-                if (!active) app.view_to_activate = v;
+                if (!active) tabs.choose(v);
                 dvui.captureMouse(box.data(), e.num);
                 camera3d.mfg_drag = me.p;
             },
