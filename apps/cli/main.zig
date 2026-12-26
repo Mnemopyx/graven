@@ -224,20 +224,21 @@ fn iconCheck(init: std.process.Init, path: []const u8) !void {
     defer init.gpa.free(bytes);
     // An extension's zip: the file its extension.toml names as its icon.
     const icon = if (std.mem.startsWith(u8, bytes, "PK")) blk: {
-        const toml = (ext_package.entry(bytes, ext_package.toml_name) orelse {
-            std.debug.print("{s}: no extension.toml in it\n", .{path});
+        const a = init.arena.allocator();
+        var why: []const u8 = "";
+        const m = ext_package.Metadata.read(a, bytes, &why) catch {
+            std.debug.print("{s}: {s}\n", .{ path, why });
             std.process.exit(1);
-        });
-        const toml_text = ext_package.read(init.arena.allocator(), toml) catch "";
-        const file = ext_package.tomlString(toml_text, "resources", "icon") orelse {
+        };
+        const file = m.resource("icon") orelse {
             std.debug.print("{s}: names no icon under [resources]: Graven makes an icon from its initials\n", .{path});
             std.process.exit(1);
         };
-        const e = ext_package.entry(bytes, file) orelse {
+        const e = ext_package.zip.entry(bytes, file) orelse {
             std.debug.print("{s}: its icon {s} is not in it\n", .{ path, file });
             std.process.exit(1);
         };
-        break :blk ext_package.read(init.arena.allocator(), e) catch "";
+        break :blk ext_package.zip.view(a, e) catch "";
     } else bytes;
     if (ext_icon_rules.problem(icon)) |why| {
         std.debug.print("{s}: not used: {s}\n", .{ path, why });

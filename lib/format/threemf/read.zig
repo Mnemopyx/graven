@@ -1,6 +1,7 @@
 //! 3MF read: a package's model meshes, as 3D references.
 
 const std = @import("std");
+const zip = @import("graven_format_zip");
 const geom = @import("graven_geom");
 const Allocator = std.mem.Allocator;
 const Mesh = geom.TriMesh;
@@ -58,51 +59,14 @@ fn attrInt(tag: []const u8, name: []const u8) Error!u32 {
     return std.fmt.parseInt(u32, attr(tag, name) orelse return error.BadMesh, 10) catch error.BadMesh;
 }
 
-/// The first entry of ZIP archive `bytes` whose name ends `suffix`
-/// (stored or deflated), or null.
+/// The first entry of ZIP archive `bytes` whose name ends `suffix`, or null.
 fn zipEntry(a: Allocator, bytes: []const u8, suffix: []const u8) Error!?[]const u8 {
-    // The end of central directory record, searched back from the end.
-    if (bytes.len < 22) return error.BadMesh;
-    var e: usize = bytes.len - 22;
-    while (true) : (e -= 1) {
-        if (std.mem.readInt(u32, bytes[e..][0..4], .little) == 0x06054b50) break;
-        if (e == 0) return error.BadMesh;
-    }
-    const count = std.mem.readInt(u16, bytes[e + 10 ..][0..2], .little);
-    var at: usize = std.mem.readInt(u32, bytes[e + 16 ..][0..4], .little);
-    for (0..count) |_| {
-        if (at + 46 > bytes.len or std.mem.readInt(u32, bytes[at..][0..4], .little) != 0x02014b50) return error.BadMesh;
-        const method = std.mem.readInt(u16, bytes[at + 10 ..][0..2], .little);
-        const csize = std.mem.readInt(u32, bytes[at + 20 ..][0..4], .little);
-        const usize_ = std.mem.readInt(u32, bytes[at + 24 ..][0..4], .little);
-        const nlen = std.mem.readInt(u16, bytes[at + 28 ..][0..2], .little);
-        const xlen = std.mem.readInt(u16, bytes[at + 30 ..][0..2], .little);
-        const clen = std.mem.readInt(u16, bytes[at + 32 ..][0..2], .little);
-        const local = std.mem.readInt(u32, bytes[at + 42 ..][0..4], .little);
-        if (at + 46 + nlen > bytes.len) return error.BadMesh;
-        const name = bytes[at + 46 ..][0..nlen];
-        at += 46 + nlen + xlen + clen;
-        if (!std.mem.endsWith(u8, name, suffix)) continue;
-        if (local + 30 > bytes.len) return error.BadMesh;
-        const lnlen = std.mem.readInt(u16, bytes[local + 26 ..][0..2], .little);
-        const lxlen = std.mem.readInt(u16, bytes[local + 28 ..][0..2], .little);
-        const start = local + 30 + lnlen + lxlen;
-        if (start + csize > bytes.len) return error.BadMesh;
-        const data = bytes[start..][0..csize];
-        switch (method) {
-            0 => return data,
-            8 => {
-                var in: std.Io.Reader = .fixed(data);
-                const window = try a.alloc(u8, std.compress.flate.max_window_len);
-                var d: std.compress.flate.Decompress = .init(&in, .raw, window);
-                var out: std.Io.Writer.Allocating = try .initCapacity(a, usize_);
-                _ = d.reader.streamRemaining(&out.writer) catch return error.BadMesh;
-                return out.written();
-            },
-            else => return error.Unsupported,
-        }
-    }
-    return null;
+    var it = zip.Entries.init(bytes) orelse return error.BadMesh;
+    while (it.next()) |e| if (std.mem.endsWith(u8, e.name, suffix)) return zip.view(a, e) catch |err| switch (err) {
+        error.Corrupt => error.BadMesh,
+        else => |x| x,
+    };
+    return if (it.complete()) null else error.BadMesh;
 }
 
 const testing = std.testing;

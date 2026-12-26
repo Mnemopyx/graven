@@ -613,10 +613,11 @@ pub fn profileFile(a: Allocator, wires: []const Wire, tol: f64) ![]u8 {
 
 /// The files in one ZIP, as a board house's order form takes them.
 pub fn zip(a: Allocator, fs: []const File) ![]u8 {
-    const T = @import("graven_format_threemf");
-    const zs = try a.alloc(T.File, fs.len);
-    for (fs, zs) |f, *z| z.* = .{ .name = f.name, .data = f.data };
-    return T.zipFiles(a, zs);
+    const Z = @import("graven_format_zip");
+    const zs = try a.alloc(Z.File, fs.len);
+    defer a.free(zs);
+    for (fs, zs) |f, *z| z.* = .{ .name = f.name, .data = f.data, .deflate = false };
+    return Z.write(a, zs);
 }
 
 // -------------------------------------------------------------- Excellon

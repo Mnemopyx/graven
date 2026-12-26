@@ -22,6 +22,7 @@ const Feature = layout.model.Feature;
 const canvas_select = @import("select.zig");
 const canvas_run = @import("run.zig");
 const app = @import("../main.zig");
+const prompts = @import("../prompts.zig");
 const canvas_colours = @import("colours.zig");
 const canvas_tracks = @import("tracks.zig");
 const flow_view = @import("../flow/root.zig");
@@ -673,19 +674,10 @@ pub fn endText(buf: []u8, end: ConstraintEnd, self: ?layout.model.ObjectId) []co
 
 /// The prompt after the second pick: the relation, and its value.
 pub fn constrainPromptWindow() void {
-    const saved_group = app.pushGroup("dialog.constrain");
-    defer app.popGroup(saved_group);
     const pr = &(doc.constrain_prompt orelse return);
-    const c = app.region_rect;
-    if (c.w <= 0 or c.h <= 0) return;
-    const w: f32 = 470;
-    const h: f32 = 215;
-    var r: dvui.Rect = .{ .x = c.x + (c.w - w) / 2, .y = c.y + 40, .w = w, .h = h };
-    var fw = dvui.floatingWindow(@src(), .{ .rect = &r, .resize = .none }, app.overlayOptions(13));
-    defer fw.deinit();
-    var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(12) });
-    defer body.deinit();
-    dvui.labelNoFmt(@src(), "Constrain", .{}, .{ .font = dvui.Font.theme(.heading) });
+    var d: prompts.Dialog = undefined;
+    if (!d.begin(@src(), "dialog.constrain", "Constrain", .{ .w = 470, .h = 215, .top = 40, .overlay = 13 })) return;
+    defer d.end();
     var b1: [120]u8 = undefined;
     var b2: [120]u8 = undefined;
     if (pr.batch) if (doc.constrain_batch) |cb| {
@@ -694,17 +686,6 @@ pub fn constrainPromptWindow() void {
         else
             dvui.label(@src(), "Each of {d} objects' {s}, against {s}", .{ cb.n, featureName(cb.feature), endText(&b2, pr.b, null) }, .{ .font = dvui.Font.theme(.body).larger(-1), .margin = .{ .y = 4 } });
     } else dvui.label(@src(), "{s}, against {s}", .{ endText(&b1, pr.a, null), endText(&b2, pr.b, pr.a.object) }, .{ .font = dvui.Font.theme(.body).larger(-1), .margin = .{ .y = 4 } });
-    var go = false;
-    var cancel = false;
-    for (dvui.events()) |*e| {
-        const inv = keymap.match1(e, kmode("dialog")) orelse continue;
-        switch (inv.action) {
-            kact("dialog.confirm") => go = true,
-            kact("dialog.cancel") => cancel = true,
-            else => continue,
-        }
-        e.handle(@src(), fw.data());
-    }
     const two_objects = pr.b.object != pr.a.object;
     if (!pr.batch) {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
@@ -728,28 +709,20 @@ pub fn constrainPromptWindow() void {
         app.propName(std.fmt.bufPrint(&nb, "Value, {s}", .{app.docUnits().symbol()}) catch "Value");
         const te = accepted.draftNumber(@src(), &pr.value, layout.units.bySymbol(app.docUnits().symbol()), 0, 100000, .{ .expand = .horizontal });
         if (pr.new) {
-            dvui.focusSubwindow(fw.data().id, null);
-            dvui.focusWidget(te.id, fw.data().id, null);
+            d.focus(te.id);
             pr.new = false;
         }
-        if (te.enter) go = true;
+        if (te.enter) d.go = true;
     }
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .{ .y = 8 } });
-        defer row.deinit();
-        app.keyButton(@src(), "cancel", 0, .{});
-        app.keyButton(@src(), "apply", 0, .{});
-        // Its buttons as Enter and Esc: the answer pressed.
-        if (app.dialogAnswered(kact("dialog.confirm"))) go = true;
-        if (app.dialogAnswered(kact("dialog.cancel"))) cancel = true;
+    switch (d.buttons("apply")) {
+        .open => return,
+        .cancelled => {
+            doc.constrain_prompt = null;
+            doc.constrain_batch = null;
+            return;
+        },
+        .given => {},
     }
-    if (cancel) {
-        doc.constrain_prompt = null;
-        doc.constrain_batch = null;
-        redraw.ask();
-        return;
-    }
-    if (!go) return;
     const value_mm = pr.value / app.docUnits().perMm();
     if (pr.batch) {
         applyBatch(pr.b, @abs(value_mm));

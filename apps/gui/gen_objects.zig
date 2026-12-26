@@ -2,6 +2,7 @@ const std = @import("std");
 const accepted = @import("fields.zig");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const v3 = layout.geom.v3;
 const refId = layout.model.refId;
 const icons = @import("icons.zig");
 const ext_icon = @import("ext_icon.zig");
@@ -130,7 +131,7 @@ const ProjectionFace = enum {
         for (0..names.len) |k| {
             const f: ProjectionFace = @fromBackingInt(@intCast(k));
             const q = f.plane(@splat(0), @splat(0)).n;
-            if (shade3d.vdot(q, n) > 1 - 1e-9) return f;
+            if (v3.dot(q, n) > 1 - 1e-9) return f;
         }
         return null;
     }

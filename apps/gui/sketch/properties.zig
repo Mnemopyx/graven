@@ -12,6 +12,7 @@ const ribbon_pane = @import("../ribbon_pane.zig");
 const doc = @import("../doc.zig");
 const geom = layout.geom;
 const app = @import("../main.zig");
+const prompts = @import("../prompts.zig");
 const canvas_tracks = @import("../canvas/tracks.zig");
 const canvas_select = @import("../canvas/select.zig");
 const canvas_pointer = @import("../canvas/pointer.zig");
@@ -158,10 +159,7 @@ pub fn fillStyleFields(fi: usize) void {
             if (k == 2) {
                 // The document's first image, or one asked for.
                 if (m.image_files.items.len == 0) {
-                    if (canvas_images.pickImageFile()) |ii| {
-                        next.pattern = .{ .image = .{ .image = m.image_files.items[ii].id } };
-                        changed = true;
-                    }
+                    prompts.askForImage(st.id);
                 } else {
                     next.pattern = .{ .image = .{ .image = m.image_files.items[0].id } };
                     changed = true;

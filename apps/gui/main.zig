@@ -15,6 +15,7 @@ const platform = @import("graven_platform");
 const castle_wamr = @import("castle_wamr");
 const dvui = @import("dvui");
 const redraw = @import("redraw.zig");
+const prompts = @import("prompts.zig");
 const layout = @import("graven_layout");
 const refId = layout.model.refId;
 const skl = layout.model.sketch_;
@@ -1180,7 +1181,7 @@ fn openRecent(k: usize) void {
 
 /// Opens what `path` names: a project (its folder, or its project file)
 /// as a project, else a part (with its project, when it is in one).
-fn openFile(path: []const u8) void {
+pub fn openFile(path: []const u8) void {
     const trimmed = std.mem.trimEnd(u8, path, "/\\");
     const p = if (trimmed.len > 0) trimmed else path;
     if (std.Io.Dir.cwd().openDir(dvui.io, p, .{})) |d| {
@@ -1375,7 +1376,7 @@ fn screenProfileChoice() void {
     }
     if (choice == before) return;
     if (choice == other) {
-        askForFile(.open_profile);
+        prompts.ask(.open_profile);
         return;
     }
     if (choice == 0) screen_profile.set(.system, "") else if (choice == 1) screen_profile.set(.none, "") else if (choice - 2 < found_profiles.len) screen_profile.set(.file, found_profiles[choice - 2].path) else return;
@@ -1919,15 +1920,6 @@ fn fileIsReadOnly(path: []const u8) bool {
     return meta.read_only;
 }
 
-/// File › Export SVG is asking where to write.
-var export_prompt = false;
-
-pub fn exportSvg() void {
-    if (canvas_prompt) return;
-    canvas_run.settle();
-    export_prompt = true;
-}
-
 /// What Export SVG writes: the selected panel (or the workspace a chosen
 /// content layout is set on), else the shown workspace's content layouts
 /// and grids (on a worksheet, the first panel).
@@ -1948,66 +1940,24 @@ pub fn exportPart() ?usize {
     return (exportPanel() orelse return null).panelIndex();
 }
 
-/// The export prompt: the file to write, then Export (or Enter); Esc or
-/// Cancel closes it.
-fn exportPrompt() void {
-    const saved_group = pushGroup("dialog.export");
-    defer popGroup(saved_group);
-    const c = region_rect;
-    if (c.w <= 0 or c.h <= 0) return;
-    const w: f32 = 460;
-    const h: f32 = 185;
-    var r: dvui.Rect = .{ .x = c.x + (c.w - w) / 2, .y = c.y + (c.h - h) / 2, .w = w, .h = h };
-    var fw = dvui.floatingWindow(@src(), .{ .rect = &r, .resize = .none }, overlayOptions(10));
-    defer fw.deinit();
-    var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(12) });
-    defer body.deinit();
-    const pi = exportPanel();
-    const what = if (pi) |p| (if (p == .space) "the workspace's content layouts" else doc.state.model.parentName(p)) else "nothing yet";
-    dvui.label(@src(), "Export SVG: {s}", .{what}, .{ .font = dvui.Font.theme(.heading) });
-    var go = false;
-    var cancel = false;
-    for (dvui.events()) |*e| {
-        const inv = keymap.match1(e, kmode("dialog")) orelse continue;
-        switch (inv.action) {
-            kact("dialog.confirm") => go = true,
-            kact("dialog.cancel") => cancel = true,
-            else => continue,
-        }
-        e.handle(@src(), fw.data());
-    }
-    var path: []const u8 = "graven.svg";
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-        defer row.deinit();
-        propName("File");
-        const dir = exportDir();
-        const initial = if (dir.len > 0) (std.fs.path.join(dvui.currentWindow().arena(), &.{ dir, "graven.svg" }) catch "graven.svg") else "graven.svg";
-        var te = dvui.textEntry(@src(), .{ .text_initial = initial }, .{ .expand = .horizontal });
-        defer te.deinit();
-        path = dvui.currentWindow().arena().dupe(u8, std.mem.trim(u8, te.textGet(), " ")) catch "graven.svg";
-    }
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .{ .y = 8 } });
-        defer row.deinit();
-        keyButton(@src(), "cancel", 0, .{});
-        keyButton(@src(), "export", 0, .{});
-        // Its buttons as Enter and Esc: the answer pressed.
-        if (dialogAnswered(kact("dialog.confirm"))) go = true;
-        if (dialogAnswered(kact("dialog.cancel"))) cancel = true;
-    }
-    if (cancel) {
-        export_prompt = false;
-        return;
-    }
-    if (!go) return;
-    export_prompt = false;
-    const p = pi orelse {
+/// What Export SVG says it writes.
+pub fn svgExportTitle() []const u8 {
+    const p = exportPanel() orelse return "Export SVG: nothing yet";
+    if (p == .space) return "Export SVG: the workspace's content layouts";
+    return std.fmt.allocPrint(dvui.currentWindow().arena(), "Export SVG: {s}", .{doc.state.model.parentName(p)}) catch "Export SVG";
+}
+
+pub fn svgExportName() []const u8 {
+    const dir = exportDir();
+    return if (dir.len > 0) (std.fs.path.join(dvui.currentWindow().arena(), &.{ dir, "graven.svg" }) catch "graven.svg") else "graven.svg";
+}
+
+pub fn exportSvg(path: []const u8) void {
+    const p = exportPanel() orelse {
         tell("There is nothing to export yet. ");
         return;
     };
-    if (placedOf(p) == null or path.len == 0) return;
-    makeFolderFor(path);
+    if (placedOf(p) == null) return;
     if (!laying.current()) {
         tell("The panels are still being laid out: export again in a moment. ");
         return;
@@ -3430,11 +3380,6 @@ pub const all_panes = [_]*ghost_pane.Pane{ &tree_pane, &tools_pane, &props_pane,
 // over it, so a failed save never leaves half a file. New, Open and Quit
 // with unsaved changes first ask whether to save them.
 
-const FilePromptKind = enum { install_extension, export_part, open, save_as, import_text, import_sheet, import_figure, import_model, import_program, replace_figure, export_sheet, export_3mf, export_mesh, export_drawing, export_drawing_outlined, open_profile, import_colours };
-/// A file name is being asked for.
-var file_prompt: ?FilePromptKind = null;
-var file_prompt_new = false;
-
 /// What waits on the unsaved-changes question, or on a save.
 const Pending = union(enum) {
     new_canvas,
@@ -3457,11 +3402,11 @@ fn closeAllFiles() void {
     while (doc.part_open) closePart();
 }
 pub var leave_prompt: ?Pending = null;
-var after_save: ?Pending = null;
+pub var after_save: ?Pending = null;
 var quit_now = false;
 
 /// The extension Graven's documents take.
-const doc_ext = ".gnf";
+pub const doc_ext = ".gnf";
 
 pub fn setFilePath(path: ?[]const u8) void {
     // A document's fonts are found beside it from now on.
@@ -3549,7 +3494,7 @@ fn proceed(p: Pending) void {
             openDocument(path);
         },
         .open => {
-            askForFile(.open);
+            prompts.ask(.open);
         },
         .close_part => closePart(),
         // Each part closed in turn, each with unsaved changes asked about.
@@ -3571,24 +3516,24 @@ fn proceed(p: Pending) void {
 fn save() void {
     if (doc.hist.read_only) {
         tell("This file is read-only: save it under another name. ");
-        saveAs();
+        askSaveAs();
         return;
     }
     if (doc.file_path) |p| {
         _ = writeDocument(p);
-    } else saveAs();
+    } else askSaveAs();
 }
 
-fn saveAs() void {
+fn askSaveAs() void {
     read_only_notice = 0;
-    askForFile(.save_as);
+    prompts.ask(.save_as);
 }
 
 var save_as_name: [std.fs.max_path_bytes]u8 = undefined;
 
 /// The name Save as offers: the file's own, or for a read-only file (only
 /// ever saved as another) "<name> copy.gnf" beside it.
-fn saveAsName() []const u8 {
+pub fn saveAsName() []const u8 {
     const fp = doc.file_path orelse return "untitled" ++ doc_ext;
     if (!doc.hist.read_only) return fp;
     const ext = std.fs.path.extension(fp);
@@ -3649,7 +3594,7 @@ pub var recovery: ?struct { opened: history.Opened, path: []u8 } = null;
 
 /// Whether a prompt about files is up, over the new-canvas prompt.
 pub fn filePromptOpen() bool {
-    return file_prompt != null or leave_prompt != null or recovery != null or pending_transfer != null or contention != null or read_only_notice > 0 or canvas_images.image_problems.items.len > 0;
+    return prompts.isOpen() or leave_prompt != null or recovery != null or pending_transfer != null or contention != null or read_only_notice > 0 or canvas_images.image_problems.items.len > 0;
 }
 
 /// Saves the document to `path`, in the background (`saver.zig`): whether
@@ -3717,7 +3662,7 @@ fn importTarget() ImportTarget {
 
 var import_title_buf: [160]u8 = undefined;
 
-fn importTitle() []const u8 {
+pub fn importTitle() []const u8 {
     return switch (importTarget()) {
         .cursor => "Import text (RTF or plain) at the flow cursor",
         .flow_end => |id| std.fmt.bufPrint(&import_title_buf, "Import text (RTF or plain) at the end of {s}", .{doc.state.model.flows.items[doc.state.model.flowIndex(id).?].name}) catch "Import text at the end of the flow",
@@ -3728,7 +3673,7 @@ fn importTitle() []const u8 {
 /// Reads the file at `path` (RTF, else plain text) into a flow (see
 /// `importTarget`), recording where it came from, as one undoable step,
 /// and says what came in and what did not.
-fn importText(path: []const u8) void {
+pub fn importText(path: []const u8) void {
     const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, doc.state.gpa, .limited(64 << 20)) catch {
         tell("That file could not be read. ");
         return;
@@ -3871,7 +3816,7 @@ fn exportFlowRtf(id: ObjectId) void {
 
 /// Makes the folder `path` is to be written in, when it is not there yet
 /// (a project's exports/ folder, the first time).
-fn makeFolderFor(path: []const u8) void {
+pub fn makeFolderFor(path: []const u8) void {
     const dir = std.fs.path.dirname(path) orelse return;
     std.Io.Dir.cwd().createDirPath(dvui.io, dir) catch {};
 }
@@ -3879,7 +3824,7 @@ fn makeFolderFor(path: []const u8) void {
 var threemf_name: [600]u8 = undefined;
 
 /// The panel's name as a .3mf file where exports go (`exportDir`).
-fn threeMfName() []const u8 {
+pub fn threeMfName() []const u8 {
     const pi = exportPart() orelse return "";
     const name = doc.state.model.nameOf(doc.state.model.panels.items[pi]);
     const dir = exportDir();
@@ -3892,7 +3837,7 @@ fn threeMfName() []const u8 {
 /// Writes the chosen panel as a 3MF at `path`, off the event thread: its
 /// fabrication layers planned over its layout, one object a colour, as
 /// built (as the CLI's `graven export` does), its edges rounded.
-fn exportThreeMf(path: []const u8) void {
+pub fn exportThreeMf(path: []const u8) void {
     const pi = exportPart() orelse return;
     if (!laying.current()) {
         tell("The panels are still being laid out: export again in a moment. ");
@@ -3913,7 +3858,7 @@ fn meshExportSource() mesh_jobs.MeshSource {
 
 /// Its file's name: in the exports folder, after the plan or the part, as
 /// binary glTF.
-fn meshExportName() []const u8 {
+pub fn meshExportName() []const u8 {
     const m = &doc.state.model;
     const stem: []const u8 = switch (meshExportSource()) {
         .plan => |id| if (m.planIndex(id)) |k| m.plans.items[k].name else "3d-view",
@@ -3930,7 +3875,7 @@ fn meshExportName() []const u8 {
 /// as its extension asks (.glb, .gltf or .obj; none: .glb added): each
 /// panel's solids exact (not simplified for viewing), named after the
 /// panel and colour, meshed within the export tolerance.
-fn exportMesh(path_in: []const u8) void {
+pub fn exportMesh(path_in: []const u8) void {
     const m = &doc.state.model;
     if (doc.state.placed_rev != m.revision) {
         tell("The panels are still being laid out: export again in a moment. ");
@@ -4013,11 +3958,11 @@ pub fn askForDrawingSvg(outlined: bool) void {
         tell("This drawing has no ink yet (or none accepted): there is nothing to export. ");
         return;
     }
-    askForFile(if (outlined) .export_drawing_outlined else .export_drawing);
+    prompts.ask(if (outlined) .export_drawing_outlined else .export_drawing);
 }
 
 var drawing_svg_name: [600]u8 = undefined;
-fn drawingSvgName() []const u8 {
+pub fn drawingSvgName() []const u8 {
     const fi = drawingToExport() orelse return "";
     const name = doc.state.model.nameOf(doc.state.model.figures.items[fi]);
     const dir = exportDir();
@@ -4025,6 +3970,14 @@ fn drawingSvgName() []const u8 {
         std.fmt.bufPrint(&drawing_svg_name, "{s}/{s}.svg", .{ dir, name })
     else
         std.fmt.bufPrint(&drawing_svg_name, "{s}.svg", .{name})) catch "drawing.svg";
+}
+
+pub fn exportDrawingCentrelines(path: []const u8) void {
+    exportDrawingSvg(path, false);
+}
+
+pub fn exportDrawingOutlined(path: []const u8) void {
+    exportDrawingSvg(path, true);
 }
 
 /// Writes the drawing to export as SVG at `path`: its ink only, strokes
@@ -4056,7 +4009,7 @@ fn exportDrawingSvg(path: []const u8, outlined: bool) void {
 /// the document's, recording where it came from, as one undoable step; the
 /// sheet opens beside the canvas, and its names are offered for pens and
 /// fills before the built-in ones.
-fn importColours(path: []const u8) void {
+pub fn importColours(path: []const u8) void {
     const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, doc.state.gpa, .limited(16 << 20)) catch {
         tell("That file could not be read. ");
         return;
@@ -4192,7 +4145,7 @@ pub fn openExample(path: []const u8) void {
 
 /// Where a self-contained export is offered: the project's exports/
 /// folder, the part's name.
-fn selfContainedName() []const u8 {
+pub fn selfContainedName() []const u8 {
     const a = dvui.currentWindow().arena();
     const stem = std.fs.path.stem(doc.state.file_name);
     const name = std.fmt.allocPrint(a, "{s}{s}", .{ if (stem.len > 0) stem else "part", doc_ext }) catch return "part.gnf";
@@ -4206,7 +4159,7 @@ fn selfContainedName() []const u8 {
 /// carried in it, so it needs nothing beside it; fonts stay named. A copy
 /// as it stands now, without its undo history; the part itself is not
 /// changed. Opened elsewhere, it is brought into that project.
-fn exportSelfContained(path: []const u8) void {
+pub fn exportSelfContained(path: []const u8) void {
     const gpa = doc.state.gpa;
     const a = dvui.currentWindow().arena();
     var copy = layout.native.Copy.take(gpa, &doc.state.model) catch {
@@ -4439,7 +4392,7 @@ fn openPendingElsewhere(path: []const u8) void {
     doc.hist.read_only = false;
     // Unsaved until it is saved somewhere: a step marks it changed.
     doc.hist.saved = null;
-    saveAs();
+    askSaveAs();
 }
 
 /// Another run (or program) wrote to the file since this one did.
@@ -4465,233 +4418,16 @@ fn contentionPrompt() void {
     keyButton(@src(), "overwrite-with-mine", 0, .{});
 }
 
-/// Asks for a file to open, import, save or export as: the system's file
-/// dialog where there is one, else Graven's own prompt for a typed name.
-pub fn askForFile(kind: FilePromptKind) void {
-    // What is being tried is no part of the document yet: let go now, so
-    // the canvas is laid out without it by the time a file is named.
-    canvas_run.settle();
-    file_prompt = kind;
-    file_prompt_new = true;
-    file_prompt_system = systemFileDialog();
+/// The document saved at `path`, as File › Save as names it.
+pub fn saveAs(path: []const u8) void {
+    // A name without an extension takes Graven's.
+    const full = if (std.fs.path.extension(path).len == 0) (std.mem.concat(dvui.currentWindow().arena(), u8, &.{ path, doc_ext }) catch path) else path;
+    if (!writeDocument(full)) after_save = null;
 }
 
-/// Whether the file prompt now open is to be the system's dialog (shown by
-/// the prompt's next frame).
-var file_prompt_system = false;
-/// Frames still to draw before the system's file dialog opens, so what
-/// asked for it (a menu) has gone from the screen while it holds the frame.
-pub var system_dialog_wait: u8 = 0;
-
-/// Whether the system has a file dialog to show: Windows' and macOS's own;
-/// on Linux, one of the programs tinyfiledialogs runs (zenity, kdialog …)
-/// on the path. Never under the GUI's tests.
-pub fn systemFileDialog() bool {
-    if (comptime builtin.is_test or !dvui.useTinyFileDialogs) return false;
-    if (comptime builtin.os.tag != .linux) return true;
-    const cached = struct {
-        var known: ?bool = null;
-    };
-    if (cached.known) |k| return k;
-    const path = platform.env("PATH") orelse "";
-    var found = false;
-    var it = std.mem.splitScalar(u8, path, ':');
-    outer: while (it.next()) |dir| {
-        if (dir.len == 0) continue;
-        for ([_][]const u8{ "zenity", "kdialog", "qarma", "matedialog", "yad" }) |prog| {
-            var buf: [std.fs.max_path_bytes]u8 = undefined;
-            const full = std.fmt.bufPrint(&buf, "{s}/{s}", .{ dir, prog }) catch continue;
-            std.Io.Dir.cwd().access(dvui.io, full, .{}) catch continue;
-            found = true;
-            break :outer;
-        }
-    }
-    cached.known = found;
-    return found;
-}
-
-/// The system's file dialog for `kind`: to open or import, the file types
-/// it reads; to save or export, a name to write. Null when cancelled.
-fn systemFileChoice(a: std.mem.Allocator, kind: FilePromptKind) ?[:0]const u8 {
-    return switch (kind) {
-        .install_extension => dvui.dialogNativeFileOpen(a, .{ .title = "Install an extension from its .zip", .filters = &.{"*.zip"}, .filter_description = "Graven extensions" }) catch null,
-        .open => dvui.dialogNativeFileOpen(a, .{ .title = "Open a document", .filters = &.{"*" ++ doc_ext}, .filter_description = "Graven documents" }) catch null,
-        .import_text => dvui.dialogNativeFileOpen(a, .{ .title = "Import text", .filters = &.{ "*.rtf", "*.txt" }, .filter_description = "RTF or plain text" }) catch null,
-        .import_sheet => dvui.dialogNativeFileOpen(a, .{ .title = "Import a sheet", .filters = &.{ "*.csv", "*.tsv", "*.txt", "*.xlsx" }, .filter_description = "CSV tables or Excel workbooks" }) catch null,
-        .import_colours => dvui.dialogNativeFileOpen(a, .{ .title = i18n.text("Import colors"), .filters = &.{ "*.ase", "*.gpl", "*.csv", "*.txt" }, .filter_description = "Palettes (Adobe swatch exchange, GIMP, CSV)" }) catch null,
-        .import_figure => dvui.dialogNativeFileOpen(a, .{ .title = "Import a figure", .filters = &.{"*.svg"}, .filter_description = "SVG drawings" }) catch null,
-        .import_model => dvui.dialogNativeFileOpen(a, .{ .title = "Import a 3D model", .filters = &.{ "*.step", "*.stp", "*.stl", "*.3mf" }, .filter_description = "STEP (or STL, 3MF) files" }) catch null,
-        .import_program => dvui.dialogNativeFileOpen(a, .{ .title = "Import a machine program", .filters = &.{ "*.gcode", "*.gco", "*.g", "*.nc", "*.gc", "*.3mf" }, .filter_description = "G-code (Marlin, Klipper, GRBL), or a Bambu .gcode.3mf" }) catch null,
-        .replace_figure => dvui.dialogNativeFileOpen(a, .{ .title = "Replace the figure's drawing", .filters = &.{"*.svg"}, .filter_description = "SVG drawings" }) catch null,
-        .open_profile => dvui.dialogNativeFileOpen(a, .{ .title = i18n.text("The screen's color profile"), .filters = &.{ "*.icc", "*.icm" }, .filter_description = "ICC profiles" }) catch null,
-        .save_as => dvui.dialogNativeFileSave(a, .{ .title = "Save the document as", .path = saveAsName(), .filters = &.{"*" ++ doc_ext}, .filter_description = "Graven documents" }) catch null,
-        .export_part => dvui.dialogNativeFileSave(a, .{ .title = "Export the part, self-contained", .path = selfContainedName(), .filters = &.{"*" ++ doc_ext}, .filter_description = "Graven parts" }) catch null,
-        .export_sheet => dvui.dialogNativeFileSave(a, .{ .title = "Export the sheet", .path = sheet_view.sheetExportName(), .filters = &.{ "*.csv", "*.xlsx" }, .filter_description = "CSV (this sheet) or Excel workbook (every sheet)" }) catch null,
-        .export_3mf => dvui.dialogNativeFileSave(a, .{ .title = "Export the panel as 3MF", .path = threeMfName(), .filters = &.{"*.3mf"}, .filter_description = "3MF files" }) catch null,
-        .export_mesh => dvui.dialogNativeFileSave(a, .{ .title = "Export the 3D view as glTF or OBJ", .path = meshExportName(), .filters = &.{ "*.glb", "*.gltf", "*.obj" }, .filter_description = "glTF (.glb, .gltf) or OBJ" }) catch null,
-        .export_drawing => dvui.dialogNativeFileSave(a, .{ .title = i18n.text("Export the drawing as SVG (centerlines)"), .path = drawingSvgName(), .filters = &.{"*.svg"}, .filter_description = "SVG drawings" }) catch null,
-        .export_drawing_outlined => dvui.dialogNativeFileSave(a, .{ .title = "Export the drawing as SVG (strokes outlined)", .path = drawingSvgName(), .filters = &.{"*.svg"}, .filter_description = "SVG drawings" }) catch null,
-    };
-}
-
-/// What the file prompt does with the file chosen.
-fn fileChosen(kind: FilePromptKind, path: []const u8) void {
-    canvas_run.settle();
-    switch (kind) {
-        .install_extension => settings_view.installFrom(path),
-        .export_part => exportSelfContained(path),
-        .open => openFile(path),
-        .import_text => importText(path),
-        .import_sheet => sheet_view.importSheet(path),
-        .import_colours => importColours(path),
-        .import_figure => figure_props.importFigure(path),
-        .import_model => refs3d.addReference3d(path),
-        .import_program => programs.importProgram(path),
-        .replace_figure => figure_props.replaceFigureFrom(path),
-        .open_profile => {
-            screen_profile.set(.file, path);
-            reloadScreenProfile();
-        },
-        .export_sheet => {
-            makeFolderFor(path);
-            sheet_view.exportSheet(path);
-        },
-        .export_3mf => {
-            makeFolderFor(path);
-            exportThreeMf(path);
-        },
-        .export_mesh => {
-            makeFolderFor(path);
-            exportMesh(path);
-        },
-        .export_drawing, .export_drawing_outlined => {
-            makeFolderFor(path);
-            exportDrawingSvg(path, kind == .export_drawing_outlined);
-        },
-        .save_as => {
-            // A name without an extension takes Graven's.
-            const full = if (std.fs.path.extension(path).len == 0) (std.mem.concat(dvui.currentWindow().arena(), u8, &.{ path, doc_ext }) catch path) else path;
-            if (!writeDocument(full)) after_save = null;
-        },
-    }
-}
-
-/// The file prompt: a name to open or save as; Enter or the button does
-/// it, Esc or Cancel closes it.
-fn filePrompt(kind: FilePromptKind) void {
-    if (file_prompt_system) {
-        // The system's dialog, in place of Graven's prompt; it holds the
-        // frame while open, so a frame is drawn first (the menu closed).
-        if (file_prompt_new) {
-            file_prompt_new = false;
-            system_dialog_wait = 3;
-        }
-        if (system_dialog_wait > 0) {
-            system_dialog_wait -= 1;
-            redraw.ask();
-            return;
-        }
-        file_prompt_system = false;
-        file_prompt = null;
-        redraw.ask();
-        const chosen = systemFileChoice(dvui.currentWindow().arena(), kind) orelse {
-            after_save = null;
-            return;
-        };
-        fileChosen(kind, chosen);
-        return;
-    }
-    const saved_group = pushGroup("dialog.file");
-    defer popGroup(saved_group);
-    const c = region_rect;
-    if (c.w <= 0 or c.h <= 0) return;
-    const w: f32 = 460;
-    const h: f32 = 185;
-    var r: dvui.Rect = .{ .x = c.x + (c.w - w) / 2, .y = c.y + (c.h - h) / 2, .w = w, .h = h };
-    var fw = dvui.floatingWindow(@src(), .{ .rect = &r, .resize = .none }, overlayOptions(12));
-    defer fw.deinit();
-    var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(12) });
-    defer body.deinit();
-    dvui.labelNoFmt(@src(), switch (kind) {
-        .install_extension => "Install an extension (its .zip)",
-        .export_part => "Export the part, self-contained (its images and STEP files in it), to share",
-        .open => "Open a document (a .gnf)",
-        .save_as => "Save the document as",
-        .import_text => importTitle(),
-        .import_sheet => sheet_view.sheetImportTitle(),
-        .import_colours => i18n.text("Import colors: a palette (Adobe .ase, GIMP .gpl, or a CSV of names and colors)"),
-        .import_figure => "Import a figure from an SVG file",
-        .import_model => "Import a 3D model from a STEP file",
-        .import_program => "Import a machine program (G-code) to simulate",
-        .replace_figure => "Replace the figure's drawing from an SVG file",
-        .open_profile => i18n.text("The screen's color profile (an ICC file)"),
-        .export_sheet => "Export the sheet as CSV, or every sheet as Excel (.xlsx)",
-        .export_3mf => "Export the panel as 3MF (its fabrication layers)",
-        .export_mesh => "Export the 3D view as glTF (.glb, .gltf) or OBJ, in its colors",
-        .export_drawing => i18n.text("Export the drawing as SVG (centerlines)"),
-        .export_drawing_outlined => "Export the drawing as SVG (strokes outlined)",
-    }, .{}, .{ .font = dvui.Font.theme(.heading) });
-    var go = false;
-    var cancel = false;
-    for (dvui.events()) |*e| {
-        const inv = keymap.match1(e, kmode("dialog")) orelse continue;
-        switch (inv.action) {
-            kact("dialog.confirm") => go = true,
-            kact("dialog.cancel") => cancel = true,
-            else => continue,
-        }
-        e.handle(@src(), fw.data());
-    }
-    var path: []const u8 = "";
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-        defer row.deinit();
-        propName("File");
-        const initial = switch (kind) {
-            .save_as => saveAsName(),
-            .export_part => selfContainedName(),
-            .export_sheet => sheet_view.sheetExportName(),
-            .export_3mf => threeMfName(),
-            .export_mesh => meshExportName(),
-            .export_drawing, .export_drawing_outlined => drawingSvgName(),
-            else => "",
-        };
-        var te = dvui.textEntry(@src(), .{ .text_initial = initial }, .{ .expand = .horizontal, .id_extra = @backingInt(kind) });
-        defer te.deinit();
-        if (file_prompt_new) {
-            // The prompt's window takes the keys, so Enter and Esc reach it.
-            dvui.focusSubwindow(fw.data().id, null);
-            dvui.focusWidget(te.data().id, fw.data().id, null);
-            file_prompt_new = false;
-        }
-        if (te.enter_pressed) go = true;
-        path = dvui.currentWindow().arena().dupe(u8, std.mem.trim(u8, te.textGet(), " ")) catch "";
-    }
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .{ .y = 8 } });
-        defer row.deinit();
-        keyButton(@src(), "cancel", 0, .{});
-        keyButton(@src(), switch (kind) {
-            .open => "open",
-            .save_as => "save",
-            .import_text, .import_sheet, .import_figure, .import_model, .import_program, .replace_figure, .import_colours => "import",
-            .open_profile, .install_extension => "use",
-            .export_sheet, .export_3mf, .export_mesh, .export_drawing, .export_drawing_outlined, .export_part => "export",
-        }, 0, .{});
-        // Its buttons as Enter and Esc: the answer pressed.
-        if (dialogAnswered(kact("dialog.confirm"))) go = true;
-        if (dialogAnswered(kact("dialog.cancel"))) cancel = true;
-    }
-    if (cancel) {
-        file_prompt = null;
-        after_save = null;
-        redraw.ask();
-        return;
-    }
-    if (!go or path.len == 0) return;
-    file_prompt = null;
-    redraw.ask();
-    fileChosen(kind, path);
+pub fn useScreenProfile(path: []const u8) void {
+    screen_profile.set(.file, path);
+    reloadScreenProfile();
 }
 
 /// Unsaved changes: Save (then go on), Don't save, or Cancel.
@@ -4864,7 +4600,7 @@ pub fn mergeKey(parts: anytype) u64 {
 /// and Ctrl+Y off macOS; held, they repeat), save, save as, open, new. Cmd
 /// on macOS.
 fn historyKeys(wd: *dvui.WidgetData) void {
-    if (file_prompt != null or leave_prompt != null) return;
+    if (prompts.isOpen() or leave_prompt != null) return;
     for (dvui.events()) |*e| {
         if (keymap.shadowed(e, kmode("global"))) continue;
         const inv = keymap.match1(e, kmode("global")) orelse continue;
@@ -4966,14 +4702,14 @@ pub fn runAction(inv: keymap.Invocation) bool {
             if (canvas_prompt) return false;
             switch (inv.action) {
                 kact("file.save") => save(),
-                kact("file.save-as") => saveAs(),
+                kact("file.save-as") => askSaveAs(),
                 kact("edit.undo") => undo(),
                 else => redo(),
             }
         },
         kact("file.import-text"), kact("file.import-figure"), kact("file.import-model"), kact("file.import-program"), kact("file.import-legend-sheet"), kact("file.export-part"), kact("file.export-mesh") => {
             if (canvas_prompt) return false;
-            askForFile(switch (inv.action) {
+            prompts.ask(switch (inv.action) {
                 kact("file.import-text") => .import_text,
                 kact("file.import-figure") => .import_figure,
                 kact("file.import-model") => .import_model,
@@ -4989,7 +4725,7 @@ pub fn runAction(inv: keymap.Invocation) bool {
             if (canvas_prompt) return false;
             if (sheet_view.sheetToExport() == null) {
                 tell("Show or choose a legend sheet first: it is what is exported. ");
-            } else askForFile(.export_sheet);
+            } else prompts.ask(.export_sheet);
             return true;
         },
         kact("file.export-3mf") => {
@@ -4997,7 +4733,7 @@ pub fn runAction(inv: keymap.Invocation) bool {
             if (exportPart()) |pi| {
                 if (doc.state.model.panels.items[pi].fab.layers.len == 0) {
                     tell("This panel has no fabrication layers yet (its properties, Fabrication): there is nothing to make. ");
-                } else askForFile(.export_3mf);
+                } else prompts.ask(.export_3mf);
             } else tell("Choose a panel first: it is what is exported. ");
             return true;
         },
@@ -5007,15 +4743,11 @@ pub fn runAction(inv: keymap.Invocation) bool {
             return true;
         },
         kact("file.export-svg") => {
-            exportSvg();
+            if (!canvas_prompt) prompts.ask(.export_svg);
             return true;
         },
         kact("file.place-image") => {
-            if (!canvas_prompt and openCanvas()) {
-                canvas_images.image_prompt = true;
-                canvas_images.image_prompt_new = true;
-                canvas_images.image_prompt_system = systemFileDialog();
-            }
+            if (!canvas_prompt and openCanvas()) prompts.ask(.place_image);
             return true;
         },
         // The example documents (examples/, from where Graven was started),
@@ -5961,63 +5693,23 @@ var layout_prompt = false;
 var layout_prompt_new = false;
 
 fn layoutPrompt() void {
-    const saved_group = pushGroup("dialog.layout");
-    defer popGroup(saved_group);
-    const c = region_rect;
-    if (c.w <= 0 or c.h <= 0) return;
-    const w: f32 = 420;
-    const h: f32 = 170;
-    var r: dvui.Rect = .{ .x = c.x + (c.w - w) / 2, .y = c.y + (c.h - h) / 2, .w = w, .h = h };
-    var fw = dvui.floatingWindow(@src(), .{ .rect = &r, .resize = .none }, overlayOptions(16).override(.{ .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) } }));
-    defer fw.deinit();
-    var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(12) });
-    defer body.deinit();
-    dvui.labelNoFmt(@src(), "Save the pane layout as", .{}, .{ .font = dvui.Font.theme(.heading) });
-    var go = false;
-    var cancel = false;
-    for (dvui.events()) |*e| {
-        const inv = keymap.match1(e, kmode("dialog")) orelse continue;
-        switch (inv.action) {
-            kact("dialog.confirm") => go = true,
-            kact("dialog.cancel") => cancel = true,
-            else => continue,
-        }
-        e.handle(@src(), fw.data());
+    switch (prompts.line(@src(), .{
+        .group = "dialog.layout",
+        .title = "Save the pane layout as",
+        .label = "Name",
+        .initial = layout_name,
+        .note = "Kept in the shared settings; letters, digits, - and _.",
+        .confirm = "save",
+        .new = &layout_prompt_new,
+        .window = .{ .w = 420, .h = 200, .overlay = 16 },
+    })) {
+        .open => {},
+        .cancelled => layout_prompt = false,
+        .given => |name| {
+            layout_prompt = false;
+            saveLayoutAs(name);
+        },
     }
-    var name: []const u8 = "";
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-        defer row.deinit();
-        propName("Name");
-        var te = dvui.textEntry(@src(), .{ .text_initial = layout_name }, .{ .expand = .horizontal });
-        defer te.deinit();
-        if (layout_prompt_new) {
-            dvui.focusSubwindow(fw.data().id, null);
-            dvui.focusWidget(te.data().id, fw.data().id, null);
-            layout_prompt_new = false;
-        }
-        if (te.enter_pressed) go = true;
-        name = dvui.currentWindow().arena().dupe(u8, te.textGet()) catch "";
-    }
-    dvui.labelNoFmt(@src(), "Kept in the shared settings; letters, digits, - and _.", .{}, .{ .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) } });
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .{ .y = 8 } });
-        defer row.deinit();
-        keyButton(@src(), "cancel", 0, .{});
-        keyButton(@src(), "save", 0, .{ .style = .highlight });
-        // Its buttons as Enter and Esc: the answer pressed.
-        if (dialogAnswered(kact("dialog.confirm"))) go = true;
-        if (dialogAnswered(kact("dialog.cancel"))) cancel = true;
-    }
-    if (cancel) {
-        layout_prompt = false;
-        redraw.ask();
-        return;
-    }
-    if (!go) return;
-    layout_prompt = false;
-    saveLayoutAs(name);
-    redraw.ask();
 }
 
 /// Text › New flow is asking for the new flow's entry style.
@@ -6350,7 +6042,7 @@ fn modeByName(name: []const u8) ?layouts.Mode {
 /// The prompts the start screen can show: opening a file (and what it
 /// asks), recovered work, a file changed elsewhere.
 fn startPrompts() void {
-    if (file_prompt) |kind| filePrompt(kind);
+    prompts.draw();
     if (leave_prompt) |p| leavePrompt(p);
     if (recovery != null) recoveryPrompt();
     if (pending_transfer != null) pendingPrompt();
@@ -6402,7 +6094,6 @@ fn overlays() !void {
         defer o.end();
         logContent();
     }
-    if (export_prompt) exportPrompt();
     if (layout_prompt) layoutPrompt();
     if (new_flow_prompt) newFlowPrompt();
     if (ext_open_pending and doc.part_open and !doc.state.model.isEmptyPart()) {
@@ -6415,8 +6106,7 @@ fn overlays() !void {
         settings_pending = null;
         settings_view.show(sec, false);
     };
-    if (canvas_images.image_prompt) canvas_images.imagePrompt();
-    if (file_prompt) |kind| filePrompt(kind);
+    prompts.draw();
     if (doc.constrain_prompt != null) canvas_pointer.constrainPromptWindow();
     if (leave_prompt) |p| leavePrompt(p);
     if (recovery != null) recoveryPrompt();
@@ -9547,7 +9237,7 @@ fn updateModeStack() void {
             if (doc.equation_edit != null) push(&st, &n, kmode("expression-line.run"));
         }
     }
-    if (filePromptOpen() or export_prompt or layout_prompt or new_flow_prompt or canvas_images.image_prompt or doc.constrain_prompt != null or display_window) {
+    if (filePromptOpen() or layout_prompt or new_flow_prompt or doc.constrain_prompt != null or display_window) {
         push(&st, &n, kmode("dialog"));
     } else if (size_window) push(&st, &n, kmode("dialog.calibrate-size"));
     if (browser_pane.browserFocused()) push(&st, &n, kmode("browser"));
@@ -10363,7 +10053,7 @@ var elem_group: []const u8 = "";
 var base_buf: [160]u8 = undefined;
 pub var base_group: []const u8 = "";
 
-const SavedGroup = struct { buf: [160]u8, len: usize, base: [160]u8, base_len: usize };
+pub const SavedGroup = struct { buf: [160]u8, len: usize, base: [160]u8, base_len: usize };
 
 /// Elements from here on are in group `name` (absolute), until `popGroup`.
 pub fn pushGroup(name: []const u8) SavedGroup {
@@ -11407,7 +11097,7 @@ const handlers_shell = [_]ButtonHandler{
     handler("dialog.read-only.save-as", struct {
         fn f(_: i32) void {
             read_only_notice = 0;
-            saveAs();
+            askSaveAs();
         }
     }.f),
     handler("dialog.recovery.cancel", struct {
@@ -11505,7 +11195,7 @@ const handlers_shell = [_]ButtonHandler{
     handler("dialog.contention.save-mine-as", struct {
         fn f(_: i32) void {
             contention = null;
-            saveAs();
+            askSaveAs();
         }
     }.f),
     handler("dialog.contention.overwrite-with-mine", struct {
@@ -11946,15 +11636,7 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("fill.import-image", struct {
         fn f(_: i32) void {
-            // Imported, and the current fill style painted with it.
-            const ii = canvas_images.pickImageFile() orelse return;
-            const m = &doc.state.model;
-            const id = m.currentFill() orelse return;
-            var st = m.fill_styles.items[m.fillStyleIndex(id) orelse return].*;
-            if (st.pattern == .image) {
-                st.pattern.image.image = m.image_files.items[ii].id;
-                _ = act(.setFillStyle, .{ id, st }) catch {};
-            }
+            prompts.askForImage(doc.state.model.currentFill() orelse return);
         }
     }.f),
     handler("sketch.ink", struct {
@@ -12099,13 +11781,13 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("figures.import-svg", struct {
         fn f(_: i32) void {
-            askForFile(.import_figure);
+            prompts.ask(.import_figure);
         }
     }.f),
     handler("figure.replace-from-svg", struct {
         fn f(_: i32) void {
             if (doc.state.context != .figure_def) return;
-            askForFile(.replace_figure);
+            prompts.ask(.replace_figure);
         }
     }.f),
     handler("figure-place.show-figure", struct {

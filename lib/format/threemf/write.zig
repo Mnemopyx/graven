@@ -13,6 +13,7 @@
 //! _rels/.rels and 3D/3dmodel.model (3MF core specification, 2015/02).
 
 const std = @import("std");
+const zip = @import("graven_format_zip");
 
 const fab = @import("graven_layout").fab;
 const art = @import("graven_layout").art;
@@ -678,10 +679,11 @@ pub fn packageNamed(a: Allocator, name: []const u8, ps: []const Part, piece_name
 
 pub fn packageNamedMeta(a: Allocator, name: []const u8, ps: []const Part, piece_names: []const []const u8, meta: Meta) ![]u8 {
     const model_xml = try modelXml(a, name, ps, piece_names, meta);
-    return zipStored(a, &.{
-        .{ .name = "[Content_Types].xml", .data = content_types },
-        .{ .name = "_rels/.rels", .data = rels },
-        .{ .name = "3D/3dmodel.model", .data = model_xml },
+    // (Stored: deflating a large mesh takes longer than making it.)
+    return zip.write(a, &.{
+        .{ .name = "[Content_Types].xml", .data = content_types, .deflate = false },
+        .{ .name = "_rels/.rels", .data = rels, .deflate = false },
+        .{ .name = "3D/3dmodel.model", .data = model_xml, .deflate = false },
     });
 }
 
@@ -773,69 +775,6 @@ fn xmlText(w: *std.Io.Writer, s: []const u8) !void {
     };
 }
 
-pub const File = struct { name: []const u8, data: []const u8 };
-
-/// A stored ZIP of named files (a board house's Gerbers).
-pub fn zipFiles(a: Allocator, files: []const File) ![]u8 {
-    return zipStored(a, files);
-}
-
-/// A ZIP archive of `files`, stored (no compression), dated 1980-01-01.
-fn zipStored(a: Allocator, files: []const File) ![]u8 {
-    var out: std.Io.Writer.Allocating = .init(a);
-    const w = &out.writer;
-    const offsets = try a.alloc(u32, files.len);
-    const crcs = try a.alloc(u32, files.len);
-    for (files, offsets, crcs) |f, *off, *crc| {
-        off.* = @intCast(out.written().len);
-        crc.* = std.hash.Crc32.hash(f.data);
-        try w.writeInt(u32, 0x04034b50, .little);
-        try w.writeInt(u16, 20, .little); // version needed
-        try w.writeInt(u16, 0, .little); // flags
-        try w.writeInt(u16, 0, .little); // stored
-        try w.writeInt(u16, 0, .little); // time
-        try w.writeInt(u16, 0x0021, .little); // date: 1980-01-01
-        try w.writeInt(u32, crc.*, .little);
-        try w.writeInt(u32, @intCast(f.data.len), .little);
-        try w.writeInt(u32, @intCast(f.data.len), .little);
-        try w.writeInt(u16, @intCast(f.name.len), .little);
-        try w.writeInt(u16, 0, .little);
-        try w.writeAll(f.name);
-        try w.writeAll(f.data);
-    }
-    const cd_start: u32 = @intCast(out.written().len);
-    for (files, offsets, crcs) |f, off, crc| {
-        try w.writeInt(u32, 0x02014b50, .little);
-        try w.writeInt(u16, 20, .little); // made by
-        try w.writeInt(u16, 20, .little); // needed
-        try w.writeInt(u16, 0, .little);
-        try w.writeInt(u16, 0, .little);
-        try w.writeInt(u16, 0, .little);
-        try w.writeInt(u16, 0x0021, .little);
-        try w.writeInt(u32, crc, .little);
-        try w.writeInt(u32, @intCast(f.data.len), .little);
-        try w.writeInt(u32, @intCast(f.data.len), .little);
-        try w.writeInt(u16, @intCast(f.name.len), .little);
-        try w.writeInt(u16, 0, .little); // extra
-        try w.writeInt(u16, 0, .little); // comment
-        try w.writeInt(u16, 0, .little); // disk
-        try w.writeInt(u16, 0, .little); // internal attributes
-        try w.writeInt(u32, 0, .little); // external attributes
-        try w.writeInt(u32, off, .little);
-        try w.writeAll(f.name);
-    }
-    const cd_size: u32 = @as(u32, @intCast(out.written().len)) - cd_start;
-    try w.writeInt(u32, 0x06054b50, .little);
-    try w.writeInt(u16, 0, .little);
-    try w.writeInt(u16, 0, .little);
-    try w.writeInt(u16, @intCast(files.len), .little);
-    try w.writeInt(u16, @intCast(files.len), .little);
-    try w.writeInt(u32, cd_size, .little);
-    try w.writeInt(u32, cd_start, .little);
-    try w.writeInt(u16, 0, .little);
-    return out.toOwnedSlice();
-}
-
 /// Appends the points after `s`'s start, chords within `tol` of the curve.
 fn flatten(a: Allocator, pts: *std.ArrayList(geom.Point), s: geom.Segment, tol: f64) !void {
     const n: usize = switch (s) {
@@ -893,11 +832,11 @@ test "a region with a round hole as a closed prism: watertight, outward, its vol
 
     // And as a package: a ZIP with the three parts, stored.
     const ps = [_]Part{.{ .name = "plate, 0 to 2 mm", .colour = "black", .color = .hex("#1e1e1e"), .mesh = m }};
-    const zip = try package(a, "Plate", &ps);
-    try testing.expectEqual(@as(u32, 0x04034b50), std.mem.readInt(u32, zip[0..4], .little));
-    try testing.expect(std.mem.indexOf(u8, zip, "3D/3dmodel.model") != null);
-    try testing.expect(std.mem.indexOf(u8, zip, "displaycolor=\"#1E1E1EFF\"") != null);
-    try testing.expectEqual(@as(u32, 0x06054b50), std.mem.readInt(u32, zip[zip.len - 22 ..][0..4], .little));
+    const pkg = try package(a, "Plate", &ps);
+    try testing.expectEqual(@as(u32, 0x04034b50), std.mem.readInt(u32, pkg[0..4], .little));
+    try testing.expect(std.mem.indexOf(u8, pkg, "3D/3dmodel.model") != null);
+    try testing.expect(std.mem.indexOf(u8, pkg, "displaycolor=\"#1E1E1EFF\"") != null);
+    try testing.expectEqual(@as(u32, 0x06054b50), std.mem.readInt(u32, pkg[pkg.len - 22 ..][0..4], .little));
 }
 
 
@@ -1008,10 +947,10 @@ test "a part in two pieces apart: one object a piece, its colours inside it" {
     }
     try testing.expectApproxEqAbs(@as(f64, 200), vol[0], 1e-9);
     try testing.expectApproxEqAbs(@as(f64, 200), vol[1], 1e-9);
-    const zip = try package(a, "Tiles", ps);
-    try testing.expect(std.mem.indexOf(u8, zip, "name=\"Tiles 1\"") != null);
-    try testing.expect(std.mem.indexOf(u8, zip, "name=\"Tiles 2\"") != null);
-    try testing.expectEqual(@as(usize, 2), std.mem.count(u8, zip, "<item "));
+    const pkg = try package(a, "Tiles", ps);
+    try testing.expect(std.mem.indexOf(u8, pkg, "name=\"Tiles 1\"") != null);
+    try testing.expect(std.mem.indexOf(u8, pkg, "name=\"Tiles 2\"") != null);
+    try testing.expectEqual(@as(usize, 2), std.mem.count(u8, pkg, "<item "));
 }
 
 test "a stepped hole: closed, its outline shared by every band and flattened once" {

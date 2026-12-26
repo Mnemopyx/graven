@@ -3011,7 +3011,7 @@ pub const RefPlane = struct {
     /// Half its side as drawn, mm: how big it shows, nothing more.
     size: f64 = 15,
     pub fn normal(p: RefPlane) [3]f64 {
-        return .{ p.x[1] * p.y[2] - p.x[2] * p.y[1], p.x[2] * p.y[0] - p.x[0] * p.y[2], p.x[0] * p.y[1] - p.x[1] * p.y[0] };
+        return geom.v3.cross(p.x, p.y);
     }
 };
 

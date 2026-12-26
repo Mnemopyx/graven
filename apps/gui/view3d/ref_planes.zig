@@ -16,6 +16,7 @@ const std = @import("std");
 const dvui = @import("dvui");
 const redraw = @import("../redraw.zig");
 const layout = @import("graven_layout");
+const v3 = layout.geom.v3;
 const ObjectId = layout.model.ObjectId;
 const RefPlane = layout.model.RefPlane;
 const app = @import("../main.zig");
@@ -88,7 +89,7 @@ fn chosenFace(si: usize, f: faces.FaceRef) ?tools.canvas.Face {
 }
 
 pub fn planeOf(pl: faces.Plane) RefPlane {
-    return .{ .origin = pl.o, .x = pl.x, .y = shade3d.vunit(shade3d.vcross(pl.n, pl.x)) };
+    return .{ .origin = pl.o, .x = pl.x, .y = v3.unit(v3.cross(pl.n, pl.x)) };
 }
 
 /// Face `f` of a 3D reference (on its tile): the plane's origin on the
@@ -103,11 +104,11 @@ pub fn onReference(si: usize, f: faces.FaceRef) ?tools.canvas.Face {
     const s = faces.shownFor(si) orelse return null;
     const ar = dvui.currentWindow().arena();
     const mz = faces.measure(ar, s, f) orelse return null;
-    const n = shade3d.vunit(mz.normal);
+    const n = v3.unit(mz.normal);
     // Out along the normal to the face's farthest point: tangent there.
     var reach: f64 = 0;
     for (faces.faceTris(ar, s, f)) |ti| for (s.mesh.tris[ti]) |vi| {
-        reach = @max(reach, shade3d.vdot(shade3d.vsub(shade3d.v64(s.mesh.pos[vi]), mz.centroid), n));
+        reach = @max(reach, v3.dot(v3.sub(v3.from32(s.mesh.pos[vi]), mz.centroid), n));
     };
     const o: [3]f64 = .{ mz.centroid[0] + n[0] * reach, mz.centroid[1] + n[1] * reach, mz.centroid[2] + n[2] * reach };
     const tf = tileFrame(si, r.tile) orelse return null;
@@ -120,13 +121,13 @@ pub fn onReference(si: usize, f: faces.FaceRef) ?tools.canvas.Face {
 pub fn rayHit(p: RefPlane, area: dvui.Rect.Physical, cam: camera3d.Cam3d, sp: dvui.Point.Physical) ?f64 {
     const r = faces.ray(area, cam, sp);
     const n = p.normal();
-    const den = shade3d.vdot(r.d, n);
+    const den = v3.dot(r.d, n);
     if (@abs(den) < 1e-9) return null;
-    const t = shade3d.vdot(shade3d.vsub(p.origin, r.o), n) / den;
+    const t = v3.dot(v3.sub(p.origin, r.o), n) / den;
     if (t <= 0) return null;
     const q: [3]f64 = .{ r.o[0] + r.d[0] * t, r.o[1] + r.d[1] * t, r.o[2] + r.d[2] * t };
-    const rel = shade3d.vsub(q, p.origin);
-    if (@abs(shade3d.vdot(rel, p.x)) > p.size or @abs(shade3d.vdot(rel, p.y)) > p.size) return null;
+    const rel = v3.sub(q, p.origin);
+    if (@abs(v3.dot(rel, p.x)) > p.size or @abs(v3.dot(rel, p.y)) > p.size) return null;
     return t;
 }
 
@@ -168,8 +169,8 @@ pub fn draw(v: u8, si: usize, area: dvui.Rect.Physical, cam: camera3d.Cam3d) voi
     const cy: f64 = area.y + area.h / 2;
     const P = struct {
         fn f(a3: [3][3]f64, c: camera3d.Cam3d, ox: f64, oy: f64, q: [3]f64) dvui.Point.Physical {
-            const d = shade3d.vsub(q, c.target);
-            return .{ .x = @floatCast(ox + shade3d.vdot(d, a3[0]) * c.ppm), .y = @floatCast(oy - shade3d.vdot(d, a3[1]) * c.ppm) };
+            const d = v3.sub(q, c.target);
+            return .{ .x = @floatCast(ox + v3.dot(d, a3[0]) * c.ppm), .y = @floatCast(oy - v3.dot(d, a3[1]) * c.ppm) };
         }
     };
     const s = dvui.windowNaturalScale();
@@ -532,7 +533,7 @@ pub fn addFacing(index: usize, f: Facing) void {
         return;
     };
     if (rm.pos.len == 0) return;
-    var lo: [3]f64 = shade3d.v64(rm.pos[0]);
+    var lo: [3]f64 = v3.from32(rm.pos[0]);
     var hi = lo;
     for (rm.pos) |p| for (0..3) |k| {
         lo[k] = @min(lo[k], p[k]);
@@ -552,13 +553,13 @@ pub fn addFacing(index: usize, f: Facing) void {
     var nsum: [3]f64 = .{ 0, 0, 0 };
     const cos_max = @cos(std.math.degreesToRadians(35.0));
     for (rm.tris) |t| {
-        const p0 = shade3d.vsub(shade3d.v64(rm.pos[t[0]]), shift);
-        const p1 = shade3d.vsub(shade3d.v64(rm.pos[t[1]]), shift);
-        const p2 = shade3d.vsub(shade3d.v64(rm.pos[t[2]]), shift);
-        const cr = shade3d.vcross(shade3d.vsub(p1, p0), shade3d.vsub(p2, p0));
-        const a2 = @sqrt(shade3d.vdot(cr, cr));
+        const p0 = v3.sub(v3.from32(rm.pos[t[0]]), shift);
+        const p1 = v3.sub(v3.from32(rm.pos[t[1]]), shift);
+        const p2 = v3.sub(v3.from32(rm.pos[t[2]]), shift);
+        const cr = v3.cross(v3.sub(p1, p0), v3.sub(p2, p0));
+        const a2 = @sqrt(v3.dot(cr, cr));
         if (a2 < 1e-12) continue;
-        if (shade3d.vdot(cr, dir) / a2 < cos_max) continue;
+        if (v3.dot(cr, dir) / a2 < cos_max) continue;
         area += a2;
         for (0..3) |k| {
             c[k] += a2 * (p0[k] + p1[k] + p2[k]) / 3;
@@ -570,31 +571,31 @@ pub fn addFacing(index: usize, f: Facing) void {
         return;
     }
     for (&c) |*v| v.* /= area;
-    const n = shade3d.vunit(nsum);
+    const n = v3.unit(nsum);
     // The face's centre: the middle of its extent across the plane (a
     // face wider at its foot keeps its centre halfway up); then out along
     // the normal to its farthest point.
     const ax = faces.planeAt(c, n);
-    const ay = shade3d.vunit(shade3d.vcross(n, ax.x));
+    const ay = v3.unit(v3.cross(n, ax.x));
     var reach: f64 = 0;
     var ulo: f64 = std.math.inf(f64);
     var uhi: f64 = -std.math.inf(f64);
     var vlo: f64 = std.math.inf(f64);
     var vhi: f64 = -std.math.inf(f64);
     for (rm.tris) |t| {
-        const p0 = shade3d.vsub(shade3d.v64(rm.pos[t[0]]), shift);
-        const p1 = shade3d.vsub(shade3d.v64(rm.pos[t[1]]), shift);
-        const p2 = shade3d.vsub(shade3d.v64(rm.pos[t[2]]), shift);
-        const cr = shade3d.vcross(shade3d.vsub(p1, p0), shade3d.vsub(p2, p0));
-        const a2 = @sqrt(shade3d.vdot(cr, cr));
-        if (a2 < 1e-12 or shade3d.vdot(cr, dir) / a2 < cos_max) continue;
+        const p0 = v3.sub(v3.from32(rm.pos[t[0]]), shift);
+        const p1 = v3.sub(v3.from32(rm.pos[t[1]]), shift);
+        const p2 = v3.sub(v3.from32(rm.pos[t[2]]), shift);
+        const cr = v3.cross(v3.sub(p1, p0), v3.sub(p2, p0));
+        const a2 = @sqrt(v3.dot(cr, cr));
+        if (a2 < 1e-12 or v3.dot(cr, dir) / a2 < cos_max) continue;
         for ([_][3]f64{ p0, p1, p2 }) |q| {
-            const d = shade3d.vsub(q, c);
-            reach = @max(reach, shade3d.vdot(d, n));
-            ulo = @min(ulo, shade3d.vdot(d, ax.x));
-            uhi = @max(uhi, shade3d.vdot(d, ax.x));
-            vlo = @min(vlo, shade3d.vdot(d, ay));
-            vhi = @max(vhi, shade3d.vdot(d, ay));
+            const d = v3.sub(q, c);
+            reach = @max(reach, v3.dot(d, n));
+            ulo = @min(ulo, v3.dot(d, ax.x));
+            uhi = @max(uhi, v3.dot(d, ax.x));
+            vlo = @min(vlo, v3.dot(d, ay));
+            vhi = @max(vhi, v3.dot(d, ay));
         }
     }
     const um = (ulo + uhi) / 2;
@@ -603,7 +604,7 @@ pub fn addFacing(index: usize, f: Facing) void {
     for (0..3) |k| o[k] = c[k] + ax.x[k] * um + ay[k] * vm + n[k] * reach;
     const pl = faces.planeAt(o, n);
     const names = [_][]const u8{ "Top", "Front", "Back", "Left", "Right", "Bottom" };
-    const id = app.act(.addReferencePlane, .{ ref.id, RefPlane{ .name = names[@backingInt(f)], .origin = pl.o, .x = pl.x, .y = shade3d.vunit(shade3d.vcross(pl.n, pl.x)), .size = 8 } }) catch {
+    const id = app.act(.addReferencePlane, .{ ref.id, RefPlane{ .name = names[@backingInt(f)], .origin = pl.o, .x = pl.x, .y = v3.unit(v3.cross(pl.n, pl.x)), .size = 8 } }) catch {
         app.tell("The plane could not be made. ");
         return;
     };

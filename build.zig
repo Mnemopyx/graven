@@ -258,7 +258,8 @@ pub fn build(b: *std.Build) void {
     layout.addImport("graven_format_image", format_mods.image);
     ui_mod.addImport("graven_format_toml", format_mods.toml);
     format_mods.rtf.addImport("graven_richtext", richtext);
-    format_mods.gerber.addImport("graven_format_threemf", format_mods.threemf);
+    format_mods.gerber.addImport("graven_format_zip", format_mods.zip);
+    format_mods.threemf.addImport("graven_format_zip", format_mods.zip);
     format_mods.native.addImport("graven_glyphic", glyphic);
     format_mods.native.addImport("graven_sheet", sheet);
     format_mods.native.addImport("graven_format_zip", format_mods.zip);
@@ -367,7 +368,7 @@ pub fn build(b: *std.Build) void {
         }),
     });
     cli.root_module.addAnonymousImport("ext_icon_rules", .{ .root_source_file = b.path("apps/gui/ext_icon_rules.zig") });
-    cli.root_module.addAnonymousImport("ext_package", .{ .root_source_file = b.path("apps/gui/ext_package.zig") });
+    cli.root_module.addAnonymousImport("ext_package", .{ .root_source_file = b.path("apps/gui/ext_package.zig"), .imports = &.{ .{ .name = "graven_format_zip", .module = format_mods.zip }, .{ .name = "graven_format_toml", .module = format_mods.toml } } });
     b.installArtifact(cli);
     const run_cli = b.addRunArtifact(cli);
     run_cli.addPassthruArgs();
@@ -425,6 +426,8 @@ pub fn build(b: *std.Build) void {
                         .{ .name = "dvui", .module = dvui_dep.module("dvui_sdl3") },
                         .{ .name = "graven_layout", .module = layout },
                         .{ .name = "graven_config", .module = config },
+                        .{ .name = "graven_format_zip", .module = format_mods.zip },
+                        .{ .name = "graven_format_toml", .module = format_mods.toml },
                         .{ .name = "graven_fontsearch", .module = fontsearch },
                         .{ .name = "graven_fonts_local", .module = fonts_local },
                         .{ .name = "graven_fonts_folders", .module = fonts_folders },
@@ -472,6 +475,8 @@ pub fn build(b: *std.Build) void {
                     .{ .name = "dvui", .module = dvui_dep.module("dvui_testing") },
                     .{ .name = "graven_layout", .module = layout },
                     .{ .name = "graven_config", .module = config },
+                    .{ .name = "graven_format_zip", .module = format_mods.zip },
+                    .{ .name = "graven_format_toml", .module = format_mods.toml },
                     .{ .name = "graven_fontsearch", .module = fontsearch },
                     .{ .name = "graven_fonts_local", .module = fonts_local },
                     .{ .name = "graven_fonts_folders", .module = fonts_folders },
@@ -920,7 +925,11 @@ fn packageExtension(b: *std.Build, id: []const u8) std.Build.LazyPath {
             .optimize = .Debug,
         }),
     });
-    tool.root_module.addAnonymousImport("ext_package", .{ .root_source_file = b.path("apps/gui/ext_package.zig") });
+    // (For the machine that builds, whatever is built.)
+    tool.root_module.addAnonymousImport("ext_package", .{ .root_source_file = b.path("apps/gui/ext_package.zig"), .imports = &.{
+        .{ .name = "graven_format_zip", .module = b.createModule(.{ .root_source_file = b.path("lib/format/zip/root.zig"), .target = b.graph.host, .optimize = .Debug }) },
+        .{ .name = "graven_format_toml", .module = b.createModule(.{ .root_source_file = b.path("lib/format/toml/toml.zig"), .target = b.graph.host, .optimize = .Debug }) },
+    } });
     const run = b.addRunArtifact(tool);
     const out = run.addOutputFileArg(b.fmt("{s}.zip", .{id}));
     run.addFileArg(b.path(toml_path));

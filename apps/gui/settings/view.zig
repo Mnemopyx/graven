@@ -18,6 +18,7 @@ const std = @import("std");
 const dvui = @import("dvui");
 const redraw = @import("../redraw.zig");
 const app = @import("../main.zig");
+const prompts = @import("../prompts.zig");
 const docviews = @import("../views.zig");
 const doc = @import("../doc.zig");
 const icons = @import("../icons.zig");
@@ -236,7 +237,7 @@ pub const handlers = [_]app.ButtonHandler{
     }.f),
     app.handler("settings.extensions.install", struct {
         fn f(_: i32) void {
-            app.askForFile(.install_extension);
+            prompts.ask(.install_extension);
         }
     }.f),
     app.handler("settings.display-correction", struct {

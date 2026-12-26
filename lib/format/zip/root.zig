@@ -1,9 +1,9 @@
 //! ZIP archives (APPNOTE 6.3), the parts Graven needs: one disk, no zip64,
 //! no encryption; entries stored or deflated (`graven_format_zip`). The
 //! container under Graven's native archive (`native/archive.zig`, Mnemopyx
-//! 2026-12-13), and the shape 3MF and extension packages share (their own
-//! copies, `threemf/write.zig` and `apps/gui/ext_package.zig`, are to move
-//! onto this). Only std.
+//! 2026-12-13), and under 3MF, a board house's Gerbers, Excel workbooks and
+//! extension packages: nothing else in Graven reads or writes a zip.
+//! Only std.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -117,6 +117,14 @@ pub fn read(a: Allocator, e: Entry) ReadError![]u8 {
         },
         else => return error.Unsupported,
     }
+}
+
+/// Entry `e`'s contents without copying them where they are held stored:
+/// then a slice of the zip itself; else inflated, as `read`.
+pub fn view(a: Allocator, e: Entry) ReadError![]const u8 {
+    if (e.method != 0) return read(a, e);
+    if (std.hash.Crc32.hash(e.data) != e.crc) return error.Corrupt;
+    return e.data;
 }
 
 /// A file to put in a zip.

@@ -8,21 +8,8 @@
 const std = @import("std");
 const jobs = @import("graven_jobs");
 
-const V = [3]f32;
-
-fn sub(a: V, b: V) V {
-    return .{ a[0] - b[0], a[1] - b[1], a[2] - b[2] };
-}
-fn dot(a: V, b: V) f32 {
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-fn cross(a: V, b: V) V {
-    return .{ a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
-}
-fn unit(a: V) V {
-    const l = @sqrt(dot(a, a));
-    return if (l > 0) .{ a[0] / l, a[1] / l, a[2] / l } else .{ 0, 0, 1 };
-}
+const v3 = @import("graven_layout").geom.v3f;
+const V = v3.V;
 
 const Node = struct {
     lo: V,
@@ -100,18 +87,18 @@ const Tree = struct {
                 for (t.order[n.first .. n.first + n.count]) |ti| {
                     const tr = t.tris[ti];
                     const v0 = t.pos[tr[0]];
-                    const e1 = sub(t.pos[tr[1]], v0);
-                    const e2 = sub(t.pos[tr[2]], v0);
-                    const pv = cross(d, e2);
-                    const det = dot(e1, pv);
+                    const e1 = v3.sub(t.pos[tr[1]], v0);
+                    const e2 = v3.sub(t.pos[tr[2]], v0);
+                    const pv = v3.cross(d, e2);
+                    const det = v3.dot(e1, pv);
                     if (@abs(det) < 1e-12) continue;
-                    const tv = sub(o, v0);
-                    const u = dot(tv, pv) / det;
+                    const tv = v3.sub(o, v0);
+                    const u = v3.dot(tv, pv) / det;
                     if (u < 0 or u > 1) continue;
-                    const qv = cross(tv, e1);
-                    const w = dot(d, qv) / det;
+                    const qv = v3.cross(tv, e1);
+                    const w = v3.dot(d, qv) / det;
                     if (w < 0 or u + w > 1) continue;
-                    const tt = dot(e2, qv) / det;
+                    const tt = v3.dot(e2, qv) / det;
                     if (tt > 1e-4 and tt < far) return true;
                 }
             } else if (sp + 2 <= stack.len) {
@@ -166,10 +153,10 @@ pub fn compute(task: ?*jobs.Task, a: std.mem.Allocator, pos: []const V, tris: []
         if (!u) continue;
         // A frame about the normal, turned by the vertex's index so the
         // pattern does not repeat from vertex to vertex.
-        const t0 = unit(if (@abs(n[0]) < 0.9) cross(n, .{ 1, 0, 0 }) else cross(n, .{ 0, 1, 0 }));
-        const t1 = cross(n, t0);
+        const t0 = v3.unit(if (@abs(n[0]) < 0.9) v3.cross(n, .{ 1, 0, 0 }) else v3.cross(n, .{ 0, 1, 0 }));
+        const t1 = v3.cross(n, t0);
         const turn: f32 = @as(f32, @floatFromInt((vi *% 2654435761) % 1024)) / 1024 * 2 * std.math.pi;
-        const in = unit(inward[vi]);
+        const in = v3.unit(inward[vi]);
         const step = 0.02 * radius;
         const o: V = .{ p[0] + (n[0] + in[0]) * step, p[1] + (n[1] + in[1]) * step, p[2] + (n[2] + in[2]) * step };
         var open: f32 = 0;
@@ -181,7 +168,7 @@ pub fn compute(task: ?*jobs.Task, a: std.mem.Allocator, pos: []const V, tris: []
             const x = rad * @cos(ang);
             const y = rad * @sin(ang);
             const z = @sqrt(@max(0, 1 - f));
-            const d = unit(.{ t0[0] * x + t1[0] * y + n[0] * z, t0[1] * x + t1[1] * y + n[1] * z, t0[2] * x + t1[2] * y + n[2] * z });
+            const d = v3.unit(.{ t0[0] * x + t1[0] * y + n[0] * z, t0[1] * x + t1[1] * y + n[1] * z, t0[2] * x + t1[2] * y + n[2] * z });
             if (!tree.occluded(o, d, radius)) open += 1;
         }
         out[vi] = open / rays;

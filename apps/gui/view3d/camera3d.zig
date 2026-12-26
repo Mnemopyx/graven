@@ -1,12 +1,12 @@
 const std = @import("std");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const v3 = @import("graven_layout").geom.v3;
 const redraw = @import("../redraw.zig");
 const docviews = @import("../views.zig");
 const occt3d = @import("graven_occt3d");
 const app = @import("../main.zig");
 const cut_view = @import("cut_view.zig");
-const shade3d = @import("shade3d.zig");
 const doc = @import("../doc.zig");
 
 pub const Cam3d = struct {
@@ -269,12 +269,12 @@ pub const view_cube = struct {
 
     fn cubePoint(r: dvui.Rect.Physical, ax: [3][3]f64, p: [3]f64) dvui.Point.Physical {
         const k = scale(r);
-        return .{ .x = @floatCast(r.x + r.w / 2 + shade3d.vdot(p, ax[0]) * k), .y = @floatCast(r.y + r.h / 2 - shade3d.vdot(p, ax[1]) * k) };
+        return .{ .x = @floatCast(r.x + r.w / 2 + v3.dot(p, ax[0]) * k), .y = @floatCast(r.y + r.h / 2 - v3.dot(p, ax[1]) * k) };
     }
 
     /// How much facet `f` faces the viewer (above 0: seen).
     fn facing(f: Facet, ax: [3][3]f64) f64 {
-        return -shade3d.vdot(f.n, ax[2]);
+        return -v3.dot(f.n, ax[2]);
     }
 
     /// Facet `f` on screen, wound one way (fillConvex wants that).

@@ -19,6 +19,7 @@
 const std = @import("std");
 const layout = @import("graven_layout");
 const geom = layout.geom;
+const v3 = geom.v3;
 const model = layout.model;
 const RefPlane = model.RefPlane;
 
@@ -247,19 +248,7 @@ const Grid = struct {
 
 fn onPlane(p: RefPlane, q: [3]f64) [2]f64 {
     const d: [3]f64 = .{ q[0] - p.origin[0], q[1] - p.origin[1], q[2] - p.origin[2] };
-    return .{ dot(d, p.x), dot(d, p.y) };
-}
-
-fn dot(a: [3]f64, b: [3]f64) f64 {
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
-fn sub(a: [3]f64, b: [3]f64) [3]f64 {
-    return .{ a[0] - b[0], a[1] - b[1], a[2] - b[2] };
-}
-
-fn cross(a: [3]f64, b: [3]f64) [3]f64 {
-    return .{ a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
+    return .{ v3.dot(d, p.x), v3.dot(d, p.y) };
 }
 
 /// Decals `ds` projected onto a reference's surface (`pos`, `tris`, in
@@ -284,8 +273,8 @@ pub fn drape(a: std.mem.Allocator, pos: []const [3]f64, tris: []const [3]u32, ds
             } else true;
             if (!ok) continue;
             // Facing out of the surface, towards the plane.
-            const fn_ = cross(sub(corner[1], corner[0]), sub(corner[2], corner[0]));
-            const flip = dot(fn_, n) < 0;
+            const fn_ = v3.cross(v3.sub(corner[1], corner[0]), v3.sub(corner[2], corner[0]));
+            const flip = v3.dot(fn_, n) < 0;
             const base: u32 = @intCast(out_pos.items.len);
             for (corner) |q| try out_pos.append(a, q);
             try out_tris.append(a, if (flip) .{ base, base + 2, base + 1 } else .{ base, base + 1, base + 2 });
@@ -308,19 +297,19 @@ fn hit(g: Grid, pos: []const [3]f64, tris: []const [3]u32, n: [3]f64, uv: [2]f32
     var best: ?f64 = null;
     for (cell.items) |ti| {
         const t = tris[ti];
-        const e1 = sub(pos[t[1]], pos[t[0]]);
-        const e2 = sub(pos[t[2]], pos[t[0]]);
-        const pv = cross(d, e2);
-        const det = dot(e1, pv);
+        const e1 = v3.sub(pos[t[1]], pos[t[0]]);
+        const e2 = v3.sub(pos[t[2]], pos[t[0]]);
+        const pv = v3.cross(d, e2);
+        const det = v3.dot(e1, pv);
         if (@abs(det) < 1e-12) continue;
         const inv = 1 / det;
-        const tv = sub(o, pos[t[0]]);
-        const bu = dot(tv, pv) * inv;
+        const tv = v3.sub(o, pos[t[0]]);
+        const bu = v3.dot(tv, pv) * inv;
         if (bu < -1e-9 or bu > 1 + 1e-9) continue;
-        const qv = cross(tv, e1);
-        const bv = dot(d, qv) * inv;
+        const qv = v3.cross(tv, e1);
+        const bv = v3.dot(d, qv) * inv;
         if (bv < -1e-9 or bu + bv > 1 + 1e-9) continue;
-        const tt = dot(e2, qv) * inv;
+        const tt = v3.dot(e2, qv) * inv;
         if (tt < 0) continue;
         if (best == null or tt < best.?) best = tt;
     }

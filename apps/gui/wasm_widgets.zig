@@ -34,6 +34,7 @@ const c = @import("wamr");
 const platform = @import("graven_platform");
 pub const geometry = @import("zparades_script");
 const ext_package = @import("ext_package.zig");
+const zip = ext_package.zip;
 const schema_form = @import("schema_form.zig");
 const config = @import("graven_config");
 
@@ -183,32 +184,10 @@ pub fn roleKey(index: usize, op_name: []const u8, role: []const u8) ?[]const u8 
 
 /// The built-in extensions (extensions/<id>/, packed by build.zig), then
 /// those installed (`loadInstalled`).
-const builtins = [_]Ext{ builtin("colour-mixer"), builtin("gridfinity"), builtin("app-probe"), builtin("fasteners"), builtin("filaments") };
+const builtins = [_][]const u8{ @embedFile("ext_colour-mixer"), @embedFile("ext_gridfinity"), @embedFile("ext_app-probe"), @embedFile("ext_fasteners"), @embedFile("ext_filaments") };
 pub const max_exts = 64;
-var store: [max_exts]Ext = builtins ++ @as([max_exts - builtins.len]Ext, undefined);
-pub var exts: []Ext = store[0..builtins.len];
-
-/// Built-in extension `id`: its zip, embedded, its id, name and kind read
-/// from its extension.toml when Graven is built (stored entries: slices
-/// of the zip).
-fn builtin(comptime id: []const u8) Ext {
-    const pkg = @embedFile("ext_" ++ id);
-    const toml = (ext_package.entry(pkg, ext_package.toml_name) orelse @compileError("extension " ++ id ++ " has no extension.toml")).data;
-    const module = ext_package.tomlString(toml, "extension", "module") orelse @compileError("extension " ++ id ++ ": no [extension] module");
-    const wasm = (ext_package.entry(pkg, module) orelse @compileError("extension " ++ id ++ " has no " ++ module)).data;
-    const tid = ext_package.tomlString(toml, "extension", "id") orelse @compileError("extension " ++ id ++ ": no [extension] id");
-    if (!std.mem.eql(u8, tid, id)) @compileError("extension directory " ++ id ++ " holds id " ++ tid);
-    return .{
-        .id = id,
-        .name = ext_package.tomlString(toml, "extension", "name") orelse id,
-        .kind = ext_package.tomlString(toml, "extension", "kind") orelse "widgets",
-        .version = ext_package.tomlString(toml, "extension", "version") orelse "",
-        .description = ext_package.tomlString(toml, "extension", "description") orelse "",
-        .pkg = pkg,
-        .toml = toml,
-        .wasm = wasm,
-    };
-}
+var store: [max_exts]Ext = undefined;
+pub var exts: []Ext = store[0..0];
 
 /// An installed package not loaded, and why.
 pub const Refused = struct { path: []const u8, why: []const u8 };
@@ -220,12 +199,8 @@ pub var refused: std.ArrayList(Refused) = .empty;
 /// `refused`, and logged). Once, at start.
 pub fn loadInstalled() void {
     const a = std.heap.page_allocator;
-    // The built-ins checked as installed ones are: one that fails is
-    // marked failed (never started), its reason in Properties.
-    for (exts[0..builtins.len]) |*x| if (validate(a, x.toml, x.wasm)) |why| {
-        x.started = true;
-        fail(x, why);
-    };
+    // (Kept when Graven starts again in one process, as its tests do.)
+    if (exts.len == 0) for (builtins) |pkg| if (add(a, pkg, "")) |why| std.log.err("a built-in extension is not loaded: {s}", .{why});
     const folder = extensionsFolder() orelse return;
     const io = dvui.io;
     var dir = std.Io.Dir.cwd().openDir(io, folder, .{ .iterate = true }) catch return;
@@ -245,33 +220,28 @@ pub fn loadInstalled() void {
 fn installed(a: std.mem.Allocator, dir: std.Io.Dir, name: []const u8, path: []const u8) ?[]const u8 {
     if (exts.len == max_exts) return "too many extensions";
     const pkg = dir.readFileAlloc(dvui.io, name, a, .limited(256 << 20)) catch return "it could not be read";
-    const te = ext_package.entry(pkg, ext_package.toml_name) orelse return "it holds no extension.toml";
-    const toml = ext_package.read(a, te) catch return "its extension.toml could not be unpacked";
-    var doc = config.toml.parse(a, toml, null) catch return "its extension.toml could not be read";
-    const str = struct {
-        fn get(d: *const config.toml.Doc, key: []const u8) ?[]const u8 {
-            const v = d.get(key) orelse return null;
-            return if (v == .string) v.string else null;
-        }
-    };
-    const module = str.get(&doc, "extension.module") orelse return "its extension.toml names no [extension] module";
-    const me = ext_package.entry(pkg, module) orelse return "it holds no module of the name its extension.toml gives";
-    const wasm = ext_package.read(a, me) catch return "its module could not be unpacked";
-    const id = str.get(&doc, "extension.id") orelse return "its extension.toml names no [extension] id";
-    for (exts) |x| if (std.mem.eql(u8, x.id, id)) return "another extension has its id";
-    if (validate(a, toml, wasm)) |why| return why;
-    store[exts.len] = .{
-        .id = id,
-        .name = str.get(&doc, "extension.name") orelse id,
-        .kind = str.get(&doc, "extension.kind") orelse "widgets",
-        .version = str.get(&doc, "extension.version") orelse "",
-        .description = str.get(&doc, "extension.description") orelse "",
-        .pkg = pkg,
-        .toml = toml,
-        .wasm = wasm,
-        .path = path,
-    };
+    return add(a, pkg, path);
+}
+
+/// The extension in zip `pkg` listed, installed at `path` or built in (none);
+/// why not, if not. A built-in that fails its check is listed as failed
+/// (never started), its reason in Properties.
+fn add(a: std.mem.Allocator, pkg: []const u8, path: []const u8) ?[]const u8 {
+    var why: []const u8 = "";
+    const m = ext_package.Metadata.read(a, pkg, &why) catch return why;
+    const me = zip.entry(pkg, m.module) orelse return "it holds no module of the name its extension.toml gives";
+    const wasm = zip.view(a, me) catch return "its module could not be unpacked";
+    const text = zip.view(a, zip.entry(pkg, ext_package.toml_name).?) catch return "its extension.toml could not be unpacked";
+    for (exts) |x| if (std.mem.eql(u8, x.id, m.id)) return "another extension has its id";
+    const wrong = validate(a, text, wasm);
+    if (path.len > 0) if (wrong) |w| return w;
     exts = store[0 .. exts.len + 1];
+    const x = &exts[exts.len - 1];
+    x.* = .{ .id = m.id, .name = m.name, .kind = m.kind, .version = m.version, .description = m.description, .pkg = pkg, .toml = text, .wasm = wasm, .path = path };
+    if (wrong) |w| {
+        x.started = true;
+        fail(x, w);
+    }
     return null;
 }
 
@@ -298,14 +268,10 @@ pub fn install(src: []const u8) ?[]const u8 {
     const io = dvui.io;
     const pkg = std.Io.Dir.cwd().readFileAlloc(io, src, a, .limited(256 << 20)) catch return "the file could not be read";
     defer a.free(pkg);
-    const te = ext_package.entry(pkg, ext_package.toml_name) orelse return "it is not an extension: it holds no extension.toml";
-    const toml = ext_package.read(a, te) catch return "its extension.toml could not be unpacked";
-    var doc = config.toml.parse(a, toml, null) catch return "its extension.toml could not be read";
-    defer doc.deinit();
-    const idv = doc.get("extension.id") orelse return "its extension.toml names no [extension] id";
-    if (idv != .string or idv.string.len == 0) return "its extension.toml names no [extension] id";
-    const id = idv.string;
-    for (id) |ch| if (!(std.ascii.isAlphanumeric(ch) or ch == '-' or ch == '_' or ch == '.')) return "its id has characters a file name cannot hold";
+    var why: []const u8 = "";
+    var m = ext_package.Metadata.read(a, pkg, &why) catch return why;
+    defer m.doc.deinit();
+    const id = m.id;
     for (exts) |x| if (std.mem.eql(u8, x.id, id) and !x.removed) {
         return if (x.path.len == 0) "a built-in extension has its id" else "an extension of that id is installed: remove it first";
     };
@@ -316,9 +282,9 @@ pub fn install(src: []const u8) ?[]const u8 {
     const name = std.fmt.allocPrint(a, "{s}.zip", .{id}) catch return "out of memory";
     const path = std.fs.path.join(a, &.{ folder, name }) catch return "out of memory";
     dir.writeFile(io, .{ .sub_path = name, .data = pkg }) catch return "it could not be written into the extensions folder";
-    if (installed(a, dir, name, path)) |why| {
+    if (installed(a, dir, name, path)) |w| {
         dir.deleteFile(io, name) catch {};
-        return why;
+        return w;
     }
     return null;
 }
@@ -356,8 +322,8 @@ pub fn resourceOf(x: *const Ext, name: []const u8) ?[]const u8 {
     const key = std.fmt.bufPrint(&kb, "resources.{s}", .{name}) catch return null;
     const v = doc.get(key) orelse return null;
     if (v != .string) return null;
-    const e = ext_package.entry(x.pkg, v.string) orelse return null;
-    return ext_package.read(a, e) catch null;
+    const e = zip.entry(x.pkg, v.string) orelse return null;
+    return zip.view(a, e) catch null;
 }
 
 /// File `path` of extension `id`'s zip (read for the run), or null: for
@@ -366,8 +332,8 @@ pub fn resourceOf(x: *const Ext, name: []const u8) ?[]const u8 {
 pub fn extensionFile(id: []const u8, path: []const u8) ?[]const u8 {
     if (!packagePath(path)) return null;
     const k = indexOf(id) orelse return null;
-    const e = ext_package.entry(exts[k].pkg, path) orelse return null;
-    return ext_package.read(std.heap.page_allocator, e) catch null;
+    const e = zip.entry(exts[k].pkg, path) orelse return null;
+    return zip.view(std.heap.page_allocator, e) catch null;
 }
 
 /// The one the window shows.
@@ -666,8 +632,8 @@ fn packagePath(path: []const u8) bool {
 fn aFile(path: []const u8, buf: []u8) i32 {
     const x = calling_ext orelse return -1;
     if (!packagePath(path)) return -1;
-    const e = ext_package.entry(x.pkg, path) orelse return -1;
-    const data = ext_package.read(std.heap.page_allocator, e) catch return -1;
+    const e = zip.entry(x.pkg, path) orelse return -1;
+    const data = zip.view(std.heap.page_allocator, e) catch return -1;
     const n = @min(data.len, buf.len);
     @memcpy(buf[0..n], data[0..n]);
     return @intCast(data.len);
@@ -679,7 +645,7 @@ fn aFiles(prefix: []const u8) i32 {
     const x = calling_ext orelse return 1;
     var s: std.json.Stringify = .{ .writer = &reply_buf.writer };
     s.beginArray() catch return 1;
-    var it = ext_package.Entries.init(x.pkg) orelse return 1;
+    var it = zip.Entries.init(x.pkg) orelse return 1;
     while (it.next()) |e| if (std.mem.startsWith(u8, e.name, prefix)) s.write(e.name) catch return 1;
     s.endArray() catch return 1;
     return 0;

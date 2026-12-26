@@ -4,6 +4,7 @@ const layout = @import("graven_layout");
 const geom = layout.geom;
 const Parent = layout.model.Parent;
 const app = @import("../main.zig");
+const prompts = @import("../prompts.zig");
 const ribbon_pane = @import("../ribbon_pane.zig");
 const browser_pane = @import("../browser_pane.zig");
 const doc = @import("../doc.zig");
@@ -99,7 +100,7 @@ pub const handlers_sheet = [_]app.ButtonHandler{
     }.f),
     app.handler("sheets.import-colours", struct {
         fn f(_: i32) void {
-            app.askForFile(.import_colours);
+            prompts.ask(.import_colours);
         }
     }.f),
     app.handler("sheets.add-css-colours", struct {

@@ -2,6 +2,7 @@ const std = @import("std");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const v3 = layout.geom.v3;
 const display = @import("../display.zig");
 const gpu = @import("../gpu.zig");
 const keymap = @import("../keymap.zig");
@@ -61,7 +62,7 @@ pub fn drawMesh(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, ms: oc
         var lo: f64 = std.math.inf(f64);
         var sum: [3]f64 = .{ 0, 0, 0 };
         for (ms.tris[o.tris[0]..o.tris[1]]) |t| for (t) |vi| {
-            const p = shade3d.v64(ms.pos[vi]);
+            const p = v3.from32(ms.pos[vi]);
             hi = @max(hi, p[2]);
             lo = @min(lo, p[2]);
             sum = .{ sum[0] + p[0], sum[1] + p[1], sum[2] + p[2] };
@@ -69,25 +70,25 @@ pub fn drawMesh(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, ms: oc
         const nv: f64 = @floatFromInt(3 * (o.tris[1] - o.tris[0]));
         const mid: [3]f64 = .{ sum[0] / nv, sum[1] / nv, sum[2] / nv };
         const g: u32 = @intCast(groups.items.len);
-        groups.append(ar, .{ .level = @floatCast(@round((if (below) -lo else hi) * 1e4) / 1e4), .depth = @floatCast(shade3d.vdot(shade3d.vsub(mid, c.target), ax[2])), .mid = mid }) catch return;
+        groups.append(ar, .{ .level = @floatCast(@round((if (below) -lo else hi) * 1e4) / 1e4), .depth = @floatCast(v3.dot(v3.sub(mid, c.target), ax[2])), .mid = mid }) catch return;
         @memset(group_of[o.tris[0]..o.tris[1]], g);
     };
     const Item = struct { t: u32, level: f32, top: bool, depth: f32, group: u32 = 0, gdepth: f32 = 0 };
     var items: std.ArrayList(Item) = .empty;
     for (ms.tris, 0..) |t, k| {
-        const p0 = shade3d.v64(ms.pos[t[0]]);
-        const p1 = shade3d.v64(ms.pos[t[1]]);
-        const p2 = shade3d.v64(ms.pos[t[2]]);
-        const n = shade3d.vcross(shade3d.vsub(p1, p0), shade3d.vsub(p2, p0));
+        const p0 = v3.from32(ms.pos[t[0]]);
+        const p1 = v3.from32(ms.pos[t[1]]);
+        const p2 = v3.from32(ms.pos[t[2]]);
+        const n = v3.cross(v3.sub(p1, p0), v3.sub(p2, p0));
         // The plane shows from both sides (seen through from below).
-        if (shade3d.vdot(n, ax[2]) >= 0 and !mesh_jobs.isPlane(ms.colour[k])) continue;
+        if (v3.dot(n, ax[2]) >= 0 and !mesh_jobs.isPlane(ms.colour[k])) continue;
         const mid: [3]f64 = .{ (p0[0] + p1[0] + p2[0]) / 3, (p0[1] + p1[1] + p2[1]) / 3, (p0[2] + p1[2] + p2[2]) / 3 };
-        const nz = @abs(shade3d.vunit(n)[2]);
+        const nz = @abs(v3.unit(n)[2]);
         const top = nz > 0.99;
         // From below, the same order mirrored: down through the heights,
         // the flat faces (bottoms) hiding what is above them.
         const level = if (top) (if (below) -mid[2] else mid[2]) else if (below) -@min(p0[2], @min(p1[2], p2[2])) else @max(p0[2], @max(p1[2], p2[2]));
-        const depth: f32 = @floatCast(shade3d.vdot(shade3d.vsub(mid, c.target), ax[2]));
+        const depth: f32 = @floatCast(v3.dot(v3.sub(mid, c.target), ax[2]));
         const g = group_of[k];
         if (g != 0) {
             const gr = groups.items[g];
@@ -95,14 +96,14 @@ pub fn drawMesh(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, ms: oc
             // facing its own middle, its underside) never shows: left out,
             // so no order can bring it forward.
             if (!below and !slots3d.isDecal(ms.colour[k])) {
-                const un = shade3d.vunit(n);
+                const un = v3.unit(n);
                 const out: [2]f64 = .{ mid[0] - gr.mid[0], mid[1] - gr.mid[1] };
                 if (un[2] < -0.1 or (un[2] < 0.7 and un[0] * out[0] + un[1] * out[1] < 0)) continue;
             }
             // Inside a reference: by each triangle's nearest corner, which
             // keeps long faces (a space bar's) behind those nearer them.
             var near: f64 = std.math.inf(f64);
-            for ([_][3]f64{ p0, p1, p2 }) |q| near = @min(near, shade3d.vdot(shade3d.vsub(q, c.target), ax[2]));
+            for ([_][3]f64{ p0, p1, p2 }) |q| near = @min(near, v3.dot(v3.sub(q, c.target), ax[2]));
             // Text projected onto it last: it lies on what it is drawn
             // over, and its back is never seen.
             const key: f64 = if (slots3d.isDecal(ms.colour[k])) -std.math.floatMax(f32) else near;
@@ -134,18 +135,18 @@ pub fn drawMesh(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, ms: oc
         };
         for (part, 0..) |it, k| {
             const t = ms.tris[it.t];
-            const p0 = shade3d.v64(ms.pos[t[0]]);
-            const flat = shade3d.vunit(shade3d.vcross(shade3d.vsub(shade3d.v64(ms.pos[t[1]]), p0), shade3d.vsub(shade3d.v64(ms.pos[t[2]]), p0)));
+            const p0 = v3.from32(ms.pos[t[0]]);
+            const flat = v3.unit(v3.cross(v3.sub(v3.from32(ms.pos[t[1]]), p0), v3.sub(v3.from32(ms.pos[t[2]]), p0)));
             const col = ms.colour[it.t].color;
             const base = faces.tinted(it.t, display.fix(dvui.Color{ .r = col.r, .g = col.g, .b = col.b }));
             const alpha: u8 = if (mesh_jobs.isPlane(ms.colour[it.t])) mesh_jobs.plane_alpha else 255;
             var v: [3]dvui.Point.Physical = undefined;
             for (t, &v) |vi, *o| {
-                const q = shade3d.vsub(shade3d.v64(ms.pos[vi]), c.target);
-                o.* = .{ .x = @floatCast(cx + shade3d.vdot(q, ax[0]) * c.ppm), .y = @floatCast(cy - shade3d.vdot(q, ax[1]) * c.ppm) };
+                const q = v3.sub(v3.from32(ms.pos[vi]), c.target);
+                o.* = .{ .x = @floatCast(cx + v3.dot(q, ax[0]) * c.ppm), .y = @floatCast(cy - v3.dot(q, ax[1]) * c.ppm) };
                 // Smooth across a face: the vertex's normal, else the
                 // facet's.
-                const n = if (nrm) |nv| shade3d.v64(nv[vi]) else flat;
+                const n = if (nrm) |nv| v3.from32(nv[vi]) else flat;
                 var lit = shade3d.shade(if (occl) |oc| shade3d.scaled(base, shade3d.aoFactor(oc[vi])) else base, n, lights, ms.colour[it.t].look);
                 lit.a = alpha;
                 b.appendVertex(.{ .pos = o.*, .col = .fromColor(lit) });

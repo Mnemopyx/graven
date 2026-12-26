@@ -4124,7 +4124,6 @@ test "files: what is being tried is let go before a file is asked for" {
     try r.key(.c, .none);
     try r.frames(3);
     const cw = dvui.currentWindow();
-    // A prompt of its own (SVG), one through `askForFile`.
     for ([_][]const u8{ "file.export-svg", "file.import-text" }) |action| {
         // (The keyboard is the canvas's again after a prompt.)
         if (std.mem.eql(u8, api.toolName(), "select")) try r.clickAt(api.screenOf(150, 100).?);
@@ -4150,7 +4149,7 @@ test "files: what is being tried is let go before a file is asked for" {
         try r.frames(2);
         try std.testing.expectEqual(0, api.model().spaces.items[0].regions.items.len);
         // The prompt closed.
-        if (dvui.tagGet("dialog.export.cancel") != null) try r.click("dialog.export.cancel") else try r.press("dialog.file.cancel");
+        try r.press("dialog.file.cancel");
         try r.frames(2);
     }
 }

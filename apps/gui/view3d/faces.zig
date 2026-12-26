@@ -17,11 +17,11 @@ const std = @import("std");
 const dvui = @import("dvui");
 const redraw = @import("../redraw.zig");
 const layout = @import("graven_layout");
+const v3 = layout.geom.v3;
 const ObjectId = layout.model.ObjectId;
 const occt3d = @import("graven_occt3d");
 const app = @import("../main.zig");
 const camera3d = @import("camera3d.zig");
-const shade3d = @import("shade3d.zig");
 const mesh_jobs = @import("mesh_jobs.zig");
 const doc = @import("../doc.zig");
 const ref_planes = @import("ref_planes.zig");
@@ -98,8 +98,8 @@ fn join(parent: []u32, a: u32, b: u32) void {
 }
 
 fn triNormal(ms: occt3d.Mesh, t: [3]u32) [3]f64 {
-    const p0 = shade3d.v64(ms.pos[t[0]]);
-    return shade3d.vunit(shade3d.vcross(shade3d.vsub(shade3d.v64(ms.pos[t[1]]), p0), shade3d.vsub(shade3d.v64(ms.pos[t[2]]), p0)));
+    const p0 = v3.from32(ms.pos[t[0]]);
+    return v3.unit(v3.cross(v3.sub(v3.from32(ms.pos[t[1]]), p0), v3.sub(v3.from32(ms.pos[t[2]]), p0)));
 }
 
 /// The faces of `s` (worked out once a mesh).
@@ -144,7 +144,7 @@ fn facesOf(s: Shown) ?*const Faces {
                     const e: [2]u32 = .{ @min(a, b), @max(a, b) };
                     const got = edge_at.getOrPut(gpa, e) catch continue;
                     if (got.found_existing) {
-                        if (shade3d.vdot(triNormal(ms, t), triNormal(ms, ms.tris[got.value_ptr.*])) > cos1) join(parent, @intCast(ti), got.value_ptr.*);
+                        if (v3.dot(triNormal(ms, t), triNormal(ms, ms.tris[got.value_ptr.*])) > cos1) join(parent, @intCast(ti), got.value_ptr.*);
                     } else got.value_ptr.* = @intCast(ti);
                 }
             } else for (t) |vi| {
@@ -211,12 +211,12 @@ fn joinIslands(gpa: std.mem.Allocator, ms: occt3d.Mesh, parent: []u32, lo: usize
         const got = at.getOrPut(gpa, r) catch return;
         if (!got.found_existing) {
             got.value_ptr.* = @intCast(comps.items.len);
-            comps.append(gpa, .{ .root = r, .n = n, .d = shade3d.vdot(n, shade3d.v64(ms.pos[t[0]])) }) catch return;
+            comps.append(gpa, .{ .root = r, .n = n, .d = v3.dot(n, v3.from32(ms.pos[t[0]])) }) catch return;
         }
         const c = &comps.items[got.value_ptr.*];
         c.tris.append(gpa, @intCast(ti)) catch return;
-        if (shade3d.vdot(n, c.n) < 1 - 1e-6) c.flat = false;
-        for (t) |vi| if (@abs(shade3d.vdot(c.n, shade3d.v64(ms.pos[vi])) - c.d) > 1e-4) {
+        if (v3.dot(n, c.n) < 1 - 1e-6) c.flat = false;
+        for (t) |vi| if (@abs(v3.dot(c.n, v3.from32(ms.pos[vi])) - c.d) > 1e-4) {
             c.flat = false;
         };
     }
@@ -226,7 +226,7 @@ fn joinIslands(gpa: std.mem.Allocator, ms: occt3d.Mesh, parent: []u32, lo: usize
     for (comps.items, 0..) |*c, i| {
         if (!c.flat) continue;
         var shares = false;
-        for (comps.items, 0..) |o, j| if (j != i and o.flat and shade3d.vdot(o.n, c.n) > 1 - 1e-6 and @abs(o.d - c.d) < 1e-4) {
+        for (comps.items, 0..) |o, j| if (j != i and o.flat and v3.dot(o.n, c.n) > 1 - 1e-6 and @abs(o.d - c.d) < 1e-4) {
             shares = true;
             break;
         };
@@ -246,7 +246,7 @@ fn joinIslands(gpa: std.mem.Allocator, ms: occt3d.Mesh, parent: []u32, lo: usize
         for (flat.items) |j| {
             if (j == i) continue;
             const b = &comps.items[j];
-            if (shade3d.vdot(a.n, b.n) < 1 - 1e-6 or @abs(a.d - b.d) >= 1e-4) continue;
+            if (v3.dot(a.n, b.n) < 1 - 1e-6 or @abs(a.d - b.d) >= 1e-4) continue;
             // a's box inside b's outer boundary's box, then a point of a.
             if (!(a.box[0] >= b.obox[0] and a.box[1] >= b.obox[1] and a.box[2] <= b.obox[2] and a.box[3] <= b.obox[3])) continue;
             if (a.box[0] == b.obox[0] and a.box[1] == b.obox[1] and a.box[2] == b.obox[2] and a.box[3] == b.obox[3]) continue;
@@ -389,26 +389,26 @@ pub fn pick(s: Shown, area: dvui.Rect.Physical, cam: camera3d.Cam3d, sp: dvui.Po
         // What the filter leaves out still hides what is behind it (not
         // the plane, which is seen through).
         if (!filter.takes(owner) and owner == .plane) continue;
-        const v0 = shade3d.v64(ms.pos[t[0]]);
-        const e1 = shade3d.vsub(shade3d.v64(ms.pos[t[1]]), v0);
-        const e2 = shade3d.vsub(shade3d.v64(ms.pos[t[2]]), v0);
-        const n = shade3d.vcross(e1, e2);
-        if (shade3d.vdot(n, d) >= 0 and owner != .plane) continue;
+        const v0 = v3.from32(ms.pos[t[0]]);
+        const e1 = v3.sub(v3.from32(ms.pos[t[1]]), v0);
+        const e2 = v3.sub(v3.from32(ms.pos[t[2]]), v0);
+        const n = v3.cross(e1, e2);
+        if (v3.dot(n, d) >= 0 and owner != .plane) continue;
         // Möller–Trumbore.
-        const pv = shade3d.vcross(d, e2);
-        const det = shade3d.vdot(e1, pv);
+        const pv = v3.cross(d, e2);
+        const det = v3.dot(e1, pv);
         if (@abs(det) < 1e-12) continue;
-        const tv = shade3d.vsub(o, v0);
-        const u = shade3d.vdot(tv, pv) / det;
+        const tv = v3.sub(o, v0);
+        const u = v3.dot(tv, pv) / det;
         if (u < 0 or u > 1) continue;
-        const qv = shade3d.vcross(tv, e1);
-        const w = shade3d.vdot(d, qv) / det;
+        const qv = v3.cross(tv, e1);
+        const w = v3.dot(d, qv) / det;
         if (w < 0 or u + w > 1) continue;
-        const tt = shade3d.vdot(e2, qv) / det;
+        const tt = v3.dot(e2, qv) / det;
         if (tt <= 0 or tt >= best_t) continue;
         best_t = tt;
-        var un = shade3d.vunit(n);
-        if (owner == .plane and shade3d.vdot(un, d) > 0) un = .{ -un[0], -un[1], -un[2] };
+        var un = v3.unit(n);
+        if (owner == .plane and v3.dot(un, d) > 0) un = .{ -un[0], -un[1], -un[2] };
         best = .{ .face = .{ .owner = owner, .face = f.face_of[ti] }, .tri = ti, .p = .{ o[0] + d[0] * tt, o[1] + d[1] * tt, o[2] + d[2] * tt }, .n = un };
     }
     // Something nearer that the filter leaves out hides what is behind.
@@ -446,11 +446,11 @@ pub fn measure(a: std.mem.Allocator, s: Shown, ref: FaceRef) ?Measure {
     var hi: [3]f64 = @splat(-std.math.inf(f64));
     for (tris) |ti| {
         const t = ms.tris[ti];
-        const p0 = shade3d.v64(ms.pos[t[0]]);
-        const p1 = shade3d.v64(ms.pos[t[1]]);
-        const p2 = shade3d.v64(ms.pos[t[2]]);
-        const cr = shade3d.vcross(shade3d.vsub(p1, p0), shade3d.vsub(p2, p0));
-        const ar = @sqrt(shade3d.vdot(cr, cr)) / 2;
+        const p0 = v3.from32(ms.pos[t[0]]);
+        const p1 = v3.from32(ms.pos[t[1]]);
+        const p2 = v3.from32(ms.pos[t[2]]);
+        const cr = v3.cross(v3.sub(p1, p0), v3.sub(p2, p0));
+        const ar = @sqrt(v3.dot(cr, cr)) / 2;
         area += ar;
         for (0..3) |k| {
             c[k] += ar * (p0[k] + p1[k] + p2[k]) / 3;
@@ -464,9 +464,9 @@ pub fn measure(a: std.mem.Allocator, s: Shown, ref: FaceRef) ?Measure {
     if (area > 0) for (&c) |*x| {
         x.* /= area;
     };
-    const un = shade3d.vunit(n);
+    const un = v3.unit(n);
     var flat = true;
-    for (tris) |ti| if (shade3d.vdot(triNormal(ms, ms.tris[ti]), un) < 1 - 1e-6) {
+    for (tris) |ti| if (v3.dot(triNormal(ms, ms.tris[ti]), un) < 1 - 1e-6) {
         flat = false;
         break;
     };
@@ -484,13 +484,13 @@ pub fn planeAt(p: [3]f64, n_in: [3]f64) Plane {
         n = .{ 0, 0, 0 };
         n[k] = if (n_in[k] > 0) 1 else -1;
     };
-    var x: [3]f64 = if (@abs(n[2]) > 0.9) .{ 1, 0, 0 } else shade3d.vcross(.{ 0, 0, 1 }, n);
+    var x: [3]f64 = if (@abs(n[2]) > 0.9) .{ 1, 0, 0 } else v3.cross(.{ 0, 0, 1 }, n);
     if (@abs(n[2]) > 0.9) {
         // Level x, made square to a tilted normal.
-        const k = shade3d.vdot(x, n);
+        const k = v3.dot(x, n);
         x = .{ x[0] - k * n[0], x[1] - k * n[1], x[2] - k * n[2] };
     }
-    return .{ .o = p, .x = shade3d.vunit(x), .n = n };
+    return .{ .o = p, .x = v3.unit(x), .n = n };
 }
 
 /// The tint of the face under the pointer.
@@ -512,11 +512,11 @@ pub fn drawFace(s: Shown, ref: FaceRef, area: dvui.Rect.Physical, cam: camera3d.
     var k: usize = 0;
     for (tris) |ti| {
         const t = ms.tris[ti];
-        if (ref.owner != .plane and shade3d.vdot(triNormal(ms, t), ax[2]) >= 0) continue;
+        if (ref.owner != .plane and v3.dot(triNormal(ms, t), ax[2]) >= 0) continue;
         var v: [3]dvui.Point.Physical = undefined;
         for (t, &v) |vi, *o| {
-            const q = shade3d.vsub(shade3d.v64(ms.pos[vi]), cam.target);
-            o.* = .{ .x = @floatCast(cx + shade3d.vdot(q, ax[0]) * cam.ppm), .y = @floatCast(cy - shade3d.vdot(q, ax[1]) * cam.ppm) };
+            const q = v3.sub(v3.from32(ms.pos[vi]), cam.target);
+            o.* = .{ .x = @floatCast(cx + v3.dot(q, ax[0]) * cam.ppm), .y = @floatCast(cy - v3.dot(q, ax[1]) * cam.ppm) };
             b.appendVertex(.{ .pos = o.*, .col = .fromColor(tint) });
         }
         const i: dvui.Vertex.Index = @intCast(3 * k);
@@ -596,7 +596,7 @@ pub fn chooseEvent(e: *dvui.Event, wd: *dvui.WidgetData, v: u8, area: dvui.Rect.
             // A reference plane in front of the face (or over nothing).
             if (ref_planes.pick(si, area, cam, me.p)) |rp| {
                 const r = ray(area, cam, me.p);
-                const face_t = if (h) |x| shade3d.vdot(shade3d.vsub(x.p, r.o), r.d) else std.math.inf(f64);
+                const face_t = if (h) |x| v3.dot(v3.sub(x.p, r.o), r.d) else std.math.inf(f64);
                 if (rp.t <= face_t + 1e-6) {
                     doc.state.context = .{ .ref_plane = rp.id };
                     redraw.ask();

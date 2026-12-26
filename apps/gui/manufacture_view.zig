@@ -1327,12 +1327,9 @@ pub fn drawMeshTop(area: dvui.Rect.Physical, mesh: layout.threemf.Mesh, o: geom.
         const p0 = mesh.vertices[t[0]];
         const p1 = mesh.vertices[t[1]];
         const p2 = mesh.vertices[t[2]];
-        const u = [3]f64{ p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2] };
-        const v = [3]f64{ p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2] };
-        const nx = u[1] * v[2] - u[2] * v[1];
-        const ny = u[2] * v[0] - u[0] * v[2];
-        const nz = u[0] * v[1] - u[1] * v[0];
-        const len = @sqrt(nx * nx + ny * ny + nz * nz);
+        const n = layout.geom.v3.cross(layout.geom.v3.sub(p1, p0), layout.geom.v3.sub(p2, p0));
+        const len = layout.geom.v3.len(n);
+        const nx, const ny, const nz = n;
         if (!(len > 0) or @abs(nz) / len < 0.02) continue;
         // Either way round (a mesh file's winding is not to be trusted).
         const sg: f64 = if (nz < 0) -1 else 1;

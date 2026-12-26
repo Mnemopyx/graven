@@ -16,6 +16,7 @@
 
 const std = @import("std");
 const dvui = @import("dvui");
+const v3 = @import("graven_layout").geom.v3;
 
 /// Before SDL makes the window: SDL's gpu driver first, then the rest.
 pub fn chooseDriver() void {
@@ -439,9 +440,9 @@ pub fn drawMesh(slot: usize, area: dvui.Rect.Physical, cam: Camera) bool {
     const sy = cam.ppm * 2 / @as(f64, @floatFromInt(h));
     const sz = 0.5 / @max(cam.reach, 1e-3);
     const rows = [3][4]f64{
-        .{ ax[0][0] * sx, ax[0][1] * sx, ax[0][2] * sx, -dot(ax[0], cam.target) * sx },
-        .{ ax[1][0] * sy, ax[1][1] * sy, ax[1][2] * sy, -dot(ax[1], cam.target) * sy },
-        .{ ax[2][0] * sz, ax[2][1] * sz, ax[2][2] * sz, 0.5 - dot(ax[2], cam.target) * sz },
+        .{ ax[0][0] * sx, ax[0][1] * sx, ax[0][2] * sx, -v3.dot(ax[0], cam.target) * sx },
+        .{ ax[1][0] * sy, ax[1][1] * sy, ax[1][2] * sy, -v3.dot(ax[1], cam.target) * sy },
+        .{ ax[2][0] * sz, ax[2][1] * sz, ax[2][2] * sz, 0.5 - v3.dot(ax[2], cam.target) * sz },
     };
     const l4 = struct {
         fn f(v: [3]f64) [4]f32 {
@@ -504,8 +505,4 @@ pub fn drawMesh(slot: usize, area: dvui.Rect.Physical, cam: Camera) bool {
     const tex: dvui.Texture = .{ .ptr = t.tex.?, .width = w, .height = h, .format = .rgba_32, .interpolation = .linear, .wrap_u = .clamp, .wrap_v = .clamp };
     dvui.renderTexture(tex, .{ .r = .{ .x = area.x, .y = area.y, .w = @floatFromInt(w), .h = @floatFromInt(h) }, .s = 1 }, .{}) catch return false;
     return true;
-}
-
-fn dot(a: [3]f64, b: [3]f64) f64 {
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }

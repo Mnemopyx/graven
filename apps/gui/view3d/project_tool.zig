@@ -3,6 +3,7 @@
 const std = @import("std");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const v3 = layout.geom.v3;
 const geom = layout.geom;
 const app = @import("../main.zig");
 const camera3d = @import("camera3d.zig");
@@ -29,14 +30,14 @@ pub fn projPreview(v: u8, si: usize, area: dvui.Rect.Physical, cam: camera3d.Cam
     const ar = dvui.currentWindow().arena();
     const fs = doc.state.model.sketches.items[k].usedConst().faces(ar) catch return;
     const pl = faces.planeAt(h.p, h.n);
-    const y = shade3d.vcross(pl.n, pl.x);
+    const y = v3.cross(pl.n, pl.x);
     const ax = camera3d.camAxes(cam);
     const cx: f64 = area.x + area.w / 2;
     const cy: f64 = area.y + area.h / 2;
     const P = struct {
         fn f(a3: [3][3]f64, c: camera3d.Cam3d, ox: f64, oy: f64, q: [3]f64) dvui.Point.Physical {
-            const d = shade3d.vsub(q, c.target);
-            return .{ .x = @floatCast(ox + shade3d.vdot(d, a3[0]) * c.ppm), .y = @floatCast(oy - shade3d.vdot(d, a3[1]) * c.ppm) };
+            const d = v3.sub(q, c.target);
+            return .{ .x = @floatCast(ox + v3.dot(d, a3[0]) * c.ppm), .y = @floatCast(oy - v3.dot(d, a3[1]) * c.ppm) };
         }
     };
     const s = dvui.windowNaturalScale();

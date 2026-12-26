@@ -42,6 +42,10 @@ pub const tessellate = topo.tessellate;
 /// with the guides that show it.
 pub const snap = @import("snap.zig");
 /// Triangles read from mesh files (positions, corners).
+/// Vectors in space, of f64 and, for meshes, f32.
+pub const Vec3 = @import("vec3.zig").Vec3;
+pub const v3 = Vec3(f64);
+pub const v3f = Vec3(f32);
 pub const TriMesh = @import("trimesh.zig").Mesh;
 /// Lengths along curves (exact where there is a closed form, integrated
 /// otherwise) and places at lengths along a path: equal subdivisions.

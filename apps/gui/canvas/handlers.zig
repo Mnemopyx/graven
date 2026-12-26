@@ -118,6 +118,7 @@ const canvas_images = @import("images.zig");
 const canvas_insets = @import("insets.zig");
 const canvas_pick = @import("pick.zig");
 const app = @import("../main.zig");
+const prompts = @import("../prompts.zig");
 const canvas_panels = @import("panels.zig");
 const canvas_layers = @import("layers.zig");
 
@@ -686,8 +687,7 @@ const handlers_objects = [_]app.ButtonHandler{
     }.f),
     app.handler("references3d.add-a-3d-reference", struct {
         fn f(_: i32) void {
-            const path = (dvui.dialogNativeFileOpen(dvui.currentWindow().arena(), .{ .title = "Add a 3D reference", .filters = &.{ "*.step", "*.stp", "*.stl", "*.3mf" }, .filter_description = "STEP, STL and 3MF files" }) catch null) orelse return;
-            refs3d.addReference3d(path);
+            prompts.ask(.import_model);
         }
     }.f),
     app.handler("reference3d.plane-top", struct {
@@ -783,7 +783,7 @@ const handlers_objects = [_]app.ButtonHandler{
     }.f),
     app.handler("images.import-image", struct {
         fn f(_: i32) void {
-            if (canvas_images.pickImageFile()) |ii| doc.state.context = .{ .image_file = ii };
+            prompts.askForImage(null);
         }
     }.f),
     app.handler("grid.edit-its-sketch", struct {

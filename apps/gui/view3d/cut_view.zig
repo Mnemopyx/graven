@@ -2,6 +2,7 @@ const std = @import("std");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const v3 = layout.geom.v3;
 const wasm_widgets = @import("../wasm_widgets.zig");
 const docviews = @import("../views.zig");
 const section3d = @import("../section3d.zig");
@@ -10,7 +11,6 @@ const occt3d = @import("graven_occt3d");
 const app = @import("../main.zig");
 const camera3d = @import("camera3d.zig");
 const mesh_jobs = @import("mesh_jobs.zig");
-const shade3d = @import("shade3d.zig");
 const gen_objects = @import("../gen_objects.zig");
 const doc = @import("../doc.zig");
 
@@ -162,8 +162,8 @@ pub fn drawCut(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, ms: occ
     };
     const proj = struct {
         fn f(a3: [3][3]f64, cam: camera3d.Cam3d, ox: f32, oy: f32, q: [3]f64) dvui.Point.Physical {
-            const d = shade3d.vsub(q, cam.target);
-            return .{ .x = @floatCast(ox + shade3d.vdot(d, a3[0]) * cam.ppm), .y = @floatCast(oy - shade3d.vdot(d, a3[1]) * cam.ppm) };
+            const d = v3.sub(q, cam.target);
+            return .{ .x = @floatCast(ox + v3.dot(d, a3[0]) * cam.ppm), .y = @floatCast(oy - v3.dot(d, a3[1]) * cam.ppm) };
         }
     }.f;
     const cut_col: dvui.Color = .{ .r = 0xd9, .g = 0x2b, .b = 0x8a };

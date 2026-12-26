@@ -2,6 +2,7 @@ const std = @import("std");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const v3 = layout.geom.v3;
 const display = @import("../display.zig");
 const gpu = @import("../gpu.zig");
 const docviews = @import("../views.zig");
@@ -13,23 +14,6 @@ const app = @import("../main.zig");
 const mesh_jobs = @import("mesh_jobs.zig");
 const faces = @import("faces.zig");
 const doc = @import("../doc.zig");
-
-pub fn vsub(p: [3]f64, q: [3]f64) [3]f64 {
-    return .{ p[0] - q[0], p[1] - q[1], p[2] - q[2] };
-}
-
-pub fn vdot(p: [3]f64, q: [3]f64) f64 {
-    return p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
-}
-
-pub fn vcross(p: [3]f64, q: [3]f64) [3]f64 {
-    return .{ p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0] };
-}
-
-pub fn vunit(p: [3]f64) [3]f64 {
-    const l = @sqrt(vdot(p, p));
-    return if (l > 0) .{ p[0] / l, p[1] / l, p[2] / l } else p;
-}
 
 /// The lights fixed to a camera of axes `ax` (right, up, into the
 /// screen), each a direction toward the light: a key from above left and
@@ -44,7 +28,7 @@ pub fn lightsFor(ax: [3][3]f64) [3][3]f64 {
         fill[k] = -ax[2][k] * 0.5 - ax[1][k] * 0.3 + ax[0][k] * 0.8;
         head[k] = -ax[2][k];
     }
-    return .{ vunit(key), vunit(fill), head };
+    return .{ v3.unit(key), v3.unit(fill), head };
 }
 
 /// Colour `base` lit at a surface of normal `n` by `lights` (key, fill,
@@ -55,11 +39,11 @@ pub fn shade(base: dvui.Color, n: [3]f64, lights: [3][3]f64, look: layout.model.
     const metal: f64 = look.metallic;
     const gloss: f64 = look.gloss;
     // A metal's diffuse light dimmed, its highlight in its own colour.
-    const d = (1 - 0.25 * metal) * (0.30 + 0.50 * @max(0, vdot(n, lights[0])) + 0.15 * @max(0, vdot(n, lights[1])) + 0.20 * @max(0, vdot(n, lights[2])));
-    const h = vunit(.{ lights[0][0] + lights[2][0], lights[0][1] + lights[2][1], lights[0][2] + lights[2][2] });
+    const d = (1 - 0.25 * metal) * (0.30 + 0.50 * @max(0, v3.dot(n, lights[0])) + 0.15 * @max(0, v3.dot(n, lights[1])) + 0.20 * @max(0, v3.dot(n, lights[2])));
+    const h = v3.unit(.{ lights[0][0] + lights[2][0], lights[0][1] + lights[2][1], lights[0][2] + lights[2][2] });
     // Matte: a faint broad sheen; glossy: a strong tight one (at the
     // default, 0.35, about what every part had before finishes).
-    const sp = (0.03 + 0.42 * gloss) * std.math.pow(f64, @max(0, vdot(n, h)), 6 + 100 * gloss);
+    const sp = (0.03 + 0.42 * gloss) * std.math.pow(f64, @max(0, v3.dot(n, h)), 6 + 100 * gloss);
     const ch = struct {
         fn f(x: u8, dd: f64, ss: f64, m: f64) u8 {
             const c = @as(f64, @floatFromInt(x)) / 255;
@@ -95,14 +79,14 @@ pub fn vertexNormals(view: usize, ms: occt3d.Mesh) ?[]const [3]f32 {
     defer doc.state.gpa.free(acc);
     @memset(acc, .{ 0, 0, 0 });
     for (ms.tris) |t| {
-        const p0 = v64(ms.pos[t[0]]);
-        const n = vcross(vsub(v64(ms.pos[t[1]]), p0), vsub(v64(ms.pos[t[2]]), p0));
+        const p0 = v3.from32(ms.pos[t[0]]);
+        const n = v3.cross(v3.sub(v3.from32(ms.pos[t[1]]), p0), v3.sub(v3.from32(ms.pos[t[2]]), p0));
         for (t) |vi| for (0..3) |k| {
             acc[vi][k] += n[k];
         };
     }
     for (out, acc) |*o, a| {
-        const u = vunit(a);
+        const u = v3.unit(a);
         o.* = .{ @floatCast(u[0]), @floatCast(u[1]), @floatCast(u[2]) };
     }
     slot.* = .{ .ptr = @intFromPtr(ms.pos.ptr), .len = ms.pos.len, .tris = ms.tris.len, .nrm = out };
@@ -225,10 +209,6 @@ pub fn aoFactor(o: f32) f64 {
 
 var vertex_normals: [docviews.max_views + 1]struct { ptr: usize = 0, len: usize = 0, tris: usize = 0, nrm: [][3]f32 = &.{} } = @splat(.{});
 
-pub fn v64(p: [3]f32) [3]f64 {
-    return .{ p[0], p[1], p[2] };
-}
-
 /// The mesh's bounds (mm), for its depth range on the GPU.
 var gpu_mesh_box: [2][3]f64 = .{ .{ 0, 0, 0 }, .{ 0, 0, 0 } };
 
@@ -264,8 +244,8 @@ pub fn gpuMesh(ms: occt3d.Mesh) ?[2][3]f64 {
             for (ms.tris, 0..) |t, k| {
                 const clear = mesh_jobs.isPlane(ms.colour[k]);
                 if (clear != (pass == 1)) continue;
-                const p0 = v64(ms.pos[t[0]]);
-                const n = vunit(vcross(vsub(v64(ms.pos[t[1]]), p0), vsub(v64(ms.pos[t[2]]), p0)));
+                const p0 = v3.from32(ms.pos[t[0]]);
+                const n = v3.unit(v3.cross(v3.sub(v3.from32(ms.pos[t[1]]), p0), v3.sub(v3.from32(ms.pos[t[2]]), p0)));
                 const col = ms.colour[k].color;
                 const fixed = faces.tinted(k, display.fix(dvui.Color{ .r = col.r, .g = col.g, .b = col.b }));
                 const alpha: u8 = if (clear) mesh_jobs.plane_alpha else 255;
@@ -309,8 +289,8 @@ pub fn gpuMesh(ms: occt3d.Mesh) ?[2][3]f64 {
         var cands: std.ArrayList(Cand) = .empty;
         for (ms.tris, 0..) |t, k| {
             if (mesh_jobs.isPlane(ms.colour[k])) continue;
-            const p0 = v64(ms.pos[t[0]]);
-            const nd = vunit(vcross(vsub(v64(ms.pos[t[1]]), p0), vsub(v64(ms.pos[t[2]]), p0)));
+            const p0 = v3.from32(ms.pos[t[0]]);
+            const nd = v3.unit(v3.cross(v3.sub(v3.from32(ms.pos[t[1]]), p0), v3.sub(v3.from32(ms.pos[t[2]]), p0)));
             const n: [3]f32 = .{ @floatCast(nd[0]), @floatCast(nd[1]), @floatCast(nd[2]) };
             for (0..3) |j| {
                 const a = t[j];

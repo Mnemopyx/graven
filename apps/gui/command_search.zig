@@ -135,6 +135,8 @@ pub fn field() void {
     defer te.deinit();
     if (focus_wanted) {
         focus_wanted = false;
+        // (A prompt just put away had the keys: the main window takes them.)
+        dvui.focusSubwindow(null, null);
         dvui.focusWidget(te.data().id, null, null);
     }
     const focused = dvui.focusedWidgetId() == te.data().id;

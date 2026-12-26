@@ -17,13 +17,13 @@ pub fn main(init: std.process.Init) !void {
         std.process.exit(2);
     }
     const cwd = std.Io.Dir.cwd();
-    var files: std.ArrayList([2][]const u8) = .empty;
-    try files.append(arena, .{ ext_package.toml_name, try cwd.readFileAlloc(io, args[2], arena, .limited(1 << 20)) });
+    var files: std.ArrayList(ext_package.zip.File) = .empty;
+    try files.append(arena, .{ .deflate = false, .name = ext_package.toml_name, .data = try cwd.readFileAlloc(io, args[2], arena, .limited(1 << 20)) });
     var k: usize = 3;
     while (k < args.len) : (k += 2) {
-        try files.append(arena, .{ args[k], try cwd.readFileAlloc(io, args[k + 1], arena, .limited(64 << 20)) });
+        try files.append(arena, .{ .deflate = false, .name = args[k], .data = try cwd.readFileAlloc(io, args[k + 1], arena, .limited(64 << 20)) });
     }
-    const zip = try ext_package.writeStored(gpa, files.items);
+    const zip = try ext_package.zip.write(gpa, files.items);
     defer gpa.free(zip);
     try cwd.writeFile(io, .{ .sub_path = args[1], .data = zip });
 }

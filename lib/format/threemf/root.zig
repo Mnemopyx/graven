@@ -36,8 +36,6 @@ pub const packageNamed = write.packageNamed;
 pub const Meta = write.Meta;
 pub const packageMeta = write.packageMeta;
 pub const packageNamedMeta = write.packageNamedMeta;
-pub const File = write.File;
-pub const zipFiles = write.zipFiles;
 
 test {
     _ = write;
