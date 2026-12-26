@@ -30,6 +30,7 @@
         .handle = "#1a1035",
         .listed = "#ff52d6",
         .preview = "#e6ff2e",
+        .signal = "#ff9d2e",
 
         .text_cursor = "#e6ff2e",
         .caret = "#ff5a3c",

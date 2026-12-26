@@ -57,6 +57,8 @@ pub const Use = enum {
     listed,
     /// What a tool would make.
     preview,
+    /// What just changed (`signals.zig`).
+    signal,
 
     /// Where typing goes: a track's cursor, the speckled caret in text; and
     /// a box still to be filled in an expression.

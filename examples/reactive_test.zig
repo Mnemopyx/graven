@@ -87,3 +87,24 @@ test "reactive: an example, its copy and what undo gives back signal only what c
         try testing.expect(!s.contains(m.styles.items[0].id));
     }
 }
+
+test "reactive: a legend from a sheet's cell signals its own key" {
+    const gpa = testing.allocator;
+    var o = try layout.history.openFile(gpa, @embedFile("pc-keyboard.gnf"));
+    defer {
+        o.model.deinit();
+        o.history.deinit();
+    }
+    const m = &o.model;
+    try m.syncSheets();
+    var r: Reactive = .init(gpa);
+    defer r.deinit();
+    try r.sync(m);
+    _ = r.take();
+    const tile = m.tiles.items[8];
+    try o.history.do(m, .setTileTrackText, .{ tile.id, layout.model.refId(tile.flows.items[0].track), "Q" });
+    var s = try heard(&r, m);
+    defer s.deinit(gpa);
+    try testing.expect(s.contains(tile.id));
+    for (m.tiles.items) |t| if (t.id != tile.id) try testing.expect(!s.contains(t.id));
+}

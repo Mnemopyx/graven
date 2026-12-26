@@ -68,6 +68,7 @@ comptime {
 }
 const bg_grid = @import("grid.zig");
 const laying = @import("laying.zig");
+const signals = @import("signals.zig");
 const off_thread = @import("off_thread.zig");
 const glyphs = @import("glyphs.zig");
 /// Fields that commit on accept (`fields.zig`).
@@ -2018,6 +2019,7 @@ pub fn protoPos(id: layout.model.PrototypeId) usize {
 fn deinit(_: *dvui.Window) void {
     // Background work ends first: it is told to stop, and waited for.
     laying.deinit();
+    signals.forget();
     sketch_run.deinit();
     canvas_run.deinit();
     manufacture_view.deinitJobs();
@@ -2559,6 +2561,7 @@ fn shownNow() redraw.Shown {
 fn frame() !dvui.App.Result {
     // The last of all (a deferred step runs after those below it).
     defer redraw.endFrame(shownNow());
+    defer signals.endFrame();
     // The frame's time: from here to the end of everything `frame` draws.
     const frame_start: std.Io.Timestamp = .now(dvui.io, .awake);
     title_bar.frame_time_slot = null;
@@ -3239,6 +3242,7 @@ fn frame() !dvui.App.Result {
         }
     }
     // The canvas's tools followed, before what they show is laid out.
+    signals.update();
     canvas_run.tick();
     try update();
     canvas_run.laidOut();
@@ -4626,6 +4630,10 @@ pub fn runAction(inv: keymap.Invocation) bool {
         kact("sketch.select-all") => {
             if (doc.sketch_edit == null) return false;
             sketch_select.skSelectAll();
+            return true;
+        },
+        kact("tools.highlight-changes") => {
+            signals.toggle();
             return true;
         },
         kact("tools.wasm-widgets") => {

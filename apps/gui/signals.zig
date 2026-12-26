@@ -1,0 +1,179 @@
+//! What in the document changed, as the views hear it (Mnemopyx,
+//! 2026-12-26: "Just implement react."): the open document's reactive model
+//! (`layout.reactive`), kept beside it, and the highlight that shows its
+//! signals.
+//!
+//! Once a frame, `update` takes in the document if it is another than it was
+//! (an action, an undo, a tool's preview shown in its place) and the layout
+//! if there is a new one. What is signalled is an object's ID.
+//!
+//! The highlight (Tools › Highlight changes, developer mode): during a
+//! redraw each object there was a signal for is lit, and the rest are not,
+//! so one that changes unlit has gone round the reactive model. It fades
+//! for a second from the object's last signal, by the clock, not by frames
+//! drawn; the frames drawn to fade it signal nothing.
+
+const std = @import("std");
+const dvui = @import("dvui");
+const layout = @import("graven_layout");
+const geom = layout.geom;
+const app = @import("main.zig");
+const doc = @import("doc.zig");
+const constrain = layout.constrain;
+const canvas_select = @import("canvas/select.zig");
+const canvas_colours = @import("canvas/colours.zig");
+const platform = @import("graven_platform");
+const ObjectId = layout.model.ObjectId;
+
+/// The document as last taken in.
+var live: ?*layout.reactive.Reactive = null;
+var of: struct { generation: u64 = 0, revision: u64 = 0, laid: ?*const anyopaque = null, turn: u64 = 0 } = .{};
+
+/// Whether the highlight is shown.
+pub var shown = false;
+var env_read = false;
+/// When each object lit was last signalled (`dvui.frameTimeNS`).
+var lit: std.AutoHashMapUnmanaged(ObjectId, i128) = .empty;
+const fade_ns = std.time.ns_per_s;
+
+/// Once a frame, after the layout is brought up to date and before anything
+/// is drawn.
+pub fn update() void {
+    if (!env_read) {
+        env_read = true;
+        if (platform.env("GRAVEN_SIGNALS")) |v| shown = v.len > 0 and !std.mem.eql(u8, v, "0");
+    }
+    take() catch |err| std.log.warn("changes not followed: {s}", .{@errorName(err)});
+}
+
+fn take() !void {
+    const gpa = doc.state.gpa;
+    const anew = live == null or of.generation != doc.doc_generation;
+    if (anew) {
+        forget();
+        const r = try gpa.create(layout.reactive.Reactive);
+        r.* = .init(gpa);
+        live = r;
+        of = .{ .generation = doc.doc_generation };
+    }
+    const r = live.?;
+    const m = &doc.state.model;
+    const changed = anew or of.revision != m.revision;
+    if (changed) {
+        try r.sync(m);
+        of.revision = m.revision;
+    }
+    // (Where the layout is behind, what it moved is heard when it comes.)
+    var placed_first = false;
+    if (doc.state.laid) |l| if (of.laid != @as(*const anyopaque, l) or of.turn != l.turn) {
+        placed_first = of.laid == null;
+        try r.laid(l.drawn);
+        of.laid = l;
+        of.turn = l.turn;
+    };
+    const heard = r.take();
+    // A document opened is not a change to it, nor is its first layout.
+    if (!shown or anew or placed_first) return;
+    const now = dvui.frameTimeNS();
+    for (heard) |id| try lit.put(gpa, id, now);
+}
+
+/// Nothing is followed until the next `update`: at the end, and between
+/// documents.
+pub fn forget() void {
+    const gpa = doc.state.gpa;
+    if (live) |r| {
+        r.deinit();
+        gpa.destroy(r);
+    }
+    live = null;
+    lit.clearAndFree(gpa);
+}
+
+pub fn toggle() void {
+    shown = !shown;
+    if (!shown) lit.clearRetainingCapacity();
+}
+
+/// How brightly `id` is lit, 0 to 1.
+pub fn light(id: ObjectId) f32 {
+    const t = lit.get(id) orelse return 0;
+    const age = dvui.frameTimeNS() - t;
+    if (age >= fade_ns) return 0;
+    return 1 - @as(f32, @floatFromInt(@max(0, age))) / fade_ns;
+}
+
+/// How many are lit.
+pub fn count() usize {
+    var n: usize = 0;
+    var it = lit.keyIterator();
+    while (it.next()) |id| n += @intFromBool(light(id.*) > 0);
+    return n;
+}
+
+/// The frame drawn: what has faded put out, and another frame asked for
+/// while anything is left.
+pub fn endFrame() void {
+    if (lit.count() == 0) return;
+    var gone: std.ArrayList(ObjectId) = .empty;
+    const a = dvui.currentWindow().arena();
+    var it = lit.keyIterator();
+    while (it.next()) |id| if (light(id.*) == 0) gone.append(a, id.*) catch break;
+    for (gone.items) |id| _ = lit.remove(id);
+    const id = dvui.currentWindow().data().id.update("signals");
+    if (dvui.timerDoneOrNone(id)) dvui.timer(id, 33_000);
+}
+
+/// What is lit in the shown space, over the canvas in `area`: what is set
+/// or placed as an area, what holds other things by its edge.
+pub fn draw(area: dvui.Rect.Physical) void {
+    if (!shown or lit.count() == 0) return;
+    const m = &doc.state.model;
+    for (doc.state.solved, 0..) |*p, k| {
+        if (k >= m.parentCount()) break;
+        const parent = m.parentAt(k);
+        if (!inShown(parent)) continue;
+        const o = app.parentOrigin(parent);
+        for (p.tiles) |t| mark(area, t.pitch_box, o, light(t.id), true);
+        for (p.labels) |l| {
+            const run = l.run orelse continue;
+            const items = m.flowItems(run.parent, run.region);
+            if (run.item < items.len) mark(area, l.box, o, light(items[run.item].id), true);
+        }
+        const regions = m.regionsIn(parent);
+        for (p.tracks) |t| if (t.parent.eql(parent) and t.member < regions.len) mark(area, t.box, o, light(regions[t.member].id), false);
+        const art = m.artIn(parent);
+        for (p.art) |x| if (x.index < art.len) mark(area, x.box, o, light(art[x.index].id), true);
+    }
+    // The rest that has a place: panels, grids, groups, figures, sketches.
+    var it = lit.keyIterator();
+    while (it.next()) |id| {
+        const parent = constrain.parentOf(m, id.*) orelse continue;
+        if (!inShown(parent) or placed(parent, id.*)) continue;
+        const b = canvas_select.containerBox(id.*) orelse continue;
+        mark(area, b, .{ .x = 0, .y = 0 }, light(id.*), false);
+    }
+}
+
+fn inShown(p: layout.model.Parent) bool {
+    return switch (p) {
+        .space => |si| si == doc.shown_space,
+        .panel => |pi| app.shownPanel(pi),
+    };
+}
+
+/// Whether `id` is drawn from the layout of `parent`.
+fn placed(parent: layout.model.Parent, id: ObjectId) bool {
+    for (doc.state.model.regionsIn(parent)) |r| if (r.id == id) return true;
+    for (doc.state.model.artIn(parent)) |x| if (x.id == id) return true;
+    return false;
+}
+
+fn mark(area: dvui.Rect.Physical, b: geom.Box, o: geom.Point, strength: f32, filled: bool) void {
+    if (strength <= 0 or b.isEmpty()) return;
+    const px = dvui.windowNaturalScale();
+    const r = doc.state.view.rect(area, .{ .x0 = b.x0 + o.x, .y0 = b.y0 + o.y, .x1 = b.x1 + o.x, .y1 = b.y1 + o.y }).outsetAll(px);
+    const c = canvas_colours.now.signal;
+    if (filled) r.fill(.square, .{ .color = .{ .color = c.opacity(0.4 * strength) } });
+    r.stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = c.opacity(strength) } });
+}

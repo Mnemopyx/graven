@@ -124,6 +124,7 @@ const canvas_events = @import("events.zig");
 const canvas_arrays = @import("arrays.zig");
 const app = @import("../main.zig");
 const canvas_colours = @import("colours.zig");
+const signals = @import("../signals.zig");
 const sketch_colours = @import("../sketch/colours.zig");
 const canvas_unhandled = @import("unhandled.zig");
 const canvas_paint = @import("paint.zig");
@@ -330,6 +331,7 @@ pub fn drawDocument(area: dvui.Rect.Physical, active: bool) void {
     if (open) drawFrameBound(area);
     if (open) sketch_on_canvas.drawSketches(area);
     app.drawProblems(area);
+    signals.draw(area);
 }
 
 // The quick zoom (Z): a loupe round the pointer showing what is under it

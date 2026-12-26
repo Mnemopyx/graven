@@ -463,13 +463,23 @@ fn lookAt(a: Allocator, gpa: Allocator, looks: *Looks, m: *const Model) Allocato
     }
     // What a thing holds is not also what it is drawn from: a grid is
     // the same grid with another tile in it.
+    //
+    // Nor is a slot, or a tile, drawn from the sheet that fills it: what a
+    // cell says is written into its own tile (`syncSheets`), so a tile
+    // changes with its cell, not with every cell.
+    const sheet: u32 = @intCast(w.r.idOf(model.LegendSheet).?.index());
+    const slot: u32 = @intCast(w.r.idOf(model.TileTrack).?.index());
+    const tile: u32 = @intCast(w.r.idOf(model.Tile).?.index());
     for (recs.values()) |*rec| {
-        if (rec.holds.items.len == 0) continue;
+        const filled = rec.type == slot or rec.type == tile;
+        if (rec.holds.items.len == 0 and !filled) continue;
         var n: usize = 0;
-        for (rec.from.items) |id| if (std.mem.indexOfScalar(ObjectId, rec.holds.items, id) == null) {
+        for (rec.from.items) |id| {
+            if (std.mem.indexOfScalar(ObjectId, rec.holds.items, id) != null) continue;
+            if (filled) if (recs.get(id)) |x| if (x.type == sheet) continue;
             rec.from.items[n] = id;
             n += 1;
-        };
+        }
         rec.from.shrinkRetainingCapacity(n);
     }
     return recs;
