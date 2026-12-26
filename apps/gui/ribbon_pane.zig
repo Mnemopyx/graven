@@ -157,7 +157,8 @@ pub fn ribbonKey(src: std.builtin.SourceLocation, name: []const u8, tvg: []const
         if (dvui.themeGet().dark) break :blk iconfile.drawIn(fname, r, display.fix(iconfile.schemeInk(cell, .dark) orelse app.colors.chrome_ink), display.fix(dvui.Color.white), .dark);
         break :blk iconfile.draw(fname, r, iconfile.inkOf(cell), display.fix(dvui.Color.white));
     } else false;
-    if (!drawn) {
+    // (None given: its caller draws in it.)
+    if (!drawn and tvg.len > 0) {
         const own = file_name != null or ext_icon.owns(tvg);
         const side = (ribbonPitch() - ribbonIcon()) / 2;
         dvui.icon(@src(), name, tvg, if (own) .{ .fill_color = null, .stroke_color = null } else .{ .fill_color = .{ .color = ink }, .stroke_color = .{ .color = ink } }, .{ .expand = .both, .role = .none, .padding = .{ .x = side, .w = side, .y = 1, .h = 2 * side - 1 } });

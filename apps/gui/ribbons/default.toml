@@ -80,7 +80,7 @@ canvas = [
 sketch = [
     "sketch.palette.construction", "sketch.palette.point", "sketch.palette.line",
     "sketch.palette.polyline", "sketch.palette.arc", "sketch.palette.circle",
-    "sketch.palette.polygon", "sketch.palette.array", "sketch.palette.tessellate",
+    "sketch.palette.polygon", "sketch.palette.array",
     "sketch.palette.dial", "sketch.palette.round-rect", "sketch.palette.slot",
     "sketch.palette.fillet", "sketch.palette.modify", "sketch.palette.copy", "sketch.palette.as-you-draw",
     "sketch.palette.text", "|",
@@ -92,7 +92,7 @@ sketch = [
     "sketch.constrain.horizontal-distance", "sketch.constrain.vertical-distance",
     "sketch.constrain.radius", "sketch.constrain.diameter",
     "sketch.constrain.angle", "sketch.constrain.lock", "|",
-    "ink.stroke-tool", "fill.fill-selection", "caption.add-caption",
+    "ink.stroke-tool", "fill.fill-selection", "sketch.palette.tessellate", "caption.add-caption",
     "caption.connect", "wire.divide-path", "sketch.show.ink-only", "~",
     "sketch.end.update", "sketch.end.discard", "sketch.end.finish",
     "@sketch-tool-options",

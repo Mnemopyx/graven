@@ -68,6 +68,9 @@ pub const State = struct {
     /// data's (a Geometry tool's index, a constraint's kind).
     arg: ?i32 = null,
     drop_arg: ?i32 = null,
+    /// Its key now, over the keymap's for its action (a Geometry key's:
+    /// the tool it places).
+    badge: ?[]const u8 = null,
 };
 
 pub const StateFn = *const fn (*const ui.Tile) State;
@@ -292,7 +295,7 @@ fn drawKey(tile: *const ui.Tile, r: *const Resolved, st: State) dvui.Rect.Physic
     }
     // Its key: another action's, when it shows one; Enter as ↵, to fit.
     var kb: [48]u8 = undefined;
-    const badge = if (r.key_action) |a| ribbon_pane.badgeOfAction(&kb, a, tile.key_arg) else ribbon_pane.badgeText(&kb, tag, arg);
+    const badge = if (st.badge) |b| b else if (r.key_action) |a| ribbon_pane.badgeOfAction(&kb, a, tile.key_arg) else ribbon_pane.badgeText(&kb, tag, arg);
     if (badge) |b| ribbon_pane.ribbon_next_badge = if (std.mem.eql(u8, b, "Enter")) "\u{21B5}" else b;
     const extra = title_bar.nameId(tag, arg);
     var wd: dvui.WidgetData = undefined;

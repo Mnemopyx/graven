@@ -459,6 +459,8 @@ pub const action_defs = [_]A{
     .{ .name = "sketch.constraint.diameter", .repeat = true },
     .{ .name = "sketch.constraint.radius-diameter", .repeat = true },
     .{ .name = "sketch.tool.next", .repeat = true },
+    // The variant of the tool that is on, by its digit.
+    .{ .name = "sketch.tool.variant", .param = .int },
     .{ .name = "sketch.transform" },
     .{ .name = "sketch.ink", .repeat = true },
     .{ .name = "sketch.stroke-tool" },
@@ -957,18 +959,19 @@ pub const binds = [_]B{
     .{ .mode = "sketch", .chord = "ctrl+shift+tab", .action = "sketch.tab", .arg = 1 },
     .{ .mode = "sketch", .chord = "escape", .action = "sketch.cancel" },
 } ++ enters("sketch", "sketch.finish") ++ [_]B{
-    // The palette (2026-11-27): 1 to 0 its buttons in order; Select is
-    // Escape (as in FreeCAD), G the geometry sequences, G N construction.
-    .{ .mode = "sketch", .chord = "one", .action = "sketch.palette.*", .arg = 0 },
-    .{ .mode = "sketch", .chord = "two", .action = "sketch.palette.*", .arg = 1 },
-    .{ .mode = "sketch", .chord = "three", .action = "sketch.palette.*", .arg = 2 },
-    .{ .mode = "sketch", .chord = "four", .action = "sketch.palette.*", .arg = 3 },
-    .{ .mode = "sketch", .chord = "five", .action = "sketch.palette.*", .arg = 4 },
-    .{ .mode = "sketch", .chord = "six", .action = "sketch.palette.*", .arg = 5 },
-    .{ .mode = "sketch", .chord = "seven", .action = "sketch.palette.*", .arg = 6 },
-    .{ .mode = "sketch", .chord = "eight", .action = "sketch.palette.*", .arg = 7 },
-    .{ .mode = "sketch", .chord = "nine", .action = "sketch.palette.*", .arg = 8 },
-    .{ .mode = "sketch", .chord = "zero", .action = "sketch.palette.*", .arg = 9 },
+    // The geometry tools all start with G (`geometry_sequences`; Mnemopyx,
+    // 2026-12-25); a digit chooses the variant of the tool that is on: a
+    // circle's 3 points, a polygon's sides. Select is Escape, as in FreeCAD.
+    .{ .mode = "sketch", .chord = "zero", .action = "sketch.tool.variant", .arg = 0 },
+    .{ .mode = "sketch", .chord = "one", .action = "sketch.tool.variant", .arg = 1 },
+    .{ .mode = "sketch", .chord = "two", .action = "sketch.tool.variant", .arg = 2 },
+    .{ .mode = "sketch", .chord = "three", .action = "sketch.tool.variant", .arg = 3 },
+    .{ .mode = "sketch", .chord = "four", .action = "sketch.tool.variant", .arg = 4 },
+    .{ .mode = "sketch", .chord = "five", .action = "sketch.tool.variant", .arg = 5 },
+    .{ .mode = "sketch", .chord = "six", .action = "sketch.tool.variant", .arg = 6 },
+    .{ .mode = "sketch", .chord = "seven", .action = "sketch.tool.variant", .arg = 7 },
+    .{ .mode = "sketch", .chord = "eight", .action = "sketch.tool.variant", .arg = 8 },
+    .{ .mode = "sketch", .chord = "nine", .action = "sketch.tool.variant", .arg = 9 },
     .{ .mode = "sketch", .chord = "primary+a", .action = "sketch.select-all" },
     .{ .mode = "sketch", .chord = "delete", .action = "sketch.delete" },
     .{ .mode = "sketch", .chord = "backspace", .action = "sketch.delete" },
@@ -980,6 +983,8 @@ pub const binds = [_]B{
     .{ .mode = "sketch", .chord = "x", .action = "sketch.end.discard" },
     .{ .mode = "sketch", .chord = "w", .action = "sketch.show.ink-only" },
     .{ .mode = "sketch", .chord = "f", .action = "sketch.fill" },
+    // Filled with tiles.
+    .{ .mode = "sketch", .chord = "shift+f", .action = "sketch.tool.*", .arg = @backingInt(SkTool.tessellate) },
     // Add caption: B (N is FreeCAD's perpendicular).
     .{ .mode = "sketch", .chord = "b", .action = "sketch.caption" },
     .{ .mode = "sketch", .chord = "j", .action = "sketch.connect" },
@@ -1018,72 +1023,58 @@ const constraint_keys = [_]B{
     .{ .mode = "sketch", .chord = "k l", .action = "sketch.constraint.lock" },
 };
 
-/// The sketch's geometry sequences, as FreeCAD's (the owner, 2026-12-02):
-/// G opens the choice, the Geometry keys lit; a tool's letter chooses its
-/// Geometry key (the variant last used), a digit after it one of its
-/// variants in the order of its strip; a polygon's digit its sides, a
-/// tessellation's its tile's.
-const geometry_sequences = blk: {
-    const digits = [_][]const u8{ "one", "two", "three", "four", "five", "six", "seven", "eight", "nine" };
-    const Group = struct { key: []const u8, palette: i32, tools: []const SkTool = &.{} };
-    const groups = [_]Group{
-        .{ .key = "y", .palette = 0 },
-        .{ .key = "l", .palette = 1, .tools = &.{ .segment, .ray, .line } },
-        .{ .key = "m", .palette = 2, .tools = &.{ .polyline, .bezier } },
-        .{ .key = "a", .palette = 3, .tools = &.{ .arc_centre, .arc_3pt, .arc_tangent, .ellipse_arc } },
-        .{ .key = "c", .palette = 4, .tools = &.{ .circle, .circle_2pt, .circle_3pt, .circle_tangent, .ellipse_centre, .ellipse_axis } },
-        .{ .key = "p", .palette = 5 },
-        .{ .key = "x", .palette = 6, .tools = &.{ .polar_grid, .rect_array } },
-        .{ .key = "t", .palette = 7 },
-        .{ .key = "d", .palette = 8 },
-        .{ .key = "r", .palette = 9, .tools = &.{ .rect_corners, .rect_centre, .round_rect_centre, .round_rect_corners } },
-        .{ .key = "s", .palette = 10, .tools = &.{ .slot, .arc_slot, .arc_slot_flat } },
-        // Fillet and Chamfer (the owner, 2026-12-04): G F, then 1 or 2.
-        .{ .key = "f", .palette = 11, .tools = &.{ .fillet, .chamfer } },
-        // Changing curves already drawn: G E, then 1 trim, 2 extend, 3 split.
-        .{ .key = "e", .palette = 12, .tools = &.{ .trim, .extend, .split } },
-        // Linked copies ("images"): G I, then 1 mirror, 2 radial, 3 offset.
-        .{ .key = "i", .palette = 13, .tools = &.{ .mirror, .radial, .offset } },
-        // Text ("write"): G W.
-        .{ .key = "w", .palette = 15 },
-    };
-    var out: []const B = &.{};
-    for (groups) |g| {
-        out = out ++ [_]B{.{ .mode = "sketch", .chord = "g " ++ g.key, .action = "sketch.palette.*", .arg = g.palette }};
-        for (g.tools, 0..) |t, i| out = out ++ [_]B{.{ .mode = "sketch", .chord = "g " ++ g.key ++ " " ++ digits[i], .action = "sketch.tool.*", .arg = @backingInt(t) }};
-    }
-    out = out ++ [_]B{
-        .{ .mode = "sketch", .chord = "g b", .action = "sketch.tool.*", .arg = @backingInt(SkTool.bezier) },
-        // FreeCAD's letters for them too: G F F, G F C.
-        .{ .mode = "sketch", .chord = "g f f", .action = "sketch.tool.*", .arg = @backingInt(SkTool.fillet) },
-        .{ .mode = "sketch", .chord = "g f c", .action = "sketch.tool.*", .arg = @backingInt(SkTool.chamfer) },
-        .{ .mode = "sketch", .chord = "g e t", .action = "sketch.tool.*", .arg = @backingInt(SkTool.trim) },
-        .{ .mode = "sketch", .chord = "g e e", .action = "sketch.tool.*", .arg = @backingInt(SkTool.extend) },
-        .{ .mode = "sketch", .chord = "g e s", .action = "sketch.tool.*", .arg = @backingInt(SkTool.split) },
-        .{ .mode = "sketch", .chord = "g i m", .action = "sketch.tool.*", .arg = @backingInt(SkTool.mirror) },
-        .{ .mode = "sketch", .chord = "g i r", .action = "sketch.tool.*", .arg = @backingInt(SkTool.radial) },
-        .{ .mode = "sketch", .chord = "g i o", .action = "sketch.tool.*", .arg = @backingInt(SkTool.offset) },
-        // Copies made as you draw: G O, then which to switch (G O alone
-        // switches nothing).
-        .{ .mode = "sketch", .chord = "g o m", .action = "sketch.tool.*", .arg = @backingInt(SkTool.draw_mirror) },
-        .{ .mode = "sketch", .chord = "g o r", .action = "sketch.tool.*", .arg = @backingInt(SkTool.draw_radial) },
-        .{ .mode = "sketch", .chord = "g o o", .action = "sketch.tool.*", .arg = @backingInt(SkTool.draw_offset) },
-        .{ .mode = "sketch", .chord = "g o one", .action = "sketch.tool.*", .arg = @backingInt(SkTool.draw_mirror) },
-        .{ .mode = "sketch", .chord = "g o two", .action = "sketch.tool.*", .arg = @backingInt(SkTool.draw_radial) },
-        .{ .mode = "sketch", .chord = "g o three", .action = "sketch.tool.*", .arg = @backingInt(SkTool.draw_offset) },
-        .{ .mode = "sketch", .chord = "g p three", .action = "polygon.triangle", .arg = 3 },
-        .{ .mode = "sketch", .chord = "g p four", .action = "polygon.square", .arg = 4 },
-        .{ .mode = "sketch", .chord = "g p five", .action = "polygon.pentagon", .arg = 5 },
-        .{ .mode = "sketch", .chord = "g p six", .action = "polygon.hexagon", .arg = 6 },
-        .{ .mode = "sketch", .chord = "g p seven", .action = "polygon.heptagon", .arg = 7 },
-        .{ .mode = "sketch", .chord = "g p eight", .action = "polygon.octagon", .arg = 8 },
-        .{ .mode = "sketch", .chord = "g t three", .action = "tessellate.triangles", .arg = 3 },
-        .{ .mode = "sketch", .chord = "g t four", .action = "tessellate.squares", .arg = 4 },
-        .{ .mode = "sketch", .chord = "g t six", .action = "tessellate.hexagons", .arg = 6 },
-        // Construction, as FreeCAD's G N.
-        .{ .mode = "sketch", .chord = "g n", .action = "sketch.palette.construction" },
-    };
-    break :blk out[0..out.len].*;
+/// Every geometry tool of the sketch, under G (Mnemopyx, 2026-12-25: "Make
+/// all geometry tools start with G, adopting FreeCAD keys"). A tool FreeCAD
+/// has too is on its letters (checked against its CommandCreateGeo.cpp);
+/// ours are on letters FreeCAD's tools of the kind leave free. G alone
+/// chooses nothing: half a second on, every tool pulls down under its
+/// button (`sketch/pulldowns.zig`). The keys that name a tool choose it and
+/// end the sequence, so the next key is the tool's own (C joins its first
+/// point); its other variants are then a digit (`sketch.tool.variant`).
+const geometry_sequences = [_]B{
+    .{ .mode = "sketch", .chord = "g y", .action = "sketch.tool.*", .arg = @backingInt(SkTool.point) },
+    .{ .mode = "sketch", .chord = "g l", .action = "sketch.tool.*", .arg = @backingInt(SkTool.segment) },
+    .{ .mode = "sketch", .chord = "g m", .action = "sketch.tool.*", .arg = @backingInt(SkTool.polyline) },
+    .{ .mode = "sketch", .chord = "g a", .action = "sketch.tool.*", .arg = @backingInt(SkTool.arc_centre) },
+    .{ .mode = "sketch", .chord = "g three a", .action = "sketch.tool.*", .arg = @backingInt(SkTool.arc_3pt) },
+    .{ .mode = "sketch", .chord = "g e a", .action = "sketch.tool.*", .arg = @backingInt(SkTool.ellipse_arc) },
+    .{ .mode = "sketch", .chord = "g c", .action = "sketch.tool.*", .arg = @backingInt(SkTool.circle) },
+    .{ .mode = "sketch", .chord = "g three c", .action = "sketch.tool.*", .arg = @backingInt(SkTool.circle_3pt) },
+    .{ .mode = "sketch", .chord = "g e e", .action = "sketch.tool.*", .arg = @backingInt(SkTool.ellipse_centre) },
+    .{ .mode = "sketch", .chord = "g three e", .action = "sketch.tool.*", .arg = @backingInt(SkTool.ellipse_axis) },
+    .{ .mode = "sketch", .chord = "g r", .action = "sketch.tool.*", .arg = @backingInt(SkTool.rect_corners) },
+    .{ .mode = "sketch", .chord = "g v", .action = "sketch.tool.*", .arg = @backingInt(SkTool.rect_centre) },
+    .{ .mode = "sketch", .chord = "g o", .action = "sketch.tool.*", .arg = @backingInt(SkTool.round_rect_corners) },
+    .{ .mode = "sketch", .chord = "g p r", .action = "sketch.tool.*", .arg = @backingInt(SkTool.polygon) },
+    .{ .mode = "sketch", .chord = "g p three", .action = "polygon.triangle", .arg = 3 },
+    .{ .mode = "sketch", .chord = "g p four", .action = "polygon.square", .arg = 4 },
+    .{ .mode = "sketch", .chord = "g p five", .action = "polygon.pentagon", .arg = 5 },
+    .{ .mode = "sketch", .chord = "g p six", .action = "polygon.hexagon", .arg = 6 },
+    .{ .mode = "sketch", .chord = "g p seven", .action = "polygon.heptagon", .arg = 7 },
+    .{ .mode = "sketch", .chord = "g p eight", .action = "polygon.octagon", .arg = 8 },
+    .{ .mode = "sketch", .chord = "g s", .action = "sketch.tool.*", .arg = @backingInt(SkTool.slot) },
+    .{ .mode = "sketch", .chord = "g f f", .action = "sketch.tool.*", .arg = @backingInt(SkTool.fillet) },
+    .{ .mode = "sketch", .chord = "g f c", .action = "sketch.tool.*", .arg = @backingInt(SkTool.chamfer) },
+    .{ .mode = "sketch", .chord = "g t", .action = "sketch.tool.*", .arg = @backingInt(SkTool.trim) },
+    .{ .mode = "sketch", .chord = "g q", .action = "sketch.tool.*", .arg = @backingInt(SkTool.extend) },
+    .{ .mode = "sketch", .chord = "g z", .action = "sketch.tool.*", .arg = @backingInt(SkTool.split) },
+    // Construction, as FreeCAD's G N.
+    .{ .mode = "sketch", .chord = "g n", .action = "sketch.palette.construction" },
+    // Ours: a Bézier curve (FreeCAD's letter for its splines), a dial,
+    // an array, linked copies, text. (Tessellate fills a closed outline: it
+    // is beside Fill, on Shift+F; Mnemopyx, 2026-12-25.)
+    .{ .mode = "sketch", .chord = "g b", .action = "sketch.tool.*", .arg = @backingInt(SkTool.bezier) },
+    .{ .mode = "sketch", .chord = "g d", .action = "sketch.tool.*", .arg = @backingInt(SkTool.dial) },
+    .{ .mode = "sketch", .chord = "g k", .action = "sketch.tool.*", .arg = @backingInt(SkTool.polar_grid) },
+    .{ .mode = "sketch", .chord = "g j", .action = "sketch.tool.*", .arg = @backingInt(SkTool.mirror) },
+    .{ .mode = "sketch", .chord = "g u", .action = "sketch.tool.*", .arg = @backingInt(SkTool.text) },
+    // Copies made as you draw, switched on or off ("while").
+    .{ .mode = "sketch", .chord = "g w m", .action = "sketch.tool.*", .arg = @backingInt(SkTool.draw_mirror) },
+    .{ .mode = "sketch", .chord = "g w r", .action = "sketch.tool.*", .arg = @backingInt(SkTool.draw_radial) },
+    .{ .mode = "sketch", .chord = "g w o", .action = "sketch.tool.*", .arg = @backingInt(SkTool.draw_offset) },
+    .{ .mode = "sketch", .chord = "g w one", .action = "sketch.tool.*", .arg = @backingInt(SkTool.draw_mirror) },
+    .{ .mode = "sketch", .chord = "g w two", .action = "sketch.tool.*", .arg = @backingInt(SkTool.draw_radial) },
+    .{ .mode = "sketch", .chord = "g w three", .action = "sketch.tool.*", .arg = @backingInt(SkTool.draw_offset) },
 };
 
 /// 1 to 9: the recent files on the start screen.
@@ -1242,7 +1233,7 @@ pub fn beginFrame() void {
     frame_no +%= 1;
     // A click (anywhere) leaves a choice open.
     if (choice != null) for (dvui.events()) |*e| switch (e.evt) {
-        .mouse => |me| if (me.action == .press) {
+        .mouse => |me| if (me.action == .press and !(if (choice_view) |v| v.holds(me.p) else false)) {
             choice = null;
         },
         else => {},
@@ -1445,6 +1436,9 @@ pub const Choice = struct {
     mode: ModeId,
     keys: [max_seq]R.KeyChord = undefined,
     len: usize = 0,
+    /// When its first key was pressed (ms, `nowMs`): what it offers is
+    /// shown only after a while, so keys typed at once show nothing.
+    since: i64 = 0,
 
     pub fn typed(c: *const Choice) []const R.KeyChord {
         return c.keys[0..c.len];
@@ -1452,6 +1446,20 @@ pub const Choice = struct {
 };
 const max_seq = 6;
 pub var choice: ?Choice = null;
+
+/// What shows a choice's offers as things to click (the sketch's
+/// pull-downs): whether a press at a place is its own (it does not leave
+/// the choice), and the keys nothing is bound to (arrows, Enter).
+pub var choice_view: ?struct { holds: *const fn (dvui.Point.Physical) bool, key: *const fn (dvui.enums.Key) void } = null;
+
+/// How long the choice open has been (ms), or null.
+pub fn choiceAge() ?i64 {
+    return if (choice) |c| nowMs() - c.since else null;
+}
+
+fn nowMs() i64 {
+    return std.Io.Clock.awake.now(dvui.io).toMilliseconds();
+}
 
 /// Frames, counted, so an event is known again when asked about twice.
 var frame_no: u64 = 0;
@@ -1504,11 +1512,14 @@ fn seqStep(e: *const dvui.Event, k: dvui.Event.Key) ?Step {
             break;
         };
         const n = next orelse {
-            // Esc, or a key nothing goes on with: the choice is left. A
-            // chorded key (Ctrl+Z) then does what it does anyway.
+            // Esc leaves the choice; so does a chorded key (Ctrl+Z), which
+            // then does what it does anyway. Any other key nothing goes on
+            // with does nothing: the choice waits (Mnemopyx, 2026-12-25).
             const m = c.mode;
-            choice = null;
-            if (mods.chorded() and k.code != .escape) return null;
+            if (k.code == .escape or mods.chorded()) {
+                choice = null;
+                if (k.code != .escape) return null;
+            } else if (choice_view) |v| v.key(k.code);
             return remember(e, .{ .inv = null, .mode = m });
         };
         return remember(e, advance(c.mode, c.typed(), n));
@@ -1519,7 +1530,7 @@ fn seqStep(e: *const dvui.Event, k: dvui.Event.Key) ?Step {
 /// Keys `typed` in mode `m`, then `n`: the choice goes on (with the
 /// action bound to the keys so far, if any) or is made.
 fn advance(m: ModeId, typed: []const R.KeyChord, n: R.KeyChord) Step {
-    var c: Choice = .{ .mode = m };
+    var c: Choice = .{ .mode = m, .since = if (choice) |o| o.since else nowMs() };
     @memcpy(c.keys[0..typed.len], typed);
     c.keys[typed.len] = n;
     c.len = typed.len + 1;

@@ -170,6 +170,7 @@ fn onKey(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, it: SkI
                 .scale => .rotate,
             };
         } else sketch_tools.skCycleTool(),
+        kact("sketch.tool.variant") => sketch_tools.skVariant(@intCast(inv.arg)),
         kact("sketch.transform") => sketch_tools.skToggleTransform(),
         kact("sketch.ink") => sketch_ink.skInk(),
         kact("sketch.stroke-tool") => sketch_ink.skStroke(),

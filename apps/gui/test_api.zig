@@ -61,6 +61,9 @@ pub const testing_api = struct {
     pub fn toolClicks() usize {
         return sketch_run.clicks().len;
     }
+    pub fn sketchToolName() []const u8 {
+        return @tagName(@import("sketch/tools.zig").sk_tool);
+    }
     pub fn toolOn() bool {
         return @import("sketch/tools.zig").sk_tool != .none;
     }

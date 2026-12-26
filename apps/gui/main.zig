@@ -111,6 +111,7 @@ const sketch_session = @import("sketch/session.zig");
 const sketch_run = @import("sketch/run.zig");
 const canvas_run = @import("canvas/run.zig");
 const sketch_ribbon = @import("sketch/ribbon.zig");
+const sketch_pulldowns = @import("sketch/pulldowns.zig");
 const sketch_draw = @import("sketch/draw.zig");
 const sketch_tools = @import("sketch/tools.zig");
 const part_design = @import("view3d/part_design.zig");
@@ -3360,6 +3361,7 @@ fn frame() !dvui.App.Result {
     logStatus();
     // The ribbon's drops, over the panes.
     tips.frame += 1;
+    sketch_pulldowns.draw();
     if (!canvas_prompt and !doc.state.model.isEmptyPart()) ribbon_pane.ribbonDrops();
     savePrefsIfChanged();
     updateWindowTitle();
@@ -9741,9 +9743,10 @@ fn digraphEvents() void {
 /// While a digraph is typed: the pairs the first character starts, by
 /// the text being typed; a moment after a pair that stood for nothing,
 /// that.
-/// A key choice open (`keymap.choice`, G … in a sketch): the keys typed,
-/// then what each next key does's list, after Emacs), at the canvas's top left. Read from
-/// the keymap each frame.
+/// A key choice open (`keymap.choice`, K … in a sketch) for the dwell
+/// time: the keys typed, then what each next key does (which-key's list,
+/// after Emacs), at the canvas's lower left. Read from the keymap each
+/// frame. (G's tools pull down under the ribbon instead.)
 fn keyChoiceHint() void {
     const S = struct {
         var shown: bool = false;
@@ -9751,7 +9754,9 @@ fn keyChoiceHint() void {
         var typed_len: usize = 0;
     };
     var tb: [64]u8 = undefined;
-    const typed = keymap.choiceTyped(&tb);
+    const age = keymap.choiceAge() orelse 0;
+    if (keymap.choice != null and age < ribbon_pane.dwell_ms) dvui.timer(dvui.currentWindow().data().id, @intCast((ribbon_pane.dwell_ms - age) * 1000));
+    const typed = if (age < ribbon_pane.dwell_ms or sketch_pulldowns.offered()) null else keymap.choiceTyped(&tb);
     // Laid out over two frames: ask for the second when it changes.
     const same = (typed == null and !S.shown) or (typed != null and S.shown and std.mem.eql(u8, typed.?, S.typed_buf[0..S.typed_len]));
     if (!same) dvui.refresh(null, @src(), null);
@@ -10845,9 +10850,10 @@ pub fn keyIcon(src: std.builtin.SourceLocation, name_part: []const u8, tvg: []co
 /// (the mode shown, G P's Polygon), or neither (faint, in the ribbon).
 const ChoiceLook = struct { rest: ?[]const u8 = null, own: bool = false, faint: bool = false };
 fn choiceLook(buf: *[48]u8, tag: []const u8, arg: i32) ChoiceLook {
-    if (keymap.choice == null) return .{};
+    // Shown once the choice has waited: keys typed at once light nothing.
+    if ((keymap.choiceAge() orelse return .{}) < ribbon_pane.dwell_ms) return .{};
     const a = buttonActionId(tag) orelse return .{ .faint = ribbon_pane.in_ribbon };
-    if (keymap.choiceRest(buf, a, arg)) |r| return .{ .rest = r };
+    if (keymap.choiceRest(buf, a, arg) orelse sketch_pulldowns.rest(buf, a, arg)) |r| return .{ .rest = r };
     if (keymap.choiceOwn(a, arg)) return .{ .own = true };
     return .{ .faint = ribbon_pane.in_ribbon };
 }
@@ -11807,47 +11813,47 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("tessellate.triangles", struct {
         fn f(arg: i32) void {
-            sketch_tools.options.tile = @intCast(arg);
+            sketch_tools.skSides(.tessellate, arg);
         }
     }.f),
     handler("tessellate.squares", struct {
         fn f(arg: i32) void {
-            sketch_tools.options.tile = @intCast(arg);
+            sketch_tools.skSides(.tessellate, arg);
         }
     }.f),
     handler("tessellate.hexagons", struct {
         fn f(arg: i32) void {
-            sketch_tools.options.tile = @intCast(arg);
+            sketch_tools.skSides(.tessellate, arg);
         }
     }.f),
     handler("polygon.triangle", struct {
         fn f(arg: i32) void {
-            if (arg >= 3) sketch_tools.options.sides = @intCast(arg);
+            sketch_tools.skSides(.polygon, arg);
         }
     }.f),
     handler("polygon.square", struct {
         fn f(arg: i32) void {
-            if (arg >= 3) sketch_tools.options.sides = @intCast(arg);
+            sketch_tools.skSides(.polygon, arg);
         }
     }.f),
     handler("polygon.pentagon", struct {
         fn f(arg: i32) void {
-            if (arg >= 3) sketch_tools.options.sides = @intCast(arg);
+            sketch_tools.skSides(.polygon, arg);
         }
     }.f),
     handler("polygon.hexagon", struct {
         fn f(arg: i32) void {
-            if (arg >= 3) sketch_tools.options.sides = @intCast(arg);
+            sketch_tools.skSides(.polygon, arg);
         }
     }.f),
     handler("polygon.heptagon", struct {
         fn f(arg: i32) void {
-            if (arg >= 3) sketch_tools.options.sides = @intCast(arg);
+            sketch_tools.skSides(.polygon, arg);
         }
     }.f),
     handler("polygon.octagon", struct {
         fn f(arg: i32) void {
-            if (arg >= 3) sketch_tools.options.sides = @intCast(arg);
+            sketch_tools.skSides(.polygon, arg);
         }
     }.f),
     handler("sketch.transform", struct {

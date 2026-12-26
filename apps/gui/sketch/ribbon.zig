@@ -26,6 +26,7 @@ const canvas_grids = @import("../canvas/grids.zig");
 const sketch_run = @import("run.zig");
 const sketch_session = @import("session.zig");
 const sketch_tools = @import("tools.zig");
+const sketch_pulldowns = @import("pulldowns.zig");
 const sketch_constrain = @import("constrain.zig");
 const sketch_place = @import("place.zig");
 const sketch_ink = @import("ink.zig");
@@ -79,6 +80,7 @@ pub const states = std.StaticStringMap(ribbon_tiles.StateFn).initComptime(.{
                 .drop_arg = @intCast(gi),
                 .no_drop = !several,
                 .tip_of = toolElementId(sketch_tools.sk_geo_last[gi]),
+                .badge = sketch_pulldowns.keysOf(sketch_tools.sk_geo_last[gi]),
                 .detail = if (several) otherWays(gi, sketch_tools.sk_geo_last[gi]) else null,
             };
         }
@@ -178,7 +180,7 @@ pub var drop_sk_group: usize = 0;
 
 /// One key of a variant strip: its element tag, icon, tip and the
 /// argument its action takes.
-pub const StripItem = struct { tag: []const u8, icon: []const u8, tip: []const u8, arg: i32, on: bool, allowed: bool = true, note: ?[]const u8 = null };
+pub const StripItem = struct { tag: []const u8, icon: []const u8, tip: []const u8, arg: i32, on: bool, allowed: bool = true, note: ?[]const u8 = null, keys: ?[]const u8 = null };
 
 /// A tool's variants as a strip of keys (the owner, 2026-11-29): each its
 /// icon, its number (1, 2, … chooses it while the strip has the keyboard)
@@ -221,13 +223,13 @@ pub fn variantStrip(items: []const StripItem) void {
         var wd: dvui.WidgetData = undefined;
         app.keyIcon(@src(), it.tag, it.icon, it.arg, .{ .tag = it.tag, .data_out = &wd, .id_extra = i, .color_fill = if (it.on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null });
         const parts = app.tipParts(it.tip, null);
-        app.richTip(@src(), wd.borderRectScale().r, parts.name, std.fmt.bufPrint(&nb, "{d}", .{i + 1}) catch null, parts.what, it.note, i);
+        app.richTip(@src(), wd.borderRectScale().r, parts.name, it.keys orelse std.fmt.bufPrint(&nb, "{d}", .{i + 1}) catch null, parts.what, it.note, i);
     }
 }
 
 /// Sketch tool `t`'s tooltip text ("3 point circle: click three
 /// points on the circle").
-fn variantTip(t: sketch_tools.SkTool) []const u8 {
+pub fn variantTip(t: sketch_tools.SkTool) []const u8 {
     const id = toolElementId(t) orelse return sketch_tools.skToolName(t);
     const e = elements.find(id) orelse return sketch_tools.skToolName(t);
     return if (e.tip.len > 0) ui_labels.tipOf(e, false) else (ui_labels.of(e.id) orelse e.label);
@@ -275,6 +277,7 @@ pub fn skVariantStrip() void {
             .tag = app.uniqueTag(id),
             .icon = icons.gravenAny(sketch_tools.skToolIcon(t)) orelse dvui.entypo.dot_single,
             .tip = variantTip(t),
+            .keys = sketch_pulldowns.keysOf(t),
             .note = if (allowed) null else "Construction only: G N first",
             .arg = @backingInt(t),
             .on = sketch_tools.skAsDrawnOn(t) orelse (sketch_tools.sk_tool == t),

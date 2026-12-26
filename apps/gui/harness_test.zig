@@ -3494,6 +3494,46 @@ test "sketch tools of the kit: accepting what is offered places it, and every to
     };
 }
 
+test "geometry tools under G: the keys choose, a digit the variant, the next key is the tool's; Escape leaves" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    try r.run("file.new-drawing");
+    try r.frames(4);
+    const none = api.model().sketches.items[0].sketch.geometry.items.len;
+    // A digit alone chooses nothing.
+    try r.key(.five, .none);
+    try std.testing.expect(!api.toolOn());
+    // Shared with FreeCAD, and a key the choice does not know waits.
+    const K = dvui.enums.Key;
+    for ([_]struct { []const K, []const u8 }{
+        .{ &.{ .g, .c }, "circle" },             .{ &.{ .g, .three, .c }, "circle_3pt" },
+        .{ &.{ .g, .c, .three }, "circle_3pt" }, .{ &.{ .g, .l }, "segment" },
+        .{ &.{ .g, .e, .e }, "ellipse_centre" }, .{ &.{ .g, .semicolon, .v }, "rect_centre" },
+        .{ &.{ .g, .s, .two }, "arc_slot" },     .{ &.{ .g, .f, .c }, "chamfer" },
+        .{ &.{ .g, .q }, "extend" },             .{ &.{ .g, .p, .six }, "polygon" },
+        .{ &.{ .g, .j, .three }, "offset" },     .{ &.{ .f }, "none" },
+        .{ &.{ .g, .escape }, "none" },          .{ &.{ .g, .f, .escape, .c }, "none" },
+    }) |x| {
+        errdefer std.debug.print("{any} for {s}, not {s}\n", .{ x[0], x[1], api.sketchToolName() });
+        for (x[0]) |k| try r.key(k, .none);
+        try std.testing.expectEqualStrings(x[1], api.sketchToolName());
+        while (api.toolOn()) try r.key(.escape, .none);
+    }
+    // G C, then C at once joins the centre to the origin; a rim finishes it.
+    _ = try dvui.currentWindow().addEventMouseMotion(.{ .pt = api.toScreen(.{ .x = 0, .y = 0 }).? });
+    try r.key(.g, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    try r.key(.c, .none);
+    try std.testing.expectEqual(1, api.toolClicks());
+    try r.clickAt(api.toScreen(.{ .x = 30, .y = 8 }).?);
+    try r.frames(3);
+    try std.testing.expect(api.model().sketches.items[0].sketch.geometry.items.len > none);
+}
+
 test "sketch tools of the kit: of what is boxed only the lines kept, made parallel in one undo step, taken off again" {
     var r = try Run.start(@src());
     defer r.stop();

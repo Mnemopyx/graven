@@ -222,6 +222,31 @@ pub fn skChooseTool(t: SkTool) void {
     if (t == .tessellate) sketch_ink.skTessellateSelection();
 }
 
+/// A digit: the variant of the tool that is on, before its first click (a
+/// polygon's sides, a tessellation's tile's, else its place in its button's
+/// strip). Digits chose the buttons until all tools went under G
+/// (Mnemopyx, 2026-12-25).
+pub fn skVariant(n: u8) void {
+    const g = skGeoOf(sk_tool) orelse return app.tell("The geometry tools start with G: G C a circle, G L a line. ");
+    if (sketch_run.clicks().len > 0) return app.tell("A digit chooses the tool's variant before its first click. ");
+    if (g == .polygon or g == .tessellate) return skSides(g, n);
+    const tools = sk_geo_tools[@backingInt(g)];
+    if (n < 1 or n > tools.len or tools.len == 1) return app.tell("This tool has no variant with that number. ");
+    if (!skToolAllowed(tools[n - 1])) return app.tell("Rays and lines without end are construction only: G N first. ");
+    skChooseTool(tools[n - 1]);
+}
+
+/// The polygon tool with `n` sides, or the tessellate tool with tiles of
+/// `n`, chosen when it is not on.
+pub fn skSides(g: SkGeo, n: i32) void {
+    const polygon = g == .polygon;
+    if (if (polygon) n < 3 or n > 8 else std.mem.indexOfScalar(i32, &.{ 3, 4, 6 }, n) == null)
+        return app.tell(if (polygon) "A polygon's digit is its sides, 3 to 8. " else "A tessellation's digit is its tile's sides: 3, 4 or 6. ");
+    if (polygon) options.sides = @intCast(n) else options.tile = @intCast(n);
+    const t: SkTool = if (polygon) .polygon else .tessellate;
+    if (sk_tool != t) skChooseTool(t);
+}
+
 /// M: the active button's next sub-option it allows.
 pub fn skCycleTool() void {
     const g = skGeoOf(sk_tool) orelse return;
