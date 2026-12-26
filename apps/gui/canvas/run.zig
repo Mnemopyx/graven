@@ -68,6 +68,9 @@ var strayed = false;
 var held_box: geom.Box = .empty;
 /// The engagement point held, if it was one.
 pub var engaged: ?canvas_select.EngageHit = null;
+/// The sketch whose points the Hole tool's holes are at, once one is made;
+/// chosen again, it begins others.
+var holes: ObjectId = .none;
 /// The feature the constrain tool was given first.
 var first_feature: ?canvas_select.FeatureHit = null;
 
@@ -122,6 +125,7 @@ fn sync() *kit.Session {
 /// Tool `t` chosen, from its first question; `first` is already answered.
 pub fn choose(t: app.Tool, first: ?kit.Answer) void {
     settle();
+    holes = .none;
     doc.state.tool = t;
     const s = sync();
     s.choose(kitTool(t));
@@ -226,6 +230,7 @@ fn options() kit.Options {
         .around = a.around,
         .rings = a.rings,
         .sweep = a.sweep,
+        .holes = holes,
         .figure = doc.insert_figure,
         .target = canvas_transform.target(),
         .turns = canvas_transform.xf_mode,
@@ -489,6 +494,15 @@ pub fn snapping() bool {
     return if (s.making) true else (s.question() orelse return false).kind == .place;
 }
 
+/// Where a click now puts a hole, snapped, and the size it has: shown there
+/// before it is one (`panels.drawHoles`).
+pub fn nextHole() ?struct { at: Point, like: ?layout.model.FabHoles } {
+    if (doc.state.tool != .hole) return null;
+    const m = truth();
+    const like = if (m.holeLayer(holes)) |h| m.panels.items[h.panel].fab.layers[h.layer].source.holes else null;
+    return .{ .at = ofTruth(canvas_snap.snap, .{pointer orelse return null}), .like = like };
+}
+
 /// The answers given so far.
 pub fn given() []const kit.Answer {
     const s = if (made) |*x| x else return &.{};
@@ -602,6 +616,10 @@ fn chooseAfter(c: kit.Choice) void {
     switch (c) {
         .nothing => {},
         .panel => |i| doc.state.context = .{ .panel = i },
+        .holes => |h| {
+            doc.state.context = .{ .panel = h.panel };
+            holes = h.sketch;
+        },
         .grid => |g| doc.state.context = .{ .grid = .{ .parent = g.parent, .index = g.index } },
         .guide => |g| {
             doc.state.context = .{ .guide = .{ .space = g.space, .index = g.index } };

@@ -94,6 +94,7 @@ Screen points for clicks are device pixels (twice the layout's). Under Xvfb ther
 | `GRAVEN_DEPTH=1` | the first view opened as a 3D viewport of the canvas (3 from a 2D view opens one beside: panels as solids from their own design, on the canvas's plane; no plan) |
 | `GRAVEN_TILE_DEPTH=mm` | with `GRAVEN_DEPTH`: every tile prototype that height in 3D (`mm!`: their 3D references dropped too, so the height shows; e.g. `GRAVEN_SAMPLE=keyboard GRAVEN_DEPTH=1 'GRAVEN_TILE_DEPTH=6!'`) |
 | `GRAVEN_PART=1` | Part Design on the shown canvas's first promoted panel (with `GRAVEN_SAMPLE=shapes`): padded (E), a sketch on its top face pocketed 1 mm (D), two holes through all (Shift+D), a boss padded from the recess floor; shown in depth |
+| `GRAVEN_SAMPLE=holes` | a plate 12 mm thick with a pair each of counterbored, countersunk (their diameter the M4 clearance of the sheet "Mine") and drilled holes; with `GRAVEN_DEPTH=1 GRAVEN_CUT=x,45` their section (`GRAVEN_SAVE=file.gnf` writes it) |
 | `GRAVEN_ROUND=fillet` or `chamfer` | with `GRAVEN_PART`: then the panel's top face's edges filleted or chamfered, 1 mm (Shift+E, Shift+C) |
 | `GRAVEN_EXPORT_MESH=file.glb` (`.gltf`, `.obj`) | the 3D view exported there at start (File › Export 3D view as glTF or OBJ), its result printed |
 | `GRAVEN_CUT=x`, `y` or `z` (`,at` mm) | a cut plane in every 3D view, square to that axis (at the parts' middle, or at `at`), its section in the view's inset (key 4 cycles it, Ctrl+wheel moves it) |

@@ -35,6 +35,9 @@ pub const Options = struct {
     rings: u32 = 1,
     sweep: f64 = 360,
     tracks: Tracks = .{},
+    /// The sketch whose points the holes being made are at (`.none`: the
+    /// next begins a layer of its own).
+    holes: ObjectId = .none,
     /// The figure to insert.
     figure: ObjectId = .none,
     /// Transform: what is dragged, and what that changes.
@@ -72,6 +75,8 @@ pub const Conditions = struct {
 pub const Choice = union(enum) {
     nothing,
     panel: usize,
+    /// Holes in a panel, at a sketch's points.
+    holes: struct { panel: usize, sketch: ObjectId },
     grid: struct { parent: Parent, index: usize },
     track: struct { parent: Parent, region: usize },
     guide: struct { space: usize, index: usize },

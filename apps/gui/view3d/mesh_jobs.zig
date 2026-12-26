@@ -94,7 +94,7 @@ const MeshJob = struct {
     gen: u64,
     /// The plan's tolerance: OCCT's mesh deflection.
     tolerance: f64,
-    parts: []const struct { slabs: []const layout.fab.Slab, offset: [2]f64, rounds: []const layout.fab.Round = &.{}, owner: faces.Owner },
+    parts: []const struct { body: layout.fab.Body, offset: [2]f64, owner: faces.Owner },
     /// 3D references shown with the parts (tiles' keycaps).
     /// The plane they stand on (a canvas in depth), corners in mm: drawn
     /// under them, no OCCT needed.
@@ -117,7 +117,7 @@ const MeshJob = struct {
         var clock = Clock.start();
         for (job.parts) |pt| {
             const from = job.result.tris.len;
-            occt3d.meshRounded(std.heap.c_allocator, a, pt.slabs, pt.rounds, pt.offset, job.tolerance, &part_results, &job.result) catch {
+            occt3d.meshBody(std.heap.c_allocator, a, pt.body, pt.offset, job.tolerance, &part_results, &job.result) catch {
                 job.failed = a.dupe(u8, occt3d.lastError()) catch "OCCT failed";
                 break;
             };
@@ -515,15 +515,16 @@ pub fn sourceMesh(src: MeshSource, tolerance: f64) ?*const MeshSlot {
 
 /// Panel `pi`'s steps simplified for viewing and added to `parts`, with
 /// the 3D references its tiles carry to `instances`.
-fn meshPart(a: std.mem.Allocator, pi: usize, exact: []const layout.fab.Slab, tolerance: f64, rounds: []const layout.fab.Round, parts: anytype, instances: *std.ArrayList(RefInstance)) void {
+fn meshPart(a: std.mem.Allocator, pi: usize, exact: layout.fab.Body, tolerance: f64, parts: anytype, instances: *std.ArrayList(RefInstance)) void {
     // For viewing: each region simplified to the tolerance, shared edges
     // alike (geom.simplify); OCCT then sweeps and meshes far fewer edges.
-    // Not the body where edges are rounded (the colour they round,
-    // `layout.fab.bodyColour`): a fillet runs along exact curves, and along
-    // a chain of short chords it is slow and fragile.
-    const body: ?[]const u8 = if (rounds.len > 0) layout.fab.bodyColour(exact) else null;
-    const slabs = a.alloc(layout.fab.Slab, exact.len) catch return;
-    for (exact, slabs) |sl, *d| {
+    // Not the body where edges are rounded or a hole's cones are cut (the
+    // colour they are of, `layout.fab.bodyColour`): a fillet runs along
+    // exact curves, and along a chain of short chords it is slow and
+    // fragile; a cone ends where its hole's wall is.
+    const body: ?[]const u8 = if (exact.rounds.len + exact.cones.len > 0) layout.fab.bodyColour(exact.slabs) else null;
+    const slabs = a.alloc(layout.fab.Slab, exact.slabs.len) catch return;
+    for (exact.slabs, slabs) |sl, *d| {
         const regs = a.alloc(layout.fab.Region, sl.regions.len) catch return;
         for (sl.regions, regs) |r, *dr| {
             const keep = if (body) |bn| std.mem.eql(u8, bn, r.colour.name) else false;
@@ -532,9 +533,9 @@ fn meshPart(a: std.mem.Allocator, pi: usize, exact: []const layout.fab.Slab, tol
         d.* = .{ .z0 = sl.z0, .z1 = sl.z1, .regions = regs };
     }
     const o = app.panelOrigin(pi);
-    parts.append(a, .{ .slabs = slabs, .offset = .{ o.x, o.y }, .rounds = rounds, .owner = .{ .panel = doc.state.model.panels.items[pi].id } }) catch return;
+    parts.append(a, .{ .body = .{ .slabs = slabs, .cones = exact.cones, .rounds = exact.rounds }, .offset = .{ o.x, o.y }, .owner = .{ .panel = doc.state.model.panels.items[pi].id } }) catch return;
     var top: f64 = 0;
-    for (exact) |sl| top = @max(top, sl.z1);
+    for (exact.slabs) |sl| top = @max(top, sl.z1);
     tileInstances(a, pi, top, instances) catch {};
 }
 
@@ -553,8 +554,8 @@ fn startMeshJob(src: MeshSource, tolerance: f64) void {
                 const pi = m.panelIndex(layout.model.refId(pt.panel)) orelse continue;
                 if (app.placedOf(.{ .panel = pi }) == null) continue;
                 const steps = planSteps(a, plan, pi) catch continue;
-                const exact = layout.fab.slabs(a, steps) catch continue;
-                meshPart(a, pi, exact, tolerance, &.{}, &parts, &instances);
+                const exact = layout.fab.body(a, steps, &.{}) catch continue;
+                meshPart(a, pi, exact, tolerance, &parts, &instances);
             }
         },
         .space => |sid| {
@@ -567,8 +568,8 @@ fn startMeshJob(src: MeshSource, tolerance: f64) void {
                 if (!pn.promoted) continue;
                 const placed = app.placedOf(.{ .panel = pi }) orelse continue;
                 const steps = layout.fab.depth(a, m, pi, placed, app.faceTable()) catch continue;
-                const exact = layout.fab.slabs(a, steps) catch continue;
-                meshPart(a, pi, exact, tolerance, layout.fab.rounds(a, pn.fab) catch &.{}, &parts, &instances);
+                const exact = layout.fab.body(a, steps, layout.fab.rounds(a, pn.fab) catch &.{}) catch continue;
+                meshPart(a, pi, exact, tolerance, &parts, &instances);
             }
             // Its generated objects (made here, where extensions run).
             var extras: std.ArrayList(@typeInfo(@TypeOf(job.extras)).pointer.child) = .empty;

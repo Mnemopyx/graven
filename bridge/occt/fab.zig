@@ -68,12 +68,12 @@ pub fn noted(e: anyerror) Error {
     return error.Occt;
 }
 
-/// Builds `slabs`: one solid (a compound of swept faces) per colour, as a
+/// Builds `body`: one solid (a compound of swept faces) per colour, as a
 /// block (`layout.fab.program`) run on OCCT (`zparades_occt.Engine`). `a` holds
 /// temporary geometry and the messages; the parts are allocated from `gpa`
 /// (free with `Result.deinit`).
-pub fn build(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, opts: Options) Error!Result {
-    return buildUntil(gpa, a, slabs, opts, null) catch |err| switch (err) {
+pub fn build(gpa: Allocator, a: Allocator, body: layout.fab.Body, opts: Options) Error!Result {
+    return buildUntil(gpa, a, body, opts, null) catch |err| switch (err) {
         error.Canceled => unreachable,
         else => |e| return e,
     };
@@ -82,9 +82,6 @@ pub fn build(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, opts:
 pub const Options = struct {
     trace: bool = false,
     check: bool = false,
-    /// Edges rounded once each colour's solid is made (`Fab.edges`); one
-    /// that fails is left square and told in `skipped`.
-    rounds: []const layout.fab.Round = &.{},
     /// Solids kept from earlier builds by their operations' input hashes
     /// (`zparades_occt.ResultCache`, its allocator `gpa`): an operation
     /// whose inputs are unchanged takes its solid from there, not OCCT.
@@ -92,12 +89,12 @@ pub const Options = struct {
 };
 
 /// As `build`, asking `stop` before each operation.
-pub fn buildUntil(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, opts: Options, stop: ?topo.Stop) (Error || error{Canceled})!Result {
+pub fn buildUntil(gpa: Allocator, a: Allocator, body: layout.fab.Body, opts: Options, stop: ?topo.Stop) (Error || error{Canceled})!Result {
     var clock = Clock.start();
     var eng: occt.Engine = .{ .gpa = gpa };
     var b: topo.Block = .init(gpa, .{ .solids = eng.solids(), .cache = if (opts.cache) |c| c.cache() else null, .stop = stop });
     defer b.deinit();
-    const bp = try layout.fab.program(&b, a, slabs, opts.rounds);
+    const bp = try layout.fab.program(&b, a, body);
     b.end() catch |err| {
         if (err == error.Canceled) return error.Canceled;
         last = try std.fmt.allocPrint(a, "{f}", .{b.failure().?});
@@ -125,7 +122,7 @@ pub fn buildUntil(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, 
         }
         try parts.append(gpa, .{ .colour = p.colour, .solid = sh.clone(), .volume = v, .expected = p.expected, .valid = ok, .hash = b.hashOf(p.solid) });
     }
-    if (opts.trace) std.debug.print("    {d} slabs, {d} operations built in {d:.0} ms, checked in {d:.0} ms\n", .{ slabs.len, b.program().len, t_build, clock.lap() });
+    if (opts.trace) std.debug.print("    {d} slabs, {d} operations built in {d:.0} ms, checked in {d:.0} ms\n", .{ body.slabs.len, b.program().len, t_build, clock.lap() });
     return .{ .parts = try parts.toOwnedSlice(gpa), .skipped = skipped.items };
 }
 

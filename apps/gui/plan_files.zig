@@ -118,11 +118,11 @@ const Writing = struct {
     }
 
     /// A part's print as solids: STEP.
-    pub fn solids(x: *Writing, slabs: []const layout.fab.Slab, part: []const u8, stem: []const u8) Error!void {
+    pub fn solids(x: *Writing, body: layout.fab.Body, part: []const u8, stem: []const u8) Error!void {
         const a = x.scratch.allocator();
         try x.t.at("writing a part as STEP");
         const path = try std.fmt.allocPrint(a, "{s}/{s}.step", .{ x.w.dir, stem });
-        const bytes = occt3d.writeStep(x.t.host.gpa, a, x.t.host.io, slabs, part, path, x.stop) catch |err| switch (err) {
+        const bytes = occt3d.writeStep(x.t.host.gpa, a, x.t.host.io, body, part, path, x.stop) catch |err| switch (err) {
             error.Canceled, error.OutOfMemory => |e| return e,
             error.Occt => return x.failed(std.fs.path.basename(path)),
         };

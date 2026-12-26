@@ -30,6 +30,7 @@ pub const unfinished = [_]Entry{
     // Part Design on the canvas: pad (E), pocket (D, Shift+D).
     .{ .prefix = "tool.pad", .what = "Part Design: pad" },
     .{ .prefix = "tool.pocket", .what = "Part Design: pocket" },
+    .{ .prefix = "tool.hole", .what = "Part Design: holes" },
     .{ .prefix = "tool.round-edges", .what = "Part Design: fillet and chamfer" },
     // Choosing cases in a flow (Ctrl+Space).
     .{ .prefix = "canvas.flow.choose-case", .what = "Case picker" },

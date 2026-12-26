@@ -207,7 +207,8 @@ fn rings(a: Allocator, outline: geom.Region, tol: f64) Allocator.Error!Rings {
 fn flattenCanonical(a: Allocator, pts: *std.ArrayList(geom.Point), s: geom.Segment, tol: f64) Allocator.Error!void {
     const p = s.start();
     const q = s.end();
-    const forward = p.x < q.x or (p.x == q.x and p.y <= q.y);
+    // (A whole circle has no lesser end: it goes counter-clockwise.)
+    const forward = if (p.eql(q) and s == .arc) s.arc.sweep > 0 else p.x < q.x or (p.x == q.x and p.y <= q.y);
     if (forward) return flatten(a, pts, s, tol);
     var tmp: std.ArrayList(geom.Point) = .empty;
     try tmp.append(a, q);
@@ -923,7 +924,8 @@ test "one colour's bands as one closed solid, and turned over onto its top" {
     // The same within the curves' flattening (the union's arcs are cut
     // by the 2D booleans, so flattened at other points).
     try testing.expectApproxEqAbs(volume(lo) + volume(hi), volume(m), 2 * std.math.pi * 2 * default_tolerance * 2);
-    try testing.expectApproxEqAbs((200 - std.math.pi * 4) * 2 - 15 * 0.6, volume(m), 0.05);
+    // The true volume, the hole's circle flattened finely.
+    try testing.expectApproxEqAbs((200 - std.math.pi * 4) * 2 - 15 * 0.6, volume(try solid(a, &bands, 0.001)), 0.05);
 
     // Turned over: still closed and facing out, standing on z = 0.
     const ps = [_]Part{.{ .name = "black", .colour = "black", .color = .hex("#000000"), .mesh = m }};
@@ -973,4 +975,24 @@ test "a part in two pieces apart: one object a piece, its colours inside it" {
     try testing.expect(std.mem.indexOf(u8, zip, "name=\"Tiles 1\"") != null);
     try testing.expect(std.mem.indexOf(u8, zip, "name=\"Tiles 2\"") != null);
     try testing.expectEqual(@as(usize, 2), std.mem.count(u8, zip, "<item "));
+}
+
+test "a stepped hole: closed, its outline shared by every band and flattened once" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Disc = struct {
+        fn of(al: Allocator, r: f64) !geom.Region {
+            const segs = try al.dupe(geom.Segment, &.{.{ .arc = geom.Arc.circle(.{ .x = 45, .y = 12 }, r, 0, 2 * std.math.pi) }});
+            return .{ .wires = try al.dupe(geom.Wire, &.{.{ .segments = segs }}) };
+        }
+    };
+    var bands: [8]Band = undefined;
+    for (&bands, 0..) |*b, k| {
+        const z: f64 = @floatFromInt(k);
+        b.* = .{ .outline = try geom.boolean.cut(a, try Disc.of(a, 20), &.{try Disc.of(a, 2 + 0.1 * z)}), .z0 = z, .z1 = z + 1 };
+    }
+    const m = try solid(a, &bands, 0.05);
+    try testing.expect(try closed(a, m));
+    try testing.expect(m.triangles.len < 2000);
 }

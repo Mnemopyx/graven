@@ -211,9 +211,10 @@ pub fn canvasDepth(v: u8) void {
                 }
             } else if (keymap.match1(e, kmode("canvas"))) |inv| {
                 // Part Design's keys work in depth too: E pads, N sketches
-                // on the chosen panel's top face, D pockets.
+                // on the chosen panel's top face, D pockets, H makes a
+                // sketch's points holes.
                 if (dvui.focusedWidgetId()) |f| if (f != box.data().id and (flow_view.caret.canvas_id == null or f != flow_view.caret.canvas_id.?)) continue;
-                if (inv.action == kact("tool.pad") or inv.action == kact("tool.pocket") or inv.action == kact("tool.new-sketch") or inv.action == kact("tool.round-edges")) {
+                if (inv.action == kact("tool.pad") or inv.action == kact("tool.pocket") or inv.action == kact("tool.hole") or inv.action == kact("tool.new-sketch") or inv.action == kact("tool.round-edges")) {
                     e.handle(@src(), box.data());
                     _ = app.runAction(inv);
                 }

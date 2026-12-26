@@ -1025,11 +1025,15 @@ pub const BindTarget = union(enum) {
     /// track's (`=4*u`). The field keeps the value written; the formula
     /// writes it again when what it reads changes.
     field: struct { object: ObjectId, name: []const u8 },
+    /// A size of the holes a panel's layer makes at a sketch's points, by
+    /// that sketch's ID: `=Mine.M3.Clearance_normal`.
+    hole: struct { sketch: ObjectId, size: HoleSize },
 
     pub fn eql(a: BindTarget, b: BindTarget) bool {
         if (std.meta.activeTag(a) != std.meta.activeTag(b)) return false;
         return switch (a) {
             .field => |x| x.object == b.field.object and std.mem.eql(u8, x.name, b.field.name),
+            .hole => |x| x.sketch == b.hole.sketch and x.size == b.hole.size,
             .track => |x| x == b.track,
             .tile_slot => |x| x.tile == b.tile_slot.tile and x.track == b.tile_slot.track,
             .dial => |x| x.sketch == b.dial.sketch and x.object == b.dial.object,
@@ -3724,7 +3728,58 @@ pub const FabSource = union(enum) {
     /// even-odd), the sketch's origin at the part's: a sketch on one of
     /// its faces (`SketchItem.support`), padded or pocketed.
     sketch: space_list_.RefOf(SketchItem),
+    /// Holes at a sketch's points: always cut away, whatever the layer's
+    /// `op` says, from the face it starts from, `depth` deep.
+    holes: FabHoles,
 };
+
+/// Holes, all alike, their options divided as FreeCAD's Part Design has
+/// them (Mnemopyx, 2026-12-26): places from a sketch, the shape here. How
+/// deep the full width goes is the layer's `depth`.
+pub const FabHoles = struct {
+    /// A hole at each of its points and each circle's centre, construction
+    /// left out (`Model.holePlaces`). The circles' own size is not used.
+    sketch: space_list_.RefOf(SketchItem) = .{},
+    diameter: measure.Length = measure.mm(3),
+    /// The angle of the point a drill leaves below its depth, degrees; 0:
+    /// a flat end. A hole through the whole part has none.
+    point: f64 = 118,
+    /// What is cut wider where the hole starts. What the cuts not chosen
+    /// would take is kept, so choosing one again finds its sizes.
+    cut: enum { none, counterbore, countersink } = .none,
+    cut_diameter: measure.Length = measure.mm(6),
+    /// A counterbore's; a countersink's follows from its angle.
+    cut_depth: measure.Length = measure.mm(3),
+    /// A countersink's, degrees across.
+    cut_angle: f64 = 90,
+
+    /// How deep the wider cut goes at its deepest, mm.
+    pub fn cutDepthMm(h: FabHoles) f64 {
+        return switch (h.cut) {
+            .none => 0,
+            .counterbore => measure.mmOf(h.cut_depth),
+            .countersink => (measure.mmOf(h.cut_diameter) - measure.mmOf(h.diameter)) / 2 / @tan(std.math.degreesToRadians(h.cut_angle) / 2),
+        };
+    }
+
+    /// Why holes like this, `depth` deep (null: through), can't be made;
+    /// null when they can.
+    pub fn problem(h: FabHoles, depth: ?measure.Length) ?[]const u8 {
+        const d = measure.mmOf(h.diameter);
+        if (!(d > 0)) return "A hole needs a diameter. ";
+        if (!(h.point >= 0 and h.point < 180)) return "A drill's point is between 0 and 180 degrees. ";
+        if (h.cut == .none) return null;
+        if (!(measure.mmOf(h.cut_diameter) > d)) return "A counterbore or countersink is wider than its hole. ";
+        if (h.cut == .countersink and !(h.cut_angle > 0 and h.cut_angle < 180)) return "A countersink's angle is between 0 and 180 degrees. ";
+        const deep = h.cutDepthMm();
+        if (!(deep > 0)) return "A counterbore needs a depth. ";
+        if (depth) |x| if (!(deep < measure.mmOf(x))) return "A counterbore or countersink is not as deep as its hole. ";
+        return null;
+    }
+};
+
+/// A size of a layer's holes an expression may give (`BindTarget.hole`).
+pub const HoleSize = enum { diameter, depth, cut_diameter, cut_depth };
 
 /// A face of a part's solid as its design makes it: the top or bottom
 /// of its base (the pad of its outline, `Fab.thickness` deep), or of one
@@ -12355,7 +12410,7 @@ pub const Model = struct {
         try m.syncSheets();
         const now = m.bindingOf(target).?;
         const bad = switch (target) {
-            .param => m.bindingValue(now) == null,
+            .param, .hole => m.bindingValue(now) == null,
             else => m.bindingFault(now) != null,
         };
         if (bad) {
@@ -12483,6 +12538,22 @@ pub const Model = struct {
                             m.revision += 1;
                         },
                         else => {},
+                    };
+                },
+                .hole => |ho| {
+                    // A hole made through the whole part has no depth to set.
+                    const at = m.holeLayer(ho.sketch);
+                    if (at == null or (ho.size == .depth and m.panels.items[at.?.panel].fab.layers[at.?.layer].depth == null)) {
+                        _ = m.bindings.orderedRemove(k);
+                        m.revision += 1;
+                        dropped += 1;
+                        continue;
+                    }
+                    if (m.bindingValue(k + dropped)) |v| if (b.applied == null or b.applied.? != v) {
+                        m.bindings.items[k].applied = v;
+                        // One the holes cannot have leaves them as they are.
+                        m.setHoleSize(ho.sketch, ho.size, measure.mm(v)) catch |e| if (e == error.OutOfMemory) return e;
+                        m.revision += 1;
                     };
                 },
                 .param => |p| {
@@ -12894,6 +12965,7 @@ pub const Model = struct {
         const layers = try m.a().alloc(FabLayer, fab.layers.len);
         for (fab.layers, layers) |l, *o| {
             if (l.depth) |d| if (!(measure.mmOf(d) > 0)) return error.BadSize;
+            if (l.source == .holes and l.source.holes.problem(l.depth) != null) return error.BadSize;
             o.* = l;
             o.name = try m.a().dupe(u8, l.name);
             o.source = switch (l.source) {
@@ -12916,6 +12988,87 @@ pub const Model = struct {
         }
         m.panels.items[panel].fab = .{ .thickness = fab.thickness, .layers = layers, .edges = edges, .process = fab.process };
         m.revision += 1;
+    }
+
+    /// Where the holes of sketch `sketch` go, in its coordinates: its
+    /// points and its circles' centres, construction left out. Allocated
+    /// from `al`.
+    pub fn holePlaces(m: *const Model, al: std.mem.Allocator, sketch: ObjectId) std.mem.Allocator.Error![]const geom.Point {
+        const si = m.sketchIndex(sketch) orelse return &.{};
+        const sk = m.sketches.items[si].usedConst();
+        var out: std.ArrayList(geom.Point) = .empty;
+        next: for (sk.geometry.items, 0..) |g, id| {
+            if (!sk.isOutput(g)) continue;
+            const at = sk.point(.{ .geom = @intCast(id), .role = switch (g.kind) {
+                .point => .point,
+                .circle => .centre,
+                else => continue,
+            } }) catch continue;
+            // One hole where a point is a circle's centre.
+            for (out.items) |p| if (std.math.hypot(p.x - at.x, p.y - at.y) < 1e-6) continue :next;
+            try out.append(al, at);
+        }
+        return out.toOwnedSlice(al);
+    }
+
+    /// The layer making holes at the points of sketch `sketch`, if one does.
+    pub fn holeLayer(m: *const Model, sketch: ObjectId) ?struct { panel: usize, layer: usize } {
+        if (sketch == .none) return null;
+        for (m.panels.items, 0..) |pn, pi| for (pn.fab.layers, 0..) |l, li| {
+            if (l.source == .holes and refId(l.source.holes.sketch) == sketch) return .{ .panel = pi, .layer = li };
+        };
+        return null;
+    }
+
+    /// Size `size` of the holes at sketch `sketch`'s points set to `v`.
+    pub fn setHoleSize(m: *Model, sketch: ObjectId, size: HoleSize, v: measure.Length) Error!void {
+        const at = m.holeLayer(sketch) orelse return error.NoSuchItem;
+        const al = m.arena.child_allocator;
+        var fab = m.panels.items[at.panel].fab;
+        const layers = try al.dupe(FabLayer, fab.layers);
+        defer al.free(layers);
+        const l = &layers[at.layer];
+        switch (size) {
+            .depth => l.depth = v,
+            inline else => |s| @field(l.source.holes, @tagName(s)) = v,
+        }
+        fab.layers = layers;
+        try m.setPanelFab(at.panel, fab);
+    }
+
+    /// A size of the holes at sketch `sketch`'s points as typed: a length in
+    /// any unit, or an expression (`=Mine.M3.Clearance_normal`), which
+    /// gives it again whenever what it reads changes. Refused (`BadSize`)
+    /// when holes can't have it.
+    pub fn typeHoleSize(m: *Model, sketch: ObjectId, size: HoleSize, text: []const u8) Error!void {
+        const target: BindTarget = .{ .hole = .{ .sketch = sketch, .size = size } };
+        const t = std.mem.trim(u8, text, " ");
+        if (t.len == 0) return error.BadValue;
+        const now = m.holeSizeOf(sketch, size) orelse return error.NoSuchItem;
+        if (t[0] != '=') {
+            const v = measure.Length.parse(t, now.unit) catch return error.BadValue;
+            try m.setHoleSize(sketch, size, v);
+            if (m.bindingOf(target)) |k| _ = m.bindings.orderedRemove(k);
+            return;
+        }
+        // Tried first: a binding the holes can't follow is not made.
+        const had: ?[]const u8 = if (m.bindingOf(target)) |k| m.bindings.items[k].formula.source else null;
+        _ = try m.bindTo(target, t);
+        const v = m.bindingValue(m.bindingOf(target).?).?;
+        if (@abs(measure.mmOf(m.holeSizeOf(sketch, size).?) - v) < 1e-9) return;
+        if (had) |src| _ = try m.bindTo(target, src) else try m.unbind(target);
+        return error.BadSize;
+    }
+
+    /// Size `size` of the holes at sketch `sketch`'s points; null: there
+    /// are none, or (a depth) they go through.
+    pub fn holeSizeOf(m: *const Model, sketch: ObjectId, size: HoleSize) ?measure.Length {
+        const at = m.holeLayer(sketch) orelse return null;
+        const l = m.panels.items[at.panel].fab.layers[at.layer];
+        return switch (size) {
+            .depth => l.depth,
+            inline else => |s| @field(l.source.holes, @tagName(s)),
+        };
     }
 
     pub fn setPanelIslands(m: *Model, panel: usize, on: bool) Error!void {

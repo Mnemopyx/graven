@@ -1267,7 +1267,7 @@ fn exportDocument(init: std.process.Init, doc_path: []const u8, out_path: []cons
         const data = if (as_3mf) blk: {
             const p = try layout.fab.plan(arena, m, pi, &placed, faces);
             if (m.panels.items[pi].fab.layers.len == 0) std.debug.print("{s}: no fabrication layers: an empty 3MF\n", .{name});
-            const slabs = try layout.fab.slabs(arena, p.steps);
+            const slabs = try layout.fab.slabs(arena, p.steps, layout.produce.stair(m.processOf(pi)));
             const ps = try layout.threemf.orient(arena, try layout.threemf.parts(arena, slabs, m.exportTolerance(), opts.threemf.grouping), opts.threemf.bed);
             break :blk try layout.threemf.packageMeta(arena, name, ps, try layout.produce.threemfMeta(arena, m));
         } else try layout.output.panelSvg(arena, &placed, faces, .{});

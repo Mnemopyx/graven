@@ -102,7 +102,7 @@ sketch = [
 common = [
     "|", "ribbon.layers", "tool.snap-grid", "tool.rulers",
     "tool.project-plane", "tool.reference-plane",
-    "tool.pad", "tool.pocket", "tool.pocket-through",
+    "tool.pad", "tool.pocket", "tool.pocket-through", "tool.hole",
     "tool.round-edges", "tool.round-edges-chamfer", "tool.cut-plane",
     "ribbon.styles", "@extensions",
 ]
@@ -180,6 +180,9 @@ icon = "tool_pocket"
 [tile."tool.pocket-through"]
 icon = "tool_pocket_through"
 arg = 1
+
+[tile."tool.hole"]
+icon = "tool_hole"
 
 [tile."tool.round-edges"]
 icon = "tool_fillet_edges"

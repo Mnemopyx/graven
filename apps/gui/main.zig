@@ -264,7 +264,7 @@ pub const State = struct {
 
 /// The canvas's tools: picking and dragging things, or one of the kit's
 /// (`lib/tools/canvas`) by its name there.
-pub const Tool = enum { select, construction, add_tracks, add_art, select_area, constrain, join, insert_figure, add_array, transform };
+pub const Tool = enum { select, construction, add_tracks, add_art, select_area, constrain, join, insert_figure, add_array, transform, hole };
 
 /// The array tool's choices (its drop): the cell counts across and down.
 /// Apply arms the tool; a drag then lays the array's cells over the area
@@ -3157,7 +3157,7 @@ fn frame() !dvui.App.Result {
                 samples.sample_circles = true;
             } else if (std.mem.eql(u8, which, "arcs")) {
                 samples.sample_arcs = true;
-            } else if (std.mem.eql(u8, which, "columns")) samples.loadColumnsSample() catch {} else if (std.mem.eql(u8, which, "columns-free")) samples.loadColumnsSampleWith(false) catch {} else if (std.mem.eql(u8, which, "flow-turned")) samples.loadFlowTurned() catch {} else if (std.mem.eql(u8, which, "typography")) loadTypography() catch {} else if (std.mem.eql(u8, which, "shapes")) samples.loadShapesSample() catch {};
+            } else if (std.mem.eql(u8, which, "columns")) samples.loadColumnsSample() catch {} else if (std.mem.eql(u8, which, "columns-free")) samples.loadColumnsSampleWith(false) catch {} else if (std.mem.eql(u8, which, "flow-turned")) samples.loadFlowTurned() catch {} else if (std.mem.eql(u8, which, "typography")) loadTypography() catch {} else if (std.mem.eql(u8, which, "shapes")) samples.loadShapesSample() catch {} else if (std.mem.eql(u8, which, "holes")) samples.loadHolesSample() catch |e| std.debug.print("holes: {s}\n", .{@errorName(e)});
         }
         // GRAVEN_GUIDE_CHAPTER=n: the board-game guide's nth chapter
         // started (its project made), the Guide pane open.
@@ -3886,7 +3886,7 @@ fn exportThreeMf(path: []const u8) void {
     const a = arena.allocator();
     const zip = blk: {
         const plan = layout.fab.plan(a, &doc.state.model, pi, placed, faceTable()) catch break :blk null;
-        const slabs = layout.fab.slabs(a, plan.steps) catch break :blk null;
+        const slabs = layout.fab.slabs(a, plan.steps, layout.produce.stair(doc.state.model.processOf(pi))) catch break :blk null;
         const parts = layout.threemf.parts(a, slabs, doc.state.model.exportTolerance(), .colours) catch break :blk null;
         const ps = layout.threemf.orient(a, parts, .bottom) catch break :blk null;
         break :blk layout.threemf.packageMeta(a, doc.state.model.nameOf(doc.state.model.panels.items[pi]), ps, layout.produce.threemfMeta(a, &doc.state.model) catch .{}) catch null;
@@ -3941,7 +3941,7 @@ fn exportMesh(path_in: []const u8) void {
     const a = arena.allocator();
     const format = occt3d.MeshFormat.of(path_in);
     const path = if (format == null) (std.mem.concat(a, u8, &.{ path_in, ".glb" }) catch return) else path_in;
-    var parts: std.ArrayList(occt3d.NamedSlabs) = .empty;
+    var parts: std.ArrayList(occt3d.NamedBody) = .empty;
     var solids: std.ArrayList(occt3d.PlacedSolid) = .empty;
     switch (meshExportSource()) {
         .plan => |id| if (m.planIndex(id)) |pk| {
@@ -3950,9 +3950,9 @@ fn exportMesh(path_in: []const u8) void {
                 const pi = m.panelIndex(refId(pt.panel)) orelse continue;
                 if (placedOf(.{ .panel = pi }) == null) continue;
                 const steps = mesh_jobs.planSteps(a, plan, pi) catch continue;
-                const slabs = layout.fab.slabs(a, steps) catch continue;
+                const body = layout.fab.body(a, steps, &.{}) catch continue;
                 const o = panelOrigin(pi);
-                parts.append(a, .{ .name = doc.state.model.nameOf(m.panels.items[pi]), .slabs = slabs, .offset = .{ o.x, o.y } }) catch return;
+                parts.append(a, .{ .name = doc.state.model.nameOf(m.panels.items[pi]), .body = body, .offset = .{ o.x, o.y } }) catch return;
             }
         },
         .space => |sid| {
@@ -3960,9 +3960,9 @@ fn exportMesh(path_in: []const u8) void {
                 if (layout.model.refId(pn.space) != sid or !pn.promoted) continue;
                 const placed = placedOf(.{ .panel = pi }) orelse continue;
                 const steps = layout.fab.depth(a, m, pi, placed, faceTable()) catch continue;
-                const slabs = layout.fab.slabs(a, steps) catch continue;
+                const body = layout.fab.body(a, steps, layout.fab.rounds(a, pn.fab) catch &.{}) catch continue;
                 const o = panelOrigin(pi);
-                parts.append(a, .{ .name = doc.state.model.nameOf(pn), .slabs = slabs, .offset = .{ o.x, o.y }, .rounds = layout.fab.rounds(a, pn.fab) catch &.{} }) catch return;
+                parts.append(a, .{ .name = doc.state.model.nameOf(pn), .body = body, .offset = .{ o.x, o.y } }) catch return;
             }
             if (m.spaceIndex(sid)) |si| for (m.spaces.items[si].generated.items) |g| {
                 const gc = gen_objects.genCache(g) orelse continue;
@@ -5070,6 +5070,11 @@ pub fn runAction(inv: keymap.Invocation) bool {
         kact("tool.pocket") => {
             if (canvas_prompt) return false;
             part_design.partPocket(inv.arg == 1);
+            return true;
+        },
+        kact("tool.hole") => {
+            if (canvas_prompt) return false;
+            part_design.partHole();
             return true;
         },
         kact("tool.round-edges") => {
@@ -11007,6 +11012,7 @@ const handlers_shell = [_]ButtonHandler{
     // Part Design's tools and the 3D view's planes: their keys' actions.
     keyHandler("tool.pad"),
     keyHandler("tool.pocket"),
+    keyHandler("tool.hole"),
     keyHandler("tool.round-edges"),
     keyHandler("view.cut-plane"),
     keyHandler("view.reference-plane"),
@@ -14797,6 +14803,7 @@ fn statusContent() void {
     const hint = switch (if (sketch_tools.sk_xf and doc.sketch_edit != null) .transform else doc.state.tool) {
         .select => doc.state.status,
         .add_art => "Add shape: drag out its box, or click two corners · Esc cancels",
+        .hole => "Hole: click where each goes on a panel; those made in one go are alike, their size in Properties · Esc ends",
         .select_area => "Select area: drag around the objects to pick, or click two corners · Esc cancels",
         .transform => switch (canvas_transform.xf_mode) {
             .rotate => "Transform, rotate: drag round the object's origin (Shift: 15° steps) · M: skew, scale · Esc ends",

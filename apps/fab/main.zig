@@ -149,17 +149,17 @@ fn onePart(gpa: std.mem.Allocator, io: std.Io, m: *layout.Model, panel: usize, p
     const layer_h: f64 = if (m.processOf(panel)) |pr| pr.limits().layer orelse 0 else 0;
     for (p.off_layers) |li| std.debug.print("  flag: {s}: depth not a whole number of {d} mm layers\n", .{ names[li], layer_h });
     var path = path_or_dir;
-    const slabs = if (mp) |pl| blk: {
+    const body = if (mp) |pl| blk: {
         const out = try layout.produce.part(a, m, pl, panel, &placed, faces);
-        if (out.printed.len == 0) {
+        if (out.printed.slabs.len == 0) {
             std.debug.print("  {s} prints none of it\n", .{pl.name});
             return true;
         }
         path = try std.fmt.allocPrint(a, "{s}/{s}.step", .{ path_or_dir, out.print_stem });
         break :blk out.printed;
-    } else try layout.fab.slabs(a, p.steps);
-    std.debug.print("  2D: {d} slabs in {d:.0} ms\n", .{ slabs.len, clock.lap() });
-    const r = fab.build(gpa, a, slabs, .{ .trace = true, .check = check_solids }) catch |err| {
+    } else try layout.fab.body(a, p.steps, &.{});
+    std.debug.print("  2D: {d} slabs in {d:.0} ms\n", .{ body.slabs.len, clock.lap() });
+    const r = fab.build(gpa, a, body, .{ .trace = true, .check = check_solids }) catch |err| {
         std.debug.print("  OCCT: {s}\n", .{fab.lastError()});
         return err;
     };

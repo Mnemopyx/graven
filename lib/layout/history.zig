@@ -72,7 +72,7 @@ pub const actions = [_][:0]const u8{
     "moveGrid",                  "removeGrid",            "addStamp",             "setStamp",              "removeStamp",            "addInstance",
     "fillGrid",                  "placeInstance",         "setInstanceSpan",      "bindInstance",          "unbindInstance",         "removeInstance",
     "addPrototypeTrack",         "setPrototypeTrack",     "removePrototypeTrack", "setTileTrackText",      "setTrackText",           "addShapeSketch",
-    "setPanelFab",               "setSketchSupport",      "addFlow",              "addPageLayout",         "setRegionBody",          "addArticle",
+    "setPanelFab",               "setSketchSupport",      "typeHoleSize",          "addFlow",              "addPageLayout",         "setRegionBody",          "addArticle",
     "setArticle",                "setArticlePages",       "renameFlow",           "assignTrack",           "detachTrack",            "placeFlowRange",
     "removeFlowPlacement",       "removeFlow",            "addFlowSource",        "placeInFlow",           "insertBreakIn",          "setParagraphAtIn",
     "setParaKindAtIn",           "addSheet",              "makeSheet",            "bindSheetRows",         "addBuildSheet",          "setSheetBuild",

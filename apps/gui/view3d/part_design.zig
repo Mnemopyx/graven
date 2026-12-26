@@ -18,6 +18,7 @@ const ObjectId = layout.model.ObjectId;
 const strokefont = geom.strokefont;
 const SkTool = @import("../sketch/tools.zig").SkTool;
 const app = @import("../main.zig");
+const canvas_run = @import("../canvas/run.zig");
 const canvas_tracks = @import("../canvas/tracks.zig");
 const canvas_pointer = @import("../canvas/pointer.zig");
 const canvas_grids = @import("../canvas/grids.zig");
@@ -47,29 +48,19 @@ fn faceSketch() ?usize {
         if (want != .none and layout.model.refId(sk.support.panel) != want) continue;
         const pi = m.panelIndex(refId(sk.support.panel)) orelse continue;
         const used = for (m.panels.items[pi].fab.layers) |l| {
-            if (l.source == .sketch and refId(l.source.sketch) == sk.id) break true;
+            if (switch (l.source) {
+                .sketch => |r| refId(r) == sk.id,
+                .holes => |h| refId(h.sketch) == sk.id,
+                else => false,
+            }) break true;
         } else false;
         if (!used) return k;
     }
     return null;
 }
 
-/// The topmost face of panel `pi`'s solid: the top of the layer adding
-/// highest, else of its base.
 fn topFace(pi: usize) layout.model.FabFace {
-    const fab = doc.state.model.panels.items[pi].fab;
-    var best: layout.model.FabFace = .{};
-    var z = fab.thicknessMm();
-    for (fab.layers, 0..) |l, li| {
-        if (l.op == .subtract or l.depth == null) continue;
-        const f: layout.model.FabFace = .{ .layer = @intCast(li) };
-        const t = layout.fab.faceZ(fab, f);
-        if (t > z + 1e-9) {
-            z = t;
-            best = f;
-        }
-    }
-    return best;
+    return layout.fab.topFace(doc.state.model.panels.items[pi].fab);
 }
 
 /// The layers given to `pi` as they are, `add` appended.
@@ -158,14 +149,7 @@ pub fn partPad() void {
     }
     const ar = dvui.currentWindow().arena();
     var n = pn.fab;
-    n.layers = ar.dupe(layout.model.FabLayer, &.{
-        .{ .name = "Pad", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = pn.fab.thickness, .op = .{ .add = pad_colour } },
-        .{ .name = "Holes", .source = .cutouts, .op = .subtract },
-        // What is printed on it stays printed on its top.
-        .{ .name = "Text", .source = .{ .text = "" }, .dir = .up, .depth = layout.model.measure.mm(layout.fab.print_skin), .op = .{ .add = layout.fab.print_colour } },
-        .{ .name = "Ink", .source = .{ .ink = "" }, .dir = .up, .depth = layout.model.measure.mm(layout.fab.print_skin), .op = .{ .add = layout.fab.print_colour } },
-        .{ .name = "Fills", .source = .{ .fills = "" }, .dir = .up, .depth = layout.model.measure.mm(layout.fab.print_skin), .op = .{ .add = layout.fab.print_colour } },
-    }) catch return;
+    n.layers = ar.dupe(layout.model.FabLayer, &layout.fab.padLayers(pn.fab)) catch return;
     app.act(.setPanelFab, .{ pi, n }) catch {
         app.tell("The panel was not padded. ");
         return;
@@ -243,7 +227,12 @@ fn padOrPocket(si: usize, pocket: bool, through: bool) void {
     if (through) {
         app.sayFmt(.info, "{s}: {s}'s profiles cut through all. ", .{ name, doc.state.model.nameOf(sk) });
     } else app.sayFmt(.info, "{s}: {s}'s profiles, {d} mm {s} (its depth, in the panel's Properties). ", .{ name, doc.state.model.nameOf(sk), layout.model.measure.mmOf(depth.?), if (pocket) "deep" else "high" });
-    // Back on the canvas, the panel chosen, in depth.
+    showPart(pi);
+}
+
+/// Back on the canvas, panel `pi` chosen, in depth.
+fn showPart(pi: usize) void {
+    const m = &doc.state.model;
     if (doc.sketch_edit != null) sketch_session.leaveSketch();
     if (m.spaceIndex(refId(m.panels.items[pi].space))) |sp| for (0..docviews.max_views) |k| {
         const j: u8 = @intCast(k);
@@ -263,6 +252,48 @@ pub fn partPocket(through: bool) void {
         return;
     };
     padOrPocket(si, true, through);
+}
+
+/// H: the points and circles' centres of the sketch on a face chosen, or
+/// being edited, made holes; without one, the Hole tool, which puts one
+/// where each click lands.
+pub fn partHole() void {
+    const m = &doc.state.model;
+    const own: ?usize = if (doc.sketch_edit) |r| r.sketch else switch (doc.state.context) {
+        .sketch_def => |si| si,
+        else => null,
+    };
+    const si = own orelse {
+        // The tool's clicks are the 2D view's.
+        if (app.vl.views[app.vl.active].solid) return app.tell("Holes are placed in the 2D view: 3 for it, then H. ");
+        return canvas_run.toggle(.hole);
+    };
+    const sk = m.sketches.items[si];
+    const pi = m.panelIndex(refId(sk.support.panel)) orelse {
+        app.tell("Holes: the sketch is not on a panel's face (choose a padded panel, then N). ");
+        return;
+    };
+    if (m.holeLayer(sk.id) != null) {
+        app.tell("There are holes at this sketch's points already. ");
+        return;
+    }
+    if (sk.accepted != null) _ = app.act(.acceptSketch, .{si}) catch {};
+    const ar = dvui.currentWindow().arena();
+    const places = m.holePlaces(ar, sk.id) catch return;
+    if (places.len == 0) {
+        app.tell("Holes: the sketch has no point or circle to put one at (construction is left out). ");
+        return;
+    }
+    var nb: [32]u8 = undefined;
+    const name = ar.dupe(u8, m.freshName(&nb, .{ .fab = pi }, "Hole")) catch return;
+    if (!addFabLayer(pi, .{
+        .name = name,
+        .source = .{ .holes = .{ .sketch = m.refFor(layout.model.SketchItem, sk.id) } },
+        .on = sk.support.face,
+        .op = .subtract,
+    }, name)) return;
+    app.sayFmt(.info, "{s}: {d} at {s}'s points, 3 mm through (sizes in the panel's Properties). ", .{ name, places.len, m.nameOf(sk) });
+    showPart(pi);
 }
 
 /// N with panel `pi` (one with depth) chosen: a new sketch in its own

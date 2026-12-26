@@ -25,6 +25,29 @@ pub const Step = struct {
     z0: f64,
     z1: f64,
     op: union(enum) { add: model.FabColour, subtract },
+    /// The slopes cut away with it (a subtract's): countersinks, and the
+    /// points a drill leaves.
+    cones: []const Cone = &.{},
+    /// Only a hole's wider start (a counterbore), the hole itself being the
+    /// step before: what cuts right through leaves it out.
+    recess: bool = false,
+};
+
+/// A cut that narrows as it goes: from `r0` at height `z0` to `r1` (0: a
+/// point) at `z1`, about `at`. A part is made of prisms but for these.
+pub const Cone = struct {
+    at: geom.Point,
+    z0: f64,
+    r0: f64,
+    z1: f64,
+    r1: f64,
+    /// The height its hole ends at, or its own: made as a solid it goes on
+    /// past `z1` inside the hole, no further than this.
+    end: f64,
+
+    fn radius(c: Cone, z: f64) f64 {
+        return c.r0 + (c.r1 - c.r0) * (z - c.z0) / (c.z1 - c.z0);
+    }
 };
 
 pub const Plan = struct {
@@ -89,18 +112,41 @@ pub const print_skin = 0.06;
 pub fn depth(a: Allocator, m: *const model.Model, panel: usize, placed: *const place.Placed, faces: []const *font.Face) ![]const Step {
     const own = m.panels.items[panel].fab;
     if (own.layers.len > 0) return tileSteps(a, m, placed, faces, (try planOf(a, m, panel, placed, faces, own, null)).steps);
-    const base = stock_colour;
-    const layers = [_]model.FabLayer{
-        .{ .name = "Stock", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = own.thickness, .op = .{ .add = base } },
-        .{ .name = "Holes", .source = .cutouts, .op = .subtract },
-        .{ .name = "Text", .source = .{ .text = "" }, .dir = .up, .depth = model.measure.mm(print_skin), .op = .{ .add = print_colour } },
-        .{ .name = "Ink", .source = .{ .ink = "" }, .dir = .up, .depth = model.measure.mm(print_skin), .op = .{ .add = print_colour } },
-        .{ .name = "Fills", .source = .{ .fills = "" }, .dir = .up, .depth = model.measure.mm(print_skin), .op = .{ .add = print_colour } },
-    };
+    const layers = padLayers(own);
     var fab = own;
     fab.layers = &layers;
     const steps = (try planOf(a, m, panel, placed, faces, fab, null)).steps;
     return tileSteps(a, m, placed, faces, steps);
+}
+
+/// The layers a panel gets when it is first padded: its outline its
+/// thickness deep, its holes and cutouts through, and what is printed on it
+/// on its top.
+pub fn padLayers(own: model.Fab) [5]model.FabLayer {
+    return .{
+        .{ .name = "Pad", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = own.thickness, .op = .{ .add = stock_colour } },
+        .{ .name = "Holes", .source = .cutouts, .op = .subtract },
+        .{ .name = "Text", .source = .{ .text = "" }, .dir = .up, .depth = measure.mm(print_skin), .op = .{ .add = print_colour } },
+        .{ .name = "Ink", .source = .{ .ink = "" }, .dir = .up, .depth = measure.mm(print_skin), .op = .{ .add = print_colour } },
+        .{ .name = "Fills", .source = .{ .fills = "" }, .dir = .up, .depth = measure.mm(print_skin), .op = .{ .add = print_colour } },
+    };
+}
+
+/// The topmost face of a part: the top of the layer adding highest, else of
+/// its base. (What is printed on it is no face.)
+pub fn topFace(own: model.Fab) model.FabFace {
+    var best: model.FabFace = .{};
+    var z = own.thicknessMm();
+    for (own.layers, 0..) |l, li| {
+        if (l.op == .subtract or measure.mmOf(l.depth orelse continue) <= print_skin) continue;
+        const f: model.FabFace = .{ .layer = @intCast(li) };
+        const t = faceZ(own, f);
+        if (t > z + 1e-9) {
+            z = t;
+            best = f;
+        }
+    }
+    return best;
 }
 
 /// `steps` with the panel's raised tiles added: each tile carrying no 3D
@@ -165,6 +211,10 @@ fn planOf(a: Allocator, m: *const model.Model, panel: usize, placed: *const plac
             const n = d / lh;
             if (@abs(n - @round(n)) > 1e-6) try off.append(a, li);
         };
+        if (l.source == .holes) {
+            try holeSteps(a, m, fab, li, lo - 1, hi + 1, &steps);
+            continue;
+        }
         const pieces = try within(a, m, panel, placed, l.source, try source(a, m, panel, placed, faces, l.source));
         if (pieces.len == 0) continue;
         const z = extent(fab, l, lo - 1, hi + 1);
@@ -187,6 +237,40 @@ fn planOf(a: Allocator, m: *const model.Model, panel: usize, placed: *const plac
     return .{ .steps = steps.items, .off_layers = off.items };
 }
 
+/// The steps of `fab`'s layer `li`, holes: the holes, then their
+/// counterbores. They start at the layer's plane, unlike a through layer of
+/// anything else, and one going through ends at `lo` or `hi`.
+fn holeSteps(a: Allocator, m: *const model.Model, fab: model.Fab, li: usize, lo: f64, hi: f64, steps: *std.ArrayList(Step)) !void {
+    const l = fab.layers[li];
+    const h = l.source.holes;
+    const places = try m.holePlaces(a, refId(h.sketch));
+    if (places.len == 0 or h.problem(l.depth) != null) return;
+    const z = planeOf(fab, l, 0);
+    // Along z: which way it goes.
+    const way: f64 = if (l.dir == .up) 1 else -1;
+    const end = if (l.depth) |d| z + way * measure.mmOf(d) else if (way > 0) @max(hi, z + 1) else @min(lo, z - 1);
+    const r = measure.mmOf(h.diameter) / 2;
+    const wide = measure.mmOf(h.cut_diameter) / 2;
+    const deep = z + way * h.cutDepthMm();
+    const bores = try a.alloc(geom.Region, places.len);
+    const starts = try a.alloc(geom.Region, places.len);
+    var cones: std.ArrayList(Cone) = .empty;
+    for (places, bores, starts) |p, *b, *s| {
+        b.* = try disc(a, p, r);
+        s.* = try disc(a, p, wide);
+        if (h.cut == .countersink) try cones.append(a, .{ .at = p, .z0 = z, .r0 = wide, .z1 = deep, .r1 = r, .end = end });
+        const tip = end + way * r / @tan(std.math.degreesToRadians(h.point) / 2);
+        if (l.depth != null and h.point > 0) try cones.append(a, .{ .at = p, .z0 = end, .r0 = r, .z1 = tip, .r1 = 0, .end = tip });
+    }
+    try steps.append(a, .{ .layer = li, .pieces = bores, .z0 = @min(z, end), .z1 = @max(z, end), .op = .subtract, .cones = cones.items });
+    if (h.cut == .counterbore) try steps.append(a, .{ .layer = li, .pieces = starts, .z0 = @min(z, deep), .z1 = @max(z, deep), .op = .subtract, .recess = true });
+}
+
+fn disc(a: Allocator, c: geom.Point, r: f64) !geom.Region {
+    const segs = try a.dupe(geom.Segment, &.{.{ .arc = geom.Arc.circle(c, r, 0, 2 * std.math.pi) }});
+    return .{ .wires = try a.dupe(geom.Wire, &.{.{ .segments = segs }}) };
+}
+
 /// A height range the plan is the same throughout, and each colour's
 /// footprint there: exact 2D regions, to be swept from `z0` to `z1`.
 pub const Slab = struct {
@@ -204,17 +288,55 @@ pub const Region = struct {
 /// of their heights each point of the plane belongs to the colour of the
 /// last step covering it there (none, when that is a subtract): 2D
 /// booleans per slab, so no 3D booleans are needed, and the colours cannot
-/// overlap.
-pub fn slabs(a: Allocator, steps: []const Step) ![]const Slab {
+/// overlap. Cones become stairs `stair` mm high at most (what layers of
+/// that height print), each as wide as the cone halfway up it; `body` keeps
+/// them exact.
+pub fn slabs(a: Allocator, steps_in: []const Step, stair: f64) ![]const Slab {
+    var all: std.ArrayList(Step) = .empty;
+    for (steps_in) |st| {
+        try all.append(a, st);
+        for (st.cones) |c| {
+            const n: usize = @max(1, @as(usize, @ceil(@abs(c.z1 - c.z0) / stair - 1e-6)));
+            for (0..n) |k| {
+                const from = c.z0 + (c.z1 - c.z0) * @as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(n));
+                const to = c.z0 + (c.z1 - c.z0) * @as(f64, @floatFromInt(k + 1)) / @as(f64, @floatFromInt(n));
+                const piece = try a.dupe(geom.Region, &.{try disc(a, c.at, c.radius((from + to) / 2))});
+                try all.append(a, .{ .layer = st.layer, .pieces = piece, .z0 = @min(from, to), .z1 = @max(from, to), .op = .subtract });
+            }
+        }
+    }
+    return prisms(a, all.items);
+}
+
+/// A part to be made as solids: its prisms, and what is done to them after,
+/// in this order.
+pub const Body = struct {
+    slabs: []const Slab,
+    /// Cut away.
+    cones: []const Cone = &.{},
+    /// Edges rounded.
+    rounds: []const Round = &.{},
+};
+
+/// `steps` as a body, `rounded` its edges to round. (A cone cuts whatever is
+/// there in the end: nothing a later step adds fills it.)
+pub fn body(a: Allocator, steps: []const Step, rounded: []const Round) !Body {
+    var cones: std.ArrayList(Cone) = .empty;
+    for (steps) |st| try cones.appendSlice(a, st.cones);
+    return .{ .slabs = try prisms(a, steps), .cones = cones.items, .rounds = rounded };
+}
+
+fn prisms(a: Allocator, steps: []const Step) ![]const Slab {
     var zs: std.ArrayList(f64) = .empty;
     for (steps) |st| try zs.appendSlice(a, &.{ st.z0, st.z1 });
     std.mem.sort(f64, zs.items, {}, std.sort.asc(f64));
     var out: std.ArrayList(Slab) = .empty;
-    var k: usize = 0;
-    while (k + 1 < zs.items.len) : (k += 1) {
-        const lo = zs.items[k];
-        const hi = zs.items[k + 1];
+    // Each slab starts at the very height the one below ends at, so their
+    // vertices are the same.
+    var lo = if (zs.items.len > 0) zs.items[0] else 0;
+    for (zs.items) |hi| {
         if (hi - lo < 1e-9) continue;
+        defer lo = hi;
         // The steps covering this slab, in order, and their pieces.
         var inputs: std.ArrayList(geom.Region) = .empty;
         var owner: std.ArrayList(usize) = .empty;
@@ -323,13 +445,18 @@ fn faceZIn(fab: model.Fab, f: model.FabFace, nest: u32) f64 {
 
 fn extentIn(fab: model.Fab, l: model.FabLayer, lo: f64, hi: f64, nest: u32) [2]f64 {
     const d = model.measure.mmOf(l.depth orelse return .{ lo, hi });
-    const plane = model.measure.mmOf(l.offset) + if (l.on) |f| faceZIn(fab, f, nest) else switch (l.surface) {
-        .base_bottom => @as(f64, 0),
-        .base_top => fab.thicknessMm(),
-    };
+    const plane = planeOf(fab, l, nest);
     return switch (l.dir) {
         .up => .{ plane, plane + d },
         .down => .{ plane - d, plane },
+    };
+}
+
+/// The height layer `l` starts from.
+fn planeOf(fab: model.Fab, l: model.FabLayer, nest: u32) f64 {
+    return model.measure.mmOf(l.offset) + if (l.on) |f| faceZIn(fab, f, nest) else switch (l.surface) {
+        .base_bottom => @as(f64, 0),
+        .base_top => fab.thicknessMm(),
     };
 }
 
@@ -348,7 +475,7 @@ pub fn edgeOf(a: Allocator, m: *const model.Model, panel: usize, placed: *const 
 /// itself and the cutouts (holes cut from it) are left as they are.
 fn within(a: Allocator, m: *const model.Model, panel: usize, placed: *const place.Placed, src: model.FabSource, pieces: []const geom.Region) ![]const geom.Region {
     switch (src) {
-        .edge, .cutouts, .sketch => return pieces,
+        .edge, .cutouts, .sketch, .holes => return pieces,
         .text, .ink, .fills, .parts => {},
     }
     if (pieces.len == 0) return pieces;
@@ -369,6 +496,8 @@ fn source(a: Allocator, m: *const model.Model, panel: usize, placed: *const plac
             };
             if (fs.len > 0) try out.append(a, try topo.regionOf(a, fs));
         },
+        // Made by `holeSteps`.
+        .holes => {},
         .cutouts => {
             for (placed.art) |pa| if (pa.cutout) for (pa.shapes) |sh| try out.append(a, sh.outline);
             for (placed.tiles) |t| if (t.grid == .hole) for (t.shapes) |sh| try out.append(a, sh.outline);
@@ -494,7 +623,7 @@ test "a plate's stack: base, holes through, an inlaid legend; heights from its s
     // As slabs: 0 to 1.5, the plate less its holes; 1.5 to 2, the plate
     // less its holes and the glyphs, and the glyphs in gold. Every slab's
     // colours fill the plate less its holes between them.
-    const sl = try slabs(arena.allocator(), p.steps);
+    const sl = try slabs(arena.allocator(), p.steps, 0.1);
     try testing.expectEqual(@as(usize, 2), sl.len);
     try testing.expectApproxEqAbs(@as(f64, 1.5), sl[0].z1, 1e-12);
     try testing.expectEqual(@as(usize, 1), sl[0].regions.len);
@@ -508,6 +637,64 @@ test "a plate's stack: base, holes through, an inlaid legend; heights from its s
     try testing.expectEqualStrings("gold", sl[1].regions[1].colour.name);
     try testing.expect(gold_area > 1);
     try testing.expectApproxEqAbs(solid, black + gold_area, 1e-6);
+}
+
+test "holes at a sketch's points: bored, sunk, drilled; stairs for a printer" {
+    const gpa = testing.allocator;
+    var m: model.Model = .init(gpa);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const plate = try m.placePanel("Plate", .{ .space = m.spaceRef(0), .w = measure.mm(40), .h = measure.mm(20) }, .{ .x = 0, .y = 0 });
+    const sk = try m.addSketchSpace("Places");
+    _ = try m.editSketch(sk, .{ .point = .{ .at = .{ .x = 10, .y = 10 } } });
+    _ = try m.editSketch(sk, .{ .circle = .{ .c = .{ .x = 30, .y = 10 }, .r = 1 } });
+    _ = try m.editSketch(sk, .{ .point = .{ .at = .{ .x = 20, .y = 10 }, .construction = true } });
+    const grey: model.FabOp = .{ .add = .{ .name = "grey", .color = .hex("#808080") } };
+    var holes: model.FabHoles = .{ .sketch = m.refFor(model.SketchItem, m.sketches.items[sk].id), .diameter = measure.mm(4), .point = 90, .cut = .countersink, .cut_diameter = measure.mm(8) };
+    var layers = [_]model.FabLayer{
+        .{ .name = "Pad", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = measure.mm(10), .op = grey },
+        .{ .name = "Holes", .source = .{ .holes = holes }, .op = .subtract, .depth = measure.mm(6) },
+    };
+    try m.setPanelFab(plate, .{ .thickness = model.lengthMm(10), .layers = &layers });
+    var labels: place.Labels = .init(gpa, &.{});
+    defer labels.deinit();
+    var placed = try place.solve(gpa, &m, .{ .panel = plate }, &labels);
+    defer placed.deinit();
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const volume = struct {
+        fn of(al: Allocator, b: Body) !f64 {
+            var bl: topo.Block = .init(al, .{});
+            const parts = try program(&bl, al, b);
+            try testing.expectEqual(1, parts.len);
+            return parts[0].expected;
+        }
+    }.of;
+    const pi = std.math.pi;
+    // Two: 6 deep, 8 to 4 across over 2 mm, a 2 mm point.
+    var p = try plan(a, &m, plate, &placed, &.{});
+    try testing.expectEqual(2, p.steps[1].pieces.len);
+    try testing.expectEqual(4, p.steps[1].cones.len);
+    const sunk = 24.0 * pi + (2.0 / 3.0 * (16.0 + 8.0 + 4.0) - 8.0) * pi + 8.0 / 3.0 * pi;
+    try testing.expectApproxEqAbs(8000 - 2 * sunk, try volume(a, try body(a, p.steps, &.{})), 1e-6);
+    // In 0.1 mm layers the cones are stairs, near enough the same.
+    try testing.expectApproxEqAbs(8000 - 2 * sunk, try volume(a, .{ .slabs = try slabs(a, p.steps, 0.1) }), 0.1);
+    // Counterbored and through: no point.
+    holes.cut = .counterbore;
+    layers[1].source.holes = holes;
+    layers[1].depth = null;
+    try m.setPanelFab(plate, .{ .thickness = model.lengthMm(10), .layers = &layers });
+    p = try plan(a, &m, plate, &placed, &.{});
+    try testing.expectApproxEqAbs(8000 - 2 * pi * (40.0 + 12.0 * 3.0), try volume(a, try body(a, p.steps, &.{})), 1e-6);
+    // Sizes no hole can have are refused.
+    holes.cut_diameter = measure.mm(3);
+    layers[1].source.holes = holes;
+    try testing.expectError(error.BadSize, m.setPanelFab(plate, .{ .thickness = model.lengthMm(10), .layers = &layers }));
+    // A size from an expression, through which the depth is set too.
+    const id = m.sketches.items[sk].id;
+    _ = try m.bindTo(.{ .hole = .{ .sketch = id, .size = .diameter } }, "=2.5 * 2");
+    try testing.expectEqual(5, measure.mmOf(m.panels.items[plate].fab.layers[1].source.holes.diameter));
 }
 
 test "line art's ink and fills are sources: edges stroked exactly, fills as filled" {
@@ -586,7 +773,13 @@ pub const BlockPart = struct {
 /// compound, and the body colour's edges at each of `rounds`' heights
 /// rounded or bevelled (optional too: one that fails leaves the edges
 /// square). Run it with `b.end()` on a 3D engine.
-pub fn program(b: *topo.Block, a: Allocator, stack: []const Slab, round: []const Round) Allocator.Error![]const BlockPart {
+///
+/// Between the two, each colour a cone reaches has it cut away (optional
+/// again): a countersink on towards its point, inside the hole, so that it
+/// crosses the hole's wall instead of ending on it.
+pub fn program(b: *topo.Block, a: Allocator, made: Body) Allocator.Error![]const BlockPart {
+    const stack = made.slabs;
+    const round = made.rounds;
     const Acc = struct { colour: model.FabColour, pieces: std.ArrayList(topo.block.Ref(.solid)) = .empty, expected: f64 = 0 };
     var accs: std.ArrayList(Acc) = .empty;
     for (stack) |slab| for (slab.regions) |reg| {
@@ -615,16 +808,50 @@ pub fn program(b: *topo.Block, a: Allocator, stack: []const Slab, round: []const
             try acc.pieces.append(a, b.optional().extrude(face, .of(slab.z0), .of(slab.z1)));
         }
     };
-    const body = bodyColour(stack) orelse "";
+    const main = bodyColour(stack) orelse "";
     const out = try a.alloc(BlockPart, accs.items.len);
     for (accs.items, out) |acc, *o| {
         var s = b.compound(acc.pieces.items);
-        if (std.mem.eql(u8, acc.colour.name, body)) for (round) |r| {
+        var expected = acc.expected;
+        for (made.cones) |c| {
+            const lost = try coneIn(a, stack, acc.colour.name, c);
+            if (!(lost > 1e-9)) continue;
+            expected -= lost;
+            const ray: topo.block.Ray = .{ .o = .{ c.at.x, c.at.y, c.z0 }, .d = .{ 0, 0, if (c.z1 > c.z0) 1 else -1 } };
+            s = b.optional().hole(s, &.{ray}, .{ .diameter = .of(0), .depth = .of(@abs(c.end - c.z0)), .cut = .countersink, .cut_diameter = .of(2 * c.r0), .cut_angle = .of(2 * std.math.atan((c.r0 - c.r1) / @abs(c.z1 - c.z0))) });
+        }
+        if (std.mem.eql(u8, acc.colour.name, main)) for (round) |r| {
             s = b.optional().roundAt(s, .of(r.z), .of(r.size), r.chamfer);
         };
-        o.* = .{ .colour = acc.colour, .solid = s, .expected = acc.expected };
+        o.* = .{ .colour = acc.colour, .solid = s, .expected = expected };
     }
     return out;
+}
+
+/// How much of colour `name` cone `c` cuts away, mm³. Within a slab what it
+/// covers is a disc less what is already missing there, a quadratic in the
+/// height while the disc crosses no edge: Gauss's three points are exact.
+fn coneIn(a: Allocator, stack: []const Slab, name: []const u8, c: Cone) Allocator.Error!f64 {
+    var v: f64 = 0;
+    for (stack) |sl| {
+        const lo = @max(sl.z0, @min(c.z0, c.z1));
+        const hi = @min(sl.z1, @max(c.z0, c.z1));
+        if (!(hi - lo > 1e-9)) continue;
+        for (sl.regions) |r| {
+            if (!std.mem.eql(u8, r.colour.name, name)) continue;
+            const off = @sqrt(3.0 / 5.0);
+            for ([_]f64{ -off, 0, off }, [_]f64{ 5.0 / 9.0, 8.0 / 9.0, 5.0 / 9.0 }) |x, w| {
+                const at = (lo + hi) / 2 + x * (hi - lo) / 2;
+                const d = disc(a, c.at, c.radius(at)) catch return error.OutOfMemory;
+                const area = geom.boolean.overlapArea(a, r.outline, d) catch |e| switch (e) {
+                    error.OutOfMemory => return error.OutOfMemory,
+                    else => 0,
+                };
+                v += w * area * (hi - lo) / 2;
+            }
+        }
+    }
+    return v;
 }
 
 fn degenerate(sg: geom.Segment) bool {
@@ -648,7 +875,7 @@ test "fab: a part's slabs recorded as a block program" {
     };
     var b: topo.Block = .init(std.testing.allocator, .{});
     defer b.deinit();
-    const parts = try program(&b, a, &stack, &.{.{ .z = 3, .chamfer = false, .size = 0.5 }});
+    const parts = try program(&b, a, .{ .slabs = &stack, .rounds = &.{.{ .z = 3, .chamfer = false, .size = 0.5 }} });
     try std.testing.expectEqual(2, parts.len);
     try std.testing.expectApproxEqAbs(84 * 3, parts[0].expected, 1e-9);
     try std.testing.expectApproxEqAbs(16, parts[1].expected, 1e-9);

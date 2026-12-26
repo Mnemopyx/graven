@@ -293,6 +293,11 @@ pub const states = std.StaticStringMap(ribbon_tiles.StateFn).initComptime(.{
             return lit(canvas_rulers.show_rulers);
         }
     }.f },
+    .{ "tool.hole", struct {
+        fn f(_: *const ui.Tile) State {
+            return lit(doc.state.tool == .hole);
+        }
+    }.f },
     // A 3D view's (2026-12-09).
     .{ "tool.project-plane", struct {
         fn f(_: *const ui.Tile) State {

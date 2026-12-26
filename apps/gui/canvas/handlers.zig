@@ -151,6 +151,15 @@ const handlers_fab = [_]app.ButtonHandler{
             }.e, arg);
         }
     }.f),
+    // The sketch its holes are at the points of, opened.
+    app.handler("panel.fab.layer.*.edit-places", struct {
+        fn f(arg: i32) void {
+            const m = &doc.state.model;
+            const i: usize = @intCast(arg);
+            if (i >= m.sketches.items.len) return;
+            sketch_session.openHome(m.homeOf(m.sketches.items[i].id) orelse return);
+        }
+    }.f),
     app.handler("panel.fab.layer.*.remove-layer", struct {
         fn f(arg: i32) void {
             app.fabEdit(struct {

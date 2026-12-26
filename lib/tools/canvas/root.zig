@@ -42,6 +42,7 @@ pub const asks = of_canvas.asks;
 /// Every tool that works on the canvas's document.
 pub const all = [_]*const Tool{
     &@import("shape.zig").tool,
+    &@import("hole.zig").tool,
     &@import("array.zig").tool,
     &@import("tracks.zig").tool,
     &@import("figure.zig").tool,

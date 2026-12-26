@@ -1642,6 +1642,14 @@ The owner, 2026-12-03: "Basic workflow similar to FreeCAD part design workbench.
 - Model: `FabLayer.on` (the face a layer starts from), `FabSource.sketch` (a sketch's profiles, not clipped); `fab.faceZ` gives a face's height. Depths are edited in the panel's Properties (its fab layers), as any layer.
 - `GRAVEN_PART=1` (with `GRAVEN_SAMPLE=shapes`): the shown canvas's first promoted panel padded, a 1 mm recess, two through holes and a boss padded from the recess floor.
 
+**Holes** (Mnemopyx, 2026-12-26, after FreeCAD's Part Design Hole; sizes from the fastener sheets):
+
+- **Hole tool (H on the canvas):** each click on a panel puts a hole there; those made until the tool is chosen again are alike and share a layer and a sketch, whose points are their places. H with a sketch on a face chosen, or open, makes a hole at each of its points and circles' centres (construction left out). Places are edited in that sketch (Edit places in Properties).
+- **Sizes** (the layer's, in the panel's Properties): diameter; through, or a depth with a drill point (118°, 0 for flat); an opening that is plain, counterbored (diameter, depth) or countersunk (diameter, angle). Each length may be an expression, a sheet's cell included: `=Mine.M4.Clearance_normal`.
+- **Model:** `FabSource.holes` (`FabHoles`), sizes bound by `BindTarget.hole`. `fab.holeSteps` makes a layer's steps: cylinders and counterbores as any cut; countersinks and drill points as `Cone`s, which `fab.body` keeps for OCCT (zparades' recorded `Block.hole`) and `fab.slabs` makes stairs of, a print layer high, for 3MF.
+- **3MF mended with it:** outlines sharing an arc were cut at every chord of it (zparades `boolean.zig`), so a stepped part had about fourteen times the triangles it needs.
+- `GRAVEN_SAMPLE=holes`. Not yet: threads; counterbore and countersink sizes by screw (the sheets have no head sizes); the 3D view places no holes; a padded panel's empty print layers (0.06 mm) are flagged by a 3D printing check as less than a layer.
+
 Not yet: picking faces in depth (N always takes the top face; the scripted demo shows a floor face); sketch geometry snapped to the face's edges as constraints rather than loose construction; a features list (a body's history like FreeCAD's tree) beyond the fab layers; chamfers, fillets, revolves.
 
 ## Examples as projects (2026-12-03, built)

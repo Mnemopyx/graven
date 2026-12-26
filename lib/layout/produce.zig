@@ -37,7 +37,7 @@ pub const PartOutput = struct {
     files: []const File,
     /// What the FDM operations print, as slabs (for STEP through OCCT);
     /// empty when none prints this part.
-    printed: []const fab.Slab = &.{},
+    printed: fab.Body = .{ .slabs = &.{} },
     /// The print's file name without its extension (".3mf", ".step").
     print_stem: []const u8 = "",
 };
@@ -46,6 +46,13 @@ pub const PartOutput = struct {
 /// reads a vector cut.
 pub const cut_stroke = "#ff0000";
 pub const cut_width = 0.01;
+
+/// How high the stairs are that stand for a hole's cones in what a
+/// profile prints (`fab.slabs`), mm: its layers' height.
+pub fn stair(pr: anytype) f64 {
+    const p = pr orelse return 0.1;
+    return p.limits().layer orelse 0.1;
+}
 
 /// Part `panel` of plan `mp` as `placed` lays it out (`faces`: the faces
 /// its labels were set in): its files. Allocated from `a` (an arena).
@@ -65,10 +72,13 @@ pub fn part(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: us
     var out: PartOutput = .{ .files = &.{} };
     if (any_print) {
         const steps = try fab.madeBy(a, m, mp, printing, panel, placed, faces);
-        const slabs = try fab.slabs(a, steps);
+        const pr = for (mp.operations, printing) |op, on| {
+            if (on) break m.profileById(refId(op.process));
+        } else null;
+        const slabs = try fab.slabs(a, steps, stair(pr));
         const ps = try threemf.orient(a, try threemf.parts(a, slabs, mp.tolerance, .colours), .bottom);
         try files.append(a, .{ .name = try std.fmt.allocPrint(a, "{s}.3mf", .{name}), .data = try threemf.packageMeta(a, m.nameOf(pn), ps, try threemfMeta(a, m)) });
-        out.printed = slabs;
+        out.printed = try fab.body(a, steps, &.{});
         out.print_stem = name;
     }
     // The page every drawing of the part shares: its outline's box, and
@@ -352,7 +362,7 @@ pub fn pcbBoard(a: Allocator, m: *const model.Model, mp: manufacture.Plan, k: us
         const l = pn.fab.layers[st.layer];
         const side: usize = if (l.surface == .base_bottom and l.source != .edge) 1 else 0;
         switch (st.op) {
-            .subtract => try cutouts.appendSlice(a, st.pieces),
+            .subtract => if (!st.recess) try cutouts.appendSlice(a, st.pieces),
             .add => |c| {
                 if (l.source == .edge) continue; // the board itself
                 const n = c.name;
@@ -1022,7 +1032,7 @@ pub fn each(scratch: *std.heap.ArenaAllocator, m: *const model.Model, mp: manufa
             continue;
         };
         for (out.files) |f| try to.file(f);
-        if (out.printed.len > 0) try to.solids(out.printed, name, out.print_stem);
+        if (out.printed.slabs.len > 0) try to.solids(out.printed, name, out.print_stem);
     }
     for (mp.operations, 0..) |op, k| {
         defer _ = scratch.reset(.retain_capacity);

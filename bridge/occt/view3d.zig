@@ -41,19 +41,13 @@ pub const Mesh = struct {
     }
 };
 
-/// `slabs` as OCCT solids, meshed within `deflection` mm, moved by
+/// `body` as OCCT solids, meshed within `deflection` mm, moved by
 /// `offset` (where the part sits), appended to `into` (in `a`).
-pub fn meshSlabs(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, offset: [2]f64, deflection: f64, into: *Mesh) Error!void {
-    return meshRounded(gpa, a, slabs, &.{}, offset, deflection, null, into);
-}
-
-/// `meshSlabs`, with edges rounded (`Fab.edges`) once each colour's solid
-/// is made.
 /// `cache`: solids kept from earlier builds (`results`, whose allocator
 /// must be `gpa`): a part whose operations' inputs are unchanged is not
 /// built again, and its faces keep the triangles OCCT gave them.
-pub fn meshRounded(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, rounds: []const layout.fab.Round, offset: [2]f64, deflection: f64, cache: ?*occt.ResultCache, into: *Mesh) Error!void {
-    var built = try fab.build(gpa, a, slabs, .{ .rounds = rounds, .cache = cache });
+pub fn meshBody(gpa: Allocator, a: Allocator, body: layout.fab.Body, offset: [2]f64, deflection: f64, cache: ?*occt.ResultCache, into: *Mesh) Error!void {
+    var built = try fab.build(gpa, a, body, .{ .cache = cache });
     // With a cache, its meshes too, by the solid's input hash.
     const meshes: ?*MeshCache = if (cache != null) &part_meshes else null;
     defer built.deinit(gpa);
@@ -162,7 +156,7 @@ pub const MeshCache = struct {
     }
 };
 
-/// The meshes `meshRounded` keeps when given a solid cache.
+/// The meshes `meshBody` keeps when given a solid cache.
 pub var part_meshes: MeshCache = .{};
 
 /// A 3D reference file's surface (STEP), meshed within `deflection` mm,
@@ -214,11 +208,11 @@ pub fn stepFaces(a: Allocator, path: []const u8, deflection: f64) Error![]const 
     return faces;
 }
 
-/// `slabs` as OCCT solids, one a colour, written as STEP at `path` (each
+/// `body` as OCCT solids, one a colour, written as STEP at `path` (each
 /// solid named `name` and its colour), as graven-fab writes a part; asks
 /// `stop` as it goes, and leaves no file when told to. Its size.
-pub fn writeStep(gpa: Allocator, a: Allocator, io: std.Io, slabs: []const layout.fab.Slab, name: []const u8, path: []const u8, stop: ?layout.place.Stop) (Error || error{Canceled})!u64 {
-    var built = try fab.buildUntil(gpa, a, slabs, .{}, stop);
+pub fn writeStep(gpa: Allocator, a: Allocator, io: std.Io, body: layout.fab.Body, name: []const u8, path: []const u8, stop: ?layout.place.Stop) (Error || error{Canceled})!u64 {
+    var built = try fab.buildUntil(gpa, a, body, .{}, stop);
     defer built.deinit(gpa);
     var doc: solid.doc.Doc = undefined;
     doc.init() catch |e| return occtErr(e);
@@ -305,8 +299,8 @@ pub const MeshFormat = enum {
     }
 };
 
-/// A part's slabs, where it stands, and its name.
-pub const NamedSlabs = struct { name: []const u8, slabs: []const layout.fab.Slab, offset: [2]f64, rounds: []const layout.fab.Round = &.{} };
+/// A part, where it stands, and its name.
+pub const NamedBody = struct { name: []const u8, body: layout.fab.Body, offset: [2]f64 };
 
 /// A solid made elsewhere (a generated object's), where it stands, its
 /// name and colour (0..1).
@@ -315,12 +309,12 @@ pub const PlacedSolid = struct { name: []const u8, solid: *const Solid, at: [2]f
 /// `parts` (built as solids, one a colour, each named "<name> (<colour>)")
 /// and `solids`, each moved to where it stands, meshed within
 /// `deflection` mm and written at `path` as `format`, colours kept.
-pub fn writeMeshFile(gpa: Allocator, a: Allocator, parts: []const NamedSlabs, solids: []const PlacedSolid, path: []const u8, format: MeshFormat, deflection: f64) Error!void {
+pub fn writeMeshFile(gpa: Allocator, a: Allocator, parts: []const NamedBody, solids: []const PlacedSolid, path: []const u8, format: MeshFormat, deflection: f64) Error!void {
     var doc: solid.doc.Doc = undefined;
     doc.init() catch |e| return occtErr(e);
     defer doc.deinit();
     for (parts) |pt| {
-        var built = try fab.build(gpa, a, pt.slabs, .{ .rounds = pt.rounds });
+        var built = try fab.build(gpa, a, pt.body, .{});
         defer built.deinit(gpa);
         for (built.parts) |*p| {
             const name = try std.fmt.allocPrintSentinel(a, "{s} ({s})", .{ pt.name, p.colour.name }, 0);

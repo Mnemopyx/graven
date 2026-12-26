@@ -285,6 +285,9 @@ pub const action_defs = [_]A{
     // A sketch on a face pocketed down into it: arg 0 by a depth, 1
     // through all.
     .{ .name = "tool.pocket", .param = .int },
+    // Holes where clicked on a panel, or at the points of the sketch on a
+    // face chosen.
+    .{ .name = "tool.hole" },
     // Part Design: the chosen panel's top face's edges filleted (arg 0) or
     // chamfered (1).
     .{ .name = "tool.round-edges", .param = .int },
@@ -743,6 +746,7 @@ pub const binds = [_]B{
     .{ .mode = "canvas", .chord = "e", .action = "tool.pad" },
     .{ .mode = "canvas", .chord = "d", .action = "tool.pocket", .arg = 0 },
     .{ .mode = "canvas", .chord = "shift+d", .action = "tool.pocket", .arg = 1 },
+    .{ .mode = "canvas", .chord = "h", .action = "tool.hole" },
     .{ .mode = "canvas", .chord = "shift+e", .action = "tool.round-edges", .arg = 0 },
     .{ .mode = "canvas", .chord = "shift+c", .action = "tool.round-edges", .arg = 1 },
     .{ .mode = "canvas", .chord = "k", .action = "tool.constrain" },

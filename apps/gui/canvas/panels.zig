@@ -3,6 +3,8 @@ const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const canvas_run = @import("run.zig");
+const refId = layout.model.refId;
 const skl = layout.model.sketch_;
 const glyphic = @import("graven_glyphic");
 const text_sample = @import("../text_sample.zig");
@@ -318,6 +320,7 @@ pub fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pla
         }
         if (in_context and doc.state.context == .tile) canvas_tracks.drawTileTracks(area, pi, t);
     }
+    drawHoles(area, pi, o);
     // Line art, over the tracks; the selected piece outlined.
     for (placed.art) |pa| {
         const pieces = app.flatTile(&doc.state.flat, pa.shapes) catch &.{};
@@ -468,6 +471,126 @@ pub const handlers = [_]app.ButtonHandler{
     }.f),
 };
 
+/// The holes a panel's layers make at sketches' points: marked as cutouts
+/// are, what is cut wider where they start outlined round them; and with
+/// the Hole tool, the next one, faint, where a click puts it.
+fn drawHoles(area: dvui.Rect.Physical, parent: Parent, o: geom.Point) void {
+    const pi = parent.panelIndex() orelse return;
+    const m = &doc.state.model;
+    const pn = m.panels.items[pi];
+    for (pn.fab.layers) |l| {
+        if (l.source != .holes) continue;
+        const h = l.source.holes;
+        for (m.holePlaces(dvui.currentWindow().arena(), refId(h.sketch)) catch return) |p| drawHole(area, p, h, o);
+    }
+    const next = canvas_run.nextHole() orelse return;
+    const p: geom.Point = .{ .x = next.at.x - o.x, .y = next.at.y - o.y };
+    if (!pn.promoted or p.x < 0 or p.y < 0 or p.x > pn.wMm() or p.y > pn.hMm()) return;
+    const was = dvui.alpha(0.5);
+    defer dvui.alphaSet(was);
+    drawHole(area, p, next.like orelse .{}, o);
+}
+
+fn drawHole(area: dvui.Rect.Physical, p: geom.Point, h: layout.model.FabHoles, o: geom.Point) void {
+    const ar = dvui.currentWindow().arena();
+    const mmOf = layout.model.measure.mmOf;
+    canvas_paint.infoFill(area, &.{circle(ar, p, mmOf(h.diameter) / 2) catch return}, o, .cutout());
+    if (h.cut != .none) app.strokeLoop(area, circle(ar, p, mmOf(h.cut_diameter) / 2) catch return, o, dvui.windowNaturalScale(), canvas_colours.now.cutout);
+}
+
+fn circle(ar: std.mem.Allocator, c: geom.Point, r: f64) ![]const geom.Point {
+    const pts = try ar.alloc(geom.Point, 48);
+    for (pts, 0..) |*p, k| {
+        const t = 2 * std.math.pi * @as(f64, @floatFromInt(k)) / 48;
+        p.* = .{ .x = c.x + r * @cos(t), .y = c.y + r * @sin(t) };
+    }
+    return pts;
+}
+
+/// Holes' own part of a layer: where they are, how wide and deep, and what
+/// is cut wider where they start. A size is a length or an expression
+/// (`Model.typeHoleSize`), given to the document as it is typed; whether
+/// anything else of `l` changed is returned.
+fn holeProps(l: *layout.model.FabLayer, n: usize) bool {
+    const h = &l.source.holes;
+    var changed = false;
+    app.keyButton(@src(), "edit-places", @intCast(doc.state.model.sketchIndex(refId(h.sketch)) orelse 0), .{ .expand = .horizontal, .id_extra = n + 12, .margin = .{ .y = 2 } });
+    holeSize("Diameter, mm", h.*, .diameter, n + 13);
+    {
+        var through = l.depth == null;
+        if (app.tcheckbox(@src(), &through, "Through the whole part", .{ .id_extra = n + 14 })) {
+            // Blind, deep enough for what is cut where it starts.
+            l.depth = if (through) null else layout.model.measure.mm(@max(3, @ceil(h.cutDepthMm() + 1)));
+            changed = true;
+        }
+    }
+    if (l.depth != null) {
+        holeSize("Depth, mm", h.*, .depth, n + 15);
+        if (canvas_grids.numberProp("Drill point, \u{b0} (0: flat)", h.point, 0, 179, n + 16)) |v| {
+            h.point = v;
+            changed = true;
+        }
+    }
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n + 17 });
+        defer row.deinit();
+        app.propName("Opening");
+        const kinds = [_][]const u8{ "plain", "counterbored", "countersunk" };
+        var choice: usize = @backingInt(h.cut);
+        if (app.tdropdown(@src(), &kinds, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and choice != @backingInt(h.cut)) {
+            h.cut = @fromBackingInt(@intCast(choice));
+            // The sizes it had, or some these holes can have.
+            if (h.problem(l.depth) != null) {
+                const mm = layout.model.measure.mm;
+                const d = layout.model.measure.mmOf(h.diameter);
+                h.cut_diameter = mm(2 * d);
+                h.cut_angle = 90;
+                h.cut_depth = mm(d);
+                if (l.depth) |x| if (h.problem(x) != null) {
+                    const deep = layout.model.measure.mmOf(x) / 2;
+                    h.cut_depth = mm(deep);
+                    if (h.cut == .countersink) h.cut_diameter = mm(d + 2 * deep);
+                };
+            }
+            changed = true;
+        }
+    }
+    if (h.cut == .none) return changed;
+    holeSize("Its diameter, mm", h.*, .cut_diameter, n + 18);
+    if (h.cut == .counterbore) {
+        holeSize("Counterbore depth, mm", h.*, .cut_depth, n + 19);
+    } else if (canvas_grids.numberProp("Countersink angle, \u{b0}", h.cut_angle, 1, 179, n + 20)) |v| {
+        h.cut_angle = v;
+        changed = true;
+    }
+    return changed;
+}
+
+/// One of holes' sizes: its expression where it has one, else its length.
+fn holeSize(name: []const u8, h: layout.model.FabHoles, size: layout.model.HoleSize, n: usize) void {
+    const m = &doc.state.model;
+    const id = refId(h.sketch);
+    const v = m.holeSizeOf(id, size) orelse return;
+    const bound = m.bindingOf(.{ .hole = .{ .sketch = id, .size = size } });
+    var buf: [96]u8 = undefined;
+    const shown = if (bound) |k| m.bindings.items[k].formula.source else v.format(&buf);
+    if (app.textProp(name, shown, n)) |typed| {
+        const t = m.arena.allocator().dupe(u8, typed) catch return;
+        app.act(.typeHoleSize, .{ id, size, t }) catch |e| app.tell(if (e == error.BadSize)
+            "These holes cannot have that size: a counterbore or countersink is wider than its hole, and not as deep. "
+        else
+            "That size cannot be used: a length (3.4 mm), or an expression naming a cell (=Mine.M3.Clearance_normal). ");
+        return;
+    }
+    // What an expression gives, or why it is not followed.
+    if (bound) |k| {
+        const want = m.bindingValue(k);
+        const follows = want != null and @abs(want.? - layout.model.measure.mmOf(v)) < 1e-9;
+        const what = std.mem.cutScalar(u8, name, ',').?[0];
+        app.propText(std.fmt.allocPrint(dvui.currentWindow().arena(), "{s} gives", .{what}) catch what, "{s}{s}", .{ v.format(&buf), if (follows) "" else m.bindingFault(k) orelse ", kept: the expression's value is not one these holes can have" }, n + 200);
+    }
+}
+
 /// A panel's fabrication: the base's thickness and the process's layer
 /// height and limits, then its layers in order, each made from part of
 /// the panel (its outline, holes, grid parts or a slot's text) by adding,
@@ -532,7 +655,7 @@ pub fn panelFab(pi: usize) !void {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n + 2 });
             defer row.deinit();
             app.propName("From");
-            const kinds = [_][]const u8{ "the outline", "holes and cutouts", "grid parts", "text", "line art's ink", "line art's fills", "a sketch on a face" };
+            const kinds = [_][]const u8{ "the outline", "holes and cutouts", "grid parts", "text", "line art's ink", "line art's fills", "a sketch on a face", "holes at a sketch's points" };
             var choice: usize = @backingInt(std.meta.activeTag(l.source));
             // A sketch is chosen by drawing it on the face (N), not here.
             if (app.tdropdown(@src(), &kinds, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and choice != @backingInt(std.meta.activeTag(l.source)) and choice < 6) {
@@ -577,6 +700,13 @@ pub fn panelFab(pi: usize) !void {
                 }
             },
             else => {},
+        }
+        if (l.source == .holes) {
+            if (holeProps(l, n)) {
+                changed = true;
+                key = app.mergeKey(.{ "fab", pi, li, "hole" });
+            }
+            continue;
         }
         if (l.source == .text) {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n + 3 });

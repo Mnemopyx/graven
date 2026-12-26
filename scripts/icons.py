@@ -1096,6 +1096,19 @@ def tool_pocket(through):
     return out
 
 
+def tool_hole():
+    """Hole (H): a round hole in the solid's top, countersunk: its wide
+    rim, the sloping wall, and the bore."""
+    def ring(r, z):
+        return [PD(r * math.cos(t), r * math.sin(t), z) for t in [math.tau * k / 40 for k in range(40)]]
+
+    out = prism(ccw(SLAB), 1.5, PD)
+    out += polygon(ring(0.95, 0.35), "neutral")
+    out += polygon(ring(0.5, 0.05), "mark")
+    out += hot(*PD(0, 0, 0.05), 1.6)
+    return out
+
+
 def tool_round_edges(chamfer):
     """Edges rounded (Shift+E) or chamfered (Shift+C): a block, its top
     right edge rounded or cut, that face in the focus slot."""
@@ -1363,6 +1376,7 @@ ICONS = {
     "tool-pad": tool_pad(),
     "tool-pocket": tool_pocket(False),
     "tool-pocket-through": tool_pocket(True),
+    "tool-hole": tool_hole(),
     "tool-fillet-edges": tool_round_edges(False),
     "tool-chamfer-edges": tool_round_edges(True),
     "cut-plane": cut_plane(),

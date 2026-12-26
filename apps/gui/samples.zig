@@ -1289,6 +1289,48 @@ pub fn loadShapesSample() !void {
     doc.state.view.fit = .{ .x0 = -10, .y0 = -100, .x1 = 220, .y1 = 90 };
 }
 
+/// GRAVEN_SAMPLE=holes: a plate 12 mm thick with holes of each kind as the
+/// Hole tool makes them, a pair of each: counterbored and countersunk
+/// through, their diameter the M4 clearance of the sheet "Mine", and
+/// drilled 7 mm deep.
+pub fn loadHolesSample() !void {
+    const m = &doc.state.model;
+    const mm = layout.model.measure.mm;
+    const FabHoles = layout.model.FabHoles;
+    const FabLayer = layout.model.FabLayer;
+    _ = sheet_view.importFromExtension("fasteners", "sheets/iso-metric-coarse.csv", "Mine");
+    const pi = try m.addShape(doc.shown_space, .none, .round_rect, .{ .x0 = 0, .y0 = 0, .x1 = 90, .y1 = 40 }, 0);
+    try m.setPanelPromoted(pi, true);
+    const ar = dvui.currentWindow().arena();
+    var fab = m.panels.items[pi].fab;
+    fab.thickness = layout.model.lengthMm(12);
+    fab.process = m.refFor(layout.model.Process, try m.addProcess(layout.model.process.builtin("Generic FDM, 0.4 mm nozzle").?));
+    var layers: std.ArrayList(FabLayer) = .empty;
+    try layers.appendSlice(ar, &layout.fab.padLayers(fab));
+    const kinds = [_]struct { name: []const u8, x: f64, depth: ?f64, like: FabHoles }{
+        .{ .name = "Counterbored", .x = 15, .depth = null, .like = .{ .diameter = mm(4.5), .cut = .counterbore, .cut_diameter = mm(8), .cut_depth = mm(4.5) } },
+        .{ .name = "Countersunk", .x = 45, .depth = null, .like = .{ .diameter = mm(4.5), .cut = .countersink, .cut_diameter = mm(9) } },
+        .{ .name = "Drilled", .x = 75, .depth = 7, .like = .{ .diameter = mm(5) } },
+    };
+    for (kinds) |k| {
+        const si = try m.addSketchSpace(k.name);
+        const sk = m.sketches.items[si];
+        try m.setSketchSupport(si, .{ .panel = m.refFor(layout.model.Panel, m.panels.items[pi].id) });
+        for ([_]f64{ 12, 28 }) |y| _ = try m.editSketch(si, .{ .point = .{ .at = .{ .x = k.x, .y = y } } });
+        var like = k.like;
+        like.sketch = m.refFor(layout.model.SketchItem, sk.id);
+        try layers.append(ar, .{ .name = k.name, .source = .{ .holes = like }, .depth = if (k.depth) |d| mm(d) else null, .on = .{}, .op = .subtract });
+    }
+    fab.layers = layers.items;
+    try m.setPanelFab(pi, fab);
+    for (m.sketches.items[m.sketches.items.len - 3 ..][0..2]) |sk| m.typeHoleSize(sk.id, .diameter, "=Mine.M4.Clearance_normal") catch {};
+    try doc.hist.snapshot(m);
+    doc.state.context = .{ .panel = pi };
+    doc.state.view.fit = .{ .x0 = -10, .y0 = -10, .x1 = 100, .y1 = 50 };
+    // GRAVEN_SAVE=file.gnf: the sample written there.
+    if (platform.env("GRAVEN_SAVE")) |path| _ = app.writeDocument(path);
+}
+
 pub fn loadSketchSample() void {
     const index = app.act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
     // Placed on the canvas as New sketch places one (a view of it there),

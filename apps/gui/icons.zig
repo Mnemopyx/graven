@@ -86,6 +86,7 @@ pub const GIcon = enum {
     tool_pad,
     tool_pocket,
     tool_pocket_through,
+    tool_hole,
     tool_fillet_edges,
     tool_chamfer_edges,
     cut_plane,

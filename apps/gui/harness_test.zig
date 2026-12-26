@@ -899,7 +899,7 @@ fn panel3mf(a: std.mem.Allocator, m: *layout.Model, name: []const u8, face: *lay
     defer arena.deinit();
     const ar = arena.allocator();
     const plan = try layout.fab.plan(ar, m, pi, &placed, &faces);
-    const slabs = try layout.fab.slabs(ar, plan.steps);
+    const slabs = try layout.fab.slabs(ar, plan.steps, layout.produce.stair(m.processOf(pi)));
     const parts = try layout.threemf.orient(ar, try layout.threemf.parts(ar, slabs, m.exportTolerance(), .colours), .bottom);
     return try a.dupe(u8, try layout.threemf.package(ar, name, parts));
 }
@@ -3911,4 +3911,34 @@ test "saving: saved in the background, over and over, changed elsewhere, left wh
     try std.testing.expect(!api.promptOpen());
     try std.testing.expect(!api.partOpen());
     try std.testing.expectEqual(had + 5, try Part.sheets(path));
+}
+
+test "the Hole tool: each click on a panel a hole, those made in one go alike; one undo a hole" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    const m = api.model();
+    const pi = try m.addShape(0, .none, .round_rect, .{ .x0 = 0, .y0 = 0, .x1 = 60, .y1 = 40 }, 0);
+    try m.setPanelPromoted(pi, true);
+    try r.frames(2);
+    try r.run("tool.hole");
+    for ([_][2]f64{ .{ 20, 10 }, .{ 40, 30 } }) |at| {
+        try r.clickAt(api.screenOf(at[0], at[1]).?);
+        try r.frames(2);
+    }
+    const layers = m.panels.items[pi].fab.layers;
+    const last = layers[layers.len - 1];
+    try std.testing.expect(last.source == .holes and last.op == .subtract and last.depth == null);
+    const sketch = m.sketches.items[m.sketches.items.len - 1].id;
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const places = try m.holePlaces(arena.allocator(), sketch);
+    try std.testing.expectEqual(@as(usize, 2), places.len);
+    try std.testing.expectApproxEqAbs(@as(f64, 40), places[1].x, 0.6);
+    try std.testing.expectApproxEqAbs(@as(f64, 30), places[1].y, 0.6);
+    try r.run("edit.undo");
+    try r.frames(2);
+    try std.testing.expectEqual(@as(usize, 1), (try m.holePlaces(arena.allocator(), sketch)).len);
 }
