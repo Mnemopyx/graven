@@ -150,6 +150,11 @@ fn truth() *layout.Model {
     return if (trial) |*m| m else &doc.state.model;
 }
 
+/// The document as it is, to be written: never what is being tried.
+pub fn committed() *const layout.Model {
+    return truth();
+}
+
 pub fn trying() bool {
     return trial != null;
 }

@@ -3953,6 +3953,51 @@ test "saving: saved in the background, over and over, changed elsewhere, left wh
     try std.testing.expectEqual(had + 5, try Part.sheets(path));
 }
 
+test "saving: a save that begins part way through a drag writes the document without it, and the drag goes on" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    const gpa = std.testing.allocator;
+    const dir = scratch ++ "/saving-drag";
+    std.Io.Dir.cwd().deleteTree(std.testing.io, dir) catch {};
+    const path = dir ++ "/part.gnf";
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    try saveAs(&r, path);
+    try r.clickAt(api.screenOf(150, 100).?);
+    try r.key(.r, .none);
+    const a = api.screenOf(40, 120).?;
+    const b = api.screenOf(160, 60).?;
+    const cw = dvui.currentWindow();
+    _ = try cw.addEventMouseMotion(.{ .pt = a });
+    try r.frames(1);
+    _ = try cw.addEventMouseButton(.left, .press);
+    try r.frames(1);
+    for (1..5) |k| {
+        const f: f32 = @as(f32, @floatFromInt(k)) / 4;
+        _ = try cw.addEventMouseMotion(.{ .pt = .{ .x = a.x + (b.x - a.x) * f, .y = a.y + (b.y - a.y) * f } });
+        try r.frames(1);
+    }
+    try std.testing.expect(api.trying());
+    try std.testing.expect(api.model().spaces.items[0].regions.items.len > 0);
+    try std.testing.expect(api.saveNow(path));
+    try r.frames(2);
+    {
+        const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, gpa, .limited(1 << 26));
+        defer gpa.free(bytes);
+        var o = try layout.history.openFile(gpa, bytes);
+        defer o.model.deinit();
+        defer o.history.deinit();
+        try std.testing.expectEqual(0, o.model.spaces.items[0].regions.items.len);
+    }
+    try std.testing.expect(api.trying());
+    _ = try cw.addEventMouseButton(.left, .release);
+    try r.frames(3);
+    try std.testing.expect(!api.trying());
+    try std.testing.expect(api.model().spaces.items[0].regions.items.len > 0);
+    try std.testing.expect(api.history().isDirty());
+}
+
 test "the Hole tool: each click on a panel a hole, those made in one go alike; one undo a hole" {
     var r = try Run.start(@src());
     defer r.stop();

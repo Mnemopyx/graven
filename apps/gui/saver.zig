@@ -16,6 +16,7 @@ const doc = @import("doc.zig");
 const off_thread = @import("off_thread.zig");
 const saving = @import("saving.zig");
 const recovery_log = @import("recovery_log.zig");
+const canvas_run = @import("canvas/run.zig");
 const work_folder = @import("settings/work_folder.zig");
 
 const Allocator = std.mem.Allocator;
@@ -128,7 +129,9 @@ fn begin(asked: Asked, same: bool) !void {
             .work_folder = try a.dupe(u8, work_folder.path(a)),
             .opened = if (same and !mine.r.force) doc.log_base else null,
             .backup = if (mine.r.backup) |b| try a.dupe(u8, b) else null,
-            .doc = try layout.native.Copy.take(gpa, &doc.state.model),
+            // (A save that waited for another begins at any time, part way
+            // through a drag too.)
+            .doc = try layout.native.Copy.take(gpa, canvas_run.committed()),
         };
         break :blk saving.Work{ .arena = arena, .what = .{ .save = what } };
     };

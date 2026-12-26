@@ -49,6 +49,14 @@ pub const testing_api = struct {
     pub fn writingPlanFiles() bool {
         return manufacture_view.writing.items.len > 0;
     }
+    /// A canvas tool's trial is shown in the document's place.
+    pub fn trying() bool {
+        return canvas_run.trying();
+    }
+    /// A save begun by itself, as one that waited for another is.
+    pub fn saveNow(path: []const u8) bool {
+        return saver.save(.{ .path = path });
+    }
     pub const Escape = @TypeOf(sketch_run.escape_does);
     /// What escape does part way through a tool.
     pub fn setEscape(how: Escape) void {
