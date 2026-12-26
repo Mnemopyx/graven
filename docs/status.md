@@ -1836,4 +1836,12 @@ Mnemopyx, 2026-12-23: text in sketches in a stroke (Hershey) font, able to have 
 
 ## Column A is an ordinary column (2026-12-26)
 
-Mnemopyx, 2026-12-26: "Column A must not be special. Fix that first." Columns count from A = 0 in the sheet model, its edits, formulas, CSV and .xlsx and the sheet view; a column goes in before A and A can be deleted, cut or formatted as any other. A tile sequence builder holds its names column, and a parameter link its row and column, by cell ID. Every cell, row and column edit in a block now has a recorded opposite, so undo replays none of them. Row 1 still holds the titles: it cannot be deleted or have a row put above it.
+Mnemopyx, 2026-12-26: "Column A must not be special. Fix that first." Columns count from A = 0 in the sheet model, its edits, formulas, CSV and .xlsx and the sheet view; a column goes in before A and A can be deleted, cut or formatted as any other. A tile sequence builder holds its names column, and a parameter link its row and column, by cell ID. Every cell, row and column edit in a block now has a recorded opposite, so undo replays none of them.
+
+## Sheet row 1 is an ordinary row; undo replays (2026-12-26)
+
+Mnemopyx, 2026-12-26: "Sheet row 1 isn't special. Make it share code with other rows and remove any row 1 special casing." Rows count from 0 (A1 = 0, 0) in every action, edit, formula, reader and the sheet view: a row goes in above row 1, and row 1 can be deleted, cut, calculated or formatted as any other. `LegendSheet` has no titles, keys or data rows. What reads titles says where they are: a builder and a sketch dial hold their titles' row by cell ID, a canvas table its header row (Names from row, in its properties). A cell named in text (`Mine.M3.Pitch`) is found by its row's name and its column's title wherever those stand (`LegendSheet.nameCell`, `titleCell`). Text in a column of values is text, left, and not flagged. Files from before open as they were (`_upgrade`). Every example exports unchanged.
+
+Mnemopyx, 2026-12-26: "I would rather make users wait for undo to replay than make copies of the document." `History.copies` is gone; undo replays from the checkpoint. After 10, 100, 500 and 2000 steps (ReleaseFast): pc-keyboard 5, 25, 116, 462 ms; hp15c 3, 9, 40, 160 ms; hex tiles 3 to 6 ms; Eurorack 7 to 22 ms. It is on the event thread, past a frame in long sessions; a copy-on-write object system is being designed to answer that.
+
+Mended: the deck sample stopped Graven (a picture's 128-bit ID cut to 32 bits in `place.zig` and the sketch editor). Known: `placePanel`, `addPrototype` and `setPrototype` cannot be called from extensions since sketches carry a stop hook (`extapi` tests).

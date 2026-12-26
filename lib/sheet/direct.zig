@@ -82,7 +82,7 @@ const Direct = struct {
     }
 
     fn isFormula(x: *const Direct, pl: Place) bool {
-        return x.inGrid(pl) and calc.calcCell(x.m[pl.s], pl.r, pl.c) and calc.isFormula(calc.cellText(x.m, pl));
+        return x.inGrid(pl) and calc.calcCol(x.m[pl.s], pl.c) and calc.isFormula(calc.cellText(x.m, pl));
     }
 
     // ------------------------------------------------------- references

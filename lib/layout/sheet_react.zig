@@ -218,7 +218,7 @@ pub const Runtime = struct {
         const si = r.indexOf(so);
         const sh = r.sheets[si];
         var buf: [256]u8 = undefined;
-        const t = if (l.formula != null and sh.valueCell(l.row, l.col))
+        const t = if (l.formula != null and sh.valueCol(l.col))
             calc_.shown(r.sheets, r.calc, si, l.row, l.col, &buf)
         else
             sh.gridCell(l.row, l.col);

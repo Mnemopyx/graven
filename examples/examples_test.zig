@@ -66,10 +66,10 @@ test "the PC keyboard: 104 keys in 22.5 × 6.5 u, nothing overflowing, its legen
     // a column a slot.
     const id = try m.makeSheet("Keyboard legends", m.panels.items[p].id);
     const sh = m.sheets.items[m.sheetIndex(id).?].*;
-    try testing.expectEqual(104, sh.dataRows().len);
-    try testing.expectEqualStrings("top", sh.title(1));
-    try testing.expectEqualStrings("bottom", sh.title(2));
-    try testing.expectEqualStrings("words", sh.title(3));
+    try testing.expectEqual(105, sh.gridRows());
+    try testing.expectEqualStrings("top", sh.colName(1));
+    try testing.expectEqualStrings("bottom", sh.colName(2));
+    try testing.expectEqualStrings("words", sh.colName(3));
 }
 
 test "the HP-15C: 39 keys and holes at 11.43 mm, ENTER over two rows, gold legends and CLEAR, fabrication layers" {
@@ -122,9 +122,9 @@ test "the HP-15C: 39 keys and holes at 11.43 mm, ENTER over two rows, gold legen
     // A legend sheet made over the keys: a row a key, white, blue and gold.
     const id = try m.makeSheet("Legends", kg.id);
     const sh = m.sheets.items[m.sheetIndex(id).?].*;
-    try testing.expectEqual(39, sh.dataRows().len);
-    try testing.expectEqualStrings("$\\sqrt{x}$", sh.dataCell(0, 1));
-    try testing.expectEqualStrings("A", sh.dataCell(0, 3));
+    try testing.expectEqual(40, sh.gridRows());
+    try testing.expectEqualStrings("$\\sqrt{x}$", sh.gridCell(1, 1));
+    try testing.expectEqualStrings("A", sh.gridCell(1, 3));
     var labels: layout.Labels = .init(testing.allocator, &.{});
     defer labels.deinit();
     for ([_]usize{ plate, keys }) |p| {
@@ -423,7 +423,7 @@ test "sheet edits in the examples' sheets are undone by their inverse edits" {
         const sh = m.sheets.items[0].id;
         const blocks = [_][]const Edit{
             &.{.{ .cell = .{ .row = 1, .col = 1, .text = "Q" } }},
-            &.{.{ .insert_row = .{ .at = 1, .name = "" } }},
+            &.{.{ .insert_row = .{ .at = 2, .name = "" } }},
             &.{.{ .remove_column = .{ .col = 2 } }},
         };
         var hashes: [blocks.len]u64 = undefined;

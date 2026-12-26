@@ -13,7 +13,7 @@
 //! without its own). Within a level the last in the list wins.
 //!
 //! Targets count rows and columns of the whole grid, from 0: row 0 is
-//! row 1 (the titles), column 0 is column A (the names), neither special
+//! row 1, column 0 column A, neither special
 //! unless styled (the owner, 2026-12-11). They are kept in step as rows
 //! and columns are added and removed (`shift`, in the grid's counting).
 

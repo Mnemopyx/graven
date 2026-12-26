@@ -354,7 +354,7 @@ pub fn sheetFromTable(gpa: Allocator, h: *history.History, m: *Model, key: u64, 
         if (name.len == 0) continue;
         const sh = m.sheets.items[m.sheetIndex(id).?];
         cols[k] = for (1..sh.gridCols()) |ci| {
-            if (std.mem.eql(u8, sh.title(ci), name)) break ci;
+            if (std.mem.eql(u8, sh.colName(ci), name)) break ci;
         } else blk: {
             _ = try h.doMerged(m, key, .addSheetColumn, .{ id, null, name });
             rep.columns_added += 1;
@@ -370,17 +370,17 @@ pub fn sheetFromTable(gpa: Allocator, h: *history.History, m: *Model, key: u64, 
         if (name.len == 0) continue;
         if ((try seen.getOrPut(gpa, name)).found_existing) rep.repeated += 1;
         const sh = m.sheets.items[m.sheetIndex(id).?];
-        const r = for (0..sh.dataRows().len) |ri| {
-            if (std.mem.eql(u8, sh.key(ri), name)) break ri;
+        const r = for (0..sh.gridRows()) |ri| {
+            if (std.mem.eql(u8, sh.rowName(ri), name)) break ri;
         } else blk: {
             _ = try h.doMerged(m, key, .addSheetRow, .{ id, null, name });
             rep.rows_added += 1;
-            break :blk m.sheets.items[m.sheetIndex(id).?].dataRows().len - 1;
+            break :blk m.sheets.items[m.sheetIndex(id).?].gridRows() - 1;
         };
         for (row[1..], 1..) |cell, k| {
             if (k >= cols.len) break;
             const c = cols[k] orelse continue;
-            if (std.mem.eql(u8, m.sheets.items[m.sheetIndex(id).?].dataCell(r, c), cell)) continue;
+            if (std.mem.eql(u8, m.sheets.items[m.sheetIndex(id).?].gridCell(r, c), cell)) continue;
             _ = try h.doMerged(m, key, .setSheetCell, .{ id, r, c, cell });
             rep.cells_set += 1;
         }
@@ -398,8 +398,7 @@ pub fn sheetFromTable(gpa: Allocator, h: *history.History, m: *Model, key: u64, 
 }
 
 
-/// Sheet `id` as CSV (RFC 4180): a header (its titles), then a row per
-/// row, its cells as they are. A field holding the
+/// Sheet `id` as CSV (RFC 4180): a line a row, its cells as they are. A field holding the
 /// separator, a quote, a line break or leading or trailing spaces is
 /// quoted, its quotes doubled. Lines end in CR LF; UTF-8, no byte-order
 /// mark. `parseTable` reads it back as it was. In `a`.
@@ -407,15 +406,10 @@ pub fn sheetToCsv(a: Allocator, m: *const Model, id: model.ObjectId) Allocator.E
     const si = m.sheetIndex(id) orelse return a.dupe(u8, "");
     const sh = m.sheets.items[si].*;
     var out: std.ArrayList(u8) = .empty;
-    for (0..sh.gridCols()) |k| {
-        if (k > 0) try out.append(a, ',');
-        try csvField(a, &out, sh.title(k));
-    }
-    try out.appendSlice(a, "\r\n");
-    for (0..sh.dataRows().len) |ri| {
+    for (0..sh.gridRows()) |ri| {
         for (0..sh.gridCols()) |k| {
             if (k > 0) try out.append(a, ',');
-            try csvField(a, &out, sh.dataCell(ri, k));
+            try csvField(a, &out, sh.gridCell(ri, k));
         }
         try out.appendSlice(a, "\r\n");
     }
@@ -582,7 +576,7 @@ test "a table fills a sheet: rows by name, new columns and rows, one undo step" 
     const sheet = try h.do(&m, .makeSheet, .{ "Legends", scope });
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
-    const k0 = m.sheets.items[0].key(0);
+    const k0 = m.sheets.items[0].rowName(1);
     const csv = try std.fmt.allocPrint(arena.allocator(), "key,top,blue\n{s},$\\sqrt{{x}}$,ABS\nK99,new,\n{s},again,\n", .{ k0, k0 });
     const t = try parseTable(arena.allocator(), csv);
     const rep = try sheetFromTable(gpa, &h, &m, 9, .{ .into = sheet }, t);
@@ -598,7 +592,7 @@ test "a table fills a sheet: rows by name, new columns and rows, one undo step" 
     // One undo: the sheet as made.
     _ = try h.undo(&m);
     try testing.expectEqual(3, m.sheets.items[0].gridCols());
-    try testing.expectEqual(2, m.sheets.items[0].dataRows().len);
+    try testing.expectEqual(3, m.sheets.items[0].gridRows());
 }
 
 test "a table makes a new sheet over a keypad" {
@@ -639,10 +633,10 @@ test "a sheet as CSV reads back as it was" {
     const id = try m.addSheet("Legends", &.{ "top", "g" });
     try m.addSheetRow(id, null, "K1");
     try m.addSheetRow(id, null, "R2C3");
-    try m.setSheetCell(id, 0, 1, "$x^2$, \"squared\"");
-    try m.setSheetCell(id, 0, 2, "ON\nOFF");
-    try m.setSheetCell(id, 1, 1, " padded ");
-    try m.setSheetCell(id, 1, 2, "√x ⇄ Δ");
+    try m.setSheetCell(id, 1, 1, "$x^2$, \"squared\"");
+    try m.setSheetCell(id, 1, 2, "ON\nOFF");
+    try m.setSheetCell(id, 2, 1, " padded ");
+    try m.setSheetCell(id, 2, 2, "√x ⇄ Δ");
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
@@ -651,8 +645,8 @@ test "a sheet as CSV reads back as it was" {
     const t = try parseTable(a, csv);
     try testing.expectEqual(3, t.rows.len);
     const sh = m.sheets.items[0].*;
-    for (0..sh.dataRows().len, t.rows[1..]) |ri, got| {
-        for (got, 0..) |f, ci| try testing.expectEqualStrings(sh.dataCell(ri, ci), f);
+    for (0..sh.gridRows(), t.rows) |ri, got| {
+        for (got, 0..) |f, ci| try testing.expectEqualStrings(sh.gridCell(ri, ci), f);
     }
 }
 

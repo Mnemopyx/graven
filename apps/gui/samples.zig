@@ -223,7 +223,7 @@ pub fn loadInterfaceSample() void {
         .{ "sheet.remove-sheet", "Blatt entfernen" },
     };
     const sh = doc.state.model.sheets.items[doc.state.model.sheets.items.len - 1].*;
-    for (de) |pair| for (0..sh.dataRows().len) |ri| if (std.mem.eql(u8, sh.key(ri), pair[0])) {
+    for (de) |pair| for (0..sh.gridRows()) |ri| if (std.mem.eql(u8, sh.rowName(ri), pair[0])) {
         _ = app.act(.setSheetCell, .{ id, ri, 2, pair[1] }) catch {};
     };
     _ = app.act(.setSheetShown, .{ id, @as(usize, 2) }) catch {};
@@ -271,7 +271,7 @@ pub fn loadDeckSample() void {
     const cols = doc.state.model.sheets.items[si];
     const Col = struct {
         pub fn of(sh: *const layout.model.LegendSheet, name: []const u8) ?usize {
-            for (0..sh.gridCols()) |k| if (std.mem.eql(u8, sh.title(k), name)) return k;
+            for (0..sh.gridCols()) |k| if (std.mem.eql(u8, sh.colName(k), name)) return k;
             return null;
         }
     };
@@ -285,8 +285,8 @@ pub fn loadDeckSample() void {
         // One that names nothing yet, flagged.
         .{ "Asteroid claim", "Collect 200", "1", "Nebula" },
     };
-    for (deck, 0..) |row, k| {
-        if (k > 0) _ = app.act(.addSheetRow, .{ id, null, row[0] }) catch return;
+    for (deck, 1..) |row, k| {
+        if (k > 1) _ = app.act(.addSheetRow, .{ id, null, row[0] }) catch return;
         _ = app.act(.setSheetCell, .{ id, k, 0, row[0] }) catch {};
         if (Col.of(cols, "title")) |c| _ = app.act(.setSheetCell, .{ id, k, c, row[0] }) catch {};
         if (Col.of(cols, "value")) |c| _ = app.act(.setSheetCell, .{ id, k, c, row[1] }) catch {};
@@ -376,14 +376,14 @@ pub fn loadDeedsSample() void {
     const Col = struct {
         pub fn of(sid: layout.model.ObjectId, name: []const u8) ?usize {
             const k = doc.state.model.sheetIndex(sid) orelse return null;
-            for (0..doc.state.model.sheets.items[k].gridCols()) |j| if (std.mem.eql(u8, doc.state.model.sheets.items[k].title(j), name)) return j;
+            for (0..doc.state.model.sheets.items[k].gridCols()) |j| if (std.mem.eql(u8, doc.state.model.sheets.items[k].colName(j), name)) return j;
             return null;
         }
     };
     _ = app.act(.addSheetColumn, .{ id, null, "price" }) catch {};
     const ar = dvui.currentWindow().arena();
-    for (app.starward_deeds, 0..) |d, k| {
-        if (k > 0) _ = app.act(.addSheetRow, .{ id, null, d.name }) catch return;
+    for (app.starward_deeds, 1..) |d, k| {
+        if (k > 1) _ = app.act(.addSheetRow, .{ id, null, d.name }) catch return;
         _ = app.act(.setSheetCell, .{ id, k, 0, d.name }) catch {};
         if (Col.of(id, "title")) |c| _ = app.act(.setSheetCell, .{ id, k, c, d.name }) catch {};
         if (Col.of(id, "price")) |c| _ = app.act(.setSheetCell, .{ id, k, c, std.fmt.allocPrint(ar, "{d} cr", .{d.price}) catch "" }) catch {};
@@ -500,14 +500,14 @@ pub fn loadBoardSample() void {
     const Col = struct {
         pub fn of(sid: layout.model.ObjectId, name: []const u8) ?usize {
             const k = doc.state.model.sheetIndex(sid) orelse return null;
-            for (0..doc.state.model.sheets.items[k].gridCols()) |j| if (std.mem.eql(u8, doc.state.model.sheets.items[k].title(j), name)) return j;
+            for (0..doc.state.model.sheets.items[k].gridCols()) |j| if (std.mem.eql(u8, doc.state.model.sheets.items[k].colName(j), name)) return j;
             return null;
         }
     };
     _ = app.act(.setSheetColumnMeasure, .{ id, Col.of(id, "deed").?, layout.model.ColumnMeasure{ .kind = .reference, .of = .row } }) catch {};
     _ = app.act(.setSheetColumnMeasure, .{ id, Col.of(id, "design").?, layout.model.ColumnMeasure{ .kind = .reference, .of = .prototype } }) catch {};
-    for (app.starward_board, 0..) |b, k| {
-        if (k > 0) _ = app.act(.addSheetRow, .{ id, null, b.key }) catch return;
+    for (app.starward_board, 1..) |b, k| {
+        if (k > 1) _ = app.act(.addSheetRow, .{ id, null, b.key }) catch return;
         _ = app.act(.setSheetCell, .{ id, k, 0, b.key }) catch {};
         if (b.deed.len > 0) _ = app.act(.setSheetCell, .{ id, k, Col.of(id, "deed").?, b.deed }) catch {};
         if (b.title.len > 0) _ = app.act(.setSheetCell, .{ id, k, Col.of(id, "title").?, b.title }) catch {};
@@ -585,7 +585,7 @@ pub fn loadPiecesSample() void {
     const Col = struct {
         pub fn of(sid: layout.model.ObjectId, name: []const u8) ?usize {
             const k = doc.state.model.sheetIndex(sid) orelse return null;
-            for (0..doc.state.model.sheets.items[k].gridCols()) |j| if (std.mem.eql(u8, doc.state.model.sheets.items[k].title(j), name)) return j;
+            for (0..doc.state.model.sheets.items[k].gridCols()) |j| if (std.mem.eql(u8, doc.state.model.sheets.items[k].colName(j), name)) return j;
             return null;
         }
     };
@@ -607,8 +607,8 @@ pub fn loadPiecesSample() void {
     for (sets, &ids) |set, *sid| {
         const id = sheet_view.startBuildSheet(set.proto, 2) orelse return;
         sid.* = id;
-        for (set.rows, 0..) |row, k| {
-            if (k > 0) _ = app.act(.addSheetRow, .{ id, null, row.name }) catch return;
+        for (set.rows, 1..) |row, k| {
+            if (k > 1) _ = app.act(.addSheetRow, .{ id, null, row.name }) catch return;
             _ = app.act(.setSheetCell, .{ id, k, 0, row.name }) catch {};
             if (Col.of(id, "Quantity")) |c| _ = app.act(.setSheetCell, .{ id, k, c, row.qty }) catch {};
             if (Col.of(id, "colour")) |c| _ = app.act(.setSheetCell, .{ id, k, c, row.colour }) catch {};
@@ -699,7 +699,7 @@ pub fn loadDialSample() void {
     const sheet = app.act(.makeRowsSheet, .{ "Dial labels", &langs, &rows }) catch return;
     for (0..11) |k| {
         var b: [16]u8 = undefined;
-        _ = app.act(.setSheetCell, .{ sheet, k, 2, std.fmt.bufPrint(&b, "{d}", .{k * 10}) catch "" }) catch {};
+        _ = app.act(.setSheetCell, .{ sheet, k + 1, 2, std.fmt.bufPrint(&b, "{d}", .{k * 10}) catch "" }) catch {};
     }
     const style = app.labelStyleIn(null) catch return;
     const pitch = canvas_arrays.styleLinePitch(style) orelse canvas_arrays.styleLinePitch(null) orelse 4;
@@ -746,16 +746,15 @@ pub fn loadBuilderSample() void {
     var sb: layout.sheet.block.Block = .init(doc.state.gpa);
     defer sb.deinit();
     for (formulas) |f| if (m.sheetRowNamed(mine, f[0])) |r| if (m.sheetColumnNamed(mine, f[1])) |c| {
-        sb.setCell(r + 1, c, f[2]) catch {};
+        sb.setCell(r, c, f[2]) catch {};
         // The sheet's style (`sheet/style.zig`): formulas in bold.
-        sb.setStyle(.cell(r + 1, c), "weight", "bold") catch {};
+        sb.setStyle(.cell(r, c), "weight", "bold") catch {};
     };
     // Merged cells: M20 and M24's clearances as one cell.
     if (m.sheetRowNamed(mine, "M20")) |r| if (m.sheetColumnNamed(mine, "Clearance close")) |c| {
-        sb.add(.{ .merge = .{ .row = @intCast(r + 1), .col = @intCast(c), .rows = 2, .cols = 3 } }) catch {};
-        // Style targets count row 1 too.
-        sb.setStyle(.{ .row = @intCast(r + 1), .col = @intCast(c), .rows = 2, .cols = 3 }, "fill", "#dfe9f5") catch {};
-        sb.setStyle(.{ .row = @intCast(r + 1), .col = @intCast(c), .rows = 2, .cols = 3 }, "align", "centre") catch {};
+        sb.add(.{ .merge = .{ .row = @intCast(r), .col = @intCast(c), .rows = 2, .cols = 3 } }) catch {};
+        sb.setStyle(.{ .row = @intCast(r), .col = @intCast(c), .rows = 2, .cols = 3 }, "fill", "#dfe9f5") catch {};
+        sb.setStyle(.{ .row = @intCast(r), .col = @intCast(c), .rows = 2, .cols = 3 }, "align", "centre") catch {};
     };
     // A column shaded, its values to two places; a property Graven does
     // not read, kept.
@@ -764,7 +763,7 @@ pub fn loadBuilderSample() void {
         sb.setStyle(.{ .col = @intCast(c), .cols = 1 }, "format", "number") catch {};
         sb.setStyle(.{ .col = @intCast(c), .cols = 1 }, "format.thousands", "no") catch {};
     }
-    if (m.sheetRowNamed(mine, "M5")) |r| sb.setStyle(.{ .row = @intCast(r + 1), .rows = 1 }, "ink", "firebrick") catch {};
+    if (m.sheetRowNamed(mine, "M5")) |r| sb.setStyle(.{ .row = @intCast(r), .rows = 1 }, "ink", "firebrick") catch {};
     sb.setStyle(.sheet, "x-sample.note", "kept, not read") catch {};
     _ = app.act(.applySheetBlock, .{ mine, sb.edits.items }) catch {};
     if (platform.env("GRAVEN_SHEET") != null) {
@@ -1891,7 +1890,7 @@ pub fn loadSketchPanelSample() void {
     // GRAVEN_SAMPLE=sketch-texts: its caption's text from a text sheet,
     // German shown, the sheet open beside the canvas.
     if (sample_texts) if (app.act(.makeTextSheet, .{ "Texts", @as([]const []const u8, &.{ "de", "fr" }) })) |id| {
-        _ = app.act(.setSheetCell, .{ id, @as(usize, 0), @as(usize, 2), @as([]const u8, "Ein/Aus") }) catch {};
+        _ = app.act(.setSheetCell, .{ id, @as(usize, 1), @as(usize, 2), @as([]const u8, "Ein/Aus") }) catch {};
         _ = app.act(.setSheetShown, .{ id, @as(usize, 2) }) catch {};
         doc.open_texts_sheet = id;
     } else |_| {};
@@ -2063,7 +2062,7 @@ pub fn loadMoneySample() void {
     const Col = struct {
         pub fn of(sid: layout.model.ObjectId, name: []const u8) ?usize {
             const k = doc.state.model.sheetIndex(sid) orelse return null;
-            for (0..doc.state.model.sheets.items[k].gridCols()) |j| if (std.mem.eql(u8, doc.state.model.sheets.items[k].title(j), name)) return j;
+            for (0..doc.state.model.sheets.items[k].gridCols()) |j| if (std.mem.eql(u8, doc.state.model.sheets.items[k].colName(j), name)) return j;
             return null;
         }
     };
@@ -2076,10 +2075,10 @@ pub fn loadMoneySample() void {
         .{ "100", "ONE HUNDRED CREDITS", "darkorange", "3" },
         .{ "500", "FIVE HUNDRED CREDITS", "crimson", "3" },
     };
-    for (notes, 0..) |n, k| {
+    for (notes, 1..) |n, k| {
         var nb: [32]u8 = undefined;
         const name = std.fmt.bufPrint(&nb, "{s} cr", .{n[0]}) catch n[0];
-        if (k > 0) _ = app.act(.addSheetRow, .{ id, null, name }) catch return;
+        if (k > 1) _ = app.act(.addSheetRow, .{ id, null, name }) catch return;
         _ = app.act(.setSheetCell, .{ id, k, 0, name }) catch {};
         if (Col.of(id, "bank")) |c| _ = app.act(.setSheetCell, .{ id, k, c, "STARWARD CREDIT AUTHORITY" }) catch {};
         if (Col.of(id, "value")) |c| _ = app.act(.setSheetCell, .{ id, k, c, n[0] }) catch {};

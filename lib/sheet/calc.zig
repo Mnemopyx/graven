@@ -44,10 +44,10 @@ fn computed(ms: model.ColumnMeasure) bool {
     };
 }
 
-/// Whether grid cell `r`, `c` of `sh` is a calc's: a value cell
-/// (`valueCell`) of a column a formula can give.
-pub fn calcCell(sh: *const model.LegendSheet, r: usize, c: usize) bool {
-    return computed(sh.gridFormat(c)) and sh.valueCell(r, c);
+/// Whether the cells of column `c` of `sh` are a calc's: those of a
+/// column a formula can give.
+pub fn calcCol(sh: *const model.LegendSheet, c: usize) bool {
+    return computed(sh.gridFormat(c));
 }
 
 /// A cell by place: sheet index, grid row, grid column (A1 = 0, 0; Mnemopyx,
@@ -163,7 +163,6 @@ pub const Calc = struct {
             for (0..sh.gridCols()) |ci| {
                 if (!computed(sh.gridFormat(ci))) continue;
                 for (0..sh.gridRows()) |ri| {
-                    if (!sh.valueCell(ri, ci)) continue;
                     const pl: Place = .{ .s = @intCast(si), .r = @intCast(ri), .c = @intCast(ci) };
                     try c.at.put(a, pl, @intCast(c.cells.items.len));
                     try c.cells.append(a, .{ .place = pl });
@@ -173,7 +172,8 @@ pub const Calc = struct {
         return c;
     }
 
-    /// The shape of `m`'s sheets: what a calc's cells are placed by.
+    /// The shape of `m`'s sheets: what a calc's cells are placed by, and
+    /// named by (each column's and row's first text).
     pub fn shapeOf(m: Sheets) u64 {
         var h = std.hash.Wyhash.init(0x5ca1c);
         for (m) |sh| {
@@ -181,7 +181,10 @@ pub const Calc = struct {
             h.update(sh.name);
             h.update(std.mem.asBytes(&sh.grid.items.len));
             for (0..sh.gridCols()) |ci| {
-                h.update(sh.gridCell(0, ci));
+                h.update(for (0..sh.gridRows()) |r| {
+                    const t = sh.gridCell(r, ci);
+                    if (t.len > 0 and !sh.holdsValue(r, ci)) break t;
+                } else "");
                 h.update(&.{ 0, @intFromEnum(sh.gridFormat(ci).kind) });
             }
             for ([_]model.LegendSheet.Axis{ .rows, .cols }) |ax| {
@@ -190,8 +193,11 @@ pub const Calc = struct {
                 for (0..seq.len()) |k| h.update(std.mem.asBytes(&seq.at(@intCast(k))));
             }
             h.update(std.mem.asBytes(&sh.moves));
-            for (0..sh.dataRows().len) |r| {
-                h.update(sh.key(r));
+            for (0..sh.gridRows()) |r| {
+                h.update(for (0..sh.gridCols()) |ci| {
+                    const t = sh.gridCell(r, ci);
+                    if (t.len > 0 and !sh.holdsValue(r, ci)) break t;
+                } else "");
                 h.update(&.{0});
             }
             var mi = sh.eachMerge();
@@ -275,7 +281,7 @@ pub const Calc = struct {
                 if (try c.compile(sc, t, kept, al, &cell.fault, false)) parsed = true;
             } else if (sc) |x| x.forget();
         }
-        // Cells no formula can be (text columns, titles, names): whether
+        // Cells no formula can be (text columns): whether
         // they hold anything, as formulas reading them see it (a cell
         // typed there since the calc was made is read, not taken as
         // blank).
@@ -691,24 +697,20 @@ pub fn address(m: Sheets, sheet: u32, text: []const u8) ?Place {
 /// The cell a formula in sheet `sheet` (index) names: `sheet.row.column`
 /// or `row.column` (see `Model.cellNamed`).
 pub fn placeOf(m: Sheets, sheet: u32, name: []const u8) ?Place {
-    if (model.cellNamed(m, name)) |c| return .{ .s = @intCast(c.index), .r = @intCast(c.row + 1), .c = @intCast(c.col) };
+    if (model.cellNamed(m, name)) |c| return .{ .s = @intCast(c.index), .r = @intCast(c.row), .c = @intCast(c.col) };
     if (address(m, sheet, name)) |pl| return pl;
     var it = std.mem.splitScalar(u8, name, '.');
     const rp = it.next() orelse return null;
     const cp = it.next() orelse return null;
     if (it.next() != null) return null;
     const sh = m[sheet].*;
-    const row = for (0..sh.dataRows().len) |i| {
-        if (model.namePartIs(sh.key(i), rp)) break i;
-    } else {
+    const row = if (sh.nameCell(rp, model.namePartIs)) |at| at[0] else {
         // `sheet.B3`: another sheet's cell by address.
         for (m, 0..) |o, oi| if (model.namePartIs(o.name, rp)) return address(m, @intCast(oi), cp);
         return null;
     };
-    const col = for (0..sh.gridCols()) |i| { const cn = sh.titleCell(i);
-        if (model.titlePartIs(cn.text(), cp)) break i;
-    } else return null;
-    return .{ .s = sheet, .r = @intCast(row + 1), .c = @intCast(col) };
+    const col = (sh.titleCell(cp, model.titlePartIs) orelse return null)[1];
+    return .{ .s = sheet, .r = @intCast(row), .c = @intCast(col) };
 }
 
 /// What formula cell (`sheet` index, grid `row`, `col`) reads as: from `m`'s

@@ -452,10 +452,10 @@ test "archive: sheets saved through the Graven Object Model read back the same" 
     _ = try m.startCanvas(.mm);
     const csv = try m.addSheetCsv("Mine", "name,a,b\nx,1,2\ny,3,4\nz,5,6\n", "");
     const ws = try m.addWorksheet("Costs", 3, 4);
-    try m.setSheetCell(ws, 0, 1, "2");
-    try m.setSheetCell(ws, 1, 1, "3");
-    try m.setSheetCell(ws, 3, 1, "=SUM(B2:B4) + Mine.B2");
-    try m.setSheetCell(ws, 2, 2, "text");
+    try m.setSheetCell(ws, 1, 1, "2");
+    try m.setSheetCell(ws, 2, 1, "3");
+    try m.setSheetCell(ws, 4, 1, "=SUM(B2:B4) + Mine.B2");
+    try m.setSheetCell(ws, 3, 2, "text");
     try m.mergeSheetCells(csv, 1, 1, 2, 2, false);
     const sh = m.sheets.items[m.sheetIndex(csv).?];
     const kr: @import("graven_sheet").model.KeptRange = .{ .id = .fresh(), .kind = .cells, .a = .{ sh.trackAt(.rows, 1), sh.trackAt(.cols, 1) }, .b = .{ sh.trackAt(.rows, 3), sh.trackAt(.cols, 2) } };

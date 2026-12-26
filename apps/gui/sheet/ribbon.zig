@@ -123,10 +123,10 @@ pub const handlers_sheet = [_]app.ButtonHandler{
             const m = &doc.state.model;
             const si = m.sheetIndex(doc.sheet_sel.sheet) orelse return;
             const sh = m.sheets.items[si].*;
-            if (doc.sheet_sel.col >= sh.gridCols() or doc.sheet_sel.row == 0 or doc.sheet_sel.row > sh.dataRows().len) return;
+            if (doc.sheet_sel.col >= sh.gridCols() or doc.sheet_sel.row >= sh.gridRows()) return;
             const ci = doc.sheet_sel.col;
             const cm = sh.measure(ci);
-            const path = dvui.currentWindow().arena().dupe(u8, std.mem.trim(u8, sh.dataCell(doc.sheet_sel.row - 1, ci), " ")) catch return;
+            const path = dvui.currentWindow().arena().dupe(u8, std.mem.trim(u8, sh.gridCell(doc.sheet_sel.row, ci), " ")) catch return;
             const name: []const u8 = switch (cm.of) {
                 .image => blk: {
                     const ii = canvas_images.importImageFile(path) orelse return;
@@ -427,6 +427,6 @@ fn namesKeys(_: *const ui.Tile) State {
     const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return .{ .shown = false };
     const sh = doc.state.model.sheets.items[si];
     // A worksheet whose rows name keys on a canvas (the HP-15C's legends).
-    for (0..sh.dataRows().len) |r| if (links.sheetRowKey(si, r) != null) return .{};
+    for (0..sh.gridRows()) |r| if (links.sheetRowKey(si, r) != null) return .{};
     return .{ .shown = false };
 }

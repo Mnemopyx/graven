@@ -77,12 +77,12 @@ fn applyOne(sh: *Sheet, al: Allocator, e: block_.Edit) Error!bool {
         .merge => |g| return merge(sh, al, g.row, g.col, g.rows, g.cols, g.across),
         .unmerge => |g| return unmerge(sh, al, g.row, g.col, g.rows, g.cols),
         .insert_row => |r| {
-            const k = @min(r.at, sh.dataRows().len);
+            const k = @min(r.at, sh.gridRows());
             try sh.insertRow(al, k, .{}, &.{try al.dupe(u8, r.name)});
             return true;
         },
         .remove_row => |r| {
-            if (r.row >= sh.dataRows().len) return error.NoSuchItem;
+            if (r.row >= sh.gridRows()) return error.NoSuchItem;
             try sh.removeRow(al, r.row);
             return true;
         },

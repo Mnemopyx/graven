@@ -44,8 +44,7 @@ pub fn styleTarget(sh: *const layout.model.LegendSheet) ?sheet_style.Target {
 
 /// The selected row's key as the context, so canvas views show it.
 pub fn sheetSelectKey(si: usize) void {
-    if (doc.sheet_sel.row == 0) return;
-    if (links.sheetRowKey(si, doc.sheet_sel.row - 1)) |key| {
+    if (links.sheetRowKey(si, doc.sheet_sel.row)) |key| {
         doc.state.context = .{ .tile = key };
         view.sheet_seen_ctx = doc.state.context.key();
     }

@@ -2418,7 +2418,7 @@ test "a sheet's formulas run as Wasm" {
     try r.key(.w, .none);
     try r.frames(2);
     const cells = [_][]const u8{ "12", "=2in", "=B2*B3 + 5 mm", "=IF(B2 > 10, B4/2, 0)", "=B2/0", "=B6 + 1", "=SUM(B2:B2)*2", "=IF(B2 = \"HELLO\", \"yes\", \"no\")", "=INDEX(B2:B4, 1)" };
-    for (cells, 0..) |t, i| try api.setSheetCell(0, i, 1, t);
+    for (cells, 1..) |t, i| try api.setSheetCell(0, i, 1, t);
     try r.frames(2);
     var buf: [64]u8 = undefined;
     // The error passed from cell to cell.
@@ -2428,14 +2428,14 @@ test "a sheet's formulas run as Wasm" {
     const before = api.formulasCompiled();
     try std.testing.expectEqual(8, before.compiled);
     // The number changed: what reads it follows.
-    try api.setSheetCell(0, 0, 1, "8");
+    try api.setSheetCell(0, 1, 1, "8");
     try r.frames(2);
     try std.testing.expectEqualStrings("0", api.formulaShown(0, 4, 1, &buf).?);
     try std.testing.expectEqualStrings("16", api.formulaShown(0, 7, 1, &buf).?);
     const after = api.formulasCompiled();
     try std.testing.expect(after.ran > before.ran);
     // A cell of text.
-    try api.setSheetCell(0, 0, 1, "hello");
+    try api.setSheetCell(0, 1, 1, "hello");
     try r.frames(2);
     try std.testing.expectEqualStrings("#VALUE!", api.formulaShown(0, 3, 1, &buf).?);
     try std.testing.expectEqualStrings("yes", api.formulaShown(0, 8, 1, &buf).?);
@@ -3813,7 +3813,7 @@ test "My 3D printing filaments: the filaments extension's list as an editable sh
     const mine = for (m.sheets.items) |sh| {
         if (std.mem.eql(u8, sh.name, "My filaments")) break sh;
     } else return error.NoSheet;
-    try std.testing.expect(mine.dataRows().len > 10);
+    try std.testing.expect(mine.gridRows() > 10);
     try std.testing.expect(!mine.readOnly());
     try std.testing.expect(m.sheetMatchesCsv(mine, wasm_widgets.extensionFile("filaments", "sheets/fdm-filaments.csv").?));
 }

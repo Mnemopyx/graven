@@ -502,6 +502,10 @@ pub fn canvasTableProperties(parent: Parent, id: layout.model.ObjectId) void {
         next.source.header = header;
         changed = true;
     }
+    if (header) if (canvas_grids.numberProp("Names from row", @floatFromInt(t.source.header_row + 1), 1, 100000, 31)) |v| {
+        next.source.header_row = @as(u32, @intFromFloat(@max(1, @round(v)))) - 1;
+        changed = true;
+    };
     if (tableLayoutProps(&next.table, 11)) changed = true;
     if (changed) app.actM(app.mergeKey(.{ "canvas table", id }), .setCanvasTable, .{ parent, id, next, origin, new_name }) catch app.tell("That table cannot be set so. ");
     app.keyButton(@src(), "remove-table", 0, .{ .id_extra = 30, .expand = .horizontal, .margin = .{ .y = 8 } });

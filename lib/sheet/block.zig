@@ -5,11 +5,8 @@
 //! formulas brought up to date once, what reads the sheet synced once,
 //! and the block logged as one action, one undo step.
 //!
-//! Cells, merges and style count the whole grid, as a spreadsheet does
-//! (the owner, 2026-12-11): A1 is row 0, column 0 (row 1 the titles,
-//! ordinary cells). A cell past the grid grows
-//! it. Rows inserted or removed count from 0 after the titles' row (as
-//! `Model.addSheetRow` takes them), columns from A = 0.
+//! All of it counts the whole grid, as a spreadsheet does (the owner,
+//! 2026-12-11): A1 is row 0, column 0. A cell past the grid grows it.
 
 const std = @import("std");
 const style_ = @import("style.zig");
@@ -27,10 +24,12 @@ pub const Edit = union(enum) {
     merge: struct { row: u32, col: u32, rows: u32, cols: u32, across: bool = false },
     /// The merges meeting the block split.
     unmerge: struct { row: u32, col: u32, rows: u32, cols: u32 },
-    /// A row named `name` added at `at` (past the last: last).
+    /// A row added at `at` (past the last: last), `name` in its first
+    /// cell.
     insert_row: struct { at: u32, name: []const u8 },
     remove_row: struct { row: u32 },
-    /// A column titled `title` added at `at` (past the last: last).
+    /// A column added at `at` (past the last: last), `title` in its first
+    /// cell.
     insert_column: struct { at: u32, title: []const u8 },
     remove_column: struct { col: u32 },
     /// The block from `row`, `col`, `rows` by `cols` moved to `to_row`,

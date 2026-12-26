@@ -9586,6 +9586,10 @@ pub fn labelSheetFind(_: *anyopaque, name: []const u8) ?u128 {
     return null;
 }
 
+fn sameText(a: []const u8, b: []const u8) bool {
+    return std.mem.eql(u8, a, b);
+}
+
 fn labelSheetCell(_: *anyopaque, id: u128, row: []const u8, column: ?[]const u8) ?[]const u8 {
     const si = doc.state.model.sheetIndex(@fromBackingInt(id)) orelse return null;
     const sh = doc.state.model.sheets.items[si];
@@ -9593,13 +9597,12 @@ fn labelSheetCell(_: *anyopaque, id: u128, row: []const u8, column: ?[]const u8)
         if (c.len == 0) break :blk layout.model.Model.text_default_col;
         // A language as the column's name, or its first part ("de" for
         // "de-CH").
-        for (0..sh.gridCols()) |k| if (std.ascii.eqlIgnoreCase(sh.title(k), c)) break :blk k;
+        if (sh.titleCell(c, std.ascii.eqlIgnoreCase)) |at| break :blk at[1];
         const lang = c[0 .. std.mem.indexOfAny(u8, c, "-_") orelse c.len];
-        for (0..sh.gridCols()) |k| if (std.ascii.eqlIgnoreCase(sh.title(k), lang)) break :blk k;
+        if (sh.titleCell(lang, std.ascii.eqlIgnoreCase)) |at| break :blk at[1];
         return null;
     } else doc.state.model.shownColumn(sh);
-    for (0..sh.dataRows().len) |ri| if (std.mem.eql(u8, sh.key(ri), row)) return sh.dataCell(ri, col);
-    return null;
+    return sh.gridCell((sh.nameCell(row, sameText) orelse return null)[0], col);
 }
 
 /// The labels set in the config's `[labels]` table (each key an element
@@ -13207,9 +13210,9 @@ fn tileProperties(id: TileId) !void {
     if (t.made) |md| if (doc.state.model.sheetIndex(refId(md.sheet))) |si| {
         // A build sheet's piece: its sheet, row and copy.
         const sh = doc.state.model.sheets.items[si];
-        for (sh.dataRows(), 0..) |r, ri| if (r.id == md.row) {
+        for (sh.grid.items, 0..) |r, ri| if (r.id == md.row) {
             const n = doc.state.model.buildQuantity(sh, ri);
-            propText("Made from", "{s}, row {s} (copy {d} of {d})", .{ sh.name, sh.key(ri), md.copy + 1, n }, 2);
+            propText("Made from", "{s}, row {s} (copy {d} of {d})", .{ sh.name, sh.rowName(ri), md.copy + 1, n }, 2);
             keyButton(@src(), "show-the-row", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
             break;
         };
@@ -14034,9 +14037,8 @@ fn paramLinks(it: sketch_session.SkPlace, obj: skl.GroupId, g: *const skl.group.
     }
     const sheet = sids.items[plink.sheet];
     const sh = m.sheetToRead(sheet) orelse return;
-    if (sh.dataRows().len == 0) return;
     var rnames: std.ArrayList([]const u8) = .empty;
-    for (0..sh.dataRows().len) |r| rnames.append(ar, sh.key(r)) catch return;
+    for (0..sh.gridRows()) |r| rnames.append(ar, sh.rowName(r)) catch return;
     plink.row = @min(plink.row, rnames.items.len - 1);
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9842 });
@@ -14047,7 +14049,7 @@ fn paramLinks(it: sketch_session.SkPlace, obj: skl.GroupId, g: *const skl.group.
     // Its columns of the parameter's kind (a length, an angle).
     const want: layout.model.ColumnKind = if (g.paramList()[plink.param].dimension == .angle) .angle else .length;
     var cnames: std.ArrayList([]const u8) = .empty;
-    for (0..sh.gridCols()) |ci| if (sh.measure(ci).kind == want) cnames.append(ar, sh.title(ci)) catch return;
+    for (0..sh.gridCols()) |ci| if (sh.measure(ci).kind == want) cnames.append(ar, sh.colName(ci)) catch return;
     if (cnames.items.len == 0) return;
     plink.column = @min(plink.column, cnames.items.len - 1);
     {
@@ -14423,9 +14425,8 @@ fn dialProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
     which.append(ar, .{ .sheet = .none, .col = 0 }) catch return;
     var cur: usize = 0;
     for (doc.state.model.sheets.items) |sh| for (0..sh.gridCols()) |ci| {
-        const col = sh.titleCell(ci);
         const id = sh.id;
-        const label = std.fmt.allocPrint(ar, "{s}: {s}", .{ sh.name, col.text() }) catch continue;
+        const label = std.fmt.allocPrint(ar, "{s}: {s}", .{ sh.name, sh.colName(ci) }) catch continue;
         if (d) |x| if (layout.model.refId(x.sheet) == id and x.col == ci) {
             cur = names.items.len;
         };
@@ -16222,7 +16223,7 @@ fn guideCheck(c: guides.Check) ?bool {
             if (p.back.obj() != null) break true;
         } else false,
         .sheet_rows => |s| for (m.sheets.items) |sh| {
-            if (m.buildOf(sh.id) != null and std.mem.startsWith(u8, sh.name, s.sheet) and sh.dataRows().len >= s.at_least) break true;
+            if (std.mem.startsWith(u8, sh.name, s.sheet) and (m.buildRows(sh) orelse continue) >= s.at_least) break true;
         } else false,
         .pages => |n| for (m.articles.items) |ar| {
             if (ar.pages >= n) break true;

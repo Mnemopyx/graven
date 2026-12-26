@@ -23,7 +23,7 @@ pub fn sheetCovers(id: layout.model.ObjectId, t: layout.model.TileId) bool {
         return layout.model.refId(made.sheet) == id;
     }
     const a = dvui.currentWindow().arena();
-    for (0..m.sheets.items[si].dataRows().len) |r| {
+    for (0..m.sheets.items[si].gridRows()) |r| {
         const key = sheetRowKey(si, r) orelse continue;
         var near: std.ArrayList(layout.model.TileId) = .empty;
         m.companions(a, key, &near) catch return false;
@@ -44,10 +44,10 @@ pub fn sheetRowKey(si: usize, row: usize) ?TileId {
 pub fn sheetRowLink(si: usize, row: usize) ?layout.model.ObjectId {
     const m = &doc.state.model;
     const sh = m.sheets.items[si];
-    if (row >= sh.dataRows().len) return null;
+    if (row >= sh.gridRows()) return null;
     for (m.bindings.items, 0..) |b, k| {
         const bc = m.boundCell(k) orelse continue;
-        if (bc.sheet != sh.id or bc.row != row + 1) continue;
+        if (bc.sheet != sh.id or bc.row != row) continue;
         switch (b.target) {
             .tile_slot => |ts| return ts.tile,
             .track => |id| {
@@ -67,9 +67,9 @@ pub fn sheetCellTarget() ?app.ExprTarget {
     if (app.activeKind() != .sheet) return null;
     const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return null;
     const sh = doc.state.model.sheets.items[si];
-    if (doc.sheet_sel.col >= sh.gridCols() or doc.sheet_sel.row == 0) return null;
-    const key = sheetRowKey(si, doc.sheet_sel.row - 1) orelse return null;
-    const slot = sh.title(doc.sheet_sel.col);
+    if (doc.sheet_sel.col >= sh.gridCols()) return null;
+    const key = sheetRowKey(si, doc.sheet_sel.row) orelse return null;
+    const slot = sh.colName(doc.sheet_sel.col);
     var near: std.ArrayList(TileId) = .empty;
     doc.state.model.companions(dvui.currentWindow().arena(), key, &near) catch return null;
     for (near.items) |t| if (doc.state.model.tileTrackNamed(t, slot)) |track| return .{ .tile_track = .{ .tile = t, .track = track } };
@@ -86,7 +86,7 @@ pub fn nameSheetKeys(si: usize, how: enum { position, legend }) void {
     app.import_count += 1;
     const key = app.mergeKey(.{ "name keys", app.import_count });
     var named: usize = 0;
-    for (0..m.sheets.items[si].dataRows().len) |r| {
+    for (0..m.sheets.items[si].gridRows()) |r| {
         const tile = sheetRowKey(si, r) orelse continue;
         var nb: [64]u8 = undefined;
         var want: []const u8 = "";
@@ -100,7 +100,7 @@ pub fn nameSheetKeys(si: usize, how: enum { position, legend }) void {
                 const sh = m.sheets.items[si];
                 // (After the names it is about to write.)
                 for (1..sh.gridCols()) |ci| {
-                    const t = std.mem.trim(u8, sh.dataCell(r, ci), " ");
+                    const t = std.mem.trim(u8, sh.gridCell(r, ci), " ");
                     if (t.len == 0) continue;
                     if (layout.names.isIdentifier(t)) want = t;
                     break;
@@ -111,7 +111,7 @@ pub fn nameSheetKeys(si: usize, how: enum { position, legend }) void {
         // Taken by another key: numbered.
         var nb2: [72]u8 = undefined;
         const name = if (m.findTile(want)) |other| (if (other == tile) want else m.freshName(&nb2, .keys, want)) else want;
-        if (std.mem.eql(u8, m.sheets.items[si].key(r), name)) continue;
+        if (std.mem.eql(u8, m.sheets.items[si].rowName(r), name)) continue;
         _ = app.actM(key, .setSheetCell, .{ id, r, 0, name }) catch continue;
         named += 1;
     }

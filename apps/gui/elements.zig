@@ -1103,6 +1103,7 @@ pub const all = [_]Element{
     .{ .id = "table.width", .kind = .field, .label = "Width, mm" },
     .{ .id = "table.sheet", .kind = .value, .label = "Sheet" },
     .{ .id = "table.first-row", .kind = .field, .label = "First row" },
+    .{ .id = "table.names-from-row", .kind = .field, .label = "Names from row" },
     .{ .id = "table.first-column", .kind = .field, .label = "First column" },
     .{ .id = "table.rows-shown", .kind = .field, .label = "Rows shown", .tip = "0: all from the first, growing and shrinking with the sheet" },
     .{ .id = "table.columns-shown", .kind = .field, .label = "Columns shown", .tip = "0: all from the first" },

@@ -317,8 +317,8 @@ pub const Books = struct {
 };
 
 /// What a cell's text `t` reads as in a formula: empty 0, a number in
-/// its column's base unit, text in a general column; a formula (here
-/// with no result) or anything else `#VALUE!`.
+/// its column's base unit, text; a formula (here with no result) or a value
+/// mistyped (`ColumnMeasure.accepts`) `#VALUE!`.
 pub fn valueOf(sh: *const Sheet, r: u32, c: u32, raw: []const u8) values.Value {
     _ = r;
     const t = std.mem.trim(u8, raw, " ");
@@ -326,7 +326,7 @@ pub fn valueOf(sh: *const Sheet, r: u32, c: u32, raw: []const u8) values.Value {
     const ms = sh.gridFormat(c);
     if (t[0] == '=') return .{ .err = .value };
     if (ms.value(t)) |x| return .{ .num = x };
-    return if (ms.kind == .general or ms.kind == .markup) .{ .text = t } else .{ .err = .value };
+    return if (ms.accepts(t)) .{ .text = t } else .{ .err = .value };
 }
 
 /// Cut and pasted (Excel): the block of `rows` × `cols` cells at `row`,

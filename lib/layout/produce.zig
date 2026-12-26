@@ -472,7 +472,7 @@ pub fn imposed(a: Allocator, m: *const model.Model, imp: manufacture.Imposition,
             if (sid == model.refId(made.sheet)) break k;
         } else continue;
         const si = m.sheetIndex(refId(made.sheet)) orelse continue;
-        const row = for (m.sheets.items[si].dataRows(), 0..) |r, k| {
+        const row = for (m.sheets.items[si].grid.items, 0..) |r, k| {
             if (r.id == made.row) break k;
         } else continue;
         const back: ?usize = for (pl.backs, 0..) |b, k| {
@@ -683,14 +683,14 @@ test "an imposed deck: each piece's text moved onto its cell, backs behind front
     _ = try m.addPrototypeTrack(back, .{ .name = "back title", .style = m.refFor(model.TextStyle, body) });
     const id = try m.addBuildSheet("Cards", card, deck);
     try m.addSheetRow(id, null, "Two");
-    try m.setSheetCell(id, 0, 1, "One");
-    try m.setSheetCell(id, 1, 1, "Two");
+    try m.setSheetCell(id, 1, 1, "One");
+    try m.setSheetCell(id, 2, 1, "Two");
     const si = m.sheetIndex(id).?;
-    const bc = for (0..m.sheets.items[si].gridCols()) |k| { const c = m.sheets.items[si].titleCell(k);
-        if (std.mem.eql(u8, c.text(), "back title")) break k;
+    const bc = for (0..m.sheets.items[si].gridCols()) |k| {
+        if (std.mem.eql(u8, m.sheets.items[si].colName(k), "back title")) break k;
     } else return error.TestUnexpectedResult;
-    try m.setSheetCell(id, 0, bc, "Starward");
     try m.setSheetCell(id, 1, bc, "Starward");
+    try m.setSheetCell(id, 2, bc, "Starward");
     try m.syncSheets();
     var labels: place.Labels = .init(gpa, &faces);
     defer labels.deinit();
@@ -806,7 +806,7 @@ pub fn bedOf(a: Allocator, m: *const model.Model, bl: manufacture.BedLayout, fdm
         const sk = std.mem.indexOfScalar(model.ObjectId, bl.sheets, refId(made.sheet)) orelse continue;
         const si = m.sheetIndex(refId(made.sheet)) orelse continue;
         const sheet = m.sheets.items[si].*;
-        const row = for (sheet.dataRows(), 0..) |r, k| {
+        const row = for (sheet.grid.items, 0..) |r, k| {
             if (r.id == made.row) break k;
         } else continue;
         const pk = m.protoIndex(tile.protoId()) orelse continue;
@@ -845,7 +845,7 @@ pub fn bedOf(a: Allocator, m: *const model.Model, bl: manufacture.BedLayout, fdm
             try colour_names.append(a, cname);
             break :blk colour_names.items.len - 1;
         });
-        const title = sheet.dataCell(row, 1);
+        const title = sheet.gridCell(row + 1, 1);
         const name = try std.fmt.allocPrint(a, "{s} {s} {d}", .{ m.nameOf(proto), title, made.copy + 1 });
         const parts = try a.dupe(threemf.Part, &.{.{ .name = name, .colour = cname, .color = color, .mesh = at.mesh }});
         try found.append(a, .{ .sheet = sk, .row = row, .copy = made.copy, .piece = .{ .tile = pt.id, .name = name, .parts = parts, .w = at.w, .h = at.h, .colours = try a.dupe(u32, &.{ci}) } });

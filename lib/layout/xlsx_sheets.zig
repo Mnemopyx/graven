@@ -731,7 +731,7 @@ fn taken(m: *const Model, made: []const xlsx.formula.SheetName, name: []const u8
 /// the formula's own sheet) as the file writes them (Mnemopyx, 2026-12-14:
 /// defined names both ways): a defined name for the row (`Mine_M3`, its
 /// cells from column B on) and one for the column (`Mine_Pitch`, its cells
-/// from row 2 down), joined by Excel's intersection, a space. Where the
+/// under the row naming it), joined by Excel's intersection, a space. Where the
 /// names would clash or could not be names, the cell's address.
 const Namer = struct {
     a: Allocator,
@@ -765,14 +765,11 @@ const Namer = struct {
             cp = parts[1];
         } else return null;
         const sh = sheets[si];
-        const row = for (0..sh.dataRows().len) |i| {
-            if (sheet_.model.namePartIs(sh.key(i), rp)) break i;
-        } else return null;
-        const col = for (0..sh.gridCols()) |i| {
-            if (sheet_.model.titlePartIs(sh.title(i), cp)) break i;
-        } else return null;
-        const gr: u32 = @intCast(row + 1);
-        const gc: u32 = @intCast(col);
+        const named = sh.nameCell(rp, sheet_.model.namePartIs) orelse return null;
+        const titled = sh.titleCell(cp, sheet_.model.titlePartIs) orelse return null;
+        const gr: u32 = @intCast(named[0]);
+        const gc: u32 = @intCast(titled[1]);
+        const first_row: u32 = @intCast(titled[0] + 1);
         const a = n.a;
         const row_name = try std.fmt.allocPrint(a, "{s}_{s}", .{ sh.name, rp });
         const col_name = try std.fmt.allocPrint(a, "{s}_{s}", .{ sh.name, cp });
@@ -780,7 +777,8 @@ const Namer = struct {
         try xlsx.formula.sheetName(a, &area, n.files[si].file);
         try area.append(a, '!');
         const prefix = area.items.len;
-        // The row: its first column to the sheet's last; the column: row 2 down.
+        // The row: its first column to the sheet's last; the column: from
+        // under its title down.
         const last_col: u32 = @intCast(@max(sh.gridCols(), 2) - 1);
         const last_row: u32 = @intCast(@max(sh.gridRows(), 2) - 1);
         try xlsx.formula.printRef(a, &area, .{ .row = gr, .col = 0, .abs_row = true, .abs_col = true });
@@ -788,11 +786,11 @@ const Namer = struct {
         try xlsx.formula.printRef(a, &area, .{ .row = gr, .col = last_col, .abs_row = true, .abs_col = true });
         const row_text = try a.dupe(u8, area.items);
         area.shrinkRetainingCapacity(prefix);
-        try xlsx.formula.printRef(a, &area, .{ .row = 1, .col = gc, .abs_row = true, .abs_col = true });
+        try xlsx.formula.printRef(a, &area, .{ .row = first_row, .col = gc, .abs_row = true, .abs_col = true });
         try area.append(a, ':');
         try xlsx.formula.printRef(a, &area, .{ .row = last_row, .col = gc, .abs_row = true, .abs_col = true });
         const col_text = try a.dupe(u8, area.items);
-        if (!std.mem.eql(u8, row_name, col_name) and try n.claim(row_name, row_text) and try n.claim(col_name, col_text))
+        if (gr >= first_row and !std.mem.eql(u8, row_name, col_name) and try n.claim(row_name, row_text) and try n.claim(col_name, col_text))
             return try std.fmt.allocPrint(a, "{s} {s}", .{ row_name, col_name });
         // Its address instead.
         area.shrinkRetainingCapacity(prefix);
@@ -883,7 +881,7 @@ pub fn write(a: Allocator, m: *const Model) Allocator.Error!Written {
                 if (sx != 0) try cells.append(a, cell);
                 continue;
             }
-            if (sh.valueCell(r, c) and calc.isFormula(t)) {
+            if (sh.valueCol(c) and calc.isFormula(t)) {
                 namer.si = si;
                 if (try xlsx.formula.fromGravenNamed(a, t, names, .{ .ctx = &namer, .f = Namer.name })) |f| cell.formula = f else values_only += 1;
                 // Ranges worked element by element: an array formula, so
@@ -1180,8 +1178,8 @@ test "xlsx sheets: kept elements follow rows inserted and removed" {
     const in = try read(a, &m, bytes);
     for (in.grids) |g| _ = try m.addWorksheetGrid(g.name, g.cols, g.texts, g.merges, g.props, g.facets);
     const sh = m.sheets.items[0];
-    try sh.insertRow(a, 0, .{}, &.{}); // above B2
-    try sh.removeRow(a, 3); // grid row 5, B4 before: the range's last
+    try sh.insertRow(a, 1, .{}, &.{}); // above B2
+    try sh.removeRow(a, 4); // grid row 5, B4 before: the range's last
     const w = try write(a, &m);
     const back = try xlsx.read(a, w.bytes);
     const k = back.sheets[0].kept;
@@ -1190,7 +1188,7 @@ test "xlsx sheets: kept elements follow rows inserted and removed" {
     try std.testing.expectEqualStrings("B4", k[4].get("ref").?);
     try std.testing.expectEqualStrings("https://example.com/", k[4].get("target").?);
     // Its row gone, the link goes with it.
-    try sh.removeRow(a, 2);
+    try sh.removeRow(a, 3);
     const w2 = try write(a, &m);
     const back2 = try xlsx.read(a, w2.bytes);
     try std.testing.expectEqual(@as(usize, 4), back2.sheets[0].kept.len);

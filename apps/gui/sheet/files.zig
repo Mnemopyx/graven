@@ -49,7 +49,7 @@ pub fn exportSheet(path: []const u8) void {
         return;
     };
     const sh = doc.state.model.sheets.items[doc.state.model.sheetIndex(id).?].*;
-    app.tell(std.fmt.bufPrint(&app.import_status_buf, "Exported {d} row{s} and {d} column{s} to {s}. ", .{ sh.dataRows().len, if (sh.dataRows().len == 1) "" else "s", sh.gridCols(), if (sh.gridCols() == 1) "" else "s", std.fs.path.basename(path) }) catch "Exported. ");
+    app.tell(std.fmt.bufPrint(&app.import_status_buf, "Exported {d} row{s} and {d} column{s} to {s}. ", .{ sh.gridRows(), if (sh.gridRows() == 1) "" else "s", sh.gridCols(), if (sh.gridCols() == 1) "" else "s", std.fs.path.basename(path) }) catch "Exported. ");
 }
 
 /// Where a legend table goes: into the sheet shown or chosen; else a new
@@ -125,8 +125,7 @@ pub fn importSheet(path: []const u8) void {
     defer arena.deinit();
     const aa = arena.allocator();
     var target = sheetImportTarget() orelse {
-        // Nothing to go into: a worksheet of its own (the table as it is,
-        // its first row the titles, its first column the names), which
+        // Nothing to go into: a worksheet of its own (the table as it is), which
         // tracks read by their tiles' numbers (2026-12-12).
         const abs = std.fs.path.resolve(aa, &.{path}) catch path;
         const doc_dir: ?[]const u8 = if (doc.file_path) |fp| std.fs.path.dirname(std.fs.path.resolve(aa, &.{fp}) catch fp) else null;

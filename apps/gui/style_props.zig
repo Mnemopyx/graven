@@ -1002,11 +1002,11 @@ fn colourPopup() void {
             if (sh.measure(ci).kind == .colour) break ci;
         } else continue;
         var headed = false;
-        for (0..sh.dataRows().len) |ri| {
+        for (0..sh.gridRows()) |ri| {
             if (k >= most) break;
-            const name = sh.key(ri);
+            const name = sh.rowName(ri);
             if (!colourNameMatches(name, filter)) continue;
-            const v = layout.colour.parse(sh.dataCell(ri, col)) orelse continue;
+            const v = layout.colour.parse(sh.gridCell(ri, col)) orelse continue;
             if (m.colourNamedHere(name) != null) continue;
             if (!headed) colourHeading(sh.name, 9100 + si);
             headed = true;

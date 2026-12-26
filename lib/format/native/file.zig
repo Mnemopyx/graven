@@ -568,7 +568,7 @@ test "a sheet's edits are steps undo takes back, and the sheet is kept in the fi
     defer h.deinit();
     try h.reset(&m);
     const sheet = try h.do(&m, .makeSheet, .{ "Legends", m.panels.items[p].grids.items[g].id });
-    _ = try h.do(&m, .setSheetCell, .{ sheet, 0, 1, "ENTER" });
+    _ = try h.do(&m, .setSheetCell, .{ sheet, 1, 1, "ENTER" });
     const bytes = try fileBytes(&h, gpa, test_writer, 1);
     defer gpa.free(bytes);
     var o = try openFile(gpa, bytes);
@@ -582,7 +582,7 @@ test "a sheet's edits are steps undo takes back, and the sheet is kept in the fi
     text = try o.model.tileTrackText(gpa, k, top);
     defer gpa.free(text);
     try testing.expectEqualStrings("", text);
-    try testing.expectEqualStrings("", o.model.sheets.items[0].dataCell(0, 1));
+    try testing.expectEqualStrings("", o.model.sheets.items[0].gridCell(1, 1));
 }
 
 test "a sheet's rows and columns keep the IDs their edits made, through undo, redo and reopening" {
@@ -594,8 +594,8 @@ test "a sheet's rows and columns keep the IDs their edits made, through undo, re
     try h.reset(&m);
     _ = try h.do(&m, .startCanvas, .{.mm});
     const sheet = try h.do(&m, .addWorksheet, .{ "Data", 3, 3 });
-    _ = try h.do(&m, .setSheetCell, .{ sheet, 0, 1, "1" });
-    _ = try h.do(&m, .setSheetCell, .{ sheet, 1, 1, "2" });
+    _ = try h.do(&m, .setSheetCell, .{ sheet, 1, 1, "1" });
+    _ = try h.do(&m, .setSheetCell, .{ sheet, 2, 1, "2" });
     const Ids = struct {
         rows: [8]@import("graven_core").Id = @splat(.none),
         cols: [8]@import("graven_core").Id = @splat(.none),

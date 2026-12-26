@@ -161,7 +161,7 @@ pub fn drawSketchPictures(area: dvui.Rect.Physical, it: sketch_session.SkPlace, 
     for (pics) |g| {
         const link = s.pictureLink(g) orelse continue;
         if (link.image == 0) continue;
-        const tex = canvas_paint.imageFileTexture(@fromBackingInt(@intCast(@as(u32, @intCast(link.image))))) orelse continue;
+        const tex = canvas_paint.imageFileTexture(@fromBackingInt(link.image)) orelse continue;
         const shp = lib.pictureShape(s, g) orelse continue;
         const uv = shp.uv() orelse continue;
         const quad = [4]geom.Point{ shp.bl, shp.br, .{ .x = shp.br.x + shp.tl.x - shp.bl.x, .y = shp.br.y + shp.tl.y - shp.bl.y }, shp.tl };

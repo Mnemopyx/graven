@@ -60,12 +60,12 @@ pub fn sheetProperties(id: layout.model.ObjectId) void {
     app.propText("Name", "{s}", .{sh.name}, 1);
     var cb: [200]u8 = undefined;
     var n: usize = 0;
-    for (0..sh.gridCols()) |k| { const c = sh.titleCell(k);
-        const piece = std.fmt.bufPrint(cb[n..], "{s}{s}", .{ if (k > 0) ", " else "", c.text() }) catch break;
+    for (0..sh.gridCols()) |k| {
+        const piece = std.fmt.bufPrint(cb[n..], "{s}{s}", .{ if (k > 0) ", " else "", sh.colName(k) }) catch break;
         n += piece.len;
     }
     app.propText("Columns", "{s}", .{cb[0..n]}, 2);
-    app.propText("Rows", "{d}", .{sh.dataRows().len}, 3);
+    app.propText("Rows", "{d}", .{sh.gridRows()}, 3);
     app.keyButton(@src(), "place-as-a-table", 0, .{ .id_extra = 40, .expand = .horizontal, .margin = .{ .y = 8 } });
     if (layout.datasheets.builtin(sh.builtin)) |b| {
         app.propText("Standards", "{s}", .{b.standards}, 8);
@@ -93,7 +93,7 @@ pub fn sheetProperties(id: layout.model.ObjectId) void {
         app.propName("Shown");
         var choice: usize = m.shownColumn(&sh);
         const names = a.alloc([]const u8, sh.gridCols()) catch return;
-        for (names, 0..) |*nm, k| nm.* = sh.title(k);
+        for (names, 0..) |*nm, k| nm.* = sh.colName(k);
         if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 7 })) app.actV(.setSheetShown, .{ id, choice });
     }
     if (m.buildOf(id)) |b| buildSheetProperties(id, sh, b);
@@ -111,7 +111,8 @@ fn buildSheetProperties(id: layout.model.ObjectId, sh: layout.model.LegendSheet,
     for (m.tiles.items) |t| if (!t.removed) if (t.made) |md| if (layout.model.refId(md.sheet) == id) {
         made += 1;
     };
-    app.propText("Pieces", "{d} made from {d} row{s}", .{ made, sh.dataRows().len, if (sh.dataRows().len == 1) "" else "s" }, 3);
+    const from = m.buildRows(&sh) orelse 0;
+    app.propText("Pieces", "{d} made from {d} row{s}", .{ made, from, if (from == 1) "" else "s" }, 3);
     // What it makes: a prototype (spacers left out).
     {
         var protos: std.ArrayList([]const u8) = .empty;
@@ -148,15 +149,15 @@ fn buildSheetProperties(id: layout.model.ObjectId, sh: layout.model.LegendSheet,
         const names = a.alloc([]const u8, sh.gridCols() + 1) catch return;
         names[0] = "one each";
         var choice: usize = 0;
-        for (0..sh.gridCols()) |k| { const c = sh.titleCell(k);
-            names[k + 1] = c.text();
-            if (b.quantity.len > 0 and std.mem.eql(u8, c.text(), b.quantity)) choice = k + 1;
+        for (0..sh.gridCols()) |k| {
+            names[k + 1] = sh.colName(k);
+            if (b.quantity.len > 0 and std.mem.eql(u8, names[k + 1], b.quantity)) choice = k + 1;
         }
         const was = choice;
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 12 });
         defer row.deinit();
         app.propName("Quantity from");
-        if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 12 })) if (choice != was) app.actV(.setSheetQuantity, .{ id, if (choice == 0) "" else sh.title(choice - 1) });
+        if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 12 })) if (choice != was) app.actV(.setSheetQuantity, .{ id, if (choice == 0) "" else sh.colName(choice - 1) });
     }
     var rows: std.ArrayList(usize) = .empty;
     var cols: std.ArrayList(usize) = .empty;
@@ -308,7 +309,7 @@ fn cellColumnProperties(si: usize, ri: usize, ci: usize) void {
         .general => 5,
         .reference => plain.len + @backingInt(cm.of),
     };
-    if (!sh.readOnly()) if (app.textProp("Column name", sh.title(ci), 9709)) |typed| {
+    if (!sh.readOnly()) if (app.textProp("Column name", sh.colName(ci), 9709)) |typed| {
         app.act(.renameSheetColumn, .{ id, ci, typed }) catch {};
     };
     if (!sh.readOnly()) {
@@ -329,8 +330,8 @@ fn cellColumnProperties(si: usize, ri: usize, ci: usize) void {
             app.actV(.setSheetColumnMeasure, .{ id, ci, next });
         };
     }
-    if (cm.kind != .reference or ri >= sh.dataRows().len) return;
-    const text = std.mem.trim(u8, sh.dataCell(ri, ci), " ");
+    if (cm.kind != .reference or ri >= sh.gridRows()) return;
+    const text = std.mem.trim(u8, sh.gridCell(ri, ci), " ");
     if (m.cellRef(si, ri, ci)) |rid| {
         app.propText("Names", "{s} {s}", .{ cm.of.symbol(), m.refName(cm.of, rid) orelse text }, 9711);
     } else if (text.len > 0) {
@@ -360,22 +361,20 @@ pub fn sheetViewProperties() void {
     app.headingAs("sheet.cell", "{s}", .{sh.name}, 9700);
     sourceStatus(&sh);
     app.heading("Cell", .{}, 9740);
-    // The selection's data row (after row 1), for what rows link to.
-    const dr = doc.sheet_sel.row -| 1;
-    if (doc.sheet_sel.row == 0 or doc.sheet_sel.row > sh.dataRows().len) app.propText("Row", "{d}", .{doc.sheet_sel.row + 1}, 9701);
-    if (doc.sheet_sel.row > 0 and dr < sh.dataRows().len) {
-        const row_name = sh.key(dr);
-        app.propText("Row", "{d}", .{doc.sheet_sel.row + 1}, 9701);
+    const row = doc.sheet_sel.row;
+    app.propText("Row", "{d}", .{row + 1}, 9701);
+    if (row < sh.gridRows()) {
+        const row_name = sh.rowName(row);
         if (row_name.len > 0) app.propText("Name", "{s}", .{row_name}, 9702);
         // What reads the row (a binding's key, caption or track).
-        if (links.sheetRowLink(si, dr)) |l| {
+        if (links.sheetRowLink(si, row)) |l| {
             if (m.tileIndex(l) != null) {
                 const t = m.tileConst(l);
                 app.propText("Read by", "{s} ({s})", .{ t.designator, m.nameOf(m.prototypeOf(l)) }, 9703);
             } else app.propText("Read by", "{s} {s}", .{ if (m.trackWithId(l) != null) "track" else "caption", m.linkedName(l) orelse "" }, 9703);
         }
     }
-    if (doc.sheet_sel.col < sh.gridCols() and doc.sheet_sel.row <= sh.dataRows().len) cellColumnProperties(si, if (doc.sheet_sel.row == 0) std.math.maxInt(usize) else dr, doc.sheet_sel.col);
+    if (doc.sheet_sel.col < sh.gridCols()) cellColumnProperties(si, row, doc.sheet_sel.col);
     // Verbs on the sheet (rows and columns added or removed, cells
     // cleared, tiles named) are on its ribbon and the cell's pop-up
     // (Mnemopyx, 2026-12-15: Properties describes).

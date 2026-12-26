@@ -266,7 +266,7 @@ pub fn commitDraft() void {
     // A value typed with its format (12%, $1,234.50, 2026-12-12) in a
     // worksheet's cell: the value kept, the format given to the cell, as
     // a spreadsheet reads it.
-    if (d.row > 0 and sh.valueCell(d.row, d.col) and sh.gridFormat(d.col).kind == .general) if (layout.sheet.numfmt.recognise(t)) |got| {
+    if (sh.valueCol(d.col) and sh.gridFormat(d.col).kind == .general) if (layout.sheet.numfmt.recognise(t)) |got| {
         var b: SheetBlock = .init(a);
         b.setCell(d.row, d.col, std.fmt.allocPrint(a, "{d}", .{got.value}) catch return) catch return;
         if (sh.style.format(d.row, d.col) != got.format) b.setStyle(.cell(@intCast(d.row), @intCast(d.col)), "format", @tagName(got.format)) catch return;
@@ -506,12 +506,8 @@ pub fn sheetInsert(cols_asked: bool) void {
             b.add(.{ .insert_column = .{ .at = g.col, .title = name } }) catch return;
         }
     } else {
-        if (g.row == 0) {
-            app.tell("Row 1 holds the columns' titles: choose a row below it to insert above. ");
-            return;
-        }
         // New rows are empty, as a spreadsheet's.
-        for (0..g.rows) |_| b.add(.{ .insert_row = .{ .at = g.row - 1, .name = "" } }) catch return;
+        for (0..g.rows) |_| b.add(.{ .insert_row = .{ .at = g.row, .name = "" } }) catch return;
     }
     commitBlock(id, &b, null) catch {};
 }
@@ -530,12 +526,8 @@ pub fn sheetDelete(cols_asked: bool) void {
     if (cols_asked or g.rows >= select.sheet_max_rows) {
         for (0..@min(g.cols, sh.gridCols() -| g.col)) |_| b.add(.{ .remove_column = .{ .col = g.col } }) catch return;
     } else {
-        if (g.row == 0) {
-            app.tell("Row 1 holds the columns' titles and stays. ");
-            return;
-        }
-        const n = @min(g.rows, sh.dataRows().len -| (g.row - 1));
-        for (0..n) |_| b.add(.{ .remove_row = .{ .row = g.row - 1 } }) catch return;
+        const n = @min(g.rows, sh.gridRows() -| g.row);
+        for (0..n) |_| b.add(.{ .remove_row = .{ .row = g.row } }) catch return;
     }
     commitBlock(id, &b, null) catch return;
     doc.sheet_sel.anchor = null;

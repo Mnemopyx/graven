@@ -1294,7 +1294,7 @@ test "a block is one step: its cells, style and merge undone together" {
     try testing.expect(c.changed.items.len >= 3);
     _ = try h.undo(&m);
     const back = m.sheets.items[m.sheetIndex(id).?];
-    try testing.expectEqualStrings("", back.dataCell(2, 1));
+    try testing.expectEqualStrings("", back.gridCell(3, 1));
     try testing.expect(back.style.props.items.len == 0);
     // Undone by its inverse edits, not by replaying.
     try testing.expectEqual(@as(u32, 1), h.inverse_undos);
@@ -1312,7 +1312,7 @@ test "sheet blocks undone by inverse edits reach each state again, then redo" {
     defer hashes.deinit(testing.allocator);
     const blocks = [_][]const model.sheet_block_.Edit{
         &.{ .{ .cell = .{ .row = 1, .col = 1, .text = "2" } }, .{ .cell = .{ .row = 2, .col = 1, .text = "=B2*3" } } },
-        &.{.{ .insert_row = .{ .at = 1, .name = "" } }},
+        &.{.{ .insert_row = .{ .at = 2, .name = "" } }},
         &.{.{ .merge = .{ .row = 1, .col = 1, .rows = 2, .cols = 2 } }},
         &.{.{ .style = .{ .target = .cell(3, 2), .key = "weight", .value = "bold" } }},
         &.{ .{ .remove_column = .{ .col = 2 } }, .{ .cell = .{ .row = 4, .col = 2, .text = "=SUM(B1:B4)" } } },
@@ -1320,7 +1320,7 @@ test "sheet blocks undone by inverse edits reach each state again, then redo" {
         // Column A is as any other.
         &.{.{ .cell = .{ .row = 2, .col = 0, .text = "Bolt" } }},
         &.{.{ .insert_column = .{ .at = 0, .title = "Kind" } }},
-        &.{ .{ .insert_column = .{ .at = 1, .title = "" } }, .{ .cell = .{ .row = 3, .col = 0, .text = "Nut" } }, .{ .remove_row = .{ .row = 0 } } },
+        &.{ .{ .insert_column = .{ .at = 1, .title = "" } }, .{ .cell = .{ .row = 3, .col = 0, .text = "Nut" } }, .{ .remove_row = .{ .row = 1 } } },
         &.{.{ .remove_column = .{ .col = 0 } }},
     };
     for (blocks) |b| {

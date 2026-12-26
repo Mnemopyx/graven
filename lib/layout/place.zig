@@ -579,14 +579,14 @@ fn canvasTableCells(a: Allocator, m: *const Model, t: model.CanvasTable) Allocat
     const run = textItems;
     if (head == 1) for (0..sp.cols) |c| {
         const vc = sp.col0 + c;
-        const text = sh.title(vc);
+        const text = sh.gridCell(t.source.header_row, vc);
         const st = if (t.header_style.obj() != null) t.header_style else t.style;
         try cells.append(a, .{ .row = 0, .col = c, .style = st, .items = try run(a, st, text) });
     };
     for (0..sp.rows) |r| {
         for (0..sp.cols) |c| {
             const vc = sp.col0 + c;
-            const text = sh.gridCell(sp.row0 + r + 1, vc);
+            const text = sh.gridCell(sp.row0 + r, vc);
             try cells.append(a, .{ .row = r + head, .col = c, .style = t.style, .items = try run(a, t.style, text) });
         }
     }
@@ -1108,7 +1108,7 @@ pub const Labels = struct {
                 pi.* = im;
                 break;
             };
-            if (pi.* == null and link.image != 0) pi.* = .{ .name = link.name, .image = @enumFromInt(@as(u32, @intCast(link.image))), .aspect = (sk.groups.get(g) catch unreachable).prop("aspect") orelse 1 };
+            if (pi.* == null and link.image != 0) pi.* = .{ .name = link.name, .image = @enumFromInt(link.image), .aspect = (sk.groups.get(g) catch unreachable).prop("aspect") orelse 1 };
             if (pi.*) |im| _ = lib.refitPicture(&sk, g, im.aspect, (sk.groups.get(g) catch unreachable).prop("aspect") orelse 1);
         }
         var res = try sk.solve(gpa);
@@ -5262,12 +5262,12 @@ test "a picture slot: each piece shows its row's image, covering its window, hel
     try m.addSheetRow(id, null, "Two");
     // The sheet has a column of images for the picture, by its name.
     const si = m.sheetIndex(id).?;
-    const col = for (0..m.sheets.items[si].gridCols()) |k| { const c = m.sheets.items[si].titleCell(k);
-        if (std.mem.eql(u8, c.text(), "art")) break k;
+    const col = for (0..m.sheets.items[si].gridCols()) |k| {
+        if (std.mem.eql(u8, m.sheets.items[si].colName(k), "art")) break k;
     } else return error.TestUnexpectedResult;
     try testing.expectEqual(model.ColumnKind.reference, m.sheets.items[si].measure(col).kind);
-    try m.setSheetCell(id, 0, col, "Wide");
-    try m.setSheetCell(id, 1, col, "Tall");
+    try m.setSheetCell(id, 1, col, "Wide");
+    try m.setSheetCell(id, 2, col, "Tall");
     try m.syncSheets();
     var labels: Labels = .init(gpa, &faces);
     defer labels.deinit();
@@ -5308,13 +5308,13 @@ test "colour slots: each piece's text in its row's colour, by name, else the slo
     try m.addSheetRow(id, null, "Two");
     try m.addSheetRow(id, null, "Three");
     const si = m.sheetIndex(id).?;
-    const col = for (0..m.sheets.items[si].gridCols()) |k| { const c = m.sheets.items[si].titleCell(k);
-        if (std.mem.eql(u8, c.text(), "band")) break k;
+    const col = for (0..m.sheets.items[si].gridCols()) |k| {
+        if (std.mem.eql(u8, m.sheets.items[si].colName(k), "band")) break k;
     } else return error.TestUnexpectedResult;
     try testing.expectEqual(model.ColumnKind.colour, m.sheets.items[si].measure(col).kind);
-    for (0..3) |r| try m.setSheetCell(id, r, 1, "Lot");
-    try m.setSheetCell(id, 0, col, "red");
-    try m.setSheetCell(id, 1, col, "#00ff00");
+    for (1..4) |r| try m.setSheetCell(id, r, 1, "Lot");
+    try m.setSheetCell(id, 1, col, "red");
+    try m.setSheetCell(id, 2, col, "#00ff00");
     // The third: no colour, the slot's default.
     try m.syncSheets();
     var labels: Labels = .init(gpa, &faces);
@@ -5367,18 +5367,18 @@ test "a prototype table: its cells take the piece's row by column name, rows as 
     const si = m.sheetIndex(id).?;
     const colOf = struct {
         fn f(mm: *Model, s: usize, name: []const u8) !usize {
-            for (0..mm.sheets.items[s].gridCols()) |k| if (std.mem.eql(u8, mm.sheets.items[s].title(k), name)) return k;
+            for (0..mm.sheets.items[s].gridCols()) |k| if (std.mem.eql(u8, mm.sheets.items[s].colName(k), name)) return k;
             return error.TestUnexpectedResult;
         }
     }.f;
     for (0..2) |r| {
-        try m.setSheetCell(id, r, try colOf(&m, si, "Rent 1.1"), "Rent");
-        try m.setSheetCell(id, r, try colOf(&m, si, "Rent 1.2"), "12");
-        try m.setSheetCell(id, r, try colOf(&m, si, "label 2"), "With one dome");
+        try m.setSheetCell(id, r + 1, try colOf(&m, si, "Rent 1.1"), "Rent");
+        try m.setSheetCell(id, r + 1, try colOf(&m, si, "Rent 1.2"), "12");
+        try m.setSheetCell(id, r + 1, try colOf(&m, si, "label 2"), "With one dome");
     }
     // The second piece's last cell long: its row grows.
-    try m.setSheetCell(id, 0, try colOf(&m, si, "rent 2"), "60");
-    try m.setSheetCell(id, 1, try colOf(&m, si, "rent 2"), "sixty credits and then some more besides");
+    try m.setSheetCell(id, 1, try colOf(&m, si, "rent 2"), "60");
+    try m.setSheetCell(id, 2, try colOf(&m, si, "rent 2"), "sixty credits and then some more besides");
     try m.syncSheets();
     var labels: Labels = .init(gpa, &faces);
     defer labels.deinit();
@@ -5432,8 +5432,8 @@ test "a canvas table mirrors a sheet range: a header of column names, rows growi
     const id = try m.addBuildSheet("Deeds", card, deck);
     try m.addSheetRow(id, null, "Two");
     for (0..2) |r| {
-        try m.setSheetCell(id, r, 1, "Crater Row");
-        try m.setSheetCell(id, r, 2, "60");
+        try m.setSheetCell(id, r + 1, 1, "Crater Row");
+        try m.setSheetCell(id, r + 1, 2, "60");
     }
     try m.syncSheets();
     const pen = try m.addStrokeStyle("Rule", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = measure.mm(0.25) });
@@ -5468,7 +5468,7 @@ test "a canvas table mirrors a sheet range: a header of column names, rows growi
     try testing.expect(before.low < 150 and before.low > 120);
     // A third row: the table grows down.
     try m.addSheetRow(id, null, "Three");
-    try m.setSheetCell(id, 2, 1, "Dust Basin");
+    try m.setSheetCell(id, 3, 1, "Dust Basin");
     try m.syncSheets();
     s = try solve(gpa, &m, .{ .panel = pi }, &labels);
     defer s.deinit();
@@ -5558,8 +5558,8 @@ test "a closed track: a corner on each turn, sides shared evenly, each piece tur
 
     // Thirty pieces: two left over, flagged; anticlockwise, the second
     // piece goes up the right side.
-    try m.removeSheetRow(id, 0);
-    try m.removeSheetRow(id, 0);
+    try m.removeSheetRow(id, 1);
+    try m.removeSheetRow(id, 1);
     try m.syncSheets();
     g.facing = .outer;
     g.clockwise = false;
@@ -5647,10 +5647,10 @@ test "low contrast: grey text on a grey fill is flagged; black on it is not" {
     try m.addSheetRow(id, null, "Two");
     const si = m.sheetIndex(id).?;
     const col = for (0..m.sheets.items[si].gridCols()) |k| {
-        if (std.mem.eql(u8, m.sheets.items[si].titleCell(k).text(), "ink")) break k;
+        if (std.mem.eql(u8, m.sheets.items[si].colName(k), "ink")) break k;
     } else return error.TestUnexpectedResult;
-    for (0..2) |r| try m.setSheetCell(id, r, 1, "Lot");
-    try m.setSheetCell(id, 1, col, "black");
+    for (1..3) |r| try m.setSheetCell(id, r, 1, "Lot");
+    try m.setSheetCell(id, 2, col, "black");
     try m.syncSheets();
     var labels: Labels = .init(gpa, &faces);
     defer labels.deinit();

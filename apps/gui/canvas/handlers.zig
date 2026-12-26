@@ -459,12 +459,12 @@ const handlers_prototype = [_]app.ButtonHandler{
             };
             const md = doc.state.model.tileConst(t).made orelse return;
             const si = doc.state.model.sheetIndex(refId(md.sheet)) orelse return;
-            const row = for (doc.state.model.sheets.items[si].dataRows(), 0..) |r, k| {
+            const row = for (doc.state.model.sheets.items[si].grid.items, 0..) |r, k| {
                 if (r.id == md.row) break k;
             } else return;
             doc.state.context = .{ .sheet = refId(md.sheet) };
             app.openBeside(.{ .kind = .sheet, .target = @backingInt(refId(md.sheet)) });
-            doc.sheet_sel = .{ .sheet = refId(md.sheet), .row = row + 1, .col = 1 };
+            doc.sheet_sel = .{ .sheet = refId(md.sheet), .row = row, .col = 1 };
         }
     }.f),
 };
