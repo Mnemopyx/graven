@@ -84,6 +84,7 @@
         .offer = "#3cff8c",
         .path_mark = "#3cff8c",
 
+        .signal = "#ff9d2e",
         .preview = "#e6ff2e",
         .removed = "#ff5630",
         .assist = "#ff52d6",

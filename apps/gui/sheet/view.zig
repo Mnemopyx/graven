@@ -1,4 +1,5 @@
 const std = @import("std");
+const signals = @import("../signals.zig");
 const wasm_widgets = @import("../wasm_widgets.zig");
 const title_bar = @import("../title_bar.zig");
 const platform = @import("graven_platform");
@@ -917,6 +918,7 @@ pub fn sheetView(v: u8) void {
             const is_shown = if (shown_cell) |sc| c == sc[1] else false;
             const fill = if (is_shown) cell_fill.lerp(focus, if (r == shown_cell.?[0]) 0.3 else 0.06) else look.fill orelse cell_fill;
             cr.fill(.{}, .{ .color = .{ .color = fill } });
+            if (signals.shown) if (signals.wash(layout.reactive.cellId(sh.id, sh.trackAt(.rows, r), sh.trackAt(.cols, c)))) |w| cr.fill(.{}, .{ .color = .{ .color = w } });
             line(cr.x + cr.w, cr.y, cr.x + cr.w, cr.y + cr.h, s, cell_rule);
             line(cr.x, cr.y + cr.h, cr.x + cr.w, cr.y + cr.h, s, cell_rule);
         };

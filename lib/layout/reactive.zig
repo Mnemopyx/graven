@@ -64,7 +64,145 @@ pub const Part = struct {
 };
 
 /// A thing as laid out: its digest, by ID (`drawnOf`).
-pub const Drawn = struct { id: ObjectId, look: u64 };
+pub const Drawn = struct {
+    id: ObjectId,
+    look: u64,
+    /// A piece of a run (`pieceId`), not a thing of the document's.
+    piece: bool = false,
+};
+
+// Elements: what is drawn by itself but is no object of the document's (a
+// sheet's cell, a sketch's curve, a run's piece on one line). Each is known
+// by an ID made from its owner's and what tells it from the owner's others,
+// and is signalled as a part is. An owner's are looked at only when it
+// changed.
+
+fn elementId(owner: ObjectId, what: u64, by: [2]u128) ObjectId {
+    const x = .{ @backingInt(owner), by[0], by[1] };
+    var out: [2]u64 = undefined;
+    for (&out, 0..) |*o, k| {
+        var h: std.hash.Wyhash = .init(what * 2 + k);
+        hashOf(&h, x);
+        o.* = h.final();
+    }
+    return @fromBackingInt(@intCast(@as(u128, @bitCast(out)) | 1));
+}
+
+/// The cell in row and column `row`, `col` (by their IDs, `trackAt`) of a
+/// sheet.
+pub fn cellId(sheet: ObjectId, row: ObjectId, col: ObjectId) ObjectId {
+    return elementId(sheet, 1, .{ @backingInt(row), @backingInt(col) });
+}
+
+/// A sketch's geometry `g`.
+pub fn curveId(sketch: ObjectId, g: usize) ObjectId {
+    return elementId(sketch, 2, .{ g, 0 });
+}
+
+/// A sketch's constraint: by what it holds, as its place in the list moves.
+pub fn constraintId(sketch: ObjectId, c: model.sketch_.Constraint) ObjectId {
+    var h: std.hash.Wyhash = .init(0);
+    hashOf(&h, valueless(c).kind);
+    return elementId(sketch, 3, .{ h.final(), 0 });
+}
+
+/// The `n`th piece of run `item` in the parent (panel or space) `parent`.
+pub fn pieceId(item: ObjectId, parent: ObjectId, n: usize) ObjectId {
+    return elementId(item, 4, .{ @backingInt(parent), n });
+}
+
+/// Counts the pieces of runs as the labels of one parent are gone through.
+pub const Pieces = struct {
+    parent: ObjectId,
+    item: ObjectId = .none,
+    n: usize = 0,
+
+    pub fn of(m: *const Model, p: model.Parent) Pieces {
+        return .{ .parent = switch (p) {
+            .space => |i| m.spaces.items[i].id,
+            .panel => |i| m.panels.items[i].id,
+        } };
+    }
+
+    pub fn next(p: *Pieces, item: ObjectId) ObjectId {
+        p.n = if (p.item == item) p.n + 1 else 0;
+        p.item = item;
+        return pieceId(item, p.parent, p.n);
+    }
+};
+
+const Elements = std.AutoHashMapUnmanaged(ObjectId, u64);
+
+fn valueOf(c: model.sketch_.Constraint) f64 {
+    return switch (c.kind) {
+        inline else => |x| if (@typeInfo(@TypeOf(x)) == .@"struct" and @hasField(@TypeOf(x), "value")) (if (@TypeOf(x.value) == f64) x.value else 0) else 0,
+    };
+}
+
+fn valueless(c: model.sketch_.Constraint) model.sketch_.Constraint {
+    var out = c;
+    switch (out.kind) {
+        inline else => |*x| if (@typeInfo(@TypeOf(x.*)) == .@"struct" and @hasField(@TypeOf(x.*), "value")) {
+            if (@TypeOf(x.value) == f64) x.value = 0;
+        },
+    }
+    return out;
+}
+
+/// A solve ends a hair elsewhere each time: a tenth of a nanometre is no
+/// change.
+fn near(h: *std.hash.Wyhash, v: f64) void {
+    const x: i64 = if (std.math.isFinite(v)) @intFromFloat(@round(std.math.clamp(v, -1e9, 1e9) * 1e7)) else std.math.maxInt(i64);
+    h.update(std.mem.asBytes(&x));
+}
+
+fn sketchElements(gpa: Allocator, id: ObjectId, s: *const model.sketch_.Sketch) Allocator.Error!Elements {
+    var out: Elements = .empty;
+    errdefer out.deinit(gpa);
+    for (s.geometry.items, 0..) |g, k| {
+        if (g.removed or g.reference) continue;
+        var h: std.hash.Wyhash = .init(0);
+        hashOf(&h, g);
+        var buf: [10]model.sketch_.VarId = undefined;
+        for (s.varsOf(g, &buf)) |v| if (v < s.vars.items.len) near(&h, s.vars.items[v]);
+        try out.put(gpa, curveId(id, k), h.final());
+    }
+    for (s.constraints.items) |c| {
+        var h: std.hash.Wyhash = .init(0);
+        hashOf(&h, valueless(c));
+        near(&h, valueOf(c));
+        const e = try out.getOrPutValue(gpa, constraintId(id, c), 0);
+        e.value_ptr.* ^= h.final();
+    }
+    return out;
+}
+
+fn sheetElements(gpa: Allocator, sh: *const model.LegendSheet) Allocator.Error!Elements {
+    var out: Elements = .empty;
+    errdefer out.deinit(gpa);
+    const styled = sh.style.props.items.len > 0 or sh.style.inherited.len > 0;
+    var it = sh.eachCell();
+    while (it.next()) |c| {
+        var h: std.hash.Wyhash = .init(0);
+        h.update(c.cell.text());
+        if (c.cell.formula()) |f| hashFormula(&h, f);
+        if (styled) for ([_][]const u8{ "fill", "ink", "weight", "align", "format" }) |key| {
+            hashOf(&h, sh.style.get(c.row, c.col, key));
+        };
+        try out.put(gpa, cellId(sh.id, sh.trackAt(.rows, c.row), sh.trackAt(.cols, c.col)), h.final());
+    }
+    return out;
+}
+
+/// What a formula says and what it comes to.
+fn hashFormula(h: *std.hash.Wyhash, f: *const sheet_model.Formula) void {
+    h.update(f.source);
+    if (f.fault) |x| h.update(x);
+    if (f.value) |v| switch (v) {
+        .text => |s| h.update(s),
+        else => h.update(std.mem.asBytes(&(v.number() orelse @as(f64, 0)))),
+    };
+}
 
 var engine_: gom.React = undefined;
 var engine_ready: bool = false;
@@ -124,6 +262,9 @@ pub const Reactive = struct {
     /// Counts what was taken in; what a stamp is.
     turn: u64 = 0,
     signals: std.ArrayList(ObjectId) = .empty,
+    /// The elements of each sheet and sketch, and (`.none`) the pieces laid
+    /// out: their digests.
+    elements: std.AutoHashMapUnmanaged(ObjectId, Elements) = .empty,
     /// One sync's.
     scratch: std.heap.ArenaAllocator,
     looks: Looks = .{},
@@ -141,6 +282,9 @@ pub const Reactive = struct {
         while (it.next()) |o| reg.destroy(r.gpa, o.*);
         r.parts.deinit(r.gpa);
         r.signals.deinit(r.gpa);
+        var el = r.elements.valueIterator();
+        while (el.next()) |e| e.deinit(r.gpa);
+        r.elements.deinit(r.gpa);
         r.looks.deinit(r.gpa);
         r.scratch.deinit();
         r.* = undefined;
@@ -168,6 +312,10 @@ pub const Reactive = struct {
         for (recs.values()) |*rec| {
             const o = rec.part.?;
             const p = partOf(o);
+            if (rec.elements) |x| if (p.own != rec.own or !r.elements.contains(rec.id)) try r.compare(rec.id, switch (x) {
+                .sheet => |sh| try sheetElements(r.gpa, sh),
+                .sketch => |s| try sketchElements(r.gpa, rec.id, s),
+            });
             if (p.own != rec.own) r.react.set(o, Part, "own", rec.own) catch |e| return oom(e);
             if (p.members != rec.members) r.react.set(o, Part, "members", rec.members) catch |e| return oom(e);
             const from = try r.setRefs(&p.from, recs, rec, rec.from.items);
@@ -186,6 +334,10 @@ pub const Reactive = struct {
             try t.destroy(o);
             r.freeRefs(partOf(o));
             _ = r.parts.remove(id);
+            if (r.elements.fetchRemove(id)) |e| {
+                var was = e.value;
+                was.deinit(r.gpa);
+            }
         }
     }
 
@@ -196,10 +348,39 @@ pub const Reactive = struct {
         const t = &r.react.txns;
         t.begin();
         defer t.end();
+        var pieces: Elements = .empty;
+        {
+            errdefer pieces.deinit(r.gpa);
+            for (drawn) |d| if (d.piece) try pieces.put(r.gpa, d.id, d.look);
+        }
+        try r.compare(.none, pieces);
         for (drawn) |d| {
+            if (d.piece) continue;
             const o = r.parts.get(d.id) orelse continue;
             if (partOf(o).placed != d.look) r.react.set(o, Part, "placed", d.look) catch |e| return oom(e);
         }
+    }
+
+    /// Sketch `id` as shown while it is worked on, a tool's trial that is
+    /// not in the document yet: its curves and constraints that are
+    /// otherwise than last seen are signalled.
+    pub fn sketchShown(r: *Reactive, id: ObjectId, s: *const model.sketch_.Sketch) Allocator.Error!void {
+        if (r.parts.contains(id)) try r.compare(id, try sketchElements(r.gpa, id, s));
+    }
+
+    /// `now` (kept, or freed on an error) is what `owner`'s elements are:
+    /// those new or otherwise are signalled.
+    fn compare(r: *Reactive, owner: ObjectId, now: Elements) Allocator.Error!void {
+        var new = now;
+        errdefer new.deinit(r.gpa);
+        const g = try r.elements.getOrPutValue(r.gpa, owner, .empty);
+        var it = new.iterator();
+        while (it.next()) |e| {
+            if (g.value_ptr.get(e.key_ptr.*)) |was| if (was == e.value_ptr.*) continue;
+            try r.signals.append(r.gpa, e.key_ptr.*);
+        }
+        g.value_ptr.deinit(r.gpa);
+        g.value_ptr.* = new;
     }
 
     /// What was signalled since last asked, in no order, some perhaps
@@ -296,6 +477,8 @@ const Rec = struct {
     holds: std.ArrayList(ObjectId) = .empty,
     layer: ObjectId = .none,
     part: ?Obj = null,
+    /// What has elements of its own.
+    elements: ?union(enum) { sheet: *const model.LegendSheet, sketch: *const model.sketch_.Sketch } = null,
 };
 const Recs = std.AutoArrayHashMapUnmanaged(ObjectId, Rec);
 
@@ -360,7 +543,9 @@ const Looks = struct {
 };
 
 /// Structs with an ID that are a piece of what holds them.
-const inlined = .{ model.ControlPoint, model.PrototypeSketch };
+/// (A sheet's cells and rows are its elements, `sheetElements`.)
+const sheet_model = @import("graven_sheet").model;
+const inlined = .{ model.ControlPoint, model.PrototypeSketch, sheet_model.Placed, sheet_model.SheetRow, sheet_model.CellLink };
 
 /// The class of each object by type, and where its ID is in it.
 const Class = struct {
@@ -520,6 +705,8 @@ const Look = struct {
         if (lg.s.layerOf(id)) |l| in.rec.layer = l;
         // What is above what, on a layer.
         if (lg.s.membersOf(id)) |ms| for (0..ms.len()) |k| in.member_hash.update(std.mem.asBytes(&ms.at(@intCast(k))));
+        if (t == w.r.idOf(model.LegendSheet)) in.rec.elements = .{ .sheet = @ptrCast(@alignCast(ptr)) };
+        if (t == w.r.idOf(model.SketchItem)) in.rec.elements = .{ .sketch = &@as(*const model.SketchItem, @ptrCast(@alignCast(ptr))).sketch };
         try in.fields(t, @ptrCast(ptr));
         try in.done();
     }
@@ -652,13 +839,8 @@ const Look = struct {
 
     /// A formula is its cell's: what was typed, and what it comes to.
     fn formula(w: *Look, o: Obj) Allocator.Error!void {
-        const f = w.r.partAs(@import("graven_sheet").model.Formula, o) orelse return;
-        w.hash.update(f.source);
-        if (f.fault) |x| w.hash.update(x);
-        if (f.value) |v| switch (v) {
-            .text => |s| w.hash.update(s),
-            else => w.hash.update(std.mem.asBytes(&(v.number() orelse @as(f64, 0)))),
-        };
+        const f = w.r.partAs(sheet_model.Formula, o) orelse return;
+        hashFormula(&w.hash, f);
     }
 
     /// The part being looked at names `id` (an object of class kind `to`,
@@ -695,6 +877,8 @@ const Look = struct {
 pub fn drawnOf(gpa: Allocator, m: *const Model, placed: []const place.Placed) Allocator.Error![]Drawn {
     var by: std.AutoArrayHashMapUnmanaged(ObjectId, std.hash.Wyhash) = .empty;
     defer by.deinit(gpa);
+    var pieces: std.AutoArrayHashMapUnmanaged(ObjectId, void) = .empty;
+    defer pieces.deinit(gpa);
     const S = struct {
         fn at(g: Allocator, b: *@TypeOf(by), id: ObjectId) Allocator.Error!*std.hash.Wyhash {
             const e = try b.getOrPut(g, id);
@@ -705,19 +889,23 @@ pub fn drawnOf(gpa: Allocator, m: *const Model, placed: []const place.Placed) Al
     for (placed, 0..) |*p, k| {
         const parent = m.parentAt(k);
         for ([_][]const place.PlacedTile{ p.tiles, p.backs }) |list| for (list) |t| hashOf(try S.at(gpa, &by, t.id), t);
-        for ([_][]const place.PlacedLabel{ p.labels, p.back_labels }) |list| for (list) |l| {
-            const id: ObjectId = if (l.run) |run| blk: {
-                const its = m.flowItems(run.parent, run.region);
-                break :blk if (run.item < its.len) its[run.item].id else .none;
-            } else l.tile orelse .none;
-            if (id == .none) continue;
-            const h = try S.at(gpa, &by, id);
-            // (Where its run is in the flow is not how it looks.)
-            hashOf(h, .{ l.box, l.origin, l.lin, l.color, l.annotation });
-            // A render is kept while anything shown holds it, so another
-            // at its place is another one.
-            hashOf(h, @intFromPtr(l.render));
-        };
+        for ([_][]const place.PlacedLabel{ p.labels, p.back_labels }) |list| {
+            var nth: Pieces = .of(m, parent);
+            for (list) |l| {
+                const id: ObjectId = if (l.run) |run| blk: {
+                    const its = m.flowItems(run.parent, run.region);
+                    break :blk if (run.item < its.len) its[run.item].id else .none;
+                } else l.tile orelse .none;
+                if (id == .none) continue;
+                // (Where its run is in the flow is not how it looks.)
+                const look = .{ l.box, l.origin, l.lin, l.color, l.annotation, inkOf(l.render) };
+                hashOf(try S.at(gpa, &by, id), look);
+                if (l.run == null) continue;
+                const piece = nth.next(id);
+                hashOf(try S.at(gpa, &by, piece), look);
+                try pieces.put(gpa, piece, {});
+            }
+        }
         for (p.tracks) |t| {
             const rs = m.regionsIn(t.parent);
             if (t.member >= rs.len) continue;
@@ -728,8 +916,22 @@ pub fn drawnOf(gpa: Allocator, m: *const Model, placed: []const place.Placed) Al
     }
     const out = try gpa.alloc(Drawn, by.count());
     // (0 is not laid out.)
-    for (out, by.keys(), by.values()) |*o, id, *h| o.* = .{ .id = id, .look = h.final() | 1 };
+    for (out, by.keys(), by.values()) |*o, id, *h| o.* = .{ .id = id, .look = h.final() | 1, .piece = pieces.contains(id) };
     return out;
+}
+
+/// What a render draws, as a digest: not where in its source each glyph
+/// comes from, as a run typed into is rendered anew, whole.
+fn inkOf(r: *const @import("render.zig").Render) u64 {
+    var h: std.hash.Wyhash = .init(0);
+    for (r.items) |it| switch (it) {
+        .glyph => |g| {
+            hashOf(&h, .{ g.face, g.gid, g.faint, g.grow });
+            inline for (@typeInfo(@TypeOf(g.transform)).@"struct".field_names) |f| near(&h, @field(g.transform, f));
+        },
+        .path => |x| hashOf(&h, .{ x.outline, x.role }),
+    };
+    return h.final();
 }
 
 /// `v` into `h`, whatever it points to with it.

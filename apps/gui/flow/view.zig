@@ -1,4 +1,5 @@
 const std = @import("std");
+const signals = @import("../signals.zig");
 const table_view = @import("table.zig");
 const title_bar = @import("../title_bar.zig");
 const dvui = @import("dvui");
@@ -779,11 +780,13 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
             n_tags += 1;
         }
         if (t.len > 0) line_start = t[t.len - 1] == '\n';
+        // Lit where it just changed (`signals`).
+        const wash: ?dvui.ColorOrGradient = if (sp.from < galley_pos.items.len and galley_pos.items[sp.from].index < items.len) (if (signals.wash(items[galley_pos.items[sp.from].index].id)) |w| .{ .color = w } else null) else null;
         switch (sp.kind) {
             .text => if (sp.syntax) {
                 var f = font;
                 if (sp.level > 0) f = f.withSize(font.size * headingScale(sp.level));
-                tl.addText(t, .{ .font = f, .color_text = .{ .color = ink.opacity(0.42) } });
+                tl.addText(t, .{ .font = f, .color_text = .{ .color = ink.opacity(0.42) }, .color_fill = wash });
             } else {
                 var f = font;
                 if (sp.level > 0) f = f.withSize(font.size * headingScale(sp.level)).withWeight(.bold);
@@ -792,7 +795,7 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
                 if (sp.marks.underline) f = f.withUnderline(.{ .thick = 0.07 });
                 if (sp.marks.strike) f = f.withStrike(.{ .thick = 0.07 });
                 if (sp.marks.script == .none) {
-                    tl.addText(t, .{ .font = f });
+                    tl.addText(t, .{ .font = f, .color_fill = wash });
                 } else galleyScript(tl, t, f, sp.marks.script == .sup, ink);
             },
             .math => {
@@ -816,6 +819,7 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
                 const at = tl.screenRectScale(.{ .x = tl.insert_pt.x - w, .y = base, .w = w, .h = 1 });
                 const gs = mr.gs * at.s;
                 const fr: canvas_paint.PxFrame = .{ .ox = at.r.x - mr.r.design.x0 * gs, .oy = at.r.y, .s = gs };
+                if (wash) |tint| (dvui.Rect.Physical{ .x = at.r.x, .y = at.r.y - @as(f32, @floatCast(mr.r.design.y1 * gs)), .w = at.r.w, .h = @floatCast(mr.r.design.height() * gs) }).fill(.{}, .{ .color = tint });
                 const from_atlas = canvas_paint.drawRenderGlyphs(area, mr.r, fr, ink);
                 const flat = doc.state.flat.getWith(mr.r, app.faceTable(), from_atlas) catch &.{};
                 for (flat) |piece| {

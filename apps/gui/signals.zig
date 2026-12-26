@@ -29,6 +29,8 @@ const ObjectId = layout.model.ObjectId;
 var live: ?*layout.reactive.Reactive = null;
 var of: struct { generation: u64 = 0, revision: u64 = 0, laid: ?*const anyopaque = null, turn: u64 = 0 } = .{};
 
+var last_turn: u64 = 0;
+
 /// Whether the highlight is shown.
 pub var shown = false;
 var env_read = false;
@@ -50,16 +52,19 @@ fn take() !void {
     const gpa = doc.state.gpa;
     const anew = live == null or of.generation != doc.doc_generation;
     if (anew) {
+        // (Turns go on from one document to the next: none comes twice.)
+        const from = if (live) |r| r.turn else last_turn;
         forget();
         const r = try gpa.create(layout.reactive.Reactive);
         r.* = .init(gpa);
+        r.turn = from;
         live = r;
         of = .{ .generation = doc.doc_generation };
     }
     const r = live.?;
     const m = &doc.state.model;
-    const changed = anew or of.revision != m.revision;
-    if (changed) {
+    const other = anew or of.revision != m.revision;
+    if (other) {
         try r.sync(m);
         of.revision = m.revision;
     }
@@ -71,11 +76,25 @@ fn take() !void {
         of.laid = l;
         of.turn = l.turn;
     };
-    const heard = r.take();
     // A document opened is not a change to it, nor is its first layout.
-    if (!shown or anew or placed_first) return;
+    if (anew or placed_first) _ = r.take() else try hear();
+}
+
+/// What was signalled, lit.
+fn hear() !void {
+    const heard = live.?.take();
+    if (!shown) return;
     const now = dvui.frameTimeNS();
-    for (heard) |id| try lit.put(gpa, id, now);
+    for (heard) |id| try lit.put(doc.state.gpa, id, now);
+}
+
+/// The sketch editor is about to draw sketch `id` as `s`: a tool's trial, as
+/// it goes, is not in the document yet.
+pub fn sketch(id: ObjectId, s: *const layout.model.sketch_.Sketch) void {
+    if (!shown) return;
+    const r = live orelse return;
+    r.sketchShown(id, s) catch return;
+    hear() catch {};
 }
 
 /// Nothing is followed until the next `update`: at the end, and between
@@ -83,6 +102,7 @@ fn take() !void {
 pub fn forget() void {
     const gpa = doc.state.gpa;
     if (live) |r| {
+        last_turn = r.turn;
         r.deinit();
         gpa.destroy(r);
     }
@@ -135,10 +155,12 @@ pub fn draw(area: dvui.Rect.Physical) void {
         if (!inShown(parent)) continue;
         const o = app.parentOrigin(parent);
         for (p.tiles) |t| mark(area, t.pitch_box, o, light(t.id), true);
+        // Text by its pieces: a run's words before one typed stay unlit.
+        var pieces: layout.reactive.Pieces = .of(m, parent);
         for (p.labels) |l| {
             const run = l.run orelse continue;
             const items = m.flowItems(run.parent, run.region);
-            if (run.item < items.len) mark(area, l.box, o, light(items[run.item].id), true);
+            if (run.item < items.len) mark(area, l.box, o, light(pieces.next(items[run.item].id)), true);
         }
         const regions = m.regionsIn(parent);
         for (p.tracks) |t| if (t.parent.eql(parent) and t.member < regions.len) mark(area, t.box, o, light(regions[t.member].id), false);
@@ -176,4 +198,35 @@ fn mark(area: dvui.Rect.Physical, b: geom.Box, o: geom.Point, strength: f32, fil
     const c = canvas_colours.now.signal;
     if (filled) r.fill(.square, .{ .color = .{ .color = c.opacity(0.4 * strength) } });
     r.stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = c.opacity(strength) } });
+}
+
+// Results kept until what they were worked out from changes ------------------
+
+/// Now, for `changed`: kept with a result worked out from the document as it
+/// is.
+pub fn turn() u64 {
+    fresh();
+    return if (live) |r| r.turn else 0;
+}
+
+/// Whether `id`, anything in it or anything it is drawn from has changed
+/// since `since` (`turn`), or is gone: another part of the document changing
+/// says nothing here, where `Model.revision` goes up for all of it.
+pub fn changed(id: ObjectId, since: u64) bool {
+    fresh();
+    const r = live orelse return true;
+    const at = r.wholeOf(id);
+    return at == 0 or at > since;
+}
+
+/// The document taken in as it is this moment, if an action came since the
+/// frame's `update`.
+fn fresh() void {
+    if (live == null or of.generation != doc.doc_generation or of.revision != doc.state.model.revision) update();
+}
+
+/// The highlight's colour for `id` over a fill: null when it is not lit.
+pub fn wash(id: ObjectId) ?dvui.Color {
+    const l = if (shown) light(id) else 0;
+    return if (l > 0) canvas_colours.now.signal.opacity(0.4 * l) else null;
 }

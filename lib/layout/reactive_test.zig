@@ -138,3 +138,27 @@ test "reactive: what goes, comes back or is taken in anew" {
     try r.sync(m);
     try testing.expect(has(r.take(), gone));
 }
+
+test "reactive: of a run typed into, the words before stay unlit" {
+    var st: Story = try .init();
+    defer st.deinit();
+    const m = &st.m;
+    const s = try setter();
+    defer s.letGo();
+    var r: Reactive = .init(testing.allocator);
+    defer r.deinit();
+    try st.h.do(m, .setRunContent, .{ Story.p, 0, 0, "HOD ADD HOD ADD " });
+    try r.sync(m);
+    const first = try lay(s, m);
+    defer first.deinit();
+    try r.laid(first.drawn);
+    _ = r.take();
+    try st.h.do(m, .setRunContent, .{ Story.p, 0, 0, "HOD ADD HOO ADD " });
+    const then = try lay(s, m);
+    defer then.deinit();
+    try r.laid(then.drawn);
+    const got = r.take();
+    const panel = m.panels.items[0].id;
+    try testing.expect(!has(got, reactive.pieceId(st.run(0), panel, 0)) and !has(got, reactive.pieceId(st.run(0), panel, 1)));
+    try testing.expect(has(got, reactive.pieceId(st.run(0), panel, 2)));
+}

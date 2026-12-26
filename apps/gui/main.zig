@@ -1998,6 +1998,7 @@ fn deinit(_: *dvui.Window) void {
     // Background work ends first: it is told to stop, and waited for.
     laying.deinit();
     signals.forget();
+    forgetInkAreas();
     sketch_run.deinit();
     canvas_run.deinit();
     manufacture_view.deinitJobs();
@@ -9179,7 +9180,13 @@ pub fn checksCurrent() bool {
 }
 
 pub fn checksStale() bool {
-    return checksCurrent() and doc.checks_rev != doc.state.model.revision;
+    if (!checksCurrent()) return false;
+    // (Another panel's change, or one of what is not made, leaves them.)
+    for (doc.checks) |c| {
+        const panels = doc.state.model.panels.items;
+        if (c.panel >= panels.len or signals.changed(panels[c.panel].id, doc.checks_rev)) return true;
+    }
+    return false;
 }
 
 /// Drops the results (another document, or shutdown).
@@ -9251,7 +9258,7 @@ pub fn runChecks(only: ?usize) void {
         list.append(a, .{ .panel = pi, .report = report, .areas = areas }) catch return;
     }
     doc.checks = list.items;
-    doc.checks_rev = doc.state.model.revision;
+    doc.checks_rev = signals.turn();
     doc.checks_gen = doc.doc_generation;
     doc.checks_ms = @as(f64, @floatFromInt(t0.durationTo(std.Io.Clock.awake.now(dvui.io)).nanoseconds)) / 1e6;
     if (doc.checks.len == 0) {
@@ -12710,24 +12717,40 @@ fn shapeParamLabel(name: []const u8) ?[]const u8 {
     return null;
 }
 
-/// Shaped panels' ink areas, made once a revision of the model (offsetting
-/// an outline is not free): by panel index.
-var ink_cache: std.AutoHashMapUnmanaged(usize, geom.Region) = .empty;
-var ink_cache_rev: u64 = std.math.maxInt(u64);
+/// Shaped panels' ink areas, each kept until its panel changes (offsetting
+/// an outline is not free).
+const InkArea = struct { arena: std.heap.ArenaAllocator, region: geom.Region, turn: u64 };
+var ink_cache: std.AutoHashMapUnmanaged(layout.model.ObjectId, InkArea) = .empty;
 var ink_cache_gen: @TypeOf(doc.doc_generation) = 0;
-var ink_cache_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
 
 pub fn inkRegionCached(pi: usize) ?geom.Region {
-    if (ink_cache_rev != doc.state.model.revision or ink_cache_gen != doc.doc_generation) {
-        ink_cache.clearRetainingCapacity();
-        _ = ink_cache_arena.reset(.retain_capacity);
-        ink_cache_rev = doc.state.model.revision;
+    if (ink_cache_gen != doc.doc_generation) {
+        forgetInkAreas();
         ink_cache_gen = doc.doc_generation;
     }
-    if (ink_cache.get(pi)) |o| return o;
-    const o = doc.state.model.inkRegion(ink_cache_arena.allocator(), pi, 0.05) catch return null;
-    ink_cache.put(doc.state.gpa, pi, o) catch {};
-    return o;
+    const id = doc.state.model.panels.items[pi].id;
+    const turn = signals.turn();
+    if (ink_cache.getPtr(id)) |x| {
+        if (!signals.changed(id, x.turn)) return x.region;
+        x.arena.deinit();
+        _ = ink_cache.remove(id);
+    }
+    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
+    const region = doc.state.model.inkRegion(arena.allocator(), pi, 0.05) catch null orelse {
+        arena.deinit();
+        return null;
+    };
+    ink_cache.put(doc.state.gpa, id, .{ .arena = arena, .region = region, .turn = turn }) catch {
+        arena.deinit();
+        return null;
+    };
+    return region;
+}
+
+fn forgetInkAreas() void {
+    var it = ink_cache.valueIterator();
+    while (it.next()) |x| x.arena.deinit();
+    ink_cache.clearAndFree(doc.state.gpa);
 }
 
 /// How many panels there are: shapes promoted (a shape not promoted is a
