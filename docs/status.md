@@ -1844,4 +1844,6 @@ Mnemopyx, 2026-12-26: "Sheet row 1 isn't special. Make it share code with other 
 
 Mnemopyx, 2026-12-26: "I would rather make users wait for undo to replay than make copies of the document." `History.copies` is gone; undo replays from the checkpoint. After 10, 100, 500 and 2000 steps (ReleaseFast): pc-keyboard 5, 25, 116, 462 ms; hp15c 3, 9, 40, 160 ms; hex tiles 3 to 6 ms; Eurorack 7 to 22 ms. It is on the event thread, past a frame in long sessions; a copy-on-write object system is being designed to answer that.
 
-Mended: the deck sample stopped Graven (a picture's 128-bit ID cut to 32 bits in `place.zig` and the sketch editor). Known: `placePanel`, `addPrototype` and `setPrototype` cannot be called from extensions since sketches carry a stop hook (`extapi` tests).
+Mended: the deck sample stopped Graven (a picture's 128-bit ID cut to 32 bits in `place.zig` and the sketch editor). Also mended (zparades f0b57b0): `placePanel`, `addPrototype` and `setPrototype` can be called from extensions again; sketches' stop hook, since 2026-12-23, had put them out of reach.
+
+gom4z 06062be notes raw pointers and functions `unsaved` without a tag (Mnemopyx, 2026-12-26); Graven moves to it at the next stable point.
