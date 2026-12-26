@@ -114,6 +114,7 @@ Screen points for clicks are device pixels (twice the layout's). Under Xvfb ther
 | `GRAVEN_CANVAS_THEME=black_light_table` (or `light_table`) | the canvas theme for the run (Settings › Appearance) |
 | `GRAVEN_DISPLAY=gamma,white` | display correction for the run (e.g. `1.5,0.85`) |
 | `GRAVEN_ICC=system`, `none` or a file | the screen's colour profile for the run (`icc.zig`); under Xvfb, start it with `-noreset` and set `_ICC_PROFILE` on the root window to test the system's |
+| `GRAVEN_SIGNALS=1` | Tools › Highlight changes on (developer mode; `apps/gui/signals.zig`): each object on the canvas lit when a change signals it, fading over a second. What changes unlit has gone round the reactive model |
 | `GRAVEN_KEY_LOG=1` | each action a key asks for printed, with the active modes |
 | `GRAVEN_DRAWN_SPARK=1` | a point standing in for the pointer is drawn on the canvas (25 frames a second), not made the animated cursor |
 | `GRAVEN_SKETCH_EDIT=1` | with `GRAVEN_SAMPLE=sketch-panel`: its sketch opened in the editor, in its own space (tag visibility, Ink only: W) |

@@ -1890,3 +1890,11 @@ In the order Mnemopyx agreed on 2026-12-26 ("Agree with all three items and proc
 - `ao.zig`'s own test did not compile since item 5.
 
 **Files are read and written off the event thread** (2026-12-26; Mnemopyx: "The goal is to get more functionality onto our common frameworks."). Every import and export, and opening a document, goes through `apps/gui/files.zig`, two lanes of `lib/jobs`; before, about twenty places read or wrote on the event thread, and a big file stopped the window. [jobs.md](jobs.md), "Files read, imported and exported", has the pattern, what is still to drain and what is left. `lib/jobs/files_test.zig` refuses new ones made any other way.
+## The model on React (from 2026-12-26)
+
+Mnemopyx, 2026-12-26: "Most model content must become reactive to be able to propagate data to dependencies and signal UI update", then "I'm not saying to move to retained mode at this time. Just implement react." The interface still draws everything each frame.
+
+1. **Every object with an ID is a part** (`lib/layout/reactive.zig`), kept beside the open document, never saved or undone. `Reactive.sync` compares the document with what was last taken in, so an action, an undo and a tool's preview are heard alike, and nothing can change a document unheard. Two steps carry a change on: `stamp` (it, or something it is drawn from, changed) and `whole` (or anything in it did). `Laid.drawn` adds what a layout moved. Release build, only when something changed: about 0.5 ms for the examples, 1 ms for 1,500 runs, 4 ms for 5,000; 2 to 14 ms once, on opening.
+2. **The highlight** (`apps/gui/signals.zig`; Tools › Highlight changes, developer mode, or `GRAVEN_SIGNALS=1`): what was signalled is lit on the canvas and fades over a second from its last signal, by the clock.
+
+Not yet: sheet cells, flow text in its galley, and a sketch's elements lit one by one; views' kept results renewed by signals (they still go by `Model.revision`); filters between scopes.

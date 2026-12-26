@@ -182,6 +182,8 @@ pub const action_defs = [_]A{
     .{ .name = "settings.open-another" },
     // The object inspector (a developer tool: shown in developer mode).
     .{ .name = "tools.inspector" },
+    // What each change signals, lit on the canvas (signals.zig).
+    .{ .name = "tools.highlight-changes" },
     // Wasm widgets (prototype; developer mode only): a sample module's window.
     .{ .name = "tools.wasm-widgets" },
     // The Guide pane (plan 11): open or put away.

@@ -45,6 +45,7 @@ pub const unfinished = [_]Entry{
     .{ .prefix = "wire.divide-path", .what = "Path divisions" },
     // Developer tools: never for testers, whatever is finished.
     .{ .prefix = "tools.inspector", .what = "Developer tool: object inspector" },
+    .{ .prefix = "tools.highlight-changes", .what = "Developer tool: what each change signals" },
     // Blade-cutter processes (stage 3 after the first release).
     .{ .prefix = "process.blade", .what = "Blade-cutter processes" },
 };

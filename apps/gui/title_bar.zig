@@ -4,6 +4,7 @@ const dvui = @import("dvui");
 const desktop = @import("desktop.zig");
 const fontwin = @import("fontwin.zig");
 const inspector = @import("inspector.zig");
+const signals = @import("signals.zig");
 const menus = @import("menus.zig");
 const maturity = @import("maturity.zig");
 const canvas_theme = @import("canvas/theme.zig");
@@ -466,6 +467,7 @@ fn menu() ?dvui.App.Result {
         // Developer tools, below it: shown in developer mode only.
         if (maturity.on) _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 2 });
         if (menuAction("menu.tools.inspector", inspector.open, "global", kact("tools.inspector"), 0, false)) m.close();
+        if (menuAction("menu.tools.highlight-changes", signals.shown, "global", kact("tools.highlight-changes"), 0, false)) m.close();
         if (menuAction("menu.tools.wasm-widgets", app.extensionOpen(), "global", kact("tools.wasm-widgets"), 0, false)) m.close();
     }
     // Help: the guides (plan 11).

@@ -61,6 +61,7 @@ pub const impose = @import("impose.zig");
 pub const bed = @import("bed.zig");
 pub const ground = @import("ground.zig");
 pub const laid = @import("laid.zig");
+pub const reactive = @import("reactive.zig");
 pub const legend = @import("legend.zig");
 pub const render = @import("render.zig");
 pub const Render = render.Render;
@@ -83,5 +84,6 @@ test {
     _ = formulas_test;
     _ = @import("sketch_exprs.zig");
     _ = @import("glyph_fill_test.zig");
+    _ = @import("reactive_test.zig");
     @import("std").testing.refAllDecls(@This());
 }
