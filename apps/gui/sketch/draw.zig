@@ -1,4 +1,5 @@
 const std = @import("std");
+const signals = @import("../signals.zig");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
@@ -349,6 +350,7 @@ pub fn drawSketchMode(area: dvui.Rect.Physical) void {
     if (sketch_run.holding()) if (sketch_run.shown()) |m| {
         it.sketch = m.sketch;
     };
+    signals.sketch(it.item.id, it.sketch);
     const px = dvui.windowNaturalScale();
     area.fill(.square, .{ .color = .{ .color = colours.now.page.opacity(0.72) } });
     // The ink alone (Ink only), at full strength: as it will be output.
@@ -438,6 +440,8 @@ fn drawGeometryLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an: ?
             colour = colours.now.selected;
             skDrawGeometry(area, it, g, colour.opacity(0.25), 8 * px, false);
         }
+        const lit = signals.light(layout.reactive.curveId(it.item.id, gi));
+        if (lit > 0) skDrawGeometry(area, it, g, colours.now.signal.opacity(0.5 * lit), 9 * px, false);
         skDrawGeometry(area, it, g, colour, if (g.construction) px else 2 * px, g.construction);
         if (!it.shows(.points)) continue;
         // A Bézier curve's handles: construction lines from its ends to
@@ -473,6 +477,10 @@ fn drawConstraintLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an:
         if (sketch_annotate.skConstraintTucked(s, @intCast(ci))) continue;
         const anchor = sketch_annotate.skAnchor(s, c) orelse continue;
         const q = sketch_session.skPx(area, it, anchor);
+        if (signals.shown) {
+            const lit = signals.light(layout.reactive.constraintId(it.item.id, c));
+            if (lit > 0) skDot(q, 9 * px, colours.now.signal.opacity(0.5 * lit));
+        }
         var colour = if (c.isDimension()) colours.now.dimension else colours.now.constraint;
         if (an) |x| {
             for (x.conflicting) |k| if (k == ci) {

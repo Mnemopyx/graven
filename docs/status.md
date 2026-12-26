@@ -1896,4 +1896,6 @@ Mnemopyx, 2026-12-26: "Most model content must become reactive to be able to pro
 1. **Every object with an ID is a part** (`lib/layout/reactive.zig`), kept beside the open document, never saved or undone. `Reactive.sync` compares the document with what was last taken in, so an action, an undo and a tool's preview are heard alike, and nothing can change a document unheard. Two steps carry a change on: `stamp` (it, or something it is drawn from, changed) and `whole` (or anything in it did). `Laid.drawn` adds what a layout moved. Release build, only when something changed: about 0.5 ms for the examples, 1 ms for 1,500 runs, 4 ms for 5,000; 2 to 14 ms once, on opening.
 2. **The highlight** (`apps/gui/signals.zig`; Tools › Highlight changes, developer mode, or `GRAVEN_SIGNALS=1`): what was signalled is lit on the canvas and fades over a second from its last signal, by the clock.
 
-Not yet: sheet cells, flow text in its galley, and a sketch's elements lit one by one; views' kept results renewed by signals (they still go by `Model.revision`); filters between scopes.
+3. **Elements by themselves:** a sheet's cell, a sketch's curve or constraint (also as a tool's trial shows them) and a run's piece on a line are signalled as parts are (`cellId`, `curveId`, `constraintId`, `pieceId`), found when their owner changed. A flow's galley lights the run typed in.
+
+Not yet: filters between scopes; 3D views and plans are not lit.

@@ -53,6 +53,8 @@ pub const Use = enum {
     /// What a tool would make; what it would take away, and where it cuts.
     preview,
     removed,
+    /// What just changed (`signals.zig`).
+    signal,
     /// A tool's clicks, its guides and where it snaps.
     assist,
     /// What "As you draw" reflects across or turns about.
