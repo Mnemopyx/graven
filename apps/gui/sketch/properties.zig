@@ -455,13 +455,14 @@ pub fn skPathProperties(it: sketch_session.SkPlace) void {
     app.keyButton(@src(), "hold-length", 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
 }
 
-/// The sketch being edited: its readout and its constraints.
+/// The sketch being edited as it is shown, a tool's trial with it: its
+/// readout and its constraints.
 pub fn sketchModeProperties() void {
     const saved_group = app.pushGroup("sketch-mode");
     defer app.popGroup(saved_group);
-    const it = sketch_session.skItem() orelse return;
+    const it = sketch_session.skShown() orelse return;
     app.propText("Sketch", "{s}", .{it.name}, 1);
-    if (sketch_session.skAnalysis()) |x| {
+    if (sketch_session.skShownAnalysis()) |x| {
         if (x.fully_constrained) app.propText("State", "{s}", .{"fully constrained"}, 2) else app.propText("Freedom", "{d} left", .{x.dof}, 2);
         if (x.conflicting.len > 0) app.propText("Conflicts", "{d}", .{x.conflicting.len}, 3);
         if (x.redundant.len > 0) app.propText("Redundant", "{d}", .{x.redundant.len}, 4);
@@ -552,7 +553,7 @@ fn skConstraintList(it: sketch_session.SkPlace) void {
     // A highlight lasts while the selection it was made for does.
     if (doc.sk_flash != null and sk_flash_sel != selHash()) doc.sk_flash = null;
     if (np == 0) app.heading("{s}", .{"Constraints"}, 8200) else app.heading("Constraints of the selection", .{}, 8200);
-    const an = sketch_session.skAnalysis();
+    const an = sketch_session.skShownAnalysis();
     var shown: usize = 0;
     for (s.constraints.items, 0..) |c, ci| {
         if (np > 0) {

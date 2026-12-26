@@ -1,5 +1,6 @@
 const std = @import("std");
 const dvui = @import("dvui");
+const redraw = @import("../redraw.zig");
 const layout = @import("graven_layout");
 const geom = layout.geom;
 const ObjectId = layout.model.ObjectId;
@@ -50,7 +51,7 @@ pub fn projEvent(e: *dvui.Event, wd: *dvui.WidgetData, area: dvui.Rect.Physical,
     switch (me.action) {
         .position, .motion => if (!dvui.captured(wd.id)) {
             proj_hit = projPick(si, area, cam, me.p);
-            dvui.refresh(null, @src(), null);
+            redraw.ask();
         },
         .press => if (me.button == .left and dvui.eventMatchSimple(e, wd)) {
             proj_drag = me.p;

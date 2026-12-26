@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const redraw = @import("../redraw.zig");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
 const glyphic = @import("graven_glyphic");
@@ -234,7 +235,7 @@ pub fn warpPointerToPx(q: dvui.Point.Physical) bool {
 /// square clipped to the canvas, with what the mode draws over it.
 pub fn drawLoupe(area: dvui.Rect.Physical) void {
     // While Z is held short of a hold, ask for the frame that shows it.
-    if (canvas_navigate.zoom_hold) |zh| if (!zh.used and !zh.out and dvui.frameTimeNS() - zh.since < loupe_hold_ns) dvui.refresh(null, @src(), null);
+    if (canvas_navigate.zoom_hold) |zh| if (!zh.used and !zh.out and dvui.frameTimeNS() - zh.since < loupe_hold_ns) redraw.ask();
     if (!loupeShown()) return;
     // Centred on its anchor; the reticle where the hand really is.
     const p = loupe_anchor orelse return;

@@ -26,6 +26,7 @@
 
 const std = @import("std");
 const dvui = @import("dvui");
+const redraw = @import("redraw.zig");
 const display = @import("display.zig");
 const chrome = @import("chrome.zig");
 const iconfile = @import("iconfile.zig");
@@ -579,11 +580,11 @@ pub fn hotEdges(panes: []const *Pane, timer_id: dvui.Id) void {
             .activate => {
                 activate(panes, p);
                 p.hot.by_hover = true;
-                dvui.refresh(null, @src(), timer_id);
+                redraw.ask();
             },
             .deactivate => {
                 deactivate(p);
-                dvui.refresh(null, @src(), timer_id);
+                redraw.ask();
             },
         }
         if (dwell.wait(p.hot, now, on_delay)) |w| soonest = if (soonest) |s| @min(s, w) else w;
@@ -605,7 +606,7 @@ test {
 /// an idle window draws no frames, so the first frame of a slide can come
 /// long after the one before it, and a step by that time would finish the
 /// slide at once (the pane appearing or vanishing with no slide).
-pub fn slide(panes: []const *Pane, timer_id: dvui.Id) void {
+pub fn slide(panes: []const *Pane) void {
     const now = dvui.frameTimeNS();
     var moving = false;
     for (panes) |p| {
@@ -629,5 +630,5 @@ pub fn slide(panes: []const *Pane, timer_id: dvui.Id) void {
         p.reveal = p.slide_from + (target - p.slide_from) * done;
         moving = true;
     }
-    if (moving) dvui.refresh(null, @src(), timer_id);
+    if (moving) redraw.ask();
 }

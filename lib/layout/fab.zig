@@ -444,6 +444,15 @@ pub fn bodyColour(stack: []const Slab) ?[]const u8 {
     return best;
 }
 
+/// `stack` with only colour `name` in it.
+pub fn ofColour(a: Allocator, stack: []const Slab, name: []const u8) Allocator.Error![]const Slab {
+    var out: std.ArrayList(Slab) = .empty;
+    for (stack) |sl| for (sl.regions) |*r| if (std.mem.eql(u8, r.colour.name, name)) {
+        try out.append(a, .{ .z0 = sl.z0, .z1 = sl.z1, .regions = r[0..1] });
+    };
+    return out.items;
+}
+
 /// `fab`'s rounded edges, each at its face's height.
 pub fn rounds(a: Allocator, fab: model.Fab) Allocator.Error![]const Round {
     const out = try a.alloc(Round, fab.edges.len);

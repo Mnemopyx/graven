@@ -1,5 +1,6 @@
 const std = @import("std");
 const dvui = @import("dvui");
+const redraw = @import("redraw.zig");
 const layout = @import("graven_layout");
 const inspector = @import("inspector.zig");
 const treerow = @import("treerow.zig");
@@ -145,7 +146,7 @@ pub fn treeContent() void {
     extensionsTree();
     rowMenu();
     // What holds a match, for the next frame; drawn again when it differs.
-    if (tree_filter_len > 0 and !sameKeys(&tree_filter_seen, &tree_filter_next)) dvui.refresh(null, @src(), null);
+    if (tree_filter_len > 0 and !sameKeys(&tree_filter_seen, &tree_filter_next)) redraw.ask();
     std.mem.swap(std.AutoHashMapUnmanaged(u64, void), &tree_filter_seen, &tree_filter_next);
     // Nothing to scroll to (the row is not drawn): nothing owed.
     tree_scroll_due = false;
@@ -206,7 +207,7 @@ fn treeFilterEntry() void {
         @memcpy(tree_filter_buf[0..n], t[0..n]);
         tree_filter_len = n;
         tree_filter_seen.clearRetainingCapacity();
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
     }
 }
 
@@ -734,7 +735,6 @@ fn treeNodeSalted(ctx: app.Context, text: []const u8, depth: usize, has_children
             dvui.focusSubwindow(dvui.subwindowCurrentId(), null);
             chooseInBrowser(ctx);
             menu_at = .{ .ctx = ctx, .p = me.p.toNatural() };
-            dvui.refresh(null, @src(), null);
         }
     }
     if (dvui.labelClick(@src(), "{s}", .{text}, .{}, .{
@@ -757,7 +757,7 @@ fn treeNodeSalted(ctx: app.Context, text: []const u8, depth: usize, has_children
                 .sheet => |sh| sheet_view.showSheetView(sh),
                 .sketch_def => |si| {
                     app.open_sketch_pending = si;
-                    dvui.refresh(null, @src(), null);
+                    redraw.ask();
                     return open;
                 },
                 .sketch => |v| {
@@ -766,7 +766,7 @@ fn treeNodeSalted(ctx: app.Context, text: []const u8, depth: usize, has_children
                 },
                 .flow => |fid| {
                     flow_view.view.open_flow_pending = fid;
-                    dvui.refresh(null, @src(), null);
+                    redraw.ask();
                     return open;
                 },
                 else => {},
@@ -822,7 +822,7 @@ fn rowMenu() void {
     const at = menu_at orelse return;
     if (at.fresh) {
         menu_at.?.fresh = false;
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
         return;
     }
     const prev_root = dvui.MenuWidget.Root.set(.{ .ptr = &menu_at, .close = struct {
@@ -1034,7 +1034,7 @@ fn setFold(fkey: u64, open: bool, branch: bool) void {
         gop.value_ptr.branch_open = open;
         gop.value_ptr.branch_at = fold_clock;
     }
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 /// The fold keys of the Browser nodes the context lies inside (in the
@@ -1124,7 +1124,7 @@ pub fn revealInBrowser() void {
     for (selPath(&buf)) |k| setFold(k, true, false);
     tree_scroll_due = true;
     if (!app.tree_pane.drawn()) app.applyTab(&app.tree_pane, .toggle);
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 /// `browser.collapse`: every branch of the current part closed, its
@@ -1196,7 +1196,7 @@ fn browserAction(inv: keymap.Invocation) bool {
     const rows = tree_rows.items;
     if (inv.action == kact("browser.leave")) {
         app.canvas_focus_next = true;
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
         return true;
     }
     if (inv.action == kact("browser.collapse")) {
@@ -1243,6 +1243,6 @@ fn browserAction(inv: keymap.Invocation) bool {
         chooseInBrowser(rows[t].ctx);
         tree_scroll_due = true;
     }
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
     return true;
 }

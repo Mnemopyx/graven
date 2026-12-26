@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const redraw = @import("../redraw.zig");
 const layout = @import("graven_layout");
 const refId = layout.model.refId;
 const icons = @import("../icons.zig");
@@ -85,7 +86,7 @@ fn addFabLayer(pi: usize, add: layout.model.FabLayer, key: []const u8) bool {
 fn showDepth() void {
     if (app.activeKind() != .canvas or app.vl.views[app.vl.active].solid) return;
     _ = otherViewport(false);
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 /// 3: the active view's other viewport onto what it shows (a canvas's
@@ -334,10 +335,7 @@ fn faceSketchMade(pi: usize, face: layout.model.FabFace) ?usize {
             curves.append(ar, closed) catch {};
         };
     }
-    var buf: [32]u8 = undefined;
-    const name = m.freshName(&buf, .sketches, "Sketch");
-    const idx = app.act(.addSketchSpace, .{name}) catch return null;
-    m.sketches.items[idx].default_name = true;
+    const idx = app.act(.newSketch, .{}) catch return null;
     _ = app.act(.setSketchSupport, .{ idx, layout.model.SketchSupport{ .panel = layout.space_list.refTo(layout.model.Panel, m.panels.items[pi]), .face = face } }) catch {};
     if (curves.items.len > 0) _ = app.act(.editSketch, .{ idx, layout.model.SketchEdit{ .external = .{ .curves = curves.items, .construction = true } } }) catch {};
     return idx;

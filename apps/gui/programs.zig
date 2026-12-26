@@ -13,6 +13,7 @@
 
 const std = @import("std");
 const dvui = @import("dvui");
+const redraw = @import("redraw.zig");
 const layout = @import("graven_layout");
 const platform = @import("graven_platform");
 const app = @import("main.zig");
@@ -77,7 +78,7 @@ const Entry = struct {
         };
         e.read.ms = @as(f64, @floatFromInt(platform.monotonicNs() - t0)) / 1e6;
         e.done.store(true, .release);
-        dvui.refresh(null, @src(), null);
+        app.wakeGui();
     }
 };
 
@@ -530,7 +531,7 @@ fn advance(v: u8, r: *const Read) void {
         play.playing = false;
     }
     play.t = t;
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 fn clock(buf: []u8, secs: f64) []const u8 {

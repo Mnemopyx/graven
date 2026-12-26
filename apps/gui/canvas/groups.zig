@@ -215,14 +215,10 @@ pub fn transferSelection(dest: ?usize, copy: bool) void {
     const items = doc.selection.items;
     if (items.len == 0) return;
     const target = dest orelse blk: {
-        var nb: [32]u8 = undefined;
-        const name = doc.state.model.nextFrameName(&nb, "Frame");
         const e = selectionExtents();
         const margin = 10.0;
         const edge: ?geom.Box = if (e.isEmpty()) null else .{ .x0 = e.x0 - margin, .y0 = e.y0 - margin, .x1 = e.x1 + margin, .y1 = e.y1 + margin };
-        const f = app.act(.addFrame, .{ name, edge }) catch return;
-        doc.state.model.spaces.items[f].default_name = true;
-        break :blk f;
+        break :blk app.act(.newFrame, .{edge}) catch return;
     };
     const constraints_before = doc.state.model.constraints.items.len;
     var group_size: usize = 0;

@@ -227,7 +227,6 @@ fn canvas(active: bool, view: u8) void {
         if (e.evt == .mouse and e.evt.mouse.action == .press) {
             e.handle(@src(), box.data());
             app.view_to_activate = view;
-            dvui.refresh(null, @src(), box.data().id);
         }
     }
     if (flow_view.galleyShown()) {

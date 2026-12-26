@@ -3627,8 +3627,8 @@ pub const Fab = struct {
     layers: []const FabLayer = &.{},
     /// Edges rounded or bevelled once its layers are made (Part Design's
     /// fillet and chamfer, 2026-12-07): every edge round a face of its
-    /// solid. OCCT makes them (the 3D views, STEP, glTF, OBJ); the 2D
-    /// slabs a plan makes (3MF, its checks) do not hold them yet.
+    /// solid. OCCT makes them (the 3D views, STEP, 3MF, glTF, OBJ); the 2D
+    /// slabs a plan's checks read do not hold them.
     edges: []const FabEdges = &.{},
     /// The process profile it is made with (one of `Model.processes`),
     /// which the manufacture stage checks the design against; none until
@@ -5882,7 +5882,16 @@ pub const Model = struct {
         return sid;
     }
 
+    /// As `addFrame`, under a name of Graven's choosing (Frame 2).
+    pub fn newFrame(m: *Model, edge: ?geom.Box) Error!usize {
+        var buf: [32]u8 = undefined;
+        const i = try m.addFrame(m.nextFrameName(&buf, "Frame"), edge);
+        m.spaces.items[i].default_name = true;
+        return i;
+    }
+
     /// Marks a frame's name as the app's choice (Frame 2), not the user's.
+    /// (Older logs hold it; `newFrame` does both.)
     pub fn markFrameNameDefault(m: *Model, space: usize) Error!void {
         if (space >= m.spaces.items.len) return error.NoSuchItem;
         m.spaces.items[space].default_name = true;
@@ -7286,6 +7295,14 @@ pub const Model = struct {
         try m.nameItem(m.sketches.items[m.sketches.items.len - 1], name);
         _ = try m.homeSpace(m.sketches.items.len - 1);
         return m.sketches.items.len - 1;
+    }
+
+    /// As `addSketchSpace`, under a name of Graven's choosing (Sketch 2).
+    pub fn newSketch(m: *Model) Error!usize {
+        var buf: [32]u8 = undefined;
+        const i = try m.addSketchSpace(m.freshName(&buf, .sketches, "Sketch"));
+        m.sketches.items[i].default_name = true;
+        return i;
     }
 
     /// Sketch `index`'s own space, made (with its view) if it has none yet.
@@ -12978,10 +12995,20 @@ pub const Model = struct {
             .slot => "Slot",
             .hexagon => "Hexagon",
         };
+        return m.adoptShape(kind, kind, name);
+    }
+
+    /// A sketch called `name`, begun from ready-made shape `kind`: one of
+    /// its own, whatever others there are.
+    pub fn addSketchFrom(m: *Model, kind: ShapeSketch, name: []const u8) Error!usize {
+        return m.adoptShape(kind, null, name);
+    }
+
+    fn adoptShape(m: *Model, kind: ShapeSketch, as: ?ShapeSketch, name: []const u8) Error!usize {
         var sk = try sketch_.Sketch.init(m.a());
         try buildShape(m.a(), m.arena.child_allocator, &sk, kind);
         const id = m.newId();
-        _ = try m.adopt("sketches", .{ .id = id, .sketch = sk, .shape = kind });
+        _ = try m.adopt("sketches", .{ .id = id, .sketch = sk, .shape = as });
         try m.nameItem(m.sketches.items[m.sketches.items.len - 1], name);
         m.revision += 1;
         return m.sketches.items.len - 1;

@@ -1,6 +1,7 @@
 const std = @import("std");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const redraw = @import("../redraw.zig");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
 const marks = layout.sketch_marks;
@@ -90,7 +91,6 @@ pub fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physica
         // Values typed beside the pointer come before the sketch's keys.
         if (sketch_place.skTypingKey(e.evt.key)) {
             e.handle(@src(), box.data());
-            dvui.refresh(null, @src(), box.data().id);
             return;
         }
         return onKey(e, box, area, it);
@@ -106,7 +106,7 @@ pub fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physica
             e.handle(@src(), box.data());
             dvui.focusWidget(box.data().id, null, e.num);
         },
-        .position => onPosition(box, it, me, at_space, q),
+        .position => onPosition(it, me, at_space, q),
         .press => if (area.contains(me.p)) onPress(e, box, it, me, q),
         .motion => if (dvui.captured(box.data().id)) onMotion(e, box, me),
         .release => if (dvui.captured(box.data().id)) onRelease(e, box, it, me, q),
@@ -126,7 +126,6 @@ fn onSummaryKey(e: *dvui.Event, box: *dvui.BoxWidget) void {
         else => return,
     }
     e.handle(@src(), box.data());
-    dvui.refresh(null, @src(), box.data().id);
     return;
 }
 
@@ -188,7 +187,6 @@ fn onKey(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, it: SkI
     }
     if (used) {
         e.handle(@src(), box.data());
-        dvui.refresh(null, @src(), box.data().id);
     }
 }
 
@@ -217,14 +215,14 @@ fn skCancel(it: SkIt) void {
 }
 
 /// The pointer moved: what is under it found again, a lock let go far off.
-fn onPosition(box: *dvui.BoxWidget, it: SkIt, me: dvui.Event.Mouse, at_space: geom.Point, q: geom.Point) void {
+fn onPosition(it: SkIt, me: dvui.Event.Mouse, at_space: geom.Point, q: geom.Point) void {
     // A position event comes every frame: redrawn only when the
     // pointer has moved.
     const moved = me.p.x != sketch_pick.sk_last_px.x or me.p.y != sketch_pick.sk_last_px.y;
     sketch_pick.sk_last_px = me.p;
     if (me.mod.shift() != sk_shift) {
         sk_shift = me.mod.shift();
-        dvui.refresh(null, @src(), box.data().id);
+        redraw.ask();
     }
     doc.state.mouse = at_space;
     sketch_pick.sk_pointer = q;
@@ -237,7 +235,7 @@ fn onPosition(box: *dvui.BoxWidget, it: SkIt, me: dvui.Event.Mouse, at_space: ge
         if (dx * dx + dy * dy > 60 * 60 * dvui.windowNaturalScale() * dvui.windowNaturalScale()) doc.sk_lock = null;
     }
     dvui.cursorSet(.hidden);
-    if (moved) dvui.refresh(null, @src(), box.data().id);
+    if (moved) redraw.ask();
 }
 
 /// A press: a tool's click, a Transform drag, or what the press starts
@@ -291,7 +289,6 @@ fn onMotion(e: *dvui.Event, box: *dvui.BoxWidget, me: dvui.Event.Mouse) void {
         doc.state.view.cx -= d.x / doc.state.view.ppm;
         doc.state.view.cy += d.y / doc.state.view.ppm;
     }
-    dvui.refresh(null, @src(), box.data().id);
 }
 
 /// Let go: what was held (the kit's), or a pan.
@@ -307,7 +304,6 @@ fn onRelease(e: *dvui.Event, box: *dvui.BoxWidget, it: SkIt, me: dvui.Event.Mous
     doc.sk_lock = null;
     dvui.captureMouse(null, e.num);
     dvui.dragEnd(me.button);
-    dvui.refresh(null, @src(), box.data().id);
 }
 
 const SkIt = sketch_session.SkPlace;

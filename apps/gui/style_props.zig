@@ -1,6 +1,7 @@
 const std = @import("std");
 const title_bar = @import("title_bar.zig");
 const dvui = @import("dvui");
+const redraw = @import("redraw.zig");
 const layout = @import("graven_layout");
 const refId = layout.model.refId;
 const glyphic = @import("graven_glyphic");
@@ -1041,6 +1042,6 @@ fn colourPopup() void {
         colour_pop_for = null;
         @memset(&colour_pop_filter, 0);
         fm.close();
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
     }
 }

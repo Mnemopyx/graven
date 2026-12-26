@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const redraw = @import("../redraw.zig");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
 const glyphic = @import("graven_glyphic");
@@ -209,12 +210,12 @@ pub fn imagePrompt() void {
         }
         if (app.system_dialog_wait > 0) {
             app.system_dialog_wait -= 1;
-            dvui.refresh(null, @src(), null);
+            redraw.ask();
             return;
         }
         image_prompt_system = false;
         image_prompt = false;
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
         if (dvui.dialogNativeFileOpen(dvui.currentWindow().arena(), .{ .title = "Place a reference image", .filters = &layout.model.ImageFormat.patterns, .filter_description = "Images (" ++ layout.model.ImageFormat.names ++ ")" }) catch null) |path| placeImage(path);
         return;
     }
@@ -268,7 +269,7 @@ pub fn imagePrompt() void {
     }
     if (cancel) {
         image_prompt = false;
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
         return;
     }
     if (!go or path.len == 0) return;
@@ -318,7 +319,7 @@ pub fn loadLinkedImages(path: []const u8) void {
     }
     if (found.len > 0) {
         app.tell(std.fmt.bufPrint(&app.status_buf, "{d} linked image{s} could not be used: missing, or changed since linked. ", .{ found.len, if (found.len == 1) "" else "s" }) catch "Linked images could not be used. ");
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
     }
 }
 
@@ -360,7 +361,7 @@ pub fn imageProblemsPrompt() void {
     }
     if (done) {
         clearImageProblems();
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
     }
 }
 

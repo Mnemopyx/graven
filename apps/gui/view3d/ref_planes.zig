@@ -14,6 +14,7 @@
 //! moves it, flips it, projects a sketch from it or removes it.
 const std = @import("std");
 const dvui = @import("dvui");
+const redraw = @import("../redraw.zig");
 const layout = @import("graven_layout");
 const ObjectId = layout.model.ObjectId;
 const RefPlane = layout.model.RefPlane;
@@ -155,7 +156,7 @@ pub fn toolEvent(e: *dvui.Event, wd: *dvui.WidgetData, area: dvui.Rect.Physical,
         .position, .motion => if (!dvui.captured(wd.id)) {
             const s = faces.shownFor(si) orelse return false;
             tool_hit = faces.pick(s, area, cam, me.p, tool_filter);
-            dvui.refresh(null, @src(), null);
+            redraw.ask();
         },
         .press => if (me.button == .left and dvui.eventMatchSimple(e, wd)) {
             press_at = me.p;

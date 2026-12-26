@@ -221,6 +221,9 @@ pub fn writeStep(gpa: Allocator, a: Allocator, io: std.Io, body: layout.fab.Body
     return doc.saveStep(io, path, stop) catch |e| if (e == error.Canceled) error.Canceled else occtErr(e);
 }
 
+/// Rounds 3MF files' edges.
+pub const Rounding = fab.Rounding;
+
 /// The bridge's last error, for messages.
 pub fn lastError() []const u8 {
     return fab.lastError();

@@ -2,6 +2,7 @@ const std = @import("std");
 const table_view = @import("table.zig");
 const title_bar = @import("../title_bar.zig");
 const dvui = @import("dvui");
+const redraw = @import("../redraw.zig");
 const glyphic = @import("graven_glyphic");
 const layout = @import("graven_layout");
 const display = @import("../display.zig");
@@ -897,7 +898,7 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
             galley_sel.cursor = galley_set_byte;
             galley_sel.start = galley_set_byte;
             galley_sel.end = galley_set_byte;
-            dvui.refresh(null, @src(), null);
+            redraw.ask();
             return;
         }
         doc.table_cell = null;
@@ -926,7 +927,7 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
             doc.flow_anchor = .{ .index = o.index, .offset = o.offset };
         } else doc.flow_anchor = null;
         if (was == null) dvui.focusWidget(box.data().id, null, null);
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
     }
 }
 
@@ -989,7 +990,7 @@ pub fn openFlowSpace(id: layout.model.ObjectId) void {
         if (open_flow_tries < 10) {
             open_flow_tries += 1;
             open_flow_pending = id;
-            dvui.refresh(null, @src(), null);
+            redraw.ask();
             return;
         }
         open_flow_tries = 0;

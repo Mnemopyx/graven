@@ -81,6 +81,32 @@ const config =
 
 var threaded: std.Io.Threaded = undefined;
 
+/// That the document is what its log makes; where it first is not, printed
+/// (all of both in the scratch folder).
+fn sameAsLog() !void {
+    const a = std.heap.c_allocator;
+    const h = api.history();
+    var again = try h.replayed(a);
+    defer again.deinit();
+    // (How far objects reach, saved for Gravens that cannot draw them, is
+    // measured on the canvas: not a part of either.)
+    const hook = layout.Model.extent_hook;
+    layout.Model.extent_hook = null;
+    defer layout.Model.extent_hook = hook;
+    var texts: [2]std.Io.Writer.Allocating = .{ .init(a), .init(a) };
+    defer for (&texts) |*t| t.deinit();
+    for (&texts, [_]*const layout.Model{ api.model(), &again }) |*t, m| try layout.native.dumpModel(a, &t.writer, m);
+    const is = texts[0].written();
+    const logged = texts[1].written();
+    const at = std.mem.indexOfDiff(u8, is, logged) orelse return;
+    // Whole, to look at.
+    std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = scratch ++ "/document.txt", .data = is }) catch {};
+    std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = scratch ++ "/as-logged.txt", .data = logged }) catch {};
+    const from = at -| 200;
+    std.debug.print("the document: …{s}\nas logged: …{s}\n", .{ is[from..@min(is.len, at + 200)], logged[from..@min(logged.len, at + 200)] });
+    return error.NotAsLogged;
+}
+
 /// Graven started under the testing backend.
 pub const Run = struct {
     t: dvui.testing,
@@ -105,6 +131,10 @@ pub const Run = struct {
     }
 
     pub fn stop(r: *Run) void {
+        // Every change is an action: the log makes the document again.
+        // (An error logged fails the test.)
+        if (api.partOpen() and !api.trying()) sameAsLog() catch |err|
+            std.log.err("the document was changed by other than an action, which undo loses ({s})", .{@errorName(err)});
         if (gui.dvui_app.deinitFn) |f| f(r.t.window);
         r.t.deinit();
     }
@@ -3385,6 +3415,18 @@ test "sketch tools of the kit: escape goes as far as its setting says; a run is 
     try std.testing.expectEqual(none + 1, S.n());
     try std.testing.expectEqual(0, api.toolClicks());
     while (api.toolOn()) try r.key(.escape, .none);
+    // A line under way: what it leaves free is in Properties before it is
+    // in the document, and gone with it.
+    const free = api.sketchShown().?.free.?;
+    api.chooseTool("segment");
+    try r.clickAt(at(-30, -10));
+    _ = try dvui.currentWindow().addEventMouseMotion(.{ .pt = at(-10, -23) });
+    try r.frames(3);
+    try std.testing.expectEqual(none + 1, S.n());
+    try std.testing.expectEqual(free + 4, api.sketchShown().?.free.?);
+    while (api.toolOn()) try r.key(.escape, .none);
+    try r.frames(2);
+    try std.testing.expectEqual(free, api.sketchShown().?.free.?);
     // Its end taken hold of: escaped, then let go.
     const cw = dvui.currentWindow();
     const was = S.end();
@@ -3395,6 +3437,8 @@ test "sketch tools of the kit: escape goes as far as its setting says; a run is 
     _ = try cw.addEventMouseMotion(.{ .pt = at(60, 0) });
     try r.frames(2);
     try std.testing.expectEqual(was, S.end());
+    // (Properties reads the drag as it goes.)
+    try std.testing.expect((try api.sketchShown().?.sketch.point(.{ .geom = 3, .role = .end })).x > was[0] + 5);
     try r.key(.escape, .none);
     _ = try cw.addEventMouseButton(.left, .release);
     try r.frames(2);
@@ -4031,9 +4075,54 @@ test "files: what is being tried is let go before a file is asked for" {
         try r.frames(2);
         try std.testing.expectEqual(0, api.model().spaces.items[0].regions.items.len);
         // The prompt closed.
-        if (dvui.tagGet("dialog.export.cancel") != null) try r.click("dialog.export.cancel") else try r.key(.escape, .none);
+        if (dvui.tagGet("dialog.export.cancel") != null) try r.click("dialog.export.cancel") else try r.press("dialog.file.cancel");
         try r.frames(2);
     }
+}
+
+test "files: a part exported self-contained, and its chosen panel as 3MF with its edges rounded" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(3);
+    const pi = try api.act(.addShape, .{ 0, .none, .round_rect, .{ .x0 = 0, .y0 = 0, .x1 = 60, .y1 = 40 }, 0 });
+    try api.act(.setPanelPromoted, .{ pi, true });
+    var f = api.model().panels.items[pi].fab;
+    f.layers = &.{.{ .name = "Base", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = layout.model.measure.mm(3), .op = .{ .add = .{ .name = "black", .color = .hex("#202020") } } }};
+    f.edges = &.{.{ .name = "Round", .face = .{ .layer = 0, .top = true }, .size = 1 }};
+    try api.act(.setPanelFab, .{ pi, f });
+    try r.frames(2);
+    const a = std.testing.allocator;
+    const io = dvui.io;
+    const dir = "/tmp/graven-gui-test-files";
+    std.Io.Dir.cwd().deleteTree(io, dir) catch {};
+    defer std.Io.Dir.cwd().deleteTree(io, dir) catch {};
+    for ([_][2][]const u8{ .{ "file.export-part", dir ++ "/part.gnf" }, .{ "file.export-3mf", dir ++ "/panel.3mf" } }) |x| {
+        try r.select(api.model().nameOf(api.model().panels.items[pi]));
+        try r.run(x[0]);
+        try r.frames(2);
+        try dvui.testing.pressKey(.a, .lcontrol);
+        try r.frames(1);
+        try dvui.testing.writeText(x[1]);
+        try r.frames(1);
+        try r.press("dialog.file.export");
+        try r.plansWritten();
+    }
+    const part = try std.Io.Dir.cwd().readFileAlloc(io, dir ++ "/part.gnf", a, .limited(1 << 24));
+    defer a.free(part);
+    var opened = try layout.history.openFile(a, part);
+    defer {
+        opened.model.deinit();
+        opened.history.deinit();
+    }
+    try std.testing.expectEqual(1, opened.model.panels.items.len);
+    const solid = try std.Io.Dir.cwd().readFileAlloc(io, dir ++ "/panel.3mf", a, .limited(1 << 24));
+    defer a.free(solid);
+    var arena: std.heap.ArenaAllocator = .init(a);
+    defer arena.deinit();
+    // (A square plate has a few hundred at most: this one's arcs are rounded.)
+    try std.testing.expect((try layout.threemf.read.read3mf(arena.allocator(), solid)).tris.len > 40);
 }
 
 test "the Hole tool: each click on a panel a hole, those made in one go alike; one undo a hole" {

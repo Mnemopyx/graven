@@ -1,6 +1,7 @@
 const std = @import("std");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const redraw = @import("../redraw.zig");
 const docviews = @import("../views.zig");
 const occt3d = @import("graven_occt3d");
 const app = @import("../main.zig");
@@ -81,7 +82,7 @@ pub fn switchDepth(v: u8) void {
         to.squash = 0;
         cam_moves[v] = .{ .from = c, .to = to, .t0 = 0, .back = true };
     }
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 /// The switch's camera this frame (view `v`), the move ended when it is
@@ -101,7 +102,7 @@ pub fn stepCamMove(v: u8, cam: *Cam3d) void {
         a.target[2] + (b.target[2] - a.target[2]) * e,
     } };
     if (t < 1) {
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
         return;
     }
     const back = mv.back;
@@ -121,7 +122,7 @@ pub fn stepCamMove(v: u8, cam: *Cam3d) void {
         }
         app.vl.views[v].solid = false;
         cams[v] = .{};
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
     }
 }
 
@@ -409,7 +410,7 @@ pub const view_cube = struct {
             to.yaw = yp[0] + @round((cam.yaw - yp[0]) / tau) * tau;
             to.pitch = yp[1];
             cam_moves[v] = .{ .from = cam.*, .to = to };
-            dvui.refresh(null, @src(), null);
+            redraw.ask();
         }
         return true;
     }
@@ -477,7 +478,6 @@ pub fn orbitEvent(e: *dvui.Event, wd: *dvui.WidgetData, area: dvui.Rect.Physical
                 cam.pitch = std.math.clamp(cam.pitch - dy * turn, 0, std.math.pi);
             }
             mfg_drag = me.p;
-            dvui.refresh(null, @src(), null);
         },
         .wheel_y => |dy| if (dvui.eventMatchSimple(e, wd)) {
             e.handle(@src(), wd);
@@ -485,7 +485,7 @@ pub fn orbitEvent(e: *dvui.Event, wd: *dvui.WidgetData, area: dvui.Rect.Physical
             // worth on screen, finer zoomed in).
             if (me.mod.control() and cut_view.view_cuts[v].axis != null) {
                 cut_view.view_cuts[v].at += @as(f64, dy) / 120.0 * @max(0.05, 25 / cam.ppm);
-                dvui.refresh(null, @src(), null);
+                redraw.ask();
                 return;
             }
             // About the pointer: what is under it stays there.

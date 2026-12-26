@@ -519,9 +519,9 @@ pub fn loadBoardSample() void {
         const big = app.act(.addStyle, .{ "Board title", .{ .cap_height = 16 } }) catch return;
         app.starwardFace(big, "SemiBold");
         const pitch = 24.0;
-        const r = doc.state.model.addTracks(panel, .{ .name = "Title", .origin = .{ .x = 80, .y = 270 }, .style = big, .count = 1, .length = 340.0 / pitch, .pitch = pitch }) catch return;
-        doc.state.model.regionsIn(panel)[r].alignment = .centre;
-        doc.state.model.insertRun(panel, r, 0, .{ .style = doc.state.model.refFor(layout.model.TextStyle, big), .content = "STARWARD ESTATES" }) catch {};
+        const r = app.act(.addTracks, .{ panel, .{ .name = "Title", .origin = .{ .x = 80, .y = 270 }, .style = big, .count = 1, .length = 340.0 / pitch, .pitch = pitch } }) catch return;
+        _ = app.act(.setTrackFlow, .{ panel, r, layout.model.Align.centre, @as(f64, 0), @as(f64, 0) }) catch {};
+        app.act(.insertRun, .{ panel, r, 0, .{ .style = doc.state.model.refFor(layout.model.TextStyle, big), .content = "STARWARD ESTATES" } }) catch {};
     }
     // Folded in four (plan 8), 4 mm hinges; a plan printing it whole on
     // Letter, tiled, and making it a folding board.
@@ -886,7 +886,7 @@ pub fn loadSketchTextSample() void {
         const c = app.act(.addSketchText, .{ view, t.at, t.on, t.width }) catch return;
         const r = doc.state.model.regionsIn(c.parent)[c.region];
         const style = layout.model.refId(r.style);
-        _ = doc.state.model.insertText(c.parent, c.region, .{ .index = 0 }, t.text, style) catch return;
+        _ = app.act(.insertText, .{ c.parent, c.region, .{ .index = 0 }, t.text, style }) catch return;
         if (t.ink) app.act(.setTextInk, .{ r.id, true, layout.model.ObjectId.none }) catch return;
     }
     sketch_session.skAccept(index);
@@ -1386,9 +1386,7 @@ pub fn loadArraySample() void {
 /// corner of the triangles (1.2 mm webs between them), those at the edge
 /// clipped to the fill.
 pub fn loadGridFillSample() void {
-    const index = app.act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
-    doc.state.model.sketches.items[index].shape = null;
-    doc.state.model.nameItem(doc.state.model.sketches.items[index], "Mesh") catch {};
+    const index = app.act(.addSketchFrom, .{ layout.model.ShapeSketch.rectangle, @as([]const u8, "Mesh") }) catch return;
     _ = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "w", .expr = "80" } } }) catch {};
     _ = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "h", .expr = "50" } } }) catch {};
     {
@@ -1452,9 +1450,7 @@ pub fn loadGridFillSample() void {
 /// image fill style printed 1.5 mm past the cut; made a panel.
 pub fn loadHexTilesSample() void {
     const m = &doc.state.model;
-    const index = app.act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
-    m.sketches.items[index].shape = null;
-    m.nameItem(m.sketches.items[index], "Tile sheet") catch {};
+    const index = app.act(.addSketchFrom, .{ layout.model.ShapeSketch.rectangle, @as([]const u8, "Tile sheet") }) catch return;
     // Five rows of hexagons 66 mm apart (63 mm across their flats, 3 mm of
     // web between), 3 mm clear of the sheet's edge.
     _ = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "w", .expr = "336" } } }) catch {};
@@ -1549,9 +1545,7 @@ pub fn loadHexTilesSample() void {
 /// 2 mm plate with the holes cut and the ink printed.
 pub fn loadEurorackSample() void {
     const m = &doc.state.model;
-    const index = app.act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
-    m.sketches.items[index].shape = null;
-    m.nameItem(m.sketches.items[index], "Eddy panel") catch {};
+    const index = app.act(.addSketchFrom, .{ layout.model.ShapeSketch.rectangle, @as([]const u8, "Eddy panel") }) catch return;
     const hp: f64 = 6.0;
     const W = hp * 5.0; // 6 HP is 30.0 mm (Doepfer's table)
     const H: f64 = 128.5;
@@ -1850,7 +1844,7 @@ pub fn loadSketchPanelSample() void {
     if (app.act(.homeSpace, .{index})) |home| {
         const view = doc.state.model.spaces.items[home].sketch_views.items[0].id;
         if (app.act(.addCaption, .{ view, layout.model.sketch_.caption.From{ .curve = ring }, style, 4.0, 20.0 })) |cap| {
-            _ = doc.state.model.insertText(cap.parent, cap.region, .{ .index = 0 }, "Power", style) catch {};
+            _ = app.act(.insertText, .{ cap.parent, cap.region, .{ .index = 0 }, "Power", style }) catch {};
         } else |_| {}
     } else |_| {}
     // GRAVEN_SAMPLE=connections: a Dubins path from the ring's lower right
@@ -1874,8 +1868,8 @@ pub fn loadSketchPanelSample() void {
     const pi = app.act(.insertSketchPanel, .{ doc.shown_space, index, geom.Point{ .x = 0, .y = 0 } }) catch return;
     // Text across the panel, flowing round the ring.
     const pitch = 6.0;
-    const r = doc.state.model.addTracks(.{ .panel = pi }, .{ .name = "Text", .origin = .{ .x = 4, .y = 25 }, .style = style, .count = 3, .length = 62.0 / pitch, .pitch = pitch }) catch return;
-    doc.state.model.insertRun(.{ .panel = pi }, r, 0, .{ .style = doc.state.model.refFor(layout.model.TextStyle, style), .content = "Text on a panel cut from a sketch flows round its ink." }) catch {};
+    const r = app.act(.addTracks, .{ .{ .panel = pi }, .{ .name = "Text", .origin = .{ .x = 4, .y = 25 }, .style = style, .count = 3, .length = 62.0 / pitch, .pitch = pitch } }) catch return;
+    app.act(.insertRun, .{ layout.model.Parent{ .panel = pi }, r, @as(usize, 0), .{ .style = doc.state.model.refFor(layout.model.TextStyle, style), .content = "Text on a panel cut from a sketch flows round its ink." } }) catch {};
     doc.state.context = .{ .panel = pi };
     // GRAVEN_SAMPLE=sketch-fab: made as a plate, its fills and then its
     // ink (over them, as drawn) inlaid in their colours, its hole cut
@@ -1913,11 +1907,11 @@ pub fn loadDrawingPanelSample() void {
     const a = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .segment = .{ .a = .{ .x = -6, .y = -6 }, .b = .{ .x = 6, .y = 6 } } } }) catch return;
     const b = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .segment = .{ .a = .{ .x = -6, .y = 6 }, .b = .{ .x = 6, .y = -6 } } } }) catch return;
     for ([_]u32{ ring, a, b }) |g| _ = app.act(.setInk, .{ index, g, true }) catch {};
-    const pi = doc.state.model.addPanel("Plate", 90, 50) catch return;
+    const pi = app.act(.placePanel, .{ "Plate", layout.model.Panel{ .space = doc.state.model.spaceRef(0), .w = layout.model.measure.mm(90), .h = layout.model.measure.mm(50) }, geom.Point{ .x = 0, .y = 0 } }) catch return;
     const style = app.labelStyle() catch return;
     const pitch = 6.0;
-    const r = doc.state.model.addTracks(.{ .panel = pi }, .{ .name = "Text", .origin = .{ .x = 4, .y = 44 }, .style = style, .count = 6, .length = 82.0 / pitch, .pitch = pitch }) catch return;
-    doc.state.model.insertRun(.{ .panel = pi }, r, 0, .{ .style = doc.state.model.refFor(layout.model.TextStyle, style), .content = "A drawing from a sketch, placed on a plain panel as its art: the text flows round it, and it follows the sketch when the sketch's changes are accepted." }) catch {};
+    const r = app.act(.addTracks, .{ .{ .panel = pi }, .{ .name = "Text", .origin = .{ .x = 4, .y = 44 }, .style = style, .count = 6, .length = 82.0 / pitch, .pitch = pitch } }) catch return;
+    app.act(.insertRun, .{ layout.model.Parent{ .panel = pi }, r, @as(usize, 0), .{ .style = doc.state.model.refFor(layout.model.TextStyle, style), .content = "A drawing from a sketch, placed on a plain panel as its art: the text flows round it, and it follows the sketch when the sketch's changes are accepted." } }) catch {};
     if (doc.state.model.sketchFigure(doc.state.model.sketches.items[index].id)) |fi| {
         doc.insert_figure = doc.state.model.figures.items[fi].id;
         doc.state.tool = .insert_figure;

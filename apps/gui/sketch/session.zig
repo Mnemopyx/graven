@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const redraw = @import("../redraw.zig");
 const layout = @import("graven_layout");
 const refId = layout.model.refId;
 const icons = @import("../icons.zig");
@@ -150,6 +151,29 @@ pub fn skItem() ?SkPlace {
     return p;
 }
 
+/// The sketch being edited as it is shown: a tool's trial while one is
+/// under way, else the document's. To read, not to change: what is changed
+/// goes to the document's, by an action.
+pub fn skShown() ?SkPlace {
+    var p = skItem() orelse return null;
+    const m = sketch_run.trial() orelse return p;
+    // What is chosen is named by place: only where the trial's geometry
+    // still stands in the same places.
+    const was = p.sketch.geometry.items;
+    const now = m.sketch.geometry.items;
+    if (now.len < was.len or m.sketch.constraints.items.len < p.sketch.constraints.items.len) return p;
+    for (was, now[0..was.len]) |a, b| if (std.meta.activeTag(a.kind) != b.kind) return p;
+    p.sketch = m.sketch;
+    return p;
+}
+
+/// The analysis of the sketch as shown (`skShown`): a trial's comes with
+/// it, made off the event thread.
+pub fn skShownAnalysis() ?skl.solver.Analysis {
+    if (sketch_run.trial()) |m| if (m.analysis) |x| return x;
+    return skAnalysis();
+}
+
 pub fn skLocal(it: SkPlace, p: geom.Point) geom.Point {
     return .{ .x = p.x - it.at.x, .y = p.y - it.at.y };
 }
@@ -185,7 +209,7 @@ pub fn skClosed(s: *const skl.Sketch, a: std.mem.Allocator) []const geom.fill.Re
 pub fn editInOwnSpace(ref: SketchRef) void {
     const v = doc.state.model.sketchView(ref.space, ref.index) catch return;
     app.open_sketch_pending = doc.state.model.sketchIndex(refId(v.sketch)) orelse return;
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 pub fn enterSketch(ref: SketchRef) void {
@@ -292,19 +316,16 @@ pub fn newDrawing() void {
         app.newPart(app.last_units);
     }
     new_drawing = true;
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 pub var new_drawing = false;
 
 pub fn newSketchInOwnSpace() void {
-    var buf: [32]u8 = undefined;
-    const name = doc.state.model.freshName(&buf, .sketches, "Sketch");
-    const idx = app.act(.addSketchSpace, .{name}) catch {
+    const idx = app.act(.newSketch, .{}) catch {
         app.tell("The sketch was not started. ");
         return;
     };
-    doc.state.model.sketches.items[idx].default_name = true;
     const home = doc.state.model.homeOf(doc.state.model.sketches.items[idx].id) orelse return;
     openHome(home);
 }

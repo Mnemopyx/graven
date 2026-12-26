@@ -14,6 +14,7 @@ const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const castle_wamr = @import("castle_wamr");
 const dvui = @import("dvui");
+const redraw = @import("redraw.zig");
 const layout = @import("graven_layout");
 const refId = layout.model.refId;
 const skl = layout.model.sketch_;
@@ -832,7 +833,6 @@ var part_start_pending: ?PartStart = null;
 
 fn choosePartStart(k: PartStart) void {
     part_start_pending = k;
-    dvui.refresh(null, @src(), null);
 }
 
 fn partStart(k: PartStart) void {
@@ -842,7 +842,7 @@ fn partStart(k: PartStart) void {
         .sheet => sheet_view.newWorksheet(),
         .text => makeFlow(flow_view.view.flow_editor_markup),
     }
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 /// C and S while an empty part's view is active.
@@ -858,7 +858,6 @@ fn partStartKeys(wd: *dvui.WidgetData) void {
             else => continue,
         }
         e.handle(@src(), wd);
-        dvui.refresh(null, @src(), null);
     }
 }
 
@@ -1201,7 +1200,7 @@ fn startScreen() void {
     // Prompts (Open) centre on it.
     doc.canvas_rect = .{ .x = ar.x / ns, .y = ar.y / ns, .w = ar.w / ns, .h = ar.h / ns };
     region_rect = doc.canvas_rect;
-    if (motd.poll()) dvui.refresh(null, @src(), null);
+    if (motd.poll()) redraw.ask();
     // While the news is being fetched, look again now and then: nothing
     // else wakes an idle window.
     if (motd.busy() and dvui.timerDoneOrNone(area.data().id)) dvui.timer(area.data().id, 300_000);
@@ -1307,11 +1306,11 @@ fn displayWindow() void {
     if (!std.meta.eql(dc, before)) {
         display.set(dc);
         applyDesktop(win, desk);
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
     }
     if (close) {
         display_window = false;
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
     }
 }
 
@@ -1321,7 +1320,7 @@ fn reloadScreenProfile() void {
     const win = dvui.currentWindow();
     screen_profile.load(win.backend.impl.window);
     applyDesktop(win, desk);
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 /// The profile files found on this machine, for the Display correction
@@ -1449,7 +1448,7 @@ pub fn openSizeWindow() void {
     // Room for a card a third bigger than the estimate.
     const w = @max(520, 1.33 * card_px / ns + 60);
     size_rect = .{ .x = @max(0, (ws.w / ns - w) / 2), .y = @max(0, ws.h / ns * 0.2), .w = w, .h = 0 };
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 /// The screen size calibration: an outline of a bank card, dragged (or
@@ -1506,7 +1505,6 @@ fn sizeWindow() void {
                     else => continue,
                 }
                 e.handle(@src(), fw.data());
-                dvui.refresh(null, @src(), null);
                 continue;
             }
             if (!dvui.eventMatchSimple(e, ad)) continue;
@@ -1527,7 +1525,6 @@ fn sizeWindow() void {
                     e.handle(@src(), ad);
                     // The right edge follows the pointer.
                     card_px = me.p.x - card.x;
-                    dvui.refresh(null, @src(), null);
                 },
                 .position => dvui.cursorSet(.arrow_w_e),
                 else => {},
@@ -1563,7 +1560,7 @@ fn sizeWindow() void {
         size_window = false;
     }
     if (cancel) size_window = false;
-    if (!size_window) dvui.refresh(null, @src(), null);
+    if (!size_window) redraw.ask();
 }
 
 /// A canvas's or a sketch's first look (the owner, 2026-12-07): its
@@ -1583,7 +1580,6 @@ fn actualSize() void {
 fn zoomToPercent(pct: f64) void {
     doc.state.view.fit = null;
     doc.state.view.ppm = display.pxPerMm(dvui.windowNaturalScale()) * pct / 100;
-    dvui.refresh(null, @src(), null);
 }
 
 /// The zoom, as a share of actual size.
@@ -1606,7 +1602,6 @@ fn startKeys(wd: *dvui.WidgetData) void {
             else => continue,
         }
         e.handle(@src(), wd);
-        dvui.refresh(null, @src(), null);
     }
 }
 
@@ -2593,7 +2588,24 @@ fn frameAverageMs() f64 {
 
 var elements_log_opened = false;
 
+/// What the views draw from, for `redraw`: the document as it is, and
+/// what is chosen, said and looked at in it.
+fn shownNow() redraw.Shown {
+    const v = doc.state.view;
+    return .{
+        .document = doc.doc_generation,
+        .revision = doc.state.model.revision,
+        .view = vl.active,
+        .at = .{ v.cx, v.cy, v.ppm },
+        .context = doc.state.context,
+        .tool = doc.state.tool,
+        .status = std.hash.Wyhash.hash(0, doc.state.status),
+    };
+}
+
 fn frame() !dvui.App.Result {
+    // The last of all (a deferred step runs after those below it).
+    defer redraw.endFrame(shownNow());
     // The frame's time: from here to the end of everything `frame` draws.
     const frame_start: std.Io.Timestamp = .now(dvui.io, .awake);
     title_bar.frame_time_slot = null;
@@ -2732,7 +2744,7 @@ fn frame() !dvui.App.Result {
                 } else std.fmt.parseFloat(f64, spec) catch 0;
                 programs.plays[vl.active].t = t;
             }
-        } else dvui.refresh(null, @src(), null);
+        } else redraw.ask();
     };
     // GRAVEN_DEPTH=1: the canvas shown in depth (a few frames in, its
     // panels laid out).
@@ -2753,7 +2765,7 @@ fn frame() !dvui.App.Result {
             vl.views[vl.active].solid = true;
             camera3d.cams[vl.active].set = false;
         }
-        if (!env_depth_done) dvui.refresh(null, @src(), null);
+        if (!env_depth_done) redraw.ask();
     }
     // GRAVEN_PART=1: Part Design's steps on the canvas's first panel.
     if (!env_part_done) {
@@ -2762,7 +2774,7 @@ fn frame() !dvui.App.Result {
             env_part_done = true;
             part_design.partDemo();
         }
-        if (!env_part_done) dvui.refresh(null, @src(), null);
+        if (!env_part_done) redraw.ask();
     }
     if (!part_design.env_export_mesh_done and env_part_done) {
         if (platform.env("GRAVEN_EXPORT_MESH")) |f| {
@@ -2770,7 +2782,7 @@ fn frame() !dvui.App.Result {
                 part_design.env_export_mesh_done = true;
                 exportMesh(f);
                 std.debug.print("GRAVEN_EXPORT_MESH: {s}\n", .{doc.state.status});
-            } else dvui.refresh(null, @src(), null);
+            } else redraw.ask();
         } else part_design.env_export_mesh_done = true;
     }
     // GRAVEN_PLAN_CHECK=1: the last plan opened in a manufacturing view
@@ -2802,14 +2814,14 @@ fn frame() !dvui.App.Result {
     manufacture_view.takeWritten();
     // GRAVEN_PLAN_WRITE=1: the last plan's files written, once its panels
     // are laid out (the status says where).
-    if (!env_plan_write_done and platform.env("GRAVEN_PLAN_WRITE") != null and env_sheet_frames < 20) dvui.refresh(null, @src(), null);
+    if (!env_plan_write_done and platform.env("GRAVEN_PLAN_WRITE") != null and env_sheet_frames < 20) redraw.ask();
     if (!env_plan_write_done and env_sheet_frames >= 20) {
         if (platform.env("GRAVEN_PLAN_WRITE") == null or doc.state.model.plans.items.len == 0) env_plan_write_done = true;
         if (!env_plan_write_done and doc.state.placed_rev == doc.state.model.revision) {
             env_plan_write_done = true;
             manufacture_view.say_written = true;
             manufacture_view.writePlanFiles(doc.state.model.plans.items[doc.state.model.plans.items.len - 1].id);
-        } else if (!env_plan_write_done) dvui.refresh(null, @src(), null);
+        } else if (!env_plan_write_done) redraw.ask();
     }
     // GRAVEN_PALETTE=file: that palette imported as a colour sheet, once.
     if (!env_palette_done and env_sheet_frames >= 5) {
@@ -3373,7 +3385,7 @@ fn frame() !dvui.App.Result {
     // it follows its own mode again).
     tree_pane.held = vl.isEmpty();
     ghost_pane.hotEdges(&all_panes, root.data().id);
-    ghost_pane.slide(&all_panes, root.data().id);
+    ghost_pane.slide(&all_panes);
     hotCorners(root.data().id);
     canvas_pointer.sparkFrameEnd();
     revealStep(step_from);
@@ -3486,7 +3498,7 @@ fn updateWindowTitle() void {
 fn quits() bool {
     if (!quit_now) return false;
     if (saver.busy()) {
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
         return false;
     }
     recovery_log.finish();
@@ -3874,34 +3886,16 @@ fn threeMfName() []const u8 {
         std.fmt.bufPrint(&threemf_name, "{s}.3mf", .{name})) catch "panel.3mf";
 }
 
-/// Writes the chosen panel as a 3MF at `path`: its fabrication layers
-/// planned over its layout, one object a colour, as built (as the CLI's
-/// `graven 3mf` does).
+/// Writes the chosen panel as a 3MF at `path`, off the event thread: its
+/// fabrication layers planned over its layout, one object a colour, as
+/// built (as the CLI's `graven export` does), its edges rounded.
 fn exportThreeMf(path: []const u8) void {
     const pi = exportPart() orelse return;
     if (!laying.current()) {
         tell("The panels are still being laid out: export again in a moment. ");
         return;
     }
-    const placed = placedOf(.{ .panel = pi }) orelse return;
-    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const zip = blk: {
-        const plan = layout.fab.plan(a, &doc.state.model, pi, placed, faceTable()) catch break :blk null;
-        const slabs = layout.fab.slabs(a, plan.steps, layout.produce.stair(doc.state.model.processOf(pi))) catch break :blk null;
-        const parts = layout.threemf.parts(a, slabs, doc.state.model.exportTolerance(), .colours) catch break :blk null;
-        const ps = layout.threemf.orient(a, parts, .bottom) catch break :blk null;
-        break :blk layout.threemf.packageMeta(a, doc.state.model.nameOf(doc.state.model.panels.items[pi]), ps, layout.produce.threemfMeta(a, &doc.state.model) catch .{}) catch null;
-    } orelse {
-        tell("The 3MF could not be made. ");
-        return;
-    };
-    std.Io.Dir.cwd().writeFile(dvui.io, .{ .sub_path = path, .data = zip }) catch {
-        tell("That file could not be written. ");
-        return;
-    };
-    tell(std.fmt.bufPrint(&import_status_buf, "Exported {s} as 3MF ({d} KB). ", .{ std.fs.path.basename(path), zip.len / 1024 }) catch "Exported. ");
+    manufacture_view.writePanel(doc.state.model.panels.items[pi].id, path) catch tell("The 3MF could not be made. ");
 }
 
 var mesh_export_name: [600]u8 = undefined;
@@ -4115,7 +4109,7 @@ pub fn openDocument(path: []const u8) void {
         doc.state.gpa.free(staged);
         if (pending_transfer) |p| doc.state.gpa.free(p);
         pending_transfer = doc.state.gpa.dupe(u8, path) catch null;
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
         return;
     }
     const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, doc.state.gpa, .limited(1 << 30)) catch {
@@ -4143,7 +4137,7 @@ pub fn openDocument(path: []const u8) void {
             return;
         };
         recovery = .{ .opened = opened, .path = p };
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
         return;
     }
     install(&opened, path);
@@ -4311,7 +4305,7 @@ fn install(opened: *history.Opened, path: ?[]const u8) void {
     }
     if (doc.hist.read_only) noteReadOnly(doc.state.file_name);
     // Sheets stay in the file (no projects, Mnemopyx 2026-12-15).
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 /// Read-only files opened and not yet acknowledged: how many, and the
@@ -4359,7 +4353,7 @@ fn readOnlyPrompt() void {
     }
     if (done) {
         read_only_notice = 0;
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
     }
 }
 
@@ -4591,12 +4585,12 @@ fn filePrompt(kind: FilePromptKind) void {
         }
         if (system_dialog_wait > 0) {
             system_dialog_wait -= 1;
-            dvui.refresh(null, @src(), null);
+            redraw.ask();
             return;
         }
         file_prompt_system = false;
         file_prompt = null;
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
         const chosen = systemFileChoice(dvui.currentWindow().arena(), kind) orelse {
             after_save = null;
             return;
@@ -4688,12 +4682,12 @@ fn filePrompt(kind: FilePromptKind) void {
     if (cancel) {
         file_prompt = null;
         after_save = null;
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
         return;
     }
     if (!go or path.len == 0) return;
     file_prompt = null;
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
     fileChosen(kind, path);
 }
 
@@ -4874,7 +4868,6 @@ fn historyKeys(wd: *dvui.WidgetData) void {
         // Taken even where it does nothing (Ctrl+S with no document).
         _ = runAction(inv);
         e.handle(@src(), wd);
-        dvui.refresh(null, @src(), null);
     }
 }
 
@@ -4882,6 +4875,7 @@ fn historyKeys(wd: *dvui.WidgetData) void {
 /// (`view.*`): for keys and menus alike. Whether it was one of those and
 /// could be done now.
 pub fn runAction(inv: keymap.Invocation) bool {
+    redraw.ask();
     // Unfinished, outside developer mode: nothing runs it.
     if (maturity.hidden(keymap.R.actionName(inv.action))) return false;
     guideHeard(keymap.R.actionName(inv.action));
@@ -4893,12 +4887,10 @@ pub fn runAction(inv: keymap.Invocation) bool {
         kact("sketch.select-all") => {
             if (doc.sketch_edit == null) return false;
             sketch_select.skSelectAll();
-            dvui.refresh(null, @src(), null);
             return true;
         },
         kact("tools.wasm-widgets") => {
             showExtension(wasm_widgets.chosen);
-            dvui.refresh(null, @src(), null);
             return true;
         },
         kact("tools.developer-mode") => {
@@ -4907,7 +4899,6 @@ pub fn runAction(inv: keymap.Invocation) bool {
         },
         kact("tools.command-search") => {
             command_search.focus_wanted = true;
-            dvui.refresh(null, @src(), null);
             return true;
         },
         kact("tools.inspector") => {
@@ -4916,7 +4907,6 @@ pub fn runAction(inv: keymap.Invocation) bool {
         },
         kact("help.guide") => {
             toggleGuide();
-            dvui.refresh(null, @src(), null);
             return true;
         },
         kact("panes.toggle-auto") => toggleAutoPanes(),
@@ -4957,7 +4947,6 @@ pub fn runAction(inv: keymap.Invocation) bool {
                     if (k != vl.active) activateView(@intCast(k));
                 },
             }
-            dvui.refresh(null, @src(), null);
         },
         kact("panes.layout-next") => nextLayout(),
         kact("panes.layout-save-as") => {
@@ -4979,7 +4968,7 @@ pub fn runAction(inv: keymap.Invocation) bool {
                 else => redo(),
             }
         },
-        kact("file.import-text"), kact("file.import-figure"), kact("file.import-model"), kact("file.import-program"), kact("file.import-legend-sheet"), kact("file.export-mesh") => {
+        kact("file.import-text"), kact("file.import-figure"), kact("file.import-model"), kact("file.import-program"), kact("file.import-legend-sheet"), kact("file.export-part"), kact("file.export-mesh") => {
             if (canvas_prompt) return false;
             askForFile(switch (inv.action) {
                 kact("file.import-text") => .import_text,
@@ -4988,6 +4977,7 @@ pub fn runAction(inv: keymap.Invocation) bool {
                 kact("file.import-program") => .import_program,
                 // Into the sheet or over the keys chosen; else a worksheet of its own.
                 kact("file.import-legend-sheet") => .import_sheet,
+                kact("file.export-part") => .export_part,
                 else => .export_mesh,
             });
             return true;
@@ -5104,7 +5094,6 @@ pub fn runAction(inv: keymap.Invocation) bool {
             if (!vl.views[vl.active].solid) return false;
             if (!(openCanvas() and doc.shown_space < doc.state.model.spaces.items.len)) return false;
             ref_planes.toggle(vl.active, doc.shown_space);
-            dvui.refresh(null, @src(), null);
             return true;
         },
         kact("view.project-plane") => {
@@ -5119,7 +5108,6 @@ pub fn runAction(inv: keymap.Invocation) bool {
                 project_tool.proj_tool = vl.active;
                 tell("Project plane onto surface: click a face of an object; the sketch goes on the plane touching it there and is cut through the object. 5 or Esc stops. ");
             }
-            dvui.refresh(null, @src(), null);
             return true;
         },
         kact("view.cut-plane") => {
@@ -5134,7 +5122,6 @@ pub fn runAction(inv: keymap.Invocation) bool {
                 .y => "Cut across y: its section in the inset. Ctrl+wheel moves the plane; 4 the next. ",
                 .z => "Cut level in z: its section in the inset. Ctrl+wheel moves the plane; 4 off. ",
             }) else tell("No cut plane. ");
-            dvui.refresh(null, @src(), null);
             return true;
         },
         kact("view.canvas-theme") => setCanvasTheme(if (inv.arg < 0 or inv.arg >= canvas_theme.all.len) canvas_theme.current.next() else @fromBackingInt(@intCast(inv.arg))),
@@ -5180,24 +5167,20 @@ pub fn runAction(inv: keymap.Invocation) bool {
         else => {
             // The flow cursor's actions, from a menu: at the cursor.
             if (doc.track_cursor != null and flow_view.flowAction(inv)) {
-                dvui.refresh(null, @src(), null);
                 return true;
             }
             for (button_handlers) |h| if (h.action == inv.action) {
                 h.run(inv.arg);
-                dvui.refresh(null, @src(), null);
                 return true;
             };
             // Buttons handled by name (Text › New flow is Flows' button).
             for (switch_handled) |name| if (std.mem.eql(u8, name, keymap.R.actionName(inv.action))) {
                 const ran = runButtonAction(inv);
-                dvui.refresh(null, @src(), null);
                 return ran;
             };
             return false;
         },
     }
-    dvui.refresh(null, @src(), null);
     return true;
 }
 
@@ -5790,7 +5773,7 @@ pub fn useLayout(name: []const u8) void {
     setLayoutName(name);
     applyLayout(layouts.read(ps, layout_name));
     doc.state.status = "";
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 /// `panes.layout-next`: the next layout in the list.
@@ -5836,7 +5819,7 @@ fn resetLayout() void {
     applyLayout(layouts.read(ps, layout_name));
     saved_prefs = currentPrefs();
     if (ps.save(dvui.io)) |msg| tell(msg);
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 /// GRAVEN_WASM: an extension's tabs to open once a part is.
@@ -5909,7 +5892,7 @@ fn placeGenerated(index: usize) void {
         vl.select(@intCast(k));
         break;
     };
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 /// Extension space viewport `v`: an extension drawing its own widgets.
@@ -6032,13 +6015,13 @@ fn layoutPrompt() void {
     }
     if (cancel) {
         layout_prompt = false;
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
         return;
     }
     if (!go) return;
     layout_prompt = false;
     saveLayoutAs(name);
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 /// Text › New flow is asking for the new flow's entry style.
@@ -6055,7 +6038,7 @@ fn makeFlow(markup: layout.model.Markup) void {
         // Its entry style, in the same step: fixed from here on.
         if (markup != .latex) doc.hist.join(&doc.state.model, .setFlowMarkup, .{ id, markup }) catch {};
         flow_view.view.open_flow_pending = id;
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
     } else |_| tell("The flow was not made. ");
 }
 
@@ -6100,7 +6083,7 @@ fn newFlowPrompt() void {
     }
     if (cancel) {
         new_flow_prompt = false;
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
         return;
     }
     if (!go) return;
@@ -6168,7 +6151,7 @@ fn toggleAutoPanes() void {
         p.hot.clicked();
         if (any_out) p.active = true else ghost_pane.deactivate(p);
     }
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 /// The strips along the window's edges that hold the panes' tabs, logical
@@ -6319,7 +6302,6 @@ fn splitGrip(strip: *dvui.WidgetData, at: f32) void {
             .motion => if (dvui.captured(grip.data().id)) {
                 e.handle(@src(), grip.data());
                 tools_height = (me.p.y - top) / ns - split_grip / 2;
-                dvui.refresh(null, @src(), grip.data().id);
             },
             .position => dvui.cursorSet(.arrow_n_s),
             else => {},
@@ -6334,7 +6316,7 @@ pub fn applyTab(p: *ghost_pane.Pane, r: ghost_pane.TabResult) void {
     const had = p.interactive();
     ghost_pane.apply(&all_panes, p, r);
     if (had and !p.interactive()) if (flow_view.caret.canvas_id) |id| dvui.focusWidget(id, null, null);
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 /// How much of each canvas edge pinned panes cover, logical pixels, so
@@ -6627,7 +6609,7 @@ fn expressionLine() !void {
     if (back_to_flow) {
         eq_edit.leaveEquation(true);
         if (flow_view.caret.canvas_id) |id| dvui.focusWidget(id, null, null);
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
         return;
     }
 
@@ -6700,7 +6682,7 @@ fn expressionLine() !void {
     const entry_rect = te.data().borderRectScale().r;
     // The canvas caret follows; redraw when it moves.
     const caret: @TypeOf(expr_caret) = if (focused) .{ .target = target, .offset = te.textLayout.selection.cursor } else null;
-    if (!std.meta.eql(caret, expr_caret)) dvui.refresh(null, @src(), null);
+    if (!std.meta.eql(caret, expr_caret)) redraw.ask();
     expr_caret = caret;
     if (caret) |c| expr_inspect = .{ .key = c.target.key(), .offset = c.offset };
     const text = te.textGet();
@@ -7033,14 +7015,14 @@ fn frameEdit() void {
             centreOn(.{ .x = (u.x0 + u.x1) / 2, .y = (u.y0 + u.y1) / 2 });
             tell("Framed: as much as shows legibly. ");
         }
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
         return;
     }
     doc.state.view.fit = null;
     doc.state.view.ppm = legible;
     centreOn(fc);
     tell("Framed: the text at a legible size (the window shows less than all of it). ");
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 /// The cap height of a render's own text, mm: of its level-0 elements,
@@ -7278,7 +7260,7 @@ fn revealStep(from: StepSig) void {
     if (vl.views[vl.active].kind != .canvas) return;
     if (doc.track_cursor) |c| {
         doc.reveal_pending = cursorBox(c) orelse return;
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
     } else if (now.steps == from.steps) {
         // A key that changed the document (Delete) leaves the context
         // where it falls back to; only steps reveal.
@@ -7320,14 +7302,14 @@ pub fn cursorBox(c: flow_view.TrackCursor) ?geom.Box {
 fn revealContext() void {
     if (vl.views[vl.active].kind != .canvas) return;
     doc.reveal_pending = revealBox() orelse return;
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 /// Box `b` (worksheet mm) into the canvas `area` now shows, as `reveal`
 /// says.
 pub fn revealNow(b: geom.Box, area: dvui.Rect.Physical) void {
     const cf = doc.canvas_free orelse return;
-    if (revealIn(&doc.state.view, b, area, centralArea(cf.free))) dvui.refresh(null, @src(), null);
+    if (revealIn(&doc.state.view, b, area, centralArea(cf.free))) redraw.ask();
 }
 
 /// A view's central area: its clear part (what pinned panes leave) less a
@@ -7412,7 +7394,7 @@ pub fn bringUpContext(ctx: Context) void {
     // A manufacturing view that shows it stays, and reveals it there.
     if (if (vl.open[vl.active]) manufacture_view.planShows(vl.active, ctx) else null) |b| {
         mfg_reveal = .{ .view = vl.active, .box = b };
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
         return;
     }
     switch (ctx) {
@@ -7462,7 +7444,7 @@ fn bringUpUse(leaf: u8, ctx: Context) bool {
     const show = struct {
         fn f(b: geom.Box) bool {
             doc.reveal_pending = b;
-            dvui.refresh(null, @src(), null);
+            redraw.ask();
             return true;
         }
     }.f;
@@ -8154,7 +8136,7 @@ fn viewArea(max_w: f32) void {
         tab_move_key = null;
         const v = vl.active;
         if (vl.moveToNextWindow(v, back)) movedView(v);
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
     }
     if (view_to_activate) |v| {
         view_to_activate = null;
@@ -8352,7 +8334,7 @@ fn tabDrag() void {
     box.fill(.all(4 * s), .{ .color = .{ .color = colors.titlebar.opacity(0.95) } });
     box.stroke(.all(4 * s), .{ .thickness = s, .color = .{ .color = colors.edge.opacity(0.6) } });
     dvui.renderText(.{ .font = font, .text = label, .rs = .{ .r = box, .s = s }, .p = .{ .x = box.x + 6 * s, .y = box.y + 3 * s }, .color = dvui.themeGet().color(.window, .text) }) catch {};
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 fn viewNode(n: u8) void {
@@ -8457,7 +8439,7 @@ fn openDividerMenu(n: ?u8) void {
     divider_menu = n;
     divider_menu_new = n != null;
     divider_menu_frame = dvui.frameTimeNS();
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 var divider_menu_new = false;
 var divider_menu_frame: i128 = 0;
@@ -8722,7 +8704,7 @@ fn flipPage(v: u8, forward: bool, ends: bool) void {
     } else if (forward) {
         p.* = @min(p.* + 1, n_pages - 1);
     } else if (p.* > 0) p.* -= 1;
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 /// The + pop-up: the window (a leaf of the split tree) it adds to, or
@@ -9370,7 +9352,7 @@ pub fn runChecks(only: ?usize) void {
         .pass => {},
     };
     tell(std.fmt.bufPrint(&check_status_buf, "Checked {d} panel{s} in {d:.0} ms: {d} failing, {d} marginal. The results are layers (Layers). ", .{ doc.checks.len, if (doc.checks.len == 1) "" else "s", doc.checks_ms, fails, marginal }) catch "Checked. ");
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 pub var check_status_buf: [160]u8 = undefined;
 
@@ -9767,7 +9749,7 @@ fn keyChoiceHint() void {
     const typed = if (age < ribbon_pane.dwell_ms or sketch_pulldowns.offered()) null else keymap.choiceTyped(&tb);
     // Laid out over two frames: ask for the second when it changes.
     const same = (typed == null and !S.shown) or (typed != null and S.shown and std.mem.eql(u8, typed.?, S.typed_buf[0..S.typed_len]));
-    if (!same) dvui.refresh(null, @src(), null);
+    if (!same) redraw.ask();
     S.shown = typed != null;
     if (typed) |t| {
         S.typed_len = @min(t.len, S.typed_buf.len);
@@ -9871,10 +9853,10 @@ fn digraphHint() void {
     const miss = if (dg_miss != null and now < dg_miss_until) dg_miss else null;
     // A new hint is laid out over two frames: ask for the second.
     const key: [3]u32 = .{ @backingInt(dg_entry.state), dg_entry.first, if (miss) |p| p[0] +% p[1] *% 31 +% 1 else 0 };
-    if (!std.mem.eql(u32, &key, &S.shown)) dvui.refresh(null, @src(), null);
+    if (!std.mem.eql(u32, &key, &S.shown)) redraw.ask();
     S.shown = key;
     if (!dg_entry.active() and miss == null) return;
-    if (miss != null) dvui.refresh(null, @src(), null);
+    if (miss != null) redraw.ask();
     var buf: [160]digraphs.Candidate = undefined;
     const cands: []const digraphs.Candidate = if (dg_entry.state == .second) dg_table.candidates(dg_entry.first, &buf) else &.{};
     const per_row: usize = 8;
@@ -10091,7 +10073,7 @@ pub fn pushButtonEvent(id: []const u8, arg: i32) void {
     @memcpy(e.id[0..e.id_len], id[0..e.id_len]);
     button_events[button_events_n] = e;
     button_events_n += 1;
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 /// A button that is a virtual key: drawn, a click is an event for its
@@ -10177,6 +10159,7 @@ pub fn buttonHandled(name: []const u8) bool {
 
 /// The actions buttons stand for, on the context. Whether it was one.
 pub fn runButtonAction(inv: keymap.Invocation) bool {
+    redraw.ask();
     guideHeard(keymap.R.actionName(inv.action));
     gen_objects.extHeard(keymap.R.actionName(inv.action));
     switch (inv.action) {
@@ -10204,17 +10187,14 @@ pub fn runButtonAction(inv: keymap.Invocation) bool {
             // Its entry style asked for first: a flow has one from the start.
             new_flow_prompt = true;
             new_flow_markup = flow_view.view.flow_editor_markup;
-            dvui.refresh(null, @src(), null);
         },
         kact("flow.remove") => flowRemove(),
         kact("flow.open") => switch (doc.state.context) {
             .flow => |id| {
                 flow_view.view.open_flow_pending = id;
-                dvui.refresh(null, @src(), null);
             },
             .region => |r| if (doc.state.model.trackFlow(r.parent, r.region)) |f| {
                 flow_view.view.open_flow_pending = f.id;
-                dvui.refresh(null, @src(), null);
             },
             else => return false,
         },
@@ -10346,7 +10326,7 @@ pub fn pressedByScript(tag: ?[]const u8) bool {
     const t = tag orelse return false;
     if (!std.mem.eql(u8, want, t)) return false;
     scripted_press = null;
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
     return true;
 }
 
@@ -10926,7 +10906,7 @@ fn openConstrainMenu(space: usize, index: usize) void {
     const ns = dvui.windowNaturalScale();
     constrain_menu_from = .{ .x = m.x / ns, .y = m.y / ns, .w = 1, .h = 1 };
     constrain_menu_frame = dvui.frameTimeNS();
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 fn constrainMenuClosed(_: *anyopaque, _: dvui.MenuWidget.CloseReason) void {
@@ -11190,7 +11170,7 @@ const handlers_shell = [_]ButtonHandler{
             // A panel given depth as the context: the sketch on its top
             // face, as Part Design's (the owner, 2026-12-03).
             new_sketch_on = if (contextPanel()) |pi| (if (doc.state.model.panels.items[pi].fab.layers.len > 0) pi else null) else null;
-            dvui.refresh(null, @src(), null);
+            redraw.ask();
         }
     }.f),
     handler("tool.add-shape", struct {
@@ -12251,7 +12231,7 @@ const handlers_sketch = [_]ButtonHandler{
             };
             // At the next frame's start: its own space's tabs close first.
             doc.delete_sketch = id;
-            dvui.refresh(null, @src(), null);
+            redraw.ask();
         }
     }.f),
     handler("sketch-panel.edit-its-sketch", struct {
@@ -15089,7 +15069,7 @@ fn logContent() void {
     if (msg_log.revision != log_drawn_rev) {
         if (at_end or log_drawn_rev == 0) {
             log_scroll.scrollToOffset(.vertical, std.math.floatMax(f32));
-            dvui.refresh(null, @src(), null);
+            redraw.ask();
         }
         log_drawn_rev = msg_log.revision;
     }
@@ -15800,7 +15780,7 @@ pub fn openProblemMenu(key: u64, p: dvui.Point.Physical) void {
     const ns = dvui.windowNaturalScale();
     problem_menu = .{ .key = key, .from = .{ .x = p.x / ns, .y = p.y / ns, .w = 1, .h = 1 } };
     problem_menu_frame = dvui.frameTimeNS();
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 fn problemMenuClosed(_: *anyopaque, _: dvui.MenuWidget.CloseReason) void {
@@ -16000,9 +15980,7 @@ fn useCaseGuide() void {
 /// engraved. The cursor is left at the name's end, so typing goes on it.
 fn loadNameplateStarter() void {
     const m = &doc.state.model;
-    const index = act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
-    m.sketches.items[index].shape = null;
-    m.nameItem(m.sketches.items[index], "Nameplate") catch {};
+    const index = act(.addSketchFrom, .{ layout.model.ShapeSketch.rectangle, @as([]const u8, "Nameplate") }) catch return;
     const W: f64 = 100;
     const H: f64 = 32;
     _ = act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "w", .expr = "100" } } }) catch {};
@@ -16046,7 +16024,6 @@ fn loadNameplateStarter() void {
         .{ .name = "Border", .source = .{ .ink = "" }, .depth = layout.model.measure.mm(0.3), .op = .subtract },
         .{ .name = "Name", .source = .{ .text = "" }, .depth = layout.model.measure.mm(0.3), .op = .subtract },
     } } }) catch {};
-    doc.hist.snapshot(m) catch {};
     doc.state.context = .{ .panel = pi_panel };
     doc.state.view.fit = m.panels.items[pi_panel].box(doc.state.model.posOf(m.panels.items[pi_panel]));
 }
@@ -16391,7 +16368,7 @@ pub fn guideSpaceDraw(area: dvui.Rect.Physical, space: usize) void {
     const o = doc.state.model.posOf(pn);
     const phase: f32 = @floatCast(@as(f64, @floatFromInt(@mod(dvui.frameTimeNS(), 2 * std.time.ns_per_s))) / @as(f64, std.time.ns_per_s));
     const beat_pulse = 0.65 + 0.35 * @sin(phase * std.math.pi);
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
     switch (b.what) {
         .press => {},
         .pick => {
@@ -16482,7 +16459,7 @@ fn guideBeatDraw() void {
         },
         else => {},
     }
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
     const at = anchor orelse return;
     // The callout: a small card in the accent's tint under (or over) the
     // anchor, the beat's words with keys filled in.
@@ -16554,7 +16531,7 @@ fn appOp(name: []const u8, json: []const u8, key: u64, out: *std.Io.Writer) i32 
     if (st == .ok) {
         before.dropNew();
         refreshProblems();
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
     }
     return @backingInt(st);
 }
@@ -16596,7 +16573,7 @@ fn appAction(name: []const u8, arg: i32) bool {
         if (ext_heard_n > n0) ext_heard_n -= 1;
         ran = runButtonAction(inv);
     }
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
     return ran;
 }
 
@@ -16650,7 +16627,7 @@ fn guideShowMe(s: guides.Step) void {
     guide_pulse = e;
     guide_pulse_at = dvui.frameTimeNS();
     if (guideFindTag(e) == null and s.where.len > 0) tell(s.where);
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 /// The pulse round the element shown, over everything, taking no events;
@@ -16662,7 +16639,7 @@ fn guidePulseDraw() void {
         guide_pulse = null;
         return;
     }
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
     const d = guideFindTag(pat) orelse return;
     const id = dvui.parentGet().extendId(@src(), 0);
     const prev = dvui.subwindowCurrentSet(id, null);
@@ -16866,7 +16843,7 @@ fn startWorkspace(k: usize) void {
         },
         else => return,
     }
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 /// "How would you like to start?": the four workspaces, two to a row, and how

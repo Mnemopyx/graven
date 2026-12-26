@@ -1,6 +1,7 @@
 const std = @import("std");
 const title_bar = @import("../title_bar.zig");
 const dvui = @import("dvui");
+const redraw = @import("../redraw.zig");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
 const guides = @import("../guide.zig");
@@ -241,7 +242,6 @@ pub fn panelEditEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Phys
             else => return,
         }
         e.handle(@src(), box.data());
-        dvui.refresh(null, @src(), box.data().id);
         return;
     }
     if (e.evt != .mouse) return;
@@ -256,7 +256,7 @@ pub fn panelEditEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Phys
         .position => {
             doc.state.mouse = at;
             doc.pe_hover = peGridAt(at);
-            dvui.refresh(null, @src(), box.data().id);
+            redraw.ask();
         },
         .press => if (area.contains(me.p)) {
             e.handle(@src(), box.data());
@@ -277,7 +277,6 @@ pub fn panelEditEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Phys
                 doc.state.view.cx -= d.x / doc.state.view.ppm;
                 doc.state.view.cy += d.y / doc.state.view.ppm;
             };
-            dvui.refresh(null, @src(), box.data().id);
         },
         .release => if (dvui.captured(box.data().id)) {
             e.handle(@src(), box.data());
@@ -285,7 +284,6 @@ pub fn panelEditEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Phys
             doc.pe_press = null;
             dvui.captureMouse(null, e.num);
             dvui.dragEnd(me.button);
-            dvui.refresh(null, @src(), box.data().id);
         },
         else => {},
     }

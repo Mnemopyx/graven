@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const redraw = @import("../redraw.zig");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
 const glyphic = @import("graven_glyphic");
@@ -219,6 +220,6 @@ pub fn viewNavEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physic
         },
         else => return false,
     }
-    dvui.refresh(null, @src(), box.data().id);
+    redraw.ask();
     return true;
 }

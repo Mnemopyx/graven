@@ -1,6 +1,7 @@
 const std = @import("std");
 const title_bar = @import("title_bar.zig");
 const dvui = @import("dvui");
+const redraw = @import("redraw.zig");
 const layout = @import("graven_layout");
 const ghost_pane = @import("ghost.zig");
 const icons = @import("icons.zig");
@@ -349,7 +350,7 @@ fn dwellOn(kd: *const dvui.WidgetData, d: Drop, arg: i32, hovered: bool, focused
     if (drop_open == d and (d != .sketch_tool or std.meta.eql(drop_anchor.get(.sketch_tool), r))) return;
     dwell_pending_hover = hovered;
     app.pushButtonEvent(app.uniqueTag(d.id()), arg);
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 pub fn openDrop(d: ?Drop) void {
@@ -370,7 +371,7 @@ pub fn openDrop(d: ?Drop) void {
     drop_focus = !drop_by_hover;
     drop_entered = false;
     if (d) |x| drop_from = drop_anchor.get(x);
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 /// The ▾ after a ribbon button: its drop's button. Returns its rect.
@@ -434,7 +435,7 @@ pub fn ribbonDrops() void {
     };
     // From the frame after it was asked for.
     if (drop_frame == dvui.frameTimeNS()) {
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
         return;
     }
     var hp = hangBegin(@src(), drop_anchor.get(d).scale(dvui.windowNaturalScale(), dvui.Rect.Physical), @backingInt(d), true);
@@ -480,7 +481,7 @@ fn dropGiveBack() void {
     if (dvui.focusedSubwindowId() != w) return;
     dvui.focusSubwindow(drop_focus_back.sub, null);
     dvui.focusWidget(drop_focus_back.widget, drop_focus_back.sub, null);
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 fn dropFocus(id: dvui.Id) void {
@@ -587,13 +588,13 @@ fn dropLeave(r: dvui.Rect.Physical) void {
         if (now - t0 >= away_grace_ms) {
             drop_open = null;
             drop_by_hover = false;
-            dvui.refresh(null, @src(), null);
+            redraw.ask();
         } else dvui.timer(dvui.currentWindow().data().id, @intCast((away_grace_ms - (now - t0)) * 1000));
         return;
     }
     if (drop_entered and !anchor.contains(m) and key_hold == null) {
         drop_open = null;
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
     }
 }
 
@@ -960,7 +961,6 @@ pub fn ribbon() void {
             ribbon_size_from = .{ .x = me.p.x / ns, .y = me.p.y / ns, .w = 1, .h = 1 };
             ribbon_size_menu = true;
             ribbon_size_frame = dvui.frameTimeNS();
-            dvui.refresh(null, @src(), null);
         }
     }
     defer if (ribbon_size_menu and ribbon_size_frame != dvui.frameTimeNS()) ribbonSizeMenu();

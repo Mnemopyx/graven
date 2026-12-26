@@ -318,6 +318,7 @@ fn menu() ?dvui.App.Result {
         if (menuAction("menu.file.place-image", null, "global", kact("file.place-image"), 0, cp)) m.close();
         _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 80 });
         if (menuAction("menu.file.export-legend-sheet", null, "global", kact("file.export-legend-sheet"), 0, cp)) m.close();
+        if (menuAction("menu.file.export-part", null, "global", kact("file.export-part"), 0, cp)) m.close();
         if (menuAction("menu.file.export-3mf", null, "global", kact("file.export-3mf"), 0, cp)) m.close();
         if (menuAction("menu.file.export-mesh", null, "global", kact("file.export-mesh"), 0, cp)) m.close();
         if (menuAction("menu.file.export-drawing-svg", null, "global", kact("file.export-drawing-svg"), 0, cp)) m.close();

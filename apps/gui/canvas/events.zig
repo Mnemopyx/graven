@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const redraw = @import("../redraw.zig");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
 const glyphic = @import("graven_glyphic");
@@ -214,7 +215,7 @@ pub fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                 e.handle(@src(), box.data());
                 dvui.focusWidget(box.data().id, null, e.num);
             },
-            .position => onPosition(box, area, drawing, me),
+            .position => onPosition(area, drawing, me),
             .press => if ((me.button.pointer() or me.button == .middle) and area.contains(me.p)) onPress(e, box, area, drawing, me),
             .motion => if (dvui.captured(box.data().id)) onMotion(e, box, area, me),
             .release => if (dvui.captured(box.data().id)) onRelease(e, box, area, me),
@@ -246,7 +247,6 @@ fn beforeCanvas(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, 
         if (!app.filePromptOpen() and if (keymap.match1(e, kmode("start"))) |inv| inv.action == kact("start.new-part-last") else false) {
             e.handle(@src(), box.data());
             app.newPart(app.last_units);
-            dvui.refresh(null, @src(), box.data().id);
         }
         return true;
     }
@@ -260,7 +260,6 @@ fn beforeCanvas(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, 
             .press => {
                 e.handle(@src(), box.data());
                 dvui.focusWidget(box.data().id, null, e.num);
-                dvui.refresh(null, @src(), box.data().id);
                 return true;
             },
             .motion, .position, .wheel_x, .wheel_y => return true,
@@ -316,7 +315,6 @@ fn beforeCanvas(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, 
         if (!h.opened) {
             _ = app.runAction(h.inv);
         } else if (!ribbon_pane.drop_entered) ribbon_pane.drop_open = null;
-        dvui.refresh(null, @src(), box.data().id);
         return true;
     };
     if (canvas_navigate.zoom_hold != null and keymap.released(e, kmode("view")) == kact("view.zoom-hold")) {
@@ -336,7 +334,6 @@ fn beforeCanvas(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, 
             canvas_loupe.loupe_on = !canvas_loupe.loupe_on;
         }
         e.handle(@src(), box.data());
-        dvui.refresh(null, @src(), box.data().id);
         return true;
     }
     // Scrolling, pinching and Z-drags, whatever mode the canvas is in.
@@ -345,19 +342,16 @@ fn beforeCanvas(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, 
     if (app.constrain_menu != null) if (keymap.match1(e, kmode("canvas.constrain-menu"))) |inv| {
         e.handle(@src(), box.data());
         _ = app.runAction(inv);
-        dvui.refresh(null, @src(), box.data().id);
         return true;
     };
     if (canvas_pointer.constrain_objects_menu) if (keymap.match1(e, kmode("canvas.constrain-objects"))) |inv| {
         e.handle(@src(), box.data());
         _ = app.runAction(inv);
-        dvui.refresh(null, @src(), box.data().id);
         return true;
     };
     if (doc.sketch_edit == null and !app.canvas_prompt and flow_view.cursorKeysReach() and canvas_dims.pickedDimension() != null) if (keymap.match1(e, kmode("canvas.dimension"))) |inv| {
         e.handle(@src(), box.data());
         _ = app.runAction(inv);
-        dvui.refresh(null, @src(), box.data().id);
         return true;
     };
     // Ctrl+< and Ctrl+>: a level out or in, whatever is being edited.
@@ -370,14 +364,12 @@ fn beforeCanvas(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, 
             if (ribbon_pane.Drop.heldBy(inv.action) != null) {
                 if (ribbon_pane.key_hold == null) ribbon_pane.key_hold = .{ .inv = inv, .t0 = std.Io.Clock.awake.now(dvui.io).toMilliseconds() };
             } else _ = app.runAction(inv);
-            dvui.refresh(null, @src(), box.data().id);
             return true;
         }
         if (inv.action == kact("level.up") or inv.action == kact("level.down")) {
             e.handle(@src(), box.data());
             const moved = if (inv.action == kact("level.up")) canvas_levels.levelUp() else canvas_levels.levelDown();
             app.tell(if (moved) canvas_levels.levelStatus() else if (inv.action == kact("level.up")) "Nothing further out. " else "Nothing further in. ");
-            dvui.refresh(null, @src(), box.data().id);
             return true;
         }
     };
@@ -409,7 +401,6 @@ fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
     if (in_use) if (keymap.match1(e, kmode("canvas"))) |inv| if (inv.action == kact("canvas.tool.cancel")) {
         e.handle(@src(), box.data());
         _ = canvas_run.escape();
-        dvui.refresh(null, @src(), box.data().id);
         return true;
     };
     // A selected track's arrow keys move it, while the canvas or the
@@ -425,7 +416,6 @@ fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
                 .down => .down,
             });
             e.handle(@src(), box.data());
-            dvui.refresh(null, @src(), box.data().id);
             return true;
         }
     }
@@ -443,7 +433,6 @@ fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
         if (if (keymap.match1(e, kmode("canvas"))) |inv| inv.action == kact("canvas.tile.edit-text") else false) {
             e.handle(@src(), box.data());
             eq_edit.enterTileTrack(doc.state.context.tile);
-            dvui.refresh(null, @src(), box.data().id);
             return true;
         }
     }
@@ -452,7 +441,6 @@ fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
         if (keymap.match(e, &.{kmode("canvas.flow.table")})) |inv| {
             if (flow_view.table.tableAction(inv)) {
                 e.handle(@src(), box.data());
-                dvui.refresh(null, @src(), box.data().id);
                 return true;
             }
         }
@@ -464,7 +452,6 @@ fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
             if (txt.len > 0 and txt[0] >= ' ') {
                 e.handle(@src(), box.data());
                 flow_view.table.typeText(txt);
-                dvui.refresh(null, @src(), box.data().id);
                 return true;
             }
         }
@@ -478,7 +465,6 @@ fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
         if (keymap.match(e, in)) |inv| {
             if (eq_edit.eqAction(inv)) {
                 e.handle(@src(), box.data());
-                dvui.refresh(null, @src(), box.data().id);
                 return true;
             }
         }
@@ -490,7 +476,6 @@ fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
             if (txt.len > 0 and txt[0] >= ' ') {
                 e.handle(@src(), box.data());
                 eq_edit.eqType(txt);
-                dvui.refresh(null, @src(), box.data().id);
                 return true;
             }
         }
@@ -516,7 +501,6 @@ fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
         if (txt.len > 0 and txt[0] >= ' ') {
             e.handle(@src(), box.data());
             if (flow_view.caseSort(txt)) |sort| flow_view.insertSort(sort) else flow_view.typeIntoFlow(txt);
-            dvui.refresh(null, @src(), box.data().id);
             return true;
         }
     }
@@ -524,7 +508,6 @@ fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
     if (doc.state.context == .group and flow_view.cursorKeysReach()) {
         if (if (canvasNudge(e)) |d| canvas_groups.moveGroupKey(arrowCode(d)) else false) {
             e.handle(@src(), box.data());
-            dvui.refresh(null, @src(), box.data().id);
             return true;
         }
     }
@@ -533,7 +516,6 @@ fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
     if (doc.state.context == .unhandled and flow_view.cursorKeysReach()) {
         if (if (canvasNudge(e)) |d| canvas_unhandled.moveKey(arrowCode(d)) else false) {
             e.handle(@src(), box.data());
-            dvui.refresh(null, @src(), box.data().id);
             return true;
         }
     }
@@ -541,7 +523,6 @@ fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
     if (doc.state.context == .image and flow_view.cursorKeysReach()) {
         if (if (canvasNudge(e)) |d| canvas_images.moveImageKey(arrowCode(d)) else false) {
             e.handle(@src(), box.data());
-            dvui.refresh(null, @src(), box.data().id);
             return true;
         }
     }
@@ -549,7 +530,6 @@ fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
     if (doc.state.context == .placed_model and flow_view.cursorKeysReach()) {
         if (if (canvasNudge(e)) |d| placed_models.moveKey(arrowCode(d)) else false) {
             e.handle(@src(), box.data());
-            dvui.refresh(null, @src(), box.data().id);
             return true;
         }
     }
@@ -557,7 +537,6 @@ fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
     if (doc.state.context == .generated and flow_view.cursorKeysReach()) {
         if (if (canvasNudge(e)) |d| app.moveGeneratedKey(arrowCode(d)) else false) {
             e.handle(@src(), box.data());
-            dvui.refresh(null, @src(), box.data().id);
             return true;
         }
     }
@@ -565,7 +544,6 @@ fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
     if (doc.state.context == .view and flow_view.cursorKeysReach()) {
         if (if (canvasNudge(e)) |d| canvas_insets.moveInsetKey(arrowCode(d)) else false) {
             e.handle(@src(), box.data());
-            dvui.refresh(null, @src(), box.data().id);
             return true;
         }
     }
@@ -574,7 +552,6 @@ fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
     if (doc.state.context == .art and flow_view.cursorKeysReach()) {
         if (if (canvasNudge(e)) |d| canvas_shapes.moveArtKey(arrowCode(d)) else false) {
             e.handle(@src(), box.data());
-            dvui.refresh(null, @src(), box.data().id);
             return true;
         }
     }
@@ -585,14 +562,12 @@ fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
     if ((canvas_select.engage_n > 0 or doc.engage_lock != null) and canvas_select.engaging() and flow_view.cursorKeysReach()) {
         if (if (keymap.match1(e, kmode("canvas.engage"))) |inv| canvas_pointer.engageAction(inv) else false) {
             e.handle(@src(), box.data());
-            dvui.refresh(null, @src(), box.data().id);
             return true;
         }
     }
     if (doc.selection.items.len > 0 and doc.track_cursor == null and flow_view.cursorKeysReach()) {
         if (if (keymap.match1(e, kmode("canvas.selection"))) |inv| canvas_select.selectionAction(inv) else false) {
             e.handle(@src(), box.data());
-            dvui.refresh(null, @src(), box.data().id);
             return true;
         }
     }
@@ -615,14 +590,12 @@ fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
             if (e.evt == .text and inv == null) {
                 if (e.evt.text.action == .value) flow_view.caseQueryAdd(e.evt.text.action.value.txt);
                 e.handle(@src(), box.data());
-                dvui.refresh(null, @src(), box.data().id);
                 return true;
             }
             flow_view.cases.case_picker = false;
         }
         if (if (inv) |v| flow_view.flowAction(v) else false) {
             e.handle(@src(), box.data());
-            dvui.refresh(null, @src(), box.data().id);
             return true;
         }
     }
@@ -648,14 +621,12 @@ fn onCanvasKey(e: *dvui.Event, box: *dvui.BoxWidget) void {
         doc.selection.clearRetainingCapacity();
         doc.segment_picks.clearRetainingCapacity();
         doc.picked_constraint = null;
-        dvui.refresh(null, @src(), box.data().id);
         return;
     }
     if (del and doc.picked_constraint != null) {
         app.act(.removeConstraint, .{doc.picked_constraint.?}) catch {};
         doc.picked_constraint = null;
         e.handle(@src(), box.data());
-        dvui.refresh(null, @src(), box.data().id);
         return;
     }
     if (del and doc.path_selected != null and canvas_dims.pathRegion() != null) {
@@ -667,7 +638,6 @@ fn onCanvasKey(e: *dvui.Event, box: *dvui.BoxWidget) void {
     if (del and doc.state.context == .guide) {
         e.handle(@src(), box.data());
         _ = app.runButtonAction(.{ .action = kact("guide.remove"), .arg = 0 });
-        dvui.refresh(null, @src(), box.data().id);
         return;
     }
     if (del and !canvas_run.holding()) {
@@ -676,44 +646,37 @@ fn onCanvasKey(e: *dvui.Event, box: *dvui.BoxWidget) void {
                 e.handle(@src(), box.data());
                 app.actV(.removePanel, .{pi});
                 doc.state.context = app.workspaceContext();
-                dvui.refresh(null, @src(), box.data().id);
             },
             // The same action as its Remove button.
             .region => {
                 e.handle(@src(), box.data());
                 _ = app.runButtonAction(.{ .action = kact("track.remove"), .arg = 0 });
-                dvui.refresh(null, @src(), box.data().id);
             },
             .art => |l| {
                 e.handle(@src(), box.data());
                 app.actV(.removeArt, .{ l.panel, l.index });
                 doc.state.context = .{ .panel = l.panel };
-                dvui.refresh(null, @src(), box.data().id);
             },
             .sketch => |sc| {
                 e.handle(@src(), box.data());
                 app.actV(.removeSketchView, .{ sc.space, sc.index });
                 doc.state.context = .{ .space = sc.space };
-                dvui.refresh(null, @src(), box.data().id);
             },
             .figure_place => |c| {
                 e.handle(@src(), box.data());
                 app.actV(.removeFigurePlace, .{ c.space, c.index });
                 doc.selection.clearRetainingCapacity();
                 doc.state.context = .{ .space = c.space };
-                dvui.refresh(null, @src(), box.data().id);
             },
             .image => |im| {
                 e.handle(@src(), box.data());
                 app.actV(.removeImage, .{ im.space, im.index });
                 doc.state.context = .{ .space = im.space };
-                dvui.refresh(null, @src(), box.data().id);
             },
             .view => |v| {
                 e.handle(@src(), box.data());
                 app.actV(.removeView, .{ v.space, v.index });
                 doc.state.context = .{ .space = v.space };
-                dvui.refresh(null, @src(), box.data().id);
             },
             // A tile leaves its track, which closes up behind it.
             .tile => |id| {
@@ -727,7 +690,6 @@ fn onCanvasKey(e: *dvui.Event, box: *dvui.BoxWidget) void {
                     if (f.tile.region >= doc.state.model.regionsIn(f.parent).len) break :blk app.parentContext(f.parent);
                     break :blk .{ .row = .{ .parent = f.parent, .region = f.tile.region, .row = f.tile.row } };
                 } else .worksheet;
-                dvui.refresh(null, @src(), box.data().id);
             },
             else => {},
         }
@@ -735,7 +697,7 @@ fn onCanvasKey(e: *dvui.Event, box: *dvui.BoxWidget) void {
 }
 
 /// Where the pointer is: hover, engagement and the spark.
-fn onPosition(box: *dvui.BoxWidget, area: dvui.Rect.Physical, drawing: bool, me: dvui.Event.Mouse) void {
+fn onPosition(area: dvui.Rect.Physical, drawing: bool, me: dvui.Event.Mouse) void {
     // The pointer's worksheet position, for the rulers and readout.
     const at = doc.state.view.toMm(area, me.p);
     doc.state.mouse = if (area.contains(me.p) and (app.openCanvas() or canvas_pick.contains(doc.state.model.sheet.box(), at))) at else null;
@@ -757,12 +719,12 @@ fn onPosition(box: *dvui.BoxWidget, area: dvui.Rect.Physical, drawing: bool, me:
         // it moves.
         const moved = me.p.x != canvas_select.engage_last_px.x or me.p.y != canvas_select.engage_last_px.y;
         canvas_select.engage_last_px = me.p;
-        if (canvas_select.engageKey() != before or (doc.engage_lock != null and moved)) dvui.refresh(null, @src(), box.data().id);
+        if (canvas_select.engageKey() != before or (doc.engage_lock != null and moved)) redraw.ask();
     }
     if (doc.state.tool == .constrain) {
         const was = doc.constrain_hover;
         doc.constrain_hover = if (area.contains(me.p)) canvas_select.featureHit(at) else null;
-        if (!std.meta.eql(was, doc.constrain_hover)) dvui.refresh(null, @src(), box.data().id);
+        if (!std.meta.eql(was, doc.constrain_hover)) redraw.ask();
     }
     canvas_select.pointer_mark = null;
     if (doc.state.tool == .select and area.contains(me.p)) if (canvas_select.selectionPointer(at)) |c| {
@@ -777,11 +739,11 @@ fn onPosition(box: *dvui.BoxWidget, area: dvui.Rect.Physical, drawing: bool, me:
                 canvas_select.pointer_mark = .{ .mark = c, .p = me.p };
             },
         }
-        dvui.refresh(null, @src(), box.data().id);
+        redraw.ask();
     };
     // The drawn pointer (`drawPointer`), redrawn as the
     // pointer moves.
-    if (me.p.x != canvas_pointer.pointer_last_px.x or me.p.y != canvas_pointer.pointer_last_px.y) dvui.refresh(null, @src(), box.data().id);
+    if (me.p.x != canvas_pointer.pointer_last_px.x or me.p.y != canvas_pointer.pointer_last_px.y) redraw.ask();
     canvas_pointer.pointer_last_px = me.p;
     if (canvas_select.pointer_mark != null) {
         // Set above.
@@ -814,12 +776,10 @@ fn onPress(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, drawi
         // text track: that, not the text.
         doc.state.press_consumed = true;
         doc.last_click = null;
-        dvui.refresh(null, @src(), box.data().id);
     } else if (doc.state.tool == .select and me.button.pointer() and !canvas_select.primaryMod(me.mod) and !canvas_select.engagingPoint() and !canvas_tracks.selectionHandleAt(doc.state.view.toMm(area, me.p)) and flow_view.textPress(doc.state.view.toMm(area, me.p), me.mod.shift())) {
         // Well inside a used segment of a text track: the text
         // cursor there, typing (see "Clicking into text").
         doc.state.press_consumed = true;
-        dvui.refresh(null, @src(), box.data().id);
     } else if (doc.state.tool == .select and canvas_snap.boundary_mode and me.button.pointer() and !me.mod.shift() and !canvas_select.primaryMod(me.mod) and !canvas_select.engagingPoint() and !canvas_tracks.selectionHandleAt(doc.state.view.toMm(area, me.p)) and canvas_tracks.nearestBoundary(doc.state.view.toMm(area, me.p)) != null) {
         // Select boundaries: the nearest boundary's container,
         // made the selection (its drag points shown). With no
@@ -828,13 +788,11 @@ fn onPress(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, drawi
         _ = canvas_tracks.hoverPress(doc.state.view.toMm(area, me.p));
         doc.state.press_consumed = true;
         doc.last_click = null;
-        dvui.refresh(null, @src(), box.data().id);
     } else if (doc.state.tool == .select and me.button.pointer() and !me.mod.shift() and !canvas_select.primaryMod(me.mod) and !canvas_select.engagingPoint() and canvas_tracks.hoverPress(doc.state.view.toMm(area, me.p))) {
         // Pointing: a container by its outline, content from
         // inside (see "Pointing").
         doc.state.press_consumed = true;
         doc.last_click = null;
-        dvui.refresh(null, @src(), box.data().id);
     } else if (doc.state.tool == .select and me.button.pointer() and me.mod.shift() and !canvas_select.primaryMod(me.mod) and !canvas_select.engagingPoint() and canvas_tracks.segmentPress(doc.state.view.toMm(area, me.p))) {
         // Shift+click on a boundary: the segment of its path
         // there (see "Segments of paths").
@@ -868,11 +826,9 @@ fn onMotion(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, me: 
     if (flow_view.caret.text_drag) {
         e.handle(@src(), box.data());
         flow_view.textDragTo(at);
-        dvui.refresh(null, @src(), box.data().id);
     } else if (canvas_run.pressed) {
         // Followed once a frame (`canvas_run.tick`).
         e.handle(@src(), box.data());
-        dvui.refresh(null, @src(), box.data().id);
     } else if (dvui.dragging(me, null)) |d| {
         e.handle(@src(), box.data());
         // A drag from a panel moves it; from line art, an
@@ -918,7 +874,6 @@ fn onMotion(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, me: 
             _ = canvas_select.selectionPress(from.?, canvas_tracks.press_px);
         } else if (doc.track_cursor == null) canvas_run.holdBox(from.?, canvas_tracks.press_px);
         canvas_run.point(at, me.p);
-        dvui.refresh(null, @src(), box.data().id);
     }
 }
 
@@ -936,5 +891,4 @@ fn onRelease(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, me:
     doc.state.press_at = null;
     dvui.captureMouse(null, e.num);
     dvui.dragEnd(me.button);
-    dvui.refresh(null, @src(), box.data().id);
 }

@@ -16,6 +16,7 @@ const glyphic = @import("graven_glyphic");
 const display = @import("display.zig");
 const keymap = @import("keymap.zig");
 const dvui = @import("dvui");
+const redraw = @import("redraw.zig");
 const menus = @import("menus.zig");
 const layout = @import("graven_layout");
 const fs = @import("graven_fontsearch");
@@ -536,7 +537,6 @@ fn pressed(data: *dvui.WidgetData) bool {
         if (!dvui.eventMatchSimple(e, data)) continue;
         if (e.evt == .mouse and e.evt.mouse.action == .press and e.evt.mouse.button.pointer()) {
             e.handle(@src(), data);
-            dvui.refresh(null, @src(), data.id);
             return true;
         }
     }
@@ -741,7 +741,7 @@ fn familyRow(a: Allocator, f: fs.Family, fk: usize, n_files: usize, is_open: boo
         }
         if (clicked) {
             setFamilyOpen(f.name, !is_open);
-            dvui.refresh(null, @src(), row.data().id);
+            redraw.ask();
         }
     }
     if (wrap) {
@@ -830,7 +830,6 @@ fn fileRow(loc: []const u8, info: FileInfo, by_record: []const ?fs.Hit, id: usiz
         if (e.evt == .mouse and e.evt.mouse.action == .press and e.evt.mouse.button.pointer()) {
             e.handle(@src(), row.data());
             selected = lead;
-            dvui.refresh(null, @src(), row.data().id);
         }
     }
 }

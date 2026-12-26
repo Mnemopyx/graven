@@ -14,6 +14,7 @@
 
 const std = @import("std");
 const dvui = @import("dvui");
+const redraw = @import("redraw.zig");
 const menus = @import("menus.zig");
 const units = @import("graven_layout").units;
 const gunits = @import("graven_layout").gom_units;
@@ -120,7 +121,7 @@ pub fn beginFrame() void {
     }
     // The keyboard leaves the field: drawn this frame, it offers its text.
     dvui.focusWidget(null, ed.subwindow, null);
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 /// Keeps text entry `te` to the rule: while it is not being edited it
@@ -135,7 +136,7 @@ pub fn accept(te: *dvui.TextEntryWidget, value: []const u8) ?[]const u8 {
         dvui.dataSet(null, id, "editing", false);
         dvui.dataSetSlice(null, id, "orig", value);
         te.textSet(sc.text, false);
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
         if (std.mem.eql(u8, sc.text, value)) return null;
         const out = dvui.currentWindow().arena().dupe(u8, sc.text) catch return null;
         if (on_accept) |f| f();

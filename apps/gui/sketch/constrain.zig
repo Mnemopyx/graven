@@ -1,6 +1,7 @@
 const std = @import("std");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const redraw = @import("../redraw.zig");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
 const marks = layout.sketch_marks;
@@ -1003,7 +1004,7 @@ pub fn skDimEntry(area: dvui.Rect.Physical) void {
             d.focus_tries -= 1;
             dvui.focusSubwindow(null, null);
             dvui.focusWidget(te.data().id, null, null);
-            dvui.refresh(null, @src(), null);
+            redraw.ask();
         }
     }
     // A size given to an informational dimension is one for it to hold.

@@ -574,7 +574,6 @@ pub fn sheetView(v: u8) void {
                     e.handle(@src(), grid.data());
                     const d = &edit.draft.?;
                     if (std.mem.concat(a, u8, &.{ d.text(), tv.txt })) |t| d.set(t) else |_| {}
-                    dvui.refresh(null, @src(), grid.data().id);
                 },
                 else => {},
             }
@@ -585,7 +584,6 @@ pub fn sheetView(v: u8) void {
                 .value => |tv| if (tv.txt.len > 0) {
                     e.handle(@src(), grid.data());
                     edit.sheetEditWith(tv.txt);
-                    dvui.refresh(null, @src(), grid.data().id);
                 },
                 else => {},
             }
@@ -594,7 +592,6 @@ pub fn sheetView(v: u8) void {
         const inv = keymap.match1(e, if (edit.draft != null) kmode("sheet.edit") else kmode("sheet")) orelse continue;
         if (!runSheet(inv)) continue;
         e.handle(@src(), grid.data());
-        dvui.refresh(null, @src(), grid.data().id);
     };
     // The sheet as it is after the keys' edits.
     const sh = m.sheets.items[si];
@@ -764,12 +761,10 @@ pub fn sheetView(v: u8) void {
             .wheel_y => |dy| {
                 e.handle(@src(), grid.data());
                 if (me.mod.shift()) scroll[0] = @max(0, scroll[0] - dy) else scroll[1] = @max(0, scroll[1] - dy);
-                dvui.refresh(null, @src(), grid.data().id);
             },
             .wheel_x => |dx| {
                 e.handle(@src(), grid.data());
                 scroll[0] = @max(0, scroll[0] - dx);
-                dvui.refresh(null, @src(), grid.data().id);
             },
             .press => if (me.button == .right and on_bar == null) {
                 // The context menu, on the cell, row or column pressed
@@ -788,7 +783,6 @@ pub fn sheetView(v: u8) void {
                     } else if (!in_top and !in_left) doc.sheet_sel = .{ .sheet = id, .row = r, .col = c };
                 }
                 menu_at = .{ .v = v, .p = me.p.toNatural() };
-                dvui.refresh(null, @src(), grid.data().id);
             } else if (me.button.pointer() and !in_top and !in_left and on_bar == null and edit.draft != null and edit.draft.?.sheet == id and edit.pointAt() != null) {
                 // Typing a formula: the cell clicked (a block dragged over)
                 // goes into it as an address, the edit going on.
@@ -798,7 +792,6 @@ pub fn sheetView(v: u8) void {
                 edit.point(r, c, r, c);
                 press = .{ .point = .{ r, c } };
                 dvui.captureMouse(grid.data(), e.num);
-                dvui.refresh(null, @src(), grid.data().id);
             } else if (me.button.pointer()) {
                 e.handle(@src(), grid.data());
                 app.view_to_activate = v;
@@ -864,7 +857,6 @@ pub fn sheetView(v: u8) void {
                     }
                 }
                 if (press != .none) dvui.captureMouse(grid.data(), e.num);
-                dvui.refresh(null, @src(), grid.data().id);
             },
             .motion => if (captured) {
                 e.handle(@src(), grid.data());
@@ -892,7 +884,6 @@ pub fn sheetView(v: u8) void {
                     },
                     .none => {},
                 }
-                dvui.refresh(null, @src(), grid.data().id);
             },
             .release => if (captured) {
                 e.handle(@src(), grid.data());
@@ -908,7 +899,6 @@ pub fn sheetView(v: u8) void {
                 }
                 press = .none;
                 dvui.captureMouse(null, e.num);
-                dvui.refresh(null, @src(), grid.data().id);
             },
             else => {},
         }

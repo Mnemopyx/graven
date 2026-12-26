@@ -1,6 +1,7 @@
 const std = @import("std");
 const title_bar = @import("../title_bar.zig");
 const dvui = @import("dvui");
+const redraw = @import("../redraw.zig");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
 const guides = @import("../guide.zig");
@@ -141,7 +142,6 @@ pub var show_rulers: bool = false;
 pub fn setRulers(arg: i32) void {
     show_rulers = if (arg < 0) !show_rulers else arg != 0;
     app.tell(if (show_rulers) "Rulers shown beside the pointer (; hides them). " else "Rulers hidden (; shows them). ");
-    dvui.refresh(null, @src(), null);
 }
 
 /// A worksheet point as the rulers count it: on a canvas, as it is; on a

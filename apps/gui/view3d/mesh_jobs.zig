@@ -1,6 +1,7 @@
 const std = @import("std");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const redraw = @import("../redraw.zig");
 const layout = @import("graven_layout");
 const geom = layout.geom;
 const manufacture = layout.model.manufacture;
@@ -507,7 +508,7 @@ pub fn sourceMesh(src: MeshSource, tolerance: f64) ?*const MeshSlot {
     }
     // One build at a time: a newer one starts when it is done.
     if (mesh_job == null and doc.state.placed_rev == m.revision) startMeshJob(src, tolerance);
-    if (mesh_job != null) dvui.refresh(null, @src(), null);
+    if (mesh_job != null) redraw.ask();
     meshJobCollect();
     const got = meshSlotOf(src) orelse return null;
     return if (got.gen == doc.doc_generation) got else null;

@@ -1,5 +1,6 @@
 const std = @import("std");
 const dvui = @import("dvui");
+const redraw = @import("redraw.zig");
 const layout = @import("graven_layout");
 const maturity = @import("maturity.zig");
 const display = @import("display.zig");
@@ -732,7 +733,7 @@ pub fn runPlanChecks(id: ObjectId) void {
     doc.plan_checks_gen = doc.doc_generation;
     const ms = @as(f64, @floatFromInt(t0.durationTo(std.Io.Clock.awake.now(dvui.io)).nanoseconds)) / 1e6;
     app.tell(std.fmt.bufPrint(&app.check_status_buf, "Checked {s}'s {d} operation{s} in {d:.0} ms: {d} failing, {d} marginal. ", .{ plan.name, plan.operations.len, if (plan.operations.len == 1) "" else "s", ms, fails, marginal }) catch "Checked. ");
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 /// A plan whose checks run once its panels are laid out (Make as a PCB).
@@ -747,7 +748,7 @@ pub fn runPendingChecks() void {
         return;
     }
     if (doc.state.placed_rev != m.revision) {
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
         return;
     }
     const id = checks_pending;
@@ -878,6 +879,21 @@ fn postPlanFiles(id: ObjectId) !void {
     app.sayFmt(.info, "Writing {s}'s files to {s}. ", .{ plan.name, dir });
 }
 
+/// Panel `id` written at `path` as 3MF, on the same lane.
+pub fn writePanel(id: ObjectId, path: []const u8) !void {
+    const gpa = doc.state.gpa;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    errdefer arena.deinit();
+    const own = try arena.allocator().dupe(u8, path);
+    try writing.ensureUnusedCapacity(gpa, 1);
+    if (files_lane == null) files_lane = .init(off_thread.host());
+    const work: plan_files.Work = .{ .arena = arena, .plan = id, .panel_path = own, .laid = doc.state.laid.?.hold(), .dir = std.fs.path.dirname(own) orelse "." };
+    arena = .init(gpa);
+    _ = try files_lane.?.post(work);
+    writing.appendAssumeCapacity(id);
+    app.sayFmt(.info, "Writing {s}. ", .{std.fs.path.basename(path)});
+}
+
 /// The document's 3D references' files, by index.
 pub fn bedRefs(a: std.mem.Allocator) ![]const plan_files.Ref {
     const m = &doc.state.model;
@@ -914,14 +930,23 @@ pub fn takeWritten() void {
         };
         defer plan_files.Work.drop(&r);
         const s = if (r.files == 1) "" else "s";
-        if (r.failed) |f|
+        if (r.panel) {
+            if (r.failed != null)
+                app.sayFmt(.warning, "{s} could not be written. ", .{r.name})
+            else if (r.square != null)
+                app.sayFmt(.warning, "Exported {s} ({f}), but its edges are square: they could not be rounded. ", .{ r.name, sizeOf(r.bytes) })
+            else
+                app.sayFmt(.info, "Exported {s} as 3MF ({f}, {d:.1} s). ", .{ r.name, sizeOf(r.bytes), @as(f64, @floatFromInt(r.ns)) / 1e9 });
+        } else if (r.failed) |f|
             app.sayFmt(.warning, "Wrote {d} of {s}'s files to {s}; {s} could not be made. ", .{ r.files, r.name, r.dir, f })
+        else if (r.square) |f|
+            app.sayFmt(.warning, "Wrote {s}'s files to {s}, but the edges in {s} are square: they could not be rounded. ", .{ r.name, r.dir, f })
         else if (r.files == 0)
             app.sayFmt(.info, "{s} makes nothing yet: give its operations processes and layers. ", .{r.name})
         else
             app.sayFmt(.info, "Wrote {d} file{s} of {s} to {s} ({f}, {d:.1} s). ", .{ r.files, s, r.name, r.dir, sizeOf(r.bytes), @as(f64, @floatFromInt(r.ns)) / 1e9 });
         if (say_written) std.debug.print("GRAVEN_PLAN_WRITE: {s}\n", .{doc.state.status});
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
     }
 }
 
@@ -1099,7 +1124,6 @@ pub fn manufactureView(v: u8) void {
                 look.cx -= (me.p.x - camera3d.mfg_drag.x) / look.ppm;
                 look.cy += (me.p.y - camera3d.mfg_drag.y) / look.ppm;
                 camera3d.mfg_drag = me.p;
-                dvui.refresh(null, @src(), null);
             },
             .wheel_y => |dy| if (dvui.eventMatchSimple(e, box.data())) {
                 e.handle(@src(), box.data());

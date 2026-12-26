@@ -31,7 +31,75 @@ pub const File = struct {
     data: []const u8,
     /// The operation it is for (an SVG); null for the part's print.
     op: ?usize = null,
+    /// A print whose edges are left square: they could not be rounded.
+    square: bool = false,
 };
+
+/// Rounds edges for 3MF. Its geometry is OCCT's (`bridge/occt/fab.zig`
+/// makes one), which this library does without.
+pub const Rounder = struct {
+    ctx: *anyopaque,
+    /// `body`, one colour's, with its edges rounded, as a closed mesh
+    /// within `tolerance`, in `a`; null when that cannot be made.
+    mesh: *const fn (ctx: *anyopaque, a: Allocator, body: fab.Body, tolerance: f64) anyerror!?threemf.Mesh,
+};
+
+/// A part's meshes for 3MF, one a colour in each of its pieces.
+pub const Meshes = struct {
+    parts: []const threemf.Part,
+    /// Some of its edges to round are left square.
+    square: bool = false,
+};
+
+/// `steps` as meshes standing on the bed. They are its flat layers' own,
+/// joined exactly (`threemf.parts`), but for the colour whose edges are
+/// rounded, which `rounder` makes; one it cannot make keeps its layers.
+pub fn meshes(a: Allocator, steps: []const fab.Step, rounds: []const fab.Round, stair_: f64, tolerance: f64, bed: threemf.Bed, rounder: ?Rounder) !Meshes {
+    const slabs = try fab.slabs(a, steps, stair_);
+    const flat = try threemf.parts(a, slabs, tolerance, .colours);
+    const main = fab.bodyColour(slabs) orelse return .{ .parts = try threemf.orient(a, flat, bed) };
+    if (rounds.len == 0) return .{ .parts = try threemf.orient(a, flat, bed) };
+    const r = rounder orelse return .{ .parts = try threemf.orient(a, flat, bed), .square = true };
+
+    // The solids take their cones whole, not as stairs, piece by piece as
+    // the flat ones are.
+    const body = try fab.body(a, steps, rounds);
+    const stairs = try threemf.pieces(a, slabs);
+    const whole = try threemf.pieces(a, body.slabs);
+    var out: std.ArrayList(threemf.Part) = .empty;
+    var square = false;
+    var k: u32 = 0;
+    for (stairs, 0..) |sl, i| {
+        const ps = try threemf.parts(a, sl, tolerance, .colours);
+        if (ps.len == 0) continue;
+        defer k += 1;
+        for (ps) |p| {
+            var q = p;
+            q.piece = k;
+            if (std.mem.eql(u8, p.colour, main)) {
+                const same = whole.len == stairs.len;
+                const one: fab.Body = .{
+                    .slabs = try fab.ofColour(a, if (same) whole[i] else sl, main),
+                    .cones = if (same) body.cones else &.{},
+                    .rounds = rounds,
+                };
+                if (try r.mesh(r.ctx, a, one, tolerance)) |mesh| q.mesh = mesh else square = true;
+            }
+            try out.append(a, q);
+        }
+    }
+    return .{ .parts = try threemf.orient(a, out.items, bed), .square = square };
+}
+
+/// Panel `panel` as 3MF: its fabrication layers as the active plan colours
+/// them, else as they are, whatever makes them.
+pub fn panel3mf(a: Allocator, m: *const model.Model, panel: usize, placed: *const place.Placed, faces: []const *font.Face, bed: threemf.Bed, rounder: ?Rounder) !File {
+    const pn = m.panels.items[panel].*;
+    const plan = try fab.plan(a, m, panel, placed, faces);
+    const ms = try meshes(a, plan.steps, try fab.rounds(a, pn.fab), stair(m.processOf(panel)), m.exportTolerance(), bed, rounder);
+    const name = m.nameOf(pn);
+    return .{ .name = name, .data = try threemf.packageMeta(a, name, ms.parts, try threemfMeta(a, m)), .square = ms.square };
+}
 
 /// What a plan's FDM operations make of one part, before it is made: its
 /// outlines, their heights and colours, and what its files say of it. Its
@@ -43,17 +111,19 @@ pub const Print = struct {
     stem: []const u8,
     /// As `fab.madeBy` gives them; null: they could not be worked out.
     steps: ?[]const fab.Step,
-    /// Its edges filleted or chamfered (in its STEP; its 3MF, made of flat
-    /// layers, does not have them yet).
+    /// Its edges filleted or chamfered.
     rounds: []const fab.Round = &.{},
     stair: f64,
     tolerance: f64,
     meta: threemf.Meta,
 
-    pub fn threeMf(p: Print, a: Allocator) !File {
-        const slabs = try fab.slabs(a, p.steps orelse return error.NoSteps, p.stair);
-        const ps = try threemf.orient(a, try threemf.parts(a, slabs, p.tolerance, .colours), .bottom);
-        return .{ .name = try std.fmt.allocPrint(a, "{s}.3mf", .{p.stem}), .data = try threemf.packageMeta(a, p.name, ps, p.meta) };
+    pub fn threeMf(p: Print, a: Allocator, rounder: ?Rounder) !File {
+        const ms = try meshes(a, p.steps orelse return error.NoSteps, p.rounds, p.stair, p.tolerance, .bottom, rounder);
+        return .{
+            .name = try std.fmt.allocPrint(a, "{s}.3mf", .{p.stem}),
+            .data = try threemf.packageMeta(a, p.name, ms.parts, p.meta),
+            .square = ms.square,
+        };
     }
 
     /// For STEP, through OCCT.
@@ -159,11 +229,12 @@ pub fn stair(pr: anytype) f64 {
 }
 
 /// Part `panel` of plan `mp` as `placed` lays it out (`faces`: the faces
-/// its labels were set in): its files. Allocated from `a` (an arena).
-pub fn part(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: usize, placed: *const place.Placed, faces: []const *font.Face) !PartOutput {
+/// its labels were set in): its files, its print's edges rounded by `rounder`.
+/// Allocated from `a` (an arena).
+pub fn part(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: usize, placed: *const place.Placed, faces: []const *font.Face, rounder: ?Rounder) !PartOutput {
     if (mp.part(m.panels.items[panel].id) == null) return .{ .files = &.{} };
     const p = try printOf(a, m, mp, panel, placed, faces) orelse return .{ .files = try drawings(a, m, mp, panel, placed, faces) };
-    const print = [_]File{try p.threeMf(a)};
+    const print = [_]File{try p.threeMf(a, rounder)};
     return .{
         .files = try std.mem.concat(a, File, &.{ &print, try drawings(a, m, mp, panel, placed, faces) }),
         .printed = try p.body(a),
@@ -1112,6 +1183,7 @@ pub fn pcbLook(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel:
 /// `to`, which has of `each`'s
 ///
 ///     check, file and failed, and
+///     rounder() ?Rounder
 ///     solids(body, part name, file stem) E!void   // for STEP
 ///
 /// `scratch` as `each`'s.
@@ -1120,7 +1192,9 @@ pub fn eachPrint(scratch: *std.heap.ArenaAllocator, prints: []const Print, to: a
     for (prints) |p| {
         defer _ = scratch.reset(.retain_capacity);
         try to.check();
-        const f = p.threeMf(a) catch {
+        const f = p.threeMf(a, to.rounder()) catch {
+            // (Told to stop, it is not that it cannot be made.)
+            try to.check();
             try to.failed(p.name);
             continue;
         };

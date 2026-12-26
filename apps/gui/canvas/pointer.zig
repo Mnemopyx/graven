@@ -1,6 +1,7 @@
 const std = @import("std");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const redraw = @import("../redraw.zig");
 const layout = @import("graven_layout");
 const icons = @import("../icons.zig");
 const menus = @import("../menus.zig");
@@ -143,7 +144,7 @@ fn keepSpark() void {
     const back = dvui.currentWindow().backend.impl;
     if (back.cursor_last == .hidden) {
         dvui.cursorSet(.arrow);
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
         return;
     }
     dvui.cursorSet(back.cursor_last);
@@ -165,7 +166,7 @@ pub fn sparkFrameEnd() void {
         if (spark_old) |o| c.SDL_DestroyCursor(o);
         spark_old = cur;
         spark_cursor = null;
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
     };
     spark_wanted = false;
 }
@@ -463,7 +464,7 @@ pub fn openObjectsMenu() bool {
     const ns = dvui.windowNaturalScale();
     app.constrain_menu_from = .{ .x = m.x / ns, .y = m.y / ns, .w = 1, .h = 1 };
     app.constrain_menu_frame = dvui.frameTimeNS();
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
     return true;
 }
 
@@ -745,7 +746,7 @@ pub fn constrainPromptWindow() void {
     if (cancel) {
         doc.constrain_prompt = null;
         doc.constrain_batch = null;
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
         return;
     }
     if (!go) return;
@@ -758,7 +759,7 @@ pub fn constrainPromptWindow() void {
         const main_sw = dvui.currentWindow().data().id;
         dvui.focusSubwindow(main_sw, null);
         if (flow_view.caret.canvas_id) |id| dvui.focusWidget(id, main_sw, null);
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
         return;
     }
     canvas_select.drag_count += 1;
@@ -770,5 +771,5 @@ pub fn constrainPromptWindow() void {
     }
     doc.constrain_prompt = null;
     if (flow_view.caret.canvas_id) |id| dvui.focusWidget(id, null, null);
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }

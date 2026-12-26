@@ -527,6 +527,16 @@ pub fn shown() ?*const tools.Made {
     return if (s.shown) |*m| m else null;
 }
 
+/// The newest preview of a run under way, for what tells of the sketch
+/// as it stands (Properties): none before its first answer, nor when it
+/// only chooses.
+pub fn trial() ?*const tools.Made {
+    const s = if (made) |*x| x else return null;
+    if (s.run.n == 0) return null;
+    const m = shown() orelse return null;
+    return if (m.refused == null and !m.tool.only_chooses) m else null;
+}
+
 /// Once a frame, before the sketch is drawn: the pointer followed, and
 /// what is done given to the document.
 pub fn tick() void {

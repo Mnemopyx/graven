@@ -16,6 +16,7 @@
 const title_bar = @import("../title_bar.zig");
 const std = @import("std");
 const dvui = @import("dvui");
+const redraw = @import("../redraw.zig");
 const app = @import("../main.zig");
 const docviews = @import("../views.zig");
 const doc = @import("../doc.zig");
@@ -89,7 +90,7 @@ pub fn show(section: ?Section, another: bool) void {
         if (app.vl.open[k] and app.vl.views[k].kind == .settings) {
             if (section) |s| app.vl.views[k].target = @backingInt(s);
             app.vl.select(@intCast(k));
-            dvui.refresh(null, @src(), null);
+            redraw.ask();
             return;
         }
     };
@@ -108,7 +109,7 @@ pub fn show(section: ?Section, another: bool) void {
         return;
     };
     app.vl.select(nv);
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 /// Settings viewport `v`: its sections on the left, the chosen one's

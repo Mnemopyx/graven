@@ -1114,11 +1114,12 @@ fn writePlan(init: std.process.Init, m: *layout.Model, doc_path: []const u8, out
         const pi = m.panelIndex(layout.model.refId(pt.panel)) orelse continue;
         var placed = try layout.solve(init.gpa, m, .{ .panel = pi }, labels);
         defer placed.deinit();
-        const out = try layout.produce.part(a, m, plan, pi, &placed, faces);
+        const out = try layout.produce.part(a, m, plan, pi, &placed, faces, null);
         for (out.files) |f| {
             const path = try std.fs.path.join(a, &.{ dir, f.name });
             try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = path, .data = f.data });
             std.debug.print("{s}: {d} bytes{s}{s}\n", .{ path, f.data.len, if (f.op != null) ", operation " else "", if (f.op) |k| plan.operations[k].name else "" });
+            if (f.square) std.debug.print("{s}: its edges are left square here; graven-fab --plan writes them rounded\n", .{path});
             n += 1;
         }
     }
@@ -1265,8 +1266,13 @@ fn exportDocument(init: std.process.Init, doc_path: []const u8, out_path: []cons
             issues += 1;
         };
         const data = if (as_3mf) blk: {
-            const p = try layout.fab.plan(arena, m, pi, &placed, faces);
             if (m.panels.items[pi].fab.layers.len == 0) std.debug.print("{s}: no fabrication layers: an empty 3MF\n", .{name});
+            if (opts.threemf.grouping == .colours) {
+                const f = try layout.produce.panel3mf(arena, m, pi, &placed, faces, opts.threemf.bed, null);
+                if (f.square) std.debug.print("{s}: its edges are left square here; graven-fab writes them rounded\n", .{name});
+                break :blk f.data;
+            }
+            const p = try layout.fab.plan(arena, m, pi, &placed, faces);
             const slabs = try layout.fab.slabs(arena, p.steps, layout.produce.stair(m.processOf(pi)));
             const ps = try layout.threemf.orient(arena, try layout.threemf.parts(arena, slabs, m.exportTolerance(), opts.threemf.grouping), opts.threemf.bed);
             break :blk try layout.threemf.packageMeta(arena, name, ps, try layout.produce.threemfMeta(arena, m));

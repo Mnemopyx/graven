@@ -195,6 +195,7 @@ pub const action_defs = [_]A{
     .{ .name = "file.import-program" },
     .{ .name = "file.import-legend-sheet" },
     .{ .name = "file.export-legend-sheet" },
+    .{ .name = "file.export-part" },
     .{ .name = "file.export-3mf" },
     .{ .name = "file.export-mesh" },
     .{ .name = "file.export-drawing-svg" },

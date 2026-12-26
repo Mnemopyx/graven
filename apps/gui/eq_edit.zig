@@ -1,5 +1,6 @@
 const std = @import("std");
 const dvui = @import("dvui");
+const redraw = @import("redraw.zig");
 const layout = @import("graven_layout");
 const glyphic = @import("graven_glyphic");
 const keymap = @import("keymap.zig");
@@ -1130,7 +1131,7 @@ pub fn drawCanvasEq(area: dvui.Rect.Physical, pi: Parent, l: layout.place.Placed
             };
             const changed = if (eq_measure) |was| !std.meta.eql(was, m) else true;
             eq_measure = m;
-            if (changed) dvui.refresh(null, @src(), null);
+            if (changed) redraw.ask();
         }
     }
     if (eqSelection(q)) |sel| drawEqSelection(area, r, piece, sel, at, l.lin);

@@ -22,6 +22,7 @@ pub const default_tolerance = write.default_tolerance;
 pub const prism = write.prism;
 pub const Band = write.Band;
 pub const solid = write.solid;
+pub const weld = write.weld;
 pub const closed = write.closed;
 pub const volume = write.volume;
 pub const Part = write.Part;

@@ -9,6 +9,7 @@
 
 const std = @import("std");
 const dvui = @import("dvui");
+const redraw = @import("redraw.zig");
 const app = @import("main.zig");
 const keymap = @import("keymap.zig");
 const ui_labels = @import("labels.zig");
@@ -191,7 +192,7 @@ pub fn field() void {
             var b: [200]u8 = undefined;
             app.tell(std.fmt.bufPrint(&b, "{s}: nothing for it to do here. ", .{i18n.text(c.label)}) catch "Nothing for it to do here. ");
         }
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
     }
 }
 

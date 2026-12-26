@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const redraw = @import("../redraw.zig");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
 const glyphic = @import("graven_glyphic");
@@ -254,7 +255,7 @@ pub fn levelSet(c: app.Context) void {
     doc.segment_picks.clearRetainingCapacity();
     canvas_select.hunt_clear();
     doc.last_click = null;
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
 }
 
 /// The status after a level change: where one is now.
@@ -358,7 +359,7 @@ fn levelDownInner() bool {
             .region, .row => {
                 doc.level_back = null;
                 doc.track_cursor = c;
-                dvui.refresh(null, @src(), null);
+                redraw.ask();
                 return true;
             },
             else => {},
@@ -386,7 +387,7 @@ fn levelDownInner() bool {
             const head = doc.state.model.threadHead(pr.parent, pr.region);
             doc.state.context = .{ .region = .{ .parent = pr.parent, .region = pr.region } };
             doc.track_cursor = .{ .parent = head.parent, .region = head.region, .index = 0 };
-            dvui.refresh(null, @src(), null);
+            redraw.ask();
             return true;
         },
         else => {},

@@ -8,16 +8,18 @@ const occt = @import("zparades_occt");
 const fab = @import("occt_fab");
 
 const usage =
-    \\usage: graven-fab [--check] [--font <file>] [--panel <name>] <document> <out.step>
+    \\usage: graven-fab [--check] [--font <file>] [--panel <name>] <document> <out.step|out.3mf>
     \\         A document's panels (or the one named) as colour-FDM solids: each panel's
     \\         fabrication layers built into one solid per colour, none overlapping,
     \\         written as STEP (one named, coloured solid per filament) with a report;
     \\         with several panels, each to <out>-<panel name>.step.
+    \\         As .3mf: closed meshes, one a filament, their rounded edges in them (graven
+    \\         export leaves those square).
     \\         Fonts as the GUI finds them: a fonts folder beside the document, then
     \\         $GRAVEN_FONTS or fonts/; --font sets every style in that one font file.
     \\         --check also runs OCCT's checker and measures the solids' volumes (slower).
     \\         --plan <name> writes that manufacturing plan's prints instead: each part its
-    \\         FDM operations make, in the plan's colours, as <folder>/<part>.step (the
+    \\         FDM operations make, in the plan's colours, as <folder>/<part>.step and .3mf (the
     \\         folder named in place of <out.step>; graven export --plan writes the rest).
     \\         The example: graven-fab examples/hp15c.gnf hp15c.step
     \\
@@ -137,6 +139,9 @@ fn onePart(gpa: std.mem.Allocator, io: std.Io, m: *layout.Model, panel: usize, p
     const a = arena.allocator();
     var placed = try layout.solve(gpa, m, .{ .panel = panel }, labels);
     defer placed.deinit();
+    var rounding: fab.Rounding = .{ .gpa = gpa };
+    if (mp == null and std.ascii.eqlIgnoreCase(std.fs.path.extension(path_or_dir), ".3mf"))
+        return write3mf(io, path_or_dir, try layout.produce.panel3mf(a, m, panel, &placed, faces, .bottom, rounding.rounder()));
     const p = try layout.fab.plan(a, m, panel, &placed, faces);
     const stack = m.panels.items[panel].fab;
     const names = try a.alloc([]const u8, stack.layers.len);
@@ -150,11 +155,14 @@ fn onePart(gpa: std.mem.Allocator, io: std.Io, m: *layout.Model, panel: usize, p
     for (p.off_layers) |li| std.debug.print("  flag: {s}: depth not a whole number of {d} mm layers\n", .{ names[li], layer_h });
     var path = path_or_dir;
     const body = if (mp) |pl| blk: {
-        const out = try layout.produce.part(a, m, pl, panel, &placed, faces);
+        const out = try layout.produce.part(a, m, pl, panel, &placed, faces, rounding.rounder());
         if (out.printed.slabs.len == 0) {
             std.debug.print("  {s} prints none of it\n", .{pl.name});
             return true;
         }
+        for (out.files) |f| if (std.mem.endsWith(u8, f.name, ".3mf")) {
+            _ = try write3mf(io, try std.fs.path.join(a, &.{ path_or_dir, f.name }), f);
+        };
         path = try std.fmt.allocPrint(a, "{s}/{s}.step", .{ path_or_dir, out.print_stem });
         break :blk out.printed;
     } else try layout.fab.body(a, p.steps, try layout.fab.rounds(a, stack));
@@ -184,4 +192,11 @@ fn onePart(gpa: std.mem.Allocator, io: std.Io, m: *layout.Model, panel: usize, p
     };
     std.debug.print("  wrote {s} in {d:.0} ms ({d:.0} ms in all)\n", .{ path, clock.lap(), total.lap() });
     return sound;
+}
+
+/// Writes print `f` at `path`; false when edges it should round are square.
+fn write3mf(io: std.Io, path: []const u8, f: layout.produce.File) !bool {
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = f.data });
+    std.debug.print("  wrote {s}, {d} bytes{s}\n", .{ path, f.data.len, if (f.square) ", its edges left SQUARE: they could not be rounded" else "" });
+    return !f.square;
 }

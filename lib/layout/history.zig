@@ -95,7 +95,7 @@ pub const actions = [_][:0]const u8{
     "removeGenerated",           "addProjection",         "setProjection",        "removeProjection",      "addRefPlane",            "setRefPlane",
     "removeRefPlane",            "addReferencePlane",     "mergeSheetCells",      "unmergeSheetCells",     "addWorksheet",           "renameSheetColumn",
     "addSheetCsv",           "reloadSheetCsv",       "applySheetBlock",       "moveSheetCells",         "addWorksheetGrid",
-    "setWorkbookStyle",          "setMark",               "renameObject",
+    "setWorkbookStyle",          "setMark",               "renameObject",          "newFrame",              "newSketch",             "addSketchFrom",
 };
 
 fn Fn(comptime name: []const u8) type {
@@ -834,6 +834,17 @@ pub const History = struct {
         h.redo.shrinkRetainingCapacity(first);
         h.merge_key = null;
         return true;
+    }
+
+    /// The document as the log makes it, the checkpoint and every logged
+    /// step after it: the one it is the log of, unless that was changed by
+    /// other than an action, which undo would then lose. (For tests: with
+    /// many steps, slow.)
+    pub fn replayed(h: *History, gpa: Allocator) Error!Model {
+        var m = try native.decode(gpa, h.checkpoint);
+        errdefer m.deinit();
+        for (h.log.items) |*e| try applyEntry(&m, e, h.arena.allocator());
+        return m;
     }
 
     /// `m` rebuilt: the checkpoint, then the log replayed.

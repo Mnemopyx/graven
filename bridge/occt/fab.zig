@@ -126,6 +126,44 @@ pub fn buildUntil(gpa: Allocator, a: Allocator, body: layout.fab.Body, opts: Opt
     return .{ .parts = try parts.toOwnedSlice(gpa), .skipped = skipped.items };
 }
 
+/// How finely rounded edges are meshed for 3MF beside the tolerance:
+/// facets no more than this apart in direction (15°).
+const round_angle = std.math.degreesToRadians(15.0);
+/// Vertices this near (mm) are one: far under what a printer or a 3MF
+/// file's six decimals tell apart, over what single precision loses.
+const weld_within = 1e-4;
+
+/// Rounds 3MF files' edges (`layout.produce.Rounder`) through OCCT. It
+/// must outlive the rounder it gives.
+pub const Rounding = struct {
+    gpa: Allocator,
+    stop: ?topo.Stop = null,
+
+    pub fn rounder(r: *Rounding) layout.produce.Rounder {
+        return .{ .ctx = r, .mesh = mesh };
+    }
+
+    fn mesh(ctx: *anyopaque, a: Allocator, body: layout.fab.Body, tolerance: f64) anyerror!?layout.threemf.Mesh {
+        const r: *Rounding = @ptrCast(@alignCast(ctx));
+        var built = buildUntil(r.gpa, a, body, .{}, r.stop) catch |err| switch (err) {
+            error.Occt => return null,
+            else => |e| return e,
+        };
+        defer built.deinit(r.gpa);
+        // An edge it would not round, or a piece it left out.
+        if (built.skipped.len > 0 or built.parts.len != 1) return null;
+        const m = solid.mesh.mesh(r.gpa, &built.parts[0].solid, tolerance, round_angle) catch |e| {
+            if (e == error.OutOfMemory) return error.OutOfMemory;
+            return null;
+        };
+        defer m.deinit(r.gpa);
+        const one = try layout.threemf.weld(a, m.xyz, m.idx, weld_within);
+        // (A slicer needs it whole. It is not when, say, no edge lay at the
+        // height to round: its layers are then still apart.)
+        return if (try layout.threemf.closed(a, one)) one else null;
+    }
+};
+
 /// Milliseconds between laps (monotonic).
 pub const Clock = struct {
     last: i128,

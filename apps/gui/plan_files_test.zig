@@ -159,3 +159,61 @@ test "told to stop at any check, a plan's job leaves whole files and no leak" {
         } else |err| try testing.expectEqual(error.Canceled, err);
     }
 }
+
+test "a print's rounded edges are in its 3MF, a closed mesh" {
+    const gpa = testing.allocator;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const dir = path_buf[0..try tmp.dir.realPath(io, &path_buf)];
+    var host: jobs.Host = .{ .gpa = gpa, .io = io, .wake = noWake };
+    defer host.deinit();
+    var lane: plan_files.Lane = .init(&host);
+    defer lane.deinit();
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var p = try plate(gpa);
+    defer p.m.deinit();
+    // A thinner layer on the first, so its solid is joined of two.
+    var pf = p.m.panels.items[0].fab;
+    pf.layers = &.{ pf.layers[0], .{ .name = "Lip", .source = .edge, .surface = .base_top, .dir = .up, .depth = M.measure.mm(1), .op = pf.layers[0].op } };
+    var mp = p.m.plans.items[0].*;
+    const target: []const M.manufacture.Target = &.{ mp.operations[0].targets[0], .{ .panel = mp.parts[0].panel, .layer = "Lip" } };
+    mp.operations = &.{.{ .name = "Print", .process = mp.operations[0].process, .targets = target }};
+    try p.m.setPanelFab(0, pf);
+    try p.m.setPlan(p.plan, mp);
+
+    var volumes: [3]f64 = undefined;
+    for (&volumes, [_][]const M.FabEdges{ &.{}, &.{.{ .name = "Edges", .face = .{ .layer = 1, .top = true }, .kind = .fillet, .size = 0.5 }}, &.{.{ .name = "Edges", .face = .{ .layer = 1, .top = true }, .kind = .chamfer, .size = 0.5 }} }, 0..) |*v, edges, k| {
+        var f = p.m.panels.items[0].fab;
+        f.edges = edges;
+        try p.m.setPanelFab(0, f);
+        var w = try work(gpa, &p.m, p.plan, dir);
+        // The last as Export panel as 3MF writes it.
+        if (k == 2) {
+            w.panel_path = try std.fs.path.join(w.arena.allocator(), &.{ dir, "plate.3mf" });
+            w.plan = p.m.panels.items[0].id;
+        }
+        _ = try lane.post(w);
+        const d = while (true) {
+            if (lane.takeWithin(std.time.ns_per_s)) |d| break d;
+        };
+        var r = try d.result;
+        defer plan_files.Work.drop(&r);
+        try testing.expectEqual(null, r.failed);
+        try testing.expectEqual(null, r.square);
+        const read = try layout.threemf.read.read3mf(a, try tmp.dir.readFileAlloc(io, "plate.3mf", a, .limited(1 << 24)));
+        const vertices = try a.alloc([3]f64, read.pos.len);
+        for (read.pos, vertices) |q, *to| to.* = .{ q[0], q[1], q[2] };
+        const mesh: layout.threemf.Mesh = .{ .vertices = vertices, .triangles = read.tris };
+        try testing.expect(try layout.threemf.closed(a, mesh));
+        v.* = layout.threemf.volume(mesh);
+    }
+    try testing.expectApproxEqAbs(40.0 * 20 * 3, volumes[0], 1e-3);
+    // Off each edge a triangle, off the four corners a pyramid twice counted.
+    try testing.expectApproxEqAbs(volumes[0] - (0.125 * 120 - 4 * 0.125 / 3.0), volumes[2], 1e-3);
+    // A fillet takes 1 - π/4 of the square, a little less as flat facets
+    // lie inside the arc.
+    try testing.expect(volumes[1] < volumes[0] - 6 and volumes[1] > volumes[2]);
+}

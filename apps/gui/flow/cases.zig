@@ -1,5 +1,6 @@
 const std = @import("std");
 const dvui = @import("dvui");
+const redraw = @import("../redraw.zig");
 const layout = @import("graven_layout");
 const ghost_pane = @import("../ghost.zig");
 const keymap = @import("../keymap.zig");
@@ -299,7 +300,7 @@ pub fn caseHint() void {
         var shown: u64 = 0;
     };
     const key: u64 = (if (case_picker) @as(u64, 1) else 0) | (@as(u64, active_case orelse 0xff) << 1) | (@as(u64, caseCount()) << 10) | (@as(u64, case_query_len) << 30) | (@as(u64, case_hi) << 40) | (@as(u64, std.hash.Wyhash.hash(0, case_query[0..case_query_len]) & 0xfff) << 48);
-    if (key != S.shown) dvui.refresh(null, @src(), null);
+    if (key != S.shown) redraw.ask();
     S.shown = key;
     const a = dvui.currentWindow().arena();
     const font = ghost_pane.fieldFont();

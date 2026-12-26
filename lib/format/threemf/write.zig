@@ -328,6 +328,43 @@ fn inRing(ring: []const geom.Point, p: geom.Point) bool {
     return inside;
 }
 
+/// Triangles whose faces each have vertices of their own (`xyz` 3 numbers a
+/// vertex, `idx` 3 a triangle: a CAD kernel's) as one mesh: vertices nearer
+/// than `within` are one, and triangles that leaves without an area go.
+pub fn weld(a: Allocator, xyz: []const f32, idx: []const u32, within: f64) Allocator.Error!Mesh {
+    var vertices: std.ArrayList([3]f64) = .empty;
+    const to = try a.alloc(u32, xyz.len / 3);
+    // By cells of `within`: one as near is in the same or a neighbour.
+    var cells: std.AutoHashMapUnmanaged([3]i64, std.ArrayList(u32)) = .empty;
+    for (to, 0..) |*t, i| {
+        const p: [3]f64 = .{ xyz[3 * i], xyz[3 * i + 1], xyz[3 * i + 2] };
+        var c: [3]i64 = undefined;
+        for (p, &c) |v, *k| k.* = @floor(v / within);
+        t.* = found: {
+            for (0..27) |n| {
+                const at: [3]i64 = .{ c[0] + @as(i64, @intCast(n % 3)) - 1, c[1] + @as(i64, @intCast(n / 3 % 3)) - 1, c[2] + @as(i64, @intCast(n / 9)) - 1 };
+                const there = cells.get(at) orelse continue;
+                for (there.items) |k| {
+                    const q = vertices.items[k];
+                    if (std.math.hypot(std.math.hypot(p[0] - q[0], p[1] - q[1]), p[2] - q[2]) < within) break :found k;
+                }
+            }
+            const k: u32 = @intCast(vertices.items.len);
+            try vertices.append(a, p);
+            const g = try cells.getOrPut(a, c);
+            if (!g.found_existing) g.value_ptr.* = .empty;
+            try g.value_ptr.append(a, k);
+            break :found k;
+        };
+    }
+    var triangles: std.ArrayList([3]u32) = .empty;
+    for (0..idx.len / 3) |i| {
+        const t: [3]u32 = .{ to[idx[3 * i]], to[idx[3 * i + 1]], to[idx[3 * i + 2]] };
+        if (t[0] != t[1] and t[1] != t[2] and t[2] != t[0]) try triangles.append(a, t);
+    }
+    return .{ .vertices = vertices.items, .triangles = triangles.items };
+}
+
 /// Whether the mesh is closed and consistently oriented: every directed
 /// edge appears once, and its reverse once.
 pub fn closed(a: Allocator, m: Mesh) Allocator.Error!bool {

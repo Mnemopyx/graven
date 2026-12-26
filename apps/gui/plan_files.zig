@@ -1,4 +1,4 @@
-//! A plan's files made and written, a job on a lane of its own (`lib/jobs`;
+//! A plan's files (or one panel's 3MF) made and written, a job on a lane of its own (`lib/jobs`;
 //! Mnemopyx, 2026-12-24: STEP goes to the background). The document may be
 //! edited, or another opened, while it goes on; what it writes is the
 //! document as it was when asked.
@@ -29,7 +29,9 @@ pub const Ref = struct { path: []const u8, up: layout.model.Up3d, scale: f64 };
 pub const Work = struct {
     /// The names and paths below; the lane's gpa behind it.
     arena: std.heap.ArenaAllocator,
+    /// Or, with `panel_path`, the panel that is written there as 3MF.
     plan: ObjectId,
+    panel_path: ?[]const u8 = null,
     /// The document laid out, held; none once let go.
     laid: ?*layout.laid.Laid,
     /// The folder written to, which is there.
@@ -45,13 +47,17 @@ pub const Work = struct {
     pub const Result = struct {
         arena: std.heap.ArenaAllocator,
         plan: ObjectId,
-        /// The plan's name, the folder.
+        /// One panel's 3MF, not a plan's files.
+        panel: bool = false,
+        /// The plan's name, the folder. (One panel's: its file's.)
         name: []const u8 = "",
         dir: []const u8 = "",
         files: usize = 0,
         bytes: u64 = 0,
         /// The last that could not be made.
         failed: ?[]const u8 = null,
+        /// The last print whose edges could not be rounded.
+        square: ?[]const u8 = null,
         ns: u64 = 0,
     };
 
@@ -66,7 +72,12 @@ pub const Work = struct {
         // One part's (or operation's) at a time is kept.
         var scratch: std.heap.ArenaAllocator = .init(gpa);
         defer scratch.deinit();
-        var writing: Writing = .{ .w = w, .t = t, .stop = stop, .r = &r, .scratch = &scratch };
+        var writing: Writing = .{ .w = w, .t = t, .stop = stop, .r = &r, .scratch = &scratch, .rounding = .{ .gpa = gpa, .stop = stop } };
+        if (w.panel_path) |path| {
+            try w.onePanel(&writing, path);
+            r.ns = t.host.now(t.host.io) - from;
+            return r;
+        }
         // What the prints are made from: all of it the job's own.
         var own: std.heap.ArenaAllocator = .init(gpa);
         defer own.deinit();
@@ -74,6 +85,25 @@ pub const Work = struct {
         try layout.produce.eachPrint(&scratch, prints, &writing);
         r.ns = t.host.now(t.host.io) - from;
         return r;
+    }
+
+    fn onePanel(w: *Work, writing: *Writing, path: []const u8) !void {
+        const gpa = writing.t.host.gpa;
+        const laid = w.laid.?;
+        writing.r.panel = true;
+        writing.r.name = try writing.r.arena.allocator().dupe(u8, std.fs.path.basename(path));
+        try writing.t.at("making a panel's 3MF");
+        const faces = try laid.ownFaces(gpa);
+        defer layout.laid.freeFaces(gpa, faces);
+        const m = &laid.model;
+        const panel = m.panelIndex(w.plan) orelse return error.NoPanel;
+        const placed = &laid.placed.items[m.parentSlot(.{ .panel = panel })];
+        var f = layout.produce.panel3mf(writing.scratch.allocator(), m, panel, placed, faces, .bottom, writing.rounder()) catch |err| {
+            try writing.t.at("making a panel's 3MF");
+            return err;
+        };
+        f.name = std.fs.path.basename(path);
+        try writing.file(f);
     }
 
     /// All that needs the layout, which is then let go: the prints copied
@@ -118,7 +148,13 @@ const Writing = struct {
     r: *Work.Result,
     scratch: *std.heap.ArenaAllocator,
 
+    rounding: occt3d.Rounding,
+
     pub const Error = std.mem.Allocator.Error || error{Canceled};
+
+    pub fn rounder(x: *Writing) layout.produce.Rounder {
+        return x.rounding.rounder();
+    }
 
     pub fn check(x: *Writing) Error!void {
         try x.t.at("making the plan's files");
@@ -128,6 +164,7 @@ const Writing = struct {
         try x.t.at("writing the plan's files");
         const path = try std.fs.path.join(x.scratch.allocator(), &.{ x.w.dir, f.name });
         std.Io.Dir.cwd().writeFile(x.t.host.io, .{ .sub_path = path, .data = f.data }) catch return x.failed(f.name);
+        if (f.square) x.r.square = try x.r.arena.allocator().dupe(u8, f.name);
         x.r.files += 1;
         x.r.bytes += f.data.len;
     }

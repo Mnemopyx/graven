@@ -1,6 +1,7 @@
 const std = @import("std");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const redraw = @import("../redraw.zig");
 const layout = @import("graven_layout");
 const construction_style = @import("construction.zig");
 const gen_objects = @import("../gen_objects.zig");
@@ -788,7 +789,7 @@ pub fn segmentPress(p: geom.Point) bool {
         if (sameRun(run, s.run)) {
             _ = doc.segment_picks.orderedRemove(i);
             doc.state.status = "Segment taken out of the picks. ";
-            dvui.refresh(null, @src(), null);
+            redraw.ask();
             return true;
         }
     }
@@ -801,7 +802,7 @@ pub fn segmentPress(p: geom.Point) bool {
     const chord = if (s.run.pts.len >= 2) std.math.hypot(s.run.pts[s.run.pts.len - 1].x - s.run.pts[0].x, s.run.pts[s.run.pts.len - 1].y - s.run.pts[0].y) else 0;
     const shape = if (s.run.closed) "closed" else if (@abs(len - chord) <= 1e-6 * @max(len, 1)) "straight" else "curved";
     doc.state.status = std.fmt.bufPrint(&B.buf, "Segment of {s} picked: {d:.2} mm, {s} ({d} picked; Shift+click again takes it out). ", .{ owner.kindName(), len, shape, doc.segment_picks.items.len }) catch "";
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
     return true;
 }
 
@@ -1176,7 +1177,7 @@ pub fn pressTarget(t: HoverTarget) bool {
             eq_edit.eqMove(x.offset, null);
         },
     }
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
     return true;
 }
 
@@ -1201,7 +1202,7 @@ pub fn slotPress(x: SlotHit) bool {
     const base: u32 = if (eq_edit.eqPiece(x.parent, l)) |pc| pc.base else 0;
     eq_edit.canvas_eq_seq += 1;
     eq_edit.eqMove(base + x.offset, null);
-    dvui.refresh(null, @src(), null);
+    redraw.ask();
     return true;
 }
 

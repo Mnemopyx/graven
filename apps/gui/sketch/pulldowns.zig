@@ -12,6 +12,7 @@
 
 const std = @import("std");
 const dvui = @import("dvui");
+const redraw = @import("../redraw.zig");
 const app = @import("../main.zig");
 const icons = @import("../icons.zig");
 const elements = @import("../elements.zig");
@@ -147,7 +148,7 @@ pub fn draw() void {
     keymap.choice_view = null;
     if (!offered() or doc.sketch_edit == null) {
         cursor = null;
-        if (was > 0) dvui.refresh(null, @src(), null);
+        if (was > 0) redraw.ask();
         return;
     }
     const age = keymap.choiceAge().?;
@@ -155,7 +156,7 @@ pub fn draw() void {
         dvui.timer(dvui.currentWindow().data().id, @intCast((ribbon_pane.dwell_ms - age) * 1000));
         return;
     }
-    if (was == 0) dvui.refresh(null, @src(), null);
+    if (was == 0) redraw.ask();
     ribbon_pane.drop_open = null;
     keymap.choice_view = .{ .holds = holds, .key = key };
     layOut();
@@ -176,7 +177,7 @@ pub fn draw() void {
     // Let go on one of them: chosen (its click is run next frame).
     for (dvui.events()) |*e| if (e.evt == .mouse and e.evt.mouse.action == .release and holds(e.evt.mouse.p)) {
         keymap.leaveChoice();
-        dvui.refresh(null, @src(), null);
+        redraw.ask();
     };
 }
 
@@ -312,7 +313,7 @@ fn key(code: dvui.enums.Key) void {
         return;
     }
     if (code != .left and code != .right and code != .up and code != .down) return;
-    defer dvui.refresh(null, @src(), null);
+    defer redraw.ask();
     const c = if (cursor) |*x| x else {
         cursor = .{ .col = 0, .row = 0 };
         return;

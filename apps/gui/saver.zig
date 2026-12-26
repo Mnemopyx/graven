@@ -10,6 +10,7 @@
 
 const std = @import("std");
 const dvui = @import("dvui");
+const redraw = @import("redraw.zig");
 const layout = @import("graven_layout");
 const app = @import("main.zig");
 const doc = @import("doc.zig");
@@ -191,7 +192,7 @@ pub fn take() void {
             defer u.asked.arena.deinit();
             const saved: ?saving.Work.Saved = if (d.result) |r| r.save else |_| null;
             done(&u, saved);
-            dvui.refresh(null, @src(), null);
+            redraw.ask();
         } else if (d.result) |r| {
             if (r == .log) recovery_log.written();
         } else |_| {

@@ -38,7 +38,7 @@ fn make(m: *canvas.Maker, c: canvas.Answers) canvas.Maker.Error!void {
     if (now.layers.len == 0) now.layers = try m.a.dupe(model.FabLayer, &fab.padLayers(now));
     const face = fab.topFace(now);
     var buf: [32]u8 = undefined;
-    const si = try m.do(.addSketchSpace, .{try m.a.dupe(u8, m.doc.freshName(&buf, .sketches, "Sketch"))});
+    const si = try m.do(.newSketch, .{});
     const id = m.doc.sketches.items[si].id;
     _ = try m.do(.setSketchSupport, .{ si, .{ .panel = m.doc.refFor(model.Panel, pn.id), .face = face } });
     // The panel's outline, to place them against.

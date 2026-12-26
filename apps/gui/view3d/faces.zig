@@ -15,6 +15,7 @@
 //! onto surface tool and anything else that takes a face use them.
 const std = @import("std");
 const dvui = @import("dvui");
+const redraw = @import("../redraw.zig");
 const layout = @import("graven_layout");
 const ObjectId = layout.model.ObjectId;
 const occt3d = @import("graven_occt3d");
@@ -580,7 +581,7 @@ pub fn chooseEvent(e: *dvui.Event, wd: *dvui.WidgetData, v: u8, area: dvui.Rect.
             const h = pick(s, area, cam, me.p, choose_filter);
             const was = if (hover) |hv| (hv.view == v and h != null and std.meta.eql(hv.hit.face, h.?.face)) else h == null;
             hover = if (h) |x| .{ .view = v, .hit = x } else null;
-            if (!was) dvui.refresh(null, @src(), null);
+            if (!was) redraw.ask();
         },
         .press => if (me.button == .left and dvui.eventMatchSimple(e, wd)) {
             press_at = me.p;
@@ -598,7 +599,7 @@ pub fn chooseEvent(e: *dvui.Event, wd: *dvui.WidgetData, v: u8, area: dvui.Rect.
                 const face_t = if (h) |x| shade3d.vdot(shade3d.vsub(x.p, r.o), r.d) else std.math.inf(f64);
                 if (rp.t <= face_t + 1e-6) {
                     doc.state.context = .{ .ref_plane = rp.id };
-                    dvui.refresh(null, @src(), null);
+                    redraw.ask();
                     return;
                 }
             }
@@ -610,7 +611,7 @@ pub fn chooseEvent(e: *dvui.Event, wd: *dvui.WidgetData, v: u8, area: dvui.Rect.
                     else => {},
                 }
             } else doc.state.context = .{ .space = si };
-            dvui.refresh(null, @src(), null);
+            redraw.ask();
         },
         else => {},
     }
