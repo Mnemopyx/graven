@@ -132,3 +132,4 @@ Found and mended with it:
 - `lib/jobs/files_test.zig` refuses other reading and writing in `apps/gui`, but for the places it lists with their reasons (small files, and those read once at start).
 - **Still to drain:** reading a document, decoding an image, parsing an SVG and OCCT's mesh files are one pass each without a check.
 - **Still on the event thread:** what an import adds to the document (an action like any other), an image decoded when it is first drawn, and an extension's check when it is installed.
+- **Measured** (release build, 2026-12-26): the longest frame importing a 9,000 × 9,000 PNG 9 ms (306 ms of work in the background). A table of five columns as a new worksheet: 89 ms at 1,000 rows, 135 ms at 4,000, two frames of 509 and 386 ms at 20,000 (adding it to the document, then taking its cells into the reactive model). An SVG of 60,000 shapes: one frame of 1.1 s, working out its ink for Properties.
