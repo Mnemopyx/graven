@@ -761,6 +761,23 @@ fn SpecOf(comptime P: type) type {
     return @Struct(.auto, null, &final_names, &final_types, &final_attrs);
 }
 
+/// `P` without its `space_list.Children` fields: what an action changing
+/// an item takes when its nested objects change through actions of their
+/// own.
+fn OwnOf(comptime P: type) type {
+    @setEvalBranchQuota(100_000);
+    const s = @typeInfo(P).@"struct";
+    var fnames: []const []const u8 = &.{};
+    var types: []const type = &.{};
+    var attrs: []const @TypeOf(s.field_attrs[0]) = &.{};
+    for (s.field_names, s.field_types, s.field_attrs) |f, t, at| if (!isChildren(t)) {
+        fnames = fnames ++ [1][]const u8{f};
+        types = types ++ [1]type{t};
+        attrs = attrs ++ [1]@TypeOf(at){.{ .default_value_ptr = at.default_value_ptr }};
+    };
+    return @Struct(.auto, null, fnames, types[0..types.len], attrs[0..attrs.len]);
+}
+
 fn isChildren(comptime t: type) bool {
     return @typeInfo(t) == .@"struct" and @hasDecl(t, "Elem") and t == space_list_.Children(t.Elem);
 }
@@ -2881,7 +2898,18 @@ pub const Reference3d = struct {
     /// as placed: its footprint's centre at x = y = 0, its foot at z = 0,
     /// before a tile's turn. Every tile carrying it carries them.
     planes: space_list_.Children(RefPlane) = .empty,
+
+    /// What `setReference3d` takes of it: all but its planes.
+    pub fn own(r: Reference3d) Reference3dOwn {
+        var out: Reference3dOwn = undefined;
+        inline for (@typeInfo(Reference3dOwn).@"struct".field_names) |f| @field(out, f) = @field(r, f);
+        return out;
+    }
 };
+
+/// A 3D reference but for its planes, which change through their own
+/// actions.
+pub const Reference3dOwn = OwnOf(Reference3d);
 
 pub const Up3d = enum { z, y, x };
 
@@ -4787,6 +4815,20 @@ pub const Model = struct {
         return .{ .ctx = if (m) |x| @ptrCast(@constCast(x)) else @ptrCast(@constCast(&no_model)), .idOf = itemIdOf, .find = itemFind, .shallow = itemClass };
     }
 
+    /// Nested objects that actions name and never hold (a prototype's
+    /// slots name its tracks and its 3D reference's planes, a track the
+    /// sketch caption or dial it is for): written by ID
+    /// as a list's items are. Written whole, an action done again named a
+    /// copy of its own (26 Dec). A nested object an action does hold (a
+    /// panel's stamps) is written with it; a test in `history.zig` keeps
+    /// the two apart.
+    pub const named_children = .{ TileTrack, RefPlane, SketchCaption, SketchDial };
+
+    pub fn isNamedChild(comptime T: type) bool {
+        inline for (named_children) |N| if (N == T) return true;
+        return false;
+    }
+
     /// Whether objects of `class` are a list's items or spaces (always
     /// written by ID: described by name alone).
     fn itemClass(ctx: *anyopaque, class: space_list_.TypeId) bool {
@@ -4798,6 +4840,7 @@ pub const Model = struct {
                 if (r.idOf(space_list_.RefOf(T).Target)) |c| if (r.isA(c, class)) return true;
             }
         }
+        inline for (named_children) |T| if (r.idOf(space_list_.RefOf(T).Target)) |c| if (r.isA(c, class)) return true;
         return false;
     }
 
@@ -4811,6 +4854,7 @@ pub const Model = struct {
                 if (space_list_.dataIfOf(T, obj)) |p| return @intFromEnum(p.id);
             }
         }
+        inline for (named_children) |T| if (space_list_.dataIfOf(T, obj)) |p| return @intFromEnum(p.id);
         return null;
     }
 
@@ -4827,6 +4871,12 @@ pub const Model = struct {
                 };
             }
         }
+        if (r.idOf(space_list_.RefOf(TileTrack).Target) == target) return m.protoTrackRef(@enumFromInt(id)).obj();
+        if (r.idOf(space_list_.RefOf(RefPlane).Target) == target) return space_list_.refTo(RefPlane, @constCast(m).refPlanePtr(@enumFromInt(id))).obj();
+        if (r.idOf(space_list_.RefOf(SketchCaption).Target) == target)
+            for (m.sketches.items) |k| for (k.captions.items) |c| if (@intFromEnum(c.id) == id) return space_list_.refTo(SketchCaption, c).obj();
+        if (r.idOf(space_list_.RefOf(SketchDial).Target) == target)
+            for (m.sketches.items) |k| for (k.dials.items) |d| if (@intFromEnum(d.id) == id) return space_list_.refTo(SketchDial, d).obj();
         return null;
     }
 
@@ -7813,8 +7863,9 @@ pub const Model = struct {
         return null;
     }
 
-    /// Changes 3D reference `id` (its name, file, up axis or colour).
-    pub fn setReference3d(m: *Model, id: ObjectId, r: Reference3d) Error!void {
+    /// Changes 3D reference `id` (its name, file, up axis or colour). Its
+    /// planes stay (they change through their own actions).
+    pub fn setReference3d(m: *Model, id: ObjectId, r: Reference3dOwn) Error!void {
         const i = m.reference3dIndex(id) orelse return error.NoSuchObject;
         if (r.path.len == 0 or r.name.len == 0) return error.BadValue;
         if (m.reference3dByName(r.name)) |j| if (j != i) return error.BadValue;
@@ -7824,9 +7875,7 @@ pub const Model = struct {
         c.path = try m.a().dupe(u8, r.path);
         c.data = try m.a().dupe(u8, r.data);
         c.sha256 = try m.a().dupe(u8, r.sha256);
-        // Its planes stay (they change through their own actions).
-        c.planes = m.references3d.items[i].planes;
-        m.references3d.items[i].* = c;
+        inline for (@typeInfo(Reference3dOwn).@"struct".field_names) |f| @field(m.references3d.items[i], f) = @field(c, f);
         m.revision += 1;
     }
 

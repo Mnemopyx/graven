@@ -1882,3 +1882,9 @@ In the order Mnemopyx agreed on 2026-12-26 ("Agree with all three items and proc
    - *One ZIP reader and writer* (`lib/format/zip`): 3MF, Gerber zips and extension packages had their own.
    - *One TOML reader* (`lib/format/toml`): an extension's `extension.toml` was read by a second, smaller one. Built-in extensions are listed by the code that lists installed ones.
    - *One set of 3D vectors* (`lib/geom/vec3.zig`: `geom.v3`, and `geom.v3f` for meshes).
+
+**The full suites after it** (2026-12-26, once): the library's checks and 77 window tests. Three window tests failed, and pass now. The keyboard sample's SVG is byte for byte as on 25 December.
+
+- *An action done again named copies.* A prototype's slots name its tracks and its 3D reference's planes. The history wrote those whole, so an undo that replays, or a recovery, left the slots on copies: moving the plane then moved nothing. They are written by ID now (`Model.named_children`), `setReference3d` takes the reference without its planes (`Reference3dOwn`), and a test goes through every action's arguments for the same fault.
+- Two were out of date: a stamp's id (`grid.stamp.legends2`), and a test that wrote to the document directly.
+- `ao.zig`'s own test did not compile since item 5.

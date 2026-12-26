@@ -1166,10 +1166,10 @@ fn make15c(r: *Run) !void {
     try r.field("grid.stamp.legends.height", "3");
     try r.field("grid.stamp.legends.offset-up", "4.975");
     try r.press("grid.add-stamp.legends");
-    try r.choose("grid.stamp.legends-2.prototype", "15C CLEAR");
-    try r.field("grid.stamp.legends-2.width", "7.7");
-    try r.field("grid.stamp.legends-2.height", "1.9");
-    try r.field("grid.stamp.legends-2.offset-up", "7.25");
+    try r.choose("grid.stamp.legends2.prototype", "15C CLEAR");
+    try r.field("grid.stamp.legends2.width", "7.7");
+    try r.field("grid.stamp.legends2.height", "1.9");
+    try r.field("grid.stamp.legends2.offset-up", "7.25");
 
     // The keys' grid follows the plate's; on it, the keys themselves.
     try r.choose("grid.add-stamp.follow-it-on", "HP-15C keys");
@@ -1193,7 +1193,7 @@ fn make15c(r: *Run) !void {
         try place(r, "HP-15C plate", "Holes", plate, c, rw, if (c == 5 and rw == 2) .{ 0, 1 } else .{ 0, 0 });
         if (k.f.len > 0) try place(r, "HP-15C plate", "Legends", plate, c, rw, .{ 0, 0 });
     };
-    try place(r, "HP-15C plate", "Legends 2", plate, clear15.first, clear15.row, .{ clear15.last - clear15.first, 0 });
+    try place(r, "HP-15C plate", "Legends2", plate, clear15.first, clear15.row, .{ clear15.last - clear15.first, 0 });
     try r.press("panel.editing.leave-panel-editing");
     try r.select("\"HP-15C keys\"");
     try r.press("panel.edit");
@@ -1791,8 +1791,8 @@ test "a style's font not installed is a problem: logged once, its fixes offered;
     try r.frames(2);
     try r.frames(3);
     const m = api.model();
-    const st = try m.addStyle("Missing", .{ .cap_height = 3 });
-    try m.setStyleFace(st, "text", .{ .family = "Nowhere Sans", .style = "Regular" });
+    const st = try api.act(.addStyle, .{ "Missing", .{ .cap_height = 3 } });
+    try api.act(.setStyleFace, .{ st, "text", .{ .family = "Nowhere Sans", .style = "Regular" } });
     m.revision += 1;
     try r.frames(4);
     try std.testing.expectEqual(@as(usize, 1), api.problemCount());

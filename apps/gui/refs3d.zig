@@ -105,7 +105,7 @@ pub fn reference3dProperties(index: usize) void {
             } else |_| {};
         }
     }
-    if (changed) app.actM(app.mergeKey(.{ "reference3d", r.id }), .setReference3d, .{ r.id, next }) catch app.tell("That name or file cannot be used. ");
+    if (changed) app.actM(app.mergeKey(.{ "reference3d", r.id }), .setReference3d, .{ r.id, next.own() }) catch app.tell("That name or file cannot be used. ");
     var uses: usize = 0;
     for (m.tiles.items) |t| {
         if (t.removed) continue;

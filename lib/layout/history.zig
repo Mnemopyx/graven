@@ -1199,6 +1199,87 @@ test "an op naming a sketch by reference: undo and redo rebuild the model, the r
     try testing.expectEqualSlices(u8, f.args, e.args);
 }
 
+/// The nested objects (`space_list.Children`) and the references to them
+/// in an action's arguments: `held` and `named` by their data's type.
+fn nested(comptime T: type, comptime d: usize, held: anytype, named: anytype) !void {
+    @setEvalBranchQuota(10_000_000);
+    if (d > 9) return;
+    switch (@typeInfo(T)) {
+        .@"struct" => |s| {
+            if (comptime @hasDecl(T, "Elem") and @hasDecl(T, "Slice")) {
+                try held.put(@typeName(T.Elem), {});
+                return nested(T.Elem, d + 1, held, named);
+            }
+            if (comptime @hasDecl(T, "gom_ref_target")) {
+                inline for (space_list.child_classes) |C| if (comptime T.gom_ref_target == C) try named.put(@typeName(C.Data), {});
+                return;
+            }
+            inline for (s.field_types) |F| try nested(F, d + 1, held, named);
+        },
+        .optional => |o| try nested(o.child, d + 1, held, named),
+        .pointer => |p| if (p.size == .slice) try nested(p.child, d + 1, held, named),
+        .array => |x| try nested(x.child, d + 1, held, named),
+        .@"union" => |u| inline for (u.field_types) |F| try nested(F, d + 1, held, named),
+        else => {},
+    }
+}
+
+test "a nested object an action names is held by it too, or written by ID (Model.named_children)" {
+    @setEvalBranchQuota(10_000_000);
+    const Set = std.StringHashMap(void);
+    inline for (@typeInfo(Op).@"union".field_names, @typeInfo(Op).@"union".field_types) |f, T| {
+        var held: Set = .init(testing.allocator);
+        defer held.deinit();
+        var named: Set = .init(testing.allocator);
+        defer named.deinit();
+        try nested(T, 0, &held, &named);
+        inline for (space_list.child_classes) |C| {
+            const n = @typeName(C.Data);
+            const by_id = comptime Model.isNamedChild(C.Data);
+            // Named, but neither held nor written by ID: done again, the
+            // action would name a copy of it.
+            const copied = named.contains(n) and !held.contains(n) and !by_id;
+            // Held, but written by ID: done again, it would be missing.
+            const lost = held.contains(n) and by_id;
+            if (copied or lost) {
+                std.debug.print("{s}: {s} {s}\n", .{ f, n, if (lost) "held, but written by ID" else "named, but written whole" });
+                return error.TestUnexpectedResult;
+            }
+        }
+    }
+}
+
+test "a prototype's slots name its own track and its 3D reference's own plane when the action is done again" {
+    const gpa = testing.allocator;
+    var m: Model = .init(gpa);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    var h: History = .init(gpa);
+    defer h.deinit();
+    try h.reset(&m);
+    const ri = try h.do(&m, .addReference3d, .{ "Cap", "cap.step", .z });
+    const plane = try h.do(&m, .addReferencePlane, .{ m.references3d.items[ri].id, model.RefPlane{ .name = "Top", .origin = .{ 0, 0, 8 } } });
+    const id = try h.do(&m, .addPrototype, .{ "Key", model.PrototypeSpec{ .tracks = &.{.{ .name = "top" }} } });
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    var p = try m.proto(id).spec(arena.allocator());
+    p.solids = &.{.{
+        .reference = space_list.refTo(model.Reference3d, m.references3d.items[ri]),
+        .slots = &.{.{ .track = m.protoTrackRef(m.proto(id).tracks.items[0].id), .plane = m.refPlaneRef(plane) }},
+    }};
+    try h.do(&m, .setPrototype, .{ id, p });
+    try h.do(&m, .setReference3d, .{ m.references3d.items[ri].id, m.references3d.items[ri].own() });
+    try testing.expect(try h.undo(&m));
+    try testing.expect(try h.redoStep(&m));
+    var again = try h.replayed(gpa);
+    defer again.deinit();
+    for ([_]*Model{ &m, &again }) |x| {
+        const slot = x.proto(id).solids[0].slots[0];
+        try testing.expect(space_list.deref(model.TileTrack, slot.track).? == x.proto(id).tracks.items[0]);
+        try testing.expect(space_list.deref(model.RefPlane, slot.plane).? == x.references3d.items[ri].planes.items[0]);
+    }
+}
+
 test "every op encodes and decodes, as the file's log will hold them" {
     const gpa = testing.allocator;
     var arena: std.heap.ArenaAllocator = .init(gpa);

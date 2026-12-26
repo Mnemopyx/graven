@@ -221,11 +221,12 @@ fn decodePartsBlock(gpa: Allocator, b: Block) Error!model.Model {
     return decodeParts(gpa, parts);
 }
 
-/// Whether `T` is a reference to a list's item or a space (written by ID).
+/// Whether `T` is a reference to a list's item, a space or a nested object
+/// actions name (`Model.named_children`): written by ID.
 fn isItemRef(comptime T: type) bool {
     if (!@hasDecl(T, "gom_ref_target")) return false;
     const C = T.gom_ref_target;
-    if (@hasDecl(C, "Data")) return space_list.ItemClassOf(C.Data) != null;
+    if (@hasDecl(C, "Data")) return space_list.ItemClassOf(C.Data) != null or model.Model.isNamedChild(C.Data);
     return space_list.isKindClass(C);
 }
 

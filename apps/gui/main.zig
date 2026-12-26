@@ -3214,7 +3214,7 @@ fn frame() !dvui.App.Result {
                 if (platform.env("GRAVEN_MODEL_UP")) |u| if (std.meta.stringToEnum(layout.model.Up3d, u)) |up| {
                     var r = doc.state.model.references3d.items[ri].*;
                     r.up = up;
-                    act(.setReference3d, .{ r.id, r }) catch {};
+                    act(.setReference3d, .{ r.id, r.own() }) catch {};
                 };
                 const t = placed_models.topOf(doc.state.model.references3d.items[ri].*) orelse continue;
                 const cx = doc.state.view.cx;
