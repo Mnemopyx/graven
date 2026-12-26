@@ -98,20 +98,23 @@ const Workbook = struct {
 };
 
 /// Where a legend table goes: into the sheet shown or chosen; else a new
-/// sheet over the grid, track or panel chosen.
+/// sheet over the grid, track or panel chosen, where a sheet can
+/// be over it (not a track on the canvas itself); null: a worksheet of
+/// its own.
 pub fn sheetImportTarget() ?layout.import.SheetTarget {
     const m = &doc.state.model;
     if (app.activeKind() == .sheet) {
         const id: layout.model.ObjectId = @fromBackingInt(@intCast(app.vl.views[app.vl.active].target));
         if (m.sheetIndex(id) != null) return .{ .into = id };
     }
-    return switch (doc.state.context) {
-        .sheet => |id| if (m.sheetIndex(id) != null) .{ .into = id } else null,
-        .grid => |g| .{ .new = .{ .name = "Legends", .scope = m.gridsIn(g.parent)[g.index].id } },
-        .region => |r| .{ .new = .{ .name = "Legends", .scope = m.regionsIn(r.parent)[r.region].id } },
-        .panel => |pi| .{ .new = .{ .name = "Legends", .scope = m.panels.items[pi].id } },
-        else => null,
+    const scope = switch (doc.state.context) {
+        .sheet => |id| return if (m.sheetIndex(id) != null) .{ .into = id } else null,
+        .grid => |g| m.gridsIn(g.parent)[g.index].id,
+        .region => |r| m.regionsIn(r.parent)[r.region].id,
+        .panel => |pi| m.panels.items[pi].id,
+        else => return null,
     };
+    return if (m.isScope(scope)) .{ .new = .{ .name = "Legends", .scope = scope } } else null;
 }
 
 var sheet_import_title: [160]u8 = undefined;

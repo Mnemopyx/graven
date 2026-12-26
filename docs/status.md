@@ -1890,6 +1890,7 @@ In the order Mnemopyx agreed on 2026-12-26 ("Agree with all three items and proc
 - `ao.zig`'s own test did not compile since item 5.
 
 **Files are read and written off the event thread** (2026-12-26; Mnemopyx: "The goal is to get more functionality onto our common frameworks."). Every import and export, and opening a document, goes through `apps/gui/files.zig`, two lanes of `lib/jobs`; before, about twenty places read or wrote on the event thread, and a big file stopped the window. [jobs.md](jobs.md), "Files read, imported and exported", has the pattern, what is still to drain and what is left. `lib/jobs/files_test.zig` refuses new ones made any other way.
+
 ## The model on React (from 2026-12-26)
 
 Mnemopyx, 2026-12-26: "Most model content must become reactive to be able to propagate data to dependencies and signal UI update", then "I'm not saying to move to retained mode at this time. Just implement react." The interface still draws everything each frame.

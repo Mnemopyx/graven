@@ -15,6 +15,7 @@ const rt = @import("graven_richtext");
 const glyphic = @import("graven_glyphic");
 const model = @import("model.zig");
 const history = @import("history.zig");
+const sheet_block = @import("graven_sheet").block;
 
 const Allocator = std.mem.Allocator;
 const Model = model.Model;
@@ -328,6 +329,8 @@ pub const SheetTarget = union(enum) {
 pub fn sheetFromTable(gpa: Allocator, h: *history.History, m: *Model, key: u64, target: SheetTarget, table: Table) !SheetReport {
     var rep: SheetReport = .{};
     if (table.rows.len == 0) return error.EmptyTable;
+    // Checked first: nothing is left half made.
+    if (target == .new and !m.isScope(target.new.scope)) return error.NoSuchObject;
     const header = table.rows[0];
     const id = switch (target) {
         .into => |id| id,
@@ -362,29 +365,46 @@ pub fn sheetFromTable(gpa: Allocator, h: *history.History, m: *Model, key: u64, 
         };
         if (measure) |cm| _ = try h.doMerged(m, key, .setSheetColumnMeasure, .{ id, cols[k].?, cm });
     }
+    // Its rows and cells in one block: the sheet is worked out again once,
+    // not for each.
+    var block: sheet_block.Block = .init(gpa);
+    defer block.deinit();
+    const sh = m.sheets.items[m.sheetIndex(id).?];
+    const had = sh.gridRows();
+    var count = had;
+    // The first row of each name.
+    var named: std.StringHashMapUnmanaged(usize) = .empty;
+    defer named.deinit(gpa);
+    for (0..had) |r| {
+        const got = try named.getOrPut(gpa, sh.rowName(r));
+        if (!got.found_existing) got.value_ptr.* = r;
+    }
     var seen: std.StringHashMapUnmanaged(void) = .empty;
     defer seen.deinit(gpa);
     for (table.rows[1..]) |row| {
         if (row.len == 0) continue;
         const name = std.mem.trim(u8, row[0], " ");
         if (name.len == 0) continue;
-        if ((try seen.getOrPut(gpa, name)).found_existing) rep.repeated += 1;
-        const sh = m.sheets.items[m.sheetIndex(id).?];
-        const r = for (0..sh.gridRows()) |ri| {
-            if (std.mem.eql(u8, sh.rowName(ri), name)) break ri;
-        } else blk: {
-            _ = try h.doMerged(m, key, .addSheetRow, .{ id, null, name });
+        const again = (try seen.getOrPut(gpa, name)).found_existing;
+        if (again) rep.repeated += 1;
+        const at = try named.getOrPut(gpa, name);
+        if (!at.found_existing) {
+            at.value_ptr.* = count;
+            try block.add(.{ .insert_row = .{ .at = @intCast(count), .name = name } });
             rep.rows_added += 1;
-            break :blk m.sheets.items[m.sheetIndex(id).?].gridRows() - 1;
-        };
+            count += 1;
+        }
+        const r = at.value_ptr.*;
         for (row[1..], 1..) |cell, k| {
             if (k >= cols.len) break;
             const c = cols[k] orelse continue;
-            if (std.mem.eql(u8, m.sheets.items[m.sheetIndex(id).?].gridCell(r, c), cell)) continue;
-            _ = try h.doMerged(m, key, .setSheetCell, .{ id, r, c, cell });
+            // (What an earlier row of the same name set is not in the sheet yet.)
+            if (!again and std.mem.eql(u8, if (r < had) sh.gridCell(r, c) else "", cell)) continue;
+            try block.setCell(r, c, cell);
             rep.cells_set += 1;
         }
     }
+    if (!block.empty()) _ = try h.doMerged(m, key, .applySheetBlock, .{ id, block.edits.items });
     rep.rows_matched = seen.count() - rep.rows_added;
     // A new sheet over keys: the keys its rows name bound to its cells
     // (the sheet drives nothing itself).
@@ -619,6 +639,21 @@ test "a table makes a new sheet over a keypad" {
     try testing.expectEqualStrings("ENTER", text);
 }
 
+
+test "a table over what no sheet can be over leaves nothing behind" {
+    const gpa = testing.allocator;
+    var m: Model = .init(gpa);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    var h: history.History = .init(gpa);
+    defer h.deinit();
+    try h.reset(&m);
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const t = try parseTable(arena.allocator(), "name,a\nx,1\n");
+    try testing.expectError(error.NoSuchObject, sheetFromTable(gpa, &h, &m, 1, .{ .new = .{ .name = "S", .scope = m.spaces.items[0].id } }, t));
+    try testing.expectEqual(0, m.sheets.items.len);
+}
 
 test "a sheet as CSV reads back as it was" {
     const gpa = testing.allocator;
