@@ -1,29 +1,16 @@
+//! Project plane onto surface (`lib/tools/canvas/project.zig`; 5 in a 3D
+//! view): which sketch it puts there, and what it shows before the click.
 const std = @import("std");
 const dvui = @import("dvui");
-const redraw = @import("../redraw.zig");
 const layout = @import("graven_layout");
 const geom = layout.geom;
-const ObjectId = layout.model.ObjectId;
 const app = @import("../main.zig");
 const camera3d = @import("camera3d.zig");
-const cut_view = @import("cut_view.zig");
 const shade3d = @import("shade3d.zig");
-const gen_objects = @import("../gen_objects.zig");
 const doc = @import("../doc.zig");
 const faces = @import("faces.zig");
-
-/// The view the tool is on in, if any.
-pub var proj_tool: ?u8 = null;
-
-/// Where the pointer last touched an object, with the tool on.
-var proj_hit: ?faces.Hit = null;
-
-var proj_drag: ?dvui.Point.Physical = null;
-
-/// The face under the pointer with the tool on, for the view to tint.
-pub fn hoverFace() ?faces.FaceRef {
-    return if (proj_hit) |h| h.face else null;
-}
+const face_tool = @import("face_tool.zig");
+const tools = @import("graven_tools");
 
 /// The sketch the tool projects: the one chosen, else the newest.
 pub fn projSketch() ?usize {
@@ -34,65 +21,10 @@ pub fn projSketch() ?usize {
     return if (doc.state.model.sketches.items.len > 0) doc.state.model.sketches.items.len - 1 else null;
 }
 
-/// The face under screen point `sp` in space `si`'s depth (`area`,
-/// `cam`), picked as every face in 3D is (`faces.pick`): any object's, so
-/// the pointer shows what it is over even where projecting cannot go yet.
-fn projPick(si: usize, area: dvui.Rect.Physical, cam: camera3d.Cam3d, sp: dvui.Point.Physical) ?faces.Hit {
-    const s = faces.shownFor(si) orelse return null;
-    return faces.pick(s, area, cam, sp, .{});
-}
-
-/// The tool's pointer events in view `area`: the face under the pointer
-/// found as it moves; a click (not a drag) on one projects the sketch
-/// there. True when it took the event.
-pub fn projEvent(e: *dvui.Event, wd: *dvui.WidgetData, area: dvui.Rect.Physical, cam: camera3d.Cam3d) bool {
-    const me = e.evt.mouse;
-    const si = cut_view.cut_space orelse (if (app.openCanvas() and doc.shown_space < doc.state.model.spaces.items.len) doc.shown_space else return false);
-    switch (me.action) {
-        .position, .motion => if (!dvui.captured(wd.id)) {
-            proj_hit = projPick(si, area, cam, me.p);
-            redraw.ask();
-        },
-        .press => if (me.button == .left and dvui.eventMatchSimple(e, wd)) {
-            proj_drag = me.p;
-        },
-        .release => if (me.button == .left) if (proj_drag) |pd| {
-            proj_drag = null;
-            const moved = @abs(me.p.x - pd.x) + @abs(me.p.y - pd.y);
-            if (moved > 4 * dvui.windowNaturalScale()) return false;
-            const h = projPick(si, area, cam, me.p) orelse return false;
-            const gen = switch (h.face.owner) {
-                .generated => |id| id,
-                else => {
-                    app.tell("Projecting into panels and 3D references is not built yet: choose a generated object's face. ");
-                    return false;
-                },
-            };
-            const k = projSketch() orelse return false;
-            const pl = faces.planeAt(h.p, h.n);
-            const targets = dvui.currentWindow().arena().dupe(ObjectId, &.{gen}) catch return false;
-            const p: layout.model.Projection = .{ .sketch = layout.space_list.refTo(layout.model.SketchItem, doc.state.model.sketches.items[k]), .origin = pl.o, .x = pl.x, .normal = pl.n, .mode = .through, .targets = targets };
-            if (dvui.captured(wd.id)) dvui.captureMouse(null, e.num);
-            e.handle(@src(), wd);
-            _ = app.act(.addProjection, .{ si, p }) catch {
-                app.tell("It could not be projected there. ");
-                return true;
-            };
-            doc.state.context = .{ .generated = gen };
-            proj_tool = null;
-            proj_hit = null;
-            app.tell("Projected through the object; its modes are in Properties. ");
-            return true;
-        },
-        else => {},
-    }
-    return false;
-}
-
 /// The tool's preview: the sketch's profiles on the plane touching the
 /// face under the pointer, and the plane's normal.
-pub fn projPreview(si: usize, area: dvui.Rect.Physical, cam: camera3d.Cam3d) void {
-    const h = proj_hit orelse return;
+pub fn projPreview(v: u8, si: usize, area: dvui.Rect.Physical, cam: camera3d.Cam3d) void {
+    const h = face_tool.hover(v) orelse return;
     const k = projSketch() orelse return;
     const ar = dvui.currentWindow().arena();
     const fs = doc.state.model.sketches.items[k].usedConst().faces(ar) catch return;
@@ -109,9 +41,8 @@ pub fn projPreview(si: usize, area: dvui.Rect.Physical, cam: camera3d.Cam3d) voi
     };
     const s = dvui.windowNaturalScale();
     const col = shade3d.hover_colour;
-    _ = si;
     // Where it cannot go yet, only the face (tinted as the mesh is drawn).
-    if (h.face.owner != .generated) return;
+    if (!tools.canvas.projectTakes(face_tool.faceOf(si, h))) return;
     for (fs) |f| for (0..1 + f.holes.len) |wi| {
         const w = if (wi == 0) f.outer else f.holes[wi - 1];
         const pts = geom.grow.flatten(ar, w, 0.05) catch continue;

@@ -38,7 +38,7 @@ pub fn grips(m: *const canvas.Model, c: *const canvas.Conditions, on: canvas.On)
         .dimension => |d| constraint(m, d.id) != null,
         .panel => |id| m.panelIndex(id) != null,
         .generated, .model, .path => true,
-        .nothing, .feature, .track => false,
+        .nothing, .feature, .track, .face => false,
     };
 }
 
@@ -51,7 +51,7 @@ fn make(m: *canvas.Maker, c: canvas.Answers) canvas.Maker.Error!void {
     const by: Point = .{ .x = c[1].at.x - c[0].at.x, .y = c[1].at.y - c[0].at.y };
     const gone = "What was dragged is no longer there. ";
     switch (c[0].on) {
-        .nothing, .feature, .track => return m.refuse("There is nothing there to move. "),
+        .nothing, .feature, .track, .face => return m.refuse("There is nothing there to move. "),
         .chosen => try move(m, m.chosen, by),
         .object => |h| try move(m, &.{h.id}, .{ .x = if (h.x) by.x else 0, .y = if (h.y) by.y else 0 }),
         .edges => |h| {

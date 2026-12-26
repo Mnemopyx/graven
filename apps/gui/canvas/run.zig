@@ -20,6 +20,7 @@ const gen_objects = @import("../gen_objects.zig");
 const placed_models = @import("../placed_models.zig");
 const flow_view = @import("../flow/root.zig");
 const sketch_run = @import("../sketch/run.zig");
+const project_tool = @import("../view3d/project_tool.zig");
 const canvas_arrays = @import("arrays.zig");
 const canvas_dims = @import("dims.zig");
 const canvas_figures = @import("figures.zig");
@@ -237,6 +238,7 @@ fn options() kit.Options {
         .sweep = a.sweep,
         .holes = holes,
         .figure = doc.insert_figure,
+        .sketch = if (project_tool.projSketch()) |k| truth().sketches.items[k].id else .none,
         .target = canvas_transform.target(),
         .turns = canvas_transform.xf_mode,
         .measure = canvas_pointer.constrain_measure,
@@ -285,6 +287,8 @@ fn answerOf(k: kit.Kind, p: Point) ?kit.Answer {
         .free, .grip => .{ .at = p },
         .goes => .{ .at = ofTruth(goesTo, .{p}) },
         .feature => .{ .at = p, .on = if (doc.constrain_hover) |h| .{ .feature = h.end } else .nothing },
+        // Answered in a 3D view (`answerFace`).
+        .face => null,
         .track => .{ .at = p, .on = if (canvas_select.trackUnder(p)) |t| .{ .track = .{ .parent = t.parent, .region = t.region } } else .nothing },
     };
 }
@@ -307,6 +311,12 @@ pub fn press(p: Point, px: dvui.Point.Physical) void {
     const n = s.run.n;
     if (s.answer(v, a)) |why| return app.tell(why);
     if (k == .feature and n == 0) first_feature = doc.constrain_hover;
+}
+
+/// The face `f`, touched at `p`, for the tool chosen: a click in a 3D view.
+pub fn answerFace(p: Point, f: kit.Face) void {
+    const s = sync();
+    if (s.answer(view(), .{ .at = p, .on = .{ .face = f } })) |why| app.tell(why);
 }
 
 /// Whether something new can start at `p`: with a panel chosen, on it.
@@ -366,7 +376,7 @@ fn goesTo(p: Point) Point {
     canvas_snap.snap_guide = .{};
     const by: Point = switch (h.on) {
         // Placed, or bent, where the pointer is.
-        .dimension, .path, .nothing, .feature, .track => return p,
+        .dimension, .path, .nothing, .feature, .track, .face => return p,
         .chosen => canvas_snap.snapMove(b, dx, dy, 0, 2, doc.selection.items),
         .generated => canvas_snap.snapMove(b, dx, dy, 0, 2, &.{}),
         .model => canvas_snap.snapMove(b, dx, dy, 0, 2, &.{}),
@@ -641,6 +651,8 @@ fn chooseAfter(c: kit.Choice) void {
             doc.state.context = .{ .region = .{ .parent = t.parent, .region = t.region } };
             doc.track_cursor = .{ .parent = t.parent, .region = t.region, .index = 0 };
         },
+        .ref_plane => |id| doc.state.context = .{ .ref_plane = id },
+        .generated => |id| doc.state.context = .{ .generated = id },
         .path_point => |id| {
             doc.path_selected = id;
             doc.state.status = "";

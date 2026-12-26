@@ -24,6 +24,9 @@ const camera3d = @import("camera3d.zig");
 const shade3d = @import("shade3d.zig");
 const faces = @import("faces.zig");
 const project_tool = @import("project_tool.zig");
+const face_tool = @import("face_tool.zig");
+const canvas_run = @import("../canvas/run.zig");
+const tools = @import("graven_tools");
 const doc = @import("../doc.zig");
 const geom = layout.geom;
 const occt3d = @import("graven_occt3d");
@@ -32,17 +35,6 @@ const gen_objects = @import("../gen_objects.zig");
 const wasm_widgets = @import("../wasm_widgets.zig");
 const platform = @import("graven_platform");
 const sketch_session = @import("../sketch/session.zig");
-
-/// The view the tool is on in, if any.
-pub var tool: ?u8 = null;
-
-/// Where the plane would go, with the tool on: the face under the pointer.
-var tool_hit: ?faces.Hit = null;
-
-var press_at: ?dvui.Point.Physical = null;
-
-/// What the tool may land on: any object's face, and the canvas's plane.
-const tool_filter: faces.Filter = .{ .plane = true };
 
 /// The tile whose 3D reference's planes are shown (and placed by the
 /// tool): the last one a plane was put on, or a face of it chosen.
@@ -76,43 +68,41 @@ pub fn spaceOf(id: ObjectId) ?usize {
     return null;
 }
 
-/// The tool's key (6, its ribbon key): on with a flat face chosen, a
-/// plane on that face's centre at once; else the tool on (or off again)
-/// in active view `v` of space `si`.
-pub fn toggle(v: u8, si: usize) void {
-    if (tool != null) {
-        tool = null;
-        tool_hit = null;
-        app.tell("Reference plane: off. ");
-        return;
-    }
-    switch (doc.state.context) {
-        .face => |f| if (f.owner == .reference) {
-            if (placeOnReference(si, f)) return;
-        } else if (faces.shownFor(si)) |s| if (faces.measure(dvui.currentWindow().arena(), s, f)) |mz| if (mz.flat) {
-            const pl = faces.planeAt(mz.centroid, mz.normal);
-            place(si, pl);
-            return;
-        },
+/// The tool's key (6, its ribbon key), in space `si`'s 3D view: with a
+/// flat face chosen, a plane on that face's centre at once; else the tool
+/// chosen, or let go.
+pub fn toggle(si: usize) void {
+    if (doc.state.tool != .reference_plane) switch (doc.state.context) {
+        .face => |f| if (chosenFace(si, f)) |a| return canvas_run.choose(.reference_plane, .{ .at = .{ .x = a.plane.origin[0], .y = a.plane.origin[1] }, .on = .{ .face = a } }),
         else => {},
-    }
-    project_tool.proj_tool = null;
-    tool = v;
-    app.tell("Reference plane: click a face (or the canvas's plane); the plane goes there, its normal the face's. 6 or Esc stops. ");
+    };
+    canvas_run.toggle(.reference_plane);
 }
 
-/// A plane on face `f` of a 3D reference (on its tile): its origin on the
+/// Face `f`, flat or of a 3D reference, with the plane on its centre.
+fn chosenFace(si: usize, f: faces.FaceRef) ?tools.canvas.Face {
+    if (f.owner == .reference) return onReference(si, f);
+    const mz = faces.measure(dvui.currentWindow().arena(), faces.shownFor(si) orelse return null, f) orelse return null;
+    if (!mz.flat) return null;
+    return .{ .of = .nothing, .plane = planeOf(faces.planeAt(mz.centroid, mz.normal)) };
+}
+
+pub fn planeOf(pl: faces.Plane) RefPlane {
+    return .{ .origin = pl.o, .x = pl.x, .y = shade3d.vunit(shade3d.vcross(pl.n, pl.x)) };
+}
+
+/// Face `f` of a 3D reference (on its tile): the plane's origin on the
 /// normal from the face's centre, where the plane touches the face (the
-/// owner, 2026-12-09), in the reference's own frame; it goes on the
-/// reference, so every tile carrying it carries the plane. True if made.
-fn placeOnReference(si: usize, f: faces.FaceRef) bool {
+/// owner, 2026-12-09), in the reference's own frame. Null for a face of
+/// anything else. The tile's planes are the ones shown from now on.
+pub fn onReference(si: usize, f: faces.FaceRef) ?tools.canvas.Face {
     const r = switch (f.owner) {
         .reference => |r| r,
-        else => return false,
+        else => return null,
     };
-    const s = faces.shownFor(si) orelse return false;
+    const s = faces.shownFor(si) orelse return null;
     const ar = dvui.currentWindow().arena();
-    const mz = faces.measure(ar, s, f) orelse return false;
+    const mz = faces.measure(ar, s, f) orelse return null;
     const n = shade3d.vunit(mz.normal);
     // Out along the normal to the face's farthest point: tangent there.
     var reach: f64 = 0;
@@ -120,68 +110,9 @@ fn placeOnReference(si: usize, f: faces.FaceRef) bool {
         reach = @max(reach, shade3d.vdot(shade3d.vsub(shade3d.v64(s.mesh.pos[vi]), mz.centroid), n));
     };
     const o: [3]f64 = .{ mz.centroid[0] + n[0] * reach, mz.centroid[1] + n[1] * reach, mz.centroid[2] + n[2] * reach };
-    const pl = faces.planeAt(o, n);
+    const tf = tileFrame(si, r.tile) orelse return null;
     plane_tile = r.tile;
-    const tf = tileFrame(si, r.tile) orelse return false;
-    const local = tf.frame.planeFromView(.{ .origin = pl.o, .x = pl.x, .y = shade3d.vunit(shade3d.vcross(pl.n, pl.x)) });
-    const id = app.act(.addReferencePlane, .{ r.reference, local }) catch {
-        app.tell("The plane could not be made. ");
-        return true;
-    };
-    doc.state.context = .{ .ref_plane = id };
-    const ri = doc.state.model.reference3dIndex(r.reference);
-    const name = if (doc.state.model.refPlanePtr(id)) |p| p.name else "";
-    app.sayFmt(.info, "{s} made on {s} (every tile carrying it): Properties sets tracks on it. ", .{ name, if (ri) |i| doc.state.model.references3d.items[i].name else "" });
-    return true;
-}
-
-/// A reference plane made in space `si` on plane `pl`, and chosen.
-fn place(si: usize, pl: faces.Plane) void {
-    const y = shade3d.vunit(shade3d.vcross(pl.n, pl.x));
-    const id = app.act(.addRefPlane, .{ si, RefPlane{ .origin = pl.o, .x = pl.x, .y = y } }) catch {
-        app.tell("The plane could not be made. ");
-        return;
-    };
-    doc.state.context = .{ .ref_plane = id };
-    const name = if (doc.state.model.refPlanePtr(id)) |p| p.name else "";
-    app.sayFmt(.info, "{s} made: Properties moves it, flips it or projects a sketch from it. ", .{name});
-}
-
-/// The tool's pointer events (view box `wd` over `area`, camera `cam`,
-/// space `si`): the face under the pointer found as it moves; a click
-/// (not a drag) makes the plane there. True when it took the event.
-pub fn toolEvent(e: *dvui.Event, wd: *dvui.WidgetData, area: dvui.Rect.Physical, cam: camera3d.Cam3d, si: usize) bool {
-    const me = e.evt.mouse;
-    switch (me.action) {
-        .position, .motion => if (!dvui.captured(wd.id)) {
-            const s = faces.shownFor(si) orelse return false;
-            tool_hit = faces.pick(s, area, cam, me.p, tool_filter);
-            redraw.ask();
-        },
-        .press => if (me.button == .left and dvui.eventMatchSimple(e, wd)) {
-            press_at = me.p;
-        },
-        .release => if (me.button == .left) if (press_at) |pd| {
-            press_at = null;
-            const moved = @abs(me.p.x - pd.x) + @abs(me.p.y - pd.y);
-            if (moved > 4 * dvui.windowNaturalScale()) return false;
-            const s = faces.shownFor(si) orelse return false;
-            const h = faces.pick(s, area, cam, me.p, tool_filter) orelse return false;
-            if (dvui.captured(wd.id)) dvui.captureMouse(null, e.num);
-            e.handle(@src(), wd);
-            if (!placeOnReference(si, h.face)) place(si, faces.planeAt(h.p, h.n));
-            tool = null;
-            tool_hit = null;
-            return true;
-        },
-        else => {},
-    }
-    return false;
-}
-
-/// The face the tool would place on, for the view to tint.
-pub fn hoverFace() ?faces.FaceRef {
-    return if (tool_hit) |h| h.face else null;
+    return .{ .of = .{ .reference = r.reference }, .plane = tf.frame.planeFromView(planeOf(faces.planeAt(o, n))) };
 }
 
 /// Where reference plane `p` meets the screen ray through `sp` (`area`,
@@ -288,10 +219,7 @@ pub fn draw(v: u8, si: usize, area: dvui.Rect.Physical, cam: camera3d.Cam3d) voi
     };
     for (doc.state.model.spaces.items[si].ref_planes.items) |p| frame.one(ax, cam, cx, cy, p.*, chosen != null and chosen.? == p.id, false, s, ar);
     for (tilePlanes(si)) |p| frame.one(ax, cam, cx, cy, p, chosen != null and chosen.? == p.id, false, s, ar);
-    if (tool == v) if (tool_hit) |h| {
-        const pl = faces.planeAt(h.p, h.n);
-        frame.one(ax, cam, cx, cy, .{ .origin = pl.o, .x = pl.x, .y = shade3d.vunit(shade3d.vcross(pl.n, pl.x)) }, false, true, s, ar);
-    };
+    if (doc.state.tool == .reference_plane) if (face_tool.hover(v)) |h| frame.one(ax, cam, cx, cy, planeOf(faces.planeAt(h.p, h.n)), false, true, s, ar);
 }
 
 /// Properties of reference plane `id`: its origin, axes and normal; moved

@@ -301,12 +301,12 @@ pub const states = std.StaticStringMap(ribbon_tiles.StateFn).initComptime(.{
     // A 3D view's (2026-12-09).
     .{ "tool.project-plane", struct {
         fn f(_: *const ui.Tile) State {
-            return .{ .shown = solidView(), .on = project_tool.proj_tool == app.vl.active };
+            return .{ .shown = solidView(), .on = doc.state.tool == .project_plane };
         }
     }.f },
     .{ "tool.reference-plane", struct {
         fn f(_: *const ui.Tile) State {
-            return .{ .shown = solidView(), .on = ref_planes.tool == app.vl.active };
+            return .{ .shown = solidView(), .on = doc.state.tool == .reference_plane };
         }
     }.f },
     .{ "tool.cut-plane", struct {

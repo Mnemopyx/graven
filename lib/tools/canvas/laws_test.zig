@@ -39,7 +39,8 @@ const Bench = struct {
             .{ .line = .{ .{ .x = 10, .y = 0 }, .{ .x = 10, .y = 10 } } },
             .{ .line = .{ .{ .x = 10, .y = 10 }, .{ .x = 0, .y = 0 } } },
         }, .closed = true }}, .fill = .{ .r = 0, .g = 0, .b = 0 } }}, "" });
-        b.conditions = .{ .chosen = &b.chosen, .options = .{ .figure = m.figures.items[f].id, .layer = m.spaces.items[0].layers.items[0].id, .target = .{ .track = .{ .parent = .{ .space = 0 }, .region = 0 } } } };
+        const sk = try b.h.do(m, .newSketch, .{});
+        b.conditions = .{ .chosen = &b.chosen, .options = .{ .sketch = m.sketches.items[sk].id, .figure = m.figures.items[f].id, .layer = m.spaces.items[0].layers.items[0].id, .target = .{ .track = .{ .parent = .{ .space = 0 }, .region = 0 } } } };
         b.s = .init(gpa, &b.host);
     }
     fn deinit(b: *Bench) void {

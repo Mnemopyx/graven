@@ -266,7 +266,7 @@ pub const State = struct {
 
 /// The canvas's tools: picking and dragging things, or one of the kit's
 /// (`lib/tools/canvas`) by its name there.
-pub const Tool = enum { select, construction, add_tracks, add_art, select_area, constrain, join, insert_figure, add_array, transform, hole };
+pub const Tool = enum { select, construction, add_tracks, add_art, select_area, constrain, join, insert_figure, add_array, transform, hole, reference_plane, project_plane };
 
 /// The array tool's choices (its drop): the cell counts across and down.
 /// Apply arms the tool; a drag then lays the array's cells over the area
@@ -5093,21 +5093,14 @@ pub fn runAction(inv: keymap.Invocation) bool {
         kact("view.reference-plane") => {
             if (!vl.views[vl.active].solid) return false;
             if (!(openCanvas() and doc.shown_space < doc.state.model.spaces.items.len)) return false;
-            ref_planes.toggle(vl.active, doc.shown_space);
+            ref_planes.toggle(doc.shown_space);
             return true;
         },
         kact("view.project-plane") => {
             if (!vl.views[vl.active].solid) return false;
-            ref_planes.tool = null;
-            if (project_tool.proj_tool != null) {
-                project_tool.proj_tool = null;
-                tell("Project plane onto surface: off. ");
-            } else if (project_tool.projSketch() == null) {
+            if (doc.state.tool != .project_plane and project_tool.projSketch() == null) {
                 tell("Draw a sketch first: it is what goes onto the surface. ");
-            } else {
-                project_tool.proj_tool = vl.active;
-                tell("Project plane onto surface: click a face of an object; the sketch goes on the plane touching it there and is cut through the object. 5 or Esc stops. ");
-            }
+            } else canvas_run.toggle(.project_plane);
             return true;
         },
         kact("view.cut-plane") => {
@@ -14796,6 +14789,8 @@ fn statusContent() void {
         .select => doc.state.status,
         .add_art => "Add shape: drag out its box, or click two corners · Esc cancels",
         .hole => "Hole: click where each goes on a panel; those made in one go are alike, their size in Properties · Esc ends",
+        .reference_plane => "Reference plane: click a face (or the canvas's plane) in the 3D view; the plane goes there, its normal the face's · Esc cancels",
+        .project_plane => "Project plane onto surface: click an object's face; the sketch goes on the plane touching it there and is cut through · Esc cancels",
         .select_area => "Select area: drag around the objects to pick, or click two corners · Esc cancels",
         .transform => switch (canvas_transform.xf_mode) {
             .rotate => "Transform, rotate: drag round the object's origin (Shift: 15° steps) · M: skew, scale · Esc ends",

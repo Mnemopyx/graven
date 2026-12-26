@@ -40,6 +40,8 @@ pub const Options = struct {
     holes: ObjectId = .none,
     /// The figure to insert.
     figure: ObjectId = .none,
+    /// The sketch Project plane onto surface puts there.
+    sketch: ObjectId = .none,
     /// Transform: what is dragged, and what that changes.
     target: canvas.transform.Target = .nothing,
     turns: canvas.transform.Mode = .rotate,
@@ -83,6 +85,8 @@ pub const Choice = union(enum) {
     art: struct { panel: usize, index: usize },
     figure: struct { space: usize, index: usize },
     path_point: ObjectId,
+    ref_plane: ObjectId,
+    generated: ObjectId,
     /// What lies in this box.
     area: canvas.Box,
 };

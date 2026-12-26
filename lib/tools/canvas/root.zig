@@ -51,6 +51,8 @@ pub const all = [_]*const Tool{
     &@import("join.zig").tool,
     &@import("transform.zig").tool,
     &@import("area.zig").tool,
+    &@import("plane.zig").tool,
+    &project,
     &drag,
     &box,
 };
@@ -59,6 +61,9 @@ pub const all = [_]*const Tool{
 pub const drag = @import("drag.zig").tool;
 /// Choosing what is in a box dragged out over nothing.
 pub const box = @import("area.zig").box;
+pub const project = @import("project.zig").tool;
+/// Whether a sketch can go through what a face is of.
+pub const projectTakes = @import("project.zig").takes;
 /// How a chosen object is turned, skewed and scaled.
 pub const transform = @import("transform.zig");
 /// The track's path, along and across it.
@@ -73,6 +78,18 @@ pub fn byName(name: []const u8) ?*const Tool {
 }
 
 pub const Edges = struct { left: bool = false, right: bool = false, bottom: bool = false, top: bool = false };
+
+/// A face touched in a 3D view: what it is of, and the plane touching it
+/// there (of a 3D reference: in its own frame).
+pub const Face = struct {
+    of: union(enum) {
+        /// The canvas's plane, a panel: what stands in the space itself.
+        nothing,
+        generated: ObjectId,
+        reference: ObjectId,
+    },
+    plane: layout.model.RefPlane,
+};
 
 /// What an answer is on.
 pub const On = union(enum) {
@@ -93,6 +110,7 @@ pub const On = union(enum) {
     /// An edge, a middle or an origin, for a constraint.
     feature: ConstraintEnd,
     track: struct { parent: Parent, region: usize },
+    face: Face,
 };
 
 pub const Answer = struct {
@@ -117,6 +135,8 @@ pub const Kind = enum {
     feature,
     /// A track.
     track,
+    /// A face, in a 3D view.
+    face,
 };
 
 const World = struct {
@@ -143,6 +163,7 @@ const World = struct {
             .grip => @import("drag.zig").grips(m, c, a.on),
             .feature => a.on == .feature,
             .track => a.on == .track,
+            .face => a.on == .face,
         };
     }
 

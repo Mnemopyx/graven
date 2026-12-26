@@ -93,4 +93,6 @@ Every tool of the canvas (`lib/tools/canvas`), since 2026-12-23: shapes, arrays,
 - Everything drawn on the canvas is dragged out or given by two clicks (`click = .both`).
 - The document is written out once a revision on the event thread (1.2 to 3.5 ms for the three examples, ReleaseFast) and read on the lane (1.2 to 6.6 ms).
 
+**Tools of a 3D view** (2026-12-26): a question of kind `.face` is answered by a click on a face there: `Answer.on.face`, what the face is of and the plane touching it. Reference plane (`plane.zig`) and Project plane onto surface (`project.zig`) are the first. `apps/gui/view3d/face_tool.zig` finds the face under the pointer and gives the answer, for every such tool; what is drawn before the click is the plane or the sketch there, not a trial of the document, as that would build the 3D view again for every move. A click answers; a drag turns the view.
+
 Not on it: panning and zooming, which are of the view; selecting text; the loupe.
