@@ -768,11 +768,11 @@ const Namer = struct {
         const row = for (0..sh.dataRows().len) |i| {
             if (sheet_.model.namePartIs(sh.key(i), rp)) break i;
         } else return null;
-        const col = for (0..sh.columnCount()) |i| {
+        const col = for (0..sh.gridCols()) |i| {
             if (sheet_.model.titlePartIs(sh.title(i), cp)) break i;
         } else return null;
         const gr: u32 = @intCast(row + 1);
-        const gc: u32 = @intCast(col + 1);
+        const gc: u32 = @intCast(col);
         const a = n.a;
         const row_name = try std.fmt.allocPrint(a, "{s}_{s}", .{ sh.name, rp });
         const col_name = try std.fmt.allocPrint(a, "{s}_{s}", .{ sh.name, cp });
@@ -780,10 +780,10 @@ const Namer = struct {
         try xlsx.formula.sheetName(a, &area, n.files[si].file);
         try area.append(a, '!');
         const prefix = area.items.len;
-        // The row: column B to the sheet's last; the column: row 2 down.
+        // The row: its first column to the sheet's last; the column: row 2 down.
         const last_col: u32 = @intCast(@max(sh.gridCols(), 2) - 1);
         const last_row: u32 = @intCast(@max(sh.gridRows(), 2) - 1);
-        try xlsx.formula.printRef(a, &area, .{ .row = gr, .col = 1, .abs_row = true, .abs_col = true });
+        try xlsx.formula.printRef(a, &area, .{ .row = gr, .col = 0, .abs_row = true, .abs_col = true });
         try area.append(a, ':');
         try xlsx.formula.printRef(a, &area, .{ .row = gr, .col = last_col, .abs_row = true, .abs_col = true });
         const row_text = try a.dupe(u8, area.items);

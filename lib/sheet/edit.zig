@@ -2,10 +2,7 @@
 //! model, as Blender's kernel and Zed's model crates keep theirs; see
 //! docs/source-layout.md): what a block's edits (`block.zig`) do to the
 //! sheet itself. What a sheet drives elsewhere in a document (keys'
-//! slots, captions, parameters, a renamed row's object) is the
-//! document's propagation, not here: the document applies the edits it
-//! must see itself (a row's name, a column made from slots) and passes
-//! the rest to `apply`.
+//! slots, captions, parameters) is the document's propagation, not here.
 
 const std = @import("std");
 const model = @import("model.zig");
@@ -19,18 +16,7 @@ const SheetRow = model.SheetRow;
 
 pub const Error = Allocator.Error || error{ Sealed, NoSuchItem, BadValue };
 
-/// Whether edit `e` is the sheet's alone (`apply` does it whole), or
-/// something in a document must see it too (a row's name renames its
-/// object; a new column takes its slots' text).
-pub fn sheetOnly(e: block_.Edit) bool {
-    return switch (e) {
-        .cell => |c| c.col > 0 or c.row == 0,
-        .insert_column => false,
-        else => true,
-    };
-}
-
-/// Applies `e` (`sheetOnly`) to `sh`, its text and keys copied into `al`
+/// Applies `e` to `sh`, its text and keys copied into `al`
 /// (the sheet's). Returns whether the sheet changed. With `inverse`,
 /// appends the edit that undoes it (made in `al`): what a cell held, the
 /// style's properties, or for an edit that adds, removes or moves rows,
@@ -47,7 +33,7 @@ pub fn apply(sh: *Sheet, al: Allocator, e: block_.Edit, inverse: ?*std.ArrayList
 /// The edit undoing `e` on `sh` as it is now.
 fn inverseOf(sh: *const Sheet, al: Allocator, e: block_.Edit) Allocator.Error!block_.Edit {
     switch (e) {
-        .cell => |c| if (c.row < sh.grid.items.len and c.col <= sh.columnCount() and sh.formats.items.len > 0) return putBack(sh, c.row, c.col),
+        .cell => |c| if (c.row < sh.grid.items.len and c.col < sh.gridCols() and sh.formats.items.len > 0) return putBack(sh, c.row, c.col),
         .put => |c| if (c.row < sh.cells.table.rows.len() and c.col < sh.cells.table.cols.len()) return putBack(sh, c.row, c.col),
         .style, .style_props => return .{ .style_props = try al.dupe(style_.Prop, sh.style.props.items) },
         else => {},
@@ -101,7 +87,7 @@ fn applyOne(sh: *Sheet, al: Allocator, e: block_.Edit) Error!bool {
             return true;
         },
         .remove_column => |c| {
-            if (c.col >= sh.columnCount()) return error.NoSuchItem;
+            if (c.col >= sh.gridCols()) return error.NoSuchItem;
             try sh.removeColumn(al, c.col);
             return true;
         },
@@ -110,7 +96,7 @@ fn applyOne(sh: *Sheet, al: Allocator, e: block_.Edit) Error!bool {
             return true;
         },
         .insert_column => |c| {
-            const k = @min(c.at, sh.columnCount());
+            const k = @min(c.at, sh.gridCols());
             try sh.insertColumn(al, k, try al.dupe(u8, c.title), .{ .kind = .general });
             return true;
         },

@@ -585,7 +585,7 @@ test "a sheet's edits are steps undo takes back, and the sheet is kept in the fi
     text = try o.model.tileTrackText(gpa, k, top);
     defer gpa.free(text);
     try testing.expectEqualStrings("", text);
-    try testing.expectEqualStrings("", o.model.sheets.items[0].dataCell(0, 0));
+    try testing.expectEqualStrings("", o.model.sheets.items[0].dataCell(0, 1));
 }
 
 test "a sheet's rows and columns keep the IDs their edits made, through undo, redo and reopening" {

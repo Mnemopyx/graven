@@ -9590,12 +9590,12 @@ fn labelSheetCell(_: *anyopaque, id: u128, row: []const u8, column: ?[]const u8)
     const si = doc.state.model.sheetIndex(@fromBackingInt(id)) orelse return null;
     const sh = doc.state.model.sheets.items[si];
     const col: usize = if (column) |c| blk: {
-        if (c.len == 0) break :blk 0;
+        if (c.len == 0) break :blk layout.model.Model.text_default_col;
         // A language as the column's name, or its first part ("de" for
         // "de-CH").
-        for (0..sh.columnCount()) |k| if (std.ascii.eqlIgnoreCase(sh.title(k), c)) break :blk k;
+        for (0..sh.gridCols()) |k| if (std.ascii.eqlIgnoreCase(sh.title(k), c)) break :blk k;
         const lang = c[0 .. std.mem.indexOfAny(u8, c, "-_") orelse c.len];
-        for (0..sh.columnCount()) |k| if (std.ascii.eqlIgnoreCase(sh.title(k), lang)) break :blk k;
+        for (0..sh.gridCols()) |k| if (std.ascii.eqlIgnoreCase(sh.title(k), lang)) break :blk k;
         return null;
     } else doc.state.model.shownColumn(sh);
     for (0..sh.dataRows().len) |ri| if (std.mem.eql(u8, sh.key(ri), row)) return sh.dataCell(ri, col);
@@ -14047,7 +14047,7 @@ fn paramLinks(it: sketch_session.SkPlace, obj: skl.GroupId, g: *const skl.group.
     // Its columns of the parameter's kind (a length, an angle).
     const want: layout.model.ColumnKind = if (g.paramList()[plink.param].dimension == .angle) .angle else .length;
     var cnames: std.ArrayList([]const u8) = .empty;
-    for (0..sh.columnCount()) |ci| if (sh.measure(ci).kind == want) cnames.append(ar, sh.title(ci)) catch return;
+    for (0..sh.gridCols()) |ci| if (sh.measure(ci).kind == want) cnames.append(ar, sh.title(ci)) catch return;
     if (cnames.items.len == 0) return;
     plink.column = @min(plink.column, cnames.items.len - 1);
     {
@@ -14422,7 +14422,7 @@ fn dialProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
     names.append(ar, "None") catch return;
     which.append(ar, .{ .sheet = .none, .col = 0 }) catch return;
     var cur: usize = 0;
-    for (doc.state.model.sheets.items) |sh| for (0..sh.columnCount()) |ci| {
+    for (doc.state.model.sheets.items) |sh| for (0..sh.gridCols()) |ci| {
         const col = sh.titleCell(ci);
         const id = sh.id;
         const label = std.fmt.allocPrint(ar, "{s}: {s}", .{ sh.name, col.text() }) catch continue;

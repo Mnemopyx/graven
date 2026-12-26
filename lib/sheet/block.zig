@@ -7,9 +7,9 @@
 //!
 //! Cells, merges and style count the whole grid, as a spreadsheet does
 //! (the owner, 2026-12-11): A1 is row 0, column 0 (row 1 the titles,
-//! column A the rows' names, ordinary cells). A cell past the grid grows
-//! it. Rows and columns inserted or removed count from 0 after the
-//! titles' row and the names' column (as `Model.addSheetRow` takes them).
+//! ordinary cells). A cell past the grid grows
+//! it. Rows inserted or removed count from 0 after the titles' row (as
+//! `Model.addSheetRow` takes them), columns from A = 0.
 
 const std = @import("std");
 const style_ = @import("style.zig");

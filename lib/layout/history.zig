@@ -96,7 +96,7 @@ pub const actions = [_][:0]const u8{
     "setFlowFirstOrder",         "galleySpace",           "setFlowMarkup",        "addGenerated",          "setGeneratedArgs",       "moveGenerated",
     "removeGenerated",           "addProjection",         "setProjection",        "removeProjection",      "addRefPlane",            "setRefPlane",
     "removeRefPlane",            "addReferencePlane",     "mergeSheetCells",      "unmergeSheetCells",     "addWorksheet",           "renameSheetColumn",
-    "setSheetTitle",             "addSheetCsv",           "reloadSheetCsv",       "applySheetBlock",       "moveSheetCells",         "addWorksheetGrid",
+    "addSheetCsv",           "reloadSheetCsv",       "applySheetBlock",       "moveSheetCells",         "addWorksheetGrid",
     "setWorkbookStyle",          "setMark",               "renameObject",
 };
 
@@ -617,7 +617,7 @@ pub const History = struct {
         try h.record(@unionInit(Op, @tagName(tag), copy), @intCast(bytes.len), mode);
         const last = &h.log.items[h.log.items.len - 1];
         if (src.made.items.len > 0) last.ids = try h.arena.allocator().dupe(core_id.Id, src.made.items);
-        if (sheet_block and sink.whole and sink.sheet != .none) last.undo = .{
+        if (sheet_block and sink.sheet != .none) last.undo = .{
             .sheet = sink.sheet,
             .edits = try copyEdits(h.arena.allocator(), sink.edits),
             .before = hash_before,
@@ -1336,7 +1336,7 @@ test "a block is one step: its cells, style and merge undone together" {
     try testing.expect(c.changed.items.len >= 3);
     _ = try h.undo(&m);
     const back = m.sheets.items[m.sheetIndex(id).?];
-    try testing.expectEqualStrings("", back.dataCell(2, 0));
+    try testing.expectEqualStrings("", back.dataCell(2, 1));
     try testing.expect(back.style.props.items.len == 0);
     // Undone by its inverse edits, not by replaying.
     try testing.expectEqual(@as(u32, 1), h.inverse_undos);
@@ -1359,6 +1359,11 @@ test "sheet blocks undone by inverse edits reach each state again, then redo" {
         &.{.{ .style = .{ .target = .cell(3, 2), .key = "weight", .value = "bold" } }},
         &.{ .{ .remove_column = .{ .col = 2 } }, .{ .cell = .{ .row = 4, .col = 2, .text = "=SUM(B1:B4)" } } },
         &.{.{ .move = .{ .row = 3, .col = 1, .rows = 2, .cols = 1, .to_row = 5, .to_col = 3 } }},
+        // Column A is as any other.
+        &.{.{ .cell = .{ .row = 2, .col = 0, .text = "Bolt" } }},
+        &.{.{ .insert_column = .{ .at = 0, .title = "Kind" } }},
+        &.{ .{ .insert_column = .{ .at = 1, .title = "" } }, .{ .cell = .{ .row = 3, .col = 0, .text = "Nut" } }, .{ .remove_row = .{ .row = 0 } } },
+        &.{.{ .remove_column = .{ .col = 0 } }},
     };
     for (blocks) |b| {
         try hashes.append(testing.allocator, try modelHash(testing.allocator, &m));

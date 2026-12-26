@@ -579,7 +579,7 @@ fn canvasTableCells(a: Allocator, m: *const Model, t: model.CanvasTable) Allocat
     const run = textItems;
     if (head == 1) for (0..sp.cols) |c| {
         const vc = sp.col0 + c;
-        const text = if (vc == 0) (if (sh.grid.items.len > 0) sh.gridCell(0, 0) else "Name") else sh.title(vc - 1);
+        const text = sh.title(vc);
         const st = if (t.header_style.obj() != null) t.header_style else t.style;
         try cells.append(a, .{ .row = 0, .col = c, .style = st, .items = try run(a, st, text) });
     };
@@ -5262,12 +5262,12 @@ test "a picture slot: each piece shows its row's image, covering its window, hel
     try m.addSheetRow(id, null, "Two");
     // The sheet has a column of images for the picture, by its name.
     const si = m.sheetIndex(id).?;
-    const col = for (0..m.sheets.items[si].columnCount()) |k| { const c = m.sheets.items[si].titleCell(k);
+    const col = for (0..m.sheets.items[si].gridCols()) |k| { const c = m.sheets.items[si].titleCell(k);
         if (std.mem.eql(u8, c.text(), "art")) break k;
     } else return error.TestUnexpectedResult;
     try testing.expectEqual(model.ColumnKind.reference, m.sheets.items[si].measure(col).kind);
-    try m.setSheetCell(id, 0, col + 1, "Wide");
-    try m.setSheetCell(id, 1, col + 1, "Tall");
+    try m.setSheetCell(id, 0, col, "Wide");
+    try m.setSheetCell(id, 1, col, "Tall");
     try m.syncSheets();
     var labels: Labels = .init(gpa, &faces);
     defer labels.deinit();
@@ -5308,13 +5308,13 @@ test "colour slots: each piece's text in its row's colour, by name, else the slo
     try m.addSheetRow(id, null, "Two");
     try m.addSheetRow(id, null, "Three");
     const si = m.sheetIndex(id).?;
-    const col = for (0..m.sheets.items[si].columnCount()) |k| { const c = m.sheets.items[si].titleCell(k);
+    const col = for (0..m.sheets.items[si].gridCols()) |k| { const c = m.sheets.items[si].titleCell(k);
         if (std.mem.eql(u8, c.text(), "band")) break k;
     } else return error.TestUnexpectedResult;
     try testing.expectEqual(model.ColumnKind.colour, m.sheets.items[si].measure(col).kind);
     for (0..3) |r| try m.setSheetCell(id, r, 1, "Lot");
-    try m.setSheetCell(id, 0, col + 1, "red");
-    try m.setSheetCell(id, 1, col + 1, "#00ff00");
+    try m.setSheetCell(id, 0, col, "red");
+    try m.setSheetCell(id, 1, col, "#00ff00");
     // The third: no colour, the slot's default.
     try m.syncSheets();
     var labels: Labels = .init(gpa, &faces);
@@ -5367,18 +5367,18 @@ test "a prototype table: its cells take the piece's row by column name, rows as 
     const si = m.sheetIndex(id).?;
     const colOf = struct {
         fn f(mm: *Model, s: usize, name: []const u8) !usize {
-            for (0..mm.sheets.items[s].columnCount()) |k| if (std.mem.eql(u8, mm.sheets.items[s].title(k), name)) return k;
+            for (0..mm.sheets.items[s].gridCols()) |k| if (std.mem.eql(u8, mm.sheets.items[s].title(k), name)) return k;
             return error.TestUnexpectedResult;
         }
     }.f;
     for (0..2) |r| {
-        try m.setSheetCell(id, r, try colOf(&m, si, "Rent 1.1") + 1, "Rent");
-        try m.setSheetCell(id, r, try colOf(&m, si, "Rent 1.2") + 1, "12");
-        try m.setSheetCell(id, r, try colOf(&m, si, "label 2") + 1, "With one dome");
+        try m.setSheetCell(id, r, try colOf(&m, si, "Rent 1.1"), "Rent");
+        try m.setSheetCell(id, r, try colOf(&m, si, "Rent 1.2"), "12");
+        try m.setSheetCell(id, r, try colOf(&m, si, "label 2"), "With one dome");
     }
     // The second piece's last cell long: its row grows.
-    try m.setSheetCell(id, 0, try colOf(&m, si, "rent 2") + 1, "60");
-    try m.setSheetCell(id, 1, try colOf(&m, si, "rent 2") + 1, "sixty credits and then some more besides");
+    try m.setSheetCell(id, 0, try colOf(&m, si, "rent 2"), "60");
+    try m.setSheetCell(id, 1, try colOf(&m, si, "rent 2"), "sixty credits and then some more besides");
     try m.syncSheets();
     var labels: Labels = .init(gpa, &faces);
     defer labels.deinit();
@@ -5646,11 +5646,11 @@ test "low contrast: grey text on a grey fill is flagged; black on it is not" {
     try m.addSheetRow(id, null, "One");
     try m.addSheetRow(id, null, "Two");
     const si = m.sheetIndex(id).?;
-    const col = for (0..m.sheets.items[si].columnCount()) |k| {
+    const col = for (0..m.sheets.items[si].gridCols()) |k| {
         if (std.mem.eql(u8, m.sheets.items[si].titleCell(k).text(), "ink")) break k;
     } else return error.TestUnexpectedResult;
     for (0..2) |r| try m.setSheetCell(id, r, 1, "Lot");
-    try m.setSheetCell(id, 1, col + 1, "black");
+    try m.setSheetCell(id, 1, col, "black");
     try m.syncSheets();
     var labels: Labels = .init(gpa, &faces);
     defer labels.deinit();

@@ -44,11 +44,9 @@ pub fn showSheetView(id: layout.model.ObjectId) void {
 
 // The sheet view -----------------------------------------------------------
 //
-// A legend sheet as a table: the name column, then a column per slot, a
-// row per key. The selected cell is edited where it is: each change goes
+// A sheet as a table, every column alike. The selected cell is edited where it is: each change goes
 // to the sheet as it is typed (one undo step a cell), so a canvas view
-// beside it shows the keys change; the name column renames its key when
-// the edit is done (Enter or leaving it). Arrows up and down, Tab and
+// beside it shows the keys change. Arrows up and down, Tab and
 // Shift+Tab, and Enter move between cells (mode `sheet`). The selected
 // row's key is the context, so canvas views show it; a key chosen on the
 // canvas selects its row. Rows naming no key and columns no key has are
@@ -716,7 +714,7 @@ pub fn sheetView(v: u8) void {
     }.f;
     const block = select.sheetBlock(sh);
     const many = if (block) |b| b.rows * b.cols > 1 and !(if (sh.mergeAt(b.row, b.col)) |g| std.meta.eql(g, b) else false) else false;
-    const shown_col: ?usize = if (doc.state.model.texts_shown.len > 0) doc.state.model.shownColumn(sh) + 1 else null;
+    const shown_col: ?usize = if (doc.state.model.texts_shown.len > 0) doc.state.model.shownColumn(sh) else null;
     const focus = dvui.themeGet().focus;
 
     // The pointer: choosing, dragging the fill handle, sizing columns and
@@ -950,7 +948,7 @@ pub fn sheetView(v: u8) void {
                 const cr = cellRect(&geo, pn.sc, ox, oy, s, r, c, 1, 1);
                 const look = cellLook(si, sh, r, c);
                 const font = if (look.bold) cell_font.withWeight(.bold) else cell_font;
-                const unused = r == 0 and c > 0 and std.mem.indexOfScalar(usize, bad_cols.items, c - 1) != null;
+                const unused = r == 0 and std.mem.indexOfScalar(usize, bad_cols.items, c) != null;
                 const ink: dvui.Color = if ((c == 0 and missing) or unused) app.colors.overflow else look.ink orelse cell_ink;
                 cellContent(si, sh, r, c, text, cr, s, font, look, ink, &geo, pn.sc, ox, oy, pn.c1, cell_font);
             }
@@ -1130,7 +1128,7 @@ fn cellContent(si: usize, sh: *const layout.model.LegendSheet, r: usize, c: usiz
     const text = if (r > 0 and text_in[0] != '=') unescaped(&ub, text_in) else text_in;
     if (sh.valueCell(r, c)) {
         const ms = sh.gridFormat(c);
-        const ok = if (ms.kind == .reference) (c == 0 or r == 0 or !doc.state.model.cellBroken(si, r - 1, c - 1)) else ms.accepts(text);
+        const ok = if (ms.kind == .reference) (r == 0 or !doc.state.model.cellBroken(si, r - 1, c)) else ms.accepts(text);
         if (ms.kind == .colour) {
             if (layout.colour.parseNamed(text)) |cv| {
                 const sw = cell_font.lineHeight() * s;
@@ -1155,15 +1153,15 @@ fn cellContent(si: usize, sh: *const layout.model.LegendSheet, r: usize, c: usiz
         drawText(font, t, cr, s, gx(look.al, if (right) 1 else 0), cr, if (ok and !fault) ink else app.colors.overflow);
         return;
     }
-    // A markup cell, set as the canvas sets it (not a title or a name).
-    if (r > 0 and c > 0) {
+    // A markup cell, set as the canvas sets it (not a title).
+    if (r > 0) {
         const inner: dvui.Rect.Physical = .{ .x = cr.x + 4 * s, .y = cr.y, .w = @max(0, cr.w - 8 * s), .h = cr.h };
         const prev = dvui.clip(cr);
         defer dvui.clipSet(prev);
         if (drawCellMarkup(inner, 0, cell_font.lineHeight() * 0.55 * s, sheetCellStyle(si, r - 1, c), text, ink)) return;
     }
     var hb: [96]u8 = undefined;
-    const is_shown = r == 0 and doc.state.model.texts_shown.len > 0 and sh.columnCount() > 0 and c == doc.state.model.shownColumn(sh) + 1 and c > 1;
+    const is_shown = r == 0 and doc.state.model.texts_shown.len > 0 and c == doc.state.model.shownColumn(sh) and c != layout.model.Model.text_default_col;
     const label = if (is_shown) std.fmt.bufPrint(&hb, "{s} \u{2022} shown", .{text}) catch text else text;
     if (geo) |g| return spill(font, label, cr, s, look, ink, sh, r, c, g, scroll, ox, oy, c_last);
     drawText(font, label, cr, s, gx(look.al, 0), cr, ink);
@@ -1230,9 +1228,9 @@ fn sheetCellStyle(si: usize, row: usize, col: usize) layout.model.StyleId {
         if (m.trackWithId(link)) |t| return refId(m.regionsIn(t.parent)[t.region].style);
         return .none;
     }
-    if (col == 0 or col > sh.columnCount()) return .none;
+    if (col >= sh.gridCols()) return .none;
     if (m.tileIndex(link) == null) return .none;
-    const slot = sh.title(col - 1);
+    const slot = sh.title(col);
     var near: std.ArrayList(TileId) = .empty;
     m.companions(dvui.currentWindow().arena(), link, &near) catch return .none;
     for (near.items) |t| if (m.tileTrackNamed(t, slot)) |track| {

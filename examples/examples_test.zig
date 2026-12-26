@@ -67,9 +67,9 @@ test "the PC keyboard: 104 keys in 22.5 × 6.5 u, nothing overflowing, its legen
     const id = try m.makeSheet("Keyboard legends", m.panels.items[p].id);
     const sh = m.sheets.items[m.sheetIndex(id).?].*;
     try testing.expectEqual(104, sh.dataRows().len);
-    try testing.expectEqualStrings("top", sh.title(0));
-    try testing.expectEqualStrings("bottom", sh.title(1));
-    try testing.expectEqualStrings("words", sh.title(2));
+    try testing.expectEqualStrings("top", sh.title(1));
+    try testing.expectEqualStrings("bottom", sh.title(2));
+    try testing.expectEqualStrings("words", sh.title(3));
 }
 
 test "the HP-15C: 39 keys and holes at 11.43 mm, ENTER over two rows, gold legends and CLEAR, fabrication layers" {
@@ -123,8 +123,8 @@ test "the HP-15C: 39 keys and holes at 11.43 mm, ENTER over two rows, gold legen
     const id = try m.makeSheet("Legends", kg.id);
     const sh = m.sheets.items[m.sheetIndex(id).?].*;
     try testing.expectEqual(39, sh.dataRows().len);
-    try testing.expectEqualStrings("$\\sqrt{x}$", sh.dataCell(0, 0));
-    try testing.expectEqualStrings("A", sh.dataCell(0, 2));
+    try testing.expectEqualStrings("$\\sqrt{x}$", sh.dataCell(0, 1));
+    try testing.expectEqualStrings("A", sh.dataCell(0, 3));
     var labels: layout.Labels = .init(testing.allocator, &.{});
     defer labels.deinit();
     for ([_]usize{ plate, keys }) |p| {

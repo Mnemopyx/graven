@@ -40,9 +40,6 @@ pub fn sheetClear() void {
     var b: SheetBlock = .init(dvui.currentWindow().arena());
     for (g.row..@min(g.row + g.rows, sh.gridRows())) |r| for (g.col..@min(g.col + g.cols, sh.gridCols())) |c| {
         if (sh.covered(r, c) or sh.gridCell(r, c).len == 0) continue;
-        // A row's name naming a key or a text holder stays: emptied, it
-        // would unname what it drives.
-        if (c == 0 and r > 0 and links.sheetRowLink(si, r - 1) != null) continue;
         b.setCell(r, c, "") catch return;
     };
     commitBlock(id, &b, null) catch {};
@@ -254,8 +251,7 @@ pub fn startEdit(typed: ?[]const u8) void {
     select.sheet_reveal = true;
 }
 
-/// Ends the edit, its text given to the cell (one step); a row's name
-/// renames what the row names.
+/// Ends the edit, its text given to the cell (one step).
 pub fn commitDraft() void {
     const d = draft orelse return;
     draft = null;
@@ -266,22 +262,18 @@ pub fn commitDraft() void {
     const sh = doc.state.model.sheets.items[si];
     const t = d.text();
     if (std.mem.eql(u8, sh.gridCell(d.row, d.col), t)) return;
-    // A row's name may be emptied only where it names nothing.
-    if (d.col == 0 and d.row > 0 and std.mem.trim(u8, t, " ").len == 0 and links.sheetRowLink(si, d.row - 1) != null) return;
     const a = dvui.currentWindow().arena();
     // A value typed with its format (12%, $1,234.50, 2026-12-12) in a
     // worksheet's cell: the value kept, the format given to the cell, as
     // a spreadsheet reads it.
-    if (d.row > 0 and d.col > 0 and sh.valueCell(d.row, d.col) and sh.gridFormat(d.col).kind == .general) if (layout.sheet.numfmt.recognise(t)) |got| {
+    if (d.row > 0 and sh.valueCell(d.row, d.col) and sh.gridFormat(d.col).kind == .general) if (layout.sheet.numfmt.recognise(t)) |got| {
         var b: SheetBlock = .init(a);
         b.setCell(d.row, d.col, std.fmt.allocPrint(a, "{d}", .{got.value}) catch return) catch return;
         if (sh.style.format(d.row, d.col) != got.format) b.setStyle(.cell(@intCast(d.row), @intCast(d.col)), "format", @tagName(got.format)) catch return;
         commitBlock(d.sheet, &b, null) catch {};
         return;
     };
-    setCellText(d.sheet, d.row, d.col, a.dupe(u8, t) catch return, null) catch |err| {
-        app.tell(if (err == error.DuplicateDesignator) "That name is another key's: the row keeps its own. " else "The cell was not changed. ");
-    };
+    setCellText(d.sheet, d.row, d.col, a.dupe(u8, t) catch return, null) catch app.tell("The cell was not changed. ");
 }
 
 /// Drops the edit: the cell keeps what it held (Escape).
@@ -500,22 +492,18 @@ pub fn sheetInsert(cols_asked: bool) void {
     if (sh.readOnly()) return;
     const g = select.sheetBlock(sh) orelse return;
     commitDraft();
-    const key = app.mergeKey(.{ "sheet insert", @backingInt(id), g.row, g.col, doc.hist.stepCount() });
+    const a = dvui.currentWindow().arena();
+    var b: SheetBlock = .init(a);
     if (cols_asked or g.rows >= select.sheet_max_rows) {
-        // Column A holds the rows' names: new columns go after it.
-        const at: usize = @max(g.col, 1) - 1;
-        const a = dvui.currentWindow().arena();
+        // Titled by the next free letters.
+        var next: usize = sh.gridCols();
         for (0..g.cols) |_| {
-            const cur = doc.state.model.sheets.items[si];
-            var k: usize = cur.columnCount();
-            const name = while (true) : (k += 1) {
-                const n = layout.model.Model.columnLetters(a, k) catch return;
-                for (0..cur.columnCount()) |_ci| { const c = cur.titleCell(_ci);
-                    if (std.mem.eql(u8, c.text(), n)) break;
-                } else break n;
+            const name = while (true) {
+                const n = layout.model.Model.columnLetters(a, next) catch return;
+                next += 1;
+                if (sh.columnTitled(n) == null) break n;
             };
-            _ = app.actM(key, .addSheetColumn, .{ id, @min(at, cur.columnCount()), name }) catch return;
-            _ = app.actM(key, .setSheetColumnMeasure, .{ id, @min(at, cur.columnCount() - 1), layout.model.ColumnMeasure{ .kind = .general } }) catch {};
+            b.add(.{ .insert_column = .{ .at = g.col, .title = name } }) catch return;
         }
     } else {
         if (g.row == 0) {
@@ -523,11 +511,9 @@ pub fn sheetInsert(cols_asked: bool) void {
             return;
         }
         // New rows are empty, as a spreadsheet's.
-        for (0..g.rows) |_| {
-            const name = "";
-            _ = app.actM(key, .addSheetRow, .{ id, @as(?usize, g.row - 1), name }) catch return;
-        }
+        for (0..g.rows) |_| b.add(.{ .insert_row = .{ .at = g.row - 1, .name = "" } }) catch return;
     }
+    commitBlock(id, &b, null) catch {};
 }
 
 /// Deletes the rows of the block chosen (Ctrl+-, the context menu), or
@@ -540,22 +526,18 @@ pub fn sheetDelete(cols_asked: bool) void {
     if (sh.readOnly()) return;
     const g = select.sheetBlock(sh) orelse return;
     commitDraft();
-    const key = app.mergeKey(.{ "sheet delete", @backingInt(id), g.row, g.col, doc.hist.stepCount() });
+    var b: SheetBlock = .init(dvui.currentWindow().arena());
     if (cols_asked or g.rows >= select.sheet_max_rows) {
-        if (g.col == 0) {
-            app.tell("Column A holds the rows' names and stays. ");
-            return;
-        }
-        const n = @min(g.cols, sh.columnCount() -| (g.col - 1));
-        for (0..n) |_| _ = app.actM(key, .removeSheetColumn, .{ id, g.col - 1 }) catch return;
+        for (0..@min(g.cols, sh.gridCols() -| g.col)) |_| b.add(.{ .remove_column = .{ .col = g.col } }) catch return;
     } else {
         if (g.row == 0) {
             app.tell("Row 1 holds the columns' titles and stays. ");
             return;
         }
         const n = @min(g.rows, sh.dataRows().len -| (g.row - 1));
-        for (0..n) |_| _ = app.actM(key, .removeSheetRow, .{ id, g.row - 1 }) catch return;
+        for (0..n) |_| b.add(.{ .remove_row = .{ .row = g.row - 1 } }) catch return;
     }
+    commitBlock(id, &b, null) catch return;
     doc.sheet_sel.anchor = null;
 }
 

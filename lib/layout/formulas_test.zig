@@ -37,7 +37,7 @@ test "a formula read before its sheets are synced is worked out by itself" {
         .{ "=nothing", "#NAME?" },
         .{ "=IF(B2 = 4, \"four\", 0)", "four" },
     };
-    for (cases, 0..) |c, i| try m.sheets.items[s].setDataCell(a, i, 0, c[0]);
+    for (cases, 0..) |c, i| try m.sheets.items[s].setDataCell(a, i, 1, c[0]);
     var buf: [64]u8 = undefined;
     for (cases[1..], 2..) |c, row| try std.testing.expectEqualStrings(c[1], m.sheetFormulaShown(s, row, 1, &buf).?);
     // Synced, the same: but what INDIRECT finds (B6 and B9) the model
@@ -55,12 +55,12 @@ test "formulas have their known values" {
     const in = m.sheetIndex(try m.addWorksheet("In", 5, 30)).?;
     const out = m.sheetIndex(try m.addWorksheet("F", 3, n)).?;
     const a = m.arena.allocator();
-    for (typed, 0..) |t, i| try m.sheets.items[in].setDataCell(a, i, 0, t);
-    for (made, 0..) |t, i| try m.sheets.items[in].setDataCell(a, i, 1, t);
+    for (typed, 0..) |t, i| try m.sheets.items[in].setDataCell(a, i, 1, t);
+    for (made, 0..) |t, i| try m.sheets.items[in].setDataCell(a, i, 2, t);
     var lines = std.mem.splitScalar(u8, known, '\n');
     for (0..n) |i| {
         const line = lines.next().?;
-        try m.sheets.items[out].setDataCell(a, i, 0, line[0..std.mem.indexOfScalar(u8, line, '\t').?]);
+        try m.sheets.items[out].setDataCell(a, i, 1, line[0..std.mem.indexOfScalar(u8, line, '\t').?]);
     }
     try m.syncSheets();
     lines.reset();

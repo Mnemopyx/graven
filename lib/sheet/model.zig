@@ -51,17 +51,14 @@ pub const LegendSheet = struct {
     id: ObjectId = .none,
     name: []const u8,
     /// The sheet: a plain grid of cells (the owner, 2026-12-11). Its first
-    /// row holds the columns' titles (A1 the names' title), its first
-    /// column the rows' names; both are ordinary cells. What the model
-    /// reads from them: a legend sheet's titles name its slots and its
-    /// names its keys; a text sheet's titles its languages; a data
-    /// sheet's names and titles name its cells (`sheet.row.column`).
-    /// Rows and columns "of the sheet" below (`rows()`, `columnCount`,
-    /// `measure`, cell indices in actions) count from the first after
-    /// these: row 0 is the grid's second row, column 0 its second column.
+    /// row holds the columns' titles; no column is special (Mnemopyx,
+    /// 2026-12-26). What reads a sheet's rows by name (`sheet.row.column`,
+    /// a builder's pieces) reads the names from a column, the first unless
+    /// it keeps another. Columns count from A = 0 everywhere; rows "of the
+    /// sheet" (`dataRows`, `dataCell`, row indices in actions) from the
+    /// first after the titles.
     grid: std.ArrayList(SheetRow) = .empty,
-    /// Each grid column's format (beside the grid's columns; the names'
-    /// first): text, or a measurement in a unit (`ColumnMeasure`).
+    /// Each grid column's format (beside the grid's columns): text, or a measurement in a unit (`ColumnMeasure`).
     formats: std.ArrayList(ColumnMeasure) = .empty,
     /// Where it was imported from, if it was.
     sources: std.ArrayList(FlowSource) = .empty,
@@ -92,7 +89,7 @@ pub const LegendSheet = struct {
     /// is a row and a column, with no ID of its own; what it holds has
     /// one. References name cells by their row and column, never by place.
     cells: Cells = .{},
-    /// How many columns its grid has (column A, the names', first).
+    /// How many columns its grid has.
     width: u32 = 0,
     /// Structured facets (`core.facet.node`): what a file it came from
     /// holds that Graven does not yet handle (an .xlsx sheet's
@@ -163,9 +160,8 @@ pub const LegendSheet = struct {
     /// rows and columns added, empty (general columns).
     pub fn growTo(sh: *LegendSheet, al: Allocator, row: usize, col: usize) Allocator.Error!void {
         try sh.ensureTitles(al);
-        // A sheet's names' column keeps a format of its own.
         if (sh.formats.items.len == 0) try sh.formats.append(al, .{});
-        while (sh.columnCount() < col) try sh.addColumn(al, "", .{ .kind = .general });
+        while (sh.gridCols() <= col) try sh.addColumn(al, "", .{ .kind = .general });
         while (sh.grid.items.len <= row) try sh.appendRow(al, .{}, &.{});
     }
 
@@ -455,15 +451,16 @@ pub const LegendSheet = struct {
         if (c.isEmpty()) sh.clearCell(row, col);
     }
 
-    /// Row `row`'s name (from 0, after the titles): its cell in column A.
+    /// Row `row`'s cell in the first column (from 0, after the titles):
+    /// its name, to what reads rows by name.
     pub fn key(sh: *const LegendSheet, row: usize) []const u8 {
         return sh.gridCell(row + 1, 0);
     }
 
-    /// Row `row`'s cell in column `col` (both from 0, after the titles
-    /// and the names), or "".
+    /// Row `row`'s cell (from 0, after the titles) in column `col` (A = 0),
+    /// or "".
     pub fn dataCell(sh: *const LegendSheet, row: usize, col: usize) []const u8 {
-        return sh.gridCell(row + 1, col + 1);
+        return sh.gridCell(row + 1, col);
     }
 
     /// Row `row`'s name set to `text` (kept as given).
@@ -473,13 +470,13 @@ pub const LegendSheet = struct {
 
     /// Row `row`'s cell in column `col` set to `text` (kept as given).
     pub fn setDataCell(sh: *LegendSheet, al: Allocator, row: usize, col: usize, text: []const u8) Allocator.Error!void {
-        try sh.setGridCell(al, row + 1, col + 1, text);
+        try sh.setGridCell(al, row + 1, col, text);
     }
 
     /// Row `row`'s link in column `col`, made if missing. The pointer
     /// lasts until the next cell is made.
     pub fn linkAt(sh: *LegendSheet, al: Allocator, row: usize, col: usize) Allocator.Error!*CellLink {
-        const c = try sh.cellMut(al, row + 1, col + 1);
+        const c = try sh.cellMut(al, row + 1, col);
         if (c.link == null) c.link = .{};
         return &c.link.?;
     }
@@ -504,9 +501,9 @@ pub const LegendSheet = struct {
         }
     };
 
-    /// What column `col` (from 0, after the name column) holds.
+    /// What column `col` (A = 0) holds.
     pub fn measure(sh: *const LegendSheet, col: usize) ColumnMeasure {
-        return if (col + 1 < sh.formats.items.len) sh.formats.items[col + 1] else .{};
+        return if (col < sh.formats.items.len) sh.formats.items[col] else .{};
     }
 
     /// Its rows after the titles' (the sheet's rows, from 0).
@@ -514,21 +511,14 @@ pub const LegendSheet = struct {
         return if (sh.grid.items.len > 1) sh.grid.items[1..] else &.{};
     }
 
-    /// How many columns it has after the names'.
-    pub fn columnCount(sh: *const LegendSheet) usize {
-        return sh.width -| 1;
-    }
-
-    /// Column `col`'s title (from 0, after the names'): its cell in the
-    /// first row.
+    /// Column `col`'s title (A = 0): its cell in the first row.
     pub fn title(sh: *const LegendSheet, col: usize) []const u8 {
-        return sh.gridCell(0, col + 1);
+        return sh.gridCell(0, col);
     }
 
-    /// Column `col`'s title cell (from 0, after the names'), as it is
-    /// (empty: holds nothing).
+    /// Column `col`'s title cell, as it is (empty: holds nothing).
     pub fn titleCell(sh: *const LegendSheet, col: usize) Cell {
-        return if (sh.cellAt(0, col + 1)) |c| c.* else .{};
+        return if (sh.cellAt(0, col)) |c| c.* else .{};
     }
 
     /// Whether `title_text` names `name`: the same, or the same before a
@@ -547,7 +537,7 @@ pub const LegendSheet = struct {
         return s;
     }
 
-    /// Makes sure it has its titles' row (A1 the names' title).
+    /// Makes sure it has its titles' row.
     pub fn ensureTitles(sh: *LegendSheet, al: Allocator) Allocator.Error!void {
         if (sh.grid.items.len > 0) return;
         try sh.pushRow(al, 0, .{}, &.{"name"});
@@ -556,46 +546,51 @@ pub const LegendSheet = struct {
     /// Column `col`'s title set to `text` (kept as given: the caller's).
     pub fn setTitle(sh: *LegendSheet, al: Allocator, col: usize, text: []const u8) Allocator.Error!void {
         try sh.ensureTitles(al);
-        try sh.setGridCell(al, 0, col + 1, text);
+        try sh.setGridCell(al, 0, col, text);
     }
 
     /// Column `col`'s format.
     pub fn setFormat(sh: *LegendSheet, al: Allocator, col: usize, f: ColumnMeasure) Allocator.Error!void {
-        while (sh.formats.items.len < col + 2) try sh.formats.append(al, .{});
-        sh.formats.items[col + 1] = f;
+        while (sh.formats.items.len < col + 1) try sh.formats.append(al, .{});
+        sh.formats.items[col] = f;
     }
 
-    /// A column titled `text`, of format `f`, added at `at` (from 0, after
-    /// the names; past the last: last), its cells empty.
+    /// A column titled `text`, of format `f`, added at `at` (A = 0; past
+    /// the last: last), its cells empty.
     pub fn insertColumn(sh: *LegendSheet, al: Allocator, at: usize, text: []const u8, f: ColumnMeasure) Allocator.Error!void {
         try sh.ensureTitles(al);
         try sh.ensureTracks(al);
-        const k = @min(at, sh.columnCount());
-        const last = k + 1 >= sh.gridCols();
+        const k = @min(at, sh.gridCols());
+        const last = k >= sh.gridCols();
         // At the end, a column formulas named past the grid is the one
         // added; elsewhere a new one goes in.
-        if (!(last and sh.cells.table.cols.len() > k + 1)) try sh.newTracks(al, .cols, @intCast(k + 1), 1);
+        if (!(last and sh.cells.table.cols.len() > k)) try sh.newTracks(al, .cols, @intCast(k), 1);
         if (sh.width == 0) sh.width = 1;
         sh.width += 1;
-        try sh.setGridCell(al, 0, k + 1, text);
-        while (sh.formats.items.len < k + 1) try sh.formats.append(al, .{});
-        try sh.formats.insert(al, k + 1, f);
-        if (!last) try sh.shiftAll(al, true, k + 1, 1);
+        try sh.setGridCell(al, 0, k, text);
+        while (sh.formats.items.len < k) try sh.formats.append(al, .{});
+        try sh.formats.insert(al, k, f);
+        if (!last) try sh.shiftAll(al, true, k, 1);
     }
 
     /// A column titled `text`, of format `f`, added after the last.
     pub fn addColumn(sh: *LegendSheet, al: Allocator, text: []const u8, f: ColumnMeasure) Allocator.Error!void {
-        try sh.insertColumn(al, sh.columnCount(), text, f);
+        try sh.insertColumn(al, sh.gridCols(), text, f);
     }
 
-    /// Column `col` (from 0, after the names) removed.
+    /// Column `col` (A = 0) removed; a sheet's only column is emptied, one
+    /// of the same format in its place.
     pub fn removeColumn(sh: *LegendSheet, al: Allocator, col: usize) Allocator.Error!void {
         try sh.ensureTracks(al);
-        try sh.shrinkFacets(al, .cols, col + 1);
-        try sh.removeTrack(al, .cols, col + 1);
-        if (col + 1 < sh.width) sh.width -= 1;
-        if (col + 1 < sh.formats.items.len) _ = sh.formats.orderedRemove(col + 1);
-        try sh.shiftAll(al, true, col + 1, -1);
+        const only = sh.gridCols() == 1;
+        try sh.shrinkFacets(al, .cols, col);
+        try sh.removeTrack(al, .cols, col);
+        if (!only) {
+            if (col < sh.width) sh.width -= 1;
+            if (col < sh.formats.items.len) _ = sh.formats.orderedRemove(col);
+        }
+        try sh.shiftAll(al, true, col, -1);
+        try sh.ensureTracks(al);
     }
 
     /// Row `row` (from 0, after the titles) added at `at` (past the last:
@@ -726,9 +721,9 @@ pub const LegendSheet = struct {
         return deepEql(x, y);
     }
 
-    /// The data column titled `name` (see `titleIs`), or null.
+    /// The column titled `name` (see `titleIs`), or null.
     pub fn columnTitled(sh: *const LegendSheet, name: []const u8) ?usize {
-        for (0..sh.columnCount()) |i| if (titleIs(sh.title(i), name)) return i;
+        for (0..sh.gridCols()) |i| if (titleIs(sh.title(i), name)) return i;
         return null;
     }
 
@@ -742,9 +737,9 @@ pub const LegendSheet = struct {
         return sh.grid.items.len;
     }
 
-    /// How many columns its grid has (column A, the names', first).
+    /// How many columns its grid has.
     pub fn gridCols(sh: *const LegendSheet) usize {
-        return sh.columnCount() + 1;
+        return @max(sh.width, 1);
     }
 
     /// The grid cell at row `row`, column `col` (A1 = 0, 0), or "" past
@@ -754,7 +749,7 @@ pub const LegendSheet = struct {
         return c.text();
     }
 
-    /// Grid column `col`'s format (A = 0, the names'); a column past the
+    /// Grid column `col`'s format (A = 0); a column past the
     /// grid's is general.
     pub fn gridFormat(sh: *const LegendSheet, col: usize) ColumnMeasure {
         if (col >= sh.gridCols() and sh.grid.items.len > 0) return .{ .kind = .general };
@@ -1544,7 +1539,8 @@ pub fn titlePartIs(t: []const u8, part: []const u8) bool {
     return namePartIs(t, part) or namePartIs(LegendSheet.stripUnit(t), part);
 }
 
-/// A cell a dotted name names: its sheet (ID and index), row and column.
+/// A cell a dotted name names: its sheet (ID and index), row (after the
+/// titles) and column (A = 0).
 pub const CellName = struct { sheet: ObjectId, index: usize, row: usize, col: usize };
 
 /// The cell among `sheets` a dotted name `sheet.row.column` names (row
@@ -1560,7 +1556,7 @@ pub fn cellNamed(sheets: []const *const LegendSheet, name: []const u8) ?CellName
         const row = for (0..sh.dataRows().len) |i| {
             if (namePartIs(sh.key(i), rp)) break i;
         } else continue;
-        const col = for (0..sh.columnCount()) |i| {
+        const col = for (0..sh.gridCols()) |i| {
             if (titlePartIs(sh.title(i), cp)) break i;
         } else continue;
         return .{ .sheet = sh.id, .index = si, .row = row, .col = col };

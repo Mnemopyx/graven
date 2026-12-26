@@ -691,7 +691,7 @@ pub fn address(m: Sheets, sheet: u32, text: []const u8) ?Place {
 /// The cell a formula in sheet `sheet` (index) names: `sheet.row.column`
 /// or `row.column` (see `Model.cellNamed`).
 pub fn placeOf(m: Sheets, sheet: u32, name: []const u8) ?Place {
-    if (model.cellNamed(m, name)) |c| return .{ .s = @intCast(c.index), .r = @intCast(c.row + 1), .c = @intCast(c.col + 1) };
+    if (model.cellNamed(m, name)) |c| return .{ .s = @intCast(c.index), .r = @intCast(c.row + 1), .c = @intCast(c.col) };
     if (address(m, sheet, name)) |pl| return pl;
     var it = std.mem.splitScalar(u8, name, '.');
     const rp = it.next() orelse return null;
@@ -705,10 +705,10 @@ pub fn placeOf(m: Sheets, sheet: u32, name: []const u8) ?Place {
         for (m, 0..) |o, oi| if (model.namePartIs(o.name, rp)) return address(m, @intCast(oi), cp);
         return null;
     };
-    const col = for (0..sh.columnCount()) |i| { const cn = sh.titleCell(i);
+    const col = for (0..sh.gridCols()) |i| { const cn = sh.titleCell(i);
         if (model.titlePartIs(cn.text(), cp)) break i;
     } else return null;
-    return .{ .s = sheet, .r = @intCast(row + 1), .c = @intCast(col + 1) };
+    return .{ .s = sheet, .r = @intCast(row + 1), .c = @intCast(col) };
 }
 
 /// What formula cell (`sheet` index, grid `row`, `col`) reads as: from `m`'s

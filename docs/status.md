@@ -1833,3 +1833,7 @@ Mnemopyx, 2026-12-23: text in sketches in a stroke (Hershey) font, able to have 
 - `GRAVEN_SAMPLE=sketch-text`.
 
 **Saving and the recovery log in the background** (Mnemopyx, 2026-12-24, after undo and STEP): `apps/gui/saving.zig` and `saver.zig`, the log's file in `log_file.zig`; [jobs.md](jobs.md) has how and the times. Editing goes on during a save; quitting or closing waits for it. Mended with it: a second save was always refused as changed elsewhere; an untitled document, and one undone past its save, had no recovery log; Discard on a recovered log opens the file itself. Tests: `apps/gui/saving_test.zig` (`jobs-test`), GUI test "saving:". An untitled document's work left by a crash is listed on the start screen under Recovered (`recovery_log.untitled`) and opens untitled and unsaved; its old log goes once the document has a log of its own, is saved, or is closed without saving.
+
+## Column A is an ordinary column (2026-12-26)
+
+Mnemopyx, 2026-12-26: "Column A must not be special. Fix that first." Columns count from A = 0 in the sheet model, its edits, formulas, CSV and .xlsx and the sheet view; a column goes in before A and A can be deleted, cut or formatted as any other. A tile sequence builder holds its names column, and a parameter link its row and column, by cell ID. Every cell, row and column edit in a block now has a recorded opposite, so undo replays none of them. Row 1 still holds the titles: it cannot be deleted or have a row put above it.

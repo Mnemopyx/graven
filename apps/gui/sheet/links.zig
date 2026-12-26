@@ -67,9 +67,9 @@ pub fn sheetCellTarget() ?app.ExprTarget {
     if (app.activeKind() != .sheet) return null;
     const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return null;
     const sh = doc.state.model.sheets.items[si];
-    if (doc.sheet_sel.col == 0 or doc.sheet_sel.col > sh.columnCount() or doc.sheet_sel.row == 0) return null;
+    if (doc.sheet_sel.col >= sh.gridCols() or doc.sheet_sel.row == 0) return null;
     const key = sheetRowKey(si, doc.sheet_sel.row - 1) orelse return null;
-    const slot = sh.title(doc.sheet_sel.col - 1);
+    const slot = sh.title(doc.sheet_sel.col);
     var near: std.ArrayList(TileId) = .empty;
     doc.state.model.companions(dvui.currentWindow().arena(), key, &near) catch return null;
     for (near.items) |t| if (doc.state.model.tileTrackNamed(t, slot)) |track| return .{ .tile_track = .{ .tile = t, .track = track } };
@@ -98,7 +98,8 @@ pub fn nameSheetKeys(si: usize, how: enum { position, legend }) void {
             },
             .legend => {
                 const sh = m.sheets.items[si];
-                for (0..sh.columnCount()) |ci| {
+                // (After the names it is about to write.)
+                for (1..sh.gridCols()) |ci| {
                     const t = std.mem.trim(u8, sh.dataCell(r, ci), " ");
                     if (t.len == 0) continue;
                     if (layout.names.isIdentifier(t)) want = t;

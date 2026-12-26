@@ -49,7 +49,7 @@ pub fn exportSheet(path: []const u8) void {
         return;
     };
     const sh = doc.state.model.sheets.items[doc.state.model.sheetIndex(id).?].*;
-    app.tell(std.fmt.bufPrint(&app.import_status_buf, "Exported {d} row{s} and {d} column{s} to {s}. ", .{ sh.dataRows().len, if (sh.dataRows().len == 1) "" else "s", sh.columnCount() + 1, if (sh.columnCount() == 0) "" else "s", std.fs.path.basename(path) }) catch "Exported. ");
+    app.tell(std.fmt.bufPrint(&app.import_status_buf, "Exported {d} row{s} and {d} column{s} to {s}. ", .{ sh.dataRows().len, if (sh.dataRows().len == 1) "" else "s", sh.gridCols(), if (sh.gridCols() == 1) "" else "s", std.fs.path.basename(path) }) catch "Exported. ");
 }
 
 /// Where a legend table goes: into the sheet shown or chosen; else a new
@@ -233,26 +233,6 @@ fn showSheet(id: layout.model.ObjectId) void {
         return;
     }
     app.openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
-}
-
-/// A column added after the chosen one: a worksheet's a general column
-/// named by the next free letters, another sheet's a text column.
-pub fn addColumn() void {
-    const id = doc.sheet_sel.sheet;
-    const si = doc.state.model.sheetIndex(id) orelse return;
-    const sh = doc.state.model.sheets.items[si].*;
-    const at = @min(doc.sheet_sel.col, sh.columnCount());
-    const a = dvui.currentWindow().arena();
-    var k: usize = sh.columnCount();
-    const name = while (true) : (k += 1) {
-        const n = layout.model.Model.columnLetters(a, k) catch return;
-        for (0..sh.columnCount()) |_ci| { const c = sh.titleCell(_ci);
-            if (std.mem.eql(u8, c.text, n)) break;
-        } else break n;
-    };
-    app.act(.addSheetColumn, .{ id, at, name }) catch return;
-    if (sh.data) app.act(.setSheetColumnMeasure, .{ id, at, layout.model.ColumnMeasure{ .kind = .general } }) catch {};
-    doc.sheet_sel.col = at + 1;
 }
 
 pub fn addBuiltinSheet(builtin_id: []const u8) void {

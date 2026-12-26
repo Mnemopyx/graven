@@ -60,11 +60,11 @@ pub fn sheetProperties(id: layout.model.ObjectId) void {
     app.propText("Name", "{s}", .{sh.name}, 1);
     var cb: [200]u8 = undefined;
     var n: usize = 0;
-    for (0..sh.columnCount()) |k| { const c = sh.titleCell(k);
+    for (0..sh.gridCols()) |k| { const c = sh.titleCell(k);
         const piece = std.fmt.bufPrint(cb[n..], "{s}{s}", .{ if (k > 0) ", " else "", c.text() }) catch break;
         n += piece.len;
     }
-    app.propText("Columns", "name, {s}", .{cb[0..n]}, 2);
+    app.propText("Columns", "{s}", .{cb[0..n]}, 2);
     app.propText("Rows", "{d}", .{sh.dataRows().len}, 3);
     app.keyButton(@src(), "place-as-a-table", 0, .{ .id_extra = 40, .expand = .horizontal, .margin = .{ .y = 8 } });
     if (layout.datasheets.builtin(sh.builtin)) |b| {
@@ -92,7 +92,7 @@ pub fn sheetProperties(id: layout.model.ObjectId) void {
         defer row.deinit();
         app.propName("Shown");
         var choice: usize = m.shownColumn(&sh);
-        const names = a.alloc([]const u8, sh.columnCount()) catch return;
+        const names = a.alloc([]const u8, sh.gridCols()) catch return;
         for (names, 0..) |*nm, k| nm.* = sh.title(k);
         if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 7 })) app.actV(.setSheetShown, .{ id, choice });
     }
@@ -145,10 +145,10 @@ fn buildSheetProperties(id: layout.model.ObjectId, sh: layout.model.LegendSheet,
     }
     // How many of each: a column, or one each.
     {
-        const names = a.alloc([]const u8, sh.columnCount() + 1) catch return;
+        const names = a.alloc([]const u8, sh.gridCols() + 1) catch return;
         names[0] = "one each";
         var choice: usize = 0;
-        for (0..sh.columnCount()) |k| { const c = sh.titleCell(k);
+        for (0..sh.gridCols()) |k| { const c = sh.titleCell(k);
             names[k + 1] = c.text();
             if (b.quantity.len > 0 and std.mem.eql(u8, c.text(), b.quantity)) choice = k + 1;
         }
@@ -375,7 +375,7 @@ pub fn sheetViewProperties() void {
             } else app.propText("Read by", "{s} {s}", .{ if (m.trackWithId(l) != null) "track" else "caption", m.linkedName(l) orelse "" }, 9703);
         }
     }
-    if (doc.sheet_sel.col > 0 and doc.sheet_sel.col <= sh.columnCount() and doc.sheet_sel.row <= sh.dataRows().len) cellColumnProperties(si, if (doc.sheet_sel.row == 0) std.math.maxInt(usize) else dr, doc.sheet_sel.col - 1);
+    if (doc.sheet_sel.col < sh.gridCols() and doc.sheet_sel.row <= sh.dataRows().len) cellColumnProperties(si, if (doc.sheet_sel.row == 0) std.math.maxInt(usize) else dr, doc.sheet_sel.col);
     // Verbs on the sheet (rows and columns added or removed, cells
     // cleared, tiles named) are on its ribbon and the cell's pop-up
     // (Mnemopyx, 2026-12-15: Properties describes).

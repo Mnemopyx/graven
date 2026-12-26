@@ -335,7 +335,7 @@ pub fn sheetFromTable(gpa: Allocator, h: *history.History, m: *Model, key: u64, 
     };
     rep.sheet = id;
     if (m.sheetIndex(id) == null) return error.NoSuchObject;
-    // Each table column's sheet column (from 1), added where missing.
+    // Each table column's sheet column, added where missing.
     var cols = try gpa.alloc(?usize, header.len);
     defer gpa.free(cols);
     for (header, 0..) |hname, k| {
@@ -353,14 +353,14 @@ pub fn sheetFromTable(gpa: Allocator, h: *history.History, m: *Model, key: u64, 
         };
         if (name.len == 0) continue;
         const sh = m.sheets.items[m.sheetIndex(id).?];
-        cols[k] = for (0..sh.columnCount()) |ci| { const c = sh.titleCell(ci);
-            if (std.mem.eql(u8, c.text(), name)) break ci + 1;
+        cols[k] = for (1..sh.gridCols()) |ci| {
+            if (std.mem.eql(u8, sh.title(ci), name)) break ci;
         } else blk: {
             _ = try h.doMerged(m, key, .addSheetColumn, .{ id, null, name });
             rep.columns_added += 1;
-            break :blk m.sheets.items[m.sheetIndex(id).?].columnCount();
+            break :blk m.sheets.items[m.sheetIndex(id).?].gridCols() - 1;
         };
-        if (measure) |cm| _ = try h.doMerged(m, key, .setSheetColumnMeasure, .{ id, cols[k].? - 1, cm });
+        if (measure) |cm| _ = try h.doMerged(m, key, .setSheetColumnMeasure, .{ id, cols[k].?, cm });
     }
     var seen: std.StringHashMapUnmanaged(void) = .empty;
     defer seen.deinit(gpa);
@@ -380,7 +380,7 @@ pub fn sheetFromTable(gpa: Allocator, h: *history.History, m: *Model, key: u64, 
         for (row[1..], 1..) |cell, k| {
             if (k >= cols.len) break;
             const c = cols[k] orelse continue;
-            if (std.mem.eql(u8, m.sheets.items[m.sheetIndex(id).?].dataCell(r, c - 1), cell)) continue;
+            if (std.mem.eql(u8, m.sheets.items[m.sheetIndex(id).?].dataCell(r, c), cell)) continue;
             _ = try h.doMerged(m, key, .setSheetCell, .{ id, r, c, cell });
             rep.cells_set += 1;
         }
@@ -398,8 +398,8 @@ pub fn sheetFromTable(gpa: Allocator, h: *history.History, m: *Model, key: u64, 
 }
 
 
-/// Sheet `id` as CSV (RFC 4180): a header (`name`, then its columns), then
-/// a row per key, its name and its cells as they are. A field holding the
+/// Sheet `id` as CSV (RFC 4180): a header (its titles), then a row per
+/// row, its cells as they are. A field holding the
 /// separator, a quote, a line break or leading or trailing spaces is
 /// quoted, its quotes doubled. Lines end in CR LF; UTF-8, no byte-order
 /// mark. `parseTable` reads it back as it was. In `a`.
@@ -407,16 +407,14 @@ pub fn sheetToCsv(a: Allocator, m: *const Model, id: model.ObjectId) Allocator.E
     const si = m.sheetIndex(id) orelse return a.dupe(u8, "");
     const sh = m.sheets.items[si].*;
     var out: std.ArrayList(u8) = .empty;
-    try csvField(a, &out, "name");
-    for (0..sh.columnCount()) |_ci| { const c = sh.titleCell(_ci);
-        try out.append(a, ',');
-        try csvField(a, &out, c.text());
+    for (0..sh.gridCols()) |k| {
+        if (k > 0) try out.append(a, ',');
+        try csvField(a, &out, sh.title(k));
     }
     try out.appendSlice(a, "\r\n");
     for (0..sh.dataRows().len) |ri| {
-        try csvField(a, &out, sh.key(ri));
-        for (0..sh.columnCount()) |k| {
-            try out.append(a, ',');
+        for (0..sh.gridCols()) |k| {
+            if (k > 0) try out.append(a, ',');
             try csvField(a, &out, sh.dataCell(ri, k));
         }
         try out.appendSlice(a, "\r\n");
@@ -596,10 +594,10 @@ test "a table fills a sheet: rows by name, new columns and rows, one undo step" 
     const text = try m.tileTrackText(gpa, k1, m.tileTrackNamed(k1, "top").?);
     defer gpa.free(text);
     try testing.expectEqualStrings("again", text);
-    try testing.expectEqual(3, m.sheets.items[0].columnCount());
+    try testing.expectEqual(4, m.sheets.items[0].gridCols());
     // One undo: the sheet as made.
     _ = try h.undo(&m);
-    try testing.expectEqual(2, m.sheets.items[0].columnCount());
+    try testing.expectEqual(3, m.sheets.items[0].gridCols());
     try testing.expectEqual(2, m.sheets.items[0].dataRows().len);
 }
 
@@ -654,8 +652,7 @@ test "a sheet as CSV reads back as it was" {
     try testing.expectEqual(3, t.rows.len);
     const sh = m.sheets.items[0].*;
     for (0..sh.dataRows().len, t.rows[1..]) |ri, got| {
-        try testing.expectEqualStrings(sh.key(ri), got[0]);
-        for (got[1..], 0..) |f, ci| try testing.expectEqualStrings(sh.dataCell(ri, ci), f);
+        for (got, 0..) |f, ci| try testing.expectEqualStrings(sh.dataCell(ri, ci), f);
     }
 }
 
