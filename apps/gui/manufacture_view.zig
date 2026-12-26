@@ -1,4 +1,5 @@
 const std = @import("std");
+const signals = @import("signals.zig");
 const dvui = @import("dvui");
 const redraw = @import("redraw.zig");
 const layout = @import("graven_layout");
@@ -729,7 +730,7 @@ pub fn runPlanChecks(id: ObjectId) void {
     }
     doc.plan_checks = list.items;
     doc.plan_checks_plan = id;
-    doc.plan_checks_rev = m.revision;
+    doc.plan_checks_rev = signals.turn();
     doc.plan_checks_gen = doc.doc_generation;
     const ms = @as(f64, @floatFromInt(t0.durationTo(std.Io.Clock.awake.now(dvui.io)).nanoseconds)) / 1e6;
     app.tell(std.fmt.bufPrint(&app.check_status_buf, "Checked {s}'s {d} operation{s} in {d:.0} ms: {d} failing, {d} marginal. ", .{ plan.name, plan.operations.len, if (plan.operations.len == 1) "" else "s", ms, fails, marginal }) catch "Checked. ");
@@ -994,7 +995,7 @@ fn opCheckCounts(id: ObjectId, k: usize) ?struct { fails: usize, marginal: usize
 fn planChecksSection(id: ObjectId) void {
     const saved_group = app.pushGroup("plan.checks");
     defer app.popGroup(saved_group);
-    const stale = planChecksFor(id) and doc.plan_checks_rev != doc.state.model.revision;
+    const stale = planChecksFor(id) and signals.changed(id, doc.plan_checks_rev);
     app.headingAs("plan.checks", "{s}", .{if (stale) "Checks (out of date)" else "Checks"}, 140);
     app.keyButton(@src(), "check-this-plan", 0, .{ .expand = .horizontal, .id_extra = 141 });
     if (!planChecksFor(id)) return;

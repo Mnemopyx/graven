@@ -1,4 +1,5 @@
 const std = @import("std");
+const signals = @import("../signals.zig");
 const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
@@ -184,12 +185,12 @@ pub fn skPx(area: dvui.Rect.Physical, it: anytype, p: geom.Point) dvui.Point.Phy
 
 pub fn skAnalysis() ?skl.solver.Analysis {
     const it = skItem() orelse return null;
-    if (doc.sk_an != null and doc.sk_an_rev == doc.state.model.revision) return doc.sk_an;
+    if (doc.sk_an != null and !signals.changed(it.item.id, doc.sk_an_rev)) return doc.sk_an;
     if (doc.sk_an_arena) |*ar| ar.deinit();
     doc.sk_an_arena = .init(doc.state.gpa);
     doc.sk_an = it.sketch.analyse(doc.state.gpa, doc.sk_an_arena.?.allocator()) catch null;
     doc.sk_closed = skClosed(it.sketch, doc.sk_an_arena.?.allocator());
-    doc.sk_an_rev = doc.state.model.revision;
+    doc.sk_an_rev = signals.turn();
     return doc.sk_an;
 }
 
@@ -232,7 +233,7 @@ pub fn enterSketchAt(index: usize, space: usize, at: geom.Point) void {
     doc.sk_lock = null;
     sketch_draw.sk_summary = false;
     doc.sk_dim = null;
-    doc.sk_an_rev = std.math.maxInt(u64);
+    doc.sk_an_rev = 0;
     doc.selection.clearRetainingCapacity();
     doc.track_cursor = null;
     if (flow_view.caret.canvas_id) |id| dvui.focusWidget(id, null, null);

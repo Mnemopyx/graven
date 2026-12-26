@@ -23,6 +23,7 @@ const browser_pane = @import("browser_pane.zig");
 const canvas_dims = @import("canvas/dims.zig");
 const doc = @import("doc.zig");
 const laying = @import("laying.zig");
+const signals = @import("signals.zig");
 const saver = @import("saver.zig");
 const sketch_run = @import("sketch/run.zig");
 const sketch_place = @import("sketch/place.zig");
@@ -50,6 +51,13 @@ pub const testing_api = struct {
     /// Plans' files are being written.
     pub fn writingPlanFiles() bool {
         return manufacture_view.writing.items.len > 0;
+    }
+    /// The highlight of changes on, and whether `id` is lit.
+    pub fn highlight(on: bool) void {
+        if (signals.shown != on) signals.toggle();
+    }
+    pub fn lit(id: layout.model.ObjectId) bool {
+        return signals.light(id) > 0;
     }
     /// A canvas tool's trial is shown in the document's place.
     pub fn trying() bool {

@@ -1,4 +1,5 @@
 const std = @import("std");
+const signals = @import("signals.zig");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
@@ -122,11 +123,11 @@ pub fn replaceFigureFrom(path: []const u8) void {
     app.tell("Replaced: every placement follows. ");
 }
 
-/// A figure's ink, worked out once per figure and document revision.
+/// A figure's ink, kept until the figure changes.
 var figure_ink: struct {
     arena: ?std.heap.ArenaAllocator = null,
-    index: usize = std.math.maxInt(usize),
-    revision: u64 = std.math.maxInt(u64),
+    of: layout.model.ObjectId = .none,
+    turn: u64 = 0,
     shapes: []const layout.art.Shape = &.{},
     regions: []const geom.fill.Region = &.{},
 } = .{};
@@ -134,12 +135,13 @@ var figure_ink: struct {
 fn figureInk(index: usize) ?[]const layout.art.Shape {
     if (index >= doc.state.model.figures.items.len) return null;
     const fi = &figure_ink;
-    if (fi.index == index and fi.revision == doc.state.model.revision and fi.arena != null) return fi.shapes;
+    const id = doc.state.model.figures.items[index].id;
+    if (fi.of == id and fi.arena != null and !signals.changed(id, fi.turn)) return fi.shapes;
     if (fi.arena) |*ar| ar.deinit();
     fi.arena = .init(doc.state.gpa);
     const a = fi.arena.?.allocator();
-    fi.index = index;
-    fi.revision = doc.state.model.revision;
+    fi.of = id;
+    fi.turn = signals.turn();
     fi.shapes = layout.figure.ink(a, doc.state.model.figures.items[index].*, figure_tol) catch &.{};
     const regions = a.alloc(geom.fill.Region, fi.shapes.len) catch return fi.shapes;
     for (fi.shapes, regions) |sh, *r| {

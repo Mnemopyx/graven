@@ -1451,6 +1451,30 @@ test "an angle typed as π/2 is held in π radians, shown so, and converts" {
     try std.testing.expectApproxEqAbs(@as(f64, 90), polarStart().?.v, 1e-12);
 }
 
+test "changes highlighted: a change lights what it changed, its undo too, and nothing beside it" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    api.highlight(true);
+    defer api.highlight(false);
+    try openExample(&r, "HP-15C keypad");
+    const plate = api.model().panels.items[api.panelNamed("HP-15C plate").?].id;
+    const keys = api.model().panels.items[api.panelNamed("HP-15C keys").?].id;
+    // Opening it is no change to it.
+    try std.testing.expect(!api.lit(plate) and !api.lit(keys));
+    try r.select("\"HP-15C plate\"");
+    try std.testing.expect(!api.lit(plate));
+    try r.field("panel.fab.thickness", "2.2");
+    try std.testing.expect(api.lit(plate) and !api.lit(keys));
+    api.highlight(false);
+    api.highlight(true);
+    try r.run("edit.undo");
+    try r.frames(2);
+    try std.testing.expect(api.lit(plate) and !api.lit(keys));
+}
+
 test "the checks run when asked (C), as result layers; a panel checked alone; cleared" {
     var r = try Run.start(@src());
     defer r.stop();

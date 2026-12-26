@@ -1897,5 +1897,6 @@ Mnemopyx, 2026-12-26: "Most model content must become reactive to be able to pro
 2. **The highlight** (`apps/gui/signals.zig`; Tools › Highlight changes, developer mode, or `GRAVEN_SIGNALS=1`): what was signalled is lit on the canvas and fades over a second from its last signal, by the clock.
 
 3. **Elements by themselves:** a sheet's cell, a sketch's curve or constraint (also as a tool's trial shows them) and a run's piece on a line are signalled as parts are (`cellId`, `curveId`, `constraintId`, `pieceId`), found when their owner changed. A flow's galley lights the run typed in.
+4. **Kept results follow what they were worked out from:** a panel's ink area, a figure's ink, a sketch's degrees of freedom, and whether a panel's or plan's checks are out of date go by `signals.changed(id, turn)` instead of `Model.revision`, so changing one panel leaves the others' as they are. The canvas layout is still laid out whole, on its lane.
 
-Not yet: filters between scopes; 3D views and plans are not lit.
+Not yet: filters between scopes; 3D views and plans are not lit; constraint checks, the filament list and the projections of a space still go by `Model.revision` (each looks at the whole document).

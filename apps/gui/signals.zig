@@ -29,6 +29,8 @@ const ObjectId = layout.model.ObjectId;
 var live: ?*layout.reactive.Reactive = null;
 var of: struct { generation: u64 = 0, revision: u64 = 0, laid: ?*const anyopaque = null, turn: u64 = 0 } = .{};
 
+var last_turn: u64 = 0;
+
 /// Whether the highlight is shown.
 pub var shown = false;
 var env_read = false;
@@ -50,16 +52,19 @@ fn take() !void {
     const gpa = doc.state.gpa;
     const anew = live == null or of.generation != doc.doc_generation;
     if (anew) {
+        // (Turns go on from one document to the next: none comes twice.)
+        const from = if (live) |r| r.turn else last_turn;
         forget();
         const r = try gpa.create(layout.reactive.Reactive);
         r.* = .init(gpa);
+        r.turn = from;
         live = r;
         of = .{ .generation = doc.doc_generation };
     }
     const r = live.?;
     const m = &doc.state.model;
-    const changed = anew or of.revision != m.revision;
-    if (changed) {
+    const other = anew or of.revision != m.revision;
+    if (other) {
         try r.sync(m);
         of.revision = m.revision;
     }
@@ -97,6 +102,7 @@ pub fn sketch(id: ObjectId, s: *const layout.model.sketch_.Sketch) void {
 pub fn forget() void {
     const gpa = doc.state.gpa;
     if (live) |r| {
+        last_turn = r.turn;
         r.deinit();
         gpa.destroy(r);
     }
@@ -192,6 +198,31 @@ fn mark(area: dvui.Rect.Physical, b: geom.Box, o: geom.Point, strength: f32, fil
     const c = canvas_colours.now.signal;
     if (filled) r.fill(.square, .{ .color = .{ .color = c.opacity(0.4 * strength) } });
     r.stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = c.opacity(strength) } });
+}
+
+// Results kept until what they were worked out from changes ------------------
+
+/// Now, for `changed`: kept with a result worked out from the document as it
+/// is.
+pub fn turn() u64 {
+    fresh();
+    return if (live) |r| r.turn else 0;
+}
+
+/// Whether `id`, anything in it or anything it is drawn from has changed
+/// since `since` (`turn`), or is gone: another part of the document changing
+/// says nothing here, where `Model.revision` goes up for all of it.
+pub fn changed(id: ObjectId, since: u64) bool {
+    fresh();
+    const r = live orelse return true;
+    const at = r.wholeOf(id);
+    return at == 0 or at > since;
+}
+
+/// The document taken in as it is this moment, if an action came since the
+/// frame's `update`.
+fn fresh() void {
+    if (live == null or of.generation != doc.doc_generation or of.revision != doc.state.model.revision) update();
 }
 
 /// The highlight's colour for `id` over a fill: null when it is not lit.

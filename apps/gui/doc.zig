@@ -389,7 +389,7 @@ pub var sk_an_arena: ?std.heap.ArenaAllocator = null;
 /// The areas closed for certain in the sketch being edited, resolved to
 /// fill; with `sk_an`, in its arena.
 pub var sk_closed: []const geom.fill.Region = &.{};
-pub var sk_an_rev: u64 = std.math.maxInt(u64);
+pub var sk_an_rev: u64 = 0;
 
 /// Double-click: the last pick, when and on which sketch.
 pub var sk_last_pick: ?struct { ref: sketch_session.SketchRef, ns: i128 } = null;
