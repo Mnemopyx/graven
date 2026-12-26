@@ -95,6 +95,10 @@ pub fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physica
         }
         return onKey(e, box, area, it);
     }
+    if (e.evt == .text) {
+        if (flow_view.cursorKeysReach() and e.evt.text.action == .value and sketch_place.skTypingText(e.evt.text.action.value.txt)) e.handle(@src(), box.data());
+        return;
+    }
     if (e.evt != .mouse) return;
     // Only the canvas's own: a click in a pane is the pane's.
     if (!dvui.eventMatchSimple(e, box.data())) return;

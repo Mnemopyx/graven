@@ -25,6 +25,7 @@ const doc = @import("doc.zig");
 const laying = @import("laying.zig");
 const saver = @import("saver.zig");
 const sketch_run = @import("sketch/run.zig");
+const sketch_place = @import("sketch/place.zig");
 const sketch_session = @import("sketch/session.zig");
 const canvas_tracks = @import("canvas/tracks.zig");
 const canvas_select = @import("canvas/select.zig");
@@ -63,6 +64,15 @@ pub const testing_api = struct {
     pub fn sketchShown() ?struct { sketch: *const layout.model.sketch_.Sketch, free: ?usize } {
         const it = sketch_session.skShown() orelse return null;
         return .{ .sketch = it.sketch, .free = if (sketch_session.skShownAnalysis()) |x| x.dof else null };
+    }
+    pub fn sketchBoxActive() bool {
+        return sketch_place.sk_box_active;
+    }
+    pub fn openDimension(ci: u32) void {
+        doc.sk_dim = .{ .c = ci, .at = .{ .x = 600, .y = 600 } };
+    }
+    pub fn dimensionOpen() bool {
+        return doc.sk_dim != null;
     }
     pub const Escape = @TypeOf(sketch_run.escape_does);
     /// What escape does part way through a tool.

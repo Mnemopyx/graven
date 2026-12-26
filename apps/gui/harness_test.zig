@@ -3655,6 +3655,81 @@ test "sketch tools of the kit: of what is boxed only the lines kept, made parall
     try std.testing.expect(cons.last().driving);
 }
 
+test "sketch values typed: the values box and a dimension read units, + and % as every field does; leaving the dimension takes it, Esc does not" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    try r.run("file.new-drawing");
+    try r.frames(4);
+    const at = struct {
+        fn f(x: f64, y: f64) dvui.Point.Physical {
+            return api.toScreen(.{ .x = x, .y = y }).?;
+        }
+    }.f;
+    const S = struct {
+        fn sk() *const @TypeOf(api.model().sketches.items[0].sketch) {
+            return &api.model().sketches.items[0].sketch;
+        }
+        fn length() f64 {
+            const g: u32 = @intCast(sk().geometry.items.len - 1);
+            const a = sk().point(.{ .geom = g, .role = .start }) catch unreachable;
+            const b = sk().point(.{ .geom = g, .role = .end }) catch unreachable;
+            return std.math.hypot(b.x - a.x, b.y - a.y);
+        }
+        fn type_(run: *Run, text: []const u8) !void {
+            try dvui.testing.writeText(text);
+            try run.frames(2);
+        }
+    };
+    // A segment an inch long: Tab to the box, Tab to its length.
+    api.chooseTool("segment");
+    try r.clickAt(at(10, 10));
+    _ = try dvui.currentWindow().addEventMouseMotion(.{ .pt = at(30, 20) });
+    try r.frames(2);
+    try r.key(.tab, .none);
+    try r.key(.tab, .none);
+    try S.type_(&r, "1in");
+    try r.key(.enter, .none);
+    try r.frames(3);
+    try std.testing.expectApproxEqAbs(25.4, S.length(), 1e-6);
+    while (api.toolOn()) try r.key(.escape, .none);
+    // Chosen, half as long again: "+50%" in its length (x, y, then it).
+    const g: u32 = @intCast(S.sk().geometry.items.len - 1);
+    const a = try S.sk().point(.{ .geom = g, .role = .start });
+    const b = try S.sk().point(.{ .geom = g, .role = .end });
+    try r.clickAt(at(a.x * 0.7 + b.x * 0.3, a.y * 0.7 + b.y * 0.3));
+    try r.frames(2);
+    for (0..4) |_| try r.key(.tab, .none);
+    try S.type_(&r, "+50%");
+    try r.key(.enter, .none);
+    try r.frames(3);
+    try std.testing.expectApproxEqAbs(38.1, S.length(), 1e-6);
+    // Dimensioned: opened with its value, "+1in" added by Enter.
+    while (api.sketchBoxActive()) try r.key(.escape, .none);
+    try r.key(.d, .none);
+    try r.frames(4);
+    const cons = S.sk().constraints.items.len;
+    try r.key(.a, .lcontrol);
+    try S.type_(&r, "+1in");
+    try r.key(.enter, .none);
+    try r.frames(3);
+    try std.testing.expectEqual(cons, S.sk().constraints.items.len);
+    try std.testing.expectApproxEqAbs(63.5, S.length(), 1e-6);
+    // Opened again: Esc leaves it; a press elsewhere takes what is typed.
+    for ([_]bool{ false, true }, [_]f64{ 63.5, 20 }) |leave, want| {
+        api.openDimension(@intCast(cons - 1));
+        try r.frames(4);
+        try r.key(.a, .lcontrol);
+        try S.type_(&r, "20");
+        if (leave) try r.clickAt(at(-30, -30)) else try r.key(.escape, .none);
+        try r.frames(3);
+        try std.testing.expect(!api.dimensionOpen());
+        try std.testing.expectApproxEqAbs(want, S.length(), 1e-6);
+    }
+}
+
 test "Delete sketch: a new drawing's sketch removed with its own space, its tab closed" {
     var r = try Run.start(@src());
     defer r.stop();

@@ -12614,7 +12614,7 @@ pub fn setDefaultAngle(u: layout.units.Unit) void {
 
 /// The shown space's length unit (its own, made from the default units),
 /// which plain length fields show and take.
-fn partLength() layout.units.Unit {
+pub fn partLength() layout.units.Unit {
     return doc.state.model.unitsOf(doc.shown_space).length;
 }
 
@@ -12645,7 +12645,7 @@ fn setPartLength(u: layout.units.Unit) void {
 }
 
 /// The shown space's angle unit, which plain angle fields show and take.
-fn spaceAngle() layout.units.Unit {
+pub fn spaceAngle() layout.units.Unit {
     return doc.state.model.unitsOf(doc.shown_space).angle;
 }
 

@@ -222,10 +222,11 @@ pub fn numberField(src: std.builtin.SourceLocation, comptime T: type, value: T, 
     var te = dvui.textEntry(src, .{ .text_initial = shown }, opts);
     defer te.deinit();
     const text = accept(te, shown) orelse return null;
-    const v = std.fmt.parseFloat(T, std.mem.trim(u8, text, " ")) catch {
+    const read = units.read(text, @floatCast(value), null, min < 0) orelse {
         reject(te);
         return null;
     };
+    const v: T = @floatCast(read.v);
     if (!(v >= min and v <= max)) {
         reject(te);
         return null;
@@ -320,20 +321,15 @@ fn unitJoined(o: dvui.Options) dvui.Options {
 }
 const unit_segment_margin: dvui.Rect = .{ .x = 0, .y = 4, .w = 4, .h = 4 };
 
-/// What `text` typed in a field holding `value` (`base_value` in working
-/// units, one of its unit `own_base`) makes it, in the field's unit: a
-/// number in `shown` (null: in u), another unit typed after it, "+2pt"
-/// added, "120%" a share of it. Null: not one of these.
-fn typedValue(text: []const u8, value: f64, base_value: f64, own_base: f64, shown: ?units.Unit, own: units.Unit, in_u: bool) ?f64 {
-    const t = std.mem.trim(u8, text, " \t");
-    if (t.len == 0) return null;
-    const bare = std.ascii.isDigit(t[t.len - 1]) or t[t.len - 1] == '.';
-    const q = units.Quantity.parse(t, shown orelse own) orelse return null;
-    // A bare number in u: counted in u.
-    if (shown == null and bare) return if (q.relative) value + q.value else q.value;
-    if (in_u and u_mm == null and units.dimensionOf(q.unit) != null) return null;
-    const b = q.resolve(base_value) orelse return null;
-    return b / own_base;
+/// What `text` typed over `value` (in the field's own unit, one of it
+/// `own_base` in working units) makes it, in the field's unit: read in
+/// the unit `shown` (null: in u, where a length may still be typed).
+fn typedValue(text: []const u8, value: f64, own_base: f64, shown: ?units.Unit, negative: bool) ?f64 {
+    if (shown == null) if (units.read(text, value, null, negative)) |t| return t.v;
+    if (shown == null and u_mm == null) return null;
+    const su = shown orelse units.mm;
+    const t = units.read(text, value * own_base / units.base(su), su, negative) orelse return null;
+    return t.v * units.base(t.unit.?) / own_base;
 }
 
 /// A number field in `unit` (the unit its label names): the one path for
@@ -341,9 +337,8 @@ fn typedValue(text: []const u8, value: f64, base_value: f64, own_base: f64, show
 /// shows its value in the measurement's own unit, with a pop-up of the
 /// units of its kind beside it; picking one converts what it shows (the
 /// value is unchanged). It takes any unit of that kind typed after the
-/// number ("1in" in a mm field), which becomes its unit; "+2pt" or "-1mm"
-/// is added to the value, "+10%" adds that share of it, "120%" is that
-/// share of it. A bare number is in its unit. `u` (a layout's unit) is
+/// number ("1in" in a mm field), which becomes its unit, and what
+/// `units.read` reads ("+2pt", "120%"). A bare number is in its unit. `u` (a layout's unit) is
 /// offered where `u_mm` is known. Returns the new value in `unit`, within
 /// `min` and `max`.
 pub fn unitNumberField(src: std.builtin.SourceLocation, value: f64, min: f64, max: f64, unit: ?units.Unit, opts: dvui.Options) ?f64 {
@@ -389,7 +384,7 @@ pub fn unitNumberField(src: std.builtin.SourceLocation, value: f64, min: f64, ma
     const typed = accept(te, shown);
     var out: ?f64 = null;
     if (typed) |text| blk: {
-        const v = typedValue(text, value, base_value, own_base, shown_unit, own, in_u) orelse {
+        const v = typedValue(text, value, own_base, shown_unit, min < 0) orelse {
             reject(te);
             break :blk;
         };
@@ -455,21 +450,11 @@ pub fn unitNumberField(src: std.builtin.SourceLocation, value: f64, min: f64, ma
 /// converts the value into it (the same size). `min` and `max` bound it
 /// in Graven's working unit (mm, degrees). The pop-up's id is
 /// `measure_id`'s with `:unit`.
-/// What `text` typed in a measurement holding `value` makes it: "2in"
-/// (that unit), "3" (its unit), "+2pt" (added: the result in its unit),
-/// "50%" (that share of it). Null: not one of these.
-fn measureText(comptime M: type, text: []const u8, value: M) ?M {
-    const t = std.mem.trim(u8, text, " \t");
-    if (t.len > 1 and t[t.len - 1] == '%') {
-        const k = std.fmt.parseFloat(f64, std.mem.trim(u8, t[0 .. t.len - 1], " ")) catch return null;
-        return .{ .v = value.v * k / 100, .unit = value.unit };
-    }
-    if (t.len > 1 and t[0] == '+') {
-        const d = M.parse(t[1..], value.unit) catch return null;
-        const dv = d.in(value.unit) catch return null;
-        return .{ .v = value.v + dv, .unit = value.unit };
-    }
-    return M.parse(t, value.unit) catch null;
+/// What `text` typed in a measurement holding `value` makes it
+/// (`units.read`): a unit typed is its unit from then on.
+fn measureText(comptime M: type, text: []const u8, value: M, negative: bool) ?M {
+    const t = units.read(text, value.v, value.unit, negative) orelse return null;
+    return .{ .v = t.v, .unit = t.unit.? };
 }
 
 /// A unit as a measure's pop-up names it: its symbol, π radians spaced.
@@ -491,7 +476,7 @@ pub fn measureField(src: std.builtin.SourceLocation, comptime M: type, value: M,
     var te = dvui.textEntry(src, .{ .text_initial = shown }, te_opts);
     var out: ?M = null;
     if (accept(te, shown)) |text| blk: {
-        const nl = measureText(M, text, value) orelse {
+        const nl = measureText(M, text, value, min < 0) orelse {
             reject(te);
             break :blk;
         };
@@ -746,6 +731,34 @@ pub fn convertQuantity(q: units.Quantity, to: units.Unit, reference: ?f64) ?unit
     // 11.999999999998).
     const r = @round(v * 1e9) / 1e9;
     return .{ .value = r, .unit = to, .relative = q.relative };
+}
+
+/// A number in a prompt or a tool's options, which take it as it stands
+/// when their own button or Enter is pressed: `value` (in `unit`) follows
+/// what is typed as long as it reads as a number within `min` and `max`.
+/// Read as every field's text is; "+2" and shares are of the value it
+/// opened with. Returns the entry, for its focus and Enter.
+pub fn draftNumber(src: std.builtin.SourceLocation, value: *f64, unit: ?units.Unit, min: f64, max: f64, opts: dvui.Options) struct { id: dvui.Id, enter: bool } {
+    label_unit = null;
+    label_u = false;
+    measure_id = null;
+    var buf: [64]u8 = undefined;
+    var te = dvui.textEntry(src, .{ .text_initial = formatValue(&buf, value.*) }, opts);
+    defer te.deinit();
+    const id = te.data().id;
+    // What it opened with, and what it was last given from outside.
+    const given = dvui.dataGet(null, id, "given", f64) orelse value.*;
+    var from = dvui.dataGet(null, id, "from", f64) orelse value.*;
+    if (given != value.*) {
+        from = value.*;
+        te.textSet(formatValue(&buf, value.*), false);
+    } else if (units.read(te.textGet(), from, unit, min < 0)) |t| {
+        const v = if (unit) |u| t.v * units.base(t.unit.?) / units.base(u) else t.v;
+        if (v >= min and v <= max and !std.mem.eql(u8, te.textGet(), formatValue(&buf, value.*))) value.* = v;
+    }
+    dvui.dataSet(null, id, "from", from);
+    dvui.dataSet(null, id, "given", value.*);
+    return .{ .id = id, .enter = te.enter_pressed };
 }
 
 /// A text field: returns the new text, trimmed, when it is accepted and

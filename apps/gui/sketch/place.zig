@@ -430,6 +430,48 @@ pub fn skBoxPick(s: *const skl.Sketch) ?sketch_pick.SkPick {
     }
 }
 
+/// An element's values as the box shows them, in the space's units (a
+/// point's x and y; a segment's start, length and angle; a circle's or an
+/// arc's centre and radius), and its box in the sketch, mm.
+pub fn skValuesOf(s: *const skl.Sketch, pick: sketch_pick.SkPick) ?struct { lo: geom.Point, hi: geom.Point, vals: [4]?f64, dname: []const u8 } {
+    const k = app.lenPerMm();
+    var lo: geom.Point = undefined;
+    var hi: geom.Point = undefined;
+    var vals: [4]?f64 = .{ null, null, null, null };
+    var dname: []const u8 = "d";
+    switch (pick) {
+        .point => |r| {
+            const p = s.point(r) catch return null;
+            lo = p;
+            hi = p;
+            vals = .{ p.x * k, p.y * k, null, null };
+        },
+        .curve => |g| switch (s.geometry.items[g].kind) {
+            .segment => |sg| {
+                const a = sketch_pick.skVal(s, sg.a);
+                const b = sketch_pick.skVal(s, sg.b);
+                lo = .{ .x = @min(a.x, b.x), .y = @min(a.y, b.y) };
+                hi = .{ .x = @max(a.x, b.x), .y = @max(a.y, b.y) };
+                vals = .{ a.x * k, a.y * k, sketch_pick.skDist(a, b) * k, std.math.atan2(b.y - a.y, b.x - a.x) * 180 / std.math.pi * app.angPerDeg() };
+            },
+            .circle, .arc => {
+                const o, const r = switch (s.geometry.items[g].kind) {
+                    .circle => |c| .{ sketch_pick.skVal(s, c.c), s.vars.items[c.r] },
+                    .arc => |c| .{ sketch_pick.skVal(s, c.c), sketch_pick.skDist(sketch_pick.skVal(s, c.c), sketch_pick.skVal(s, c.a)) },
+                    else => unreachable,
+                };
+                lo = .{ .x = o.x - r, .y = o.y - r };
+                hi = .{ .x = o.x + r, .y = o.y + r };
+                vals = .{ o.x * k, o.y * k, r * k, null };
+                dname = "r";
+            },
+            else => return null,
+        },
+        else => return null,
+    }
+    return .{ .lo = lo, .hi = hi, .vals = vals, .dname = dname };
+}
+
 /// Whether the step being placed measures from the click before (a length
 /// and an angle).
 pub fn skStepFromPrev() bool {
@@ -520,22 +562,34 @@ pub fn skTyped() *[4]?f64 {
     return if (skBox() == .selection) &sk_sel_typed else &sk_step_typed;
 }
 
-fn skTypedChar(code: dvui.enums.Key) ?u8 {
-    return switch (code) {
-        .zero, .kp_0 => '0',
-        .one, .kp_1 => '1',
-        .two, .kp_2 => '2',
-        .three, .kp_3 => '3',
-        .four, .kp_4 => '4',
-        .five, .kp_5 => '5',
-        .six, .kp_6 => '6',
-        .seven, .kp_7 => '7',
-        .eight, .kp_8 => '8',
-        .nine, .kp_9 => '9',
-        .minus, .kp_subtract => '-',
-        .period, .kp_decimal, .comma => '.',
-        else => null,
+/// Text typed into the value being typed: true when it took it. Read as
+/// every field's text is (`units.read`): "1in", "+2" and "50%" of the
+/// element's own value.
+pub fn skTypingText(txt: []const u8) bool {
+    skTypingSync();
+    if (sk_typing == null or txt.len == 0 or txt[0] < ' ') return false;
+    if (sk_typing_len + txt.len <= sk_typing_buf.len) {
+        @memcpy(sk_typing_buf[sk_typing_len..][0..txt.len], txt);
+        sk_typing_len += txt.len;
+        skReadTyping();
+    }
+    return true;
+}
+
+/// What is typed holds as it is typed: read in the space's units, kept in
+/// mm and degrees; while it does not read (emptied, a unit half typed) the
+/// current value stands again.
+fn skReadTyping() void {
+    const f = sk_typing orelse return;
+    const box = skBox();
+    const angle = f == 3 and !(box == .drawing and skStepBoxed());
+    const unit = if (angle) app.spaceAngle() else app.partLength();
+    const now: ?f64 = if (box != .selection) null else blk: {
+        const it = sketch_session.skItem() orelse break :blk null;
+        const of = skValuesOf(it.sketch, skBoxPick(it.sketch) orelse break :blk null) orelse break :blk null;
+        break :blk of.vals[f];
     };
+    skTyped()[f] = if (layout.units.read(sk_typing_buf[0..sk_typing_len], now, unit, true)) |t| t.v * layout.units.base(t.unit.?) else null;
 }
 
 /// A key for the values box: true when it took it.
@@ -547,7 +601,6 @@ pub fn skTypingKey(k: dvui.Event.Key) bool {
     if (box == .none) return false;
     var ob: [4]u2 = undefined;
     const order = skTypingOrder(&ob);
-    const typed = skTyped();
     const f = sk_typing orelse {
         // The box chosen, not a value: only Tab, Enter and Escape are its;
         // every other key is the sketch's.
@@ -572,14 +625,14 @@ pub fn skTypingKey(k: dvui.Event.Key) bool {
             else => return false,
         }
     };
-    if (skTypedChar(k.code)) |c| {
-        if (sk_typing_len < sk_typing_buf.len) {
-            sk_typing_buf[sk_typing_len] = c;
-            sk_typing_len += 1;
-        }
-    } else switch (k.code) {
+    switch (k.code) {
         .backspace => {
-            if (sk_typing_len > 0) sk_typing_len -= 1;
+            // A whole character.
+            while (sk_typing_len > 0) {
+                sk_typing_len -= 1;
+                if (sk_typing_buf[sk_typing_len] & 0xc0 != 0x80) break;
+            }
+            skReadTyping();
         },
         .tab => {
             const at = std.mem.indexOfScalar(u2, order, f) orelse 0;
@@ -597,14 +650,10 @@ pub fn skTypingKey(k: dvui.Event.Key) bool {
             sk_typing = null;
             return true;
         },
-        // While a value is being typed, keys are its.
-        else => return true,
+        // While a value is being typed, keys are its: characters come as
+        // text (`skTypingText`).
+        else => {},
     }
-    // What is typed holds as it is typed: in the sketch's units, kept in
-    // mm and degrees; emptied, the current value stands again.
-    const per = [4]f64{ app.lenPerMm(), app.lenPerMm(), app.lenPerMm(), if (box == .drawing and skStepBoxed()) app.lenPerMm() else app.angPerDeg() };
-    const txt = sk_typing_buf[0..sk_typing_len];
-    typed[f] = if (std.fmt.parseFloat(f64, txt)) |v| v / per[f] else |_| null;
     return true;
 }
 

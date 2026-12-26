@@ -370,7 +370,7 @@ pub fn drawSketchMode(area: dvui.Rect.Physical) void {
     drawPlacing(area, it, px);
     // The status line is the active view's: a sketch shown beside a
     // sheet or flow being worked in leaves it alone.
-    if (app.activeKind() != .sheet and !flow_view.galleyShown()) writeReadout(it, an);
+    if (app.activeKind() != .sheet and !flow_view.galleyShown()) writeReadout(it, sketch_session.skShownAnalysis());
     sketch_constrain.skDimEntry(area);
     if (sk_summary) skSummary(area);
 }
@@ -732,44 +732,10 @@ fn drawSelectionBox(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f3
     const s = it.sketch;
     const pick = sketch_place.skBoxPick(s) orelse return;
     sketch_place.skTypingSync();
-    const k = app.lenPerMm();
-    var lo: geom.Point = undefined;
-    var hi: geom.Point = undefined;
-    var vals: [4]?f64 = .{ null, null, null, null };
-    var dname: []const u8 = "d";
-    switch (pick) {
-        .point => |r| {
-            const p = s.point(r) catch return;
-            lo = p;
-            hi = p;
-            vals = .{ p.x * k, p.y * k, null, null };
-        },
-        .curve => |g| switch (s.geometry.items[g].kind) {
-            .segment => |sg| {
-                const a = sketch_pick.skVal(s, sg.a);
-                const b = sketch_pick.skVal(s, sg.b);
-                lo = .{ .x = @min(a.x, b.x), .y = @min(a.y, b.y) };
-                hi = .{ .x = @max(a.x, b.x), .y = @max(a.y, b.y) };
-                vals = .{ a.x * k, a.y * k, sketch_pick.skDist(a, b) * k, std.math.atan2(b.y - a.y, b.x - a.x) * 180 / std.math.pi * app.angPerDeg() };
-            },
-            .circle, .arc => {
-                const o, const r = switch (s.geometry.items[g].kind) {
-                    .circle => |c| .{ sketch_pick.skVal(s, c.c), s.vars.items[c.r] },
-                    .arc => |c| .{ sketch_pick.skVal(s, c.c), sketch_pick.skDist(sketch_pick.skVal(s, c.c), sketch_pick.skVal(s, c.a)) },
-                    else => unreachable,
-                };
-                lo = .{ .x = o.x - r, .y = o.y - r };
-                hi = .{ .x = o.x + r, .y = o.y + r };
-                vals = .{ o.x * k, o.y * k, r * k, null };
-                dname = "r";
-            },
-            else => return,
-        },
-        else => return,
-    }
-    const p0 = sketch_session.skPx(area, it, lo);
-    const p1 = sketch_session.skPx(area, it, hi);
-    drawValuesBox(area, .{ .x0 = @min(p0.x, p1.x), .y0 = @min(p0.y, p1.y), .x1 = @max(p0.x, p1.x), .y1 = @max(p0.y, p1.y) }, vals, dname, true, px);
+    const of = sketch_place.skValuesOf(s, pick) orelse return;
+    const p0 = sketch_session.skPx(area, it, of.lo);
+    const p1 = sketch_session.skPx(area, it, of.hi);
+    drawValuesBox(area, .{ .x0 = @min(p0.x, p1.x), .y0 = @min(p0.y, p1.y), .x1 = @max(p0.x, p1.x), .y1 = @max(p0.y, p1.y) }, of.vals, of.dname, true, px);
 }
 
 /// The values box (Mnemopyx 2026-12-22): a tight round-rect beside `near`

@@ -122,6 +122,108 @@ pub const Quantity = struct {
     }
 };
 
+/// What a number typed over a value makes it.
+pub const Typed = struct {
+    v: f64,
+    /// The unit typed, else the value's own; null for a plain number.
+    unit: ?Unit,
+};
+
+/// Reads what was typed where a number is asked for: the one reader for
+/// every field, dimension and values box, so the same text means the same
+/// everywhere. `now` is the value it replaces, in `unit` (null: a plain
+/// number, a count; or no value yet, for `now`).
+///
+/// - "12", "12,5": that number, in `unit`; "12pt", "1.5 in": in that unit,
+///   which must measure what `unit` does.
+/// - "+2", "+2pt": added to the value; "-2" is taken from it where nothing
+///   negative is allowed (`negative` false), else is a negative number.
+/// - "120%": that share of the value; "+10%", "-10%": that much more or
+///   less of it. (Of a value in percent, % is its unit.)
+///
+/// What is worked out from the value keeps its unit. Null: not one of
+/// these.
+pub fn read(text: []const u8, now: ?f64, unit: ?Unit, negative: bool) ?Typed {
+    var buf: [64]u8 = undefined;
+    var t = std.mem.trim(u8, text, " \t");
+    if (t.len == 0 or t.len > buf.len) return null;
+    // A comma for the decimal point.
+    if (std.mem.indexOfScalar(u8, t, '.') == null and std.mem.count(u8, t, ",") == 1) {
+        @memcpy(buf[0..t.len], t);
+        std.mem.replaceScalar(u8, buf[0..t.len], ',', '.');
+        t = buf[0..t.len];
+    }
+    const own_percent = unit == percent;
+    if (t[t.len - 1] == '%') {
+        t = std.mem.trimEnd(u8, t[0 .. t.len - 1], " ");
+        if (t.len == 0) return null;
+        if (!own_percent) {
+            const share = (number(t) orelse return null) / 100;
+            const was = now orelse return null;
+            const more = t[0] == '+' or t[0] == '-';
+            return .{ .v = if (more) was * (1 + share) else was * share, .unit = unit };
+        }
+    }
+    const relative = t[0] == '+' or (t[0] == '-' and !negative);
+    const q: Typed = if (number(t)) |v| .{ .v = v, .unit = unit } else blk: {
+        const x = gu.Quantity.parse(t, unit orelse return null) catch return null;
+        if (!std.math.isFinite(x.v)) return null;
+        // (It measures the same.)
+        _ = x.in(unit.?) catch return null;
+        break :blk .{ .v = x.v, .unit = x.unit };
+    };
+    if (!relative) return q;
+    const was = now orelse return null;
+    const by = if (q.unit == unit) q.v else gu.Quantity.of(q.v, q.unit.?).in(unit.?) catch return null;
+    return .{ .v = was + by, .unit = unit };
+}
+
+/// A plain number, finite, written with digits.
+fn number(t: []const u8) ?f64 {
+    for (t) |c| if (!std.ascii.isDigit(c) and std.mem.indexOfScalar(u8, "+-.eE", c) == null) return null;
+    const v = std.fmt.parseFloat(f64, t) catch return null;
+    return if (std.math.isFinite(v)) v else null;
+}
+
+test "read: the same text means the same wherever a number is typed" {
+    const t = std.testing;
+    const Case = struct { []const u8, ?f64, ?Unit, bool, ?f64, ?Unit };
+    for ([_]Case{
+        .{ "12", 10, mm, true, 12, mm },
+        .{ " 12,5 ", 10, mm, true, 12.5, mm },
+        .{ "1 in", 10, mm, true, 1, inch },
+        .{ "+2", 10, mm, true, 12, mm },
+        .{ "+1in", 10, mm, true, 35.4, mm },
+        .{ "-2", 10, mm, true, -2, mm },
+        .{ "-2", 10, mm, false, 8, mm },
+        .{ "-1in", 30, mm, false, 4.6, mm },
+        .{ "50%", 10, mm, true, 5, mm },
+        .{ "+10%", 10, mm, true, 11, mm },
+        .{ "-10%", 10, mm, true, 9, mm },
+        .{ "15%", 10, percent, false, 15, percent },
+        .{ "+5%", 10, percent, false, 15, percent },
+        .{ "3", 2, null, false, 3, null },
+        .{ "+3", 2, null, false, 5, null },
+        .{ "200%", 2, null, false, 4, null },
+        .{ "3mm", 2, null, false, null, null },
+        .{ "3rad", 2, mm, false, null, null },
+        .{ "+3", null, mm, true, null, null },
+        .{ "3", null, mm, true, 3, mm },
+        .{ "", 2, mm, true, null, null },
+        .{ "%", 2, mm, true, null, null },
+        .{ "inf", 2, mm, true, null, null },
+        .{ "3 mmm", 2, mm, true, null, null },
+    }) |c| {
+        const got = read(c[0], c[1], c[2], c[3]);
+        errdefer std.debug.print("\"{s}\"\n", .{c[0]});
+        if (c[4]) |want| {
+            try t.expectApproxEqAbs(want, got.?.v, 1e-9);
+            try t.expectEqual(c[5], got.?.unit);
+        } else try t.expect(got == null);
+    }
+    try t.expectApproxEqAbs(90, gu.Quantity.of(read("π/2", 0, deg, true).?.v, read("π/2", 0, deg, true).?.unit.?).in(deg) catch 0, 1e-9);
+}
+
 test "typed values: units, relative values and shares" {
     const t = std.testing;
     const em = 10 * mm_per_pt;

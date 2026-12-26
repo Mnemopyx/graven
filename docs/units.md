@@ -34,7 +34,8 @@ Mnemopyx, 2026-12-20: "u is not a unit type, but a reference to a unitized value
 
 - **`u`**: a tile track's sizes in u are formulas bound to the field (`=16*u`, typed `16 u`), `u` the track's own; changing the track's u moves them.
 - **`em`** (built 2026-12-21): a text track's size typed `1.5 em` is the formula `=1.5*em`, `em` its style's em size (from its cap height until its font is resolved); resizing the style moves it.
-- **`+2pt`, `120%`**: a field's relative value (`typed_units.Quantity.relative`, a share) is resolved against its reference when used (leading against the font size; others against their own value).
+- **What may be typed, the same everywhere** (2026-12-26): every number field in Properties, the ribbon and prompts, a sketch's dimensions and its values box read through one function, `typed_units.read`: `12` or `12,5` in the unit shown; `1in` in that unit; `+2`, `+2pt` added to the value; `-2` a negative number, or taken from the value where nothing negative is allowed; `120%` that share of it; `+10%`, `-10%` that much more or less. (Before, `-5` in a position moved it by 5, `+10%` in a measurement gave a tenth of it, and the values box took digits only.)
+- **A leading's `+2pt`, `120%`** is kept as typed (`typed_units.Quantity.relative`, a share) and resolved against the font size when used.
 
 ## Units in formulas (light, Mnemopyx 2026-12-21)
 

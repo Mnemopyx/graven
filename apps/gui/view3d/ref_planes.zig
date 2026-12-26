@@ -375,11 +375,11 @@ pub fn properties(id: ObjectId) void {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
         defer row.deinit();
         dvui.labelNoFmt(@src(), "Move along its normal", .{}, .{ .gravity_y = 0.5, .margin = .{ .w = 6 } });
-        var by: f64 = 0;
-        const te = dvui.textEntryNumber(@src(), f64, .{ .value = &by, .min = -10000, .max = 10000 }, (dvui.Options{ .gravity_y = 0.5 }).min_sizeM(5, 1));
-        dvui.labelNoFmt(@src(), "mm", .{}, .{ .gravity_y = 0.5 });
-        if (te.enter_pressed and te.value == .Valid and by != 0) {
+        // How far, not a value it keeps: taken, the field is 0 again.
+        accepted.measure_id = "ref-plane.move";
+        if (accepted.unitNumberField(@src(), 0, -10000, 10000, layout.units.mm, (dvui.Options{ .gravity_y = 0.5 }).min_sizeM(5, 1))) |by| {
             for (0..3) |k| next.origin[k] += n[k] * by;
+            dvui.focusWidget(null, null, null);
         }
     }
     {

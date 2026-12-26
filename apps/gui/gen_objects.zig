@@ -1,4 +1,5 @@
 const std = @import("std");
+const accepted = @import("fields.zig");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const refId = layout.model.refId;
@@ -221,12 +222,11 @@ fn projectionRows(id: ObjectId, gc: *const GenCache) void {
         if (p.mode == .first_hit or p.mode == .follow) {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 2 } });
             defer row.deinit();
-            var depth: f64 = if (p.depth) |x| layout.model.measure.mmOf(x) else 0;
-            const te = dvui.textEntryNumber(@src(), f64, .{ .value = &depth, .min = 0, .max = 10000 }, (dvui.Options{ .gravity_y = 0.5 }).min_sizeM(4, 1));
-            if (te.enter_pressed and te.value == .Valid) next.depth = if (depth > 0) layout.model.measure.mm(depth) else if (p.mode == .follow) p.depth else null;
+            accepted.measure_id = null;
+            if (accepted.lengthField(@src(), p.depth orelse layout.model.measure.mm(0), 0, 10000, (dvui.Options{ .gravity_y = 0.5 }).min_sizeM(4, 1))) |v| next.depth = if (v.v > 0) v else if (p.mode == .follow) p.depth else null;
             dvui.labelNoFmt(@src(), switch (p.mode) {
-                .first_hit => if (p.depth == null) "mm (through the first piece)" else "mm deep from the first shell",
-                .follow => "mm along the surface",
+                .first_hit => if (p.depth) |x| std.fmt.allocPrint(ar, "{s} deep from the first shell", .{x.unit.symbol()}) catch "" else "mm (through the first piece)",
+                .follow => std.fmt.allocPrint(ar, "{s} along the surface", .{if (p.depth) |x| x.unit.symbol() else "mm"}) catch "",
                 else => "",
             }, .{}, .{ .gravity_y = 0.5 });
             if (p.mode == .follow) {

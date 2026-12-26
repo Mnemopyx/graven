@@ -207,9 +207,10 @@ fn canvas(active: bool, view: u8) void {
 
     // With a panel or the canvas as the context, typed text makes a
     // label, at the flow cursor it goes into the flow, and in an equation
-    // or a tile's text edited on the canvas, into that: ask for text
+    // or a tile's text edited on the canvas, into that (a sketch's values
+    // box takes it too): ask for text
     // input, which the backend sends only on request.
-    if (active and ((doc.state.context == .panel and doc.track_cursor == null) or doc.track_cursor != null or doc.canvas_eq != null) and !app.canvas_prompt and flow_view.cursorKeysReach()) {
+    if (active and ((doc.state.context == .panel and doc.track_cursor == null) or doc.track_cursor != null or doc.canvas_eq != null or (doc.sketch_edit != null and sketch_place.sk_box_active)) and !app.canvas_prompt and flow_view.cursorKeysReach()) {
         const ns_ = dvui.windowNaturalScale();
         dvui.wantTextInput(.{ .x = area.x / ns_, .y = area.y / ns_, .w = area.w / ns_, .h = area.h / ns_ });
     }

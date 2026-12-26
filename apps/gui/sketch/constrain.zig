@@ -1,4 +1,5 @@
 const std = @import("std");
+const accepted = @import("../fields.zig");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const redraw = @import("../redraw.zig");
@@ -959,8 +960,9 @@ fn inward(s: *const skl.Sketch, ms: cdim.Measure, off: f64) bool {
     return ((lo.x + hi.x) / 2 - mid.x) * n.x + ((lo.y + hi.y) / 2 - mid.y) * n.y > off / 6;
 }
 
-/// A dimension's value being entered, by the dimension: Enter sets it,
-/// Esc leaves it as it is.
+/// A dimension's value being entered, by the dimension: a field as any
+/// other (`fields.accept`): Enter sets it, and so does leaving it; Esc
+/// leaves the dimension as it is.
 pub fn skDimEntry(area: dvui.Rect.Physical) void {
     const d = &(doc.sk_dim orelse return);
     const it = sketch_session.skItem() orelse return;
@@ -974,73 +976,84 @@ pub fn skDimEntry(area: dvui.Rect.Physical) void {
     // so it takes the keyboard as the expression line does.
     var holder = dvui.box(@src(), .{}, .{ .rect = .{ .x = (d.at.x - area.x) / ns + 8, .y = (d.at.y - area.y) / ns - 62, .w = 150, .h = 40 }, .background = true, .border = .all(1), .corners = .all(4), .padding = .all(2), .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) } });
     defer holder.deinit();
-    // Enter and Esc, taken before the entry sees them (it would keep
-    // Enter for itself).
-    var enter = false;
-    var close = false;
-    if (sketch_draw.sk_dim_id) |id| if (id == dvui.focusedWidgetId()) for (dvui.events()) |*e| {
-        const inv = keymap.match1(e, kmode("dialog")) orelse continue;
-        switch (inv.action) {
-            kact("dialog.confirm") => enter = true,
-            kact("dialog.cancel") => close = true,
-            else => continue,
-        }
-        e.handle(@src(), holder.data());
-    };
-    var te = dvui.textEntry(@src(), .{}, .{ .expand = .horizontal, .font = .theme(.mono) });
-    sketch_draw.sk_dim_id = te.data().id;
+    const angle = sketch_annotate.skIsAngle(c);
+    const v0 = sketch_annotate.skShownValue(c) orelse 0;
+    var buf: [32]u8 = undefined;
+    const shown = if (c.expr.len > 0) c.expr else std.fmt.bufPrint(&buf, "{d:.3}", .{if (angle) v0 else @abs(v0)}) catch "";
+    var te = dvui.textEntry(@src(), .{ .text_initial = shown }, .{ .expand = .horizontal, .font = .theme(.mono) });
+    defer te.deinit();
+    const id = te.data().id;
+    sketch_draw.sk_dim_id = id;
     if (d.fresh) {
-        var buf: [32]u8 = undefined;
-        const v = sketch_annotate.skShownValue(c) orelse 0;
-        const shown = if (c.expr.len > 0) c.expr else std.fmt.bufPrint(&buf, "{d:.3}", .{if (sketch_annotate.skIsAngle(c)) v else @abs(v)}) catch "";
         te.textSet(shown, true);
         d.fresh = false;
     }
     // Asked for over a few frames: a new entry takes focus once it exists.
     if (d.focus_tries > 0) {
-        if (te.data().id == dvui.focusedWidgetId()) {
+        if (id == dvui.focusedWidgetId()) {
             d.focus_tries = 0;
         } else {
             d.focus_tries -= 1;
             dvui.focusSubwindow(null, null);
-            dvui.focusWidget(te.data().id, null, null);
+            dvui.focusWidget(id, null, null);
             redraw.ask();
+            return;
         }
     }
-    // A size given to an informational dimension is one for it to hold.
-    if (enter and !c.driving and !skSetConstraining(d.c, true)) {
-        enter = false;
-        close = true;
+    const offered = accepted.accept(te, shown);
+    const enter = te.enter_pressed;
+    const ci = d.c;
+    if (offered != null or enter) set: {
+        // A size given to an informational dimension is one for it to
+        // hold (its own, on Enter alone).
+        if (!c.driving and !skSetConstraining(ci, true)) break :set;
+        if (!skSetDimension(ci, std.mem.trim(u8, offered orelse break :set, " "))) {
+            accepted.reject(te);
+            // Back as it was, to type again, if the keyboard is still here.
+            if (enter) return;
+        }
     }
-    if (enter) {
-        const text = std.mem.trim(u8, te.textGet(), " ");
-        // An expression of the parameters (mm, or degrees), kept with the
-        // dimension; a plain number, in the document's units, is a value.
-        if (!skl.expr.isNumber(text) and text.len > 0) {
-            _ = sketch_session.skEdit(.{ .expr = .{ .c = d.c, .text = text } });
-            if (sketch_session.skItem()) |it2| if (it2.sketch.exprError(d.c)) |err| {
-                doc.state.status = switch (err) {
-                    error.UnknownName => "That expression names a parameter the sketch does not have. ",
-                    error.Syntax => "That expression cannot be read. ",
-                    error.Cycle => "Those parameters refer to each other in a circle. ",
-                    error.Domain => "That expression has no value (a division by zero, say). ",
-                };
-            };
-        } else if (std.fmt.parseFloat(f64, text)) |v| {
-            // No distance is negative (the owner, 2026-11-24); its side is
-            // the constraint's own.
-            if (v < 0 and !sketch_annotate.skIsAngle(c)) {
-                app.tell("A distance is never negative: the side is kept as drawn. ");
-            } else {
-                if (c.expr.len > 0) _ = sketch_session.skEdit(.{ .expr = .{ .c = d.c, .text = "" } });
-                _ = sketch_session.skEdit(.{ .value = .{ .c = d.c, .value = sketch_annotate.skFromShown(c, v) } });
-            }
-        } else |_| app.tell("Not a number. ");
-        close = true;
-    }
-    te.deinit();
-    if (close) {
+    if (enter or id != dvui.focusedWidgetId()) {
         doc.sk_dim = null;
-        if (flow_view.caret.canvas_id) |id| dvui.focusWidget(id, null, null);
+        if (id == dvui.focusedWidgetId() or dvui.focusedWidgetId() == null) if (flow_view.caret.canvas_id) |cid| dvui.focusWidget(cid, null, null);
     }
+}
+
+/// Gives dimension `ci` what was typed: a number as every field reads one
+/// (`units.read`, a bare one in the space's units), else an expression of
+/// the parameters (mm, or degrees), kept with the dimension. False, and
+/// why is said, when it is neither.
+fn skSetDimension(ci: skl.ConstraintId, text: []const u8) bool {
+    if (text.len == 0) return false;
+    const c = (sketch_session.skItem() orelse return false).sketch.constraints.items[ci];
+    const angle = sketch_annotate.skIsAngle(c);
+    const unit = if (angle) app.spaceAngle() else app.partLength();
+    const v0 = sketch_annotate.skShownValue(c) orelse 0;
+    // No distance is negative (the owner, 2026-11-24): its side is the
+    // constraint's own, and "-1" takes 1 from it.
+    // (A product is an expression: "2*m" is of a parameter, not metres.)
+    if (std.mem.indexOfScalar(u8, text, '*') == null) if (layout.units.read(text, if (angle) v0 else @abs(v0), unit, angle)) |t| {
+        const v = t.v * layout.units.base(t.unit.?) / layout.units.base(unit);
+        if (v < 0 and !angle) {
+            app.tell("A distance is never negative: the side is kept as drawn. ");
+            return false;
+        }
+        if (c.expr.len > 0) _ = sketch_session.skEdit(.{ .expr = .{ .c = ci, .text = "" } });
+        _ = sketch_session.skEdit(.{ .value = .{ .c = ci, .value = sketch_annotate.skFromShown(c, v) } });
+        return true;
+    };
+    if (skl.expr.isNumber(text)) {
+        app.tell("Not a number. ");
+        return false;
+    }
+    _ = sketch_session.skEdit(.{ .expr = .{ .c = ci, .text = text } });
+    if (sketch_session.skItem()) |it2| if (it2.sketch.exprError(ci)) |err| {
+        doc.state.status = switch (err) {
+            error.UnknownName => "That expression names a parameter the sketch does not have. ",
+            error.Syntax => "That expression cannot be read. ",
+            error.Cycle => "Those parameters refer to each other in a circle. ",
+            error.Domain => "That expression has no value (a division by zero, say). ",
+        };
+    };
+    return true;
 }

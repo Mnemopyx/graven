@@ -1,4 +1,5 @@
 const std = @import("std");
+const accepted = @import("../fields.zig");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const redraw = @import("../redraw.zig");
@@ -725,14 +726,13 @@ pub fn constrainPromptWindow() void {
         var nb: [32]u8 = undefined;
         app.prop_plain = true;
         app.propName(std.fmt.bufPrint(&nb, "Value, {s}", .{app.docUnits().symbol()}) catch "Value");
-        var twd: dvui.WidgetData = undefined;
-        const te = dvui.textEntryNumber(@src(), f64, .{ .value = &pr.value, .min = 0, .max = 100000 }, .{ .expand = .horizontal, .data_out = &twd });
+        const te = accepted.draftNumber(@src(), &pr.value, layout.units.bySymbol(app.docUnits().symbol()), 0, 100000, .{ .expand = .horizontal });
         if (pr.new) {
             dvui.focusSubwindow(fw.data().id, null);
-            dvui.focusWidget(twd.id, fw.data().id, null);
+            dvui.focusWidget(te.id, fw.data().id, null);
             pr.new = false;
         }
-        if (te.enter_pressed) go = true;
+        if (te.enter) go = true;
     }
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .{ .y = 8 } });

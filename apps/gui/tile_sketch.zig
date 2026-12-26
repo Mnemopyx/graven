@@ -63,7 +63,7 @@ pub fn prototypeSketch(id: layout.model.PrototypeId) void {
             defer row.deinit();
             app.prop_plain = true;
             app.propName(label);
-            _ = dvui.textEntryNumber(@src(), f64, .{ .value = &proto_preview[k], .min = 0.25, .max = 20 }, .{ .expand = .horizontal });
+            if (accepted.numberField(@src(), f64, proto_preview[k], 0.25, 20, .{ .expand = .horizontal })) |v| proto_preview[k] = v;
         }
         sketchPreview(id, ps);
         {
@@ -109,7 +109,7 @@ pub fn prototypeSketch(id: layout.model.PrototypeId) void {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8415 + k * 10 });
         defer row.deinit();
         app.propName(label);
-        _ = dvui.textEntryNumber(@src(), f64, .{ .value = &proto_sk_off[k], .min = -1000, .max = 1000 }, .{ .expand = .horizontal });
+        if (accepted.unitNumberField(@src(), proto_sk_off[k], -1000, 1000, layout.units.mm, .{ .expand = .horizontal })) |v| proto_sk_off[k] = v;
     }
     app.keyButton(@src(), "apply-sketch-to-this-prototype", 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
 }

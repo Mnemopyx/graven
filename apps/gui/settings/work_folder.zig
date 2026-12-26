@@ -6,6 +6,7 @@
 //! is warned of, and the folder is still used as chosen.
 
 const std = @import("std");
+const accepted = @import("../fields.zig");
 const dvui = @import("dvui");
 const platform = @import("graven_platform");
 const app = @import("../main.zig");
@@ -92,9 +93,6 @@ pub fn show() void {
     app.tell(std.fmt.bufPrint(&S.b, "The work folder is {s}. ", .{folder}) catch "The work folder could not be shown. ");
 }
 
-/// The field last typed in.
-var focus: ?dvui.Id = null;
-
 /// Its rows in Settings › General, from id `id` on.
 pub fn rows(id: usize) void {
     const ar = dvui.currentWindow().arena();
@@ -105,14 +103,7 @@ pub fn rows(id: usize) void {
         controls.rowName("Work folder");
         var te = dvui.textEntry(@src(), .{ .text_initial = now }, .{ .expand = .horizontal, .font = dvui.Font.theme(.mono).larger(-1) });
         defer te.deinit();
-        const focused = dvui.focusedWidgetId() == te.data().id;
-        if (focused) focus = te.data().id;
-        const left = !focused and focus == te.data().id;
-        if (left) focus = null;
-        const typed = te.textGet();
-        if ((te.enter_pressed or left) and !std.mem.eql(u8, typed, now)) {
-            set(std.mem.trim(u8, typed, " "));
-        } else if (!focused and !std.mem.eql(u8, typed, now)) te.textSet(now, false);
+        if (accepted.accept(te, now)) |typed| set(std.mem.trim(u8, typed, " "));
     }
     {
         // Its buttons wrap where the page is narrow.
