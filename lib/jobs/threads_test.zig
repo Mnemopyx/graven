@@ -5,17 +5,6 @@
 const std = @import("std");
 const testing = std.testing;
 
-/// Threads of their own from before `lib/jobs`, each to go onto a lane
-/// (docs/jobs.md, step 5), or with a reason to stay. Not to be added to.
-const known = [_][]const u8{
-    "apps/gui/desktop.zig",
-    "apps/gui/glyphs.zig",
-    "apps/gui/motd.zig",
-    "apps/gui/programs.zig",
-    "apps/gui/view3d/mesh_jobs.zig",
-    "apps/gui/view3d/shade3d.zig",
-};
-
 const starts = [_][]const u8{ "Thread.spawn(", "io.concurrent(", "io.async(", ".concurrent(io", ".async(io", ".concurrent(dvui.io", ".async(dvui.io" };
 
 fn startsThread(text: []const u8) bool {
@@ -30,7 +19,6 @@ fn startsThread(text: []const u8) bool {
 test "threads are started by lib/jobs only" {
     const io = testing.io;
     const gpa = testing.allocator;
-    var found: [known.len]bool = @splat(false);
     var bad: usize = 0;
     var files: usize = 0;
     for ([_][]const u8{ "apps", "lib", "bridge" }) |top| {
@@ -48,21 +36,10 @@ test "threads are started by lib/jobs only" {
             const text = try dir.readFileAlloc(io, e.path, gpa, .limited(64 << 20));
             defer gpa.free(text);
             if (!startsThread(text)) continue;
-            for (known, &found) |k, *f| {
-                if (std.mem.eql(u8, k, path)) {
-                    f.* = true;
-                    break;
-                }
-            } else {
-                std.debug.print("{s} starts a thread of its own: make it a job on a lane (lib/jobs)\n", .{path});
-                bad += 1;
-            }
+            std.debug.print("{s} starts a thread of its own: make it a job on a lane (lib/jobs)\n", .{path});
+            bad += 1;
         }
     }
-    for (known, found) |k, f| if (!f) {
-        std.debug.print("{s} no longer starts a thread: take it off the list in lib/jobs/threads_test.zig\n", .{k});
-        bad += 1;
-    };
     try testing.expect(files > 100);
     try testing.expectEqual(0, bad);
 }

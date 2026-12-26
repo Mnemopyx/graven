@@ -1,7 +1,6 @@
 const std = @import("std");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
-const redraw = @import("../redraw.zig");
 const layout = @import("graven_layout");
 const geom = layout.geom;
 const manufacture = layout.model.manufacture;
@@ -10,10 +9,14 @@ const occt3d = @import("graven_occt3d");
 const app = @import("../main.zig");
 const gen_objects = @import("../gen_objects.zig");
 const plan_files = @import("../plan_files.zig");
+const manufacture_view = @import("../manufacture_view.zig");
 const placed_models = @import("../placed_models.zig");
 const doc = @import("../doc.zig");
 const faces = @import("faces.zig");
 const slots3d = @import("slots3d.zig");
+const jobs = @import("graven_jobs");
+const off_thread = @import("../off_thread.zig");
+const laying = @import("../laying.zig");
 
 /// What a 3D mesh shows: a manufacturing plan's parts as it makes them,
 /// or a canvas's panels in depth (their own design: `fab.depth`), the
@@ -69,89 +72,252 @@ fn meshSlotOf(src: MeshSource) ?*MeshSlot {
 
 /// Whether source `src`'s mesh is being built now.
 pub fn meshBuilding(src: MeshSource) bool {
-    const job = mesh_job orelse return false;
-    return job.src.eql(src);
+    return if (building) |b| b.src.eql(src) else false;
 }
 
-/// Every kept mesh dropped (another document, or shutdown).
-pub fn clearMeshes() void {
-    meshJobWait();
+/// Whether any is.
+pub fn anyBuilding() bool {
+    return building != null;
+}
+
+/// At the end, before the host it works on.
+pub fn deinit() void {
+    if (lane) |*l| l.deinit();
+    lane = null;
+    building = null;
     for (&mesh_slots) |*sl| sl.clear();
 }
 
-/// Part `pi`'s fabrication steps as plan `plan` makes them (`fab.madeBy`).
-pub fn planSteps(a: std.mem.Allocator, plan: manufacture.Plan, pi: usize) ![]const layout.fab.Step {
-    const placed = app.placedOf(.{ .panel = pi }) orelse return &.{};
-    const steps = try layout.fab.madeBy(a, &doc.state.model, plan, null, pi, placed, app.faceTable());
-    return layout.produce.pcbLook(a, &doc.state.model, plan, pi, placed, steps);
+/// Panel `pi`'s fabrication steps as plan `plan` makes them (`fab.madeBy`).
+pub fn planSteps(a: std.mem.Allocator, m: *const layout.model.Model, placed: *const layout.place.Placed, face_table: []const *layout.Face, plan: manufacture.Plan, pi: usize) ![]const layout.fab.Step {
+    const steps = try layout.fab.madeBy(a, m, plan, null, pi, placed, face_table);
+    return layout.produce.pcbLook(a, m, plan, pi, placed, steps);
 }
 
-/// A 3D build in the background: the slabs made here, OCCT's sweeping and
-/// meshing in a worker (they take seconds), the result taken up when done.
-const MeshJob = struct {
+/// A 3D view's mesh built, a job on a lane (`lib/jobs`): from the canvas's
+/// layout as shown, held (`layout.laid.Laid.hold`), each part's steps and
+/// slabs, OCCT's sweeping and meshing, then the 3D references and
+/// generated objects among them.
+const Build = struct {
+    /// The names, paths and meshes below.
     arena: std.heap.ArenaAllocator,
     src: MeshSource,
     rev: u64,
     gen: u64,
     /// The plan's tolerance: OCCT's mesh deflection.
     tolerance: f64,
-    parts: []const struct { body: layout.fab.Body, offset: [2]f64, owner: faces.Owner },
-    /// 3D references shown with the parts (tiles' keycaps).
-    /// The plane they stand on (a canvas in depth), corners in mm: drawn
-    /// under them, no OCCT needed.
-    plane: ?[2][2]f64 = null,
-    instances: []const RefInstance = &.{},
+    laid: *layout.laid.Laid,
+    /// The files of the document's 3D references, by index.
+    refs: []const plan_files.Ref,
     /// Generated objects' meshes (made on the GUI's thread, where their
     /// extensions run), each moved to where it stands.
-    extras: []const struct { mesh: occt3d.Mesh, at: [2]f32, owner: faces.Owner } = &.{},
-    result: occt3d.Mesh = .{},
-    /// What made each run of `result`'s triangles.
-    owners: std.ArrayList(faces.Owned) = .empty,
-    frames: std.ArrayList(Frame) = .empty,
-    failed: ?[]const u8 = null,
-    ms: f64 = 0,
-    done: std.atomic.Value(bool) = .init(false),
-    thread: ?std.Thread = null,
+    extras: []const Extra = &.{},
+    /// What they and the placed 3D models cover.
+    around: geom.Box = .empty,
 
-    fn run(job: *MeshJob) void {
-        const a = job.arena.allocator();
-        var clock = Clock.start();
-        for (job.parts) |pt| {
-            const from = job.result.tris.len;
-            occt3d.meshBody(std.heap.c_allocator, a, pt.body, pt.offset, job.tolerance, &part_results, &job.result) catch {
-                job.failed = a.dupe(u8, occt3d.lastError()) catch "OCCT failed";
-                break;
-            };
-            job.owned(pt.owner, from, false);
+    const Extra = struct { mesh: occt3d.Mesh, at: [2]f32, owner: faces.Owner };
+
+    pub const name = "3D view";
+
+    pub const Result = struct {
+        arena: std.heap.ArenaAllocator,
+        src: MeshSource,
+        rev: u64,
+        gen: u64,
+        mesh: occt3d.Mesh = .{},
+        /// What made each run of `mesh`'s triangles.
+        owners: std.ArrayList(faces.Owned) = .empty,
+        frames: std.ArrayList(Frame) = .empty,
+        failed: ?[]const u8 = null,
+        ms: f64 = 0,
+
+        /// The triangles from `from` on, made from `owner`, recorded.
+        fn owned(r: *Result, owner: faces.Owner, from: usize, by_normal: bool) !void {
+            if (r.mesh.tris.len > from) try r.owners.append(r.arena.allocator(), .{ .owner = owner, .tris = .{ from, r.mesh.tris.len }, .by_normal = by_normal });
         }
-        if (job.failed == null) placeInstances(a, job.instances, job.tolerance, &job.result, job) catch {
-            job.failed = "out of memory";
+    };
+
+    pub fn run(w: *Build, t: *jobs.Task) !Result {
+        var r: Result = .{ .arena = .init(std.heap.c_allocator), .src = w.src, .rev = w.rev, .gen = w.gen };
+        errdefer drop(&r);
+        var clock = Clock.start();
+        w.build(t, &r) catch |err| switch (err) {
+            error.Canceled => return error.Canceled,
+            error.OutOfMemory => r.failed = "out of memory",
+            // (`failed` says why.)
+            error.Occt => {},
+            else => r.failed = "its fonts could not be read",
         };
-        for (job.extras) |ex| if (job.failed == null) {
-            const from = job.result.tris.len;
-            appendMesh(a, ex.mesh, ex.at, &job.result) catch {
-                job.failed = "out of memory";
-            };
-            job.owned(ex.owner, from, false);
-        };
-        if (job.failed == null) if (job.plane) |pl| {
-            const from = job.result.tris.len;
-            addPlane(a, pl, &job.result) catch {
-                job.failed = "out of memory";
-            };
-            job.owned(.plane, from, false);
-        };
-        job.ms = clock.lap();
-        job.done.store(true, .release);
+        r.ms = clock.lap();
+        return r;
     }
 
-    /// The triangles from `from` on, made from `owner`, recorded.
-    fn owned(job: *MeshJob, owner: faces.Owner, from: usize, by_normal: bool) void {
-        if (job.result.tris.len > from) job.owners.append(job.arena.allocator(), .{ .owner = owner, .tris = .{ from, job.result.tris.len }, .by_normal = by_normal }) catch {};
+    fn build(w: *Build, t: *jobs.Task, r: *Result) !void {
+        const a = r.arena.allocator();
+        // What only the build needs.
+        var scratch: std.heap.ArenaAllocator = .init(std.heap.c_allocator);
+        defer scratch.deinit();
+        try t.at("copying the fonts");
+        const face_table = try w.laid.ownFaces(t.host.gpa);
+        defer layout.laid.freeFaces(t.host.gpa, face_table);
+        var g: Gather = .{ .s = scratch.allocator(), .a = a, .m = &w.laid.model, .laid = w.laid, .face_table = face_table, .refs = w.refs, .tolerance = w.tolerance };
+        var plane: ?[2][2]f64 = null;
+        const m = g.m;
+        switch (w.src) {
+            .plan => |id| if (m.planIndex(id)) |pk| {
+                const plan = m.plans.items[pk].*;
+                for (plan.parts) |pt| {
+                    try t.at("working out what a plan makes of a part");
+                    const pi = m.panelIndex(layout.model.refId(pt.panel)) orelse continue;
+                    const steps = planSteps(g.s, m, g.placed(pi), face_table, plan, pi) catch continue;
+                    const exact = layout.fab.body(g.s, steps, layout.fab.madeRounds(g.s, m, plan, null, pi) catch &.{}) catch continue;
+                    try g.panel(pi, exact);
+                }
+            },
+            .space => |sid| {
+                // Every panel in the space (a shape not promoted is a
+                // container only: it has no depth), and the plane under them.
+                var b = w.around;
+                for (m.panels.items, 0..) |pn, pi| {
+                    if (layout.model.refId(pn.space) != sid) continue;
+                    const o = m.posOf(pn);
+                    b = b.join(.{ .x0 = o.x, .y0 = o.y, .x1 = o.x + pn.wMm(), .y1 = o.y + pn.hMm() });
+                    if (!pn.promoted) continue;
+                    try t.at("working out a panel's depth");
+                    const steps = layout.fab.depth(g.s, m, pi, g.placed(pi), face_table) catch continue;
+                    const exact = layout.fab.body(g.s, steps, layout.fab.rounds(g.s, pn.fab) catch &.{}) catch continue;
+                    try g.panel(pi, exact);
+                }
+                // Its placed 3D models, standing on its plane.
+                if (m.spaceIndex(sid)) |si| for (m.spaces.items[si].models.items) |pm| {
+                    const ri = m.reference3dIndex(layout.model.refId(pm.reference)) orelse continue;
+                    const at = m.posOf(pm);
+                    try g.instance(ri, .{ .model = pm.id }, .{ at.x, at.y, 0 }, layout.model.measure.degOf(pm.turn), &.{});
+                };
+                if (b.isEmpty()) b = .{ .x0 = 0, .y0 = 0, .x1 = 100, .y1 = 100 };
+                const pad = 0.15 * @max(b.width(), b.height()) + 5;
+                plane = .{ .{ b.x0 - pad, b.y0 - pad }, .{ b.x1 + pad, b.y1 + pad } };
+            },
+        }
+        for (g.parts.items) |pt| {
+            try t.at("sweeping and meshing a part");
+            const from = r.mesh.tris.len;
+            occt3d.meshBody(std.heap.c_allocator, a, pt.body, pt.offset, w.tolerance, &part_results, .{ .ctx = t, .asked = jobs.Task.hook }, &r.mesh) catch |err| {
+                if (err == error.Occt) r.failed = a.dupe(u8, occt3d.lastError()) catch "OCCT failed";
+                return err;
+            };
+            try r.owned(pt.owner, from, false);
+        }
+        try t.at("placing the 3D references");
+        try placeInstances(a, g.instances.items, w.tolerance, t, r);
+        try t.at("placing the generated objects");
+        for (w.extras) |ex| {
+            const from = r.mesh.tris.len;
+            try appendMesh(a, ex.mesh, ex.at, &r.mesh);
+            try r.owned(ex.owner, from, false);
+        }
+        if (plane) |pl| {
+            const from = r.mesh.tris.len;
+            try addPlane(a, pl, &r.mesh);
+            try r.owned(.plane, from, false);
+        }
+    }
+
+    pub fn deinit(w: *Build) void {
+        w.laid.release();
+        w.arena.deinit();
+    }
+
+    pub fn drop(r: *Result) void {
+        r.mesh.freeSolids();
+        r.arena.deinit();
     }
 };
 
-pub var mesh_job: ?*MeshJob = null;
+/// The parts and 3D references of a build, gathered from the layout: in
+/// `s` what goes when it is built, in `a` the names the mesh keeps.
+const Gather = struct {
+    s: std.mem.Allocator,
+    a: std.mem.Allocator,
+    m: *const layout.model.Model,
+    laid: *const layout.laid.Laid,
+    face_table: []const *layout.Face,
+    refs: []const plan_files.Ref,
+    tolerance: f64,
+    parts: std.ArrayList(struct { body: layout.fab.Body, offset: [2]f64, owner: faces.Owner }) = .empty,
+    instances: std.ArrayList(RefInstance) = .empty,
+
+    fn placed(g: *const Gather, pi: usize) *const layout.place.Placed {
+        return &g.laid.placed.items[g.m.parentSlot(.{ .panel = pi })];
+    }
+
+    fn colour(g: *Gather, c: layout.model.FabColour) !layout.model.FabColour {
+        var own = c;
+        own.name = try g.a.dupe(u8, c.name);
+        return own;
+    }
+
+    /// Panel `pi`, made as `exact`, simplified for viewing, with the 3D
+    /// references its tiles carry.
+    fn panel(g: *Gather, pi: usize, exact: layout.fab.Body) !void {
+        // For viewing: each region simplified to the tolerance, shared edges
+        // alike (geom.simplify); OCCT then sweeps and meshes far fewer edges.
+        // Not the body where edges are rounded or a hole's cones are cut (the
+        // colour they are of, `layout.fab.bodyColour`): a fillet runs along
+        // exact curves, and along a chain of short chords it is slow and
+        // fragile; a cone ends where its hole's wall is.
+        const body: ?[]const u8 = if (exact.rounds.len + exact.cones.len > 0) layout.fab.bodyColour(exact.slabs) else null;
+        const slabs = try g.s.alloc(layout.fab.Slab, exact.slabs.len);
+        var top: f64 = 0;
+        for (exact.slabs, slabs) |sl, *d| {
+            const regs = try g.s.alloc(layout.fab.Region, sl.regions.len);
+            for (sl.regions, regs) |r, *dr| {
+                const keep = if (body) |bn| std.mem.eql(u8, bn, r.colour.name) else false;
+                dr.* = .{ .colour = try g.colour(r.colour), .outline = if (keep) r.outline else geom.simplify.outline(g.s, r.outline, g.tolerance) catch r.outline };
+            }
+            d.* = .{ .z0 = sl.z0, .z1 = sl.z1, .regions = regs };
+            top = @max(top, sl.z1);
+        }
+        const pn = g.m.panels.items[pi].*;
+        const o = g.m.posOf(pn);
+        try g.parts.append(g.s, .{ .body = .{ .slabs = slabs, .cones = exact.cones, .rounds = exact.rounds }, .offset = .{ o.x, o.y }, .owner = .{ .panel = pn.id } });
+        // Its tiles' (their prototypes' solids for their sizes), each
+        // centred on its tile's body, standing on the panel.
+        const pl = g.placed(pi);
+        for (pl.tiles) |pt| {
+            if (pt.spacer or pt.grid != null) continue;
+            const tile = g.m.tiles.items[g.m.tileIndex(pt.id) orelse continue].*;
+            if (tile.removed) continue;
+            const proto = g.m.prototypes.items[g.m.protoIndex(tile.protoId()) orelse continue].*;
+            const so = proto.solidFor(tile.w, tile.h) orelse continue;
+            const ri = g.m.reference3dIndex(layout.model.refId(so.reference)) orelse continue;
+            const b = pt.body;
+            const decals = slots3d.tileDecals(g.s, g.m, pl, pt, proto, so, g.face_table) catch &.{};
+            try g.instance(ri, .{ .reference = .{ .reference = g.m.references3d.items[ri].id, .tile = tile.id } }, .{ o.x + (b.x0 + b.x1) / 2, o.y + (b.y0 + b.y1) / 2, top }, so.turn, decals);
+        }
+    }
+
+    fn instance(g: *Gather, ri: usize, owner: faces.Owner, at: [3]f64, turn: f64, decals: []const slots3d.Decal) !void {
+        const ref = g.m.references3d.items[ri].*;
+        const f = g.refs[ri];
+        try g.instances.append(g.s, .{
+            .path = f.path,
+            .up = f.up,
+            .scale = f.scale,
+            .colour = try g.colour(.{ .name = ref.name, .color = ref.colour }),
+            .owner = owner,
+            .x = at[0],
+            .y = at[1],
+            .z = at[2],
+            .turn = turn,
+            .decals = decals,
+        });
+    }
+};
+
+var lane: ?jobs.Lane(Build) = null;
+/// The one under way: one at a time, a newer one starts when it is done.
+var building: ?struct { src: MeshSource, gen: u64 } = null;
 
 /// Where a 3D reference stands in a view: its own frame (its footprint's
 /// centre, its foot) at `at`, turned `turn` degrees about the vertical.
@@ -208,7 +374,6 @@ pub const Frame = struct {
 /// turned `turn` degrees about the vertical.
 const RefInstance = struct {
     path: []const u8,
-    name: []const u8,
     up: layout.model.Up3d,
     /// Millimetres per file unit (STL and 3MF; STEP says its own).
     scale: f64 = 1,
@@ -297,8 +462,9 @@ fn meshFile(a: std.mem.Allocator, path: []const u8, scale: f64, tolerance: f64) 
     return .{ .pos = pos, .tris = m.tris };
 }
 
-/// `instances` meshed (each file once) and appended to `into`, in `a`.
-fn placeInstances(a: std.mem.Allocator, instances: []const RefInstance, tolerance: f64, into: *occt3d.Mesh, job: *MeshJob) !void {
+/// `instances` meshed (each file once) and appended to `r`'s, in `a`.
+fn placeInstances(a: std.mem.Allocator, instances: []const RefInstance, tolerance: f64, t: *jobs.Task, r: *Build.Result) !void {
+    const into = &r.mesh;
     if (instances.len == 0) return;
     var pos: std.ArrayList([3]f32) = .empty;
     var tris: std.ArrayList([3]u32) = .empty;
@@ -310,6 +476,7 @@ fn placeInstances(a: std.mem.Allocator, instances: []const RefInstance, toleranc
     try edges.appendSlice(a, into.edges);
     var missing: usize = 0;
     for (instances) |in| {
+        try t.check();
         while (!ref_lock.tryLock()) std.atomic.spinLoopHint();
         const rm_got = refMesh(in.path, in.up, in.scale, tolerance);
         ref_lock.unlock();
@@ -327,9 +494,9 @@ fn placeInstances(a: std.mem.Allocator, instances: []const RefInstance, toleranc
         };
         const cx = (lo[0] + hi[0]) / 2;
         const cy = (lo[1] + hi[1]) / 2;
-        const t = std.math.degreesToRadians(in.turn);
-        const ct: f32 = @floatCast(@cos(t));
-        const st: f32 = @floatCast(@sin(t));
+        const turn = std.math.degreesToRadians(in.turn);
+        const ct: f32 = @floatCast(@cos(turn));
+        const st: f32 = @floatCast(@sin(turn));
         const base: u32 = @intCast(pos.items.len);
         for (rm.pos) |p| {
             const dx = p[0] - cx;
@@ -342,7 +509,7 @@ fn placeInstances(a: std.mem.Allocator, instances: []const RefInstance, toleranc
             try colour.append(a, in.colour);
         }
         const frame: Frame = .{ .owner = in.owner, .at = .{ in.x, in.y, in.z }, .turn = in.turn };
-        try job.frames.append(job.arena.allocator(), frame);
+        try r.frames.append(a, frame);
         // Its tile's tracks projected onto it (`slots3d`), in its own
         // frame, then placed as it is.
         if (in.decals.len > 0) {
@@ -363,7 +530,7 @@ fn placeInstances(a: std.mem.Allocator, instances: []const RefInstance, toleranc
             }
         }
         // A mesh file's vertices are shared across its faces.
-        if (tris.items.len > from) try job.owners.append(job.arena.allocator(), .{ .owner = in.owner, .tris = .{ from, tris.items.len }, .by_normal = layout.meshfile.kindOf(in.path) != null });
+        if (tris.items.len > from) try r.owners.append(a, .{ .owner = in.owner, .tris = .{ from, tris.items.len }, .by_normal = layout.meshfile.kindOf(in.path) != null });
         for (rm.edges) |e| try edges.append(a, .{ base + e[0], base + e[1] });
     }
     ref_missing.store(missing, .release);
@@ -415,38 +582,6 @@ pub fn panelCarriesSolids(pi: usize) bool {
     return false;
 }
 
-/// The 3D references panel `pi`'s tiles carry (their prototypes' solids
-/// for their sizes), each centred on its tile's body, standing at `z`.
-fn tileInstances(a: std.mem.Allocator, pi: usize, z: f64, into: *std.ArrayList(RefInstance)) !void {
-    const m = &doc.state.model;
-    const placed = app.placedOf(.{ .panel = pi }) orelse return;
-    const o = app.panelOrigin(pi);
-    for (placed.tiles) |pt| {
-        if (pt.spacer or pt.grid != null) continue;
-        const ti = m.tileIndex(pt.id) orelse continue;
-        const tile = m.tiles.items[ti].*;
-        if (tile.removed) continue;
-        const pk = m.protoIndex(tile.protoId()) orelse continue;
-        const so = m.prototypes.items[pk].solidFor(tile.w, tile.h) orelse continue;
-        const ri = m.reference3dIndex(layout.model.refId(so.reference)) orelse continue;
-        const ref = m.references3d.items[ri].*;
-        const b = pt.body;
-        try into.append(a, .{
-            .path = refFile(a, ref),
-            .name = ref.name,
-            .up = ref.up,
-            .scale = ref.units.mm_per(),
-            .colour = .{ .name = ref.name, .color = ref.colour },
-            .owner = .{ .reference = .{ .reference = ref.id, .tile = tile.id } },
-            .x = o.x + (b.x0 + b.x1) / 2,
-            .y = o.y + (b.y0 + b.y1) / 2,
-            .z = z,
-            .turn = so.turn,
-            .decals = slots3d.tileDecals(a, m, placed, pt, m.prototypes.items[pk].*, so, app.faceTable()) catch &.{},
-        });
-    }
-}
-
 pub const Clock = struct {
     last: i128,
     fn now() i128 {
@@ -462,34 +597,28 @@ pub const Clock = struct {
     }
 };
 
-/// Takes up a finished build, if there is one.
-fn meshJobCollect() void {
-    const job = mesh_job orelse return;
-    if (!job.done.load(.acquire)) return;
-    if (job.thread) |t| t.join();
-    // Into its source's slot, else the one asked for longest ago.
-    const sl = meshSlotOf(job.src) orelse blk: {
+/// Takes up a finished build, if there is one, into its source's slot, else
+/// the one asked for longest ago.
+fn collect() void {
+    const l = if (lane) |*l| l else return;
+    // (Another document's: not wanted.)
+    if (building) |b| if (b.gen != doc.doc_generation) {
+        l.cancel();
+        building = null;
+    };
+    const d = l.take() orelse return;
+    building = null;
+    const r = d.result catch return;
+    const sl = meshSlotOf(r.src) orelse blk: {
         var old = &mesh_slots[0];
         for (&mesh_slots) |*x| if (x.src == null or (old.src != null and x.used < old.used)) {
             old = x;
         };
         break :blk old;
     };
-    const used = if (sl.src != null and sl.src.?.eql(job.src)) sl.used else mesh_tick;
+    const used = if (sl.src != null and sl.src.?.eql(r.src)) sl.used else mesh_tick;
     sl.clear();
-    sl.* = .{ .arena = job.arena, .src = job.src, .mesh = job.result, .rev = job.rev, .gen = job.gen, .ms = job.ms, .failed = job.failed, .used = used, .owners = job.owners.items, .frames = job.frames.items };
-    doc.state.gpa.destroy(job);
-    mesh_job = null;
-}
-
-/// Waits for a build under way (at shutdown).
-fn meshJobWait() void {
-    const job = mesh_job orelse return;
-    if (job.thread) |t| t.join();
-    job.result.freeSolids();
-    job.arena.deinit();
-    doc.state.gpa.destroy(job);
-    mesh_job = null;
+    sl.* = .{ .arena = r.arena, .src = r.src, .mesh = r.mesh, .rev = r.rev, .gen = r.gen, .ms = r.ms, .failed = r.failed, .used = used, .owners = r.owners.items, .frames = r.frames.items };
 }
 
 /// Source `src`'s mesh as last built for this document (failed or not),
@@ -499,7 +628,7 @@ fn meshJobWait() void {
 /// `meshBuilding`). `tolerance`: OCCT's mesh deflection, mm.
 pub fn sourceMesh(src: MeshSource, tolerance: f64) ?*const MeshSlot {
     const m = &doc.state.model;
-    meshJobCollect();
+    collect();
     mesh_tick += 1;
     const slot = meshSlotOf(src);
     if (slot) |sl| {
@@ -507,112 +636,41 @@ pub fn sourceMesh(src: MeshSource, tolerance: f64) ?*const MeshSlot {
         if (sl.gen == doc.doc_generation and sl.rev == m.revision) return sl;
     }
     // One build at a time: a newer one starts when it is done.
-    if (mesh_job == null and doc.state.placed_rev == m.revision) startMeshJob(src, tolerance);
-    if (mesh_job != null) redraw.ask();
-    meshJobCollect();
+    if (building == null and laying.current()) start(src, tolerance) catch |err| std.log.warn("3D view not built: {s}", .{@errorName(err)});
     const got = meshSlotOf(src) orelse return null;
     return if (got.gen == doc.doc_generation) got else null;
 }
 
-/// Panel `pi`'s steps simplified for viewing and added to `parts`, with
-/// the 3D references its tiles carry to `instances`.
-fn meshPart(a: std.mem.Allocator, pi: usize, exact: layout.fab.Body, tolerance: f64, parts: anytype, instances: *std.ArrayList(RefInstance)) void {
-    // For viewing: each region simplified to the tolerance, shared edges
-    // alike (geom.simplify); OCCT then sweeps and meshes far fewer edges.
-    // Not the body where edges are rounded or a hole's cones are cut (the
-    // colour they are of, `layout.fab.bodyColour`): a fillet runs along
-    // exact curves, and along a chain of short chords it is slow and
-    // fragile; a cone ends where its hole's wall is.
-    const body: ?[]const u8 = if (exact.rounds.len + exact.cones.len > 0) layout.fab.bodyColour(exact.slabs) else null;
-    const slabs = a.alloc(layout.fab.Slab, exact.slabs.len) catch return;
-    for (exact.slabs, slabs) |sl, *d| {
-        const regs = a.alloc(layout.fab.Region, sl.regions.len) catch return;
-        for (sl.regions, regs) |r, *dr| {
-            const keep = if (body) |bn| std.mem.eql(u8, bn, r.colour.name) else false;
-            dr.* = .{ .colour = r.colour, .outline = if (keep) r.outline else geom.simplify.outline(a, r.outline, tolerance) catch r.outline };
-        }
-        d.* = .{ .z0 = sl.z0, .z1 = sl.z1, .regions = regs };
-    }
-    const o = app.panelOrigin(pi);
-    parts.append(a, .{ .body = .{ .slabs = slabs, .cones = exact.cones, .rounds = exact.rounds }, .offset = .{ o.x, o.y }, .owner = .{ .panel = doc.state.model.panels.items[pi].id } }) catch return;
-    var top: f64 = 0;
-    for (exact.slabs) |sl| top = @max(top, sl.z1);
-    tileInstances(a, pi, top, instances) catch {};
-}
-
 /// Starts building source `src`'s mesh in the background.
-fn startMeshJob(src: MeshSource, tolerance: f64) void {
+fn start(src: MeshSource, tolerance: f64) !void {
     const m = &doc.state.model;
-    const job = doc.state.gpa.create(MeshJob) catch return;
-    job.* = .{ .arena = .init(std.heap.c_allocator), .src = src, .rev = m.revision, .gen = doc.doc_generation, .tolerance = tolerance, .parts = &.{} };
-    const a = job.arena.allocator();
-    var parts: std.ArrayList(@typeInfo(@TypeOf(job.parts)).pointer.child) = .empty;
-    var instances: std.ArrayList(RefInstance) = .empty;
-    switch (src) {
-        .plan => |id| if (m.planIndex(id)) |pk| {
-            const plan = m.plans.items[pk].*;
-            for (plan.parts) |pt| {
-                const pi = m.panelIndex(layout.model.refId(pt.panel)) orelse continue;
-                if (app.placedOf(.{ .panel = pi }) == null) continue;
-                const steps = planSteps(a, plan, pi) catch continue;
-                const exact = layout.fab.body(a, steps, layout.fab.madeRounds(a, m, plan, null, pi) catch &.{}) catch continue;
-                meshPart(a, pi, exact, tolerance, &parts, &instances);
-            }
-        },
-        .space => |sid| {
-            // Every panel in the space (a shape not promoted is a
-            // container only: it has no depth), and the plane under them.
-            var b = geom.Box.empty;
-            for (m.panels.items, 0..) |pn, pi| {
-                if (layout.model.refId(pn.space) != sid) continue;
-                b = b.join(app.panelBox(pi));
-                if (!pn.promoted) continue;
-                const placed = app.placedOf(.{ .panel = pi }) orelse continue;
-                const steps = layout.fab.depth(a, m, pi, placed, app.faceTable()) catch continue;
-                const exact = layout.fab.body(a, steps, layout.fab.rounds(a, pn.fab) catch &.{}) catch continue;
-                meshPart(a, pi, exact, tolerance, &parts, &instances);
-            }
-            // Its generated objects (made here, where extensions run).
-            var extras: std.ArrayList(@typeInfo(@TypeOf(job.extras)).pointer.child) = .empty;
-            if (m.spaceIndex(sid)) |si| for (m.spaces.items[si].generated.items) |g| {
-                const gc = gen_objects.genCache(g) orelse continue;
-                extras.append(a, .{ .mesh = gc.mesh, .at = .{ @floatCast(g.at.x), @floatCast(g.at.y) }, .owner = .{ .generated = g.id } }) catch continue;
-                b = b.join(.{ .x0 = g.at.x + gc.box.x0, .y0 = g.at.y + gc.box.y0, .x1 = g.at.x + gc.box.x1, .y1 = g.at.y + gc.box.y1 });
-            };
-            job.extras = extras.items;
-            // Its placed 3D models, standing on its plane.
-            if (m.spaceIndex(sid)) |si| for (m.spaces.items[si].models.items) |pm| {
-                const ri = m.reference3dIndex(layout.model.refId(pm.reference)) orelse continue;
-                const ref = m.references3d.items[ri].*;
-                instances.append(a, .{
-                    .path = refFile(a, ref),
-                    .name = ref.name,
-                    .up = ref.up,
-                    .scale = ref.units.mm_per(),
-                    .colour = .{ .name = ref.name, .color = ref.colour },
-                    .owner = .{ .model = pm.id },
-                    .x = doc.state.model.posOf(pm).x,
-                    .y = doc.state.model.posOf(pm).y,
-                    .z = 0,
-                    .turn = layout.model.measure.degOf(pm.turn),
-                }) catch continue;
-                const cur = placed_models.current(pm.*);
-                if (cur.foot[0] > 0) b = b.join(cur.bounds(doc.state.model.posOf(cur)));
-            };
-            if (b.isEmpty()) b = .{ .x0 = 0, .y0 = 0, .x1 = 100, .y1 = 100 };
-            const pad = 0.15 * @max(b.width(), b.height()) + 5;
-            job.plane = .{ .{ b.x0 - pad, b.y0 - pad }, .{ b.x1 + pad, b.y1 + pad } };
-        },
-    }
-    job.parts = parts.items;
-    job.instances = instances.items;
-    job.thread = std.Thread.spawn(.{}, MeshJob.run, .{job}) catch {
-        job.run();
-        mesh_job = job;
-        meshJobCollect();
-        return;
+    var arena: std.heap.ArenaAllocator = .init(std.heap.c_allocator);
+    errdefer arena.deinit();
+    const a = arena.allocator();
+    var extras: std.ArrayList(Build.Extra) = .empty;
+    var around: geom.Box = .empty;
+    if (src == .space) if (m.spaceIndex(src.space)) |si| {
+        const sp = m.spaces.items[si];
+        for (sp.generated.items) |g| {
+            const gc = gen_objects.genCache(g) orelse continue;
+            // (Its own copy: the object may be made again meanwhile.)
+            var own: occt3d.Mesh = .{};
+            try appendMesh(a, gc.mesh, .{ 0, 0 }, &own);
+            try extras.append(a, .{ .mesh = own, .at = .{ @floatCast(g.at.x), @floatCast(g.at.y) }, .owner = .{ .generated = g.id } });
+            around = around.join(.{ .x0 = g.at.x + gc.box.x0, .y0 = g.at.y + gc.box.y0, .x1 = g.at.x + gc.box.x1, .y1 = g.at.y + gc.box.y1 });
+        }
+        for (sp.models.items) |pm| {
+            const cur = placed_models.current(pm.*);
+            if (cur.foot[0] > 0) around = around.join(cur.bounds(m.posOf(cur)));
+        }
     };
-    mesh_job = job;
+    const refs = try manufacture_view.bedRefs(a);
+    if (lane == null) lane = .init(off_thread.host());
+    // (All of it the lane's from here on, whether or not it can be posted.)
+    const work: Build = .{ .arena = arena, .src = src, .rev = m.revision, .gen = doc.doc_generation, .tolerance = tolerance, .laid = doc.state.laid.?.hold(), .refs = refs, .extras = extras.items, .around = around };
+    arena = .init(std.heap.c_allocator);
+    _ = try lane.?.post(work);
+    building = .{ .src = src, .gen = doc.doc_generation };
 }
 
 /// Mesh `ms` moved by `at` (x, y) and appended to `into`, in `a`.

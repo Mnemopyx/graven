@@ -9,6 +9,7 @@
 
 const std = @import("std");
 const platform = @import("graven_platform");
+const jobs = @import("graven_jobs");
 
 pub const Scheme = enum { none, dark, light };
 
@@ -70,10 +71,10 @@ pub const Settings = struct {
 };
 
 /// Reads the settings now. Slow-ish (it starts processes): call it at
-/// start-up, then from `watch`'s thread.
-pub fn read(gpa: std.mem.Allocator, io: std.Io) Settings {
+/// start-up, then in a job (`task`; told to stop, it leaves out the rest).
+pub fn read(gpa: std.mem.Allocator, io: std.Io, task: ?*jobs.Task) Settings {
     var s: Settings = .{};
-    if (portal(gpa, io, "org.freedesktop.appearance", "color-scheme")) |out| {
+    if (portal(gpa, io, task, "org.freedesktop.appearance", "color-scheme")) |out| {
         defer gpa.free(out);
         // 1 prefers dark, 2 prefers light, 0 has no preference.
         if (std.mem.indexOf(u8, out, "uint32 ")) |i| {
@@ -88,12 +89,12 @@ pub fn read(gpa: std.mem.Allocator, io: std.Io) Settings {
     if (platform.env("GRAVEN_SCHEME")) |v| {
         if (std.mem.eql(u8, v, "dark")) s.scheme = .dark else if (std.mem.eql(u8, v, "light")) s.scheme = .light;
     }
-    if (portal(gpa, io, "org.freedesktop.appearance", "accent-color")) |out| {
+    if (portal(gpa, io, task, "org.freedesktop.appearance", "accent-color")) |out| {
         defer gpa.free(out);
         s.accent = parseAccent(out);
     }
-    const layout_text = portal(gpa, io, "org.gnome.desktop.wm.preferences", "button-layout") orelse
-        run(gpa, io, &.{ "gsettings", "get", "org.gnome.desktop.wm.preferences", "button-layout" });
+    const layout_text = portal(gpa, io, task, "org.gnome.desktop.wm.preferences", "button-layout") orelse
+        run(gpa, io, task, &.{ "gsettings", "get", "org.gnome.desktop.wm.preferences", "button-layout" });
     if (layout_text) |out| {
         defer gpa.free(out);
         if (quoted(out)) |text| s.layout = .parse(text);
@@ -126,15 +127,17 @@ fn quoted(out: []const u8) ?[]const u8 {
 
 /// One portal setting, as gdbus prints it; ReadOne first, then the older
 /// Read for portals that lack it.
-fn portal(gpa: std.mem.Allocator, io: std.Io, namespace: []const u8, key: []const u8) ?[]u8 {
+fn portal(gpa: std.mem.Allocator, io: std.Io, task: ?*jobs.Task, namespace: []const u8, key: []const u8) ?[]u8 {
     for ([_][]const u8{ "org.freedesktop.portal.Settings.ReadOne", "org.freedesktop.portal.Settings.Read" }) |method| {
-        if (run(gpa, io, &.{ "gdbus", "call", "--session", "--timeout", "2", "--dest", "org.freedesktop.portal.Desktop", "--object-path", "/org/freedesktop/portal/desktop", "--method", method, namespace, key })) |out| return out;
+        if (run(gpa, io, task, &.{ "gdbus", "call", "--session", "--timeout", "2", "--dest", "org.freedesktop.portal.Desktop", "--object-path", "/org/freedesktop/portal/desktop", "--method", method, namespace, key })) |out| return out;
     }
     return null;
 }
 
 /// A command's output, or null when it fails or cannot start.
-fn run(gpa: std.mem.Allocator, io: std.Io, argv: []const []const u8) ?[]u8 {
+fn run(gpa: std.mem.Allocator, io: std.Io, task: ?*jobs.Task, argv: []const []const u8) ?[]u8 {
+    if (task) |x| x.outside("waiting for the desktop's settings") catch return null;
+    defer if (task) |x| x.back() catch {};
     const r = std.process.run(gpa, io, .{ .argv = argv }) catch return null;
     gpa.free(r.stderr);
     const ok = switch (r.term) {
@@ -148,36 +151,49 @@ fn run(gpa: std.mem.Allocator, io: std.Io, argv: []const []const u8) ?[]u8 {
     return r.stdout;
 }
 
-/// Settings read by the watch thread and not yet taken by the GUI.
-var pending: Settings = .{};
-var has_pending: std.atomic.Value(bool) = .init(false);
+/// Looks at the settings every few seconds until they are not `last`.
+const Watch = struct {
+    last: Settings,
 
-/// Re-reads the settings every few seconds on a thread of its own, calling
-/// `wake` when they change; the GUI takes them with `take`.
-pub fn watch(io: std.Io, current: Settings, wake: *const fn () void) void {
-    const thread = std.Thread.spawn(.{}, loop, .{ io, current, wake }) catch return;
-    thread.detach();
-}
+    pub const name = "desktop settings";
+    pub const Result = Settings;
 
-fn loop(io: std.Io, start: Settings, wake: *const fn () void) void {
-    var last = start;
-    while (true) {
-        io.sleep(.fromSeconds(3), .awake) catch return;
-        const s = read(std.heap.smp_allocator, io);
-        if (s.eql(last) or has_pending.load(.acquire)) continue;
-        pending = s;
-        has_pending.store(true, .release);
-        last = s;
-        wake();
+    pub fn run(w: *Watch, t: *jobs.Task) !Settings {
+        while (true) {
+            try t.pause(3 * std.time.ns_per_s);
+            const s = read(t.host.gpa, t.host.io, t);
+            // (Told to stop, it may have read a part of them.)
+            try t.check();
+            if (!s.eql(w.last)) return s;
+        }
     }
+
+    pub fn deinit(_: *Watch) void {}
+    pub fn drop(_: *Settings) void {}
+};
+
+var lane: ?jobs.Lane(Watch) = null;
+
+/// Watches the settings from here on, `current` as they are; the GUI takes
+/// a change with `take`.
+pub fn watch(host: *jobs.Host, current: Settings) void {
+    if (lane == null) lane = .init(host);
+    _ = lane.?.post(.{ .last = current }) catch return;
 }
 
 /// Settings that changed since the last call, if any.
 pub fn take() ?Settings {
-    if (!has_pending.load(.acquire)) return null;
-    const s = pending;
-    has_pending.store(false, .release);
+    const l = if (lane) |*l| l else return null;
+    const d = l.take() orelse return null;
+    const s = d.result catch return null;
+    _ = l.post(.{ .last = s }) catch {};
     return s;
+}
+
+/// At the end, before the host it works on.
+pub fn deinit() void {
+    if (lane) |*l| l.deinit();
+    lane = null;
 }
 
 test "button layouts parse to sides" {

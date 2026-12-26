@@ -18,6 +18,7 @@ const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const platform = @import("graven_platform");
 const geom = layout.geom;
+const jobs = @import("graven_jobs");
 
 const Allocator = std.mem.Allocator;
 
@@ -179,100 +180,46 @@ const Page = struct {
     used: u32 = 0,
 };
 
-/// Makes glyph fields on threads of its own, so the drawing thread never
-/// waits on one: requests go in a queue, finished fields come back to be
-/// collected at the start of a frame, and `wake` asks for the frame that
-/// shows them.
-pub const FieldMaker = struct {
-    gpa: Allocator,
-    io: std.Io,
-    wake: *const fn () void,
-    mutex: std.Io.Mutex = .init,
-    cond: std.Io.Condition = .init,
-    threads: [4]?std.Thread = .{ null, null, null, null },
-    queue: std.ArrayList(Request) = .empty,
-    done: std.ArrayList(Done) = .empty,
-    stop: bool = false,
+/// A glyph's field made, a job on a lane with a few threads (`lib/jobs`),
+/// so the drawing thread never waits on one: what is done is collected at
+/// the start of a frame.
+const Making = struct {
+    key: FieldKey,
+    /// Its own copy of the outline (the face's cache is the drawing
+    /// thread's).
+    arena: std.heap.ArenaAllocator,
+    outline: geom.Region,
+    opts: geom.msdf.Options,
 
-    const Request = struct {
-        key: FieldKey,
-        generation: u32,
-        /// Its own copy of the outline (the face's cache is the drawing
-        /// thread's), freed with it.
-        arena: std.heap.ArenaAllocator,
-        outline: geom.Region,
-        opts: geom.msdf.Options,
-    };
-    const Done = struct { key: FieldKey, generation: u32, field: ?geom.msdf.Field };
+    pub const name = "glyph fields";
+    pub const order: jobs.Order = .newest_first;
+    pub const threads = 4;
+    /// (No field: it could not be made, and is not tried again.)
+    pub const Result = struct { gpa: Allocator, key: FieldKey, field: ?geom.msdf.Field };
 
-    fn submit(fm: *FieldMaker, r: Request) void {
-        fm.mutex.lockUncancelable(fm.io);
-        defer fm.mutex.unlock(fm.io);
-        fm.queue.append(fm.gpa, r) catch {
-            var rr = r;
-            rr.arena.deinit();
-            return;
-        };
-        if (fm.threads[0] == null) {
-            const n = @min(fm.threads.len, @max(1, (std.Thread.getCpuCount() catch 2) -| 1));
-            for (fm.threads[0..n]) |*t| t.* = std.Thread.spawn(.{}, loop, .{fm}) catch null;
-        }
-        fm.cond.signal(fm.io);
+    pub fn run(w: *Making, t: *jobs.Task) !Result {
+        const gpa = t.host.gpa;
+        return .{ .gpa = gpa, .key = w.key, .field = geom.msdf.generate(gpa, w.outline, w.opts) catch null };
     }
 
-    fn loop(fm: *FieldMaker) void {
-        while (true) {
-            fm.mutex.lockUncancelable(fm.io);
-            while (fm.queue.items.len == 0 and !fm.stop) fm.cond.waitUncancelable(fm.io, &fm.mutex);
-            if (fm.stop) {
-                fm.mutex.unlock(fm.io);
-                return;
-            }
-            // The newest first: what was asked for last is most likely
-            // still in view.
-            var r = fm.queue.pop().?;
-            fm.mutex.unlock(fm.io);
-
-            const f = geom.msdf.generate(fm.gpa, r.outline, r.opts) catch null;
-            r.arena.deinit();
-
-            fm.mutex.lockUncancelable(fm.io);
-            fm.done.append(fm.gpa, .{ .key = r.key, .generation = r.generation, .field = f }) catch {
-                if (f) |ff| ff.deinit(fm.gpa);
-            };
-            fm.mutex.unlock(fm.io);
-            fm.wake();
-        }
+    pub fn deinit(w: *Making) void {
+        w.arena.deinit();
     }
 
-    /// Stops the threads (each finishes the field it is making) and frees
-    /// what is queued or done.
-    fn deinit(fm: *FieldMaker) void {
-        fm.mutex.lockUncancelable(fm.io);
-        fm.stop = true;
-        fm.cond.broadcast(fm.io);
-        fm.mutex.unlock(fm.io);
-        for (&fm.threads) |*t| if (t.*) |th| {
-            th.join();
-            t.* = null;
-        };
-        for (fm.queue.items) |*r| r.arena.deinit();
-        fm.queue.deinit(fm.gpa);
-        for (fm.done.items) |d| if (d.field) |f| f.deinit(fm.gpa);
-        fm.done.deinit(fm.gpa);
+    pub fn drop(r: *Result) void {
+        if (r.field) |f| f.deinit(r.gpa);
     }
 };
+
+const Maker = jobs.Lane(Making);
 
 pub const Atlas = struct {
     gpa: Allocator,
     /// Made off the drawing thread when set (see `startMaker`); else made
     /// where asked for.
-    maker: ?*FieldMaker = null,
+    maker: ?*Maker = null,
     /// Fields asked of the maker and not yet back.
     pending: std.AutoHashMapUnmanaged(FieldKey, void) = .empty,
-    /// Bumped when the fields are forgotten: fields made for an older
-    /// generation (of faces since freed) are dropped when they come back.
-    generation: u32 = 0,
     fields: std.AutoHashMapUnmanaged(FieldKey, Kept) = .empty,
     /// The fields' sizes together, bytes.
     field_bytes: usize = 0,
@@ -302,13 +249,12 @@ pub const Atlas = struct {
         return .{ .gpa = gpa };
     }
 
-    /// Makes fields off the drawing thread from now on; `wake` is called
-    /// when some are ready.
-    pub fn startMaker(at: *Atlas, io: std.Io, wake: *const fn () void) void {
+    /// Makes fields off the drawing thread from now on, on `host`.
+    pub fn startMaker(at: *Atlas, host: *jobs.Host) void {
         if (at.maker != null) return;
-        const fm = at.gpa.create(FieldMaker) catch return;
-        fm.* = .{ .gpa = at.gpa, .io = io, .wake = wake };
-        at.maker = fm;
+        const l = at.gpa.create(Maker) catch return;
+        l.* = .init(host);
+        at.maker = l;
     }
 
     /// Starts a frame: what is drawn from now on counts as used in it.
@@ -323,19 +269,14 @@ pub const Atlas = struct {
 
     /// Takes in the fields made since the last frame; true if any came.
     fn collect(at: *Atlas) bool {
-        const fm = at.maker orelse return false;
-        fm.mutex.lockUncancelable(fm.io);
-        defer fm.mutex.unlock(fm.io);
-        const any = fm.done.items.len > 0;
-        for (fm.done.items) |d| {
-            if (d.generation != at.generation) {
-                if (d.field) |f| f.deinit(at.gpa);
-                continue;
-            }
-            _ = at.pending.remove(d.key);
-            at.keep(d.key, d.field);
+        const l = at.maker orelse return false;
+        var any = false;
+        while (l.take()) |d| {
+            const r = d.result catch continue;
+            any = true;
+            _ = at.pending.remove(r.key);
+            at.keep(r.key, r.field);
         }
-        fm.done.clearRetainingCapacity();
         if (any) at.trimFields();
         return any;
     }
@@ -394,9 +335,9 @@ pub const Atlas = struct {
 
     /// Frees the atlas's memory; its textures go with the window.
     pub fn deinit(at: *Atlas) void {
-        if (at.maker) |fm| {
-            fm.deinit();
-            at.gpa.destroy(fm);
+        if (at.maker) |l| {
+            l.deinit();
+            at.gpa.destroy(l);
             at.maker = null;
         }
         for (at.pages.items) |*p| p.texture = null;
@@ -422,8 +363,9 @@ pub const Atlas = struct {
             while (it.next()) |k| if (k.field) |ff| ff.deinit(at.gpa);
             at.fields.clearRetainingCapacity();
             at.field_bytes = 0;
+            // (Those being made are of faces since freed.)
+            if (at.maker) |l| l.cancel();
             at.pending.clearRetainingCapacity();
-            at.generation +%= 1;
         }
     }
 
@@ -437,7 +379,7 @@ pub const Atlas = struct {
         const cap = (try face.capHeight()) orelse @as(f64, @floatFromInt(face.upem)) * 0.7;
         const k: f64 = @floatFromInt(@as(u32, 1) << level);
         const opts: geom.msdf.Options = .{ .scale = field_texels * k / cap, .range = field_range * k };
-        const fm = at.maker orelse {
+        const maker = at.maker orelse {
             const f: ?geom.msdf.Field = if (o.wires.len == 0) null else try geom.msdf.generate(at.gpa, o, opts);
             at.keep(key, f);
             at.trimFields();
@@ -449,13 +391,15 @@ pub const Atlas = struct {
         }
         if (!at.pending.contains(key)) {
             // The maker's own copy of the outline.
+            try at.pending.ensureUnusedCapacity(at.gpa, 1);
             var arena: std.heap.ArenaAllocator = .init(at.gpa);
             const copy = copyOutline(arena.allocator(), o) catch {
                 arena.deinit();
                 return error.OutOfMemory;
             };
-            try at.pending.put(at.gpa, key, {});
-            fm.submit(.{ .key = key, .generation = at.generation, .arena = arena, .outline = copy, .opts = opts });
+            // (The arena is the lane's, whether or not it can be posted.)
+            _ = maker.post(.{ .key = key, .arena = arena, .outline = copy, .opts = opts }) catch return error.OutOfMemory;
+            at.pending.putAssumeCapacity(key, {});
         }
         // Meanwhile, the finest coarser field made.
         var lv = level;

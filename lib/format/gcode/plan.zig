@@ -47,9 +47,10 @@ pub fn defaultAccel(d: Dialect) f64 {
 }
 
 /// Each move's end, in seconds from the start (cumulative).
-pub fn times(a: Allocator, p: gcode.Program) Allocator.Error![]f64 {
+pub fn times(a: Allocator, p: gcode.Program, stop: ?gcode.Stop) (Allocator.Error || error{Canceled})![]f64 {
     const n = p.count();
     const out = try a.alloc(f64, n);
+    errdefer a.free(out);
     if (n == 0) return out;
     const len = try a.alloc(f64, n);
     defer a.free(len);
@@ -59,6 +60,7 @@ pub fn times(a: Allocator, p: gcode.Program) Allocator.Error![]f64 {
     const v2 = try a.alloc(f64, n + 1);
     defer a.free(v2);
     for (0..n) |i| {
+        try gcode.Stop.check(stop, i);
         var d: [3]f64 = undefined;
         var l2: f64 = 0;
         for (0..3) |c| {
@@ -72,6 +74,7 @@ pub fn times(a: Allocator, p: gcode.Program) Allocator.Error![]f64 {
     v2[0] = 0;
     v2[n] = 0;
     for (1..n) |i| {
+        try gcode.Stop.check(stop, i);
         if (len[i - 1] == 0 or len[i] == 0) {
             v2[i] = 0;
             continue;
@@ -94,15 +97,18 @@ pub fn times(a: Allocator, p: gcode.Program) Allocator.Error![]f64 {
     var i: usize = n;
     while (i > 0) {
         i -= 1;
+        try gcode.Stop.check(stop, i);
         if (len[i] == 0) continue;
         v2[i] = @min(v2[i], v2[i + 1] + 2 * @as(f64, p.accel[i]) * len[i]);
     }
     for (0..n) |k| {
+        try gcode.Stop.check(stop, k);
         if (len[k] == 0) continue;
         v2[k + 1] = @min(v2[k + 1], v2[k] + 2 * @as(f64, p.accel[k]) * len[k]);
     }
     var t: f64 = 0;
     for (0..n) |k| {
+        try gcode.Stop.check(stop, k);
         t += switch (p.kind[k]) {
             .dwell => @max(0, p.amount[k]),
             .retract => if (len[k] == 0) @abs(p.amount[k]) / @max(cruise(p, k), 1) else 0,
@@ -153,17 +159,17 @@ test "a straight line long enough to cruise takes its distance over feed, plus r
     defer arena.deinit();
     var d: gcode.Diag = .{};
     const p = try gcode.read(arena.allocator(), "M204 S1000\nG1 X100 F6000\n", .{}, &d);
-    const t = try times(arena.allocator(), p);
+    const t = try times(arena.allocator(), p, null);
     // 100 mm at 100 mm/s, 1000 mm/s²: 0.1 s up and down (5 mm each),
     // 90 mm cruising: 0.9 s; 1.1 s in all.
     try std.testing.expectApproxEqAbs(@as(f64, 1.1), t[0], 1e-9);
     // A square: corners slow it, so it takes longer than its sides alone.
     const sq = try gcode.read(arena.allocator(), "M204 S1000\nG1 X100 F6000\nG1 Y100\nG1 X0\nG1 Y0\n", .{}, &d);
-    const ts = try times(arena.allocator(), sq);
+    const ts = try times(arena.allocator(), sq, null);
     try std.testing.expect(ts[3] > 4.0 and ts[3] < 4 * 1.1 + 1e-9);
     // Klipper's corners at 5 mm/s.
     const k = try gcode.read(arena.allocator(), ";FLAVOR:Klipper\nSET_VELOCITY_LIMIT ACCEL=1000\nG1 X100 F6000\nG1 Y100\n", .{}, &d);
-    const tk = try times(arena.allocator(), k);
+    const tk = try times(arena.allocator(), k, null);
     try std.testing.expect(tk[1] > 2.0);
     const w = at(ts, ts[0] + (ts[1] - ts[0]) / 2);
     try std.testing.expectEqual(@as(usize, 1), w.move);

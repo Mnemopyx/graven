@@ -1172,7 +1172,7 @@ pub fn manufactureView(v: u8) void {
         var cb3: [200]u8 = undefined;
         if (got) |ms| {
             cap3.addText(std.fmt.bufPrint(&cb3, "{s}, 3D (OCCT, {d} mm): {d} triangles, {d:.0} ms{s}. Drag turns, Shift-drag moves, wheel zooms.", .{ plan.name, plan.tolerance, ms.tris.len, slot.?.ms, if (ms.skipped > 0) "; faces too thin for it left out" else "" }) catch "", .{ .color_text = .{ .color = canvas_colours.now.name } });
-        } else if (mesh_jobs.meshBuilding(src) or mesh_jobs.mesh_job != null) {
+        } else if (mesh_jobs.anyBuilding()) {
             cap3.addText(std.fmt.bufPrint(&cb3, "{s}: building it through OCCT…", .{plan.name}) catch "", .{ .color_text = .{ .color = canvas_colours.now.name } });
         } else cap3.addText(std.fmt.bufPrint(&cb3, "{s}: no 3D view: {s}.", .{ plan.name, (if (slot) |sl| sl.failed else null) orelse "the panels are still being laid out" }) catch "", .{ .color_text = .{ .color = canvas_colours.now.problem } });
         cap3.deinit();

@@ -30,6 +30,8 @@ const gcode = layout.gcode;
 const geom = layout.geom;
 const ObjectId = layout.model.ObjectId;
 const refId = layout.model.refId;
+const jobs = @import("graven_jobs");
+const off_thread = @import("off_thread.zig");
 
 // Derived: read and timed off the drawing thread ---------------------------
 
@@ -58,44 +60,90 @@ pub const Read = struct {
     }
 };
 
-const Entry = struct {
-    id: ObjectId,
-    key: u64,
-    arena: std.heap.ArenaAllocator,
+/// A program read and timed, a job on a lane (`lib/jobs`).
+const Reading = struct {
+    /// Its own copy of the file.
     data: []const u8,
     dialect: gcode.Dialect,
-    done: std.atomic.Value(bool) = .init(false),
-    thread: ?std.Thread = null,
-    read: Read = .{},
+    gpa: std.mem.Allocator,
 
-    fn run(e: *Entry) void {
-        const t0 = platform.monotonicNs();
-        const a = e.arena.allocator();
+    pub const name = "machine program";
+    pub const order: jobs.Order = .all;
+    pub const Result = struct { arena: std.heap.ArenaAllocator, read: Read };
+
+    pub fn run(w: *Reading, t: *jobs.Task) !Result {
+        const from = platform.monotonicNs();
+        var arena: std.heap.ArenaAllocator = .init(w.gpa);
+        errdefer arena.deinit();
+        const a = arena.allocator();
+        try t.at("reading G-code");
         var diag: gcode.Diag = .{};
         var mb: [256]u8 = undefined;
-        e.read = readNow(a, e.data, e.dialect, &diag) catch |err| blk: {
-            break :blk .{ .message = a.dupe(u8, if (err == error.OutOfMemory) "Out of memory reading it." else diag.message(&mb)) catch "" };
+        var r: Read = w.readNow(a, t, &diag) catch |err| switch (err) {
+            error.Canceled => |e| return e,
+            error.OutOfMemory => .{ .message = "Out of memory reading it." },
+            error.Unsupported => .{ .message = a.dupe(u8, diag.message(&mb)) catch "" },
         };
-        e.read.ms = @as(f64, @floatFromInt(platform.monotonicNs() - t0)) / 1e6;
-        e.done.store(true, .release);
-        app.wakeGui();
+        r.ms = @as(f64, @floatFromInt(platform.monotonicNs() - from)) / 1e6;
+        return .{ .arena = arena, .read = r };
+    }
+
+    fn readNow(w: *Reading, a: std.mem.Allocator, t: *jobs.Task, diag: *gcode.Diag) gcode.Error!Read {
+        const stop: gcode.Stop = .{ .ctx = t, .asked = jobs.Task.hook };
+        const text = try a.dupe(u8, try gcode.source(a, w.data, diag));
+        const p = try gcode.read(a, text, .{ .dialect = w.dialect, .stop = stop }, diag);
+        const ends = try gcode.plan.times(a, p, stop);
+        var starts: std.ArrayList(u32) = .empty;
+        try starts.append(a, 0);
+        for (text, 0..) |c, k| if (c == '\n' and k + 1 < text.len) try starts.append(a, @intCast(k + 1));
+        return .{ .program = p, .ends = ends, .text = text, .line_starts = starts.items };
+    }
+
+    pub fn deinit(w: *Reading) void {
+        w.gpa.free(w.data);
+    }
+
+    pub fn drop(r: *Result) void {
+        r.arena.deinit();
     }
 };
 
-fn readNow(a: std.mem.Allocator, data: []const u8, dialect: gcode.Dialect, diag: *gcode.Diag) !Read {
-    const text = try gcode.source(a, data, diag);
-    const p = try gcode.read(a, text, .{ .dialect = dialect }, diag);
-    const ends = try gcode.plan.times(a, p);
-    var starts: std.ArrayList(u32) = .empty;
-    try starts.append(a, 0);
-    for (text, 0..) |c, k| if (c == '\n' and k + 1 < text.len) try starts.append(a, @intCast(k + 1));
-    return .{ .program = p, .ends = ends, .text = text, .line_starts = starts.items };
-}
+const Lane = jobs.Lane(Reading);
+var lane: ?Lane = null;
 
+/// A program of the document's: being read, or read.
+const Entry = struct {
+    id: ObjectId,
+    key: u64,
+    ticket: Lane.Ticket,
+    got: ?Reading.Result = null,
+};
+
+/// (Each stays where it is: what is read is handed out by its address.)
 var entries: std.ArrayList(*Entry) = .empty;
 
 fn keyOf(mp: layout.model.MachineProgram) u64 {
-    return std.hash.Wyhash.hash(@intFromEnum(mp.dialect), mp.data);
+    return std.hash.Wyhash.hash(@backingInt(mp.dialect), mp.data);
+}
+
+/// What has been read since, to its program; a program no longer waited for
+/// is let go.
+fn collect() void {
+    const l = if (lane) |*l| l else return;
+    while (l.take()) |d| {
+        var r = d.result catch continue;
+        for (entries.items) |e| {
+            if (e.ticket != d.ticket) continue;
+            e.got = r;
+            break;
+        } else Reading.drop(&r);
+    }
+}
+
+fn forget(k: usize) void {
+    const e = entries.swapRemove(k);
+    if (e.got) |*r| Reading.drop(r);
+    doc.state.gpa.destroy(e);
 }
 
 /// Program `i`'s moves and times once read (reading starts the first
@@ -106,29 +154,28 @@ pub fn derived(i: usize) ?*const Read {
     if (i >= m.machine_programs.items.len) return null;
     const mp = m.machine_programs.items[i].*;
     const key = keyOf(mp);
+    collect();
     var k: usize = 0;
     while (k < entries.items.len) {
         const e = entries.items[k];
-        if (e.id == mp.id and e.key == key) return if (e.done.load(.acquire)) &e.read else null;
-        // Superseded (another file, another dialect): let go once read.
-        if (e.id == mp.id and e.done.load(.acquire)) {
-            if (e.thread) |t| t.join();
-            e.arena.deinit();
-            std.heap.page_allocator.destroy(e);
-            _ = entries.swapRemove(k);
-            continue;
-        }
-        k += 1;
+        if (e.id == mp.id and e.key == key) return if (e.got) |*r| &r.read else null;
+        // Superseded (another file, another dialect).
+        if (e.id == mp.id) forget(k) else k += 1;
     }
-    const e = std.heap.page_allocator.create(Entry) catch return null;
-    e.* = .{ .id = mp.id, .key = key, .arena = .init(std.heap.page_allocator), .data = &.{}, .dialect = mp.dialect };
-    e.data = e.arena.allocator().dupe(u8, mp.data) catch return null;
-    entries.append(std.heap.page_allocator, e) catch return null;
-    e.thread = std.Thread.spawn(.{}, Entry.run, .{e}) catch {
-        Entry.run(e);
-        return &e.read;
-    };
+    startReading(mp, key) catch |err| std.log.warn("machine program not read: {s}", .{@errorName(err)});
     return null;
+}
+
+fn startReading(mp: layout.model.MachineProgram, key: u64) !void {
+    const gpa = doc.state.gpa;
+    if (lane == null) lane = .init(off_thread.host());
+    try entries.ensureUnusedCapacity(gpa, 1);
+    const e = try gpa.create(Entry);
+    errdefer gpa.destroy(e);
+    const data = try gpa.dupe(u8, mp.data);
+    // (The work is the lane's, whether or not it can be posted.)
+    e.* = .{ .id = mp.id, .key = key, .ticket = try lane.?.post(.{ .data = data, .dialect = mp.dialect, .gpa = gpa }) };
+    entries.appendAssumeCapacity(e);
 }
 
 /// Whether program `i` is being read now.
@@ -136,8 +183,18 @@ pub fn reading(i: usize) bool {
     const m = &doc.state.model;
     if (i >= m.machine_programs.items.len) return false;
     const mp = m.machine_programs.items[i].*;
-    for (entries.items) |e| if (e.id == mp.id and !e.done.load(.acquire)) return true;
+    collect();
+    for (entries.items) |e| if (e.id == mp.id and e.got == null) return true;
     return false;
+}
+
+/// At the end, before the host it works on.
+pub fn deinit() void {
+    if (lane) |*l| l.deinit();
+    lane = null;
+    while (entries.items.len > 0) forget(entries.items.len - 1);
+    entries.deinit(doc.state.gpa);
+    entries = .empty;
 }
 
 // Import ----------------------------------------------------------------------
@@ -636,20 +693,20 @@ pub fn properties(i: usize) void {
     app.propText("File", "{s}", .{mp.path}, 2);
     {
         const names = [_][]const u8{ gcode.Dialect.marlin.label(), gcode.Dialect.klipper.label(), gcode.Dialect.grbl.label() };
-        if (app.choiceRow("Dialect", &names, @intFromEnum(mp.dialect), 3)) |k| {
-            next.dialect = @enumFromInt(k);
+        if (app.choiceRow("Dialect", &names, @backingInt(mp.dialect), 3)) |k| {
+            next.dialect = @fromBackingInt(@intCast(k));
             changed = true;
         }
     }
     if (derived(i)) |r| {
         if (r.program) |p| {
             var counts: [5]usize = @splat(0);
-            for (p.kind) |k| counts[@intFromEnum(k)] += 1;
+            for (p.kind) |k| counts[@backingInt(k)] += 1;
             app.propText("Read as", "{s}{s}{s}", .{ p.dialect.label(), if (p.producer.len > 0) ", from " else "", p.producer[0..@min(p.producer.len, 40)] }, 4);
             if (p.dialect.additive())
-                app.propText("Moves", "{d}: {d} extruding, {d} travels, {d} retracts", .{ p.count(), counts[@intFromEnum(gcode.Kind.extrude)], counts[@intFromEnum(gcode.Kind.travel)], counts[@intFromEnum(gcode.Kind.retract)] }, 5)
+                app.propText("Moves", "{d}: {d} extruding, {d} travels, {d} retracts", .{ p.count(), counts[@backingInt(gcode.Kind.extrude)], counts[@backingInt(gcode.Kind.travel)], counts[@backingInt(gcode.Kind.retract)] }, 5)
             else
-                app.propText("Moves", "{d}: {d} burning, {d} travels", .{ p.count(), counts[@intFromEnum(gcode.Kind.burn)], counts[@intFromEnum(gcode.Kind.travel)] }, 5);
+                app.propText("Moves", "{d}: {d} burning, {d} travels", .{ p.count(), counts[@backingInt(gcode.Kind.burn)], counts[@backingInt(gcode.Kind.travel)] }, 5);
             if (p.layers.len > 0) app.propText("Layers", "{d}, up to {d:.2} mm", .{ p.layers.len, p.layers[p.layers.len - 1] }, 6);
             var cb: [16]u8 = undefined;
             app.propText("Time, Graven's plan", "{s}", .{clock(&cb, r.total())}, 7);

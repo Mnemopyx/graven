@@ -181,3 +181,82 @@ test "a drain: longer than a frame between checks is told by name, once" {
     t.stop.store(true, .monotonic);
     try testing.expectError(error.Canceled, t.check());
 }
+
+test "newest first: each is done, the last posted before those waiting" {
+    var host: jobs.Host = .{ .gpa = testing.allocator, .io = io, .wake = noWake };
+    defer host.deinit();
+    var gate: Gate = .{};
+    var live: std.atomic.Value(i32) = .init(0);
+    const J = Job(.newest_first);
+    var lane: jobs.Lane(J) = .init(&host);
+    _ = try lane.post(.make(1, &gate, &live));
+    gate.arrived.waitUncancelable(io);
+    for (2..5) |n| _ = try lane.post(.make(@intCast(n), &gate, &live));
+    for ([_]u32{ 1, 4, 3, 2 }) |want| {
+        gate.open.post(io);
+        const d = waitTake(&lane);
+        var r = try d.result;
+        try testing.expectEqual(want, r.n);
+        J.drop(&r);
+    }
+    lane.deinit();
+    try testing.expectEqual(0, live.load(.monotonic));
+}
+
+/// Looks now and then, until told to stop.
+const Watcher = struct {
+    started: *std.Io.Semaphore,
+    pub const name = "watcher";
+    pub const Result = void;
+    pub fn run(w: *Watcher, t: *jobs.Task) !void {
+        w.started.post(io);
+        while (true) try t.pause(60 * std.time.ns_per_s);
+    }
+    pub fn deinit(_: *Watcher) void {}
+    pub fn drop(_: *void) void {}
+};
+
+test "a pause ends at once when the job is told to stop, and is no drain" {
+    var host: jobs.Host = .{ .gpa = testing.allocator, .io = io, .wake = noWake, .limit_ns = 50 * std.time.ns_per_ms };
+    defer host.deinit();
+    var started: std.Io.Semaphore = .{};
+    var lane: jobs.Lane(Watcher) = .init(&host);
+    _ = try lane.post(.{ .started = &started });
+    started.waitUncancelable(io);
+    const from = host.now(io);
+    try io.sleep(.fromMilliseconds(120), .awake);
+    lane.deinit();
+    try testing.expect(host.now(io) - from < 30 * std.time.ns_per_s);
+    try testing.expect(host.news() == null);
+}
+
+/// Two that meet: each waits for the other, so they are done only side by
+/// side.
+const Pair = struct {
+    here: *std.Io.Semaphore,
+    there: *std.Io.Semaphore,
+    pub const name = "pair";
+    pub const order: jobs.Order = .all;
+    pub const threads = 2;
+    pub const Result = void;
+    pub fn run(w: *Pair, _: *jobs.Task) !void {
+        w.here.post(io);
+        w.there.waitUncancelable(io);
+    }
+    pub fn deinit(_: *Pair) void {}
+    pub fn drop(_: *void) void {}
+};
+
+test "a lane with threads does as many at a time" {
+    if ((std.Thread.getCpuCount() catch 1) < 3) return error.SkipZigTest;
+    var host: jobs.Host = .{ .gpa = testing.allocator, .io = io, .wake = noWake };
+    defer host.deinit();
+    var a: std.Io.Semaphore = .{};
+    var b: std.Io.Semaphore = .{};
+    var lane: jobs.Lane(Pair) = .init(&host);
+    _ = try lane.post(.{ .here = &a, .there = &b });
+    _ = try lane.post(.{ .here = &b, .there = &a });
+    for (0..2) |_| try waitTake(&lane).result;
+    try testing.expect(!lane.busy());
+    lane.deinit();
+}

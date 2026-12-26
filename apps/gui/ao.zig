@@ -6,6 +6,7 @@
 //! by it; it does not change as the view turns.
 
 const std = @import("std");
+const jobs = @import("graven_jobs");
 
 const V = [3]f32;
 
@@ -36,10 +37,12 @@ const Node = struct {
 const Tree = struct {
     nodes: std.ArrayList(Node) = .empty,
     order: []u32,
+    task: ?*jobs.Task,
     pos: []const V,
     tris: []const [3]u32,
 
-    pub fn build(t: *Tree, a: std.mem.Allocator, cent: []const V, from: u32, to: u32) !u32 {
+    pub fn build(t: *Tree, a: std.mem.Allocator, cent: []const V, from: u32, to: u32) (std.mem.Allocator.Error || error{Canceled})!u32 {
+        if (to - from > 1000) if (t.task) |x| try x.check();
         var lo: V = @splat(std.math.inf(f32));
         var hi: V = @splat(-std.math.inf(f32));
         for (t.order[from..to]) |ti| for (t.tris[ti]) |vi| for (0..3) |k| {
@@ -124,9 +127,11 @@ const Tree = struct {
 
 /// Each vertex's openness (1 open, 0 shut in) of mesh `pos`/`tris` with
 /// normals `nrm`, from `rays` rays each reaching `radius` mm; triangles
-/// flagged in `skip` neither receive nor occlude (their vertices 1).
-pub fn compute(a: std.mem.Allocator, pos: []const V, tris: []const [3]u32, nrm: []const V, skip: []const bool, radius: f32) ![]f32 {
+/// flagged in `skip` neither receive nor occlude (their vertices 1). A
+/// part of job `task`, if it is of one.
+pub fn compute(task: ?*jobs.Task, a: std.mem.Allocator, pos: []const V, tris: []const [3]u32, nrm: []const V, skip: []const bool, radius: f32) ![]f32 {
     const out = try a.alloc(f32, pos.len);
+    errdefer a.free(out);
     @memset(out, 1);
     var keep: std.ArrayList(u32) = .empty;
     defer keep.deinit(a);
@@ -137,7 +142,7 @@ pub fn compute(a: std.mem.Allocator, pos: []const V, tris: []const [3]u32, nrm: 
     for (tris, cent) |t, *c| {
         for (0..3) |k| c[k] = (pos[t[0]][k] + pos[t[1]][k] + pos[t[2]][k]) / 3;
     }
-    var tree: Tree = .{ .order = keep.items, .pos = pos, .tris = tris };
+    var tree: Tree = .{ .task = task, .order = keep.items, .pos = pos, .tris = tris };
     defer tree.nodes.deinit(a);
     _ = try tree.build(a, cent, 0, @intCast(keep.items.len));
     // The vertices that are some kept triangle's.
@@ -157,6 +162,7 @@ pub fn compute(a: std.mem.Allocator, pos: []const V, tris: []const [3]u32, nrm: 
     const rays = 24;
     const golden: f32 = std.math.pi * (3 - @sqrt(5.0));
     for (pos, nrm, used, 0..) |p, n, u, vi| {
+        if (vi & 0xff == 0) if (task) |x| try x.check();
         if (!u) continue;
         // A frame about the normal, turned by the vertex's index so the
         // pattern does not repeat from vertex to vertex.
@@ -189,7 +195,7 @@ test "a vertex in an inside corner is less open than one on a plain" {
     const tris = [_][3]u32{ .{ 0, 1, 2 }, .{ 0, 2, 3 }, .{ 3, 2, 5 }, .{ 3, 5, 4 } };
     const nrm = [_]V{ .{ 0, 0, 1 }, .{ 0, 0, 1 }, .{ 0, 0, 1 }, .{ 0, 0, 1 }, .{ 0, -1, 0 }, .{ 0, -1, 0 } };
     const skip = [_]bool{ false, false, false, false };
-    const ao = try compute(std.testing.allocator, &pos, &tris, &nrm, &skip, 5);
+    const ao = try compute(null, std.testing.allocator, &pos, &tris, &nrm, &skip, 5);
     defer std.testing.allocator.free(ao);
     try std.testing.expect(ao[0] > 0.95);
     try std.testing.expect(ao[3] < 0.8);

@@ -6,6 +6,8 @@ const display = @import("../display.zig");
 const gpu = @import("../gpu.zig");
 const docviews = @import("../views.zig");
 const ao3d = @import("../ao.zig");
+const jobs = @import("graven_jobs");
+const off_thread = @import("../off_thread.zig");
 const occt3d = @import("graven_occt3d");
 const app = @import("../main.zig");
 const mesh_jobs = @import("mesh_jobs.zig");
@@ -107,85 +109,112 @@ pub fn vertexNormals(view: usize, ms: occt3d.Mesh) ?[]const [3]f32 {
     return out;
 }
 
-/// Ambient occlusion of the meshes shown (`ao3d`), each worked out once on
-/// a thread of its own from a copy of the mesh, keyed by the mesh's
-/// memory; the views use it once it is there.
-const AoJob = struct {
-    win: ?*dvui.Window = null,
-    key: [3]usize,
+/// Ambient occlusion of a mesh shown (`ao3d`), worked out once from a copy
+/// of it, a job on a lane (`lib/jobs`).
+const AoWork = struct {
     pos: [][3]f32,
     tris: [][3]u32,
     nrm: [][3]f32,
     skip: []bool,
-    result: ?[]f32 = null,
-    done: std.atomic.Value(bool) = .init(false),
-    thread: ?std.Thread = null,
 
-    fn run(j: *AoJob) void {
-        j.result = ao3d.compute(std.heap.c_allocator, j.pos, j.tris, j.nrm, j.skip, ao_radius) catch null;
-        if (j.result) |r| {
+    pub const name = "3D shading";
+    pub const order: jobs.Order = .all;
+    pub const Result = []f32;
+
+    /// (Meshes are large: not the debugging allocator's.)
+    const gpa = std.heap.c_allocator;
+
+    pub fn run(w: *AoWork, t: *jobs.Task) ![]f32 {
+        try t.at("ambient occlusion");
+        const r = try ao3d.compute(t, gpa, w.pos, w.tris, w.nrm, w.skip, ao_radius);
+        if (platform.env("GRAVEN_FRAME_LOG") != null) {
             var lo: f32 = 1;
             var sum: f32 = 0;
             for (r) |x| {
                 lo = @min(lo, x);
                 sum += x;
             }
-            if (platform.env("GRAVEN_FRAME_LOG") != null) std.log.info("ao: {d} vertices, least {d:.2}, mean {d:.2}", .{ r.len, lo, sum / @as(f32, @floatFromInt(r.len)) });
+            std.log.info("ao: {d} vertices, least {d:.2}, mean {d:.2}", .{ r.len, lo, sum / @as(f32, @floatFromInt(r.len)) });
         }
-        j.done.store(true, .release);
-        // From the worker: the window named (dvui wants it off its thread).
-        dvui.refresh(j.win, @src(), null);
+        return r;
+    }
+
+    pub fn deinit(w: *AoWork) void {
+        gpa.free(w.pos);
+        gpa.free(w.tris);
+        gpa.free(w.nrm);
+        gpa.free(w.skip);
+    }
+
+    pub fn drop(r: *[]f32) void {
+        gpa.free(r.*);
     }
 };
 
 /// How far round a point occlusion is looked for, mm.
 const ao_radius: f32 = 4;
 
-var ao_jobs: [4]?*AoJob = @splat(null);
+const AoLane = jobs.Lane(AoWork);
+var ao_lane: ?AoLane = null;
 
+/// The last few meshes' occlusion, by the mesh's memory.
+const AoSlot = struct {
+    key: [3]usize,
+    ticket: AoLane.Ticket,
+    state: union(enum) { under_way, failed, done: []f32 } = .under_way,
+};
+var ao_slots: [4]?AoSlot = @splat(null);
 var ao_next: usize = 0;
 
 /// Mesh `ms`'s openness per vertex, once worked out (null until then;
 /// asking starts it). `nrm`: its vertex normals.
 pub fn meshAo(ms: occt3d.Mesh, nrm: []const [3]f32) ?[]const f32 {
+    if (ao_lane) |*l| while (l.take()) |d| for (&ao_slots) |*s| if (s.*) |*x| if (x.ticket == d.ticket) {
+        x.state = if (d.result) |r| .{ .done = r } else |_| .failed;
+    };
     const key: [3]usize = .{ @intFromPtr(ms.pos.ptr), ms.pos.len, ms.tris.len };
-    for (ao_jobs) |jo| if (jo) |j| if (std.mem.eql(usize, &j.key, &key)) {
-        if (!j.done.load(.acquire)) return null;
-        return j.result;
+    for (ao_slots) |s| if (s) |x| if (std.mem.eql(usize, &x.key, &key)) return switch (x.state) {
+        .done => |r| r,
+        else => null,
     };
     if (ms.tris.len == 0 or nrm.len != ms.pos.len) return null;
     // A slot: the oldest finished one given up.
-    const slot = &ao_jobs[ao_next % ao_jobs.len];
+    const slot = &ao_slots[ao_next % ao_slots.len];
     if (slot.*) |old| {
-        if (!old.done.load(.acquire)) return null;
-        if (old.thread) |t| t.join();
-        const ca = std.heap.c_allocator;
-        if (old.result) |r| ca.free(r);
-        ca.free(old.pos);
-        ca.free(old.tris);
-        ca.free(old.nrm);
-        ca.free(old.skip);
-        ca.destroy(old);
+        switch (old.state) {
+            .under_way => return null,
+            .failed => {},
+            .done => |r| AoWork.gpa.free(r),
+        }
         slot.* = null;
     }
     ao_next += 1;
-    const ca = std.heap.c_allocator;
-    const j = ca.create(AoJob) catch return null;
-    j.* = .{
-        .key = key,
-        .pos = ca.dupe([3]f32, ms.pos) catch return null,
-        .tris = ca.dupe([3]u32, ms.tris) catch return null,
-        .nrm = ca.dupe([3]f32, nrm) catch return null,
-        .skip = ca.alloc(bool, ms.tris.len) catch return null,
-        .win = dvui.currentWindow(),
+    var work: AoWork = .{ .pos = &.{}, .tris = &.{}, .nrm = &.{}, .skip = &.{} };
+    fillAo(&work, ms, nrm) catch {
+        work.deinit();
+        return null;
     };
-    for (j.skip, ms.colour) |*sk, col| sk.* = mesh_jobs.isPlane(col);
-    slot.* = j;
-    j.thread = std.Thread.spawn(.{}, AoJob.run, .{j}) catch blk: {
-        j.run();
-        break :blk null;
-    };
-    return if (j.done.load(.acquire)) j.result else null;
+    if (ao_lane == null) ao_lane = .init(off_thread.host());
+    slot.* = .{ .key = key, .ticket = ao_lane.?.post(work) catch return null };
+    return null;
+}
+
+fn fillAo(w: *AoWork, ms: occt3d.Mesh, nrm: []const [3]f32) !void {
+    w.pos = try AoWork.gpa.dupe([3]f32, ms.pos);
+    w.tris = try AoWork.gpa.dupe([3]u32, ms.tris);
+    w.nrm = try AoWork.gpa.dupe([3]f32, nrm);
+    w.skip = try AoWork.gpa.alloc(bool, ms.tris.len);
+    for (w.skip, ms.colour) |*sk, col| sk.* = mesh_jobs.isPlane(col);
+}
+
+/// At the end, before the host it works on.
+pub fn deinit() void {
+    if (ao_lane) |*l| l.deinit();
+    ao_lane = null;
+    for (&ao_slots) |*s| {
+        if (s.*) |x| if (x.state == .done) AoWork.gpa.free(x.state.done);
+        s.* = null;
+    }
 }
 
 /// How much ambient light reaches a vertex of openness `o`: never quite

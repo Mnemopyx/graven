@@ -907,10 +907,10 @@ fn init(win: *dvui.Window) !void {
     // The whole interface in DejaVu Sans (`ui_fonts`, set with the theme in
     // `applyDesktop`); fields and cells say so too.
     ghost_pane.field_family = "DejaVu Sans";
-    const settings = desktop.read(gpa, dvui.io);
+    const settings = desktop.read(gpa, dvui.io, null);
     applyDesktop(win, settings);
-    desktop.watch(dvui.io, settings, wakeGui);
     doc.state = .{ .gpa = gpa, .model = .init(gpa), .flat = .{ .arena = .init(gpa) }, .fitted = .init(gpa) };
+    desktop.watch(off_thread.host(), settings);
     doc.hist = .init(gpa);
     doc.doc_generation = doc.nextGeneration();
     initWriter();
@@ -937,7 +937,7 @@ fn init(win: *dvui.Window) !void {
     }
     applyDesktop(win, desk);
     // This version's news for the start screen: the cache at once, a
-    // fetch (at most daily) on a thread of its own.
+    // fetch (at most daily) in the background.
     startMotd();
 }
 
@@ -954,7 +954,7 @@ fn startMotd() void {
         chain[n] = c.tag;
         n += 1;
     };
-    motd.start(doc.state.gpa, dvui.io, layout.version, ui_lang.tag, chain[0..n]);
+    motd.start(off_thread.host(), layout.version, ui_lang.tag, chain[0..n]);
 }
 
 /// Asking for a new canvas's units, before anything is drawn.
@@ -2073,10 +2073,16 @@ fn deinit(_: *dvui.Window) void {
     manufacture_view.deinitJobs();
     // (What is being saved is finished.)
     saver.deinit();
+    mesh_jobs.deinit();
+    shade3d.deinit();
+    programs.deinit();
+    motd.deinit();
+    desktop.deinit();
+    if (doc.atlas) |*a| a.deinit();
+    doc.atlas = null;
     off_thread.deinit();
     doc.part_open = false;
     dropProject();
-    motd.deinit();
     if (ui_lang_ready) {
         i18n.current = null;
         ui_lang.deinit();
@@ -2117,15 +2123,12 @@ fn deinit(_: *dvui.Window) void {
     clearChecks();
     manufacture_view.clearPlanChecks();
     doc.op_hidden.clearAndFree(doc.state.gpa);
-    mesh_jobs.clearMeshes();
     camera3d.cams = @splat(.{});
     tags_given.deinit(doc.state.gpa);
     tags_given = .empty;
     if (doc.state.labels) |*l| l.deinit();
     if (doc.state.face) |f| f.deinit();
     doc.state.flat.arena.deinit();
-    if (doc.atlas) |*a| a.deinit();
-    doc.atlas = null;
     if (doc.resolved) |*r| r.deinit();
     doc.resolved = null;
     doc.state.expanded.deinit(doc.state.gpa);
@@ -2336,7 +2339,7 @@ pub fn glyphAtlas() *glyphs.Atlas {
         doc.atlas = .init(doc.state.gpa);
         // GRAVEN_FIELDS_INLINE set: fields made on the drawing thread (to
         // compare).
-        if (platform.env("GRAVEN_FIELDS_INLINE") == null) doc.atlas.?.startMaker(dvui.io, wakeGui);
+        if (platform.env("GRAVEN_FIELDS_INLINE") == null) doc.atlas.?.startMaker(off_thread.host());
     }
     return &doc.atlas.?;
 }
@@ -3319,7 +3322,7 @@ fn frame() !dvui.App.Result {
     if (title_bar.titleBar()) |r| return r;
 
     // No document yet: the start screen, none of the canvas's interface.
-    if (!canvas_prompt and !doc.state.model.isEmptyPart() ) ribbon_pane.ribbon();
+    if (!canvas_prompt and !doc.state.model.isEmptyPart()) ribbon_pane.ribbon();
     if (canvas_prompt) {
         startScreen();
         startPrompts();
@@ -3945,8 +3948,8 @@ fn exportMesh(path_in: []const u8) void {
             const plan = m.plans.items[pk].*;
             for (plan.parts) |pt| {
                 const pi = m.panelIndex(refId(pt.panel)) orelse continue;
-                if (placedOf(.{ .panel = pi }) == null) continue;
-                const steps = mesh_jobs.planSteps(a, plan, pi) catch continue;
+                const placed = placedOf(.{ .panel = pi }) orelse continue;
+                const steps = mesh_jobs.planSteps(a, m, placed, faceTable(), plan, pi) catch continue;
                 const body = layout.fab.body(a, steps, layout.fab.madeRounds(a, m, plan, null, pi) catch &.{}) catch continue;
                 const o = panelOrigin(pi);
                 parts.append(a, .{ .name = doc.state.model.nameOf(m.panels.items[pi]), .body = body, .offset = .{ o.x, o.y } }) catch return;
@@ -5587,7 +5590,7 @@ pub fn chooseLanguage(tag: []const u8) void {
         ps.put("interface.language", .{ .string = tag }, .shared);
         if (ps.save(dvui.io)) |msg| tell(msg);
     }
-    motd.deinit();
+    motd.forget();
     startMotd();
 }
 pub var measurement: locale.Measurement = .metric;
@@ -12298,7 +12301,7 @@ pub fn fabEdit(edit: *const fn (layers: *std.ArrayList(layout.model.FabLayer), p
 pub fn addStampKind(name: []const u8, role: layout.model.GridRole, w: f64, h: f64, dy: f64) void {
     const g = contextGrid() orelse return;
     const sh = doc.state.model.gridShape(g.parent, g.index);
-    const proto_id = if (doc.state.model.prototypes.items.len == 0) (act(.addPrototype, .{"Key", layout.model.PrototypeSpec{ .tracks = &.{.{ .name = "top", .alignment = .centre }} }}) catch return) else doc.state.model.prototypes.items[0].id;
+    const proto_id = if (doc.state.model.prototypes.items.len == 0) (act(.addPrototype, .{ "Key", layout.model.PrototypeSpec{ .tracks = &.{.{ .name = "top", .alignment = .centre }} } }) catch return) else doc.state.model.prototypes.items[0].id;
     // A second stamp of a kind is numbered ("Legends2"): each has a name
     // of its own in the grid, to be told apart where it is chosen.
     var nb: [64]u8 = undefined;

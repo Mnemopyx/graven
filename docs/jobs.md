@@ -13,13 +13,14 @@ Mnemopyx, 2026-12-23:
 | Piece | What it does |
 |---|---|
 | `Lane(Work)` | a thread doing one kind of job. `post`, `take` and `cancel` are for the event thread and never wait for the work. `takeWithin(ns)` stays a part of a frame for work that is most often that short, so that it shows in the frame that asked for it |
-| `Work.order` | `.newest`: a job posted replaces one waiting, and does not stop the one running. `.all`: each is done, in order |
-| `Task` | what a job checks with: `check()` on each pass of a loop, `at("…")` to say what it is at, `hook` for a library's own stop (zparades' `Stop`: `Sketch.stop`, `solve.Problem.stop`) |
+| `Work.order` | `.newest`: a job posted replaces one waiting, and does not stop the one running. `.all`: each is done, in order. `.newest_first`: each is done, the last posted first (glyphs) |
+| `Work.threads` | how many jobs the lane does at a time; one, unless it says (glyph fields: 4) |
+| `Task` | what a job checks with: `check()` on each pass of a loop, `at("…")` to say what it is at, `hook` for a library's own stop (zparades' `Stop`: `Sketch.stop`, `solve.Problem.stop`). Waiting is no drain: `pause(ns)` waits for a time, ending at once when told to stop; `outside("…")` and `back()` go round a wait for something outside the program |
 | `Host` | what all lanes share. It times the gaps between checks; one longer than a frame (ten in a Debug build) is a `Drain`, told once by name: on standard error, and in the Log pane in developer mode |
 
 ## Rules
 
-1. Anything that may take longer than a frame is a job on a lane. Nothing else starts a thread: `lib/jobs/threads_test.zig` searches the sources (`zig build jobs-test`, and in `zig build test`). Its list of older ones only shrinks.
+1. Anything that may take longer than a frame is a job on a lane. Nothing else starts a thread: `lib/jobs/threads_test.zig` searches the sources (`zig build jobs-test`, and in `zig build test`).
 2. A job works from its own copies. It touches no global the event thread changes. A whole document is copied with `native.Copy`: `take` on the event thread, `open` in the job; `again` where several jobs start from the same one (see "Copying the document").
 3. A result nobody wants any more is dropped by the lane. `cancel` when the document or the question changes.
 4. `deinit` is the one call that waits, at the end of the program.
@@ -32,9 +33,18 @@ Mnemopyx, 2026-12-23:
 | 2. `lib/jobs`, with text reflow moved onto it as its first user (now a part of canvas layout) | built 2026-12-23 |
 | 3. Sketch previews and drags on a lane | built 2026-12-23, for every sketch tool ([tools.md](tools.md)) |
 | 4. Final sketch edits: the Making state, and the degrees-of-freedom check after an edit | the Making state built 2026-12-23, for the same; the check not started |
-| 5. 3D meshes, shading, G-code reading, glyph fields and the small ones (`known` in `threads_test.zig`) onto lanes, each checking | not started |
+| 5. 3D meshes, shading, G-code reading, glyph fields, the news and the desktop's settings onto lanes | built 2026-12-26, below |
 | 6. Canvas layout | built 2026-12-23, below |
 | 7. Undo by replay, saving, STEP export: timed first, those over a frame moved | timed 2026-12-23 ("Undo, saving and STEP export, timed"); undo made short 2026-12-24, on the event thread; a plan's files, STEP among them, on a lane 2026-12-24 (below); saving and the recovery log on a lane 2026-12-24 |
+
+## The last six (built 2026-12-26)
+
+Nothing outside `lib/jobs` starts a thread any more, and the test has no exceptions.
+
+- **3D views** (`view3d/mesh_jobs.zig`) work from the canvas's layout as shown, held as a plan's files do. Working out each part's steps and slabs, which was the event thread's, is the job's too; the event thread copies only generated objects' meshes. Another document's build is stopped, not waited for. Waiting for one no longer draws the window over and over.
+- **Shading** (`view3d/shade3d.zig`), **G-code** (`programs.zig`) and **glyph fields** (`glyphs.zig`) check as they go; glyphs whose faces changed are not wanted any more, and are stopped.
+- **The news** (`motd.zig`) and **the desktop's settings** (`desktop.zig`) wait on something outside. Quitting waits for one request, or one answer of the desktop's (2 s at most).
+- **Still to drain:** OCCT's sweeping and meshing of one part is stopped only between operations (0.6 s in a Debug build), and copying a large mesh or sorting its shading's tree goes some 0.2 s there.
 
 ## The canvas's layout
 

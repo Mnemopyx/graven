@@ -46,8 +46,8 @@ pub const Mesh = struct {
 /// `cache`: solids kept from earlier builds (`results`, whose allocator
 /// must be `gpa`): a part whose operations' inputs are unchanged is not
 /// built again, and its faces keep the triangles OCCT gave them.
-pub fn meshBody(gpa: Allocator, a: Allocator, body: layout.fab.Body, offset: [2]f64, deflection: f64, cache: ?*occt.ResultCache, into: *Mesh) Error!void {
-    var built = try fab.build(gpa, a, body, .{ .cache = cache });
+pub fn meshBody(gpa: Allocator, a: Allocator, body: layout.fab.Body, offset: [2]f64, deflection: f64, cache: ?*occt.ResultCache, stop: ?layout.place.Stop, into: *Mesh) (Error || error{Canceled})!void {
+    var built = try fab.buildUntil(gpa, a, body, .{ .cache = cache }, stop);
     // With a cache, its meshes too, by the solid's input hash.
     const meshes: ?*MeshCache = if (cache != null) &part_meshes else null;
     defer built.deinit(gpa);
@@ -63,6 +63,7 @@ pub fn meshBody(gpa: Allocator, a: Allocator, body: layout.fab.Body, offset: [2]
     var edges: std.ArrayList([2]u32) = .empty;
     try edges.appendSlice(a, into.edges);
     for (built.parts) |*p| {
+        try layout.place.Stop.check(stop);
         const m = if (meshes) |mc| try mc.meshOf(gpa, a, p, deflection) else blk: {
             const got = solid.mesh.mesh(gpa, &p.solid, deflection, 0.6) catch |e| return occtErr(e);
             defer got.deinit(gpa);
@@ -198,7 +199,7 @@ pub fn stepFaces(a: Allocator, path: []const u8, deflection: f64) Error![]const 
         const polys = try a.alloc([]const [3]f64, fi.n_polys);
         for (polys, f.polys[fi.first_poly..][0..fi.n_polys]) |*pl, p| pl.* = f.pts[p[0]..][0..p[1]];
         out.* = .{
-            .surface = @enumFromInt(@intFromEnum(fi.surface)),
+            .surface = @fromBackingInt(@intCast(@backingInt(fi.surface))),
             .area = fi.area,
             .centroid = fi.centroid,
             .normal = fi.normal,

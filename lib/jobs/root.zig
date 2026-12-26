@@ -12,11 +12,12 @@
 //!     pub fn run(w: *Work, t: *Task) !Result     // on the lane's thread
 //!     pub fn deinit(w: *Work) void               // what it works from
 //!     pub fn drop(r: *Result) void               // a result nobody took
-//!     pub const order: Order = .newest;          // or `.all`
+//!     pub const order: Order = .newest;          // or `.all`, `.newest_first`
+//!     pub const threads = 1;                     // as many jobs at a time
 //!
-//! and a `Lane` of it has a thread. The event thread posts to the lane and
+//! and a `Lane` of it has its thread (or `threads` of them). The event thread posts to the lane and
 //! takes what is done (`post`, `take`, `cancel`: none waits for the work).
-//! One job runs at a time; of `.newest` jobs the last posted replaces one
+//! A lane's jobs run one at a time, unless it has more threads; of `.newest` jobs the last posted replaces one
 //! waiting, but does not stop the one running: were it to, a slow job would
 //! never finish while the pointer moved, and nothing would be shown.
 //!
@@ -24,7 +25,10 @@
 //! pass of its loops (`t.at("…")` first says what it is at). Work that can
 //! only be left to drain is a problem (Mnemopyx, 2026-12-23), so the time
 //! between checks is measured, and one longer than a frame is a `Drain`,
-//! told to the host by name whether or not anyone declared it.
+//! told to the host by name whether or not anyone declared it. Waiting is
+//! not work: a job that waits for a time does so with `t.pause`, which ends
+//! at once when it is told to stop, and one that waits on something outside
+//! the program (a server, another program) says so with `t.outside`.
 //!
 //! `apps/gui/placing.zig` is the example to copy.
 
@@ -36,6 +40,9 @@ pub const Order = enum {
     newest,
     /// Each is done, in the order posted (changes to the document).
     all,
+    /// Each is done, the last posted first: what was asked for last is the
+    /// likeliest to be looked at still (glyphs).
+    newest_first,
 };
 
 /// Work that went longer than a frame without a check.
@@ -102,6 +109,9 @@ pub const Task = struct {
     stop: std.atomic.Value(bool) = .init(false),
     doing: std.atomic.Value([*:0]const u8) = .init(""),
     last: u64,
+    /// The lane's, to be woken from a pause by.
+    mutex: ?*std.Io.Mutex = null,
+    stopped: ?*std.Io.Condition = null,
 
     /// Whether to go on: `error.Canceled` when its result is no longer
     /// wanted. Costs a clock reading: once a pass, not once an item of a
@@ -126,6 +136,37 @@ pub const Task = struct {
         t.doing.store(doing.ptr, .monotonic);
     }
 
+    /// Waits `ns`, or until it is told to stop: for a job that looks at
+    /// something now and then. No drain.
+    pub fn pause(t: *Task, ns: u64) error{Canceled}!void {
+        try t.check();
+        const io = t.host.io;
+        const end = t.last + ns;
+        const m = t.mutex.?;
+        m.lockUncancelable(io);
+        while (!t.stop.load(.monotonic)) {
+            const now = t.host.now(io);
+            if (now >= end) break;
+            t.stopped.?.waitTimeout(io, m, .{ .duration = .{ .clock = .awake, .raw = .fromNanoseconds(end - now) } }) catch break;
+        }
+        m.unlock(io);
+        t.last = t.host.now(io);
+        try t.check();
+    }
+
+    /// From here to `back` it waits on something outside the program (a
+    /// server, another program's answer), which it cannot stop: that is no
+    /// drain, but the end of the program waits for it, so it must be
+    /// something that gives up by itself.
+    pub fn outside(t: *Task, comptime waiting: [:0]const u8) error{Canceled}!void {
+        try t.at(waiting);
+    }
+
+    pub fn back(t: *Task) error{Canceled}!void {
+        t.last = t.host.now(t.host.io);
+        try t.check();
+    }
+
     /// `asked` for a library's own hook (zparades' `Stop`:
     /// `.{ .ctx = task, .asked = jobs.Task.hook }`).
     pub fn hook(ctx: *anyopaque) bool {
@@ -134,12 +175,18 @@ pub const Task = struct {
     }
 };
 
-/// A thread that does `Work`, one at a time. It stays where it is once
+/// A thread (or `Work.threads` of them) that does `Work`. It stays where it is once
 /// posted to. Its functions are for one thread, the event thread's.
 pub fn Lane(comptime Work: type) type {
     return struct {
         const Self = @This();
         const order: Order = if (@hasDecl(Work, "order")) Work.order else .newest;
+        /// At most: a machine with fewer cores to spare gets fewer.
+        const max_threads = if (@hasDecl(Work, "threads")) Work.threads else 1;
+        comptime {
+            // (Of several, which is the newest is not which ends last.)
+            if (max_threads > 1 and order == .newest) @compileError("a lane of .newest jobs has one thread");
+        }
 
         pub const Ticket = u64;
         pub const Done = struct { ticket: Ticket, result: anyerror!Work.Result };
@@ -153,12 +200,14 @@ pub fn Lane(comptime Work: type) type {
         cond: std.Io.Condition = .init,
         /// Something is in `done`.
         made: std.Io.Condition = .init,
-        thread: ?std.Thread = null,
+        /// A job told to stop: ends its pause.
+        stopped: std.Io.Condition = .init,
+        threads: [max_threads]?std.Thread = @splat(null),
         waiting: std.ArrayList(Item) = .empty,
         done: std.ArrayList(Done) = .empty,
-        /// The one running, its thread's: read only with the lock held.
-        running: ?*Task = null,
-        stopped_at: u64 = 0,
+        /// Those running, each its thread's: read only with the lock held.
+        running: [max_threads]?*Task = @splat(null),
+        stopped_at: [max_threads]u64 = @splat(0),
         tickets: Ticket = 0,
         closing: bool = false,
 
@@ -178,17 +227,31 @@ pub fn Lane(comptime Work: type) type {
             l.mutex.lockUncancelable(io);
             defer l.mutex.unlock(io);
             // Room for each result, so one is never lost for want of it.
-            try l.done.ensureTotalCapacity(gpa, l.done.items.len + l.waiting.items.len + 2);
+            try l.done.ensureTotalCapacity(gpa, l.done.items.len + l.waiting.items.len + 1 + max_threads);
             try l.waiting.ensureUnusedCapacity(gpa, 1);
             if (order == .newest) {
                 try old.appendSlice(gpa, l.waiting.items);
                 l.waiting.clearRetainingCapacity();
             }
-            if (l.thread == null) l.thread = std.Thread.spawn(.{}, loop, .{l}) catch return error.NoThread;
+            if (l.threads[0] == null) try l.start();
             l.tickets += 1;
             l.waiting.appendAssumeCapacity(.{ .ticket = l.tickets, .work = w });
             l.cond.signal(io);
             return l.tickets;
+        }
+
+        fn start(l: *Self) error{NoThread}!void {
+            const n = if (max_threads == 1) 1 else @min(max_threads, @max(1, (std.Thread.getCpuCount() catch 2) -| 1));
+            for (l.threads[0..n], 0..) |*t, k| {
+                t.* = std.Thread.spawn(.{}, loop, .{ l, k }) catch break;
+            }
+            // (Fewer than asked for do as well, slower.)
+            if (l.threads[0] == null) return error.NoThread;
+        }
+
+        fn anyRunning(l: *Self) bool {
+            for (l.running) |t| if (t != null) return true;
+            return false;
         }
 
         /// A finished job's result, the oldest first, each once: the
@@ -208,7 +271,7 @@ pub fn Lane(comptime Work: type) type {
             const end = l.host.now(io) + @min(ns, l.host.limit_ns);
             l.mutex.lockUncancelable(io);
             defer l.mutex.unlock(io);
-            while (l.done.items.len == 0 and (l.running != null or l.waiting.items.len > 0)) {
+            while (l.done.items.len == 0 and (l.anyRunning() or l.waiting.items.len > 0)) {
                 const at = l.host.now(io);
                 if (at >= end) return null;
                 l.made.waitTimeout(io, &l.mutex, .{ .duration = .{ .clock = .awake, .raw = .fromNanoseconds(end - at) } }) catch return null;
@@ -217,8 +280,8 @@ pub fn Lane(comptime Work: type) type {
         }
 
         /// Nothing posted so far is wanted: what waits is let go, results
-        /// not taken dropped, and the one running told to stop. It does
-        /// not wait for that one (`finishing`).
+        /// not taken dropped, and what is running told to stop. It does
+        /// not wait for that (`finishing`).
         pub fn cancel(l: *Self) void {
             const io = l.host.io;
             l.mutex.lockUncancelable(io);
@@ -226,9 +289,10 @@ pub fn Lane(comptime Work: type) type {
             l.waiting = .empty;
             var unwanted = l.done;
             l.done = .empty;
-            if (l.running) |t| if (!t.stop.swap(true, .acq_rel)) {
-                l.stopped_at = l.host.now(io);
+            for (l.running, &l.stopped_at) |r, *at| if (r) |t| if (!t.stop.swap(true, .acq_rel)) {
+                at.* = l.host.now(io);
             };
+            l.stopped.broadcast(io);
             l.mutex.unlock(io);
             letGo(l.host.gpa, &old);
             for (unwanted.items) |*d| dropDone(d);
@@ -240,7 +304,8 @@ pub fn Lane(comptime Work: type) type {
             l.mutex.lockUncancelable(l.host.io);
             defer l.mutex.unlock(l.host.io);
             if (l.waiting.items.len > 0) return true;
-            return if (l.running) |t| !t.stop.load(.monotonic) else false;
+            for (l.running) |r| if (r) |t| if (!t.stop.load(.monotonic)) return true;
+            return false;
         }
 
         /// The stopped job that holds up what waits, if one does: to be
@@ -248,9 +313,10 @@ pub fn Lane(comptime Work: type) type {
         pub fn finishing(l: *Self) ?Finishing {
             l.mutex.lockUncancelable(l.host.io);
             defer l.mutex.unlock(l.host.io);
-            const t = l.running orelse return null;
-            if (l.waiting.items.len == 0 or !t.stop.load(.monotonic)) return null;
-            return .{ .job = Work.name, .doing = std.mem.span(t.doing.load(.monotonic)), .ns = l.host.now(l.host.io) -| l.stopped_at };
+            if (l.waiting.items.len == 0) return null;
+            for (l.running, l.stopped_at) |r, at| if (r) |t| if (t.stop.load(.monotonic))
+                return .{ .job = Work.name, .doing = std.mem.span(t.doing.load(.monotonic)), .ns = l.host.now(l.host.io) -| at };
+            return null;
         }
 
         /// Ends the lane, at the end of the program (or a test): the one
@@ -259,9 +325,9 @@ pub fn Lane(comptime Work: type) type {
             l.cancel();
             l.mutex.lockUncancelable(l.host.io);
             l.closing = true;
-            l.cond.signal(l.host.io);
+            l.cond.broadcast(l.host.io);
             l.mutex.unlock(l.host.io);
-            if (l.thread) |t| t.join();
+            for (l.threads) |t| if (t) |x| x.join();
             l.waiting.deinit(l.host.gpa);
             l.done.deinit(l.host.gpa);
             l.* = undefined;
@@ -276,15 +342,15 @@ pub fn Lane(comptime Work: type) type {
             if (d.result) |*r| Work.drop(r) else |_| {}
         }
 
-        fn loop(l: *Self) void {
+        fn loop(l: *Self, k: usize) void {
             const io = l.host.io;
             while (true) {
                 l.mutex.lockUncancelable(io);
                 while (l.waiting.items.len == 0 and !l.closing) l.cond.waitUncancelable(io, &l.mutex);
                 if (l.closing) return l.mutex.unlock(io);
-                var item = l.waiting.orderedRemove(0);
-                var task: Task = .{ .host = l.host, .job = Work.name, .last = l.host.now(io) };
-                l.running = &task;
+                var item = if (order == .newest_first) l.waiting.pop().? else l.waiting.orderedRemove(0);
+                var task: Task = .{ .host = l.host, .job = Work.name, .last = l.host.now(io), .mutex = &l.mutex, .stopped = &l.stopped };
+                l.running[k] = &task;
                 l.mutex.unlock(io);
 
                 var done: Done = .{ .ticket = item.ticket, .result = item.work.run(&task) };
@@ -294,7 +360,7 @@ pub fn Lane(comptime Work: type) type {
 
                 var old: ?Done = null;
                 l.mutex.lockUncancelable(io);
-                l.running = null;
+                l.running[k] = null;
                 // Stopped while it ran: whatever it made is not wanted.
                 const wanted = !task.stop.load(.monotonic);
                 if (wanted) {

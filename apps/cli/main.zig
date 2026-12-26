@@ -544,13 +544,13 @@ fn gcodeShow(init: std.process.Init, path: []const u8) !void {
         std.process.exit(1);
     };
     const t1 = std.Io.Clock.awake.now(init.io);
-    const ends = try gcode.plan.times(a, p);
+    const ends = try gcode.plan.times(a, p, null);
     const t2 = std.Io.Clock.awake.now(init.io);
     var buf: [4096]u8 = undefined;
     var out = std.Io.File.stdout().writerStreaming(init.io, &buf);
     const w = &out.interface;
     var counts: [std.enums.values(gcode.Kind).len]usize = @splat(0);
-    for (p.kind) |k| counts[@intFromEnum(k)] += 1;
+    for (p.kind) |k| counts[@backingInt(k)] += 1;
     const b = p.bounds();
     try w.print("{s}: {s}, {d} lines, {d} moves", .{ path, p.dialect.label(), p.lines, p.count() });
     if (p.producer.len > 0) try w.print(", from {s}", .{p.producer});

@@ -266,7 +266,7 @@ pub fn canvasDepth(v: u8) void {
             const name = if (project_tool.projSketch()) |k| doc.state.model.nameOf(doc.state.model.sketches.items[k]) else "";
             cap.addText(std.fmt.bufPrint(&cb, "Project plane onto surface: click a face; {s} goes on the plane touching it there. Drag turns; 5 or Esc stops.", .{name}) catch "", .{ .color_text = .{ .color = canvas_colours.now.name } });
         } else cap.addText(std.fmt.bufPrint(&cb, "In depth: {d} triangles, {d:.0} ms{s}. Drag turns, Shift-drag moves, wheel zooms; 3: the 2D view.", .{ ms.tris.len, slot.?.ms, if (mesh_jobs.meshBuilding(src)) " (updating)" else "" }) catch "", .{ .color_text = .{ .color = canvas_colours.now.name } });
-    } else if (mesh_jobs.mesh_job != null) {
+    } else if (mesh_jobs.anyBuilding()) {
         cap.addText("Giving the canvas depth…", .{ .color_text = .{ .color = canvas_colours.now.name } });
     } else cap.addText(std.fmt.bufPrint(&cb, "No depth: {s}.", .{(if (slot) |sl| sl.failed else null) orelse "the panels are still being laid out"}) catch "", .{ .color_text = .{ .color = canvas_colours.now.problem } });
 }

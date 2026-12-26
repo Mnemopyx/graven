@@ -226,7 +226,19 @@ pub const Diag = struct {
     }
 };
 
-pub const Error = Allocator.Error || error{Unsupported};
+pub const Error = Allocator.Error || error{ Unsupported, Canceled };
+
+/// Asked now and then by long work, whether to stop.
+pub const Stop = struct {
+    ctx: *anyopaque,
+    asked: *const fn (ctx: *anyopaque) bool,
+
+    /// On pass `i` of a loop: asks once in some thousands.
+    pub fn check(stop: ?Stop, i: usize) error{Canceled}!void {
+        if (i & 0x3fff != 0) return;
+        if (stop) |s| if (s.asked(s.ctx)) return error.Canceled;
+    }
+};
 
 /// The G-code in `bytes`: the file itself, or a Bambu `.gcode.3mf`
 /// (a 3MF zip whose plates are G-code), its first plate.
@@ -294,6 +306,8 @@ pub const Options = struct {
     arc_tolerance: f32 = 0.01,
     /// The S value meaning full laser power (GRBL's $30).
     laser_max: f32 = 1000,
+    /// Ends the reading with `error.Canceled`.
+    stop: ?Stop = null,
 };
 
 /// Reads `text` (G-code) into its moves, allocated from `a`.
@@ -307,6 +321,7 @@ pub fn read(a: Allocator, text: []const u8, options: Options, diag: *Diag) Error
     var n: u32 = 0;
     while (lines.next()) |raw| {
         n += 1;
+        try Stop.check(options.stop, n);
         try r.lineOf(raw, n);
     }
     if (r.kind.items.len == 0) {
@@ -470,15 +485,15 @@ const Reader = struct {
         // start and end macros (a printer's own; what they do before and
         // after the print makes nothing).
         const known = [_][]const u8{
-            "EXCLUDE_OBJECT_DEFINE", "EXCLUDE_OBJECT_START", "EXCLUDE_OBJECT_END", "EXCLUDE_OBJECT",
-            "SET_PRESSURE_ADVANCE",  "BED_MESH_CALIBRATE",   "BED_MESH_PROFILE",   "BED_MESH_CLEAR",
-            "SET_INPUT_SHAPER",      "TIMELAPSE_TAKE_FRAME", "TIMELAPSE_RENDER",   "PRINT_START",
-            "START_PRINT",           "PRINT_END",            "END_PRINT",          "SET_PRINT_STATS_INFO",
-            "SET_FAN_SPEED",         "SET_HEATER_TEMPERATURE", "TEMPERATURE_WAIT", "SET_GCODE_VARIABLE",
-            "SET_LED",               "RESPOND",              "SAVE_GCODE_STATE",   "RESTORE_GCODE_STATE",
-            "_ON_LAYER_CHANGE",      "SET_IDLE_TIMEOUT",     "CLEAN_NOZZLE",       "PURGE_LINE",
-            "LINE_PURGE",            "SMART_PARK",           "KAMP_LINE_PURGE",    "SET_SKEW",
-            "SKEW_PROFILE",          "Z_TILT_ADJUST",        "QUAD_GANTRY_LEVEL",  "M486",
+            "EXCLUDE_OBJECT_DEFINE", "EXCLUDE_OBJECT_START",   "EXCLUDE_OBJECT_END", "EXCLUDE_OBJECT",
+            "SET_PRESSURE_ADVANCE",  "BED_MESH_CALIBRATE",     "BED_MESH_PROFILE",   "BED_MESH_CLEAR",
+            "SET_INPUT_SHAPER",      "TIMELAPSE_TAKE_FRAME",   "TIMELAPSE_RENDER",   "PRINT_START",
+            "START_PRINT",           "PRINT_END",              "END_PRINT",          "SET_PRINT_STATS_INFO",
+            "SET_FAN_SPEED",         "SET_HEATER_TEMPERATURE", "TEMPERATURE_WAIT",   "SET_GCODE_VARIABLE",
+            "SET_LED",               "RESPOND",                "SAVE_GCODE_STATE",   "RESTORE_GCODE_STATE",
+            "_ON_LAYER_CHANGE",      "SET_IDLE_TIMEOUT",       "CLEAN_NOZZLE",       "PURGE_LINE",
+            "LINE_PURGE",            "SMART_PARK",             "KAMP_LINE_PURGE",    "SET_SKEW",
+            "SKEW_PROFILE",          "Z_TILT_ADJUST",          "QUAD_GANTRY_LEVEL",  "M486",
         };
         if (S.eqAny(word, &known)) return;
         return r.fail(n, word, .unknown_command);
@@ -630,19 +645,19 @@ const Reader = struct {
             else => {
                 // Known with no effect on the made geometry.
                 const known = [_]i32{
-                    0,    10,   20,   300,  60,   70,   80,   90,   170,  180,  840,  1040, 1050,
-                    1060, 1070, 1090, 1100, 1140, 1150, 1170, 1180, 1190, 1200, 1210, 1260, 1270,
-                    1400, 1410, 1490, 1500, 1550, 1630, 1640, 1900, 1910, 2000, 2100, 2110, 2120,
-                    2180, 2200, 2210, 2300, 2400, 2500, 2800, 2900, 3000, 3010, 3020, 3030, 3040,
-                    3500, 3510, 3550, 3800, 4000, 4050, 4060, 4070, 4100, 4120, 4130, 4200, 4210,
-                    4280, 4860, 5000, 5010, 5020, 5030, 5040, 5400, 5550, 5690, 5720, 5730, 5750,
-                    5930, 6000, 6010, 6020, 6030, 6040, 6200, 6210, 6220, 6230, 6240, 6250, 6300,
-                    6400, 6500, 6510, 7010, 8500, 8510, 8600, 8610, 8620, 8621, 8622, 8623, 8624,
-                    8625, 8626, 8627, 8628, 8629, 8700, 8710, 8760, 8770, 8780, 8900, 9000, 9010,
-                    9060, 9070, 9120, 9130, 9140, 9150, 9160, 9170, 9190, 9280, 9500, 9600, 9690,
-                    9700, 9710, 9720, 9730, 9740, 9750, 9760, 9810, 9820, 9830, 9910, 9970, 9980,
-                    10020, 10030, 10060, 10070, 1000, 1080, 1130, 1160, 3600,
-                    4500, 4510, 9820, 9220, 9230, 6800, 2010, 9810, 1920, 1550, 1490, 5100,
+                    0,     10,    20,    300,   60,   70,   80,   90,   170,  180,  840,  1040, 1050,
+                    1060,  1070,  1090,  1100,  1140, 1150, 1170, 1180, 1190, 1200, 1210, 1260, 1270,
+                    1400,  1410,  1490,  1500,  1550, 1630, 1640, 1900, 1910, 2000, 2100, 2110, 2120,
+                    2180,  2200,  2210,  2300,  2400, 2500, 2800, 2900, 3000, 3010, 3020, 3030, 3040,
+                    3500,  3510,  3550,  3800,  4000, 4050, 4060, 4070, 4100, 4120, 4130, 4200, 4210,
+                    4280,  4860,  5000,  5010,  5020, 5030, 5040, 5400, 5550, 5690, 5720, 5730, 5750,
+                    5930,  6000,  6010,  6020,  6030, 6040, 6200, 6210, 6220, 6230, 6240, 6250, 6300,
+                    6400,  6500,  6510,  7010,  8500, 8510, 8600, 8610, 8620, 8621, 8622, 8623, 8624,
+                    8625,  8626,  8627,  8628,  8629, 8700, 8710, 8760, 8770, 8780, 8900, 9000, 9010,
+                    9060,  9070,  9120,  9130,  9140, 9150, 9160, 9170, 9190, 9280, 9500, 9600, 9690,
+                    9700,  9710,  9720,  9730,  9740, 9750, 9760, 9810, 9820, 9830, 9910, 9970, 9980,
+                    10020, 10030, 10060, 10070, 1000, 1080, 1130, 1160, 3600, 4500, 4510, 9820, 9220,
+                    9230,  6800,  2010,  9810,  1920, 1550, 1490, 5100,
                 };
                 for (known) |k| if (k == mi) return;
                 // Prusa's M862.x checks.
