@@ -51,12 +51,12 @@ function build(nx: i32, ny: i32, nh: i32, lip: bool, fillet: f64, notch: bool): 
   if (notch) {
     const half = 10.0;
     const low = top - notchDepth;
-    const u = Path.from(-half, top + 6)
+    const u = Path.new(-half, top + 6)
       .lineTo(-half, low + half)
       .arcAbout(0, low + half, half, low + half)
       .lineTo(half, top + 6)
       .close()
-      .face();
+      .face;
     const frontWall = new Plane(0, -d / 2, 0, 1, 0, 0, 0, -1, 0);
     bin = bin.cutFace(frontWall, u, -(wall + 2.6), 1);
   }
