@@ -118,3 +118,17 @@ Found and mended with it:
 
 - Every save after the first was refused as "changed elsewhere": the file's own SHA-256 was compared with its entries' key (`log_file.baseOf`).
 - No recovery log was written for a document never saved, nor for one undone past its save (`History.savedInLog`).
+
+## Files read, imported and exported (built 2026-12-26)
+
+`apps/gui/files.zig` is the one way the GUI reads or writes a document's files (Mnemopyx, 2026-12-26: more on the common frameworks). A new import is a struct with `read` (on the lane) and `give` (on the event thread), handed to `files.read`; a new export one with `make` and `done`, handed to `files.write`. Its first lines have the pattern.
+
+- **On it:** importing figures, images, reference images, sheets, workbooks, text, colours, machine programs and extensions; changed linked images taken again; opening documents, examples and recovered work, with their linked images; exporting SVG, drawings, sheets, workbooks, RTF, the 3D view and a self-contained part. (A plan's files and 3MF: `plan_files.zig`; saves and the recovery log: `saving.zig`.)
+- **Two lanes**, one reading and one writing, each in the order asked: an import does not wait for a long export. What takes less than a quarter of a frame is given in the frame that asked; anything longer says "Reading …" or "Writing …" meanwhile.
+- **An export is of the document as it was when asked:** from a copy (`files.Document`) or the layout shown (`Laid.hold`). The document may be edited, or another opened, while it is written.
+- **An import is for the document it was asked for.** With another open by then it is not used, and that is said. What it was to go into (a sheet, a flow, a space) is held by ID. Nothing is given while something is being tried on the canvas.
+- **Never half a file:** what `make` gives is written beside its place and moved there. OCCT writes its own files in place. Graven waits for what is being written before it quits.
+- **Opening** throws nothing away: when work was begun while the file was read, it is not opened, and that is said.
+- `lib/jobs/files_test.zig` refuses other reading and writing in `apps/gui`, but for the places it lists with their reasons (small files, and those read once at start).
+- **Still to drain:** reading a document, decoding an image, parsing an SVG and OCCT's mesh files are one pass each without a check.
+- **Still on the event thread:** what an import adds to the document (an action like any other), an image decoded when it is first drawn, and an extension's check when it is installed.

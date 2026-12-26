@@ -102,6 +102,7 @@ const recovery_log = @import("recovery_log.zig");
 const log_file = @import("log_file.zig");
 const work_folder = @import("settings/work_folder.zig");
 const saver = @import("saver.zig");
+const files = @import("files.zig");
 const staged_save = @import("staged_save.zig");
 const canvas_dims = @import("canvas/dims.zig");
 const canvas_grids = @import("canvas/grids.zig");
@@ -1137,16 +1138,13 @@ fn loadRecent(ps: *const settings_file.Store) void {
     if (v != .array) return;
     for (v.array) |x| {
         if (x != .string or recent_files.items.len >= recent_max) continue;
-        // Read-only files (the examples) are not recent files.
-        if (fileIsReadOnly(x.string)) continue;
         recent_files.append(doc.state.gpa, doc.state.gpa.dupe(u8, x.string) catch continue) catch {};
     }
 }
 
-/// Puts `path` first in the recent files, and writes them out. A
-/// read-only file (an example) is left out.
+/// Puts `path`, the open document's, first in the recent files, and writes
+/// them out. A read-only file (an example) is left out.
 fn noteRecent(path: []const u8) void {
-    if (fileIsReadOnly(path)) return;
     const full = platform.absolutePath(dvui.io, doc.state.gpa, path);
     defer if (full) |r| doc.state.gpa.free(r);
     const abs: []const u8 = full orelse path;
@@ -1156,7 +1154,7 @@ fn noteRecent(path: []const u8) void {
             doc.state.gpa.free(recent_files.orderedRemove(k));
         } else k += 1;
     }
-    recent_files.insert(doc.state.gpa, 0, doc.state.gpa.dupe(u8, abs) catch return) catch return;
+    if (!doc.hist.read_only) recent_files.insert(doc.state.gpa, 0, doc.state.gpa.dupe(u8, abs) catch return) catch return;
     while (recent_files.items.len > recent_max) doc.state.gpa.free(recent_files.pop().?);
     const ps = &(prefs_store orelse return);
     const a = dvui.currentWindow().arena();
@@ -1825,22 +1823,7 @@ fn writeAgo(s: i64, w: *std.Io.Writer) std.Io.Writer.Error!void {
 
 /// Opens untitled recovered work `k` as it was: untitled, and not saved.
 fn openUntitled(k: usize) void {
-    const gpa = doc.state.gpa;
-    const bytes = recovery_log.untitledBytes(gpa, k) orelse {
-        tell("The recovered work could not be read. ");
-        return;
-    };
-    defer gpa.free(bytes);
-    var opened = history.openFile(gpa, bytes) catch {
-        tell("The recovered work could not be opened. ");
-        return;
-    };
-    ensureProject();
-    install(&opened, null);
-    // Never saved, with every step unsaved.
-    doc.hist.saved = null;
-    recovery_log.untitledOpened(k);
-    tell("Opened as it was when Graven ended. It is not saved yet. ");
+    openAs(recovery_log.untitled.items[k].log, .untitled, null);
 }
 
 /// The examples, in the start screen's Examples tab: a row each, its
@@ -1907,19 +1890,6 @@ fn exampleList() []const Example {
     return examples_list;
 }
 
-/// Whether the file at `path` is marked read-only (`history.Meta`): such a
-/// file (an example) is never listed among the recent ones.
-fn fileIsReadOnly(path: []const u8) bool {
-    if (!std.mem.eql(u8, std.fs.path.extension(path), doc_ext)) return false;
-    const gpa = doc.state.gpa;
-    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, gpa, .limited(1 << 30)) catch return false;
-    defer gpa.free(bytes);
-    var arena: std.heap.ArenaAllocator = .init(gpa);
-    defer arena.deinit();
-    const meta = history.readMeta(arena.allocator(), bytes) orelse return false;
-    return meta.read_only;
-}
-
 /// What Export SVG writes: the selected panel (or the workspace a chosen
 /// content layout is set on), else the shown workspace's content layouts
 /// and grids (on a worksheet, the first panel).
@@ -1953,26 +1923,34 @@ pub fn svgExportName() []const u8 {
 }
 
 pub fn exportSvg(path: []const u8) void {
-    const p = exportPanel() orelse {
-        tell("There is nothing to export yet. ");
-        return;
-    };
+    const p = exportPanel() orelse return tell("There is nothing to export yet. ");
     if (placedOf(p) == null) return;
-    if (!laying.current()) {
-        tell("The panels are still being laid out: export again in a moment. ");
-        return;
-    }
-    const svg = layout.output.panelSvg(doc.state.gpa, placedOf(p).?, faceTable(), .{}) catch {
-        tell("The SVG could not be made. ");
-        return;
-    };
-    defer doc.state.gpa.free(svg);
-    std.Io.Dir.cwd().writeFile(dvui.io, .{ .sub_path = path, .data = svg }) catch {
-        tell("The SVG could not be written there. ");
-        return;
-    };
-    tell("Exported. ");
+    if (!laying.current()) return tell("The panels are still being laid out: export again in a moment. ");
+    files.write(PanelSvg, path, .{ .laid = doc.state.laid.?.hold(), .slot = doc.state.model.parentSlot(p) });
 }
+
+/// A panel (or a workspace's layouts) written as SVG, from the layout shown.
+const PanelSvg = struct {
+    laid: *layout.laid.Laid,
+    slot: usize,
+
+    pub fn make(w: *PanelSvg, j: *files.Job) ![]const u8 {
+        const gpa = j.t.host.gpa;
+        try j.t.at("copying the fonts");
+        const faces = try w.laid.ownFaces(gpa);
+        defer layout.laid.freeFaces(gpa, faces);
+        try j.t.at("writing a panel out as SVG");
+        return layout.output.panelSvg(j.a, &w.laid.placed.items[w.slot], faces, .{});
+    }
+
+    pub fn done(_: *PanelSvg, _: *files.Job) void {
+        tell("Exported. ");
+    }
+
+    pub fn deinit(w: *PanelSvg) void {
+        w.laid.release();
+    }
+};
 
 /// Adds the text sample (a track of text with an equation in it) to the
 /// shown space's canvas, right of what it holds, with the cursor in it;
@@ -2021,7 +1999,8 @@ fn deinit(_: *dvui.Window) void {
     sketch_run.deinit();
     canvas_run.deinit();
     manufacture_view.deinitJobs();
-    // (What is being saved is finished.)
+    // (What is being saved or exported is finished.)
+    files.deinit();
     saver.deinit();
     mesh_jobs.deinit();
     shade3d.deinit();
@@ -2680,6 +2659,7 @@ fn frame() !dvui.App.Result {
         env_program_done = true;
         if (platform.env("GRAVEN_PROGRAM")) |path| {
             programs.importProgram(path);
+            files.finish();
             env_play_pending = platform.env("GRAVEN_PLAY") != null;
         }
     }
@@ -2734,6 +2714,7 @@ fn frame() !dvui.App.Result {
             if (doc.state.placed_rev == doc.state.model.revision) {
                 part_design.env_export_mesh_done = true;
                 exportMesh(f);
+                files.finish();
                 std.debug.print("GRAVEN_EXPORT_MESH: {s}\n", .{doc.state.status});
             } else redraw.ask();
         } else part_design.env_export_mesh_done = true;
@@ -2781,6 +2762,7 @@ fn frame() !dvui.App.Result {
         env_palette_done = true;
         if (platform.env("GRAVEN_PALETTE")) |p| {
             importColours(p);
+            files.finish();
             env_sheet_opened = true;
         }
     }
@@ -3032,6 +3014,8 @@ fn frame() !dvui.App.Result {
                 } else if (doc_arg == null) doc_arg = a;
             }
             if (doc_arg) |d| openDocument(d);
+            // What the environment asks for at once is for it.
+            for ([_][*:0]const u8{ "GRAVEN_FIGURE", "GRAVEN_IMPORT_SHEET", "GRAVEN_IMPORT_TEXT", "GRAVEN_IMAGE", "GRAVEN_MODEL" }) |v| if (platform.env(v) != null) files.finish();
         }
         // GRAVEN_SAMPLE=hp15c or keyboard: a new canvas with that sample, for
         // trying the app (and its tests) without the menus.
@@ -3052,7 +3036,7 @@ fn frame() !dvui.App.Result {
             if (canvas_prompt) createCanvas(.mm);
             // The two keyboards are example files (examples/, from the
             // repository's root), opened as untitled copies.
-            if (std.mem.eql(u8, which, "hp15c")) openExample("examples/hp15c.gnf") else if (std.mem.eql(u8, which, "keyboard")) openExample("examples/pc-keyboard.gnf") else if (std.mem.eql(u8, which, "text")) _ = loadText() catch {} else if (std.mem.eql(u8, which, "sketch")) samples.loadSketchSample() else if (std.mem.eql(u8, which, "diameters")) samples.loadDiametersSample() else if (std.mem.eql(u8, which, "sketch-panel")) samples.loadSketchPanelSample() else if (std.mem.eql(u8, which, "sketch-texts")) {
+            if (std.mem.eql(u8, which, "hp15c")) samples.openNow("examples/hp15c.gnf") else if (std.mem.eql(u8, which, "keyboard")) samples.openNow("examples/pc-keyboard.gnf") else if (std.mem.eql(u8, which, "text")) _ = loadText() catch {} else if (std.mem.eql(u8, which, "sketch")) samples.loadSketchSample() else if (std.mem.eql(u8, which, "diameters")) samples.loadDiametersSample() else if (std.mem.eql(u8, which, "sketch-panel")) samples.loadSketchPanelSample() else if (std.mem.eql(u8, which, "sketch-texts")) {
                 samples.sample_texts = true;
                 samples.loadSketchPanelSample();
             } else if (std.mem.eql(u8, which, "interface")) {
@@ -3066,7 +3050,7 @@ fn frame() !dvui.App.Result {
             } else if (std.mem.eql(u8, which, "drawing-panel")) samples.loadDrawingPanelSample() else if (std.mem.eql(u8, which, "transforms")) samples.loadTransformsSample() else if (std.mem.eql(u8, which, "faults")) samples.loadFaultsSample() else if (std.mem.eql(u8, which, "sequence")) samples.loadSequenceSample() else if (std.mem.eql(u8, which, "array")) samples.loadArraySample() else if (std.mem.eql(u8, which, "sketch-space")) {
                 samples.sample_sketch_space = true;
             } else if (std.mem.eql(u8, which, "keycap-sketch") or std.mem.eql(u8, which, "keycap-tile")) {
-                openExample("examples/pc-keyboard.gnf");
+                samples.openNow("examples/pc-keyboard.gnf");
                 samples.sample_keycap_sketch = true;
                 samples.sample_keycap_tile = std.mem.eql(u8, which, "keycap-tile");
             } else if (std.mem.eql(u8, which, "objects")) {
@@ -3074,7 +3058,7 @@ fn frame() !dvui.App.Result {
             } else if (std.mem.eql(u8, which, "tessellation")) {
                 samples.sample_tessellation = true;
             } else if (std.mem.eql(u8, which, "unhandled")) {
-                openExample("examples/eurorack.gnf");
+                samples.openNow("examples/eurorack.gnf");
                 samples.addUnhandledObjects();
             } else if (std.mem.eql(u8, which, "eurorack")) {
                 samples.loadEurorackSample();
@@ -3146,10 +3130,14 @@ fn frame() !dvui.App.Result {
         if (platform.env("GRAVEN_FIGURE")) |path| {
             if (canvas_prompt) createCanvas(.mm);
             figure_props.importFigure(path);
+            files.finish();
         }
         // GRAVEN_IMPORT_SHEET=file.xlsx (or .csv): that file imported as
         // File › Import sheet does.
-        if (platform.env("GRAVEN_IMPORT_SHEET")) |path| sheet_view.importSheet(path);
+        if (platform.env("GRAVEN_IMPORT_SHEET")) |path| {
+            sheet_view.importSheet(path);
+            files.finish();
+        }
         // GRAVEN_IMPORT_TEXT=file.rtf (or plain text): that file imported
         // as a new (Native) flow, run through the canvas's first track
         // when there is one (with GRAVEN_SAMPLE=text: in place of its own).
@@ -3159,6 +3147,7 @@ fn frame() !dvui.App.Result {
             doc.state.context = .file;
             const before = doc.state.model.flows.items.len;
             importText(path);
+            files.finish();
             // GRAVEN_PLACE_FLOW=from,to: its paragraphs from..to (from 1)
             // placed in the first column of rows on any panel instead.
             if (platform.env("GRAVEN_PLACE_FLOW")) |pf| if (doc.state.model.flows.items.len > before) {
@@ -3195,6 +3184,7 @@ fn frame() !dvui.App.Result {
         if (platform.env("GRAVEN_IMAGE")) |path| {
             if (canvas_prompt) createCanvas(.mm);
             canvas_images.placeImage(path);
+            files.finish();
         }
         // GRAVEN_MODEL=file.step[;file2.step …]: each imported as a 3D
         // model (File › Import 3D model) and placed on the canvas, side by
@@ -3261,6 +3251,7 @@ fn frame() !dvui.App.Result {
     historyKeys(root.data());
     recovery_log.tick(root.data().id);
     off_thread.tick();
+    files.take();
     saver.take();
     // The fonts window, a window of its own, while open.
     fontwin.window(fontHost(), doc.state.gpa);
@@ -3395,6 +3386,8 @@ const Pending = union(enum) {
 };
 /// The file to open once the open one is closed (`Pending.open_path`). Owned.
 var replace_path: ?[]u8 = null;
+/// What is said once it is open; null: that it is.
+var replace_said: ?[]u8 = null;
 
 /// Every open file closed (asked about already): one .gnf per running
 /// Graven, so new work or another file takes the place of the open one.
@@ -3445,7 +3438,7 @@ fn updateWindowTitle() void {
 /// is written.
 fn quits() bool {
     if (!quit_now) return false;
-    if (saver.busy()) {
+    if (saver.busy() or files.writing()) {
         redraw.ask();
         return false;
     }
@@ -3490,8 +3483,11 @@ fn proceed(p: Pending) void {
             const path = replace_path orelse return;
             replace_path = null;
             defer doc.state.gpa.free(path);
+            const said = replace_said;
+            replace_said = null;
+            defer if (said) |t| doc.state.gpa.free(t);
             closeAllFiles();
-            openDocument(path);
+            openDocumentSaying(path, said);
         },
         .open => {
             prompts.ask(.open);
@@ -3590,7 +3586,21 @@ pub var pending_transfer: ?[]u8 = null;
 
 /// A file opened with unsaved steps in it, waiting for the user to keep or
 /// discard them.
-pub var recovery: ?struct { opened: history.Opened, path: []u8 } = null;
+pub var recovery: ?Recovery = null;
+
+const Recovery = struct {
+    opened: history.Opened,
+    path: []u8,
+    came: Came,
+
+    fn drop(r: *Recovery) void {
+        r.opened.model.deinit();
+        r.opened.history.deinit();
+        canvas_images.dropProblems(doc.state.gpa, &r.came.problems);
+        doc.state.gpa.free(r.path);
+        recovery = null;
+    }
+};
 
 /// Whether a prompt about files is up, over the new-canvas prompt.
 pub fn filePromptOpen() bool {
@@ -3674,22 +3684,41 @@ pub fn importTitle() []const u8 {
 /// `importTarget`), recording where it came from, as one undoable step,
 /// and says what came in and what did not.
 pub fn importText(path: []const u8) void {
-    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, doc.state.gpa, .limited(64 << 20)) catch {
-        tell("That file could not be read. ");
-        return;
-    };
-    defer doc.state.gpa.free(bytes);
-    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
-    defer arena.deinit();
-    const aa = arena.allocator();
-    const is_rtf = std.mem.startsWith(u8, std.mem.trimStart(u8, bytes, " \t\r\n"), "{\\rtf");
-    const rich_doc = if (is_rtf) richtext.rtf.read(aa, bytes) catch {
-        tell("That RTF file could not be read. ");
-        return;
-    } else layout.import.plain(aa, bytes) catch return;
+    files.read(ImportText, path, .{ .target = importTarget() });
+}
+
+const ImportText = struct {
+    /// Where it goes: as it was when asked.
+    target: ImportTarget,
+
+    pub const Got = struct { doc: richtext.Doc, sha256: [64]u8 };
+
+    pub fn read(_: *ImportText, j: *files.Job) !Got {
+        const bytes = try j.bytes(64 << 20);
+        try j.t.at("reading a text");
+        const is_rtf = std.mem.startsWith(u8, std.mem.trimStart(u8, bytes, " \t\r\n"), "{\\rtf");
+        return .{
+            .doc = if (is_rtf) richtext.rtf.read(j.a, bytes) catch return j.refuse("That RTF file could not be read. ") else try layout.import.plain(j.a, bytes),
+            .sha256 = layout.import.sha256Hex(bytes),
+        };
+    }
+
+    pub fn give(w: *ImportText, j: *files.Job, got: Got) void {
+        // (The cursor may have been put away, or the flow removed, while it
+        // was read: then it goes where it would if asked for now.)
+        const target: ImportTarget = switch (w.target) {
+            .cursor => if (doc.track_cursor != null) .cursor else importTarget(),
+            .flow_end => |id| if (doc.state.model.flowIndex(id) != null) w.target else importTarget(),
+            .new_flow => .new_flow,
+        };
+        importedText(j, target, got.doc, &got.sha256);
+    }
+};
+
+fn importedText(j: *files.Job, target: ImportTarget, rich_doc: richtext.Doc, sha256: []const u8) void {
+    const aa = j.a;
     import_count += 1;
     const key = mergeKey(.{ "import", import_count });
-    const target = importTarget();
     // The flow, the place in it, the base style and the lines' spacing.
     var flow: layout.model.ObjectId = .none;
     var at: usize = 0;
@@ -3708,7 +3737,7 @@ pub fn importText(path: []const u8) void {
             base = labelStyleIn(key) catch return;
         },
         .new_flow => {
-            const stem = std.fs.path.stem(path);
+            const stem = j.stem();
             flow = doc.hist.doMerged(&doc.state.model, key, .addFlow, .{if (stem.len > 0) stem else "Imported"}) catch {
                 tell("The text could not be imported. ");
                 return;
@@ -3721,15 +3750,7 @@ pub fn importText(path: []const u8) void {
         tell("The text could not be imported. ");
         return;
     };
-    // Where it came from: a URI (relative in the document's folder), the
-    // hash of what was read, and when.
-    {
-        const abs = std.fs.path.resolve(aa, &.{path}) catch path;
-        const doc_dir: ?[]const u8 = if (doc.file_path) |fp| std.fs.path.dirname(std.fs.path.resolve(aa, &.{fp}) catch fp) else null;
-        const uri = layout.import.sourceUri(aa, abs, doc_dir) catch "";
-        const hash = layout.import.sha256Hex(bytes);
-        if (uri.len > 0) _ = doc.hist.doMerged(&doc.state.model, key, .addFlowSource, .{ flow, .{ .uri = uri, .sha256 = &hash, .imported = nowSeconds() } }) catch {};
-    }
+    if (files.sourceOf(aa, j.path, sha256)) |src| _ = doc.hist.doMerged(&doc.state.model, key, .addFlowSource, .{ flow, src }) catch {};
     if (target == .new_flow) doc.state.context = .{ .flow = flow };
     defer rep.deinit(doc.state.gpa);
     // Fonts made for the text's families: their installed faces, with
@@ -3742,7 +3763,7 @@ pub fn importText(path: []const u8) void {
         };
         setFamily(key, made.style, found.main, found.variants);
     }
-    var notes: std.Io.Writer.Allocating = .init(arena.allocator());
+    var notes: std.Io.Writer.Allocating = .init(aa);
     const w = &notes.writer;
     w.print("Imported {d} paragraph{s}", .{ rep.paragraphs, if (rep.paragraphs == 1) "" else "s" }) catch {};
     if (target == .new_flow) w.print(" into a new flow, {s}, unplaced (give it a track from a track's Flow)", .{doc.state.model.flows.items[doc.state.model.flowIndex(flow).?].name}) catch {};
@@ -3784,35 +3805,42 @@ pub fn contextFlow() ?ObjectId {
 /// Flow `id` (Native or plain) written as RTF where exports go, named
 /// after it; what RTF could not hold said.
 fn exportFlowRtf(id: ObjectId) void {
-    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
-    defer arena.deinit();
-    const a = arena.allocator();
     const fi = doc.state.model.flowIndex(id) orelse return;
-    const name = doc.state.model.flows.items[fi].name;
-    if (!doc.state.model.flows.items[fi].markup.isPlain()) {
-        tell("Only a Native or plain-text flow exports as RTF: a markup's would need translating. ");
-        return;
-    }
-    const out = layout.import.richOut(a, &doc.state.model, id) catch {
-        tell("The flow could not be exported. ");
-        return;
-    };
-    var w: std.Io.Writer.Allocating = .init(a);
-    richtext.rtf.write(&w.writer, out.doc) catch return;
-    const dir = exportDir();
-    const path = (if (dir.len > 0) std.fmt.allocPrint(a, "{s}{c}{s}.rtf", .{ dir, std.fs.path.sep, name }) else std.fmt.allocPrint(a, "{s}.rtf", .{name})) catch return;
-    makeFolderFor(path);
-    std.Io.Dir.cwd().writeFile(dvui.io, .{ .sub_path = path, .data = w.written() }) catch {
-        tell("The RTF file could not be written. ");
-        return;
-    };
-    const lost = out.lost;
-    const msg = if (lost.any())
-        std.fmt.allocPrint(a, "Written: {s}. Left out: {d} tiles; {d} equations as their source; {d} tables as tab-separated rows. ", .{ path, lost.tiles, lost.equations, lost.tables }) catch return
-    else
-        std.fmt.allocPrint(a, "Written: {s}. ", .{path}) catch return;
-    tell(msg);
+    const flow = doc.state.model.flows.items[fi];
+    if (!flow.markup.isPlain()) return tell("Only a Native or plain-text flow exports as RTF: a markup's would need translating. ");
+    const name = std.fmt.allocPrint(dvui.currentWindow().arena(), "{s}.rtf", .{flow.name}) catch return;
+    const path = std.fs.path.join(dvui.currentWindow().arena(), &.{ exportDir(), name }) catch return;
+    files.write(FlowRtf, path, .{ .flow = id, .from = files.Document.take() catch return tell("The flow could not be exported. ") });
 }
+
+const FlowRtf = struct {
+    flow: ObjectId,
+    from: files.Document,
+    lost: @FieldType(layout.import.RichOut, "lost") = .{},
+
+    pub fn make(w: *FlowRtf, j: *files.Job) ![]const u8 {
+        try j.t.at("copying the flow");
+        const m = try w.from.open();
+        try j.t.at("writing a flow out as RTF");
+        const out = layout.import.richOut(j.a, m, w.flow) catch return j.refuse("The flow could not be exported. ");
+        w.lost = out.lost;
+        var text: std.Io.Writer.Allocating = .init(j.a);
+        try richtext.rtf.write(&text.writer, out.doc);
+        return text.written();
+    }
+
+    pub fn done(w: *FlowRtf, j: *files.Job) void {
+        const lost = w.lost;
+        if (lost.any())
+            sayFmt(.warning, "Written: {s}. Left out: {d} tiles; {d} equations as their source; {d} tables as tab-separated rows. ", .{ j.path, lost.tiles, lost.equations, lost.tables })
+        else
+            sayFmt(.info, "Written: {s}. ", .{j.path});
+    }
+
+    pub fn deinit(w: *FlowRtf) void {
+        w.from.deinit();
+    }
+};
 
 /// Makes the folder `path` is to be written in, when it is not there yet
 /// (a project's exports/ folder, the first time).
@@ -3877,59 +3905,80 @@ pub fn meshExportName() []const u8 {
 /// panel and colour, meshed within the export tolerance.
 pub fn exportMesh(path_in: []const u8) void {
     const m = &doc.state.model;
-    if (doc.state.placed_rev != m.revision) {
-        tell("The panels are still being laid out: export again in a moment. ");
-        return;
-    }
-    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
-    defer arena.deinit();
-    const a = arena.allocator();
+    if (!laying.current()) return tell("The panels are still being laid out: export again in a moment. ");
     const format = occt3d.MeshFormat.of(path_in);
-    const path = if (format == null) (std.mem.concat(a, u8, &.{ path_in, ".glb" }) catch return) else path_in;
-    var parts: std.ArrayList(occt3d.NamedBody) = .empty;
-    var solids: std.ArrayList(occt3d.PlacedSolid) = .empty;
-    switch (meshExportSource()) {
-        .plan => |id| if (m.planIndex(id)) |pk| {
-            const plan = m.plans.items[pk].*;
-            for (plan.parts) |pt| {
-                const pi = m.panelIndex(refId(pt.panel)) orelse continue;
-                const placed = placedOf(.{ .panel = pi }) orelse continue;
-                const steps = mesh_jobs.planSteps(a, m, placed, faceTable(), plan, pi) catch continue;
-                const body = layout.fab.body(a, steps, layout.fab.madeRounds(a, m, plan, null, pi) catch &.{}) catch continue;
-                const o = panelOrigin(pi);
-                parts.append(a, .{ .name = doc.state.model.nameOf(m.panels.items[pi]), .body = body, .offset = .{ o.x, o.y } }) catch return;
-            }
-        },
-        .space => |sid| {
-            for (m.panels.items, 0..) |pn, pi| {
-                if (layout.model.refId(pn.space) != sid or !pn.promoted) continue;
-                const placed = placedOf(.{ .panel = pi }) orelse continue;
-                const steps = layout.fab.depth(a, m, pi, placed, faceTable()) catch continue;
-                const body = layout.fab.body(a, steps, layout.fab.rounds(a, pn.fab) catch &.{}) catch continue;
-                const o = panelOrigin(pi);
-                parts.append(a, .{ .name = doc.state.model.nameOf(pn), .body = body, .offset = .{ o.x, o.y } }) catch return;
-            }
-            if (m.spaceIndex(sid)) |si| for (m.spaces.items[si].generated.items) |g| {
-                const gc = gen_objects.genCache(g) orelse continue;
-                const s = gc.solid orelse continue;
-                const cl = gc.colour.color;
-                solids.append(a, .{ .name = doc.state.model.nameOf(g), .solid = s, .at = .{ g.at.x, g.at.y }, .rgb = .{ @as(f64, @floatFromInt(cl.r)) / 255, @as(f64, @floatFromInt(cl.g)) / 255, @as(f64, @floatFromInt(cl.b)) / 255 } }) catch return;
-            };
-        },
-    }
-    if (parts.items.len == 0 and solids.items.len == 0) {
-        tell("There is nothing in 3D to export here: promote a panel (P) and pad it (E), or open a plan's 3D view. ");
-        return;
-    }
-    var clock = mesh_jobs.Clock.start();
-    occt3d.writeMeshFile(doc.state.gpa, a, parts.items, solids.items, path, format orelse .glb, m.exportTolerance()) catch {
-        tell(std.fmt.bufPrint(&import_status_buf, "The 3D view could not be written: {s}. ", .{occt3d.lastError()}) catch "The 3D view could not be written. ");
-        return;
+    const path = if (format == null) (std.mem.concat(dvui.currentWindow().arena(), u8, &.{ path_in, ".glb" }) catch return) else path_in;
+    var w: MeshFile = .{ .arena = .init(doc.state.gpa), .src = meshExportSource(), .laid = doc.state.laid.?.hold(), .format = format orelse .glb, .tolerance = m.exportTolerance() };
+    // Generated objects' solids, copied (OCCT keeps their meshes in them):
+    // their extensions run here.
+    if (w.src == .space) if (m.spaceIndex(w.src.space)) |si| for (m.spaces.items[si].generated.items) |g| {
+        const gc = gen_objects.genCache(g) orelse continue;
+        const own = occt3d.translate(gc.solid orelse continue, .{ 0, 0, 0 }) catch continue;
+        const cl = gc.colour.color;
+        const name = w.arena.allocator().dupe(u8, doc.state.model.nameOf(g)) catch "";
+        w.solids.append(w.arena.allocator(), .{ .name = name, .solid = own, .at = .{ g.at.x, g.at.y }, .rgb = .{ @as(f64, @floatFromInt(cl.r)) / 255, @as(f64, @floatFromInt(cl.g)) / 255, @as(f64, @floatFromInt(cl.b)) / 255 } }) catch occt3d.freeSolid(own);
     };
-    const ms = clock.lap();
-    const size = if (std.Io.Dir.cwd().statFile(dvui.io, path, .{})) |st| st.size else |_| 0;
-    tell(std.fmt.bufPrint(&import_status_buf, "Exported {s} ({d} KB, {d} part{s}) in {d:.0} ms. ", .{ std.fs.path.basename(path), size / 1024, parts.items.len + solids.items.len, if (parts.items.len + solids.items.len == 1) "" else "s", ms }) catch "Exported. ");
+    files.write(MeshFile, path, w);
 }
+
+const MeshFile = struct {
+    arena: std.heap.ArenaAllocator,
+    src: mesh_jobs.MeshSource,
+    laid: *layout.laid.Laid,
+    solids: std.ArrayList(occt3d.PlacedSolid) = .empty,
+    format: occt3d.MeshFormat,
+    tolerance: f64,
+    parts: usize = 0,
+
+    pub fn write(w: *MeshFile, j: *files.Job) !void {
+        const gpa = j.t.host.gpa;
+        const a = j.a;
+        const m = &w.laid.model;
+        try j.t.at("copying the fonts");
+        const faces = try w.laid.ownFaces(gpa);
+        defer layout.laid.freeFaces(gpa, faces);
+        var parts: std.ArrayList(occt3d.NamedBody) = .empty;
+        const plan = if (w.src == .plan) m.plans.items[m.planIndex(w.src.plan) orelse return error.NoPlan].* else null;
+        for (m.panels.items, 0..) |pn, pi| {
+            try j.t.at("working out a panel's depth");
+            const placed = &w.laid.placed.items[m.parentSlot(.{ .panel = pi })];
+            const body = if (plan) |p| blk: {
+                const makes = for (p.parts) |pt| {
+                    if (refId(pt.panel) == pn.id) break true;
+                } else false;
+                if (!makes) continue;
+                const steps = mesh_jobs.planSteps(a, m, placed, faces, p, pi) catch continue;
+                break :blk layout.fab.body(a, steps, layout.fab.madeRounds(a, m, p, null, pi) catch &.{}) catch continue;
+            } else blk: {
+                if (refId(pn.space) != w.src.space or !pn.promoted) continue;
+                const steps = layout.fab.depth(a, m, pi, placed, faces) catch continue;
+                break :blk layout.fab.body(a, steps, layout.fab.rounds(a, pn.fab) catch &.{}) catch continue;
+            };
+            const o = m.posOf(pn);
+            try parts.append(a, .{ .name = m.nameOf(pn), .body = body, .offset = .{ o.x, o.y } });
+        }
+        w.parts = parts.items.len + w.solids.items.len;
+        if (w.parts == 0) return j.refuse("There is nothing in 3D to export here: promote a panel (P) and pad it (E), or open a plan's 3D view. ");
+        try j.t.at("writing solids as a mesh");
+        // (OCCT writes it itself, and the files beside it that a .gltf or
+        // an .obj names.)
+        occt3d.writeMeshFile(gpa, a, parts.items, w.solids.items, j.path, w.format, w.tolerance) catch |err| {
+            if (err == error.OutOfMemory) return error.OutOfMemory;
+            return j.refuse(try std.fmt.allocPrint(a, "The 3D view could not be written: {s}. ", .{occt3d.lastError()}));
+        };
+        j.size = if (std.Io.Dir.cwd().statFile(j.io(), j.path, .{})) |st| st.size else |_| 0;
+    }
+
+    pub fn done(w: *MeshFile, j: *files.Job) void {
+        sayFmt(.info, "Exported {s} ({d} KB, {d} part{s}) in {d:.0} ms. ", .{ j.base(), j.size / 1024, w.parts, if (w.parts == 1) "" else "s", @as(f64, @floatFromInt(j.ns)) / 1e6 });
+    }
+
+    pub fn deinit(w: *MeshFile) void {
+        for (w.solids.items) |s| occt3d.freeSolid(@constCast(s.solid));
+        w.laid.release();
+        w.arena.deinit();
+    }
+};
 
 /// The drawing exported as SVG: the one the sketch editor inks in, else
 /// the chosen sketch's, panel's, placed figure's or figure's.
@@ -3984,76 +4033,92 @@ pub fn exportDrawingOutlined(path: []const u8) void {
 /// as centrelines with their attributes or, `outlined`, as outlines.
 fn exportDrawingSvg(path: []const u8, outlined: bool) void {
     const fi = drawingToExport() orelse return;
-    const f = doc.state.model.figures.items[fi].*;
-    const data = layout.output.figureSvg(doc.state.gpa, f, .{ .title = doc.state.model.nameOf(f), .outline_strokes = outlined }) catch {
-        tell("The SVG could not be made. ");
-        return;
-    };
-    defer doc.state.gpa.free(data);
-    std.Io.Dir.cwd().writeFile(dvui.io, .{ .sub_path = path, .data = data }) catch {
-        tell("That file could not be written. ");
-        return;
-    };
-    // While the sketch has changes not yet accepted, what is written is
-    // what its uses see: the accepted drawing.
-    const pending = f.pending != null or (if (doc.state.model.sketchIndex(refId(f.sketch))) |si| doc.state.model.sketches.items[si].accepted != null else false);
-    doc.state.status = std.fmt.bufPrint(&import_status_buf, "Exported {s} as SVG, strokes {s} ({d} KB){s}. ", .{
-        std.fs.path.basename(path),
-        if (outlined) "outlined" else i18n.text("as centerlines"),
-        (data.len + 1023) / 1024,
-        if (pending) "; changes not yet accepted (Update) are left out" else "",
-    }) catch "Exported. ";
+    const f = doc.state.model.figures.items[fi];
+    files.write(DrawingSvg, path, .{
+        .figure = f.id,
+        .outlined = outlined,
+        // While the sketch has changes not yet accepted, what is written is
+        // what its uses see: the accepted drawing.
+        .pending = f.pending != null or (if (doc.state.model.sketchIndex(refId(f.sketch))) |si| doc.state.model.sketches.items[si].accepted != null else false),
+        .from = files.Document.take() catch return tell("The SVG could not be made. "),
+    });
 }
+
+const DrawingSvg = struct {
+    figure: ObjectId,
+    outlined: bool,
+    pending: bool,
+    from: files.Document,
+
+    pub fn make(w: *DrawingSvg, j: *files.Job) ![]const u8 {
+        try j.t.at("copying the drawing");
+        const m = try w.from.open();
+        const f = m.figures.items[m.figureIndex(w.figure) orelse return error.NoFigure].*;
+        try j.t.at("writing a drawing out as SVG");
+        return layout.output.figureSvg(j.a, f, .{ .title = m.nameOf(f), .outline_strokes = w.outlined });
+    }
+
+    pub fn done(w: *DrawingSvg, j: *files.Job) void {
+        doc.state.status = std.fmt.bufPrint(&import_status_buf, "Exported {s} as SVG, strokes {s} ({d} KB){s}. ", .{
+            j.base(),
+            if (w.outlined) "outlined" else i18n.text("as centerlines"),
+            (j.size + 1023) / 1024,
+            if (w.pending) "; changes not yet accepted (Update) are left out" else "",
+        }) catch "Exported. ";
+    }
+
+    pub fn deinit(w: *DrawingSvg) void {
+        w.from.deinit();
+    }
+};
 
 /// Reads the palette at `path` (`layout.palette`) into a colour sheet of
 /// the document's, recording where it came from, as one undoable step; the
 /// sheet opens beside the canvas, and its names are offered for pens and
 /// fills before the built-in ones.
 pub fn importColours(path: []const u8) void {
-    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, doc.state.gpa, .limited(16 << 20)) catch {
-        tell("That file could not be read. ");
-        return;
-    };
-    defer doc.state.gpa.free(bytes);
-    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
-    defer arena.deinit();
-    const aa = arena.allocator();
-    const p = layout.palette.read(aa, bytes) catch {
-        tell("No colors were found in that file: Graven reads Adobe swatch exchange (.ase), GIMP palettes (.gpl), and tables of names and colors. ");
-        return;
-    };
-    const csv = layout.palette.toCsv(aa, p) catch return;
-    import_count += 1;
-    const key = mergeKey(.{ "colour import", import_count });
-    const name = if (p.name.len > 0) p.name else std.fs.path.stem(path);
-    const id = doc.hist.doMerged(&doc.state.model, key, .addColourSheet, .{ name, csv }) catch {
-        tell("Those colors could not be imported. ");
-        return;
-    };
-    {
-        const abs = std.fs.path.resolve(aa, &.{path}) catch path;
-        const doc_dir: ?[]const u8 = if (doc.file_path) |fp| std.fs.path.dirname(std.fs.path.resolve(aa, &.{fp}) catch fp) else null;
-        const uri = layout.import.sourceUri(aa, abs, doc_dir) catch "";
-        const hash = layout.import.sha256Hex(bytes);
-        if (uri.len > 0) _ = doc.hist.doMerged(&doc.state.model, key, .addSheetSource, .{ id, .{ .uri = uri, .sha256 = &hash, .imported = nowSeconds() } }) catch {};
-    }
-    openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
-    const msg = i18n.format(&import_status_buf, "Imported {d} color{s}.{s} ", .{
-        p.entries.len,                                                                             if (p.entries.len == 1) "" else "s",
-        if (p.skipped > 0) i18n.text(" Some swatches were left out (CMYK, or no color).") else "",
-    });
-    tell(msg);
+    files.read(ImportColours, path, .{});
 }
+
+const ImportColours = struct {
+    pub const Got = struct { csv: []const u8, name: []const u8, entries: usize, skipped: usize, sha256: [64]u8 };
+
+    pub fn read(_: *ImportColours, j: *files.Job) !Got {
+        const bytes = try j.bytes(16 << 20);
+        try j.t.at("reading a palette");
+        const p = layout.palette.read(j.a, bytes) catch return j.refuse("No colors were found in that file: Graven reads Adobe swatch exchange (.ase), GIMP palettes (.gpl), and tables of names and colors. ");
+        return .{ .csv = try layout.palette.toCsv(j.a, p), .name = if (p.name.len > 0) p.name else j.stem(), .entries = p.entries.len, .skipped = p.skipped, .sha256 = layout.import.sha256Hex(bytes) };
+    }
+
+    pub fn give(_: *ImportColours, j: *files.Job, got: Got) void {
+        import_count += 1;
+        const key = mergeKey(.{ "colour import", import_count });
+        const id = doc.hist.doMerged(&doc.state.model, key, .addColourSheet, .{ got.name, got.csv }) catch return tell("Those colors could not be imported. ");
+        if (files.sourceOf(j.a, j.path, &got.sha256)) |src| _ = doc.hist.doMerged(&doc.state.model, key, .addSheetSource, .{ id, src }) catch {};
+        openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
+        tell(i18n.format(&import_status_buf, "Imported {d} color{s}.{s} ", .{
+            got.entries,                                                                               if (got.entries == 1) "" else "s",
+            if (got.skipped > 0) i18n.text(" Some swatches were left out (CMYK, or no color).") else "",
+        }));
+    }
+};
 
 /// Opens the document at `path`, replacing the one open; when it holds
 /// unsaved steps, asks first whether to keep them.
 pub fn openDocument(path: []const u8) void {
+    openDocumentSaying(path, null);
+}
+
+/// As `openDocument`, `said` when it is open.
+pub fn openDocumentSaying(path: []const u8, said: ?[]const u8) void {
     // A file opens alone (Mnemopyx, 2026-12-15: no projects; the Browser
     // lists what is loaded, nothing beside it), in place of the one open:
     // one .gnf per running Graven.
     if (doc.part_open) {
         if (replace_path) |r| doc.state.gpa.free(r);
         replace_path = doc.state.gpa.dupe(u8, path) catch return;
+        if (replace_said) |r| doc.state.gpa.free(r);
+        replace_said = if (said) |t| doc.state.gpa.dupe(u8, t) catch null else null;
         leave(.open_path);
         return;
     }
@@ -4068,80 +4133,215 @@ pub fn openDocument(path: []const u8) void {
         redraw.ask();
         return;
     }
-    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, doc.state.gpa, .limited(1 << 30)) catch {
-        tell("That file could not be read. ");
-        return;
-    };
-    defer doc.state.gpa.free(bytes);
-    // Changes a run that ended without saving left for this file, offered
-    // back if it is the very file they were recorded against.
-    const with_log = recovery_log.recover(doc.state.gpa, path, bytes);
-    defer if (with_log) |b| doc.state.gpa.free(b);
-    var opened = history.openFile(doc.state.gpa, with_log orelse bytes) catch |err| {
-        doc.state.status = switch (err) {
-            error.BadFile, error.NoModel => "That is not a Graven document. ",
-            error.TooNew => "That document is from a newer Graven. ",
-            error.BadChecksum, error.Truncated => "That document is damaged where its model is stored: it cannot be opened. ",
-            else => "That document could not be opened. ",
-        };
-        return;
-    };
-    if (opened.unsaved != null) {
-        const p = doc.state.gpa.dupe(u8, path) catch {
-            opened.model.deinit();
-            opened.history.deinit();
-            return;
-        };
-        recovery = .{ .opened = opened, .path = p };
-        redraw.ask();
-        return;
-    }
-    install(&opened, path);
-    tell(if (opened.damaged) "Opened. The end of the file was damaged: the last changes in it are lost. " else "Opened. ");
+    openAs(path, .file, said);
 }
 
 /// Opens the document at `path` as an untitled copy (Save asks where):
 /// an example stays as it is. Its fonts are still looked for beside it.
 pub fn openExample(path: []const u8) void {
-    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, doc.state.gpa, .limited(1 << 30)) catch {
-        tell("The example is not there: Graven looks for it in examples/, from where it was started. ");
-        return;
+    openAs(path, .example, null);
+}
+
+/// The document at `path` read off the event thread, then made the one
+/// open; `said` in place of "Opened."
+fn openAs(path: []const u8, what: Opening.What, said: ?[]const u8) void {
+    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
+    const a = arena.allocator();
+    const text = if (said) |t| a.dupe(u8, t) catch null else null;
+    const work = a.dupe(u8, work_folder.path(a)) catch "";
+    files.read(Opening, path, .{
+        .arena = arena,
+        .what = what,
+        .said = text,
+        .work = work,
+        .dir = std.fs.path.dirname(platform.absolutePath(dvui.io, a, path) orelse path) orelse ".",
+        // Changes a run that ended without saving left for this file, offered
+        // back if it is the very file they were recorded against.
+        .log = if (what == .file) recovery_log.claim(path) else null,
+        .generation = doc.doc_generation,
+        .revision = doc.state.model.revision,
+    });
+}
+
+/// What came with a document opened: what its file was, for the recovery
+/// log, and its linked images that could not be used.
+const Came = struct {
+    base: ?[32]u8 = null,
+    problems: canvas_images.Problems = .empty,
+};
+
+const Opening = struct {
+    arena: std.heap.ArenaAllocator,
+    what: What,
+    said: ?[]const u8,
+    work: []const u8,
+    /// Its folder: linked images are looked for from it.
+    dir: []const u8,
+    /// The recovery log claimed for it, until something is made of it.
+    log: ?[]u8,
+    /// The document open when it was asked for.
+    generation: u64,
+    revision: u64,
+
+    const What = enum {
+        file,
+        /// An untitled copy of it.
+        example,
+        /// Untitled work a recovery log kept: `path` is the log.
+        untitled,
+        /// A save that did not reach `path`, to be saved elsewhere.
+        pending,
     };
-    defer doc.state.gpa.free(bytes);
-    var opened = history.openFile(doc.state.gpa, bytes) catch {
-        tell("The example could not be opened. ");
-        return;
-    };
-    // New work is a project (the owner, 2026-12-05): with none open, one
-    // named after the example. (Not under the GUI's tests.)
-    if (!project_open and !builtin.is_test) {
-        const title = if (history.readMeta(dvui.currentWindow().arena(), bytes)) |meta| (if (meta.title.len > 0) meta.title else std.fs.path.stem(path)) else std.fs.path.stem(path);
-        if (!createProject(title)) {
-            opened.model.deinit();
-            opened.history.deinit();
-            return;
+    /// (What it was asked for beside is looked at in `give`.)
+    pub const any_document = true;
+    pub const Got = struct { opened: history.Opened, came: Came, log: enum { none, stale, unread, used } = .none, title: []const u8 = "" };
+
+    pub fn read(w: *Opening, j: *files.Job) !Got {
+        const gpa = j.t.host.gpa;
+        const held = switch (w.what) {
+            .pending => staged_save.pendingFor(j.io(), w.work, j.a, j.path) orelse return j.refuse("The kept save could not be opened. "),
+            else => try j.bytes(1 << 30),
+        };
+        var log: @FieldType(Got, "log") = .none;
+        var bytes: []const u8 = held;
+        var base: ?[32]u8 = null;
+        switch (w.what) {
+            .file => {
+                base = log_file.baseOf(held);
+                if (w.log) |name| {
+                    log = .unread;
+                    if (j.bytesOf(name, 1 << 30)) |text| {
+                        if (log_file.parse(text)) |l| {
+                            if (!std.mem.eql(u8, &l.base, &base.?)) {
+                                log = .stale;
+                            } else if (l.at == log_file.whole) {
+                                log = .used;
+                                bytes = l.bytes;
+                            }
+                        }
+                    } else |err| if (err == error.Canceled or err == error.OutOfMemory) return err;
+                }
+            },
+            .untitled => bytes = (log_file.parse(held) orelse return j.refuse("The recovered work could not be read. ")).bytes,
+            .example, .pending => {},
+        }
+        try j.t.at("reading a document");
+        var opened = history.openFile(gpa, bytes) catch |err| return j.refuse(switch (w.what) {
+            .example => "The example could not be opened. ",
+            .untitled => "The recovered work could not be opened. ",
+            .pending => "The kept save could not be opened. ",
+            .file => switch (err) {
+                error.BadFile, error.NoModel => "That is not a Graven document. ",
+                error.TooNew => "That document is from a newer Graven. ",
+                error.BadChecksum, error.Truncated => "That document is damaged where its model is stored: it cannot be opened. ",
+                else => "That document could not be opened. ",
+            },
+        });
+        errdefer close(&opened);
+        try j.t.at("reading a document's images");
+        const problems = if (w.what == .untitled) &.{} else try layout.linked.load(&opened.model, j.a, j.io(), w.dir);
+        const title = if (w.what != .example) "" else if (history.readMeta(j.a, bytes)) |meta| meta.title else "";
+        return .{ .opened = opened, .came = .{ .base = base, .problems = canvas_images.problemsOf(gpa, problems, w.dir) }, .log = log, .title = title };
+    }
+
+    fn close(o: *history.Opened) void {
+        o.model.deinit();
+        o.history.deinit();
+    }
+
+    pub fn drop(got: *Got) void {
+        close(&got.opened);
+        canvas_images.dropProblems(doc.state.gpa, &got.came.problems);
+    }
+
+    pub fn refused(w: *Opening, _: *files.Job, why: []const u8) void {
+        tell(if (w.what == .example and std.mem.eql(u8, why, "That file could not be read. "))
+            "The example is not there: Graven looks for it in examples/, from where it was started. "
+        else
+            why);
+    }
+
+    pub fn give(w: *Opening, j: *files.Job, got_: Got) void {
+        var got = got_;
+        // Work begun while it was read is not thrown away for it.
+        if (doc.part_open and doc.hist.isDirty() and (doc.doc_generation != w.generation or doc.state.model.revision != w.revision)) {
+            drop(&got);
+            return sayFmt(.warning, "{s} was not opened: the document open has unsaved changes. ", .{j.base()});
+        }
+        const opened = &got.opened;
+        switch (w.what) {
+            .file => {
+                // The log's fate (what is not used or set aside stays where it is).
+                if (w.log) |l| switch (got.log) {
+                    .used => recovery_log.offer(l),
+                    .stale => recovery_log.setAside(l),
+                    .none, .unread => recovery_log.forget(l),
+                };
+                w.log = null;
+                if (opened.unsaved != null) {
+                    if (recovery) |*r| r.drop();
+                    recovery = .{ .opened = got.opened, .path = doc.state.gpa.dupe(u8, j.path) catch return drop(&got), .came = got.came };
+                    return;
+                }
+                install(opened, j.path, &got.came);
+                if (got.log == .stale)
+                    tell("Unsaved changes were found for this file, recorded against an earlier version of it; the file has changed since, so they were not applied (kept in the work folder's set-aside folder). ")
+                else
+                    tell(if (opened.damaged) "Opened. The end of the file was damaged: the last changes in it are lost. " else w.said orelse "Opened. ");
+            },
+            .untitled => {
+                ensureProject();
+                install(opened, null, &got.came);
+                // Never saved, with every step unsaved.
+                doc.hist.saved = null;
+                for (recovery_log.untitled.items, 0..) |u, k| if (std.mem.eql(u8, u.log, j.path)) {
+                    recovery_log.untitledOpened(k);
+                    break;
+                };
+                tell("Opened as it was when Graven ended. It is not saved yet. ");
+            },
+            .pending => {
+                install(opened, j.path, &got.came);
+                setFilePath(null);
+                doc.hist.read_only = false;
+                // Unsaved until it is saved somewhere: a step marks it changed.
+                doc.hist.saved = null;
+                staged_save.dropPending(dvui.io, w.work, j.path);
+                askSaveAs();
+            },
+            .example => {
+                // New work is a project (the owner, 2026-12-05): with none open, one
+                // named after the example. (Not under the GUI's tests.)
+                if (!project_open and !builtin.is_test and !createProject(if (got.title.len > 0) got.title else j.stem())) return drop(&got);
+                // Not a recovery: an example has no unsaved steps worth keeping.
+                opened.discardUnsaved() catch {};
+                // An untitled copy: writable, whatever the example is.
+                opened.history.read_only = false;
+                install(opened, j.path, &got.came);
+                setFilePath(null);
+                // In no project: its linked images kept in it (embedded), as read.
+                embedLinkedImages();
+                // Untitled, as a new part is: "Part n".
+                namePart();
+                doc.fonts_from = doc.state.gpa.dupe(u8, j.path) catch null;
+                doc.hist.markSaved();
+                // Shown whole: its panels fill the view.
+                var all: ?geom.Box = null;
+                for (doc.state.model.panels.items) |pn| {
+                    all = if (all) |b| b.join(pn.box(doc.state.model.posOf(pn))) else pn.box(doc.state.model.posOf(pn));
+                }
+                if (all) |b| doc.state.view.fit = b;
+                tell("Opened the example as a new, untitled document. ");
+            },
         }
     }
-    // Not a recovery: an example has no unsaved steps worth keeping.
-    opened.discardUnsaved() catch {};
-    // An untitled copy: writable, whatever the example is.
-    opened.history.read_only = false;
-    install(&opened, path);
-    setFilePath(null);
-    // In no project: its linked images kept in it (embedded), as read.
-    embedLinkedImages();
-    // Untitled, as a new part is: "Part n".
-    namePart();
-    doc.fonts_from = doc.state.gpa.dupe(u8, path) catch null;
-    doc.hist.markSaved();
-    // Shown whole: its panels fill the view.
-    var all: ?geom.Box = null;
-    for (doc.state.model.panels.items) |pn| {
-        all = if (all) |b| b.join(pn.box(doc.state.model.posOf(pn))) else pn.box(doc.state.model.posOf(pn));
+
+    pub fn deinit(w: *Opening) void {
+        // Not made anything of: offered again when the file is next opened.
+        if (w.log) |l| recovery_log.unclaim(l);
+        w.arena.deinit();
     }
-    if (all) |b| doc.state.view.fit = b;
-    tell("Opened the example as a new, untitled document. ");
-}
+};
 
 /// Where a self-contained export is offered: the project's exports/
 /// folder, the part's name.
@@ -4160,64 +4360,94 @@ pub fn selfContainedName() []const u8 {
 /// as it stands now, without its undo history; the part itself is not
 /// changed. Opened elsewhere, it is brought into that project.
 pub fn exportSelfContained(path: []const u8) void {
-    const gpa = doc.state.gpa;
-    const a = dvui.currentWindow().arena();
-    var copy = layout.native.Copy.take(gpa, &doc.state.model) catch {
-        tell("The part could not be exported. ");
-        return;
+    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
+    const w = selfContained(&arena) catch {
+        arena.deinit();
+        return tell("The part could not be exported. ");
     };
-    var m = copy.open() catch {
-        tell("The part could not be exported. ");
-        return;
-    };
-    defer m.deinit();
-    var missing: usize = 0;
-    // Images: their bytes in it (read when the part was opened).
-    for (m.image_files.items, doc.state.model.image_files.items) |f, live| if (f.path.len > 0) {
-        f.data = if (live.data.len > 0) live.data else (layout.linked.get(f.sha256) orelse "");
-        if (f.data.len == 0) missing += 1;
-        f.path = "";
-        f.sha256 = "";
-    };
-    for (m.spaces.items, doc.state.model.spaces.items) |sp, live_sp| for (sp.images.items, live_sp.images.items) |*im, live| if (im.path.len > 0) {
-        im.data = if (live.data.len > 0) live.data else (layout.linked.get(im.sha256) orelse "");
-        if (im.data.len == 0) missing += 1;
-        im.path = "";
-        im.sha256 = "";
-    };
-    // 3D references: their STEP files in it.
-    for (m.references3d.items) |r| if (r.data.len == 0) {
-        const file = mesh_jobs.refPath(a, r.path);
-        const data = std.Io.Dir.cwd().readFileAlloc(dvui.io, file, a, .limited(1 << 30)) catch {
-            missing += 1;
-            continue;
-        };
-        r.data = data;
-        r.sha256 = a.dupe(u8, &layout.linked.sha256Hex(data)) catch "";
-        r.path = std.fs.path.basename(r.path);
-    };
-    var h = history.History.init(gpa);
-    defer h.deinit();
-    h.reset(&m) catch {
-        tell("The part could not be exported. ");
-        return;
-    };
-    h.setMeta(doc.hist.title, doc.hist.description) catch {};
-    const out = history.archiveBytes(&h, &m, gpa) catch {
-        tell("The part could not be exported. ");
-        return;
-    };
-    defer gpa.free(out);
-    makeFolderFor(path);
-    if (staged_save.save(dvui.io, work_folder.path(dvui.currentWindow().arena()), path, out, null, log_file.baseOf) != .saved) {
-        tell("The part could not be written there. ");
-        return;
-    }
-    tell(if (missing > 0)
-        (std.fmt.bufPrint(&status_buf, "Exported self-contained, but {d} file{s} could not be read and {s} left out. ", .{ missing, if (missing == 1) "" else "s", if (missing == 1) "is" else "are" }) catch "Exported, with files left out. ")
-    else
-        "Exported self-contained: its images and STEP files are in it. ");
+    files.write(SelfContained, path, w);
 }
+
+fn selfContained(arena: *std.heap.ArenaAllocator) !SelfContained {
+    const a = arena.allocator();
+    const refs = try a.alloc([]const u8, doc.state.model.references3d.items.len);
+    for (doc.state.model.references3d.items, refs) |r, *f| f.* = try a.dupe(u8, mesh_jobs.refPath(a, r.path));
+    const title = try a.dupe(u8, doc.hist.title);
+    const description = try a.dupe(u8, doc.hist.description);
+    const work = try a.dupe(u8, work_folder.path(a));
+    return .{ .from = try .take(), .refs = refs, .title = title, .description = description, .work = work, .arena = arena.* };
+}
+
+const SelfContained = struct {
+    arena: std.heap.ArenaAllocator,
+    from: files.Document,
+    /// The 3D references' files, by index.
+    refs: []const []const u8,
+    title: []const u8,
+    description: []const u8,
+    work: []const u8,
+    missing: usize = 0,
+
+    pub fn write(w: *SelfContained, j: *files.Job) !void {
+        const gpa = j.t.host.gpa;
+        try j.t.at("copying the part");
+        const m = try w.from.open();
+        // Images: their bytes in it (read when the part was opened).
+        for (m.image_files.items) |f| if (f.path.len > 0) {
+            f.data = w.linked(f.data, f.sha256);
+            f.path = "";
+            f.sha256 = "";
+        };
+        for (m.spaces.items) |sp| for (sp.images.items) |*im| if (im.path.len > 0) {
+            im.data = w.linked(im.data, im.sha256);
+            im.path = "";
+            im.sha256 = "";
+        };
+        // 3D references: their STEP files in it.
+        for (m.references3d.items, w.refs) |r, file| if (r.data.len == 0) {
+            const data = j.bytesOf(file, 1 << 30) catch |err| switch (err) {
+                error.Canceled, error.OutOfMemory => return err,
+                else => {
+                    w.missing += 1;
+                    continue;
+                },
+            };
+            r.data = data;
+            r.sha256 = try j.a.dupe(u8, &layout.linked.sha256Hex(data));
+            r.path = std.fs.path.basename(r.path);
+        };
+        try j.t.at("writing the part out");
+        var h = history.History.init(gpa);
+        defer h.deinit();
+        try h.reset(m);
+        try h.setMeta(w.title, w.description);
+        const out = try history.archiveBytes(&h, m, gpa);
+        defer gpa.free(out);
+        try j.t.at("saving the part's copy");
+        if (staged_save.save(j.io(), w.work, j.path, out, null, log_file.baseOf) != .saved) return j.refuse("The part could not be written there. ");
+        j.size = out.len;
+    }
+
+    fn linked(w: *SelfContained, data: []const u8, sha256: []const u8) []const u8 {
+        if (data.len > 0) return data;
+        return layout.linked.get(sha256) orelse {
+            w.missing += 1;
+            return "";
+        };
+    }
+
+    pub fn done(w: *SelfContained, _: *files.Job) void {
+        if (w.missing > 0)
+            sayFmt(.warning, "Exported self-contained, but {d} file{s} could not be read and {s} left out. ", .{ w.missing, if (w.missing == 1) "" else "s", if (w.missing == 1) "is" else "are" })
+        else
+            tell("Exported self-contained: its images and STEP files are in it. ");
+    }
+
+    pub fn deinit(w: *SelfContained) void {
+        w.from.deinit();
+        w.arena.deinit();
+    }
+};
 
 /// The open part's linked images, read already, embedded again: a copy
 /// that leaves its project (an example opened as an untitled part).
@@ -4231,7 +4461,7 @@ fn embedLinkedImages() void {
 }
 
 /// Makes `opened` the document open, from `path` (null: untitled).
-fn install(opened: *history.Opened, path: ?[]const u8) void {
+fn install(opened: *history.Opened, path: ?[]const u8, came: *Came) void {
     // A part of its own; a new part still empty (nothing in it, nothing
     // done) gives way to it.
     const reuse = doc.part_open and doc.file_path == null and !doc.hist.isDirty() and doc.hist.stepCount() == 0;
@@ -4253,12 +4483,9 @@ fn install(opened: *history.Opened, path: ?[]const u8) void {
     loadViews(opened.views);
     setFilePath(path);
     doc.autosave_paused = false;
-    doc.log_base = null;
+    doc.log_base = came.base;
     doc.logged = null;
-    if (path) |p| {
-        recovery_log.noteBase(p);
-        canvas_images.loadLinkedImages(p);
-    }
+    canvas_images.noteProblems(&came.problems);
     if (doc.hist.read_only) noteReadOnly(doc.state.file_name);
     // Sheets stay in the file (no projects, Mnemopyx 2026-12-15).
     redraw.ask();
@@ -4351,8 +4578,8 @@ fn recoveryPrompt() void {
 
 /// Installs the recovered document. The file is not written: it is saved
 /// only when the user saves; kept changes stay in the recovery log, whole.
-fn finishRecovery(rec: anytype) void {
-    install(&rec.opened, rec.path);
+fn finishRecovery(rec: *Recovery) void {
+    install(&rec.opened, rec.path, &rec.came);
     recovery_log.answered();
     doc.state.gpa.free(rec.path);
     recovery = null;
@@ -4377,23 +4604,19 @@ fn pendingPrompt() void {
     keyButton(@src(), "finish-saving", 0, .{});
 }
 
-/// Opens a pending save's staged copy as an untitled part, then asks
-/// where to save it.
-fn openPendingElsewhere(path: []const u8) void {
-    const gpa = doc.state.gpa;
-    const staged = staged_save.pendingFor(dvui.io, work_folder.path(dvui.currentWindow().arena()), gpa, path) orelse return;
-    defer gpa.free(staged);
-    var opened = history.openFile(gpa, staged) catch {
-        tell("The kept save could not be opened. ");
-        return;
-    };
-    install(&opened, path);
-    setFilePath(null);
-    doc.hist.read_only = false;
-    // Unsaved until it is saved somewhere: a step marks it changed.
-    doc.hist.saved = null;
-    askSaveAs();
-}
+/// The save kept for `path` written there again, and the file opened.
+const FinishSave = struct {
+    work: []const u8,
+
+    pub fn write(w: *FinishSave, j: *files.Job) !void {
+        try j.t.at("finishing a save");
+        if (!staged_save.finishPending(j.io(), w.work, j.path)) return j.refuse("It still could not be written there: the save stays kept in the work folder. ");
+    }
+
+    pub fn done(_: *FinishSave, j: *files.Job) void {
+        openDocumentSaying(j.path, "The save is finished: the file now holds it. ");
+    }
+};
 
 /// Another run (or program) wrote to the file since this one did.
 fn contentionPrompt() void {
@@ -11104,10 +11327,7 @@ const handlers_shell = [_]ButtonHandler{
         fn f(_: i32) void {
             const rec = &(recovery orelse return);
             recovery_log.unanswered(rec.path);
-            rec.opened.model.deinit();
-            rec.opened.history.deinit();
-            doc.state.gpa.free(rec.path);
-            recovery = null;
+            rec.drop();
         }
     }.f),
     handler("dialog.recovery.discard-them", struct {
@@ -11115,11 +11335,8 @@ const handlers_shell = [_]ButtonHandler{
             const rec = &(recovery orelse return);
             // From the recovery log: the file itself is the save.
             if (recovery_log.offered != null) {
-                const path = rec.path;
-                defer doc.state.gpa.free(path);
-                rec.opened.model.deinit();
-                rec.opened.history.deinit();
-                recovery = null;
+                const path = dvui.currentWindow().arena().dupe(u8, rec.path) catch return;
+                rec.drop();
                 recovery_log.answered();
                 openDocument(path);
                 return;
@@ -11147,12 +11364,7 @@ const handlers_shell = [_]ButtonHandler{
             const path = pending_transfer orelse return;
             pending_transfer = null;
             defer doc.state.gpa.free(path);
-            if (!staged_save.finishPending(dvui.io, work_folder.path(dvui.currentWindow().arena()), path)) {
-                tell("It still could not be written there: the save stays kept in the work folder. ");
-                return;
-            }
-            openDocument(path);
-            tell("The save is finished: the file now holds it. ");
+            files.write(FinishSave, path, .{ .work = work_folder.path(dvui.currentWindow().arena()) });
         }
     }.f),
     handler("dialog.pending-save.save-elsewhere", struct {
@@ -11160,8 +11372,8 @@ const handlers_shell = [_]ButtonHandler{
             const path = pending_transfer orelse return;
             pending_transfer = null;
             defer doc.state.gpa.free(path);
-            openPendingElsewhere(path);
-            staged_save.dropPending(dvui.io, work_folder.path(dvui.currentWindow().arena()), path);
+            // (The save is let go once it is open.)
+            openAs(path, .pending, null);
         }
     }.f),
     handler("dialog.pending-save.discard-it", struct {

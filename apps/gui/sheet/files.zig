@@ -7,6 +7,7 @@ const elements = @import("../elements.zig");
 const geom = layout.geom;
 const app = @import("../main.zig");
 const doc = @import("../doc.zig");
+const files = @import("../files.zig");
 const canvas_view = @import("../canvas/view.zig");
 
 /// The sheet to export: the one shown, else the one chosen.
@@ -34,23 +35,67 @@ pub fn sheetExportName() []const u8 {
 }
 
 /// Writes the sheet to export as CSV at `path`; to an .xlsx path, every
-/// sheet of the part or workbook (`exportXlsx`).
+/// sheet of the part or workbook, as an Excel workbook.
 pub fn exportSheet(path: []const u8) void {
-    if (std.ascii.endsWithIgnoreCase(path, ".xlsx")) return exportXlsx(path);
-    const id = sheetToExport() orelse return;
-    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
-    defer arena.deinit();
-    const csv = layout.import.sheetToCsv(arena.allocator(), &doc.state.model, id) catch {
-        app.tell("The sheet could not be written out. ");
-        return;
-    };
-    std.Io.Dir.cwd().writeFile(dvui.io, .{ .sub_path = path, .data = csv }) catch {
-        app.tell("That file could not be written. ");
-        return;
-    };
-    const sh = doc.state.model.sheets.items[doc.state.model.sheetIndex(id).?].*;
-    app.tell(std.fmt.bufPrint(&app.import_status_buf, "Exported {d} row{s} and {d} column{s} to {s}. ", .{ sh.gridRows(), if (sh.gridRows() == 1) "" else "s", sh.gridCols(), if (sh.gridCols() == 1) "" else "s", std.fs.path.basename(path) }) catch "Exported. ");
+    const xlsx = std.ascii.endsWithIgnoreCase(path, ".xlsx");
+    const id = sheetToExport() orelse if (xlsx) .none else return;
+    if (doc.state.model.sheets.items.len == 0) return app.tell("There are no sheets here to export. ");
+    const from = files.Document.take() catch return app.tell("The sheet could not be written out. ");
+    if (xlsx) files.write(Workbook, path, .{ .from = from }) else files.write(Table, path, .{ .from = from, .sheet = id });
 }
+
+/// One sheet written as CSV.
+const Table = struct {
+    from: files.Document,
+    sheet: layout.model.ObjectId,
+    rows: usize = 0,
+    cols: usize = 0,
+
+    pub fn make(w: *Table, j: *files.Job) ![]const u8 {
+        try j.t.at("copying the sheet");
+        const m = try w.from.open();
+        try j.t.at("writing a sheet out as CSV");
+        const sh = m.sheets.items[m.sheetIndex(w.sheet) orelse return error.NoSheet];
+        w.rows = sh.gridRows();
+        w.cols = sh.gridCols();
+        return layout.import.sheetToCsv(j.a, m, w.sheet) catch return j.refuse("The sheet could not be written out. ");
+    }
+
+    pub fn done(w: *Table, j: *files.Job) void {
+        app.tell(std.fmt.bufPrint(&app.import_status_buf, "Exported {d} row{s} and {d} column{s} to {s}. ", .{ w.rows, if (w.rows == 1) "" else "s", w.cols, if (w.cols == 1) "" else "s", j.base() }) catch "Exported. ");
+    }
+
+    pub fn deinit(w: *Table) void {
+        w.from.deinit();
+    }
+};
+
+/// Every sheet of the part or workbook written as an Excel workbook
+/// (.xlsx): values, formulas in Excel's words, each formula's value kept
+/// beside it; no styling yet.
+const Workbook = struct {
+    from: files.Document,
+    sheets: usize = 0,
+    values_only: usize = 0,
+
+    pub fn make(w: *Workbook, j: *files.Job) ![]const u8 {
+        try j.t.at("copying the sheets");
+        const m = try w.from.open();
+        try j.t.at("writing the sheets out as a workbook");
+        const out = try layout.xlsx_sheets.write(j.a, m);
+        w.sheets = out.sheets;
+        w.values_only = out.values_only;
+        return out.bytes;
+    }
+
+    pub fn done(w: *Workbook, j: *files.Job) void {
+        app.tell(std.fmt.bufPrint(&app.import_status_buf, "Exported {d} sheet{s} to {s}.{s} ", .{ w.sheets, if (w.sheets == 1) "" else "s", j.base(), if (w.values_only > 0) " Formulas naming rows or columns by name went as their values." else "" }) catch "Exported. ");
+    }
+
+    pub fn deinit(w: *Workbook) void {
+        w.from.deinit();
+    }
+};
 
 /// Where a legend table goes: into the sheet shown or chosen; else a new
 /// sheet over the grid, track or panel chosen.
@@ -108,77 +153,75 @@ fn textTable(bytes: []const u8) bool {
 /// legend sheet (see `sheetImportTarget`), recording where it came from,
 /// as one undoable step; a new sheet opens beside the canvas.
 pub fn importSheet(path: []const u8) void {
-    if (std.ascii.endsWithIgnoreCase(path, ".xlsx")) return importXlsx(path);
+    if (std.ascii.endsWithIgnoreCase(path, ".xlsx")) return readWorkbook(path);
     // The extension picks the reader; any other is refused with why,
     // never read as a best effort (Mnemopyx, 2026-12-15).
     if (unsupportedSheet(path)) |why| return importFailed(why);
-    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, doc.state.gpa, .limited(16 << 20)) catch {
-        app.tell("That file could not be read. ");
-        return;
-    };
-    defer doc.state.gpa.free(bytes);
-    if (!textTable(bytes)) {
-        importFailed("That file is not a text table (CSV): it holds binary data or text that is not UTF-8. Nothing was imported. ");
-        return;
+    files.read(Imported, path, .{ .target = sheetImportTarget() });
+}
+
+/// A text table read, into what was chosen when it was asked for.
+const Imported = struct {
+    target: ?layout.import.SheetTarget,
+
+    pub const Got = struct { bytes: []const u8, sha256: [64]u8, table: ?layout.import.Table };
+
+    pub fn read(w: *Imported, j: *files.Job) !Got {
+        const bytes = try j.bytes(16 << 20);
+        try j.t.at("reading a table");
+        if (!textTable(bytes)) return j.refuse("That file is not a text table (CSV): it holds binary data or text that is not UTF-8. Nothing was imported. ");
+        const sha = layout.import.sha256Hex(bytes);
+        if (w.target == null) return .{ .bytes = bytes, .sha256 = sha, .table = null };
+        const table = layout.import.parseTable(j.a, bytes) catch return j.refuse("The table could not be imported. ");
+        if (table.rows.len < 2) return j.refuse("That table has no rows under its header. ");
+        return .{ .bytes = bytes, .sha256 = sha, .table = table };
     }
-    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
-    defer arena.deinit();
-    const aa = arena.allocator();
-    var target = sheetImportTarget() orelse {
-        // Nothing to go into: a worksheet of its own (the table as it is), which
-        // tracks read by their tiles' numbers (2026-12-12).
-        const abs = std.fs.path.resolve(aa, &.{path}) catch path;
-        const doc_dir: ?[]const u8 = if (doc.file_path) |fp| std.fs.path.dirname(std.fs.path.resolve(aa, &.{fp}) catch fp) else null;
-        const uri = layout.import.sourceUri(aa, abs, doc_dir) catch "";
-        var sheet_name_buf: [100]u8 = undefined;
-        const name = doc.state.model.freshOrSame(&sheet_name_buf, .sheets, std.fs.path.stem(path), "Sheet");
-        const id = app.act(.addSheetCsv, .{ name, bytes, uri }) catch {
-            app.tell("The table could not be imported. ");
+
+    pub fn refused(_: *Imported, _: *files.Job, why: []const u8) void {
+        importFailed(why);
+    }
+
+    pub fn give(w: *Imported, j: *files.Job, got: Got) void {
+        const aa = j.a;
+        const m = &doc.state.model;
+        const source = files.sourceOf(aa, j.path, &got.sha256);
+        const table = got.table orelse {
+            // Nothing to go into: a worksheet of its own (the table as it is), which
+            // tracks read by their tiles' numbers (2026-12-12).
+            var sheet_name_buf: [100]u8 = undefined;
+            const name = m.freshOrSame(&sheet_name_buf, .sheets, j.stem(), "Sheet");
+            const id = app.act(.addSheetCsv, .{ name, got.bytes, if (source) |s| s.uri else "" }) catch return app.tell("The table could not be imported. ");
+            doc.state.context = .{ .sheet = id };
+            app.openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
+            app.tell("Imported as a new worksheet. ");
             return;
         };
-        doc.state.context = .{ .sheet = id };
-        app.openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
-        app.tell("Imported as a new worksheet. ");
-        return;
-    };
-    const table = layout.import.parseTable(aa, bytes) catch return;
-    if (table.rows.len < 2) {
-        app.tell("That table has no rows under its header. ");
-        return;
+        var target = w.target.?;
+        // A new sheet is named after the file, as an identifier
+        // (keyboard-legends.csv: keyboardLegends), numbered if taken.
+        var sheet_name_buf: [100]u8 = undefined;
+        switch (target) {
+            .new => |*n| n.name = m.freshOrSame(&sheet_name_buf, .sheets, j.stem(), "Legends"),
+            .into => |id| if (m.sheetIndex(id) == null) return app.tell("The sheet to import into has been removed. "),
+        }
+        app.import_count += 1;
+        const key = app.mergeKey(.{ "sheet import", app.import_count });
+        const rep = layout.import.sheetFromTable(doc.state.gpa, &doc.hist, m, key, target, table) catch return app.tell("The table could not be imported. ");
+        if (source) |s| _ = doc.hist.doMerged(m, key, .addSheetSource, .{ rep.sheet, s }) catch {};
+        if (target == .new) app.openBeside(.{ .kind = .sheet, .target = @backingInt(rep.sheet) });
+        var probs_rows: std.ArrayList(usize) = .empty;
+        var probs_cols: std.ArrayList(usize) = .empty;
+        m.sheetProblems(aa, rep.sheet, &probs_rows, &probs_cols) catch {};
+        const msg = std.fmt.bufPrint(&app.import_status_buf, "Imported: {d} row{s} matched, {d} added, {d} column{s} added, {d} cell{s} set.{s}{s}{s} ", .{
+            rep.rows_matched,                                                              if (rep.rows_matched == 1) "" else "s",
+            rep.rows_added,                                                                rep.columns_added,
+            if (rep.columns_added == 1) "" else "s",                                       rep.cells_set,
+            if (rep.cells_set == 1) "" else "s",                                           if (rep.repeated > 0) " A name came twice: the later row stands." else "",
+            if (probs_rows.items.len > 0) " Some rows name no key here (marked)." else "", if (probs_cols.items.len > 0) " Some columns match no slot (marked)." else "",
+        }) catch "Imported. ";
+        app.tell(msg);
     }
-    // A new sheet is named after the file, as an identifier
-    // (keyboard-legends.csv: keyboardLegends), numbered if taken.
-    var sheet_name_buf: [100]u8 = undefined;
-    if (target == .new) {
-        const stem = std.fs.path.stem(path);
-        target.new.name = doc.state.model.freshOrSame(&sheet_name_buf, .sheets, stem, "Legends");
-    }
-    app.import_count += 1;
-    const key = app.mergeKey(.{ "sheet import", app.import_count });
-    const rep = layout.import.sheetFromTable(doc.state.gpa, &doc.hist, &doc.state.model, key, target, table) catch {
-        app.tell("The table could not be imported. ");
-        return;
-    };
-    {
-        const abs = std.fs.path.resolve(aa, &.{path}) catch path;
-        const doc_dir: ?[]const u8 = if (doc.file_path) |fp| std.fs.path.dirname(std.fs.path.resolve(aa, &.{fp}) catch fp) else null;
-        const uri = layout.import.sourceUri(aa, abs, doc_dir) catch "";
-        const hash = layout.import.sha256Hex(bytes);
-        if (uri.len > 0) _ = doc.hist.doMerged(&doc.state.model, key, .addSheetSource, .{ rep.sheet, .{ .uri = uri, .sha256 = &hash, .imported = app.nowSeconds() } }) catch {};
-    }
-    if (target == .new) app.openBeside(.{ .kind = .sheet, .target = @backingInt(rep.sheet) });
-    var probs_rows: std.ArrayList(usize) = .empty;
-    var probs_cols: std.ArrayList(usize) = .empty;
-    doc.state.model.sheetProblems(aa, rep.sheet, &probs_rows, &probs_cols) catch {};
-    const msg = std.fmt.bufPrint(&app.import_status_buf, "Imported: {d} row{s} matched, {d} added, {d} column{s} added, {d} cell{s} set.{s}{s}{s} ", .{
-        rep.rows_matched,                                                              if (rep.rows_matched == 1) "" else "s",
-        rep.rows_added,                                                                rep.columns_added,
-        if (rep.columns_added == 1) "" else "s",                                       rep.cells_set,
-        if (rep.cells_set == 1) "" else "s",                                           if (rep.repeated > 0) " A name came twice: the later row stands." else "",
-        if (probs_rows.items.len > 0) " Some rows name no key here (marked)." else "", if (probs_cols.items.len > 0) " Some columns match no slot (marked)." else "",
-    }) catch "Imported. ";
-    app.tell(msg);
-}
+};
 
 /// A new worksheet (`Model.addWorksheet`): five number columns, twenty
 /// rows, named Sheet1, Sheet2 … (the first not taken), open beside.
@@ -364,64 +407,60 @@ pub fn startBuildSheet(proto: layout.model.PrototypeId, rows: usize) ?layout.mod
 /// named after the file, its first sheet open (sheets live in projects:
 /// Mnemopyx, 2026-12-13). In a workbook already, or with no project,
 /// added to the part shown. One undoable step a sheet.
-pub fn importXlsx(path: []const u8) void {
-    const gpa = doc.state.gpa;
-    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, gpa, .limited(256 << 20)) catch {
-        app.tell("That file could not be read. ");
-        return;
-    };
-    defer gpa.free(bytes);
-    var arena: std.heap.ArenaAllocator = .init(gpa);
-    defer arena.deinit();
-    const aa = arena.allocator();
-    // Checked before a workbook is made for it.
-    _ = layout.xlsx_sheets.read(aa, &doc.state.model, bytes) catch |e| {
-        importFailed(switch (e) {
+fn readWorkbook(path: []const u8) void {
+    const m = &doc.state.model;
+    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
+    const names = arena.allocator().alloc([]const u8, m.sheets.items.len) catch return arena.deinit();
+    for (m.sheets.items, names) |sh, *n| n.* = arena.allocator().dupe(u8, sh.name) catch return arena.deinit();
+    files.read(ImportedBook, path, .{ .arena = arena, .names = names });
+}
+
+const ImportedBook = struct {
+    arena: std.heap.ArenaAllocator,
+    /// The document's sheets when asked: the names not to give again.
+    names: []const []const u8,
+
+    pub const Got = layout.xlsx_sheets.Imported;
+
+    pub fn read(w: *ImportedBook, j: *files.Job) !Got {
+        const bytes = try j.bytes(256 << 20);
+        try j.t.at("reading a workbook");
+        const got = layout.xlsx_sheets.read(j.a, w.names, bytes) catch |e| return j.refuse(switch (e) {
             error.NotXlsx => "That is not an Excel workbook (.xlsx). ",
             error.Unsupported => "That workbook is packed in a way Graven cannot read. ",
             else => "That workbook could not be read: it is damaged. ",
         });
-        return;
-    };
-        const in = layout.xlsx_sheets.read(aa, &doc.state.model, bytes) catch return;
-    var first: ?layout.model.ObjectId = null;
-    for (in.grids) |g| {
-        const id = app.act(.addWorksheetGrid, .{ g.name, g.cols, g.texts, g.merges, g.props, g.facets }) catch continue;
-        if (first == null) first = id;
+        if (got.grids.len == 0) return j.refuse("That workbook has no worksheets. ");
+        return got;
     }
-    const id = first orelse {
-        app.tell("That workbook has no worksheets. ");
-        return;
-    };
-    doc.state.context = .{ .sheet = id };
-    doc.sheet_sel = .{ .sheet = id, .row = 0, .col = 0 };
-    showSheet(id);
-    var notes: std.ArrayList(u8) = .empty;
-    notes.print(aa, "Imported {d} sheet{s}. ", .{ in.grids.len, if (in.grids.len == 1) "" else "s" }) catch {};
-    if (in.renamed > 0) notes.print(aa, "{d} renamed so formulas can name them. ", .{in.renamed}) catch {};
-    if (in.hidden > 0) notes.print(aa, "{d} hidden there, shown here. ", .{in.hidden}) catch {};
-    if (in.array_formulas > 0) notes.print(aa, "{d} array formula{s} kept as values. ", .{ in.array_formulas, if (in.array_formulas == 1) "" else "s" }) catch {};
-    if (in.other_sheets > 0) notes.print(aa, "{d} chart or macro sheet{s} left out. ", .{ in.other_sheets, if (in.other_sheets == 1) "" else "s" }) catch {};
-    app.tell(std.fmt.bufPrint(&app.import_status_buf, "{s}", .{notes.items}) catch "Imported. ");
-}
 
-/// Every sheet of the part or workbook shown written to `path` as an
-/// Excel workbook (.xlsx): values, formulas in Excel's words, each
-/// formula's value kept beside it; no styling yet.
-pub fn exportXlsx(path: []const u8) void {
-    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
-    defer arena.deinit();
-    if (doc.state.model.sheets.items.len == 0) {
-        app.tell("There are no sheets here to export. ");
-        return;
+    pub fn refused(_: *ImportedBook, _: *files.Job, why: []const u8) void {
+        importFailed(why);
     }
-    const w = layout.xlsx_sheets.write(arena.allocator(), &doc.state.model) catch {
-        app.tell("The sheets could not be written out. ");
-        return;
-    };
-    std.Io.Dir.cwd().writeFile(dvui.io, .{ .sub_path = path, .data = w.bytes }) catch {
-        app.tell("That file could not be written. ");
-        return;
-    };
-    app.tell(std.fmt.bufPrint(&app.import_status_buf, "Exported {d} sheet{s} to {s}.{s} ", .{ w.sheets, if (w.sheets == 1) "" else "s", std.fs.path.basename(path), if (w.values_only > 0) " Formulas naming rows or columns by name went as their values." else "" }) catch "Exported. ");
-}
+
+    pub fn give(_: *ImportedBook, j: *files.Job, in: Got) void {
+        // A sheet made meanwhile may have a name its formulas would say:
+        // read again, with that one known.
+        for (in.grids) |g| for (doc.state.model.sheets.items) |sh| if (std.mem.eql(u8, sh.name, g.name)) return readWorkbook(j.path);
+        var first: ?layout.model.ObjectId = null;
+        for (in.grids) |g| {
+            const id = app.act(.addWorksheetGrid, .{ g.name, g.cols, g.texts, g.merges, g.props, g.facets }) catch continue;
+            if (first == null) first = id;
+        }
+        const id = first orelse return app.tell("The workbook could not be imported. ");
+        doc.state.context = .{ .sheet = id };
+        doc.sheet_sel = .{ .sheet = id, .row = 0, .col = 0 };
+        showSheet(id);
+        var notes: std.ArrayList(u8) = .empty;
+        notes.print(j.a, "Imported {d} sheet{s}. ", .{ in.grids.len, if (in.grids.len == 1) "" else "s" }) catch {};
+        if (in.renamed > 0) notes.print(j.a, "{d} renamed so formulas can name them. ", .{in.renamed}) catch {};
+        if (in.hidden > 0) notes.print(j.a, "{d} hidden there, shown here. ", .{in.hidden}) catch {};
+        if (in.array_formulas > 0) notes.print(j.a, "{d} array formula{s} kept as values. ", .{ in.array_formulas, if (in.array_formulas == 1) "" else "s" }) catch {};
+        if (in.other_sheets > 0) notes.print(j.a, "{d} chart or macro sheet{s} left out. ", .{ in.other_sheets, if (in.other_sheets == 1) "" else "s" }) catch {};
+        app.tell(std.fmt.bufPrint(&app.import_status_buf, "{s}", .{notes.items}) catch "Imported. ");
+    }
+
+    pub fn deinit(w: *ImportedBook) void {
+        w.arena.deinit();
+    }
+};

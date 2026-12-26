@@ -114,6 +114,8 @@ const SkTool = @import("../sketch/tools.zig").SkTool;
 const canvas_layers = @import("layers.zig");
 const canvas_events = @import("events.zig");
 const app = @import("../main.zig");
+const files = @import("../files.zig");
+const sheet_edit = @import("../sheet/edit.zig");
 const canvas_colours = @import("colours.zig");
 const image_format = layout.format_image;
 const canvas_panels = @import("panels.zig");
@@ -198,36 +200,45 @@ pub var image_problems: std.ArrayList(ImageProblem) = .empty;
 const ImageProblem = struct { kind: @FieldType(layout.linked.Problem, "kind"), id: layout.model.ObjectId, name: []u8, path: []u8, state: layout.linked.State, now: [64]u8, part_dir: []u8 };
 
 fn clearImageProblems() void {
-    for (image_problems.items) |p| {
-        doc.state.gpa.free(p.name);
-        doc.state.gpa.free(p.path);
-        doc.state.gpa.free(p.part_dir);
-    }
-    image_problems.clearRetainingCapacity();
+    dropProblems(doc.state.gpa, &image_problems);
 }
 
-/// Reads the open part's linked images from their files (beside `path`,
-/// the part's file), noting those that cannot be used.
-pub fn loadLinkedImages(path: []const u8) void {
-    const a = dvui.currentWindow().arena();
-    const abs = platform.absolutePath(dvui.io, a, path) orelse path;
-    const dir = std.fs.path.dirname(abs) orelse ".";
-    const found = layout.linked.load(&doc.state.model, a, dvui.io, dir) catch return;
-    for (found) |p| {
-        image_problems.append(doc.state.gpa, .{
-            .kind = p.kind,
-            .id = p.id,
-            .name = doc.state.gpa.dupe(u8, p.name) catch continue,
-            .path = doc.state.gpa.dupe(u8, p.path) catch continue,
-            .state = p.state,
-            .now = p.now,
-            .part_dir = doc.state.gpa.dupe(u8, dir) catch continue,
-        }) catch {};
+pub const Problems = std.ArrayList(ImageProblem);
+
+/// `found` (`layout.linked.load`'s, in a document in folder `dir`), held
+/// until they are shown. On any thread.
+pub fn problemsOf(gpa: std.mem.Allocator, found: []const layout.linked.Problem, dir: []const u8) Problems {
+    var out: Problems = .empty;
+    for (found) |p| out.append(gpa, .{
+        .kind = p.kind,
+        .id = p.id,
+        .name = gpa.dupe(u8, p.name) catch continue,
+        .path = gpa.dupe(u8, p.path) catch continue,
+        .state = p.state,
+        .now = p.now,
+        .part_dir = gpa.dupe(u8, dir) catch continue,
+    }) catch {};
+    return out;
+}
+
+pub fn dropProblems(gpa: std.mem.Allocator, list: *Problems) void {
+    for (list.items) |p| {
+        gpa.free(p.name);
+        gpa.free(p.path);
+        gpa.free(p.part_dir);
     }
-    if (found.len > 0) {
-        app.tell(std.fmt.bufPrint(&app.status_buf, "{d} linked image{s} could not be used: missing, or changed since linked. ", .{ found.len, if (found.len == 1) "" else "s" }) catch "Linked images could not be used. ");
-        redraw.ask();
-    }
+    list.deinit(gpa);
+    list.* = .empty;
+}
+
+/// Those of the document opened now, shown until answered (taken from
+/// `list`).
+pub fn noteProblems(list: *Problems) void {
+    const n = list.items.len;
+    dropProblems(doc.state.gpa, &image_problems);
+    image_problems = list.*;
+    list.* = .empty;
+    if (n > 0) app.sayFmt(.warning, "{d} linked image{s} could not be used: missing, or changed since linked. ", .{ n, if (n == 1) "" else "s" });
 }
 
 /// The notice for linked images that could not be used: which, and why.
@@ -275,111 +286,189 @@ pub fn imageProblemsPrompt() void {
 /// The changed linked images taken as their files are now: read again,
 /// their hashes renewed (a step), the project's files too.
 pub fn acceptChangedImages() void {
-    const a = dvui.currentWindow().arena();
+    var w: Changed = .{ .arena = .init(doc.state.gpa) };
+    const a = w.arena.allocator();
+    var first: []const u8 = "";
     for (image_problems.items) |p| {
         if (p.state != .changed) continue;
         const full = layout.linked.resolve(a, p.part_dir, p.path) catch continue;
-        const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, full, a, .limited(256 << 20)) catch continue;
-        const sha = layout.linked.put(bytes);
-        switch (p.kind) {
-            .image_file => app.act(.linkImageFile, .{ p.id, @as([]const u8, p.path), @as([]const u8, &sha) }) catch continue,
-            .reference => {
-                for (doc.state.model.spaces.items, 0..) |sp, si| for (sp.images.items) |im| if (im.id == p.id) {
-                    app.act(.linkImage, .{ si, p.id, @as([]const u8, p.path), @as([]const u8, &sha) }) catch {};
-                };
-            },
+        const path = a.dupe(u8, p.path) catch continue;
+        w.images.append(a, .{ .kind = p.kind, .id = p.id, .path = path, .full = full }) catch continue;
+        if (first.len == 0) first = p.name;
+    }
+    files.read(Changed, first, w);
+    clearImageProblems();
+}
+
+const Changed = struct {
+    arena: std.heap.ArenaAllocator,
+    images: std.ArrayList(struct { kind: @FieldType(layout.linked.Problem, "kind"), id: layout.model.ObjectId, path: []const u8, full: []const u8, sha256: ?[64]u8 = null }) = .empty,
+
+    pub const Got = void;
+
+    pub fn read(w: *Changed, j: *files.Job) !void {
+        for (w.images.items) |*im| {
+            const bytes = j.bytesOf(im.full, 256 << 20) catch |err| switch (err) {
+                error.Canceled, error.OutOfMemory => return err,
+                else => continue,
+            };
+            im.sha256 = layout.linked.put(bytes);
         }
     }
-    clearImageProblems();
-    app.tell("The changed images are used as their files are now (unsaved). ");
-}
+
+    pub fn give(w: *Changed, _: *files.Job, _: void) void {
+        var unread: usize = 0;
+        for (w.images.items) |*im| {
+            const sha: []const u8 = if (im.sha256) |*s| s else {
+                unread += 1;
+                continue;
+            };
+            switch (im.kind) {
+                .image_file => app.act(.linkImageFile, .{ im.id, im.path, sha }) catch continue,
+                .reference => for (doc.state.model.spaces.items, 0..) |sp, si| {
+                    for (sp.images.items) |x| if (x.id == im.id) {
+                        app.act(.linkImage, .{ si, im.id, im.path, sha }) catch {};
+                        break;
+                    };
+                },
+            }
+        }
+        if (unread > 0) return app.sayFmt(.warning, "{d} of the changed images could not be read. ", .{unread});
+        app.tell("The changed images are used as their files are now (unsaved). ");
+    }
+
+    pub fn deinit(w: *Changed) void {
+        w.arena.deinit();
+    }
+};
+
+/// What an image kept in the document is for, once it is.
+pub const For = union(enum) {
+    /// Chosen in the Browser.
+    browser,
+    /// This fill style paints with it.
+    fill: layout.model.ObjectId,
+    /// This cell names it.
+    cell: sheet_edit.NamingCell,
+};
 
 /// Reads image file `path` into the document's images (Browser, Images):
-/// what image fills paint with. Its index, or null (said why).
-pub fn importImageFile(path: []const u8) ?usize {
-    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, doc.state.gpa, .limited(256 << 20)) catch {
-        app.tell("That file could not be read. ");
-        return null;
-    };
-    defer doc.state.gpa.free(bytes);
-    var pw: c_int = 0;
-    var ph: c_int = 0;
-    var channels: c_int = 0;
-    const px = dvui.c.stbi_load_from_memory(bytes.ptr, @intCast(bytes.len), &pw, &ph, &channels, 4);
-    if (px == null or pw <= 0 or ph <= 0) {
-        app.tell("That is not an image Graven reads (" ++ layout.model.ImageFormat.names ++ "). ");
-        return null;
-    }
-    defer dvui.c.stbi_image_free(px);
-    // Its mean colour, standing for it where one colour must.
-    const n: usize = @intCast(pw * ph);
-    var sum: [3]u64 = .{ 0, 0, 0 };
-    const step = @max(1, n / 65536);
-    var seen: u64 = 0;
-    var i: usize = 0;
-    while (i < n) : (i += step) {
-        for (0..3) |ch| sum[ch] += px[4 * i + ch];
-        seen += 1;
-    }
-    const tint: layout.art.Color = .{ .r = @intCast(sum[0] / seen), .g = @intCast(sum[1] / seen), .b = @intCast(sum[2] / seen) };
-    const base = std.fs.path.basename(path);
-    const stem = base[0 .. base.len - std.fs.path.extension(base).len];
-    const ii = app.act(.addImageFile, .{ stem, bytes, formatOf(bytes), @as(u32, @intCast(pw)), @as(u32, @intCast(ph)), tint, base }) catch {
-        app.tell("The image could not be kept. ");
-        return null;
-    };
-    app.tell("Image kept in the document: choose it in an image fill. ");
-    return ii;
+/// what image fills paint with.
+pub fn importImage(path: []const u8, what: For) void {
+    files.read(Keep, path, .{ .what = what });
 }
 
-/// The shown space's References layer (output none: shown, never made),
-/// made at the top of its stack if it has none.
-fn referenceLayer() ?layout.model.ObjectId {
-    if (doc.shown_space >= doc.state.model.spaces.items.len) return null;
-    for (doc.state.model.spaces.items[doc.shown_space].layers.items, 0..) |l, li| {
-        if (std.mem.eql(u8, doc.state.model.nameOf(l), "References") and doc.state.model.layerLook(doc.shown_space, li).output == .none) return l.id;
+/// As `importImage`, here and now, for samples: its index, or null (said
+/// why).
+pub fn importImageNow(path: []const u8) ?usize {
+    const n = doc.state.model.image_files.items.len;
+    const chosen = doc.state.context;
+    defer doc.state.context = chosen;
+    importImage(path, .browser);
+    files.finish();
+    return if (doc.state.model.image_files.items.len > n) n else null;
+}
+
+/// An image file read: its bytes as they are.
+const Picture = struct { bytes: []const u8, w: u32, h: u32, tint: ?layout.art.Color = null };
+
+const not_image = "That is not an image Graven reads (" ++ layout.model.ImageFormat.names ++ "). ";
+
+const Keep = struct {
+    what: For,
+
+    pub const Got = Picture;
+
+    pub fn read(_: *Keep, j: *files.Job) !Picture {
+        const bytes = try j.bytes(256 << 20);
+        try j.t.at("decoding an image");
+        var pw: c_int = 0;
+        var ph: c_int = 0;
+        var channels: c_int = 0;
+        const px = dvui.c.stbi_load_from_memory(bytes.ptr, @intCast(bytes.len), &pw, &ph, &channels, 4);
+        if (px == null or pw <= 0 or ph <= 0) return j.refuse(not_image);
+        defer dvui.c.stbi_image_free(px);
+        // Its mean colour, standing for it where one colour must.
+        const n = @as(usize, @intCast(pw)) * @as(usize, @intCast(ph));
+        var sum: [3]u64 = .{ 0, 0, 0 };
+        const step = @max(1, n / 65536);
+        var seen: u64 = 0;
+        var i: usize = 0;
+        while (i < n) : (i += step) {
+            for (0..3) |ch| sum[ch] += px[4 * i + ch];
+            seen += 1;
+        }
+        return .{ .bytes = bytes, .w = @intCast(pw), .h = @intCast(ph), .tint = .{ .r = @intCast(sum[0] / seen), .g = @intCast(sum[1] / seen), .b = @intCast(sum[2] / seen) } };
     }
-    const li = app.act(.addLayer, .{ doc.shown_space, @as([]const u8, "References") }) catch return null;
-    var look = doc.state.model.layerLook(doc.shown_space, li);
+
+    pub fn give(w: *Keep, j: *files.Job, p: Picture) void {
+        const m = &doc.state.model;
+        const ii = app.act(.addImageFile, .{ j.stem(), p.bytes, formatOf(p.bytes), p.w, p.h, p.tint.?, j.base() }) catch return app.tell("The image could not be kept. ");
+        app.tell("Image kept in the document: choose it in an image fill. ");
+        switch (w.what) {
+            .browser => doc.state.context = .{ .image_file = ii },
+            .fill => |id| {
+                var st = m.fill_styles.items[m.fillStyleIndex(id) orelse return].*;
+                const image = m.image_files.items[ii].id;
+                // (Painted with an image already, it keeps how that was placed.)
+                if (st.pattern == .image) st.pattern.image.image = image else st.pattern = .{ .image = .{ .image = image } };
+                _ = app.act(.setFillStyle, .{ id, st }) catch {};
+            },
+            .cell => |c| c.name(j.path, m.image_files.items[ii].name),
+        }
+    }
+};
+
+/// Space `space`'s References layer (output none: shown, never made),
+/// made at the top of its stack if it has none.
+fn referenceLayer(space: usize) ?layout.model.ObjectId {
+    if (space >= doc.state.model.spaces.items.len) return null;
+    for (doc.state.model.spaces.items[space].layers.items, 0..) |l, li| {
+        if (std.mem.eql(u8, doc.state.model.nameOf(l), "References") and doc.state.model.layerLook(space, li).output == .none) return l.id;
+    }
+    const li = app.act(.addLayer, .{ space, @as([]const u8, "References") }) catch return null;
+    var look = doc.state.model.layerLook(space, li);
     look.output = .none;
-    app.act(.setLayer, .{ doc.shown_space, li, @as([]const u8, "References"), look }) catch return null;
-    return doc.state.model.spaces.items[doc.shown_space].layers.items[li].id;
+    app.act(.setLayer, .{ space, li, @as([]const u8, "References"), look }) catch return null;
+    return doc.state.model.spaces.items[space].layers.items[li].id;
 }
 
 /// Reads image file `path` and places it in the shown space, as a
-/// reference image.
+/// reference image, in the middle of the view.
 pub fn placeImage(path: []const u8) void {
-    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, doc.state.gpa, .limited(256 << 20)) catch {
-        app.tell("That file could not be read. ");
-        return;
-    };
-    defer doc.state.gpa.free(bytes);
-    var pw: c_int = 0;
-    var ph: c_int = 0;
-    var channels: c_int = 0;
-    if (dvui.c.stbi_info_from_memory(bytes.ptr, @intCast(bytes.len), &pw, &ph, &channels) == 0 or pw <= 0 or ph <= 0) {
-        app.tell("That is not an image Graven reads (" ++ layout.model.ImageFormat.names ++ "). ");
-        return;
-    }
-    // At 150 dpi, centred in the view.
-    const w = @as(f64, @floatFromInt(pw)) / 150.0 * 25.4;
-    const hgt = w * @as(f64, @floatFromInt(ph)) / @as(f64, @floatFromInt(pw));
-    const at: geom.Point = .{ .x = doc.state.view.cx - w / 2, .y = doc.state.view.cy - hgt / 2 };
-    const box: geom.Box = .{ .x0 = at.x, .y0 = at.y, .x1 = at.x + w, .y1 = at.y + hgt };
-    // A placed image is a reference to trace over (the owner, 2026-12-02):
-    // on the space's References layer, which is shown but never made.
-    // Images that are made go through image fills.
-    const layer = referenceLayer() orelse {
-        app.tell("The References layer could not be made. ");
-        return;
-    };
-    const ii = app.act(.addImage, .{ doc.shown_space, std.fs.path.basename(path), bytes, formatOf(bytes), @intCast(pw), @intCast(ph), box, layer }) catch {
-            app.tell("The image could not be placed. ");
-            return;
-        };
-    doc.state.context = .{ .image = .{ .space = doc.shown_space, .index = ii } };
-    app.tell("A reference image, at 150 dpi, on the References layer (never made): set its width in its properties. ");
+    files.read(Place, path, .{ .space = app.spaceId(doc.shown_space), .at = .{ .x = doc.state.view.cx, .y = doc.state.view.cy } });
 }
+
+const Place = struct {
+    space: layout.model.ObjectId,
+    at: geom.Point,
+
+    pub const Got = Picture;
+
+    pub fn read(_: *Place, j: *files.Job) !Picture {
+        const bytes = try j.bytes(256 << 20);
+        var pw: c_int = 0;
+        var ph: c_int = 0;
+        var channels: c_int = 0;
+        if (dvui.c.stbi_info_from_memory(bytes.ptr, @intCast(bytes.len), &pw, &ph, &channels) == 0 or pw <= 0 or ph <= 0) return j.refuse(not_image);
+        return .{ .bytes = bytes, .w = @intCast(pw), .h = @intCast(ph) };
+    }
+
+    pub fn give(p: *Place, j: *files.Job, im: Picture) void {
+        const space = doc.state.model.spaceIndex(p.space) orelse return app.tell("The canvas the image was for has been removed. ");
+        // At 150 dpi.
+        const w = @as(f64, @floatFromInt(im.w)) / 150.0 * 25.4;
+        const hgt = w * @as(f64, @floatFromInt(im.h)) / @as(f64, @floatFromInt(im.w));
+        const box: geom.Box = .{ .x0 = p.at.x - w / 2, .y0 = p.at.y - hgt / 2, .x1 = p.at.x + w / 2, .y1 = p.at.y + hgt / 2 };
+        // A placed image is a reference to trace over (the owner, 2026-12-02):
+        // on the space's References layer, which is shown but never made.
+        // Images that are made go through image fills.
+        const layer = referenceLayer(space) orelse return app.tell("The References layer could not be made. ");
+        const ii = app.act(.addImage, .{ space, j.base(), im.bytes, formatOf(im.bytes), im.w, im.h, box, layer }) catch return app.tell("The image could not be placed. ");
+        doc.state.context = .{ .image = .{ .space = space, .index = ii } };
+        app.tell("A reference image, at 150 dpi, on the References layer (never made): set its width in its properties. ");
+    }
+};
 
 /// The format of bytes the decoder has read: by their signature, else
 /// TGA (which has none).

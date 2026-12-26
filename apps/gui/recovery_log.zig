@@ -174,15 +174,6 @@ fn index(recovered: []const u8) void {
     }.later);
 }
 
-/// The document file in untitled log `k`, from `a`; null when it cannot be
-/// read.
-pub fn untitledBytes(a: std.mem.Allocator, k: usize) ?[]u8 {
-    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, untitled.items[k].log, gpa(), .limited(1 << 30)) catch return null;
-    defer gpa().free(bytes);
-    const l = log_file.parse(bytes) orelse return null;
-    return a.dupe(u8, l.bytes) catch null;
-}
-
 /// Untitled log `k` is the open document from here on.
 pub fn untitledOpened(k: usize) void {
     letGo(false);
@@ -202,18 +193,6 @@ fn letGo(delete: bool) void {
 }
 
 // The open part ----------------------------------------------------------------
-
-/// The file at `path` as it is now: the open part's base. (After an open,
-/// a save, or anything else that wrote it.)
-pub fn noteBase(path: []const u8) void {
-    const a = gpa();
-    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, a, .limited(1 << 30)) catch {
-        doc.log_base = null;
-        return;
-    };
-    defer a.free(bytes);
-    doc.log_base = log_file.baseOf(bytes);
-}
 
 /// The log's name for the open part: from its file's path, or a random
 /// one an untitled part keeps.
@@ -288,39 +267,37 @@ pub fn finish() void {
 
 // Offered back ---------------------------------------------------------------
 
-/// What opening `path` (read as `bytes`) should open: with a log left for
-/// it, recorded against exactly these bytes, the file with the log's
-/// steps after it as unsaved work (from `a`; `offered` set). A log
-/// recorded against another version is set aside, and said so. Null:
-/// `bytes` as they are.
-pub fn recover(a: std.mem.Allocator, path: []const u8, bytes: []const u8) ?[]u8 {
+/// The log left for the file at `path`, if there is one, for whoever opens
+/// it: the caller's to `offer`, `setAside` or `forget`, or to `unclaim`.
+pub fn claim(path: []const u8) ?[]u8 {
     ensureStarted();
-    const io = dvui.io;
-    const k = for (found.items, 0..) |f, i| {
-        if (std.mem.eql(u8, f.path, path)) break i;
-    } else return null;
-    const f = found.orderedRemove(k);
-    defer gpa().free(f.path);
-    const log_bytes = std.Io.Dir.cwd().readFileAlloc(io, f.log, gpa(), .limited(1 << 30)) catch {
-        gpa().free(f.log);
-        return null;
+    for (found.items, 0..) |f, k| if (std.mem.eql(u8, f.path, path)) {
+        if (claimed) |c| gpa().free(c);
+        claimed = f.path;
+        return found.orderedRemove(k).log;
     };
-    defer gpa().free(log_bytes);
-    const l = log_file.parse(log_bytes) orelse {
-        gpa().free(f.log);
-        return null;
-    };
-    if (!std.mem.eql(u8, &l.base, &log_file.baseOf(bytes))) {
-        setAside(f.log);
-        app.tell("Unsaved changes were found for this file, recorded against an earlier version of it; the file has changed since, so they were not applied (kept in the work folder's set-aside folder). ");
-        return null;
-    }
-    // Logs are whole files (appended segments are no longer written).
-    if (l.at != log_file.whole) return null;
-    const out = a.dupe(u8, l.bytes) catch return null;
+    return null;
+}
+
+/// The path of the last claimed.
+var claimed: ?[]u8 = null;
+
+/// Nothing was made of it: found again when its file is next opened.
+pub fn unclaim(log_path: []u8) void {
+    const path = claimed orelse return forget(log_path);
+    claimed = null;
+    found.append(gpa(), .{ .path = path, .log = log_path }) catch {};
+}
+
+/// Of no use: it stays where it is.
+pub fn forget(log_path: []u8) void {
+    gpa().free(log_path);
+}
+
+/// Its steps are offered back, as unsaved work, until `answered`.
+pub fn offer(log_path: []u8) void {
     if (offered) |o| gpa().free(o);
-    offered = f.log;
-    return out;
+    offered = log_path;
 }
 
 /// The offered log answered (kept or thrown away): it goes.
@@ -340,7 +317,9 @@ pub fn unanswered(path: []const u8) void {
     found.append(gpa(), .{ .path = own, .log = o }) catch {};
 }
 
-fn setAside(log_path: []u8) void {
+/// It was recorded against another version of its file: kept, but not
+/// where it would be found again.
+pub fn setAside(log_path: []u8) void {
     const io = dvui.io;
     const a = gpa();
     defer a.free(log_path);

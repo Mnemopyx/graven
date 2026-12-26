@@ -27,6 +27,24 @@ pub fn setCellText(id: layout.model.ObjectId, row: usize, col: usize, text: []co
     try commitBlock(id, &b, key);
 }
 
+/// A cell holding a file's path, to hold the name of what is imported from
+/// it instead.
+pub const NamingCell = struct {
+    sheet: layout.model.ObjectId,
+    row: usize,
+    col: usize,
+
+    /// (Where it still holds `path`: the sheet may have been edited while
+    /// the file was read.)
+    pub fn name(c: NamingCell, path: []const u8, to: []const u8) void {
+        const m = &doc.state.model;
+        const sh = m.sheets.items[m.sheetIndex(c.sheet) orelse return];
+        if (c.row >= sh.gridRows() or c.col >= sh.gridCols()) return;
+        if (!std.mem.eql(u8, std.mem.trim(u8, sh.gridCell(c.row, c.col), " "), path)) return;
+        setCellText(c.sheet, c.row, c.col, to, null) catch {};
+    }
+};
+
 /// Every cell of the block chosen emptied: one block, one step.
 pub fn sheetClear() void {
     const id = doc.sheet_sel.sheet;

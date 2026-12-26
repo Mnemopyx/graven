@@ -256,8 +256,7 @@ fn done(u: *Under, saved: ?saving.Work.Saved) void {
             if (next) |*n| n.arena.deinit();
             next = null;
             // (Edited meanwhile: asked about, as when any file is left.)
-            app.openDocument(theirs);
-            if (app.recovery == null) app.sayFmt(.info, "Opened theirs. Your version is saved as {s}. ", .{name});
+            app.openDocumentSaying(theirs, std.fmt.allocPrint(dvui.currentWindow().arena(), "Opened theirs. Your version is saved as {s}. ", .{name}) catch null);
             return;
         },
     }

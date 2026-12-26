@@ -802,7 +802,7 @@ fn importXlsx(init: std.process.Init, in_path: []const u8, out_path: []const u8)
     var m: layout.model.Model = .init(gpa);
     defer m.deinit();
     m.workbook = true;
-    const in = layout.xlsx_sheets.read(arena, &m, bytes) catch |err| {
+    const in = layout.xlsx_sheets.read(arena, &.{}, bytes) catch |err| {
         std.debug.print("{s}: not read ({s})\n", .{ in_path, @errorName(err) });
         std.process.exit(1);
     };

@@ -128,20 +128,12 @@ pub const handlers_sheet = [_]app.ButtonHandler{
             const ci = doc.sheet_sel.col;
             const cm = sh.measure(ci);
             const path = dvui.currentWindow().arena().dupe(u8, std.mem.trim(u8, sh.gridCell(doc.sheet_sel.row, ci), " ")) catch return;
-            const name: []const u8 = switch (cm.of) {
-                .image => blk: {
-                    const ii = canvas_images.importImageFile(path) orelse return;
-                    break :blk m.image_files.items[ii].name;
-                },
-                .figure => blk: {
-                    const before = m.figures.items.len;
-                    figure_props.importFigure(path);
-                    if (m.figures.items.len == before) return;
-                    break :blk doc.state.model.nameOf(m.figures.items[m.figures.items.len - 1]);
-                },
-                else => return,
-            };
-            edit.setCellText(doc.sheet_sel.sheet, doc.sheet_sel.row, doc.sheet_sel.col, name, null) catch {};
+            const cell: edit.NamingCell = .{ .sheet = doc.sheet_sel.sheet, .row = doc.sheet_sel.row, .col = ci };
+            switch (cm.of) {
+                .image => canvas_images.importImage(path, .{ .cell = cell }),
+                .figure => figure_props.importFigureTo(path, cell),
+                else => {},
+            }
         }
     }.f),
     app.handler("sheet.remove-sheet", struct {

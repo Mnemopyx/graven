@@ -260,33 +260,29 @@ pub fn extensionsFolder() ?[]const u8 {
     return held.path;
 }
 
-/// Installs the extension packaged in zip `src` (the owner, 2026-12-07:
-/// local zips only): copied into the extensions folder as `<id>.zip` and
-/// listed, not loaded. Why not, if it was not.
-pub fn install(src: []const u8) ?[]const u8 {
-    const a = std.heap.page_allocator;
-    const io = dvui.io;
-    const pkg = std.Io.Dir.cwd().readFileAlloc(io, src, a, .limited(256 << 20)) catch return "the file could not be read";
-    defer a.free(pkg);
-    var why: []const u8 = "";
-    var m = ext_package.Metadata.read(a, pkg, &why) catch return why;
+/// The id packaged extension `pkg` gives itself (in `a`); null: it is none,
+/// `why` said. On any thread.
+pub fn packagedId(a: std.mem.Allocator, pkg: []const u8, why: *[]const u8) ?[]const u8 {
+    var m = ext_package.Metadata.read(a, pkg, why) catch return null;
     defer m.doc.deinit();
-    const id = m.id;
+    return a.dupe(u8, m.id) catch null;
+}
+
+/// Why an extension of id `id` may not be installed; null: it may.
+pub fn mayInstall(id: []const u8) ?[]const u8 {
     for (exts) |x| if (std.mem.eql(u8, x.id, id) and !x.removed) {
         return if (x.path.len == 0) "a built-in extension has its id" else "an extension of that id is installed: remove it first";
     };
-    const folder = extensionsFolder() orelse return "there is no extensions folder";
-    std.Io.Dir.cwd().createDirPath(io, folder) catch return "the extensions folder could not be made";
-    var dir = std.Io.Dir.cwd().openDir(io, folder, .{}) catch return "the extensions folder could not be opened";
-    defer dir.close(io);
-    const name = std.fmt.allocPrint(a, "{s}.zip", .{id}) catch return "out of memory";
-    const path = std.fs.path.join(a, &.{ folder, name }) catch return "out of memory";
-    dir.writeFile(io, .{ .sub_path = name, .data = pkg }) catch return "it could not be written into the extensions folder";
-    if (installed(a, dir, name, path)) |w| {
-        dir.deleteFile(io, name) catch {};
-        return w;
-    }
-    return null;
+    return if (exts.len == max_exts) "too many extensions" else null;
+}
+
+/// Package `pkg`, written at `path` in the extensions folder, listed and
+/// not loaded (it keeps both: from the page allocator). Why not, if it was
+/// not, and its file is gone again.
+pub fn installWritten(pkg: []const u8, path: []const u8) ?[]const u8 {
+    const w = add(std.heap.page_allocator, pkg, path) orelse return null;
+    std.Io.Dir.cwd().deleteFile(dvui.io, path) catch {};
+    return w;
 }
 
 /// Removes installed extension `index`: its package deleted from the
