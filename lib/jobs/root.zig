@@ -381,4 +381,5 @@ pub fn Lane(comptime Work: type) type {
 test {
     _ = @import("lane_test.zig");
     _ = @import("threads_test.zig");
+    _ = @import("files_test.zig");
 }

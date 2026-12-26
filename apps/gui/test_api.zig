@@ -33,6 +33,7 @@ const canvas_select = @import("canvas/select.zig");
 const canvas_pointer = @import("canvas/pointer.zig");
 const canvas_grids = @import("canvas/grids.zig");
 const flow_view = @import("flow/root.zig");
+const files = @import("files.zig");
 const figure_props = @import("figure_props.zig");
 const canvas_snap = @import("canvas/snap.zig");
 const canvas_run = @import("canvas/run.zig");
@@ -44,9 +45,9 @@ const canvas_layers = @import("canvas/layers.zig");
 /// history as they stand.
 pub const testing_api = struct {
     /// A tool's preview or result, or the canvas's layout, is still being
-    /// worked out, or a save is under way.
+    /// worked out, a save is under way, or a file being read or written.
     pub fn toolBusy() bool {
-        return (doc.sketch_edit != null and sketch_run.busy()) or canvas_run.busy() or laying.behind() or saver.saves();
+        return (doc.sketch_edit != null and sketch_run.busy()) or canvas_run.busy() or laying.behind() or saver.saves() or files.busy();
     }
     /// Plans' files are being written.
     pub fn writingPlanFiles() bool {
@@ -565,6 +566,7 @@ pub const testing_api = struct {
     pub fn importFigureFile(path: []const u8) ?usize {
         const n = doc.state.model.figures.items.len;
         figure_props.importFigure(path);
+        files.finish();
         return if (doc.state.model.figures.items.len > n) n else null;
     }
     // Scripting by name (decided 2026-11-20): objects by name path, UI

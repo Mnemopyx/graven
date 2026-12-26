@@ -18,6 +18,7 @@ const layout = @import("graven_layout");
 const platform = @import("graven_platform");
 const app = @import("main.zig");
 const doc = @import("doc.zig");
+const files = @import("files.zig");
 const display = @import("display.zig");
 const docviews = @import("views.zig");
 const camera3d = @import("view3d/camera3d.zig");
@@ -204,54 +205,53 @@ pub fn deinit() void {
 /// active plan (a new plan when there is none), centred on its parts,
 /// and shown in the plan's 3D view.
 pub fn importProgram(path: []const u8) void {
-    const ar = dvui.currentWindow().arena();
-    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, ar, .limited(1 << 30)) catch {
-        app.tell("That file could not be read. ");
-        return;
-    };
-    var diag: gcode.Diag = .{};
-    var mb: [256]u8 = undefined;
-    const text = gcode.source(ar, bytes, &diag) catch {
-        app.tell(diag.message(&mb));
-        return;
-    };
-    const dialect = gcode.detect(text);
-    _ = gcode.read(ar, text, .{ .dialect = dialect }, &diag) catch |err| {
-        app.tell(if (err == error.OutOfMemory) "Out of memory reading it. " else diag.message(&mb));
-        return;
-    };
-    const m = &doc.state.model;
-    var plan_id = refId(m.active_plan);
-    if (m.planIndex(plan_id) == null) {
-        if (m.plans.items.len > 0) {
-            plan_id = m.plans.items[0].id;
-        } else {
-            var nb: [32]u8 = undefined;
-            const name = ar.dupe(u8, m.freshName(&nb, .plans, "Plan")) catch "Plan1";
-            plan_id = app.act(.addPlan, .{.{ .name = name }}) catch {
-                app.tell("No plan could be made for it. ");
-                return;
-            };
-        }
-    }
-    var base = std.fs.path.basename(path);
-    for ([_][]const u8{ ".gcode.3mf", ".gcode", ".gco", ".nc", ".gc", ".g", ".3mf" }) |ext| {
-        if (base.len > ext.len and std.ascii.endsWithIgnoreCase(base, ext)) {
-            base = base[0 .. base.len - ext.len];
-            break;
-        }
-    }
-    var nbuf: [64]u8 = undefined;
-    const name = identifier(&nbuf, base);
-    const i = app.act(.addMachineProgram, .{ name, path, bytes, dialect, plan_id }) catch {
-        app.tell("That program could not be added. ");
-        return;
-    };
-    centreOnParts(i, text, dialect);
-    doc.state.context = .{ .machine_program = i };
-    showIn3d(plan_id);
-    app.tell("Machine program imported into the plan, shown in its 3D view: the timeline under it plays it back. ");
+    files.read(Import, path, .{});
 }
+
+const Import = struct {
+    pub const Got = struct { bytes: []const u8, dialect: gcode.Dialect, bounds: [2][3]f32 };
+
+    pub fn read(_: *Import, j: *files.Job) !Got {
+        const bytes = try j.bytes(1 << 30);
+        try j.t.at("reading G-code");
+        var diag: gcode.Diag = .{};
+        const why = try j.a.alloc(u8, 256);
+        const text = gcode.source(j.a, bytes, &diag) catch return j.refuse(diag.message(why[0..256]));
+        const dialect = gcode.detect(text);
+        const p = gcode.read(j.a, text, .{ .dialect = dialect, .stop = .{ .ctx = j.t, .asked = jobs.Task.hook } }, &diag) catch |err| switch (err) {
+            error.Unsupported => return j.refuse(diag.message(why[0..256])),
+            else => |e| return e,
+        };
+        return .{ .bytes = bytes, .dialect = dialect, .bounds = p.bounds() };
+    }
+
+    pub fn give(_: *Import, j: *files.Job, got: Got) void {
+        const m = &doc.state.model;
+        var plan_id = refId(m.active_plan);
+        if (m.planIndex(plan_id) == null) {
+            if (m.plans.items.len > 0) {
+                plan_id = m.plans.items[0].id;
+            } else {
+                var nb: [32]u8 = undefined;
+                const name = j.a.dupe(u8, m.freshName(&nb, .plans, "Plan")) catch "Plan1";
+                plan_id = app.act(.addPlan, .{.{ .name = name }}) catch return app.tell("No plan could be made for it. ");
+            }
+        }
+        var base = j.base();
+        for ([_][]const u8{ ".gcode.3mf", ".gcode", ".gco", ".nc", ".gc", ".g", ".3mf" }) |ext| {
+            if (base.len > ext.len and std.ascii.endsWithIgnoreCase(base, ext)) {
+                base = base[0 .. base.len - ext.len];
+                break;
+            }
+        }
+        var nbuf: [64]u8 = undefined;
+        const i = app.act(.addMachineProgram, .{ identifier(&nbuf, base), j.path, got.bytes, got.dialect, plan_id }) catch return app.tell("That program could not be added. ");
+        centreOnParts(i, got.bounds);
+        doc.state.context = .{ .machine_program = i };
+        showIn3d(plan_id);
+        app.tell("Machine program imported into the plan, shown in its 3D view: the timeline under it plays it back. ");
+    }
+};
 
 /// `s` as an auto-generated name may be (Mnemopyx, 2026-12-17: letters,
 /// digits and underscores, not starting with a digit).
@@ -275,22 +275,18 @@ fn showIn3d(plan_id: ObjectId) void {
     camera3d.cams[app.vl.active].set = false;
 }
 
-/// Program `i`'s origin set so what it makes sits on the part it most
+/// Program `i`'s origin set so what it makes (within `pb`, its own
+/// coordinates) sits on the part it most
 /// likely makes: of its plan's parts as built in 3D, the one whose
 /// footprint is closest in size to the program's, its bottom on that
 /// part's (a slicer centres on its own bed, which is not where Graven
 /// laid the parts out). Until the plan's parts are built, it waits
 /// (`centre_pending`) and is done then.
-fn centreOnParts(i: usize, text: []const u8, dialect: gcode.Dialect) void {
+fn centreOnParts(i: usize, pb: [2][3]f32) void {
     const m = &doc.state.model;
     var mp = m.machine_programs.items[i].*;
     const plan_id = refId(mp.plan);
     const pi = m.planIndex(plan_id) orelse return;
-    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
-    defer arena.deinit();
-    var diag: gcode.Diag = .{};
-    const p = gcode.read(arena.allocator(), text, .{ .dialect = dialect }, &diag) catch return;
-    const pb = p.bounds();
     const slot = mesh_jobs.sourceMesh(.{ .plan = plan_id }, m.plans.items[pi].tolerance) orelse {
         centre_pending = mp.id;
         return;
@@ -371,7 +367,7 @@ fn centreWhenBuilt() void {
         return;
     };
     const r = derived(i) orelse return;
-    centreOnParts(i, r.text, m.machine_programs.items[i].dialect);
+    centreOnParts(i, (r.program orelse return).bounds());
 }
 
 // Playback, per view ----------------------------------------------------------
@@ -801,9 +797,8 @@ pub const handlers = [_]app.ButtonHandler{
     app.handler("program.centre-on-the-parts", struct {
         fn f(_: i32) void {
             const i = contextProgram() orelse return;
-            const mp = doc.state.model.machine_programs.items[i].*;
             const r = derived(i) orelse return;
-            centreOnParts(i, r.text, mp.dialect);
+            centreOnParts(i, (r.program orelse return).bounds());
         }
     }.f),
     app.handler("program.show-in-3d", struct {

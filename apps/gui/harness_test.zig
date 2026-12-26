@@ -4084,7 +4084,10 @@ test "saving: saved in the background, over and over, changed elsewhere, left wh
     try r.press("dialog.contention.load-theirs");
     try std.testing.expect(!api.promptOpen());
     try std.testing.expectEqual(had + 4, api.model().sheets.items.len);
-    try std.testing.expect(std.mem.startsWith(u8, api.statusText(), "Opened theirs. Your version is saved as part (mine"));
+    // (In the log: that its fonts are not installed may be said after it.)
+    try std.testing.expect(for (api.logEntries()) |e| {
+        if (std.mem.startsWith(u8, e.text, "Opened theirs. Your version is saved as part (mine")) break true;
+    } else false);
 
     // Closed while it is being saved: closed once it is written.
     try Part.edit("Seven");
@@ -4221,6 +4224,91 @@ test "files: a part exported self-contained, and its chosen panel as 3MF with it
     defer arena.deinit();
     // (A square plate has a few hundred at most: this one's arcs are rounded.)
     try std.testing.expect((try layout.threemf.read.read3mf(arena.allocator(), solid)).tris.len > 40);
+}
+
+/// Menu action `action`, and `path` named in the file prompt it opens.
+fn nameFile(r: *Run, action: []const u8, button: []const u8, path: []const u8) !void {
+    try r.run(action);
+    try r.frames(2);
+    try dvui.testing.pressKey(.a, .lcontrol);
+    try r.frames(1);
+    try dvui.testing.writeText(path);
+    try r.frames(1);
+    var b: [64]u8 = undefined;
+    try r.press(try std.fmt.bufPrint(&b, "dialog.file.{s}", .{button}));
+    try r.frames(3);
+}
+
+test "files: imported, exported and opened off the event thread, what is wrong with one said" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(3);
+    const a = std.testing.allocator;
+    const io = dvui.io;
+    const cwd = std.Io.Dir.cwd();
+    const dir = "/tmp/graven-gui-test-files2";
+    cwd.deleteTree(io, dir) catch {};
+    defer cwd.deleteTree(io, dir) catch {};
+    try cwd.createDirPath(io, dir);
+    for ([_][2][]const u8{
+        .{ "prices.csv", "name,price\nbolt,2\nnut,1\n" },
+        .{ "words.txt", "One line.\nAnother.\n" },
+        .{ "bad.csv", "a\x00b" },
+        .{ "bad.gnf", "nothing of the kind" },
+        .{ "square.gcode", "G21\nG90\nM82\nG92 E0\nG1 X0 Y0 Z0.2 F1200\nG1 X20 Y0 E1\nG1 X20 Y20 E2\nG1 X0 Y20 E3\nG1 X0 Y0 E4\n" },
+    }) |f| {
+        const path = try std.fs.path.join(a, &.{ dir, f[0] });
+        defer a.free(path);
+        try cwd.writeFile(io, .{ .sub_path = path, .data = f[1] });
+    }
+    // In, each one undoable step.
+    try nameFile(&r, "file.import-figure", "import", "examples/figures/caps-and-joins.svg");
+    try std.testing.expectEqual(1, api.model().figures.items.len);
+    try nameFile(&r, "file.place-image", "place", "examples/terrain/Hills.png");
+    try std.testing.expectEqual(1, api.model().spaces.items[0].images.items.len);
+    try nameFile(&r, "file.import-text", "import", dir ++ "/words.txt");
+    try std.testing.expectEqual(1, api.model().flows.items.len);
+    try std.testing.expectEqual(1, api.model().flows.items[0].sources.items.len);
+    try nameFile(&r, "file.import-legend-sheet", "import", dir ++ "/prices.csv");
+    try std.testing.expectEqual(1, api.model().sheets.items.len);
+    try std.testing.expectEqualStrings("bolt", api.model().sheets.items[0].gridCell(1, 0));
+    try nameFile(&r, "file.import-program", "import", dir ++ "/square.gcode");
+    try std.testing.expectEqual(1, api.model().machine_programs.items.len);
+    // Out: the sheet as CSV and as a workbook, the figure as SVG.
+    try r.select("prices");
+    try nameFile(&r, "file.export-legend-sheet", "export", dir ++ "/out/sheet.csv");
+    try nameFile(&r, "file.export-legend-sheet", "export", dir ++ "/book.xlsx");
+    const csv = try cwd.readFileAlloc(io, dir ++ "/out/sheet.csv", a, .limited(1 << 20));
+    defer a.free(csv);
+    try std.testing.expect(std.mem.indexOf(u8, csv, "bolt,2") != null);
+    try r.select(api.model().nameOf(api.model().figures.items[0]));
+    try nameFile(&r, "file.export-drawing-svg", "export", dir ++ "/figure.svg");
+    const svg = try cwd.readFileAlloc(io, dir ++ "/figure.svg", a, .limited(1 << 20));
+    defer a.free(svg);
+    try std.testing.expect(std.mem.indexOf(u8, svg, "</svg>") != null);
+    // The workbook back in: its sheet's name is taken, so it gets another.
+    try nameFile(&r, "file.import-legend-sheet", "import", dir ++ "/book.xlsx");
+    try std.testing.expectEqual(2, api.model().sheets.items.len);
+    try std.testing.expect(!std.mem.eql(u8, api.model().sheets.items[0].name, api.model().sheets.items[1].name));
+    // What cannot be read changes nothing, and why is said.
+    const rev = api.model().revision;
+    try nameFile(&r, "file.import-figure", "import", dir ++ "/none.svg");
+    try std.testing.expectEqualStrings("That file could not be read. ", api.statusText());
+    try nameFile(&r, "file.import-figure", "import", dir ++ "/words.txt");
+    try std.testing.expectEqualStrings("That file is not an SVG drawing. ", api.statusText());
+    try std.testing.expectEqual(rev, api.model().revision);
+    // (A part written whole, then opened in place of this one.)
+    try nameFile(&r, "file.export-part", "export", dir ++ "/part.gnf");
+    try nameFile(&r, "file.save-as", "save", dir ++ "/mine.gnf");
+    try r.frames(3);
+    try std.testing.expect(!api.history().isDirty());
+    try nameFile(&r, "file.open", "open", dir ++ "/part.gnf");
+    try r.frames(3);
+    try std.testing.expectEqualStrings("Opened. ", api.statusText());
+    try std.testing.expectEqual(1, api.model().figures.items.len);
+    try std.testing.expectEqual(2, api.model().sheets.items.len);
 }
 
 test "the Hole tool: each click on a panel a hole, those made in one go alike; one undo a hole" {

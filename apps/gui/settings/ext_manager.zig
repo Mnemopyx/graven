@@ -1,6 +1,7 @@
 const std = @import("std");
 const dvui = @import("dvui");
 const app = @import("../main.zig");
+const files = @import("../files.zig");
 const icons = @import("../icons.zig");
 const ext_icon = @import("../ext_icon.zig");
 const wasm_widgets = @import("../wasm_widgets.zig");
@@ -277,18 +278,80 @@ pub fn moveAutoLoad(id: []const u8, by: i32) void {
 
 // Installing ------------------------------------------------------------------
 
-/// The file prompt's answer: zip `path` installed, and shown.
+/// The file prompt's answer: zip `path` (the owner, 2026-12-07: local zips
+/// only) copied into the extensions folder as `<id>.zip`, listed, not
+/// loaded, and shown.
 pub fn installFrom(path: []const u8) void {
-    if (wasm_widgets.install(path)) |why| {
-        var b: [512]u8 = undefined;
-        app.tell(std.fmt.bufPrint(&b, "{s} was not installed: {s}. ", .{ std.fs.path.basename(path), why }) catch "The extension was not installed. ");
-        return;
-    }
-    chosen = wasm_widgets.exts.len - 1;
-    var b: [256]u8 = undefined;
-    app.tell(std.fmt.bufPrint(&b, "Installed {s}: load it now, or at start. ", .{wasm_widgets.exts[chosen].name}) catch "Installed. ");
-    settings_view.show(.extensions, false);
+    files.read(Package, path, .{});
 }
+
+fn notInstalled(name: []const u8, why: []const u8) void {
+    app.sayFmt(.warning, "{s} was not installed: {s}. ", .{ name, why });
+}
+
+const Package = struct {
+    pub const Got = struct { id: []const u8, pkg: []const u8 };
+    /// It is Graven's, not the open document's.
+    pub const any_document = true;
+
+    pub fn read(_: *Package, j: *files.Job) !Got {
+        const bytes = try j.bytes(256 << 20);
+        try j.t.at("reading an extension");
+        var why: []const u8 = "it could not be read";
+        const id = wasm_widgets.packagedId(j.a, bytes, &why) orelse return j.refuse(try j.a.dupe(u8, why));
+        // (Kept for the run once it is listed.)
+        return .{ .id = id, .pkg = try std.heap.page_allocator.dupe(u8, bytes) };
+    }
+
+    pub fn refused(_: *Package, j: *files.Job, why: []const u8) void {
+        notInstalled(j.base(), std.mem.trimEnd(u8, why, ". "));
+    }
+
+    pub fn give(_: *Package, j: *files.Job, got: Got) void {
+        const a = std.heap.page_allocator;
+        const why = why: {
+            if (wasm_widgets.mayInstall(got.id)) |w| break :why w;
+            const folder = wasm_widgets.extensionsFolder() orelse break :why "there is no extensions folder";
+            const path = std.fmt.allocPrint(a, "{s}{c}{s}.zip", .{ folder, std.fs.path.sep, got.id }) catch break :why "out of memory";
+            return files.write(Installing, path, .{ .pkg = got.pkg, .kept = path, .from = j.base() });
+        };
+        a.free(got.pkg);
+        notInstalled(j.base(), why);
+    }
+
+    pub fn drop(got: *Got) void {
+        std.heap.page_allocator.free(got.pkg);
+    }
+};
+
+const Installing = struct {
+    /// Both of the page allocator, let go unless it is listed.
+    pkg: ?[]const u8 = null,
+    kept: ?[]const u8 = null,
+    from: []const u8,
+
+    pub fn make(w: *Installing, _: *files.Job) ![]const u8 {
+        return w.pkg.?;
+    }
+
+    pub fn done(w: *Installing, _: *files.Job) void {
+        // (Listed or not, `add` may have kept a part of them.)
+        const pkg = w.pkg.?;
+        const path = w.kept.?;
+        w.pkg = null;
+        w.kept = null;
+        if (wasm_widgets.installWritten(pkg, path)) |why| return notInstalled(w.from, why);
+        chosen = wasm_widgets.exts.len - 1;
+        app.sayFmt(.info, "Installed {s}: load it now, or at start. ", .{wasm_widgets.exts[chosen].name});
+        settings_view.show(.extensions, false);
+    }
+
+    pub fn deinit(w: *Installing) void {
+        const a = std.heap.page_allocator;
+        if (w.pkg) |p| a.free(p);
+        if (w.kept) |p| a.free(p);
+    }
+};
 
 /// Opens the extensions folder in the system's file manager.
 pub fn showFolder() void {

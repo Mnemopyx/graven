@@ -24,6 +24,8 @@ const TileId = layout.TileId;
 const occt3d = @import("graven_occt3d");
 const SkTool = @import("sketch/tools.zig").SkTool;
 const app = @import("main.zig");
+const files = @import("files.zig");
+const sheet_edit = @import("sheet/edit.zig");
 const canvas_colours = @import("canvas/colours.zig");
 const canvas_grids = @import("canvas/grids.zig");
 const canvas_paint = @import("canvas/paint.zig");
@@ -94,6 +96,51 @@ pub fn figureProperties(index: usize) void {
     app.keyButton(@src(), "remove-figure", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
 }
 
+/// An SVG drawing read, for a new figure or one there is.
+const Drawing = struct {
+    what: What,
+
+    const What = union(enum) {
+        /// The new figure made the context, and named in a sheet's cell.
+        new: ?sheet_edit.NamingCell,
+        replace: layout.model.ObjectId,
+    };
+    pub const Got = layout.svg.Result;
+
+    pub fn read(_: *Drawing, j: *files.Job) !Got {
+        const bytes = try j.bytes(64 << 20);
+        try j.t.at("reading an SVG drawing");
+        const r = layout.svg.parse(j.a, bytes) catch return j.refuse("That file is not an SVG drawing. ");
+        if (r.paths.len == 0) return j.refuse("That drawing has no shapes Graven reads yet. ");
+        return r;
+    }
+
+    pub fn give(w: *Drawing, j: *files.Job, r: Got) void {
+        switch (w.what) {
+            .new => |cell| add(j, r, cell),
+            .replace => |id| {
+                const i = doc.state.model.figureIndex(id) orelse return app.tell("The figure to replace has been removed. ");
+                app.act(.replaceFigure, .{ i, r.paths, j.base() }) catch return app.tell("The figure was not replaced. ");
+                app.tell("Replaced: every placement follows. ");
+            },
+        }
+    }
+
+    fn add(j: *files.Job, r: Got, cell: ?sheet_edit.NamingCell) void {
+        var nb: [96]u8 = undefined;
+        const name = doc.state.model.freshOrSame(&nb, .figures, j.stem(), "Figure");
+        const i = app.act(.addFigure, .{ name, r.paths, j.base() }) catch return app.tell("The figure was not added. ");
+        doc.state.context = .{ .figure_def = i };
+        const rep = r.report;
+        const sb = &app.import_status_buf;
+        doc.state.status = if (rep.skipped() + rep.gradients + rep.dashes == 0)
+            std.fmt.bufPrint(sb, "Imported {d} shapes as figure {s}. ", .{ rep.shapes, name }) catch "Imported. "
+        else
+            std.fmt.bufPrint(sb, "Imported {d} shapes as figure {s}; not read yet: {d} text, {d} use, {d} images, {d} clipped or masked, {d} gradients (painted black), {d} dashed (drawn solid). ", .{ rep.shapes, name, rep.text, rep.uses, rep.images, rep.clips, rep.gradients, rep.dashes }) catch "Imported, with parts not read yet. ";
+        if (cell) |c| c.name(j.path, doc.state.model.nameOf(doc.state.model.figures.items[i]));
+    }
+};
+
 /// Replace from SVG: the file's drawing becomes the chosen figure's, and
 /// every placement of it follows.
 pub fn replaceFigureFrom(path: []const u8) void {
@@ -101,26 +148,7 @@ pub fn replaceFigureFrom(path: []const u8) void {
         .figure_def => |i| i,
         else => return,
     };
-    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, a, .limited(64 << 20)) catch {
-        app.tell("That file could not be read. ");
-        return;
-    };
-    const r = layout.svg.parse(a, bytes) catch {
-        app.tell("That file is not an SVG drawing. ");
-        return;
-    };
-    if (r.paths.len == 0) {
-        app.tell("That drawing has no shapes Graven reads yet. ");
-        return;
-    }
-    app.act(.replaceFigure, .{ index, r.paths, std.fs.path.basename(path) }) catch {
-        app.tell("The figure was not replaced. ");
-        return;
-    };
-    app.tell("Replaced: every placement follows. ");
+    files.read(Drawing, path, .{ .what = .{ .replace = doc.state.model.figures.items[index].id } });
 }
 
 /// A figure's ink, kept until the figure changes.
@@ -208,34 +236,10 @@ fn drawInk(r: dvui.Rect.Physical, index: usize, shapes: []const layout.art.Shape
 /// File, Import figure (SVG): the file's drawing as a new figure, named
 /// after the file, made the context.
 pub fn importFigure(path: []const u8) void {
-    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, a, .limited(64 << 20)) catch {
-        app.tell("That file could not be read. ");
-        return;
-    };
-    const r = layout.svg.parse(a, bytes) catch {
-        app.tell("That file is not an SVG drawing. ");
-        return;
-    };
-    if (r.paths.len == 0) {
-        app.tell("That drawing has no shapes Graven reads yet. ");
-        return;
-    }
-    const base = std.fs.path.basename(path);
-    const stem = base[0 .. base.len - std.fs.path.extension(base).len];
-    var nb: [96]u8 = undefined;
-    const name = doc.state.model.freshOrSame(&nb, .figures, stem, "Figure");
-    const i = app.act(.addFigure, .{ name, r.paths, base }) catch {
-        app.tell("The figure was not added. ");
-        return;
-    };
-    doc.state.context = .{ .figure_def = i };
-    const rep = r.report;
-    const sb = &app.import_status_buf;
-    doc.state.status = if (rep.skipped() + rep.gradients + rep.dashes == 0)
-        std.fmt.bufPrint(sb, "Imported {d} shapes as figure {s}. ", .{ rep.shapes, name }) catch "Imported. "
-    else
-        std.fmt.bufPrint(sb, "Imported {d} shapes as figure {s}; not read yet: {d} text, {d} use, {d} images, {d} clipped or masked, {d} gradients (painted black), {d} dashed (drawn solid). ", .{ rep.shapes, name, rep.text, rep.uses, rep.images, rep.clips, rep.gradients, rep.dashes }) catch "Imported, with parts not read yet. ";
+    files.read(Drawing, path, .{ .what = .{ .new = null } });
+}
+
+/// As `importFigure`, its name then put in sheet cell `cell`.
+pub fn importFigureTo(path: []const u8, cell: sheet_edit.NamingCell) void {
+    files.read(Drawing, path, .{ .what = .{ .new = cell } });
 }

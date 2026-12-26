@@ -56,8 +56,8 @@ fn identifier(a: Allocator, name: []const u8) Allocator.Error![]const u8 {
 }
 
 /// The worksheets in .xlsx `bytes`, their names made unique against
-/// `m`'s sheets; everything in `a` (an arena).
-pub fn read(a: Allocator, m: *const Model, bytes: []const u8) xlsx.ReadError!Imported {
+/// `there`, the sheets there are; everything in `a` (an arena).
+pub fn read(a: Allocator, there: []const []const u8, bytes: []const u8) xlsx.ReadError!Imported {
     const book = try xlsx.read(a, bytes);
     var out: Imported = .{ .grids = &.{}, .array_formulas = book.array_formulas, .other_sheets = book.other_sheets };
     const names = try a.alloc(xlsx.formula.SheetName, book.sheets.len);
@@ -65,7 +65,7 @@ pub fn read(a: Allocator, m: *const Model, bytes: []const u8) xlsx.ReadError!Imp
         const base = try identifier(a, sh.name);
         var name = base;
         var n: usize = 2;
-        while (taken(m, names[0..k], name)) : (n += 1) name = try std.fmt.allocPrint(a, "{s}_{d}", .{ base, n });
+        while (taken(there, names[0..k], name)) : (n += 1) name = try std.fmt.allocPrint(a, "{s}_{d}", .{ base, n });
         if (!std.mem.eql(u8, name, sh.name)) out.renamed += 1;
         if (sh.hidden) out.hidden += 1;
         nm.* = .{ .file = sh.name, .graven = name };
@@ -721,8 +721,8 @@ fn isNumber(t: []const u8) bool {
     return true;
 }
 
-fn taken(m: *const Model, made: []const xlsx.formula.SheetName, name: []const u8) bool {
-    for (m.sheets.items) |sh| if (std.mem.eql(u8, sh.name, name)) return true;
+fn taken(there: []const []const u8, made: []const xlsx.formula.SheetName, name: []const u8) bool {
+    for (there) |n| if (std.mem.eql(u8, n, name)) return true;
     for (made) |nm| if (std.mem.eql(u8, nm.graven, name)) return true;
     return false;
 }
@@ -1019,7 +1019,7 @@ test "xlsx sheets: a worksheet out to a file and back in" {
 
     var m2 = Model.init(std.testing.allocator);
     defer m2.deinit();
-    const in = try read(a, &m2, w.bytes);
+    const in = try read(a, &.{}, w.bytes);
     try std.testing.expectEqual(@as(usize, 2), in.grids.len);
     try std.testing.expectEqualStrings("Sum_up", in.grids[1].name);
     try std.testing.expectEqualStrings("=B2*4", in.grids[0].texts[5]);
@@ -1123,7 +1123,7 @@ test "xlsx sheets: cells named by row and column go as defined names and come ba
 
     var m2 = Model.init(std.testing.allocator);
     defer m2.deinit();
-    const in = try read(a, &m2, w.bytes);
+    const in = try read(a, &.{}, w.bytes);
     try std.testing.expectEqualStrings("=Mine.M4.Pitch*2+Mine.M3.Clearance_close", in.grids[0].texts[8]);
     try std.testing.expectEqualStrings("=Mine.M4.Pitch+1", in.grids[1].texts[0]);
 }
@@ -1146,7 +1146,7 @@ test "xlsx sheets: outlines out as cells' borders and back as lines" {
     try std.testing.expectEqual(xlsx.styles.Line.dashed, book.styles[cell_b2.style].border.left);
     var m2 = Model.init(std.testing.allocator);
     defer m2.deinit();
-    const in = try read(a, &m2, w.bytes);
+    const in = try read(a, &.{}, w.bytes);
     for (in.grids) |g| _ = try m2.addWorksheetGrid(g.name, g.cols, g.texts, g.merges, g.props, g.facets);
     const st = &m2.sheets.items[0].style;
     try std.testing.expectEqual(sheet_.style.Line.thin, st.outline(true, 0, 1));
@@ -1175,7 +1175,7 @@ test "xlsx sheets: kept elements follow rows inserted and removed" {
     } }} });
     var m = Model.init(std.testing.allocator);
     defer m.deinit();
-    const in = try read(a, &m, bytes);
+    const in = try read(a, &.{}, bytes);
     for (in.grids) |g| _ = try m.addWorksheetGrid(g.name, g.cols, g.texts, g.merges, g.props, g.facets);
     const sh = m.sheets.items[0];
     try sh.insertRow(a, 1, .{}, &.{}); // above B2

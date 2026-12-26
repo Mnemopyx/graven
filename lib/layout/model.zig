@@ -10053,7 +10053,7 @@ pub const Model = struct {
 
     /// Whether `id` names a grid, a track or a panel: something a sheet's
     /// scope may be.
-    fn isScope(m: *const Model, id: ObjectId) bool {
+    pub fn isScope(m: *const Model, id: ObjectId) bool {
         if (id == .none) return false;
         for (m.panels.items) |p| {
             if (p.id == id) return true;

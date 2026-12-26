@@ -9,6 +9,7 @@ const ObjectId = layout.model.ObjectId;
 const skl = layout.model.sketch_;
 const manufacture_view = @import("manufacture_view.zig");
 const app = @import("main.zig");
+const files = @import("files.zig");
 const sheet_view = @import("sheet/root.zig");
 const gen_objects = @import("gen_objects.zig");
 const ref_planes = @import("view3d/ref_planes.zig");
@@ -192,6 +193,12 @@ pub var sample_wires = false;
 
 pub var sample_texts = false;
 
+/// An example opened, here and now: a sample is made in it next.
+pub fn openNow(path: []const u8) void {
+    app.openExample(path);
+    files.finish();
+}
+
 /// GRAVEN_SAMPLE=connections: the sketch panel sample with a second
 /// connection, its end free, a dot at its end.
 pub var sample_connections = false;
@@ -203,7 +210,7 @@ pub var sample_fab = false;
 /// sheet, some of its German column filled in and shown: the interface's
 /// labels from a sheet.
 pub fn loadInterfaceSample() void {
-    app.openExample("examples/pc-keyboard.gnf");
+    openNow("examples/pc-keyboard.gnf");
     sheet_view.makeInterfaceSheet();
     const id = doc.state.model.sheets.items[doc.state.model.sheets.items.len - 1].id;
     const de = [_][2][]const u8{
@@ -257,7 +264,7 @@ pub fn loadDeckSample() void {
     var first_image: layout.model.ObjectId = .none;
     for ([_][]const u8{ "Desert", "Mountains", "Field", "Pasture", "Hills", "Forest" }) |n| {
         var pb: [96]u8 = undefined;
-        _ = canvas_images.importImageFile(std.fmt.bufPrint(&pb, "examples/terrain/{s}.png", .{n}) catch continue);
+        _ = canvas_images.importImageNow(std.fmt.bufPrint(&pb, "examples/terrain/{s}.png", .{n}) catch continue);
         if (first_image == .none) if (doc.state.model.imageFileByName(n)) |ii| {
             first_image = doc.state.model.image_files.items[ii].id;
         };
@@ -1467,7 +1474,7 @@ pub fn loadHexTilesSample() void {
     for (names) |n| {
         var pb: [96]u8 = undefined;
         const path = std.fmt.bufPrint(&pb, "examples/terrain/{s}.png", .{n}) catch continue;
-        const ii = canvas_images.importImageFile(path) orelse continue;
+        const ii = canvas_images.importImageNow(path) orelse continue;
         const im = m.image_files.items[ii].*;
         styles[made] = app.act(.addFillStyle, .{n, layout.model.FillStyle{ .color = im.tint, .pattern = .{ .image = .{ .image = im.id, .bleed = layout.model.measure.mm(1.5) } } }}) catch continue;
         made += 1;

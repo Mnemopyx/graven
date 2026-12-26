@@ -330,15 +330,5 @@ fn putAway() void {
 }
 
 fn imageImported(path: []const u8) void {
-    const ii = canvas_images.importImageFile(path) orelse return;
-    const m = &doc.state.model;
-    const id = image_for orelse {
-        doc.state.context = .{ .image_file = ii };
-        return;
-    };
-    var st = m.fill_styles.items[m.fillStyleIndex(id) orelse return].*;
-    const image = m.image_files.items[ii].id;
-    // (Painted with an image already, it keeps how that was placed.)
-    if (st.pattern == .image) st.pattern.image.image = image else st.pattern = .{ .image = .{ .image = image } };
-    _ = app.act(.setFillStyle, .{ id, st }) catch {};
+    canvas_images.importImage(path, if (image_for) |id| .{ .fill = id } else .browser);
 }
