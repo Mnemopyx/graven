@@ -505,3 +505,117 @@ test "the HP-15C's keys stay where they are when the plate whose array they foll
     const back = m.panels.items[try panelNamed(m, "HP-15C keys")].grids.items[0];
     try testing.expect(back.link.obj() != null);
 }
+
+/// Fields hidden from the type table, as if this were an older Graven
+/// whose types lack them.
+const Older = struct {
+    const gom = layout.space_list.gom;
+    const Was = struct { field: *gom.model.Field, name: []const u8 };
+    was: std.ArrayList(Was) = .empty,
+
+    /// One field in `n` of every struct saved: those `k` falls on. Not
+    /// those in a type's own form for files, which its `fromFile` needs
+    /// whole.
+    fn hide(a: std.mem.Allocator, k: usize, n: usize) !Older {
+        var o: Older = .{};
+        var forms: std.AutoHashMapUnmanaged(gom.TypeId, void) = .empty;
+        for (layout.space_list.registry().infos.items) |inf| if (inf.codec) |c| try within(a, c.file, &forms);
+        for (layout.space_list.registry().infos.items, 0..) |*inf, t| {
+            if (inf.type != .@"struct" or inf.type.@"struct".list or forms.contains(@enumFromInt(t))) continue;
+            for (@constCast(inf.type.@"struct".fields), 0..) |*f, i| {
+                if (f.notes.unsaved or (i + t) % n != k) continue;
+                try o.was.append(a, .{ .field = f, .name = f.name });
+                f.name = "(a newer Graven's)";
+                f.notes.unsaved = true;
+            }
+        }
+        return o;
+    }
+
+    fn within(a: std.mem.Allocator, t: gom.TypeId, out: *std.AutoHashMapUnmanaged(gom.TypeId, void)) !void {
+        if (t == .none or (try out.getOrPut(a, t)).found_existing) return;
+        const inf = layout.space_list.registry().get(t).?;
+        if (inf.codec) |c| try within(a, c.file, out);
+        switch (inf.type) {
+            .@"struct" => |s| for (s.fields) |f| try within(a, f.type, out),
+            .@"union" => |u| for (u.fields) |f| try within(a, f.type, out),
+            .optional => |x| try within(a, x.child, out),
+            .array => |x| try within(a, x.child, out),
+            .pointer => |x| try within(a, x.child, out),
+            else => {},
+        }
+    }
+
+    fn show(o: *const Older) void {
+        for (o.was.items) |w| {
+            w.field.name = w.name;
+            w.field.notes.unsaved = false;
+        }
+    }
+};
+
+/// A document's entries read and written as an older Graven would, one
+/// that has them as objects and no more to do with them.
+fn throughOlder(a: std.mem.Allocator, parts: []const layout.native.Part) ![]layout.native.PartIn {
+    const sl = layout.space_list;
+    var types = try sl.readTypes(a, parts[0].bytes);
+    var later: sl.Later = .{};
+    var kept: sl.Kept = .{};
+    const out = try a.alloc(layout.native.PartIn, parts.len);
+    const trees = try a.alloc(sl.gom.serial.Tree, parts.len);
+    for (parts[1..], trees[1..]) |p, *t| t.* = try sl.readObject(a, p.bytes, &types, &later, &kept);
+    try later.resolve(&.{});
+    var outside: sl.Outside = .{};
+    var listed: std.AutoHashMapUnmanaged(sl.Obj, void) = .empty;
+    var it = later.objects.iterator();
+    while (it.next()) |e| try listed.put(a, e.value_ptr.*, {});
+    kept.markListed(&listed);
+    // Numbered otherwise than they were.
+    var n: u32 = 100;
+    for (trees[1..]) |t| for (t.objects) |o| if (listed.contains(o)) {
+        if (o.eql(t.roots[0])) try outside.put(a, o, n) else try outside.putWithin(a, o, n, t.roots[0]);
+        n += 1;
+    };
+    var table: sl.gom.serial.binary.TypeTable = .{};
+    for (parts[1..], trees[1..], out[1..]) |p, t, *o| o.* = .{ .kind = p.kind, .id = p.id, .bytes = try sl.writeObject(a, t.roots[0], &table, &outside, &kept) };
+    out[0] = .{ .kind = "types", .bytes = try sl.writeTypes(a, &table) };
+    return out;
+}
+
+test "an example saved by a Graven older by any fifth of its fields: nothing lost" {
+    const gpa = testing.allocator;
+    inline for (.{ "eurorack.gnf", "hp15c.gnf" }) |name| {
+        var o = try open(@embedFile(name));
+        defer close(&o);
+        const whole = try layout.native.encode(gpa, &o.model);
+        defer gpa.free(whole);
+        for (0..5) |k| {
+            var arena: std.heap.ArenaAllocator = .init(gpa);
+            defer arena.deinit();
+            const a = arena.allocator();
+            const parts = try layout.native.encodeParts(a, &o.model);
+            const back = blk: {
+                var older: Older = try .hide(a, k, 5);
+                defer older.show();
+                break :blk try throughOlder(a, parts);
+            };
+            var m = try layout.native.decodeParts(gpa, back);
+            defer m.deinit();
+            try testing.expect(m.kept.isEmpty());
+            const again = try layout.native.encode(gpa, &m);
+            defer gpa.free(again);
+            try testing.expectEqualSlices(u8, whole, again);
+        }
+    }
+}
+
+test "the examples hold nothing this Graven does not know" {
+    // A field taken out of a type is named in its `_gone`, or files keep
+    // it for ever, as a newer Graven's would be.
+    inline for (.{ "eurorack.gnf", "hex-tiles.gnf", "hp15c.gnf", "pc-keyboard.gnf" }) |name| {
+        var o = try open(@embedFile(name));
+        defer close(&o);
+        try testing.expect(o.model.kept.isEmpty());
+        try testing.expectEqual(0, o.model.kept_parts.len);
+    }
+}

@@ -870,3 +870,91 @@ test "a tile track's size in u is a formula, kept in the file" {
     defer o.history.deinit();
     try testing.expectEqualStrings("=4*u", o.model.trackSizeFormula(.{ .panel = c }, ri, "length").?);
 }
+
+/// Fields the type table is without for a while, as an older Graven's is.
+const Older = struct {
+    const space_list = layout.space_list;
+    const names = .{ .{ model.Panel, "margins" }, .{ model.Panel, "holder" }, .{ model.Space, "grid_spacing" }, .{ model.DocumentRoot, "metadata" } };
+
+    fn set(hidden: bool) void {
+        const r = space_list.registry();
+        inline for (names) |n| {
+            const fields = r.get(r.idOf(n[0]).?).?.type.@"struct".fields;
+            const f = @constCast(&fields[std.meta.fieldIndex(n[0], n[1]).?]);
+            f.name = if (hidden) "(a newer Graven's)" else n[1];
+            f.notes.unsaved = hidden;
+        }
+    }
+};
+
+test "a newer Graven's file edited here: what this one does not know stays in it, through undo and copies" {
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var m: Model = .init(gpa);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    for ([_][]const u8{ "one", "two", "three" }) |n| _ = try m.addPanel(n, 100, 60);
+    _ = try m.giveIds();
+    m.panels.items[0].margins = .all(3);
+    m.panels.items[2].margins = .all(7);
+    m.panels.items[0].holder = m.refFor(model.Panel, m.panels.items[1].id);
+    m.panels.items[2].holder = m.refFor(model.Panel, m.panels.items[0].id);
+    m.spaces.items[0].grid_spacing = 2.5;
+    m.metadata.licence = "CERN-OHL-S-2.0";
+    // A kind of entry only a newer one has, which refers to a panel.
+    m.kept_parts = &.{.{ .kind = "holograms", .id = 7, .obj = blk: {
+        const o = try Older.space_list.documentObject(m.arena.allocator(), .{});
+        Older.space_list.documentOf(o).?.metadata.title = "hologram";
+        break :blk o;
+    } }};
+    const newer = try archive.write(gpa, &m, .{}, "");
+    defer gpa.free(newer);
+
+    const saved, const undone, const copied = blk: {
+        Older.set(true);
+        defer Older.set(false);
+        var o = try openFile(gpa, newer);
+        defer o.model.deinit();
+        defer o.history.deinit();
+        try testing.expectEqual(1, o.model.kept_parts.len);
+        try testing.expectEqualStrings("", o.model.metadata.licence);
+        try testing.expect(o.model.panels.items[0].holder.obj() == null);
+        // Untouched, by a job from its copy.
+        var c = try native.Copy.take(gpa, &o.model);
+        var job = try c.open();
+        defer job.deinit();
+        const copied = try archive.write(a, &job, .{}, "");
+        // Edited: one renamed, the second gone.
+        try o.history.do(&o.model, .renamePanel, .{ 0, "first" });
+        try o.history.do(&o.model, .removePanel, .{1});
+        const saved = try archive.write(a, &o.model, .{}, "");
+        // And both taken back.
+        try testing.expect(try o.history.undo(&o.model));
+        try testing.expect(try o.history.undo(&o.model));
+        break :blk .{ saved, try archive.write(a, &o.model, .{}, ""), copied };
+    };
+    const x = try native.encode(gpa, &m);
+    defer gpa.free(x);
+    for ([_][]const u8{ copied, undone }) |bytes| {
+        var b = (try archive.read(gpa, a, bytes)).model;
+        defer b.deinit();
+        const y = try native.encode(gpa, &b);
+        defer gpa.free(y);
+        try testing.expectEqualSlices(u8, x, y);
+    }
+    var e = (try archive.read(gpa, a, saved)).model;
+    defer e.deinit();
+    try testing.expectEqual(2, e.panels.items.len);
+    try testing.expectEqualStrings("first", e.nameOf(e.panels.items[0]));
+    try testing.expectEqual(3, measure.mmOf(e.panels.items[0].margins.left));
+    try testing.expectEqual(7, measure.mmOf(e.panels.items[1].margins.left));
+    try testing.expectEqual(2.5, e.spaces.items[0].grid_spacing);
+    try testing.expectEqualStrings("CERN-OHL-S-2.0", e.metadata.licence);
+    // What held the second panel is none; what held the first holds it.
+    try testing.expect(e.panels.items[0].holder.obj() == null);
+    try testing.expectEqual(e.panels.items[0].id, model.refId(e.panels.items[1].holder));
+    try testing.expectEqualStrings("holograms", e.kept_parts[0].kind);
+    try testing.expectEqualStrings("hologram", Older.space_list.documentOf(e.kept_parts[0].obj.?).?.metadata.title);
+}

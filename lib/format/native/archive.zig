@@ -261,7 +261,7 @@ pub fn read(gpa: Allocator, a: Allocator, bytes: []const u8) Error!Read {
     if (v.integer < version) return error.TooOld;
     const mv = doc.get("model_version") orelse return error.BadManifest;
     if (mv != .integer) return error.BadManifest;
-    if (mv.integer < native.model_version) return error.TooOld;
+    if (mv.integer < native.oldest_model_version) return error.TooOld;
     // A newer Graven's file opens here unless it says this one can't
     // read it (`reads_from`, the oldest versions that can: raised only by
     // a change older readers would get wrong). What this one does not

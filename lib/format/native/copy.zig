@@ -74,10 +74,12 @@ fn copyInto(gpa: Allocator, m: *const model.Model, out: *model.Model) !void {
     const from = m.rootFields();
     var to: model.DocumentRoot = undefined;
     try c.value(r.idOf(model.DocumentRoot).?, &from, &to);
+    // Entries of kinds this Graven does not know.
+    const kept = try al.alloc(model.KeptPart, m.kept_parts.len);
+    for (m.kept_parts, kept) |k, *n| n.* = .{ .kind = try al.dupe(u8, k.kind), .id = k.id, .bytes = try al.dupe(u8, k.bytes), .obj = if (k.obj) |o| try c.object(o) else null };
+    out.kept_parts = kept;
     try c.finish();
     out.setRootFields(to);
-    // Entries of kinds this Graven does not know, as read.
-    const kept = try al.alloc(model.KeptPart, m.kept_parts.len);
-    for (m.kept_parts, kept) |k, *n| n.* = .{ .kind = try al.dupe(u8, k.kind), .id = k.id, .bytes = try al.dupe(u8, k.bytes) };
-    out.kept_parts = kept;
+    // And what it does not know in those it has.
+    try out.kept.copyFrom(al, &m.kept, &c);
 }

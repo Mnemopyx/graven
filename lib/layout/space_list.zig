@@ -470,6 +470,9 @@ pub fn registry() *typed.Registry {
         // The whole model's types too: what inspection walks at run time
         // (the developer tools' inspector).
         model_type = registry_.zigType(std.heap.page_allocator, model.Model) catch @panic("out of memory making the model's types");
+        // Room for the classes only files have (`readObject`): added while
+        // other threads read the table, which so stays where it is.
+        registry_.infos.ensureUnusedCapacity(std.heap.page_allocator, 8192) catch @panic("out of memory making the space types");
         @atomicStore(bool, &registry_ready, true, .release);
     }
     return &registry_;
@@ -483,11 +486,16 @@ pub fn typeOf(k: Kind) TypeId {
 
 /// What class a space is.
 pub fn kindOf(h: Obj) Kind {
+    return kindIf(h).?;
+}
+
+/// The kind of space `h` is, if it is one this Graven has.
+pub fn kindIf(h: Obj) ?Kind {
     const r = registry();
     inline for (kind_names, 0..) |name, i| {
         if (r.isA(h.type, comptime S.id(kind_classes[i]))) return @field(Kind, name);
     }
-    unreachable;
+    return null;
 }
 
 pub fn idOf(h: Obj) ObjectId {
@@ -570,14 +578,16 @@ pub fn kindOfData(comptime T: type) ?Kind {
 /// into `types`, the archive's one table (`writeTypes`).
 /// Objects saved in other entries (`outside`, each by its number among
 /// the archive's objects) are referred to by number, never written in.
-pub fn writeObject(a: Allocator, h: Obj, types: *typed.serial.binary.TypeTable, outside: ?*const Outside) Allocator.Error![]u8 {
+/// What a newer Graven wrote of them (`kept`) goes in as it was.
+pub fn writeObject(a: Allocator, h: Obj, types: *typed.serial.binary.TypeTable, outside: ?*const Outside, kept: ?*const Kept) Allocator.Error![]u8 {
     var w: std.Io.Writer.Allocating = .init(a);
-    typed.serial.writeWith(registry(), a, &.{h}, &w.writer, .{ .types = types, .outside = outside }) catch return error.OutOfMemory;
+    typed.serial.writeWith(registry(), a, &.{h}, &w.writer, .{ .types = types, .outside = outside, .kept = kept }) catch return error.OutOfMemory;
     return w.written();
 }
 
 pub const Outside = typed.serial.Outside;
 pub const Later = typed.serial.Later;
+pub const Kept = typed.serial.Kept;
 
 /// The archive's type table, after its spaces are written.
 pub fn writeTypes(a: Allocator, types: *const typed.serial.binary.TypeTable) Allocator.Error![]u8 {
@@ -599,16 +609,14 @@ pub fn isObject(bytes: []const u8) bool {
     return typed.serial.binary.isBinary(bytes);
 }
 
-/// The object an entry holds, a space or an item (`writeObject` back), made by `a` (the
-/// document's arena).
-/// The document's object for `root`, written as a gom4z tree into `types`.
-pub fn writeDocument(a: Allocator, root: model.DocumentRoot, types: *typed.serial.binary.TypeTable, outside: ?*const Outside) Allocator.Error![]u8 {
+/// The document's object for `root`, to be written (`writeObject`).
+pub fn documentObject(a: Allocator, root: model.DocumentRoot) Allocator.Error!Obj {
     const h = registry().create(a, comptime S.id(Document)) catch |e| return switch (e) {
         error.OutOfMemory => error.OutOfMemory,
         else => unreachable,
     };
     registry().partAs(Document, h).?.data = root;
-    return writeObject(a, h, types, outside);
+    return h;
 }
 
 /// The document's own fields in object `h`, if it is the document's.
@@ -617,10 +625,25 @@ pub fn documentOf(h: Obj) ?*model.DocumentRoot {
     return &p.data;
 }
 
-/// References to objects in other entries go into `later`, set once
-/// every entry is read (`Later.resolve`).
-pub fn readObject(a: Allocator, bytes: []const u8, types: ?*const Types, later: ?*Later) !typed.serial.Tree {
-    const tree = try typed.serial.readWith(registry(), a, a, bytes, .{ .types = types, .later = later, .later_al = a });
+/// Held while entries written with `types` are read, if they name classes
+/// the registry lacks: it is added to then (null: nothing to hold).
+pub fn holdForNew(types: *const Types) ?*std.Io.Mutex {
+    if (!typed.serial.binary.hasNewClass(registry(), types)) return null;
+    registry_lock.lockUncancelable(std.Io.Threaded.global_single_threaded.io());
+    return &registry_lock;
+}
+
+pub fn letGo(held: ?*std.Io.Mutex) void {
+    if (held) |l| l.unlock(std.Io.Threaded.global_single_threaded.io());
+}
+
+/// The object an entry holds, a space or an item (`writeObject` back),
+/// made by `a` (the document's arena). References to objects in other
+/// entries go into `later`, set once every entry is read
+/// (`Later.resolve`); what this Graven does not know, into `kept`.
+pub fn readObject(a: Allocator, bytes: []const u8, types: ?*const Types, later: ?*Later, kept: ?*Kept) !typed.serial.Tree {
+    // (Classes only the file has are the registry's, not the document's.)
+    const tree = try typed.serial.readWith(registry(), a, a, bytes, .{ .types = types, .types_al = std.heap.page_allocator, .later = later, .later_al = a, .kept = kept });
     if (tree.roots.len != 1) return error.BadFile;
     return tree;
 }

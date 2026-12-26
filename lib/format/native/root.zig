@@ -62,11 +62,15 @@ pub const magic = "GNF\r\n\x1a\n\x01";
 pub const model_block = "MODL".*;
 /// 2: text styles became glyphic contexts (2026-11-16); version 1 files
 /// are not read (no migration was wanted).
-pub const model_version: u16 = 7;
+/// 8: objects say their numbers in the document, and what an older Graven
+/// kept of a newer one's file is in the entries (2026-12-26).
+pub const model_version: u16 = 8;
+/// The oldest version read.
+pub const oldest_model_version: u16 = 7;
 /// The oldest model version a reader must have for this one's files:
 /// raised only by a change older readers would get wrong (they keep what
 /// they do not know and write it back).
-pub const reads_from_model_version: u16 = 7;
+pub const reads_from_model_version: u16 = 8;
 
 pub const Error = Allocator.Error || error{ BadFile, BadChecksum, Truncated, UnknownTag, NoModel, TooNew, TooOld, BadProgram, UnknownAction };
 
@@ -100,12 +104,9 @@ fn skipped(comptime T: type, comptime field: []const u8) bool {
 }
 
 fn skippedInFile(comptime T: type, comptime field: []const u8) bool {
-    // Fields a newer Graven wrote: written back by `valueFields` as they
-    // were read, never as a field of their own.
-    if (comptime std.mem.eql(u8, field, "unknown_fields")) return true;
     if (T == model.Model) {
         @setEvalBranchQuota(100_000);
-        inline for (.{ "arena", "revision", "sheet_context", "sheet_hold", "upgraded", "kept_parts", "space_list" }) |n| if (std.mem.eql(u8, field, n)) return true;
+        inline for (.{ "arena", "revision", "sheet_context", "sheet_hold", "upgraded", "kept_parts", "kept", "space_list" }) |n| if (std.mem.eql(u8, field, n)) return true;
         return false;
     }
     if (@typeInfo(T) == .@"struct" and @hasDecl(T, "unsaved")) {
@@ -204,7 +205,7 @@ pub const parts_block = "PRTS".*;
 
 fn decodePartsBlock(gpa: Allocator, b: Block) Error!model.Model {
     if (b.version > model_version) return error.TooNew;
-    if (b.version < model_version) return error.TooOld;
+    if (b.version < oldest_model_version) return error.TooOld;
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     var t: Take = .{ .in = b.payload };
@@ -489,6 +490,12 @@ pub fn encodePartsAliased(a: Allocator, m: *const model.Model, aliases: []const 
     // so read before them; filled as they are written).
     var types: space_list.gom.serial.binary.TypeTable = .{};
     defer types.deinit(a);
+    const document = try space_list.documentObject(a, m.rootFields());
+    // What a newer Graven wrote and this one does not know, by the objects
+    // written.
+    var kept = try m.kept.view(a);
+    try kept.give(a, document);
+    for (aliases) |al| try kept.alias(a, al.original, al.copy);
     // Every list item's object numbered first, in entry order: an entry
     // refers to another's object by that number (20 Dec).
     var outside: space_list.Outside = .{};
@@ -502,6 +509,10 @@ pub fn encodePartsAliased(a: Allocator, m: *const model.Model, aliases: []const 
                 n += 1;
             }
         }
+        for (m.kept_parts) |k| if (k.obj) |o| {
+            try outside.put(a, o, n);
+            n += 1;
+        };
         // Then their nested objects, each saved in its item's entry.
         var nested: std.ArrayList(Nested) = .empty;
         defer nested.deinit(a);
@@ -511,6 +522,26 @@ pub fn encodePartsAliased(a: Allocator, m: *const model.Model, aliases: []const 
             n += 1;
         }
         for (aliases) |al| if (outside.at.get(al.copy)) |k| try outside.put(a, al.original, k);
+        // And those only what is kept reaches, each in the first entry
+        // that does.
+        if (!kept.isEmpty() or m.kept_parts.len > 0) {
+            var roots: std.ArrayList(space_list.Obj) = .empty;
+            inline for (s.field_names) |fname| {
+                if (comptime !topList(fname) or !model.Model.adopted(fname)) continue;
+                for (@field(m.*, fname).items) |item_| try roots.append(a, space_list.objectOfData(ListItem(fname), item_));
+            }
+            for (m.kept_parts) |k| if (k.obj) |o| try roots.append(a, o);
+            try roots.append(a, document);
+            for (roots.items) |root| {
+                var order: std.ArrayList(space_list.Obj) = .empty;
+                var index: std.AutoHashMapUnmanaged(space_list.Obj, u32) = .empty;
+                try space_list.gom.serial.gatherKept(space_list.registry(), a, &.{root}, &order, &index, &outside, &kept);
+                for (order.items) |o| if (!o.eql(document) and !outside.at.contains(o)) {
+                    try outside.putWithin(a, o, n, root);
+                    n += 1;
+                };
+            }
+        }
     }
     inline for (s.field_names) |fname| {
         if (comptime !topList(fname)) continue;
@@ -520,7 +551,7 @@ pub fn encodePartsAliased(a: Allocator, m: *const model.Model, aliases: []const 
             const id: ?u128 = if (comptime @hasField(Item, "id") and @typeInfo(@FieldType(Item, "id")) == .@"enum") @as(u128, @intFromEnum(item.id)) else null;
             // A space: its object as a gom4z tree (20 Dec).
             if (comptime !model.Model.adopted(fname)) @compileError("a model list not of objects: " ++ fname);
-            const bytes = try space_list.writeObject(a, space_list.objectOfData(ListItem(fname), item_), &types, &outside);
+            const bytes = try space_list.writeObject(a, space_list.objectOfData(ListItem(fname), item_), &types, &outside, &kept);
             try out.append(a, .{
                 .name = try std.fmt.allocPrint(a, "{s}/{d:0>4}", .{ fname, i + 1 }),
                 .kind = fname,
@@ -529,16 +560,16 @@ pub fn encodePartsAliased(a: Allocator, m: *const model.Model, aliases: []const 
             });
         }
     }
-    // The document's own fields as its object (20 Dec), then the table.
-    try out.insert(a, 0, .{ .name = try a.dupe(u8, "document"), .kind = "document", .bytes = try space_list.writeDocument(a, m.rootFields(), &types, &outside) });
-    try out.insert(a, 0, .{ .name = try a.dupe(u8, "types"), .kind = "types", .bytes = try space_list.writeTypes(a, &types) });
-    // Entries of kinds this Graven does not know (a newer one's), as read.
+    // Entries of kinds this Graven does not know (a newer one's).
     for (m.kept_parts, 0..) |k, i| try out.append(a, .{
         .name = try std.fmt.allocPrint(a, "kept/{d:0>4}", .{i + 1}),
         .kind = k.kind,
         .id = k.id,
-        .bytes = try a.dupe(u8, k.bytes),
+        .bytes = if (k.obj) |o| try space_list.writeObject(a, o, &types, &outside, &kept) else try a.dupe(u8, k.bytes),
     });
+    // The document's own fields as its object (20 Dec), then the table.
+    try out.insert(a, 0, .{ .name = try a.dupe(u8, "document"), .kind = "document", .bytes = try space_list.writeObject(a, document, &types, &outside, &kept) });
+    try out.insert(a, 0, .{ .name = try a.dupe(u8, "types"), .kind = "types", .bytes = try space_list.writeTypes(a, &types) });
     return out.toOwnedSlice(a);
 }
 
@@ -546,8 +577,9 @@ pub fn encodePartsAliased(a: Allocator, m: *const model.Model, aliases: []const 
 pub const PartIn = struct { kind: []const u8, id: ?u128 = null, bytes: []const u8 };
 
 /// A model from its parts (`encodeParts`'), in order, the document first;
-/// in a new model's arena. A part of a kind this reader does not know is
-/// skipped.
+/// in a new model's arena. What this reader does not know, parts of other
+/// kinds and what is in those it has, is kept to be written back
+/// (`Model.kept_parts`, `Model.kept`).
 pub fn decodeParts(gpa: Allocator, parts: []const PartIn) Error!model.Model {
     // The document's entry first, after the type table (20 Dec on).
     const doc_part = for (parts) |p| {
@@ -561,6 +593,8 @@ pub fn decodeParts(gpa: Allocator, parts: []const PartIn) Error!model.Model {
     var kept: std.ArrayList(model.KeptPart) = .empty;
     var types: ?space_list.Types = null;
     defer if (types) |*t| t.deinit();
+    var held: ?*std.Io.Mutex = null;
+    defer space_list.letGo(held);
     // References between entries, set once all are read; the entries'
     // objects in order, as numbered when written.
     var later: space_list.Later = .{};
@@ -576,11 +610,12 @@ pub fn decodeParts(gpa: Allocator, parts: []const PartIn) Error!model.Model {
         if (std.mem.eql(u8, p.kind, "types")) {
             if (types != null) return error.BadFile;
             types = space_list.readTypes(gpa, p.bytes) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.BadFile;
+            held = space_list.holdForNew(&types.?);
             continue;
         }
         // A space as a gom4z tree (20 Dec on).
         if (space_list.isObject(p.bytes)) {
-            const tree = space_list.readObject(m.arena.allocator(), p.bytes, if (types) |*t| t else null, &later) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.BadFile;
+            const tree = space_list.readObject(m.arena.allocator(), p.bytes, if (types) |*t| t else null, &later, &m.kept) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.BadFile;
             const h = tree.roots[0];
             // Its nested objects (stamps, tracks, layers …): found by ID
             // too, for an older file's IDs.
@@ -591,16 +626,21 @@ pub fn decodeParts(gpa: Allocator, parts: []const PartIn) Error!model.Model {
                 const root_ = space_list.documentOf(h) orelse return error.BadFile;
                 m.setRootFields(root_.*);
                 document_root = root_;
+                m.kept.hold(h);
                 made_document = true;
                 continue;
             }
             if (!made_document) return error.NoModel;
-            try m.adoptObject(h);
             try numbered.append(gpa, h);
+            // Of a kind this Graven does not know (a newer one's): kept
+            // and written back (docs/data-model.md, Compatibility).
+            if (model.Model.adopts(h)) try m.adoptObject(h) else {
+                const al = m.arena.allocator();
+                try kept.append(al, .{ .kind = try al.dupe(u8, p.kind), .id = p.id, .obj = h });
+            }
             continue;
         }
-        // An entry of a kind this Graven does not know (a newer one's):
-        // kept whole and written back (docs/data-model.md, Compatibility).
+        // Such an entry that is not an object: its bytes.
         if (!made_document) return error.NoModel;
         try kept.append(m.arena.allocator(), .{ .kind = try m.arena.allocator().dupe(u8, p.kind), .id = p.id, .bytes = try m.arena.allocator().dupe(u8, p.bytes) });
     }
@@ -614,6 +654,12 @@ pub fn decodeParts(gpa: Allocator, parts: []const PartIn) Error!model.Model {
         for (nested.items) |x| try numbered.append(gpa, x.obj);
     }
     try later.resolve(numbered.items);
+    if (!m.kept.isEmpty()) {
+        var listed: std.AutoHashMapUnmanaged(space_list.Obj, void) = .empty;
+        defer listed.deinit(gpa);
+        for (numbered.items) |o| try listed.put(gpa, o.?, {});
+        m.kept.markListed(&listed);
+    }
     // Fields that held an ID in an older file and are references now: by
     // the class referred to and the ID, among the entries' objects.
     if (later.ids.items.len > 0) {

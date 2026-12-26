@@ -682,13 +682,7 @@ pub const SheetRange = struct {
 /// `origin` (its top-left corner, mm in the parent's frame) `width` wide,
 /// as tall as its rows, its cells a sheet range's.
 pub const CanvasTable = struct {
-    /// Fields a newer Graven wrote are kept by the native writer only.
-    pub const _fields = .{ .unknown_fields = .unsaved };
     id: ObjectId = .none,
-    /// Fields a newer Graven wrote that this one does not know, kept as
-    /// they were read and written back (docs/data-model.md,
-    /// Compatibility).
-    unknown_fields: []const KeptField = &.{},
     width: measure.Length = measure.mm(100),
     /// Columns (missing ones share what is left), each row's height (0 or
     /// missing: as tall as its text), rules, pen and padding.
@@ -1720,12 +1714,8 @@ pub const Ring = struct {
 
 pub const TileRegion = struct {
     /// Fields a newer Graven wrote are kept by the native writer only.
-    pub const _fields = .{ .unknown_fields = .unsaved, .upgrade_u = .unsaved, .bound = .unsaved };
+    pub const _fields = .{ .upgrade_u = .unsaved, .bound = .unsaved };
     id: ObjectId = .none,
-    /// Fields a newer Graven wrote that this one does not know, kept as
-    /// they were read and written back (docs/data-model.md,
-    /// Compatibility).
-    unknown_fields: []const KeptField = &.{},
     /// An older file's sizes in u (length, depth, spacing), until the
     /// formulas that keep them so are made (`Model.upgradeTracks`).
     upgrade_u: ?[3]f64 = null,
@@ -2219,13 +2209,7 @@ pub const PanelArt = struct {
 /// placements and images), its construction lines and its selection
 /// groups, never loose content.
 pub const Space = struct {
-    /// Fields a newer Graven wrote are kept by the native writer only.
-    pub const _fields = .{ .unknown_fields = .unsaved };
     id: ObjectId = .none,
-    /// Fields a newer Graven wrote that this one does not know, kept as
-    /// they were read and written back (docs/data-model.md,
-    /// Compatibility).
-    unknown_fields: []const KeptField = &.{},
     /// True while the name is one the app gave it (Frame 1).
     default_name: bool = false,
     /// Its own length and angle units, the default units when it was
@@ -2336,13 +2320,7 @@ pub const GuideLock = enum {
 /// boundary. Never output: an alignment guide and an attachment for
 /// containers.
 pub const Guide = struct {
-    /// Fields a newer Graven wrote are kept by the native writer only.
-    pub const _fields = .{ .unknown_fields = .unsaved };
     id: ObjectId = .none,
-    /// Fields a newer Graven wrote that this one does not know, kept as
-    /// they were read and written back (docs/data-model.md,
-    /// Compatibility).
-    unknown_fields: []const KeptField = &.{},
     /// A point it passes through, mm in the space, is its position
     /// (`Model.placeOf`).
     /// Its direction, degrees anticlockwise from the x axis, in [0, 180).
@@ -2463,13 +2441,7 @@ pub const Overlays = struct {
 };
 
 pub const Layer = struct {
-    /// Fields a newer Graven wrote are kept by the native writer only.
-    pub const _fields = .{ .unknown_fields = .unsaved };
     id: ObjectId = .none,
-    /// Fields a newer Graven wrote that this one does not know, kept as
-    /// they were read and written back (docs/data-model.md,
-    /// Compatibility).
-    unknown_fields: []const KeptField = &.{},
         pub const named_on_core = true;
 
 };
@@ -2626,13 +2598,7 @@ pub const ShapeSketch = enum { circle, rectangle, rounded_rectangle, slot, hexag
 /// canvas or in a frame places an inset of it there. (The op log's actions
 /// on it keep their old names: `addSketchView` and the rest.)
 pub const SketchInset = struct {
-    /// Fields a newer Graven wrote are kept by the native writer only.
-    pub const _fields = .{ .unknown_fields = .unsaved };
     id: ObjectId = .none,
-    /// Fields a newer Graven wrote that this one does not know, kept as
-    /// they were read and written back (docs/data-model.md,
-    /// Compatibility).
-    unknown_fields: []const KeptField = &.{},
     /// The sketch (its `SketchItem.id`).
     sketch: space_list_.RefOf(SketchItem),
 
@@ -2953,13 +2919,7 @@ pub const MachineProgram = struct {
 /// the space's 3D viewport shows the solid. Explode is how its geometry
 /// is edited directly.
 pub const Generated = struct {
-    /// Fields a newer Graven wrote are kept by the native writer only.
-    pub const _fields = .{ .unknown_fields = .unsaved };
     id: ObjectId = .none,
-    /// Fields a newer Graven wrote that this one does not know, kept as
-    /// they were read and written back (docs/data-model.md,
-    /// Compatibility).
-    unknown_fields: []const KeptField = &.{},
     /// The extension that makes it (a built-in one's name, for now).
     extension: []const u8,
     /// The operation it ran, by its declared name.
@@ -2978,13 +2938,7 @@ pub const Generated = struct {
 /// from above in 2D, as its mesh in 3D. Read-only: only where it stands
 /// and how far it is turned change.
 pub const PlacedModel = struct {
-    /// Fields a newer Graven wrote are kept by the native writer only.
-    pub const _fields = .{ .unknown_fields = .unsaved };
     id: ObjectId = .none,
-    /// Fields a newer Graven wrote that this one does not know, kept as
-    /// they were read and written back (docs/data-model.md,
-    /// Compatibility).
-    unknown_fields: []const KeptField = &.{},
     /// The 3D reference it shows.
     reference: space_list_.RefOf(Reference3d),
     /// (Its position, `Model.placeOf`:) Where the centre of its footprint (seen from above) stands, mm in
@@ -3019,13 +2973,7 @@ pub const PlacedModel = struct {
 /// through the sketch from its front) until it meets an object's shell,
 /// then goes on as `mode` says.
 pub const Projection = struct {
-    /// Fields a newer Graven wrote are kept by the native writer only.
-    pub const _fields = .{ .unknown_fields = .unsaved };
     id: ObjectId = .none,
-    /// Fields a newer Graven wrote that this one does not know, kept as
-    /// they were read and written back (docs/data-model.md,
-    /// Compatibility).
-    unknown_fields: []const KeptField = &.{},
     sketch: space_list_.RefOf(SketchItem),
     /// The plane in the space: its origin, its x direction and its normal
     /// (mm; unit vectors, square to each other). The sketch's y is
@@ -3055,13 +3003,7 @@ pub const Projection = struct {
 /// sketches, other uses later"): its origin (mm) and its x and y
 /// directions (unit, square to each other); its normal is x × y.
 pub const RefPlane = struct {
-    /// Fields a newer Graven wrote are kept by the native writer only.
-    pub const _fields = .{ .unknown_fields = .unsaved };
     id: ObjectId = .none,
-    /// Fields a newer Graven wrote that this one does not know, kept as
-    /// they were read and written back (docs/data-model.md,
-    /// Compatibility).
-    unknown_fields: []const KeptField = &.{},
     name: []const u8 = "",
     origin: [3]f64 = .{ 0, 0, 0 },
     x: [3]f64 = .{ 1, 0, 0 },
@@ -3135,11 +3077,9 @@ pub const PlaneSlot = struct {
 };
 
 pub const Image = struct {
+    /// Saved, always empty, before gom4z kept what it does not know (26 Dec).
+    pub const _gone = .{"unknown_fields"};
     id: ObjectId = .none,
-    /// Fields a newer Graven wrote that this one does not know, kept as
-    /// they were read and written back (docs/data-model.md,
-    /// Compatibility).
-    unknown_fields: []const KeptField = &.{},
     /// (Its position, `Model.placeOf`:) Its bottom-left corner, mm in the space.
     /// Its size, mm.
     w: measure.Length,
@@ -3224,11 +3164,9 @@ pub const FigureBorder = struct {
 /// at a margin: what is selected, moved and resized, and what content
 /// will keep clear of.
 pub const FigurePlace = struct {
+    /// Saved, always empty, before gom4z kept what it does not know (26 Dec).
+    pub const _gone = .{"unknown_fields"};
     id: ObjectId = .none,
-    /// Fields a newer Graven wrote that this one does not know, kept as
-    /// they were read and written back (docs/data-model.md,
-    /// Compatibility).
-    unknown_fields: []const KeptField = &.{},
     /// The figure's id.
     figure: space_list_.RefOf(figure_.Figure),
     /// (Its position, `Model.placeOf`:) Its ink's bottom-left corner, mm in the space.
@@ -3291,11 +3229,9 @@ pub const min_print_dpi = 150.0;
 /// view at once; nothing in it can be picked or edited through the view.
 /// A frame used this way many times is a symbol.
 pub const Inset = struct {
+    /// Saved, always empty, before gom4z kept what it does not know (26 Dec).
+    pub const _gone = .{"unknown_fields"};
     id: ObjectId = .none,
-    /// Fields a newer Graven wrote that this one does not know, kept as
-    /// they were read and written back (docs/data-model.md,
-    /// Compatibility).
-    unknown_fields: []const KeptField = &.{},
     /// The space it shows (see `Model.spaceIndex`).
     source: space_list_.RefOf(Space) = .{},
     /// (Its position, `Model.placeOf`:) Where the source point `look.x0, look.y0` (the window's corner)
@@ -3331,11 +3267,9 @@ pub const Member = union(enum) {
 /// A selection group: objects and groups of one space, treated as one.
 /// Groups nest: a member may be another group of the same space.
 pub const Group = struct {
+    /// Saved, always empty, before gom4z kept what it does not know (26 Dec).
+    pub const _gone = .{"unknown_fields"};
     id: ObjectId,
-    /// Fields a newer Graven wrote that this one does not know, kept as
-    /// they were read and written back (docs/data-model.md,
-    /// Compatibility).
-    unknown_fields: []const KeptField = &.{},
     members: std.ArrayList(ObjectId) = .empty,
 
         pub const named_on_core = true;
@@ -3479,11 +3413,9 @@ pub const GridShape = struct {
 /// or another part: it then takes that grid's shape, so the two keep in
 /// step (keys over the holes they come through).
 pub const Grid = struct {
+    /// Saved, always empty, before gom4z kept what it does not know (26 Dec).
+    pub const _gone = .{"unknown_fields"};
     id: ObjectId = .none,
-    /// Fields a newer Graven wrote that this one does not know, kept as
-    /// they were read and written back (docs/data-model.md,
-    /// Compatibility).
-    unknown_fields: []const KeptField = &.{},
     default_name: bool = false,
     /// Point (0, 0), the top-left one, mm in the panel frame.
     origin: geom.Point,
@@ -3578,11 +3510,9 @@ pub fn leavesOf(a: Allocator, folds: []const Fold, w: f64, h: f64) Allocator.Err
 }
 
 pub const Panel = struct {
+    /// Saved, always empty, before gom4z kept what it does not know (26 Dec).
+    pub const _gone = .{"unknown_fields"};
     id: ObjectId = .none,
-    /// Fields a newer Graven wrote that this one does not know, kept as
-    /// they were read and written back (docs/data-model.md,
-    /// Compatibility).
-    unknown_fields: []const KeptField = &.{},
     /// True while the name is one the app gave it (Panel 1), not the user.
     default_name: bool = false,
     /// The space (the canvas, or a frame) the panel lives in (see
@@ -4190,13 +4120,10 @@ fn dim(al: Allocator, sk: *sketch_.Sketch, kind: @FieldType(sketch_.Constraint, 
     if (expr.len > 0) try sk.setExpr(al, id, expr);
 }
 
-/// A field a newer Graven wrote that this one does not know: its name's
-/// hash and its value's bytes, kept to be written back unchanged.
-pub const KeptField = struct { hash: u32, bytes: []const u8 };
-
 /// An archive entry of a kind this Graven does not know, kept to be
-/// written back unchanged.
-pub const KeptPart = struct { kind: []const u8, id: ?u128 = null, bytes: []const u8 };
+/// written back: its object, of a class made from the file's type table
+/// (null: not a gom4z tree, its bytes as they are).
+pub const KeptPart = struct { kind: []const u8, id: ?u128 = null, bytes: []const u8 = "", obj: ?space_list_.Obj = null };
 
 /// A length as it was specified, and its size (Mnemopyx, 2026-11-23:
 /// values keep the unit they were typed in and convert only when needed;
@@ -4545,7 +4472,7 @@ pub const LogicFile = struct {
 
 /// Model fields never written: run-time state, and what is kept as read
 /// from a newer Graven (written back as it was).
-pub const unsaved_model_fields = .{ "arena", "revision", "sheet_context", "sheet_hold", "upgraded", "kept_parts", "space_list", "unknown_fields" };
+pub const unsaved_model_fields = .{ "arena", "revision", "sheet_context", "sheet_hold", "upgraded", "kept_parts", "kept", "space_list" };
 
 /// Whether Model field `fname` is one of the document's own saved fields
 /// (not a list, whose items are objects of their own; not run-time state;
@@ -4759,12 +4686,13 @@ pub const Model = struct {
     /// opening the document's layer order and objects' layers are taken
     /// from it (`layersFromLogic`).
     logic: LogicStore = .{},
-    /// The model's own fields a newer Graven wrote that this one does not
-    /// know, written back as read.
-    unknown_fields: []const KeptField = &.{},
     /// Archive entries of kinds this Graven does not know (a newer one's),
     /// written back as read. Never in the model block.
     kept_parts: []const KeptPart = &.{},
+    /// What a newer Graven wrote in the document's objects that this one
+    /// does not know (fields, enum values, union fields), written back
+    /// with them (gom4z `kept.zig`). Never a field in a file.
+    kept: space_list_.Kept = .{},
 
     /// Fields read under another name, never written (the native format).
     pub const file_names = .{ .old_space_list = "space_list" };
@@ -9818,6 +9746,15 @@ pub const Model = struct {
         const p = try space_list_.newObjectData(AdoptItem(fname), m.a(), v);
         try @field(m, fname).append(m.a(), p);
         return p;
+    }
+
+    /// Whether `adoptObject` has a list for `h`: not one of a kind only a
+    /// newer Graven knows.
+    pub fn adopts(h: space_list_.Obj) bool {
+        const r = space_list_.registry();
+        if (space_list_.isRetired(h)) return true;
+        inline for (space_list_.item_lists) |e| if (r.isA(h.type, comptime space_list_.S.id(e[1]))) return true;
+        return space_list_.kindIf(h) != null;
     }
 
     /// Object `h` (read from a file: a space or a list's item) put at the
