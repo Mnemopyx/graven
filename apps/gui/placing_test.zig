@@ -169,6 +169,40 @@ test "renders of a layout still shown outlive a style's change" {
     second.deinit();
 }
 
+test "renders of a layout held outlive those shown after it" {
+    const gpa = testing.allocator;
+    const setter = try setterOf(gpa);
+    defer setter.letGo();
+    var m = try story(gpa, 5);
+    defer m.deinit();
+    const lay = struct {
+        fn f(g: std.mem.Allocator, s: *layout.laid.Setter, x: *const layout.model.Model) !*layout.laid.Laid {
+            var copy: layout.native.Copy = try .take(g, x);
+            return s.lay(try copy.open(), &.{}, null);
+        }
+    }.f;
+    const first = try lay(gpa, setter, &m);
+    first.show();
+    const held = first.hold();
+    first.deinit();
+    for (0..3) |k| {
+        m.styles.items[0].cap_height = 6 + @as(f64, @floatFromInt(k));
+        const l = try lay(gpa, setter, &m);
+        l.show();
+        l.deinit();
+    }
+    // (Freed, these would be the allocator's to complain of.)
+    var drawn: usize = 0;
+    for (held.placed.items) |p| for (p.labels) |l| {
+        for (l.render.items) |i| drawn += @intFromBool(i == .glyph);
+    };
+    try testing.expect(drawn > 0);
+    held.release();
+    const last = try lay(gpa, setter, &m);
+    defer last.deinit();
+    try testing.expectEqual(0, setter.labels.dropped.items.len);
+}
+
 test "a copy of the document is what writing it out and reading it back gives" {
     const gpa = testing.allocator;
     for ([_][]const u8{ "hp15c", "pc-keyboard", "hex-tiles", "eurorack" }) |n| {

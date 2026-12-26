@@ -1,11 +1,17 @@
 //! A plan's files made and written, a job on a lane of its own (`lib/jobs`;
-//! Mnemopyx, 2026-12-24: STEP goes to the background). It works from a copy
-//! of the document, laid out again with faces of its own, so the document
-//! may be edited, or another opened, while it goes on; what it writes is
-//! the document as it was when asked.
+//! Mnemopyx, 2026-12-24: STEP goes to the background). The document may be
+//! edited, or another opened, while it goes on; what it writes is the
+//! document as it was when asked.
 //!
-//! Each part's print as 3MF and STEP, a drawing for each operation that
-//! cuts or engraves it, sheets and beds (`layout.produce.each`). Told to
+//! It is handed the canvas's layout as shown (`layout.laid.Laid.hold`), with
+//! the copy of the document that was laid out: neither ever changes, so the
+//! event thread copies nothing and nothing waits. From it the job first
+//! copies what the prints need, their outlines, heights and colours
+//! (Mnemopyx, 2026-12-26; `layout.produce.printsOf`); each part's 3MF and
+//! STEP are made from those alone. When the plan makes nothing else, the
+//! layout is let go before the first is written; the rest (a drawing for
+//! each operation that cuts or engraves a part, sheets and beds:
+//! `layout.produce.each`) is made from it, before the prints. Told to
 //! stop, it leaves the files that are whole, and none that is not.
 
 const std = @import("std");
@@ -24,10 +30,8 @@ pub const Work = struct {
     /// The names and paths below; the lane's gpa behind it.
     arena: std.heap.ArenaAllocator,
     plan: ObjectId,
-    /// The document, its own copy; none once opened.
-    doc: ?layout.native.Copy,
-    setter: *layout.laid.Setter,
-    start: []const layout.place.Handoff,
+    /// The document laid out, held; none once let go.
+    laid: ?*layout.laid.Laid,
     /// The folder written to, which is there.
     dir: []const u8,
     /// By the document's 3D references; read by `mesh`, which may be called
@@ -55,34 +59,45 @@ pub const Work = struct {
         const gpa = t.host.gpa;
         const from = t.host.now(t.host.io);
         const stop: layout.place.Stop = .{ .ctx = t, .asked = jobs.Task.hook };
-        try t.at("opening its copy of the document");
-        var doc = w.doc.?;
-        w.doc = null;
-        const m = try doc.open();
-        // (`lay` checks first of all, and lets the document go if need be.)
-        t.doing.store("laying out the document", .monotonic);
-        const laid = try w.setter.lay(m, w.start, stop);
-        defer laid.deinit();
-
         var r: Result = .{ .arena = .init(gpa), .plan = w.plan };
         errdefer drop(&r);
-        const plan = laid.model.plans.items[laid.model.planIndex(w.plan) orelse return error.NoPlan].*;
-        r.name = try r.arena.allocator().dupe(u8, plan.name);
         r.dir = try r.arena.allocator().dupe(u8, w.dir);
 
         // One part's (or operation's) at a time is kept.
         var scratch: std.heap.ArenaAllocator = .init(gpa);
         defer scratch.deinit();
         var writing: Writing = .{ .w = w, .t = t, .stop = stop, .r = &r, .scratch = &scratch };
-        try t.at("making the plan's files");
-        try layout.produce.each(&scratch, &laid.model, plan, laid.placed.items, w.setter.faces, &writing);
+        // What the prints are made from: all of it the job's own.
+        var own: std.heap.ArenaAllocator = .init(gpa);
+        defer own.deinit();
+        const prints = try w.fromLaid(t, own.allocator(), &scratch, &writing);
+        try layout.produce.eachPrint(&scratch, prints, &writing);
         r.ns = t.host.now(t.host.io) - from;
         return r;
     }
 
+    /// All that needs the layout, which is then let go: the prints copied
+    /// out of it into `a`, and the files made from it written.
+    fn fromLaid(w: *Work, t: *jobs.Task, a: std.mem.Allocator, scratch: *std.heap.ArenaAllocator, writing: *Writing) ![]const layout.produce.Print {
+        const gpa = t.host.gpa;
+        const laid = w.laid.?;
+        defer {
+            laid.release();
+            w.laid = null;
+        }
+        try t.at("copying what the prints are made from");
+        const faces = try laid.ownFaces(gpa);
+        defer layout.laid.freeFaces(gpa, faces);
+        const m = &laid.model;
+        const plan = m.plans.items[m.planIndex(w.plan) orelse return error.NoPlan].*;
+        writing.r.name = try writing.r.arena.allocator().dupe(u8, plan.name);
+        const prints = try layout.produce.printsOf(gpa, a, m, plan, laid.placed.items, faces);
+        if (!layout.produce.onlyPrints(m, plan)) try layout.produce.each(scratch, m, plan, laid.placed.items, faces, writing);
+        return prints;
+    }
+
     pub fn deinit(w: *Work) void {
-        if (w.doc) |*d| d.deinit();
-        w.setter.letGo();
+        if (w.laid) |l| l.release();
         w.arena.deinit();
     }
 
@@ -95,7 +110,7 @@ pub const Work = struct {
     }
 };
 
-/// What `produce.each` hands on, written.
+/// What `produce.eachPrint` and `each` hand on, written.
 const Writing = struct {
     w: *Work,
     t: *jobs.Task,

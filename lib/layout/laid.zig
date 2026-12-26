@@ -40,22 +40,46 @@ pub const Setter = struct {
     /// The turn of the oldest `Laid` still read: renders dropped before it
     /// was made are freed (`Labels.bury`).
     shown: std.atomic.Value(u64) = .init(0),
+    /// How many holds there are on `Laid`s (`Laid.hold`), and the turn of
+    /// the oldest held since there were none: its renders stay too.
+    held: std.atomic.Value(u64) = .init(0),
+
+    const Held = packed struct(u64) { turn: u48 = 0, holds: u16 = 0 };
+
+    fn hold(s: *Setter, turn: u64) void {
+        var was = s.held.load(.monotonic);
+        while (true) {
+            var h: Held = @bitCast(was);
+            h.turn = if (h.holds == 0) @intCast(turn) else @min(h.turn, turn);
+            h.holds += 1;
+            was = s.held.cmpxchgWeak(was, @bitCast(h), .acq_rel, .monotonic) orelse return;
+        }
+    }
+
+    fn unhold(s: *Setter) void {
+        var was = s.held.load(.monotonic);
+        while (true) {
+            var h: Held = @bitCast(was);
+            h.holds -= 1;
+            was = s.held.cmpxchgWeak(was, @bitCast(h), .acq_rel, .monotonic) orelse return;
+        }
+    }
+
+    /// The turn of the oldest `Laid` read, shown or held.
+    fn oldest(s: *const Setter) u64 {
+        // (In this order: one is held while it is shown.)
+        const shown = s.shown.load(.acquire);
+        const h: Held = @bitCast(s.held.load(.acquire));
+        return if (h.holds == 0) shown else @min(shown, h.turn);
+    }
 
     /// With copies of the faces of `table`, or of `resolved`'s.
     pub fn make(gpa: Allocator, table: []const *font.Face, resolved: ?*const fonts.Resolved) !*Setter {
         const from = if (resolved) |r| r.faces.items else table;
         const s = try gpa.create(Setter);
         errdefer gpa.destroy(s);
-        const faces = try gpa.alloc(*font.Face, from.len);
-        var n: usize = 0;
-        errdefer {
-            for (faces[0..n]) |f| f.deinit();
-            gpa.free(faces);
-        }
-        for (from, faces) |f, *o| {
-            o.* = try f.clone(gpa);
-            n += 1;
-        }
+        const faces = try copyFaces(gpa, from);
+        errdefer freeFaces(gpa, faces);
         s.* = .{ .gpa = gpa, .faces = faces, .names = .init(gpa), .labels = .init(gpa, faces) };
         errdefer s.names.deinit();
         if (resolved) |r| s.resolved = try copyOf(s.names.allocator(), r, faces);
@@ -87,8 +111,7 @@ pub const Setter = struct {
         if (s.uses.fetchSub(1, .acq_rel) != 1) return;
         s.labels.deinit();
         s.names.deinit();
-        for (s.faces) |f| f.deinit();
-        s.gpa.free(s.faces);
+        freeFaces(s.gpa, s.faces);
         s.gpa.destroy(s);
     }
 
@@ -106,7 +129,7 @@ pub const Setter = struct {
         l.* = .{ .setter = s.use(), .model = m, .turn = s.turn };
         errdefer l.deinit();
         const labels = &s.labels;
-        labels.bury(s.shown.load(.acquire));
+        labels.bury(s.oldest());
         labels.turn = s.turn;
         labels.stop = stop;
         defer labels.stop = null;
@@ -129,8 +152,29 @@ pub const Setter = struct {
     }
 };
 
+fn copyFaces(gpa: Allocator, from: []const *font.Face) ![]*font.Face {
+    const faces = try gpa.alloc(*font.Face, from.len);
+    var n: usize = 0;
+    errdefer {
+        for (faces[0..n]) |f| f.deinit();
+        gpa.free(faces);
+    }
+    for (from, faces) |f, *o| {
+        o.* = try f.clone(gpa);
+        n += 1;
+    }
+    return faces;
+}
+
+pub fn freeFaces(gpa: Allocator, faces: []*font.Face) void {
+    for (faces) |f| f.deinit();
+    gpa.free(faces);
+}
+
 pub const Laid = struct {
     setter: *Setter,
+    /// Who has it: it goes with the last.
+    uses: std.atomic.Value(u32) = .init(1),
     /// The document as laid out: what is placed points into it.
     model: Model,
     turn: u64,
@@ -142,7 +186,28 @@ pub const Laid = struct {
     panel_issues: []drc.PanelIssue = &.{},
     layer_issues: []model.LayerIssue = &.{},
 
+    /// It, to be read on another thread as well, whatever is laid out or
+    /// shown next: nothing changes it. For the thread that shows it to call,
+    /// on the one shown; `release` it, on any. (Its glyphs are in the
+    /// setter's faces, which are not to be read on two threads: `ownFaces`.)
+    pub fn hold(l: *Laid) *Laid {
+        l.setter.hold(l.turn);
+        _ = l.uses.fetchAdd(1, .monotonic);
+        return l;
+    }
+
+    pub fn release(l: *Laid) void {
+        l.setter.unhold();
+        l.deinit();
+    }
+
+    /// Copies of the faces it is laid out in, `freeFaces`'s to free.
+    pub fn ownFaces(l: *const Laid, gpa: Allocator) ![]*font.Face {
+        return copyFaces(gpa, l.setter.faces);
+    }
+
     pub fn deinit(l: *Laid) void {
+        if (l.uses.fetchSub(1, .acq_rel) != 1) return;
         const s = l.setter;
         const gpa = s.gpa;
         for (l.placed.items) |*p| p.deinit();

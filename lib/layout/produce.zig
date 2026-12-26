@@ -33,6 +33,105 @@ pub const File = struct {
     op: ?usize = null,
 };
 
+/// What a plan's FDM operations make of one part, before it is made: its
+/// outlines, their heights and colours, and what its files say of it. Its
+/// 3MF and STEP need nothing else.
+pub const Print = struct {
+    /// The part's full name.
+    name: []const u8,
+    /// Its files' name without an extension (".3mf", ".step").
+    stem: []const u8,
+    /// As `fab.madeBy` gives them; null: they could not be worked out.
+    steps: ?[]const fab.Step,
+    stair: f64,
+    tolerance: f64,
+    meta: threemf.Meta,
+
+    pub fn threeMf(p: Print, a: Allocator) !File {
+        const slabs = try fab.slabs(a, p.steps orelse return error.NoSteps, p.stair);
+        const ps = try threemf.orient(a, try threemf.parts(a, slabs, p.tolerance, .colours), .bottom);
+        return .{ .name = try std.fmt.allocPrint(a, "{s}.3mf", .{p.stem}), .data = try threemf.packageMeta(a, p.name, ps, p.meta) };
+    }
+
+    /// For STEP, through OCCT.
+    pub fn body(p: Print, a: Allocator) !fab.Body {
+        return fab.body(a, p.steps orelse return error.NoSteps, &.{});
+    }
+
+    /// All of it `a`'s: the document may change, or go.
+    fn own(p: Print, a: Allocator) Allocator.Error!Print {
+        var out = p;
+        out.name = try a.dupe(u8, p.name);
+        out.stem = try a.dupe(u8, p.stem);
+        if (p.steps) |s| out.steps = try fab.ownSteps(a, s);
+        inline for (@typeInfo(threemf.Meta).@"struct".field_names) |f| @field(out.meta, f) = try a.dupe(u8, @field(p.meta, f));
+        return out;
+    }
+};
+
+/// Which of plan `mp`'s operations print part `panel`; null when none does.
+fn printing(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: model.ObjectId) Allocator.Error!?[]const bool {
+    const on = try a.alloc(bool, mp.operations.len);
+    var any = false;
+    for (mp.operations, on, 0..) |op, *o, k| {
+        const kind = if (m.profileById(refId(op.process))) |pr| pr.kind() else null;
+        o.* = kind == .fdm and mp.touches(k, panel);
+        any = any or o.*;
+    }
+    return if (any) on else null;
+}
+
+/// Part `panel`'s print, as `placed` lays it out in `faces`; null when plan
+/// `mp` prints none of it. It borrows from all of them.
+fn printOf(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: usize, placed: *const place.Placed, faces: []const *font.Face) !?Print {
+    const pn = m.panels.items[panel].*;
+    const on = try printing(a, m, mp, pn.id) orelse return null;
+    const pr = for (mp.operations, on) |op, o| {
+        if (o) break m.profileById(refId(op.process));
+    } else null;
+    return .{
+        .name = m.nameOf(pn),
+        .stem = try safe(a, m.nameOf(pn)),
+        .steps = fab.madeBy(a, m, mp, on, panel, placed, faces) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory else null,
+        .stair = stair(pr),
+        .tolerance = mp.tolerance,
+        .meta = try threemfMeta(a, m),
+    };
+}
+
+/// Every print of plan `mp`, all of it `a`'s: a copy of the outlines,
+/// heights and colours its 3MF and STEP files are made from, and of nothing
+/// else (Mnemopyx, 2026-12-26). `gpa` is for working them out; `placed` is the document laid out, by
+/// `Model.parentSlot`, in `faces`.
+pub fn printsOf(gpa: Allocator, a: Allocator, m: *const model.Model, mp: manufacture.Plan, placed: []const place.Placed, faces: []const *font.Face) ![]const Print {
+    var scratch: std.heap.ArenaAllocator = .init(gpa);
+    defer scratch.deinit();
+    var out: std.ArrayList(Print) = .empty;
+    for (mp.parts) |pt| {
+        defer _ = scratch.reset(.retain_capacity);
+        const panel = m.panelIndex(refId(pt.panel)) orelse continue;
+        const pl = placedAt(m, placed, .{ .panel = panel }) orelse continue;
+        const p = try printOf(scratch.allocator(), m, mp, panel, pl, faces) orelse continue;
+        try out.append(a, try p.own(a));
+    }
+    return out.items;
+}
+
+/// Whether plan `mp` makes only prints of its parts (`printsOf`): none of
+/// its files is made from the document.
+pub fn onlyPrints(m: *const model.Model, mp: manufacture.Plan) bool {
+    for (mp.operations) |op| if (op.impose != null or op.bed != null) return false;
+    for (mp.parts) |pt| {
+        const panel = m.panelIndex(refId(pt.panel)) orelse continue;
+        if (pt.leaves and m.panels.items[panel].folds.len > 0) return false;
+        for (mp.operations, 0..) |op, k| {
+            const pr = m.profileById(refId(op.process)) orelse continue;
+            if (pr.kind() != .fdm and mp.touches(k, refId(pt.panel))) return false;
+        }
+    }
+    return true;
+}
+
 pub const PartOutput = struct {
     files: []const File,
     /// What the FDM operations print, as slabs (for STEP through OCCT);
@@ -57,30 +156,25 @@ pub fn stair(pr: anytype) f64 {
 /// Part `panel` of plan `mp` as `placed` lays it out (`faces`: the faces
 /// its labels were set in): its files. Allocated from `a` (an arena).
 pub fn part(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: usize, placed: *const place.Placed, faces: []const *font.Face) !PartOutput {
+    if (mp.part(m.panels.items[panel].id) == null) return .{ .files = &.{} };
+    const p = try printOf(a, m, mp, panel, placed, faces) orelse return .{ .files = try drawings(a, m, mp, panel, placed, faces) };
+    const print = [_]File{try p.threeMf(a)};
+    return .{
+        .files = try std.mem.concat(a, File, &.{ &print, try drawings(a, m, mp, panel, placed, faces) }),
+        .printed = try p.body(a),
+        .print_stem = p.stem,
+    };
+}
+
+/// Part `panel`'s files but its print: a drawing (or a board house's files)
+/// for each operation that cuts, engraves or prints on it, and a folding
+/// board's leaves and wrap.
+fn drawings(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: usize, placed: *const place.Placed, faces: []const *font.Face) ![]const File {
     const pn = m.panels.items[panel].*;
-    if (mp.part(pn.id) == null) return .{ .files = &.{} };
+    if (mp.part(pn.id) == null) return &.{};
     const name = try safe(a, m.nameOf(pn));
     var files: std.ArrayList(File) = .empty;
     const n = mp.operations.len;
-    var printing = try a.alloc(bool, n);
-    var any_print = false;
-    for (mp.operations, 0..) |op, k| {
-        const kind = if (m.profileById(refId(op.process))) |pr| pr.kind() else null;
-        printing[k] = kind == .fdm and mp.touches(k, pn.id);
-        if (printing[k]) any_print = true;
-    }
-    var out: PartOutput = .{ .files = &.{} };
-    if (any_print) {
-        const steps = try fab.madeBy(a, m, mp, printing, panel, placed, faces);
-        const pr = for (mp.operations, printing) |op, on| {
-            if (on) break m.profileById(refId(op.process));
-        } else null;
-        const slabs = try fab.slabs(a, steps, stair(pr));
-        const ps = try threemf.orient(a, try threemf.parts(a, slabs, mp.tolerance, .colours), .bottom);
-        try files.append(a, .{ .name = try std.fmt.allocPrint(a, "{s}.3mf", .{name}), .data = try threemf.packageMeta(a, m.nameOf(pn), ps, try threemfMeta(a, m)) });
-        out.printed = try fab.body(a, steps, &.{});
-        out.print_stem = name;
-    }
     // The page every drawing of the part shares: its outline's box, and
     // round it the marks that register a print to the cutter.
     const box = (try fab.edgeOf(a, m, panel, placed)).bounds();
@@ -90,8 +184,9 @@ pub fn part(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: us
     page = .{ .x0 = page.x0 - 1, .y0 = page.y0 - 1, .x1 = page.x1 + 1, .y1 = page.y1 + 1 };
     const only = try a.alloc(bool, n);
     for (mp.operations, 0..) |op, k| {
-        if (printing[k] or !mp.touches(k, pn.id)) continue;
+        if (!mp.touches(k, pn.id)) continue;
         const kind = (m.profileById(refId(op.process)) orelse continue).kind();
+        if (kind == .fdm) continue;
         const file_name = try std.fmt.allocPrint(a, "{s} {d} {s}.svg", .{ name, k + 1, try safe(a, op.name) });
         if (kind == .pcb) {
             const pr = m.profileById(refId(op.process)).?.params.pcb;
@@ -137,8 +232,7 @@ pub fn part(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: us
         try files.append(a, .{ .name = try std.fmt.allocPrint(a, "{s} wrap cut.svg", .{name}), .data = try output.cutSvg(a, &.{bf.wrap}, &.{true}, bf.page, &.{}, cut_stroke, cut_width) });
         try files.append(a, .{ .name = try std.fmt.allocPrint(a, "{s} wrap print.svg", .{name}), .data = try output.printSvg(a, placed, faces, bf.page, &.{}, m.image_files.items, "#1d1d1b") });
     }
-    out.files = files.items;
-    return out;
+    return files.items;
 }
 
 /// The board stock's thickness its wrap's corners are mitred for, mm.
@@ -1009,11 +1103,36 @@ pub fn pcbLook(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel:
 
 // The whole plan ---------------------------------------------------------------
 
-/// Plan `mp`'s files, all of them, one after another given to `to`:
+/// A plan's prints (`printsOf`), each as 3MF and then as solids, given to
+/// `to`, which has of `each`'s
+///
+///     check, file and failed, and
+///     solids(body, part name, file stem) E!void   // for STEP
+///
+/// `scratch` as `each`'s.
+pub fn eachPrint(scratch: *std.heap.ArenaAllocator, prints: []const Print, to: anytype) @TypeOf(to.*).Error!void {
+    const a = scratch.allocator();
+    for (prints) |p| {
+        defer _ = scratch.reset(.retain_capacity);
+        try to.check();
+        const f = p.threeMf(a) catch {
+            try to.failed(p.name);
+            continue;
+        };
+        try to.file(f);
+        const body = p.body(a) catch {
+            try to.failed(p.name);
+            continue;
+        };
+        if (body.slabs.len > 0) try to.solids(body, p.name, p.stem);
+    }
+}
+
+/// Plan `mp`'s files but its parts' prints (`eachPrint`), one after another
+/// given to `to`:
 ///
 ///     check() E!void                       // between one piece of work and the next
 ///     file(File) E!void
-///     solids(slabs, part name, file stem) E!void   // a print, for STEP
 ///     failed(what) E!void                  // what could not be made
 ///     references(tolerance) E![]const ?threemf.Mesh   // `bedOf`'s, where a bed is laid out
 ///
@@ -1026,13 +1145,11 @@ pub fn each(scratch: *std.heap.ArenaAllocator, m: *const model.Model, mp: manufa
         defer _ = scratch.reset(.retain_capacity);
         try to.check();
         const panel = m.panelIndex(refId(pt.panel)) orelse continue;
-        const name = m.nameOf(m.panels.items[panel]);
-        const out = part(a, m, mp, panel, &placed[m.parentSlot(.{ .panel = panel })], faces) catch {
-            try to.failed(name);
+        const files = drawings(a, m, mp, panel, &placed[m.parentSlot(.{ .panel = panel })], faces) catch {
+            try to.failed(m.nameOf(m.panels.items[panel]));
             continue;
         };
-        for (out.files) |f| try to.file(f);
-        if (out.printed.slabs.len > 0) try to.solids(out.printed, name, out.print_stem);
+        for (files) |f| try to.file(f);
     }
     for (mp.operations, 0..) |op, k| {
         defer _ = scratch.reset(.retain_capacity);

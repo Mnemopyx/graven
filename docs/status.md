@@ -1847,3 +1847,5 @@ Mnemopyx, 2026-12-26: "I would rather make users wait for undo to replay than ma
 Mended: the deck sample stopped Graven (a picture's 128-bit ID cut to 32 bits in `place.zig` and the sketch editor). Also mended (zparades f0b57b0): `placePanel`, `addPrototype` and `setPrototype` can be called from extensions again; sketches' stop hook, since 2026-12-23, had put them out of reach.
 
 gom4z 06062be notes raw pointers and functions `unsaved` without a tag (Mnemopyx, 2026-12-26); Graven moves to it at the next stable point.
+
+**STEP export from a copy of only what it needs** (Mnemopyx, 2026-12-26): a plan's files no longer take a copy of the document on the event thread, nor lay it out again. The job is handed the canvas's finished layout, which nothing changes, copies the prints' outlines, heights and colours out of it, lets it go and makes the 3MF and STEP files from those alone; the UI does not pause and edits do not wait. [jobs.md](jobs.md) has how and the times. Not in it: a plan's STEP leaves out a panel's rounded edges (`Fab.edges`), which its 3D view shows, as before.

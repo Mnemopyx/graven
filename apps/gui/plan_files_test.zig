@@ -39,9 +39,13 @@ fn work(gpa: std.mem.Allocator, m: *const layout.model.Model, plan: layout.model
     const face = try layout.Face.init(gpa, testdata.truetype, 0);
     defer face.deinit();
     const setter: *layout.laid.Setter = try .make(gpa, &.{face}, null);
-    errdefer setter.letGo();
-    const copy: layout.native.Copy = try .take(gpa, m);
-    return .{ .arena = arena, .plan = plan, .doc = copy, .setter = setter, .start = &.{}, .dir = own };
+    defer setter.letGo();
+    var copy: layout.native.Copy = try .take(gpa, m);
+    const laid = try setter.lay(try copy.open(), &.{}, null);
+    // (The canvas shows it, then something else: the job's hold is its own.)
+    defer laid.deinit();
+    laid.show();
+    return .{ .arena = arena, .plan = plan, .laid = laid.hold(), .dir = own };
 }
 
 test "a plan's files on their lane are the document's as it was, each whole" {
@@ -69,6 +73,39 @@ test "a plan's files on their lane are the document's as it was, each whole" {
     try testing.expectEqual(null, r.failed);
     try testing.expectEqual(3, r.files);
     for ([_][2][]const u8{ .{ "plate.3mf", "PK" }, .{ "plate.step", "ISO-10303-21;" }, .{ "plate 2 Cut.svg", "<svg" } }) |f| {
+        const got = try tmp.dir.readFileAlloc(io, f[0], gpa, .limited(1 << 20));
+        defer gpa.free(got);
+        try testing.expect(std.mem.startsWith(u8, got, f[1]));
+    }
+}
+
+test "a plan that only prints is written, the document gone" {
+    const gpa = testing.allocator;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const dir = path_buf[0..try tmp.dir.realPath(io, &path_buf)];
+    var host: jobs.Host = .{ .gpa = gpa, .io = io, .wake = noWake };
+    defer host.deinit();
+    var lane: plan_files.Lane = .init(&host);
+    defer lane.deinit();
+    const w = blk: {
+        var p = try plate(gpa);
+        defer p.m.deinit();
+        var mp = p.m.plans.items[0].*;
+        mp.operations = mp.operations[0..1];
+        try p.m.setPlan(p.plan, mp);
+        break :blk try work(gpa, &p.m, p.plan, dir);
+    };
+    _ = try lane.post(w);
+    const d = while (true) {
+        if (lane.takeWithin(std.time.ns_per_s)) |d| break d;
+    };
+    var r = try d.result;
+    defer plan_files.Work.drop(&r);
+    try testing.expectEqual(null, r.failed);
+    try testing.expectEqual(2, r.files);
+    for ([_][2][]const u8{ .{ "plate.3mf", "PK" }, .{ "plate.step", "ISO-10303-21;" } }) |f| {
         const got = try tmp.dir.readFileAlloc(io, f[0], gpa, .limited(1 << 20));
         defer gpa.free(got);
         try testing.expect(std.mem.startsWith(u8, got, f[1]));
@@ -117,7 +154,7 @@ test "told to stop at any check, a plan's job leaves whole files and no leak" {
             var x = r;
             plan_files.Work.drop(&x);
             // Every look but the last few (its time taken) can stop it.
-            try testing.expect(k > 20);
+            try testing.expect(k > 15);
             break;
         } else |err| try testing.expectEqual(error.Canceled, err);
     }

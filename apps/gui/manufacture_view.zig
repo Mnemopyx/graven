@@ -10,6 +10,7 @@ const draw3d = @import("view3d/draw3d.zig");
 const programs = @import("programs.zig");
 const mesh_jobs = @import("view3d/mesh_jobs.zig");
 const off_thread = @import("off_thread.zig");
+const laying = @import("laying.zig");
 const plan_files = @import("plan_files.zig");
 const sheet_view = @import("sheet/root.zig");
 const geom = layout.geom;
@@ -826,14 +827,23 @@ pub fn makeAsPcb(pi: usize, mask: []const u8) ?ObjectId {
 var files_lane: ?plan_files.Lane = null;
 /// The plans whose files are being written, in turn.
 pub var writing: std.ArrayList(ObjectId) = .empty;
+/// Those asked for while the canvas was still being laid out: begun once it
+/// is (`takeWritten`).
+var asked: std.ArrayList(ObjectId) = .empty;
 /// GRAVEN_PLAN_WRITE: what is said of them goes to standard error too.
 pub var say_written = false;
 
 /// Writes plan `id`'s files into its folder (`produce.folder`), in the
 /// background: each part's print as 3MF and STEP, a drawing for each
 /// operation that cuts or engraves it, its sheets and beds. They are the
-/// document's as it is now, whatever is done to it meanwhile.
+/// document's as it is now (once it is laid out, when that is under way),
+/// whatever is done to it meanwhile.
 pub fn writePlanFiles(id: ObjectId) void {
+    if (!laying.current()) {
+        if (!laying.behind()) return app.sayFmt(.warning, "The plan's files could not be written: the canvas could not be laid out. ", .{});
+        if (std.mem.indexOfScalar(ObjectId, asked.items, id) == null) asked.append(doc.state.gpa, id) catch {};
+        return;
+    }
     postPlanFiles(id) catch |err| app.sayFmt(.warning, "The plan's files could not be written ({s}). ", .{@errorName(err)});
 }
 
@@ -849,7 +859,6 @@ fn postPlanFiles(id: ObjectId) !void {
         app.sayFmt(.warning, "The folder {s} could not be made. ", .{dir});
         return arena.deinit();
     };
-    const start = try a.dupe(layout.place.Handoff, if (doc.state.laid) |l| l.entries else &.{});
     const beds = for (plan.operations) |op| {
         if (op.bed != null) break true;
     } else false;
@@ -857,14 +866,9 @@ fn postPlanFiles(id: ObjectId) !void {
     try writing.ensureUnusedCapacity(gpa, 1);
     // Asked again while it writes that plan alone: the last asked is meant.
     if (writing.items.len == 1 and writing.items[0] == id) stopWriting();
-    const setter: *layout.laid.Setter = try .make(gpa, &doc.state.faces, if (doc.resolved) |*r| r else null);
-    const copy = layout.native.Copy.take(gpa, m) catch |err| {
-        setter.letGo();
-        return err;
-    };
     if (files_lane == null) files_lane = .init(off_thread.host());
     // (All of it the lane's from here on, whether or not it can be posted.)
-    const work: plan_files.Work = .{ .arena = arena, .plan = id, .doc = copy, .setter = setter, .start = start, .dir = dir, .refs = refs, .mesh = mesh_jobs.meshOf3mf };
+    const work: plan_files.Work = .{ .arena = arena, .plan = id, .laid = doc.state.laid.?.hold(), .dir = dir, .refs = refs, .mesh = mesh_jobs.meshOf3mf };
     arena = .init(gpa);
     _ = try files_lane.?.post(work);
     writing.appendAssumeCapacity(id);
@@ -881,17 +885,23 @@ pub fn bedRefs(a: std.mem.Allocator) ![]const plan_files.Ref {
 
 /// Whether plan `id`'s files are being written, or wait to be.
 pub fn writingFiles(id: ObjectId) bool {
-    return std.mem.indexOfScalar(ObjectId, writing.items, id) != null;
+    return std.mem.indexOfScalar(ObjectId, writing.items, id) != null or std.mem.indexOfScalar(ObjectId, asked.items, id) != null;
 }
 
 /// No more files are written: those that are whole stay.
 pub fn stopWriting() void {
     if (files_lane) |*l| l.cancel();
     writing.clearRetainingCapacity();
+    asked.clearRetainingCapacity();
 }
 
-/// Once a frame: what was written said.
+/// Once a frame: what waited for the canvas begun, and what was written said.
 pub fn takeWritten() void {
+    if (asked.items.len > 0 and !laying.behind()) {
+        // (None of them waits again: it is laid out, or cannot be.)
+        for (asked.items) |id| writePlanFiles(id);
+        asked.clearRetainingCapacity();
+    }
     const l = if (files_lane) |*l| l else return;
     while (l.take()) |d| {
         if (writing.items.len > 0) _ = writing.orderedRemove(0);
@@ -927,6 +937,8 @@ fn writeSize(bytes: u64, w: *std.Io.Writer) std.Io.Writer.Error!void {
 pub fn deinitJobs() void {
     if (files_lane) |*l| l.deinit();
     files_lane = null;
+    asked.deinit(doc.state.gpa);
+    asked = .empty;
     writing.deinit(doc.state.gpa);
     writing = .empty;
 }

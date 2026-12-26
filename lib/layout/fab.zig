@@ -33,6 +33,30 @@ pub const Step = struct {
     recess: bool = false,
 };
 
+/// `steps` copied whole into `a`: nothing in them is the document's, its
+/// layout's or a font's any more.
+pub fn ownSteps(a: Allocator, steps: []const Step) Allocator.Error![]const Step {
+    const out = try a.dupe(Step, steps);
+    for (out) |*st| {
+        const pieces = try a.dupe(geom.Region, st.pieces);
+        for (pieces) |*p| {
+            const wires = try a.dupe(geom.Wire, p.wires);
+            for (wires) |*w| {
+                w.segments = try a.dupe(geom.Segment, w.segments);
+                if (w.names) |n| w.names = try a.dupe(geom.Name, n);
+            }
+            p.wires = wires;
+        }
+        st.pieces = pieces;
+        st.cones = try a.dupe(Cone, st.cones);
+        switch (st.op) {
+            .add => |*c| c.name = try a.dupe(u8, c.name),
+            .subtract => {},
+        }
+    }
+    return out;
+}
+
 /// A cut that narrows as it goes: from `r0` at height `z0` to `r1` (0: a
 /// point) at `z1`, about `at`. A part is made of prisms but for these.
 pub const Cone = struct {
