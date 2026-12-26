@@ -255,7 +255,6 @@ pub const Opened = struct {
         h.log.clearRetainingCapacity();
         try h.log.appendSlice(h.gpa, o.saved_log);
         h.redo.clearRetainingCapacity();
-        h.copies.clear();
         try h.rebuild(&o.model);
         h.markSaved();
         o.unsaved = null;
@@ -350,10 +349,8 @@ pub fn openFile(gpa: Allocator, bytes: []const u8) Error!Opened {
         m.upgraded = false;
     }
     var max_step: u32 = 0;
-    for (h.log.items, 1..) |*e, n| {
-        const started = history.nowNs();
+    for (h.log.items) |*e| {
         try history.applyEntry(&m, e, h.arena.allocator());
-        h.copies.after(gpa, &m, n, started);
         max_step = @max(max_step, e.step);
     }
     m.revision = 1;

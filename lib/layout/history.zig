@@ -6,9 +6,9 @@
 //! log runs from a checkpoint, the model as it was at some point, kept as
 //! native-format bytes.
 //!
-//! Undo restores the checkpoint, or the nearest copy of the document kept
-//! along the log (`copies.zig`), and replays every logged step after it but
-//! the last; redo applies undone steps again; a new step after an undo drops
+//! Undo restores the checkpoint and replays every logged step after it but
+//! the last (a sheet's edits are undone by their opposites instead); no
+//! copy of the document is kept to make it shorter (Mnemopyx, 2026-12-26); redo applies undone steps again; a new step after an undo drops
 //! what could have been redone. Replay is exact because actions are pure:
 //! the same model and arguments give the same result, IDs included.
 //!
@@ -28,8 +28,6 @@ const model = @import("model.zig");
 const space_list = @import("space_list.zig");
 const native = @import("graven_format_native");
 const constrain = @import("constrain.zig");
-const Copies = @import("copies.zig").Copies;
-pub const nowNs = @import("graven_platform").monotonicNs;
 const core_id = @import("graven_core").id;
 const sheet_edit = @import("graven_sheet").edit;
 const SheetEdit = model.sheet_block_.Edit;
@@ -364,8 +362,6 @@ pub const History = struct {
     /// replaced: no undo or redo reaches it again.
     saved_lost: bool = false,
     limits: Limits = .{},
-    /// The document at places along the log, for undo to start from.
-    copies: Copies = .{},
     /// Undos done by inverse edits, and by replaying the log (counts for
     /// tests and timing).
     inverse_undos: u32 = 0,
@@ -507,7 +503,6 @@ pub const History = struct {
     pub fn deinit(h: *History) void {
         h.gpa.free(h.title);
         h.gpa.free(h.description);
-        h.copies.deinit(h.gpa);
         h.log.deinit(h.gpa);
         h.redo.deinit(h.gpa);
         h.replaceMemory(&.{}, undefined);
@@ -534,7 +529,6 @@ pub const History = struct {
         try m.syncLogic();
         const bytes = try native.encode(h.gpa, m);
         h.replaceMemory(bytes, .init(h.gpa));
-        h.copies.clear();
         h.log.clearRetainingCapacity();
         h.redo.clearRetainingCapacity();
         h.merge_key = null;
@@ -584,7 +578,6 @@ pub const History = struct {
     const Mode = union(enum) { new, merge: u64, join };
 
     pub fn doIn(h: *History, m: *Model, comptime tag: Tag, args: Args(@tagName(tag)), mode: Mode) Error!Result(@tagName(tag)) {
-        const started = nowNs();
         const f = @field(Model, @tagName(tag));
         const R = @typeInfo(@TypeOf(f)).@"fn".return_type.?;
         // The IDs it makes, recorded with it.
@@ -622,7 +615,6 @@ pub const History = struct {
             .edits = try copyEdits(h.arena.allocator(), sink.edits),
             .before = hash_before,
         };
-        h.copies.after(h.gpa, m, h.log.items.len, started);
         return result;
     }
 
@@ -649,18 +641,13 @@ pub const History = struct {
         h.merge_key = null;
         h.fresh = false;
         try h.keepToLimits();
-        // What it took is not known here: as long as it takes for one to
-        // be wanted.
-        h.copies.after(h.gpa, m, h.log.items.len, nowNs() - Copies.every_ns);
     }
 
     /// Logs the model as it is now, after a change made outside any single
     /// action, as a new step.
     pub fn snapshot(h: *History, m: *const Model) Error!void {
-        const started = nowNs();
         const bytes = try native.encode(h.arena.allocator(), m);
         try h.record(.{ .snapshot = bytes }, @intCast(bytes.len), .new);
-        h.copies.after(h.gpa, m, h.log.items.len, started);
     }
 
     fn argsOf(h: *History, op: Op) Error![]const u8 {
@@ -737,9 +724,9 @@ pub const History = struct {
     /// Folds the log's first `n` entries into the checkpoint: they can no
     /// longer be undone. The file must then be written whole.
     pub fn fold(h: *History, n: usize) Error!void {
-        const from, var m = try h.start(h.gpa, n);
+        var m = try native.decode(h.gpa, h.checkpoint);
         defer m.deinit();
-        for (h.log.items[from..n]) |*e| try applyEntry(&m, e, h.arena.allocator());
+        for (h.log.items[0..n]) |*e| try applyEntry(&m, e, h.arena.allocator());
         const bytes = try native.encode(h.gpa, &m);
         errdefer h.gpa.free(bytes);
         // What stays, copied into a fresh arena, so what was folded is
@@ -750,7 +737,6 @@ pub const History = struct {
         for (h.log.items[n..]) |*e| try copyEntry(a, e);
         for (h.redo.items) |*e| try copyEntry(a, e);
         h.replaceMemory(bytes, arena);
-        h.copies.folded(n);
         if (h.saved != null) {
             h.saved = marked(h.saved.?, n);
             if (h.saved == null) h.saved_lost = true;
@@ -794,7 +780,6 @@ pub const History = struct {
         while (first > 0 and items[first - 1].step == step) first -= 1;
         try h.redo.appendSlice(h.gpa, items[first..]);
         h.log.shrinkRetainingCapacity(first);
-        h.copies.keepUpTo(first);
         h.merge_key = null;
         const step_entries = h.redo.items[h.redo.items.len - (items.len - first) ..];
         if (try undoByInverse(h, m, step_entries)) {
@@ -844,37 +829,19 @@ pub const History = struct {
         const step = items[items.len - 1].step;
         var first = items.len;
         while (first > 0 and items[first - 1].step == step) first -= 1;
-        const started = nowNs();
         for (items[first..]) |*e| try applyEntry(m, e, h.arena.allocator());
         try h.log.appendSlice(h.gpa, items[first..]);
         h.redo.shrinkRetainingCapacity(first);
         h.merge_key = null;
-        h.copies.after(h.gpa, m, h.log.items.len, started);
         return true;
     }
 
-    /// The document to replay the log's first `len` entries from, and how
-    /// many of them it has already.
-    fn start(h: *History, gpa: Allocator, len: usize) Error!struct { usize, Model } {
-        if (h.copies.nearest(len)) |k| {
-            var doc = try k.doc.again(gpa);
-            return .{ k.at, try doc.open() };
-        }
-        return .{ 0, try native.decode(gpa, h.checkpoint) };
-    }
-
-    /// `m` rebuilt: the checkpoint or the nearest copy, then the rest of
-    /// the log replayed.
+    /// `m` rebuilt: the checkpoint, then the log replayed.
     pub fn rebuild(h: *History, m: *Model) Error!void {
         const rev = m.revision;
-        const len = h.log.items.len;
-        const from, var next = try h.start(m.arena.child_allocator, len);
+        var next = try native.decode(m.arena.child_allocator, h.checkpoint);
         errdefer next.deinit();
-        for (h.log.items[from..], from + 1..) |*e, n| {
-            const started = nowNs();
-            try applyEntry(&next, e, h.arena.allocator());
-            h.copies.after(h.gpa, &next, n, started);
-        }
+        for (h.log.items) |*e| try applyEntry(&next, e, h.arena.allocator());
         m.deinit();
         m.* = next;
         // A new revision, so whatever caches the model's layout redoes it.
@@ -1235,7 +1202,7 @@ test "every op encodes and decodes, as the file's log will hold them" {
 
 // The native file (its log, writing and opening) is in lib/format/native/file.zig;
 // its names stay here.
-test "undo from the copies along the log is undo from the checkpoint, however far back" {
+test "undo and redo give each step back as it was, however far, past a fold" {
     const gpa = testing.allocator;
     var m: Model = .init(gpa);
     defer m.deinit();
@@ -1244,12 +1211,6 @@ test "undo from the copies along the log is undo from the checkpoint, however fa
     var h: History = .init(gpa);
     defer h.deinit();
     try h.reset(&m);
-    // Room for a few only, so that some are thinned out.
-    {
-        var one = try native.Copy.take(gpa, &m);
-        defer one.deinit();
-        h.copies.limit = 12 * one.held.arena.queryCapacity();
-    }
     var was: std.ArrayList(u64) = .empty;
     defer was.deinit(gpa);
     try was.append(gpa, try modelHash(gpa, &m));
@@ -1264,8 +1225,6 @@ test "undo from the copies along the log is undo from the checkpoint, however fa
         } else try h.do(&m, .moveArt, .{ c, 0, .{ .x = @floatFromInt(i), .y = 0 } });
         try was.append(gpa, try modelHash(gpa, &m));
     }
-    try testing.expect(h.copies.list.items.len > 1);
-    try testing.expect(h.copies.bytes <= h.copies.limit);
     // The oldest folded away, as past the limits.
     const folded = for (h.log.items, 0..) |e, i| {
         if (e.step == 41) break i;
@@ -1282,7 +1241,6 @@ test "undo from the copies along the log is undo from the checkpoint, however fa
             try testing.expect(try h.undo(&m));
             try testing.expectEqual(was.items[steps], try modelHash(gpa, &m));
         }
-        for (h.copies.list.items) |k| try testing.expect(k.at <= h.log.items.len);
     }
     try testing.expectEqual(40, steps);
     while (try h.redoStep(&m)) steps += 1;

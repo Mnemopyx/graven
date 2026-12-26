@@ -202,8 +202,6 @@ pub const Job = struct {
         try t.at("making its copy of the document");
         var doc = try j.base.doc.again(j.base.gpa);
         var out: Made = .{ .tool = j.tool, .final = j.final, .rev = j.base.rev, .doc = try doc.open(), .done = .init(j.base.gpa) };
-        // Never undone itself: the document's history takes in what it logs.
-        out.done.copies.limit = 0;
         errdefer out.drop();
         try t.at("making it in a copy of the document");
         try make(j, &out, .{ .ctx = t, .asked = jobs.Task.hook });
