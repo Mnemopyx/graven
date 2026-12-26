@@ -1929,6 +1929,7 @@ var export_prompt = false;
 
 pub fn exportSvg() void {
     if (canvas_prompt) return;
+    canvas_run.settle();
     export_prompt = true;
 }
 
@@ -3952,7 +3953,7 @@ fn exportMesh(path_in: []const u8) void {
                 const pi = m.panelIndex(refId(pt.panel)) orelse continue;
                 if (placedOf(.{ .panel = pi }) == null) continue;
                 const steps = mesh_jobs.planSteps(a, plan, pi) catch continue;
-                const body = layout.fab.body(a, steps, &.{}) catch continue;
+                const body = layout.fab.body(a, steps, layout.fab.madeRounds(a, m, plan, null, pi) catch &.{}) catch continue;
                 const o = panelOrigin(pi);
                 parts.append(a, .{ .name = doc.state.model.nameOf(m.panels.items[pi]), .body = body, .offset = .{ o.x, o.y } }) catch return;
             }
@@ -4470,6 +4471,9 @@ fn contentionPrompt() void {
 /// Asks for a file to open, import, save or export as: the system's file
 /// dialog where there is one, else Graven's own prompt for a typed name.
 pub fn askForFile(kind: FilePromptKind) void {
+    // What is being tried is no part of the document yet: let go now, so
+    // the canvas is laid out without it by the time a file is named.
+    canvas_run.settle();
     file_prompt = kind;
     file_prompt_new = true;
     file_prompt_system = systemFileDialog();
@@ -4535,6 +4539,7 @@ fn systemFileChoice(a: std.mem.Allocator, kind: FilePromptKind) ?[:0]const u8 {
 
 /// What the file prompt does with the file chosen.
 fn fileChosen(kind: FilePromptKind, path: []const u8) void {
+    canvas_run.settle();
     switch (kind) {
         .install_extension => settings_view.installFrom(path),
         .export_part => exportSelfContained(path),

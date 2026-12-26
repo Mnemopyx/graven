@@ -24,6 +24,7 @@ const ribbon_pane = @import("ribbon_pane.zig");
 const doc = @import("doc.zig");
 const canvas_tracks = @import("canvas/tracks.zig");
 const canvas_grids = @import("canvas/grids.zig");
+const canvas_run = @import("canvas/run.zig");
 const flow_view = @import("flow/root.zig");
 const canvas_paint = @import("canvas/paint.zig");
 
@@ -839,6 +840,8 @@ pub var say_written = false;
 /// document's as it is now (once it is laid out, when that is under way),
 /// whatever is done to it meanwhile.
 pub fn writePlanFiles(id: ObjectId) void {
+    // Nor what is being tried on the canvas: that is no part of it yet.
+    canvas_run.settle();
     if (!laying.current()) {
         if (!laying.behind()) return app.sayFmt(.warning, "The plan's files could not be written: the canvas could not be laid out. ", .{});
         if (std.mem.indexOfScalar(ObjectId, asked.items, id) == null) asked.append(doc.state.gpa, id) catch {};
@@ -897,7 +900,7 @@ pub fn stopWriting() void {
 
 /// Once a frame: what waited for the canvas begun, and what was written said.
 pub fn takeWritten() void {
-    if (asked.items.len > 0 and !laying.behind()) {
+    if (asked.items.len > 0 and !laying.behind() and !canvas_run.trying()) {
         // (None of them waits again: it is laid out, or cannot be.)
         for (asked.items) |id| writePlanFiles(id);
         asked.clearRetainingCapacity();

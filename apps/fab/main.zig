@@ -157,7 +157,7 @@ fn onePart(gpa: std.mem.Allocator, io: std.Io, m: *layout.Model, panel: usize, p
         }
         path = try std.fmt.allocPrint(a, "{s}/{s}.step", .{ path_or_dir, out.print_stem });
         break :blk out.printed;
-    } else try layout.fab.body(a, p.steps, &.{});
+    } else try layout.fab.body(a, p.steps, try layout.fab.rounds(a, stack));
     std.debug.print("  2D: {d} slabs in {d:.0} ms\n", .{ body.slabs.len, clock.lap() });
     const r = fab.build(gpa, a, body, .{ .trace = true, .check = check_solids }) catch |err| {
         std.debug.print("  OCCT: {s}\n", .{fab.lastError()});
@@ -168,7 +168,8 @@ fn onePart(gpa: std.mem.Allocator, io: std.Io, m: *layout.Model, panel: usize, p
     var sound = true;
     for (r.parts) |part| {
         std.debug.print("  {s}: {d:.3} mm³ (from the 2D regions {d:.3}){s}\n", .{ part.colour.name, part.volume, part.expected, if (part.valid) "" else ", NOT VALID" });
-        if (!part.valid or @abs(part.volume - part.expected) > 1e-6 * @max(1, part.expected)) sound = false;
+        // (What rounding edges takes off is not in the 2D volume.)
+        if (!part.valid or (body.rounds.len == 0 and @abs(part.volume - part.expected) > 1e-6 * @max(1, part.expected))) sound = false;
     }
 
     var doc: occt.doc.Doc = undefined;

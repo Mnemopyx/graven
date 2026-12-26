@@ -344,6 +344,12 @@ pub fn runWith(a: Allocator, m: *const model.Model, panel: usize, placed: *const
     // Depths in whole layers.
     if (lim.layer) |lh| for (pf.layers, 0..) |l, li| {
         if (!inScope(m, scope, panel, l.name).yes) continue;
+        // A layer that makes nothing (a padded panel's Text, Ink and Fills,
+        // when it has none) has no depth to print.
+        const makes = for (plan.steps) |st| {
+            if (st.layer == li) break true;
+        } else false;
+        if (!makes) continue;
         const d = model.measure.mmOf(l.depth orelse continue);
         const n = d / lh;
         const whole_layers = @round(n);

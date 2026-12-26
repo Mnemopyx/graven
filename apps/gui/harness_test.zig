@@ -2703,7 +2703,7 @@ test "browser: what was opened is kept with the file" {
     try std.testing.expect(dvui.tagGet(kb ++ "/Row3") != null);
     const path = scratch ++ "/folds.gnf";
     try saveAs(&r, path);
-    const opened = "tree/folds.gnf/Canvases/Canvas, mm/PC keyboard (ANSI 104)";
+    const opened = "tree/folds.gnf/Canvas, mm/PC keyboard (ANSI 104)";
     // Closed, then opened from the file: as it was left.
     try r.click(opened ++ "#open");
     try r.frames(2);
@@ -3996,6 +3996,44 @@ test "saving: a save that begins part way through a drag writes the document wit
     try std.testing.expect(!api.trying());
     try std.testing.expect(api.model().spaces.items[0].regions.items.len > 0);
     try std.testing.expect(api.history().isDirty());
+}
+
+test "files: what is being tried is let go before a file is asked for" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(3);
+    const cw = dvui.currentWindow();
+    // A prompt of its own (SVG), one through `askForFile`.
+    for ([_][]const u8{ "file.export-svg", "file.import-text" }) |action| {
+        // (The keyboard is the canvas's again after a prompt.)
+        if (std.mem.eql(u8, api.toolName(), "select")) try r.clickAt(api.screenOf(150, 100).?);
+        if (std.mem.eql(u8, api.toolName(), "select")) try r.key(.r, .none);
+        // Part way through a rectangle's drag.
+        _ = try cw.addEventMouseMotion(.{ .pt = api.screenOf(40, 120).? });
+        try r.frames(1);
+        _ = try cw.addEventMouseButton(.left, .press);
+        try r.frames(1);
+        for ([_]f64{ 70, 100, 130, 160 }) |x| {
+            _ = try cw.addEventMouseMotion(.{ .pt = api.screenOf(x, 140 - x / 2).? });
+            try r.frames(1);
+        }
+        if (!api.trying()) {
+            std.debug.print("{s}: nothing tried with {s}\n", .{ action, api.toolName() });
+            return error.NothingTried;
+        }
+        try std.testing.expect(api.model().spaces.items[0].regions.items.len > 0);
+        try r.run(action);
+        try std.testing.expect(!api.trying());
+        try std.testing.expectEqual(0, api.model().spaces.items[0].regions.items.len);
+        _ = try cw.addEventMouseButton(.left, .release);
+        try r.frames(2);
+        try std.testing.expectEqual(0, api.model().spaces.items[0].regions.items.len);
+        // The prompt closed.
+        if (dvui.tagGet("dialog.export.cancel") != null) try r.click("dialog.export.cancel") else try r.key(.escape, .none);
+        try r.frames(2);
+    }
 }
 
 test "the Hole tool: each click on a panel a hole, those made in one go alike; one undo a hole" {

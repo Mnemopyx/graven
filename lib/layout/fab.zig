@@ -229,6 +229,8 @@ fn planOf(a: Allocator, m: *const model.Model, panel: usize, placed: *const plac
     var steps: std.ArrayList(Step) = .empty;
     var off: std.ArrayList(usize) = .empty;
     for (fab.layers, 0..) |l, li| {
+        const pieces: []const geom.Region = if (l.source == .holes) &.{} else try within(a, m, panel, placed, l.source, try source(a, m, panel, placed, faces, l.source));
+        if (l.source != .holes and pieces.len == 0) continue;
         // Depths in whole layers, where its process lays layers.
         if (l.depth) |dl| if (m.processOf(panel)) |pr| if (pr.limits().layer) |lh| {
             const d = model.measure.mmOf(dl);
@@ -239,8 +241,6 @@ fn planOf(a: Allocator, m: *const model.Model, panel: usize, placed: *const plac
             try holeSteps(a, m, fab, li, lo - 1, hi + 1, &steps);
             continue;
         }
-        const pieces = try within(a, m, panel, placed, l.source, try source(a, m, panel, placed, faces, l.source));
-        if (pieces.len == 0) continue;
         const z = extent(fab, l, lo - 1, hi + 1);
         // The plan's colour for it, where it gives one; else the layer's
         // own (a document without plans).
@@ -449,6 +449,26 @@ pub fn rounds(a: Allocator, fab: model.Fab) Allocator.Error![]const Round {
     const out = try a.alloc(Round, fab.edges.len);
     for (fab.edges, out) |e, *r| r.* = .{ .z = faceZ(fab, e.face), .chamfer = e.kind == .chamfer, .size = e.size };
     return out;
+}
+
+/// As `rounds`, those on what plan `mp`'s operations `ops` make of it
+/// (`madeBy`): the edges of a face that is not made (cut from the sheet by
+/// another machine, say) are not theirs to round.
+pub fn madeRounds(a: Allocator, m: *const model.Model, mp: manufacture.Plan, ops: ?[]const bool, panel: usize) Allocator.Error![]const Round {
+    const pn = m.panels.items[panel].*;
+    var out: std.ArrayList(Round) = .empty;
+    for (pn.fab.edges, try rounds(a, pn.fab)) |e, r| {
+        const made = if (e.face.layer) |li|
+            li < pn.fab.layers.len and mp.makes(pn.id, pn.fab.layers[li].name, ops).made
+        else for (pn.fab.layers) |l| {
+            // The base's: what fills the panel's outline and ends there.
+            if (l.op != .add or l.source != .edge or !mp.makes(pn.id, l.name, ops).made) continue;
+            const z = extentIn(pn.fab, l, 0, pn.fab.thicknessMm(), 0);
+            if (@abs(z[if (e.face.top) 1 else 0] - r.z) < 1e-9) break true;
+        } else false;
+        if (made) try out.append(a, r);
+    }
+    return out.items;
 }
 
 /// Where face `f` lies: the height of the base's top or bottom, or of
@@ -661,6 +681,57 @@ test "a plate's stack: base, holes through, an inlaid legend; heights from its s
     try testing.expectEqualStrings("gold", sl[1].regions[1].colour.name);
     try testing.expect(gold_area > 1);
     try testing.expectApproxEqAbs(solid, black + gold_area, 1e-6);
+}
+
+test "a plan's part keeps the rounded edges of what is made; a layer that makes nothing has no depth to print" {
+    const gpa = testing.allocator;
+    var m: model.Model = .init(gpa);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const plate = try m.placePanel("Plate", .{ .space = m.spaceRef(0), .w = measure.mm(40), .h = measure.mm(20) }, .{ .x = 0, .y = 0 });
+    const grey: model.FabOp = .{ .add = .{ .name = "grey", .color = .hex("#808080") } };
+    var layers = [_]model.FabLayer{
+        .{ .name = "Pad", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = measure.mm(10), .op = grey },
+        .{ .name = "Boss", .source = .edge, .surface = .base_top, .dir = .up, .depth = measure.mm(2), .op = grey },
+        // Nothing inked, and no whole number of printed layers.
+        .{ .name = "Ink", .source = .{ .ink = "ink" }, .surface = .base_top, .dir = .up, .depth = measure.mm(0.06), .op = grey },
+    };
+    try m.setPanelFab(plate, .{ .thickness = model.lengthMm(10), .layers = &layers, .edges = &.{
+        .{ .name = "Base", .face = .{}, .size = 1 },
+        .{ .name = "Top", .face = .{ .layer = 1 }, .kind = .chamfer, .size = 0.5 },
+    } });
+    const fdm = try m.addProcess(model.process.builtin("Generic FDM, 0.4 mm nozzle").?);
+    try m.setPanelProcess(plate, fdm);
+    const id = m.panels.items[plate].id;
+    const target = struct {
+        fn of(mm: *model.Model, pn: model.ObjectId, l: []const u8) manufacture.Target {
+            return .{ .panel = mm.refFor(model.Panel, pn), .layer = l };
+        }
+    }.of;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const mp: manufacture.Plan = .{ .name = "Make", .operations = &.{
+        .{ .name = "Print", .process = m.refFor(model.Process, fdm), .targets = &.{target(&m, id, "Pad")} },
+        .{ .name = "Print more", .process = m.refFor(model.Process, fdm), .targets = &.{target(&m, id, "Boss")} },
+    } };
+    try testing.expectEqual(2, (try madeRounds(a, &m, mp, null, plate)).len);
+    const base = try madeRounds(a, &m, mp, &.{ true, false }, plate);
+    try testing.expectEqual(1, base.len);
+    try testing.expect(!base[0].chamfer);
+    const boss = try madeRounds(a, &m, mp, &.{ false, true }, plate);
+    try testing.expectEqual(1, boss.len);
+    try testing.expect(boss[0].chamfer);
+
+    var labels: place.Labels = .init(gpa, &.{});
+    defer labels.deinit();
+    var placed = try place.solve(gpa, &m, .{ .panel = plate }, &labels);
+    defer placed.deinit();
+    const p = try plan(a, &m, plate, &placed, &.{});
+    try testing.expectEqual(2, p.steps.len);
+    try testing.expectEqual(0, p.off_layers.len);
+    const report = try @import("check.zig").run(a, &m, plate, &placed, &.{}, null);
+    for (report.findings) |f| try testing.expect(f.kind != .depth);
 }
 
 test "holes at a sketch's points: bored, sunk, drilled; stairs for a printer" {

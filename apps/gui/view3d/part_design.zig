@@ -388,6 +388,8 @@ pub fn partDemo() void {
         doc.state.context = .{ .panel = pi };
         partRoundEdges(std.mem.eql(u8, r, "chamfer"));
     }
+    // GRAVEN_SAVE=file.gnf: the part written there.
+    if (platform.env("GRAVEN_SAVE")) |path| _ = app.writeDocument(path);
 }
 
 /// GRAVEN_EXPORT_MESH=file.glb (or .gltf, .obj): once the canvas is in

@@ -43,6 +43,9 @@ pub const Print = struct {
     stem: []const u8,
     /// As `fab.madeBy` gives them; null: they could not be worked out.
     steps: ?[]const fab.Step,
+    /// Its edges filleted or chamfered (in its STEP; its 3MF, made of flat
+    /// layers, does not have them yet).
+    rounds: []const fab.Round = &.{},
     stair: f64,
     tolerance: f64,
     meta: threemf.Meta,
@@ -55,7 +58,7 @@ pub const Print = struct {
 
     /// For STEP, through OCCT.
     pub fn body(p: Print, a: Allocator) !fab.Body {
-        return fab.body(a, p.steps orelse return error.NoSteps, &.{});
+        return fab.body(a, p.steps orelse return error.NoSteps, p.rounds);
     }
 
     /// All of it `a`'s: the document may change, or go.
@@ -64,6 +67,7 @@ pub const Print = struct {
         out.name = try a.dupe(u8, p.name);
         out.stem = try a.dupe(u8, p.stem);
         if (p.steps) |s| out.steps = try fab.ownSteps(a, s);
+        out.rounds = try a.dupe(fab.Round, p.rounds);
         inline for (@typeInfo(threemf.Meta).@"struct".field_names) |f| @field(out.meta, f) = try a.dupe(u8, @field(p.meta, f));
         return out;
     }
@@ -93,6 +97,7 @@ fn printOf(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: usi
         .name = m.nameOf(pn),
         .stem = try safe(a, m.nameOf(pn)),
         .steps = fab.madeBy(a, m, mp, on, panel, placed, faces) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory else null,
+        .rounds = try fab.madeRounds(a, m, mp, on, panel),
         .stair = stair(pr),
         .tolerance = mp.tolerance,
         .meta = try threemfMeta(a, m),

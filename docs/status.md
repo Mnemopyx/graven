@@ -1855,3 +1855,11 @@ gom4z 06062be notes raw pointers and functions `unsaved` without a tag (Mnemopyx
 Mnemopyx, 2026-12-26: the engine "is treated as code not data and therefore not within the sheets object model"; "Engine is code that operates on context." gom4z's reactive layer is in two parts (gom4z 3179f07): `React`, what fields, steps and effects there are, one set for the program, and `Context`, what is kept of one document's objects. `lib/layout/sheet_react.zig` defines the sheet, formula and slot steps once and runs them over a document's `Context`; the model holds that as an opaque pointer (`Model.sheet_context`), so none of the engine's structures are in the type table: 1,060 types, was 1,491. Documents on different threads work out their sheets at once (`formulas_test.zig`). Formula results stay on `Formula` and `Sheet`; files and what sheets do are unchanged.
 
 Mended with it: `castle-check` did not compile since row 1 became an ordinary row. The GUI tests' `api.act` does an action as the app does: an edit a test makes on the model itself is lost when undo replays.
+
+## Faults mended before the inconsistencies (2026-12-26)
+
+Mnemopyx, 2026-12-26: "So we start by fixing what we consider broken now and then move on to fixing inconsistencies."
+
+- **What is being tried is no part of the document to files.** Asking for a file (`askForFile`, `fileChosen`, Export SVG) and writing a plan's files let go of a canvas tool's trial first (`canvas_run.settle`), and a plan's files asked for again wait while one is shown. Before, an export could hold an unfinished drag, and an import during one was lost when it ended. (Saves: `canvas_run.committed`, the drag goes on.)
+- **A plan's parts keep their rounded edges:** `fab.madeRounds`, the fillets and chamfers of the faces a plan's operations make, in its STEP files, the manufacturing view and its glTF and OBJ; `graven-fab` without a plan rounds every one. Not yet in 3MF files: those are made of flat layers (`fab.slabs`).
+- **3D printing check:** a layer that makes nothing (the empty Text, Ink and Fills a padded panel starts with) is no longer judged for its depth.

@@ -554,7 +554,7 @@ fn startMeshJob(src: MeshSource, tolerance: f64) void {
                 const pi = m.panelIndex(layout.model.refId(pt.panel)) orelse continue;
                 if (app.placedOf(.{ .panel = pi }) == null) continue;
                 const steps = planSteps(a, plan, pi) catch continue;
-                const exact = layout.fab.body(a, steps, &.{}) catch continue;
+                const exact = layout.fab.body(a, steps, layout.fab.madeRounds(a, m, plan, null, pi) catch &.{}) catch continue;
                 meshPart(a, pi, exact, tolerance, &parts, &instances);
             }
         },
