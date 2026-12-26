@@ -619,3 +619,7 @@ test "the examples hold nothing this Graven does not know" {
         try testing.expectEqual(0, o.model.kept_parts.len);
     }
 }
+
+test {
+    _ = @import("reactive_test.zig");
+}

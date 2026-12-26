@@ -345,6 +345,37 @@ pub fn Children(comptime T: type) type {
     };
 }
 
+/// A `Children` list met by its type at run time: its objects.
+pub const ChildList = struct {
+    data_at: usize,
+    class: TypeId,
+
+    pub fn count(_: ChildList, list: *const anyopaque) usize {
+        return @as(*const []*anyopaque, @ptrCast(@alignCast(list))).len;
+    }
+    pub fn at(l: ChildList, list: *const anyopaque, i: usize) Obj {
+        const p: [*]u8 = @ptrCast(@as(*const []*anyopaque, @ptrCast(@alignCast(list))).*[i]);
+        return .{ .ptr = @ptrCast(p - l.data_at), .type = l.class };
+    }
+};
+
+/// The `Children` list values of type `t` are, if they are one.
+pub fn childrenOf(r: *const typed.Registry, t: TypeId) ?ChildList {
+    inline for (child_classes) |C| {
+        comptime std.debug.assert(@offsetOf(Children(C.Data), "items") == 0);
+        if (r.idOf(Children(C.Data)) == t) {
+            const L = comptime typed.layoutOf(C);
+            return .{ .data_at = comptime L.offsets[L.offsets.len - 1] + @offsetOf(C, "data"), .class = comptime S.id(C) };
+        }
+    }
+    return null;
+}
+
+/// The field of its object's part data `T` (a space's or an item's) is in.
+pub fn dataFieldOf(comptime T: type) []const u8 {
+    return if (kindOfData(T)) |k| dataField(k) else "data";
+}
+
 /// A reference to a list item of type `T` (its object, `ItemClass`):
 /// what a model field naming another item holds, in place of its ID
 /// (20 Dec, step 3: saved as a GOM reference, by number between entries).
@@ -435,7 +466,7 @@ const kind_names = @typeInfo(Kind).@"enum".field_names;
 /// document entry (20 Dec).
 pub const Document = ItemClass(model.DocumentRoot, "Document");
 
-pub const S = typed.Static(sheet_types ++ kind_classes ++ .{@import("sheet_react.zig").SlotLink} ++ item_classes ++ .{Document} ++ child_classes ++ retired_classes);
+pub const S = typed.Static(sheet_types ++ kind_classes ++ .{@import("sheet_react.zig").SlotLink} ++ item_classes ++ .{Document} ++ child_classes ++ retired_classes ++ .{@import("reactive.zig").Part});
 const sheet_types = .{sheet_model.Formula};
 
 /// Objects live in the model's arena, freed whole, so not tracked for

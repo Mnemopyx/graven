@@ -24,6 +24,7 @@ const Model = model.Model;
 const ObjectId = model.ObjectId;
 const Parent = model.Parent;
 const refId = model.refId;
+const reactive = @import("reactive.zig");
 
 pub const Setter = struct {
     /// Used from any thread.
@@ -148,6 +149,7 @@ pub const Setter = struct {
         l.intrusions = try drc.marginIntrusions(gpa, &l.model, l.placed.items);
         l.panel_issues = try drc.panelIssues(gpa, &l.model);
         l.layer_issues = try l.model.layerIssues(gpa);
+        l.drawn = try reactive.drawnOf(gpa, &l.model, l.placed.items);
         return l;
     }
 };
@@ -185,6 +187,9 @@ pub const Laid = struct {
     intrusions: []drc.MarginIntrusion = &.{},
     panel_issues: []drc.PanelIssue = &.{},
     layer_issues: []model.LayerIssue = &.{},
+    /// How each thing in it lies and looks, for the reactive model to find
+    /// what is drawn otherwise than before (`reactive.Reactive.laid`).
+    drawn: []reactive.Drawn = &.{},
 
     /// It, to be read on another thread as well, whatever is laid out or
     /// shown next: nothing changes it. For the thread that shows it to call,
@@ -216,6 +221,7 @@ pub const Laid = struct {
         gpa.free(l.intrusions);
         gpa.free(l.panel_issues);
         gpa.free(l.layer_issues);
+        gpa.free(l.drawn);
         l.model.deinit();
         gpa.destroy(l);
         s.letGo();
