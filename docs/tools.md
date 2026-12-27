@@ -104,4 +104,15 @@ Every tool of the canvas (`lib/tools/canvas`), since 2026-12-23: shapes, arrays,
 
 **The views' tabs** (`lib/tools/views`, 2026-12-26): a tab dragged along its window, to another window's tabs, or to one half of a window. What `make` says is done (`Maker.do`) is tried on a copy of the layout (`lib/ui/views.zig`, small), so a place that would change nothing is not shown and not taken. It is no undo step: the layout is of where one looks, not of the document. Escape and undo let go of a tab being dragged. Choosing a tab needs no tool, having nothing to try: a click, a key, a menu and another file all ask `tabs.choose` (`apps/gui/tabs.zig`), the one place a tab is chosen or moved, done once the views are drawn.
 
+**Text typed in a field** (`lib/tools/text`, 2026-12-26; Mnemopyx: "Text field entry has different rules than document editing. Doc editing makes live changes and text field entry is transactional."). The keyboard entering a field chooses the tool; what is typed is a trial, read each time as it would be if accepted; Enter, or leaving the field (Tab, a press elsewhere, its own Set button), is the answer; Escape goes back to what the field held. `apps/gui/fields.zig` is the window's side. A field gives `fields.take` its text entry, the value it shows and a function that reads text (`Reading`: a value, the same, or why not), and makes one action of the value it gets back. Text that would be refused is underlined as it is typed; refused, the status line says why and the field goes back.
+
+| Text | Accepted by |
+|---|---|
+| Properties, Settings, a dimension's value, a sketch's parameters | Enter, or leaving the field |
+| A sheet's cell (its editor in `sheet/edit.zig`, not the kit's: it points at cells and completes names) | Enter, another cell, or leaving the sheet for another view or sheet |
+| Values typed for a chosen element of a sketch (`sketch/place.zig`) | Enter, or a press in the sketch |
+| Values typed while a tool draws | they are part of the tool's own answer |
+| A flow, the expression line | document text: each edit is made as it is typed |
+| Prompts | the prompt's button; searches and filters change nothing |
+
 Not on it: panning, zooming and a sheet's scroll bars, which are of the view; selecting text; the loupe.

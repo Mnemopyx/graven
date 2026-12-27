@@ -1920,6 +1920,7 @@ test "a field given what it cannot take, or left by Esc, goes back to how it was
     api.leaveField();
     try r.frames(3);
     try std.testing.expectEqual(w, api.model().panels.items[pi].wMm());
+    try std.testing.expect(std.mem.indexOf(u8, api.statusText(), "not a number") != null);
     // Esc: back, nothing changed.
     try typeInto(&r, "panel.shape.w", "120");
     try r.key(.escape, .none);
@@ -3753,6 +3754,73 @@ test "sketch values typed: the values box and a dimension read units, + and % as
         try std.testing.expect(!api.dimensionOpen());
         try std.testing.expectApproxEqAbs(want, S.length(), 1e-6);
     }
+    // A parameter's line: taken when it is left, refused with its reason.
+    try typeInto(&r, "sketch.parameters.line", "wide");
+    try r.clickAt(at(-30, -30));
+    try r.frames(6);
+    try std.testing.expectEqual(0, S.sk().params.items.len);
+    try std.testing.expect(std.mem.indexOf(u8, api.statusText(), "Write a parameter as name = expression") != null);
+    try typeInto(&r, "sketch.parameters.line", "wide = 12");
+    try r.clickAt(at(-30, -30));
+    try r.frames(3);
+    try std.testing.expectEqual(1, S.sk().params.items.len);
+    try std.testing.expectEqualStrings("12", S.sk().params.items[0].expr);
+}
+
+test "a cell being typed in: taken when its sheet is left for another view; two sheets side by side keep what is chosen" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    sheet_view.newWorksheet();
+    try r.frames(3);
+    const m = api.model();
+    const left = m.sheets.items[0].id;
+    const first = api.activeIndex();
+    const canvas: u8 = for (0..16) |v| {
+        if (v != first and api.tabRect(@intCast(v)) != null) break @intCast(v);
+    } else unreachable;
+    const Cell = struct {
+        fn at(id: layout.model.ObjectId, row: usize, col: usize) dvui.Point.Physical {
+            const b = api.cellRect(id, row, col).?;
+            return .{ .x = b.x + b.w / 2, .y = b.y + b.h / 2 };
+        }
+        fn text(id: layout.model.ObjectId, row: usize, col: usize) []const u8 {
+            return api.model().sheets.items[api.model().sheetIndex(id).?].gridCell(row, col);
+        }
+    };
+    try r.clickAt(Cell.at(left, 1, 1));
+    try dvui.testing.writeText("12");
+    try r.frames(2);
+    try std.testing.expectEqualStrings("", Cell.text(left, 1, 1));
+    const steps = api.history().stepCount();
+    const tab = api.tabRect(canvas).?;
+    try r.clickAt(.{ .x = tab.x + tab.w * 0.6, .y = tab.y + tab.h / 2 });
+    try r.frames(2);
+    try std.testing.expectEqual(canvas, api.activeIndex());
+    try std.testing.expectEqualStrings("12", Cell.text(left, 1, 1));
+    try std.testing.expectEqual(steps + 1, api.history().stepCount());
+    // Another sheet beside it: each cell typed is taken when the other
+    // sheet is pressed, and not before.
+    sheet_view.newWorksheet();
+    try r.frames(3);
+    const right = api.model().sheets.items[1].id;
+    try r.run("views.move-tab");
+    try r.frames(4);
+    const t = api.tabRect(first).?;
+    try r.clickAt(.{ .x = t.x + t.w * 0.6, .y = t.y + t.h / 2 });
+    try r.frames(4);
+    try r.clickAt(Cell.at(left, 2, 1));
+    try r.frames(3);
+    try std.testing.expectEqual(2, app_doc.sheet_sel.row);
+    try dvui.testing.writeText("34");
+    try r.frames(3);
+    try std.testing.expectEqualStrings("", Cell.text(left, 2, 1));
+    try r.clickAt(Cell.at(right, 1, 0));
+    try r.frames(3);
+    try std.testing.expectEqualStrings("34", Cell.text(left, 2, 1));
+    try std.testing.expectEqualStrings("", Cell.text(right, 2, 1));
 }
 
 test "Delete sketch: a new drawing's sketch removed with its own space, its tab closed" {

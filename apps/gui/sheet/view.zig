@@ -272,13 +272,16 @@ fn answerOn(a: run.kit.Answer, what: run.kit.On) run.kit.Answer {
     return x;
 }
 
-/// Where the active view's cells were last drawn.
-var drawn: struct { id: layout.model.ObjectId = .none, ox: f32 = 0, oy: f32 = 0, s: f32 = 1, row_h: f32 = 0, scroll: [2]f32 = .{ 0, 0 } } = .{};
+/// Where each view's cells were last drawn.
+const Drawn = struct { id: layout.model.ObjectId = .none, ox: f32 = 0, oy: f32 = 0, s: f32 = 1, row_h: f32 = 0, scroll: [2]f32 = .{ 0, 0 } };
+var drawn_in: [docviews.max_views]Drawn = @splat(.{});
 
 /// Cell `r`, `c` of sheet `id` on the screen, as the active view last drew
 /// it (nothing frozen); null: it is not in that view.
 pub fn cellOnScreen(a: std.mem.Allocator, id: layout.model.ObjectId, r: usize, c: usize) ?dvui.Rect.Physical {
-    if (drawn.id != id) return null;
+    const drawn = for (drawn_in, app.vl.open) |d, open| {
+        if (open and d.id == id) break d;
+    } else return null;
     const geo = Geo.make(a, doc.state.model.sheets.items[doc.state.model.sheetIndex(id) orelse return null], drawn.row_h);
     return .{ .x = drawn.ox + (geo.colX(c) - drawn.scroll[0]) * drawn.s, .y = drawn.oy + (geo.rowY(r) - drawn.scroll[1]) * drawn.s, .w = geo.colW(c) * drawn.s, .h = geo.rowH(r) * drawn.s };
 }
@@ -534,11 +537,15 @@ pub fn sheetView(v: u8) void {
     const si = doc.state.model.sheetIndex(id) orelse return;
     const active = v == app.vl.active;
     if (!active) sheet_focus_for = 0;
-    if (doc.sheet_sel.sheet != id) {
-        doc.sheet_sel = .{ .sheet = id };
-        edit.cancelDraft();
-    }
-    if (edit.draft) |d| if (d.sheet != id) edit.cancelDraft();
+    // What is chosen is the active view's: a view beside it, of another
+    // sheet, has nothing chosen until it is pressed.
+    const others = doc.sheet_sel;
+    const none_chosen: @TypeOf(doc.sheet_sel) = .{ .sheet = id };
+    const beside = !active and others.sheet != id;
+    if (others.sheet != id) doc.sheet_sel = none_chosen;
+    defer if (beside and std.meta.eql(doc.sheet_sel, none_chosen) and (edit.draft == null or edit.draft.?.sheet != id)) {
+        doc.sheet_sel = others;
+    };
     var outer = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .background = true, .color_fill = .{ .color = app.colors.paper }, .id_extra = v });
     defer outer.deinit();
     // A press activates it.
@@ -668,7 +675,7 @@ pub fn sheetView(v: u8) void {
     // and under the column letters.
     const ox = rs.r.x + addr_w * s;
     const oy = rs.r.y + head_h * s;
-    if (active) drawn = .{ .id = id, .ox = ox, .oy = oy, .s = s, .row_h = rowHeight(cell_font), .scroll = scroll.* };
+    drawn_in[v] = .{ .id = id, .ox = ox, .oy = oy, .s = s, .row_h = rowHeight(cell_font), .scroll = scroll.* };
     const cells_clip: dvui.Rect.Physical = .{ .x = ox, .y = oy, .w = @max(0, area_w * s), .h = @max(0, area_h * s) };
     // How far the bars reach: the cells used, the selection, and a view
     // beyond (the cells go on past them).
@@ -1060,10 +1067,10 @@ pub fn sheetView(v: u8) void {
         b.thumb.fill(.{}, .{ .color = .{ .color = app.colors.ink.opacity(if (bar != null) 0.45 else 0.28) } });
     }
     contextMenu(v);
-    // The editor, in the cell being edited.
+    // The editor, in the cell being edited (a press just now may have ended
+    // that).
     sheet_editor_id = null;
-    if (editor_r) |er| {
-        const d = &edit.draft.?;
+    if (editor_r) |er| if (edit.draft) |*d| {
         const nat: dvui.Rect = .{ .x = (er.x - rs.r.x) / s, .y = (er.y - rs.r.y) / s, .w = @max(er.w / s, 40), .h = er.h / s };
         var te = dvui.textEntry(@src(), .{}, .{ .rect = nat, .font = cell_font, .id_extra = v, .margin = .{}, .padding = .{ .x = 3, .w = 3 }, .border = .all(2), .color_border = .{ .color = focus }, .background = true, .color_fill = .{ .color = dvui.Color.white }, .color_text = .{ .color = cell_ink } });
         defer te.deinit();
@@ -1078,7 +1085,7 @@ pub fn sheetView(v: u8) void {
             d.set(te.textGet());
             edit.point_from = null;
         } else if (!std.mem.eql(u8, te.textGet(), d.text())) te.textSet(d.text(), false);
-    }
+    };
     // A function the formula's last word begins: shown under the cell
     // (or the input line), Enter takes it (as Calc's tip).
     if (edit.draft != null and edit.draft.?.sheet == id) if (edit.completion()) |cp| {

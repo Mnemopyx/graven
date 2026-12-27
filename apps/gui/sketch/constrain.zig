@@ -1000,18 +1000,16 @@ pub fn skDimEntry(area: dvui.Rect.Physical) void {
             return;
         }
     }
-    const offered = accepted.accept(te, shown);
+    const offered = accepted.take(Sized, te, shown, SizeText{ .c = c }, SizeText.read);
     const enter = te.enter_pressed;
+    // Back as it was, to type again, if the keyboard is still here.
+    if (accepted.refused and enter) return;
     const ci = d.c;
     if (offered != null or enter) set: {
         // A size given to an informational dimension is one for it to
         // hold (its own, on Enter alone).
         if (!c.driving and !skSetConstraining(ci, true)) break :set;
-        if (!skSetDimension(ci, std.mem.trim(u8, offered orelse break :set, " "))) {
-            accepted.reject(te);
-            // Back as it was, to type again, if the keyboard is still here.
-            if (enter) return;
-        }
+        skSetDimension(ci, offered orelse break :set);
     }
     if (enter or id != dvui.focusedWidgetId()) {
         doc.sk_dim = null;
@@ -1019,33 +1017,44 @@ pub fn skDimEntry(area: dvui.Rect.Physical) void {
     }
 }
 
-/// Gives dimension `ci` what was typed: a number as every field reads one
-/// (`units.read`, a bare one in the space's units), else an expression of
-/// the parameters (mm, or degrees), kept with the dimension. False, and
-/// why is said, when it is neither.
-fn skSetDimension(ci: skl.ConstraintId, text: []const u8) bool {
-    if (text.len == 0) return false;
-    const c = (sketch_session.skItem() orelse return false).sketch.constraints.items[ci];
-    const angle = sketch_annotate.skIsAngle(c);
-    const unit = if (angle) app.spaceAngle() else app.partLength();
-    const v0 = sketch_annotate.skShownValue(c) orelse 0;
-    // No distance is negative (the owner, 2026-11-24): its side is the
-    // constraint's own, and "-1" takes 1 from it.
-    // (A product is an expression: "2*m" is of a parameter, not metres.)
-    if (std.mem.indexOfScalar(u8, text, '*') == null) if (layout.units.read(text, if (angle) v0 else @abs(v0), unit, angle)) |t| {
-        const v = t.v * layout.units.base(t.unit.?) / layout.units.base(unit);
-        if (v < 0 and !angle) {
-            app.tell("A distance is never negative: the side is kept as drawn. ");
-            return false;
-        }
-        if (c.expr.len > 0) _ = sketch_session.skEdit(.{ .expr = .{ .c = ci, .text = "" } });
-        _ = sketch_session.skEdit(.{ .value = .{ .c = ci, .value = sketch_annotate.skFromShown(c, v) } });
-        return true;
-    };
-    if (skl.expr.isNumber(text)) {
-        app.tell("Not a number. ");
-        return false;
+/// What a dimension is given: a size as it is shown, or an expression of
+/// the parameters (mm, or degrees), kept with it.
+const Sized = union(enum) { value: f64, expr: []const u8 };
+
+/// How a dimension's text is read: a number as every field reads one
+/// (`units.read`, a bare one in the space's units), else an expression.
+const SizeText = struct {
+    c: skl.Constraint,
+
+    fn read(s: SizeText, typed: []const u8) accepted.Reading(Sized) {
+        const text = std.mem.trim(u8, typed, " ");
+        if (text.len == 0) return .{ .no = accepted.nonEmpty("").? };
+        const angle = sketch_annotate.skIsAngle(s.c);
+        const unit = if (angle) app.spaceAngle() else app.partLength();
+        const v0 = sketch_annotate.skShownValue(s.c) orelse 0;
+        // No distance is negative (the owner, 2026-11-24): its side is the
+        // constraint's own, and "-1" takes 1 from it.
+        // (A product is an expression: "2*m" is of a parameter, not metres.)
+        if (std.mem.indexOfScalar(u8, text, '*') == null) if (layout.units.read(text, if (angle) v0 else @abs(v0), unit, angle)) |t| {
+            const v = t.v * layout.units.base(t.unit.?) / layout.units.base(unit);
+            if (v < 0 and !angle) return .{ .no = "A distance is never negative: the side is kept as drawn. " };
+            return .{ .value = .{ .value = v } };
+        };
+        if (skl.expr.isNumber(text)) return .{ .no = accepted.not_a_number };
+        return .{ .value = .{ .expr = text } };
     }
+};
+
+fn skSetDimension(ci: skl.ConstraintId, to: Sized) void {
+    const c = (sketch_session.skItem() orelse return).sketch.constraints.items[ci];
+    const text = switch (to) {
+        .value => |v| {
+            if (c.expr.len > 0) _ = sketch_session.skEdit(.{ .expr = .{ .c = ci, .text = "" } });
+            _ = sketch_session.skEdit(.{ .value = .{ .c = ci, .value = sketch_annotate.skFromShown(c, v) } });
+            return;
+        },
+        .expr => |x| x,
+    };
     _ = sketch_session.skEdit(.{ .expr = .{ .c = ci, .text = text } });
     if (sketch_session.skItem()) |it2| if (it2.sketch.exprError(ci)) |err| {
         doc.state.status = switch (err) {
@@ -1055,5 +1064,4 @@ fn skSetDimension(ci: skl.ConstraintId, text: []const u8) bool {
             error.Domain => "That expression has no value (a division by zero, say). ",
         };
     };
-    return true;
 }

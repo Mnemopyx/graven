@@ -103,7 +103,7 @@ pub fn rows(id: usize) void {
         controls.rowName("Work folder");
         var te = dvui.textEntry(@src(), .{ .text_initial = now }, .{ .expand = .horizontal, .font = dvui.Font.theme(.mono).larger(-1) });
         defer te.deinit();
-        if (accepted.accept(te, now)) |typed| set(std.mem.trim(u8, typed, " "));
+        if (accepted.takeText(te, now)) |typed| set(std.mem.trim(u8, typed, " "));
     }
     {
         // Its buttons wrap where the page is narrow.

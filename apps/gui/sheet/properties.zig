@@ -258,9 +258,11 @@ fn colourProp(name: []const u8, value: []const u8, n: usize) ?[]const u8 {
     return accepted.textField(@src(), value, .{ .expand = .horizontal, .id_extra = id_extra }, .{}, isColour);
 }
 
-fn isColour(t: []const u8) bool {
+/// What a colour's text has against it.
+fn isColour(t: []const u8) ?[]const u8 {
     const v = std.mem.trim(u8, t, " ");
-    return v.len == 0 or std.ascii.eqlIgnoreCase(v, "none") or layout.colour.parseNamed(v) != null;
+    if (v.len == 0 or std.ascii.eqlIgnoreCase(v, "none") or layout.colour.parseNamed(v) != null) return null;
+    return "That is not a color: a name, or #rrggbb. ";
 }
 
 /// The chosen cells' column width and row height, in points (the grid's

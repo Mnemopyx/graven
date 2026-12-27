@@ -407,8 +407,6 @@ pub var sk_clicked: std.ArrayList(sketch_select.SkClicked) = .empty;
 /// canvas (drawn highlighted until picked again or the selection changes).
 pub var sk_flash: ?skl.Ref = null;
 
-pub var sk_pw_for: ?skl.GeomId = null;
-
 /// Remove figure pressed once on a figure still placed: the figure's id,
 /// so a second press removes it and its placements.
 pub var remove_figure_armed: layout.model.ObjectId = .none;

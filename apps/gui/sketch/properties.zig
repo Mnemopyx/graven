@@ -760,8 +760,6 @@ fn skNodeName(buf: []u8, p: skl.PointRef) []const u8 {
     return std.fmt.bufPrint(buf, "{s}, {s} of ", .{ i, j }) catch "bind point of ";
 }
 
-pub var sk_pw_text: [64]u8 = @splat(0);
-
 /// For one selected construction geometry: the parameter that makes it
 /// output while not 0 (a tile switches it on).
 fn sketchPhysicalWhen(it: sketch_session.SkPlace) void {
@@ -777,23 +775,21 @@ fn sketchPhysicalWhen(it: sketch_session.SkPlace) void {
     };
     const geo = it.sketch.geometry.items[g];
     if (!geo.construction or geo.kind == .line or geo.kind == .ray) return;
-    if (doc.sk_pw_for == null or doc.sk_pw_for.? != g) {
-        doc.sk_pw_for = g;
-        @memset(&sk_pw_text, 0);
-        @memcpy(sk_pw_text[0..@min(geo.physical_when.len, 63)], geo.physical_when[0..@min(geo.physical_when.len, 63)]);
-    }
     app.heading("{s}", .{"Output while a parameter is on"}, 8250);
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8251 });
     defer row.deinit();
-    var te = dvui.textEntry(@src(), .{ .text = .{ .buffer = sk_pw_text[0..63] }, .placeholder = "parameter (empty: never)" }, .{ .expand = .horizontal, .font = .theme(.mono) });
-    const enter = te.enter_pressed;
-    te.deinit();
+    if (accepted.textField(@src(), geo.physical_when, .{ .expand = .horizontal, .font = .theme(.mono), .id_extra = g }, .{ .placeholder = "parameter (empty: never)" }, struct {
+        fn no(t: []const u8) ?[]const u8 {
+            return if (t.len > 0 and !skl.expr.validName(t)) "Not a parameter name. " else null;
+        }
+    }.no)) |name| _ = sketch_session.skEdit(.{ .physical_when = .{ .g = g, .param = name } });
     app.keyButton(@src(), "set", 0, .{ .gravity_y = 0.5 });
-    if (enter) app.skSetPhysicalWhen();
 }
 
-/// What the parameter entry holds: "name = expression".
-pub var sk_param_text: [128]u8 = @splat(0);
+/// The parameter chosen to be changed, as its line has it: "name =
+/// expression"; empty for a new one.
+var sk_param_line: [128]u8 = undefined;
+var sk_param_len: usize = 0;
 
 /// The sketch's parameters: each with its expression and value; a line to
 /// add or change one ("name = expression"), Enter or Set to apply.
@@ -811,25 +807,45 @@ fn sketchParameters(it: sketch_session.SkPlace) void {
             (std.fmt.bufPrint(&tb, "{s} = {s} (no value)", .{ p.name, p.expr }) catch p.name);
         // A click puts it in the entry, to change.
         if (dvui.labelClick(@src(), "{s}", .{text}, .{}, .{ .expand = .horizontal })) {
-            const line = std.fmt.bufPrint(sk_param_text[0 .. sk_param_text.len - 1], "{s} = {s}", .{ p.name, p.expr }) catch "";
-            sk_param_text[line.len] = 0;
+            sk_param_len = if (std.fmt.bufPrint(&sk_param_line, "{s} = {s}", .{ p.name, p.expr })) |l| l.len else |_| 0;
             sk_param_reset = true;
         }
         app.keyIcon(@src(), "remove-parameter", dvui.entypo.cross, @intCast(pi), .{ .gravity_y = 0.5 });
     }
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9999 });
     defer row.deinit();
-    var enter = false;
-    var te = dvui.textEntry(@src(), .{ .text = .{ .buffer = sk_param_text[0 .. sk_param_text.len - 1] }, .placeholder = "name = expression" }, .{ .expand = .horizontal, .font = .theme(.mono) });
-    if (sk_param_reset) {
-        sk_param_reset = false;
-        te.textLayout.selection.moveCursor(std.mem.indexOfScalar(u8, &sk_param_text, 0) orelse 0, false);
+    {
+        var te = dvui.textEntry(@src(), .{ .placeholder = "name = expression" }, .{ .expand = .horizontal, .font = .theme(.mono), .tag = "sketch.parameters.line" });
+        defer te.deinit();
+        const line = sk_param_line[0..sk_param_len];
+        if (sk_param_reset) {
+            sk_param_reset = false;
+            te.textSet(line, false);
+            te.textLayout.selection.moveCursor(line.len, false);
+            dvui.focusWidget(te.data().id, null, null);
+        }
+        if (accepted.take(Param, te, line, {}, Param.read)) |p| {
+            sk_param_len = 0;
+            te.textSet("", false);
+            _ = sketch_session.skEdit(.{ .param = .{ .name = p.name, .expr = p.expr } });
+        } else if (dvui.focusedWidgetId() != te.data().id) sk_param_len = 0;
     }
-    enter = te.enter_pressed;
-    te.deinit();
     app.keyButton(@src(), "set", 0, .{ .gravity_y = 0.5 });
-    if (enter) app.skSetParam();
 }
+
+/// A parameter as its line gives it: "name = expression".
+const Param = struct {
+    name: []const u8,
+    expr: []const u8,
+
+    fn read(_: void, line: []const u8) accepted.Reading(Param) {
+        if (std.mem.trim(u8, line, " ").len == 0) return .same;
+        const eq = std.mem.indexOfScalar(u8, line, '=') orelse return .{ .no = "Write a parameter as name = expression. " };
+        const name = std.mem.trim(u8, line[0..eq], " ");
+        if (!skl.expr.validName(name)) return .{ .no = "A parameter's name is a letter or _, then letters, digits or _ (not a function's name). " };
+        return .{ .value = .{ .name = name, .expr = std.mem.trim(u8, line[eq + 1 ..], " ") } };
+    }
+};
 
 var sk_param_reset = false;
 

@@ -244,7 +244,7 @@ fn onPosition(it: SkIt, me: dvui.Event.Mouse, at_space: geom.Point, q: geom.Poin
 
 /// A press: a tool's click, a Transform drag, or what the press starts
 /// (a chain, a drag of the kit's, a pan).
-fn onPress(e: *dvui.Event, box: *dvui.BoxWidget, it: SkIt, me: dvui.Event.Mouse, q: geom.Point) void {
+fn onPress(e: *dvui.Event, box: *dvui.BoxWidget, before: SkIt, me: dvui.Event.Mouse, q: geom.Point) void {
     canvas_tracks.press_px = me.p;
     e.handle(@src(), box.data());
     dvui.captureMouse(box.data(), e.num);
@@ -253,6 +253,8 @@ fn onPress(e: *dvui.Event, box: *dvui.BoxWidget, it: SkIt, me: dvui.Event.Mouse,
         return;
     }
     if (!me.button.pointer() or sketch_draw.sk_summary) return;
+    // (What was typed is taken: the sketch as it is then.)
+    const it = if (sketch_place.skBoxLeave()) sketch_session.skItem() orelse return else before;
     sk_press_ctrl = canvas_select.primaryMod(me.mod);
     sk_press_shift = me.mod.shift();
     if (sketch_tools.sk_tool != .none) {
