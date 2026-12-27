@@ -1822,6 +1822,46 @@ fn panelTiles(pi: usize, cx: f64, yy: f64, ys: []const f64, ins: []const []const
     }
 }
 
+/// GRAVEN_SAMPLE=faces: one sketch of a plate, a disc and a triangle, made
+/// into a panel each, text on the plate. GRAVEN_FACE_OPEN=1: then the
+/// plate's top taken away, so its panel is on a face that is open (kept,
+/// and flagged).
+pub fn loadFacesSample() void {
+    const index = app.act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
+    const edit = struct {
+        fn f(i: usize, e: layout.model.SketchEdit) u32 {
+            return app.act(.editSketch, .{ i, e }) catch 0;
+        }
+    }.f;
+    _ = edit(index, .{ .param = .{ .name = "w", .expr = "70" } });
+    _ = edit(index, .{ .param = .{ .name = "h", .expr = "30" } });
+    _ = edit(index, .{ .circle = .{ .c = .{ .x = 60, .y = 0 }, .r = 15 } });
+    const hole = edit(index, .{ .circle = .{ .c = .{ .x = 60, .y = 0 }, .r = 4 } });
+    const c = [_]geom.Point{ .{ .x = 85, .y = -15 }, .{ .x = 115, .y = -15 }, .{ .x = 100, .y = 15 } };
+    for (0..3) |i| _ = edit(index, .{ .segment = .{ .a = c[i], .b = c[(i + 1) % 3] } });
+    const m = &doc.state.model;
+    const sk = &m.sketches.items[index].sketch;
+    var top: ?u32 = null;
+    for (sk.geometry.items, 0..) |g, gi| {
+        if (g.removed or g.reference or g.construction or gi == hole) continue;
+        if (g.kind != .segment and g.kind != .circle) continue;
+        _ = app.act(.setInk, .{ index, @as(u32, @intCast(gi)), true }) catch {};
+        if (g.kind != .segment) continue;
+        const a = sk.point(.{ .geom = @intCast(gi), .role = .start }) catch continue;
+        const b = sk.point(.{ .geom = @intCast(gi), .role = .end }) catch continue;
+        if (a.y > 14 and b.y > 14 and a.x < 40) top = @intCast(gi);
+    }
+    const pi = app.act(.insertSketchPanel, .{ doc.shown_space, index, geom.Point{ .x = 0, .y = 0 } }) catch return;
+    const style = app.labelStyle() catch return;
+    const pitch = 6.0;
+    const r = app.act(.addTracks, .{ .{ .panel = pi }, .{ .name = "Text", .origin = .{ .x = 6, .y = 22 }, .style = style, .count = 3, .length = 58.0 / pitch, .pitch = pitch } }) catch return;
+    app.act(.insertRun, .{ layout.model.Parent{ .panel = pi }, r, @as(usize, 0), .{ .style = m.refFor(layout.model.TextStyle, style), .content = "Three panels from one sketch, each on a face of it." } }) catch {};
+    if (platform.env("GRAVEN_FACE_OPEN") != null) if (top) |g| {
+        _ = edit(index, .{ .remove = g });
+    };
+    doc.state.context = .{ .panel = pi };
+}
+
 pub fn loadSketchPanelSample() void {
     const index = app.act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
     _ = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "w", .expr = "70" } } }) catch {};

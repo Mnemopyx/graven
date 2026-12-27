@@ -1856,6 +1856,15 @@ Mnemopyx, 2026-12-26: the engine "is treated as code not data and therefore not 
 
 Mended with it: `castle-check` did not compile since row 1 became an ordinary row. The GUI tests' `api.act` does an action as the app does: an edit a test makes on the model itself is lost when undo replays.
 
+## The geometry model (from 2026-12-27)
+
+Mnemopyx approved building the model agreed on 20 December ([data-model.md](data-model.md), "The geometry model"). The order: panels name their face; fill, containment and part as jobs on a face; what must stay inside checked; tracks and figure places on their outlines; transforms.
+
+- **Step 1, built: a panel names the face it is on.** A sketch keeps its named faces (`Sketch.named_faces`, zparades `sketch/face.zig`: the curves bounding each, in order, followed through fillets, trims and remade objects), and a sketch panel says which it is on (`Panel.face`). A sketch of several separate outlines makes a panel on each (Promote to panel, Make panel, Insert as a panel), each carrying only the ink inside its own outline.
+- When an edit opens the face, the panel keeps its last outline and all it holds and is flagged (`outline_lost`), with ways to mend it: edit the sketch, or put the panel on the nearest closed outline (`reattachPanel`). It mends itself when just one closed outline still has some of its edges.
+- Model version 11; panels in older files are put on their sketch's one outline on opening. `GRAVEN_SAMPLE=faces` shows it (`GRAVEN_FACE_OPEN=1`: one of them opened).
+- **For the transforms step:** curves stay exact in the model and the file (Mnemopyx, 2026-12-27: "Yes, we make an effort to store exact geometry."): a skewed circle or arc is an ellipse or elliptical arc, a skewed Bézier a Bézier. Segments are made only where a result or an output needs them (machine arcs, offsets of an ellipse), within a tolerance; that step lists which operations and outputs those are.
+
 ## The file format finished (2026-12-27)
 
 Mnemopyx, 2026-12-27: "Okay. We'll finish the file format." Groups, generated objects, insets, images and panel art are objects; what names one of them, or a style, image, sketch, sheet, panel or prototype, refers to it; the title is kept once ([data-model.md](data-model.md), "What names an object refers to it"). Constraints, groups, projections and formulas' fields refer to what they hold through one union over every kind of placed object, `model.Geometry` (Mnemopyx chose it on 27 Dec), which later kinds join without breaking files. Model version 10. Checked: 16 files saved by the Graven before (the examples, and samples with builders, bindings, dials and plans) lose no link and export the same, two of them with groups in groups, equal sets, projections and sizes in u.

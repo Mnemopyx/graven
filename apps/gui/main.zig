@@ -3055,6 +3055,8 @@ fn frame() !dvui.App.Result {
                 samples.loadRulebookSample();
             } else if (std.mem.eql(u8, which, "money")) {
                 samples.loadMoneySample();
+            } else if (std.mem.eql(u8, which, "faces")) {
+                samples.loadFacesSample();
             } else if (std.mem.eql(u8, which, "dial")) {
                 samples.sample_dial = true;
             } else if (std.mem.eql(u8, which, "round-rect")) {
@@ -11205,7 +11207,7 @@ const handlers_shell = [_]ButtonHandler{
                         doc.state.context = .{ .panel = pi };
                         tell("Promoted to a panel, made from the sketch's outlines: it follows the sketch. ");
                     } else |err| tell(switch (err) {
-                        error.NotEnclosed => "Only an enclosed sketch makes a panel: one outermost closed outline. ",
+                        error.NotEnclosed => "Only a sketch with a closed outline makes a panel. ",
                         else => "The panel was not made. ",
                     });
                 },
@@ -11662,7 +11664,7 @@ const handlers_sketch = [_]ButtonHandler{
                 doc.state.context = .{ .panel = pi };
                 tell("A panel, made from the sketch's outlines: it follows the sketch. ");
             } else |err| tell(switch (err) {
-                error.NotEnclosed => "Only an enclosed sketch makes a panel: one outermost closed outline. ",
+                error.NotEnclosed => "Only a sketch with a closed outline makes a panel. ",
                 else => "The panel was not made. ",
             });
         }
@@ -11678,7 +11680,7 @@ const handlers_sketch = [_]ButtonHandler{
                 doc.state.context = .{ .panel = pi };
                 tell("The sketch inserted as a panel: its edge follows the sketch. ");
             } else |err| tell(switch (err) {
-                error.NotEnclosed => "Only an enclosed sketch makes a panel: one outermost closed outline. ",
+                error.NotEnclosed => "Only a sketch with a closed outline makes a panel. ",
                 else => "The panel was not made. ",
             });
         }
@@ -14698,6 +14700,9 @@ const ProblemKind = enum {
     /// it solves inside out, conflicts, is left free, or has an expression
     /// with no value there. Drawn plain; what it says gives the reason.
     sketch_fault,
+    /// The face of its sketch a panel is on has opened, or is two now: the
+    /// panel keeps its last outline until it is mended.
+    outline_lost,
     /// Two holes on a panel overlap: it is cut by their union.
     holes_overlap,
     /// A closed track's pieces do not share its sides evenly, or do not
@@ -14785,6 +14790,11 @@ fn fixes(kind: ProblemKind) []const Fix {
             .{ .label = "Choose its array: the stamp's parameters…", .run = fixChooseGrid },
             .{ .label = "Edit the sketch…", .run = fixEditSketch },
         },
+        .outline_lost => &.{
+            .{ .label = "Edit the sketch: close the outline again…", .run = fixEditSketch },
+            .{ .label = "Put the panel on the nearest closed outline", .run = fixReattachPanel },
+            .{ .label = "Choose the panel…", .run = fixChoosePanel },
+        },
         .fold_gap => &.{
             .{ .label = "Choose the panel: its folds…", .run = fixChoosePanel },
         },
@@ -14858,6 +14868,29 @@ fn fixChoosePanel(p: *const Problem) void {
     if (doc.sketch_edit != null) sketch_session.leaveSketch();
     doc.state.context = .{ .panel = pi };
     showProperties();
+}
+
+fn fixReattachPanel(p: *const Problem) void {
+    const parent = p.parent orelse return;
+    if (parent != .panel) return;
+    act(.reattachPanel, .{parent.panel}) catch |e| {
+        tell(if (e == error.NotEnclosed) "Its sketch has no closed outline to put it on. " else "The panel could not be moved to another outline. ");
+        return;
+    };
+    refreshProblems();
+}
+
+/// Panels whose sketch no longer closes the face they are on (or has made
+/// two of it): each keeps its last outline and all it holds.
+fn outlineProblems(a: std.mem.Allocator, list: *std.ArrayList(Problem)) void {
+    const m = &doc.state.model;
+    for (m.panels.items, 0..) |pn, pi| {
+        if (!(m.panelOutlineLost(pi) catch continue)) continue;
+        const si = m.sketchIndex(layout.model.refId(pn.sketch)) orelse continue;
+        const text = std.fmt.allocPrint(a, "Panel “{s}”: its outline in sketch “{s}” is not closed any more. It keeps its last outline and what it holds.", .{ m.nameOf(pn), m.nameOf(m.sketches.items[si]) }) catch continue;
+        const areas = a.dupe(ProblemArea, &.{.{ .parent = .{ .panel = pi }, .box = pn.box(m.posOf(pn)) }}) catch continue;
+        list.append(a, .{ .kind = .outline_lost, .key = problemKey(.outline_lost, &.{@backingInt(pn.id)}, ""), .level = .warning, .text = text, .parent = .{ .panel = pi }, .sketch = si, .areas = areas }) catch {};
+    }
 }
 
 fn fixFitWorkArea(p: *const Problem) void {
@@ -15289,6 +15322,8 @@ pub fn refreshProblems() void {
     lowContrastProblems(a, where, &list);
     // Panels whose manufacture reaches past their work area.
     workAreaProblems(a, &list);
+    // Panels whose sketch no longer closes their outline.
+    outlineProblems(a, &list);
     doc.problems = list.items;
     // Newly found: logged once (a missing font on the status line too, as
     // before); gone: forgotten, so it is logged again should it come back.

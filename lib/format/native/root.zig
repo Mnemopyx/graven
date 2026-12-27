@@ -69,7 +69,7 @@ pub const model_block = "MODL".*;
 /// panels), not by its ID; the title is the document's (2026-12-27).
 /// 10: constraints, groups, projections and formulas' fields refer to
 /// what they hold, whatever its kind (`model.Geometry`; 2026-12-27).
-pub const model_version: u16 = 10;
+pub const model_version: u16 = 11;
 /// The oldest version read.
 pub const oldest_model_version: u16 = 7;
 /// The oldest model version a reader must have for this one's files:
@@ -363,6 +363,8 @@ pub fn finishDecoded(m: *model.Model) Error!void {
         try it.sketch.rebuildGroups(m.arena.allocator());
         if (it.accepted) |*acc| try acc.rebuildGroups(m.arena.allocator());
     }
+    // Sketch panels named their faces from model version 11 on.
+    m.nameOldFaces() catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.BadFile;
     // Flows' items in their core content order.
     try m.itemsInOrder();
     // Plans from their space objects (their data lives in them), and

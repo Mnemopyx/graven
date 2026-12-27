@@ -131,7 +131,13 @@ Agreed later the same day: composites may hold containers (captions, dials); enc
 
 Then (Mnemopyx): "Panels may cease to be their own case. An enclosed face that may be designated for containment is functionally a panel." So faces carry **designations**: fill, containment (content in its own frame, with a transform), part (made by a process). A panel is containment (usually with part) on a face; a track is containment on its bounding shape with a text flow; a figure place is containment on the outline round its ink. A designation names its face by the elements bounding it, in order. On breaking (Mnemopyx): "If you change your foundation, your house may collapse. We flag problems and support undo, but we allow users to temporarily break things." So an edit that splits, merges or opens a designated face is allowed: the designation is flagged, keeps its content and its last good outline until it is re-attached or the geometry mended, and undo restores it.
 
-Proposed, under consideration: transforms on composites, containers and instances (not elements, groups or constraints) with a shared base `Placed` (transform, pivot, name, position, layer); live derived composites frozen in a Graven without their routine.
+Transforms (Mnemopyx, 2026-12-27): composites, containers, instances **and groups** each keep a transform of their own; a group's carries its members with it, instead of each being changed. Elements (they move by their points) and constraints have none. Everything else done to a group is still done to each member.
+
+Proposed, under consideration: live derived composites frozen in a Graven without their routine.
+
+### Panels name their face, built (2026-12-27)
+
+`Sketch.named_faces` (zparades) holds the outlines something lies on: each a `Face`, the pieces of curves bounding it, in order. `Panel.face` is an index there (null: the sketch's one outermost outline, as in files before model version 11). The outline (`Panel.edge`, `w`, `h`) stays saved with the panel: it is the last good one when the face has opened (`Model.panelOutlineLost`, worked out, never saved). What is inside the outline of a face is cut from it by nesting as before; ink inside another outermost outline is that one's.
 
 ### Stage A built (2026-12-21)
 

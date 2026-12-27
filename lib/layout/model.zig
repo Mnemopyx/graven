@@ -3775,6 +3775,13 @@ pub const Panel = struct {
     /// sketch.
     sketch: space_list_.RefOf(SketchItem) = .{},
     sketch_at: geom.Point = .{ .x = 0, .y = 0 },
+    /// The face of that sketch it is on (`Sketch.named_faces`, by index):
+    /// named by the curves bounding it, so a sketch of several outlines
+    /// has a panel on each, and an edit of those curves is followed. When
+    /// the face opens, the panel keeps its last outline and all it holds,
+    /// and says so (`panelOutlineLost`). Null: the sketch's one outermost
+    /// outline.
+    face: ?sketch_.face.FaceId = null,
     /// Which of its sketch's drawings the panel carries (its ink, its
     /// cutouts); `.none`: the sketch's first.
     drawing: space_list_.RefOf(figure_.Figure) = .{},
@@ -8430,7 +8437,11 @@ pub const Model = struct {
     /// enclosed. Returns the panel's index.
     pub fn insertSketchPanel(m: *Model, space: usize, index: usize, at: geom.Point) Error!usize {
         const it = try m.sketchAt(index);
-        _ = (try m.sketchEdge(it.used(), true, true)) orelse return error.NotEnclosed;
+        {
+            var scratch: std.heap.ArenaAllocator = .init(m.arena.child_allocator);
+            defer scratch.deinit();
+            if ((try outermost(scratch.allocator(), it.used())).len == 0) return error.NotEnclosed;
+        }
         // The ID its edge took here when it was made twice (op logs replay
         // with the IDs they had).
         _ = m.newId();
@@ -8438,8 +8449,65 @@ pub const Model = struct {
         return m.makeSketchPanel(space, vi);
     }
 
+    /// Makes the view `view` of space `space` into panels, one on each of
+    /// its sketch's outermost closed outlines, where they are; they follow
+    /// the sketch. Returns the first one's index; the others come after it.
     pub fn makeSketchPanel(m: *Model, space: usize, view: usize) Error!usize {
         const v = (try m.sketchView(space, view)).*;
+        const si = m.sketchIndex(refId(v.sketch)) orelse return error.NoSuchItem;
+        const it = m.sketches.items[si];
+        var scratch: std.heap.ArenaAllocator = .init(m.arena.child_allocator);
+        defer scratch.deinit();
+        const outlines = try outermost(scratch.allocator(), it.used());
+        if (outlines.len == 0) return error.NotEnclosed;
+        const first = m.panels.items.len;
+        for (outlines) |w| {
+            const face = try m.nameFace(it, try sketch_.face.edgesOf(it.used(), scratch.allocator(), w));
+            try m.panelOnFace(space, v, face, outlines.len > 1);
+        }
+        const vi = for (m.spaces.items[space].sketch_views.items, 0..) |x, i| {
+            if (x.id == v.id) break i;
+        } else return error.NoSuchItem;
+        const on = m.layerOf(space, v.id);
+        _ = m.spaces.items[space].sketch_views.orderedRemove(vi);
+        for (first..m.panels.items.len) |pi| {
+            try m.admit(space, &m.panels.items[pi].id, on);
+            try m.syncSketchPanelInk(pi);
+        }
+        m.revision += 1;
+        return first;
+    }
+
+    /// The outermost closed outlines of `sk` (its profiles in no other).
+    fn outermost(al: Allocator, sk: *const sketch_.Sketch) Allocator.Error![]geom.Wire {
+        const wires = (try sk.profiles(al)).wires;
+        var out: std.ArrayList(geom.Wire) = .empty;
+        for (wires, 0..) |w, i| {
+            const q = w.segments[0].at(0.5);
+            for (wires, 0..) |o, k| {
+                if (k != i and art_.contains(.{ .wires = &.{o} }, q)) break;
+            } else try out.append(al, w);
+        }
+        return out.items;
+    }
+
+    /// The face of sketch `it` bounded by `edges`, named in the sketch as
+    /// used and in its draft alike, so its index holds in both.
+    fn nameFace(m: *Model, it: *SketchItem, edges: []const figure_.Piece) Error!sketch_.face.FaceId {
+        const id = try sketch_.face.add(it.used(), m.a(), edges);
+        if (it.accepted != null) {
+            const faces = &it.sketch.named_faces;
+            while (faces.items.len <= id) try faces.append(m.a(), .{});
+            faces.items[id] = .{};
+            try faces.items[id].pieces.appendSlice(m.a(), edges);
+        }
+        return id;
+    }
+
+    /// Makes a panel on face `face` of view `v`'s sketch, holding what lies
+    /// in it; `apart`: the sketch has other outlines, whose grid fills are
+    /// theirs.
+    fn panelOnFace(m: *Model, space: usize, v: SketchInset, face: sketch_.face.FaceId, apart: bool) Error!void {
         const si = m.sketchIndex(refId(v.sketch)) orelse return error.NoSuchItem;
         var name_buf: [64]u8 = undefined;
         const name = m.nextPanelName(&name_buf, m.spaces.items[space].id, "Panel");
@@ -8451,10 +8519,11 @@ pub const Model = struct {
             .h = measure.mm(1),
             .sketch = v.sketch,
             .sketch_at = m.posOf(v),
+            .face = face,
             // The drawing being worked on now, kept when another is chosen.
             .drawing = if (m.sketchFigure(refId(v.sketch))) |fi| space_list_.refTo(figure_.Figure, m.figures.items[fi]) else .{},
         };
-        const edge = (try m.sketchEdge(m.sketches.items[si].used(), true, m.sketchFigure(refId(v.sketch)) != null)) orelse return error.NotEnclosed;
+        const edge = (try m.sketchEdge(m.sketches.items[si].used(), face, true, m.sketchFigure(refId(v.sketch)) != null)) orelse return error.NotEnclosed;
         var edge_art = edge.art;
         edge_art.id = m.newId();
         try m.setName(p.id, name);
@@ -8494,16 +8563,14 @@ pub const Model = struct {
             while (gi > 0) {
                 gi -= 1;
                 if (!src.grids.items[gi].fill or refId(src.grids.items[gi].sketch) != refId(v.sketch)) continue;
+                if (apart) {
+                    const x = m.gridExtent(.{ .space = space }, gi);
+                    if (!inside.f(outer, off, .{ .x = (x.x0 + x.x1) / 2, .y = (x.y0 + x.y1) / 2 })) continue;
+                }
                 try p.grids.insertObject(m.a(), 0, src.grids.takeObject(gi));
             }
         }
-        const on = m.layerOf(space, v.id);
-        _ = m.spaces.items[space].sketch_views.orderedRemove(view);
         _ = try m.adopt("panels", p);
-        try m.admit(space, &m.panels.items[m.panels.items.len - 1].id, on);
-        try m.syncSketchPanelInk(m.panels.items.len - 1);
-        m.revision += 1;
-        return m.panels.items.len - 1;
     }
 
     /// Whether a sketch panel cuts islands (see `Panel.islands`).
@@ -13479,15 +13546,17 @@ pub const Model = struct {
     /// A sketch's outlines as a panel's edge: its closed profiles, the
     /// outermost first, as one outline whose even-odd fill is the cut by
     /// nesting (without `islands`, only the outermost and the holes in it),
-    /// moved so the outermost's box starts at (0, 0). Null unless there is
-    /// exactly one outermost outline. A `drawn` sketch (one with a drawing)
+    /// moved so the outermost's box starts at (0, 0). Of face `face` when
+    /// given, and what is in it, null when that has no outline now; else
+    /// null unless there is exactly one outermost outline. A `drawn` sketch (one with a drawing)
     /// gives only its outermost: its holes are its cutout fills, so a ring
     /// it inks is not cut.
-    fn sketchEdge(m: *Model, sk: *const sketch_.Sketch, islands: bool, drawn: bool) Error!?SketchEdge {
+    fn sketchEdge(m: *Model, sk: *const sketch_.Sketch, face: ?sketch_.face.FaceId, islands: bool, drawn: bool) Error!?SketchEdge {
         var scratch: std.heap.ArenaAllocator = .init(m.arena.child_allocator);
         defer scratch.deinit();
         const sa = scratch.allocator();
-        const prof = try sk.profiles(sa);
+        var prof = try sk.profiles(sa);
+        if (face) |f| prof.wires = try withinFace(sa, prof.wires, (try sketch_.face.outlineOf(sk, sa, f)) orelse return null);
         if (prof.wires.len == 0) return null;
         // Each outline's depth: how many others contain it.
         const depth = try sa.alloc(usize, prof.wires.len);
@@ -13525,6 +13594,83 @@ pub const Model = struct {
         };
     }
 
+    /// Outline `outer` first, then those of `wires` inside it. The one of
+    /// `wires` that is `outer` stands for it, so an outline starts and runs
+    /// as the sketch draws it.
+    fn withinFace(al: Allocator, wires: []const geom.Wire, outer: geom.Wire) Allocator.Error![]geom.Wire {
+        const near = struct {
+            fn f(x: f64, y: f64) bool {
+                return @abs(x - y) < 1e-6;
+            }
+        }.f;
+        const ob = outer.bounds();
+        var out: std.ArrayList(geom.Wire) = .empty;
+        try out.append(al, outer);
+        for (wires) |w| {
+            const b = w.bounds();
+            const same = near(b.x0, ob.x0) and near(b.y0, ob.y0) and near(b.x1, ob.x1) and near(b.y1, ob.y1) and near(@abs(w.signedArea()), @abs(outer.signedArea()));
+            if (same) out.items[0] = w else if (art_.contains(.{ .wires = &.{outer} }, w.segments[0].at(0.5))) try out.append(al, w);
+        }
+        return out.items;
+    }
+
+    /// Whether panel `panel`'s outline is not its sketch's any longer: the
+    /// face it is on has opened, or shares its edges with more than one
+    /// outline now. It keeps its last outline and all it holds until the
+    /// sketch closes that face again, or it is put on another
+    /// (`reattachPanel`).
+    pub fn panelOutlineLost(m: *Model, panel: usize) Error!bool {
+        const p = m.panels.items[panel];
+        if (p.construction != null) return false;
+        const si = m.sketchIndex(refId(p.sketch)) orelse return false;
+        var scratch: std.heap.ArenaAllocator = .init(m.arena.child_allocator);
+        defer scratch.deinit();
+        const sk = m.sketches.items[si].used();
+        if (p.face) |f| return try sketch_.face.outlineOf(sk, scratch.allocator(), f) == null;
+        return (try outermost(scratch.allocator(), sk)).len != 1;
+    }
+
+    /// Puts sketch panel `panel` on the closed outline of its sketch
+    /// nearest where its own was (by the middles of their boxes), which it
+    /// then follows.
+    pub fn reattachPanel(m: *Model, panel: usize) Error!void {
+        if (panel >= m.panels.items.len) return error.NoSuchItem;
+        const p = m.panels.items[panel];
+        const si = m.sketchIndex(refId(p.sketch)) orelse return error.NoSuchItem;
+        const it = m.sketches.items[si];
+        var scratch: std.heap.ArenaAllocator = .init(m.arena.child_allocator);
+        defer scratch.deinit();
+        const at = m.posOf(p);
+        const c: geom.Point = .{ .x = at.x - p.sketch_at.x + p.wMm() / 2, .y = at.y - p.sketch_at.y + p.hMm() / 2 };
+        var best: ?geom.Wire = null;
+        var least = std.math.inf(f64);
+        for (try outermost(scratch.allocator(), it.used())) |w| {
+            const b = w.bounds();
+            const d = std.math.hypot((b.x0 + b.x1) / 2 - c.x, (b.y0 + b.y1) / 2 - c.y);
+            if (d < least) {
+                least = d;
+                best = w;
+            }
+        }
+        p.face = try m.nameFace(it, try sketch_.face.edgesOf(it.used(), scratch.allocator(), best orelse return error.NotEnclosed));
+        try m.syncSketchPanel(panel);
+        m.revision += 1;
+    }
+
+    /// Sketch panels from before faces were named (model version 10): each
+    /// put on the one outline it was made from.
+    pub fn nameOldFaces(m: *Model) Error!void {
+        var scratch: std.heap.ArenaAllocator = .init(m.arena.child_allocator);
+        defer scratch.deinit();
+        for (m.panels.items) |p| {
+            if (p.face != null or p.construction != null) continue;
+            const it = m.sketches.items[m.sketchIndex(refId(p.sketch)) orelse continue];
+            const outlines = try outermost(scratch.allocator(), it.used());
+            if (outlines.len != 1) continue;
+            p.face = try m.nameFace(it, try sketch_.face.edgesOf(it.used(), scratch.allocator(), outlines[0]));
+        }
+    }
+
     /// Brings a sketch panel's edge up to date with its sketch; what is on
     /// the panel keeps where it is in the space.
     pub fn syncSketchPanel(m: *Model, panel: usize) Error!void {
@@ -13533,11 +13679,20 @@ pub const Model = struct {
         const sk: *const sketch_.Sketch = if (p.construction) |*c| c else blk: {
             if (p.sketch.obj() == null) return;
             const si = m.sketchIndex(refId(p.sketch)) orelse return;
-            break :blk m.sketches.items[si].used();
+            const own = m.sketches.items[si].used();
+            // A face that lost its outline takes the one that has some of
+            // its edges, if just one does.
+            if (p.face) |f| {
+                var scratch: std.heap.ArenaAllocator = .init(m.arena.child_allocator);
+                defer scratch.deinit();
+                if (try sketch_.face.outlineOf(own, scratch.allocator(), f) == null) _ = try sketch_.face.mend(own, m.a(), f);
+            }
+            break :blk own;
         };
         const drawn = p.construction == null and m.sketchFigure(refId(p.sketch)) != null;
-        // A sketch that no longer encloses leaves the edge as it was.
-        const edge = (try m.sketchEdge(sk, p.islands, drawn)) orelse return;
+        // A face that is open now leaves the edge as it was
+        // (`panelOutlineLost`).
+        const edge = (try m.sketchEdge(sk, if (p.construction == null) p.face else null, p.islands, drawn)) orelse return;
         const origin: geom.Point = .{ .x = p.sketch_at.x + edge.min.x, .y = p.sketch_at.y + edge.min.y };
         const d: geom.Point = .{ .x = m.posOf(p).x - origin.x, .y = m.posOf(p).y - origin.y };
         for (p.regions.items) |rg| {
@@ -13666,7 +13821,10 @@ pub const Model = struct {
         var made: std.ArrayList(PanelArt) = .empty;
         if (p.sketch.obj() != null) if (m.sketchIndex(refId(p.sketch))) |si| {
             const at: geom.Point = .{ .x = p.sketch_at.x - m.posOf(p).x, .y = p.sketch_at.y - m.posOf(p).y };
-            if (m.panelDrawing(panel)) |fi| try m.sketchArt(&made, m.sketches.items[si].used(), m.figures.items[fi].*, at, wrap, clearance, .none);
+            if (m.panelDrawing(panel)) |fi| {
+                const sk = m.sketches.items[si].used();
+                try m.sketchArt(&made, sk, try m.marksOfFace(sk, m.figures.items[fi].*, p.face), at, wrap, clearance, .none);
+            }
         };
         // Its panel tiles' drawings, each where its tile is: its
         // prototype's sketch's, then its own art.
@@ -13685,6 +13843,52 @@ pub const Model = struct {
         }
         const q = m.panels.items[panel];
         try q.art.insertSlice(al, @min(at_index, q.art.items.len), made.items);
+    }
+
+    /// Drawing `f` over `sk` without the marks that lie in outermost outlines
+    /// other than face `face`: those are for the panels there.
+    fn marksOfFace(m: *Model, sk: *const sketch_.Sketch, f: figure_.Figure, face: ?sketch_.face.FaceId) Error!figure_.Figure {
+        var scratch: std.heap.ArenaAllocator = .init(m.arena.child_allocator);
+        defer scratch.deinit();
+        const sa = scratch.allocator();
+        const own = (try sketch_.face.outlineOf(sk, sa, face orelse return f)) orelse return f;
+        const all = try outermost(sa, sk);
+        if (all.len < 2) return f;
+        const Elsewhere = struct {
+            own: geom.Wire,
+            all: []const geom.Wire,
+            fn on(w: geom.Wire, q: geom.Point) bool {
+                for (w.segments) |sg| {
+                    const x = sg.at(0.5);
+                    if (std.math.hypot(x.x - q.x, x.y - q.y) < 1e-6) return true;
+                }
+                return art_.contains(.{ .wires = &.{w} }, q);
+            }
+            fn has(e: @This(), q: geom.Point) bool {
+                if (on(e.own, q)) return false;
+                return for (e.all) |w| {
+                    if (on(w, q)) break true;
+                } else false;
+            }
+        };
+        const e: Elsewhere = .{ .own = own, .all = all };
+        var inks: std.ArrayList(figure_.Ink) = .empty;
+        for (f.inks) |ink| {
+            var segs: std.ArrayList(geom.Segment) = .empty;
+            try sketch_.pieces.appendSegments(sk, sa, ink.piece(), &segs);
+            if (segs.items.len > 0 and e.has(segs.items[0].at(0.5))) continue;
+            try inks.append(m.a(), ink);
+        }
+        var fills: std.ArrayList(figure_.Fill) = .empty;
+        for (f.fills) |fill| {
+            const rg = try fillRegion(sa, sk, fill, .solid);
+            if (rg.wires.len > 0 and e.has(rg.wires[0].segments[0].at(0.5))) continue;
+            try fills.append(m.a(), fill);
+        }
+        var g = f;
+        g.inks = inks.items;
+        g.fills = fills.items;
+        return g;
     }
 
     /// A sketch drawing's art on a panel, its sketch's origin at `at`
@@ -13898,6 +14102,13 @@ pub const Model = struct {
                 f.fills = marks.fills;
             }
         };
+        // The faces panels are on follow; one left without edges is
+        // mended or flagged where its panel is (`syncSketchPanel`).
+        for (it.sketch.named_faces.items) |*f| {
+            var keep: std.ArrayList(sketch_.pieces.Piece) = .empty;
+            for (f.pieces.items) |p| if (remapPiece(remap, p)) |q| try keep.append(m.a(), q);
+            f.pieces = keep;
+        }
         // Its wires' paths follow too; one whose path is gone goes.
         for (it.sketch.wires.items) |*w| {
             if (w.removed) continue;
@@ -20139,18 +20350,31 @@ test "a panel made from an enclosed sketch: cut by nesting, following its sketch
     const q = m.panels.items[pi].*;
     try std.testing.expectApproxEqAbs(@as(f64, 5), m.posOf(q).x, 1e-6);
     try std.testing.expectApproxEqAbs(@as(f64, 12), m.posOf(q).x + m.posOf(q.regions.items[0]).x, 1e-6);
-    // A sketch with two separate outlines does not make one panel.
+    // A sketch with two separate outlines makes a panel on each, where
+    // they are.
     const two = try m.addSketch(0, "Two", .{ .x = 200, .y = 0 });
     const sk2 = &m.sketches.items[two].sketch;
     _ = try sk2.addCircle(al, P(0, 0), 2, false);
     _ = try sk2.addCircle(al, P(10, 0), 2, false);
-    try std.testing.expectError(error.NotEnclosed, m.makeSketchPanel(0, 0));
+    const two_first = try m.makeSketchPanel(0, 0);
+    try std.testing.expectEqual(two_first + 2, m.panels.items.len);
+    try std.testing.expectApproxEqAbs(@as(f64, 198), m.posOf(m.panels.items[two_first]).x, 1e-9);
+    try std.testing.expectApproxEqAbs(@as(f64, 208), m.posOf(m.panels.items[two_first + 1]).x, 1e-9);
+    // The second's circle taken away: it keeps its last outline, and says
+    // so; the first is as it was. Put on the nearest outline, it follows.
+    _ = try m.editSketch(two, .{ .remove = 4 });
+    try std.testing.expect(!try m.panelOutlineLost(two_first));
+    try std.testing.expect(try m.panelOutlineLost(two_first + 1));
+    try std.testing.expectApproxEqAbs(@as(f64, 4), m.panels.items[two_first + 1].wMm(), 1e-9);
+    try m.reattachPanel(two_first + 1);
+    try std.testing.expect(!try m.panelOutlineLost(two_first + 1));
+    try std.testing.expectApproxEqAbs(@as(f64, 198), m.posOf(m.panels.items[two_first + 1]).x, 1e-9);
     // While a panel is made from it, a sketch stays.
     try std.testing.expectError(error.SketchInUse, m.removeSketch(si));
     // Released, the panel is a view of its sketch again, its track loose.
     _ = try m.releasePanel(pi);
-    try std.testing.expectEqual(@as(usize, 2), m.spaces.items[0].sketch_views.items.len);
-    try std.testing.expectEqual(m.sketches.items[si].id, refId(m.spaces.items[0].sketch_views.items[1].sketch));
+    try std.testing.expectEqual(@as(usize, 1), m.spaces.items[0].sketch_views.items.len);
+    try std.testing.expectEqual(m.sketches.items[si].id, refId(m.spaces.items[0].sketch_views.items[0].sketch));
     try m.removeSketch(si);
 }
 
