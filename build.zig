@@ -583,7 +583,7 @@ pub fn build(b: *std.Build) void {
     // and US spellings with no other English (where there is a Python).
     const checks = b.step("checks", "Check the GUI's sources: menus, widget ids, colours, words and text styles, translations");
     if (b.findProgram(.{ .names = &.{ "python3", "python" } })) |python| {
-        for ([_][]const u8{ "check-menu-actions", "check-widget-ids", "check-sketch-colours", "check-words", "i18n-check" }) |name| {
+        for ([_][]const u8{ "check-menu-actions", "check-widget-ids", "check-sketch-colours", "check-words", "check-libraries", "i18n-check" }) |name| {
             const run = b.addSystemCommand(&.{ python, b.fmt("scripts/{s}.py", .{name}) });
             run.setCwd(b.path("."));
             run.has_side_effects = true;
@@ -635,6 +635,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .link_libc = true,
+        .imports = &.{.{ .name = "graven_platform", .module = platform }},
     }) })).step);
     // The action registry: names, modes, keymaps, checked when built.
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{

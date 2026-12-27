@@ -276,6 +276,27 @@ pub fn meshSolid(a: Allocator, s: *const Solid, deflection: f64, colour: layout.
     return .{ .pos = m.pos, .tris = m.tris, .colour = cols, .edges = m.edges };
 }
 
+/// A plane in space: its origin, its x and its normal.
+pub const Plane = occt.Plane;
+
+/// Where `plane` cuts solid `s`, exactly: each outline and hole as points
+/// within `tolerance` mm of it, in the plane's own x and y, in `a`. Not
+/// closed (the last point is not the first again); none where it misses.
+pub fn section(a: Allocator, s: *const Solid, plane: Plane, tolerance: f64) Error![]const []const layout.geom.Point {
+    const faces = occt.section(a, s, plane) catch |e| return occtErr(e);
+    var out: std.ArrayList([]const layout.geom.Point) = .empty;
+    for (faces) |f| for (0..1 + f.holes.len) |k| {
+        const pts = layout.geom.grow.flatten(a, if (k == 0) f.outer else f.holes[k - 1], tolerance) catch continue;
+        if (pts.len > 1) try out.append(a, pts);
+    };
+    return out.items;
+}
+
+/// Profiles projected onto solids until they meet a shell, and what each
+/// mode then does.
+pub const ProjectMode = occt.ProjectMode;
+pub const project = occt.project;
+
 /// Solid `s` written to a STEP file at `path`, named `name`, in `rgb` (0..1).
 pub fn writeSolidStep(a: Allocator, io: std.Io, s: *const Solid, name: []const u8, rgb: [3]f64, path: []const u8) Error!void {
     var doc: solid.doc.Doc = undefined;

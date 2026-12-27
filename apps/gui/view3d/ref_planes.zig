@@ -35,7 +35,6 @@ const geom = layout.geom;
 const occt3d = @import("graven_occt3d");
 const mesh_jobs = @import("mesh_jobs.zig");
 const gen_objects = @import("../gen_objects.zig");
-const wasm_widgets = @import("../wasm_widgets.zig");
 const platform = @import("graven_platform");
 const sketch_session = @import("../sketch/session.zig");
 
@@ -403,22 +402,17 @@ fn trackSlots(id: ObjectId, rid: ObjectId) void {
 pub fn sectionCurves(a: std.mem.Allocator, id: ObjectId) []const []const geom.Point {
     const p = (doc.state.model.refPlanePtr(id) orelse return &.{}).*;
     const si = spaceOf(id) orelse return &.{};
-    const zparades_occt = wasm_widgets.geometry.zparades_occt;
     var out: std.ArrayList([]const geom.Point) = .empty;
     const n = p.normal();
     const one = struct {
         fn f(al: std.mem.Allocator, list: *std.ArrayList([]const geom.Point), s: *occt3d.Solid, off: [3]f64, pl: RefPlane, nn: [3]f64) void {
-            const plane: zparades_occt.Plane = .{ .o = .{ pl.origin[0] - off[0], pl.origin[1] - off[1], pl.origin[2] - off[2] }, .x = pl.x, .n = nn };
-            const fs = zparades_occt.section(al, s, plane) catch return;
-            for (fs) |fc| for (0..1 + fc.holes.len) |wi| {
-                const w = if (wi == 0) fc.outer else fc.holes[wi - 1];
-                const pts = geom.grow.flatten(al, w, 0.005) catch continue;
-                if (pts.len < 2) continue;
+            const plane: occt3d.Plane = .{ .o = .{ pl.origin[0] - off[0], pl.origin[1] - off[1], pl.origin[2] - off[2] }, .x = pl.x, .n = nn };
+            for (occt3d.section(al, s, plane, 0.005) catch return) |pts| {
                 const closed = al.alloc(geom.Point, pts.len + 1) catch continue;
                 @memcpy(closed[0..pts.len], pts);
                 closed[pts.len] = pts[0];
                 list.append(al, closed) catch {};
-            };
+            }
         }
     }.f;
     if (mesh_jobs.sourceMesh(.{ .space = app.spaceId(si) }, mesh_jobs.depth_tolerance)) |sl| if (sl.failed == null) {

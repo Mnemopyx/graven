@@ -1,12 +1,12 @@
 //! The user's language and measurement system, as the system reports them.
 //!
-//! Zig's standard library has no locale support, so this reads the
-//! platform directly:
+//! Zig's standard library has no locale support, so the system is asked
+//! directly:
 //!
 //! * Languages: the caller passes the preferred list (SDL's
 //!   `SDL_GetPreferredLocales`, which reads LANGUAGE, LC_ALL, LC_MESSAGES
 //!   and LANG on Linux, the preferred languages on macOS and Windows).
-//! * Measurement: on Windows, the user's locale setting
+//! * Measurement (`platform.measures`): on Windows, the user's locale setting
 //!   (`GetLocaleInfoEx`, LOCALE_IMEASURE); on Linux and other Unix, the
 //!   country of LC_ALL, else LC_MEASUREMENT, else LANG (as glibc decides
 //!   it); on macOS, not read yet. Where none answers, the country of the
@@ -16,7 +16,7 @@
 //! Window-free, so it is tested on its own and checked for every target.
 
 const std = @import("std");
-const builtin = @import("builtin");
+const platform = @import("graven_platform");
 
 pub const Measurement = enum { metric, imperial };
 
@@ -64,33 +64,12 @@ pub fn parseTag(t: []const u8) ?Locale {
 
 /// What the system says the measurement system is, where it says.
 pub fn systemMeasurement() ?Measurement {
-    switch (builtin.os.tag) {
-        .windows => {
-            const LOCALE_IMEASURE: u32 = 0x0D;
-            const LOCALE_RETURN_NUMBER: u32 = 0x20000000;
-            var value: u32 = 0;
-            // With LOCALE_RETURN_NUMBER the answer is a number written into
-            // the buffer: 0 metric, 1 US.
-            const n = GetLocaleInfoEx(null, LOCALE_IMEASURE | LOCALE_RETURN_NUMBER, @ptrCast(&value), @sizeOf(u32) / 2);
-            if (n == 0) return null;
-            return if (value == 1) .imperial else .metric;
-        },
-        .macos, .ios => return null,
-        else => {
-            // LC_ALL wins over LC_MEASUREMENT, which wins over LANG.
-            for ([_][*:0]const u8{ "LC_ALL", "LC_MEASUREMENT", "LANG" }) |name| {
-                const v = std.c.getenv(name) orelse continue;
-                const s = std.mem.span(v);
-                if (s.len == 0) continue;
-                const l = parsePosix(s) orelse return null;
-                return measurementOfCountry(l.country orelse return null);
-            }
-            return null;
-        },
-    }
+    return switch (platform.measures() orelse return null) {
+        .metric => .metric,
+        .us => .imperial,
+        .locale => |name| measurementOfCountry((parsePosix(name) orelse return null).country orelse return null),
+    };
 }
-
-extern "kernel32" fn GetLocaleInfoEx(name: ?[*:0]const u16, lc_type: u32, data: ?[*]u16, len: c_int) callconv(.winapi) c_int;
 
 /// The measurement system to use: the config's, else the system's, else
 /// the first preferred language's country's, else metric.

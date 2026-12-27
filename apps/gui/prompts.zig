@@ -328,24 +328,12 @@ pub fn isOpen() bool {
 /// on the path. Never under the GUI's tests.
 pub fn systemDialog() bool {
     if (comptime builtin.is_test or !dvui.useTinyFileDialogs) return false;
-    if (comptime builtin.os.tag != .linux) return true;
+    if (comptime platform.has_file_dialogs) return true;
     const cached = struct {
         var known: ?bool = null;
     };
     if (cached.known) |k| return k;
-    const path = platform.env("PATH") orelse "";
-    var found = false;
-    var it = std.mem.splitScalar(u8, path, ':');
-    outer: while (it.next()) |dir| {
-        if (dir.len == 0) continue;
-        for ([_][]const u8{ "zenity", "kdialog", "qarma", "matedialog", "yad" }) |prog| {
-            var buf: [std.fs.max_path_bytes]u8 = undefined;
-            const full = std.fmt.bufPrint(&buf, "{s}/{s}", .{ dir, prog }) catch continue;
-            std.Io.Dir.cwd().access(dvui.io, full, .{}) catch continue;
-            found = true;
-            break :outer;
-        }
-    }
+    const found = platform.installed(dvui.io, &.{ "zenity", "kdialog", "qarma", "matedialog", "yad" });
     cached.known = found;
     return found;
 }

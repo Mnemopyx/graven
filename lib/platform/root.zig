@@ -68,6 +68,57 @@ pub fn env(var_name: [*:0]const u8) ?[]const u8 {
     return if (s.len == 0) null else s;
 }
 
+/// Whether the system has file dialogs of its own; elsewhere they are a
+/// program's, if one is installed (`installed`).
+pub const has_file_dialogs = os != .linux;
+
+/// Whether any of `programs` is on the path.
+pub fn installed(io: std.Io, programs: []const []const u8) bool {
+    var it = std.mem.splitScalar(u8, env("PATH") orelse return false, if (is_windows) ';' else ':');
+    while (it.next()) |dir| {
+        if (dir.len == 0) continue;
+        for (programs) |prog| {
+            var buf: [std.fs.max_path_bytes]u8 = undefined;
+            const full = std.fmt.bufPrint(&buf, "{s}{c}{s}{s}", .{ dir, path_sep, prog, exe_suffix }) catch continue;
+            std.Io.Dir.cwd().access(io, full, .{}) catch continue;
+            return true;
+        }
+    }
+    return false;
+}
+
+/// What the system says of how the user measures.
+pub const Measures = union(enum) {
+    metric,
+    us,
+    /// The POSIX name of the locale that decides it ("en_US.UTF-8").
+    locale: []const u8,
+};
+
+/// Null where it does not say (macOS: not read yet).
+pub fn measures() ?Measures {
+    switch (os) {
+        .windows => {
+            const LOCALE_IMEASURE: u32 = 0x0D;
+            const LOCALE_RETURN_NUMBER: u32 = 0x20000000;
+            var value: u32 = 0;
+            // With LOCALE_RETURN_NUMBER the answer is a number written into
+            // the buffer: 0 metric, 1 US.
+            const n = GetLocaleInfoEx(null, LOCALE_IMEASURE | LOCALE_RETURN_NUMBER, @ptrCast(&value), @sizeOf(u32) / 2);
+            if (n == 0) return null;
+            return if (value == 1) .us else .metric;
+        },
+        .macos, .ios => return null,
+        else => {
+            // LC_ALL wins over LC_MEASUREMENT, which wins over LANG.
+            for ([_][*:0]const u8{ "LC_ALL", "LC_MEASUREMENT", "LANG" }) |n| if (env(n)) |v| return .{ .locale = v };
+            return null;
+        },
+    }
+}
+
+extern "kernel32" fn GetLocaleInfoEx(name: ?[*:0]const u16, lc_type: u32, data: ?[*]u16, len: c_int) callconv(.winapi) c_int;
+
 /// The user's home folder ($HOME; %USERPROFILE% on Windows).
 pub fn home() ?[]const u8 {
     return if (is_windows) env("USERPROFILE") orelse env("HOME") else env("HOME");
@@ -554,6 +605,12 @@ test "Graven's folders end in its own name" {
     const f = try appFile(a, .cache, "motd");
     defer a.free(f);
     try testing.expect(std.mem.endsWith(u8, f, "motd"));
+}
+
+test "a program on the path" {
+    if (is_windows) return;
+    try std.testing.expect(installed(std.testing.io, &.{ "no-such-program", "sh" }));
+    try std.testing.expect(!installed(std.testing.io, &.{"no-such-program"}));
 }
 
 test "a path from home" {
