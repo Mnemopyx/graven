@@ -14792,11 +14792,14 @@ pub const Model = struct {
         m.revision += 1;
     }
 
+    /// No article runs to more.
+    pub const max_article_pages = 999;
+
     /// How many pages article `id` takes (the app's count, as its text
     /// lays out), at least one.
     pub fn setArticlePages(m: *Model, id: ObjectId, pages: u32) Error!void {
         const k = m.articleIndex(id) orelse return error.NoSuchObject;
-        m.articles.items[k].pages = @max(1, @min(pages, 999));
+        m.articles.items[k].pages = @max(1, @min(pages, max_article_pages));
         m.revision += 1;
     }
 

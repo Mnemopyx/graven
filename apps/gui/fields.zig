@@ -276,6 +276,7 @@ fn offer(te: *dvui.TextEntryWidget, value: []const u8, read: kit.Read) ?[]const 
     if (script) |sc| if (std.mem.eql(u8, sc.id, current_id)) {
         script = null;
         redraw.ask();
+        redraw.acted();
         var e: Edit = .begin(id, value);
         defer e.end();
         te.textSet(sc.text, false);
@@ -489,6 +490,7 @@ pub fn unitNumberField(src: std.builtin.SourceLocation, value: f64, min: f64, ma
     // A script's pick, as if from the pop-up.
     if (mid) |id| if (script_unit) |sc| if (std.mem.eql(u8, sc.id, id)) {
         script_unit = null;
+        redraw.acted();
         if (plain_length and units.dimensionOf(sc.unit) == .length) {
             if (set_part_length) |set| set(sc.unit);
             shown_unit = sc.unit;
@@ -643,6 +645,7 @@ pub fn measureField(src: std.builtin.SourceLocation, comptime M: type, value: M,
         var picked: ?gunits.Unit = null;
         if (script_unit) |sc| if (std.mem.eql(u8, sc.id, id)) {
             script_unit = null;
+            redraw.acted();
             picked = gunits.bySymbol(sc.unit.symbol()) catch null;
         };
         var tag_buf: [200]u8 = undefined;
@@ -762,6 +765,7 @@ pub fn quantityField(src: std.builtin.SourceLocation, q: ?units.Quantity, defaul
     var picked: ?units.Unit = null;
     if (mid) |id| if (script_unit) |sc| if (std.mem.eql(u8, sc.id, id)) {
         script_unit = null;
+        redraw.acted();
         picked = sc.unit;
     };
     var buf: [64]u8 = undefined;

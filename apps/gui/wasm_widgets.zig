@@ -1032,9 +1032,9 @@ fn generatedPanel(index: usize, x: *Ext, made: *const fn (*Solid) void, driver: 
 }
 
 /// Operation `op`'s parameters as rows of widgets (`schema_form.rows`);
-/// whether one changed this frame. A pick with nothing to choose offers
+/// the one changed this frame, if any. A pick with nothing to choose offers
 /// what the extension's required extensions can add.
-pub fn paramRows(index: usize, op: *Operation) bool {
+pub fn paramRows(index: usize, op: *Operation) ?schema_form.Change {
     const Offer = struct {
         fn f(ctx: *anyopaque) void {
             const k: *const usize = @ptrCast(@alignCast(ctx));
@@ -1042,8 +1042,7 @@ pub fn paramRows(index: usize, op: *Operation) bool {
         }
     };
     var k = index;
-    const ch = schema_form.rows(op, .{ .ctx = &k, .offer = Offer.f });
-    return if (ch) |c_| c_.committed else false;
+    return schema_form.rows(op, .{ .ctx = &k, .offer = Offer.f });
 }
 
 /// Extension `index`'s operation `oi`, started (null: none such).

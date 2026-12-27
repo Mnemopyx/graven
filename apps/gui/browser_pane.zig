@@ -240,7 +240,6 @@ fn partTree() void {
     const name = if (doc.state.file_name_set) doc.state.file_name else "Untitled";
     if (!treeNode(.file, name, 0, true, !doc.state.file_name_set)) return;
     const m = &doc.state.model;
-    m.syncSpaceList() catch {};
     if (group_by_type) groupedSpaces() else {
         // An old part's worksheet: no spaces, its panels on the sheet.
         if (m.spaces.items.len == 0 and m.panels.items.len > 0) worksheetTree(1);

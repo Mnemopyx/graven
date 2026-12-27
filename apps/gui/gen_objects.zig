@@ -45,6 +45,10 @@ pub fn boxOf(id: ObjectId) ?geom.Box {
 /// What Properties last loaded into the extension's parameters: the
 /// object and its arguments (hashed), so an undo shows again.
 var gen_props_loaded: u64 = 0;
+/// A parameter was changed here and is not in the object yet (a slider
+/// still held). Only then is it: arguments an older extension wrote read
+/// back otherwise than they are written now, which is no change of anyone's.
+var gen_props_changed = false;
 
 /// A generated object's properties: its parameters, from its operation's
 /// declared schema; a change remakes it (once the pointer lets go of a
@@ -74,6 +78,7 @@ pub fn generatedProperties(id: ObjectId) void {
     if (gen_props_loaded != h) {
         wasm_widgets.loadArgs(index, oi, g.args);
         gen_props_loaded = h;
+        gen_props_changed = false;
     }
     dvui.labelNoFmt(@src(), doc.state.model.nameOf(g), .{}, .{ .font = dvui.Font.theme(.heading) });
     {
@@ -81,14 +86,15 @@ pub fn generatedProperties(id: ObjectId) void {
         tl.addText(op.description, .{ .color_text = .{ .color = muted } });
         tl.deinit();
     }
-    _ = wasm_widgets.paramRows(index, op);
+    if (wasm_widgets.paramRows(index, op) != null) gen_props_changed = true;
     var buf: [2048]u8 = undefined;
-    if (wasm_widgets.currentArgs(&buf, index, oi)) |args| {
-        if (!std.mem.eql(u8, args, g.args) and dvui.captureMouseGet(null) == null) {
+    if (gen_props_changed and dvui.captureMouseGet(null) == null) if (wasm_widgets.currentArgs(&buf, index, oi)) |args| {
+        gen_props_changed = false;
+        if (!std.mem.eql(u8, args, g.args)) {
             _ = app.act(.setGeneratedArgs, .{ id, args }) catch app.tell("It could not be changed. ");
             if (doc.state.model.generatedPtr(id)) |ng| gen_props_loaded = std.hash.Wyhash.hash(@truncate(@backingInt(id) ^ (@backingInt(id) >> 64)), ng.args);
         }
-    }
+    };
     const gnow = doc.state.model.generatedPtr(id) orelse return;
     const gc = genCache(gnow.*);
     var lb: [160]u8 = undefined;

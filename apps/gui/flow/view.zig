@@ -85,50 +85,6 @@ pub fn galleyShown() bool {
 /// The flow workspace's margin round its content, natural pixels.
 const galley_margin: f32 = 28;
 
-/// A flow's workspace as a page of content (the owner, 2026-12-05): the
-/// galley's lines as wide as the view less a slight margin, its left
-/// edge at the margin, scrolled up and down only, never past its top or
-/// its last line. The galley's width is editor state: set straight on
-/// the model, outside the history.
-fn fitGalley(area: dvui.Rect.Physical) void {
-    const m = &doc.state.model;
-    const sp = m.spaces.items[doc.shown_space];
-    if (sp.regions.items.len == 0) return;
-    const ns = dvui.windowNaturalScale();
-    // At actual size: its text the editor's points on the screen.
-    if (doc.state.view.fit != null or !(doc.state.view.ppm > 0)) doc.state.view.cy = std.math.floatMax(f64);
-    doc.state.view.fit = null;
-    doc.state.view.ppm = display.pxPerMm(ns);
-    const ppm = doc.state.view.ppm;
-    // What the panes leave clear of the view.
-    const clear = if (doc.canvas_free) |cf| cf.free else area;
-    const margin: f64 = galley_margin * ns / ppm;
-    const avail: f64 = @max(10, clear.w / ppm - 2 * margin);
-    const r = sp.regions.items[0];
-    // Its line pitch: the editor style's, should its size have changed.
-    if (r.style) |st| if (canvas_arrays.styleLinePitch(st)) |p| if (@abs(r.pitch - p) > 1e-9) {
-        r.h = r.h * r.pitch / p;
-        r.pitch = p;
-        m.revision += 1;
-    };
-    const w = avail / r.pitch;
-    if (@abs(r.w - w) > 1e-6) {
-        r.w = w;
-        m.revision += 1;
-    }
-    // Its content's depth: down to its last placed line.
-    var bottom: f64 = -r.pitch;
-    if (app.placedOf(.{ .space = doc.shown_space })) |pl| for (pl.tracks) |t| {
-        bottom = @min(bottom, t.box.y0);
-    };
-    const half: f64 = area.h / 2 / ppm;
-    const top_cy = margin - half;
-    const low_cy = bottom - margin + half;
-    // The galley's left edge at the clear part's, past the margin.
-    doc.state.view.cx = -margin - (clear.x - area.x) / ppm + area.w / 2 / ppm;
-    doc.state.view.cy = if (low_cy > top_cy) top_cy else std.math.clamp(doc.state.view.cy, low_cy, top_cy);
-}
-
 /// The galley's text, as DVUI lays it out: where each flow item starts in
 /// it (its gap's space before), for the flow cursor both ways.
 var galley_text: std.ArrayList(u8) = .empty;

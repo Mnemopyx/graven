@@ -2167,58 +2167,10 @@ fn forgetLayout() void {
     doc.doc_generation += 1;
 }
 
-/// Articles' page counts (plan 10) kept up with their text: a page more
-/// while the last page's body overflows, one fewer while it holds none
-/// of the text; each change joined to the edit that caused it, one a
-/// layout, so the count settles over a few frames.
-fn syncArticlePages() void {
-    const m = &doc.state.model;
-    const ar = std.heap.page_allocator;
-    for (m.articles.items) |a| {
-        const pages = m.articlePages(ar, a.id) catch continue;
-        defer ar.free(pages);
-        if (pages.len == 0) continue;
-        const last = pages[pages.len - 1] orelse continue;
-        const pl = placedOf(.{ .space = last }) orelse continue;
-        const regions = m.spaces.items[last].regions.items;
-        var over = false;
-        for (pl.issues) |is| if ((is.kind == .row_overflow or is.kind == .past_soft_area) and is.region != null and is.region.? < regions.len and regions[is.region.?].body) {
-            over = true;
-        };
-        var used = false;
-        for (pl.tracks) |t| if (t.parent.eql(.{ .space = last }) and t.member < regions.len and regions[t.member].body) {
-            // A segment the flow reached: past the first, or with text.
-            if (t.local > 0) used = true;
-        };
-        for (pl.labels) |l| if (l.run) |r| {
-            if (l.tile == null and r.parent.eql(.{ .space = last }) and r.region < regions.len and regions[r.region].body) used = true;
-        };
-        if (!used) for (pl.labels) |l| {
-            // Text placed inside a body track's area.
-            for (regions) |rg| if (rg.body) {
-                const top = doc.state.model.posOf(rg).y;
-                const bottom = doc.state.model.posOf(rg).y - rg.hU() * rg.pitchMm();
-                if (l.box.y1 <= top + 0.01 and l.box.y0 >= bottom - 0.01 and l.box.x0 >= doc.state.model.posOf(rg).x - 0.01 and l.box.x1 <= doc.state.model.posOf(rg).x + rg.wU() * rg.pitchMm() + 0.01) used = true;
-            };
-        };
-        if (over) {
-            _ = doc.hist.join(m, .setArticlePages, .{ a.id, a.pages + 1 }) catch {};
-            return;
-        }
-        if (!used and a.pages > 1) {
-            _ = doc.hist.join(m, .setArticlePages, .{ a.id, a.pages - 1 }) catch {};
-            return;
-        }
-    }
-}
-
 /// Loads the chosen font if it changed, and keeps the canvas laid out as
 /// the model or the font changes (`laying`).
 fn update() !void {
     followContext();
-    // Articles' page counts from the last layout, while it is current
-    // (a change re-solves below).
-    if (!canvas_run.trying() and laying.current()) syncArticlePages();
     if (doc.state.font_loaded != doc.state.font_choice and doc.state.fonts.len > 0) {
         const f = doc.state.fonts[doc.state.font_choice];
         const bytes = try std.Io.Dir.cwd().readFileAlloc(dvui.io, f.path, doc.state.gpa, .limited(64 << 20));
@@ -2253,6 +2205,11 @@ pub fn forgetFlat() void {
 /// The document as it is has been laid out.
 pub fn laidOut() void {
     checkNotices();
+    // An article's page more or fewer, as its text needs, part of the edit
+    // that caused it: one a layout, the next layout saying whether that is
+    // enough. (Not while something is tried: what is laid out is the trial.)
+    if (!canvas_run.trying()) if (layout.articles.wanted(&doc.state.model, doc.state.solved)) |w|
+        doc.hist.join(&doc.state.model, .setArticlePages, .{ w.article, w.pages }) catch {};
     // A selected row the flow no longer reaches gives way to its track.
     switch (doc.state.context) {
         .row => |r| if (flow_view.placedTrack(r.parent, r.region, r.row) == null and doc.state.model.hasParent(r.parent) and r.region < doc.state.model.regionsIn(r.parent).len) {
@@ -2590,6 +2547,7 @@ fn frame() !dvui.App.Result {
     accepted.beginFrame();
     if (leave_field) {
         leave_field = false;
+        redraw.acted();
         // Fields are in the panes' own subwindows too (pinned over the
         // canvas): none keeps the keyboard, the main window takes it.
         for (all_panes) |p| if (p.sub_id) |id| dvui.focusWidget(null, id, null);
@@ -3271,6 +3229,9 @@ fn frame() !dvui.App.Result {
     off_thread.tick();
     files.take();
     saver.take();
+    // From here on the frame draws: only what a person does changes the
+    // document (`redraw`).
+    redraw.drawing(shownNow());
     // The fonts window, a window of its own, while open.
     fontwin.window(fontHost(), doc.state.gpa);
     // The Browser inspects (a developer tool) only in developer mode.
@@ -6350,6 +6311,7 @@ fn overlays() !void {
     if (new_flow_prompt) newFlowPrompt();
     if (ext_open_pending and doc.part_open and !doc.state.model.isEmptyPart()) {
         ext_open_pending = false;
+        redraw.acted();
         showExtension(wasm_widgets.chosen);
         // GRAVEN_PROJECT=1: a sketch projected into the placed object.
         if (platform.env("GRAVEN_PROJECT")) |v| if (v.len > 0 and !std.mem.eql(u8, v, "0")) samples.projectionSample(v);
@@ -9892,6 +9854,7 @@ fn dispatchButtons() void {
             if (!std.mem.eql(u8, b.id, want)) continue;
             pushButtonEvent(b.id, b.arg);
             scripted_press = null;
+            redraw.acted();
             break :found;
         };
     }
@@ -10085,6 +10048,7 @@ pub fn pressedByScript(tag: ?[]const u8) bool {
     const t = tag orelse return false;
     if (!std.mem.eql(u8, want, t)) return false;
     scripted_press = null;
+    redraw.acted();
     redraw.ask();
     return true;
 }
@@ -10293,6 +10257,7 @@ pub fn tdropdown(src: std.builtin.SourceLocation, entries: []const []const u8, c
     if (test_choice) |want| if (choice == .choice and std.mem.eql(u8, want.tag, last_row_tag)) {
         for (entries, 0..) |e, i| if (std.mem.eql(u8, e, want.label)) {
             test_choice = null;
+            redraw.acted();
             if (choice.choice.* == i) return false;
             choice.choice.* = i;
             return true;
