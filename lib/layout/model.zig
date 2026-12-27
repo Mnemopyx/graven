@@ -13679,15 +13679,36 @@ pub const Model = struct {
         it.sketch.stop = null;
         if (made) |x| it.sketch.last = x.sketch.last;
         it.version +%= 1;
-        // The strokes and fills of what was cut, and the strokes of what was
-        // copied, on what came of it.
-        try m.followCuts(index, cuts.items);
-        for (it.sketch.symmetries.items) |y| if (!y.removed) for (y.images.items) |im| if (im.g >= before) try m.inkAlso(index, im.of, im.g);
-        for (it.sketch.offsets.items) |y| if (!y.removed) for (y.members.items) |x| if (x.g >= before) try m.inkAlso(index, x.of, x.g);
+        try m.inksFollow(index, cuts.items, before);
         m.syncSketchFigures(it.id) catch {};
         for (m.panels.items, 0..) |pn, pi| if (refId(pn.sketch) == it.id) m.syncSketchPanel(pi) catch {};
         m.revision += 1;
         return out;
+    }
+
+    /// The strokes and fills of what was cut, and the strokes of what was
+    /// copied, on what came of it: geometry from `before` on is new.
+    fn inksFollow(m: *Model, index: usize, cuts: []const SketchCut, before: usize) Error!void {
+        const it = m.sketches.items[index];
+        try m.followCuts(index, cuts);
+        for (it.sketch.symmetries.items) |y| if (!y.removed) for (y.images.items) |im| if (im.g >= before) try m.inkAlso(index, im.of, im.g);
+        for (it.sketch.offsets.items) |y| if (!y.removed) for (y.members.items) |x| if (x.g >= before) try m.inkAlso(index, x.of, x.g);
+    }
+
+    /// In a copy of the document that is only looked at: sketch `index` as
+    /// a tool's trial has it (`made`; null: its draft as it stands), and
+    /// its uses with it, as if accepted.
+    pub fn trySketch(m: *Model, index: usize, made: ?SketchMade) Error!void {
+        const it = try m.sketchAt(index);
+        if (made) |x| {
+            const before = it.sketch.geometry.items.len;
+            const next = try x.sketch.clone(m.a());
+            if (it.accepted == null) it.accepted = it.sketch;
+            it.sketch = next;
+            it.sketch.stop = null;
+            try m.inksFollow(index, x.cuts, before);
+        }
+        try m.acceptSketch(index);
     }
 
     fn editSketchOnly(m: *Model, index: usize, edit: SketchEdit) Error!u32 {

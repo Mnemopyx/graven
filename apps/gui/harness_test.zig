@@ -4352,6 +4352,105 @@ test "saving: a save that begins part way through a drag writes the document wit
     try std.testing.expect(api.history().isDirty());
 }
 
+test "following: a canvas and a 3D view show what a sketch's panel becomes as it is drawn, however closely they follow; escape, undo and what is saved have none of it" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    const gpa = std.testing.allocator;
+    const dir = scratch ++ "/following";
+    std.Io.Dir.cwd().deleteTree(std.testing.io, dir) catch {};
+    const path = dir ++ "/part.gnf";
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    try saveAs(&r, path);
+    api.closeOtherTabs();
+    // A panel made from a sketch's triangle, which nothing holds.
+    const sk = try api.act(.newSketch, .{});
+    const corners = [3]layout.geom.Point{ .{ .x = -20, .y = -15 }, .{ .x = 20, .y = 0 }, .{ .x = -20, .y = 15 } };
+    var side: [3]u32 = undefined;
+    for (&side, 0..) |*g, i| g.* = try api.act(.editSketch, .{ sk, .{ .segment = .{ .a = corners[i], .b = corners[(i + 1) % 3] } } });
+    for (side, 0..) |g, i| _ = try api.act(.editSketch, .{ sk, .{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = g, .role = .end }, .{ .geom = side[(i + 1) % 3], .role = .start } } } } } });
+    _ = try api.act(.insertSketchPanel, .{ 0, sk, .{ .x = 0, .y = 0 } });
+    try r.frames(2);
+    // The canvas, in 3D beside it, and the sketch.
+    try r.run("view.depth-beside");
+    try r.frames(3);
+    try r.press("views.split-across");
+    try r.frames(2);
+    api.openSketch(sk);
+    try r.frames(3);
+    try std.testing.expectEqual(3, api.windowCount());
+    const W = struct {
+        fn of(m: ?*const layout.Model) f64 {
+            return (m orelse return 0).panels.items[0].wMm();
+        }
+    };
+    const real = W.of(api.model());
+    try std.testing.expectApproxEqAbs(40, real, 0.01);
+    defer api.follow("Live");
+    const cw = dvui.currentWindow();
+    const at = struct {
+        fn f(x: f64) dvui.Point.Physical {
+            return api.toScreen(.{ .x = x, .y = 0 }).?;
+        }
+    }.f;
+    for ([_]?[]const u8{ "Live", "At most every so often", "On commit", "Coalescing", null }) |how| {
+        api.follow(how);
+        const live = if (how) |h| std.mem.eql(u8, h, "Live") else false;
+        _ = try cw.addEventMouseMotion(.{ .pt = at(20) });
+        try r.frames(1);
+        _ = try cw.addEventMouseButton(.left, .press);
+        try r.frames(1);
+        for ([_]f64{ 21, 23, 24, 25 }) |x| {
+            _ = try cw.addEventMouseMotion(.{ .pt = at(x) });
+            try r.frames(1);
+        }
+        try r.frames(6);
+        // The document has nothing of it, nor has a file saved now.
+        try std.testing.expectApproxEqAbs(real, W.of(api.model()), 1e-9);
+        if (live) {
+            try std.testing.expect(W.of(api.followed()) > real + 3);
+            try std.testing.expect(api.saveNow(path));
+            try r.frames(3);
+            const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, gpa, .limited(1 << 26));
+            defer gpa.free(bytes);
+            var o = try layout.history.openFile(gpa, bytes);
+            defer o.model.deinit();
+            defer o.history.deinit();
+            try std.testing.expectApproxEqAbs(real, W.of(&o.model), 1e-6);
+        }
+        if (how == null or std.mem.eql(u8, how.?, "On commit")) try std.testing.expect(api.followed() == null);
+        // Escaped: as it was.
+        try r.key(.escape, .none);
+        _ = try cw.addEventMouseButton(.left, .release);
+        try r.frames(4);
+        try std.testing.expect(api.followed() == null);
+        // Done, and not accepted yet: followed, but for the last.
+        try r.drag(at(20), at(25));
+        var n: usize = 0;
+        while (how != null and api.followed() == null and n < 600) : (n += 1) try r.frames(1);
+        try std.testing.expectApproxEqAbs(real, W.of(api.model()), 1e-9);
+        if (how != null) {
+            try r.frames(6);
+            try std.testing.expect(W.of(api.followed()) > real + 3);
+        } else try std.testing.expect(api.followed() == null);
+        try r.run("edit.undo");
+        try r.frames(4);
+        try std.testing.expect(api.followed() == null);
+        try std.testing.expectApproxEqAbs(real, W.of(api.model()), 1e-9);
+    }
+    // Updated: the document has it, and the copy goes.
+    api.follow("Live");
+    try r.drag(at(20), at(25));
+    try r.frames(6);
+    try r.run("sketch.end.update");
+    try r.frames(4);
+    try std.testing.expect(api.followed() == null);
+    try std.testing.expect(W.of(api.model()) > real + 3);
+    const c = api.followCounts();
+    try std.testing.expect(c.updates > 0 and c.receiving.n > 0 and c.errors == 0);
+}
+
 test "files: what is being tried is let go before a file is asked for" {
     var r = try Run.start(@src());
     defer r.stop();

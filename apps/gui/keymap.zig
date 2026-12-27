@@ -186,6 +186,8 @@ pub const action_defs = [_]A{
     .{ .name = "tools.inspector" },
     // What each change signals, lit on the canvas (signals.zig).
     .{ .name = "tools.highlight-changes" },
+    // What the links between scopes count (links_window.zig).
+    .{ .name = "tools.links" },
     // Wasm widgets (prototype; developer mode only): a sample module's window.
     .{ .name = "tools.wasm-widgets" },
     // The Guide pane (plan 11): open or put away.

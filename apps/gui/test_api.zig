@@ -24,6 +24,7 @@ const canvas_dims = @import("canvas/dims.zig");
 const doc = @import("doc.zig");
 const laying = @import("laying.zig");
 const signals = @import("signals.zig");
+const following = @import("following.zig");
 const saver = @import("saver.zig");
 const sketch_run = @import("sketch/run.zig");
 const sketch_place = @import("sketch/place.zig");
@@ -47,7 +48,7 @@ pub const testing_api = struct {
     /// A tool's preview or result, or the canvas's layout, is still being
     /// worked out, a save is under way, or a file being read or written.
     pub fn toolBusy() bool {
-        return (doc.sketch_edit != null and sketch_run.busy()) or canvas_run.busy() or laying.behind() or saver.saves() or files.busy();
+        return (doc.sketch_edit != null and sketch_run.busy()) or canvas_run.busy() or laying.behind() or following.busy() or saver.saves() or files.busy();
     }
     /// Plans' files are being written.
     pub fn writingPlanFiles() bool {
@@ -59,6 +60,23 @@ pub const testing_api = struct {
     }
     pub fn lit(id: layout.model.ObjectId) bool {
         return signals.light(id) > 0;
+    }
+    /// The document as the views that follow a sketch show it, while they
+    /// do; and how closely they follow, by the filter's title (none: only
+    /// when the sketch is updated).
+    pub fn followed() ?*const Model {
+        return following.copy();
+    }
+    pub fn follow(title: ?[]const u8) void {
+        for (following.kinds, 0..) |k, i| if (title) |t| if (std.mem.eql(u8, k.title, t)) return following.choose(i);
+        following.choose(following.kinds.len);
+    }
+    pub fn followCounts() following.links.Counts {
+        return following.link.counted(following.now());
+    }
+    /// Sketch `i`'s own space opened in the active window.
+    pub fn openSketch(i: usize) void {
+        sketch_session.openHome(doc.state.model.homeOf(doc.state.model.sketches.items[i].id).?);
     }
     /// A canvas tool's trial is shown in the document's place.
     pub fn trying() bool {

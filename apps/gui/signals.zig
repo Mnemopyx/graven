@@ -35,7 +35,20 @@ var last_turn: u64 = 0;
 pub var shown = false;
 var env_read = false;
 /// When each object lit was last signalled (`dvui.frameTimeNS`).
-var lit: std.AutoHashMapUnmanaged(ObjectId, i128) = .empty;
+var lit: Lit = .empty;
+const Lit = std.AutoHashMapUnmanaged(ObjectId, i128);
+
+/// The same of the copy of the document that views following a sketch show
+/// (`following`), while it is not in the document's place.
+var other: struct { live: @TypeOf(live) = null, of: @TypeOf(of) = .{}, lit: Lit = .empty } = .{};
+
+/// That copy put in the document's place, or taken out of it.
+pub fn swap() void {
+    std.mem.swap(@TypeOf(live), &live, &other.live);
+    std.mem.swap(@TypeOf(of), &of, &other.of);
+    std.mem.swap(Lit, &lit, &other.lit);
+}
+
 const fade_ns = std.time.ns_per_s;
 
 /// Once a frame, after the layout is brought up to date and before anything
@@ -63,8 +76,8 @@ fn take() !void {
     }
     const r = live.?;
     const m = &doc.state.model;
-    const other = anew or of.revision != m.revision;
-    if (other) {
+    const another = anew or of.revision != m.revision;
+    if (another) {
         try r.sync(m);
         of.revision = m.revision;
     }
@@ -112,7 +125,9 @@ pub fn forget() void {
 
 pub fn toggle() void {
     shown = !shown;
-    if (!shown) lit.clearRetainingCapacity();
+    if (shown) return;
+    lit.clearRetainingCapacity();
+    other.lit.clearRetainingCapacity();
 }
 
 /// How brightly `id` is lit, 0 to 1.
@@ -134,12 +149,15 @@ pub fn count() usize {
 /// The frame drawn: what has faded put out, and another frame asked for
 /// while anything is left.
 pub fn endFrame() void {
-    if (lit.count() == 0) return;
-    var gone: std.ArrayList(ObjectId) = .empty;
-    const a = dvui.currentWindow().arena();
-    var it = lit.keyIterator();
-    while (it.next()) |id| if (light(id.*) == 0) gone.append(a, id.*) catch break;
-    for (gone.items) |id| _ = lit.remove(id);
+    if (lit.count() + other.lit.count() == 0) return;
+    for (0..2) |_| {
+        var gone: std.ArrayList(ObjectId) = .empty;
+        const a = dvui.currentWindow().arena();
+        var it = lit.keyIterator();
+        while (it.next()) |id| if (light(id.*) == 0) gone.append(a, id.*) catch break;
+        for (gone.items) |id| _ = lit.remove(id);
+        swap();
+    }
     const id = dvui.currentWindow().data().id.update("signals");
     if (dvui.timerDoneOrNone(id)) dvui.timer(id, 33_000);
 }

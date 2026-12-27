@@ -9,6 +9,7 @@ const browser_pane = @import("../browser_pane.zig");
 const layout = @import("graven_layout");
 const controls = @import("controls.zig");
 const sketch_run = @import("../sketch/run.zig");
+const following = @import("../following.zig");
 const recovery_log = @import("../recovery_log.zig");
 const canvas_navigate = @import("../canvas/navigate.zig");
 const accepted = @import("../fields.zig");
@@ -130,6 +131,7 @@ pub fn general() void {
         }
     }
     controls.note("What Escape does part way through a sketch tool: takes back the last click; or drops the clicks, the tool still chosen; or puts the tool away. With no clicks yet, each puts the tool away. A drag let go this way moves nothing.", 66);
+    followRows();
     controls.heading("Saving", 6);
     {
         const steps = [_]u32{ 2, 10, 30, 60, 300, 0 };
@@ -154,6 +156,46 @@ pub fn general() void {
     controls.heading("This computer", 9);
     @import("work_folder.zig").rows(10);
     controls.note("Saves are put together here before they are written where you save them, and the recovery log is kept here. It must be on this computer's own disk, not in memory or across a network, with room for your largest file. This computer's setting only (files.work_folder in its local settings).", 20);
+}
+
+/// How closely other views follow a sketch being drawn (Mnemopyx,
+/// 2026-12-26): a filter of `following.kinds`, with its times.
+fn followRows() void {
+    {
+        var names: [following.kinds.len + 1][]const u8 = undefined;
+        for (following.kinds, names[0..following.kinds.len]) |k, *n| n.* = i18n.text(k.title);
+        names[following.kinds.len] = i18n.text("Only when it is updated");
+        var row = dvui.box(@src(), .{ .dir = controls.rowDir() }, .{ .expand = .horizontal, .id_extra = 70, .margin = .{ .y = 3 } });
+        defer row.deinit();
+        controls.rowName(app.asElement("settings.follow-sketch"));
+        var k = following.choice();
+        if (app.tdropdown(@src(), &names, .{ .choice = &k }, .{}, .{ .min_size_content = .{ .w = 220 }, .id_extra = 71 })) {
+            following.choose(k);
+            following.save();
+        }
+    }
+    var buf: [4]following.Setting = undefined;
+    const steps = [_]i64{ 10, 25, 50, 100, 250, 500, 1000 };
+    for (following.settings(&buf), 0..) |s, i| {
+        var names: [steps.len][]const u8 = undefined;
+        const a = dvui.currentWindow().arena();
+        // (A time that is not one of these, from the file, stands at the
+        // next.)
+        var k: usize = steps.len - 1;
+        for (steps, &names, 0..) |ms, *n, j| {
+            n.* = std.fmt.allocPrint(a, "{d} ms", .{ms}) catch "";
+            if (steps[steps.len - 1 - j] * std.time.ns_per_ms >= s.value.*) k = steps.len - 1 - j;
+        }
+        var row = dvui.box(@src(), .{ .dir = controls.rowDir() }, .{ .expand = .horizontal, .id_extra = 72 + i, .margin = .{ .y = 3 } });
+        defer row.deinit();
+        const name = if (std.mem.eql(u8, s.name, "interval")) "Interval" else if (std.mem.eql(u8, s.name, "quiet")) "Quiet for" else if (std.mem.eql(u8, s.name, "longest")) "Longest wait" else s.name;
+        controls.rowName(name);
+        if (app.tdropdown(@src(), &names, .{ .choice = &k }, .{}, .{ .min_size_content = .{ .w = 220 }, .id_extra = 80 + i })) {
+            s.value.* = steps[k] * std.time.ns_per_ms;
+            following.save();
+        }
+    }
+    controls.note("Canvases and 3D views on screen beside a sketch show what is made from it as you draw. Live: each change as it comes. At most every so often: the newest, no more often than the interval. On commit: each step once it is finished, not while it is dragged. Coalescing: steps close together, once you pause. Whatever is chosen, what is made from the sketch changes in the document only when you update it.", 90);
 }
 
 // Appearance ------------------------------------------------------------------

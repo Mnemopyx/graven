@@ -9,6 +9,7 @@ const layout = @import("graven_layout");
 const tools = @import("graven_tools");
 const app = @import("../main.zig");
 const doc = @import("../doc.zig");
+const following = @import("../following.zig");
 const off_thread = @import("../off_thread.zig");
 const sketch_tools = @import("tools.zig");
 const sketch_session = @import("session.zig");
@@ -537,9 +538,16 @@ pub fn trial() ?*const tools.Made {
     return if (m.refused == null and !m.tool.only_chooses) m else null;
 }
 
+/// Which of a session's previews `trial` is; 0: none.
+pub fn trialTurn() u64 {
+    return if (trial() != null) made.?.shown_turn else 0;
+}
+
 /// Once a frame, before the sketch is drawn: the pointer followed, and
 /// what is done given to the document.
 pub fn tick() void {
+    // (The views that follow the sketch hear of it.)
+    defer following.tick();
     const it = sketch_session.skItem() orelse return;
     const s = sync();
     const more = ctrlHeld();

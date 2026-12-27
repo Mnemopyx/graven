@@ -2174,3 +2174,22 @@ pub fn addUnhandledObjects() void {
     _ = m.addLayer(ci, "Annotations") catch return;
     doc.hist.reset(m) catch {};
 }
+
+/// GRAVEN_SAMPLE=following: a panel made from a sketch's rectangle, on the
+/// canvas, in 3D beside it, and the sketch open beside both: drag a corner
+/// and the others follow (`following`).
+pub fn loadFollowingSample() void {
+    const sk = app.act(.newSketch, .{}) catch return;
+    const corners = [_]geom.Point{ .{ .x = -25, .y = -20 }, .{ .x = 25, .y = -20 }, .{ .x = 25, .y = 20 }, .{ .x = -25, .y = 20 } };
+    var side: [corners.len]u32 = undefined;
+    for (&side, 0..) |*g, i| g.* = app.act(.editSketch, .{ sk, layout.model.SketchEdit{ .segment = .{ .a = corners[i], .b = corners[(i + 1) % side.len] } } }) catch return;
+    for (side, 0..) |g, i| _ = app.act(.editSketch, .{ sk, layout.model.SketchEdit{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = g, .role = .end }, .{ .geom = side[(i + 1) % side.len], .role = .start } } } } } }) catch return;
+    _ = app.act(.editSketch, .{ sk, layout.model.SketchEdit{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 8 } } }) catch return;
+    for (side) |g| _ = app.act(.setInk, .{ sk, g, true }) catch {};
+    _ = app.act(.insertSketchPanel, .{ doc.shown_space, sk, geom.Point{ .x = 0, .y = 0 } }) catch return;
+    app.splitView(.across);
+    app.vl.views[app.vl.active].solid = true;
+    app.splitView(.across);
+    app.vl.views[app.vl.active].solid = false;
+    sketch_session.openHome(doc.state.model.homeOf(doc.state.model.sketches.items[sk].id) orelse return);
+}

@@ -15,6 +15,7 @@ const layout = @import("graven_layout");
 const tools = @import("graven_tools");
 const app = @import("../main.zig");
 const doc = @import("../doc.zig");
+const following = @import("../following.zig");
 const off_thread = @import("../off_thread.zig");
 const gen_objects = @import("../gen_objects.zig");
 const placed_models = @import("../placed_models.zig");
@@ -154,6 +155,7 @@ pub fn toggle(t: app.Tool) void {
 
 /// The document as it is, whatever is shown in its place.
 fn truth() *layout.Model {
+    if (following.document()) |m| return m;
     return if (trial) |*m| m else &doc.state.model;
 }
 
@@ -212,6 +214,7 @@ fn ofTruth(comptime f: anytype, args: anytype) @TypeOf(@call(.auto, f, args)) {
 
 /// Before anything else changes the document: what is being tried goes.
 pub fn settle() void {
+    following.out();
     if (trial == null) return;
     _ = session().escape(.cancel);
     putBack();

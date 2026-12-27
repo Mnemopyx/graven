@@ -70,6 +70,8 @@ comptime {
 const bg_grid = @import("grid.zig");
 const laying = @import("laying.zig");
 const signals = @import("signals.zig");
+const following = @import("following.zig");
+const links_window = @import("links_window.zig");
 const off_thread = @import("off_thread.zig");
 const glyphs = @import("glyphs.zig");
 /// Fields that commit on accept (`fields.zig`).
@@ -1997,6 +1999,7 @@ pub fn protoPos(id: layout.model.PrototypeId) usize {
 
 fn deinit(_: *dvui.Window) void {
     // Background work ends first: it is told to stop, and waited for.
+    following.deinit();
     laying.deinit();
     signals.forget();
     forgetInkAreas();
@@ -2158,6 +2161,7 @@ fn listFonts(gpa: std.mem.Allocator) ![]Font {
 /// Another document: nothing of the last one's layout is wanted.
 fn forgetLayout() void {
     canvas_run.drop();
+    following.forget();
     laying.forget();
     doc.doc_generation += 1;
 }
@@ -3060,6 +3064,8 @@ fn frame() !dvui.App.Result {
                 samples.openNow("examples/pc-keyboard.gnf");
                 samples.sample_keycap_sketch = true;
                 samples.sample_keycap_tile = std.mem.eql(u8, which, "keycap-tile");
+            } else if (std.mem.eql(u8, which, "following")) {
+                samples.loadFollowingSample();
             } else if (std.mem.eql(u8, which, "objects")) {
                 samples.sample_objects = true;
             } else if (std.mem.eql(u8, which, "tessellation")) {
@@ -3240,6 +3246,7 @@ fn frame() !dvui.App.Result {
     canvas_run.tick();
     try update();
     canvas_run.laidOut();
+    following.tick();
     updateModeStack();
     // Digraphs take their characters before anything reads them; then the
     // place text is typed this frame is the next one's.
@@ -3265,6 +3272,8 @@ fn frame() !dvui.App.Result {
     fontwin.window(fontHost(), doc.state.gpa);
     // The Browser inspects (a developer tool) only in developer mode.
     if (maturity.hidden("tools.inspector")) inspector.open = false;
+    if (maturity.hidden("tools.links")) links_window.open = false;
+    links_window.window();
     displayWindow();
     sizeWindow();
 
@@ -4875,6 +4884,10 @@ pub fn runAction(inv: keymap.Invocation) bool {
             command_search.focus_wanted = true;
             return true;
         },
+        kact("tools.links") => {
+            links_window.open = !links_window.open;
+            return true;
+        },
         kact("tools.inspector") => {
             inspector.open = !inspector.open;
             return true;
@@ -5319,6 +5332,7 @@ fn loadPrefs() void {
     if (ps.get("tools.escape")) |v| if (v == .string) if (std.meta.stringToEnum(@TypeOf(sketch_run.escape_does), v.string)) |e| {
         sketch_run.escape_does = e;
     };
+    following.load(&ps);
     if (ps.get("files.recovery_seconds")) |v| if (v == .integer) {
         recovery_log.every_seconds = @intCast(std.math.clamp(v.integer, 0, 600));
     };
@@ -8357,7 +8371,11 @@ fn viewLeaf(leaf: u8, shown: u8) void {
     }
     if (!vl.open[shown]) return;
     switch (vl.views[shown].kind) {
-        .canvas => canvas_view.canvasView(shown),
+        .canvas => {
+            following.in(shown);
+            defer following.out();
+            canvas_view.canvasView(shown);
+        },
         .extension => extensionView(shown),
         .settings => settings_view.view(shown),
         .sheet, .manufacture => {
@@ -8605,7 +8623,7 @@ fn tabAddPopup(leaf: u8) void {
 
 /// A new canvas view beside the active view (`dir`), looking where the
 /// canvas looks.
-fn splitView(dir: docviews.Dir) void {
+pub fn splitView(dir: docviews.Dir) void {
     const from = vl.active;
     const look = doc.state.view;
     const space = doc.shown_space;
@@ -11115,6 +11133,16 @@ const handlers_shell = [_]ButtonHandler{
         }
     }.f),
     // The display and screen-size windows.
+    handler("dialog.links.count-anew", struct {
+        fn f(_: i32) void {
+            links_window.countAnew();
+        }
+    }.f),
+    handler("dialog.links.close", struct {
+        fn f(_: i32) void {
+            links_window.open = false;
+        }
+    }.f),
     handler("dialog.display.screen-size", struct {
         fn f(_: i32) void {
             display_window = false;
@@ -12533,37 +12561,37 @@ fn shapeParamLabel(name: []const u8) ?[]const u8 {
 /// Shaped panels' ink areas, each kept until its panel changes (offsetting
 /// an outline is not free).
 const InkArea = struct { arena: std.heap.ArenaAllocator, region: geom.Region, turn: u64 };
-var ink_cache: std.AutoHashMapUnmanaged(layout.model.ObjectId, InkArea) = .empty;
-var ink_cache_gen: @TypeOf(doc.doc_generation) = 0;
+pub const InkAreas = struct { map: std.AutoHashMapUnmanaged(layout.model.ObjectId, InkArea) = .empty, generation: u64 = 0 };
+pub var ink_areas: InkAreas = .{};
 
 pub fn inkRegionCached(pi: usize) ?geom.Region {
-    if (ink_cache_gen != doc.doc_generation) {
+    if (ink_areas.generation != doc.doc_generation) {
         forgetInkAreas();
-        ink_cache_gen = doc.doc_generation;
+        ink_areas.generation = doc.doc_generation;
     }
     const id = doc.state.model.panels.items[pi].id;
     const turn = signals.turn();
-    if (ink_cache.getPtr(id)) |x| {
+    if (ink_areas.map.getPtr(id)) |x| {
         if (!signals.changed(id, x.turn)) return x.region;
         x.arena.deinit();
-        _ = ink_cache.remove(id);
+        _ = ink_areas.map.remove(id);
     }
     var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     const region = doc.state.model.inkRegion(arena.allocator(), pi, 0.05) catch null orelse {
         arena.deinit();
         return null;
     };
-    ink_cache.put(doc.state.gpa, id, .{ .arena = arena, .region = region, .turn = turn }) catch {
+    ink_areas.map.put(doc.state.gpa, id, .{ .arena = arena, .region = region, .turn = turn }) catch {
         arena.deinit();
         return null;
     };
     return region;
 }
 
-fn forgetInkAreas() void {
-    var it = ink_cache.valueIterator();
+pub fn forgetInkAreas() void {
+    var it = ink_areas.map.valueIterator();
     while (it.next()) |x| x.arena.deinit();
-    ink_cache.clearAndFree(doc.state.gpa);
+    ink_areas.map.clearAndFree(doc.state.gpa);
 }
 
 /// How many panels there are: shapes promoted (a shape not promoted is a

@@ -28,6 +28,8 @@ pub fn Session(comptime W: type) type {
         later: std.ArrayList(Later) = .empty,
         /// The newest preview done; it stays until the next is.
         shown: ?W.Made = null,
+        /// Counts what `shown` has been.
+        shown_turn: u64 = 0,
         /// What the newest preview asked for is of.
         aimed: ?Aimed = null,
         /// What the tools are set to, as last seen.
@@ -267,6 +269,7 @@ pub fn Session(comptime W: type) type {
             if (!m.final) {
                 if (s.shown) |*x| x.drop();
                 s.shown = m;
+                s.shown_turn += 1;
                 if (m.refused != null) s.unshow();
                 return null;
             }

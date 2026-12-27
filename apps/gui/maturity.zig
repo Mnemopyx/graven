@@ -46,6 +46,7 @@ pub const unfinished = [_]Entry{
     // Developer tools: never for testers, whatever is finished.
     .{ .prefix = "tools.inspector", .what = "Developer tool: object inspector" },
     .{ .prefix = "tools.highlight-changes", .what = "Developer tool: what each change signals" },
+    .{ .prefix = "tools.links", .what = "Developer tool: what goes from scope to scope, and how fast" },
     // Blade-cutter processes (stage 3 after the first release).
     .{ .prefix = "process.blade", .what = "Blade-cutter processes" },
 };
