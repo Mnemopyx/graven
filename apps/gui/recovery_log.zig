@@ -24,6 +24,7 @@ const doc = @import("doc.zig");
 const work_folder = @import("settings/work_folder.zig");
 const log_file = @import("log_file.zig");
 const saver = @import("saver.zig");
+const words = @import("words.zig");
 
 const history = layout.history;
 
@@ -112,7 +113,7 @@ pub fn start() void {
         if (k > 0) names.appendSlice(a, ", ") catch {};
         names.appendSlice(a, if (f.path.len > 0) std.fs.path.basename(f.path) else "an untitled part") catch {};
     }
-    app.tell(std.fmt.bufPrint(&msg_buf, "Graven ended without saving changes to {s}. They are offered back when you open them. ", .{names.items}) catch "Graven ended without saving some changes: they are offered back when you open their files. ");
+    app.tellFmt("Graven ended without saving changes to {s}. They are offered back when you open them. ", .{names.items});
 }
 
 fn moveLogs(dir_path: []const u8, into: []const u8) void {

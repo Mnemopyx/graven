@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const dvui = @import("dvui");
+const words = @import("words.zig");
 
 /// A declared operation (the high-level interface, the owner 2026-12-06):
 /// its name, title and description, and its parameters, from the JSON
@@ -161,9 +162,9 @@ pub fn rows(op: *Operation, hooks: Hooks) ?Change {
         if (origin) |o| {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
             defer row.deinit();
-            dvui.labelNoFmt(@src(), o.text, .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) } });
+            dvui.labelNoFmt(@src(), o.text, .{}, .{ .gravity_y = 0.5, .font = words.font(.small), .color_text = .{ .color = words.ink(.quiet) } });
             if (o.clearable) if (hooks.clear) |f| {
-                if (dvui.button(@src(), "Clear", .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.body).larger(-2), .padding = .{ .x = 4, .y = 1, .w = 4, .h = 1 } })) f(hooks.ctx, p);
+                if (words.button(@src(), "Clear", .{}, .{ .gravity_y = 0.5, .font = words.font(.small), .padding = .{ .x = 4, .y = 1, .w = 4, .h = 1 } })) f(hooks.ctx, p);
             };
         }
     }
@@ -213,7 +214,7 @@ fn paramRow(p: *Param, pi: usize, offer: *bool) ?bool {
         }
         // None to pick: what a required extension can add.
         if (p.choices.len == 0) {
-            dvui.labelNoFmt(@src(), "none in the document", .{}, .{ .gravity_y = 0.5, .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) } });
+            words.text(@src(), "none in the document", .{}, .{ .gravity_y = 0.5, .color_text = .{ .color = words.ink(.quiet) } });
             offer.* = true;
         }
         return null;

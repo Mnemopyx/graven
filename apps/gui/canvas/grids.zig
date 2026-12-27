@@ -776,8 +776,7 @@ pub const handlers = [_]app.ButtonHandler{
         fn f(arg: i32) void {
             const g = app.contextGrid() orelse return;
             const made = app.act(.fillGrid, .{ g.parent, g.index, @as(usize, @intCast(arg)) }) catch 0;
-            var buf: [64]u8 = undefined;
-            app.tell(dvui.currentWindow().arena().dupe(u8, std.fmt.bufPrint(&buf, "{d} placed. ", .{made}) catch "") catch "");
+            app.tellFmt("{d} placed. ", .{made});
         }
     }.f),
     app.handler("grid.stamp.*.remove-stamp", struct {

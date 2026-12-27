@@ -2,6 +2,7 @@ const std = @import("std");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const words = @import("../words.zig");
 const v3 = layout.geom.v3;
 const wasm_widgets = @import("../wasm_widgets.zig");
 const docviews = @import("graven_ui").views;
@@ -191,7 +192,7 @@ pub fn drawCut(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, ms: occ
     const inset: dvui.Rect.Physical = .{ .x = free.x + free.w - iw - 14 * s, .y = free.y + free.h - ih - 14 * s, .w = iw, .h = ih };
     inset.fill(.all(6 * s), .{ .color = .{ .color = app.colors.desk.opacity(0.96) } });
     inset.stroke(.all(6 * s), .{ .thickness = 1.2 * s, .color = .{ .color = cut_col.opacity(0.8) } });
-    const font = dvui.Font.theme(.body).larger(-2);
+    const font = words.font(.small);
     const names = [3][]const u8{ "x", "y", "z" };
     var tb: [160]u8 = undefined;
     const title = if (sect.isEmpty())

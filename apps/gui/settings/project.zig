@@ -10,6 +10,7 @@ const app = @import("../main.zig");
 const doc = @import("../doc.zig");
 const layout = @import("graven_layout");
 const controls = @import("controls.zig");
+const title_bar = @import("../title_bar.zig");
 const accepted = @import("../fields.zig");
 
 const Metadata = layout.model.Metadata;
@@ -24,38 +25,38 @@ pub fn project() void {
     const md = doc.state.model.metadata;
     const ar = dvui.currentWindow().arena();
     controls.heading("About this document", 2);
-    if (row(app.asElement("settings.project.title"), md.title, 3)) |t| set("title", t);
-    if (row(app.asElement("settings.project.description"), md.description, 4)) |t| set("description", t);
-    if (row(app.asElement("settings.project.authors"), joined(ar, md.authors), 5)) |t| setList("authors", t);
-    if (row(app.asElement("settings.project.contributors"), joined(ar, md.contributors), 6)) |t| setList("contributors", t);
-    if (row(app.asElement("settings.project.keywords"), joined(ar, md.keywords), 7)) |t| setList("keywords", t);
+    if (row(app.asElement("settings.project.title"), md.title)) |t| set("title", t);
+    if (row(app.asElement("settings.project.description"), md.description)) |t| set("description", t);
+    if (row(app.asElement("settings.project.authors"), joined(ar, md.authors))) |t| setList("authors", t);
+    if (row(app.asElement("settings.project.contributors"), joined(ar, md.contributors))) |t| setList("contributors", t);
+    if (row(app.asElement("settings.project.keywords"), joined(ar, md.keywords))) |t| setList("keywords", t);
     controls.note("Separate several authors, contributors or keywords with semicolons.", 8);
     controls.heading("Licence", 9);
-    if (row(app.asElement("settings.project.licence"), md.licence, 10)) |t| set("licence", t);
-    if (row(app.asElement("settings.project.licence-url"), md.licence_url, 11)) |t| set("licence_url", t);
+    if (row(app.asElement("settings.project.licence"), md.licence)) |t| set("licence", t);
+    if (row(app.asElement("settings.project.licence-url"), md.licence_url)) |t| set("licence_url", t);
     controls.note("An SPDX identifier (CC-BY-4.0, MIT, CERN-OHL-S-2.0) names a licence anyone can look up; give a URL for any other.", 12);
     controls.heading("Saved", 13);
     var b1: [32]u8 = undefined;
     var b2: [32]u8 = undefined;
-    fixed(app.asElement("settings.project.created"), if (md.created > 0) app.stamp(&b1, md.created, ':') else "Not saved yet", 14);
-    fixed(app.asElement("settings.project.last-saved"), if (md.modified > 0) app.stamp(&b2, md.modified, ':') else "Not saved yet", 15);
-    fixed(app.asElement("settings.project.saved-by"), if (md.application.len > 0) md.application else "—", 16);
+    fixed(app.asElement("settings.project.created"), if (md.created > 0) app.stamp(&b1, md.created, ':') else "Not saved yet");
+    fixed(app.asElement("settings.project.last-saved"), if (md.modified > 0) app.stamp(&b2, md.modified, ':') else "Not saved yet");
+    fixed(app.asElement("settings.project.saved-by"), if (md.application.len > 0) md.application else "—");
     controls.note("Stamped by each save (UTC). 3MF exports carry the title, authors (as Designer), description, licence and dates.", 17);
 }
 
 /// A text row: the new text when one is typed and accepted.
-fn row(name: []const u8, value: []const u8, id: usize) ?[]const u8 {
-    var r = dvui.box(@src(), .{ .dir = controls.rowDir() }, .{ .expand = .horizontal, .id_extra = id, .margin = .{ .y = 3 } });
+fn row(name: []const u8, value: []const u8) ?[]const u8 {
+    var r = dvui.box(@src(), .{ .dir = controls.rowDir() }, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, 0), .margin = .{ .y = 3 } });
     defer r.deinit();
     controls.rowName(name);
-    return accepted.textField(@src(), value, .{ .expand = .horizontal, .id_extra = id }, .{}, accepted.anyText);
+    return accepted.textField(@src(), value, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, 0) }, .{}, accepted.anyText);
 }
 
-fn fixed(name: []const u8, value: []const u8, id: usize) void {
-    var r = dvui.box(@src(), .{ .dir = controls.rowDir() }, .{ .expand = .horizontal, .id_extra = id, .margin = .{ .y = 3 } });
+fn fixed(name: []const u8, value: []const u8) void {
+    var r = dvui.box(@src(), .{ .dir = controls.rowDir() }, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, 0), .margin = .{ .y = 3 } });
     defer r.deinit();
     controls.rowName(name);
-    dvui.labelNoFmt(@src(), value, .{}, .{ .gravity_y = 0.5, .id_extra = id });
+    dvui.labelNoFmt(@src(), value, .{}, .{ .gravity_y = 0.5, .id_extra = title_bar.nameId(name, 0) });
 }
 
 fn joined(ar: std.mem.Allocator, items: []const []const u8) []const u8 {

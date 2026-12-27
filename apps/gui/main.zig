@@ -17,6 +17,7 @@ const dvui = @import("dvui");
 const redraw = @import("redraw.zig");
 const prompts = @import("prompts.zig");
 const layout = @import("graven_layout");
+const words = @import("words.zig");
 const refId = layout.model.refId;
 const skl = layout.model.sketch_;
 const glyphic = @import("graven_glyphic");
@@ -822,8 +823,7 @@ pub fn partStartChooser(active: bool) void {
     var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .gravity_x = 0.5, .gravity_y = 0.4, .min_size_content = .{ .w = 340 } });
     defer col.deinit();
     if (active) partStartKeys(col.data());
-    var tb: [96]u8 = undefined;
-    dvui.labelNoFmt(@src(), std.fmt.bufPrint(&tb, "Add to {s}", .{doc.state.file_name}) catch "Add", .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 8 } });
+    words.label(@src(), "Add to {s}", .{doc.state.file_name}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 8 } });
     var ub: [64]u8 = undefined;
     const sub = std.fmt.bufPrint(&ub, "A workspace for panels and text, in {s}", .{doc.state.model.units.symbol()}) catch "";
     if (startRow(.file_plus, "Canvas", sub, "C", 101, false, "")) choosePartStart(.canvas);
@@ -1275,16 +1275,16 @@ fn displayWindow() void {
     defer fw.deinit();
     var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(14) });
     defer body.deinit();
-    dvui.labelNoFmt(@src(), "Display correction", .{}, .{ .font = dvui.Font.theme(.heading) });
+    words.text(@src(), "Display correction", .{}, .{ .font = dvui.Font.theme(.heading) });
     const ink = dvui.themeGet().color(.window, .text);
     {
         var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .padding = .{ .y = 4, .h = 8 } });
-        tl.addText(i18n.text("For a screen that shows Graven too bright or washed out. The screen's color profile converts every color first; Midtones above 1 then darken grays and deepen color, and Brightest lowers white. Kept for this machine; exports are not affected."), .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = ink.opacity(0.75) } });
+        tl.addText(i18n.text("For a screen that shows Graven too bright or washed out. The screen's color profile converts every color first; Midtones above 1 then darken grays and deepen color, and Brightest lowers white. Kept for this machine; exports are not affected."), .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(0.75) } });
         tl.deinit();
     }
     {
         var buf: [96]u8 = undefined;
-        dvui.label(@src(), "Drawn through {s}", .{gpu.describe(&buf)}, .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = ink.opacity(0.75) }, .padding = .{ .h = 6 } });
+        words.label(@src(), "Drawn through {s}", .{gpu.describe(&buf)}, .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(0.75) }, .padding = .{ .h = 6 } });
     }
     var close = false;
     for (dvui.events()) |*e| {
@@ -1373,7 +1373,7 @@ fn screenProfileChoice() void {
     }
     {
         var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .padding = .{ .y = 2, .h = 4 } });
-        tl.addText(screen_profile.status(), .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.75) } });
+        tl.addText(screen_profile.status(), .{ .font = words.font(.note), .color_text = .{ .color = words.ink(.soft) } });
         tl.deinit();
     }
     if (choice == before) return;
@@ -1471,11 +1471,11 @@ fn sizeWindow() void {
     defer fw.deinit();
     var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(14) });
     defer body.deinit();
-    dvui.labelNoFmt(@src(), "Screen size", .{}, .{ .font = dvui.Font.theme(.heading) });
+    words.text(@src(), "Screen size", .{}, .{ .font = dvui.Font.theme(.heading) });
     const ink = dvui.themeGet().color(.window, .text);
     {
         var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .padding = .{ .y = 4, .h = 8 } });
-        tl.addText("Hold a bank card (or any card of that size, 85.6 × 54 mm) against the screen, its top left corner on the outline's. Drag the outline, or press Left and Right (Shift for bigger steps), until its right edge meets the card's. Then View › Actual size shows designs at the size they will be made.", .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = ink.opacity(0.75) } });
+        tl.addText(i18n.text("Hold a bank card (or any card of that size, 85.6 × 54 mm) against the screen, its top left corner on the outline's. Drag the outline, or press Left and Right (Shift for bigger steps), until its right edge meets the card's. Then View › Actual size shows designs at the size they will be made."), .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(0.75) } });
         tl.deinit();
     }
     var do_save = false;
@@ -1546,7 +1546,7 @@ fn sizeWindow() void {
             100 * ppm / est,                                                                    ns,
             if (display.measuredPxPerMm() != null) "Measured before." else "Not measured yet.",
         }) catch "";
-        dvui.labelNoFmt(@src(), sub, .{}, .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = ink.opacity(0.7) } });
+        dvui.labelNoFmt(@src(), sub, .{}, .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(0.7) } });
     }
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .{ .y = 10 } });
@@ -1620,7 +1620,7 @@ fn splashMark() void {
     var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .gravity_y = 0.5 });
     defer col.deinit();
     dvui.labelNoFmt(@src(), "Graven", .{}, .{ .font = dvui.Font.theme(.title).larger(2), .padding = .{}, .color_text = .{ .color = colors.chrome_ink } });
-    dvui.label(@src(), "Version {s}", .{layout.version}, .{ .padding = .{}, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = colors.chrome_muted } });
+    words.label(@src(), "Version {s}", .{layout.version}, .{ .padding = .{}, .font = words.font(.small), .color_text = .{ .color = colors.chrome_muted } });
 }
 
 fn splash() void {
@@ -1636,10 +1636,10 @@ fn splash() void {
     defer col.deinit();
     dvui.labelNoFmt(@src(), "Graven", .{}, .{ .font = dvui.Font.theme(.title).larger(2), .padding = .{} });
     tagline();
-    dvui.label(@src(), "Version {s} \u{00b7} {s}", .{ layout.version, i18n.text(licence_text) }, .{ .padding = .{ .x = 0, .y = 0 }, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) } });
+    words.label(@src(), "Version {s} \u{00b7} {s}", .{ layout.version, i18n.text(licence_text) }, .{ .padding = .{ .x = 0, .y = 0 }, .font = words.font(.small), .color_text = .{ .color = words.ink(.quiet) } });
     // Display correction, out of the way: faint until pointed at.
     const ink = dvui.themeGet().color(.window, .text);
-    if (dvui.button(@src(), i18n.text("Display correction… (D)"), .{}, .{ .margin = .{ .y = 0 }, .padding = .{ .x = 0, .w = 10, .y = 2, .h = 2 }, .corners = .all(6), .font = dvui.Font.theme(.body).larger(-3), .background = false, .border = .{}, .color_text = .{ .color = ink.opacity(0.5) } })) display_window = true;
+    if (dvui.button(@src(), i18n.text("Display correction… (D)"), .{}, .{ .margin = .{ .y = 0 }, .padding = .{ .x = 0, .w = 10, .y = 2, .h = 2 }, .corners = .all(6), .font = words.font(.fine), .background = false, .border = .{}, .color_text = .{ .color = ink.opacity(0.5) } })) display_window = true;
 }
 
 /// The tagline under the name (the owner, 2026-12-01), its terms each
@@ -1681,7 +1681,7 @@ fn motdPane() void {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .h = 8 } });
         defer row.deinit();
         icons.image(@src(), .megaphone, 22, 0, null);
-        dvui.labelNoFmt(@src(), "News", .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.heading), .padding = .{ .x = 8 } });
+        words.text(@src(), "News", .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.heading), .padding = .{ .x = 8 } });
     }
     {
         var scroll = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{ .expand = .both });
@@ -1701,7 +1701,7 @@ fn motdPane() void {
             while (lines.next()) |line| {
                 if (!first) tl.addText(" ", .{});
                 first = false;
-                tl.addText(line, .{ .font = if (is_heading) dvui.Font.theme(.heading).larger(-1) else dvui.Font.theme(.body) });
+                tl.addText(line, .{ .font = if (is_heading) words.font(.card) else dvui.Font.theme(.body) });
             }
             tl.deinit();
         }
@@ -1711,7 +1711,7 @@ fn motdPane() void {
         .cache => if (motd.busy()) "Checking for newer news…" else "Fetched earlier.",
         .fetched => "Fetched just now.",
     };
-    dvui.labelNoFmt(@src(), note, .{}, .{ .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.55) } });
+    dvui.labelNoFmt(@src(), note, .{}, .{ .font = words.font(.small), .color_text = .{ .color = words.ink(.quiet) } });
 }
 
 /// A choice on the start screen: an icon, its label (and below it, faint,
@@ -1731,7 +1731,7 @@ fn startRow(comptime i: icons.Icon, label: []const u8, sub: []const u8, key: []c
             var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .gravity_y = 0.5, .padding = .{ .x = 10 } });
             defer col.deinit();
             dvui.labelNoFmt(@src(), i18n.text(label), .{}, .{ .color_text = .{ .color = text_col.opacity(if (faint) 0.5 else 1) } });
-            if (sub.len > 0) dvui.labelNoFmt(@src(), i18n.text(sub), .{}, .{ .font = dvui.Font.theme(.body).larger(-3), .color_text = .{ .color = text_col.opacity(0.55) } });
+            if (sub.len > 0) dvui.labelNoFmt(@src(), i18n.text(sub), .{}, .{ .font = words.font(.fine), .color_text = .{ .color = text_col.opacity(0.55) } });
         }
         if (key.len > 0) dvui.labelNoFmt(@src(), key, .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.mono), .padding = .{ .x = 6, .w = 6, .y = 1, .h = 1 }, .background = true, .corners = .all(4), .color_fill = .{ .color = text_col.opacity(0.08) }, .color_text = .{ .color = text_col.opacity(0.7) } });
     }
@@ -1747,16 +1747,16 @@ fn startHeading(comptime i: icons.Icon, text: []const u8, id: usize, top: f32) v
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = title_bar.nameId(text, @intCast(id)), .expand = .horizontal, .margin = .{ .y = top, .h = 6 } });
     defer row.deinit();
     icons.image(@src(), i, 20, 0, null);
-    dvui.labelNoFmt(@src(), i18n.text(text), .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.heading).larger(-2), .padding = .{ .x = 8 } });
+    dvui.labelNoFmt(@src(), i18n.text(text), .{}, .{ .gravity_y = 0.5, .font = words.font(.group), .padding = .{ .x = 8 } });
 }
 
 /// A faint line under a section with nothing in it.
 fn startEmpty(text: []const u8) void {
-    dvui.labelNoFmt(@src(), i18n.text(text), .{}, .{ .font = dvui.Font.theme(.body).larger(-1), .padding = .{ .x = 8, .y = 2, .h = 2 }, .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.55) } });
+    dvui.labelNoFmt(@src(), i18n.text(text), .{}, .{ .font = words.font(.note), .padding = .{ .x = 8, .y = 2, .h = 2 }, .color_text = .{ .color = words.ink(.quiet) } });
 }
 
 fn startChoices() void {
-    dvui.labelNoFmt(@src(), "Start", .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 8 } });
+    words.text(@src(), "Start", .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 8 } });
     // A project is one .gnf file (Mnemopyx, 2026-12-15).
     if (startRow(.file_plus, "New project", "Empty: add what you need (I: inches)", "M", 1, false, "A new, empty project, in millimeters (I: in inches); nothing is in it until you add it, nothing is written until you save it, and until then changes are kept in the recovery log")) newProjectWork(.mm);
     if (startRow(.folder_open, "Open project…", "A .gnf file", "O", 3, false, "A project: one .gnf file, everything it needs inside it")) proceed(.open);
@@ -2164,7 +2164,7 @@ fn forgetLayout() void {
     canvas_run.drop();
     following.forget();
     laying.forget();
-    doc.doc_generation += 1;
+    doc.doc_generation = doc.nextGeneration();
 }
 
 /// Loads the chosen font if it changed, and keeps the canvas laid out as
@@ -4040,12 +4040,12 @@ const DrawingSvg = struct {
     }
 
     pub fn done(w: *DrawingSvg, j: *files.Job) void {
-        doc.state.status = std.fmt.bufPrint(&import_status_buf, "Exported {s} as SVG, strokes {s} ({d} KB){s}. ", .{
+        tellFmt("Exported {s} as SVG, strokes {s} ({d} KB){s}. ", .{
             j.base(),
             if (w.outlined) "outlined" else i18n.text("as centerlines"),
             (j.size + 1023) / 1024,
             if (w.pending) "; changes not yet accepted (Update) are left out" else "",
-        }) catch "Exported. ";
+        });
     }
 
     pub fn deinit(w: *DrawingSvg) void {
@@ -4838,11 +4838,11 @@ pub fn runAction(inv: keymap.Invocation) bool {
                 2 => .pan,
                 else => .auto,
             };
-            doc.state.status = switch (canvas_navigate.scroll_mode) {
+            tell(switch (canvas_navigate.scroll_mode) {
                 .auto => "Scrolling: a trackpad pans, a mouse wheel zooms; Ctrl and scrolling zooms. ",
                 .zoom => "Scrolling zooms; Shift and scrolling pans across. ",
                 .pan => "Scrolling pans; Ctrl and scrolling zooms. ",
-            };
+            });
         },
         kact("views.split-across"), kact("views.split-down"), kact("views.close"), kact("views.maximize"), kact("views.next"), kact("views.tab-next"), kact("views.move-tab") => {
             if (canvas_prompt) return false;
@@ -5698,7 +5698,7 @@ fn nextLayout() void {
     }
     const name = ns[(i + 1) % ns.len];
     useLayout(name);
-    tell(std.fmt.bufPrint(&layout_status, "Pane layout: {s}. ", .{name}) catch "");
+    tellFmt("Pane layout: {s}. ", .{name});
 }
 
 var layout_status: [96]u8 = undefined;
@@ -5717,8 +5717,8 @@ fn saveLayoutAs(raw_name: []const u8) void {
     writeLayout(ps, name, now, .shared, true);
     setLayoutName(name);
     applyLayout(layouts.read(ps, layout_name));
-    if (ps.save(dvui.io)) |msg| doc.state.status = msg else {
-        tell(std.fmt.bufPrint(&layout_status, "Saved the pane layout \"{s}\". ", .{layout_name}) catch "");
+    if (ps.save(dvui.io)) |msg| tell(msg) else {
+        tellFmt("Saved the pane layout \"{s}\". ", .{layout_name});
     }
 }
 
@@ -5924,7 +5924,7 @@ fn newFlowPrompt() void {
         propName(asElement("dialog.new-flow.entry-style"));
         if (flow_view.props.markupChoice(@src(), new_flow_markup, 0)) |k| new_flow_markup = k;
     }
-    dvui.labelNoFmt(@src(), "How its text is written. It stays with the flow once written.", .{}, .{ .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) } });
+    words.text(@src(), "How its text is written. It stays with the flow once written.", .{}, .{ .font = words.font(.small), .color_text = .{ .color = words.ink(.quiet) } });
     switch (d.buttons("make")) {
         .open => {},
         .cancelled => new_flow_prompt = false,
@@ -6405,10 +6405,10 @@ fn acceptCompletion(te: *dvui.TextEntryWidget, c: glyphic.symbols.Completion) vo
 }
 
 fn expressionLine() !void {
-    const muted: dvui.Options = .{ .gravity_y = 0.5, .padding = .{ .x = 8, .w = 6 }, .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.65) } };
-    dvui.labelNoFmt(@src(), "Expression", .{}, muted);
+    const muted: dvui.Options = .{ .gravity_y = 0.5, .padding = .{ .x = 8, .w = 6 }, .color_text = .{ .color = words.ink(.quiet) } };
+    words.text(@src(), "Expression", .{}, muted);
     const target = exprTarget() orelse {
-        dvui.labelNoFmt(@src(), "Select a tile or put the cursor in a flow to edit its expression.", .{}, muted.override(.{ .expand = .horizontal, .font = dvui.Font.theme(.body).withStyle(.italic) }));
+        words.text(@src(), "Select a tile or put the cursor in a flow to edit its expression.", .{}, muted.override(.{ .expand = .horizontal, .font = words.font(.emphasis) }));
         return;
     };
     const key = target.key();
@@ -7557,10 +7557,10 @@ pub fn pictureColor() dvui.Color {
 pub fn setCanvasTheme(t: canvas_theme.Theme) void {
     canvas_theme.current = t;
     setPalette();
-    doc.state.status = switch (t) {
+    tell(switch (t) {
         .light_table => "Canvas theme: Light Table (white light under the layers). ",
         .black_light_table => "Canvas theme: Black Light Table (blacklight under dark film; fluorescent pens). ",
-    };
+    });
 }
 
 var main_window: ?*dvui.Window = null;
@@ -7980,7 +7980,7 @@ fn emptyViews() void {
     var note = dvui.box(@src(), .{ .dir = .vertical }, .{ .gravity_x = 0.5, .gravity_y = 0.45 });
     defer note.deinit();
     splashMark();
-    dvui.labelNoFmt(@src(), "Choose something in the Browser to show it here.", .{}, .{ .color_text = .{ .color = colors.chrome_muted }, .gravity_x = 0.5, .margin = .{ .y = 10 } });
+    words.text(@src(), "Choose something in the Browser to show it here.", .{}, .{ .color_text = .{ .color = colors.chrome_muted }, .gravity_x = 0.5, .margin = .{ .y = 10 } });
 }
 
 /// The canvas takes the keys when next drawn.
@@ -8194,7 +8194,7 @@ fn viewLeaf(leaf: u8, shown: u8) void {
         tabs.strip[leaf] = strip.data().borderRectScale().r;
         tabs.shown[leaf] = true;
         const at_left = strip.data().rect.x <= 0.5 and @abs(strip.data().borderRectScale().r.x / dvui.windowNaturalScale() - region_rect.x) < 1;
-        const tab_font = dvui.Font.theme(.body).larger(-1);
+        const tab_font = words.font(.note);
         // The window's tabs in their own order (Mnemopyx, 2026-12-15: the
         // tab chosen stays where it is, never moved to the front): the
         // one shown a surface, the active view's tinted and underlined in
@@ -8343,7 +8343,7 @@ fn pageControl(v: u8, leaf: u8) void {
     if (n_pages < 2) return;
     const p = @min(vl.views[v].page, n_pages - 1);
     stripIcon(@src(), .caret_down, "views.page-prev", @as(i32, v) + 1, leaf, null);
-    dvui.label(@src(), "{d} / {d}", .{ p + 1, n_pages }, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.body).larger(-2), .id_extra = leaf });
+    dvui.label(@src(), "{d} / {d}", .{ p + 1, n_pages }, .{ .gravity_y = 0.5, .font = words.font(.small), .id_extra = leaf });
     stripIcon(@src(), .caret_down, "views.page-next", @as(i32, v) + 1, leaf, null);
 }
 
@@ -8462,7 +8462,7 @@ fn tabAddPopup(leaf: u8) void {
             const name = viewLabel(&lb, t);
             if (!filterMatches(name, filter)) continue;
             if (!any) {
-                dvui.labelNoFmt(@src(), "This view", .{}, .{ .id_extra = 2000, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.6) }, .margin = .{ .x = 4, .y = 6 } });
+                words.text(@src(), "This view", .{}, .{ .id_extra = 2000, .font = words.font(.small), .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.6) }, .margin = .{ .x = 4, .y = 6 } });
                 any = true;
             }
             if (first_tab == null and t != cur) first_tab = t;
@@ -8476,7 +8476,7 @@ fn tabAddPopup(leaf: u8) void {
             bw.drawBackground();
             var tb: [112]u8 = undefined;
             const text = std.fmt.bufPrint(&tb, "{s}{s}{s}", .{ if (t == cur) "•  " else "    ", name, if (view_preview[t]) "  (preview)" else "" }) catch name;
-            dvui.labelNoFmt(@src(), text, .{}, .{ .gravity_y = 0.5, .padding = .all(0), .margin = .all(0), .font = if (view_preview[t]) dvui.Font.theme(.body).withStyle(.italic) else null });
+            dvui.labelNoFmt(@src(), text, .{}, .{ .gravity_y = 0.5, .padding = .all(0), .margin = .all(0), .font = if (view_preview[t]) words.font(.emphasis) else null });
             if (bw.clicked()) pushButtonEvent(tag, t);
             bw.drawFocus();
             bw.deinit();
@@ -8491,7 +8491,7 @@ fn tabAddPopup(leaf: u8) void {
         if (first == null) first = i;
         if (group != c.group) {
             group = c.group;
-            dvui.labelNoFmt(@src(), context_groups[c.group], .{}, .{ .id_extra = 1000 + @as(usize, c.group), .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.6) }, .margin = .{ .x = 4, .y = 6 } });
+            dvui.labelNoFmt(@src(), context_groups[c.group], .{}, .{ .id_extra = 1000 + @as(usize, c.group), .font = words.font(.small), .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.6) }, .margin = .{ .x = 4, .y = 6 } });
         }
         var lb: [96]u8 = undefined;
         const label = std.fmt.bufPrint(&lb, "{s}{s}", .{ if (tabShowing(leaf, c) != null) "•  " else "    ", c.name }) catch c.name;
@@ -8507,7 +8507,7 @@ fn tabAddPopup(leaf: u8) void {
         bw.drawFocus();
         bw.deinit();
     }
-    if (first == null) dvui.labelNoFmt(@src(), "Nothing by that name", .{}, .{ .margin = .{ .x = 4, .y = 4 } });
+    if (first == null) words.text(@src(), "Nothing by that name", .{}, .{ .margin = .{ .x = 4, .y = 4 } });
     if (doc.state.model.spaces.items.len > 0) {
         const saved_group = pushGroup("views");
         defer popGroup(saved_group);
@@ -8997,10 +8997,10 @@ pub fn runChecks(only: ?usize) void {
     doc.checks_gen = doc.doc_generation;
     doc.checks_ms = @as(f64, @floatFromInt(t0.durationTo(std.Io.Clock.awake.now(dvui.io)).nanoseconds)) / 1e6;
     if (doc.checks.len == 0) {
-        doc.state.status = if (only != null)
+        tell(if (only != null)
             "This panel has no process profile or no fabrication layers (its Fabrication): nothing to check. "
         else
-            "No panel has a process profile and fabrication layers (a panel's Fabrication): nothing to check. ";
+            "No panel has a process profile and fabrication layers (a panel's Fabrication): nothing to check. ");
         return;
     }
     var fails: usize = 0;
@@ -9010,7 +9010,7 @@ pub fn runChecks(only: ?usize) void {
         .marginal => marginal += 1,
         .pass => {},
     };
-    tell(std.fmt.bufPrint(&check_status_buf, "Checked {d} panel{s} in {d:.0} ms: {d} failing, {d} marginal. The results are layers (Layers). ", .{ doc.checks.len, if (doc.checks.len == 1) "" else "s", doc.checks_ms, fails, marginal }) catch "Checked. ");
+    tellFmt("Checked {d} panel{s} in {d:.0} ms: {d} failing, {d} marginal. The results are layers (Layers). ", .{ doc.checks.len, if (doc.checks.len == 1) "" else "s", doc.checks_ms, fails, marginal });
     redraw.ask();
 }
 pub var check_status_buf: [160]u8 = undefined;
@@ -9445,7 +9445,7 @@ fn keyChoiceHint() void {
         var hb = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
         defer hb.deinit();
         keyCap(@src(), t, 0, true);
-        dvui.labelNoFmt(@src(), "Esc: cancel", .{}, .{ .font = font, .gravity_x = 1, .gravity_y = 0.5, .expand = .horizontal, .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.6) } });
+        words.text(@src(), "Esc: cancel", .{}, .{ .font = font, .gravity_x = 1, .gravity_y = 0.5, .expand = .horizontal, .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.6) } });
     }
     var grid = dvui.box(@src(), .{ .dir = .horizontal }, .{});
     defer grid.deinit();
@@ -9900,7 +9900,7 @@ fn regionMakeTracks() void {
     for (placed_rows, origins) |t, *o| o.* = .{ .x = t.unmapped().x0, .y = t.unmapped().y1 };
     if (act(.splitIntoTracks, .{ r.parent, r.region, origins })) |n| {
         doc.track_cursor = null;
-        tell(std.fmt.bufPrint(&import_status_buf, "{d} tracks, its flow running through them. ", .{n}) catch "Made tracks. ");
+        tellFmt("{d} tracks, its flow running through them. ", .{n});
     } else |_| tell("The tracks were not made. ");
 }
 
@@ -9916,7 +9916,7 @@ fn regionNameKeys() void {
     };
     const prefix = key_name_prefix[0..key_name_prefix_len];
     if (act(.nameKeysInOrder, .{ r.parent, r.region, prefix })) |n| {
-        tell(std.fmt.bufPrint(&import_status_buf, "{d} keys named. ", .{n}) catch "Named. ");
+        tellFmt("{d} keys named. ", .{n});
     } else |err| tell(if (err == error.DuplicateDesignator) "A name is another key's elsewhere: none renamed. " else "The keys were not named. ");
 }
 
@@ -9929,7 +9929,7 @@ fn panelNameKeys() void {
     };
     const prefix = key_name_prefix[0..key_name_prefix_len];
     if (act(.nameKeysInPanel, .{ Parent{ .panel = pi }, prefix })) |n| {
-        tell(std.fmt.bufPrint(&import_status_buf, "{d} keys named. ", .{n}) catch "Named. ");
+        tellFmt("{d} keys named. ", .{n});
     } else |err| tell(if (err == error.DuplicateDesignator) "A name is another key's elsewhere: none renamed. " else "The keys were not named. ");
 }
 
@@ -11121,7 +11121,7 @@ const handlers_shell = [_]ButtonHandler{
                 return;
             };
             finishRecovery(rec);
-            tell(if (copy) |c| std.fmt.bufPrint(&status_buf, "Opened as last saved. The file as it was is kept as {s}. ", .{std.fs.path.basename(c)}) catch "Opened as last saved. " else "Opened as last saved. A backup copy could not be made. ");
+            if (copy) |c| tellFmt("Opened as last saved. The file as it was is kept as {s}. ", .{std.fs.path.basename(c)}) else tell("Opened as last saved. A backup copy could not be made. ");
         }
     }.f),
     handler("dialog.recovery.keep-them", struct {
@@ -11262,10 +11262,10 @@ const handlers_shell = [_]ButtonHandler{
                     if (act(.makeSketchPanel, .{ v.space, v.index })) |pi| {
                         doc.state.context = .{ .panel = pi };
                         tell("Promoted to a panel, made from the sketch's outlines: it follows the sketch. ");
-                    } else |err| doc.state.status = switch (err) {
+                    } else |err| tell(switch (err) {
                         error.NotEnclosed => "Only an enclosed sketch makes a panel: one outermost closed outline. ",
                         else => "The panel was not made. ",
-                    };
+                    });
                 },
                 else => tell("Choose a shape, or an inset of an enclosed sketch, to promote. "),
             }
@@ -11719,10 +11719,10 @@ const handlers_sketch = [_]ButtonHandler{
             if (act(.makeSketchPanel, .{ v.space, v.index })) |pi| {
                 doc.state.context = .{ .panel = pi };
                 tell("A panel, made from the sketch's outlines: it follows the sketch. ");
-            } else |err| doc.state.status = switch (err) {
+            } else |err| tell(switch (err) {
                 error.NotEnclosed => "Only an enclosed sketch makes a panel: one outermost closed outline. ",
                 else => "The panel was not made. ",
-            };
+            });
         }
     }.f),
     handler("sketch.insert-as-a-panel-here", struct {
@@ -11735,10 +11735,10 @@ const handlers_sketch = [_]ButtonHandler{
             if (act(.insertSketchPanel, .{ doc.shown_space, index, at })) |pi| {
                 doc.state.context = .{ .panel = pi };
                 tell("The sketch inserted as a panel: its edge follows the sketch. ");
-            } else |err| doc.state.status = switch (err) {
+            } else |err| tell(switch (err) {
                 error.NotEnclosed => "Only an enclosed sketch makes a panel: one outermost closed outline. ",
                 else => "The panel was not made. ",
-            };
+            });
         }
     }.f),
     handler("sketches.new-sketch", struct {
@@ -11878,7 +11878,7 @@ const handlers_sketch = [_]ButtonHandler{
             const id = doc.state.model.figures.items[index].id;
             if (uses > 0 and doc.remove_figure_armed != id) {
                 doc.remove_figure_armed = id;
-                tell(std.fmt.bufPrint(&import_status_buf, "Placed {d} {s}: press Remove figure again to remove it with {s}. ", .{ uses, if (uses == 1) "time" else "times", if (uses == 1) "its placement" else "its placements" }) catch "Placed: press Remove figure again to remove it with its placements. ");
+                tellFmt("Placed {d} {s}: press Remove figure again to remove it with {s}. ", .{ uses, if (uses == 1) "time" else "times", if (uses == 1) "its placement" else "its placements" });
                 return;
             }
             doc.remove_figure_armed = .none;
@@ -12133,7 +12133,7 @@ pub fn heading(comptime fmt: []const u8, args: anytype, n: usize) void {
     var ub: [256]u8 = undefined;
     const upper = std.ascii.upperString(ub[0..text.len], text);
     var hb = dvui.box(@src(), .{ .dir = .vertical }, .{ .id_extra = title_bar.nameId(fmt, @intCast(n)), .expand = .horizontal, .margin = .{ .y = 10, .h = 4 }, .border = .{ .h = 1 }, .color_border = .{ .color = colors.hairline } });
-    dvui.labelNoFmt(@src(), upper, .{}, .{ .font = dvui.Font.theme(.heading).larger(-2), .color_text = .{ .color = colors.chrome_muted }, .padding = .{ .x = 0, .y = 2, .h = 4 } });
+    dvui.labelNoFmt(@src(), upper, .{}, .{ .font = words.font(.group), .color_text = .{ .color = colors.chrome_muted }, .padding = .{ .x = 0, .y = 2, .h = 4 } });
     hb.deinit();
     var buf: [160]u8 = undefined;
     setTagScopeText(std.fmt.bufPrint(&buf, fmt, args) catch "");
@@ -12161,7 +12161,7 @@ pub fn endSection() void {
 /// its text says (`plan.operation.2`, `tile.slot.top`).
 pub fn headingAs(id: []const u8, comptime fmt: []const u8, args: anytype, n: usize) void {
     var tb: [256]u8 = undefined;
-    dvui.labelNoFmt(@src(), i18n.format(&tb, fmt, args), .{}, .{ .font = dvui.Font.theme(.heading).larger(2), .color_text = .{ .color = colors.chrome_ink }, .id_extra = title_bar.nameId(id, @intCast(n)), .padding = .{ .y = 8, .h = 4 } });
+    dvui.labelNoFmt(@src(), i18n.format(&tb, fmt, args), .{}, .{ .font = words.font(.pane), .color_text = .{ .color = colors.chrome_ink }, .id_extra = title_bar.nameId(id, @intCast(n)), .padding = .{ .y = 8, .h = 4 } });
     tag_scope = std.fmt.bufPrint(&tag_scope_buf, "{s}", .{id}) catch "";
     setGroup("{s}", .{id});
 }
@@ -12549,7 +12549,7 @@ pub fn propFont(name: []const u8, n: usize) !void {
     defer row.deinit();
     dvui.labelNoFmt(@src(), name, .{}, propLabelOpts());
     if (doc.state.fonts.len == 0) {
-        dvui.labelNoFmt(@src(), "none found (fc-list)", .{}, .{});
+        words.text(@src(), "none found (fc-list)", .{}, .{});
         return;
     }
     const lifo = dvui.currentWindow().lifo();
@@ -12814,7 +12814,7 @@ fn extensionsProperties() void {
     propText("Refused", "{d}", .{wasm_widgets.refused.items.len}, 9701);
     actionButton(@src(), "extensions.manage", null, 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
     for (wasm_widgets.refused.items, 0..) |r, i| {
-        dvui.labelNoFmt(@src(), std.fmt.allocPrint(dvui.currentWindow().arena(), "{s}: {s}", .{ std.fs.path.basename(r.path), r.why }) catch r.why, .{}, .{ .id_extra = i, .expand = .horizontal, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = colors.overflow } });
+        dvui.labelNoFmt(@src(), std.fmt.allocPrint(dvui.currentWindow().arena(), "{s}: {s}", .{ std.fs.path.basename(r.path), r.why }) catch r.why, .{}, .{ .id_extra = i, .expand = .horizontal, .font = words.font(.small), .color_text = .{ .color = colors.overflow } });
     }
 }
 
@@ -13448,7 +13448,7 @@ pub fn objectProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
                 const told = sk_floor_told != null and sk_floor_told.?[0] == k and sk_floor_told.?[1] == n;
                 if (too_few and !told) {
                     sk_floor_told = .{ k, n };
-                    tell(std.fmt.bufPrint(&sk_floor_buf, "Its bindings need at least {d} {s}: remove bindings first to go lower. ", .{ floor, f.prop }) catch "Too few for its bindings. ");
+                    tellFmt("Its bindings need at least {d} {s}: remove bindings first to go lower. ", .{ floor, f.prop });
                     sketch_session.sk_note = doc.state.status;
                     sketch_session.sk_note_until = platform.monotonicNs() + 5 * std.time.ns_per_s;
                 }
@@ -13504,7 +13504,7 @@ fn libraryProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
             const want = if (deg) nv * std.math.pi / 180 else nv;
             if (@abs(want - v) > 1e-12) {
                 if (sketch_session.skEdit(.{ .param_apply = .{ .object = obj, .param = id, .value = want } }) == null) {
-                    tell(std.fmt.bufPrint(&sk_floor_buf, "{s} cannot be {d}: a dimension holds it otherwise, or the shape cannot take it. ", .{ p.name, nv }) catch "That value cannot be applied. ");
+                    tellFmt("{s} cannot be {d}: a dimension holds it otherwise, or the shape cannot take it. ", .{ p.name, nv });
                     sketch_session.sk_note = doc.state.status;
                     sketch_session.sk_note_until = platform.monotonicNs() + 5 * std.time.ns_per_s;
                 }
@@ -13624,7 +13624,7 @@ fn paramLinks(it: sketch_session.SkPlace, obj: skl.GroupId, g: *const skl.group.
             };
         }
         if (bi) |b| if (m.bindingFault(b)) |f| {
-            tell(std.fmt.allocPrint(ar, "{s}: {s}", .{ p.name, f }) catch f);
+            tellFmt("{s}: {s}", .{ p.name, f });
         };
     }
     for (g.paramList(), 0..) |p, k| {
@@ -14042,7 +14042,7 @@ fn dialProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
             const n = @round(nv);
             const floor: f64 = @floatFromInt((if (doc.sketch_edit) |r| doc.state.model.objectCountFloor(ar, r.sketch, obj, f.prop) else skl.composite.countFloor(it.sketch, ar, obj, f.prop, &.{})) catch 0);
             if (n != v and n < floor) {
-                tell(std.fmt.bufPrint(&sk_floor_buf, "Its bindings need at least {d} there: remove bindings first to go lower. ", .{floor}) catch "Too few for its bindings. ");
+                tellFmt("Its bindings need at least {d} there: remove bindings first to go lower. ", .{floor});
             } else if (n != v and sketch_session.skEdit(.{ .object_prop = .{ .object = obj, .name = f.prop, .value = n } }) != null) {
                 if (k == 0) sketch_tools.options.large = @intFromFloat(n) else sketch_tools.options.small = @intFromFloat(n);
                 refreshProblems();
@@ -14375,7 +14375,7 @@ fn statusContent() void {
     if (activeKind() == .sheet) return sheetStatus();
     // Settings: no document to count, only what was said.
     if (activeKind() == .settings) {
-        dvui.labelNoFmt(@src(), i18n.text(doc.state.status), .{}, .{ .gravity_y = 0.5, .expand = .horizontal, .padding = .{ .x = 8, .w = 8, .y = 2, .h = 2 }, .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.65) } });
+        dvui.labelNoFmt(@src(), i18n.text(doc.state.status), .{}, .{ .gravity_y = 0.5, .expand = .horizontal, .padding = .{ .x = 8, .w = 8, .y = 2, .h = 2 }, .color_text = .{ .color = words.ink(.quiet) } });
         return;
     }
     // A 3D view has no pointer position on a plane, nor a zoom against
@@ -14397,7 +14397,7 @@ fn statusContent() void {
         };
     }
     const field: dvui.Options = .{ .gravity_y = 0.5, .padding = .{ .x = 8, .w = 8, .y = 2, .h = 2 } };
-    const muted: dvui.Options = .{ .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.65) } };
+    const muted: dvui.Options = .{ .color_text = .{ .color = words.ink(.quiet) } };
 
     var pos_buf: [64]u8 = undefined;
     // In the shown space's length unit (its own: the default units when
@@ -14486,7 +14486,7 @@ fn sheetStatus() void {
     const a = dvui.currentWindow().arena();
     const st = sheet_view.view.status(a) orelse return;
     const field: dvui.Options = .{ .gravity_y = 0.5, .padding = .{ .x = 8, .w = 8, .y = 2, .h = 2 } };
-    const muted: dvui.Options = .{ .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.65) } };
+    const muted: dvui.Options = .{ .color_text = .{ .color = words.ink(.quiet) } };
     statusSegment(st.block, null, 21);
     const counts = if (st.numbers > 0)
         std.fmt.allocPrint(a, "{d} filled · sum {d} · average {d}", .{ st.filled, roundShown(st.sum), roundShown(st.sum / @as(f64, @floatFromInt(st.numbers))) }) catch ""
@@ -14512,7 +14512,7 @@ fn roundShown(v: f64) f64 {
 fn flowStatus() void {
     const m = &doc.state.model;
     const fid = m.spaces.items[doc.shown_space].galley;
-    var words: usize = 0;
+    var n_words: usize = 0;
     var paragraphs: usize = 1;
     var markup: []const u8 = "";
     if (m.flowIndex(refId(fid))) |fi| {
@@ -14521,16 +14521,16 @@ fn flowStatus() void {
         for (f.items.items) |item| switch (item.what) {
             .run => |r| {
                 var it = std.mem.tokenizeAny(u8, r.content, " \t\n");
-                while (it.next()) |_| words += 1;
+                while (it.next()) |_| n_words += 1;
             },
             .paragraph => paragraphs += 1,
             else => {},
         };
     }
     const field: dvui.Options = .{ .gravity_y = 0.5, .padding = .{ .x = 8, .w = 8, .y = 2, .h = 2 } };
-    const muted: dvui.Options = .{ .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.65) } };
+    const muted: dvui.Options = .{ .color_text = .{ .color = words.ink(.quiet) } };
     var b1: [80]u8 = undefined;
-    statusSegment(std.fmt.bufPrint(&b1, "{d} word{s} · {d} paragraph{s}", .{ words, if (words == 1) "" else "s", paragraphs, if (paragraphs == 1) "" else "s" }) catch "", null, 11);
+    statusSegment(std.fmt.bufPrint(&b1, "{d} word{s} · {d} paragraph{s}", .{ n_words, if (n_words == 1) "" else "s", paragraphs, if (paragraphs == 1) "" else "s" }) catch "", null, 11);
     statusSegment(markup, null, 12);
     var rb: [128]u8 = undefined;
     statusSegment(std.fmt.bufPrint(&rb, "{s} · {d:.0} pt", .{ flow_view.view.flow_editor_face, flow_view.view.flow_editor_pt }) catch "", null, 13);
@@ -14568,6 +14568,11 @@ pub fn say(level: messages.Level, us_text: []const u8) void {
 /// what most of the app's messages go through.
 pub fn tell(text: []const u8) void {
     say(messages.guessLevel(text), text);
+}
+
+/// As `tell`, with values in it.
+pub fn tellFmt(comptime fmt: []const u8, args: anytype) void {
+    sayFmt(messages.guessLevel(fmt), fmt, args);
 }
 
 /// As `say`, formatted (the text kept for the status line).
@@ -14647,8 +14652,8 @@ fn logTabLabel(r: dvui.Rect) void {
     var b = dvui.box(@src(), .{ .dir = .horizontal }, .{ .rect = r, .padding = .{ .x = 8, .w = 8 } });
     defer b.deinit();
     const ink = dvui.themeGet().color(.window, .text);
-    const small = dvui.Font.theme(.body).larger(-3);
-    dvui.labelNoFmt(@src(), "Log", .{}, .{ .gravity_y = 0.5, .padding = .{}, .font = small, .color_text = .{ .color = ink.opacity(0.7) } });
+    const small = words.font(.fine);
+    words.text(@src(), "Log", .{}, .{ .gravity_y = 0.5, .padding = .{}, .font = small, .color_text = .{ .color = ink.opacity(0.7) } });
     if (msg_log.unseen > 0 and !log_pane.drawn()) {
         var buf: [32]u8 = undefined;
         const t = std.fmt.bufPrint(&buf, "{d} new {s}{s}", .{ msg_log.unseen, if (msg_log.unseen_level == .@"error") "error" else "warning", if (msg_log.unseen == 1) "" else "s" }) catch "";
@@ -14658,7 +14663,7 @@ fn logTabLabel(r: dvui.Rect) void {
 
 fn levelColour(l: messages.Level) dvui.Color {
     return switch (l) {
-        .info => dvui.themeGet().color(.window, .text).opacity(0.55),
+        .info => words.ink(.quiet),
         .warning => .{ .r = 0xf2, .g = 0xb1, .b = 0x3a },
         .@"error" => .{ .r = 0xff, .g = 0x6a, .b = 0x4a },
     };
@@ -14678,10 +14683,9 @@ fn logContent() void {
     {
         var head = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = .{ .x = 10, .w = 6, .y = 4, .h = 2 } });
         defer head.deinit();
-        dvui.labelNoFmt(@src(), "Log", .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.heading) });
-        var cb: [32]u8 = undefined;
+        words.text(@src(), "Log", .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.heading) });
         const n = msg_log.entries.items.len;
-        dvui.labelNoFmt(@src(), std.fmt.bufPrint(&cb, "{d} message{s}", .{ n, if (n == 1) "" else "s" }) catch "", .{}, .{ .gravity_y = 0.5, .color_text = .{ .color = ink.opacity(0.55) } });
+        words.label(@src(), "{d} message{s}", .{ n, if (n == 1) "" else "s" }, .{ .gravity_y = 0.5, .color_text = .{ .color = ink.opacity(0.55) } });
         keyButton(@src(), "clear", 0, .{ .gravity_x = 1, .gravity_y = 0.5, .padding = .{ .x = 8, .w = 8, .y = 1, .h = 1 }, .tag = uniqueTag("log.clear") });
     }
     _ = dvui.separator(@src(), .{ .expand = .horizontal });
@@ -14690,9 +14694,9 @@ fn logContent() void {
         var scroll = dvui.scrollArea(@src(), .{ .scroll_info = &log_scroll, .horizontal_bar = .hide }, .{ .expand = .both, .background = false });
         defer scroll.deinit();
         if (msg_log.entries.items.len == 0) {
-            dvui.labelNoFmt(@src(), "Nothing said yet: messages, warnings and the checks' notices collect here.", .{}, .{ .padding = .{ .x = 10, .y = 6 }, .color_text = .{ .color = ink.opacity(0.55) } });
+            words.text(@src(), "Nothing said yet: messages, warnings and the checks' notices collect here.", .{}, .{ .padding = .{ .x = 10, .y = 6 }, .color_text = .{ .color = ink.opacity(0.55) } });
         }
-        const mono = dvui.Font.theme(.mono).larger(-1);
+        const mono = words.font(.code_note);
         for (msg_log.entries.items, 0..) |e, i| {
             var tl = dvui.textLayout(@src(), .{}, .{ .id_extra = i, .expand = .horizontal, .background = false, .padding = .{ .x = 10, .w = 8, .y = 1, .h = 1 } });
             defer tl.deinit();
@@ -14700,7 +14704,7 @@ fn logContent() void {
             // HH:MM:SS, UTC as the autosave's message has it.
             const ds = (std.time.epoch.EpochSeconds{ .secs = @intCast(@max(0, e.time)) }).getDaySeconds();
             tl.addText(std.fmt.bufPrint(&tb, "{d:0>2}:{d:0>2}:{d:0>2}  ", .{ ds.getHoursIntoDay(), ds.getMinutesIntoHour(), ds.getSecondsIntoMinute() }) catch "", .{ .font = mono, .color_text = .{ .color = ink.opacity(0.45) } });
-            if (e.level != .info) tl.addText(if (e.level == .warning) "Warning  " else "Error  ", .{ .color_text = .{ .color = levelColour(e.level) } });
+            if (e.level != .info) tl.addText(i18n.text(if (e.level == .warning) "Warning  " else "Error  "), .{ .color_text = .{ .color = levelColour(e.level) } });
             tl.addText(e.text, .{ .color_text = .{ .color = if (e.level == .info) ink.opacity(0.85) else ink } });
             if (e.count > 1) {
                 var nb: [16]u8 = undefined;
@@ -14708,7 +14712,7 @@ fn logContent() void {
             }
             // A problem still there: a right-click offers its fixes.
             if (e.problem != 0 and problemByKey(e.problem) != null) {
-                tl.addText("  · right-click to fix", .{ .color_text = .{ .color = ink.opacity(0.45) } });
+                tl.addText(i18n.text("  · right-click to fix"), .{ .color_text = .{ .color = ink.opacity(0.45) } });
                 const r = tl.data().borderRectScale().r;
                 for (dvui.events()) |*ev| {
                     if (ev.evt != .mouse or ev.handled) continue;
@@ -15058,7 +15062,7 @@ fn fixChooseGrid(p: *const Problem) void {
 fn fixEditSketch(p: *const Problem) void {
     const index = p.sketch orelse return;
     const home = act(.homeSpace, .{index}) catch {
-        doc.state.status = "The sketch's own space was not made. ";
+        tell("The sketch's own space was not made. ");
         return;
     };
     sketch_session.openHome(home);
@@ -15453,13 +15457,13 @@ fn problemMenu() void {
     const saved_group = pushGroup("problem");
     defer popGroup(saved_group);
     const p = problemByKey(pm.key) orelse {
-        dvui.labelNoFmt(@src(), "Fixed: this problem has gone.", .{}, .{ .padding = .{ .x = 8, .w = 8, .y = 4, .h = 4 } });
+        words.text(@src(), "Fixed: this problem has gone.", .{}, .{ .padding = .{ .x = 8, .w = 8, .y = 4, .h = 4 } });
         return;
     };
     {
         var tl = dvui.textLayout(@src(), .{}, .{ .background = false, .max_size_content = .width(360), .padding = .{ .x = 8, .w = 8, .y = 4, .h = 4 } });
         defer tl.deinit();
-        tl.addText(p.text, .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.75) } });
+        tl.addText(p.text, .{ .font = words.font(.note), .color_text = .{ .color = words.ink(.soft) } });
     }
     _ = dvui.separator(@src(), .{ .expand = .horizontal });
     for (fixes(p.kind), 0..) |f, i| {
@@ -15531,7 +15535,7 @@ fn openUseCase(k: usize) void {
 
 /// The use-case cards, three to a row, in the start screen's middle.
 fn useCaseCards(width: f32) void {
-    dvui.labelNoFmt(@src(), i18n.text("Each starts a new project, ready to change, with the next steps beside it."), .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.65) }, .margin = .{ .h = 10 } });
+    dvui.labelNoFmt(@src(), i18n.text("Each starts a new project, ready to change, with the next steps beside it."), .{}, .{ .gravity_x = 0.5, .font = words.font(.note), .color_text = .{ .color = words.ink(.quiet) }, .margin = .{ .h = 10 } });
     const gap: f32 = 14;
     const per_row: usize = if (width >= 3 * 200 + 2 * gap) 3 else 2;
     const card_w = @min(260, (width - gap * @as(f32, @floatFromInt(per_row - 1))) / @as(f32, @floatFromInt(per_row)));
@@ -15580,11 +15584,11 @@ fn useCaseCard(k: usize, w: f32, left: f32) bool {
         _ = dvui.image(@src(), .{ .source = .{ .imageFile = .{ .bytes = uc.picture, .name = uc.picture_name } }, .shrink = .ratio }, .{ .gravity_x = 0.5, .min_size_content = .{ .w = w, .h = ph }, .max_size_content = .{ .w = w, .h = ph } });
         var text = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .padding = .{ .x = 12, .w = 12, .y = 8, .h = 10 } });
         defer text.deinit();
-        dvui.labelNoFmt(@src(), i18n.text(uc.title), .{}, .{ .font = dvui.Font.theme(.heading).larger(-1), .padding = .{} });
+        dvui.labelNoFmt(@src(), i18n.text(uc.title), .{}, .{ .font = words.font(.card), .padding = .{} });
         var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .padding = .{ .y = 3, .h = 4 } });
-        tl.addText(i18n.text(uc.line), .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = ink.opacity(0.8) } });
+        tl.addText(i18n.text(uc.line), .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(0.8) } });
         tl.deinit();
-        dvui.labelNoFmt(@src(), i18n.text(uc.made), .{}, .{ .font = dvui.Font.theme(.body).larger(-3), .padding = .{}, .color_text = .{ .color = colors.accent } });
+        dvui.labelNoFmt(@src(), i18n.text(uc.made), .{}, .{ .font = words.font(.fine), .padding = .{}, .color_text = .{ .color = colors.accent } });
     }
     const clicked = bw.clicked();
     bw.drawFocus();
@@ -15613,8 +15617,8 @@ fn useCaseGuide() void {
         var head = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .h = 6 } });
         defer head.deinit();
         var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal });
-        dvui.labelNoFmt(@src(), i18n.text("Next steps"), .{}, .{ .font = dvui.Font.theme(.body).larger(-3), .padding = .{}, .color_text = .{ .color = colors.accent } });
-        dvui.labelNoFmt(@src(), i18n.text(uc.title), .{}, .{ .font = dvui.Font.theme(.heading).larger(-1), .padding = .{} });
+        dvui.labelNoFmt(@src(), i18n.text("Next steps"), .{}, .{ .font = words.font(.fine), .padding = .{}, .color_text = .{ .color = colors.accent } });
+        dvui.labelNoFmt(@src(), i18n.text(uc.title), .{}, .{ .font = words.font(.card), .padding = .{} });
         col.deinit();
         if (dvui.button(@src(), "\u{00d7}", .{}, .{ .gravity_y = 0, .padding = .{ .x = 7, .w = 7, .y = 1, .h = 3 }, .corners = .all(6), .background = false, .border = .{}, .color_text = .{ .color = ink.opacity(0.6) } })) guide = null;
     }
@@ -15624,8 +15628,8 @@ fn useCaseGuide() void {
         _ = dvui.checkbox(@src(), &guide_done[i], null, .{ .gravity_y = 0, .padding = .{ .x = 0, .w = 4, .y = 2 } });
         var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .padding = .{ .y = 1 } });
         var nb: [8]u8 = undefined;
-        tl.addText(std.fmt.bufPrint(&nb, "{d}. ", .{i + 1}) catch "", .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = ink.opacity(0.55) } });
-        tl.addText(i18n.text(s), .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = ink.opacity(if (guide_done[i]) 0.45 else 0.95) } });
+        tl.addText(std.fmt.bufPrint(&nb, "{d}. ", .{i + 1}) catch "", .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(0.55) } });
+        tl.addText(i18n.text(s), .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(if (guide_done[i]) 0.45 else 0.95) } });
         tl.deinit();
     }
 }
@@ -16333,14 +16337,14 @@ fn guidePane(h: f32) void {
         var head = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = .{ .x = 14, .w = 8, .y = 10, .h = 6 } });
         defer head.deinit();
         var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal });
-        dvui.labelNoFmt(@src(), i18n.text("Guide"), .{}, .{ .font = dvui.Font.theme(.body).larger(-3), .padding = .{}, .color_text = .{ .color = colors.accent } });
+        dvui.labelNoFmt(@src(), i18n.text("Guide"), .{}, .{ .font = words.font(.fine), .padding = .{}, .color_text = .{ .color = colors.accent } });
         dvui.labelNoFmt(@src(), i18n.text(g.title), .{}, .{ .font = dvui.Font.theme(.heading), .padding = .{} });
-        dvui.labelNoFmt(@src(), i18n.text(g.project), .{}, .{ .font = dvui.Font.theme(.body).larger(-2), .padding = .{}, .color_text = .{ .color = ink.opacity(0.6) } });
+        dvui.labelNoFmt(@src(), i18n.text(g.project), .{}, .{ .font = words.font(.small), .padding = .{}, .color_text = .{ .color = ink.opacity(0.6) } });
         col.deinit();
         if (dvui.button(@src(), "\u{00d7}", .{}, .{ .tag = "guide.close", .gravity_y = 0, .padding = .{ .x = 7, .w = 7, .y = 1, .h = 3 }, .corners = .all(6), .background = false, .border = .{}, .color_text = .{ .color = ink.opacity(0.6) } }) or pressedByScript("guide.close")) guide_open = false;
     }
     // Guided motions on or off (plan 13).
-    if (dvui.checkbox(@src(), &guide_motions, i18n.text("Guided motions"), .{ .tag = "guide.motions", .margin = .{ .x = 14, .h = 4 }, .font = dvui.Font.theme(.body).larger(-2) }) or pressedByScript("guide.motions")) {
+    if (dvui.checkbox(@src(), &guide_motions, i18n.text("Guided motions"), .{ .tag = "guide.motions", .margin = .{ .x = 14, .h = 4 }, .font = words.font(.small) }) or pressedByScript("guide.motions")) {
         if (pressedByScript("guide.motions")) guide_motions = !guide_motions;
     }
     var scroll = dvui.scrollArea(@src(), .{}, .{ .expand = .both, .background = false });
@@ -16387,10 +16391,10 @@ fn guidePane(h: f32) void {
             var nb: [8]u8 = undefined;
             dvui.labelNoFmt(@src(), std.fmt.bufPrint(&nb, "{d}", .{ci + 1}) catch "", .{}, .{ .font = dvui.Font.theme(.heading), .padding = .{ .w = 10 }, .color_text = .{ .color = if (done == c.steps.len) colors.accent else ink.opacity(0.45) } });
             var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal });
-            dvui.labelNoFmt(@src(), i18n.text(c.title), .{}, .{ .font = dvui.Font.theme(.heading).larger(-2), .padding = .{} });
+            dvui.labelNoFmt(@src(), i18n.text(c.title), .{}, .{ .font = words.font(.group), .padding = .{} });
             var pb: [48]u8 = undefined;
             const prog = if (known) std.fmt.bufPrint(&pb, "{d} of {d} done", .{ done, c.steps.len }) catch "" else if (guidePartOpen(ci) != null) std.fmt.bufPrint(&pb, "{d} of {d} ticked; open it to see the rest", .{ done, c.steps.len }) catch "" else "not started";
-            dvui.labelNoFmt(@src(), prog, .{}, .{ .font = dvui.Font.theme(.body).larger(-3), .padding = .{}, .color_text = .{ .color = ink.opacity(0.55) } });
+            dvui.labelNoFmt(@src(), prog, .{}, .{ .font = words.font(.fine), .padding = .{}, .color_text = .{ .color = ink.opacity(0.55) } });
             col.deinit();
         }
         const clicked = bw.clicked() or pressedByScript(ctag);
@@ -16400,7 +16404,7 @@ fn guidePane(h: f32) void {
         if (!open) continue;
         // The chapter open: its line, then its steps or a way into it.
         var tl = dvui.textLayout(@src(), .{}, .{ .id_extra = ci, .expand = .horizontal, .background = false, .padding = .{ .x = 4, .y = 4, .h = 4 } });
-        tl.addText(i18n.text(c.line), .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = ink.opacity(0.75) } });
+        tl.addText(i18n.text(c.line), .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(0.75) } });
         tl.deinit();
         if (!here) {
             const exists = guidePartOpen(ci) != null;
@@ -16431,15 +16435,14 @@ fn guidePane(h: f32) void {
             defer col.deinit();
             var st = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .padding = .{ .y = 1 } });
             var nb: [8]u8 = undefined;
-            st.addText(std.fmt.bufPrint(&nb, "{d}. ", .{si + 1}) catch "", .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = ink.opacity(0.55) } });
-            st.addText(guideText(ar, i18n.text(s.text)), .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = ink.opacity(if (on) 0.5 else 0.95) } });
+            st.addText(std.fmt.bufPrint(&nb, "{d}. ", .{si + 1}) catch "", .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(0.55) } });
+            st.addText(guideText(ar, i18n.text(s.text)), .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(if (on) 0.5 else 0.95) } });
             st.deinit();
             // The motion to make now, underlined in the accent.
             if (beat_now) |bn| if (bn.ci == ci and bn.si == si) if (currentBeat(s)) |bi| {
-                var nb2: [16]u8 = undefined;
                 var bl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .padding = .{ .y = 1 } });
-                bl.addText(std.fmt.bufPrint(&nb2, "{d} of {d}  ", .{ bi + 1, s.beats.len }) catch "", .{ .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = ink.opacity(0.55) } });
-                bl.addText(guideText(ar, i18n.text(s.beats[bi].say)), .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = colors.accent } });
+                bl.addText(words.fmt("{d} of {d}  ", .{ bi + 1, s.beats.len }), .{ .font = words.font(.small), .color_text = .{ .color = ink.opacity(0.55) } });
+                bl.addText(guideText(ar, i18n.text(s.beats[bi].say)), .{ .font = words.font(.note), .color_text = .{ .color = colors.accent } });
                 bl.deinit();
                 const lr = bl.data().contentRectScale().r;
                 const ns2 = dvui.windowNaturalScale();
@@ -16448,7 +16451,7 @@ fn guidePane(h: f32) void {
             if (s.element != null and !on) {
                 var mb: [48]u8 = undefined;
                 const mtag = ar.dupe(u8, std.fmt.bufPrint(&mb, "guide.show-me.{d}", .{si + 1}) catch "guide.show-me") catch "guide.show-me";
-                if (dvui.labelClick(@src(), "{s}", .{i18n.text("Show me")}, .{}, .{ .tag = mtag, .padding = .{ .y = 1 }, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = colors.accent } }) or pressedByScript(mtag)) guideShowMe(s);
+                if (dvui.labelClick(@src(), "{s}", .{i18n.text("Show me")}, .{}, .{ .tag = mtag, .padding = .{ .y = 1 }, .font = words.font(.small), .color_text = .{ .color = colors.accent } }) or pressedByScript(mtag)) guideShowMe(s);
             }
         }
         if (all_done and ci + 1 < g.chapters.len) {
@@ -16506,7 +16509,7 @@ fn startWorkspace(k: usize) void {
 /// they go together.
 fn workspaceCards(width: f32) void {
     const ink = dvui.themeGet().color(.window, .text);
-    dvui.labelNoFmt(@src(), i18n.text("How would you like to start?"), .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.title).larger(2), .margin = .{ .y = 2, .h = 2 } });
+    dvui.labelNoFmt(@src(), i18n.text("How would you like to start?"), .{}, .{ .gravity_x = 0.5, .font = words.font(.banner), .margin = .{ .y = 2, .h = 2 } });
     dvui.labelNoFmt(@src(), i18n.text("Each starts a new project in that workspace."), .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.body), .color_text = .{ .color = ink.opacity(0.65) }, .margin = .{ .h = 12 } });
     const gap: f32 = 12;
     const card_w = @min(420, (width - gap) / 2);
@@ -16533,9 +16536,9 @@ fn workspaceCards(width: f32) void {
         };
         inline for (parts, 0..) |p, i| {
             if (p.chip) {
-                dvui.labelNoFmt(@src(), i18n.text(p.t), .{}, .{ .id_extra = i, .font = dvui.Font.theme(.body).larger(-2), .padding = .{ .x = 8, .w = 8, .y = 1, .h = 2 }, .margin = .{ .x = 3, .w = 3 }, .background = true, .corners = .all(9), .color_fill = .{ .color = colors.accent_tint }, .color_text = .{ .color = ink.opacity(0.85) } });
+                dvui.labelNoFmt(@src(), i18n.text(p.t), .{}, .{ .id_extra = i, .font = words.font(.small), .padding = .{ .x = 8, .w = 8, .y = 1, .h = 2 }, .margin = .{ .x = 3, .w = 3 }, .background = true, .corners = .all(9), .color_fill = .{ .color = colors.accent_tint }, .color_text = .{ .color = ink.opacity(0.85) } });
             } else {
-                dvui.labelNoFmt(@src(), i18n.text(p.t), .{}, .{ .id_extra = i, .gravity_y = 0.5, .font = dvui.Font.theme(.body).larger(-2), .padding = .{ .x = 2, .w = 2 }, .color_text = .{ .color = ink.opacity(0.6) } });
+                dvui.labelNoFmt(@src(), i18n.text(p.t), .{}, .{ .id_extra = i, .gravity_y = 0.5, .font = words.font(.small), .padding = .{ .x = 2, .w = 2 }, .color_text = .{ .color = ink.opacity(0.6) } });
             }
         }
     }
@@ -16571,13 +16574,13 @@ fn workspaceCard(k: usize, w: f32, left: f32) bool {
             var head = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
             defer head.deinit();
             dvui.labelNoFmt(@src(), i18n.text(ws.title), .{}, .{ .font = dvui.Font.theme(.heading), .padding = .{} });
-            dvui.labelNoFmt(@src(), ws.key, .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.mono).larger(-2), .padding = .{ .x = 6, .w = 6, .y = 0, .h = 1 }, .margin = .{ .x = 8 }, .background = true, .corners = .all(4), .color_fill = .{ .color = ink.opacity(0.08) }, .color_text = .{ .color = ink.opacity(0.7) } });
+            dvui.labelNoFmt(@src(), ws.key, .{}, .{ .gravity_y = 0.5, .font = words.font(.code_small), .padding = .{ .x = 6, .w = 6, .y = 0, .h = 1 }, .margin = .{ .x = 8 }, .background = true, .corners = .all(4), .color_fill = .{ .color = ink.opacity(0.08) }, .color_text = .{ .color = ink.opacity(0.7) } });
         }
         var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .padding = .{ .y = 3, .h = 5 } });
-        tl.addText(i18n.text(ws.line), .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = ink.opacity(0.8) } });
+        tl.addText(i18n.text(ws.line), .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(0.8) } });
         tl.deinit();
         var tf = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .padding = .{} });
-        tf.addText(i18n.text(ws.feeds), .{ .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = colors.accent } });
+        tf.addText(i18n.text(ws.feeds), .{ .font = words.font(.small), .color_text = .{ .color = colors.accent } });
         tf.deinit();
     }
     const clicked = bw.clicked();
@@ -16596,7 +16599,7 @@ fn startTabs(width: f32) void {
         for (names, 0..) |n, k| {
             const on = start_tab == k;
             var wd: dvui.WidgetData = undefined;
-            if (dvui.button(@src(), i18n.text(n), .{}, .{ .id_extra = k, .data_out = &wd, .padding = .{ .x = 4, .w = 4, .y = 4, .h = 6 }, .margin = .{ .w = 18 }, .background = false, .border = .{}, .corners = .all(0), .font = if (on) dvui.Font.theme(.heading).larger(-2) else dvui.Font.theme(.body), .color_text = .{ .color = ink.opacity(if (on) 1 else 0.65) } })) start_tab = k;
+            if (dvui.button(@src(), i18n.text(n), .{}, .{ .id_extra = k, .data_out = &wd, .padding = .{ .x = 4, .w = 4, .y = 4, .h = 6 }, .margin = .{ .w = 18 }, .background = false, .border = .{}, .corners = .all(0), .font = if (on) words.font(.group) else dvui.Font.theme(.body), .color_text = .{ .color = ink.opacity(if (on) 1 else 0.65) } })) start_tab = k;
             if (on) {
                 const br = wd.borderRectScale().r;
                 const ns = dvui.windowNaturalScale();
@@ -16609,7 +16612,7 @@ fn startTabs(width: f32) void {
         else => {
             var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .gravity_x = 0.5, .min_size_content = .{ .w = @min(width, 560), .h = 10 }, .max_size_content = .{ .w = @min(width, 560), .h = dvui.max_float_safe } });
             defer col.deinit();
-            dvui.labelNoFmt(@src(), i18n.text("Each opens as a new project, a copy you can change."), .{}, .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = ink.opacity(0.65) }, .margin = .{ .h = 6 } });
+            dvui.labelNoFmt(@src(), i18n.text("Each opens as a new project, a copy you can change."), .{}, .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(0.65) }, .margin = .{ .h = 6 } });
             startExamples();
         },
     }

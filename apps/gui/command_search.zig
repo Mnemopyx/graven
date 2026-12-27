@@ -17,6 +17,7 @@ const elements = @import("elements.zig");
 const maturity = @import("maturity.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 const i18n = @import("i18n.zig");
+const words = @import("words.zig");
 
 /// A command search can find: its action and the name it is known by.
 /// A button drawn on screen (a ribbon key, a tool's strip, a pane's
@@ -191,8 +192,7 @@ pub fn field() void {
         if (c.tag) |t| {
             app.pushButtonEvent(t, c.arg);
         } else if (!app.runButtonAction(.{ .action = c.action, .arg = 0 })) {
-            var b: [200]u8 = undefined;
-            app.tell(std.fmt.bufPrint(&b, "{s}: nothing for it to do here. ", .{i18n.text(c.label)}) catch "Nothing for it to do here. ");
+            app.tellFmt("{s}: nothing for it to do here. ", .{i18n.text(c.label)});
         }
         redraw.ask();
     }
@@ -250,10 +250,10 @@ fn results(at: dvui.Rect.Physical, res: []const Command) ?Command {
             // Where it belongs (its action's first part), faint.
             const name = keymap.R.actionName(c.action);
             const area = name[0 .. std.mem.indexOfScalar(u8, name, '.') orelse name.len];
-            dvui.labelNoFmt(@src(), area, .{}, .{ .gravity_y = 0.5, .padding = .{ .x = 10 }, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = app.colors.chrome_muted } });
+            dvui.labelNoFmt(@src(), area, .{}, .{ .gravity_y = 0.5, .padding = .{ .x = 10 }, .font = words.font(.small), .color_text = .{ .color = app.colors.chrome_muted } });
             var kb: [48]u8 = undefined;
             if (ribbon_pane.badgeOfAction(&kb, c.action, c.arg)) |key| {
-                dvui.labelNoFmt(@src(), key, .{}, .{ .gravity_x = 1, .gravity_y = 0.5, .padding = .{ .x = 6, .y = 1, .w = 6, .h = 1 }, .background = true, .corners = .all(3), .border = .all(1), .color_border = .{ .color = app.colors.hairline }, .color_fill = .{ .color = app.colors.desk }, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = app.colors.chrome_ink } });
+                dvui.labelNoFmt(@src(), key, .{}, .{ .gravity_x = 1, .gravity_y = 0.5, .padding = .{ .x = 6, .y = 1, .w = 6, .h = 1 }, .background = true, .corners = .all(3), .border = .all(1), .color_border = .{ .color = app.colors.hairline }, .color_fill = .{ .color = app.colors.desk }, .font = words.font(.small), .color_text = .{ .color = app.colors.chrome_ink } });
             }
         }
         if (bw.hovered()) chosen = i;

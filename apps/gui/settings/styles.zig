@@ -12,6 +12,7 @@
 const std = @import("std");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const words = @import("../words.zig");
 const refId = layout.model.refId;
 const optId = layout.model.optId;
 const app = @import("../main.zig");
@@ -142,7 +143,7 @@ fn kindTabs() void {
         bw.drawBackground();
         var cb: [48]u8 = undefined;
         const text = std.fmt.bufPrint(&cb, "{s}  {d}", .{ i18n.text(k.label()), count(k) }) catch k.label();
-        dvui.labelNoFmt(@src(), text, .{}, .{ .padding = .all(0), .font = if (on) dvui.Font.theme(.body).withWeight(.bold) else dvui.Font.theme(.body), .color_text = .{ .color = app.colors.chrome_ink } });
+        dvui.labelNoFmt(@src(), text, .{}, .{ .padding = .all(0), .font = if (on) words.font(.strong) else dvui.Font.theme(.body), .color_text = .{ .color = app.colors.chrome_ink } });
         if (on) {
             const r = bw.data().borderRectScale().r;
             const sc = dvui.windowNaturalScale();
@@ -178,7 +179,7 @@ fn styleRow(i: usize, n: usize) void {
     });
     bw.processEvents();
     bw.drawBackground();
-    dvui.labelNoFmt(@src(), name, .{}, .{ .padding = .all(0), .font = if (on) dvui.Font.theme(.body).withWeight(.bold) else dvui.Font.theme(.body) });
+    dvui.labelNoFmt(@src(), name, .{}, .{ .padding = .all(0), .font = if (on) words.font(.strong) else dvui.Font.theme(.body) });
     if (bw.clicked()) app.pushButtonEvent(tag, @intCast(i));
     bw.drawFocus();
     bw.deinit();

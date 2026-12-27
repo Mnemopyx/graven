@@ -8,6 +8,7 @@ const canvas_theme = @import("../canvas/theme.zig");
 const browser_pane = @import("../browser_pane.zig");
 const layout = @import("graven_layout");
 const controls = @import("controls.zig");
+const title_bar = @import("../title_bar.zig");
 const sketch_run = @import("../sketch/run.zig");
 const following = @import("../following.zig");
 const recovery_log = @import("../recovery_log.zig");
@@ -274,14 +275,14 @@ pub fn appearance() void {
 
 pub fn displaySection() void {
     controls.heading("This screen", 1);
-    buttonRow("Color", "settings.display-correction", 2);
+    buttonRow("Color", "settings.display-correction");
     controls.note("Gamma and white point for this screen, and its color profile.", 3);
-    buttonRow("Size", "settings.calibrate-screen-size", 4);
+    buttonRow("Size", "settings.calibrate-screen-size");
     controls.note("Measure a line on the screen with a ruler, so 1:1 on the canvas is true size. This computer's setting only.", 5);
 }
 
-fn buttonRow(name: []const u8, id: []const u8, n: usize) void {
-    var row = dvui.box(@src(), .{ .dir = controls.rowDir() }, .{ .expand = .horizontal, .id_extra = n, .margin = .{ .y = 3 } });
+fn buttonRow(name: []const u8, id: []const u8) void {
+    var row = dvui.box(@src(), .{ .dir = controls.rowDir() }, .{ .expand = .horizontal, .id_extra = title_bar.nameId(id, 0), .margin = .{ .y = 3 } });
     defer row.deinit();
     dvui.labelNoFmt(@src(), i18n.text(name), .{}, .{ .min_size_content = .{ .w = 170 }, .gravity_y = 0.5, .color_text = .{ .color = app.colors.chrome_ink.opacity(0.85) } });
     app.keyButton(@src(), id, 0, .{ .tag = id, .gravity_y = 0.5 });

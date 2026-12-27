@@ -578,6 +578,19 @@ pub fn build(b: *std.Build) void {
     run_prompts.setCwd(b.path("."));
     run_prompts.has_side_effects = true;
     test_step.dependOn(&run_prompts.step);
+    // The scripts that read the GUI's sources for what goes round its
+    // frameworks: menu items, widget ids, canvas colours, words and looks,
+    // and US spellings with no other English (where there is a Python).
+    const checks = b.step("checks", "Check the GUI's sources: menus, widget ids, colours, words and text styles, translations");
+    if (b.findProgram(.{ .names = &.{ "python3", "python" } })) |python| {
+        for ([_][]const u8{ "check-menu-actions", "check-widget-ids", "check-sketch-colours", "check-words", "i18n-check" }) |name| {
+            const run = b.addSystemCommand(&.{ python, b.fmt("scripts/{s}.py", .{name}) });
+            run.setCwd(b.path("."));
+            run.has_side_effects = true;
+            checks.dependOn(&run.step);
+            test_step.dependOn(&run.step);
+        }
+    }
     b.step("prompts-test", "Check that prompts are drawn by apps/gui/prompts.zig only").dependOn(&run_prompts.step);
     const jobs_test_step = b.step("jobs-test", "Run the tests of work off the event thread (lib/jobs)");
     jobs_test_step.dependOn(&run_jobs.step);

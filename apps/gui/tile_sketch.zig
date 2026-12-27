@@ -2,6 +2,7 @@ const std = @import("std");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const words = @import("words.zig");
 const skl = layout.model.sketch_;
 const icons = @import("icons.zig");
 const canvas_theme = @import("canvas/theme.zig");
@@ -135,7 +136,7 @@ fn sketchPreview(id: layout.model.PrototypeId, ps: layout.model.PrototypeSketch)
     const labels = &doc.state.labels.?;
     const pitch: geom.Box = .{ .x0 = 0, .y0 = 0, .x1 = w, .y1 = h };
     const shapes = (labels.sketchShapes(dvui.currentWindow().arena(), ps, &.{}, pitch, &.{}) catch null) orelse {
-        dvui.labelNoFmt(@src(), "It does not solve at this size.", .{}, .{ .gravity_x = 0.5, .gravity_y = 0.5, .color_text = .{ .color = canvas_colours.now.problem } });
+        words.text(@src(), "It does not solve at this size.", .{}, .{ .gravity_x = 0.5, .gravity_y = 0.5, .color_text = .{ .color = canvas_colours.now.problem } });
         return;
     };
     // Fit the pitch box, with a margin.

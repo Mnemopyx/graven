@@ -9,8 +9,8 @@ import re, sys, glob, tomllib
 
 US = r"\b(colou?r(?:s|ed|ing)?|center(?:s|ed|ing|line|lines)?|license[ds]?|gr[a]y|meters?|millimeters?|centimeters?|catalog(?:s|ue)?|behavior|favorite|analyz\w*|organiz\w*|recogniz\w*|optimiz\w*)\b"
 us_re = re.compile(US.replace("colou?r", "color").replace("catalog(?:s|ue)?", "catalogs?"), re.I)
-skip = {"apps/gui/harness_test.zig", "apps/gui/i18n.zig", "apps/gui/desktop.zig"}
-files = [f for f in glob.glob("apps/gui/*.zig") if f not in skip]
+skip = {"apps/gui/harness_test.zig", "apps/gui/i18n.zig", "apps/gui/desktop.zig", "apps/gui/ext_icon_rules.zig", "apps/gui/inspector.zig"}
+files = [f for f in glob.glob("apps/gui/**/*.zig", recursive=True) if f not in skip and not f.endswith("_test.zig")]
 
 with open("apps/gui/i18n/en-001.toml", "rb") as fh:
     cat = tomllib.load(fh)
@@ -34,6 +34,8 @@ for f, s in src.items():
             t = unzig(m.group(1))
             if not us_re.search(t) or " " not in t and "." in t:
                 continue  # ids such as fill.color are keys, not text
+            if '.name = "' + m.group(1) + '"' in line and '.label' in line:
+                continue  # a setting's value
             if rid and (ids.get(rid.group(1)) or ids.get(rid.group(1) + ":tip")) and (
                     'label = "' + m.group(1) in line and rid.group(1) in ids
                     or 'tip = "' + m.group(1) in line and rid.group(1) + ":tip" in ids

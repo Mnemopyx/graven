@@ -15,6 +15,7 @@ const app = @import("main.zig");
 const doc = @import("doc.zig");
 const off_thread = @import("off_thread.zig");
 const redraw = @import("redraw.zig");
+const words = @import("words.zig");
 const kit = tools.views;
 
 /// How far a press may stray and still be a click, points.
@@ -255,7 +256,7 @@ fn draw() void {
     };
     var lb: [96]u8 = undefined;
     const label = app.viewLabel(&lb, session.run.given[0].view.?);
-    const font = dvui.Font.theme(.body).larger(-2);
+    const font = words.font(.small);
     const size = font.textSize(label);
     const box: dvui.Rect.Physical = .{ .x = pointer.x + 12 * s, .y = pointer.y + 8 * s, .w = (size.w + 12) * s, .h = (size.h + 6) * s };
     box.fill(.all(4 * s), .{ .color = .{ .color = colors.titlebar.opacity(0.95) } });

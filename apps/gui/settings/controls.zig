@@ -3,6 +3,7 @@ const std = @import("std");
 const dvui = @import("dvui");
 const app = @import("../main.zig");
 const i18n = @import("../i18n.zig");
+const words = @import("../words.zig");
 
 /// A paragraph, wrapped; `faint` in the muted ink.
 pub fn para(text: []const u8, id: usize, faint: bool) void {
@@ -13,7 +14,7 @@ pub fn para(text: []const u8, id: usize, faint: bool) void {
 
 /// A group's heading, small caps as the panes' are.
 pub fn heading(text: []const u8, id: usize) void {
-    dvui.labelNoFmt(@src(), i18n.text(text), .{}, .{ .id_extra = title_bar.nameId(text, @intCast(id)), .font = dvui.Font.theme(.body).larger(-1).withWeight(.bold), .color_text = .{ .color = app.colors.chrome_muted }, .margin = .{ .y = 14, .h = 6 } });
+    dvui.labelNoFmt(@src(), i18n.text(text), .{}, .{ .id_extra = title_bar.nameId(text, @intCast(id)), .font = words.font(.note).withWeight(.bold), .color_text = .{ .color = app.colors.chrome_muted }, .margin = .{ .y = 14, .h = 6 } });
 }
 
 /// A setting's row's direction: its name beside what sets it, or above it
@@ -53,7 +54,7 @@ pub fn rowName(name: []const u8) void {
 pub fn note(text: []const u8, id: usize) void {
     var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .id_extra = title_bar.nameId(text, @intCast(id)), .margin = .{ .x = 0, .y = 0, .h = 10 }, .padding = .all(0) });
     defer tl.deinit();
-    tl.addText(i18n.text(text), .{ .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = app.colors.chrome_muted } });
+    tl.addText(i18n.text(text), .{ .font = words.font(.small), .color_text = .{ .color = app.colors.chrome_muted } });
 }
 
 pub fn choice(comptime T: type, name: []const u8, value: *T, labels: []const []const u8, id: usize) bool {

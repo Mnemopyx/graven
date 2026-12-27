@@ -12,6 +12,7 @@
 //! camera does: nothing about playback is a mode.
 
 const std = @import("std");
+const i18n = @import("i18n.zig");
 const dvui = @import("dvui");
 const redraw = @import("redraw.zig");
 const layout = @import("graven_layout");
@@ -27,6 +28,7 @@ const manufacture_view = @import("manufacture_view.zig");
 const mesh_jobs = @import("view3d/mesh_jobs.zig");
 const ribbon_tiles = @import("ribbon_tiles.zig");
 const ui = @import("graven_ui");
+const words = @import("words.zig");
 const gcode = layout.gcode;
 const geom = layout.geom;
 const ObjectId = layout.model.ObjectId;
@@ -602,7 +604,7 @@ pub fn timeline(v: u8, plan_id: ObjectId) void {
     const mp = doc.state.model.machine_programs.items[i].*;
     const r = derived(i) orelse {
         var tl = dvui.textLayout(@src(), .{}, .{ .background = true, .gravity_x = 0.5, .gravity_y = 0, .margin = .all(8), .padding = .all(6), .id_extra = v });
-        tl.addText("Reading the machine program…", .{});
+        tl.addText(i18n.text("Reading the machine program…"), .{});
         tl.deinit();
         return;
     };
@@ -635,8 +637,7 @@ pub fn timeline(v: u8, plan_id: ObjectId) void {
     {
         var pane = dvui.box(@src(), .{ .dir = .vertical }, .{ .background = true, .color_fill = .{ .color = app.colors.desk.opacity(0.9) }, .gravity_x = 1, .gravity_y = 0, .margin = .{ .x = 8, .y = 0, .w = 8, .h = 8 }, .padding = .all(6), .min_size_content = .{ .w = 300 }, .id_extra = v + 50 });
         defer pane.deinit();
-        var hb: [96]u8 = undefined;
-        dvui.labelNoFmt(@src(), std.fmt.bufPrint(&hb, "{s} · line {d} of {d}", .{ mp.name, line, p.lines }) catch "", .{}, .{ .font = dvui.themeGet().font_heading, .id_extra = 1 });
+        words.label(@src(), "{s} · line {d} of {d}", .{ mp.name, line, p.lines }, .{ .font = dvui.themeGet().font_heading, .id_extra = 1 });
         const before: u32 = 7;
         const first = if (line > before) line - before else 1;
         var n: u32 = first;

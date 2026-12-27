@@ -213,7 +213,7 @@ fn cellStyleProperties(sh: *const layout.model.LegendSheet) void {
     if (other.items.len > 0) app.propText("Other properties", "{s}", .{other.items}, 9726);
     if (app.textProp("Add a property", "", 9727)) |typed| {
         const colon = std.mem.indexOfScalar(u8, typed, ':') orelse {
-            doc.state.status = "A property is written key: value (fill: lightyellow). ";
+            app.tell("A property is written key: value (fill: lightyellow). ");
             return;
         };
         const key = std.mem.trim(u8, typed[0..colon], " ");

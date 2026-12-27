@@ -9,6 +9,7 @@ const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
 const geom = layout.geom;
 const app = @import("../main.zig");
+const title_bar = @import("../title_bar.zig");
 const doc = @import("../doc.zig");
 const keymap = @import("../keymap.zig");
 const icons = @import("../icons.zig");
@@ -342,11 +343,12 @@ fn setRow(s: *const skl.Sketch, held: []const skl.ConstraintId) void {
     if (held.len == 0) return;
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{});
     defer row.deinit();
-    if (leadable(s, held)) |c| textButton("sketch.set.lead", 0, s.constraints.items[c].kind.member.leads);
-    textButton("sketch.set.leave", 1, false);
+    if (leadable(s, held)) |c| textButton("sketch.set.lead", s.constraints.items[c].kind.member.leads);
+    textButton("sketch.set.leave", false);
 }
 
-fn textButton(comptime id: []const u8, n: usize, on: bool) void {
+fn textButton(comptime id: []const u8, on: bool) void {
+    const n = title_bar.nameId(id, 0);
     const e = elements.find(id) orelse return;
     const tag = app.uniqueTag(id);
     var wd: dvui.WidgetData = undefined;

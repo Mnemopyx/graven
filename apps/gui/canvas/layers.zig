@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const words = @import("../words.zig");
 const skl = layout.model.sketch_;
 const glyphic = @import("graven_glyphic");
 const text_sample = @import("../text_sample.zig");
@@ -292,7 +293,7 @@ pub fn layersPalette() void {
     const m = entries.len;
     var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .padding = .all(6) });
     defer col.deinit();
-    dvui.labelNoFmt(@src(), "Layers, top first", .{}, .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) }, .margin = .{ .x = 2, .h = 4 } });
+    words.text(@src(), "Layers, top first", .{}, .{ .font = words.font(.note), .color_text = .{ .color = words.ink(.quiet) }, .margin = .{ .x = 2, .h = 4 } });
     var removed: ?usize = null;
     var before: ?usize = null;
     {
@@ -334,7 +335,7 @@ pub fn layersPalette() void {
             }
             // Its name chooses it, its settings shown beside the list; the
             // view's own are set in italic.
-            const dim: ?dvui.ColorOrGradient = if (visible) null else .{ .color = dvui.themeGet().color(.window, .text).opacity(0.5) };
+            const dim: ?dvui.ColorOrGradient = if (visible) null else .{ .color = words.ink(.faint) };
             switch (e) {
                 .doc => |li| {
                     const tag = app.uniqueTag(std.fmt.allocPrint(dvui.currentWindow().arena(), "{s}.choose", .{base}) catch base);
@@ -356,7 +357,7 @@ pub fn layersPalette() void {
                     var bw: dvui.ButtonWidget = undefined;
                     bw.init(@src(), .{}, .{ .expand = .horizontal, .id_extra = id_extra, .tag = tag, .padding = .{ .x = 4, .w = 4, .y = 3, .h = 4 }, .margin = .all(0), .background = false, .gravity_y = 0.5 });
                     bw.processEvents();
-                    dvui.labelNoFmt(@src(), name, .{}, .{ .padding = .all(0), .margin = .all(0), .font = dvui.Font.theme(.body).withStyle(.italic), .color_text = dim });
+                    dvui.labelNoFmt(@src(), name, .{}, .{ .padding = .all(0), .margin = .all(0), .font = words.font(.emphasis), .color_text = dim });
                     if (bw.clicked()) app.pushButtonEvent(tag, arg);
                     bw.deinit();
                 },

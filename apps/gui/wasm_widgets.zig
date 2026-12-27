@@ -32,6 +32,7 @@ const layout = @import("graven_layout");
 const castle_wamr = @import("castle_wamr");
 const c = @import("wamr");
 const platform = @import("graven_platform");
+const words = @import("words.zig");
 pub const geometry = @import("zparades_script");
 const ext_package = @import("ext_package.zig");
 const zip = ext_package.zip;
@@ -966,7 +967,7 @@ pub fn bodyOf(index: usize, log: *const fn ([]const u8) void, made: *const fn (*
     const x = &exts[@min(index, exts.len - 1)];
     if (!x.started) start(x);
     if (x.failed) |msg| {
-        dvui.labelNoFmt(@src(), "The Wasm module could not run:", .{}, .{});
+        words.text(@src(), "The Wasm module could not run:", .{}, .{});
         dvui.labelNoFmt(@src(), msg, .{}, .{ .id_extra = 1 });
         return;
     }
@@ -997,7 +998,7 @@ pub fn bodyOf(index: usize, log: *const fn ([]const u8) void, made: *const fn (*
     }
     var buf: [160]u8 = undefined;
     const line = std.fmt.bufPrint(&buf, "WAMR 2.4.6 · {s} · {d} KB module · frame() {d:.0} µs · {d} shapes held", .{ modeName(), x.wasm.len / 1024, x.mean_ns / 1000, x.geom.?.live() }) catch "";
-    dvui.labelNoFmt(@src(), line, .{}, .{ .margin = .{ .y = 10 }, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.55) } });
+    dvui.labelNoFmt(@src(), line, .{}, .{ .margin = .{ .y = 10 }, .font = words.font(.small), .color_text = .{ .color = words.ink(.quiet) } });
 }
 
 /// The panel Graven makes from an extension's declared operations: per
@@ -1005,7 +1006,7 @@ pub fn bodyOf(index: usize, log: *const fn ([]const u8) void, made: *const fn (*
 /// a number, whole steps for an integer, a checkbox, a choice of buttons),
 /// and a button running it.
 fn generatedPanel(index: usize, x: *Ext, made: *const fn (*Solid) void, driver: ?Driver) void {
-    const muted = dvui.themeGet().color(.window, .text).opacity(0.6);
+    const muted = words.ink(.quiet);
     for (x.ops, 0..) |*op, oi| {
         var sec = dvui.box(@src(), .{ .dir = .vertical }, .{ .id_extra = oi, .expand = .horizontal });
         defer sec.deinit();
@@ -1028,7 +1029,7 @@ fn generatedPanel(index: usize, x: *Ext, made: *const fn (*Solid) void, driver: 
         std.fmt.bufPrint(&buf, "{s} Run {d} took {d:.0} ms · WAMR 2.4.6, {s} · {d} KB module", .{ x.status orelse "", x.runs, @as(f64, @floatFromInt(x.run_ns)) / 1e6, modeName(), x.wasm.len / 1024 }) catch ""
     else
         std.fmt.bufPrint(&buf, "Panel made from the extension's declared operation · WAMR 2.4.6, {s} · {d} KB module", .{ modeName(), x.wasm.len / 1024 }) catch "";
-    dvui.labelNoFmt(@src(), line, .{}, .{ .margin = .{ .y = 6 }, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = muted } });
+    dvui.labelNoFmt(@src(), line, .{}, .{ .margin = .{ .y = 6 }, .font = words.font(.small), .color_text = .{ .color = muted } });
 }
 
 /// Operation `op`'s parameters as rows of widgets (`schema_form.rows`);

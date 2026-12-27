@@ -3,6 +3,7 @@ const title_bar = @import("title_bar.zig");
 const dvui = @import("dvui");
 const redraw = @import("redraw.zig");
 const layout = @import("graven_layout");
+const words = @import("words.zig");
 const refId = layout.model.refId;
 const glyphic = @import("graven_glyphic");
 const icons = @import("icons.zig");
@@ -542,7 +543,7 @@ pub fn styleChoice(own: ?layout.model.StyleId, inherited: ?layout.model.StyleId,
     app.propName("Style");
     const styles = doc.state.model.styles.items;
     if (styles.len == 0 or styles.len > 31) {
-        dvui.labelNoFmt(@src(), "none", .{}, .{});
+        words.text(@src(), "none", .{}, .{});
         return null;
     }
     var bufs: [32][64]u8 = undefined;
@@ -863,7 +864,7 @@ pub fn namedColourEntry(name: []const u8, colour: layout.art.Color, ref: layout.
     te.deinit();
     if (dc) |c| if (c.linked()) {
         const from = if (m.sheetIndex(refId(c.sheet))) |si| m.sheets.items[si].name else "a removed sheet";
-        dvui.labelNoFmt(@src(), from, .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.body).larger(-3), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.55) }, .margin = .{ .x = 6 }, .id_extra = title_bar.nameId(name, @intCast(n)) });
+        dvui.labelNoFmt(@src(), from, .{}, .{ .gravity_y = 0.5, .font = words.font(.fine), .color_text = .{ .color = words.ink(.quiet) }, .margin = .{ .x = 6 }, .id_extra = title_bar.nameId(name, @intCast(n)) });
     };
     const typed = std.mem.trim(u8, offered orelse return null, " ");
     if (typed.len == 0 or std.mem.eql(u8, typed, text)) return null;
@@ -953,7 +954,7 @@ fn colourChoice(name: []const u8, v: layout.colour.Value, k: usize) bool {
 }
 
 fn colourHeading(text: []const u8, k: usize) void {
-    dvui.labelNoFmt(@src(), i18n.text(text), .{}, .{ .id_extra = title_bar.nameId(text, @intCast(k)), .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.6) }, .margin = .{ .x = 4, .y = 6 } });
+    dvui.labelNoFmt(@src(), i18n.text(text), .{}, .{ .id_extra = title_bar.nameId(text, @intCast(k)), .font = words.font(.small), .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.6) }, .margin = .{ .x = 4, .y = 6 } });
 }
 
 /// The colours a colour field may take (the owner, 2026-11-29: a palette

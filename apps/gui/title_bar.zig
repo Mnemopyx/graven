@@ -12,6 +12,7 @@ const canvas_theme = @import("canvas/theme.zig");
 const construction_style = @import("canvas/construction.zig");
 const docviews = @import("graven_ui").views;
 const keymap = @import("keymap.zig");
+const words = @import("words.zig");
 const kact = keymap.act;
 const kmode = keymap.mode;
 const bg_grid = @import("grid.zig");
@@ -191,11 +192,11 @@ pub fn titleBar() ?dvui.App.Result {
         if (app.canvas_prompt) {
             dvui.labelNoFmt(@src(), "Graven", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
         } else if (app.activeKind() == .settings) {
-            dvui.labelNoFmt(@src(), "Settings", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
+            words.text(@src(), "Settings", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
         } else {
-            dvui.labelNoFmt(@src(), if (doc.state.file_name_set) doc.state.file_name else "Untitled", .{}, .{ .font = app.styled(.theme(.body), !doc.state.file_name_set), .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
+            words.text(@src(), if (doc.state.file_name_set) doc.state.file_name else "Untitled", .{}, .{ .font = app.styled(.theme(.body), !doc.state.file_name_set), .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
             // Kept in sight: nothing will be written to it.
-            if (doc.hist.read_only) dvui.labelNoFmt(@src(), " (read-only)", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
+            if (doc.hist.read_only) words.text(@src(), " (read-only)", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
         }
         if (app.activeKind() != .settings) dvui.labelNoFmt(@src(), "  —  ", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
         // The active view's tab label, as its tab names it (one rule for

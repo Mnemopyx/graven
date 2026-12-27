@@ -2,6 +2,7 @@ const std = @import("std");
 const title_bar = @import("../title_bar.zig");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const words = @import("../words.zig");
 const refId = layout.model.refId;
 const optId = layout.model.optId;
 const accepted = @import("../fields.zig");
@@ -372,7 +373,7 @@ fn styleSizeFields(sid: layout.model.StyleId, default: bool, marked: ?bool) ?Siz
     const cap = if (ctx) |c| c.cap_height else style.cap_height;
     const em_mm = style.em_size orelse if (ctx) |c| cap * @as(f64, @floatFromInt(c.text.upem)) / layout.legend.capUnits(c.text) else cap / layout.model.cap_per_em;
     const by_em = style.em_size != null;
-    const muted: dvui.Options = .{ .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) } };
+    const muted: dvui.Options = .{ .color_text = .{ .color = words.ink(.quiet) } };
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 1 });
         defer row.deinit();

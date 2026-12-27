@@ -9,6 +9,7 @@ const app = @import("../main.zig");
 const tabs = @import("../tabs.zig");
 const cut_view = @import("cut_view.zig");
 const doc = @import("../doc.zig");
+const words = @import("../words.zig");
 
 pub const Cam3d = struct {
     set: bool = false,
@@ -292,7 +293,7 @@ pub const view_cube = struct {
         const s = dvui.windowNaturalScale();
         const ax = camAxes(c);
         const hover = hit(area, c, dvui.currentWindow().mouse_pt);
-        const font = dvui.Font.theme(.body).larger(-2);
+        const font = words.font(.small);
         var order: [facets.len]usize = undefined;
         for (&order, 0..) |*o, i| o.* = i;
         std.mem.sort(usize, &order, ax, struct {

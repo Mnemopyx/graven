@@ -51,7 +51,7 @@ pub fn sheetClear() void {
     const si = doc.state.model.sheetIndex(id) orelse return;
     const sh = doc.state.model.sheets.items[si];
     if (sh.readOnly()) {
-        doc.state.status = "A built-in sheet is read-only: make an editable copy to clear its cells. ";
+        app.tell("A built-in sheet is read-only: make an editable copy to clear its cells. ");
         return;
     }
     const g = select.sheetBlock(sh) orelse return;
@@ -69,7 +69,7 @@ pub fn setStyle(id: layout.model.ObjectId, t: sheet_style.Target, key: []const u
     const v0 = std.mem.trim(u8, typed, " ");
     const v = if (std.ascii.eqlIgnoreCase(v0, "none")) "" else v0;
     if (v.len > 0 and !sheet_style.accepts(key, v)) {
-        doc.state.status = "That value does not read as the property takes it. ";
+        app.tell("That value does not read as the property takes it. ");
         return;
     }
     var b: SheetBlock = .init(dvui.currentWindow().arena());
@@ -93,7 +93,7 @@ pub fn sheetMerge(how: i32) void {
     const si = doc.state.model.sheetIndex(id) orelse return;
     const sh = doc.state.model.sheets.items[si];
     if (sh.readOnly()) {
-        doc.state.status = "A built-in sheet is read-only: make an editable copy to merge its cells. ";
+        app.tell("A built-in sheet is read-only: make an editable copy to merge its cells. ");
         return;
     }
     const g = select.usedBlock(sh) orelse return;
@@ -104,7 +104,7 @@ pub fn sheetMerge(how: i32) void {
         commitBlock(id, &b, null) catch {};
     } else {
         if (g.rows * g.cols < 2) {
-            doc.state.status = "Choose more than one cell to merge (Shift+click or Shift+arrows). ";
+            app.tell("Choose more than one cell to merge (Shift+click or Shift+arrows). ");
             return;
         }
         var b: SheetBlock = .init(dvui.currentWindow().arena());
@@ -350,7 +350,7 @@ pub fn sheetCopy() void {
         clip.tsv.append(al, '\n') catch {};
     }
     dvui.clipboardTextSet(clip.tsv.items);
-    doc.state.status = "Copied. ";
+    app.tell("Copied. ");
 }
 
 /// Cuts the block chosen (Ctrl+X): copied, and marked to move where it
@@ -360,7 +360,7 @@ pub fn sheetCut() void {
     sheetCopy();
     if (clip.cells.items.len == 0) return;
     clip.cut = true;
-    doc.state.status = "Cut: paste to move it. ";
+    app.tell("Cut: paste to move it. ");
 }
 
 /// Pastes at the selected cell (Ctrl+V): what was copied here as written,

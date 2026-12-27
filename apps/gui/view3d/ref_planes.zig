@@ -13,9 +13,11 @@
 //! axes and its name; a click on it chooses it, and Properties shows and
 //! moves it, flips it, projects a sketch from it or removes it.
 const std = @import("std");
+const i18n = @import("../i18n.zig");
 const dvui = @import("dvui");
 const redraw = @import("../redraw.zig");
 const layout = @import("graven_layout");
+const words = @import("../words.zig");
 const v3 = layout.geom.v3;
 const ObjectId = layout.model.ObjectId;
 const RefPlane = layout.model.RefPlane;
@@ -212,7 +214,7 @@ pub fn draw(v: u8, si: usize, area: dvui.Rect.Physical, cam: camera3d.Cam3d) voi
             dot.build().fillConvex(.{ .color = .{ .color = edge } });
             // Its name by its far corner.
             const at = corners[2];
-            const font = dvui.Font.theme(.body).larger(-2);
+            const font = words.font(.small);
             const sz = font.textSize(p.name);
             const r: dvui.Rect.Physical = .{ .x = at.x + 4 * sc, .y = at.y - sz.h * sc - 2 * sc, .w = sz.w * sc, .h = sz.h * sc };
             dvui.renderText(.{ .font = font, .text = p.name, .rs = .{ .r = r, .s = sc }, .color = edge }) catch {};
@@ -260,7 +262,7 @@ pub fn properties(id: ObjectId) void {
     const on_ref = doc.state.model.refPlaneOwner(id);
     const si_or = spaceOf(id);
     if (on_ref == null and si_or == null) return;
-    const muted = dvui.themeGet().color(.window, .text).opacity(0.6);
+    const muted = words.ink(.quiet);
     dvui.labelNoFmt(@src(), p.name, .{}, .{ .font = dvui.Font.theme(.heading) });
     if (on_ref) |rid| if (doc.state.model.reference3dIndex(rid)) |ri| {
         var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .margin = .{ .h = 4 } });
@@ -303,7 +305,7 @@ pub fn properties(id: ObjectId) void {
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
         defer row.deinit();
-        dvui.labelNoFmt(@src(), "Move along its normal", .{}, .{ .gravity_y = 0.5, .margin = .{ .w = 6 } });
+        words.text(@src(), "Move along its normal", .{}, .{ .gravity_y = 0.5, .margin = .{ .w = 6 } });
         // How far, not a value it keeps: taken, the field is 0 again.
         accepted.measure_id = "ref-plane.move";
         if (accepted.unitNumberField(@src(), 0, -10000, 10000, layout.units.mm, (dvui.Options{ .gravity_y = 0.5 }).min_sizeM(5, 1))) |by| {
@@ -314,13 +316,13 @@ pub fn properties(id: ObjectId) void {
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
         defer row.deinit();
-        if (dvui.button(@src(), "Flip", .{}, .{ .gravity_y = 0.5 })) {
+        if (words.button(@src(), "Flip", .{}, .{ .gravity_y = 0.5 })) {
             // y turned round: the normal the other way, x kept.
             next.y = .{ -p.y[0], -p.y[1], -p.y[2] };
         }
-        if (dvui.button(@src(), "Larger", .{}, .{ .gravity_y = 0.5, .margin = .{ .x = 6 } })) next.size = p.size * 1.5;
-        if (dvui.button(@src(), "Smaller", .{}, .{ .gravity_y = 0.5, .margin = .{ .x = 6 } })) next.size = p.size / 1.5;
-        if (dvui.button(@src(), "Remove", .{}, .{ .gravity_y = 0.5, .margin = .{ .x = 6 } })) {
+        if (words.button(@src(), "Larger", .{}, .{ .gravity_y = 0.5, .margin = .{ .x = 6 } })) next.size = p.size * 1.5;
+        if (words.button(@src(), "Smaller", .{}, .{ .gravity_y = 0.5, .margin = .{ .x = 6 } })) next.size = p.size / 1.5;
+        if (words.button(@src(), "Remove", .{}, .{ .gravity_y = 0.5, .margin = .{ .x = 6 } })) {
             _ = app.act(.removeRefPlane, .{id}) catch app.tell("It could not be removed. ");
             doc.state.context = .{ .space = si_or orelse doc.shown_space };
             return;
@@ -335,10 +337,10 @@ pub fn properties(id: ObjectId) void {
         return;
     }
     const si = si_or.?;
-    dvui.labelNoFmt(@src(), "Uses", .{}, .{ .margin = .{ .y = 10 }, .font = dvui.Font.theme(.heading) });
+    words.text(@src(), "Uses", .{}, .{ .margin = .{ .y = 10 }, .font = dvui.Font.theme(.heading) });
     {
         var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .margin = .{ .h = 4 } });
-        tl.addText("A sketch projected from it travels against its normal, through the space's generated objects.", .{ .color_text = .{ .color = muted } });
+        tl.addText(i18n.text("A sketch projected from it travels against its normal, through the space's generated objects."), .{ .color_text = .{ .color = muted } });
         tl.deinit();
     }
     if (project_tool.projSketch()) |k| {
@@ -348,7 +350,7 @@ pub fn properties(id: ObjectId) void {
             const pr: layout.model.Projection = .{ .sketch = layout.space_list.refTo(layout.model.SketchItem, doc.state.model.sketches.items[k]), .origin = p.origin, .x = p.x, .normal = n, .mode = .through };
             _ = app.act(.addProjection, .{ si, pr }) catch app.tell("It could not be projected from there. ");
         }
-    } else dvui.labelNoFmt(@src(), "Draw a sketch to project one from it.", .{}, .{ .color_text = .{ .color = muted } });
+    } else words.text(@src(), "Draw a sketch to project one from it.", .{}, .{ .color_text = .{ .color = muted } });
 }
 
 /// Which tracks lie on reference plane `id` of 3D reference `rid`: for
@@ -356,11 +358,11 @@ pub fn properties(id: ObjectId) void {
 /// (`TileSolid.slots`). Their text is projected onto the reference.
 fn trackSlots(id: ObjectId, rid: ObjectId) void {
     const m = &doc.state.model;
-    const muted = dvui.themeGet().color(.window, .text).opacity(0.6);
-    dvui.labelNoFmt(@src(), "Tracks on it", .{}, .{ .margin = .{ .y = 10 }, .font = dvui.Font.theme(.heading) });
+    const muted = words.ink(.quiet);
+    words.text(@src(), "Tracks on it", .{}, .{ .margin = .{ .y = 10 }, .font = dvui.Font.theme(.heading) });
     {
         var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .margin = .{ .h = 4 } });
-        tl.addText("A track set on it keeps its place on the tile's face, the face's centre at the plane's origin; its text is projected against the plane's normal onto the reference.", .{ .color_text = .{ .color = muted } });
+        tl.addText(i18n.text("A track set on it keeps its place on the tile's face, the face's centre at the plane's origin; its text is projected against the plane's normal onto the reference."), .{ .color_text = .{ .color = muted } });
         tl.deinit();
     }
     const ar = dvui.currentWindow().arena();
@@ -391,7 +393,7 @@ fn trackSlots(id: ObjectId, rid: ObjectId) void {
             return;
         }
     };
-    if (!any) dvui.labelNoFmt(@src(), "No prototype's tiles carry this reference.", .{}, .{ .color_text = .{ .color = muted } });
+    if (!any) words.text(@src(), "No prototype's tiles carry this reference.", .{}, .{ .color_text = .{ .color = muted } });
 }
 
 /// Reference plane `id` cut through what its space shows in 3D (its

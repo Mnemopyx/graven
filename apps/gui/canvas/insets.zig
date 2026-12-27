@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const words = @import("../words.zig");
 const refId = layout.model.refId;
 const skl = layout.model.sketch_;
 const glyphic = @import("graven_glyphic");
@@ -228,7 +229,7 @@ pub fn drawViews(area: dvui.Rect.Physical, host: usize, depth: usize, layer: lay
         var buf: [128]u8 = undefined;
         const text = std.fmt.bufPrint(&buf, "{s} · {s}", .{ doc.state.model.nameOf(sv), scaleText(sv.scale) }) catch doc.state.model.nameOf(sv);
         const corner = doc.state.view.toPx(area, .{ .x = hb.x0, .y = hb.y1 });
-        const font = dvui.Font.theme(.body).larger(-2);
+        const font = words.font(.small);
         dvui.labelNoFmt(@src(), text, .{}, .{
             .id_extra = vi,
             .rect = annotationRect(area, corner, font, 320),
@@ -300,7 +301,7 @@ pub fn placeInsetButtons(space: usize) void {
     for (doc.state.model.spaces.items, 0..) |sp, host| {
         if (doc.state.model.viewWouldCycle(host, space)) continue;
         if (!any) {
-            dvui.labelNoFmt(@src(), "Insets of it", .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .y = 8 } });
+            words.text(@src(), "Insets of it", .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .y = 8 } });
             any = true;
         }
         var buf: [96]u8 = undefined;

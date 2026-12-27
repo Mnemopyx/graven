@@ -8,6 +8,7 @@ const icons = @import("../icons.zig");
 const menus = @import("../menus.zig");
 const spark = @import("../cursor.zig");
 const keymap = @import("../keymap.zig");
+const words = @import("../words.zig");
 const kact = keymap.act;
 const kmode = keymap.mode;
 const elements = @import("../elements.zig");
@@ -175,7 +176,7 @@ pub fn sparkFrameEnd() void {
 
 /// A label beside canvas point `q` (device pixels): what a press there does.
 pub fn annunciate(area: dvui.Rect.Physical, q: dvui.Point.Physical, text: []const u8) void {
-    const font = dvui.Font.theme(.body).larger(-2);
+    const font = words.font(.small);
     const ns = dvui.windowNaturalScale();
     var r = canvas_insets.annotationRect(area, .{ .x = q.x + 14 * ns, .y = q.y - 6 * ns }, font, 300);
     // Its text, its padding and its border.
@@ -431,10 +432,7 @@ fn applyBatch(to: ConstraintEnd, mm: f64) void {
             made += 1;
         },
     }
-    const B = struct {
-        var buf: [64]u8 = undefined;
-    };
-    app.tell(std.fmt.bufPrint(&B.buf, "{d} constraints made. ", .{made}) catch "");
+    app.tellFmt("{d} constraints made. ", .{made});
 }
 
 /// The objects chosen for constraining (the selection, else the chosen
@@ -682,10 +680,10 @@ pub fn constrainPromptWindow() void {
     var b2: [120]u8 = undefined;
     if (pr.batch) if (doc.constrain_batch) |cb| {
         if (cb.kind == .gap)
-            dvui.label(@src(), "The {d} gaps between {d} objects, {s}", .{ cb.n - 1, cb.n, if (cb.down) "down" else "across" }, .{ .font = dvui.Font.theme(.body).larger(-1), .margin = .{ .y = 4 } })
+            words.label(@src(), "The {d} gaps between {d} objects, {s}", .{ cb.n - 1, cb.n, if (cb.down) "down" else "across" }, .{ .font = words.font(.note), .margin = .{ .y = 4 } })
         else
-            dvui.label(@src(), "Each of {d} objects' {s}, against {s}", .{ cb.n, featureName(cb.feature), endText(&b2, pr.b, null) }, .{ .font = dvui.Font.theme(.body).larger(-1), .margin = .{ .y = 4 } });
-    } else dvui.label(@src(), "{s}, against {s}", .{ endText(&b1, pr.a, null), endText(&b2, pr.b, pr.a.object) }, .{ .font = dvui.Font.theme(.body).larger(-1), .margin = .{ .y = 4 } });
+            words.label(@src(), "Each of {d} objects' {s}, against {s}", .{ cb.n, featureName(cb.feature), endText(&b2, pr.b, null) }, .{ .font = words.font(.note), .margin = .{ .y = 4 } });
+    } else words.label(@src(), "{s}, against {s}", .{ endText(&b1, pr.a, null), endText(&b2, pr.b, pr.a.object) }, .{ .font = words.font(.note), .margin = .{ .y = 4 } });
     const two_objects = pr.b.object != pr.a.object;
     if (!pr.batch) {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 6 } });

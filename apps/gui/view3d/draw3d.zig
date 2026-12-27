@@ -1,4 +1,6 @@
 const std = @import("std");
+const words = @import("../words.zig");
+const i18n = @import("../i18n.zig");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
@@ -259,17 +261,16 @@ pub fn canvasDepth(v: u8) void {
     }
     var cap = dvui.textLayout(@src(), .{}, .{ .background = true, .color_fill = .{ .color = app.colors.desk.opacity(0.85) }, .gravity_x = 0, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v + 100 });
     defer cap.deinit();
-    var cb: [200]u8 = undefined;
     if (got) |ms| {
         if (doc.state.tool == .reference_plane) {
-            cap.addText("Reference plane: click a face, or the canvas's plane; the plane goes there, its normal the face's. Drag turns; 6 or Esc stops.", .{ .color_text = .{ .color = canvas_colours.now.name } });
+            cap.addText(i18n.text("Reference plane: click a face, or the canvas's plane; the plane goes there, its normal the face's. Drag turns; 6 or Esc stops."), .{ .color_text = .{ .color = canvas_colours.now.name } });
         } else if (doc.state.tool == .project_plane) {
             const name = if (project_tool.projSketch()) |k| doc.state.model.nameOf(doc.state.model.sketches.items[k]) else "";
-            cap.addText(std.fmt.bufPrint(&cb, "Project plane onto surface: click a face; {s} goes on the plane touching it there. Drag turns; 5 or Esc stops.", .{name}) catch "", .{ .color_text = .{ .color = canvas_colours.now.name } });
-        } else cap.addText(std.fmt.bufPrint(&cb, "In depth: {d} triangles, {d:.0} ms{s}. Drag turns, Shift-drag moves, wheel zooms; 3: the 2D view.", .{ ms.tris.len, slot.?.ms, if (mesh_jobs.meshBuilding(src)) " (updating)" else "" }) catch "", .{ .color_text = .{ .color = canvas_colours.now.name } });
+            cap.addText(words.fmt("Project plane onto surface: click a face; {s} goes on the plane touching it there. Drag turns; 5 or Esc stops.", .{name}), .{ .color_text = .{ .color = canvas_colours.now.name } });
+        } else cap.addText(words.fmt("In depth: {d} triangles, {d:.0} ms{s}. Drag turns, Shift-drag moves, wheel zooms; 3: the 2D view.", .{ ms.tris.len, slot.?.ms, if (mesh_jobs.meshBuilding(src)) " (updating)" else "" }), .{ .color_text = .{ .color = canvas_colours.now.name } });
     } else if (mesh_jobs.anyBuilding()) {
-        cap.addText("Giving the canvas depth…", .{ .color_text = .{ .color = canvas_colours.now.name } });
-    } else cap.addText(std.fmt.bufPrint(&cb, "No depth: {s}.", .{(if (slot) |sl| sl.failed else null) orelse "the panels are still being laid out"}) catch "", .{ .color_text = .{ .color = canvas_colours.now.problem } });
+        cap.addText(i18n.text("Giving the canvas depth…"), .{ .color_text = .{ .color = canvas_colours.now.name } });
+    } else cap.addText(words.fmt("No depth: {s}.", .{(if (slot) |sl| sl.failed else null) orelse "the panels are still being laid out"}), .{ .color_text = .{ .color = canvas_colours.now.problem } });
 }
 
 /// Whether a key lets go of the tool chosen.

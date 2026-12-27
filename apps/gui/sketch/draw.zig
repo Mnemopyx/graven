@@ -3,6 +3,7 @@ const signals = @import("../signals.zig");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const words = @import("../words.zig");
 const skl = layout.model.sketch_;
 const marks = layout.sketch_marks;
 const construction_style = @import("../canvas/construction.zig");
@@ -270,7 +271,7 @@ fn skDrawAreaPreview(area: dvui.Rect.Physical, it: sketch_session.SkPlace) void 
 fn skAreaLabel(area: dvui.Rect.Physical, it: sketch_session.SkPlace, q: geom.Point, text: []const u8) void {
     const px = dvui.windowNaturalScale();
     const at = sketch_session.skPx(area, it, q);
-    const font = dvui.Font.theme(.body).larger(-2);
+    const font = words.font(.small);
     const sz = font.textSize(text);
     const r: dvui.Rect.Physical = .{ .x = at.x + 14 * px, .y = at.y + 14 * px, .w = (sz.w + 8) * px, .h = (sz.h + 4) * px };
     r.fill(.all(3 * px), .{ .color = .{ .color = colours.now.readout.opacity(0.95) } });
@@ -777,7 +778,7 @@ fn drawValuesBox(area: dvui.Rect.Physical, near: struct { x0: f32, y0: f32, x1: 
         n += 1;
     };
     if (n == 0) return;
-    const font = dvui.Font.theme(.body).larger(-1);
+    const font = words.font(.note);
     const lh = font.textSize("0").h * px;
     const name_w = font.textSize(if (sized) "w" else "d").w * px;
     var val_w: f32 = font.textSize("-0000.00").w * px;
@@ -829,11 +830,11 @@ fn writeReadout(it: sketch_session.SkPlace, an: ?skl.solver.Analysis) void {
     // The readout.
     if (an) |x| {
         doc.state.status = if (!x.solved)
-            std.fmt.bufPrint(&sk_status_buf, "{s}: {d} conflicting constraint{s} · Enter for the summary ", .{ it.name, x.conflicting.len, if (x.conflicting.len == 1) "" else "s" }) catch ""
+            i18n.format(&sk_status_buf, "{s}: {d} conflicting constraint{s} · Enter for the summary ", .{ it.name, x.conflicting.len, if (x.conflicting.len == 1) "" else "s" })
         else if (x.fully_constrained)
-            std.fmt.bufPrint(&sk_status_buf, "{s}: fully constrained · Enter for the summary ", .{it.name}) catch ""
+            i18n.format(&sk_status_buf, "{s}: fully constrained · Enter for the summary ", .{it.name})
         else
-            std.fmt.bufPrint(&sk_status_buf, "{s}: {d} degree{s} of freedom left · Enter for the summary ", .{ it.name, x.dof, if (x.dof == 1) "" else "s" }) catch "";
+            i18n.format(&sk_status_buf, "{s}: {d} degree{s} of freedom left · Enter for the summary ", .{ it.name, x.dof, if (x.dof == 1) "" else "s" });
         if (sketch_session.sk_note.len > 0 and platform.monotonicNs() < sketch_session.sk_note_until) {
             const readout = dvui.currentWindow().arena().dupe(u8, doc.state.status) catch "";
             // Shown, not logged again: the note went into the log when
@@ -864,15 +865,15 @@ fn skSummary(area: dvui.Rect.Physical) void {
     }
     if (an) |x| {
         if (x.fully_constrained)
-            dvui.labelNoFmt(@src(), "Fully constrained.", .{}, .{})
+            words.text(@src(), "Fully constrained.", .{}, .{})
         else
-            dvui.label(@src(), "Not fully constrained: {d} degree{s} of freedom left.", .{ x.dof, if (x.dof == 1) "" else "s" }, .{ .color_text = .{ .color = app.colors.overflow } });
-        if (x.conflicting.len > 0) dvui.label(@src(), "Conflicting: {d} constraint{s}, marked in the list.", .{ x.conflicting.len, if (x.conflicting.len == 1) "" else "s" }, .{ .color_text = .{ .color = app.colors.overflow } });
-        if (x.redundant.len > 0) dvui.label(@src(), "Redundant: {d} constraint{s}, marked in the list.", .{ x.redundant.len, if (x.redundant.len == 1) "" else "s" }, .{ .color_text = .{ .color = app.colors.overflow } });
+            words.label(@src(), "Not fully constrained: {d} degree{s} of freedom left.", .{ x.dof, if (x.dof == 1) "" else "s" }, .{ .color_text = .{ .color = app.colors.overflow } });
+        if (x.conflicting.len > 0) words.label(@src(), "Conflicting: {d} constraint{s}, marked in the list.", .{ x.conflicting.len, if (x.conflicting.len == 1) "" else "s" }, .{ .color_text = .{ .color = app.colors.overflow } });
+        if (x.redundant.len > 0) words.label(@src(), "Redundant: {d} constraint{s}, marked in the list.", .{ x.redundant.len, if (x.redundant.len == 1) "" else "s" }, .{ .color_text = .{ .color = app.colors.overflow } });
     }
-    dvui.label(@src(), "{d} geometr{s}, {d} constraint{s}.", .{ n_geo, if (n_geo == 1) "y" else "ies", it.sketch.constraints.items.len, if (it.sketch.constraints.items.len == 1) "" else "s" }, .{});
-    if (sketch_session.skOnWorkspace()) if (sketch_on_canvas.sketchExtent(it)) |b| dvui.label(@src(), "Extent {d:.2} × {d:.2} {s}.", .{ b.width() * app.lenPerMm(), b.height() * app.lenPerMm(), app.lenSymbol() }, .{});
-    dvui.labelNoFmt(@src(), "Enter accepts and leaves · Esc goes back to sketching", .{}, .{ .margin = .{ .y = 8 }, .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.65) } });
+    words.label(@src(), "{d} geometr{s}, {d} constraint{s}.", .{ n_geo, if (n_geo == 1) "y" else "ies", it.sketch.constraints.items.len, if (it.sketch.constraints.items.len == 1) "" else "s" }, .{});
+    if (sketch_session.skOnWorkspace()) if (sketch_on_canvas.sketchExtent(it)) |b| words.label(@src(), "Extent {d:.2} × {d:.2} {s}.", .{ b.width() * app.lenPerMm(), b.height() * app.lenPerMm(), app.lenSymbol() }, .{});
+    words.text(@src(), "Enter accepts and leaves · Esc goes back to sketching", .{}, .{ .margin = .{ .y = 8 }, .color_text = .{ .color = words.ink(.quiet) } });
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
     defer row.deinit();
     app.keyButton(@src(), "accept-and-leave", 0, .{});

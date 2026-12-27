@@ -23,6 +23,7 @@ const fs = @import("graven_fontsearch");
 const local = @import("graven_fonts_local");
 const icons = @import("icons.zig");
 const labels = @import("labels.zig");
+const words = @import("words.zig");
 
 const geom = layout.geom;
 const model = layout.model;
@@ -210,7 +211,7 @@ pub fn catalog(a: Allocator) ?layout.fonts.Catalog {
 
 // The window's state -----------------------------------------------------------
 
-var words: [128]u8 = undefined;
+var find_words: [128]u8 = undefined;
 var words_len: usize = 0;
 var covers: [256]u8 = undefined;
 var covers_len: usize = 0;
@@ -345,29 +346,29 @@ fn criteria() void {
         {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
             defer row.deinit();
-            dvui.labelNoFmt(@src(), "Words", .{}, .{ .gravity_y = 0.5, .min_size_content = .{ .w = 82 } });
-            var te = dvui.textEntry(@src(), .{ .text_initial = text(&words, words_len), .placeholder = "in the family or style name" }, .{ .expand = .horizontal });
+            words.text(@src(), "Words", .{}, .{ .gravity_y = 0.5, .min_size_content = .{ .w = 82 } });
+            var te = dvui.textEntry(@src(), .{ .text_initial = text(&find_words, words_len), .placeholder = "in the family or style name" }, .{ .expand = .horizontal });
             defer te.deinit();
-            keep(&words, &words_len, te.textGet());
+            keep(&find_words, &words_len, te.textGet());
         }
         {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
             defer row.deinit();
-            dvui.labelNoFmt(@src(), "Characters", .{}, .{ .gravity_y = 0.5, .min_size_content = .{ .w = 82 } });
+            words.text(@src(), "Characters", .{}, .{ .gravity_y = 0.5, .min_size_content = .{ .w = 82 } });
             var te = dvui.textEntry(@src(), .{ .text_initial = text(&covers, covers_len), .placeholder = "it must have" }, .{ .expand = .horizontal });
             defer te.deinit();
             keep(&covers, &covers_len, te.textGet());
         }
-        _ = dvui.checkbox(@src(), &allow_missing, "Also fonts missing some", .{});
+        _ = words.checkbox(@src(), &allow_missing, "Also fonts missing some", .{});
         {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
             defer row.deinit();
-            dvui.labelNoFmt(@src(), "Like", .{}, .{ .gravity_y = 0.5, .min_size_content = .{ .w = 82 } });
+            words.text(@src(), "Like", .{}, .{ .gravity_y = 0.5, .min_size_content = .{ .w = 82 } });
             if (like) |l| {
                 var buf: [96]u8 = undefined;
                 dvui.labelNoFmt(@src(), std.fmt.bufPrint(&buf, "{s} {s}", .{ records[l].family, records[l].style }) catch "", .{}, .{ .gravity_y = 0.5 });
                 if (icons.button(@src(), .x_circle, labels.get("fonts.stop-likeness"), .{ .opts = .{ .gravity_x = 1 } })) like = null;
-            } else dvui.labelNoFmt(@src(), "any", .{}, .{ .gravity_y = 0.5 });
+            } else words.text(@src(), "any", .{}, .{ .gravity_y = 0.5 });
             if (selected) |sl| if (like == null or like.? != sl) {
                 if (icons.button(@src(), .magnet, labels.get("fonts.rank-likeness"), .{ .opts = .{ .gravity_x = 1 } })) like = sl;
             };
@@ -382,9 +383,9 @@ fn criteria() void {
         {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{});
             defer row.deinit();
-            _ = dvui.checkbox(@src(), &mono, "Mono", .{});
-            _ = dvui.checkbox(@src(), &math, "Math", .{});
-            _ = dvui.checkbox(@src(), &variable, "Variable", .{});
+            _ = words.checkbox(@src(), &mono, "Mono", .{});
+            _ = words.checkbox(@src(), &math, "Math", .{});
+            _ = words.checkbox(@src(), &variable, "Variable", .{});
         }
     }
     {
@@ -394,7 +395,7 @@ fn criteria() void {
         {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
             defer row.deinit();
-            dvui.labelNoFmt(@src(), "Embedding at least", .{}, .{ .gravity_y = 0.5 });
+            words.text(@src(), "Embedding at least", .{}, .{ .gravity_y = 0.5 });
             _ = menus.dropdown(@src(), &.{ "Any", "Installable", "Editable", "Preview and print" }, &embed_choice, .{ .min_size_content = .{ .w = 150 } });
         }
         {
@@ -405,13 +406,13 @@ fn criteria() void {
             for (licence_names, 0..) |n, i| _ = dvui.checkbox(@src(), &licences[i], n, .{ .id_extra = i });
         }
         var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .margin = .{ .y = 2 } });
-        tl.addText(i18n.text("None ticked: any. Terms are shown as each font states them; Graven does not set them, or judge what your own license allows."), .{ .font = dvui.Font.theme(.body).larger(-2) });
+        tl.addText(i18n.text("None ticked: any. Terms are shown as each font states them; Graven does not set them, or judge what your own license allows."), .{ .font = words.font(.small) });
         tl.deinit();
     }
 }
 
 fn query(a: Allocator) fs.Query {
-    var q: fs.Query = .{ .limit = 500, .words = text(&words, words_len), .allow_missing = allow_missing };
+    var q: fs.Query = .{ .limit = 500, .words = text(&find_words, words_len), .allow_missing = allow_missing };
     q.covers = codepoints(a, text(&covers, covers_len));
     if (like) |l| q.like = &records[l];
     q.serif = switch (serif_choice) {
@@ -593,7 +594,7 @@ fn weightBox(id: usize, rec: usize) void {
     });
     defer box.deinit();
     if (pressed(box.data())) selected = rec;
-    dvui.labelNoFmt(@src(), label, .{}, .{ .id_extra = id, .gravity_x = 0.5, .gravity_y = 0.5, .padding = .{}, .font = dvui.Font.theme(.body).larger(-3) });
+    dvui.labelNoFmt(@src(), label, .{}, .{ .id_extra = id, .gravity_x = 0.5, .gravity_y = 0.5, .padding = .{}, .font = words.font(.fine) });
 }
 
 /// Weights of `members` with the slant asked for, ascending, one record
@@ -723,12 +724,12 @@ fn familyRow(a: Allocator, f: fs.Family, fk: usize, n_files: usize, is_open: boo
         else
             icons.button(@src(), .caret_right, labels.fill(&tb, labels.get("fonts.open-family"), .{f.name}), .{ .id_extra = fk, .size = 14, .opts = .{ .gravity_y = 0.5 } });
         clicked = toggle;
-        dvui.labelNoFmt(@src(), f.name, .{}, .{ .id_extra = fk, .font = dvui.Font.theme(.body).withWeight(.bold), .gravity_y = 0.5, .min_size_content = .{ .w = 150 }, .max_size_content = .width(150) });
+        dvui.labelNoFmt(@src(), f.name, .{}, .{ .id_extra = fk, .font = words.font(.strong), .gravity_y = 0.5, .min_size_content = .{ .w = 150 }, .max_size_content = .width(150) });
         group_x = styleGroup(fk, 0, members, false, up, visible);
         if (!wrap) {
             dvui.labelNoFmt(@src(), "", .{}, .{ .id_extra = fk, .min_size_content = .{ .w = @floatCast(pad) }, .padding = .{} });
             _ = styleGroup(fk, 1, members, true, it, visible);
-            dvui.labelNoFmt(@src(), summary, .{}, .{ .id_extra = fk, .gravity_y = 0.5, .margin = .{ .x = 8 }, .font = dvui.Font.theme(.body).larger(-2) });
+            dvui.labelNoFmt(@src(), summary, .{}, .{ .id_extra = fk, .gravity_y = 0.5, .margin = .{ .x = 8 }, .font = words.font(.small) });
         }
         // A click elsewhere on the heading opens or closes it (the icons
         // and weight boxes take their own).
@@ -752,7 +753,7 @@ fn familyRow(a: Allocator, f: fs.Family, fk: usize, n_files: usize, is_open: boo
         const visible = rect.y < clip.y + clip.h + 40 and rect.y + 60 > clip.y;
         dvui.labelNoFmt(@src(), "", .{}, .{ .id_extra = fk, .min_size_content = .{ .w = group_x }, .padding = .{}, .margin = .{} });
         _ = styleGroup(fk, 1, members, true, it, visible);
-        dvui.labelNoFmt(@src(), summary, .{}, .{ .id_extra = fk, .gravity_y = 0.5, .margin = .{ .x = 8 }, .font = dvui.Font.theme(.body).larger(-2) });
+        dvui.labelNoFmt(@src(), summary, .{}, .{ .id_extra = fk, .gravity_y = 0.5, .margin = .{ .x = 8 }, .font = words.font(.small) });
     }
 }
 
@@ -775,7 +776,7 @@ fn fileRow(loc: []const u8, info: FileInfo, by_record: []const ?fs.Hit, id: usiz
     }
     const lead = if (sel_here) selected.? else hit_face orelse first;
     const faint = hit_face == null;
-    const tc: dvui.Options = if (faint) .{ .color_text = .{ .color = t.color(.window, .text).opacity(0.45) } } else .{};
+    const tc: dvui.Options = if (faint) .{ .color_text = .{ .color = words.ink(.faint) } } else .{};
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{
         .id_extra = id,
         .expand = .horizontal,
@@ -796,7 +797,7 @@ fn fileRow(loc: []const u8, info: FileInfo, by_record: []const ?fs.Hit, id: usiz
         styleIcon(id * 64 + k, j, records[j].style, visible);
         weightBox(id * 64 + k, j);
     }
-    dvui.labelNoFmt(@src(), std.fs.path.basename(loc), .{}, tc.override(.{ .id_extra = id, .gravity_y = 0.5, .margin = .{ .x = 6 }, .font = dvui.Font.theme(.mono).larger(-2) }));
+    dvui.labelNoFmt(@src(), std.fs.path.basename(loc), .{}, tc.override(.{ .id_extra = id, .gravity_y = 0.5, .margin = .{ .x = 6 }, .font = words.font(.code_small) }));
     const r = &records[lead];
     var db: [600]u8 = undefined;
     var w: std.Io.Writer = .fixed(&db);
@@ -821,7 +822,7 @@ fn fileRow(loc: []const u8, info: FileInfo, by_record: []const ?fs.Hit, id: usiz
         embedName(r.embedding),
     }) catch {};
     if (faint) w.writeAll(" · not in these results") catch {};
-    dvui.labelNoFmt(@src(), w.buffered(), .{}, tc.override(.{ .id_extra = id, .gravity_y = 0.5, .margin = .{ .x = 8 }, .font = dvui.Font.theme(.body).larger(-3) }));
+    dvui.labelNoFmt(@src(), w.buffered(), .{}, tc.override(.{ .id_extra = id, .gravity_y = 0.5, .margin = .{ .x = 8 }, .font = words.font(.fine) }));
     if (scope == .user) {
         if (icons.button(@src(), .trash, labels.get("fonts.remove-file"), .{ .id_extra = id, .size = 14, .opts = .{ .gravity_x = 1, .gravity_y = 0.5 } })) removing = first;
     }
@@ -889,8 +890,7 @@ fn installPrompt(allocator: Allocator, area: dvui.Rect) void {
     {
         var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false });
         defer tl.deinit();
-        var buf: [600]u8 = undefined;
-        tl.addText(std.fmt.bufPrint(&buf, "Into {s}, where every application finds them. WOFF and WOFF2 are converted to .ttf or .otf; files are named by family and style, and where each came from is recorded.", .{local.userDir(fa) catch "the user's font folder"}) catch "", .{ .font = dvui.Font.theme(.body).larger(-1) });
+        tl.addText(words.fmt("Into {s}, where every application finds them. WOFF and WOFF2 are converted to .ttf or .otf; files are named by family and style, and where each came from is recorded.", .{local.userDir(fa) catch "the user's font folder"}), .{ .font = words.font(.note) });
     }
     var cancel = false;
     for (dvui.events()) |*e| {
@@ -908,7 +908,7 @@ fn installPrompt(allocator: Allocator, area: dvui.Rect) void {
             defer sc.deinit();
             for (install_report.items, 0..) |line, k| {
                 var tl = dvui.textLayout(@src(), .{}, .{ .id_extra = k, .expand = .horizontal, .background = false, .margin = .{ .h = 3 } });
-                tl.addText(line, .{ .font = dvui.Font.theme(.body).larger(-1) });
+                tl.addText(line, .{ .font = words.font(.note) });
                 tl.deinit();
             }
         }
@@ -924,7 +924,7 @@ fn installPrompt(allocator: Allocator, area: dvui.Rect) void {
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
         defer row.deinit();
-        dvui.labelNoFmt(@src(), "Font files or folders, one per line", .{}, .{ .gravity_y = 0.5 });
+        words.text(@src(), "Font files or folders, one per line", .{}, .{ .gravity_y = 0.5 });
         if (dvui.useTinyFileDialogs) {
             if (icons.button(@src(), .folder_open, labels.get("fonts.choose-files"), .{ .opts = .{ .gravity_x = 1 } })) {
                 const chosen = dvui.dialogNativeFileOpenMultiple(fa, .{
@@ -959,7 +959,7 @@ fn installPrompt(allocator: Allocator, area: dvui.Rect) void {
     }
     const entered = fa.dupe(u8, te.textGet()) catch "";
     te.deinit();
-    _ = dvui.checkbox(@src(), &install_replace, "Install over a user font of the same family and style", .{ .margin = .{ .y = 6 } });
+    _ = words.checkbox(@src(), &install_replace, "Install over a user font of the same family and style", .{ .margin = .{ .y = 6 } });
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .{ .y = 8 } });
     defer row.deinit();
     if (dvui.button(@src(), labels.get("fonts.cancel"), .{}, .{}) or cancel) {
@@ -1090,8 +1090,7 @@ fn removePrompt(host: Host, allocator: Allocator, i: usize, area: dvui.Rect) voi
     heading(@src(), "Remove this font file?");
     dvui.labelNoFmt(@src(), std.fs.path.basename(file), .{}, .{});
     {
-        var buf: [600]u8 = undefined;
-        dvui.labelNoFmt(@src(), std.fmt.bufPrint(&buf, "in {s}", .{std.fs.path.dirname(file) orelse ""}) catch "", .{}, .{ .font = dvui.Font.theme(.body).larger(-2) });
+        words.label(@src(), "in {s}", .{std.fs.path.dirname(file) orelse ""}, .{ .font = words.font(.small) });
     }
     std.mem.sort(usize, in_file, {}, byShape);
     var w: std.Io.Writer.Allocating = .init(fa);
@@ -1165,7 +1164,7 @@ fn removePrompt(host: Host, allocator: Allocator, i: usize, area: dvui.Rect) voi
         }
         out.writeAll("\nThe file is deleted; Graven keeps no copy.") catch {};
         var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false });
-        tl.addText(w.written(), .{ .font = dvui.Font.theme(.body).larger(-1) });
+        tl.addText(w.written(), .{ .font = words.font(.note) });
         tl.deinit();
     }
     var cancel = false;
@@ -1220,7 +1219,7 @@ fn compare(a: Allocator, width: f32) void {
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
         defer row.deinit();
-        dvui.labelNoFmt(@src(), "Sample", .{}, .{ .gravity_y = 0.5 });
+        words.text(@src(), "Sample", .{}, .{ .gravity_y = 0.5 });
         var te = dvui.textEntry(@src(), .{ .text_initial = text(&sample, sample_len) }, .{ .expand = .horizontal });
         keep(&sample, &sample_len, te.textGet());
         te.deinit();
@@ -1241,7 +1240,7 @@ fn compare(a: Allocator, width: f32) void {
     };
     const room: f64 = @max(50, width - 40);
     if (shown.items.len == 0) {
-        dvui.labelNoFmt(@src(), "Select a font, or pin several, to compare them here.", .{}, .{ .margin = .{ .y = 12 } });
+        words.text(@src(), "Select a font, or pin several, to compare them here.", .{}, .{ .margin = .{ .y = 12 } });
     } else if (overlay) {
         drawOverlay(a, shown.items, width);
     } else {
@@ -1361,9 +1360,8 @@ fn strokeGlyphs(glyphs: []const []const []const geom.Point, place: Place, color:
 
 /// One font's sample on its own row, over its guides.
 fn drawRow(a: Allocator, i: usize, k: usize, cap: f32) void {
-    var nb: [128]u8 = undefined;
     const r = &records[i];
-    dvui.labelNoFmt(@src(), std.fmt.bufPrint(&nb, "{s} {s}{s}", .{ r.family, r.style, if (isPinned(i)) "" else "  (selected)" }) catch r.family, .{}, .{ .id_extra = k, .margin = .{ .y = 6 } });
+    words.label(@src(), "{s} {s}{s}", .{ r.family, r.style, if (isPinned(i)) "" else "  (selected)" }, .{ .id_extra = k, .margin = .{ .y = 6 } });
     var box = dvui.box(@src(), .{}, .{ .id_extra = k, .expand = .horizontal, .min_size_content = .{ .h = cap * 2 }, .background = true, .color_fill = .{ .color = display.fix(paper) } });
     defer box.deinit();
     const rect = box.data().contentRectScale().r;
@@ -1371,7 +1369,7 @@ fn drawRow(a: Allocator, i: usize, k: usize, cap: f32) void {
     const tol = 0.4 / @as(f64, place.cap);
     guides(rect, place, i, .{ .r = 0x2f, .g = 0x8a, .b = 0x4e, .a = 0x60 });
     const s = sampleLines(a, i, tol) orelse {
-        dvui.labelNoFmt(@src(), "This font could not be loaded.", .{}, .{ .id_extra = k });
+        words.text(@src(), "This font could not be loaded.", .{}, .{ .id_extra = k });
         return;
     };
     fillGlyphs(a, s.glyphs, place, compare_colors[0], tol);
@@ -1489,7 +1487,7 @@ fn details(i: usize) void {
     i18n.print(&w, "\nEmbedding, as the font's OS/2 table states it: {s}. License, as its name table states it: {s}.", .{ embedName(r.embedding), licenceName(r.licence) }) catch {};
     if (r.licence_text.len > 0) w.print(" \"{s}\"", .{r.licence_text[0..@min(r.licence_text.len, 300)]}) catch {};
     w.print("\nFrom {s}: {s}", .{ r.source, r.location }) catch {};
-    tl.addText(w.buffered(), .{ .font = dvui.Font.theme(.body).larger(-1) });
+    tl.addText(w.buffered(), .{ .font = words.font(.note) });
 }
 
 // Composition ------------------------------------------------------------------
@@ -1542,7 +1540,7 @@ fn compose(host: Host) void {
     const m = host.model;
     heading(@src(), "Style faces");
     if (m.styles.items.len == 0) {
-        dvui.labelNoFmt(@src(), "The document has no styles yet.", .{}, .{});
+        words.text(@src(), "The document has no styles yet.", .{}, .{});
         return;
     }
     const a = dvui.currentWindow().arena();
@@ -1555,8 +1553,7 @@ fn compose(host: Host) void {
     var sel_name: [128]u8 = undefined;
     const sel_label: []const u8 = if (sel) |s| std.fmt.bufPrint(&sel_name, "{s} {s}", .{ records[s].family, records[s].style }) catch "the selected font" else "";
     if (st.base.obj() != null) if (m.styleIndex(refId(st.base))) |bi| {
-        var buf: [160]u8 = undefined;
-        dvui.labelNoFmt(@src(), std.fmt.bufPrint(&buf, "Based on {s}: what it sets none of comes from there.", .{m.nameOf(m.styles.items[bi])}) catch "", .{}, .{ .font = dvui.Font.theme(.body).larger(-2), .margin = .{ .y = 4 } });
+        words.label(@src(), "Based on {s}: what it sets none of comes from there.", .{m.nameOf(m.styles.items[bi])}, .{ .font = words.font(.small), .margin = .{ .y = 4 } });
     };
     inline for (roles, 0..) |r, k| {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = k, .expand = .horizontal });
@@ -1577,7 +1574,7 @@ fn compose(host: Host) void {
     if (sel) |s| {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
         defer row.deinit();
-        dvui.labelNoFmt(@src(), "Selected:", .{}, .{ .gravity_y = 0.5, .margin = .{ .w = 4 } });
+        words.text(@src(), "Selected:", .{}, .{ .gravity_y = 0.5, .margin = .{ .w = 4 } });
         var tb: [200]u8 = undefined;
         if (icons.button(@src(), .text_aa, labels.fill(&tb, labels.get("fonts.use-as-text-face"), .{sel_label}), .{})) host.setStyleFamily(st.id, nameOf(s), familyVariants(s));
         if (icons.button(@src(), .list_plus, labels.fill(&tb, labels.get("fonts.add-fallback"), .{sel_label}), .{})) {
@@ -1590,7 +1587,7 @@ fn compose(host: Host) void {
             } else null;
             if (role) |r| host.setStyleFace(st.id, r, nameOf(s));
         }
-    } else dvui.labelNoFmt(@src(), "Select a font to use it here.", .{}, .{ .font = dvui.Font.theme(.body).larger(-2) });
+    } else words.text(@src(), "Select a font to use it here.", .{}, .{ .font = words.font(.small) });
     heading(@src(), "Fallbacks, in order tried");
     var any = false;
     for (st.faces.items, 0..) |sf, k| {
@@ -1602,5 +1599,5 @@ fn compose(host: Host) void {
         var buf: [160]u8 = undefined;
         dvui.labelNoFmt(@src(), std.fmt.bufPrint(&buf, "{s} {s}", .{ sf.font.family, sf.font.style }) catch "", .{}, .{ .expand = .horizontal, .gravity_y = 0.5, .margin = .{ .x = 4 } });
     }
-    if (!any) dvui.labelNoFmt(@src(), "None.", .{}, .{});
+    if (!any) words.text(@src(), "None.", .{}, .{});
 }

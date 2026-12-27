@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const words = @import("../words.zig");
 const skl = layout.model.sketch_;
 const glyphic = @import("graven_glyphic");
 const text_sample = @import("../text_sample.zig");
@@ -221,7 +222,7 @@ pub fn clickAt(at: geom.Point, p: dvui.Point.Physical) void {
     canvas_select.hunt_clear();
     doc.last_click = .{ .px = p, .depth = if (tile_track != null) depth + 1 else depth };
     if (cur != inner or tile_track != null) {
-        app.tell(std.fmt.bufPrint(&canvas_select.status_hunt_buf, "Selected {s}, which holds it (click again: further out). ", .{canvas_pointer.objectName(cur)}) catch "");
+        app.tellFmt("Selected {s}, which holds it (click again: further out). ", .{canvas_pointer.objectName(cur)});
     }
 }
 

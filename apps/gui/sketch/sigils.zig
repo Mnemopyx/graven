@@ -16,6 +16,7 @@
 const std = @import("std");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const words = @import("../words.zig");
 const geom = layout.geom;
 const strokefont = geom.strokefont;
 const cdim = skl.constraint.dimension;
@@ -463,7 +464,7 @@ fn standsFor(s: *const skl.Sketch, g: Sigil, ci: skl.ConstraintId) bool {
 /// carries them: none can be pointed at to ask.)
 pub fn drawOffers(area: dvui.Rect.Physical, q: dvui.Point.Physical) void {
     const px = dvui.windowNaturalScale();
-    const font = dvui.Font.theme(.body).larger(-2);
+    const font = words.font(.small);
     const h = 22 * px;
     const step = h + 3 * px;
     const gap = 16 * px;

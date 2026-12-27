@@ -5,6 +5,7 @@ const icons = @import("../icons.zig");
 const accepted = @import("../fields.zig");
 const ui_labels = @import("../labels.zig");
 const doc = @import("../doc.zig");
+const words = @import("../words.zig");
 const geom = layout.geom;
 const Parent = layout.model.Parent;
 const constrain = layout.constrain;
@@ -196,14 +197,14 @@ pub fn pickedConstraintProperties() bool {
         std.fmt.bufPrint(&b3, "{s} size − {s}", .{ canvas_pointer.endText(&b1, c.a, null), canvas_pointer.endText(&b2, c.b, c.a.object) }) catch ""
     else
         std.fmt.bufPrint(&b3, "{s} from {s}", .{ canvas_pointer.endText(&b1, c.a, null), canvas_pointer.endText(&b2, c.b, c.a.object) }) catch "";
-    dvui.labelNoFmt(@src(), what, .{}, .{ .expand = .horizontal, .font = dvui.Font.theme(.body).larger(-1), .id_extra = 9581 });
+    dvui.labelNoFmt(@src(), what, .{}, .{ .expand = .horizontal, .font = words.font(.note), .id_extra = 9581 });
     const k = app.docUnits().perMm();
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
         defer row.deinit();
         app.propName("Value");
         if (c.isSet()) {
-            dvui.labelNoFmt(@src(), "Equal: whichever member changes, the others follow", .{}, .{ .gravity_y = 0.5, .id_extra = 9585 });
+            words.text(@src(), "Equal: whichever member changes, the others follow", .{}, .{ .gravity_y = 0.5, .id_extra = 9585 });
         } else if (c.driving) {
             const v0 = @round(c.value * k * 1000) / 1000;
             accepted.label_unit = if (k == 1) layout.units.mm else layout.units.inch;
@@ -284,7 +285,7 @@ pub fn constraintsProperties() void {
         }
         var b: [300]u8 = undefined;
         const flagged = constrain.abandoned(m, c.*) or canvas_select.constraintIssue(c.id) != null;
-        if (dvui.labelClick(@src(), "{s}", .{constraintText(&b, c.*)}, .{}, .{ .expand = .horizontal, .gravity_y = 0.5, .font = dvui.Font.theme(.body).larger(-2), .color_text = if (flagged) .{ .color = canvas_colours.now.problem } else null, .id_extra = ci })) {
+        if (dvui.labelClick(@src(), "{s}", .{constraintText(&b, c.*)}, .{}, .{ .expand = .horizontal, .gravity_y = 0.5, .font = words.font(.small), .color_text = if (flagged) .{ .color = canvas_colours.now.problem } else null, .id_extra = ci })) {
             doc.state.context = .{ .constraint = c.id };
             doc.picked_constraint = c.id;
         }
@@ -547,7 +548,7 @@ pub fn constraintProperties() void {
             return;
         }
     }
-    if (!any) dvui.labelNoFmt(@src(), "None. Constrain (in the tools) picks a feature, then another.", .{}, .{ .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.65) } });
+    if (!any) words.text(@src(), "None. Constrain (in the tools) picks a feature, then another.", .{}, .{ .font = words.font(.small), .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.65) } });
     for (canvas_select.constraintIssues()) |i| {
         for (m.constraints.items) |c| if (c.id == i.constraint and c.names(id)) {
             app.propText("Issue", "{s}", .{switch (i.kind) {

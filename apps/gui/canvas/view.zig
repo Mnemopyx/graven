@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const words = @import("../words.zig");
 const skl = layout.model.sketch_;
 const glyphic = @import("graven_glyphic");
 const text_sample = @import("../text_sample.zig");
@@ -353,7 +354,7 @@ fn drawFrameBound(area: dvui.Rect.Physical) void {
     const colour = if (past) canvas_colours.now.problem else canvas_colours.now.work_area;
     doc.state.view.rect(area, b).stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = colour } });
     const corner = doc.state.view.toPx(area, .{ .x = b.x0, .y = b.y1 });
-    const font = dvui.Font.theme(.body).larger(-1);
+    const font = words.font(.note);
     dvui.labelNoFmt(@src(), doc.state.model.nameOf(sp), .{}, .{
         .rect = canvas_insets.annotationRect(area, corner, font, 240),
         .padding = .{ .x = 0, .w = 0, .y = app.annotation_pad, .h = app.annotation_pad },
@@ -515,7 +516,7 @@ fn drawUnhandled(area: dvui.Rect.Physical, space: usize, li: usize) void {
             corner = doc.state.view.toPx(area, .{ .x = box.x0, .y = box.y1 });
         }
         const at = corner orelse continue;
-        const font = dvui.Font.theme(.body).larger(-2);
+        const font = words.font(.small);
         const text = std.fmt.allocPrint(arena, "unhandled: {s}", .{fb.name}) catch continue;
         dvui.labelNoFmt(@src(), text, .{}, .{
             .id_extra = i,

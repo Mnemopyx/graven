@@ -29,6 +29,7 @@ const canvas_run = @import("canvas/run.zig");
 const canvas_images = @import("canvas/images.zig");
 const sheet_view = @import("sheet/root.zig");
 const settings_view = @import("settings/root.zig");
+const words = @import("words.zig");
 const kact = keymap.act;
 const kmode = keymap.mode;
 
@@ -172,7 +173,7 @@ pub fn line(src: std.builtin.SourceLocation, l: Line) union(Dialog.Answer) { ope
         if (te.enter_pressed) d.go = true;
         text = dvui.currentWindow().arena().dupe(u8, std.mem.trim(u8, te.textGet(), " ")) catch "";
     }
-    if (l.note) |n| dvui.labelNoFmt(@src(), n, .{}, .{ .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) } });
+    if (l.note) |n| dvui.labelNoFmt(@src(), n, .{}, .{ .font = words.font(.small), .color_text = .{ .color = words.ink(.quiet) } });
     return switch (d.buttons(l.confirm)) {
         .open => .open,
         .cancelled => .cancelled,

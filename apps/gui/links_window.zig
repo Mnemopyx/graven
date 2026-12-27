@@ -11,6 +11,7 @@ const app = @import("main.zig");
 const following = @import("following.zig");
 const i18n = @import("i18n.zig");
 const redraw = @import("redraw.zig");
+const words = @import("words.zig");
 const links = following.links;
 
 pub var open = false;
@@ -39,7 +40,7 @@ pub fn window() void {
     var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(14) });
     defer body.deinit();
     dvui.labelNoFmt(@src(), i18n.text("Links between scopes"), .{}, .{ .font = dvui.Font.theme(.heading) });
-    const faint = dvui.themeGet().color(.window, .text).opacity(0.7);
+    const faint = words.ink(.soft);
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .margin = .{ .y = 6 } });
         defer row.deinit();
@@ -70,9 +71,9 @@ pub fn window() void {
             const own = f.figures(&c);
             for (own.list()) |g| w.print("; {s} {d:.1} {s}", .{ g.name, g.value, g.unit }) catch {};
         }
-        dvui.labelNoFmt(@src(), w.buffered(), .{}, .{ .id_extra = r, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = faint } });
+        dvui.labelNoFmt(@src(), w.buffered(), .{}, .{ .id_extra = r, .font = words.font(.small), .color_text = .{ .color = faint } });
     }
-    dvui.labelNoFmt(@src(), i18n.text("In bold: the slower part of the way. Averages since counting began."), .{}, .{ .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = faint } });
+    dvui.labelNoFmt(@src(), i18n.text("In bold: the slower part of the way. Averages since counting began."), .{}, .{ .font = words.font(.small), .color_text = .{ .color = faint } });
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .{ .y = 6 } });
         defer row.deinit();
@@ -88,7 +89,7 @@ var t1: [24]u8 = undefined;
 var t2: [24]u8 = undefined;
 
 fn cell(k: usize, text: []const u8, colour: ?dvui.Color, slow: bool) void {
-    const f = dvui.Font.theme(.body).larger(-1);
+    const f = words.font(.note);
     dvui.labelNoFmt(@src(), text, .{}, .{ .id_extra = k, .min_size_content = .{ .w = widths[k] - 12 }, .max_size_content = .{ .w = widths[k] - 12, .h = 40 }, .padding = .{ .x = 0, .w = 12, .y = 2, .h = 2 }, .font = if (slow) f.withWeight(.bold) else f, .color_text = .{ .color = colour orelse if (slow) app.colors.accent else dvui.themeGet().color(.window, .text) } });
 }
 

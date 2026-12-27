@@ -1,7 +1,9 @@
 const std = @import("std");
+const i18n = @import("i18n.zig");
 const accepted = @import("fields.zig");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const words = @import("words.zig");
 const v3 = layout.geom.v3;
 const refId = layout.model.refId;
 const icons = @import("icons.zig");
@@ -57,9 +59,9 @@ pub fn generatedProperties(id: ObjectId) void {
     const saved_group = app.pushGroup("generated");
     defer app.popGroup(saved_group);
     const g = doc.state.model.generatedPtr(id) orelse return;
-    const muted = dvui.themeGet().color(.window, .text).opacity(0.6);
+    const muted = words.ink(.quiet);
     const index = wasm_widgets.indexOf(g.extension) orelse {
-        dvui.labelNoFmt(@src(), "Its extension is not available.", .{}, .{});
+        words.text(@src(), "Its extension is not available.", .{}, .{});
         return;
     };
     const oi = for (wasm_widgets.exts[index].ops, 0..) |o, i| {
@@ -69,7 +71,7 @@ pub fn generatedProperties(id: ObjectId) void {
         break :blk for (wasm_widgets.exts[index].ops, 0..) |o, i| {
             if (std.mem.eql(u8, o.name, g.operation)) break i;
         } else {
-            dvui.labelNoFmt(@src(), "Its extension has no such operation.", .{}, .{});
+            words.text(@src(), "Its extension has no such operation.", .{}, .{});
             return;
         };
     };
@@ -103,8 +105,8 @@ pub fn generatedProperties(id: ObjectId) void {
         std.fmt.bufPrint(&lb, "{d:.1} x {d:.1} mm, at ({d:.1}, {d:.1}) · made by the {s} extension (Wasm)", .{ c.box.width(), c.box.height(), gnow.at.x, gnow.at.y, x.name }) catch ""
     else
         std.fmt.bufPrint(&lb, "Its extension could not make it · {s}", .{x.name}) catch "";
-    dvui.labelNoFmt(@src(), line, .{}, .{ .margin = .{ .y = 6 }, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = muted } });
-    if (gc) |c| if (dvui.button(@src(), "Export as STEP", .{}, .{ .margin = .{ .y = 4 } })) extExport(gnow.*, c);
+    dvui.labelNoFmt(@src(), line, .{}, .{ .margin = .{ .y = 6 }, .font = words.font(.small), .color_text = .{ .color = muted } });
+    if (gc) |c| if (words.button(@src(), "Export as STEP", .{}, .{ .margin = .{ .y = 4 } })) extExport(gnow.*, c);
     if (gc) |c| projectionRows(id, c);
 }
 
@@ -186,12 +188,12 @@ fn projectionRows(id: ObjectId, gc: *const GenCache) void {
     const g = (doc.state.model.generatedPtr(id) orelse return).*;
     const si = spaceOfGenerated(id) orelse return;
     const m = &doc.state.model;
-    const muted = dvui.themeGet().color(.window, .text).opacity(0.6);
-    const small: dvui.Options = .{ .padding = .{ .x = 5, .w = 5, .y = 2, .h = 2 }, .margin = .{ .w = 2 }, .font = dvui.Font.theme(.body).larger(-2), .gravity_y = 0.5 };
-    dvui.labelNoFmt(@src(), "Projections", .{}, .{ .margin = .{ .y = 10 }, .font = dvui.Font.theme(.heading) });
+    const muted = words.ink(.quiet);
+    const small: dvui.Options = .{ .padding = .{ .x = 5, .w = 5, .y = 2, .h = 2 }, .margin = .{ .w = 2 }, .font = words.font(.small), .gravity_y = 0.5 };
+    words.text(@src(), "Projections", .{}, .{ .margin = .{ .y = 10 }, .font = dvui.Font.theme(.heading) });
     {
         var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .margin = .{ .h = 4 } });
-        tl.addText("Sketches cast against their plane's normal until they meet a shell, then on as their mode says.", .{ .color_text = .{ .color = muted } });
+        tl.addText(i18n.text("Sketches cast against their plane's normal until they meet a shell, then on as their mode says."), .{ .color_text = .{ .color = muted } });
         tl.deinit();
     }
     const ar = dvui.currentWindow().arena();
@@ -210,10 +212,10 @@ fn projectionRows(id: ObjectId, gc: *const GenCache) void {
         {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
             defer row.deinit();
-            dvui.labelNoFmt(@src(), doc.state.model.nameOf(p), .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.body).larger(-1), .min_size_content = .{ .w = 80 } });
+            dvui.labelNoFmt(@src(), doc.state.model.nameOf(p), .{}, .{ .gravity_y = 0.5, .font = words.font(.note), .min_size_content = .{ .w = 80 } });
             var sk: usize = std.mem.indexOfScalar(ObjectId, ids.items, refId(p.sketch)) orelse 0;
             if (dvui.dropdown(@src(), names.items, .{ .choice = &sk }, .{}, .{ .min_size_content = .{ .w = 100 }, .gravity_y = 0.5 })) next.sketch = m.refFor(layout.model.SketchItem, ids.items[sk]);
-            if (dvui.button(@src(), "Remove", .{}, small.override(.{ .margin = .{ .x = 6 } }))) gone = true;
+            if (words.button(@src(), "Remove", .{}, small.override(.{ .margin = .{ .x = 6 } }))) gone = true;
         }
         {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 2 } });
@@ -231,14 +233,14 @@ fn projectionRows(id: ObjectId, gc: *const GenCache) void {
             defer row.deinit();
             accepted.measure_id = null;
             if (accepted.lengthField(@src(), p.depth orelse layout.model.measure.mm(0), 0, 10000, (dvui.Options{ .gravity_y = 0.5 }).min_sizeM(4, 1))) |v| next.depth = if (v.v > 0) v else if (p.mode == .follow) p.depth else null;
-            dvui.labelNoFmt(@src(), switch (p.mode) {
-                .first_hit => if (p.depth) |x| std.fmt.allocPrint(ar, "{s} deep from the first shell", .{x.unit.symbol()}) catch "" else "mm (through the first piece)",
-                .follow => std.fmt.allocPrint(ar, "{s} along the surface", .{if (p.depth) |x| x.unit.symbol() else "mm"}) catch "",
+            words.text(@src(), switch (p.mode) {
+                .first_hit => if (p.depth) |x| words.fmt("{s} deep from the first shell", .{x.unit.symbol()}) else "mm (through the first piece)",
+                .follow => words.fmt("{s} along the surface", .{if (p.depth) |x| x.unit.symbol() else "mm"}),
                 else => "",
             }, .{}, .{ .gravity_y = 0.5 });
             if (p.mode == .follow) {
                 var raise = p.raise;
-                if (dvui.checkbox(@src(), &raise, "Build out", .{ .gravity_y = 0.5, .margin = .{ .x = 8 } })) next.raise = raise;
+                if (words.checkbox(@src(), &raise, "Build out", .{ .gravity_y = 0.5, .margin = .{ .x = 8 } })) next.raise = raise;
             }
         }
         {
@@ -247,7 +249,7 @@ fn projectionRows(id: ObjectId, gc: *const GenCache) void {
             if (p.mode == .through) {
                 const in = p.targets.len == 0 or std.mem.indexOfScalar(ObjectId, p.targets, id) != null;
                 var through = in;
-                if (dvui.checkbox(@src(), &through, "Through this object", .{ .gravity_y = 0.5 })) {
+                if (words.checkbox(@src(), &through, "Through this object", .{ .gravity_y = 0.5 })) {
                     var ts: std.ArrayList(ObjectId) = .empty;
                     if (p.targets.len == 0) {
                         for (m.spaces.items[si].generated.items) |og| if (og.id != id) ts.append(ar, og.id) catch {};
@@ -257,12 +259,12 @@ fn projectionRows(id: ObjectId, gc: *const GenCache) void {
                 }
             }
             var keep = p.keep != null;
-            if (dvui.checkbox(@src(), &keep, if (p.mode == .follow and p.raise) "Built in its own colour" else "Keep what it removes", .{ .gravity_y = 0.5, .margin = .{ .x = 8 } })) next.keep = if (keep) kept_colour else null;
+            if (words.checkbox(@src(), &keep, if (p.mode == .follow and p.raise) "Built in its own colour" else "Keep what it removes", .{ .gravity_y = 0.5, .margin = .{ .x = 8 } })) next.keep = if (keep) kept_colour else null;
         }
         {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 2 } });
             defer row.deinit();
-            dvui.labelNoFmt(@src(), "From this object's", .{}, .{ .gravity_y = 0.5, .color_text = .{ .color = muted }, .margin = .{ .w = 4 } });
+            words.text(@src(), "From this object's", .{}, .{ .gravity_y = 0.5, .color_text = .{ .color = muted }, .margin = .{ .w = 4 } });
             for (ProjectionFace.names, 0..) |fname, k| {
                 const f: ProjectionFace = @fromBackingInt(@intCast(k));
                 const want = projectionOn(refId(p.sketch), f, g, gc, p.mode);
@@ -284,8 +286,8 @@ fn projectionRows(id: ObjectId, gc: *const GenCache) void {
         }
     }
     if (ids.items.len == 0) {
-        dvui.labelNoFmt(@src(), "Draw a sketch to project one into it.", .{}, .{ .color_text = .{ .color = muted } });
-    } else if (dvui.button(@src(), "Project a sketch into it", .{}, .{ .margin = .{ .y = 4 } })) {
+        words.text(@src(), "Draw a sketch to project one into it.", .{}, .{ .color_text = .{ .color = muted } });
+    } else if (words.button(@src(), "Project a sketch into it", .{}, .{ .margin = .{ .y = 4 } })) {
         // The newest sketch, from the front, through this object.
         _ = app.act(.addProjection, .{ si, projectionOn(ids.items[ids.items.len - 1], .front, g, gc, .through) }) catch app.tell("It could not be projected. ");
     }

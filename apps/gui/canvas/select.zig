@@ -2,6 +2,7 @@ const std = @import("std");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const keymap = @import("../keymap.zig");
+const words = @import("../words.zig");
 const kact = keymap.act;
 const sheet_view = @import("../sheet/root.zig");
 const doc = @import("../doc.zig");
@@ -443,7 +444,7 @@ fn huntNext(back: bool) bool {
     h.k = if (back) (h.k + h.ids.len - 1) % h.ids.len else (h.k + 1) % h.ids.len;
     if (selectedAt(h.ids[h.k]) == null) toggleSelected(h.ids[h.k]);
     doc.state.context = .selection;
-    app.tell(std.fmt.bufPrint(&status_hunt_buf, "Selected {s}. ", .{canvas_pointer.objectName(h.ids[h.k])}) catch "");
+    app.tellFmt("Selected {s}. ", .{canvas_pointer.objectName(h.ids[h.k])});
     return true;
 }
 
@@ -476,7 +477,7 @@ pub fn selectionAction(inv: keymap.Invocation) bool {
             };
             moveSelectionBy(d, app.mergeKey(.{ "nudge", doc.selection.items.len, doc.selection.items[0] }));
             var lb: [32]u8 = undefined;
-            app.tell(std.fmt.bufPrint(&nudge_status, "Moved {s}. ", .{canvas_events.lengthText(&lb, step)}) catch "");
+            app.tellFmt("Moved {s}. ", .{canvas_events.lengthText(&lb, step)});
             return true;
         },
         else => return false,

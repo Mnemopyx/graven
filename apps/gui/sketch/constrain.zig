@@ -1057,11 +1057,11 @@ fn skSetDimension(ci: skl.ConstraintId, to: Sized) void {
     };
     _ = sketch_session.skEdit(.{ .expr = .{ .c = ci, .text = text } });
     if (sketch_session.skItem()) |it2| if (it2.sketch.exprError(ci)) |err| {
-        doc.state.status = switch (err) {
+        app.tell(switch (err) {
             error.UnknownName => "That expression names a parameter the sketch does not have. ",
             error.Syntax => "That expression cannot be read. ",
             error.Cycle => "Those parameters refer to each other in a circle. ",
             error.Domain => "That expression has no value (a division by zero, say). ",
-        };
+        });
     };
 }

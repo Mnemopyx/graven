@@ -4,6 +4,7 @@ const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const tools = @import("graven_tools");
+const words = @import("../words.zig");
 const refId = layout.model.refId;
 const skl = layout.model.sketch_;
 const glyphic = @import("graven_glyphic");
@@ -179,9 +180,9 @@ pub fn tracksToolOptions() !void {
         defer row.deinit();
         app.propName(if (app.tracks_tool.kind == .track) "Runs" else "Tracks");
         if (app.tracks_tool.kind == .track and app.tracks_tool.major == .row) {
-            dvui.labelNoFmt(@src(), "right, the way it reads", .{}, .{ .expand = .horizontal });
+            words.text(@src(), "right, the way it reads", .{}, .{ .expand = .horizontal });
         } else if (app.tracks_tool.kind == .track) {
-            dvui.labelNoFmt(@src(), "down, a column: content upright, filling down it", .{}, .{ .expand = .horizontal });
+            words.text(@src(), "down, a column: content upright, filling down it", .{}, .{ .expand = .horizontal });
         } else {
             const names = [_][]const u8{ "Rows (column of rows)", "Columns (row of columns)" };
             var choice: usize = @backingInt(app.tracks_tool.major);

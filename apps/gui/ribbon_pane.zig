@@ -11,6 +11,7 @@ const wasm_widgets = @import("wasm_widgets.zig");
 const iconfile = @import("iconfile.zig");
 const display = @import("display.zig");
 const keymap = @import("keymap.zig");
+const words = @import("words.zig");
 const kact = keymap.act;
 const kmode = keymap.mode;
 const accepted = @import("fields.zig");
@@ -667,7 +668,7 @@ fn extensionsMenu() void {
     for (wasm_widgets.refused.items, 0..) |r, k| {
         var rb: [320]u8 = undefined;
         const line = std.fmt.bufPrint(&rb, "{s}: not loaded, {s}", .{ std.fs.path.basename(r.path), r.why }) catch r.why;
-        dvui.labelNoFmt(@src(), line, .{}, .{ .id_extra = k, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) }, .margin = .{ .y = 4 } });
+        dvui.labelNoFmt(@src(), line, .{}, .{ .id_extra = k, .font = words.font(.small), .color_text = .{ .color = words.ink(.quiet) }, .margin = .{ .y = 4 } });
     }
 }
 
@@ -759,7 +760,7 @@ fn stylesPanel() void {
     {
         var left = dvui.box(@src(), .{ .dir = .vertical }, .{ .min_size_content = .{ .w = 300 }, .max_size_content = .width(300), .padding = .all(6) });
         defer left.deinit();
-        dvui.labelNoFmt(@src(), "Text styles", .{}, .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) }, .margin = .{ .x = 2, .h = 4 } });
+        words.text(@src(), "Text styles", .{}, .{ .font = words.font(.note), .color_text = .{ .color = words.ink(.quiet) }, .margin = .{ .x = 2, .h = 4 } });
         const styles = doc.state.model.styles.items;
         const n = @max(styles.len, 1);
         for (0..n) |k| {
@@ -786,7 +787,7 @@ fn stylesPanel() void {
     var right = dvui.box(@src(), .{ .dir = .vertical }, .{ .min_size_content = .{ .w = 380 }, .max_size_content = .width(380), .padding = .{ .x = 16, .y = 6 } });
     defer right.deinit();
     const sid = chosen orelse {
-        dvui.labelNoFmt(@src(), "Label: made when chosen, or when text is first set", .{}, .{ .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) } });
+        words.text(@src(), "Label: made when chosen, or when text is first set", .{}, .{ .color_text = .{ .color = words.ink(.quiet) } });
         return;
     };
     const si = doc.state.model.styleIndex(sid) orelse return;

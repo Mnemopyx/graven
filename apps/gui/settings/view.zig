@@ -39,6 +39,7 @@ const work_folder = @import("work_folder.zig");
 const prefs = @import("prefs.zig");
 const keymap = @import("../keymap.zig");
 const styles_section = @import("styles.zig");
+const words = @import("../words.zig");
 
 pub const Section = enum(u8) {
     general,
@@ -127,7 +128,7 @@ pub fn view(v: u8) void {
     defer scroll.deinit();
     var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .max_size_content = .width(760), .padding = .{ .x = 32, .y = 24, .w = 32, .h = 140 } });
     defer col.deinit();
-    dvui.labelNoFmt(@src(), i18n.text(section.label()), .{}, .{ .font = dvui.Font.theme(.title).larger(4), .margin = .{ .h = 2 } });
+    dvui.labelNoFmt(@src(), i18n.text(section.label()), .{}, .{ .font = words.font(.page), .margin = .{ .h = 2 } });
     controls.para(section.about(), 0, true);
     switch (section) {
         .general => prefs.general(),
@@ -146,7 +147,7 @@ pub fn view(v: u8) void {
 fn nav(v: u8, shown: Section) void {
     var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .vertical, .min_size_content = .{ .w = 196 }, .padding = .{ .y = 18, .x = 8, .w = 8 }, .border = .{ .w = 1 }, .color_border = .{ .color = app.colors.hairline } });
     defer col.deinit();
-    dvui.labelNoFmt(@src(), i18n.text("Settings"), .{}, .{ .font = dvui.Font.theme(.body).withWeight(.bold), .color_text = .{ .color = app.colors.chrome_ink }, .margin = .{ .x = 10, .h = 10 } });
+    dvui.labelNoFmt(@src(), i18n.text("Settings"), .{}, .{ .font = words.font(.strong), .color_text = .{ .color = app.colors.chrome_ink }, .margin = .{ .x = 10, .h = 10 } });
     for (sections, 0..) |s, i| {
         const tag = app.uniqueTag("settings.section");
         const arg: i32 = @as(i32, v) * 16 + @as(i32, @intCast(i));
@@ -172,7 +173,7 @@ fn nav(v: u8, shown: Section) void {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
             defer row.deinit();
             sectionIcon(s, i);
-            dvui.labelNoFmt(@src(), i18n.text(s.label()), .{}, .{ .gravity_y = 0.5, .margin = .{ .x = 8 }, .padding = .all(0), .font = if (on) dvui.Font.theme(.body).withWeight(.bold) else dvui.Font.theme(.body), .color_text = .{ .color = app.colors.chrome_ink } });
+            dvui.labelNoFmt(@src(), i18n.text(s.label()), .{}, .{ .gravity_y = 0.5, .margin = .{ .x = 8 }, .padding = .all(0), .font = if (on) words.font(.strong) else dvui.Font.theme(.body), .color_text = .{ .color = app.colors.chrome_ink } });
         }
         if (on) {
             const r = bw.data().borderRectScale().r;
@@ -285,10 +286,9 @@ pub const handlers = [_]app.ButtonHandler{
         fn f(arg: i32) void {
             if (arg < 0 or arg >= wasm_widgets.exts.len) return;
             const x = &wasm_widgets.exts[@intCast(arg)];
-            var b: [512]u8 = undefined;
             if (wasm_widgets.ready(@intCast(arg))) {
-                app.tell(std.fmt.bufPrint(&b, "Loaded {s}. ", .{x.name}) catch "Loaded. ");
-            } else app.tell(std.fmt.bufPrint(&b, "{s} failed to load: {s}. ", .{ x.name, x.failed orelse "see the log" }) catch "It failed to load. ");
+                app.tellFmt("Loaded {s}. ", .{x.name});
+            } else app.tellFmt("{s} failed to load: {s}. ", .{ x.name, x.failed orelse "see the log" });
         }
     }.f),
     app.handler("settings.extensions.earlier", struct {
@@ -305,10 +305,9 @@ pub const handlers = [_]app.ButtonHandler{
         fn f(arg: i32) void {
             if (arg < 0 or arg >= wasm_widgets.exts.len) return;
             const x = &wasm_widgets.exts[@intCast(arg)];
-            var b: [512]u8 = undefined;
-            if (wasm_widgets.remove(@intCast(arg))) |why| return app.tell(std.fmt.bufPrint(&b, "{s} was not removed: {s}. ", .{ x.name, why }) catch "It was not removed. ");
+            if (wasm_widgets.remove(@intCast(arg))) |why| return app.tellFmt("{s} was not removed: {s}. ", .{ x.name, why });
             ext_manager.setAutoLoad(x.id, false);
-            app.tell(std.fmt.bufPrint(&b, "Removed {s}{s}. ", .{ x.name, if (x.started) " (it runs until Graven quits)" else "" }) catch "Removed. ");
+            app.tellFmt("Removed {s}{s}. ", .{ x.name, if (x.started) " (it runs until Graven quits)" else "" });
         }
     }.f),
     app.handler("settings.extensions.delete-package", struct {

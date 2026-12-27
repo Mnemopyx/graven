@@ -757,11 +757,11 @@ fn eqLimits(a: std.mem.Allocator, src: []const u8, p: *const EqParse, id: glyphi
     };
     const next = std.mem.concat(a, u8, &.{ src[0..sym_end], text, src[old_end..] }) catch return;
     eqStore(q, next);
-    doc.state.status = switch (next_mode) {
+    app.tell(switch (next_mode) {
         .auto => "Limits: automatic (above and below in display style, beside in text). ",
         .stacked => "Limits: above and below. ",
         .side => "Limits: beside. ",
-    };
+    });
     const grown: i64 = @as(i64, @intCast(next.len)) - @as(i64, @intCast(src.len));
     eqPick(head, @intCast(@as(i64, @intCast(sp.end)) + grown));
 }

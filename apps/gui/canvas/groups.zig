@@ -239,11 +239,11 @@ pub fn transferSelection(dest: ?usize, copy: bool) void {
     // The keyboard goes to the canvas, for the arrow keys.
     if (flow_view.caret.canvas_id) |id| dvui.focusWidget(id, null, null);
     const brought = arrived_size -| group_size;
-    doc.state.status = std.fmt.bufPrint(&transfer_status_buf, "Arrived as one group{s}{s}: arrow keys move it into place.{s} ", .{
+    app.tellFmt("Arrived as one group{s}{s}: arrow keys move it into place.{s} ", .{
         if (brought > 0) ", with what is constrained to it" else "",
         if (brought > 0) (std.fmt.bufPrint(&transfer_brought_buf, " ({d} more)", .{brought}) catch "") else "",
         if (dropped > 0) (std.fmt.bufPrint(&transfer_dropped_buf, " {d} constraint{s} on what stayed behind dropped (undo brings them back).", .{ dropped, if (dropped == 1) "" else "s" }) catch "") else "",
-    }) catch "Arrived as one group. ";
+    });
 }
 
 var transfer_status_buf: [256]u8 = undefined;

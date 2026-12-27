@@ -15,6 +15,7 @@ const off_thread = @import("off_thread.zig");
 const laying = @import("laying.zig");
 const plan_files = @import("plan_files.zig");
 const sheet_view = @import("sheet/root.zig");
+const words = @import("words.zig");
 const geom = layout.geom;
 const manufacture = layout.model.manufacture;
 const ObjectId = layout.model.ObjectId;
@@ -734,7 +735,7 @@ pub fn runPlanChecks(id: ObjectId) void {
     doc.plan_checks_rev = signals.turn();
     doc.plan_checks_gen = doc.doc_generation;
     const ms = @as(f64, @floatFromInt(t0.durationTo(std.Io.Clock.awake.now(dvui.io)).nanoseconds)) / 1e6;
-    app.tell(std.fmt.bufPrint(&app.check_status_buf, "Checked {s}'s {d} operation{s} in {d:.0} ms: {d} failing, {d} marginal. ", .{ plan.name, plan.operations.len, if (plan.operations.len == 1) "" else "s", ms, fails, marginal }) catch "Checked. ");
+    app.tellFmt("Checked {s}'s {d} operation{s} in {d:.0} ms: {d} failing, {d} marginal. ", .{ plan.name, plan.operations.len, if (plan.operations.len == 1) "" else "s", ms, fails, marginal });
     redraw.ask();
 }
 
@@ -1171,12 +1172,11 @@ pub fn manufactureView(v: u8) void {
             }
         }
         var cap3 = dvui.textLayout(@src(), .{}, .{ .background = true, .color_fill = .{ .color = backdrop.opacity(0.85) }, .gravity_x = 0, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v + 100 });
-        var cb3: [200]u8 = undefined;
         if (got) |ms| {
-            cap3.addText(std.fmt.bufPrint(&cb3, "{s}, 3D (OCCT, {d} mm): {d} triangles, {d:.0} ms{s}. Drag turns, Shift-drag moves, wheel zooms.", .{ plan.name, plan.tolerance, ms.tris.len, slot.?.ms, if (ms.skipped > 0) "; faces too thin for it left out" else "" }) catch "", .{ .color_text = .{ .color = canvas_colours.now.name } });
+            cap3.addText(words.fmt("{s}, 3D (OCCT, {d} mm): {d} triangles, {d:.0} ms{s}. Drag turns, Shift-drag moves, wheel zooms.", .{ plan.name, plan.tolerance, ms.tris.len, slot.?.ms, if (ms.skipped > 0) "; faces too thin for it left out" else "" }), .{ .color_text = .{ .color = canvas_colours.now.name } });
         } else if (mesh_jobs.anyBuilding()) {
-            cap3.addText(std.fmt.bufPrint(&cb3, "{s}: building it through OCCT…", .{plan.name}) catch "", .{ .color_text = .{ .color = canvas_colours.now.name } });
-        } else cap3.addText(std.fmt.bufPrint(&cb3, "{s}: no 3D view: {s}.", .{ plan.name, (if (slot) |sl| sl.failed else null) orelse "the panels are still being laid out" }) catch "", .{ .color_text = .{ .color = canvas_colours.now.problem } });
+            cap3.addText(words.fmt("{s}: building it through OCCT…", .{plan.name}), .{ .color_text = .{ .color = canvas_colours.now.name } });
+        } else cap3.addText(words.fmt("{s}: no 3D view: {s}.", .{ plan.name, (if (slot) |sl| sl.failed else null) orelse "the panels are still being laid out" }), .{ .color_text = .{ .color = canvas_colours.now.problem } });
         cap3.deinit();
         programs.timeline(v, plan.id);
         return;
@@ -1219,8 +1219,7 @@ pub fn manufactureView(v: u8) void {
     drawPlanChecks(area, id);
     // What it is: the plan, and that a 3D view is to come.
     var cap = dvui.textLayout(@src(), .{}, .{ .background = true, .color_fill = .{ .color = backdrop.opacity(0.85) }, .gravity_x = 0, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v });
-    var cb: [160]u8 = undefined;
-    cap.addText(std.fmt.bufPrint(&cb, "{s}: from above, operations in order (the plan's properties show or hide each)", .{plan.name}) catch "", .{ .color_text = .{ .color = canvas_colours.now.name } });
+    cap.addText(words.fmt("{s}: from above, operations in order (the plan's properties show or hide each)", .{plan.name}), .{ .color_text = .{ .color = canvas_colours.now.name } });
     cap.deinit();
 }
 

@@ -14,6 +14,7 @@ const i18n = @import("../i18n.zig");
 const controls = @import("controls.zig");
 const doc = @import("../doc.zig");
 const title_bar = @import("../title_bar.zig");
+const words = @import("../words.zig");
 
 /// The folder the settings name; owned. Null: the default.
 pub var chosen: ?[]u8 = null;
@@ -87,10 +88,7 @@ pub fn show() void {
         const url = std.fmt.bufPrintSentinel(&b, "file://{s}", .{folder}, 0) catch return;
         if (dvui.backend.c.SDL_OpenURL(url.ptr)) return;
     }
-    const S = struct {
-        var b: [std.fs.max_path_bytes + 64]u8 = undefined;
-    };
-    app.tell(std.fmt.bufPrint(&S.b, "The work folder is {s}. ", .{folder}) catch "The work folder could not be shown. ");
+    app.tellFmt("The work folder is {s}. ", .{folder});
 }
 
 /// Its rows in Settings › General, from id `id` on.
@@ -101,7 +99,7 @@ pub fn rows(id: usize) void {
         var row = dvui.box(@src(), .{ .dir = controls.rowDir() }, .{ .expand = .horizontal, .id_extra = id, .margin = .{ .y = 3 } });
         defer row.deinit();
         controls.rowName("Work folder");
-        var te = dvui.textEntry(@src(), .{ .text_initial = now }, .{ .expand = .horizontal, .font = dvui.Font.theme(.mono).larger(-1) });
+        var te = dvui.textEntry(@src(), .{ .text_initial = now }, .{ .expand = .horizontal, .font = words.font(.code_note) });
         defer te.deinit();
         if (accepted.takeText(te, now)) |typed| set(std.mem.trim(u8, typed, " "));
     }
@@ -130,5 +128,5 @@ pub fn rows(id: usize) void {
 fn warn(text: []const u8, id: usize) void {
     var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .id_extra = title_bar.nameId(text, @intCast(id)), .margin = .{ .x = 170, .y = 2, .h = 4 }, .padding = .all(0) });
     defer tl.deinit();
-    tl.addText(i18n.text(text), .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = app.colors.overflow } });
+    tl.addText(i18n.text(text), .{ .font = words.font(.note), .color_text = .{ .color = app.colors.overflow } });
 }

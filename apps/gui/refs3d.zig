@@ -122,7 +122,7 @@ pub fn reference3dProperties(index: usize) void {
     for (r.planes.items) |pl| dvui.labelNoFmt(@src(), pl.name, .{}, .{ .id_extra = @truncate(@backingInt(pl.id)) });
     {
         var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .margin = .{ .h = 4 } });
-        tl.addText("Add a plane on the face facing:", .{});
+        tl.addText(i18n.text("Add a plane on the face facing:"), .{});
         tl.deinit();
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
         defer row.deinit();

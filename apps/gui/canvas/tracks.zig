@@ -788,7 +788,7 @@ pub fn segmentPress(p: geom.Point) bool {
         const run = pickedSegment(sp) orelse continue;
         if (sameRun(run, s.run)) {
             _ = doc.segment_picks.orderedRemove(i);
-            doc.state.status = "Segment taken out of the picks. ";
+            app.tell("Segment taken out of the picks. ");
             redraw.ask();
             return true;
         }

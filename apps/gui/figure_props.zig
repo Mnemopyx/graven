@@ -132,11 +132,10 @@ const Drawing = struct {
         const i = app.act(.addFigure, .{ name, r.paths, j.base() }) catch return app.tell("The figure was not added. ");
         doc.state.context = .{ .figure_def = i };
         const rep = r.report;
-        const sb = &app.import_status_buf;
-        doc.state.status = if (rep.skipped() + rep.gradients + rep.dashes == 0)
-            std.fmt.bufPrint(sb, "Imported {d} shapes as figure {s}. ", .{ rep.shapes, name }) catch "Imported. "
+        if (rep.skipped() + rep.gradients + rep.dashes == 0)
+            app.tellFmt("Imported {d} shapes as figure {s}. ", .{ rep.shapes, name })
         else
-            std.fmt.bufPrint(sb, "Imported {d} shapes as figure {s}; not read yet: {d} text, {d} use, {d} images, {d} clipped or masked, {d} gradients (painted black), {d} dashed (drawn solid). ", .{ rep.shapes, name, rep.text, rep.uses, rep.images, rep.clips, rep.gradients, rep.dashes }) catch "Imported, with parts not read yet. ";
+            app.tellFmt("Imported {d} shapes as figure {s}; not read yet: {d} text, {d} use, {d} images, {d} clipped or masked, {d} gradients (painted black), {d} dashed (drawn solid). ", .{ rep.shapes, name, rep.text, rep.uses, rep.images, rep.clips, rep.gradients, rep.dashes });
         if (cell) |c| c.name(j.path, doc.state.model.nameOf(doc.state.model.figures.items[i]));
     }
 };

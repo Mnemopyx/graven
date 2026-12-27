@@ -21,7 +21,7 @@ for f in sorted([*ROOT.glob("sketch/*.zig"), *ROOT.glob("canvas/*.zig")]):
         continue
     for n, line in enumerate(f.read_text().splitlines(), 1):
         code = line.split("//")[0]
-        if "dvui.label(" in code or "in_sketch" in code:
+        if ".label(" in code or "in_sketch" in code:
             continue
         if re.search(WINDOW + r"|\.\{ \.r = 0x", code):
             print(f"{f.parent.name}/{f.name}:{n}: {line.strip()}")

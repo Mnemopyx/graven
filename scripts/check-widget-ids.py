@@ -34,6 +34,9 @@ allowed = {
     "workspaceCard", "styleRow", "tooltip", "rows",
     # a sheet view's index (one formula bar and context menu per view)
     "formulaBar", "contextMenu",
+    # checked 2026-12-27: a table's column, a pull-down's column and item,
+    # a view's index (one timeline a view)
+    "cell", "drawColumn", "drawItem", "timeline",
 }
 found = []
 for p in sorted(glob.glob(os.path.join(root, "apps", "gui", "**", "*.zig"), recursive=True)):

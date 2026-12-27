@@ -421,12 +421,12 @@ pub fn skEdit(edit: layout.model.SketchEdit) ?u32 {
             sk_note = doc.state.status;
             sk_note_until = platform.monotonicNs() + 5 * std.time.ns_per_s;
         }
-        doc.state.status = switch (err) {
+        app.tell(switch (err) {
             error.NotConstruction => "Infinite lines and rays are construction only. ",
             error.WrongKind, error.NoSuchPoint => "That constraint does not fit what is selected. ",
             error.Sealed => "Part of an object: change it in its properties, or constrain it to geometry outside it. ",
             else => "That change could not be made. ",
-        };
+        });
         return null;
     };
 }

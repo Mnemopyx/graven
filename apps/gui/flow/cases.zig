@@ -4,6 +4,7 @@ const redraw = @import("../redraw.zig");
 const layout = @import("graven_layout");
 const ghost_pane = @import("../ghost.zig");
 const keymap = @import("../keymap.zig");
+const words = @import("../words.zig");
 const Parent = layout.model.Parent;
 const app = @import("../main.zig");
 const doc = @import("../doc.zig");
@@ -256,7 +257,7 @@ pub fn caseOverlay() void {
     defer fw.deinit();
     const small = ghost_pane.fieldFont().withSize(11);
     const big = ghost_pane.fieldFont().withSize(22);
-    dvui.labelNoFmt(@src(), std.fmt.allocPrint(a, "Case: {s}   (Ctrl+Space: another)", .{doc.state.model.nameOf(cs)}) catch "", .{}, .{ .font = small, .color_text = .{ .color = dvui.Color.white }, .padding = .{ .x = 2, .y = 0, .w = 2, .h = 4 } });
+    words.label(@src(), "Case: {s}   (Ctrl+Space: another)", .{doc.state.model.nameOf(cs)}, .{ .font = small, .color_text = .{ .color = dvui.Color.white }, .padding = .{ .x = 2, .y = 0, .w = 2, .h = 4 } });
     for (rows, 0..) |r, ri| {
         var hb = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = ri, .margin = .{ .h = gap } });
         defer hb.deinit();

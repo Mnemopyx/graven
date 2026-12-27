@@ -1,6 +1,7 @@
 const std = @import("std");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const words = @import("../words.zig");
 const geom = layout.geom;
 const TileId = layout.TileId;
 const Parent = layout.model.Parent;
@@ -116,7 +117,7 @@ pub fn nameSheetKeys(si: usize, how: enum { position, legend }) void {
         named += 1;
     }
     var sb: [64]u8 = undefined;
-    app.tell(std.fmt.bufPrint(&app.status_name_buf, "{d} key{s} named. ", .{ named, if (named == 1) "" else "s" }) catch "Keys named. ");
+    app.tellFmt("{d} key{s} named. ", .{ named, if (named == 1) "" else "s" });
     _ = &sb;
 }
 

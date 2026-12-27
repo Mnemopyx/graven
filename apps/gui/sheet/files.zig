@@ -4,6 +4,7 @@ const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const elements = @import("../elements.zig");
+const words = @import("../words.zig");
 const geom = layout.geom;
 const app = @import("../main.zig");
 const doc = @import("../doc.zig");
@@ -62,7 +63,7 @@ const Table = struct {
     }
 
     pub fn done(w: *Table, j: *files.Job) void {
-        app.tell(std.fmt.bufPrint(&app.import_status_buf, "Exported {d} row{s} and {d} column{s} to {s}. ", .{ w.rows, if (w.rows == 1) "" else "s", w.cols, if (w.cols == 1) "" else "s", j.base() }) catch "Exported. ");
+        app.tellFmt("Exported {d} row{s} and {d} column{s} to {s}. ", .{ w.rows, if (w.rows == 1) "" else "s", w.cols, if (w.cols == 1) "" else "s", j.base() });
     }
 
     pub fn deinit(w: *Table) void {
@@ -89,7 +90,7 @@ const Workbook = struct {
     }
 
     pub fn done(w: *Workbook, j: *files.Job) void {
-        app.tell(std.fmt.bufPrint(&app.import_status_buf, "Exported {d} sheet{s} to {s}.{s} ", .{ w.sheets, if (w.sheets == 1) "" else "s", j.base(), if (w.values_only > 0) " Formulas naming rows or columns by name went as their values." else "" }) catch "Exported. ");
+        app.tellFmt("Exported {d} sheet{s} to {s}.{s} ", .{ w.sheets, if (w.sheets == 1) "" else "s", j.base(), if (w.values_only > 0) " Formulas naming rows or columns by name went as their values." else "" });
     }
 
     pub fn deinit(w: *Workbook) void {
@@ -359,7 +360,7 @@ pub fn makeInterfaceSheet() void {
         doc.state.context = .{ .sheet = id };
         app.openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
         doc.state.status = "Interface sheet made, open beside the canvas: a row a label, by its element's id; type a language's labels into its column and show that column. ";
-    } else |_| doc.state.status = "The sheet was not made. ";
+    } else |_| app.tell("The sheet was not made. ");
 }
 
 /// GRAVEN_SAMPLE=tessellation: a new sketch with three closed paths, each
@@ -460,7 +461,7 @@ const ImportedBook = struct {
         if (in.hidden > 0) notes.print(j.a, "{d} hidden there, shown here. ", .{in.hidden}) catch {};
         if (in.array_formulas > 0) notes.print(j.a, "{d} array formula{s} kept as values. ", .{ in.array_formulas, if (in.array_formulas == 1) "" else "s" }) catch {};
         if (in.other_sheets > 0) notes.print(j.a, "{d} chart or macro sheet{s} left out. ", .{ in.other_sheets, if (in.other_sheets == 1) "" else "s" }) catch {};
-        app.tell(std.fmt.bufPrint(&app.import_status_buf, "{s}", .{notes.items}) catch "Imported. ");
+        app.tellFmt("{s}", .{notes.items});
     }
 
     pub fn deinit(w: *ImportedBook) void {

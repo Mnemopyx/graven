@@ -9,6 +9,7 @@ const config = @import("graven_config");
 const i18n = @import("../i18n.zig");
 const controls = @import("controls.zig");
 const settings_view = @import("view.zig");
+const words = @import("../words.zig");
 
 /// The extension shown in detail (an index of `wasm_widgets.exts`).
 pub var chosen: usize = 0;
@@ -42,8 +43,8 @@ pub fn extensions() void {
             {
                 var t = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal });
                 defer t.deinit();
-                dvui.labelNoFmt(@src(), std.fs.path.basename(r.path), .{}, .{ .font = dvui.Font.theme(.body).withWeight(.bold) });
-                dvui.labelNoFmt(@src(), r.why, .{}, .{ .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = app.colors.overflow } });
+                dvui.labelNoFmt(@src(), std.fs.path.basename(r.path), .{}, .{ .font = words.font(.strong) });
+                dvui.labelNoFmt(@src(), r.why, .{}, .{ .font = words.font(.small), .color_text = .{ .color = app.colors.overflow } });
             }
             iconButton(@src(), "settings.extensions.delete-package", .trash, @intCast(k), .{ .id_extra = k, .gravity_y = 0.5 });
         }
@@ -95,12 +96,12 @@ fn extensionRow(x: *const wasm_widgets.Ext, i: usize) void {
             {
                 var nr = dvui.box(@src(), .{ .dir = .horizontal }, .{});
                 defer nr.deinit();
-                dvui.labelNoFmt(@src(), x.name, .{}, .{ .font = dvui.Font.theme(.body).withWeight(.bold), .padding = .all(0) });
+                dvui.labelNoFmt(@src(), x.name, .{}, .{ .font = words.font(.strong), .padding = .all(0) });
                 if (x.version.len > 0) dvui.labelNoFmt(@src(), x.version, .{}, .{ .margin = .{ .x = 8 }, .padding = .all(0), .color_text = .{ .color = app.colors.chrome_muted } });
             }
             var sb: [256]u8 = undefined;
             const src = if (x.path.len > 0) std.fs.path.basename(x.path) else "built in";
-            dvui.labelNoFmt(@src(), std.fmt.bufPrint(&sb, "{s} · {s}", .{ kindName(x.kind), src }) catch src, .{}, .{ .font = dvui.Font.theme(.body).larger(-2), .padding = .all(0), .color_text = .{ .color = app.colors.chrome_muted } });
+            dvui.labelNoFmt(@src(), std.fmt.bufPrint(&sb, "{s} · {s}", .{ kindName(x.kind), src }) catch src, .{}, .{ .font = words.font(.small), .padding = .all(0), .color_text = .{ .color = app.colors.chrome_muted } });
         }
         if (autoLoadPos(x.id)) |p| {
             var pb: [32]u8 = undefined;
@@ -127,7 +128,7 @@ pub fn chip(text: []const u8, strong: bool, id: usize) void {
         .gravity_y = 0.5,
         .margin = .{ .x = 6 },
         .padding = .{ .x = 7, .y = 2, .w = 7, .h = 2 },
-        .font = dvui.Font.theme(.body).larger(-2),
+        .font = words.font(.small),
         .background = true,
         .corners = .all(9),
         .color_fill = .{ .color = if (strong) app.colors.accent.opacity(0.14) else app.colors.chrome_ink.opacity(0.07) },
@@ -362,6 +363,5 @@ pub fn showFolder() void {
         const url = std.fmt.bufPrintSentinel(&b, "file://{s}", .{folder}, 0) catch return;
         if (dvui.backend.c.SDL_OpenURL(url.ptr)) return;
     }
-    var b: [std.fs.max_path_bytes + 64]u8 = undefined;
-    app.tell(std.fmt.bufPrint(&b, "The extensions folder is {s}. ", .{folder}) catch "The extensions folder could not be shown. ");
+    app.tellFmt("The extensions folder is {s}. ", .{folder});
 }
