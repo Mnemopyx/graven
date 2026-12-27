@@ -119,8 +119,11 @@ The canvas has sub-modes entered from the properties pane, each with its own way
   - **Compare** beside the results, **Style faces** to its right (since 2026-11-16: a style's text, italic, bold, bold italic and math faces, each set from the selected font or cleared; its family's italic and bolds in one click; fallbacks added and removed; the base it inherits from named). The pane redraws only on the next event after a change (seen driving it under Xvfb).
   - The top bar has the status, Install (font files or folders as user fonts), Rescan and Close. Remove first lists every face and weight the file takes with it and the document's styles that use them. Install and Remove prompts sit inside the window.
 - **Unsaved changes:** Save, Don't save, Cancel.
-- **Recovered work:** Keep them, Discard them, Not now.
-- **A file changed by another session:** Load theirs, Overwrite with mine, Save mine as…
+- **Recovered work:** Cancel, Discard them, Keep them.
+- **A file changed by another session:** Not now, Load theirs, Save mine as…, Overwrite with mine.
+- **A save that did not finish:** Cancel, Discard it, Save elsewhere…, Finish saving.
+- **A read-only file:** Save as…, OK. **Linked images not used:** Use the files as they are now, OK.
+- All of them answer to the same keys: Enter the answer that stands out (none for a file changed elsewhere), Esc the one that changes nothing.
 
 ## Keys
 

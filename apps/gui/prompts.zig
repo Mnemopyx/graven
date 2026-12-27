@@ -2,6 +2,9 @@
 //! with its button or Enter, put away with Cancel or Esc.
 //!
 //! - `Dialog` is the window, its keys and its buttons, whatever it asks.
+//!   **Nothing else draws a prompt's window** (`prompts_test.zig`).
+//! - `question` says something and offers buttons, each with a handler of
+//!   its own (`button_handlers`).
 //! - `line` asks for one line of text.
 //! - `ask` asks for a file: the system's file dialog where there is one,
 //!   else a name typed. **Every file Graven opens, imports, saves or
@@ -37,6 +40,9 @@ const kmode = keymap.mode;
 ///     defer d.end();
 ///     // … what it asks …
 ///     switch (d.buttons("apply")) { .open => {}, .cancelled => …, .given => … }
+///
+/// Enter gives its answer and Esc puts it away, wherever in it the keyboard
+/// is, but on one of its buttons Enter presses that.
 pub const Dialog = struct {
     rect: dvui.Rect,
     fw: *dvui.FloatingWindowWidget,
@@ -52,6 +58,8 @@ pub const Dialog = struct {
         top: ?f32 = null,
         /// Which of the overlays it is (`app.overlayOptions`).
         overlay: usize = 12,
+        /// Nothing else answers until it is answered.
+        modal: bool = false,
     };
     pub const Answer = enum { open, cancelled, given };
 
@@ -61,19 +69,39 @@ pub const Dialog = struct {
         const c = app.region_rect;
         if (c.w <= 0 or c.h <= 0) return false;
         d.* = .{ .rect = .{ .x = c.x + (c.w - o.w) / 2, .y = c.y + (o.top orelse (c.h - o.h) / 2), .w = o.w, .h = o.h }, .group = app.pushGroup(group), .fw = undefined, .body = undefined };
-        d.fw = dvui.floatingWindow(src, .{ .rect = &d.rect, .resize = .none }, app.overlayOptions(o.overlay).override(.{ .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) } }));
+        d.fw = dvui.floatingWindow(src, .{ .rect = &d.rect, .resize = .none, .modal = o.modal }, app.overlayOptions(o.overlay).override(.{ .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) } }));
+        shown = d.fw.data().id;
         d.body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(12) });
         dvui.labelNoFmt(@src(), title, .{}, .{ .font = dvui.Font.theme(.heading) });
+        // The keyboard on one of its buttons when last drawn.
+        const on_button = dvui.dataGet(null, d.fw.data().id, "on_button", bool) orelse false;
         for (dvui.events()) |*e| {
             const inv = keymap.match1(e, kmode("dialog")) orelse continue;
             switch (inv.action) {
-                kact("dialog.confirm") => d.go = true,
+                kact("dialog.confirm") => if (on_button) continue else {
+                    d.go = true;
+                },
                 kact("dialog.cancel") => d.cancel = true,
                 else => continue,
             }
             e.handle(@src(), d.fw.data());
         }
         return true;
+    }
+
+    /// A row of its buttons, by their names in its group; `enter`, the one
+    /// Enter presses, stands out.
+    fn row(d: *Dialog, names: []const []const u8, enter: ?[]const u8) void {
+        var r = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .{ .y = 8 } });
+        defer r.deinit();
+        var on_button = false;
+        for (names) |name| {
+            var data: dvui.WidgetData = undefined;
+            const first = if (enter) |n| std.mem.eql(u8, n, name) else false;
+            app.keyButton(@src(), name, 0, .{ .style = if (first) .highlight else null, .data_out = &data });
+            if (dvui.focusedWidgetId() == data.id) on_button = true;
+        }
+        dvui.dataSet(null, d.fw.data().id, "on_button", on_button);
     }
 
     /// The keyboard to its widget `id`: the prompt's window takes the keys,
@@ -86,10 +114,7 @@ pub const Dialog = struct {
     /// Its buttons, Cancel and `confirm` (their names in its group), and
     /// what it was answered in this frame.
     pub fn buttons(d: *Dialog, confirm: []const u8) Answer {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .{ .y = 8 } });
-        defer row.deinit();
-        app.keyButton(@src(), "cancel", 0, .{});
-        app.keyButton(@src(), confirm, 0, .{});
+        d.row(&.{ "cancel", confirm }, confirm);
         // Its buttons as Enter and Esc: the answer pressed.
         if (app.dialogAnswered(kact("dialog.confirm"))) d.go = true;
         if (app.dialogAnswered(kact("dialog.cancel"))) d.cancel = true;
@@ -104,6 +129,14 @@ pub const Dialog = struct {
         app.popGroup(d.group);
     }
 };
+
+/// The window of the prompt last drawn.
+var shown: ?dvui.Id = null;
+
+/// Whether the keyboard is in a prompt, so nothing behind it takes keys.
+pub fn hasKeyboard() bool {
+    return shown != null and dvui.focusedSubwindowId() == shown.?;
+}
 
 pub const Line = struct {
     group: []const u8,
@@ -129,8 +162,8 @@ pub fn line(src: std.builtin.SourceLocation, l: Line) union(Dialog.Answer) { ope
     defer d.end();
     var text: []const u8 = "";
     {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-        defer row.deinit();
+        var r = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+        defer r.deinit();
         app.propName(l.label);
         var te = dvui.textEntry(@src(), .{ .text_initial = l.initial }, .{ .expand = .horizontal, .id_extra = l.id_extra });
         defer te.deinit();
@@ -145,6 +178,40 @@ pub fn line(src: std.builtin.SourceLocation, l: Line) union(Dialog.Answer) { ope
         .cancelled => .cancelled,
         .given => if (text.len == 0) .open else .{ .given = text },
     };
+}
+
+pub const Question = struct {
+    group: []const u8,
+    title: []const u8,
+    /// What it says, a line each.
+    says: []const []const u8,
+    /// What it is about, a line each, set in under that.
+    list: []const []const u8 = &.{},
+    /// Its buttons, by their names in its group; each has a handler, which
+    /// puts the prompt away.
+    buttons: []const []const u8,
+    /// The one Enter presses; none where no answer is safe to give without
+    /// reading.
+    enter: ?[]const u8,
+    /// The one Esc presses: what leaves everything as it is.
+    escape: []const u8,
+    w: f32 = 640,
+    overlay: usize,
+};
+
+/// Something said that is to be answered before anything else goes on, each
+/// frame until one of its buttons' handlers puts it away.
+pub fn question(src: std.builtin.SourceLocation, q: Question) void {
+    const lines: f32 = @floatFromInt(q.says.len + q.list.len);
+    var d: Dialog = undefined;
+    if (!d.begin(src, q.group, q.title, .{ .w = q.w, .h = 113 + lines * 27, .overlay = q.overlay, .modal = true })) return;
+    defer d.end();
+    for (q.says, 0..) |t, k| dvui.labelNoFmt(@src(), t, .{}, .{ .id_extra = k, .margin = .{ .y = if (k == 0) 6 else 0 } });
+    for (q.list, 0..) |t, k| dvui.labelNoFmt(@src(), t, .{}, .{ .id_extra = k, .margin = .{ .x = 12 } });
+    d.row(q.buttons, q.enter);
+    const pressed = if (d.cancel) q.escape else if (d.go) q.enter orelse return else return;
+    const a = dvui.currentWindow().arena();
+    app.pushButtonEvent(std.fmt.allocPrint(a, "{s}.{s}", .{ q.group, pressed }) catch return, 0);
 }
 
 // Files ------------------------------------------------------------------------

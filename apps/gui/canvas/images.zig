@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const redraw = @import("../redraw.zig");
+const prompts = @import("../prompts.zig");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
 const glyphic = @import("graven_glyphic");
@@ -41,8 +42,6 @@ const section3d = @import("../section3d.zig");
 const ao3d = @import("../ao.zig");
 const keymap = @import("../keymap.zig");
 const digraphs = @import("../digraphs.zig");
-const kact = keymap.act;
-const kmode = keymap.mode;
 const bg_grid = @import("../grid.zig");
 const glyphs = @import("../glyphs.zig");
 const accepted = @import("../fields.zig");
@@ -199,7 +198,7 @@ pub var image_problems: std.ArrayList(ImageProblem) = .empty;
 
 const ImageProblem = struct { kind: @FieldType(layout.linked.Problem, "kind"), id: layout.model.ObjectId, name: []u8, path: []u8, state: layout.linked.State, now: [64]u8, part_dir: []u8 };
 
-fn clearImageProblems() void {
+pub fn clearImageProblems() void {
     dropProblems(doc.state.gpa, &image_problems);
 }
 
@@ -244,43 +243,30 @@ pub fn noteProblems(list: *Problems) void {
 /// The notice for linked images that could not be used: which, and why.
 /// Changed files are taken as they are now only when the user says so.
 pub fn imageProblemsPrompt() void {
-    const saved_group = app.pushGroup("dialog.linked-images");
-    defer app.popGroup(saved_group);
+    const a = dvui.currentWindow().arena();
     const n = image_problems.items.len;
-    const rows: f32 = @floatFromInt(@min(n, 8));
-    var fw = app.promptWindow(@src(), 17, 700, 170 + rows * 24) orelse return;
-    defer fw.deinit();
-    var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(12) });
-    defer body.deinit();
-    var changed: usize = 0;
-    for (image_problems.items) |p| {
-        if (p.state == .changed) changed += 1;
-    }
-    dvui.label(@src(), "{d} linked image{s} not used", .{ n, if (n == 1) "" else "s" }, .{ .font = dvui.Font.theme(.heading) });
-    dvui.labelNoFmt(@src(), if (changed > 0) "A file was changed or replaced on disk since it was linked, or is missing:" else "These files are missing:", .{}, .{ .margin = .{ .y = 6 } });
-    for (image_problems.items[0..@min(n, 8)], 0..) |p, k| {
-        dvui.label(@src(), "{s}  ({s}): {s}", .{ p.name, p.path, switch (p.state) {
+    var changed = false;
+    var list: std.ArrayList([]const u8) = .empty;
+    for (image_problems.items, 0..) |p, k| {
+        if (p.state == .changed) changed = true;
+        if (k < 8) list.append(a, std.fmt.allocPrint(a, "{s}  ({s}): {s}", .{ p.name, p.path, switch (p.state) {
             .changed => "changed since it was linked, not used",
             .missing => "missing, not shown or made",
             .ok => "",
-        } }, .{ .id_extra = k, .margin = .{ .x = 12 } });
+        } }) catch p.name) catch {};
     }
-    if (n > 8) dvui.label(@src(), "and {d} more", .{n - 8}, .{ .margin = .{ .x = 12 } });
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .{ .y = 10 } });
-    defer row.deinit();
-    if (changed > 0) app.keyButton(@src(), "use-the-files-as-they-are-now", 0, .{});
-    app.keyButton(@src(), "ok", 0, .{});
-    var done = app.dialogAnswered(kact("dialog.confirm")) or app.dialogAnswered(kact("dialog.cancel"));
-    for (dvui.events()) |*e| {
-        const inv = keymap.match1(e, kmode("dialog")) orelse continue;
-        if (inv.action != kact("dialog.confirm") and inv.action != kact("dialog.cancel")) continue;
-        e.handle(@src(), fw.data());
-        done = true;
-    }
-    if (done) {
-        clearImageProblems();
-        redraw.ask();
-    }
+    if (n > 8) list.append(a, std.fmt.allocPrint(a, "and {d} more", .{n - 8}) catch "and more") catch {};
+    prompts.question(@src(), .{
+        .group = "dialog.linked-images",
+        .title = std.fmt.allocPrint(a, "{d} linked image{s} not used", .{ n, if (n == 1) "" else "s" }) catch "Linked images not used",
+        .says = &.{if (changed) "A file was changed or replaced on disk since it was linked, or is missing:" else "These files are missing:"},
+        .list = list.items,
+        .buttons = if (changed) &.{ "use-the-files-as-they-are-now", "ok" } else &.{"ok"},
+        .enter = "ok",
+        .escape = "ok",
+        .w = 700,
+        .overlay = 17,
+    });
 }
 
 /// The changed linked images taken as their files are now: read again,

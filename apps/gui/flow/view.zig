@@ -1,6 +1,7 @@
 const std = @import("std");
 const signals = @import("../signals.zig");
 const table_view = @import("table.zig");
+const flow_caret = @import("caret.zig");
 const title_bar = @import("../title_bar.zig");
 const dvui = @import("dvui");
 const redraw = @import("../redraw.zig");
@@ -531,7 +532,7 @@ pub fn galleyLineKey(e: *dvui.Event, wd: *const dvui.WidgetData) bool {
         .down => 1,
         else => return false,
     };
-    if (doc.track_cursor == null) return false;
+    if (doc.track_cursor == null or !flow_caret.cursorKeysReach()) return false;
     e.handle(@src(), wd);
     galley_updown +|= d;
     galley_updown_select = ke.mod.shift();

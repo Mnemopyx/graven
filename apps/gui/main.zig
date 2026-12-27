@@ -4478,7 +4478,7 @@ var read_only_notice: usize = 0;
 var read_only_name_buf: [256]u8 = undefined;
 var read_only_name: []const u8 = "";
 
-fn noteReadOnly(name: []const u8) void {
+pub fn noteReadOnly(name: []const u8) void {
     if (read_only_notice == 0) {
         const n = @min(name.len, read_only_name_buf.len);
         @memcpy(read_only_name_buf[0..n], name[0..n]);
@@ -4491,70 +4491,50 @@ fn noteReadOnly(name: []const u8) void {
 /// changes are allowed in memory; nothing is written to it, autosave
 /// included, until it is saved under another name.
 fn readOnlyPrompt() void {
-    const saved_group = pushGroup("dialog.read-only");
-    defer popGroup(saved_group);
-    var fw = promptWindow(@src(), 16, 620, 175) orelse return;
-    defer fw.deinit();
-    var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(12) });
-    defer body.deinit();
-    if (read_only_notice == 1)
-        dvui.label(@src(), "{s} is read-only", .{read_only_name}, .{ .font = dvui.Font.theme(.heading) })
-    else
-        dvui.label(@src(), "{s} and {d} more are read-only", .{ read_only_name, read_only_notice - 1 }, .{ .font = dvui.Font.theme(.heading) });
-    dvui.labelNoFmt(@src(), "You can change it here, but nothing is written to its file:", .{}, .{ .margin = .{ .y = 6 } });
-    dvui.labelNoFmt(@src(), "save it under another name to keep your changes.", .{}, .{});
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .{ .y = 10 } });
-    defer row.deinit();
-    keyButton(@src(), "save-as", 0, .{});
-    keyButton(@src(), "ok", 0, .{});
-    // Enter or Esc, or OK: taken in.
-    var done = dialogAnswered(kact("dialog.confirm")) or dialogAnswered(kact("dialog.cancel"));
-    for (dvui.events()) |*e| {
-        const inv = keymap.match1(e, kmode("dialog")) orelse continue;
-        if (inv.action != kact("dialog.confirm") and inv.action != kact("dialog.cancel")) continue;
-        e.handle(@src(), fw.data());
-        done = true;
-    }
-    if (done) {
-        read_only_notice = 0;
-        redraw.ask();
-    }
-}
-
-/// A centred modal prompt over the canvas.
-pub fn promptWindow(src: std.builtin.SourceLocation, id: usize, w: f32, h: f32) ?*dvui.FloatingWindowWidget {
-    const c = region_rect;
-    if (c.w <= 0 or c.h <= 0) return null;
-    const S = struct {
-        var r: dvui.Rect = .{};
-    };
-    S.r = .{ .x = c.x + (c.w - w) / 2, .y = c.y + (c.h - h) / 2, .w = w, .h = h };
-    return dvui.floatingWindow(src, .{ .rect = &S.r, .resize = .none, .modal = true }, overlayOptions(id));
+    const a = dvui.currentWindow().arena();
+    const name = read_only_name;
+    prompts.question(@src(), .{
+        .group = "dialog.read-only",
+        .title = (if (read_only_notice == 1)
+            std.fmt.allocPrint(a, "{s} is read-only", .{name})
+        else
+            std.fmt.allocPrint(a, "{s} and {d} more are read-only", .{ name, read_only_notice - 1 })) catch name,
+        .says = &.{
+            "You can change it here, but nothing is written to its file:",
+            "save it under another name to keep your changes.",
+        },
+        .buttons = &.{ "save-as", "ok" },
+        .enter = "ok",
+        .escape = "ok",
+        .w = 620,
+        .overlay = 16,
+    });
 }
 
 /// The file holds steps after its last save, by a run that ended (or is
 /// still open elsewhere) without saving them: keep them, or go back to
 /// the save.
 fn recoveryPrompt() void {
-    const saved_group = pushGroup("dialog.recovery");
-    defer popGroup(saved_group);
     const rec = &(recovery orelse return);
     const u = rec.opened.unsaved.?;
-    var fw = promptWindow(@src(), 14, 600, 175) orelse return;
-    defer fw.deinit();
-    var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(12) });
-    defer body.deinit();
-    dvui.label(@src(), "{s} has changes that were never saved", .{std.fs.path.basename(rec.path)}, .{ .font = dvui.Font.theme(.heading) });
+    const a = dvui.currentWindow().arena();
+    const name = std.fs.path.basename(rec.path);
     var tb: [32]u8 = undefined;
-    const by = if (u.device.len > 0) u.device else "another computer";
-    dvui.label(@src(), "Made after its last save, on {s} at {s} UTC,", .{ by, stamp(&tb, u.time, ':') }, .{ .margin = .{ .y = 6 } });
-    dvui.labelNoFmt(@src(), "by a session that ended without saving them, or is still open there.", .{}, .{});
-    if (rec.opened.damaged) dvui.labelNoFmt(@src(), "The end of the file was damaged: the last of them are lost.", .{}, .{});
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .{ .y = 10 } });
-    defer row.deinit();
-    keyButton(@src(), "cancel", 0, .{});
-    keyButton(@src(), "discard-them", 0, .{});
-    keyButton(@src(), "keep-them", 0, .{});
+    const says = [_][]const u8{
+        std.fmt.allocPrint(a, "Made after its last save, on {s} at {s} UTC,", .{ if (u.device.len > 0) u.device else "another computer", stamp(&tb, u.time, ':') }) catch "Made after its last save,",
+        "by a session that ended without saving them, or is still open there.",
+        "The end of the file was damaged: the last of them are lost.",
+    };
+    prompts.question(@src(), .{
+        .group = "dialog.recovery",
+        .title = std.fmt.allocPrint(a, "{s} has changes that were never saved", .{name}) catch name,
+        .says = says[0..if (rec.opened.damaged) 3 else 2],
+        .buttons = &.{ "cancel", "discard-them", "keep-them" },
+        .enter = "keep-them",
+        .escape = "cancel",
+        .w = 600,
+        .overlay = 14,
+    });
 }
 
 /// Installs the recovered document. The file is not written: it is saved
@@ -4568,21 +4548,19 @@ fn finishRecovery(rec: *Recovery) void {
 
 /// A save that did not reach its file.
 fn pendingPrompt() void {
-    const saved_group = pushGroup("dialog.pending-save");
-    defer popGroup(saved_group);
-    const path = pending_transfer orelse return;
-    var fw = promptWindow(@src(), 18, 640, 175) orelse return;
-    defer fw.deinit();
-    var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(12) });
-    defer body.deinit();
-    dvui.label(@src(), "A save of {s} did not finish", .{std.fs.path.basename(path)}, .{ .font = dvui.Font.theme(.heading) });
-    dvui.labelNoFmt(@src(), "It was kept whole in the work folder, but writing it to the file stopped part way.", .{}, .{ .margin = .{ .y = 6 } });
-    dvui.labelNoFmt(@src(), "Finish writing it there, save it somewhere else, or discard it and open the file as it is.", .{}, .{});
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .{ .y = 10 } });
-    defer row.deinit();
-    keyButton(@src(), "discard-it", 0, .{});
-    keyButton(@src(), "save-elsewhere", 0, .{});
-    keyButton(@src(), "finish-saving", 0, .{});
+    const name = std.fs.path.basename(pending_transfer orelse return);
+    prompts.question(@src(), .{
+        .group = "dialog.pending-save",
+        .title = std.fmt.allocPrint(dvui.currentWindow().arena(), "A save of {s} did not finish", .{name}) catch name,
+        .says = &.{
+            "It was kept whole in the work folder, but writing it to the file stopped part way.",
+            "Finish writing it there, save it somewhere else, or discard it and open the file as it is.",
+        },
+        .buttons = &.{ "cancel", "discard-it", "save-elsewhere", "finish-saving" },
+        .enter = "finish-saving",
+        .escape = "cancel",
+        .overlay = 18,
+    });
 }
 
 /// The save kept for `path` written there again, and the file opened.
@@ -4601,25 +4579,24 @@ const FinishSave = struct {
 
 /// Another run (or program) wrote to the file since this one did.
 fn contentionPrompt() void {
-    const saved_group = pushGroup("dialog.contention");
-    defer popGroup(saved_group);
-    var fw = promptWindow(@src(), 15, 640, 175) orelse return;
-    defer fw.deinit();
-    var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(12) });
-    defer body.deinit();
-    dvui.label(@src(), "{s} was changed elsewhere", .{doc.state.file_name}, .{ .font = dvui.Font.theme(.heading) });
-    dvui.labelNoFmt(@src(), "Another Graven session, or another program, has written to it", .{}, .{ .margin = .{ .y = 6 } });
-    dvui.labelNoFmt(@src(), "since this one did, so nothing was written. Your changes are still here.", .{}, .{});
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .{ .y = 10 } });
-    defer row.deinit();
     if (doc.file_path == null) {
         contention = null;
         return;
     }
-    keyButton(@src(), "not-now", 0, .{});
-    keyButton(@src(), "load-theirs", 0, .{});
-    keyButton(@src(), "save-mine-as", 0, .{});
-    keyButton(@src(), "overwrite-with-mine", 0, .{});
+    const name = doc.state.file_name;
+    prompts.question(@src(), .{
+        .group = "dialog.contention",
+        .title = std.fmt.allocPrint(dvui.currentWindow().arena(), "{s} was changed elsewhere", .{name}) catch name,
+        .says = &.{
+            "Another Graven session, or another program, has written to it",
+            "since this one did, so nothing was written. Your changes are still here.",
+        },
+        .buttons = &.{ "not-now", "load-theirs", "save-mine-as", "overwrite-with-mine" },
+        // (Each writes something: chosen, not fallen into.)
+        .enter = null,
+        .escape = "not-now",
+        .overlay = 15,
+    });
 }
 
 /// The document saved at `path`, as File › Save as names it.
@@ -4636,18 +4613,8 @@ pub fn useScreenProfile(path: []const u8) void {
 
 /// Unsaved changes: Save (then go on), Don't save, or Cancel.
 fn leavePrompt(p: Pending) void {
-    const saved_group = pushGroup("dialog.leave");
-    defer popGroup(saved_group);
-    const c = region_rect;
-    if (c.w <= 0 or c.h <= 0) return;
-    const w: f32 = 460;
-    const h: f32 = 150;
-    var r: dvui.Rect = .{ .x = c.x + (c.w - w) / 2, .y = c.y + (c.h - h) / 2, .w = w, .h = h };
-    var fw = dvui.floatingWindow(@src(), .{ .rect = &r, .resize = .none, .modal = true }, overlayOptions(13));
-    defer fw.deinit();
-    var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(12) });
-    defer body.deinit();
-    dvui.label(@src(), "{s} has unsaved changes", .{doc.state.file_name}, .{ .font = dvui.Font.theme(.heading) });
+    const a = dvui.currentWindow().arena();
+    const name = doc.state.file_name;
     const doing = switch (p) {
         .new_canvas => "starting a new project",
         .open => "opening another document",
@@ -4656,12 +4623,16 @@ fn leavePrompt(p: Pending) void {
         .example => "opening the example",
         .open_path => "opening another project",
     };
-    dvui.label(@src(), "Save them before {s}?", .{doing}, .{ .margin = .{ .y = 6 } });
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .{ .y = 10 } });
-    defer row.deinit();
-    keyButton(@src(), "cancel", 0, .{});
-    keyButton(@src(), "don-t-save", 0, .{});
-    keyButton(@src(), "save", 0, .{});
+    prompts.question(@src(), .{
+        .group = "dialog.leave",
+        .title = std.fmt.allocPrint(a, "{s} has unsaved changes", .{name}) catch name,
+        .says = &.{std.fmt.allocPrint(a, "Save them before {s}?", .{doing}) catch "Save them first?"},
+        .buttons = &.{ "cancel", "don-t-save", "save" },
+        .enter = "save",
+        .escape = "cancel",
+        .w = 460,
+        .overlay = 13,
+    });
 }
 
 // Undo -------------------------------------------------------------------------
@@ -5944,29 +5915,9 @@ fn makeFlow(markup: layout.model.Markup) void {
 }
 
 fn newFlowPrompt() void {
-    const saved_group = pushGroup("dialog.new-flow");
-    defer popGroup(saved_group);
-    const c = region_rect;
-    if (c.w <= 0 or c.h <= 0) return;
-    const w: f32 = 440;
-    const h: f32 = 190;
-    var r: dvui.Rect = .{ .x = c.x + (c.w - w) / 2, .y = c.y + (c.h - h) / 2, .w = w, .h = h };
-    var fw = dvui.floatingWindow(@src(), .{ .rect = &r, .resize = .none }, overlayOptions(16).override(.{ .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) } }));
-    defer fw.deinit();
-    var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(12) });
-    defer body.deinit();
-    dvui.labelNoFmt(@src(), "New flow", .{}, .{ .font = dvui.Font.theme(.heading) });
-    var go = false;
-    var cancel = false;
-    for (dvui.events()) |*e| {
-        const inv = keymap.match1(e, kmode("dialog")) orelse continue;
-        switch (inv.action) {
-            kact("dialog.confirm") => go = true,
-            kact("dialog.cancel") => cancel = true,
-            else => continue,
-        }
-        e.handle(@src(), fw.data());
-    }
+    var d: prompts.Dialog = undefined;
+    if (!d.begin(@src(), "dialog.new-flow", "New flow", .{ .w = 440, .h = 190, .overlay = 16 })) return;
+    defer d.end();
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
         defer row.deinit();
@@ -5974,22 +5925,14 @@ fn newFlowPrompt() void {
         if (flow_view.props.markupChoice(@src(), new_flow_markup, 0)) |k| new_flow_markup = k;
     }
     dvui.labelNoFmt(@src(), "How its text is written. It stays with the flow once written.", .{}, .{ .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) } });
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .{ .y = 8 } });
-        defer row.deinit();
-        keyButton(@src(), "cancel", 0, .{});
-        keyButton(@src(), "make", 0, .{ .style = .highlight });
-        if (dialogAnswered(kact("dialog.confirm"))) go = true;
-        if (dialogAnswered(kact("dialog.cancel"))) cancel = true;
+    switch (d.buttons("make")) {
+        .open => {},
+        .cancelled => new_flow_prompt = false,
+        .given => {
+            new_flow_prompt = false;
+            makeFlow(new_flow_markup);
+        },
     }
-    if (cancel) {
-        new_flow_prompt = false;
-        redraw.ask();
-        return;
-    }
-    if (!go) return;
-    new_flow_prompt = false;
-    makeFlow(new_flow_markup);
 }
 
 /// Where the body (all below the title bar) is, device pixels: its corners
@@ -6252,7 +6195,7 @@ fn modeByName(name: []const u8) ?layouts.Mode {
 
 /// The panes over the canvas, attached to its edges, then the key
 /// palette and any prompt.
-/// The prompts the start screen can show: opening a file (and what it
+/// The prompts any place can show, the start screen too: opening a file (and what it
 /// asks), recovered work, a file changed elsewhere.
 fn startPrompts() void {
     prompts.draw();
@@ -6320,13 +6263,8 @@ fn overlays() !void {
         settings_pending = null;
         settings_view.show(sec, false);
     };
-    prompts.draw();
+    startPrompts();
     if (doc.constrain_prompt != null) canvas_pointer.constrainPromptWindow();
-    if (leave_prompt) |p| leavePrompt(p);
-    if (recovery != null) recoveryPrompt();
-    if (pending_transfer != null) pendingPrompt();
-    if (contention != null) contentionPrompt();
-    if (read_only_notice > 0 and recovery == null and contention == null) readOnlyPrompt() else if (canvas_images.image_problems.items.len > 0 and recovery == null and contention == null) canvas_images.imageProblemsPrompt();
     if (problem_menu != null and problem_menu_frame != dvui.frameTimeNS()) problemMenu();
 }
 
@@ -11148,6 +11086,16 @@ const handlers_shell = [_]ButtonHandler{
             askSaveAs();
         }
     }.f),
+    handler("dialog.read-only.ok", struct {
+        fn f(_: i32) void {
+            read_only_notice = 0;
+        }
+    }.f),
+    handler("dialog.linked-images.ok", struct {
+        fn f(_: i32) void {
+            canvas_images.clearImageProblems();
+        }
+    }.f),
     handler("dialog.recovery.cancel", struct {
         fn f(_: i32) void {
             const rec = &(recovery orelse return);
@@ -11183,7 +11131,14 @@ const handlers_shell = [_]ButtonHandler{
             tell("Opened with the changes kept; they are not saved yet. ");
         }
     }.f),
-    // A save that did not reach its file.
+    // A save that did not reach its file. Cancel: kept, and asked about when
+    // the file is next opened.
+    handler("dialog.pending-save.cancel", struct {
+        fn f(_: i32) void {
+            doc.state.gpa.free(pending_transfer orelse return);
+            pending_transfer = null;
+        }
+    }.f),
     handler("dialog.pending-save.finish-saving", struct {
         fn f(_: i32) void {
             const path = pending_transfer orelse return;

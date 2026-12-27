@@ -9,6 +9,7 @@ const Parent = layout.model.Parent;
 const eq_edit = @import("../eq_edit.zig");
 const app = @import("../main.zig");
 const canvas_colours = @import("../canvas/colours.zig");
+const prompts = @import("../prompts.zig");
 const ribbon_pane = @import("../ribbon_pane.zig");
 const doc = @import("../doc.zig");
 const laying = @import("../laying.zig");
@@ -526,6 +527,9 @@ pub fn cursorKeysReach() bool {
     // A drop open with the keyboard (a tool's variant strip takes its
     // numbers): its keys, not the canvas's.
     if (ribbon_pane.drop_win) |w| if (dvui.focusedSubwindowId() == w) return false;
+    // A prompt's the same: Enter answers it, and is not typed into the
+    // text behind it.
+    if (prompts.hasKeyboard()) return false;
     const focused = dvui.focusedWidgetId() orelse return true;
     if (canvas_id != null and focused == canvas_id.?) return true;
     // A button (a ribbon key, a tool's option) keeps the keyboard after

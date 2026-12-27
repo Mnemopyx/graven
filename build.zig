@@ -569,6 +569,16 @@ pub fn build(b: *std.Build) void {
     run_tools.has_side_effects = true;
     test_step.dependOn(&run_tools.step);
     b.step("tools-test", "Run the rules every tool keeps (lib/tools)").dependOn(&run_tools.step);
+    // That prompts are drawn in one place (it reads the sources).
+    const run_prompts = b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = b.createModule(.{
+        .root_source_file = b.path("apps/gui/prompts_test.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) }));
+    run_prompts.setCwd(b.path("."));
+    run_prompts.has_side_effects = true;
+    test_step.dependOn(&run_prompts.step);
+    b.step("prompts-test", "Check that prompts are drawn by apps/gui/prompts.zig only").dependOn(&run_prompts.step);
     const jobs_test_step = b.step("jobs-test", "Run the tests of work off the event thread (lib/jobs)");
     jobs_test_step.dependOn(&run_jobs.step);
     jobs_test_step.dependOn(&run_job_solver.step);

@@ -492,6 +492,17 @@ pub const testing_api = struct {
     pub fn promptOpen() bool {
         return app.filePromptOpen() or app.contention != null or app.leave_prompt != null or app.recovery != null;
     }
+    /// As opening a file whose save did not finish does.
+    pub fn askPendingSave(path: []const u8) void {
+        app.pending_transfer = doc.state.gpa.dupe(u8, path) catch null;
+    }
+    pub fn askPendingSaveOpen() bool {
+        return app.pending_transfer != null;
+    }
+    /// As opening a read-only file does.
+    pub fn sayReadOnly(name: []const u8) void {
+        app.noteReadOnly(name);
+    }
     pub fn canvasHasKeyboard() bool {
         return if (flow_view.caret.canvas_id) |id| dvui.focusedWidgetId() == id else false;
     }

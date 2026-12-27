@@ -4342,6 +4342,7 @@ test "saving: saved in the background, over and over, changed elsewhere, left wh
     try std.testing.expectEqual(had + 4, try Part.sheets(path));
 
     // Changed elsewhere: asked, then written over, theirs kept.
+    var theirs_buf: [16]u8 = undefined;
     const other = scratch ++ "/saving-other.gnf";
     try cwd.copyFile(path, cwd, other, io, .{});
     try cwd.writeFile(io, .{ .sub_path = path, .data = "theirs" });
@@ -4349,6 +4350,14 @@ test "saving: saved in the background, over and over, changed elsewhere, left wh
     try r.run("file.save");
     try std.testing.expect(api.promptOpen());
     try std.testing.expect(api.history().isDirty());
+    // Enter chooses nothing here; Esc is Not now.
+    try r.key(.enter, .none);
+    try std.testing.expect(api.promptOpen());
+    try r.key(.escape, .none);
+    try std.testing.expect(!api.promptOpen());
+    try std.testing.expect(api.history().isDirty());
+    try std.testing.expectEqualStrings("theirs", try cwd.readFile(io, path, &theirs_buf));
+    try r.run("file.save");
     try r.press("dialog.contention.overwrite-with-mine");
     try std.testing.expect(!api.promptOpen());
     try std.testing.expectEqual(had + 5, try Part.sheets(path));
@@ -4373,6 +4382,55 @@ test "saving: saved in the background, over and over, changed elsewhere, left wh
     try std.testing.expect(!api.promptOpen());
     try std.testing.expect(!api.partOpen());
     try std.testing.expectEqual(had + 5, try Part.sheets(path));
+}
+
+test "prompts: Enter gives the answer that stands out, Esc puts one away and changes nothing" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    const dir = scratch ++ "/prompt-keys";
+    std.Io.Dir.cwd().deleteTree(std.testing.io, dir) catch {};
+    try openExample(&r, "PC keyboard");
+    try saveAs(&r, dir ++ "/part.gnf");
+    // Unsaved changes: Esc stays, Enter saves and goes on.
+    _ = try api.history().do(@constCast(api.model()), .addWorksheet, .{ "One", @as(usize, 2), @as(usize, 2) });
+    try r.run("file.close-part");
+    try std.testing.expect(api.promptOpen());
+    try r.key(.escape, .none);
+    try std.testing.expect(!api.promptOpen());
+    try std.testing.expect(api.partOpen() and api.history().isDirty());
+    // Not now, a read-only file's notice: both keys are OK.
+    for ([_]dvui.enums.Key{ .enter, .escape }) |k| {
+        api.sayReadOnly("part.gnf");
+        try r.frames(2);
+        try std.testing.expect(api.promptOpen());
+        try r.key(k, .none);
+        try std.testing.expect(!api.promptOpen());
+    }
+    // A save that did not finish: Esc leaves it for the next opening.
+    api.askPendingSave(dir ++ "/other.gnf");
+    try r.frames(2);
+    try r.key(.escape, .none);
+    try std.testing.expect(!api.askPendingSaveOpen());
+    // A new flow: Esc makes none, Enter one.
+    const flows = api.model().flows.items.len;
+    try r.run("flows.new");
+    try r.key(.escape, .none);
+    try std.testing.expectEqual(flows, api.model().flows.items.len);
+    try r.run("flows.new");
+    try r.key(.enter, .none);
+    try std.testing.expectEqual(flows + 1, api.model().flows.items.len);
+    // Over that flow, being typed in: Enter is the prompt's, not its text's.
+    try r.run("file.close-part");
+    try std.testing.expect(api.promptOpen());
+    try r.key(.enter, .none);
+    // (Closed once it is written, on a lane.)
+    for (0..2000) |_| {
+        if (!api.partOpen()) break;
+        try std.testing.io.sleep(.fromMilliseconds(1), .awake);
+        try r.frames(1);
+    }
+    try std.testing.expect(!api.promptOpen());
+    try std.testing.expect(!api.partOpen());
 }
 
 test "saving: a save that begins part way through a drag writes the document without it, and the drag goes on" {
