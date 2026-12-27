@@ -510,7 +510,10 @@ pub fn draw3d(v: u8, area: dvui.Rect.Physical, c: camera3d.Cam3d, plan_id: Objec
             continue;
         }
         start = s1;
-        if (!(area.contains(s0) or area.contains(s1))) continue;
+        // Wholly to one side of the view: not seen. (Both ends out of it is
+        // not enough: close up, a long line crosses it.)
+        if (@max(s0.x, s1.x) < area.x or @min(s0.x, s1.x) > area.x + area.w or
+            @max(s0.y, s1.y) < area.y or @min(s0.y, s1.y) > area.y + area.h) continue;
         if (len == 0) continue;
         const width: f32 = if (laser) 0.15 else p.width[k];
         const hw: f32 = @max(@as(f32, if (laser) 1.0 else 0.6) * px, width * @as(f32, @floatCast(c.ppm)) / 2);
