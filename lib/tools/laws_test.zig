@@ -184,6 +184,53 @@ test "every tool: an answer that will not do changes nothing, says why, and is a
     }
 }
 
+test "every tool: it says so when a question of it is answered finely, and where that is" {
+    const o: tools.Options = .{};
+    for (tools.all) |t| {
+        errdefer std.debug.print("tool: {s}\n", .{t.name});
+        var some = false;
+        for (0..t.example.len) |n| if ((t.next(t.example[0..n], &o) orelse break).fine) |f| {
+            some = true;
+            if (f.across) |w| try testing.expect(w > 0 and std.math.isFinite(w));
+        };
+        try testing.expectEqual(t.fine, some);
+    }
+}
+
+test "a pattern: its centre in an area, its spacing, then what is left between its tiles" {
+    const t = tools.byName("tessellate").?;
+    const c = t.example[0];
+    const far: tools.Answer = .{ .at = .{ .x = c.at.x + 4, .y = c.at.y } };
+    for ([_]struct { tools.Answer, f64 }{
+        // Pulled back; no further than a click strays; past it; typed.
+        .{ .{ .at = .{ .x = c.at.x, .y = c.at.y + 3 } }, 1 },
+        .{ far, 0 },
+        .{ .{ .at = .{ .x = c.at.x + 9, .y = c.at.y } }, 0 },
+        .{ .{ .at = c.at, .typed = 0.5 }, 0.5 },
+    }) |x| {
+        var b: Bench = undefined;
+        try b.init();
+        defer b.deinit();
+        b.s.choose(t);
+        // Outside, it is refused, and the centre asked for again.
+        try testing.expect(b.s.answer(b.view(), .{ .at = .{ .x = 1000, .y = 1000 } }) != null);
+        try testing.expectEqual(0, b.s.run.n);
+        // Nothing is shown before there is a centre.
+        b.s.aim(b.view(), c, 0);
+        _ = try b.settle();
+        try testing.expectEqual(null, b.s.shown);
+        for ([_]tools.Answer{ c, far, x[0] }) |a| try testing.expectEqual(null, b.s.answer(b.view(), a));
+        try testing.expect((try b.settle()).? == .made);
+        const s = &b.m.sketches.items[0].sketch;
+        const g = s.geometry.items[s.geometry.items.len - 1].kind;
+        const made = if (g == .tessellation) g.tessellation else for (s.geometry.items) |k| {
+            if (k.kind == .tessellation) break k.kind.tessellation;
+        } else return error.TestUnexpectedResult;
+        try testing.expectApproxEqAbs(4, s.vars.items[made.spacing], 1e-9);
+        try testing.expectApproxEqAbs(x[1], made.gap, 1e-9);
+    }
+}
+
 test "a sub-action that fails takes the whole run with it" {
     var b: Bench = undefined;
     try b.init();

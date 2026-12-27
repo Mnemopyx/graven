@@ -110,6 +110,8 @@ pub const Made = struct {
     gained: []const layout.geom.Segment = &.{},
     marks: []const layout.geom.Point = &.{},
     lit: []const skl.GeomId = &.{},
+    /// What `size` is of: from here to there.
+    guide: ?[2]layout.geom.Point = null,
     /// Geometry of what is to be chosen now.
     choose: ?skl.GeomId = null,
     /// What is chosen now, if the tool chooses.
@@ -195,6 +197,7 @@ pub fn make(j: *const Job, stop: @FieldType(skl.Sketch, "stop")) error{ OutOfMem
     out.gained = m.gained.items;
     out.marks = m.marks.items;
     out.lit = m.lit.items;
+    out.guide = m.guide;
     out.choose = m.choose;
     out.chooses = m.chooses;
     out.adds = m.options.add;

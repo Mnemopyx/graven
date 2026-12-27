@@ -1692,6 +1692,7 @@ pub const all = [_]Element{
     .{ .id = "sketch.palette.fillet", .kind = .button, .action = "sketch.palette.*", .label = "Fillet", .tip = "Fillet: round (fillet) or cut (chamfer) a corner where two edges meet; the corner stays as a construction point holding its constraints. ▾ picks which" },
     .{ .id = "sketch.palette.modify", .kind = .button, .action = "sketch.palette.*", .label = "Trim", .tip = "Trim: change curves already drawn: cut a piece away, or run an end on to the next curve; ▾ picks which" },
     .{ .id = "sketch.palette.*", .kind = .button, .label = "A sketch tool" },
+    .{ .id = "sketch.tool.magnify", .kind = .button, .action = "sketch.magnify", .label = "Magnify", .tip = "Magnify: close up on what the tool is placing, until it is done; again: back" },
     .{ .id = "sketch.tool.none", .kind = .button, .action = "sketch.tool.*", .label = "Select" },
     .{ .id = "sketch.tool.point", .kind = .button, .action = "sketch.tool.*", .label = "Point", .tip = "Point: click to place a point, alone or on a curve" },
     .{ .id = "sketch.tool.segment", .kind = .button, .action = "sketch.tool.*", .label = "Segment", .tip = "Line segment: click its start, then its end" },
