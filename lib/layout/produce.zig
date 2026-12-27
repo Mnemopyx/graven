@@ -303,7 +303,7 @@ fn drawings(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: us
     // A folding board (plan 8): its leaves to cut from board stock, and
     // its wrap, printed and cut.
     if (mp.part(pn.id).?.leaves and pn.part.folds.len > 0) {
-        const bf = try boardParts(a, pn, measure.mmOf(mp.part(pn.id).?.wrap));
+        const bf = try boardParts(a, pn, measure.mmOf(mp.part(pn.id).?.wrap), placed.map);
         try files.append(a, .{ .name = try std.fmt.allocPrint(a, "{s} leaves.svg", .{name}), .data = try output.cutSvg(a, bf.leaves, bf.leaves_closed, bf.page, &.{}, cut_stroke, cut_width) });
         try files.append(a, .{ .name = try std.fmt.allocPrint(a, "{s} wrap cut.svg", .{name}), .data = try output.cutSvg(a, &.{bf.wrap}, &.{true}, bf.page, &.{}, cut_stroke, cut_width) });
         try files.append(a, .{ .name = try std.fmt.allocPrint(a, "{s} wrap print.svg", .{name}), .data = try output.printSvg(a, placed, faces, bf.page, &.{}, m.image_files.items, "#1d1d1b") });
@@ -317,8 +317,9 @@ pub const board_thickness = 2.0;
 /// A folding board's parts (plan 8): its leaves (rectangles between its
 /// folds, where they are on the panel), and its wrap's outline (the panel
 /// grown by `wrap` mm, the corners mitred so the paper folds over the
-/// board's corners), on a page round the wrap, panel frame.
-pub fn boardParts(a: Allocator, pn: model.Face, wrap: f64) Allocator.Error!struct { leaves: []const []const geom.Point, leaves_closed: []const bool, wrap: []const geom.Point, page: geom.Box } {
+/// board's corners), on a page round the wrap, panel frame. `map`: what
+/// turns, skews or scales the panel, if anything; its folds go with it.
+pub fn boardParts(a: Allocator, pn: model.Face, wrap: f64, map: ?geom.Affine) Allocator.Error!struct { leaves: []const []const geom.Point, leaves_closed: []const bool, wrap: []const geom.Point, page: geom.Box } {
     const leaves = try model.leavesOf(a, pn.part.folds, pn.wMm(), pn.hMm());
     const runs = try a.alloc([]const geom.Point, leaves.len);
     const closed = try a.alloc(bool, leaves.len);
@@ -338,7 +339,18 @@ pub fn boardParts(a: Allocator, pn: model.Face, wrap: f64) Allocator.Error!struc
         .{ .x = x1 - k, .y = y1 },         .{ .x = x0 + k, .y = y1 },
         .{ .x = x0, .y = y1 - k },         .{ .x = x0, .y = y0 + k },
     });
-    return .{ .leaves = runs, .leaves_closed = closed, .wrap = outline, .page = .{ .x0 = x0 - 2, .y0 = y0 - 2, .x1 = x1 + 2, .y1 = y1 + 2 } };
+    var page: geom.Box = .{ .x0 = x0, .y0 = y0, .x1 = x1, .y1 = y1 };
+    if (map) |mx| {
+        for (runs) |run| for (@constCast(run)) |*p| {
+            p.* = mx.apply(p.*);
+        };
+        page = .empty;
+        for (outline) |*p| {
+            p.* = mx.apply(p.*);
+            page = page.addPoint(p.*);
+        }
+    }
+    return .{ .leaves = runs, .leaves_closed = closed, .wrap = outline, .page = .{ .x0 = page.x0 - 2, .y0 = page.y0 - 2, .x1 = page.x1 + 2, .y1 = page.y1 + 2 } };
 }
 
 test "a folding board's parts: four leaves less the hinges, the wrap round them mitred" {
@@ -346,7 +358,7 @@ test "a folding board's parts: four leaves less the hinges, the wrap round them 
     defer arena.deinit();
     const a = arena.allocator();
     const folds = try model.Fold.preset(a, .quad, 500, 500, 4);
-    const bp = try boardParts(a, .{ .w = model.measure.mm(500), .h = model.measure.mm(500), .part = .{ .folds = folds } }, 18);
+    const bp = try boardParts(a, .{ .w = model.measure.mm(500), .h = model.measure.mm(500), .part = .{ .folds = folds } }, 18, null);
     try std.testing.expectEqual(4, bp.leaves.len);
     // The top-left leaf: 248 square, at the top left.
     try std.testing.expectApproxEqAbs(0, bp.leaves[0][0].x, 1e-9);
@@ -675,6 +687,13 @@ pub fn imposed(a: Allocator, m: *const model.Model, imp: manufacture.Imposition,
         };
         if (pi < panel_placeds.len) slot.* = panel_placeds[pi];
         const p = m.panels.items[pi].*;
+        // Turned, skewed or scaled: printed as shown, in one leaf, its
+        // folds not being square to the sheet.
+        if (slot.*) |pl| if (pl.map != null) {
+            const b = pl.edge.?.bounds();
+            try whole.append(a, .{ .w = b.width(), .h = b.height(), .leaves = try a.dupe(geom.Box, &.{.{ .x0 = 0, .y0 = 0, .x1 = b.width(), .y1 = b.height() }}), .name = m.nameOf(p) });
+            continue;
+        };
         try whole.append(a, .{ .w = p.wMm(), .h = p.hMm(), .leaves = try model.leavesOf(a, p.part.folds, p.wMm(), p.hMm()), .name = m.nameOf(p) });
     }
     const tiled = try impose.tilePanels(a, imp, whole.items);
@@ -699,8 +718,11 @@ pub fn imposed(a: Allocator, m: *const model.Model, imp: manufacture.Imposition,
 /// and rules clipped exactly to what the tile prints, and its text, moved
 /// onto the sheet; the text is clipped as it is printed (`Placed.clip`).
 fn tileSide(a: Allocator, pl: *const place.Placed, t: impose.PanelTile, arts: *std.ArrayList(place.PlacedArt), labels: *std.ArrayList(place.PlacedLabel)) Allocator.Error!void {
-    const map = impose.tileMap(t);
-    const area = try @import("workarea.zig").boxOutline(a, t.print);
+    // A turned panel's sheet starts at the corner of the box round it.
+    const c: geom.Point = if (pl.map != null) .{ .x = pl.edge.?.bounds().x0, .y = pl.edge.?.bounds().y0 } else .{ .x = 0, .y = 0 };
+    const map = geom.Affine.translate(-c.x, -c.y).then(impose.tileMap(t));
+    const print: geom.Box = .{ .x0 = t.print.x0 + c.x, .y0 = t.print.y0 + c.y, .x1 = t.print.x1 + c.x, .y1 = t.print.y1 + c.y };
+    const area = try @import("workarea.zig").boxOutline(a, print);
     var shapes: std.ArrayList(art_.Shape) = .empty;
     for (pl.tiles) |pt| {
         if (pt.spacer or pt.grid == .hole) continue;
@@ -712,7 +734,7 @@ fn tileSide(a: Allocator, pl: *const place.Placed, t: impose.PanelTile, arts: *s
     try arts.append(a, .{ .index = 0, .box = t.at, .shapes = try art_.transformShapes(a, kept, map) });
     for (pl.labels) |l| {
         if (l.annotation) continue;
-        if (l.box.x1 < t.print.x0 or l.box.x0 > t.print.x1 or l.box.y1 < t.print.y0 or l.box.y0 > t.print.y1) continue;
+        if (l.box.x1 < print.x0 or l.box.x0 > print.x1 or l.box.y1 < print.y0 or l.box.y0 > print.y1) continue;
         try labels.append(a, mapLabel(l, map));
     }
 }
@@ -989,10 +1011,9 @@ pub fn bedOf(a: Allocator, m: *const model.Model, bl: manufacture.BedLayout, fdm
             const ri = m.reference3dIndex(refId(so.reference)) orelse continue;
             ref = m.references3d.items[ri].*;
             mesh = (if (ri < ref_meshes.len) ref_meshes[ri] else null) orelse continue;
-            mesh = try turnedMesh(a, mesh, so.turn);
+            mesh = try turnedMesh(a, mesh, so.turn + pt.turned());
         } else if (proto.depth) |d| {
             if (!(measure.mmOf(d) > 0)) continue;
-            const b = pt.body;
             var best: ?art_.Shape = null;
             var best_area: f64 = -1;
             for (pt.shapes) |sh| {
@@ -1002,10 +1023,7 @@ pub fn bedOf(a: Allocator, m: *const model.Model, bl: manufacture.BedLayout, fdm
                     best = sh;
                 }
             }
-            const outline: geom.Region = if (best) |sh| sh.outline else blk: {
-                const r = try art_.primitive(a, "body", .{ .rect = .{ .w = b.width(), .h = b.height() } }, .{});
-                break :blk try r[0].outline.transformed(a, .{ .e = b.x0, .f = b.y0 });
-            };
+            const outline: geom.Region = if (best) |sh| sh.outline else try pt.bodyOutline(a);
             mesh = try threemf.prism(a, outline, 0, measure.mmOf(d), tol);
         } else continue;
         const at = try toOrigin(a, mesh);

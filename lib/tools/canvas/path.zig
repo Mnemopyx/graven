@@ -9,7 +9,6 @@ pub const At = struct { along: f64, across: f64 };
 /// A path point on the canvas, mm: at the start of a row, half a row in
 /// (the middle of its thickness).
 pub fn toCanvas(m: *const canvas.Model, parent: canvas.Parent, region: usize, p: At) canvas.Point {
-    const o = layout.constrain.frameOffset(m, parent);
     const r = m.regionsIn(parent)[region];
     const pos = m.posOf(r);
     var q: canvas.Point = if (r.major() == .row)
@@ -17,16 +16,15 @@ pub fn toCanvas(m: *const canvas.Model, parent: canvas.Parent, region: usize, p:
     else
         .{ .x = pos.x + (p.across + 0.5) * r.pitchMm(), .y = pos.y - p.along * r.pitchMm() };
     // A turned track's: mapped as its content is.
-    if (r.matrix(pos)) |mx| q = mx.apply(q);
-    return .{ .x = o.x + q.x, .y = o.y + q.y };
+    if (m.regionMapWithin(parent, region)) |mx| q = mx.apply(q);
+    return m.frameIn(parent).apply(q);
 }
 
 pub fn fromCanvas(m: *const canvas.Model, parent: canvas.Parent, region: usize, p: canvas.Point) At {
-    const o = layout.constrain.frameOffset(m, parent);
     const r = m.regionsIn(parent)[region];
     const pos = m.posOf(r);
-    var q: canvas.Point = .{ .x = p.x - o.x, .y = p.y - o.y };
-    if (r.matrix(pos)) |mx| if (mx.inverse()) |inv| {
+    var q = m.inFrame(parent, p);
+    if (m.regionMapWithin(parent, region)) |mx| if (mx.inverse()) |inv| {
         q = inv.apply(q);
     };
     return if (r.major() == .row)

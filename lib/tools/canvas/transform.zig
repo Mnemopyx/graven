@@ -6,18 +6,15 @@ const std = @import("std");
 const layout = @import("graven_layout");
 const canvas = @import("root.zig");
 const Transform = layout.geom.Transform;
+const Affine = layout.geom.Affine;
 
 /// What a drag changes.
 pub const Mode = enum { rotate, skew, scale };
 
-pub const Target = union(enum) {
-    nothing,
-    art: struct { panel: usize, index: usize },
-    track: struct { parent: canvas.Parent, region: usize },
-};
-
-/// An object's transform, its pivot (canvas mm) and its own axes.
-pub const Held = struct { xf: Transform, pivot: canvas.Point, axes: layout.geom.Affine };
+/// An object's transform, its pivot (canvas mm), its own axes, and what
+/// takes a move on the canvas back to the frame it is set in (its groups'
+/// and its face's transforms undone).
+pub const Held = struct { xf: Transform, pivot: canvas.Point, axes: Affine, back: Affine = .identity };
 
 pub const tool: canvas.Tool = .{
     .name = "transform",
@@ -33,69 +30,34 @@ pub const tool: canvas.Tool = .{
 };
 
 fn make(m: *canvas.Maker, c: canvas.Answers) canvas.Maker.Error!void {
-    const h = of(m.doc, m.options.target) orelse return m.refuse("Transform: choose an object first (a track, line art or a placed figure). ");
-    if (c[1].click) return choosePivot(m, c[1].at);
+    const id = m.options.target;
+    const h = of(m.doc, id) orelse return m.refuse("Transform: choose an object first (a shape, panel, track, figure, image or group). ");
+    if (c[1].click) return choosePivot(m, id, c[1].at);
     const xf = dragged(m.options.turns, h, c[0].at, c[1].at, m.options.steps) orelse return m.refuse("It cannot be transformed that way from there. ");
-    switch (m.options.target) {
-        .nothing => unreachable,
-        .art => |l| _ = try m.do(.setArtTransform, .{ l.panel, l.index, xf }),
-        .track => |r| _ = try m.do(.setRegionTransform, .{ r.parent, r.region, xf }),
-    }
+    _ = try m.do(.setTransform, .{ id, m.doc.turnable(id).?.own.with(xf) });
 }
 
-fn choosePivot(m: *canvas.Maker, at: canvas.Point) canvas.Maker.Error!void {
-    const why = "It cannot turn about that point. ";
-    switch (m.options.target) {
-        .nothing => unreachable,
-        .art => |l| {
-            const o = m.doc.posOf(m.doc.panels.items[l.panel]);
-            const pa = m.doc.panels.items[l.panel].content.art.items[l.index];
-            const inv = pa.matrix().inverse() orelse return m.refuse(why);
-            _ = try m.do(.setArtPivot, .{ l.panel, l.index, inv.apply(.{ .x = at.x - o.x, .y = at.y - o.y }) });
-        },
-        .track => |r| {
-            const reg = m.doc.regionsIn(r.parent)[r.region];
-            const o = layout.constrain.frameOffset(m.doc, r.parent);
-            const pos = m.doc.posOf(reg);
-            var q: canvas.Point = .{ .x = at.x - o.x, .y = at.y - o.y };
-            if (reg.matrix(pos)) |mx| q = (mx.inverse() orelse return m.refuse(why)).apply(q);
-            _ = try m.do(.setRegionPivot, .{ r.parent, r.region, .{ .x = q.x - pos.x, .y = q.y - pos.y } });
-        },
-    }
+fn choosePivot(m: *canvas.Maker, id: canvas.ObjectId, at: canvas.Point) canvas.Maker.Error!void {
+    const inv = m.doc.shownMap(id).?.inverse() orelse return m.refuse("It cannot turn about that point. ");
+    _ = try m.do(.setPivot, .{ id, inv.apply(at) });
     m.note = "Turns about the point clicked (Pivot at center in Properties goes back). ";
 }
 
-/// The transform of what `t` names, if it is there and has one.
-pub fn of(m: *const canvas.Model, t: Target) ?Held {
-    switch (t) {
-        .nothing => return null,
-        .art => |l| {
-            if (l.panel >= m.panels.items.len) return null;
-            const p = m.panels.items[l.panel];
-            if (l.index >= p.content.art.items.len) return null;
-            const pa = p.content.art.items[l.index];
-            if (pa.localBox().isEmpty()) return null;
-            const o = m.posOf(p);
-            const q = pa.matrix().apply(pa.pivotLocal());
-            return .{ .xf = pa.xf, .pivot = .{ .x = q.x + o.x, .y = q.y + o.y }, .axes = axesOf(pa.xf.rotate) };
-        },
-        .track => |r| {
-            if (!m.hasParent(r.parent)) return null;
-            const regs = m.regionsIn(r.parent);
-            if (r.region >= regs.len) return null;
-            const reg = regs[r.region];
-            const pos = m.posOf(reg);
-            const o = layout.constrain.frameOffset(m, r.parent);
-            const pv = reg.pivotAt(pos);
-            const q = if (reg.matrix(pos)) |mx| mx.apply(pv) else pv;
-            return .{ .xf = reg.xf, .pivot = .{ .x = q.x + o.x, .y = q.y + o.y }, .axes = axesOf(reg.xf.rotate + std.math.degreesToRadians(layout.model.measure.degOf(reg.turn))) };
-        },
-    }
+/// The transform of object `id`, if it is there and has one.
+pub fn of(m: *const canvas.Model, id: canvas.ObjectId) ?Held {
+    const t = m.turnable(id) orelse return null;
+    const map = m.shownMap(id) orelse return null;
+    var back = (m.carriedBy(id) orelse return null).inverse() orelse return null;
+    back.e = 0;
+    back.f = 0;
+    const own = t.own.xf();
+    // A track may be laid out turned already: its axes are too.
+    return .{ .xf = own, .pivot = map.apply(t.own.pivot orelse t.middle), .axes = axesOf(own.rotate + std.math.atan2(t.base.b, t.base.a)), .back = back };
 }
 
 /// An object's own axes, turned by `rotate`: what it is skewed and scaled
 /// along.
-pub fn axesOf(rotate: f64) layout.geom.Affine {
+pub fn axesOf(rotate: f64) Affine {
     return (Transform{ .rotate = rotate }).linear();
 }
 
@@ -106,8 +68,8 @@ pub fn axesOf(rotate: f64) layout.geom.Affine {
 /// there.
 pub fn dragged(mode: Mode, h: Held, from: canvas.Point, to: canvas.Point, steps: bool) ?Transform {
     var xf = h.xf;
-    const v0: canvas.Point = .{ .x = from.x - h.pivot.x, .y = from.y - h.pivot.y };
-    const v1: canvas.Point = .{ .x = to.x - h.pivot.x, .y = to.y - h.pivot.y };
+    const v0 = h.back.apply(.{ .x = from.x - h.pivot.x, .y = from.y - h.pivot.y });
+    const v1 = h.back.apply(.{ .x = to.x - h.pivot.x, .y = to.y - h.pivot.y });
     // Into the object's own axes (its rotation undone).
     const inv = h.axes.inverse() orelse return null;
     const l0 = inv.apply(v0);

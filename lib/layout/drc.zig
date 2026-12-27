@@ -28,11 +28,11 @@ pub const PanelIssue = struct {
 pub fn panelIssues(gpa: std.mem.Allocator, m: *const model.Model) ![]PanelIssue {
     var out: std.ArrayList(PanelIssue) = .empty;
     errdefer out.deinit(gpa);
-    for (m.panels.items, 0..) |p, pi| {
+    for (0..m.panels.items.len) |pi| {
         // Without a sheet there is nothing to comply with here.
         if (!m.has_sheet) continue;
-        const off = overhang(p.box(m.posOf(p)), m.sheet.box());
-        const ink = overhang(p.inkArea(m.posOf(p)), m.sheet.inkArea());
+        const off = overhang(m.faceBox(pi), m.sheet.box());
+        const ink = overhang(m.faceInk(pi), m.sheet.inkArea());
         if (off > 1e-9 or ink > 1e-9) try out.append(gpa, .{ .panel = pi, .off_sheet = @max(off, 0), .ink_outside = @max(ink, 0) });
     }
     return out.toOwnedSlice(gpa);
@@ -110,7 +110,7 @@ pub fn marginIntrusions(gpa: std.mem.Allocator, m: *const model.Model, placed: [
     for (placed, 0..) |p, k| {
         const pi = m.parentAt(k);
         const o = m.parentOrigin(pi);
-        const pa = if (pi.panelIndex()) |i| m.panels.items[i].inkArea(m.posOf(m.panels.items[i])) else open;
+        const pa = if (pi.panelIndex()) |i| m.faceInk(i) else open;
         const area: Box = .{ .x0 = @max(sheet.x0, pa.x0), .y0 = @max(sheet.y0, pa.y0), .x1 = @min(sheet.x1, pa.x1), .y1 = @min(sheet.y1, pa.y1) };
         for (p.labels) |l| {
             if (l.annotation) continue;

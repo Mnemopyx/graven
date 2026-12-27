@@ -180,8 +180,7 @@ const Build = struct {
                 var b = w.around;
                 for (m.panels.items, 0..) |pn, pi| {
                     if (layout.model.refId(pn.space) != sid) continue;
-                    const o = m.posOf(pn);
-                    b = b.join(.{ .x0 = o.x, .y0 = o.y, .x1 = o.x + pn.wMm(), .y1 = o.y + pn.hMm() });
+                    b = b.join(m.faceBox(pi));
                     if (!pn.part.on) continue;
                     try t.at("working out a panel's depth");
                     const steps = layout.fab.depth(g.s, m, pi, g.placed(pi), face_table) catch continue;
@@ -293,7 +292,7 @@ const Gather = struct {
             const ri = g.m.reference3dIndex(layout.model.refId(so.reference)) orelse continue;
             const b = pt.body;
             const decals = slots3d.tileDecals(g.s, g.m, pl, pt, proto, so, g.face_table) catch &.{};
-            try g.instance(ri, .{ .reference = .{ .reference = g.m.references3d.items[ri].id, .tile = tile.id } }, .{ o.x + (b.x0 + b.x1) / 2, o.y + (b.y0 + b.y1) / 2, top }, so.turn, decals);
+            try g.instance(ri, .{ .reference = .{ .reference = g.m.references3d.items[ri].id, .tile = tile.id } }, .{ o.x + (b.x0 + b.x1) / 2, o.y + (b.y0 + b.y1) / 2, top }, so.turn + pt.turned(), decals);
         }
     }
 
@@ -323,48 +322,33 @@ var building: ?struct { src: MeshSource, gen: u64 } = null;
 /// centre, its foot) at `at`, turned `turn` degrees about the vertical.
 pub const Frame = struct {
     owner: faces.Owner,
-    at: [3]f64,
-    turn: f64,
+    /// Its own frame's axes and origin in the view's.
+    place: layout.model.Transform3,
 
-    /// Point `p` of the reference's own frame, in the view's.
-    pub fn toView(f: Frame, p: [3]f64) [3]f64 {
-        const t = std.math.degreesToRadians(f.turn);
-        return .{ f.at[0] + p[0] * @cos(t) - p[1] * @sin(t), f.at[1] + p[0] * @sin(t) + p[1] * @cos(t), f.at[2] + p[2] };
-    }
+    const mm = layout.units.mm;
 
-    /// Direction `d` of the reference's frame, in the view's.
-    pub fn dirToView(f: Frame, d: [3]f64) [3]f64 {
-        const t = std.math.degreesToRadians(f.turn);
-        return .{ d[0] * @cos(t) - d[1] * @sin(t), d[0] * @sin(t) + d[1] * @cos(t), d[2] };
+    /// At `at`, turned `turn` degrees counter-clockwise from above.
+    pub fn of(owner: faces.Owner, at: [3]f64, turn: f64) Frame {
+        var t = layout.model.Transform3.rotate(.{ .z = 1 }, .of(turn, layout.units.deg)).?;
+        t.at = .of(at, mm);
+        return .{ .owner = owner, .place = t };
     }
 
     /// Point `p` of the view, in the reference's own frame.
     pub fn fromView(f: Frame, p: [3]f64) [3]f64 {
-        const t = -std.math.degreesToRadians(f.turn);
-        const x = p[0] - f.at[0];
-        const y = p[1] - f.at[1];
-        return .{ x * @cos(t) - y * @sin(t), x * @sin(t) + y * @cos(t), p[2] - f.at[2] };
-    }
-
-    pub fn dirFromView(f: Frame, d: [3]f64) [3]f64 {
-        const t = -std.math.degreesToRadians(f.turn);
-        return .{ d[0] * @cos(t) - d[1] * @sin(t), d[0] * @sin(t) + d[1] * @cos(t), d[2] };
+        return f.place.inverse().?.apply(.of(p, mm)).in(mm);
     }
 
     /// Reference plane `p` (in the reference's frame) in the view's.
     pub fn planeToView(f: Frame, p: layout.model.RefPlane) layout.model.RefPlane {
         var q = p;
-        q.origin = f.toView(p.origin);
-        q.x = f.dirToView(p.x);
-        q.y = f.dirToView(p.y);
+        q.place = f.place.mul(p.place);
         return q;
     }
 
     pub fn planeFromView(f: Frame, p: layout.model.RefPlane) layout.model.RefPlane {
         var q = p;
-        q.origin = f.fromView(p.origin);
-        q.x = f.dirFromView(p.x);
-        q.y = f.dirFromView(p.y);
+        q.place = f.place.inverse().?.mul(p.place);
         return q;
     }
 };
@@ -508,7 +492,7 @@ fn placeInstances(a: std.mem.Allocator, instances: []const RefInstance, toleranc
             try tris.append(a, .{ base + tr[0], base + tr[1], base + tr[2] });
             try colour.append(a, in.colour);
         }
-        const frame: Frame = .{ .owner = in.owner, .at = .{ in.x, in.y, in.z }, .turn = in.turn };
+        const frame: Frame = .of(in.owner, .{ in.x, in.y, in.z }, in.turn);
         try r.frames.append(a, frame);
         // Its tile's tracks projected onto it (`slots3d`), in its own
         // frame, then placed as it is.
@@ -520,8 +504,10 @@ fn placeInstances(a: std.mem.Allocator, instances: []const RefInstance, toleranc
             var dc: std.ArrayList(layout.model.FabColour) = .empty;
             try slots3d.drape(a, local, rm.tris, in.decals, &dp, &dt, &dc);
             const dbase: u32 = @intCast(pos.items.len);
+            const place = frame.place.numbers(layout.units.mm);
             for (dp.items) |p| {
-                const v = frame.toView(p);
+                var v = place[9..12].*;
+                for (&v, 0..) |*c, k| c.* += place[k] * p[0] + place[3 + k] * p[1] + place[6 + k] * p[2];
                 try pos.append(a, .{ @floatCast(v[0]), @floatCast(v[1]), @floatCast(v[2]) });
             }
             for (dt.items, dc.items) |tr, c| {

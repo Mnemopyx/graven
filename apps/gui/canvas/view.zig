@@ -402,17 +402,20 @@ pub fn drawSpacePanels(area: dvui.Rect.Physical, space: ?usize, layer: ?layout.m
         // Its body: the edge with its holes and cutouts cut out (notches
         // where they cross it).
         const body: ?geom.Region = if (pl) |q| q.body else null;
+        const turned = doc.state.model.faceMap(pi);
+        const own = doc.state.model.panels.items[pi].box(.{ .x = 0, .y = 0 });
+        const to = doc.state.model.frameIn(.{ .panel = pi });
         if (shaped) {
             app.strokeOutline(area, body orelse pl.?.edge.?, app.panelOrigin(pi), thickness, edge);
             // Its ink area: its outline moved in by its margins.
-            if (app.inkRegionCached(pi)) |ink| app.strokeOutline(area, ink, app.panelOrigin(pi), px, canvas_colours.now.margin.opacity(0.45));
+            if (app.inkRegionCached(pi)) |ink| app.strokeOutline(area, if (turned) |f| ink.transformed(dvui.currentWindow().arena(), f) catch ink else ink, app.panelOrigin(pi), px, canvas_colours.now.margin.opacity(0.45));
         } else {
             canvas_panels.drawPanelMargins(area, pi);
             // The selected panel's outline marches; others are content edges.
             if (body) |b| {
                 app.strokeOutline(area, b, app.panelOrigin(pi), thickness, edge);
-                if (is_context and !off) canvas_tracks.marchingBox(area, app.panelBox(pi), edge, thickness);
-            } else if (is_context and !off) canvas_tracks.marchingBox(area, app.panelBox(pi), edge, thickness) else outline.stroke(.square, .{ .thickness = thickness, .color = .{ .color = edge } });
+                if (is_context and !off) canvas_tracks.marchingMapped(area, own, to, edge, thickness);
+            } else if (is_context and !off) canvas_tracks.marchingMapped(area, own, to, edge, thickness) else if (turned != null) dvui.Path.stroke(.{ .points = canvas_tracks.mappedBoxPx(area, to, own)[0..4] }, .{ .thickness = thickness, .color = .{ .color = edge }, .closed = true }) else outline.stroke(.square, .{ .thickness = thickness, .color = .{ .color = edge } });
         }
         // A sketch's panel's drawing is its art (`sketch_ink`), drawn with it.
         if (pl) |q| canvas_panels.drawPanel(area, .{ .panel = pi }, q);

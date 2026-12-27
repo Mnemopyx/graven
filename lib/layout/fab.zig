@@ -194,12 +194,8 @@ pub fn tileSteps(a: Allocator, m: *const model.Model, placed: *const place.Place
         const proto = m.prototypes.items[pk].*;
         const h = proto.depth orelse continue;
         if (!(measure.mmOf(h) > 0) or proto.solidFor(tile.w, tile.h) != null) continue;
-        const b = pt.body;
         // Its drawing's outline; with no drawing, its body.
-        const outline: geom.Region = if (largest(pt.shapes)) |sh| sh.outline else blk: {
-            const r = try art.primitive(a, "body", .{ .rect = .{ .w = b.width(), .h = b.height() } }, .{});
-            break :blk try r[0].outline.transformed(a, .{ .e = b.x0, .f = b.y0 });
-        };
+        const outline: geom.Region = if (largest(pt.shapes)) |sh| sh.outline else try pt.bodyOutline(a);
         try out.append(a, .{ .layer = 0, .pieces = try a.dupe(geom.Region, &.{outline}), .z0 = top, .z1 = top + measure.mmOf(h), .op = .{ .add = stock_colour } });
         var glyphs: std.ArrayList(geom.Region) = .empty;
         for (placed.labels) |l| {
@@ -238,7 +234,7 @@ fn planOf(a: Allocator, m: *const model.Model, panel: usize, placed: *const plac
             if (@abs(n - @round(n)) > 1e-6) try off.append(a, li);
         };
         if (l.source == .holes) {
-            try holeSteps(a, m, fab, li, lo - 1, hi + 1, &steps);
+            try holeSteps(a, m, fab, li, lo - 1, hi + 1, placed.map, &steps);
             continue;
         }
         const z = extent(fab, l, lo - 1, hi + 1);
@@ -264,11 +260,16 @@ fn planOf(a: Allocator, m: *const model.Model, panel: usize, placed: *const plac
 /// The steps of `fab`'s layer `li`, holes: the holes, then their
 /// counterbores. They start at the layer's plane, unlike a through layer of
 /// anything else, and one going through ends at `lo` or `hi`.
-fn holeSteps(a: Allocator, m: *const model.Model, fab: model.Fab, li: usize, lo: f64, hi: f64, steps: *std.ArrayList(Step)) !void {
+fn holeSteps(a: Allocator, m: *const model.Model, fab: model.Fab, li: usize, lo: f64, hi: f64, map: ?geom.Affine, steps: *std.ArrayList(Step)) !void {
     const l = fab.layers[li];
     const h = l.source.holes;
-    const places = try m.holePlaces(a, refId(h.sketch));
+    const places = try a.dupe(geom.Point, try m.holePlaces(a, refId(h.sketch)));
     if (places.len == 0 or h.problem(l.depth) != null) return;
+    // On a panel that is turned, skewed or scaled each goes where its
+    // centre goes, and stays the drill's size, round.
+    if (map) |mx| for (places) |*p| {
+        p.* = mx.apply(p.*);
+    };
     const z = planeOf(fab, l, 0);
     // Along z: which way it goes.
     const way: f64 = if (l.dir == .up) 1 else -1;
@@ -547,7 +548,10 @@ fn source(a: Allocator, m: *const model.Model, panel: usize, placed: *const plac
                 error.OutOfMemory => return error.OutOfMemory,
                 else => &.{},
             };
-            if (fs.len > 0) try out.append(a, try topo.regionOf(a, fs));
+            if (fs.len > 0) {
+                const o = try topo.regionOf(a, fs);
+                try out.append(a, if (placed.map) |mx| try o.transformed(a, mx) else o);
+            }
         },
         // Made by `holeSteps`.
         .holes => {},

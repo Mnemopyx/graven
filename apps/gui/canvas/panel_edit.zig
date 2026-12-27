@@ -180,15 +180,15 @@ pub fn nodeAt(at: geom.Point) ?GridAt {
     const pe = doc.panel_edit orelse return null;
     if (pe.panel >= doc.state.model.panels.items.len or pe.grid >= doc.state.model.gridsIn(.{ .panel = pe.panel }).len) return null;
     const sh = doc.state.model.gridShape(.{ .panel = pe.panel }, pe.grid);
+    const in = doc.state.model.inFace(pe.panel, at);
     if (sh.fill) {
         // The corner nearest, within half a side (`at` on the sheet).
-        const po = canvas_select.onSheetPoint(.{ .panel = pe.panel }, .{ .x = 0, .y = 0 });
-        const n = doc.state.model.nearestGridNode(.{ .panel = pe.panel }, pe.grid, .{ .x = at.x - po.x, .y = at.y - po.y }, sh.stepX() / 2) orelse return null;
+        const n = doc.state.model.nearestGridNode(.{ .panel = pe.panel }, pe.grid, in, sh.stepX() / 2) orelse return null;
         return .{ .col = n.col, .row = n.row };
     }
-    const o = canvas_select.onSheetPoint(.{ .panel = pe.panel }, doc.state.model.gridPoint(.{ .panel = pe.panel }, pe.grid, 0, 0));
-    const c = @round((at.x - o.x) / sh.stepX());
-    const r = @round((o.y - at.y) / sh.stepY());
+    const o = doc.state.model.gridPoint(.{ .panel = pe.panel }, pe.grid, 0, 0);
+    const c = @round((in.x - o.x) / sh.stepX());
+    const r = @round((o.y - in.y) / sh.stepY());
     if (c < 0 or r < 0 or c >= @as(f64, @floatFromInt(sh.cols)) or r >= @as(f64, @floatFromInt(sh.rows))) return null;
     return .{ .col = @intFromFloat(c), .row = @intFromFloat(r) };
 }
@@ -199,7 +199,7 @@ pub fn drawPanelEdit(area: dvui.Rect.Physical) void {
     const px = dvui.windowNaturalScale();
     const pe = doc.panel_edit orelse return;
     if (pe.panel >= doc.state.model.panels.items.len) return;
-    canvas_tracks.marchingBox(area, app.panelBox(pe.panel), canvas_colours.now.selected, 1.5 * px);
+    canvas_tracks.marchingMapped(area, doc.state.model.panels.items[pe.panel].box(.{ .x = 0, .y = 0 }), doc.state.model.frameIn(.{ .panel = pe.panel }), canvas_colours.now.selected, 1.5 * px);
     const t = target() orelse return;
     const hover = doc.pe_hover orelse return;
     const given = canvas_run.given();
@@ -216,7 +216,9 @@ pub fn drawPanelEdit(area: dvui.Rect.Physical) void {
     const p = doc.state.model.gridPoint(t.parent, t.grid, @as(f64, @floatFromInt(c0)) + @as(f64, @floatFromInt(cols - 1)) / 2, @as(f64, @floatFromInt(r0)) + @as(f64, @floatFromInt(rows - 1)) / 2);
     const cx = p.x + st.offset.x;
     const cy = p.y + st.offset.y;
-    canvas_tracks.guideBox(area, sheet_view.onSheet(t.parent, .{ .x0 = cx - w / 2, .x1 = cx + w / 2, .y0 = cy - h / 2, .y1 = cy + h / 2 }), canvas_colours.now.preview, 1.5 * px);
+    var corners = [_]geom.Point{ .{ .x = cx - w / 2, .y = cy + h / 2 }, .{ .x = cx + w / 2, .y = cy + h / 2 }, .{ .x = cx + w / 2, .y = cy - h / 2 }, .{ .x = cx - w / 2, .y = cy - h / 2 } };
+    for (&corners) |*q| q.* = canvas_select.inSpace(t.parent, q.*);
+    canvas_tracks.guideOutline(area, &corners, canvas_colours.now.preview, 1.5 * px);
 }
 
 pub fn panelEditEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {

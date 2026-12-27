@@ -166,22 +166,22 @@ pub fn extentsOf(space: usize, depth: usize) geom.Box {
         if (app.placedOf(.{ .panel = pi })) |pl| if (!pl.bounds.isEmpty()) {
             b = b.join(sheet_view.onSheet(.{ .panel = pi }, pl.bounds));
         };
-        b = b.join(p.box(doc.state.model.posOf(p)));
+        b = b.join(doc.state.model.faceBox(pi));
     }
     if (space < doc.state.model.spaces.items.len) if (app.placedOf(.{ .space = space })) |pl| if (!pl.bounds.isEmpty()) {
         b = b.join(pl.bounds);
     };
     if (space < doc.state.model.spaces.items.len) for (doc.state.model.spaces.items[space].images.items) |im| {
-        b = b.join(im.box(doc.state.model.posOf(im)));
+        if (doc.state.model.shownBox(im.id)) |ib| b = b.join(ib);
     };
     if (space < doc.state.model.spaces.items.len) for (doc.state.model.spaces.items[space].figure_places.items) |fp| {
-        b = b.join(fp.box(doc.state.model.posOf(fp)));
+        if (doc.state.model.shownBox(fp.id)) |ib| b = b.join(ib);
     };
     // Sketches drawn in the space (a sketch's own space holds its sketch
     // this way): what they draw.
-    if (space < doc.state.model.spaces.items.len) for (doc.state.model.spaces.items[space].sketch_views.items) |v| {
-        const si = doc.state.model.sketchIndex(refId(v.sketch)) orelse continue;
-        b = b.join(app.sketchUseBox(si, doc.state.model.posOf(v)));
+    if (space < doc.state.model.spaces.items.len) for (doc.state.model.spaces.items[space].sketch_views.items, 0..) |v, i| {
+        const sb = sketch_on_canvas.sketchBox(sketch_session.viewPlace(space, i) orelse continue);
+        b = b.join(sb orelse canvas_grids.pointBox(doc.state.model.posOf(v)));
     };
     if (depth < app.view_depth and space < doc.state.model.spaces.items.len) for (doc.state.model.spaces.items[space].views.items) |sv| {
         const src = doc.state.model.spaceIndex(refId(sv.source)) orelse continue;

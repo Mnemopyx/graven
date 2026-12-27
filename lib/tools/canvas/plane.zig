@@ -10,7 +10,7 @@ pub const tool: canvas.Tool = .{
     .next = canvas.asks(&.{.{ .kind = .face, .ask = "Reference plane: click a face, or the canvas's plane, in a 3D view. " }}),
     .make = make,
     .after = .leave,
-    .example = &.{.{ .at = .{ .x = 5, .y = 5 }, .on = .{ .face = .{ .of = .nothing, .plane = .{ .origin = .{ 5, 5, 2 } } } } }},
+    .example = &.{.{ .at = .{ .x = 5, .y = 5 }, .on = .{ .face = .{ .of = .nothing, .plane = .{ .place = @import("graven_layout").model.standing(.{ 5, 5, 2 }, .{ 1, 0, 0 }, .{ 0, 1, 0 }) } } } }},
 };
 
 fn make(m: *canvas.Maker, c: canvas.Answers) canvas.Maker.Error!void {

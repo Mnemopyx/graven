@@ -281,7 +281,7 @@ fn ensurePrototype() !void {
 
 pub fn drawTrackPlan(area: dvui.Rect.Physical, plan: tools.canvas.Plan) void {
     const px = dvui.windowNaturalScale();
-    const fits = if (plan.parent.panelIndex()) |i| layout.model.within(plan.box, doc.state.model.panels.items[i].box(doc.state.model.posOf(doc.state.model.panels.items[i]))) else true;
+    const fits = if (plan.parent.panelIndex()) |i| layout.model.within(plan.box, doc.state.model.faceBox(i)) else true;
     const colour = if (fits) canvas_colours.now.preview else canvas_colours.now.problem;
     const r = doc.state.view.rect(area, plan.box);
     r.fill(.square, .{ .color = .{ .color = colour.opacity(0.12) } });

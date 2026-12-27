@@ -43,7 +43,7 @@ const pad_colour = layout.fab.stock_colour;
 /// The sketch's box in the space (its own box moved by its origin).
 pub fn sketchBox(it: sketch_session.SkPlace) ?geom.Box {
     const b = (it.sketch.box(dvui.currentWindow().arena()) catch return null) orelse return null;
-    return .{ .x0 = b.x0 + it.at.x, .y0 = b.y0 + it.at.y, .x1 = b.x1 + it.at.x, .y1 = b.y1 + it.at.y };
+    return layout.model.mappedBox(b, it.to());
 }
 
 /// A sketch's curves in the space, each an open line of points (its
@@ -52,6 +52,7 @@ pub fn sketchBox(it: sketch_session.SkPlace) ?geom.Box {
 pub fn sketchBoundary(a: std.mem.Allocator, it: sketch_session.SkPlace) ?Boundary {
     var rings: std.ArrayList(geom.path.Ring) = .empty;
     var segs: std.ArrayList(geom.Segment) = .empty;
+    const to = it.to();
     for (it.sketch.geometry.items) |g| {
         if (g.removed or g.reference) continue;
         switch (g.kind) {
@@ -64,8 +65,7 @@ pub fn sketchBoundary(a: std.mem.Allocator, it: sketch_session.SkPlace) ?Boundar
             const n: usize = if (seg == .line) 1 else 24;
             const pts = a.alloc(geom.Point, n + 1) catch return null;
             for (pts, 0..) |*q, k| {
-                const p = seg.at(@as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(n)));
-                q.* = .{ .x = p.x + it.at.x, .y = p.y + it.at.y };
+                q.* = to.apply(seg.at(@as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(n))));
             }
             rings.append(a, .{ .pts = pts, .closed = false }) catch return null;
         }
@@ -204,8 +204,5 @@ pub fn drawSketchFigure(area: dvui.Rect.Physical, it: sketch_session.SkPlace, al
     const fi = doc.state.model.sketchFigure(it.item.id) orelse return;
     // The editor shows the draft's ink; views, the accepted ink.
     const draft = it.sketch == &it.item.sketch and it.item.accepted != null;
-    const ft = (if (draft) canvas_figures.figureDraftTris(fi) else canvas_figures.figureTris(fi)) orelse return;
-    const fb = ft.bounds;
-    if (fb.isEmpty()) return;
-    canvas_figures.drawFigureTris(area, ft, .{ .x0 = fb.x0 + it.at.x, .x1 = fb.x1 + it.at.x, .y0 = fb.y0 + it.at.y, .y1 = fb.y1 + it.at.y }, alpha);
+    canvas_figures.drawFigure(area, it.view, fi, draft, it.to(), 1, alpha);
 }

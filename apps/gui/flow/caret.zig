@@ -162,7 +162,7 @@ pub fn cursorAt(at_sheet: geom.Point) ?TrackCursor {
     // tracks starts it, at its beginning.
     if (doc.state.model.flowItems(head.parent, head.region).len == 0) {
         const r = doc.state.model.regionsIn(cr.parent)[cr.region];
-        if (canvas_pick.contains(sheet_view.onSheet(cr.parent, r.bounds(doc.state.model.posOf(r))), at_sheet)) {
+        if (canvas_select.holds(r.id, r.softArea(.{ .x = 0, .y = 0 }), at_sheet)) {
             return .{ .parent = head.parent, .region = head.region, .index = 0 };
         }
     }

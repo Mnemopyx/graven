@@ -43,7 +43,7 @@ pub const Options = struct {
     /// The sketch Project plane onto surface puts there.
     sketch: ObjectId = .none,
     /// Transform: what is dragged, and what that changes.
-    target: canvas.transform.Target = .nothing,
+    target: ObjectId = .none,
     turns: canvas.transform.Mode = .rotate,
     /// The stamp whose tiles are put on a grid (panel editing).
     stamp: ?struct { parent: Parent, grid: usize, stamp: usize } = null,

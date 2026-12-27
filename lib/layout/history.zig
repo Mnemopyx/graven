@@ -40,7 +40,7 @@ pub const actions = [_][:0]const u8{
     "setSheet",                  "setMargins",            "setRulerOrigin",       "setUnits",              "nameWorksheet",          "placePanel",
     "movePanel",                 "removePanel",           "setPanelMargins",      "setPanelFolds",         "setPanelLayer",          "setPlacedModelLayer",
     "moveUnhandled",             "setUnhandledLayer",     "releasePanel",         "addArt",                "moveArt",                "removeArt",
-    "setArtWrap",                "setArtTransform",       "setArtPivot",          "setRegionTransform",    "setRegionPivot",         "addClosedTrack",
+    "setArtWrap",                "setTransform",       "setPivot",          "addClosedTrack",
     "setRing",                   "setArtWrapsTracks",     "setArtCutout",         "setArtCorner",          "addTracks",              "insertTile",
     "insertBlank",               "insertRun",             "insertBreak",          "removeAt",              "removeTile",             "setTileSize",
     "setTilePrototype",          "setRunContent",         "setBind",              "setTrackFlow",          "setSegmentLength",       "moveSegment",
@@ -1257,7 +1257,7 @@ test "a prototype's slots name its own track and its 3D reference's own plane wh
     defer h.deinit();
     try h.reset(&m);
     const ri = try h.do(&m, .addReference3d, .{ "Cap", "cap.step", .z });
-    const plane = try h.do(&m, .addReferencePlane, .{ m.references3d.items[ri].id, model.RefPlane{ .name = "Top", .origin = .{ 0, 0, 8 } } });
+    const plane = try h.do(&m, .addReferencePlane, .{ m.references3d.items[ri].id, model.RefPlane{ .name = "Top", .place = .translate(measure.mm(0), measure.mm(0), measure.mm(8)) } });
     const id = try h.do(&m, .addPrototype, .{ "Key", model.PrototypeSpec{ .tracks = &.{.{ .name = "top" }} } });
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();

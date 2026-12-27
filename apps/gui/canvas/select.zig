@@ -162,6 +162,7 @@ pub fn featureHit(at: geom.Point) ?FeatureHit {
         if (first_parent) |fp| if (constrain.spaceOf(m, fp) != constrain.spaceOf(m, parent)) continue;
         const off = constrain.frameOffset(m, parent);
         const box = offsetBox(constrain.boxOf(m, id) orelse continue, off);
+        const to = m.frameIn(parent);
         const point = canvas_pointer.isControlPoint(id);
         for (all_features) |f| {
             if (first) |fh| if (f.vertical() != fh.end.feature.vertical()) continue;
@@ -170,7 +171,7 @@ pub fn featureHit(at: geom.Point) ?FeatureHit {
             const end: ConstraintEnd = .{ .object = .by(id), .feature = f };
             if (first) |fh| if (std.meta.eql(fh.end, end)) continue;
             const pos = (constrain.featureAt(m, parent, end) orelse continue) + if (f.vertical()) off.y else off.x;
-            const line = featureLine(f, pos, box);
+            const line = shownLine(to, off, featureLine(f, pos, box));
             consider(.{ .end = end, .parent = parent, .p0 = line[0], .p1 = line[1] }, at, tol, rank(f), &best, &best_d);
         }
     }
@@ -203,12 +204,12 @@ pub fn featureHit(at: geom.Point) ?FeatureHit {
         const off = constrain.frameOffset(m, parent);
         const far = 1e5;
         var pbox: geom.Box = .{ .x0 = -far, .x1 = far, .y0 = -far, .y1 = far };
-        if (parent == .panel) pbox = m.panels.items[parent.panel].box(doc.state.model.posOf(m.panels.items[parent.panel]));
+        if (parent == .panel) pbox = m.panels.items[parent.panel].box(off);
         for (all_features) |f| {
             if (f.vertical() != fh.end.feature.vertical()) continue;
             const end: ConstraintEnd = .{ .feature = f };
             const pos = (constrain.featureAt(m, parent, end) orelse continue) + if (f.vertical()) off.y else off.x;
-            const line = featureLine(f, pos, pbox);
+            const line = shownLine(m.frameIn(parent), off, featureLine(f, pos, pbox));
             consider(.{ .end = end, .parent = parent, .p0 = line[0], .p1 = line[1] }, at, tol, rank(f) + 0.5, &best, &best_d);
         }
     }
@@ -233,7 +234,7 @@ pub fn trackUnder(at: geom.Point) ?struct { parent: Parent, region: usize } {
             const loc = flow_view.trackLocal(pi, t, at);
             if (canvas_pick.contains(loc.b, loc.at)) return .{ .parent = pi, .region = t.member };
         }
-        for (doc.state.model.regionsIn(pi), 0..) |r, k| if (canvas_pick.contains(sheet_view.onSheet(pi, r.bounds(doc.state.model.posOf(r))), at)) return .{ .parent = pi, .region = k };
+        for (doc.state.model.regionsIn(pi), 0..) |r, k| if (holds(r.id, r.softArea(.{ .x = 0, .y = 0 }), at)) return .{ .parent = pi, .region = k };
     }
     return null;
 }
@@ -260,14 +261,14 @@ pub fn drawThreads(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.p
         if (m.spaceOfParent(nt.parent) != m.spaceOfParent(pi)) continue;
         // Leaving: its last segment the flow reached, else its first.
         var from_box: geom.Box = r.boxAt(doc.state.model.posOf(r), .{ .along = r.pathAt(0), .across = 0 });
-        var from_map: ?geom.Affine = r.matrix(doc.state.model.posOf(r));
+        var from_map: ?geom.Affine = m.regionMap(pi, ri);
         for (placed.tracks) |t| if (t.member == ri) {
             from_box = t.unmapped();
             from_map = t.map;
         };
         const nr = m.regionsIn(nt.parent)[nt.region];
         var to_box: geom.Box = nr.boxAt(doc.state.model.posOf(nr), .{ .along = nr.pathAt(0), .across = 0 });
-        var to_map: ?geom.Affine = nr.matrix(doc.state.model.posOf(nr));
+        var to_map: ?geom.Affine = m.regionMap(nt.parent, nt.region);
         if (app.placedOf(nt.parent)) |npl| for (npl.tracks) |t| if (t.member == nt.region and t.local == 0) {
             to_box = t.unmapped();
             to_map = t.map;
@@ -316,6 +317,45 @@ const thread_bend = 0.3;
 
 const thread_lead = 0.6;
 
+/// Point `p` of `pi`'s own frame as made (a grid's, a fold's, a
+/// constraint's), where it is shown in its space: the panel's transform in
+/// it. What is placed (`Placed`) has that already: `onSheetPoint`.
+pub fn inSpace(pi: Parent, p: geom.Point) geom.Point {
+    return doc.state.model.frameIn(pi).apply(p);
+}
+
+/// The box round `b` of `pi`'s own frame, as `inSpace`.
+pub fn boxInSpace(pi: Parent, b: geom.Box) geom.Box {
+    return layout.model.mappedBox(b, doc.state.model.frameIn(pi));
+}
+
+/// Whether `map` only moves.
+pub fn moves(map: geom.Affine) bool {
+    return map.a == 1 and map.b == 0 and map.c == 0 and map.d == 1;
+}
+
+/// Whether object `id`, `b` in its own frame, is under space point `at`.
+pub fn holds(id: layout.model.ObjectId, b: geom.Box, at: geom.Point) bool {
+    const back = (doc.state.model.shownMap(id) orelse return false).inverse() orelse return false;
+    return canvas_pick.contains(b, back.apply(at));
+}
+
+/// Whether object `id` is shown turned, skewed or scaled, by its own
+/// transform or by what holds it: it is moved by its points, not sized by
+/// them.
+pub fn turnedObject(id: layout.model.ObjectId) bool {
+    return !moves(doc.state.model.shownMap(id) orelse return false);
+}
+
+/// A feature's line in a frame moved by `off`, as `to` (that frame to its
+/// space) shows it.
+pub fn shownLine(to: geom.Affine, off: geom.Point, l: [2]geom.Point) [2]geom.Point {
+    var out: [2]geom.Point = undefined;
+    for (l, &out) |p, *q| q.* = to.apply(.{ .x = p.x - off.x, .y = p.y - off.y });
+    return out;
+}
+
+/// Point `p` of what is placed in `pi`, in its space.
 pub fn onSheetPoint(pi: Parent, p: geom.Point) geom.Point {
     const o = app.parentOrigin(pi);
     return .{ .x = o.x + p.x, .y = o.y + p.y };
@@ -364,6 +404,7 @@ pub fn containerBox(id: layout.model.ObjectId) ?geom.Box {
         return if (b.isEmpty()) null else b;
     }
     const parent = constrain.parentOf(&doc.state.model, id) orelse return null;
+    if (doc.state.model.carriedBy(id)) |c| if (!moves(c)) return doc.state.model.shownBox(id);
     const b = constrain.boxOf(&doc.state.model, id) orelse return null;
     return offsetBox(b, constrain.frameOffset(&doc.state.model, parent));
 }
@@ -711,11 +752,11 @@ pub fn findEngagements(area: dvui.Rect.Physical, at: geom.Point) void {
         const mx = (b.x0 + b.x1) / 2;
         const my = (b.y0 + b.y1) / 2;
         const group = doc.state.model.group(id) != null;
+        const turned = turnedObject(id);
         // Its origin, on the canvas: where it is held from, its grab point.
         const origin: ?geom.Point = if (group) null else if (constrain.originOf(&doc.state.model, id)) |o| blk: {
             const pr = constrain.parentOf(&doc.state.model, id) orelse break :blk null;
-            const off = constrain.frameOffset(&doc.state.model, pr);
-            break :blk geom.Point{ .x = o.x + off.x, .y = o.y + off.y };
+            break :blk inSpace(pr, o);
         } else null;
         if (origin) |o| {
             const q = doc.state.view.toPx(area, o);
@@ -736,6 +777,7 @@ pub fn findEngagements(area: dvui.Rect.Physical, at: geom.Point) void {
         for (cands) |c| {
             // A group moves as a whole: only its centre.
             if (group and c.kind != .centre) continue;
+            if (turned and c.kind != .centre) continue;
             const q = doc.state.view.toPx(area, c.at);
             const d = @sqrt((q.x - pp.x) * (q.x - pp.x) + (q.y - pp.y) * (q.y - pp.y));
             if (d <= point_r) points.append(a, .{ .id = id, .kind = c.kind, .edges = c.edges, .at = c.at, .d = d }) catch {};
