@@ -1901,6 +1901,10 @@ The full suites, run once after it (2026-12-27), showed one regression, mended: 
 
 **Libraries asked for in one place** (2026-12-27): the interface reached past two of its own libraries. Sections, projections and planes from OCCT are `bridge/occt/view3d.zig`'s (`section`, `project`, `Plane`), where the exact booleans already were; the cut view, reference planes and projected objects called the C++ bindings themselves. What the system is asked (its language and measures, whether a program is installed, whether it has file dialogs of its own) is `lib/platform`'s; `locale.zig` and `prompts.zig` declared it for themselves. `scripts/check-libraries.py`, part of `zig build checks`, refuses others. The section's caption was dark on the dark theme: it has the canvas's own ink now.
 
+**The sheet's cell editor on the tool kit** (2026-12-27; `lib/tools/sheet/enter.zig`, `apps/gui/sheet/entry.zig`): one entry, a trial until it is accepted, typed in the cell or the formula bar. A cell's text past 1,024 bytes is no longer cut.
+
+**Text written with the tool kit, the caret in one place** (2026-12-27; `lib/tools/writing`, `apps/gui/writing.zig`; docs/tools.md): typing in flows, tables' cells and expressions was three editors, and the caret was set in 51 places. It is one tool now, still live, each character committed as it is typed. What changed with it: typing or Enter over a selection, a tile or blank put in, and a paste are one undo step each; pasting with the caret in a table's cell goes into the cell (it went into the flow after the table), its breaks as spaces; the column Up and Down keep to is forgotten when the caret is put elsewhere. The state of an equation built in the expression line, set nowhere since equations are edited on the canvas, is gone.
+
 ## The model on React (from 2026-12-26)
 
 Mnemopyx, 2026-12-26: "Most model content must become reactive to be able to propagate data to dependencies and signal UI update", then "I'm not saying to move to retained mode at this time. Just implement react." The interface still draws everything each frame.

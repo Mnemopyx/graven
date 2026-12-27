@@ -22,6 +22,7 @@ const ribbon_pane = @import("ribbon_pane.zig");
 const browser_pane = @import("browser_pane.zig");
 const canvas_dims = @import("canvas/dims.zig");
 const doc = @import("doc.zig");
+const writing = @import("writing.zig");
 const laying = @import("laying.zig");
 const signals = @import("signals.zig");
 const following = @import("following.zig");
@@ -378,17 +379,17 @@ pub const testing_api = struct {
         };
     }
     pub fn flowCursor() bool {
-        return doc.track_cursor != null;
+        return writing.flow() != null;
     }
     pub fn eqEditing() bool {
-        return doc.canvas_eq != null;
+        return writing.expression() != null;
     }
     pub fn eqPicking() bool {
-        const q = doc.canvas_eq orelse return false;
+        const q = writing.expression() orelse return false;
         return q.head != null;
     }
     pub fn eqMeasured() bool {
-        const q = doc.canvas_eq orelse return false;
+        const q = writing.expression() orelse return false;
         const m = eq_edit.eq_measure orelse return false;
         return m.of.offset == q.offset and std.meta.eql(m.of.head, q.head) and std.meta.eql(m.of.head_end, q.head_end);
     }
@@ -486,7 +487,7 @@ pub const testing_api = struct {
         return if (doc.hover_target) |t| @tagName(t) else null;
     }
     pub fn eqText() ?[]const u8 {
-        const q = doc.canvas_eq orelse return null;
+        const q = writing.expression() orelse return null;
         return eq_edit.eqContent(q);
     }
     pub fn promptOpen() bool {
@@ -587,7 +588,7 @@ pub const testing_api = struct {
             const id = canvas_levels.objectOfContext(app.contextOfRef(ref) orelse return false) orelse return false;
             doc.selection.append(doc.state.gpa, id) catch return false;
         }
-        doc.track_cursor = null;
+        writing.leave();
         doc.state.context = .selection;
         dvui.refresh(null, @src(), null);
         return true;
@@ -622,7 +623,7 @@ pub const testing_api = struct {
     pub fn select(path: []const u8) bool {
         const ref = doc.state.model.resolve(path) orelse return false;
         const ctx = app.contextOfRef(ref) orelse return false;
-        doc.track_cursor = null;
+        writing.leave();
         doc.state.context = ctx;
         dvui.refresh(null, @src(), null);
         return true;
@@ -646,7 +647,7 @@ pub const testing_api = struct {
         const head = doc.state.model.threadHead(t.parent, t.region);
         if (index > doc.state.model.flowItems(head.parent, head.region).len) return false;
         doc.state.context = .{ .region = .{ .parent = t.parent, .region = t.region } };
-        doc.track_cursor = .{ .parent = head.parent, .region = head.region, .index = index };
+        writing.put(.{ .parent = head.parent, .region = head.region, .index = index });
         dvui.refresh(null, @src(), null);
         return true;
     }
@@ -796,7 +797,7 @@ pub const testing_api = struct {
     }
     /// The flow cursor's box on screen, if there is one.
     pub fn cursorOnScreen() ?dvui.Rect.Physical {
-        const c = doc.track_cursor orelse return null;
+        const c = writing.flow() orelse return null;
         const b = app.cursorBox(c) orelse return null;
         const cf = doc.canvas_free orelse return null;
         return doc.state.view.rect(cf.area, b);

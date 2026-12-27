@@ -68,6 +68,7 @@ const browser_pane = @import("../browser_pane.zig");
 const ribbon_pane = @import("../ribbon_pane.zig");
 const title_bar = @import("../title_bar.zig");
 const doc = @import("../doc.zig");
+const writing = @import("../writing.zig");
 const canvas_dims = @import("dims.zig");
 const canvas_grids = @import("grids.zig");
 const canvas_pointer = @import("pointer.zig");
@@ -233,7 +234,7 @@ pub fn transferSelection(dest: ?usize, copy: bool) void {
     };
     const dropped = if (copy) 0 else constraints_before -| doc.state.model.constraints.items.len;
     doc.selection.clearRetainingCapacity();
-    doc.track_cursor = null;
+    writing.leave();
     doc.shown_space = target;
     doc.state.context = .{ .group = g };
     // The keyboard goes to the canvas, for the arrow keys.
@@ -365,12 +366,12 @@ pub fn selectArea(b: geom.Box) void {
             if (!mb.isEmpty() and layout.model.within(mb, b)) doc.selection.append(doc.state.gpa, doc.state.model.idAt(loc)) catch {};
         }
         doc.state.context = .selection;
-        doc.track_cursor = null;
+        writing.leave();
         if (doc.selection.items.len == 0) app.tell("An area on the panel: Make tile (Properties) makes what is drawn in it a tile. ");
         return;
     };
     doc.state.context = if (doc.selection.items.len > 0) .selection else if (app.shownParent() != null) .{ .space = doc.shown_space } else .worksheet;
-    doc.track_cursor = null;
+    writing.leave();
     if (doc.selection.items.len == 0) app.tell("Nothing lies wholly inside that area. ");
 }
 

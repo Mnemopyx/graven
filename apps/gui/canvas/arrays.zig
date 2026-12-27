@@ -71,6 +71,7 @@ const browser_pane = @import("../browser_pane.zig");
 const ribbon_pane = @import("../ribbon_pane.zig");
 const title_bar = @import("../title_bar.zig");
 const doc = @import("../doc.zig");
+const writing = @import("../writing.zig");
 const canvas_dims = @import("dims.zig");
 const canvas_grids = @import("grids.zig");
 const canvas_pointer = @import("pointer.zig");
@@ -251,7 +252,7 @@ pub fn setOrientationOf(pi: Parent, ri: usize, direction: f64, rotation: f64) vo
 /// last one's text kept, unplaced). Its panel becomes the context.
 pub fn removeRegionOf(pi: Parent, ri: usize) void {
     app.actV(.removeRegion, .{ pi, ri });
-    doc.track_cursor = null;
+    writing.leave();
     doc.path_selected = null;
     doc.state.context = app.parentContext(pi);
 }

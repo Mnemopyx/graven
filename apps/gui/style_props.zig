@@ -16,6 +16,7 @@ const eq_edit = @import("eq_edit.zig");
 const Parent = layout.model.Parent;
 const app = @import("main.zig");
 const doc = @import("doc.zig");
+const writing = @import("writing.zig");
 const flow_view = @import("flow/root.zig");
 const flow_edit = flow_view.edit;
 const canvas_arrays = @import("canvas/arrays.zig");
@@ -217,7 +218,7 @@ pub fn paragraphProperties(pi: Parent, ri: usize) !void {
     const saved_group = app.pushGroup("paragraph");
     defer app.popGroup(saved_group);
     const m = &doc.state.model;
-    const at: usize = if (doc.track_cursor) |c| (if (c.parent.eql(pi) and c.region == ri) c.index else 0) else 0;
+    const at: usize = if (writing.flow()) |c| (if (c.parent.eql(pi) and c.region == ri) c.index else 0) else 0;
     app.heading("Paragraph", .{}, 900);
     const current = m.paragraphStyleAt(pi, ri, at);
     const a = dvui.currentWindow().arena();
@@ -351,13 +352,13 @@ pub fn expressionProperties() !void {
     defer app.popGroup(saved_group);
     const target = app.exprTarget() orelse return;
     const a = dvui.currentWindow().arena();
-    const src = target.content();
+    const src = app.exprContent(target);
     const at: usize = if (app.expr_inspect) |ei| (if (ei.key == target.key()) @min(ei.offset, src.len) else src.len) else src.len;
     var e = try glyphic.Expr.init(a);
     var spans: glyphic.entry.Spans = .{};
-    try glyphic.latex.parse(&e, &spans, src, if (target.isMath()) .math else .legend);
+    try glyphic.latex.parse(&e, &spans, src, if (target.isMath(&doc.state.model)) .math else .legend);
     app.heading("Expression object", .{}, 4000);
-    if (doc.canvas_eq) |q| if (q.target.key() == target.key()) {
+    if (writing.expression()) |q| if (q.target.key() == target.key()) {
         // What is edited, named the same way for a tile's slot and a run.
         var wb: [160]u8 = undefined;
         app.propText("Editing", "{s}", .{eq_edit.eqTargetName(&wb, q)}, 3990);
@@ -370,7 +371,7 @@ pub fn expressionProperties() !void {
             app.propText("Box", "{d:.3} wide, {d:.3} up, {d:.3} down, mm", .{ m.width, m.height, m.depth }, 3994);
         };
     };
-    const head_id: ?glyphic.Id = if (doc.canvas_eq) |q| (if (q.target.key() == target.key()) eq_edit.pickAt(&.{ .e = e, .spans = spans }, q) else null) else null;
+    const head_id: ?glyphic.Id = if (writing.expression()) |q| (if (q.target.key() == target.key()) eq_edit.pickAt(&.{ .e = e, .spans = spans }, q) else null) else null;
     if (head_id orelse glyphic.entry.objectAt(&e, spans, at)) |id| {
         const n = e.node(id);
         app.propText("At the cursor", "{s} {s}", .{ @tagName(n.kind), n.text }, 4001);
@@ -389,9 +390,7 @@ pub fn expressionProperties() !void {
             if (own != null and icons.button(@src(), .x, ui_labels.get("typography.back-to-style"), .{ .id_extra = 4200 + k, .size = 14 })) cleared = true;
             if (!changed and !cleared) continue;
             if (cleared) e.clear(id, p) else e.set(id, p, v) catch continue;
-            target.store(try glyphic.entry.rewriteCall(a, src, spans.get(id), &e, id)) catch {
-                app.tell("The override could not be set. ");
-            };
+            writing.setSource(target, try glyphic.entry.rewriteCall(a, src, spans.get(id), &e, id), at);
         }
     } else app.propText("At the cursor", "nothing: put the cursor in the expression line", .{}, 4001);
     if (exprStyle(target)) |sid| if (doc.state.model.styleIndex(sid) != null) try styleRuleProperties(sid);

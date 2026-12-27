@@ -9,6 +9,7 @@ const placed_models = @import("../placed_models.zig");
 const sheet_view = @import("../sheet/root.zig");
 const eq_edit = @import("../eq_edit.zig");
 const doc = @import("../doc.zig");
+const writing = @import("../writing.zig");
 const geom = layout.geom;
 const Boundary = geom.path.Path;
 const TileId = layout.TileId;
@@ -148,7 +149,7 @@ fn renderEnd(l: layout.place.PlacedLabel) u32 {
 pub fn hoverTargetAt(p: geom.Point) ?HoverTarget {
     const tol = edgeMm();
     // In an expression being edited: its objects first.
-    if (doc.canvas_eq) |q| {
+    if (writing.expression()) |q| {
         var best: ?struct { b: layout.render.ObjectBox, base: u32, pi: Parent, l: layout.place.PlacedLabel } = null;
         for (doc.state.solved, 0..) |placed, k| for (placed.labels) |l| {
             const pi = doc.state.model.parentAt(k);
@@ -1032,7 +1033,7 @@ pub fn drawHover(area: dvui.Rect.Physical) void {
     if (canvas_run.underWay() or doc.panel_edit != null or doc.sketch_edit != null or app.canvas_prompt or canvas_select.engagingPoint()) return;
     const m = doc.state.mouse orelse return;
     const hit: ?BoundaryHit = if (canvas_snap.boundary_mode) nearestBoundary(m) else null;
-    const over_text: ?HoverTarget = if (canvas_snap.boundary_mode and doc.canvas_eq == null) (if (slotTextAt(m)) |x| HoverTarget{ .slot = x } else null) else null;
+    const over_text: ?HoverTarget = if (canvas_snap.boundary_mode and writing.expression() == null) (if (slotTextAt(m)) |x| HoverTarget{ .slot = x } else null) else null;
     const t = over_text orelse (if (canvas_snap.boundary_mode) (if (hit) |h| h.target else null) else hoverTargetAt(m)) orelse return;
     doc.hover_target = t;
     const px = dvui.windowNaturalScale();
@@ -1042,7 +1043,7 @@ pub fn drawHover(area: dvui.Rect.Physical) void {
     // only while nothing is selected: with a selection its drag points
     // glow (drawSelection); while content is edited, nothing does (the
     // caret is the speckle).
-    const halo_ok = canvas_snap.boundary_mode and doc.selection.items.len == 0 and doc.canvas_eq == null and doc.track_cursor == null;
+    const halo_ok = canvas_snap.boundary_mode and doc.selection.items.len == 0 and writing.expression() == null and writing.flow() == null;
     // Select boundaries: the picked object's whole boundary haloed, and
     // the point on it nearest the pointer marked.
     if (over_text == null) if (hit) |h| if (halo_ok) {
@@ -1085,96 +1086,70 @@ pub fn outlinePress(p: geom.Point) bool {
 /// Takes what pointing found (see `hoverPress`).
 pub fn pressTarget(t: HoverTarget) bool {
     switch (t) {
+        .slot, .eq_object, .eq_caret => {},
+        else => eq_edit.leaveText(),
+    }
+    switch (t) {
         .tile => |x| {
-            if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
-            doc.track_cursor = null;
             canvas_levels.levelSet(.{ .tile = x.id });
         },
         .track => |x| {
-            if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
-            doc.track_cursor = null;
             canvas_levels.levelSet(.{ .region = .{ .parent = x.parent, .region = x.region } });
             // The container is the selection: its drag points show.
             if (canvas_levels.objectOfContext(doc.state.context)) |id| doc.selection.append(doc.state.gpa, id) catch {};
         },
         .panel => |x| {
-            if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
-            doc.track_cursor = null;
             canvas_levels.levelSet(.{ .panel = x.panel });
             // The container is the selection: its drag points show.
             if (canvas_levels.objectOfContext(doc.state.context)) |id| doc.selection.append(doc.state.gpa, id) catch {};
         },
         .grid => |x| {
-            if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
-            doc.track_cursor = null;
             canvas_levels.levelSet(.{ .grid = .{ .parent = x.parent, .index = x.index } });
         },
         .row => |x| {
-            if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
-            doc.track_cursor = null;
             canvas_levels.levelSet(.{ .row = .{ .parent = x.parent, .region = x.region, .row = x.row } });
         },
         .guide => |x| {
-            if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
-            doc.track_cursor = null;
             canvas_levels.levelSet(.{ .guide = .{ .space = x.space, .index = x.index } });
         },
         .figure_place => |x| {
-            if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
-            doc.track_cursor = null;
             canvas_levels.levelSet(.{ .figure_place = .{ .space = x.space, .index = x.index } });
             // The container is the selection: its drag points show.
             if (canvas_levels.objectOfContext(doc.state.context)) |id| doc.selection.append(doc.state.gpa, id) catch {};
         },
         .art => |x| {
-            if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
-            doc.track_cursor = null;
             canvas_levels.levelSet(.{ .art = .{ .panel = x.panel, .index = x.index } });
             // The container is the selection: its drag points show.
             if (canvas_levels.objectOfContext(doc.state.context)) |id| doc.selection.append(doc.state.gpa, id) catch {};
         },
         .frame => |si| {
-            if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
-            doc.track_cursor = null;
             canvas_levels.levelSet(.{ .space = si });
         },
         .view => |x| {
-            if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
-            doc.track_cursor = null;
             canvas_levels.levelSet(.{ .view = .{ .space = x.space, .index = x.index } });
         },
         .image => |x| {
-            if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
-            doc.track_cursor = null;
             canvas_levels.levelSet(.{ .image = .{ .space = x.space, .index = x.index } });
             if (canvas_levels.objectOfContext(doc.state.context)) |id| doc.selection.append(doc.state.gpa, id) catch {};
         },
         .sketch => |x| {
-            if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
-            doc.track_cursor = null;
             doc.selection.clearRetainingCapacity();
             sketch_on_canvas.pickSketch(.{ .space = x.space, .index = x.index });
         },
         .generated => |id| {
-            if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
-            doc.track_cursor = null;
             doc.selection.clearRetainingCapacity();
             canvas_levels.levelSet(.{ .generated = id });
         },
         .placed_model => |id| {
-            if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
-            doc.track_cursor = null;
             doc.selection.clearRetainingCapacity();
             canvas_levels.levelSet(.{ .placed_model = id });
         },
         .slot => |x| return slotPress(x),
         .eq_object => |x| {
-            eq_edit.canvas_eq_seq += 1;
-            eq_edit.eqPick(x.start, x.end);
+            writing.act(.{ .object = .{ .from = x.start, .to = x.end } });
         },
         .eq_caret => |x| {
-            eq_edit.canvas_eq_seq += 1;
-            eq_edit.eqMove(x.offset, null);
+            writing.act(.{ .byte = .{ .at = x.offset } });
         },
     }
     redraw.ask();
@@ -1190,18 +1165,15 @@ pub fn slotPress(x: SlotHit) bool {
     const k = l.slot;
     const tracks = doc.state.model.prototypeOf(x.tile).tracks.items;
     if (k >= tracks.len) return false;
-    if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
-    doc.track_cursor = null;
-    doc.flow_anchor = null;
+    eq_edit.leaveText();
     canvas_levels.levelSet(.{ .tile = x.tile });
     doc.expr_track = tracks[k].id;
     eq_edit.enterTileTrack(x.tile);
-    if (doc.canvas_eq == null) return true;
+    if (writing.expression() == null) return true;
     // The caret: the press's place in this piece, past what comes before
     // the piece in the slot's text.
     const base: u32 = if (eq_edit.eqPiece(x.parent, l)) |pc| pc.base else 0;
-    eq_edit.canvas_eq_seq += 1;
-    eq_edit.eqMove(base + x.offset, null);
+    writing.act(.{ .byte = .{ .at = base + x.offset } });
     redraw.ask();
     return true;
 }
@@ -1253,7 +1225,7 @@ pub fn tileBodyAt(p: geom.Point) bool {
 /// structure with a head by its head, anything else with the caret at its
 /// start. Whether one was there.
 fn eqBoxPress(p: geom.Point) bool {
-    if (doc.canvas_eq == null) return false;
+    if (writing.expression() == null) return false;
     var best: ?struct { b: layout.render.ObjectBox, base: u32 } = null;
     for (doc.state.solved, 0..) |placed, k| {
         const pi = doc.state.model.parentAt(k);
@@ -1268,8 +1240,7 @@ fn eqBoxPress(p: geom.Point) bool {
         }
     }
     const hit = best orelse return false;
-    eq_edit.canvas_eq_seq += 1;
-    eq_edit.eqPick(hit.b.start + hit.base, hit.b.end + hit.base);
+    writing.act(.{ .object = .{ .from = hit.b.start + hit.base, .to = hit.b.end + hit.base } });
     return true;
 }
 
@@ -1315,7 +1286,7 @@ pub fn drawCursor(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pl
         // What typing here takes, shown by the caret: wider for bold,
         // slanted (12°, about its middle) for italic.
         const ar = dvui.currentWindow().arena();
-        const here = flow_view.flowPos(c);
+        const here = c.pos();
         const bold = doc.state.model.emphasisOver(ar, c.parent, c.region, here, here, .bold) catch false;
         const italic = doc.state.model.emphasisOver(ar, c.parent, c.region, here, here, .italic) catch false;
         if (italic) {
@@ -1536,7 +1507,7 @@ pub fn guideOutline(area: dvui.Rect.Physical, pts: []const geom.Point, colour: d
 /// shows content layouts as soft bands, without outlines, centre lines
 /// or origin marks.
 pub fn quietText() bool {
-    if (doc.track_cursor == null or doc.canvas_eq != null) return false;
+    if (writing.flow() == null or writing.expression() != null) return false;
     return !canvas_select.primaryMod(dvui.currentWindow().modifiers);
 }
 

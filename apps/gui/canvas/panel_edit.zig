@@ -13,6 +13,7 @@ const sheet_view = @import("../sheet/root.zig");
 const manufacture_view = @import("../manufacture_view.zig");
 const style_props = @import("../style_props.zig");
 const doc = @import("../doc.zig");
+const writing = @import("../writing.zig");
 const geom = layout.geom;
 const Boundary = geom.path.Path;
 const Parent = layout.model.Parent;
@@ -149,7 +150,7 @@ pub fn enterPanelEdit(pi: usize) void {
     doc.shown_space = doc.state.model.spaceOf(pi);
     doc.state.tool = .select;
     doc.selection.clearRetainingCapacity();
-    doc.track_cursor = null;
+    writing.leave();
     doc.state.view.fit = app.panelBox(pi);
     if (flow_view.caret.canvas_id) |id| dvui.focusWidget(id, null, null);
     app.tell("Panel editing: click a grid point to place the stamp there, drag across points to span them. ");

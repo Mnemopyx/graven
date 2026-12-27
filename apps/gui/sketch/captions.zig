@@ -11,6 +11,7 @@ const camera3d = @import("../view3d/camera3d.zig");
 const samples = @import("../samples.zig");
 const style_props = @import("../style_props.zig");
 const doc = @import("../doc.zig");
+const writing = @import("../writing.zig");
 const geom = layout.geom;
 const Boundary = geom.path.Path;
 const Parent = layout.model.Parent;
@@ -98,7 +99,7 @@ pub fn skAddCaption() void {
     }
     sketch_session.leaveSketch();
     doc.state.context = .{ .region = .{ .parent = cap.parent, .region = cap.region } };
-    doc.track_cursor = .{ .parent = cap.parent, .region = cap.region, .index = 0 };
+    writing.put(.{ .parent = cap.parent, .region = cap.region, .index = 0 });
 }
 
 /// The Text tool's click (Mnemopyx, 2026-12-23: Hershey text in sketches):
@@ -120,7 +121,7 @@ pub fn skAddText(p: geom.Point, on: ?sketch_pick.SkPick) void {
     sketch_tools.sk_tool = .none;
     sketch_session.leaveSketch();
     doc.state.context = .{ .region = .{ .parent = t.parent, .region = t.region } };
-    doc.track_cursor = .{ .parent = t.parent, .region = t.region, .index = 0 };
+    writing.put(.{ .parent = t.parent, .region = t.region, .index = 0 });
     app.tell("Type the text; Esc when done. It is a note until it is inked: Ink in its properties, or the stroke tool. ");
 }
 

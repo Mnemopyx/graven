@@ -10,6 +10,7 @@ const Parent = layout.model.Parent;
 const app = @import("../main.zig");
 const style_props = @import("../style_props.zig");
 const doc = @import("../doc.zig");
+const writing = @import("../writing.zig");
 const canvas_arrays = @import("../canvas/arrays.zig");
 
 /// Gives the flow of text layout `ri` of panel `pi` the styles of
@@ -150,7 +151,7 @@ pub fn templateProperties(id: layout.model.ObjectId) !void {
 fn flowStyleTrack() ?struct { Parent, usize } {
     return switch (doc.state.context) {
         .region => |r| .{ r.parent, r.region },
-        else => if (doc.track_cursor) |c| .{ c.parent, c.region } else null,
+        else => if (writing.flow()) |c| .{ c.parent, c.region } else null,
     };
 }
 

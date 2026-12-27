@@ -13,6 +13,7 @@ const camera3d = @import("../view3d/camera3d.zig");
 const samples = @import("../samples.zig");
 const style_props = @import("../style_props.zig");
 const doc = @import("../doc.zig");
+const writing = @import("../writing.zig");
 const geom = layout.geom;
 const Boundary = geom.path.Path;
 const Parent = layout.model.Parent;
@@ -235,7 +236,7 @@ pub fn enterSketchAt(index: usize, space: usize, at: geom.Point) void {
     doc.sk_dim = null;
     doc.sk_an_rev = 0;
     doc.selection.clearRetainingCapacity();
-    doc.track_cursor = null;
+    writing.leave();
     if (flow_view.caret.canvas_id) |id| dvui.focusWidget(id, null, null);
     app.tell("Sketch mode: draw from the palette; Tab locks the pointer; Enter shows the summary. ");
 }

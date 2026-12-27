@@ -70,6 +70,7 @@ const browser_pane = @import("../browser_pane.zig");
 const ribbon_pane = @import("../ribbon_pane.zig");
 const title_bar = @import("../title_bar.zig");
 const doc = @import("../doc.zig");
+const writing = @import("../writing.zig");
 const canvas_dims = @import("dims.zig");
 const canvas_run = @import("run.zig");
 const canvas_grids = @import("grids.zig");
@@ -405,7 +406,7 @@ fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
     };
     // A selected track's arrow keys move it, while the canvas or the
     // palette has the keyboard.
-    if (doc.track_cursor == null and doc.state.context == .row and flow_view.cursorKeysReach()) {
+    if (writing.flow() == null and doc.state.context == .row and flow_view.cursorKeysReach()) {
         if (canvasNudge(e)) |d| {
             // A track's segment moves by its own step (Shift: four,
             // a whole unit of a quarter-step track).
@@ -421,15 +422,15 @@ fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
     }
     // A tile's text edited on the canvas ends when the tile is no
     // longer the one selected.
-    if (doc.canvas_eq) |q| if (q.target == .tile_track) {
+    if (writing.expression()) |q| if (q.target == .tile_track) {
         const still = switch (doc.state.context) {
             .tile => |id| id == q.target.tile_track.tile,
             else => false,
         };
-        if (!still) doc.canvas_eq = null;
+        if (!still) writing.leaveExpression();
     };
     // Ctrl+\ on a selected tile: its text edited on the canvas.
-    if (doc.canvas_eq == null and !app.canvas_prompt and flow_view.cursorKeysReach() and doc.state.context == .tile) {
+    if (writing.expression() == null and !app.canvas_prompt and flow_view.cursorKeysReach() and doc.state.context == .tile) {
         if (if (keymap.match1(e, kmode("canvas"))) |inv| inv.action == kact("canvas.tile.edit-text") else false) {
             e.handle(@src(), box.data());
             eq_edit.enterTileTrack(doc.state.context.tile);
@@ -437,7 +438,7 @@ fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
         }
     }
     // The caret in a table's cell: its keys and typing first.
-    if (doc.table_cell != null and !e.handled and !app.canvas_prompt and flow_view.cursorKeysReach()) {
+    if (writing.cell() != null and !e.handled and !app.canvas_prompt and flow_view.cursorKeysReach()) {
         if (keymap.match(e, &.{kmode("canvas.flow.table")})) |inv| {
             if (flow_view.table.tableAction(inv)) {
                 e.handle(@src(), box.data());
@@ -451,17 +452,17 @@ fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
             };
             if (txt.len > 0 and txt[0] >= ' ') {
                 e.handle(@src(), box.data());
-                flow_view.table.typeText(txt);
+                writing.act(.{ .type = txt });
                 return true;
             }
         }
     }
     // Editing an equation on the canvas: its keys and its typing first.
-    if (doc.canvas_eq != null and !e.handled and !app.canvas_prompt and flow_view.cursorKeysReach()) {
+    if (writing.expression() != null and !e.handled and !app.canvas_prompt and flow_view.cursorKeysReach()) {
         // The head's keys first (when the caret is on a head), then
         // the equation's.
         const head_modes = [_]keymap.ModeId{ kmode("canvas.equation.head"), kmode("canvas.equation") };
-        const in: []const keymap.ModeId = if (doc.canvas_eq.?.head != null) &head_modes else head_modes[1..];
+        const in: []const keymap.ModeId = if (writing.expression().?.head != null) &head_modes else head_modes[1..];
         if (keymap.match(e, in)) |inv| {
             if (eq_edit.eqAction(inv)) {
                 e.handle(@src(), box.data());
@@ -475,7 +476,7 @@ fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
             };
             if (txt.len > 0 and txt[0] >= ' ') {
                 e.handle(@src(), box.data());
-                eq_edit.eqType(txt);
+                writing.act(.{ .type = txt });
                 return true;
             }
         }
@@ -493,14 +494,14 @@ fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
         },
         else => {},
     };
-    if (e.evt == .text and !e.handled and doc.track_cursor != null and !flow_view.cases.case_picker and !app.canvas_prompt and flow_view.cursorKeysReach()) {
+    if (e.evt == .text and !e.handled and writing.flow() != null and !flow_view.cases.case_picker and !app.canvas_prompt and flow_view.cursorKeysReach()) {
         const txt = switch (e.evt.text.action) {
             .value => |v| v.txt,
             else => "",
         };
         if (txt.len > 0 and txt[0] >= ' ') {
             e.handle(@src(), box.data());
-            if (flow_view.caseSort(txt)) |sort| flow_view.insertSort(sort) else flow_view.typeIntoFlow(txt);
+            if (flow_view.caseSort(txt)) |sort| flow_view.insertSort(sort) else writing.act(.{ .type = txt });
             return true;
         }
     }
@@ -565,7 +566,7 @@ fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
             return true;
         }
     }
-    if (doc.selection.items.len > 0 and doc.track_cursor == null and flow_view.cursorKeysReach()) {
+    if (doc.selection.items.len > 0 and writing.flow() == null and flow_view.cursorKeysReach()) {
         if (if (keymap.match1(e, kmode("canvas.selection"))) |inv| canvas_select.selectionAction(inv) else false) {
             e.handle(@src(), box.data());
             return true;
@@ -573,7 +574,7 @@ fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
     }
     // The flow cursor's keys, while the canvas or the palette has the
     // keyboard: never from a text entry.
-    if (doc.track_cursor != null and flow_view.cursorKeysReach()) {
+    if (writing.flow() != null and flow_view.cursorKeysReach()) {
         // Choosing a case: its keys first; any other key ends it.
         const picker = [_]keymap.ModeId{ kmode("canvas.flow.case-picker"), kmode("canvas.flow") };
         const in: []const keymap.ModeId = if (flow_view.cases.case_picker) &picker else picker[1..];
@@ -612,7 +613,7 @@ fn onCanvasKey(e: *dvui.Event, box: *dvui.BoxWidget) void {
     // 2026-11-29, as in the sketch editor): a panel's art to its
     // panel, anything else to nothing chosen.
     const esc = if (keymap.match1(e, kmode("canvas"))) |inv| inv.action == kact("canvas.tool.cancel") else false;
-    if (esc and doc.state.tool == .select and doc.track_cursor == null and !canvas_run.holding() and !std.meta.eql(doc.state.context, app.workspaceContext())) {
+    if (esc and doc.state.tool == .select and writing.flow() == null and !canvas_run.holding() and !std.meta.eql(doc.state.context, app.workspaceContext())) {
         e.handle(@src(), box.data());
         doc.state.context = switch (doc.state.context) {
             .art => |l| .{ .panel = l.panel },
@@ -839,7 +840,7 @@ fn onMotion(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, me: 
         // button) pans too.
         const from = doc.state.press_at;
         const empty = from != null and canvas_pick.grabbedPanel() == null and canvas_pick.dragTakes(from.?) == null and gen_objects.generatedAt(from.?) == null and placed_models.modelAt(from.?) == null;
-        const plane = empty and !(canvas_select.primaryMod(me.mod) and doc.track_cursor == null);
+        const plane = empty and !(canvas_select.primaryMod(me.mod) and writing.flow() == null);
         if (from == null or canvas_navigate.space_pan or doc.state.tool != .select or plane) {
             doc.state.view.fit = null;
             // Shift: along the axis the drag first went.
@@ -872,7 +873,7 @@ fn onMotion(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, me: 
                 doc.selection.append(doc.state.gpa, id) catch {};
             }
             _ = canvas_select.selectionPress(from.?, canvas_tracks.press_px);
-        } else if (doc.track_cursor == null) canvas_run.holdBox(from.?, canvas_tracks.press_px);
+        } else if (writing.flow() == null) canvas_run.holdBox(from.?, canvas_tracks.press_px);
         canvas_run.point(at, me.p);
     }
 }

@@ -211,7 +211,7 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("lib/tools/root.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{ .{ .name = "graven_layout", .module = layout }, .{ .name = "graven_jobs", .module = jobs }, .{ .name = "graven_ui", .module = ui_mod } },
+        .imports = &.{ .{ .name = "graven_layout", .module = layout }, .{ .name = "graven_glyphic", .module = glyphic }, .{ .name = "graven_jobs", .module = jobs }, .{ .name = "graven_ui", .module = ui_mod } },
     });
 
     // The file formats Graven reads or writes itself (lib/format, one

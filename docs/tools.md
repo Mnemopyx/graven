@@ -109,10 +109,14 @@ Every tool of the canvas (`lib/tools/canvas`), since 2026-12-23: shapes, arrays,
 | Text | Accepted by |
 |---|---|
 | Properties, Settings, a dimension's value, a sketch's parameters | Enter, or leaving the field |
-| A sheet's cell (its editor in `sheet/edit.zig`, not the kit's: it points at cells and completes names) | Enter, another cell, or leaving the sheet for another view or sheet |
+| A sheet's cell (the tool `enter`, below) | Enter, another cell, or leaving the sheet for another view or sheet |
 | Values typed for a chosen element of a sketch (`sketch/place.zig`) | Enter, or a press in the sketch |
 | Values typed while a tool draws | they are part of the tool's own answer |
-| A flow, the expression line | document text: each edit is made as it is typed |
+| A flow, a table's cell, an equation, the expression line | document text (the tool `write`, below): each edit is made as it is typed |
 | Prompts | the prompt's button; searches and filters change nothing |
+
+**A sheet's cell typed in** (`lib/tools/sheet/enter.zig`, 2026-12-27): the text is a trial until Enter, another cell or leaving the sheet; what it would be (`Draft`) is worked out as it is typed, cells pointed at and names completed in it. `apps/gui/sheet/entry.zig` owns the one entry there is, whether typed in the cell or in the formula bar.
+
+**Text written in the document** (`lib/tools/writing`, 2026-12-27; Mnemopyx: "Being within a live cursor/caret context would seem quite similar to being within a tool that remains selected after each action."). One tool, `write`: its first answer is where the caret is put, each answer after it one thing done there (`Act`: typed, moved, erased, pasted, made bold, a row added). What is done is the document's at once, as actions of the history, and the tool goes on from the caret as that left it. The caret is in a track's flow (`flow.zig`), a table's cell (`cell.zig`) or an expression edited as its source (`expression.zig`), and is the tool's standing answer: `apps/gui/writing.zig` holds it, privately, so nothing else can set it. Others read it (`writing.flow`, `cell`, `expression`, `selection`), put it (`put`, `enterCell`, `enterExpression`), take it away (`leave`) or do something at it (`act`). One act is one undo step; typing since the caret last moved is one together. A new thing to do in text is an `Act`, and what it does in each kind of text.
 
 Not on it: panning, zooming and a sheet's scroll bars, which are of the view; selecting text; the loupe.

@@ -102,6 +102,7 @@ const browser_pane = @import("browser_pane.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 const title_bar = @import("title_bar.zig");
 const doc = @import("doc.zig");
+const writing = @import("writing.zig");
 const settings_work_folder = @import("settings/work_folder.zig");
 const recovery_log = @import("recovery_log.zig");
 const log_file = @import("log_file.zig");
@@ -1080,7 +1081,7 @@ fn newCanvas() void {
     // first click in the new one picks, not "again, further out".
     doc.last_click = null;
     canvas_select.hunt_clear();
-    doc.canvas_eq = null;
+    writing.away();
     // Ids may repeat in another document: no slot is remembered.
     doc.expr_track = .none;
     resetViews();
@@ -1095,7 +1096,7 @@ fn newCanvas() void {
     doc.state.context = .worksheet;
     doc.state.tool = .select;
     doc.state.placed_rev = std.math.maxInt(u64);
-    doc.track_cursor = null;
+    writing.leave();
     doc.state.view = originView();
     canvas_prompt = true;
     doc.shown_space = 0;
@@ -1966,7 +1967,7 @@ pub fn loadText() !geom.Point {
     const r = try text_sample.build(&doc.state.model, pi, try labelStyle(), at);
     try doc.hist.snapshot(&doc.state.model);
     doc.state.context = .{ .region = .{ .parent = pi, .region = r } };
-    doc.track_cursor = .{ .parent = pi, .region = r, .index = 1, .offset = 0 };
+    writing.put(.{ .parent = pi, .region = r, .index = 1 });
     doc.state.view.fit = .{ .x0 = at.x - 5, .y0 = at.y - 25, .x1 = at.x + 65, .y1 = at.y + 5 };
     return at;
 }
@@ -1981,7 +1982,7 @@ fn loadTypography() !void {
     try doc.hist.snapshot(&doc.state.model);
     doc.state.context = .{ .region = .{ .parent = pi, .region = rs[1] } };
     // "office affluent fjord: cafe" then U+0301 (2 bytes).
-    doc.track_cursor = .{ .parent = pi, .region = rs[1], .index = 0, .offset = 29 };
+    writing.put(.{ .parent = pi, .region = rs[1], .index = 0, .offset = 29 });
     doc.state.view.fit = .{ .x0 = at.x - 5, .y0 = at.y - 30, .x1 = at.x + 145, .y1 = at.y + 26 };
 }
 
@@ -2007,6 +2008,7 @@ fn deinit(_: *dvui.Window) void {
     canvas_run.deinit();
     sheet_view.run.deinit();
     sheet_view.entry.end();
+    writing.deinit();
     tabs.deinit();
     accepted.deinit();
     manufacture_view.deinitJobs();
@@ -2056,7 +2058,7 @@ fn deinit(_: *dvui.Window) void {
     doc.file_path = null;
     resetViews();
     doc.selection.clearRetainingCapacity();
-    doc.track_cursor = null;
+    writing.leave();
     doc.panel_edit = null;
     dg_table.deinit(doc.state.gpa);
     dg_table = .{};
@@ -3118,7 +3120,7 @@ fn frame() !dvui.App.Result {
         // when there is one (with GRAVEN_SAMPLE=text: in place of its own).
         if (platform.env("GRAVEN_IMPORT_TEXT")) |path| {
             if (canvas_prompt) createCanvas(.mm);
-            doc.track_cursor = null;
+            writing.leave();
             doc.state.context = .file;
             const before = doc.state.model.flows.items.len;
             importText(path);
@@ -3647,7 +3649,7 @@ pub var import_status_buf: [320]u8 = undefined;
 const ImportTarget = union(enum) { cursor, flow_end: layout.model.ObjectId, new_flow };
 
 fn importTarget() ImportTarget {
-    if (doc.track_cursor != null) return .cursor;
+    if (writing.flow() != null) return .cursor;
     if (doc.state.context == .flow) if (doc.state.model.flowIndex(doc.state.context.flow) != null) return .{ .flow_end = doc.state.context.flow };
     return .new_flow;
 }
@@ -3689,7 +3691,7 @@ const ImportText = struct {
         // (The cursor may have been put away, or the flow removed, while it
         // was read: then it goes where it would if asked for now.)
         const target: ImportTarget = switch (w.target) {
-            .cursor => if (doc.track_cursor != null) .cursor else importTarget(),
+            .cursor => if (writing.flow() != null) .cursor else importTarget(),
             .flow_end => |id| if (doc.state.model.flowIndex(id) != null) w.target else importTarget(),
             .new_flow => .new_flow,
         };
@@ -3707,7 +3709,7 @@ fn importedText(j: *files.Job, target: ImportTarget, rich_doc: richtext.Doc, sha
     var base: layout.model.StyleId = undefined;
     switch (target) {
         .cursor => {
-            const c = doc.track_cursor.?;
+            const c = writing.flow().?;
             const region = doc.state.model.regionsIn(c.parent)[c.region];
             flow = refId(region.flow);
             at = c.index;
@@ -5078,7 +5080,7 @@ pub fn runAction(inv: keymap.Invocation) bool {
         // A button's action given a key: its handler, on the context.
         else => {
             // The flow cursor's actions, from a menu: at the cursor.
-            if (doc.track_cursor != null and flow_view.flowAction(inv)) {
+            if (writing.flow() != null and flow_view.flowAction(inv)) {
                 return true;
             }
             for (button_handlers) |h| if (h.action == inv.action) {
@@ -5125,7 +5127,7 @@ fn redo() void {
 fn afterHistory() void {
     sketch_select.skPruneSelection();
     doc.selection.clearRetainingCapacity();
-    doc.track_cursor = null;
+    writing.leave();
     if (!contextValid(doc.state.context)) {
         if (doc.shown_space >= doc.state.model.spaces.items.len) doc.shown_space = 0;
         doc.state.context = workspaceContext();
@@ -6293,56 +6295,25 @@ fn bottomContent() !void {
 // a code editor, so partial input stays renderable.
 
 /// What the expression line edits.
-pub const ExprTarget = union(enum) {
-    /// A tile's content in one of its prototype's tracks, as text (a
-    /// newline for each hard break).
-    tile_track: struct { tile: TileId, track: layout.model.ObjectId },
-    /// A run of markup (text, an equation) in a track's flow.
-    run: struct { parent: Parent, region: usize, item: usize },
+pub const ExprTarget = writing.Target;
 
-    pub fn content(t: ExprTarget) []const u8 {
-        return switch (t) {
-            .tile_track => |tt| doc.state.model.tileTrackText(dvui.currentWindow().arena(), tt.tile, tt.track) catch "",
-            .run => |r| doc.state.model.flowItems(r.parent, r.region)[r.item].what.run.content,
-        };
-    }
+pub fn exprContent(t: ExprTarget) []const u8 {
+    return t.source(dvui.currentWindow().arena(), &doc.state.model) orelse "";
+}
 
-    pub fn store(t: ExprTarget, text: []const u8) !void {
-        switch (t) {
-            .tile_track => |tt| try setSlotText(mergeKey(.{ "tile track", tt.tile, tt.track }), tt.tile, tt.track, text),
-            .run => |r| try actM(mergeKey(.{ "run", r.parent, r.region, r.item }), .setRunContent, .{ r.parent, r.region, r.item, text }),
-        }
-    }
-
-    /// Whether it is all math (an equation run), rather than a legend.
-    pub fn isMath(t: ExprTarget) bool {
-        return switch (t) {
-            .tile_track => false,
-            .run => |r| doc.state.model.flowItems(r.parent, r.region)[r.item].what.run.equation,
-        };
-    }
-
-    /// Whether its text is plain (a Native or None flow's run, not an
-    /// equation): no braces paired, no commands completed.
-    pub fn isPlain(t: ExprTarget) bool {
-        return switch (t) {
-            .tile_track => false,
-            .run => |r| !t.isMath() and doc.state.model.markupOf(r.parent, r.region).isPlain(),
-        };
-    }
-
-    pub fn key(t: ExprTarget) u64 {
-        var h: std.hash.Wyhash = .init(7);
-        std.hash.autoHash(&h, t);
-        return h.final();
-    }
-};
+/// Whether its text is plain (a Native or None flow's run, not an
+/// equation): no braces paired, no commands completed.
+fn exprPlain(t: ExprTarget) bool {
+    return switch (t) {
+        .tile_track => false,
+        .run => |r| !t.isMath(&doc.state.model) and doc.state.model.markupOf(r.parent, r.region).isPlain(),
+    };
+}
 
 pub fn exprTarget() ?ExprTarget {
     // In a sheet view: the selected cell, through its key's slot.
     if (activeKind() == .sheet) return sheet_view.sheetCellTarget();
-    if (doc.canvas_eq) |q| if (eq_edit.eqContent(q) != null) return q.target;
-    if (eq_edit.equationEdited()) |e| return .{ .run = .{ .parent = e.parent, .region = e.region, .item = e.item } };
+    if (writing.expression()) |q| if (eq_edit.eqContent(q) != null) return q.target;
     return switch (doc.state.context) {
         .tile => |id| if (exprTrackOf(id)) |tr| .{ .tile_track = .{ .tile = id, .track = tr } } else null,
         .region => if (flow_view.runAtCursor()) |r| .{ .run = .{ .parent = r.parent, .region = r.region, .item = r.item } } else null,
@@ -6413,7 +6384,7 @@ fn expressionLine() !void {
         return;
     };
     const key = target.key();
-    const content = target.content();
+    const content = exprContent(target);
     if (key != expr_prev_key) {
         expr_prev.clearRetainingCapacity();
         try expr_prev.appendSlice(doc.state.gpa, content);
@@ -6436,7 +6407,7 @@ fn expressionLine() !void {
     };
 
     // In a run of a track's flow, Enter or Esc ends the run, and Ctrl+\
-    // ends equation mode: the keyboard goes back to the canvas and its
+    // does too: the keyboard goes back to the canvas and its
     // flow cursor (after the equation), where Enter is a hard break.
     var back_to_flow = false;
     if (was_focused and target == .run) for (dvui.events()) |*e| {
@@ -6446,7 +6417,6 @@ fn expressionLine() !void {
         back_to_flow = true;
     };
     if (back_to_flow) {
-        eq_edit.leaveEquation(true);
         if (flow_view.caret.canvas_id) |id| dvui.focusWidget(id, null, null);
         redraw.ask();
         return;
@@ -6469,37 +6439,12 @@ fn expressionLine() !void {
         .font = .theme(.mono),
         .id_extra = @truncate(key),
     });
-    // A run just put in a track takes the keyboard at once.
-    if (eq_edit.focus_expression) {
-        eq_edit.focus_expression = false;
-        // Its window first: the palette over the canvas may hold the
-        // keyboard.
-        dvui.focusSubwindow(null, null);
-        dvui.focusWidget(te.data().id, null, null);
-        // The new run takes the place in the flow of the item the cursor
-        // was before, so the line may still hold that item's text: it
-        // starts from the new run's own.
-        if (!std.mem.eql(u8, te.textGet(), content)) te.textSet(content, false);
-        expr_prev.clearRetainingCapacity();
-        try expr_prev.appendSlice(doc.state.gpa, content);
-        if (eq_edit.focus_expression_at) |at| setCursor(te, @min(at, te.textGet().len));
-        eq_edit.focus_expression_at = null;
-    }
     const focused = te.data().id == dvui.focusedWidgetId();
-    // Equation mode ends when the keyboard goes elsewhere (a click on the
-    // canvas, another field).
-    if (doc.equation_edit) |*eq| {
-        if (focused) eq.shown = true else if (eq.shown) {
-            te.deinit();
-            eq_edit.leaveEquation(false);
-            return;
-        }
-    }
-    if (next_slot) |back| nextSlot(te, target.isMath(), back);
+    if (next_slot) |back| nextSlot(te, target.isMath(&doc.state.model), back);
     // Kept in step with edits made elsewhere (the Text property).
     if (!focused and !std.mem.eql(u8, te.textGet(), content)) te.textSet(content, false);
     expr_entry_id = te.data().id;
-    const plain_text = target.isPlain();
+    const plain_text = exprPlain(target);
     if (!plain_text and te.text_changed and !std.mem.eql(u8, te.textGet(), expr_prev.items)) pairBraces(te, expr_prev.items);
     if (comp_accept) |i| {
         if (i < comp.items.len) acceptCompletion(te, comp.items[i]);
@@ -6526,7 +6471,7 @@ fn expressionLine() !void {
     if (caret) |c| expr_inspect = .{ .key = c.target.key(), .offset = c.offset };
     const text = te.textGet();
     const changed = !std.mem.eql(u8, text, content);
-    if (changed) try target.store(text);
+    if (changed) writing.setSource(target, text, te.textLayout.selection.cursor);
     expr_prev.clearRetainingCapacity();
     try expr_prev.appendSlice(doc.state.gpa, text);
     te.deinit();
@@ -6780,10 +6725,10 @@ fn frameEdit() void {
             len.* += 1;
         }
     }.f;
-    const tile_id: ?layout.model.TileId = if (doc.canvas_eq) |q| switch (q.target) {
+    const tile_id: ?layout.model.TileId = if (writing.expression()) |q| switch (q.target) {
         .tile_track => |tt| tt.tile,
         else => null,
-    } else if (doc.track_cursor == null and doc.state.context == .tile) doc.state.context.tile else null;
+    } else if (writing.flow() == null and doc.state.context == .tile) doc.state.context.tile else null;
     if (tile_id) |id| {
         for (doc.state.solved, 0..) |*pl, k| for (pl.tiles) |t| if (t.id == id) {
             const pi = doc.state.model.parentAt(k);
@@ -6795,7 +6740,7 @@ fn frameEdit() void {
                 cap = @max(cap orelse 0, mainCap(l.render));
             };
         };
-    } else if (doc.track_cursor) |c| {
+    } else if (writing.flow()) |c| {
         const stops = flow_view.flowStops(c.parent, c.region);
         const at: ?struct { parent: Parent, segment: usize, along: f64 } = if (flow_view.stopAt(stops, c.index, c.offset)) |k|
             .{ .parent = stops[k].parent, .segment = stops[k].segment, .along = stops[k].along }
@@ -7068,7 +7013,7 @@ fn usesOf(a: std.mem.Allocator, ctx: Context) []Use {
 const StepSig = struct { ctx: u64, cursor: ?flow_view.TrackCursor, steps: usize };
 
 fn stepSignature() StepSig {
-    return .{ .ctx = doc.state.context.key(), .cursor = doc.track_cursor, .steps = doc.hist.stepCount() };
+    return .{ .ctx = doc.state.context.key(), .cursor = writing.flow(), .steps = doc.hist.stepCount() };
 }
 
 /// Set by undo and redo: this frame's moves are not steps.
@@ -7097,7 +7042,7 @@ fn revealStep(from: StepSig) void {
     const moved_cursor = if (now.cursor) |c| if (from.cursor) |f| !std.meta.eql(c, f) else true else false;
     if (now.ctx == from.ctx and !moved_cursor) return;
     if (vl.views[vl.active].kind != .canvas) return;
-    if (doc.track_cursor) |c| {
+    if (writing.flow()) |c| {
         doc.reveal_pending = cursorBox(c) orelse return;
         redraw.ask();
     } else if (now.steps == from.steps) {
@@ -7646,7 +7591,7 @@ pub fn activateView(to: u8) void {
         followContext();
         if (doc.shown_space != want) {
             doc.shown_space = want;
-            doc.track_cursor = null;
+            writing.leave();
             doc.state.context = workspaceContext();
         }
     }
@@ -9194,21 +9139,20 @@ fn updateModeStack() void {
         push(&st, &n, kmode("canvas"));
         push(&st, &n, kmode("view"));
         if ((canvas_select.engage_n > 0 or doc.engage_lock != null) and canvas_select.engaging()) push(&st, &n, kmode("canvas.engage"));
-        if (doc.selection.items.len > 0 and doc.track_cursor == null) push(&st, &n, kmode("canvas.selection"));
+        if (doc.selection.items.len > 0 and writing.flow() == null) push(&st, &n, kmode("canvas.selection"));
         if (constrain_menu != null) push(&st, &n, kmode("canvas.constrain-menu"));
         if (canvas_dims.pickedDimension() != null) push(&st, &n, kmode("canvas.dimension"));
         if (canvas_pointer.constrain_objects_menu) push(&st, &n, kmode("canvas.constrain-objects"));
-        if (doc.track_cursor != null) push(&st, &n, kmode("canvas.flow"));
-        if (doc.track_cursor != null and flow_view.cases.case_picker) push(&st, &n, kmode("canvas.flow.case-picker"));
-        if (doc.table_cell != null) push(&st, &n, kmode("canvas.flow.table"));
-        if (doc.canvas_eq) |q| {
+        if (writing.flow() != null) push(&st, &n, kmode("canvas.flow"));
+        if (writing.flow() != null and flow_view.cases.case_picker) push(&st, &n, kmode("canvas.flow.case-picker"));
+        if (writing.cell() != null) push(&st, &n, kmode("canvas.flow.table"));
+        if (writing.expression()) |q| {
             push(&st, &n, kmode("canvas.equation"));
             if (q.head != null) push(&st, &n, kmode("canvas.equation.head"));
         }
         if (expr_entry_id != null and expr_entry_id.? == dvui.focusedWidgetId()) {
             push(&st, &n, kmode("expression-line"));
             if (comp.items.len > 0) push(&st, &n, kmode("expression-line.completion"));
-            if (doc.equation_edit != null) push(&st, &n, kmode("expression-line.run"));
         }
     }
     if (filePromptOpen() or layout_prompt or new_flow_prompt or doc.constrain_prompt != null or display_window) {
@@ -9900,7 +9844,7 @@ fn regionMakeTracks() void {
     const origins = a.alloc(geom.Point, placed_rows.len) catch return;
     for (placed_rows, origins) |t, *o| o.* = .{ .x = t.unmapped().x0, .y = t.unmapped().y1 };
     if (act(.splitIntoTracks, .{ r.parent, r.region, origins })) |n| {
-        doc.track_cursor = null;
+        writing.leave();
         tellFmt("{d} tracks, its flow running through them. ", .{n});
     } else |_| tell("The tracks were not made. ");
 }
@@ -10892,7 +10836,7 @@ const handlers_shell = [_]ButtonHandler{
     }.f),
     handler("tool.select-boundaries", struct {
         fn f(_: i32) void {
-            if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
+            eq_edit.leaveCanvasEquation();
             canvas_snap.boundary_mode = !canvas_snap.boundary_mode;
             tell(if (canvas_snap.boundary_mode) "Select boundaries on: the nearest boundary is highlighted; a click selects its container (B turns it off). " else "Select boundaries off. ");
         }
@@ -12586,7 +12530,7 @@ fn properties() !void {
     };
     // An expression edited on the canvas, a tile's slot or a run of a
     // flow: its section first, the same either way; what holds it after.
-    const expr_first = doc.canvas_eq != null and exprTarget() != null;
+    const expr_first = writing.expression() != null and exprTarget() != null;
     if (expr_first) try style_props.expressionProperties();
     // Its id is the context's kind, whatever the heading reads (a region
     // reads Track when it is one).
@@ -16003,8 +15947,7 @@ pub fn guideAcceptGhost(c: flow_view.TrackCursor) bool {
     const r = doc.state.model.regionsIn(c.parent)[c.region];
     const style = if (r.style.obj() != null) layout.model.refId(r.style) else (labelStyle() catch return false);
     _ = act(.insertRun, .{ c.parent, c.region, @as(usize, 0), layout.model.Run{ .style = doc.state.model.refFor(layout.model.TextStyle, style), .content = text } }) catch return false;
-    doc.track_cursor.?.index = 0;
-    doc.track_cursor.?.offset = @intCast(text.len);
+    writing.follow(.{ .index = 0, .offset = @intCast(text.len) });
     return true;
 }
 

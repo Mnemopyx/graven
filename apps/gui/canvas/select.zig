@@ -6,6 +6,7 @@ const words = @import("../words.zig");
 const kact = keymap.act;
 const sheet_view = @import("../sheet/root.zig");
 const doc = @import("../doc.zig");
+const writing = @import("../writing.zig");
 const geom = layout.geom;
 const Parent = layout.model.Parent;
 const constrain = layout.constrain;
@@ -684,7 +685,7 @@ pub fn engagingPoint() bool {
 }
 
 pub fn engaging() bool {
-    return doc.state.tool == .select and doc.sketch_edit == null and doc.panel_edit == null and doc.canvas_eq == null and !app.canvas_prompt;
+    return doc.state.tool == .select and doc.sketch_edit == null and doc.panel_edit == null and writing.expression() == null and !app.canvas_prompt;
 }
 
 /// Finds the engagement points near device point `px` (canvas mm `at`),

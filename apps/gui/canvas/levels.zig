@@ -69,6 +69,7 @@ const browser_pane = @import("../browser_pane.zig");
 const ribbon_pane = @import("../ribbon_pane.zig");
 const title_bar = @import("../title_bar.zig");
 const doc = @import("../doc.zig");
+const writing = @import("../writing.zig");
 const canvas_dims = @import("dims.zig");
 const canvas_grids = @import("grids.zig");
 const canvas_pointer = @import("pointer.zig");
@@ -163,7 +164,7 @@ pub fn parentObject(id: layout.model.ObjectId) ?layout.model.ObjectId {
 pub const LevelBack = union(enum) {
     context: app.Context,
     cursor: flow_view.TrackCursor,
-    eq: eq_edit.CanvasEq,
+    eq: writing.Expression,
 };
 
 fn levelPush(b: LevelBack) void {
@@ -260,8 +261,8 @@ pub fn levelSet(c: app.Context) void {
 
 /// The status after a level change: where one is now.
 pub fn levelStatus() []const u8 {
-    if (doc.canvas_eq) |q| return if (q.head != null) "An object chosen: arrows nudge it, Tab the next; ⌃< out, ⌃> in. " else "Its text: type into it; ⌃< out to its container, ⌃> in to an object. ";
-    if (doc.track_cursor != null) return "The track's content: the flow cursor; ⌃< out to the track, ⌃> in to the item after the cursor. ";
+    if (writing.expression()) |q| return if (q.head != null) "An object chosen: arrows nudge it, Tab the next; ⌃< out, ⌃> in. " else "Its text: type into it; ⌃< out to its container, ⌃> in to an object. ";
+    if (writing.flow() != null) return "The track's content: the flow cursor; ⌃< out to the track, ⌃> in to the item after the cursor. ";
     return std.fmt.bufPrint(&canvas_select.status_hunt_buf, "{s}: its size and place in the properties; ⌃< out, ⌃> in. ", .{doc.state.context.kindName()}) catch "";
 }
 
@@ -271,7 +272,7 @@ pub fn levelUp() bool {
         canvas_panel_edit.leavePanelEdit();
         return true;
     }
-    if (doc.canvas_eq) |q| {
+    if (writing.expression()) |q| {
         if (q.head != null) {
             // An object chosen: what holds it, else back to typing.
             if (!eq_edit.eqOut()) eq_edit.eqRelease();
@@ -283,11 +284,10 @@ pub fn levelUp() bool {
         if (q.target == .tile_track) levelSet(.{ .tile = q.target.tile_track.tile });
         return true;
     }
-    if (doc.track_cursor) |c| {
+    if (writing.flow()) |c| {
         // In a track's content: the track itself.
         levelPush(.{ .cursor = c });
-        doc.track_cursor = null;
-        doc.flow_anchor = null;
+        writing.leave();
         const ctx: app.Context = switch (doc.state.context) {
             .region, .row => doc.state.context,
             else => .{ .region = .{ .parent = c.parent, .region = c.region } },
@@ -316,17 +316,16 @@ pub fn levelDown() bool {
 }
 
 fn levelDownInner() bool {
-    if (doc.canvas_eq) |q| {
+    if (writing.expression()) |q| {
         // Typing: the object at the caret chosen; chosen: its first part.
         if (q.head == null) return eq_edit.eqChooseAtCaret();
         return eq_edit.eqIn();
     }
-    if (doc.track_cursor) |c| {
+    if (writing.flow()) |c| {
         // In a track's content: the item after the cursor, a tile chosen
         // or a run's text edited; back where Ctrl+< left, if it left one.
         if (doc.level_back) |b| if (b == .eq) if (b.eq.target == .run) if (b.eq.target.run.parent.eql(c.parent) and b.eq.target.run.region == c.region and eq_edit.eqContent(b.eq) != null) {
-            doc.canvas_eq = b.eq;
-            eq_edit.canvas_eq_seq += 1;
+            writing.enterExpression(b.eq);
             doc.level_back = null;
             return true;
         };
@@ -334,15 +333,12 @@ fn levelDownInner() bool {
         if (c.index >= items.len) return false;
         switch (items[c.index].what) {
             .run => |r| {
-                doc.flow_anchor = null;
-                doc.canvas_eq = .{ .target = .{ .run = .{ .parent = c.parent, .region = c.region, .item = c.index } }, .math = r.equation, .offset = 0 };
-                eq_edit.canvas_eq_seq += 1;
-                eq_edit.eqMove(@min(c.offset, @as(u32, @intCast(r.content.len))), null);
+                writing.enterExpression(.{ .target = .{ .run = .{ .parent = c.parent, .region = c.region, .item = c.index } }, .math = r.equation, .offset = @min(c.offset, @as(u32, @intCast(r.content.len))) });
                 return true;
             },
             else => {
                 const t = items[c.index].tileOf() orelse return false;
-                doc.track_cursor = null;
+                writing.leave();
                 levelSet(.{ .tile = t });
                 return true;
             },
@@ -358,7 +354,7 @@ fn levelDownInner() bool {
         .cursor => |c| switch (doc.state.context) {
             .region, .row => {
                 doc.level_back = null;
-                doc.track_cursor = c;
+                writing.put(c);
                 redraw.ask();
                 return true;
             },
@@ -366,8 +362,7 @@ fn levelDownInner() bool {
         },
         .eq => |q| if (q.target == .tile_track and doc.state.context == .tile and doc.state.context.tile == q.target.tile_track.tile and eq_edit.eqContent(q) != null) {
             doc.level_back = null;
-            doc.canvas_eq = q;
-            eq_edit.canvas_eq_seq += 1;
+            writing.enterExpression(q);
             return true;
         },
     };
@@ -375,7 +370,7 @@ fn levelDownInner() bool {
         // A tile: its slot's text edited.
         .tile => |id| {
             eq_edit.enterTileTrack(id);
-            return doc.canvas_eq != null;
+            return writing.expression() != null;
         },
         // A track: its content, the flow cursor at its start.
         .region, .row => {
@@ -386,7 +381,7 @@ fn levelDownInner() bool {
             };
             const head = doc.state.model.threadHead(pr.parent, pr.region);
             doc.state.context = .{ .region = .{ .parent = pr.parent, .region = pr.region } };
-            doc.track_cursor = .{ .parent = head.parent, .region = head.region, .index = 0 };
+            writing.put(.{ .parent = head.parent, .region = head.region, .index = 0 });
             redraw.ask();
             return true;
         },

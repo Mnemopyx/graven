@@ -15,6 +15,7 @@ const layout = @import("graven_layout");
 const tools = @import("graven_tools");
 const app = @import("../main.zig");
 const doc = @import("../doc.zig");
+const writing = @import("../writing.zig");
 const following = @import("../following.zig");
 const off_thread = @import("../off_thread.zig");
 const gen_objects = @import("../gen_objects.zig");
@@ -665,7 +666,7 @@ fn chooseAfter(c: kit.Choice) void {
             // Empty tracks, the user fills them: the cursor waits at the
             // start.
             doc.state.context = .{ .region = .{ .parent = t.parent, .region = t.region } };
-            doc.track_cursor = .{ .parent = t.parent, .region = t.region, .index = 0 };
+            writing.put(.{ .parent = t.parent, .region = t.region, .index = 0 });
         },
         .ref_plane => |id| doc.state.context = .{ .ref_plane = id },
         .generated => |id| doc.state.context = .{ .generated = id },

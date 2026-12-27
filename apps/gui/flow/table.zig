@@ -1,6 +1,6 @@
 //! Tables in flows (Mnemopyx, 2026-12-17: a flow holds in-line tables, as
 //! Markdown does): putting one in at the flow cursor, editing its cells
-//! (the caret in a cell: `doc.table_cell`), its rows and columns, and the
+//! (the caret in a cell: `writing.cell`), its rows and columns, and the
 //! galley's grid for it.
 const std = @import("std");
 const dvui = @import("dvui");
@@ -8,223 +8,42 @@ const layout = @import("graven_layout");
 const keymap = @import("../keymap.zig");
 const kact = keymap.act;
 const app = @import("../main.zig");
-const doc = @import("../doc.zig");
-const edit = @import("edit.zig");
+const writing = @import("../writing.zig");
 const Parent = layout.model.Parent;
 const FlowTable = layout.model.FlowTable;
-
-/// The caret in a table's cell: the table (item `index` of a track's
-/// flow), the cell (row by row) and the byte in its markup.
-pub const CellEdit = struct { parent: Parent, region: usize, index: usize, cell: u32, offset: u32 = 0 };
-
-/// The table the caret is in, as it stands.
-pub fn tableOf(ce: CellEdit) ?FlowTable {
-    const items = doc.state.model.flowItems(ce.parent, ce.region);
-    if (ce.index >= items.len or items[ce.index].what != .table) return null;
-    return items[ce.index].what.table;
-}
 
 fn cellText(t: FlowTable, cell: usize) []const u8 {
     return if (cell < t.cells.len) t.cells[cell] else "";
 }
 
-/// Typing in one cell merges into one undo step.
-var typing_seq: u64 = 0;
-fn typingKey(ce: CellEdit) u64 {
-    return app.mergeKey(.{ "table cell", ce.parent, ce.region, ce.index, ce.cell, typing_seq });
-}
-
-/// A table put in at the flow cursor (three columns, a header and two
-/// rows, empty), the caret in its first cell.
+/// A table put in at the caret (three columns, a header and two rows,
+/// empty), the caret in its first cell.
 pub fn insertTable() void {
-    const c = doc.track_cursor orelse return;
-    _ = edit.deleteFlowSelection();
-    const cur = doc.track_cursor orelse c;
     const empty: [9][]const u8 = @splat("");
-    const t: FlowTable = .{ .cols = 3, .cells = &empty, .header = true };
-    const pos = app.act(.insertTable, .{ cur.parent, cur.region, edit.flowPos(cur), t }) catch return;
-    doc.track_cursor = .{ .parent = cur.parent, .region = cur.region, .index = pos.index };
-    doc.flow_anchor = null;
-    enter(.{ .parent = cur.parent, .region = cur.region, .index = pos.index - 2, .cell = 0 });
-}
-
-/// The caret into cell `ce` (at its end unless an offset is given).
-pub fn enter(ce: CellEdit) void {
-    var e = ce;
-    if (tableOf(ce)) |t| e.offset = @min(ce.offset, @as(u32, @intCast(cellText(t, ce.cell).len)));
-    doc.table_cell = e;
-    typing_seq +%= 1;
-    doc.flow_anchor = null;
-    // The flow cursor just after the table (where Escape leaves it).
-    doc.track_cursor = .{ .parent = ce.parent, .region = ce.region, .index = ce.index + 1 };
-    doc.state.context = .{ .region = .{ .parent = ce.parent, .region = ce.region } };
-}
-
-/// The caret out of the table, the flow cursor after it.
-pub fn leave() void {
-    const ce = doc.table_cell orelse return;
-    doc.table_cell = null;
-    // A last row left empty (Tab past the end, then nothing typed) goes
-    // when the table is left, as long as a body row stays.
-    if (tableOf(ce)) |t| {
-        const cols: usize = t.cols;
-        const rows = t.rows();
-        const min_rows: usize = if (t.header) 2 else 1;
-        if (rows > min_rows) {
-            var empty = true;
-            for (t.cells[(rows - 1) * cols ..]) |c| {
-                if (c.len != 0) empty = false;
-            }
-            if (empty) {
-                const a = dvui.currentWindow().arena();
-                if (reshaped(a, t, false, false, rows - 1)) |nt| {
-                    if (nt.cells.ptr != t.cells.ptr)
-                        app.act(.setTable, .{ ce.parent, ce.region, ce.index, nt }) catch {};
-                } else |_| {}
-            }
-        }
-    }
-    const items = doc.state.model.flowItems(ce.parent, ce.region);
-    const after = @min(ce.index + 2, items.len);
-    doc.track_cursor = .{ .parent = ce.parent, .region = ce.region, .index = after };
-}
-
-/// Text typed into the cell at the caret.
-pub fn typeText(txt: []const u8) void {
-    const ce = doc.table_cell orelse return;
-    const t = tableOf(ce) orelse return leave();
-    const old = cellText(t, ce.cell);
-    const o = @min(ce.offset, old.len);
-    const a = dvui.currentWindow().arena();
-    const new = std.mem.concat(a, u8, &.{ old[0..o], txt, old[o..] }) catch return;
-    app.actM(typingKey(ce), .setTableCell, .{ ce.parent, ce.region, ce.index, ce.cell, new }) catch return;
-    doc.table_cell.?.offset = @intCast(o + txt.len);
-}
-
-fn utf8Back(s: []const u8, o: usize) usize {
-    var k = o;
-    if (k == 0) return 0;
-    k -= 1;
-    while (k > 0 and (s[k] & 0xC0) == 0x80) k -= 1;
-    return k;
-}
-
-fn utf8Fwd(s: []const u8, o: usize) usize {
-    if (o >= s.len) return s.len;
-    var k = o + 1;
-    while (k < s.len and (s[k] & 0xC0) == 0x80) k += 1;
-    return k;
-}
-
-/// The caret to cell `cell` (past the last: a row added).
-fn toCell(ce: CellEdit, t: FlowTable, cell: usize) void {
-    if (cell >= t.rows() * t.cols) {
-        app.act(.setTableCell, .{ ce.parent, ce.region, ce.index, cell, "" }) catch return;
-    }
-    const nt = tableOf(ce) orelse return;
-    var e = ce;
-    e.cell = @intCast(cell);
-    e.offset = @intCast(cellText(nt, cell).len);
-    enter(e);
-}
-
-/// Table `t` with a row (`row` index) or column added or removed.
-fn reshaped(a: std.mem.Allocator, t: FlowTable, add: bool, column: bool, at: usize) !FlowTable {
-    const rows = t.rows();
-    const cols: usize = t.cols;
-    const new_rows = if (column) rows else if (add) rows + 1 else rows -| 1;
-    const new_cols = if (!column) cols else if (add) cols + 1 else cols -| 1;
-    if (new_rows == 0 or new_cols == 0) return t;
-    const cells = try a.alloc([]const u8, new_rows * new_cols);
-    for (0..new_rows) |r| for (0..new_cols) |c| {
-        const src_r = if (column) r else if (add) (if (r < at) r else if (r == at) null else r - 1) else (if (r < at) r else r + 1);
-        const src_c = if (!column) c else if (add) (if (c < at) c else if (c == at) null else c - 1) else (if (c < at) c else c + 1);
-        cells[r * new_cols + c] = if (src_r != null and src_c != null) t.cell(src_r.?, src_c.?) else "";
-    };
-    var out = t;
-    out.cells = cells;
-    out.cols = @intCast(new_cols);
-    if (column) {
-        const al = try a.alloc(layout.model.Align, new_cols);
-        for (al, 0..) |*x, c| {
-            const src = if (add) (if (c < at) c else if (c == at) null else c - 1) else (if (c < at) c else c + 1);
-            x.* = if (src) |s| (if (s < t.alignments.len) t.alignments[s] else .start) else .start;
-        }
-        out.alignments = al;
-        out.columns = &.{};
-    }
-    return out;
-}
-
-/// Adds or removes a row or column at the caret's cell.
-pub fn reshape(add: bool, column: bool) void {
-    const ce = doc.table_cell orelse return;
-    const t = tableOf(ce) orelse return;
-    const cols: usize = t.cols;
-    const row = ce.cell / cols;
-    const col = ce.cell % cols;
-    const at = if (column) (if (add) col + 1 else col) else (if (add) row + 1 else row);
-    const a = dvui.currentWindow().arena();
-    const nt = reshaped(a, t, add, column, at) catch return;
-    if (nt.cells.ptr == t.cells.ptr) return;
-    app.act(.setTable, .{ ce.parent, ce.region, ce.index, nt }) catch return;
-    const ncols: usize = nt.cols;
-    const nrow = if (!column and add) row + 1 else @min(row, nt.rows() - 1);
-    const ncol = if (column and add) col + 1 else @min(col, ncols - 1);
-    var e = ce;
-    e.cell = @intCast(nrow * ncols + ncol);
-    e.offset = 0;
-    enter(e);
+    writing.act(.{ .table = .{ .cols = 3, .cells = &empty, .header = true } });
 }
 
 /// An action of mode `canvas.flow.table`; whether it was one.
 pub fn tableAction(inv: keymap.Invocation) bool {
-    const ce = doc.table_cell orelse return false;
-    const t = tableOf(ce) orelse {
-        doc.table_cell = null;
-        return false;
-    };
-    const text = cellText(t, ce.cell);
-    const cols: usize = t.cols;
-    const total = t.rows() * cols;
-    switch (inv.action) {
-        kact("text.table.leave") => leave(),
-        kact("text.table.add-row") => reshape(true, false),
-        kact("text.table.add-column") => reshape(true, true),
-        kact("text.table.remove-row") => reshape(false, false),
-        kact("text.table.remove-column") => reshape(false, true),
-        kact("text.table.next-cell") => {
-            if (inv.arg == 1) {
-                if (ce.cell > 0) toCell(ce, t, ce.cell - 1);
-            } else toCell(ce, t, ce.cell + 1);
-        },
-        kact("text.table.next-row") => toCell(ce, t, ce.cell + cols),
-        kact("text.table.row-up") => if (ce.cell >= cols) toCell(ce, t, ce.cell - cols),
-        kact("text.table.row-down") => if (ce.cell + cols < total) toCell(ce, t, ce.cell + cols) else leave(),
-        kact("text.table.caret-left") => {
-            if (ce.offset > 0) doc.table_cell.?.offset = @intCast(utf8Back(text, ce.offset)) else if (ce.cell > 0) toCell(ce, t, ce.cell - 1);
-        },
-        kact("text.table.caret-right") => {
-            if (ce.offset < text.len) doc.table_cell.?.offset = @intCast(utf8Fwd(text, ce.offset)) else if (ce.cell + 1 < total) {
-                toCell(ce, t, ce.cell + 1);
-                doc.table_cell.?.offset = 0;
-            }
-        },
-        kact("text.table.caret-start") => doc.table_cell.?.offset = 0,
-        kact("text.table.caret-end") => doc.table_cell.?.offset = @intCast(text.len),
-        kact("text.table.delete-back"), kact("text.table.delete-forward") => {
-            const back = inv.action == kact("text.table.delete-back");
-            const o = @min(ce.offset, text.len);
-            const lo = if (back) utf8Back(text, o) else o;
-            const hi = if (back) o else utf8Fwd(text, o);
-            if (hi == lo) return true;
-            const a = dvui.currentWindow().arena();
-            const new = std.mem.concat(a, u8, &.{ text[0..lo], text[hi..] }) catch return true;
-            app.actM(typingKey(ce), .setTableCell, .{ ce.parent, ce.region, ce.index, ce.cell, new }) catch return true;
-            doc.table_cell.?.offset = @intCast(lo);
-        },
+    if (writing.cell() == null) return false;
+    writing.act(switch (inv.action) {
+        kact("text.table.leave") => .leave_table,
+        kact("text.table.add-row") => .{ .reshape = .{ .add = true, .column = false } },
+        kact("text.table.add-column") => .{ .reshape = .{ .add = true, .column = true } },
+        kact("text.table.remove-row") => .{ .reshape = .{ .add = false, .column = false } },
+        kact("text.table.remove-column") => .{ .reshape = .{ .add = false, .column = true } },
+        kact("text.table.next-cell") => .{ .cell = if (inv.arg == 1) .prev else .next },
+        kact("text.table.next-row") => .{ .cell = .next_row },
+        kact("text.table.row-up") => .{ .cell = .above },
+        kact("text.table.row-down") => .{ .cell = .below },
+        kact("text.table.caret-left") => .{ .go = .{ .by = .char_prev } },
+        kact("text.table.caret-right") => .{ .go = .{ .by = .char_next } },
+        kact("text.table.caret-start") => .{ .go = .{ .by = .line_start } },
+        kact("text.table.caret-end") => .{ .go = .{ .by = .line_end } },
+        kact("text.table.delete-back") => .{ .erase = .{ .by = .char_prev } },
+        kact("text.table.delete-forward") => .{ .erase = .{ .by = .char_next } },
         else => return false,
-    }
+    });
     return true;
 }
 
@@ -324,7 +143,7 @@ fn shiftLine(ws: []GalleyTable.Word, used: f32, room: f32, alignment: layout.mod
 /// Table `g` drawn at `rs` (its top-left, the layout's scale): rules,
 /// its words in font `f` (the header bold), the cell with the caret
 /// tinted and the caret in it.
-pub fn drawGalleyTable(g: GalleyTable, t: FlowTable, rs: dvui.RectScale, f: dvui.Font, ink: dvui.Color, rule: dvui.Color, tint: dvui.Color, caret_col: dvui.Color, editing: ?CellEdit) void {
+pub fn drawGalleyTable(g: GalleyTable, t: FlowTable, rs: dvui.RectScale, f: dvui.Font, ink: dvui.Color, rule: dvui.Color, tint: dvui.Color, caret_col: dvui.Color, editing: ?writing.Cell) void {
     const s = rs.s;
     const o = rs.r;
     const cols = g.xs.len - 1;

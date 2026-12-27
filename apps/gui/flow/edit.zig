@@ -12,70 +12,49 @@ const eq_edit = @import("../eq_edit.zig");
 const app = @import("../main.zig");
 const ribbon_pane = @import("../ribbon_pane.zig");
 const doc = @import("../doc.zig");
+const writing = @import("../writing.zig");
 const canvas_tracks = @import("../canvas/tracks.zig");
 const canvas_select = @import("../canvas/select.zig");
 const caret = @import("caret.zig");
 const cases = @import("cases.zig");
+const table = @import("table.zig");
 
-/// Acts on a key for the flow cursor; whether it was one.
-/// An action of mode `canvas.flow`, at the flow cursor; whether it was
+/// An action of mode `canvas.flow`, at the caret; whether it was one, and
 /// done.
 pub fn flowAction(inv: keymap.Invocation) bool {
-    const c = doc.track_cursor orelse return false;
-    // Movement as in a text field (the toolkit's bindings), Shift
-    // selecting.
-    if (caret.flowMoveAction(inv.action)) {
-        typing_seq += 1;
-        return true;
-    }
-    const region = doc.state.model.regionsIn(c.parent)[c.region];
-    const len = doc.state.model.flowItems(c.parent, c.region).len;
+    const c = writing.flow() orelse return false;
+    const act = writing.act;
     switch (inv.action) {
-        kact("text.edit.copy") => copyFlowSelection(false),
-        kact("text.edit.cut") => copyFlowSelection(true),
+        kact("text.edit.copy") => copyFlowSelection(),
+        kact("text.edit.cut") => {
+            copyFlowSelection();
+            writing.apart();
+            if (writing.selection() != null) act(.{ .erase = .{ .by = .char_prev } });
+            writing.apart();
+        },
         kact("text.edit.paste"), kact("text.edit.paste-plain") => {
             // Copied here, with its emphasis, unless plain is asked for.
             const text = dvui.clipboardText();
-            if (inv.action == kact("text.edit.paste") and flow_clip.markup.len > 0 and std.mem.eql(u8, text, flow_clip.plain)) {
-                pasteMarkup();
-            } else if (text.len > 0) typeIntoFlow(text);
-            typing_seq += 1;
+            const markup = writing.cell() == null and inv.action == kact("text.edit.paste") and flow_clip.markup.len > 0 and std.mem.eql(u8, text, flow_clip.plain);
+            act(.{ .paste = .{ .text = if (markup) flow_clip.markup else text, .markup = markup } });
         },
         kact("text.edit.paste-placed") => pastePlaced(c),
-        kact("text.edit.case-upper"), kact("text.edit.case-lower"), kact("text.edit.case-title") => {
-            const sel = flowSelection() orelse return true;
-            const how: layout.edit.Case = if (inv.action == kact("text.edit.case-upper")) .upper else if (inv.action == kact("text.edit.case-lower")) .lower else .title;
-            const r = app.act(.changeCase, .{ c.parent, c.region, sel[0], sel[1], how }) catch return true;
-            setFlowSelection(r[0], r[1]);
-            typing_seq += 1;
-        },
-        kact("text.style.bold"), kact("text.style.italic") => {
-            toggleEmphasis(if (inv.action == kact("text.style.bold")) .bold else .italic);
-            typing_seq += 1;
-        },
-        kact("text.style.underline"), kact("text.style.strike"), kact("text.style.superscript"), kact("text.style.subscript") => {
-            const which: layout.model.Model.Mark = if (inv.action == kact("text.style.underline")) .underline else if (inv.action == kact("text.style.strike")) .strike else if (inv.action == kact("text.style.superscript")) .sup else .sub;
-            toggleMark(which);
-            typing_seq += 1;
-        },
-        kact("text.insert-table") => @import("table.zig").insertTable(),
-        kact("text.table.add-row") => @import("table.zig").reshape(true, false),
-        kact("text.table.add-column") => @import("table.zig").reshape(true, true),
-        kact("text.table.remove-row") => @import("table.zig").reshape(false, false),
-        kact("text.table.remove-column") => @import("table.zig").reshape(false, true),
-        kact("text.paragraph.heading-1"), kact("text.paragraph.heading-2"), kact("text.paragraph.heading-3"), kact("text.paragraph.body") => {
-            const kind: layout.model.ParaKind = if (inv.action == kact("text.paragraph.heading-1")) .heading_1 else if (inv.action == kact("text.paragraph.heading-2")) .heading_2 else if (inv.action == kact("text.paragraph.heading-3")) .heading_3 else .body;
-            setParaKind(kind, inv.action != kact("text.paragraph.body"));
-            typing_seq += 1;
-        },
-        kact("text.select.all") => {
-            const stops = caret.flowStops(c.parent, c.region);
-            if (stops.len > 0) {
-                doc.flow_anchor = .{ .index = stops[0].index, .offset = stops[0].offset };
-                doc.track_cursor.?.index = stops[stops.len - 1].index;
-                doc.track_cursor.?.offset = stops[stops.len - 1].offset;
-            }
-        },
+        kact("text.edit.case-upper") => act(.{ .restyle = .{ .case = .upper } }),
+        kact("text.edit.case-lower") => act(.{ .restyle = .{ .case = .lower } }),
+        kact("text.edit.case-title") => act(.{ .restyle = .{ .case = .title } }),
+        kact("text.style.bold") => toggleEmphasis(.bold),
+        kact("text.style.italic") => toggleEmphasis(.italic),
+        kact("text.style.underline") => toggleMark(.underline),
+        kact("text.style.strike") => toggleMark(.strike),
+        kact("text.style.superscript") => toggleMark(.sup),
+        kact("text.style.subscript") => toggleMark(.sub),
+        kact("text.insert-table") => table.insertTable(),
+        kact("text.table.add-row"), kact("text.table.add-column"), kact("text.table.remove-row"), kact("text.table.remove-column") => _ = table.tableAction(inv),
+        kact("text.paragraph.heading-1") => setParaKind(.heading_1, true),
+        kact("text.paragraph.heading-2") => setParaKind(.heading_2, true),
+        kact("text.paragraph.heading-3") => setParaKind(.heading_3, true),
+        kact("text.paragraph.body") => setParaKind(.body, false),
+        kact("text.select.all") => act(.select_all),
         // Equation mode, typing going to the expression line.
         kact("canvas.flow.edit-equation") => eq_edit.enterEquation(),
         kact("canvas.flow.tab") => {
@@ -87,39 +66,15 @@ pub fn flowAction(inv: keymap.Invocation) bool {
             eq_edit.tabEquation(inv.arg == 1);
         },
         // In text, Enter ends the paragraph and Shift+Enter the line (a run
-        // is split where the cursor is); in a track of tiles, Enter ends
+        // is split where the caret is); in a track of tiles, Enter ends
         // the row.
-        kact("text.edit.new-paragraph"), kact("text.edit.new-line") => {
-            _ = deleteFlowSelection();
-            const cc = doc.track_cursor.?;
-            const line = inv.action == kact("text.edit.new-line");
-            const pos = app.act(.breakAt, .{ cc.parent, cc.region, flowPos(cc), !(line or region.style.obj() == null) }) catch return true;
-            setFlowPos(pos);
-            typing_seq += 1;
-        },
-        kact("text.delete.char-prev") => {
-            if (deleteFlowSelection()) return true;
-            const from = charBeforeCursor(c) orelse return true;
-            const pos = app.actM(typingKey(), .deleteRange, .{ c.parent, c.region, from, flowPos(c) }) catch return true;
-            setFlowPos(pos);
-        },
+        kact("text.edit.new-paragraph") => act(.{ .end = .paragraph }),
+        kact("text.edit.new-line") => act(.{ .end = .line }),
         // linenoise's kills: to the line's end (at it, the break after
-        // it), the whole line, the word before; and swapping two
-        // characters.
-        kact("text.delete.line-end") => {
-            if (deleteFlowSelection()) return true;
-            var to = caret.motionStop(c, .line_end) orelse return true;
-            if (to.index == c.index and to.offset == c.offset) to = caret.motionStop(c, .char_next) orelse return true;
-            deleteFlowTo(c, .{ .index = to.index, .offset = to.offset });
-        },
-        kact("text.delete.line") => {
-            if (deleteFlowSelection()) return true;
-            const from = caret.motionStop(c, .line_start) orelse return true;
-            const to = caret.motionStop(c, .line_end) orelse return true;
-            const pos = app.actM(typingKey(), .deleteRange, .{ c.parent, c.region, layout.model.FlowPos{ .index = from.index, .offset = from.offset }, layout.model.FlowPos{ .index = to.index, .offset = to.offset } }) catch return true;
-            setFlowPos(pos);
-        },
-        kact("text.edit.transpose") => transposeChars(c),
+        // it), the whole line; and swapping two characters.
+        kact("text.delete.line-end") => act(.{ .erase = .line_end }),
+        kact("text.delete.line") => act(.{ .erase = .line }),
+        kact("text.edit.transpose") => act(.transpose),
         kact("canvas.flow.choose-case") => {
             cases.case_picker = true;
             cases.case_query_len = 0;
@@ -158,68 +113,18 @@ pub fn flowAction(inv: keymap.Invocation) bool {
             cases.chooseCase(cases.prev_case);
         },
         kact("canvas.flow.case-picker.cancel") => cases.case_picker = false,
-        kact("text.delete.char-next") => {
-            if (deleteFlowSelection()) return true;
-            const to = charAfterCursor(c, len) orelse return true;
-            const pos = app.actM(typingKey(), .deleteRange, .{ c.parent, c.region, flowPos(c), to }) catch return true;
-            setFlowPos(pos);
-        },
         kact("canvas.flow.leave") => {
-            // A selection first; then the cursor.
-            if (doc.flow_anchor != null) {
-                doc.flow_anchor = null;
-                return true;
-            }
-            doc.track_cursor = null;
+            // A selection first; then the caret.
+            if (writing.selection() != null) act(.unselect) else writing.leave();
         },
         else => {
-            // Deleting to where a motion goes (a word, the line's start).
             const tm = caret.textMotion(inv.action) orelse return false;
-            if (tm.op != .delete) return false;
-            if (deleteFlowSelection()) return true;
-            const to = caret.motionStop(c, tm.move) orelse return true;
-            deleteFlowTo(c, to.pos());
+            act(switch (tm.op) {
+                .move, .select => .{ .go = .{ .by = tm.move, .select = tm.op == .select } },
+                .delete => .{ .erase = .{ .by = tm.move } },
+            });
         },
     }
-    return true;
-}
-
-// Editing the flow in place -----------------------------------------------------
-
-/// Typing since the cursor last moved is one undo step.
-pub var typing_seq: u64 = 0;
-
-fn typingKey() u64 {
-    const c = doc.track_cursor orelse return 0;
-    return app.mergeKey(.{ "type", c.parent, c.region, typing_seq });
-}
-
-pub fn flowPos(c: caret.TrackCursor) layout.model.FlowPos {
-    return .{ .index = c.index, .offset = c.offset };
-}
-
-pub fn setFlowPos(p: layout.model.FlowPos) void {
-    if (doc.track_cursor) |*c| {
-        c.index = p.index;
-        c.offset = p.offset;
-    }
-    doc.flow_anchor = null;
-}
-
-/// The selection in the flow, when there is one: its two ends.
-pub fn flowSelection() ?[2]layout.model.FlowPos {
-    const c = doc.track_cursor orelse return null;
-    const an = doc.flow_anchor orelse return null;
-    if (an.index == c.index and an.offset == c.offset) return null;
-    return .{ .{ .index = an.index, .offset = an.offset }, flowPos(c) };
-}
-
-/// Deletes the selection, if there is one; whether there was.
-pub fn deleteFlowSelection() bool {
-    const c = doc.track_cursor orelse return false;
-    const sel = flowSelection() orelse return false;
-    const pos = app.actM(typingKey(), .deleteRange, .{ c.parent, c.region, sel[0], sel[1] }) catch return true;
-    setFlowPos(pos);
     return true;
 }
 
@@ -241,47 +146,6 @@ pub fn isModifierKey(k: dvui.enums.Key) bool {
 /// (`@E01`) acted, and its text event follows.
 pub var swallow_text = false;
 
-/// Deletes between the cursor and `to` (either side of it).
-fn deleteFlowTo(c: caret.TrackCursor, to: layout.model.FlowPos) void {
-    const here = flowPos(c);
-    if (to.index == here.index and to.offset == here.offset) return;
-    const pos = app.actM(typingKey(), .deleteRange, .{ c.parent, c.region, here, to }) catch return;
-    setFlowPos(pos);
-}
-
-/// Swaps the characters before and at the cursor, moving on past both (at
-/// a line's end, the two before it), as linenoise's Ctrl+T. Only plain
-/// characters of text: never a break, a tile or part of an equation.
-fn transposeChars(c: caret.TrackCursor) void {
-    const stops = caret.flowStops(c.parent, c.region);
-    var i = caret.stopAt(stops, c.index, c.offset) orelse return;
-    if (i + 1 >= stops.len or stops[i + 1].segment != stops[i].segment or !stops[i + 1].parent.eql(stops[i].parent)) i -|= 1;
-    if (i == 0 or i + 1 >= stops.len) return;
-    const items = doc.state.model.flowItems(c.parent, c.region);
-    for ([_]caret.Stop{ stops[i - 1], stops[i] }) |st| {
-        if (st.index >= items.len or items[st.index].what != .run or items[st.index].what.run.equation) return;
-    }
-    const p0: layout.model.FlowPos = .{ .index = stops[i - 1].index, .offset = stops[i - 1].offset };
-    const p1: layout.model.FlowPos = .{ .index = stops[i].index, .offset = stops[i].offset };
-    const p2: layout.model.FlowPos = .{ .index = stops[i + 1].index, .offset = stops[i + 1].offset };
-    const a = dvui.currentWindow().arena();
-    const t0 = doc.state.model.flowText(a, c.parent, c.region, p0, p1) catch return;
-    const t1 = doc.state.model.flowText(a, c.parent, c.region, p1, p2) catch return;
-    if (t0.len == 0 or t1.len == 0 or std.mem.indexOfScalar(u8, t0, '\n') != null or std.mem.indexOfScalar(u8, t1, '\n') != null) return;
-    const pos = app.actM(typingKey(), .deleteRange, .{ c.parent, c.region, p0, p2 }) catch return;
-    setFlowPos(pos);
-    typeIntoFlow(std.mem.concat(a, u8, &.{ t1, t0 }) catch return);
-}
-
-/// Types `text` in at the cursor, over the selection if there is one.
-pub fn typeIntoFlow(text: []const u8) void {
-    _ = deleteFlowSelection();
-    const c = doc.track_cursor orelse return;
-    const style = typingStyle(c.parent, c.region) orelse return;
-    const pos = app.actM(typingKey(), .insertText, .{ c.parent, c.region, flowPos(c), text, style }) catch return;
-    setFlowPos(pos);
-}
-
 /// What was last copied from text here: as plain text (what went to the
 /// clipboard) and, when it lay within one run of text, as markup with its
 /// emphasis. Paste puts the markup in while the clipboard still holds that
@@ -296,27 +160,11 @@ var flow_clip: struct {
     hi: usize = 0,
 } = .{};
 
-/// The selection's two ends in flow order.
-pub fn orderedSelection() ?[2]layout.model.FlowPos {
-    const sel = flowSelection() orelse return null;
-    const swap = sel[1].index < sel[0].index or (sel[1].index == sel[0].index and sel[1].offset < sel[0].offset);
-    return if (swap) .{ sel[1], sel[0] } else sel;
-}
-
-/// Selects from `from` to `to` (the cursor there).
-fn setFlowSelection(from: layout.model.FlowPos, to: layout.model.FlowPos) void {
-    if (doc.track_cursor) |*c| {
-        c.index = to.index;
-        c.offset = to.offset;
-    }
-    doc.flow_anchor = .{ .index = from.index, .offset = from.offset };
-}
-
-/// Copies the selection as plain text (and with `cut`, deletes it); within
-/// one run of text, its markup is kept too, for Paste.
-fn copyFlowSelection(cut: bool) void {
-    const c = doc.track_cursor orelse return;
-    const sel = orderedSelection() orelse return;
+/// Copies the selection as plain text; within one run of text, its markup
+/// is kept too, for Paste.
+fn copyFlowSelection() void {
+    const c = writing.flow() orelse return;
+    const sel = writing.selection() orelse return;
     const text = doc.state.model.flowText(doc.state.gpa, c.parent, c.region, sel[0], sel[1]) catch return;
     defer doc.state.gpa.free(text);
     dvui.clipboardTextSet(text);
@@ -338,20 +186,6 @@ fn copyFlowSelection(cut: bool) void {
         const m = layout.edit.slice(dvui.currentWindow().arena(), content, sel[0].offset, hi) catch "";
         flow_clip.markup = doc.state.gpa.dupe(u8, m) catch &.{};
     }
-    if (cut) {
-        _ = deleteFlowSelection();
-        typing_seq += 1;
-    }
-}
-
-/// Puts in what was last copied here, as markup (its emphasis kept), over
-/// the selection.
-fn pasteMarkup() void {
-    _ = deleteFlowSelection();
-    const c = doc.track_cursor orelse return;
-    const style = typingStyle(c.parent, c.region) orelse return;
-    const pos = app.actM(typingKey(), .insertMarkup, .{ c.parent, c.region, flowPos(c), flow_clip.markup, style }) catch return;
-    setFlowPos(pos);
 }
 
 /// The style text typed into track `region` of `parent` is set in: its
@@ -373,7 +207,7 @@ pub fn typingStyle(parent: Parent, region: usize) ?layout.model.StyleId {
 /// that assigns the level no style is given heading styles first, in the
 /// same step, so the heading shows as one on its tracks.
 pub fn setParaKind(kind: layout.model.ParaKind, toggle: bool) void {
-    const c = doc.track_cursor orelse return;
+    const c = writing.flow() orelse return;
     const m = &doc.state.model;
     const now = m.paraKindAt(c.parent, c.region, c.index);
     const to: layout.model.ParaKind = if (toggle and now == kind) .body else kind;
@@ -394,7 +228,7 @@ pub fn setParaKind(kind: layout.model.ParaKind, toggle: bool) void {
 /// is given one holding its own styles, so its body text looks the same.
 fn headingStyled(parent: Parent, region: usize, kind: layout.model.ParaKind) !void {
     const m = &doc.state.model;
-    const c = doc.track_cursor orelse return;
+    const c = writing.flow() orelse return;
     doc.hist.beginStep();
     const f = m.trackFlow(parent, region) orelse return;
     var template = refId(f.template);
@@ -417,21 +251,18 @@ fn headingStyled(parent: Parent, region: usize, kind: layout.model.ParaKind) !vo
 }
 
 /// Bold or italic on the selection: on, unless all of it has it already,
-/// then off. With no selection, for what is typed next at the cursor.
+/// then off. With no selection, for what is typed next at the caret.
 fn toggleEmphasis(which: layout.edit.Emphasis) void {
-    const c = doc.track_cursor orelse return;
-    const a = dvui.currentWindow().arena();
-    const style = typingStyle(c.parent, c.region) orelse return;
-    const sel = orderedSelection() orelse [2]layout.model.FlowPos{ flowPos(c), flowPos(c) };
-    const all = doc.state.model.emphasisOver(a, c.parent, c.region, sel[0], sel[1], which) catch return;
-    const r = app.act(.setEmphasis, .{ c.parent, c.region, sel[0], sel[1], which, !all, style }) catch return;
-    if (flowSelection() != null) setFlowSelection(r[0], r[1]) else setFlowPos(r[0]);
+    const c = writing.flow() orelse return;
+    const sel = writing.selection() orelse .{ c.pos(), c.pos() };
+    const all = doc.state.model.emphasisOver(dvui.currentWindow().arena(), c.parent, c.region, sel[0], sel[1], which) catch return;
+    writing.act(.{ .restyle = .{ .emphasis = .{ .which = which, .on = !all } } });
 }
 
 /// Mark `which` toggled over the selection (or for what is typed next) in
 /// a Native flow; elsewhere a word on how that entry style says it.
 fn toggleMark(which: layout.model.Model.Mark) void {
-    const c = doc.track_cursor orelse return;
+    const c = writing.flow() orelse return;
     if (doc.state.model.markupOf(c.parent, c.region) != .native) {
         app.tell(switch (doc.state.model.markupOf(c.parent, c.region)) {
             .latex => "In a LaTeX-style flow, write \\underline{…}, \\sout{…}, \\textsuperscript{…} or \\textsubscript{…}. ",
@@ -440,87 +271,9 @@ fn toggleMark(which: layout.model.Model.Mark) void {
         });
         return;
     }
-    const style = typingStyle(c.parent, c.region) orelse return;
-    const sel = orderedSelection() orelse [2]layout.model.FlowPos{ flowPos(c), flowPos(c) };
+    const sel = writing.selection() orelse .{ c.pos(), c.pos() };
     const all = doc.state.model.markOver(c.parent, c.region, sel[0], sel[1], which);
-    const r = app.act(.setMark, .{ c.parent, c.region, sel[0], sel[1], which, !all, style }) catch return;
-    if (flowSelection() != null) setFlowSelection(r[0], r[1]) else setFlowPos(r[0]);
-}
-
-/// Where the character before the cursor starts: in the run it is in,
-/// else at the end of the run before, else the item before.
-fn charBeforeCursor(c: caret.TrackCursor) ?layout.model.FlowPos {
-    const a = dvui.currentWindow().arena();
-    const items = doc.state.model.flowItems(c.parent, c.region);
-    if (c.offset > 0 and c.index < items.len and items[c.index].what == .run) {
-        const at = layout.edit.charBefore(a, items[c.index].what.run.content, c.offset, items[c.index].what.run.equation) catch null;
-        return .{ .index = c.index, .offset = at orelse 0 };
-    }
-    if (c.index == 0) return null;
-    const k = c.index - 1;
-    if (items[k].what == .run) {
-        const content = items[k].what.run.content;
-        if (layout.edit.charBefore(a, content, @intCast(content.len), items[k].what.run.equation) catch null) |at| return .{ .index = k, .offset = at };
-    }
-    return .{ .index = k };
-}
-
-/// Where the character at the cursor ends.
-fn charAfterCursor(c: caret.TrackCursor, len: usize) ?layout.model.FlowPos {
-    if (c.index >= len) return null;
-    const items = doc.state.model.flowItems(c.parent, c.region);
-    if (items[c.index].what == .run) {
-        const content = items[c.index].what.run.content;
-        const end = (layout.edit.charAfter(dvui.currentWindow().arena(), content, c.offset, items[c.index].what.run.equation) catch null) orelse @as(u32, @intCast(content.len));
-        return if (end >= content.len) .{ .index = c.index + 1 } else .{ .index = c.index, .offset = end };
-    }
-    return .{ .index = c.index + 1 };
-}
-
-/// Inserts at the cursor, which moves past it: a tile or a blank `size` u
-/// long, a hard break, or an empty run of markup, whose text the expression
-/// line then takes.
-fn insertAtCursor(kind: enum { tile, blank, run, hard_break, paragraph }, size: f64) void {
-    // Within a run, for now, what is put in goes after it.
-    if (doc.track_cursor) |*tc| if (tc.offset > 0) {
-        tc.index += 1;
-        tc.offset = 0;
-    };
-    doc.flow_anchor = null;
-    const c = doc.track_cursor orelse return;
-    switch (kind) {
-        .tile => {
-            const pal = cases.paletteFor(c.parent, c.region) orelse return;
-            _ = app.act(.insertTile, .{ c.parent, c.region, c.index, pal.prototype, size }) catch return;
-        },
-        .blank => {
-            const pal = cases.paletteFor(c.parent, c.region) orelse return;
-            // The palette's blanks are in the prototype's u, as its tiles
-            // are; a blank is stored in its track's unit.
-            const r = doc.state.model.regionsIn(c.parent)[c.region];
-            const unit = doc.state.model.proto(pal.prototype).unitIn(r.pitch);
-            _ = app.act(.insertBlank, .{ c.parent, c.region, c.index, size * unit / r.pitch }) catch return;
-        },
-        .hard_break => {
-            // With the track's indent, a blank follows: the cursor goes past
-            // it, to where the new paragraph's content starts.
-            const n = app.act(.insertBreak, .{ c.parent, c.region, c.index }) catch return;
-            doc.track_cursor.?.index += n;
-            return;
-        },
-        .paragraph => {
-            // The new paragraph takes the style of the one it splits; at
-            // its end, that style's next (FrameMaker's Next ¶ Tag).
-            const style = doc.state.model.paragraphStyleAfter(c.parent, c.region, c.index);
-            app.act(.insertParagraph, .{ c.parent, c.region, c.index, style }) catch return;
-        },
-        .run => {
-            const style = typingStyle(c.parent, c.region) orelse return;
-            app.act(.insertRun, .{ c.parent, c.region, c.index, .{ .style = style, .content = "" } }) catch return;
-            eq_edit.focus_expression = true;
-        },
-    }
-    doc.track_cursor.?.index += 1;
+    writing.act(.{ .restyle = .{ .mark = .{ .which = which, .on = !all } } });
 }
 
 /// The text-mark keys of the flow's ribbon (bold … subscript): whether
@@ -531,9 +284,9 @@ fn insertAtCursor(kind: enum { tile, blank, run, hard_break, paragraph }, size: 
 pub const TextMark = enum { bold, italic, underline, strike, superscript, subscript };
 
 pub fn textMarkState(which: TextMark) struct { applies: bool, on: bool } {
-    const c = doc.track_cursor orelse return .{ .applies = false, .on = false };
+    const c = writing.flow() orelse return .{ .applies = false, .on = false };
     const markup = doc.state.model.markupOf(c.parent, c.region);
-    const sel = orderedSelection() orelse [2]layout.model.FlowPos{ flowPos(c), flowPos(c) };
+    const sel = writing.selection() orelse .{ c.pos(), c.pos() };
     switch (which) {
         .bold, .italic => {
             if (markup == .none) return .{ .applies = false, .on = false };
@@ -575,7 +328,7 @@ pub const handlers = blk: {
 /// copied from a flow, still on the clipboard, and the cursor in a track
 /// of another flow.
 pub fn canPastePlaced() bool {
-    const c = doc.track_cursor orelse return false;
+    const c = writing.flow() orelse return false;
     if (flow_clip.flow == .none or flow_clip.plain.len == 0) return false;
     const f = doc.state.model.trackFlow(c.parent, c.region) orelse return false;
     if (f.id == flow_clip.flow or doc.state.model.isReading(c.parent, c.region)) return false;
@@ -595,6 +348,6 @@ fn pastePlaced(c: @import("root.zig").TrackCursor) void {
         app.tell("Those paragraphs could not be placed there. ");
         return;
     };
-    doc.flow_anchor = null;
+    writing.act(.unselect);
     app.tell("Placed: the paragraphs reflow through its rows and follow the flow's edits. ");
 }

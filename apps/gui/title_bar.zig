@@ -21,6 +21,7 @@ const sheet_view = @import("sheet/root.zig");
 const browser_pane = @import("browser_pane.zig");
 const app = @import("main.zig");
 const doc = @import("doc.zig");
+const writing = @import("writing.zig");
 const canvas_grids = @import("canvas/grids.zig");
 const flow_view = @import("flow/root.zig");
 const canvas_paint = @import("canvas/paint.zig");
@@ -352,13 +353,13 @@ fn menu() ?dvui.App.Result {
             if (menuAction("menu.sketch.select-all", null, "sketch", kact("sketch.select-all"), 0, false)) m.close();
         } else {
             // Text in a track, at the flow cursor.
-            const no_sel = doc.track_cursor == null or flow_view.flowSelection() == null;
+            const no_sel = writing.flow() == null or writing.selection() == null;
             if (menuAction("menu.text.edit.cut", null, "canvas.flow", kact("text.edit.cut"), 0, no_sel)) m.close();
             if (menuAction("menu.text.edit.copy", null, "canvas.flow", kact("text.edit.copy"), 0, no_sel)) m.close();
-            if (menuAction("menu.text.edit.paste", null, "canvas.flow", kact("text.edit.paste"), 0, doc.track_cursor == null)) m.close();
-            if (menuAction("menu.text.edit.paste-plain", null, "canvas.flow", kact("text.edit.paste-plain"), 0, doc.track_cursor == null)) m.close();
+            if (menuAction("menu.text.edit.paste", null, "canvas.flow", kact("text.edit.paste"), 0, writing.flow() == null)) m.close();
+            if (menuAction("menu.text.edit.paste-plain", null, "canvas.flow", kact("text.edit.paste-plain"), 0, writing.flow() == null)) m.close();
             if (menuAction("menu.text.edit.paste-placed", null, "canvas.flow", kact("text.edit.paste-placed"), 0, !flow_view.edit.canPastePlaced())) m.close();
-            if (menuAction("menu.text.select.all", null, "canvas.flow", kact("text.select.all"), 0, doc.track_cursor == null)) m.close();
+            if (menuAction("menu.text.select.all", null, "canvas.flow", kact("text.select.all"), 0, writing.flow() == null)) m.close();
         }
     }
     if (app.tmenuE(@src(), "menu.text", null, .{ .submenu = true }, .{})) |r| {
@@ -369,13 +370,13 @@ fn menu() ?dvui.App.Result {
         if (menuAction("menu.flows.new", null, "global", kact("flows.new"), 0, app.canvas_prompt)) m.close();
         // At the flow cursor: bold and italic, and letter case.
         _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 91 });
-        const no_text = doc.track_cursor == null;
-        const no_sel = no_text or flow_view.flowSelection() == null;
+        const no_text = writing.flow() == null;
+        const no_sel = no_text or writing.selection() == null;
         if (menuAction("menu.text.style.bold", null, "canvas.flow", kact("text.style.bold"), 0, no_text)) m.close();
         if (menuAction("menu.text.style.italic", null, "canvas.flow", kact("text.style.italic"), 0, no_text)) m.close();
         // The other marks: a Native flow's only (other entry styles write
         // theirs in the text).
-        const no_native = no_text or doc.state.model.markupOf(doc.track_cursor.?.parent, doc.track_cursor.?.region) != .native;
+        const no_native = no_text or doc.state.model.markupOf(writing.flow().?.parent, writing.flow().?.region) != .native;
         if (menuAction("menu.text.style.underline", null, "canvas.flow", kact("text.style.underline"), 0, no_native)) m.close();
         if (menuAction("menu.text.style.strike", null, "canvas.flow", kact("text.style.strike"), 0, no_native)) m.close();
         if (menuAction("menu.text.style.superscript", null, "canvas.flow", kact("text.style.superscript"), 0, no_native)) m.close();
@@ -386,7 +387,7 @@ fn menu() ?dvui.App.Result {
         if (menuAction("menu.text.paragraph.heading-3", null, "canvas.flow", kact("text.paragraph.heading-3"), 0, no_text)) m.close();
         if (menuAction("menu.text.paragraph.body", null, "canvas.flow", kact("text.paragraph.body"), 0, no_text)) m.close();
         _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 97 });
-        const no_cell = doc.table_cell == null;
+        const no_cell = writing.cell() == null;
         if (menuAction("menu.text.insert-table", null, "canvas.flow", kact("text.insert-table"), 0, no_text or !no_cell)) m.close();
         if (menuAction("menu.text.table.add-row", null, "canvas.flow.table", kact("text.table.add-row"), 0, no_cell)) m.close();
         if (menuAction("menu.text.table.add-column", null, "canvas.flow.table", kact("text.table.add-column"), 0, no_cell)) m.close();

@@ -3987,6 +3987,69 @@ test "a new text layout's flow starts from the template chosen in the Add tracks
     try std.testing.expect(layout.model.refId(m.flows.items[m.flows.items.len - 1].template) == saved.id);
 }
 
+test "writing: typing one step, each thing done at the caret one; a cell takes what is pasted; an equation left empty goes" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    const m = api.model();
+    try r.run("tool.layout-single-track");
+    try r.drag(api.screenOf(20, 120).?, api.screenOf(140, 121).?);
+    try r.frames(2);
+    try r.key(.escape, .none);
+    try r.cursor(m.nameOf(m.flows.items[m.flows.items.len - 1]), 0);
+    // (Looked up each time: undo makes the document's objects again.)
+    const items = struct {
+        fn of(model: *const layout.model.Model) []const layout.model.Item {
+            return model.flows.items[model.flows.items.len - 1].items.items;
+        }
+    }.of;
+    for ("one two") |c| {
+        try dvui.testing.writeText(&.{c});
+        try r.frames(1);
+    }
+    try std.testing.expectEqualStrings("one two", items(m)[0].what.run.content);
+    // Chosen and typed over, with the typing after it: one step.
+    try r.run("text.select.all");
+    try dvui.testing.writeText("x");
+    try r.frames(2);
+    try std.testing.expectEqualStrings("x", items(m)[0].what.run.content);
+    try r.run("edit.undo");
+    try std.testing.expectEqualStrings("one two", items(m)[0].what.run.content);
+    // A table: its first cell typed in, and pasted into.
+    try r.cursor(m.nameOf(m.flows.items[m.flows.items.len - 1]), 1);
+    try r.run("text.insert-table");
+    const table = struct {
+        fn of(its: []const layout.model.Item) ?layout.model.FlowTable {
+            for (its) |it| if (it.what == .table) return it.what.table;
+            return null;
+        }
+    }.of;
+    try dvui.testing.writeText("a");
+    try r.frames(1);
+    dvui.clipboardTextSet("b\nc");
+    try r.run("text.edit.paste");
+    try std.testing.expectEqualStrings("ab c", table(items(m)).?.cells[0]);
+    try r.key(.tab, .none);
+    try dvui.testing.writeText("d");
+    try r.frames(1);
+    try std.testing.expectEqualStrings("d", table(items(m)).?.cells[1]);
+    try r.run("edit.undo");
+    try std.testing.expectEqualStrings("", table(items(m)).?.cells[1]);
+    try r.run("edit.undo");
+    try std.testing.expectEqualStrings("a", table(items(m)).?.cells[0]);
+    // An equation, left with nothing in it.
+    try r.cursor(m.nameOf(m.flows.items[m.flows.items.len - 1]), 1);
+    const before = items(m).len;
+    try r.run("canvas.flow.edit-equation");
+    try std.testing.expect(api.eqEditing());
+    try std.testing.expectEqual(before + 1, items(m).len);
+    try r.key(.escape, .none);
+    try std.testing.expect(!api.eqEditing());
+    try std.testing.expectEqual(before, items(m).len);
+}
+
 test "Layout: single column: one upright column, its text stacked a character at a time down it" {
     var r = try Run.start(@src());
     defer r.stop();

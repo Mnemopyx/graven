@@ -49,6 +49,8 @@ pub const sheet = @import("sheet/root.zig");
 pub const views = @import("views/root.zig");
 /// Text typed in a field.
 pub const text = @import("text/root.zig");
+/// Text written in a document: the caret.
+pub const writing = @import("writing/root.zig");
 pub const Made = @import("job.zig").Made;
 pub const Conditions = @import("job.zig").Conditions;
 pub const Options = @import("job.zig").Options;
@@ -454,4 +456,5 @@ test {
     _ = @import("sheet/laws_test.zig");
     _ = @import("views/laws_test.zig");
     _ = @import("text/laws_test.zig");
+    _ = @import("writing/laws_test.zig");
 }

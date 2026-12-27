@@ -16,6 +16,7 @@ const canvas_colours = @import("../canvas/colours.zig");
 const style_props = @import("../style_props.zig");
 const browser_pane = @import("../browser_pane.zig");
 const doc = @import("../doc.zig");
+const writing = @import("../writing.zig");
 const canvas_select = @import("../canvas/select.zig");
 const canvas_paint = @import("../canvas/paint.zig");
 const canvas_grids = @import("../canvas/grids.zig");
@@ -532,7 +533,7 @@ pub fn galleyLineKey(e: *dvui.Event, wd: *const dvui.WidgetData) bool {
         .down => 1,
         else => return false,
     };
-    if (doc.track_cursor == null or !flow_caret.cursorKeysReach()) return false;
+    if (writing.flow() == null or !flow_caret.cursorKeysReach()) return false;
     e.handle(@src(), wd);
     galley_updown +|= d;
     galley_updown_select = ke.mod.shift();
@@ -599,7 +600,7 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
     // (a tag's opening to its closing, an escape it is at), the rest
     // formatted (Mnemopyx, 2026-12-17: as recent Joplin does).
     const cur_item: ?usize, const cur_offset: ?u32 = blk: {
-        const c = doc.track_cursor orelse break :blk .{ null, null };
+        const c = writing.flow() orelse break :blk .{ null, null };
         if (!c.parent.eql(g) or c.region != 0) break :blk .{ null, null };
         // At a run's very start the cursor may be held by the item
         // before it (its end); the run it is in is the one at its index.
@@ -644,18 +645,17 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
     }
 
     // The flow cursor's place in it, and the selection's.
-    const in_galley = if (doc.track_cursor) |c| c.parent.eql(g) and c.region == 0 else false;
+    const in_galley = if (writing.flow()) |c| c.parent.eql(g) and c.region == 0 else false;
     if (in_galley) {
-        const c = doc.track_cursor.?;
+        const c = writing.flow().?;
         const at = byteOf(c.index, c.offset);
         galley_set_byte = at;
         galley_sel.cursor = at;
         galley_sel.start = at;
         galley_sel.end = at;
-        if (doc.flow_anchor) |fa| {
-            const other = byteOf(fa.index, fa.offset);
-            galley_sel.start = @min(at, other);
-            galley_sel.end = @max(at, other);
+        if (writing.selection()) |sel| {
+            galley_sel.start = byteOf(sel[0].index, sel[0].offset);
+            galley_sel.end = byteOf(sel[1].index, sel[1].offset);
         }
     }
 
@@ -701,7 +701,7 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
         };
     }
     galley_n_tall = 0;
-    var tl = dvui.textLayout(@src(), .{ .selection = &galley_sel, .break_lines = true, .focused = active and in_galley and doc.table_cell == null, .cache_layout = same_layout }, .{
+    var tl = dvui.textLayout(@src(), .{ .selection = &galley_sel, .break_lines = true, .focused = active and in_galley and writing.cell() == null, .cache_layout = same_layout }, .{
         .expand = .both,
         .margin = .{ .x = left, .y = m, .w = right, .h = m },
         .padding = .{},
@@ -816,7 +816,7 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
         rs.* = tl.screenRectScale(.{ .x = -sz.w - 8, .y = tg.y + asc - sz.h * 0.6, .w = sz.w, .h = sz.h });
     }
     // The cursor, as a text entry draws it.
-    if (active and in_galley and galley_sel.empty() and doc.table_cell == null) {
+    if (active and in_galley and galley_sel.empty() and writing.cell() == null) {
         var cr = tl.cursor_rect.plus(.{ .x = -1 });
         cr.y += caret_dy;
         cr.w = 2;
@@ -826,7 +826,7 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
     // The tables' grids, over the lines that hold them.
     const shown_tables = @min(table_k, tables.items.len, table_rs.len);
     for (tables.items[0..shown_tables], table_rs[0..shown_tables]) |tg, rs| {
-        const editing: ?table_view.CellEdit = if (doc.table_cell) |ce| (if (ce.parent.eql(g) and ce.region == 0 and ce.index == tg.index) ce else null) else null;
+        const editing: ?writing.Cell = if (writing.cell()) |ce| (if (ce.parent.eql(g) and ce.region == 0 and ce.index == tg.index) ce else null) else null;
         table_view.drawGalleyTable(tg, items[tg.index].what.table, rs, font, ink, ink.opacity(0.45), canvas_colours.now.selected.opacity(0.14), canvas_colours.now.selected, if (active) editing else null);
     }
     for (tags[0..n_tags], tag_rs[0..n_tags]) |tg, rs| {
@@ -839,7 +839,7 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
     for (dvui.events()) |e| if (e.evt == .mouse and e.evt.mouse.action == .press and area.contains(e.evt.mouse.p)) {
         if (dvui.focusedWidgetId() != box.data().id) dvui.focusWidget(box.data().id, null, null);
         if (!in_galley) {
-            doc.track_cursor = .{ .parent = g, .region = 0, .index = items.len };
+            writing.put(.{ .parent = g, .region = 0, .index = items.len });
             doc.state.context = .{ .region = .{ .parent = g, .region = 0 } };
         }
         break;
@@ -852,7 +852,7 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
         for (tables.items[0..shown_tables], table_rs[0..shown_tables]) |tg, rs| {
             if (!rs.r.contains(p)) continue;
             const cell = tg.cellAt((p.x - rs.r.x) / rs.s, (p.y - rs.r.y) / rs.s) orelse continue;
-            table_view.enter(.{ .parent = g, .region = 0, .index = tg.index, .cell = @intCast(cell), .offset = std.math.maxInt(u32) });
+            writing.enterCell(.{ .parent = g, .region = 0, .index = tg.index, .cell = @intCast(cell), .offset = std.math.maxInt(u32) });
             hit = true;
         }
         if (hit) {
@@ -862,11 +862,11 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
             redraw.ask();
             return;
         }
-        doc.table_cell = null;
+        if (writing.cell() != null) if (writing.flow()) |c| writing.put(c);
         break;
     };
     // A click or a line key moved the layout's cursor: the flow cursor follows.
-    if (galley_sel.cursor != galley_set_byte or (in_galley and !galley_sel.empty() and doc.flow_anchor == null)) {
+    if (galley_sel.cursor != galley_set_byte or (in_galley and !galley_sel.empty() and writing.selection() == null)) {
         // Never inside a tag: a click on markup's own characters puts the
         // caret just past them (an opening tag: at its content).
         for (spans.items) |sp| if (sp.syntax and galley_sel.cursor > sp.from and galley_sel.cursor < sp.to) {
@@ -879,14 +879,10 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
             break;
         };
         const c = itemAt(galley_sel.cursor);
-        const was = doc.track_cursor;
-        doc.track_cursor = .{ .parent = g, .region = 0, .index = c.index, .offset = c.offset };
+        const was = writing.flow();
         doc.state.context = .{ .region = .{ .parent = g, .region = 0 } };
-        if (!galley_sel.empty()) {
-            const other = if (galley_sel.cursor == galley_sel.start) galley_sel.end else galley_sel.start;
-            const o = itemAt(other);
-            doc.flow_anchor = .{ .index = o.index, .offset = o.offset };
-        } else doc.flow_anchor = null;
+        const from: ?layout.model.FlowPos = if (galley_sel.empty()) null else itemAt(if (galley_sel.cursor == galley_sel.start) galley_sel.end else galley_sel.start);
+        writing.select(.{ .parent = g, .region = 0, .index = c.index, .offset = c.offset }, from);
         if (was == null) dvui.focusWidget(box.data().id, null, null);
         redraw.ask();
     }
@@ -981,7 +977,7 @@ pub fn openFlowSpace(id: layout.model.ObjectId) void {
     if (doc.state.model.spaces.items[sp].regions.items.len > 0) {
         const g: Parent = .{ .space = sp };
         doc.state.context = .{ .region = .{ .parent = g, .region = 0 } };
-        doc.track_cursor = .{ .parent = g, .region = 0, .index = doc.state.model.flowItems(g, 0).len };
+        writing.put(.{ .parent = g, .region = 0, .index = doc.state.model.flowItems(g, 0).len });
     }
     app.tell("The flow's workspace: its content as markup, set in the editor's face (Settings › Appearance). What you type here changes every track the flow runs through. ");
 }

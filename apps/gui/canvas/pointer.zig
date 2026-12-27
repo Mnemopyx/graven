@@ -14,6 +14,7 @@ const kmode = keymap.mode;
 const elements = @import("../elements.zig");
 const i18n = @import("../i18n.zig");
 const doc = @import("../doc.zig");
+const writing = @import("../writing.zig");
 const geom = layout.geom;
 const Boundary = geom.path.Path;
 const Parent = layout.model.Parent;
@@ -357,7 +358,7 @@ pub fn drawSelection(area: dvui.Rect.Physical) void {
         const q = doc.state.view.toPx(area, h.at);
         const s: f32 = 4.5 * px;
         // A selection's drag points glow, set apart from the drawing.
-        if (doc.canvas_eq == null and doc.track_cursor == null) canvas_tracks.haloPoint(q, s, canvas_colours.now.selected);
+        if (writing.expression() == null and writing.flow() == null) canvas_tracks.haloPoint(q, s, canvas_colours.now.selected);
         const grip: dvui.Rect.Physical = .{ .x = q.x - s, .y = q.y - s, .w = 2 * s, .h = 2 * s };
         grip.fill(.square, .{ .color = .{ .color = canvas_colours.now.handle } });
         grip.stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = canvas_colours.now.selected } });

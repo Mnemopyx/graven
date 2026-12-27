@@ -70,6 +70,7 @@ const browser_pane = @import("../browser_pane.zig");
 const ribbon_pane = @import("../ribbon_pane.zig");
 const title_bar = @import("../title_bar.zig");
 const doc = @import("../doc.zig");
+const writing = @import("../writing.zig");
 const canvas_dims = @import("dims.zig");
 const canvas_grids = @import("grids.zig");
 const canvas_pointer = @import("pointer.zig");
@@ -354,7 +355,7 @@ pub fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pla
     drawLabels(area, pi, placed, .all);
     if (doc.state.model.spaces.items.len == 0) canvas_tracks.drawFlowMarks(area, pi, placed);
     // On whichever panel its segment lies: a thread runs across panels.
-    if (doc.track_cursor) |c| if (doc.canvas_eq == null) canvas_tracks.drawCursor(area, pi, placed, c);
+    if (writing.flow()) |c| if (writing.expression() == null) canvas_tracks.drawCursor(area, pi, placed, c);
 }
 
 /// The placed text of panel or space `pi`: all of it, or a sketch's own

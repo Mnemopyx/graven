@@ -5,6 +5,7 @@ const icons = @import("../icons.zig");
 const accepted = @import("../fields.zig");
 const ui_labels = @import("../labels.zig");
 const doc = @import("../doc.zig");
+const writing = @import("../writing.zig");
 const words = @import("../words.zig");
 const geom = layout.geom;
 const Parent = layout.model.Parent;
@@ -152,7 +153,7 @@ pub fn dimReach() f64 {
 pub fn pickConstraint(id: layout.model.ObjectId) void {
     doc.picked_constraint = id;
     doc.selection.clearRetainingCapacity();
-    doc.track_cursor = null;
+    writing.leave();
     app.tell("Constraint picked: drag its line or value to place it; Delete removes it. ");
 }
 

@@ -70,6 +70,7 @@ const browser_pane = @import("../browser_pane.zig");
 const ribbon_pane = @import("../ribbon_pane.zig");
 const title_bar = @import("../title_bar.zig");
 const doc = @import("../doc.zig");
+const writing = @import("../writing.zig");
 const canvas_dims = @import("dims.zig");
 const canvas_grids = @import("grids.zig");
 const canvas_pointer = @import("pointer.zig");
@@ -213,7 +214,7 @@ fn canvas(active: bool, view: u8) void {
     // or a tile's text edited on the canvas, into that (a sketch's values
     // box takes it too): ask for text
     // input, which the backend sends only on request.
-    if (active and ((doc.state.context == .panel and doc.track_cursor == null) or doc.track_cursor != null or doc.canvas_eq != null or (doc.sketch_edit != null and sketch_place.sk_box_active)) and !app.canvas_prompt and flow_view.cursorKeysReach()) {
+    if (active and ((doc.state.context == .panel and writing.flow() == null) or writing.flow() != null or writing.expression() != null or (doc.sketch_edit != null and sketch_place.sk_box_active)) and !app.canvas_prompt and flow_view.cursorKeysReach()) {
         const ns_ = dvui.windowNaturalScale();
         dvui.wantTextInput(.{ .x = area.x / ns_, .y = area.y / ns_, .w = area.w / ns_, .h = area.h / ns_ });
     }

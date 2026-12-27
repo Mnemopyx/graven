@@ -69,6 +69,7 @@ const browser_pane = @import("../browser_pane.zig");
 const ribbon_pane = @import("../ribbon_pane.zig");
 const title_bar = @import("../title_bar.zig");
 const doc = @import("../doc.zig");
+const writing = @import("../writing.zig");
 const canvas_dims = @import("dims.zig");
 const canvas_grids = @import("grids.zig");
 const canvas_pointer = @import("pointer.zig");
@@ -166,7 +167,7 @@ pub fn clickAt(at: geom.Point, p: dvui.Point.Physical) void {
     const again = if (doc.last_click) |lc| @abs(lc.px.x - p.x) <= 4 * ns and @abs(lc.px.y - p.y) <= 4 * ns else false;
     const was_grid = app.contextGrid();
     pick(at);
-    if (doc.track_cursor != null or doc.sketch_edit != null) {
+    if (writing.flow() != null or doc.sketch_edit != null) {
         doc.last_click = null;
         return;
     }
@@ -263,7 +264,7 @@ pub fn shiftClick(at: geom.Point) void {
         return;
     };
     canvas_select.hunt_clear();
-    doc.track_cursor = null;
+    writing.leave();
     canvas_select.toggleSelected(id);
     doc.state.context = if (doc.selection.items.len == 0) app.workspaceContext() else if (doc.selection.items.len == 1) canvas_levels.contextOfObject(doc.selection.items[0]) else .selection;
 }
@@ -327,10 +328,10 @@ pub fn pick(at: geom.Point) void {
     // anywhere else picks as usual.
     if (canvas_pointer.textTrackAt(at)) |t| doc.state.context = .{ .region = .{ .parent = t.parent, .region = t.region } };
     if (flow_view.cursorAt(at)) |c| {
-        doc.track_cursor = c;
+        writing.put(c);
         return;
     }
-    doc.track_cursor = null;
+    writing.leave();
     // Empty space is the worksheet, or on a canvas the shown space itself.
     doc.state.context = app.workspaceContext();
     doc.selection.clearRetainingCapacity();
@@ -380,7 +381,7 @@ pub fn pick(at: geom.Point) void {
             if (l.run) |run| {
                 if (contains(sheet_view.onSheet(pi, l.box), at)) {
                     doc.state.context = .{ .region = .{ .parent = pi, .region = run.region } };
-                    doc.track_cursor = .{ .parent = pi, .region = run.region, .index = run.item + 1 };
+                    writing.put(.{ .parent = pi, .region = run.region, .index = run.item + 1 });
                 }
                 continue;
             }

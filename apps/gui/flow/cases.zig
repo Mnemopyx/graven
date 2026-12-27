@@ -8,6 +8,7 @@ const words = @import("../words.zig");
 const Parent = layout.model.Parent;
 const app = @import("../main.zig");
 const doc = @import("../doc.zig");
+const writing = @import("../writing.zig");
 const flow_edit = @import("edit.zig");
 
 /// How opaque the case overlay is over the canvas.
@@ -167,39 +168,37 @@ pub fn caseSort(txt: []const u8) ?layout.model.Sort {
 /// Puts `sort` in at the flow cursor (over the selection; a run it is in
 /// split there), the cursor after it.
 pub fn insertSort(sort: layout.model.Sort) void {
-    if (sort == .text) return flow_edit.typeIntoFlow(sort.text);
-    _ = flow_edit.deleteFlowSelection();
-    const c = doc.track_cursor orelse return;
+    const c = writing.flow() orelse return;
+    if (sort == .text) return writing.act(.{ .type = sort.text });
     const pal = paletteFor(c.parent, c.region) orelse return;
-    const index = app.act(.splitAt, .{ c.parent, c.region, flow_edit.flowPos(c) }) catch return;
-    flow_edit.setFlowPos(.{ .index = index });
-    switch (sort) {
-        .text => unreachable,
-        .tile => |t| {
-            const proto = if (t.prototype) |p| (if (doc.state.model.protoIndex(p) != null) p else pal.prototype) else pal.prototype;
-            const size = switch (t.size) {
-                .units => |u| u,
-                .step => |k| if (k < pal.tile_count) pal.tiles[k] else return,
-            };
-            _ = app.act(.insertTile, .{ c.parent, c.region, index, proto, size }) catch return;
+    writing.act(.{
+        .sort = switch (sort) {
+            .text => unreachable,
+            .tile => |t| .{ .tile = .{
+                .prototype = if (t.prototype) |p| (if (doc.state.model.protoIndex(p) != null) p else pal.prototype) else pal.prototype,
+                .size = switch (t.size) {
+                    .units => |u| u,
+                    .step => |k| if (k < pal.tile_count) pal.tiles[k] else return,
+                },
+            } },
+            // The palette's blanks are in the prototype's u, as its tiles
+            // are; a blank is stored in its track's unit.
+            .blank => |b| .{ .blank = blk: {
+                const size = switch (b.size) {
+                    .units => |u| u,
+                    .step => |k| if (k < pal.blanks.len) pal.blanks[k] else return,
+                };
+                const pitch = doc.state.model.regionsIn(c.parent)[c.region].pitchMm();
+                break :blk size * doc.state.model.proto(pal.prototype).unitIn(pitch) / pitch;
+            } },
         },
-        .blank => |b| {
-            const size = switch (b.size) {
-                .units => |u| u,
-                .step => |k| if (k < pal.blanks.len) pal.blanks[k] else return,
-            };
-            const r = doc.state.model.regionsIn(c.parent)[c.region];
-            const unit = doc.state.model.proto(pal.prototype).unitIn(r.pitchMm());
-            _ = app.act(.insertBlank, .{ c.parent, c.region, index, size * unit / r.pitchMm() }) catch return;
-        },
-    }
-    flow_edit.setFlowPos(.{ .index = index + 1 });
+    });
 }
 
 /// A sort as a key of the overlay shows it: text as it is, a tile or a
 /// blank by its length.
 fn sortLabel(a: std.mem.Allocator, sort: layout.model.Sort) []const u8 {
-    const c = doc.track_cursor;
+    const c = writing.flow();
     const pal = if (c) |cc| paletteFor(cc.parent, cc.region) else null;
     // The length it would have here, for its short id.
     const size: ?layout.model.SortSize = switch (sort) {
@@ -220,7 +219,7 @@ fn sortLabel(a: std.mem.Allocator, sort: layout.model.Sort) []const u8 {
 /// it, its sort below, its upper case's above right. Keys the case leaves
 /// alone are faint.
 pub fn caseOverlay() void {
-    if (doc.track_cursor == null or case_picker) return;
+    if (writing.flow() == null or case_picker) return;
     const ci = active_case orelse return;
     const cs = caseAt(ci) orelse return;
     const a = dvui.currentWindow().arena();
@@ -292,7 +291,7 @@ pub fn caseOverlay() void {
 /// By the caret while a case is active: its name; while one is chosen,
 /// the cases with their digits.
 pub fn caseHint() void {
-    if (doc.track_cursor == null) {
+    if (writing.flow() == null) {
         case_picker = false;
         return;
     }
