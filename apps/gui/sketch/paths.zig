@@ -90,14 +90,6 @@ pub fn skTouches(s: *const skl.Sketch, c: skl.Constraint, g: skl.GeomId) bool {
     return false;
 }
 
-/// Halfway along wire `w`'s path, where its length is noted.
-pub fn skWireMiddle(s: *const skl.Sketch, w: u32) ?geom.Point {
-    const wire = skl.wires.get(s, w) orelse return null;
-    const r = skl.wires.measure(s, dvui.currentWindow().arena(), wire.pieces.items) catch return null;
-    const p = r.m.at(r.m.length() / 2) orelse return null;
-    return p.at;
-}
-
 /// The length constraint on wire `w`, if it has one.
 pub fn skWireLength(s: *const skl.Sketch, w: u32) ?skl.ConstraintId {
     for (s.constraints.items, 0..) |c, ci| switch (c.kind) {

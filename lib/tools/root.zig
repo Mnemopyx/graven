@@ -36,6 +36,7 @@ const layout = @import("graven_layout");
 
 pub const skl = layout.model.sketch_;
 pub const Point = layout.geom.Point;
+pub const Segment = layout.geom.Segment;
 pub const SketchEdit = layout.model.SketchEdit;
 /// How a sketch's marks are measured and placed.
 pub const marks = layout.sketch_marks;

@@ -208,13 +208,19 @@ pub fn loupePointer(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
     cw.mouse_pt = loupeMap(loupe_anchor.?, loupe_real);
 }
 
+/// Whether the system lets the pointer be put somewhere.
+pub fn canWarp() bool {
+    if (dvui.backend.kind != .sdl3) return false;
+    const drv = dvui.backend.c.SDL_GetCurrentVideoDriver() orelse return false;
+    return !std.mem.eql(u8, std.mem.span(drv), "wayland");
+}
+
 /// Puts the system pointer at `q` (device pixels) where the system allows
 /// it (X11, Windows, macOS; not Wayland). Whether it did.
 pub fn warpPointerToPx(q: dvui.Point.Physical) bool {
     if (dvui.backend.kind != .sdl3) return false;
+    if (!canWarp()) return false;
     const c = dvui.backend.c;
-    const drv = c.SDL_GetCurrentVideoDriver() orelse return false;
-    if (std.mem.eql(u8, std.mem.span(drv), "wayland")) return false;
     // Window coordinates per pixel as SDL has them (not DVUI's natural
     // scale, which X11's scaling factor sets without changing them).
     const win = dvui.currentWindow().backend.impl.window;

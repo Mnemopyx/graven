@@ -114,6 +114,7 @@ const Feature = layout.model.Feature;
 const strokefont = geom.strokefont;
 const SkTool = @import("../sketch/tools.zig").SkTool;
 const canvas_loupe = @import("loupe.zig");
+const canvas_magnify = @import("magnify.zig");
 const canvas_panels = @import("panels.zig");
 const canvas_groups = @import("groups.zig");
 const canvas_shapes = @import("shapes.zig");
@@ -216,6 +217,8 @@ fn canvas(active: bool, view: u8) void {
         const ns_ = dvui.windowNaturalScale();
         dvui.wantTextInput(.{ .x = area.x / ns_, .y = area.y / ns_, .w = area.w / ns_, .h = area.h / ns_ });
     }
+    // (Before the events, which are placed by the view as it is now.)
+    if (active) canvas_magnify.tick(view, area);
     // The loupe's pointer: inside it, the hand moves the canvas pointer at
     // a third of its speed, so what is under the reticle moves with it.
     if (active) canvas_loupe.loupePointer(box, area);

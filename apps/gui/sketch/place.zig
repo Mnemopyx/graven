@@ -43,6 +43,7 @@ const sketch_tools = @import("tools.zig");
 const sketch_pick = @import("pick.zig");
 const tools = @import("graven_tools");
 const sketch_run = @import("run.zig");
+const sketch_ink = @import("ink.zig");
 const canvas_snap = @import("../canvas/snap.zig");
 const figure_tol = layout.model.figure_tolerance;
 
@@ -511,7 +512,7 @@ pub fn skBoxedTimes() f64 {
 pub fn skTypingOrder(buf: *[4]u2) []const u2 {
     switch (skBox()) {
         .drawing => {
-            if (sketch_tools.sk_tool == .offset and sketch_run.clicks().len == 1) {
+            if (sketch_run.asked() == .side) {
                 buf[0] = 2;
                 return buf[0..1];
             }
@@ -606,6 +607,8 @@ pub fn skTypingKey(k: dvui.Event.Key) bool {
         // every other key is the sketch's.
         switch (k.code) {
             .tab => {
+                // (Where an area is taken, Tab steps through those there.)
+                if (sketch_ink.skAreaTool()) return false;
                 if (!sk_box_active) {
                     sk_box_active = true;
                 } else if (order.len > 0) {

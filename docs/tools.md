@@ -49,6 +49,8 @@ What a tool can ask of the kit, beyond a list of questions:
 | `holds` | whether what an answer is on can hold what is offered there (a dragged point: not its own line) |
 | `early` | something to show before the first answer (offset lights what it takes) |
 | `Question.offers` | constraints suggested by an answer, made only when accepted (below) |
+| `Question.fine`, `Tool.fine` | its answer is given closer up than the sketch is seen: where, and how wide if known. Magnify (`/`, a button in the tool's options) is then offered, never done unasked (`apps/gui/canvas/magnify.zig`) |
+| `Maker.guide` | a dashed line the preview shows, for a distance being pulled |
 | `Options` | what is set on the ribbon and in Properties: sides, counts, tiles |
 | `Maker.next`, `choose`, `size`, `lit`, `gone`, `gained` | the next run's first answer (polyline); what is chosen after; the readout's value; what the preview marks |
 

@@ -404,6 +404,37 @@ pub fn drawRound(area: dvui.Rect.Physical, at: geom.Point, m: cdim.Round, place:
     canvas_dims.strokeText(text, pl, colour);
 }
 
+/// An angle as it is drawn in this view, null when its lines meet nowhere.
+pub fn skAngled(s: *const skl.Sketch, c: skl.Constraint) ?cdim.Angled {
+    const m = marks.corner(s, c) orelse return null;
+    var tb: [64]u8 = undefined;
+    const w = strokefont.width(skDimLabel(&tb, c)) * canvas_dims.dim_cap;
+    return cdim.angular(m, c.place, cdim.Style.screen(doc.state.view.ppm / dvui.windowNaturalScale(), w));
+}
+
+/// An angle drawn after drafting practice (`zparades_constraint`'s
+/// `angular`): its arc, extension lines and arrowheads, the value level.
+pub fn drawAngle(area: dvui.Rect.Physical, at: geom.Point, d: cdim.Angled, text: []const u8, colour: dvui.Color, hot: bool) void {
+    const it = struct {
+        at: geom.Point,
+    }{ .at = at };
+    const px = dvui.windowNaturalScale();
+    const thin: dvui.ColorOrGradient = .{ .color = colour.opacity(0.7) };
+    for (d.ext) |e| if (e) |pts| {
+        dvui.Path.stroke(.{ .points = &.{ sketch_session.skPx(area, it, pts[0]), sketch_session.skPx(area, it, pts[1]) } }, .{ .thickness = px, .color = thin });
+    };
+    var arc: [97]dvui.Point.Physical = undefined;
+    const n: usize = @intFromFloat(std.math.clamp(@ceil(d.sweep * @sqrt(d.r * doc.state.view.ppm / px)), 8, 96));
+    for (arc[0 .. n + 1], 0..) |*p, i| p.* = sketch_session.skPx(area, it, d.at(@as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n))));
+    dvui.Path.stroke(.{ .points = arc[0 .. n + 1] }, .{ .thickness = if (hot) 2 * px else px, .color = thin });
+    for (d.arrows) |a| {
+        const pts = [_]dvui.Point.Physical{ sketch_session.skPx(area, it, a.tip), sketch_session.skPx(area, it, a.wings[0]), sketch_session.skPx(area, it, a.wings[1]) };
+        dvui.Path.fillConvex(.{ .points = &pts }, .{ .color = .{ .color = colour } });
+    }
+    const q = sketch_session.skPx(area, it, d.text_at);
+    canvas_dims.strokeText(text, .{ .at = .{ .x = q.x, .y = q.y }, .size = canvas_dims.dim_cap * px, .y_down = true, .align_x = 0.5, .align_y = 0.5 }, colour);
+}
+
 /// A dimension drawn after drafting practice: extension lines, the
 /// dimension line, filled arrowheads and its value, in screen sizes.
 /// The measure's frame is the workspace's moved by `at` (a sketch's
@@ -432,15 +463,21 @@ pub fn drawDimension(area: dvui.Rect.Physical, at: geom.Point, ms: cdim.Measure,
     canvas_dims.strokeText(text, pl, colour);
 }
 
+/// Length `c`, which measures `m`, as it is drawn: a value that does not
+/// fit between its arrows is beside them, and is picked there.
+pub fn skLinear(m: cdim.Measure, c: skl.Constraint) cdim.Drawn {
+    var tb: [64]u8 = undefined;
+    const w = strokefont.width(skDimLabel(&tb, c)) * canvas_dims.dim_cap;
+    return cdim.linear(m, skPlaceOf(c), cdim.Style.screen(doc.state.view.ppm / dvui.windowNaturalScale(), w));
+}
+
 /// A constraint's anchor in the sketch's frame.
 pub fn skAnchor(s: *const skl.Sketch, c: skl.Constraint) ?geom.Point {
     const px = dvui.windowNaturalScale();
     return switch (c.kind) {
         .distance, .distance_x, .distance_y, .line_distance => blk: {
             const ms = marks.measure(s, c) orelse break :blk null;
-            // Where its value sits, as placed (the drafting rules may move a
-            // value that does not fit; this is where it is picked).
-            break :blk cdim.linear(ms, skPlaceOf(c), cdim.Style.screen(doc.state.view.ppm / px, 0)).text_at;
+            break :blk skLinear(ms, c).text_at;
         },
         .radius, .diameter => blk: {
             const m = marks.round(s, c) orelse break :blk null;
@@ -448,14 +485,7 @@ pub fn skAnchor(s: *const skl.Sketch, c: skl.Constraint) ?geom.Point {
             const w = strokefont.width(skDimLabel(&tb, c)) * canvas_dims.dim_cap;
             break :blk cdim.radial(m, c.place, cdim.Style.screen(doc.state.view.ppm / px, w)).text_at;
         },
-        // Beside its joint.
-        .joint_angle => |j| blk: {
-            const q = s.point(j.a) catch break :blk null;
-            const off = 7 * px / @max(doc.state.view.ppm, 1e-6);
-            break :blk .{ .x = q.x + off, .y = q.y + off };
-        },
-        // Halfway along its path.
-        .path_length => |pl| sketch_paths.skWireMiddle(s, pl.wire),
+        .angle => if (skAngled(s, c)) |d| d.text_at else marks.contact(s, c),
         else => marks.contact(s, c),
     };
 }

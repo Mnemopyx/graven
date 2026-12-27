@@ -229,9 +229,9 @@ pub fn measure(s: *const skl.Sketch, c: skl.Constraint) ?cdim.Measure {
 /// A distance from a point to a line, drawn as a dimension across the
 /// line: from the point to its foot on the line. When the point is on a
 /// segment parallel to the line (two parallel sides, Mnemopyx 2026-12-21),
-/// it measures between the two: placed by default in the middle of where
-/// they run side by side, its line moved along them by a drag and kept
-/// within that stretch (`clamp`), with no extension lines while it is.
+/// it measures between the two: at no offset in the middle of where they
+/// run side by side, with no extension lines anywhere along them; past
+/// their ends (Mnemopyx, 2026-12-27), extension lines carry them out to it.
 fn lineMeasure(s: *const skl.Sketch, p: skl.PointRef, line: skl.GeomId) ?cdim.Measure {
     if (line >= s.geometry.items.len) return null;
     const l = lineOf(s, s.geometry.items[line]) orelse return null;
@@ -290,25 +290,174 @@ fn dot(a: geom.Point, b: geom.Point) f64 {
     return a.x * b.x + a.y * b.y;
 }
 
-/// A dimension's place kept to what it measures: one between edges
-/// (`Measure.extent`) stays where they run side by side (or along the one
-/// edge it has), so it is always drawn across them: `raw` (as dragged)
-/// moved there, its value kept within reach as `reached` has it; one
-/// between points stays `reached`.
-pub fn clamp(ms: cdim.Measure, raw: cdim.Placement, reached: cdim.Placement) cdim.Placement {
-    var lo: f64 = -std.math.inf(f64);
-    var hi: f64 = std.math.inf(f64);
-    var any = false;
-    for (ms.extent) |e| if (e) |r| {
-        lo = @max(lo, @min(r[0], r[1]));
-        hi = @min(hi, @max(r[0], r[1]));
-        any = true;
+/// What an angle measures, for drawing it after drafting practice: where
+/// its two lines meet, and the turn that its value is. Null when they are
+/// near enough parallel to meet nowhere.
+pub fn corner(s: *const skl.Sketch, c: skl.Constraint) ?cdim.Corner {
+    const e = switch (c.kind) {
+        .angle => |x| x,
+        else => return null,
     };
-    if (!any or lo > hi) return reached;
-    const at = dot(.{ .x = (ms.p0.x + ms.p1.x) / 2, .y = (ms.p0.y + ms.p1.y) / 2 }, ms.normal);
-    var p = reached;
-    p.offset = std.math.clamp(raw.offset, lo - at, hi - at);
-    return p;
+    if (e.a >= s.geometry.items.len or e.b >= s.geometry.items.len) return null;
+    const gs = [2]skl.GeomId{ e.a, e.b };
+    const la = lineOf(s, s.geometry.items[e.a]) orelse return null;
+    const lb = lineOf(s, s.geometry.items[e.b]) orelse return null;
+    const cross = la.d.x * lb.d.y - la.d.y * lb.d.x;
+    if (@abs(cross) < 1e-4) return null;
+    const t = ((lb.p.x - la.p.x) * lb.d.y - (lb.p.y - la.p.y) * lb.d.x) / cross;
+    const vertex: geom.Point = .{ .x = la.p.x + la.d.x * t, .y = la.p.y + la.d.y * t };
+    // The value, brought to how the lines lie now (it holds them as lines,
+    // whichever way each was drawn).
+    const now = std.math.atan2(cross, dot(la.d, lb.d)) - e.value;
+    const turn = @rem(e.value, 2 * std.math.pi) + (now - std.math.pi * @round(now / std.math.pi));
+    if (@abs(turn) < 1e-3) return null;
+    const a = std.math.atan2(la.d.y, la.d.x);
+    // Anticlockwise from the first to the second.
+    const from = if (turn > 0) a else a + turn;
+    const order = if (turn > 0) gs else [2]skl.GeomId{ gs[1], gs[0] };
+    var out: cdim.Corner = .{ .vertex = vertex, .from = from, .sweep = @abs(turn), .runs = undefined };
+    var side: f64 = 0;
+    for (&out.runs, order, [2]f64{ from, from + @abs(turn) }) |*r, g, way| {
+        const l = lineOf(s, s.geometry.items[g]).?;
+        const u: geom.Point = .{ .x = @cos(way), .y = @sin(way) };
+        const p0 = dot(.{ .x = l.p.x - vertex.x, .y = l.p.y - vertex.y }, u);
+        const with = dot(l.d, u);
+        const inf = std.math.inf(f64);
+        r.* = switch (s.geometry.items[g].kind) {
+            .segment => |sg| blk: {
+                const p1 = p0 + with * dist(val(s, sg.a), val(s, sg.b));
+                break :blk .{ @min(p0, p1), @max(p0, p1) };
+            },
+            .ray => if (with > 0) .{ p0, inf } else .{ -inf, p0 },
+            else => .{ -inf, inf },
+        };
+        // A line that crosses at the corner is mostly on one side of it.
+        if (std.math.isFinite(r[0]) and std.math.isFinite(r[1])) side += std.math.sign(r[0] + r[1]) else if (std.math.isFinite(r[0])) side += 1 else if (std.math.isFinite(r[1])) side -= 1;
+    }
+    out.opposite = side < 0;
+    return out;
+}
+
+/// Angle `c` as the one its two lines make where they meet: between them,
+/// whichever way each was drawn (Mnemopyx, 2026-12-27: a corner of 135°
+/// read 45°, the turn from one side to the next), and more than 0. It
+/// holds the same lines the same way.
+pub fn asCorner(s: *const skl.Sketch, c: skl.Constraint) skl.Constraint {
+    var out = c;
+    const e = &out.kind.angle;
+    if (corner(s, out)) |m| {
+        const on = [2]f64{ m.runs[0][0] + m.runs[0][1], m.runs[1][0] + m.runs[1][1] };
+        // One line on each side of the corner (NaN, a line both ways, is
+        // on neither): the angle beside it is the one between them.
+        if (on[0] * on[1] < 0) e.value -= std.math.copysign(@as(f64, std.math.pi), e.value);
+    }
+    if (e.value < 0) {
+        std.mem.swap(skl.GeomId, &e.a, &e.b);
+        e.value = -e.value;
+    }
+    return out;
+}
+
+/// What the sketch's drawing covers (its construction, when that is all
+/// there is): how far out its dimensions may go is counted from there.
+pub fn covers(s: *const skl.Sketch) ?cdim.Box {
+    for ([2]bool{ false, true }) |construction| {
+        var lo: geom.Point = .{ .x = std.math.inf(f64), .y = std.math.inf(f64) };
+        var hi: geom.Point = .{ .x = -std.math.inf(f64), .y = -std.math.inf(f64) };
+        const add = struct {
+            fn f(l: *geom.Point, h: *geom.Point, p: geom.Point, r: f64) void {
+                l.* = .{ .x = @min(l.x, p.x - r), .y = @min(l.y, p.y - r) };
+                h.* = .{ .x = @max(h.x, p.x + r), .y = @max(h.y, p.y + r) };
+            }
+        }.f;
+        for (s.geometry.items) |g| {
+            if (g.removed or g.reference or (g.construction and !construction)) continue;
+            switch (g.kind) {
+                .segment => |sg| for ([2]skl.Pt{ sg.a, sg.b }) |p| add(&lo, &hi, val(s, p), 0),
+                .circle => |c| add(&lo, &hi, val(s, c.c), @abs(s.vars.items[c.r])),
+                .arc => |c| {
+                    // Its ends and its middle, and where it goes out
+                    // farthest along the axes.
+                    const o = val(s, c.c);
+                    const a = val(s, c.a);
+                    const b = val(s, c.b);
+                    const r = dist(o, a);
+                    const from = std.math.atan2(a.y - o.y, a.x - o.x);
+                    const tau = 2 * std.math.pi;
+                    const sweep = @mod(std.math.atan2(b.y - o.y, b.x - o.x) - from, tau);
+                    add(&lo, &hi, a, 0);
+                    add(&lo, &hi, b, 0);
+                    for ([_][2]f64{ .{ 1, 0 }, .{ 0, 1 }, .{ -1, 0 }, .{ 0, -1 } }) |u| {
+                        if (@mod(std.math.atan2(u[1], u[0]) - from, tau) <= sweep) add(&lo, &hi, .{ .x = o.x + r * u[0], .y = o.y + r * u[1] }, 0);
+                    }
+                },
+                .ellipse => |e| {
+                    const k = s.ellipseFrame(e);
+                    for (0..25) |i| {
+                        const t = k.t0 + k.sweep * @as(f64, @floatFromInt(i)) / 24;
+                        add(&lo, &hi, .{ .x = k.c.x + k.u.x * @cos(t) + k.v.x * @sin(t), .y = k.c.y + k.u.y * @cos(t) + k.v.y * @sin(t) }, 0);
+                    }
+                },
+                .bezier => |bz| for (s.bezierPoints(bz)) |p| add(&lo, &hi, p, 0),
+                else => {},
+            }
+        }
+        if (lo.x <= hi.x) return .{ lo, hi };
+    }
+    return null;
+}
+
+/// Where new length `id` stands (Mnemopyx, 2026-12-27: dimensions outside
+/// their shape): `off` (mm) outside what it measures, on the side `side`
+/// (1: its normal's), a distance between edges past both their ends on the
+/// side nearer the drawing's outside, up or left of two alike; and out past
+/// the lengths already along there, `step` from one to the next. Null when
+/// it is no length.
+pub fn outside(s: *const skl.Sketch, id: skl.ConstraintId, side: f64, off: f64, step: f64) ?f64 {
+    const c = s.constraints.items[id];
+    const ms = measure(s, c) orelse return null;
+    const n = ms.normal;
+    const at = (dot(ms.p0, n) + dot(ms.p1, n)) / 2;
+    var way = side;
+    var line = at + side * off;
+    if (c.kind == .line_distance) {
+        var lo = @min(dot(ms.p0, n), dot(ms.p1, n));
+        var hi = @max(dot(ms.p0, n), dot(ms.p1, n));
+        for (ms.extent) |e| if (e) |r| for (r) |v| if (std.math.isFinite(v)) {
+            lo = @min(lo, v);
+            hi = @max(hi, v);
+        };
+        const up: f64 = if (n.y > 1e-6 or (@abs(n.y) <= 1e-6 and n.x < 0)) 1 else -1;
+        way = up;
+        if (covers(s)) |b| {
+            const middle = dot(mid(b[0], b[1]), n);
+            const half = (@abs(n.x) * (b[1].x - b[0].x) + @abs(n.y) * (b[1].y - b[0].y)) / 2;
+            const above = middle + half - hi;
+            const below = lo - (middle - half);
+            if (@abs(above - below) > off / 6) way = if (above < below) 1 else -1;
+        }
+        line = if (way > 0) hi + off else lo - off;
+    }
+    const a0 = @min(dot(ms.p0, ms.dir), dot(ms.p1, ms.dir)) - step / 2;
+    const a1 = @max(dot(ms.p0, ms.dir), dot(ms.p1, ms.dir)) + step / 2;
+    var again = true;
+    for (0..32) |_| {
+        if (!again) break;
+        again = false;
+        for (s.constraints.items, 0..) |o, i| {
+            if (i == id or o.place.hidden) continue;
+            const m = measure(s, o) orelse continue;
+            if (@abs(m.dir.x * ms.dir.y - m.dir.y * ms.dir.x) > 1e-3) continue;
+            const b0 = @min(dot(m.p0, ms.dir), dot(m.p1, ms.dir));
+            const b1 = @max(dot(m.p0, ms.dir), dot(m.p1, ms.dir));
+            if (b1 < a0 or b0 > a1) continue;
+            const its = dot(mid(m.p0, m.p1), n) + placeOf(o, off).offset * dot(m.normal, n);
+            if (@abs(its - line) >= step * 0.95) continue;
+            line = its + way * step;
+            again = true;
+        }
+    }
+    return line - at;
 }
 
 /// Whether a constraint is drawn as a sigil of its own (the GUI's `sigils.zig`): a
@@ -326,9 +475,15 @@ pub fn isSigil(c: skl.Constraint) bool {
 }
 
 /// Whether a dimension is drawn after drafting practice, and so is placed
-/// by dragging it (a distance, radius or diameter).
+/// by dragging it (a distance, radius, diameter or angle; a path's length
+/// or a joint's angle, joined to it by a thin line as a sigil is).
 pub fn placeable(s: *const skl.Sketch, c: skl.Constraint) bool {
-    return measure(s, c) != null or round(s, c) != null or isSigil(c);
+    return measure(s, c) != null or round(s, c) != null or corner(s, c) != null or byContact(c);
+}
+
+/// Whether `c`'s place is an offset from where it touches what it holds.
+fn byContact(c: skl.Constraint) bool {
+    return isSigil(c) or c.kind == .angle or c.kind == .path_length or c.kind == .joint_angle;
 }
 
 /// Constraint `c`'s placement as drawn: a length (a distance, across or up)
@@ -348,16 +503,18 @@ pub fn placeOf(c: skl.Constraint, stand_off: f64) cdim.Placement {
 
 /// Constraint `c`'s placement once its mark is dragged to `to`: a
 /// dimension's value slides along its line and the line across with it,
-/// within `reach` (mm) of what it measures; a radius's line turns to it; a
+/// within `reach` (mm) of what it measures and of the drawing, so it can go
+/// outside whatever it is in; a radius's line turns to it; an angle's arc
+/// goes out to it; a
 /// sigil's centre goes there, kept as its offset from its point of contact
 /// (Mnemopyx 2026-12-22). Null when it is not placed by dragging.
 pub fn draggedTo(s: *const skl.Sketch, c: skl.Constraint, to: geom.Point, stand_off: f64, reach: f64) ?cdim.Placement {
     if (measure(s, c)) |ms| {
-        const raw = cdim.textAt(ms, placeOf(c, stand_off), to);
-        return clamp(ms, raw, cdim.withinReach(ms, raw, reach));
+        return cdim.withinReachOf(ms, covers(s), cdim.textAt(ms, placeOf(c, stand_off), to), reach);
     }
-    if (round(s, c)) |m| return cdim.radialWithinReach(m, cdim.radialTextAt(m, c.place, to), reach);
-    if (!isSigil(c)) return null;
+    if (round(s, c)) |m| return cdim.radialWithinReachOf(m, covers(s), cdim.radialTextAt(m, c.place, to), reach);
+    if (corner(s, c)) |m| return cdim.angularTextAt(m, covers(s), c.place, to, reach);
+    if (!byContact(c)) return null;
     const touch = contact(s, c) orelse return null;
     var pl = c.place;
     pl.sigil = .{ .x = to.x - touch.x, .y = to.y - touch.y };
@@ -395,11 +552,19 @@ pub fn curveMid(s: *const skl.Sketch, g: skl.GeomId) ?geom.Point {
 
 /// Where constraint `c` touches what it holds: a sigil's place until it is
 /// moved, and what it is joined to by a line after. Null for one whose
-/// place is of what it is drawn as (a length, a radius, a joint's angle, a
-/// path's length).
+/// place is of what it is drawn as (a length, a radius).
 pub fn contact(s: *const skl.Sketch, c: skl.Constraint) ?geom.Point {
     return switch (c.kind) {
-        .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .joint_angle, .path_length => null,
+        .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter => null,
+        .joint_angle => |j| s.point(j.a) catch null,
+        // Halfway along its path.
+        .path_length => |pl| blk: {
+            const w = skl.wires.get(s, pl.wire) orelse break :blk null;
+            var arena: std.heap.ArenaAllocator = .init(std.heap.smp_allocator);
+            defer arena.deinit();
+            const r = skl.wires.measure(s, arena.allocator(), w.pieces.items) catch break :blk null;
+            break :blk (r.m.at(r.m.length() / 2) orelse break :blk null).at;
+        },
         .coincident => |ps| s.point(ps[0]) catch null,
         .horizontal, .vertical => |l| switch (l) {
             .geom => |g| curveMid(s, g),

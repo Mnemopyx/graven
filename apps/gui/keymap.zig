@@ -72,7 +72,7 @@ pub const modes = [_]M{
     // A panel's grid instances being placed.
     .{ .name = "panel-edit", .kind = .major, .lifetime = .until_left, .parent = "global", .allows = &.{"panel-edit"} },
     // A sketch being drawn and constrained, and its summary.
-    .{ .name = "sketch", .kind = .major, .lifetime = .until_left, .parent = "global", .allows = &.{ "sketch.tab", "sketch.cancel", "sketch.finish", "sketch.delete", "sketch.select-all", "sketch.constraint", "sketch.tool", "sketch.ink", "sketch.stroke-tool", "sketch.fill-tool", "sketch.fill", "sketch.caption", "sketch.connect", "sketch.divide", "sketch.end", "sketch.show", "sketch.palette", "sketch.transform", "polygon", "tessellate" } },
+    .{ .name = "sketch", .kind = .major, .lifetime = .until_left, .parent = "global", .allows = &.{ "sketch.tab", "sketch.cancel", "sketch.finish", "sketch.delete", "sketch.select-all", "sketch.constraint", "sketch.tool", "sketch.ink", "sketch.stroke-tool", "sketch.fill-tool", "sketch.fill", "sketch.caption", "sketch.connect", "sketch.divide", "sketch.end", "sketch.show", "sketch.palette", "sketch.transform", "sketch.magnify", "polygon", "tessellate" } },
     .{ .name = "sketch.summary", .kind = .sub, .parent = "sketch", .allows = &.{"sketch.summary"} },
     // Text being typed somewhere, the canvas or a field (whatever asked
     // for text input last frame): the digraph key, and the two characters
@@ -469,6 +469,8 @@ pub const action_defs = [_]A{
     // The variant of the tool that is on, by its digit.
     .{ .name = "sketch.tool.variant", .param = .int },
     .{ .name = "sketch.transform" },
+    // Close up on where a tool wants an answer placed finely, and back.
+    .{ .name = "sketch.magnify" },
     .{ .name = "sketch.ink", .repeat = true },
     .{ .name = "sketch.stroke-tool" },
     .{ .name = "sketch.fill-tool" },
@@ -987,6 +989,7 @@ pub const binds = [_]B{
     // The Transform tool in a sketch (O is point-on here): Q; M then
     // switches rotate, skew and scale.
     .{ .mode = "sketch", .chord = "q", .action = "sketch.transform" },
+    .{ .mode = "sketch", .chord = "slash", .action = "sketch.magnify" },
     .{ .mode = "sketch", .chord = "u", .action = "sketch.end.update" },
     .{ .mode = "sketch", .chord = "x", .action = "sketch.end.discard" },
     .{ .mode = "sketch", .chord = "w", .action = "sketch.show.ink-only" },

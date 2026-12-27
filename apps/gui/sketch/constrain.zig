@@ -382,7 +382,7 @@ fn skMakes(s: *const skl.Sketch, kind: SkKind, p: SkSelParts, out: []skl.Constra
             const la = marks.lineOf(s, s.geometry.items[ga]) orelse return 0;
             const lb = marks.lineOf(s, s.geometry.items[gb]) orelse return 0;
             const v = std.math.atan2(la.d.x * lb.d.y - la.d.y * lb.d.x, la.d.x * lb.d.x + la.d.y * lb.d.y);
-            out[0] = .{ .kind = .{ .angle = .{ .a = ga, .b = gb, .value = v } } };
+            out[0] = marks.asCorner(s, .{ .kind = .{ .angle = .{ .a = ga, .b = gb, .value = v } } });
             n = 1;
         },
         .fixed => if (p.np > 0 and p.nc == 0) {
@@ -883,8 +883,11 @@ pub fn skDistanceOrPathLength(area: dvui.Rect.Physical) void {
     sketch_paths.skHoldWireLength(w, false);
 }
 
+/// From one length to the next put outside it, pixels.
+const dim_step = 20;
+
 /// Where a new dimension first stands: a length outside the shape it is
-/// on; a radius or diameter on a curve that has one already turned a
+/// on, and past the lengths there already (`marks.outside`); a radius or diameter on a curve that has one already turned a
 /// quarter turn from it, so the two do not lie on one another.
 fn skPlaceNew(id: skl.ConstraintId) void {
     const it = sketch_session.skItem() orelse return;
@@ -892,11 +895,12 @@ fn skPlaceNew(id: skl.ConstraintId) void {
     if (id >= s.constraints.items.len) return;
     const c = s.constraints.items[id];
     if (marks.measure(s, c)) |ms| {
-        if (c.kind == .line_distance) return;
         const off = sketch_annotate.skStandOff();
-        if (!inward(s, ms, off)) return;
+        const to = marks.outside(s, id, if (c.kind != .line_distance and inward(s, ms, off)) -1 else 1, off, off * dim_step / sketch_annotate.dim_stand_off) orelse return;
+        // Where it stands by itself already.
+        if (@abs(to - marks.placeOf(c, off).offset) < off / 100) return;
         var pl = c.place;
-        pl.offset = -off;
+        pl.offset = to;
         _ = sketch_session.skEdit(.{ .place = .{ .c = id, .place = pl } });
         return;
     }

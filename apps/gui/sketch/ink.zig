@@ -25,43 +25,10 @@ const sketch_session = @import("session.zig");
 const sketch_tools = @import("tools.zig");
 const sketch_pick = @import("pick.zig");
 const sketch_select = @import("select.zig");
+const sketch_run = @import("run.zig");
 const skl = layout.model.sketch_;
 const Tags = layout.tags.Tags;
 const pad_colour = layout.fab.stock_colour;
-
-/// Tessellate with closed paths chosen (curves, pieces, an object chosen
-/// whole): they are tessellated, combined even-odd. An object's
-/// construction (a polygon's circles) is left out when the rest closes by
-/// itself.
-pub fn skTessellateSelection() void {
-    const it = sketch_session.skItem() orelse return;
-    var buf: [256]skl.pieces.Found = undefined;
-    const all = skFound(&buf);
-    if (all.len == 0) return;
-    var drawn_buf: [256]skl.pieces.Found = undefined;
-    var n: usize = 0;
-    for (all) |f| if (f.geom < it.sketch.geometry.items.len and !it.sketch.geometry.items[f.geom].construction) {
-        drawn_buf[n] = f;
-        n += 1;
-    };
-    const fs = if (n > 0 and skFoundCloses(it.sketch, drawn_buf[0..n])) drawn_buf[0..n] else all;
-    if (!skFoundCloses(it.sketch, fs)) return app.tell("Tessellate: the selection is not a closed path; click inside an area instead. ");
-    if (sketch_session.skEdit(.{ .tessellate_pieces = .{ .found = fs, .sides = sketch_tools.options.tile, .whole = sketch_tools.options.whole } })) |g| {
-        sk_area_tess = g;
-        doc.sk_sel.clearRetainingCapacity();
-        if (skl.composite.objectOf(it.sketch, g)) |o| sketch_select.skSelectObject(it.sketch, o, false, null);
-        app.tell("The selection tessellated; Ctrl+click adds more areas to it. ");
-    }
-}
-
-/// Whether pieces `fs` make closed paths, end to end.
-fn skFoundCloses(s: *const skl.Sketch, fs: []const skl.pieces.Found) bool {
-    const a = dvui.currentWindow().arena();
-    var segs: std.ArrayList(geom.Segment) = .empty;
-    for (fs) |f| skl.pieces.foundSegments(s, a, f, &segs) catch return false;
-    const ch = skl.Sketch.chain(a, segs.items) catch return false;
-    return ch.wires.len > 0 and ch.open == 0;
-}
 
 /// The selected curves and pieces of curves, as chosen pieces (a curve
 /// whole), for ink and fills.
@@ -153,18 +120,20 @@ var sk_area_fill: ?usize = null;
 
 pub var sk_area_tess: ?u32 = null;
 
-/// Whether a tool that takes areas is on: the fill tool, or Tessellate.
+/// Whether a click now takes an area: the fill tool, or Tessellate before
+/// its first click.
 pub fn skAreaTool() bool {
-    return (sk_ink_tool == .fill and sketch_tools.sk_tool == .none) or sketch_tools.sk_tool == .tessellate;
+    return (sk_ink_tool == .fill and sketch_tools.sk_tool == .none) or (sketch_tools.sk_tool == .tessellate and (sketch_run.clicks().len == 0 or sketch_run.busy()));
 }
 
 /// The areas round `q`, from the frame's arena.
 pub fn skAreas(s: *const skl.Sketch, q: geom.Point) []skl.pieces.Area {
     // The fill tool's: to the nearest path of drawn geometry, construction
-    // ignored (the owner, 2026-12-01); a tessellation's, every curve.
+    // ignored (the owner, 2026-12-01); a tessellation's, those a pattern
+    // centred there may fill, or, joining, the area there itself.
     const ar = dvui.currentWindow().arena();
     if (sketch_tools.sk_tool != .tessellate) return skl.pieces.inkAreasAround(s, ar, q) catch &.{};
-    return skl.pieces.areasAround(s, ar, q) catch &.{};
+    return skl.pieces.tileAreas(s, ar, q, sketch_run.joining()) catch &.{};
 }
 
 /// The area round `q` at the level chosen (the largest when there are
@@ -190,8 +159,8 @@ pub fn skAreaStep(back: bool) void {
 /// What area level `k` of `all` is, for the status line.
 fn skAreaNote(all: []const skl.pieces.Area, k: u32) []const u8 {
     const a = all[@min(k, all.len - 1)];
-    return std.fmt.bufPrint(&app.status_buf, "{s} ({d} of {d}): Tab a larger one, Shift+Tab a smaller; click to {s}, Ctrl+click to add it to the last. ", .{
-        if (a.kind == .face) "The face here" else "The path round it",
+    return std.fmt.bufPrint(&app.status_buf, "{s} ({d} of {d}): Tab for the next, Shift+Tab back; click to {s}, Ctrl+click to add it to the last. ", .{
+        if (a.round) "Round the hole here" else if (a.kind == .face) "The face here" else "The path round it",
         @min(k, all.len - 1) + 1,
         all.len,
         if (sketch_tools.sk_tool == .tessellate) "tessellate it" else "fill it",
