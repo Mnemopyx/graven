@@ -232,7 +232,7 @@ pub fn skFindHits(s: *const skl.Sketch, q: geom.Point, radius: f64, hidden: Tags
         if (sk_nhits >= sk_hits.len) break;
         if (c.place.hidden or !hidden.showsTag(.dimensions)) continue;
         const text_at: geom.Point, const near = if (marks.measure(s, c)) |ms| blk: {
-            const d = cdim.linear(ms, sketch_annotate.skPlaceOf(c), cdim.Style.screen(doc.state.view.ppm / px, 0));
+            const d = sketch_annotate.skLinear(ms, c);
             break :blk .{ d.text_at, @min(skDist(d.text_at, q), segPointDist(d.line[0], d.line[1], q)) };
         } else if (marks.round(s, c)) |m| blk: {
             var tb: [64]u8 = undefined;
@@ -242,7 +242,7 @@ pub fn skFindHits(s: *const skl.Sketch, q: geom.Point, radius: f64, hidden: Tags
             const lift = canvas_dims.dim_cap / 2 / doc.state.view.ppm;
             const mid: geom.Point = .{ .x = d.text_at.x - d.text_dir.y * lift, .y = d.text_at.y + d.text_dir.x * lift };
             break :blk .{ d.text_at, @min(@min(skDist(d.text_at, q), skDist(mid, q)), segPointDist(d.line[0], d.line[1], q)) };
-        } else continue;
+        } else if (sketch_annotate.skAngled(s, c)) |d| .{ d.text_at, @min(skDist(d.text_at, q), d.off(q)) } else continue;
         if (near > radius) continue;
         sk_hits[sk_nhits] = .{ .pick = .{ .constraint = @intCast(ci) }, .at = text_at };
         sk_nhits += 1;

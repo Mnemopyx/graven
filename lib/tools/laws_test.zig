@@ -333,8 +333,10 @@ test "a dimension's value dragged: only its place changes, within reach, in one 
     const steps = b.h.stepCount();
     const vars = try testing.allocator.dupe(f64, s.vars.items);
     defer testing.allocator.free(vars);
-    // Of the level line, 0 to 40 at 10 up: its value taken to (25, 17).
-    for ([_][2]f64{ .{ 17, 7 }, .{ 90, 12 } }) |to| {
+    // Of the level line, 0 to 40 at 10 up: its value taken to (25, 17);
+    // then far off, where it stops `reach` past the drawing's edge.
+    const top = tools.marks.covers(s).?[1].y;
+    for ([_][2]f64{ .{ 17, 7 }, .{ 900, top + 12 - 10 } }) |to| {
         b.s.choose(&tools.drag);
         try testing.expectEqual(null, b.s.answer(b.view(), .{ .at = .{ .x = 20, .y = 10 }, .on = .{ .constraint = c } }));
         try testing.expectEqual(.free, b.s.question().?.kind);
@@ -346,6 +348,39 @@ test "a dimension's value dragged: only its place changes, within reach, in one 
         try testing.expectEqualSlices(f64, vars, now.vars.items);
     }
     try testing.expectEqual(steps + 2, b.h.stepCount());
+}
+
+test "new widths stand outside the drawing, one past the other; a corner reads its own angle" {
+    const a = testing.allocator;
+    const marks = tools.marks;
+    var s = try tools.skl.Sketch.init(a);
+    defer s.deinit(a);
+    // A plate 80 by 50, its upper right corner cut; a slot's sides in it.
+    const l = try s.addSegment(a, .{ .x = -50, .y = 30 }, .{ .x = -50, .y = -20 }, false);
+    const r = try s.addSegment(a, .{ .x = 30, .y = -20 }, .{ .x = 30, .y = 10 }, false);
+    const cut = try s.addSegment(a, .{ .x = 30, .y = 10 }, .{ .x = 10, .y = 30 }, false);
+    const top = try s.addSegment(a, .{ .x = 10, .y = 30 }, .{ .x = -50, .y = 30 }, false);
+    const s0 = try s.addSegment(a, .{ .x = -35, .y = 15 }, .{ .x = -35, .y = -5 }, false);
+    const s1 = try s.addSegment(a, .{ .x = -25, .y = -5 }, .{ .x = -25, .y = 15 }, false);
+    var at: [2]f64 = undefined;
+    for (&at, [2][2]u32{ .{ l, r }, .{ s0, s1 } }) |*y, g| {
+        const c = try s.addConstraint(a, .{ .kind = .{ .line_distance = .{ .p = .{ .geom = g[0], .role = .start }, .line = g[1], .value = 0 } }, .driving = false });
+        const ms = marks.measure(&s, s.constraints.items[c]).?;
+        const off = marks.outside(&s, c, 1, 5, 5).?;
+        s.constraints.items[c].place.offset = off;
+        y.* = (ms.p0.y + ms.p1.y) / 2 + off * ms.normal.y;
+        // Dragged far off, it stops the reach past the plate, not the slot.
+        const far = marks.draggedTo(&s, s.constraints.items[c], .{ .x = -30, .y = 900 }, 5, 40).?;
+        try testing.expectApproxEqAbs(70, (ms.p0.y + ms.p1.y) / 2 + far.offset * ms.normal.y, 1e-9);
+    }
+    // Past the plate's top; the slot's own, past the slot's.
+    try testing.expectApproxEqAbs(35, at[0], 1e-9);
+    try testing.expectApproxEqAbs(20, at[1], 1e-9);
+    // Drawn head to tail, the two sides turn 45 degrees; between them is 135.
+    const turn = marks.asCorner(&s, .{ .kind = .{ .angle = .{ .a = cut, .b = top, .value = std.math.pi / 4.0 } } });
+    try testing.expectApproxEqAbs(3 * std.math.pi / 4.0, turn.kind.angle.value, 1e-9);
+    try testing.expectEqual(top, turn.kind.angle.a);
+    try testing.expectEqual(cut, turn.kind.angle.b);
 }
 
 test "a box chooses points inside it and curves inside whole" {

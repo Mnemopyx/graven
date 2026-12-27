@@ -300,6 +300,16 @@ fn crowdOf(ar: std.mem.Allocator, s: *const skl.Sketch, hidden: Tags, view: ?geo
         } else if (layout.sketch_marks.round(s, c)) |m| blk: {
             const d = cdim.radial(m, c.place, style);
             break :blk .{ d.line, d.text_at, d.text_dir };
+        } else if (sketch_annotate.skAngled(s, c)) |d| {
+            for (d.ext) |e| if (e) |x| k.add(.{ .a = x[0], .b = x[1], .cost = Crowd.thin });
+            for (0..8) |i| {
+                const t = @as(f64, @floatFromInt(i)) / 8;
+                k.add(.{ .a = d.at(t), .b = d.at(t + 0.125), .cost = Crowd.thin });
+            }
+            // Its value level, about its middle.
+            const h = @max(w - canvas_dims.dim_cap, 0) / 2 * mm;
+            k.add(.{ .a = .{ .x = d.text_at.x - h, .y = d.text_at.y }, .b = .{ .x = d.text_at.x + h, .y = d.text_at.y }, .r = canvas_dims.dim_cap / 2 * mm + mm, .cost = Crowd.mark });
+            continue;
         } else continue;
         k.add(.{ .a = line[0], .b = line[1], .cost = Crowd.thin });
         // The value above its line, as `canvas_dims.alongPlace` turns it.
@@ -346,7 +356,9 @@ pub fn collect(ar: std.mem.Allocator, s: *const skl.Sketch, hidden: Tags) Marks 
         switch (c.kind) {
             // Marked by their sets' members, below.
             .equal, .equal_angle => continue,
-            .angle, .path_length, .joint_angle => {},
+            // Drawn as a dimension, but for one whose lines meet nowhere.
+            .angle => if (layout.sketch_marks.corner(s, c) != null) continue,
+            .path_length, .joint_angle => {},
             else => if (!layout.sketch_marks.isSigil(c)) continue,
         }
         if (!hidden.showsTag(sketch_annotate.skConstraintTag(c))) continue;
