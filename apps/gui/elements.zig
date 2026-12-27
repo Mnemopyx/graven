@@ -896,6 +896,8 @@ pub const all = [_]Element{
     .{ .id = "panel.outline", .kind = .value, .label = "Outline" },
     .{ .id = "panel.regions", .kind = .value, .label = "Content layouts" },
     .{ .id = "panel.size", .kind = .value, .label = "Size" },
+    .{ .id = "panel.fill", .kind = .choice, .label = "Filled with", .tip = "The fill style its whole outline is filled in, under all it holds" },
+    .{ .id = "panel.holds", .kind = .toggle, .label = "Holds content", .tip = "Text, tiles and figures can be put on it; off, it is only a shape" },
     .{ .id = "panel.shape.kind", .kind = .value, .label = "Shape" },
     .{ .id = "panel.shape.made-as", .kind = .value, .label = "Made as" },
     .{ .id = "panel.shape.w", .kind = .field, .label = "Width, mm" },

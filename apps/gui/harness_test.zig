@@ -920,7 +920,7 @@ fn panel3mf(a: std.mem.Allocator, m: *layout.Model, name: []const u8, face: *lay
     const pi = for (m.panels.items, 0..) |p, i| {
         if (std.mem.eql(u8, m.nameOf(p), name)) break i;
     } else return error.NoSuchPanel;
-    if (m.panels.items[pi].fab.layers.len == 0) return null;
+    if (m.panels.items[pi].part.fab.layers.len == 0) return null;
     const faces = [_]*layout.Face{face};
     var labels: layout.Labels = .init(a, &faces);
     defer labels.deinit();
@@ -1394,26 +1394,26 @@ test "a panel's thickness keeps the unit it was typed in" {
     const gu = layout.gom_units;
     // Typed in inches: kept in inches, read in mm by geometry.
     try r.field("panel.fab.thickness", "0.1in");
-    var fab = api.model().panels.items[pi].fab;
+    var fab = api.model().panels.items[pi].part.fab;
     try std.testing.expectEqual(gu.inch, fab.thickness.unit);
     try std.testing.expectEqual(@as(f64, 0.1), fab.thickness.v);
     try std.testing.expectApproxEqAbs(@as(f64, 2.54), fab.thicknessMm(), 1e-12);
     // A bare number is in its unit now.
     try r.field("panel.fab.thickness", "0.125");
-    fab = api.model().panels.items[pi].fab;
+    fab = api.model().panels.items[pi].part.fab;
     try std.testing.expectEqual(gu.inch, fab.thickness.unit);
     try std.testing.expectApproxEqAbs(@as(f64, 3.175), fab.thicknessMm(), 1e-12);
     // The pop-up converts: the same thickness, in mm.
     try r.choose("panel.fab.thickness:unit", "mm");
-    fab = api.model().panels.items[pi].fab;
+    fab = api.model().panels.items[pi].part.fab;
     try std.testing.expectEqual(gu.mm, fab.thickness.unit);
     try std.testing.expectEqual(@as(f64, 3.175), fab.thickness.v);
     // Another kind is refused.
     try std.testing.expect(try r.refuses("panel.fab.thickness", "30deg"));
-    try std.testing.expectEqual(gu.mm, api.model().panels.items[pi].fab.thickness.unit);
+    try std.testing.expectEqual(gu.mm, api.model().panels.items[pi].part.fab.thickness.unit);
     // A margin too: typed in inches, kept so, the ink area 25.4 mm in.
     try r.field("panel.margins.left", "1in");
-    const mg = api.model().panels.items[pi].margins;
+    const mg = api.model().panels.items[pi].content.margins;
     try std.testing.expectEqual(gu.inch, mg.left.unit);
     try std.testing.expectApproxEqAbs(@as(f64, 25.4), mg.mm().left, 1e-12);
 }
@@ -1728,7 +1728,7 @@ test "a region's rows made into tracks, one a row: the panel the same; a track r
     const pi = for (m.panels.items, 0..) |p, k| {
         if (std.mem.eql(u8, api.model().nameOf(p), "Panel1")) break k;
     } else return error.TestUnexpectedResult;
-    const regions = m.panels.items[pi].regions.items;
+    const regions = m.panels.items[pi].content.regions.items;
     try std.testing.expectEqual(2, regions.len);
     for (regions) |t| try std.testing.expectEqual(layout.model.TileRegion.Kind.track, t.kind);
     try std.testing.expectEqual(m.trackFlow(.{ .panel = pi }, 0).?.id, m.trackFlow(.{ .panel = pi }, 1).?.id);
@@ -1740,10 +1740,10 @@ test "a region's rows made into tracks, one a row: the panel the same; a track r
     _ = try r.rectOf("track.direction");
     try r.press("track.remove");
     try r.frames(3);
-    try std.testing.expectEqual(1, api.model().panels.items[pi].regions.items.len);
+    try std.testing.expectEqual(1, api.model().panels.items[pi].content.regions.items.len);
     try r.key(.z, .lcontrol);
     try r.frames(3);
-    try std.testing.expectEqual(2, api.model().panels.items[pi].regions.items.len);
+    try std.testing.expectEqual(2, api.model().panels.items[pi].content.regions.items.len);
     const again = try panelSvg(a, api.model(), "Panel1", face);
     defer a.free(again);
     try std.testing.expectEqualStrings(before, again);
@@ -1886,21 +1886,21 @@ test "a measurement keeps its own unit: typed with one, picked from its pop-up, 
     const mmOf = layout.model.measure.mmOf;
     // Typed in inches: held in inches, its unit now.
     try r.field("panel.margins.left", "0.5in");
-    try t.expectApproxEqAbs(12.7, mmOf(m.panels.items[pi].margins.left), 1e-9);
-    try t.expectEqual(gu.inch, m.panels.items[pi].margins.left.unit);
+    try t.expectApproxEqAbs(12.7, mmOf(m.panels.items[pi].content.margins.left), 1e-9);
+    try t.expectEqual(gu.inch, m.panels.items[pi].content.margins.left.unit);
     // A bare number is in its unit.
     try r.field("panel.margins.left", "1");
-    try t.expectApproxEqAbs(25.4, mmOf(m.panels.items[pi].margins.left), 1e-9);
+    try t.expectApproxEqAbs(25.4, mmOf(m.panels.items[pi].content.margins.left), 1e-9);
     // Picked from the pop-up: converted to points, the length the same.
     try r.choose("panel.margins.left:unit", "pt");
-    try t.expectEqual(gu.pt, m.panels.items[pi].margins.left.unit);
-    try t.expectApproxEqAbs(25.4, mmOf(m.panels.items[pi].margins.left), 1e-9);
+    try t.expectEqual(gu.pt, m.panels.items[pi].content.margins.left.unit);
+    try t.expectApproxEqAbs(25.4, mmOf(m.panels.items[pi].content.margins.left), 1e-9);
     try r.field("panel.margins.left", "+36");
-    try t.expectApproxEqAbs(25.4 + 12.7, mmOf(m.panels.items[pi].margins.left), 1e-9);
+    try t.expectApproxEqAbs(25.4 + 12.7, mmOf(m.panels.items[pi].content.margins.left), 1e-9);
     try r.field("panel.margins.left", "50%");
-    try t.expectApproxEqAbs((25.4 + 12.7) / 2.0, mmOf(m.panels.items[pi].margins.left), 1e-9);
+    try t.expectApproxEqAbs((25.4 + 12.7) / 2.0, mmOf(m.panels.items[pi].content.margins.left), 1e-9);
     // The right margin keeps its own unit.
-    try t.expectEqual(gu.mm, m.panels.items[pi].margins.right.unit);
+    try t.expectEqual(gu.mm, m.panels.items[pi].content.margins.right.unit);
 }
 
 test "a field given what it cannot take, or left by Esc, goes back to how it was" {
@@ -3870,14 +3870,14 @@ test "fab ink: a sketch panel's ink and solid fills are layers' sources, made in
     // The ink layer (the fourth) taken from text and back, then from one
     // drawing.
     try r.choose("panel.fab.layer.4.from", "text");
-    try std.testing.expect(m.panels.items[pi].fab.layers[3].source == .text);
+    try std.testing.expect(m.panels.items[pi].part.fab.layers[3].source == .text);
     try r.choose("panel.fab.layer.4.from", "line art's ink");
-    try std.testing.expect(m.panels.items[pi].fab.layers[3].source == .ink);
-    const drawing = for (m.panels.items[pi].art.items) |pa| {
+    try std.testing.expect(m.panels.items[pi].part.fab.layers[3].source == .ink);
+    const drawing = for (m.panels.items[pi].content.art.items) |pa| {
         if (pa.sketch_ink and !pa.cutout) break pa.name;
     } else return error.NoInk;
     try r.choose("panel.fab.layer.4.line-art", drawing);
-    try std.testing.expectEqualStrings(drawing, m.panels.items[pi].fab.layers[3].source.ink);
+    try std.testing.expectEqualStrings(drawing, m.panels.items[pi].part.fab.layers[3].source.ink);
 
     // The plan: the ring's dashes and edges inlaid black, the red fill round
     // the hole inlaid red.
@@ -3898,7 +3898,7 @@ test "fab ink: a sketch panel's ink and solid fills are layers' sources, made in
     var ink_pieces: usize = 0;
     var fill_area: f64 = 0;
     for (plan.steps) |st| if (st.op == .add) {
-        const src = m.panels.items[pi].fab.layers[st.layer].source;
+        const src = m.panels.items[pi].part.fab.layers[st.layer].source;
         if (src == .ink) ink_pieces += st.pieces.len;
         if (src == .fills) for (st.pieces) |pc| {
             fill_area += @abs(pc.signedArea());
@@ -4248,7 +4248,7 @@ test "panel editing: a tile placed by a click, across points by a drag, shown as
     try r.frames(3);
     const tiles = struct {
         fn f(p: usize) usize {
-            return api.model().panels.items[p].grids.items[0].instances.items.len;
+            return api.model().panels.items[p].content.grids.items[0].instances.items.len;
         }
     }.f;
     const n = tiles(plate);
@@ -4677,6 +4677,26 @@ test "files: what is being tried is let go before a file is asked for" {
     }
 }
 
+test "a face: filled, and holding content or not, from Properties" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(3);
+    const pi = try api.act(.addShape, .{ 0, .none, .round_rect, .{ .x0 = 0, .y0 = 0, .x1 = 60, .y1 = 40 }, 0 });
+    _ = try api.act(.addFillStyle, .{ "Copper", layout.model.FillStyle{ .color = .hex("#d98a4e"), .pattern = .solid } });
+    try r.frames(2);
+    try r.select(api.model().nameOf(api.model().panels.items[pi]));
+    try r.choose("panel.fill", "Copper");
+    try r.frames(2);
+    const p = api.model().panels.items[pi];
+    try std.testing.expect(p.fill.obj() != null and p.content.art.items.len == 1);
+    try std.testing.expect(p.content.holds);
+    try r.press("panel.holds");
+    try r.frames(2);
+    try std.testing.expect(!api.model().panels.items[pi].content.holds);
+}
+
 test "files: a part exported self-contained, and its chosen panel as 3MF with its edges rounded" {
     var r = try Run.start(@src());
     defer r.stop();
@@ -4685,7 +4705,7 @@ test "files: a part exported self-contained, and its chosen panel as 3MF with it
     try r.frames(3);
     const pi = try api.act(.addShape, .{ 0, .none, .round_rect, .{ .x0 = 0, .y0 = 0, .x1 = 60, .y1 = 40 }, 0 });
     try api.act(.setPanelPromoted, .{ pi, true });
-    var f = api.model().panels.items[pi].fab;
+    var f = api.model().panels.items[pi].part.fab;
     f.layers = &.{.{ .name = "Base", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = layout.model.measure.mm(3), .op = .{ .add = .{ .name = "black", .color = .hex("#202020") } } }};
     f.edges = &.{.{ .name = "Round", .face = .{ .layer = 0, .top = true }, .size = 1 }};
     try api.act(.setPanelFab, .{ pi, f });
@@ -4822,7 +4842,7 @@ test "the Hole tool: each click on a panel a hole, those made in one go alike; o
         try r.clickAt(api.screenOf(at[0], at[1]).?);
         try r.frames(2);
     }
-    const layers = m.panels.items[pi].fab.layers;
+    const layers = m.panels.items[pi].part.fab.layers;
     const last = layers[layers.len - 1];
     try std.testing.expect(last.source == .holes and last.op == .subtract and last.depth == null);
     const sketch = m.sketches.items[m.sketches.items.len - 1].id;

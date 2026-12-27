@@ -78,8 +78,8 @@ test "the HP-15C: 39 keys and holes at 11.43 mm, ENTER over two rows, gold legen
     const m = &wb.part.model;
     const plate = try panelNamed(m, "HP-15C plate");
     const keys = try panelNamed(m, "HP-15C keys");
-    const pg = m.panels.items[plate].grids.items[0];
-    const kg = m.panels.items[keys].grids.items[0];
+    const pg = m.panels.items[plate].content.grids.items[0];
+    const kg = m.panels.items[keys].content.grids.items[0];
     try testing.expectEqual(39, kg.instances.items.len);
     var holes: usize = 0;
     for (pg.instances.items) |inst| {
@@ -93,10 +93,10 @@ test "the HP-15C: 39 keys and holes at 11.43 mm, ENTER over two rows, gold legen
     const enter = m.instanceBox(.{ .panel = keys }, 0, m.instanceAt(.{ .panel = keys }, 0, caps, 5, 3).?).?;
     try testing.expectApproxEqAbs(7.0 + 12.7, enter.height(), 1e-9);
     // Plate: black, holes cut, gold inlaid; keys: black, white and blue.
-    try testing.expectEqual(3, m.panels.items[plate].fab.layers.len);
-    try testing.expectEqual(3, m.panels.items[keys].fab.layers.len);
+    try testing.expectEqual(3, m.panels.items[plate].part.fab.layers.len);
+    try testing.expectEqual(3, m.panels.items[keys].part.fab.layers.len);
     // The gold layer takes every label on the plate: the f legends and CLEAR.
-    try testing.expectEqualStrings("", m.panels.items[plate].fab.layers[2].source.text);
+    try testing.expectEqualStrings("", m.panels.items[plate].part.fab.layers[2].source.text);
     // Both made with the one 0.2 mm FDM profile the file keeps.
     try testing.expectEqual(1, m.processes.items.len);
     for ([_]usize{ plate, keys }) |p| {
@@ -269,11 +269,11 @@ test "an aluminium plate waterjet cut, then engraved: unsuited and doubtful orde
     const bare: manufacture.Finish = .{ .name = "bare aluminium", .color = .{ .r = 0xc8, .g = 0xcc, .b = 0xd0 } };
     const id = try m.addPlan(.{
         .name = "Production",
-        .parts = &.{.{ .panel = m.refFor(layout.model.Panel, plate_id), .material = m.refFor(layout.model.manufacture.DocMaterial, alu) }},
+        .parts = &.{.{ .panel = m.refFor(layout.model.Face, plate_id), .material = m.refFor(layout.model.manufacture.DocMaterial, alu) }},
         .operations = &.{
-            .{ .name = "Cut", .process = m.refFor(layout.model.Process, jet), .targets = &.{ .{ .panel = m.refFor(layout.model.Panel, plate_id), .layer = "Plate" }, .{ .panel = m.refFor(layout.model.Panel, plate_id), .layer = "Key holes" } } },
-            .{ .name = "Engrave", .process = m.refFor(layout.model.Process, engraver), .targets = &.{.{ .panel = m.refFor(layout.model.Panel, plate_id), .layer = "Gold legends", .colour = bare }} },
-            .{ .name = "Trim", .process = m.refFor(layout.model.Process, laser), .targets = &.{.{ .panel = m.refFor(layout.model.Panel, plate_id), .layer = "Plate" }} },
+            .{ .name = "Cut", .process = m.refFor(layout.model.Process, jet), .targets = &.{ .{ .panel = m.refFor(layout.model.Face, plate_id), .layer = "Plate" }, .{ .panel = m.refFor(layout.model.Face, plate_id), .layer = "Key holes" } } },
+            .{ .name = "Engrave", .process = m.refFor(layout.model.Process, engraver), .targets = &.{.{ .panel = m.refFor(layout.model.Face, plate_id), .layer = "Gold legends", .colour = bare }} },
+            .{ .name = "Trim", .process = m.refFor(layout.model.Process, laser), .targets = &.{.{ .panel = m.refFor(layout.model.Face, plate_id), .layer = "Plate" }} },
         },
     });
     const pl = m.plans.items[m.planIndex(id).?].*;
@@ -328,7 +328,7 @@ test "an operation checked on its own: the plate waterjet cut, its outline and h
     const jet = layout.model.process.builtin("Generic waterjet").?;
     const r = try layout.check.runWith(a, m, plate, &placed, &.{}, null, .{
         .profile = jet,
-        .targets = &.{ .{ .panel = m.refFor(layout.model.Panel, id), .layer = "Plate" }, .{ .panel = m.refFor(layout.model.Panel, id), .layer = "Key holes" } },
+        .targets = &.{ .{ .panel = m.refFor(layout.model.Face, id), .layer = "Plate" }, .{ .panel = m.refFor(layout.model.Face, id), .layer = "Key holes" } },
     });
     // One cut round the plate, one inside each of its 39 holes, a kerf wide.
     try testing.expectEqual(40, r.paths.len);
@@ -355,7 +355,7 @@ test "the keyboard is six tracks, one a row, laid out in advance, each its own f
     defer wb.close();
     const m = &wb.part.model;
     const p = try panelNamed(m, "PC keyboard (ANSI 104)");
-    const regions = m.panels.items[p].regions.items;
+    const regions = m.panels.items[p].content.regions.items;
     try testing.expectEqual(6, regions.len);
     for (regions, 1..) |r, k| {
         var nb: [8]u8 = undefined;
@@ -400,7 +400,7 @@ test "a track at an angle placement cannot set yet is flagged, and placed as the
     defer close(&o);
     const m = &o.model;
     const p = try panelNamed(m, "PC keyboard (ANSI 104)");
-    m.panels.items[p].regions.items[0].direction = -15;
+    m.panels.items[p].content.regions.items[0].direction = -15;
     var labels: layout.Labels = .init(gpa, &.{});
     defer labels.deinit();
     var placed = try layout.solve(gpa, m, .{ .panel = p }, &labels);
@@ -497,12 +497,12 @@ test "the HP-15C's keys stay where they are when the plate whose array they foll
     const before = try Boxes.of(m);
     try h.do(m, .removePanel, .{try panelNamed(m, "HP-15C plate")});
     try testing.expectEqual(before, try Boxes.of(m));
-    const kg = m.panels.items[try panelNamed(m, "HP-15C keys")].grids.items[0];
+    const kg = m.panels.items[try panelNamed(m, "HP-15C keys")].content.grids.items[0];
     try testing.expect(kg.link.obj() == null);
     // Undone, they follow it again.
     _ = try h.undo(m);
     try testing.expectEqual(before, try Boxes.of(m));
-    const back = m.panels.items[try panelNamed(m, "HP-15C keys")].grids.items[0];
+    const back = m.panels.items[try panelNamed(m, "HP-15C keys")].content.grids.items[0];
     try testing.expect(back.link.obj() != null);
 }
 

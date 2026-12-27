@@ -34,13 +34,13 @@ fn make(m: *canvas.Maker, c: canvas.Answers) canvas.Maker.Error!void {
         return;
     };
 
-    var now = pn.fab;
+    var now = pn.part.fab;
     if (now.layers.len == 0) now.layers = try m.a.dupe(model.FabLayer, &fab.padLayers(now));
     const face = fab.topFace(now);
     var buf: [32]u8 = undefined;
     const si = try m.do(.newSketch, .{});
     const id = m.doc.sketches.items[si].id;
-    _ = try m.do(.setSketchSupport, .{ si, .{ .panel = m.doc.refFor(model.Panel, pn.id), .face = face } });
+    _ = try m.do(.setSketchSupport, .{ si, .{ .panel = m.doc.refFor(model.Face, pn.id), .face = face } });
     // The panel's outline, to place them against.
     _ = try m.do(.editSketch, .{ si, .{ .external = .{ .curves = try outline(m, pi), .construction = true } } });
     _ = try m.do(.editSketch, .{ si, .{ .point = .{ .at = at } } });
@@ -64,7 +64,7 @@ fn panelAt(m: *canvas.Maker, p: canvas.Point) ?usize {
     const space = d.spaces.items[m.options.space].id;
     var found: ?usize = null;
     for (d.panels.items, 0..) |pn, k| {
-        if (!pn.promoted or model.refId(pn.space) != space) continue;
+        if (!pn.part.on or model.refId(pn.space) != space) continue;
         const b = pn.box(d.posOf(pn));
         if (p.x < b.x0 or p.x > b.x1 or p.y < b.y0 or p.y > b.y1) continue;
         if (pn.id == m.options.on) return k;

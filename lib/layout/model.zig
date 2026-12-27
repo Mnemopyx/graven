@@ -125,6 +125,7 @@ pub const Feature = enum {
 /// themselves). A kind added later is another field here: a Graven without
 /// it keeps what it does not know as it was.
 pub const Geometry = union(enum) {
+    pub const _fields = .{ .face = .{ .was = "panel" } };
     /// No object: for a constraint's end, the parent the other end's is in.
     none,
     /// Known only by its ID: what an action was given, and what an older
@@ -132,7 +133,8 @@ pub const Geometry = union(enum) {
     /// (`Model.syncGeometry`). One gone, or of a kind not listed here,
     /// stays so.
     by_id: ObjectId,
-    panel: space_list_.RefOf(Panel),
+    /// A face in use: a panel, a shape.
+    face: space_list_.RefOf(Face),
     track: space_list_.RefOf(TileRegion),
     art: space_list_.RefOf(PanelArt),
     table: space_list_.RefOf(CanvasTable),
@@ -2340,6 +2342,11 @@ pub const PanelArt = struct {
     /// the drawing unchanged (`Model.setArtPivot`).
     shift: geom.Point = .{ .x = 0, .y = 0 },
 
+    /// Whether it is its face's fill (`Face.fill`), not a drawing's ink.
+    pub fn isFill(pa: PanelArt) bool {
+        return pa.sketch_ink and pa.figure.obj() == null and pa.tile.obj() == null;
+    }
+
     /// The point it turns about, in its own frame.
     /// As written to a file: a sketch's ink keeps no shapes there, being
     /// made again from the sketch on reading (`Model.restoreDerived`).
@@ -3741,9 +3748,12 @@ pub fn leavesOf(a: Allocator, folds: []const Fold, w: f64, h: f64) Allocator.Err
     return out.items;
 }
 
-pub const Panel = struct {
+pub const Face = struct {
     /// Saved, always empty, before gom4z kept what it does not know (26 Dec).
     pub const _gone = .{"unknown_fields"};
+    /// Before model version 12 a panel was a kind of its own, its content
+    /// and how it is made beside its outline.
+    pub const _fields = .{ .content = .{ .beside = true }, .part = .{ .beside = true } };
     id: ObjectId = .none,
     /// True while the name is one the app gave it (Panel 1), not the user.
     default_name: bool = false,
@@ -3755,17 +3765,8 @@ pub const Panel = struct {
     /// read them in mm); the frame's origin is the bottom-left corner.
     w: measure.Length,
     h: measure.Length,
-    regions: space_list_.Children(TileRegion) = .empty,
-    /// Tables set straight on it (plan 4).
-    tables: space_list_.Children(CanvasTable) = .empty,
-    /// Line art placed on the panel, drawn over its tracks.
-    art: space_list_.Children(PanelArt) = .empty,
-    /// Ink keep-out bands inside the panel's edges, mm: its ink area is the
-    /// outline less these. 5 mm on each side until the user sets them.
-    margins: Sides = .all(5),
     /// Its object origin on its outline.
     holds: OriginPoint = .{},
-    default_margins: bool = true,
     /// The closed path its outline was made from (Make panel), in the
     /// panel frame, its box from (0, 0) to (w, h); none for a rectangle.
     edge: ?PanelArt = null,
@@ -3789,17 +3790,6 @@ pub const Panel = struct {
     /// the even one inside it is cut, so inside a hole is an island, and so
     /// on. Without islands only the holes in the outermost outline are cut.
     islands: bool = true,
-    /// Where it folds (plan 8, the owner 2026-12-06: folds are design):
-    /// straight lines across it, each a hinge. A folding board is its
-    /// leaves, the areas between folds less half of each hinge's gap.
-    folds: []const Fold = &.{},
-    /// Tiles placed on it by themselves (panel tiles, the owner
-    /// 2026-12-09), each at a point of its own: see `PanelTile`.
-    tiles: std.ArrayList(PanelTile) = .empty,
-    /// Its grids, whose instances are tiles bound to their points.
-    grids: space_list_.Children(Grid) = .empty,
-    /// How it is made: its stack of layer operations (see `Fab`).
-    fab: Fab = .{},
     /// A shaped container's own construction (the owner, 2026-12-02): an
     /// enclosed library object (rectangle, round-rect, circle, ellipse)
     /// or a regular polygon, `object` in it, with construction of its own
@@ -3808,28 +3798,67 @@ pub const Panel = struct {
     /// for a sketch's panel, or an older document's line-art edge.
     construction: ?sketch_.Sketch = null,
     object: ?sketch_.GroupId = null,
-    /// Whether a manufacturing process cares about its outline (Promote
-    /// to panel): a panel, a part a plan can make. A shape not promoted
-    /// is a container only, like the canvas's tracks never manufactured.
-    /// Older documents' panels are all promoted.
-    promoted: bool = true,
     /// The panel a shape was drawn on (`.none`: straight on its space).
     /// It moves with that panel, and that panel's tracks flow round it.
-    holder: space_list_.RefOf(Panel) = .{},
+    holder: space_list_.RefOf(Face) = .{},
     /// Keep-out (the owner, 2026-12-02: wrap is on the pushing object):
     /// how the text and tiles of the tracks around it, not in it, flow
     /// round it: not at all, round its bounds, or round its outline
     /// (`.ink`), at `clearance` mm. Only text and tiles move for it.
     wrap: Wrap = .none,
     clearance: measure.Length = measure.mm(1),
+    /// Its jobs. Filled: in this fill style (`.none`: not).
+    fill: space_list_.RefOf(FillStyle) = .{},
+    /// Containment: what it holds, in its own frame.
+    content: Content = .{},
+    /// Made by a process.
+    part: Part = .{},
 
-    pub fn wMm(p: Panel) f64 {
+    /// What a face holds, in the face's frame, kept within its outline.
+    pub const Content = struct {
+        /// Lists of objects are in it, as in its face (`native.nestedObjects`).
+        pub const holds_objects = true;
+        /// Whether it takes content: when not, the face is only a shape,
+        /// and what is put there goes on its space.
+        holds: bool = true,
+        regions: space_list_.Children(TileRegion) = .empty,
+        /// Tables set straight on it (plan 4).
+        tables: space_list_.Children(CanvasTable) = .empty,
+        /// Line art placed on the panel, drawn over its tracks.
+        art: space_list_.Children(PanelArt) = .empty,
+        /// Ink keep-out bands inside the panel's edges, mm: its ink area is the
+        /// outline less these. 5 mm on each side until the user sets them.
+        margins: Sides = .all(5),
+        default_margins: bool = true,
+        /// Tiles placed on it by themselves (panel tiles, the owner
+        /// 2026-12-09), each at a point of its own: see `PanelTile`.
+        tiles: std.ArrayList(PanelTile) = .empty,
+        /// Its grids, whose instances are tiles bound to their points.
+        grids: space_list_.Children(Grid) = .empty,
+    };
+
+    /// A face made by a process: a part of a plan.
+    pub const Part = struct {
+        pub const _fields = .{ .on = .{ .was = "promoted" } };
+        /// Whether it is one (Promote to panel): then its outline is a
+        /// limit its process must hold. When not, how it was made is kept
+        /// for when it is again.
+        on: bool = true,
+        /// How it is made: its stack of layer operations (see `Fab`).
+        fab: Fab = .{},
+        /// Where it folds (plan 8, the owner 2026-12-06: folds are design):
+        /// straight lines across it, each a hinge. A folding board is its
+        /// leaves, the areas between folds less half of each hinge's gap.
+        folds: []const Fold = &.{},
+    };
+
+    pub fn wMm(p: Face) f64 {
         return measure.mmOf(p.w);
     }
-    pub fn hMm(p: Panel) f64 {
+    pub fn hMm(p: Face) f64 {
         return measure.mmOf(p.h);
     }
-    pub fn clearanceMm(p: Panel) f64 {
+    pub fn clearanceMm(p: Face) f64 {
         return measure.mmOf(p.clearance);
     }
 
@@ -3837,13 +3866,13 @@ pub const Panel = struct {
     /// The panel's outline on the worksheet.
     /// Its box, its frame's origin at `origin` (its position,
     /// `Model.posOf`).
-    pub fn box(p: Panel, origin: geom.Point) geom.Box {
+    pub fn box(p: Face, origin: geom.Point) geom.Box {
         return .{ .x0 = origin.x, .y0 = origin.y, .x1 = origin.x + p.wMm(), .y1 = origin.y + p.hMm() };
     }
 
     /// Where the panel's ink may go, on the worksheet.
-    pub fn inkArea(p: Panel, origin: geom.Point) geom.Box {
-        return p.margins.inset(p.box(origin));
+    pub fn inkArea(p: Face, origin: geom.Point) geom.Box {
+        return p.content.margins.inset(p.box(origin));
     }
 
         pub const named_on_core = true;
@@ -4007,7 +4036,7 @@ pub const FabEdges = struct {
 /// owner, 2026-12-03): a face of a panel's solid. Its origin is the
 /// panel's (the panel's own frame), its plane the face's.
 pub const SketchSupport = struct {
-    panel: space_list_.RefOf(Panel) = .{},
+    panel: space_list_.RefOf(Face) = .{},
     face: FabFace = .{},
 };
 
@@ -4821,7 +4850,7 @@ pub const Model = struct {
     /// The canvas (space 0) and the frames, once the document is a canvas.
     /// Each lives in its object's part (`space_list.zig`); add with `adopt`.
     spaces: std.ArrayList(*Space) = .empty,
-    panels: std.ArrayList(*Panel) = .empty,
+    panels: std.ArrayList(*Face) = .empty,
     tiles: std.ArrayList(*Tile) = .empty,
     prototypes: std.ArrayList(*TilePrototype) = .empty,
     /// The document's sketches; spaces hold views of them.
@@ -5347,9 +5376,9 @@ pub const Model = struct {
         for (m.panels.items) |pn| {
             try give(gpa, &seen, &pn.id, &gave);
             // Tracks in panels: flows know them by it (`Flow.order`).
-            for (pn.regions.items) |r| try give(gpa, &seen, &r.id, &gave);
-            for (pn.tables.items) |t| try give(gpa, &seen, &t.id, &gave);
-            for (pn.grids.items) |g| try give(gpa, &seen, &g.id, &gave);
+            for (pn.content.regions.items) |r| try give(gpa, &seen, &r.id, &gave);
+            for (pn.content.tables.items) |t| try give(gpa, &seen, &t.id, &gave);
+            for (pn.content.grids.items) |g| try give(gpa, &seen, &g.id, &gave);
         }
         inline for (top_named) |fname| for (@field(m, fname).items) |*it| try give(gpa, &seen, &itemOf(it).id, &gave);
         for (m.cases.items) |it| try give(gpa, &seen, &it.id, &gave);
@@ -5411,8 +5440,8 @@ pub const Model = struct {
         var there: std.AutoHashMapUnmanaged(ObjectId, Geometry) = .empty;
         defer there.deinit(gpa);
         for (m.panels.items) |p| {
-            try there.put(gpa, p.id, .{ .panel = space_list_.refTo(Panel, p) });
-            try geometryIn(gpa, p, &there);
+            try there.put(gpa, p.id, .{ .face = space_list_.refTo(Face, p) });
+            try geometryIn(gpa, &p.content, &there);
         }
         for (m.spaces.items) |sp| try geometryIn(gpa, sp, &there);
         for (named.items) |g| if (g.* != .none) {
@@ -5580,7 +5609,7 @@ pub const Model = struct {
         }
         for (m.panels.items) |pn| {
             try f(ctx, pn.id);
-            for (pn.regions.items) |r| try f(ctx, r.id);
+            for (pn.content.regions.items) |r| try f(ctx, r.id);
         }
     }
 
@@ -5685,9 +5714,9 @@ pub const Model = struct {
         }
         for (m.panels.items) |pn| {
             try one(ctx, pn);
-            for (pn.regions.items) |r| try one(ctx, r);
-            for (pn.tables.items) |t| try one(ctx, t);
-            for (pn.grids.items) |g| try one(ctx, g);
+            for (pn.content.regions.items) |r| try one(ctx, r);
+            for (pn.content.tables.items) |t| try one(ctx, t);
+            for (pn.content.grids.items) |g| try one(ctx, g);
         }
         inline for (top_named) |fname| for (@field(m, fname).items) |*it| try one(ctx, it);
     }
@@ -5989,7 +6018,7 @@ pub const Model = struct {
     pub fn regionsIn(m: *const Model, parent: Parent) []*TileRegion {
         return switch (parent) {
             .space => |i| m.spaces.items[i].regions.items,
-            .panel => |i| m.panels.items[i].regions.items,
+            .panel => |i| m.panels.items[i].content.regions.items,
         };
     }
 
@@ -5997,14 +6026,14 @@ pub const Model = struct {
     pub fn tablesIn(m: *const Model, parent: Parent) []*CanvasTable {
         return switch (parent) {
             .space => |i| m.spaces.items[i].tables.items,
-            .panel => |i| m.panels.items[i].tables.items,
+            .panel => |i| m.panels.items[i].content.tables.items,
         };
     }
 
     fn tableList(m: *Model, parent: Parent) *space_list_.Children(CanvasTable) {
         return switch (parent) {
             .space => |i| &m.spaces.items[i].tables,
-            .panel => |i| &m.panels.items[i].tables,
+            .panel => |i| &m.panels.items[i].content.tables,
         };
     }
 
@@ -6064,7 +6093,7 @@ pub const Model = struct {
     pub fn regionList(m: *Model, parent: Parent) *space_list_.Children(TileRegion) {
         return switch (parent) {
             .space => |i| &m.spaces.items[i].regions,
-            .panel => |i| &m.panels.items[i].regions,
+            .panel => |i| &m.panels.items[i].content.regions,
         };
     }
 
@@ -6076,7 +6105,7 @@ pub const Model = struct {
             if (g.construction) |*c| try c.rebuildGroups(m.a());
         };
         for (m.panels.items) |p| {
-            for (p.grids.items) |g| if (g.construction) |*c| try c.rebuildGroups(m.a());
+            for (p.content.grids.items) |g| if (g.construction) |*c| try c.rebuildGroups(m.a());
             if (p.construction) |*c| try c.rebuildGroups(m.a());
         }
     }
@@ -6084,14 +6113,14 @@ pub const Model = struct {
     pub fn gridsIn(m: *const Model, parent: Parent) []*Grid {
         return switch (parent) {
             .space => |i| m.spaces.items[i].grids.items,
-            .panel => |i| m.panels.items[i].grids.items,
+            .panel => |i| m.panels.items[i].content.grids.items,
         };
     }
 
     pub fn gridList(m: *Model, parent: Parent) *space_list_.Children(Grid) {
         return switch (parent) {
             .space => |i| &m.spaces.items[i].grids,
-            .panel => |i| &m.panels.items[i].grids,
+            .panel => |i| &m.panels.items[i].content.grids,
         };
     }
 
@@ -6099,7 +6128,7 @@ pub const Model = struct {
     pub fn artIn(m: *const Model, parent: Parent) []*PanelArt {
         return switch (parent) {
             .space => &.{},
-            .panel => |i| m.panels.items[i].art.items,
+            .panel => |i| m.panels.items[i].content.art.items,
         };
     }
 
@@ -6293,12 +6322,12 @@ pub const Model = struct {
             },
             .panel => |pi| if (pi < m.panels.items.len) {
                 const p = m.panels.items[pi].*;
-                for (p.regions.items) |r| if (eq(u8, m.nameOf(r), name)) return true;
-                for (p.grids.items) |g| if (eq(u8, m.nameOf(g), name)) return true;
-                for (p.art.items) |a_| if (eq(u8, a_.name, name)) return true;
+                for (p.content.regions.items) |r| if (eq(u8, m.nameOf(r), name)) return true;
+                for (p.content.grids.items) |g| if (eq(u8, m.nameOf(g), name)) return true;
+                for (p.content.art.items) |a_| if (eq(u8, a_.name, name)) return true;
             },
             .fab => |pi| if (pi < m.panels.items.len) {
-                for (m.panels.items[pi].fab.layers) |l| if (eq(u8, l.name, name)) return true;
+                for (m.panels.items[pi].part.fab.layers) |l| if (eq(u8, l.name, name)) return true;
             },
             .styles => for (m.styles.items) |st| if (eq(u8, m.nameOf(st), name)) return true,
             .paragraph_styles => for (m.paragraph_styles.items) |ps| if (eq(u8, m.nameOf(ps), name)) return true,
@@ -6439,9 +6468,9 @@ pub const Model = struct {
             },
             .panel => |pi| {
                 const p = m.panels.items[pi].*;
-                for (p.regions.items, 0..) |r, i| if (eq(u8, m.nameOf(r), name)) return .{ .region = .{ .parent = .{ .panel = pi }, .region = i } };
-                for (p.grids.items, 0..) |g, i| if (eq(u8, m.nameOf(g), name)) return .{ .grid = .{ .parent = .{ .panel = pi }, .index = i } };
-                for (p.art.items, 0..) |a_, i| if (eq(u8, a_.name, name)) return .{ .art = .{ .panel = pi, .index = i } };
+                for (p.content.regions.items, 0..) |r, i| if (eq(u8, m.nameOf(r), name)) return .{ .region = .{ .parent = .{ .panel = pi }, .region = i } };
+                for (p.content.grids.items, 0..) |g, i| if (eq(u8, m.nameOf(g), name)) return .{ .grid = .{ .parent = .{ .panel = pi }, .index = i } };
+                for (p.content.art.items, 0..) |a_, i| if (eq(u8, a_.name, name)) return .{ .art = .{ .panel = pi, .index = i } };
                 return null;
             },
             .region => |r| return m.keyInFlow(m.flowItems(r.parent, r.region), name),
@@ -6490,8 +6519,8 @@ pub const Model = struct {
         }
         for (m.panels.items, 0..) |p, pi| {
             if (p.id == id) return .{ .panel = pi };
-            for (p.regions.items, 0..) |r, i| if (r.id == id) return .{ .region = .{ .parent = .{ .panel = pi }, .index = i } };
-            for (p.art.items, 0..) |x, i| if (x.id == id) return .{ .art = .{ .panel = pi, .index = i } };
+            for (p.content.regions.items, 0..) |r, i| if (r.id == id) return .{ .region = .{ .parent = .{ .panel = pi }, .index = i } };
+            for (p.content.art.items, 0..) |x, i| if (x.id == id) return .{ .art = .{ .panel = pi, .index = i } };
         }
         return null;
     }
@@ -6501,7 +6530,7 @@ pub const Model = struct {
         return switch (loc) {
             .panel => |pi| m.panels.items[pi].id,
             .region => |l| m.regionsIn(l.parent)[l.index].id,
-            .art => |l| m.panels.items[l.panel].art.items[l.index].id,
+            .art => |l| m.panels.items[l.panel].content.art.items[l.index].id,
         };
     }
 
@@ -6636,7 +6665,7 @@ pub const Model = struct {
                     try m.setPlace(m.panels.items[pi].id, .{ .x = o.x + dx, .y = o.y + dy });
                 },
                 .art => |l| {
-                    const at = &m.panels.items[l.panel].art.items[l.index].at;
+                    const at = &m.panels.items[l.panel].content.art.items[l.index].at;
                     at.* = .{ .x = at.x + dx, .y = at.y + dy };
                 },
                 .region => |l| {
@@ -6800,8 +6829,8 @@ pub const Model = struct {
         }
         try out.append(m.a(), id);
         for (m.panels.items) |p| if (p.id == id) {
-            for (p.regions.items) |r| try out.append(m.a(), r.id);
-            for (p.art.items) |x| try out.append(m.a(), x.id);
+            for (p.content.regions.items) |r| try out.append(m.a(), r.id);
+            for (p.content.art.items) |x| try out.append(m.a(), x.id);
         };
     }
 
@@ -6850,8 +6879,8 @@ pub const Model = struct {
                 const orig = m.panels.items[pi].*;
                 const got = m.panels.items[target].*;
                 try pairs.append(m.a(), .{ orig.id, got.id });
-                for (orig.regions.items, got.regions.items) |o, n| try pairs.append(m.a(), .{ o.id, n.id });
-                for (orig.art.items, got.art.items) |o, n| try pairs.append(m.a(), .{ o.id, n.id });
+                for (orig.content.regions.items, got.content.regions.items) |o, n| try pairs.append(m.a(), .{ o.id, n.id });
+                for (orig.content.art.items, got.content.art.items) |o, n| try pairs.append(m.a(), .{ o.id, n.id });
                 // Layers belong to their space: it lands on dest's base
                 // layer (`syncLogic` moves it there).
                 return m.panels.items[target].id;
@@ -6921,12 +6950,12 @@ pub const Model = struct {
         c.id = m.newId();
         // Its name (and place) come with its core ID: `giveIds` gives
         // the copy its own and copies them over.
-        c.regions = .empty;
-        c.art = .empty;
-        for (p.regions.items) |r| try c.regions.append(m.a(), try m.copyRegion(r.*));
+        c.content.regions = .empty;
+        c.content.art = .empty;
+        for (p.content.regions.items) |r| try c.content.regions.append(m.a(), try m.copyRegion(r.*));
         // Its flows, among the copies: the copies of a flow's tracks on
         // the panel run through the flow of the first of them, in order.
-        for (p.regions.items, 0..) |r, k| {
+        for (p.content.regions.items, 0..) |r, k| {
             const f = m.trackFlow(.{ .panel = pi }, k) orelse continue;
             // Only from the first of the flow's tracks on this panel.
             var first_it = f.trackIds();
@@ -6934,23 +6963,23 @@ pub const Model = struct {
                 if (m.regionIndex(.{ .panel = pi }, id) != null) break id;
             } else continue;
             if (first != r.id) continue;
-            const into = m.flowIndex(refId(c.regions.items[k].flow)).?;
+            const into = m.flowIndex(refId(c.content.regions.items[k].flow)).?;
             var track_it1 = f.trackIds();
             while (track_it1.next()) |id| {
                 if (id == r.id) continue;
                 const n = m.regionIndex(.{ .panel = pi }, id) orelse continue;
-                const gone = c.regions.items[n].flow;
-                try m.flowPutTrack(into, m.flows.items[into].trackCount(), c.regions.items[n].id, c.regions.items[n].id);
-                c.regions.items[n].flow = space_list_.refTo(Flow, m.flows.items[into]);
+                const gone = c.content.regions.items[n].flow;
+                try m.flowPutTrack(into, m.flows.items[into].trackCount(), c.content.regions.items[n].id, c.content.regions.items[n].id);
+                c.content.regions.items[n].flow = space_list_.refTo(Flow, m.flows.items[into]);
                 if (m.flowIndex(refId(gone))) |gi| _ = m.flows.orderedRemove(gi);
             }
         }
-        for (p.art.items) |pa| {
+        for (p.content.art.items) |pa| {
             var ca = pa.*;
             ca.id = m.newId();
             ca.shapes = try art_.dupeShapes(m.a(), pa.shapes, .{ .x = 0, .y = 0 });
             ca.prim = try art_.dupePrimitive(m.a(), pa.prim);
-            try c.art.append(m.a(), ca);
+            try c.content.art.append(m.a(), ca);
         }
         if (p.edge) |e| {
             var ce = e;
@@ -7007,7 +7036,7 @@ pub const Model = struct {
 
     /// Adds a panel on the worksheet: its name, size, origin and whether
     /// the name is the app's choice are taken from `panel`.
-    pub fn placePanel(m: *Model, name: []const u8, panel: Panel, origin: geom.Point) Error!usize {
+    pub fn placePanel(m: *Model, name: []const u8, panel: Face, origin: geom.Point) Error!usize {
         if (!(panel.wMm() > 0 and panel.hMm() > 0)) return error.BadSize;
         // It may hang past the sheet's edge (it is flagged), but not lie
         // off it.
@@ -7016,8 +7045,8 @@ pub const Model = struct {
         p.id = m.newId();
         try m.setPlace(p.id, origin);
         try m.setName(p.id, name);
-        p.regions = .empty;
-        p.art = .empty;
+        p.content.regions = .empty;
+        p.content.art = .empty;
         // On a canvas, a panel given no space goes on the canvas.
         if (p.space.obj() == null) if (m.canvasIndex()) |ci| {
             p.space = space_list_.refTo(Space, m.spaces.items[ci]);
@@ -7106,7 +7135,7 @@ pub const Model = struct {
         };
         // Its arrays' sketches move with it (their views are in the space).
         const space = m.spaceOf(panel);
-        if (space < m.spaces.items.len) for (m.panels.items[panel].grids.items) |g| {
+        if (space < m.spaces.items.len) for (m.panels.items[panel].content.grids.items) |g| {
             if (g.sketch.obj() == null) continue;
             for (m.spaces.items[space].sketch_views.items) |v| if (refId(v.sketch) == refId(g.sketch)) {
                 const vat = m.posOf(v);
@@ -7121,7 +7150,7 @@ pub const Model = struct {
         if (panel >= m.panels.items.len) return error.NoSuchItem;
         if (name.len == 0) return error.BadValue;
         try m.nameItem(m.panels.items[panel], name);
-        if (@hasField(Panel, "default_name")) m.panels.items[panel].default_name = false;
+        if (@hasField(Face, "default_name")) m.panels.items[panel].default_name = false;
         m.revision += 1;
     }
 
@@ -7143,6 +7172,7 @@ pub const Model = struct {
         if (p.edge != null or p.sketch.obj() != null or p.construction != null) return error.BadSize;
         p.w = wl;
         p.h = hl;
+        try m.syncSketchPanelInk(panel);
         m.revision += 1;
     }
 
@@ -7167,7 +7197,7 @@ pub const Model = struct {
         copy.name = try m.a().dupe(u8, art.name);
         copy.shapes = try art_.dupeShapes(m.a(), art.shapes, .{ .x = 0, .y = 0 });
         copy.prim = try art_.dupePrimitive(m.a(), art.prim);
-        const list = &m.panels.items[panel].art;
+        const list = &m.panels.items[panel].content.art;
         try list.append(m.a(), copy);
         m.revision += 1;
         return list.items.len - 1;
@@ -7176,7 +7206,7 @@ pub const Model = struct {
     /// Moves line art to `at` (panel frame, mm): what flows around it
     /// reflows.
     pub fn moveArt(m: *Model, panel: usize, index: usize, at: geom.Point) Error!void {
-        const list = m.panels.items[panel].art.items;
+        const list = m.panels.items[panel].content.art.items;
         if (index >= list.len) return error.NoSuchItem;
         list[index].at = at;
         m.revision += 1;
@@ -7184,7 +7214,7 @@ pub const Model = struct {
 
     /// Sets how what line art lies over flows around it.
     pub fn setArtWrap(m: *Model, panel: usize, index: usize, wrap: Wrap, clearance: f64) Error!void {
-        const list = m.panels.items[panel].art.items;
+        const list = m.panels.items[panel].content.art.items;
         if (index >= list.len) return error.NoSuchItem;
         if (!(clearance >= 0)) return error.BadSize;
         list[index].wrap = wrap;
@@ -7196,7 +7226,7 @@ pub const Model = struct {
     /// origin), over its shapes as made: they are never changed by it.
     pub fn setArtTransform(m: *Model, panel: usize, index: usize, xf: geom.Transform) Error!void {
         if (panel >= m.panels.items.len) return error.NoSuchItem;
-        const list = m.panels.items[panel].art.items;
+        const list = m.panels.items[panel].content.art.items;
         if (index >= list.len) return error.NoSuchItem;
         if (!xf.valid()) return error.BadSize;
         list[index].xf = xf;
@@ -7208,7 +7238,7 @@ pub const Model = struct {
     /// new point goes into its shift.
     pub fn setArtPivot(m: *Model, panel: usize, index: usize, pivot: ?geom.Point) Error!void {
         if (panel >= m.panels.items.len) return error.NoSuchItem;
-        const list = m.panels.items[panel].art.items;
+        const list = m.panels.items[panel].content.art.items;
         if (index >= list.len) return error.NoSuchItem;
         const pa = list[index];
         const was = pa.pivotLocal();
@@ -7224,7 +7254,7 @@ pub const Model = struct {
     /// Sets whether the tracks under line art flow around it (else only
     /// labels do).
     pub fn setArtWrapsTracks(m: *Model, panel: usize, index: usize, on: bool) Error!void {
-        const list = m.panels.items[panel].art.items;
+        const list = m.panels.items[panel].content.art.items;
         if (index >= list.len) return error.NoSuchItem;
         list[index].wrap_tracks = on;
         m.revision += 1;
@@ -7543,9 +7573,9 @@ pub const Model = struct {
 
     /// A panel's figure placement's border set (its clearance the margin).
     pub fn setArtBorder(m: *Model, panel: usize, index: usize, kind: BorderKind, radius: f64) Error!void {
-        if (panel >= m.panels.items.len or index >= m.panels.items[panel].art.items.len) return error.NoSuchItem;
+        if (panel >= m.panels.items.len or index >= m.panels.items[panel].content.art.items.len) return error.NoSuchItem;
         if (!(radius >= 0)) return error.BadSize;
-        const x = m.panels.items[panel].art.items[index];
+        const x = m.panels.items[panel].content.art.items[index];
         x.border.kind = kind;
         x.border.radius = measure.mm(radius);
         if (kind == .dubins) {
@@ -8246,7 +8276,7 @@ pub const Model = struct {
         for (m.spaces.items) |sp| for (sp.figure_places.items) |fp| {
             if (refId(fp.figure) == id) try m.nameItem(&fp, n);
         };
-        for (m.panels.items) |p| for (p.art.items) |x| {
+        for (m.panels.items) |p| for (p.content.art.items) |x| {
             if (refId(x.figure) == id) x.name = n;
         };
         m.revision += 1;
@@ -8264,10 +8294,10 @@ pub const Model = struct {
             }
         }
         for (m.panels.items) |p| {
-            var k: usize = p.art.items.len;
+            var k: usize = p.content.art.items.len;
             while (k > 0) {
                 k -= 1;
-                if (refId(p.art.items[k].figure) == id) _ = p.art.orderedRemove(k);
+                if (refId(p.content.art.items[k].figure) == id) _ = p.content.art.orderedRemove(k);
             }
         }
         _ = m.figures.orderedRemove(index);
@@ -8283,7 +8313,7 @@ pub const Model = struct {
         for (m.spaces.items) |sp| for (sp.figure_places.items) |fp| {
             if (refId(fp.figure) == id) n += 1;
         };
-        for (m.panels.items) |p| for (p.art.items) |x| {
+        for (m.panels.items) |p| for (p.content.art.items) |x| {
             if (refId(x.figure) == id) n += 1;
         };
         return n;
@@ -8333,7 +8363,7 @@ pub const Model = struct {
         const shapes = try m.figureShapes(figure, w);
         if (shapes.len == 0) return error.BadSize;
         const f = m.figures.items[figure].*;
-        const list = &m.panels.items[panel].art;
+        const list = &m.panels.items[panel].content.art;
         try list.append(m.a(), .{
             .id = m.newId(),
             .name = try m.a().dupe(u8, m.nameOf(f)),
@@ -8350,8 +8380,8 @@ pub const Model = struct {
     /// Line art that is a figure's placement, made `w` mm wide (its
     /// proportions kept), its bottom left where it was.
     pub fn setFigureArtWidth(m: *Model, panel: usize, index: usize, w: f64) Error!void {
-        if (panel >= m.panels.items.len or index >= m.panels.items[panel].art.items.len) return error.NoSuchItem;
-        const x = m.panels.items[panel].art.items[index];
+        if (panel >= m.panels.items.len or index >= m.panels.items[panel].content.art.items.len) return error.NoSuchItem;
+        const x = m.panels.items[panel].content.art.items[index];
         const fi = m.figureIndex(refId(x.figure)) orelse return error.NoSuchItem;
         if (!(w > 0)) return error.BadSize;
         x.shapes = try m.figureShapes(fi, w);
@@ -8382,7 +8412,7 @@ pub const Model = struct {
                 fp.border.made_w = measure.mmOf(fp.w);
             }
         };
-        for (m.panels.items) |p| for (p.art.items) |x| {
+        for (m.panels.items) |p| for (p.content.art.items) |x| {
             if (refId(x.figure) != f.id or x.sketch_ink) continue;
             const w = x.localBox().width();
             x.shapes = try m.figureShapes(index, if (w > 0) w else 10);
@@ -8511,7 +8541,7 @@ pub const Model = struct {
         const si = m.sketchIndex(refId(v.sketch)) orelse return error.NoSuchItem;
         var name_buf: [64]u8 = undefined;
         const name = m.nextPanelName(&name_buf, m.spaces.items[space].id, "Panel");
-        var p: Panel = .{
+        var p: Face = .{
             .id = m.newId(),
             .default_name = true,
             .space = space_list_.refTo(Space, m.spaces.items[space]),
@@ -8554,9 +8584,9 @@ pub const Model = struct {
             const moved = src.regions.takeObject(i);
             const mo = m.posOf(moved);
             try m.setPlace(moved.id, .{ .x = mo.x + d.x, .y = mo.y + d.y });
-            try p.regions.insertObject(m.a(), 0, moved);
+            try p.content.regions.insertObject(m.a(), 0, moved);
         }
-        for (p.regions.items) |x| m.forget(x.id);
+        for (p.content.regions.items) |x| m.forget(x.id);
         // Its grid fills (their stamps and instances) move with it.
         {
             var gi = src.grids.items.len;
@@ -8567,7 +8597,7 @@ pub const Model = struct {
                     const x = m.gridExtent(.{ .space = space }, gi);
                     if (!inside.f(outer, off, .{ .x = (x.x0 + x.x1) / 2, .y = (x.y0 + x.y1) / 2 })) continue;
                 }
-                try p.grids.insertObject(m.a(), 0, src.grids.takeObject(gi));
+                try p.content.grids.insertObject(m.a(), 0, src.grids.takeObject(gi));
             }
         }
         _ = try m.adopt("panels", p);
@@ -9151,12 +9181,12 @@ pub const Model = struct {
             .space = space_list_.refTo(Space, m.spaces.items[space]),
             .w = measure.mm(b.width()),
             .h = measure.mm(b.height()),
-            .margins = .all(2),
+            .content = .{ .margins = .all(2) },
             .construction = made.sketch,
             .object = made.object,
             .sketch_at = .{ .x = b.x0, .y = b.y0 },
-            .promoted = false,
-            .holder = m.refFor(Panel, on),
+            .part = .{ .on = false },
+            .holder = m.refFor(Face, on),
             .wrap = .ink,
         });
         const pi = m.panels.items.len - 1;
@@ -9209,7 +9239,7 @@ pub const Model = struct {
     pub fn setPanelPromoted(m: *Model, panel: usize, on: bool) Error!void {
         if (panel >= m.panels.items.len) return error.NoSuchItem;
         const p = m.panels.items[panel];
-        p.promoted = on;
+        p.part.on = on;
         // A panel's default name says what it is now.
         if (p.default_name) {
             var buf: [64]u8 = undefined;
@@ -9242,7 +9272,7 @@ pub const Model = struct {
     /// as a rectangle of its own construction, at its box (the owner,
     /// 2026-12-02: plain panels are promoted rectangles). The box is kept
     /// as it was, so nothing it holds moves.
-    fn ownRectOutline(m: *Model, p: *Panel) Error!void {
+    fn ownRectOutline(m: *Model, p: *Face) Error!void {
         if (p.sketch.obj() != null or p.edge != null or p.construction != null or p.space.obj() == null) return;
         if (!(p.wMm() > 0 and p.hMm() > 0)) return;
         const made = try m.shapeConstruction(.rect, .{ .x0 = 0, .y0 = 0, .x1 = p.wMm(), .y1 = p.hMm() }, 4);
@@ -9253,7 +9283,7 @@ pub const Model = struct {
 
     /// Whether panel `p`'s own construction measures its size by `w` and
     /// `h` (a rectangle or round-rect).
-    pub fn shapeSized(p: Panel) bool {
+    pub fn shapeSized(p: Face) bool {
         const sk = if (p.construction) |*c| c else return false;
         const g = sk.groups.get(p.object orelse return false) catch return false;
         return g.kind == .library and g.paramNamed("w") != null and g.paramNamed("h") != null;
@@ -9275,13 +9305,13 @@ pub const Model = struct {
     pub fn inkRegion(m: *const Model, al: std.mem.Allocator, pi: usize, tol: f64) std.mem.Allocator.Error!geom.Region {
         const p = m.panels.items[pi].*;
         const local: geom.Box = .{ .x0 = 0, .y0 = 0, .x1 = p.wMm(), .y1 = p.hMm() };
-        const inset = p.margins.inset(local);
+        const inset = p.content.margins.inset(local);
         if (p.edge == null or p.edge.?.shapes.len == 0) {
             if (!(inset.width() > 0 and inset.height() > 0)) return .{ .wires = &.{} };
             return boxOutline(al, inset);
         }
         const outer: geom.Region = .{ .wires = p.edge.?.shapes[0].outline.wires[0..1] };
-        const pm = p.margins.mm();
+        const pm = p.content.margins.mm();
         const d = @min(@min(pm.left, pm.right), @min(pm.top, pm.bottom));
         var shrunk = try shrinkOutline(al, outer, d, tol);
         const even = pm.left == d and pm.right == d and pm.top == d and pm.bottom == d;
@@ -10053,7 +10083,7 @@ pub const Model = struct {
 
     /// The profile panel `panel` is made with, if it has one.
     pub fn processOf(m: *const Model, panel: usize) ?*const process.Profile {
-        const i = m.processIndex(refId(m.panels.items[panel].fab.process)) orelse return null;
+        const i = m.processIndex(refId(m.panels.items[panel].part.fab.process)) orelse return null;
         return &m.processes.items[i].profile;
     }
 
@@ -10085,7 +10115,7 @@ pub const Model = struct {
     /// or a plan's operation uses it.
     pub fn removeProcess(m: *Model, id: ObjectId) Error!void {
         const i = m.processIndex(id) orelse return error.NoSuchObject;
-        for (m.panels.items) |p| if (refId(p.fab.process) == id) return error.ProcessInUse;
+        for (m.panels.items) |p| if (refId(p.part.fab.process) == id) return error.ProcessInUse;
         for (m.plans.items) |pl| for (pl.operations) |op| if (refId(op.process) == id) return error.ProcessInUse;
         _ = m.processes.orderedRemove(i);
         m.revision += 1;
@@ -10095,7 +10125,7 @@ pub const Model = struct {
     pub fn setPanelProcess(m: *Model, panel: usize, id: ObjectId) Error!void {
         if (panel >= m.panels.items.len) return error.NoSuchItem;
         if (id != .none and m.processIndex(id) == null) return error.NoSuchObject;
-        m.panels.items[panel].fab.process = m.refFor(Process, id);
+        m.panels.items[panel].part.fab.process = m.refFor(Process, id);
         m.revision += 1;
     }
 
@@ -10253,7 +10283,7 @@ pub const Model = struct {
             if (op.impose) |imp| {
                 var di = imp;
                 di.sheets = try m.a().dupe(space_list_.RefOf(LegendSheet), imp.sheets);
-                di.panels = try m.a().dupe(space_list_.RefOf(Panel), imp.panels);
+                di.panels = try m.a().dupe(space_list_.RefOf(Face), imp.panels);
                 di.media.name = try m.a().dupe(u8, imp.media.name);
                 d.impose = di;
             }
@@ -10388,8 +10418,8 @@ pub const Model = struct {
         if (id == .none) return false;
         for (m.panels.items) |p| {
             if (p.id == id) return true;
-            for (p.grids.items) |g| if (g.id == id) return true;
-            for (p.regions.items) |r| if (r.id == id) return true;
+            for (p.content.grids.items) |g| if (g.id == id) return true;
+            for (p.content.regions.items) |r| if (r.id == id) return true;
         }
         return false;
     }
@@ -12961,7 +12991,7 @@ pub const Model = struct {
                 .hole => |ho| {
                     // A hole made through the whole part has no depth to set.
                     const at = m.holeLayer(ho.sketch);
-                    if (at == null or (ho.size == .depth and m.panels.items[at.?.panel].fab.layers[at.?.layer].depth == null)) {
+                    if (at == null or (ho.size == .depth and m.panels.items[at.?.panel].part.fab.layers[at.?.layer].depth == null)) {
                         _ = m.bindings.orderedRemove(k);
                         m.revision += 1;
                         dropped += 1;
@@ -13449,7 +13479,7 @@ pub const Model = struct {
             o.* = e;
             o.name = try m.a().dupe(u8, e.name);
         }
-        m.panels.items[panel].fab = .{ .thickness = fab.thickness, .layers = layers, .edges = edges, .process = fab.process };
+        m.panels.items[panel].part.fab = .{ .thickness = fab.thickness, .layers = layers, .edges = edges, .process = fab.process };
         m.revision += 1;
     }
 
@@ -13477,7 +13507,7 @@ pub const Model = struct {
     /// The layer making holes at the points of sketch `sketch`, if one does.
     pub fn holeLayer(m: *const Model, sketch: ObjectId) ?struct { panel: usize, layer: usize } {
         if (sketch == .none) return null;
-        for (m.panels.items, 0..) |pn, pi| for (pn.fab.layers, 0..) |l, li| {
+        for (m.panels.items, 0..) |pn, pi| for (pn.part.fab.layers, 0..) |l, li| {
             if (l.source == .holes and refId(l.source.holes.sketch) == sketch) return .{ .panel = pi, .layer = li };
         };
         return null;
@@ -13487,7 +13517,7 @@ pub const Model = struct {
     pub fn setHoleSize(m: *Model, sketch: ObjectId, size: HoleSize, v: measure.Length) Error!void {
         const at = m.holeLayer(sketch) orelse return error.NoSuchItem;
         const al = m.arena.child_allocator;
-        var fab = m.panels.items[at.panel].fab;
+        var fab = m.panels.items[at.panel].part.fab;
         const layers = try al.dupe(FabLayer, fab.layers);
         defer al.free(layers);
         const l = &layers[at.layer];
@@ -13527,7 +13557,7 @@ pub const Model = struct {
     /// are none, or (a depth) they go through.
     pub fn holeSizeOf(m: *const Model, sketch: ObjectId, size: HoleSize) ?measure.Length {
         const at = m.holeLayer(sketch) orelse return null;
-        const l = m.panels.items[at.panel].fab.layers[at.layer];
+        const l = m.panels.items[at.panel].part.fab.layers[at.layer];
         return switch (size) {
             .depth => l.depth,
             inline else => |s| @field(l.source.holes, @tagName(s)),
@@ -13695,12 +13725,12 @@ pub const Model = struct {
         const edge = (try m.sketchEdge(sk, if (p.construction == null) p.face else null, p.islands, drawn)) orelse return;
         const origin: geom.Point = .{ .x = p.sketch_at.x + edge.min.x, .y = p.sketch_at.y + edge.min.y };
         const d: geom.Point = .{ .x = m.posOf(p).x - origin.x, .y = m.posOf(p).y - origin.y };
-        for (p.regions.items) |rg| {
+        for (p.content.regions.items) |rg| {
             const ro = m.posOf(rg);
             try m.setPlace(rg.id, .{ .x = ro.x + d.x, .y = ro.y + d.y });
         }
-        for (p.art.items) |pa| pa.at = .{ .x = pa.at.x + d.x, .y = pa.at.y + d.y };
-        for (p.tiles.items) |*pt| pt.at = .{ .x = pt.at.x + d.x, .y = pt.at.y + d.y };
+        for (p.content.art.items) |pa| pa.at = .{ .x = pa.at.x + d.x, .y = pa.at.y + d.y };
+        for (p.content.tiles.items) |*pt| pt.at = .{ .x = pt.at.x + d.x, .y = pt.at.y + d.y };
         try m.setPlace(p.id, origin);
         p.w = measure.mm(edge.w);
         p.h = measure.mm(edge.h);
@@ -13768,20 +13798,20 @@ pub const Model = struct {
             }
         }
         // Figures' placements on panels: their ink at the width written.
-        for (m.panels.items) |pn| for (pn.art.items) |art| {
+        for (m.panels.items) |pn| for (pn.content.art.items) |art| {
             if (art.sketch_ink or art.figure.obj() == null or art.shapes.len > 0 or !(art.ink_w > 0)) continue;
             const fi = m.figureIndex(refId(art.figure)) orelse continue;
             art.shapes = try m.figureShapes(fi, art.ink_w);
         };
         for (m.panels.items, 0..) |pn, pi| {
-            if (pn.sketch.obj() == null and pn.tiles.items.len == 0) continue;
+            if (pn.sketch.obj() == null and pn.content.tiles.items.len == 0 and pn.fill.obj() == null) continue;
             var read: std.ArrayList(PanelArt) = .empty;
-            for (pn.art.items) |art| if (art.sketch_ink) try read.append(m.a(), art.*);
+            for (pn.content.art.items) |art| if (art.sketch_ink) try read.append(m.a(), art.*);
             if (read.items.len == 0) continue;
             try m.syncSketchPanelInk(pi);
             const p = m.panels.items[pi].*;
             var k: usize = 0;
-            for (p.art.items) |art| {
+            for (p.content.art.items) |art| {
                 if (!art.sketch_ink) continue;
                 if (k < read.items.len) {
                     var old = read.items[k];
@@ -13802,16 +13832,20 @@ pub const Model = struct {
     /// dropped; a clearance or wrap changed on it is kept.
     fn syncSketchPanelInk(m: *Model, panel: usize) Error!void {
         const p = m.panels.items[panel];
-        if (p.sketch.obj() == null and p.tiles.items.len == 0) return;
+        const had_fill = for (p.content.art.items) |x| {
+            if (x.isFill()) break true;
+        } else false;
+        if (p.sketch.obj() == null and p.content.tiles.items.len == 0 and p.fill.obj() == null and !had_fill) return;
         const al = m.a();
         var wrap: Wrap = .ink;
         var clearance: f64 = 1;
-        var i = p.art.items.len;
-        var at_index: usize = p.art.items.len;
+        var i = p.content.art.items.len;
+        var at_index: usize = p.content.art.items.len;
         while (i > 0) {
             i -= 1;
-            if (!p.art.items[i].sketch_ink) continue;
-            const old = p.art.orderedRemove(i);
+            if (!p.content.art.items[i].sketch_ink) continue;
+            const old = p.content.art.orderedRemove(i);
+            if (old.isFill()) continue;
             if (!old.cutout and old.tile.obj() == null) {
                 wrap = old.wrap;
                 clearance = old.clearance;
@@ -13828,7 +13862,7 @@ pub const Model = struct {
         };
         // Its panel tiles' drawings, each where its tile is: its
         // prototype's sketch's, then its own art.
-        for (p.tiles.items) |pt| {
+        for (p.content.tiles.items) |pt| {
             const op = m.prototypeOf(refId(pt.tile)).on_panel orelse continue;
             if (m.sketchIndex(refId(op.sketch))) |si| if (m.sketchFigure(refId(op.sketch))) |fi|
                 try m.sketchArt(&made, m.sketches.items[si].used(), m.figures.items[fi].*, pt.at, wrap, clearance, refId(pt.tile));
@@ -13842,7 +13876,8 @@ pub const Model = struct {
             }
         }
         const q = m.panels.items[panel];
-        try q.art.insertSlice(al, @min(at_index, q.art.items.len), made.items);
+        try q.content.art.insertSlice(al, @min(at_index, q.content.art.items.len), made.items);
+        if (try m.faceFillArt(panel)) |x| try q.content.art.insert(al, 0, x);
     }
 
     /// Drawing `f` over `sk` without the marks that lie in outermost outlines
@@ -14233,7 +14268,7 @@ pub const Model = struct {
                 try m.followRemap(index, &remap);
                 // Its array grids take its counts.
                 const obj = sk.groups.get(e.object) catch return error.BadSize;
-                for (m.panels.items) |pn| for (pn.grids.items) |g| m.gridCounts(g, sid, e.object, obj);
+                for (m.panels.items) |pn| for (pn.content.grids.items) |g| m.gridCounts(g, sid, e.object, obj);
                 for (m.spaces.items) |sp| for (sp.grids.items) |g| m.gridCounts(g, sid, e.object, obj);
                 try syncCopies(sk, al);
                 _ = try sk.solve(gpa);
@@ -14618,7 +14653,7 @@ pub const Model = struct {
 
     /// Makes line art a cutout (a hole, on a panel) or plain art again.
     pub fn setArtCutout(m: *Model, panel: usize, index: usize, on: bool) Error!void {
-        const list = m.panels.items[panel].art.items;
+        const list = m.panels.items[panel].content.art.items;
         if (index >= list.len) return error.NoSuchItem;
         list[index].cutout = on;
         // A hole keeps what flows away from it (by its ink, with the
@@ -14629,7 +14664,7 @@ pub const Model = struct {
 
     /// Sets a rounded rectangle's corner radius, mm: it is redrawn.
     pub fn setArtCorner(m: *Model, panel: usize, index: usize, r: f64) Error!void {
-        const list = m.panels.items[panel].art.items;
+        const list = m.panels.items[panel].content.art.items;
         if (index >= list.len) return error.NoSuchItem;
         if (!(r >= 0)) return error.BadSize;
         const pa = list[index];
@@ -14652,9 +14687,8 @@ pub const Model = struct {
     pub fn releasePanel(m: *Model, panel: usize) Error!ObjectId {
         if (panel >= m.panels.items.len) return error.NoSuchItem;
         const p = m.panels.items[panel].*;
-        if (p.art.items.len > 0 or p.grids.items.len > 0) return error.NoRoom;
+        if (heldFast(p)) return error.NoRoom;
         const space = m.spaceOf(panel);
-        const d = m.posOf(p);
         var took: ObjectId = .none;
         if (p.sketch.obj() != null) {
             took = m.newId();
@@ -14665,16 +14699,53 @@ pub const Model = struct {
             try views.append(m.a(), .{ .id = took, .sketch = p.sketch });
             try m.admit(space, &views.items[views.items.len - 1].id, on);
         }
-        const dst = m.spaces.items[space];
-        for (p.regions.items) |r| {
-            const ro = m.posOf(r);
-            try m.setPlace(r.id, .{ .x = ro.x + d.x, .y = ro.y + d.y });
-            try dst.regions.appendObject(m.a(), r);
-        }
+        try m.contentToSpace(panel);
         if (took != .none) m.replaceMember(p.id, took) else m.forget(p.id);
         _ = m.panels.orderedRemove(panel);
         m.revision += 1;
         return took;
+    }
+
+    /// Whether face `p` holds what cannot stand on a space: line art (not
+    /// its own fill), tiles, grids.
+    fn heldFast(p: Face) bool {
+        for (p.content.art.items) |x| if (!x.isFill()) return true;
+        return p.content.grids.items.len > 0 or p.content.tiles.items.len > 0;
+    }
+
+    /// The content layouts and tables of face `panel` set straight on its
+    /// space, where they are.
+    fn contentToSpace(m: *Model, panel: usize) Error!void {
+        const p = m.panels.items[panel];
+        const d = m.posOf(p);
+        const dst = m.spaces.items[m.spaceOf(panel)];
+        for (p.content.regions.items) |r| {
+            const ro = m.posOf(r);
+            try m.setPlace(r.id, .{ .x = ro.x + d.x, .y = ro.y + d.y });
+            try dst.regions.appendObject(m.a(), r);
+        }
+        for (p.content.tables.items) |t| {
+            const to = m.posOf(t);
+            try m.setPlace(t.id, .{ .x = to.x + d.x, .y = to.y + d.y });
+            try dst.tables.appendObject(m.a(), t);
+        }
+        p.content.regions = .empty;
+        p.content.tables = .empty;
+    }
+
+    /// Whether face `panel` takes content. Not: its content layouts and
+    /// tables go on its space, where they are; refused while it holds what
+    /// a space does not take (line art, tiles, grids).
+    pub fn setFaceHolds(m: *Model, panel: usize, on: bool) Error!void {
+        if (panel >= m.panels.items.len) return error.NoSuchItem;
+        const p = m.panels.items[panel];
+        if (p.content.holds == on) return;
+        if (!on) {
+            if (heldFast(p.*)) return error.NoRoom;
+            try m.contentToSpace(panel);
+        }
+        p.content.holds = on;
+        m.revision += 1;
     }
 
     /// Where `old` is a group's member, `new` takes its place.
@@ -14687,7 +14758,7 @@ pub const Model = struct {
     }
 
     pub fn removeArt(m: *Model, panel: usize, index: usize) void {
-        const gone = m.panels.items[panel].art.orderedRemove(index);
+        const gone = m.panels.items[panel].content.art.orderedRemove(index);
         m.forget(gone.id);
         m.revision += 1;
     }
@@ -14724,7 +14795,7 @@ pub const Model = struct {
             const len = if (f.upright) p.wMm() else p.hMm();
             if (!(f.gap >= 0) or !(f.at > 0 and f.at < len)) return error.BadSize;
         }
-        p.folds = try m.a().dupe(Fold, folds);
+        p.part.folds = try m.a().dupe(Fold, folds);
         m.revision += 1;
     }
 
@@ -14733,8 +14804,8 @@ pub const Model = struct {
         const mg = margins.mm();
         const ok = mg.left >= 0 and mg.right >= 0 and mg.top >= 0 and mg.bottom >= 0;
         if (!ok or mg.left + mg.right >= p.wMm() or mg.top + mg.bottom >= p.hMm()) return error.BadSize;
-        p.margins = margins;
-        p.default_margins = false;
+        p.content.margins = margins;
+        p.content.default_margins = false;
         m.revision += 1;
     }
 
@@ -14742,22 +14813,22 @@ pub const Model = struct {
     /// removed too. Later panels move down one index.
     pub fn removePanel(m: *Model, panel: usize) void {
         // (While its arrays can still be asked.)
-        for (0..m.panels.items[panel].grids.items.len) |gi| m.leaveShape(.{ .panel = panel }, gi);
+        for (0..m.panels.items[panel].content.grids.items.len) |gi| m.leaveShape(.{ .panel = panel }, gi);
         const p = m.panels.orderedRemove(panel);
         m.forget(p.id);
         // The shapes drawn on it stay, straight on its space.
         for (m.panels.items) |q| if (refId(q.holder) == p.id) {
             q.holder = .{};
         };
-        for (p.regions.items) |r| m.forget(r.id);
-        for (p.art.items) |pa| m.forget(pa.id);
+        for (p.content.regions.items) |r| m.forget(r.id);
+        for (p.content.art.items) |pa| m.forget(pa.id);
         // Its tracks leave their flows; a flow left with none keeps its
         // text, unplaced, and lets go of its tiles.
         m.tidyFlows();
-        for (p.grids.items) |g| for (g.instances.items) |inst| {
+        for (p.content.grids.items) |g| for (g.instances.items) |inst| {
             m.tile(refId(inst.tile)).removed = true;
         };
-        for (p.tiles.items) |pt| m.tile(refId(pt.tile)).removed = true;
+        for (p.content.tiles.items) |pt| m.tile(refId(pt.tile)).removed = true;
         m.dropRefs(p.id);
         m.revision += 1;
     }
@@ -16290,12 +16361,12 @@ pub const Model = struct {
                 m.revision += 1;
                 return;
             }
-            for (p.regions.items) |r| if (r.id == id) {
+            for (p.content.regions.items) |r| if (r.id == id) {
                 r.holds = at;
                 m.revision += 1;
                 return;
             };
-            for (p.art.items) |x| if (x.id == id) {
+            for (p.content.art.items) |x| if (x.id == id) {
                 x.holds = at;
                 m.revision += 1;
                 return;
@@ -16415,7 +16486,7 @@ pub const Model = struct {
     /// Whether a panel tile on panel `panel` is drawn from sketch `sketch`
     /// (any sketch, when `.none`).
     fn panelTilesDrawFrom(m: *const Model, panel: usize, sketch: ObjectId) bool {
-        for (m.panels.items[panel].tiles.items) |pt| {
+        for (m.panels.items[panel].content.tiles.items) |pt| {
             const op = m.prototypeOf(refId(pt.tile)).on_panel orelse continue;
             if (sketch == .none or refId(op.sketch) == sketch) return true;
         }
@@ -16434,7 +16505,7 @@ pub const Model = struct {
         for (m.spaces.items) |sp| for (sp.figure_places.items) |fp| {
             if (refId(fp.figure) == id) return true;
         };
-        for (m.panels.items) |p| for (p.art.items) |x| {
+        for (m.panels.items) |p| for (p.content.art.items) |x| {
             if (refId(x.figure) == id) return true;
         };
         return false;
@@ -16447,7 +16518,7 @@ pub const Model = struct {
     fn followFigure(m: *Model, f: figure_.Figure, was: Placed) Error!void {
         const fi = m.figureIndex(f.id) orelse return;
         const now = try m.placedBounds(f);
-        for (m.panels.items) |p| for (p.art.items) |x| {
+        for (m.panels.items) |p| for (p.content.art.items) |x| {
             if (refId(x.figure) != f.id) continue;
             if (was.ink.isEmpty() or !(was.ink.width() > 0)) continue;
             var ab: geom.Box = .empty;
@@ -16476,6 +16547,60 @@ pub const Model = struct {
         m.revision += 1;
     }
 
+    /// Region `region` as fill style `st` paints it, a colour slot's colour
+    /// taken from `slots`; `cut`: what it cuts through, for a cutout style.
+    fn fillPath(m: *const Model, al: Allocator, st: FillStyle, region: geom.Region, cut: ?geom.Region, slots: []const SlotColour) Error!figure_.Path {
+        const sub = try al.alloc(figure_.Subpath, region.wires.len);
+        for (region.wires, sub) |c, *sp| sp.* = .{ .segments = c.segments, .closed = true };
+        const colour = if (st.slot.len > 0) for (slots) |sc| {
+            if (std.mem.eql(u8, sc.name, st.slot)) break sc.color;
+        } else st.color else st.color;
+        var path: figure_.Path = .{ .subpaths = sub, .fill = colour, .fill_rule = .evenodd };
+        if (cut) |x| path.cutout = x.wires;
+        if (st.pattern == .image) if (m.imageFileIndex(refId(st.pattern.image.image))) |ii| {
+            const im = m.image_files.items[ii].*;
+            path.fill = im.tint;
+            path.image = .{ .image = im.id, .uv = figure_.coverMap(region.bounds(), im.px_w, im.px_h, st.pattern.image), .bleed = @max(0, measure.mmOf(st.pattern.image.bleed)), .tint = im.tint };
+        };
+        return path;
+    }
+
+    /// Face `panel`'s fill as line art under all it holds: its outline in
+    /// its fill style. Null: not filled.
+    fn faceFillArt(m: *Model, panel: usize) Error!?PanelArt {
+        const al = m.a();
+        const p = m.panels.items[panel];
+        const st = m.fill_styles.items[m.fillStyleIndex(refId(p.fill)) orelse return null].*;
+        const outline = try m.panelOutline(al, panel);
+        const region = switch (st.pattern) {
+            .solid, .image => outline,
+            .hatch => blk: {
+                var inputs: std.ArrayList(geom.Region) = .empty;
+                try inputs.append(al, outline);
+                break :blk try patternIn(al, &inputs, outline.bounds(), st.pattern);
+            },
+        };
+        if (region.wires.len == 0) return null;
+        const paths = try al.dupe(figure_.Path, &.{try m.fillPath(al, st, region, null, &.{})});
+        const shapes = try figure_.ink(al, .{ .paths = paths }, figure_tolerance);
+        if (shapes.len == 0) return null;
+        return .{ .id = m.newId(), .name = try al.dupe(u8, m.nameOf(st)), .at = .{ .x = 0, .y = 0 }, .shapes = shapes, .wrap = .none, .sketch_ink = true };
+    }
+
+    /// Fills face `panel` (a panel, a shape) in fill style `style`, its
+    /// whole outline, or with `.none` not. A cutout style is refused: the
+    /// face would be all hole.
+    pub fn setFaceFill(m: *Model, panel: usize, style: ObjectId) Error!void {
+        if (panel >= m.panels.items.len) return error.NoSuchItem;
+        if (style != .none) {
+            const i = m.fillStyleIndex(style) orelse return error.NoSuchStyle;
+            if (m.fill_styles.items[i].cutout) return error.BadValue;
+        }
+        m.panels.items[panel].fill = m.refFor(FillStyle, style);
+        try m.syncSketchPanelInk(panel);
+        m.revision += 1;
+    }
+
     /// The paths of figure `f`, drawn over sketch `sk`: its fills, then each
     /// inked geometry one path, stroked in its style.
     fn figurePathsFrom(m: *Model, sk: *const sketch_.Sketch, f: figure_.Figure) Error![]const figure_.Path {
@@ -16491,19 +16616,7 @@ pub const Model = struct {
             const st = m.fill_styles.items[si].*;
             const region = try fillRegion(al, sk, fill, st.pattern);
             if (region.wires.len == 0) continue;
-            const sub = try al.alloc(figure_.Subpath, region.wires.len);
-            for (region.wires, sub) |c, *sp| sp.* = .{ .segments = c.segments, .closed = true };
-            const fill_colour = if (st.slot.len > 0) for (slots) |sc| {
-                if (std.mem.eql(u8, sc.name, st.slot)) break sc.color;
-            } else st.color else st.color;
-            var path: figure_.Path = .{ .subpaths = sub, .fill = fill_colour, .fill_rule = .evenodd };
-            if (st.cutout) path.cutout = if (st.pattern == .solid) region.wires else (try fillRegion(al, sk, fill, .solid)).wires;
-            if (st.pattern == .image) if (m.imageFileIndex(refId(st.pattern.image.image))) |ii| {
-                const im = m.image_files.items[ii].*;
-                path.fill = im.tint;
-                path.image = .{ .image = im.id, .uv = figure_.coverMap(region.bounds(), im.px_w, im.px_h, st.pattern.image), .bleed = @max(0, measure.mmOf(st.pattern.image.bleed)), .tint = im.tint };
-            };
-            try paths.append(al, path);
+            try paths.append(al, try m.fillPath(al, st, region, if (!st.cutout) null else if (st.pattern == .solid) region else try fillRegion(al, sk, fill, .solid), slots));
         }
         // Each style's ink joined into runs (`Sketch.runs`), so a pen's
         // joins fall at the corners and its caps only at true ends.
@@ -16805,6 +16918,12 @@ pub const Model = struct {
                 try inputs.append(al, .{ .wires = try al.dupe(geom.Wire, &.{c}) });
             }
         }
+        return patternIn(al, &inputs, box, pattern);
+    }
+
+    /// Pattern `pattern` in outline `inputs[0]`, whose box is `box`, less
+    /// the others.
+    fn patternIn(al: std.mem.Allocator, inputs: *std.ArrayList(geom.Region), box: geom.Box, pattern: figure_.Pattern) Error!geom.Region {
         const holes = inputs.items.len - 1;
         switch (pattern) {
             .solid, .image => {},
@@ -16902,6 +17021,7 @@ pub const Model = struct {
         if (!std.meta.eql(m.fill_styles.items[i].color, style.color)) st.colour = .{};
         m.fill_styles.items[i].* = st;
         try m.syncSketchFigures(.none);
+        for (m.panels.items, 0..) |pn, pi| if (refId(pn.fill) == id) try m.syncSketchPanelInk(pi);
         m.revision += 1;
     }
 
@@ -17513,6 +17633,7 @@ pub const Model = struct {
         var v: id_users.Visit = .{ .id = id, .to = to, .to_obj = to_obj };
         id_users.walkModel(Model, m, &v);
         try m.syncSketchFigures(.none);
+        for (m.panels.items, 0..) |pn, pi| if (refId(pn.fill) == to) try m.syncSketchPanelInk(pi);
         m.revision += 1;
     }
 
@@ -18832,7 +18953,7 @@ pub const Model = struct {
     }
 
     fn controlPoint(m: *Model, id: ObjectId) ?*ControlPoint {
-        for (m.panels.items) |p| for (p.regions.items) |r| for (r.path.items) |*cp| if (cp.id == id) return cp;
+        for (m.panels.items) |p| for (p.content.regions.items) |r| for (r.path.items) |*cp| if (cp.id == id) return cp;
         return null;
     }
 
@@ -18845,7 +18966,7 @@ pub const Model = struct {
     }
 
     pub fn removeControlPoint(m: *Model, id: ObjectId) Error!void {
-        for (m.panels.items) |p| for (p.regions.items) |r| for (r.path.items, 0..) |cp, k| if (cp.id == id) {
+        for (m.panels.items) |p| for (p.content.regions.items) |r| for (r.path.items, 0..) |cp, k| if (cp.id == id) {
             _ = r.path.orderedRemove(k);
             m.revision += 1;
             return;
@@ -18855,7 +18976,7 @@ pub const Model = struct {
 
     /// The panel and place in its `tiles` of panel tile `id`, if it is one.
     pub fn panelTileOf(m: *const Model, id: TileId) ?struct { panel: usize, index: usize } {
-        for (m.panels.items, 0..) |p, pi| for (p.tiles.items, 0..) |pt, k| {
+        for (m.panels.items, 0..) |p, pi| for (p.content.tiles.items, 0..) |pt, k| {
             if (refId(pt.tile) == id) return .{ .panel = pi, .index = k };
         };
         return null;
@@ -18873,7 +18994,7 @@ pub const Model = struct {
         var pb: [48]u8 = undefined;
         const prefix = designatorPrefix(&pb, m.nameOf(m.proto(prototype)));
         const id = try m.addTile(.{ .designator = m.freeDesignator(prefix, &buf), .prototype = m.protoRef(prototype) });
-        try m.panels.items[panel].tiles.append(m.a(), .{ .tile = m.refFor(Tile, id), .at = at });
+        try m.panels.items[panel].content.tiles.append(m.a(), .{ .tile = m.refFor(Tile, id), .at = at });
         try m.syncSketchPanelInk(panel);
         m.revision += 1;
         return id;
@@ -18901,7 +19022,7 @@ pub const Model = struct {
     pub fn movePanelTile(m: *Model, id: TileId, at: geom.Point) Error!void {
         const where = m.panelTileOf(id) orelse return error.NoSuchTile;
         if (!std.math.isFinite(at.x) or !std.math.isFinite(at.y)) return error.BadSize;
-        m.panels.items[where.panel].tiles.items[where.index].at = at;
+        m.panels.items[where.panel].content.tiles.items[where.index].at = at;
         try m.syncSketchPanelInk(where.panel);
         m.revision += 1;
     }
@@ -19060,7 +19181,7 @@ pub const Model = struct {
             j -= 1;
             try m.removeRegion(parent, takes.items[j]);
         }
-        try m.panels.items[panel].tiles.append(al, .{ .tile = m.refFor(Tile, id), .at = centre });
+        try m.panels.items[panel].content.tiles.append(al, .{ .tile = m.refFor(Tile, id), .at = centre });
         try m.syncSketchFigures(tsid);
         if (psi) |si| {
             try m.syncSketchFigures(m.sketches.items[si].id);
@@ -19108,7 +19229,7 @@ pub const Model = struct {
             panel = pi;
             switch (loc) {
                 .art => |l| {
-                    const pa = m.panels.items[pi].art.items[l.index];
+                    const pa = m.panels.items[pi].content.art.items[l.index];
                     // Made from a sketch or a tile: not the group's own.
                     if (pa.sketch_ink) return error.WrongKind;
                     try arts.append(sa, l.index);
@@ -19130,7 +19251,7 @@ pub const Model = struct {
         const centre: geom.Point = .{ .x = (area.x0 + area.x1) / 2, .y = (area.y0 + area.y1) / 2 };
         const own = try al.alloc(PanelArt, arts.items.len);
         for (arts.items, own) |ai, *o| {
-            const pa = m.panels.items[pi].art.items[ai];
+            const pa = m.panels.items[pi].content.art.items[ai];
             o.* = pa.*;
             o.id = .none;
             o.name = try al.dupe(u8, pa.name);
@@ -19154,7 +19275,7 @@ pub const Model = struct {
         for (takes.items) |ri| try m.removeRegion(parent, ri);
         std.mem.sort(usize, arts.items, {}, std.sort.desc(usize));
         for (arts.items) |ai| m.removeArt(pi, ai);
-        try m.panels.items[pi].tiles.append(al, .{ .tile = m.refFor(Tile, id), .at = centre });
+        try m.panels.items[pi].content.tiles.append(al, .{ .tile = m.refFor(Tile, id), .at = centre });
         try m.syncSketchPanelInk(pi);
         m.revision += 1;
         return id;
@@ -19199,7 +19320,7 @@ pub const Model = struct {
         const where = m.panelTileOf(id) orelse return error.NoSuchTile;
         const pi = where.panel;
         const parent: Parent = .{ .panel = pi };
-        const at = m.panels.items[pi].tiles.items[where.index].at;
+        const at = m.panels.items[pi].content.tiles.items[where.index].at;
         const pt_proto = m.prototypeOf(id);
         const op = pt_proto.on_panel orelse return error.WrongKind;
         var scratch: std.heap.ArenaAllocator = .init(m.arena.child_allocator);
@@ -19208,7 +19329,7 @@ pub const Model = struct {
         var members: std.ArrayList(ObjectId) = .empty;
         // Its art as drawn, its own now.
         var copies: std.ArrayList(PanelArt) = .empty;
-        for (m.panels.items[pi].art.items) |pa| if (refId(pa.tile) == id) {
+        for (m.panels.items[pi].content.art.items) |pa| if (refId(pa.tile) == id) {
             var c = pa.*;
             c.tile = .{};
             c.sketch_ink = false;
@@ -19217,7 +19338,7 @@ pub const Model = struct {
         };
         for (copies.items) |c| {
             const ai = try m.addArt(pi, c);
-            try members.append(sa, m.panels.items[pi].art.items[ai].id);
+            try members.append(sa, m.panels.items[pi].content.art.items[ai].id);
         }
         // Its tracks, with its text in them.
         const face: geom.Box = .{ .x0 = at.x + op.box.x0, .x1 = at.x + op.box.x1, .y0 = at.y + op.box.y0, .y1 = at.y + op.box.y1 };
@@ -19272,7 +19393,7 @@ pub const Model = struct {
         if (m.tileConst(id).made) |made| if (!m.tileConst(id).removed) m.lowerQuantity(made) catch {};
         m.tile(id).made = null;
         m.unplace(id);
-        for (m.panels.items) |p| for (p.grids.items) |g| {
+        for (m.panels.items) |p| for (p.content.grids.items) |g| {
             var ii: usize = 0;
             while (ii < g.instances.items.len) {
                 if (refId(g.instances.items[ii].tile) == id) _ = g.instances.orderedRemove(ii) else ii += 1;
@@ -19280,7 +19401,7 @@ pub const Model = struct {
         };
         // A panel tile: off its panel, its drawing with it.
         if (m.panelTileOf(id)) |at| {
-            _ = m.panels.items[at.panel].tiles.orderedRemove(at.index);
+            _ = m.panels.items[at.panel].content.tiles.orderedRemove(at.index);
             m.syncSketchPanelInk(at.panel) catch {};
         }
         m.tile(id).removed = true;
@@ -19348,7 +19469,7 @@ pub const Model = struct {
         const i = m.protoIndex(id) orelse return error.NoSuchPrototype;
         if (m.prototypeUses(id) > 0) return error.PrototypeInUse;
         _ = m.prototypes.orderedRemove(i);
-        for (m.panels.items) |panel| for (panel.regions.items) |r| if (r.prototype.obj() != null) {
+        for (m.panels.items) |panel| for (panel.content.regions.items) |r| if (r.prototype.obj() != null) {
             const rp = refId(r.prototype);
             if (rp == id) r.prototype = .{};
         };
@@ -19472,13 +19593,13 @@ pub const Model = struct {
         try m.syncSheets();
     }
 
-    const Face = struct { si: usize, outline: sketch_.GeomId, size: geom.Point, made: bool };
+    const CapFace = struct { si: usize, outline: sketch_.GeomId, size: geom.Point, made: bool };
 
     /// Prototype `id`'s face sketch, made if it has none ("<name> face",
     /// in a space of its own: its outline the piece less its body inset,
     /// from parameters `w` and `h`), solved; its outline is its first
     /// rectangle.
-    fn prototypeFace(m: *Model, id: PrototypeId) Error!Face {
+    fn prototypeFace(m: *Model, id: PrototypeId) Error!CapFace {
         if (m.protoIndex(id) == null) return error.NoSuchPrototype;
         const lib = sketch_.library;
         const gpa = m.arena.child_allocator;
@@ -19530,7 +19651,7 @@ pub const Model = struct {
     }
 
     /// A face sketch edited: solved, and its prototype's copy taken again.
-    fn prototypeFaceDone(m: *Model, id: PrototypeId, face: Face) Error!void {
+    fn prototypeFaceDone(m: *Model, id: PrototypeId, face: CapFace) Error!void {
         const it = m.sketches.items[face.si];
         _ = try it.sketch.solve(m.arena.child_allocator);
         it.version += 1;
@@ -19907,7 +20028,7 @@ test "tracks are added empty; a removed tile leaves them" {
     const p = try m.addPanel("board", 200, 100);
     const key = try m.addPrototype("key", .{ .widths = &.{ 1, 1.5 }, .tracks = &.{.{ .name = "top" }} });
     const r = try m.addTracks(.{ .panel = p }, .{ .name = "keys", .origin = .{ .x = 5, .y = 95 }, .prototype = key, .count = 2, .length = 4.5, .pitch = 19.05 });
-    const region = m.panels.items[p].regions.items[r];
+    const region = m.panels.items[p].content.regions.items[r];
     try std.testing.expectEqual(4.5, region.wU());
     try std.testing.expectEqual(2, region.hU());
     // No segments stored: they come as the flow needs them, along a path
@@ -19918,7 +20039,7 @@ test "tracks are added empty; a removed tile leaves them" {
 
     // Columns: as thick as the smallest width, as long as asked.
     const c = try m.addTracks(.{ .panel = p }, .{ .name = "side", .origin = .{ .x = 120, .y = 95 }, .major = .column, .prototype = key, .count = 3, .length = 2, .pitch = 19.05 });
-    const side = m.panels.items[p].regions.items[c];
+    const side = m.panels.items[p].content.regions.items[c];
     try std.testing.expectEqual(3, side.wU());
     try std.testing.expectEqual(2, side.hU());
     try std.testing.expectError(error.BadSize, m.addTracks(.{ .panel = p }, .{ .name = "x", .origin = .{ .x = 0, .y = 0 }, .prototype = key, .count = 1, .length = 0.5, .pitch = 19.05 }));
@@ -19982,7 +20103,7 @@ test "tracks sized to a text style are one line pitch thick, and keep the style"
     const body = try m.addStyle("Body", .{ .cap_height = 3 });
     // A 4.2 mm line pitch (the caller measures it from the style's font).
     const r = try m.addTracks(.{ .panel = p }, .{ .name = "text", .origin = .{ .x = 5, .y = 95 }, .style = body, .count = 3, .length = 20, .pitch = 4.2 });
-    const region = m.panels.items[p].regions.items[r];
+    const region = m.panels.items[p].content.regions.items[r];
     try std.testing.expectEqual(body, refId(region.style));
     try std.testing.expect(region.prototype.obj() == null);
     try std.testing.expectEqual(20, region.wU());
@@ -20047,11 +20168,11 @@ test "frames are spaces: moving keeps coordinates and IDs, and arrives as one gr
     // the frame; coordinates and IDs kept.
     try std.testing.expectEqual(f, m.spaceOf(p));
     try std.testing.expectEqual(10, m.posOf(m.panels.items[p]).x);
-    try std.testing.expectEqual(1, m.panels.items[p].art.items.len);
+    try std.testing.expectEqual(1, m.panels.items[p].content.art.items.len);
     try std.testing.expectEqual(0, m.regionsIn(c).len);
     try std.testing.expectEqual(Member{ .region = .{ .parent = fp, .index = 0 } }, m.locate(rid).?);
     // Line art goes only with its panel.
-    try std.testing.expectError(error.NoRoom, m.moveToSpace(&.{m.panels.items[p].art.items[0].id}, 0));
+    try std.testing.expectError(error.NoRoom, m.moveToSpace(&.{m.panels.items[p].content.art.items[0].id}, 0));
     // One group, named after where it came from; one move places all.
     const group = m.group(g).?;
     try std.testing.expectEqualStrings("from Canvas", m.nameOf(group));
@@ -20089,7 +20210,7 @@ test "groups made in place nest, survive other objects going, move as one, and u
     var ids: [4]ObjectId = undefined;
     for (&ids, 0..) |*id, i| {
         const li = try testDot(&m, c, "L", .{ .x = @floatFromInt(i * 10), .y = 0 });
-        id.* = m.panels.items[c].art.items[li].id;
+        id.* = m.panels.items[c].content.art.items[li].id;
     }
     // A and B grouped; that group and C grouped: nested.
     const inner = try m.makeGroup(&.{ ids[0], ids[1] }, "inner");
@@ -20105,8 +20226,8 @@ test "groups made in place nest, survive other objects going, move as one, and u
     try std.testing.expectEqual(1, m.group(outer).?.members.items.len);
     // One move moves everything left in it, by ID.
     try m.moveGroup(outer, 5, 0);
-    try std.testing.expectEqual(5, m.panels.items[c].art.items[0].at.x);
-    try std.testing.expectEqual(15, m.panels.items[c].art.items[1].at.x);
+    try std.testing.expectEqual(5, m.panels.items[c].content.art.items[0].at.x);
+    try std.testing.expectEqual(15, m.panels.items[c].content.art.items[1].at.x);
     // Ungrouping the inner group hands its members to the outer one.
     try m.ungroup(inner);
     try std.testing.expectEqual(2, m.group(outer).?.members.items.len);
@@ -20135,6 +20256,45 @@ test "releasing a panel sets its content layouts on its workspace; one holding l
     const q = try m.placePanel("Back", .{ .w = measure.mm(100), .h = measure.mm(60) }, .{ .x = 0, .y = 0 });
     _ = try testDot(&m, q, "Dot", .{ .x = 5, .y = 5 });
     try std.testing.expectError(error.NoRoom, m.releasePanel(q));
+}
+
+test "a face is filled in a style under what it holds, and holds content or not" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    const c: Parent = .{ .space = try m.startCanvas(.mm) };
+    const p = try m.placePanel("Front", .{ .w = measure.mm(100), .h = measure.mm(60) }, .{ .x = 10, .y = 10 });
+    const red = try m.addFillStyle("Red", .{ .color = .hex("#c03020"), .pattern = .solid });
+    const hole = try m.addFillStyle("Hole", .{ .color = .hex("#000000"), .pattern = .solid, .cutout = true });
+    try std.testing.expectError(error.BadValue, m.setFaceFill(p, hole));
+    _ = try testDot(&m, p, "Dot", .{ .x = 5, .y = 5 });
+    try m.setFaceFill(p, red);
+    const art = &m.panels.items[p].content.art;
+    try std.testing.expectEqual(2, art.items.len);
+    try std.testing.expect(art.items[0].isFill() and !art.items[1].isFill());
+    // It is the face's size, and follows it.
+    try m.setPanelSize(p, measure.mm(80), measure.mm(60));
+    try std.testing.expectApproxEqAbs(80, art.items[0].box().width(), 1e-6);
+    try std.testing.expectEqual(2, art.items.len);
+    // Line art keeps it a holder; without, its tracks go on the canvas.
+    try std.testing.expectError(error.NoRoom, m.setFaceHolds(p, false));
+    m.removeArt(p, 1);
+    const key = try m.addPrototype("key", .{ .unit = 10 });
+    _ = try m.addTracks(.{ .panel = p }, .{ .name = "keys", .origin = .{ .x = 30, .y = 40 }, .prototype = key, .count = 1, .length = 3, .pitch = 10 });
+    try m.setFaceHolds(p, false);
+    try std.testing.expectEqual(0, m.regionsIn(.{ .panel = p }).len);
+    try std.testing.expectEqual(40, m.posOf(m.regionsIn(c)[0]).x);
+    try std.testing.expectEqual(1, art.items.len);
+    // Both are in the file.
+    const native = @import("graven_format_native");
+    const bytes = try native.encode(std.testing.allocator, &m);
+    defer std.testing.allocator.free(bytes);
+    var back = try native.decode(std.testing.allocator, bytes);
+    defer back.deinit();
+    const q = back.panels.items[p];
+    try std.testing.expect(refId(q.fill) == red and !q.content.holds);
+    try std.testing.expectEqual(1, q.content.art.items.len);
+    try m.setFaceFill(p, .none);
+    try std.testing.expectEqual(0, art.items.len);
 }
 
 test "a view shows another space live, at a scale, and views that would show themselves are refused" {
@@ -20339,8 +20499,8 @@ test "a panel made from an enclosed sketch: cut by nesting, following its sketch
     try std.testing.expectEqual(@as(usize, 3), edge.wires.len);
     try std.testing.expectApproxEqAbs(@as(f64, 40), edge.wires[0].bounds().width(), 1e-9);
     // The track inside came onto the panel, where it was.
-    try std.testing.expectEqual(@as(usize, 1), p.regions.items.len);
-    try std.testing.expectApproxEqAbs(@as(f64, 12), m.posOf(p).x + m.posOf(p.regions.items[0]).x, 1e-9);
+    try std.testing.expectEqual(@as(usize, 1), p.content.regions.items.len);
+    try std.testing.expectApproxEqAbs(@as(f64, 12), m.posOf(p).x + m.posOf(p.content.regions.items[0]).x, 1e-9);
     // Without islands: the outline and the hole only.
     try m.setPanelIslands(pi, false);
     try std.testing.expectEqual(@as(usize, 2), m.panels.items[pi].edge.?.shapes[0].outline.wires.len);
@@ -20349,7 +20509,7 @@ test "a panel made from an enclosed sketch: cut by nesting, following its sketch
     _ = try m.editSketch(si, .{ .drag = .{ .p = .{ .geom = bottom, .role = .start }, .to = P(-5, 0) } });
     const q = m.panels.items[pi].*;
     try std.testing.expectApproxEqAbs(@as(f64, 5), m.posOf(q).x, 1e-6);
-    try std.testing.expectApproxEqAbs(@as(f64, 12), m.posOf(q).x + m.posOf(q.regions.items[0]).x, 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f64, 12), m.posOf(q).x + m.posOf(q.content.regions.items[0]).x, 1e-6);
     // A sketch with two separate outlines makes a panel on each, where
     // they are.
     const two = try m.addSketch(0, "Two", .{ .x = 200, .y = 0 });
@@ -20417,7 +20577,7 @@ test "a tile's track text reads back as set; a stamp's new prototype leaves a ti
     try std.testing.expectEqualStrings("ON\nOFF", text);
     try std.testing.expectEqual(@as(usize, 3), m.tileFlow(a, top).?.items.items.len);
     try m.setTilePrototype(b, tall);
-    var next = m.panels.items[p].grids.items[g].stamps.items[st].*;
+    var next = m.panels.items[p].content.grids.items[g].stamps.items[st].*;
     next.prototype = m.protoRef(other);
     try m.setStamp(.{ .panel = p }, g, st, next);
     try std.testing.expectEqual(other, m.tileConst(a).protoId());
@@ -20466,7 +20626,7 @@ test "generated names: identifiers, numbered within their container" {
     // Another panel is another container.
     try std.testing.expectEqualStrings("Track1", m.freshName(&buf, .{ .panel = q }, "Track"));
     _ = try m.addGrid(.{ .panel = p }, .{ .x = 0, .y = 0 }, .{ .cols = 2, .rows = 2, .pitch_x = measure.mm(10), .pitch_y = measure.mm(10) });
-    try std.testing.expectEqualStrings("Grid1", m.nameOf(m.panels.items[p].grids.items[0]));
+    try std.testing.expectEqualStrings("Grid1", m.nameOf(m.panels.items[p].content.grids.items[0]));
     // A typed name made an identifier when it must be one: kept when free.
     try std.testing.expectEqualStrings("RoundedRectangle", m.freshOrSame(&buf, .{ .panel = p }, "Rounded rectangle", "Shape"));
     try std.testing.expectEqualStrings("Track11", m.freshOrSame(&buf, .{ .panel = p }, "Track1", "Shape"));
@@ -20539,14 +20699,14 @@ test "tracks: removed, the flow goes on in the rest; the last one's text kept un
     const body = try m.addStyle("Body", .{ .cap_height = 2.5 });
     const a = try m.addTracks(.{ .panel = p }, .{ .name = "A", .origin = .{ .x = 0, .y = 90 }, .style = body, .kind = .track, .count = 1, .length = 40, .pitch = 6 });
     const b = try m.addTracks(.{ .panel = p }, .{ .name = "B", .origin = .{ .x = 0, .y = 80 }, .style = body, .kind = .track, .count = 1, .length = 40, .pitch = 6 });
-    try std.testing.expectEqual(1, m.panels.items[p].regions.items[a].hU());
+    try std.testing.expectEqual(1, m.panels.items[p].content.regions.items[a].hU());
     _ = try m.insertText(.{ .panel = p }, a, .{ .index = 0 }, "words", body);
     const flow = m.trackFlow(.{ .panel = p }, a).?.id;
     try m.assignTrack(.{ .panel = p }, b, flow, null);
     try std.testing.expectEqual(1, m.flows.items.len);
     try m.removeRegion(.{ .panel = p }, a);
     // B, now first, holds the flow.
-    try std.testing.expectEqual(1, m.panels.items[p].regions.items.len);
+    try std.testing.expectEqual(1, m.panels.items[p].content.regions.items.len);
     try std.testing.expectEqual(1, m.flowItems(.{ .panel = p }, 0).len);
     try m.removeRegion(.{ .panel = p }, 0);
     try std.testing.expectEqual(1, m.flows.items.len);
@@ -20560,14 +20720,14 @@ test "tracks: turned to run down, a track keeps its length and stays one thick; 
     const body = try m.addStyle("Body", .{ .cap_height = 2.5 });
     const a = try m.addTracks(.{ .panel = p }, .{ .name = "A", .origin = .{ .x = 0, .y = 90 }, .style = body, .kind = .track, .count = 1, .length = 40, .pitch = 6 });
     try m.setOrientation(.{ .panel = p }, a, -90, 90);
-    const r = m.panels.items[p].regions.items[a];
+    const r = m.panels.items[p].content.regions.items[a];
     try std.testing.expectEqual(Major.column, r.major());
     try std.testing.expectEqual(1, r.wU());
     try std.testing.expectEqual(40, r.hU());
     try std.testing.expect(r.supported());
     // At an angle: kept, not supported yet.
     try m.setOrientation(.{ .panel = p }, a, -80, 90);
-    try std.testing.expect(!m.panels.items[p].regions.items[a].supported());
+    try std.testing.expect(!m.panels.items[p].content.regions.items[a].supported());
     try m.setOrientation(.{ .panel = p }, a, 0, 0);
     const b = try m.addTracks(.{ .panel = p }, .{ .name = "B", .origin = .{ .x = 0, .y = 80 }, .style = body, .kind = .track, .count = 1, .length = 40, .pitch = 6 });
     try m.assignTrack(.{ .panel = p }, b, m.trackFlow(.{ .panel = p }, a).?.id, null);
@@ -20678,7 +20838,7 @@ const SheetFixture = struct {
         const goldp = try m.addPrototype("gold", .{ .tracks = &.{.{ .name = "f" }} });
         const pg = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 20 }, .{ .cols = 2, .rows = 1, .pitch_x = measure.mm(12), .pitch_y = measure.mm(12) });
         const golds = try m.addStamp(.{ .panel = plate }, pg, .{ .name = "Gold", .prototype = m.protoRef(goldp), .w = measure.mm(8), .h = measure.mm(3) });
-        const kg = try m.addLinkedGrid(.{ .panel = keys }, .{ .x = 10, .y = 20 }, m.panels.items[plate].grids.items[pg].id);
+        const kg = try m.addLinkedGrid(.{ .panel = keys }, .{ .x = 10, .y = 20 }, m.panels.items[plate].content.grids.items[pg].id);
         const caps = try m.addStamp(.{ .panel = keys }, kg, .{ .name = "Keys", .prototype = m.protoRef(key), .w = measure.mm(8), .h = measure.mm(8) });
         const a = try m.addInstance(.{ .panel = keys }, kg, caps, 0, 0);
         const b = try m.addInstance(.{ .panel = keys }, kg, caps, 1, 0);
@@ -20688,7 +20848,7 @@ const SheetFixture = struct {
         try m.setTileTrackText(a, m.tileTrackNamed(a, "top").?, "SIN");
         try m.setTileTrackText(b, m.tileTrackNamed(b, "top").?, "COS");
         try m.setTileTrackText(gold, m.tileTrackNamed(gold, "f").?, "ACOS");
-        return .{ .keys_grid = m.panels.items[keys].grids.items[kg].id, .a = a, .b = b, .gold = gold };
+        return .{ .keys_grid = m.panels.items[keys].content.grids.items[kg].id, .a = a, .b = b, .gold = gold };
     }
 };
 
@@ -20861,7 +21021,7 @@ test "a panel sized and a track moved and sized by typing, each undoable" {
     const r = try m.addTracks(.{ .panel = p }, .{ .name = "keys", .origin = .{ .x = 3, .y = 4 }, .style = st, .count = 2, .length = 10, .pitch = 5 });
     try m.moveRegion(.{ .panel = p }, r, .{ .x = 10, .y = 133.83 });
     try m.setRegionSize(.{ .panel = p }, r, 22.5, 6.5);
-    const reg = m.panels.items[p].regions.items[r];
+    const reg = m.panels.items[p].content.regions.items[r];
     try std.testing.expectEqual(10, m.posOf(reg).x);
     try std.testing.expectEqual(22.5, reg.wU());
     try std.testing.expectEqual(6.5, reg.hU());
@@ -20891,7 +21051,7 @@ test "a track renamed, its keys named in order, a gap set before one" {
     const r = try m.addTracks(.{ .panel = p }, .{ .name = "Tracks 1", .origin = .{ .x = 5, .y = 40 }, .prototype = key, .count = 1, .length = 8, .pitch = 19.05 });
     for (0..3) |k| _ = try m.insertTile(.{ .panel = p }, r, k, key, 1);
     try m.renameRegion(.{ .panel = p }, r, "keys");
-    try std.testing.expectEqualStrings("keys", m.nameOf(m.panels.items[p].regions.items[r]));
+    try std.testing.expectEqualStrings("keys", m.nameOf(m.panels.items[p].content.regions.items[r]));
     try std.testing.expectEqual(@as(usize, 3), try m.nameKeysInOrder(.{ .panel = p }, r, "K"));
     try std.testing.expectEqualStrings("K2", m.tileConst(m.flowItems(.{ .panel = p }, r)[1].tileOf().?).designator);
     try m.setItemGap(.{ .panel = p }, r, 2, 0.25);
@@ -20910,7 +21070,7 @@ test "shaped containers: drawn on a canvas, sized by parameters, promoted; a pla
     // A circle: its outline its own construction's, not a panel yet.
     const c = try m.addShape(ci, .none, .circle, .{ .x0 = 10, .y0 = 10, .x1 = 50, .y1 = 50 }, 0);
     const cp = m.panels.items[c].*;
-    try std.testing.expect(!cp.promoted and cp.edge != null and cp.construction != null);
+    try std.testing.expect(!cp.part.on and cp.edge != null and cp.construction != null);
     try std.testing.expectApproxEqAbs(@as(f64, 40), cp.wMm(), 1e-6);
     try std.testing.expectApproxEqAbs(@as(f64, 10), m.posOf(cp).x, 1e-6);
     // Its radius set: centred where it was.
@@ -20926,7 +21086,7 @@ test "shaped containers: drawn on a canvas, sized by parameters, promoted; a pla
     try std.testing.expectApproxEqAbs(@as(f64, 2), ib.x0, 0.05);
     // Promoted, its default name a panel's.
     try m.setPanelPromoted(c, true);
-    try std.testing.expect(m.panels.items[c].promoted);
+    try std.testing.expect(m.panels.items[c].part.on);
     try std.testing.expectEqualStrings("Panel1", m.nameOf(m.panels.items[c]));
     // A plain w x h panel: a promoted rectangle, its box its outline (no
     // edge); its width a parameter, grown from its bottom-left corner.
@@ -21095,7 +21255,7 @@ test "text in a sketch: a note until it is inked, held to its point, shown in th
     try m.syncCaptions();
     const copy = struct {
         fn f(x: *Model, panel: usize) !*const TileRegion {
-            for (x.panels.items[panel].regions.items) |r| if (r.caption.obj() != null) return r;
+            for (x.panels.items[panel].content.regions.items) |r| if (r.caption.obj() != null) return r;
             return error.TestUnexpectedResult;
         }
     }.f;
@@ -21130,11 +21290,11 @@ test "a sketch's caption shows in its panel: at its leader's end, with the base 
     try m.syncCaptions();
     const sc = m.sketches.items[si].captions.items[0];
     var found: ?usize = null;
-    for (m.panels.items[p].regions.items, 0..) |r, k| {
+    for (m.panels.items[p].content.regions.items, 0..) |r, k| {
         if (refId(r.caption) == sc.id) found = k;
     }
     const k = found orelse return error.TestUnexpectedResult;
-    const r = m.panels.items[p].regions.items[k];
+    const r = m.panels.items[p].content.regions.items[k];
     // At the leader's end (the sketch's 0,0 at 50,50).
     const e = try m.sketches.items[si].sketch.point(sc.end);
     try std.testing.expectApproxEqAbs(50 + e.x - m.posOf(m.panels.items[p]).x, m.posOf(r).x, 1e-6);
@@ -21153,18 +21313,18 @@ test "a sketch's caption shows in its panel: at its leader's end, with the base 
     _ = try m.insertText(.{ .panel = p }, k, .{ .index = 0 }, "Lautstärke ", style);
     try m.syncCaptions();
     const own = m.trackFlow(.{ .panel = p }, k).?.items.items.len;
-    try std.testing.expect(m.panels.items[p].regions.items[k].caption_own);
+    try std.testing.expect(m.panels.items[p].content.regions.items[k].caption_own);
     _ = try m.insertText(cap.parent, cap.region, .{ .index = 0 }, "Master ", style);
     try m.syncCaptions();
     try std.testing.expectEqual(own, m.trackFlow(.{ .panel = p }, k).?.items.items.len);
     // Emptied, it follows the base again.
     m.flows.items[m.trackFlowIndex(.{ .panel = p }, k).?].items.clearRetainingCapacity();
     try m.syncCaptions();
-    try std.testing.expect(!m.panels.items[p].regions.items[k].caption_own);
+    try std.testing.expect(!m.panels.items[p].content.regions.items[k].caption_own);
     try std.testing.expectEqual(m.trackFlow(cap.parent, cap.region).?.items.items.len, m.trackFlow(.{ .panel = p }, k).?.items.items.len);
     try std.testing.expectEqual(1, blk: {
         var n: usize = 0;
-        for (m.panels.items[p].regions.items) |x| {
+        for (m.panels.items[p].content.regions.items) |x| {
             if (refId(x.caption) == sc.id) n += 1;
         }
         break :blk n;
@@ -21286,7 +21446,7 @@ test "a text sheet: a caption's text by its name, default and a language, edited
     defer al.free(base_text);
     try std.testing.expectEqualStrings("Lautstärke", base_text);
     var k: usize = 0;
-    for (m.panels.items[p].regions.items, 0..) |r, ri| {
+    for (m.panels.items[p].content.regions.items, 0..) |r, ri| {
         if (r.caption.obj() != null) k = ri;
     }
     const copy_text = try Model.itemsText(al, m.trackFlow(.{ .panel = p }, k).?.items.items);
@@ -21327,7 +21487,7 @@ test "a text sheet made bindings: the column shown binds, typing edits its cell"
     defer al.free(de);
     try std.testing.expectEqualStrings("Lautstärke", de);
     var k: usize = 0;
-    for (m.panels.items[p].regions.items, 0..) |r, ri| {
+    for (m.panels.items[p].content.regions.items, 0..) |r, ri| {
         if (r.caption.obj() != null) k = ri;
     }
     const copy_text = try Model.itemsText(al, m.trackFlow(.{ .panel = p }, k).?.items.items);
@@ -21389,20 +21549,20 @@ test "several drawings over one sketch: the editor inks in the current one, a pa
     // A panel made now carries the current drawing (the dot's).
     const p = try m.insertSketchPanel(0, si, .{ .x = 0, .y = 0 });
     var ink_w: f64 = 0;
-    for (m.panels.items[p].art.items) |x| if (x.sketch_ink) {
+    for (m.panels.items[p].content.art.items) |x| if (x.sketch_ink) {
         ink_w = x.box().width();
     };
     try std.testing.expectApproxEqAbs(4.3, ink_w, 0.05);
     // Switched to the first: the ring.
     try m.setPanelDrawing(p, m.figures.items[first].id);
-    for (m.panels.items[p].art.items) |x| if (x.sketch_ink) {
+    for (m.panels.items[p].content.art.items) |x| if (x.sketch_ink) {
         ink_w = x.box().width();
     };
     try std.testing.expectApproxEqAbs(20.3, ink_w, 0.05);
     // The editor's drawing changed back: the panel keeps its own.
     try m.setSketchDrawing(si, m.figures.items[second].id);
     try m.setInk(si, dot, false);
-    try std.testing.expectApproxEqAbs(20.3, m.panels.items[p].art.items[0].box().width(), 0.05);
+    try std.testing.expectApproxEqAbs(20.3, m.panels.items[p].content.art.items[0].box().width(), 0.05);
 }
 
 /// A composite object's error, as a model's.
@@ -21569,14 +21729,14 @@ test "a sketch's drawing placed on a panel follows the sketch when accepted, at 
     const fi = m.sketchFigure(m.sketches.items[si].id).?;
     const p = try m.addPanel("plate", 100, 60);
     const ai = try m.placeFigureOnPanel(p, fi, .{ .x = 30, .y = 20 }, 40.6);
-    try std.testing.expectApproxEqAbs(40.6, m.panels.items[p].art.items[ai].box().width(), 1e-6);
+    try std.testing.expectApproxEqAbs(40.6, m.panels.items[p].content.art.items[ai].box().width(), 1e-6);
     // A bigger ring drawn and inked in a draft: the panel waits.
     const big = try m.editSketchDraft(si, .{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 20 } });
     try m.setInkDraft(si, big, true);
-    try std.testing.expectApproxEqAbs(40.6, m.panels.items[p].art.items[ai].box().width(), 1e-6);
+    try std.testing.expectApproxEqAbs(40.6, m.panels.items[p].content.art.items[ai].box().width(), 1e-6);
     // Accepted: twice the size at the same scale (2:1), the centre kept.
     try m.acceptSketch(si);
-    const x = m.panels.items[p].art.items[ai];
+    const x = m.panels.items[p].content.art.items[ai];
     try std.testing.expectApproxEqAbs(80.6, x.box().width(), 0.05);
     try std.testing.expectApproxEqAbs(10, x.box().x0, 0.05);
 }
@@ -21610,12 +21770,12 @@ test "a figure's placement is written without its ink, made again on reading at 
     const fi = m.sketchFigure(m.sketches.items[si].id).?;
     const p = try m.addPanel("plate", 100, 60);
     const ai = try m.placeFigureOnPanel(p, fi, .{ .x = 30, .y = 20 }, 40.6);
-    const before = m.panels.items[p].art.items[ai];
+    const before = m.panels.items[p].content.art.items[ai];
     const bytes = try native.encode(std.testing.allocator, &m);
     defer std.testing.allocator.free(bytes);
     var r = try native.decode(std.testing.allocator, bytes);
     defer r.deinit();
-    const after = r.panels.items[p].art.items[ai];
+    const after = r.panels.items[p].content.art.items[ai];
     try std.testing.expectEqual(before.id, after.id);
     try std.testing.expectEqual(before.shapes.len, after.shapes.len);
     try std.testing.expectApproxEqAbs(before.box().width(), after.box().width(), 1e-9);
@@ -21641,7 +21801,7 @@ test "removing a sketch removes its own space and its drawings, with their place
     try std.testing.expectEqual(1, m.spaces.items.len);
     try std.testing.expectEqual(null, m.homeOf(sid));
     try std.testing.expectEqual(0, m.figures.items.len);
-    try std.testing.expectEqual(0, m.panels.items[p].art.items.len);
+    try std.testing.expectEqual(0, m.panels.items[p].content.art.items.len);
 }
 
 test "an array grid's spacing and first point, typed, move its object; a grid following it takes its shape; its panel carries it" {
@@ -21669,7 +21829,7 @@ test "an array grid's spacing and first point, typed, move its object; a grid fo
     try std.testing.expectApproxEqAbs(12.565 + 9 * 11.43, p.x, 1e-9);
     try std.testing.expectApproxEqAbs(50 - 3 * 12.7, p.y, 1e-9);
     // The keys' grid follows it.
-    const kg = try m.addLinkedGrid(.{ .panel = keys }, m.gridOrigin(.{ .panel = plate }, gi), m.panels.items[plate].grids.items[gi].id);
+    const kg = try m.addLinkedGrid(.{ .panel = keys }, m.gridOrigin(.{ .panel = plate }, gi), m.panels.items[plate].content.grids.items[gi].id);
     const ks = m.gridShape(.{ .panel = keys }, kg);
     try std.testing.expectApproxEqAbs(11.43, measure.mmOf(ks.pitch_x), 1e-9);
     try std.testing.expectEqual(@as(u32, 10), ks.cols);
@@ -21822,16 +21982,16 @@ test "line art turns about its centre, or a point chosen, its drawing kept when 
     const i = try m.addArt(p, .{ .name = "art", .at = .{ .x = 10, .y = 5 }, .shapes = &.{} });
     try m.setArtTransform(p, i, .{ .rotate = 0.7, .skew_x = 0.2 });
     const q: geom.Point = .{ .x = 3, .y = -2 };
-    const before = m.panels.items[p].art.items[i].matrix().apply(q);
+    const before = m.panels.items[p].content.art.items[i].matrix().apply(q);
     try m.setArtPivot(p, i, .{ .x = 4, .y = 1 });
-    const pa = m.panels.items[p].art.items[i];
+    const pa = m.panels.items[p].content.art.items[i];
     const after = pa.matrix().apply(q);
     try std.testing.expectApproxEqAbs(before.x, after.x, 1e-12);
     try std.testing.expectApproxEqAbs(before.y, after.y, 1e-12);
     // The next turn leaves the chosen point where it is drawn.
     const at = pa.matrix().apply(.{ .x = 4, .y = 1 });
     try m.setArtTransform(p, i, .{ .rotate = 1.9, .skew_x = 0.2 });
-    const now = m.panels.items[p].art.items[i].matrix().apply(.{ .x = 4, .y = 1 });
+    const now = m.panels.items[p].content.art.items[i].matrix().apply(.{ .x = 4, .y = 1 });
     try std.testing.expectApproxEqAbs(at.x, now.x, 1e-12);
     try std.testing.expectApproxEqAbs(at.y, now.y, 1e-12);
 }
@@ -22503,7 +22663,7 @@ test "references to what is removed: a style's users moved to another, the rest 
     for (m.regionsIn(.{ .space = 0 })) |r| if (r.style.obj() != null) try std.testing.expectEqual(b, refId(r.style));
     // A plan printing a panel that goes no longer names it.
     const pi = try m.addPanel("plate", 100, 60);
-    const plan = try m.addPlan(.{ .name = "Print", .operations = &.{.{ .name = "Print", .impose = .{ .panels = &.{m.refFor(Panel, m.panels.items[pi].id)} } }} });
+    const plan = try m.addPlan(.{ .name = "Print", .operations = &.{.{ .name = "Print", .impose = .{ .panels = &.{m.refFor(Face, m.panels.items[pi].id)} } }} });
     m.removePanel(pi);
     try std.testing.expectEqual(@as(usize, 0), m.plans.items[m.planIndex(plan).?].operations[0].impose.?.panels.len);
 }

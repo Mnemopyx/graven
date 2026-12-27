@@ -651,12 +651,12 @@ pub fn objectName(id: layout.model.ObjectId) []const u8 {
     }
     for (m.panels.items) |p| {
         if (p.id == id) return doc.state.model.nameOf(p);
-        for (p.regions.items) |r| {
+        for (p.content.regions.items) |r| {
             if (r.id == id) return doc.state.model.nameOf(r);
             for (r.path.items, 0..) |cp, k| if (cp.id == id)
                 return std.fmt.allocPrint(dvui.currentWindow().arena(), "{s} path point {d}", .{ doc.state.model.nameOf(r), k + 1 }) catch doc.state.model.nameOf(r);
         }
-        for (p.art.items) |x| if (x.id == id) return x.name;
+        for (p.content.art.items) |x| if (x.id == id) return x.name;
     }
     for (m.spaces.items) |s| {
         for (s.images.items) |im| if (im.id == id) return doc.state.model.nameOf(im);

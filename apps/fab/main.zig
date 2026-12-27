@@ -112,7 +112,7 @@ fn document(init: std.process.Init, doc_path: []const u8, out_path: []const u8, 
     }
     var chosen: std.ArrayList(usize) = .empty;
     for (m.panels.items, 0..) |p, pi| {
-        if (p.fab.layers.len == 0) continue;
+        if (p.part.fab.layers.len == 0) continue;
         if (only) |want| if (!std.mem.eql(u8, m.nameOf(p), want)) continue;
         try chosen.append(arena, pi);
     }
@@ -143,7 +143,7 @@ fn onePart(gpa: std.mem.Allocator, io: std.Io, m: *layout.Model, panel: usize, p
     if (mp == null and std.ascii.eqlIgnoreCase(std.fs.path.extension(path_or_dir), ".3mf"))
         return write3mf(io, path_or_dir, try layout.produce.panel3mf(a, m, panel, &placed, faces, .bottom, rounding.rounder()));
     const p = try layout.fab.plan(a, m, panel, &placed, faces);
-    const stack = m.panels.items[panel].fab;
+    const stack = m.panels.items[panel].part.fab;
     const names = try a.alloc([]const u8, stack.layers.len);
     for (stack.layers, names) |l, *n| n.* = l.name;
     var clock = fab.Clock.start();

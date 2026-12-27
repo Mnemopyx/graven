@@ -99,7 +99,7 @@ pub fn madeBy(a: Allocator, m: *const model.Model, mp: manufacture.Plan, ops: ?[
     const own = try planWith(a, m, panel, placed, faces, null);
     var out: std.ArrayList(Step) = .empty;
     for (own.steps) |st| {
-        const made = mp.makes(pn.id, pn.fab.layers[st.layer].name, ops);
+        const made = mp.makes(pn.id, pn.part.fab.layers[st.layer].name, ops);
         if (!made.made) continue;
         var s2 = st;
         switch (st.op) {
@@ -114,7 +114,7 @@ pub fn madeBy(a: Allocator, m: *const model.Model, mp: manufacture.Plan, ops: ?[
 /// As `plan`, colours from plan `colours` where it gives them (null: the
 /// layers' own).
 fn planWith(a: Allocator, m: *const model.Model, panel: usize, placed: *const place.Placed, faces: []const *font.Face, colours: ?manufacture.Plan) !Plan {
-    return planOf(a, m, panel, placed, faces, m.panels.items[panel].fab, colours);
+    return planOf(a, m, panel, placed, faces, m.panels.items[panel].part.fab, colours);
 }
 
 /// The stock a panel's depth shows in before anything says what it is
@@ -134,7 +134,7 @@ pub const print_skin = 0.06;
 /// start: stock its thickness (`Fab.thickness`) deep, its holes cut
 /// through, and its text, ink and fills printed on its top.
 pub fn depth(a: Allocator, m: *const model.Model, panel: usize, placed: *const place.Placed, faces: []const *font.Face) ![]const Step {
-    const own = m.panels.items[panel].fab;
+    const own = m.panels.items[panel].part.fab;
     if (own.layers.len > 0) return tileSteps(a, m, placed, faces, (try planOf(a, m, panel, placed, faces, own, null)).steps);
     const layers = padLayers(own);
     var fab = own;
@@ -466,13 +466,13 @@ pub fn rounds(a: Allocator, fab: model.Fab) Allocator.Error![]const Round {
 pub fn madeRounds(a: Allocator, m: *const model.Model, mp: manufacture.Plan, ops: ?[]const bool, panel: usize) Allocator.Error![]const Round {
     const pn = m.panels.items[panel].*;
     var out: std.ArrayList(Round) = .empty;
-    for (pn.fab.edges, try rounds(a, pn.fab)) |e, r| {
+    for (pn.part.fab.edges, try rounds(a, pn.part.fab)) |e, r| {
         const made = if (e.face.layer) |li|
-            li < pn.fab.layers.len and mp.makes(pn.id, pn.fab.layers[li].name, ops).made
-        else for (pn.fab.layers) |l| {
+            li < pn.part.fab.layers.len and mp.makes(pn.id, pn.part.fab.layers[li].name, ops).made
+        else for (pn.part.fab.layers) |l| {
             // The base's: what fills the panel's outline and ends there.
             if (l.op != .add or l.source != .edge or !mp.makes(pn.id, l.name, ops).made) continue;
-            const z = extentIn(pn.fab, l, 0, pn.fab.thicknessMm(), 0);
+            const z = extentIn(pn.part.fab, l, 0, pn.part.fab.thicknessMm(), 0);
             if (@abs(z[if (e.face.top) 1 else 0] - r.z) < 1e-9) break true;
         } else false;
         if (made) try out.append(a, r);
@@ -572,7 +572,7 @@ fn source(a: Allocator, m: *const model.Model, panel: usize, placed: *const plac
             if (track.len == 0) for (placed.rules) |r| for (r.shapes) |sh| try out.append(a, sh.outline);
         },
         .ink, .fills => |name| {
-            const list = m.panels.items[panel].art.items;
+            const list = m.panels.items[panel].content.art.items;
             for (placed.art) |pa| {
                 if (pa.cutout or pa.index >= list.len) continue;
                 if (name.len > 0 and !std.mem.eql(u8, list[pa.index].name, name)) continue;
@@ -714,7 +714,7 @@ test "a plan's part keeps the rounded edges of what is made; a layer that makes 
     const id = m.panels.items[plate].id;
     const target = struct {
         fn of(mm: *model.Model, pn: model.ObjectId, l: []const u8) manufacture.Target {
-            return .{ .panel = mm.refFor(model.Panel, pn), .layer = l };
+            return .{ .panel = mm.refFor(model.Face, pn), .layer = l };
         }
     }.of;
     var arena: std.heap.ArenaAllocator = .init(gpa);
@@ -798,7 +798,7 @@ test "holes at a sketch's points: bored, sunk, drilled; stairs for a printer" {
     // A size from an expression, through which the depth is set too.
     const id = m.sketches.items[sk].id;
     _ = try m.bindTo(.{ .hole = .{ .sketch = id, .size = .diameter } }, "=2.5 * 2");
-    try testing.expectEqual(5, measure.mmOf(m.panels.items[plate].fab.layers[1].source.holes.diameter));
+    try testing.expectEqual(5, measure.mmOf(m.panels.items[plate].part.fab.layers[1].source.holes.diameter));
 }
 
 test "line art's ink and fills are sources: edges stroked exactly, fills as filled" {

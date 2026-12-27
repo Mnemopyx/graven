@@ -182,10 +182,10 @@ const Build = struct {
                     if (layout.model.refId(pn.space) != sid) continue;
                     const o = m.posOf(pn);
                     b = b.join(.{ .x0 = o.x, .y0 = o.y, .x1 = o.x + pn.wMm(), .y1 = o.y + pn.hMm() });
-                    if (!pn.promoted) continue;
+                    if (!pn.part.on) continue;
                     try t.at("working out a panel's depth");
                     const steps = layout.fab.depth(g.s, m, pi, g.placed(pi), face_table) catch continue;
-                    const exact = layout.fab.body(g.s, steps, layout.fab.rounds(g.s, pn.fab) catch &.{}) catch continue;
+                    const exact = layout.fab.body(g.s, steps, layout.fab.rounds(g.s, pn.part.fab) catch &.{}) catch continue;
                     try g.panel(pi, exact);
                 }
                 // Its placed 3D models, standing on its plane.

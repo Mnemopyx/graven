@@ -2973,7 +2973,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
     // Tiles placed on a panel by themselves (`model.OnPanel`): their
     // drawing is the panel's art (`PanelArt.tile`), so here only their
     // faces, for their tracks, as a legend's.
-    if (parent.panelIndex()) |pi| for (m.panels.items[pi].tiles.items) |pt| {
+    if (parent.panelIndex()) |pi| for (m.panels.items[pi].content.tiles.items) |pt| {
         const op = m.prototypeOf(model.refId(pt.tile)).on_panel orelse continue;
         const box: Box = .{ .x0 = pt.at.x + op.box.x0, .x1 = pt.at.x + op.box.x1, .y0 = pt.at.y + op.box.y0, .y1 = pt.at.y + op.box.y1 };
         try tiles.append(a, .{ .id = model.refId(pt.tile), .region = 0, .row = 0, .pitch_box = box, .body = box, .face = box, .shapes = &.{}, .grid = .legend });
@@ -4043,7 +4043,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
     // board. Each label once, for the first fold it meets.
     if (parent.panelIndex()) |pi| {
         const pn = m.panels.items[pi].*;
-        for (placed_labels.items) |l| for (pn.folds, 0..) |f, fi| {
+        for (placed_labels.items) |l| for (pn.part.folds, 0..) |f, fi| {
             if (!(f.gap > 0)) continue;
             const band = f.band(pn.wMm(), pn.hMm());
             const ink = l.placedBox(l.render.ink);
@@ -4067,7 +4067,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
     var edge: ?geom.Region = null;
     if (parent.panelIndex()) |pi| {
         const this = m.panels.items[pi].*;
-        const has_cutout = for (this.art.items) |pa| {
+        const has_cutout = for (this.content.art.items) |pa| {
             if (pa.cutout) break true;
         } else for (tiles.items) |t| {
             if (t.grid == .hole) break true;
@@ -4912,7 +4912,7 @@ test "a line breaks at a soft hyphen, with a hyphen drawn, only when the word do
         for (s.issues) |i| try testing.expect(i.kind != .row_overflow);
     }
     // Rows long enough for the whole word: no break, no hyphen.
-    m.panels.items[p].regions.items[r].setWU(w * 3 / 10);
+    m.panels.items[p].content.regions.items[r].setWU(w * 3 / 10);
     var s = try solve(gpa, &m, .{ .panel = p }, &labels);
     defer s.deinit();
     for (s.labels) |l| try testing.expect(l.run != null);
@@ -5090,7 +5090,7 @@ test "a grid stamp drawn from a ready-made sketch: each hole is the sketch solve
     }
     // Live: an edit to the sketch reaches every hole. With the stamp's own
     // radius gone, the sketch's is used; a bigger one shortens the sides.
-    m.panels.items[plate].grids.items[g].stamps.items[0].params = &.{};
+    m.panels.items[plate].content.grids.items[g].stamps.items[0].params = &.{};
     var lens: [2]f64 = undefined;
     for ([_][]const u8{ "1", "3" }, &lens) |r, *len| {
         _ = try m.editSketch(rr, .{ .param = .{ .name = "r", .expr = r } });
@@ -5134,8 +5134,8 @@ test "a hole's sketch solved inside out is flagged, with why; overlapping holes 
         try testing.expectEqual(@as(usize, 3), turned);
     }
     // A radius that fits; then the pitch closed up below the holes' width.
-    m.panels.items[plate].grids.items[g].stamps.items[0].params = &.{.{ .name = "r", .value = 2 }};
-    m.panels.items[plate].grids.items[g].shape.pitch_x = model.measure.mm(8);
+    m.panels.items[plate].content.grids.items[g].stamps.items[0].params = &.{.{ .name = "r", .value = 2 }};
+    m.panels.items[plate].content.grids.items[g].shape.pitch_x = model.measure.mm(8);
     m.revision += 1;
     {
         var placed = try solve(gpa, &m, .{ .panel = plate }, &labels);

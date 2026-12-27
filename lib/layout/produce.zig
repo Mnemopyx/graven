@@ -96,7 +96,7 @@ pub fn meshes(a: Allocator, steps: []const fab.Step, rounds: []const fab.Round, 
 pub fn panel3mf(a: Allocator, m: *const model.Model, panel: usize, placed: *const place.Placed, faces: []const *font.Face, bed: threemf.Bed, rounder: ?Rounder) !File {
     const pn = m.panels.items[panel].*;
     const plan = try fab.plan(a, m, panel, placed, faces);
-    const ms = try meshes(a, plan.steps, try fab.rounds(a, pn.fab), stair(m.processOf(panel)), m.exportTolerance(), bed, rounder);
+    const ms = try meshes(a, plan.steps, try fab.rounds(a, pn.part.fab), stair(m.processOf(panel)), m.exportTolerance(), bed, rounder);
     const name = m.nameOf(pn);
     return .{ .name = name, .data = try threemf.packageMeta(a, name, ms.parts, try threemfMeta(a, m)), .square = ms.square };
 }
@@ -198,7 +198,7 @@ pub fn onlyPrints(m: *const model.Model, mp: manufacture.Plan) bool {
     for (mp.operations) |op| if (op.impose != null or op.bed != null) return false;
     for (mp.parts) |pt| {
         const panel = m.panelIndex(refId(pt.panel)) orelse continue;
-        if (pt.leaves and m.panels.items[panel].folds.len > 0) return false;
+        if (pt.leaves and m.panels.items[panel].part.folds.len > 0) return false;
         for (mp.operations, 0..) |op, k| {
             const pr = m.profileById(refId(op.process)) orelse continue;
             if (pr.kind() != .fdm and mp.touches(k, refId(pt.panel))) return false;
@@ -302,7 +302,7 @@ fn drawings(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: us
     }
     // A folding board (plan 8): its leaves to cut from board stock, and
     // its wrap, printed and cut.
-    if (mp.part(pn.id).?.leaves and pn.folds.len > 0) {
+    if (mp.part(pn.id).?.leaves and pn.part.folds.len > 0) {
         const bf = try boardParts(a, pn, measure.mmOf(mp.part(pn.id).?.wrap));
         try files.append(a, .{ .name = try std.fmt.allocPrint(a, "{s} leaves.svg", .{name}), .data = try output.cutSvg(a, bf.leaves, bf.leaves_closed, bf.page, &.{}, cut_stroke, cut_width) });
         try files.append(a, .{ .name = try std.fmt.allocPrint(a, "{s} wrap cut.svg", .{name}), .data = try output.cutSvg(a, &.{bf.wrap}, &.{true}, bf.page, &.{}, cut_stroke, cut_width) });
@@ -318,8 +318,8 @@ pub const board_thickness = 2.0;
 /// folds, where they are on the panel), and its wrap's outline (the panel
 /// grown by `wrap` mm, the corners mitred so the paper folds over the
 /// board's corners), on a page round the wrap, panel frame.
-pub fn boardParts(a: Allocator, pn: model.Panel, wrap: f64) Allocator.Error!struct { leaves: []const []const geom.Point, leaves_closed: []const bool, wrap: []const geom.Point, page: geom.Box } {
-    const leaves = try model.leavesOf(a, pn.folds, pn.wMm(), pn.hMm());
+pub fn boardParts(a: Allocator, pn: model.Face, wrap: f64) Allocator.Error!struct { leaves: []const []const geom.Point, leaves_closed: []const bool, wrap: []const geom.Point, page: geom.Box } {
+    const leaves = try model.leavesOf(a, pn.part.folds, pn.wMm(), pn.hMm());
     const runs = try a.alloc([]const geom.Point, leaves.len);
     const closed = try a.alloc(bool, leaves.len);
     for (leaves, runs, closed) |b, *r, *c| {
@@ -346,7 +346,7 @@ test "a folding board's parts: four leaves less the hinges, the wrap round them 
     defer arena.deinit();
     const a = arena.allocator();
     const folds = try model.Fold.preset(a, .quad, 500, 500, 4);
-    const bp = try boardParts(a, .{ .w = model.measure.mm(500), .h = model.measure.mm(500), .folds = folds }, 18);
+    const bp = try boardParts(a, .{ .w = model.measure.mm(500), .h = model.measure.mm(500), .part = .{ .folds = folds } }, 18);
     try std.testing.expectEqual(4, bp.leaves.len);
     // The top-left leaf: 248 square, at the top left.
     try std.testing.expectApproxEqAbs(0, bp.leaves[0][0].x, 1e-9);
@@ -518,7 +518,7 @@ pub fn pcbBoard(a: Allocator, m: *const model.Model, mp: manufacture.Plan, k: us
         .max_drill = pr.max_drill,
         .copper_clearance = pr.copper_clearance,
         .mask_expansion = pr.mask_expansion,
-        .thickness = pn.fab.thicknessMm(),
+        .thickness = pn.part.fab.thicknessMm(),
     };
     var cutouts: std.ArrayList(geom.Region) = .empty;
     var silk: [2]std.ArrayList(geom.Region) = .{ .empty, .empty };
@@ -529,7 +529,7 @@ pub fn pcbBoard(a: Allocator, m: *const model.Model, mp: manufacture.Plan, k: us
     only[k] = true;
     const steps = try fab.madeBy(a, m, mp, only, panel, placed, faces);
     for (steps) |st| {
-        const l = pn.fab.layers[st.layer];
+        const l = pn.part.fab.layers[st.layer];
         const side: usize = if (l.surface == .base_bottom and l.source != .edge) 1 else 0;
         switch (st.op) {
             .subtract => if (!st.recess) try cutouts.appendSlice(a, st.pieces),
@@ -551,8 +551,8 @@ pub fn pcbBoard(a: Allocator, m: *const model.Model, mp: manufacture.Plan, k: us
     // bare (a cutout art is named after its fill style).
     var plated: std.ArrayList(geom.Region) = .empty;
     for (placed.art) |pa| {
-        if (!pa.cutout or pa.index >= pn.art.items.len) continue;
-        if (!std.mem.eql(u8, m.fillFinish(pn.art.items[pa.index].name), manufacture.pcb_plated)) continue;
+        if (!pa.cutout or pa.index >= pn.content.art.items.len) continue;
+        if (!std.mem.eql(u8, m.fillFinish(pn.content.art.items[pa.index].name), manufacture.pcb_plated)) continue;
         for (pa.shapes) |sh| try plated.append(a, sh.outline);
     }
     var bare: std.ArrayList(geom.Region) = .empty;
@@ -675,7 +675,7 @@ pub fn imposed(a: Allocator, m: *const model.Model, imp: manufacture.Imposition,
         };
         if (pi < panel_placeds.len) slot.* = panel_placeds[pi];
         const p = m.panels.items[pi].*;
-        try whole.append(a, .{ .w = p.wMm(), .h = p.hMm(), .leaves = try model.leavesOf(a, p.folds, p.wMm(), p.hMm()), .name = m.nameOf(p) });
+        try whole.append(a, .{ .w = p.wMm(), .h = p.hMm(), .leaves = try model.leavesOf(a, p.part.folds, p.wMm(), p.hMm()), .name = m.nameOf(p) });
     }
     const tiled = try impose.tilePanels(a, imp, whole.items);
     // An article as a booklet (plan 10): its pages' size from its first.
@@ -1139,7 +1139,7 @@ pub fn pcbLook(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel:
     var out: std.ArrayList(fab.Step) = .empty;
     var board: ?fab.Step = null;
     for (steps) |st| {
-        const l = pn.fab.layers[st.layer];
+        const l = pn.part.fab.layers[st.layer];
         if (st.op == .add and l.source == .edge and std.mem.eql(u8, st.op.add.name, mask.name)) {
             board = st;
             var c = st;
@@ -1158,8 +1158,8 @@ pub fn pcbLook(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel:
     const b = board orelse return out.items;
     var holes: std.ArrayList(geom.Region) = .empty;
     for (placed.art) |pa| {
-        if (!pa.cutout or pa.index >= pn.art.items.len) continue;
-        if (!std.mem.eql(u8, m.fillFinish(pn.art.items[pa.index].name), manufacture.pcb_plated)) continue;
+        if (!pa.cutout or pa.index >= pn.content.art.items.len) continue;
+        if (!std.mem.eql(u8, m.fillFinish(pn.content.art.items[pa.index].name), manufacture.pcb_plated)) continue;
         for (pa.shapes) |sh| try holes.append(a, sh.outline);
     }
     if (holes.items.len == 0) return out.items;

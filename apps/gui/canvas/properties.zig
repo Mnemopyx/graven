@@ -196,7 +196,7 @@ pub fn canvasProperties() !void {
 pub fn artProperties(pi: usize, index: usize) !void {
     const saved_group = app.pushGroup("art");
     defer app.popGroup(saved_group);
-    const pa = doc.state.model.panels.items[pi].art.items[index];
+    const pa = doc.state.model.panels.items[pi].content.art.items[index];
     app.propText("Name", "{s}", .{pa.name}, 1);
     // A figure's placement: its figure, and its width (its height follows).
     if (pa.figure.obj() != null) {
@@ -256,7 +256,7 @@ pub fn artProperties(pi: usize, index: usize) !void {
 fn shapeProperties(pi: usize, index: usize) !void {
     const saved_group = app.pushGroup("art.shape");
     defer app.popGroup(saved_group);
-    const pa = doc.state.model.panels.items[pi].art.items[index];
+    const pa = doc.state.model.panels.items[pi].content.art.items[index];
     app.propText("Shape", "{s}", .{pa.prim.label()}, 10);
     switch (pa.prim) {
         .rounded => |r| {

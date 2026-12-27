@@ -241,7 +241,7 @@ fn readRef(m: *const Model, ref: Model.Ref, path: []const u8, s: *std.json.Strin
         .panel => |pi| try reflect(s, m.panels.items[pi], 0),
         .region => |r| try reflect(s, m.regionsIn(r.parent)[r.region], 0),
         .grid => |g| try reflect(s, m.gridsIn(g.parent)[g.index], 0),
-        .art => |x| try reflect(s, m.panels.items[x.panel].art.items[x.index], 0),
+        .art => |x| try reflect(s, m.panels.items[x.panel].content.art.items[x.index], 0),
         .tile => |t| if (m.tileIndex(t)) |ti| try reflect(s, m.tiles.items[ti], 0) else try s.write(null),
         .collection => |c| switch (c) {
             inline else => |tag| try names(m, s, @field(m, @tagName(tag)).items),

@@ -27,7 +27,7 @@ fn quiet(r: *Reactive, m: *const Model) !void {
 
 /// The grid tile `id` is in, if it is in one.
 fn gridOf(m: *const Model, id: ObjectId) ObjectId {
-    for (m.panels.items) |p| for (p.grids.items) |g| for (g.instances.items) |i| {
+    for (m.panels.items) |p| for (p.content.grids.items) |g| for (g.instances.items) |i| {
         if (layout.model.refId(i.tile) == id) return g.id;
     };
     return .none;

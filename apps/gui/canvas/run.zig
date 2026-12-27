@@ -531,7 +531,7 @@ pub fn snapping() bool {
 pub fn nextHole() ?struct { at: Point, like: ?layout.model.FabHoles } {
     if (doc.state.tool != .hole) return null;
     const m = truth();
-    const like = if (m.holeLayer(holes)) |h| m.panels.items[h.panel].fab.layers[h.layer].source.holes else null;
+    const like = if (m.holeLayer(holes)) |h| m.panels.items[h.panel].part.fab.layers[h.layer].source.holes else null;
     return .{ .at = ofTruth(canvas_snap.snap, .{pointer orelse return null}), .like = like };
 }
 

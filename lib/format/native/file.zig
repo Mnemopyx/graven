@@ -431,12 +431,12 @@ test "a saved document reopens with its history: undo reaches back past the save
     try testing.expect(!o.damaged);
     try testing.expectEqual(null, o.unsaved);
     try testing.expect(!o.history.isDirty());
-    try testing.expectEqual(2, o.model.panels.items[c].art.items[0].at.x);
+    try testing.expectEqual(2, o.model.panels.items[c].content.art.items[0].at.x);
     // Undo after reopening reaches back past the save, to the checkpoint.
     try testing.expect(try o.history.undo(&o.model));
-    try testing.expectEqual(1, o.model.panels.items[c].art.items[0].at.x);
+    try testing.expectEqual(1, o.model.panels.items[c].content.art.items[0].at.x);
     try testing.expect(try o.history.undo(&o.model));
-    try testing.expectEqual(0, o.model.panels.items[c].art.items.len);
+    try testing.expectEqual(0, o.model.panels.items[c].content.art.items.len);
     // New steps after reopening carry on numbering.
     _ = try o.history.redoStep(&o.model);
     _ = try o.history.do(&o.model, .addArt, .{ c, .{ .name = "third", .at = .{ .x = 0, .y = 0 }, .shapes = &.{} } });
@@ -460,7 +460,7 @@ test "a torn end of the file is dropped, and the checkpoint still opens" {
     defer o.model.deinit();
     defer o.history.deinit();
     try testing.expect(o.damaged);
-    try testing.expectEqual(0, o.model.panels.items[c].art.items.len);
+    try testing.expectEqual(0, o.model.panels.items[c].content.art.items.len);
     // A damaged checkpoint cannot open at all.
     const bad = try gpa.dupe(u8, bytes);
     defer gpa.free(bad);
@@ -491,17 +491,17 @@ test "past the limits the oldest steps fold into the checkpoint" {
     while (try h.undo(&m)) undone += 1;
     try testing.expectEqual(h.redo.items.len, undone);
     try testing.expect(h.isDirty());
-    const first = m.panels.items[c].art.items[0].at.x;
+    const first = m.panels.items[c].content.art.items[0].at.x;
     try testing.expect(first != 0);
     // Redo all: the model is as it was.
     while (try h.redoStep(&m)) {}
-    try testing.expectEqual(9, m.panels.items[c].art.items[0].at.x);
+    try testing.expectEqual(9, m.panels.items[c].content.art.items[0].at.x);
     // Compacting folds the rest.
     try h.compact();
     try testing.expectEqual(0, h.log.items.len);
     var back = try native.decode(gpa, h.checkpoint);
     defer back.deinit();
-    try testing.expectEqual(9, back.panels.items[c].art.items[0].at.x);
+    try testing.expectEqual(9, back.panels.items[c].content.art.items[0].at.x);
 }
 
 test "style edits undo and redo, and survive saving and reopening" {
@@ -567,7 +567,7 @@ test "a sheet's edits are steps undo takes back, and the sheet is kept in the fi
     var h: History = .init(gpa);
     defer h.deinit();
     try h.reset(&m);
-    const sheet = try h.do(&m, .makeSheet, .{ "Legends", m.panels.items[p].grids.items[g].id });
+    const sheet = try h.do(&m, .makeSheet, .{ "Legends", m.panels.items[p].content.grids.items[g].id });
     _ = try h.do(&m, .setSheetCell, .{ sheet, 1, 1, "ENTER" });
     const bytes = try fileBytes(&h, gpa, test_writer, 1);
     defer gpa.free(bytes);
@@ -746,10 +746,10 @@ test "materials, plans and the active plan: saved with their steps, reopened, un
     const eng = try h.do(&m, .addProcess, .{model.process.builtin("Generic laser engraver").?});
     const plan = try h.do(&m, .addPlan, .{model.manufacture.Plan{
         .name = "Production",
-        .parts = &.{.{ .panel = m.refFor(model.Panel, pid), .material = m.refFor(model.manufacture.DocMaterial, mat) }},
+        .parts = &.{.{ .panel = m.refFor(model.Face, pid), .material = m.refFor(model.manufacture.DocMaterial, mat) }},
         .operations = &.{
-            .{ .name = "Engrave", .process = m.refFor(model.Process, eng), .targets = &.{.{ .panel = m.refFor(model.Panel, pid), .layer = "Legends", .colour = .{ .name = "bare aluminium", .color = .hex("#c8ccd0") } }} },
-            .{ .name = "Cut", .process = m.refFor(model.Process, jet), .targets = &.{.{ .panel = m.refFor(model.Panel, pid), .layer = "Plate" }} },
+            .{ .name = "Engrave", .process = m.refFor(model.Process, eng), .targets = &.{.{ .panel = m.refFor(model.Face, pid), .layer = "Legends", .colour = .{ .name = "bare aluminium", .color = .hex("#c8ccd0") } }} },
+            .{ .name = "Cut", .process = m.refFor(model.Process, jet), .targets = &.{.{ .panel = m.refFor(model.Face, pid), .layer = "Plate" }} },
         },
     }});
     const second = try h.do(&m, .addPlan, .{model.manufacture.Plan{ .name = "Prototype" }});
@@ -874,7 +874,7 @@ test "a tile track's size in u is a formula, kept in the file" {
 /// Fields the type table is without for a while, as an older Graven's is.
 const Older = struct {
     const space_list = layout.space_list;
-    const names = .{ .{ model.Panel, "margins" }, .{ model.Panel, "holder" }, .{ model.Space, "grid_spacing" }, .{ model.DocumentRoot, "metadata" } };
+    const names = .{ .{ model.Face.Content, "margins" }, .{ model.Face, "holder" }, .{ model.Space, "grid_spacing" }, .{ model.DocumentRoot, "metadata" } };
 
     fn set(hidden: bool) void {
         const r = space_list.registry();
@@ -897,10 +897,10 @@ test "a newer Graven's file edited here: what this one does not know stays in it
     _ = try m.startCanvas(.mm);
     for ([_][]const u8{ "one", "two", "three" }) |n| _ = try m.addPanel(n, 100, 60);
     _ = try m.giveIds();
-    m.panels.items[0].margins = .all(3);
-    m.panels.items[2].margins = .all(7);
-    m.panels.items[0].holder = m.refFor(model.Panel, m.panels.items[1].id);
-    m.panels.items[2].holder = m.refFor(model.Panel, m.panels.items[0].id);
+    m.panels.items[0].content.margins = .all(3);
+    m.panels.items[2].content.margins = .all(7);
+    m.panels.items[0].holder = m.refFor(model.Face, m.panels.items[1].id);
+    m.panels.items[2].holder = m.refFor(model.Face, m.panels.items[0].id);
     m.spaces.items[0].grid_spacing = 2.5;
     m.metadata.licence = "CERN-OHL-S-2.0";
     // A kind of entry only a newer one has, which refers to a panel.
@@ -948,8 +948,8 @@ test "a newer Graven's file edited here: what this one does not know stays in it
     defer e.deinit();
     try testing.expectEqual(2, e.panels.items.len);
     try testing.expectEqualStrings("first", e.nameOf(e.panels.items[0]));
-    try testing.expectEqual(3, measure.mmOf(e.panels.items[0].margins.left));
-    try testing.expectEqual(7, measure.mmOf(e.panels.items[1].margins.left));
+    try testing.expectEqual(3, measure.mmOf(e.panels.items[0].content.margins.left));
+    try testing.expectEqual(7, measure.mmOf(e.panels.items[1].content.margins.left));
     try testing.expectEqual(2.5, e.spaces.items[0].grid_spacing);
     try testing.expectEqualStrings("CERN-OHL-S-2.0", e.metadata.licence);
     // What held the second panel is none; what held the first holds it.

@@ -221,7 +221,7 @@ pub fn planEditor(id: ObjectId) void {
             app.actM(key, .setPlan, .{ id, n }) catch {};
         }
         // A panel that folds: made as a folding board (plan 8).
-        const folds = if (m.panelIndex(layout.model.refId(pt.panel))) |pn| m.panels.items[pn].folds.len > 0 else false;
+        const folds = if (m.panelIndex(layout.model.refId(pt.panel))) |pn| m.panels.items[pn].part.folds.len > 0 else false;
         if (folds) {
             var on = pt.leaves;
             if (app.tcheckbox(@src(), &on, "Folding board: leaves and a wrap", .{ .id_extra = 2111 + k })) {
@@ -243,7 +243,7 @@ pub fn planEditor(id: ObjectId) void {
         pids.append(ar, .none) catch return;
         for (m.panels.items) |pn| {
             // Only panels are parts: a shape not promoted is never made.
-            if (pn.id == .none or !pn.promoted or p.part(pn.id) != null) continue;
+            if (pn.id == .none or !pn.part.on or p.part(pn.id) != null) continue;
             names.append(ar, doc.state.model.nameOf(pn)) catch return;
             pids.append(ar, pn.id) catch return;
         }
@@ -251,7 +251,7 @@ pub fn planEditor(id: ObjectId) void {
             var n = planCopy(p);
             var parts: std.ArrayList(manufacture.Part) = .empty;
             parts.appendSlice(ar, n.parts) catch return;
-            parts.append(ar, .{ .panel = doc.state.model.refFor(layout.model.Panel, pids.items[k]) }) catch return;
+            parts.append(ar, .{ .panel = doc.state.model.refFor(layout.model.Face, pids.items[k]) }) catch return;
             n.parts = parts.items;
             app.act(.setPlan, .{ id, n }) catch {};
         };
@@ -312,15 +312,15 @@ fn imposeEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
     }
     // Panels printed whole (plan 8), tiled when bigger than the media.
     for (m.panels.items, 0..) |pn, j| {
-        if (!pn.promoted) continue;
+        if (!pn.part.on) continue;
         var in = for (imp.panels) |pid| {
             if (layout.model.refId(pid) == pn.id) break true;
         } else false;
         const label = std.fmt.allocPrint(ar, "Whole: {s}", .{doc.state.model.nameOf(pn)}) catch continue;
         if (app.tcheckbox(@src(), &in, label, .{ .id_extra = n0 + 3000 + j })) {
-            var ids: std.ArrayList(layout.space_list.RefOf(layout.model.Panel)) = .empty;
+            var ids: std.ArrayList(layout.space_list.RefOf(layout.model.Face)) = .empty;
             for (imp.panels) |pid| if (layout.model.refId(pid) != pn.id) ids.append(ar, pid) catch {};
-            if (in) ids.append(ar, layout.space_list.refTo(layout.model.Panel, pn)) catch {};
+            if (in) ids.append(ar, layout.space_list.refTo(layout.model.Face, pn)) catch {};
             next.panels = ids.items;
             changed = true;
         }
@@ -519,7 +519,7 @@ fn operationEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) !void
         const pn = m.panels.items[pidx].*;
         const mat: ?manufacture.Material = if (m.materialIndex(layout.model.refId(pt.material))) |mi| m.materials.items[mi].material else null;
         const palette: []const manufacture.Finish = if (prof != null and mat != null) try manufacture.results(ar, prof.?.kind(), mat.?) else &.{};
-        for (pn.fab.layers) |l| {
+        for (pn.part.fab.layers) |l| {
             defer j += 1;
             const ti: ?usize = for (op.targets, 0..) |t, x| {
                 if (t.panel.eql(pt.panel) and std.mem.eql(u8, t.layer, l.name)) break x;
@@ -784,7 +784,7 @@ pub fn makeAsPcb(pi: usize, mask: []const u8) ?ObjectId {
     const Add = struct {
         fn one(ls: *std.ArrayList(layout.model.FabLayer), ts: *std.ArrayList(Mf.Target), panel: ObjectId, l: layout.model.FabLayer, colour: ?Mf.Finish) !void {
             try ls.append(std.heap.smp_allocator, l);
-            try ts.append(std.heap.smp_allocator, .{ .panel = doc.state.model.refFor(layout.model.Panel, panel), .layer = l.name, .colour = colour });
+            try ts.append(std.heap.smp_allocator, .{ .panel = doc.state.model.refFor(layout.model.Face, panel), .layer = l.name, .colour = colour });
         }
     };
     Add.one(&layers, &targets, pid, .{ .name = "Board", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = layout.model.measure.mm(1.6), .op = .{ .add = mat_lib.finishes[0] } }, null) catch return null;
@@ -813,7 +813,7 @@ pub fn makeAsPcb(pi: usize, mask: []const u8) ?ObjectId {
     const name = std.fmt.allocPrint(al, "{s} as a PCB", .{doc.state.model.nameOf(m.panels.items[pi])}) catch return null;
     const p: Mf.Plan = .{
         .name = name,
-        .parts = al.dupe(Mf.Part, &.{.{ .panel = doc.state.model.refFor(layout.model.Panel, pid), .material = doc.state.model.refFor(layout.model.manufacture.DocMaterial, mat) }}) catch return null,
+        .parts = al.dupe(Mf.Part, &.{.{ .panel = doc.state.model.refFor(layout.model.Face, pid), .material = doc.state.model.refFor(layout.model.manufacture.DocMaterial, mat) }}) catch return null,
         .operations = al.dupe(Mf.Operation, &.{.{ .name = "Board house", .process = doc.state.model.refFor(layout.model.Process, house), .targets = targets.items }}) catch return null,
     };
     const existing = for (m.plans.items) |x| {
@@ -1637,7 +1637,7 @@ pub fn processProperties(id: layout.model.ObjectId) void {
     }
     app.heading("Used by", .{}, 50);
     var used: usize = 0;
-    for (doc.state.model.panels.items, 0..) |pn, pi| if (layout.model.refId(pn.fab.process) == id) {
+    for (doc.state.model.panels.items, 0..) |pn, pi| if (layout.model.refId(pn.part.fab.process) == id) {
         app.keyButtonText(@src(), doc.state.model.nameOf(pn), @intCast(pi), .{ .expand = .horizontal, .id_extra = 51 + pi, .tag = app.listTag("process.panel", doc.state.model.nameOf(pn)) });
         used += 1;
     };
@@ -1675,7 +1675,7 @@ pub fn panelProcessChoice(pi: usize) void {
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 398 });
     defer row.deinit();
     app.propName("Process");
-    const current = layout.model.refId(doc.state.model.panels.items[pi].fab.process);
+    const current = layout.model.refId(doc.state.model.panels.items[pi].part.fab.process);
     var choice: usize = 0;
     for (ids.items, 0..) |x, k| {
         if (x != null and x.? == current) choice = k;
@@ -1843,8 +1843,8 @@ pub const handlers_manufacture = [_]app.ButtonHandler{
             // 3D references, of no material yet.
             const ar = dvui.currentWindow().arena();
             var parts: std.ArrayList(manufacture.Part) = .empty;
-            for (m.panels.items, 0..) |pn, pi| if ((pn.fab.layers.len > 0 or mesh_jobs.panelCarriesSolids(pi)) and pn.id != .none and pn.promoted) {
-                parts.append(ar, .{ .panel = doc.state.model.refFor(layout.model.Panel, pn.id) }) catch return;
+            for (m.panels.items, 0..) |pn, pi| if ((pn.part.fab.layers.len > 0 or mesh_jobs.panelCarriesSolids(pi)) and pn.id != .none and pn.part.on) {
+                parts.append(ar, .{ .panel = doc.state.model.refFor(layout.model.Face, pn.id) }) catch return;
             };
             var pb: [32]u8 = undefined;
             const name = m.freshName(&pb, .plans, "Plan");

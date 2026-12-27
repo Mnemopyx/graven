@@ -392,7 +392,7 @@ pub fn drawSpacePanels(area: dvui.Rect.Physical, space: ?usize, layer: ?layout.m
         const off = canvas_panels.panelIssue(pi) != null;
         // A panel past the sheet's edge is outlined in the warning colour;
         // a shape not promoted (a container only), as construction is.
-        const promoted = doc.state.model.panels.items[pi].promoted;
+        const promoted = doc.state.model.panels.items[pi].part.on;
         const edge = if (is_context) canvas_colours.now.selected else if (off) canvas_colours.now.problem else if (!promoted) canvas_colours.now.boundary.opacity(0.8) else canvas_colours.now.panel_edge;
         const thickness = if (is_context or off) 2 * px else px;
         // A panel made from a closed path is drawn as that path; its

@@ -84,7 +84,7 @@ const Bench = struct {
         var o = try history.openFile(testing.allocator, bytes);
         defer o.model.deinit();
         defer o.history.deinit();
-        try testing.expectEqual(n, o.model.panels.items[b.panel].art.items.len);
+        try testing.expectEqual(n, o.model.panels.items[b.panel].content.art.items.len);
     }
 };
 
@@ -207,7 +207,7 @@ test "undone past the save, the log still holds the document as it is" {
     var o = try history.openFile(testing.allocator, steps);
     defer o.model.deinit();
     defer o.history.deinit();
-    try testing.expectEqual(1, o.model.panels.items[b.panel].art.items.len);
+    try testing.expectEqual(1, o.model.panels.items[b.panel].content.art.items.len);
     try testing.expect(o.unsaved != null);
 }
 

@@ -62,7 +62,7 @@ pub fn contextObject() ?layout.model.ObjectId {
     return switch (doc.state.context) {
         .panel => |pi| m.panels.items[pi].id,
         .region => |r| m.regionsIn(r.parent)[r.region].id,
-        .art => |l| m.panels.items[l.panel].art.items[l.index].id,
+        .art => |l| m.panels.items[l.panel].content.art.items[l.index].id,
         .image => |im| if (canvas_images.imageAt(im.space, im.index)) |image| image.id else null,
         .figure_place => |c| if (canvas_figures.figurePlaceAt(c.space, c.index)) |fp| fp.id else null,
         else => null,
@@ -80,11 +80,11 @@ pub fn constrainables(a: std.mem.Allocator) []layout.model.ObjectId {
     for (m.panels.items) |p| {
         if (layout.model.refId(p.space) != app.spaceId(doc.shown_space)) continue;
         list.append(a, p.id) catch {};
-        for (p.regions.items) |r| {
+        for (p.content.regions.items) |r| {
             list.append(a, r.id) catch {};
             for (r.path.items) |cp| list.append(a, cp.id) catch {};
         }
-        for (p.art.items) |x| list.append(a, x.id) catch {};
+        for (p.content.art.items) |x| if (!x.isFill()) list.append(a, x.id) catch {};
     }
     if (doc.shown_space < m.spaces.items.len) for (m.spaces.items[doc.shown_space].images.items) |im| list.append(a, im.id) catch {};
     if (doc.shown_space < m.spaces.items.len) for (m.spaces.items[doc.shown_space].figure_places.items) |fp| list.append(a, fp.id) catch {};

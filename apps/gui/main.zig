@@ -443,7 +443,7 @@ pub const Context = union(enum) {
             .file => "File",
             .worksheet => "Worksheet",
             // A shape not promoted is a container only.
-            .panel => |pi| if (pi < doc.state.model.panels.items.len and !doc.state.model.panels.items[pi].promoted) "Shape" else "Panel",
+            .panel => |pi| if (pi < doc.state.model.panels.items.len and !doc.state.model.panels.items[pi].part.on) "Shape" else "Panel",
             // A track laid out in advance is a track, not a region.
             .space => |si| if (doc.state.model.isCanvas(si)) "Canvas" else "Frame",
             .region => |r| if (doc.state.model.hasParent(r.parent) and r.region < doc.state.model.regionsIn(r.parent).len and doc.state.model.isReading(r.parent, r.region)) "Flow" else if (doc.state.model.hasParent(r.parent) and r.region < doc.state.model.regionsIn(r.parent).len and doc.state.model.regionsIn(r.parent)[r.region].kind == .track) "Content layout: single track" else "Content layout",
@@ -3936,9 +3936,9 @@ const MeshFile = struct {
                 const steps = mesh_jobs.planSteps(a, m, placed, faces, p, pi) catch continue;
                 break :blk layout.fab.body(a, steps, layout.fab.madeRounds(a, m, p, null, pi) catch &.{}) catch continue;
             } else blk: {
-                if (refId(pn.space) != w.src.space or !pn.promoted) continue;
+                if (refId(pn.space) != w.src.space or !pn.part.on) continue;
                 const steps = layout.fab.depth(a, m, pi, placed, faces) catch continue;
-                break :blk layout.fab.body(a, steps, layout.fab.rounds(a, pn.fab) catch &.{}) catch continue;
+                break :blk layout.fab.body(a, steps, layout.fab.rounds(a, pn.part.fab) catch &.{}) catch continue;
             };
             const o = m.posOf(pn);
             try parts.append(a, .{ .name = m.nameOf(pn), .body = body, .offset = .{ o.x, o.y } });
@@ -4914,7 +4914,7 @@ pub fn runAction(inv: keymap.Invocation) bool {
         kact("file.export-3mf") => {
             if (canvas_prompt) return false;
             if (exportPart()) |pi| {
-                if (doc.state.model.panels.items[pi].fab.layers.len == 0) {
+                if (doc.state.model.panels.items[pi].part.fab.layers.len == 0) {
                     tell("This panel has no fabrication layers yet (its properties, Fabrication): there is nothing to make. ");
                 } else prompts.ask(.export_3mf);
             } else tell("Choose a panel first: it is what is exported. ");
@@ -5142,7 +5142,7 @@ fn contextValid(c: Context) bool {
         .region => |r| m.hasParent(r.parent) and r.region < m.regionsIn(r.parent).len,
         .row => |r| m.hasParent(r.parent) and r.region < m.regionsIn(r.parent).len and r.row < flow_view.segmentCount(r.parent, r.region),
         .tile => |id| m.tileIndex(id) != null and !m.tileConst(id).removed,
-        .art => |l| l.panel < np and l.index < m.panels.items[l.panel].art.items.len,
+        .art => |l| l.panel < np and l.index < m.panels.items[l.panel].content.art.items.len,
         .group => |g| m.group(g) != null,
         .view => |v| v.space < m.spaces.items.len and v.index < m.spaces.items[v.space].views.items.len,
         .layer => |l| l.space < m.spaces.items.len and l.index < m.spaces.items[l.space].layers.items.len,
@@ -6635,7 +6635,7 @@ fn contextExtents() geom.Box {
         .file, .worksheet, .prototypes => return if (openCanvas()) contentExtents() else doc.state.model.sheet.box(),
         .space => return contentExtents(),
         .panel => |pi| return doc.state.model.panels.items[pi].box(doc.state.model.posOf(doc.state.model.panels.items[pi])),
-        .art => |l| return sheet_view.onSheet(.{ .panel = l.panel }, doc.state.model.panels.items[l.panel].art.items[l.index].box()),
+        .art => |l| return sheet_view.onSheet(.{ .panel = l.panel }, doc.state.model.panels.items[l.panel].content.art.items[l.index].box()),
         .view => |v| if (canvas_insets.insetAt(v.space, v.index)) |sv| {
             const b = canvas_insets.insetBox(sv);
             if (!b.isEmpty()) return canvas_insets.withNameRoom(b);
@@ -8790,7 +8790,7 @@ pub fn mfgGeometry(plan: manufacture.Plan) []const MfgPart {
         const fp = layout.fab.plan(a, m, pi, placedOf(.{ .panel = pi }) orelse continue, faceTable()) catch continue;
         var layers: std.ArrayList(MfgLayer) = .empty;
         for (fp.steps) |st| {
-            const l = m.panels.items[pi].fab.layers[st.layer];
+            const l = m.panels.items[pi].part.fab.layers[st.layer];
             var loops: std.ArrayList([]const geom.Point) = .empty;
             for (st.pieces) |pc| for (pc.wires) |cn| {
                 const pts = geom.grow.flatten(a, cn, plan.tolerance) catch continue;
@@ -8887,7 +8887,7 @@ pub fn checkTarget() ?usize {
     };
     if (pi >= doc.state.model.panels.items.len) return null;
     const p = doc.state.model.panels.items[pi].*;
-    if (doc.state.model.processOf(pi) == null or p.fab.layers.len == 0) return null;
+    if (doc.state.model.processOf(pi) == null or p.part.fab.layers.len == 0) return null;
     return pi;
 }
 
@@ -8916,7 +8916,7 @@ pub fn runChecks(only: ?usize) void {
     for (doc.state.model.panels.items, 0..) |p, pi| {
         if (only) |o| if (o != pi) continue;
         const placed = placedOf(.{ .panel = pi }) orelse continue;
-        if (doc.state.model.processOf(pi) == null or p.fab.layers.len == 0) {
+        if (doc.state.model.processOf(pi) == null or p.part.fab.layers.len == 0) {
             skipped += 1;
             continue;
         }
@@ -10775,7 +10775,7 @@ const handlers_shell = [_]ButtonHandler{
             new_sketch_pending = true;
             // A panel given depth as the context: the sketch on its top
             // face, as Part Design's (the owner, 2026-12-03).
-            new_sketch_on = if (contextPanel()) |pi| (if (doc.state.model.panels.items[pi].fab.layers.len > 0) pi else null) else null;
+            new_sketch_on = if (contextPanel()) |pi| (if (doc.state.model.panels.items[pi].part.fab.layers.len > 0) pi else null) else null;
             redraw.ask();
         }
     }.f),
@@ -11195,7 +11195,7 @@ const handlers_shell = [_]ButtonHandler{
         fn f(_: i32) void {
             switch (doc.state.context) {
                 .panel => |pi| {
-                    if (doc.state.model.panels.items[pi].promoted) {
+                    if (doc.state.model.panels.items[pi].part.on) {
                         tell("It is a panel already. ");
                         return;
                     }
@@ -11807,7 +11807,7 @@ const handlers_sketch = [_]ButtonHandler{
                 .art => |l| l,
                 else => return,
             };
-            figure_props.showFigure(refId(doc.state.model.panels.items[l.panel].art.items[l.index].figure));
+            figure_props.showFigure(refId(doc.state.model.panels.items[l.panel].content.art.items[l.index].figure));
         }
     }.f),
     handler("figure.remove-figure", struct {
@@ -11904,7 +11904,7 @@ pub fn contextInstance() ?struct { parent: Parent, grid: usize, index: usize } {
 pub fn fabEdit(edit: *const fn (layers: *std.ArrayList(layout.model.FabLayer), pi: usize, arg: i32) bool, arg: i32) void {
     const pi = contextPanel() orelse return;
     const ar = dvui.currentWindow().arena();
-    var next = doc.state.model.panels.items[pi].fab;
+    var next = doc.state.model.panels.items[pi].part.fab;
     var layers: std.ArrayList(layout.model.FabLayer) = .empty;
     layers.appendSlice(ar, next.layers) catch return;
     if (!edit(&layers, pi, arg)) return;
@@ -12371,7 +12371,7 @@ fn panelMargins(pi: usize) !void {
     defer popGroup(saved_group);
     const panel = doc.state.model.panels.items[pi].*;
     heading("Margins", .{}, 10);
-    var m = panel.margins;
+    var m = panel.content.margins;
     var changed = false;
     inline for (.{ .{ "Left, mm", "left" }, .{ "Right, mm", "right" }, .{ "Top, mm", "top" }, .{ "Bottom, mm", "bottom" } }, 0..) |side, i| {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 11 + i });
@@ -12379,7 +12379,7 @@ fn panelMargins(pi: usize) !void {
         propName(side[0]);
         if (accepted.lengthField(@src(), @field(m, side[1]), 0, 1000, .{
             .expand = .horizontal,
-            .font = styled(.theme(.body), panel.default_margins),
+            .font = styled(.theme(.body), panel.content.default_margins),
             .id_extra = pi,
         })) |v| {
             @field(m, side[1]) = v;
@@ -12437,7 +12437,7 @@ pub fn forgetInkAreas() void {
 fn promotedPanels() usize {
     var n: usize = 0;
     for (doc.state.model.panels.items) |p| {
-        if (p.promoted) n += 1;
+        if (p.part.on) n += 1;
     }
     return n;
 }
@@ -12473,8 +12473,8 @@ fn shapedContainerProperties(pi: usize) void {
             if (@round(nv) != n) act(.setShapeParam, .{ pi, "sides", @round(nv) }) catch tell("A polygon has 3 to 64 sides. ");
         }
     }
-    propText(asElement("panel.shape.made-as"), "{s}", .{if (panel.promoted) "a panel: a part its process makes" else "a container only (not made)"}, 50);
-    if (panel.promoted)
+    propText(asElement("panel.shape.made-as"), "{s}", .{if (panel.part.on) "a panel: a part its process makes" else "a container only (not made)"}, 50);
+    if (panel.part.on)
         actionButton(@src(), "panel.demote", null, 0, .{ .expand = .horizontal, .id_extra = 51 })
     else
         actionButton(@src(), "tool.promote-to-panel", null, 0, .{ .expand = .horizontal, .id_extra = 51 });
@@ -12483,6 +12483,26 @@ fn shapedContainerProperties(pi: usize) void {
     if (panel.wrap != .none) if (canvas_grids.measureProp(asElement("panel.shape.clearance"), panel.clearance, 0, 1000, 53)) |v| {
         if (!std.meta.eql(v, panel.clearance)) actM(mergeKey(.{ "shape clearance", pi }), .setPanelWrap, .{ pi, panel.wrap, v }) catch {};
     };
+}
+
+/// What a panel or shape is filled with: nothing, or one of the
+/// document's fill styles (a cutout style would leave nothing of it).
+fn faceFillRow(pi: usize) void {
+    const m = &doc.state.model;
+    const ar = dvui.currentWindow().arena();
+    var names: std.ArrayList([]const u8) = .empty;
+    var ids: std.ArrayList(ObjectId) = .empty;
+    names.append(ar, "Nothing") catch return;
+    ids.append(ar, .none) catch return;
+    var now: usize = 0;
+    for (m.fill_styles.items) |st| {
+        if (st.cutout) continue;
+        if (st.id == layout.model.refId(m.panels.items[pi].fill)) now = names.items.len;
+        names.append(ar, m.nameOf(st)) catch return;
+        ids.append(ar, st.id) catch return;
+    }
+    next_element = "panel.fill";
+    if (choiceRow(comptime elements.get("panel.fill").label, names.items, now, 60)) |k| act(.setFaceFill, .{ pi, ids.items[k] }) catch {};
 }
 
 /// The font property: a list of installed fonts, with arrows to step
@@ -12569,8 +12589,8 @@ fn properties() !void {
                 if (canvas_grids.measureProp(asElement("panel.width"), panel.w, 0.01, 100000, 3)) |v| actM(mergeKey(.{ "panel size", pi }), .setPanelSize, .{ pi, v, panel.h }) catch {};
                 if (canvas_grids.measureProp(asElement("panel.height"), panel.h, 0.01, 100000, 12)) |v| actM(mergeKey(.{ "panel size", pi }), .setPanelSize, .{ pi, panel.w, v }) catch {};
             } else if (panel.construction == null) propText("Size", "{d:.2} × {d:.2} mm", .{ panel.wMm(), panel.hMm() }, 3);
-            propText("Content layouts", "{d}", .{panel.regions.items.len}, 4);
-            if (panel.regions.items.len > 0) {
+            propText("Content layouts", "{d}", .{panel.content.regions.items.len}, 4);
+            if (panel.content.regions.items.len > 0) {
                 // Its keys named in order: its tracks in turn, each flow's
                 // keys (one flow a row named as one).
                 const prefix = key_name_prefix[0..key_name_prefix_len];
@@ -12585,8 +12605,12 @@ fn properties() !void {
             canvas_panels.panelFoldProps(pi);
             if (panel.sketch.obj() != null) sketch_properties.sketchPanelProperties(pi) else if (panel.construction != null) shapedContainerProperties(pi) else propText("Outline", "{s}", .{if (panel.edge) |e| e.prim.label() else "Rectangle"}, 8);
             if (doc.state.model.spaces.items.len > 0) if (canvas_layers.layerChoice(doc.state.model.spaceOf(pi), canvas_layers.panelLayer(pi), 10)) |l| try act(.setPanelLayer, .{ pi, l });
+            faceFillRow(pi);
+            var holds = panel.content.holds;
+            if (tcheckbox(@src(), &holds, comptime elements.get("panel.holds").label, .{ .tag = "panel.holds" }))
+                act(.setFaceHolds, .{ pi, holds }) catch tell("It holds line art, tiles or grids, which only a face can. ");
             var cutouts: usize = 0;
-            for (panel.art.items) |pa| {
+            for (panel.content.art.items) |pa| {
                 if (pa.cutout) cutouts += 1;
             }
             propText("Cutouts", "{d}", .{cutouts}, 9);
@@ -12816,7 +12840,7 @@ fn tileProperties(id: TileId) !void {
     // A tile placed on a panel by itself (`OnPanel`): where it is there.
     const on_panel = doc.state.model.panelTileOf(id);
     if (on_panel) |pt| {
-        const at = doc.state.model.panels.items[pt.panel].tiles.items[pt.index].at;
+        const at = doc.state.model.panels.items[pt.panel].content.tiles.items[pt.index].at;
         propText("On panel", "{s}", .{doc.state.model.nameOf(doc.state.model.panels.items[pt.panel])}, 11);
         if (canvas_grids.numberProp("X, mm", at.x, -100000, 100000, 12)) |v| actM(mergeKey(.{ "panel tile x", id }), .movePanelTile, .{ id, geom.Point{ .x = v, .y = at.y } }) catch {};
         if (canvas_grids.numberProp("Y, mm", at.y, -100000, 100000, 13)) |v| actM(mergeKey(.{ "panel tile y", id }), .movePanelTile, .{ id, geom.Point{ .x = at.x, .y = v } }) catch {};
@@ -15203,9 +15227,9 @@ pub fn refreshProblems() void {
                 };
                 const panel = doc.state.model.panels.items[pn].*;
                 const fi: usize = @intFromFloat(iss.amount);
-                if (fi >= panel.folds.len) continue;
+                if (fi >= panel.part.folds.len) continue;
                 var areas: std.ArrayList(ProblemArea) = .empty;
-                areas.append(a, .{ .parent = w.parent, .box = sheet_view.onSheet(w.parent, iss.box orelse panel.folds[fi].band(panel.wMm(), panel.hMm())) }) catch {};
+                areas.append(a, .{ .parent = w.parent, .box = sheet_view.onSheet(w.parent, iss.box orelse panel.part.folds[fi].band(panel.wMm(), panel.hMm())) }) catch {};
                 const what = if (iss.tile) |t| doc.state.model.tileConst(t).designator else "a text";
                 const text = std.fmt.allocPrint(a, "Text of {s} on panel “{s}” lies in a fold's hinge gap: on a folding board it falls on the crease.", .{ what, doc.state.model.nameOf(panel) }) catch continue;
                 const subject: u128 = if (iss.tile) |t| @backingInt(t) else (iss.region orelse 0) + (1 << 40);
@@ -15816,7 +15840,7 @@ fn guideCheck(c: guides.Check) ?bool {
     return switch (c) {
         .none => null,
         .folds => for (m.panels.items) |p| {
-            if (p.folds.len > 0) break true;
+            if (p.part.folds.len > 0) break true;
         } else false,
         .tiles_a_panel => Plans.any(m, struct {
             fn f(op: manufacture.Operation) bool {

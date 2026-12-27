@@ -286,7 +286,7 @@ pub fn idBox(id: layout.model.ObjectId) geom.Box {
 fn memberBox(mb: layout.model.Member) geom.Box {
     switch (mb) {
         .panel => |pi| return doc.state.model.panels.items[pi].box(doc.state.model.posOf(doc.state.model.panels.items[pi])),
-        .art => |l| return sheet_view.onSheet(.{ .panel = l.panel }, doc.state.model.panels.items[l.panel].art.items[l.index].box()),
+        .art => |l| return sheet_view.onSheet(.{ .panel = l.panel }, doc.state.model.panels.items[l.panel].content.art.items[l.index].box()),
         .region => |l| {
             var b: geom.Box = .empty;
             if (app.placedOf(l.parent)) |pl| for (pl.tracks) |t| {
@@ -465,7 +465,7 @@ pub const handlers = [_]app.ButtonHandler{
                 else => return,
             };
             const at = doc.state.model.panelTileOf(id) orelse return;
-            const pt = doc.state.model.panels.items[at.panel].tiles.items[at.index];
+            const pt = doc.state.model.panels.items[at.panel].content.tiles.items[at.index];
             const proto = doc.state.model.prototypeOf(id);
             const w = if (proto.on_panel) |op| op.box.width() else 10;
             const n = app.act(.placePanelTile, .{ at.panel, proto.id, geom.Point{ .x = pt.at.x + w, .y = pt.at.y } }) catch return app.tell("Another could not be placed. ");

@@ -278,7 +278,7 @@ pub fn dragTakes(at: geom.Point) ?layout.model.ObjectId {
     if (doc.state.model.group(id) != null) return id;
     for (doc.state.model.panels.items) |pnl| {
         if (pnl.id == id) return id;
-        for (pnl.art.items) |x| if (x.id == id) return id;
+        for (pnl.content.art.items) |x| if (x.id == id) return id;
     }
     if (doc.shown_space < doc.state.model.spaces.items.len) for (doc.state.model.spaces.items[doc.shown_space].images.items) |im| if (im.id == id) return id;
     if (doc.shown_space < doc.state.model.spaces.items.len) for (doc.state.model.spaces.items[doc.shown_space].figure_places.items) |fp| if (fp.id == id) return id;
@@ -368,9 +368,12 @@ pub fn pick(at: geom.Point) void {
         // Line art, by its box: drawn over the tracks, it is picked over
         // what is under it.
         if (pi.panelIndex()) |i| for (pl.art) |pa| {
+            // Its fill is the panel itself.
+            const arts = doc.state.model.panels.items[i].content.art.items;
+            if (pa.index < arts.len and arts[pa.index].isFill()) continue;
             if (contains(sheet_view.onSheet(pi, pa.box), at) and canvas_tracks.insideBoundary(.{ .art = .{ .panel = i, .index = pa.index } }, at)) {
                 // A panel tile's drawing picks its tile.
-                const owner = if (pa.index < doc.state.model.panels.items[i].art.items.len) doc.state.model.panels.items[i].art.items[pa.index].tile else layout.space_list.RefOf(layout.model.Tile){};
+                const owner = if (pa.index < doc.state.model.panels.items[i].content.art.items.len) doc.state.model.panels.items[i].content.art.items[pa.index].tile else layout.space_list.RefOf(layout.model.Tile){};
                 doc.state.context = if (owner.obj() != null) .{ .tile = layout.model.refId(owner) } else .{ .art = .{ .panel = i, .index = pa.index } };
             }
         };

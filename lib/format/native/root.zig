@@ -69,13 +69,16 @@ pub const model_block = "MODL".*;
 /// panels), not by its ID; the title is the document's (2026-12-27).
 /// 10: constraints, groups, projections and formulas' fields refer to
 /// what they hold, whatever its kind (`model.Geometry`; 2026-12-27).
-pub const model_version: u16 = 11;
+/// 11: a panel names the face of its sketch it is on. 12: a panel is a
+/// face with jobs (`model.Face`: filled, holding content, a part), not a
+/// kind of its own (2026-12-27).
+pub const model_version: u16 = 12;
 /// The oldest version read.
 pub const oldest_model_version: u16 = 7;
 /// The oldest model version a reader must have for this one's files:
 /// raised only by a change older readers would get wrong (they keep what
 /// they do not know and write it back).
-pub const reads_from_model_version: u16 = 10;
+pub const reads_from_model_version: u16 = 12;
 
 pub const Error = Allocator.Error || error{ BadFile, BadChecksum, Truncated, UnknownTag, NoModel, TooNew, TooOld, BadProgram, UnknownAction };
 
@@ -453,6 +456,8 @@ fn nestedIn(comptime T: type, a: Allocator, v: *const T, root: space_list.Obj, o
                 try out.append(a, .{ .obj = space_list.objectOfData(F.Elem, p), .root = root });
                 try nestedIn(F.Elem, a, p, root, out);
             }
+        } else if (comptime @typeInfo(F) == .@"struct" and @hasDecl(F, "holds_objects")) {
+            try nestedIn(F, a, &@field(v.*, fname), root, out);
         }
     }
 }

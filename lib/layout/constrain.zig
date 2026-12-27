@@ -95,7 +95,7 @@ fn locate(m: *const Model, id: ObjectId) ?Loc {
     }
     for (m.panels.items, 0..) |p, pi| {
         if (p.id == id) return .{ .kind = .panel, .parent = .{ .space = m.spaceOf(pi) }, .holder = pi };
-        for (p.art.items, 0..) |x, k| if (x.id == id) return .{ .kind = .art, .parent = .{ .panel = pi }, .holder = pi, .index = k };
+        for (p.content.art.items, 0..) |x, k| if (x.id == id) return .{ .kind = .art, .parent = .{ .panel = pi }, .holder = pi, .index = k };
     }
     for (m.spaces.items, 0..) |s, si| {
         for (s.images.items, 0..) |im, k| if (im.id == id) return .{ .kind = .image, .parent = .{ .space = si }, .holder = si, .index = k };
@@ -251,7 +251,7 @@ fn shapeOf(m: *const Model, loc: Loc, vertical: bool) Shape {
     }.f;
     // A panel, or the panel holding line art (nothing else is found by
     // `holder` in the panels).
-    const p: *model.Panel = if (loc.kind == .panel or loc.kind == .art) m.panels.items[loc.holder] else undefined;
+    const p: *model.Face = if (loc.kind == .panel or loc.kind == .art) m.panels.items[loc.holder] else undefined;
     return switch (loc.kind) {
         // A shape is resized only where its parameters size it.
         .panel => pick(p.box(m.posOf(p)), p.holds, vertical, p.construction == null or model.Model.shapeSized(p.*)),
@@ -260,7 +260,7 @@ fn shapeOf(m: *const Model, loc: Loc, vertical: bool) Shape {
             break :blk pick(r.softArea(m.posOf(r)), r.holds, vertical, true);
         },
         .art => blk: {
-            const x = p.art.items[loc.index];
+            const x = p.content.art.items[loc.index];
             var b = x.box();
             if (b.isEmpty()) b = .{ .x0 = x.at.x, .y0 = x.at.y, .x1 = x.at.x, .y1 = x.at.y };
             break :blk pick(b, x.holds, vertical, x.figure.obj() != null);
@@ -309,7 +309,7 @@ fn place(m: *Model, loc: Loc, vertical: bool, o: f64, s: f64) void {
     const lo = o - sh.f * s;
     // A panel, or the panel holding line art (nothing else is found by
     // `holder` in the panels).
-    const p: *model.Panel = if (loc.kind == .panel or loc.kind == .art) m.panels.items[loc.holder] else undefined;
+    const p: *model.Face = if (loc.kind == .panel or loc.kind == .art) m.panels.items[loc.holder] else undefined;
     switch (loc.kind) {
         // A shape (its outline its own construction's): moved with it,
         // and sized by its parameters; what is solved to within a
@@ -357,7 +357,7 @@ fn place(m: *Model, loc: Loc, vertical: bool, o: f64, s: f64) void {
             m.setPlace(r.id, rat) catch {};
         },
         .art => {
-            const x = p.art.items[loc.index];
+            const x = p.content.art.items[loc.index];
             // A figure's placement: its ink made again at the width (its
             // height follows, its proportions kept). A turned or skewed
             // placement's bounds scale with its ink, so the ink is made at
@@ -1105,7 +1105,7 @@ const testing = std.testing;
 const history = @import("history.zig");
 
 fn artAt(m: *const Model, p: usize, i: usize) geom.Point {
-    return m.panels.items[p].art.items[i].at;
+    return m.panels.items[p].content.art.items[i].at;
 }
 
 test "a constraint moves what it constrains, exactly, and keeps it there" {
@@ -1120,8 +1120,8 @@ test "a constraint moves what it constrains, exactly, and keeps it there" {
     _ = try m.addArt(c, .{ .name = "A", .at = .{ .x = 10.3, .y = 20.7 }, .shapes = &.{} });
     _ = try m.addArt(c, .{ .name = "B", .at = .{ .x = 31.9, .y = 18.2 }, .shapes = &.{} });
     try h.reset(&m);
-    const a_id = m.panels.items[c].art.items[0].id;
-    const b_id = m.panels.items[c].art.items[1].id;
+    const a_id = m.panels.items[c].content.art.items[0].id;
+    const b_id = m.panels.items[c].content.art.items[1].id;
 
     // B exactly 25 mm right of A, and level with it: B moves, A stays.
     const dx = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = .by(b_id), .feature = .origin_x }, .b = .{ .object = .by(a_id), .feature = .origin_x }, .value = 25 }});
@@ -1159,7 +1159,7 @@ test "sizes change about the origin, follow a resized parent, and conflicts are 
     _ = c;
     try h.reset(&m);
     const pid = m.panels.items[p].id;
-    const rid = m.panels.items[p].regions.items[r].id;
+    const rid = m.panels.items[p].content.regions.items[r].id;
 
     // The panel's origin at its centre: a width of 120 grows both ways.
     try h.do(&m, .setObjectOrigin, .{ pid, model.OriginPoint{ .x = .mid, .y = .mid } });
@@ -1172,18 +1172,18 @@ test "sizes change about the origin, follow a resized parent, and conflicts are 
     // sized exactly, and following the panel when it is resized.
     _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = .by(rid), .feature = .left }, .b = .{ .feature = .left }, .value = 10 }});
     _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = .by(rid), .feature = .right }, .b = .{ .feature = .right }, .value = -10 }});
-    var area = m.panels.items[p].regions.items[r].softArea(m.posOf(m.panels.items[p].regions.items[r]));
+    var area = m.panels.items[p].content.regions.items[r].softArea(m.posOf(m.panels.items[p].content.regions.items[r]));
     try testing.expectApproxEqAbs(@as(f64, 10), area.x0, 1e-9);
     try testing.expectApproxEqAbs(@as(f64, 110), area.x1, 1e-9);
     try h.do(&m, .setConstraintValue, .{ w, 150 });
-    area = m.panels.items[p].regions.items[r].softArea(m.posOf(m.panels.items[p].regions.items[r]));
+    area = m.panels.items[p].content.regions.items[r].softArea(m.posOf(m.panels.items[p].content.regions.items[r]));
     try testing.expectApproxEqAbs(@as(f64, 140), area.x1, 1e-9);
     // Its top did not move: nothing held it, and it was not in the way.
     try testing.expectApproxEqAbs(@as(f64, 52), area.y1, 1e-9);
 
     // A third rule on the same edge, disagreeing: flagged, left out.
     const bad = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = .by(rid), .feature = .left }, .b = .{ .feature = .left }, .value = 30 }});
-    try testing.expectApproxEqAbs(@as(f64, 10), m.panels.items[p].regions.items[r].softArea(m.posOf(m.panels.items[p].regions.items[r])).x0, 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, 10), m.panels.items[p].content.regions.items[r].softArea(m.posOf(m.panels.items[p].content.regions.items[r])).x0, 1e-9);
     const issues = try check(&m, gpa);
     defer gpa.free(issues);
     try testing.expectEqual(1, issues.len);
@@ -1317,8 +1317,8 @@ test "side-by-side text columns share their first baseline" {
     const right = try m.addTracks(.{ .panel = p }, .{ .name = "right", .origin = .{ .x = 110, .y = 83.7 }, .style = big, .count = 5, .length = 8, .pitch = 9 });
     try h.reset(&m);
     const pp = m.panels.items[p].*;
-    const lid = pp.regions.items[left].id;
-    const rid = pp.regions.items[right].id;
+    const lid = pp.content.regions.items[left].id;
+    const rid = pp.content.regions.items[right].id;
     _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = .by(rid), .feature = .baseline }, .b = .{ .object = .by(lid), .feature = .baseline } }});
     const parent: Parent = .{ .panel = p };
     const bl = featureAt(&m, parent, .{ .object = .by(lid), .feature = .baseline }).?;
@@ -1421,17 +1421,17 @@ test "a track's control point can be constrained, and the rows follow it" {
     const r = try m.addTracks(.{ .panel = p }, .{ .name = "poem", .origin = .{ .x = 20, .y = 110 }, .style = body, .count = 12, .length = 20, .pitch = 6 });
     try h.reset(&m);
     const cp = try h.do(&m, .addControlPoint, .{ .{ .panel = p }, r, 2.0, 4.0 });
-    const rid = m.panels.items[p].regions.items[r].id;
+    const rid = m.panels.items[p].content.regions.items[r].id;
     // The point kept 30 mm right of the track's left edge: it moves there,
     // and with it the path.
     _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = .by(cp), .feature = .origin_x }, .b = .{ .object = .by(rid), .feature = .left }, .value = 30 }});
-    const region = m.panels.items[p].regions.items[r];
+    const region = m.panels.items[p].content.regions.items[r];
     try testing.expectApproxEqAbs(@as(f64, 5), region.path.items[0].along, 1e-9);
     try testing.expectApproxEqAbs(@as(f64, 4), region.path.items[0].across, 1e-9);
     try testing.expectApproxEqAbs(@as(f64, 5), region.pathAt(4), 1e-9);
     // Moving the track takes the point's place along: it keeps to it.
     try h.do(&m, .moveControlPoint, .{ cp, 9.0, 4.0 });
-    try testing.expectApproxEqAbs(@as(f64, 5), m.panels.items[p].regions.items[r].path.items[0].along, 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, 5), m.panels.items[p].content.regions.items[r].path.items[0].along, 1e-9);
 }
 
 test "objects move and resize only where their constraints leave them free" {
@@ -1478,8 +1478,8 @@ test "a dimension's place is kept, undone, and written with the file" {
     _ = try m.addArt(c, .{ .name = "A", .at = .{ .x = 10, .y = 20 }, .shapes = &.{} });
     _ = try m.addArt(c, .{ .name = "B", .at = .{ .x = 30, .y = 20 }, .shapes = &.{} });
     try h.reset(&m);
-    const a_id = m.panels.items[c].art.items[0].id;
-    const b_id = m.panels.items[c].art.items[1].id;
+    const a_id = m.panels.items[c].content.art.items[0].id;
+    const b_id = m.panels.items[c].content.art.items[1].id;
     const k = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = .by(b_id), .feature = .origin_x }, .b = .{ .object = .by(a_id), .feature = .origin_x }, .value = 20 }});
     try h.do(&m, .setConstraintPlace, .{ k, .{ .offset = 7.5, .text = 0.8, .outside = true } });
     try testing.expectEqual(7.5, m.constraints.items[0].place.offset);
@@ -1512,7 +1512,7 @@ test "a column in a panel keeps to construction lines on the canvas; values are 
     m.spaces.items[0].guides.items[vi].lock = .vertical;
     const vid = m.spaces.items[0].guides.items[vi].id;
     try h.reset(&m);
-    const rid = m.panels.items[p].regions.items[r].id;
+    const rid = m.panels.items[p].content.regions.items[r].id;
     // Its top 10 mm below the horizontal line (given signed, kept as a
     // distance and a side), its left 7 mm right of the vertical one.
     const top = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = .by(rid), .feature = .top }, .b = .{ .object = .by(gid), .feature = .origin_y }, .value = -10 }});

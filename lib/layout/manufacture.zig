@@ -248,7 +248,7 @@ pub fn results(a: Allocator, kind: process.Kind, m: Material) Allocator.Error![]
 
 /// A part of a plan: a panel, and what it is made of.
 pub const Part = struct {
-    panel: @import("space_list.zig").RefOf(model.Panel) = .{},
+    panel: @import("space_list.zig").RefOf(model.Face) = .{},
     material: @import("space_list.zig").RefOf(DocMaterial) = .{},
     /// A folding board (plan 8): made as its leaves (the panel's areas
     /// between its folds, cut from board stock) and a printed wrap, the
@@ -260,7 +260,7 @@ pub const Part = struct {
 /// What an operation works on: a panel's stackup layer (by name), and the
 /// colour it gives there, where it gives one.
 pub const Target = struct {
-    panel: @import("space_list.zig").RefOf(model.Panel) = .{},
+    panel: @import("space_list.zig").RefOf(model.Face) = .{},
     layer: []const u8,
     colour: ?Finish = null,
 };
@@ -407,7 +407,7 @@ pub const Imposition = struct {
     /// Panels printed whole (plan 8: a board), tiled over as many sheets
     /// as they take where bigger than the media: split at their folds
     /// first, then evenly; tiles joined as `join` says.
-    panels: []const @import("space_list.zig").RefOf(model.Panel) = &.{},
+    panels: []const @import("space_list.zig").RefOf(model.Face) = &.{},
     join: Join = .overlap,
     /// How far a tile reaches under its neighbour to the right and below,
     /// mm (`join` overlap).
@@ -558,7 +558,7 @@ pub fn warnings(a: Allocator, m: *const model.Model, p: Plan) Allocator.Error![]
                 try out.append(a, .{ .kind = .no_such_target, .operation = oi, .panel = model.refId(t.panel) });
                 continue;
             };
-            const fab = m.panels.items[pi].fab;
+            const fab = m.panels.items[pi].part.fab;
             const has_layer = for (fab.layers) |l| {
                 if (std.mem.eql(u8, l.name, t.layer)) break true;
             } else false;
@@ -609,7 +609,7 @@ pub fn warnings(a: Allocator, m: *const model.Model, p: Plan) Allocator.Error![]
     // Every part's stackup layers made by some operation.
     for (p.parts) |pt| {
         const pi = m.panelIndex(model.refId(pt.panel)) orelse continue;
-        for (m.panels.items[pi].fab.layers) |l| {
+        for (m.panels.items[pi].part.fab.layers) |l| {
             const made = made: {
                 for (p.operations) |op| for (op.targets) |t| {
                     if (t.panel.eql(pt.panel) and std.mem.eql(u8, t.layer, l.name)) break :made true;

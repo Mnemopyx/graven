@@ -575,8 +575,8 @@ fn groupTree(id: layout.model.ObjectId, d: usize) void {
     }
 }
 
-fn hasChildren(panel: layout.model.Panel) bool {
-    return panel.regions.items.len > 0 or panel.art.items.len > 0 or panel.grids.items.len > 0 or panel.tables.items.len > 0;
+fn hasChildren(panel: layout.model.Face) bool {
+    return panel.content.regions.items.len > 0 or panel.content.art.items.len > 0 or panel.content.grids.items.len > 0 or panel.content.tables.items.len > 0;
 }
 
 /// A panel's art, or a workspace's or a panel's grids and content layouts
@@ -584,8 +584,8 @@ fn hasChildren(panel: layout.model.Panel) bool {
 fn parentChildren(pi: Parent, d: usize) void {
     var name_buf: [64]u8 = undefined;
     {
-        if (pi.panelIndex()) |pn| for (doc.state.model.panels.items[pn].art.items, 0..) |pa, ai| {
-            _ = treeNode(.{ .art = .{ .panel = pn, .index = ai } }, pa.name, d, false, false);
+        if (pi.panelIndex()) |pn| for (doc.state.model.panels.items[pn].content.art.items, 0..) |pa, ai| {
+            if (!pa.isFill()) _ = treeNode(.{ .art = .{ .panel = pn, .index = ai } }, pa.name, d, false, false);
         };
         for (doc.state.model.gridsIn(pi), 0..) |g, gi| _ = treeNode(.{ .grid = .{ .parent = pi, .index = gi } }, doc.state.model.nameOf(g), d, false, g.default_name);
         for (doc.state.model.tablesIn(pi)) |t| _ = treeNode(.{ .table = .{ .parent = pi, .id = t.id } }, doc.state.model.nameOf(t), d, false, false);
@@ -897,7 +897,7 @@ fn insideCount(ctx: app.Context) ?usize {
             }
             break :blk n;
         },
-        .panel => |pi| if (pi < m.panels.items.len) m.panels.items[pi].regions.items.len + m.panels.items[pi].grids.items.len + m.panels.items[pi].art.items.len else null,
+        .panel => |pi| if (pi < m.panels.items.len) m.panels.items[pi].content.regions.items.len + m.panels.items[pi].content.grids.items.len + m.panels.items[pi].content.art.items.len else null,
         .sketch_def => |i| blk: {
             if (i >= m.sketches.items.len) break :blk null;
             var n: usize = 0;

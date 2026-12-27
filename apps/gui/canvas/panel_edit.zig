@@ -316,11 +316,11 @@ pub fn panelEditHeader() void {
     const panel = doc.state.model.panels.items[p.panel].*;
     app.headingAs("panel.editing", "Editing {s}", .{doc.state.model.nameOf(panel)}, 7000);
     const arena = dvui.currentWindow().arena();
-    if (panel.grids.items.len == 0) {
+    if (panel.content.grids.items.len == 0) {
         app.propText("Grids", "none yet: add one below", .{}, 7001);
     } else {
         var names: std.ArrayList([]const u8) = .empty;
-        for (panel.grids.items) |g| names.append(arena, doc.state.model.nameOf(g)) catch {};
+        for (panel.content.grids.items) |g| names.append(arena, doc.state.model.nameOf(g)) catch {};
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 7002 });
         defer row.deinit();
         app.propName("Grid");
@@ -330,8 +330,8 @@ pub fn panelEditHeader() void {
             p.stamp = 0;
         }
     }
-    if (p.grid < panel.grids.items.len) {
-        const stamps = panel.grids.items[p.grid].stamps.items;
+    if (p.grid < panel.content.grids.items.len) {
+        const stamps = panel.content.grids.items[p.grid].stamps.items;
         if (stamps.len == 0) {
             app.propText("Stamps", "none yet: add one in the grid's properties", .{}, 7003);
         } else {

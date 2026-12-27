@@ -441,7 +441,7 @@ pub fn loadBoardSample() void {
     const style = app.labelStyle() catch return;
     app.starwardFace(style, "Medium");
     const space = doc.state.model.spaces.items[doc.shown_space].id;
-    const pi = app.act(.placePanel, .{"Board", layout.model.Panel{ .space = doc.state.model.refFor(layout.model.Space, space), .w = layout.model.measure.mm(500), .h = layout.model.measure.mm(500) }, .{ .x = 420, .y = -500 }}) catch return;
+    const pi = app.act(.placePanel, .{"Board", layout.model.Face{ .space = doc.state.model.refFor(layout.model.Space, space), .w = layout.model.measure.mm(500), .h = layout.model.measure.mm(500) }, .{ .x = 420, .y = -500 }}) catch return;
     const depth = 64.0;
     const band: []const layout.model.ColourSlot = &.{.{ .name = "band", .color = .{ .r = 0x9a, .g = 0xa5, .b = 0xb1 } }};
     const ink: layout.art.Color = .{ .r = 0x1d, .g = 0x1d, .b = 0x1b };
@@ -542,8 +542,8 @@ pub fn loadBoardSample() void {
     } else null) |printer| {
         if (!app.starter_unfinished) _ = app.act(.addPlan, .{manufacture.Plan{
             .name = "Make the board",
-            .parts = &.{.{ .panel = doc.state.model.refFor(layout.model.Panel, board_id), .leaves = true }},
-            .operations = &.{.{ .name = "Print", .process = doc.state.model.refFor(layout.model.Process, printer), .impose = .{ .panels = &.{doc.state.model.refFor(layout.model.Panel, board_id)}, .join = .overlap } }},
+            .parts = &.{.{ .panel = doc.state.model.refFor(layout.model.Face, board_id), .leaves = true }},
+            .operations = &.{.{ .name = "Print", .process = doc.state.model.refFor(layout.model.Process, printer), .impose = .{ .panels = &.{doc.state.model.refFor(layout.model.Face, board_id)}, .join = .overlap } }},
         }}) catch {};
     }
     app.openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
@@ -1224,7 +1224,7 @@ pub fn loadColumnsSampleWith(constrained: bool) !void {
     for ([_]f64{ 15, 80, 150 }, [_]f64{ 48, 60, 44 }, [_]f64{ 125, 118, 121 }, 0..) |x, w, top, k| {
         var nb: [16]u8 = undefined;
         const r = try m.addTracks(.{ .panel = p }, .{ .name = try std.fmt.bufPrint(&nb, "Column{d}", .{k + 1}), .origin = .{ .x = x, .y = top }, .style = style, .count = 16, .length = w / 6, .pitch = 6 });
-        ids[k] = m.panels.items[p].regions.items[r].id;
+        ids[k] = m.panels.items[p].content.regions.items[r].id;
     }
     const hi = try m.addGuide(space, .{ .x = 0, .y = 175 }, 0);
     m.spaces.items[space].guides.items[hi].lock = .horizontal;
@@ -1307,7 +1307,7 @@ pub fn loadHolesSample() !void {
     const pi = try m.addShape(doc.shown_space, .none, .round_rect, .{ .x0 = 0, .y0 = 0, .x1 = 90, .y1 = 40 }, 0);
     try m.setPanelPromoted(pi, true);
     const ar = dvui.currentWindow().arena();
-    var fab = m.panels.items[pi].fab;
+    var fab = m.panels.items[pi].part.fab;
     fab.thickness = layout.model.lengthMm(12);
     fab.process = m.refFor(layout.model.Process, try m.addProcess(layout.model.process.builtin("Generic FDM, 0.4 mm nozzle").?));
     var layers: std.ArrayList(FabLayer) = .empty;
@@ -1320,7 +1320,7 @@ pub fn loadHolesSample() !void {
     for (kinds) |k| {
         const si = try m.addSketchSpace(k.name);
         const sk = m.sketches.items[si];
-        try m.setSketchSupport(si, .{ .panel = m.refFor(layout.model.Panel, m.panels.items[pi].id) });
+        try m.setSketchSupport(si, .{ .panel = m.refFor(layout.model.Face, m.panels.items[pi].id) });
         for ([_]f64{ 12, 28 }) |y| _ = try m.editSketch(si, .{ .point = .{ .at = .{ .x = k.x, .y = y } } });
         var like = k.like;
         like.sketch = m.refFor(layout.model.SketchItem, sk.id);
@@ -1522,10 +1522,10 @@ pub fn loadHexTilesSample() void {
     const pid = m.panels.items[pi].id;
     _ = app.act(.addPlan, .{Mf.Plan{
         .name = "Print and cut",
-        .parts = &.{.{ .panel = doc.state.model.refFor(layout.model.Panel, pid), .material = doc.state.model.refFor(layout.model.manufacture.DocMaterial, mat) }},
+        .parts = &.{.{ .panel = doc.state.model.refFor(layout.model.Face, pid), .material = doc.state.model.refFor(layout.model.manufacture.DocMaterial, mat) }},
         .operations = &.{
-            .{ .name = "Print", .process = doc.state.model.refFor(layout.model.Process, printer), .targets = &.{.{ .panel = doc.state.model.refFor(layout.model.Panel, pid), .layer = "Print" }} },
-            .{ .name = "Cut", .process = doc.state.model.refFor(layout.model.Process, cutter), .targets = &.{.{ .panel = doc.state.model.refFor(layout.model.Panel, pid), .layer = "Pieces" }}, .tabs = .{ .per_piece = 2, .width = layout.model.measure.mm(0.6) } },
+            .{ .name = "Print", .process = doc.state.model.refFor(layout.model.Process, printer), .targets = &.{.{ .panel = doc.state.model.refFor(layout.model.Face, pid), .layer = "Print" }} },
+            .{ .name = "Cut", .process = doc.state.model.refFor(layout.model.Process, cutter), .targets = &.{.{ .panel = doc.state.model.refFor(layout.model.Face, pid), .layer = "Pieces" }}, .tabs = .{ .per_piece = 2, .width = layout.model.measure.mm(0.6) } },
         },
     }}) catch {};
     doc.hist.snapshot(m) catch {};
@@ -1685,7 +1685,7 @@ pub fn loadEurorackSample() void {
     _ = app.act(.setPanelMargins, .{ pi_panel, layout.model.Sides{ .left = layout.model.measure.mm(1.5), .right = layout.model.measure.mm(1.5), .top = layout.model.measure.mm(7), .bottom = layout.model.measure.mm(7) } }) catch {};
     // Legends sit close to their parts on a panel this narrow: the ink
     // and the holes keep text 0.4 mm off, not 1 mm.
-    for (m.panels.items[pi_panel].art.items, 0..) |a, k| {
+    for (m.panels.items[pi_panel].content.art.items, 0..) |a, k| {
         if (a.sketch_ink) _ = app.act(.setArtWrap, .{ pi_panel, k, a.wrap, @as(f64, 0.4) }) catch {};
     }
     // Labels: tracks centred over their parts (panel frame: its lower
@@ -1749,7 +1749,7 @@ pub fn loadEurorackSample() void {
     // curves).
     if (platform.env("GRAVEN_CUTTER")) |b| {
         const Mf = layout.model.manufacture;
-        var f = m.panels.items[pi_panel].fab;
+        var f = m.panels.items[pi_panel].part.fab;
         f.thickness = layout.model.lengthMm(1.5);
         const ls = std.heap.smp_allocator.dupe(layout.model.FabLayer, f.layers) catch return;
         for (ls) |*l| if (l.depth != null and std.mem.eql(u8, l.name, "Plate")) {
@@ -1763,9 +1763,9 @@ pub fn loadEurorackSample() void {
         const pid = m.panels.items[pi_panel].id;
         const plan = app.act(.addPlan, .{Mf.Plan{
             .name = "Cut from card",
-            .parts = &.{.{ .panel = doc.state.model.refFor(layout.model.Panel, pid), .material = doc.state.model.refFor(layout.model.manufacture.DocMaterial, mat) }},
+            .parts = &.{.{ .panel = doc.state.model.refFor(layout.model.Face, pid), .material = doc.state.model.refFor(layout.model.manufacture.DocMaterial, mat) }},
             .operations = &.{
-                .{ .name = "Cut", .process = doc.state.model.refFor(layout.model.Process, cutter), .targets = &.{ .{ .panel = doc.state.model.refFor(layout.model.Panel, pid), .layer = "Plate" }, .{ .panel = doc.state.model.refFor(layout.model.Panel, pid), .layer = "Holes" } } },
+                .{ .name = "Cut", .process = doc.state.model.refFor(layout.model.Process, cutter), .targets = &.{ .{ .panel = doc.state.model.refFor(layout.model.Face, pid), .layer = "Plate" }, .{ .panel = doc.state.model.refFor(layout.model.Face, pid), .layer = "Holes" } } },
             },
         }}) catch return;
         _ = plan;
@@ -1776,7 +1776,7 @@ pub fn loadEurorackSample() void {
     // tile exploded into a group, the group chosen; again: that group
     // made a tile again (Make tile on a group), chosen.
     if (platform.env("GRAVEN_PANEL_TILES")) |v| if (!std.mem.eql(u8, v, "1")) {
-        const ts = m.panels.items[pi_panel].tiles.items;
+        const ts = m.panels.items[pi_panel].content.tiles.items;
         if (ts.len > 0) doc.state.context = .{ .tile = layout.model.refId(ts[ts.len - 1].tile) };
         if (ts.len > 0 and !std.mem.eql(u8, v, "chosen")) {
             const g = app.act(.explodePanelTile, .{layout.model.refId(ts[ts.len - 1].tile)}) catch return;
@@ -1856,6 +1856,9 @@ pub fn loadFacesSample() void {
     const pitch = 6.0;
     const r = app.act(.addTracks, .{ .{ .panel = pi }, .{ .name = "Text", .origin = .{ .x = 6, .y = 22 }, .style = style, .count = 3, .length = 58.0 / pitch, .pitch = pitch } }) catch return;
     app.act(.insertRun, .{ layout.model.Parent{ .panel = pi }, r, @as(usize, 0), .{ .style = m.refFor(layout.model.TextStyle, style), .content = "Three panels from one sketch, each on a face of it." } }) catch {};
+    // The disc filled, the triangle hatched, the plate not.
+    if (app.act(.addFillStyle, .{ "Copper", layout.model.FillStyle{ .color = .hex("#d98a4e"), .pattern = .solid } })) |id| app.act(.setFaceFill, .{ pi + 1, id }) catch {} else |_| {}
+    if (app.act(.addFillStyle, .{ "Hatch", layout.model.FillStyle{ .color = .hex("#3c6e8f"), .pattern = .{ .hatch = .{ .angle = layout.model.measure.deg(45), .spacing = layout.model.measure.mm(2), .width = layout.model.measure.mm(0.4) } } } })) |id| app.act(.setFaceFill, .{ pi + 2, id }) catch {} else |_| {}
     if (platform.env("GRAVEN_FACE_OPEN") != null) if (top) |g| {
         _ = edit(index, .{ .remove = g });
     };
@@ -1954,7 +1957,7 @@ pub fn loadDrawingPanelSample() void {
     const a = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .segment = .{ .a = .{ .x = -6, .y = -6 }, .b = .{ .x = 6, .y = 6 } } } }) catch return;
     const b = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .segment = .{ .a = .{ .x = -6, .y = 6 }, .b = .{ .x = 6, .y = -6 } } } }) catch return;
     for ([_]u32{ ring, a, b }) |g| _ = app.act(.setInk, .{ index, g, true }) catch {};
-    const pi = app.act(.placePanel, .{ "Plate", layout.model.Panel{ .space = doc.state.model.spaceRef(0), .w = layout.model.measure.mm(90), .h = layout.model.measure.mm(50) }, geom.Point{ .x = 0, .y = 0 } }) catch return;
+    const pi = app.act(.placePanel, .{ "Plate", layout.model.Face{ .space = doc.state.model.spaceRef(0), .w = layout.model.measure.mm(90), .h = layout.model.measure.mm(50) }, geom.Point{ .x = 0, .y = 0 } }) catch return;
     const style = app.labelStyle() catch return;
     const pitch = 6.0;
     const r = app.act(.addTracks, .{ .{ .panel = pi }, .{ .name = "Text", .origin = .{ .x = 4, .y = 44 }, .style = style, .count = 6, .length = 82.0 / pitch, .pitch = pitch } }) catch return;
@@ -1992,7 +1995,7 @@ pub fn loadTransformsSample() void {
     var chosen: usize = 0;
     for (xfs, 0..) |xf, k| {
         const ai = app.act(.placeFigureOnPanel, .{ pi, fi, geom.Point{ .x = 8 + 30 * @as(f64, @floatFromInt(k)), .y = 20 }, @as(f64, 22) }) catch return;
-        m.panels.items[pi].art.items[ai].holds = .{ .x = .mid, .y = .mid };
+        m.panels.items[pi].content.art.items[ai].holds = .{ .x = .mid, .y = .mid };
         _ = app.act(.setArtTransform, .{ pi, ai, xf }) catch {};
         if (k == 1) chosen = ai;
     }
@@ -2061,7 +2064,7 @@ pub fn loadSequenceSample() void {
     doc.hist.snapshot(m) catch {};
     // The middle of the grid's second row chosen: its number shows.
     doc.state.context = .{ .panel = pi };
-    for (m.panels.items[pi].grids.items[g].instances.items) |inst| if (inst.row == 1 and inst.col == 1) {
+    for (m.panels.items[pi].content.grids.items[g].instances.items) |inst| if (inst.row == 1 and inst.col == 1) {
         doc.state.context = .{ .tile = layout.model.refId(inst.tile) };
     };
     // GRAVEN_SEQUENCE_PROTOTYPE: the prototype chosen instead (its tracks' sources).

@@ -48,7 +48,7 @@ fn faceSketch() ?usize {
         if (sk.support.panel.obj() == null) continue;
         if (want != .none and layout.model.refId(sk.support.panel) != want) continue;
         const pi = m.panelIndex(refId(sk.support.panel)) orelse continue;
-        const used = for (m.panels.items[pi].fab.layers) |l| {
+        const used = for (m.panels.items[pi].part.fab.layers) |l| {
             if (switch (l.source) {
                 .sketch => |r| refId(r) == sk.id,
                 .holes => |h| refId(h.sketch) == sk.id,
@@ -61,13 +61,13 @@ fn faceSketch() ?usize {
 }
 
 fn topFace(pi: usize) layout.model.FabFace {
-    return layout.fab.topFace(doc.state.model.panels.items[pi].fab);
+    return layout.fab.topFace(doc.state.model.panels.items[pi].part.fab);
 }
 
 /// The layers given to `pi` as they are, `add` appended.
 fn addFabLayer(pi: usize, add: layout.model.FabLayer, key: []const u8) bool {
     const ar = dvui.currentWindow().arena();
-    const fab = doc.state.model.panels.items[pi].fab;
+    const fab = doc.state.model.panels.items[pi].part.fab;
     var n = fab;
     const layers = ar.alloc(layout.model.FabLayer, fab.layers.len + 1) catch return false;
     @memcpy(layers[0..fab.layers.len], fab.layers);
@@ -139,23 +139,23 @@ pub fn partPad() void {
         return;
     };
     const pn = m.panels.items[pi].*;
-    if (!pn.promoted) {
+    if (!pn.part.on) {
         app.tell("Pad: only a panel has depth: promote the shape first (P). ");
         return;
     }
-    if (pn.fab.layers.len > 0) {
+    if (pn.part.fab.layers.len > 0) {
         if (faceSketch()) |si| return padSketch(si, false);
         app.tell("The panel has depth already: N draws a sketch on its top face, D pockets it. ");
         return;
     }
     const ar = dvui.currentWindow().arena();
-    var n = pn.fab;
-    n.layers = ar.dupe(layout.model.FabLayer, &layout.fab.padLayers(pn.fab)) catch return;
+    var n = pn.part.fab;
+    n.layers = ar.dupe(layout.model.FabLayer, &layout.fab.padLayers(pn.part.fab)) catch return;
     app.act(.setPanelFab, .{ pi, n }) catch {
         app.tell("The panel was not padded. ");
         return;
     };
-    app.sayFmt(.info, "Padded {d} mm (its Pad layer's depth, in Properties). N: a sketch on its top face. ", .{pn.fab.thicknessMm()});
+    app.sayFmt(.info, "Padded {d} mm (its Pad layer's depth, in Properties). N: a sketch on its top face. ", .{pn.part.fab.thicknessMm()});
     showDepth();
 }
 
@@ -170,15 +170,15 @@ pub fn partRoundEdges(chamfer: bool) void {
         return;
     };
     const pn = m.panels.items[pi].*;
-    if (!pn.promoted) {
+    if (!pn.part.on) {
         app.tell("Only a panel has depth: promote the shape first (P), then pad it (E). ");
         return;
     }
     const ar = dvui.currentWindow().arena();
-    var n = pn.fab;
+    var n = pn.part.fab;
     var list: std.ArrayList(layout.model.FabEdges) = .empty;
     const face: layout.model.FabFace = .{};
-    for (pn.fab.edges) |e| if (!std.meta.eql(e.face, face)) list.append(ar, e) catch return;
+    for (pn.part.fab.edges) |e| if (!std.meta.eql(e.face, face)) list.append(ar, e) catch return;
     var nb: [32]u8 = undefined;
     const name = ar.dupe(u8, m.freshName(&nb, .{ .fab = pi }, if (chamfer) "Chamfer" else "Fillet")) catch return;
     list.append(ar, .{ .name = name, .face = face, .kind = if (chamfer) .chamfer else .fillet, .size = 1 }) catch return;
@@ -336,7 +336,7 @@ fn faceSketchMade(pi: usize, face: layout.model.FabFace) ?usize {
         };
     }
     const idx = app.act(.newSketch, .{}) catch return null;
-    _ = app.act(.setSketchSupport, .{ idx, layout.model.SketchSupport{ .panel = layout.space_list.refTo(layout.model.Panel, m.panels.items[pi]), .face = face } }) catch {};
+    _ = app.act(.setSketchSupport, .{ idx, layout.model.SketchSupport{ .panel = layout.space_list.refTo(layout.model.Face, m.panels.items[pi]), .face = face } }) catch {};
     if (curves.items.len > 0) _ = app.act(.editSketch, .{ idx, layout.model.SketchEdit{ .external = .{ .curves = curves.items, .construction = true } } }) catch {};
     return idx;
 }
@@ -349,10 +349,10 @@ pub fn partDemo() void {
     const m = &doc.state.model;
     const sid = if (doc.shown_space < m.spaces.items.len) m.spaces.items[doc.shown_space].id else ObjectId.none;
     const pi = for (m.panels.items, 0..) |pn, k| {
-        if (layout.model.refId(pn.space) == sid and pn.promoted) break k;
+        if (layout.model.refId(pn.space) == sid and pn.part.on) break k;
     } else return;
     doc.state.context = .{ .panel = pi };
-    if (m.panels.items[pi].fab.layers.len == 0) partPad();
+    if (m.panels.items[pi].part.fab.layers.len == 0) partPad();
     const b = app.panelBox(pi);
     const w = b.width();
     const h = b.height();
@@ -367,7 +367,7 @@ pub fn partDemo() void {
         const pts = [_]geom.Point{ .{ .x = x0, .y = y0 }, .{ .x = x1, .y = y0 }, .{ .x = x1, .y = y1 }, .{ .x = x0, .y = y1 } };
         for (0..4) |i| _ = app.act(.editSketch, .{ k, Sk{ .segment = .{ .a = pts[i], .b = pts[(i + 1) % 4] } } }) catch {};
         padOrPocket(k, true, false);
-        recess = @intCast(m.panels.items[pi].fab.layers.len - 1);
+        recess = @intCast(m.panels.items[pi].part.fab.layers.len - 1);
     }
     // Holes through all: one near each end.
     if (faceSketchMade(pi, topFace(pi))) |k| {

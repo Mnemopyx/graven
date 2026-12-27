@@ -263,7 +263,7 @@ pub fn panelGrids(pi: usize) !void {
     defer app.popGroup(saved_group);
     const panel = doc.state.model.panels.items[pi].*;
     app.heading("Grids", .{}, 300);
-    for (panel.grids.items, 0..) |g, gi| {
+    for (panel.content.grids.items, 0..) |g, gi| {
         app.keyButtonText(@src(), doc.state.model.nameOf(g), @intCast(gi), .{ .expand = .horizontal, .id_extra = 301 + gi, .tag = app.listTag("panel.grids", doc.state.model.nameOf(g)) });
     }
     app.keyButton(@src(), "add-grid", 0, .{ .expand = .horizontal, .id_extra = 299 });
@@ -740,11 +740,11 @@ pub const handlers = [_]app.ButtonHandler{
             const panel = doc.state.model.panels.items[pi].*;
             // Points 13 mm apart filling the ink area, from its top-left.
             const step: f64 = 13.0;
-            const inner_w = panel.wMm() - panel.margins.mm().left - panel.margins.mm().right;
-            const inner_h = panel.hMm() - panel.margins.mm().top - panel.margins.mm().bottom;
+            const inner_w = panel.wMm() - panel.content.margins.mm().left - panel.content.margins.mm().right;
+            const inner_h = panel.hMm() - panel.content.margins.mm().top - panel.content.margins.mm().bottom;
             const cols: u32 = @intFromFloat(@max(1, @floor(inner_w / step)));
             const rows: u32 = @intFromFloat(@max(1, @floor(inner_h / step)));
-            const origin: geom.Point = .{ .x = panel.margins.mm().left + step / 2, .y = panel.hMm() - panel.margins.mm().top - step / 2 };
+            const origin: geom.Point = .{ .x = panel.content.margins.mm().left + step / 2, .y = panel.hMm() - panel.content.margins.mm().top - step / 2 };
             const gi = app.act(.addGrid, .{ Parent{ .panel = pi }, origin, layout.model.GridShape{ .cols = cols, .rows = rows, .pitch_x = layout.model.measure.mm(step), .pitch_y = layout.model.measure.mm(step) } }) catch {
                 app.tell("The grid could not be added. ");
                 return;

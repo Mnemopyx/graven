@@ -106,7 +106,7 @@ Writes action arguments by reflection: integers and enums little-endian, a union
 |---|---|---|---|---|
 | Space (canvas, frame, sketch's own, galley, page) | ID (core Id) | Spaces store | `Space` fields | Containment and layers: yes |
 | Layer | ID (core Id) | Spaces store (order) | look: core facet; name: core text (`LogicStore.names`) | Yes |
-| Panel | ID (core Id) | Spaces store (its layer); `Model.panels` list | `Panel` fields | Membership: yes |
+| Face (a panel, a shape) | ID (core Id) | Spaces store (its layer); `Model.panels` list | `Face` fields | Membership: yes |
 | Space-held objects (the `LogicKind` lists) | ID (core Id) | Spaces store (its layer); the space's list | Their own fields | Membership: yes |
 | Sheet | ObjectId | the document | sheet style | Cells, merges, ranges: Table |
 | Styles, colours, templates, sketches, figures, tile prototypes, cases | ID (core Id) | Graven lists | name: core text; the rest Graven fields | Names |
@@ -115,7 +115,7 @@ Writes action arguments by reflection: integers and enums little-endian, a union
 
 An object has one ID, `id` (ObjectId is the core `Id` itself, 2026-12-17; Mnemopyx chose "One swap to core IDs"): 128 random bits, made by the action that makes the object and recorded with it, what core stores (spaces, names, places, looks, fallbacks) and every reference know it by. A manifest entry's `id` is 32 hex digits. A formula's saved reference names its sheet by ID (`RefTarget.sheet_id`); in memory the 64-bit references (`values.Ref`) carry a small per-process key for it (`refs.keyOf`, never saved). Model version 7: files of earlier versions are not read (the conversions were removed, 2026-12-17; a document holds every sheet it reads, no workbooks lent from other files).
 
-## The geometry model: elements, composites, containers (agreed 2026-12-20, not built)
+## The geometry model: elements, composites, containers (agreed 2026-12-20, being built)
 
 Mnemopyx, 2026-12-20. Agreed:
 
@@ -138,6 +138,16 @@ Proposed, under consideration: live derived composites frozen in a Graven withou
 ### Panels name their face, built (2026-12-27)
 
 `Sketch.named_faces` (zparades) holds the outlines something lies on: each a `Face`, the pieces of curves bounding it, in order. `Panel.face` is an index there (null: the sketch's one outermost outline, as in files before model version 11). The outline (`Panel.edge`, `w`, `h`) stays saved with the panel: it is the last good one when the face has opened (`Model.panelOutlineLost`, worked out, never saved). What is inside the outline of a face is cut from it by nesting as before; ink inside another outermost outline is that one's.
+
+### Jobs on a face, built (2026-12-27, model version 12)
+
+`Panel` is the class `Face`: an outline on a space (its own, a shape's, or one of a sketch's faces) and the jobs it is given, each on or off by itself:
+
+- **Fill:** `Face.fill`, a fill style, or none (`setFaceFill`; a cutout style is refused). It is drawn as line art under everything on the face (`PanelArt.isFill`), made again with the outline and the style, never saved.
+- **Containment:** `Face.content` (`Face.Content`): its content layouts, tables, line art, tiles, grids and margins, and `holds`, whether it takes content (`setFaceHolds`). Off, its layouts and tables go on its space where they are; refused while it holds line art, tiles or grids, which only a face can.
+- **Part:** `Face.part` (`Face.Part`): `on` (Promote to panel; `promoted` before), how it is made (`fab`) and its folds.
+
+What the interface calls a panel is a face that is a part; a shape is one that is not. Older files are read by the classes' and fields' former names (gom4z `_class.was`, a union field's `.was`, `.beside` for fields now gathered in `content` and `part`).
 
 ### Stage A built (2026-12-21)
 

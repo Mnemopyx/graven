@@ -59,7 +59,7 @@ pub const actions = [_][:0]const u8{
     "removeSketchView",          "renameSketch",          "editSketch",           "editSketchDraft",       "editSketchRun",          "acceptSketch",
     "discardSketchDraft",        "setInkDraft",           "setFillDraft",         "inkPiecesDraft",        "fillPiecesDraft",        "fillXorDraft",
     "setCellFill",               "addDrawing",            "setSketchDrawing",     "setPanelDrawing",       "makeSketchPanel",        "insertSketchPanel",
-    "makePanelTile",             "placePanelTile",        "movePanelTile",        "makeTileFromGroup",     "explodePanelTile",       "setPanelIslands",       "reattachPanel",
+    "makePanelTile",             "placePanelTile",        "movePanelTile",        "makeTileFromGroup",     "explodePanelTile",       "setPanelIslands",       "reattachPanel",         "setFaceFill", "setFaceHolds",
     "applySketch",               "addPictureSlot",        "setPrototypeColours",  "addColourArea",         "addPrototypeTable",      "setPrototypeTable",
     "addBackFace",               "removePrototypeTable",  "addCanvasTable",       "setCanvasTable",        "removeCanvasTable",      "setPrototypeSketchOffset",
     "setPrototypeSketchCentred", "removePrototypeSketch", "setTileParam",         "addGrid",               "addArray",               "addShape",
@@ -870,22 +870,22 @@ test "undo restores, redo reapplies, and a new step drops the redo" {
     try h.reset(&m);
     const li = try h.do(&m, .addArt, .{ c, .{ .name = "A", .at = .{ .x = 1, .y = 2 }, .shapes = &.{} } });
     try h.do(&m, .moveArt, .{ c, li, .{ .x = 3, .y = 3 } });
-    try testing.expectEqual(3, m.panels.items[c].art.items[0].at.x);
+    try testing.expectEqual(3, m.panels.items[c].content.art.items[0].at.x);
     // Undo the move, then the art.
     try testing.expect(try h.undo(&m));
-    try testing.expectEqual(1, m.panels.items[c].art.items[0].at.x);
+    try testing.expectEqual(1, m.panels.items[c].content.art.items[0].at.x);
     try testing.expect(try h.undo(&m));
-    try testing.expectEqual(0, m.panels.items[c].art.items.len);
+    try testing.expectEqual(0, m.panels.items[c].content.art.items.len);
     try testing.expect(!try h.undo(&m));
     // Redo both, IDs and all.
     try testing.expect(try h.redoStep(&m));
     try testing.expect(try h.redoStep(&m));
-    try testing.expectEqual(3, m.panels.items[c].art.items[0].at.x);
+    try testing.expectEqual(3, m.panels.items[c].content.art.items[0].at.x);
     // Undo once, then a new edit: the redo is gone.
     _ = try h.undo(&m);
     try h.do(&m, .moveArt, .{ c, 0, .{ .x = 5, .y = 5 } });
     try testing.expect(!h.canRedo());
-    try testing.expectEqual(5, m.panels.items[c].art.items[0].at.x);
+    try testing.expectEqual(5, m.panels.items[c].content.art.items[0].at.x);
 }
 
 test "a sketch is drawn and constrained through the history, and saves and reopens" {
@@ -1027,15 +1027,15 @@ test "ops with one merge key make one step; joined ops undo with their step; sna
     _ = try h.do(&m, .addArt, .{ c, .{ .name = "N", .at = .{ .x = 0, .y = 0 }, .shapes = &.{} } });
     // Five nudges of one piece of art: one step.
     for (1..6) |i| try h.doMerged(&m, 42, .moveArt, .{ c, 0, .{ .x = @floatFromInt(i), .y = 0 } });
-    try testing.expectEqual(5, m.panels.items[c].art.items[0].at.x);
+    try testing.expectEqual(5, m.panels.items[c].content.art.items[0].at.x);
     _ = try h.undo(&m);
-    try testing.expectEqual(0, m.panels.items[c].art.items[0].at.x);
+    try testing.expectEqual(0, m.panels.items[c].content.art.items[0].at.x);
     // A joined op goes with the step before.
     try h.do(&m, .moveArt, .{ c, 0, .{ .x = 9, .y = 0 } });
     try h.join(&m, .setArtWrap, .{ c, 0, .none, 0 });
     _ = try h.undo(&m);
-    try testing.expectEqual(0, m.panels.items[c].art.items[0].at.x);
-    try testing.expectEqual(model.Wrap.ink, m.panels.items[c].art.items[0].wrap);
+    try testing.expectEqual(0, m.panels.items[c].content.art.items[0].at.x);
+    try testing.expectEqual(model.Wrap.ink, m.panels.items[c].content.art.items[0].wrap);
     // A change made directly, logged as a snapshot: undone and redone.
     _ = try m.addFrame("Direct", null);
     try h.snapshot(&m);
@@ -1058,8 +1058,8 @@ test "a keypad grid: holes, legends and keys bound to its points, keys on a part
     var h: History = .init(gpa);
     defer h.deinit();
     try h.reset(&m);
-    const plate = try h.do(&m, .placePanel, .{ "Plate", model.Panel{ .space = m.spaceRef(0), .w = model.measure.mm(140), .h = model.measure.mm(60) }, .{ .x = 0, .y = 0 } });
-    const keys = try h.do(&m, .placePanel, .{ "Keys", model.Panel{ .space = m.spaceRef(0), .w = model.measure.mm(140), .h = model.measure.mm(60) }, .{ .x = 0, .y = 100 } });
+    const plate = try h.do(&m, .placePanel, .{ "Plate", model.Face{ .space = m.spaceRef(0), .w = model.measure.mm(140), .h = model.measure.mm(60) }, .{ .x = 0, .y = 0 } });
+    const keys = try h.do(&m, .placePanel, .{ "Keys", model.Face{ .space = m.spaceRef(0), .w = model.measure.mm(140), .h = model.measure.mm(60) }, .{ .x = 0, .y = 100 } });
     const key_proto = try h.do(&m, .addPrototype, .{ "Key", model.PrototypeSpec{ .tracks = &.{.{ .name = "top", .alignment = .centre }} } });
     const legend_proto = try h.do(&m, .addPrototype, .{ "Legend", model.PrototypeSpec{ .tracks = &.{.{ .name = "f", .alignment = .centre }} } });
     // 10 columns by 4 rows, 13 mm apart across and 12 down.
@@ -1073,23 +1073,23 @@ test "a keypad grid: holes, legends and keys bound to its points, keys on a part
     const empty = try h.do(&m, .addStamp, .{ .{ .panel = plate }, g, model.Stamp{ .name = "Empty", .prototype = m.protoRef(spare), .w = measure.mm(5), .h = measure.mm(5) } });
     try testing.expectError(error.PrototypeInUse, m.removePrototype(spare));
     try h.do(&m, .removePrototype, .{early});
-    try testing.expectEqual(spare, model.refId(m.panels.items[plate].grids.items[g].stamps.items[empty].prototype));
+    try testing.expectEqual(spare, model.refId(m.panels.items[plate].content.grids.items[g].stamps.items[empty].prototype));
     try testing.expectEqualStrings("Spare", m.nameOf(m.proto(spare)));
     try h.do(&m, .removeStamp, .{ .{ .panel = plate }, g, empty });
     try testing.expectEqual(@as(usize, 40), try h.do(&m, .fillGrid, .{ .{ .panel = plate }, g, holes }));
     try testing.expectEqual(@as(usize, 40), try h.do(&m, .fillGrid, .{ .{ .panel = plate }, g, legends }));
     // The keys: a part whose grid follows the plate's.
-    const plate_grid = m.panels.items[plate].grids.items[g].id;
+    const plate_grid = m.panels.items[plate].content.grids.items[g].id;
     const kg = try h.do(&m, .addLinkedGrid, .{ .{ .panel = keys }, .{ .x = 10, .y = 50 }, plate_grid });
     const caps = try h.do(&m, .addStamp, .{ .{ .panel = keys }, kg, model.Stamp{ .name = "Keys", .prototype = m.protoRef(key_proto), .w = measure.mm(9), .h = measure.mm(7) } });
     _ = try h.do(&m, .fillGrid, .{ .{ .panel = keys }, kg, caps });
     // ENTER: column 5, rows 2 and 3, on both grids.
-    const enter_hole = m.instanceAt(.{ .panel = plate }, g, m.panels.items[plate].grids.items[g].stamps.items[holes].id, 5, 2).?;
+    const enter_hole = m.instanceAt(.{ .panel = plate }, g, m.panels.items[plate].content.grids.items[g].stamps.items[holes].id, 5, 2).?;
     try h.do(&m, .setInstanceSpan, .{ .{ .panel = plate }, g, enter_hole, 1, 2 });
-    const enter_key = m.instanceAt(.{ .panel = keys }, kg, m.panels.items[keys].grids.items[kg].stamps.items[caps].id, 5, 2).?;
+    const enter_key = m.instanceAt(.{ .panel = keys }, kg, m.panels.items[keys].content.grids.items[kg].stamps.items[caps].id, 5, 2).?;
     try h.do(&m, .setInstanceSpan, .{ .{ .panel = keys }, kg, enter_key, 1, 2 });
-    try testing.expectEqual(@as(usize, 79), m.panels.items[plate].grids.items[g].instances.items.len);
-    const eb = m.instanceBox(.{ .panel = plate }, g, m.instanceAt(.{ .panel = plate }, g, m.panels.items[plate].grids.items[g].stamps.items[holes].id, 5, 3).?).?;
+    try testing.expectEqual(@as(usize, 79), m.panels.items[plate].content.grids.items[g].instances.items.len);
+    const eb = m.instanceBox(.{ .panel = plate }, g, m.instanceAt(.{ .panel = plate }, g, m.panels.items[plate].content.grids.items[g].stamps.items[holes].id, 5, 3).?).?;
     try testing.expectApproxEqAbs(@as(f64, 8 + 12), eb.height(), 1e-9);
     // Its centre is between rows 2 and 3.
     try testing.expectApproxEqAbs(@as(f64, 50 - 2.5 * 12), (eb.y0 + eb.y1) / 2, 1e-9);
@@ -1097,47 +1097,47 @@ test "a keypad grid: holes, legends and keys bound to its points, keys on a part
 
     // Dragged over points: one instance spanning them, keeping the labels
     // of the first that lay there.
-    const k00 = m.panels.items[keys].grids.items[kg].instances.items[0].tile;
+    const k00 = m.panels.items[keys].content.grids.items[kg].instances.items[0].tile;
     try m.setTrackText(model.refId(k00), "top", "ON");
-    const before = m.panels.items[keys].grids.items[kg].instances.items.len;
+    const before = m.panels.items[keys].content.grids.items[kg].instances.items.len;
     const wide = try h.do(&m, .placeInstance, .{ .{ .panel = keys }, kg, caps, 0, 0, 2, 1 });
     try testing.expectEqual(model.refId(k00), wide);
-    try testing.expectEqual(before - 1, m.panels.items[keys].grids.items[kg].instances.items.len);
+    try testing.expectEqual(before - 1, m.panels.items[keys].content.grids.items[kg].instances.items.len);
     try testing.expect(try h.undo(&m));
-    try testing.expectEqual(before, m.panels.items[keys].grids.items[kg].instances.items.len);
+    try testing.expectEqual(before, m.panels.items[keys].content.grids.items[kg].instances.items.len);
 
     // Stretching the plate's grid moves the holes, the legends and the
     // keys on the other part together.
     try h.do(&m, .setGridShape, .{ .{ .panel = plate }, g, model.GridShape{ .cols = 10, .rows = 4, .pitch_x = model.measure.mm(13), .pitch_y = model.measure.mm(12), .stretch_x = 1.1 }, .leave });
-    const hole9 = m.instanceAt(.{ .panel = plate }, g, m.panels.items[plate].grids.items[g].stamps.items[holes].id, 9, 0).?;
-    const key9 = m.instanceAt(.{ .panel = keys }, kg, m.panels.items[keys].grids.items[kg].stamps.items[caps].id, 9, 0).?;
+    const hole9 = m.instanceAt(.{ .panel = plate }, g, m.panels.items[plate].content.grids.items[g].stamps.items[holes].id, 9, 0).?;
+    const key9 = m.instanceAt(.{ .panel = keys }, kg, m.panels.items[keys].content.grids.items[kg].stamps.items[caps].id, 9, 0).?;
     const hb = m.instanceBox(.{ .panel = plate }, g, hole9).?;
     const kb = m.instanceBox(.{ .panel = keys }, kg, key9).?;
     try testing.expectApproxEqAbs(@as(f64, 10 + 9 * 13 * 1.1), (hb.x0 + hb.x1) / 2, 1e-9);
     try testing.expectApproxEqAbs((hb.x0 + hb.x1) / 2, (kb.x0 + kb.x1) / 2, 1e-9);
     // A legend sits above its hole, in line with it.
-    const leg9 = m.instanceBox(.{ .panel = plate }, g, m.instanceAt(.{ .panel = plate }, g, m.panels.items[plate].grids.items[g].stamps.items[legends].id, 9, 0).?).?;
+    const leg9 = m.instanceBox(.{ .panel = plate }, g, m.instanceAt(.{ .panel = plate }, g, m.panels.items[plate].content.grids.items[g].stamps.items[legends].id, 9, 0).?).?;
     try testing.expectApproxEqAbs((hb.x0 + hb.x1) / 2, (leg9.x0 + leg9.x1) / 2, 1e-9);
     try testing.expect(leg9.y0 > hb.y1);
 
     // One column fewer: left in place, the last column's holes keep their
     // places, unbound; the keys' grid follows and its keys are left too.
     try h.do(&m, .setGridShape, .{ .{ .panel = plate }, g, model.GridShape{ .cols = 9, .rows = 4, .pitch_x = model.measure.mm(13), .pitch_y = model.measure.mm(12), .stretch_x = 1.1 }, .leave });
-    const left = m.panels.items[plate].grids.items[g].instances.items[hole9];
+    const left = m.panels.items[plate].content.grids.items[g].instances.items[hole9];
     try testing.expect(left.loose != null);
     try testing.expectApproxEqAbs((hb.x0 + hb.x1) / 2, left.loose.?.x, 1e-9);
-    try testing.expect(m.panels.items[keys].grids.items[kg].instances.items[key9].loose != null);
+    try testing.expect(m.panels.items[keys].content.grids.items[kg].instances.items[key9].loose != null);
     try testing.expectEqual(@as(u32, 9), m.gridShape(.{ .panel = keys }, kg).cols);
     // Undone, and done again removing them instead.
     try testing.expect(try h.undo(&m));
     try testing.expectEqual(@as(u32, 10), m.gridShape(.{ .panel = keys }, kg).cols);
     try h.do(&m, .setGridShape, .{ .{ .panel = plate }, g, model.GridShape{ .cols = 9, .rows = 4, .pitch_x = model.measure.mm(13), .pitch_y = model.measure.mm(12), .stretch_x = 1.1 }, .remove });
-    try testing.expectEqual(@as(usize, 79 - 8), m.panels.items[plate].grids.items[g].instances.items.len);
-    try testing.expectEqual(@as(usize, 39 - 4), m.panels.items[keys].grids.items[kg].instances.items.len);
+    try testing.expectEqual(@as(usize, 79 - 8), m.panels.items[plate].content.grids.items[g].instances.items.len);
+    try testing.expectEqual(@as(usize, 39 - 4), m.panels.items[keys].content.grids.items[kg].instances.items.len);
 
     // Placed: the holes are cut through the plate's outline; legends have
     // no shapes; key labels sit on the keys.
-    const key0 = m.panels.items[keys].grids.items[kg].instances.items[0].tile;
+    const key0 = m.panels.items[keys].content.grids.items[kg].instances.items[0].tile;
     try m.setTrackText(model.refId(key0), "top", "x");
     const place = @import("place.zig");
     var labels: place.Labels = .init(gpa, &.{});
@@ -1157,10 +1157,10 @@ test "a keypad grid: holes, legends and keys bound to its points, keys on a part
     defer gpa.free(bytes);
     var back = try native.decode(gpa, bytes);
     defer back.deinit();
-    try testing.expectEqual(plate_grid, model.refId(back.panels.items[keys].grids.items[kg].link));
-    const back_enter = back.instanceAt(.{ .panel = plate }, g, back.panels.items[plate].grids.items[g].stamps.items[holes].id, 5, 3).?;
-    try testing.expectEqual(@as(u32, 2), back.panels.items[plate].grids.items[g].instances.items[back_enter].rows);
-    try testing.expectEqual(model.GridRole.legend, back.panels.items[plate].grids.items[g].stamps.items[legends].role);
+    try testing.expectEqual(plate_grid, model.refId(back.panels.items[keys].content.grids.items[kg].link));
+    const back_enter = back.instanceAt(.{ .panel = plate }, g, back.panels.items[plate].content.grids.items[g].stamps.items[holes].id, 5, 3).?;
+    try testing.expectEqual(@as(u32, 2), back.panels.items[plate].content.grids.items[g].instances.items[back_enter].rows);
+    try testing.expectEqual(model.GridRole.legend, back.panels.items[plate].content.grids.items[g].stamps.items[legends].role);
 }
 
 test "an op naming a sketch by reference: undo and redo rebuild the model, the reference follows" {
@@ -1173,7 +1173,7 @@ test "an op naming a sketch by reference: undo and redo rebuild the model, the r
     try h.reset(&m);
     const si = try h.do(&m, .addSketch, .{ 0, "Sketch 1", .{ .x = 10, .y = 20 } });
     const id = m.sketches.items[si].id;
-    var p: model.Panel = .{ .w = model.measure.mm(30), .h = model.measure.mm(20) };
+    var p: model.Face = .{ .w = model.measure.mm(30), .h = model.measure.mm(20) };
     p.sketch = space_list.refTo(model.SketchItem, m.sketches.items[si]);
     const pi = try h.do(&m, .placePanel, .{ "Holes", p, .{ .x = 0, .y = 0 } });
     try testing.expect(h.log.items[h.log.items.len - 1].args.len > 0);
@@ -1457,11 +1457,11 @@ test "what constraints, groups, projections and formulas hold: the objects thems
     const Check = struct {
         fn all(x: *Model, panels: [3]model.ObjectId, tr: model.ObjectId, groups: [2]model.ObjectId, gn: model.ObjectId, pr: model.ObjectId) !void {
             const c = x.constraints.items[0];
-            try testing.expectEqual(x.panels.items[1], space_list.deref(model.Panel, c.a.object.panel).?);
+            try testing.expectEqual(x.panels.items[1], space_list.deref(model.Face, c.a.object.face).?);
             try testing.expectEqual(x.regionsIn(.{ .space = 0 })[0], space_list.deref(model.TileRegion, c.b.object.track).?);
             for (x.constraints.items[1].peers.items, panels, 0..) |g, id, i| {
                 try testing.expectEqual(id, g.id());
-                try testing.expectEqual(x.panels.items[i], space_list.deref(model.Panel, g.panel).?);
+                try testing.expectEqual(x.panels.items[i], space_list.deref(model.Face, g.face).?);
             }
             const o = x.group(groups[1]).?;
             try testing.expectEqual(x.group(groups[0]).?, space_list.deref(model.Group, o.members.items[0].group).?);

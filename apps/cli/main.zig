@@ -1272,7 +1272,7 @@ fn exportDocument(init: std.process.Init, doc_path: []const u8, out_path: []cons
             issues += 1;
         };
         const data = if (as_3mf) blk: {
-            if (m.panels.items[pi].fab.layers.len == 0) std.debug.print("{s}: no fabrication layers: an empty 3MF\n", .{name});
+            if (m.panels.items[pi].part.fab.layers.len == 0) std.debug.print("{s}: no fabrication layers: an empty 3MF\n", .{name});
             if (opts.threemf.grouping == .colours) {
                 const f = try layout.produce.panel3mf(arena, m, pi, &placed, faces, opts.threemf.bed, null);
                 if (f.square) std.debug.print("{s}: its edges are left square here; graven-fab writes them rounded\n", .{name});

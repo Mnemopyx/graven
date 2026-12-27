@@ -64,9 +64,11 @@ pub const Options = struct {
         step: f64 = 1,
     };
 
-    /// Where new objects are put: the panel chosen, or the space.
+    /// Where new objects are put: the panel chosen, if it holds content,
+    /// or the space.
     pub fn parent(o: *const Options, m: *const canvas.Model) Parent {
-        return if (o.on != .none) if (m.panelIndex(o.on)) |pi| .{ .panel = pi } else .{ .space = o.space } else .{ .space = o.space };
+        if (o.on != .none) if (m.panelIndex(o.on)) |pi| if (m.panels.items[pi].content.holds) return .{ .panel = pi };
+        return .{ .space = o.space };
     }
 };
 

@@ -594,7 +594,7 @@ fn classOf(r: *const Registry, o: Obj) ?Class {
                     .id_at = if (comptime @hasField(T, "id")) at + @offsetOf(T, "id") else null,
                     .kind = switch (T) {
                         model.Space => .space,
-                        model.Panel => .panel,
+                        model.Face => .panel,
                         model.Tile => .tile,
                         model.Flow => .flow,
                         model.TileRegion => .track,

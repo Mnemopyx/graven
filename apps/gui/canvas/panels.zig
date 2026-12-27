@@ -154,7 +154,7 @@ pub fn drawPanelMargins(area: dvui.Rect.Physical, pi: usize) void {
     const px = dvui.windowNaturalScale();
     const p = doc.state.model.panels.items[pi].*;
     const b = app.panelBox(pi);
-    const ink = p.margins.inset(b);
+    const ink = p.content.margins.inset(b);
     const band: dvui.ColorOrGradient = .{ .color = canvas_colours.now.margin.opacity(0.07) };
     for ([_]geom.Box{
         .{ .x0 = b.x0, .y0 = b.y0, .x1 = ink.x0, .y1 = b.y1 },
@@ -174,12 +174,12 @@ pub fn panelFoldProps(pi: usize) void {
     const F = layout.model.Fold;
     const presets = [_]F.Preset{ .none, .bifold_upright, .bifold_level, .quad };
     const names = [_][]const u8{ "None", "Bifold, upright", "Bifold, level", "Quad-fold", "Custom" };
-    const gap: f64 = if (p.folds.len > 0) p.folds[0].gap else 4;
+    const gap: f64 = if (p.part.folds.len > 0) p.part.folds[0].gap else 4;
     const ar = dvui.currentWindow().arena();
     var current: usize = 4;
     for (presets, 0..) |pr, j| {
         const want = F.preset(ar, pr, p.wMm(), p.hMm(), gap) catch continue;
-        if (want.len == p.folds.len and for (want, p.folds) |x, y| {
+        if (want.len == p.part.folds.len and for (want, p.part.folds) |x, y| {
             if (x.upright != y.upright or @abs(x.at - y.at) > 1e-6 or @abs(x.gap - y.gap) > 1e-6) break false;
         } else true) current = j;
     }
@@ -188,8 +188,8 @@ pub fn panelFoldProps(pi: usize) void {
         const f = F.preset(ar, presets[c], p.wMm(), p.hMm(), gap) catch return;
         app.act(.setPanelFolds, .{ pi, f }) catch app.tell("Those folds do not fit the panel. ");
     };
-    if (p.folds.len > 0) if (canvas_grids.numberProp(app.asElement("panel.hinge-gap"), gap, 0, 50, 34)) |v| {
-        const f = ar.dupe(F, p.folds) catch return;
+    if (p.part.folds.len > 0) if (canvas_grids.numberProp(app.asElement("panel.hinge-gap"), gap, 0, 50, 34)) |v| {
+        const f = ar.dupe(F, p.part.folds) catch return;
         for (f) |*x| x.gap = v;
         app.actM(app.mergeKey(.{ "hinge gap", pi }), .setPanelFolds, .{ pi, f }) catch app.tell("That gap does not fit. ");
     };
@@ -199,10 +199,10 @@ pub fn panelFoldProps(pi: usize) void {
 /// in the construction style; never printed.
 pub fn drawPanelFolds(area: dvui.Rect.Physical, pi: usize) void {
     const p = doc.state.model.panels.items[pi].*;
-    if (p.folds.len == 0) return;
+    if (p.part.folds.len == 0) return;
     const px = dvui.windowNaturalScale();
     const o = app.panelOrigin(pi);
-    for (p.folds) |f| {
+    for (p.part.folds) |f| {
         const b = f.band(p.wMm(), p.hMm());
         const shown: geom.Box = .{ .x0 = b.x0 + o.x, .y0 = b.y0 + o.y, .x1 = b.x1 + o.x, .y1 = b.y1 + o.y };
         if (f.gap > 0) doc.state.view.rect(area, shown).fill(.square, .{ .color = .{ .color = canvas_colours.now.fold.opacity(0.12) } });
@@ -343,7 +343,7 @@ pub fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pla
             else => false,
         };
         if (sel) {
-            const ma = doc.state.model.panels.items[pi.panelIndex().?].art.items[pa.index];
+            const ma = doc.state.model.panels.items[pi.panelIndex().?].content.art.items[pa.index];
             if (ma.xf.isIdentity()) canvas_tracks.marchingBox(area, sheet_view.onSheet(pi, pa.box), canvas_colours.now.selected, 1.5 * px) else canvas_tracks.marchingMapped(area, ma.localBox(), ma.matrix().then(geom.Affine.translate(o.x, o.y)), canvas_colours.now.selected, 1.5 * px);
         }
     }
@@ -479,14 +479,14 @@ fn drawHoles(area: dvui.Rect.Physical, parent: Parent, o: geom.Point) void {
     const pi = parent.panelIndex() orelse return;
     const m = &doc.state.model;
     const pn = m.panels.items[pi];
-    for (pn.fab.layers) |l| {
+    for (pn.part.fab.layers) |l| {
         if (l.source != .holes) continue;
         const h = l.source.holes;
         for (m.holePlaces(dvui.currentWindow().arena(), refId(h.sketch)) catch return) |p| drawHole(area, p, h, o);
     }
     const next = canvas_run.nextHole() orelse return;
     const p: geom.Point = .{ .x = next.at.x - o.x, .y = next.at.y - o.y };
-    if (!pn.promoted or p.x < 0 or p.y < 0 or p.x > pn.wMm() or p.y > pn.hMm()) return;
+    if (!pn.part.on or p.x < 0 or p.y < 0 or p.x > pn.wMm() or p.y > pn.hMm()) return;
     const was = dvui.alpha(0.5);
     defer dvui.alphaSet(was);
     drawHole(area, p, next.like orelse .{}, o);
@@ -602,7 +602,7 @@ pub fn panelFab(pi: usize) !void {
     defer app.popGroup(saved_group);
     const Fab = layout.model.Fab;
     const FabLayer = layout.model.FabLayer;
-    const fab: Fab = doc.state.model.panels.items[pi].fab;
+    const fab: Fab = doc.state.model.panels.items[pi].part.fab;
     const ar = dvui.currentWindow().arena();
     var next = fab;
     const layers = try ar.dupe(FabLayer, fab.layers);
@@ -680,7 +680,7 @@ pub fn panelFab(pi: usize) !void {
                 app.propName("Line art");
                 var names: std.ArrayList([]const u8) = .empty;
                 try names.append(ar, "all of it");
-                for (doc.state.model.panels.items[pi].art.items) |pa| {
+                for (doc.state.model.panels.items[pi].content.art.items) |pa| {
                     if (pa.cutout) continue;
                     for (names.items[1..]) |have| {
                         if (std.mem.eql(u8, have, pa.name)) break;

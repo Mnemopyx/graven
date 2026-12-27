@@ -49,7 +49,7 @@ fn choosePivot(m: *canvas.Maker, at: canvas.Point) canvas.Maker.Error!void {
         .nothing => unreachable,
         .art => |l| {
             const o = m.doc.posOf(m.doc.panels.items[l.panel]);
-            const pa = m.doc.panels.items[l.panel].art.items[l.index];
+            const pa = m.doc.panels.items[l.panel].content.art.items[l.index];
             const inv = pa.matrix().inverse() orelse return m.refuse(why);
             _ = try m.do(.setArtPivot, .{ l.panel, l.index, inv.apply(.{ .x = at.x - o.x, .y = at.y - o.y }) });
         },
@@ -72,8 +72,8 @@ pub fn of(m: *const canvas.Model, t: Target) ?Held {
         .art => |l| {
             if (l.panel >= m.panels.items.len) return null;
             const p = m.panels.items[l.panel];
-            if (l.index >= p.art.items.len) return null;
-            const pa = p.art.items[l.index];
+            if (l.index >= p.content.art.items.len) return null;
+            const pa = p.content.art.items[l.index];
             if (pa.localBox().isEmpty()) return null;
             const o = m.posOf(p);
             const q = pa.matrix().apply(pa.pivotLocal());

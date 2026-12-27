@@ -268,7 +268,7 @@ pub fn runWith(a: Allocator, m: *const model.Model, panel: usize, placed: *const
     var report: Report = .{ .profile = null, .findings = &.{}, .worst = .initFill(.pass) };
     const profile = scope.profile;
     report.profile = profile;
-    const pf = m.panels.items[panel].fab;
+    const pf = m.panels.items[panel].part.fab;
     {
         const l = profile.limitsAt(pf.thicknessMm());
         var t = scope.tolerance;

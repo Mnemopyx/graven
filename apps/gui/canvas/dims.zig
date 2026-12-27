@@ -574,8 +574,8 @@ fn originPicker(id: layout.model.ObjectId) void {
     const holds: layout.model.OriginPoint = blk: {
         for (m.panels.items) |p| {
             if (p.id == id) break :blk p.holds;
-            for (p.regions.items) |r| if (r.id == id) break :blk r.holds;
-            for (p.art.items) |x| if (x.id == id) break :blk x.holds;
+            for (p.content.regions.items) |r| if (r.id == id) break :blk r.holds;
+            for (p.content.art.items) |x| if (x.id == id) break :blk x.holds;
         }
         for (m.spaces.items) |s| for (s.regions.items) |r| if (r.id == id) break :blk r.holds;
         for (m.spaces.items) |s| for (s.images.items) |im| if (im.id == id) break :blk im.holds;

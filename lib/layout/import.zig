@@ -592,7 +592,7 @@ test "a table fills a sheet: rows by name, new columns and rows, one undo step" 
     var h: history.History = .init(gpa);
     defer h.deinit();
     try h.reset(&m);
-    const scope = m.panels.items[p].grids.items[g].id;
+    const scope = m.panels.items[p].content.grids.items[g].id;
     const sheet = try h.do(&m, .makeSheet, .{ "Legends", scope });
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
@@ -632,7 +632,7 @@ test "a table makes a new sheet over a keypad" {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const t = try parseTable(arena.allocator(), "name,top\nENTER,ENTER\n");
-    const rep = try sheetFromTable(gpa, &h, &m, 3, .{ .new = .{ .name = "From CSV", .scope = m.panels.items[p].grids.items[g].id } }, t);
+    const rep = try sheetFromTable(gpa, &h, &m, 3, .{ .new = .{ .name = "From CSV", .scope = m.panels.items[p].content.grids.items[g].id } }, t);
     try testing.expectEqual(1, rep.rows_added);
     const text = try m.tileTrackText(gpa, k, m.tileTrackNamed(k, "top").?);
     defer gpa.free(text);

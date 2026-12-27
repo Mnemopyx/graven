@@ -127,7 +127,7 @@ pub fn moveArtKey(code: dvui.enums.Key) bool {
         .right => .{ .x = canvas_events.nudge_mm, .y = 0 },
         else => return false,
     };
-    const at = doc.state.model.panels.items[l.panel].art.items[l.index].at;
+    const at = doc.state.model.panels.items[l.panel].content.art.items[l.index].at;
     app.actM(app.mergeKey(.{ "moveArtKey", doc.state.context }), .moveArt, .{ l.panel, l.index, .{ .x = at.x + d.x, .y = at.y + d.y } }) catch return false;
     return true;
 }

@@ -308,8 +308,7 @@ pub fn panelUnderForFigure(at: geom.Point) ?usize {
     var best: ?usize = null;
     var best_area: f64 = std.math.inf(f64);
     for (doc.state.model.panels.items, 0..) |p, pi| {
-        _ = p;
-        if (!app.shownPanel(pi)) continue;
+        if (!p.content.holds or !app.shownPanel(pi)) continue;
         const b = app.panelBox(pi);
         if (!canvas_pick.contains(b, at)) continue;
         const ar = b.width() * b.height();

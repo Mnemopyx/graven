@@ -23,7 +23,7 @@ fn plate(gpa: std.mem.Allocator) !struct { m: M.Model, plan: M.ObjectId } {
     try m.setPanelFab(pi, .{ .thickness = M.lengthMm(2), .process = fdm, .layers = &.{
         .{ .name = "Base", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = M.measure.mm(2), .op = .{ .add = .{ .name = "black", .color = .hex("#202020") } } },
     } });
-    const panel = m.refFor(M.Panel, m.panels.items[pi].id);
+    const panel = m.refFor(M.Face, m.panels.items[pi].id);
     const target: []const M.manufacture.Target = &.{.{ .panel = panel, .layer = "Base" }};
     const plan = try m.addPlan(.{ .name = "Make", .parts = &.{.{ .panel = panel }}, .operations = &.{
         .{ .name = "Print", .process = fdm, .targets = target },
@@ -176,7 +176,7 @@ test "a print's rounded edges are in its 3MF, a closed mesh" {
     var p = try plate(gpa);
     defer p.m.deinit();
     // A thinner layer on the first, so its solid is joined of two.
-    var pf = p.m.panels.items[0].fab;
+    var pf = p.m.panels.items[0].part.fab;
     pf.layers = &.{ pf.layers[0], .{ .name = "Lip", .source = .edge, .surface = .base_top, .dir = .up, .depth = M.measure.mm(1), .op = pf.layers[0].op } };
     var mp = p.m.plans.items[0].*;
     const target: []const M.manufacture.Target = &.{ mp.operations[0].targets[0], .{ .panel = mp.parts[0].panel, .layer = "Lip" } };
@@ -186,7 +186,7 @@ test "a print's rounded edges are in its 3MF, a closed mesh" {
 
     var volumes: [3]f64 = undefined;
     for (&volumes, [_][]const M.FabEdges{ &.{}, &.{.{ .name = "Edges", .face = .{ .layer = 1, .top = true }, .kind = .fillet, .size = 0.5 }}, &.{.{ .name = "Edges", .face = .{ .layer = 1, .top = true }, .kind = .chamfer, .size = 0.5 }} }, 0..) |*v, edges, k| {
-        var f = p.m.panels.items[0].fab;
+        var f = p.m.panels.items[0].part.fab;
         f.edges = edges;
         try p.m.setPanelFab(0, f);
         var w = try work(gpa, &p.m, p.plan, dir);

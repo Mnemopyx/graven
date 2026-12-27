@@ -130,7 +130,7 @@ pub const Proportions = struct { aspect: f64, margin: f64 };
 pub fn proportionsOf(m: *const canvas.Model, id: ObjectId) ?Proportions {
     for (m.spaces.items) |sp| for (sp.figure_places.items) |f| if (f.id == id)
         return if (mmOf(f.h) > 0) .{ .aspect = mmOf(f.w) / mmOf(f.h), .margin = mmOf(f.margin) } else null;
-    for (m.panels.items) |p| for (p.art.items) |x| if (x.id == id and x.figure.obj() != null) {
+    for (m.panels.items) |p| for (p.content.art.items) |x| if (x.id == id and x.figure.obj() != null) {
         const b = x.box();
         return if (b.height() > 0) .{ .aspect = b.width() / b.height(), .margin = 0 } else null;
     };

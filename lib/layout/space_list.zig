@@ -93,11 +93,20 @@ pub fn ItemClass(comptime T: type, comptime name: []const u8) type {
     };
 }
 
+/// The same, called `was` in older files.
+fn ItemClassWas(comptime T: type, comptime name: []const u8, comptime was: []const u8) type {
+    return struct {
+        pub const _class = .{ .name = name, .was = was };
+        data: T = undefined,
+        pub const Data = T;
+    };
+}
+
 /// The model's lists whose items are objects (beyond the spaces'), each
 /// with its class.
 pub const item_lists = .{
     .{ "generators", ItemClass(model.Generator, "TileSequenceBuilder") },
-    .{ "panels", ItemClass(model.Panel, "Panel") },
+    .{ "panels", ItemClassWas(model.Face, "Face", "Panel") },
     .{ "tiles", ItemClass(model.Tile, "Tile") },
     .{ "styles", ItemClass(model.TextStyle, "TextStyle") },
     .{ "colours", ItemClass(model.DocColour, "Colour") },
