@@ -335,7 +335,7 @@ pub fn skEqualMemberConstraint(s: *const skl.Sketch, m: sketch_annotate.EqualSet
 }
 
 /// How far point `q` is from the segment `a`–`b`.
-fn segPointDist(a: geom.Point, b: geom.Point, q: geom.Point) f64 {
+pub fn segPointDist(a: geom.Point, b: geom.Point, q: geom.Point) f64 {
     const vx = b.x - a.x;
     const vy = b.y - a.y;
     const len2 = vx * vx + vy * vy;
