@@ -233,6 +233,9 @@ const Import = struct {
         if (m.planIndex(plan_id) == null) {
             if (m.plans.items.len > 0) {
                 plan_id = m.plans.items[0].id;
+            } else if (manufacture_view.makePlan(null, if (got.dialect.additive()) .fdm else .laser_cut) catch null) |id| {
+                // (Its panels', made as the program makes them.)
+                plan_id = id;
             } else {
                 var nb: [32]u8 = undefined;
                 const name = j.a.dupe(u8, m.freshName(&nb, .plans, "Plan")) catch "Plan1";
@@ -273,8 +276,7 @@ fn identifier(buf: []u8, s: []const u8) []const u8 {
 
 fn showIn3d(plan_id: ObjectId) void {
     manufacture_view.showManufactureView(plan_id);
-    app.vl.views[app.vl.active].solid = true;
-    camera3d.cams[app.vl.active].set = false;
+    manufacture_view.setSolid(app.vl.active, true);
 }
 
 /// Program `i`'s origin set so what it makes (within `pb`, its own
@@ -282,7 +284,7 @@ fn showIn3d(plan_id: ObjectId) void {
 /// likely makes: of its plan's parts as built in 3D, the one whose
 /// footprint is closest in size to the program's, its bottom on that
 /// part's (a slicer centres on its own bed, which is not where Graven
-/// laid the parts out). Until the plan's parts are built, it waits
+/// laid the parts out); a laser's on its top, where it burns. Until the plan's parts are built, it waits
 /// (`centre_pending`) and is done then.
 fn centreOnParts(i: usize, pb: [2][3]f32) void {
     const m = &doc.state.model;
@@ -332,7 +334,7 @@ fn centreOnParts(i: usize, pb: [2][3]f32) void {
     };
     const b = best orelse return;
     if (platform.env("GRAVEN_PROGRAM_LOG") != null) std.debug.print("program: bounds {any}, part {any}\n", .{ pb, b });
-    mp.at = .of(.{ (b[0][0] + b[1][0]) / 2 - (pb[0][0] + pb[1][0]) / 2, (b[0][1] + b[1][1]) / 2 - (pb[0][1] + pb[1][1]) / 2, b[0][2] }, layout.units.mm);
+    mp.at = .of(.{ (b[0][0] + b[1][0]) / 2 - (pb[0][0] + pb[1][0]) / 2, (b[0][1] + b[1][1]) / 2 - (pb[0][1] + pb[1][1]) / 2, if (mp.dialect.additive()) b[0][2] else b[1][2] }, layout.units.mm);
     centre_pending = null;
     app.act(.setMachineProgram, .{ mp.id, mp }) catch {};
     // Views fitted to where it was look again.
@@ -599,8 +601,32 @@ fn clock(buf: []u8, secs: f64) []const u8 {
         std.fmt.bufPrint(buf, "{d}:{d:0>2}", .{ s / 60, s % 60 }) catch "";
 }
 
-/// The timeline under 3D view `v` of plan `plan_id`, and the program's
-/// lines beside it (drawn over the view, at its foot and right).
+const bar_height: f32 = 40;
+const lines_width: f32 = 360;
+
+/// The bottom panes over the views, and the timeline above them, natural.
+fn foot() f32 {
+    return app.overlayInsets().bottom + bar_height;
+}
+
+/// Whether a view `width` (natural) wide has room for a program's lines
+/// beside what it makes.
+fn linesFit(width: f32) bool {
+    return width >= 2.4 * lines_width;
+}
+
+/// What of a 3D view's `area` plan `plan_id`'s timeline and lines leave.
+pub fn clearOf(plan_id: ObjectId, area: dvui.Rect.Physical) dvui.Rect.Physical {
+    if (programOfPlan(plan_id) == null) return area;
+    const ns = dvui.windowNaturalScale();
+    var r = area;
+    r.h = @max(1, r.h - foot() * ns);
+    if (linesFit(area.w / ns)) r.w -= lines_width * ns;
+    return r;
+}
+
+/// The timeline under 3D view `v` of plan `plan_id`, and, where the view
+/// is wide enough, the program's lines at its right.
 pub fn timeline(v: u8, plan_id: ObjectId) void {
     const i = programOfPlan(plan_id) orelse return;
     const mp = doc.state.model.machine_programs.items[i].*;
@@ -618,11 +644,13 @@ pub fn timeline(v: u8, plan_id: ObjectId) void {
     defer app.popGroup(saved_group);
     const where = gcode.plan.at(r.ends, t);
     const line = p.line[where.move];
+    const room = dvui.parentGet().data().contentRect().justSize();
+    const lines = linesFit(room.w);
     {
-        var bar = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .background = true, .color_fill = .{ .color = app.colors.desk.opacity(0.92) }, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v });
+        var bar = dvui.box(@src(), .{ .dir = .horizontal }, .{ .rect = .{ .x = 0, .y = room.h - foot(), .w = room.w, .h = bar_height }, .background = true, .color_fill = .{ .color = app.colors.desk }, .padding = .{ .x = 12, .y = 4, .w = 12, .h = 4 }, .id_extra = v });
         defer bar.deinit();
         var frac: f32 = if (total > 0) @floatCast(t / total) else 1;
-        if (dvui.slider(@src(), .{ .fraction = &frac }, .{ .expand = .horizontal, .gravity_y = 0.5, .min_size_content = .{ .w = 200, .h = 18 }, .tag = "program.timeline", .id_extra = v })) {
+        if (dvui.slider(@src(), .{ .fraction = &frac }, .{ .expand = .horizontal, .gravity_y = 0.5, .min_size_content = .{ .w = 80, .h = 18 }, .tag = "program.timeline", .id_extra = v })) {
             play.t = @as(f64, frac) * total;
             play.playing = false;
         }
@@ -633,22 +661,24 @@ pub fn timeline(v: u8, plan_id: ObjectId) void {
             (std.fmt.bufPrint(&lb, "{s} / {s} · layer {d} of {d}, z {d:.2} mm", .{ clock(&cb, t), clock(&cb2, total), p.layer[where.move] + 1, p.layers.len, p.pos[where.move + 1][2] }) catch "")
         else
             (std.fmt.bufPrint(&lb, "{s} / {s}", .{ clock(&cb, t), clock(&cb2, total) }) catch "");
-        dvui.labelNoFmt(@src(), layer_text, .{}, .{ .gravity_y = 0.5, .margin = .{ .x = 8 }, .id_extra = 2 });
+        dvui.labelNoFmt(@src(), layer_text, .{}, .{ .gravity_y = 0.5, .margin = .{ .x = 8 }, .min_size_content = .{ .w = 270 }, .id_extra = 2 });
     }
     // Its lines round the current one, the current marked.
-    {
-        var pane = dvui.box(@src(), .{ .dir = .vertical }, .{ .background = true, .color_fill = .{ .color = app.colors.desk.opacity(0.9) }, .gravity_x = 1, .gravity_y = 0, .margin = .{ .x = 8, .y = 0, .w = 8, .h = 8 }, .padding = .all(6), .min_size_content = .{ .w = 300 }, .id_extra = v + 50 });
+    if (lines) {
+        const height = room.h - foot();
+        const shown_lines: u32 = @intFromFloat(@max(3, (height - 48) / dvui.themeGet().font_mono.textSize("0").h - 1));
+        var pane = dvui.box(@src(), .{ .dir = .vertical }, .{ .rect = .{ .x = room.w - lines_width, .y = 0, .w = lines_width, .h = height }, .background = true, .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) }, .padding = .all(8), .id_extra = v + 50 });
         defer pane.deinit();
         words.label(@src(), "{s} · line {d} of {d}", .{ mp.name, line, p.lines }, .{ .font = dvui.themeGet().font_heading, .id_extra = 1 });
-        const before: u32 = 7;
+        const before: u32 = shown_lines / 2;
         const first = if (line > before) line - before else 1;
         var n: u32 = first;
-        while (n < first + 15 and n <= p.lines) : (n += 1) {
+        while (n < first + shown_lines and n <= p.lines) : (n += 1) {
             const text = r.lineText(n);
             var lb: [72]u8 = undefined;
-            const shown = std.fmt.bufPrint(&lb, "{d: >6}  {s: <40}", .{ n, text[0..@min(text.len, 40)] }) catch "";
+            const shown = std.fmt.bufPrint(&lb, "{d: >6}  {s}", .{ n, text[0..@min(text.len, 40)] }) catch "";
             const current = n == line;
-            if (dvui.button(@src(), shown, .{}, .{ .expand = .horizontal, .gravity_x = 0, .margin = .{}, .padding = .{ .x = 2, .w = 2 }, .background = current, .color_fill = if (current) .{ .color = app.colors.accent.opacity(0.35) } else null, .font = dvui.themeGet().font_mono, .id_extra = n })) {
+            if (dvui.labelClick(@src(), "{s}", .{shown}, .{}, .{ .expand = .horizontal, .gravity_x = 0, .margin = .{}, .padding = .{ .x = 2, .w = 2 }, .background = current, .color_fill = if (current) .{ .color = app.colors.accent.opacity(0.35) } else null, .font = dvui.themeGet().font_mono, .id_extra = n })) {
                 // To the line's first move made.
                 if (p.moveAtLine(n)) |mk| {
                     play.t = r.ends[mk];

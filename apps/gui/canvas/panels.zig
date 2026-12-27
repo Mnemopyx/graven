@@ -629,6 +629,7 @@ pub fn panelFab(pi: usize) !void {
     manufacture_view.panelProcessChoice(pi);
     app.panelChecks(pi);
     // The whole stack, a material, a board house and a plan at once.
+    app.keyButton(@src(), "make-a-manufacturing-plan", 0, .{ .expand = .horizontal, .id_extra = 397, .margin = .{ .y = 2 } });
     app.keyButton(@src(), "make-as-a-pcb", 0, .{ .expand = .horizontal, .id_extra = 399, .margin = .{ .y = 2 } });
     // The thickness keeps the unit it was given (gom4z's units, the first
     // field on them).

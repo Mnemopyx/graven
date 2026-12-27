@@ -891,7 +891,7 @@ fn skSummary(area: dvui.Rect.Physical) void {
     const it = sketch_session.skItem() orelse return;
     const an = sketch_session.skAnalysis();
     const ns = dvui.windowNaturalScale();
-    const w: f32 = 380;
+    const w: f32 = 430;
     var fw: dvui.FloatingWidget = undefined;
     fw.init(@src(), .{}, .{ .rect = .{ .x = (area.x + area.w / 2) / ns - w / 2, .y = (area.y + area.h / 3) / ns, .w = w, .h = 0 }, .background = true, .border = .all(1), .corners = .all(8), .padding = .all(12), .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) } });
     defer fw.deinit();
@@ -915,6 +915,7 @@ fn skSummary(area: dvui.Rect.Physical) void {
     words.text(@src(), "Enter accepts and leaves · Esc goes back to sketching", .{}, .{ .margin = .{ .y = 8 }, .color_text = .{ .color = words.ink(.quiet) } });
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
     defer row.deinit();
+    app.keyButton(@src(), "make-a-panel", 0, .{});
     app.keyButton(@src(), "accept-and-leave", 0, .{});
     app.keyButton(@src(), "back-to-sketching", 0, .{});
 }

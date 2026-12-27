@@ -1950,3 +1950,15 @@ Mnemopyx, 2026-12-26: "Most model content must become reactive to be able to pro
 6. **Links counted** (`apps/gui/links_window.zig`; Tools › Links between scopes, developer mode): how often a link hears and sends on, how long that waits for the filter and how long the layout then takes, the slower marked. The one link there is, so far.
 
 Not yet: plans' views do not follow a sketch; 3D views and plans are not lit; constraint checks, the filament list and the projections of a space still go by `Model.revision` (each looks at the whole document).
+
+## The trial run: a part designed, sliced and simulated (2026-12-27)
+
+Done as a user would before Mnemopyx's own: a plate with holes and a pocket, from Sketch and from Layout; its 3MF sliced by PrusaSlicer 2.7.2 (solid, one part, no errors); the G-code played back over the part (1:10:47 against the slicer's 1:10:35); and its laser cut drawing made GRBL G-code by svg-to-gcode. What broke or was in the way, now mended:
+
+- **A sketch becomes a part.** Work begun with Sketch had no way on to a panel. Make a panel (`sketch.make-a-panel`, and in the summary Enter opens) accepts the sketch and puts it on the canvas as a panel, beginning a canvas if there is none.
+- **A plan in one step.** File › New manufacturing plan (`file.new-plan`: every panel), or Make a manufacturing plan in a panel's Fabrication (that panel): its own process, else 3D printing, a material that suits it, one operation making what that process is for, shown in 3D (`manufacture_view.makePlan`). A program imported with no plan gets one the same way.
+- **Operations know what they are for** (`manufacture.defaultTargets`): a printer takes every layer it can print, a cutter the outline and what goes right through. Change the process or a material and an operation nobody changed by hand follows (`manufacture.followed`); colours that can no longer be given are replaced. A cutter given a pocket is warned of (`cut_through`): it would cut it right through. No warning is given for layers that hold nothing.
+- **What is inside is cut first** in a cutter's drawing: after its outline the part is loose.
+- **The plan's view takes keys:** 3 turns it from above to 3D in place, as on the canvas (Shift+3 beside), 0 fits, 4 the cut plane; Space plays a program, comma and full stop step a layer, Home and End. The timeline is at its foot and the program's lines at its right (when wide enough), and the part has the room that is left. From above, a pocket shows its floor and an outline its own shape. A laser's program lies on the part's top.
+- **Saving kept no 3D view:** each save turned the open 3D canvas views flat (`syncViews`).
+- After E opened the 3D view beside, the canvas no longer took keys: N did nothing. A sketch on a face opens framed on the face. A 3D view is fitted to the part as it is turned.

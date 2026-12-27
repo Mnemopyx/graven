@@ -763,8 +763,7 @@ test "a manufacturing plan made in the GUI: parts of materials, operations in or
     try r.choose("plan.part.hp-15c-keys", "PLA");
     try r.press("plan.add-an-operation");
     try r.choose("plan.operation.1.process", "Generic waterjet (built in)");
-    try r.press("plan.operation.1.hp-15c-plate-plate");
-    try r.press("plan.operation.1.hp-15c-plate-key-holes");
+    // (A cutter takes the outline and the holes by itself.)
     try r.press("plan.add-an-operation");
     try r.choose("plan.operation.2.process", "Generic laser engraver (built in)");
     try r.press("plan.operation.2.hp-15c-plate-gold-legends");

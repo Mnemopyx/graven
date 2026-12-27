@@ -308,6 +308,8 @@ pub fn newSketchOnFace(pi: usize) void {
     const home = m.homeOf(m.sketches.items[idx].id) orelse return;
     sketch_session.openHome(home);
     // Framed on the face: its edges as the sketch has them.
+    // (Not on its origin, as another sketch's own space opens.)
+    doc.state.view.origin = false;
     doc.state.view.fit = m.panels.items[pi].box(.{ .x = 0, .y = 0 });
     app.sayFmt(.info, "{s} on {s}'s top face, its edges as construction: draw closed shapes, then D pockets them (Shift+D through all), E pads them. ", .{ doc.state.model.nameOf(m.sketches.items[idx]), doc.state.model.nameOf(m.panels.items[pi]) });
 }

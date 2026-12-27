@@ -910,7 +910,7 @@ pub fn sketchDefProperties(index: usize) void {
         app.keyButton(@src(), "place-an-inset-here", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
         app.keyButton(@src(), "insert-as-a-panel-here", 0, .{ .expand = .horizontal, .margin = .{ .y = 2 } });
         app.keyButton(@src(), "edit-in-its-own-space", 0, .{ .expand = .horizontal, .margin = .{ .y = 2, .h = 8 } });
-    }
+    } else if (doc.sketch_edit != null) app.keyButton(@src(), "make-a-panel", 0, .{ .expand = .horizontal, .margin = .{ .y = 8, .h = 8 } });
     app.keyButton(@src(), "delete-sketch", 0, .{ .expand = .horizontal });
 }
 

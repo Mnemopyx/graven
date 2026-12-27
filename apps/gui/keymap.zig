@@ -41,6 +41,8 @@ pub const modes = [_]M{
     .{ .name = "part-start", .kind = .major, .parent = "global", .allows = &.{ "part-start", "views" } },
     // The canvas, and what nests in it.
     .{ .name = "canvas", .kind = .major, .parent = "global", .allows = &.{ "canvas.object", "canvas.tile", "canvas.tool", "level", "tool", "ribbon", "views" } },
+    // A manufacturing plan's view: its program played back.
+    .{ .name = "plan", .kind = .major, .parent = "global", .allows = &.{ "program", "views" } },
     // Engagement points near the pointer (or one locked onto).
     .{ .name = "canvas.engage", .kind = .sub, .parent = "canvas", .allows = &.{"canvas.engage"} },
     .{ .name = "canvas.selection", .kind = .sub, .parent = "canvas", .allows = &.{"canvas.selection"} },
@@ -170,6 +172,8 @@ pub const action_defs = [_]A{
     .{ .name = "file.new-drawing" },
     // A new worksheet, open beside.
     .{ .name = "file.new-sheet" },
+    // A manufacturing plan over every panel, ready to use, in 3D.
+    .{ .name = "file.new-plan" },
     .{ .name = "file.open" },
     // The current part closed (asked about when unsaved).
     .{ .name = "file.close-part" },
@@ -731,6 +735,11 @@ pub const binds = [_]B{
     .{ .mode = "start", .chord = "l", .action = "start.workspace", .arg = 3 },
 } ++ enters("start", "start.new-part-last") ++ recents() ++
     arrows("canvas", "canvas.object.nudge") ++ shiftArrows("canvas", "canvas.object.nudge-far") ++ [_]B{
+    .{ .mode = "plan", .chord = "space", .action = "program.play" },
+    .{ .mode = "plan", .chord = "comma", .action = "program.layer-back" },
+    .{ .mode = "plan", .chord = "period", .action = "program.layer-on" },
+    .{ .mode = "plan", .chord = "home", .action = "program.to-start" },
+    .{ .mode = "plan", .chord = "end", .action = "program.to-end" },
     .{ .mode = "canvas", .chord = "delete", .action = "canvas.object.delete" },
     .{ .mode = "canvas", .chord = "primary+backslash", .action = "canvas.tile.edit-text" },
     // A level out and in: the keys < and > are on, Shift or not.

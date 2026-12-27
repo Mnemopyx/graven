@@ -31,6 +31,9 @@ const canvas_grids = @import("canvas/grids.zig");
 const canvas_run = @import("canvas/run.zig");
 const flow_view = @import("flow/root.zig");
 const canvas_paint = @import("canvas/paint.zig");
+const keymap = @import("keymap.zig");
+const kact = keymap.act;
+const kmode = keymap.mode;
 
 // Manufacturing plans and the manufacturing view ---------------------------------
 //
@@ -216,8 +219,9 @@ pub fn planEditor(id: ObjectId) void {
         const key = app.mergeKey(.{ "part material", id, k, m.materials.items.len });
         app.listItem("plan.part", app.panelNameOf(layout.model.refId(pt.panel)));
         if (materialChoice(app.panelNameOf(layout.model.refId(pt.panel)), layout.model.refId(pt.material), key, 111 + k)) |mid| {
-            const n = planCopy(p);
+            var n = planCopy(p);
             @constCast(n.parts)[k].material = doc.state.model.refFor(layout.model.manufacture.DocMaterial, mid);
+            n.operations = manufacture.followed(ar, m, p, n) catch n.operations;
             app.actM(key, .setPlan, .{ id, n }) catch {};
         }
         // A panel that folds: made as a folding board (plan 8).
@@ -263,7 +267,7 @@ pub fn planEditor(id: ObjectId) void {
     for (0..p.operations.len) |k| operationEditor(id, p, k, 200 + 100 * k) catch {};
 
     // What is worth a second look.
-    const ws = manufacture.warnings(ar, m, p) catch &.{};
+    const ws = worthSaying(ar, p, manufacture.warnings(ar, m, p) catch &.{});
     app.headingAs("plan.warnings", "{s}", .{if (ws.len == 0) "No warnings" else "Warnings"}, 95);
     for (ws, 0..) |w, k| {
         var buf: [256]u8 = undefined;
@@ -273,6 +277,29 @@ pub fn planEditor(id: ObjectId) void {
     }
     app.endSection();
     app.keyButton(@src(), "remove-this-plan", 0, .{ .expand = .horizontal, .id_extra = 98, .margin = .{ .y = 10 } });
+}
+
+/// `ws` without the layers no operation makes that hold nothing (a panel's
+/// Text with no text on it): there is nothing to make.
+fn worthSaying(ar: std.mem.Allocator, p: manufacture.Plan, ws: []const manufacture.Warning) []const manufacture.Warning {
+    const m = &doc.state.model;
+    // As worked out for the view shown (any plan's: what a layer holds is
+    // the panel's), or for this one with none shown.
+    const viewed = for (0..docviews.max_views) |v| {
+        if (app.vl.open[v] and app.vl.views[v].kind == .manufacture) break true;
+    } else false;
+    const parts = if (viewed) doc.mfg_parts else app.mfgGeometry(p);
+    var out: std.ArrayList(manufacture.Warning) = .empty;
+    for (ws) |w| {
+        const nothing = w.kind == .unmade_layer and for (parts) |pt| {
+            if (pt.panel >= m.panels.items.len or m.panels.items[pt.panel].id != w.panel) continue;
+            break for (pt.layers) |l| {
+                if (std.mem.eql(u8, l.name, w.layer) and l.region.loops.len > 0) break false;
+            } else true;
+        } else false;
+        if (!nothing) out.append(ar, w) catch return ws;
+    }
+    return out.items;
 }
 
 /// A print operation's imposition (plan 5): the build sheets whose pieces
@@ -475,8 +502,9 @@ fn operationEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) !void
     }
     const pkey = app.mergeKey(.{ "operation process", id, k, m.processes.items.len });
     if (processChoiceRow(layout.model.refId(op.process), pkey, n0 + 5)) |pid| {
-        const n = planCopy(p);
+        var n = planCopy(p);
         @constCast(n.operations)[k].process = doc.state.model.refFor(layout.model.Process, pid);
+        n.operations = try manufacture.followed(ar, m, p, n);
         app.actM(pkey, .setPlan, .{ id, n }) catch {};
     }
     if (canvas_grids.numberProp("Passes", @floatFromInt(op.passes), 1, 100, n0 + 6)) |v| {
@@ -532,28 +560,17 @@ fn operationEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) !void
                 const n = planCopy(p);
                 var ts: std.ArrayList(manufacture.Target) = .empty;
                 for (op.targets) |t| if (!(t.panel.eql(pt.panel) and std.mem.eql(u8, t.layer, l.name))) try ts.append(ar, t);
-                if (on) {
-                    // Its own colour, where the process can give it.
-                    const own: ?manufacture.Finish = switch (l.op) {
-                        .add, .inlay => |c| c,
-                        .subtract => null,
-                    };
-                    // Its own colour where the process gives it; else the
-                    // first the process gives (a laser's mark), if any.
-                    const same = if (own) |c| for (palette) |f| {
-                        if (std.mem.eql(u8, f.name, c.name)) break f;
-                    } else null else null;
-                    const first: ?manufacture.Finish = if (palette.len > 0 and l.op != .subtract) palette[0] else null;
-                    const keep = same orelse first;
-                    try ts.append(ar, .{ .panel = pt.panel, .layer = l.name, .colour = keep });
-                }
+                if (on) try ts.append(ar, try manufacture.targetOf(ar, if (prof) |x| x.kind() else null, mat, pt.panel, l));
                 @constCast(n.operations)[k].targets = ts.items;
                 app.act(.setPlan, .{ id, n }) catch {};
                 return;
             }
             const x = ti orelse continue;
+            // (What is cut away has none.)
+            if (l.op == .subtract) continue;
             // Its colour: none, or one the process gives on this material.
             const cur = op.targets[x].colour;
+            if (palette.len == 0 and cur == null) continue;
             var names: std.ArrayList([]const u8) = .empty;
             try names.append(ar, i18n.text("no color of its own"));
             for (palette) |f| try names.append(ar, f.name);
@@ -828,6 +845,95 @@ pub fn makeAsPcb(pi: usize, mask: []const u8) ?ObjectId {
     return plan;
 }
 
+/// A plan ready to use (the trial run, 2026-12-27: a plan started empty,
+/// and nothing said what to do with it): over panel `only`, or every panel,
+/// a panel with no depth yet given its thickness; its process the first
+/// panel's own, else 3D printing; a material that suits it; one operation
+/// making what that process is for. Made active and shown in 3D.
+pub fn newPlan(only: ?usize) void {
+    const id = (makePlan(only, .fdm) catch return app.tell("The plan was not made. ")) orelse
+        return app.tell("A plan makes panels, and there is none yet: draw a shape and promote it to a panel (P). ");
+    const m = &doc.state.model;
+    const p = m.plans.items[m.planIndex(id) orelse return];
+    doc.state.context = .{ .plan = id };
+    showManufactureView(id);
+    setSolid(app.vl.active, true);
+    const by = if (m.profileById(layout.model.refId(p.operations[0].process))) |x| x.name else "";
+    app.sayFmt(.info, "{s} makes {d} panel{s} with {s}. Its material, process and layers are in Properties; Write files gives what the machine's software reads. ", .{ p.name, p.parts.len, if (p.parts.len == 1) "" else "s", by });
+}
+
+/// The plan `newPlan` shows, not shown: made by the first panel's own
+/// process, else one of kind `kind`. Null with no panel to make.
+pub fn makePlan(only: ?usize, kind: enum { fdm, laser_cut }) !?ObjectId {
+    const m = &doc.state.model;
+    const ar = dvui.currentWindow().arena();
+    var parts: std.ArrayList(manufacture.Part) = .empty;
+    var profile: ?ObjectId = null;
+    for (0..m.panels.items.len) |pi| {
+        const pn = m.panels.items[pi];
+        if (pn.id == .none or !pn.part.on or (only != null and only.? != pi)) continue;
+        if (profile == null) if (m.profileById(layout.model.refId(pn.part.fab.process)) != null) {
+            profile = layout.model.refId(pn.part.fab.process);
+        };
+        if (pn.part.fab.layers.len == 0 and !mesh_jobs.panelCarriesSolids(pi)) {
+            var fab = pn.part.fab;
+            fab.layers = try ar.dupe(layout.model.FabLayer, &layout.fab.padLayers(fab));
+            try app.act(.setPanelFab, .{ pi, fab });
+        }
+        try parts.append(ar, .{ .panel = m.refFor(layout.model.Face, m.panels.items[pi].id) });
+    }
+    if (parts.items.len == 0) return null;
+    const made_with = profile orelse for (m.processes.items) |x| {
+        if (std.mem.eql(u8, @tagName(x.profile.kind()), @tagName(kind))) break x.id;
+    } else try app.act(.addProcess, .{process.builtin(if (kind == .laser_cut) "Generic CO2 laser cutter" else "Generic FDM, 0.4 mm nozzle").?});
+    const prof = m.profileById(made_with).?.*;
+    const material = for (m.materials.items) |x| {
+        if (suits(prof.kind(), x.material)) break x.id;
+    } else for (manufacture.library) |x| {
+        if (suits(prof.kind(), x)) break try app.act(.addMaterial, .{x});
+    } else ObjectId.none;
+    for (parts.items) |*pt| pt.material = m.refFor(manufacture.DocMaterial, material);
+    var nb: [32]u8 = undefined;
+    var p: manufacture.Plan = .{ .name = try ar.dupe(u8, m.freshName(&nb, .plans, "Plan")), .parts = parts.items };
+    p.operations = try ar.dupe(manufacture.Operation, &.{.{
+        .name = prof.kind().label(),
+        .process = m.refFor(layout.model.Process, made_with),
+        .targets = try manufacture.defaultTargets(ar, m, p, prof),
+    }});
+    const id = try app.act(.addPlan, .{p});
+    app.act(.setActivePlan, .{id}) catch {};
+    return id;
+}
+
+/// Whether a new plan offers `x` for process `kind`: printers take
+/// filament, the others sheet.
+fn suits(kind: process.Kind, x: manufacture.Material) bool {
+    return manufacture.fit(kind, x).fit == .good and (kind == .fdm) == (x.form == .filament);
+}
+
+/// Plan view `v` in 3D, or from above.
+pub fn setSolid(v: u8, solid: bool) void {
+    app.vl.views[v].solid = solid;
+    if (solid) camera3d.cams[v].set = false;
+    redraw.ask();
+}
+
+/// A view action (zoom) on the active plan view; false for one it has not.
+pub fn viewAction(a: keymap.ActionId) bool {
+    const v = app.vl.active;
+    const by: f64 = switch (a) {
+        kact("view.zoom-fit"), kact("view.zoom-all"), kact("view.centre") => {
+            if (app.vl.views[v].solid) camera3d.cams[v].set = false else app.vl.views[v].ppm = 0;
+            return true;
+        },
+        kact("view.zoom-in") => 1.25,
+        kact("view.zoom-out") => 0.8,
+        else => return false,
+    };
+    if (app.vl.views[v].solid) camera3d.cams[v].ppm *= by else app.vl.views[v].ppm *= by;
+    return true;
+}
+
 /// Plans' files are written on it (`plan_files.zig`).
 var files_lane: ?plan_files.Lane = null;
 /// The plans whose files are being written, in turn.
@@ -1061,10 +1167,16 @@ pub fn manufactureView(v: u8) void {
     const backdrop = app.colors.desk;
     var box = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .background = true, .color_fill = .{ .color = backdrop }, .id_extra = v });
     defer box.deinit();
-    const area = box.data().contentRectScale().r;
+    // A program's timeline and lines have their own room, so what it makes
+    // is never under them.
+    const full = box.data().contentRectScale().r;
+    var area = if (app.vl.views[v].solid) programs.clearOf(plan.id, full) else full;
     const parts = app.mfgGeometry(plan);
     // Where it looks: kept in the view; fitted when not yet set.
     var look: app.View = .{ .cx = app.vl.views[v].cx, .cy = app.vl.views[v].cy, .ppm = app.vl.views[v].ppm };
+    // (Not while it is in 3D, nor before its panels are laid out: then it is
+    // still to be fitted.)
+    var fitted = true;
     if (!(look.ppm > 0)) {
         var b = geom.Box.empty;
         for (parts) |pt| b = b.join(app.panelBox(pt.panel));
@@ -1091,6 +1203,7 @@ pub fn manufactureView(v: u8) void {
                 at.y -= bd.settings.d + gap;
             }
         }
+        fitted = !app.vl.views[v].solid and (plan.parts.len == 0 or !b.isEmpty());
         if (b.isEmpty()) b = .{ .x0 = 0, .y0 = 0, .x1 = 100, .y1 = 100 };
         look.cx = (b.x0 + b.x1) / 2;
         look.cy = (b.y0 + b.y1) / 2;
@@ -1102,8 +1215,20 @@ pub fn manufactureView(v: u8) void {
         if (!app.vl.views[v].solid) _ = app.revealIn(&look, rv.box, area, app.centralArea(area));
     };
     for (dvui.events()) |*e| {
+        if (e.evt == .key and active) {
+            // Its keys: 3 from above or 3D, 0 all of it, 4 a cut plane,
+            // and a program's playback.
+            if (dvui.focusedWidgetId()) |f| if (f != box.data().id) continue;
+            const inv = keymap.match1(e, kmode("view")) orelse keymap.match1(e, kmode("plan")) orelse continue;
+            e.handle(@src(), box.data());
+            // (Playback's are of the view they are pressed in.)
+            _ = app.runAction(.{ .action = inv.action, .arg = if (keymap.actionUnder(inv.action, "program")) v else inv.arg });
+            continue;
+        }
         if (e.evt != .mouse) continue;
         const me = e.evt.mouse;
+        // A press gives it the keyboard.
+        if (me.action == .press and active and dvui.eventMatchSimple(e, box.data())) dvui.focusWidget(box.data().id, null, e.num);
         if (app.vl.views[v].solid) {
             camera3d.orbitEvent(e, box.data(), area, cam, v, active);
             continue;
@@ -1139,9 +1264,11 @@ pub fn manufactureView(v: u8) void {
             else => {},
         }
     }
+    // (3 pressed: the other loop's room from here on.)
+    area = if (app.vl.views[v].solid) programs.clearOf(plan.id, full) else full;
     app.vl.views[v].cx = look.cx;
     app.vl.views[v].cy = look.cy;
-    app.vl.views[v].ppm = look.ppm;
+    app.vl.views[v].ppm = if (fitted) look.ppm else 0;
     // Drawn with the canvas's own drawing, its look swapped in, within
     // the view.
     const prev_clip = dvui.clip(area);
@@ -1167,17 +1294,22 @@ pub fn manufactureView(v: u8) void {
             };
             programs.draw3d(v, area, cam.*, plan.id, if (got) |ms| ms.tris.len == 0 else true);
             if (got == null) {
+                dvui.clipSet(prev_clip);
                 programs.timeline(v, plan.id);
                 return;
             }
         }
         var cap3 = dvui.textLayout(@src(), .{}, .{ .background = true, .color_fill = .{ .color = backdrop.opacity(0.85) }, .gravity_x = 0, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v + 100 });
         if (got) |ms| {
-            cap3.addText(words.fmt("{s}, 3D (OCCT, {d} mm): {d} triangles, {d:.0} ms{s}. Drag turns, Shift-drag moves, wheel zooms.", .{ plan.name, plan.tolerance, ms.tris.len, slot.?.ms, if (ms.skipped > 0) "; faces too thin for it left out" else "" }), .{ .color_text = .{ .color = canvas_colours.now.name } });
+            if (stillEmpty(plan)) |what|
+                cap3.addText(words.fmt("{s}: {s}", .{ plan.name, what }), .{ .color_text = .{ .color = canvas_colours.now.name } })
+            else
+                cap3.addText(words.fmt("{s} as made{s}. Drag turns, Shift-drag moves, wheel zooms; 3: from above.", .{ plan.name, if (ms.skipped > 0) " (faces too thin to show left out)" else "" }), .{ .color_text = .{ .color = canvas_colours.now.name } });
         } else if (mesh_jobs.anyBuilding()) {
-            cap3.addText(words.fmt("{s}: building it through OCCT…", .{plan.name}), .{ .color_text = .{ .color = canvas_colours.now.name } });
+            cap3.addText(words.fmt("{s}: building it…", .{plan.name}), .{ .color_text = .{ .color = canvas_colours.now.name } });
         } else cap3.addText(words.fmt("{s}: no 3D view: {s}.", .{ plan.name, (if (slot) |sl| sl.failed else null) orelse "the panels are still being laid out" }), .{ .color_text = .{ .color = canvas_colours.now.problem } });
         cap3.deinit();
+        dvui.clipSet(prev_clip);
         programs.timeline(v, plan.id);
         return;
     }
@@ -1190,6 +1322,8 @@ pub fn manufactureView(v: u8) void {
         const part = plan.part(m.panels.items[pt.panel].id) orelse continue;
         const mat: ?manufacture.Material = if (m.materialIndex(layout.model.refId(part.material))) |mi| m.materials.items[mi].material else null;
         const mat_colour: ?layout.model.FabColour = if (mat) |x| (if (x.finishes.len > 0) x.finishes[0] else null) else null;
+        // What a blind pocket's floor is seen in: what was last laid there.
+        var top = mat_colour;
         // Cutting first, whenever it comes: it shapes the stock without
         // changing its surface; then the rest in the plan's order.
         for ([_]bool{ true, false }) |cutting| for (plan.operations, 0..) |op, k| {
@@ -1203,24 +1337,45 @@ pub fn manufactureView(v: u8) void {
                 for (pt.layers) |l| {
                     if (!std.mem.eql(u8, l.name, t.layer) or l.cut != cut_pass) continue;
                     if (l.cut) {
-                        canvas_paint.fillRegion(area, l.region, at, .{ .flat = backdrop });
+                        // Right through: the desk shows; else its floor, in
+                        // its own shade.
+                        const floor = if (top) |c| app.finishColor(c).lerp(.black, 0.22) else backdrop;
+                        canvas_paint.fillRegion(area, l.region, at, .{ .flat = if (l.through) backdrop else floor });
                         for (l.region.loops) |loop| app.strokeLoop(area, loop, at, px, canvas_colours.now.name);
                     } else {
                         const c = t.colour orelse mat_colour orelse l.own orelse continue;
                         canvas_paint.fillRegion(area, l.region, at, .{ .flat = app.finishColor(c) });
+                        if (l.edge) top = c;
                     }
                 }
             };
         };
-        doc.state.view.rect(area, app.panelBox(pt.panel)).stroke(.square, .{ .thickness = px, .color = .{ .color = canvas_colours.now.panel_edge.opacity(0.6) } });
+        // Its edge: its outline where a layer has it, else its box.
+        const line = canvas_colours.now.panel_edge.opacity(0.6);
+        var outlined = false;
+        for (pt.layers) |l| if (l.edge) for (l.region.loops) |loop| {
+            app.strokeLoop(area, loop, at, px, line);
+            outlined = true;
+        };
+        if (!outlined) doc.state.view.rect(area, app.panelBox(pt.panel)).stroke(.square, .{ .thickness = px, .color = .{ .color = line } });
     }
     drawContactSheets(area, plan, parts);
     drawPlates(area, plan, parts);
     drawPlanChecks(area, id);
     // What it is: the plan, and that a 3D view is to come.
     var cap = dvui.textLayout(@src(), .{}, .{ .background = true, .color_fill = .{ .color = backdrop.opacity(0.85) }, .gravity_x = 0, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v });
-    cap.addText(words.fmt("{s}: from above, operations in order (the plan's properties show or hide each)", .{plan.name}), .{ .color_text = .{ .color = canvas_colours.now.name } });
+    cap.addText(words.fmt("{s}: {s}", .{ plan.name, stillEmpty(plan) orelse i18n.text("from above, as its operations make it. 3: in 3D.") }), .{ .color_text = .{ .color = canvas_colours.now.name } });
     cap.deinit();
+}
+
+/// What plan `p` lacks before there is anything to show, or null.
+fn stillEmpty(p: manufacture.Plan) ?[]const u8 {
+    if (p.parts.len == 0) return i18n.text("no parts yet. Add a panel under Parts in Properties.");
+    if (p.operations.len == 0) return i18n.text("no operations yet. Add one in Properties: what machine makes it, and which layers.");
+    for (p.operations) |op| {
+        if (op.targets.len > 0 or op.impose != null or op.bed != null) return null;
+    }
+    return i18n.text("its operations make nothing yet. Tick the layers each one makes in Properties.");
 }
 
 /// Where a plan's contact sheets start: to the right of its parts.
@@ -1850,6 +2005,11 @@ pub const handlers_manufacture = [_]app.ButtonHandler{
             const name = m.freshName(&pb, .plans, "Plan");
             const id = app.act(.addPlan, .{manufacture.Plan{ .name = name, .parts = parts.items }}) catch return;
             doc.state.context = .{ .plan = id };
+        }
+    }.f),
+    app.handler("panel.fab.make-a-manufacturing-plan", struct {
+        fn f(_: i32) void {
+            newPlan(app.contextPanel() orelse return);
         }
     }.f),
     app.handler("plan.open-in-a-manufacturing-view", struct {

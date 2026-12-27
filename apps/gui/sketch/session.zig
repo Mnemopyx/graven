@@ -266,6 +266,29 @@ pub fn finishSketch() void {
     if (home) |h| doc.close_home = h;
 }
 
+/// The sketch being edited accepted and made a panel on the canvas (begun
+/// if there is none), shown there and chosen: how work begun with a sketch
+/// becomes something to make.
+pub fn makePanel() void {
+    const r = doc.sketch_edit orelse return;
+    if (r.sketch >= doc.state.model.sketches.items.len) return;
+    const id = doc.state.model.sketches.items[r.sketch].id;
+    leaveSketch();
+    const m = &doc.state.model;
+    if (m.canvasIndex()) |ci| {
+        const leaf = app.vl.leafOf(app.vl.active) orelse return;
+        _ = app.openInWindow(leaf, .{ .target = app.spaceTarget(ci) }, ci, false);
+    } else app.startPartCanvas(m.units);
+    const ci = m.canvasIndex() orelse return;
+    const pi = app.act(.insertSketchPanel, .{ ci, m.sketchIndex(id) orelse return, .{ .x = 0, .y = 0 } }) catch |err| {
+        openHome(m.homeOf(id) orelse return);
+        app.tell(if (err == error.NotEnclosed) "Only a sketch with a closed outline makes a panel: close its outline first. " else "The panel was not made. ");
+        return;
+    };
+    doc.state.context = .{ .panel = pi };
+    app.tell("The sketch is a panel on the canvas now; its edge follows the sketch. ");
+}
+
 /// Removes sketch `id` with its own space and drawings: its editing left
 /// and its space's tabs closed first.
 pub fn deleteSketchNow(id: layout.model.ObjectId) void {

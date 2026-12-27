@@ -288,6 +288,15 @@ fn drawings(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: us
             last = st.layer;
             try pieces.appendSlice(a, st.pieces);
         }
+        // What is inside cut first: once its outline is cut, the part is
+        // loose. (A machine's software keeps the drawing's order.)
+        if (kind.cuts()) std.mem.sort(geom.Region, pieces.items, {}, struct {
+            fn inner(_: void, x: geom.Region, y: geom.Region) bool {
+                const p = x.bounds();
+                const q = y.bounds();
+                return p.width() * p.height() < q.width() * q.height();
+            }
+        }.inner);
         const data = if (kind.cuts() and (marks.len > 0 or op.tabs.per_piece > 0)) blk: {
             const paths = try cutPaths(a, pieces.items, op.tabs, mp.tolerance);
             var runs: std.ArrayList([]const geom.Point) = .empty;

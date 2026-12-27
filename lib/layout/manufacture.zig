@@ -525,6 +525,9 @@ pub const Warning = struct {
         /// A blade cutter's operation has fewer passes than the part's
         /// thickness takes; `passes` says how many.
         few_passes,
+        /// A cutter works on a layer that goes only part of the way down
+        /// (a pocket): it would cut it right through.
+        cut_through,
         /// The operation's process profile is not the document's.
         no_process,
     },
@@ -536,6 +539,127 @@ pub const Warning = struct {
     /// The passes it takes (few_passes).
     passes: u32 = 0,
 };
+
+/// Layer `l` of panel `panel` as an operation of process `kind` on `mat`
+/// makes it: in its own colour where the process gives that; else the
+/// nearest of the filaments (a print), or the first mark the process gives.
+/// What is cut away has no colour.
+pub fn targetOf(a: Allocator, kind: ?process.Kind, mat: ?Material, panel: @FieldType(Target, "panel"), l: model.FabLayer) Allocator.Error!Target {
+    const own: Finish = switch (l.op) {
+        .add, .inlay => |c| c,
+        .subtract => return .{ .panel = panel, .layer = l.name },
+    };
+    const can: []const Finish = if (kind != null and mat != null) try results(a, kind.?, mat.?) else &.{};
+    if (can.len == 0) return .{ .panel = panel, .layer = l.name };
+    for (can) |c| if (std.mem.eql(u8, c.name, own.name)) return .{ .panel = panel, .layer = l.name, .colour = c };
+    var best = can[0];
+    if (kind == .fdm) for (can[1..]) |c| if (apart(c.color, own.color) < apart(best.color, own.color)) {
+        best = c;
+    };
+    return .{ .panel = panel, .layer = l.name, .colour = best };
+}
+
+/// How far apart two colours are, for choosing the nearest.
+fn apart(x: @FieldType(Finish, "color"), y: @FieldType(Finish, "color")) i32 {
+    var sum: i32 = 0;
+    inline for (.{ "r", "g", "b" }) |c| {
+        const d = @as(i32, @field(x, c)) - @as(i32, @field(y, c));
+        sum += d * d;
+    }
+    return sum;
+}
+
+/// What an operation of profile `prof` in plan `p` works on before anyone
+/// says: of the parts whose material suits it, the layers no operation
+/// makes yet that a process of its kind is for. A printer takes all it can
+/// print (not ink's skin, thinner than its layers), a cutter the outlines
+/// and what goes right through; what is engraved or printed on is a choice,
+/// so nothing.
+pub fn defaultTargets(a: Allocator, m: *const model.Model, p: Plan, prof: process.Profile) Allocator.Error![]const Target {
+    var out: std.ArrayList(Target) = .empty;
+    const kind = prof.kind();
+    for (p.parts) |pt| {
+        const pi = m.panelIndex(model.refId(pt.panel)) orelse continue;
+        const mat: ?Material = if (m.materialIndex(model.refId(pt.material))) |mi| m.materials.items[mi].material else null;
+        if (mat) |x| if (fit(kind, x).fit == .no) continue;
+        for (m.panels.items[pi].part.fab.layers) |l| {
+            if (madeIn(p, pt, l.name)) continue;
+            const takes = switch (kind) {
+                .fdm => l.op == .subtract or l.depth == null or model.measure.mmOf(l.depth.?) >= model.measure.mmOf(prof.params.fdm.layer_height) / 2,
+                .pcb => true,
+                .laser_cut, .waterjet, .blade_cut => l.source == .edge or (l.op == .subtract and l.depth == null),
+                .laser_engrave, .print => false,
+            };
+            if (takes) try out.append(a, try targetOf(a, kind, mat, pt.panel, l));
+        }
+    }
+    return out.items;
+}
+
+/// Plan `after`'s operations, a part's material or an operation's process
+/// having changed since `before`: one still making just what its process
+/// took by itself (`defaultTargets`), or nothing, takes what it now would;
+/// another keeps its layers, a colour that can no longer be given replaced;
+/// one named after its process is named after the new one. `a` keeps it.
+pub fn followed(a: Allocator, m: *const model.Model, before: Plan, after: Plan) Allocator.Error![]const Operation {
+    const ops = try a.dupe(Operation, after.operations);
+    for (ops, 0..) |*op, k| {
+        if (k >= before.operations.len) continue;
+        const now = m.profileById(model.refId(op.process)) orelse continue;
+        const was = m.profileById(model.refId(before.operations[k].process));
+        if (was) |w| if (std.mem.eql(u8, op.name, w.kind().label())) {
+            op.name = now.kind().label();
+        };
+        const own = if (was) |w| try defaultTargets(a, m, try without(a, before, k), w.*) else &.{};
+        if (op.targets.len == 0 or sameLayers(own, op.targets)) {
+            op.targets = try defaultTargets(a, m, try without(a, after, k), now.*);
+            continue;
+        }
+        const targets = try a.dupe(Target, op.targets);
+        for (targets) |*t| {
+            const c = t.colour orelse continue;
+            const pt = after.part(model.refId(t.panel)) orelse continue;
+            const mat = m.materials.items[m.materialIndex(model.refId(pt.material)) orelse continue].material;
+            const kept = for (try results(a, now.kind(), mat)) |x| {
+                if (std.mem.eql(u8, x.name, c.name)) break true;
+            } else false;
+            if (kept) continue;
+            const pi = m.panelIndex(model.refId(t.panel)) orelse continue;
+            for (m.panels.items[pi].part.fab.layers) |l| if (std.mem.eql(u8, l.name, t.layer)) {
+                t.* = try targetOf(a, now.kind(), mat, t.panel, l);
+            };
+        }
+        op.targets = targets;
+    }
+    return ops;
+}
+
+/// `p`, its operation `k` making nothing.
+fn without(a: Allocator, p: Plan, k: usize) Allocator.Error!Plan {
+    const ops = try a.dupe(Operation, p.operations);
+    ops[k].targets = &.{};
+    var out = p;
+    out.operations = ops;
+    return out;
+}
+
+fn sameLayers(x: []const Target, y: []const Target) bool {
+    if (x.len != y.len) return false;
+    for (x) |t| {
+        for (y) |u| {
+            if (t.panel.eql(u.panel) and std.mem.eql(u8, t.layer, u.layer)) break;
+        } else return false;
+    }
+    return true;
+}
+
+/// Whether some operation of `p` makes layer `layer` of part `pt`.
+fn madeIn(p: Plan, pt: Part, layer: []const u8) bool {
+    for (p.operations) |op| for (op.targets) |t| {
+        if (t.panel.eql(pt.panel) and std.mem.eql(u8, t.layer, layer)) return true;
+    };
+    return false;
+}
 
 /// What is worth a second look in plan `p` of model `m`.
 pub fn warnings(a: Allocator, m: *const model.Model, p: Plan) Allocator.Error![]const Warning {
@@ -562,6 +686,10 @@ pub fn warnings(a: Allocator, m: *const model.Model, p: Plan) Allocator.Error![]
             const has_layer = for (fab.layers) |l| {
                 if (std.mem.eql(u8, l.name, t.layer)) break true;
             } else false;
+            if (kind.cuts()) for (fab.layers) |l| {
+                if (l.op == .subtract and l.depth != null and std.mem.eql(u8, l.name, t.layer))
+                    try out.append(a, .{ .kind = .cut_through, .operation = oi, .panel = model.refId(t.panel), .layer = t.layer });
+            };
             if (!has_layer) try out.append(a, .{ .kind = .no_such_target, .operation = oi, .panel = model.refId(t.panel), .layer = t.layer });
             const mi = m.materialIndex(model.refId(pt.material)) orelse continue;
             const mat = m.materials.items[mi].material;
@@ -649,4 +777,45 @@ test "what a process gives on a material: anodising bared, wood charred, filamen
     try testing.expectEqual(2, (try results(a, .laser_engrave, libraryMaterial("Birch plywood").?)).len);
     try testing.expectEqual(7, (try results(a, .fdm, libraryMaterial("PLA").?)).len);
     try testing.expectEqual(0, (try results(a, .waterjet, libraryMaterial("Stainless steel 304").?)).len);
+}
+
+test "a plan's operations take what their process is for, and follow a change of it" {
+    var m: model.Model = .init(testing.allocator);
+    defer m.deinit();
+    const c = try m.startCanvas(.mm);
+    const pi = try m.addShape(c, .none, .rect, .{ .x0 = 0, .y0 = 0, .x1 = 40, .y1 = 30 }, 4);
+    m.panels.items[pi].part.on = true;
+    const sheet = &@import("fab.zig").padLayers(m.panels.items[pi].part.fab);
+    const pocket: model.FabLayer = .{ .name = "Pocket", .source = .cutouts, .depth = model.measure.mm(1), .op = .subtract };
+    try m.setPanelFab(pi, .{ .thickness = m.panels.items[pi].part.fab.thickness, .layers = sheet ++ &[_]model.FabLayer{pocket} });
+    const pla = try m.addMaterial(libraryMaterial("PLA").?);
+    const birch = try m.addMaterial(libraryMaterial("Birch plywood").?);
+    const fdm = try m.addProcess(process.builtin("Generic FDM, 0.4 mm nozzle").?);
+    const laser = try m.addProcess(process.builtin("Generic CO2 laser cutter").?);
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var p: Plan = .{
+        .name = "Plan1",
+        .parts = &.{.{ .panel = m.refFor(model.Face, m.panels.items[pi].id), .material = m.refFor(DocMaterial, pla) }},
+        .operations = &.{.{ .name = process.Kind.fdm.label(), .process = m.refFor(model.Process, fdm) }},
+    };
+    // A print: the pad, the holes and the pocket; not ink's skin.
+    p.operations = try followed(a, &m, p, p);
+    try testing.expectEqual(3, p.operations[0].targets.len);
+    // The stock's own colour is no filament: the nearest is.
+    try testing.expectEqualStrings("white", p.operations[0].targets[0].colour.?.name);
+    // Cut from birch instead: the outline and the holes, not the pocket.
+    var n = p;
+    n.parts = &.{.{ .panel = p.parts[0].panel, .material = m.refFor(DocMaterial, birch) }};
+    n.operations = &.{.{ .name = p.operations[0].name, .process = m.refFor(model.Process, laser), .targets = p.operations[0].targets }};
+    // (Cut as it was, the pocket would go right through.)
+    const said = for (try warnings(a, &m, n)) |w| {
+        if (w.kind == .cut_through) break true;
+    } else false;
+    try testing.expect(said);
+    n.operations = try followed(a, &m, p, n);
+    try testing.expectEqualStrings(process.Kind.laser_cut.label(), n.operations[0].name);
+    try testing.expectEqual(2, n.operations[0].targets.len);
+    try testing.expectEqual(null, n.operations[0].targets[0].colour);
 }

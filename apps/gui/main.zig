@@ -752,7 +752,7 @@ pub fn newPart(units: layout.model.Units) void {
 }
 
 /// The current part's canvas, as what it starts with or added later.
-fn startPartCanvas(units: layout.model.Units) void {
+pub fn startPartCanvas(units: layout.model.Units) void {
     if (doc.state.model.isEmptyPart()) {
         // Its first content: where its history starts.
         const ci = doc.state.model.startCanvas(units) catch return;
@@ -4667,6 +4667,7 @@ pub fn runAction(inv: keymap.Invocation) bool {
         kact("file.new") => leave(.new_canvas),
         kact("file.new-drawing") => sketch_session.newDrawing(),
         kact("file.new-sheet") => if (!canvas_prompt) sheet_view.newWorksheet(),
+        kact("file.new-plan") => if (!canvas_prompt) manufacture_view.newPlan(null),
         kact("file.open") => leave(.open),
         kact("file.close-part") => if (!canvas_prompt) leave(.close_part),
         kact("file.save"), kact("file.save-as"), kact("edit.undo"), kact("edit.redo") => {
@@ -4787,13 +4788,15 @@ pub fn runAction(inv: keymap.Invocation) bool {
         },
         kact("view.depth") => {
             // A canvas view: its other loop, in place (2D to 3D, animated,
-            // and back); a plan's view: its other viewport beside.
+            // and back); a plan's view the same.
             if (vl.views[vl.active].kind == .canvas) {
                 if (camera3d.cam_moves[vl.active] != null) return true;
                 camera3d.switchDepth(vl.active);
                 return true;
             }
-            return part_design.otherViewport(true);
+            if (vl.views[vl.active].kind != .manufacture) return false;
+            manufacture_view.setSolid(vl.active, !vl.views[vl.active].solid);
+            return true;
         },
         kact("view.depth-beside") => return part_design.otherViewport(true),
         kact("view.reference-plane") => {
@@ -4850,7 +4853,9 @@ pub fn runAction(inv: keymap.Invocation) bool {
             browser_pane.collapseBrowser();
         },
         kact("view.zoom-fit"), kact("view.zoom-all"), kact("view.zoom-selection"), kact("view.centre"), kact("view.zoom-to"), kact("view.zoom-in"), kact("view.zoom-out"), kact("view.frame-edit") => {
-            if (canvas_prompt or !(doc.state.view.ppm > 0)) return false;
+            if (canvas_prompt) return false;
+            if (activeKind() == .manufacture) return manufacture_view.viewAction(inv.action);
+            if (!(doc.state.view.ppm > 0)) return false;
             switch (inv.action) {
                 kact("view.zoom-fit") => zoomToFit(),
                 kact("view.zoom-selection") => zoomToContext(),
@@ -7495,7 +7500,12 @@ fn syncViews() void {
         const i: u8 = @intCast(k);
         if (!doc.partView(i) or vl.views[i].kind != .canvas) continue;
         const v: View = if (i == doc.canvas_owner) doc.state.view else view_slots[i].view;
-        vl.views[i] = .{ .kind = .canvas, .target = spaceTarget(viewSpace(i)), .cx = v.cx, .cy = v.cy, .ppm = v.ppm };
+        // (Only where it looks: that it is a 3D view, and its page, are its own.)
+        const at = &vl.views[i];
+        at.target = spaceTarget(viewSpace(i));
+        at.cx = v.cx;
+        at.cy = v.cy;
+        at.ppm = v.ppm;
     }
 }
 
@@ -8492,6 +8502,7 @@ pub fn warningText(buf: []u8, w: manufacture.Warning) []const u8 {
         .unmade_layer => std.fmt.bufPrint(buf, "{s} · {s}: no operation makes it.", .{ panel, w.layer }),
         .too_thick => std.fmt.bufPrint(buf, "Operation {d}: {s} is thicker than its process cuts.", .{ op, panel }),
         .few_passes => std.fmt.bufPrint(buf, "Operation {d}: {s} takes {d} passes to cut through; the operation has fewer.", .{ op, panel, w.passes }),
+        .cut_through => std.fmt.bufPrint(buf, "Operation {d} cuts {s} · {s} right through; it is meant to go only part of the way down.", .{ op, panel, w.layer }),
         .no_process => std.fmt.bufPrint(buf, "Operation {d} has no process.", .{op}),
     } catch "";
 }
@@ -8523,6 +8534,10 @@ pub fn bedEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
     const ar = dvui.currentWindow().arena();
     const op = p.operations[k];
     var on = op.bed != null;
+    // Pieces come from build sheets: with none there are none to lay out.
+    if (!on and for (m.sheets.items) |sh| {
+        if (m.buildOf(sh.id) != null) break false;
+    } else true) return;
     if (tcheckbox(@src(), &on, "Lay pieces out on the bed", .{ .id_extra = n0 })) {
         const n = manufacture_view.planCopy(p);
         @constCast(n.operations)[k].bed = if (on) bl: {
@@ -8571,7 +8586,8 @@ pub fn bedEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
 
 /// A plan's parts as made, from above, for drawing: per part, each stackup
 /// layer's geometry resolved; rebuilt when the document changes.
-const MfgLayer = struct { name: []const u8, cut: bool, own: ?layout.model.FabColour, region: geom.fill.Region };
+/// (`through`: a cut right through; `edge`: the part's own outline.)
+const MfgLayer = struct { name: []const u8, cut: bool, through: bool, edge: bool, own: ?layout.model.FabColour, region: geom.fill.Region };
 pub const MfgPart = struct { panel: usize, layers: []const MfgLayer };
 pub fn mfgGeometry(plan: manufacture.Plan) []const MfgPart {
     const m = &doc.state.model;
@@ -8593,7 +8609,7 @@ pub fn mfgGeometry(plan: manufacture.Plan) []const MfgPart {
                 if (pts.len >= 3) loops.append(a, pts) catch continue;
             };
             const region = geom.fill.nonzero(a, loops.items, 1e-5) catch continue;
-            layers.append(a, .{ .name = l.name, .cut = st.op == .subtract, .own = switch (l.op) {
+            layers.append(a, .{ .name = l.name, .cut = st.op == .subtract, .through = st.op == .subtract and st.z0 <= 1e-6, .edge = l.source == .edge and st.op != .subtract, .own = switch (l.op) {
                 .add, .inlay => |c| c,
                 .subtract => null,
             }, .region = region }) catch continue;
@@ -8924,6 +8940,9 @@ fn updateModeStack() void {
     } else if (activeKind() == .sheet) {
         push(&st, &n, kmode("sheet"));
         if (sheet_view.entry.now() != null) push(&st, &n, kmode("sheet.edit"));
+    } else if (activeKind() == .manufacture) {
+        push(&st, &n, kmode("plan"));
+        push(&st, &n, kmode("view"));
     } else if (doc.sketch_edit != null) {
         push(&st, &n, kmode("sketch"));
         push(&st, &n, kmode("view"));
@@ -11170,6 +11189,16 @@ const handlers_sketch = [_]ButtonHandler{
     handler("sketch.summary.accept-and-leave", struct {
         fn f(_: i32) void {
             sketch_session.finishSketch();
+        }
+    }.f),
+    handler("sketch.summary.make-a-panel", struct {
+        fn f(_: i32) void {
+            sketch_session.makePanel();
+        }
+    }.f),
+    handler("sketch.make-a-panel", struct {
+        fn f(_: i32) void {
+            sketch_session.makePanel();
         }
     }.f),
     handler("sketch.summary.back-to-sketching", struct {

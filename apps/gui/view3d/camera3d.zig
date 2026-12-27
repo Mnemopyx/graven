@@ -428,8 +428,13 @@ pub fn fitCam(c: *Cam3d, area: dvui.Rect.Physical, ms: occt3d.Mesh) void {
     };
     if (!(hi[0] >= lo[0])) return;
     c.target = .{ (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2 };
-    const span = @max(hi[0] - lo[0], hi[1] - lo[1]);
-    c.ppm = 0.85 * @min(area.w, area.h) / @max(span, 1);
+    // Its box as the camera sees it, turned as it is, within the view.
+    const ax = camAxes(c.*);
+    var seen: [2]f64 = .{ 0, 0 };
+    for (&seen, 0..) |*w, i| for (0..3) |k| {
+        w.* += @abs(ax[i][k]) * (hi[k] - lo[k]);
+    };
+    c.ppm = 0.85 * @min(area.w / @max(seen[0], 1), area.h / @max(seen[1], 1));
     c.set = true;
     // GRAVEN_CAM3D=yaw,pitch[,zoom[,x,y]]: the camera's turn and tilt
     // (degrees), zoom over the fit, and the point looked at (mm), for

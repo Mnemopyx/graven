@@ -189,6 +189,11 @@ fn arrowCode(d: keymap.Direction) dvui.enums.Key {
 pub fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
     // A tool waiting for the canvas: Add panel (a drag) or Add label (a click).
     const drawing = doc.state.tool != .select;
+    // The keyboard was the canvas's, and the canvas is another widget now
+    // (its window split: E opens the 3D view beside): still the canvas's.
+    if (flow_view.caret.canvas_id) |was| {
+        if (was != box.data().id and dvui.focusedWidgetId() == was) app.canvas_focus_next = true;
+    }
     flow_view.caret.canvas_id = box.data().id;
     if (app.canvas_focus_next) {
         app.canvas_focus_next = false;
