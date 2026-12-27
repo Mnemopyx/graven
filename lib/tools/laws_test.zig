@@ -231,6 +231,39 @@ test "a pattern: its centre in an area, its spacing, then what is left between i
     }
 }
 
+test "a pattern's turn: in steps, along an edge, or free; what looks the same is no turn" {
+    const t = tools.byName("tessellate").?;
+    const c = t.example[0];
+    for ([_]struct { tile: u32, to: f64, free: bool = false, typed: ?f64 = null, turn: f64 }{
+        .{ .tile = 6, .to = 4, .turn = 0 },
+        .{ .tile = 6, .to = 87, .turn = 30 },
+        .{ .tile = 6, .to = 118, .turn = 0 },
+        .{ .tile = 6, .to = 17, .turn = 15 },
+        .{ .tile = 6, .to = 17, .free = true, .turn = 17 },
+        .{ .tile = 6, .to = 17, .typed = 37, .turn = 37 },
+        .{ .tile = 4, .to = -92, .turn = 0 },
+        .{ .tile = 3, .to = 32, .turn = 0 },
+        .{ .tile = 3, .to = 1, .turn = 90 },
+    }) |x| {
+        errdefer std.debug.print("{any}\n", .{x});
+        var b: Bench = undefined;
+        try b.init();
+        defer b.deinit();
+        b.conditions.options.tile = x.tile;
+        const r = std.math.degreesToRadians(x.to);
+        const out: tools.Answer = .{ .at = .{ .x = c.at.x + 4 * @cos(r), .y = c.at.y + 4 * @sin(r) }, .free = x.free, .typed_way = x.typed };
+        b.s.choose(t);
+        for ([_]tools.Answer{ c, out, out }) |a| try testing.expectEqual(null, b.s.answer(b.view(), a));
+        try testing.expect((try b.settle()).? == .made);
+        const s = &b.m.sketches.items[0].sketch;
+        const made = for (s.geometry.items) |k| {
+            if (k.kind == .tessellation) break k.kind.tessellation;
+        } else return error.TestUnexpectedResult;
+        try testing.expectApproxEqAbs(x.turn, std.math.radiansToDegrees(s.vars.items[made.angle]), 1e-6);
+        try testing.expectApproxEqAbs(4, s.vars.items[made.spacing], 1e-9);
+    }
+}
+
 test "a sub-action that fails takes the whole run with it" {
     var b: Bench = undefined;
     try b.init();

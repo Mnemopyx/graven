@@ -154,11 +154,12 @@ pub const Preset = enum {
 };
 
 /// The tags of a sketch's geometry `g` (its curve; its points carry
-/// `points`): construction or edges; the origin and axes, frame.
+/// `points`): construction or edges, a fill's lines among these; the
+/// origin and axes, frame.
 pub fn ofGeometry(g: sketch.Geometry) Tags {
     if (g.reference) return Tags.one(.frame);
     if (g.kind == .point) return Tags.one(.points).plus(if (g.construction) Tags.one(.construction) else Tags.none);
-    return Tags.one(if (g.construction) .construction else .edges);
+    return Tags.one(if (g.guides()) .construction else .edges);
 }
 
 test "a preset is the set it hides" {

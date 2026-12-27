@@ -122,6 +122,8 @@ pub const Made = struct {
     next: ?tools.Answer = null,
     /// What is being set, for the pointer's readout, mm.
     size: ?f64 = null,
+    /// Which way it lies, degrees.
+    way: ?f64 = null,
     out: u32 = 0,
     note: []const u8 = "",
     /// A preview's: what its constraints leave free, for Properties.
@@ -203,6 +205,7 @@ pub fn make(j: *const Job, stop: @FieldType(skl.Sketch, "stop")) error{ OutOfMem
     out.adds = m.options.add;
     out.next = m.next;
     out.size = m.size;
+    out.way = m.way;
     out.out = m.out;
     out.note = m.note;
     if (!j.final and j.n > 0 and out.refused == null and !j.tool.only_chooses) out.analysis = out.sketch.analyse(j.base.gpa, a) catch null;

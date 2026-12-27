@@ -152,8 +152,11 @@ pub const Answer = struct {
     turn: ?Turn = null,
     /// Which of the constraints offered of it are made (`Offers`).
     kept: Kept = .{},
-    /// A distance typed for it, mm.
+    /// A distance typed for it, mm; and which way, in degrees.
     typed: ?f64 = null,
+    typed_way: ?f64 = null,
+    /// Taken as it is, not brought to an angle (Alt held).
+    free: bool = false,
     /// What the pointer is over, wherever the answer lands: for a tool
     /// that chooses what it works on (`Tool.gather`).
     over: On = .nothing,

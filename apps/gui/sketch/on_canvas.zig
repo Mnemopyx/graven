@@ -132,6 +132,10 @@ pub fn drawSketches(area: dvui.Rect.Physical) void {
             defer dvui.clipSet(clip);
             for (it.sketch.geometry.items) |g| {
                 if (g.removed or g.reference or !g.construction or !it.hidden.shows(layout.tags.ofGeometry(g))) continue;
+                if (g.isFill()) {
+                    sketch_draw.skDrawGeometry(area, it, g, if (canvas_theme.in_sketch) colours.now.geometry_held else canvas_colours.now.ink, px, false);
+                    continue;
+                }
                 sketch_draw.skDrawGeometry(area, it, g, (if (canvas_theme.in_sketch) colours.now.construction else canvas_colours.now.construction).opacity(0.5), px, true);
             }
         }

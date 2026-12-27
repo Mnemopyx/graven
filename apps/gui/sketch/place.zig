@@ -57,6 +57,8 @@ pub fn skClickPoint() ?geom.Point {
     sk_auto_near = .{};
     if (doc.sk_lock) |l| return l.at;
     const p = sketch_pick.sk_pointer orelse return null;
+    // (Where the way it lies counts, Alt frees that: nothing takes it.)
+    if (sketch_run.turns() and dvui.currentWindow().modifiers.alt()) return p;
     return skAutoPoint(skTypedTarget(skSnap(p)));
 }
 
@@ -486,8 +488,18 @@ pub fn skStepFromPrev() bool {
 
 /// The distance typed for the parallel being placed, mm.
 pub fn skTypedDistance() ?f64 {
+    return if (stepTyped()) |t| t[2] else null;
+}
+
+/// What is typed for the step being placed, if anything can be.
+fn stepTyped() ?[4]?f64 {
     if (sk_step_of.tool != sketch_tools.sk_tool or sk_step_of.n != sketch_run.clicks().len) return null;
-    return sk_step_typed[2];
+    return sk_step_typed;
+}
+
+/// Which way it lies, typed, degrees.
+pub fn skTypedWay() ?f64 {
+    return if (stepTyped()) |t| t[3] else null;
 }
 
 /// Whether the step being placed is a rectangle's or a round-rect's far
@@ -514,7 +526,8 @@ pub fn skTypingOrder(buf: *[4]u2) []const u2 {
         .drawing => {
             if (sketch_run.asked() == .side) {
                 buf[0] = 2;
-                return buf[0..1];
+                buf[1] = 3;
+                return buf[0..if (sketch_run.turns()) 2 else 1];
             }
             if (skStepFromPrev() or skStepBoxed()) {
                 buf.* = .{ 2, 3, 0, 1 };

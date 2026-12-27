@@ -48,6 +48,9 @@ pub fn Kit(comptime W: type) type {
             /// seen: magnifying the view there is offered (Mnemopyx,
             /// 2026-12-27), never done unasked.
             fine: ?Fine = null,
+            /// A distance whose direction counts too, shown and typed with it
+            /// (`Maker.way`).
+            turns: bool = false,
         };
 
         /// What to magnify: about `at`, a place `across` wide, mm (null: not

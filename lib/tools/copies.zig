@@ -51,7 +51,7 @@ fn drawnBy(m: *tools.Maker) error{OutOfMemory}![]const skl.GeomId {
     if (s.geometry.items[m.drawn.items[0]].kind == .point) return m.drawn.items;
     var out: std.ArrayList(skl.GeomId) = .empty;
     for (s.geometry.items[m.first_new..], m.first_new..) |g, i| {
-        if (g.removed or g.reference or g.kind == .point or (g.construction and !m.construction)) continue;
+        if (g.removed or g.reference or g.kind == .point or g.isFill() or (g.construction and !m.construction)) continue;
         if (m.joining and !joinsCopied(s, @intCast(i))) continue;
         try out.append(m.a, @intCast(i));
     }

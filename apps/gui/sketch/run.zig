@@ -229,7 +229,11 @@ fn answerOf(k: tools.Kind, s: *const skl.Sketch, p: geom.Point, l: sketch_place.
             a.on = landed(h.pick);
             break;
         },
-        .side => a.typed = sketch_place.skTypedDistance(),
+        .side => {
+            a.typed = sketch_place.skTypedDistance();
+            a.typed_way = sketch_place.skTypedWay();
+            a.free = dvui.currentWindow().modifiers.alt();
+        },
         .place, .turn, .grip, .free => {},
     }
     return a;
@@ -430,6 +434,12 @@ pub fn finely() bool {
 /// Whether what the tool was given is being made.
 pub fn making() bool {
     return if (made) |*s| s.making else false;
+}
+
+/// Whether which way the distance asked for lies counts too.
+pub fn turns() bool {
+    const s = if (made) |*x| x else return false;
+    return (s.question() orelse return false).turns;
 }
 
 /// What kind of thing is asked for now.

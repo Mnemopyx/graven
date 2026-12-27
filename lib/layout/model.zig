@@ -2990,7 +2990,7 @@ pub const SketchEdit = union(enum) {
     /// which of the areas a pattern centred there may fill
     /// (`sketch_.pieces.tileAreas`: 0 the face there less its holes, or in
     /// a hole what is round it); past the last, the last.
-    tessellate: struct { at: geom.Point, sides: u32 = 6, spacing: f64 = 0, whole: bool = false, level: u32 = 0, gap: ?f64 = null },
+    tessellate: struct { at: geom.Point, sides: u32 = 6, spacing: f64 = 0, whole: bool = false, level: u32 = 0, gap: ?f64 = null, angle: f64 = 0 },
     /// Tessellation geometry `g`'s area with the area round `at` (at
     /// `level` of `tileAreas`, `joining`) added, or taken out where it has its
     /// pieces already (even-odd: a face beside it joined, a path inside it
@@ -14890,11 +14890,10 @@ pub const Model = struct {
                 const areas = try sketch_.pieces.tileAreas(sk, al, e.at, false);
                 if (areas.len == 0) return error.NotEnclosed;
                 out = try tessellateFound(sk, al, areas[@min(e.level, areas.len - 1)].found, e.at, e.sides, e.spacing, e.whole);
-                if (e.gap) |x| {
-                    const obj = sketch_.composite.objectOf(sk, out) orelse return error.BadSize;
-                    var remap: sketch_.composite.Remap = .{};
-                    sketch_.composite.setProp(sk, al, obj, "gap", x, &remap) catch |err| return compositeError(err);
-                }
+                const obj = sketch_.composite.objectOf(sk, out) orelse return error.BadSize;
+                var remap: sketch_.composite.Remap = .{};
+                if (e.gap) |x| sketch_.composite.setProp(sk, al, obj, "gap", x, &remap) catch |err| return compositeError(err);
+                if (e.angle != 0) sketch_.composite.setProp(sk, al, obj, "angle", e.angle, &remap) catch |err| return compositeError(err);
             },
             .tessellate_area => |e| {
                 if (e.g >= sk.geometry.items.len) return error.NoSuchItem;

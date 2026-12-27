@@ -51,6 +51,8 @@ pub const Maker = struct {
     next: ?tools.Answer = null,
     /// What is being set, for the pointer's readout, mm.
     size: ?f64 = null,
+    /// Which way it lies, degrees, where the question says that counts.
+    way: ?f64 = null,
     /// What the last sub-action returned.
     out: u32 = 0,
     /// What solving found, over all the sub-actions.

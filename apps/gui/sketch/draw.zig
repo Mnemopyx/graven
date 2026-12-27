@@ -459,7 +459,7 @@ fn drawGeometryLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an: ?
         // Construction in the construction style: its colour (deeper
         // when held fully), its pattern; a conflict or the selection
         // still shows over it.
-        if (g.construction) colour = if (isFree(an, id)) colours.now.construction else colours.now.construction_held;
+        if (g.guides()) colour = if (isFree(an, id)) colours.now.construction else colours.now.construction_held;
         if (conflicted(an, s, id) or (gi < tight.len and tight[gi])) colour = colours.now.problem;
         // What a set's mark pointed at or chosen holds alike.
         if (std.mem.indexOfScalar(skl.GeomId, alike, id) != null) skDrawGeometry(area, it, g, colours.now.related.opacity(0.16), 8 * px, false);
@@ -470,7 +470,8 @@ fn drawGeometryLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an: ?
         }
         const lit = signals.light(layout.reactive.curveId(it.item.id, gi));
         if (lit > 0) skDrawGeometry(area, it, g, colours.now.signal.opacity(0.5 * lit), 9 * px, false);
-        skDrawGeometry(area, it, g, colour, if (g.construction) px else 2 * px, g.construction);
+        // (A fill in thin whole lines.)
+        skDrawGeometry(area, it, g, colour, if (g.construction) px else 2 * px, g.guides());
         if (!it.shows(.points)) continue;
         // A Bézier curve's handles: construction lines from its ends to
         // their control points (dragged to shape it), never output.
@@ -677,6 +678,10 @@ pub fn skDrawMade(area: dvui.Rect.Physical, it: sketch_session.SkPlace, sb: *skl
             skDrawGeometry(area, in_sb, g, colours.now.problem, 2.5 * px, false);
             continue;
         }
+        if (g.isFill()) {
+            skDrawGeometry(area, in_sb, g, colours.now.preview, px, false);
+            continue;
+        }
         if (g.construction) {
             // Drawn from the copy (its unknowns are the copy's).
             skDrawGeometry(area, in_sb, g, colours.now.construction, px, true);
@@ -760,6 +765,9 @@ fn drawReadout(area: dvui.Rect.Physical, it: sketch_session.SkPlace, to: geom.Po
         const b = sketch_run.clicks()[sketch_run.clicks().len - 1];
         ang = std.math.atan2(to.y - b.y, to.x - b.x) * 180 / std.math.pi;
     }
+    if (drawing and sketch_run.turns()) if (sketch_run.shown()) |m| {
+        ang = m.way;
+    };
     const q = sketch_session.skPx(area, it, to);
     drawValuesBox(area, .{ .x0 = q.x, .y0 = q.y, .x1 = q.x, .y1 = q.y }, .{ at.x * k, at.y * k, if (d) |v| v * k else null, if (ang) |v| v * app.angPerDeg() else null }, "d", drawing, px);
 }

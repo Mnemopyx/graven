@@ -775,7 +775,7 @@ fn sketchPhysicalWhen(it: sketch_session.SkPlace) void {
         .crossing, .wire => return,
     };
     const geo = it.sketch.geometry.items[g];
-    if (!geo.construction or geo.kind == .line or geo.kind == .ray) return;
+    if (!geo.guides() or geo.kind == .line or geo.kind == .ray) return;
     app.heading("{s}", .{"Output while a parameter is on"}, 8250);
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8251 });
     defer row.deinit();
