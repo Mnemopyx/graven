@@ -371,7 +371,6 @@ pub fn numberField(src: std.builtin.SourceLocation, comptime T: type, value: T, 
 pub var part_length: ?*const fn () units.Unit = null;
 pub var set_part_length: ?*const fn (units.Unit) void = null;
 
-
 /// The measure defaults new measurements take (Settings, Default units;
 /// Mnemopyx 2026-12-21), kept in the layout library (`measure.fresh`).
 const measure_ = @import("graven_layout").model.measure;
